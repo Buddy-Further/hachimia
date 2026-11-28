@@ -112,6 +112,9 @@ function holdForStorage(q) {
   q.held = q.storageHold = true;
   warnRecover("读取历史失败：{msg}", { msg: "I/O" });
 }
+export function replayableRuns() {
+  return [...runList(), ...getAcpIdleRuns().filter((r) => Array.isArray(r?.log) && r.log.length > 0)];
+}
 export function snapshot() {
   const runs = [...runList().map(runInfo), ...getAcpIdleRuns()];
   return {

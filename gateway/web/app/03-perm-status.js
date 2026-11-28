@@ -410,8 +410,9 @@
         if (x.oneShot && x.expiresAt > nowAt) {
           parts.push(`<span class="rs-el" aria-hidden="true">${esc(t("剩 {d}", { d: fmtDur(x.expiresAt - nowAt) }))}</span>`);
         } else if (x.startedAt > 0) {
-          const idleMs = x.lastActiveAt > 0 ? nowAt - x.lastActiveAt : 0;
-          const showIdle = !x.oneShot && x.type !== "daemon" && x.type !== "monitor" && idleMs >= 90000;
+          const observable = Boolean(x.observable || x.logPath || x.bytes > 0);
+          const idleMs = observable && x.lastActiveAt > 0 ? nowAt - x.lastActiveAt : 0;
+          const showIdle = !x.oneShot && x.type !== "daemon" && x.type !== "monitor" && observable && idleMs >= 90000;
           const lbl = showIdle ? t("静默 {d}", { d: fmtDur(idleMs) }) : t("已用 {d}", { d: fmtDur(nowAt - x.startedAt) });
           parts.push(`<span class="rs-el" aria-hidden="true">${esc(lbl)}</span>`);
         }
@@ -819,7 +820,8 @@
         case "bg": {
           const cnt = phEv.count > 1 ? " (" + phEv.count + ")" : "";
           const sz = phEv.bytes > 0 ? " · " + fmtSize(phEv.bytes) : "";
-          const idleMs = phEv.lastActiveAt > 0 ? Date.now() - phEv.lastActiveAt : 0;
+          const canSilent = phEv.silentEligible !== false && phEv.lastActiveAt > 0;
+          const idleMs = canSilent ? Date.now() - phEv.lastActiveAt : 0;
           if (idleMs >= 90000) return t("等待后台任务") + cnt + sz + " · " + t("静默 {d}", { d: fmtDur(idleMs) });
           return t("等待后台任务") + cnt + sz + sec;
         }
@@ -829,7 +831,7 @@
     const phPaint = () => {
       if (!ph || !phEv) return;
       ph.textContent = phText();
-      const bgSlow = phEv.phase === "bg" && phEv.lastActiveAt > 0 && Date.now() - phEv.lastActiveAt >= 90000;
+      const bgSlow = phEv.phase === "bg" && phEv.silentEligible !== false && phEv.lastActiveAt > 0 && Date.now() - phEv.lastActiveAt >= 90000;
       const slow = bgSlow || (["prep", "boot", "connect", "wait"].includes(phEv.phase) && Date.now() - phT0 > 30000);
       ph.classList.toggle("slow", slow);
       ph.classList.toggle("bad", phEv.phase === "retry");

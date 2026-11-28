@@ -1,7 +1,7 @@
 import { LIVE } from "./config.mjs";
-import { RUNS, runList } from "./runs.mjs";
+import { RUNS } from "./runs.mjs";
 import { NEXT, sendJson, uiTag, writePaced } from "./http.mjs";
-import { flushPend, snapshot } from "./queue.mjs";
+import { flushPend, replayableRuns, snapshot } from "./queue.mjs";
 import { onTamper, tamperAck, tamperPending } from "./tamper.mjs";
 
 // ── 事件总线 ──────────────────────────────────────────────────────────
@@ -93,7 +93,7 @@ export async function routeBus(req, res, u, p) {
       // 只调顺序不删：前端按会话自己认领，别的视图要的东西照样都在
       const focus = String(u.searchParams.get("focus") || ""), fRuns = new Set(String(u.searchParams.get("run") || "").split(",").filter(Boolean).slice(0, 64));
       const mine = (r) => (focus && r.sessionId === focus) || fRuns.has(r.id) ? 0 : 1;
-      const logs = runList().sort((a, b) => mine(a) - mine(b) || a.startedAt - b.startedAt).map((r) => {
+      const logs = replayableRuns().sort((a, b) => mine(a) - mine(b) || a.startedAt - b.startedAt).map((r) => {
         const n = r.log.length;
         return { log: r.log, n, last: n ? `data: ${JSON.stringify(r.log[n - 1])}\n\n` : null };
       });
