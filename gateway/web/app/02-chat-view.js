@@ -663,6 +663,58 @@
     return b;
   }
 
+  /** 折叠态工具参数缩短工作区 / home 前缀，分屏窄列下保留文件名可读；完整路径保留于 title 与展开详情 */
+  function shortToolArg(s) {
+    if (typeof s !== "string" || !s.startsWith("/")) return s;
+    const roots = [];
+    const addRoot = (p) => {
+      if (typeof p !== "string" || !p || p === "/") return;
+      const clean = p.replace(/\/+$/, "");
+      if (clean && !roots.includes(clean)) roots.push(clean);
+      if (clean.startsWith("/data/user/0/")) {
+        const alt = "/data/data/" + clean.slice(13);
+        if (!roots.includes(alt)) roots.push(alt);
+      } else if (clean.startsWith("/data/data/")) {
+        const alt = "/data/user/0/" + clean.slice(11);
+        if (!roots.includes(alt)) roots.push(alt);
+      }
+    };
+    if (typeof view === "object" && view && view.cwd) addRoot(view.cwd);
+    const ws = typeof state === "object" && state && state.settings && state.settings.workspace;
+    if (ws) addRoot(ws);
+    roots.sort((a, b) => b.length - a.length);
+    for (const r of roots) {
+      if (s === r) return ".";
+      if (s.startsWith(r + "/") || s.startsWith(r + ":")) return s.slice(r.length + (s[r.length] === "/" ? 1 : 0));
+    }
+    const home = (typeof state === "object" && state && state.serverStatus && state.serverStatus.home)
+      || (ws ? ws.replace(/\/workspace\/?$/, "") : "");
+    if (home && home !== "/" && home !== ws) {
+      const hs = [home.replace(/\/+$/, "")];
+      if (hs[0].startsWith("/data/user/0/")) hs.push("/data/data/" + hs[0].slice(13));
+      else if (hs[0].startsWith("/data/data/")) hs.push("/data/user/0/" + hs[0].slice(11));
+      for (const h of hs) {
+        if (s.startsWith(h + "/")) return "~/" + s.slice(h.length + 1);
+      }
+    }
+    return s;
+  }
+  function toolArgDisplay(name, input, summary) {
+    let s = summary || "";
+    if (input && typeof input === "object" && s.endsWith("…")) {
+      const p = input.Path || input.TargetFile || input.AbsolutePath || input.ScriptPath
+        || input.DirectoryPath || input.SearchPath || input.TargetDirectory || input.file_path || input.path || "";
+      if (typeof p === "string" && p.startsWith("/")) {
+        const rng = (baseToolName(name, input) === "read_file" && (input.StartLine || input.EndLine))
+          ? `:${input.StartLine || 1}-${input.EndLine || ""}` : "";
+        const full = p + rng;
+        if (full.startsWith(s.slice(0, -1))) s = full;
+      }
+    }
+    const short = shortToolArg(s);
+    return short.length > 90 ? short.slice(0, 90) + "…" : short;
+  }
+
   function ToolBlock(parent, id, name, input, live, opts = null) {
     let disposed = false;
     let dName = displayToolName(name, input);
@@ -670,9 +722,12 @@
     card.className = "tool";
     const cmdTitle = input && (typeof input.CommandLine === "string" ? input.CommandLine : typeof input.command === "string" ? input.command : "");
     const openFile = input && (input.Path || input.TargetFile || input.AbsolutePath || input.ScriptPath || input.file_path || input.notebook_path || input.path || "");
+    const rawSum = summarizeTool(dName, input);
+    const dispSum = toolArgDisplay(dName, input, rawSum);
+    const argTitle = cmdTitle || (dispSum !== rawSum ? (openFile || rawSum) : "");
     card.innerHTML =
       `<div class="tool-head"><span class="chev">▶</span><span class="tool-name">${esc(dName)}</span>` +
-      `<span class="tool-arg"${cmdTitle ? ` title="${esc(cmdTitle.slice(0, 500))}"` : ""}>${esc(summarizeTool(dName, input))}</span>` +
+      `<span class="tool-arg"${argTitle ? ` title="${esc(argTitle.slice(0, 500))}"` : ""}>${esc(dispSum)}</span>` +
       (/^\//.test(openFile) ? `<a class="fpath tool-open" href="#" data-path="${esc(openFile)}" title="${t("在查看器中打开")}">↗</a>` : "") +
       `<span class="tool-state ${live ? "run" : "unknown"}">${live ? t("运行中") : t("状态未知")}</span></div>` +
       `<div class="tool-body"></div>`;
@@ -749,7 +804,7 @@
       kind: "tool",
       id,
       el: card,
-      name: dName, summary: summarizeTool(dName, input), state: live ? "run" : "unknown",
+      name: dName, summary: rawSum, dispSummary: dispSum, state: live ? "run" : "unknown",
       onChange: null,
       update(u) {
         if (disposed || !u) return;
@@ -765,12 +820,14 @@
         }
         if (u.input && typeof u.input === "object") {
           api.summary = summarizeTool(dName, input);
-          if (argEl) {
-            argEl.textContent = api.summary;
-            const ct = typeof input.CommandLine === "string" ? input.CommandLine : typeof input.command === "string" ? input.command : "";
-            argEl.title = ct ? ct.slice(0, 500) : "";
-          }
+          api.dispSummary = toolArgDisplay(dName, input, api.summary);
           const nextOpen = input.Path || input.TargetFile || input.AbsolutePath || input.ScriptPath || input.file_path || input.notebook_path || input.path || "";
+          if (argEl) {
+            argEl.textContent = api.dispSummary;
+            const ct = typeof input.CommandLine === "string" ? input.CommandLine : typeof input.command === "string" ? input.command : "";
+            const at = ct || (api.dispSummary !== api.summary ? (nextOpen || api.summary) : "");
+            argEl.title = at ? at.slice(0, 500) : "";
+          }
           if (/^\//.test(nextOpen)) {
             let openEl = card.querySelector(".tool-open");
             if (!openEl) {
@@ -892,7 +949,7 @@
         const s = subArea();
         s.n++; subLabel();
         const sd = displayToolName(sname, sinput);
-        const sum = summarizeTool(sd, sinput);
+        const sum = toolArgDisplay(sd, sinput, summarizeTool(sd, sinput));
         s.now.textContent = sd + (sum ? " " + sum : "");
         if (!s.box.classList.contains("open")) {          // 收着：只记数据
           const c = LazyCard(sid, sname, sinput, live);
@@ -1073,8 +1130,9 @@
       if (n < 2) return;
       const last = members[n - 1].block;
       const [cls, label] = counts.run ? ["run", t("运行中")] : counts.err ? ["err", t("有失败")] : counts.unknown ? ["unknown", t("状态未知")] : (counts.cancel && !counts.ok) ? ["cancel", t("已取消")] : ["ok", t("完成")];
+      const lastDisp = last.dispSummary != null ? last.dispSummary : toolArgDisplay(last.name, last.input, last.summary);
       const html = `<span class="chev">▶</span><span class="tg-count">${esc(t("{n} 个步骤", { n }))}</span>` +
-        `<span class="tool-arg">${esc(last.name + (last.summary ? " " + last.summary : ""))}</span><span class="tool-state ${cls}">${esc(label)}</span>`;
+        `<span class="tool-arg">${esc(last.name + (lastDisp ? " " + lastDisp : ""))}</span><span class="tool-state ${cls}">${esc(label)}</span>`;
       if (head._html !== html) { head.innerHTML = html; head._html = html; }
     }
     function changed(e) {

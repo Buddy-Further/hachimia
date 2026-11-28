@@ -273,9 +273,41 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.doesNotMatch(css, /#btn-bottom\b/);
   const src19 = fs.readFileSync(new URL("../web/app/19-boot.js", import.meta.url), "utf8");
   assert.doesNotMatch(src19, /#?btn-bottom/);
-  //     (7) 五套外观极细进度条与三栏边框适配：构成纯红不透明 + 右侧 2px 粗墨线，原生有条时隐藏顶栏底边免双线，逐月轨深 90%
+  //     (7) 五套外观极细进度条与三栏边框适配：构成纯红不透明 + 直角 + 有条时隐藏顶栏红斜块 + 右侧 2px 粗墨线，原生有条时隐藏顶栏底边免双线，逐月轨深 90%
   assert.match(css, /html\[data-skin="goucheng"\]\.has-right :is\(#files,#viewer,#git,#term,#term-textview,#browser\)\{border-inline-start:2px solid var\(--gc-ink\)\}/);
   assert.match(css, /html\[data-skin="goucheng"\] #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:var\(--gc-red\);opacity:1\}/);
+  assert.match(css, /html\[data-skin="goucheng"\]:not\(\.pg-on\) body:has\(> #ctxbar:not\(\.hidden\)\) #topbar::after\{display:none\}/);
+  assert.match(css, /html\[data-skin="goucheng"\] #ctxbar #ctxfill\{border-radius:0\}/);
   assert.match(css, /html\[data-skin="native"\]:not\(\.pg-on\) body:has\(> #ctxbar:not\(\.hidden\)\) #topbar\{border-bottom-color:transparent\}/);
   assert.match(css, /html\[data-skin="zhuyue"\] #ctxbar\{background:color-mix\(in srgb,var\(--line\) 90%,transparent\)\}/);
+
+  // 14. 工具调用极简时间线（方案 A）与路径精简回归守卫：
+  //     (a) 折叠态透明零框、展开/预览态成卡、统一矢量箭头与绿色对勾（仅作用于工具与组头，不影响 .agc 子代理汇总）
+  assert.match(css, /--chev-svg:url\("data:image\/svg\+xml/);
+  assert.match(css, /--ok-svg:url\("data:image\/svg\+xml/);
+  assert.match(css, /\.tool\{border:1px solid transparent;border-radius:8px;margin:2px 0;background:transparent;overflow:hidden\}/);
+  assert.match(css, /\.tgroup:not\(\.single\) \.tg-body \.think\{border-inline-start:0;margin:2px 0\}/);
+  assert.match(css, /#chat :is\(\.tg-head,\.tool-head\) > \.tool-state\.ok\{font-size:0\}/);
+  assert.match(css, /@media \(hover:hover\)\{\s*\.tg-head:hover/);
+  assert.doesNotMatch(css, /html\[data-skin="shise"\] :is\(\.tool,\.agc\)\{[^}]*border-radius:16px/);
+  //     (b) 折叠态路径前缀剥离（02-chat-view.js）：实测工作区、/data/data 与 /data/user/0 别名、home ~/ 与 >90 字符长路径还原
+  const src02 = fs.readFileSync(new URL("../web/app/02-chat-view.js", import.meta.url), "utf8");
+  assert.match(src02, /function shortToolArg\(s\)/);
+  assert.match(src02, /function toolArgDisplay\(name, input, summary\)/);
+  const a02 = src02.indexOf("  function shortToolArg(");
+  const b02 = src02.indexOf("  function ToolBlock(", a02);
+  const runArg = new Function("view", "state", "baseToolName", src02.slice(a02, b02) + "\nreturn { shortToolArg, toolArgDisplay };");
+  const mockState = { settings: { workspace: "/data/user/0/ha.chi.mia/files/home/workspace" }, serverStatus: { home: "/data/user/0/ha.chi.mia/files/home" } };
+  const h1 = runArg({ cwd: "/data/user/0/ha.chi.mia/files/home/workspace/hachimia" }, mockState, (n) => n);
+  assert.equal(h1.shortToolArg("/data/user/0/ha.chi.mia/files/home/workspace/hachimia/gateway/web/style.css"), "gateway/web/style.css");
+  assert.equal(h1.shortToolArg("/data/data/ha.chi.mia/files/home/workspace/hachimia/gateway/web/style.css"), "gateway/web/style.css");
+  assert.equal(h1.shortToolArg("/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/x/foo.svg"), "~/.gemini/antigravity-cli/brain/x/foo.svg");
+  assert.equal(h1.shortToolArg("Measure exact text glyph heights"), "Measure exact text glyph heights");
+  // 超长路径被 summarizeTool 裁到 90 字符后，toolArgDisplay 仍能先还原完整路径再剥前缀，完整保留文件名和行号
+  const longPath = "/data/user/0/ha.chi.mia/files/home/workspace/hachimia/gateway/tests/ui-skin-contrast.test.mjs";
+  const clipped = (longPath + ":155-285").slice(0, 90) + "…";
+  assert.equal(h1.toolArgDisplay("read_file", { Path: longPath, StartLine: 155, EndLine: 285 }, clipped), "gateway/tests/ui-skin-contrast.test.mjs:155-285");
+  // 未注入 view/state 时保持原样（兼容离线单测）
+  const h0 = runArg(undefined, undefined, (n) => n);
+  assert.equal(h0.shortToolArg("/synthetic/42"), "/synthetic/42");
 });

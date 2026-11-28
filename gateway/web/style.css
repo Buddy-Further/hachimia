@@ -41,6 +41,8 @@
   --accent-btn:var(--accent);   /* 字压在强调色上的按钮 / 选中块用这个底；默认外观另给深一档（见下） */
   --on-accent:#fff;   /* 强调色底上的字（逐月深色的强调色是白，字得是黑） */
   --mono:"CC Mono",ui-monospace,"Droid Sans Mono","Noto Sans Mono CJK SC",monospace;
+  --chev-svg:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 3.5L10.5 8L6 12.5' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --ok-svg:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.2 8.5L6.5 11.8L12.8 4.6' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   color-scheme:dark;
   --radius:14px;
   --safe-b:env(safe-area-inset-bottom,0px);
@@ -279,12 +281,16 @@ th{background:var(--bg3);color:var(--fg);font-weight:600}
 td{color:var(--fg2)}
 
 /* 思考块 */
-.think{border:0;border-inline-start:2px solid var(--line);border-radius:0;margin:8px 0;background:none}
-.think summary{cursor:pointer;padding:6px 11px;font-size:12px;color:var(--fg3);list-style:none;display:flex;gap:6px;align-items:center;user-select:none}
+.think{border:0;border-inline-start:1.5px solid color-mix(in srgb,var(--fg) 14%,transparent);border-radius:0;margin:8px 0;background:none}
+.think summary{cursor:pointer;padding:5px 10px;font-size:12px;color:var(--fg3);list-style:none;display:flex;gap:8px;align-items:center;user-select:none}
 .think summary::-webkit-details-marker{display:none}
-.think summary::before{content:"▸";transition:transform .15s}
+.think summary::before{
+  content:"";width:14px;height:14px;flex:0 0 14px;background:currentColor;opacity:.7;
+  -webkit-mask:var(--chev-svg) center/13px 13px no-repeat;mask:var(--chev-svg) center/13px 13px no-repeat;
+  transition:transform .16s ease;
+}
 .think[open] summary::before{transform:rotate(90deg)}
-.think .think-body{padding:0 12px 10px;font-size:12.6px;color:var(--fg2);white-space:pre-wrap;
+.think .think-body{padding:2px 12px 10px 32px;font-size:12.6px;color:var(--fg2);white-space:pre-wrap;
   overflow-wrap:anywhere}                     /* 超长无空格串别把排版撑爆 */
 /* 2026-10-16：去掉了这里的 content-visibility:auto（排查滚动冻结时拆的，实测不是它的锅）。
    思考正文本来就只在展开时才进 DOM，用不着它省排版 */
@@ -293,43 +299,83 @@ td{color:var(--fg2)}
   border-radius:8px;padding:5px 10px;font-size:12px}
 .txt{min-width:0}
 
-/* 工具卡片 */
-.tool{border:1px solid var(--tool-line);border-radius:10px;margin:6px 0;background:var(--tool-bg);overflow:hidden}
+/* 工具步骤（方案 A 极简行 / 轻时间线：折叠态零灰砖，与思考过程共用左列纵轴与矢量箭头；仅展开/报错/预览时成卡） */
+.tool{border:1px solid transparent;border-radius:8px;margin:2px 0;background:transparent;overflow:hidden}
 /* 连续的工具调用折成一行摘要（≥2 个时出现），点开看每一步；有待你确认的、失败的、带图片的组自动展开 */
-.tgroup{margin:8px 0}
-.tg-head{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;font:inherit;font-size:12.5px;
-  background:var(--tool-bg);border:1px solid var(--tool-line);border-radius:10px;color:var(--fg2);text-align:start;cursor:pointer}
-.tg-head .chev{color:var(--fg3);font-size:10px;transition:transform .15s}
+.tgroup{margin:6px 0 8px}
+.tg-head{display:flex;align-items:center;gap:8px;width:100%;padding:4px 6px;font:inherit;font-size:12.5px;
+  background:transparent;border:1px solid transparent;border-radius:8px;color:var(--fg2);text-align:start;cursor:pointer}
+.tg-head .chev,.tool-head .chev{
+  color:var(--fg3);font-size:0;width:14px;height:14px;flex:0 0 14px;background:currentColor;opacity:.75;
+  -webkit-mask:var(--chev-svg) center/13px 13px no-repeat;mask:var(--chev-svg) center/13px 13px no-repeat;
+  transition:transform .16s ease;
+}
 .tg-count{color:var(--fg);font-weight:600;flex:0 0 auto}
 .tgroup.single .tg-head{display:none}
 .tgroup:not(.single):not(.open):not(:has(.perm:not(.done),.tool.open,.tool-peek)) .tg-body{display:none}
 .tgroup.open .tg-head .chev,.tgroup:has(.perm:not(.done),.tool.open,.tool-peek) .tg-head .chev{transform:rotate(90deg)}
+/* 展开态的组头：不再重复显示最后一步预览，收成紧凑的「⌄ N 个步骤 ✓」 */
+.tgroup:is(.open,:has(.perm:not(.done))) > .tg-head,
+.tgroup:not(.shut):has(.tool.open,.tool-peek) > .tg-head{width:auto;display:inline-flex;gap:7px;padding:4px 8px 4px 6px;margin-bottom:2px}
+.tgroup:is(.open,:has(.perm:not(.done))) > .tg-head .tool-arg,
+.tgroup:not(.shut):has(.tool.open,.tool-peek) > .tg-head .tool-arg{display:none}
 /* 用户亲手收起的组：图片预览、展开着的卡都不再撑开它；只有待确认的权限卡还能把它摊开 */
 .tgroup.shut:not(.single):not(:has(.perm:not(.done))) .tg-body{display:none}
 .tgroup.shut:not(:has(.perm:not(.done))) .tg-head .chev{transform:none}
-.tg-body>.think,.tg-entry>.think{margin:6px 0}
+.tgroup.shut:not(:has(.perm:not(.done))) > .tg-head{width:100%;display:flex;gap:8px;padding:4px 6px;margin-bottom:0}
+.tgroup.shut:not(:has(.perm:not(.done))) > .tg-head .tool-arg{display:block}
 .tg-page[hidden]{display:none}
 .tg-page{display:block;width:100%;text-align:start}
-.tgroup:not(.single) .tg-body{margin-inline-start:12px;padding-inline-start:8px;border-inline-start:1px solid var(--tool-line)}
-.tool-head{display:flex;align-items:center;gap:8px;padding:7px 10px;font-size:12.5px;cursor:pointer;user-select:none}
+/* 时间线竖线正对 .tg-head 箭头中心（6px padding + 1px border + 7px 半宽 = 14px）；子项左缘全部锁在 9px 纵轴 */
+.tgroup:not(.single) .tg-body{margin-inline-start:13px;padding-inline-start:10px;border-inline-start:1.5px solid color-mix(in srgb,var(--fg) 11%,transparent)}
+.tgroup:not(.single) .tg-body .think{border-inline-start:0;margin:2px 0}
+.tgroup:not(.single) .tg-body .think summary{padding:4.5px 9px;border-radius:8px}
+.tgroup:not(.single) .tg-body .think .think-body{padding:2px 10px 8px 31px}
+.tool-head{display:flex;align-items:center;gap:8px;padding:4.5px 8px;font-size:12.5px;cursor:pointer;user-select:none}
 .tool-name{color:var(--tool);font-weight:600;font-family:var(--mono);font-size:12px;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tool-head:has(.tool-arg:not(:empty)) .tool-name{max-width:45%}
 .tool-arg{color:var(--fg3);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:11.5px}
 .tool-state{font-size:11px;color:var(--fg3);flex:0 0 auto;white-space:nowrap}
 .tool-state.run{color:var(--warn)} .tool-state.ok{color:var(--ok)} .tool-state.err{color:var(--err)} .tool-state.unknown{color:var(--warn)} .tool-state.cancel{color:var(--fg3)}
-.tool-head .chev{color:var(--fg3);font-size:10px;transition:transform .15s}
+:is(.tg-head,.tool-head) > .tool-state.ok{
+  font-size:0;width:14px;height:14px;display:inline-block;vertical-align:middle;background:currentColor;
+  -webkit-mask:var(--ok-svg) center/13px 13px no-repeat;mask:var(--ok-svg) center/13px 13px no-repeat;
+}
 .tool.open .chev{transform:rotate(90deg)}
-.tool-body{display:none;border-top:1px solid var(--tool-sep);padding:8px 10px;background:var(--code-bg)}
+/* 仅桌面有悬停设备给微底，平板触控点击不留残留灰杠 */
+@media (hover:hover){
+  .tg-head:hover,.tgroup:not(.single) .tg-body .think summary:hover,
+  .tool:not(.open):not(:has(> .tool-head > .tool-state.err)) > .tool-head:hover{background:color-mix(in srgb,var(--fg) 4%,transparent);border-radius:8px}
+}
+/* 展开态 / 含图片预览 / 含展开子代理 / 含待授权：自然长成头底一体的完整微边卡，所有皮肤（含逐月浅色）轮廓清晰 */
+.tool:is(.open,:has(.tool-peek,.tool-sub.open,.perm:not(.done))){
+  background:var(--bg);border-color:color-mix(in srgb,var(--fg) 13%,transparent);border-radius:10px;margin:7px 0;
+}
+.tool:is(.open,:has(.tool-peek,.tool-sub.open,.perm:not(.done))) > .tool-head{
+  padding:6.5px 8px;background:color-mix(in srgb,var(--fg) 2.5%,var(--bg));
+}
+/* 报错态：独立轻红底微边高亮，左内边距同为 8px 不错位 */
+.tool:has(> .tool-head > .tool-state.err){
+  background:var(--err-bg);border-color:var(--err-line);border-radius:8px;margin:6px 0;
+}
+.tool:has(> .tool-head > .tool-state.err) > .tool-head{padding:5.5px 8px;background:transparent}
+.tool:has(> .tool-head > .tool-state.err) > .tool-head :is(.tool-name,.chev){color:var(--err)}
+.tool:has(> .tool-head > .tool-state.err) > .tool-head .tool-arg{color:var(--err-fg)}
+.tool-body{display:none;border-top:1px solid color-mix(in srgb,var(--fg) 9%,transparent);padding:9px 12px;background:var(--code-bg)}
 .tool.open .tool-body{display:block}
 .tool-body pre{margin:0;background:transparent;border:0;padding:0;max-height:340px;overflow:auto}
-.tool-sub{border-top:1px solid var(--tool-sep)}
-.ts-head{display:flex;align-items:center;gap:8px;width:100%;padding:5px 10px 5px 18px;background:none;border:0;color:var(--fg2);font-size:12px;text-align:left;cursor:pointer}
-.ts-head .chev{color:var(--fg3);font-size:9px;transition:transform .15s}
+.tool-sub{border-top:1px solid color-mix(in srgb,var(--fg) 9%,transparent)}
+.ts-head{display:flex;align-items:center;gap:8px;width:100%;padding:5px 10px 5px 14px;background:none;border:0;color:var(--fg2);font-size:12px;text-align:left;cursor:pointer}
+.ts-head .chev{
+  color:var(--fg3);font-size:0;width:12px;height:12px;flex:0 0 12px;background:currentColor;opacity:.75;
+  -webkit-mask:var(--chev-svg) center/11px 11px no-repeat;mask:var(--chev-svg) center/11px 11px no-repeat;
+  transition:transform .16s ease;
+}
 .ts-label{flex:0 0 auto;white-space:nowrap}
-.ts-list{display:none;padding:0 8px 6px 18px}
+.ts-list{display:none;padding:0 8px 6px 14px}
 .tool-sub.open .ts-list,.tool-sub:has(.perm:not(.done)) .ts-list{display:block}
 .tool-sub.open .ts-head .chev,.tool-sub:has(.perm:not(.done)) .ts-head .chev{transform:rotate(90deg)}
-.ts-list .tool{margin:4px 0}
+.ts-list .tool{margin:2px 0}
 .ts-text{font-size:13px;border-left:2px solid var(--tool-line);padding:2px 0 2px 10px;margin:6px 0 2px;color:var(--fg2);max-height:320px;overflow:auto}
 .tool-body .lbl{font-size:10.5px;color:var(--fg3);margin:6px 0 3px;letter-spacing:.4px}
 
@@ -2779,6 +2825,10 @@ html[data-skin="goucheng"] #composer-inner:focus-within{border-color:var(--gc-re
 /* 用户气泡、工具卡、子代理卡：方角墨线；气泡多一层小投影 */
 html[data-skin="goucheng"] .msg.user .bubble{border-radius:0;border-width:1.5px;box-shadow:3px 3px 0 var(--gc-hard)}
 html[data-skin="goucheng"] :is(.tool,.agc){border-radius:0}
+html[data-skin="goucheng"] .tgroup:not(.single) .tg-body{border-inline-start:2px solid var(--gc-ink)}
+html[data-skin="goucheng"] .tool:is(.open,:has(.tool-peek,.tool-sub.open,.perm:not(.done))){border:1.5px solid var(--gc-ink);background:var(--bg2)}
+html[data-skin="goucheng"] .tool:is(.open,:has(.tool-peek,.tool-sub.open,.perm:not(.done))) > .tool-head{padding-inline:7.5px;background:var(--bg2)}
+html[data-skin="goucheng"] .tool:is(.open,:has(.tool-peek,.tool-sub.open,.perm:not(.done))) > :is(.tool-body,.tool-sub){border-top-color:var(--gc-ink)}
 html[data-skin="goucheng"] .bubble :is(pre,code,blockquote,table){border-radius:0}
 /* 弹层、菜单、设置、底部面板、整页卡片：零圆角、2px 边、5px 硬投影 */
 html[data-skin="goucheng"] :is(.pop-menu,.set-sheet){border-radius:0;border:2px solid var(--gc-ink);box-shadow:5px 5px 0 var(--gc-hard)}
@@ -2851,8 +2901,10 @@ html[data-skin="shise"] #btn-interject:active{background:var(--ss-pc);color:var(
 /* 用户气泡：主色容器，右下角收小（指向说话的人），字用 on-primary-container */
 html[data-skin="shise"] .msg.user .bubble{border:0;border-radius:20px 20px 6px 20px;color:var(--ss-on-pc)}
 html[data-skin="shise"][dir="rtl"] .msg.user .bubble{border-radius:20px 20px 20px 6px}
-/* 工具卡、子代理卡：AGY 拾色 tonal 卡片，细腻冷调微边提升层次 */
-html[data-skin="shise"] :is(.tool,.agc){border-color:color-mix(in srgb,var(--ss-ov) 45%,transparent);border-radius:16px}
+/* 子代理卡与工具时间线：子代理卡保留 16px tonal 卡片；工具步骤跟随极简时间线，拾色用冷调 --ss-ov 细线与展开框 */
+html[data-skin="shise"] .agc{border-color:color-mix(in srgb,var(--ss-ov) 45%,transparent);border-radius:16px}
+html[data-skin="shise"] .tgroup:not(.single) .tg-body{border-inline-start-color:color-mix(in srgb,var(--ss-ov) 55%,transparent)}
+html[data-skin="shise"] .tool:is(.open,:has(.tool-peek,.tool-sub.open,.perm:not(.done))){border-color:color-mix(in srgb,var(--ss-ov) 70%,transparent)}
 /* blockquote 无底色、只有单侧竖线，不能加 border-radius，否则单侧边框两端会掰成渐细弯弧 */
 html[data-skin="shise"] .bubble :is(pre,table){border-radius:12px}
 /* 工具卡片内部 pre 是无边框无底色滚动区，不吃上面的 12px 圆角裁切 */
@@ -3366,6 +3418,7 @@ html[dir="rtl"] #perm-menu button{text-align:right}
 #chat .tool-name{font-size:calc(var(--fs-chat)*.828)}
 #chat .tool-arg{font-size:calc(var(--fs-chat)*.793)}
 #chat .tool-state{font-size:calc(var(--fs-chat)*.759)}
+#chat :is(.tg-head,.tool-head) > .tool-state.ok{font-size:0}
 /* L.9 辅助文字对比度：深色主题提亮到 ≥4.5:1，浅色主题压深；自定义皮肤自己定义 --fg3，不受影响 */
 :root{--fg3:#8a857a}
 html[data-theme="light"]{--fg3:#6f6a60}
@@ -3375,9 +3428,11 @@ html[data-skin="shise"] #ctxbar{background:color-mix(in srgb,var(--ss-ov) 32%,tr
 html[data-skin="zhuyue"] #ctxbar{background:color-mix(in srgb,var(--line) 90%,transparent)}
 html[data-skin="goucheng"] #ctxbar{background:var(--bg3)}
 html[data-skin="native"]:not(.pg-on) body:has(> #ctxbar:not(.hidden)) #topbar{border-bottom-color:transparent}
+html[data-skin="goucheng"]:not(.pg-on) body:has(> #ctxbar:not(.hidden)) #topbar::after{display:none}
 #ctxbar::after{content:"";position:absolute;left:0;right:0;top:-6px;height:16px}
 #ctxbar #ctxfill{border-radius:0 1.5px 1.5px 0}
 html[dir="rtl"] #ctxbar #ctxfill{border-radius:1.5px 0 0 1.5px}
+html[data-skin="goucheng"] #ctxbar #ctxfill{border-radius:0}
 #ctxbar:not(.warn):not(.danger) #ctxfill{opacity:.78}
 html[data-skin="native"] #ctxbar:not(.warn):not(.danger) #ctxfill,
 html[data-skin="qiusuo"] #ctxbar:not(.warn):not(.danger) #ctxfill{background:var(--accent)}
@@ -3478,6 +3533,9 @@ html[dir="rtl"] #ctxbar:is(.warn,.danger) #ctxtxt{background:linear-gradient(270
 /* RTL：命令参数 / 路径按 LTR 排；标题用 start */
 .ts-head,.bubble .hook-ctx{text-align:start}
 html[dir="rtl"] :is(.tool-arg,.perm-path,.missing-img){direction:ltr;text-align:left;unicode-bidi:isolate}
+html[dir="rtl"] :is(.tg-head .chev,.tool-head .chev,.ts-head .chev,.think summary::before){transform:scaleX(-1)}
+html[dir="rtl"] :is(.tgroup.open .tg-head .chev,.tgroup:has(.perm:not(.done),.tool.open,.tool-peek) .tg-head .chev,.tool.open .chev,.tool-sub.open .ts-head .chev,.tool-sub:has(.perm:not(.done)) .ts-head .chev,.think[open] summary::before){transform:rotate(90deg)}
+html[dir="rtl"] .tgroup.shut:not(:has(.perm:not(.done))) .tg-head .chev{transform:scaleX(-1)}
 
 /* 项目记忆纯只读弹窗 */
 .pj-mem-note{margin:2px 2px 10px}
