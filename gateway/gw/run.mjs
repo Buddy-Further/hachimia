@@ -378,6 +378,7 @@ export function feedAcpWindow({ model: modelId, contextWindow, provider }) {
 export async function startRun(item) {
   const { sid0, pdef0, P } = pickProvider(item);
   const KEY = keyOf(P);
+  const startedAt = Date.now();
   const run = {
     id: item.id,
     text: item.message,
@@ -387,7 +388,8 @@ export async function startRun(item) {
     follow: item.follow,
     cid: item.cid,
     auto: item.auto || null,           // "idle" = 网关自己发起的空闲压缩（界面画成系统提示，不发通知）
-    startedAt: Date.now(),
+    startedAt,
+    lastEvAt: startedAt,
     child: null, aborted: false, ended: false, preSpawn: true,
     provider: P.id,                    // 这一轮用的那家：记 token、删接口前查占用都看它
     log: [], pend: null, pendTimer: null,

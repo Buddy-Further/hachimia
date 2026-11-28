@@ -1,4 +1,4 @@
-import { LIVE } from "./config.mjs";
+import { LIVE, log } from "./config.mjs";
 import { RUNS } from "./runs.mjs";
 import { NEXT, sendJson, uiTag, writePaced } from "./http.mjs";
 import { flushPend, replayableRuns, snapshot } from "./queue.mjs";
@@ -54,7 +54,22 @@ function busWrite(res, line) {
     res.write(typeof line === "string" ? Buffer.from(line) : line);
   } catch { BUS.clients.delete(res); }
 }
-if (LIVE) setInterval(() => { for (const c of BUS.clients) busWrite(c, 'data: {"type":"hb"}\n\n'); }, 15000).unref();
+if (LIVE) setInterval(() => { for (const c of BUS.clients) busWrite(c, 'data: {"type":"hb"}\n\n'); }, 10000).unref();
+const BUS_WHY_RE = /^(stall|lag|boot|connecting|vis)$/;
+// 诊断日志按 why 做 10s 限频聚合，避免异常重连循环同步写盘冲刷 gateway.log（同 http.mjs 404 节流口径）
+const sseLogGate = new Map();
+function logSseRecover(key, msg) {
+  if (!LIVE) return;
+  const now = Date.now();
+  const st = sseLogGate.get(key) || { at: 0, n: 0 };
+  if (now - st.at > 10e3) {
+    log(`${msg}${st.n ? `（此前 10 秒内另有 ${st.n} 次同类重连）` : ""}`);
+    st.at = now; st.n = 0;
+  } else {
+    st.n++;
+  }
+  sseLogGate.set(key, st);
+}
 // 篡改留痕（tamper.mjs）：有新的就推给界面，界面提示一次，点「知道了」回 /api/tamper/ack
 onTamper((list) => publish({ type: "tamper", tamper: list }));
 
@@ -76,14 +91,23 @@ export async function routeBus(req, res, u, p) {
     for (const r of RUNS.values()) flushPend(r);
     const first = BUS.ring[0];
     const resume = since >= 0 && since <= BUS.seq && (since === BUS.seq || (first && first.seq <= since + 1));
+    const catchupLines = [];
+    if (resume) for (const r of BUS.ring) if (r.seq > since) catchupLines.push(r.line);
+    const catchup = catchupLines.length;
+    const rawWhy = String(u.searchParams.get("why") || "");
+    const why = BUS_WHY_RE.test(rawWhy) ? rawWhy : "";
+    if (why === "stall" || why === "lag" || why === "boot" || why === "connecting" || (resume && catchup >= 5)) {
+      const k = why || "resume";
+      logSseRecover(k, `[sse] 恢复重连 why=${k} resume=${resume} catchup=${catchup} seq=${since}->${BUS.seq}`);
+    }
     // 要补发的先按条取成快照（这一刻的样子；之后的增量走下面的队列），再按对端的接收速度逐条写：
     // 以前拼成一整个字符串一次写出，整轮重放几十 MB 时就是双份内存，对端不收还全堆在缓冲里（审查 v0513b 低-4）
-    const head = "retry: 1500\n\n" + `data: ${JSON.stringify({ type: "hello", boot: BOOT, resume, uiTag: uiTag(), ...snapshot() })}\n\n`;
+    const head = "retry: 1500\n\n" + `data: ${JSON.stringify({ type: "hello", boot: BOOT, busSeq: BUS.seq, resume, ...(resume ? { catchup } : {}), uiTag: uiTag(), ...snapshot() })}\n\n`;
     const tail = `id: ${BOOT}.${BUS.seq}\ndata: {"type":"sync"}\n\n`;
     let lines;
     if (resume) {
       lines = [head];
-      for (const r of BUS.ring) if (r.seq > since) lines.push(r.line);
+      for (const l of catchupLines) lines.push(l);
       lines.push(tail);
     } else {
       // 续不上（网关重启过 / 断得太久）：把正在跑的每一轮从头重放（前端按会话自己认领）。
@@ -127,7 +151,7 @@ export async function routeBus(req, res, u, p) {
     req.on("close", () => BUS.clients.delete(res));
     return;
   }
-  if (req.method === "GET" && p === "/api/state") return sendJson(res, 200, snapshot());
+  if (req.method === "GET" && p === "/api/state") return sendJson(res, 200, { ...snapshot(), busBoot: BOOT, busSeq: BUS.seq });
   if (req.method === "POST" && p === "/api/tamper/ack") {
     tamperAck(u.searchParams.get("id"));
     return sendJson(res, 200, { ok: true, tamper: tamperPending() });

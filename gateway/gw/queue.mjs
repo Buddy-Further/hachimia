@@ -341,6 +341,7 @@ function restoreQueue(queued) {
 // 逐字增量太碎：攒 40ms 合成一条再发，其它事件到来前先冲掉，保证顺序不乱
 export function runEmit(run, ev) {
   if (run.ended) return;
+  run.lastEvAt = Date.now();
   ev.runId = run.id;
   if (run.sessionId && !ev.sessionId) ev.sessionId = run.sessionId;
   if (ev.type === "delta" || ev.type === "text_delta" || ev.type === "thinking_delta") {
@@ -356,7 +357,7 @@ export function runEmit(run, ev) {
 export function flushPend(run) {
   if (run.pendTimer) { clearTimeout(run.pendTimer); run.pendTimer = null; }
   const p = run.pend; run.pend = null;
-  if (p) { record(run, p); publish(p); }
+  if (p) { if (!run.ended) run.lastEvAt = Date.now(); record(run, p); publish(p); }
 }
 /** 记进 run.log 的工具入参：长字符串截到 LOG_STR_MAX。实时推送的事件照旧带全文，只有断线重放看到截短的（标 inputCut）。
  *  以前 Write / Edit 的全文原样留着，一轮写几十个大文件就是几十上百 MB 常驻，重连时再复制一份（0.6.9 审计 195-T.3） */

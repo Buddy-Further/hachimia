@@ -249,9 +249,10 @@
         `${t("工作区")}   ${s.workspace}`;
       if (es && !srv.connected) {
         // SSE 断了但 HTTP 还通：这里以前画成「就绪」，把「正在重连」盖掉（0.6.9 审计 195-BB.2）。
-        // 同时用 /api/state 补一份快照，别让徽标、权限条、工具卡冻结在断线前
+        // 同时经统一对账入口补一份快照，带序号/版本守卫避免迟到 HTTP 覆写更新的 SSE 状态
         setStatus(t("连接中断，重连中…（后台继续生成）"), "warn");
-        api("/api/state").then(applyState).catch(() => {});
+        if (typeof syncStateAndReconcile === "function") syncStateAndReconcile();
+        else api("/api/state").then(applyState).catch(() => {});
       } else if (!s.busy) {
         // 官方账户实际没登录（或上次问到时没登）就别再说「就绪」：一发消息就失败（0.6.9 审计 195-G.3）
         setStatus(needLogin ? t("需要登录账户") : s.ready && s.hasKey ? t("就绪") : s.hasKey ? t("运行时缺失") : t("需要配置密钥"),
@@ -265,6 +266,10 @@
         srv.foreign = true;
         clearTimeout(busWatch); busWatch = 0;
         if (es) { try { es.close(); } catch {} es = null; }
+        if (typeof busOpenAt === "number") busOpenAt = 0;
+        if (typeof clearBusLag === "function") clearBusLag();
+        if (typeof clearResumeTail === "function") clearResumeTail();
+        if (typeof resetReplayState === "function") resetReplayState();
         clearStatusRetry();
         $("status-box").textContent = t("请在应用里打开");
         setStatus(t("请在应用里打开"), "warn");

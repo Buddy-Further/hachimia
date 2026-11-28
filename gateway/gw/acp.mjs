@@ -4620,6 +4620,7 @@ export async function runAcpTurn({
           // run_tokens 没有对应的轮次视图，不往外推；模式变化要记回 entry，下一轮复用才认。
           if (IDLE_STATE_KINDS.has(kind)) {
             entry.lastUsed = Date.now();
+            if (entry.idleRun) entry.idleRun.lastEvAt = entry.lastUsed;
             const st = {
               usage: entry.lastUsage || null,
               permMode: entry.permMode,
@@ -4697,6 +4698,7 @@ export async function runAcpTurn({
             };
             const bgEmit = (ev) => {
               const fullEv = { ...ev, runId, sessionId: activeSessionId };
+              if (entry.idleRun) entry.idleRun.lastEvAt = Date.now();
               pushIdleLog(fullEv);
               publish(fullEv);
             };
@@ -4772,7 +4774,7 @@ export async function runAcpTurn({
             entry.idleBurstActive = true;
             const curBgList = [...entry.bgTasks.values()];
             const idleRunObj = {
-              id: runId, cid: null, text: "", sessionId: activeSessionId, follow: null, startedAt,
+              id: runId, cid: null, text: "", sessionId: activeSessionId, follow: null, startedAt, lastEvAt: startedAt,
               perms: [], idle: false, sealed: false, bg: curBgList.length, bgList: curBgList, auto: "bg", permMode: entry.permMode || null,
             };
             // 非枚举 log 供 SSE !resume 重连重放（bus.mjs -> queue.mjs replayableRuns），避免污染 snapshot() JSON 体积
@@ -4782,7 +4784,9 @@ export async function runAcpTurn({
             pushIdleLog(startEv);
             publish(startEv);
           } else {
-            idleBurst.lastUpdateAt = Date.now();
+            const nowAt = Date.now();
+            idleBurst.lastUpdateAt = nowAt;
+            if (entry.idleRun) entry.idleRun.lastEvAt = nowAt;
           }
           translateAcpUpdate(params, idleBurst.state, idleBurst.emit);
           scheduleIdleFlush();
