@@ -159,8 +159,16 @@ function accept(cur, filter) {
   for (const rel of keys) {
     if (filter && !filter(rel)) continue;
     const f = cur.get(rel);
-    if (f) { REC.files[rel] = f.h; if (f.mode != null) REC.modes[rel] = f.mode; else delete REC.modes[rel]; putCopy(rel, f); }
-    else { delete REC.files[rel]; delete REC.modes[rel]; try { fs.rmSync(path.join(STORE(), keyName(rel)), { force: true }); } catch {} }
+    if (f) {
+      REC.files[rel] = f.h;
+      if (f.mode != null) REC.modes[rel] = f.mode; else delete REC.modes[rel];
+      putCopy(rel, f);
+      for (const snap of SNAP.values()) snap.set(rel, f.h);
+    } else {
+      delete REC.files[rel]; delete REC.modes[rel];
+      try { fs.rmSync(path.join(STORE(), keyName(rel)), { force: true }); } catch {}
+      for (const snap of SNAP.values()) snap.delete(rel);
+    }
     ATTR.delete(rel); SEEN.delete(rel);
   }
   trimCopies();

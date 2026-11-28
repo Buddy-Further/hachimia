@@ -2427,7 +2427,7 @@ export function persistAcpTurn({ cwd, sessionId, userText, assistantText, thinki
 }
 
 const ACP_ENV_KEY_VARS = [
-  "GOOGLE_GEMINI_BASE_URL", "AGY_ADC_AUTH",
+  "GOOGLE_GEMINI_BASE_URL",
   "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
   "CCAPP_PRIV_SESS",
 ];
@@ -2894,7 +2894,8 @@ export async function runAcpTurn({
   let reused = false;
   if (keepAlive && activeSessionId) {
     const hit = ACP_POOL.get(activeSessionId);
-    if (hit && !hit.busy && !hit.client.closed && hit.key === pKey) {
+    const hitAlive = hit && !hit.busy && !hit.client.closed && (!hit.client.child || (hit.client.child.exitCode === null && hit.client.child.signalCode === null));
+    if (hitAlive && hit.key === pKey) {
       // 复用前先停掉空闲期后台命令补唤醒监听器并冲刷已收到的后台唤醒回报（不重挂监听器），确保顺序不交叉
       try { hit.clearBgWatch?.(); } catch {}
       try { hit.flushIdle?.(true); } catch {}
@@ -3122,6 +3123,7 @@ export async function runAcpTurn({
   try {
     if (!reused) {
       const coldInit = async () => {
+        if (run?.aborted) throw new Error("aborted before spawn");
         if (typeof syncSettings === "function") await syncSettings();
         if (run?.aborted) throw new Error("aborted before spawn");
         client = createAcpClient({
@@ -4166,7 +4168,18 @@ export async function runAcpTurn({
 
       client.setHandlers({
         onStderr: (s) => { const line = s.trim(); if (line && !isBenignStderr(line)) log(`[agy-acp! idle] ${line.slice(0, 200)}`); },
-        onClose: () => { try { clearBgWatch(); } catch {} try { flushIdle(true); } catch {} },
+        onClose: () => {
+          try { clearBgWatch(); } catch {}
+          try { flushIdle(true); } catch {}
+          try {
+            if (ACP_POOL.get(activeSessionId) === entry) {
+              if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
+              clearAllBgExpiryTimers(poolScope);
+              if (entry.bgTasks?.size) { entry.bgTasks.clear(); onBgChange?.([]); }
+              ACP_POOL.delete(activeSessionId);
+            }
+          } catch {}
+        },
         onNotification: (method, params) => {
           if (method !== "session/update") return;
           if (params?.sessionId && activeSessionId && String(params.sessionId) !== String(activeSessionId)) return;
@@ -4363,6 +4376,10 @@ export async function runAcpTurn({
       const armIdleGc = () => {
         entry.idleTimer = setTimeout(() => {
           if (ACP_POOL.get(activeSessionId) === entry && !entry.busy) {
+            if (entry.client.closed || (entry.client.child && (entry.client.child.exitCode !== null || entry.client.child.signalCode !== null))) {
+              closeAcpSession(activeSessionId);
+              return;
+            }
             // 先对账已完工的子代理，避免幽灵子代理永久拖住空闲回收（C-09）
             let gcBgChanged = false;
             if (entry.bgTasks?.size > 0 && pruneExpiredBgTasks(poolScope, entry.bgTasks)) gcBgChanged = true;
@@ -4407,7 +4424,9 @@ export async function runAcpTurn({
       // 覆盖会把旧 entry 的 idleTimer 回收守卫顶掉，旧进程成孤儿。本轮进程不进池，直接销毁；
       // 闲置的旧 entry 则先关再登记，池里永远只留一个进程。
       const prev = ACP_POOL.get(activeSessionId);
-      if (prev && prev !== entry && prev.busy) {
+      if (entry.client.closed || (entry.client.child && (entry.client.child.exitCode !== null || entry.client.child.signalCode !== null))) {
+        destroyClient();
+      } else if (prev && prev !== entry && prev.busy) {
         log(`[agy-acp] 会话 ${activeSessionId.slice(0, 8)} 旧轮仍在跑，本轮进程不进池、直接销毁`);
         destroyClient();
       } else {

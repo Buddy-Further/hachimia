@@ -187,7 +187,7 @@ public class GatewayService extends Service {
                             // 界面开着就是用户在用它：把「跑完就停」作罢。闹钟 / 粘性重建拉起时界面恰好开着、之后按 Home
                             // 退到后台（没划掉）也不会被当成空闲退出（0.6.9 审计 13-01）
                             if (MainActivity.appForeground()) closeWhenIdle = false;
-                            // 划掉时在跑的任务跑完了：连着三次（约 6 秒）都空闲才停，免得撞上队列里下一条、/goal 下一轮开跑前的空档
+                            // 划掉时在跑的任务跑完了：连着三次（约 6 秒）都空闲才停，免得撞上队列里下一条或空闲自动压缩的空档
                             if (idleGrace > 0) { idleGrace--; idle = 0; }
                             else idle = closeWhenIdle && !busy() ? idle + 1 : 0;
                             if (idle >= 3) {
@@ -862,15 +862,19 @@ public class GatewayService extends Service {
     static void writeGatewayPid(File files, int pid, long startTime) {
         if (files == null || pid <= 0 || startTime <= 0) return;
         File dst = new File(files, GW_PID_FILE);
-        File tmp = new File(files, GW_PID_FILE + ".tmp");
+        File tmp = null;
         byte[] data = (pid + ":" + startTime + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         try {
-            java.nio.file.Files.write(tmp.toPath(), data);
-            if (!tmp.renameTo(dst)) {
-                java.nio.file.Files.write(dst.toPath(), data);
-                tmp.delete();
+            tmp = File.createTempFile(GW_PID_FILE + ".", ".tmp", files);
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                out.write(data);
+                out.getFD().sync();
             }
-        } catch (Exception ignored) {}
+            Os.rename(tmp.getPath(), dst.getPath());
+        } catch (Exception e) {
+            Log.w(TAG, "原子写入网关 PID 失败: " + e.getMessage());
+            if (tmp != null) tmp.delete();
+        }
     }
 
     static long[] readGatewayPid(File files) {

@@ -732,7 +732,9 @@ export function compRecords() {
   const out = new Map(), dk = devkitIdentity();
   try {
     for (const f of fs.readdirSync(COMP_DIR)) if (f.endsWith(".json")) {
-      const id = f.slice(0, -5), r = compRecord(id);
+      const id = f.slice(0, -5);
+      if (RETIRED_COMPONENTS.has(id)) continue;
+      const r = compRecord(id);
       // installing 也算：记录已经写下了它要用的文件，别的组件/模块卸载时不能当它不存在（0.6.9 审计 #185）
       if (r && (r.state === "ok" || r.state === "installing") && dk && r.base === dk.sha256) out.set(id, r);
       else if (!r) {
@@ -1107,7 +1109,7 @@ async function sweepRecover() {
 async function retireLegacyComponents() {
   if (!COMP_DIR || !PREFIX) return;
   const srvDir = path.join(CFG.home, ".cccodroid", "services");
-  const dk = devkitIdentity();
+  const bridgeKitDir = path.join(CFG.home, ".local", "share", "ccr-bridge-kit");
   for (const id of RETIRED_COMPONENTS) {
     const recFile = compRecFile(id);
     const legacyFiles = [
@@ -1123,19 +1125,27 @@ async function retireLegacyComponents() {
     const hasStage = (() => {
       try { return fs.readdirSync(stageBase).some((n) => n === id || stageMineRe.test(n)); } catch { return false; }
     })();
-    if (!legacyFiles.some(existsNoFollow) && !hasStage) continue;
+    const hasBridgeKit = id === "openai-bridge" && existsNoFollow(bridgeKitDir);
+    if (!legacyFiles.some(existsNoFollow) && !hasStage && !hasBridgeKit) continue;
+    let mcpName = "";
     try {
       await compFsExclusive(async () => {
-        try {
-          const st = fs.lstatSync(recFile);
-          if (st.isFile() && !st.isSymbolicLink()) {
-            const { rec } = compRecordInfo(id);
-            if (rec && rec.id === id && compOnDevkit(rec, dk)) await compRemoveFiles(id, rec);
-          }
-        } catch (e) { if (e.code !== "ENOENT") throw e; }
+        const { exists, rec } = compRemovalRecord(id);
+        if (exists && rec) {
+          mcpName = typeof rec.mcp === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(rec.mcp) ? rec.mcp : "";
+          await compRemoveFiles(id, rec);
+        }
         for (const f of legacyFiles) { try { unlinkNoFollow(f); } catch {} }
         await compClearStage(id);
+        if (hasBridgeKit) {
+          try {
+            const st = fs.lstatSync(bridgeKitDir);
+            if (st.isSymbolicLink()) fs.unlinkSync(bridgeKitDir);
+            else fs.rmSync(bridgeKitDir, { recursive: true, force: true });
+          } catch {}
+        }
       });
+      if (mcpName) { try { await removeMcp(mcpName); } catch {} }
       log(`[comp] 已清理下线组件 ${id} 的遗留记录`);
     } catch (e) {
       log(`[comp] 清理下线组件 ${id} 遗留记录失败：${e.message}`);

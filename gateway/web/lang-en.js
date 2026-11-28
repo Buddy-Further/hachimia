@@ -614,8 +614,6 @@ window.I18N_DICT.en = {
   "没有这家厂商": "No such provider",
   "账户登录不用测密钥，看登录状态即可": "Account sign-in has no key to test — check the sign-in status instead",
   "还没填密钥": "No key entered yet",
-  "密钥有效（{how}，{n} 个模型）": "Key is valid ({how}, {n} models)",
-  "密钥有效（{how}）": "Key is valid ({how})",
   "连不上：{err}": "Can't connect: {err}",
   "不是 zip 文件": "Not a zip file",
   "zip 目录损坏": "The zip directory is corrupted",
@@ -2705,7 +2703,6 @@ window.I18N_DICT.en = {
   "这个版本没有原生层，只记 CPU 时间（电量、亮屏、前台时长要 hachimia）。": "This build has no native layer and only records CPU time (battery, screen-on and foreground time come from hachimia).",
   "默认模型名（必填，如 gemini-3.8-flash）": "Default model name (required, e.g. gemini-3.8-flash)",
   "模型清单地址（选填；Gemini 端点会自动探测 /v1beta/models）": "Model list URL (optional; Gemini endpoints auto-probe /v1beta/models)",
-  "上下文窗口（选填，token 数，如 1m；不填按默认算）": "Context window (optional, in tokens, e.g. 1m; leave empty for the default)",
   "更多模型（选填，每行一个；名字后面可空一格写窗口，如 gemini-4-neon 1m）": "More models (optional, one per line; you may put the window after the name, separated by a space, e.g. gemini-4-neon 1m)",
   "图片随消息一起发（兼容）：模型看不懂附图时勾选，附图会直接作为多模态块随消息发送。": "Send images with the message (compat): check this when the model cannot read attached images; attachments are then sent directly as multimodal blocks with the message.",
   "正在运行 Antigravity 诊断…": "Running Antigravity diagnostics…",
@@ -2919,11 +2916,16 @@ window.I18N_DICT.en = {
   "该接口在纯 Antigravity 模式下不可用，请重新选择接口": "This provider is not available in pure Antigravity mode; please select another provider.",
   "上下文 {used} / 压缩线 {line} · 轮末压缩": "Context {used} / compact at {line} · after turn",
   "上下文 {used} / 压缩线 {line} · 压缩中…": "Context {used} / compact at {line} · compacting…",
-
-  // ── Wave 1：精简官方厂商与提示语 ──
+// ── Wave 1：精简官方厂商与提示语 ──
   "检测到旧接口（{from}）已下线，已自动切回 {name}。": "Legacy provider ({from}) has been retired; switched back to {name}.",
   "通过 <code>GOOGLE_GEMINI_BASE_URL</code> + <code>GEMINI_API_KEY</code> 驱动官方 <code>agy</code> CLI。": "Drives the official <code>agy</code> CLI via <code>GOOGLE_GEMINI_BASE_URL</code> + <code>GEMINI_API_KEY</code>.",
   "该组件已下线": "This component has been retired",
   "只支持内置的 Google / Gemini 接口": "Only built-in Google / Gemini providers are supported",
   "纯 Antigravity 模式已下线旧接口（{id}），请改用 Google 登录或 Gemini 接口。": "Legacy provider ({id}) has been retired in Antigravity-only mode. Switch to Google sign-in or a Gemini endpoint.",
+  "上下文窗口（选填，token 数，如 1m；不知道就留空）": "Context window (optional tokens, e.g. 1m; leave empty if unknown)",
+  "密钥有效（模型清单，{n} 个模型）": "Key works (model list, {n} models)",
+  "密钥有效（模型清单）": "Key works (model list)",
+  "密钥有效（试发一条消息）": "Key works (test message)",
+  "密钥无效或与线路不匹配：{msg}": "Invalid key or endpoint mismatch: {msg}",
+  "服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题：{msg}": "Server denied access (403) — likely region, network, or firewall restriction rather than the key: {msg}",
 };

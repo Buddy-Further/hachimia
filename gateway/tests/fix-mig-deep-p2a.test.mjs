@@ -11,13 +11,17 @@ import http from "node:http";
 import { CFG, PATHS } from "../gw/config.mjs";
 import { NEXT } from "../gw/http.mjs";
 
+const provFile = path.join(CFG.home, "ccapp-providers.json");
+const provBefore = fs.existsSync(provFile) ? fs.readFileSync(provFile, "utf8") : null;
 const tmpRoot = fs.mkdtempSync(path.join(CFG.home, "fix-mig-deep-p2a-"));
-after(() => {
+after(async () => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
   try { fs.rmSync(path.join(CFG.home, ".config", "gcloud"), { recursive: true, force: true }); } catch {}
   for (const d of [".gemini", ".config/antigravity", ".antigravity"]) {
     try { fs.rmSync(path.join(CFG.home, d), { recursive: true, force: true }); } catch {}
   }
+  try { if (provBefore === null) fs.rmSync(provFile, { force: true }); else fs.writeFileSync(provFile, provBefore); } catch {}
+  try { (await import("../gw/providers.mjs")).applyProvider(); (await import("../gw/models.mjs")).dropModelCache(); } catch {}
 });
 
 async function serve(route) {

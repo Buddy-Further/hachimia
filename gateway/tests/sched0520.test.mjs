@@ -17,6 +17,8 @@ const { _schedForTest: S } = await import("../gw/sched.mjs");
 const { QUEUE, START_GUARDS } = await import("../gw/queue.mjs");
 const { RUNS, maxParallel } = await import("../gw/runs.mjs");
 
+const provFile = path.join(CFG.home, "ccapp-providers.json");
+const provBefore = fs.existsSync(provFile) ? fs.readFileSync(provFile, "utf8") : null;
 const srv = http.createServer(async (req, res) => { const u = new URL(req.url, "http://x"); await routeProviders(req, res, u, u.pathname); });
 await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
 const api = await (await fetch(`http://127.0.0.1:${srv.address().port}/api/providers/save`, { method: "POST", body: JSON.stringify({ id: "gemini-custom", baseUrl: "https://s0520.invalid", apiKey: "k-fixture", defaultModel: "m" }) })).json();
@@ -26,10 +28,12 @@ PROJECTS.push({ id: "s0520p", name: "s0520", path: dir, model: "", effort: "", p
 const fake = [];
 for (let i = 0; i < maxParallel(); i++) { const id = "s0520-busy" + i; fake.push(id); RUNS.set(id, { id, text: "", startedAt: Date.now(), log: [], idle: false, ended: false, lane: "x:" + i }); }
 const allow0 = S.DB.allowLogin;
-after(() => {
+after(async () => {
   S.DB.allowLogin = allow0;
   for (const id of fake) RUNS.delete(id);
   PROJECTS.splice(PROJECTS.findIndex((p) => p.id === "s0520p"), 1);
+  try { if (provBefore === null) fs.rmSync(provFile, { force: true }); else fs.writeFileSync(provFile, provBefore); } catch {}
+  try { (await import("../gw/providers.mjs")).applyProvider(); } catch {}
   srv.close();
 });
 const mk = (id, sid) => { const t = { id, name: id, prompt: "做事", on: true, freq: { kind: "once" }, nextAt: null, busy: "run", session: "same", lastSid: sid, projectId: "s0520p", perm: "read" }; S.DB.tasks.push(t); return t; };

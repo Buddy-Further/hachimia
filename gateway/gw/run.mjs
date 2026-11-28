@@ -136,7 +136,7 @@ export function execIntent(item, ctx) {
   const { sid0, pdef0, P } = ctx || pickProvider(item);
   // 模型 / 思考强度的取值顺序：本次请求指定（定时任务）→ 新会话首条带来的选择（pin）→ 这个会话单独选过的
   // → 项目默认 → 全局默认（设置页）→ 该厂商自己的默认。选过的 "" 表示「接口默认」，也算选过
-  // ⚠️ 不能回落到 CFG.model：那是全局兜底（deepseek-flash），只有内置厂商能碰。
+  // ⚠️ 不能回落到 CFG.model：那是全局兜底（gemini-3.8-flash），只有内置厂商能碰。
   // 首条带来的接口和会话现在的不是同一家时，会话记下的模型名不作数
   const own0 = sessModel(sid0), pin = item.pin || {};
   const itemProvRetired = !!(item.provider && isLegacyRetiredProvider(item.provider));
@@ -407,18 +407,28 @@ export async function startRun(item) {
     log(`⌘ 本地命令 /${local[1]}`);   // 参数不记：诊断包说了不含消息内容（审查 v0.5.20 08-001）
     return handleLocalCommand(local[1], (local[2] || "").trim(),
       async (text, cmd) => {
-        const resEnd = endRun(run, { localCommand: cmd || local[1], resultText: text, durationMs: 0, costUsd: 0 });
-        // 用户通过 /autocompact <n> 设了压缩线且当前会话上下文已超线：ACP 模式下立即自动排一次 /compact
+        // 先读取当前上下文再释放 RUNS 槽位，避免 await 期间 pump() 抢先放出后续排队消息并丢失执行 Pin（Meta-Rule C）
         const acLine = (cmd === "autocompact" || local[1] === "autocompact") && (local[2] || "").trim() ? effectiveAutoCompact() : null;
+        let curCtx = 0;
         if (acLine && run.sessionId && autocompactImmediateApplies(P)) {
           try {
             const sf = findSessionFile(run.sessionId);
-            const curCtx = sf ? await latestContextTokens(sf.file) : 0;
-            if (curCtx >= acLine) {
-              log(`🗜 /autocompact 立即触发压缩：会话 ${run.sessionId.slice(0, 8)} 当前 ${curCtx} ≥ 压缩线 ${acLine}`);
-              enqueue({ message: "/compact", sessionId: run.sessionId, auto: "autocompact", front: true });
-            }
+            curCtx = sf ? await latestContextTokens(sf.file) : 0;
           } catch {}
+        }
+        const resEnd = endRun(run, { localCommand: cmd || local[1], resultText: text, durationMs: 0, costUsd: 0 });
+        if (acLine && !run.aborted && curCtx >= acLine) {
+          log(`🗜 /autocompact 立即触发压缩：会话 ${run.sessionId.slice(0, 8)} 当前 ${curCtx} ≥ 压缩线 ${acLine}`);
+          enqueue({
+            message: "/compact",
+            sessionId: run.sessionId,
+            auto: "autocompact",
+            front: true,
+            internal: true,
+            provider: P.id,
+            permissionMode: run.permMode || item.permissionMode || SETTINGS.permissionMode,
+            projectId: item.projectId || null,
+          });
         }
         return resEnd;
       }, run.sessionId, () => run.aborted);
@@ -805,7 +815,7 @@ export async function startRun(item) {
   } else {
     run.giveNotesBack = null;
   }
-  if (!isCmd && acpRes.ok && !run.aborted) {
+  if (!isSlashCmd && acpRes.ok && !run.aborted) {
     settlePathNote(run.sessionId, run.paths);
   }
   if (run.sessionId) {

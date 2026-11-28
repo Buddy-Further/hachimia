@@ -12,7 +12,7 @@ import { UC_SEALED, ucPending } from "./userconf.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
 import { publish } from "./bus.mjs";
 import { agyCmd, agyEnv, claudeBlocked, currentModelInfo, isGeminiApiKey, killTree, stripAgyGlog } from "./claude.mjs";
-import { ACP_PROTOCOL_VERSION, createAcpClient } from "./acp.mjs";
+import { ACP_PROTOCOL_VERSION, createAcpClient, withAgySettingsLock } from "./acp.mjs";
 import { sealed } from "./edition.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER, hasAcpKeyChannel, keyOf } from "./providers.mjs";
@@ -311,53 +311,56 @@ export async function ask(prompt, o = {}) {
   const agyPrompt = Buffer.byteLength(`-p=${rawAgyPrompt}`, "utf8") > AGY_ARG_HARD_CAP
     ? trimUtf8Bytes(rawAgyPrompt, AGY_ARG_HARD_CAP - 3)
     : rawAgyPrompt;
-  const env = own ? agyEnv() : agyEnv({ model: o.model || "", provider: P });
   if (AGY_PRINT_INELIGIBLE && P?.login) {
-    return askViaAcpOneShot(agyPrompt, { env, provider: P, model: o.model || "", own });
+    return askViaAcpOneShot(agyPrompt, { provider: P, model: o.model || "", own });
   }
   const printRes = await new Promise((resolve) => {
     const [cmd, args] = agyCmd(["--output-format", "json", "--disable-slash-commands", ...(o.model ? ["--model", o.model] : []), `-p=${agyPrompt}`]);
-    const child = spawn(cmd, args, { cwd: WORK, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
-    if (own) JOB.child = child;
-    let out = "", err = "", done = false;
-    const fin = (r) => { if (done) return; done = true; clearTimeout(timer); if (own) JOB.child = null; resolve(r); };
-    const timer = setTimeout(() => { killTree(child); fin({ error: "timeout" }); }, 240000);
-    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (d) => { out += d; });
-    child.stderr.on("data", (d) => { err += d; });
-    child.on("error", (e) => fin({ error: e.message }));
-    child.on("close", (code) => {
-      const cleanOut = stripAgyGlog(out), cleanErr = stripAgyGlog(err);
-      let j = null;
-      try { j = JSON.parse(cleanOut); } catch {}
-      if (!j) {
-        for (const l of cleanOut.split("\n").reverse()) {
-          if (!l.trim()) continue;
-          try { j = JSON.parse(l); break; } catch {}
+    withAgySettingsLock(async () => {
+      if (own && JOB.stop) { resolve({ error: "stopped" }); return; }
+      const env = own ? agyEnv() : agyEnv({ model: o.model || "", provider: P });
+      const child = spawn(cmd, args, { cwd: WORK, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+      if (own) JOB.child = child;
+      let out = "", err = "", done = false;
+      const fin = (r) => { if (done) return; done = true; clearTimeout(timer); if (own) JOB.child = null; resolve(r); };
+      const timer = setTimeout(() => { killTree(child); fin({ error: "timeout" }); }, 240000);
+      child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (d) => { out += d; });
+      child.stderr.on("data", (d) => { err += d; });
+      child.on("error", (e) => fin({ error: e.message }));
+      child.on("close", (code) => {
+        const cleanOut = stripAgyGlog(out), cleanErr = stripAgyGlog(err);
+        let j = null;
+        try { j = JSON.parse(cleanOut); } catch {}
+        if (!j) {
+          for (const l of cleanOut.split("\n").reverse()) {
+            if (!l.trim()) continue;
+            try { j = JSON.parse(l); break; } catch {}
+          }
         }
-      }
-      const has = (k) => Object.prototype.hasOwnProperty.call(j, k);
-      if (j && typeof j === "object" && !Array.isArray(j) && (j.is_error || j.error || j.status === "ERROR" || has("result") || has("response") || has("text") || has("content"))) {
-        if (j.is_error || j.error || j.status === "ERROR") {
-          return fin({ error: String(j.result || j.error?.message || j.error || j.subtype || "error").slice(0, 300) });
+        const has = (k) => Object.prototype.hasOwnProperty.call(j, k);
+        if (j && typeof j === "object" && !Array.isArray(j) && (j.is_error || j.error || j.status === "ERROR" || has("result") || has("response") || has("text") || has("content"))) {
+          if (j.is_error || j.error || j.status === "ERROR") {
+            return fin({ error: String(j.result || j.error?.message || j.error || j.subtype || "error").slice(0, 300) });
+          }
+          const txt = typeof j.result === "string" ? j.result
+            : (typeof j.response === "string" ? j.response : (typeof j.text === "string" ? j.text : (typeof j.content === "string" ? j.content : "")));
+          const u = j.usage || j.stats || {};
+          return fin({
+            text: txt,
+            tin: (u.input_tokens || u.inputTokens || 0) + (u.cache_read_tokens || u.cache_read_input_tokens || u.cachedContentTokenCount || 0) + (u.cache_creation_input_tokens || 0),
+            tout: u.output_tokens || u.outputTokens || 0,
+          });
         }
-        const txt = typeof j.result === "string" ? j.result
-          : (typeof j.response === "string" ? j.response : (typeof j.text === "string" ? j.text : (typeof j.content === "string" ? j.content : "")));
-        const u = j.usage || j.stats || {};
-        return fin({
-          text: txt,
-          tin: (u.input_tokens || u.inputTokens || 0) + (u.cache_read_tokens || u.cache_read_input_tokens || u.cachedContentTokenCount || 0) + (u.cache_creation_input_tokens || 0),
-          tout: u.output_tokens || u.outputTokens || 0,
-        });
-      }
-      if (code === 0 && cleanOut) return fin({ text: cleanOut, tin: 0, tout: 0 });
-      return fin({ error: (cleanErr || cleanOut).trim().slice(-300) || "no output" });
+        if (code === 0 && cleanOut) return fin({ text: cleanOut, tin: 0, tout: 0 });
+        return fin({ error: (cleanErr || cleanOut).trim().slice(-300) || "no output" });
+      });
     });
   });
   if (printRes?.error && isEligibilityErr(printRes.error) && !(own && JOB.stop)) {
     if (P?.login) AGY_PRINT_INELIGIBLE = true;
     log("[backfill] agy -p 触发地区资格限制，自动改走一次性 agy acp 通道");
-    return askViaAcpOneShot(agyPrompt, { env, provider: P, model: o.model || "", own });
+    return askViaAcpOneShot(agyPrompt, { provider: P, model: o.model || "", own });
   }
   return printRes;
 }

@@ -89,7 +89,7 @@ A **scheduled task** runs the assistant once on this device at the set time. Nob
 
 - Daily, weekly, monthly, every few hours, once, or a cron expression. The form shows the next two run times as you edit.
 - For "don't bother me unless something's up": have it reply with one fixed phrase when nothing is found (e.g. "All green") and set notifications to Only when something is found.
-- You can limit runs to Wi-Fi or charging, cap cost and duration per run, and set a daily total. Most third-party APIs don't report cost, so cost caps don't apply to them.
+- You can limit runs to Wi-Fi or charging, cap cost and duration per run, and set a daily total. Custom Gemini endpoints usually don't report cost, so cost caps don't apply to them.
 - The timer lives in the gateway: tasks run on time while the app is open or in the background. If the system kills it or the device is off, the run is missed and handled by the task's If missed setting next time you open the app; it's never made up silently.
 
 ## Lineage

@@ -169,7 +169,8 @@ export function runHook() {
     if (!ev || typeof ev !== "object") throw new Error("not an object");
     r = judge(ev.tool_name, ev.tool_input);
   } catch (e) { r = { cat: "error", what: "guard error: " + String(e && e.message || e).slice(0, 80) }; }
-  try { if (r) ask(r); } catch {}
+  try { if (r) ask(r); }
+  catch (e) { process.stderr.write("hachimia-guard write error: " + String(e?.message || e) + "\n"); process.exit(1); }
   process.exit(0);
 }
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop())) runHook();

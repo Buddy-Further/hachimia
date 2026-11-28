@@ -2,13 +2,22 @@
 // 不写厂商配置文件：C10 用默认厂商（fallback 清单即可）；C15 用 upsertProvider 建一个
 // 无 key 的自定义厂商并钉到会话上（只改会话，不改全局 active；和 daily-v063 同款做法）。
 import "../gw/config.mjs";   // 放最前：没走 scripts/test.mjs（没有临时 home）就在这里拦下，下面一行都不跑
+import fs from "node:fs";
+import path from "node:path";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { CFG } from "../gw/config.mjs";
 
+const provFile = path.join(CFG.home, "ccapp-providers.json");
+const provBefore = fs.existsSync(provFile) ? fs.readFileSync(provFile, "utf8") : null;
 let savedSettings = null;
 after(async () => {
   const { SETTINGS, saveSettings } = await import("../gw/settings-store.mjs");
+  const { applyProvider } = await import("../gw/providers.mjs");
+  const { dropModelCache } = await import("../gw/models.mjs");
+  try { if (provBefore === null) fs.rmSync(provFile, { force: true }); else fs.writeFileSync(provFile, provBefore); } catch {}
+  try { applyProvider(); dropModelCache(); } catch {}
   if (savedSettings) {
     SETTINGS.model = savedSettings.model;
     SETTINGS.effort = savedSettings.effort;

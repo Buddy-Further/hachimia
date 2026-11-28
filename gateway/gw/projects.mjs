@@ -21,7 +21,7 @@ import { pathBlocked, writeNoFollow } from "./files.mjs";
 import { holdsPrivate, isPrivate } from "./pathguard.mjs";
 import { loadState, saveState } from "./statefile.mjs";
 import { syncGitSafe } from "./gitsafe.mjs";
-import { isLegacyRetiredProvider, isSelectableProvider, providerById } from "./providers.mjs";
+import { PROVIDER_MIGRATED_FROM, isLegacyRetiredProvider, isSelectableProvider, providerById } from "./providers.mjs";
 import { closeAcpSession, hasAcpIdleBurst } from "./acp.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-projects.json");
@@ -88,12 +88,17 @@ export function projectDefaults(p) {
 export function migrateHiddenProjectPins() {
   const moved = [];
   for (const p of PROJECTS) {
-    if (!p || typeof p.provider !== "string" || !p.provider) continue;
-    if (!isLegacyRetiredProvider(p.provider)) continue;
-    log(`[厂商] 旧接口 "${p.provider}" 已下线：项目「${p.name}」默认已自动切回 antigravity`);
-    if (p.model && !SAME.includes(p.model)) p.model = "";
-    p.provider = "antigravity";
-    moved.push(p.id);
+    if (!p) continue;
+    if (typeof p.provider === "string" && p.provider && isLegacyRetiredProvider(p.provider)) {
+      log(`[厂商] 旧接口 "${p.provider}" 已下线：项目「${p.name}」默认已自动切回 antigravity`);
+      if (p.model && !SAME.includes(p.model)) p.model = "";
+      p.provider = "antigravity";
+      moved.push(p.id);
+    } else if (PROVIDER_MIGRATED_FROM && SAME.includes(p.provider || "") && p.model && !SAME.includes(p.model)) {
+      log(`[厂商] 全局旧接口 "${PROVIDER_MIGRATED_FROM}" 已下线：清空跟随项目「${p.name}」的模型名 "${p.model}"`);
+      p.model = "";
+      moved.push(p.id);
+    }
   }
   if (moved.length && !save()) log("⚠️ 项目清单没保存上（迁移已下线厂商钉选）");
   return moved;
@@ -416,17 +421,19 @@ export async function routeProjects(req, res, u, p) {
   }
   if (!sub && req.method === "PATCH") {
     const b = await body();
+    const before = { name: proj.name, color: proj.color, provider: proj.provider, model: proj.model, effort: proj.effort, perm: proj.perm };
     if (typeof b.name === "string" && b.name.trim()) proj.name = b.name.trim().slice(0, 60);
     if (typeof b.color === "string" && /^#[0-9a-f]{6}$/i.test(b.color)) proj.color = b.color;
     if (typeof b.provider === "string") {
       const pv = b.provider.trim().slice(0, 80);
       if (pv && pv !== "follow" && !isSelectableProvider(pv)) {
+        Object.assign(proj, before);
         return sendJson(res, 400, { error: tz("该接口在纯 Antigravity 模式下不可用，请重新选择接口") });
       }
       proj.provider = pv;
     }
     for (const k of ["model", "effort", "perm"]) if (typeof b[k] === "string") proj[k] = b[k].trim().slice(0, 80);
-    if (!save()) return sendJson(res, 500, SAVE_FAIL());
+    if (!save()) { Object.assign(proj, before); return sendJson(res, 500, SAVE_FAIL()); }
     return sendJson(res, 200, { ok: true, project: proj });
   }
   if (!sub && req.method === "DELETE") {
@@ -458,8 +465,9 @@ export async function routeProjects(req, res, u, p) {
         if (failed.length) return sendJson(res, 500, { error: "trash_failed", message: tz("有 {n} 个对话没能移进回收站，目录没删：{why}", { n: failed.length, why: failed.slice(0, 3).join("；") }) });
         try { await fs.promises.rm(r, { recursive: true, force: true }); } catch (e) { return sendJson(res, 500, { error: e.message }); }
       }
+      const beforeList = PROJECTS;
       PROJECTS = PROJECTS.filter((x) => x.id !== proj.id);
-      if (!save()) return sendJson(res, 500, SAVE_FAIL());
+      if (!save()) { PROJECTS = beforeList; return sendJson(res, 500, SAVE_FAIL()); }
       log(`📁 删除项目「${proj.name}」${withDir ? "（连目录）" : ""}`);
       return sendJson(res, 200, { ok: true });
     } finally { DELETING_PROJS.delete(proj.id); }

@@ -10,7 +10,6 @@ import path from "node:path";
 console.log = (...a) => process.stderr.write(a.join(" ") + "\n");
 const { sealArgv, sealed } = await import("../gw/edition.mjs");
 const { tr, tz, HERE } = await import("../gw/config.mjs");
-const { readSmallFile } = await import("../gw/saferead.mjs");
 
 const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 const argv = process.argv.slice(2);

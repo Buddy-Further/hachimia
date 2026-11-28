@@ -401,7 +401,7 @@ td{color:var(--fg2)}
 #run-strip .rs-bgs{border:1px solid var(--line);border-radius:10px;background:var(--bg2);padding:6px 10px;display:flex;flex-direction:column;gap:3px}
 #run-strip .rs-row{display:flex;align-items:center;gap:8px;min-width:0}
 #run-strip .rs-txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#run-strip .rs-meta,#run-strip .rs-head{color:var(--fg3);font-size:11.5px}
+#run-strip .rs-meta{color:var(--fg3);font-size:11.5px}
 #run-strip .rs-meta{flex:0 0 auto;font-variant-numeric:tabular-nums}
 #run-strip .rs-kind{flex:0 0 auto;font-size:11px;color:var(--fg2);background:var(--bg3);border-radius:6px;padding:1px 6px}
 #run-strip button{background:var(--bg3);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:3px 10px;font-size:12px;flex:0 0 auto}
@@ -1268,7 +1268,7 @@ html[dir="rtl"] .field select{background-position:12px 50%,17px 50%}   /* 从右
 .run-phase.slow{color:var(--warn)}
 .run-phase.bad{color:var(--err);white-space:normal;overflow-wrap:anywhere}
 .bill{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
-.bill-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.bill-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .bill-big{margin:4px 0 2px}
 .bill-grid{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:6px 0 2px;font-size:13px}
 .bill-grid span:nth-child(odd){color:var(--fg3)}
@@ -2367,8 +2367,6 @@ body{line-height:var(--phi)}
 #run-strip .rs-ico{display:inline-flex;color:var(--accent)}
 #run-strip .rs-tasks.ok .rs-ico{color:var(--ok)}
 #run-strip .rs-ico .ui-i{width:15px;height:15px}
-#run-strip .rs-head{display:flex;align-items:center;gap:5px}
-#run-strip .rs-head .ui-i{width:13px;height:13px}
 #run-strip .rs-chev{display:inline-flex}
 #run-strip .rs-chev .ui-i{width:14px;height:14px;transition:transform .15s}
 #run-strip .rs-chev.up .ui-i{transform:rotate(180deg)}
@@ -3525,8 +3523,8 @@ html[data-motion="on"] .lin-prof .mo-ghost .mo-st,html[data-motion="on"] .lin-pr
 .sr-only{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 /* L.2 图片查看器恒为黑底：浅色主题下说明文字和按钮也要用浅色（原先是 --fg2 深灰压在黑底上） */
 #lightbox-cap{color:#e9e4d8}
-#lightbox .btn.ghost{background:rgba(255,255,255,.12);color:#f2eee5;border-color:#7a7469;box-shadow:none}
-#lightbox .btn.ghost:active{background:rgba(255,255,255,.22)}
+#lightbox .btn.ghost{background:rgba(255,255,255,.12);color:#f2eee5;border-color:#7a7469;box-shadow:none} /* 对比度：固定 */
+#lightbox .btn.ghost:active{background:rgba(255,255,255,.22)} /* 对比度：固定 */
 /* L.3 RTL 下返回箭头、设置分类箭头要镜像 */
 html[dir="rtl"] #set-back svg,html[dir="rtl"] .pj-back svg,html[dir="rtl"] .set-cats .chev{transform:scaleX(-1)}
 /* L.4 RTL 下权限菜单文字靠右（原规则写死 text-align:left） */

@@ -99,10 +99,11 @@ export async function routeSettings(req, res, u, p) {
           return sendJson(res, 500, { ok: false, error: tz("设置没能写入磁盘；本次运行内可能仍按新值生效，重启后恢复旧值（详情见网关日志）") });
         }
       }
+      const prevSettings = structuredClone(SETTINGS);
       for (const k of ["model", "effort", "titleModel"]) if (k in b) SETTINGS[k] = b[k] || null;
-      // 权限模式只收 claude 认的值；正在跑的那一轮也当场切过去
-      // 落盘统一放到本路由末尾的一次 saveSettings()：以前 setPermMode 在这里就先写一次盘，后面任何校验失败都会留下半套设置（FIND-051）
-      if ("permissionMode" in b && b.permissionMode !== SETTINGS.permissionMode) setPermMode(String(b.permissionMode || "default"), { persist: false });
+      const nextPerm = "permissionMode" in b ? String(b.permissionMode || "default") : null;
+      const permChanged = nextPerm !== null && nextPerm !== SETTINGS.permissionMode && PERM_MODES.includes(nextPerm);
+      if (permChanged) SETTINGS.permissionMode = nextPerm;
       if (b.permNotice === false) SETTINGS.permNotice = false;
       // 条数、长度都有上限：每一轮都要拼进 claude 的命令行，塞几万条会 E2BIG，claude 再也起不来、重启也好不了（审查 v0513b 低-3）
       if (Array.isArray(b.addDirs)) SETTINGS.addDirs = strList(b.addDirs, 64, 4096, 16384);
@@ -120,9 +121,9 @@ export async function routeSettings(req, res, u, p) {
         };
       }
 
-      if ("staticCompat" in b) { SETTINGS.staticCompat = !!b.staticCompat; try { customRefresh(); } catch {} }   // 下一轮生效；自定义组件的入口立刻跟着改
+      if ("staticCompat" in b) SETTINGS.staticCompat = !!b.staticCompat;
       // 敏感操作再确认没有关闭口子：设置接口不提供全局关掉这一层的能力，要放行走确认卡片逐次允许
-      if ("idleCompaction" in b) { SETTINGS.idleCompaction = !!b.idleCompaction; if (!SETTINGS.idleCompaction) idleDisarmAll(); }
+      if ("idleCompaction" in b) SETTINGS.idleCompaction = !!b.idleCompaction;
       if ("remoteNotices" in b) SETTINGS.remoteNotices = !!b.remoteNotices;
       if ("ghProxy" in b) SETTINGS.ghProxy = !!b.ghProxy;
       // 存储的自动清理（D10）：开关 + 频次（每天 / 每周 / 每月）
@@ -134,10 +135,11 @@ export async function routeSettings(req, res, u, p) {
         };
       }
 
+      let pumpMore = false;
       if ("maxParallel" in b) {
         const n = Math.round(Number(b.maxParallel));
         SETTINGS.maxParallel = Number.isFinite(n) ? Math.max(1, Math.min(MAX_PARALLEL_CAP, n)) : 3;
-        setImmediate(() => { publishState(); pump(); });   // 调大了马上放行排着的
+        pumpMore = true;
       }
 
       // 自动压缩窗口：数字就设，空/0 就清除（交回给 Antigravity 自己决定）
@@ -146,33 +148,24 @@ export async function routeSettings(req, res, u, p) {
         SETTINGS.autoCompactWindow = Number.isFinite(n) && n > 0 ? clampAutoCompact(n) : null;   // 存 claude 实际会用的值（195-O.2）
       }
 
-      // ── 换厂商 ──
-      //  正在生成时**不许切**：此刻 claude 进程肚子里还揣着上一家的密钥和模型名，
-      //  它后续每一轮工具调用都要回网关 —— 桥一换上游，它就拿着 A 家的钥匙去敲 B 家的门。
-      //  以前没这道闸，"连发消息 + 切厂商"叠在一起就是一场 401 暴雨。
-      if ("provider" in b) {
-        const want = b.provider ? String(b.provider) : null;
-        // 未知厂商与「忙时不许切」在开头预校验过了，这里只剩真正要切的
-        if (want !== PROVIDER.id) {
-          SETTINGS.provider = want;
-          SETTINGS.model = null;          // 别把上一家的模型名带过去
-          // 自动起名的型号同理：界面上还补进新清单显示选中，autotitle 却因为型号不在这一家的清单里静默不用
-          // （0.6.9 审计 195-E.6）。清掉后回落到本轮模型，用户要就重新选
-          SETTINGS.titleModel = null;
-          // 思考强度同理：上一家支持的档位（比如 high）新厂商可能没有，留着会在设置页
-          // 显示成“默认”却仍按旧档位存着（D-10）。清掉后回落到新厂商自己的默认档位
-          SETTINGS.effort = null;
-          // 跟着全局接口走的项目、定时任务也一样（195-E.1：以前它们留着旧厂商的型号，在新接口上回落或 400）
-          const np = clearFollowingModels(), nt = clearFollowingTaskModels();
-          if (np || nt) log(`换接口：清掉 ${np} 个项目、${nt} 个定时任务里旧接口的模型名`);
-          applyProvider();
-          log(`已切换厂商 → ${PROVIDER.id}  上游 ${CFG.upstream}  ` +
-              `${API_KEY ? "有密钥" : (PROVIDER.login ? "走登录态" : "无密钥")}`);
-        }
-      }
-
-      if (!saveSettings())
+      const wantProvider = "provider" in b ? (b.provider ? String(b.provider) : null) : undefined;
+      const switchingProvider = wantProvider !== undefined && wantProvider !== PROVIDER.id;
+      if (switchingProvider) { SETTINGS.provider = wantProvider; SETTINGS.model = null; SETTINGS.titleModel = null; SETTINGS.effort = null; }
+      if (!saveSettings()) {
+        for (const k of Object.keys(SETTINGS)) delete SETTINGS[k];
+        Object.assign(SETTINGS, prevSettings);
         return sendJson(res, 500, { error: tz("设置没能写入磁盘；本次运行内可能仍按新值生效，重启后恢复旧值（详情见网关日志）") });
+      }
+      if (switchingProvider) {
+        const np = clearFollowingModels(), nt = clearFollowingTaskModels();
+        if (np || nt) log(`换接口：清掉 ${np} 个项目、${nt} 个定时任务里旧接口的模型名`);
+        applyProvider();
+        log(`已切换厂商 → ${PROVIDER.id}  上游 ${CFG.upstream}  ${API_KEY ? "有密钥" : (PROVIDER.login ? "走登录态" : "无密钥")}`);
+      }
+      if ("staticCompat" in b) { try { customRefresh(); } catch {} }
+      if ("idleCompaction" in b && !SETTINGS.idleCompaction) idleDisarmAll();
+      if (permChanged) { SETTINGS.permissionMode = prevSettings.permissionMode; setPermMode(nextPerm, { persist: false }); }
+      if (pumpMore) setImmediate(() => { publishState(); pump(); });
       log(`设置已更新 provider=${PROVIDER.id} model=${SETTINGS.model || "(默认)"} effort=${SETTINGS.effort} autoCompact=${SETTINGS.autoCompactWindow || "(默认)"}`);
       return sendJson(res, 200, { ok: true, settings: settingsView(), provider: PROVIDER.id, upstream: CFG.upstream });
     }

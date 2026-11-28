@@ -1,10 +1,20 @@
 // 自定义接口另加型号（11-07 群友：第三方端口加好之后只有默认那一个型号，想再加几个）
 import "../gw/config.mjs";   // 放最前：没走 scripts/test.mjs（没有临时 home）就在这里拦下
-import { test } from "node:test";
+import fs from "node:fs";
+import path from "node:path";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { withConfigured, extraModelsOf, cachedModels, fetchModels } from "../gw/models.mjs";
-import { upsertProvider, providerById } from "../gw/providers.mjs";
+import { CFG } from "../gw/config.mjs";
+import { withConfigured, extraModelsOf, cachedModels, fetchModels, dropModelCache } from "../gw/models.mjs";
+import { upsertProvider, providerById, applyProvider } from "../gw/providers.mjs";
 import { currentModelInfo } from "../gw/claude.mjs";
+
+const provFile = path.join(CFG.home, "ccapp-providers.json");
+const provBefore = fs.existsSync(provFile) ? fs.readFileSync(provFile, "utf8") : null;
+after(() => {
+  try { if (provBefore === null) fs.rmSync(provFile, { force: true }); else fs.writeFileSync(provFile, provBefore); } catch {}
+  try { applyProvider(); dropModelCache(); } catch {}
+});
 
 const P = (o) => ({ id: "custom-xm", custom: true, baseUrl: "http://127.0.0.1:1", apiKey: "fixture-only", defaultModel: "m-a", ...o });
 

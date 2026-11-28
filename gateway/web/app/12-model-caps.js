@@ -287,6 +287,7 @@
       if (my !== modelsSeq) return null;          // null = 被后一次顶掉了（不是失败），调用方别拿原始设置去盖
       MODELS = r.models || [];
       PJ.mLoaded = true;
+      if (r.effortLevels) PJ.effLevels = r.effortLevels;
       dropProvModels();
       if (r.providers) state.provList = r.providers;
       const sel = $("set-model");

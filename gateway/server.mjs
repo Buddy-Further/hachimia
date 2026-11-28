@@ -1,29 +1,28 @@
 #!/usr/bin/env node
 // ─────────────────────────────────────────────────────────────────────
-//  server.mjs —— Claude CLI 的 HTTP + SSE 网关
+//  server.mjs —— Antigravity CLI (agy) 的 HTTP + SSE 网关
 //
-//  把本机的 Claude Code CLI（走 DeepSeek API）包成完整的图形化入口：
+//  把本机的官方 Antigravity CLI 包成完整的图形化入口：
 //
-//    · 会话管理   读 claude 自己的 transcript（~/.claude/projects/*.jsonl），
+//    · 会话管理   读会话记录（~/.claude/projects/*.jsonl），
 //                 可以列表 / 恢复 / 删除 / 重命名 —— 多上下文并存
-//    · 斜杠命令   /context /cost /model /status /mcp … 在 -p 模式下能直接执行，
-//                 原样转发即可拿到 CLI 的本地命令输出
+//    · 斜杠命令   /model /effort /autocompact 等由网关本地响应，其余交给 CLI
 //    · 能力清单   工具 / 技能 / 代理 / 斜杠命令 / MCP / 插件，全部可见
-//    · 设置       模型、权限模式、附加目录、输出风格、思考强度
+//    · 设置       模型、权限模式、附加目录、思考强度
 //
 //  用法: node server.mjs [port]
 //
 //  代码按功能分在 gw/ 下，本文件只管路由分发与启动：
 //
 //    config      路径、环境、工具函数、提示语多语言     http        回 JSON、静态文件、读请求体
-//    providers   厂商目录、密钥、余额与消费             access      令牌、Host/Origin 校验
+//    providers   厂商目录、密钥、本机 token 账本        access      令牌、Host/Origin 校验
 //    settings    设置                                   bus         事件总线（SSE）
 //    models      模型清单                               runs        正在跑的轮次、最近会话
-//    claude      shell、DNS 桥、claude 进程环境         queue       排队、车道、被杀接续、空闲压缩
+//    claude      shell、DNS 桥、agy 进程环境            queue       排队、车道、被杀接续、空闲压缩
 //    sessions    会话列表、重命名、搜索、会话接口       run         跑一轮
 //    sessionops  分叉、回退、回收站、导出导入           stream      系统提示补充、流事件翻译、订阅额度
-//    transcript  分页读会话记录                         modelcmd    /model /effort
-//    goal        /goal 与任务清单                       login       账户登录
+//    transcript  分页读会话记录                         modelcmd    /model /effort /autocompact
+//    tasks       会话后台/实时任务清单                  login       账户登录
 //    caps        能力清单、状态                         usage       耗电、使用统计、cc-mem
 //    files       文件收发、截屏                         devside     开发端（更新、Shizuku、priv）
 //    preview     HTML 预览                              envfacts    本机实况

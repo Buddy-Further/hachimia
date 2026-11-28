@@ -21,7 +21,7 @@ import { projectById, projectDefaults } from "./projects.mjs";
 import { isLoginMode } from "./models.mjs";
 import { lostProvider, pickProvider } from "./run.mjs";
 import { privCall } from "./usage.mjs";
-import { isLegacyRetiredProvider, isSelectableProvider, providerById, usdCny } from "./providers.mjs";
+import { PROVIDER_MIGRATED_FROM, isLegacyRetiredProvider, isSelectableProvider, providerById, usdCny } from "./providers.mjs";
 
 // node 在安卓上可能没拿到时区（TZ 没设就是 UTC）：「每天 09:00」必须按本地时间算
 // 按系统设置取的就要跟着系统变：出差、手动改时区后，每天 09:00 要按新时区的 09:00（#107 06-012）。tick 里隔几分钟再问一次
@@ -104,12 +104,17 @@ export function clearFollowingTaskModels() {
 export function migrateHiddenTaskPins() {
   const moved = [];
   for (const t of DB.tasks) {
-    if (!t || typeof t.provider !== "string" || !t.provider) continue;
-    if (!isLegacyRetiredProvider(t.provider)) continue;
-    log(`[厂商] 旧接口 "${t.provider}" 已下线：定时任务「${t.name}」已自动切回 antigravity`);
-    if (t.model) t.model = "";
-    t.provider = "antigravity";
-    moved.push(t.id);
+    if (!t) continue;
+    if (typeof t.provider === "string" && t.provider && isLegacyRetiredProvider(t.provider)) {
+      log(`[厂商] 旧接口 "${t.provider}" 已下线：定时任务「${t.name}」已自动切回 antigravity`);
+      if (t.model) t.model = "";
+      t.provider = "antigravity";
+      moved.push(t.id);
+    } else if (PROVIDER_MIGRATED_FROM && !t.provider && t.model) {
+      log(`[厂商] 全局旧接口 "${PROVIDER_MIGRATED_FROM}" 已下线：清空跟随定时任务「${t.name}」的模型名 "${t.model}"`);
+      t.model = "";
+      moved.push(t.id);
+    }
   }
   if (moved.length) save();
   return moved;
@@ -928,9 +933,10 @@ export async function routeSched(req, res, u, p) {
   }
   if (!sub && req.method === "PATCH") {
     const b = await body();
-    try { clean(b, {}); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+    let patch;
+    try { patch = clean(b, t); } catch (e) { return sendJson(res, 400, { error: e.message }); }
     const before = { ...t }, pending = DB.pending;
-    Object.assign(t, clean(b, t));
+    Object.assign(t, patch);
     if (b.on === true) { t.pausedUntil = 0; t.skipNext = false; t.skipAt = 0; }
     if (b.on === false) dropPending(t);
     refreshNext(t);

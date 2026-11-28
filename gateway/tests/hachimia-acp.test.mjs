@@ -566,6 +566,9 @@ rl.on("line", (line) => {
 test("providers：自定义 Gemini 端点保存与收敛后的预设过滤", async () => {
   const { SETTINGS } = await import("../gw/settings-store.mjs");
   const { upsertProvider, providerById, isProviderVisible, applyProvider } = await import("../gw/providers.mjs");
+  const { dropModelCache } = await import("../gw/models.mjs");
+  const pf = path.join(CFG.home, "ccapp-providers.json");
+  const pb = fs.existsSync(pf) ? fs.readFileSync(pf, "utf8") : null;
   const r = upsertProvider("gemini-custom", {
     baseUrl: "https://proxy.example.com",
     defaultModel: "gemini-3.8-flash",
@@ -592,7 +595,9 @@ test("providers：自定义 Gemini 端点保存与收敛后的预设过滤", asy
     }
   } finally {
     SETTINGS.provider = prevProv;
+    try { if (pb === null) fs.rmSync(pf, { force: true }); else fs.writeFileSync(pf, pb); } catch {}
     applyProvider();
+    dropModelCache();
   }
 });
 

@@ -91,6 +91,7 @@
     // 卡片容器是复用的：密钥卡 / 自定义卡会在它上面挂 onclick（闭包里记着那一家）。
     // 换卡前必须摘掉，否则旧处理还在 —— 在登录卡上点「使用这个接口」，冒泡上来又把接口切回上一家
     // （实测：同一毫秒发出 provider=anthropic 和 provider=deepseek，后者赢）。
+    box._busy = false;
     box.onclick = null;
     const p = (state.providers || []).find((x) => x.id === id);
     if (!p) { box.innerHTML = ""; return; }
@@ -658,7 +659,7 @@
         <input id="cc-model" placeholder="${t("默认模型名（必填，如 gemini-3.8-flash）")}" value="${esc(p.defaultModel || "")}">
         <input id="cc-fast" placeholder="${t("快模型名（选填，子代理用；留空同上）")}" value="${esc(p.fastModel || "")}">
         <input id="cc-models" placeholder="${t("模型清单地址（选填；Gemini 端点会自动探测 /v1beta/models）")}" value="${esc(p.modelsUrl || "")}">
-        <input id="cc-ctx" inputmode="numeric" placeholder="${t("上下文窗口（选填，token 数，如 1m；不填按默认算）")}" value="${p.contextWindow ? esc(String(p.contextWindow)) : ""}">
+        <input id="cc-ctx" inputmode="numeric" placeholder="${t("上下文窗口（选填，token 数，如 1m；不知道就留空）")}" value="${p.contextWindow ? esc(String(p.contextWindow)) : ""}">
         <textarea id="cc-more" rows="3" placeholder="${t("更多模型（选填，每行一个；名字后面可空一格写窗口，如 gemini-4-neon 1m）")}">${esc((p.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n"))}</textarea>` : ""}
       <input id="pc-key" type="password" autocomplete="off"
         placeholder="${p.hasKey ? t("已保存（…{tail}），留空则不改", { tail: esc(p.keyTail) }) : t("粘贴 API Key")}">
@@ -711,14 +712,27 @@ Context window: 1m</pre>
         });
       }
       const body = { id: p.id, apiKey: keyEl.value.trim() };
-      const needSave = act === "save" || !!body.apiKey;
+      const val = (id) => ($(id) ? $(id).value.trim() : "");
+      const dirtyCustom = !!p.custom && (
+        val("cc-base") !== String(p.baseUrl || "").trim() ||
+        val("cc-model") !== String(p.defaultModel || "").trim() ||
+        val("cc-fast") !== String(p.fastModel || "").trim() ||
+        val("cc-models") !== String(p.modelsUrl || "").trim() ||
+        val("cc-ctx") !== (p.contextWindow ? String(p.contextWindow) : "") ||
+        val("cc-more") !== (p.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n").trim() ||
+        !!($("cc-inline") && $("cc-inline").checked) !== !!p.inlineImages
+      );
+      const needSave = act === "save" || !!body.apiKey || dirtyCustom;
       if (p.custom && needSave) {
-        body.baseUrl = $("cc-base") ? $("cc-base").value.trim() : "";
-        body.defaultModel = $("cc-model") ? $("cc-model").value.trim() : "";
-        body.fastModel = $("cc-fast") ? $("cc-fast").value.trim() : "";
-        body.modelsUrl = $("cc-models") ? $("cc-models").value.trim() : "";
+        body.baseUrl = val("cc-base");
+        body.defaultModel = val("cc-model");
+        body.fastModel = val("cc-fast");
+        body.modelsUrl = val("cc-models");
         body.inlineImages = !!($("cc-inline") && $("cc-inline").checked);
         if (!body.defaultModel) return toast(t("默认模型名必填"), true);
+        if (act === "save" && !body.apiKey && !p.hasKey && !dirtyCustom) {
+          return toast(t("先把 API Key 粘进来再保存"), true);
+        }
         const cw = ($("cc-ctx") ? $("cc-ctx").value : "").trim().replace(/[,_]/g, "").replace(/^0+(?:\.0+)?$/, "");
         const cm = /^(\d+(?:\.\d+)?)\s*([km]?)$/i.exec(cw);
         body.contextWindow = cw ? (cm ? Math.round(Number(cm[1]) * ({ k: 1024, m: 1048576 }[cm[2].toLowerCase()] || 1)) : -1) : 0;
@@ -740,16 +754,21 @@ Context window: 1m</pre>
         // 还没 Key、输入框也空着：点保存不能说「已保存」，其实什么都没配上（审查 P3-3）
         return toast(t("先把 API Key 粘进来再保存"), true);
       }
+      const snap = () => [
+        keyEl?.value, $("cc-base")?.value, $("cc-model")?.value, $("cc-fast")?.value,
+        $("cc-models")?.value, $("cc-ctx")?.value, $("cc-more")?.value, $("cc-inline")?.checked,
+      ];
+      const submitted = snap();
       return runLocked(async () => {
         if (needSave) {
           let r;
           try { r = await post("/api/providers/save", body); } catch (e2) { return toast(e2.message, true); }
-          const msg = r && r.keyCleared ? t("换了主机，旧 Key 已清掉，请重新填") : (r && r.warning ? t("已保存") + " · " + r.warning : t("已保存"));
+          const msg = r && r.keyCleared ? t("换了主机，旧 Key 已清掉，请重新填") : (r && r.warning ? t("已保存") + " · " + t(r.warning) : t("已保存"));
           if (!live()) return toast(msg);                          // 卡已切走：只报结果，不动当前卡
-          if (keyEl.value.trim() !== body.apiKey) return toast(msg); // 同卡提交后又敲了新内容：留着
+          if (snap().some((v, i) => v !== submitted[i])) return toast(msg); // 提交后任一字段又敲了新内容：留着，不冲掉草稿
           keyEl.value = "";
           if (r && r.keyCleared) return reloadProv(msg);
-          if (act === "save") return reloadProv(msg, true);
+          if (act === "save" || !!body.apiKey || dirtyCustom) return reloadProv(msg, true);
         }
         await testAndShow(p.id);
       });
@@ -771,6 +790,7 @@ Context window: 1m</pre>
     dropProvModels();   // 改的可能是别家（项目 / 定时任务菜单用的那份缓存）
     await loadProviders();
     if (id === state.providerActive) await loadModels(true);
+    await refreshStatus();
     refreshSessModel();   // 默认型号可能改了：跟随默认（或钉在这家默认型号上）的会话标签跟着重画（#81）
     if (thenTest) {
       const p = state.providers.find((x) => x.id === id);

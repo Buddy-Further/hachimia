@@ -27,7 +27,11 @@ final class FactoryReset {
     /** home 下整个挪走的（文件或目录）。shell 启动文件同 guard/cc-guard.mjs 认的那一组 */
     private static final String[] MOVE = {
         "ccapp-settings.json", "ccapp-userconf.json", ".ccapp-userconf", ".cccodroid", ".hachimia",
-        ".gemini/antigravity-cli/settings.json",
+        ".gemini/config/mcp_config.json",
+        ".gemini/antigravity-cli/GEMINI.md", ".gemini/antigravity-cli/CLAUDE.md",
+        ".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/settings.local.json",
+        ".gemini/antigravity-cli/rules", ".gemini/antigravity-cli/skills", ".gemini/antigravity-cli/plugins",
+        ".gemini/antigravity-cli/commands", ".gemini/antigravity-cli/agents", ".gemini/antigravity-cli/hooks",
         ".claude/CLAUDE.md", ".claude/CLAUDE.local.md", ".claude/rules", ".claude/skills", ".claude/plugins", ".claude/commands",
         ".claude/agents", ".claude/output-styles", ".claude/settings.json", ".claude/settings.local.json", ".claude/keybindings.json",
         ".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".inputrc",
@@ -140,11 +144,22 @@ final class FactoryReset {
             if (p != null) for (String k : JSON_PROJ) if (p.remove(k) != null) hit = true;
         }
         if (!hit) return false;
-        java.nio.file.Files.write(bak.toPath(), raw);
-        File tmp = new File(f.getPath() + ".reset-tmp");
-        java.nio.file.Files.write(tmp.toPath(), j.toString(1).getBytes(StandardCharsets.UTF_8));
-        try { Os.chmod(tmp.getPath(), 0600); } catch (Exception ignored) {}
-        Os.rename(tmp.getPath(), f.getPath());
+        try (java.io.FileOutputStream bo = new java.io.FileOutputStream(bak)) {
+            bo.write(raw);
+            bo.getFD().sync();
+        }
+        try { Os.chmod(bak.getPath(), 0600); } catch (Exception ignored) {}
+        File tmp = File.createTempFile(".claude.json.reset-", ".tmp", f.getParentFile());
+        try {
+            try (java.io.FileOutputStream to = new java.io.FileOutputStream(tmp)) {
+                to.write(j.toString(1).getBytes(StandardCharsets.UTF_8));
+                to.getFD().sync();
+            }
+            try { Os.chmod(tmp.getPath(), 0600); } catch (Exception ignored) {}
+            Os.rename(tmp.getPath(), f.getPath());
+        } finally {
+            if (tmp.exists()) tmp.delete();
+        }
         return true;
     }
 }

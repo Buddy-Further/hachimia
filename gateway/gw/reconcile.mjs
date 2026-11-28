@@ -90,7 +90,7 @@ async function ownedPaths() {
   }
   const mj = modulesInfo();
   for (const m of (mj && mj.modules) || []) if (m.dir && !badRel(m.dir)) for (const r of readLines(path.join(PREFIX, m.dir, "FILES")) || []) s.add(r);
-  let recs = []; try { recs = fs.readdirSync(COMP_DIR).filter((f) => f.endsWith(".json")); } catch {}
+  let recs = []; try { recs = fs.readdirSync(COMP_DIR).filter((f) => f.endsWith(".json") && f !== "openai-bridge.json"); } catch {}
   const dk = devkitIdentity();
   for (const f of recs) {
     const rec = compRecord(f.slice(0, -5));

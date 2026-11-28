@@ -172,9 +172,15 @@ test("B14 撤销删除后恢复的正文搜得到", async () => {
   assert.ok((await find("橙色海星")).includes(s.sid), "撤销后恢复的要搜得到");
 });
 
-test("B01 一家正在跑时改它的地址或密钥被拒；只改默认型号照常", async () => {
-  const { routeProviders } = await import("../gw/providers.mjs");
+test("B01 一家正在跑时改它的地址或密钥被拒；只改默认型号照常", async (t) => {
+  const { routeProviders, applyProvider } = await import("../gw/providers.mjs");
   const { RUNS } = await import("../gw/runs.mjs");
+  const pf = path.join(CFG.home, "ccapp-providers.json");
+  const pb = fs.existsSync(pf) ? fs.readFileSync(pf, "utf8") : null;
+  t.after(() => {
+    try { if (pb === null) fs.rmSync(pf, { force: true }); else fs.writeFileSync(pf, pb); } catch {}
+    try { applyProvider(); } catch {}
+  });
   const go = await serve(routeProviders);
   const c = await go("/api/providers/save", { id: "gemini-custom", baseUrl: "https://a.invalid", apiKey: "old-key-fixture", defaultModel: "m1" });
   assert.equal(c.status, 200, JSON.stringify(c.body));
@@ -245,12 +251,18 @@ test("B19 全局是 API 接口、某个会话单独用订阅登录账户在跑�
   assert.ok(login && login.login, "找到官方登录账户那家");
   const { routeProviders, applyProvider } = await import("../gw/providers.mjs");
   const { SETTINGS } = await import("../gw/settings-store.mjs");
+  const pf = path.join(CFG.home, "ccapp-providers.json");
+  const pb = fs.existsSync(pf) ? fs.readFileSync(pf, "utf8") : null;
   // 全局切到自定义 Gemini API 接口，只让那个会话单独用官方登录账户
   const pg = await serve(routeProviders);
   const c = await pg("/api/providers/save", { id: "gemini-custom", baseUrl: "https://b19.invalid", apiKey: "k-fixture", defaultModel: "m-b19" });
   assert.equal(c.body.ok, true, JSON.stringify(c.body));
   const was = SETTINGS.provider; SETTINGS.provider = c.body.id; applyProvider();
-  t.after(() => { SETTINGS.provider = was; applyProvider(); });
+  t.after(() => {
+    SETTINGS.provider = was;
+    try { if (pb === null) fs.rmSync(pf, { force: true }); else fs.writeFileSync(pf, pb); } catch {}
+    applyProvider();
+  });
   const go = await serve(routeLogin);
   RUNS.set("b19", { id: "b19", provider: login.id, ended: false });
   try {

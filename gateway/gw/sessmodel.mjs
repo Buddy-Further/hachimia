@@ -9,7 +9,7 @@ import path from "node:path";
 import { CFG, log, tz } from "./config.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
-import { PROVIDER, isLegacyRetiredProvider, isSelectableProvider, providerById } from "./providers.mjs";
+import { PROVIDER, PROVIDER_MIGRATED_FROM, isLegacyRetiredProvider, isSelectableProvider, providerById } from "./providers.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { cachedModels, effortLevelsOf, normEffort } from "./models.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
@@ -66,11 +66,16 @@ onShutdown("会话模型", flushSessModel);   // 退出流程 runShutdown() 会�
 export function migrateHiddenSessionPins() {
   const moved = [];
   for (const [sid, r] of Object.entries(DB)) {
-    if (!r || typeof r.provider !== "string" || !r.provider) continue;
-    if (!isLegacyRetiredProvider(r.provider)) continue;
-    log(`[厂商] 旧接口 "${r.provider}" 已下线：会话 ${sid} 已自动切回 antigravity`);
-    DB[sid] = { ...r, provider: "antigravity", model: r.model != null ? "" : null };
-    moved.push(sid);
+    if (!r) continue;
+    if (typeof r.provider === "string" && r.provider && isLegacyRetiredProvider(r.provider)) {
+      log(`[厂商] 旧接口 "${r.provider}" 已下线：会话 ${sid} 已自动切回 antigravity`);
+      DB[sid] = { ...r, provider: "antigravity", model: r.model != null ? "" : null };
+      moved.push(sid);
+    } else if (PROVIDER_MIGRATED_FROM && !r.provider && r.model != null && r.model !== "") {
+      log(`[厂商] 全局旧接口 "${PROVIDER_MIGRATED_FROM}" 已下线：清空无厂商会话 ${sid} 的旧模型名 "${r.model}"`);
+      DB[sid] = { ...r, model: "" };
+      moved.push(sid);
+    }
   }
   if (moved.length) saveNow();
   return moved;

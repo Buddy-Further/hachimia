@@ -108,19 +108,9 @@ export function isLoginMode(p = PROVIDER) {
 // 别名排前面：claude 自己把它解析成该系列的最新版，最不容易过时。
 // 窗口一开始不知道（官方清单要令牌才能拉），跑过一轮后从 result.modelUsage 学到，见 learnWindow。
 const LOGIN_MODELS = [
-  ["opus", "Opus（最新）"], ["sonnet", "Sonnet（最新）"], ["haiku", "Haiku（最新）"], ["fable", "Fable（最新）"],
-  // 当前主推
-  ["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-5", "Opus 5.5"],
-  ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"],
-  // 仍在架的上一代 / 旧代
-  ["claude-fable-5-1", "Fable 5.1"], ["claude-fable-5", "Fable 5"],
-  ["claude-opus-5", "Opus 5"], ["claude-opus-4-8", "Opus 4.8"], ["claude-opus-4-7", "Opus 4.7"],
-  ["claude-opus-4-6", "Opus 4.6"], ["claude-opus-4-5-20251101", "Opus 4.5"],
-  ["claude-sonnet-5", "Sonnet 5"], ["claude-sonnet-4-6", "Sonnet 4.6"],
-  ["claude-haiku-4-5-20251001", "Haiku 4.5"],
-  // limited availability：要有 Anthropic 验证项目，普通账户可能 403/404
-  ["claude-mythos-5-2", "Mythos 5.2（受限）"], ["claude-mythos-5-1", "Mythos 5.1（受限）"],
-  ["claude-mythos-5", "Mythos 5（受限）"],
+  ["gemini-4-neon", "Gemini 4 Neon"], ["gemini-4-carbon", "Gemini 4 Carbon"],
+  ["gemini-4-argon", "Gemini 4 Argon"], ["gemini-4-hydrogen", "Gemini 4 Hydrogen"],
+  ["gemini-3.8-flash", "Gemini 3.8 Flash"], ["gemini-3.1-pro", "Gemini 3.1 Pro"],
 ].map(([id, name]) => ({ id, name, context_window: 0, max_output_tokens: 0, input_modalities: ["text", "image"] }));
 
 // claude --effort 认的全部档位（claude --help 原文：low, medium, high, xhigh, max）；

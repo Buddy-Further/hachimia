@@ -49,8 +49,9 @@ export const RETIRED_PRESET_IDS = new Set([
   "local", "antigravity-adc", "anthropic", "anthropic-key",
   "deepseek", "glm", "qwen", "kimi", "minimax", "ark", "mimo", "stepfun", "qianfan", "hunyuan", "longcat", "xai", "meta",
 ]);
+const RETIRED_CUSTOM_IDS = new Set();
 export function isLegacyRetiredProvider(id) {
-  return typeof id === "string" && (RETIRED_PRESET_IDS.has(id) || /^custom-(?:\d+|openai-bridge.*)$/.test(id));
+  return typeof id === "string" && (RETIRED_PRESET_IDS.has(id) || RETIRED_CUSTOM_IDS.has(id) || /^custom-(?:\d+|openai-bridge.*)$/.test(id));
 }
 
 // ── 官方 Google / Gemini 厂商目录 ───────────────────────────────────────
@@ -196,6 +197,9 @@ function loadProviders() {
   } else if (r.bad) PROV_DISK_H = null;
   const providers = bare({});
   for (const id of Object.keys(PRESETS)) providers[id] = composeProvider(id, PROVIDERS_RAW.providers[id]);
+  for (const [id, raw] of Object.entries(PROVIDERS_RAW.providers)) {
+    if (!PRESETS[id] && raw && typeof raw.baseUrl === "string" && raw.baseUrl.trim()) RETIRED_CUSTOM_IDS.add(id);
+  }
   let active = providers[PROVIDERS_RAW.active] ? PROVIDERS_RAW.active : "antigravity";
   if (PROVIDERS_RAW.active && !providers[PROVIDERS_RAW.active]) {
     if (isLegacyRetiredProvider(PROVIDERS_RAW.active)) {
@@ -296,7 +300,7 @@ function providerView(id, v) {
     defaultModel: v.defaultModel || null, fastModel: v.fastModel || null, inlineImages: !!v.inlineImages, contextWindow: Number(v.contextWindow) || 0,
     extraModels: v.custom ? extraModelsOf(v) : [],
     keyUrl: v.keyUrl || null, hint: v.hint || "", hintEn: v.hintEn || "",
-    hasKey: !!key, keyTail: key ? key.slice(-4) : "",
+    hasKey: !v.login && !!key, keyTail: !v.login && key ? key.slice(-4) : "",
     noAcpKeyChannel: !hasAcpKeyChannel(v),
     plainHttp: plainRemote(v.baseUrl),   // 远程明文 http：Key 明文过网，只警告不拦（0.6.9 审计 199-9-02）
     active: id === PROVIDER.id,
@@ -493,7 +497,10 @@ export async function testProvider(id) {
         : j.type === "message" || Array.isArray(j.content) || Array.isArray(j.candidates));
       if (shaped) {
         const n = viaModels ? normalizeModels(j).length : 0;
-        return { ok: true, message: n ? tz("密钥有效（{how}，{n} 个模型）", { how, n }) : tz("密钥有效（{how}）", { how }) };
+        const okMsg = viaModels
+          ? (n ? tz("密钥有效（模型清单，{n} 个模型）", { n }) : tz("密钥有效（模型清单）"))
+          : tz("密钥有效（试发一条消息）");
+        return { ok: true, message: okMsg };
       }
       const what = err ? redactKey(String(err), key).slice(0, 200) : (text.trim() ? redactKey(text.trim(), key).slice(0, 120) : tz("（空）"));
       return { ok: false, status: r.status, message: tz("地址回了 {s}，但不是预期的格式，没法确认密钥有效：{what}", { s: r.status, what }) };
@@ -501,10 +508,15 @@ export async function testProvider(id) {
     let msg = text.slice(0, 200);
     try { const j = JSON.parse(text); msg = j.error?.message || j.message || j.msg || msg; } catch {}
     msg = redactKey(String(msg == null ? "" : msg), key).slice(0, 200);
-    const why = r.status === 401 ? "密钥无效或与线路不匹配"
-      : r.status === 403 ? "服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题"
-      : `HTTP ${r.status}`;
-    return { ok: false, status: r.status, message: `${why}：${msg}` };
+    return {
+      ok: false,
+      status: r.status,
+      message: r.status === 401
+        ? tz("密钥无效或与线路不匹配：{msg}", { msg })
+        : r.status === 403
+          ? tz("服务器拒绝访问（403）：可能是地区、网络或防火墙限制，不一定是密钥问题：{msg}", { msg })
+          : `HTTP ${r.status}：${msg}`,
+    };
   } catch (e) {
     return { ok: false, message: tz("连不上：{err}", { err: redactKey(e.message, key) }) };
   }
@@ -604,7 +616,6 @@ async function billingInfo(id) {
   const out = { id, kind: "none", hasKey: !!String(v.apiKey || "").trim() };
   const b = BILL[id];
   if (b) Object.assign(out, { since: b.since, tok: b.tok, tokOld: b.tokOld });
-  out.fx = await usdCny();
   return out;
 }
 
@@ -684,7 +695,7 @@ export function providerBrief() {
     const p = providerById(id);
     return p && { id, label: p.label || id, labelEn: p.labelEn || "", login: !!p.login,
       nativeModels: !!p.nativeModels, usable: isProviderUsable(p), noAcpKeyChannel: !hasAcpKeyChannel(p), active: id === PROVIDER.id,
-      keyMode: keyOf(p) ? "key" : p.login ? "login" : "none", defaultModel: p.defaultModel || null };
+      keyMode: p.login ? "login" : (keyOf(p) ? "key" : "none"), defaultModel: p.defaultModel || null };
   }).filter(Boolean);
 }
 /** 这一家的密钥：生效的那家用已解析好的 API_KEY，别家现取（同样的回落规则，见 loadApiKey） */
