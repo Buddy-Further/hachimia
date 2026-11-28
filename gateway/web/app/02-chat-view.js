@@ -783,8 +783,9 @@
     const build = () => {           // 点开才把参数、结果铺进 DOM
       if (disposed || built) return;
       built = true;
+      const resText = result ? result.text.trim() : "";
       let html = `<div class="lbl">${t("参数")}</div><pre>${esc(JSON.stringify(input, null, 2))}</pre>`;
-      if (result) html += `<div class="lbl">${t("结果")}</div><pre>${esc(result.text)}</pre>`;
+      if (resText) html += `<div class="lbl">${t("结果")}</div><pre>${esc(result.text)}</pre>`;
       else if (liveOut) html += `<div class="lbl">${t("输出（运行中）")}</div><pre>${esc(liveOut)}</pre>`;
       bodyEl.innerHTML = html;
       if (result) embedLocalImages(bodyEl);

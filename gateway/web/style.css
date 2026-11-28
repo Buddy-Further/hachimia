@@ -222,7 +222,7 @@ code{
   padding:1.5px 5px;font-size:.86em;font-family:var(--mono);
 }
 pre{
-  background:var(--code-bg);border:1px solid var(--line);border-radius:10px;
+  background:var(--code-bg);border:1px solid color-mix(in srgb,var(--fg) 11%,transparent);border-radius:10px;
   padding:10px 12px;overflow-x:auto;margin:8px 0;-webkit-overflow-scrolling:touch;position:relative;
 }
 pre code{background:none;border:0;padding:0;font-size:12.5px;line-height:1.6}
@@ -230,15 +230,17 @@ pre code{background:none;border:0;padding:0;font-size:12.5px;line-height:1.6}
 .code-wrap{position:relative;margin:8px 0}
 .code-wrap>pre{margin:0;padding-inline-end:56px}
 .copy-btn{
-  position:absolute;top:6px;inset-inline-end:6px;background:var(--bg3);border:0;
-  color:var(--fg2);border-radius:7px;font-size:10.5px;padding:3px 8px;opacity:.85;
+  position:absolute;top:6px;inset-inline-end:6px;background:transparent;border:1px solid transparent;
+  color:var(--fg3);border-radius:7px;font-size:10.5px;padding:3px 8px;transition:color .15s,background .15s,border-color .15s;
 }
-/* 代码块顶上的语言名：和 pre 拼成一块，复制键正好落在这一条里 */
+@media (hover:hover){.copy-btn:hover{background:color-mix(in srgb,var(--fg) 5%,transparent);border-color:color-mix(in srgb,var(--fg) 10%,transparent);color:var(--fg)}}
+.copy-btn:active{color:var(--fg)}
+/* 代码块顶上的语言名：和 pre 用极细实线拼成一块，复制键正好落在这一条里 */
 .code-wrap.has-lang>.code-lang{
-  background:var(--code-bg);border:1px solid var(--line);border-bottom:0;border-radius:10px 10px 0 0;
+  background:var(--code-bg);border:1px solid color-mix(in srgb,var(--fg) 11%,transparent);border-bottom:0;border-radius:10px 10px 0 0;
   padding:5px 12px 4px;font:11px/1.4 var(--mono);color:var(--fg3);text-transform:lowercase;
 }
-.code-wrap.has-lang>pre{border-top-left-radius:0;border-top-right-radius:0;border-top:1px dashed var(--line)}
+.code-wrap.has-lang>pre{border-top-left-radius:0;border-top-right-radius:0;border-top:1px solid color-mix(in srgb,var(--fg) 8%,transparent)}
 .code-wrap.has-lang>.copy-btn{top:3px}
 /* 行号列：横向滚动时贴住左边（sticky），选中文字时不带上它；左内边距挪给行号列，免得一滚动就跳 12px */
 pre.ln{display:flex;padding-inline-start:0}
@@ -273,11 +275,12 @@ html[dir="rtl"] .bubble li.task>input{margin:0 0 0 7px}
 .math:not(.k){font-family:var(--mono);font-size:.9em;color:var(--fg2)}
 .katex{font-size:1.08em}
 
-/* 表格（/context 等命令会输出） */
+/* 表格（极简横线表：去竖格与灰表头，仅留克制水平细线） */
 .tbl-wrap{overflow-x:auto;margin:9px 0;-webkit-overflow-scrolling:touch}
 table{border-collapse:collapse;width:100%;font-size:12.5px}
-th,td{border:1px solid var(--line);padding:5px 9px;text-align:start;white-space:nowrap}
-th{background:var(--bg3);color:var(--fg);font-weight:600}
+th,td{border:0;border-bottom:1px solid color-mix(in srgb,var(--fg) 9%,transparent);padding:7px 12px;text-align:start;white-space:nowrap}
+th{background:transparent;color:var(--fg);font-weight:600;border-bottom-color:color-mix(in srgb,var(--fg) 16%,transparent)}
+tbody tr:last-child td{border-bottom:0}
 td{color:var(--fg2)}
 
 /* 思考块 */
@@ -363,7 +366,7 @@ td{color:var(--fg2)}
 .tool:has(> .tool-head > .tool-state.err) > .tool-head .tool-arg{color:var(--err-fg)}
 .tool-body{display:none;border-top:1px solid color-mix(in srgb,var(--fg) 9%,transparent);padding:9px 12px;background:transparent}
 .tool.open .tool-body{display:block}
-.tool-body pre{margin:0;background:transparent;border:0;padding:0;max-height:340px;overflow:auto}
+.tool-body pre{margin:0;background:transparent;border:0;padding:0;max-height:340px;overflow:auto;font:12px/1.55 var(--mono);color:var(--fg2);white-space:pre-wrap;overflow-wrap:anywhere}
 .tool-sub{border-top:1px solid color-mix(in srgb,var(--fg) 9%,transparent)}
 .ts-head{display:flex;align-items:center;gap:8px;width:100%;padding:5px 10px 5px 14px;background:none;border:0;color:var(--fg2);font-size:12px;text-align:left;cursor:pointer}
 .ts-head .chev{
@@ -377,7 +380,8 @@ td{color:var(--fg2)}
 .tool-sub.open .ts-head .chev,.tool-sub:has(.perm:not(.done)) .ts-head .chev{transform:rotate(90deg)}
 .ts-list .tool{margin:2px 0}
 .ts-text{font-size:13px;border-left:2px solid var(--tool-line);padding:2px 0 2px 10px;margin:6px 0 2px;color:var(--fg2);max-height:320px;overflow:auto}
-.tool-body .lbl{font-size:10.5px;color:var(--fg3);margin:6px 0 3px;letter-spacing:.4px}
+.tool-body .lbl{font-size:10.5px;color:var(--fg3);margin:0 0 4px;letter-spacing:.3px}
+.tool-body pre + .lbl{margin-top:10px;padding-top:9px;border-top:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
 
 /* 系统/命令结果 */
 .cmd-card{border:1px solid var(--sys-line);border-radius:10px;background:var(--cmd-bg);padding:10px 12px}
@@ -392,14 +396,15 @@ td{color:var(--fg2)}
 .dots span:nth-child(2){animation-delay:.18s} .dots span:nth-child(3){animation-delay:.36s}
 @keyframes bounce{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-4px);opacity:1}}
 
-/* 消息操作 */
+/* 消息操作（常态降噪减存在感，悬停/按下恢复全显） */
 .msg-acts{display:flex;gap:2px;margin-top:4px}
 .msg-acts button{
   background:transparent;border:0;color:var(--fg3);display:grid;place-items:center;
-  width:32px;height:30px;border-radius:8px;padding:0;
+  width:32px;height:30px;border-radius:8px;padding:0;opacity:.55;transition:opacity .15s,background .15s,color .15s;
 }
 .msg-acts button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
-.msg-acts button:active{background:var(--bg3);color:var(--fg)}
+@media (hover:hover){.msg-acts button:hover{opacity:1;background:color-mix(in srgb,var(--fg) 5%,transparent);color:var(--fg)}}
+.msg-acts button:active{opacity:1;background:var(--bg3);color:var(--fg)}
 
 /* ── 输入区 ── */
 #composer{
@@ -1712,8 +1717,7 @@ input[type=checkbox].sw:disabled{opacity:.45;cursor:default}
 /* ── 整页里的内容（0.3.13）：原来给窄侧栏排的列表、折叠节，在整页里放大、分节成底板 ── */
 /* 页内分区导航：吸顶，横向滚动，计数用等宽数字 */
 .subnav{position:sticky;top:-18px;z-index:5;display:flex;gap:2px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;
-  margin:-18px -16px 16px;padding:10px 16px;background:color-mix(in srgb,var(--bg) 90%,transparent);
-  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  margin:-18px -16px 16px;padding:10px 16px;background:var(--bg);border-bottom:1px solid var(--line)}
 .subnav:empty{display:none}
 .subnav::-webkit-scrollbar{display:none}
 .subnav button{flex:none;display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border:0;border-radius:8px;background:none;
@@ -2338,7 +2342,7 @@ body{line-height:var(--phi)}
 /* ── 搜索框统一（所有 .searchbox）：高 40、圆角 13、面板底色；聚焦描强调色；放大镜 17；
    有字时右侧出清空键；系统自带的叉和装饰全隐藏 ── */
 .searchbox{height:40px;box-sizing:border-box;gap:var(--g2);padding:0 var(--g3);border-radius:var(--g3);background:var(--panel);border:1px solid var(--line);color:var(--fg3);transition:border-color .15s,box-shadow .15s}
-.searchbox:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}
+.searchbox:focus-within{border-color:var(--accent)}
 .searchbox:focus-within > svg{color:var(--accent)}
 .searchbox input{height:100%;padding:0;font-size:14.5px;background:none;border:0;outline:0;box-shadow:none;border-radius:0}
 .searchbox input::placeholder{color:var(--fg3);opacity:1}
@@ -2420,7 +2424,7 @@ svg.ei.pj-go{width:16px;height:16px;color:var(--fg3);flex:none}
 #pages .panel > .row select{flex:none;max-width:52%;padding:5px 28px 5px 9px;font-size:14px}
 #pages .panel > .row input.sw{flex:none}
 .pj-field{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:8px 11px;background:var(--panel);color:var(--fg);font:inherit;font-size:14.5px;outline:0}
-.pj-field:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
+.pj-field:focus{border-color:var(--accent)}
 textarea.pj-field{min-height:89px;resize:vertical;line-height:1.618}
 .pj-instr{min-height:144px;font-family:var(--mono);font-size:13px}
 .pj-save{display:flex;justify-content:flex-end;gap:8px;margin-top:var(--g2)}
@@ -2816,6 +2820,7 @@ html[data-skin="goucheng"] .tool:is(.open,:has(.tool-peek,.tool-sub.open,.perm:n
 html[data-skin="goucheng"] .tool:is(.open,:has(.tool-peek,.tool-sub.open,.perm:not(.done))) > .tool-head{padding-inline:7.5px;background:var(--bg2)}
 html[data-skin="goucheng"] .tool:is(.open,:has(.tool-peek,.tool-sub.open,.perm:not(.done))) > :is(.tool-body,.tool-sub){border-top-color:var(--gc-ink)}
 html[data-skin="goucheng"] .bubble :is(pre,code,blockquote,table){border-radius:0}
+html[data-skin="goucheng"] th{border-bottom:1.5px solid var(--gc-ink)}
 /* 弹层、菜单、设置、底部面板、整页卡片：零圆角、2px 边、5px 硬投影 */
 html[data-skin="goucheng"] :is(.pop-menu,.set-sheet){border-radius:0;border:2px solid var(--gc-ink);box-shadow:5px 5px 0 var(--gc-hard)}
 html[data-skin="goucheng"] .pop-menu button{border-radius:0}
@@ -3254,6 +3259,7 @@ html[dir="rtl"] #perm-menu button{text-align:right}
 #chat .tg-head,#chat .tool-head{font-size:calc(var(--fs-chat)*.862)}
 #chat .tool-name{font-size:calc(var(--fs-chat)*.828)}
 #chat .tool-arg{font-size:calc(var(--fs-chat)*.793)}
+#chat .tool-body pre{font-size:calc(var(--fs-chat)*.80)}
 #chat .tool-state{font-size:calc(var(--fs-chat)*.759)}
 #chat :is(.tg-head,.tool-head) > .tool-state.ok{font-size:0}
 /* L.9 辅助文字对比度：深色主题提亮到 ≥4.5:1，浅色主题压深；自定义皮肤自己定义 --fg3，不受影响 */

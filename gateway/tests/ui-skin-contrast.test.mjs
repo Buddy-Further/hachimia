@@ -313,4 +313,25 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   // 未注入 view/state 时保持原样（兼容离线单测）
   const h0 = runArg(undefined, undefined, (n) => n);
   assert.equal(h0.shortToolArg("/synthetic/42"), "/synthetic/42");
+
+  // 15. 现代瑞士极简六项细部统一守卫：
+  //     (1) 工具展开详情 .tool-body pre 降档等宽二级色 + 自动折行 + 空结果不画空区块
+  assert.match(css, /\.tool-body pre\{[^}]*font:12px\/1\.55 var\(--mono\);color:var\(--fg2\);white-space:pre-wrap;overflow-wrap:anywhere\}/);
+  assert.match(css, /#chat \.tool-body pre\{font-size:calc\(var\(--fs-chat\)\*\.80\)\}/);
+  assert.match(css, /\.tool-body pre \+ \.lbl\{margin-top:10px;padding-top:9px;border-top:1px solid/);
+  assert.match(src02, /const resText = result \? result\.text\.trim\(\) : "";[\s\S]*if \(resText\) html \+=/);
+  //     (2) 代码块语言顶栏改极细实线、复制键去灰底
+  assert.doesNotMatch(css, /\.code-wrap\.has-lang>pre\{[^}]*dashed/);
+  assert.match(css, /\.copy-btn\{[^}]*background:transparent/);
+  //     (3) 极简横线表格（去四面竖框与灰表头）
+  assert.match(css, /th,td\{border:0;border-bottom:1px solid/);
+  assert.match(css, /th\{background:transparent;color:var\(--fg\);font-weight:600/);
+  //     (4) 全站搜索框 / 项目输入框与主输入框一致：聚焦仅亮边线、无外圈光晕
+  assert.match(css, /\.searchbox:focus-within\{border-color:var\(--accent\)\}/);
+  assert.match(css, /\.pj-field:focus\{border-color:var\(--accent\)\}/);
+  //     (5) 消息操作栏常态轻度降噪
+  assert.match(css, /\.msg-acts button\{[^}]*opacity:\.55/);
+  //     (6) 整页吸顶条 .subnav 去毛玻璃、统一纯色 --bg 底
+  assert.match(css, /\.subnav\{[^}]*background:var\(--bg\);border-bottom:1px solid var\(--line\)\}/);
+  assert.doesNotMatch(css, /\.subnav\{[^}]*backdrop-filter/);
 });
