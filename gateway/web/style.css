@@ -163,8 +163,8 @@ html[data-skin="qiusuo"]{--ctx-warn:#b9955f;--ctx-err:#c46a78}
 html[data-skin="qiusuo"][data-theme="light"]{--ctx-warn:#e5b467;--ctx-err:#e07b86}
 html[data-skin="zhuyue"]{--ctx-warn:#a8916b;--ctx-err:#b5675f}
 html[data-skin="zhuyue"][data-theme="light"]{--ctx-warn:#d9bd8c;--ctx-err:#d98a80}
-/* 逐月的强调色是纯黑 / 纯白，整条涂满会盖住上面的字：平常的进度用灰阶，只走到三成浓度 */
-html[data-skin="zhuyue"] #ctxbar:not(.warn):not(.danger) #ctxfill{background:linear-gradient(90deg,var(--bg4),color-mix(in srgb,var(--accent) 30%,var(--bg4)))}
+/* 逐月：极细进度线不再压字，直接用品牌点缀蓝（自定强调色时 --zy-blue 同步跟随），避免左浅右深渐变显出头轻脚重 */
+html[data-skin="zhuyue"] #ctxbar:not(.warn):not(.danger) #ctxfill{background:var(--zy-blue)}
 #ctxtxt{
   position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
   font-size:10px;color:var(--fg2);letter-spacing:.3px;
@@ -2786,6 +2786,7 @@ html[data-skin="goucheng"] .pop-menu button{border-radius:0}
 html[data-skin="goucheng"] .sheet-panel{border-radius:0;border-top:2px solid var(--gc-ink)}
 html[data-skin="goucheng"] #pages .panel:not(.flat){border:1.5px solid var(--gc-ink);box-shadow:4px 4px 0 var(--gc-hard)}
 html[data-skin="goucheng"] .drawer-panel{border-inline-end:2px solid var(--gc-ink)}
+html[data-skin="goucheng"].has-right :is(#files,#viewer,#git,#term,#term-textview,#browser){border-inline-start:2px solid var(--gc-ink)}
 html[data-skin="goucheng"] :is(input[type=text],input[type=search],input[type=url],input[type=number],textarea,select,.chip){border-radius:0}
 html[data-skin="goucheng"] :is(#pages,#set-ov) select{border-radius:0;border-color:var(--gc-ink)}
 html[data-skin="goucheng"] :is(#pages,#set-ov) select:focus{border-color:var(--gc-red)}
@@ -3368,13 +3369,19 @@ html[dir="rtl"] #perm-menu button{text-align:right}
 /* L.9 辅助文字对比度：深色主题提亮到 ≥4.5:1，浅色主题压深；自定义皮肤自己定义 --fg3，不受影响 */
 :root{--fg3:#8a857a}
 html[data-theme="light"]{--fg3:#6f6a60}
-/* L.11 触控目标 + 极细上下文进度线（1A）：顶栏底边 3px 进度条，文字由 #sub-ctx 承接，#ctxtxt 保留给读屏 */
+/* L.11 触控目标 + 极细上下文进度线（1A，五套外观逐套适配）：顶栏底边 3px 进度条，文字由 #sub-ctx 承接，#ctxtxt 保留给读屏 */
 #ctxbar{overflow:visible;height:3px;border-bottom:0;background:color-mix(in srgb,var(--line) 45%,transparent)}
 html[data-skin="shise"] #ctxbar{background:color-mix(in srgb,var(--ss-ov) 32%,transparent)}
+html[data-skin="zhuyue"] #ctxbar{background:color-mix(in srgb,var(--line) 90%,transparent)}
+html[data-skin="goucheng"] #ctxbar{background:var(--bg3)}
+html[data-skin="native"]:not(.pg-on) body:has(> #ctxbar:not(.hidden)) #topbar{border-bottom-color:transparent}
 #ctxbar::after{content:"";position:absolute;left:0;right:0;top:-6px;height:16px}
 #ctxbar #ctxfill{border-radius:0 1.5px 1.5px 0}
 html[dir="rtl"] #ctxbar #ctxfill{border-radius:1.5px 0 0 1.5px}
 #ctxbar:not(.warn):not(.danger) #ctxfill{opacity:.78}
+html[data-skin="native"] #ctxbar:not(.warn):not(.danger) #ctxfill,
+html[data-skin="qiusuo"] #ctxbar:not(.warn):not(.danger) #ctxfill{background:var(--accent)}
+html[data-skin="goucheng"] #ctxbar:not(.warn):not(.danger) #ctxfill{background:var(--gc-red);opacity:1}
 #ctxbar #ctxtxt{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 /* 200-12-10 RTL 下上下文进度条的双色文字分界要跟着从右往左，和填充方向一致 */
 html[dir="rtl"] #ctxbar:is(.warn,.danger) #ctxtxt{background:linear-gradient(270deg,#111 var(--p,0%),var(--fg) var(--p,0%))}

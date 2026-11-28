@@ -166,9 +166,10 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.match(css, /html\[data-skin="goucheng"\] \.btn\.ghost\.danger/);
   assert.match(css, /html\[data-skin="shise"\] :is\(#pages,#set-ov\) \.btn\.ghost/);
 
-  // 6. 上下文条正常态（非逐月）用实心条 + --p 双色切字；只对 #ctxctx 设透明、绝不扫 #ctxtxt *（避免拍没 #ctxq 额度速览）；逐月保留灰阶渐变；清零时同步重置 --p
+  // 6. 上下文条正常态用实色填充；逐月在 3px 极细线上改用均匀 --zy-blue（不再左浅右深渐变）；只对 #ctxctx 设透明、绝不扫 #ctxtxt *；清零时同步重置 --p
   assert.match(css, /html:not\(\[data-skin="zhuyue"\]\) #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:var\(--accent-btn\)\}/);
-  assert.match(css, /html\[data-skin="zhuyue"\] #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:linear-gradient\(90deg,var\(--bg4\),color-mix\(in srgb,var\(--accent\) 30%,var\(--bg4\)\)\)\}/);
+  assert.match(css, /html\[data-skin="zhuyue"\] #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:var\(--zy-blue\)\}/);
+  assert.doesNotMatch(css, /html\[data-skin="zhuyue"\] #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:linear-gradient/);
   assert.match(css, /html:not\(\[data-skin="zhuyue"\]\) #ctxbar:not\(\.warn\):not\(\.danger\) #ctxtxt > #ctxctx\{color:transparent\}/);
   assert.doesNotMatch(css, /:not\(\.warn\):not\(\.danger\) #ctxtxt \*/, "正常态不可用 #ctxtxt * 覆盖 #ctxq.warm / .hot");
   assert.match(css, /#ctxbar\.warn #ctxfill\{background:var\(--ctx-warn\)\}/);
@@ -272,4 +273,9 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.doesNotMatch(css, /#btn-bottom\b/);
   const src19 = fs.readFileSync(new URL("../web/app/19-boot.js", import.meta.url), "utf8");
   assert.doesNotMatch(src19, /#?btn-bottom/);
+  //     (7) 五套外观极细进度条与三栏边框适配：构成纯红不透明 + 右侧 2px 粗墨线，原生有条时隐藏顶栏底边免双线，逐月轨深 90%
+  assert.match(css, /html\[data-skin="goucheng"\]\.has-right :is\(#files,#viewer,#git,#term,#term-textview,#browser\)\{border-inline-start:2px solid var\(--gc-ink\)\}/);
+  assert.match(css, /html\[data-skin="goucheng"\] #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:var\(--gc-red\);opacity:1\}/);
+  assert.match(css, /html\[data-skin="native"\]:not\(\.pg-on\) body:has\(> #ctxbar:not\(\.hidden\)\) #topbar\{border-bottom-color:transparent\}/);
+  assert.match(css, /html\[data-skin="zhuyue"\] #ctxbar\{background:color-mix\(in srgb,var\(--line\) 90%,transparent\)\}/);
 });
