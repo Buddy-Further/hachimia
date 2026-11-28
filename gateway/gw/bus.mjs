@@ -35,7 +35,7 @@ export function publish(ev) {
   const seq = ++BUS.seq;
   // 环里直接存字节：上限按字节算（以前按 UTF-16 字符数，中文一字三字节，32MB 的线实际放进去近百 MB，0.6.9 审计 200-H-3），推给各连接也不用每次再转
   const line = Buffer.from(`id: ${BOOT}.${seq}\ndata: ${JSON.stringify(ev)}\n\n`);
-  BUS.ring.push({ seq, line }); BUS.bytes += line.length;
+  BUS.ring.push({ seq, type: ev?.type || "", line }); BUS.bytes += line.length;
   let drop = 0;
   while (drop < BUS.ring.length - 1 && (BUS.ring.length - drop > RING_MAX || BUS.bytes > RING_BYTES)) BUS.bytes -= BUS.ring[drop++].line.length;
   if (drop) BUS.ring.splice(0, drop);
@@ -92,7 +92,12 @@ export async function routeBus(req, res, u, p) {
     const first = BUS.ring[0];
     const resume = since >= 0 && since <= BUS.seq && (since === BUS.seq || (first && first.seq <= since + 1));
     const catchupLines = [];
-    if (resume) for (const r of BUS.ring) if (r.seq > since) catchupLines.push(r.line);
+    // hello 已携带 BUS.seq 处的最新权威 snapshot()，补播环里跳过历史 state 快照避免将前端状态倒流回旧快照（P0-12）
+    if (resume) {
+      for (const r of BUS.ring) {
+        if (r.seq > since && r.type !== "state") catchupLines.push(r.line);
+      }
+    }
     const catchup = catchupLines.length;
     const rawWhy = String(u.searchParams.get("why") || "");
     const why = BUS_WHY_RE.test(rawWhy) ? rawWhy : "";

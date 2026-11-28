@@ -151,9 +151,19 @@ export function forgetRecoveryHandoff(taskId, at) {
   recoveryHandoffs = recoveryHandoffs.filter((s) => s.taskId !== taskId || s.scheduledAt !== at);
 }
 onShutdown("运行标记", () => { STOPPING = true; if (RUNS.size || INTERRUPTED !== savedInterrupted) saveRunMark(); });
+function hasActiveAcpWork() {
+  if (getAcpIdleRuns().length > 0) return true;
+  const poolBg = getAcpPoolBg();
+  for (const list of Object.values(poolBg || {})) {
+    if (Array.isArray(list) && list.some((x) => x && x.type !== "daemon" && !(x.type === "monitor" && !x.oneShot))) {
+      return true;
+    }
+  }
+  return false;
+}
 export function saveRunMark() {
-  // 「有任务」标记跟着同步：在跑的，加上排着、会自己发出去的（挂起等 ⚡ 的不算）。外壳据此判断划掉时能不能停服务（审查 0601b）
-  runFlag(RUNS.size > 0 || QUEUE.some((q) => !q.held));
+  // 「有任务」标记跟着同步：在跑的、排队待发的，以及常驻 ACP 池里的活跃后台任务/空闲唤醒（外壳据此判断划掉时能不能停服务，审查 0601b）
+  runFlag(RUNS.size > 0 || QUEUE.some((q) => !q.held) || hasActiveAcpWork());
   const dirty = INTERRUPTED !== savedInterrupted && !persistInterrupted();
   // 回执暂时写不上时不能冻结整份运行标记：把回执、当前轮次和待发项一起原子写下。
   return writeRunMark(dirty ? INTERRUPTED : null);
@@ -439,7 +449,7 @@ export function endRun(run, fields = {}) {
   flushPend(run);
   run.ended = true;
   RUNS.delete(run.id);
-  if (!RUNS.size && !QUEUE.some((q) => !q.held)) runFlag(false);
+  if (!RUNS.size && !QUEUE.some((q) => !q.held) && !hasActiveAcpWork()) runFlag(false);
   // at：真正结束的时刻。断线后增量补发的 run_end 晚到几分钟，回复用时不能按收到的时刻算（#142-4）
   publish({ type: "run_end", at: Date.now(), runId: run.id, sessionId: run.sessionId, aborted: !!run.aborted, ...(run.auto ? { auto: run.auto } : {}), ...(run.sched ? { sched: true } : {}), ...fields });
   tasksCheck(run.sessionId);

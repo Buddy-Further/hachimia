@@ -17,7 +17,7 @@ import { NEXT, readBody, sendJson } from "./http.mjs";
 import { isInjected } from "./integrity.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
 import { looksBackground } from "./sessmanaged.mjs";
-import { closeAcpSession, hasAcpIdleBurst } from "./acp.mjs";
+import { closeAcpSession, getLiveAcpAgentIds, getLiveAcpAgentRecords, hasAcpIdleBurst } from "./acp.mjs";
 
 // ── 会话重命名表 ──────────────────────────────────────────────────────
 // 文件坏了（解析不了、或是 null / 数组之类）：留底成 .bad-* 再当没有，别让整个会话列表跟着抛错（#98 03-012）
@@ -630,9 +630,13 @@ export async function routeSessions(req, res, u, p) {
           if (ch) Object.assign(it, { chapter: ch.n, chTitle: ch.title || rec.compacts[k].q || "", chGhost: !ch.title, chNo: ch.no });
         }
       }
-      // 有子代理记录的 Agent 卡打个标，前端据此给「查看过程」
+      // 有子代理记录的 Agent 卡打个标，前端据此给「查看过程」（仅 Claude CLI 子代理目录）；
+      // ACP 联络簿或活跃 ACP 子代理通过 hasAgents 告知前端调用 agLoad（P0-10）
       const subs = agentFilesOf(found.file);
       if (subs.size) for (const it of page.items) if (it.role === "tool_use" && subs.has(it.id)) it.sub = true;
+      const hasAgents = subs.size > 0
+        || (meta.cwd ? readAgentIndex(meta.cwd, id, 1).length > 0 : false)
+        || getLiveAcpAgentIds(id).size > 0;
       // 上一轮没跑完的持久提示（FIND-040）：中断卡被忽略 / 清掉后，半截回复也要能认出来。
       // 只在这一页读到了记录末尾时挂在最后一条之后；这个会话正在生成就先不挂
       const atEnd = fwd !== null ? page.next === page.size : !u.searchParams.has("before");
@@ -650,6 +654,7 @@ export async function routeSessions(req, res, u, p) {
         // 正向读的那一页本身不带用量：首屏（书签 / 上次读到 / 章节）另从尾部取最新的，翻页不取（#89）
         contextTokens: fwd === null ? page.contextTokens : u.searchParams.has("after") ? undefined : await latestContextTokens(found.file),
         liveRunId: live ? live.id : null,
+        ...(hasAgents ? { hasAgents: true } : {}),
         // 翻页不带；重连续读的首屏（after + meta=1）要带，界面刚把它们清掉（#178-1）
         tasks: wantMeta ? tasksOf(id) : undefined,
       });
@@ -657,11 +662,17 @@ export async function routeSessions(req, res, u, p) {
 
     // 子代理联络簿：有落盘的读落盘（网关跑的时候记的），没有就从 claude 的记录里现推（旧会话，不写文件）
     if (req.method === "GET" && action === "agents") {
+      const acpLiveIds = getLiveAcpAgentIds(id);
       if (!found) {
         const liveRun = runOfSession(id);
-        if (liveRun && !liveRun.ended) {
-          const live = liveRun.agents?.agents;
-          return sendJson(res, 200, { records: live ? [...live.values()] : [], src: "live" });
+        const acpRecs = getLiveAcpAgentRecords(id);
+        if (acpRecs.length || (liveRun && !liveRun.ended)) {
+          const cliLive = liveRun?.agents?.agents;
+          const cliRecs = cliLive ? [...cliLive.values()].map((a) => ({
+            at: a.at || Date.now(), k: "spawn", id: a.id, tool: a.tool || a.id, name: a.name || "agent",
+            parent: a.parent || null, depth: a.depth || 1, bg: !!a.bg, file: null, by: "main",
+          })) : [];
+          return sendJson(res, 200, { records: [...acpRecs, ...cliRecs], src: "live" });
         }
         return sendJson(res, 404, { error: "not found" });
       }
@@ -669,7 +680,9 @@ export async function routeSessions(req, res, u, p) {
       let recs = meta.cwd ? readAgentIndex(meta.cwd, id) : [], src = "book";
       if (!recs.length) { recs = backfillAgents(found.file); src = "transcript"; }
       const live = runOfSession(id)?.agents?.agents;
-      recs = settleAgentRecs(recs, new Set(live ? [...live.values()].filter((a) => a.status === "running").map((a) => a.id) : []));
+      const liveIds = new Set(acpLiveIds);
+      if (live) for (const a of live.values()) if (a.status === "running") liveIds.add(a.id);
+      recs = settleAgentRecs(recs, liveIds);
       return sendJson(res, 200, { records: recs, src });
     }
 

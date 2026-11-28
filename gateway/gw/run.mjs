@@ -727,7 +727,7 @@ export async function startRun(item) {
         provider: P.id,
         model: model || null,
         effort: effort || null,
-        permissionMode: permMode,
+        permissionMode: run.permMode || SETTINGS.permissionMode || permMode,
         projectId: item.projectId || null,
       });
     },
@@ -839,6 +839,7 @@ export async function startRun(item) {
   if (!isSlashCmd && acpRes.ok && !run.aborted) {
     settlePathNote(run.sessionId, run.paths);
   }
+  if (run.ended) return;
   if (run.sessionId) {
     try {
       await sealSessionAsync(run.sessionId, sfile(), {
@@ -912,7 +913,7 @@ export async function startRun(item) {
           provider: P.id,
           model: model || null,
           effort: effort || null,
-          permissionMode: permMode,
+          permissionMode: run.permMode || SETTINGS.permissionMode || permMode,
           projectId: item.projectId || null,
         });
       } else if (usedCtx > 0) {
@@ -970,11 +971,16 @@ export async function routeRun(req, res, u, p) {
   if (req.method === "POST" && p === "/api/abort") {
     const b = JSON.parse((await readBody(req)) || "{}");
     if (b.clearQueue) QUEUE.length = 0;
-    // 带 id 只停那一轮；不带 id（旧前端）停掉全部（含正在进行中的 ACP idleBurst）
+    // 带 id 只停那一轮；不带 id（旧前端）停掉全部（含正在进行中的 ACP idleBurst，不短路）
     const stop = (run) => abortRun(run, { userStopped: true });
-    const killed = b.id
-      ? (stop(RUNS.get(String(b.id))) || abortAcpIdleBurst(String(b.id)))
-      : (runList().map(stop).some(Boolean) || abortAcpIdleBurst());
+    let killed = false;
+    if (b.id) {
+      killed = stop(RUNS.get(String(b.id))) || abortAcpIdleBurst(String(b.id));
+    } else {
+      const kRuns = runList().map(stop).some(Boolean);
+      const kIdle = abortAcpIdleBurst();
+      killed = kRuns || kIdle;
+    }
     if (b.clearQueue) publishState();
     return sendJson(res, 200, { ok: true, killed });
   }

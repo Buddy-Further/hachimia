@@ -71,13 +71,24 @@ export function acpAgentSpawn(cwd, sessionId, { id, name, prompt }) {
     const gi = path.join(cwd, ".cccodroid", ".gitignore");
     if (!onShared(cwd) && !fs.existsSync(gi)) fs.writeFileSync(gi, "*\n");
     const seq = fs.readdirSync(dir).filter((x) => /^\d+-/.test(x)).length + 1;
-    const d = path.join(dir, `${String(seq).padStart(2, "0")}-${slug(String(name || "agent"))}-${String(id).slice(0, 6).replace(/[^\w-]/g, "_")}`);
+    const rawId = String(id).replace(/[^\w-]/g, "_");
+    const idTag = rawId.length > 8 ? rawId.slice(-6) : rawId.slice(0, 6);
+    const d = path.join(dir, `${String(seq).padStart(2, "0")}-${slug(String(name || "agent"))}-${idTag}`);
     fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(path.join(d, "brief.md"), `# ${name}\n\n${prompt || ""}\n`);
     fs.appendFileSync(path.join(dir, "index.jsonl"), JSON.stringify({ at: Date.now(), k: "spawn", id: String(id), tool: String(id),
       name: String(name || "agent").slice(0, 60), parent: null, depth: 1, bg: true, file: path.join(d, "brief.md"), by: "main" }) + "\n");
     return d;
   } catch { return null; }
+}
+/** ACP 子代理被 send_message 重新派活落盘（k:"resume"，与 CLI agentBook 同格式） */
+export function acpAgentResume(cwd, sessionId, { id, at = Date.now() }) {
+  if (!cwd || !sessionId || !id) return;
+  try {
+    const dir = agentsDir(cwd, sessionId);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, "index.jsonl"), JSON.stringify({ at, k: "resume", id: String(id) }) + "\n");
+  } catch {}
 }
 /** ACP 子代理联络落盘（MIG-25 / F-1）：send_message 的 msg 写 index.jsonl，
  *  长正文（>300 字）另存 msgs/*.md（与 CLI 的 agentBook 同格式），断线重连后 readAgentIndex 仍能读到。
@@ -110,18 +121,21 @@ export function acpAgentMsgOk(cwd, sessionId, { mid, ok, err }) {
   } catch {}
 }
 export function acpAgentDone(cwd, sessionId, { id, dir, name, status, why, report }) {
-  if (!cwd || !sessionId || !id) return;
+  if (!cwd || !sessionId || !id) return null;
   try {
     const d = agentsDir(cwd, sessionId);
+    fs.mkdirSync(d, { recursive: true });
     let file = null;
     if (dir && report) {
+      fs.mkdirSync(dir, { recursive: true });
       file = path.join(dir, "report.md");
       try { if (fs.existsSync(file)) fs.renameSync(file, path.join(dir, "report.prev.md")); } catch {}
       fs.writeFileSync(file, `# ${name || "agent"}\n\n${String(report).slice(0, 20000)}\n`);
     }
     fs.appendFileSync(path.join(d, "index.jsonl"), JSON.stringify({ at: Date.now(), k: "done", id: String(id),
       status, why: clip(String(why || ""), WHY_MAX), file }) + "\n");
-  } catch {}
+    return file;
+  } catch { return null; }
 }
 
 /** 这一轮没送到模型：取走的汇总放回去，排在这期间新攒的前面 */

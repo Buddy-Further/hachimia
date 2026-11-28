@@ -22,7 +22,7 @@ import { onShutdown } from "./crashguard.mjs";
 import { buildCapabilities, setLastInit } from "./caps.mjs";
 import { publish } from "./bus.mjs";
 import { noteAuthTier } from "./login.mjs";
-import { acpAgentSpawn, acpAgentDone, acpAgentMsg, acpAgentMsgOk } from "./agents.mjs";
+import { acpAgentSpawn, acpAgentDone, acpAgentMsg, acpAgentMsgOk, acpAgentResume } from "./agents.mjs";
 import { nowTicks, procStart } from "./leftover.mjs";
 import { checkSession, sealSession, sessionAnchor } from "./integrity.mjs";
 import { judge } from "../guard/cc-guard.mjs";
@@ -313,14 +313,14 @@ export function readTaskLogTail(logPath, maxBytes = 4096) {
 
 /** 轻量读取会话 transcript.jsonl 尾部（最多 maxBytes），提取 task-<N> → Task Description 精确映射，
  *  用于同轮并发多个 run_command / run_workflow 时零误绑匹配各自的工具卡。 */
-export function readAcpTaskDescriptions(sessionId, brainDir = path.join(CFG.home, ".gemini", "antigravity-cli", "brain"), maxBytes = 65536) {
+export function readAcpTaskDescriptions(sessionId, brainDir = path.join(CFG.home, ".gemini", "antigravity-cli", "brain"), maxBytes = 262144) {
   const out = new Map();
   if (!sessionId || !brainDir) return out;
   const tp = path.join(brainDir, String(sessionId), ".system_generated", "logs", "transcript.jsonl");
   let st;
   try { st = fs.statSync(tp); } catch { return out; }
   if (!st.isFile() || st.size <= 0) return out;
-  const cap = Math.max(4096, Math.min(Number(maxBytes) || 65536, 262144));
+  const cap = Math.max(4096, Math.min(Number(maxBytes) || 262144, 524288));
   const offset = st.size > cap ? st.size - cap : 0;
   const len = st.size - offset;
   let fd = null;
@@ -343,8 +343,9 @@ export function readAcpTaskDescriptions(sessionId, brainDir = path.join(CFG.home
       const obj = JSON.parse(line);
       const c = typeof obj?.content === "string" ? obj.content : "";
       if (!c) continue;
-      const m = /task id:\s*(?:[^\s/]+\/)?(task-\d+)\r?\nTask Description:\s*([^\r\n]+)/i.exec(c);
-      if (m) out.set(m[1], m[2].trim());
+      // 兼容多行 CommandLine 的 Task Description（直到 Task logs are available at: / Command output: / 结尾）
+      const m = /task id:\s*(?:[^\s/]+\/)?(task-\d+)\r?\nTask Description:\s*([\s\S]*?)(?:\r?\n(?:Task logs are available at:|Command output:|Log output:|Status:)|$)/i.exec(c);
+      if (m && m[2].trim()) out.set(m[1], m[2].trim());
     } catch {}
   }
   return out;
@@ -524,8 +525,8 @@ function pruneExpiredBgTasks(scopeKey, map, now = Date.now()) {
   return changed;
 }
 
-/** 移除某个后台任务时，同步移除以它为 TimerCondition 的一次性 schedule 定时器（兼容全名、短 ID 与 workflow 绑定的 taskId，防跨会话误删） */
-function removeBgTaskAndDependents(scopeKey, map, id, onRemoved = null) {
+/** 移除某个后台任务时，同步移除以它为 TimerCondition 的一次性 schedule 定时器（兼容全名、短 ID、workflow taskId、子代理 convId 及 "any"，防跨会话误删） */
+function removeBgTaskAndDependents(scopeKey, map, id, onRemoved = null, extraCondIds = null) {
   if (!map || !id) return false;
   const sid = String(id);
   const shortId = sid.includes("/") ? sid.split("/").pop() : sid;
@@ -533,11 +534,13 @@ function removeBgTaskAndDependents(scopeKey, map, id, onRemoved = null) {
     || (!sid.includes("/") && k.endsWith("/" + sid))
     || (typeof v?.taskId === "string" && (v.taskId === sid || (!sid.includes("/") && v.taskId.endsWith("/" + sid))));
   let changed = false;
+  const removedItems = [];
   if (map.has(sid)) {
     const item = map.get(sid);
     map.delete(sid);
     clearBgExpiryTimer(scopeKey, sid);
     changed = true;
+    removedItems.push(item);
     onRemoved?.(item);
   } else {
     for (const [k, v] of [...map]) {
@@ -545,16 +548,48 @@ function removeBgTaskAndDependents(scopeKey, map, id, onRemoved = null) {
         map.delete(k);
         clearBgExpiryTimer(scopeKey, k);
         changed = true;
+        removedItems.push(v);
         onRemoved?.(v);
       }
     }
   }
-  for (const [k, v] of map) {
-    const cond = v?.oneShot && typeof v.timerCondition === "string" ? v.timerCondition : "";
+  const condRefs = new Set([sid, shortId].filter(Boolean));
+  const condRefsLower = new Set([sid.toLowerCase(), shortId.toLowerCase()].filter(Boolean));
+  for (const rm of removedItems) {
+    if (rm?.id) {
+      const a = String(rm.id);
+      condRefs.add(a); condRefsLower.add(a.toLowerCase());
+      if (a.includes("/")) { const sa = a.split("/").pop(); condRefs.add(sa); condRefsLower.add(sa.toLowerCase()); }
+    }
+    if (rm?.taskId) {
+      const b = String(rm.taskId);
+      condRefs.add(b); condRefsLower.add(b.toLowerCase());
+      if (b.includes("/")) { const sb = b.split("/").pop(); condRefs.add(sb); condRefsLower.add(sb.toLowerCase()); }
+    }
+  }
+  if (extraCondIds) {
+    for (const x of extraCondIds) {
+      if (!x) continue;
+      const sx = String(x).trim();
+      if (!sx) continue;
+      condRefs.add(sx); condRefsLower.add(sx.toLowerCase());
+      if (sx.includes("/")) { const ss = sx.split("/").pop(); condRefs.add(ss); condRefsLower.add(ss.toLowerCase()); }
+    }
+  }
+  const triggeredAny = removedItems.some((rm) => rm && rm.type !== "monitor") || (Array.isArray(extraCondIds) && extraCondIds.some(Boolean));
+  for (const [k, v] of [...map]) {
+    const cond = v?.oneShot && typeof v.timerCondition === "string" ? v.timerCondition.trim() : "";
     if (!cond || cond === "never") continue;
-    const matchCond = cond === sid
-      || (!cond.includes("/") && cond === shortId)
-      || (!sid.includes("/") && cond.endsWith("/" + sid));
+    const condLower = cond.toLowerCase();
+    let matchCond = (triggeredAny && condLower === "any") || condRefs.has(cond) || condRefsLower.has(condLower);
+    if (!matchCond && !cond.includes("/")) {
+      matchCond = condRefsLower.has(condLower);
+    } else if (!matchCond && cond.includes("/")) {
+      // 带会话前缀的 TimerCondition 只在同会话前缀匹配，防跨会话误删
+      for (const r of condRefs) {
+        if (!r.includes("/") && cond.endsWith("/" + r) && !sid.includes("/")) { matchCond = true; break; }
+      }
+    }
     if (matchCond) {
       clearBgExpiryTimer(scopeKey, k);
       map.delete(k);
@@ -627,6 +662,59 @@ export function killAcpChild(child, graceMs = ACP_KILL_GRACE_MS) {
   t.unref?.();
 }
 
+/** 进程销毁/关闭/崩溃时对称收口该常驻条目的全部在跑子代理与后台任务，写联络簿并刷空前端 acpBg（P1-1） */
+function settleEntryOnDestroy(entry, sessionId, { reason = "已停止" } = {}) {
+  if (!entry || entry._destroyedSettled) return;
+  entry._destroyedSettled = true;
+  const sid = sessionId || entry.sessionId || "";
+  const nowAt = Date.now();
+  let hadBg = false;
+  if (entry.bgTasks?.size) {
+    hadBg = true;
+    for (const item of [...entry.bgTasks.values()]) {
+      emitShellSubDone(item, "stopped", (ev) => publish({ ...ev, ...(sid ? { sessionId: sid } : {}) }));
+    }
+    entry.bgTasks.clear();
+  }
+  if (entry.acpAgents?.size) {
+    for (const rec of entry.acpAgents.values()) {
+      if (!rec || rec.status !== "running") continue;
+      rec.status = "stopped";
+      if (rec.convId) entry.reportedAgentConvs?.delete(rec.convId.toLowerCase());
+      let file = null;
+      if (entry.cwd && sid) {
+        try {
+          file = acpAgentDone(entry.cwd, sid, {
+            id: rec.id,
+            dir: entry.acpAgentDirs?.get(rec.id) || null,
+            name: rec.name || "agent",
+            status: "stopped",
+            why: reason,
+            report: "",
+          });
+        } catch {}
+      }
+      publish({
+        type: "ag",
+        ...(sid ? { sessionId: sid } : {}),
+        k: "done",
+        id: rec.id,
+        status: "stopped",
+        why: reason,
+        ...(file ? { file } : {}),
+        at: nowAt,
+      });
+    }
+  }
+  if (entry.idleRun) {
+    entry.idleRun.bgList = [];
+    entry.idleRun.bg = 0;
+  }
+  if (hadBg) {
+    try { entry.onBgChange?.([]); } catch {}
+  }
+}
+
 /** 销毁池中某个会话的常驻 ACP 进程 */
 export function closeAcpSession(sessionId, { immediate = false } = {}) {
   const entry = sessionId && ACP_POOL.get(sessionId);
@@ -637,9 +725,62 @@ export function closeAcpSession(sessionId, { immediate = false } = {}) {
   try { entry.flushIdle?.(true); } catch {}
   ACP_POOL.delete(sessionId);
   ACP_LIVE_CLIENTS.delete(entry.client);
+  settleEntryOnDestroy(entry, sessionId);
   if (entry.idleTimer) clearTimeout(entry.idleTimer);
   try { entry.client.close(); } catch {}
   killAcpChild(entry.client.child, immediate ? 0 : ACP_KILL_GRACE_MS);
+}
+
+/** 查询某会话当前存活（在途或常驻池中）的运行中 ACP 子代理 toolId 集合（供 GET /api/session/:id/agents 对账，P0-10） */
+export function getLiveAcpAgentIds(sessionId) {
+  const out = new Set();
+  if (!sessionId) return out;
+  const sid = String(sessionId);
+  const collect = (map) => {
+    if (!map) return;
+    for (const rec of map.values()) {
+      if (rec && rec.status === "running" && rec.id) out.add(String(rec.id));
+    }
+  };
+  const pooled = ACP_POOL.get(sid);
+  if (pooled && !pooled.client?.closed) collect(pooled.acpAgents);
+  for (const meta of ACP_LIVE_CLIENTS.values()) {
+    if (meta && !meta.client?.closed && String(meta.sessionId || "") === sid) collect(meta.acpAgents);
+  }
+  return out;
+}
+
+/** 查询某会话当前内存中的 ACP 子代理记录（标准 k:"spawn" 形态，供尚未落盘新会话的 /agents 接口返回，P0-10） */
+export function getLiveAcpAgentRecords(sessionId) {
+  if (!sessionId) return [];
+  const sid = String(sessionId);
+  const seen = new Map();
+  const collect = (map, dirs) => {
+    if (!map) return;
+    for (const rec of map.values()) {
+      if (!rec || !rec.id || seen.has(rec.id)) continue;
+      const d = dirs?.get(rec.id) || null;
+      const file = d ? path.join(d, "brief.md") : null;
+      seen.set(rec.id, {
+        at: rec.startedAt || Date.now(),
+        k: "spawn",
+        id: String(rec.id),
+        tool: String(rec.id),
+        name: String(rec.name || "agent"),
+        parent: null,
+        depth: 1,
+        bg: true,
+        file,
+        by: "main",
+      });
+    }
+  };
+  const pooled = ACP_POOL.get(sid);
+  if (pooled && !pooled.client?.closed) collect(pooled.acpAgents, pooled.acpAgentDirs);
+  for (const meta of ACP_LIVE_CLIENTS.values()) {
+    if (meta && !meta.client?.closed && String(meta.sessionId || "") === sid) collect(meta.acpAgents, meta.acpAgentDirs);
+  }
+  return [...seen.values()];
 }
 
 /** 按起跑时继承的 CCAPP_RUN_ID 反查当前存活 ACP 客户端对应的 sessionId（池化进程跨轮次建档用，7.3） */
@@ -726,7 +867,7 @@ export function abortAcpIdleBurst(idOrSid = null) {
     if (!e || (!e.idleBurstActive && !e.idleRun)) continue;
     if (idOrSid && e.idleRun?.id !== idOrSid && sid !== idOrSid) continue;
     try { e.client?.notify("session/cancel", { sessionId: sid }); } catch {}
-    try { e.flushIdle?.(true); } catch {}
+    try { e.flushIdle?.(false, { aborted: true }); } catch {}
     stopped = true;
   }
   return stopped;
@@ -738,7 +879,7 @@ export function setAcpPoolPermMode(mode) {
   if (!mode) return 0;
   let n = 0;
   for (const [sid, e] of [...ACP_POOL.entries()]) {
-    if (e && !e.busy) {
+    if (e && !e.busy && !e.idleBurstActive && !e.idleRun) {
       // 以 --dangerously-skip-permissions 冷启动的常驻 worker 在 agy 内部锁定为 always-proceed，
       // 仅靠 session/set_mode 无法降权；切离 bypassPermissions 时立即回收该空闲进程，下轮按新权限冷启恢复。
       if (e.spawnedSkipPerms && mode !== "bypassPermissions") {
@@ -760,10 +901,16 @@ export function setAcpPoolPermMode(mode) {
 export function stopAcpBgTask(sessionId, taskId) {
   const entry = sessionId && ACP_POOL.get(sessionId);
   if (!entry) return false;
+  // 若当前有复用中的活跃轮次，优先走活跃轮 dropActiveBg（同步清 turnScope、run.bgList、tool.bgTaskId 与 stoppedBgToolIds，P1-2）
+  if (entry.busy && typeof entry.dropActiveBg === "function") {
+    const activeDropped = entry.dropActiveBg(taskId);
+    if (activeDropped) return true;
+  }
   const poolScope = `pool:${sessionId}`;
   entry.nudgedBgTasks ||= new Set();
   const stoppedAgents = [];
   const stoppedShells = [];
+  let found = false;
   if (taskId) {
     const tid = String(taskId);
     const matchTask = (x) => {
@@ -772,17 +919,24 @@ export function stopAcpBgTask(sessionId, taskId) {
       return a === tid || b === tid || (!tid.includes("/") && (a.endsWith("/" + tid) || b.endsWith("/" + tid)));
     };
     const item = entry.bgTasks?.get(tid) || [...(entry.bgTasks?.values() || [])].find(matchTask) || null;
-    const rec = entry.acpAgents?.get(item?.id || tid) || entry.acpAgents?.get(tid);
+    const rec = entry.acpAgents?.get(item?.id || tid) || entry.acpAgents?.get(tid) || null;
     if (item && (item.type === "shell" || item.type === "daemon") && typeof item.childKey === "string" && item.childKey.length > 0) {
       try { killBgChildTree(entry.client?.child?.pid, item.childKey); } catch {}
     }
     if (rec && rec.status === "running" && (!item || item.type === "agent" || item.type === "workflow")) {
       stoppedAgents.push(rec);
+      found = true;
     }
-    entry.nudgedBgTasks.add(item?.id || tid);
-    if (item?.taskId) entry.nudgedBgTasks.add(item.taskId);
-    removeBgTaskAndDependents(poolScope, entry.bgTasks, tid, (rm) => stoppedShells.push(rm));
+    if (item) {
+      found = true;
+      entry.nudgedBgTasks.add(item.id);
+      if (item.taskId) entry.nudgedBgTasks.add(item.taskId);
+    }
+    if (removeBgTaskAndDependents(poolScope, entry.bgTasks, tid, (rm) => stoppedShells.push(rm), rec?.convId ? [rec.convId] : null)) {
+      found = true;
+    }
   } else {
+    if (entry.bgTasks?.size) found = true;
     for (const item of entry.bgTasks?.values() || []) {
       if (item && (item.type === "shell" || item.type === "daemon") && typeof item.childKey === "string" && item.childKey.length > 0) {
         try { killBgChildTree(entry.client?.child?.pid, item.childKey); } catch {}
@@ -790,22 +944,23 @@ export function stopAcpBgTask(sessionId, taskId) {
       stoppedShells.push(item);
     }
     for (const rec of entry.acpAgents?.values() || []) {
-      if (rec && rec.status === "running") stoppedAgents.push(rec);
+      if (rec && rec.status === "running") { stoppedAgents.push(rec); found = true; }
     }
     for (const k of entry.bgTasks?.keys() || []) entry.nudgedBgTasks.add(k);
     clearAllBgExpiryTimers(poolScope);
     entry.bgTasks?.clear();
   }
+  if (!found && taskId) return false;
   for (const shItem of stoppedShells) {
     emitShellSubDone(shItem, "stopped", (ev) => publish({ ...ev, sessionId }));
   }
   for (const rec of stoppedAgents) {
     rec.status = "stopped";
     if (rec.convId) entry.reportedAgentConvs?.delete(rec.convId.toLowerCase());
-    publish({ type: "ag", sessionId, k: "done", id: rec.id, status: "stopped", why: "已停止", at: Date.now() });
+    let reportFile = null;
     if (entry.cwd && sessionId) {
       try {
-        acpAgentDone(entry.cwd, sessionId, {
+        reportFile = acpAgentDone(entry.cwd, sessionId, {
           id: rec.id,
           dir: entry.acpAgentDirs?.get(rec.id) || null,
           name: rec.name || "agent",
@@ -815,8 +970,23 @@ export function stopAcpBgTask(sessionId, taskId) {
         });
       } catch {}
     }
+    publish({
+      type: "ag",
+      sessionId,
+      k: "done",
+      id: rec.id,
+      status: "stopped",
+      why: "已停止",
+      ...(reportFile ? { file: reportFile } : {}),
+      at: Date.now(),
+    });
   }
-  entry.dropActiveBg?.(taskId);
+  // 同步刷新进行中的 idleRun.bgList，避免前端 runStrip 优先读到旧的 idleRun.bgList 留下幽灵行（P1-1 / P1-2）
+  if (entry.idleRun) {
+    const curList = [...(entry.bgTasks?.values() || [])];
+    entry.idleRun.bgList = curList;
+    entry.idleRun.bg = curList.length;
+  }
   const hasWatchableShell = [...(entry.bgTasks?.values() || [])].some(
     (t) => t && t.type === "shell" && typeof t.childKey === "string" && t.childKey.length > 0 && !entry.nudgedBgTasks.has(t.id)
   );
@@ -827,10 +997,10 @@ export function stopAcpBgTask(sessionId, taskId) {
   if (!entry.bgTasks?.size && !hasRunningAgents) {
     try { entry.clearPoolBgWatch?.(); } catch {}
   }
-  if (!taskId && !entry.busy && (!entry.bgTasks || entry.bgTasks.size === 0)) {
+  if (!taskId && !entry.busy && !entry.idleBurstActive && (!entry.bgTasks || entry.bgTasks.size === 0)) {
     closeAcpSession(sessionId);
   }
-  return true;
+  return found || !taskId;
 }
 
 /** 网关关闭或测试收尾时清理所有常驻 ACP 进程 */
@@ -968,58 +1138,145 @@ function fileUriToLocalPath(uri) {
   return path.isAbsolute(s) ? s : null;
 }
 
-/** 轻量读取子代理 transcript.jsonl 尾部最多 32KB，确定性判断该子代理是否已交卷闲置（C-09 + W1-F1）：
- *  绝不全量读大文件；仅当最后一条有效 JSON 帧满足 source=MODEL, type=PLANNER_RESPONSE, status=DONE 且无未决 tool_calls，
- *  且满足以下条件之一时返回 true：
- *  1) reportedConvs 命中当前子代理 convId；
- *  2) 最后一条入站消息（当前轮次）内的 PLANNER_RESPONSE.tool_calls 中存在发往 parentSessionId 的 send_message；
- *  3) 兼容只读子代理纯文本末帧交卷：当前轮次无 invoke_subagent/run_workflow/schedule 及后台 run_command、末帧 content 非空、且静默超 quietMs。 */
+/** 自适应轻量读取 transcript.jsonl 尾部（先 64KB，若大帧被截断自动扩读至 256KB），绝不全量读超大文件 */
+function readTranscriptTail(logPath, { initialBytes = 64 * 1024, maxBytes = 256 * 1024 } = {}) {
+  let st;
+  try { st = fs.statSync(logPath); } catch { return null; }
+  if (!st.isFile() || st.size <= 0) return null;
+  const readChunk = (cap) => {
+    const offset = st.size > cap ? st.size - cap : 0;
+    const len = st.size - offset;
+    let fd = null;
+    try {
+      fd = fs.openSync(logPath, "r");
+      const buf = Buffer.allocUnsafe(len);
+      const n = fs.readSync(fd, buf, 0, len, offset);
+      const tail = buf.subarray(0, n).toString("utf8");
+      const rawLines = tail.split(/\r?\n/);
+      const lines = offset > 0 && rawLines.length > 1 ? rawLines.slice(1) : rawLines;
+      const parsed = [];
+      for (const raw of lines) {
+        const s = raw.trim();
+        if (!s) continue;
+        try {
+          const obj = JSON.parse(s);
+          if (obj && typeof obj === "object") parsed.push(obj);
+        } catch {}
+      }
+      return parsed;
+    } catch {
+      return [];
+    } finally {
+      if (fd !== null) try { fs.closeSync(fd); } catch {}
+    }
+  };
+  let parsed = readChunk(initialBytes);
+  if (!parsed.length && st.size > initialBytes && maxBytes > initialBytes) {
+    parsed = readChunk(maxBytes);
+  }
+  return { st, parsed };
+}
+
+/** 从子代理已解析的尾部 transcript 帧提取真实汇报摘要与正文（用于 ag:done why 与 report.md） */
+function extractSubagentReport(parsed, parentSessionId = "") {
+  if (!Array.isArray(parsed) || !parsed.length) return { why: "已完成", report: "" };
+  const wantParent = String(parentSessionId || "").trim().toLowerCase();
+  const stripJsonQuotes = (v) => {
+    const s = String(v ?? "");
+    if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+      try { const p = JSON.parse(s); if (typeof p === "string") return p; } catch {}
+      return s.slice(1, -1);
+    }
+    return s;
+  };
+  let msgReport = "";
+  let finalText = "";
+  for (let i = parsed.length - 1; i >= 0; i--) {
+    const step = parsed[i];
+    if (!step || step.type !== "PLANNER_RESPONSE") continue;
+    if (!finalText && typeof step.content === "string" && step.content.trim()) {
+      finalText = step.content.trim();
+    }
+    if (!msgReport && Array.isArray(step.tool_calls)) {
+      for (let j = step.tool_calls.length - 1; j >= 0; j--) {
+        const tc = step.tool_calls[j];
+        if (String(tc?.name || "").trim().toLowerCase() !== "send_message") continue;
+        const recip = String(tc?.args?.Recipient ?? tc?.arguments?.Recipient ?? "").replace(/^"|"$/g, "").trim().toLowerCase();
+        if (wantParent && recip !== wantParent) continue;
+        const body = stripJsonQuotes(tc?.args?.Message ?? tc?.arguments?.Message ?? "").trim();
+        if (body) { msgReport = body; break; }
+      }
+    }
+    if (msgReport && finalText) break;
+  }
+  const report = msgReport || finalText || "";
+  const why = firstLineOf(finalText || msgReport, 80) || "已完成";
+  return { why, report };
+}
+
+/** 轻量读取子代理 transcript.jsonl 尾部（64KB→256KB 自适应），确定性判断该子代理是否已交卷闲置（C-09 + W1-F1 + 全链路审计重构）：
+ *  1) 兼容 send_message resume 空窗保护（resumedAt / resumedSize / resumedMtimeMs）：重派后未见新进展绝不认旧尾帧；
+ *  2) 自动跳过尾部 SYSTEM/CHECKPOINT 自动压缩帧，找到最后一条实质帧；
+ *  3) 严格校验 hasAsyncPending（仅认非 PLANNER_RESPONSE 的锚定后台信封头或本轮异步工具调用，彻底消除读代码/报告的误判），
+ *     且 hasAsyncPending 门禁排在 reportedConvs / sentToParent 之前；
+ *  4) 末帧超 256KB 无法解析但已收 reportedConvs 且静默超 quietMs 时安全兜底，防永久死锁。 */
 export function isSubagentTranscriptIdle(logPath, parentSessionId = "", reportedConvs = null, {
   convId = "",
   now = Date.now(),
   quietMs = 3000,
+  resumedAt = 0,
+  resumedSize = -1,
+  resumedMtimeMs = 0,
 } = {}) {
+  // 兼容旧单测传参形式 isSubagentTranscriptIdle(subId, { brainDir, parentSessionId, now })
+  if (parentSessionId && typeof parentSessionId === "object") {
+    const o = parentSessionId;
+    const resolved = o.brainDir && logPath && !path.isAbsolute(String(logPath))
+      ? path.join(o.brainDir, String(logPath), ".system_generated", "logs", "transcript.jsonl")
+      : logPath;
+    return isSubagentTranscriptIdle(resolved, o.parentSessionId || "", o.reportedConvs || null, {
+      convId: o.convId || "",
+      now: o.now ?? Date.now(),
+      quietMs: o.quietMs ?? 3000,
+      resumedAt: o.resumedAt || 0,
+      resumedSize: o.resumedSize ?? -1,
+      resumedMtimeMs: o.resumedMtimeMs || 0,
+    });
+  }
   if (!logPath || typeof logPath !== "string") return false;
-  let st;
-  try { st = fs.statSync(logPath); } catch { return false; }
-  if (!st.isFile() || st.size <= 0) return false;
-  const maxBytes = 32 * 1024;
-  const offset = st.size > maxBytes ? st.size - maxBytes : 0;
-  const len = st.size - offset;
-  let tail = "";
-  let fd = null;
-  try {
-    fd = fs.openSync(logPath, "r");
-    const buf = Buffer.allocUnsafe(len);
-    const n = fs.readSync(fd, buf, 0, len, offset);
-    tail = buf.subarray(0, n).toString("utf8");
-  } catch {
+  const tailRes = readTranscriptTail(logPath);
+  if (!tailRes) return false;
+  const { st, parsed } = tailRes;
+
+  // send_message 重派空窗保护：若文件体积与 mtime 尚未越过重派时刻的基线，说明新一轮还没落盘，绝不认上一轮尾帧
+  if (resumedAt > 0 && resumedSize >= 0 && st.size <= resumedSize && st.mtimeMs <= resumedMtimeMs + 50) {
     return false;
-  } finally {
-    if (fd !== null) try { fs.closeSync(fd); } catch {}
   }
-  const rawLines = tail.split(/\r?\n/);
-  const lines = offset > 0 && rawLines.length > 1 ? rawLines.slice(1) : rawLines;
-  const parsed = [];
-  for (const raw of lines) {
-    const s = raw.trim();
-    if (!s) continue;
-    try {
-      const obj = JSON.parse(s);
-      if (obj && typeof obj === "object") parsed.push(obj);
-    } catch {}
-  }
-  const last = parsed.length ? parsed[parsed.length - 1] : null;
-  if (!last || last.source !== "MODEL" || last.type !== "PLANNER_RESPONSE" || last.status !== "DONE") return false;
-  if (Array.isArray(last.tool_calls) && last.tool_calls.length > 0) return false;
 
   const effConv = String(convId || (UUID_IN_STR_RE.exec(logPath)?.[1] || "")).toLowerCase();
+  let hasReported = false;
   if (effConv && reportedConvs && reportedConvs.size > 0) {
-    if (reportedConvs.has(effConv)) return true;
-    for (const c of reportedConvs) {
-      if (String(c).toLowerCase() === effConv) return true;
-    }
+    hasReported = reportedConvs.has(effConv) || [...reportedConvs].some((c) => String(c).toLowerCase() === effConv);
   }
+
+  // 跳过尾部自动压缩 CHECKPOINT 帧，定位最后一条实质帧
+  let lastIdx = parsed.length - 1;
+  while (lastIdx >= 0 && parsed[lastIdx]?.type === "CHECKPOINT" && parsed[lastIdx]?.source === "SYSTEM") {
+    lastIdx--;
+  }
+  const last = lastIdx >= 0 ? parsed[lastIdx] : null;
+  if (!last) {
+    // 单帧极端超 256KB 无法解析：仅在已明确收到父会话 reportedConvs 且文件静默超 quietMs（且越过 resumedAt）时兜底防永久死锁
+    if (hasReported && now - st.mtimeMs >= quietMs && (!resumedAt || st.mtimeMs > resumedAt)) return true;
+    return false;
+  }
+  if (last.source !== "MODEL" || last.type !== "PLANNER_RESPONSE" || last.status !== "DONE") return false;
+  if (Array.isArray(last.tool_calls) && last.tool_calls.length > 0) return false;
+
+  const tsRaw = last.timestamp || last.created_at || last.updated_at || "";
+  const parsedTs = tsRaw ? Date.parse(tsRaw) : NaN;
+  const refTs = Number.isFinite(parsedTs) ? parsedTs : st.mtimeMs;
+  if (resumedAt > 0 && refTs < resumedAt - 500) return false;
 
   const isInboundMsg = (ev) => {
     if (!ev || typeof ev !== "object") return false;
@@ -1032,15 +1289,18 @@ export function isSubagentTranscriptIdle(logPath, parentSessionId = "", reported
     return false;
   };
   let turnStart = 0;
-  for (let i = parsed.length - 1; i >= 0; i--) {
+  for (let i = lastIdx; i >= 0; i--) {
     if (isInboundMsg(parsed[i])) {
       turnStart = i + 1;
       break;
     }
   }
-  const turnSteps = parsed.slice(turnStart);
+  const turnSteps = parsed.slice(turnStart, lastIdx + 1);
   const wantParent = String(parentSessionId || "").trim();
   const ASYNC_TOOLS = new Set(["invoke_subagent", "run_workflow", "schedule"]);
+  // 严格锚定真实工具后台启动信封（跳过 agy 重复打印的最多两组 Created At / Completed At 头），
+  // 绝不对 PLANNER_RESPONSE 或 read_file / grep / 已退出命令的正文做全文匹配，彻底消除假阳性。
+  const BG_ENV_RE = /^(?:(?:Created At|Completed At):[^\r\n]*\r?\n){0,4}(?:Tool is running (?:as a background task|in the background)|Command running in (?:the )?background)\b/i;
   let hasAsyncPending = false;
   let sentToParent = false;
   for (const step of turnSteps) {
@@ -1053,27 +1313,29 @@ export function isSubagentTranscriptIdle(logPath, parentSessionId = "", reported
         }
         if (ASYNC_TOOLS.has(name)) hasAsyncPending = true;
       }
+      continue;
     }
-    const stepStr = typeof step?.content === "string"
+    if (step?.type === "CHECKPOINT" || step?.type === "SYSTEM_MESSAGE") continue;
+    const rawContent = typeof step?.content === "string"
       ? step.content
-      : (typeof step?.output === "string" ? step.output : JSON.stringify(step));
-    if (/Tool is running (?:as a background task|in the background)|Command running in (?:the )?background/i.test(stepStr)) {
+      : (typeof step?.output === "string" ? step.output : "");
+    if (rawContent && BG_ENV_RE.test(rawContent)) {
       hasAsyncPending = true;
     }
   }
 
+  // hasAsyncPending 门禁必须排在 reportedConvs 和 sentToParent 之前，防发完中间进度后继续派孙代理/后台命令被误结
   if (hasAsyncPending) return false;
+  if (hasReported) return true;
   if (sentToParent) return true;
   if (typeof last.content !== "string" || last.content.trim().length === 0) return false;
-  const tsRaw = last.timestamp || last.created_at || last.updated_at || "";
-  const parsedTs = tsRaw ? Date.parse(tsRaw) : NaN;
-  const refTs = Number.isFinite(parsedTs) ? parsedTs : st.mtimeMs;
   return now - refTs >= quietMs;
 }
 
 /** 统一结算已完工的子代理（C-09）：
  *  结合 user_message 唤醒信封（reportedConvs）与子代理 transcript.jsonl 尾帧确定性对账，
- *  结算后同步更新 rec.status、从 bgTasks 摘除、发 ag done 事件并调用 acpAgentDone 写联络簿。 */
+ *  结算后同步更新 rec.status、从 bgTasks 摘除（并联动清理以 convId / any 为条件的定时器）、
+ *  提取真实摘要写 report.md、发 ag done 事件（含 why 与 file）。返回 true 表示至少结算了 1 个子代理或改动了 bgTasks。 */
 function reconcileFinishedSubagents({
   agents,
   bgTasks,
@@ -1090,7 +1352,8 @@ function reconcileFinishedSubagents({
   quietMs = 3000,
 }) {
   if (!agents || !agents.size) return false;
-  let changed = false;
+  let settledAny = false;
+  let bgChanged = false;
   for (const rec of agents.values()) {
     if (!rec || rec.status !== "running") continue;
     const convLower = rec.convId ? String(rec.convId).toLowerCase() : "";
@@ -1102,36 +1365,70 @@ function reconcileFinishedSubagents({
     if (lp) {
       try { lpExists = fs.statSync(lp).isFile(); } catch {}
     }
-    const doneByTranscript = lpExists && isSubagentTranscriptIdle(lp, sessionId || "", reportedConvs, { convId: convLower, now, quietMs });
+    const doneByTranscript = lpExists && isSubagentTranscriptIdle(lp, sessionId || "", reportedConvs, {
+      convId: convLower,
+      now,
+      quietMs,
+      resumedAt: rec.resumedAt || 0,
+      resumedSize: rec.resumedSize ?? -1,
+      resumedMtimeMs: rec.resumedMtimeMs || 0,
+    });
     // 有 transcript 文件时以尾帧状态为准（防止子代理发中间消息仍在跑时被误结）；无 transcript 文件时可由 reportedConvs 确认交卷
     const finished = doneByTranscript || (!lpExists && hasReported);
     if (!finished) continue;
+    settledAny = true;
     rec.status = "done";
     if (convLower && reportedConvs) {
       for (const c of [...reportedConvs]) if (String(c).toLowerCase() === convLower) reportedConvs.delete(c);
     }
-    if (bgTasks && removeBgTaskAndDependents(poolScope, bgTasks, rec.id)) changed = true;
-    const agEv = { type: "ag", ...(runId ? { runId } : {}), sessionId, k: "done", id: rec.id, status: "done", why: "已完成", at: now };
-    if (emitAg) emitAg(agEv);
-    else publish(agEv);
+    if (bgTasks && removeBgTaskAndDependents(poolScope, bgTasks, rec.id, null, [rec.convId])) bgChanged = true;
+    let why = "已完成";
+    let report = "";
+    if (lpExists) {
+      const tailRes = readTranscriptTail(lp);
+      if (tailRes?.parsed?.length) {
+        const ex = extractSubagentReport(tailRes.parsed, sessionId || "");
+        why = ex.why || "已完成";
+        report = ex.report || "";
+      }
+    }
+    let reportFile = null;
     if (cwd && sessionId) {
       try {
-        acpAgentDone(cwd, sessionId, {
+        reportFile = acpAgentDone(cwd, sessionId, {
           id: rec.id,
           dir: agentDirs?.get(rec.id) || null,
           name: rec.name || "agent",
           status: "done",
-          why: "已完成",
-          report: "",
+          why,
+          report,
         });
       } catch {}
     }
+    const agEv = {
+      type: "ag",
+      ...(runId ? { runId } : {}),
+      sessionId,
+      k: "done",
+      id: rec.id,
+      status: "done",
+      why,
+      ...(reportFile ? { file: reportFile } : {}),
+      at: now,
+    };
+    if (emitAg) emitAg(agEv);
+    else publish(agEv);
   }
-  if (changed) onBgChanged?.();
-  return changed;
+  if (bgChanged) onBgChanged?.();
+  return settledAny || bgChanged;
 }
 
-/** 从父会话 transcript.jsonl 增量发现子代理 conversationId / logPath，并经子会话首帧 sender=<parentSessionId> 强校验防跨会话误绑。 */
+/** 从父会话 transcript.jsonl 增量发现子代理 conversationId / logPath，并经子会话首帧 sender=<parentSessionId> 强校验防跨会话误绑。
+ *  全链路修复：
+ *  1) 仅首次从大文件中间跳转时丢弃首残行，正常增量读绝不再 rawLines.slice(1) 吞掉首条新子代理；
+ *  2) cur.offset 严格停在最后一个换行符字节（未换行半行留到下拍），循环读完至 EOF 消除 512KB 截断；
+ *  3) 引入时间基线（createdAt vs rec.startedAt）防冷启动 / 池重建时把新子代理劫持绑到历史已完工子代理；
+ *  4) 支持已带 convId 但缺 logPath 的回填与 32KB 首帧解析。 */
 export function discoverSubagentBindings({
   sessionId,
   brainDir = path.join(CFG.home, ".gemini", "antigravity-cli", "brain"),
@@ -1142,81 +1439,142 @@ export function discoverSubagentBindings({
 } = {}) {
   if (!sessionId || !brainDir || !agents || !agents.size) return false;
   let changed = false;
+  const cur = cursor || { offset: 0, discovered: new Map() };
+  if (!cur.discovered) cur.discovered = new Map();
   for (const rec of agents.values()) {
-    if (rec && rec.status === "running" && rec.convId && !rec.logPath && UUID_EXACT_RE.test(rec.convId)) {
-      const lp = path.join(brainDir, rec.convId, ".system_generated", "logs", "transcript.jsonl");
-      try {
-        if (fs.statSync(lp).isFile()) {
-          rec.logPath = lp;
-          const bi = bgTasks?.get(rec.id);
-          if (bi && !bi.logPath) bi.logPath = lp;
-          changed = true;
-        }
-      } catch {}
+    if (rec && rec.status === "running" && rec.convId && !rec.logPath) {
+      const fromDisc = cur.discovered.get(String(rec.convId).toLowerCase())?.logPath || null;
+      const lp = fromDisc || (UUID_EXACT_RE.test(rec.convId)
+        ? path.join(brainDir, rec.convId, ".system_generated", "logs", "transcript.jsonl")
+        : null);
+      if (lp) {
+        try {
+          if (fs.statSync(lp).isFile()) {
+            rec.logPath = lp;
+            const bi = bgTasks?.get(rec.id);
+            if (bi && !bi.logPath) bi.logPath = lp;
+            changed = true;
+          }
+        } catch {}
+      }
     }
   }
   const unbound = [...agents.values()].filter((r) => r && r.status === "running" && (!r.convId || !r.logPath));
   if (!unbound.length) return changed;
-  const cur = cursor || { offset: 0, discovered: new Map() };
-  if (!cur.discovered) cur.discovered = new Map();
   const parentLog = path.join(brainDir, String(sessionId), ".system_generated", "logs", "transcript.jsonl");
   try {
     const st = fs.statSync(parentLog);
     if (st.isFile() && st.size > cur.offset) {
       const maxChunk = 512 * 1024;
-      let start = cur.offset;
-      if (start === 0 && st.size > maxChunk) start = st.size - maxChunk;
-      const len = Math.min(st.size - start, maxChunk);
+      const jumpedMidFile = cur.offset === 0 && st.size > maxChunk;
+      let start = jumpedMidFile ? st.size - maxChunk : cur.offset;
+      let dropFirstLine = jumpedMidFile;
       let fd = null;
-      let chunk = "";
-      try {
-        fd = fs.openSync(parentLog, "r");
-        const buf = Buffer.allocUnsafe(len);
-        const n = fs.readSync(fd, buf, 0, len, start);
-        chunk = buf.subarray(0, n).toString("utf8");
-        cur.offset = start + n;
-      } finally {
-        if (fd !== null) try { fs.closeSync(fd); } catch {}
-      }
-      const rawLines = chunk.split(/\r?\n/);
-      const lines = start > 0 && rawLines.length > 1 ? rawLines.slice(1) : rawLines;
-      for (const line of lines) {
-        const s = line.trim();
-        if (!s) continue;
-        let obj = null;
-        try { obj = JSON.parse(s); } catch { continue; }
-        const text = typeof obj?.content === "string"
-          ? obj.content
-          : (typeof obj?.output === "string" ? obj.output : "");
-        if (!text || !/Created the following subagent|conversationId/i.test(text)) continue;
-        const reConv = /"conversationId"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/gi;
-        let m;
-        while ((m = reConv.exec(text)) !== null) {
-          const cid = m[1];
-          const tail = text.slice(m.index, m.index + 600);
-          const mLog = /"(?:logAbsoluteUri|transcript)"\s*:\s*"([^"]+)"/i.exec(tail);
-          const lp = mLog ? fileUriToLocalPath(mLog[1]) : null;
-          const mRole = /"role"\s*:\s*"([^"]+)"/i.exec(tail);
-          const key = cid.toLowerCase();
-          const prev = cur.discovered.get(key);
-          if (!prev) {
-            cur.discovered.set(key, { convId: cid, logPath: lp, role: mRole ? mRole[1] : "", order: cur.discovered.size });
-          } else {
-            if (lp && !prev.logPath) prev.logPath = lp;
-            if (mRole && !prev.role) prev.role = mRole[1];
+      const parseLines = (lines) => {
+        for (const line of lines) {
+          const s = line.trim();
+          if (!s) continue;
+          let obj = null;
+          try { obj = JSON.parse(s); } catch { continue; }
+          const text = typeof obj?.content === "string"
+            ? obj.content
+            : (typeof obj?.output === "string" ? obj.output : "");
+          if (!text || !/Created the following subagent|conversationId/i.test(text)) continue;
+          const stepTs = Date.parse(obj?.created_at || obj?.timestamp || "") || 0;
+          const reConv = /"conversationId"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/gi;
+          let m;
+          while ((m = reConv.exec(text)) !== null) {
+            const cid = m[1];
+            // 将提取窗口限定在当前 JSON 对象大括号内，避免跨数组项串味，并兼容键在 conversationId 之前
+            const winStart = Math.max(0, text.lastIndexOf("{", m.index));
+            const winEndBrace = text.indexOf("}", m.index);
+            const winEnd = winEndBrace > m.index ? Math.min(text.length, winEndBrace + 1) : Math.min(text.length, m.index + 600);
+            const objSlice = text.slice(winStart, winEnd);
+            const mLog = /"(?:logAbsoluteUri|transcript)"\s*:\s*"([^"]+)"/i.exec(objSlice);
+            const lp = mLog ? fileUriToLocalPath(mLog[1]) : null;
+            const mRole = /"role"\s*:\s*"([^"]+)"/i.exec(objSlice);
+            const key = cid.toLowerCase();
+            const prev = cur.discovered.get(key);
+            if (!prev) {
+              cur.discovered.set(key, { convId: cid, logPath: lp, role: mRole ? mRole[1] : "", createdAt: stepTs, order: cur.discovered.size });
+            } else {
+              if (lp && !prev.logPath) prev.logPath = lp;
+              if (mRole && !prev.role) prev.role = mRole[1];
+              if (stepTs > 0 && (!prev.createdAt || stepTs > prev.createdAt)) prev.createdAt = stepTs;
+            }
           }
         }
+      };
+      try {
+        fd = fs.openSync(parentLog, "r");
+        let reads = 0;
+        while (start < st.size && reads < 8) {
+          reads++;
+          const len = Math.min(st.size - start, maxChunk);
+          const buf = Buffer.allocUnsafe(len);
+          const n = fs.readSync(fd, buf, 0, len, start);
+          if (n <= 0) break;
+          const lastNl = buf.lastIndexOf(0x0a, n - 1);
+          if (lastNl < 0) {
+            // 文件尾部尚未写完换行符（或极小测试文件未带尾部 \n）
+            if (start + n >= st.size && n < maxChunk) {
+              const maybe = buf.subarray(0, n).toString("utf8").trim();
+              if (maybe.endsWith("}")) {
+                try {
+                  JSON.parse(maybe);
+                  start += n;
+                  cur.offset = start;
+                  parseLines([maybe]);
+                } catch {}
+              }
+              break;
+            }
+            // 单行超大（>512KB）：跳过该行继续
+            start += n;
+            cur.offset = start;
+            dropFirstLine = true;
+            continue;
+          }
+          const completeBytes = lastNl + 1;
+          const chunk = buf.subarray(0, completeBytes).toString("utf8");
+          start += completeBytes;
+          cur.offset = start;
+          const rawLines = chunk.split(/\r?\n/);
+          const lines = dropFirstLine && rawLines.length > 1 ? rawLines.slice(1) : rawLines;
+          dropFirstLine = false;
+          parseLines(lines);
+        }
+      } finally {
+        if (fd !== null) try { fs.closeSync(fd); } catch {}
       }
     }
   } catch {}
   if (!cur.discovered.size) return changed;
+
+  // 先为已有 convId 但缺 logPath 的代理从 cur.discovered 回填 logPath
+  for (const rec of agents.values()) {
+    if (rec && rec.status === "running" && rec.convId && !rec.logPath) {
+      const info = cur.discovered.get(String(rec.convId).toLowerCase());
+      if (info?.logPath) {
+        try {
+          if (fs.statSync(info.logPath).isFile()) {
+            rec.logPath = info.logPath;
+            const bi = bgTasks?.get(rec.id);
+            if (bi && !bi.logPath) bi.logPath = info.logPath;
+            changed = true;
+          }
+        } catch {}
+      }
+    }
+  }
+
   const boundConvs = new Set([...agents.values()].map((r) => (r?.convId ? String(r.convId).toLowerCase() : "")).filter(Boolean));
   const readChildHeader = (lp) => {
     let fd = null;
     try {
       const st = fs.statSync(lp);
       if (!st.isFile() || st.size <= 0) return null;
-      const len = Math.min(st.size, 8192);
+      const len = Math.min(st.size, 32768);
       fd = fs.openSync(lp, "r");
       const buf = Buffer.allocUnsafe(len);
       const n = fs.readSync(fd, buf, 0, len, 0);
@@ -1224,15 +1582,19 @@ export function discoverSubagentBindings({
       const firstLine = head.split(/\r?\n/).find((x) => x.trim());
       if (!firstLine) return null;
       let content = firstLine;
+      let hdrTs = 0;
       try {
         const j = JSON.parse(firstLine);
         if (typeof j?.content === "string") content = j.content;
+        hdrTs = Date.parse(j?.created_at || j?.timestamp || "") || 0;
       } catch {}
       const mSender = /\bsender=([0-9a-f-]{8,})\b/i.exec(content);
       const mContent = /\bcontent=([\s\S]+)$/.exec(content);
+      const promptRaw = mContent ? mContent[1].replace(/\s*<\/SYSTEM_MESSAGE>\s*$/i, "").trim() : "";
       return {
         sender: mSender ? mSender[1].toLowerCase() : "",
-        prompt: mContent ? mContent[1].trim() : "",
+        prompt: promptRaw,
+        createdAt: hdrTs || st.birthtimeMs || 0,
       };
     } catch {
       return null;
@@ -1250,7 +1612,7 @@ export function discoverSubagentBindings({
     if (!lp) continue;
     const hdr = readChildHeader(lp);
     if (!hdr || hdr.sender !== wantParent) continue;
-    candidates.push({ ...info, logPath: lp, prompt: hdr.prompt });
+    candidates.push({ ...info, logPath: lp, prompt: hdr.prompt, createdAt: info.createdAt || hdr.createdAt || 0 });
   }
   if (!candidates.length) return changed;
   const bindRec = (rec, cand) => {
@@ -1262,16 +1624,19 @@ export function discoverSubagentBindings({
     if (bgItem && !bgItem.logPath) bgItem.logPath = cand.logPath;
     changed = true;
   };
+  // 时间防劫持守卫：候选子代理创建时间若明显早于 rec.startedAt（超过 30s），说明是历史轮次遗留的子代理，严禁绑给当前新派子代理
+  const timeCompatible = (rec, cand) => !(rec?.startedAt > 0 && cand?.createdAt > 0 && cand.createdAt < rec.startedAt - 30000);
   const remainingAgents = () => [...agents.values()]
     .filter((r) => r && r.status === "running" && !r.convId)
     .sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
   const remainingCands = [...candidates].sort((a, b) => a.order - b.order);
   const usedCands = new Set();
-  const normP = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 256);
+  const normP = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 512);
   for (const cand of remainingCands) {
     const cp = normP(cand.prompt);
     if (!cp) continue;
     const hits = remainingAgents().filter((r) => {
+      if (!timeCompatible(r, cand)) return false;
       const rp = normP(r.prompt);
       return rp && (cp === rp || cp.startsWith(rp) || rp.startsWith(cp));
     });
@@ -1282,16 +1647,19 @@ export function discoverSubagentBindings({
   }
   for (const cand of remainingCands) {
     if (usedCands.has(cand.convId.toLowerCase()) || !cand.role) continue;
-    const hits = remainingAgents().filter((r) => r.name === cand.role);
+    const hits = remainingAgents().filter((r) => timeCompatible(r, cand) && r.name === cand.role);
     if (hits.length === 1) {
       bindRec(hits[0], cand);
       usedCands.add(cand.convId.toLowerCase());
     }
   }
   const leftAgents = remainingAgents();
-  const leftCands = remainingCands.filter((c) => !usedCands.has(c.convId.toLowerCase()));
+  const minStart = leftAgents.reduce((m, r) => (r.startedAt > 0 ? Math.min(m, r.startedAt) : m), Infinity);
+  const leftCands = remainingCands.filter((c) => !usedCands.has(c.convId.toLowerCase()) && (minStart === Infinity || !c.createdAt || c.createdAt >= minStart - 30000));
   if (leftAgents.length > 0 && leftAgents.length === leftCands.length) {
-    for (let i = 0; i < leftAgents.length; i++) bindRec(leftAgents[i], leftCands[i]);
+    for (let i = 0; i < leftAgents.length; i++) {
+      if (timeCompatible(leftAgents[i], leftCands[i])) bindRec(leftAgents[i], leftCands[i]);
+    }
   }
   return changed;
 }
@@ -1302,27 +1670,33 @@ function statBgTaskLogs({ bgTasks, acpAgents, activeSessionId, brainDir, now = D
   let forceSync = false;
   let progressed = false;
   if (!bgTasks || !bgTasks.size) return { changed, forceSync, progressed };
+  const statIfFile = (p) => {
+    if (!p) return null;
+    try { const st = fs.statSync(p); return st.isFile() ? st : null; } catch { return null; }
+  };
   for (const item of bgTasks.values()) {
     if (!item) continue;
     let lp = item.logPath || null;
-    if (!lp && (item.type === "shell" || item.type === "daemon" || item.type === "workflow")) {
+    let st = statIfFile(lp);
+    if (!st && (item.type === "shell" || item.type === "daemon" || item.type === "workflow")) {
       const refId = String(item.taskId || item.id || "").split("/").pop();
       if (/^task-\d+$/.test(refId) && brainDir && activeSessionId) {
-        lp = path.join(brainDir, String(activeSessionId), ".system_generated", "tasks", `${refId}.log`);
+        const candLp = path.join(brainDir, String(activeSessionId), ".system_generated", "tasks", `${refId}.log`);
+        const candSt = statIfFile(candLp);
+        if (candSt) { lp = candLp; st = candSt; }
       }
     }
-    if (!lp && (item.type === "agent" || item.type === "workflow")) {
+    if (!st && (item.type === "agent" || item.type === "workflow")) {
       const rec = acpAgents?.get(item.id);
       if (rec?.status === "running") {
-        lp = rec.logPath || (rec.convId && UUID_EXACT_RE.test(rec.convId) && brainDir
+        const candLp = rec.logPath || (rec.convId && UUID_EXACT_RE.test(rec.convId) && brainDir
           ? path.join(brainDir, rec.convId, ".system_generated", "logs", "transcript.jsonl")
           : null);
+        const candSt = statIfFile(candLp);
+        if (candSt) { lp = candLp; st = candSt; }
       }
     }
-    if (!lp) continue;
-    let st = null;
-    try { st = fs.statSync(lp); } catch {}
-    if (!st || !st.isFile()) continue;
+    if (!lp || !st) continue;
     const wasObservable = !!item.observable;
     const prevBytes = item.bytes;
     const prevActive = Number(item.lastActiveAt) || 0;
@@ -1702,7 +2076,16 @@ export function classifyAcpTool(rawName, input, output = "") {
   if (typeof inp.Action === "string" && /^(status|send_input)$/i.test(inp.Action)) return "manage_task";
   const out = String(output || "");
   if (/^No background tasks are currently running\./m.test(out)) return "manage_task";
-  if (typeof inp.Action === "string" && /^(list|kill|kill_all)$/i.test(inp.Action)) return "manage_subagents";
+  if (typeof inp.Action === "string") {
+    const la = inp.Action.toLowerCase();
+    if (la === "kill_all") return "manage_subagents";
+    if (la === "list") {
+      if (/\bTaskId\b|\btask-\d+\b/i.test(out)) return "manage_task";
+      if (/no active (?:direct )?subagents?|conversationId/i.test(out)) return "manage_subagents";
+      return "";
+    }
+    if (la === "kill") return "manage_subagents";
+  }
   if (typeof inp.CommandLine === "string") return "run_command";
   if (typeof inp.CronExpression === "string" || typeof inp.DurationSeconds === "number") return "schedule";
   if (/^Tool is running (?:as a background task|in the background)\b/m.test(out)) return "run_command";
@@ -1769,10 +2152,10 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
   if (!kind) return;
   const agents = (state.acpAgents ||= new Map());        // toolId -> { id, convId, name }
   const byConv = (state.acpAgentsByConv ||= new Map());  // convId -> toolId
-  // F-1：子代理结束记入联络簿（agents.mjs，与 CLI 的 agentBook 同格式），无 cwd/会话号时跳过
+  // F-1：子代理结束记入联络簿（agents.mjs，与 CLI 的 agentBook 同格式），无 cwd/会话号时跳过；返回 report.md 路径供实时 ag 事件携带 file
   const bookDone = (toolId, status, why, report) => {
-    if (!state.cwd || !state.sessionId) return;
-    try { acpAgentDone(state.cwd, state.sessionId, { id: toolId, dir: state.acpAgentDirs?.get(toolId) || null, name: agents.get(toolId)?.name || "agent", status, why, report }); } catch {}
+    if (!state.cwd || !state.sessionId) return null;
+    try { return acpAgentDone(state.cwd, state.sessionId, { id: toolId, dir: state.acpAgentDirs?.get(toolId) || null, name: agents.get(toolId)?.name || "agent", status, why, report }); } catch { return null; }
   };
 
   const isSubagentCall = kind === "invoke_subagent" || kind === "run_workflow";
@@ -1791,43 +2174,90 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
         status: "running",
         startedAt: nowAt,
       });
-      emit({ type: "ag", k: "spawn", id: tool.id, tool: tool.id, name: label, parent: null, depth: 1, bg: true, by: "main", at: nowAt });
-      state.onBgAdd?.({ id: tool.id, type: bgType, desc: label, toolId: tool.id, startedAt: nowAt, observable: false, lastActiveAt: 0 });
+      let briefFile = null;
       if (state.cwd && state.sessionId && !state.acpAgentDirs?.has(tool.id)) {
         const d = acpAgentSpawn(state.cwd, state.sessionId, { id: tool.id, name: label, prompt: String(inp.Prompt || inp.Description || "") });
-        if (d) (state.acpAgentDirs ||= new Map()).set(tool.id, d);
+        if (d) {
+          (state.acpAgentDirs ||= new Map()).set(tool.id, d);
+          briefFile = path.join(d, "brief.md");
+        }
+      } else if (state.acpAgentDirs?.has(tool.id)) {
+        briefFile = path.join(state.acpAgentDirs.get(tool.id), "brief.md");
       }
+      emit({ type: "ag", k: "spawn", id: tool.id, tool: tool.id, name: label, parent: null, depth: 1, bg: true, ...(briefFile ? { file: briefFile } : {}), by: "main", at: nowAt });
+      state.onBgAdd?.({ id: tool.id, type: bgType, desc: label, toolId: tool.id, startedAt: nowAt, observable: false, lastActiveAt: 0 });
     } else if (phase === "done") {
       const rec = agents.get(tool.id);
       const out = String(tool.output || "");
-      const mConv = /conversationId["':=\s]+([a-f0-9-]{8,})/i.exec(out) || /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i.exec(out);
-      if (rec && mConv) {
-        rec.convId = mConv[1];
-        byConv.set(rec.convId, rec.id);
-      }
-      const mLog = /"(?:logAbsoluteUri|transcript)"\s*:\s*"([^"]+)"|(?:logAbsoluteUri|transcript)[=:\s]+(file:\/\/[^\s"',}\]]+|\/[^\s"',}\]]+)/i.exec(out);
-      if (rec && mLog) {
-        const lp = fileUriToLocalPath(mLog[1] || mLog[2]);
-        if (lp) rec.logPath = lp;
+      const selfSidLower = String(state.sessionId || "").toLowerCase();
+      if (kind === "run_workflow") {
+        // run_workflow 走 TaskId / Task logs 协议，严禁用裸 UUID 兜底避免误捕 parentSessionId（P0-8）
+        const mWfTask = /(?:TaskId|task[_\s-]?id)["':=\s]+([A-Za-z0-9._/-]*task-\d+)/i.exec(out);
+        const mWfLog = /Task logs are available at:\s*(file:\/\/\S+|\/\S+)/i.exec(out);
+        if (mWfTask) {
+          tool.bgTaskId = mWfTask[1];
+          if (rec) rec.taskId = mWfTask[1];
+        }
+        if (mWfLog) {
+          const lp = fileUriToLocalPath(mWfLog[1]);
+          if (lp) {
+            tool.logPath = lp;
+            if (rec) rec.logPath = lp;
+          }
+        }
+        const mWfConv = /conversationId["':=\s]+([a-f0-9-]{8,})/i.exec(out);
+        if (rec && mWfConv && mWfConv[1].toLowerCase() !== selfSidLower) {
+          rec.convId = mWfConv[1];
+          byConv.set(rec.convId, rec.id);
+        }
+      } else {
+        const mConv = /conversationId["':=\s]+([a-f0-9-]{8,})/i.exec(out) || /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i.exec(out);
+        if (rec && mConv && mConv[1].toLowerCase() !== selfSidLower) {
+          rec.convId = mConv[1];
+          byConv.set(rec.convId, rec.id);
+        }
+        const mLog = /"(?:logAbsoluteUri|transcript)"\s*:\s*"([^"]+)"|(?:logAbsoluteUri|transcript)[=:\s]+(file:\/\/[^\s"',}\]]+|\/[^\s"',}\]]+)/i.exec(out);
+        if (rec && mLog) {
+          const lp = fileUriToLocalPath(mLog[1] || mLog[2]);
+          if (lp) rec.logPath = lp;
+        }
       }
       // 真实 agy acp 的 invoke_subagent 始终后台启动，且 tool_result.content 常为空串 "" 或仅含 conversationId/logAbsoluteUri 的 JSON；
-      // 只有明确返回了非空正文结论（不含 background/running/async/conversationId/logAbsoluteUri）才按前台完成结算（兼容 F-1）。
+      // 只有明确返回了非空正文结论（不含 background/running/async/conversationId/logAbsoluteUri/task id）才按前台完成结算（兼容 F-1）。
       const trimmedOut = out.trim();
-      const isBgLaunch = !trimmedOut || /background|running|async|conversationId|logAbsoluteUri/i.test(trimmedOut);
-      if (tool.isError) {
+      const isBgLaunch = !trimmedOut || /background|running|async|conversationId|logAbsoluteUri|TaskId|task-\d+/i.test(trimmedOut);
+      if (tool.cancelled) {
+        if (rec) rec.status = "stopped";
+        const rf = bookDone(tool.id, "stopped", "已中断", "");
+        emit({ type: "ag", k: "done", id: tool.id, status: "stopped", why: "已中断", ...(rf ? { file: rf } : {}), at: Date.now() });
+        state.onBgRemove?.(tool.id, "stopped", rec?.convId ? [rec.convId] : null);
+      } else if (tool.isError) {
         if (rec) rec.status = "failed";
-        emit({ type: "ag", k: "done", id: tool.id, status: "failed", why: firstLineOf(out), at: Date.now() });
-        state.onBgRemove?.(tool.id);
-        bookDone(tool.id, "failed", firstLineOf(out), out);
+        const why = firstLineOf(out);
+        const rf = bookDone(tool.id, "failed", why, out);
+        emit({ type: "ag", k: "done", id: tool.id, status: "failed", why, ...(rf ? { file: rf } : {}), at: Date.now() });
+        state.onBgRemove?.(tool.id, "failed", rec?.convId ? [rec.convId] : null);
       } else if (!isBgLaunch) {
         if (rec) rec.status = "done";
-        emit({ type: "ag", k: "done", id: tool.id, status: "done", why: firstLineOf(out), at: Date.now() });
-        state.onBgRemove?.(tool.id);
-        bookDone(tool.id, "done", firstLineOf(out), out);
+        const why = firstLineOf(out);
+        const rf = bookDone(tool.id, "done", why, out);
+        emit({ type: "ag", k: "done", id: tool.id, status: "done", why, ...(rf ? { file: rf } : {}), at: Date.now() });
+        state.onBgRemove?.(tool.id, "completed", rec?.convId ? [rec.convId] : null);
       } else {
         tool.isBgLaunch = true;
-        if (rec?.logPath) {
-          state.onBgAdd?.({ id: tool.id, type: rec.kind, desc: rec.name, toolId: tool.id, logPath: rec.logPath, observable: true, lastActiveAt: Date.now() });
+        if (rec && (rec.logPath || rec.taskId)) {
+          let lpExists = false;
+          if (rec.logPath) { try { lpExists = fs.statSync(rec.logPath).isFile(); } catch {} }
+          state.onBgAdd?.({
+            id: tool.id,
+            type: rec.kind,
+            desc: rec.name,
+            toolId: tool.id,
+            ...(rec.taskId ? { taskId: rec.taskId } : {}),
+            ...(rec.logPath ? { logPath: rec.logPath } : {}),
+            observable: lpExists,
+            lastActiveAt: lpExists ? Date.now() : 0,
+          });
         }
       }
     }
@@ -1836,22 +2266,24 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
 
   if (kind === "send_message") {
     const rawTo = String(inp.Recipient || "").trim();
-    const to = byConv.get(rawTo) || rawTo || "subagent";
+    const byConvHit = byConv.get(rawTo) || [...byConv.entries()].find(([k]) => k.toLowerCase() === rawTo.toLowerCase())?.[1];
+    const to = byConvHit || rawTo || "subagent";
     const body = String(inp.Message || "");
     if (phase === "start") {
-      emit({ type: "ag", k: "msg", mid: tool.id, from: "main", to, why: firstLineOf(body, 80), at: Date.now() });
-      // MIG-25：msg 只走瞬时事件、断线重连后查不到——同时写联络簿落盘（F-1 补齐）。
+      // 先写联络簿拿长消息 file 路径，再随实时 ag:msg 一起推给前端（P1-7）
+      let msgFile = null;
       if (state.cwd && state.sessionId) {
-        try { acpAgentMsg(state.cwd, state.sessionId, { mid: tool.id, from: "main", to, why: firstLineOf(body, 80), body }); } catch {}
+        try { msgFile = acpAgentMsg(state.cwd, state.sessionId, { mid: tool.id, from: "main", to, why: firstLineOf(body, 80), body }); } catch {}
       }
+      emit({ type: "ag", k: "msg", mid: tool.id, from: "main", to, why: firstLineOf(body, 80), ...(msgFile ? { file: msgFile } : {}), at: Date.now() });
     } else if (phase === "done") {
       emit({ type: "ag", k: "msg_ok", mid: tool.id, ok: !tool.isError, err: tool.isError ? firstLineOf(tool.output) : null, at: Date.now() });
       if (state.cwd && state.sessionId) {
         try { acpAgentMsgOk(state.cwd, state.sessionId, { mid: tool.id, ok: !tool.isError, err: tool.isError ? firstLineOf(tool.output) : "" }); } catch {}
       }
-      // 对称唤醒（C-09 + S-3/P2-5）：主代理给子代理继续派活成功时，清掉该子代理上一轮残留的 reportedAgentConvs 与 _userMsgTail，
-      // 防止刚被重新派活的子代理被上一轮残留回报提前误结算，并重新标回 running 挂回后台任务条
-      if (!tool.isError) {
+      // 对称唤醒（C-09 + S-3/P2-5 + P0-5）：主代理给子代理继续派活成功时，清掉残留 reportedAgentConvs 与 _userMsgTail，
+      // 记录此刻 transcript 基线（resumedAt/resumedSize/resumedMtimeMs）防空窗期误认上一轮尾帧，并写 k:"resume" 落盘。
+      if (!tool.isError && !tool.cancelled) {
         const rec = agents.get(to) || [...agents.values()].find((r) => r?.convId && r.convId.toLowerCase() === rawTo.toLowerCase());
         const dropTargets = new Set([rawTo.toLowerCase(), rec?.convId ? String(rec.convId).toLowerCase() : ""].filter(Boolean));
         if (dropTargets.size) {
@@ -1859,41 +2291,75 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
             for (const c of [...state.reportedAgentConvs]) if (dropTargets.has(String(c).toLowerCase())) state.reportedAgentConvs.delete(c);
           }
           state._userMsgTail = "";
+          state.clearEntryUserMsgTail?.();
         }
-        if (rec && rec.status !== "running") {
-          rec.status = "running";
-          emit({ type: "ag", k: "resume", id: rec.id, at: Date.now() });
-          state.onBgAdd?.({ id: rec.id, type: rec.kind === "workflow" ? "workflow" : "agent", desc: rec.name });
+        if (rec) {
+          const nowAt = Date.now();
+          rec.resumedAt = nowAt;
+          const lp = rec.logPath || (rec.convId && UUID_EXACT_RE.test(rec.convId)
+            ? path.join(CFG.home, ".gemini", "antigravity-cli", "brain", rec.convId, ".system_generated", "logs", "transcript.jsonl")
+            : null);
+          if (lp) {
+            try {
+              const st = fs.statSync(lp);
+              if (st.isFile()) { rec.resumedSize = st.size; rec.resumedMtimeMs = st.mtimeMs; }
+            } catch {}
+          }
+          if (rec.status !== "running") {
+            rec.status = "running";
+            if (state.cwd && state.sessionId) {
+              try { acpAgentResume(state.cwd, state.sessionId, { id: rec.id, at: nowAt }); } catch {}
+            }
+            emit({ type: "ag", k: "resume", id: rec.id, at: nowAt });
+            state.onBgAdd?.({
+              id: rec.id,
+              type: rec.kind === "workflow" ? "workflow" : "agent",
+              desc: rec.name,
+              toolId: rec.id,
+              startedAt: nowAt,
+              ...(rec.logPath ? { logPath: rec.logPath } : {}),
+            });
+          }
         }
       }
     }
     return;
   }
 
-  if (kind === "manage_subagents" && phase === "done" && !tool.isError) {
+  if (kind === "manage_subagents" && phase === "done" && !tool.isError && !tool.cancelled) {
     const act = String(inp.Action || "").toLowerCase();
+    const dropReported = (cid) => {
+      if (!cid || !state.reportedAgentConvs) return;
+      const cl = String(cid).toLowerCase();
+      for (const c of [...state.reportedAgentConvs]) if (String(c).toLowerCase() === cl) state.reportedAgentConvs.delete(c);
+    };
     if (act === "kill_all") {
       for (const rec of agents.values()) {
+        if (rec.kind === "workflow") continue; // manage_subagents 不管 run_workflow（P0-8）
         if (rec.status === "running") {
           rec.status = "stopped";
-          emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已终止", at: Date.now() });
-          state.onBgRemove?.(rec.id);
-          bookDone(rec.id, "stopped", "已终止", "");
+          dropReported(rec.convId);
+          const rf = bookDone(rec.id, "stopped", "已终止", "");
+          emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已终止", ...(rf ? { file: rf } : {}), at: Date.now() });
+          state.onBgRemove?.(rec.id, "stopped", rec.convId ? [rec.convId] : null);
         }
       }
     } else if (act === "kill" && Array.isArray(inp.ConversationIds)) {
       for (const cid of inp.ConversationIds) {
-        const aid = byConv.get(String(cid)) || String(cid);
+        const scid = String(cid);
+        const aid = byConv.get(scid) || [...byConv.entries()].find(([k]) => k.toLowerCase() === scid.toLowerCase())?.[1] || scid;
         const rec = agents.get(aid);
+        if (rec && rec.kind === "workflow") continue;
         if (rec && rec.status === "running") {
           rec.status = "stopped";
-          emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已终止", at: Date.now() });
-          bookDone(rec.id, "stopped", "已终止", "");
+          dropReported(rec.convId || scid);
+          const rf = bookDone(rec.id, "stopped", "已终止", "");
+          emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已终止", ...(rf ? { file: rf } : {}), at: Date.now() });
         }
-        state.onBgRemove?.(aid);
+        state.onBgRemove?.(aid, "stopped", [rec?.convId, scid].filter(Boolean));
       }
     } else if (act === "list") {
-      // manage_subagents(Action: "list") 权威对账（C-09）
+      // manage_subagents(Action: "list") 权威对账（C-09 + P0-8 + P1-10）
       const out = String(tool.output || "");
       if (!/\btruncated\b|已截断/i.test(out)) {
         let listed = null;
@@ -1923,7 +2389,7 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
           }
           const boundConvs = new Set([...agents.values()].map((r) => r?.convId?.toLowerCase()).filter(Boolean));
           for (const rec of agents.values()) {
-            if (!rec) continue;
+            if (!rec || rec.kind === "workflow") continue;
             if (rec.convId) {
               const hit = listedByConv.get(rec.convId.toLowerCase());
               if (hit?.logPath && !rec.logPath) rec.logPath = hit.logPath;
@@ -1937,24 +2403,22 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
               }
             }
           }
+          const ACTIVE_STATES = new Set(["running", "pending", "in_progress", "waiting", "active"]);
           for (const rec of agents.values()) {
-            if (!rec || rec.status !== "running") continue;
+            if (!rec || rec.kind === "workflow" || rec.status !== "running") continue;
             const hit = rec.convId ? listedByConv.get(rec.convId.toLowerCase()) : null;
             const absentFromList = !hit && (Boolean(rec.convId) || listedItems.length === 0);
-            const notRunning = !!(hit && hit.state && hit.state !== "running");
+            const notRunning = !!(hit && hit.state && !ACTIVE_STATES.has(hit.state));
             if (!absentFromList && !notRunning) continue;
             let status = "done";
             if (hit?.state === "failed" || hit?.state === "error") status = "failed";
             else if (hit?.state === "stopped" || hit?.state === "killed" || hit?.state === "cancelled" || hit?.state === "canceled") status = "stopped";
             rec.status = status;
-            if (rec.convId && state.reportedAgentConvs) {
-              const cl = rec.convId.toLowerCase();
-              for (const c of [...state.reportedAgentConvs]) if (String(c).toLowerCase() === cl) state.reportedAgentConvs.delete(c);
-            }
+            dropReported(rec.convId);
             const why = status === "stopped" ? "已停止" : status === "failed" ? "执行失败" : "已完成";
-            emit({ type: "ag", k: "done", id: rec.id, status, why, at: Date.now() });
-            state.onBgRemove?.(rec.id);
-            bookDone(rec.id, status, why, "");
+            const rf = bookDone(rec.id, status, why, "");
+            emit({ type: "ag", k: "done", id: rec.id, status, why, ...(rf ? { file: rf } : {}), at: Date.now() });
+            state.onBgRemove?.(rec.id, status === "done" ? "completed" : status, rec.convId ? [rec.convId] : null);
           }
         }
       }
@@ -1962,30 +2426,38 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
     return;
   }
 
-    if (kind === "run_command" && phase === "done") {
-      const outDone = String(tool.output || "");
-      const sepDone = /\r?\n(?:Command|Log) output:\r?\n/;
-      const hdrDone = sepDone.test(outDone) ? outDone.split(sepDone)[0] : outDone.split(/\r?\n/, 6).join("\n");
-      const exitedDone = /^Command (?:exited with code \d+|was terminated by signal)/m.test(hdrDone);
-      if (tool.bgTaskId && (tool.isError || tool.cancelled || exitedDone)) {
-        state.onBgRemove?.(tool.bgTaskId);
+  if (kind === "run_command" && phase === "done") {
+    const outDone = String(tool.output || "");
+    const sepDone = /\r?\n(?:Command|Log) output:\r?\n/;
+    const hdrDone = sepDone.test(outDone) ? outDone.split(sepDone)[0] : outDone.split(/\r?\n/, 6).join("\n");
+    const exitedDone = /^Command (?:exited with code \d+|was terminated by signal)/m.test(hdrDone);
+    if (tool.isError || tool.cancelled || exitedDone) {
+      if (tool.bgTaskId) {
+        const rmId = tool.bgTaskId;
+        tool.bgTaskId = null;
+        state.onBgRemove?.(rmId, tool.cancelled ? "stopped" : (tool.isError ? "failed" : "completed"));
       }
+      return; // 严禁 fall-through 把已取消/已退出/报错的命令或 IsDaemon 重新挂回 bgTasks（P0-9）
     }
-    if (kind === "run_command" && (phase === "done" || phase === "update") && !tool.isError) {
+  }
+  if (kind === "run_command" && (phase === "done" || phase === "update") && !tool.isError && !tool.cancelled) {
     const out = String(tool.output || "");
     // 只检视工具信封头（有 Command/Log output: 分隔符时取其前；无分隔符时仅取前 6 行信封头），
     // 防止同步退出或前台超时的命令输出正文里含 "background task" / "TaskId" 被误挂为幽灵后台任务。
     const sepRe = /\r?\n(?:Command|Log) output:\r?\n/;
     const header = sepRe.test(out) ? out.split(sepRe)[0] : out.split(/\r?\n/, 6).join("\n");
     const syncExited = /^Command (?:exited with code \d+|was terminated by signal)/m.test(header);
-    const bgMatch = (phase === "done" && !!inp.IsDaemon) || (!syncExited && (
+    const hasEnvHint = /^(?:Created At:|Tool is running|Command running|Task logs are available at:)/im.test(header);
+    const bgMatch = (phase === "done" && !!inp.IsDaemon && !syncExited) || (!syncExited && (
       /^Tool is running (?:as a background task|in the background)\b/m.test(header)
       || /\bCommand running in (?:the )?background\b/i.test(header)
-      || /\b(?:TaskId|task[_\s-]?id)["':=\s]+[A-Za-z0-9._/-]*[A-Za-z0-9_/-]/i.test(header)
+      || (hasEnvHint && /\b(?:TaskId|task[_\s-]?id)["':=\s]+[A-Za-z0-9._/-]*[A-Za-z0-9_/-]/i.test(header))
     ));
     if (bgMatch) {
-      const mId = /(?:TaskId|task[_\s-]?id)["':=\s]+([A-Za-z0-9._/-]*[A-Za-z0-9_/-])/i.exec(header);
-      const tid = mId ? mId[1] : tool.id;
+      const mId = /\b(?:TaskId|task[_\s-]?id)["':=\s]+([A-Za-z0-9._/-]*[A-Za-z0-9_/-])/i.exec(header);
+      let tid = mId ? mId[1] : (tool.bgTaskId || tool.id);
+      // 若 pollActiveBg 已先按 "<sid>/task-N" 登记，而此处报短 "task-N"，复用原 fullId 杜绝双条目（P1-9）
+      if (tool.bgTaskId && !tid.includes("/") && tool.bgTaskId.endsWith("/" + tid)) tid = tool.bgTaskId;
       const mLog = /Task logs are available at:\s*(file:\/\/\S+|\/\S+)/i.exec(header);
       const logPath = mLog ? fileUriToLocalPath(mLog[1]) : (tool.logPath || null);
       const titleCmd = String(tool.rawTitle || rawName || "").replace(/^run\s+/i, "").trim();
@@ -1999,20 +2471,23 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
       tool.bgTaskId = tid;
       if (logPath) tool.logPath = logPath;
       if (!tool.done) tool.status = "background";
+      let lpExists = false;
+      if (logPath) { try { lpExists = fs.statSync(logPath).isFile(); } catch {} }
       state.onBgAdd?.({
         id: tid,
         type: inp.IsDaemon ? "daemon" : "shell",
         desc,
         toolId: tool.id,
-        ...(logPath ? { logPath, observable: true } : { observable: false }),
+        ...(logPath ? { logPath } : {}),
+        observable: lpExists,
         startedAt: tool.startedAt || nowAt,
-        lastActiveAt: logPath ? nowAt : 0,
+        lastActiveAt: lpExists ? nowAt : 0,
       });
     }
     return;
   }
 
-  if (kind === "manage_task" && phase === "done" && !tool.isError) {
+  if (kind === "manage_task" && phase === "done" && !tool.isError && !tool.cancelled) {
     const act = String(inp.Action || "").toLowerCase();
     const out = String(tool.output || "");
     if (act === "kill" && inp.TaskId) {
@@ -2033,15 +2508,20 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
     return;
   }
 
-  if (kind === "schedule" && phase === "done" && !tool.isError) {
+  if (kind === "schedule" && phase === "done" && !tool.isError && !tool.cancelled) {
     const out = String(tool.output || "");
     if (/\bWait cancell?ed\b|\balready finished\b/i.test(out)) return;
-    const mId = /(?:TaskId|id)["':=\s]+([A-Za-z0-9._/-]*[A-Za-z0-9_/-])/i.exec(out);
-    const tid = mId ? mId[1] : tool.id;
+    // 加 \b 词边界并优先匹配 TaskId / task-\d+，拒绝抓到 "valid timer" 里的 "timer"（P1-4）
+    const mTask = /\b(?:TaskId|task_id|timer_id|schedule_id)["':=\s]+([A-Za-z0-9._/-]*[A-Za-z0-9_/-])/i.exec(out)
+      || /\b([0-9a-f-]{8,}\/task-\d+|task-\d+)\b/i.exec(out)
+      || /\bid\s*[:=]\s*["']?([A-Za-z0-9._/-]*[A-Za-z0-9_/-])/i.exec(out);
+    const badWords = /^(?:is|to|for|the|timer|cron|task|schedule|scheduled|in|on|at)$/i;
+    const tid = mTask && !badWords.test(mTask[1]) ? mTask[1] : tool.id;
     const desc = String(inp.Prompt || inp.CronExpression || (inp.DurationSeconds ? `${inp.DurationSeconds}s 定时提醒` : "定时任务")).trim().slice(0, 80);
     const isCron = typeof inp.CronExpression === "string" && inp.CronExpression.trim().length > 0;
     if (isCron) {
-      state.onBgAdd?.({ id: tid, type: "monitor", desc });
+      const finiteCron = Number(inp.MaxIterations) > 0;
+      state.onBgAdd?.({ id: tid, type: "monitor", desc, ...(finiteCron ? { finiteCron: true } : {}) });
     } else {
       const durSec = Number(inp.DurationSeconds);
       const durMs = Number.isFinite(durSec) && durSec >= 0 ? durSec * 1000 : 60000;
@@ -2095,7 +2575,22 @@ function emitToolResult(tool, emit, state = null) {
   const isErr = !isCancelled && !!tool.isError;
   const alreadyDone = !!tool.done;
   tool.done = true;
-  if (state && !alreadyDone) trackAcpToolSideEffects("done", tool, state, emit);
+  if (state) state.lastPhaseResetAt = Date.now();
+  if (state && !alreadyDone) {
+    trackAcpToolSideEffects("done", tool, state, emit);
+  } else if (state && alreadyDone && isCancelled && !tool._settledCancelled) {
+    // 二次改判取消（CORTEX_STEP_STATUS_CANCELED 先报 failed 后在回合取消时纠回 cancelled，P2-8）：同步把 acpAgents 纠回 stopped
+    tool._settledCancelled = true;
+    const rec = state.acpAgents?.get(tool.id);
+    if (rec && rec.status === "failed") {
+      rec.status = "stopped";
+      let rf = null;
+      if (state.cwd && state.sessionId) {
+        try { rf = acpAgentDone(state.cwd, state.sessionId, { id: rec.id, dir: state.acpAgentDirs?.get(rec.id) || null, name: rec.name || "agent", status: "stopped", why: "已中断", report: "" }); } catch {}
+      }
+      emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已中断", ...(rf ? { file: rf } : {}), at: Date.now() });
+    }
+  }
   emit({
     type: "tool_result",
     id: tool.id,
@@ -2128,6 +2623,14 @@ export function translateAcpUpdate(params, state, emit) {
   // 同时把重放期间见过的 toolCallId 记入 knownToolIds，防止异步拖尾更新串进下一轮；
   // 重放消息的 messageId 也记下来，prompt 发出后迟到的同 id 重放照样丢弃（B3）
   if (state.promptSent === false) {
+    // 复用常驻进程不存在 session/load 历史重放：前置 set_config_option/set_mode 期间到达的实时 user_message 唤醒信封必须照常捕获（P1-6）
+    if (state.reusedNoReplay && (kind === "user_message" || kind === "user_message_chunk")) {
+      captureSubagentSenders(acpTextOf(upd.content ?? upd.summary ?? upd.text), state, {
+        resetAfter: kind === "user_message",
+        msgId: upd.messageId ? String(upd.messageId) : "",
+      });
+      return;
+    }
     state.replaySeenAt = Date.now();
     if ((kind === "agent_message" || kind === "agent_message_chunk" || kind === "agent_thought" || kind === "agent_thought_chunk") && upd.messageId) {
       (state.replayMessageIds ||= new Set()).add(String(upd.messageId));
@@ -2178,7 +2681,7 @@ export function translateAcpUpdate(params, state, emit) {
       if (chunkAcc === text) { fullTextIds.add(updMsgId); return; } // chunk 已把整条送完了
       if (chunkAcc && text.startsWith(chunkAcc)) { // 整条比已收 chunk 多：只补没收到的差额
         const rest = text.slice(chunkAcc.length);
-        if (rest) { state.text += rest; state.segText = (state.segText || "") + rest; emit({ type: "text_delta", text: rest }); }
+        if (rest) { state.text += rest; state.segText = (state.segText || "") + rest; state.lastOutputAt = Date.now(); emit({ type: "text_delta", text: rest }); }
         fullTextIds.add(updMsgId);
         return;
       }
@@ -2189,6 +2692,7 @@ export function translateAcpUpdate(params, state, emit) {
         if (seg && (seg === text || seg.endsWith(text))) return;
         state.text += text;
         state.segText = seg + text;
+        state.lastOutputAt = Date.now();
         emit({ type: "text_delta", text });
         return;
       }
@@ -2196,6 +2700,7 @@ export function translateAcpUpdate(params, state, emit) {
     if (!state.text) {
       state.text = text;
       state.segText = text;
+      state.lastOutputAt = Date.now();
       emit({ type: "text_delta", text });
     }
     return;
@@ -2208,6 +2713,7 @@ export function translateAcpUpdate(params, state, emit) {
       if (updMsgId) chunkThinkingById.set(updMsgId, (chunkThinkingById.get(updMsgId) || "") + text);
       state.thinking += text;
       state.segThinking = (state.segThinking || "") + text;
+      state.lastOutputAt = Date.now();
       emit({ type: "thinking_delta", text });
     }
     return;
@@ -2221,7 +2727,7 @@ export function translateAcpUpdate(params, state, emit) {
       if (chunkAcc === text) { fullThinkingIds.add(updMsgId); return; }
       if (chunkAcc && text.startsWith(chunkAcc)) {
         const rest = text.slice(chunkAcc.length);
-        if (rest) { state.thinking += rest; state.segThinking = (state.segThinking || "") + rest; emit({ type: "thinking_delta", text: rest }); }
+        if (rest) { state.thinking += rest; state.segThinking = (state.segThinking || "") + rest; state.lastOutputAt = Date.now(); emit({ type: "thinking_delta", text: rest }); }
         fullThinkingIds.add(updMsgId);
         return;
       }
@@ -2232,6 +2738,7 @@ export function translateAcpUpdate(params, state, emit) {
         if (seg && (seg === text || seg.endsWith(text))) return;
         state.thinking += text;
         state.segThinking = seg + text;
+        state.lastOutputAt = Date.now();
         emit({ type: "thinking_delta", text });
         return;
       }
@@ -2239,6 +2746,7 @@ export function translateAcpUpdate(params, state, emit) {
     if (!state.thinking) {
       state.thinking = text;
       state.segThinking = text;
+      state.lastOutputAt = Date.now();
       emit({ type: "thinking_delta", text });
     }
     return;
@@ -2248,6 +2756,7 @@ export function translateAcpUpdate(params, state, emit) {
     const id = String(upd.toolCallId || upd.id || crypto.randomBytes(6).toString("hex"));
     // 已在历史 jsonl 或前置重放中见过的旧工具 ID：直接丢弃，杜绝历史工具卡重复弹出
     if (state.knownToolIds?.has(id) && !state.tools.has(id)) return;
+    state.lastPhaseResetAt = Date.now();
     const input = upd.rawInput && typeof upd.rawInput === "object"
       ? upd.rawInput
       : (upd.input && typeof upd.input === "object" ? upd.input : {});
@@ -2958,7 +3467,11 @@ export async function runAcpTurn({
       const prev = bgTasks.get(String(t.id));
       const logPath = t.logPath ? String(t.logPath) : (prev?.logPath ? String(prev.logPath) : "");
       const hasBytes = (Number.isFinite(Number(t.bytes)) && Number(t.bytes) >= 0) || prev?.bytes != null;
-      const observable = Boolean(t.observable || logPath || prev?.observable || prev?.logPath || hasBytes);
+      let lpReady = false;
+      if (logPath && !t.observable && !prev?.observable && !hasBytes) {
+        try { lpReady = fs.statSync(logPath).isFile(); } catch {}
+      }
+      const observable = Boolean(t.observable === true || prev?.observable || hasBytes || lpReady);
       const lastActiveAt = observable
         ? (Number(t.lastActiveAt) || prev?.lastActiveAt || nowAt)
         : 0;
@@ -2974,10 +3487,13 @@ export async function runAcpTurn({
         ...(t.taskId ? { taskId: String(t.taskId) } : (prev?.taskId ? { taskId: prev.taskId } : {})),
         ...(t.toolId ? { toolId: String(t.toolId) } : (prev?.toolId ? { toolId: prev.toolId } : {})),
         ...(t.progress ? { progress: String(t.progress) } : (prev?.progress ? { progress: prev.progress } : {})),
+        ...(t.finiteCron || prev?.finiteCron ? { finiteCron: true } : {}),
         ...(t.oneShot ? { oneShot: true, expiresAt: Number(t.expiresAt) || 0, timerCondition: String(t.timerCondition || "never") } : {}),
       };
-      if (prev && prev.type === item.type && prev.childKey !== undefined) {
+      if (prev && prev.childKey !== undefined && (prev.type === item.type || (prev.type === "shell" && item.type === "daemon"))) {
         item.childKey = prev.childKey;
+        // 晚到 IsDaemon 升级：沿用已归属 childKey 并补进 daemonChildKeys，避免污染 nonDaemon 检查（P1-9）
+        if (item.type === "daemon" && typeof item.childKey === "string" && item.childKey) daemonChildKeys.add(item.childKey);
       } else if (item.type === "shell" || item.type === "daemon") {
         attributeBgTaskChild(item);
       }
@@ -2985,28 +3501,68 @@ export async function runAcpTurn({
       armBgExpiryTimer(turnScope, bgTasks, item, syncBg);
       syncBg();
     },
-    onBgRemove: (id, status = "completed") => {
+    onBgRemove: (id, status = "completed", extraCondIds = null) => {
       if (!id) return;
-      if (removeBgTaskAndDependents(turnScope, bgTasks, id, (rm) => {
+      const onRm = (rm) => {
         if (status === "stopped" && rm?.toolId) (state.stoppedBgToolIds ||= new Set()).add(rm.toolId);
         emitShellSubDone(rm, status, emit);
-      })) syncBg();
+        // manage_task 摘除 workflow 时同步收口 acpAgents + 发 ag:done + 写联络簿（P0-8）
+        if (rm?.type === "workflow") {
+          const rec = state.acpAgents?.get(rm.id);
+          if (rec && rec.status === "running") {
+            const agSt = status === "stopped" ? "stopped" : status === "failed" ? "failed" : "done";
+            const why = agSt === "stopped" ? "已停止" : agSt === "failed" ? "执行失败" : "已完成";
+            rec.status = agSt;
+            let rf = null;
+            if (cwd && (activeSessionId || state.sessionId)) {
+              try { rf = acpAgentDone(cwd, activeSessionId || state.sessionId, { id: rec.id, dir: state.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: agSt, why, report: "" }); } catch {}
+            }
+            emit({ type: "ag", k: "done", id: rec.id, status: agSt, why, ...(rf ? { file: rf } : {}), at: Date.now() });
+          }
+        }
+      };
+      if (removeBgTaskAndDependents(turnScope, bgTasks, id, onRm, extraCondIds)) syncBg();
     },
     onBgClearTasks: () => {
       let changed = false;
-      for (const [k, v] of bgTasks) {
+      for (const [k, v] of [...bgTasks]) {
         const isTaskWorkflow = v.type === "workflow" && (/(?:^|\/)task-\d+$/.test(String(k)) || /(?:^|\/)task-\d+$/.test(String(v.taskId || "")));
         if ((v.type !== "agent" && v.type !== "workflow") || isTaskWorkflow) {
           clearBgExpiryTimer(turnScope, k);
           bgTasks.delete(k);
           emitShellSubDone(v, "completed", emit);
+          if (isTaskWorkflow) {
+            const rec = state.acpAgents?.get(k);
+            if (rec && rec.status === "running") {
+              rec.status = "done";
+              let rf = null;
+              if (cwd && (activeSessionId || state.sessionId)) {
+                try { rf = acpAgentDone(cwd, activeSessionId || state.sessionId, { id: rec.id, dir: state.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: "done", why: "已完成", report: "" }); } catch {}
+              }
+              emit({ type: "ag", k: "done", id: rec.id, status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() });
+            }
+          }
           changed = true;
         }
       }
       if (changed) syncBg();
     },
     onBgReconcileTasks: (outText) => {
-      if (reconcileBgTasksFromList(turnScope, bgTasks, outText, (rm) => emitShellSubDone(rm, "completed", emit))) syncBg();
+      const onRm = (rm) => {
+        emitShellSubDone(rm, "completed", emit);
+        if (rm?.type === "workflow") {
+          const rec = state.acpAgents?.get(rm.id);
+          if (rec && rec.status === "running") {
+            rec.status = "done";
+            let rf = null;
+            if (cwd && (activeSessionId || state.sessionId)) {
+              try { rf = acpAgentDone(cwd, activeSessionId || state.sessionId, { id: rec.id, dir: state.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: "done", why: "已完成", report: "" }); } catch {}
+            }
+            emit({ type: "ag", k: "done", id: rec.id, status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() });
+          }
+        }
+      };
+      if (reconcileBgTasksFromList(turnScope, bgTasks, outText, onRm)) syncBg();
     },
     onCommands: (cmds) => {
       const names = [];
@@ -3177,6 +3733,9 @@ export async function runAcpTurn({
       if (poolEntry.acpAgentsByConv) state.acpAgentsByConv = poolEntry.acpAgentsByConv;
       if (poolEntry.acpAgentDirs) state.acpAgentDirs = poolEntry.acpAgentDirs;
       if (poolEntry.reportedAgentConvs) state.reportedAgentConvs = poolEntry.reportedAgentConvs;
+      if (poolEntry.replayMessageIds) state.replayMessageIds = poolEntry.replayMessageIds;
+      state.reusedNoReplay = true;
+      state.clearEntryUserMsgTail = () => { poolEntry._userMsgTail = ""; poolEntry._userMsgId = ""; };
       syncBg();
       poolEntry.client.setHandlers(makeHandlers());
     } else if (hit && !hit.busy) {
@@ -3241,10 +3800,10 @@ export async function runAcpTurn({
       if (!rec || rec.status !== "running") return;
       rec.status = "stopped";
       if (rec.convId) state.reportedAgentConvs?.delete(rec.convId.toLowerCase());
-      emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已停止", at: Date.now() });
+      let rf = null;
       if (cwd && (activeSessionId || state.sessionId)) {
         try {
-          acpAgentDone(cwd, activeSessionId || state.sessionId, {
+          rf = acpAgentDone(cwd, activeSessionId || state.sessionId, {
             id: rec.id,
             dir: state.acpAgentDirs?.get(rec.id) || null,
             name: rec.name || "agent",
@@ -3254,6 +3813,11 @@ export async function runAcpTurn({
           });
         } catch {}
       }
+      emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已停止", ...(rf ? { file: rf } : {}), at: Date.now() });
+    };
+    const clearToolBgRef = (rm) => {
+      const t = rm?.toolId ? state.tools.get(rm.toolId) : null;
+      if (t) t.bgTaskId = null;
     };
     if (tid) {
       const sid = String(tid);
@@ -3265,25 +3829,30 @@ export async function runAcpTurn({
       const item = bgTasks.get(sid) || poolEntry?.bgTasks?.get(sid)
         || [...bgTasks.values(), ...(poolEntry?.bgTasks?.values() || [])].find(matchItem) || null;
       killShellItem(item);
-      turnNudgedBgTasks.add(item?.id || sid);
-      if (item?.taskId) turnNudgedBgTasks.add(item.taskId);
-      const rec = state.acpAgents?.get(item?.id || sid) || state.acpAgents?.get(sid);
+      if (item) {
+        turnNudgedBgTasks.add(item.id);
+        if (item.taskId) turnNudgedBgTasks.add(item.taskId);
+      }
+      const rec = state.acpAgents?.get(item?.id || sid) || state.acpAgents?.get(sid) || null;
       if (rec && rec.status === "running" && (!item || item.type === "agent" || item.type === "workflow")) {
         stopAgentRec(rec);
         removed = true;
       }
       const notified = new Set();
       const onStopShell = (rm) => {
+        clearToolBgRef(rm);
         if (!rm?.toolId || notified.has(rm.toolId)) return;
         notified.add(rm.toolId);
         (state.stoppedBgToolIds ||= new Set()).add(rm.toolId);
         emitShellSubDone(rm, "stopped", emit);
       };
-      if (removeBgTaskAndDependents(turnScope, bgTasks, sid, onStopShell)) removed = true;
-      if (poolEntry?.bgTasks && poolEntry.bgTasks !== bgTasks && removeBgTaskAndDependents(poolScope, poolEntry.bgTasks, sid, onStopShell)) removed = true;
+      const extraIds = rec?.convId ? [rec.convId] : null;
+      if (removeBgTaskAndDependents(turnScope, bgTasks, sid, onStopShell, extraIds)) removed = true;
+      if (poolEntry?.bgTasks && poolEntry.bgTasks !== bgTasks && removeBgTaskAndDependents(poolScope, poolEntry.bgTasks, sid, onStopShell, extraIds)) removed = true;
     } else {
       for (const item of bgTasks.values()) {
         killShellItem(item);
+        clearToolBgRef(item);
         turnNudgedBgTasks.add(item.id);
         if (item.taskId) turnNudgedBgTasks.add(item.taskId);
         if (item?.toolId) (state.stoppedBgToolIds ||= new Set()).add(item.toolId);
@@ -3426,7 +3995,7 @@ export async function runAcpTurn({
         });
         clientRef = client;
         originStart = procStart(client.child?.pid) ?? nowTicks();
-        liveMeta = { client, originRunId, originStart, sessionId: activeSessionId || "" };
+        liveMeta = { client, originRunId, originStart, sessionId: activeSessionId || "", acpAgents: null, acpAgentDirs: null };
         ACP_LIVE_CLIENTS.set(client, liveMeta);
         client.child?.once?.("close", () => ACP_LIVE_CLIENTS.delete(client));
         client.child?.once?.("error", () => ACP_LIVE_CLIENTS.delete(client));
@@ -3542,8 +4111,14 @@ export async function runAcpTurn({
 
     state.sessionId = activeSessionId;
     if (run) run.sessionId = activeSessionId;
-    if (liveMeta && activeSessionId) liveMeta.sessionId = activeSessionId;
-    else if (client && activeSessionId && ACP_LIVE_CLIENTS.has(client)) ACP_LIVE_CLIENTS.get(client).sessionId = activeSessionId;
+    const ensureLiveAgentsMeta = (m) => {
+      if (!m) return;
+      if (activeSessionId) m.sessionId = activeSessionId;
+      m.acpAgents = (state.acpAgents ||= new Map());
+      m.acpAgentDirs = (state.acpAgentDirs ||= new Map());
+    };
+    if (liveMeta) ensureLiveAgentsMeta(liveMeta);
+    else if (client && ACP_LIVE_CLIENTS.has(client)) ensureLiveAgentsMeta(ACP_LIVE_CLIENTS.get(client));
     if (poolEntry && activeSessionId) poolEntry.sessionId = activeSessionId;
     // C6：agent 明确列出可用模型、所选模型不在其中时，不得静默跳过 set_config_option、
     // 又在下面的 init 里宣称已切到新模型——在 init 发出前就失败，让调用方知道没切过去。
@@ -3714,6 +4289,15 @@ export async function runAcpTurn({
     // 3) 有真实日志/子代理进展时刷新 lastBgProgressAt 供 shouldExtend 续期，纯假死不续期；
     // 4) 若已归属的在途非 daemon shell 子进程全部退出且静默超 inflightStallWarnMs，提示用户避免干等 30 分钟。
     const turnStartMs = Date.now();
+    // 冷启新进程（非复用且无遗留活跃子代理）先将 subagentScanCursor 对齐到父会话 transcript.jsonl 当前 EOF，
+    // 彻底杜绝重启 / 空闲回收后把旧轮次已完工子代理误绑给本轮新派子代理（P0-2）
+    if (!reused && activeSessionId && brainDir && subagentScanCursor.offset === 0 && !(state.acpAgents?.size > 0)) {
+      try {
+        const pLog = path.join(brainDir, String(activeSessionId), ".system_generated", "logs", "transcript.jsonl");
+        const pSt = fs.statSync(pLog);
+        if (pSt.isFile() && pSt.size > 0) subagentScanCursor.offset = pSt.size;
+      } catch {}
+    }
     const preTurnLogs = new Map();
     for (const l of scanAcpTaskLogs(activeSessionId, brainDir, 0)) {
       preTurnLogs.set(l.shortId, { size: l.size, mtimeMs: l.mtimeMs });
@@ -3721,13 +4305,14 @@ export async function runAcpTurn({
     let lastBgSyncAt = 0;
     let bgSyncDirty = false;
     let lastBgPhaseKey = "";
+    let lastBgPhaseAt = 0;
     let inflightGoneSince = 0;
     let stallWarned = false;
     state.lastRpcAt = turnStartMs;
     const pollActiveBg = () => {
       if (!state.promptSent || !activeSessionId || !client || client.closed) { clearActiveBgWatch(); return; }
       const pendingTools = [...state.tools.values()].filter((t) => !t.done);
-      if (!pendingTools.length && !bgTasks.size && !(state.acpAgents?.size > 0)) return;
+      if (!pendingTools.length && !bgTasks.size && !(state.acpAgents?.size > 0) && !lastBgPhaseKey) return;
       const now = Date.now();
       let bgMetaChanged = false;
       let forceSync = false;
@@ -3761,18 +4346,18 @@ export async function runAcpTurn({
             }) || null;
           }
           if (!cand) {
-            if (freeTools.length === 1) {
+            const pickDue = (list) => list.map((t) => {
+              const kTool = classifyAcpTool(t.name, t.input, t.output);
+              const waitMs = Number(t.input?.WaitMsBeforeAsync);
+              const threshold = Number.isFinite(waitMs) && waitMs > 0 ? Math.min(waitMs, 10000) : (kTool === "run_workflow" ? 200 : 10000);
+              const started = t.startedAt || turnStartMs;
+              return { t, dueAt: started + threshold, ok: now - started >= threshold };
+            }).filter((x) => x.ok).sort((a, b) => a.dueAt - b.dueAt);
+            if (freeTools.length === 1 && !wantDesc) {
               cand = freeTools[0];
             } else {
-              // 同轮并发多条命令/工作流且 transcript 尚未刷盘时，仅绑定已跨过各自 WaitMsBeforeAsync 阈值的候选，杜绝串绑快前景命令
-              const due = freeTools.map((t) => {
-                const kTool = classifyAcpTool(t.name, t.input, t.output);
-                const waitMs = Number(t.input?.WaitMsBeforeAsync);
-                const threshold = Number.isFinite(waitMs) && waitMs > 0 ? Math.min(waitMs, 10000) : (kTool === "run_workflow" ? 200 : 10000);
-                const started = t.startedAt || turnStartMs;
-                return { t, dueAt: started + threshold, ok: now - started >= threshold };
-              }).filter((x) => x.ok).sort((a, b) => a.dueAt - b.dueAt);
-              cand = due[0]?.t || null;
+              // 若存在不匹配的 wantDesc 或同轮并发多条命令，仅绑定已跨过 WaitMsBeforeAsync 阈值的候选，防误绑快前景命令
+              cand = pickDue(freeTools)[0]?.t || null;
             }
           }
           if (!cand) continue;
@@ -3845,7 +4430,8 @@ export async function runAcpTurn({
           if (!item.toolId) return;
           const tool = state.tools.get(item.toolId);
           if (tool && !tool.done && (grew || tool._lastTailBytes == null)) {
-            const tail = readTaskLogTail(lp, 4096);
+            // 仅对 shell/daemon/workflow 任务日志截尾输出；子代理 transcript.jsonl 是原始 JSONL，不灌进工具卡 output
+            const tail = item.type === "agent" ? "" : readTaskLogTail(lp, 4096);
             if (tail) tool._bgTail = tail;
             tool._lastTailBytes = st.size;
             tool.status = "background";
@@ -3869,6 +4455,24 @@ export async function runAcpTurn({
       if (statRes.forceSync) forceSync = true;
       if (statRes.progressed) lastBgProgressAt = now;
 
+      // 2b) 在途长轮次对称结算已完工子代理（P0-3：主轮次未结束、子代理中途交卷后 2s 内立即收口，杜绝一边「在跑」一边「静默」）
+      if (state.acpAgents?.size > 0 && reconcileFinishedSubagents({
+        agents: state.acpAgents,
+        bgTasks,
+        poolScope: turnScope,
+        sessionId: activeSessionId,
+        cwd,
+        agentDirs: state.acpAgentDirs,
+        reportedConvs: state.reportedAgentConvs,
+        runId: run?.id || null,
+        emitAg: emit,
+        brainDir,
+        now,
+      })) {
+        bgMetaChanged = true;
+        forceSync = true;
+      }
+
       if (bgMetaChanged) bgSyncDirty = true;
       if (bgSyncDirty && (forceSync || now - lastBgSyncAt >= 4000)) {
         bgSyncDirty = false;
@@ -3876,29 +4480,37 @@ export async function runAcpTurn({
         syncBg();
       }
 
-      // 3) 推送前端 phase: "bg"（模型已暂停吐字但后台任务仍在运行；仅对可观测的非守护/非定时任务计算静默）
-      if (bgTasks.size > 0 && (!state.lastOutputAt || now - state.lastOutputAt >= 1500)) {
-        const list = [...bgTasks.values()];
-        const totalBytes = list.reduce((acc, x) => acc + (Number(x.bytes) || 0), 0);
-        const silentCandidates = list.filter((x) => x && !x.oneShot && x.type !== "daemon" && x.type !== "monitor" && x.observable && Number(x.lastActiveAt) > 0);
+      // 3) 推送前端 phase: "bg"（模型已暂停吐字/思考且存在非常驻后台任务；排除纯常驻 daemon/cron 干扰正常轮次；
+      //    纳入 newestActive 15s 窗口防细流输出 (<4KB) 误报静默；工具起止/正文思考后重置 key 防卡死「连接中」）
+      if ((state.lastPhaseResetAt || 0) > lastBgPhaseAt || (state.lastOutputAt || 0) > lastBgPhaseAt) {
+        lastBgPhaseKey = "";
+      }
+      const list = [...bgTasks.values()];
+      const activePhaseTasks = list.filter((x) => x && x.type !== "daemon" && !(x.type === "monitor" && !x.oneShot));
+      if (activePhaseTasks.length > 0 && (!state.lastOutputAt || now - state.lastOutputAt >= 1500)) {
+        const totalBytes = activePhaseTasks.reduce((acc, x) => acc + (Number(x.bytes) || 0), 0);
+        const silentCandidates = activePhaseTasks.filter((x) => x && !x.oneShot && x.type !== "daemon" && x.type !== "monitor" && x.observable && Number(x.lastActiveAt) > 0);
         const newestActive = silentCandidates.reduce((acc, x) => Math.max(acc, Number(x.lastActiveAt) || 0), 0);
         const silentEligible = silentCandidates.length > 0 && newestActive > 0;
         const silentBucket = silentEligible && now - newestActive >= 60000 ? Math.floor((now - newestActive) / 60000) : 0;
-        const pKeyNow = `${list.length}|${Math.floor(totalBytes / 4096)}|${silentEligible ? 1 : 0}|${silentBucket}|${list[0]?.desc || ""}`;
+        const activeTick = silentEligible ? Math.floor(newestActive / 15000) : 0;
+        const pKeyNow = `${activePhaseTasks.length}|${Math.floor(totalBytes / 4096)}|${silentEligible ? 1 : 0}|${silentBucket}|${activeTick}|${activePhaseTasks[0]?.desc || ""}`;
         if (pKeyNow !== lastBgPhaseKey) {
           lastBgPhaseKey = pKeyNow;
+          lastBgPhaseAt = now;
           emit({
             type: "phase",
             phase: "bg",
-            count: list.length,
+            count: activePhaseTasks.length,
             bytes: totalBytes,
             silentEligible,
             lastActiveAt: silentEligible ? newestActive : 0,
-            desc: String(list[0]?.desc || "").slice(0, 80),
+            desc: String(activePhaseTasks[0]?.desc || "").slice(0, 80),
           });
         }
-      } else if (bgTasks.size === 0 && lastBgPhaseKey) {
+      } else if (activePhaseTasks.length === 0 && lastBgPhaseKey) {
         lastBgPhaseKey = "";
+        lastBgPhaseAt = now;
         if (!state.lastOutputAt || now - state.lastOutputAt >= 1500) {
           emit({ type: "phase", phase: "wait" });
         }
@@ -4160,9 +4772,14 @@ export async function runAcpTurn({
       run.forceFinish = null;
       run.forceKillAcp = null;
     }
-    if (canKeep) {
+    const prevBeforePool = activeSessionId ? ACP_POOL.get(activeSessionId) : null;
+    const clientDead = !client || client.closed || (client.child && (client.child.exitCode !== null || client.child.signalCode !== null));
+    const prevOtherBusy = !!(prevBeforePool && prevBeforePool !== poolEntry && prevBeforePool.busy);
+    if (canKeep && !clientDead && !prevOtherBusy) {
       const entry = poolEntry || { client, sessionId: activeSessionId, key: pKey, knownToolIds: new Set(), originRunId, originStart };
       const poolScope = `pool:${activeSessionId}`;
+      entry._destroyedSettled = false;
+      entry.onBgChange = onBgChange;
       pruneExpiredBgTasks(poolScope, bgTasks);
       entry.originRunId ||= originRunId;
       if (entry.originStart == null) entry.originStart = originStart;
@@ -4182,6 +4799,7 @@ export async function runAcpTurn({
       entry.spawnedSkipPerms = reused ? !!poolEntry?.spawnedSkipPerms : useSkipPermsFlag;
       entry.disallowedTools = Array.isArray(disallowedTools) ? [...disallowedTools] : [];
       entry.knownToolIds = state.knownToolIds;
+      entry.replayMessageIds = state.replayMessageIds || entry.replayMessageIds || null;
       entry.lastUsage = state.usage || entry.lastUsage || null;
       entry.lastContextTokens = Number(state.usage?.context_tokens) || entry.lastContextTokens || 0;
       entry.bgTasks = bgTasks;
@@ -4253,31 +4871,51 @@ export async function runAcpTurn({
       // 空闲期间非常驻后台 shell 任务（type==="shell"）的补唤醒监听：
       // 仅针对 agy acp 1.5.13 偶尔丢失 run_command 后台任务完成唤醒的缺陷；
       // 严格排除 daemon / monitor / agent / workflow 及无归属 shell（childKey === null，fail-closed），
-      // 内核确认子进程退出后再经宽限窗静默校验，同一 taskId 至多补唤醒一次，且在 idleBurst / 复用 / 关闭 / 手动停止时立即让路清理。
+      // 支持并发多 shell 按各自 childKey 独立收割（不被长跑兄弟卡死，P1-9）；
+      // 用户显式停止主轮次时仅静默收割不补唤醒，其余情况确认退出并过宽限窗后补唤醒一次。
       let bgWatchTimer = null;
       let shellGoneSince = 0;
+      const shellGoneMap = new Map(); // taskId -> goneSinceMs
       const clearBgWatch = () => {
         if (bgWatchTimer) { clearInterval(bgWatchTimer); bgWatchTimer = null; }
         shellGoneSince = 0;
+        shellGoneMap.clear();
       };
       entry.clearBgWatch = clearBgWatch;
       const pendingWatchShells = () => [...(entry.bgTasks?.values() || [])].filter(
         (t) => t && t.type === "shell" && typeof t.childKey === "string" && t.childKey.length > 0 && !entry.nudgedBgTasks.has(t.id)
       );
+      const allowBgWake = !run?.userStopped && typeof onBgWake === "function";
       const armBgShellWatch = () => {
-        if (run?.aborted || run?.userStopped || typeof onBgWake !== "function") return;
         if (!pendingWatchShells().length) { clearBgWatch(); return; }
         if (bgWatchTimer) return;
         const pollMs = Math.max(20, Number(bgPollMs) || ACP_BG_POLL_MS);
         const graceMs = Math.max(0, Number(bgGraceMs) >= 0 ? Number(bgGraceMs) : ACP_BG_GRACE_MS);
+        const reapShells = (doneShells) => {
+          for (const t of doneShells) {
+            shellGoneMap.delete(t.id);
+            entry.nudgedBgTasks.add(t.id);
+            removeBgTaskAndDependents(poolScope, entry.bgTasks, t.id, (rm) => {
+              emitShellSubDone(rm, "completed", (ev) => publish({ ...ev, sessionId: activeSessionId }));
+            });
+          }
+          while (entry.nudgedBgTasks.size > 500) entry.nudgedBgTasks.delete(entry.nudgedBgTasks.values().next().value);
+          emitPoolBg();
+          if (allowBgWake) {
+            const ids = doneShells.map((t) => String(t.id || "").split("/").pop()).filter(Boolean).join(", ");
+            log(`[agy-acp idle] 后台 shell 任务已结束且静默超过 ${Math.round(graceMs / 100) / 10}s，自动补唤醒一次（${activeSessionId.slice(0, 8)}，${ids}）`);
+            try { onBgWake({ sessionId: activeSessionId, tasks: doneShells }); } catch (e) { log(`[agy-acp idle] 补唤醒回调异常: ${e.message}`); }
+          }
+        };
         bgWatchTimer = setInterval(() => {
           if (ACP_POOL.get(activeSessionId) !== entry || entry.busy || entry.client.closed) {
             clearBgWatch();
             return;
           }
-          if (idleBurst) { shellGoneSince = 0; return; }
+          if (idleBurst) { shellGoneSince = 0; shellGoneMap.clear(); return; }
           const shells = pendingWatchShells();
           if (!shells.length) { clearBgWatch(); return; }
+          const now = Date.now();
           let probe;
           try {
             probe = probeBgShell(entry.client.child?.pid, {
@@ -4290,23 +4928,47 @@ export async function runAcpTurn({
           } catch {
             probe = { active: true, reason: "probe-err" };
           }
-          if (probe?.active) { shellGoneSince = 0; return; }
-          const now = Date.now();
-          if (!shellGoneSince) { shellGoneSince = now; return; }
-          if (now - shellGoneSince < graceMs) return;
-          if (ACP_POOL.get(activeSessionId) !== entry || entry.busy || entry.client.closed || idleBurst) return;
-          clearBgWatch();
-          for (const t of shells) {
-            entry.nudgedBgTasks.add(t.id);
-            removeBgTaskAndDependents(poolScope, entry.bgTasks, t.id, (rm) => {
-              emitShellSubDone(rm, "completed", (ev) => publish({ ...ev, sessionId: activeSessionId }));
-            });
+          if (!probe?.active) {
+            if (!shellGoneSince) { shellGoneSince = now; return; }
+            if (now - shellGoneSince < graceMs) return;
+            if (ACP_POOL.get(activeSessionId) !== entry || entry.busy || entry.client.closed || idleBurst) return;
+            clearBgWatch();
+            reapShells(shells);
+            return;
           }
-          while (entry.nudgedBgTasks.size > 500) entry.nudgedBgTasks.delete(entry.nudgedBgTasks.values().next().value);
-          emitPoolBg();
-          const ids = shells.map((t) => String(t.id || "").split("/").pop()).filter(Boolean).join(", ");
-          log(`[agy-acp idle] 后台 shell 任务已结束且静默超过 ${Math.round(graceMs / 100) / 10}s，自动补唤醒一次（${activeSessionId.slice(0, 8)}，${ids}）`);
-          try { onBgWake({ sessionId: activeSessionId, tasks: shells }); } catch (e) { log(`[agy-acp idle] 补唤醒回调异常: ${e.message}`); }
+          shellGoneSince = 0;
+          // 多 shell 并发时逐个核对各自 childKey 与日志落稳，已退出的个体单独收割（P1-9）
+          if (shells.length > 1) {
+            const liveKids = listAcpChildren(entry.client.child?.pid);
+            if (!liveKids) return;
+            const liveKeys = new Set(liveKids.map((c) => c.key));
+            const taskDir = brainDir && activeSessionId ? path.join(brainDir, String(activeSessionId), ".system_generated", "tasks") : "";
+            const ready = [];
+            for (const t of shells) {
+              const alive = liveKeys.has(t.childKey) || isChildKeyAliveFallback(t.childKey, "/proc", isPidAlive);
+              let logHot = false;
+              if (!alive && taskDir) {
+                const shortId = String(t.id || "").split("/").pop();
+                if (/^task-\d+$/.test(shortId)) {
+                  try {
+                    const st = fs.statSync(path.join(taskDir, `${shortId}.log`));
+                    if (now - st.mtimeMs < ACP_BG_TASKLOG_SETTLE_MS) logHot = true;
+                  } catch {}
+                }
+              }
+              if (alive || logHot) {
+                shellGoneMap.delete(t.id);
+                continue;
+              }
+              const since = shellGoneMap.get(t.id) || 0;
+              if (!since) shellGoneMap.set(t.id, now);
+              else if (now - since >= graceMs) ready.push(t);
+            }
+            if (ready.length && ACP_POOL.get(activeSessionId) === entry && !entry.busy && !entry.client.closed && !idleBurst) {
+              reapShells(ready);
+              if (!pendingWatchShells().length) clearBgWatch();
+            }
+          }
         }, pollMs);
         bgWatchTimer.unref?.();
       };
@@ -4391,7 +5053,7 @@ export async function runAcpTurn({
       const IDLE_TOOL_MAX_WAIT_MS = 60000;
       let idleBurst = null;
       let idleFlushTimer = null;
-      const flushIdle = (noRearm = false) => {
+      const flushIdle = (noRearm = false, { aborted = false } = {}) => {
         if (idleFlushTimer) { clearTimeout(idleFlushTimer); idleFlushTimer = null; }
         const b = idleBurst;
         if (!b) return;
@@ -4401,8 +5063,9 @@ export async function runAcpTurn({
         for (const tool of b.state.tools.values()) {
           if (!tool.done) {
             const st = String(tool.status || "").toLowerCase();
-            tool.cancelled = st === "cancelled" || st === "canceled";
-            tool.isError = st === "failed" || st === "error";
+            tool.cancelled = aborted || st === "cancelled" || st === "canceled";
+            tool.isError = !tool.cancelled && (st === "failed" || st === "error");
+            if (tool.cancelled && !tool.output) tool.output = "（已中断）";
             emitToolResult(tool, b.emit, b.state);
           }
           entry.knownToolIds.add(tool.id);
@@ -4429,21 +5092,22 @@ export async function runAcpTurn({
           entry.lastUsage = b.state.usage;
           if (Number(b.state.usage.context_tokens) > 0) entry.lastContextTokens = Number(b.state.usage.context_tokens);
         }
-        // 如果空闲期间收到了正文回报或确定性完结信号，结算对应的非常驻后台任务 / 一次性定时器 / 子代理：
-        // 1) 先经 reconcileFinishedSubagents 按 user_message sender + transcript.jsonl 尾帧确定性对账子代理（C-09）；
-        // 2) 一次性 schedule 只在临近到期、TimerCondition="any"、或回报正文点名了自身/目标条件时摘除；
-        // 3) nonDaemon 仅含后台 shell / 子代理 / workflow（排除 monitor），仅 1 个时直接结算，多个时按 token（含唯一 8 位短 ID）匹配结算。
+        // 空闲回报任务结算（C-09 + P0-6）：
+        // 1) 优先走确定性对账（pruneExpired + discoverSubagentBindings + reconcileFinishedSubagents）；
+        // 2) 中止/强制冲刷（noRearm || aborted）禁止跑猜测性启发式，防半截文本误杀活任务；
+        // 3) 有真实 transcript 文件在盘的子代理（已由 reconcileFinishedSubagents 判定仍在跑）、
+        //    存活子进程 shell、或本 burst 内刚新派出的任务绝不进启发式误杀名单。
         if (entry.bgTasks?.size || entry.acpAgents?.size) {
           const now = Date.now();
-          let bgChanged = pruneExpiredBgTasks(poolScope, entry.bgTasks, now);
-          if (discoverSubagentBindings({
+          pruneExpiredBgTasks(poolScope, entry.bgTasks, now);
+          discoverSubagentBindings({
             sessionId: activeSessionId,
             brainDir,
             agents: entry.acpAgents,
             byConv: entry.acpAgentsByConv,
             bgTasks: entry.bgTasks,
             cursor: entry.subagentScanCursor,
-          })) bgChanged = true;
+          });
           const reconciledSubagents = reconcileFinishedSubagents({
             agents: entry.acpAgents,
             bgTasks: entry.bgTasks,
@@ -4456,11 +5120,10 @@ export async function runAcpTurn({
             brainDir,
             now,
           });
-          if (reconciledSubagents) bgChanged = true;
           let oneShotSettled = false;
-          if (b.state.text && entry.bgTasks?.size) {
+          if (!noRearm && !aborted && b.state.text && entry.bgTasks?.size) {
             for (const [k, v] of [...entry.bgTasks]) {
-              if (!v?.oneShot) continue;
+              if (!v?.oneShot || b.spawnedIds?.has(k)) continue;
               const cond = typeof v.timerCondition === "string" ? v.timerCondition : "never";
               const shortK = String(k).includes("/") ? String(k).split("/").pop() : null;
               const shortCond = cond && cond !== "never" && cond !== "any" && cond.includes("/") ? cond.split("/").pop() : null;
@@ -4474,16 +5137,40 @@ export async function runAcpTurn({
                 clearBgExpiryTimer(poolScope, k);
                 entry.bgTasks.delete(k);
                 oneShotSettled = true;
-                bgChanged = true;
               }
             }
+            const liveKidsNow = listAcpChildren(entry.client.child?.pid);
+            const liveKeySet = liveKidsNow ? new Set(liveKidsNow.map((c) => c.key)) : null;
+            // 仅周期性 cron（monitor && !oneShot）会主动定期唤醒模型；常驻 daemon（如 dev server）不会主动推汇报，不应阻塞单子代理收口
+            const hasCronMonitor = [...entry.bgTasks.values()].some((v) => v && v.type === "monitor" && !v.oneShot);
+            const hasDiskTranscript = (rec) => {
+              const lp = rec?.logPath || (rec?.convId && UUID_EXACT_RE.test(rec.convId) && brainDir
+                ? path.join(brainDir, rec.convId, ".system_generated", "logs", "transcript.jsonl")
+                : null);
+              if (!lp) return false;
+              try { return fs.statSync(lp).isFile(); } catch { return false; }
+            };
+            const isShellStillAlive = (v) => {
+              if (!v || v.type !== "shell" || typeof v.childKey !== "string" || !v.childKey) return false;
+              if (liveKeySet && liveKeySet.has(v.childKey)) return true;
+              return isChildKeyAliveFallback(v.childKey, "/proc", isPidAlive);
+            };
             const nonDaemon = [...entry.bgTasks].filter(([, v]) => v.type !== "daemon" && v.type !== "monitor");
-            const finishOne = (k, v) => {
-              removeBgTaskAndDependents(poolScope, entry.bgTasks, k, (rm) => {
-                emitShellSubDone(rm, "completed", (ev) => publish({ ...ev, runId: b.runId, sessionId: activeSessionId }));
-              });
+            const heuristicEligible = nonDaemon.filter(([k, v]) => {
+              if (b.spawnedIds?.has(k)) return false;
+              if (isShellStillAlive(v)) return false;
               if (v.type === "agent" || v.type === "workflow") {
                 const rec = entry.acpAgents?.get(k);
+                if (hasDiskTranscript(rec)) return false; // 已有真实 transcript 且刚被 isSubagentTranscriptIdle 判为未完工，绝不盲杀
+              }
+              return true;
+            });
+            const finishOne = (k, v) => {
+              const rec = entry.acpAgents?.get(k);
+              removeBgTaskAndDependents(poolScope, entry.bgTasks, k, (rm) => {
+                emitShellSubDone(rm, "completed", (ev) => publish({ ...ev, runId: b.runId, sessionId: activeSessionId }));
+              }, rec?.convId ? [rec.convId] : null);
+              if (v.type === "agent" || v.type === "workflow") {
                 if (rec && rec.status === "running") {
                   rec.status = "done";
                   if (rec.convId && entry.reportedAgentConvs) {
@@ -4491,10 +5178,10 @@ export async function runAcpTurn({
                     for (const c of [...entry.reportedAgentConvs]) if (String(c).toLowerCase() === cl) entry.reportedAgentConvs.delete(c);
                   }
                   const why = firstLineOf(b.state.text);
-                  publish({ type: "ag", runId: b.runId, sessionId: activeSessionId, k: "done", id: k, status: "done", why, at: Date.now() });
+                  let reportFile = null;
                   if (entry.cwd && activeSessionId) {
                     try {
-                      acpAgentDone(entry.cwd, activeSessionId, {
+                      reportFile = acpAgentDone(entry.cwd, activeSessionId, {
                         id: k,
                         dir: entry.acpAgentDirs?.get(k) || null,
                         name: rec.name || "agent",
@@ -4504,15 +5191,15 @@ export async function runAcpTurn({
                       });
                     } catch {}
                   }
+                  publish({ type: "ag", runId: b.runId, sessionId: activeSessionId, k: "done", id: k, status: "done", why, ...(reportFile ? { file: reportFile } : {}), at: Date.now() });
                 }
               }
             };
-            // 若本次 idleBurst 已通过确定性证据结算了子代理或一次性定时器，
-            // 则不得再用 nonDaemon.length === 1 盲目兜底摘掉剩余仍在运行的唯一任务（C-09）
-            if (!reconciledSubagents && !oneShotSettled && nonDaemon.length === 1) {
-              finishOne(nonDaemon[0][0], nonDaemon[0][1]);
-              bgChanged = true;
-            } else if (nonDaemon.length > 1) {
+            // 若本次 idleBurst 已通过确定性证据结算了子代理/定时器/死亡 shell，或有常驻 daemon/cron，
+            // 绝不再用 nonDaemon.length === 1 盲目兜底摘掉唯一在跑的兄弟任务（C-09 + P0-6）
+            if (!reconciledSubagents && !oneShotSettled && !b.prunedAny && !hasCronMonitor && nonDaemon.length === 1 && heuristicEligible.length === 1) {
+              finishOne(heuristicEligible[0][0], heuristicEligible[0][1]);
+            } else if (heuristicEligible.length > 0 && nonDaemon.length > 1) {
               const shortConvCounts = new Map();
               for (const [k] of nonDaemon) {
                 const cid = entry.acpAgents?.get(k)?.convId;
@@ -4522,33 +5209,42 @@ export async function runAcpTurn({
                 }
               }
               const textLower = b.state.text.toLowerCase();
-              for (const [k, v] of nonDaemon) {
+              const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              for (const [k, v] of heuristicEligible) {
                 const rec = entry.acpAgents?.get(k);
                 const shortK = String(k).includes("/") ? String(k).split("/").pop() : null;
                 const shortConv = rec?.convId && rec.convId.length >= 8 && shortConvCounts.get(rec.convId.slice(0, 8).toLowerCase()) === 1
                   ? rec.convId.slice(0, 8)
                   : null;
                 const tokens = [k, shortK, rec?.convId, shortConv, rec?.name, v.desc].filter((x) => x && String(x).length >= 4);
-                if (tokens.some((tok) => b.state.text.includes(String(tok)) || (tok === shortConv && textLower.includes(shortConv.toLowerCase())))) {
-                  finishOne(k, v);
-                  bgChanged = true;
-                }
+                const matched = tokens.some((tok) => {
+                  const sTok = String(tok);
+                  const hit = b.state.text.includes(sTok) || (tok === shortConv && textLower.includes(sTok.toLowerCase()));
+                  if (!hit) return false;
+                  // 排除「waiting for coder / 等待 coder / coder 还在跑」类反向语境（P0-6）
+                  const waitBefore = new RegExp(`(?:waiting\\s+for|wait\\s+for|pending|still\\s+running|等待|还在等|仍在跑)[^.\\r\\n。；;]{0,16}${escRe(sTok)}`, "i");
+                  const waitAfter = new RegExp(`${escRe(sTok)}[^.\\r\\n。；;]{0,12}(?:is\\s+still|still\\s+running|pending|还在|仍在|尚未)`, "i");
+                  return !waitBefore.test(b.state.text) && !waitAfter.test(b.state.text);
+                });
+                if (matched) finishOne(k, v);
               }
             }
           }
-          if (bgChanged) onBgChange?.([...entry.bgTasks.values()]);
         }
         publish({
           type: "run_end",
           runId: b.runId,
           sessionId: activeSessionId,
-          ok: true,
+          ok: !aborted,
+          ...(aborted ? { aborted: true } : {}),
           resultText: b.state.text,
           durationMs: Date.now() - b.startedAt,
           costUsd: 0,
           ...(b.state.usage ? { usage: b.state.usage } : {}),
         });
-        log(`[agy-acp idle] 后台唤醒回报已推送并落盘（${activeSessionId.slice(0, 8)}，${b.state.text.length} 字）`);
+        // 无论 bgChanged 与否，idleRun 清空后必推一次权威 state 快照，彻底消除前端 srv.run 卡死红色停止钮（P0-11）
+        onBgChange?.([...entry.bgTasks.values()]);
+        log(`[agy-acp idle] 后台唤醒回报已${aborted ? "中断" : "推送并落盘"}（${activeSessionId.slice(0, 8)}，${b.state.text.length} 字）`);
         if (!noRearm && ACP_POOL.get(activeSessionId) === entry && !entry.busy && !entry.client.closed) {
           armBgShellWatch();
           armPoolBgWatch();
@@ -4561,6 +5257,9 @@ export async function runAcpTurn({
       const scheduleIdleFlush = () => {
         if (idleFlushTimer) clearTimeout(idleFlushTimer);
         const hasPendingTool = idleBurst && [...idleBurst.state.tools.values()].some((t) => !t.done);
+        // 多步工具调用 / 思考收尾后尚无正文（segText 为空）时拉长防抖至 6s，防止 1.5s 提前拆碎唤醒并击穿 hasAcpIdleBurst 互斥（P0-7）
+        const midMultiStep = !!(idleBurst && !idleBurst.state.segText && (idleBurst.state.tools.size > 0 || idleBurst.lastWasThought));
+        const waitMs = hasPendingTool ? 5000 : (midMultiStep ? 6000 : 1500);
         idleFlushTimer = setTimeout(() => {
           if (!idleBurst) return;
           const stillPending = [...idleBurst.state.tools.values()].some((t) => !t.done);
@@ -4569,7 +5268,7 @@ export async function runAcpTurn({
             return;
           }
           flushIdle();
-        }, hasPendingTool ? 5000 : 1500);
+        }, waitMs);
         idleFlushTimer.unref?.();
       };
 
@@ -4592,8 +5291,8 @@ export async function runAcpTurn({
             if (ACP_POOL.get(activeSessionId) === entry) {
               if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
               clearAllBgExpiryTimers(poolScope);
-              if (entry.bgTasks?.size) { entry.bgTasks.clear(); onBgChange?.([]); }
               ACP_POOL.delete(activeSessionId);
+              settleEntryOnDestroy(entry, activeSessionId);
             }
           } catch {}
         },
@@ -4643,10 +5342,12 @@ export async function runAcpTurn({
           }
           if (!idleBurst && !shouldOpenIdleBurst(kind, upd, entry, IDLE_WAKE_KINDS)) return;
           shellGoneSince = 0;
+          shellGoneMap.clear();
           entry.lastUsed = Date.now();
           if (!idleBurst) {
             // C13b + R2-01 (P1-N1 / P2-1)：agy 自主推来 idleBurst 时，若待监视的后台 shell 子进程已退出，
             // 同步记入 nudgedBgTasks 并摘除 bgTasks（一死一活仅摘已死的那个，保留活壳；/proc 缺失时经 isPidAlive 复核）
+            let bgPruned = false;
             const watchShells = pendingWatchShells();
             if (watchShells.length) {
               let probe = null;
@@ -4662,7 +5363,6 @@ export async function runAcpTurn({
               } catch {
                 probe = { active: true, reason: "probe-err" };
               }
-              let bgPruned = false;
               const emitPoolShellDone = (rm) => emitShellSubDone(rm, "completed", (ev) => publish({ ...ev, sessionId: activeSessionId }));
               if (probe && !probe.active) {
                 for (const t of watchShells) {
@@ -4687,6 +5387,7 @@ export async function runAcpTurn({
             const runId = "acp-bg-" + crypto.randomBytes(4).toString("hex");
             const startedAt = Date.now();
             const idleLog = [];
+            const spawnedIds = new Set();
             const pushIdleLog = (ev) => {
               if (!ev) return;
               const prev = idleLog[idleLog.length - 1];
@@ -4716,13 +5417,18 @@ export async function runAcpTurn({
               acpAgentsByConv: entry.acpAgentsByConv,
               acpAgentDirs: entry.acpAgentDirs,
               reportedAgentConvs: entry.reportedAgentConvs,
+              clearEntryUserMsgTail: () => { entry._userMsgTail = ""; entry._userMsgId = ""; },
               onBgAdd: (t) => {
                 if (!t || !t.id) return;
                 const nowAt = Date.now();
                 const prev = entry.bgTasks.get(String(t.id));
                 const logPath = t.logPath ? String(t.logPath) : (prev?.logPath ? String(prev.logPath) : "");
                 const hasBytes = (Number.isFinite(Number(t.bytes)) && Number(t.bytes) >= 0) || prev?.bytes != null;
-                const observable = Boolean(t.observable || logPath || prev?.observable || prev?.logPath || hasBytes);
+                let lpReady = false;
+                if (logPath && !t.observable && !prev?.observable && !hasBytes) {
+                  try { lpReady = fs.statSync(logPath).isFile(); } catch {}
+                }
+                const observable = Boolean(t.observable === true || prev?.observable || hasBytes || lpReady);
                 const lastActiveAt = observable
                   ? (Number(t.lastActiveAt) || prev?.lastActiveAt || nowAt)
                   : 0;
@@ -4737,40 +5443,87 @@ export async function runAcpTurn({
                   ...(logPath ? { logPath } : {}),
                   ...(t.taskId ? { taskId: String(t.taskId) } : (prev?.taskId ? { taskId: prev.taskId } : {})),
                   ...(t.toolId ? { toolId: String(t.toolId) } : (prev?.toolId ? { toolId: prev.toolId } : {})),
+                  ...(t.progress ? { progress: String(t.progress) } : (prev?.progress ? { progress: prev.progress } : {})),
+                  ...(t.finiteCron || prev?.finiteCron ? { finiteCron: true } : {}),
                   ...(t.oneShot ? { oneShot: true, expiresAt: Number(t.expiresAt) || 0, timerCondition: String(t.timerCondition || "never") } : {}),
                 };
-                if (prev && prev.type === item.type && prev.childKey !== undefined) {
+                if (prev && prev.childKey !== undefined && (prev.type === item.type || (prev.type === "shell" && item.type === "daemon"))) {
                   item.childKey = prev.childKey;
+                  if (item.type === "daemon" && typeof item.childKey === "string" && item.childKey) entry.daemonChildKeys?.add(item.childKey);
                 } else if (item.type === "shell" || item.type === "daemon") {
                   attributeBgTaskChild(item);
                 }
+                if (!prev) spawnedIds.add(item.id);
                 entry.bgTasks.set(item.id, item);
                 armBgExpiryTimer(poolScope, entry.bgTasks, item, emitPoolBg);
                 armPoolBgWatch();
                 emitPoolBg();
               },
-              onBgRemove: (id, status = "completed") => {
-                if (id && removeBgTaskAndDependents(poolScope, entry.bgTasks, id, (rm) => emitShellSubDone(rm, status, bgEmit))) emitPoolBg();
+              onBgRemove: (id, status = "completed", extraCondIds = null) => {
+                if (!id) return;
+                const onRm = (rm) => {
+                  if (status === "stopped" && rm?.toolId) (bgState.stoppedBgToolIds ||= new Set()).add(rm.toolId);
+                  emitShellSubDone(rm, status, bgEmit);
+                  if (rm?.type === "workflow") {
+                    const rec = entry.acpAgents?.get(rm.id);
+                    if (rec && rec.status === "running") {
+                      const agSt = status === "stopped" ? "stopped" : status === "failed" ? "failed" : "done";
+                      const why = agSt === "stopped" ? "已停止" : agSt === "failed" ? "执行失败" : "已完成";
+                      rec.status = agSt;
+                      let rf = null;
+                      if (entry.cwd && activeSessionId) {
+                        try { rf = acpAgentDone(entry.cwd, activeSessionId, { id: rec.id, dir: entry.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: agSt, why, report: "" }); } catch {}
+                      }
+                      bgEmit({ type: "ag", k: "done", id: rec.id, status: agSt, why, ...(rf ? { file: rf } : {}), at: Date.now() });
+                    }
+                  }
+                };
+                if (removeBgTaskAndDependents(poolScope, entry.bgTasks, id, onRm, extraCondIds)) emitPoolBg();
               },
               onBgClearTasks: () => {
                 let changed = false;
-                for (const [k, v] of entry.bgTasks) {
+                for (const [k, v] of [...entry.bgTasks]) {
                   const isTaskWorkflow = v.type === "workflow" && (/(?:^|\/)task-\d+$/.test(String(k)) || /(?:^|\/)task-\d+$/.test(String(v.taskId || "")));
                   if ((v.type !== "agent" && v.type !== "workflow") || isTaskWorkflow) {
                     clearBgExpiryTimer(poolScope, k);
                     entry.bgTasks.delete(k);
                     emitShellSubDone(v, "completed", bgEmit);
+                    if (isTaskWorkflow) {
+                      const rec = entry.acpAgents?.get(k);
+                      if (rec && rec.status === "running") {
+                        rec.status = "done";
+                        let rf = null;
+                        if (entry.cwd && activeSessionId) {
+                          try { rf = acpAgentDone(entry.cwd, activeSessionId, { id: rec.id, dir: entry.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: "done", why: "已完成", report: "" }); } catch {}
+                        }
+                        bgEmit({ type: "ag", k: "done", id: rec.id, status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() });
+                      }
+                    }
                     changed = true;
                   }
                 }
                 if (changed) emitPoolBg();
               },
               onBgReconcileTasks: (outText) => {
-                if (reconcileBgTasksFromList(poolScope, entry.bgTasks, outText, (rm) => emitShellSubDone(rm, "completed", bgEmit))) emitPoolBg();
+                const onRm = (rm) => {
+                  emitShellSubDone(rm, "completed", bgEmit);
+                  if (rm?.type === "workflow") {
+                    const rec = entry.acpAgents?.get(rm.id);
+                    if (rec && rec.status === "running") {
+                      rec.status = "done";
+                      let rf = null;
+                      if (entry.cwd && activeSessionId) {
+                        try { rf = acpAgentDone(entry.cwd, activeSessionId, { id: rec.id, dir: entry.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: "done", why: "已完成", report: "" }); } catch {}
+                      }
+                      bgEmit({ type: "ag", k: "done", id: rec.id, status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() });
+                    }
+                  }
+                };
+                if (reconcileBgTasksFromList(poolScope, entry.bgTasks, outText, onRm)) emitPoolBg();
               },
               onCommands: state.onCommands,
             };
-            idleBurst = { runId, startedAt, lastUpdateAt: startedAt, state: bgState, emit: bgEmit };
+            idleBurst = { runId, startedAt, lastUpdateAt: startedAt, state: bgState, emit: bgEmit, prunedAny: bgPruned, spawnedIds, lastWasThought: false };
             entry.idleBurstActive = true;
             const curBgList = [...entry.bgTasks.values()];
             const idleRunObj = {
@@ -4783,11 +5536,14 @@ export async function runAcpTurn({
             const startEv = { type: "run_start", runId, sessionId: activeSessionId, text: "", auto: "bg", startedAt };
             pushIdleLog(startEv);
             publish(startEv);
+            // 启动 idleBurst 时同步推一次 state，使前端立即可见停止钮与运行态（P0-11）
+            onBgChange?.(curBgList);
           } else {
             const nowAt = Date.now();
             idleBurst.lastUpdateAt = nowAt;
             if (entry.idleRun) entry.idleRun.lastEvAt = nowAt;
           }
+          idleBurst.lastWasThought = kind === "agent_thought_chunk" || kind === "thinking_delta" || kind === "agent_thought";
           translateAcpUpdate(params, idleBurst.state, idleBurst.emit);
           scheduleIdleFlush();
         },
@@ -4830,6 +5586,12 @@ export async function runAcpTurn({
               closeAcpSession(activeSessionId);
               return;
             }
+            // 空闲唤醒进行中绝不回收常驻进程（P1-7）
+            if (entry.idleBurstActive || entry.idleRun) {
+              entry.lastUsed = Date.now();
+              armIdleGc();
+              return;
+            }
             // 先对账已完工的子代理，避免幽灵子代理永久拖住空闲回收（C-09）
             let gcBgChanged = false;
             if (entry.bgTasks?.size > 0 && pruneExpiredBgTasks(poolScope, entry.bgTasks)) gcBgChanged = true;
@@ -4856,7 +5618,7 @@ export async function runAcpTurn({
             if (entry.bgTasks?.size > 0) {
               const now = Date.now();
               const hasPersistent = [...entry.bgTasks.values()].some(
-                (t) => t.type === "daemon" || (t.type === "monitor" && (!t.oneShot || (t.expiresAt > now)))
+                (t) => t.type === "daemon" || (t.type === "monitor" && !t.finiteCron && (!t.oneShot || (t.expiresAt > now)))
               );
               const bgCap = Math.max(ACP_IDLE_TTL_MS * 3, ACP_BG_IDLE_TTL_MS);
               if (hasPersistent || Date.now() - entry.lastUsed < bgCap) {
@@ -4870,32 +5632,33 @@ export async function runAcpTurn({
         }, ACP_IDLE_TTL_MS);
         entry.idleTimer.unref?.();
       };
-      // MIG-18：池里已有不同 client 的忙 entry（同会话另一轮还在跑）时，不覆盖——
-      // 覆盖会把旧 entry 的 idleTimer 回收守卫顶掉，旧进程成孤儿。本轮进程不进池，直接销毁；
-      // 闲置的旧 entry 则先关再登记，池里永远只留一个进程。
-      const prev = ACP_POOL.get(activeSessionId);
-      if (entry.client.closed || (entry.client.child && (entry.client.child.exitCode !== null || entry.client.child.signalCode !== null))) {
-        destroyClient();
-      } else if (prev && prev !== entry && prev.busy) {
-        log(`[agy-acp] 会话 ${activeSessionId.slice(0, 8)} 旧轮仍在跑，本轮进程不进池、直接销毁`);
-        destroyClient();
-      } else {
-        if (prev && prev !== entry) closeAcpSession(activeSessionId);
-        armIdleGc();
-        ACP_POOL.set(activeSessionId, entry);
-        if (run) run.acpPooledPid = entry.client?.child?.pid || 0;
-        armBgShellWatch();
-        armPoolBgWatch();
-        // 最多保留 6 个空闲常驻会话，超出先清最久未用且无后台任务的，尽量不误杀后台子代理
-        if (ACP_POOL.size > 6) {
-          const idleEntries = [...ACP_POOL.entries()].filter(([, v]) => !v.busy);
-          const quietEntries = idleEntries.filter(([, v]) => !(v.bgTasks?.size > 0));
-          const pool = quietEntries.length ? quietEntries : idleEntries;
-          const oldest = pool.sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
-          if (oldest) closeAcpSession(oldest[0]);
-        }
+      // 闲置旧 entry 先关再登记，池里永远只留一个进程
+      if (prevBeforePool && prevBeforePool !== entry) closeAcpSession(activeSessionId);
+      armIdleGc();
+      ACP_POOL.set(activeSessionId, entry);
+      if (run) run.acpPooledPid = entry.client?.child?.pid || 0;
+      armBgShellWatch();
+      armPoolBgWatch();
+      // 最多保留 6 个空闲常驻会话，超出先清最久未用且无后台任务/在跑子代理/空闲唤醒的
+      if (ACP_POOL.size > 6) {
+        const idleEntries = [...ACP_POOL.entries()].filter(([, v]) => !v.busy && !v.idleBurstActive && !v.idleRun);
+        const quietEntries = idleEntries.filter(([, v]) => !(v.bgTasks?.size > 0) && ![...(v.acpAgents?.values() || [])].some((r) => r && r.status === "running"));
+        const pool = quietEntries.length ? quietEntries : idleEntries;
+        const oldest = pool.sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
+        if (oldest) closeAcpSession(oldest[0]);
       }
     } else {
+      if (prevOtherBusy) log(`[agy-acp] 会话 ${activeSessionId.slice(0, 8)} 旧轮仍在跑，本轮进程不进池、直接销毁`);
+      // 不进池直接销毁（含 skipPermsDowngraded / 进程崩溃 / 非保活结束）：先对称收口本轮子代理与后台任务，避免留下悬空 running（P1-1）
+      settleEntryOnDestroy({
+        sessionId: activeSessionId,
+        cwd,
+        bgTasks,
+        acpAgents: state.acpAgents,
+        acpAgentDirs: state.acpAgentDirs,
+        reportedAgentConvs: state.reportedAgentConvs,
+        onBgChange: prevOtherBusy ? null : onBgChange,
+      }, activeSessionId);
       destroyClient();
     }
   }
