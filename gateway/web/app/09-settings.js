@@ -110,7 +110,7 @@
     await loadSettings();
     await refreshStatus();
     refreshSessModel();       // 跟随默认的会话：标签、模型面板跟着换到新接口（审查 D-02）
-    toast(t("已切到 {name}（下一条消息生效）", { name: p.label }));
+    toast(t("已切到 {name}（下一条消息生效）", { name: pLabel(p) }));
   }
 
   // ── 账户登录卡（Google Antigravity 个人 / 企业 OAuth）──
@@ -354,6 +354,8 @@
         // reg-models F-1（R9）：登录完成强制刷新一次模型清单——后端跃变清缓存是主修复，
         // 这里是双保险：前端不带 refresh 的 /api/models 不会在登录后立即看到新清单。
         loadModels(true);
+        qbLoad(true).catch(() => {});
+        loadQuota().catch(() => {});
       } else if (st.last && !st.last.ok) toast(t("登录没有完成"), true);
       if (state.provView === p.id) renderProvCard();
       refreshStatus();
@@ -449,7 +451,7 @@
     if (!l) return { text: "", lvl: 0 };
     // 多模型组时顶栏优先显示当前所选模型所属分组的 5h + 周额度，精简不撑爆顶栏；完整分组点开速览卡即可查看
     if (Array.isArray(l.groups) && l.groups.length) {
-      const m = String(state.model || "").toLowerCase();
+      const m = String((typeof curModel === "function" ? curModel() : "") || state.model || "").toLowerCase();
       const want3p = /claude|gpt/.test(m);
       const g = (want3p ? l.groups.find((x) => x.key === "3p") : l.groups.find((x) => x.key === "gemini")) || l.groups[0];
       const ws = [[t("5 小时"), g.fiveHour], [t("每周"), g.sevenDay]].filter((x) => x[1]);
@@ -703,7 +705,7 @@ Context window: 1m</pre>
       const keyEl = $("pc-key");
       const live = () => state.provView === p.id && box.contains(keyEl) && $("pc-key") === keyEl;
       if (act === "clear") {
-        if (!confirm(t("清除 {name} 的 Key？", { name: p.label }))) return;
+        if (!confirm(t("清除 {name} 的 Key？", { name: pLabel(p) }))) return;
         return runLocked(async () => {
           // 没清掉就别说「已清除」（审查 D-04）
           try { await post("/api/providers/save", { id: p.id, clearKey: true }); } catch (e2) { return toast(e2.message, true); }
@@ -768,7 +770,7 @@ Context window: 1m</pre>
           if (snap().some((v, i) => v !== submitted[i])) return toast(msg); // 提交后任一字段又敲了新内容：留着，不冲掉草稿
           keyEl.value = "";
           if (r && r.keyCleared) return reloadProv(msg);
-          if (act === "save" || !!body.apiKey || dirtyCustom) return reloadProv(msg, true);
+          if (act === "save" || !!body.apiKey || dirtyCustom) return reloadProv(msg, true, act === "test");
         }
         await testAndShow(p.id);
       });
@@ -784,7 +786,7 @@ Context window: 1m</pre>
     el.className = "prov-state " + (r.ok ? "ok" : "err");
     el.textContent = (r.ok ? "✓ " : "✗ ") + r.message;
   }
-  async function reloadProv(msg, thenTest) {
+  async function reloadProv(msg, thenTest, forceTest) {
     toast(msg);
     const id = state.provView;
     dropProvModels();   // 改的可能是别家（项目 / 定时任务菜单用的那份缓存）
@@ -794,7 +796,7 @@ Context window: 1m</pre>
     refreshSessModel();   // 默认型号可能改了：跟随默认（或钉在这家默认型号上）的会话标签跟着重画（#81）
     if (thenTest) {
       const p = state.providers.find((x) => x.id === id);
-      if (p && p.hasKey) testAndShow(id);
+      if (p && (p.hasKey || forceTest)) await testAndShow(id);
     }
   }
 

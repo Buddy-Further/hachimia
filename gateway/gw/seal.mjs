@@ -514,11 +514,12 @@ export function scanMemory(dir) {
   return { found, skipped, fp: sha(parts.join("\n")) };
 }
 
-/** ACP 轮次只查记忆目录是否有软链，不做插件/上下文文件拷贝（agy 不消费 --plugin-dir 等 CLI 旗标） */
+/** ACP 轮次查记忆目录是否有软链或超大文件（>1 MiB 改名 .ccapp-skip 并上浮提示），不做插件/上下文文件拷贝 */
 export function sealMemoryCheck(cwd) {
   if (!sealed()) return null;
   const mem = scanMemory(memoryDir(cwd));
-  return mem.found.length ? { found: mem.found } : null;
+  if (!mem.found.length && !mem.skipped.length) return null;
+  return { found: mem.found, skipped: mem.skipped };
 }
 
 /**

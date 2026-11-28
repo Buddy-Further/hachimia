@@ -41,7 +41,7 @@ test("C13：登录类厂商上有杂 key 时仍算登录态（字面量对象，
   const { isLoginMode } = await import("../gw/models.mjs");
   const { keyOf } = await import("../gw/providers.mjs");
   const p = { login: true, apiKey: "sk-test-fixture-stray-key" };
-  assert.equal(String(keyOf(p) || "").length > 0, true, "前置：对象上确实带一把 key");
+  assert.equal(keyOf(p), null, "login 厂商上的杂 key 必须被 keyOf 忽略");
   assert.equal(isLoginMode(p), true, "login 厂商的杂 key 不得关掉登录态");
   const p2 = { id: "antigravity", login: true, apiKey: "sk-test-fixture-stray-key" };
   assert.equal(isLoginMode(p2), true);

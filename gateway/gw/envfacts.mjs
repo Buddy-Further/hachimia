@@ -86,8 +86,14 @@ function envFactsTick() {
   if (RUNS.size || envFactsJob) return;
   let cur = null; try { const raw = readSmallFile(ENV_FACTS, 256 << 10); cur = raw == null ? null : JSON.parse(raw); } catch {}
   // 结果最多用一周：修好组件 / 联网恢复后不用等工具包再换一次版本才重测（0.6.9 审计 195-M.1）
-  const old = !cur || !cur.at || Date.now() - cur.at > 7 * 86400e3;
-  if (old || cur.key !== envFactsKey()) envFactsRun();
+  const nextKey = envFactsKey();
+  const expired = !cur || !cur.at || Date.now() - cur.at > 7 * 86400e3;
+  if (!cur) envFactsRun("首次本机自检");
+  else if (cur.key !== nextKey) {
+    const oldParts = String(cur.key || "").split("|"), newParts = nextKey.split("|");
+    const baseChanged = oldParts[0] !== newParts[0] || oldParts[1] !== newParts[1];
+    envFactsRun(baseChanged ? "工具包或应用换了版本" : "模块或组件有变更");
+  } else if (expired) envFactsRun("自检记录已过期");
 }
 /** 设置页「本机自检」：上次的结果 + 是不是正在跑 + 上次没跑出结果的原因（195-M.1） */
 export function envFactsStatus() {

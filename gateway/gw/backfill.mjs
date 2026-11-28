@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { CFG, LAST_LANG, PATHS, log, tz } from "./config.mjs";
-import { UC_SEALED, ucPending } from "./userconf.mjs";
+import { ucPending } from "./userconf.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
 import { publish } from "./bus.mjs";
 import { agyCmd, agyEnv, claudeBlocked, currentModelInfo, isGeminiApiKey, killTree, stripAgyGlog } from "./claude.mjs";
@@ -297,8 +297,8 @@ async function askViaAcpOneShot(agyPrompt, { env, provider: P, model, own }) {
 
 /** 问一次。o.provider / o.model：自动起名用对话那家（autotitle.mjs）；不给就是补档，走全局默认、子进程挂在 JOB 上好停 */
 export async function ask(prompt, o = {}) {
-  // 起 agy 就会加载用户级配置：有没确认的改动先别起（发行版亦核 UC_SEALED，与 run.mjs 对齐）
-  if (ucPending(sealed() ? UC_SEALED : null)) return { error: tz("Antigravity CLI 的用户级配置有改动还没确认。先发一条消息，在弹出的卡片里确认后再试。") };
+  // 起 agy 就会直接加载全部用户级配置：有没确认的改动先别起（与 run.mjs 同口径）
+  if (ucPending(null)) return { error: tz("Antigravity CLI 的用户级配置有改动还没确认。先发一条消息，在弹出的卡片里确认后再试。") };
   const blocked = await claudeBlocked();
   if (blocked) return { error: blocked };
   if (!o.provider && JOB.stop) return { error: "stopped" };   // 核验那一下里用户点了停止：别再起（调用方先看 JOB.stop，这条不记错）

@@ -218,7 +218,6 @@ export async function routeCaps(req, res, u, p) {
       nativeModels: !!PROVIDER.nativeModels,
       workspace: CFG.workspace,
       runtime: CFG.runtime,
-      bridge: true,
       uptimeMs: Math.round(process.uptime() * 1000),
       version: "3.0.0",
       appVersion: process.env.CCAPP_APP_VERSION || "",

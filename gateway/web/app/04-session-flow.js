@@ -183,7 +183,7 @@
     view.sessionId = sessionId || null;
     // 换了会话：上一个会话的上下文用量不能挂在这个会话名下，先归零，等历史 / 事件流报这个会话自己的（#89）
     view.ctxAt = 0;
-    if (view.sessionId !== prevSid) { replayCtx = null; view.cwd = null; updateCtx(0, state.ctxTotal); }
+    if (view.sessionId !== prevSid) { replayCtx = null; view.cwd = null; state.model = ""; updateCtx(0, state.ctxTotal); }
     // 同一个未发送的新会话重连：hello 不能冲掉刚选的接口；显式打开 / 新建仍清空。
     if (view.sessionId || !keepPendingModel) state.pendingModel = null;
     refreshSessModel();                      // 模型标签换成这个会话自己的（打开、启动、重连都经过这里）

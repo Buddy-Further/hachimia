@@ -940,9 +940,9 @@ a.weblink{overflow-wrap:anywhere}
 .prov-state{font-size:13px;margin-bottom:8px;line-height:1.6}
 .prov-state.ok{color:var(--ok)} .prov-state.err{color:var(--err)} .prov-state.warn{color:var(--warn)}
 .quota{margin-top:6px;color:var(--fg)}
-.quota-row{display:flex;align-items:center;gap:8px;margin:3px 0}
+.quota-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;row-gap:4px;margin:3px 0}
 .quota-l{min-width:4.5em;font-size:12px}
-.quota-bar{flex:1;max-width:220px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.quota-bar{flex:1 1 64px;min-width:48px;max-width:220px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
 .quota-bar i{display:block;height:100%;background:var(--ok)}
 .quota-bar i.warm{background:var(--warn)} .quota-bar i.hot{background:var(--err)}
 .quota-v{min-width:3em;text-align:right;font-variant-numeric:tabular-nums;font-size:12px}
@@ -998,7 +998,7 @@ html[dir="rtl"] .bubble code,html[dir="rtl"] .bubble pre,html[dir="rtl"] .mono{d
 .item.ledger .tiny{overflow-wrap:anywhere}
 .item.ledger .tiny.mono{word-break:break-all}
 #tab-ext > .tiny:first-child{margin-bottom:10px}
-.quota-row > .tiny{min-width:8.5em}
+.quota-row > .tiny{min-width:0;margin-inline-start:auto}
 
 /* ── 终端 ── */
 #term,#term-textview{

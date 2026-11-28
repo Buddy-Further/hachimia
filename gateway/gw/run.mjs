@@ -37,7 +37,7 @@ import { pathBlocked } from "./files.mjs";
 import { holdsPrivate } from "./pathguard.mjs";
 // 权限确认等多久没人答就按拒绝收掉（0.6.9 审计 P1-4）。测试可用 CCAPP_PERM_WAIT_MS 改短
 const PERM_WAIT_MS = Number(process.env.CCAPP_PERM_WAIT_MS) > 0 ? Number(process.env.CCAPP_PERM_WAIT_MS) : 30 * 60e3;
-import { UC_SEALED, ucAfterRun, ucBeforeRun, ucKeep, ucPending, ucPutNote, ucRevert, ucSetRevertNote, ucTakeNote } from "./userconf.mjs";
+import { ucAfterRun, ucBeforeRun, ucKeep, ucPending, ucPutNote, ucRevert, ucSetRevertNote, ucTakeNote } from "./userconf.mjs";
 import { keepProcs, killProcs, leftoverProcs, nowTicks } from "./leftover.mjs";
 import { localAddr, witnessMac } from "./access.mjs";
 import { sealed } from "./edition.mjs";
@@ -220,14 +220,16 @@ function activeRunStarts(excludeRunId) {
 }
 
 async function checkUcAndLeftovers(run, emit) {
-  const ucp = ucPending(sealed() ? UC_SEALED : null);
+  // agy 直接读取全部用户级配置（不再经 sealPrepare / --setting-sources "" 隔离），发行版亦须全量核查 userconf
+  const ucp = ucPending(null);
   const procs = leftoverProcs(activeRunStarts(run.id));
-  if (!ucp && !procs.length) return null;
+  if (!ucp && !procs.length) return false;
   if (run.unattended || run.auto) {
     const msg = tz("Antigravity CLI 的用户级配置有改动还没确认，或者之前的对话留下了后台进程，这次没有运行。打开 hachimia 发一条消息，在弹出的卡片里确认后再试。");
     log(`⏭ 用户级配置 / 留下的进程没确认，${run.auto ? "空闲压缩" : "无人值守的这一轮"}不跑`);
     if (!run.auto) emit({ type: "error", message: tr(LAST_LANG, msg) });
-    return endRun(run, run.auto ? { durationMs: 0 } : { failed: true, finalText: msg });
+    endRun(run, run.auto ? { durationMs: 0 } : { failed: true, finalText: msg });
+    return true;
   }
   const ok = await askCard(run, emit, { key: "uc", tool: "UserConfig", input: { first: !!ucp?.first, changes: ucp?.changes || [], procs },
     guard: { cat: "userconf", what: "~/.claude" }, what: `用户级配置 ${ucp?.rels.length || 0} 项、留下的进程 ${procs.length} 个`, yes: "✓ 保留", no: "✗ 撤销" });
@@ -236,7 +238,8 @@ async function checkUcAndLeftovers(run, emit) {
     keepProcs(procs);
     if (stale.length) {
       emit({ type: "error", message: tr(LAST_LANG, tz("用户级配置在确认之后又被改了，这一轮没有启动：{list}。再发一条消息，在弹出的卡片里确认。", { list: stale.slice(0, 6).join(", ") })) });
-      return endRun(run, { failed: true });
+      endRun(run, { failed: true });
+      return true;
     }
   } else if (ok === false) {
     const r = ucp ? ucRevert(ucp.rels) : { failed: [] };
@@ -244,32 +247,43 @@ async function checkUcAndLeftovers(run, emit) {
     ucSetRevertNote(ucp?.rels, procs.length);
     if (r.failed.length && !run.aborted) {
       emit({ type: "error", message: tr(LAST_LANG, tz("有 {n} 项没法还原（确认时没留副本，或者副本也被改了），这一轮没有运行：{list}", { n: r.failed.length, list: r.failed.slice(0, 6).join(", ") })) });
-      return endRun(run, { failed: true });
+      endRun(run, { failed: true });
+      return true;
     }
   }
-  if (run.aborted) { log("⏹ 等用户级配置确认时停止"); return endRun(run, { durationMs: 0 }); }
-  return null;
+  if (run.aborted) { log("⏹ 等用户级配置确认时停止"); endRun(run, { durationMs: 0 }); return true; }
+  return false;
 }
 
 function prepareSealAndUc(run, cwd, P, emit) {
   if (!ucHooked) { ucHooked = true; END_HOOKS.push((r) => ucAfterRun(r)); }
+  const sealNotes = [];
   if (sealed()) {
     let block = null;
     try { block = sealMemoryCheck(cwd); }
-    catch (e) { log(`[封口] 记忆目录检查失败：${e.message}`); block = { found: [{ name: "(hachimia)", hits: [{ line: 0, excerpt: e.message }] }] }; }
-    if (block) {
+    catch (e) { log(`[封口] 记忆目录检查失败：${e.message}`); block = { found: [{ name: "(hachimia)", hits: [{ line: 0, excerpt: e.message }] }], skipped: [] }; }
+    if (block?.skipped?.length) {
+      const list = block.skipped.slice(0, 4).join(", ");
+      log(`${runTag(run)} ⚠️ [封口] 记忆文件太大已改名 .ccapp-skip：${list}`);
+      const noteText = tr(LAST_LANG, tz("记忆文件太大没扫，已改名 .ccapp-skip（去掉后缀可恢复）：{list}", { list }));
+      sealNotes.push(noteText);
+      emit({ type: "note", key: "seal-mem-skip", text: noteText });
+    }
+    if (block?.found?.length) {
       log(`${runTag(run)} ⛔ [封口] 记忆目录校验未通过，不跑：${block.found.slice(0, 4).map((f) => f.name).join(", ")}`);
       const msg = tr(LAST_LANG, sealBlockMessage(block));
       emit({ type: "error", message: msg });
-      return { blocked: endRun(run, { failed: true, finalText: msg }), prep: null };
+      endRun(run, { failed: true, finalText: msg });
+      return { blocked: true, prep: null, notes: sealNotes };
     }
   }
-  const drift = ucBeforeRun(run, sealed() ? UC_SEALED : null);
+  const drift = ucBeforeRun(run, null);
   if (drift.length) {
     emit({ type: "error", message: tr(LAST_LANG, tz("用户级配置在确认之后又被改了，这一轮没有启动：{list}。再发一条消息，在弹出的卡片里确认。", { list: drift.slice(0, 6).join(", ") })) });
-    return { blocked: endRun(run, { failed: true }), prep: null };
+    endRun(run, { failed: true });
+    return { blocked: true, prep: null, notes: sealNotes };
   }
-  return { blocked: null, prep: null };
+  return { blocked: false, prep: null, notes: sealNotes };
 }
 
 /** 日志里怎么称呼一条用户消息：诊断包承诺不含消息内容，提问只记字数，斜杠命令只记命令名（FIND-046）。
@@ -469,19 +483,6 @@ export async function startRun(item) {
   if (!item.permissionMode && pdef.perm) item.permissionMode = pdef.perm;
   // 模型 / 思考强度的取值顺序见 execIntent（这里的取值和队列判断能否复用空闲进程时用的是同一份）
   let { model, effort } = execIntent(item, { sid0, pdef0: pdef, P });
-  // 别家的清单拉一次（10 分钟缓存）：窗口、档位映射要用。思考强度是跟着全局 / 项目来的、这家模型不支持时，换成它支持的
-  // 全局那家也一样：没打开过设置 / 型号清单时冷缓存里没有窗口，claude 只能按 200k 跑（#57）。拉过的就后台刷新，不让这一轮干等
-  // 已经知道这个型号的窗口（拉过清单、或配置里的内嵌清单 / fallbackModels 写了）就不等：离线时首轮别干等 15 秒（v0514 复核）
-  {
-    const known = modelsCached(P) || Number(currentModelInfo(model, P).context_window) > 0;
-    if (P.id !== PROVIDER.id || !known) await fetchModels(false, P).catch(() => {});
-    else fetchModels(false, P).catch(() => {});
-    // 清单可能刚拉到 / 刚刷新：档位按最新的表再校准一次（和以前一样，以取完清单为准）
-    if (effort) {
-      const mi = currentModelInfo(model, P);
-      if (!effortLevelsOf(mi, P).includes(effort)) effort = normEffort(mi, effort, P) || "";
-    }
-  }
   // 这一轮起跑时的执行配置：后台轮次还留着进程时，队列据此判断下一条消息能不能自动塞进来（#120-2）
   run.exec = { provider: P.id, model: model || "", effort: effort || "" };
   let permMode = String(run.permMode || item.permissionMode || SETTINGS.permissionMode || "default").trim();
@@ -519,9 +520,9 @@ export async function startRun(item) {
     }
     if (run.aborted) { log("⏹ 核验 Antigravity CLI 时停止"); return endRun(run, { durationMs: 0 }); }
   }
-  const ucStopped = await checkUcAndLeftovers(run, emit);
-  if (ucStopped) return ucStopped;
-  const proj = sealed() ? null : projectRisks(cwd);
+  if (await checkUcAndLeftovers(run, emit)) return;
+  // agy 直接读取工作区 .claude/ 与 .gemini/ 配置（无 --setting-sources "" 隔离），发行版亦必须做项目风险核验
+  const proj = projectRisks(cwd);
   if (proj && !projectTrusted(cwd, proj.fp)) {
     const ok = run.unattended || run.auto ? false : await askProjectTrust(run, cwd, proj, emit);
     if (run.aborted) { log("⏹ 等项目配置确认时停止"); return endRun(run, { durationMs: 0 }); }
@@ -533,6 +534,18 @@ export async function startRun(item) {
       emit({ type: "error", message: msg });
       return endRun(run, { failed: true, finalText: msg });
     }
+  }
+  // 只有在通过二进制封签、用户级配置与项目风险三道门禁之后，才允许拉模型清单（可能拉起 agy models）
+  {
+    const known = modelsCached(P) || Number(currentModelInfo(model, P).context_window) > 0;
+    if (P.id !== PROVIDER.id || !known) await fetchModels(false, P).catch(() => {});
+    else fetchModels(false, P).catch(() => {});
+    if (run.aborted) { log("⏹ 拉模型清单时停止"); return endRun(run, { durationMs: 0 }); }
+    if (effort) {
+      const mi = currentModelInfo(model, P);
+      if (!effortLevelsOf(mi, P).includes(effort)) effort = normEffort(mi, effort, P) || "";
+    }
+    run.exec = { provider: P.id, model: model || "", effort: effort || "" };
   }
   const sfile = () => run.sessionId ? findSessionFile(String(run.sessionId), run.cwd)?.file : null;
   let integ = await checkSessionAsync(run.sessionId, sfile());
@@ -552,7 +565,7 @@ export async function startRun(item) {
   if (run.aborted) { log("⏹ 查设备工具时停止"); return endRun(run, { durationMs: 0 }); }
 
   const sealGate = prepareSealAndUc(run, cwd, P, emit);
-  if (sealGate.blocked) return sealGate.blocked;
+  if (sealGate.blocked) return;
   if (!integ) { integ = await checkSessionAsync(run.sessionId, sfile()); if (integ) integNote = isCmd ? "" : integrityNote(integ); }
   run.sealBase = run.sessionId ? { sid: run.sessionId, ...(await sessionAnchorAsync(sfile())) } : null;
   if (run.sealBase) saveRunMark();
@@ -567,7 +580,13 @@ export async function startRun(item) {
   run.stopTask = (taskId) => {
     const dropped = run.dropAcpBg ? run.dropAcpBg(taskId) : false;
     const ok = dropped || stopAcpBgTask(run.sessionId, taskId);
-    run.bgList = (run.bgList || []).filter((x) => x.id !== taskId);
+    if (!taskId) {
+      run.bgList = [];
+    } else {
+      const sid = String(taskId);
+      const matchId = (v) => v && (String(v) === sid || (!sid.includes("/") && String(v).endsWith("/" + sid)));
+      run.bgList = (run.bgList || []).filter((x) => !matchId(x?.id) && !matchId(x?.taskId));
+    }
     run.bgTasks = run.bgList.length;
     publishState();
     return ok;

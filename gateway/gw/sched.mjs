@@ -51,7 +51,7 @@ function followSysTz(now) {
 const FILE = path.join(CFG.home, "ccapp-sched.json");
 const RUNS_FILE = path.join(CFG.home, "ccapp-sched-runs.json");
 const schedDefault = () => ({ tasks: [], dailyBudget: 0, missed: [], pending: [], sids: [], lastTick: 0, allowLogin: false, spent: {}, monthly: {}, monthlySeeded: false, retries: [] });   // dailyBudget：美元，0 = 不限；retries：待执行失败重试（F-7，落盘，重启后恢复）
-// allowLogin：用订阅账户（官方登录态）跑定时任务。默认关——无人值守使用以 Anthropic 条款为准，要用户自己确认后打开
+// allowLogin：用订阅账户（官方登录态）跑定时任务。默认关——无人值守使用以 Google Antigravity 条款为准，要用户自己确认后打开
 // tasks 必须是数组：是 {} / 字符串时 tick 每 30 秒抛一次，5 秒后启动的那次就把网关带走，重启再崩（P1-11）
 const schedShape = (j) => {
   if (!isObj(j)) return undefined;
@@ -457,7 +457,7 @@ async function fireNow(t, { reason, attempt, trial, occurrence }) {
     }
     if (usesLogin(t) && !DB.allowLogin) {
       skip(tz("用订阅账户跑定时任务默认关闭"));
-      note(t, tz("定时任务已跳过"), tz("「{n}」要用订阅账户跑：到定时任务页底部「订阅账户」里打开（无人值守使用以 Anthropic 条款为准），或给任务换一个用 API Key 的接口", { n: t.name }), null, false);
+      note(t, tz("定时任务已跳过"), tz("「{n}」要用订阅账户跑：到定时任务页底部「订阅账户」里打开（无人值守使用以 Google Antigravity 条款为准），或给任务换一个用 API Key 的接口", { n: t.name }), null, false);
       return;
     }
     const c = t.cond || {};
@@ -563,7 +563,7 @@ START_GUARDS.push((q) => {
     const msg = tz("用订阅账户跑定时任务默认关闭");
     log(`⏭ 定时任务「${t.name}」跳过：${msg}`);
     addRun({ taskId: t.id, at: Date.now(), st: "skip", msg });
-    note(t, tz("定时任务已跳过"), tz("「{n}」要用订阅账户跑：到定时任务页底部「订阅账户」里打开（无人值守使用以 Anthropic 条款为准），或给任务换一个用 API Key 的接口", { n: t.name }), null, false);
+    note(t, tz("定时任务已跳过"), tz("「{n}」要用订阅账户跑：到定时任务页底部「订阅账户」里打开（无人值守使用以 Google Antigravity 条款为准），或给任务换一个用 API Key 的接口", { n: t.name }), null, false);
     return false;
   }
   // 排队期间别的任务可能把当天预算花完了：真开跑前再核一次（#119-2）

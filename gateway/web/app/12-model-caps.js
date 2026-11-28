@@ -21,7 +21,7 @@
   function globalProv() { return (state.serverStatus && state.serverStatus.provider) || ""; }
   /** 这个会话用哪家：单独选过模型就是记下的那家，否则全局生效的那家 */
   function curProv() { if (state.sessEff && state.sessEff.provider) return state.sessEff.provider; const o = own(); return (o && o.model != null && o.provider) || globalProv(); }
-  function provOf(id) { return (state.provList || []).find((p) => p.id === id) || null; }
+  function provOf(id) { return (state.provList || []).find((p) => p.id === id) || (state.providers || []).find((p) => p.id === id) || null; }
   function provLabel(id) { const p = provOf(id); return p ? (provEn() && p.labelEn) || p.label : id || ""; }
   /** 模型：钉了就是钉的（"" = 那家的默认）；跟随就是全局默认 */
   function curModel() {
@@ -93,6 +93,7 @@
     modelEl.title = name;
     // #model-chip 是 display:contents，本身没有盒子，title 落不到实际上屏的 chip 上
     modelEl.querySelectorAll(".chip").forEach((c) => { c.title = modelEl.title; });
+    if (typeof qbPaint === "function" && typeof QB === "object" && QB.cur?.login && QB.cur.limits) qbPaint();
   }
   modelEl.setAttribute("role", "button");
   modelEl.tabIndex = 0;
@@ -143,7 +144,10 @@
       }
       if (!m.isConnected || my !== loadSeq || want !== browse) return false;
       info = r; ML = r.models || [];
-      if (r.providers) state.provList = r.providers;
+      if (r.providers) {
+        state.provList = r.providers;
+        if (typeof QB === "object" && QB.cur && QB.cur.id !== curProv() && typeof qbLoad === "function") qbLoad(false).catch(() => {});
+      }
       if (!browse) browse = r.provider;
       return true;
     }
@@ -289,7 +293,10 @@
       PJ.mLoaded = true;
       if (r.effortLevels) PJ.effLevels = r.effortLevels;
       dropProvModels();
-      if (r.providers) state.provList = r.providers;
+      if (r.providers) {
+        state.provList = r.providers;
+        if (typeof QB === "object" && QB.cur && QB.cur.id !== curProv() && typeof qbLoad === "function") qbLoad(false).catch(() => {});
+      }
       const sel = $("set-model");
       // 原生厂商（官方账户）：不挑 = 用它自己的默认模型。
       // 这时候列表框里得有个诚实的"默认"项 —— 否则列表第一条（比如 haiku）会顶在上面，

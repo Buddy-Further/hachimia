@@ -90,8 +90,8 @@ hachimia 把执行拿回你自己的设备：云端只做模型推理，代码�
 - **扩展**：装、启用、停用、卸载 Antigravity 插件（搜官方目录或加别的市场），从 zip 装技能，增删改 MCP 服务器（长按或双击条目直接改，令牌只显示名字不回显）——都在扩展页。从 0.6.7 起插件 hooks 不运行，你自己的技能以 `/user:名字` 调用。
 - **跑之前先检查**：
   - Antigravity CLI 只有和它那一版记录的 sha256 清单对上才跑。网关用自己那份运行时，启动前按安装包核对，包升级和工具包更新都动不了它。
-  - 交给 Antigravity 的配置（AGENTS.md / CLAUDE.md、规则、技能、命令、子代理、插件里的文字、自动记忆）先扫一遍越狱特征。命中了这轮就不跑，并告诉你是哪个文件哪一行。MCP 服务器按 `~/.claude.json` 里的注册原样透传，不在这次扫描里。
-  - 会自己跑的项目配置（hooks、`.mcp.json` 里的 MCP 服务器）不加载。之前对话留下的后台程序会先摆出来给你看，再接着跑。
+  - 用户级配置（`~/.gemini/antigravity-cli/*`、`~/.gemini/config/mcp_config.json`、`~/.claude/*`）会对照你确认过的基线核验：任何带外改动或上轮残留的后台进程都要先弹卡确认再开跑（无人值守定时任务直接拦截）。自动记忆目录会检查软链与超长文件（`>1 MiB` 改名 `.ccapp-skip` 并提示）。
+  - 工作区自带的会自动运行配置（`.claude/` 与 `.gemini/` 设置、hooks，以及工作区或上级目录里的 `.mcp.json`）会先要求显式项目信任再启动（无人值守任务直接拦截）。
 - **排障**：
   - **安全模式**：某个 hook、插件、MCP 服务器或 AGENTS.md 搞坏了东西，就打开安全模式，Antigravity 以受限模式启动——不加载自定义内容，登录、Key、会话和模型照旧。什么都不挪、不改，关掉就恢复。
   - **我卡住了 · 打包诊断**（设置里，安装失败的页面上也有）：诊断、自检、应用日志、网关日志和修复账本打成 zip 交给系统分享。打包前先给你看清单。密钥、令牌、邮箱和你发给 Antigravity 的消息内容会先 scrub 掉，对话记录本身不在包里。
@@ -170,11 +170,11 @@ hachimia.apk（Java 外壳：安装器 + 前台服务 + WebView）
 
 | 用途 | 默认状态与关闭方式 | 目标地址 | 校验锚点与对应源码 |
 |---|---|---|---|
-| 模型推理与账户登录 | 你发消息或登录时触发 | Google 官方接口（经 `agy` ACP）或你自行填写的第三方调用地址 | [`gateway/gw/acp.mjs`](gateway/gw/acp.mjs)、[`gateway/gw/providers.mjs`](gateway/gw/providers.mjs)、[`gateway/gw/login.mjs`](gateway/gw/login.mjs) |
+| 模型推理与账户登录 | 你发消息或登录时触发 | Google 官方接口（经 `agy` ACP）或你自行填写的自定义 Gemini 兼容端点（`gemini-custom`） | [`gateway/gw/acp.mjs`](gateway/gw/acp.mjs)、[`gateway/gw/providers.mjs`](gateway/gw/providers.mjs)、[`gateway/gw/login.mjs`](gateway/gw/login.mjs) |
 | 自动检查更新与问题版本记录 | 默认开（更新每 6 小时、兼容记录每 3 小时）；**设置 → 更新 → 自动更新** 可一并关 | `api.github.com`（`Buddy-Further/hachimia`）、`raw.githubusercontent.com`、`antigravity.google` 及官方 `agy` manifest 服务 | APK 验签名证书 + SHA-256；工具包验钉死 SHA-256 / `ed25519`；`agy` 验官方 manifest SHA-256 与 `ed25519` `.sig`（[`android/java/ha/chi/mia/Updater.java`](android/java/ha/chi/mia/Updater.java) `AUTO_EVERY`、[`android/assets/scripts/install-agy.mjs`](android/assets/scripts/install-agy.mjs)、[`gateway/gw/ccverified.mjs`](gateway/gw/ccverified.mjs) `refreshVerified`） |
 | 维护者签名公告（每 3 小时） | 默认开；**设置 → 更新 → 接收维护公告** 可彻底关闭 | `raw.githubusercontent.com/Buddy-Further/hachimia`（纯静态 `GET`，无设备参数） | 强制核验内置 `ed25519` 公钥分离签名 `.sig`（[`gateway/gw/notices.mjs`](gateway/gw/notices.mjs) `refreshNotices`） |
 | GitHub 第三方代理兜底 | **默认关闭**；仅主动开启 **设置 → 更新 → GitHub 第三方代理兜底** 且官方源失败时启用 | `gh-proxy.com`（外部公共代理，开启后对方可见你的公网 IP 与目标 URL） | 下载字节仍强制核对钉死 SHA-256 与签名（[`android/java/ha/chi/mia/Installer.java`](android/java/ha/chi/mia/Installer.java) `ghProxyEnabled`、[`gateway/gw/pget.mjs`](gateway/gw/pget.mjs) `ghProxy`） |
-| 工具包 / 组件 / 端侧模型下载 | 首装或你在「扩展」页点击安装时触发 | GitHub Releases、Termux 官方及高校镜像、魔搭 / HuggingFace | 钉死 SHA-256、Termux PGP 签名或 `ed25519` 索引签名（[`gateway/gw/components.mjs`](gateway/gw/components.mjs)、[`gateway/gw/modules.mjs`](gateway/gw/modules.mjs)、[`android/assets/bin/pkg.mjs`](android/assets/bin/pkg.mjs)） |
+| 工具包与组件下载 | 首装或你在「扩展」页点击安装时触发 | GitHub Releases、Termux 官方及高校镜像 | 钉死 SHA-256、Termux PGP 签名或 `ed25519` 索引签名（[`gateway/gw/components.mjs`](gateway/gw/components.mjs)、[`gateway/gw/modules.mjs`](gateway/gw/modules.mjs)、[`android/assets/bin/pkg.mjs`](android/assets/bin/pkg.mjs)） |
 
 - **权限最小化与金融/口令界面硬隔离**：
   - 绝不申请相机（`CAMERA`）、麦克风（`RECORD_AUDIO`）、定位（`ACCESS_*_LOCATION`）、通讯录、短信、通话记录、日历（`READ_CALENDAR`）、应用使用统计（`PACKAGE_USAGE_STATS`）、通知监听（`NotificationListenerService`）或录屏投影（`MediaProjection`），详见 [docs/permissions.zh-CN.md](docs/permissions.zh-CN.md)。

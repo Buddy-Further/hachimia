@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { CFG, PATHS, PREFIX, log, tz } from "./config.mjs";
-import { SETTINGS, saveSettings } from "./settings-store.mjs";
+import { SETTINGS, SETTINGS_HAD_LEGACY_KEYS, saveSettings } from "./settings-store.mjs";
 import { dropModelCache, normalizeModels } from "./models.mjs";
 import { RUNS } from "./runs.mjs";
 import { NEXT, fetchText, readBody, sendJson } from "./http.mjs";
@@ -150,12 +150,23 @@ function cleanRaw(id, raw) {
   for (const k of STR_FIELDS) if (out[k] != null && typeof out[k] !== "string") { log(`⚠️ 接口 ${id} 的 ${k} 不是字符串，不用`); delete out[k]; }
   return out;
 }
+const CUSTOM_APIKEYENV_WARNED = new Set();
 function composeProvider(id, raw) {
   const pre = PRESETS[id];
   if (!pre) return null;
   raw = cleanRaw(id, raw);
   const v = { ...pre };
-  for (const k of USER_FIELDS) if (raw && raw[k] != null && raw[k] !== "") v[k] = raw[k];
+  for (const k of USER_FIELDS) {
+    if (pre.login && (k === "apiKey" || k === "apiKeyEnv")) continue;
+    if (pre.custom && k === "apiKeyEnv") {
+      if (raw && raw.apiKeyEnv && !CUSTOM_APIKEYENV_WARNED.has(id)) {
+        CUSTOM_APIKEYENV_WARNED.add(id);
+        log(`⚠️ [厂商] 自定义端点 ${id} 的 apiKeyEnv 已停用（安全边界，避免分享配置外泄环境变量），请改用 API Key 字段填写密钥`);
+      }
+      continue;
+    }
+    if (raw && raw[k] != null && raw[k] !== "") v[k] = raw[k];
+  }
   if (pre.custom && raw) {
     if (typeof raw.baseUrl === "string" && raw.baseUrl.trim()) v.baseUrl = raw.baseUrl.trim().replace(/\/+$/, "");
     if ("modelsUrl" in raw && typeof raw.modelsUrl === "string") v.modelsUrl = raw.modelsUrl.trim();
@@ -186,6 +197,7 @@ function provShape(j) {
 }
 // 升级时把已下线旧预设/自定义接口迁回 antigravity 的记录（给 /api/providers 提示界面用）。
 export let PROVIDER_MIGRATED_FROM = null;
+let PROVIDERS_RAW_HAD_ACTIVE = false;
 let CLEANED_LOCAL = false;
 function loadProviders() {
   // 读坏了（语法错、形状不对）：原文件留底成 .bad-*（厂商 Key 都在里面），按空表起。
@@ -195,10 +207,11 @@ function loadProviders() {
     const raw = readSmallFile(PROVIDERS_FILE, 4 << 20);
     PROV_DISK_H = raw == null ? null : provHash(raw);
   } else if (r.bad) PROV_DISK_H = null;
+  PROVIDERS_RAW_HAD_ACTIVE = Boolean(PROVIDERS_RAW.active);
   const providers = bare({});
   for (const id of Object.keys(PRESETS)) providers[id] = composeProvider(id, PROVIDERS_RAW.providers[id]);
   for (const [id, raw] of Object.entries(PROVIDERS_RAW.providers)) {
-    if (!PRESETS[id] && raw && typeof raw.baseUrl === "string" && raw.baseUrl.trim()) RETIRED_CUSTOM_IDS.add(id);
+    if (!PRESETS[id] && raw && typeof raw === "object") RETIRED_CUSTOM_IDS.add(id);
   }
   let active = providers[PROVIDERS_RAW.active] ? PROVIDERS_RAW.active : "antigravity";
   if (PROVIDERS_RAW.active && !providers[PROVIDERS_RAW.active]) {
@@ -621,10 +634,10 @@ async function billingInfo(id) {
 
 export let PROVIDER = BUILTIN_PROVIDER;
 
-/** 逐级回落取密钥：生效厂商自带 → 环境变量 → 历史配置文件 */
+/** 逐级回落取密钥：登录类厂商恒为 null，其余按生效厂商自带 → 环境变量 → 历史配置文件 */
 function loadApiKey(p) {
-  if (p && p.apiKey) return String(p.apiKey).trim();
   if (!p || p.login) return null;
+  if (p.apiKey) return String(p.apiKey).trim();
 
   // 显式配置过的厂商（ccapp-providers.json 里有它一条），密钥就只认它自己那一条。
   // ⚠️ 这里的"留空"是**故意的**，不是"没配"：官方账户条目留空 = 不注入任何密钥，
@@ -706,8 +719,21 @@ export function keyOf(p) {
 }
 
 /** 应用当前厂商：更新上游与密钥（升级迁移旧配置里已移除的接口） */
+const STALE_BUILTIN_MODEL_RE = /^(?:deepseek|glm-|qwen|kimi|moonshot|minimax|doubao|hunyuan|ernie|step-|yi-)/i;
 let MIGRATED_MODEL_CLEARED = false;
 export function applyProvider() {
+  // 若全局已显式切到有效 Gemini/Antigravity 预设，旧 ccapp-providers.json 残留的 active 不得再误伤有效跟随钉选
+  if (SETTINGS.provider && PRESETS[SETTINGS.provider]) {
+    PROVIDER_MIGRATED_FROM = null;
+  } else if (!SETTINGS.provider && !PROVIDER_MIGRATED_FROM && !PROVIDERS_RAW_HAD_ACTIVE && !MIGRATED_MODEL_CLEARED) {
+    // 旧版 BUILTIN_PROVIDER 为 deepseek：无 active 的旧设置里若残留已下线字段、旧第三方模型名或 max 档位，同步走默认迁移清净
+    if (SETTINGS_HAD_LEGACY_KEYS
+      || STALE_BUILTIN_MODEL_RE.test(String(SETTINGS.model || ""))
+      || STALE_BUILTIN_MODEL_RE.test(String(SETTINGS.titleModel || ""))
+      || SETTINGS.effort === "max") {
+      PROVIDER_MIGRATED_FROM = "deepseek";
+    }
+  }
   if ((SETTINGS.provider && !PRESETS[SETTINGS.provider])
     || (PROVIDER_MIGRATED_FROM && !MIGRATED_MODEL_CLEARED && !SETTINGS.provider && (SETTINGS.model || SETTINGS.effort || SETTINGS.titleModel))) {
     if (SETTINGS.provider && isLegacyRetiredProvider(SETTINGS.provider)) PROVIDER_MIGRATED_FROM = SETTINGS.provider;

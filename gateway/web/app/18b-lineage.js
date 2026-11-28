@@ -154,7 +154,6 @@
     try {
       const s = await post("/api/lineage/backfill", { action: "start" });
       if (!s.ok && s.message === "nothing") toast(t("没有要补的章了"));
-      else if (!s.ok && s.message === "bridge") toast(t("本地 DNS 桥启动失败，无法连接 API。"), true);
     } catch (err) { toast(err.message, true); }
     finally { el.disabled = false; }
     linFill(true);

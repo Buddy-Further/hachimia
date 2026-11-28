@@ -54,6 +54,8 @@ export function capList(a, n, len, total = Infinity) {
 }
 // 盘上那份最后是什么样（网关自己读进来 / 写出去时记下）：跑着的时候被别人改了，起下一轮前写回内存里的（见 settingsDiskCheck）
 let DISK_H = null;
+// 升级识别标记：旧版设置含已下线字段（localMode/workIsland/outputStyle）时置 true，供 providers.mjs 在旧默认内置厂商缺失 active 时同步清理残留模型钉选
+export let SETTINGS_HAD_LEGACY_KEYS = false;
 const hashOf = (s) => crypto.createHash("sha256").update(s).digest("hex");
 function loadSettings() {
   // 读坏了（语法错、不是对象、太大）原文件留底成 .bad-*：以前静默回落默认，下一次保存就把模型、附加目录、权限模式这些全盖掉（0.6.9 审计 195-Z.1 / Y.7）
@@ -88,7 +90,7 @@ function loadSettings() {
   // 应用自己不留「改系统提示词」的口子（要给项目定规矩用 CLAUDE.md，那是 Claude Code 自己的机制），旧值清掉
   if ("appendSystemPrompt" in SETTINGS) { delete SETTINGS.appendSystemPrompt; setImmediate(saveSettings); }
   // 已下线的端侧小模型模式、工作岛与输出风格字段：老配置升级时顺手清掉
-  if ("localMode" in SETTINGS || "workIsland" in SETTINGS || "outputStyle" in SETTINGS) { delete SETTINGS.localMode; delete SETTINGS.workIsland; delete SETTINGS.outputStyle; setImmediate(saveSettings); }
+  if ("localMode" in SETTINGS || "workIsland" in SETTINGS || "outputStyle" in SETTINGS) { SETTINGS_HAD_LEGACY_KEYS = true; delete SETTINGS.localMode; delete SETTINGS.workIsland; delete SETTINGS.outputStyle; setImmediate(saveSettings); }
   if ("staticCompat" in SETTINGS) { delete SETTINGS.staticCompat; setImmediate(saveSettings); }
   // 敏感操作再确认没有关闭口子：旧设置里存过 false 的改回 true，别让一次误写跨重启生效
   if (SETTINGS.guard !== true) { SETTINGS.guard = true; setImmediate(saveSettings); }

@@ -208,9 +208,12 @@
       }
       if (s.uiTag) uiTag = s.uiTag;
       if (s.product && document.title !== s.product) document.title = s.product;
-      // 接口换了（或第一次拿到状态）：顶栏的额度 / 余额跟着换
-      if (!QB.cur || QB.cur.id !== s.provider || QB.cur.login !== (s.keyMode === "login")) {
-        if ((QB.cur ? QB.cur.id : qbLast && qbLast.id) !== s.provider) qbPaint({ text: "", lvl: 0 });   // 先画的是别家的：撤掉，等新的
+      // 接口换了（或第一次拿到状态）：顶栏的额度 / 余额跟着当前会话实际生效的那家换
+      const effPid = (typeof curProv === "function" ? curProv() : "") || s.provider;
+      const effPb = effPid !== s.provider && typeof provOf === "function" ? provOf(effPid) : null;
+      const effLogin = effPb ? effPb.keyMode === "login" : s.keyMode === "login";
+      if (!QB.cur || QB.cur.id !== effPid || QB.cur.login !== effLogin) {
+        if ((QB.cur ? QB.cur.id : qbLast && qbLast.id) !== effPid) qbPaint({ text: "", lvl: 0 });   // 先画的是别家的：撤掉，等新的
         state.serverStatus = s; qbLoad(false).catch(() => {});
       }
       state.serverStatus = s;
@@ -241,7 +244,6 @@
         `${t("厂商")}     ${provName(s)}\n` +
         `${t("上游")}     ${s.upstream}\n` +
         `${t("凭据")}     ${credTxt}\n` +
-        `${t("DNS 桥")}   ${s.bridge ? t("已连接") : (s.keyMode === "login" ? t("直连（无需）") : t("未启动"))}\n` +
         `${t("模型")}     ${s.model || t("(由 Antigravity 决定)")}\n` +
         `${t("生成")}     ${s.busy ? t("进行中") : t("空闲")}${s.queued ? t(" · 排队 {n} 条", { n: s.queued }) : ""}\n` +
         `${t("工作区")}   ${s.workspace}`;

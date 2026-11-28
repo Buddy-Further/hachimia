@@ -68,11 +68,40 @@ export function projectRisks(cwd) {
   if (!cwd) return null;
   const risks = [], h = crypto.createHash("sha256");
   const take = (f, r) => { h.update(f + "\0" + (r.raw ?? "<big:" + r.big + ">") + "\0"); };
-  for (const n of ["settings.json", "settings.local.json"]) {
-    const f = path.join(cwd, ".claude", n), r = readSmall(f);
+  for (const rel of [
+    path.join(".claude", "settings.json"),
+    path.join(".claude", "settings.local.json"),
+    path.join(".gemini", "settings.json"),
+    path.join(".gemini", "settings.local.json"),
+    path.join(".gemini", "antigravity-cli", "settings.json"),
+    path.join(".gemini", "antigravity-cli", "settings.local.json"),
+  ]) {
+    const f = path.join(cwd, rel), r = readSmall(f);
     if (!r) continue;
     take(f, r);
-    if (r.big) risks.push(`${f}: ?`); else settingsRisks(path.join(".claude", n), r.raw, risks);
+    if (r.big) risks.push(`${f}: ?`); else settingsRisks(rel, r.raw, risks);
+  }
+  {
+    const f = path.join(cwd, ".gemini", "config", "mcp_config.json"), r = readSmall(f);
+    if (r) {
+      take(f, r);
+      let names = null;
+      try { const s = JSON.parse(r.raw).mcpServers; if (s && typeof s === "object") names = Object.keys(s); } catch {}
+      if (names) {
+        for (const k of names.slice(0, 20)) risks.push(`${path.join(".gemini", "config", "mcp_config.json")}: ${k}`);
+      } else if (r.big || r.raw.trim()) risks.push(`${path.join(".gemini", "config", "mcp_config.json")}: ?`);
+    }
+  }
+  {
+    const base = path.join(cwd, ".gemini", "antigravity-cli", "hooks");
+    let ents = []; try { ents = fs.readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); } catch {}
+    for (const e of ents.slice(0, 50)) {
+      if (e.name.startsWith(".")) continue;
+      const f = path.join(base, e.name), r = readSmall(f);
+      if (!r) continue;
+      take(f, r);
+      risks.push(`${path.join(".gemini", "antigravity-cli", "hooks", e.name)}: hooks`);
+    }
   }
   for (let d = path.resolve(cwd), seen = 0; seen < 64; seen++) {
     const f = path.join(d, ".mcp.json"), r = readSmall(f);
@@ -89,16 +118,18 @@ export function projectRisks(cwd) {
     d = up;
   }
   let n = 0;
-  for (const sub of ["agents", "skills", "commands"]) {
-    const base = path.join(cwd, ".claude", sub);
-    let ents; try { ents = fs.readdirSync(base, { withFileTypes: true }); } catch { continue; }
-    for (const e of ents) {
-      if (++n > 300) { risks.push(`${path.join(".claude", sub)}: > 300`); break; }
-      const f = sub === "skills" ? path.join(base, e.name, "SKILL.md") : (e.name.endsWith(".md") ? path.join(base, e.name) : null);
-      const r = f && readSmall(f);
-      if (!r || (!r.big && !hasFrontHooks(r.raw))) continue;
-      take(f, r);
-      risks.push(`${path.join(".claude", sub, sub === "skills" ? e.name + "/SKILL.md" : e.name)}: ${r.big ? "?" : "hooks"}`);
+  for (const rootRel of [".claude", path.join(".gemini", "antigravity-cli")]) {
+    for (const sub of ["agents", "skills", "commands"]) {
+      const base = path.join(cwd, rootRel, sub);
+      let ents; try { ents = fs.readdirSync(base, { withFileTypes: true }); } catch { continue; }
+      for (const e of ents) {
+        if (++n > 300) { risks.push(`${path.join(rootRel, sub)}: > 300`); break; }
+        const f = sub === "skills" ? path.join(base, e.name, "SKILL.md") : (e.name.endsWith(".md") ? path.join(base, e.name) : null);
+        const r = f && readSmall(f);
+        if (!r || (!r.big && !hasFrontHooks(r.raw))) continue;
+        take(f, r);
+        risks.push(`${path.join(rootRel, sub, sub === "skills" ? e.name + "/SKILL.md" : e.name)}: ${r.big ? "?" : "hooks"}`);
+      }
     }
   }
   // 项目自带的输出风格：选中（项目设置里的 outputStyle 就能选）就成了系统提示的一部分（输出风格目录的安全报告，11-04）
