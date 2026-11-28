@@ -523,7 +523,6 @@
       ["popup", hidePopup],
       ["sheet", () => MO.hide($("sheet"), "mo-out-sheet")],
       ["drawer", closeDrawer],
-      ["lin-prof", linProfBack],        // 脉络的剖面：一轮 → 一章 → 钻进来之前的会话 → 收起，再往下才关整页
       // 项目 / 定时任务的详情：先回列表，再关整页
       ["pages", () => { if (curPage === "projects" && PJ.cur) { PJ.cur = null; PJ.detail = null; renderProjects(); } else if (curPage === "sched" && SC.cur) { SC.cur = null; SC.detail = null; renderSched(); } else closePage(); }],
     ];
@@ -547,7 +546,7 @@
     dockIn: () => MO.spring(drawerEl.querySelector(".drawer-panel"), "snap", (p) => ({ transform: `translateX(${(MO.rtl() ? 100 : -100) * (1 - p)}%)` })) });
   window.__cc = { view, srv, state, send, abort, openSession, newConversation, openPage, bus: onBus,   // bus：测试时往前端灌事件
     openGit, openViewer, openFiles, openDrawer, showWhatsNew, mdEd: () => VW.ed, provCard: (id) => { state.provView = id; renderProvCard(); },
-    lin: { prof: linProfOpen, pick: linPickStart, wiz: mergeWizard, get: () => LIN } };   // 脉络：探针直接开剖面 / 多选 / 汇合向导
+    lin: { pick: linPickStart, wiz: mergeWizard, get: () => LIN } };   // 脉络：探针直接开多选 / 汇合向导
 
   // ── 启动 ──────────────────────────────────────────────────────────
   (async function boot() {

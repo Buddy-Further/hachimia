@@ -123,7 +123,7 @@ const mac = (s) => crypto.createHmac("sha256", KEY).update(s).digest("hex");
 export function proof(n, local = UI_HOST) {
   return /^[0-9a-f]{32,128}$/.test(String(n || "")) ? `${BOOT} ${mac(`proof:${n}:${BOOT}:${local}`)}` : null;
 }
-// 终端里的工具（cccodroid-selftest、cc-archive）用的证明：它们手里只有令牌，算不出上面那个按应用随机数派生的钥匙 ——
+// 终端里的工具（如 cccodroid-selftest）用的证明：它们手里只有令牌，算不出上面那个按应用随机数派生的钥匙 ——
 // 0.6.3 起 proof 换了钥匙，它们就永远核不过、不交凭据，建档 / 补档和自检对账全失败（11-04 真机自检发现）。
 // 这里直接用令牌、换个前缀：别的应用（不同 uid）读不到令牌，照样冒充不了；同 uid 的本来就读得到令牌，没多给什么。
 // 前缀不同，算出来的东西当不了界面那条证明，也当不了 sig2 签名

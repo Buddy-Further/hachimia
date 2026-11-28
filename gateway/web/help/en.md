@@ -50,7 +50,7 @@ These choices are stored in the app's own data, so clearing the WebView cache wo
 - **Rewind to here** first lists the files changed since, then lets you undo just the code, or the code and the conversation. Files changed by shell commands are not restored.
 - Background tasks and the task list appear above the input box, and each can be stopped; several background tasks fold into one line, tap it to expand.
 - Conversations that were running when the gateway restarted or the system killed the app are marked "Interrupted" in the list; open one and tap "Continue" to pick it up. Each has its own.
-- **Misc**: throwaway sessions such as trying a model or saying hi are filed under "Misc" when they are catalogued. They stay out of the sidebar and appear as the last group on the Chats page; pinned ones and ones that are running or waiting for your confirmation still show in the sidebar. If a session filed in Misc gets compacted once or grows past 512 KB, it goes back to its normal group automatically. Sessions you moved there yourself with "Move to Misc" stay put; "Remove from Misc" brings any session back.
+- **Misc**: use "Move to Misc" from a session's menu to tuck throwaway chats out of the sidebar and into the last group on the Chats page; pinned ones and ones that are running or waiting for your confirmation still show in the sidebar, and "Remove from Misc" brings any session back.
 - The Chats page searches message content, filters, and exports or imports zips. Deleted chats stay in the trash for 30 days.
 
 ## Permissions and safety
@@ -94,16 +94,14 @@ A **scheduled task** runs the assistant once on this device at the set time. Nob
 
 ## Lineage
 
-The Lineage page in the sidebar draws all your sessions as a subway map: time runs left to right, each line is a session, grouped into bands by project. In portrait it becomes an indented tree. On your first visit, tap "How to read" at the top right. The two-minute tour uses sample data and never touches your sessions.
+The Lineage page in the sidebar draws all your sessions as a subway map: time runs left to right, each line is a session, grouped into bands by project. In portrait it becomes an indented tree.
 
 - **Stations and archive numbers.** Each compaction ends a chapter and adds a station to the line. "a1b2·3" is an archive number: the first four characters of the session ID · the chapter. Tap a station to jump to the start of that chapter.
-- **Where titles come from.** The model in the chat titles each chapter itself, from what was actually done in it rather than your first message; the session list shows the latest chapter's title. For a new chat, the app writes a title in the background right after the first reply, and it shows up a few seconds later. Choose the model for this, or turn it off, under Auto-title in Settings → Provider & model. To rename a chat, just ask the model, or long-press it in the list and rename it yourself; a name you set is never overwritten.
-- **Where a line comes from.** A line branching off another midway is a fork. One that turns back at the branch point is a rewind. One that flows in with an arrow is a merge. Old chapters without a title show their first prompt in gray; "Backfill titles" in the toolbar names them all at once.
+- **Where titles come from.** After the first reply of a new chat, the app writes a chapter 1 title in the background and shows it a few seconds later (the session list shows the latest chapter's title). Choose the model for this, or turn it off, under Auto-title in Settings → Provider & model. To rename a chat, long-press it in the list (or tap ⋯ → Lineage → Rename); a name you set is never overwritten.
+- **Where a line comes from.** A line branching off another midway is a fork. One that turns back at the branch point is a rewind. One that flows in with an arrow is a merge. Chapters without a title show their first prompt in gray.
 - **Merging.** When several sessions each got halfway and you want to carry on in one new session: select a line, tap "Merge…" on its card, check the other sessions, then tap "Next". The wizard has three steps: for each source, choose its compaction summary or a few hand-picked turns; write one line about what comes next; preview the first message (you can edit it). Once sent, a line flows into the new session from each source.
 - **Add sources, fork from here.** Under "More…" on the card: sessions where you once pasted a hand-off by hand have no inferable source, so link them with "Add sources…", and undo if you got it wrong. "Fork from here" branches a new session from this session's latest turn.
 - **Archive references.** Write "see a1b2·3" in a message and the compaction summary from the end of that chapter is attached for it (it doesn't show in your bubble). Up to three per message. If that chapter is still open and has no summary yet, it is told where the session file is so it can read it if needed.
-- **Drill down.** "Drill down" on the card lays a session out turn by turn: when each turn ran, how many tool calls it made, how many subagents it sent, how many errors. Sessions forked off a turn hang under it; tap one to drill into it. Tap a turn to see every tool call (the light part is thinking before the call, the dark part is the tool running) and how long each subagent ran, with nested subagents indented. The back button steps out one level at a time.
-- **Export.** "Export" in the toolbar saves the current map as an image (PNG), a vector file (SVG), or a single-file web page you can pan and tap (HTML), then lets you save it elsewhere or share it.
 
 ## Files, terminal, browser
 
@@ -187,4 +185,4 @@ Custom endpoints are your choice; the app does not vet or endorse them. The oper
 
 Start with Settings → Troubleshooting → Check records, then the Repair ledger. If that does not help, send a Diagnostics bundle to whoever is helping you, or use Report on GitHub: the device, system and self-test results are filled in, and keys and your messages are left out.
 
-If a hook, plugin or CLAUDE.md breaks things, turn on **Safe mode** under Settings → Antigravity behavior. Nothing custom is loaded until you turn it off again.
+If a plugin, MCP server or CLAUDE.md breaks things, turn on **Safe mode** under Settings → Antigravity behavior. Nothing custom is loaded until you turn it off again.

@@ -63,7 +63,7 @@ function fixture() {
     schedSids: () => new Set(), pjOfCwd: () => null, pjMark: () => "", setPageSub() {},
     canSaveAs: () => false, canShare: () => false,
     OV: { closeAll() {} }, MO: { cancel() {}, play() {}, ghost() {} },
-    closeTour() {}, paintTitle() {}, closeDrawer() {}, refreshStatus() {}, schedPollSet() {}, loadExt() {},
+    paintTitle() {}, closeDrawer() {}, refreshStatus() {}, schedPollSet() {}, loadExt() {},
   });
   vm.runInContext(sessionsJs + "\nglobalThis.sessionTest = { sess, renderSessions, loadSessions, loadTrash, selShown };\n" + openPageJs, context);
   return {

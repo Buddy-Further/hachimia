@@ -148,20 +148,3 @@ test("02-008 同一秒里给同一个对象发两条长消息：外置成两个�
   assert.match(fs.readFileSync(files[1], "utf8"), /乙/);
   fs.rmSync(cwd, { recursive: true, force: true });
 });
-
-test("03-006 剖面缓存过后又分出一个会话：再看这一章，新分叉挂上了", async () => {
-  const { chapterProfile } = await import("../gw/profile.mjs");
-  const iso = (s) => new Date(Date.parse("2026-11-01T00:00:00Z") + s * 1000).toISOString();
-  const ask = (S, s, q) => ({ type: "user", uuid: crypto.randomUUID(), sessionId: S, timestamp: iso(s), message: { role: "user", content: q } });
-  const say = (S, s, t) => ({ type: "assistant", uuid: crypto.randomUUID(), sessionId: S, timestamp: iso(s), message: { role: "assistant", content: [{ type: "text", text: t }] } });
-  const L = [];
-  // 父会话在分叉点之后还接着聊（100 秒），子会话 5000 秒才开口：判方向有确定的一票，不靠文件建立先后
-  const { sid: S, d } = session("-b4-prof", (s) => { L.push(ask(s, 0, "第一个问题"), say(s, 2, "好"), ask(s, 60, "第二个问题"), say(s, 62, "嗯")); return [...L, ask(s, 100, "父会话接着问")].map(line); });
-  const before = await chapterProfile(S, 1);
-  assert.deepEqual(before.turns.flatMap((t) => t.kids.map((k) => k.id)), []);
-  await new Promise((r) => setTimeout(r, 20));
-  const K = crypto.randomUUID();
-  fs.writeFileSync(path.join(d, K + ".jsonl"), [...L.map((x) => ({ ...x, sessionId: K })), ask(K, 5000, "换个思路")].map(line).join("\n") + "\n");
-  const after_ = await chapterProfile(S, 1);
-  assert.deepEqual(after_.turns.flatMap((t) => t.kids.map((k) => k.id)), [K]);
-});

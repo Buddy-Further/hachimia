@@ -35,8 +35,6 @@ const {
   runAcpTurn,
   translateAcpUpdate,
 } = await import("../gw/acp.mjs");
-const { routeArchive } = await import("../gw/archive.mjs");
-const { NEXT } = await import("../gw/http.mjs");
 const { leftoverProcs } = await import("../gw/leftover.mjs");
 const { RUNS, maxParallel } = await import("../gw/runs.mjs");
 const { QUEUE, END_HOOKS, forceEnd } = await import("../gw/queue.mjs");
@@ -224,8 +222,8 @@ rl.on("line", (line) => {
   closeAcpSession("sess-72-model");
 });
 
-// ── 7.3：池化 ACP 进程的 CCAPP_RUN_ID 解耦：/api/archive 反查、leftoverProcs 豁免、关闭后清空 ──
-test("7.3：复用 Turn 2 沿用 Turn 1 CCAPP_RUN_ID 时 /api/archive 仍能解析 sessionId、leftoverProcs 不误判、关闭后返回空", async () => {
+// ── 7.3：池化 ACP 进程的 CCAPP_RUN_ID 解耦：acpSessionByRunId 反查、leftoverProcs 豁免、关闭后清空 ──
+test("7.3：复用 Turn 2 沿用 Turn 1 CCAPP_RUN_ID 时 acpSessionByRunId 仍能解析 sessionId、leftoverProcs 不误判、关闭后返回空", async () => {
   const sid = crypto.randomUUID();
   const projDir = path.join(CFG.home, ".claude", "projects", tmpRoot.replace(/[^A-Za-z0-9]/g, "-"));
   fs.mkdirSync(projDir, { recursive: true });
@@ -289,26 +287,6 @@ rl.on("line", (line) => {
   const active = new Map(acpActiveOriginRuns());
   const leftovers = leftoverProcs(active);
   assert.equal(leftovers.some((p) => p.pid === run1.child?.pid), false, "存活的 ACP 池进程绝不能被 leftoverProcs 误判为残留");
-
-  // 模拟 Turn 2 中模型跑 cc-archive.mjs 带 CCAPP_RUN_ID=run1Id 调 POST /api/archive
-  const srv = http.createServer(async (req, res) => {
-    const u = new URL(req.url, "http://127.0.0.1");
-    if ((await routeArchive(req, res, u, u.pathname)) === NEXT) res.writeHead(404).end();
-  });
-  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
-  try {
-    const port = srv.address().port;
-    const resp = await fetch(`http://127.0.0.1:${port}/api/archive`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ run: run1Id, title: "验证池化运行号建档路由", status: "ongoing" }),
-    });
-    const body = await resp.json();
-    assert.equal(resp.status, 200, JSON.stringify(body));
-    assert.equal(body.ok, true);
-  } finally {
-    srv.close();
-  }
 
   // 关闭 ACP 会话后，acpSessionByRunId 必须返回 ""
   closeAcpSession(sid);

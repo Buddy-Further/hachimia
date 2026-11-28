@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { CFG } from "../gw/config.mjs";
 import { judge } from "../guard/cc-guard.mjs";
 import { acpToGuardInput, persistAcpAssistantOnly, resolveAcpToolName } from "../gw/acp.mjs";
-import { planBackfillBatches, systemPrompt, trimUtf8Bytes, userPrompt } from "../gw/backfill.mjs";
+import { systemPrompt, trimUtf8Bytes, userPrompt } from "../gw/autotitle.mjs";
 import { syncAgySettings } from "../gw/claude.mjs";
 import { checkSession, checkSessionAsync, sealSession, sessionAnchor } from "../gw/integrity.mjs";
 import { UC_SEALED, _ucReset, ucKeep, ucPending, ucRevert } from "../gw/userconf.mjs";
@@ -143,19 +143,11 @@ test("P0 #1 + P1 #8：前端真实执行 displayToolName / baseToolName / summar
   assert.equal(api.WROTE.get("foo.js"), "/data/workspace/foo.js");
 });
 
-test("P1 #3：backfill 纯 agy 中文长批按 UTF-8 字节拆批且远低于 128 KiB MAX_ARG_STRLEN", () => {
-  const cnChunk = "排查并修复网关补档长参数超限问题。".repeat(150); // ~2550 字 ≈ 7.65 KiB UTF-8
-  const items = Array.from({ length: 24 }, (_, i) => ({ n: i + 1, open: false, src: cnChunk, prev: null }));
-  // 总量 ~183 KiB UTF-8，若不按字节拆批会在 Linux 撞 128 KiB E2BIG
-  const batches = planBackfillBatches("中文长会话补档测试", items, { agyOnly: true });
-  assert.ok(batches.length >= 2, `应拆成至少 2 批，实际 ${batches.length}`);
-  assert.equal(batches.reduce((s, b) => s + b.length, 0), 24, "所有章节不能丢失");
+test("P1 #3：autotitle trimUtf8Bytes 按 UTF-8 字节截断不破坏多字节字符，promptBuilder 保持完整", () => {
   const sys = systemPrompt();
-  for (const b of batches) {
-    const arg = `-p=${sys}\n\n${userPrompt("中文长会话补档测试", b)}`;
-    const bytes = Buffer.byteLength(arg, "utf8");
-    assert.ok(bytes < 100 * 1024, `单批参数应远低于 128 KiB，实际 ${bytes} 字节`);
-  }
+  const item = { n: 1, open: true, src: "- 测试长参数截取", prev: null };
+  const arg = `-p=${sys}\n\n${userPrompt("中文自动起名测试", [item])}`;
+  assert.ok(Buffer.byteLength(arg, "utf8") < 120 * 1024);
   const cut = trimUtf8Bytes("你好世界🚀".repeat(20000), 120 * 1024 - 3);
   assert.ok(Buffer.byteLength(cut, "utf8") <= 120 * 1024 - 3);
   assert.equal(cut.includes("\uFFFD"), false, "按字节截断不得破坏多字节 UTF-8 字符");

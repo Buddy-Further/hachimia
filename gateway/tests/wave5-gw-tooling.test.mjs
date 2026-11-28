@@ -1,5 +1,5 @@
 // Wave 5-A 回归测试：Bug 8.1 (原子落盘)、Bug 8.2/10.8 (device-mcp & priv)、
-// Bug 8.3 (custom.mjs treeUsage)、孤立 Bug 2 (mkdict.mjs \\n)、孤立 Bug 3 (build.sh & apklib.mjs)
+// 孤立 Bug 2 (mkdict.mjs \\n)、孤立 Bug 3 (build.sh & apklib.mjs)
 import "../gw/config.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";

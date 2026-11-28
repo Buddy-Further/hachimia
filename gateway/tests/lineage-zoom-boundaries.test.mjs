@@ -20,7 +20,7 @@ function fixture(width = 2000) {
     paintSelection() { calls.selection++; }, place() {}, frame() {},
     scene() { calls.scene++; throw Error("Cached geometry must not rebuild the scene"); },
     animateTo: (x, y) => calls.animate.push({ x, y }), gesture: kind => calls.gesture.push(kind) };
-  const code = [take("    function geometry(", "    function tones("), take("    function paint()", "    // ── 导出"),
+  const code = [take("    function geometry(", "    function tones("), take("    function paint()", "    // ── 卡片"),
     take("    function bounds()", "    const styleTo"), take("    function zoomTo(", "    function commitZoom("),
     take("    const nowX =", "    function animateTo("), take("    function home()", "    // 选中某个会话")].join("\n");
   vm.runInNewContext(code + "this.api = {zoomTo, home, paint, bounds};", context);

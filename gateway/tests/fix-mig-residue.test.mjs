@@ -110,11 +110,6 @@ test("R-09 模型侧提示写 hachimia，自检二进制名 cccodroid-selftest �
   assert.match(read("gateway/gw/stream.mjs"), /hachimia 不在前台时直接拒绝/);
   assert.match(read("gateway/gw/stream.mjs"), /cccodroid-selftest/);
   assert.match(read("gateway/gw/integrity.mjs"), /changed outside hachimia since your last turn/);
-  assert.match(read("gateway/gw/archive.mjs"), /Session archiving \(hachimia\)/);
-  assert.match(read("gateway/gw/archive-core.mjs"), /hachimia: the context was just compacted/);
-  assert.match(read("gateway/archive/cc-archive.mjs"), /not running inside a hachimia session/);
-  assert.match(read("gateway/archive/spec.zh.md"), /你在 hachimia 里工作/);
-  assert.match(read("gateway/archive/spec.en.md"), /You are working inside hachimia/);
 });
 
 // ── R-10 agyEnv PATH ──

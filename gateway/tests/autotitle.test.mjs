@@ -4,9 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { CFG } from "../gw/config.mjs";
-import { _firstReply } from "../gw/autotitle.mjs";
-import { userPrompt } from "../gw/backfill.mjs";
+import { CFG, reqLang } from "../gw/config.mjs";
+import { _firstReply, parseTitles, systemPrompt, userPrompt } from "../gw/autotitle.mjs";
 
 const L = (o) => JSON.stringify(o);
 const user = (c) => L({ type: "user", message: { role: "user", content: c } });
@@ -54,4 +53,14 @@ test("跨块的长行（几百 KB，没到跳过线）照常拼起来", async ()
   const r = await _firstReply(f);
   assert.ok(r.startsWith("头") && r.endsWith("尾"));
   fs.rmSync(f);
+});
+
+test("解析模型回话与起名提示词语言", () => {
+  assert.deepEqual(parseTitles('好的：\n```json\n{"1":"补齐接口","2":"修复 401","x":"不要"}\n```'), { 1: "补齐接口", 2: "修复 401" });
+  assert.deepEqual(parseTitles("没有 JSON"), {});
+  assert.deepEqual(parseTitles('{"3": 5}'), {});
+  reqLang({ headers: { "x-cc-lang": "es" } });
+  assert.match(systemPrompt(), /write in Spanish/);
+  reqLang({ headers: { "x-cc-lang": "zh" } });
+  assert.match(systemPrompt(), /用中文/);
 });

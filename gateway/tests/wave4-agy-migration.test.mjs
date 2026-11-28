@@ -25,7 +25,7 @@ const prevPaths = { agy: PATHS.agy, claude: PATHS.claude, loader: PATHS.loader, 
 const prevShared = process.env.CCAPP_SHARED;
 
 const { agyCmd, claudeBlocked, runClaude, stripAgyGlog } = await import("../gw/claude.mjs");
-const { ask } = await import("../gw/backfill.mjs");
+const { ask } = await import("../gw/autotitle.mjs");
 const { rewindFiles } = await import("../gw/sessionops.mjs");
 const { addMcp, _extForTest, routeExtensions, SKILLS_DIR } = await import("../gw/extensions.mjs");
 const { COMP_DIR, compHealSkills, compRecord } = await import("../gw/components.mjs");

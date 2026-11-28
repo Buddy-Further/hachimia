@@ -359,7 +359,7 @@ function compBuildFor(entry, dk, comps) {
   return { ...cands[0].b, _compat: true };
 }
 
-// 版本号比较：数字段逐段比，缺的当 0（和 custom.mjs 的 verCmp 同一个口径）
+// 版本号比较：数字段逐段比，缺的当 0
 function compVerCmp(a, b) { const x = String(a).split("."), y = String(b).split("."); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (+x[i] || 0) - (+y[i] || 0); if (d) return d; } return 0; }
 // 索引里的构建是不是比已装记录旧。只有两边版本都是非空字符串、且索引确实更旧才算——
 // 版本缺失（旧索引 / 旧记录）时一律当不旧，宁可照旧显示可更新，也不误拦（0.6.9 审计 195-V.1）

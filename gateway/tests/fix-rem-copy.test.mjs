@@ -84,16 +84,6 @@ test("rem/copy java-*.json 九语 550 键一致，键与值均无 cccodroid / Cl
   }
 });
 
-// ── 18g-lineage-export.js（本轮全量 grep 额外发现，同类导出品牌残留）──
-// 前端改名前缀的同时网关 saveExport 白名单须放行新前缀（gw/profile.mjs），否则导出会报 bad_name。
-test("rem/copy 18g 脉络导出页脚/文件名写 hachimia，网关白名单放行新前缀", () => {
-  const s = read("gateway/web/app/18g-lineage-export.js");
-  assert.doesNotMatch(s, /cccodroid/);
-  assert.match(s, /"hachimia · " \+ t\("脉络"\)/);
-  assert.match(s, /`hachimia-lineage-\$\{lxStamp\(\)\}/);
-  assert.match(read("gateway/gw/profile.mjs"), /\/\^\(\?:cccodroid\|hachimia\)-lineage-/);
-});
-
 // ── 新 t() 键已进词典（官方 MCP 注册表已精简，剩余 4 条在用新文案键均在 lang-en.js 中）──
 test("rem/copy 4 条在用新文案键已收录进 lang-en.js", () => {
   const s = read("gateway/web/lang-en.js");

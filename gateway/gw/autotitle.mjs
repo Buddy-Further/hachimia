@@ -1,26 +1,272 @@
-// 自动起名（讨论 #60）：新会话第一轮答完，网关在后台单独问一次模型，给第 1 章（也就是会话）起题名，
-// 不用等第二条消息时对话里的模型去建档 —— 只聊一两句的人以前永远只看到第一句话当标题。
-// 素材：用户的提问 + 第一轮回答的头尾；提示词、题名规范、校验与补档（backfill.mjs）同一套。
-// 型号：设置里的「自动起名」（titleModel）：空 = 跟这个对话同一家同一型号；"off" = 不自动起，回到第二轮由对话里的模型建档；
+// 自动起名（讨论 #60）：新会话第一轮答完，网关在后台单独问一次模型，给第 1 章（也就是会话）起题名。
+// 素材：用户的提问 + 第一轮回答的头尾。
+// 型号：设置里的「自动起名」（titleModel）：空 = 跟这个对话同一家同一型号；"off" = 不自动起；
 //      指定的型号是全局那家清单里的，只对用全局那家的会话生效（不在这家现在的清单里也不用），钉在别家的会话仍用它自己的型号。
-// 记 by:"auto"：AI 建档、用户改名都能盖过它；问回来时已经有人起了名就不写。失败了这次网关运行内不再试，第二轮的建档提醒照旧兜底。
-import { LAST_LANG, log } from "./config.mjs";
+// 记 by:"auto"：用户改名都能盖过它；问回来时已经有人起了名就不写。失败了这次网关运行内不再试。
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { CFG, LAST_LANG, PATHS, log, tz } from "./config.mjs";
+import { ucPending } from "./userconf.mjs";
 import { SETTINGS } from "./settings-store.mjs";
-import { PROVIDER } from "./providers.mjs";
+import { agyCmd, agyEnv, claudeBlocked, isGeminiApiKey, killTree, stripAgyGlog } from "./claude.mjs";
+import { ACP_PROTOCOL_VERSION, createAcpClient, withAgySettingsLock } from "./acp.mjs";
+import { PROVIDER, hasAcpKeyChannel, keyOf } from "./providers.mjs";
 import { cachedModels } from "./models.mjs";
 import { NAMES, findSessionFile } from "./sessions.mjs";
 import { lineageRecord } from "./lineage.mjs";
 import { archiveDb } from "./archive-store.mjs";
 import { fileChapter } from "./archive.mjs";
 import { validateTitle } from "./archive-core.mjs";
-import { _promptsFrom, ask, parseTitles, userPrompt } from "./backfill.mjs";
-import fs from "node:fs";
 import { isInjected } from "./integrity.mjs";
 
-const REPLY_HEAD = 700, REPLY_TAIL = 500, SCAN = 4 << 20, LINE_CAP = 1 << 20, CHUNK = 256 << 10;
+const REPLY_HEAD = 700, REPLY_TAIL = 500, SCAN = 4 << 20, LINE_CAP = 1 << 20, CHUNK = 256 << 10, OPEN_MAX = 1600;
+const AGY_ARG_HARD_CAP = 120 * 1024;
+const WORK = path.join(CFG.home, ".cache", "ccapp-autotitle");
 const TRIED = new Set();   // 每个会话只试一次（网关重启后清空无妨：有题名的会被下面的判断挡住）
 const titled = (sid) => !!(NAMES[sid] || archiveDb().sessions[sid]?.title);
 const textOf = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.filter((x) => x && x.type === "text").map((x) => x.text).join("\n") : "");
+const zh = () => /^zh/i.test(LAST_LANG);
+const LANG_NAME = { en: "English", es: "Spanish", fr: "French", ru: "Russian", ar: "Arabic", ja: "Japanese", ko: "Korean", id: "Indonesian" };
+const langName = (l) => (/^zh-(Hant|TW|HK)/i.test(l) ? "Traditional Chinese" : LANG_NAME[String(l).slice(0, 2)] || "English");
+
+export function trimUtf8Bytes(s, maxBytes) {
+  const str = String(s || "");
+  const buf = Buffer.from(str, "utf8");
+  if (buf.length <= maxBytes) return str;
+  let end = Math.max(0, maxBytes);
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+  return buf.subarray(0, end).toString("utf8");
+}
+
+async function readLines(file, a, b) {
+  const fh = await fs.promises.open(file, "r");
+  try {
+    const buf = Buffer.alloc(Math.max(0, b - a));
+    const { bytesRead } = await fh.read(buf, 0, buf.length, a);
+    const lines = buf.subarray(0, bytesRead).toString("utf8").split("\n");
+    if (a > 0) lines.shift();
+    lines.pop();
+    return lines;
+  } finally { await fh.close(); }
+}
+
+/** 从 off 往后这一章里用户的提问：开头几句 + 末尾几句（大章只读头尾各 3 MB） */
+async function promptsFrom(file, off) {
+  const size = fs.statSync(file).size, W = 3 << 20;
+  const parts = size - off > 2 * W ? [[off, off + W], [size - W, size]] : [[off, size]];
+  const qs = [];
+  for (const [a, b] of parts) {
+    for (const s of await readLines(file, a, b)) {
+      if (!s.includes('"type":"user"') || s.includes('"tool_result"') || s.includes('"isCompactSummary":true') || s.includes('"isMeta":true')) continue;
+      let e; try { e = JSON.parse(s); } catch { continue; }
+      if (e.type !== "user" || e.isSidechain) continue;
+      const t = textOf(e.message && e.message.content).trim();
+      if (!t || isInjected(t) || t.startsWith("Caveat:")) continue;
+      qs.push(t.replace(/\s+/g, " ").slice(0, 160));
+    }
+  }
+  const pick = qs.length > 10 ? [...qs.slice(0, 5), "…", ...qs.slice(-5)] : qs;
+  let out = pick.map((q) => "- " + q).join("\n");
+  if (out.length > OPEN_MAX) out = out.slice(0, OPEN_MAX) + "…";
+  return out;
+}
+
+export function systemPrompt() {
+  return zh()
+    ? `你给编程助手 App 里的会话章节起题名。给你这一章里用户的提问和助手第一轮回答的节选。
+题名规则：说清这一章干了什么事，用动宾结构（如「补齐 9 家厂商官方接口」「排查终端密钥 401」）；不超过 20 个字；用中文，专有名词、版本号、命令名照原样；不写问候语、日期、「对话」「会话」「讨论」这类空泛词、emoji，结尾不加标点。
+只输出一个 JSON 对象，键是章号，值是题名，例如 {"1":"实现脉络页地图"}。不要别的文字。`
+    : `You title chapters of sessions in a coding-assistant app from the user's prompts and an excerpt of the assistant's reply.
+Title rules: say what was done in this chapter as a verb phrase ("Add official endpoints for 9 vendors", "Debug terminal key 401"); at most 60 characters; write in ${langName(LAST_LANG)}; keep product names, versions and commands as-is; no greetings, dates, vague words like "chat"/"session"/"discussion", emoji, or trailing punctuation.
+Output only one JSON object mapping chapter number to title, e.g. {"1":"Build the lineage map"}. No other text.`;
+}
+
+export function userPrompt(sessTitle, items, fix) {
+  const head = zh() ? `会话：${sessTitle || "（无题）"}\n下面是要起题名的章。` : `Session: ${sessTitle || "(untitled)"}\nChapters to title:`;
+  const body = items.map((it) => {
+    const label = zh() ? `【第 ${it.n} 章】` : `[Chapter ${it.n}]`;
+    const prev = it.prev ? (zh() ? `上一章题名：${it.prev}\n` : `Previous chapter title: ${it.prev}\n`) : "";
+    const kind = zh() ? "这一章用户的提问：" : "User prompts in this chapter:";
+    const bad = fix && fix[it.n] ? (zh() ? `\n上次起的「${fix[it.n].title}」不合格：${fix[it.n].errors.join("；")}` : `\nLast attempt "${fix[it.n].title}" was rejected: ${fix[it.n].errors.join("; ")}`) : "";
+    const reply = it.reply ? (zh() ? "\n助手的回答（节选）：\n" : "\nAssistant's reply (excerpt):\n") + it.reply : "";
+    return `${label}\n${prev}${kind}\n${it.src}${reply}${bad}`;
+  }).join("\n\n");
+  return head + "\n\n" + body;
+}
+
+/** 模型回的文字 → { 章号: 题名 } */
+export function parseTitles(text) {
+  const s = String(text || ""), a = s.indexOf("{"), b = s.lastIndexOf("}");
+  if (a < 0 || b <= a) return {};
+  try {
+    const o = JSON.parse(s.slice(a, b + 1)), out = {};
+    for (const [k, v] of Object.entries(o)) if (/^\d+$/.test(k) && typeof v === "string") out[Number(k)] = v;
+    return out;
+  } catch { return {}; }
+}
+
+let AGY_PRINT_INELIGIBLE = false;
+const isEligibilityErr = (msg) => /Eligibility check failed|not currently available in your location|Account ineligible/i.test(String(msg || ""));
+
+/** 轻量一次性 agy acp 问答（无工具权限、不入常驻池）：当 agy -p 受 OAuth 地区资格检查拦住时自动回退 */
+async function askViaAcpOneShot(agyPrompt, { provider: P, model }) {
+  const bin = PATHS.agy;
+  if (!bin || !fs.existsSync(bin)) return { error: tz("Antigravity CLI (agy) 未安装。到 设置 → 更新 里点「安装」即可。") };
+  let chunks = "", fullMsg = "", tin = 0, tout = 0, client = null;
+  let timer = null;
+  try {
+    client = createAcpClient({
+      bin,
+      args: ["acp"],
+      cwd: WORK,
+      env: agyEnv({ model: model || "", provider: P }),
+      onNotification: (method, params) => {
+        if (method !== "session/update") return;
+        const u = params?.update;
+        if (!u || typeof u !== "object") return;
+        if (u.sessionUpdate === "agent_message_chunk") {
+          const t = typeof u.content === "string" ? u.content : (u.content?.type === "text" ? String(u.content.text || "") : "");
+          if (t) chunks += t;
+        } else if (u.sessionUpdate === "agent_message") {
+          const t = typeof u.content === "string" ? u.content : (u.content?.type === "text" ? String(u.content.text || "") : "");
+          if (t) fullMsg = t;
+        } else if (u.sessionUpdate === "usage_update") {
+          const raw = u.usage || u;
+          const inp = Number(raw.inputTokens ?? raw.input_tokens ?? 0) || 0;
+          const cached = Number(raw.cachedReadTokens ?? raw.cache_read_input_tokens ?? 0) || 0;
+          const outT = Number(raw.outputTokens ?? raw.output_tokens ?? 0) || 0;
+          if (inp + cached > tin) tin = inp + cached;
+          if (outT > tout) tout = outT;
+        }
+      },
+      onRequest: async (method, params) => {
+        if (method === "session/request_permission") {
+          const opts = Array.isArray(params?.options) ? params.options : [];
+          const rej = opts.find((x) => /reject|deny|cancel/i.test(String(x?.kind || x?.optionId || "")));
+          return rej ? { outcome: { outcome: "selected", optionId: rej.optionId } } : { outcome: { outcome: "cancelled" } };
+        }
+        return {};
+      },
+    });
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        try { killTree(client.child); } catch {}
+        try { client.close(); } catch {}
+        reject(new Error("timeout"));
+      }, 180000);
+      timer.unref?.();
+    });
+    const run = async () => {
+      const initRes = await client.request("initialize", {
+        protocolVersion: ACP_PROTOCOL_VERSION,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: "hachimia", version: process.env.CCAPP_APP_VERSION || "0.1.0" },
+      }, 30000);
+      const key = keyOf(P);
+      const authType = P?.authType || (isGeminiApiKey(P, key) ? "gemini-api-key" : (P?.login ? "oauth-personal" : ""));
+      const authMethods = Array.isArray(initRes?.authMethods) ? initRes.authMethods : [];
+      if (authType && authMethods.some((m) => m.id === authType)) {
+        const authParams = { methodId: authType };
+        if (authType === "gemini-api-key" && key) authParams._meta = { "api-key": key };
+        try { await client.request("authenticate", authParams, 20000); }
+        catch (e) {
+          if (!/already (authenticated|authorized|logged in|signed in)|authentication (not required|not needed)/i.test(e.message || "")) throw e;
+        }
+      }
+      const sessRes = await client.request("session/new", { cwd: WORK, mcpServers: [] }, 30000);
+      const sid = sessRes?.sessionId;
+      if (!sid) throw new Error("ACP session/new returned no sessionId");
+      if (model) {
+        const cfgOpts = Array.isArray(sessRes?.configOptions) ? sessRes.configOptions : [];
+        const mOpt = cfgOpts.find((c) => c && (c.id === "model" || c.category === "model"));
+        const configId = mOpt?.id || "model";
+        try { await client.request("session/set_config_option", { sessionId: sid, configId, value: model }, 10000); } catch {}
+      }
+      const pr = await client.request("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: agyPrompt }] }, 150000);
+      const pu = pr?.usage || {};
+      if (!tin) tin = (Number(pu.inputTokens ?? pu.input_tokens ?? 0) || 0) + (Number(pu.cachedReadTokens ?? pu.cache_read_input_tokens ?? 0) || 0);
+      if (!tout) tout = Number(pu.outputTokens ?? pu.output_tokens ?? 0) || 0;
+      const text = (fullMsg || chunks).trim();
+      return text ? { text, tin, tout } : { error: stripAgyGlog(client.stderr).slice(-300) || "no output" };
+    };
+    return await Promise.race([run(), timeoutPromise]);
+  } catch (e) {
+    return { error: String(e?.message || e || "acp error").slice(0, 300) };
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (client) {
+      try { client.close(); } catch {}
+      try { killTree(client.child); } catch {}
+    }
+  }
+}
+
+/** 问一次：走对话那家的接口和型号，不留记录、不给工具 */
+export async function ask(prompt, o = {}) {
+  if (ucPending(null)) return { error: tz("Antigravity CLI 的用户级配置有改动还没确认。先发一条消息，在弹出的卡片里确认后再试。") };
+  const blocked = await claudeBlocked();
+  if (blocked) return { error: blocked };
+  const P = o.provider || PROVIDER;
+  if (!hasAcpKeyChannel(P)) {
+    return { error: tz("该接口在 Antigravity 下暂不支持：Antigravity CLI 没有通用第三方 API Key 通道。请声明 protocol:\"gemini\"（端点须讲 Gemini 协议），或换用 Gemini / 订阅登录厂商。") };
+  }
+  fs.mkdirSync(WORK, { recursive: true });
+  const rawAgyPrompt = `${systemPrompt()}\n\n${prompt}`;
+  const agyPrompt = Buffer.byteLength(`-p=${rawAgyPrompt}`, "utf8") > AGY_ARG_HARD_CAP
+    ? trimUtf8Bytes(rawAgyPrompt, AGY_ARG_HARD_CAP - 3)
+    : rawAgyPrompt;
+  if (AGY_PRINT_INELIGIBLE && P?.login) {
+    return askViaAcpOneShot(agyPrompt, { provider: P, model: o.model || "" });
+  }
+  const printRes = await new Promise((resolve) => {
+    const [cmd, args] = agyCmd(["--output-format", "json", "--disable-slash-commands", ...(o.model ? ["--model", o.model] : []), `-p=${agyPrompt}`]);
+    withAgySettingsLock(async () => {
+      const env = o.provider ? agyEnv({ model: o.model || "", provider: P }) : agyEnv();
+      const child = spawn(cmd, args, { cwd: WORK, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+      let out = "", err = "", done = false;
+      const fin = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
+      const timer = setTimeout(() => { killTree(child); fin({ error: "timeout" }); }, 240000);
+      child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (d) => { out += d; });
+      child.stderr.on("data", (d) => { err += d; });
+      child.on("error", (e) => fin({ error: e.message }));
+      child.on("close", (code) => {
+        const cleanOut = stripAgyGlog(out), cleanErr = stripAgyGlog(err);
+        let j = null;
+        try { j = JSON.parse(cleanOut); } catch {}
+        if (!j) {
+          for (const l of cleanOut.split("\n").reverse()) {
+            if (!l.trim()) continue;
+            try { j = JSON.parse(l); break; } catch {}
+          }
+        }
+        const has = (k) => Object.prototype.hasOwnProperty.call(j, k);
+        if (j && typeof j === "object" && !Array.isArray(j) && (j.is_error || j.error || j.status === "ERROR" || has("result") || has("response") || has("text") || has("content"))) {
+          if (j.is_error || j.error || j.status === "ERROR") {
+            return fin({ error: String(j.result || j.error?.message || j.error || j.subtype || "error").slice(0, 300) });
+          }
+          const txt = typeof j.result === "string" ? j.result
+            : (typeof j.response === "string" ? j.response : (typeof j.text === "string" ? j.text : (typeof j.content === "string" ? j.content : "")));
+          const u = j.usage || j.stats || {};
+          return fin({
+            text: txt,
+            tin: (u.input_tokens || u.inputTokens || 0) + (u.cache_read_tokens || u.cache_read_input_tokens || u.cachedContentTokenCount || 0) + (u.cache_creation_input_tokens || 0),
+            tout: u.output_tokens || u.outputTokens || 0,
+          });
+        }
+        if (code === 0 && cleanOut) return fin({ text: cleanOut, tin: 0, tout: 0 });
+        return fin({ error: (cleanErr || cleanOut).trim().slice(-300) || "no output" });
+      });
+    });
+  });
+  if (printRes?.error && isEligibilityErr(printRes.error)) {
+    if (P?.login) AGY_PRINT_INELIGIBLE = true;
+    log("[autotitle] agy -p 触发地区资格限制，自动改走一次性 agy acp 通道");
+    return askViaAcpOneShot(agyPrompt, { provider: P, model: o.model || "" });
+  }
+  return printRes;
+}
 
 /** 文件开头 SCAN 字节逐行回调（异步按块读、块间让出事件循环；超过 LINE_CAP 的行不拼出来，直接跳过——
  *  第一轮里几 MB 的工具输出很常见，起名用不着它）。fn 返回 false 停 */
@@ -79,10 +325,10 @@ export function autoTitle(sid, P, model) {
 
 async function run(sid, P, model) {
   const rec = await lineageRecord(sid);
-  if (!rec || rec.compacts.length || rec.turns > 2) return;   // 只管刚开头的会话；压缩过的由对话里的模型按章建档
+  if (!rec || rec.compacts.length || rec.turns > 2) return;   // 只管刚开头的会话
   const found = findSessionFile(sid);
   if (!found) return;
-  const q = await _promptsFrom(found.file, 0);
+  const q = await promptsFrom(found.file, 0);
   if (!q) return;
   const reply = await firstReply(found.file).catch(() => "");
   // 指定的型号得在这家现在的清单里：换了全局接口后，旧值别带给新那家（撞名就会用一个没给它选过的型号计费 —— v0515 复核低-3）
@@ -93,7 +339,7 @@ async function run(sid, P, model) {
   for (let round = 0; round < 2; round++) {
     const r = await ask(userPrompt("", [item], fix), { provider: P, model: m });
     if (r.error) { log("自动起名调用失败：" + r.error); return; }
-    if (titled(sid)) return;   // 问的时候 AI 建了档或用户改了名
+    if (titled(sid)) return;   // 问的时候用户改了名
     const got = parseTitles(r.text)[1];
     const v = validateTitle(got, LAST_LANG);
     if (v.ok) {
@@ -104,4 +350,4 @@ async function run(sid, P, model) {
     fix = { 1: { title: got || "", errors: v.errors } };
   }
 }
-export { firstReply as _firstReply };   // 测试用
+export { firstReply as _firstReply, promptsFrom as _promptsFrom };   // 测试用

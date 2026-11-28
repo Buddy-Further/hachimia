@@ -37,13 +37,8 @@ test("W3-F1..W3-F4: acp restrictMode/coldInit 取消 + reconcile .agy-uninstalle
 });
 
 // ── C-08.1..C-08.4: hachimia 前端 SPA 断链与 ACP 实时态适配 ────────────────
-test("C-08.1..C-08.3: 脉络导览 ensureLinMap + pageOn 遮挡守卫 + 扩展页筛选与折叠委托", () => {
-  const tour = readRepo("gateway/web/app/18c-lineage-tour.js");
-  assert.match(tour, /let tourRequest\s*=\s*0/);
-  assert.match(tour, /async function openTour\(\)/);
-  assert.match(tour, /await ensureLinMap\(\)/);
-  assert.match(tour, /data-a="retry"/);
-  assert.match(tour, /tourRequest\+\+/);
+test("C-08.2..C-08.3: 已清理 18c-lineage-tour.js + pageOn 遮挡守卫 + 扩展页筛选与折叠委托", () => {
+  assert.equal(fs.existsSync(path.join(REPO, "gateway/web/app/18c-lineage-tour.js")), false);
 
   const nav = readRepo("gateway/web/app/13-nav-menus.js");
   assert.match(nav, /function pageOn\(name\)\s*\{\s*return !document\.hidden && \(name === "settings" \? setOpen : !setOpen && curPage === name && !\$?\("pages"\)\.classList\.contains\("hidden"\)\);\s*\}/);

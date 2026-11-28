@@ -134,7 +134,6 @@ test("C-01.4: run.mjs ACP 主流程接线核验（neutralizeMarkers、SPOOF_NOTE
   assert.match(seg, /sealSessionAsync/);
   assert.match(seg, /neutralizeMarkers\(message\)/);
   assert.match(seg, /SPOOF_NOTE/);
-  assert.match(seg, /archiveHint\(run\.sessionId\)/);
   assert.match(seg, /refNote\(cleanMsg/);
   assert.match(seg, /autoTitle\(run\.sessionId/);
   assert.match(seg, /CCAPP_PRIV_SESS/);

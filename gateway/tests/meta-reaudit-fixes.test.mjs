@@ -179,9 +179,9 @@ test("P1 MIGRATED_ONCE 门禁收口：noteAcpInit 清洗旧 local/anthropic pin�
   assert.equal(st, 400, "POST /api/session-model 须拒绝隐藏的 anthropic 预设");
 });
 
-test("P1 backfill.mjs ask() 遇 agy -p Eligibility check failed 时自动回退一次性 agy acp 且拒绝所有工具权限", async () => {
+test("P1 autotitle.mjs ask() 遇 agy -p Eligibility check failed 时自动回退一次性 agy acp 且拒绝所有工具权限", async () => {
   const { PATHS } = await import("../gw/config.mjs");
-  const { ask } = await import("../gw/backfill.mjs");
+  const { ask } = await import("../gw/autotitle.mjs");
   const tmp = fs.mkdtempSync(path.join(process.env.CCAPP_TMP, "meta-backfill-acp-"));
   const fakeAgy = path.join(tmp, "fake-agy.mjs");
   // 同时模拟：-p 模式报 Eligibility check failed；acp 模式先尝试要一次工具权限（须被拒），再吐 JSON 标题
@@ -220,7 +220,7 @@ rl.on("line", (line) => {
     const r = await ask("test prompt", { provider: { id: "antigravity", login: true, nativeModels: true }, model: "gemini-4-neon" });
     if (r.error && /EACCES|Permission denied/i.test(r.error)) {
       // Android targetSdk 36 W^X 不允许直接执行临时目录脚本，改为静态断言验证回退逻辑完整存在
-      const src = fs.readFileSync(path.join(ROOT, "gateway/gw/backfill.mjs"), "utf8");
+      const src = fs.readFileSync(path.join(ROOT, "gateway/gw/autotitle.mjs"), "utf8");
       assert.match(src, /isEligibilityErr\(printRes\.error\)/);
       assert.match(src, /askViaAcpOneShot\(agyPrompt/);
       return;

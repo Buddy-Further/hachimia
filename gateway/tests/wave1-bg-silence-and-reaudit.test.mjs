@@ -551,7 +551,7 @@ test("专项2 P0运行时：sealed()=true 时改写 ~/.gemini/antigravity-cli/GE
       const { onPublish } = await import(${JSON.stringify(path.join(GW, "bus.mjs"))});
       const { ucKeep, ucPending } = await import(${JSON.stringify(path.join(GW, "userconf.mjs"))});
       const { startRun } = await import(${JSON.stringify(path.join(GW, "run.mjs"))});
-      const { ask } = await import(${JSON.stringify(path.join(GW, "backfill.mjs"))});
+      const { ask } = await import(${JSON.stringify(path.join(GW, "autotitle.mjs"))});
 
       _setSealed(true);
       ucKeep(ucPending(null)?.rels || []);

@@ -8,7 +8,6 @@ import crypto from "node:crypto";
 import { resolveAcpToolName, translateAcpUpdate } from "../gw/acp.mjs";
 import { permView } from "../gw/queue.mjs";
 import { pathWatch } from "../gw/pathnote.mjs";
-import { chapterProfile, turnDetail } from "../gw/profile.mjs";
 
 const readWeb = (rel) => fs.readFileSync(new URL("../web/" + rel, import.meta.url), "utf8");
 
@@ -268,7 +267,7 @@ test("权限卡、底部权限条、子代理步骤与 style.css 同步单行省
   assert.match(permBar.innerHTML, /<b>run_command<\/b>/);
 });
 
-test("permView、pathnote、profile 对 ACP 工具名与字段全适配", async () => {
+test("permView 与 pathnote 对 ACP 工具名与字段全适配", async () => {
   // 1. permView 截断大字段 Content / CodeContent / ReplacementChunks
   const big = "x\n".repeat(40000);
   const pv = permView({
@@ -299,34 +298,4 @@ test("permView、pathnote、profile 对 ACP 工具名与字段全适配", async 
     },
   });
   assert.deepEqual(pw.lazy().map((x) => x.said), ["foo.js"]);
-
-  // 4. profile.mjs 归并历史原始命令 tool_use.name
-  const sid = crypto.randomUUID();
-  const pdir = path.join(process.env.CCAPP_HOME, ".claude", "projects", "-prof-acp");
-  fs.mkdirSync(pdir, { recursive: true });
-  const t0 = Date.parse("2026-11-27T00:00:00Z");
-  const iso = (s) => new Date(t0 + s * 1000).toISOString();
-  const f = path.join(pdir, `${sid}.jsonl`);
-  fs.writeFileSync(f, [
-    { type: "user", uuid: crypto.randomUUID(), sessionId: sid, timestamp: iso(0), message: { role: "user", content: "检查代码" } },
-    {
-      type: "assistant",
-      uuid: crypto.randomUUID(),
-      sessionId: sid,
-      timestamp: iso(2),
-      message: {
-        role: "assistant",
-        content: [
-          { type: "tool_use", id: "c1", name: "ls -la /data/user/0/ha.chi.mia/files/home/workspace", input: { CommandLine: "ls -la /data/user/0/ha.chi.mia/files/home/workspace", toolSummary: "List workspace" } },
-          { type: "tool_use", id: "c2", name: "Edit /data/foo.js", input: { TargetFile: "/data/foo.js", TargetContent: "a", ReplacementContent: "b" } },
-        ],
-      },
-    },
-    { type: "user", uuid: crypto.randomUUID(), sessionId: sid, timestamp: iso(4), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "c1", content: "ok" }, { type: "tool_result", tool_use_id: "c2", content: "ok" }] } },
-    { type: "assistant", uuid: crypto.randomUUID(), sessionId: sid, timestamp: iso(5), message: { role: "assistant", content: [{ type: "text", text: "完成" }] } },
-  ].map((x) => JSON.stringify(x)).join("\n") + "\n");
-  const ch = await chapterProfile(sid, 1);
-  assert.deepEqual(ch.turns[0].top, [["run_command", 1], ["edit_file", 1]]);
-  const det = await turnDetail(sid, ch.turns[0].off, ch.turns[0].end);
-  assert.deepEqual(det.main.map((s) => [s.name, s.label]), [["run_command", "List workspace"], ["edit_file", "/data/foo.js"]]);
 });

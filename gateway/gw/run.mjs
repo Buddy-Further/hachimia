@@ -16,7 +16,6 @@ import { LOCAL_CMD_RE, handleLocalCommand } from "./modelcmd.mjs";
 import { latestContextTokens } from "./transcript.mjs";
 import { deviceMcpAcpServer, privCall, usageAdd, usageIsPrompt } from "./usage.mjs";
 import { effectiveAutoCompact } from "./stream.mjs";
-import { archiveHint } from "./archive.mjs";
 import { autoTitle } from "./autotitle.mjs";
 import { takeAgentNote, putAgentNote, onShared, privateAgentsBase } from "./agents.mjs";
 import { findSessionFile, isSessionRewinding, peekSession } from "./sessions.mjs";
@@ -641,9 +640,8 @@ export async function startRun(item) {
       const ucN = back.uc = run.unattended ? "" : ucTakeNote();
       const agentN = takeAgentNote(run.cwd, run.sessionId);
       if (agentN) back.agent.push(agentN);
-      const arch = await archiveHint(run.sessionId).catch(() => null);
       const refN = await refNote(cleanMsg, run.sessionId).catch((e) => { log("档号引用失败: " + e.message); return ""; });
-      const notes = [isSpoofed ? SPOOF_NOTE : "", tamperN, ucN, integNote, arch?.note, back.path, refN, agentN].filter(Boolean);
+      const notes = [isSpoofed ? SPOOF_NOTE : "", tamperN, ucN, integNote, back.path, refN, agentN].filter(Boolean);
       if (notes.length) acpPrompt = `${acpPrompt}\n\n<system-reminder>\n${notes.join("\n\n")}\n</system-reminder>`;
     }
   }

@@ -17,7 +17,6 @@ import {
 import { routeRun } from "../gw/run.mjs";
 import { RUNS } from "../gw/runs.mjs";
 import { NEXT } from "../gw/http.mjs";
-import { chapterProfile } from "../gw/profile.mjs";
 import { registryFlockFixture } from "./fixtures/registry-flock.mjs";
 
 const readWeb = (rel) => fs.readFileSync(new URL("../web/" + rel, import.meta.url), "utf8");
@@ -356,38 +355,6 @@ test("6.5 / 6.6 / 6.7: 归一化工具名、noteWrote 路径字段、ToolBlock.s
   assert.equal(boxCaps.toolPerm("multi_replace_file_content", "acceptEdits", emptyRules), "allow");
   assert.equal(boxCaps.toolPerm("replace_file_content", "plan", emptyRules), "deny");
   assert.equal(boxCaps.toolPerm("multi_replace_file_content", "plan", emptyRules), "deny");
-});
-
-test("6.8: profile.mjs chapterProfile 对 >2MiB assistant 行也归一化 toolNameOf 并统计 agents", async () => {
-  const sid = crypto.randomUUID();
-  const pdir = path.join(process.env.CCAPP_HOME, ".claude", "projects", "-prof-bigline");
-  fs.mkdirSync(pdir, { recursive: true });
-  const t0 = Date.parse("2026-11-27T01:00:00Z");
-  const iso = (s) => new Date(t0 + s * 1000).toISOString();
-  const bigPad = "x".repeat(2200000);
-  const f = path.join(pdir, `${sid}.jsonl`);
-  fs.writeFileSync(f, [
-    JSON.stringify({ type: "user", uuid: crypto.randomUUID(), sessionId: sid, timestamp: iso(0), message: { role: "user", content: "跑个大工具" } }),
-    JSON.stringify({
-      type: "assistant",
-      uuid: crypto.randomUUID(),
-      sessionId: sid,
-      timestamp: iso(1),
-      message: { role: "assistant", content: [{ type: "tool_use", id: "big-ag-1", name: "Run invoke_subagent", input: { TypeName: "research", Prompt: bigPad } }] },
-    }),
-    JSON.stringify({
-      type: "assistant",
-      uuid: crypto.randomUUID(),
-      sessionId: sid,
-      timestamp: iso(2),
-      message: { role: "assistant", content: [{ type: "tool_use", id: "big-cmd-1", name: "run_command echo hello", input: { CommandLine: bigPad } }] },
-    }),
-  ].join("\n") + "\n");
-
-  const ch = await chapterProfile(sid, 1);
-  assert.equal(ch.turns.length, 1);
-  assert.equal(ch.turns[0].agents, 1);
-  assert.deepEqual(ch.turns[0].top, [["invoke_subagent", 1], ["run_command", 1]]);
 });
 
 test("8.4: registry-flock fixture 兼容父级软链目录（如 Android /data/user/0 -> /data/data）且仍拒绝越界软链", () => {

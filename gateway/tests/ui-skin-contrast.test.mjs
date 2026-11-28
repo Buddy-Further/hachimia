@@ -117,7 +117,7 @@ test("五套外观 × 深浅两档：主按钮 / 危险按钮 / 上下文条全�
       expectContrast("#ctxbar.warn (#111 / --ctx-warn)", "#111111", v["--ctx-warn"], 4.5);
       expectContrast("#ctxbar.danger (#111 / --ctx-err)", "#111111", v["--ctx-err"], 4.5);
       if (skin === "zhuyue") {
-        expectContrast(".lt-panel button.pri (--zy-on-blue / --zy-blue)", v["--zy-on-blue"], v["--zy-blue"], 4.5);
+        expectContrast("zhuyue (--zy-on-blue / --zy-blue)", v["--zy-on-blue"], v["--zy-blue"], 4.5);
       }
     }
   }
@@ -154,9 +154,8 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.match(bd[1], /background:var\(--err-bg\)/);
   assert.match(bd[1], /border:1px solid var\(--err-line\)/);
 
-  // 3. .btn.danger-fill 和 .lt-panel button.pri 不再写死 #fff（逐月保留品牌蓝 + --zy-on-blue）
+  // 3. .btn.danger-fill 不再写死 #fff；逐月保留品牌蓝 + --zy-on-blue
   assert.match(css, /\.btn\.danger-fill\{background:var\(--err-btn\);color:var\(--on-err\)\}/);
-  assert.match(css, /\.lt-panel \.lt-btns button\.pri\{background:var\(--zy-blue,var\(--accent-btn\)\);border-color:transparent;color:var\(--zy-on-blue,var\(--on-accent\)\)\}/);
   assert.ok(themeSrc.includes("--zy-on-blue:${on}"), "自定义强调色应同步覆盖 --zy-on-blue");
 
   // 4. #fs-multi.on 用 --accent-btn 而非低对比度的 --accent

@@ -184,47 +184,6 @@ test("同值 set 保留缓存；原地修改、筛选使缓存失效；同日 no
   assert.equal(f.pts.size, 1); assert.ok(f.drag); assert.ok(f.pinch);
 });
 
-test("snapshot 独立计算完整几何，先读继承样式再固化，不改活地图缓存", () => {
-  const AX = { width: 2000 }, L = { height: 500 }, geo = { k: 1, key: "live", AX, L };
-  const st = { dead: false, model: {}, vis: [{}], mode: "map", k: 0.5, key: "live", geo, AX, L };
-  const events = [], removed = [], parts = [];
-  const element = name => {
-    const attrs = new Map([["class", "lm-track"], ["data-lineage-id", name], ["stroke", "var(--lm-stroke)"]]);
-    const node = { name, style: {}, hasAttribute: key => attrs.has(key), remove: () => removed.push(name),
-      setAttribute(key, value) { events.push("write:" + name); attrs.set(key, value); }, removeAttribute: key => attrs.delete(key),
-      get attributes() { return [...attrs].map(([name]) => ({ name })); },
-      serialize: () => "<path " + [...attrs].map(([name, value]) => `${name}="${value}"`).join(" ") + "/>" };
-    return node;
-  };
-  parts.push(element("parent"), element("child"), element("axis"));
-  const hidden = element("hidden-read"), picked = element("picked"), early = element("early-read");
-  hidden.style.display = "none"; picked.hasAttribute = name => name === "data-picked";
-  const box = { style: {}, html: "", set innerHTML(value) { this.html = value; },
-    querySelectorAll(selector) { assert.ok(["[data-picked],[data-read]", "svg *"].includes(selector)); return selector === "svg *" ? parts : [hidden, picked, early]; },
-    querySelector(selector) {
-      if (selector === ".lm-main svg") return { childNodes: parts.slice(0, 2) };
-      if (selector === ".lm-axis svg") return { childNodes: parts.slice(2) };
-      assert.equal(selector, ".lm-band > div"); return { band: true };
-    }, remove() { removed.push("box"); } };
-  let build = 0, sceneGeo;
-  const context = { st, document: { createElement: () => box, body: {} }, root: { appendChild(node) { assert.equal(node, box); } },
-    buildAxis(k) { build++; return { k, width: 1000, Xn: () => 900 }; }, layout: () => ({ height: 700, bandY: [{ key: "a", y: 44 }] }),
-    scene(k, pick, selected, value) { assert.equal(k, 0.5); assert.equal(pick, null); assert.equal(selected, null); sceneGeo = value;
-      return { W: 1000, H: 700, L: value.L, g: [], lines: ["<path/>"], labels: ["<text>all nodes</text>"], ax: [], hits: ["FORBIDDEN_HIT"] }; },
-    getComputedStyle(node) { if (parts.includes(node)) events.push("read:" + node.name); return { color: "rgb(10, 20, 30)", fontFamily: "sans-serif", fontSize: "12px", fontWeight: "500", backgroundColor: "rgb(255, 255, 255)", getPropertyValue: () => "rgb(10, 20, 30)" }; },
-    XMLSerializer: class { serializeToString(node) { return node.serialize(); } }, bandName: () => "Band A", esc: value => String(value), t: value => value };
-  vm.runInNewContext(take("    function geometry(", "    function tones(") + take("    function snapshot(", "    // ── 卡片") + "this.snapshot = snapshot;", context);
-  const result = context.snapshot({ foot: "Export" });
-  assert.equal(build, 1); assert.notEqual(sceneGeo, geo);
-  assert.equal(st.geo, geo); assert.equal(st.AX, AX); assert.equal(st.L, L);
-  assert.equal(result.W, 1000); assert.equal(result.H, 734);
-  assert.ok(box.html.includes("all nodes")); assert.ok(!box.html.includes("FORBIDDEN_HIT"));
-  assert.deepEqual(events.slice(0, 3), ["read:parent", "read:child", "read:axis"]);
-  assert.deepEqual(removed, ["hidden-read", "picked", "box"]);
-  assert.ok(result.svg.includes("Band A") && result.svg.includes("Export"));
-  assert.ok(!result.svg.includes("var(") && !result.svg.includes("data-lineage-id") && !result.svg.includes("class="));
-});
-
 test("同一帧合并绘制请求，销毁后不再排新帧", () => {
   const jobs = [], st = { dead: false, frame: 0 }; let placements = 0;
   const context = { st, requestAnimationFrame: fn => { jobs.push(fn); return jobs.length; }, place() { placements++; } };

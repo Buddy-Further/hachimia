@@ -55,7 +55,6 @@ rm -rf "$A/assets/app"; mkdir -p "$A/assets/app/web" "$A/assets/app/scripts" "$A
 cp "$SRC/server.mjs" "$A/assets/app/"
 cp "$SRC/boot.mjs" "$A/assets/app/"      # 网关引导：应用从安装包里读出来经 -e 交给 node（安全 5，见 gateway/boot.mjs）
 mkdir -p "$A/assets/app/gw"; cp "$SRC/gw/"*.mjs "$A/assets/app/gw/"     # 网关的各功能模块
-mkdir -p "$A/assets/app/archive"; cp "$SRC/archive/"* "$A/assets/app/archive/"   # 建档规范与交档命令（脉络，见 gw/archive.mjs）
 mkdir -p "$A/assets/app/guard"; cp "$SRC/guard/"* "$A/assets/app/guard/"       # 敏感操作再确认的钩子（见 gw/claude.mjs guardHooks）
 for f in "$SRC/web/"*; do case "$f" in *.bak*) ;; *) cp -R "$f" "$A/assets/app/web/";; esac; done
 cp "$A/assets/scripts/"* "$A/assets/app/scripts/"
@@ -118,7 +117,7 @@ TAG=$( (
   {
     printf '%s\0' \
       "$A/assets/app/server.mjs" "$A/assets/app/boot.mjs" "$A/assets/app/gw/"* \
-      "$A/assets/app/archive/"* "$A/assets/app/guard/"* "$A/assets/app/TOOLS.md"
+      "$A/assets/app/guard/"* "$A/assets/app/TOOLS.md"
     find "$A/assets/app/web" -type f -print0 | LC_ALL=C sort -z
     printf '%s\0' \
       "$A/assets/app/scripts/"* "$A/assets/app/bin/"* "$A/assets/app/pre/"* \

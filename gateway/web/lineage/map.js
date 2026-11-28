@@ -415,44 +415,6 @@
       delete text._zoom;   // x 变了，place 的缩放键作废，下帧重算反缩放
     }
 
-    // ── 导出（规划书 §4 阶段 4）：整张图（不带选中、不带热区）画成独立的 SVG。
-    // 颜色、字号这些靠样式表给的东西，先在页面里离屏摆一份读出计算后的值，逐个写进元素自己的 style —— 拿出去单独打开也是这个样子
-    function snapshot(o = {}) {
-      if (st.dead || !st.model || !st.vis.length) return null;
-      const k = st.mode === "map" ? st.k : 1;
-      const geo = geometry(k, false);
-      const S = scene(k, null, null, geo);
-      // 「现在」线单独维护（见 drawNow），导出图里照旧带上
-      const xn = geo.AX.Xn();
-      S.g.push(`<line x1="${xn}" y1="28" x2="${xn}" y2="${S.H}" class="lm-nowline"/>`);
-      S.ax.push(`<text class="t-now" x="${xn - 4}" y="20" text-anchor="end">${esc(t("现在"))}</text>`);
-      const box = document.createElement("div");
-      box.className = "lm-canvas";
-      box.style.cssText = "position:absolute;left:-200000px;top:0;visibility:hidden;display:block;pointer-events:none";
-      box.innerHTML = `<div class="lm-main"><svg>${S.g.join("")}${S.lines.join("")}${S.labels.join("")}</svg></div><div class="lm-axis"><svg>${S.ax.join("")}</svg></div><div class="lm-band">${S.L.bandY.map((b) => `<div>${esc(bandName(b.key))}</div>`).join("")}</div>`;
-      root.appendChild(box);
-      try {
-        for (const el of box.querySelectorAll("[data-picked],[data-read]")) if (el.hasAttribute("data-picked") || el.style.display === "none") el.remove();
-        const PROPS = ["fill", "stroke", "stroke-width", "stroke-dasharray", "stroke-linecap", "stroke-linejoin", "paint-order", "opacity", "font-family", "font-size", "font-weight", "letter-spacing"];
-        // 先量完再覆盖：子图元的颜色会继承父组的变量，不能先清父组再量孩子。
-        const styles = [...box.querySelectorAll("svg *")].map((el) => {
-          const cs = getComputedStyle(el);
-          return [el, PROPS.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(";")];
-        });
-        for (const [el, style] of styles) {
-          el.setAttribute("style", style);
-          for (const attr of [...el.attributes]) if (attr.name === "class" || attr.name.startsWith("data-") || PROPS.includes(attr.name)) el.removeAttribute(attr.name);
-        }
-        const ser = new XMLSerializer(), inner = (sel) => [...box.querySelector(sel).childNodes].map((n) => ser.serializeToString(n)).join("");
-        const bcs = getComputedStyle(box.querySelector(".lm-band > div") || box);
-        const bg = o.bg || getComputedStyle(document.body).backgroundColor || "#fff", FOOT = o.foot ? 34 : 0;
-        const bands = S.L.bandY.map((b) => `<text x="14" y="${b.y + 18}" style="fill:${bcs.color};font-family:${bcs.fontFamily.replace(/"/g, "'")};font-size:${bcs.fontSize};font-weight:${bcs.fontWeight}">${esc(bandName(b.key))}</text>`).join("");
-        const foot = o.foot ? `<text x="14" y="${S.H + 22}" style="fill:${bcs.color};font-family:${bcs.fontFamily.replace(/"/g, "'")};font-size:12px">${esc(o.foot)}</text>` : "";
-        const W = S.W, H = S.H + FOOT;
-        return { W, H, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="${W}" height="${H}" fill="${bg}"/>${inner(".lm-main svg").replace(/<animate\b[^>]*\/>/g, "")}${inner(".lm-axis svg")}${bands}${foot}</svg>` };
-      } finally { box.remove(); }
-    }
-
     // ── 卡片 ──
     function card(id) {
       const s = st.BY[id]; if (!s) return "";
@@ -829,7 +791,6 @@
           clearTimeout(st.moT); st.moT = setTimeout(() => root.classList.remove("mo-pick"), 1200);
         }
       },
-      snapshot,
       state: () => (st.dead ? { pick: null, sel: null, k: 1, tx: 0, ty: 0, mode: "", W: 0, H: 0, n: 0 }
         : { pick: st.pick ? [...st.pick.set] : null, sel: st.sel, k: st.k, tx: st.tx, ty: st.ty, mode: st.mode, W: st.W, H: st.H, n: st.vis.length }),
       destroy() {

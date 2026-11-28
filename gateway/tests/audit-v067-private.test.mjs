@@ -7,14 +7,8 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { CFG } from "../gw/config.mjs";
 import { readHeadFile, readSmallFile } from "../gw/saferead.mjs";
-import { digestSummary } from "../gw/backfill.mjs";
 import { sealPrepare } from "../gw/seal.mjs";
 import { sealArgv, _setSealed } from "../gw/edition.mjs";
-
-test("digestSummary：全角空格也能定位「当前工作」", () => {
-  const s = "Summary:\n" + "前言".repeat(1000) + "\n\u30001. 当前工作\n" + "内容".repeat(1000);
-  assert.ok(digestSummary(s).includes("当前工作"));
-});
 
 test("readSmallFile：FIFO 立即返回 null，不会阻塞事件循环", () => {
   const f = path.join(CFG.home, "fifo-probe");
@@ -31,13 +25,6 @@ test("readHeadFile：大文件返回前 max 字节，不因超限整份读不到
   fs.writeFileSync(f, "x".repeat(5000) + "TAIL");
   assert.equal((readHeadFile(f, 4000) || "").length, 4000);
   fs.rmSync(f, { force: true });
-});
-
-test("digestSummary：长空白不再平方回溯", () => {
-  const s = "Summary:\n" + "\n".repeat(40000) + "1. Current Work\n内容";
-  const t = Date.now();
-  digestSummary(s);
-  assert.ok(Date.now() - t < 1000, `${Date.now() - t}ms`);
 });
 
 test("封口的 @ 导入不展开凭据文件", () => {
