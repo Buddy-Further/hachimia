@@ -23,7 +23,6 @@ import { buildCapabilities, setLastInit } from "./caps.mjs";
 import { publish } from "./bus.mjs";
 import { noteAuthTier } from "./login.mjs";
 import { acpAgentSpawn, acpAgentDone, acpAgentMsg, acpAgentMsgOk } from "./agents.mjs";
-import { parseGoalPrompt, applyGoalCommand } from "./goal.mjs";
 import { nowTicks, procStart } from "./leftover.mjs";
 import { checkSession, sealSession, sessionAnchor } from "./integrity.mjs";
 import { judge } from "../guard/cc-guard.mjs";
@@ -3288,17 +3287,6 @@ export async function runAcpTurn({
       tier: capsNow.tier,
       protocol: "acp",
     });
-
-    // F-2：/goal 在 ACP 下没有原生等价物，发给 agy 只会被当未知命令。会话建立后在网关本地处理：
-    // 设定/清除写 goal_status 落盘，goalStateOf 与 4 秒轮询照常读到；不发 session/prompt。
-    const goalArgs = parseGoalPrompt(prompt);
-    if (goalArgs !== null) {
-      const goalRes = applyGoalCommand(acpSessionFile(cwd, activeSessionId), goalArgs);
-      const goalText = goalRes.text;
-      emit({ type: "result", sessionId: activeSessionId, resultText: goalText, stopReason: "end_turn", durationMs: Date.now() - t0, costUsd: 0 });
-      canKeep = keepAlive && !client.closed && !run?.aborted && !!activeSessionId;
-      return { ok: true, sessionId: activeSessionId, model: activeModel, toolCount: 0, resultText: goalText, stopReason: "end_turn", durationMs: Date.now() - t0, usage: null, reused };
-    }
 
     // 4. 可选：应用模型、思考强度与权限模式（兼容 models.availableModels 与 configOptions）
     //    模型不在清单里时上面已在 init 前抛错，这里只剩“清单没列 / 在清单里”两种情况，直接发。

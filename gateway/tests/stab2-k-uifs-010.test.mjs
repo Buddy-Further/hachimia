@@ -32,7 +32,7 @@ function loadSaveSettings() {
   const code = `
 ${hasDecl ? "" : "let saveQ = Promise.resolve();"}
 ${fn}
-let state = { settings: { outputStyle: "old" }, model: "m" };
+let state = { settings: { effort: "old" }, model: "m" };
 let apiCalls = [], apiImpl = null;
 const api = (p, opts) => { const c = { p, opts }; apiCalls.push(c); return apiImpl(c); };
 const paintModel = () => {};
@@ -64,17 +64,17 @@ test("UIFS-010：连点两次保存要按序发请求，第二次不等第一次
   const d1 = deferred(), d2 = deferred();
   let n = 0;
   h.apiImpl = () => (n++ === 0 ? d1.promise : d2.promise);
-  const p1 = h.save({ outputStyle: "A" });
-  const p2 = h.save({ outputStyle: "B" });
+  const p1 = h.save({ effort: "A" });
+  const p2 = h.save({ effort: "B" });
   await sleep();
   assert.equal(h.apiCalls.length, 1, "第二次保存和第一次并发了");
-  d1.resolve({ settings: { outputStyle: "A" } });
+  d1.resolve({ settings: { effort: "A" } });
   await p1;
   await sleep();
   assert.equal(h.apiCalls.length, 2, "第一次回执后第二次保存没发出");
-  d2.resolve({ settings: { outputStyle: "B" } });
+  d2.resolve({ settings: { effort: "B" } });
   await p2;
-  assert.equal(h.state.settings.outputStyle, "B");
+  assert.equal(h.state.settings.effort, "B");
 });
 
 test("UIFS-010：旧整份快照晚到，不许把 state.settings 盖回旧值", async () => {
@@ -82,43 +82,43 @@ test("UIFS-010：旧整份快照晚到，不许把 state.settings 盖回旧值",
   const d1 = deferred(), d2 = deferred();
   let n = 0;
   h.apiImpl = () => (n++ === 0 ? d1.promise : d2.promise);
-  const p1 = h.save({ outputStyle: "A" });
-  const p2 = h.save({ outputStyle: "B" });
+  const p1 = h.save({ effort: "A" });
+  const p2 = h.save({ effort: "B" });
   await sleep();
   if (h.apiCalls.length === 2) {
     // 并发实现：按报告的条件让回执乱序（B 先到、含 A 的旧快照后到）
-    d2.resolve({ settings: { outputStyle: "B" } });
+    d2.resolve({ settings: { effort: "B" } });
     await sleep();
-    d1.resolve({ settings: { outputStyle: "A" } });
+    d1.resolve({ settings: { effort: "A" } });
   } else {
     // 串行实现：回执只能按序到
-    d1.resolve({ settings: { outputStyle: "A" } });
+    d1.resolve({ settings: { effort: "A" } });
     await sleep();
-    d2.resolve({ settings: { outputStyle: "B" } });
+    d2.resolve({ settings: { effort: "B" } });
   }
   await Promise.all([p1, p2]);
-  assert.equal(h.state.settings.outputStyle, "B", "旧快照把新保存的结果盖回去了");
+  assert.equal(h.state.settings.effort, "B", "旧快照把新保存的结果盖回去了");
 });
 
 test("UIFS-010：一次保存失败不堵住后面的保存，失败只回滚自己这次的 patch", async () => {
   const h = loadSaveSettings();
   h.apiImpl = (c) => {
     if (String(c.opts.body).includes('"bad"')) return Promise.reject(new Error("boom"));
-    return Promise.resolve({ settings: { outputStyle: "good" } });
+    return Promise.resolve({ settings: { effort: "good" } });
   };
-  const p1 = h.save({ outputStyle: "bad" });
-  const p2 = h.save({ outputStyle: "good" });
+  const p1 = h.save({ effort: "bad" });
+  const p2 = h.save({ effort: "good" });
   await p1;
   await p2;
-  assert.deepEqual(Array.from(h.revertLog, (p) => ({ ...p })), [{ outputStyle: "bad" }]);
-  assert.equal(h.state.settings.outputStyle, "good");
+  assert.deepEqual(Array.from(h.revertLog, (p) => ({ ...p })), [{ effort: "bad" }]);
+  assert.equal(h.state.settings.effort, "good");
 });
 
 test("UIFS-010：单次保存照常合并服务端返回的整份设置（回归保护）", async () => {
   const h = loadSaveSettings();
-  h.apiImpl = () => Promise.resolve({ settings: { outputStyle: "single", model: "m2" } });
-  const r = await h.save({ outputStyle: "single" });
-  assert.equal(r.settings.outputStyle, "single");
-  assert.equal(h.state.settings.outputStyle, "single");
+  h.apiImpl = () => Promise.resolve({ settings: { effort: "single", model: "m2" } });
+  const r = await h.save({ effort: "single" });
+  assert.equal(r.settings.effort, "single");
+  assert.equal(h.state.settings.effort, "single");
   assert.equal(h.state.settings.model, "m2");
 });

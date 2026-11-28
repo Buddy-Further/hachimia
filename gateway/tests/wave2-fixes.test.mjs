@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 const tmpRoot = fs.mkdtempSync(path.join(CFG.workspace, "wave2-fixes-"));
 const providerFile = path.join(CFG.home, "ccapp-providers.json");
 const hadProviders = fs.existsSync(providerFile) ? fs.readFileSync(providerFile, "utf8") : null;
-const PID = "custom-wave2-acp";
+const PID = "gemini-custom";
 fs.writeFileSync(providerFile, JSON.stringify({
   active: PID,
   providers: {

@@ -202,11 +202,9 @@
     view.pendingMerge = null;
     view.title = "";
     paintTitle();
-    view.goal = null;
     view.histOk = false;
     view.liveAt = 0;
     const hid = stripHidden()[view.sessionId] || {};
-    view.goalHide = hid.g || 0;
     view.tasks = null;
     view.tasksHide = hid.t || "";
     renderRunStrip();
@@ -436,9 +434,8 @@
     if (initial) view.next = fwd && r.next < r.size ? r.next : null;
     view.title = r.title || "";
     if (r.cwd) view.cwd = r.cwd;   // 旧会话不在最近 150 条里时，项目 chip 靠它认（0.6.9 审计 196-显示.3）
-    // 请求在途时事件流已经送来更新的目标 / 清单：历史里的是旧快照，不许盖回去（审查 #50 S2-07）
+    // 请求在途时事件流已经送来更新的清单：历史里的是旧快照，不许盖回去（审查 #50 S2-07）
     const fresh = view.liveAt < sent;
-    if (initial && fresh && "goal" in r) { view.goal = r.goal || null; renderRunStrip(); }
     if (initial && fresh && "tasks" in r) { view.tasks = r.tasks || null; renderRunStrip(); }
     const page = renderItems(r.items || []);
     page.dataset.from = r.cursor;
@@ -892,9 +889,6 @@
       case "tasks":
         if (view.sessionId && ev.sessionId === view.sessionId) { view.tasks = ev.tasks || null; view.liveAt = Date.now(); renderRunStrip(); }
         break;
-      case "goal":
-        if (view.sessionId && ev.sessionId === view.sessionId) { view.goal = ev.goal || null; view.liveAt = Date.now(); renderRunStrip(); }
-        return;
       case "state": return applyState(ev);
       case "tamper": return showTamper(ev.tamper);
       case "archive": return loadSessions();   // 建档 / 归入杂项：标题、档号、分组跟着变
@@ -921,7 +915,7 @@
         if (ev.auto !== "idle" && ev.auto !== "bg" && ev.auto !== "autocompact") { renderUser(ev.text, liveEl); tagRun(liveEl.lastElementChild, ev.runId); }
         const av = AssistantView(liveEl, true);
         tagRun(av.msgEl, ev.runId);
-        // 仅本地设置/压缩类短命令用 .sys 样式；/plan /goal /grill-me /teamwork /boost 等工作流命令保持正常对话气泡
+        // 仅本地设置/压缩类短命令用 .sys 样式；/plan /grill-me /teamwork /boost 等工作流命令保持正常对话气泡
         if (ev.text && /^\/(model|models|effort|autocompact|compact|login)\b/i.test(ev.text.trim())) av.msgEl.classList.add("sys");
         if (ev.auto === "idle") av.note(t("闲置将满 1 小时，自动压缩上下文以节省后续消耗（可在设置关闭）。"), true);
         if (ev.auto === "autocompact") av.note(t("上下文已达到自动压缩线，正在自动压缩历史…"), true);
@@ -1174,15 +1168,6 @@
     // retired：答完了、只剩后台任务，用户点了停止 / 立即发送把它整轮结束——回答是完整的，不算中断
     const cut = ev.aborted && !ev.retired;
     for (const m of chatEl.querySelectorAll(`.msg[data-run="${CSS.escape(ev.runId)}"]`)) m.dataset.done = ev.failed || cut ? "bad" : "ok";
-    if (view.goalClearAfter && view.goalClearAfter.runId === ev.runId) {
-      const sid = view.goalClearAfter.sid || ev.sessionId;
-      view.goalClearAfter = null;
-      // 发给放弃目标的那个会话：点放弃之后、收尾前后切到别的会话，都不能用当时的视图去发（审查 #49 / #52 P2-15）
-      setTimeout(() => {
-        if (sid && view.sessionId === sid) return send("/goal clear");
-        if (sid) api("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "/goal clear", sessionId: sid, cid: newCid(), mode: "auto" }) }).catch((e) => toast(e.message, true));
-      }, 300);
-    }
     // 这一轮可能是在别的会话里跑完的：权限卡不管当前在看哪条会话都要收掉，游离 DOM 和表单值不能留到页面重载（FIND-007）
     for (const [id, it] of PERMS) if (it.runId === ev.runId && !it.done) permDone(id, "stopped");
     const rv = runViews.get(ev.runId);

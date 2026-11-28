@@ -358,9 +358,9 @@
   function pendingPerms() {
     return [...PERMS.values()].filter((it) => !it.done && (runViews.has(it.runId) || (srv.run && it.runId === srv.run.id)));
   }
-  // ── 输入框上方的状态带：/goal 目标进度 + 后台任务 ──
+  // ── 输入框上方的状态带：后台任务与任务清单 ──
   const runStrip = $("run-strip");
-  let goalTick = null;
+  let stripTick = null;
   const BG_KIND = (k) => /agent/i.test(k) ? t("子代理") : /workflow/i.test(k) ? t("工作流") : /daemon/i.test(k) ? t("常驻") : /monitor/i.test(k) ? t("定时") : /bash|shell/i.test(k) ? t("命令") : k || "?";
   // 任务清单：折叠时一行（进度 + 正在做的那项），点开看全部；全部完成可 ✕ 收起
   let tasksOpen = localStorage.getItem("cc.tasksOpen") === "1";
@@ -370,7 +370,7 @@
   const tasksSig = (l) => "ids:" + l.map((x) => x.id).join(",");
   const tasksSigOld = (l) => l.map((x) => x.id + ":" + x.status).join(",");
   const taskLabel = (x) => esc(x.status === "in_progress" && x.active ? x.active : x.subject);
-  // more：清单收起时被一并收起的目标 / 后台任务条数，标在清单那一行末尾
+  // more：清单收起时被一并收起的后台任务条数，标在清单那一行末尾
   function tasksHtml(more) {
     const l = view.tasks;
     if (!l || !l.length) return "";
@@ -393,26 +393,11 @@
     return `<div class="rs-tasks${all ? " ok" : ""}">${head}${rows}</div>`;
   }
   function renderRunStrip() {
-    const g = view.goal && !(view.goal.done && view.goal.at <= view.goalHide) ? view.goal : null;
     const bgRun = (srv.run && srv.run.bgList) || [];
     const bgPool = (view.sessionId && srv.acpBg && srv.acpBg[view.sessionId]) || [];
     const bg = bgRun.length ? bgRun : bgPool;
-    // 清单的折叠管整条：收起时目标、后台任务（包括不能单独折叠的单个任务）一起收起，展开再全露出来
+    // 清单的折叠管整条：收起时后台任务（包括不能单独折叠的单个任务）一起收起，展开再全露出来
     let html = "";
-    if (g && g.active) {
-      const el = g.setAt ? fmtDur(Date.now() - g.setAt) : "";
-      html += `<div class="rs-goal"><div class="rs-row"><span class="rs-ico">${uiI("target")}</span>
-        <span class="rs-txt">${t("目标")} · ${esc(g.condition)}</span>
-        <span class="rs-meta">${g.checks ? t("已检查 {n} 次", { n: +g.checks || 0 }) : ""}${g.checks && el ? " · " : ""}${el ? `<span class="rs-el" aria-hidden="true">${t("已用 {d}", { d: el })}</span>` : ""}</span>
-        <button class="rs-goal-stop">${t("放弃")}</button></div>
-        ${g.reason ? `<div class="rs-sub">${t("还差：")}${esc(g.reason)}</div>` : ""}</div>`;
-    } else if (g && g.done) {
-      const bits = [g.iterations != null ? t("{n} 轮", { n: +g.iterations || 0 }) : "", g.durationMs != null ? fmtDur(+g.durationMs || 0) : "", g.tokens != null ? (+g.tokens || 0).toLocaleString() + " tokens" : ""].filter(Boolean).join(" · ");
-      html += `<div class="rs-goal ${g.met ? "ok" : "bad"}"><div class="rs-row"><span class="rs-ico">${uiI(g.met ? "check" : "x")}</span>
-        <span class="rs-txt">${g.met ? t("目标达成") : t("目标无法达成")} · ${esc(g.condition)}</span>
-        <span class="rs-meta">${g.met ? bits : ""}</span><button class="rs-x" aria-label="${t("关闭")}">${uiI("x")}</button></div>
-        ${!g.met && g.reason ? `<div class="rs-sub">${esc(g.reason)}</div>` : ""}</div>`;
-    }
     if (bg.length) {
       const nowAt = Date.now();
       const bgMeta = (x) => {
@@ -447,9 +432,9 @@
       }
     }
     const tasksShown = !!tasksHtml(0), fold = tasksShown && !tasksOpen;
-    const more = fold ? (g ? 1 : 0) + bg.length : 0;
+    const more = fold ? bg.length : 0;
     html = tasksHtml(more) + (fold ? "" : html);
-    // 目标/后台任务计时每秒重画：展开的清单、后台任务列表滚到哪儿要接着留在哪儿（审查 #48 UI07-04）
+    // 后台任务计时每秒重画：展开的清单、后台任务列表滚到哪儿要接着留在哪儿（审查 #48 UI07-04）
     // 只有计时变了：只改各 .rs-el 的字（不进读屏），别整条重写 —— 整条在 role=status 里，读屏会每秒念一遍（审查 #49 待确认-5）
     const key = html.replace(/<span class="rs-el"[^>]*>[^<]*<\/span>/g, "");
     const elxs = runStrip.querySelectorAll(".rs-el"), elms = [...html.matchAll(/<span class="rs-el"[^>]*>([^<]*)<\/span>/g)];
@@ -469,18 +454,18 @@
       if (by) { const x = runStrip.querySelector(".rs-blist"); if (x) x.scrollTop = by; }
     }
     runStrip.classList.toggle("hidden", !html);
-    // 目标或后台任务进行中：每秒刷新计时；别的情况停掉
-    const needTick = (g && g.active && g.setAt) || bg.some((x) => x && (x.startedAt > 0 || (x.oneShot && x.expiresAt > Date.now())));
-    if (needTick) { if (!goalTick) goalTick = setInterval(renderRunStrip, 1000); }
-    else if (goalTick) { clearInterval(goalTick); goalTick = null; }
+    // 后台任务进行中：每秒刷新计时；别的情况停掉
+    const needTick = bg.some((x) => x && (x.startedAt > 0 || (x.oneShot && x.expiresAt > Date.now())));
+    if (needTick) { if (!stripTick) stripTick = setInterval(renderRunStrip, 1000); }
+    else if (stripTick) { clearInterval(stripTick); stripTick = null; }
   }
-  // 点 ✕ 收起的清单 / 目标记录按会话记在 localStorage，重开 App 不再冒出来（只留最近 50 个会话）
+  // 点 ✕ 收起的清单记录按会话记在 localStorage，重开 App 不再冒出来（只留最近 50 个会话）
   function stripHidden() { try { return JSON.parse(localStorage.getItem("cc.stripHide") || "{}"); } catch { return {}; } }
   function saveStripHidden() {
     if (!view.sessionId) return;
     const m = stripHidden();
     delete m[view.sessionId];
-    m[view.sessionId] = { t: view.tasksHide, g: view.goalHide };
+    m[view.sessionId] = { t: view.tasksHide };
     const ks = Object.keys(m);
     for (const k of ks.slice(0, Math.max(0, ks.length - 50))) delete m[k];
     try { localStorage.setItem("cc.stripHide", JSON.stringify(m)); } catch {}
@@ -491,16 +476,6 @@
     if (!b && e.target.closest(".rs-bhead")) { bgOpen = !bgOpen; localStorage.setItem("cc.bgOpen", bgOpen ? "1" : "0"); renderRunStrip(); return; }
     if (!b && e.target.closest(".rs-thead")) { tasksOpen = !tasksOpen; localStorage.setItem("cc.tasksOpen", tasksOpen ? "1" : "0"); renderRunStrip(); return; }
     if (!b) return;
-    if (b.classList.contains("rs-x")) { view.goalHide = view.goal?.at || Date.now(); saveStripHidden(); renderRunStrip(); return; }
-    if (b.classList.contains("rs-goal-stop")) {
-      // 目标进行中那一轮会一直跑下去，排队的 /goal clear 轮不到：先停这一轮，收尾后再发（见 onRunEnd）
-      if (srv.run && !srv.run.idle && isBusy()) {
-        view.goalClearAfter = { runId: srv.run.id, sid: view.sessionId };   // 点的时候就记下是哪个会话（审查 #52 P2-15）
-        b.disabled = true;
-        api("/api/abort", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: srv.run.id }) }).catch(() => {});
-      } else send("/goal clear");
-      return;
-    }
     if (b.classList.contains("rs-stop") && (srv.run || (view.sessionId && srv.acpBg?.[view.sessionId]?.length))) {
       // 输入已关时停不了单个任务，只能整轮结束：不止一个就先说清楚
       if (srv.run?.sealed && srv.run.bg > 1 && !confirm(t("这一轮已经收不进指令，只能把 {n} 个后台任务一起停掉。继续？", { n: srv.run.bg }))) return;

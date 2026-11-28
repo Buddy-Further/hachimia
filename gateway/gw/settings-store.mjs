@@ -16,7 +16,6 @@ export const SETTINGS = {
   // 敏感操作再确认：碰密钥 / 凭据、读屏点按、读剪贴板、往外分享文件时，哪怕全部放行也停下来问（guard/cc-guard.mjs）
   guard: true,
   addDirs: [],
-  outputStyle: null,
   effort: null,
   allowedTools: null,
   disallowedTools: null,
@@ -75,7 +74,7 @@ function loadSettings() {
   if (SETTINGS.allowedTools) SETTINGS.allowedTools = cap(SETTINGS.allowedTools, 200, 512, 8192);
   if (SETTINGS.disallowedTools) SETTINGS.disallowedTools = cap(SETTINGS.disallowedTools, 200, 512, 8192);
   // model 也原样进命令行：旧版存进去的超长值在这里丢掉（v0514 审查低-3）
-  for (const k of ["model", "outputStyle", "effort", "titleModel"]) if (SETTINGS[k] != null && (typeof SETTINGS[k] !== "string" || SETTINGS[k].length > 200)) SETTINGS[k] = null;
+  for (const k of ["model", "effort", "titleModel"]) if (SETTINGS[k] != null && (typeof SETTINGS[k] !== "string" || SETTINGS[k].length > 200)) SETTINGS[k] = null;
   // 权限模式一次性迁移：以前界面没法点「允许」，默认只能全部放行。设置里的 bypassPermissions
   // 分不清是用户选的还是当年的默认值 —— 一律改回逐项确认，界面给一条可关的提示；之后再选回去就尊重用户。
   // manual 是旧下拉里的无效值（claude 不认），同样改掉。
@@ -88,14 +87,11 @@ function loadSettings() {
     if (had) setImmediate(saveSettings);
   }
   if (!PERM_MODES.includes(SETTINGS.permissionMode)) SETTINGS.permissionMode = "default";
-  // 旧版面板存的是小写 explanatory / 不存在的 concise —— claude 只认 Explanatory、Learning 和自定义的
-  if (SETTINGS.outputStyle === "explanatory") SETTINGS.outputStyle = "Explanatory";
-  if (SETTINGS.outputStyle === "concise") SETTINGS.outputStyle = null;
   // 以前有个界面上没有入口、只能经接口写的 appendSystemPrompt，每轮接在系统提示后面：
   // 应用自己不留「改系统提示词」的口子（要给项目定规矩用 CLAUDE.md，那是 Claude Code 自己的机制），旧值清掉
   if ("appendSystemPrompt" in SETTINGS) { delete SETTINGS.appendSystemPrompt; setImmediate(saveSettings); }
-  // 已下线的端侧小模型模式与工作岛字段：老配置升级时顺手清掉
-  if ("localMode" in SETTINGS || "workIsland" in SETTINGS) { delete SETTINGS.localMode; delete SETTINGS.workIsland; setImmediate(saveSettings); }
+  // 已下线的端侧小模型模式、工作岛与输出风格字段：老配置升级时顺手清掉
+  if ("localMode" in SETTINGS || "workIsland" in SETTINGS || "outputStyle" in SETTINGS) { delete SETTINGS.localMode; delete SETTINGS.workIsland; delete SETTINGS.outputStyle; setImmediate(saveSettings); }
   // 敏感操作再确认没有关闭口子：旧设置里存过 false 的改回 true，别让一次误写跨重启生效
   if (SETTINGS.guard !== true) { SETTINGS.guard = true; setImmediate(saveSettings); }
   SETTINGS.remoteNotices = SETTINGS.remoteNotices !== false;
@@ -124,31 +120,4 @@ export function settingsDiskCheck() {
   const raw = readSmallFile(PATHS.settings, 4 << 20);
   if (raw != null && hashOf(raw) === DISK_H) return false;
   return saveSettings();
-}
-
-/** claude 认的输出风格：内置两种 + ~/.claude/output-styles 里的 .md（名字取 frontmatter 的 name）。
- *  工作区里的 .claude/output-styles 不列：那是谁都能往里放文件的地方，列出来就成了一个看不出来源、选了就进系统提示的条目
- *  （输出风格目录的安全报告，11-04）。项目自带的风格按项目配置走确认（projtrust.mjs） */
-export function outputStyles() {
-  const out = [
-    { id: "Explanatory", desc: "边做边解释实现取舍" },
-    { id: "Learning", desc: "留 TODO 让你亲手写一部分" },
-  ];
-  for (const dir of [path.join(CFG.home, ".claude/output-styles")]) {
-    let files = [];
-    try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".md")); } catch { continue; }
-    for (const f of files) {
-      let name = f.slice(0, -3), desc = "";
-      try {
-        const head = readHeadFile(path.join(dir, f), 2000);
-        const fm = head.match(/^---\n([\s\S]*?)\n---/);
-        if (fm) {
-          name = (fm[1].match(/^name:[ \t]*(.+)$/m) || [, name])[1].trim();
-          desc = (fm[1].match(/^description:[ \t]*(.+)$/m) || [, ""])[1].trim();
-        }
-      } catch {}
-      if (!out.some((o) => o.id === name)) out.push({ id: name, desc });
-    }
-  }
-  return out;
 }

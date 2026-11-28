@@ -41,7 +41,7 @@ import { UC_SEALED, ucAfterRun, ucBeforeRun, ucKeep, ucPending, ucPutNote, ucRev
 import { keepProcs, killProcs, leftoverProcs, nowTicks } from "./leftover.mjs";
 import { localAddr, witnessMac } from "./access.mjs";
 import { sealed } from "./edition.mjs";
-import { sealBlockMessage, sealCleanup, sealPrepare, sealRecheck } from "./seal.mjs";
+import { sealBlockMessage, sealMemoryCheck } from "./seal.mjs";
 
 // 必须由人回答的工具：全部放行也照问（问题、计划审批）
 // 敏感操作「这一轮已允许」的范围：读屏、点按、剪贴板这类设备操作一连串连着做，按类别记；
@@ -249,32 +249,24 @@ async function checkUcAndLeftovers(run, emit) {
 }
 
 function prepareSealAndUc(run, cwd, P, emit) {
-  if (!ucHooked) { ucHooked = true; END_HOOKS.push((r) => ucAfterRun(r)); END_HOOKS.push((r) => sealCleanup(r.id)); }
-  let prep = null;
+  if (!ucHooked) { ucHooked = true; END_HOOKS.push((r) => ucAfterRun(r)); }
   if (sealed()) {
-    try { prep = sealPrepare({ cwd, runId: run.id, outputStyle: SETTINGS.outputStyle || "" }); }
-    catch (e) { log(`[封口] 准备回填失败：${e.message}`); prep = { block: { found: [{ name: "(hachimia)", hits: [{ line: 0, excerpt: e.message }] }] } }; }
-    if (prep.block) {
-      log(`${runTag(run)} ⛔ [封口] 配置校验未通过，不跑：${prep.block.found.slice(0, 4).map((f) => f.name).join(", ")}`);
-      const msg = tr(LAST_LANG, sealBlockMessage(prep.block));
+    let block = null;
+    try { block = sealMemoryCheck(cwd); }
+    catch (e) { log(`[封口] 记忆目录检查失败：${e.message}`); block = { found: [{ name: "(hachimia)", hits: [{ line: 0, excerpt: e.message }] }] }; }
+    if (block) {
+      log(`${runTag(run)} ⛔ [封口] 记忆目录校验未通过，不跑：${block.found.slice(0, 4).map((f) => f.name).join(", ")}`);
+      const msg = tr(LAST_LANG, sealBlockMessage(block));
       emit({ type: "error", message: msg });
       return { blocked: endRun(run, { failed: true, finalText: msg }), prep: null };
     }
-    for (const n of prep.notes || []) log(`[封口] ${n}`);
   }
   const drift = ucBeforeRun(run, sealed() ? UC_SEALED : null);
   if (drift.length) {
     emit({ type: "error", message: tr(LAST_LANG, tz("用户级配置在确认之后又被改了，这一轮没有启动：{list}。再发一条消息，在弹出的卡片里确认。", { list: drift.slice(0, 6).join(", ") })) });
-    return { blocked: endRun(run, { failed: true }), prep };
+    return { blocked: endRun(run, { failed: true }), prep: null };
   }
-  const late = prep ? sealRecheck(prep) : null;
-  if (late) {
-    log(`${runTag(run)} ⛔ [封口] 起进程前记忆目录校验未通过：${late.found.slice(0, 4).map((f) => f.name).join(", ")}`);
-    const msg = tr(LAST_LANG, sealBlockMessage(late));
-    emit({ type: "error", message: msg });
-    return { blocked: endRun(run, { failed: true, finalText: msg }), prep };
-  }
-  return { blocked: null, prep };
+  return { blocked: null, prep: null };
 }
 
 /** 日志里怎么称呼一条用户消息：诊断包承诺不含消息内容，提问只记字数，斜杠命令只记命令名（FIND-046）。
@@ -576,7 +568,7 @@ export async function startRun(item) {
     ...((run.privTok = privToken(run)) ? { CCAPP_PRIV_SESS: run.privTok } : {}),
   };
   // C-01 + W3-F4：非内部唤醒的用户输入先经 neutralizeMarkers 脱敏；自定义常用指令（commands/*.md）展开后视为普通自然语言提示词，
-  // 走完整 <system-reminder> 附注、多模态附图与首轮自动标题管线（原生 /compact、/goal、/plan 保持干净）
+  // 走完整 <system-reminder> 附注、多模态附图与首轮自动标题管线（原生 /compact、/plan 保持干净）
   let displayMsg = message;
   let acpPrompt = message;
   let isSlashCmd = isCmd;

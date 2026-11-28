@@ -9,7 +9,6 @@ import path from "node:path";
 // stdout 只放结果：网关模块的日志改走 stderr（先改再加载模块）
 console.log = (...a) => process.stderr.write(a.join(" ") + "\n");
 const { sealArgv, sealed } = await import("../gw/edition.mjs");
-const { sealBlockMessage, sealPrepare } = await import("../gw/seal.mjs");
 const { tr, tz, HERE } = await import("../gw/config.mjs");
 const { readSmallFile } = await import("../gw/saferead.mjs");
 
@@ -87,6 +86,7 @@ if (isSession) {
 }
 let out = [...ours, ...user];
 if (isSession) {
+  const { sealBlockMessage, sealPrepare } = await import("../gw/seal.mjs");
   let prep;
   let style = "";
   try { style = JSON.parse(readSmallFile(path.join(process.env.HOME || "", "ccapp-settings.json"), 1 << 20) || "{}").outputStyle || ""; } catch {}

@@ -186,7 +186,7 @@ test("FIND-006：onBus 先把 runId → 会话号记下来、error 事件走补�
 
 function loadRunEnd({ runViews = new Map(), perms = new Map(), viewSid = "s-a" } = {}) {
   const calls = { permDone: [], statSave: [], finish: 0, remove: 0, timerStop: 0, status: [] };
-  const view = { sessionId: viewSid, goalClearAfter: null, runIds: new Set() };
+  const view = { sessionId: viewSid, runIds: new Set() };
   const box = {
     view, state: { caps: { slashCommands: ["/x"] } }, Set, Map, runSid: new Map(),
     CSS: { escape: (s) => s }, PERMS: perms, runViews,

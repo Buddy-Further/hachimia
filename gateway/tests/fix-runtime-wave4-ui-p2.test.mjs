@@ -10,7 +10,6 @@ import { CFG, PATHS } from "../gw/config.mjs";
 import { encodeProjectDir, acpSessionFile } from "../gw/acp.mjs";
 import { imageRefs } from "../gw/inlineimg.mjs";
 import { transcriptItems } from "../gw/transcript.mjs";
-import { goalStateOf, goalStateOfAsync, goalCheckAsync } from "../gw/goal.mjs";
 import { routeUsage } from "../gw/usage.mjs";
 import { QUEUE, laneOfItem } from "../gw/queue.mjs";
 
@@ -188,42 +187,7 @@ test("A-08: inlineimg imageRefs 与 transcriptItems 正确支持带空格引号�
   }
 });
 
-// ── A-10: goalStateOfAsync 缓存一致性 + usageImport 单文件容错 + 前端生命周期 ─
-test("A-10: goalStateOfAsync 大文件缓存写齐 mtimeMs/fp 且同尺寸原地改写能即时失效", async () => {
-  const dir = path.join(CFG.workspace, "wave4-goal-cache");
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, "big-goal.jsonl");
-  try {
-    const pad = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "x".repeat(2000) }] } }) + "\n";
-    const chunk = pad.repeat(600); // > 1.2MB (> GOAL_CHUNK)
-    const g1 = JSON.stringify({ type: "attachment", timestamp: "2026-11-24T01:00:00Z", attachment: { type: "goal_status", met: false, sentinel: true, condition: "ALPHA_COND" } }) + "\n";
-    fs.writeFileSync(file, chunk + g1);
-
-    const a1 = await goalStateOfAsync(file);
-    assert.equal(a1?.condition, "ALPHA_COND");
-    assert.equal(a1?.active, true);
-
-    // 紧接着同步 goalStateOf 应直接命中同结构缓存
-    const s1 = goalStateOf(file);
-    assert.equal(s1?.condition, "ALPHA_COND");
-
-    // 同字节数原地改写末尾条件（ALPHA_COND -> BRAVO_COND），即使 mtime 相同，fp 校验也必须发现并重扫
-    const st0 = fs.statSync(file);
-    const g2 = JSON.stringify({ type: "attachment", timestamp: "2026-11-24T01:00:00Z", attachment: { type: "goal_status", met: false, sentinel: true, condition: "BRAVO_COND" } }) + "\n";
-    assert.equal(Buffer.byteLength(g1), Buffer.byteLength(g2));
-    fs.writeFileSync(file, chunk + g2);
-    fs.utimesSync(file, st0.atime, st0.mtime);
-
-    const a2 = await goalStateOfAsync(file);
-    assert.equal(a2?.condition, "BRAVO_COND", "同尺寸同 mtime 原地改写应由 fp 发现并刷新缓存");
-    assert.equal(typeof goalCheckAsync, "function");
-
-    assert.ok(readRepo("gateway/gw/queue.mjs").includes("goalCheckAsync(run.sessionId).catch("));
-    assert.ok(readRepo("gateway/gw/sessions.mjs").includes("await goalStateOfAsync(found.file)"));
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
+// ── A-10: usageImport 单文件容错 + 前端生命周期 ──────────────────────────────
 
 test("A-10: usageImport 单文件读错（如目录冒名 .jsonl / 并发删除）不中断整轮统计补算", async () => {
   const projDir = path.join(PATHS.projects, "wave4-usage-resilience");

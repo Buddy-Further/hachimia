@@ -10,14 +10,14 @@ import { clearFollowingTaskModels } from "./sched.mjs";
 import { idleDisarmAll, publishState, pump, setPermMode, strList } from "./queue.mjs";
 
 export { SETTINGS, saveSettings } from "./settings-store.mjs";
-import { SETTINGS, saveSettings, outputStyles } from "./settings-store.mjs";
+import { SETTINGS, saveSettings } from "./settings-store.mjs";
 import { writeAtomic } from "./statefile.mjs";
 import { clampAutoCompact } from "./stream.mjs";
 import { ghProxyEnabled } from "./pget.mjs";
 
 // 设置回执只带认识的字段：设置文件能手改、能从旧版 / 分享的预置带过来，里面可能有类凭据字段。
 // 以前直接展开 SETTINGS，GET 和保存回执会把它们原样送回界面（FIND-052）。
-const VIEW_KEYS = ["model", "permissionMode", "guard", "addDirs", "outputStyle", "effort", "allowedTools", "disallowedTools",
+const VIEW_KEYS = ["model", "permissionMode", "guard", "addDirs", "effort", "allowedTools", "disallowedTools",
   "autoCompactWindow", "provider", "memGuard", "autoClean", "maxParallel", "staticCompat", "idleCompaction",
   "titleModel", "hiddenProviders", "remoteNotices", "ghProxy", "permNotice", "permMigrated"];
 const settingsView = () => ({ ...Object.fromEntries(VIEW_KEYS.filter((k) => k in SETTINGS).map((k) => [k, SETTINGS[k]])), ghProxy: ghProxyEnabled() });
@@ -59,7 +59,7 @@ export async function routeSettings(req, res, u, p) {
   }
 
   if (p === "/api/settings") {
-    if (req.method === "GET") return sendJson(res, 200, { ...settingsView(), maxParallel: maxParallel(), maxParallelCap: MAX_PARALLEL_CAP, workspace: CFG.workspace, outputStyles: outputStyles() });
+    if (req.method === "GET") return sendJson(res, 200, { ...settingsView(), maxParallel: maxParallel(), maxParallelCap: MAX_PARALLEL_CAP, workspace: CFG.workspace });
     if (req.method === "POST") {
       const b = JSON.parse((await readBody(req)) || "{}");
       // 先校验、再动内存（FIND-051）：未知厂商、正在生成时切厂商都要在改任何设置之前拦下。
@@ -81,13 +81,11 @@ export async function routeSettings(req, res, u, p) {
           });
         }
       }
-      for (const k of ["model", "outputStyle", "effort", "titleModel"]) {
+      for (const k of ["model", "effort", "titleModel"]) {
         // 只收字符串：塞个对象进来会落盘，之后每一轮都在 .trim() / spawn 那里抛错，重启也好不了（审查 10-29 低7）
         // 长度也限：model 原样进 claude 的命令行，单个参数过 128 KB 就 E2BIG，每一轮都起不来（v0514 审查低-3）
         if (k in b) { if (b[k] != null && (typeof b[k] !== "string" || b[k].length > 200 || /[\x00-\x1f\x7f]/.test(b[k]))) return sendJson(res, 400, { error: `${k} must be a string (max 200)` }); }
       }
-      // 输出风格只收列出来的那些（内置两种 + 用户目录里的）：直发请求也选不了工作区里别人放的文件
-      if (b.outputStyle && !outputStyles().some((o) => o.id === b.outputStyle)) return sendJson(res, 400, { error: "unknown outputStyle" });
       // 先完成可能失败的 .gh-proxy 磁盘写入，避免已改动内存 SETTINGS / permissionMode 后中途 500 留下半套状态（FIND-051）
       if ("ghProxy" in b && CFG.runtime) {
         const want = !!b.ghProxy;
@@ -101,7 +99,7 @@ export async function routeSettings(req, res, u, p) {
           return sendJson(res, 500, { ok: false, error: tz("设置没能写入磁盘；本次运行内可能仍按新值生效，重启后恢复旧值（详情见网关日志）") });
         }
       }
-      for (const k of ["model", "outputStyle", "effort", "titleModel"]) if (k in b) SETTINGS[k] = b[k] || null;
+      for (const k of ["model", "effort", "titleModel"]) if (k in b) SETTINGS[k] = b[k] || null;
       // 权限模式只收 claude 认的值；正在跑的那一轮也当场切过去
       // 落盘统一放到本路由末尾的一次 saveSettings()：以前 setPermMode 在这里就先写一次盘，后面任何校验失败都会留下半套设置（FIND-051）
       if ("permissionMode" in b && b.permissionMode !== SETTINGS.permissionMode) setPermMode(String(b.permissionMode || "default"), { persist: false });

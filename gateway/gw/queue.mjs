@@ -14,7 +14,7 @@ import { isLoginMode } from "./models.mjs";
 import { findSessionFile, sessionPresence } from "./sessions.mjs";
 import { sealSession } from "./integrity.mjs";
 import { descendants, killRunProcs, killTree, safeModePerm } from "./claude.mjs";
-import { goalCheck, goalCheckAsync, tasksCheck } from "./goal.mjs";
+import { tasksCheck } from "./tasks.mjs";
 import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
 import { BOOT, publish } from "./bus.mjs";
@@ -438,7 +438,6 @@ export function endRun(run, fields = {}) {
   if (!RUNS.size && !QUEUE.some((q) => !q.held)) runFlag(false);
   // at：真正结束的时刻。断线后增量补发的 run_end 晚到几分钟，回复用时不能按收到的时刻算（#142-4）
   publish({ type: "run_end", at: Date.now(), runId: run.id, sessionId: run.sessionId, aborted: !!run.aborted, ...(run.auto ? { auto: run.auto } : {}), ...(run.sched ? { sched: true } : {}), ...fields });
-  goalCheckAsync(run.sessionId).catch(() => {});
   tasksCheck(run.sessionId);
   run.log = [];
   publishState();

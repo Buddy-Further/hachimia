@@ -59,15 +59,15 @@ test("UIFS-010b：保存在路上时 GET 迟到，旧快照不许把刚存的值
   const post = deferred(), get1 = deferred();
   let n = 0;
   h.postImpl = () => post.promise;
-  h.getImpl = () => (n++ === 0 ? get1.promise : Promise.resolve({ outputStyle: "B" }));
-  const ps = h.save({ outputStyle: "B" });
+  h.getImpl = () => (n++ === 0 ? get1.promise : Promise.resolve({ effort: "B" }));
+  const ps = h.save({ effort: "B" });
   const pl = h.load();
   await sleep();
-  post.resolve({ settings: { outputStyle: "B" } });   // 保存先回来
+  post.resolve({ settings: { effort: "B" } });   // 保存先回来
   await ps;
-  get1.resolve({ outputStyle: "old" });               // 服务端在保存之前就处理了的 GET，晚到
+  get1.resolve({ effort: "old" });               // 服务端在保存之前就处理了的 GET，晚到
   await pl;
-  assert.equal(h.state.settings.outputStyle, "B", "迟到的 GET 快照把刚保存的值盖回去了");
+  assert.equal(h.state.settings.effort, "B", "迟到的 GET 快照把刚保存的值盖回去了");
   assert.equal(h.gets.length, 2, "过时的快照应丢弃并在保存排完后重读");
 });
 
@@ -75,26 +75,26 @@ test("UIFS-010b：GET 途中才点保存，同样丢掉旧快照、等保存完�
   const h = load();
   const get1 = deferred(), post = deferred();
   let n = 0;
-  h.getImpl = () => (n++ === 0 ? get1.promise : Promise.resolve({ outputStyle: "C" }));
+  h.getImpl = () => (n++ === 0 ? get1.promise : Promise.resolve({ effort: "C" }));
   h.postImpl = () => post.promise;
   const pl = h.load();
   await sleep();
-  const ps = h.save({ outputStyle: "C" });
-  get1.resolve({ outputStyle: "old" });
+  const ps = h.save({ effort: "C" });
+  get1.resolve({ effort: "old" });
   await sleep();
-  assert.notEqual(h.state.settings.outputStyle, "old", "保存还没回来就先用了旧快照");
-  post.resolve({ settings: { outputStyle: "C" } });
+  assert.notEqual(h.state.settings.effort, "old", "保存还没回来就先用了旧快照");
+  post.resolve({ settings: { effort: "C" } });
   await ps; await pl;
-  assert.equal(h.state.settings.outputStyle, "C");
+  assert.equal(h.state.settings.effort, "C");
   assert.equal(h.gets.length, 2);
 });
 
 test("UIFS-010b：没有保存时只读一次，照常整份替换（回归保护）", async () => {
   const h = load();
-  h.getImpl = () => Promise.resolve({ outputStyle: "x", model: "m1" });
+  h.getImpl = () => Promise.resolve({ effort: "x", model: "m1" });
   await h.load();
   assert.equal(h.gets.length, 1);
-  assert.equal(h.state.settings.outputStyle, "x");
+  assert.equal(h.state.settings.effort, "x");
   assert.equal(h.state.settings.model, "m1");
 });
 
@@ -103,11 +103,11 @@ test("UIFS-010b：保存失败也不让 loadSettings 卡住", async () => {
   const get1 = deferred();
   let n = 0;
   h.postImpl = () => Promise.reject(new Error("boom"));
-  h.getImpl = () => (n++ === 0 ? get1.promise : Promise.resolve({ outputStyle: "disk" }));
-  const ps = h.save({ outputStyle: "bad" });
+  h.getImpl = () => (n++ === 0 ? get1.promise : Promise.resolve({ effort: "disk" }));
+  const ps = h.save({ effort: "bad" });
   const pl = h.load();
   await ps;
-  get1.resolve({ outputStyle: "stale" });
+  get1.resolve({ effort: "stale" });
   await pl;
-  assert.equal(h.state.settings.outputStyle, "disk");
+  assert.equal(h.state.settings.effort, "disk");
 });

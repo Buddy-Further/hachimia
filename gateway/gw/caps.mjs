@@ -31,7 +31,6 @@ const COMMAND_META = {
   // Antigravity CLI (`agy`) 原生斜杠命令
   compact:     { cat: "上下文", desc: "压缩对话历史，释放上下文空间", local: false },
   plan:        { cat: "工作流", desc: "先仔细规划再动手执行", local: false },
-  goal:        { cat: "工作流", desc: "设定长期目标并持续推进直到达成", local: false },
   schedule:    { cat: "工作流", desc: "设定定时任务或一次性提醒", local: false },
   "grill-me":  { cat: "工作流", desc: "通过交互访谈对齐方案与设计细节", local: false },
   teamwork:    { cat: "工作流", desc: "派出多代理团队协作完成大型任务", local: false },
@@ -185,7 +184,6 @@ export function buildCapabilities() {
     agents,
     plugins,
     mcpServers,
-    outputStyle: init.output_style || "default",
     version: diskAgyVer || init.version || init.claude_code_version || "",
     tier: init.tier || AUTH_CACHE?.v?.plan || "",
     rules: permRules(),

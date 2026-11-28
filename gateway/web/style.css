@@ -398,10 +398,7 @@ td{color:var(--fg2)}
 #perm-bar.hidden{display:none !important}
 #run-strip{max-width:900px;margin:0 auto 6px;display:flex;flex-direction:column;gap:4px;font-size:12.5px}
 #run-strip.hidden{display:none !important}
-#run-strip .rs-goal,#run-strip .rs-bgs{border:1px solid var(--line);border-radius:10px;background:var(--bg2);padding:6px 10px;display:flex;flex-direction:column;gap:3px}
-#run-strip .rs-goal{border-color:var(--accent)}
-#run-strip .rs-goal.ok{border-color:var(--ok, var(--line))}
-#run-strip .rs-goal.bad{border-color:var(--err)}
+#run-strip .rs-bgs{border:1px solid var(--line);border-radius:10px;background:var(--bg2);padding:6px 10px;display:flex;flex-direction:column;gap:3px}
 #run-strip .rs-row{display:flex;align-items:center;gap:8px;min-width:0}
 #run-strip .rs-txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #run-strip .rs-meta,#run-strip .rs-head,#run-strip .rs-sub{color:var(--fg3);font-size:11.5px}
@@ -2371,8 +2368,7 @@ body{line-height:var(--phi)}
 /* 界面小图标（替换掉残留的 emoji）：线条跟随文字颜色 */
 .ui-i{width:1.05em;height:1.05em;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-.17em}
 #run-strip .rs-ico{display:inline-flex;color:var(--accent)}
-#run-strip .rs-goal.ok .rs-ico,#run-strip .rs-tasks.ok .rs-ico{color:var(--ok)}
-#run-strip .rs-goal.bad .rs-ico{color:var(--err)}
+#run-strip .rs-tasks.ok .rs-ico{color:var(--ok)}
 #run-strip .rs-ico .ui-i{width:15px;height:15px}
 #run-strip .rs-head{display:flex;align-items:center;gap:5px}
 #run-strip .rs-head .ui-i{width:13px;height:13px}

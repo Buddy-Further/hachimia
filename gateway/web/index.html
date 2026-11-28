@@ -59,7 +59,7 @@
 <div id="composer">
   <!-- 权限确认提示条：有待确认项时常驻（见 app.js renderPermBar） -->
   <div id="perm-bar" class="hidden" role="status"></div>
-  <!-- 当前会话的 /goal 目标进度与后台任务（见 app.js renderRunStrip） -->
+  <!-- 当前会话的后台任务与任务清单（见 app.js renderRunStrip） -->
   <div id="run-strip" class="hidden" role="status"></div>
   <div id="composer-inner">
         <button id="btn-plus" class="mini-btn" aria-label="更多" data-i18n-attr="aria-label">
@@ -595,10 +595,6 @@
             <div class="sc"><input type="checkbox" class="sw" id="set-extimg"></div>
           </div>
           <div class="srow">
-            <div class="sl"><b data-i18n>输出风格</b></div>
-            <div class="sc"><select id="set-style"><option value="" data-i18n>（默认）</option></select></div>
-          </div>
-          <div class="srow">
             <div class="sl"><b data-i18n>自动压缩窗口（token）</b><p data-i18n>上下文到多少 token 时压缩</p><p id="ac-info" class="clamp" data-i18n-html>用量逼近这个值时自动摘要历史。留空即不干预；也可在输入框打 <code>/autocompact &lt;n&gt;k</code>。</p></div>
             <div class="sc"><input id="set-autocompact" type="number" inputmode="numeric" min="100000" max="1000000" step="1000" placeholder="留空 = 交给 Antigravity 按窗口决定" data-i18n-attr="placeholder"></div>
           </div>
@@ -1028,7 +1024,6 @@
       <button class="sheet-item" data-act="compact"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M9 4l3 3 3-3M9 20l3-3 3 3"/></svg><span data-i18n>压缩上下文</span><code>/compact</code></button>
       <button class="sheet-item" data-act="plan"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h14"/></svg><span data-i18n>先出计划</span><code>/plan</code></button>
       <button class="sheet-item" data-act="grill-me"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 0c0 1.8-2.5 2-2.5 4M12 17.5h.01"/></svg><span data-i18n>访谈对齐方案</span><code>/grill-me</code></button>
-      <button class="sheet-item" data-act="goal"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1"/></svg><span data-i18n>长期目标</span><code>/goal</code></button>
       <button class="sheet-item" data-act="teamwork"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/></svg><span data-i18n>多代理协作</span><code>/teamwork</code></button>
       <button class="sheet-item" data-act="boost"><svg viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11l-1 8.5L18.5 10H12z"/></svg><span data-i18n>深度编排</span><code>/boost</code></button>
       <button class="sheet-item" data-act="usage"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span data-i18n>用量统计</span></button>

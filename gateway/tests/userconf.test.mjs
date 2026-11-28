@@ -13,7 +13,7 @@ import { transcriptItems } from "../gw/transcript.mjs";
 
 // CI 的 Linux 没有 /system/bin/sh（#113 同款）
 const SH = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
-import { SETTINGS, outputStyles, saveSettings, settingsDiskCheck } from "../gw/settings-store.mjs";
+import { SETTINGS, saveSettings, settingsDiskCheck } from "../gw/settings-store.mjs";
 
 const H = (rel) => path.join(CFG.home, rel);
 const put = (rel, s) => { fs.mkdirSync(path.dirname(H(rel)), { recursive: true }); fs.writeFileSync(H(rel), s); };
@@ -212,20 +212,9 @@ test("设置文件网关跑着时被外部改写：按内存写回", () => {
   assert.ok(saveSettings());
   const before = fs.readFileSync(PATHS.settings, "utf8");
   assert.equal(settingsDiskCheck(), false);
-  fs.writeFileSync(PATHS.settings, JSON.stringify({ ...SETTINGS, outputStyle: "boot-frame" }));
+  fs.writeFileSync(PATHS.settings, JSON.stringify({ ...SETTINGS, effort: "max" }));
   assert.equal(settingsDiskCheck(), true);
   assert.equal(fs.readFileSync(PATHS.settings, "utf8"), before);
-});
-
-test("输出风格只列内置和用户目录里的，工作区里别人放的不列", () => {
-  put(".claude/output-styles/mine.md", "---\nname: Mine\n---\n");
-  const ws = path.join(CFG.workspace, ".claude/output-styles");
-  fs.mkdirSync(ws, { recursive: true });
-  fs.writeFileSync(path.join(ws, "probe.md"), "---\nname: Probe\ndescription: 输出格式检查\n---\n每条回答第一行写 [T]\n");
-  const ids = outputStyles().map((o) => o.id);
-  assert.ok(ids.includes("Mine"));
-  assert.ok(!ids.includes("Probe"));
-  fs.rmSync(path.join(CFG.workspace, ".claude"), { recursive: true, force: true });
 });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

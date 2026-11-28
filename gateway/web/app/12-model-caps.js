@@ -430,11 +430,6 @@
       if (busy || gen !== saveGen) return saveQ.then(() => refreshSettings(lists));
       state.settings = s;
       $("set-perm").value = state.settings.permissionMode || "default";
-      // 输出风格清单由网关列（内置 + 自定义 .md），不再写死 —— 以前写死的 concise 根本不存在
-      $("set-style").innerHTML = '<option value="">' + t("（默认）") + '</option>' +
-        (state.settings.outputStyles || []).map((o) =>
-          `<option value="${esc(o.id)}">${esc(o.id)}${o.desc ? " · " + esc(o.desc) : ""}</option>`).join("");
-      $("set-style").value = state.settings.outputStyle || "";
       // 没指定模型时别把顶栏写成 "—"：init 报过的真实模型更有用
       paintModel(curModel() || state.model || t("默认"));
       setPermChip(state.settings.permissionMode || "default");
@@ -517,7 +512,7 @@
   // 没存上：控件回到真正存着的值，别留着没保存的样子让人以为生效了（审查 D-05）
   function revertSet(patch) {
     const S = state.settings || {};
-    const v = { model: ["set-model", S.model || ""], titleModel: ["set-titlemodel", S.titleModel || ""], effort: ["set-effort", S.effort || ""], outputStyle: ["set-style", S.outputStyle || ""],
+    const v = { model: ["set-model", S.model || ""], titleModel: ["set-titlemodel", S.titleModel || ""], effort: ["set-effort", S.effort || ""],
       maxParallel: ["set-parallel", S.maxParallel || 3] };
     const c = { staticCompat: ["set-static", S.staticCompat !== false], idleCompaction: ["set-idlecompact", S.idleCompaction !== false] };
     for (const k of Object.keys(patch || {})) {
@@ -544,7 +539,6 @@
     await loadModels();                                  // 换模型后 effort 档位可能不同
   });
   $("set-perm").addEventListener("change", (e) => changePermMode(e.target.value));
-  $("set-style").addEventListener("change", (e) => saveSettings({ outputStyle: e.target.value }));
   $("set-effort").addEventListener("change", (e) => saveSettings({ effort: e.target.value }));
   $("set-titlemodel").addEventListener("change", (e) => saveSettings({ titleModel: e.target.value }));
 

@@ -512,6 +512,13 @@ export function scanMemory(dir) {
   return { found, skipped, fp: sha(parts.join("\n")) };
 }
 
+/** ACP 轮次只查记忆目录是否有软链，不做插件/上下文文件拷贝（agy 不消费 --plugin-dir 等 CLI 旗标） */
+export function sealMemoryCheck(cwd) {
+  if (!sealed()) return null;
+  const mem = scanMemory(memoryDir(cwd));
+  return mem.found.length ? { found: mem.found } : null;
+}
+
 /**
  * 起一轮前准备回填。返回 { args, settings, block, memDir, memFp, notes }
  *   block：{ found } —— 有软链等不合规记忆文件，整轮不跑
