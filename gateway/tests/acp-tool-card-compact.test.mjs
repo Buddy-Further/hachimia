@@ -6,7 +6,6 @@ import path from "node:path";
 import vm from "node:vm";
 import crypto from "node:crypto";
 import { resolveAcpToolName, translateAcpUpdate } from "../gw/acp.mjs";
-import { createWorkIsland } from "../gw/work-island-core.mjs";
 import { permView } from "../gw/queue.mjs";
 import { pathWatch } from "../gw/pathnote.mjs";
 import { chapterProfile, turnDetail } from "../gw/profile.mjs";
@@ -269,32 +268,8 @@ test("权限卡、底部权限条、子代理步骤与 style.css 同步单行省
   assert.match(permBar.innerHTML, /<b>run_command<\/b>/);
 });
 
-test("work-island、permView、pathnote、profile 对 ACP 工具名与字段全适配", async () => {
-  // 1. work-island-core
-  const sent = [];
-  const island = createWorkIsland({
-    send: (action, title, text, since, state, extra) => sent.push({ action, title, text, since, state, extra }),
-    lang: () => "zh",
-    graceMs: 10,
-    idleMs: 20,
-    throttleMs: 0,
-  });
-  island.handleEvent({ type: "run_start", startedAt: Date.now() });
-  island.handleEvent({ type: "tool_use", name: "run_command" });
-  assert.equal(sent.at(-1).title, "执行命令");
-  assert.equal(sent.at(-1).state, "running");
-  island.handleEvent({ type: "tool_use", name: "edit_file" });
-  assert.equal(sent.at(-1).title, "改文件");
-  assert.equal(sent.at(-1).state, "writing");
-  island.handleEvent({
-    type: "tool_use",
-    name: "update_steps",
-    input: { steps: [{ title: "a", status: "done" }, { title: "b", status: "in_progress" }] },
-  });
-  assert.equal(sent.at(-1).text, "清单 1/2");
-  assert.deepEqual(sent.at(-1).extra, { todoDone: 1, todoTotal: 2 });
-
-  // 2. permView 截断大字段 Content / CodeContent / ReplacementChunks
+test("permView、pathnote、profile 对 ACP 工具名与字段全适配", async () => {
+  // 1. permView 截断大字段 Content / CodeContent / ReplacementChunks
   const big = "x\n".repeat(40000);
   const pv = permView({
     id: "p1",

@@ -87,7 +87,7 @@ export async function startFrontendPerfServer() {
     "/api/bookmarks": { items: [] }, "/api/orphans": { items: [] }, "/api/usage": { items: [], hours: [], days: [], providers: {}, sessions: {} },
     // 启动 2.5s 的后台只读探测也合法；/api/chat 仍然禁止
     "/api/state": { runs: [], queue: [], interrupted: [], maxParallel: 3 },
-    "/api/work-island": { supported: false }, "/api/exec-mode": { active: "direct", pref: "direct" },
+    "/api/exec-mode": { active: "direct", pref: "direct" },
     "/api/billing": { plan: [], balance: null }, "/api/login/status": { loggedIn: false },
     "/api/priv/status": { state: "unsupported" }, "/api/app/upd_status": { ok: false },
     "/api/app/notify_status": { ok: false }, "/api/app/dev_status": { ok: false },

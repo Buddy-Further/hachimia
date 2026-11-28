@@ -18,15 +18,12 @@ import { ghProxyEnabled } from "./pget.mjs";
 // 设置回执只带认识的字段：设置文件能手改、能从旧版 / 分享的预置带过来，里面可能有类凭据字段。
 // 以前直接展开 SETTINGS，GET 和保存回执会把它们原样送回界面（FIND-052）。
 const VIEW_KEYS = ["model", "permissionMode", "guard", "addDirs", "outputStyle", "effort", "allowedTools", "disallowedTools",
-  "autoCompactWindow", "provider", "memGuard", "autoClean", "maxParallel", "staticCompat", "idleCompaction", "workIsland",
+  "autoCompactWindow", "provider", "memGuard", "autoClean", "maxParallel", "staticCompat", "idleCompaction",
   "titleModel", "hiddenProviders", "remoteNotices", "ghProxy", "permNotice", "permMigrated"];
 const settingsView = () => ({ ...Object.fromEntries(VIEW_KEYS.filter((k) => k in SETTINGS).map((k) => [k, SETTINGS[k]])), ghProxy: ghProxyEnabled() });
 
 // ── 路由：/api/settings ──
 export async function routeSettings(req, res, u, p) {
-  // 工作岛：设置页看它起没起来、没起来的原因，点「重试」重新检测（195-P.4）
-  if (p === "/api/work-island" && req.method === "GET") return sendJson(res, 200, (await import("./work-island.mjs")).workIslandStatus());
-  if (p === "/api/work-island/retry" && req.method === "POST") return sendJson(res, 200, (await import("./work-island.mjs")).retryWorkIsland());
   // ── 设置 ──
   // 执行方式（targetSdk 28 / 36 双方案）：偏好写在 files/.exec-mode，由 Env.java 读，GatewayService 每次拉起网关都重读 ——
   // 所以改完重启网关就生效。targetSdk ≥ 29 的包只能经加载器，选「直接」会被拒
@@ -129,7 +126,6 @@ export async function routeSettings(req, res, u, p) {
       if ("staticCompat" in b) { SETTINGS.staticCompat = !!b.staticCompat; try { customRefresh(); } catch {} }   // 下一轮生效；自定义组件的入口立刻跟着改
       // 敏感操作再确认没有关闭口子：设置接口不提供全局关掉这一层的能力，要放行走确认卡片逐次允许
       if ("idleCompaction" in b) { SETTINGS.idleCompaction = !!b.idleCompaction; if (!SETTINGS.idleCompaction) idleDisarmAll(); }
-      if ("workIsland" in b) SETTINGS.workIsland = !!b.workIsland;
       if ("remoteNotices" in b) SETTINGS.remoteNotices = !!b.remoteNotices;
       if ("ghProxy" in b) SETTINGS.ghProxy = !!b.ghProxy;
       // 存储的自动清理（D10）：开关 + 频次（每天 / 每周 / 每月）
@@ -178,17 +174,9 @@ export async function routeSettings(req, res, u, p) {
         }
       }
 
-      // 工作岛开关不管写盘成没成功都要应用（以前排在 return 500 后面，失败时被跳过）：写盘失败时内存里已经是新值，
-      // 其他开关本次运行内也都按新值走，只有它不跟着，就成了「设置里是开的、实际没开」（#122-3 复核建议 3）。
-      // import 是异步的，实际在 saveSettings 之后才执行，这不影响
-      if ("workIsland" in b) {
-        import("./work-island.mjs")
-          .then((m) => m.applyWorkIslandSetting())
-          .catch((e) => log("工作岛设置应用失败: " + e.message));
-      }
       if (!saveSettings())
         return sendJson(res, 500, { error: tz("设置没能写入磁盘；本次运行内可能仍按新值生效，重启后恢复旧值（详情见网关日志）") });
-      log(`设置已更新 provider=${PROVIDER.id} model=${SETTINGS.model || "(默认)"} effort=${SETTINGS.effort} autoCompact=${SETTINGS.autoCompactWindow || "(默认)"} workIsland=${SETTINGS.workIsland}`);
+      log(`设置已更新 provider=${PROVIDER.id} model=${SETTINGS.model || "(默认)"} effort=${SETTINGS.effort} autoCompact=${SETTINGS.autoCompactWindow || "(默认)"}`);
       return sendJson(res, 200, { ok: true, settings: settingsView(), provider: PROVIDER.id, upstream: CFG.upstream });
     }
   }

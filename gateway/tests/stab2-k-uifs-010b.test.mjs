@@ -39,7 +39,7 @@ const api = (p, opts) => {
 const t = (s) => s, esc = (s) => s;
 const paintModel = () => {}, curModel = () => "", refreshSessModel = () => {}, setPermChip = () => {};
 const renderPermBar = () => {}, renderDirs = () => {}, fillMem = () => {};
-const loadProviders = async () => {}, loadModels = async () => true, loadWorkIsland = () => {}, loadExecMode = () => {};
+const loadProviders = async () => {}, loadModels = async () => true, loadExecMode = () => {};
 const toast = () => {}, revertSet = () => {};
 ${saveFn}
 ${loadFn}

@@ -134,17 +134,6 @@ test("02-009 常用指令：引号里的转义存一次读一次不增多", asyn
   assert.equal(parseCmd("---\ndescription: 'it''s ok'\n---\nx\n").description, "it's ok");
 });
 
-test("02-010 工作岛：等你确认时来一个状态快照，不刷回「正在干活」", async () => {
-  const { createWorkIsland } = await import("../gw/work-island-core.mjs");
-  const sent = [];
-  const core = createWorkIsland({ send: (action, title, text, since, state) => sent.push({ action, title, text, state }), runs: () => [{ id: "r1" }], lang: () => "zh", graceMs: 20, idleMs: 30, throttleMs: 0 });
-  core.handleEvent({ type: "run_start", id: "r1", startedAt: Date.now() });
-  core.handleEvent({ type: "perm_request", tool: "Bash" });
-  assert.equal(sent.at(-1).state, "waiting");
-  core.handleEvent({ type: "state", run: { id: "r1" } });
-  assert.equal(sent.at(-1).state, "waiting");
-});
-
 test("02-008 同一秒里给同一个对象发两条长消息：外置成两个文件，不互相覆盖", async () => {
   const { agentBook } = await import("../gw/agents.mjs");
   const cwd = fs.mkdtempSync(path.join(process.env.CCAPP_TMP, "ag0520-")), out = [];

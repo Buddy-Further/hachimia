@@ -32,7 +32,6 @@ test("app.js 跨分段依赖符号均已声明（防止移植遗漏导致 Refere
     ["devPoll", /\bdevPoll\s*=\s*0\b/],
     ["fixTimer", /\blet\s+fixTimer\b/],
     ["envFactsTimer", /\blet\s+envFactsTimer\b/],
-    ["clearWiTimers", /\bfunction\s+clearWiTimers\s*\(/],
     ["stopLoginWatch", /\bfunction\s+stopLoginWatch\s*\(/],
     ["pauseExtReads", /\bfunction\s+pauseExtReads\s*\(/],
     ["ensureLinMap", /\basync\s+function\s+ensureLinMap\s*\(/],

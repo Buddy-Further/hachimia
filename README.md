@@ -81,7 +81,6 @@ See **[Design philosophy](docs/design-philosophy.md)**.
   - After a reboot, hachimia turns Wireless debugging back on and re-activates Shizuku by itself (Wi‑Fi required).
 - **Device tools (off by default)**: turn them on in Settings → Device tools and Antigravity can post notifications, read and write the clipboard, share files to other apps, open links or apps, and check battery and network; reading and tapping the screen uses accessibility and is a separate switch. Under the hood this is an MCP server for Antigravity that calls the system through Priv. Calendar, mail and the like are only pre-filled; you save or send them yourself.
 - **Memory manager (off by default)**: before heavy jobs such as builds or renders, it stops background apps outside an allowlist through Shizuku, and stops them again if they come back while the job runs. The app you're looking at, split-screen apps and anything with a foreground notification are left alone. In the terminal, use `cc-mem run -- <command>`. How to read memory numbers and find the culprit: [docs/memory-management.md](docs/memory-management.md).
-- **Work Island (ColorOS, off by default)**: with the community-built Work Island app installed, Antigravity working, waiting for your approval and finishing a task show up on the ColorOS 16 Fluid Cloud island. See [docs/work-island.md](docs/work-island.md).
 - **Automatic updates** (on by default; can be turned off or triggered manually in Settings):
   - Antigravity CLI: silent updates from the official channel (stable / latest, or pinned to a specific version); running conversations are not affected.
   - hachimia itself: downloaded, signature-checked, then offered for install; installed silently when idle if Shizuku is available. There are two APKs, targetSdk 28 and 36; updates follow the one you have installed, and you can switch in Settings (a system that only accepts 36 won't let you switch back to 28).
@@ -236,7 +235,6 @@ Layout:
 | `docs/known-issues.md` | Known issues and unresolved risks, plus test actions that create fake bugs |
 | `docs/download-sources.md` | Every download chain: sources, trust anchors, server mirrors, how to check and maintain them |
 | `docs/memory-management.md` | Reading memory numbers, finding the process that eats memory, and how the memory manager works |
-| `docs/work-island.md` | The Work Island (ColorOS) integration: parts, turning it on and off, design notes and known limits |
 | `docs/permissions.md` | What each permission is for, when you're asked and what happens if you refuse, and the risks of the three heavy ones |
 | `docs/operit2-on-device-build.md` | Case study: building Operit2 (Flutter + Rust) from source into an APK on a phone, with every gap and fix |
 | `third_party/` | Shizuku-API 13.1.5 (MIT, unmodified from Maven Central) |

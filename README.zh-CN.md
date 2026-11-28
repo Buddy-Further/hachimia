@@ -81,7 +81,6 @@ hachimia 把执行拿回你自己的设备：云端只做模型推理，代码�
   - 重启手机后，hachimia 会自己重新打开无线调试并激活 Shizuku（需要连着 Wi‑Fi）。
 - **设备工具（默认关）**：在设置 → 设备工具里打开，Antigravity 就能发通知、读写剪贴板、分享文件到别的应用、打开链接或应用、查看电池和网络；读屏和点按走无障碍，是另一个单独开关。底层是走 Priv 调系统的 MCP 服务器。日历、邮件这类只做预填，保存和发送由你自己来。
 - **内存管家（默认关）**：跑构建、渲染这类重活之前，通过 Shizuku 停掉白名单之外的后台应用，活干一半它们跑回来还会再停。你正在看的应用、分屏应用和带前台通知的一律不动。终端里用 `cc-mem run -- <命令>`。内存数字怎么读、怎么找吃内存的元凶：[docs/memory-management.zh-CN.md](docs/memory-management.zh-CN.md)。
-- **工作岛（ColorOS，默认关）**：装了社区开发的工作岛应用后，Antigravity 干活中、等你确认和做完任务都会显示在 ColorOS 16 的流体云小岛上。见 [docs/work-island.zh-CN.md](docs/work-island.zh-CN.md)。
 - **自动更新**（默认开，可以关掉或在设置里手动触发）：
   - Antigravity CLI：从官方渠道静默更新（stable / latest，或固定到某个版本）；正在跑的对话不受影响。
   - hachimia 本身：下载好、验过签名再提示安装；有 Shizuku 时空闲自动装。有 targetSdk 28 和 36 两个 APK，更新跟着你装的那个走，设置里可以切换（只接受 36 的系统换过去就换不回 28）。
@@ -236,7 +235,6 @@ node devkit/devkit.mjs build --target ha.chi.mia   # 构建工具链（CI 也能
 | `docs/known-issues.zh-CN.md` | 已知问题与未排除的风险，以及造出假 bug 的测试动作 |
 | `docs/download-sources.zh-CN.md` | 每条下载链：来源、信任锚点、服务器镜像、检查与维护方法 |
 | `docs/memory-management.zh-CN.md` | 内存数字怎么读、怎么找吃内存的元凶 |
-| `docs/work-island.zh-CN.md` | 工作岛（ColorOS）集成：组成部分、开关、设计说明与已知限制 |
 | `docs/permissions.zh-CN.md` | 每个权限是干什么的、什么时候问、拒绝会怎样，以及三个重权限的风险 |
 | `docs/operit2-on-device-build.zh-CN.md` | 案例：在手机上从源码构建 Operit2（Flutter + Rust）成 APK，遇到的每个坑 |
 | `third_party/` | Shizuku-API 13.1.5（MIT，Maven Central 原样） |

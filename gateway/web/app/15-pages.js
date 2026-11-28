@@ -151,7 +151,6 @@
     clearTimeout(ST.poll); clearTimeout(privPoll); clearTimeout(updPoll); clearTimeout(provPoll);
     if (typeof ntfPoll !== "undefined") clearTimeout(ntfPoll);
     clearTimeout(devPoll); clearTimeout(fixTimer); clearTimeout(envFactsTimer);
-    clearWiTimers();
     if (!setOpen || setCatOpen !== "provider") stopLoginWatch();
   }
   // 设备和更新没有静态设置项。发现前也能进；不支持时显示说明，而不是把正在看的分类拿掉。
@@ -171,7 +170,6 @@
     switch (cat) {
       case "general": loadFonts(); renderTbList(); renderAccent(); renderMsgActs(); break;
       case "provider": setBaseRead.then(() => { if (live()) { loadProviders(); loadModels(); } }); break;
-      case "claude": loadWorkIsland(); break;
       case "run": loadExecMode(); loadPriv(); break;
       case "storage": stOnOpen(); break;
       case "usage": loadQuota(); break;
