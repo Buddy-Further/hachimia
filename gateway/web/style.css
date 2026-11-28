@@ -1507,18 +1507,7 @@ mark.jump-hit{background:#f5c54266;color:inherit;border-radius:2px}
 
 .tiny.warn{color:var(--warn)} .tiny.err{color:var(--err)}
 /* 回退弹窗 */
-.rw-ov{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px}   /* 对比度：固定（遮罩） */
-.rw-dlg{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:14px;max-width:520px;width:100%;max-height:85vh;overflow:auto;padding:16px 18px;font-size:14px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
-.rw-dlg h3{margin:0 0 10px;font-size:16px}
-.rw-dlg p{margin:8px 0}
-.rw-stat{font-family:var(--mono);font-size:12px;color:var(--fg3)}
-.rw-files{margin:6px 0;padding-left:18px;font-size:13px}
-.rw-files li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rw-dir{color:var(--fg3);font-size:11.5px}
-.rw-note{color:var(--fg3);font-size:12px}
-.rw-acts{display:flex;flex-direction:column;gap:8px;margin-top:12px}
-.rw-acts button{padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg2);color:var(--fg);font-size:14px}
-.rw-acts button.primary{background:var(--accent-btn);border-color:var(--accent-btn);color:var(--on-accent)}
+/* ── 消息操作区 & 确认弹层 ── */
 /* 更新说明：更新后第一次打开时主窗口正中的卡片；内容长时卡片内部滚动 */
 #whatsnew,#notice-pop{position:fixed;inset:0;z-index:210;background:var(--scrim);display:flex;align-items:center;justify-content:center;padding:calc(16px + var(--safe-t)) 16px calc(16px + var(--safe-b))}
 .wn-card{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:var(--radius);width:100%;max-width:560px;max-height:min(80vh,100%);display:flex;flex-direction:column;box-shadow:0 12px 40px var(--shadow);overflow:hidden}
@@ -2670,9 +2659,6 @@ html.wel #hint-row #proj-chip:not(.hidden) ~ #model-chip > .chip:first-child{mar
 .u-refs{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--g1);max-width:min(85%,680px);margin-bottom:var(--g1)}
 .u-ref{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--bg2);color:var(--fg2);border-radius:12px;padding:7px 11px;font-size:12.5px;line-height:1.3;cursor:pointer;max-width:240px}
 .u-ref span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.u-chref{text-decoration:underline dotted;text-underline-offset:3px;text-decoration-thickness:1px;cursor:pointer;border-radius:4px;font-variant-numeric:tabular-nums;transition:background-color .15s}
-.u-chref:hover,.u-chref:focus-visible{background:color-mix(in srgb,currentColor 12%,transparent);outline:none}
-.u-chref:active{background:color-mix(in srgb,currentColor 20%,transparent)}
 .u-ref svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .u-ref.img{padding:0;overflow:hidden;border-radius:13px}
 .u-ref.img img{display:block;width:89px;height:89px;object-fit:cover;background:var(--bg3)}
@@ -2963,110 +2949,13 @@ html[data-skin="shise"] #ctxbar:not(.warn):not(.danger) #ctxfill{background:var(
 /* 有序列表序号、思考与运行阶段提示用主色 */
 html[data-skin="shise"] .bubble ol > li::marker{color:var(--accent);font-weight:600}
 
-/* 脉络 · 建档：只多几处灰色小字，不加颜色和图标按钮 */
-#tab-sessions .srow-sess .it-meta .no{color:var(--fg2)}
 .sess-grp .grp-act{margin-inline-start:auto;border:0;background:none;color:var(--fg3);font:inherit;font-size:11.5px;padding:2px 0;cursor:pointer}
 .sess-grp .grp-act:hover{color:var(--err)}
-.pop-menu .pm-no{font-size:12.5px;font-style:normal;font-variant-numeric:tabular-nums;color:var(--fg3);flex:none;min-width:48px}
 .pop-menu button.cur span{font-weight:500}
 .pop-menu button.dim{opacity:.45;cursor:default}
 .pop-menu button.dim:hover{background:none}
 .pop-menu .pm-head.pm-link{cursor:pointer;border-radius:9px;padding-top:6px;padding-bottom:6px}
 .pop-menu .pm-head.pm-link:hover{background:var(--bg2);color:var(--fg2)}
-.pop-menu.lineage{min-width:280px}
-.pop-menu.lineage button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-/* ── 脉络页（照稿 lineage-draft/lineage.html；地图本体 web/lineage/map.js，教程页共用）──────────────
-   手势规则见规划书 §11.5：整页不滚，地图是唯一自由滚的；项目条只横滚，卡片章节只竖滚 */
-html.pg-lineage #page-body{overflow:hidden;padding:0}
-#page-body > #tab-lineage{max-width:none;height:100%;display:flex;flex-direction:column}
-.lin-tools{display:flex;align-items:center;gap:10px;padding:8px 16px;flex:none}
-/* 项目切换条：项目一多就溢出，自己横滚（规则 9）；只吃横向手势、滚到头不外传，右缘渐隐提示还有 */
-.lin-tools .seg-scroll{flex:0 1 auto;min-width:0;overflow-x:auto;touch-action:pan-x;overscroll-behavior-x:contain;scrollbar-width:none;
-  -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent)}
-.lin-tools .seg-scroll::-webkit-scrollbar{display:none}
-.lin-tools .seg{white-space:nowrap;margin-inline-end:16px}
-.lin-misc{flex:none;margin-inline-start:auto;display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--fg3);white-space:nowrap}
-.lin-state{flex:1;display:grid;place-items:center;color:var(--fg3);font-size:13px;padding:24px;text-align:center}
-.lin-state.hidden{display:none}
-#lin-map{flex:1;min-height:0}
-.lmap{position:relative;--lm-track:#4a4a4a;--lm-grid:#1c1c1c;--lm-blue:var(--zy-blue,var(--accent))}
-html[data-theme="light"] .lmap{--lm-track:#c4c4c4;--lm-grid:#f4f4f4}
-.lmap .lm-canvas{position:absolute;inset:0;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
-.lmap.tree .lm-canvas{display:none}
-.lmap svg{display:block}
-.lm-main,.lm-axis,.lm-band{position:absolute;left:0;top:0;will-change:transform}
-.lm-axis{height:30px;background:var(--bg);z-index:2;pointer-events:none}
-.lm-axis::after{content:"";position:absolute;left:0;right:0;bottom:-8px;height:8px;background:linear-gradient(var(--bg),transparent)}
-.lm-band{width:120px;z-index:1;pointer-events:none}
-.lm-band div{position:absolute;left:0;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 22px 2px 16px;font:600 11px var(--font-ui);color:var(--fg3);letter-spacing:.4px;background:linear-gradient(90deg,var(--bg) 70%,transparent)}
-.lm-now{position:absolute;left:16px;bottom:16px;z-index:3;display:none;font:inherit;font-size:12.5px;padding:6px 12px;border-radius:16px;border:1px solid var(--line);background:var(--bg);color:var(--fg2);box-shadow:0 4px 14px var(--shadow)}
-.lm-now.show{display:block}
-.lmap .lm-grid{stroke:var(--lm-grid);stroke-width:1}
-.lmap .lm-brk{stroke:var(--line);stroke-dasharray:2 4}
-.lmap .lm-sep{stroke:var(--line)}
-.lmap .lm-nowline{stroke:var(--lm-blue);stroke-width:1;opacity:.55}
-.lmap .lm-run{fill:var(--lm-blue)}
-.lmap .t-title{font:500 12.5px var(--font-ui);fill:var(--fg2);paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
-.lmap .t-title.ghost{fill:var(--fg3);font-weight:400}
-.lmap .t-title.t-ch{font-size:12px;font-weight:400}
-.lmap .t-title.t-ch.cur{fill:var(--fg);font-weight:600}
-.lmap .t-title.t-ch.ghost{fill:var(--fg3)}
-.lmap .t-axis{font:11px var(--mono);fill:var(--fg3);stroke:none}
-.lmap .t-now{font:10.5px var(--mono);fill:var(--lm-blue)}
-.lmap .dim{opacity:.22;transition:opacity .2s}
-/* 选中后的卡片：.pop-menu 的材质；章节多了在卡片里竖滚，滚到头不带动地图 */
-.lm-card{position:absolute;right:16px;bottom:16px;z-index:4}
-.lm-cardbox{width:330px;max-width:calc(100vw - 48px);background:var(--bg);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 32px var(--shadow);padding:14px 14px 12px}
-.lm-cardbox h3{margin:0;font-size:15px;font-weight:500;line-height:1.4}
-.lm-cardbox h3.ghost{color:var(--fg2);font-weight:400}
-.lm-cardbox .meta{margin-top:4px;font:12px/1.4 var(--font-ui);color:var(--fg3);display:flex;gap:10px;flex-wrap:wrap}
-.lm-cardbox .meta .no{color:var(--fg2)}
-.lm-cardbox .src{margin-top:8px;font-size:12px;color:var(--fg3)}
-.lm-cardbox .src b{color:var(--fg2);font-weight:400}
-.lm-cardbox ol{list-style:none;margin:10px 0 0;padding:8px 0 0;border-top:1px solid var(--line);max-height:168px;overflow-y:auto;overscroll-behavior:contain}
-.lm-cardbox li{display:flex;gap:10px;align-items:baseline;padding:4px 0;font-size:13.5px;cursor:pointer}
-.lm-cardbox li i{font-style:normal;font-size:12px;color:var(--fg3);min-width:48px;font-variant-numeric:tabular-nums}
-.lm-cardbox li span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lm-cardbox li small{font-size:12px;color:var(--fg3);white-space:nowrap}
-.lm-cardbox li.cur span{font-weight:500}
-.lm-cardbox li.ghost span{color:var(--fg3)}
-.lm-cardbox .acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
-.lm-cardbox .acts button{font:inherit;font-size:13px;border-radius:9px;padding:7px 12px;border:1px solid var(--line);background:none;color:var(--fg2)}
-.lm-cardbox .acts button.pri{background:var(--fg);color:var(--bg);border-color:var(--fg);font-weight:600}
-.lm-cardbox .acts button.off{opacity:.45}
-/* 手机：缩进树，行样式同会话页；只竖滚 */
-.lm-tree{display:none}
-.lmap.tree .lm-tree{display:block;position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;padding:0 0 calc(var(--safe-b, 0px) + 16px)}
-.lm-grp{font-size:11px;color:var(--fg3);margin:8px 16px 0;padding:6px 0}
-.lm-trow{position:relative;display:flex;align-items:center;min-height:58px;padding:9px 12px 9px 0;cursor:pointer}
-.lm-trow .gut{flex:none;position:relative;align-self:stretch}
-.lm-trow .gut svg{position:absolute;left:0;top:0;overflow:visible}
-.lm-trow .main{flex:1;min-width:0}
-.lm-trow .tt{font-size:14.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lm-trow .mm{margin-top:3px;font:12px/1.4 var(--font-ui);color:var(--fg3);display:flex;gap:10px;flex-wrap:wrap}
-.lm-trow .mm .no{color:var(--fg2)}
-.lm-trow.ghost .tt{color:var(--fg3);font-weight:400}
-.lm-trow.sel{background:var(--bg3)}
-.lm-empty{padding:40px 16px;text-align:center;color:var(--fg3);font-size:13px}
-/* 会话里压缩处的章节分隔（脉络里点站 / 章标题落在这里） */
-.ch-sep{max-width:900px;margin:22px auto 18px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg3);line-height:1.4;border-radius:6px}
-.ch-sep::before,.ch-sep::after{content:"";flex:1 1 24px;min-width:16px;height:1px;background:var(--line)}
-.ch-sep .ch-n{color:var(--zy-blue,var(--accent));white-space:nowrap}
-.ch-sep .ch-t{color:var(--fg2);min-width:0;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ch-sep .ch-t.ghost{color:var(--fg3)}
-.ch-sep .ch-no{font-family:var(--mono);font-size:11px;white-space:nowrap}
-.ch-sep.hit-flash{animation:chflash 2.4s ease-out}
-@keyframes chflash{0%,30%{background:var(--bg3)}100%{background:transparent}}
-.lmap .lm-st{cursor:pointer}
-/* 窄屏：项目条独占一行，「显示杂项」换到下一行，长语言也不出屏 */
-@media (max-width:599px){
-  .lin-tools{flex-wrap:wrap;row-gap:6px}
-  .lin-tools .seg-scroll{flex:1 1 100%}
-}
-/* 时间轴始终从左往右：地图各层钉 LTR（阿拉伯语界面也一样），卡片里的文字仍跟界面方向 */
-.lmap .lm-canvas{direction:ltr}
-html[dir="rtl"] .lmap .lm-card,html[dir="rtl"] .lmap .lm-now{direction:rtl}
 
 /* ── 动效（app/01-core.js 的 MO）──────────────────────────────────────
    mo-drawer / mo-pop / mo-page / mo-rise / mo-item / mo-drop / mo-card / mo-tick / mo-bump / mo-back 这些关键帧
@@ -3087,7 +2976,7 @@ html[dir="rtl"] .lmap .lm-card,html[dir="rtl"] .lmap .lm-now{direction:rtl}
 /* 侧栏：遮罩淡入、面板弹出、条目错开跟上；收起时滑回去（常驻左栏不放） */
 html[data-motion="on"]:not(.dock-l) .drawer-panel{animation:mo-drawer var(--mo-snap) linear}
 /* 关了动效（或跟随系统「减少动态效果」）：动效系统之前就有的几处老动画、顶栏折叠的过渡也一起关（审查 #48 A10-01） */
-html[data-motion="off"] :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.ch-sep.hit-flash,.bm-hit){animation:none}
+html[data-motion="off"] :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.bm-hit){animation:none}
 html[data-motion="off"] #sheet.pop .sheet-panel{animation:none}   /* 宽屏浮卡那条老规则带 id，上面一条压不住（审查 #52 A10-01） */
 html[data-motion="off"] :is(.wl-mark path,.wl-mark circle){animation:none;stroke-dashoffset:0;opacity:1}   /* 「减少动态效果」的待确认-4：首屏标识的描线也直接画好 */
 html[data-motion="off"] :is(#tb-tools,#tb-tools *,#btn-more path){transition:none!important}
@@ -3152,19 +3041,6 @@ html[data-motion="on"] .tool.mo-ok{position:relative}
 /* 书签键点了：弹一下 */
 html[data-motion="on"] .msg-acts button.mo-tick{animation:mo-tick var(--mo-pop) linear}
 html[data-motion="on"] .tool.mo-ok::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1.5px var(--ok);pointer-events:none;animation:mo-ring calc(1.1s * var(--mo-x,1)) ease-out both}
-/* 跳章落地：章名一顶、蓝线从起点扫到终点再淡掉 */
-.ch-sep{position:relative}
-.ch-sep .mo-sweep{position:absolute;inset-inline:0;top:50%;height:2px;margin-top:-1px;background:var(--zy-blue,var(--accent));transform:scaleX(0);transform-origin:left;opacity:0;pointer-events:none}
-html[dir="rtl"] .ch-sep .mo-sweep{transform-origin:right}
-html[data-motion="on"] .ch-sep.mo-hit .mo-sweep{animation:mo-sweep calc(1.6s * var(--mo-x,1)) cubic-bezier(.2,.8,.2,1)}
-html[data-motion="on"] .ch-sep.mo-hit :is(.ch-n,.ch-t){animation:mo-bump var(--mo-pop) linear}
-/* 脉络选线：其余的线退暗，卡片弹上来，逐章题名浮出 */
-html[data-motion="on"] .lmap.mo-pick .lm-main .dim{animation:mo-dim calc(.32s * var(--mo-x,1)) ease-out}
-html[data-motion="on"] .lmap.mo-pick .lm-cardbox{animation:mo-card var(--mo-snap) linear both}
-/* 章节题名的浮出只做淡入：SVG 反缩放靠元素自己的 transform 属性，动画再写 transform 会把它盖掉，
-   缩放预览期间字就歪了（both 填充一直压到动画移除）。 */
-@keyframes lm-rise{from{opacity:0}to{opacity:1}}
-html[data-motion="on"] .lmap.mo-pick .t-ch{animation:lm-rise var(--mo-soft) linear both;animation-delay:calc(.08s * var(--mo-x,1))}
 
 
 /* 手机上的工具包模块行：命令一长串只露两行（整份在展开里）；右侧大小 + 按钮别把标题挤没 */
@@ -3248,8 +3124,8 @@ html.land .msg.bot .bubble{line-height:1.65}
 /* 铰链有宽度：算进了常驻侧栏，内容往里收，别放到缝里 */
 html.fold-split.dock-l .drawer-panel{padding-inline-end:calc(8px + var(--fgap,0px))}
 /* 书本式半开：弹窗、底部弹层只铺在对话那一页，不骑在折痕上（设置卡片本身就是一整页，不挪） */
-html.fold-half-v :is(.rw-ov,#whatsnew,#notice-pop,.pj-ov,#lightbox,#sheet,#model-pick,#ccv-pick){left:var(--fpl);right:var(--fpr)}
-html.fold-half-v :is(.rw-ov,#whatsnew,#notice-pop,.pj-ov,#lightbox,#sheet,#model-pick,#ccv-pick) > *{max-width:100%;box-sizing:border-box}
+html.fold-half-v :is(#whatsnew,#notice-pop,.pj-ov,#lightbox,#sheet,#model-pick,#ccv-pick){left:var(--fpl);right:var(--fpr)}
+html.fold-half-v :is(#whatsnew,#notice-pop,.pj-ov,#lightbox,#sheet,#model-pick,#ccv-pick) > *{max-width:100%;box-sizing:border-box}
 html.fold-half-v #lightbox-img{max-width:calc(100% - 24px)}
 /* 立在桌上（横折痕半开）：输入框从折痕下沿开始，占满下半屏；上半屏全给对话。首屏欢迎页有自己的排法，不动 */
 html.fold-table:not(.wel) #composer{min-height:var(--fbelow);box-sizing:border-box}
@@ -3357,45 +3233,6 @@ html[data-motion="on"] .tool.mo-flash::after{content:"";position:absolute;inset:
 .ma-chip:not(.on) span{text-decoration:line-through}
 .ma-chip.on{color:var(--fg);background:var(--panel)}
 .ma-chip:not(.on){border-style:dashed;opacity:.75}
-/* 脉络 · 汇合 / 补记来源：多选时底部一条操作栏；选上的线蓝色加粗（map.js），手机树行尾一个勾 */
-.lin-pick{position:absolute;inset-inline:0;bottom:0;z-index:5;display:flex;align-items:center;gap:var(--g2);padding:10px 16px calc(10px + var(--safe-b, 0px));background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -6px 20px var(--shadow)}
-.lin-pick.hidden{display:none}
-.lin-pick #lin-pick-n{flex:1;min-width:0;font-size:13.5px;color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lin-pick .btn{width:auto;margin:0;flex:none}
-.lin-pick .btn:disabled{opacity:.4}
-html[data-motion="on"] .lin-pick:not(.hidden){animation:mo-rise var(--mo-soft) linear}
-.lmap.picking .lm-canvas{cursor:pointer}
-.lmap.picking .lm-now{bottom:76px}
-.lmap.picking .lm-tree{padding-bottom:calc(var(--safe-b, 0px) + 76px)}
-.lmap .t-title.pk{fill:var(--lm-blue);font-weight:600}
-.lm-trow .lm-ck{flex:none;width:18px;height:18px;margin-inline-start:8px;border:1.6px solid var(--fg3);border-radius:50%;box-sizing:border-box}
-.lm-trow.pk.on .lm-ck{border-color:var(--lm-blue);background:var(--lm-blue);box-shadow:inset 0 0 0 3px var(--bg)}
-.lm-trow.pk.no{opacity:.4}
-/* 汇合向导（套 .pj-sheet 弹层） */
-.mg-lead{margin:0 0 var(--g2)}
-.mg-src{border:1px solid var(--line);border-radius:12px;padding:12px;margin:var(--g2) 0}
-.mg-h{display:flex;gap:10px;align-items:baseline;margin-bottom:8px;font-size:14.5px}
-.mg-h i,.mg-mats i{font-style:normal;font:12px var(--mono);color:var(--fg3);flex:none}
-.mg-h span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mg-src .pj-seg button:disabled{opacity:.4}
-.mg-turns.hidden{display:none}
-.mg-turns ol{list-style:none;margin:6px 0 0;padding:0;max-height:240px;overflow-y:auto;overscroll-behavior:contain;border-top:1px solid var(--line)}
-.mg-turns li label{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer}
-.mg-turns li input{margin-top:3px;flex:none;accent-color:var(--lm-blue,var(--accent))}
-.mg-turns li span{min-width:0;display:flex;flex-direction:column;gap:2px}
-.mg-turns li b{font-weight:500;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.mg-turns li small{font-size:12px;color:var(--fg3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mg-mats > div{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
-.mg-mats span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mg-mats small{font-size:12px;color:var(--fg3);white-space:nowrap}
-.mg-goal{min-height:84px}
-.mg-ed{margin-top:var(--g2);border:1px solid var(--line);border-radius:10px;min-height:320px;height:52vh;overflow:hidden;display:flex}
-.mg-ed > *{flex:1;min-width:0;overflow:auto}
-.mg-ta{border:0;min-height:100%;resize:none;font-family:var(--mono);font-size:13px}
-.pj-sfoot .mg-cnt{margin-inline-end:auto;font-size:12px;color:var(--fg3)}
-/* 多选的进退场：操作栏从底下升起 / 沉下去；刚勾上的那一个勾弹一下 */
-html[data-motion] .lin-pick.mo-out-sheet{animation:mo-sheet-out calc(.17s * var(--mo-x,1)) cubic-bezier(.4,0,1,1) both!important}
-html[data-motion="on"] .lmap .lm-pk-new{transform-box:fill-box;transform-origin:center;animation:mo-pop var(--mo-pop) linear}
 .sc-full{margin-top:6px;font-size:13px;white-space:normal;overflow-wrap:anywhere}
 
 /* ── 0.6.10 f1 ── 只在本块内追加，不改上面的原有规则 ─────────────────────── */

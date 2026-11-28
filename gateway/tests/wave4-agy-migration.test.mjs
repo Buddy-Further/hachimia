@@ -1,5 +1,5 @@
 // Wave 4-A 迁移与跨引擎断层修复回归测试：
-//   - Bug 10.2: 纯 agy 模式下 backfill.ask / sessionops.rewindFiles / extensions / runClaude / claudeBlocked
+//   - Bug 10.2: 纯 agy 模式下 backfill.ask / extensions / runClaude / claudeBlocked
 //   - Bug 10.3: components.mjs compHealSkills 双目录兼容 (usr/share/hachimia & usr/share/cccodroid)
 //   - Bug 10.4: storage.mjs 统计 agy 目录与 /sdcard/hachimia + 10b-storage.js 展示标签
 //   - Bug 10.5: cc-guard.mjs 保护 ~/.local/share/hachimia/agy 与 ~/.gemini/antigravity-cli；cc-seal.mjs 校验 agy
@@ -26,7 +26,6 @@ const prevShared = process.env.CCAPP_SHARED;
 
 const { agyCmd, claudeBlocked, runClaude, stripAgyGlog } = await import("../gw/claude.mjs");
 const { ask } = await import("../gw/autotitle.mjs");
-const { rewindFiles } = await import("../gw/sessionops.mjs");
 const { addMcp, _extForTest, routeExtensions, SKILLS_DIR } = await import("../gw/extensions.mjs");
 const { COMP_DIR, compHealSkills, compRecord } = await import("../gw/components.mjs");
 const { scanStorage } = await import("../gw/storage.mjs");
@@ -66,7 +65,7 @@ function makeMockAgy(name, jsBody) {
   return f;
 }
 
-// ── Bug 10.2: 纯 agy 模式下 backfill.ask / sessionops.rewindFiles / extensions / runClaude ──
+// ── Bug 10.2: 纯 agy 模式下 backfill.ask / extensions / runClaude ──
 
 test("10.2: 纯 agy 模式下 isAgyOnlyCli / agyCmd / runClaude 正确走 PATHS.agy 并剥除 glog", async () => {
   const logFile = path.join(WORK, "runclaude-args.json");
@@ -136,15 +135,6 @@ if (mode === "result") {
     assert.ok(pFlag && /章内容/.test(pFlag), "应通过 -p=<prompt> 传入系统提示与正文");
     assert.ok(!argv0.includes("--no-session-persistence") && !argv0.includes("--tools") && !argv0.includes("--strict-mcp-config") && !argv0.includes("--system-prompt"));
     assert.equal(logged[0].autoUpd, "true");
-  });
-});
-
-test("10.2: 纯 agy 模式下 sessionops.rewindFiles 返回明确不支持提示而不拉不存在的 claude", async () => {
-  const mockAgy = makeMockAgy("mock-agy-rewind.mjs", `process.exit(0);\n`);
-  await withAgyOnly(mockAgy, async () => {
-    const r = await rewindFiles("11111111-2222-3333-4444-555555555555", "u1", true);
-    assert.equal(r.ok, false);
-    assert.match(r.error, /Antigravity CLI.*回退/);
   });
 });
 

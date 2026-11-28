@@ -122,8 +122,6 @@
           follow: view.sessionId ? null : view.lastRunId,
           projectId: view.sessionId ? null : view.projectId || null,     // 新会话：在项目目录里跑
           pin: view.sessionId ? null : state.pendingModel || null,       // 新会话在面板里单独选的模型 / 思考强度
-          // 脉络汇合开出来的新会话：第一条带上来源，网关拿到会话号时记下（gw/merge.mjs）
-          mergeFrom: !view.sessionId && !view.lastRunId ? view.pendingMerge || null : null,
           cid,
           mode: mode || "auto",
         }),
@@ -135,7 +133,6 @@
       if (gen !== view.gen) return;
       view.runIds.add(r.id);
       view.lastRunId = r.id;
-      view.pendingMerge = null;
       // 斜杠命令只在空闲时插进去，送进去就画出来了（gw/run.mjs 的 run.inject），不用再提示
       if (r.duplicate) { /* 网关早就收过这条（重发）：别把「已排队」再说一遍 */ }
       else if (r.injected) { if (!text.trim().startsWith("/")) toast(t("已插话：当前这一步做完就会看到")); }
@@ -151,7 +148,7 @@
       if (posted && acceptedId) {
         if (fromInput) draftDropLost(dk1, idem);   // 有受理证据，算送到了：留底槽连同幂等键一起收掉
         if (gen === view.gen) {
-          view.runIds.add(acceptedId); view.cidRuns.set(cid, acceptedId); view.lastRunId = acceptedId; view.pendingMerge = null;
+          view.runIds.add(acceptedId); view.cidRuns.set(cid, acceptedId); view.lastRunId = acceptedId;
           toast(t("消息已送达，无需重发"));
         }
         return;

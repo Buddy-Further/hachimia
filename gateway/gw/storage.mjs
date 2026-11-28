@@ -134,7 +134,6 @@ export function cacheDirs() {
     { id: "gh", dir: H(".cache", "gh") },
     { id: "pkg", dir: f && path.join(f, "pkg", "cache") },
     { id: "apt", dir: PREFIX && path.join(PREFIX, "var", "cache", "apt") },
-    { id: "lineage", file: H(".cache", "ccapp-lineage-index.json") },
   ].filter((x) => x.dir || x.file);
 }
 /** 缓存目录里能删的文件（目录结构留着：apt 少了 archives/partial 会报错） */

@@ -122,10 +122,9 @@ test("C-01.3: deviceMcpAcpServer 在 loader 模式下使用 /system/bin/linker64
   }
 });
 
-test("C-01.4: run.mjs ACP 主流程接线核验（neutralizeMarkers、SPOOF_NOTE、autoTitle、refNote、CCAPP_PRIV_SESS、privWitness）", () => {
+test("C-01.4: run.mjs ACP 主流程接线核验（neutralizeMarkers、SPOOF_NOTE、autoTitle、CCAPP_PRIV_SESS、privWitness）", () => {
   const src = fs.readFileSync(path.join(REPO, "gateway/gw/run.mjs"), "utf8");
   const seg = src.slice(src.indexOf("export async function startRun"));
-  assert.match(seg, /isSessionRewinding/);
   assert.match(seg, /checkAppFiles\(\)/);
   assert.match(seg, /gwRuntimeBlocked\(\)/);
   assert.match(seg, /claudeSeal\(cliBin\)/);
@@ -134,7 +133,6 @@ test("C-01.4: run.mjs ACP 主流程接线核验（neutralizeMarkers、SPOOF_NOTE
   assert.match(seg, /sealSessionAsync/);
   assert.match(seg, /neutralizeMarkers\(message\)/);
   assert.match(seg, /SPOOF_NOTE/);
-  assert.match(seg, /refNote\(cleanMsg/);
   assert.match(seg, /autoTitle\(run\.sessionId/);
   assert.match(seg, /CCAPP_PRIV_SESS/);
   assert.match(seg, /deviceMcpAcpServer/);

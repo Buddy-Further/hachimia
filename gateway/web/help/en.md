@@ -30,7 +30,7 @@ The thin line under the top bar shows **context usage**; the further right, the 
 
 - **Appearance**: Settings → General → Appearance offers five styles: Native, Qiusuo, Zhuyue, Construct and Material, each in light and dark. Construct has square corners, heavy ink lines and red on kraft paper, for when you want something bolder; Material takes its colors from your wallpaper (Material You).
 - **Accent color**: Settings → General → Accent color offers eight presets or a color of your own. It's adjusted for the current appearance, so it stays readable in light and dark.
-- **Buttons under messages**: in Settings → General, tap the ones you don't use (bookmark or fork, say) to hide them; your messages and its replies are set separately.
+- **Buttons under messages**: in Settings → General, tap the ones you don't use (bookmark or resend, say) to hide them; your messages and its replies are set separately.
 - **Top bar buttons**: Settings → General → Top bar buttons. Each button can be Pinned (always on the top bar, no need to tap ⋯ first), In ⋯, or Hidden. Hold the handle on the left and drag to reorder. Restore default puts everything back.
 - **Fonts**: the interface and replies can each use a different font. Under Settings → General → Imported fonts, import a ttf / otf / woff / woff2 file, then pick it with Custom… on the row you want. Characters the font lacks (say, Chinese in a Latin font) fall back to the built-in fonts. Code and the terminal always use the built-in monospace font.
 - **Saved prompts**: save long prompts you send often and pick them by typing / in the input box; see Extensions below.
@@ -46,10 +46,10 @@ These choices are stored in the app's own data, so clearing the WebView cache wo
 - Tool calls collapse into one line such as "3 steps · done"; tap to see each step. Steps that need you, or that failed, open on their own.
 - **Subagents** get their own card below the steps that launched them: one row per subagent with its status, step count and what it's doing; tap a row to open its steps. At the bottom, the message log shows "who → whom · what about". Each subagent's brief and report are saved under `.cccodroid/agents/` in the project folder; tap "Brief" or "Report" to read them.
 - Paths in replies open in the viewer; web links open in the in-app browser.
-- Every message has four buttons. Yours: copy, resend, rewind to here, delete. Its: copy, share, fork from here, delete.
-- **Rewind to here** first lists the files changed since, then lets you undo just the code, or the code and the conversation. Files changed by shell commands are not restored.
+- Every message has action buttons. Yours: copy, resend, bookmark, delete. Its: copy, share, bookmark, delete.
 - Background tasks and the task list appear above the input box, and each can be stopped; several background tasks fold into one line, tap it to expand.
 - Conversations that were running when the gateway restarted or the system killed the app are marked "Interrupted" in the list; open one and tap "Continue" to pick it up. Each has its own.
+- **Auto-title & renaming**: after the first reply of a new chat, the gateway picks a title in the background and applies it a few seconds later (configure or turn off under Auto-title in Settings → Provider & model). To rename a chat, long-press it in the list (or tap ⋯ → Rename); a name you set is never overwritten.
 - **Misc**: use "Move to Misc" from a session's menu to tuck throwaway chats out of the sidebar and into the last group on the Chats page; pinned ones and ones that are running or waiting for your confirmation still show in the sidebar, and "Remove from Misc" brings any session back.
 - The Chats page searches message content, filters, and exports or imports zips. Deleted chats stay in the trash for 30 days.
 
@@ -91,17 +91,6 @@ A **scheduled task** runs the assistant once on this device at the set time. Nob
 - For "don't bother me unless something's up": have it reply with one fixed phrase when nothing is found (e.g. "All green") and set notifications to Only when something is found.
 - You can limit runs to Wi-Fi or charging, cap cost and duration per run, and set a daily total. Custom Gemini endpoints usually don't report cost, so cost caps don't apply to them.
 - The timer lives in the gateway: tasks run on time while the app is open or in the background. If the system kills it or the device is off, the run is missed and handled by the task's If missed setting next time you open the app; it's never made up silently.
-
-## Lineage
-
-The Lineage page in the sidebar draws all your sessions as a subway map: time runs left to right, each line is a session, grouped into bands by project. In portrait it becomes an indented tree.
-
-- **Stations and archive numbers.** Each compaction ends a chapter and adds a station to the line. "a1b2·3" is an archive number: the first four characters of the session ID · the chapter. Tap a station to jump to the start of that chapter.
-- **Where titles come from.** After the first reply of a new chat, the app writes a chapter 1 title in the background and shows it a few seconds later (the session list shows the latest chapter's title). Choose the model for this, or turn it off, under Auto-title in Settings → Provider & model. To rename a chat, long-press it in the list (or tap ⋯ → Lineage → Rename); a name you set is never overwritten.
-- **Where a line comes from.** A line branching off another midway is a fork. One that turns back at the branch point is a rewind. One that flows in with an arrow is a merge. Chapters without a title show their first prompt in gray.
-- **Merging.** When several sessions each got halfway and you want to carry on in one new session: select a line, tap "Merge…" on its card, check the other sessions, then tap "Next". The wizard has three steps: for each source, choose its compaction summary or a few hand-picked turns; write one line about what comes next; preview the first message (you can edit it). Once sent, a line flows into the new session from each source.
-- **Add sources, fork from here.** Under "More…" on the card: sessions where you once pasted a hand-off by hand have no inferable source, so link them with "Add sources…", and undo if you got it wrong. "Fork from here" branches a new session from this session's latest turn.
-- **Archive references.** Write "see a1b2·3" in a message and the compaction summary from the end of that chapter is attached for it (it doesn't show in your bubble). Up to three per message. If that chapter is still open and has no summary yet, it is told where the session file is so it can read it if needed.
 
 ## Files, terminal, browser
 

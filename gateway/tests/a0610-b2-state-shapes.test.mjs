@@ -15,36 +15,28 @@ const badOf = (rel) => {
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(H, rel), "utf8"));
 
 // 各模块导入前先把坏文件摆好（模块只在导入时读一次）
-write("ccapp-archive.json", '{"sessions":[]}');
 write("ccapp-sched.json", '{"tasks":"坏"}');
 write("ccapp-sched-runs.json", '[null,{"taskId":"t","at":1,"st":"ok"}]');
 write("ccapp-usage.json", '{"hours":[]}');
 write("ccapp-model-windows.json", "null");
 write("ccapp-session-models.json", "[]");
-write("ccapp-lineage.json", '{"edges":[]}');
 write("ccapp-bookmarks.json", '{"x":1}');
 write("ccapp-session-seals.json", "{不是 JSON");
 write("ccapp-project-trust.json", "[]");
 write(".cache/ccapp-energy.json", '{"levels":"坏"}');
 write("ccapp-session-names.json", "[]");
 write("ccapp-session-pins.json", "[]");
+write("ccapp-session-misc.json", "[]");
 write("ccapp-session-orphans.json", "[]");
 
-const archive = await import("../gw/archive-store.mjs");
 const { _schedForTest: S } = await import("../gw/sched.mjs");
 const usage = await import("../gw/usage.mjs");
 const models = await import("../gw/models.mjs");
 const sessmodel = await import("../gw/sessmodel.mjs");
-const lineageStore = await import("../gw/lineage-store.mjs");
 const bookmarks = await import("../gw/bookmarks.mjs");
 const integrity = await import("../gw/integrity.mjs");
 const projtrust = await import("../gw/projtrust.mjs");
 const sessions = await import("../gw/sessions.mjs");
-
-test("archive：sessions 是数组（不是普通对象）→ 留底 .bad-*、从空档案起（P1-9、195-Z.7 同族）", () => {
-  assert.deepEqual(archive.archiveDb().sessions, {});
-  assert.equal(badOf("ccapp-archive.json"), 1, "原文件要留底，下一次建档不能直接盖掉");
-});
 
 test("sched：tasks 是字符串 → 不抛、从空任务起，月度统计补种（P1-11、196-状态写.3）", () => {
   assert.deepEqual(S.DB.tasks, []);
@@ -77,14 +69,6 @@ test("sessmodel：文件是 [] → 钉选写回普通对象，不再丢（195-Z.
   assert.equal(badOf("ccapp-session-models.json"), 1);
 });
 
-test("lineage：edges 是数组 → 留底后按普通对象起，主父写得进（195-Z.7）", () => {
-  assert.equal(lineageStore.recordPrimary("child1", "parent1", null), true);
-  const j = readJson("ccapp-lineage.json");
-  assert.ok(j.edges && typeof j.edges === "object" && !Array.isArray(j.edges));
-  assert.equal(j.edges.child1.primary.id, "parent1");
-  assert.equal(badOf("ccapp-lineage.json"), 1);
-});
-
 test("bookmarks：文件不是数组 → 留底 .bad-*，不从空表静默覆盖（195-Z.8）", () => {
   assert.equal(badOf("ccapp-bookmarks.json"), 1);
   assert.equal(bookmarks.forgetBookmarks("没有的会话"), true);
@@ -111,11 +95,13 @@ test("耗电文件 levels 不是数组 → 留底 .bad-*（200-5-04）", () => {
   assert.equal(badOf(".cache/ccapp-energy.json"), 1);
 });
 
-test("改名表 / 置顶表是数组 → 留底 .bad-*，不静默盖掉（197-9.8）", () => {
+test("改名表 / 置顶表 / 杂项表是数组 → 留底 .bad-*，不静默盖掉（197-9.8）", () => {
   assert.deepEqual(sessions.NAMES, {});
   assert.deepEqual(sessions.PINS, {});
+  assert.deepEqual(sessions.MISC, {});
   assert.equal(badOf("ccapp-session-names.json"), 1);
   assert.equal(badOf("ccapp-session-pins.json"), 1);
+  assert.equal(badOf("ccapp-session-misc.json"), 1);
 });
 
 test("写失败如实返回 false：目标位置是目录时 saveState/saveNames 不抛、回 false（195-N.1）", () => {

@@ -19,7 +19,6 @@ import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, latestRun, maxParallel, runF
 import { NEXT, readBody, sendJson } from "./http.mjs";
 import { BOOT, publish } from "./bus.mjs";
 import { execIntent, lostProvider, pickProvider, startRun } from "./run.mjs";
-import { cleanMergeFrom } from "./merge.mjs";
 import { LOCAL_CMD_RE } from "./modelcmd.mjs";
 import { tamperPending } from "./tamper.mjs";
 import { RATE_LIMITS } from "./stream.mjs";
@@ -656,8 +655,6 @@ export function enqueue(body, commitHandoff) {
     permissionMode: typeof body.permissionMode === "string" ? body.permissionMode.slice(0, 40) : null,
     addDirs: strList(body.addDirs, 64, 4096, 16384),
     projectId: body.projectId ? String(body.projectId).slice(0, 100) : null,
-    // 汇合（脉络阶段 2）：新会话第一条带来的来源，拿到会话号时记进 ccapp-lineage.json
-    mergeFrom: !body.sessionId && !body.follow ? cleanMergeFrom(body.mergeFrom) : null,
     at: Date.now(),
     // 只有网关自己（定时任务）会带的：前端发来的 /api/chat 不许设这些
     ...(body.internal ? { cwd: body.cwd || null, effort: body.effort || null, provider: body.provider || null, sched: body.sched || null, unattended: !!body.unattended,

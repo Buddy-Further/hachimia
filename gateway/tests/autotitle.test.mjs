@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, reqLang } from "../gw/config.mjs";
-import { _firstReply, parseTitles, systemPrompt, userPrompt } from "../gw/autotitle.mjs";
+import { _firstReply, _openingState, parseTitles, systemPrompt, userPrompt, validateTitle } from "../gw/autotitle.mjs";
 
 const L = (o) => JSON.stringify(o);
 const user = (c) => L({ type: "user", message: { role: "user", content: c } });
@@ -63,4 +63,22 @@ test("解析模型回话与起名提示词语言", () => {
   assert.match(systemPrompt(), /write in Spanish/);
   reqLang({ headers: { "x-cc-lang": "zh" } });
   assert.match(systemPrompt(), /用中文/);
+});
+
+test("validateTitle 与 openingState：校验题名规则并只识别未压缩的前两轮会话", async () => {
+  assert.deepEqual(validateTitle("「修复登录失效问题」", "zh"), { ok: true, title: "修复登录失效问题", errors: [] });
+  assert.equal(validateTitle("你好，帮我修 bug！", "zh").ok, false);
+  assert.equal(validateTitle("Fix login token refresh", "en").ok, true);
+  assert.equal(validateTitle("Fix bug on 2026-10-22", "en").ok, false);
+
+  const f = path.join(CFG.home, "autotitle-open.jsonl");
+  fs.writeFileSync(f, [user("第一问"), asst([{ type: "text", text: "答一" }]), user("第二问")].join("\n") + "\n");
+  assert.deepEqual(await _openingState(f), { turns: 2, compacted: false });
+
+  fs.writeFileSync(f, [user("第一问"), user("第二问"), user("第三问")].join("\n") + "\n");
+  assert.equal((await _openingState(f)).turns > 2, true);
+
+  fs.writeFileSync(f, [user("第一问"), L({ type: "system", subtype: "compact_boundary" })].join("\n") + "\n");
+  assert.equal((await _openingState(f)).compacted, true);
+  fs.rmSync(f);
 });

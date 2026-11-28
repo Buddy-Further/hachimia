@@ -24,7 +24,7 @@ function load() {
   const code = `
 const state = { attachments: [], pendingModel: null };
 const inputEl = { value: "", focus() {}, setSelectionRange() {} };
-const view = { sessionId: "S1", gen: 1, projectId: null, pendingMerge: null, lastRunId: null, firstSend: null,
+const view = { sessionId: "S1", gen: 1, projectId: null, lastRunId: null, firstSend: null,
   cids: new Set(), cidRuns: new Map(), runIds: new Set() };
 const srv = { run: null, runs: [], queueAll: [], max: 3 };
 let draftEpoch = 0, draftLast = "", lastSendAt = 0, renameBusy = "", pickCopy = 0;

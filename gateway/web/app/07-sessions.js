@@ -1,5 +1,5 @@
   // ── 会话管理 ──────────────────────────────────────────────────────
-  // 恢复失败原因译成能看懂的话：三处恢复入口（列表 / 会话页 / 脉络）共用，别把 purge_pending 原样露给用户（复核 P2-4）
+  // 恢复失败原因译成能看懂的话：两处恢复入口（列表 / 会话页）共用，别把 purge_pending 原样露给用户（复核 P2-4）
   function restoreFailMsg(error) {
     const known = { exists: t("同名会话已存在"), purge_pending: t("正在彻底删除中，不能恢复"), busy: t("这个会话正在生成中。"), write_failed: t("没保存上：存储满了或没有权限"), not_found: t("回收站里没有这个会话") };
     return known[error] || error;
@@ -15,7 +15,6 @@
       state.sessTotal = r.total || state.sessions.length;
       state.sessErr = "";
       if (sess.q.trim()) resessSearch(); else renderSessions();
-      lineageDirty();
       return true;
     } catch (e) {
       // 读失败和「真的没有」分开：空着的说没读到、给重试；有旧列表的标出没刷新上（#178-4）
@@ -42,13 +41,6 @@
     const d = new Date(ms), p = (n) => String(n).padStart(2, "0");
     const md = p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
     return d.getFullYear() === new Date().getFullYear() ? md : d.getFullYear() + "-" + md;
-  }
-  // 起止日期（建过档的会话在小字里用）：同一天只写一个日期加时间，跨年带年份
-  function fmtRange(a, b) {
-    if (!a) a = b;
-    const p = (n) => String(n).padStart(2, "0"), y0 = new Date().getFullYear();
-    const day = (ms) => { const d = new Date(ms); return (d.getFullYear() === y0 ? "" : d.getFullYear() + "-") + p(d.getMonth() + 1) + "-" + p(d.getDate()); };
-    return day(a) === day(b) ? fmtStamp(b) : day(a) + " – " + day(b);
   }
   // 按最后变动分组：今天 / 7 天内（不含今天）/ 30 天内 / 某年某月。key 不随界面语言变，用来记折叠状态
   function sessGroup(ms) {
@@ -99,7 +91,7 @@
       seen.add(r.sessionId);
       const title = String(r.text || "").replace(/\s+/g, " ").trim().slice(0, 90) || t("新对话");
       const ts = r.startedAt || Date.now();
-      extra.push({ id: r.sessionId, title, cwd: r.cwd || "", mtime: ts, created: ts, sizeKb: 0, pinned: 0, misc: false, no: "" });
+      extra.push({ id: r.sessionId, title, cwd: r.cwd || "", mtime: ts, created: ts, sizeKb: 0, pinned: 0, misc: false });
     }
     return extra.length ? [...extra, ...base] : base;
   }
@@ -155,7 +147,7 @@
           <div class="it-title">${s.pinned ? `<svg class="pin-ic" viewBox="0 0 24 24">${SM.pin}</svg>` : ""}${sids.has(s.id) ? pi("clock", "pj-ic") : ""}${markHit(s.title, q)}</div>
           ${s.snippet ? `<div class="it-snip">${markHit(s.snippet, q)}${s.count > 1 ? ` <span class="badge">${t("{n} 处", { n: s.count >= 99 ? "99+" : s.count })}</span>` : ""}</div>` : ""}
           <div class="it-meta">
-            ${s.no ? `<span class="no">${esc(s.no)}</span>` : ""}<span title="${esc(t("更新 {time}", { time: new Date(s.mtime).toLocaleString() }) + (s.created ? " · " + t("创建 {time}", { time: new Date(s.created).toLocaleString() }) : ""))}">${s.no ? fmtRange(s.created, s.mtime) : fmtStamp(s.mtime)}</span>
+            <span title="${esc(t("更新 {time}", { time: new Date(s.mtime).toLocaleString() }) + (s.created ? " · " + t("创建 {time}", { time: new Date(s.created).toLocaleString() }) : ""))}">${fmtStamp(s.mtime)}</span>
             <button class="ss-size" data-a="size">${fmtSize(s.sizeKb * 1024)}</button>
             ${st}
             ${pjOfCwd(s.cwd) ? pjMark(pjOfCwd(s.cwd)) : ""}
@@ -368,8 +360,6 @@
         : t("已导入 {n} 个会话", { n }));
       // 正文进来了、自定义标题没写进去（FIND-014）：不提示的话重启后才发现标题回退了
       if (r.titleWarning) toast(t("会话已导入，但自定义标题没保存上（存储满了或没有权限），重启后会显示原来的标题"), true);
-      // 章节档案也没写进去（BUG-P03）：复用建档接口的同一句提示，不再新增文案；重导同一个包可以补上
-      if (r.archiveWarning) toast(t("档案写不进去（存储满了或没权限），这次没存上"), true);
     } catch (err) {
       // 中途失败：网关在错误回执里带了已经放好的那几个，别把已导入的说没了（196-会话.6）
       const n = err.body && Array.isArray(err.body.imported) ? err.body.imported.length : 0;

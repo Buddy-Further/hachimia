@@ -1,4 +1,4 @@
-// v0.5.20 审查第 4 批（#97 #98）：会话、档案、历史读取、常用指令、工作岛
+// v0.5.20 审查第 4 批（#97 #98）：会话、历史读取、常用指令、工作岛
 import { CFG, PATHS } from "../gw/config.mjs";   // 放最前：没走 scripts/test.mjs（没有临时 home）就在这里拦下
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -7,23 +7,22 @@ import path from "node:path";
 import crypto from "node:crypto";
 
 // 03-011 / 03-012 要在模块第一次载入前把坏文件放好：先换下别的测试留的，跑完放回
-const ARCH = path.join(CFG.home, "ccapp-archive.json");
+const MISC_FILE = path.join(CFG.home, "ccapp-session-misc.json");
 const keep = (f) => { const b = fs.existsSync(f) ? fs.readFileSync(f) : null; after(() => { if (b) fs.writeFileSync(f, b); else fs.rmSync(f, { force: true }); }); };
-keep(ARCH); keep(PATHS.names);
-fs.writeFileSync(ARCH, JSON.stringify({ v: 1, sessions: [] }));
+keep(MISC_FILE); keep(PATHS.names);
+fs.writeFileSync(MISC_FILE, "[]");
 fs.writeFileSync(PATHS.names, "[]");
-const { archiveDb, saveArchive } = await import("../gw/archive-store.mjs");
-const { NAMES, findSessionFile, peekSession } = await import("../gw/sessions.mjs");
+const { MISC, NAMES, findSessionFile, peekSession, saveMisc } = await import("../gw/sessions.mjs");
 
-test("03-011 档案里 sessions 是数组：当坏文件，另存一份后从空的开始，之后存得住", () => {
-  const db = archiveDb();
-  assert.equal(Array.isArray(db.sessions), false);
-  assert.ok(fs.readdirSync(CFG.home).some((f) => f.startsWith("ccapp-archive.json.bad-")), "原文件留了底");
-  db.sessions["s-0520"] = { title: "x", chapters: {} };
-  assert.equal(saveArchive(), true);
-  assert.equal(JSON.parse(fs.readFileSync(ARCH, "utf8")).sessions["s-0520"].title, "x");
-  delete db.sessions["s-0520"]; saveArchive();
-  for (const f of fs.readdirSync(CFG.home)) if (f.startsWith("ccapp-archive.json.bad-")) fs.rmSync(path.join(CFG.home, f));
+test("03-011 杂项表是数组：当坏文件，另存一份后从空的开始，之后存得住", () => {
+  assert.equal(Array.isArray(MISC), false);
+  assert.equal(typeof MISC, "object");
+  assert.ok(fs.readdirSync(CFG.home).some((f) => f.startsWith("ccapp-session-misc.json.bad-")), "原文件留了底");
+  MISC["s-0520"] = true;
+  assert.equal(saveMisc(), true);
+  assert.equal(JSON.parse(fs.readFileSync(MISC_FILE, "utf8"))["s-0520"], true);
+  delete MISC["s-0520"]; saveMisc();
+  for (const f of fs.readdirSync(CFG.home)) if (f.startsWith("ccapp-session-misc.json.bad-")) fs.rmSync(path.join(CFG.home, f));
 });
 
 test("03-012 会话名文件是数组：当空对象，改名照样存得进去", () => {
@@ -41,33 +40,25 @@ function session(dir, lines, { nl = true } = {}) {
 }
 const msg = (sid, text, extra = {}) => ({ type: "user", uuid: crypto.randomUUID(), sessionId: sid, timestamp: new Date().toISOString(), cwd: "/x", message: { role: "user", content: text }, ...extra });
 
-test("03-001 导出带上建档，换台机器导回来章节题名还在", async () => {
+test("03-001 导出带上自定义标题，换台机器导回来标题还在；已有标题不覆盖", async () => {
   const { exportSessions, importSessions } = await import("../gw/sessionops.mjs");
+  const { saveNames } = await import("../gw/sessions.mjs");
   const { sid, f } = session("-b4-exp", (s) => [line(msg(s, "hi"))]);
-  archiveDb().sessions[sid] = { title: "卷名", chapters: { 1: { title: "第一章", status: "done", same: false, by: "user", at: 1, spec: 1, locked: true, hist: [{ title: "旧", at: 0, by: "ai" }], evil: "x" } } };
-  saveArchive();
+  NAMES[sid] = "导出的标题"; saveNames();
   const out = await exportSessions([sid]);
-  // 模拟换机：会话和档案都没了
-  fs.rmSync(f); delete archiveDb().sessions[sid]; saveArchive();
+  // 模拟换机：会话和标题都没了
+  fs.rmSync(f); delete NAMES[sid]; saveNames();
   const r = await importSessions(out.file);
   assert.deepEqual(r.imported, [sid]);
-  const e = archiveDb().sessions[sid];
-  assert.equal(e.title, "卷名");
-  assert.equal(e.chapters[1].title, "第一章");
-  assert.equal(e.chapters[1].locked, true);
-  assert.equal(e.chapters[1].evil, undefined, "只收认得的字段");
-  assert.equal(JSON.parse(fs.readFileSync(ARCH, "utf8")).sessions[sid].title, "卷名", "落了盘");
+  assert.equal(NAMES[sid], "导出的标题");
+  assert.equal(JSON.parse(fs.readFileSync(PATHS.names, "utf8"))[sid], "导出的标题", "落了盘");
+  // 本机已有标题时不覆盖
+  NAMES[sid] = "我的本地标题"; saveNames();
+  const r2 = await importSessions(out.file);
+  assert.deepEqual(r2.skipped, [sid]);
+  assert.equal(NAMES[sid], "我的本地标题");
   fs.rmSync(out.file, { force: true });
-  delete archiveDb().sessions[sid]; saveArchive();
-});
-
-test("03-001 本机已有这条会话的档案：导入不覆盖", async () => {
-  const { archiveImport } = await import("../gw/archive-store.mjs");
-  archiveDb().sessions["s-mine"] = { title: "我的", chapters: {} };
-  assert.equal(archiveImport("s-mine", { title: "包里的", chapters: {} }), false);
-  assert.equal(archiveDb().sessions["s-mine"].title, "我的");
-  assert.equal(archiveImport("s-new", { title: "x", chapters: [] }), false, "chapters 不是对象不收");
-  delete archiveDb().sessions["s-mine"]; delete archiveDb().sessions["s-new"];
+  delete NAMES[sid]; saveNames();
 });
 
 test("03-004 / 03-005 目录名相同、cwd 不同（b_c 与 b/c 落在同一个目录）：照样改写 cwd，不当成已在目标", async () => {

@@ -281,83 +281,11 @@ try {
   check("repeated workbook open/close drains every Worker",
     await cdp.eval("__sheetStats.created === __sheetStats.terminated && __sheetStats.active === 0 && __sheetStats.created === " + (repeatBefore.created + 3)));
   check("complete app has no hidden initialization or rejected-promise errors", await cdp.eval("__fixtureErrors.length === 0"));
-
-  for (const n of [100, 1000]) {
-    await navigate(fixture.origin + "/__fixture/map.html");
-    await until(() => cdp.eval("!!window.CCLineageMap"), "map module"); await cdp.eval("__boot(" + n + ")");
-    await evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const select = await evaluate(() => {
-      const svg = document.querySelector(".lm-main svg"), before = { ...__counts };
-      __map.select("s2"); __map.select("s20"); __map.select(null);
-      return { same: svg === document.querySelector(".lm-main svg"), layouts: __counts.layout - before.layout, scenes: __counts.scene - before.scene };
-    });
-    check(n + " map selections retain SVG and cached geometry", select.same && select.layouts === 0 && select.scenes === 0, select);
-    const invalidation = await evaluate(() => {
-      const svg = document.querySelector(".lm-main svg"), before = __counts.layout;
-      __map.set(structuredClone(__model)); const same = svg === document.querySelector(".lm-main svg") && before === __counts.layout;
-      __model.sessions[2].title = "Updated synthetic title"; __map.set(__model);
-      return { same, invalidated: svg !== document.querySelector(".lm-main svg") && __counts.layout === before + 1, title: document.querySelector('.lm-main [data-lineage-label="s2"]').textContent };
-    });
-    check(n + " map equal-value set reuses geometry and in-place changes invalidate it", invalidation.same && invalidation.invalidated && invalidation.title.includes("Updated synthetic title"), invalidation);
-    const preview = await evaluate(async () => {
-      __map.pick(["s2"]); const cv = document.querySelector(".lm-canvas"), path = document.querySelector('[data-lineage-id="s2"] [data-picked] path'), circle = document.querySelector('[data-lineage-id="s2"] [data-picked] circle');
-      const p = path.getBoundingClientRect().width, c = circle.getBoundingClientRect().width, svg = document.querySelector(".lm-main svg"), before = { ...__counts };
-      for (let i = 0; i < 30; i++) cv.dispatchEvent(new WheelEvent("wheel", { clientX: 400, deltaY: -1, ctrlKey: true, bubbles: true, cancelable: true }));
-      await new Promise(resolve => requestAnimationFrame(resolve));
-      const value = { same: svg === document.querySelector(".lm-main svg"), layouts: __counts.layout - before.layout, scenes: __counts.scene - before.scene, pathScale: path.getBoundingClientRect().width / p, ringScale: circle.getBoundingClientRect().width / c };
-      await __waitFor(() => __counts.layout === before.layout + 1, "zoom commit"); value.committed = __counts.layout - before.layout;
-      value.k = __map.state().k; __map.pick(null); return value;
-    });
-    check(n + " map wheel burst previews existing SVG and commits one layout", preview.same && preview.layouts === 0 && preview.scenes === 0 && preview.committed === 1, preview);
-    check(n + " map picked ring and check keep their screen width", Math.abs(preview.pathScale - 1) < .02 && Math.abs(preview.ringScale - 1) < .02, preview);
-    const pinch = await evaluate(async () => {
-      const cv = document.querySelector(".lm-canvas"), svg = document.querySelector(".lm-main svg"), before = __counts.layout;
-      const send = (type, id, x) => cv.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: 200, button: 0, pointerType: "touch", bubbles: true }));
-      send("pointerdown", 1, 300); send("pointerdown", 2, 500);
-      for (let i = 0; i < 20; i++) send("pointermove", 2, 500 + i * 3);
-      await new Promise(resolve => requestAnimationFrame(resolve));
-      const same = svg === document.querySelector(".lm-main svg"), previewLayouts = __counts.layout - before;
-      send("pointerup", 2, 557); send("pointerup", 1, 300);
-      return { same, previewLayouts, commits: __counts.layout - before };
-    });
-    check(n + " map pinch reuses the graph and commits once", pinch.same && pinch.previewLayouts === 0 && pinch.commits === 1, pinch);
-    const home = await evaluate(async () => {
-      __map.home(); await __waitFor(() => __raf.size === 0, "home animation");
-      const cv = document.querySelector(".lm-canvas"), expected = __map.state().W;
-      cv.dispatchEvent(new WheelEvent("wheel", { clientX: 400, deltaY: 80, ctrlKey: true, bubbles: true, cancelable: true }));
-      __map.home(); await __waitFor(() => __raf.size === 0, "home animation after wheel"); const state = __map.state();
-      return { state, expected, valid: state.tx >= Math.min(0, cv.clientWidth - expected) - .1 && state.tx <= .1 };
-    });
-    check(n + " map home exits uncommitted zoom with exact width and valid bounds", home.state.k === 1 && home.state.W === home.expected && home.valid, home);
-    const snapshot = await evaluate(() => {
-      const before = JSON.stringify(__map.state()), geo = __map.__geometry(), svg = __map.snapshot(), after = __map.__geometry();
-      return { stable: before === JSON.stringify(__map.state()) && geo.AX === after.AX && geo.L === after.L && geo.geo === after.geo, complete: svg.svg.includes("Synthetic session 0") && svg.svg.includes("Synthetic session " + (__model.sessions.length - 1)), vars: svg.svg.includes("--lm-"), picked: svg.svg.includes("data-picked") };
-    });
-    check(n + " map snapshot is complete and does not contaminate live geometry", snapshot.stable && snapshot.complete && !snapshot.vars && !snapshot.picked, snapshot);
-    const tree = await evaluate(async () => {
-      const root = document.getElementById("map"); root.style.width = "400px";
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const row = document.querySelector('.lm-trow[data-id="s2"]');
-      __map.select("s2"); __map.pick(["s2"], null, ["s4"]);
-      return { mode: __map.state().mode, same: row === document.querySelector('.lm-trow[data-id="s2"]'), pick: __map.state().pick };
-    });
-    check(n + " narrow tree selection and pick retain existing rows", tree.mode === "tree" && tree.same && tree.pick.includes("s2"), tree);
-    await evaluate(async () => { document.getElementById("map").style.width = "1200px"; __map.pick(null); await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
-    const dead = await evaluate(async () => {
-      __map.select("s2"); document.querySelector(".lm-canvas").dispatchEvent(new WheelEvent("wheel", { clientX: 400, deltaY: -1, ctrlKey: true, bubbles: true, cancelable: true })); __map.destroy();
-      const pending = { raf: __raf.size, timers: __timers.size }, counts = JSON.stringify(__counts);
-      __map.set(__model); __map.select("s2"); __map.home(); __map.pick(["s2"]);
-      await __waitFor(() => __raf.size === 0 && __timers.size === 0, "destroy leaves no scheduled work");
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      return { pending, empty: document.getElementById("map").childElementCount === 0, stable: counts === JSON.stringify(__counts), snapshot: __map.snapshot() };
-    });
-    check(n + " map destroy drains work and ignores late calls", dead.pending.raf === 0 && dead.pending.timers === 0 && dead.empty && dead.stable && dead.snapshot === null, dead);
-  }
   assert.deepEqual(errors, []); assert.deepEqual(blocked, []); assert.deepEqual(fixture.state.writes, []);
   check("no uncaught errors, external requests, chat calls or API writes",
     fixture.state.writes.length === 0 && !fixture.state.requests.some(r => r.path === "/api/chat") && fixture.state.requests.every(r => fixture.isAllowed(r.path)),
     { requests: fixture.state.requests, writes: fixture.state.writes });
-  console.log(JSON.stringify({ scope: "Synthetic complete frontend/Worker/map; headless Chromium with GPU disabled, not Android WebView/GPU/IME or frame-rate acceptance", checks: checks.length, errors, blocked, apiWrites: fixture.state.writes, sourceHashes: fixture.state.hashes }));
+  console.log(JSON.stringify({ scope: "Synthetic complete frontend/Worker; headless Chromium with GPU disabled, not Android WebView/GPU/IME or frame-rate acceptance", checks: checks.length, errors, blocked, apiWrites: fixture.state.writes, sourceHashes: fixture.state.hashes }));
 } catch (e) {
   console.error(e.stack || e); console.error(JSON.stringify({ passed: checks.map(c => c.name), errors, blocked, apiWrites: fixture?.state.writes }));
   if (cdp) { try { console.error("UI " + JSON.stringify(await cdp.eval("({ errors: window.__fixtureErrors, title: document.title, history: document.querySelector('#hist')?.textContent.slice(-500), viewer: document.querySelector('#vw-body')?.textContent.slice(0,500) })"))); } catch {} }

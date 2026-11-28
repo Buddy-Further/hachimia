@@ -8,13 +8,11 @@ import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { Readable } from "node:stream";
 import { CFG, PATHS } from "../gw/config.mjs";
-import { NAMES, PINS, findSessionFile, routeSessions, saveNames, savePins, sessionPresence } from "../gw/sessions.mjs";
+import { MISC, NAMES, PINS, findSessionFile, routeSessions, saveMisc, saveNames, savePins, sessionPresence } from "../gw/sessions.mjs";
 import { LAST_SESSION, TRASH_HOOKS, rememberSession } from "../gw/runs.mjs";
 import * as ops from "../gw/sessionops.mjs";
-import { archiveDb, archiveImport, saveArchive } from "../gw/archive-store.mjs";
 import * as sessmodel from "../gw/sessmodel.mjs";
 import * as integration from "../gw/integrity.mjs";
-import { lineageDb, recordPrimary } from "../gw/lineage-store.mjs";
 
 const TRASH = path.join(CFG.home, ".ccapp-trash"), EDITS = path.join(TRASH, ".edits");
 const slotOf = (id) => path.join(TRASH, id);
@@ -288,13 +286,12 @@ test("彻底删除各处状态：写盘失败可在同一进程重试，不把�
   assert(ops.deleteMessage(s.sid, s.q2, 0, "user").ok);
   assert(readJson(ORPHANS)[s.sid]);
   // 各处都放一点该会话的数据
-  archiveImport(s.sid, { chapters: { 1: { title: "章一" } } }); saveArchive();
-  assert.ok(archiveDb().sessions[s.sid]);
+  MISC[s.sid] = true; saveMisc();
+  assert.equal(MISC[s.sid], true);
   sessmodel.setSessModel(s.sid, { model: "m1" }); sessmodel.flushSessModel();
   const bmFile = path.join(CFG.home, "ccapp-bookmarks.json");
   fs.writeFileSync(bmFile, JSON.stringify([{ id: "b1", sid: s.sid, uuid: uid(), off: 0, para: 0, role: "assistant", excerpt: "", at: 0 }]));
   integration.sealSession(s.sid, s.file);
-  recordPrimary(s.sid, "parent-x");
   fs.mkdirSync(EDITS, { recursive: true }); fs.writeFileSync(path.join(EDITS, s.sid + ".1.jsonl"), "x");
   const hist = path.join(CFG.home, ".claude", "file-history", s.sid); fs.mkdirSync(hist, { recursive: true }); fs.writeFileSync(path.join(hist, "a"), "x");
   const agentDir = path.join(cwd, ".cccodroid", "agents", s.sid.slice(0, 8)); fs.mkdirSync(agentDir, { recursive: true }); fs.writeFileSync(path.join(agentDir, "a"), "x");
@@ -309,11 +306,10 @@ test("彻底删除各处状态：写盘失败可在同一进程重试，不把�
   const clean = makeSession();
   assert(ops.trashSession(clean.sid).ok);
   const stores = [
-    ["ccapp-archive.json", "archive", (v) => v.sessions[s.sid]],
     [path.basename(bmFile), "bookmarks", (v) => v.find((b) => b.sid === s.sid)],
+    ["ccapp-session-misc.json", "misc", (v) => v[s.sid]],
     ["ccapp-session-models.json", "session model", (v) => v[s.sid]],
     ["ccapp-session-seals.json", "seal", (v) => v[s.sid]],
-    ["ccapp-lineage.json", "lineage", (v) => v.edges[s.sid]],
     [path.basename(ORPHANS), "orphan messages", (v) => v[s.sid]],
   ];
   for (const [i, [basename, label, entry]] of stores.entries()) {
@@ -325,7 +321,7 @@ test("彻底删除各处状态：写盘失败可在同一进程重试，不把�
     assert.equal(response.ok, false);
     assert.equal(response.purged, i ? 0 : 1);
     assert.ok(response.error.includes(label), response.error);
-    assert.ok(entry(readJson(file)), `${label} 尚未写盘`);
+    assert.ok(entry(readJson(file)) !== undefined, `${label} 尚未写盘`);
     assert.ok(fs.existsSync(insideOf(s.sid)), "失败时保留最后一份正文以及清理记录");
     assert.equal(ops.listTrash().find((m) => m.id === s.sid)?.purgePending, true);
     assert.equal(ops.restoreSession(s.sid).error, "purge_pending");
@@ -333,11 +329,10 @@ test("彻底删除各处状态：写盘失败可在同一进程重试，不把�
   assert.equal(await ops.purgeTrash([s.sid]), 1);
   assert.equal(fs.existsSync(slotOf(s.sid)), false);
   for (const [basename, label, entry] of stores) assert.equal(entry(readJson(path.join(CFG.home, basename))), undefined, label);
-  assert.equal(archiveDb().sessions[s.sid], undefined);
+  assert.equal(MISC[s.sid], undefined);
   assert.equal(readJson(path.join(CFG.home, "ccapp-session-models.json"))[s.sid], undefined);
   assert.equal(readJson(bmFile).some((b) => b.sid === s.sid), false);
   assert.equal(readJson(path.join(CFG.home, "ccapp-session-seals.json"))[s.sid], undefined);
-  assert.equal(lineageDb().edges[s.sid], undefined);
   assert.equal(fs.existsSync(path.join(EDITS, s.sid + ".1.jsonl")), false);
   assert.equal(fs.existsSync(hist), false);
   assert.equal(fs.existsSync(agentDir), false);
@@ -417,7 +412,7 @@ test("同号槽位不能覆盖；旧版槽位彻底删除不碰同号活副本�
   const hist = path.join(CFG.home, ".claude", "file-history", s.sid);
   fs.mkdirSync(hist, { recursive: true });
   fs.writeFileSync(path.join(hist, "new"), "新检查点");
-  assert(archiveImport(s.sid, { title: "新档案", chapters: {} })); assert(saveArchive());
+  MISC[s.sid] = true; assert(saveMisc());
   NAMES[s.sid] = "新标题"; assert(saveNames());
   assert.equal(ops.trashSession(s.sid).error, "exists");
   assert.equal(ops.restoreSession(s.sid).error, "exists");
@@ -425,17 +420,17 @@ test("同号槽位不能覆盖；旧版槽位彻底删除不碰同号活副本�
   assert.equal(await ops.purgeTrash([s.sid]), 1);
   assert.match(fs.readFileSync(s.file, "utf8"), /新对话/);
   assert.equal(fs.readFileSync(path.join(hist, "new"), "utf8"), "新检查点");
-  assert.equal(archiveDb().sessions[s.sid].title, "新档案");
+  assert.equal(readJson(path.join(CFG.home, "ccapp-session-misc.json"))[s.sid], true);
   assert.equal(readJson(PATHS.names)[s.sid], "新标题");
 });
 
-// ── 导出 / 导入 / 分叉 ──
+// ── 导出 / 导入 ──
 test("失败的清理先收口；批量清理锁住后面的同号导入，最终只发布一份", async (t) => {
   const first = makeSession(), s = withSide(makeSession());
   const pack = (name) => {
     const f = path.join(CFG.home, name + ".zip");
     fs.writeFileSync(f, ops.zipBuild([
-      { name: "manifest.json", data: JSON.stringify({ format: "cccodroid-sessions", sessions: [{ id: s.sid, archive: { title: name, chapters: {} } }] }) },
+      { name: "manifest.json", data: JSON.stringify({ format: "cccodroid-sessions", sessions: [{ id: s.sid, renamed: true, title: name }] }) },
       { name: `sessions/${s.sid}.jsonl`, data: s.text.replace(s.q, name) },
       { name: `sessions/${s.sid}/data.txt`, data: name },
     ]));
@@ -444,7 +439,7 @@ test("失败的清理先收口；批量清理锁住后面的同号导入，最�
   const a = pack("zip-a"), b = pack("zip-b");
   const hist = path.join(CFG.home, ".claude", "file-history", s.sid);
   fs.mkdirSync(hist, { recursive: true });
-  assert(archiveImport(s.sid, { title: "旧档案", chapters: {} })); assert(saveArchive());
+  delete NAMES[s.sid]; assert(saveNames());
   assert(ops.trashSession(first.sid).ok);
   assert(ops.trashSession(s.sid).ok);
   const rm = fs.rmSync;
@@ -463,11 +458,12 @@ test("失败的清理先收口；批量清理锁住后面的同号导入，最�
   const f = findSessionFile(s.sid).file;
   assert.match(fs.readFileSync(f, "utf8"), new RegExp(winner));
   assert.equal(fs.readFileSync(path.join(path.dirname(f), s.sid, "data.txt"), "utf8"), winner);
-  assert.equal(archiveDb().sessions[s.sid].title, winner);
+  assert.equal(NAMES[s.sid], winner);
   assert(!fs.existsSync(slotOf(s.sid)));
   assert(!fs.existsSync(hist));
   fs.rmSync(f);
   fs.rmSync(path.join(path.dirname(f), s.sid), { recursive: true });
+  delete NAMES[s.sid]; saveNames();
 });
 
 test("导出先写 .part 再换名、0600；导入回收站里同号会话先恢复再跳过（197-9.9、195-A.5）", async () => {
@@ -495,37 +491,4 @@ test("导入的会话 mtime 改成现在：列表里立刻看得到（196-会话
   assert.ok(f);
   assert.ok(Date.now() - fs.statSync(f.file).mtimeMs < 60000, "按导入时间排，而不是包里的旧时间");
   fs.rmSync(f.file, { force: true });   // 导入落在工作区项目目录：清掉，别影响后面的用量补算
-});
-
-test("分叉先写 .part：成功后不留临时文件（195-Y.6）", () => {
-  const s = makeSession({ q: "从这里分叉" });
-  const r = ops.forkSession(s.sid, s.q, 0);
-  assert.equal(r.ok, true);
-  const dir = path.dirname(s.file);
-  assert.equal(fs.readdirSync(dir).some((n) => n.startsWith(r.id + ".jsonl.part-")), false);
-  assert.ok(fs.existsSync(path.join(dir, r.id + ".jsonl")));
-});
-
-test("回退补救用临时文件换名，目标换成软链时不跟过去写（195-Y.5）", () => {
-  const s = makeSession({ q: "回退" });
-  const want = path.join(CFG.workspace, "b2-rewind-file.txt");
-  fs.writeFileSync(want, "现在的内容");
-  const hist = path.join(CFG.home, ".claude", "file-history", s.sid);
-  fs.mkdirSync(hist, { recursive: true });
-  fs.writeFileSync(path.join(hist, "b1"), "备份的内容");
-  const snapUuid = uid();
-  fs.appendFileSync(s.file, JSON.stringify({ type: "file-history-snapshot", messageId: snapUuid, snapshot: { trackedFileBackups: { "b2-rewind-file.txt": { backupFileName: "b1" } } } }) + "\n");
-  const r = ops.rewindFixup(s.file, s.sid, snapUuid, [want]);
-  assert.equal(r.fixed, 1);
-  assert.equal(fs.readFileSync(want, "utf8"), "备份的内容");
-  assert.equal(fs.readdirSync(path.dirname(want)).some((n) => n.startsWith(".rewind-")), false);
-  // 目标换成软链：备份不同、需要写时被挡下，受害文件不动
-  const victim = path.join(CFG.workspace, "b2-rewind-victim.txt");
-  fs.writeFileSync(victim, "别动我");
-  fs.rmSync(want, { force: true }); fs.symlinkSync(victim, want);
-  fs.writeFileSync(path.join(hist, "b1"), "又一份备份");
-  const r2 = ops.rewindFixup(s.file, s.sid, snapUuid, [want]);
-  assert.equal(r2.failed, 1);
-  assert.equal(fs.readFileSync(victim, "utf8"), "别动我");
-  fs.rmSync(want, { force: true }); fs.rmSync(victim, { force: true });
 });

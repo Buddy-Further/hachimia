@@ -30,7 +30,6 @@ const MS = {
   "ccmem0520.test.mjs": 14743,
   "a0610-main-run.test.mjs": 13430,
   "a0610-main-providers.test.mjs": 12797,
-  "archive.test.mjs": 12283,
   "stab-e-perm.test.mjs": 7681,
   "audit1101.test.mjs": 6714,
   "a0610-f2-ext.test.mjs": 6706,

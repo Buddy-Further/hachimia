@@ -58,12 +58,6 @@ test("195-K.2/K.6/K.7/BB.4 已删项目保留在任务下拉；型号晚到补�
   has(s, /setTimeout\(async \(\) => \{[\s\S]*?loadSched\(\)[\s\S]*?\}, 5000\)/, "5 秒补拉");
 });
 
-test("195-K.8 脉络后台重取保持用户位置：只有头一回拿到图才归位", () => {
-  const s = src("18b-lineage.js");
-  has(s, /const first = !LIN\.(?:g|map);[\s\S]*?linPaint\(first\);/, "只有首次 linPaint(true)");
-  assert.doesNotMatch(s, /LIN\.g = g; LIN\.stale = false;\s*\n\s*linPaint\(true\)/, "后台重取不再强制归位");
-});
-
 test("196 HTTP 技能导入：超过后端 64 MB 上限的包先在界面拦住，不读进内存", () => {
   const s = src("08-extensions.js");
   has(s, /f\.size > 64 \* 1024 \* 1024[\s\S]*?技能包超过 64 MB/, "先查大小再 arrayBuffer");

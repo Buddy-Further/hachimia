@@ -149,12 +149,6 @@ test("会话导出再导入（流式）：cwd 改成本机工作区、子代理�
   assert.ok(lines.every((x) => x.cwd === fs.realpathSync(CFG.workspace)));
   assert.ok(fs.existsSync(path.join(path.dirname(f), nid, "subagents", "agent-1.jsonl")));
   assert.equal((await ops.importSessions(T("re.zip"))).skipped[0], nid);
-  // 分叉：保留第一轮
-  const fk = ops.forkSession(sid, "", 0, { uuid: u2, before: true });
-  assert.equal(fk.ok, true, fk.message);
-  const fl = fs.readFileSync(findSessionFile(fk.id).file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.deepEqual(fl.map((x) => x.uuid), [u1, a1]);
-  assert.ok(fl.every((x) => x.sessionId === fk.id));
   // 删第一轮的回复：第二问接到第一问上
   const del = ops.deleteMessage(sid, "", 0, "assistant", u1);
   assert.equal(del.ok, true, del.message);
@@ -164,26 +158,23 @@ test("会话导出再导入（流式）：cwd 改成本机工作区、子代理�
 });
 
 // 真 1 GB 以上的会话（慢，默认不跑）：BIG=1 node scripts/test.mjs v0511
-test("1.1 GB 的会话：能分叉、能导出导入", { skip: !process.env.BIG }, async () => {
+test("1.1 GB 的会话：能导出导入", { skip: !process.env.BIG }, async () => {
   const { PATHS } = await import("../gw/config.mjs");
   const ops = await import("../gw/sessionops.mjs");
   const { findSessionFile } = await import("../gw/sessions.mjs");
   const sid = crypto.randomUUID(), dir = path.join(PATHS.projects, "-big"), file = path.join(dir, sid + ".jsonl");
   fs.mkdirSync(dir, { recursive: true });
   const fd = fs.openSync(file, "w"), filler = "z".repeat(1 << 20);
-  let prev = null, keep = null;
+  let prev = null;
   for (let i = 0; i < 1100; i++) {
     const u = crypto.randomUUID();
     fs.writeSync(fd, JSON.stringify({ type: "user", uuid: u, parentUuid: prev, sessionId: sid, cwd: "/x", message: { role: "user", content: "问" + i + " " + filler } }) + "\n");
-    prev = u; if (i === 1000) keep = u;
+    prev = u;
   }
   fs.closeSync(fd);
   assert.ok(fs.statSync(file).size > 1.1e9);
-  const fk = ops.forkSession(sid, "", 0, { uuid: keep, before: true });
-  assert.equal(fk.ok, true, fk.message);
-  assert.equal(forEachLine(findSessionFile(fk.id).file, () => {}), 1001);
   const ex = await ops.exportSessions([sid]);
-  fs.rmSync(file); fs.rmSync(findSessionFile(fk.id).file);
+  fs.rmSync(file);
   const r = await ops.importSessions(ex.file);
   assert.deepEqual(r.imported, [sid]);
   assert.equal(forEachLine(findSessionFile(sid).file, () => {}), 1101);

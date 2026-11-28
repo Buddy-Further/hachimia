@@ -13,7 +13,7 @@ const nodes = () => ({ classList: { add() {}, remove() {} }, querySelector() { r
 /** 跑一次真实的 resetView + onHello（只给它们要用的环境） */
 function hello(viewSid, runSid) {
   const swaps = [];
-  const view = { sessionId: viewSid, gen: 0, runIds: new Set(), cids: new Set(), next: null, anchor: "", cursor: null, title: "", pendingMerge: null };
+  const view = { sessionId: viewSid, gen: 0, runIds: new Set(), cids: new Set(), next: null, anchor: "", cursor: null, title: "" };
   const state = { pendingModel: null };
   const box = {
     view, state, Set, Map, t: (s) => s, uiTag: "synthetic-ui", helloCount: 0,

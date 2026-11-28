@@ -72,23 +72,18 @@ test("封签大文件：中间等长改动也认得出（红队 11-07：旧版 1
   fs.unlinkSync(f);
 });
 
-test("网关自己删消息、撤销、分叉：干净的不报；原本被外部改过的，分叉和删完都还带着标记", async () => {
+test("网关自己删消息、撤销：干净的不报；原本被外部改过的，删完还带着标记", async () => {
   const { sealSession, checkSession } = await import("../gw/integrity.mjs");
-  const { deleteMessage, undoDelete, forkSession } = await import("../gw/sessionops.mjs");
+  const { deleteMessage, undoDelete } = await import("../gw/sessionops.mjs");
   const a = session(["甲", "乙", "丙"]); sealSession(a.sid, a.file);
   const d = deleteMessage(a.sid, "乙", 1, "bot", a.uu[1]);
   assert.equal(d.ok, true);
   assert.equal(checkSession(a.sid, a.file), null, "删消息是网关改的");
   assert.equal(undoDelete(a.sid, d.undo).ok, true);
   assert.equal(checkSession(a.sid, a.file), null, "撤销也是");
-  const f = forkSession(a.sid, "乙", 1, { uuid: a.uu[1] });
-  assert.equal(f.ok, true);
-  assert.equal(checkSession(f.id, path.join(proj, f.id + ".jsonl")), null, "干净会话分出来的也干净");
 
   const b = session(["子", "丑"]); sealSession(b.sid, b.file);
   fs.appendFileSync(b.file, "{}\n");
-  const f2 = forkSession(b.sid, "子", 1, { uuid: b.uu[0] });
-  assert.equal(checkSession(f2.id, path.join(proj, f2.id + ".jsonl")), "edited", "分叉继承标记");
   const d2 = deleteMessage(b.sid, "丑", 0, "bot", b.uu[1]);
   assert.equal(d2.ok, true);
   assert.equal(checkSession(b.sid, b.file), "edited", "删一条不能洗白");

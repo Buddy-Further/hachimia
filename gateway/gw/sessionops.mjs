@@ -6,14 +6,11 @@ import { Worker } from "node:worker_threads";
 import { zipReadCore } from "./zipcore.mjs";
 import { CFG, LAST_LANG, PATHS, PREFIX, SID_RE, log, tr, tz } from "./config.mjs";
 export { SID_RE } from "./config.mjs";
-import { NAMES, PEEK_CACHE, PINS, findSessionFile, peekSession, saveNames, savePins } from "./sessions.mjs";
+import { NAMES, PEEK_CACHE, PINS, findSessionFile, forgetMisc, peekSession, saveNames, savePins } from "./sessions.mjs";
 import { agentsDir } from "./agents.mjs";
 import { LAST_SESSION, TRASH_HOOKS, forgetSession, runOfSession } from "./runs.mjs";
-import { forgetChild, recordPrimary } from "./lineage-store.mjs";
-import { lineageForget } from "./lineage.mjs";
 import { checkSession, forgetSeal, neutralizeMarkers, resealAfterEdit, sealSession, isInjected } from "./integrity.mjs";
 import { forEachLine, lineWriter, writeAll, zipEntries, zipExtract, zipToFile } from "./bigfile.mjs";
-import { archiveDb, archiveForget, archiveImport, saveArchive } from "./archive-store.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
 import { closeAcpSession, hasAcpIdleBurst } from "./acp.mjs";
@@ -38,14 +35,9 @@ export function skillDirOk(dir, listed) {
   return Array.isArray(listed) && listed.includes(s);
 }
 
-// ── 分叉：从某一轮之后另起一个会话 ──
-// 把 transcript 从头抄到「这一轮的最后一行」（下一条用户消息之前），换个会话号写成新文件。
-// 和 claude 自带的 --fork-session 是一回事，只是能挑从哪一轮分。原会话一个字节都不动。
-// 定位那一轮：前端给出这一轮的用户消息原文 + 它后面还有几条用户消息（after）。
-// 斜杠命令在界面上有气泡、在 transcript 里却是 <command-name> 行，单靠计数会错位，
-// 所以先按原文找候选，再取倒数位置最接近 after 的那条；原文一条都对不上就拒绝，绝不切错地方。
-const forkNorm = (t) => String(t || "").replace(/\[图片\]/g, "").replace(/\s+/g, " ").trim();
-function forkUserText(ev) {
+// ── 定位某一轮用户输入（供删消息使用）────────────────────────────────
+const turnNorm = (t) => String(t || "").replace(/\[图片\]/g, "").replace(/\s+/g, " ").trim();
+function turnUserText(ev) {
   if (!ev || ev.type !== "user" || ev.isSidechain || ev.isMeta || ev.isCompactSummary) return null;
   const c = ev.message?.content;
   if (typeof c === "string") return c && !isInjected(c) ? c : null;
@@ -56,13 +48,13 @@ function forkUserText(ev) {
   return texts.length ? texts.join("\n") : null;
 }
 
-// ── 分叉（续）/ 回退 / 回收站 / 导出导入 ───────────────────────────────
+// ── 删消息 / 回收站 / 导出导入 ────────────────────────────────────────
 // 界面给了这条消息的 uuid（从历史读出来的都有）就按 uuid 认；原文 + 后面还有几条只是兜底：
 // 只读了中间一段时界面数不全后面的条数，同样的话问过两次就可能认到另一轮（审查 #49 P1-2）
-export function locateUserTurn(id, userText, after, uuid = "", latest = false) {
+export function locateUserTurn(id, userText, after, uuid = "") {
   const found = findSessionFile(id);
   if (!found) return { ok: false, status: 404, message: tz("找不到这个会话。") };
-  // 按行流式读（gw/bigfile.mjs）：会话 1 GB 以上时整份读成字符串会超过 V8 单串上限，分叉、回退、删消息全挂
+  // 按行流式读（gw/bigfile.mjs）：会话 1 GB 以上时整份读成字符串会超过 V8 单串上限，删消息会挂
   const users = [];
   const count = forEachLine(found.file, (line, i) => {
     if (!line.includes('"user"')) return;
@@ -70,20 +62,18 @@ export function locateUserTurn(id, userText, after, uuid = "", latest = false) {
     // 认的是「,"toolUseResult":」——字符串值里的引号一定转义成 \"，正文里出现这个词不会被误认
     if (line.includes(',"toolUseResult":')) return;
     let ev; try { ev = JSON.parse(line); } catch { return; }
-    const t = forkUserText(ev);
+    const t = turnUserText(ev);
     // 只留比对要用的：全文的哈希和前 80 个字。存全文的话，每条都贴了大段文字的会话光这张表就能吃掉上 GB。
     // 前 80 字要另拷一份：V8 的 slice 只是切片，背后拽着整条原文不放
-    if (t != null) { const n = forkNorm(t); users.push({ i, h: crypto.createHash("sha1").update(n).digest("hex"), t80: Buffer.from(n.slice(0, 80)).toString(), uuid: ev.uuid || null }); }
+    if (t != null) { const n = turnNorm(t); users.push({ i, h: crypto.createHash("sha1").update(n).digest("hex"), t80: Buffer.from(n.slice(0, 80)).toString(), uuid: ev.uuid || null }); }
   });
-  // 脉络卡片「从这里分叉」：不指哪一轮，就是最新一轮（整段抄过去）
-  if (latest) return users.length ? { ok: true, found, count, users, best: users.length - 1 } : { ok: false, status: 409, message: tz("这个会话里还没有你的消息，没法分叉。") };
   if (uuid) {
     const j = users.findIndex((u) => u.uuid === uuid);
     if (j >= 0) return { ok: true, found, count, users, best: j };
     // 给了 uuid 却对不上：记录变过（压缩、别处改过），按原文猜可能认错轮，宁可让人刷新（#52 P1-2）
     return { ok: false, status: 409, message: tz("在会话记录里找不到这一轮，刷新后再试。") };
   }
-  const want = forkNorm(neutralizeMarkers(userText)), head = want.slice(0, 80), wh = crypto.createHash("sha1").update(want).digest("hex");
+  const want = turnNorm(neutralizeMarkers(userText)), head = want.slice(0, 80), wh = crypto.createHash("sha1").update(want).digest("hex");
   const same = (u) => u.h === wh || (head.length >= 8 && (u.t80.startsWith(head) || want.startsWith(u.t80)));
   // 没 uuid 的只会是这次刚发、还在尾巴上的消息，界面数「后面还有几条」是准的：
   // 只有一条同文就是它；好几条同文时必须恰好对上条数，对不上就拒绝，不挑「最接近的」去猜（#52 P1-2）
@@ -93,58 +83,6 @@ export function locateUserTurn(id, userText, after, uuid = "", latest = false) {
   if (!cand.length) return { ok: false, status: 409, message: tz("在会话记录里找不到这一轮，刷新后再试。") };
   if (best < 0) return { ok: false, status: 409, message: tz("这句话在会话里出现了好几次，认不准是哪一轮。重新打开这个会话再试。") };
   return { ok: true, found, count, users, best };
-}
-
-export function forkSession(id, userText, after, { before = false, uuid = "", latest = false } = {}) {
-  const loc = locateUserTurn(id, userText, after, uuid, latest && !before);
-  if (!loc.ok) return loc;
-  const { found, count, users } = loc;
-  const best = before ? loc.best - 1 : loc.best;      // 回退：只留这条之前的
-  const cut = best + 1 < users.length ? users[best + 1].i : count;
-  if (cut === count && sessionBusy(id)) return { ok: false, status: 409, message: tz("这一轮还在生成，等它答完再分叉。") };
-  const nid = crypto.randomUUID();
-  const dir = path.dirname(found.file);
-  const dirty = checkSession(id, found.file);          // 原会话不干净（导入的、在别处改过的），分出来的也带着标记
-  let at = null;   // 分叉点：抄过去的最后一条链上消息（脉络的主父记录用）
-  // 先写临时文件，抄完再换名：写到一半被杀不会在列表里留下一个 UUID 合法、内容只到一半的新会话（195-Y.6）
-  const finalFile = path.join(dir, nid + ".jsonl"), tmpFile = path.join(dir, nid + ".jsonl.part-" + process.pid);
-  const w = lineWriter(tmpFile);
-  try {
-    forEachLine(found.file, (line, i) => {
-      if (i >= cut) return false;
-      if (!line.trim()) return;
-      if (line.includes('"uuid"')) { try { const e = JSON.parse(line); if (e.uuid && !e.isSidechain && /^(user|assistant|system)$/.test(e.type)) at = e.uuid; } catch {} }
-      if (!line.includes(id)) return w.write(line);
-      // 解析失败才原样抄；写盘出错不能落进这个 catch 再写一遍（BUG-P02：重复行、坏行照样发布）
-      let out = line;
-      try { const ev = JSON.parse(line); if (ev.sessionId === id) { ev.sessionId = nid; out = JSON.stringify(ev); } } catch {}
-      w.write(out);
-    });
-    w.close();      // flush + fsync 出错也算失败：删临时文件，不发布（BUG-P02）
-  } catch (e) {
-    try { w.close(); } catch {}
-    try { fs.rmSync(tmpFile, { force: true }); } catch {}
-    throw e;
-  }
-  // 同名目录里是子代理记录、超长工具结果：一起抄过去，引用它们的路径照旧有效
-  // 抄不全就不分叉：分出来的会话读不到子代理过程，还报成功（#98 03-003 同类）。原会话没动，删掉抄了一半的
-  const side = path.join(dir, id);
-  let sideDir = false; try { sideDir = fs.statSync(side).isDirectory(); } catch {}
-  if (sideDir) try { fs.cpSync(side, path.join(dir, nid), { recursive: true }); }
-  catch (e) {
-    fs.rmSync(path.join(dir, nid), { recursive: true, force: true });
-    fs.rmSync(tmpFile, { force: true });
-    return { ok: false, status: 500, message: tz("会话附带的文件没抄过去，没有分叉：{err}", { err: e.code || e.message }) };
-  }
-  try { fs.renameSync(tmpFile, finalFile); }
-  catch (e) { fs.rmSync(path.join(dir, nid), { recursive: true, force: true }); fs.rmSync(tmpFile, { force: true }); return { ok: false, status: 500, message: tz("分叉的会话没能落盘：{err}", { err: e.code || e.message }) }; }
-  sealSession(nid, finalFile, { flag: dirty || undefined });
-  noteManaged(nid);   // 新会话号是网关起的：不记的话会被当成外部会话归进杂项
-  const title = (NAMES[id] || peekSession(found.file).title || "").slice(0, 100);
-  NAMES[nid] = title + " · " + tr(LAST_LANG, before ? tz("回退") : tz("分叉")); saveNames();
-  recordPrimary(nid, id, at, before ? "rewind" : "fork");
-  log(`会话分叉 ${id.slice(0, 8)} → ${nid.slice(0, 8)}（保留 ${best + 1}/${users.length} 轮）`);
-  return { ok: true, id: nid, title: NAMES[nid], kept: best + 1, total: users.length };
 }
 
 // ── 删一条消息：用户的一条提问，或 Claude 的一整条回复（含它的工具调用和结果） ──
@@ -257,7 +195,6 @@ export function deleteMessage(id, userText, after, which, uuid = "", replyUuid =
   fs.renameSync(tmp, found.file);
   resealAfterEdit(id, found.file, dirty);
   PEEK_CACHE.delete(found.file);
-  lineageForget(id);
   let orphanHead = null;
   if (which === "user") {
     // 记下这一轮回复的起点：之后界面再单独删它，要能认出来（文件已经换掉，按旧行号从备份里找）
@@ -290,7 +227,6 @@ export function undoDelete(id, backup) {
   const tmp = found.file + ".undo-" + process.pid;
   try { fs.copyFileSync(src, tmp); fs.renameSync(tmp, found.file); }
   catch (e) { try { fs.rmSync(tmp, { force: true }); } catch {} throw e; }
-  lineageForget(id);
   resealAfterEdit(id, found.file, dirty);
   PEEK_CACHE.delete(found.file);
   UNDO.delete(id);
@@ -304,123 +240,6 @@ export function undoDelete(id, backup) {
   }
   log(`撤销删消息 ${id.slice(0, 8)}`);
   return { ok: true };
-}
-
-/** 文件检查点回退：纯 Antigravity CLI 模式下暂不支持 */
-export async function rewindFiles() {
-  return { ok: false, error: tz("当前引擎 (Antigravity CLI) 暂不支持文件检查点回退") };
-}
-
-/** claude 自己的回退跨文件系统时会悄悄失败：备份在应用私有目录，工作区在 /sdcard（FUSE），
- *  改过的文件写不回去（新建的文件删得掉），响应照样说成功（2026-10-19 实测）。
- *  这里按会话记录里的快照逐个核对 files（试算给的清单），不对的自己从备份拷回去 / 删掉。
- *  目标状态：这条消息的快照里有 → 用它的备份（备份名为 null 表示那时文件不存在）；
- *  没有（之后才第一次改到）→ 用之后最早一份快照里的备份，那就是第一次改之前的样子。 */
-// 回退补救要写的地方：会话记录（可以是导入进来的）决定写哪、写什么，所以应用私有目录里只许写工作区——
-// 不然一个构造的会话能把备份写进 ~/.bashrc、~/.claude/settings.json 这类文件，下次启动就跑起来（审查 v0.5.7 L6）。
-// 工作区以外的项目目录（/sdcard 上的）照常，回退本来就要能改它们。按真实路径判，软链绕不过去
-function realOf(p) {
-  let cur = path.resolve(p), rest = "";
-  for (;;) {
-    try { return path.join(fs.realpathSync(cur), rest); } catch {}
-    const up = path.dirname(cur);
-    if (up === cur) return path.resolve(p);
-    rest = path.join(path.basename(cur), rest); cur = up;
-  }
-}
-const inside = (p, root) => p === root || p.startsWith(root + path.sep);
-/** 会话记录里出现过的 cwd（老记录/导入包都可能有；用来限定回退补救能碰的目录）。
- *  只读前 500 行（forEachLine 返回 false 会提前停），避免在超大记录上多扫一遍。
- *  500 行之后才出现的 cwd 不会进 roots，那种项目的回退会被跳过（宁可少修，不写错地方）。 */
-function sessionRoots(sessionFile) {
-  const roots = new Set();
-  let n = 0;
-  try {
-    forEachLine(sessionFile, (l) => {
-      if (n++ >= 500) return false;
-      if (!l.includes('"cwd"')) return;
-      try { const e = JSON.parse(l); if (typeof e.cwd === "string" && path.isAbsolute(e.cwd)) roots.add(realOf(e.cwd)); } catch {}
-    });
-  } catch {}
-  return [...roots];
-}
-export function rewindTargetOk(want, roots = []) {
-  if (typeof want !== "string" || !path.isAbsolute(want)) return false;
-  // 私有目录按整个 App 数据目录算（files 之外还有 shared_prefs、databases、app_webview…，11-03 审查 M-7）
-  const r = realOf(want), ws = realOf(CFG.workspace), priv = realOf(path.dirname(path.dirname(CFG.home)));
-  // 只允许工作区或这条会话自己记录过的项目目录：以前「不在私有目录内就放行」，
-  // 导入的恶意会话能把 /sdcard 下的任意文件写/删掉（审查 11-05）
-  if (r === ws) return false;
-  if (inside(r, ws)) return true;
-  if (inside(r, priv)) return false;   // .claude、shared_prefs 等私有数据，即使会话 cwd=home 也不许
-  return roots.some((root) => { if (typeof root !== "string" || !root) return false; const rr = realOf(root); return rr !== ws && inside(r, rr); });
-}
-export function rewindFixup(sessionFile, sid, uuid, files) {
-  const snaps = [];   // [{ id, backups }]，同一条消息的快照更新合并进去
-  try {
-    forEachLine(sessionFile, (l) => {
-      // 两种记录：每条用户消息一份快照（file-history-snapshot）；轮次中途第一次改到某个文件时补一条 file-history-delta，挂到它所属的快照上
-      const snap = l.includes('"file-history-snapshot"'), delta = l.includes('"file-history-delta"');
-      if (!snap && !delta) return;
-      let ev; try { ev = JSON.parse(l); } catch { return; }
-      const sn = ev.snapshot || {}, id = delta ? ev.snapshotMessageId : (ev.messageId || sn.messageId);
-      if (!id) return;
-      let cur = snaps.find((x) => x.id === id);
-      if (!cur) snaps.push(cur = { id, backups: {} });
-      if (delta) { if (ev.trackingPath && ev.backup) cur.backups[ev.trackingPath] = ev.backup; }
-      else Object.assign(cur.backups, sn.trackedFileBackups || {});
-    });
-  } catch { return { fixed: 0, failed: 0 }; }
-  const at = snaps.findIndex((x) => x.id === uuid);
-  if (at < 0) return { fixed: 0, failed: 0 };
-  // 项目会话的相对快照路径相对该会话的 cwd，不能写死 CFG.workspace（同 rewindFiles）
-  const sessCwd = peekSession(sessionFile)?.cwd;
-  const roots = sessionRoots(sessionFile);
-  const baseCwd = sessCwd && path.isAbsolute(sessCwd) ? sessCwd : (roots[0] || CFG.workspace);
-  const absOf = (k, b) => b && b.realParentDir ? path.join(b.realParentDir, path.basename(k)) : path.resolve(baseCwd, k);
-  const hist = path.join(CFG.home, ".claude", "file-history", sid);
-  let fixed = 0, failed = 0;
-  for (const want of files || []) {
-    const wantReal = realOf(want);
-    let entry;
-    for (let i = at; i < snaps.length && entry === undefined; i++) {
-      for (const [k, b] of Object.entries(snaps[i].backups)) {
-        const p = absOf(k, b);
-        if (p === want || realOf(p) === wantReal) { entry = b; break; }
-      }
-    }
-    if (entry === undefined) continue;                 // 快照里查不到：不碰
-    if (!rewindTargetOk(want, roots)) { failed++; log(`回退补救跳过 ${want}：不在工作区或这条会话的项目目录里`); continue; }
-    // 备份文件名只许是 file-history 目录里的一个文件，不许带路径跳出去
-    if (entry.backupFileName && (typeof entry.backupFileName !== "string" || entry.backupFileName !== path.basename(entry.backupFileName) || entry.backupFileName.startsWith("."))) { failed++; continue; }
-    try {
-      if (!entry.backupFileName) {                     // 那时还不存在
-        if (fs.existsSync(want)) { fs.unlinkSync(want); fixed++; }
-        continue;
-      }
-      const src = path.join(hist, entry.backupFileName);
-      const data = fs.readFileSync(src);
-      let curr = null; try { curr = fs.readFileSync(want); } catch {}
-      if (curr && curr.equals(data)) continue;
-      fs.mkdirSync(path.dirname(want), { recursive: true });
-      // 建完上级再按真实路径判一次（中途换成软链的），最后一段不跟软链
-      if (!rewindTargetOk(want, roots)) { failed++; continue; }
-      // 直接 O_TRUNC 写目标：满盘/写入中断会留下半截或空文件，原内容不在目标路径（195-Y.5）。
-      // 先写同目录临时文件，写完 fsync 再换名；目标本身是软链/目录就不碰
-      let mode = 0o644; try { const st = fs.lstatSync(want); if (!st.isFile()) { failed++; continue; } mode = st.mode & 0o777; } catch {}
-      const tmp = path.join(path.dirname(want), `.rewind-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 6)}`);
-      let fd = null;
-      try {
-        fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, mode);
-        writeAll(fd, data); fs.fsyncSync(fd); fs.closeSync(fd); fd = null;
-        if (!rewindTargetOk(want, roots)) throw new Error("target changed");
-        try { if (!fs.lstatSync(want).isFile()) throw new Error("not a file"); } catch (e) { if (e.code !== "ENOENT") throw e; }
-        fs.renameSync(tmp, want);
-        fixed++;
-      } catch (e) { try { if (fd != null) fs.closeSync(fd); } catch {} try { fs.rmSync(tmp, { force: true }); } catch {} throw e; }
-    } catch (e) { failed++; log(`回退补救失败 ${want}: ${e.message}`); }
-  }
-  return { fixed, failed };
 }
 
 /** 目录里所有普通文件的大小（不跟软链）：回收站界面按 meta.total 报占用，附件目录以前没算（196-真机.2） */
@@ -679,7 +498,7 @@ function rewriteCwd(file, cwd, sid) {
   try {
     forEachLine(file, (l) => {
       if (!l.includes('"cwd"')) return w.write(l);
-      let out = l;     // 同 forkSession（BUG-P02）：只有解析失败才原样抄，写错照常往外抛
+      let out = l;     // BUG-P02：只有解析失败才原样抄，写错照常往外抛
       try { const e = JSON.parse(l); if (e && typeof e.cwd === "string") { e.cwd = cwd; out = JSON.stringify(e); } } catch {}
       w.write(out);
     });
@@ -899,7 +718,7 @@ async function purgeUnlocked(id) {
   syncDir(slot);
   if (!meta.tx.detached) {
     for (const [f, want] of meta.tx.files) removeCleanupFile(f, want);
-    for (const [name, forget] of [["archive", archiveForget], ["bookmarks", forgetBookmarks], ["session model", forgetSessModel], ["seal", forgetSeal], ["lineage", forgetChild]]) {
+    for (const [name, forget] of [["bookmarks", forgetBookmarks], ["misc", forgetMisc], ["session model", forgetSessModel], ["seal", forgetSeal]]) {
       if (!forget(id)) throw trashError("write_failed", `回收站清理失败 ${id}: ${name}`);
     }
     if (stateUnread(ORPHAN_FILE) && !loadOrphans()) throw trashError("write_failed", `回收站清理失败 ${id}: orphan messages`);
@@ -1059,9 +878,7 @@ export async function exportSessions(ids) {
     entries.push({ name: `sessions/${id}.jsonl`, file: found.file });
     const side = path.join(PATHS.projects, found.project, id);
     if (fs.existsSync(side)) walk(side, `sessions/${id}`);
-    // 建档（章节题名、状态、卷关系）也带上：只带 jsonl 的话，换台机器导回来整理过的章节全没了（#98 03-001）
-    const arch = archiveDb().sessions[id];
-    list.push({ id, title: NAMES[id] || meta.title, renamed: !!NAMES[id], cwd: meta.cwd, mtime: fs.statSync(found.file).mtimeMs, ...(arch ? { archive: arch } : {}) });
+    list.push({ id, title: NAMES[id] || meta.title, renamed: !!NAMES[id], cwd: meta.cwd, mtime: fs.statSync(found.file).mtimeMs });
   }
   if (!list.length) throw new Error(tz("没有可导出的会话"));
   entries.unshift({ name: "manifest.json", data: JSON.stringify({ format: "cccodroid-sessions", version: 1, exportedAt: Date.now(), sessions: list }, null, 1) });
@@ -1092,10 +909,6 @@ export async function exportSessions(ids) {
   }
   return { file, count: list.length, bytes };
 }
-
-// 上次导入的档案没写进磁盘（saveArchive 失败）：同一进程里内存还留着这份，下次导入时顺手再落一次盘，
-// 别因为「正文已在、跳过」就永远补不上（BUG-P03）
-let archivePending = false;
 
 /** 导入：一律落进当前工作区（cwd 改写成本机工作区，--resume 才找得到）；同 id 已有的跳过。
  *  file 是已经落盘的会话包（路由把请求体直接写到盘上）。逐条按字节范围解到目标位置，主记录边解边改 cwd；
@@ -1130,13 +943,10 @@ export async function importSessions(file) {
     try { const ev = JSON.parse(l); if (ev.cwd) ev.cwd = ws; return JSON.stringify(ev); } catch { return l; }
   };
   // 后面某条坏了会抛错跳出：前面已经放好的几条，标题照样要落盘（#98 03-002），并告诉前端放好了哪些
-  let archDirty = false, namesSaved = true, archSaved = true;
-  // 标题 / 档案只补不覆盖：同 ID 的正文已经在本地（重试导入、回收站里恢复出来）时也走这里。
-  // 上次元数据写失败、或正文导进来后重启丢了元数据，再导一次同一个包就能补上；本地已有的用户标题 /
-  // 用户档案不动（NAMES 先到先得；archiveImport 自己会挡住已有题名的旧档案）——BUG-P03
+  let namesSaved = true;
+  // 标题只补不覆盖：同 ID 的正文已经在本地（重试导入、回收站里恢复出来）时也走这里；本地已有的用户标题不动 —— BUG-P03
   const absorbMeta = (s, id) => {
     if (s.renamed && s.title && !NAMES[id]) NAMES[id] = String(s.title).slice(0, 120);
-    if (archiveImport(id, s.archive)) archDirty = true;
   };
   try { for (const s of manifest.sessions || []) {
     const id = String(s.id || "");
@@ -1188,15 +998,8 @@ export async function importSessions(file) {
   } } catch (e) { e.imported = res.imported; throw e; }
   finally {
     namesSaved = saveNames();
-    // 档案写错也要如实报（以前只记日志，接口回 200「导入了」但重启后章节档案没了 —— BUG-P03）。
-    // 上次没写成的（archivePending）这次一并重试：正文跳过时也得有机会把元数据补上
-    if (archDirty || archivePending) {
-      if (saveArchive()) archivePending = false;
-      else { archivePending = true; archSaved = false; }
-    }
   }
-  // 标题 / 档案没落盘：正文已经导进来了，别让接口回 200 就完事，调用方要把这条提示给用户（FIND-014、BUG-P03）
+  // 标题没落盘：正文已经导进来了，别让接口回 200 就完事，调用方要把这条提示给用户（FIND-014、BUG-P03）
   if (!namesSaved) { res.titleWarning = true; log("导入会话：自定义标题没写进去（存储满了或没有权限）"); }
-  if (!archSaved) { res.archiveWarning = true; log("导入会话：档案没写进去（存储满了或没有权限）"); }
   return res;
 }

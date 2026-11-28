@@ -1,4 +1,4 @@
-// v0.5.7 独立审查的网关一侧：组件技能名、响应体上限、回退补救写哪
+// v0.5.7 独立审查的网关一侧：组件技能名、响应体上限
 import "../gw/config.mjs";   // 放最前：没走 scripts/test.mjs 就在这里拦下
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -31,25 +31,4 @@ test("读响应体有上限：声明超长、实际超长都断开；正常的�
   assert.equal(await fetchText(await fetch(u("/ok"))), '{"data":[]}');
   await assert.rejects(fetchText(await fetch(u("/big-declared"))), /too large/);
   await assert.rejects(fetchText(await fetch(u("/stream")), 4 << 20), /too large/);
-});
-
-test("回退补救：只许写工作区或会话记录过的项目目录（L6）", async () => {
-  const { rewindTargetOk } = await import("../gw/sessionops.mjs");
-  fs.mkdirSync(CFG.workspace, { recursive: true });
-  assert.equal(rewindTargetOk(path.join(CFG.workspace, "proj", "a.js")), true);
-  assert.equal(rewindTargetOk(path.join(CFG.home, ".bashrc")), false);
-  assert.equal(rewindTargetOk(path.join(CFG.home, ".claude", "settings.json")), false);
-  assert.equal(rewindTargetOk(CFG.workspace), false, "工作区本身不是文件");
-  assert.equal(rewindTargetOk("/sdcard/Documents/proj/a.js"), false, "没记录过 cwd 的外部路径不许");
-  assert.equal(rewindTargetOk("/sdcard/Documents/proj/a.js", ["/sdcard/Documents/proj"]), true);
-  assert.equal(rewindTargetOk("relative/a.js"), false);
-  // 11-03 审查 M-7：files 之外的私有数据（shared_prefs、databases…）也不许
-  assert.equal(rewindTargetOk(path.join(path.dirname(path.dirname(CFG.home)), "shared_prefs", "consent.xml")), false);
-  // 工作区里一个软链指回 home：按真实路径判，拦下
-  const link = path.join(CFG.workspace, "sneaky");
-  try { fs.symlinkSync(CFG.home, link); } catch {}
-  if (fs.existsSync(link)) {
-    assert.equal(rewindTargetOk(path.join(link, ".bashrc")), false);
-    fs.unlinkSync(link);
-  }
 });

@@ -9,14 +9,13 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { CFG, PATHS, log, tz } from "./config.mjs";
 import { dec, fileKind, NEXT, readBody, sendJson } from "./http.mjs";
-import { PEEK_CACHE, findSessionFile, isSessionRewinding, listSessions, peekSession } from "./sessions.mjs";
+import { PEEK_CACHE, findSessionFile, listSessions, peekSession } from "./sessions.mjs";
 import { trashSession } from "./sessionops.mjs";
 import { termEnv } from "./terminal.mjs";
 import { killTree } from "./claude.mjs";
 import { runOfSession } from "./runs.mjs";
 import { checkSession, resealAfterEdit } from "./integrity.mjs";
 import { rewriteLines } from "./bigfile.mjs";
-import { lineageForget } from "./lineage.mjs";
 import { pathBlocked, writeNoFollow } from "./files.mjs";
 import { holdsPrivate, isPrivate } from "./pathguard.mjs";
 import { loadState, saveState } from "./statefile.mjs";
@@ -279,8 +278,8 @@ function gitClone(url, dest) {
 export function moveSession(sid, projectId) {
   const found = findSessionFile(sid);
   if (!found) throw new Error(tz("找不到这个会话"));
-  // 正在生成、空闲推送（idleBurst）或回退中的会话不能搬：还开着原文件往里追加，搬完删掉原文件，这一轮的记录就没了
-  if (runOfSession(sid) || hasAcpIdleBurst(sid) || isSessionRewinding(sid)) throw new Error(tz("这个会话正在生成中。"));
+  // 正在生成或空闲推送（idleBurst）的会话不能搬：还开着原文件往里追加，搬完删掉原文件，这一轮的记录就没了
+  if (runOfSession(sid) || hasAcpIdleBurst(sid)) throw new Error(tz("这个会话正在生成中。"));
   const p = projectId ? projectById(projectId) : null;
   if (projectId && !p) throw new Error(tz("项目不存在"));
   const cwd = p ? real(p.path) : real(CFG.workspace);
@@ -308,7 +307,7 @@ export function moveSession(sid, projectId) {
   if (inPlace) {
     fs.renameSync(tmp, found.file);
     resealAfterEdit(sid, found.file, dirty);
-    PEEK_CACHE.delete(found.file); lineageForget(sid);   // 脉络按大小认缓存：等长路径改写后大小不变，得明说重读（#98 03-005）
+    PEEK_CACHE.delete(found.file);
     log(`📁 会话 ${sid.slice(0, 8)} → ${p ? "项目 " + p.name : "工作区"}（同一目录，改写 cwd）`);
     return { ok: true };
   }
@@ -334,7 +333,7 @@ export function moveSession(sid, projectId) {
     throw new Error(tz("原来的会话记录删不掉，会话留在原处：{err}", { err: e.code || e.message }));
   }
   resealAfterEdit(sid, dst, dirty);
-  PEEK_CACHE.delete(found.file); lineageForget(sid);
+  PEEK_CACHE.delete(found.file);
   log(`📁 会话 ${sid.slice(0, 8)} → ${p ? "项目 " + p.name : "工作区"}`);
   return { ok: true };
 }
@@ -451,8 +450,8 @@ export async function routeProjects(req, res, u, p) {
           || /^\/storage\/(emulated\/\d+|[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}|self\/primary)(\/[^/]+)?$/.test(r) || /^\/sdcard(\/[^/]+)?$/.test(r))
           return sendJson(res, 400, { error: tz("这个目录不能删") });
         const inDir = (s) => s.cwd && (real(s.cwd) === r || real(s.cwd).startsWith(r + "/"));
-        // 有会话正在这个目录里跑或回退：先别删（目录删了它还在往里写，对话也收不进回收站）
-        if (listSessions(5000).some((s) => inDir(s) && (runOfSession(s.id) || hasAcpIdleBurst(s.id) || isSessionRewinding(s.id)))) return sendJson(res, 409, { error: "busy", message: tz("这个项目里有会话正在生成，等它结束再删。") });
+        // 有会话正在这个目录里跑：先别删（目录删了它还在往里写，对话也收不进回收站）
+        if (listSessions(5000).some((s) => inDir(s) && (runOfSession(s.id) || hasAcpIdleBurst(s.id)))) return sendJson(res, 409, { error: "busy", message: tz("这个项目里有会话正在生成，等它结束再删。") });
         // 删目录前先把对话收进回收站（可恢复）。有一条没收进去就不删目录：以前吞掉错误照删（0.6.9 审计 195 第二批 R2/R5）。
         // 会话不只看最近 5000 条（更早的也在这个目录里）
         const failed = [];

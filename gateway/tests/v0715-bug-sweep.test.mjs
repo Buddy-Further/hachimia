@@ -19,36 +19,6 @@ test("projectSlug: 超过 200 字符按 sha256 截断（与 sessions.mjs 一致�
   assert.equal(projectSlug("/sdcard/proj"), "-sdcard-proj");
 });
 
-test("rewindFixup: 项目会话的相对快照路径按会话 cwd 解析，而非写死工作区", async () => {
-  const { rewindFixup } = await import("../gw/sessionops.mjs");
-  const projDir = path.join(CFG.workspace, "proj-rewind-" + Date.now());
-  const sid = crypto.randomUUID();
-  const uuid = crypto.randomUUID();
-  const histDir = path.join(CFG.home, ".claude", "file-history", sid);
-  const sessFile = path.join(CFG.home, ".claude", "projects", "-rewind-test", sid + ".jsonl");
-  fs.mkdirSync(projDir, { recursive: true });
-  fs.mkdirSync(histDir, { recursive: true });
-  fs.mkdirSync(path.dirname(sessFile), { recursive: true });
-  const target = path.join(projDir, "hello.txt");
-  fs.writeFileSync(target, "after-edit");
-  fs.writeFileSync(path.join(histDir, "bak1"), "before-edit");
-  const lines = [
-    { type: "user", uuid, sessionId: sid, cwd: projDir, timestamp: new Date().toISOString(), message: { role: "user", content: "edit" } },
-    { type: "file-history-snapshot", messageId: uuid, snapshot: { messageId: uuid, trackedFileBackups: { "hello.txt": { backupFileName: "bak1" } } } },
-  ];
-  fs.writeFileSync(sessFile, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
-  try {
-    const r = rewindFixup(sessFile, sid, uuid, [target]);
-    assert.equal(r.fixed, 1);
-    assert.equal(r.failed, 0);
-    assert.equal(fs.readFileSync(target, "utf8"), "before-edit");
-  } finally {
-    fs.rmSync(projDir, { recursive: true, force: true });
-    fs.rmSync(histDir, { recursive: true, force: true });
-    fs.rmSync(sessFile, { force: true });
-  }
-});
-
 test("files /api/file/rename: 同名已存在目录返回 409 而非 400 is a directory", async () => {
   const { routeFiles } = await import("../gw/files.mjs");
   const base = path.join(CFG.workspace, "ren-dir-" + Date.now());
@@ -68,35 +38,6 @@ test("files /api/file/rename: 同名已存在目录返回 409 而非 400 is a di
     assert.equal(resSame.code, 200, "同 inode 目录改名（含大小写变体）不应误吃 400 is a directory");
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
-  }
-});
-
-test("lineageGraph: 4 位短前缀与无关会话碰撞时可按时间/章数消歧重建落款边", async () => {
-  const { lineageGraph } = await import("../gw/lineage.mjs");
-  const pfx = "beef";
-  const srcId = `${pfx}0001-1111-4111-8111-111111111111`;
-  const noiseId = `${pfx}0002-2222-4222-8222-222222222222`;
-  const childId = `cafe0003-3333-4333-8333-333333333333`;
-  const dir = path.join(CFG.home, ".claude", "projects", "-lineage-disambig");
-  fs.mkdirSync(dir, { recursive: true });
-  const writeSess = (sid, ts, content) => {
-    const lines = [
-      { type: "user", uuid: crypto.randomUUID(), sessionId: sid, timestamp: ts, message: { role: "user", content } },
-      { type: "assistant", uuid: crypto.randomUUID(), sessionId: sid, timestamp: ts, message: { role: "assistant", content: [{ type: "text", text: "ok" }] } },
-    ];
-    fs.writeFileSync(path.join(dir, sid + ".jsonl"), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
-  };
-  writeSess(srcId, "2026-10-20T00:00:00.000Z", "源会话");
-  writeSess(childId, "2026-10-20T01:00:00.000Z", `继续\n\n（汇合自 ${pfx}·1）`);
-  // 同 4 位前缀但创建晚于 childId 的无关会话：不应导致落款边丢失
-  writeSess(noiseId, "2026-10-20T02:00:00.000Z", "更晚的无关会话");
-  try {
-    const g = await lineageGraph();
-    const edges = g.edges.filter((e) => e.child === childId && e.kind === "merge");
-    assert.deepEqual(edges.map((e) => e.parent), [srcId]);
-    assert.equal(edges[0].source, "sig");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

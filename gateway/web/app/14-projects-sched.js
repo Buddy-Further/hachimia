@@ -823,14 +823,12 @@
   function pausePageReads(name, leaving) {
     pageVisit++;
     if (name === "usage") clearTimeout(us.poll);
-    if (name === "lineage") linPause(leaving);
     if (name === "ext") pauseExtReads();
     if (name === "sched") schedPollSet(false);
   }
   function resumePageReads(name) {
     if (!name || !pageVisible(name)) return;
     if (name === "usage") { loadUsage(); loadEnergy(); loadQuota(); loadAcctCard(false); }
-    if (name === "lineage") { loadLineage(); }
     if (name === "ext") { loadModules(); loadComponents(60); }
     if (name === "sched") { renderSched(); loadSched(); schedPollSet(true); }
     if (name === "projects") renderProjects();
@@ -853,7 +851,6 @@
     if (prev && prev !== name) pausePageReads(prev, true);
     curPage = name;
     document.documentElement.classList.add("pg-on");   // 整页盖着时藏起会话的上下文用量条（#39：小数缩放下整页上沿和顶栏差一丝，条会漏出来）
-    document.documentElement.classList.toggle("pg-lineage", name === "lineage");   // 脉络页整页不滚（地图自己接手势）
     // 从对话进整页：窄屏从右边推进来（盖住对话），宽屏只在对话那一块浮上来；整页之间切换：新的那一页浮上来
     const pg = $("pages"), fromChat = pg.classList.contains("hidden") || !!pg._moLeave;
     MO.cancel(pg);
@@ -880,14 +877,13 @@
     if (name === "projects") { if (prev !== name && !PJ.cur) PJ.detail = null; renderProjects(); loadProjects(); loadSched(); }
     if (name === "sched") { renderSched(); loadSched(); loadProjects(); }
     schedPollSet(name === "sched");   // 离开就停，进来就开始补拉（195-BB.4）
-    if (name === "lineage") { if (prev !== name) linPickEnd(); if (LIN.g) linPaint(prev !== name); else linState(t("加载中…")); loadLineage(); }   // 头一回进：图还没取回来先说一声，别空白（#38）
   }
   function closePage() {
     if (!curPage) return;
     pausePageReads(curPage, true);
     curPage = null;
     pageTitleOv = "";
-    document.documentElement.classList.remove("pg-lineage", "pg-on");
+    document.documentElement.classList.remove("pg-on");
     // 回到对话：窄屏整页滑出去、底下的对话从左边一点点回来；宽屏淡掉
     const pg = $("pages");
     MO.leave(pg, innerWidth < 680 ? "mo-out-push" : "mo-out-fade", 170, () => pg.classList.add("hidden"));
@@ -900,14 +896,7 @@
   function paintTitle() {
     const el = $("app-title");
     if (curPage) { el.textContent = pageTitleOv || t(PAGES[curPage].name); subEl.textContent = pageSub; subEl.className = ""; }
-    else { el.textContent = view.title || t("新对话"); subEl.textContent = chatStatus[0] + (chatStatus[1] === "ok" ? archSub() : ""); subEl.className = chatStatus[1]; }
-  }
-  // 空闲时状态行后面接上档号和起止日期（建过档的会话才有）
-  function archSub() {
-    try {
-      const s = view.sessionId && (state.sessions || []).find((x) => x.id === view.sessionId);
-      return s && s.no ? " · " + s.no + " · " + fmtRange(s.created, s.mtime) : "";
-    } catch { return ""; }
+    else { el.textContent = view.title || t("新对话"); subEl.textContent = chatStatus[0]; subEl.className = chatStatus[1]; }
   }
   function setPageSub(name, text) { if (curPage !== name) return; pageSub = text || ""; subEl.textContent = pageSub; }
 

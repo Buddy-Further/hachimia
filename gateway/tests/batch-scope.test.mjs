@@ -53,7 +53,7 @@ test("点过「再显示」：之后的刷新都按加大后的数拉，不缩�
   const box = {
     state: { sessions: [], sessLimit: 0 }, sess: { q: "" },
     latest: () => () => true, api: async (u) => { urls.push(u); return { sessions: [], total: 0 }; },
-    renderSessions() {}, resessSearch() {}, lineageDirty() {},
+    renderSessions() {}, resessSearch() {},
   };
   vm.runInNewContext(take("  async function loadSessions()", "  // 会话页三种视图") + "\nglobalThis.f = loadSessions;", box);
   await box.f();

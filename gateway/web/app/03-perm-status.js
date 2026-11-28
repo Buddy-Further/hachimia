@@ -618,13 +618,13 @@
   // 提问和回复底下一律四个键（提问：复制 / 重发 / 回退 / 删除；回复：复制 / 转发 / 分叉 / 删除），别因为环境不同少一个
   function replyActs(msgEl, getText) {
     if (msgEl.querySelector(":scope > .msg-acts")) return;
-    // 没有正文（只跑了工具就被中断）也要能删，以前整排按钮不出、这条回复删不掉；复制 / 转发 / 分叉 / 书签只给有正文的
+    // 没有正文（只跑了工具就被中断）也要能删，以前整排按钮不出、这条回复删不掉；复制 / 转发 / 书签只给有正文的
     const hasText = !!getText(), sys = msgEl.classList.contains("sys");
     if (!hasText && sys) return;
     const acts = document.createElement("div");
     acts.className = "msg-acts";
     acts.innerHTML = (hasText ? actBtn("copy", t("复制")) + actBtn("share", t("转发")) : "") +
-      (sys ? "" : (hasText ? actBtn("fork", t("从这里分叉")) + actBtn("mark", t("书签")) : "") + actBtn("del", t("删除")));
+      (sys ? "" : (hasText ? actBtn("mark", t("书签")) : "") + actBtn("del", t("删除")));
     acts.addEventListener("click", (e) => {
       const a = e.target.closest("button")?.dataset.a, text = getText();
       if (a === "copy") copyText(text).then((ok) => toast(ok ? t("已复制") : t("复制失败"), !ok));
@@ -633,7 +633,6 @@
         else if (navigator.share) navigator.share({ text }).catch(() => {});
         else copyText(text).then((ok) => toast(ok ? t("这里没有系统分享，已复制到剪贴板") : t("复制失败"), !ok));
       }
-      if (a === "fork") forkFrom(msgEl);
       if (a === "mark") toggleMark(msgEl);
       if (a === "del") deleteMsg(msgEl, "bot");
     });
@@ -686,104 +685,6 @@
         } catch (e) { toast(e.message, true); }
       });
     } catch (e) { toast(e.message, true); }
-  }
-
-  // 分叉：保留到这条回复为止的对话，另起一个会话接着聊；原会话不动。
-  // 告诉网关这一轮的用户消息原文、以及它后面还有几条用户消息，网关据此在 transcript 里定位（见 server.mjs forkSession）
-  async function forkFrom(msgEl) {
-    const sid = view.sessionId;
-    if (!sid) return toast(t("这个会话还没存下来，答完一轮再分叉"), true);
-    const users = [...chatEl.querySelectorAll(".msg.user")].filter((u) => userTextOf.has(u));
-    let prev = null, after = 0;
-    for (const u of users) {
-      if (u.compareDocumentPosition(msgEl) & Node.DOCUMENT_POSITION_FOLLOWING) prev = u; else after++;
-    }
-    if (!prev) return toast(t("这条回复前面没有你的消息，没法从这里分叉"), true);
-    try {
-      const r = await api("/api/session/" + encodeURIComponent(sid) + "/fork", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ userText: userTextOf.get(prev), after, uuid: prev.dataset.uuid || "" }),
-      });
-      loadSessions();
-      // 等回执的工夫切到了别的会话：别把人从那边拉走，给个入口（#174-4）。按会话号认：重连也会让 gen 变
-      if (view.sessionId !== sid) return toastAct(t("已分叉：保留了前 {n} 轮，接着聊就行", { n: r.kept }), t("打开"), () => openSession(r.id));
-      openSession(r.id);
-      toast(t("已分叉：保留了前 {n} 轮，接着聊就行", { n: r.kept }));
-    } catch (e) { toast(e.message, true); }
-  }
-
-  // 回退到某条用户消息之前：先试算会撤销哪些文件，再选「只撤代码」或「代码 + 对话」。
-  // 对话那半边和分叉一样另起一个会话（截到这条之前，原文放回输入框），原会话不动
-  async function rewindTo(msgEl) {
-    const sid = view.sessionId;
-    if (!sid) return toast(t("这个会话还没存下来，答完一轮再回退"), true);
-    if (isBusy()) return toast(t("正在生成，等它答完再回退"), true);
-    const users = [...chatEl.querySelectorAll(".msg.user")].filter((u) => userTextOf.has(u));
-    const idx = users.indexOf(msgEl);
-    if (idx < 0) return;
-    const userText = userTextOf.get(msgEl), after = users.length - 1 - idx;
-    const post = (extra) => api("/api/session/" + encodeURIComponent(sid) + "/rewind", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ userText, after, uuid: msgEl.dataset.uuid || "", ...extra }),
-    });
-    toast(t("正在查这之后改过哪些文件…"));
-    let d;
-    try { d = await post({ dryRun: true }); } catch (e) { return toast(e.message, true); }
-    // 试算回来时已经切到别的会话：确认框列的是原来那个会话的文件，不弹在这边（#174-4）
-    if (view.sessionId !== sid) return toast(t("已切换会话，这次回退没有执行"));
-    const choice = await rewindDialog(d);
-    if (!choice) return;
-    try {
-      const r = await post({ conversation: choice === "both" });
-      const n = r.files && r.files.canRewind && r.files.files ? r.files.files.length : 0;
-      if (choice === "both" && view.sessionId !== sid) {
-        // 回执到之前切走了：不把人拉过去，也不往别的输入框里填原文
-        loadSessions();
-        if (r.fork && !r.fork.fresh) return toastAct(t("对话回到了这条消息之前，原会话还在"), t("打开"), () => openSession(r.fork.id));
-        return toast(t("对话回到了这条消息之前，原会话还在"));
-      }
-      if (choice === "both") {
-        if (r.fork && r.fork.fresh) newConversation(); else { openSession(r.fork.id); loadSessions(); }
-        // 原文只回填到这次打开的目标：300ms 里用户已经切到别的会话，就记进目标会话的草稿，不覆盖眼前那个会话的输入框（#153-2）。
-        // 按会话号认，不按 view.gen：打开后 hello 一到 resetView 就会把 gen 加一，正常路径也会被当成「切走了」（审查 11-05 #40）
-        const key = view.sessionId || "";
-        setTimeout(() => {
-          if ((view.sessionId || "") === key) { inputEl.value = userText; autoGrow(); inputEl.focus(); draftPersistSoon(); return; }   // 程序性回填也要落盘（UIFS-008）
-          const all = draftsRead();
-          if (all[key] && all[key].text && all[key].text.trim()) return;
-          all[key] = { text: userText, att: (all[key] && all[key].att) || [], at: Date.now() };
-          try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(all)); } catch {}
-        }, 300);
-        toast(n ? t("已撤销 {n} 个文件的修改，对话回到了这条消息之前", { n }) : t("对话回到了这条消息之前，原会话还在"));
-      } else toast(t("已撤销 {n} 个文件的修改", { n }));
-    } catch (e) { toast(e.message, true); }
-  }
-  function rewindDialog(d) {
-    return new Promise((resolve) => {
-      const files = d.canRewind && d.files ? d.files : [];
-      const ov = document.createElement("div");
-      ov.className = "rw-ov";
-      const list = files.slice(0, 8).map((f) => `<li title="${esc(f)}"><span class="mono">${esc(f.split("/").pop())}</span> <span class="rw-dir">${esc(f.replace(/\/[^/]*$/, ""))}</span></li>`).join("") +
-        (files.length > 8 ? `<li>${esc(t("还有 {n} 个", { n: files.length - 8 }))}</li>` : "");
-      const what = files.length
-        ? `<p>${esc(t("会撤销 Claude 在这之后对 {n} 个文件的修改", { n: files.length }))} <span class="rw-stat">+${+d.insertions || 0} −${+d.deletions || 0}</span></p><ul class="rw-files">${list}</ul>`
-        : `<p>${esc(d.canRewind ? t("这之后 Claude 没有用编辑工具改过文件。") : (d.reason || t("这之后的文件改动没有留底（这个版本之前的消息不支持），只能回退对话。")))}</p>`;
-      ov.innerHTML = `<div class="rw-dlg" role="dialog" aria-modal="true" aria-labelledby="rw-title">
-        <h3 id="rw-title">${esc(t("回退到这条消息之前"))}</h3>${what}
-        <p class="rw-note">${esc(t("只撤销编辑工具（Edit / Write）做的修改；用命令改的文件、装的包不会还原。"))}</p>
-        <div class="rw-acts">
-          <button data-c="both" class="primary">${esc(files.length ? t("撤销代码，并回到这里重新提问") : t("回到这里重新提问"))}</button>
-          ${files.length ? `<button data-c="code">${esc(t("只撤销代码"))}</button>` : ""}
-          <button data-c="">${esc(t("取消"))}</button>
-        </div>
-        <p class="rw-note">${esc(t("回到这里会另开一个会话，原会话保留。"))}</p></div>`;
-      const close = (c) => { resolve(c || null); OV.close(ov); };
-      ov.addEventListener("click", (e) => {
-        if (e.target === ov) return close(null);
-        const b = e.target.closest("button[data-c]");
-        if (b) close(b.dataset.c);
-      });
-      OV.open(ov, { kind: "modal", keep: true, cover: true, onClose: () => resolve(null) });   // 返回键 = 取消
-    });
   }
 
   /** 一条 Claude 回复：思考 / 正文 / 工具按真实顺序交错排列 */
@@ -995,18 +896,6 @@
     };
   }
 
-  /** 压缩处的章节分隔：第 n 章 · 题名（没建档的拿章首提问灰字顶上）· 档号 */
-  function chapterSep(m, parent) {
-    const el = document.createElement("div");
-    el.className = "ch-sep";
-    el.dataset.uuid = m.uuid || "";
-    el.innerHTML = `<span class="ch-n">${esc(t("第 {n} 章", { n: m.chapter }))}</span>`
-      + (m.chTitle ? `<span class="ch-t${m.chGhost ? " ghost" : ""}">${esc(m.chTitle)}</span>` : "")
-      + `<span class="ch-no">${esc(m.chNo || "")}</span>`;
-    el.title = m.text;
-    parent.appendChild(el);
-    return el;
-  }
   /** 历史页：一段 transcript 条目 → 一个 .page 容器 */
   function renderItems(items, { hasAgents = false } = {}) {
     const page = document.createElement("div");
@@ -1015,7 +904,7 @@
     const avs = [], agTools = [];
     for (const m of items) {
       if (m.role === "user") { renderUser(m.text, page, m.uuid); av = null; continue; }
-      if (m.role === "note") { (m.chapter ? chapterSep : addNote)(m.chapter ? m : m.text, page); av = null; continue; }
+      if (m.role === "note") { addNote(m.text, page); av = null; continue; }
       if (m.role === "hookctx") { addHookCtx(m.event, m.text, page); av = null; continue; }
       if (m.role === "tool_result") { toolResult(m.id, m.ok, m.text, !!m.cancelled); continue; }
       if (!av) { av = AssistantView(page, false); avs.push(av); }

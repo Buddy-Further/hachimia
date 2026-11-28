@@ -18,7 +18,7 @@ import { deviceMcpAcpServer, privCall, usageAdd, usageIsPrompt } from "./usage.m
 import { effectiveAutoCompact } from "./stream.mjs";
 import { autoTitle } from "./autotitle.mjs";
 import { takeAgentNote, putAgentNote, onShared, privateAgentsBase } from "./agents.mjs";
-import { findSessionFile, isSessionRewinding, peekSession } from "./sessions.mjs";
+import { findSessionFile, peekSession } from "./sessions.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
 import { sessLostProvider, sessModel, sessProvider, setSessModel } from "./sessmodel.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
@@ -28,8 +28,6 @@ import { claudeSeal, sealStillValid } from "./claudeseal.mjs";
 import { gwRuntimeBlocked } from "./gwpin.mjs";
 import { tamperNote, tamperRecord, tamperRetell } from "./tamper.mjs";
 import { SPOOF_NOTE, checkSessionAsync, integrityNote, neutralizeMarkers, sealSessionAsync, sessionAnchorAsync } from "./integrity.mjs";
-import { recordExtra } from "./lineage-store.mjs";
-import { refNote } from "./merge.mjs";
 import { projectRisks, projectTrusted, trustProject } from "./projtrust.mjs";
 import { checkAppFiles } from "./appfiles.mjs";
 import { pathBlocked } from "./files.mjs";
@@ -309,7 +307,7 @@ export function lostProvider(item, sid0, pdef0) {
 
 /** ACP 新会话拿到会话号时记账（B6）：
  *  记 RUN_SESSIONS、受管会话（防归入杂项）、首轮模型钉选 pin（防次轮掉回全局默认）、
- *  汇合来源 mergeFrom 与 SESSIONS 内存集（防首轮落盘前排队消息被 pump 误判已删）。 */
+ *  与 SESSIONS 内存集（防首轮落盘前排队消息被 pump 误判已删）。 */
 export function noteAcpInit(run, sessionId, item = null) {
   if (!run || !sessionId) return;
   run.sessionId = sessionId;
@@ -327,10 +325,6 @@ export function noteAcpInit(run, sessionId, item = null) {
       pin = { ...pin, provider: "antigravity", model: pin.model != null ? "" : null };
     }
     setSessModel(sessionId, pin, item.projectId);
-  }
-  if (item?.mergeFrom && !item.sessionId) {
-    recordExtra(sessionId, item.mergeFrom);
-    item.mergeFrom = null;
   }
   if (!SESSIONS.has(sessionId)) {
     SESSIONS.set(sessionId, { id: sessionId, title: String(run.text || "").slice(0, 60), createdAt: Date.now() });
@@ -394,9 +388,9 @@ export async function startRun(item) {
     log: [], pend: null, pendTimer: null,
     sched: item.sched || null,         // 定时任务跑的：{ taskId, runKey }（结束时 sched.mjs 记运行记录）
     unattended: !!item.unattended,     // 没人看着：要确认的一律拒绝
-    // 被系统结束后「重发」要按原样发：项目、钉的模型、权限模式、附加目录、汇合来源都记进运行标记（0.6.9 审计 195-AA.5）
+    // 被系统结束后「重发」要按原样发：项目、钉的模型、权限模式、附加目录都记进运行标记（0.6.9 审计 195-AA.5）
     req: Object.fromEntries(Object.entries({ projectId: item.projectId, pin: item.pin, model: item.model, permissionMode: item.permissionMode,
-      addDirs: item.addDirs && item.addDirs.length ? item.addDirs : null, mergeFrom: item.mergeFrom }).filter(([, v]) => v != null)),
+      addDirs: item.addDirs && item.addDirs.length ? item.addDirs : null }).filter(([, v]) => v != null)),
   };
   // 进程起来之前（拉模型、问设备工具、读建档提示都要等）用户改权限模式：先记下来，起进程时按最新的那个启动；
   // 起来后由下面真的 setMode 接手（审查 v0.5.20 02-001：以前这段时间收紧会被开头读的旧模式盖掉，新进程照样全部放行）
@@ -494,12 +488,6 @@ export async function startRun(item) {
 
   // ── hachimia: Antigravity CLI (`agy acp`) JSON-RPC 2.0 通道 ──
   const isCmd = message.trim().startsWith("/");
-  // C-01：与 Claude 分支对齐的起轮前安全门禁
-  if (isSessionRewinding(run.sessionId)) {
-    const msg = tr(LAST_LANG, tz("这个会话正在生成中。"));
-    emit({ type: "error", message: msg });
-    return endRun(run, { failed: true, finalText: msg });
-  }
   checkAppFiles();
   for (const [f, chk] of [["ccapp-settings.json", settingsDiskCheck], ["ccapp-providers.json", providersDiskCheck]]) {
     if (chk()) tamperRecord("runtime", [f]);
@@ -640,8 +628,7 @@ export async function startRun(item) {
       const ucN = back.uc = run.unattended ? "" : ucTakeNote();
       const agentN = takeAgentNote(run.cwd, run.sessionId);
       if (agentN) back.agent.push(agentN);
-      const refN = await refNote(cleanMsg, run.sessionId).catch((e) => { log("档号引用失败: " + e.message); return ""; });
-      const notes = [isSpoofed ? SPOOF_NOTE : "", tamperN, ucN, integNote, back.path, refN, agentN].filter(Boolean);
+      const notes = [isSpoofed ? SPOOF_NOTE : "", tamperN, ucN, integNote, back.path, agentN].filter(Boolean);
       if (notes.length) acpPrompt = `${acpPrompt}\n\n<system-reminder>\n${notes.join("\n\n")}\n</system-reminder>`;
     }
   }

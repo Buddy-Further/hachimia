@@ -74,20 +74,6 @@ test("G-P1-5 integrity.mjs: 异步 anchor/seal/check 与同步语义一致", asy
   }
 });
 
-test("G-P1-7 sessions.mjs & run.mjs: 导出 isSessionRewinding 且 run.mjs 启动前检查回退锁", async () => {
-  const sess = await import("../gw/sessions.mjs");
-  assert.equal(typeof sess.isSessionRewinding, "function");
-  assert.equal(sess.isSessionRewinding("nonexistent-session"), false);
-  const runSrc = fs.readFileSync(path.join(root, "gateway", "gw", "run.mjs"), "utf8");
-  assert.ok(runSrc.includes("isSessionRewinding("), "run.mjs 应阻止对正在回退的会话发起新运行");
-  // 多个回退请求同时到达时，不能都在 await idleRetired 期间通过「没人在回退」的检查
-  const sessSrc = fs.readFileSync(path.join(root, "gateway", "gw", "sessions.mjs"), "utf8");
-  const rewindAt = sessSrc.indexOf('action === "rewind"');
-  const addAt = sessSrc.indexOf("REWIND_BUSY.add(id);", rewindAt);
-  const idleAt = sessSrc.indexOf("await idleRetired(id)", rewindAt);
-  assert.ok(rewindAt > 0 && addAt > rewindAt && idleAt > rewindAt && addAt < idleAt, "rewind 必须先同步占 REWIND_BUSY 再 await idleRetired");
-});
-
 test("fonts.mjs: 满额时先认重再判断数量，避免并发导入把已有字体的文件删掉", () => {
   const src = fs.readFileSync(path.join(root, "gateway", "gw", "fonts.mjs"), "utf8");
   const dupAt = src.indexOf("const dup = list.find((f) => f.sha === sha);");

@@ -194,19 +194,6 @@ test("03-002 导入时后一条出错：前面放好的那条标题照样落盘�
   assert.equal(JSON.parse(fs.readFileSync(PATHS.names, "utf8"))[a], "我起的名字");
 });
 
-test("03-007 建档存不上：内存不留没存上的题名和用户锁，AI 之后还能交", async () => {
-  const { fileChapter } = await import("../gw/archive.mjs");
-  const { archiveDb } = await import("../gw/archive-store.mjs");
-  const { sid } = sessionWithSide("-a0520-arch");
-  assert.equal((await fileChapter(sid, { title: "接手网关修复并验证", chapter: 1 })).ok, true);
-  const before = JSON.stringify(archiveDb().sessions[sid]);
-  // 写盘改成 statefile 的原子写后，临时文件名是 `.ccapp-archive.json.tmp-<pid>-…`（0.6.10 b2）
-  const r = await failRenameAsync((x) => x.includes("ccapp-archive.json.tmp-"), () => fileChapter(sid, { title: "用户改的题名", chapter: 1, by: "user" }));
-  assert.equal(r.ok, false);
-  assert.equal(JSON.stringify(archiveDb().sessions[sid]), before);
-  assert.equal((await fileChapter(sid, { title: "整理组件技能冲突", chapter: 1 })).ok, true);
-});
-
 test("02-005 新会话首条结束后，跟着它排的消息落盘时补上会话号，重启后还认得原会话", async () => {
   const { QUEUE, RUN_SESSIONS, saveRunMark } = await import("../gw/queue.mjs");
   const s = crypto.randomUUID();

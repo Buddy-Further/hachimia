@@ -730,9 +730,11 @@ rl.on("line", (line) => {
     const tr = trashSession(sid);
     assert.equal(tr.ok, true, "trashSession 应成功：" + JSON.stringify(tr));
     assert.equal(getAcpPoolBg(sid).length, 0);
-    // 验证确实已不在池中：sessions.mjs 里也接入了 closeAcpSession（含 rewind）
-    const sessionsSrc = fs.readFileSync(path.resolve(new URL("../gw/sessions.mjs", import.meta.url).pathname), "utf8");
-    assert.match(sessionsSrc, /closeAcpSession\(id\)/, "sessions.mjs rewind 必须调用 closeAcpSession(id)");
+    // 验证已接入 closeAcpSession（sessionops / projects 在删消息、撤回、移入回收站、搬迁时关闭池）
+    const opsSrc = fs.readFileSync(path.resolve(new URL("../gw/sessionops.mjs", import.meta.url).pathname), "utf8");
+    const projSrc = fs.readFileSync(path.resolve(new URL("../gw/projects.mjs", import.meta.url).pathname), "utf8");
+    assert.match(opsSrc, /closeAcpSession\(/);
+    assert.match(projSrc, /closeAcpSession\(/);
 
     const purged = await purgeTrash([sid]);
     assert.equal(purged, 1);

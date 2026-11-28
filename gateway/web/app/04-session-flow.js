@@ -244,7 +244,6 @@
     view.cidRuns = new Map();
     view.lastRunId = null;
     view.projectId = null;
-    view.pendingMerge = null;
     view.title = "";
     paintTitle();
     view.histOk = false;
@@ -282,7 +281,7 @@
   }
 
   /** 按会话号去打开、那个会话却不在了：在回收站的给「恢复」，彻底没了的说清楚——不再悄悄变成空白新对话（#173）。
-   *  任务运行记录、完成提示、原生通知、用量榜、档号、书签、项目详情都走 openSession，在这里统一兜住 */
+   *  任务运行记录、完成提示、原生通知、用量榜、书签、项目详情都走 openSession，在这里统一兜住 */
   function goneNotice(id, trashed) {
     if (!trashed) return toast(t("这个会话已经不在了（删掉了或清过数据）"), true);
     toastAct(t("这个会话在回收站里"), t("恢复"), () => restoreAndOpen(id));
@@ -290,7 +289,7 @@
   async function restoreAndOpen(id) {
     const r = await post("/api/trash/restore", { ids: [id] }).catch((e) => ({ failed: [{ error: e.message }] }));
     if (r && r.failed && r.failed.length) return toast(t("恢复失败：{msg}", { msg: restoreFailMsg(r.failed[0].error) }), true);
-    toast(t("已恢复")); loadSessions(); lineageDirty();
+    toast(t("已恢复")); loadSessions();
     openSession(id);
   }
   /** 启动时把网关记着的「最近真正跑过的会话」接回来（boot 的 /api/status 与首个 hello 都带 lastSessionId）。
@@ -312,7 +311,7 @@
     if (id !== view.sessionId) saveLastRead();   // 切走前记下读到哪（在底部就作废）
     if ((id || null) !== view.sessionId) {
       draftSwap(view.sessionId, id);   // 输入框、附件栏换成这个会话自己的
-      OV.closeAll();                   // 型号面板、回退确认这类浮层是上一个会话的：开着就会把选择写进新会话（#174-2）
+      OV.closeAll();                   // 型号面板这类浮层是上一个会话的：开着就会把选择写进新会话（#174-2）
     }
     if (!opts.keepPage) closePage();
     view.pendNav = null;      // 用户明确打开某一页：上一次在途的锚点 / 续读意图不再适用
@@ -358,7 +357,7 @@
     return r && view.sessionId && r.sessionId === view.sessionId ? r.startedAt : 0;
   }
 
-  // ── 窗口式历史（跳到某一章时）：#hist 只是会话里连续的一段，view.cursor 是上沿、view.next 是下沿（null = 一直到最新）。
+  // ── 窗口式历史（从书签等锚点打开时）：#hist 只是会话里连续的一段，view.cursor 是上沿、view.next 是下沿（null = 一直到最新）。
   //    没到最新时 #live 藏起来，往下滚按页续读；每页记着自己的字节范围（data-from / data-to），
   //    超过 MAX_PAGES 页就从另一头整页摘掉，滚回去再按范围原样重读——长会话来回翻，DOM 始终只有这么几页
   const MAX_PAGES = 8;
@@ -428,7 +427,7 @@
     // 不然目标章节无声丢、退回最新页（0.6.9 #191-2）
     if (initial && (anchor || resume != null)) view.pendNav = { sid: id, anchor: anchor || "", resume };
     const fwd = !!anchor || resume != null;
-    // 锚点：章节是压缩消息 uuid（字符串）；书签 / 上次读到是 { uuid, off, para, quiet }
+    // 锚点：书签 / 上次读到是 { uuid, off, para, quiet }
     const aObj = anchor && typeof anchor === "object" ? anchor : null;
     if (anchor) { q.set("anchor", aObj ? aObj.uuid : anchor); if (aObj && aObj.off > 0) q.set("off", String(aObj.off)); }
     if (initial) loadMarks();
@@ -446,11 +445,11 @@
       if (gen !== view.gen) return;
       view.loading = false;
       olderEl.textContent = t("加载更早的消息");
-      // 只有「会话在、那个位置没了」才退回最新；会话本身不在了走下面（以前先误报「没找到这一章」再重试一遍，#173-6）
+      // 只有「会话在、那个位置没了」才退回最新；会话本身不在了走下面
       if (anchor && e.status === 404 && (!e.body || e.body.error === "anchor not found")) {
         view.pendNav = null;     // 位置确实没了：别再在重连时重试
-        // 那一章 / 书签的位置找不到了（记录被改写过、回退截掉了）：退回最新；「上次读到」找不到就悄悄打开到最新
-        if (!aObj || !aObj.quiet) toast(aObj ? t("没找到书签的位置，已打开到最新") : t("没找到这一章的位置，已打开到最新"), true);
+        // 书签的位置找不到了（记录被改写过）：退回最新；「上次读到」找不到就悄悄打开到最新
+        if (!aObj || !aObj.quiet) toast(t("没找到书签的位置，已打开到最新"), true);
         return loadOlder(true);
       }
       if (e.status === 404 && initial) {
@@ -495,7 +494,7 @@
       if (r.contextTokens != null && (view.ctxAt || 0) < sent) updateCtx(r.contextTokens, state.ctxTotal);
       paintTitle();
       calmStatus(t("就绪"));
-      if (anchor) return landOnChapter(page, gen, aObj);
+      if (anchor) return landOnAnchor(page, gen, aObj);
       if (fwd) { stick = false; chatEl.scrollTop = 0; }   // 重连时接着原来那一段
       // 长会话不对整棵 #hist 跑 transform+opacity 动画：超过安卓 WebView 合成层纹理上限易触发白屏瓦片（known-issues #9）
       else { scrollDown(true); if (!seenSessions.has(id) && histEl.scrollHeight <= (window.innerHeight || 900) * 4) MO.play(histEl, "mo-in-rise", 1400); }
@@ -508,20 +507,14 @@
     }
     if (view.jumpQ) jumpToHit();
   }
-  // 落在某一章：先往上补一页（分隔线上面要有东西可看），再把分隔线放到视口上三分之一处、闪一下
-  async function landOnChapter(page, gen, aObj) {
+  // 落在书签 / 锚点：先往上补一页（上面要有东西可看），再落到目标位置
+  async function landOnAnchor(page, gen, aObj) {
     stick = false;
     if (view.cursor) await loadOlder(false);
     if (gen !== view.gen) return;
-    if (aObj) { landOnMark(page, aObj); progTop = chatEl.scrollTop; return; }
-    const sep = page.querySelector(".ch-sep");
-    const y = sep ? sep.getBoundingClientRect().top - chatEl.getBoundingClientRect().top + chatEl.scrollTop : 0;
-    chatEl.scrollTop = Math.max(0, y - chatEl.clientHeight / 3);
+    if (aObj) landOnMark(page, aObj);
+    else chatEl.scrollTop = 0;
     progTop = chatEl.scrollTop;
-    if (!sep) return;
-    // 动效开着：章名轻轻一顶、蓝线从左扫到右；关着照旧底色闪一下
-    if (MO.on()) { if (!sep.querySelector(".mo-sweep")) sep.insertAdjacentHTML("beforeend", '<i class="mo-sweep"></i>'); MO.play(sep, "mo-hit", 2200); }
-    else { sep.classList.add("hit-flash"); setTimeout(() => sep.classList.remove("hit-flash"), 2400); }
   }
   /** 回到最新：窗口没到最新时整个重开（#live 本来就在，重开会按正常方式从尾巴取） */
   function backToLatest() {
@@ -1039,7 +1032,6 @@
         break;
       case "state": if (busReplay) return; return applyState(ev);
       case "tamper": return showTamper(ev.tamper);
-      case "archive": return loadSessions();   // 建档 / 归入杂项：标题、档号、分组跟着变
       // 新会话的记录已经落盘（网关核过文件才发）：侧栏 / 会话页立刻出现这个会话，不用等这一轮结束
       case "session_created": return loadSessions();
       // 会话进了回收站（网关那边删的：项目连目录删、定时任务不存对话、别的窗口）：正开着它就退回新对话，
@@ -1272,7 +1264,7 @@
       saveUiState();
     }
     const keepRuns = new Set(view.runIds), keepCids = new Set(view.cids), keepCidRuns = new Map(view.cidRuns);
-    const sid = view.sessionId, keepProj = view.projectId, keepMerge = view.pendingMerge;   // 重连会重置视图：新会话已挑的项目、汇合来源留着
+    const sid = view.sessionId, keepProj = view.projectId;   // 重连会重置视图：新会话已挑的项目留着
     // 锚点 / 续读请求还在途（view.anchor 已被 loadOlder 取走）：整轮重连后按原目标再发一次，
     // 不能因为 view.next 还没有值就退回最新页（0.6.9 #191-2）
     const pend = view.pendNav && view.pendNav.sid === sid ? view.pendNav : null;
@@ -1289,7 +1281,6 @@
     if (pend) { view.anchor = pend.anchor || ""; view.resume = pend.resume ?? null; }
     else if (resume != null) view.resume = resume;
     if (!sid && keepProj) { view.projectId = keepProj; paintProjChip(); }
-    if (!sid) view.pendingMerge = keepMerge || null;
     view.runIds = keepRuns; view.cids = keepCids; view.cidRuns = keepCidRuns;
     // 没建会话的轮次（停在启动前确认卡上、或刚起还没拿到会话号）：发它的草稿页切走后 cid 对不上，哪页都认不出来。
     // 认领时全部接回新对话页（不只 latestRun 那一条，#172-1），卡片和过程随整轮重放画出来
@@ -1471,7 +1462,6 @@
     syncPlaceholder();
     syncInterject();
     renderQueue();
-    lineageRuns();
     // 别的窗口（或网关那边）已经答掉的，这里也收起来
     const livePerms = new Set((srv.run?.perms || []).map((p) => p.id));
     for (const [id, it] of PERMS) if (!it.done && srv.run && it.runId === srv.run.id && !livePerms.has(id) && it.p.at < Date.now() - 1500) permDone(id, "gone");
@@ -1551,13 +1541,12 @@
       el.remove();
       if (a === "go" && cont) return send(t("上一轮被系统中断了，请从断开的地方接着做完。"));
       if (a === "go") {
-        // 重发要按原样发：运行标记里记了当时的项目、钉的模型和汇合来源（0.6.9 审计 195-AA.5）。
+        // 重发要按原样发：运行标记里记了当时的项目和钉的模型（0.6.9 审计 195-AA.5）。
         // 面板都在别的段里，用它们的公开设置（view.projectId + paintProjChip / state.pendingModel + refreshSessModel），别另写一套
         const req = it.req || {};
         if (!view.sessionId) {
           if (req.projectId) { view.projectId = req.projectId; paintProjChip(); }
           if (req.pin) { state.pendingModel = req.pin; refreshSessModel(); }
-          if (req.mergeFrom) view.pendingMerge = req.mergeFrom;
         }
         inputEl.value = it.text || "";
         autoGrow(); inputEl.focus();

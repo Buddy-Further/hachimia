@@ -1,8 +1,8 @@
-// 自动起名（讨论 #60）：新会话第一轮答完，网关在后台单独问一次模型，给第 1 章（也就是会话）起题名。
+// 自动起名（讨论 #60）：新会话第一轮答完，网关在后台单独问一次模型，给会话起题名。
 // 素材：用户的提问 + 第一轮回答的头尾。
 // 型号：设置里的「自动起名」（titleModel）：空 = 跟这个对话同一家同一型号；"off" = 不自动起；
 //      指定的型号是全局那家清单里的，只对用全局那家的会话生效（不在这家现在的清单里也不用），钉在别家的会话仍用它自己的型号。
-// 记 by:"auto"：用户改名都能盖过它；问回来时已经有人起了名就不写。失败了这次网关运行内不再试。
+// 记入重命名表 NAMES：用户改名都能盖过它；问回来时已经有人起了名就不写。失败了这次网关运行内不再试。
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -13,18 +13,72 @@ import { agyCmd, agyEnv, claudeBlocked, isGeminiApiKey, killTree, stripAgyGlog }
 import { ACP_PROTOCOL_VERSION, createAcpClient, withAgySettingsLock } from "./acp.mjs";
 import { PROVIDER, hasAcpKeyChannel, keyOf } from "./providers.mjs";
 import { cachedModels } from "./models.mjs";
-import { NAMES, findSessionFile } from "./sessions.mjs";
-import { lineageRecord } from "./lineage.mjs";
-import { archiveDb } from "./archive-store.mjs";
-import { fileChapter } from "./archive.mjs";
-import { validateTitle } from "./archive-core.mjs";
+import { MISC, NAMES, findSessionFile, saveNames } from "./sessions.mjs";
 import { isInjected } from "./integrity.mjs";
+
+const CJK = /[㐀-鿿豈-﫿]/;
+const EMOJI = /\p{Extended_Pictographic}/u;
+const TRAIL = /[。．.!！?？,，;；:：、…~～]$/;
+const QUOTES = [["「", "」"], ["『", "』"], ["“", "”"], ['"', '"'], ["'", "'"], ["《", "》"], ["【", "】"]];
+const GREET = /^(你好|您好|嗨|哈喽|hi\b|hello\b|hey\b)/i;
+const DATE = /(?<![\w-])\d{4}[-/.年]\d{1,2}|\d{1,2}月\d{1,2}日|(?<![\d.v])(1[0-2]|0?[1-9])[-/](3[01]|[12]\d|0?[1-9])(?![\d/])/;
+const VAGUE = /^(对话|会话|聊天|讨论|问题|无标题|新会话|新对话|测试|chat|session|conversation|discussion|untitled|new chat|test)$/i;
+const TITLE_MSG = {
+  zh: {
+    empty: "题名是空的",
+    newline: "题名不能换行",
+    long: (n, max) => `太长了：${n} 个字，最多 ${max} 个`,
+    short: "太短了，说清这个会话干了什么事",
+    emoji: "不要用 emoji",
+    trail: "结尾不要加标点",
+    greet: "不要用问候语开头，写这个会话干了什么事",
+    date: "不要写日期",
+    vague: "太空泛了，写具体干了什么事",
+    lang: "界面是中文：题名用中文写（专有名词、版本号可以照原样）",
+  },
+  en: {
+    empty: "The title is empty",
+    newline: "The title must be on one line",
+    long: (n, max) => `Too long: ${n} characters, at most ${max}`,
+    short: "Too short: say what was done",
+    emoji: "No emoji",
+    trail: "No trailing punctuation",
+    greet: "Don't start with a greeting; say what was done",
+    date: "Don't include a date",
+    vague: "Too vague: say what was actually done",
+    lang: "The interface is English: write the title in English",
+  },
+};
+
+/** 校验自动起的题名：{ ok, title（去掉外层引号、首尾空白后）, errors[] }；lang 是界面语言 */
+export function validateTitle(raw, lang) {
+  const zhLang = /^zh/i.test(String(lang || ""));
+  const m = zhLang ? TITLE_MSG.zh : TITLE_MSG.en;
+  let t = String(raw ?? "").trim();
+  for (const [a, b] of QUOTES) if (t.length > 2 && t.startsWith(a) && t.endsWith(b)) t = t.slice(a.length, -b.length).trim();
+  const errors = [];
+  if (!t) return { ok: false, title: t, errors: [m.empty] };
+  if (/[\r\n]/.test(t)) errors.push(m.newline);
+  const zhTitle = CJK.test(t);
+  const n = zhLang ? Math.ceil([...t].reduce((w, c) => w + (c.charCodeAt(0) < 0x2e80 ? 0.5 : 1), 0)) : [...t].length;
+  const max = zhLang ? 20 : 60;
+  if (n > max) errors.push(m.long(n, max));
+  if (n < (zhTitle ? 2 : 3)) errors.push(m.short);
+  if (EMOJI.test(t)) errors.push(m.emoji);
+  if (TRAIL.test(t)) errors.push(m.trail);
+  if (GREET.test(t)) errors.push(m.greet);
+  if (DATE.test(t)) errors.push(m.date);
+  if (VAGUE.test(t)) errors.push(m.vague);
+  if (zhLang && !zhTitle) errors.push(m.lang);
+  if (/^en/i.test(String(lang || "")) && zhTitle) errors.push(m.lang);
+  return { ok: !errors.length, title: t, errors };
+}
 
 const REPLY_HEAD = 700, REPLY_TAIL = 500, SCAN = 4 << 20, LINE_CAP = 1 << 20, CHUNK = 256 << 10, OPEN_MAX = 1600;
 const AGY_ARG_HARD_CAP = 120 * 1024;
 const WORK = path.join(CFG.home, ".cache", "ccapp-autotitle");
 const TRIED = new Set();   // 每个会话只试一次（网关重启后清空无妨：有题名的会被下面的判断挡住）
-const titled = (sid) => !!(NAMES[sid] || archiveDb().sessions[sid]?.title);
+const titled = (sid) => !!NAMES[sid];
 const textOf = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.filter((x) => x && x.type === "text").map((x) => x.text).join("\n") : "");
 const zh = () => /^zh/i.test(LAST_LANG);
 const LANG_NAME = { en: "English", es: "Spanish", fr: "French", ru: "Russian", ar: "Arabic", ja: "Japanese", ko: "Korean", id: "Indonesian" };
@@ -74,12 +128,12 @@ async function promptsFrom(file, off) {
 
 export function systemPrompt() {
   return zh()
-    ? `你给编程助手 App 里的会话章节起题名。给你这一章里用户的提问和助手第一轮回答的节选。
-题名规则：说清这一章干了什么事，用动宾结构（如「补齐 9 家厂商官方接口」「排查终端密钥 401」）；不超过 20 个字；用中文，专有名词、版本号、命令名照原样；不写问候语、日期、「对话」「会话」「讨论」这类空泛词、emoji，结尾不加标点。
-只输出一个 JSON 对象，键是章号，值是题名，例如 {"1":"实现脉络页地图"}。不要别的文字。`
-    : `You title chapters of sessions in a coding-assistant app from the user's prompts and an excerpt of the assistant's reply.
-Title rules: say what was done in this chapter as a verb phrase ("Add official endpoints for 9 vendors", "Debug terminal key 401"); at most 60 characters; write in ${langName(LAST_LANG)}; keep product names, versions and commands as-is; no greetings, dates, vague words like "chat"/"session"/"discussion", emoji, or trailing punctuation.
-Output only one JSON object mapping chapter number to title, e.g. {"1":"Build the lineage map"}. No other text.`;
+    ? `你给编程助手 App 里的会话起题名。给你这一会话里用户的提问和助手第一轮回答的节选。
+题名规则：说清这个会话干了什么事，用动宾结构（如「补齐 9 家厂商官方接口」「排查终端密钥 401」）；不超过 20 个字；用中文，专有名词、版本号、命令名照原样；不写问候语、日期、「对话」「会话」「讨论」这类空泛词、emoji，结尾不加标点。
+只输出一个 JSON 对象，键是编号，值是题名，例如 {"1":"补齐接口权限校验"}。不要别的文字。`
+    : `You title sessions in a coding-assistant app from the user's prompts and an excerpt of the assistant's reply.
+Title rules: say what was done in this session as a verb phrase ("Add official endpoints for 9 vendors", "Debug terminal key 401"); at most 60 characters; write in ${langName(LAST_LANG)}; keep product names, versions and commands as-is; no greetings, dates, vague words like "chat"/"session"/"discussion", emoji, or trailing punctuation.
+Output only one JSON object mapping number to title, e.g. {"1":"Add API permission checks"}. No other text.`;
 }
 
 export function userPrompt(sessTitle, items, fix) {
@@ -315,19 +369,39 @@ async function firstReply(file) {
   return s.length <= REPLY_HEAD + REPLY_TAIL ? s : s.slice(0, REPLY_HEAD) + "\n…\n" + s.slice(-REPLY_TAIL);
 }
 
+/** 开头状态：只给前 2 轮、还没发生过压缩的会话自动起名 */
+async function openingState(file) {
+  let turns = 0, compacted = false;
+  await scanLines(file, (s) => {
+    let e; try { e = JSON.parse(s); } catch { return; }
+    if (e.isCompactSummary || (e.type === "system" && e.subtype === "compact_boundary")) {
+      compacted = true;
+      return false;
+    }
+    if (e.isSidechain || e.isMeta || e.type !== "user") return;
+    const c = e.message && e.message.content;
+    if (Array.isArray(c) && c.some((x) => x && x.type === "tool_result")) return;
+    const t = textOf(c).trim();
+    if (!t || isInjected(t) || t.startsWith("Caveat:")) return;
+    turns++;
+    if (turns > 2) return false;
+  });
+  return { turns, compacted };
+}
+
 /** 一轮正常答完时调（run.mjs）。P / model：这一轮用的那家和型号。不等结果 */
 export function autoTitle(sid, P, model) {
-  if (!sid || !P || TRIED.has(sid) || SETTINGS.titleModel === "off" || titled(sid) || archiveDb().sessions[sid]?.misc) return;
+  if (!sid || !P || TRIED.has(sid) || SETTINGS.titleModel === "off" || titled(sid) || MISC[sid]) return;
   TRIED.add(sid);
   if (TRIED.size > 5000) TRIED.delete(TRIED.values().next().value);   // 只增不减；丢最早试过的，重启后还会再判一次（200-6-05）
   run(sid, P, model).catch((e) => log("自动起名出错：" + e.message));
 }
 
 async function run(sid, P, model) {
-  const rec = await lineageRecord(sid);
-  if (!rec || rec.compacts.length || rec.turns > 2) return;   // 只管刚开头的会话
   const found = findSessionFile(sid);
   if (!found) return;
+  const open = await openingState(found.file);
+  if (open.compacted || open.turns === 0 || open.turns > 2) return;   // 只管刚开头的会话
   const q = await promptsFrom(found.file, 0);
   if (!q) return;
   const reply = await firstReply(found.file).catch(() => "");
@@ -339,15 +413,16 @@ async function run(sid, P, model) {
   for (let round = 0; round < 2; round++) {
     const r = await ask(userPrompt("", [item], fix), { provider: P, model: m });
     if (r.error) { log("自动起名调用失败：" + r.error); return; }
-    if (titled(sid)) return;   // 问的时候用户改了名
+    if (titled(sid) || MISC[sid]) return;   // 问的时候用户改了名或归了杂项
     const got = parseTitles(r.text)[1];
     const v = validateTitle(got, LAST_LANG);
     if (v.ok) {
-      const w = await fileChapter(sid, { title: v.title, chapter: 1, by: "auto" });
-      log(`自动起名${w.ok ? "" : "没存上"}「${v.title}」（${m || "默认型号"}，${r.tin}/${r.tout} token）`);
+      NAMES[sid] = v.title;
+      const ok = saveNames();
+      log(`自动起名${ok ? "" : "没存上"}「${v.title}」（${m || "默认型号"}，${r.tin}/${r.tout} token）`);
       return;
     }
     fix = { 1: { title: got || "", errors: v.errors } };
   }
 }
-export { firstReply as _firstReply, promptsFrom as _promptsFrom };   // 测试用
+export { firstReply as _firstReply, openingState as _openingState, promptsFrom as _promptsFrom };   // 测试用

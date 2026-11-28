@@ -3,16 +3,13 @@ import path from "node:path";
 import crypto from "node:crypto";
 import readline from "node:readline";
 import { CFG, LAST_LANG, PATHS, SID_RE, log, tr, tz } from "./config.mjs";
-import { TRASH_KEEP_DAYS, inTrash, exportSessions, deleteMessage, forkSession, importSessions, listTrash, locateUserTurn, purgeTrash, realWorkspace, restoreSession, rewindFiles, rewindFixup, trashPresence, trashSession, undoDelete } from "./sessionops.mjs";
+import { TRASH_KEEP_DAYS, inTrash, exportSessions, deleteMessage, importSessions, listTrash, purgeTrash, realWorkspace, restoreSession, trashPresence, trashSession, undoDelete } from "./sessionops.mjs";
 import { tasksOf } from "./tasks.mjs";
 import { backfillAgents, readAgentIndex, settleAgentRecs } from "./agents.mjs";
 import { bodyToFile, forEachLine } from "./bigfile.mjs";
 import { agentFilesOf, findLineOffset, latestContextTokens, lineHas, readSessionForward, readSessionPage, transcriptItems } from "./transcript.mjs";
-import { lineageCached, lineageForSession } from "./lineage.mjs";
-import { chapterView } from "./archive-core.mjs";
 import { incompleteItem } from "./incomplete.mjs";
 import { runList, runOfSession } from "./runs.mjs";
-import { archiveBrief, archiveDb, archivedTitle } from "./archive-store.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
 import { isInjected } from "./integrity.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
@@ -28,10 +25,10 @@ const namesShape = (j) => {
   return out;
 };
 export let NAMES = loadState(PATHS.names, { shape: namesShape, fallback: () => ({}) }).data;
-// 会话标题只在这里定：用户改过的 > 建档的最新一章题名 > 第一句提问。列表、详情、搜索都走它，免得顶栏和侧栏各说各的（#44）
-const sessionTitle = (id, meta) => NAMES[id] || archivedTitle(id) || meta.title;
+// 会话标题只在这里定：用户改名 / 自动起名 > 第一句提问。列表、详情、搜索都走它，免得顶栏和侧栏各说各的（#44）
+const sessionTitle = (id, meta) => NAMES[id] || meta.title;
 
-// 改名表的版本：每次落盘加一。脉络/剖面的缓存戳带上它，改名（键数不变）也会重建（DeepSeek 复核 #6）
+// 改名表的版本：每次落盘加一。
 export let NAMES_REV = 0;
 /** 写 JSON 表：走 statefile 的临时文件 + fsync + rename；返回是否写成，调用方要据此回 500（197-2.6） */
 function writeJsonTable(file, obj) {
@@ -58,12 +55,32 @@ export function savePins() {
   if (!ok) log("会话置顶没保存上（存储满了或没有权限）");
   return ok;
 }
+// 杂项表：会话号 → true/false（用户在菜单里显式归入或移出杂项，优先级高于自动识别）
+const MISC_FILE = path.join(CFG.home, "ccapp-session-misc.json");
+const miscShape = (j) => {
+  if (!isObj(j)) return undefined;
+  const out = {};
+  for (const [id, v] of Object.entries(j)) if (typeof v === "boolean") out[id] = v;
+  return out;
+};
+export let MISC = loadState(MISC_FILE, { shape: miscShape, fallback: () => ({}) }).data;
+export function saveMisc() {
+  const ok = writeJsonTable(MISC_FILE, MISC);
+  if (!ok) log("会话杂项没保存上（存储满了或没有权限）");
+  return ok;
+}
+export function forgetMisc(id) {
+  if (!Object.hasOwn(MISC, id)) return true;
+  const before = MISC[id];
+  delete MISC[id];
+  if (saveMisc()) return true;
+  MISC[id] = before;
+  return false;
+}
 
 // ── 会话（claude 的 transcript 文件）─────────────────────────────────
 /** 项目目录名 → 真实 cwd（从 jsonl 里读，目录名本身不可逆） */
 export const PEEK_CACHE = new Map();   // 标题/cwd 取自文件开头，写进去就不变了，没必要每次列表都重读
-const REWIND_BUSY = new Set();         // 跨最长 120s 异步 rewind 期间锁住该会话，防止并发 chat/delmsg/trash/rewind 踩踏
-export const isSessionRewinding = (id) => !!(id && REWIND_BUSY.has(id));
 // Claude Code 自己的 /resume 只滤 sessionKind=daemon / daemon-worker（后台守护进程开的会话，不是用户
 // 开的那条对话）；bg 是用户自己甩到后台的会话，在 /resume 里带「bg」标记照常显示，这里不能一起藏掉。
 // 同样不按 isSidechain / 标题猜：用户从工具调用里接出来的会话、被复用成任务的会话都不能因此消失。
@@ -193,14 +210,13 @@ export function listSessions(limit = 150) {
   KIND_CACHE = next;
   const shown = visible.filter((s, i) => i < limit || PINS[s.id]);
   const out = shown.map((s) => {
-    const meta = peekSession(s.file, { size: s.size, mtimeMs: s.mtime, ino: s.ino }), ab = archiveBrief(s.id, s.size, lineageCached(s.id)?.compacts?.length || 0);
+    const meta = peekSession(s.file, { size: s.size, mtimeMs: s.mtime, ino: s.ino });
     return {
       id: s.id,
-      no: ab.no, misc: sessionMisc(s.id, ab.misc, meta),
+      misc: sessionMisc(s.id, meta),
       created: meta.created || 0,
       pinned: PINS[s.id] || 0,
       title: sessionTitle(s.id, meta),
-      archived: !NAMES[s.id] && !!archivedTitle(s.id),
       renamed: !!NAMES[s.id],
       cwd: meta.cwd,
       mtime: s.mtime,
@@ -218,12 +234,10 @@ export function listSessions(limit = 150) {
     const fallbackTitle = String(r.text || "").replace(/\s+/g, " ").trim().slice(0, 90) || "(无标题)";
     liveExtra.push({
       id: r.sessionId,
-      no: "",
       misc: false,
       created: ts,
       pinned: PINS[r.sessionId] || 0,
-      title: NAMES[r.sessionId] || archivedTitle(r.sessionId) || fallbackTitle,
-      archived: !NAMES[r.sessionId] && !!archivedTitle(r.sessionId),
+      title: NAMES[r.sessionId] || fallbackTitle,
       renamed: !!NAMES[r.sessionId],
       cwd,
       mtime: ts,
@@ -511,7 +525,7 @@ export async function routeSessions(req, res, u, p) {
     // busy：正在生成没删；failed：已经不在了（别处删了、已在回收站）或删的时候出错——界面分开说（#176-2）
     const done = [], failed = [], busy = [];
     for (const id of [].concat(b.ids || [])) {
-      if (runOfSession(id) || hasAcpIdleBurst(id) || isSessionRewinding(id)) { busy.push(id); failed.push(id); continue; }
+      if (runOfSession(id) || hasAcpIdleBurst(id)) { busy.push(id); failed.push(id); continue; }
       try { (trashSession(String(id)).ok ? done : failed).push(id); } catch { failed.push(id); }
     }
     if (done.length) log(`${done.length} 个会话进回收站`);
@@ -584,7 +598,7 @@ export async function routeSessions(req, res, u, p) {
           const fallbackTitle = String(live.text || "").replace(/\s+/g, " ").trim().slice(0, 90) || "(无标题)";
           return sendJson(res, 200, {
             id,
-            title: NAMES[id] || archivedTitle(id) || fallbackTitle,
+            title: NAMES[id] || fallbackTitle,
             cwd: live.cwd || CFG.workspace,
             items: [],
             cursor: 0,
@@ -600,17 +614,14 @@ export async function routeSessions(req, res, u, p) {
       const limit = Math.min(200, Math.max(10, Number(u.searchParams.get("limit")) || 40));
       // 正在生成的那一轮走事件总线，这里不重复给
       const excludeFrom = Number(u.searchParams.get("exclude")) || (live ? live.startedAt : 0);
-      // 冷启动后缓存可能还没跟上：只为这个会话补扫新增的部分，压缩分隔才带得上章节标签（FIND-019）
-      const rec = await lineageForSession(id, found.file);
-      // 脉络里点站 / 章标题：anchor=压缩消息 uuid（或 start）→ 字节偏移，从那里往后读；after=往下续读
+      // 书签 / 上次读到：anchor=消息 uuid（或 start）→ 字节偏移，从那里往后读；after=往下续读
       let fwd = null;
       if (u.searchParams.has("anchor")) {
         const a = String(u.searchParams.get("anchor"));
         if (a === "start") fwd = 0;
         else {
-          // 偏移：章节用脉络索引里的；书签自己带着（off）。都先核对那一行确实是它，对不上再整文件找
-          const c = rec?.compacts.find((x) => x.uuid === a), hint = c ? c.off : Number(u.searchParams.get("off"));
-          // 「上次读到」带的是那一页的起点，不是行首：核对不上就从那里往后找，再不行才从头
+          const hint = u.searchParams.has("off") ? Number(u.searchParams.get("off")) : NaN;
+          // 书签 / 上次读到带着字节位置：核对不上就从那里往后找，再不行才从头
           const ok = Number.isFinite(hint) && hint >= 0;
           fwd = ok && await lineHas(found.file, hint, a) ? hint : ok && hint > 0 ? await findLineOffset(found.file, a, hint) : -1;
           if (fwd < 0) fwd = await findLineOffset(found.file, a);
@@ -620,16 +631,6 @@ export async function routeSessions(req, res, u, p) {
       const page = fwd !== null
         ? await readSessionForward(found.file, { after: fwd, limit, excludeFrom })
         : await readSessionPage(found.file, { before: u.searchParams.has("before") ? Number(u.searchParams.get("before")) : null, limit, excludeFrom });
-      // 压缩处标上第几章、题名、档号，前端画成章节分隔
-      if (rec && page.items.some((it) => it.compact)) {
-        const chs = chapterView(rec, archiveDb().sessions[id] || null);
-        for (const it of page.items) {
-          if (!it.compact || !it.uuid) continue;
-          const k = rec.compacts.findIndex((x) => x.uuid === it.uuid);
-          const ch = k >= 0 ? chs.chapters[k + 1] : null;
-          if (ch) Object.assign(it, { chapter: ch.n, chTitle: ch.title || rec.compacts[k].q || "", chGhost: !ch.title, chNo: ch.no });
-        }
-      }
       // 有子代理记录的 Agent 卡打个标，前端据此给「查看过程」（仅 Claude CLI 子代理目录）；
       // ACP 联络簿或活跃 ACP 子代理通过 hasAgents 告知前端调用 agLoad（P0-10）
       const subs = agentFilesOf(found.file);
@@ -704,7 +705,7 @@ export async function routeSessions(req, res, u, p) {
 
     if (req.method === "DELETE" && !action) {
       if (!found) return sendJson(res, 404, { error: "not found" });
-      if (isSessionRewinding(id) || !(await idleRetired(id))) return sendJson(res, 409, { error: "busy", message: tz("这个会话正在生成中。") });
+      if (!(await idleRetired(id))) return sendJson(res, 409, { error: "busy", message: tz("这个会话正在生成中。") });
       // 删除先进回收站（30 天内可恢复），彻底删除走 /api/trash/purge
       let r;
       try { r = trashSession(id); } catch (e) { return sendJson(res, 500, { error: e.message }); }
@@ -723,63 +724,27 @@ export async function routeSessions(req, res, u, p) {
       return sendJson(res, 200, { ok: true, title: name });
     }
 
-    // 回退到某条用户消息之前：文件（claude 检查点）+ 可选连对话一起（截到这条之前另起一个会话，原会话不动）
-    if (req.method === "POST" && action === "rewind") {
-      const b = JSON.parse((await readBody(req)) || "{}");
-      // 先同步占锁再 await：两个同时到达的回退请求以前都能在 idleRetired 等待期间通过检查
-      if (REWIND_BUSY.has(id)) return sendJson(res, 409, { error: "busy", message: tz("这个会话正在生成中，等它答完再回退。") });
-      REWIND_BUSY.add(id);
-      try {
-        if (!(await idleRetired(id))) return sendJson(res, 409, { error: "busy", message: tz("这个会话正在生成中，等它答完再回退。") });
-        const loc = locateUserTurn(id, String(b.userText || ""), b.after, String(b.uuid || "").slice(0, 64));
-        if (!loc.ok) return sendJson(res, loc.status || 400, { error: "locate", message: loc.message });
-        const uuid = loc.users[loc.best].uuid;
-        // 真回退也先试算一次：要拿到会动哪些文件，回退后逐个核对（见 rewindFixup）
-        const dry = uuid ? await rewindFiles(id, uuid, true) : { ok: false, error: "no uuid" };
-        let files = dry;
-        if (!b.dryRun && dry.ok && dry.canRewind !== false && (dry.filesChanged || []).length) {
-          closeAcpSession(id);
-          files = await rewindFiles(id, uuid, false);
-          const fx2 = rewindFixup(loc.found.file, id, uuid, dry.filesChanged);
-          if (fx2.fixed || fx2.failed) log(`回退补救：补写 ${fx2.fixed} 个，失败 ${fx2.failed} 个`);
-          if (fx2.failed) files = { ok: false, error: tz("有 {n} 个文件没能还原", { n: fx2.failed }) };
-          else files = { ...files, ok: true, canRewind: true, filesChanged: dry.filesChanged, insertions: dry.insertions, deletions: dry.deletions };
-        }
-        // 早于检查点的消息（或这一轮之后根本没改文件）claude 会说不能回退：代码这块就当「没有可撤销的」
-        const fx = files.ok && files.canRewind !== false
-          ? { canRewind: true, files: files.filesChanged || null, insertions: files.insertions || 0, deletions: files.deletions || 0 }
-          : { canRewind: false, reason: String(files.error || "").slice(0, 300) };
-        if (b.dryRun) return sendJson(res, 200, { ok: true, ...fx });
-        if (!fx.canRewind && !b.conversation) return sendJson(res, 409, { error: "cannot", message: tz("这条消息之后的文件改动没有留底，没法撤销。") + (fx.reason ? "（" + fx.reason + "）" : "") });
-        closeAcpSession(id);
-        log(`回退 ${id.slice(0, 8)}：文件${fx.canRewind ? "已撤销" : "未动"}${b.conversation ? "，对话截到这条之前" : ""}`);
-        let fork = null;
-        if (b.conversation && loc.best === 0) fork = { ok: true, fresh: true };   // 退到第一条之前 = 空会话，前端直接开新会话
-        else if (b.conversation) {
-          fork = forkSession(id, String(b.userText || ""), b.after, { before: true, uuid: String(b.uuid || "").slice(0, 64) });
-          if (!fork.ok) return sendJson(res, fork.status || 400, { error: "fork", message: fork.message, files: fx });
-        }
-        return sendJson(res, 200, { ok: true, files: fx, fork });
-      } finally { REWIND_BUSY.delete(id); }
-    }
-
     // 删一条消息（which: user = 这一轮的提问；bot = 这一轮 Claude 的整条回复），可撤销最近一次
     if (req.method === "POST" && (action === "delmsg" || action === "undodel")) {
       const b = JSON.parse((await readBody(req)) || "{}");
       // 只剩后台任务的 idle 轮：先结束它（否则永远 409），真正在生成的仍拒绝（195-A.3）
-      if (isSessionRewinding(id) || (action === "delmsg" && !(await idleRetired(id)))) return sendJson(res, 409, { ok: false, error: action, message: tz("这个会话正在生成中，等它答完再删。") });
+      if (action === "delmsg" && !(await idleRetired(id))) return sendJson(res, 409, { ok: false, error: action, message: tz("这个会话正在生成中，等它答完再删。") });
       let r;
       try { r = action === "delmsg" ? deleteMessage(id, String(b.userText || ""), Number(b.after) || 0, b.which === "user" ? "user" : "bot", String(b.uuid || "").slice(0, 64), String(b.replyUuid || "").slice(0, 64), Array.isArray(b.offs) ? b.offs.slice(0, 64).map(Number) : []) : undoDelete(id, String(b.undo || "")); }
       catch (e) { r = { ok: false, status: 500, message: e.message }; }
       return sendJson(res, r.ok ? 200 : r.status, r.ok ? r : { ok: false, error: action, message: tr(LAST_LANG, r.message) });
     }
 
-    if (req.method === "POST" && action === "fork") {
+    if (req.method === "POST" && action === "misc") {
       const b = JSON.parse((await readBody(req)) || "{}");
-      let r;
-      try { r = forkSession(id, String(b.userText || ""), Number(b.after) || 0, { uuid: String(b.uuid || "").slice(0, 64), latest: b.latest === true }); }
-      catch (e) { r = { ok: false, status: 500, message: e.message }; }
-      return sendJson(res, r.ok ? 200 : r.status, r.ok ? r : { ok: false, error: "fork", message: tr(LAST_LANG, r.message) });
+      if (!found) return sendJson(res, 404, { error: "not found" });
+      const has = Object.hasOwn(MISC, id), before = MISC[id];
+      MISC[id] = b.misc !== false;
+      if (!saveMisc()) {
+        if (has) MISC[id] = before; else delete MISC[id];
+        return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") });
+      }
+      return sendJson(res, 200, { ok: true, misc: MISC[id] });
     }
 
     if (req.method === "POST" && action === "pin") {
@@ -793,10 +758,9 @@ export async function routeSessions(req, res, u, p) {
   return NEXT;
 }
 
-/** 列表 / 脉络共用：档案里的杂项标记，加上「外部 / 无头会话自动归杂项」。
- *  用户在菜单里归入或移出过（miscBy=user）、改过名、置顶过的，都以用户为准，不自动归。 */
-export function sessionMisc(id, archived, meta) {
-  if (archived) return true;
-  if (archiveDb().sessions[id]?.miscBy === "user" || NAMES[id] || PINS[id]) return false;
+/** 列表共用：用户在菜单里显式归入/移出杂项，覆盖自动识别；改过名或置顶过的不自动归。 */
+export function sessionMisc(id, meta) {
+  if (Object.hasOwn(MISC, id)) return !!MISC[id];
+  if (NAMES[id] || PINS[id]) return false;
   return !!meta && looksBackground(id, meta.created, meta.entrypoint);
 }

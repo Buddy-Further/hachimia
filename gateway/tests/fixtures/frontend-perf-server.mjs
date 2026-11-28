@@ -10,35 +10,6 @@ const WEB = fileURLToPath(new URL("../../web/", import.meta.url));
 const CSP = "frame-ancestors 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'self' data: blob:; form-action 'self'; object-src 'none'; base-uri 'none'";
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".woff": "font/woff", ".json": "application/json" };
 
-function mapSetup() {
-  window.__counts = { buildAxis: 0, layout: 0, scene: 0, paintTree: 0 };
-  window.__raf = new Set(); window.__timers = new Set();
-  const raf = requestAnimationFrame.bind(window), caf = cancelAnimationFrame.bind(window), timer = setTimeout.bind(window), clear = clearTimeout.bind(window);
-  window.requestAnimationFrame = fn => { const id = raf(at => { __raf.delete(id); fn(at); }); __raf.add(id); return id; };
-  window.cancelAnimationFrame = id => { __raf.delete(id); caf(id); };
-  window.setTimeout = (fn, ms, ...args) => { const id = timer(() => { __timers.delete(id); fn(...args); }, ms); __timers.add(id); return id; };
-  window.clearTimeout = id => { __timers.delete(id); clear(id); };
-  // 页面内轮询等待：不靠固定 sleep，等可观测信号（__raf/__timers/__counts）后再断言。
-  window.__waitFor = async (fn, label, timeout = 5000) => {
-    const end = Date.now() + timeout;
-    while (Date.now() < end) { try { if (fn()) return; } catch {} await new Promise(resolve => setTimeout(resolve, 40)); }
-    throw new Error("Page wait timeout: " + label);
-  };
-  window.__make = n => {
-    const now = 1800000000000, H = 3600000;
-    return { now, bands: [{ key: "a", name: "Synthetic project" }], sessions: Array.from({ length: n }, (_, i) => ({
-      id: "s" + i, short: "s" + i, band: "a", title: "Synthetic session " + i,
-      from: now - 120 * H, to: now - H, parent: i && i % 3 ? "s" + (i - 1) : null, at: now - 100 * H,
-      extra: [], reads: [], ch: i % 10 ? [] : [{ at: now - 60 * H, t: "Synthetic chapter" }], open: { t: "Current" }, meta: { size: "1 KB" },
-    })) };
-  };
-  window.__boot = n => {
-    window.__model = __make(n);
-    window.__map = CCLineageMap.create(document.getElementById("map"), { misc: true });
-    __map.set(__model);
-  };
-}
-
 export async function startFrontendPerfServer() {
   const data = { console, ArrayBuffer, Uint8Array, DataView, TextDecoder, TextEncoder };
   vm.createContext(data);
@@ -141,21 +112,6 @@ export async function startFrontendPerfServer() {
       if (p === "/api/sessions") return reply(res, { sessions: sessions.slice(0, Number(url.searchParams.get("limit")) || 150), total: 600 });
       if (Object.hasOwn(defaults, p)) return reply(res, defaults[p]);
       if (p.startsWith("/api/")) return reply(res, {});
-      if (p === "/__fixture/map.html") return reply(res, '<!doctype html><html lang="zh" data-theme="light" data-motion="off"><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/__fixture/map.css"><div id="map"></div><script src="/__fixture/map-setup.js"></script><script src="/__fixture/map.js"></script></html>', "text/html");
-      if (p === "/__fixture/map.css") return reply(res, ':root{--font-ui:sans-serif;--mono:monospace;--bg:#fff;--fg:#222;--fg2:#666;--fg3:#999;--line:#ddd;--accent:#4f46e5}body{margin:0;background:#fff}#map{position:absolute;left:10px;top:10px;width:1200px;height:650px}', "text/css");
-      if (p === "/__fixture/map-setup.js") return reply(res, "(" + mapSetup.toString() + ")();", "text/javascript");
-      if (p === "/__fixture/map.js") {
-        let script = await fs.readFile(path.join(WEB, "lineage/map.js"), "utf8");
-        for (const name of ["buildAxis", "layout", "scene", "paintTree"]) {
-          const marker = new RegExp("(function " + name + "\\([^\\n]*\\) \\{)");
-          if (!marker.test(script)) throw new Error("Missing map instrumentation anchor: " + name);
-          script = script.replace(marker, "$1 window.__counts." + name + "++;");
-        }
-        const marker = "      snapshot,\n      state:";
-        if (!script.includes(marker)) throw new Error("Missing map debug anchor");
-        script = script.replace(marker, "      snapshot,\n      __geometry: () => ({ AX: st.AX, L: st.L, geo: st.geo }),\n      state:");
-        return reply(res, script, "text/javascript");
-      }
       let asset;
       const name = p === "/" ? "index.html" : decodeURIComponent(p.slice(1));
       if (name === "app.js") asset = (await Promise.all((await fs.readdir(path.join(WEB, "app"))).filter(n => n.endsWith(".js")).sort().map(n => fs.readFile(path.join(WEB, "app", n), "utf8")))).join("");

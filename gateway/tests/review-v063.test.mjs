@@ -72,37 +72,6 @@ test("常用指令：正文刚好 64 KB 也能存下、列表里看得见（#133
   assert.equal(r2.json.ok, false);
 });
 
-test("脉络：扫描途中会话被 forget（移到项目等），旧扫描结果不写回（#133）", async () => {
-  const fs = (await import("node:fs")).default, path = (await import("node:path")).default, crypto = (await import("node:crypto")).default;
-  const { CFG } = await import("../gw/config.mjs");
-  const { lineageRefresh, lineageForget } = await import("../gw/lineage.mjs");
-  const proj = path.join(CFG.home, ".claude", "projects", "-work-race1104");
-  fs.mkdirSync(proj, { recursive: true });
-  const S = crypto.randomUUID(), lines = [];
-  let parent = null;
-  const pad = "填".repeat(500);
-  for (let i = 0; i < 3000; i++) {
-    const u = crypto.randomUUID();
-    lines.push(JSON.stringify({ type: i % 2 ? "assistant" : "user", uuid: u, parentUuid: parent, sessionId: S, cwd: "/work/a", timestamp: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString(), message: { role: i % 2 ? "assistant" : "user", content: i % 2 ? [{ type: "text", text: pad }] : "问 " + i + pad } }));
-    parent = u;
-  }
-  fs.writeFileSync(path.join(proj, S + ".jsonl"), lines.join("\n") + "\n");
-  assert.ok(fs.statSync(path.join(proj, S + ".jsonl")).size > 4 << 20);
-  // 扫描期间一直有人 forget：S 的扫描一定跨过了某次 forget，结果不能落进索引
-  let stop = false;
-  const loop = (async () => { while (!stop) { lineageForget(S); await new Promise((r) => setImmediate(r)); } })();
-  await lineageRefresh();
-  stop = true; await loop;
-  const readIdx = () => { try { return JSON.parse(fs.readFileSync(path.join(CFG.home, ".cache", "ccapp-lineage-index.json"), "utf8")); } catch { return {}; } };
-  const cache = readIdx();
-  assert.ok(!(cache.recs || []).some((r) => r.id === S), "途中被 forget 的扫描结果不写回");
-  // 不再 forget：下一次刷新正常收下
-  await lineageRefresh();
-  const c2 = readIdx();
-  assert.ok((c2.recs || []).some((r) => r.id === S));
-  fs.rmSync(proj, { recursive: true, force: true });
-});
-
 test("skills frontmatter：说明里带双引号/单引号的合法转义正确解开", async () => {
   const fs = (await import("node:fs")).default, path = (await import("node:path")).default, { CFG } = await import("../gw/config.mjs");
   const { skillMeta } = await import("../gw/extensions.mjs");

@@ -1,7 +1,7 @@
 // 第二份稳定性报告 7.4 UIFS-008：草稿平时靠 input 事件的 400ms 防抖落盘。@ 补全、文件面板插入、
-// 重发、回退 / 中断恢复这些入口是程序性改 inputEl.value，不会触发 input 事件；如果随后没有附件重渲染、
+// 重发 / 中断恢复这些入口是程序性改 inputEl.value，不会触发 input 事件；如果随后没有附件重渲染、
 // 切会话或 pagehide，进程被系统回收时这段字就没落盘。修法是每个程序性入口都排一次 draftPersistSoon。
-// 这里跑真的补全 / 插入函数（断言确实排了落盘），另外三个入口用源码锚点检查同一行链路上有落盘调用。
+// 这里跑真的补全 / 插入函数（断言确实排了落盘），其它入口用源码锚点检查同一行链路上有落盘调用。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -9,7 +9,6 @@ import vm from "node:vm";
 
 const read = (p) => fs.readFileSync(new URL(`../web/${p}`, import.meta.url), "utf8");
 const src02 = read("app/02-chat-view.js");
-const src03 = read("app/03-perm-status.js");
 const src04 = read("app/04-session-flow.js");
 const src05 = read("app/05-composer.js");
 
@@ -73,9 +72,6 @@ test("UIFS-008 其它程序性入口同一行链路上有落盘调用（源码�
   // 重发：消息操作菜单把原文放回输入框
   assert.match(src02, /if \(a === "resend"\) \{ inputEl\.value = text; autoGrow\(\); inputEl\.focus\(\); draftPersistSoon\(\); \}/,
     "重发入口要落盘");
-  // 回退 / 撤销：300ms 后把原文回填到目标会话
-  assert.match(src03, /inputEl\.value = userText; autoGrow\(\); inputEl\.focus\(\); draftPersistSoon\(\); return;/,
-    "回退回填要落盘");
   // 中断卡「重发」：回填后马上把网关那条中断记录 dismiss 掉，不落盘就只剩内存里的字
   const intr = slice(src04, 'inputEl.value = it.text || "";', "api(\"/api/interrupted/dismiss\"");
   assert.match(intr, /draftPersist(Soon)?\(\);/, "中断恢复回填要落盘（紧接着 dismiss 网关记录，必须立刻存）");

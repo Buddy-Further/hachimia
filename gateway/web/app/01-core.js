@@ -219,9 +219,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
       "mo-item": ["soft", (p) => `opacity:${Math.min(1, lin(0, 1.4, p))};transform:translateX(${lin(-12, 0, p)}px)`],
       "mo-item-r": ["soft", (p) => `opacity:${Math.min(1, lin(0, 1.4, p))};transform:translateX(${lin(12, 0, p)}px)`],
       "mo-drop": ["soft", (p) => `opacity:${Math.min(1, lin(0, 1.5, p))};transform:translateY(${lin(-5, 0, p)}px)`],
-      "mo-card": ["snap", (p) => `opacity:${Math.min(1, lin(0, 2, p))};transform:translateY(${lin(24, 0, p)}px)`],
       "mo-tick": ["pop", (p) => `transform:scale(${lin(.6, 1, p)})`],
-      "mo-bump": ["pop", (p) => `transform:scale(${lin(1.1, 1, p)})`],
       "mo-phase": ["pop", (p) => `opacity:${Math.min(1, lin(0, 1.6, p))};transform:translateY(${lin(8, 0, p)}px)`],
       "mo-back": ["snap", (p) => `opacity:${lin(.6, 1, p)};transform:translateX(${lin(-6, 0, p)}%)`],
       "mo-back-r": ["snap", (p) => `opacity:${lin(.6, 1, p)};transform:translateX(${lin(6, 0, p)}%)`],
@@ -522,7 +520,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   }
   const shareIco = () => `<svg class="ico-share" viewBox="0 0 24 24">${ICONS.share}</svg>`;
 
-  function setStatus(text, cls) { chatStatus = [text, cls || ""]; if (!curPage) { subEl.textContent = text + (cls === "ok" ? archSub() : ""); subEl.className = cls || ""; } }
+  function setStatus(text, cls) { chatStatus = [text, cls || ""]; if (!curPage) { subEl.textContent = text; subEl.className = cls || ""; } }
 
   // ── 跨刷新要记住的东西 ────────────────────────────────────────────
   //  界面代码一变网关就会让前端自动 reload（uiTag 机制）。要是会话号只存在内存里，

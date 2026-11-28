@@ -14,7 +14,7 @@ test("前端：session_created 事件重读会话列表", () => {
 
 function runHello(helloCount, resume, dropped) {
   const calls = { sessions: 0 };
-  const view = { sessionId: "s-a", gen: 0, runIds: new Set(), cids: new Set(), next: null, anchor: "", cursor: null, title: "", pendingMerge: null };
+  const view = { sessionId: "s-a", gen: 0, runIds: new Set(), cids: new Set(), next: null, anchor: "", cursor: null, title: "" };
   const box = {
     view, state: { pendingModel: null }, Set, Map, t: (s) => s, uiTag: "synthetic-ui", helloCount, stick: false, busDropped: dropped,
     WROTE: new Map(), TOOL_CARDS: new Map(), TOOL_RESULTS: new Map(), clearToolResults() {}, dropCards() {}, PERMS: new Map(), runViews: new Map(),

@@ -1,7 +1,7 @@
   // ── 设置 → 存储（D10）：网关 gw/storage.mjs 扫、清；这里只画和转发。六类：缓存 / 临时文件 / Antigravity CLI 杂物 能清，
   // 会话、程序和文件只看大小，已有的清理入口汇总后跳回原处 ──
   const ST = { r: null, poll: 0, picks: null, open: false, result: null, cleanSeq: 0, scanning: false, fails: 0, cleaning: false };
-  const CACHE_NAMES = { webview: () => t("内置浏览器"), npm: () => "npm", pip: () => "pip", gh: () => "GitHub CLI", pkg: () => t("pkg 下载的安装包"), apt: () => "apt", lineage: () => t("脉络索引") };
+  const CACHE_NAMES = { webview: () => t("内置浏览器"), npm: () => "npm", pip: () => "pip", gh: () => "GitHub CLI", pkg: () => t("pkg 下载的安装包"), apt: () => "apt" };
   const sz = (b) => (b ? fmtSize(b) : "0 B");
   function stPaintResult() {
     if (!ST.result || !setVisible("storage")) return;

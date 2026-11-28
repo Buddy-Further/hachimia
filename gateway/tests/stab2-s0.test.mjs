@@ -1,5 +1,5 @@
 // 第二份稳定性报告的两条 S0（Cc-stability-20261111-01-SUB-V1.0）：
-//   BUG-P01 读取和留底都失败后，默认空表把完整旧归档整份盖掉
+//   BUG-P01 读取和留底都失败后，默认空表把完整旧状态文件整份盖掉
 //   BUG-P02 记录改写把写盘错误当成解析错误吞掉，照样发布重复行 / 坏行的会话记录
 // 都在测试自己的临时 home 里造数据、注入故障（fs 打补丁），不碰真数据
 import "../gw/config.mjs";
@@ -10,7 +10,6 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { CFG, PATHS } from "../gw/config.mjs";
 import { loadState, saveState, stateUnread } from "../gw/statefile.mjs";
-import { archiveDb, saveArchive } from "../gw/archive-store.mjs";
 import { lineWriter } from "../gw/bigfile.mjs";
 import * as ops from "../gw/sessionops.mjs";
 import { findSessionFile } from "../gw/sessions.mjs";
@@ -83,31 +82,6 @@ test("P01 留底成功的老路子不变：坏文件挪成 .bad-*，之后照常
   assert.equal(saveState(f, { ok: 1 }), true);
 });
 
-test("P01 档案：首次读档失败又没留底 → 交档如实失败、原档案保住；故障过去后接回旧条目，再交档两条都在", () => {
-  // 池内共享 home：前面测过档案的用例可能留下 .bad 残留，先清掉（bads 计数只看本用例产生的）
-  for (const n of fs.readdirSync(CFG.home)) if (n.startsWith("ccapp-archive.json.bad-")) fs.rmSync(path.join(CFG.home, n), { force: true });
-  const FILE = path.join(CFG.home, "ccapp-archive.json");
-  const A = { v: 1, sessions: { "aaaaaaaa-0000-4000-8000-000000000001": { title: "旧题名 A", chapters: { 1: { title: "旧题名 A", hist: [] } } } } };
-  fs.writeFileSync(FILE, JSON.stringify(A));
-  const before = fs.readFileSync(FILE);
-  blockFile(FILE);
-  const db = archiveDb();                    // 读不了、也留不了底：拿到的是用完即弃的空表
-  assert.deepEqual(db.sessions, {});
-  unblockFile(FILE);
-  db.sessions["bbbbbbbb-0000-4000-8000-000000000002"] = { title: "新题名 B", chapters: { 1: { title: "新题名 B", hist: [] } } };
-  assert.equal(saveArchive(), false, "旧档案没读进来：这次保存要拒掉，调用方据此报「没存上」");
-  assert.deepEqual(fs.readFileSync(FILE), before, "磁盘上的旧档案一个字节都不能少");
-  assert.equal(bads(FILE).length, 0);
-  // 同一进程里再来一次（故障已经过去）：重新读到 A，加 B，保存后两条都在
-  const db2 = archiveDb();
-  assert.equal(db2.sessions["aaaaaaaa-0000-4000-8000-000000000001"]?.title, "旧题名 A");
-  db2.sessions["bbbbbbbb-0000-4000-8000-000000000002"] = { title: "新题名 B", chapters: { 1: { title: "新题名 B", hist: [] } } };
-  assert.equal(saveArchive(), true);
-  const disk = JSON.parse(fs.readFileSync(FILE, "utf8"));
-  assert.deepEqual(Object.keys(disk.sessions).sort(), ["aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002"]);
-  assert.equal(archiveDb(), db2, "读成功之后照常缓存");
-});
-
 // ── BUG-P02 ──
 /** 往名字里含 marker 的文件写时出错：once = 只错一次；short = 先短写一半再错；always = 一直错 */
 function failWrites(marker, mode) {
@@ -143,29 +117,28 @@ function bigSession(cwd = CFG.workspace) {
 const jsonl = (f) => fs.readFileSync(f, "utf8").split("\n").filter(Boolean);
 const listJsonl = (dir) => fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl")).sort();
 
-test("P02 分叉：正常写入是 2 行、逐行可解析、无重复 UUID（对照）", () => {
+test("P02 删消息：正常写入是 3 行、逐行可解析、无重复 UUID（对照）", () => {
   const s = bigSession();
-  const r = ops.forkSession(s.sid, "第一问", 0);
+  const r = ops.deleteMessage(s.sid, "第二问", 0, "user");
   assert.equal(r.ok, true);
-  const f = path.join(s.dir, r.id + ".jsonl");
-  const lines = jsonl(f);
-  assert.equal(lines.length, 2);
+  const lines = jsonl(s.file);
+  assert.equal(lines.length, 3);
   const ev = lines.map((l) => JSON.parse(l));
-  assert.equal(new Set(ev.map((e) => e.uuid)).size, 2);
-  assert.ok(ev.every((e) => e.sessionId === r.id));
+  assert.equal(new Set(ev.map((e) => e.uuid)).size, 3);
+  assert.ok(ev.every((e) => e.sessionId === s.sid));
 });
 
 for (const mode of ["once", "short", "always"]) {
-  test(`P02 分叉：写盘${mode === "once" ? "错一次" : mode === "short" ? "先短写再错" : "一直错"} → 整次失败，不发布新会话，源记录不变，不留临时文件`, () => {
+  test(`P02 删消息：写盘${mode === "once" ? "错一次" : mode === "short" ? "先短写再错" : "一直错"} → 整次失败，源记录不变，不留临时文件`, () => {
     const s = bigSession();
     const src = fs.readFileSync(s.file);
     const files0 = listJsonl(s.dir);
-    failWrites(".part-", mode);
-    assert.throws(() => ops.forkSession(s.sid, "第一问", 0), /EIO/);
+    failWrites(".tmp-del", mode);
+    assert.throws(() => ops.deleteMessage(s.sid, "第二问", 0, "user"), /EIO/);
     Object.assign(fs, orig);
-    assert.deepEqual(listJsonl(s.dir), files0, "不能多出一个分叉会话");
+    assert.deepEqual(listJsonl(s.dir), files0, "文件清单不变");
     assert.deepEqual(fs.readFileSync(s.file), src, "源记录一个字节都不变");
-    assert.deepEqual(fs.readdirSync(s.dir).filter((n) => n.includes(".part-")), [], "临时文件要清掉");
+    assert.deepEqual(fs.readdirSync(s.dir).filter((n) => n.includes(".tmp-del")), [], "临时文件要清掉");
   });
 }
 
