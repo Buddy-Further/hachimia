@@ -606,12 +606,9 @@ export function agyEnv(o = {}) {
   delete env.GEMINI_API_KEY;
   delete env.GOOGLE_GEMINI_BASE_URL;
   delete env.AGY_ADC_AUTH;
-  if (p.authType === "agent-platform" || p.authStyle === "adc") {
-    env.AGY_ADC_AUTH = "true";
-  } else if (isGeminiApiKey(p, key)) {
-    // 只有 Gemini 协议才注入 GEMINI_API_KEY：第三方厂商（DeepSeek/GLM 等）的 key
-    // 绝不能冒充 Gemini key、baseUrl 也绝不能冒充 Gemini 端点（C1）；但厂商明确
-    // 声明 protocol:"gemini" 时，端点讲的就是 Gemini 协议，恢复注入（rem-C2）。
+  if (isGeminiApiKey(p, key)) {
+    // 只有 Gemini 协议才注入 GEMINI_API_KEY：明确声明 protocol:"gemini" 或
+    // authStyle/authType 为 gemini-api-key 时按 Gemini 方式受控注入。
     env.GEMINI_API_KEY = key;
     if (p.baseUrl && !/^https:\/\/generativelanguage\.googleapis\.com\/?$/i.test(p.baseUrl)) {
       env.GOOGLE_GEMINI_BASE_URL = p.baseUrl;

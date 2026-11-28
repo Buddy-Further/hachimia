@@ -15,7 +15,7 @@ import { agyCmd, agyEnv, claudeBlocked, currentModelInfo, isGeminiApiKey, killTr
 import { ACP_PROTOCOL_VERSION, createAcpClient } from "./acp.mjs";
 import { sealed } from "./edition.mjs";
 import { SETTINGS } from "./settings-store.mjs";
-import { PROVIDER, hasAcpKeyChannel, hasAdcCredentials, keyOf } from "./providers.mjs";
+import { PROVIDER, hasAcpKeyChannel, keyOf } from "./providers.mjs";
 import { lineageCached, lineageGraph } from "./lineage.mjs";
 import { findSessionFile } from "./sessions.mjs";
 import { archiveDb } from "./archive-store.mjs";
@@ -305,9 +305,6 @@ export async function ask(prompt, o = {}) {
   const P = o.provider || PROVIDER, own = !o.provider;
   if (!hasAcpKeyChannel(P)) {
     return { error: tz("该接口在 Antigravity 下暂不支持：Antigravity CLI 没有通用第三方 API Key 通道。请声明 protocol:\"gemini\"（端点须讲 Gemini 协议），或换用 Gemini / 订阅登录厂商。") };
-  }
-  if ((P?.authType === "agent-platform" || P?.authStyle === "adc") && !hasAdcCredentials()) {
-    return { error: tz("没有找到 Google Cloud ADC 凭据（Application Default Credentials）。请先在终端运行 gcloud auth application-default login 登录，再回来选 ADC。") };
   }
   fs.mkdirSync(WORK, { recursive: true });
   const rawAgyPrompt = `${systemPrompt()}\n\n${prompt}`;

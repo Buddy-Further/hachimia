@@ -122,17 +122,9 @@ test("T3 回落表不断档：live 为空时回落的 9 条里仍有 4 个 Gemin
   } finally { delete process.env.AGY_MODELS_MODE; }
 });
 
-test("T4 钉选分支可辨：anthropic 厂商返回的清单里 0 个 Gemini（已知行为）", async () => {
+test("T4 已下线旧预设：anthropic 不再在厂商列表里（legacy 会话由 F-G4-3 迁回 antigravity）", () => {
   agyOnly();
-  dropModelCache();
-  process.env.AGY_MODELS_MODE = "full";
-  try {
-    const list = await fetchModels(true, providerById("anthropic"));
-    assert.equal(list.length, 21, "anthropic 应返回 21 条 Claude 静态清单 LOGIN_MODELS");
-    assert.equal(g4(list).length, 0, "Claude 静态清单里 0 个 Gemini——这是唯一能让整个 Gemini 4 系列消失的代码路径");
-  } finally { delete process.env.AGY_MODELS_MODE; }
-  // 约定：F-G4-3 的迁移在会话记录层，不改 fetchModels 本身，所以此断言保持；
-  // 若将来改动 fetchModels 使 anthropic 也走 live，这里须同步改断言。
+  assert.equal(providerById("anthropic"), null, "anthropic 预置已下线");
 });
 
 test("T5 解析边界：裸 id 行与冒号 id 行被丢，括号后带尾巴的行保留不归并", () => {
@@ -179,10 +171,6 @@ test("F-G4-3 症状：钉在 anthropic 的会话迁移后能看到 Gemini 4", as
   setSessModel("sess-g4-see", { provider: "anthropic", model: "claude-opus-5-5" });
   process.env.AGY_MODELS_MODE = "full";
   try {
-    // 迁移前：这个会话真跑的那家是 anthropic，清单 0 个 Gemini（T4 的机制）
-    const before = await fetchModels(true, providerById("anthropic"));
-    assert.equal(g4(before).length, 0, "迁移前该会话看到的清单应 0 个 Gemini");
-    // 迁移后：会话回到 antigravity，live 清单 7 个 Gemini 4
     migrateHiddenSessionPins();
     assert.equal(effectiveModel("sess-g4-see").provider, "antigravity", "迁移后会话应回到 antigravity");
     const after = await fetchModels(true, providerById("antigravity"));

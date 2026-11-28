@@ -285,15 +285,3 @@ test("04-011 首次补算：since 所在小时里 since 之前的消息也补上
     fs.rmSync(isoProjects, { recursive: true, force: true });
   }
 });
-
-test("04-009 账本换币种：旧消费不贴上新币种（没汇率时旧账本另存，从零记）", async () => {
-  const { _billForTest: B } = await import("../gw/providers.mjs");
-  const id = "a0520-cur";
-  B.noteBalance(id, "CNY", 100); B.noteBalance(id, "CNY", 90);
-  assert.equal(B.billOf(id).spends.reduce((a, x) => a + x[1], 0), 10);
-  B.noteBalance(id, "USD", 20);
-  const b = B.billOf(id);
-  assert.equal(b.currency, "USD");
-  assert.equal(b.spends.length + b.spentOld, 0, "旧的 10 元不能当成 10 美元");
-  assert.deepEqual(b.oldLedgers.map((x) => [x.currency, x.spent]), [["CNY", 10]]);
-});

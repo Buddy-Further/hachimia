@@ -441,9 +441,9 @@ test("C-06.2: sched.mjs 已停用任务（t.on=false）在 RECOVER_HOOKS 中绝�
   }
 });
 
-// ── C-06.3: 内置 5 个 ACP 预设默认 inlineImages:true，用户可显式关闭 ──────
-test("C-06.3: 5 个 ACP 预设默认 inlineImages=true 且允许用户覆盖为 false", () => {
-  for (const id of ["antigravity", "antigravity-enterprise", "antigravity-adc", "gemini-key", "gemini-custom"]) {
+// ── C-06.3: 内置 4 个 ACP 预设默认 inlineImages:true，用户可显式关闭 ──────
+test("C-06.3: 4 个 ACP 预设默认 inlineImages=true 且允许用户覆盖为 false", () => {
+  for (const id of ["antigravity", "antigravity-enterprise", "gemini-key", "gemini-custom"]) {
     const p = providerById(id);
     assert.ok(p, `应存在预设 ${id}`);
     assert.equal(p.inlineImages, true, `${id} 应默认 inlineImages: true`);

@@ -553,49 +553,40 @@ rl.on("line", (line) => {
   }
 });
 
-test("providers：自定义 gemini-api-key 认证与纯 Antigravity 模式过滤 Claude 预设", async () => {
-  const { PATHS } = await import("../gw/config.mjs");
+test("providers：自定义 Gemini 端点保存与收敛后的预设过滤", async () => {
   const { SETTINGS } = await import("../gw/settings-store.mjs");
   const { upsertProvider, providerById, isProviderVisible, applyProvider } = await import("../gw/providers.mjs");
-  const r = upsertProvider(null, {
-    label: "自建 Gemini",
+  const r = upsertProvider("gemini-custom", {
     baseUrl: "https://proxy.example.com",
-    authStyle: "gemini-api-key",
     defaultModel: "gemini-3.8-flash",
     apiKey: "AIzaFakeKey1234567890",
   });
   assert.equal(r.ok, true);
-  const saved = providerById(r.id);
+  assert.equal(r.id, "gemini-custom");
+  const saved = providerById("gemini-custom");
   assert.equal(saved.authStyle, "gemini-api-key");
   assert.equal(saved.modelsAuth, "x-goog-api-key");
+  assert.equal(saved.protocol, "gemini");
 
-  // 模拟纯 Antigravity 模式（有 agy、无 claude）：应隐藏 anthropic / deepseek 等无 Key 旧预设，保留 antigravity 与自定义接口
-  const fakeAgy = path.join(CFG.home, "fake-agy-bin");
-  fs.writeFileSync(fakeAgy, "#!/bin/sh\n", { mode: 0o755 });
-  const prevAgy = PATHS.agy, prevClaude = PATHS.claude, prevProv = SETTINGS.provider;
-  PATHS.agy = fakeAgy;
-  PATHS.claude = path.join(CFG.home, "nonexistent-claude");
-  // 同池前序测试（如 a0610-main-providers）可能在同一 CCAPP_HOME 为 deepseek 写入过测试 Key 或设为当前 provider
+  // 收敛后仅保留官方 Antigravity 与 Gemini 接口，旧预设与自定义 dynamic id 均已下线
+  const prevProv = SETTINGS.provider;
   SETTINGS.provider = "antigravity";
-  upsertProvider("deepseek", { clearKey: true });
-  upsertProvider("anthropic-key", { clearKey: true });
   applyProvider();
   try {
     assert.equal(isProviderVisible("antigravity", providerById("antigravity")), true);
+    assert.equal(isProviderVisible("antigravity-enterprise", providerById("antigravity-enterprise")), true);
     assert.equal(isProviderVisible("gemini-key", providerById("gemini-key")), true);
-    assert.equal(isProviderVisible(r.id, saved), true);
-    assert.equal(isProviderVisible("anthropic", providerById("anthropic")), false);
-    assert.equal(isProviderVisible("anthropic-key", providerById("anthropic-key")), false);
-    assert.equal(isProviderVisible("deepseek", providerById("deepseek")), false);
+    assert.equal(isProviderVisible("gemini-custom", saved), true);
+    for (const gone of ["anthropic", "anthropic-key", "deepseek", "antigravity-adc", "custom-1"]) {
+      assert.equal(providerById(gone), null, `${gone} 应已下线`);
+    }
   } finally {
-    PATHS.agy = prevAgy;
-    PATHS.claude = prevClaude;
     SETTINGS.provider = prevProv;
     applyProvider();
   }
 });
 
-test("agy 接口协议：parseAgyModelsOutput 家族归并、customModelsConfig 同步、ADC 环境与 Gemini 清单猜测", async () => {
+test("agy 接口协议：parseAgyModelsOutput 家族归并、customModelsConfig 同步、ADC 已移除与 Gemini 清单猜测", async () => {
   const { parseAgyModelsOutput, guessModelsUrls, effortLevelsOf } = await import("../gw/models.mjs");
   const parsed = parseAgyModelsOutput(`
 ERROR: logging before google.Init: I1120 14:36:27.000 1 server_zerog.go:46] Initialized Android local timezone
@@ -618,30 +609,23 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
   const urls = guessModelsUrls("https://proxy.example.com/v1beta", { gemini: true });
   assert.equal(urls[0], "https://proxy.example.com/v1beta/models");
 
-  // 自定义 Gemini 代理应把模型列表同步到 customModelsConfig，并支持 ADC 模式注入 AGY_ADC_AUTH
+  // 自定义 Gemini 代理应把模型列表同步到 customModelsConfig，且不再注入 AGY_ADC_AUTH
   const settingsFile = path.join(CFG.home, ".gemini", "antigravity-cli", "settings.json");
   const customProv = {
-    id: "custom-1", custom: true, login: false, authStyle: "gemini-api-key",
+    id: "gemini-custom", custom: true, login: false, authStyle: "gemini-api-key", protocol: "gemini",
     baseUrl: "https://my-gemini-proxy.example.com", defaultModel: "gemini-4-neon",
     extraModels: [{ id: "gemini-3.8-flash" }], apiKey: "AIzaCustomKey999",
   };
   const envC = agyEnv({ provider: customProv });
   assert.equal(envC.GEMINI_API_KEY, "AIzaCustomKey999");
   assert.equal(envC.GOOGLE_GEMINI_BASE_URL, "https://my-gemini-proxy.example.com");
+  assert.equal(envC.AGY_ADC_AUTH, undefined);
   const stC = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
   assert.equal(stC.modelProvider, "gemini");
   assert.deepEqual(stC.customModelsConfig.customModels, [
     { modelName: "gemini-api://my-gemini-proxy.example.com/models/gemini-4-neon", label: "gemini-4-neon" },
     { modelName: "gemini-api://my-gemini-proxy.example.com/models/gemini-3.8-flash", label: "gemini-3.8-flash" },
   ]);
-
-  const adcProv = { id: "antigravity-adc", group: "antigravity", login: true, authType: "agent-platform", authStyle: "adc" };
-  const envAdc = agyEnv({ provider: adcProv });
-  assert.equal(envAdc.AGY_ADC_AUTH, "true");
-  assert.equal(envAdc.GEMINI_API_KEY, undefined);
-  const stAdc = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
-  assert.equal("modelProvider" in stAdc, false);
-  assert.equal("customModelsConfig" in stAdc, false);
 });
 
 test("hachimia ACP：/compact 无正文无 compaction_update 时补发 compacting/compacted 并记录前后 token", async () => {

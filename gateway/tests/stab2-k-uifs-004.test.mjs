@@ -2,7 +2,7 @@
 // 并把视图/当前卡重画回 A。前端逻辑，VM 抽取实际源码跑（harness 见 fixtures/card-vm.mjs）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadKeyCard, loadCustomCard, pKeyA, pCustomA, customEls } from "./fixtures/card-vm.mjs";
+import { loadKeyCard, pKeyA, pCustomA, customEls } from "./fixtures/card-vm.mjs";
 
 function deferred() {
   let resolve, reject;
@@ -10,18 +10,17 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-// ── 预置厂商的密钥卡（09-settings.js）─────────────────────────────────
+// ── 密钥卡（09-settings.js）─────────────────────────────────
 test("UIFS-004：A 卡保存还没回来就切到 B，A 的回执不许清掉 B 刚粘的 Key、不许重画 B", async () => {
   const h = loadKeyCard();
   const keyA = { value: "sk-A" };
-  h.setCard({ "pc-key": keyA, "pc-endpoint": null, "pc-result": {} });
+  h.setCard({ "pc-key": keyA, "pc-result": {} });
   h.render(pKeyA());
   const d = deferred();
   h.postImpl = () => d.promise;
   const running = h.run("save");
-  // 实际切卡回调：容器 innerHTML 已换成 B 的卡，#pc-key 指向 B 的输入框
   const keyB = { value: "sk-B-未提交" };
-  h.setCard({ "pc-key": keyB, "pc-endpoint": null, "pc-result": {} });
+  h.setCard({ "pc-key": keyB, "pc-result": {} });
   h.setView("B");
   d.resolve({ ok: true });
   await running;
@@ -34,7 +33,7 @@ test("UIFS-004：A 卡保存还没回来就切到 B，A 的回执不许清掉 B 
 test("UIFS-004：同卡提交后又敲了新内容，回执回来也不许清掉", async () => {
   const h = loadKeyCard();
   const keyA = { value: "sk-A" };
-  h.setCard({ "pc-key": keyA, "pc-endpoint": null, "pc-result": {} });
+  h.setCard({ "pc-key": keyA, "pc-result": {} });
   h.render(pKeyA());
   const d = deferred();
   h.postImpl = () => d.promise;
@@ -51,7 +50,7 @@ test("UIFS-004：同卡提交后又敲了新内容，回执回来也不许清掉
 test("UIFS-004：正常保存（没切卡、没新输入）仍然清空输入并刷新", async () => {
   const h = loadKeyCard();
   const keyA = { value: "sk-A" };
-  h.setCard({ "pc-key": keyA, "pc-endpoint": null, "pc-result": {} });
+  h.setCard({ "pc-key": keyA, "pc-result": {} });
   h.render(pKeyA());
   const d = deferred();
   h.postImpl = () => d.promise;
@@ -67,13 +66,13 @@ test("UIFS-004：正常保存（没切卡、没新输入）仍然清空输入并
 test("UIFS-004：清除 Key 的迟到回执也不许重画已切走的卡", async () => {
   const h = loadKeyCard();
   const keyA = { value: "" };
-  h.setCard({ "pc-key": keyA, "pc-endpoint": null, "pc-result": {} });
+  h.setCard({ "pc-key": keyA, "pc-result": {} });
   h.render(pKeyA());
   const d = deferred();
   h.postImpl = () => d.promise;
   const running = h.run("clear");
   const keyB = { value: "sk-B" };
-  h.setCard({ "pc-key": keyB, "pc-endpoint": null, "pc-result": {} });
+  h.setCard({ "pc-key": keyB, "pc-result": {} });
   h.setView("B");
   d.resolve({ ok: true });
   await running;
@@ -81,23 +80,26 @@ test("UIFS-004：清除 Key 的迟到回执也不许重画已切走的卡", asyn
   assert.equal(keyB.value, "sk-B");
 });
 
-// ── 自定义接口卡（11-usage.js）────────────────────────────────────────
-test("BUG-UIFS-004：自定义卡保存还没回来就切走，旧回执不许把视图切回去", async () => {
-  const h = loadCustomCard();
+// ── gemini-custom（经 09-settings.js renderKeyCard）────────────────────
+test("BUG-UIFS-004：自定义 Gemini 卡保存还没回来就切走，旧回执不许重画当前卡", async () => {
+  const h = loadKeyCard();
+  h.setView("gemini-custom");
   h.setCard(customEls());
   h.render(pCustomA());
   const d = deferred();
   h.postImpl = () => d.promise;
   const running = h.run("save");
-  h.setView("B");
-  d.resolve({ ok: true, id: "A" });
+  h.setCard({ "pc-key": { value: "sk-other" }, "pc-result": {} });
+  h.setView("gemini-key");
+  d.resolve({ ok: true, id: "gemini-custom" });
   await running;
-  assert.equal(h.state.provView, "B", "旧回执把视图切回 A 了");
+  assert.equal(h.state.provView, "gemini-key", "旧回执不许切回视图");
   assert.equal(h.reloadLog.length, 0, "旧回执重画了当前卡");
 });
 
-test("BUG-UIFS-004：自定义卡提交后又敲了新 Key，旧回执不许重画掉", async () => {
-  const h = loadCustomCard();
+test("BUG-UIFS-004：自定义 Gemini 卡提交后又敲了新 Key，旧回执不许重画掉", async () => {
+  const h = loadKeyCard();
+  h.setView("gemini-custom");
   const keyEl = { value: "" };
   h.setCard(customEls({ "pc-key": keyEl }));
   h.render(pCustomA());
@@ -105,22 +107,24 @@ test("BUG-UIFS-004：自定义卡提交后又敲了新 Key，旧回执不许重�
   h.postImpl = () => d.promise;
   const running = h.run("save");
   keyEl.value = "sk-新敲的还没提交";
-  d.resolve({ ok: true, id: "A" });
+  d.resolve({ ok: true, id: "gemini-custom" });
   await running;
   assert.equal(keyEl.value, "sk-新敲的还没提交", "提交后新敲的 Key 被旧回执重画掉了");
   assert.equal(h.reloadLog.length, 0, "有未提交的新 Key 时不许重画卡片");
   assert.equal(h.toastLog.length, 1);
 });
 
-test("自定义卡正常保存（没切卡）仍提交并刷新（回归保护）", async () => {
-  const h = loadCustomCard();
+test("自定义 Gemini 卡正常保存（没切卡）仍提交并刷新（回归保护）", async () => {
+  const h = loadKeyCard();
+  h.setView("gemini-custom");
   h.setCard(customEls());
   h.render(pCustomA());
-  h.postImpl = () => Promise.resolve({ ok: true, id: "A" });
+  h.postImpl = () => Promise.resolve({ ok: true, id: "gemini-custom" });
   await h.run("save");
   assert.equal(h.postCalls.length, 1);
   assert.equal(h.postCalls[0].p, "/api/providers/save");
-  assert.equal(h.postCalls[0].body.id, "A");
-  assert.equal(h.state.provView, "A");
+  assert.equal(h.postCalls[0].body.id, "gemini-custom");
+  assert.equal(h.postCalls[0].body.baseUrl, "https://a.example");
+  assert.equal(h.state.provView, "gemini-custom");
   assert.equal(h.reloadLog.length, 1);
 });

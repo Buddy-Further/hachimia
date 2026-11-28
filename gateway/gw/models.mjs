@@ -4,7 +4,8 @@ import { execFile } from "node:child_process";
 import { CFG, PATHS, log } from "./config.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
 import { SETTINGS } from "./settings-store.mjs";
-import { PROVIDER, fetchKeyed, keyOf, modelsUrlOk, providerBrief, providerById, usesAcp } from "./providers.mjs";
+import { MODEL_ID_RE, PROVIDER, extraModelsOf, fetchKeyed, keyOf, modelsUrlOk, providerBrief, providerById, usesAcp } from "./providers.mjs";
+export { MODEL_ID_RE, extraModelsOf };
 import { NEXT, fetchJsonCapped, sendJson } from "./http.mjs";
 import { effectiveModel } from "./sessmodel.mjs";
 import { effectiveAutoCompact } from "./stream.mjs";
@@ -349,131 +350,20 @@ export function withWindows(list) {
   });
 }
 
-// ── 目录补全：厂商 /models 只报 id 时，用 models.dev 的公开目录补窗口 ──
-// 不少兼容端点（比如 opencode 的 /v1/models）只回 id/created/owned_by，窗口和输出上限都没有，
-// 清单里就只剩「—」。models.dev 是公开的模型目录，按 id 能查到上下文档位。
-// 只补厂商没报的字段，不覆盖它自己给的值；拉不到就留空，不瞎编。
-const CATALOG_URL = "https://models.dev/api.json";
-const CATALOG_TTL = 12 * 3600e3, CATALOG_BACKOFF = 30 * 60e3;
-let CAT = null, CAT_AT = 0, CAT_TRY = null, CAT_FAIL_AT = 0;
-
-/** 把 models.dev 的原始 JSON 编成两张表：按厂商、按 id。纯函数，单测直接用。
- *  同一个 id 在多家目录里窗口可能不一样：按出现次数取多数，免得被冷门厂商的旧值带偏。 */
-export function buildCatalog(j) {
-  const byProv = new Map(), votes = new Map();
-  for (const [pid, pv] of Object.entries(j || {})) {
-    const m = new Map();
-    for (const [mid, mv] of Object.entries((pv && pv.models) || {})) {
-      const lim = (mv && mv.limit) || {};
-      const ctx = Number(lim.context) || 0;
-      if (!ctx) continue;
-      const v = { context_window: ctx, max_output_tokens: Number(lim.output) || 0 };
-      m.set(mid, v);
-      let vs = votes.get(mid);
-      if (!vs) votes.set(mid, vs = new Map());
-      const k = v.context_window + "/" + v.max_output_tokens;
-      vs.set(k, (vs.get(k) || 0) + 1);
-    }
-    if (m.size) byProv.set(pid, m);
-  }
-  const byId = new Map();
-  for (const [mid, vs] of votes) {
-    let best = "", n = 0;
-    for (const [k, c] of vs) if (c > n) { n = c; best = k; }
-    const [ctx, out] = best.split("/").map(Number);
-    byId.set(mid, { context_window: ctx, max_output_tokens: out });
-  }
-  return { byProv, byId };
-}
-
-async function loadCatalog() {
-  if (CAT && Date.now() - CAT_AT < CATALOG_TTL) return CAT;
-  if (CAT_TRY) return CAT_TRY;
-  if (Date.now() - CAT_FAIL_AT < CATALOG_BACKOFF) return null;
-  CAT_TRY = (async () => {
-    try {
-      const r = await fetch(CATALOG_URL, { signal: AbortSignal.timeout(9000) });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      const j = await fetchJsonCapped(r, 32 << 20);   // models.dev 全量目录，几 MB
-      CAT = buildCatalog(j); CAT_AT = Date.now(); CAT_FAIL_AT = 0;
-      log(`[catalog] models.dev 已载入：${CAT.byProv.size} 家 / ${CAT.byId.size} 个型号`);
-      return CAT;
-    } catch (e) {
-      CAT_FAIL_AT = Date.now();
-      log(`[catalog] 拉 models.dev 失败：${e.message}`);
-      return null;
-    } finally { CAT_TRY = null; }
-  })();
-  return CAT_TRY;
-}
-
-/** 这家厂商在目录里对应哪几家：先看配置里写死的 catalog，再按 baseUrl 的域名猜
- *  （opencode.ai 的订阅端点在 /go/ 下，目录里分 opencode 和 opencode-go 两份） */
-export function catalogKeys(p) {
-  const keys = [];
-  if (p.catalog) keys.push(String(p.catalog));
-  let host = "";
-  try { host = new URL(p.baseUrl || "").hostname; } catch {}
-  const name = (host.split(".")[0] || "").replace(/^api$/, host.split(".")[1] || "");
-  if (name) keys.push(name + "-go", name);
-  return keys;
-}
-
-/** 补窗口的纯函数：先按这家的 catalog key 找，再退回全目录里同 id 的多数票。
- *  只补空着的字段，厂商自己报的值一律不动。 */
-export function applyCatalog(list, cat, keys) {
-  if (!cat || !list.some((m) => !m.context_window)) return list;
-  const maps = (keys || []).map((k) => cat.byProv.get(k)).filter(Boolean);
-  return list.map((m) => {
-    if (m.context_window) return m;
-    let lim = null;
-    for (const mp of maps) { lim = mp.get(m.id); if (lim) break; }
-    if (!lim) lim = cat.byId.get(m.id);
-    if (!lim) return m;
-    return { ...m, context_window: lim.context_window, max_output_tokens: m.max_output_tokens || lim.max_output_tokens };
-  });
-}
-
-// 目录有 6 MB，国内常要好几秒、甚至撞上超时：不让模型清单干等。没有就后台去拉，先出不带窗口的清单；
-// 拉到后让清单缓存过期，下次打开设置就补上。过期的旧目录照用，后台换新
-/** 自定义接口在设置里写的默认/快速模型：上游不给清单时也列出来，面板里点得到（#66 第 5 项）。
- *  窗口用用户在接口设置里声明的 contextWindow（只给这两个型号补），没声明就是 0 = 不知道，不瞎编（#67） */
+// ── 自定义模型 / 声明窗口（无外部目录拉取）───────────────────────────
+const okWindow = (n) => Number.isInteger(n) && n >= 1024 && n <= 16777216;
 export function withConfigured(list, p) {
   if (!p || !p.custom || p.login) return list;
-  const n = Number(p.contextWindow), cw = okWindow(n) ? n : 0;   // 手改配置文件塞的怪值不认
+  const n = Number(p.contextWindow), cw = okWindow(n) ? n : 0;
   const ids = [...new Set([p.defaultModel, p.fastModel].filter((x) => typeof x === "string" && x))];
   const one = (id, w) => ({ id, context_window: w, max_output_tokens: 0, input_modalities: ["text"], effort: null, configured: true });
-  const out = !list.length ? ids.map((id) => one(id, cw))
+  let out = !list.length ? ids.map((id) => one(id, cw))
     : cw ? list.map((m) => (ids.includes(m.id) && !m.context_window ? { ...m, context_window: cw, configured: true } : m)) : list;
-  // 用户在接口卡里另加的型号（第三方端口清单拉不到、或清单里没有的）：接在后面，没写窗口的按这家声明的窗口算
   const more = extraModelsOf(p).filter((e) => !out.some((m) => m.id === e.id));
-  return more.length ? [...out, ...more.map((e) => one(e.id, e.contextWindow || cw))] : out;
-}
-const okWindow = (n) => Number.isInteger(n) && n >= 1024 && n <= 16777216;
-// 模型名由上游决定：除了英文，也有第三方调用用中文、方括号标价格（如「中转的中转:[特价C]claude-fable-5」）。
-// 只挡空白、逗号和控制 / 格式字符（换行、零宽、双向覆盖），其余交给上游；长度仍限 128。
-export const MODEL_ID_RE = /^[^\s,\p{Cc}\p{Cf}]{1,128}$/u;
-/** 接口卡里另加的型号：[{ id, contextWindow }]。配置能分享导入、也能手改，按形状过一遍，最多 64 个 */
-export function extraModelsOf(p) {
-  const seen = new Set(), out = [];
-  for (const e of Array.isArray(p && p.extraModels) ? p.extraModels : []) {
-    const id = e && typeof e.id === "string" ? e.id.trim() : "";
-    if (!MODEL_ID_RE.test(id) || seen.has(id)) continue;
-    seen.add(id);
-    out.push({ id, contextWindow: okWindow(Number(e.contextWindow)) ? Number(e.contextWindow) : 0 });
-    if (out.length >= 64) break;
-  }
+  if (more.length) out = [...out, ...more.map((e) => one(e.id, e.contextWindow || cw))];
+  const miss = ids.filter((id) => !out.some((m) => m.id === id));
+  if (miss.length) out = [...out, ...miss.map((id) => one(id, cw))];
   return out;
-}
-
-// 先 withConfigured 再 withCatalog：用户在接口设置里明说的窗口优先于公共目录按名字猜的（#102 04-001）。
-// withConfigured 补出来的型号（configured）目录不碰：声明了就用声明的，没声明就是不知道（#67）
-function withCatalog(list, p) {
-  if (!list.some((m) => !m.context_window && !m.configured)) return list;
-  if (!CAT || Date.now() - CAT_AT >= CATALOG_TTL) loadCatalog().then((c) => { if (c) expireModelCache(); });
-  if (!CAT) return list;
-  const done = applyCatalog(list.map((m) => m.configured ? { ...m, context_window: m.context_window || -1 } : m), CAT, catalogKeys(p));
-  return done.map((m) => m.context_window === -1 ? { ...m, context_window: 0 } : m);
 }
 
 // 清空 / 让它过期：别的模块改不了这几个变量（ES 模块的导入是只读的），走这两个函数
@@ -486,17 +376,14 @@ export function dropModelCache() {
 export function expireModelCache() { CACHE_GEN++; MODELS_AT = 0; for (const c of CACHE.values()) c.at = 0; FETCH_INFLIGHT.clear(); }   // 在途的旧结果别把过期的又续上（复核 L1）
 
 /** p：哪家（缺省 = 全局生效的）。按家各缓存 10 分钟；全局那家的结果同时放进 MODELS。
- *  guess：自定义端口没填清单地址时去猜 /models。只在用户打开清单（面板、/model）时猜：开跑前要等清单，
- *  连不上的端口逐个试要白等好几个 15 秒 */
+ *  guess：自定义 Gemini 端点没填清单地址时去猜 /v1beta/models。 */
 export async function fetchModels(force, p = PROVIDER, { guess = false } = {}) {
   const gen = CACHE_GEN, list = await fetchModelsOf(p, force, guess);
-  // 全局那份跟着按家缓存走：并发刷新时缓存里留的是后发起的那次（见 keep），这里不按完成顺序另写一份
   if (gen === CACHE_GEN && p.id === PROVIDER.id) { const c = CACHE.get(p.id); MODELS = c && c.sig === sigOf(p) ? c.list : list; MODELS_AT = Date.now(); MODELS_FOR = sigOf(p); }
   return list;
 }
 async function fetchModelsOf(p, force, guess) {
   const sig = sigOf(p), c0 = CACHE.get(p.id), c = c0 && c0.sig === sig ? c0 : null, gen = CACHE_GEN, seq = ++REQ_SEQ;
-  // 同一配置两次刷新重叠、先发的后回来：不许盖掉后发的结果（#102 04-002）
   const keep = (list, ttl = true) => {
     const cur = CACHE.get(p.id);
     if (gen === CACHE_GEN && !(cur && cur.sig === sig && cur.seq > seq)) CACHE.set(p.id, { list, at: ttl ? Date.now() : 0, sig, seq });
@@ -509,7 +396,6 @@ async function fetchModelsOf(p, force, guess) {
   const work = (async () => {
     if (isLoginMode(p)) {
       if (p.group === "antigravity" && PATHS.agy && fs.existsSync(PATHS.agy)) {
-        // 冷启动 SWR：已有落盘清单且本地存在登录凭据时秒回上次清单，后台异步刷新，避免首屏干等 agy models（6s+）
         if (!force && hasAgySessionFiles()) {
           const disk = readAgyModelsDisk();
           if (disk && disk.list.length) {
@@ -532,15 +418,13 @@ async function fetchModelsOf(p, force, guess) {
       return keep((p.fallbackModels && p.fallbackModels.length) ? p.fallbackModels : LOGIN_MODELS);
     }
 
-    // 写在配置里的内嵌清单（data:application/json,…）：本地解析，不发请求、不带密钥，网络那边的同主机限制不用放宽（#57）
     const inline = inlineModels(p.modelsUrl);
     if (inline) {
-      const list = withCatalog(withConfigured(mergeKnown(inline, p.fallbackModels, true), p), p);
+      const list = withConfigured(mergeKnown(inline, p.fallbackModels, true), p);
       if (list.length) return keep(list);
     }
 
     const key = keyOf(p);
-    // 一次拉取：头按 modelsAuth 配；拉到像样的清单返回 list，否则 null（失败原因记日志）
     const pull = async (url) => {
       try {
         const headers = {};
@@ -556,7 +440,7 @@ async function fetchModelsOf(p, force, guess) {
         }
         const r = await fetchKeyed(url, { headers, signal: AbortSignal.timeout(15000) });
         if (r.ok) {
-          const list = withCatalog(withConfigured(mergeKnown(normalizeModels(await morePages(url, headers, await fetchJsonCapped(r))), p.fallbackModels), p), p);
+          const list = withConfigured(mergeKnown(normalizeModels(await morePages(url, headers, await fetchJsonCapped(r))), p.fallbackModels), p);
           if (list.length) {
             log(`[${p.id}] 模型清单：${list.map((m) => m.id).join(", ")}`);
             return list;
@@ -568,23 +452,18 @@ async function fetchModelsOf(p, force, guess) {
       }
       return null;
     };
-    // 不带密钥（modelsAuth:"none"）也一样要过 modelsUrlOk：配置能分享导入，不能让它拿网关当跳板，每轮去敲内网地址（v0513b 中-2）
     if (p.modelsUrl && (key || p.modelsAuth === "none") && modelsUrlOk(p)) {
       const list = await pull(p.modelsUrl);
       if (list) return keep(list);
     } else if (!p.modelsUrl && p.custom && key && (guess || GUESSED.has(sig))) {
-      // 自定义端口没填清单地址：按接口地址猜几个同主机的 /models（第三方端口多半同时开着 OpenAI 形状的清单）。
-      // 只试和接口同主机同端口的地址（照样过 modelsUrlOk），密钥不会被带去别处；猜中的记在这份配置名下，下次直接用
       const hit = GUESSED.get(sig);
-      const isGemini = isGeminiProvider(p);
-      for (const url of hit ? [hit] : guessModelsUrls(p.baseUrl, { gemini: isGemini })) {
+      for (const url of hit ? [hit] : guessModelsUrls(p.baseUrl)) {
         if (!modelsUrlOk({ baseUrl: p.baseUrl, modelsUrl: url })) continue;
         const list = await pull(url);
         if (list) { GUESSED.set(sig, url); return keep(list); }
       }
       if (hit) GUESSED.delete(sig);
     }
-    // 该猜而这次没猜（开跑前那次）：先用兜底清单，但不记 10 分钟，用户打开清单时照样去猜
     const skipped = !p.modelsUrl && p.custom && key && !guess && !GUESSED.has(sig);
     return keep(c && c.list ? c.list
       : withConfigured((p.fallbackModels || []).map((m) => ({ context_window: 0, max_output_tokens: 0, input_modalities: ["text"], effort: null, ...m })), p), !skipped);
@@ -594,28 +473,21 @@ async function fetchModelsOf(p, force, guess) {
   if (flightKey) FETCH_INFLIGHT.set(flightKey, work);
   return work;
 }
-// 自定义端口猜中的清单地址（按配置指纹记；改了配置指纹就变，重新猜）
 const GUESSED = new Map();
-/** 由接口地址猜清单地址：Gemini 端点优先试 /v1beta/models；其余去掉末尾的 /anthropic、/v1 拼 /v1/models、/models；非 Gemini 最后再试同路径 /v1beta/models */
-export function guessModelsUrls(baseUrl, { gemini = false } = {}) {
+/** 由接口地址猜 Gemini 清单地址：去掉末尾 /v1beta(/models) 拼 /v1beta/models，再试根路径 /v1beta/models */
+export function guessModelsUrls(baseUrl) {
   let u; try { u = new URL(String(baseUrl || "")); } catch { return []; }
   const root = u.origin;
   let p = u.pathname.replace(/\/+$/, "");
-  const out = [];
-  const add = (x) => { if (!out.includes(x)) out.push(x); };
   for (let i = 0; i < 3; i++) {
-    const m = /\/(anthropic|claude|v1beta|v1|messages)$/i.exec(p);
+    const m = /\/(v1beta|v1|models)$/i.exec(p);
     if (!m) break;
     p = p.slice(0, -m[0].length);
   }
-  if (gemini || /generativelanguage\.googleapis\.com/i.test(u.hostname)) {
-    add(root + p + "/v1beta/models");
-    add(root + "/v1beta/models");
-  }
-  add(root + p + "/v1/models");
-  add(root + p + "/models");
-  add(root + "/v1/models");
-  if (!gemini) add(root + p + "/v1beta/models");
+  const out = [];
+  const add = (x) => { if (!out.includes(x)) out.push(x); };
+  add(root + p + "/v1beta/models");
+  add(root + "/v1beta/models");
   return out;
 }
 /** 分页的清单：顺着翻页标记接着拉，最多 10 页。

@@ -103,25 +103,6 @@ test("脉络：扫描途中会话被 forget（移到项目等），旧扫描结�
   fs.rmSync(proj, { recursive: true, force: true });
 });
 
-test("账本：同一家接口换了另一个账户的 Key，余额差不记成消费（#135）", async () => {
-  const { _billForTest: B } = await import("../gw/providers.mjs");
-  const id = "v063-bill";
-  B.noteBalance(id, "CNY", 100, "acctA");
-  B.noteBalance(id, "CNY", 98, "acctA");
-  assert.equal(B.billOf(id).spends.length, 1, "同一账户少了 2 块：记消费");
-  B.noteBalance(id, "CNY", 10, "acctB");
-  assert.equal(B.billOf(id).spends.length, 1, "换了账户：不记 88 块的消费");
-  B.noteBalance(id, "CNY", 9, "acctB");
-  assert.equal(B.billOf(id).spends.length, 2, "新账户之后照常记");
-  assert.equal(B.billOf(id).spends.at(-1)[1], 1);
-  // 升级前存的基准没有账户指纹：重新起算，不记差额
-  B.billOf(id).last = { at: Date.now(), bal: 50 };
-  B.noteBalance(id, "CNY", 5, "acctC");
-  assert.equal(B.billOf(id).spends.length, 2, "没有指纹的旧基准：不记 45 块");
-  B.noteBalance(id, "CNY", 4, "acctC");
-  assert.equal(B.billOf(id).spends.length, 3);
-});
-
 test("自定义组件：说明里带冒号，SKILL.md 的 description 仍是合法的带引号字符串（#135）", async () => {
   const { _customForTest: C } = await import("../gw/custom.mjs");
   const md = C.customSkill({ id: "x1", name: "转换器", desc: "用途: 转换文档 #1", source: "/s", dir: "/d", deps: [], libs: [], entries: [{ cmd: "conv", rel: "bin/conv", kind: "glibc" }] });

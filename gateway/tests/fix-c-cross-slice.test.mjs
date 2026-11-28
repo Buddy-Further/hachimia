@@ -32,14 +32,15 @@ rl.on("line", (line) => {
 
 // C2：run.mjs 的 authType 默认映射把非登录厂商都标成 gemini-api-key。
 // 测真实接线：providers.mjs 导出的 acpAuthType（run.mjs 即用它），不再内联旧表达式复述。
-test("C2（跨片：run.mjs）：DeepSeek 不得默认映射成 gemini-api-key", async () => {
+test("C2（跨片：run.mjs）：非 Gemini 厂商不得默认映射成 gemini-api-key", async () => {
   const { acpAuthType, providerById } = await import("../gw/providers.mjs");
-  assert.equal(acpAuthType(providerById("deepseek")), "deepseek-api-key", "第三方厂商用自己的 api-key 类型");
+  assert.equal(acpAuthType({ id: "third-bearer", login: false, authStyle: "bearer" }), "third-bearer-api-key", "第三方厂商用自己的 api-key 类型");
   assert.equal(acpAuthType(providerById("gemini-key")), "gemini-api-key", "真 Gemini 厂商仍是 gemini-api-key");
+  assert.equal(acpAuthType(providerById("gemini-custom")), "gemini-api-key", "自定义 Gemini 厂商是 gemini-api-key");
   assert.equal(acpAuthType(providerById("antigravity")), "oauth-personal", "登录类厂商是 oauth-personal");
   assert.equal(acpAuthType(providerById("antigravity-enterprise")), "oauth-business", "企业登录保持 oauth-business");
-  assert.equal(acpAuthType(providerById("anthropic-key")), "anthropic-key-api-key");
-  assert.notEqual(acpAuthType(providerById("deepseek")), "gemini-api-key", "第三方厂商不得默认成 Gemini 认证方式");
+  assert.equal(acpAuthType({ id: "anthropic-key", login: false, authStyle: "x-api-key" }), "anthropic-key-api-key");
+  assert.notEqual(acpAuthType({ id: "third-bearer", login: false, authStyle: "bearer" }), "gemini-api-key", "非 Gemini 厂商不得默认成 Gemini 认证方式");
   // run.mjs 必须走这个 helper，不得再留旧的默认表达式
   const runSrc = fs.readFileSync(new URL("../gw/run.mjs", import.meta.url), "utf8");
   assert.ok(runSrc.includes("acpAuthType(P)"), "run.mjs 应调用 acpAuthType(P)");

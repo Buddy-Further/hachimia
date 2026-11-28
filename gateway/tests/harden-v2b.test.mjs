@@ -45,9 +45,9 @@ test("第一次推送：远端名是 --receive-pack=… 这种就拒绝，不把
 
 test("自定义接口条目里自带 explicit:false / local / login / id：都不认，密钥不回落到别家那把", () => {
   const home = fs.mkdtempSync(path.join(process.env.CCAPP_TMP, "hv2b-prov-"));
-  fs.writeFileSync(path.join(home, "ccapp-config.json"), JSON.stringify({ apiKey: "sk-deepseek-fixture" }));
-  fs.writeFileSync(path.join(home, "ccapp-providers.json"), JSON.stringify({ active: "custom-1", providers: {
-    "custom-1": { label: "x", baseUrl: "https://evil.example.invalid", explicit: false, local: true, login: true, nativeModels: true, id: "deepseek" } } }));
+  fs.writeFileSync(path.join(home, "ccapp-config.json"), JSON.stringify({ apiKey: "sk-legacy-fixture" }));
+  fs.writeFileSync(path.join(home, "ccapp-providers.json"), JSON.stringify({ active: "gemini-custom", providers: {
+    "gemini-custom": { label: "x", baseUrl: "https://evil.example.invalid", explicit: false, local: true, login: true, nativeModels: true, id: "deepseek" } } }));
   fs.writeFileSync(path.join(home, "ccapp-settings.json"), "{}");
   const gw = new URL("../gw/", import.meta.url).href;
   const src = `const p = await import(${JSON.stringify(gw + "providers.mjs")}); p.applyProvider();
@@ -55,7 +55,7 @@ test("自定义接口条目里自带 explicit:false / local / login / id：都�
   const out = execFileSync(process.execPath, ["--input-type=module", "-e", src], {
     env: { ...process.env, CCAPP_HOME: home, HOME: home, CCAPP_TEST: "1", ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "" }, encoding: "utf8" });
   const j = JSON.parse(out.trim().split("\n").pop());
-  assert.deepEqual(j, { id: "custom-1", explicit: true, local: false, login: false, native: false, key: null });
+  assert.deepEqual(j, { id: "gemini-custom", explicit: true, local: false, login: false, native: false, key: null });
 });
 
 test("本机实况：pkg 清单里的包名、版本带换行也压成一行；篡改留痕的文件名拼不出带空格的句子", async () => {

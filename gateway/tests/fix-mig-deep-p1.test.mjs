@@ -27,7 +27,7 @@ after(async () => {
 
 // ── MIG-1：预置 fallback 的 1M 窗口改为未知（0） ──
 test("MIG-1：antigravity 系预置 fallback 窗口全为 0（未知），不再写死 1M", () => {
-  for (const id of ["antigravity", "antigravity-enterprise", "antigravity-adc", "gemini-key", "gemini-custom"]) {
+  for (const id of ["antigravity", "antigravity-enterprise", "gemini-key", "gemini-custom"]) {
     const p = providerById(id);
     assert.ok(p && Array.isArray(p.fallbackModels) && p.fallbackModels.length > 0, id + " 应有 fallbackModels");
     for (const m of p.fallbackModels) {
@@ -175,37 +175,24 @@ test("MIG-6：档位生效时只记一次（下轮复用不再重发）", async 
   assert.deepEqual(mock.thoughtCalls(), ["high"], "已生效的档位下轮复用时不应重发");
 });
 
-// ── MIG-9：无 key 通道的第三方厂商在选单/发消息前标注并拦截 ──
+// ── MIG-9：hasAcpKeyChannel 只认 agy 真正有的通道 ──
 test("MIG-9：hasAcpKeyChannel 只认 agy 真正有的通道", () => {
   assert.equal(hasAcpKeyChannel({ id: "deepseek", group: "third", authStyle: "bearer", apiKey: "<redacted>" }), false, "DeepSeek bearer 在 agy 下无通道");
   assert.equal(hasAcpKeyChannel({ id: "custom-9", custom: true, authStyle: "bearer", apiKey: "<redacted>" }), false, "无声明的自定义 bearer 无通道");
   assert.equal(hasAcpKeyChannel({ id: "custom-9g", custom: true, authStyle: "bearer", protocol: "gemini", apiKey: "<redacted>" }), true, "protocol:gemini 走 Gemini 通道");
   assert.equal(hasAcpKeyChannel({ id: "gemini-key", group: "antigravity", authStyle: "gemini-api-key", apiKey: "<redacted>" }), true);
+  assert.equal(hasAcpKeyChannel({ id: "gemini-custom", group: "antigravity", custom: true, protocol: "gemini", apiKey: "<redacted>" }), true);
   assert.equal(hasAcpKeyChannel({ id: "antigravity", group: "antigravity", login: true, authType: "oauth-personal" }), true, "订阅登录走 OAuth");
-  assert.equal(hasAcpKeyChannel({ id: "antigravity-adc", group: "antigravity", login: true, authStyle: "adc" }), true, "ADC 走 AGY_ADC_AUTH");
   assert.equal(hasAcpKeyChannel({ id: "anthropic-key", group: "claude", authStyle: "x-api-key", apiKey: "<redacted>" }), false, "Claude API Key 在 agy 下无通道");
 });
 
-test("MIG-9：providerBrief 给无通道厂商打 noAcpKeyChannel 标记；前端选单据此标注", async () => {
-  const { PROVIDERS_CFG } = await import("../gw/providers.mjs");
-  const prevKey = PROVIDERS_CFG.providers.deepseek.apiKey;
-  PROVIDERS_CFG.providers.deepseek.apiKey = "sk-fixture-mig9";
-  try {
-    const brief = providerBrief();
-    const ds = brief.find((p) => p.id === "deepseek");
-    assert.ok(ds, "配置了 Key 的选单应仍列出 DeepSeek");
-    assert.equal(ds.noAcpKeyChannel, true, "DeepSeek 应标无通道");
-    const ag = brief.find((p) => p.id === "antigravity");
-    assert.equal(ag.noAcpKeyChannel, false);
-  } finally {
-    PROVIDERS_CFG.providers.deepseek.apiKey = prevKey;
-  }
-  const fe = fs.readFileSync(path.join(ROOT, "gateway", "web", "app", "12-model-caps.js"), "utf8");
-  assert.match(fe, /noAcpKeyChannel/, "前端选单应读 noAcpKeyChannel 标注");
-  assert.match(fe, /在 Antigravity 下暂不支持/);
+test("MIG-9：收敛后 providerBrief 仅列官方 / Gemini 接口且均可走 ACP", async () => {
+  const brief = providerBrief();
+  assert.ok(brief.some((p) => p.id === "antigravity"));
+  assert.ok(brief.every((p) => p.noAcpKeyChannel === false), "收敛后列出的接口均走官方或 Gemini 协议");
 });
 
-test("MIG-9 源码：startRun 在 ACP 分支发消息前拦截无通道厂商，给出 protocol:gemini 指引", () => {
+test("MIG-9 源码：startRun 在 ACP 分支发消息前仍保留无通道防御拦截", () => {
   const run = fs.readFileSync(path.join(ROOT, "gateway", "gw", "run.mjs"), "utf8");
   assert.match(run, /hasAcpKeyChannel/);
   assert.match(run, /protocol:\\"gemini\\"/, "拦截文案应给出声明 protocol:\"gemini\" 的指引");

@@ -9,7 +9,7 @@ import path from "node:path";
 import { CFG, log, tz } from "./config.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
-import { PROVIDER, isSelectableProvider, providerById } from "./providers.mjs";
+import { PROVIDER, isLegacyRetiredProvider, isSelectableProvider, providerById } from "./providers.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { cachedModels, effortLevelsOf, normEffort } from "./models.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
@@ -66,9 +66,9 @@ onShutdown("会话模型", flushSessModel);   // 退出流程 runShutdown() 会�
 export function migrateHiddenSessionPins() {
   const moved = [];
   for (const [sid, r] of Object.entries(DB)) {
-    const p = r && typeof r.provider === "string" && r.provider ? providerById(r.provider) : null;
-    if (r?.provider !== "local" && (!p || p.group !== "claude")) continue;
-    log(`[厂商] 纯 Antigravity 模式：会话 ${sid} 钉在旧预设 ${r.provider} 上，不可用，已自动切回 antigravity`);
+    if (!r || typeof r.provider !== "string" || !r.provider) continue;
+    if (!isLegacyRetiredProvider(r.provider)) continue;
+    log(`[厂商] 旧接口 "${r.provider}" 已下线：会话 ${sid} 已自动切回 antigravity`);
     DB[sid] = { ...r, provider: "antigravity", model: r.model != null ? "" : null };
     moved.push(sid);
   }
@@ -93,11 +93,16 @@ export function forgetSessModel(sid) {
   return false;
 }
 
-/** 这个会话记下的选择；没记过、或记的那家已经不在了，返回 null */
+/** 这个会话记下的选择；没记过、或记的那家已经不在了，返回 null（已下线旧接口按需自动迁回 antigravity） */
 export function sessModel(sid) {
-  ensureMigrated();   // F-G4-3：首次读记录时把钉在 Claude 预置的旧会话迁回 antigravity
+  ensureMigrated();   // F-G4-3：首次读记录时把钉在旧接口的会话迁回 antigravity
   const r = sid && DB[sid];
   if (!r) return null;
+  if (typeof r.provider === "string" && isLegacyRetiredProvider(r.provider)) {
+    DB[sid] = { ...r, provider: "antigravity", model: r.model != null ? "" : null };
+    save();
+    return DB[sid];
+  }
   if (r.model != null && !providerById(r.provider)) return null;
   return r;
 }
@@ -105,7 +110,7 @@ export function sessModel(sid) {
 export function sessLostProvider(sid) {
   ensureMigrated();
   const r = sid && DB[sid];
-  return r && r.model != null && typeof r.provider === "string" && r.provider && !providerById(r.provider) ? r.provider : "";
+  return r && r.model != null && typeof r.provider === "string" && r.provider && !isLegacyRetiredProvider(r.provider) && !providerById(r.provider) ? r.provider : "";
 }
 /** 这个会话用哪家：钉了模型就是记下的那家，否则全局生效的那家 */
 export function sessProvider(sid) {

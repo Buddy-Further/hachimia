@@ -63,30 +63,29 @@ test("MIG-10：导入时旧配置的 active（anthropic-key）已迁回 antigrav
   assert.equal(disk.providers["anthropic-key"].apiKey, "sk-fake-test", "迁移只改 active，不得动旧厂商的密钥");
 });
 
-test("MIG-10：agy-only 下 isProviderVisible 对 group=claude 的预置一律隐藏", async () => {
-  assert.equal(prov.isProviderVisible("anthropic", { group: "claude", login: true }), false,
-    "Claude 账户登录预置应隐藏");
-  assert.equal(prov.isProviderVisible("anthropic-key", { group: "claude", apiKey: "sk-fake-test" }), false,
-    "存过 key 的 anthropic-key 也应隐藏（以前有 key 就放行是本项的 bug）");
+test("MIG-10：收敛后 isProviderVisible 只允许官方 Antigravity 与 Gemini 接口", async () => {
+  assert.equal(prov.isProviderVisible("anthropic", { group: "claude", login: true }), false);
+  assert.equal(prov.isProviderVisible("anthropic-key", { group: "claude", apiKey: "sk-fake-test" }), false);
+  assert.equal(prov.isProviderVisible("deepseek", { group: "third", apiKey: "sk-x" }), false);
   assert.equal(prov.isProviderVisible("antigravity", { group: "antigravity", login: true }), true);
-  assert.equal(prov.isProviderVisible("deepseek", { group: "third", apiKey: "sk-x" }), true,
-    "有 key 的第三方厂商仍可见");
-  assert.equal(prov.isProviderVisible("deepseek", { group: "third" }), false, "无 key 的第三方仍隐藏（旧行为不变）");
+  assert.equal(prov.isProviderVisible("gemini-key", { group: "antigravity" }), true);
+  assert.equal(prov.isProviderVisible("gemini-custom", { group: "antigravity", custom: true }), true);
 });
 
-test("MIG-10：/api/providers 不列 Claude 预置，并带 migratedFrom 供界面提示", async () => {
+test("MIG-10：/api/providers 不列已下线预置，并带 migratedFrom 供界面提示", async () => {
   const { srv, call } = await serve(prov.routeProviders);
   try {
     const r = await call("/api/providers");
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const ids = (r.body.providers || []).map((p) => p.id);
-    assert.ok(!ids.includes("anthropic") && !ids.includes("anthropic-key"),
-      "列表里不得再有 Claude 预置：" + ids.join(","));
+    for (const gone of ["anthropic", "anthropic-key", "deepseek", "antigravity-adc"]) {
+      assert.ok(!ids.includes(gone), "列表里不得再有已下线预置：" + ids.join(","));
+    }
     assert.equal(r.body.migratedFrom, "anthropic-key", "回执应带 migratedFrom，界面据此提示用户");
   } finally { srv.close(); }
 });
 
-test("MIG-10：设置接口拒绝切到 Claude 预置；applyProvider 把 SETTINGS.provider 指着的 Claude 也迁回", async () => {
+test("MIG-10：设置接口拒绝切到已下线接口；applyProvider 把 SETTINGS.provider 指着的旧接口迁回", async () => {
   const { routeSettings } = await import("../gw/settings.mjs");
   const { srv, call } = await serve(routeSettings);
   try {
@@ -96,14 +95,16 @@ test("MIG-10：设置接口拒绝切到 Claude 预置；applyProvider 把 SETTIN
     const r2 = await call("/api/settings", { provider: "anthropic-key" });
     assert.equal(r2.status, 400, "切到 anthropic-key 也应被拒绝");
     const r3 = await call("/api/settings", { provider: "deepseek" });
-    assert.equal(r3.status, 200, "切到第三方厂商不应被这项拦住：" + JSON.stringify(r3.body));
+    assert.equal(r3.status, 400, "已下线的第三方预设 deepseek 也应被拒绝");
+    const r4 = await call("/api/settings", { provider: "gemini-key" });
+    assert.equal(r4.status, 200, "切到官方 Gemini Key 不应被拦：" + JSON.stringify(r4.body));
   } finally { srv.close(); }
-  // SETTINGS.provider 被上面切到 deepseek；改指 anthropic 再 applyProvider，应迁回 antigravity 并落盘
+  // SETTINGS.provider 被切到 gemini-key；改指 anthropic 再 applyProvider，应迁回 antigravity 并落盘
   SETTINGS.provider = "anthropic";
   prov.applyProvider();
-  assert.equal(prov.PROVIDER.id, "antigravity", "applyProvider 应把 Claude 预置迁回 antigravity");
+  assert.equal(prov.PROVIDER.id, "antigravity", "applyProvider 应把旧接口迁回 antigravity");
   assert.equal(prov.PROVIDER_MIGRATED_FROM, "anthropic");
-  assert.equal(SETTINGS.provider, null, "SETTINGS.provider 里的 Claude 选择应被清掉");
+  assert.equal(SETTINGS.provider, null, "SETTINGS.provider 里的旧接口选择应被清掉");
   const disk = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"));
   assert.ok(!disk.provider || disk.provider !== "anthropic", "迁移应落盘到设置文件");
   SETTINGS.provider = null;

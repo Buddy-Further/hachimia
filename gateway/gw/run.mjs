@@ -2,7 +2,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { CFG, LAST_LANG, PATHS, log, tr, tz, permModeAction } from "./config.mjs";
 import { SETTINGS, capList, settingsDiskCheck } from "./settings-store.mjs";
-import { PERM_MODES, PROVIDER, acpAuthType, billAfterRun, hasAcpKeyChannel, hasAdcCredentials, keyOf, noteTokenDelta, providerById, providersDiskCheck } from "./providers.mjs";
+import { PERM_MODES, PROVIDER, acpAuthType, hasAcpKeyChannel, isLegacyRetiredProvider, keyOf, noteTokenDelta, providerById, providersDiskCheck } from "./providers.mjs";
 import { compactLineOf, defaultAcpCompactLine, effortLevelsOf, fetchModels, learnWindow, modelsCached, normEffort } from "./models.mjs";
 import { agyEnv, currentModelInfo, safeModePerm, syncAgySettings } from "./claude.mjs";
 import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpToolAllowed, isAcpToolDisallowed, runAcpTurn, stopAcpBgTask } from "./acp.mjs";
@@ -116,14 +116,12 @@ export function collectAddDirs(cwd, item, P) {
   return out;
 }
 
-const isLegacyHiddenProvider = (id) => typeof id === "string" && !!id && (id === "local" || providerById(id)?.group === "claude");
-
 export function pickProvider(item) {
   // 跟的那条被撤销了也照样接上车道上首条跑出来的会话（#120-1），不然会另起一个会话
   const sid0 = sidForItem(item);
   const pdef0 = projectDefaults(item.projectId ? projectById(item.projectId) : projectOfDir(cwdPath(cwdOf(item, sid0))));
   const rec0 = sessModel(sid0);
-  const resolveItemProv = (id) => (isLegacyHiddenProvider(id) ? providerById("antigravity") : (id && providerById(id)));
+  const resolveItemProv = (id) => (isLegacyRetiredProvider(id) ? providerById("antigravity") : (id && providerById(id)));
   return { sid0, pdef0, P: resolveItemProv(item.provider)
     || resolveItemProv(item.pin && item.pin.provider)
     || (rec0 && rec0.model != null ? sessProvider(sid0) : null)
@@ -290,7 +288,7 @@ export function promptLogLine(message, isCmd) {
  *  pickProvider 找不到指定的那家会一路退到全局默认——全局可能是订阅账户，会话内容、交给它的材料就换了一家发出去。
  *  顺序同 pickProvider：定时任务指定的 → 新会话首条带来的 → 会话钉的 → 项目默认 */
 export function lostProvider(item, sid0, pdef0) {
-  const gone = (id) => typeof id === "string" && id && !isLegacyHiddenProvider(id) && !providerById(id);
+  const gone = (id) => typeof id === "string" && id && !isLegacyRetiredProvider(id) && !providerById(id);
   if (item.provider) return gone(item.provider) ? tz("指定的接口「{id}」不存在，这一轮没有发出去。", { id: item.provider }) : "";
   if (item.pin && item.pin.provider) return gone(item.pin.provider) ? tz("指定的接口「{id}」不存在，这一轮没有发出去。", { id: item.pin.provider }) : "";
   const s = sessLostProvider(sid0);
@@ -316,7 +314,7 @@ export function noteAcpInit(run, sessionId, item = null) {
   if (item?.pin && !run.pinSaved) {
     run.pinSaved = true;
     let pin = item.pin;
-    if (pin.provider && (pin.provider === "local" || providerById(pin.provider)?.group === "claude")) {
+    if (pin.provider && isLegacyRetiredProvider(pin.provider)) {
       pin = { ...pin, provider: "antigravity", model: pin.model != null ? "" : null };
     }
     setSessModel(sessionId, pin, item.projectId);
@@ -354,13 +352,6 @@ export function acpAutoCompactLine(ctxWin, p) {
 /** /autocompact 设线后“立即触发”适用的厂商：纯 agy 模式下全部适用 */
 export function autocompactImmediateApplies(P) {
   return !!P;
-}
-
-/** ADC 厂商发 ACP 轮次前的前置检查（MIG-11）：缺凭据时直接报错并给出
- *  gcloud 指引，不等首轮 agy 报原文错。返回 "" 表示放行。 */
-export function adcMissingError(P) {
-  if (!P || !(P.authType === "agent-platform" || P.authStyle === "adc")) return "";
-  return hasAdcCredentials() ? "" : tz("没有找到 Google Cloud ADC 凭据（Application Default Credentials）。请先在终端运行 gcloud auth application-default login 登录，再回来选 ADC。");
 }
 
 /** C5-2：把 ACP 轮的 usage_update.size（即 acpRes.usage.context_window）喂给 learnWindow。
@@ -443,10 +434,6 @@ export async function startRun(item) {
     emit({ type: "error", message: tr(LAST_LANG, lost) });
     return endRun(run, { failed: true });
   }
-  if (P.endpointLost) {
-    emit({ type: "error", message: tr(LAST_LANG, tz("{name} 原来选的线路「{ep}」已经不在了。请到设置里重选线路，并重新填这条线路的密钥。", { name: P.label || P.id, ep: P.endpointLost })) });
-    return endRun(run, { failed: true });
-  }
   if (!KEY && !P.login) {
     emit({ type: "error", message: tr(LAST_LANG, tz("未配置 API 密钥。请在设置里填入 {name} 的密钥。", { name: P.label || P.id })) });
     return endRun(run, { failed: true });
@@ -498,12 +485,6 @@ export async function startRun(item) {
   run.permMode = permMode;
 
   // ── hachimia: Antigravity CLI (`agy acp`) JSON-RPC 2.0 通道 ──
-  // MIG-11：ADC 厂商发轮次前先查凭据文件，缺失时前置报错（不等首轮 agy 原文报错）
-  const adcErr = adcMissingError(P);
-  if (adcErr) {
-    emit({ type: "error", message: tr(LAST_LANG, adcErr) });
-    return endRun(run, { failed: true, finalText: tr(LAST_LANG, adcErr) });
-  }
   const isCmd = message.trim().startsWith("/");
   // C-01：与 Claude 分支对齐的起轮前安全门禁
   if (isSessionRewinding(run.sessionId)) {
@@ -866,7 +847,6 @@ export async function startRun(item) {
       if (iTok > 0 || oTok > 0 || cTok > 0) noteTokenDelta(P.id, { i: iTok, o: oTok, c: cTok });
     }
     if (P.login) refreshAgyQuotaSoon();
-    else billAfterRun(P.id);
   }
   // C-01 + W3-F4：首轮正常答完后在后台自动起标题（含展开后的自定义常用指令）
   if (!isSlashCmd && !run.auto && !run.sched && acpRes.ok && !run.aborted && run.sessionId) {

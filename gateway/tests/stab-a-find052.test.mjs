@@ -17,12 +17,12 @@ fs.writeFileSync(PATHS.settings, JSON.stringify({
 
 const cache = path.join(CFG.home, ".cache");
 fs.mkdirSync(cache, { recursive: true });
-const keyFiles = ["ccapp-key", "ccapp-key-custom-1", "ccapp-key-term-custom-1", "ccapp-key-custom-2", "ccapp-key-term-custom-2"];
+const keyFiles = ["ccapp-key", "ccapp-key-gemini-custom", "ccapp-key-term-gemini-custom", "ccapp-key-gemini-key", "ccapp-key-term-gemini-key"];
 for (const f of keyFiles) fs.writeFileSync(path.join(cache, f), "KEY-" + f);
 
-fs.writeFileSync(path.join(CFG.home, "ccapp-providers.json"), JSON.stringify({ active: "custom-1", providers: {
-  "custom-1": { label: "a", baseUrl: "https://a.example", apiKey: "K1" },
-  "custom-2": { label: "b", baseUrl: "https://b.example", apiKey: "K2" },
+fs.writeFileSync(path.join(CFG.home, "ccapp-providers.json"), JSON.stringify({ active: "gemini-custom", providers: {
+  "gemini-custom": { baseUrl: "https://a.example", apiKey: "K1" },
+  "gemini-key": { apiKey: "K2" },
 } }));
 
 const { routeSettings } = await import("../gw/settings.mjs");
@@ -71,23 +71,23 @@ test("POST /api/settings 的 settings 回执也不带未知字段", async (t) =>
 });
 
 test("删除非当前接口：只清它自己的密钥缓存，当前那家的不动", async (t) => {
-  assert.equal(PROVIDER.id, "custom-1");
+  assert.equal(PROVIDER.id, "gemini-custom");
   const { srv, call } = await serve(routeProviders);
   t.after(() => srv.close());
-  const r = await call("/api/providers/delete", { id: "custom-2" });
+  const r = await call("/api/providers/delete", { id: "gemini-key" });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.ok(!fs.existsSync(path.join(cache, "ccapp-key-custom-2")));
-  assert.ok(!fs.existsSync(path.join(cache, "ccapp-key-term-custom-2")));
+  assert.ok(!fs.existsSync(path.join(cache, "ccapp-key-gemini-key")));
+  assert.ok(!fs.existsSync(path.join(cache, "ccapp-key-term-gemini-key")));
   assert.ok(fs.existsSync(path.join(cache, "ccapp-key")), "当前那家的密钥缓存不能被误删");
-  assert.ok(fs.existsSync(path.join(cache, "ccapp-key-custom-1")));
+  assert.ok(fs.existsSync(path.join(cache, "ccapp-key-gemini-custom")));
 });
 
 test("删除当前接口：当前密钥缓存与它自己那份都清掉", async (t) => {
   const { srv, call } = await serve(routeProviders);
   t.after(() => srv.close());
-  const r = await call("/api/providers/delete", { id: "custom-1" });
+  const r = await call("/api/providers/delete", { id: "gemini-custom" });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.ok(!fs.existsSync(path.join(cache, "ccapp-key")), "当前那家的密钥缓存要清掉");
-  assert.ok(!fs.existsSync(path.join(cache, "ccapp-key-custom-1")));
-  assert.ok(!fs.existsSync(path.join(cache, "ccapp-key-term-custom-1")));
+  assert.ok(!fs.existsSync(path.join(cache, "ccapp-key-gemini-custom")));
+  assert.ok(!fs.existsSync(path.join(cache, "ccapp-key-term-gemini-custom")));
 });

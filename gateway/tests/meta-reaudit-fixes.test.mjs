@@ -244,9 +244,7 @@ test("P1/P2 前端修复：能力页 #btn-refresh-mcp 解析 agy 表格与空态
   assert.match(s10b, /ST\.picks \|\|= new Set\(\)/);
 
   const s09 = fs.readFileSync(path.join(ROOT, "gateway/web/app/09-settings.js"), "utf8");
-  const s11 = fs.readFileSync(path.join(ROOT, "gateway/web/app/11-usage.js"), "utf8");
-  assert.match(s09, /p\.noAcpKeyChannel/);
-  assert.match(s11, /p\.noAcpKeyChannel/);
+  assert.match(s09, /id="cc-base"/);
 
   const st = fs.readFileSync(path.join(ROOT, "android/assets/bin/cccodroid-selftest"), "utf8");
   assert.match(st, /CCAPP_LOADER_BIN\/which/);

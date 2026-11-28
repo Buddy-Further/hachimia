@@ -29,7 +29,7 @@ test("D-10 换厂商清掉 effort（连同 model / titleModel）", async (t) => 
   const had = fs.existsSync(PATHS.settings);
   const before = had ? fs.readFileSync(PATHS.settings, "utf8") : null;
   fs.mkdirSync(path.dirname(PATHS.settings), { recursive: true });
-  fs.writeFileSync(PATHS.settings, JSON.stringify({ provider: "deepseek", model: "deepseek-flash", effort: "high", titleModel: "deepseek-flash", permMigrated: 1 }, null, 2));
+  fs.writeFileSync(PATHS.settings, JSON.stringify({ provider: "gemini-key", model: "gemini-3.8-flash", effort: "high", titleModel: "gemini-3.8-flash", permMigrated: 1 }, null, 2));
   const { routeSettings } = await import("../gw/settings.mjs");
   const { srv, call } = await serve(routeSettings);
   t.after(() => {

@@ -5,31 +5,23 @@ import assert from "node:assert/strict";
 import { fetchModels, cachedModels } from "../gw/models.mjs";
 
 const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
-let catGate, catDone = false, listReply = () => json({ data: [{ id: "m1" }, { id: "m9" }] });   // m9 没窗口：让目录去载入
-const catReady = new Promise((r) => { catGate = r; });
+let listReply = () => json({ data: [{ id: "m1" }, { id: "m9" }] });
 const orig = globalThis.fetch;
 globalThis.fetch = async (u) => {
   const s = String(u);
-  if (s.includes("models.dev")) { await catReady; catDone = true; return json({ other: { models: { m1: { limit: { context: 1048576, output: 8000 } } } } }); }
   if (s.startsWith("https://fixture.example/")) return listReply(s);
   throw new Error("fixture: unexpected fetch " + s);
 };
-after(() => { globalThis.fetch = orig; catGate(); });
+after(() => { globalThis.fetch = orig; });
 
-test("04-001 用户声明的窗口优先：公共目录载入前后都是 128k，不被同名目录的 1M 盖掉", async () => {
-  const p = { id: "custom-m0520a", custom: true, baseUrl: "https://fixture.example/v1", modelsUrl: "https://fixture.example/v1/models", modelsAuth: "none", contextWindow: 131072, defaultModel: "m1" };
+test("04-001 用户声明的窗口优先：只填 id 时补用户声明的 contextWindow，不访问 models.dev", async () => {
+  const p = { id: "gemini-custom", custom: true, baseUrl: "https://fixture.example/v1", modelsUrl: "https://fixture.example/v1beta/models", modelsAuth: "none", contextWindow: 131072, defaultModel: "m1" };
   const a = await fetchModels(true, p);
   assert.equal(a.find((m) => m.id === "m1").context_window, 131072);
-  catGate();
-  const t0 = Date.now(); while (!catDone && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 10));
-  assert.ok(catDone, "目录得真的载入过，这条才有意义");
-  await new Promise((r) => setTimeout(r, 50));
-  const b = await fetchModels(true, p);
-  assert.equal(b.find((m) => m.id === "m1").context_window, 131072);
 });
 
 test("04-002 同一配置两次刷新重叠、先发的后回来：缓存留后发起的那次", async () => {
-  const p = { id: "custom-m0520b", custom: true, baseUrl: "https://fixture.example/v1", modelsUrl: "https://fixture.example/v1/models", modelsAuth: "none" };
+  const p = { id: "gemini-custom", custom: true, baseUrl: "https://fixture.example/v1", modelsUrl: "https://fixture.example/v1beta/models", modelsAuth: "none" };
   let n = 0;
   listReply = async () => {
     const mine = ++n;

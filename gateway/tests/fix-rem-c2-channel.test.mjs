@@ -102,8 +102,8 @@ test("C2-rem：acpAuthType 对 protocol:'gemini' 的自定义厂商返回 gemini
   const { acpAuthType, providerById } = await import("../gw/providers.mjs");
   assert.equal(acpAuthType(geminiProxy), "gemini-api-key", "声明 Gemini 协议的自定义厂商应按 Gemini 认证");
   assert.equal(acpAuthType(bearerNoProtocol), "custom-9-api-key", "无声明的自定义厂商仍用自己的 api-key 类型");
-  assert.equal(acpAuthType(providerById("deepseek")), "deepseek-api-key", "预置第三方厂商不受影响");
   assert.equal(acpAuthType(providerById("gemini-key")), "gemini-api-key", "真 Gemini 厂商不变");
+  assert.equal(acpAuthType(providerById("gemini-custom")), "gemini-api-key", "内置自定义 Gemini 厂商按 Gemini 认证");
 });
 
 // ── ACP 路由：纯 agy 下所有有效厂商均走 ACP，且 protocol:"gemini" 具备有效通道 ──
@@ -114,8 +114,7 @@ test("C2-rem：protocol:'gemini' 走 ACP 且具备有效通道", async () => {
   assert.equal(hasAcpKeyChannel(bearerNoProtocol), false);
 });
 
-// ── 持久化：upsertProvider 须接受并存下 protocol:"gemini"，非 gemini 值不存 ──
-// 配置是模块加载时读的：子进程里用自己的临时 home 跑（同 a0610-main-providers.test.mjs 的做法）。
+// ── 持久化：gemini-custom 保存走 Gemini 通道；动态 custom-* / 未知 id 拒绝 ──
 const GW = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "gw");
 const ROOT = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "fix-rem-c2-"));
 let seq = 0;
@@ -129,21 +128,18 @@ function scenario(files, code) {
   return { rc: r.status, out: r.stdout.trim().split("\n").pop(), err: r.stderr, home };
 }
 
-test("C2-rem：upsertProvider 保存 protocol:'gemini' 后落盘、重载后仍生效且 ACP 映射为 gemini-api-key", () => {
-  const r = scenario({}, `const s = P.upsertProvider("", { baseUrl: "https://gemini-proxy.example.com", apiKey: "sk-test-fixture-gemini-proxy", label: "my gemini proxy", protocol: "gemini", defaultModel: "gemini-3.8-flash" });
+test("C2-rem：upsertProvider 保存 gemini-custom 后落盘、重载后仍生效且 ACP 映射为 gemini-api-key", () => {
+  const r = scenario({}, `const s = P.upsertProvider("gemini-custom", { baseUrl: "https://gemini-proxy.example.com", apiKey: "sk-test-fixture-gemini-proxy", defaultModel: "gemini-3.8-flash" });
     const disk = JSON.parse(fs.readFileSync(process.env.CCAPP_HOME + "/ccapp-providers.json", "utf8"));
     const v = P.PROVIDERS_CFG.providers[s.id];
     console.log(JSON.stringify({ ok: s.ok, id: s.id, diskProtocol: disk.providers[s.id] && disk.providers[s.id].protocol, viewProtocol: s.provider && s.provider.protocol, acp: P.acpAuthType(v) }));`);
   assert.equal(r.rc, 0, r.err);
-  assert.deepEqual(JSON.parse(r.out), { ok: true, id: "custom-1", diskProtocol: "gemini", viewProtocol: "gemini", acp: "gemini-api-key" });
+  assert.deepEqual(JSON.parse(r.out), { ok: true, id: "gemini-custom", diskProtocol: "gemini", viewProtocol: "gemini", acp: "gemini-api-key" });
 });
 
-test("C2-rem：upsertProvider 不存 protocol 的非 gemini 值（'anthropic' / 空串都不落盘）", () => {
-  for (const proto of ["anthropic", ""]) {
-    const r = scenario({}, `const s = P.upsertProvider("", { baseUrl: "https://proxy.example.com", apiKey: "sk-test-fixture-k", label: "p", protocol: ${JSON.stringify(proto)} });
-      const disk = JSON.parse(fs.readFileSync(process.env.CCAPP_HOME + "/ccapp-providers.json", "utf8"));
-      console.log(JSON.stringify({ ok: s.ok, hasProtocol: disk.providers[s.id] && ("protocol" in disk.providers[s.id]) }));`);
-    assert.equal(r.rc, 0, r.err);
-    assert.deepEqual(JSON.parse(r.out), { ok: true, hasProtocol: false }, "protocol=" + JSON.stringify(proto) + " 不得落盘");
-  }
+test("C2-rem：不再接受新建动态自定义接口（id='' 返回 unknown_provider）", () => {
+  const r = scenario({}, `const s = P.upsertProvider("", { baseUrl: "https://proxy.example.com", apiKey: "sk-test-fixture-k", label: "p" });
+    console.log(JSON.stringify({ ok: !!s.ok, error: s.error }));`);
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(JSON.parse(r.out), { ok: false, error: "unknown_provider" });
 });

@@ -68,3 +68,13 @@ test("定时任务指定的接口删了：到点跳过并通知，不换成全�
     assert.match(last.msg, /接口已经删掉了/);
   } finally { S.DB.tasks = S.DB.tasks.filter((x) => x !== t); }
 });
+
+test("已下线的旧预设与旧自定义 id 会平滑迁回 antigravity（不 409），但未知拼写仍 409 拦截", async () => {
+  for (const retired of ["deepseek", "anthropic", "antigravity-adc", "custom-1"]) {
+    const sid = session();
+    setSessModel(sid, { model: "legacy-model", provider: retired });
+    assert.equal(sessLostProvider(sid), "", `${retired} 应已平滑迁移而非报错`);
+    assert.equal(lostProvider({ sessionId: sid }, sid, {}), "");
+    clearSessModel(sid);
+  }
+});

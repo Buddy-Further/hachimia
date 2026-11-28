@@ -27,20 +27,17 @@ after(() => {
   } catch {}
 });
 
-// ── C1（P0）：agyEnv 不得把非登录第三方厂商的 key 注入为 GEMINI_API_KEY ──
-test("C1：带 key 的 DeepSeek 不得被注入为 GEMINI_API_KEY / GOOGLE_GEMINI_BASE_URL", async () => {
+// ── C1（P0）：agyEnv 不得把非 Gemini bearer 厂商的 key 注入为 GEMINI_API_KEY ──
+test("C1：非 Gemini 协议的 bearer/x-api-key 对象不得被注入为 GEMINI_API_KEY / GOOGLE_GEMINI_BASE_URL", async () => {
   const { agyEnv } = await import("../gw/claude.mjs");
-  const { providerById, keyOf } = await import("../gw/providers.mjs");
-  // 用字面量对象带 key（GLM 不是生效厂商，keyOf 直接读对象上的 key；绝不在共用池 home 里给预置存真 key，
-  // 那会改掉别的测试文件看到的 isProviderVisible）
-  const glm = { ...providerById("glm"), apiKey: "sk-test-fixture-glm-key" };
+  const { keyOf } = await import("../gw/providers.mjs");
+  const glm = { id: "glm", authStyle: "bearer", baseUrl: "https://open.bigmodel.cn/api/anthropic", apiKey: "sk-test-fixture-glm-key" };
   assert.equal(String(keyOf(glm) || "").length > 0, true);
   writeAgySettings({ theme: "dark" });
   const env = agyEnv({ provider: glm });
   assert.equal(env.GEMINI_API_KEY, undefined, "GLM 的 key 不得冒充 Gemini key");
   assert.equal(env.GOOGLE_GEMINI_BASE_URL, undefined, "GLM 的 baseUrl 不得冒充 Gemini 端点");
-  // DeepSeek 同款（字面量对象，不写配置）
-  const ds = { ...providerById("deepseek"), apiKey: "sk-test-fixture-deepseek-key" };
+  const ds = { id: "deepseek", authStyle: "bearer", baseUrl: "https://api.deepseek.com/anthropic", apiKey: "sk-test-fixture-deepseek-key" };
   const envDs = agyEnv({ provider: ds });
   assert.equal(envDs.GEMINI_API_KEY, undefined, "DeepSeek 的 key 不得冒充 Gemini key");
   assert.equal(envDs.GOOGLE_GEMINI_BASE_URL, undefined, "DeepSeek 的 baseUrl 不得冒充 Gemini 端点");

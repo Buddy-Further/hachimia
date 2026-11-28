@@ -146,9 +146,7 @@ test("B1 症状：项目默认钉 anthropic 的会话迁移后能看到 Gemini 4
   dropModelCache();
   process.env.AGY_MODELS_MODE = "full";
   try {
-    // 迁移前：这个项目默认的那家是 anthropic，清单 0 个 Gemini（T4 的机制）
-    const before = await fetchModels(true, prov.providerById("anthropic"));
-    assert.equal(g4(before).length, 0, "迁移前该项目默认看到的清单应 0 个 Gemini");
+    assert.equal(prov.providerById("anthropic"), null, "anthropic 预置已下线");
     // 迁移后（上一测试已迁）：无会话钉选时回落到项目默认 antigravity，live 清单 7 个 Gemini 4
     assert.equal(effectiveModel("", "proj-g4-old").provider, "antigravity", "迁移后回落到项目默认应是 antigravity");
     assert.equal(pickProvider({ projectId: "proj-g4-old" }).P.id, "antigravity", "run.mjs pickProvider 也应走到 antigravity（审查证据链第 3 点）");

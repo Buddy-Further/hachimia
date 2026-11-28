@@ -176,7 +176,7 @@ test("B01 一家正在跑时改它的地址或密钥被拒；只改默认型号�
   const { routeProviders } = await import("../gw/providers.mjs");
   const { RUNS } = await import("../gw/runs.mjs");
   const go = await serve(routeProviders);
-  const c = await go("/api/providers/save", { label: "B01", baseUrl: "https://a.invalid", apiKey: "old-key-fixture", defaultModel: "m1" });
+  const c = await go("/api/providers/save", { id: "gemini-custom", baseUrl: "https://a.invalid", apiKey: "old-key-fixture", defaultModel: "m1" });
   assert.equal(c.status, 200, JSON.stringify(c.body));
   RUNS.set("b01-run", { provider: c.body.id, ended: false });
   try {
@@ -237,17 +237,18 @@ test("B16/B17 一次性任务到点排队：计时不把它当过期关掉；排
   assert.ok(S.runlog().some((r) => r.taskId === "b17" && /被关掉或删了/.test(r.msg)));
 });
 
-test("B19 全局是第三方、某个会话单独用官方账户在跑：不许退出登录", async (t) => {
+test("B19 全局是 API 接口、某个会话单独用订阅登录账户在跑：不许退出登录", async (t) => {
   const { routeLogin } = await import("../gw/login.mjs");
   const { RUNS } = await import("../gw/runs.mjs");
   const { providerById } = await import("../gw/providers.mjs");
-  const login = ["anthropic", "claude"].map((id) => providerById(id)).find((p) => p && p.login);
-  assert.ok(login, "找到官方账户那家");
+  const login = providerById("antigravity");
+  assert.ok(login && login.login, "找到官方登录账户那家");
   const { routeProviders, applyProvider } = await import("../gw/providers.mjs");
   const { SETTINGS } = await import("../gw/settings-store.mjs");
-  // 全局切到一家第三方（用 Key 的），只让那个会话单独用官方账户
+  // 全局切到自定义 Gemini API 接口，只让那个会话单独用官方登录账户
   const pg = await serve(routeProviders);
-  const c = await pg("/api/providers/save", { label: "B19", baseUrl: "https://b19.invalid", apiKey: "k-fixture" });
+  const c = await pg("/api/providers/save", { id: "gemini-custom", baseUrl: "https://b19.invalid", apiKey: "k-fixture", defaultModel: "m-b19" });
+  assert.equal(c.body.ok, true, JSON.stringify(c.body));
   const was = SETTINGS.provider; SETTINGS.provider = c.body.id; applyProvider();
   t.after(() => { SETTINGS.provider = was; applyProvider(); });
   const go = await serve(routeLogin);

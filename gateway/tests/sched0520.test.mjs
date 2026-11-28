@@ -19,10 +19,10 @@ const { RUNS, maxParallel } = await import("../gw/runs.mjs");
 
 const srv = http.createServer(async (req, res) => { const u = new URL(req.url, "http://x"); await routeProviders(req, res, u, u.pathname); });
 await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
-const api = await (await fetch(`http://127.0.0.1:${srv.address().port}/api/providers/save`, { method: "POST", body: JSON.stringify({ label: "S0520", baseUrl: "https://s0520.invalid", apiKey: "k-fixture", defaultModel: "m" }) })).json();
+const api = await (await fetch(`http://127.0.0.1:${srv.address().port}/api/providers/save`, { method: "POST", body: JSON.stringify({ id: "gemini-custom", baseUrl: "https://s0520.invalid", apiKey: "k-fixture", defaultModel: "m" }) })).json();
 const dir = path.join(CFG.workspace, "s0520proj"); fs.mkdirSync(dir, { recursive: true });
 PROJECTS.push({ id: "s0520p", name: "s0520", path: dir, model: "", effort: "", perm: "", provider: api.id });
-// 并行占满：入队的条目只留在队列里，不会真起 claude
+// 并行占满：入队的条目只留在队列里，不会真起 agy
 const fake = [];
 for (let i = 0; i < maxParallel(); i++) { const id = "s0520-busy" + i; fake.push(id); RUNS.set(id, { id, text: "", startedAt: Date.now(), log: [], idle: false, ended: false, lane: "x:" + i }); }
 const allow0 = S.DB.allowLogin;
@@ -36,7 +36,7 @@ const mk = (id, sid) => { const t = { id, name: id, prompt: "做事", on: true, 
 const drop = (t, it) => { if (it && QUEUE.includes(it)) QUEUE.splice(QUEUE.indexOf(it), 1); S.DB.tasks.splice(S.DB.tasks.indexOf(t), 1); };
 
 test("前提：官方账户没填 Key 是订阅登录，项目默认那家不是", () => {
-  assert.equal(isLoginMode(providerById("anthropic")), true);
+  assert.equal(isLoginMode(providerById("antigravity")), true);
   assert.equal(isLoginMode(providerById(api.id)), false);
 });
 
@@ -51,7 +51,7 @@ const realSid = () => {
 
 test("会话钉了官方账户、项目默认 API：没许可就跳过，许可了才入队", async () => {
   const sid = realSid();
-  setSessModel(sid, { provider: "anthropic" });
+  setSessModel(sid, { provider: "antigravity" });
   S.DB.allowLogin = false;
   const t = mk("s0520-a", sid);
   const it = await S.fire(t, { reason: "due" });
@@ -70,7 +70,7 @@ test("入队后会话被改钉到官方账户：开跑前再核一次，拦下",
   const it = await S.fire(t, { reason: "due" });
   assert.ok(it && QUEUE.includes(it), "走项目默认的 API：照常入队");
   assert.equal(START_GUARDS.every((g) => g(it) !== false), true, "没改钉：放行");
-  setSessModel(sid, { provider: "anthropic" });
+  setSessModel(sid, { provider: "antigravity" });
   assert.equal(START_GUARDS.every((g) => g(it) !== false), false, "改钉成订阅：拦下");
   drop(t, it);
 });

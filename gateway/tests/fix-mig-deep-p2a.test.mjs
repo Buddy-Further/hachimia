@@ -41,18 +41,18 @@ test("MIG-4：/model 清单与切换回复里未知窗口写“未知”，不�
   const { handleLocalCommand } = await import("../gw/modelcmd.mjs");
   const { upsertProvider } = await import("../gw/providers.mjs");
   const { setSessModel, sessModel } = await import("../gw/sessmodel.mjs");
-  const inline = { data: [
-    { id: "m-zero", name: "M Zero", context_window: 0 },
-    { id: "m-big", name: "M Big", context_window: 200000 },
+  const inline = { models: [
+    { name: "models/m-zero", displayName: "M Zero", context_window: 0 },
+    { name: "models/m-big", displayName: "M Big", inputTokenLimit: 200000 },
   ] };
-  const created = upsertProvider(null, {
-    label: "Fixture MIG-4", baseUrl: "https://fixture-mig4.example.invalid/anthropic",
+  const created = upsertProvider("gemini-custom", {
+    baseUrl: "https://fixture-mig4.example.invalid",
     modelsUrl: "data:application/json," + encodeURIComponent(JSON.stringify(inline)),
-    defaultModel: "m-big", fastModel: "m-big",
+    defaultModel: "m-big", fastModel: "m-big", apiKey: "fixture-only",
   });
   assert.equal(created.ok, true, JSON.stringify(created));
   const sid = crypto.randomUUID();
-  setSessModel(sid, { provider: created.id, model: "m-big" });
+  setSessModel(sid, { provider: "gemini-custom", model: "m-big" });
   let out = "";
   await handleLocalCommand("model", "", (t) => { out = t; }, sid);
   assert.ok(out.includes("未知"), "清单里未知窗口应写“未知”：" + out);
@@ -74,14 +74,14 @@ test("MIG-5：/model 子串命中多个变体时回复候选清单、不切换�
     { id: "claude-sonnet-4-6-thinking", name: "Claude Sonnet 4-6 Thinking", context_window: 200000 },
     { id: "gemini-4-neon", name: "Gemini 4 Neon", context_window: 200000 },
   ] };
-  const created = upsertProvider(null, {
-    label: "Fixture MIG-5", baseUrl: "https://fixture-mig5.example.invalid/anthropic",
+  const created = upsertProvider("gemini-custom", {
+    baseUrl: "https://fixture-mig5.example.invalid",
     modelsUrl: "data:application/json," + encodeURIComponent(JSON.stringify(inline)),
-    defaultModel: "gemini-4-neon", fastModel: "gemini-4-neon",
+    defaultModel: "gemini-4-neon", fastModel: "gemini-4-neon", apiKey: "fixture-only",
   });
   assert.equal(created.ok, true, JSON.stringify(created));
   const sid = crypto.randomUUID();
-  setSessModel(sid, { provider: created.id, model: "gemini-4-neon" });
+  setSessModel(sid, { provider: "gemini-custom", model: "gemini-4-neon" });
   let out = "";
   await handleLocalCommand("model", "sonnet", (t) => { out = t; }, sid);
   assert.ok(out.includes("claude-sonnet-4-6") && out.includes("claude-sonnet-4-6-thinking"),
@@ -143,59 +143,20 @@ test("MIG-8：protocol:gemini 与纯 agy 下厂商均适用 /autocompact 立即�
   assert.equal(autocompactImmediateApplies(null), false);
 });
 
-// ── MIG-11：ADC 凭据前置检查 ────────────────────────────────────────────
-const ADC_FILE = path.join(CFG.home, ".config", "gcloud", "application_default_credentials.json");
-function cleanAdc() {
-  try { fs.rmSync(ADC_FILE, { force: true }); } catch {}
-  delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
-}
-test("MIG-11：无 ADC 凭据时前置报错并给出 gcloud 指引；有凭据时放行", async () => {
-  cleanAdc();
-  const { hasAdcCredentials, adcCredentialsPath } = await import("../gw/providers.mjs");
-  const { adcMissingError } = await import("../gw/run.mjs");
-  assert.equal(hasAdcCredentials(), false, "无 ADC 文件时应判无凭据");
-  assert.equal(adcCredentialsPath(), "");
-  const msg = adcMissingError({ authType: "agent-platform" });
-  assert.ok(msg.includes("gcloud auth application-default login"), "缺凭据报错应给出 gcloud 指引：" + msg);
-  assert.ok(adcMissingError({ authStyle: "adc" }).includes("gcloud auth application-default login"));
-  assert.equal(adcMissingError({ authType: "oauth-personal" }), "", "非 ADC 厂商不应被 ADC 检查拦住");
-  assert.equal(adcMissingError({ authStyle: "gemini-api-key" }), "");
-  fs.mkdirSync(path.dirname(ADC_FILE), { recursive: true });
-  fs.writeFileSync(ADC_FILE, JSON.stringify({ type: "authorized_user", client_id: "x", client_secret: "y", refresh_token: "z" }));
-  assert.equal(hasAdcCredentials(), true, "写好 ADC 文件后应判有凭据");
-  assert.equal(adcCredentialsPath(), ADC_FILE);
-  assert.equal(adcMissingError({ authType: "agent-platform" }), "", "有凭据时不应报错");
-  cleanAdc();
-  const envFile = path.join(tmpRoot, "adc-env.json");
-  fs.writeFileSync(envFile, JSON.stringify({ type: "service_account" }));
-  process.env.GOOGLE_APPLICATION_CREDENTIALS = envFile;
-  assert.equal(hasAdcCredentials(), true, "GOOGLE_APPLICATION_CREDENTIALS 指到的文件也算凭据");
-  process.env.GOOGLE_APPLICATION_CREDENTIALS = path.join(tmpRoot, "no-such-adc.json");
-  assert.equal(hasAdcCredentials(), false, "环境变量指到不存在的文件应判无凭据");
-  cleanAdc();
+// ── MIG-11 收敛：Google Cloud ADC 已移除 ────────────────────────────────
+test("MIG-11 收敛：antigravity-adc 与 AGY_ADC_AUTH / adcMissingError 已移除", async () => {
+  const prov = await import("../gw/providers.mjs");
+  const run = await import("../gw/run.mjs");
+  const { agyEnv } = await import("../gw/claude.mjs");
+  assert.equal(prov.providerById("antigravity-adc"), null);
+  assert.equal(prov.hasAdcCredentials, undefined);
+  assert.equal(run.adcMissingError, undefined);
+  const env = agyEnv({ provider: { id: "antigravity-adc", authStyle: "adc" } });
+  assert.equal(env.AGY_ADC_AUTH, undefined);
 });
 
-test("MIG-11：testProvider 对 ADC 预置先查凭据文件", async () => {
-  cleanAdc();
-  const { routeProviders } = await import("../gw/providers.mjs");
-  const { srv, call } = await serve(routeProviders);
-  try {
-    const r1 = await call("/api/providers/test", { id: "antigravity-adc" });
-    assert.equal(r1.body.ok, false, JSON.stringify(r1.body));
-    assert.ok(String(r1.body.message || "").includes("gcloud auth application-default login"),
-      "无 ADC 文件时测试应前置报错：" + JSON.stringify(r1.body));
-    fs.mkdirSync(path.dirname(ADC_FILE), { recursive: true });
-    fs.writeFileSync(ADC_FILE, JSON.stringify({ type: "authorized_user" }));
-    const r2 = await call("/api/providers/test", { id: "antigravity-adc" });
-    assert.equal(r2.body.ok, true, JSON.stringify(r2.body));
-  } finally {
-    srv.close();
-    cleanAdc();
-  }
-});
-
-// ── MIG-12：protocol:"gemini" 决定模型清单猜测与认证头 ─────────────────
-test("MIG-12：protocol:gemini 的自定义厂商先猜 /v1beta/models 且带 x-goog-api-key", async () => {
+// ── MIG-12：Gemini 端点探测 /v1beta/models 且带 x-goog-api-key ────────────
+test("MIG-12：gemini-custom 先猜 /v1beta/models 且带 x-goog-api-key，非 Gemini 不再自动猜 /v1/models", async () => {
   const { fetchModels, dropModelCache } = await import("../gw/models.mjs");
   const hits = [];
   const srv = http.createServer((req, res) => {
@@ -203,55 +164,36 @@ test("MIG-12：protocol:gemini 的自定义厂商先猜 /v1beta/models 且带 x-
     if (req.url === "/gem/v1beta/models") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ models: [{ name: "models/gemini-x", displayName: "Gemini X", inputTokenLimit: 1000000 }] }));
-    } else if (req.url === "/ctl/v1/models") {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ data: [{ id: "relay-m1" }] }));
     } else { res.writeHead(404); res.end("{}"); }
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   try {
     const port = srv.address().port;
     dropModelCache();
-    const gem = { id: "custom-mig12-gem", custom: true, group: "custom", authStyle: "bearer", modelsAuth: "bearer",
+    const gem = { id: "gemini-custom", custom: true, group: "antigravity", authStyle: "gemini-api-key", modelsAuth: "x-goog-api-key",
       protocol: "gemini", apiKey: "sk-test", baseUrl: `http://127.0.0.1:${port}/gem`, modelsUrl: "", defaultModel: "gemini-x" };
     const list = await fetchModels(false, gem, { guess: true });
     assert.ok(list.some((m) => m.id === "gemini-x"), "应拉到 Gemini 清单：" + JSON.stringify(list));
-    assert.equal(hits[0][0], "/gem/v1beta/models", "protocol:gemini 应先猜 /v1beta/models，实际先试：" + JSON.stringify(hits));
-    assert.equal(hits[0][1], "sk-test", "Gemini 端点应带 x-goog-api-key，而不是 Bearer");
-    assert.equal(hits[0][2], "", "Gemini 端点不应再带 Authorization: Bearer");
-    dropModelCache();
-    hits.length = 0;
-    const ctl = { id: "custom-mig12-ctl", custom: true, group: "custom", authStyle: "bearer", modelsAuth: "bearer",
-      apiKey: "sk-test", baseUrl: `http://127.0.0.1:${port}/ctl`, modelsUrl: "", defaultModel: "relay-m1" };
-    const list2 = await fetchModels(false, ctl, { guess: true });
-    assert.ok(list2.some((m) => m.id === "relay-m1"), "未声明 protocol 的仍按旧口径拉清单");
-    assert.equal(hits[0][0], "/ctl/v1/models", "未声明 protocol 的应先猜 /v1/models，实际：" + JSON.stringify(hits));
-    assert.equal(hits[0][2], "Bearer sk-test", "未声明 protocol 的仍带 Bearer");
+    assert.equal(hits[0][0], "/gem/v1beta/models", "Gemini 端点应先猜 /v1beta/models，实际先试：" + JSON.stringify(hits));
+    assert.equal(hits[0][1], "sk-test", "Gemini 端点应带 x-goog-api-key");
+    assert.equal(hits[0][2], "", "Gemini 端点不应带 Authorization: Bearer");
   } finally {
     srv.close();
   }
 });
 
-test("MIG-12：protocol 字段经 upsertProvider 存取；设置页有 protocol 选择器", async () => {
+test("MIG-12：gemini-custom 恒定保留 protocol:'gemini'；设置页渲染自定义字段", async () => {
   const { upsertProvider, providerById } = await import("../gw/providers.mjs");
-  const created = upsertProvider(null, {
-    label: "Fixture MIG-12", baseUrl: "https://fixture-mig12.example.invalid",
-    authStyle: "bearer", protocol: "gemini", defaultModel: "gemini-3.8-flash",
+  const saved = upsertProvider("gemini-custom", {
+    baseUrl: "https://fixture-mig12.example.invalid",
+    protocol: "anthropic",
+    defaultModel: "gemini-3.8-flash",
   });
-  assert.equal(created.ok, true, JSON.stringify(created));
-  assert.equal(created.provider.protocol, "gemini", "protocol:gemini 应存下来并回显");
-  assert.equal(providerById(created.id).protocol, "gemini");
-  const cleared = upsertProvider(created.id, { protocol: "" });
-  assert.equal(cleared.ok, true, JSON.stringify(cleared));
-  assert.equal(cleared.provider.protocol, "", "protocol 留空应清除声明");
-  const bad = upsertProvider(created.id, { protocol: "anthropic" });
-  assert.equal(bad.ok, true, JSON.stringify(bad));
-  assert.equal(bad.provider.protocol, "", "非 gemini 的 protocol 值不应存下来");
-  // 设置页（11-usage.js 自定义接口卡）应有 protocol 选择器（仅 Gemini/未声明两档），保存时带 protocol
-  const card = fs.readFileSync(new URL("../web/app/11-usage.js", import.meta.url), "utf8");
-  assert.ok(/id="cc-protocol"/.test(card), "自定义接口卡应有 cc-protocol 选择器");
-  assert.ok(/value="gemini"/.test(card) && /protocol/.test(card), "选择器应有 gemini 档");
-  assert.ok(/protocol: \$\("cc-protocol"\)\.value/.test(card), "保存时应把 protocol 发给后端");
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  assert.equal(saved.provider.protocol, "gemini", "gemini-custom 恒定讲 Gemini 协议");
+  assert.equal(providerById("gemini-custom").protocol, "gemini");
+  const card = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
+  assert.ok(/id="cc-base"/.test(card) && /id="cc-models"/.test(card), "设置页密钥卡应包含 gemini-custom 的端点与清单输入");
 });
 
 // ── MIG-13：customModelsConfig 格式只按官方文档核对，不改格式 ───────────

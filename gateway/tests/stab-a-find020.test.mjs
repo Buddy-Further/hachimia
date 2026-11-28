@@ -25,14 +25,14 @@ after(() => srv.close());
 const base = "http://127.0.0.1:" + srv.address().port;
 fs.mkdirSync(CFG.home, { recursive: true });
 fs.writeFileSync(path.join(CFG.home, "ccapp-providers.json"), JSON.stringify({
-  active: "custom-1", providers: { "custom-1": { label: "t", baseUrl: base, apiKey: "K" } },
+  active: "gemini-custom", providers: { "gemini-custom": { baseUrl: base, defaultModel: "gemini-3.8-flash", apiKey: "K" } },
 }));
 const P = await import("../gw/providers.mjs");
 after(() => { try { fs.rmSync(path.join(CFG.home, "ccapp-providers.json"), { force: true }); } catch {} });
 
 test("403：不能说成密钥无效（可能只是地区 / 风控 / 防火墙）", async () => {
   mode = "403";
-  const r = await P.testProvider("custom-1");
+  const r = await P.testProvider("gemini-custom");
   assert.equal(r.ok, false);
   assert.equal(r.status, 403);
   assert.match(r.message, /403/);
@@ -41,14 +41,14 @@ test("403：不能说成密钥无效（可能只是地区 / 风控 / 防火墙�
 
 test("401：仍然是密钥问题", async () => {
   mode = "401";
-  const r = await P.testProvider("custom-1");
+  const r = await P.testProvider("gemini-custom");
   assert.equal(r.ok, false);
   assert.match(r.message, /密钥无效/);
 });
 
 test("响应体超过上限：不能说成「连不上」", async () => {
   mode = "big";
-  const r = await P.testProvider("custom-1");
+  const r = await P.testProvider("gemini-custom");
   assert.equal(r.ok, false);
   assert.match(r.message, /太大|过大/);
   assert.doesNotMatch(r.message, /连不上/);
@@ -56,7 +56,7 @@ test("响应体超过上限：不能说成「连不上」", async () => {
 
 test("其它状态码：保留 HTTP 状态", async () => {
   mode = "500";
-  const r = await P.testProvider("custom-1");
+  const r = await P.testProvider("gemini-custom");
   assert.equal(r.ok, false);
   assert.match(r.message, /HTTP 500/);
 });

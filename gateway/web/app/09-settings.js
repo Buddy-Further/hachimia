@@ -10,8 +10,8 @@
   // 状态里的当前接口名：同上规则（旧网关没有 providerLabelEn 就用中文名）
   const provName = (s) => (s && ((provEn() && s.providerLabelEn) || s.providerLabel || s.provider)) || "";
   const pHint = (x) => (provEn() && x.hintEn) || x.hint || "";
-  const GROUP_NAME = provEn() ? { antigravity: "Google Antigravity / Gemini", third: "Third-party", custom: "Custom endpoints" }
-    : { antigravity: t("Google Antigravity / Gemini"), third: t("第三方接口"), custom: t("自定义接口") };
+  const GROUP_NAME = provEn() ? { antigravity: "Google Antigravity / Gemini" }
+    : { antigravity: t("Google Antigravity / Gemini") };
   const post = (p, body) => api(p, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}),
   });
@@ -24,14 +24,14 @@
       state.providers = r.providers || [];
       state.providerActive = r.active;
       const cur = state.providers.find((p) => p.id === r.active) || {};
-      // MIG-10 / Stage 1：网关把旧配置的 local 或 Claude 预置迁回默认接口时，按来源提示一次用户（每页只提示一次）
+      // MIG-10 / Wave 1：网关把已下线接口（端侧小模型 / Claude / 第三方 / 旧自定义 / ADC）迁回默认接口时提示一次用户
       if (r.migratedFrom && state.migratedFromShown !== r.migratedFrom) {
         state.migratedFromShown = r.migratedFrom;
         toast(r.migratedFrom === "local"
           ? t("端侧小模型已下线，已自动切回 {name}。", { name: pLabel(cur) || r.active })
-          : t("检测到旧配置仍在用 Claude 预设，已自动切回 Google Antigravity 订阅登录。"));
+          : t("检测到旧接口（{from}）已下线，已自动切回 {name}。", { from: r.migratedFrom, name: pLabel(cur) || r.active }));
       }
-      if (!state.provView || (state.provView !== "__new__" && !state.providers.some((p) => p.id === state.provView))) {
+      if (!state.provView || !state.providers.some((p) => p.id === state.provView)) {
         state.provView = r.active;
       }
       const sel = $("set-provider");
@@ -42,11 +42,9 @@
         const st = p.login ? "" : (p.hasKey ? "" : (provEn() ? " · no key yet" : t(" · 未配 Key")));
         return `<option value="${esc(p.id)}">${tag}${esc(pLabel(p))}${st}</option>`;
       };
-      sel.innerHTML = ["antigravity", "third", "custom"]
-        .filter((g) => g === "custom" || (groups[g] && groups[g].length))
-        .map((g) =>
-          `<optgroup label="${GROUP_NAME[g]}">` + (groups[g] || []).map(opt).join("") +
-          (g === "custom" ? `<option value="__new__">${provEn() ? "+ Add a custom endpoint…" : t("＋ 新增自定义接口…")}</option>` : "") + `</optgroup>`).join("");
+      sel.innerHTML = ["antigravity"]
+        .filter((g) => groups[g] && groups[g].length)
+        .map((g) => `<optgroup label="${GROUP_NAME[g]}">` + (groups[g] || []).map(opt).join("") + `</optgroup>`).join("");
       sel.value = state.provView;
       $("provider-count").textContent = t("{n} 个", { n: state.providers.length });
       $("provider-info").textContent = t("当前在用：{name}", { name: pLabel(cur) || r.active });
@@ -94,11 +92,9 @@
     // 换卡前必须摘掉，否则旧处理还在 —— 在登录卡上点「使用这个接口」，冒泡上来又把接口切回上一家
     // （实测：同一毫秒发出 provider=anthropic 和 provider=deepseek，后者赢）。
     box.onclick = null;
-    if (id === "__new__") return renderCustomCard(box, null);
     const p = (state.providers || []).find((x) => x.id === id);
     if (!p) { box.innerHTML = ""; return; }
     if (p.login) return renderLoginCard(box, p);
-    if (p.custom) return renderCustomCard(box, p);
     return renderKeyCard(box, p);
   }
 
@@ -116,23 +112,8 @@
     toast(t("已切到 {name}（下一条消息生效）", { name: p.label }));
   }
 
-  // ── 账户登录卡（Google 个人 / 企业 OAuth / Google Cloud ADC）──
+  // ── 账户登录卡（Google Antigravity 个人 / 企业 OAuth）──
   async function renderLoginCard(box, p) {
-    if (p.authStyle === "adc") {
-      box.innerHTML = `<div class="sub">${esc(pLabel(p))}</div>
-        <div class="prov-state" id="adc-state">${t("正在检查 ADC 凭据…")}</div>
-        <div class="row-actions" id="login-actions">${useBtn(p)}</div>
-        <div class="tiny">${esc(pHint(p))}</div>`;
-      $("login-actions").onclick = (e) => { if (e.target.dataset?.act === "use") useProvider(p); };
-      // MIG-11：选 ADC 预设时先查凭据文件，缺失就当场给 gcloud 指引（不等发消息时才报错）
-      const mine = box.querySelector("#adc-state"), live = () => mine.isConnected && state.provView === p.id;
-      post("/api/providers/test", { id: p.id }).then((st) => {
-        if (!live()) return;
-        mine.textContent = st.message || "";
-        mine.classList.add(st.ok ? "ok" : "err");
-      }).catch((e) => { if (live()) { mine.textContent = t("查询失败：{msg}", { msg: e.message }); mine.classList.add("err"); } });
-      return;
-    }
     box.innerHTML = `<div class="sub">${esc(pLabel(p))}</div>
       <div class="prov-state" id="login-state">${t("查询登录状态…")}</div>
       <div class="row-actions" id="login-actions"></div>
@@ -408,47 +389,10 @@
     return { v: from === "CNY" ? v / fx.rate : v * fx.rate, cur: to, approx: true };
   }
   const compact = (n) => { try { return new Intl.NumberFormat(I18N.lang, { notation: "compact", maximumFractionDigits: 1 }).format(n); } catch { return String(n); } };
-  /** 余额与消费的明细行（用量页、顶栏速览卡共用）。brief = 速览卡：省掉说明性的小字 */
-  function billRows(b, p, brief) {
-    const fx = b.fx;
-    const fmt = (v, cur) => { const d = toDisp(v, cur, fx); return (d.approx ? "≈ " : "") + money(d.v, d.cur); };
+  /** token 用量明细行（用量页、顶栏速览卡共用）。 */
+  function billRows(b) {
     const rows = [];
-    // 余额 / 套餐额度
-    if (b.balanceError) rows.push(`<div class="prov-state err">${esc(t("余额查询失败：{msg}", { msg: b.balanceError }))}</div>`);
-    else if (Number.isFinite(b.balance)) {
-      const PART = { granted: t("赠送"), topped: t("充值"), voucher: t("代金券"), cash: t("现金") };
-      const parts = (b.parts || []).filter((x) => Number.isFinite(x.v)).map((x) => `${PART[x.k] || esc(x.k)} ${fmt(x.v, x.currency || b.currency)}`).join(" · ");
-      rows.push(`<div class="bill-big">${t("余额")} <b>${fmt(b.balance, b.currency)}</b>${b.available === false ? ` <span class="badge warn">${t("不可用")}</span>` : ""}</div>` +
-        (parts ? `<div class="tiny">${parts}</div>` : ""));
-    } else if (b.kind === "openrouter" && Number.isFinite(b.usage)) {
-      rows.push(`<div class="bill-big">${t("已用")} <b>${fmt(b.usage, "USD")}</b></div><div class="tiny">${t("这把 Key 没设额度上限，查不到余额")}</div>`);
-    }
-    if (Array.isArray(b.plan)) {
-      const W = { "5h": t("5 小时"), week: t("每周"), month: t("每月") };
-      rows.push(b.plan.length
-        ? `<div class="quota">${b.plan.map((x) => {
-            const pct = Math.max(0, Math.min(100, x.pct)), cls = pct >= 90 ? "hot" : pct >= 70 ? "warm" : "";
-            const reset = x.resetsAt ? new Date(x.resetsAt).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-            return `<div class="quota-row"><span class="quota-l">${esc(W[x.window] || x.window)}</span>
-              <span class="quota-bar"><i class="${cls}" style="width:${pct}%"></i></span><span class="quota-v">${Math.round(pct)}%</span>
-              <span class="tiny">${reset ? t("{time} 重置", { time: esc(reset) }) : ""}</span></div>`;
-          }).join("")}<div class="tiny">${t("Coding Plan 套餐额度（智谱没有公开的余额接口，按量计费的 Key 查不到）")}</div></div>`
-        : `<div class="tiny">${t("这把 Key 没有 Coding Plan 套餐额度；智谱没有公开的按量余额接口，请到控制台查看")}</div>`);
-    }
-    if (b.kind === "none" && !brief) rows.push(`<div class="tiny">${esc(p.id === "qwen"
-      ? t("百炼的余额挂在阿里云主账号上，API Key 查不到，请到百炼控制台查看。下面是本机记录的 token 用量。")
-      : t("这个平台没有开放余额查询接口。下面是本机记录的 token 用量。"))}</div>`);
-    // 消费（按余额变化记的）
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
-    if (b.ledgerCurrency) {
-      const sp = b.spends || [];
-      const today = sp.filter((x) => x[0] >= midnight.getTime()).reduce((a, x) => a + x[1], 0);
-      const total = (b.spentOld || 0) + sp.reduce((a, x) => a + x[1], 0);
-      rows.push(`<div class="bill-grid"><span>${t("今日消费")}</span><b>${fmt(today, b.ledgerCurrency)}</b>
-        <span>${t("累计消费")}</span><b>${fmt(total, b.ledgerCurrency)}</b></div>
-        ${brief ? "" : `<div class="tiny">${esc(t("按余额变化记账，{date} 起；充值不算消费。同一把 Key 在别处用掉的也算在内。", { date: new Date(b.since).toLocaleDateString() }))}</div>`}`);
-    }
-    // token
     const tk = b.tok || [];
     const sum = (arr) => arr.reduce((a, x) => [a[0] + x[1], a[1] + x[2], a[2] + x[3]], [0, 0, 0]);
     const td = sum(tk.filter((x) => x[0] + 3600e3 > midnight.getTime()));
@@ -457,26 +401,11 @@
     rows.push(`<div class="bill-grid"><span>${t("今日 token")}</span><span>${tk.length ? tl(td) : "—"}</span>
       <span>${t("累计 token")}</span><span>${tk.length || old.in ? tl([all[0] + old.in, all[1] + old.out, all[2] + old.cache]) : "—"}</span></div>
       ${tk.length ? "" : `<div class="tiny">${t("用这个接口跑完一轮后开始记录")}</div>`}`);
-    if (!brief && fx && fx.rate && [b.currency, b.ledgerCurrency].some((c) => c && c !== billCur()))
-      rows.push(`<div class="tiny">${esc(t("按 1 美元 ≈ {r} 人民币换算（{src}，{time}）", { r: fx.rate.toFixed(3), src: fx.src, time: new Date(fx.at).toLocaleString() }))}</div>`);
-    if (b.balanceAt && b.ledgerCurrency) rows.push(`<div class="tiny">${esc(t("{time} 查询；平台扣费有几分钟延迟，跑完会自动补查", { time: new Date(b.balanceAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }))}</div>`);
     return rows.join("");
   }
   // 一句话摘要：顶栏细条、设置里的密钥卡、用量页「其他接口」那一行都用它。lvl：0 正常 / 1 偏紧 / 2 告急
   function billBrief(b) {
     if (!b) return { text: "", lvl: 0 };
-    const fmt = (v, cur) => { const d = toDisp(v, cur, b.fx); return (d.approx ? "≈ " : "") + money(d.v, d.cur); };
-    if (Number.isFinite(b.balance)) {
-      const d = toDisp(b.balance, b.currency, b.fx), lim = qbWarnCfg().bal;
-      return { text: t("余额 {v}", { v: fmt(b.balance, b.currency) }), lvl: lim > 0 && d.cur === billCur() && d.v < lim ? 2 : 0 };
-    }
-    if (Array.isArray(b.plan) && b.plan.length) {
-      const W = { "5h": t("5 小时"), week: t("每周"), month: t("每月") };
-      const top = Math.max(...b.plan.map((x) => +x.pct || 0));
-      return { text: b.plan.map((x) => (W[x.window] || x.window) + " " + Math.round(x.pct) + "%").join(" · "), lvl: top >= 90 ? 2 : top >= 70 ? 1 : 0 };
-    }
-    if (b.kind === "openrouter" && Number.isFinite(b.usage)) return { text: t("已用 {v}", { v: fmt(b.usage, "USD") }), lvl: 0 };
-    if (b.balanceError) return { text: t("余额查询失败"), lvl: 0 };
     const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
     const td = (b.tok || []).filter((x) => x[0] + 3600e3 > midnight.getTime()).reduce((a, x) => a + x[1] + x[2] + x[3], 0);
     return { text: t("今日 {n} tokens", { n: compact(td) }), lvl: 0 };
@@ -486,7 +415,7 @@
   async function loadBill(p, force) {
     const el = $("pc-bill"); if (!el) return;
     const seq = ++billSeq;
-    if (!el.innerHTML) el.innerHTML = `<div class="tiny">${t("查询余额…")}</div>`;
+    if (!el.innerHTML) el.innerHTML = `<div class="tiny">${t("读取中…")}</div>`;
     let b;
     try { b = await api(`/api/billing?id=${encodeURIComponent(p.id)}${force ? "&refresh=1" : ""}`); }
     catch (e) {
@@ -496,9 +425,9 @@
     }
     if (state.provView !== p.id || seq !== billSeq || !$("pc-bill") || $("pc-bill") !== el) return;
     const br = billBrief(b);
-    el.innerHTML = `<div class="bill-head"><span class="sub">${t("余额与消费")}</span>
+    el.innerHTML = `<div class="bill-head"><span class="sub">${t("额度与消费")}</span>
       <button class="btn sm ghost" data-gopage="usage">${t("在用量页查看")}</button></div>
-      <div class="bill-big${br.lvl === 2 ? " hot" : ""}">${esc(br.text || "—")}</div>`;
+      <div class="bill-big">${esc(br.text || "—")}</div>`;
   }
 
   // ── 额度与余额速览 ──
@@ -512,8 +441,8 @@
   //   - 打开整页、设置、弹出菜单时先收起；layout.js 浮层开合后会补发假 resize，这里只重摆位置，不因 resize 关掉
   const QB = { cur: null, seq: 0 };
   function qbWarnCfg() {
-    try { return { quota: true, bal: 0, ...JSON.parse(localStorage.getItem("cc.qbWarn") || "{}") }; }
-    catch { return { quota: true, bal: 0 }; }
+    try { return { quota: true, ...JSON.parse(localStorage.getItem("cc.qbWarn") || "{}") }; }
+    catch { return { quota: true }; }
   }
   function loginBrief(l) {
     if (!l) return { text: "", lvl: 0 };
@@ -580,7 +509,7 @@
   }
   const qbLast = (() => { try { return JSON.parse(localStorage.getItem("cc.qbLast") || "null"); } catch { return null; } })();
   if (qbLast && qbLast.text) qbPaint(qbLast);
-  // 快用完时提醒：5 小时 / 每周（或套餐窗口）过 80%、95% 各提醒一次（按重置时间区分窗口）；余额低于设定值每天一次
+  // 快用完时提醒：5 小时 / 每周额度过 80%、95% 各提醒一次（按重置时间区分窗口）
   function qbRemind(c) {
     const cfg = qbWarnCfg();
     let warned = {};
@@ -600,18 +529,6 @@
     if (cfg.quota && c.login && c.limits) {
       const l = c.limits;
       for (const [k, label, w] of quotaWins(l)) win(k + ":" + (w.resetsAt || 0), label, +w.used || 0, w.resetsAt * 1000);
-    }
-    const b = c.bill;
-    if (cfg.quota && b && Array.isArray(b.plan)) {
-      const W = { "5h": t("5 小时"), week: t("每周"), month: t("每月") };
-      for (const x of b.plan) win("plan:" + c.id + ":" + x.window + ":" + (x.resetsAt || 0), W[x.window] || x.window, +x.pct || 0, x.resetsAt);
-    }
-    if (cfg.bal > 0 && b && Number.isFinite(b.balance)) {
-      const d = toDisp(b.balance, b.currency, b.fx), key = "bal:" + c.id + ":" + new Date().toDateString();
-      if (d.cur === billCur() && d.v < cfg.bal && !warned[key]) {
-        warned[key] = 1;
-        say.push(t("{name} 余额只剩 {v}", { name: c.name, v: (d.approx ? "≈ " : "") + money(d.v, d.cur) }));
-      }
     }
     if (!say.length) return;
     const keys = Object.keys(warned);
@@ -723,35 +640,30 @@
   }
   // 提醒设置
   (function () {
-    const q = $("qb-warn-quota"), bal = $("qb-warn-bal");
-    if (!q || !bal) return;
-    const paint = () => {
-      const c = qbWarnCfg();
-      q.checked = c.quota !== false;
-      bal.value = c.bal > 0 ? c.bal : "";
-      $("qb-warn-cur").textContent = billCur() === "CNY" ? "¥" : "$";
-    };
-    const save = () => {
-      const v = parseFloat(bal.value);
-      localStorage.setItem("cc.qbWarn", JSON.stringify({ quota: q.checked, bal: v > 0 ? v : 0 }));
+    const q = $("qb-warn-quota");
+    if (!q) return;
+    const paint = () => { q.checked = qbWarnCfg().quota !== false; };
+    q.addEventListener("change", () => {
+      localStorage.setItem("cc.qbWarn", JSON.stringify({ quota: q.checked }));
       qbPaint();
-    };
-    q.addEventListener("change", save);
-    bal.addEventListener("change", save);
+    });
     $("us-acct-ref").addEventListener("click", () => loadAcctCard(true));
     paint();
   })();
 
   function renderKeyCard(box, p) {
     box.innerHTML = `<div class="sub">${esc(pLabel(p))}</div>
-      ${p.endpoints.length > 1 ? `<div class="tiny" id="pc-endpoint-l" style="margin:0 0 4px">${t("线路")}</div>
-        <select id="pc-endpoint" aria-labelledby="pc-endpoint-l">${p.endpoints.map((e) =>
-          `<option value="${esc(e.id)}" ${e.id === p.endpoint ? "selected" : ""}>${esc(pLabel(e))}</option>`).join("")}</select>` : ""}
-      ${p.endpointLost ? `<div class="tiny warn">${esc(t("原线路已下线，请重选线路并重填 Key。"))}</div>` : ""}
-      ${p && p.noAcpKeyChannel ? `<div class="tiny warn">${esc(t("在 Antigravity 下暂不支持：Antigravity CLI 没有通用第三方 API Key 通道。请声明 protocol:\"gemini\"（端点须讲 Gemini 协议），或换用 Gemini / 订阅登录厂商。"))}</div>` : ""}
       ${p && p.plainHttp ? `<div class="tiny warn">${esc(t("这个地址是明文 http，密钥和对话内容会不加密地发到对方机器上；能用 https 就换成 https。"))}</div>` : ""}
+      ${p.custom ? `<input id="cc-base" placeholder="${t("端点地址，如")} https://generativelanguage.googleapis.com" value="${esc(p.baseUrl || "")}">
+        <input id="cc-model" placeholder="${t("默认模型名（必填，如 gemini-3.8-flash）")}" value="${esc(p.defaultModel || "")}">
+        <input id="cc-fast" placeholder="${t("快模型名（选填，子代理用；留空同上）")}" value="${esc(p.fastModel || "")}">
+        <input id="cc-models" placeholder="${t("模型清单地址（选填；Gemini 端点会自动探测 /v1beta/models）")}" value="${esc(p.modelsUrl || "")}">
+        <input id="cc-ctx" inputmode="numeric" placeholder="${t("上下文窗口（选填，token 数，如 1m；不填按默认算）")}" value="${p.contextWindow ? esc(String(p.contextWindow)) : ""}">
+        <textarea id="cc-more" rows="3" placeholder="${t("更多模型（选填，每行一个；名字后面可空一格写窗口，如 gemini-4-neon 1m）")}">${esc((p.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n"))}</textarea>` : ""}
       <input id="pc-key" type="password" autocomplete="off"
         placeholder="${p.hasKey ? t("已保存（…{tail}），留空则不改", { tail: esc(p.keyTail) }) : t("粘贴 API Key")}">
+      ${p.custom ? `<label class="tiny" style="display:flex;gap:6px;align-items:flex-start"><input id="cc-inline" type="checkbox" style="width:auto;margin:2px 0 0"${p.inlineImages ? " checked" : ""}>
+        <span>${t("图片随消息一起发（兼容）：模型看不懂附图时勾选，附图会直接作为多模态块随消息发送。")}</span></label>` : ""}
       <div class="row-actions">
         <button class="btn sm" data-act="save">${t("保存")}</button>
         <button class="btn sm ghost" data-act="test">${t("测试")}</button>
@@ -759,10 +671,20 @@
         ${useBtn(p)}
       </div>
       <div class="prov-state" id="pc-result"></div>
-      <div class="tiny">${t("端点")} <code>${esc(p.baseUrl)}</code>${p.defaultModel ? ` · ${t("默认模型")} <code>${esc(p.defaultModel)}</code>` : ""}
-        ${webUrl(p.keyUrl) ? `<br><a href="${esc(p.keyUrl)}" target="_blank" rel="noopener">${t("去官网创建 Key ↗")}</a>` : ""}
-        <br>${esc(pHint(p) || t("Key 只存在本机应用私有目录，仅按需提供给 Antigravity CLI 连接对应端点。"))}
-        <br>${t("建议在服务商后台设置额度上限；若怀疑泄漏请及时轮换 Key。")}</div>
+      <div class="tiny">${p.custom
+        ? `${t("通过 <code>GOOGLE_GEMINI_BASE_URL</code> + <code>GEMINI_API_KEY</code> 驱动官方 <code>agy</code> CLI。")}
+           <br>${t("建议在服务商后台设置额度上限；若怀疑泄漏请及时轮换 Key。")}
+           <details class="cc-tpl"><summary>${t("示例模板（请替换为实际服务地址）")}</summary>
+             <pre style="white-space:pre-wrap;word-break:break-all;margin:6px 0;font-size:12px;line-height:1.5">Base URL: https://proxy.example.com
+Default model: gemini-3.8-flash
+Models URL: https://proxy.example.com/v1beta/models (optional)
+Context window: 1m</pre>
+             <div class="tiny">${t("第三方调用由你自行配置，对方可见 Key、代码与对话，请仅使用可信服务。")}</div>
+           </details>`
+        : `${t("端点")} <code>${esc(p.baseUrl)}</code>${p.defaultModel ? ` · ${t("默认模型")} <code>${esc(p.defaultModel)}</code>` : ""}
+           ${webUrl(p.keyUrl) ? `<br><a href="${esc(p.keyUrl)}" target="_blank" rel="noopener">${t("去官网创建 Key ↗")}</a>` : ""}
+           <br>${esc(pHint(p) || t("Key 只存在本机应用私有目录，仅按需提供给 Antigravity CLI 连接对应端点。"))}
+           <br>${t("建议在服务商后台设置额度上限；若怀疑泄漏请及时轮换 Key。")}`}</div>
       ${p.hasKey ? `<div id="pc-bill" class="bill"></div>` : ""}`;
     if (p.hasKey) loadBill(p);
     box.onclick = async (e) => {
@@ -776,9 +698,7 @@
         finally { box._busy = false; if (btn && btn.isConnected) btn.disabled = false; }
       };
       if (act === "use") return runLocked(() => useProvider(p));
-      // 这张卡的身份与编辑代次：await 回来的旧回执只许动仍在原卡、且输入没被再改过的输入框。
-      // 以前 A 卡保存还没回来就切到 B：A 的旧闭包按全局 id 找 #pc-key，把 B 刚粘进去的 Key 清掉，
-      // 随后的刷新还会把 B 重画（BUG-UIFS-004）。
+      // 这张卡的身份与编辑代次：await 回来的旧回执只许动仍在原卡、且输入没被再改过的输入框（BUG-UIFS-004）。
       const keyEl = $("pc-key");
       const live = () => state.provView === p.id && box.contains(keyEl) && $("pc-key") === keyEl;
       if (act === "clear") {
@@ -791,16 +711,40 @@
         });
       }
       const body = { id: p.id, apiKey: keyEl.value.trim() };
-      if ($("pc-endpoint")) body.endpoint = $("pc-endpoint").value;
-      else if (p.endpointLost) body.endpoint = p.endpoint;   // 只剩一条线路时没有下拉框，也得把新线路记下来，提示才会消失（196-凭据.1）
-      // 还没 Key、输入框也空着：点保存不能说「已保存」，其实什么都没配上（审查 P3-3）
-      if (act === "save" && !body.apiKey && !p.hasKey && !(body.endpoint && body.endpoint !== p.endpoint)) return toast(t("先把 API Key 粘进来再保存"), true);
+      const needSave = act === "save" || !!body.apiKey;
+      if (p.custom && needSave) {
+        body.baseUrl = $("cc-base") ? $("cc-base").value.trim() : "";
+        body.defaultModel = $("cc-model") ? $("cc-model").value.trim() : "";
+        body.fastModel = $("cc-fast") ? $("cc-fast").value.trim() : "";
+        body.modelsUrl = $("cc-models") ? $("cc-models").value.trim() : "";
+        body.inlineImages = !!($("cc-inline") && $("cc-inline").checked);
+        if (!body.defaultModel) return toast(t("默认模型名必填"), true);
+        const cw = ($("cc-ctx") ? $("cc-ctx").value : "").trim().replace(/[,_]/g, "").replace(/^0+(?:\.0+)?$/, "");
+        const cm = /^(\d+(?:\.\d+)?)\s*([km]?)$/i.exec(cw);
+        body.contextWindow = cw ? (cm ? Math.round(Number(cm[1]) * ({ k: 1024, m: 1048576 }[cm[2].toLowerCase()] || 1)) : -1) : 0;
+        if (cw && !(body.contextWindow >= 1024 && body.contextWindow <= 16777216)) {
+          return toast(t("上下文窗口填 1024 到 16777216 之间的整数，也可以写 256k、1m"), true);
+        }
+        body.extraModels = [];
+        const lines = ($("cc-more") ? $("cc-more").value : "").split("\n");
+        for (let i = 0; i < lines.length; i++) {
+          const ln = lines[i].trim();
+          if (!ln) continue;
+          const lm = /^(\S+)(?:\s+(\d+(?:\.\d+)?)\s*([km]?))?$/i.exec(ln.replace(/[,_](?=\d)/g, ""));
+          if (!lm) return toast(t("更多模型第 {n} 行看不懂：写成「模型名」或「模型名 窗口」，窗口如 256k、1m", { n: i + 1 }), true);
+          const w = lm[2] ? Math.round(Number(lm[2]) * ({ k: 1024, m: 1048576 }[lm[3].toLowerCase()] || 1)) : 0;
+          if (lm[2] && !(w >= 1024 && w <= 16777216)) return toast(t("上下文窗口填 1024 到 16777216 之间的整数，也可以写 256k、1m"), true);
+          if (!body.extraModels.some((m) => m.id === lm[1])) body.extraModels.push({ id: lm[1], contextWindow: w });
+        }
+      } else if (act === "save" && !body.apiKey && !p.hasKey) {
+        // 还没 Key、输入框也空着：点保存不能说「已保存」，其实什么都没配上（审查 P3-3）
+        return toast(t("先把 API Key 粘进来再保存"), true);
+      }
       return runLocked(async () => {
-        if (act === "save" || body.apiKey || body.endpoint !== p.endpoint) {
+        if (needSave) {
           let r;
           try { r = await post("/api/providers/save", body); } catch (e2) { return toast(e2.message, true); }
-          // 线路失效后只重选、没填新 Key：网关把旧 Key 清掉了（196-凭据.1）
-          const msg = r && r.keyCleared ? t("换了线路，旧 Key 已清掉，请重新填") : t("已保存");
+          const msg = r && r.keyCleared ? t("换了主机，旧 Key 已清掉，请重新填") : (r && r.warning ? t("已保存") + " · " + r.warning : t("已保存"));
           if (!live()) return toast(msg);                          // 卡已切走：只报结果，不动当前卡
           if (keyEl.value.trim() !== body.apiKey) return toast(msg); // 同卡提交后又敲了新内容：留着
           keyEl.value = "";

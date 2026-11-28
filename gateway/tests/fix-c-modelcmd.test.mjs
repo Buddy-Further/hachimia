@@ -57,10 +57,10 @@ test("C15：/model 切到不支持当前 effort 的模型时，回复不得出�
     { id: "m-low", name: "M Low", context_window: 200000, effort: { supported_levels: ["low"], default_level: "bogus" } },
     { id: "m-big", name: "M Big", context_window: 200000, effort: { supported_levels: ["low", "high"], default_level: "high" } },
   ] };
-  const created = upsertProvider(null, {
-    label: "Fixture C15", baseUrl: "https://fixture.example.invalid/anthropic",
+  const created = upsertProvider("gemini-custom", {
+    baseUrl: "https://fixture.example.invalid",
     modelsUrl: "data:application/json," + encodeURIComponent(JSON.stringify(inline)),
-    defaultModel: "m-low", fastModel: "m-low",
+    defaultModel: "m-low", fastModel: "m-low", apiKey: "fixture-only",
   });
   assert.equal(created.ok, true, JSON.stringify(created));
   // 会话钉在这家、模型 m-low、effort 是 m-low 不支持的 max
