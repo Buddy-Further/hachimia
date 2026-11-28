@@ -286,6 +286,7 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.match(css, /--chev-svg:url\("data:image\/svg\+xml/);
   assert.match(css, /--ok-svg:url\("data:image\/svg\+xml/);
   assert.match(css, /\.tool\{border:1px solid transparent;border-radius:8px;margin:2px 0;background:transparent;overflow:hidden\}/);
+  assert.match(css, /\.tool-body\{display:none;border-top:1px solid color-mix\(in srgb,var\(--fg\) 9%,transparent\);padding:9px 12px;background:transparent\}/);
   assert.match(css, /\.tgroup:not\(\.single\) \.tg-body \.think\{border-inline-start:0;margin:2px 0\}/);
   assert.match(css, /#chat :is\(\.tg-head,\.tool-head\) > \.tool-state\.ok\{font-size:0\}/);
   assert.match(css, /@media \(hover:hover\)\{\s*\.tg-head:hover/);

@@ -352,7 +352,7 @@ td{color:var(--fg2)}
   background:var(--bg);border-color:color-mix(in srgb,var(--fg) 13%,transparent);border-radius:10px;margin:7px 0;
 }
 .tool:is(.open,:has(.tool-peek,.tool-sub.open,.perm:not(.done))) > .tool-head{
-  padding:6.5px 8px;background:color-mix(in srgb,var(--fg) 2.5%,var(--bg));
+  padding:6.5px 8px;background:transparent;
 }
 /* 报错态：独立轻红底微边高亮，左内边距同为 8px 不错位 */
 .tool:has(> .tool-head > .tool-state.err){
@@ -361,7 +361,7 @@ td{color:var(--fg2)}
 .tool:has(> .tool-head > .tool-state.err) > .tool-head{padding:5.5px 8px;background:transparent}
 .tool:has(> .tool-head > .tool-state.err) > .tool-head :is(.tool-name,.chev){color:var(--err)}
 .tool:has(> .tool-head > .tool-state.err) > .tool-head .tool-arg{color:var(--err-fg)}
-.tool-body{display:none;border-top:1px solid color-mix(in srgb,var(--fg) 9%,transparent);padding:9px 12px;background:var(--code-bg)}
+.tool-body{display:none;border-top:1px solid color-mix(in srgb,var(--fg) 9%,transparent);padding:9px 12px;background:transparent}
 .tool.open .tool-body{display:block}
 .tool-body pre{margin:0;background:transparent;border:0;padding:0;max-height:340px;overflow:auto}
 .tool-sub{border-top:1px solid color-mix(in srgb,var(--fg) 9%,transparent)}
