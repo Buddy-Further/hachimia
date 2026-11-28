@@ -41,7 +41,7 @@ test("A8 195-R.8：安全通知取不到时都有提示", () => {
 });
 
 test("A3 P1-2：接口卡换了主机会提示旧 Key 被清掉", () => {
-  assert.ok(src11.includes("r.keyCleared ? t(\"换了主机，旧 Key 已清掉，请重新填\")"), "keyCleared 要提示重新填");
+  assert.ok(src09.includes("r.keyCleared ? t(\"换了主机，旧 Key 已清掉，请重新填\")"), "keyCleared 要提示重新填");
 });
 
 test("C25 197-5.7：额度超过 100% 时数字如实显示，只把条子画满", () => {

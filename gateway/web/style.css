@@ -401,12 +401,10 @@ td{color:var(--fg2)}
 #run-strip .rs-bgs{border:1px solid var(--line);border-radius:10px;background:var(--bg2);padding:6px 10px;display:flex;flex-direction:column;gap:3px}
 #run-strip .rs-row{display:flex;align-items:center;gap:8px;min-width:0}
 #run-strip .rs-txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#run-strip .rs-meta,#run-strip .rs-head,#run-strip .rs-sub{color:var(--fg3);font-size:11.5px}
+#run-strip .rs-meta,#run-strip .rs-head{color:var(--fg3);font-size:11.5px}
 #run-strip .rs-meta{flex:0 0 auto;font-variant-numeric:tabular-nums}
-#run-strip .rs-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #run-strip .rs-kind{flex:0 0 auto;font-size:11px;color:var(--fg2);background:var(--bg3);border-radius:6px;padding:1px 6px}
 #run-strip button{background:var(--bg3);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:3px 10px;font-size:12px;flex:0 0 auto}
-#run-strip .rs-x{border:none;background:none;color:var(--fg3);padding:2px 6px}
 #run-strip .rs-tasks{border:1px solid var(--line);border-radius:10px;background:var(--bg2);padding:6px 10px;display:flex;flex-direction:column;gap:4px}
 #run-strip .rs-thead,#run-strip .rs-bhead{cursor:pointer;user-select:none}
 #run-strip .rs-blist{max-height:30vh;overflow-y:auto;display:flex;flex-direction:column;gap:3px;padding-top:2px}
@@ -1272,7 +1270,6 @@ html[dir="rtl"] .field select{background-position:12px 50%,17px 50%}   /* 从右
 .bill{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
 .bill-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .bill-big{margin:4px 0 2px}
-.bill-big b{font-size:16px}
 .bill-grid{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:6px 0 2px;font-size:13px}
 .bill-grid span:nth-child(odd){color:var(--fg3)}
 
@@ -2378,7 +2375,7 @@ body{line-height:var(--phi)}
 #run-strip .rs-tico{display:inline-flex;justify-content:center}
 #run-strip .rs-tico .ui-i{width:13px;height:13px}
 #run-strip .rs-trow.completed .rs-tico{color:var(--ok)}
-#run-strip .rs-x .ui-i,#run-strip .rs-tx .ui-i,#perm-bar .pb-x .ui-i,.att-x .ui-i{width:13px;height:13px;vertical-align:-2px}
+#run-strip .rs-tx .ui-i,#perm-bar .pb-x .ui-i,.att-x .ui-i{width:13px;height:13px;vertical-align:-2px}
 .mp-x .ui-i{width:16px;height:16px;vertical-align:-3px}
 .perm-kind{display:inline-flex;align-items:center;gap:5px}
 .perm-kind .ui-i,#perm-bar .pb-txt .ui-i{width:14px;height:14px;color:var(--warn);margin-inline-end:4px;vertical-align:-2px}
@@ -2733,7 +2730,6 @@ html.pg-on #ctxbar{visibility:hidden}   /* 整页盖着时不露会话的用量�
 .qc-h .grow,.qb-row summary .grow{flex:1;min-width:0}
 .qc-body .quota{margin-top:2px}
 .qc-foot{display:flex;justify-content:flex-end;margin-top:10px}
-.bill-big.hot b,.bill-big.hot{color:var(--err)}
 #us-acct .sub{font-size:12px;color:var(--fg2);margin:12px 0 4px;font-weight:600}
 .qb-row{border-top:1px solid var(--line)}
 .qb-row summary{display:flex;align-items:center;gap:8px;padding:8px 0;cursor:pointer;list-style:none}
@@ -2744,7 +2740,6 @@ html.pg-on #ctxbar{visibility:hidden}   /* 整页盖着时不露会话的用量�
 .qb-detail{padding:0 0 10px}
 .qb-warn{display:flex;flex-direction:column;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:13px;color:var(--fg2)}
 .qb-warn label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.qb-warn input[type=number]{width:7em;margin:0;padding:4px 8px}
 
 /* ───────────── 逐月风格（设置 → 外观 → 逐月 · 浅色 / 深色）─────────────
    照 Kimi 手机 App 的观感取色（用户 10-23 给的浅 / 深两套截图逐点取样）：
@@ -3624,8 +3619,7 @@ html[dir="rtl"] #ctxbar:is(.warn,.danger) #ctxtxt{background:linear-gradient(270
 #ctxctx,#ctxq{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* 整页按钮：长译文在窄屏折行，不被 #page-body 裁掉 */
-:is(#pages,#set-ov) .row-actions .btn,
-:is(#pages,#set-ov) .bc-actions .btn{max-width:100%;white-space:normal;text-align:center;overflow-wrap:anywhere;flex-shrink:1}
+:is(#pages,#set-ov) .row-actions .btn{max-width:100%;white-space:normal;text-align:center;overflow-wrap:anywhere;flex-shrink:1}
 
 /* @ / 命令补全：长文件名、长目录、长过滤词省略，不再横向滚 */
 .pitem{min-width:0}

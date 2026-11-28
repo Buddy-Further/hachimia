@@ -88,9 +88,7 @@ let out = [...ours, ...user];
 if (isSession) {
   const { sealBlockMessage, sealPrepare } = await import("../gw/seal.mjs");
   let prep;
-  let style = "";
-  try { style = JSON.parse(readSmallFile(path.join(process.env.HOME || "", "ccapp-settings.json"), 1 << 20) || "{}").outputStyle || ""; } catch {}
-  try { prep = sealPrepare({ cwd, runId: "term-" + process.ppid + "-" + Date.now(), outputStyle: style }); }
+  try { prep = sealPrepare({ cwd, runId: "term-" + process.ppid + "-" + Date.now() }); }
   catch (e) { process.stderr.write("hachimia: " + e.message + "\n"); process.exit(3); }
   if (prep.block) { const m = sealBlockMessage(prep.block); process.stderr.write(m + "\n\n" + tr("en", m) + "\n"); process.exit(3); }
   out = [...ours, ...prep.args, ...(prep.settings && Object.keys(prep.settings).length ? ["--settings", JSON.stringify(prep.settings)] : []), ...user];

@@ -268,21 +268,13 @@
       const size = c.available ? t("下载约 {a}，装好后约 {b}", { a: MB(c.bytes), b: MB(c.installed) }) : "";
       const st = c.state === "outdated" && !c.available ? t("工具包更新过，暂无适配版本") : ({
         absent: c.available ? t("未安装") : t("暂无适配当前工具包的版本"),
-        downloading: t("下载中"), verifying: t("校验中"), installing: t("正在装进工具包…"), removing: t("正在卸载…"), configuring: t("正在配置…请等待完成"), "fetching-models": t("正在读取模型清单…"),
+        downloading: t("下载中"), verifying: t("校验中"), installing: t("正在装进工具包…"), removing: t("正在卸载…"),
         ok: t("已安装"), update: t("有新版本"), outdated: t("工具包已更新，需要重新安装"),
         damaged: t("安装不完整，需要重新安装"), error: t("安装失败"),
       }[c.state] || c.state);
       // 依赖没装齐：安装按钮置灰，下面写明要先装哪个；只限骁龙的组件在别家 SoC 上干脆不给装
       const miss = (c.requires || []).filter((d) => !d.ok).map((d) => esc(pickLang(d.name) || d.id));
       const gpuOnly = c.needs && (c.needs.gpu === "adreno" || c.needs.gpu === "mali") ? c.needs.gpu : "";
-      let acts = "";
-      if (c.state === "absent" && c.available && !c.unsupported) acts = btn("install", c.id, t("下载安装"));
-      else if (c.state === "downloading" || c.state === "verifying") acts = btn("cancel", c.id, t("取消"));
-      else if (c.state === "ok") acts = btn("remove", c.id, t("卸载"));
-      else if (["update", "outdated", "damaged", "error"].includes(c.state)) {
-        if (c.available) acts += btn("install", c.id, c.state === "update" ? t("更新") : t("重新安装"));
-        if (c.installedVersion) acts += btn("remove", c.id, t("卸载"));
-      }
       let bar = "";
       if (pr && pr.total) {
         const pct = Math.min(100, (pr.done / pr.total) * 100).toFixed(1);

@@ -759,7 +759,7 @@ export function compBaseDeps(id, sha, rec) {
 async function compRemoveFiles(id, rec, keep = null, beat = () => {}) {
   // 记录文件同 uid 可改：卸载/升级只认普通相对路径，别让 ../ 把前缀外的文件删了
   const safeRel = (r) => typeof r === "string" && r && !r.startsWith("/") && !r.split("/").includes("..");
-  const files = (rec.files || []).filter(safeRel);
+  const files = (Array.isArray(rec.files) ? rec.files : []).filter(safeRel);
   const others = [];
   for (const [oid, orec] of compRecords()) if (oid !== id) others.push({ id: oid, rec: orec, needs: compNeeds(oid, orec), gained: [] });
   // 工具包升级后新底座 / 模块可能接管了同名路径，旧记录还写着它：底座认领的一律不删（审查 B23）。
@@ -1118,8 +1118,12 @@ async function retireLegacyComponents() {
       path.join(srvDir, id + ".lock"),
       path.join(srvDir, id + "-app.json"),
     ];
-    const stageDir = path.join(COMP_DIR, ".staging", id);
-    if (!legacyFiles.some(existsNoFollow) && !existsNoFollow(stageDir)) continue;
+    const stageBase = path.join(COMP_DIR, ".staging");
+    const stageMineRe = new RegExp("^" + id + "(-[0-9a-f]{12}\\.tar\\.gz(\\.part(\\.seg)?)?|\\.old)$");
+    const hasStage = (() => {
+      try { return fs.readdirSync(stageBase).some((n) => n === id || stageMineRe.test(n)); } catch { return false; }
+    })();
+    if (!legacyFiles.some(existsNoFollow) && !hasStage) continue;
     try {
       await compFsExclusive(async () => {
         try {

@@ -56,15 +56,18 @@ test("保存前拿到的旧接口对象、保存后才去拉清单：结果不�
   assert.equal(currentModelInfo("m", newP).context_window, 131072);
 });
 
-test("清单外型号：能力和窗口是不知道，不借默认或第一项的（#82）", async () => {
+test("清单外型号：能力和窗口是不知道，不借默认或第一项的（#82）", async (t) => {
   const p = { id: "custom-82", custom: true, baseUrl: "https://example.invalid", defaultModel: "listed-large",
     fallbackModels: [{ id: "listed-large", context_window: 1048576, max_output_tokens: 32768 }] };
   assert.deepEqual(currentModelInfo("unlisted-small", p), {});
   assert.equal(currentModelInfo("", p).context_window, 1048576);                       // 没指定 = 默认型号
-  assert.deepEqual(currentModelInfo("", { ...p, defaultModel: "unlisted-small" }), {});  // 默认型号不在清单里也不借第一项
+  const unlistedDef = currentModelInfo("", { ...p, defaultModel: "unlisted-small" });
+  assert.equal(unlistedDef.context_window, 0);                                           // 默认型号不在上游清单里：保留配置名但窗口仍为 0，不借第一项
+  assert.equal(unlistedDef.max_output_tokens, 0);
   assert.equal(currentModelInfo("", { ...p, defaultModel: undefined }).context_window, 1048576);   // 没默认才是第一项
 
-  const r = await post("/api/providers/save", { label: "清单外", baseUrl: "https://example.invalid", apiKey: "fixture-only",
+  t.after(() => post("/api/providers/save", { id: "gemini-custom", baseUrl: "https://generativelanguage.googleapis.com", modelsUrl: "", defaultModel: "gemini-3.8-flash", fastModel: "gemini-3.8-flash", clearKey: true }));
+  const r = await post("/api/providers/save", { id: "gemini-custom", baseUrl: "https://example.invalid", apiKey: "fixture-only",
     defaultModel: "listed-large", modelsUrl: inline([{ id: "listed-large", context_window: 1048576, max_output_tokens: 32768 }]) });
   assert.ok(r.ok, JSON.stringify(r));
   const m = await (await go(`/api/models?provider=${r.id}&model=unlisted-small`)).json();
@@ -75,8 +78,9 @@ test("清单外型号：能力和窗口是不知道，不借默认或第一项�
   assert.equal(k.contextWindow, 1048576);
 });
 
-test("项目指定了接口：/autocompact、/model 按项目那家，选型号也不钉回全局（#78）", async () => {
-  const r = await post("/api/providers/save", { label: "项目接口", baseUrl: "https://b.example.invalid", apiKey: "fixture-only",
+test("项目指定了接口：/autocompact、/model 按项目那家，选型号也不钉回全局（#78）", async (t) => {
+  t.after(() => post("/api/providers/save", { id: "gemini-custom", baseUrl: "https://generativelanguage.googleapis.com", modelsUrl: "", defaultModel: "gemini-3.8-flash", fastModel: "gemini-3.8-flash", clearKey: true }));
+  const r = await post("/api/providers/save", { id: "gemini-custom", baseUrl: "https://b.example.invalid", apiKey: "fixture-only",
     defaultModel: "B-small", modelsUrl: inline([{ id: "B-small", context_window: 131072 }, { id: "B-other", context_window: 65536 }]) });
   assert.ok(r.ok, JSON.stringify(r));
   const dir = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "p78-"));

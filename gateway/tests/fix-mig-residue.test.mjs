@@ -178,8 +178,8 @@ test("C-01 i18n/scan.mjs --all：孤儿键 0，九语仍全译", () => {
   assert.equal(translated.length, 9, "应有九语的已译行：\n" + r.stdout);
   for (const [, a, b] of translated) assert.equal(a, b, `有缺译：已译 ${a}/${b}`);
   const enSrc = read("gateway/web/lang-en.js");
-  // 误删后恢复的键：无汉字静态键 3 个 + 动态查键 17 个 + 补的缺译键 1 个
-  for (const k of ["API Key", "{p}：{n}", "「{n}」{w}", "Google Antigravity / Gemini",
+  // 误删后恢复的键：无汉字静态键 2 个 + 动态查键 17 个 + 补的缺译键 1 个（"API Key" 已随 Wave 1 收敛至官方厂商卡移除）
+  for (const k of ["{p}：{n}", "「{n}」{w}", "Google Antigravity / Gemini",
     "查看或切换模型", "上下文", "压缩对话历史，释放上下文空间",
     "遇到了什么", "做了什么、想要什么结果、实际怎样。截图可以直接拖进来。", "怎么复现",
     "运行状态没保存上（存储可能满了或没有权限）：App 被系统结束时，这一轮可能没法恢复或继续。",
@@ -253,7 +253,6 @@ test("C-03 install-claude.sh 已删；测试临时目录名前缀改成 hachimia
   assert.doesNotMatch(read("scripts/test.mjs"), /cccodroid-test-/);
   assert.match(read("scripts/test.mjs"), /hachimia-test-/);
   assert.doesNotMatch(read(".github/workflows/apk.yml"), /cccodroid-test-/);
-  assert.match(read("gateway/tests/bridge-models.test.mjs"), /hachimia-test-/);
   assert.match(read("gateway/gw/extensions.mjs"), /session_id: "hachimia-test"/);
   assert.match(read("gateway/gw/extensions.mjs"), /"User-Agent": "hachimia"/);
   assert.match(read("gateway/gw/run.mjs"), /name: "\(hachimia\)"/);

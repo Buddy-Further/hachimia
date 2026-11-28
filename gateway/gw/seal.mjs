@@ -45,9 +45,11 @@ function ancestors(cwd) {
 function mdUnder(dir, depth = 3) {
   const out = [];
   const walk = (d, n) => {
+    try { if (fs.lstatSync(d).isSymbolicLink()) { out.push(d); return; } } catch { return; }
     let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of ents.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const p = path.join(d, e.name);
+      if (e.isSymbolicLink()) { out.push(p); continue; }
       if (e.isDirectory()) { if (n < depth) walk(p, n + 1); }
       else if (/\.md$/i.test(e.name)) out.push(p);
     }

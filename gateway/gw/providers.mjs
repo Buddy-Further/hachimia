@@ -34,6 +34,7 @@ export const BUILTIN_PROVIDER = {
   labelEn: "Google Antigravity sign-in",
   group: "antigravity",
   login: true,
+  explicit: true,
   nativeModels: true,
   inlineImages: true,
   authType: "oauth-personal",
@@ -376,6 +377,13 @@ export function upsertProvider(id, b) {
   }
   if (id === PROVIDER.id) applyProvider();
   dropModelCache();
+  if (b.clearKey || keyCleared) {
+    const safe = String(id).replace(/[^\w.-]/g, "_");
+    const base = path.join(CFG.home, ".cache", "ccapp-key");
+    for (const f of [base + "-" + safe, base + "-term-" + safe, ...(id === PROVIDER.id ? [base] : [])]) {
+      try { fs.unlinkSync(f); } catch {}
+    }
+  }
   log(`[provider] 已保存 ${id}${"apiKey" in b && str(b.apiKey) && !keyIgnored ? "（含密钥）" : ""}`);
   const effBase = composeProvider(id, cur).baseUrl;
   return { ok: true, id, provider: providerView(id, PROVIDERS_CFG.providers[id]), ...(keyCleared ? { keyCleared: true } : {}),
@@ -605,6 +613,7 @@ export let PROVIDER = BUILTIN_PROVIDER;
 /** 逐级回落取密钥：生效厂商自带 → 环境变量 → 历史配置文件 */
 function loadApiKey(p) {
   if (p && p.apiKey) return String(p.apiKey).trim();
+  if (!p || p.login) return null;
 
   // 显式配置过的厂商（ccapp-providers.json 里有它一条），密钥就只认它自己那一条。
   // ⚠️ 这里的"留空"是**故意的**，不是"没配"：官方账户条目留空 = 不注入任何密钥，
@@ -680,7 +689,8 @@ export function providerBrief() {
 }
 /** 这一家的密钥：生效的那家用已解析好的 API_KEY，别家现取（同样的回落规则，见 loadApiKey） */
 export function keyOf(p) {
-  if (!p || p === PROVIDER || p.id === PROVIDER.id) return API_KEY;
+  if (!p || p === PROVIDER) return API_KEY;
+  if (p.id === PROVIDER.id && !p.apiKey && !p.apiKeyEnv) return API_KEY;
   return loadApiKey(p);
 }
 
@@ -688,7 +698,7 @@ export function keyOf(p) {
 let MIGRATED_MODEL_CLEARED = false;
 export function applyProvider() {
   if ((SETTINGS.provider && !PRESETS[SETTINGS.provider])
-    || (PROVIDER_MIGRATED_FROM && !MIGRATED_MODEL_CLEARED && !SETTINGS.provider && SETTINGS.model)) {
+    || (PROVIDER_MIGRATED_FROM && !MIGRATED_MODEL_CLEARED && !SETTINGS.provider && (SETTINGS.model || SETTINGS.effort || SETTINGS.titleModel))) {
     if (SETTINGS.provider && isLegacyRetiredProvider(SETTINGS.provider)) PROVIDER_MIGRATED_FROM = SETTINGS.provider;
     MIGRATED_MODEL_CLEARED = true;
     log(`[厂商] 旧接口设置已清理（${PROVIDER_MIGRATED_FROM || SETTINGS.provider || "legacy"}），已自动切回 antigravity`);
@@ -707,7 +717,7 @@ export function applyProvider() {
 export { PERM_MODES } from "./config.mjs";
 
 // id / explicit 放最后：条目里自带的同名字段不能盖过它们（见 composeProvider）
-function pickProvider(id) { return { ...PROVIDERS_CFG.providers[id], id, explicit: !!PROVIDERS_RAW.providers[id] || id !== BUILTIN_PROVIDER.id }; }
+function pickProvider(id) { return { ...PROVIDERS_CFG.providers[id], id, explicit: !!PROVIDERS_RAW.providers[id] || !!PRESETS[id] }; }
 /** 生效厂商：设置里的 provider 优先，其次配置文件 active，最后内置兜底 */
 function resolveProvider() {
   const want = SETTINGS.provider;

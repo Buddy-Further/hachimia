@@ -294,7 +294,9 @@ export function readLedger(n = 100) {
  *  终端环境里只给路径（CCAPP_KEY_FILE），bin/agy 包装见到它就读进 GEMINI_API_KEY。 */
 const termKeyPath = (p) => KEY_FILE + "-term-" + String(p.id).replace(/[^\w.-]/g, "_");
 export function termKeyFile(p = PROVIDER) {
-  const file = termKeyPath(p), key = keyOf(p);
+  const file = termKeyPath(p);
+  const rawKey = keyOf(p);
+  const key = isGeminiApiKey(p, rawKey) ? rawKey : "";
   if (!key) { try { fs.unlinkSync(file); } catch {} return ""; }
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });

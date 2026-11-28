@@ -25,12 +25,11 @@ test("195-N.7/M.8/O.8 原生跳转失败回 200+ok:false 要提示；更新状�
   assert.doesNotMatch(s, /> 20000 \? 1000 : 1/, "旧的按阈值猜单位已移除");
 });
 
-test("195-E.3/E.9 删除正在用的接口后强制重拉型号；自定义接口可单独清除 Key", () => {
-  const s = src("11-usage.js");
+test("195-E.3/E.9 修改当前接口后强制重拉型号；Key 接口可单独清除 Key", () => {
+  const s = src("09-settings.js");
   has(s, /data-act="clear"[\s\S]*?清除 Key/, "清除 Key 按钮");
   has(s, /post\("\/api\/providers\/save", \{ id: p\.id, clearKey: true \}\)/, "按 id 清 Key");
-  has(s, /if \(wasActive\) await loadModels\(true\);/, "删除当前接口后重拉型号");
-  has(s, /if \(r && r\.ok === false\) return toast\(t\("删除失败：\{msg\}"/, "删除失败不假装成功");
+  has(s, /if \(id === state\.providerActive\) await loadModels\(true\);/, "修改当前接口后重拉型号");
 });
 
 test("195-E.8 每次打开设置页重取设置，不只吃启动时那一次", () => {

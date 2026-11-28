@@ -115,17 +115,24 @@ test("A2 对照：`agy models` 列出真模型清单时判已登录、邮箱不�
 
 test("A13：API Key 模式用户带 key 探 `agy models` 能列模型时应判已登录（authMethod=gemini-api-key）", async (t) => {
   cleanCredDirs();
+  const provFile = path.join(CFG.home, "ccapp-providers.json");
+  const prevProv = fs.existsSync(provFile) ? fs.readFileSync(provFile, "utf8") : null;
   const { upsertProvider, applyProvider, keyOf, providerById } = await import("../gw/providers.mjs");
   const { SETTINGS } = await import("../gw/settings-store.mjs");
-  const r = upsertProvider(null, {
-    label: "fix-a13", baseUrl: "https://generativelanguage.googleapis.com",
-    authStyle: "gemini-api-key", defaultModel: "gemini-3.8-flash", apiKey: "test-key-123",
+  const r = upsertProvider("gemini-custom", {
+    baseUrl: "https://generativelanguage.googleapis.com",
+    defaultModel: "gemini-3.8-flash", apiKey: "test-key-123",
   });
   assert.equal(r.ok, true, JSON.stringify(r));
   const was = SETTINGS.provider;
   SETTINGS.provider = r.id;
   applyProvider();
-  t.after(() => { SETTINGS.provider = was; applyProvider(); cleanCredDirs(); });
+  t.after(() => {
+    upsertProvider("gemini-custom", { baseUrl: "https://generativelanguage.googleapis.com", modelsUrl: "", clearKey: true });
+    if (prevProv == null) fs.rmSync(provFile, { force: true });
+    else fs.writeFileSync(provFile, prevProv);
+    SETTINGS.provider = was; applyProvider(); cleanCredDirs();
+  });
   assert.equal(keyOf(providerById(r.id)), "test-key-123", "测试前置：生效厂商应带 key");
   process.env.AGY_MODELS_MODE = "keylist";
   try {

@@ -1,22 +1,28 @@
 // 0.6.9 审计 199-5-03：厂商配置里型号等字段类型不对（手改 / 分享导入）→ 不用它，内置条目回落目录值
 import { CFG } from "../gw/config.mjs";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-fs.writeFileSync(path.join(CFG.home, "ccapp-providers.json"), JSON.stringify({ active: "gemini-key", providers: {
+const provFile = path.join(CFG.home, "ccapp-providers.json");
+const prevProv = fs.existsSync(provFile) ? fs.readFileSync(provFile, "utf8") : null;
+fs.writeFileSync(provFile, JSON.stringify({ active: "gemini-key", providers: {
   "gemini-key": { apiKey: "fixture", defaultModel: 5, fastModel: ["x"] },
   "gemini-custom": { baseUrl: "https://example.invalid", apiKey: "fixture", defaultModel: { id: "m" }, fastModel: "ok-model" },
 } }));
 const { providerById } = await import("../gw/providers.mjs");
+after(() => {
+  if (prevProv == null) fs.rmSync(provFile, { force: true });
+  else fs.writeFileSync(provFile, prevProv);
+});
 
-test("内置条目：型号不是字符串 → 用目录里的；自定义条目：非字符串置空，别的字段照常", () => {
+test("内置条目：型号不是字符串 → 用目录里的；自定义条目：非字符串回退预设默认，别的字段照常", () => {
   const d = providerById("gemini-key");
   assert.equal(typeof d.defaultModel, "string");
   assert.equal(typeof d.fastModel, "string");
   const c = providerById("gemini-custom");
-  assert.equal(c.defaultModel ?? null, null);
+  assert.equal(c.defaultModel, "gemini-3.8-flash");
   assert.equal(c.fastModel, "ok-model");
   assert.equal(c.baseUrl, "https://example.invalid");
 });

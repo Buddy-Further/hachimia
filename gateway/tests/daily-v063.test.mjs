@@ -21,7 +21,7 @@ async function serve(...routes) {
     }
   });
   await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
-  after(() => srv.close());
+  after(() => { srv.closeAllConnections?.(); srv.close(); });
   return (p, init) => fetch(`http://127.0.0.1:${srv.address().port}${p}`, init);
 }
 const go = await serve(routeProviders);
@@ -35,9 +35,9 @@ test("/model 等清单时点了停止：迟到的清单不再改型号（#142-1�
     hit();
   });
   await new Promise((ok) => models.listen(0, "127.0.0.1", ok));
-  after(() => models.close());
+  after(() => { models.closeAllConnections?.(); models.close(); });
   const base = `http://127.0.0.1:${models.address().port}`;
-  const p0 = await post("/api/providers/save", { label: "s142", baseUrl: base, modelsUrl: base + "/v1/models", apiKey: "fixture-only", defaultModel: "s1" });
+  const p0 = await post("/api/providers/save", { id: "gemini-custom", baseUrl: base, modelsUrl: base + "/v1/models", apiKey: "fixture-only", defaultModel: "s1" });
   assert.ok(p0.id, JSON.stringify(p0));
   const sid = crypto.randomUUID();
   setSessModel(sid, { provider: p0.id, model: "s1", effort: "" });
@@ -53,5 +53,5 @@ test("/model 等清单时点了停止：迟到的清单不再改型号（#142-1�
   const q = handleLocalCommand("model", "s2", (t) => { out = t; }, sid, () => false);
   await q;
   assert.equal(sessModel(sid).model, "s2");
-  await post("/api/providers/delete", { id: p0.id });
+  await post("/api/providers/save", { id: "gemini-custom", baseUrl: "https://generativelanguage.googleapis.com", modelsUrl: "", defaultModel: "gemini-3.8-flash", fastModel: "gemini-3.8-flash", clearKey: true });
 });

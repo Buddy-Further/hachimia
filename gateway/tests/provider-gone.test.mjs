@@ -77,4 +77,8 @@ test("已下线的旧预设与旧自定义 id 会平滑迁回 antigravity（不 
     assert.equal(lostProvider({ sessionId: sid }, sid, {}), "");
     clearSessModel(sid);
   }
+  const sidEff = session();
+  setSessModel(sidEff, { model: null, effort: "high", provider: PROVIDER.id });
+  assert.match(lostProvider({ sessionId: sidEff }, sidEff, { provider: "zz-proj-typo" }), /项目默认/, "仅调 effort 的会话不能掩盖项目接口拼写错误");
+  clearSessModel(sidEff);
 });

@@ -81,3 +81,22 @@ test("C13：已存杂 key 的完整链路（子进程自有 home）——登录�
   assert.deepEqual(JSON.parse(r.out), { before: true, cleared: true, afterKey: null, live: true },
     "杂 key 在时登录态要是 true；保存要清掉它；live 清单要回来：" + r.out);
 });
+
+test("login 厂商无显式条目时不得继承遗留 ANTHROPIC_API_KEY / ccapp-config，且 termKeyFile 不落盘", () => {
+  const r = scenario(
+    {
+      "ccapp-config.json": { apiKey: "sk-legacy-deepseek-from-config" },
+      "ccapp-providers.json": { active: "deepseek", providers: { deepseek: { apiKey: "sk-ds" } } },
+    },
+    `
+    process.env.ANTHROPIC_API_KEY = "sk-legacy-env-anthropic";
+    const P = await import(${JSON.stringify(path.join(GW, "providers.mjs"))});
+    const C = await import(${JSON.stringify(path.join(GW, "claude.mjs"))});
+    const tk = C.termKeyFile(P.PROVIDER);
+    const tkStray = C.termKeyFile({ id: "antigravity", login: true, apiKey: "sk-stray-key" });
+    console.log(JSON.stringify({ id: P.PROVIDER.id, key: P.keyOf(P.PROVIDER), apiKey: P.API_KEY, tk, tkStray }));`,
+  );
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(JSON.parse(r.out), { id: "antigravity", key: null, apiKey: null, tk: "", tkStray: "" },
+    "antigravity 不得回落读取遗留 key，termKeyFile 不得写盘：" + r.out);
+});

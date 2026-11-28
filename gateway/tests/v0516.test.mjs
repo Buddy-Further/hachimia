@@ -45,7 +45,7 @@ test("接口设置：上下文窗口存得上、0 清空、乱填报错不悄悄
   await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
   const post = async (p, body) => (await fetch(`http://127.0.0.1:${srv.address().port}${p}`, { method: "POST", body: JSON.stringify(body) })).json();
   try {
-    const r = await post("/api/providers/save", { label: "窗口测", baseUrl: "https://api.example.com", defaultModel: "m", contextWindow: 1048576 });
+    const r = await post("/api/providers/save", { id: "gemini-custom", baseUrl: "https://api.example.com", apiKey: "fixture-only", defaultModel: "m", contextWindow: 1048576 });
     assert.equal(r.provider.contextWindow, 1048576);
     for (const bad of [1024.5, 100, 99999999, "abc"]) {
       const e = await post("/api/providers/save", { id: r.id, contextWindow: bad });
@@ -53,8 +53,8 @@ test("接口设置：上下文窗口存得上、0 清空、乱填报错不悄悄
     }
     const r2 = await post("/api/providers/save", { id: r.id, contextWindow: 0 });
     assert.equal(r2.provider.contextWindow, 0);
-    await post("/api/providers/delete", { id: r.id });
-  } finally { srv.close(); }
+    await post("/api/providers/save", { id: "gemini-custom", baseUrl: "https://generativelanguage.googleapis.com", defaultModel: "gemini-3.8-flash", clearKey: true });
+  } finally { srv.closeAllConnections?.(); srv.close(); }
 });
 
 test("手改配置塞的怪窗口不认", () => {

@@ -139,13 +139,16 @@ export function execIntent(item, ctx) {
   // ⚠️ 不能回落到 CFG.model：那是全局兜底（deepseek-flash），只有内置厂商能碰。
   // 首条带来的接口和会话现在的不是同一家时，会话记下的模型名不作数
   const own0 = sessModel(sid0), pin = item.pin || {};
+  const itemProvRetired = !!(item.provider && isLegacyRetiredProvider(item.provider));
+  const pinProvRetired = !!(pin.provider && isLegacyRetiredProvider(pin.provider));
   const own = own0 && (own0.model == null || own0.provider === P.id) ? own0 : null;
-  const ownM = pin.model != null ? pin.model : own && own.model != null ? own.model : null;
-  const ownE = pin.effort != null ? pin.effort : own && own.effort != null ? own.effort : null;
+  const itemM = itemProvRetired ? "" : item.model;
+  const ownM = pin.model != null ? (pinProvRetired ? "" : pin.model) : own && own.model != null ? own.model : null;
+  const ownE = pin.effort != null ? (pinProvRetired ? "" : pin.effort) : own && own.effort != null ? own.effort : null;
   let effort = item.effort || (ownE != null ? ownE : pdef0.effort || SETTINGS.effort) || "";
   // 项目默认的模型名是给项目那家的（没指定家就是全局那家），全局默认的是给全局那家的；对不上的不作数，走这家自己的默认
   const fallM = (P.id === (pdef0.provider || PROVIDER.id) ? pdef0.model : "") || (P.id === PROVIDER.id ? SETTINGS.model : "");
-  let model = (item.model || (ownM != null ? ownM : fallM) || P.defaultModel || (P.explicit ? "" : CFG.model) || "").trim();
+  let model = (itemM || (ownM != null ? ownM : fallM) || P.defaultModel || (P.explicit ? "" : CFG.model) || "").trim();
   // 原生厂商只认自家模型名；别家的名字（切厂商前留下的）宁可不传，交给 CLI 自己选
   if (P.nativeModels && model && !/^(gemini-|claude-|gpt-|opus|sonnet|haiku|fable|auto|default|best)/i.test(model)) model = "";
   model = model.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200);
@@ -285,7 +288,8 @@ export function lostProvider(item, sid0, pdef0) {
   if (item.pin && item.pin.provider) return gone(item.pin.provider) ? tz("指定的接口「{id}」不存在，这一轮没有发出去。", { id: item.pin.provider }) : "";
   const s = sessLostProvider(sid0);
   if (s) return tz("这个会话原来用的接口「{id}」已经删掉了，这一轮没有发出去。在模型面板里换一家再发。", { id: s });
-  if (sessModel(sid0)) return "";
+  const sm = sessModel(sid0);
+  if (sm && sm.model != null) return "";
   if (pdef0 && gone(pdef0.provider)) return tz("项目默认的接口「{id}」已经删掉了，这一轮没有发出去。到项目设置里重新选个接口。", { id: pdef0.provider });
   return "";
 }

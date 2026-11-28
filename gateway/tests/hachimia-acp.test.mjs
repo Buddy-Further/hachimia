@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,6 +7,16 @@ import { closeAllAcpClients, runAcpTurn, translateAcpUpdate, acpTextOf } from ".
 import { transcriptItems } from "../gw/transcript.mjs";
 import { agyEnv, syncAgySettings } from "../gw/claude.mjs";
 import { normalizeModels } from "../gw/models.mjs";
+import { ucAppBegin, ucAppWrote } from "../gw/userconf.mjs";
+
+const agySettingsFile = path.join(CFG.home, ".gemini", "antigravity-cli", "settings.json");
+const prevAgySettings = fs.existsSync(agySettingsFile) ? fs.readFileSync(agySettingsFile, "utf8") : null;
+after(() => {
+  const ucb = ucAppBegin();
+  if (prevAgySettings == null) fs.rmSync(agySettingsFile, { force: true });
+  else fs.writeFileSync(agySettingsFile, prevAgySettings);
+  ucAppWrote([".gemini/antigravity-cli/settings.json"], ucb);
+});
 
 // 构造一个模拟官方 `agy acp` 行为的 stdio JSON-RPC 2.0 桩脚本
 // 每次调用生成唯一会话 id：acp.mjs 落盘是 appendFileSync 永不截断，

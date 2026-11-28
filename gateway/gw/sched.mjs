@@ -17,9 +17,9 @@ import { RUNS, TRASH_HOOKS, maxParallel } from "./runs.mjs";
 import { publish } from "./bus.mjs";
 import { NAMES, sessionPresence, saveNames } from "./sessions.mjs";
 import { trashSession } from "./sessionops.mjs";
-import { projectById } from "./projects.mjs";
+import { projectById, projectDefaults } from "./projects.mjs";
 import { isLoginMode } from "./models.mjs";
-import { pickProvider } from "./run.mjs";
+import { lostProvider, pickProvider } from "./run.mjs";
 import { privCall } from "./usage.mjs";
 import { isLegacyRetiredProvider, isSelectableProvider, providerById, usdCny } from "./providers.mjs";
 
@@ -429,6 +429,13 @@ async function fireNow(t, { reason, attempt, trial, occurrence }) {
   if (t.provider && !providerById(t.provider)) {
     skip(tz("任务指定的接口已经删掉了：编辑任务重新选个接口"));
     if (!trial) note(t, tz("定时任务已跳过"), tz("「{n}」指定的接口已经删掉了：编辑任务重新选个接口", { n: t.name }), null, false);
+    return;
+  }
+  const projDef = t.projectId && projectById(t.projectId) ? projectDefaults(projectById(t.projectId)) : null;
+  const lost = lostProvider(taskItem(t), t.session === "same" && t.lastSid ? t.lastSid : null, projDef);
+  if (lost) {
+    skip(lost);
+    if (!trial) note(t, tz("定时任务已跳过"), lost, null, false);
     return;
   }
   // 每日预算也管试跑：以前试跑跳过这道检查、花掉的钱也不进 DB.spent（197-5.10）
