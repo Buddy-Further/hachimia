@@ -11,8 +11,6 @@ import { SKILLS_DIR, addMcp, removeMcp, skillMeta } from "./extensions.mjs";
 import { modulesInfo, modulesMissingFor } from "./modules.mjs";
 import { relocateTree } from "./comp-relocate.mjs";
 import { ghProxy, pget } from "./pget.mjs";
-import { clearComponentRemovedRecoveryLock, hasManagedBridgeRegistration, retireManagedBridge, warmManagedBridge } from "./managed-bridge.mjs";
-import { clearBridgeConfigMapping, handleBridgeConfig, handleBridgeModels, handleBridgeRepair } from "./bridge-config.mjs";
 import { archiveProblem, parseTarListing } from "./archive-check.mjs";
 import { baseOwnedPaths } from "./orphans.mjs";
 import { ucAppBegin, ucAppWrote } from "./userconf.mjs";
@@ -50,6 +48,18 @@ function ownPkgId() {
 const COMP_INDEX_PUBKEY = crypto.createPublicKey(
   "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA4u1V3UuRVZgXwqXXQaQIBaefPf2PCGqKqvsna9Pgzzs=\n-----END PUBLIC KEY-----\n");
 export const COMP_DIR = PREFIX ? path.join(path.dirname(PREFIX), "components") : "";
+const RETIRED_COMPONENTS = new Set(["openai-bridge"]);
+const existsNoFollow = (f) => { try { fs.lstatSync(f); return true; } catch { return false; } };
+function unlinkNoFollow(f) {
+  try {
+    const st = fs.lstatSync(f);
+    if (!st.isDirectory()) fs.unlinkSync(f);
+    return true;
+  } catch (e) {
+    if (e.code === "ENOENT") return false;
+    throw e;
+  }
+}
 /** 读普通文件（lstat + O_NOFOLLOW|O_NONBLOCK）：FIFO/设备文件直接当读不到，别把网关事件循环卡死 */
 function readSmall(f, max = 1 << 20) {
   try {
@@ -125,7 +135,7 @@ function compWriteRecord(id, rec) {
 }
 export const _compForTest = { compWriteRecord, compRecordInfo, compRecFile, compDropDanglingDocs, compSweepDanglingDocs,
   compBuildFor, ownPkgId, compState, compVerCmp, compOlder, compInstall, compSwitch, compRecover, compClearStage, compMcpSpec,
-  compInjectMoveError, compClearMoveError,
+  compInjectMoveError, compClearMoveError, retireLegacyComponents,
   compRecovering: () => compRecovering };   // 只给测试用：恢复单飞当前登记（复核第三轮 §1）
 
 function compFetch(src, quick) {
@@ -418,12 +428,13 @@ async function compList(force) {
   const dk = devkitIdentity();
   const ix = await compIndex(force);
   const comps = (ix.data && ix.data.components) || {};
-  const ids = new Set([...Object.keys(comps)]);
+  const ids = new Set([...Object.keys(comps)].filter((id) => !RETIRED_COMPONENTS.has(id)));
   const recMap = new Map();
   try {
     for (const f of fs.readdirSync(COMP_DIR)) {
       if (!f.endsWith(".json")) continue;
       const cid = f.slice(0, -5);
+      if (RETIRED_COMPONENTS.has(cid)) continue;
       ids.add(cid);
       const r = compRecord(cid);
       if (r) recMap.set(cid, r);
@@ -809,6 +820,7 @@ export async function compRepair(id) {
 /** 起安装任务：起了返回 { r, job }，没起返回给界面的结果 */
 async function compStart(id) {
   if (!PREFIX) return { ok: false, message: "only available in cccodroid" };
+  if (RETIRED_COMPONENTS.has(id)) return { ok: false, message: tz("该组件已下线") };
   const cur = COMP_JOBS.get(id);
   if (cur && !cur.finished) return { ok: false, message: "busy" };
   const dk = devkitIdentity();
@@ -868,10 +880,6 @@ async function compStart(id) {
     () => {
       job.finished = true;
       log(`[comp] ${id} ${b.version} 装好了`);
-      if (id === "openai-bridge") {
-        if (clearComponentRemovedRecoveryLock()) log("[comp] openai-bridge 已清除工具包切换遗留的停用故障锁");
-        warmManagedBridge().catch(() => {});
-      }
     },
     async (e) => {
       // 取消、校验失败都走这里：解包树（chromium 约 1GB）分批清理避免卡死事件循环，压缩包留着重试不用重下
@@ -1091,6 +1099,43 @@ async function sweepRecover() {
       });
     } catch (e) { log(`[comp] ${id} 启动恢复失败：${e.message}`); }
     if (tookOver) clean();
+  }
+  await retireLegacyComponents();
+}
+
+/** 升级清理已下线组件（如 openai-bridge）：按原记录移除当前工具包独占文件，不跟随软链，不删用户目录 */
+async function retireLegacyComponents() {
+  if (!COMP_DIR || !PREFIX) return;
+  const srvDir = path.join(CFG.home, ".cccodroid", "services");
+  const dk = devkitIdentity();
+  for (const id of RETIRED_COMPONENTS) {
+    const recFile = compRecFile(id);
+    const legacyFiles = [
+      recFile,
+      recFile + ".prev",
+      ...(COMP_RUN_DIR ? [path.join(COMP_RUN_DIR, id + ".installing")] : []),
+      path.join(srvDir, id + ".json"),
+      path.join(srvDir, id + ".lock"),
+      path.join(srvDir, id + "-app.json"),
+    ];
+    const stageDir = path.join(COMP_DIR, ".staging", id);
+    if (!legacyFiles.some(existsNoFollow) && !existsNoFollow(stageDir)) continue;
+    try {
+      await compFsExclusive(async () => {
+        try {
+          const st = fs.lstatSync(recFile);
+          if (st.isFile() && !st.isSymbolicLink()) {
+            const { rec } = compRecordInfo(id);
+            if (rec && rec.id === id && compOnDevkit(rec, dk)) await compRemoveFiles(id, rec);
+          }
+        } catch (e) { if (e.code !== "ENOENT") throw e; }
+        for (const f of legacyFiles) { try { unlinkNoFollow(f); } catch {} }
+        await compClearStage(id);
+      });
+      log(`[comp] 已清理下线组件 ${id} 的遗留记录`);
+    } catch (e) {
+      log(`[comp] 清理下线组件 ${id} 遗留记录失败：${e.message}`);
+    }
   }
 }
 
@@ -1466,7 +1511,6 @@ function compCancel(id) {
   if (!job || job.finished) return { ok: false, message: "not running" };
   if (job.phase === "installing") return { ok: false, message: tz("正在放进工具包，这一步不能中断") };
   if (job.phase === "removing") return { ok: false, message: tz("正在卸载，这一步不能取消，请等待完成") };
-  if (["configuring", "fetching-models"].includes(job.phase)) return { ok: false, message: "busy" };
   job.cancelled = true;
   if (job.child) killTree(job.child);
   return { ok: true };
@@ -1495,33 +1539,21 @@ export async function compRemove(id) {
     const comps = (compIndexCache.data && compIndexCache.data.components) || {};
     return { ok: false, message: tz("{names} 要用它，先卸载那些组件", { names: users.map((rid) => compName(rid, comps).zh || rid).join("、") }) };
   }
-  // 停用服务需要等待子进程，期间仍占住组件槽，避免重装和第二次卸载交错。
+  // 停用前占住组件槽，避免重装和第二次卸载交错。
   const removal = { phase: "removing", finished: false };
   COMP_JOBS.set(id, removal);
-  let stage = "retire-managed-bridge";
   try {
-    // 退役桥 / 清映射要等子进程；这期间别的组件可能刚把共享文件转记到这个组件名下。
-    // 所以记录等退役完、进锁之后再读，不拿退役前的旧快照删文件（196-供应链.1）
-    const retired = await retireManagedBridge(id);
-    stage = "clear-app-mapping";
-    // 若因工具包切换组件文件已不在而保留了注册与运行目录，同时保留 App 侧映射，重装后自动复接
-    const unmapped = (id === "openai-bridge" && !retired && hasManagedBridgeRegistration())
-      ? false : clearBridgeConfigMapping(id);
     let mcpName = "";
     const out = await compFsExclusive(async () => {
-      stage = "read-record";
       const { exists, rec } = compRemovalRecord(id);
       mcpName = rec && typeof rec.mcp === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(rec.mcp) ? rec.mcp : "";
-      if (!exists && !retired && !unmapped) return { ok: false, message: "not installed" };
-      stage = "remove-files";
+      if (!exists) return { ok: false, message: "not installed" };
       // installing / damaged 的完整记录仍有原受管文件清单，照既有管理器处理共享文件和技能。
       if (rec) await compRemoveFiles(id, rec);
       else log(`[comp] ${id} 卸载恢复：安装记录缺失或损坏，未删除工具包内文件和技能`);
-      stage = "remove-record";
       fs.rmSync(compRecFile(id), { force: true });
       try { fs.rmSync(compRecFile(id) + ".prev", { force: true }); } catch {}   // 旧记录备份也别留：重装撞上它会把已卸载的旧版本恢复回来（复核 P2-15）
       try { fs.rmSync(path.join(COMP_RUN_DIR, id + ".installing"), { force: true }); } catch {}   // 心跳标记一起清（复核 R2-P3-3）
-      stage = "clear-stage";
       await compClearStage(id);
       log(`[comp] ${id} 已卸载（${rec ? rec.files.length : 0} 个文件）`);
       return { ok: true };
@@ -1533,9 +1565,8 @@ export async function compRemove(id) {
     }
     return out;
   } catch (e) {
-    if (stage === "retire-managed-bridge" && ["retire-lock", "retire-spawn", "retire-exit", "retire-timeout"].includes(e.stage)) stage = e.stage;
-    log(`[comp] ${id} 卸载失败（stage=${stage}）`);
-    return { ok: false, message: e.message, stage };
+    log(`[comp] ${id} 卸载失败：${e.message}`);
+    return { ok: false, message: e.message };
   } finally { if (COMP_JOBS.get(id) === removal) COMP_JOBS.delete(id); }
 }
 
@@ -1547,7 +1578,7 @@ function compDataDir(id) { return path.join(CFG.home, ".cccodroid", id); }
 const COMP_DATA_RESERVED = new Set(["custom", "bin", "services", "agents", "local-mode", "cache", "tmp", "logs"]);
 /** 只有组件索引里有的 id 才算组件：清理接口只按 id 删目录，别让它删到不相干的东西 */
 function compDataKnown(id) {
-  if (COMP_DATA_RESERVED.has(id)) return false;
+  if (COMP_DATA_RESERVED.has(id) || RETIRED_COMPONENTS.has(id)) return false;
   compLoadDiskCache();
   return !!(compIndexCache.data && compIndexCache.data.components && Object.prototype.hasOwnProperty.call(compIndexCache.data.components, id));
 }
@@ -1729,36 +1760,6 @@ async function handleComponents(req, res, p, u) {
 
 // ── 路由：/api/components /api/gh/ ──
 export async function routeComponents(req, res, u, p) {
-  if (p === "/api/components/openai-bridge/config" || p === "/api/components/openai-bridge/models" || p === "/api/components/openai-bridge/repair") {
-    const models = p === "/api/components/openai-bridge/models", repair = p === "/api/components/openai-bridge/repair";
-    const handler = models ? handleBridgeModels : repair ? handleBridgeRepair : handleBridgeConfig;
-    let current = COMP_JOBS.get("openai-bridge");
-    // 保存优先于只读取清单：即使客户端 close 尚未到达，也先终止短命任务再接手，绝不等待活网络。
-    if (!models && req.method === "POST" && current?.phase === "fetching-models" && !current.finished) {
-      current.abort.abort();
-      await current.completion;
-      current = COMP_JOBS.get("openai-bridge");
-    }
-    if (current && !current.finished) return sendJson(res, 409, { ok: false, code: "BUSY", message: "busy" });
-    if (req.method !== "POST") return handler(req, res);
-    const job = { phase: models ? "fetching-models" : "configuring", done: 0, total: 0, finished: false };
-    let complete;
-    const disconnect = () => { if (!res.writableEnded) job.abort.abort(); };
-    if (models) {
-      job.abort = new AbortController();
-      job.completion = new Promise((resolve) => { complete = resolve; });
-      req.once("aborted", disconnect);
-      res.once?.("close", disconnect);
-      if (req.aborted || res.destroyed) disconnect();
-    }
-    COMP_JOBS.set("openai-bridge", job);
-    try { return await handler(req, res, job.abort?.signal); }
-    finally {
-      if (models) { req.removeListener("aborted", disconnect); res.removeListener?.("close", disconnect); }
-      if (COMP_JOBS.get("openai-bridge") === job) COMP_JOBS.delete("openai-bridge");
-      complete?.();
-    }
-  }
   // ── 可选组件（浏览器组件等）──
   if (p === "/api/components" || p.startsWith("/api/components/")) return handleComponents(req, res, p, u);
   if (p.startsWith("/api/gh/")) return handleGh(req, res, p);

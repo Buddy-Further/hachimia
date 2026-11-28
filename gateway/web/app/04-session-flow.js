@@ -216,7 +216,7 @@
     welKeep = wel || null;
     dropCards(histEl); dropCards(liveEl);
     histEl.innerHTML = "";
-    // typeof 守卫：bridge-config-ui 的测试单独切 resetView 出来跑，那里没有 histLoading
+    // typeof 守卫：部分单测会单独切 resetView 出来跑，那里没有 histLoading
     if (view.sessionId && typeof histLoading === "function") histLoading();
     liveEl.innerHTML = "";
     if (view.sessionId !== prevSid) view.firstSend = null;   // 换会话了：上一页的「首条已发出」不跟过来（0.6.9 审计 196-聊天.7）

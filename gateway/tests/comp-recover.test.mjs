@@ -396,3 +396,31 @@ test("R2-P1-1 备份里有读不了的目录：不装成功，留 installing 下
   assert.ok(fs.existsSync(path.join(COMP_DIR, id + ".json.prev")), ".prev 留着");
   fs.chmodSync(path.join(bak, "bin/locked"), 0o755);   // 恢复权限，after() 才能删掉
 });
+
+test("升级清理已下线的 openai-bridge：清旧记录与服务元数据，不跟随软链、不删 ~/.cccodroid/custom", async () => {
+  const dkPath = path.join(PREFIX, ".devkit-ok");
+  fs.writeFileSync(dkPath, JSON.stringify({ sha256: "test-dk-sha" }));
+  const srvDir = path.join(process.env.CCAPP_HOME, ".cccodroid", "services");
+  const custDir = path.join(process.env.CCAPP_HOME, ".cccodroid", "custom");
+  const victim = path.join(process.env.CCAPP_TMP, "bridge-symlink-victim.txt");
+  fs.mkdirSync(srvDir, { recursive: true });
+  fs.mkdirSync(custDir, { recursive: true });
+  fs.writeFileSync(path.join(custDir, "keep.txt"), "user-data");
+  fs.writeFileSync(victim, "keep-target");
+  w("lib/openai-bridge/component.cjs", "old-bridge");
+  fs.writeFileSync(path.join(COMP_DIR, "openai-bridge.json"), JSON.stringify({
+    id: "openai-bridge", state: "ok", base: "test-dk-sha", files: ["lib/openai-bridge/component.cjs"], shared: [],
+  }));
+  fs.writeFileSync(path.join(srvDir, "openai-bridge.json"), "{}");
+  fs.symlinkSync(victim, path.join(srvDir, "openai-bridge-app.json"));
+  await compRecover();
+  assert.equal(fs.existsSync(path.join(COMP_DIR, "openai-bridge.json")), false, "旧组件记录应清理");
+  assert.equal(fs.existsSync(path.join(PREFIX, "lib/openai-bridge/component.cjs")), false, "当前工具包下的旧桥文件应移除");
+  assert.equal(fs.existsSync(path.join(srvDir, "openai-bridge.json")), false, "旧服务注册应清理");
+  assert.throws(() => fs.lstatSync(path.join(srvDir, "openai-bridge-app.json")), "软链本身应清理");
+  assert.equal(fs.readFileSync(victim, "utf8"), "keep-target", "绝不能顺着软链删目标文件");
+  assert.equal(fs.readFileSync(path.join(custDir, "keep.txt"), "utf8"), "user-data", "不能碰 ~/.cccodroid/custom");
+  assert.equal((await m._compForTest.compInstall("openai-bridge")).ok, false, "已下线组件禁止再安装");
+  fs.rmSync(victim, { force: true });
+  fs.rmSync(custDir, { recursive: true, force: true });
+});

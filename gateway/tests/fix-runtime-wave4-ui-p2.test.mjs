@@ -91,13 +91,7 @@ test("C-08.5: encodeProjectDir 长路径截断哈希对齐 projEnc 且 acpSessio
   assert.ok(f.includes(path.sep + expected + path.sep), `会话文件应落在截断哈希目录下: ${f}`);
 });
 
-test("C-08.5: bridge-config 含损坏映射自救与 overlayfs ctimeNs 豁免，且 projects 含只读记忆端点", () => {
-  const bc = readRepo("gateway/gw/bridge-config.mjs");
-  assert.ok(bc.includes("function isCorruptMappingError("));
-  assert.ok(bc.includes("function quarantineBadMapping("));
-  assert.ok(bc.includes("allowCorruptMapping = false"));
-  assert.ok(!bc.includes('"ctimeNs"'), "bridge-config.mjs 不应比对 overlayfs 会自发漂移的 ctimeNs");
-
+test("C-08.5: projects 含只读记忆端点", () => {
   const pj = readRepo("gateway/gw/projects.mjs");
   assert.ok(pj.includes('if (sub === "/memory")'));
   assert.ok(pj.includes("function readMemoryFile("));

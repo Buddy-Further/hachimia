@@ -7,7 +7,6 @@ import vm from "node:vm";
 const WEB = new URL("../web/", import.meta.url);
 const source = fs.readFileSync(new URL("app/08-extensions.js", WEB), "utf8");
 const removingHint = "正在卸载，这一步不能取消，请等待完成";
-const retainedError = "本地 OpenAI 桥停用失败，组件文件已保留。请检查运行状态后重试卸载。";
 const english = {};
 vm.runInNewContext(fs.readFileSync(new URL("lang-en.js", WEB), "utf8"), { window: english });
 const dict = english.I18N_DICT.en;
@@ -18,9 +17,9 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 const item = (state = "ok", extra = {}) => ({
-  id: "openai-bridge", name: { en: "OpenAI bridge" }, desc: "", state,
+  id: "python", name: { en: "Python" }, desc: "", state,
   installedVersion: "1.0", version: "1.0", available: true, verified: true,
-  category: "net", bytes: 1048576, installed: 1048576, bin: [], ...extra,
+  category: "dev", bytes: 1048576, installed: 1048576, bin: [], ...extra,
 });
 
 function ui(initial = item()) {
@@ -62,13 +61,12 @@ function ui(initial = item()) {
   const uiState = {
     calls, toasts, timers, confirms, sessionActions, node, t,
     post: async () => ({ ok: true }),
-    config(value) { box.window.CCBridgeConfig = value; },
     list(value) { listing = value; },
     page(on) { onPage = on; },
     load: box.uiTest.loadComponents,
     get removing() { return [...box.uiTest.compRemoving]; },
     get html() { return node("comp-list").innerHTML; },
-    click(action, id = "openai-bridge") {
+    click(action, id = "python") {
       const foot = { innerHTML: "" };
       const card = { querySelector: (selector) => selector === ".cc-foot" ? foot : null };
       const button = {
@@ -86,75 +84,8 @@ function assertRemoving(html, u) {
   assert.ok(html.includes(u.t("正在卸载…")), "removing is translated instead of displayed as a raw state");
   assert.ok(html.includes(u.t(removingHint)), "wait / non-cancellable hint is visible");
   assert.match(html, /role="status"/);
-  assert.doesNotMatch(html, /data-c="(?:install|remove|cancel|configure)"/, "no component mutation or configuration button is available");
+  assert.doesNotMatch(html, /data-c="(?:install|remove|cancel)"/, "no component mutation button is available");
 }
-
-test("component UI: installed OpenAI bridge keeps its card and places configuration immediately before uninstall", async () => {
-  const u = ui();
-  await u.load();
-  assert.match(u.html, /<b>OpenAI bridge<\/b>/);
-  assert.match(u.html, /1\.0/);
-  assert.ok(u.html.includes(u.t("已装")));
-  assert.match(u.html, /data-c="configure"[^>]*>Config<\/button><button[^>]*data-c="remove"/);
-  const pending = deferred();
-  let opens = 0, options;
-  u.config({ open(opts) { opens++; options = opts; return pending.promise; } });
-  const click = u.click("configure");
-  assert.equal(opens, 1);
-  assert.equal(click.button.disabled, true);
-  assert.equal(u.calls.length, 0, "configuration entry never posts a component lifecycle operation");
-  assert.deepEqual(u.sessionActions, [], "opening the form does not select a provider or leave the current session");
-  assert.equal(options.anchor, click.button);
-  assert.equal(typeof options.useNew, "function");
-  pending.resolve();
-  await click.done;
-  assert.equal(click.button.disabled, false);
-  assert.equal(u.toasts.length, 0);
-  assert.deepEqual(u.sessionActions, [], "loading configuration never runs the success-page action");
-  await options.useNew({ provider: "custom-openai-bridge", model: "example-model" });
-  assert.deepEqual(u.sessionActions, [
-    { action: "newConversation" }, { action: "closeDrawer" },
-    { action: "pickSessModel", patch: { provider: "custom-openai-bridge", model: "example-model" } },
-  ], "only an explicit success-page action pins the provider after moving to a new session");
-  assert.equal(u.calls.length, 0);
-});
-
-test("component UI: configuration is only offered for the installed OpenAI bridge and missing form is visible", async () => {
-  for (const component of [item("ok", { id: "python" }), item("absent", { installedVersion: null }), item("installing"), item("removing"), item("configuring")]) {
-    const u = ui(component);
-    await u.load();
-    assert.doesNotMatch(u.html, /data-c="configure"/);
-  }
-  const u = ui();
-  await u.click("configure").done;
-  assert.deepEqual(u.toasts, [{ message: u.t("配置界面尚未就绪，请刷新后重试"), error: true }]);
-  assert.equal(u.calls.length, 0);
-  u.config({ open: async () => { throw new Error("form failed"); } });
-  const failed = u.click("configure");
-  await failed.done;
-  assert.equal(failed.button.disabled, false);
-  assert.deepEqual(u.toasts.at(-1), { message: u.t("失败：{msg}", { msg: "form failed" }), error: true });
-  assert.equal(u.calls.length, 0);
-});
-
-test("component UI: backend configuring shows a translated wait status without action buttons and keeps polling", async () => {
-  const u = ui(item("configuring", { progress: null, unsupported: true, needs: { gpu: "adreno" } }));
-  await u.load();
-  assert.ok(u.html.includes(u.t("正在配置…请等待完成")));
-  assert.doesNotMatch(u.html, />configuring</, "backend state name is not shown to users");
-  assert.match(u.html, /role="status"/);
-  assert.match(u.html, /class="sdot warn"/);
-  assert.match(u.html, /data-tags="[^"]*inst/);
-  assert.doesNotMatch(u.html, /ccard dim/);
-  assert.doesNotMatch(u.html, /data-c="(?:install|remove|cancel|configure)"/);
-  assert.deepEqual([...u.timers.values()].map((v) => v.delay), [1000]);
-  assert.equal(u.calls.length, 0);
-  u.list({ supported: true, items: [item()] });
-  await u.load();
-  assert.match(u.html, /data-c="configure"/);
-  assert.match(u.html, /data-c="remove"/);
-  assert.equal(u.timers.size, 0, "polling stops when configuration finishes");
-});
 
 test("component UI: backend removing is translated, non-cancellable and polled even without progress", async () => {
   const u = ui(item("removing", { progress: null, unsupported: true, needs: { gpu: "adreno" } }));
@@ -180,10 +111,10 @@ test("component UI: pending uninstall immediately locks stale install/remove/can
   const click = u.click("remove");
   assert.equal(click.button.disabled, true);
   assertRemoving(click.foot.innerHTML, u);
-  assert.deepEqual(u.removing, ["openai-bridge"]);
+  assert.deepEqual(u.removing, ["python"]);
   await u.load();
   assertRemoving(u.html, u);
-  for (const action of ["install", "remove", "cancel", "configure"]) await u.click(action).done;
+  for (const action of ["install", "remove", "cancel"]) await u.click(action).done;
   assert.equal(u.calls.length, 1, "only the original uninstall reaches the backend");
   u.list({ supported: true, items: [item("absent", { installedVersion: null })] });
   removal.resolve({ ok: true });
@@ -199,7 +130,7 @@ test("component UI: rejected or interrupted uninstall clears only the local lock
     const u = ui();
     u.post = async () => {
       if (rejectedRequest) throw new Error("connection lost");
-      return { ok: false, message: u.t(retainedError), data: { bytes: 100, path: "~/.cccodroid/openai-bridge" } };
+      return { ok: false, message: "uninstall failed" };
     };
     await u.load();
     await u.click("remove").done;
@@ -208,7 +139,7 @@ test("component UI: rejected or interrupted uninstall clears only the local lock
     assert.equal(u.timers.size, 0);
     assert.equal(u.toasts.length, 1);
     assert.equal(u.toasts[0].error, true);
-    assert.ok(u.toasts[0].message.includes(rejectedRequest ? "connection lost" : u.t(retainedError)));
+    assert.ok(u.toasts[0].message.includes(rejectedRequest ? "connection lost" : "uninstall failed"));
     assert.equal(u.confirms.length, 1, "failure never offers to purge runtime data");
     assert.equal(u.calls.length, 1);
   }
@@ -229,20 +160,6 @@ test("component UI: interrupted POST keeps waiting when the backend still report
   assert.equal(u.timers.size, 1, "backend removal is polled until it settles");
 });
 
-test("component UI: fetching model list occupies installed card with translated non-mutating status", async () => {
-  const u = ui(item("fetching-models"));
-  await u.load();
-  assert.ok(u.html.includes(u.t("正在读取模型清单…")));
-  assert.match(u.html, /role="status"/);
-  assert.match(u.html, /data-tags="[^"]*inst/);
-  assert.doesNotMatch(u.html, /data-c="(?:install|remove|cancel|configure)"/);
-  assert.equal(u.timers.size, 1, "model fetching is polled until the operation completes");
-  u.list({ supported: true, items: [item()] });
-  await u.load();
-  assert.match(u.html, /data-c="configure"/);
-  assert.equal(u.timers.size, 0);
-});
-
 test("component UI: stale cancel rejected by backend displays failure and reloads removing, not cancelled", async () => {
   const u = ui(item("downloading"));
   await u.load();
@@ -250,7 +167,7 @@ test("component UI: stale cancel rejected by backend displays failure and reload
   u.post = async () => ({ ok: false, message: u.t(removingHint) });
   u.list({ supported: true, items: [item("removing")] });
   await u.click("cancel").done;
-  assert.deepEqual(u.calls, [{ url: "/api/components/cancel", id: "openai-bridge" }]);
+  assert.deepEqual(u.calls, [{ url: "/api/components/cancel", id: "python" }]);
   assert.deepEqual(u.toasts, [{ message: u.t("失败：{msg}", { msg: u.t(removingHint) }), error: true }]);
   assertRemoving(u.html, u);
 });
@@ -268,37 +185,11 @@ test("component UI: late removal poll cannot overwrite a newer completed-state r
   assert.equal(u.timers.size, 0);
 });
 
-test("bridge form literal and conditional labels are translated in every shipped dictionary", () => {
-  const form = fs.readFileSync(new URL("app/bridge-config.js", WEB), "utf8"), keys = new Set();
-  // Include conditional t() branches: the general scanner cannot infer those keys.
-  for (const call of form.matchAll(/(?:\bt|\blabel)\(([^)\n]*)\)/g)) {
-    for (const literal of call[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
-      const key = JSON.parse(literal[0]);
-      if (/\p{Script=Han}/u.test(key) || key === "API Key") keys.add(key);
-    }
-  }
-  assert.ok(keys.size >= 40, "the form's translated labels and conditional states are covered");
-  const backend = fs.readFileSync(new URL("../gw/bridge-config.mjs", import.meta.url), "utf8");
-  for (const literal of backend.matchAll(/\btz\(\s*("(?:[^"\\]|\\.)*")/g)) keys.add(JSON.parse(literal[1]));
-  const vars = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
-  for (const code of ["en", "ar", "es", "fr", "ja", "ko", "ru", "zh-Hant", "id"]) {
-    const box = { window: {} };
-    vm.runInNewContext(fs.readFileSync(new URL(`lang-${code}.js`, WEB), "utf8"), box);
-    for (const key of keys) {
-      const value = box.window.I18N_DICT[code][key];
-      assert.equal(typeof value, "string", `${code}: ${key}`);
-      assert.ok(value.length > 0, `${code}: no empty translations`);
-      assert.deepEqual(vars(value), vars(key), `${code}: placeholders for ${key}`);
-      if (code !== "zh-Hant" && /\p{Script=Han}/u.test(key)) assert.notEqual(value, key, `${code}: no Chinese fallback`);
-    }
-  }
-});
-
 test("component lifecycle strings have real translations in every shipped dictionary", () => {
   for (const code of ["en", "ar", "es", "fr", "ja", "ko", "ru", "zh-Hant", "id"]) {
     const box = { window: {} };
     vm.runInNewContext(fs.readFileSync(new URL(`lang-${code}.js`, WEB), "utf8"), box);
-    for (const key of ["配置界面尚未就绪，请刷新后重试", "正在配置…请等待完成", "正在读取模型清单…", "正在卸载…", removingHint, retainedError]) {
+    for (const key of ["正在卸载…", removingHint]) {
       const translated = box.window.I18N_DICT[code][key];
       assert.equal(typeof translated, "string", `${code}: ${key}`);
       assert.notEqual(translated, key, `${code} does not fall back to Simplified Chinese`);

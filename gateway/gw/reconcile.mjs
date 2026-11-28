@@ -123,7 +123,7 @@ export async function reconcileNow() {
 
   // ── 组件 ──
   let recs = [];
-  try { recs = fs.readdirSync(COMP_DIR).filter((f) => f.endsWith(".json")).map((f) => [f.slice(0, -5), compRecord(f.slice(0, -5))]); } catch {}
+  try { recs = fs.readdirSync(COMP_DIR).filter((f) => f.endsWith(".json") && f !== "openai-bridge.json").map((f) => [f.slice(0, -5), compRecord(f.slice(0, -5))]); } catch {}
   for (const [id, rec] of recs) {
     await breathe();
     if (!rec) { add("comp-unreadable:" + id, "warn", tz("组件「{id}」的安装记录读不出来"), { id }, tz("到 扩展 页重新安装这个组件"), null, comp(id)); continue; }

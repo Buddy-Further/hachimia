@@ -1,27 +1,9 @@
-// v0.5.16：#66（组件环境、清单为空可选、旧入口残留）、#67（容量声明、压缩线取小）
+// v0.5.16：#66（清单为空可选）、#67（容量声明、压缩线取小）
 import "../gw/config.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { componentEnv } from "../gw/component-env.mjs";
 import { withConfigured, compactLineOf, cachedModels } from "../gw/models.mjs";
 import { currentModelInfo } from "../gw/claude.mjs";
-
-test("组件环境：留下加载器要的变量，别的不带（#66 第 3 项）", () => {
-  const src = {
-    LANG: "C.UTF-8", LD_PRELOAD: "/a/lib/exec-shim-bionic.so:/u/lib/libtermux-exec-linker-ld-preload.so",
-    TERMUX_APP__DATA_DIR: "/data/user/0/ha.chi.mia", TERMUX_APP__LEGACY_DATA_DIR: "/data/data/ha.chi.mia",
-    TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE: "force", NODE_OPTIONS: "--require=/data/user/0/ha.chi.mia/files/app/lib/execpath.cjs",
-    ANTHROPIC_API_KEY: "secret", CCAPP_TOKEN: "t", PATH: "/evil",
-  };
-  const env = componentEnv("/h", "/u", src);
-  for (const k of ["TERMUX_APP__DATA_DIR", "TERMUX_APP__LEGACY_DATA_DIR", "TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE", "NODE_OPTIONS", "LD_PRELOAD", "LANG"]) assert.equal(env[k], src[k], k);
-  assert.equal(env.ANTHROPIC_API_KEY, undefined);
-  assert.equal(env.CCAPP_TOKEN, undefined);
-  assert.equal(env.HOME, "/h");
-  assert.equal(env.PATH, "/u/bin:/system/bin:/system/xbin");
-  // 别的 NODE_OPTIONS（能让组件跑任意代码）不放
-  for (const bad of ["--require=/tmp/x.cjs", "--require=/a/lib/execpath.cjs --inspect", "--inspect"]) assert.equal(componentEnv("/h", "/u", { NODE_OPTIONS: bad }).NODE_OPTIONS, undefined, bad);
-});
 
 const P = (o) => ({ id: "custom-v0516", custom: true, baseUrl: "http://127.0.0.1:1", apiKey: "fixture-only", defaultModel: "m-big", fastModel: "m-big", ...o });
 

@@ -31,7 +31,6 @@ import { tamperNote, tamperRecord, tamperRetell } from "./tamper.mjs";
 import { SPOOF_NOTE, checkSessionAsync, integrityNote, neutralizeMarkers, sealSessionAsync, sessionAnchorAsync } from "./integrity.mjs";
 import { recordExtra } from "./lineage-store.mjs";
 import { refNote } from "./merge.mjs";
-import { ensureManagedBridge } from "./managed-bridge.mjs";
 import { projectRisks, projectTrusted, trustProject } from "./projtrust.mjs";
 import { checkAppFiles } from "./appfiles.mjs";
 import { pathBlocked } from "./files.mjs";
@@ -462,14 +461,6 @@ export async function startRun(item) {
     emit({ type: "error", message: tr(LAST_LANG, tz("Antigravity CLI (agy) 未安装。到 设置 → 更新 里点「安装」即可。")) });
     return endRun(run, { failed: true });
   }
-  if (run.aborted) return endRun(run, {});
-  run.readyAbort = new AbortController();
-  try {
-    await ensureManagedBridge(P, { signal: run.readyAbort.signal });
-  } catch (e) {
-    if (!run.aborted) emit({ type: "error", message: tr(LAST_LANG, e.message) });
-    return endRun(run, { failed: !run.aborted });
-  } finally { run.readyAbort = null; }
   if (run.aborted) return endRun(run, {});
 
   const cwd0 = cwdOf(item, run.sessionId);

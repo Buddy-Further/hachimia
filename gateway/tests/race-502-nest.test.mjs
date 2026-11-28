@@ -88,60 +88,6 @@ test("G-P1-7 sessions.mjs & run.mjs: 导出 isSessionRewinding 且 run.mjs 启�
   assert.ok(rewindAt > 0 && addAt > rewindAt && idleAt > rewindAt && addAt < idleAt, "rewind 必须先同步占 REWIND_BUSY 再 await idleRetired");
 });
 
-test("openai-bridge 新工具包生命周期：卸载时入口缺失不误删合法注册；重装后自动清除 component removed 故障锁", async () => {
-  const mb = await import("../gw/managed-bridge.mjs");
-  const srvDir = path.join(CFG.home, ".cccodroid", "services");
-  const regFile = path.join(srvDir, "openai-bridge.json");
-  const rtDir = path.join(CFG.home, ".local", "share", "ccr-bridge-kit-test-" + Date.now());
-  const stateDir = path.join(rtDir, "runtime-home", ".claude-code-router");
-  const compDir = path.join(path.dirname(PREFIX), "components");
-  const compRec = path.join(compDir, "openai-bridge.json");
-  const compEntry = path.join(PREFIX, "lib", "openai-bridge", "component.cjs");
-  const prevReg = fs.existsSync(regFile) ? fs.readFileSync(regFile) : null;
-  const prevRec = fs.existsSync(compRec) ? fs.readFileSync(compRec) : null;
-  const prevEntry = fs.existsSync(compEntry) ? fs.readFileSync(compEntry) : null;
-  try {
-    fs.mkdirSync(srvDir, { recursive: true });
-    fs.mkdirSync(stateDir, { recursive: true });
-    fs.mkdirSync(compDir, { recursive: true });
-    const regObj = {
-      schema: 1,
-      id: "openai-bridge",
-      endpoint: "http://127.0.0.1:34599",
-      runtimeDir: rtDir,
-      instanceId: "0123456789abcdef0123456789abcdef",
-    };
-    fs.writeFileSync(regFile, JSON.stringify(regObj));
-    // 场景 1：升级新工具包换掉 PREFIX，component.cjs 已不在但 runtimeDir 与合法注册仍在 → retire 保留注册，避免重装后永久 RUNTIME_CONFLICT
-    fs.rmSync(compEntry, { force: true });
-    const retired = await mb.retireManagedBridge("openai-bridge");
-    assert.equal(retired, false);
-    assert.equal(fs.existsSync(regFile), true, "入口因工具包切换缺失时不应误删仍与运行目录配对的合法注册");
-
-    // 场景 2：重装组件后，清掉 watchdog 写下的 component removed or disabled 故障锁，但不碰其它故障锁
-    fs.mkdirSync(path.dirname(compEntry), { recursive: true });
-    fs.writeFileSync(compEntry, "module.exports = {};\n");
-    fs.writeFileSync(compRec, JSON.stringify({ id: "openai-bridge", state: "ok", files: ["lib/openai-bridge/component.cjs"] }));
-    const lockFile = path.join(stateDir, "recovery.failed");
-    const attFile = path.join(stateDir, "recovery.attempts");
-    fs.writeFileSync(lockFile, "recovery limit reached\n");
-    assert.equal(mb.clearComponentRemovedRecoveryLock(), false, "真实崩溃故障锁不应被自动清除");
-    assert.equal(fs.existsSync(lockFile), true);
-
-    fs.writeFileSync(lockFile, "component removed or disabled\n");
-    fs.writeFileSync(attFile, "1\n");
-    assert.equal(mb.clearComponentRemovedRecoveryLock(), true, "应清除工具包切换遗留的 component removed or disabled 故障锁");
-    assert.equal(fs.existsSync(lockFile), false);
-    assert.equal(fs.existsSync(attFile), false);
-    assert.ok(fs.readdirSync(stateDir).some((n) => n.startsWith("recovery.failed.prev-")), "清除时应留 .prev 证据");
-  } finally {
-    fs.rmSync(rtDir, { recursive: true, force: true });
-    if (prevReg == null) fs.rmSync(regFile, { force: true }); else fs.writeFileSync(regFile, prevReg);
-    if (prevRec == null) fs.rmSync(compRec, { force: true }); else fs.writeFileSync(compRec, prevRec);
-    if (prevEntry == null) fs.rmSync(compEntry, { force: true }); else fs.writeFileSync(compEntry, prevEntry);
-  }
-});
-
 test("fonts.mjs: 满额时先认重再判断数量，避免并发导入把已有字体的文件删掉", () => {
   const src = fs.readFileSync(path.join(root, "gateway", "gw", "fonts.mjs"), "utf8");
   const dupAt = src.indexOf("const dup = list.find((f) => f.sha === sha);");

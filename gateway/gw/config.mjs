@@ -21,7 +21,6 @@ export const CFG = {
   home: process.env.CCAPP_HOME || process.env.HOME || HERE,
   workspace: process.env.CCAPP_WORKSPACE || path.join(HERE, "..", "workspace"),
   port: Number(process.argv[2] || process.env.CCAPP_PORT || 9793),
-  bridgePort: Number(process.env.CCAPP_BRIDGE_PORT || 8788),
   upstream: process.env.CCAPP_UPSTREAM || "https://generativelanguage.googleapis.com",
   model: process.env.CCAPP_MODEL || "gemini-3.8-flash",
 };

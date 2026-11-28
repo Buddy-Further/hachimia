@@ -314,24 +314,21 @@
       const used = (c.usedBy || []).map((d) => esc(pickLang(d.name) || d.id));
       const cat = c.category && CAT()[c.category] ? c.category : "other";
       const tags = ["cat:" + cat];
-      if (["ok", "removing", "configuring", "fetching-models"].includes(c.state)) tags.push("inst");
+      if (["ok", "removing"].includes(c.state)) tags.push("inst");
       if (["update", "outdated", "damaged", "error"].includes(c.state)) tags.push("upd");
       // 设计稿的卡片：分类色图标 + 名称 + 「版本 · 大小」，验证过的带盾牌；底下一条虚线隔开状态和按钮
       const [cc, ci] = CAT_LOOK[cat] || CAT_LOOK.other;
-      const dotSt = { ok: "ok", update: "warn", downloading: "warn", verifying: "warn", installing: "warn", removing: "warn", configuring: "warn", "fetching-models": "warn", outdated: "err", damaged: "err", error: "err" }[c.state] || "";
-      const dotL = c.unsupported && !["removing", "configuring", "fetching-models"].includes(c.state) ? (gpuOnly === "mali" ? t("需要 Mali GPU") : t("需要骁龙")) : { ok: t("已装"), update: t("可更新"), absent: c.available ? t("未装") : t("暂无适配版本") }[c.state] || st;
+      const dotSt = { ok: "ok", update: "warn", downloading: "warn", verifying: "warn", installing: "warn", removing: "warn", outdated: "err", damaged: "err", error: "err" }[c.state] || "";
+      const dotL = c.unsupported && c.state !== "removing" ? (gpuOnly === "mali" ? t("需要 Mali GPU") : t("需要骁龙")) : { ok: t("已装"), update: t("可更新"), absent: c.available ? t("未装") : t("暂无适配版本") }[c.state] || st;
       let cbtn = "";
       if (c.state === "removing") cbtn = compRemovalHint();
-      else if (c.state === "configuring") cbtn = '<span class="tiny muted" role="status">' + esc(t("正在配置…请等待完成")) + "</span>";
-      else if (c.state === "fetching-models") cbtn = '<span class="tiny muted" role="status">' + esc(t("正在读取模型清单…")) + "</span>";
       else if (c.unsupported && c.state !== "ok") cbtn = '<span class="muted">' + t("本机用不了") + "</span>";
       else if (c.state === "absent" && c.available) cbtn = btn("install", c.id, ei("download") + MB(c.bytes)).replace("<button ", '<button class="btn sm ghost" ');
       else if (c.state === "downloading" || c.state === "verifying") cbtn = btn("cancel", c.id, t("取消")).replace("<button ", '<button class="btn sm ghost" ');
       else if (c.state === "ok") {
-        // 停用放最前：「配置」要紧挨着「卸载」（组件卡测试约定的顺序）
+        // 停用放最前
         const isOff = compOff.has(c.id);
         cbtn = btn("toggle", c.id, isOff ? t("启用") : t("停用")).replace("<button ", `<button class="btn sm ghost" data-on="${isOff ? 1 : 0}" title="${esc(OFF_TIP())}" `);
-        if (c.id === "openai-bridge") cbtn += btn("configure", c.id, t("配置")).replace("<button ", '<button class="btn sm ghost" ');
         cbtn += btn("remove", c.id, t("卸载")).replace("<button ", '<button class="btn sm ghost" ');
       } else if (["update", "outdated", "damaged", "error"].includes(c.state)) {
         if (c.available) cbtn += btn("install", c.id, ei("download") + (c.state === "update" ? t("更新") : t("重新安装"))).replace("<button ", '<button class="btn sm" ');
@@ -342,7 +339,7 @@
       const live = c.id === "gh" && c.state === "ok" ? desc.slice(desc.indexOf('<div class="gh-auth"')) : "";
       const more = (live ? desc.slice(0, desc.length - live.length) : desc) + '<div class="it-meta">' + meta + "</div>";
       const warn = (c.error ? '<div class="tiny err">' + esc(c.error) + "</div>" : "") + (miss.length && c.state !== "ok" ? '<div class="tiny warn">' + t("要先装：{names}", { names: listOf(miss) }) + "</div>" : "");
-      return (`<div class="item ccard${c.unsupported && !["ok", "removing", "configuring", "fetching-models"].includes(c.state) ? " dim" : ""}" data-comp="${esc(c.id)}" data-tags="${esc(tags.join(" "))}">
+      return (`<div class="item ccard${c.unsupported && !["ok", "removing"].includes(c.state) ? " dim" : ""}" data-comp="${esc(c.id)}" data-tags="${esc(tags.join(" "))}">
         <div class="cc-top"><span class="icobox" style="--c:${cc}">${ei(ci)}</span><div class="grow"><b>${name}</b><div class="mono muted">${esc(ver || "")}${ver ? " · " : ""}${MB(c.state === "ok" ? c.installed : c.bytes)}</div></div>${c.verified ? `<span class="vmark" title="${esc(t("真机验证过"))}">${ei("shield")}</span>` : ""}</div>
         ${warn}${bar}${live}<div class="it-more">${more}</div>
         <div class="cc-foot">${sdot(dotSt, dotL)}<span class="cc-btns">${cbtn}</span></div></div>`)
@@ -372,7 +369,7 @@
     renderIdx("comp", [["inst", t("已装")], ["upd", t("要更新")], ...Object.entries(CAT()).map(([k, v]) => ["cat:" + k, v])]);
     if ($("gh-auth")) loadGhAuth(refresh === true);
     // 有在跑的就一秒刷一次；抽屉关了 / 换了页签就停
-    compMoving = !!(compRemoving.size || (r.items || []).some((c) => c.progress || ["removing", "configuring", "fetching-models"].includes(c.state)));
+    compMoving = !!(compRemoving.size || (r.items || []).some((c) => c.progress || c.state === "removing"));
     if (compMoving && pageOn("ext"))
       compTimer = setTimeout(() => { if (request === compLoad && pageOn("ext")) loadComponents(); }, 1000);
     // 首开撞上瞬时 502 / 网关抖动：1.5 秒后自动拉一次缓存列表，不用干等手动刷新
@@ -1420,21 +1417,6 @@
         return loadComponents();
       }
       if (compRemoving.has(id)) return;
-      if (c === "configure") {
-        if (id !== "openai-bridge") return;
-        if (typeof window.CCBridgeConfig?.open !== "function") return toast(t("配置界面尚未就绪，请刷新后重试"), true);
-        cb.disabled = true;
-        try {
-          await window.CCBridgeConfig.open({ anchor: cb, saved: () => { loadProviders(); loadModels(); refreshSessModel(); }, useNew: async ({ provider, model }) => {
-            // 只有用户点「新建会话使用」才选接口；暂存在新会话，不改全局默认和旧会话。
-            newConversation(); closeDrawer();
-            await pickSessModel({ provider, model });
-          } });
-        }
-        catch (err) { toast(t("失败：{msg}", { msg: err.message || "" }), true); }
-        finally { cb.disabled = false; }
-        return;
-      }
       const nm = (cb.closest(".item")?.querySelector(".it-title")?.textContent || id).trim();
       if (c === "install" && cb.dataset.unverified && !confirm(t("{name} 还没人在真机上验证过，可能装不上或用不了。仍然安装？", { name: nm }))) return;
       if (c === "remove" && cb.dataset.usedby) return toast(t("{names} 要用它，先卸载那些组件", { names: cb.dataset.usedby }), true);
