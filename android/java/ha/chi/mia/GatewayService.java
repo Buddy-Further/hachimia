@@ -870,7 +870,7 @@ public class GatewayService extends Service {
                 out.write(data);
                 out.getFD().sync();
             }
-            Os.rename(tmp.getPath(), dst.getPath());
+            android.system.Os.rename(tmp.getPath(), dst.getPath());
         } catch (Exception e) {
             Log.w(TAG, "原子写入网关 PID 失败: " + e.getMessage());
             if (tmp != null) tmp.delete();
