@@ -108,17 +108,6 @@ const EXTRA_ENV_DENY = /^(ANTHROPIC_(BASE_URL|API_KEY|AUTH_TOKEN|MODEL|SMALL_FAS
 // CLASSPATH 起是 v0.5.12 独立审查 低3 补的：Java 类路径与选项、TeX 系的输入路径、Guile / Emacs / PHP / OCaml / Erlang 的加载路径
 // VIMINIT 起是 v0.5.14 独立审查 低-7 补的：vim 启动命令、终端能力库、字体与图形库模块、各工具的配置文件位置
 
-/** seccomp 监督器：hachimia 在 APK 原生库目录（libccenosysrun.so，Env.java 经 CCAPP_ENOSYS_RUN 交来），开发端在 files/devbin */
-let ENOSYS_RUN;
-export function enosysRun() {
-  if (ENOSYS_RUN !== undefined) return ENOSYS_RUN;
-  const cands = [process.env.CCAPP_ENOSYS_RUN,
-    PATHS.preload && path.join(path.dirname(PATHS.preload), "seccomp-enosys-run"),
-    path.join(CFG.home, "..", "devbin", "seccomp-enosys-run")].filter(Boolean);
-  ENOSYS_RUN = cands.find((p) => { try { fs.accessSync(p, fs.constants.X_OK); return true; } catch { return false; } }) || "";
-  return ENOSYS_RUN;
-}
-
 export function killTree(child) {
   if (!child || !child.pid) return;
   // 光杀组不够：claude 的 Bash 工具会给子 shell 另开进程组（setsid），实测中断后
@@ -582,8 +571,7 @@ export function agyEnv(o = {}) {
     HOME: CFG.home,
     TMPDIR: PREFIX ? (fs.mkdirSync(path.join(PREFIX, "tmp"), { recursive: true }), path.join(PREFIX, "tmp")) : CFG.home,
     TERMINFO_DIRS: PREFIX ? path.join(PREFIX, "share", "terminfo") : (process.env.TERMINFO_DIRS || ""),
-    // 自定义组件入口写在 ~/.cccodroid/bin（custom.mjs），ACP 轮次也要认：只留 ~/.hachimia/bin 的话
-    // 那个目录是空的，模型按裸命令名调自定义组件会解析不到（R-10 方案 a：先加回 PATH，不做数据迁移）
+    // 兼容旧版 ~/.cccodroid/bin，避免已存放的外部脚本解析不到
     PATH: loaderBin ? (basePath ? `${loaderBin}:${basePath}` : loaderBin) : basePath,
     CCAPP_PROVIDER: p.id || "antigravity",
     CCAPP_RUN: "1",

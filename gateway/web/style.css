@@ -1395,31 +1395,6 @@ html[dir="rtl"] .field select{background-position:12px 50%,17px 50%}   /* 从右
 .vw-mdbar .sep{flex:0 0 1px;background:var(--line);margin:9px 3px}
 @media (min-width:700px){.vw-mdbar{justify-content:center}}
 
-/* ── 扩展页 · Hooks（自动规则） ── */
-.hk-bar{display:flex;flex-direction:column;gap:4px;margin:2px 0 6px}
-.hk-bar a{color:var(--tool);margin-inline-start:4px}
-.hk-pause{display:flex;align-items:center;gap:6px;color:var(--fg2)}
-.hk-item.off{opacity:.55}
-.hk-cmd{font-size:11.5px;color:var(--fg2);background:var(--code-bg);border-radius:7px;padding:5px 8px;margin-top:5px;white-space:pre-wrap;word-break:break-all;
-  display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-.hk-out:empty{display:none}
-.hk-out{margin-top:6px}
-.hk-verdict{font-size:13px;padding:6px 9px;border-radius:8px;background:var(--bg3);border-inline-start:3px solid var(--ok)}
-.hk-verdict.warn{border-inline-start-color:var(--warn)}
-.hk-verdict.err{border-inline-start-color:var(--err)}
-.hk-pre{font-size:11.5px;max-height:180px;overflow:auto;margin:3px 0 6px;padding:6px 8px;white-space:pre-wrap;word-break:break-all}
-.hk-input{width:100%;font-size:11.5px;background:var(--code-bg);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:6px 8px;margin:4px 0}
-#hook-form textarea,#hook-form input,#hook-form select{width:100%}
-#hook-form textarea{background:var(--code-bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:12.5px;resize:vertical}
-.hk-rtitle{font-weight:600;font-size:14px}
-.hk-evdesc{color:var(--fg2);margin-top:-2px}
-.hk-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
-.hk-auto{color:var(--fg3)}
-.hk-row{display:flex;flex-direction:column;gap:3px}
-.hk-help{line-height:1.7}
-.hk-bar .hk-pause{justify-content:flex-start;gap:6px;margin:0}
-.hk-bar .hk-pause input{width:auto;flex:none;margin:0}
-
 /* ── 设置页「耗电」卡 ── */
 .en-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:6px; }
 .en-seg { display:inline-flex; background:var(--bg3); border-radius:9px; padding:2px; }
@@ -1515,19 +1490,6 @@ mark.jump-hit{background:#f5c54266;color:inherit;border-radius:2px}
 .np-warn .np-title{color:var(--warn)}
 .np-body{font-size:14.5px;line-height:1.55;white-space:pre-wrap;color:var(--fg2);margin-bottom:6px}
 #notice-pop section .btn{margin:2px 0 8px}
-
-/* 自定义组件：导入向导 */
-.cu-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
-.cu-row input:not([type]) , .cu-row input[type="text"] { flex: 1; min-width: 8em; }
-#custom-path { flex: 1; min-width: 10em; }
-.cu-wiz { border: 1px solid var(--line, #8884); border-radius: 10px; padding: 8px 10px; margin: 8px 0; }
-.cu-prog { padding: 6px 0; border-top: 1px dashed var(--line, #8884); }
-.cu-prog.dim { opacity: .6; }
-.cu-prog code { word-break: break-all; }
-.cu-cmd { width: 10em; flex: 0 1 auto !important; }
-.cu-cmds .btn { margin-left: 2px; }
-.cu-out { max-height: 14em; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 6px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--code-bg, #8881); }
-.cu-out.err { color: var(--err, #c33); }
 
 /* 使用统计 */
 .us-tiles { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }

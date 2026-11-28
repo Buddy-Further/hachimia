@@ -253,27 +253,6 @@ test("8.2: priv.mjs oneShot UTF-8 跨 chunk 不乱码、超时不挂死、超体
   }
 });
 
-// ── Bug 8.3：custom.mjs runCapped 结合 treeUsage 对稀疏文件/目录占用封顶 ───────────────
-test("8.3: custom.mjs runCapped 命中稀疏文件 treeUsage 限额时及时终止并返回 TOOBIG", async () => {
-  const { _customForTest: C } = await import("../gw/custom.mjs");
-  const dir = fs.mkdtempSync(path.join(CFG.home, "w5-capped-"));
-  try {
-    const sparseTarget = path.join(dir, "sparse.bin");
-    const t0 = Date.now();
-    // 用 truncateSync 制造 32 MiB 稀疏文件（blocks=0、statfsSync bavail 增量也为 0），限额设为 8 MiB
-    const r = await C.runCapped(process.execPath, [
-      "-e",
-      "const fs=require('fs');fs.writeFileSync(process.argv[1],'');fs.truncateSync(process.argv[1],32<<20);setTimeout(()=>{},10000);",
-      sparseTarget,
-    ], dir, 8 << 20);
-    assert.equal(r.code, "TOOBIG", `稀疏文件超过限额必须终止，got=${JSON.stringify(r)}`);
-    assert.ok(r.used >= (32 << 20), `used=${r.used}`);
-    assert.ok(Date.now() - t0 < 5000, "应在首轮/次轮采样及时终止");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 // ── 孤立 Bug 2：i18n/mkdict.mjs 单趟转义 \\n 与 \n ───────────────────────────────
 test("孤立 Bug 2: mkdict.mjs 普通 \\n 转为换行、字面 \\\\n 保持为 \\n，且 lang-ja.txt 可正确编译", () => {
   const tmp = fs.mkdtempSync(path.join(CFG.home, "w5-mkdict-"));

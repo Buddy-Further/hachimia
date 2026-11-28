@@ -305,13 +305,6 @@
         <div class="ext-idx" id="comp-idx"></div>
         <div id="comp-list" class="list"></div>
       </details>
-      <details class="field ext-sec hidden" id="custom-field" data-sec="custom" data-short="自定义" open><summary><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"/></svg></span><span data-i18n>自定义组件</span> <span id="custom-count" class="pill"></span></summary>
-        <div class="tiny" data-i18n>市场里没有的，可以自己导入 Linux arm64 程序：单个程序，或 .tar.gz / .zip 压缩包。会自动补缺的库、生成命令，Antigravity 和终端里都能直接用。</div>
-        <div class="it-acts"><button class="btn sm" id="custom-pick" data-i18n>导入程序…</button><input type="file" id="custom-file" class="hidden"></div>
-        <div class="cu-row"><input id="custom-path" data-i18n-attr="placeholder" placeholder="或者填本机路径，如 /sdcard/Download/foo.tar.gz" spellcheck="false" autocapitalize="off"><button class="btn ghost sm" id="custom-path-go" data-i18n>分析</button></div>
-        <div id="custom-wiz"></div>
-        <div id="custom-list" class="list"></div>
-      </details>
       <div class="field ext-sec-plain hidden" id="gh-field" data-sec="gh"><div class="sec-title"><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M9 19c-4 1.4-4-2-6-2.5M15 22v-3.5a3 3 0 0 0-.9-2.4c3-.3 6-1.5 6-6.6a5.2 5.2 0 0 0-1.4-3.6 4.8 4.8 0 0 0-.1-3.6s-1.1-.3-3.6 1.4a12.4 12.4 0 0 0-6.5 0C6 1.9 4.9 2.2 4.9 2.2a4.8 4.8 0 0 0-.1 3.6A5.2 5.2 0 0 0 3.4 9.4c0 5.1 3 6.3 6 6.6a3 3 0 0 0-.9 2.4V22"/></svg></span><span>GitHub</span></div>
         <div id="gh-field-box" class="list"></div>
       </div>
@@ -319,15 +312,6 @@
       <details class="field ext-sec" data-sec="plugin" open><summary><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/></svg></span><span data-i18n>插件</span> <span id="ext-p-count" class="pill"></span></summary>
         <div class="ext-idx" id="plugin-idx"></div>
         <div id="ext-plugins" class="list"></div>
-        <label id="ext-p-searchbox" class="searchbox sb-go"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="ext-p-q" type="search" enterkeyhint="search" placeholder="搜索插件（官方目录与已添加的市场）" data-i18n-attr="placeholder" autocomplete="off"><button id="ext-p-search" type="button" class="sb-btn" data-i18n>搜索</button></label>
-        <div id="ext-catalog" class="list"></div>
-        <details id="ext-markets-box" class="ext-more"><summary data-i18n>插件市场</summary>
-          <div id="ext-markets" class="list"></div>
-          <div class="row-actions">
-            <input id="ext-m-src" placeholder="GitHub 仓库（owner/repo）或网址" data-i18n-attr="placeholder" autocomplete="off">
-            <button id="ext-m-add" class="btn sm ghost" data-i18n>添加市场</button>
-          </div>
-        </details>
       </details>
       <!-- 常用指令（0.4.20）：就是 Claude Code 的自定义命令文件（commands/*.md），逻辑在 app/08-extensions.js 的 UC 一节、网关 gw/commands.mjs -->
       <details class="field ext-sec" id="ext-cmd-sec" data-sec="ucmd" data-short="指令" open><summary><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M15 4 9 20"/></svg></span><span data-i18n>常用指令</span> <span id="ext-c-count" class="pill"></span></summary>
@@ -344,19 +328,10 @@
           <button id="ext-s-import" class="btn sm ghost" data-i18n>从 zip 安装技能</button>
           <input id="ext-s-file" type="file" multiple hidden>
         </div>
-        <details class="ext-more" id="ext-s-catbox"><summary data-i18n>官方技能（anthropics/skills）</summary>
-          <div class="tiny" data-i18n>Anthropic 官方的技能仓库，装进 ~/.claude/skills；删除在上面的列表里。各个技能的许可证不同，装前可以点链接看一眼。</div>
-          <div id="ext-s-cat" class="list"></div>
-        </details>
       </details>
       <details class="field ext-sec" data-sec="mcp" data-short="MCP" open><summary><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg></span><span data-i18n>MCP 服务器</span> <span id="ext-m-count" class="pill"></span></summary>
         <div class="ext-idx" id="mcp-idx"></div>
         <div id="ext-mcp" class="list"><div class="tiny" data-i18n>查询中…（要逐个试连，稍等几秒）</div></div>
-        <details class="ext-more" id="ext-mcp-catbox"><summary data-i18n>官方 MCP 注册表</summary>
-          <div class="tiny" data-i18n>公共注册表（未经官方审核）；npm 包将在本机执行，安装前请核实来源。</div>
-          <label class="searchbox sb-go"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="ext-mcp-q" type="search" enterkeyhint="search" placeholder="搜索 MCP 服务器（名字或用途）" data-i18n-attr="placeholder" autocomplete="off"><button id="ext-mcp-search" type="button" class="sb-btn" data-i18n>搜索</button></label>
-          <div id="ext-mcp-cat" class="list"></div>
-        </details>
         <details class="ext-more" id="ext-mcp-addbox"><summary data-i18n>添加 MCP 服务器</summary>
           <div class="ext-form">
             <div id="ext-mcp-edit-tip" class="tiny ok hidden"></div>
@@ -368,21 +343,6 @@
             <div id="ext-mcp-cur" class="chips tiny hidden"></div>
             <span class="cc-btns"><button id="ext-mcp-add" class="btn sm" data-i18n>添加</button><button id="ext-mcp-save" class="btn sm hidden" data-i18n>保存修改</button><button id="ext-mcp-cancel" class="btn sm ghost hidden" data-i18n>取消</button></span>
           </div>
-        </details>
-      </details>
-      <details class="field ext-sec" id="ext-hook-sec" data-sec="hook" data-short="Hooks" open><summary><span class="sec-ico"><svg viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11l-1 8.5L18.5 10H12z"/></svg></span><span data-i18n>Hooks（自动规则）</span> <span id="ext-h-count" class="pill"></span></summary>
-        <div class="tiny" data-i18n>在特定时机（调用工具前后、发消息、回复结束等）自动运行命令，可拦截操作、补充上下文或执行格式化。</div>
-        <div class="ext-idx" id="hook-scope"></div>
-        <div id="hook-bar" class="hk-bar"></div>
-        <div id="ext-hooks" class="list"></div>
-        <details class="ext-more" id="hook-recipes-box"><summary data-i18n>常用规则（点「添加」，改改参数就能用）</summary>
-          <div id="hook-recipes" class="list"></div>
-        </details>
-        <details class="ext-more" id="hook-form-box"><summary data-i18n>自己写一条</summary>
-          <div id="hook-form" class="ext-form"></div>
-        </details>
-        <details class="ext-more"><summary data-i18n>hooks 是怎么工作的</summary>
-          <div class="tiny hk-help" data-i18n-html>命令在项目目录里用 bash 运行，Claude 会把这一刻的情况（哪个工具、什么参数、你说了什么……）以 JSON 从标准输入传给它。<br>退出码决定结果：<b>0</b> 正常放行；<b>2</b> 拦下这一步（「用工具之前」「你发出消息时」），stderr 里写的原因会转告 Claude；其他退出码算出错，不拦，Claude 照常继续。<br>「你发出消息时」和「会话开始时」的命令打印出来的内容，会作为补充说明交给 Claude。<br>改动在下一条消息生效。规则是普通的 shell 命令，能做的事和你在终端里一样多——别加来路不明的命令。</div>
         </details>
       </details>
     </section>
@@ -635,10 +595,6 @@
           <div class="srow">
             <div class="sl"><b data-i18n>最多同时跑几个会话</b><p class="clamp" data-i18n>不同会话可并行运行（每个约占数百 MB 内存；设为 1 则串行）。</p></div>
             <div class="sc"><input id="set-parallel" class="narrow" type="number" inputmode="numeric" min="1" step="1"></div>
-          </div>
-          <div class="srow">
-            <div class="sl"><b data-i18n>静态程序兼容</b><p class="clamp" data-i18n>拦截 Android 禁用的新系统调用并回退兼容路径，避免 Go 等静态编译工具崩溃（下条消息生效）。</p></div>
-            <div class="sc"><input type="checkbox" class="sw" id="set-static"></div>
           </div>
           <div class="srow">
             <div class="sl"><b data-i18n>执行方式</b><p id="exec-now"></p><p class="clamp" data-i18n>自动按安装包选择：targetSdk 28 默认直接执行，targetSdk 36 经系统加载器运行（重启网关生效）。</p></div>

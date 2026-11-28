@@ -7,7 +7,6 @@
 //   · 组件（files/components/<id>.json）：没写完的记录、装在旧工具包上的、记录里的文件 / 命令不在、路径格式不对
 //   · 包清单（var/lib/dpkg/info/*.list）：前缀是不是本应用；列的文件在不在
 //   · 模块（libexec/devkit/modules/<id>/）：.ok 与 MANIFEST 是否成对；FILES 里的文件在不在
-//   · 自定义组件（~/.cccodroid/custom/<id>/）：程序和补的库在不在
 // 结果：GET /api/reconcile（?run=1 重核；?format=selftest 出 PASS/FAIL 行给 cccodroid-selftest），
 // 本机实况里告诉 Claude，问题有变化时记一笔修复账本。
 import fs from "node:fs";
@@ -21,10 +20,9 @@ import { privCall } from "./usage.mjs";
 import { saveState } from "./statefile.mjs";
 
 const STATE = PREFIX ? path.join(CFG.home, ".cache", "cccodroid", "reconcile.json") : "";
-const CUSTOM_DIR = PREFIX ? path.join(CFG.home, ".cccodroid", "custom") : "";
 let last = null, busy = null;
 // 「修补」动作（act）：comp / mod 在网关里重装并等它做完；devkit / claude 交给应用（「设置 → 更新」里那两个按钮做的事）。
-// 没有 act 的（路径格式不对、清单前缀不对、自定义组件）没法自动修，照旧只给文字建议
+// 没有 act 的（路径格式不对、清单前缀不对）没法自动修，照旧只给文字建议
 const ACTS = ["comp", "mod", "devkit", "claude", "agy"];
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 function actOk(a) { return !!a && typeof a === "object" && ACTS.includes(a.t) && (a.t === "devkit" || a.t === "claude" || a.t === "agy" || (typeof a.id === "string" && ID_RE.test(a.id))); }
@@ -180,18 +178,6 @@ export async function reconcileNow() {
     if (gone.length) add("mod-files:" + m.id, "error", tz("模块「{name}」少了 {n} 个文件（共 {total} 个）"), { name, n: gone.length, total: files.length }, tz("到 扩展 → 工具包模块 重新安装"), gone, mod(m.id));
   }
 
-  // ── 自定义组件 ──
-  let customs = [];
-  try { customs = fs.readdirSync(CUSTOM_DIR).filter((d) => !d.startsWith(".")); } catch {}
-  for (const d of customs) {
-    let r = null;
-    try { r = JSON.parse(fs.readFileSync(path.join(CUSTOM_DIR, d, "cccodroid-custom.json"), "utf8")); } catch {}
-    if (!r) { add("custom-rec:" + d, "warn", tz("自定义组件「{id}」的记录读不出来"), { id: d }, tz("到 扩展 → 自定义组件 删掉重新导入")); continue; }
-    const app = path.join(r.dir || path.join(CUSTOM_DIR, d), "app");
-    const gone = (r.entries || []).map((e) => e.rel).filter((rel) => rel && !exists(path.join(app, rel)));
-    for (const lib of r.libs || []) if (lib.startsWith(CUSTOM_DIR) && !exists(lib)) gone.push(lib);
-    if (gone.length) add("custom-files:" + d, "error", tz("自定义组件「{id}」的程序或库不在了"), { id: r.name || d }, tz("到 扩展 → 自定义组件 删掉重新导入"), gone);
-  }
   OWNED = null;
   return { at: Date.now(), devkit: dk ? dk.sha256 || dk.tag || "" : "", findings: F };
 }

@@ -4,7 +4,6 @@ import { CFG, PATHS, PERM_MODES, log, tz } from "./config.mjs";
 import { API_KEY, BUILTIN_PROVIDER, PROVIDER, PROVIDERS_CFG, applyProvider, isLegacyRetiredProvider } from "./providers.mjs";
 import { MAX_PARALLEL_CAP, RUNS, maxParallel } from "./runs.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
-import { customRefresh } from "./custom.mjs";
 import { clearFollowingModels } from "./projects.mjs";
 import { clearFollowingTaskModels } from "./sched.mjs";
 import { idleDisarmAll, publishState, pump, setPermMode, strList } from "./queue.mjs";
@@ -18,7 +17,7 @@ import { ghProxyEnabled } from "./pget.mjs";
 // 设置回执只带认识的字段：设置文件能手改、能从旧版 / 分享的预置带过来，里面可能有类凭据字段。
 // 以前直接展开 SETTINGS，GET 和保存回执会把它们原样送回界面（FIND-052）。
 const VIEW_KEYS = ["model", "permissionMode", "guard", "addDirs", "effort", "allowedTools", "disallowedTools",
-  "autoCompactWindow", "provider", "memGuard", "autoClean", "maxParallel", "staticCompat", "idleCompaction",
+  "autoCompactWindow", "provider", "memGuard", "autoClean", "maxParallel", "idleCompaction",
   "titleModel", "hiddenProviders", "remoteNotices", "ghProxy", "permNotice", "permMigrated"];
 const settingsView = () => ({ ...Object.fromEntries(VIEW_KEYS.filter((k) => k in SETTINGS).map((k) => [k, SETTINGS[k]])), ghProxy: ghProxyEnabled() });
 
@@ -121,7 +120,6 @@ export async function routeSettings(req, res, u, p) {
         };
       }
 
-      if ("staticCompat" in b) SETTINGS.staticCompat = !!b.staticCompat;
       // 敏感操作再确认没有关闭口子：设置接口不提供全局关掉这一层的能力，要放行走确认卡片逐次允许
       if ("idleCompaction" in b) SETTINGS.idleCompaction = !!b.idleCompaction;
       if ("remoteNotices" in b) SETTINGS.remoteNotices = !!b.remoteNotices;
@@ -162,7 +160,6 @@ export async function routeSettings(req, res, u, p) {
         applyProvider();
         log(`已切换厂商 → ${PROVIDER.id}  上游 ${CFG.upstream}  ${API_KEY ? "有密钥" : (PROVIDER.login ? "走登录态" : "无密钥")}`);
       }
-      if ("staticCompat" in b) { try { customRefresh(); } catch {} }
       if ("idleCompaction" in b && !SETTINGS.idleCompaction) idleDisarmAll();
       if (permChanged) { SETTINGS.permissionMode = prevSettings.permissionMode; setPermMode(nextPerm, { persist: false }); }
       if (pumpMore) setImmediate(() => { publishState(); pump(); });

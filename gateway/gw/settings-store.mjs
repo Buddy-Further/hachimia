@@ -29,9 +29,6 @@ export const SETTINGS = {
   autoClean: { enabled: true, every: "week" },
   // 最多同时跑几个会话（1 = 和以前一样一次只跑一轮）
   maxParallel: 3,
-  // 静态程序兼容：claude 外面套 seccomp-enosys-run -f，它拉起的整棵进程树里撞 seccomp 的静态二进制
-  // （CGO_ENABLED=0 的 Go 程序之类）拿到 ENOSYS 而不是被 SIGSYS 打死。出问题时可关，回到不套的老样子
-  staticCompat: true,
   // 空闲压缩：长会话闲置快一小时、1 小时提示缓存快过期时先压缩，下一条消息不用把整段历史重算一遍（见 idleArm）
   idleCompaction: true,
   // 自动起名用的型号（#60）：null = 跟对话同一型号；"off" = 不自动起；其他 = 全局那家清单里的某个型号（见 autotitle.mjs）
@@ -92,6 +89,7 @@ function loadSettings() {
   if ("appendSystemPrompt" in SETTINGS) { delete SETTINGS.appendSystemPrompt; setImmediate(saveSettings); }
   // 已下线的端侧小模型模式、工作岛与输出风格字段：老配置升级时顺手清掉
   if ("localMode" in SETTINGS || "workIsland" in SETTINGS || "outputStyle" in SETTINGS) { delete SETTINGS.localMode; delete SETTINGS.workIsland; delete SETTINGS.outputStyle; setImmediate(saveSettings); }
+  if ("staticCompat" in SETTINGS) { delete SETTINGS.staticCompat; setImmediate(saveSettings); }
   // 敏感操作再确认没有关闭口子：旧设置里存过 false 的改回 true，别让一次误写跨重启生效
   if (SETTINGS.guard !== true) { SETTINGS.guard = true; setImmediate(saveSettings); }
   SETTINGS.remoteNotices = SETTINGS.remoteNotices !== false;

@@ -5,18 +5,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 
-test("命令名在安装途中被预留：别的组件看到 busy，自己不受影响，放掉后可用（#122-4）", async () => {
-  const { _customForTest: C } = await import("../gw/custom.mjs");
-  const cmd = "zz-v062-reserved";
-  assert.equal(C.customCmdClash(cmd, "comp-a"), "");
-  C.CMD_RESERVED.set(cmd, "comp-a");
-  try {
-    assert.equal(C.customCmdClash(cmd, "comp-b"), "busy", "另一个组件装同名命令要被挡住");
-    assert.equal(C.customCmdClash(cmd, "comp-a"), "", "占着名字的那个组件自己继续装");
-  } finally { C.CMD_RESERVED.delete(cmd); }
-  assert.equal(C.customCmdClash(cmd, "comp-b"), "");
-});
-
 // 02-chat-view.js 里真实的结果表代码，单独拿出来跑
 const chatSrc = fs.readFileSync(new URL("../web/app/02-chat-view.js", import.meta.url), "utf8");
 const take = (text, start, end) => { const i = text.indexOf(start), j = text.indexOf(end, i); assert.ok(i >= 0 && j > i, start); return text.slice(i, j); };

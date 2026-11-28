@@ -81,12 +81,6 @@ test("R-04 sealBlockMessage 写 hachimia（旧键退役，新键进词典）", (
   assert.match(read("gateway/web/lang-en.js"), /hachimia 不加载它们/);
 });
 
-test("R-05 自定义组件撞名报错写 hachimia", () => {
-  assert.match(read("gateway/gw/custom.mjs"), /tz\("命令 \{c\} 是系统或 hachimia 自带的，换个名字"/);
-  assert.doesNotMatch(read("gateway/gw/custom.mjs"), /系统或 cccodroid 自带的/);
-  assert.match(read("gateway/web/lang-en.js"), /是系统或 hachimia 自带的/);
-});
-
 test("R-06 会话包导入报错写 hachimia，格式标识 cccodroid-sessions 保持不变", () => {
   const s = read("gateway/gw/sessionops.mjs");
   assert.match(s, /tz\("不是 hachimia 会话包"\)/);
@@ -94,16 +88,6 @@ test("R-06 会话包导入报错写 hachimia，格式标识 cccodroid-sessions �
   assert.match(s, /format: "cccodroid-sessions"/);
   assert.match(s, /manifest\.format !== "cccodroid-sessions"/);
   assert.match(read("gateway/web/lang-en.js"), /不是 hachimia 会话包/);
-});
-
-// ── R-07 内置 hook 的 git 身份 ──
-test("R-07 内置 hook 脚本的 git 身份是 hachimia，5 个头注释同步", () => {
-  const s = read("gateway/gw/extensions.mjs");
-  assert.match(s, /user\.name=hachimia/);
-  assert.match(s, /autosave@hachimia\.local/);
-  assert.doesNotMatch(s, /user\.name=cccodroid/);
-  assert.doesNotMatch(s, /autosave@cccodroid\.local/);
-  assert.equal((s.match(/\/\/ hachimia 内置 hook/g) || []).length, 5);
 });
 
 // ── R-08 终端包装与 guard 前缀 ──
@@ -221,7 +205,6 @@ test("C-02 应用名注释写 hachimia", () => {
     ["gateway/gw/usage.mjs", /hachimia 里它和网关同在 app\/bin/],
     ["gateway/gw/usage.mjs", /不是 hachimia 布局/],
     ["gateway/gw/claude.mjs", /hachimia：用 \$PREFIX\/tmp/],
-    ["gateway/gw/claude.mjs", /seccomp 监督器：hachimia 在 APK 原生库目录/],
     ["gateway/gw/claude.mjs", /只在 hachimia 做：开发端换网关/],
     ["gateway/gw/seal.mjs", /hachimia: your skills, commands, agents/],
     ["android/java/ha/chi/mia/MainActivity.java", /别让它冒充 hachimia 要密钥/],
@@ -253,8 +236,6 @@ test("C-03 install-claude.sh 已删；测试临时目录名前缀改成 hachimia
   assert.doesNotMatch(read("scripts/test.mjs"), /cccodroid-test-/);
   assert.match(read("scripts/test.mjs"), /hachimia-test-/);
   assert.doesNotMatch(read(".github/workflows/apk.yml"), /cccodroid-test-/);
-  assert.match(read("gateway/gw/extensions.mjs"), /session_id: "hachimia-test"/);
-  assert.match(read("gateway/gw/extensions.mjs"), /"User-Agent": "hachimia"/);
   assert.match(read("gateway/gw/run.mjs"), /name: "\(hachimia\)"/);
   // devkit.yml：旧 cccodroid-test / cc.codtest 概念已废弃（注释里写明即可），不再有活的 target
   assert.match(read(".github/workflows/devkit.yml"), /旧 cccodroid-test \/ cc\.codtest 概念已废弃/);

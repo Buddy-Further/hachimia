@@ -103,19 +103,11 @@ test("脉络：扫描途中会话被 forget（移到项目等），旧扫描结�
   fs.rmSync(proj, { recursive: true, force: true });
 });
 
-test("自定义组件：说明里带冒号，SKILL.md 的 description 仍是合法的带引号字符串（#135）", async () => {
-  const { _customForTest: C } = await import("../gw/custom.mjs");
-  const md = C.customSkill({ id: "x1", name: "转换器", desc: "用途: 转换文档 #1", source: "/s", dir: "/d", deps: [], libs: [], entries: [{ cmd: "conv", rel: "bin/conv", kind: "glibc" }] });
-  const line = md.split("\n").find((l) => l.startsWith("description: "));
-  const v = line.slice("description: ".length);
-  assert.ok(v.startsWith('"') && v.endsWith('"'));
-  assert.match(JSON.parse(v), /用途: 转换文档 #1/);
-  assert.ok(md.includes("（cccodroid 自定义组件）"), "认领标记还在");
-  // 读回来（扩展页列表）：转义解开，不带反斜杠
+test("skills frontmatter：说明里带双引号/单引号的合法转义正确解开", async () => {
   const fs = (await import("node:fs")).default, path = (await import("node:path")).default, { CFG } = await import("../gw/config.mjs");
   const { skillMeta } = await import("../gw/extensions.mjs");
   const dir = fs.mkdtempSync(path.join(CFG.home, "fm-"));
-  fs.writeFileSync(path.join(dir, "SKILL.md"), C.customSkill({ id: "x2", name: "q", desc: '说 "你好"', source: "/s", dir: "/d", deps: [], libs: [], entries: [{ cmd: "q", rel: "bin/q", kind: "glibc" }] }));
+  fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: q\ndescription: \"说 \\\"你好\\\"\"\n---\n");
   assert.match(skillMeta(dir).description, /说 "你好"/);
   fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: s\ndescription: 'it''s ok'\n---\n");
   assert.equal(skillMeta(dir).description, "it's ok");

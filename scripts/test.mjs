@@ -22,10 +22,9 @@ const files = fs.readdirSync(TESTS).filter((f) => f.endsWith(".test.mjs") && (!w
 if (!files.length) { console.error("没有匹配的测试文件"); process.exit(1); }
 
 // 分池权重：慢文件的实测墙钟（毫秒，开发机 2026-11-19 全量串行测得；慢在真实产品路径——
-// bgseal 的产品计时器等——不能删只能并行）。没列到的按 1s 计。权重只影响池子平衡，不影响执行顺序和结果；
+// 不能删只能并行）。没列到的按 1s 计。权重只影响池子平衡，不影响执行顺序和结果；
 // 重测方式：用 --test-reporter 统计文件 dequeue→complete 墙钟后回填这张表。
 const MS = {
-  "bgseal.test.mjs": 130404,
   "run0520.test.mjs": 121831,
   "office-worker-model.test.mjs": 16259,
   "ccmem0520.test.mjs": 14743,
