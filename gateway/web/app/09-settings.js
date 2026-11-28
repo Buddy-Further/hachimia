@@ -509,6 +509,7 @@
     el.className = br.lvl === 2 ? "hot" : br.lvl === 1 ? "warm" : "";
     ctxBar.classList.toggle("has-q", !!br.text);
     if (br.text) ctxBar.classList.remove("hidden");
+    syncSubCtx();
   }
   const qbLast = (() => { try { return JSON.parse(localStorage.getItem("cc.qbLast") || "null"); } catch { return null; } })();
   if (qbLast && qbLast.text) qbPaint(qbLast);
@@ -594,6 +595,7 @@
     qcEl.style.maxHeight = Math.max(160, fixedH() - b.bottom - 20) + "px";
   }
   ctxBar.addEventListener("click", qcToggle);
+  $("sub-ctx")?.addEventListener("click", (e) => { e.stopPropagation(); qcToggle(); });
 
   // 用量页「额度与消费」：当前接口的明细 + 其他配过的接口各一行（点开看明细）+ 提醒设置
   const usOther = new Map();   // id → { login, limits } / { bill }

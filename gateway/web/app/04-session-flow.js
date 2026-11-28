@@ -111,12 +111,14 @@
       if (!state.ctxUsed) {
         $("ctxctx").textContent = ""; ctxFill.style.width = "0%"; ctxBar.style.setProperty("--p", "0%");
         if (!ctxBar.classList.contains("has-q")) ctxBar.classList.add("hidden");   // 额度速览还挂在这条上就留着
+        syncSubCtx();
         if (persist) saveUiState(); return;
       }
       ctxBar.classList.remove("hidden", "warn", "danger");
       ctxFill.style.width = "0%";
       ctxBar.style.setProperty("--p", "0%");
       $("ctxctx").textContent = t("上下文 {used} · 容量未知", { used: fmtTok(state.ctxUsed) });
+      syncSubCtx();
       if (persist) saveUiState();
       return;
     }
@@ -134,7 +136,31 @@
             ? t("上下文 {used} / 压缩线 {line} · 轮末压缩", { used: fmtTok(state.ctxUsed), line: fmtTok(line) })
             : t("上下文 {used} / 压缩线 {line} · {pct}%", { used: fmtTok(state.ctxUsed), line: fmtTok(line), pct }))
       : t("上下文 {used} / {total} · {pct}%", { used: fmtTok(state.ctxUsed), total: fmtTok(state.ctxTotal), pct });
+    syncSubCtx();
     if (persist) saveUiState();
+  }
+  // 极细上下文进度线（1A）：把精简用量与额度速览同步到顶栏副标题 #sub-ctx，不占进度条文字位
+  function syncSubCtx() {
+    const el = $("sub-ctx");
+    if (!el) return;
+    const line = ctxLineOf(), scale = line > 0 ? line : (state.ctxTotal || 0), phase = updateCtx._phase || "";
+    let c = "";
+    if (scale > 0 && state.ctxUsed > 0) {
+      const pct = Math.min(100, Math.round((state.ctxUsed / scale) * 100));
+      c = phase === "compacting" ? t("压缩中…")
+        : (line > 0 && state.ctxUsed >= line && phase === "running") ? t("轮末压缩")
+        : `${pct}% (${fmtTok(state.ctxUsed)}/${fmtTok(scale)})`;
+    } else if (state.ctxUsed > 0) {
+      c = fmtTok(state.ctxUsed);
+    }
+    const qEl = $("ctxq"), q = qEl ? qEl.textContent.trim() : "";
+    const txt = [c, q].filter(Boolean).join(" · ");
+    el.textContent = txt;
+    el.classList.toggle("hidden", !txt);
+    el.classList.toggle("warn", ctxBar.classList.contains("warn"));
+    el.classList.toggle("danger", ctxBar.classList.contains("danger"));
+    el.classList.toggle("q-warm", !!qEl && qEl.classList.contains("warm"));
+    el.classList.toggle("q-hot", !!qEl && qEl.classList.contains("hot"));
   }
   updateCtx._phase = "";
   function ctxLineOf() {

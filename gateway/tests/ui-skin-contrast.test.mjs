@@ -226,4 +226,51 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   //     (e) 浅色语法高亮覆盖 .hljs-char.escape_ 与 .hljs-variable.constant_，避免沿用深色浅灰绿导致低对比度
   assert.match(css, /html\[data-theme="light"\] \.hljs-char\.escape_\{color:#3d7a2a\}/);
   assert.match(css, /html\[data-theme="light"\] \.hljs-variable\.constant_\{color:#9a6a00\}/);
+
+  // 12. 移动端浮层抽屉与平板常驻侧栏（dock-l）区分：
+  //     (a) 所有皮肤平板常驻侧栏交界保持直边，不再在 #drawer::before / ::after 画内凹弧角
+  assert.doesNotMatch(css, /html\.dock-l #drawer::(?:before|after)/);
+  //     (b) 拾色皮肤仅对非 dock-l 的浮层抽屉加 16px 外圆角；dock-l 常驻侧栏直角直边 + 极浅分隔线
+  assert.doesNotMatch(css, /html\[data-skin="shise"\] \.drawer-panel\{/);
+  assert.match(css, /html\[data-skin="shise"\]:not\(\.dock-l\) \.drawer-panel\{border-inline-end:0;border-start-end-radius:16px;border-end-end-radius:16px\}/);
+  assert.match(css, /html\[data-skin="shise"\]\.dock-l \.drawer-panel\{border-inline-end:1px solid color-mix\(in srgb,var\(--ss-ov\) 45%,transparent\);border-radius:0\}/);
+  //     (c) 常驻侧栏收起替身（.mo-ghost）同步抄 borderRadius，避免摘 dock-l 滑出瞬间闪圆角
+  const src13 = fs.readFileSync(new URL("../web/app/13-nav-menus.js", import.meta.url), "utf8");
+  assert.match(src13, /borderInlineEnd:\s*cs\.borderInlineEnd,\s*borderRadius:\s*cs\.borderRadius/);
+  //     (d) 拾色方案一：浅色侧栏「新对话」采用纯白微边卡片（深色用 --bg3），与选中药丸拉开层级；常驻侧栏按钮高与顶栏对齐
+  assert.match(css, /html\[data-skin="shise"\] \.side-new\{background:var\(--bg\);color:var\(--fg\);border:1px solid/);
+  assert.match(css, /html\[data-skin="shise"\]\[data-theme="dark"\] \.side-new\{background:var\(--bg3\);box-shadow:none\}/);
+  assert.match(css, /html\[data-skin="shise"\] \.nav-item\.on svg\{color:var\(--accent\)\}/);
+  assert.match(css, /html\.dock-l \.side-head \.icon-btn\{height:34px\}/);
+  //     (e) 平板常驻侧栏展开时顶栏隐藏重复菜单键 #btn-menu，收起（摘 dock-l）后自动恢复
+  assert.match(css, /html\.dock-l #btn-menu\{display:none\}/);
+  assert.match(css, /html\.dock-l #topbar\{padding-inline-start:16px\}/);
+
+  // 13. 六项视觉与交互细节打磨回归守卫（1A + 2 + 3 + 4 + 5 + 6）：
+  //     (1A) 极细 3px 上下文进度线，详情文字移至顶栏副标题 #sub-ctx，#ctxtxt 保留给读屏
+  assert.match(css, /#ctxbar\{overflow:visible;height:3px;border-bottom:0;/);
+  assert.match(css, /#ctxbar #ctxtxt\{position:absolute;width:1px;height:1px;/);
+  assert.match(css, /html\.pg-on #sub-ctx\{display:none\}/);
+  const idxHtml = fs.readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  assert.match(idxHtml, /<div id="sub-row"><div id="sub-title"[^>]*>[^<]*<\/div><button type="button" id="sub-ctx"/);
+  assert.match(src04, /function syncSubCtx\(\)/);
+  const src09 = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
+  assert.match(src09, /\$\("sub-ctx"\)\?\.addEventListener\("click"/);
+  //     (2) 右侧停靠工作区拉直（无 13px 左弯角）且拾色使用同款 45% 极浅竖线
+  assert.doesNotMatch(css, /html\.has-right #files[^{]*\{[^}]*border-start-start-radius/);
+  assert.match(css, /html\[data-skin="shise"\]\.has-right :is\(#files,#viewer,#git,#term,#term-textview,#browser\)\{border-inline-start-color:color-mix\(in srgb,var\(--ss-ov\) 45%,transparent\)\}/);
+  //     (3) 平板常驻侧栏展开时隐藏顶栏工具区未钉选的重复 ＋（#btn-new）
+  assert.match(css, /html\.dock-l #tb-tools #btn-new\{display:none\}/);
+  //     (4) 侧栏导航项仅在对应整页打开时高亮，聊天态不与当前会话双亮
+  assert.match(src13, /const item = \(k\) => `<button class="nav-item\$\{curPage === k \? " on" : ""\}"/);
+  //     (5) 拾色输入框改为纯白微边微投影浮卡（深色用 --bg3），聚焦态仅亮主题边线、无外圈光晕
+  assert.match(css, /html\[data-skin="shise"\] #composer-inner,html\[data-skin="shise"\]\.wel #composer-inner\{background:var\(--bg\);border:1px solid/);
+  assert.match(css, /html\[data-skin="shise"\]\[data-theme="dark"\] #composer-inner,html\[data-skin="shise"\]\[data-theme="dark"\]\.wel #composer-inner\{background:var\(--bg3\);/);
+  assert.match(css, /html\[data-skin="shise"\] #composer-inner:focus-within,html\[data-skin="shise"\]\.wel #composer-inner:focus-within\{border-color:var\(--accent\)\}/);
+  //     (6) 侧栏内部树状线 / 账户顶线统一 45% 轻线，并移除悬浮「回到最新 ↓」圆钮
+  assert.match(css, /html\[data-skin="shise"\] \.nav-sub\{border-inline-start-color:color-mix\(in srgb,var\(--ss-ov\) 45%,transparent\)\}/);
+  assert.match(css, /html\[data-skin="shise"\] \.side-acct\{border-top-color:color-mix\(in srgb,var\(--ss-ov\) 45%,transparent\)\}/);
+  assert.doesNotMatch(css, /#btn-bottom\b/);
+  const src19 = fs.readFileSync(new URL("../web/app/19-boot.js", import.meta.url), "utf8");
+  assert.doesNotMatch(src19, /#?btn-bottom/);
 });

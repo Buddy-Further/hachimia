@@ -113,10 +113,18 @@ html.tb-still #tb-tools,html.tb-still #tb-tools *,html.tb-still #btn-more path{t
 /* 长按标题 = 冻结脱困：按住时标题慢慢淡下去，到点轻振一下；不选字、不弹菜单 */
 #title-block{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:opacity .2s ease}
 #title-block.lp{opacity:.4;transition:opacity .6s ease}
-#sub-title{font-size:11.5px;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sub-row{display:flex;align-items:baseline;min-width:0}
+#sub-title{flex:0 1 auto;min-width:0;font-size:11.5px;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 副标题空着也占一行：切整页时它先清空、概况异步回来再填，不占位的话顶栏先缩矮再弹回，常驻侧栏（高度跟 --tbh）也跟着上下抽一下（#43）；帮助、更新日志没有副标题，高度也和别的页一致 */
 #sub-title:empty::before{content:"\200b"}
 #sub-title.ok{color:var(--ok)} #sub-title.err{color:var(--err)} #sub-title.warn{color:var(--warn)}
+#sub-ctx{flex:0 1 auto;min-width:0;border:0;background:none;padding:0;margin:0;font:inherit;font-size:11.5px;color:var(--fg3);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#sub-ctx::before{content:"·";margin:0 5px;color:var(--fg3)}
+#sub-title:empty + #sub-ctx::before{content:none}
+#sub-ctx:hover{color:var(--fg2)}
+#sub-ctx.warn,#sub-ctx.q-warm{color:var(--warn);font-weight:500}
+#sub-ctx.danger,#sub-ctx.q-hot{color:var(--err);font-weight:600}
+html.pg-on #sub-ctx{display:none}
 .icon-btn{
   width:38px;height:38px;flex:0 0 38px;display:grid;place-items:center;
   background:transparent;border:1px solid transparent;border-radius:10px;color:var(--fg2);
@@ -1053,19 +1061,6 @@ html[dir="rtl"] .bubble code,html[dir="rtl"] .bubble pre,html[dir="rtl"] .mono{d
   user-select:text;-webkit-user-select:text;
 }
 
-/* ── 回到最新 ── */
-#btn-bottom{
-  position:absolute;top:-52px;inset-inline-end:16px;width:40px;height:40px;border-radius:50%;
-  display:grid;place-items:center;background:var(--bg2);border:1px solid var(--line);color:var(--fg);
-  box-shadow:0 3px 12px rgba(0,0,0,.25);cursor:pointer;z-index:2;
-}
-#btn-bottom svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-#btn-bottom:active{background:var(--bg4)}
-#btn-bottom.new::after{
-  content:"";position:absolute;top:2px;inset-inline-end:2px;width:9px;height:9px;border-radius:50%;
-  background:var(--accent);border:2px solid var(--bg2);
-}
-
 /* ── 文件查看 / 编辑 ── */
 #viewer{
   position:fixed;inset:0;z-index:71;background:var(--bg);
@@ -1170,6 +1165,10 @@ html.dock-l body{padding-inline-start:var(--lw)}
 html.has-right body{padding-inline-end:var(--rw)}
 html.dock-l #drawer{inset-inline-end:auto;width:var(--lw);background:none;backdrop-filter:none;z-index:40}
 html.dock-l .drawer-panel{inset:0;width:auto;animation:none;border-inline-start:0;border-inline-end:1px solid var(--line)}
+/* 常驻侧栏展开时，侧栏内已有收起键（#btn-close-drawer）与「+ 新对话」，顶栏隐藏重复菜单键及未手动钉选的 +，并给标题留足起始留白；侧栏收起后自动显示 */
+html.dock-l #btn-menu{display:none}
+html.dock-l #tb-tools #btn-new{display:none}
+html.dock-l #topbar{padding-inline-start:16px}
 html.has-right #files,html.has-right #viewer,html.has-right #git,html.has-right #term,html.has-right #term-textview{
   inset-inline-start:auto;width:var(--rw);border-inline-start:1px solid var(--line);z-index:70;
 }
@@ -2134,6 +2133,7 @@ html.dock-l .drawer-panel,.drawer-panel{padding:var(--safe-tt) 8px 0}
    中线 = safe-tt + (tbh - safe-tt - 1)/2 = 2 + 高/2，解出 高 = tbh + safe-tt - 5 */
 html.dock-l .side-head{box-sizing:content-box;height:calc(var(--tbh,44px) - var(--safe-tt) - 3px)}
 html.dock-l.land .side-head{height:calc(var(--tbh,40px) + var(--safe-tt) - 5px)}
+html.dock-l .side-head .icon-btn{height:34px}
 .side-new{margin:4px 0 6px;padding:9px 12px;border-radius:12px;font-size:15px;font-weight:600}
 .side-nav{gap:0;padding:2px 0 0}
 .nav-item{padding:8px 12px;border-radius:10px;font-size:15px;gap:12px}
@@ -2516,22 +2516,8 @@ textarea.pj-field{min-height:89px;resize:vertical;line-height:1.618}
 /* 月报卡片下面的「保存图片 / 分享」别贴着卡片 */
 #us-actions{margin-top:var(--g4)}
 #us-actions > .row-actions{margin-bottom:var(--g3)}
-/* 交界处的圆角（细微）：角片要压在面板上面（z-index），否则面板那条直竖线穿过角片一直通到顶，和弧线叉成 Y 形（群友 10-27 挑的刺）。
-   常驻侧栏的底色在会话区上下两角各包进一个 g3 的内凹圆角，侧栏竖线顺势弯过去，
-   会话区（以及开在它上面的设置等页面）就像嵌在侧栏旁的一张圆角卡片。挂在 #drawer 上，侧栏收起时自然消失 */
-html.dock-l #drawer::before,html.dock-l #drawer::after{
-  content:"";position:absolute;inset-inline-start:calc(100% - 1px);width:var(--g3);height:var(--g3);pointer-events:none;z-index:1;
-  --cc-fil:transparent calc(var(--g3) - 1.5px),var(--line) calc(var(--g3) - 1px),var(--line) calc(var(--g3) - .5px),var(--bg2) var(--g3);
-}
-html.dock-l #drawer::before{top:0;background:radial-gradient(circle at 100% 100%,var(--cc-fil))}
-html.dock-l #drawer::after{bottom:0;background:radial-gradient(circle at 100% 0,var(--cc-fil))}
-html.dock-l[dir=rtl] #drawer::before{background:radial-gradient(circle at 0 100%,var(--cc-fil))}
-html.dock-l[dir=rtl] #drawer::after{background:radial-gradient(circle at 0 0,var(--cc-fil))}
-/* 右侧工作区（文件 / 查看 / 版本 / 终端 / 浏览器）：和会话同底色，只让交界竖线在两端弯一下 */
-html.has-right #files,html.has-right #viewer,html.has-right #git,html.has-right #term,html.has-right #term-textview,html.has-right #browser{
-  border-start-start-radius:var(--g3);border-end-start-radius:var(--g3);
-}
-/* 窄屏抽出来的侧栏：外侧两角也收圆 */
+/* 右侧工作区（文件 / 查看 / 版本 / 终端 / 浏览器）：与左侧常驻侧栏对齐，保持 0px 直边 */
+/* 窄屏抽出来的侧栏（浮层抽屉）：外侧两角收圆；宽屏常驻侧栏（dock-l）保持直边 */
 html:not(.dock-l) .drawer-panel{border-start-end-radius:var(--g4);border-end-end-radius:var(--g4)}
 /* 设置卡片是模态：遮罩盖住整个窗口（侧栏、右侧窗格一起压暗），卡片浮在所有窗格之上、居中；
    之前 z 56 低于窗格的 70，宽屏开着终端时卡片被窗格切掉一截 */
@@ -2800,8 +2786,6 @@ html[data-skin="goucheng"] .pop-menu button{border-radius:0}
 html[data-skin="goucheng"] .sheet-panel{border-radius:0;border-top:2px solid var(--gc-ink)}
 html[data-skin="goucheng"] #pages .panel:not(.flat){border:1.5px solid var(--gc-ink);box-shadow:4px 4px 0 var(--gc-hard)}
 html[data-skin="goucheng"] .drawer-panel{border-inline-end:2px solid var(--gc-ink)}
-/* 常驻侧栏上下那两个内凹角是渐变画的（见上文「交界处的圆角」），全方角规则压不到；构成下直接不画，交界就是一条直墨线（#42） */
-html[data-skin="goucheng"].dock-l #drawer::before,html[data-skin="goucheng"].dock-l #drawer::after{content:none}
 html[data-skin="goucheng"] :is(input[type=text],input[type=search],input[type=url],input[type=number],textarea,select,.chip){border-radius:0}
 html[data-skin="goucheng"] :is(#pages,#set-ov) select{border-radius:0;border-color:var(--gc-ink)}
 html[data-skin="goucheng"] :is(#pages,#set-ov) select:focus{border-color:var(--gc-red)}
@@ -2853,8 +2837,9 @@ html[data-skin="shise"]{--radius:16px}
 html[data-skin="shise"] #topbar{border-bottom-color:transparent}
 html[data-skin="shise"] #composer{border-top-color:transparent}
 html[data-skin="shise"] .icon-btn{border-radius:50%}
-/* 输入框：container-high 底的大胶囊，没有边和投影；聚焦也不描边（M3 的 filled 文本框靠底色认） */
-html[data-skin="shise"] #composer-inner,html[data-skin="shise"].wel #composer-inner{background:var(--input-bg);border:0;border-radius:28px;box-shadow:none}
+/* 输入框：与「+ 新对话」同款纯白微边微投影浮起胶囊（深色用 --bg3 承托），聚焦时仅描强调色边线、不加外圈光晕 */
+html[data-skin="shise"] #composer-inner,html[data-skin="shise"].wel #composer-inner{background:var(--bg);border:1px solid color-mix(in srgb,var(--ss-ov) 60%,transparent);border-radius:28px;box-shadow:0 2px 8px rgba(0,0,0,.045)}
+html[data-skin="shise"][data-theme="dark"] #composer-inner,html[data-skin="shise"][data-theme="dark"].wel #composer-inner{background:var(--bg3);border-color:color-mix(in srgb,var(--ss-ov) 55%,transparent);box-shadow:none}
 html[data-skin="shise"] #btn-send{width:40px;height:40px;flex-basis:40px}
 /* 行高由 40 的发送键定：mini 键（32）、插话键（34）和单行输入框（行高 24）都把盒高补到 40，单行时和发送键垂直居中（原先贴底偏下）；多行时仍贴底 */
 html[data-skin="shise"] #composer-inner .mini-btn{margin-block:4px}
@@ -2877,7 +2862,7 @@ html[data-skin="shise"] .bubble .code-wrap.has-lang>pre{border-top-left-radius:0
 html[data-skin="shise"][data-theme="dark"] .bubble :is(pre,.code-lang){border-color:color-mix(in srgb,var(--ss-ov) 40%,transparent)}
 html[data-skin="shise"][data-theme="dark"] .bubble .code-ln{border-color:color-mix(in srgb,var(--ss-ov) 40%,transparent)}
 html[data-skin="shise"] .bubble code{border-radius:6px}
-html[data-skin="shise"] #composer-inner:focus-within{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--accent) 55%,transparent)}
+html[data-skin="shise"] #composer-inner:focus-within,html[data-skin="shise"].wel #composer-inner:focus-within{border-color:var(--accent)}
 /* 弹层与菜单：container 底 + 一档阴影（M3 的 elevation 2），菜单 12px、设置浮层 28px */
 html[data-skin="shise"] .pop-menu{background:var(--bg3);border-color:transparent;border-radius:12px;box-shadow:0 2px 6px 2px rgba(0,0,0,.15),0 1px 2px rgba(0,0,0,.3)}
 html[data-skin="shise"] .pop-menu button{border-radius:8px}
@@ -2886,15 +2871,21 @@ html[data-skin="shise"] .set-sheet{border:0;border-radius:28px}
 html[data-skin="shise"] .sheet-panel{background:var(--bg2);border-top-left-radius:28px;border-top-right-radius:28px}
 /* 整页卡片：container-low 底，无边 */
 html[data-skin="shise"] #pages .panel:not(.flat){border-color:transparent}
-/* 侧栏：navigation drawer —— container-low 底，当前项是次要色容器的药丸；「新对话」是主色容器的大按钮（M3 的 extended FAB） */
-html[data-skin="shise"] .drawer-panel{border-inline-end:0;border-start-end-radius:16px;border-end-end-radius:16px}
-/* 侧栏面板自己带 16px 圆角、交界没有描边：通用的内凹角片（13px、带一道 --line 细弧）不画，免得上下两端各剩一小段孤立的弧（#115） */
-html[data-skin="shise"].dock-l #drawer::before,html[data-skin="shise"].dock-l #drawer::after{content:none}
-html[data-skin="shise"] .side-nav{border-bottom-color:var(--ss-ov)}
-html[data-skin="shise"] .side-new{background:var(--ss-pc);color:var(--ss-on-pc);border:0;border-radius:16px;padding:13px 16px;box-shadow:0 1px 3px rgba(0,0,0,.15)}
-html[data-skin="shise"] .side-new svg{color:var(--ss-on-pc)}
+/* 侧栏：navigation drawer —— 清爽淡灰底（container-low），「新对话」用浮起的微边卡片按钮与下面选中药丸拉开层级。
+   移动端/窄屏浮层抽屉按 M3 Modal Drawer 收 16px 外圆角、无边线；平板/宽屏常驻侧栏（dock-l）按 Standard Drawer 保持直边并配极浅竖向分隔线 */
+html[data-skin="shise"]:not(.dock-l) .drawer-panel{border-inline-end:0;border-start-end-radius:16px;border-end-end-radius:16px}
+html[data-skin="shise"].dock-l .drawer-panel{border-inline-end:1px solid color-mix(in srgb,var(--ss-ov) 45%,transparent);border-radius:0}
+html[data-skin="shise"].has-right :is(#files,#viewer,#git,#term,#term-textview,#browser){border-inline-start-color:color-mix(in srgb,var(--ss-ov) 45%,transparent)}
+html[data-skin="shise"] .side-nav{border-bottom-color:color-mix(in srgb,var(--ss-ov) 45%,transparent)}
+html[data-skin="shise"] .nav-sub{border-inline-start-color:color-mix(in srgb,var(--ss-ov) 45%,transparent)}
+html[data-skin="shise"] .side-acct{border-top-color:color-mix(in srgb,var(--ss-ov) 45%,transparent)}
+html[data-skin="shise"] .side-new{background:var(--bg);color:var(--fg);border:1px solid color-mix(in srgb,var(--ss-ov) 55%,transparent);border-radius:14px;padding:11px 14px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+html[data-skin="shise"][data-theme="dark"] .side-new{background:var(--bg3);box-shadow:none}
+html[data-skin="shise"] .side-new:hover{border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+html[data-skin="shise"] .side-new svg{color:var(--accent)}
 html[data-skin="shise"] :is(.nav-item,.sr-item){border-radius:999px}
 html[data-skin="shise"] .nav-item.on{background:var(--ss-sc);color:var(--ss-on-sc)}
+html[data-skin="shise"] .nav-item.on svg{color:var(--accent)}
 html[data-skin="shise"] .sr-item.on{background:var(--ss-sc);color:var(--ss-on-sc)}
 /* 按钮：实心主色胶囊；ghost 当浅色按钮（次要色容器）；危险的保留红字 */
 html[data-skin="shise"] .btn,html[data-skin="shise"] :is(#pages,#set-ov) .btn{border-radius:999px}
@@ -3503,9 +3494,14 @@ html[dir="rtl"] #perm-menu button{text-align:right}
 /* L.9 辅助文字对比度：深色主题提亮到 ≥4.5:1，浅色主题压深；自定义皮肤自己定义 --fg3，不受影响 */
 :root{--fg3:#8a857a}
 html[data-theme="light"]{--fg3:#6f6a60}
-/* L.11 触控目标：用量条视觉仍 16px，命中区向下扩到 48px */
-#ctxbar{overflow:visible}
-#ctxbar::after{content:"";position:absolute;left:0;right:0;top:0;height:48px}
+/* L.11 触控目标 + 极细上下文进度线（1A）：顶栏底边 3px 进度条，文字由 #sub-ctx 承接，#ctxtxt 保留给读屏 */
+#ctxbar{overflow:visible;height:3px;border-bottom:0;background:color-mix(in srgb,var(--line) 45%,transparent)}
+html[data-skin="shise"] #ctxbar{background:color-mix(in srgb,var(--ss-ov) 32%,transparent)}
+#ctxbar::after{content:"";position:absolute;left:0;right:0;top:-6px;height:16px}
+#ctxbar #ctxfill{border-radius:0 1.5px 1.5px 0}
+html[dir="rtl"] #ctxbar #ctxfill{border-radius:1.5px 0 0 1.5px}
+#ctxbar:not(.warn):not(.danger) #ctxfill{opacity:.78}
+#ctxbar #ctxtxt{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 /* 200-12-10 RTL 下上下文进度条的双色文字分界要跟着从右往左，和填充方向一致 */
 html[dir="rtl"] #ctxbar:is(.warn,.danger) #ctxtxt{background:linear-gradient(270deg,#111 var(--p,0%),var(--fg) var(--p,0%))}
 /* 压缩包（06-files.js）：包内顶栏、多选勾、页脚进度、对话框 */

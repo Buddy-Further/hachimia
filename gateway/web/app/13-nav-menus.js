@@ -45,7 +45,7 @@
       g.classList.add("mo-ghost"); g.inert = true; g.setAttribute("aria-hidden", "true");
       // inset 要写在 left/top 前面：写在后面会把它俩重置成 auto，替身落回 x=0 —— 弹出途中收起时先跳回全开再退（审查 #48 NAV-05）
       Object.assign(g.style, { position: "fixed", inset: "auto", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px",
-        margin: "0", padding: cs.padding, background: cs.backgroundColor, borderInlineEnd: cs.borderInlineEnd, boxSizing: "border-box",
+        margin: "0", padding: cs.padding, background: cs.backgroundColor, borderInlineEnd: cs.borderInlineEnd, borderRadius: cs.borderRadius, boxSizing: "border-box",
         overflow: "hidden", zIndex: "45", pointerEvents: "none", animation: "none", transform: "none" });
       const sc = drawerEl.querySelector("#side-scroll"), st = sc ? sc.scrollTop : 0;
       document.body.appendChild(g);
@@ -114,7 +114,8 @@
     const ico = (k) => `<svg viewBox="0 0 24 24">${PAGES[k].icon}</svg>`;
     const live = liveSessCount();
     const badge = (k) => k === "sessions" && live ? `<span class="nav-badge"><i></i>${esc(t("{n} 个在跑", { n: live }))}</span>` : "";
-    const item = (k) => `<button class="nav-item${curPage === k || (!curPage && !setOpen && k === "sessions") ? " on" : ""}" data-page="${k}">${ico(k)}<span>${esc(t(PAGES[k].name))}</span>${badge(k)}</button>`;
+    // 聊天态只在下方会话列表高亮当前会话，避免与上方「对话」导航项双亮；仅打开对话管理整页时高亮「对话」
+    const item = (k) => `<button class="nav-item${curPage === k ? " on" : ""}" data-page="${k}">${ico(k)}<span>${esc(t(PAGES[k].name))}</span>${badge(k)}</button>`;
     let h = pins.map(item).join("");
     const rest = NAV_ITEMS.filter((k) => !pins.includes(k));
     h += `<button class="nav-item nav-more${more ? " open" : ""}" data-nav="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg><span>${esc(t("更多"))}</span><svg viewBox="0 0 24 24" class="caret"><path d="M6 9l6 6 6-6"/></svg></button>`;

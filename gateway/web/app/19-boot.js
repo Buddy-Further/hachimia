@@ -1,22 +1,5 @@
-  // ── 回到最新：往上翻得远了，右下角出一个 ↓ 圆钮；翻着的时候有新内容进来，钮上亮个点 ──
-  const toBottomEl = document.createElement("button");
-  toBottomEl.id = "btn-bottom";
-  toBottomEl.className = "hidden";
-  toBottomEl.setAttribute("aria-label", t("回到最新"));
-  toBottomEl.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></svg>';
-  $("composer").appendChild(toBottomEl);
-  let bottomH = 0, bottomRaf = 0;
-  function syncBottomBtn() {
-    bottomRaf = 0;
-    const away = view.next != null || chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight > 320;
-    toBottomEl.classList.toggle("hidden", !away);
-    if (!away) toBottomEl.classList.remove("new");
-    else if (chatEl.scrollHeight > bottomH + 4 && bottomH) toBottomEl.classList.add("new");
-    bottomH = chatEl.scrollHeight;
-  }
-  const queueBottomSync = () => { if (!bottomRaf) bottomRaf = requestAnimationFrame(syncBottomBtn); };
-  // 软键盘 / 窗口压矮时没有 scroll 事件：↓ 按钮要当场重算；原本贴底的跟着新视口继续贴底（0.6.9 审计 195-R.6）
-  const onViewportResize = () => { queueBottomSync(); if (stick && !touching) scrollDown(true); };
+  // 软键盘 / 窗口压矮时没有 scroll 事件：原本贴底的跟着新视口继续贴底（0.6.9 审计 195-R.6）
+  const onViewportResize = () => { if (stick && !touching) scrollDown(true); };
   addEventListener("resize", onViewportResize);
   if (window.visualViewport) window.visualViewport.addEventListener("resize", onViewportResize);
   // 整页本身永远停在顶上：根是 overflow:hidden，手指滚不动它，可长按选字拖到边缘、输入框聚焦、scrollIntoView 照样能把它滚走，
@@ -26,15 +9,6 @@
     const el = e.target === document ? document.scrollingElement : e.target;
     if ((el === document.scrollingElement || el === document.body) && (el.scrollTop || el.scrollLeft)) el.scrollTop = el.scrollLeft = 0;
   }, { capture: true, passive: true });
-  chatScrollHooks.push(syncBottomBtn);
-  // 内容长高才需要重算（以前盯整棵子树的每个字符变化，计时器每秒跳一下也触发）
-  const bottomRO = new ResizeObserver(queueBottomSync);
-  bottomRO.observe(histEl); bottomRO.observe(liveEl);
-  toBottomEl.addEventListener("click", () => {
-    toBottomEl.classList.remove("new");
-    if (backToLatest()) return;
-    chatEl.scrollTo({ top: chatEl.scrollHeight, behavior: "smooth" });
-  });
 
   $("btn-files").addEventListener("click", () => openFiles());
   // 顶栏按钮怎么摆（0.4.20）：五个工具键各自「常驻」（挪进 #tb-pins，不折叠）/「收起」（照旧收在 ⋯ 里）/「隐藏」，外加先后顺序。
