@@ -228,8 +228,10 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.match(css, /html\[data-theme="light"\] \.hljs-variable\.constant_\{color:#9a6a00\}/);
 
   // 12. 移动端浮层抽屉与平板常驻侧栏（dock-l）区分：
-  //     (a) 所有皮肤平板常驻侧栏交界保持直边，不再在 #drawer::before / ::after 画内凹弧角
+  //     (a) 所有皮肤平板常驻侧栏交界保持直边，不再在 #drawer::before / ::after 画内凹弧角，且侧栏/账户栏与主画布统一用 --bg 底色
   assert.doesNotMatch(css, /html\.dock-l #drawer::(?:before|after)/);
+  assert.match(css, /\.drawer-panel\{[^}]*background:var\(--bg\)/);
+  assert.match(css, /\.side-acct\{[^}]*background:var\(--bg\)/);
   //     (b) 拾色皮肤仅对非 dock-l 的浮层抽屉加 16px 外圆角；dock-l 常驻侧栏直角直边 + 极浅分隔线
   assert.doesNotMatch(css, /html\[data-skin="shise"\] \.drawer-panel\{/);
   assert.match(css, /html\[data-skin="shise"\]:not\(\.dock-l\) \.drawer-panel\{border-inline-end:0;border-start-end-radius:16px;border-end-end-radius:16px\}/);
