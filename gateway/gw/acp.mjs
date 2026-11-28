@@ -478,6 +478,16 @@ const ACP_LIVE_CLIENTS = new Map(); // client -> { client, originRunId, originSt
 // 一次性 schedule(DurationSeconds) 的墙钟到期清理定时器（独立存于模块级 Map，避免挂进 bgTasks 引发 JSON 序列化循环引用）
 const BG_EXPIRY_TIMERS = new Map(); // `${scopeKey}\0${taskId}` -> Timeout
 
+/** 将已绑定或已结束的后台任务引用（含 fullId / short task-N / .log 路径）记录进拉黑集合，防止同会话或同轮次重进 freshLogs */
+function recordRetiredTaskRef(set, ref) {
+  if (!set || !ref) return;
+  const s = String(ref).trim();
+  if (!s) return;
+  set.add(s);
+  const mShort = /(?:^|[\\/])(task-\d+)(?:\.log)?$/i.exec(s);
+  if (mShort) set.add(mShort[1]);
+}
+
 function clearBgExpiryTimer(scopeKey, taskId) {
   const k = `${scopeKey}\0${taskId}`;
   const t = BG_EXPIRY_TIMERS.get(k);
@@ -908,6 +918,7 @@ export function stopAcpBgTask(sessionId, taskId) {
   }
   const poolScope = `pool:${sessionId}`;
   entry.nudgedBgTasks ||= new Set();
+  entry.retiredTaskIds ||= new Set();
   const stoppedAgents = [];
   const stoppedShells = [];
   let found = false;
@@ -927,10 +938,14 @@ export function stopAcpBgTask(sessionId, taskId) {
       stoppedAgents.push(rec);
       found = true;
     }
+    recordRetiredTaskRef(entry.retiredTaskIds, tid);
     if (item) {
       found = true;
       entry.nudgedBgTasks.add(item.id);
       if (item.taskId) entry.nudgedBgTasks.add(item.taskId);
+      recordRetiredTaskRef(entry.retiredTaskIds, item.id);
+      recordRetiredTaskRef(entry.retiredTaskIds, item.taskId);
+      recordRetiredTaskRef(entry.retiredTaskIds, item.logPath);
     }
     if (removeBgTaskAndDependents(poolScope, entry.bgTasks, tid, (rm) => stoppedShells.push(rm), rec?.convId ? [rec.convId] : null)) {
       found = true;
@@ -941,6 +956,9 @@ export function stopAcpBgTask(sessionId, taskId) {
       if (item && (item.type === "shell" || item.type === "daemon") && typeof item.childKey === "string" && item.childKey.length > 0) {
         try { killBgChildTree(entry.client?.child?.pid, item.childKey); } catch {}
       }
+      recordRetiredTaskRef(entry.retiredTaskIds, item?.id);
+      recordRetiredTaskRef(entry.retiredTaskIds, item?.taskId);
+      recordRetiredTaskRef(entry.retiredTaskIds, item?.logPath);
       stoppedShells.push(item);
     }
     for (const rec of entry.acpAgents?.values() || []) {
@@ -2196,12 +2214,14 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
         const mWfLog = /Task logs are available at:\s*(file:\/\/\S+|\/\S+)/i.exec(out);
         if (mWfTask) {
           tool.bgTaskId = mWfTask[1];
+          state.onTaskRetire?.(mWfTask[1]);
           if (rec) rec.taskId = mWfTask[1];
         }
         if (mWfLog) {
           const lp = fileUriToLocalPath(mWfLog[1]);
           if (lp) {
             tool.logPath = lp;
+            state.onTaskRetire?.(lp);
             if (rec) rec.logPath = lp;
           }
         }
@@ -2432,9 +2452,15 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
     const hdrDone = sepDone.test(outDone) ? outDone.split(sepDone)[0] : outDone.split(/\r?\n/, 6).join("\n");
     const exitedDone = /^Command (?:exited with code \d+|was terminated by signal)/m.test(hdrDone);
     if (tool.isError || tool.cancelled || exitedDone) {
+      if (tool.logPath) state.onTaskRetire?.(tool.logPath);
+      const mDoneId = /\b(?:TaskId|task[_\s-]?id)["':=\s]+([A-Za-z0-9._/-]*task-\d+)\b/i.exec(hdrDone);
+      if (mDoneId) state.onTaskRetire?.(mDoneId[1]);
+      const mDoneLog = /Task logs are available at:\s*(?:file:\/\/)?(\S*task-\d+\.log)\b/i.exec(hdrDone);
+      if (mDoneLog) state.onTaskRetire?.(mDoneLog[1]);
       if (tool.bgTaskId) {
         const rmId = tool.bgTaskId;
         tool.bgTaskId = null;
+        state.onTaskRetire?.(rmId);
         state.onBgRemove?.(rmId, tool.cancelled ? "stopped" : (tool.isError ? "failed" : "completed"));
       }
       return; // 严禁 fall-through 把已取消/已退出/报错的命令或 IsDaemon 重新挂回 bgTasks（P0-9）
@@ -3421,6 +3447,14 @@ export async function runAcpTurn({
   let bgTasks = new Map();
   let subagentScanCursor = { offset: 0, discovered: new Map() };
   let turnNudgedBgTasks = new Set();
+  let retiredTaskIds = new Set();
+  const retireTaskRef = (ref) => recordRetiredTaskRef(retiredTaskIds, ref);
+  const retireTaskItem = (item) => {
+    if (!item) return;
+    retireTaskRef(item.id);
+    retireTaskRef(item.taskId);
+    retireTaskRef(item.logPath);
+  };
   let clientRef = null;
   let knownChildKeys = new Set();
   let daemonChildKeys = new Set();
@@ -3461,8 +3495,12 @@ export async function runAcpTurn({
     permMode,
     cwd,
     sessionId: sessionId || null,
+    onTaskRetire: retireTaskRef,
     onBgAdd: (t) => {
       if (!t || !t.id) return;
+      if (t.taskId) retireTaskRef(t.taskId);
+      if (t.logPath) retireTaskRef(t.logPath);
+      if (/(?:^|\/)task-\d+$/.test(String(t.id))) retireTaskRef(t.id);
       const nowAt = Date.now();
       const prev = bgTasks.get(String(t.id));
       const logPath = t.logPath ? String(t.logPath) : (prev?.logPath ? String(prev.logPath) : "");
@@ -3503,7 +3541,9 @@ export async function runAcpTurn({
     },
     onBgRemove: (id, status = "completed", extraCondIds = null) => {
       if (!id) return;
+      retireTaskRef(id);
       const onRm = (rm) => {
+        retireTaskItem(rm);
         if (status === "stopped" && rm?.toolId) (state.stoppedBgToolIds ||= new Set()).add(rm.toolId);
         emitShellSubDone(rm, status, emit);
         // manage_task 摘除 workflow 时同步收口 acpAgents + 发 ag:done + 写联络簿（P0-8）
@@ -3528,6 +3568,8 @@ export async function runAcpTurn({
       for (const [k, v] of [...bgTasks]) {
         const isTaskWorkflow = v.type === "workflow" && (/(?:^|\/)task-\d+$/.test(String(k)) || /(?:^|\/)task-\d+$/.test(String(v.taskId || "")));
         if ((v.type !== "agent" && v.type !== "workflow") || isTaskWorkflow) {
+          retireTaskRef(k);
+          retireTaskItem(v);
           clearBgExpiryTimer(turnScope, k);
           bgTasks.delete(k);
           emitShellSubDone(v, "completed", emit);
@@ -3549,6 +3591,7 @@ export async function runAcpTurn({
     },
     onBgReconcileTasks: (outText) => {
       const onRm = (rm) => {
+        retireTaskItem(rm);
         emitShellSubDone(rm, "completed", emit);
         if (rm?.type === "workflow") {
           const rec = state.acpAgents?.get(rm.id);
@@ -3718,6 +3761,7 @@ export async function runAcpTurn({
       if (poolEntry.knownToolIds) for (const tid of poolEntry.knownToolIds) state.knownToolIds.add(tid);
       if (poolEntry.subagentScanCursor) subagentScanCursor = poolEntry.subagentScanCursor;
       if (poolEntry.nudgedBgTasks) turnNudgedBgTasks = poolEntry.nudgedBgTasks;
+      if (poolEntry.retiredTaskIds) retiredTaskIds = poolEntry.retiredTaskIds;
       if (poolEntry.bgTasks) {
         // 复用同一份 bgTasks Map 引用，避免轮次内 run.bgList 与 poolEntry.bgTasks 分裂导致停止/状态失步
         bgTasks = poolEntry.bgTasks;
@@ -3821,6 +3865,7 @@ export async function runAcpTurn({
     };
     if (tid) {
       const sid = String(tid);
+      retireTaskRef(sid);
       const matchItem = (x) => {
         if (!x) return false;
         const a = String(x.id || ""), b = String(x.taskId || "");
@@ -3832,6 +3877,7 @@ export async function runAcpTurn({
       if (item) {
         turnNudgedBgTasks.add(item.id);
         if (item.taskId) turnNudgedBgTasks.add(item.taskId);
+        retireTaskItem(item);
       }
       const rec = state.acpAgents?.get(item?.id || sid) || state.acpAgents?.get(sid) || null;
       if (rec && rec.status === "running" && (!item || item.type === "agent" || item.type === "workflow")) {
@@ -3840,6 +3886,7 @@ export async function runAcpTurn({
       }
       const notified = new Set();
       const onStopShell = (rm) => {
+        retireTaskItem(rm);
         clearToolBgRef(rm);
         if (!rm?.toolId || notified.has(rm.toolId)) return;
         notified.add(rm.toolId);
@@ -3855,8 +3902,12 @@ export async function runAcpTurn({
         clearToolBgRef(item);
         turnNudgedBgTasks.add(item.id);
         if (item.taskId) turnNudgedBgTasks.add(item.taskId);
+        retireTaskItem(item);
         if (item?.toolId) (state.stoppedBgToolIds ||= new Set()).add(item.toolId);
         emitShellSubDone(item, "stopped", emit);
+      }
+      if (poolEntry?.bgTasks && poolEntry.bgTasks !== bgTasks) {
+        for (const item of poolEntry.bgTasks.values()) retireTaskItem(item);
       }
       for (const rec of state.acpAgents?.values() || []) {
         if (rec && rec.status === "running") {
@@ -4326,81 +4377,88 @@ export async function runAcpTurn({
       if (unboundTools.length) {
         const logs = scanAcpTaskLogs(activeSessionId, brainDir, turnStartMs);
         const boundIds = new Set([...bgTasks.keys(), ...[...state.tools.values()].map((t) => t.bgTaskId).filter(Boolean)]);
-        // agy 的 task-<step_index>.log 按步号单调递增且绝不复写旧文件：本轮前已存在的日志必属历史轮次，禁止绑给本轮新工具卡
+        // agy 的 task-<step_index>.log 按步号单调递增且绝不复写旧文件：本轮前已存在或本轮已绑定/已结束的任务绝不重进候选，杜绝旧死日志劫持新命令
         const freshLogs = logs.filter((l) => {
           if (boundIds.has(l.fullId) || boundIds.has(l.shortId)) return false;
+          if (retiredTaskIds.has(l.fullId) || retiredTaskIds.has(l.shortId)) return false;
           return !preTurnLogs.has(l.shortId);
         });
-        const taskDescs = freshLogs.length ? readAcpTaskDescriptions(activeSessionId, brainDir) : null;
-        const normWs = (s) => String(s || "").replace(/\s+/g, " ").trim();
-        for (const l of freshLogs) {
-          const freeTools = unboundTools.filter((t) => !t.bgTaskId);
-          if (!freeTools.length) break;
-          let cand = null;
-          const wantDesc = taskDescs?.get(l.shortId) || "";
-          if (wantDesc) {
-            const wantNorm = normWs(wantDesc);
-            cand = freeTools.find((t) => {
-              const inp0 = t.input && typeof t.input === "object" ? t.input : {};
-              return [inp0.CommandLine, inp0.Description, inp0.toolSummary].some((v) => typeof v === "string" && v.trim() && normWs(v) === wantNorm);
-            }) || null;
-          }
-          if (!cand) {
-            const pickDue = (list) => list.map((t) => {
-              const kTool = classifyAcpTool(t.name, t.input, t.output);
-              const waitMs = Number(t.input?.WaitMsBeforeAsync);
-              const threshold = Number.isFinite(waitMs) && waitMs > 0 ? Math.min(waitMs, 10000) : (kTool === "run_workflow" ? 200 : 10000);
-              const started = t.startedAt || turnStartMs;
-              return { t, dueAt: started + threshold, ok: now - started >= threshold };
-            }).filter((x) => x.ok).sort((a, b) => a.dueAt - b.dueAt);
-            if (freeTools.length === 1 && !wantDesc) {
-              cand = freeTools[0];
-            } else {
-              // 若存在不匹配的 wantDesc 或同轮并发多条命令，仅绑定已跨过 WaitMsBeforeAsync 阈值的候选，防误绑快前景命令
-              cand = pickDue(freeTools)[0]?.t || null;
+        if (freshLogs.length) {
+          const taskDescs = readAcpTaskDescriptions(activeSessionId, brainDir);
+          const normWs = (s) => String(s || "").replace(/\s+/g, " ").trim();
+          const isTimeEligible = (l, t) => l.mtimeMs >= ((Number(t?.startedAt) || turnStartMs) - 2000);
+          const matchesWantDesc = (t, wantNorm) => {
+            const inp0 = t.input && typeof t.input === "object" ? t.input : {};
+            const title0 = t.rawTitle && !/^(?:run\s+)?(?:run_command|run_workflow|manage_task|schedule)$/i.test(String(t.rawTitle).trim())
+              ? t.rawTitle
+              : "";
+            return [inp0.CommandLine, inp0.Description, inp0.description, inp0.toolSummary, inp0.command, inp0.ScriptPath, title0]
+              .some((v) => typeof v === "string" && v.trim() && normWs(v) === wantNorm);
+          };
+          const pickDue = (list) => list.map((t) => {
+            const kTool = classifyAcpTool(t.name, t.input, t.output);
+            const waitMs = Number(t.input?.WaitMsBeforeAsync);
+            const threshold = Number.isFinite(waitMs) && waitMs > 0 ? Math.min(waitMs, 10000) : (kTool === "run_workflow" ? 200 : 10000);
+            const started = t.startedAt || turnStartMs;
+            return { t, dueAt: started + threshold, ok: now - started >= threshold };
+          }).filter((x) => x.ok).sort((a, b) => a.dueAt - b.dueAt);
+
+          const bindLogToTool = (l, cand) => {
+            const k = classifyAcpTool(cand.name, cand.input, cand.output);
+            const inp = cand.input && typeof cand.input === "object" ? cand.input : {};
+            const titleCmd = String(cand.name || "").replace(/^run\s+/i, "").trim();
+            const desc = String(
+              inp.toolSummary || inp.description || inp.Description || inp.CommandLine
+              || (titleCmd && titleCmd.toLowerCase() !== "run_command" ? titleCmd : "")
+              || l.shortId
+            ).trim().slice(0, 80);
+            cand.bgTaskId = l.fullId;
+            cand.logPath = l.logPath;
+            cand.status = "background";
+            retireTaskRef(l.fullId);
+            retireTaskRef(l.shortId);
+            // run_workflow 若已在 start 时按 cand.id 登记，原地补充 taskId/logPath/活性，绝不再插入第二条造成双挂
+            const isExistingWf = k === "run_workflow" && bgTasks.has(cand.id);
+            state.onBgAdd({
+              id: isExistingWf ? cand.id : l.fullId,
+              ...(isExistingWf ? { taskId: l.fullId } : {}),
+              type: isExistingWf ? "workflow" : (inp.IsDaemon ? "daemon" : (k === "run_workflow" ? "workflow" : "shell")),
+              desc,
+              toolId: cand.id,
+              logPath: l.logPath,
+              observable: true,
+              startedAt: cand.startedAt || now,
+              lastActiveAt: l.mtimeMs || now,
+              bytes: l.size,
+            });
+            lastBgProgressAt = now;
+            forceSync = true;
+          };
+
+          // 两阶段匹配（避免未具名或旧日志在单轮循环中抢走后面有精确 wantDesc 的新工具卡）：
+          // Pass 1：仅处理 transcript 明确写明 Task Description 的日志；
+          //         必须同时满足 wantDesc 精确一致与 mtimeMs >= startedAt - 2000，失配直接跳过、严禁落入 pickDue 盲绑！
+          const fallbackLogs = [];
+          for (const l of freshLogs) {
+            const freeTools = unboundTools.filter((t) => !t.bgTaskId && isTimeEligible(l, t));
+            const wantDesc = taskDescs?.get(l.shortId) || "";
+            if (!wantDesc) {
+              fallbackLogs.push(l);
+              continue;
             }
+            if (!freeTools.length) continue;
+            const wantNorm = normWs(wantDesc);
+            const cand = freeTools.find((t) => matchesWantDesc(t, wantNorm)) || null;
+            if (cand) bindLogToTool(l, cand);
           }
-          if (!cand) continue;
-          const k = classifyAcpTool(cand.name, cand.input, cand.output);
-          const inp = cand.input && typeof cand.input === "object" ? cand.input : {};
-          const titleCmd = String(cand.name || "").replace(/^run\s+/i, "").trim();
-          const desc = String(
-            inp.toolSummary || inp.description || inp.CommandLine
-            || (titleCmd && titleCmd.toLowerCase() !== "run_command" ? titleCmd : "")
-            || l.shortId
-          ).trim().slice(0, 80);
-          cand.bgTaskId = l.fullId;
-          cand.logPath = l.logPath;
-          cand.status = "background";
-          if (k === "run_workflow" && bgTasks.has(cand.id)) {
-            // run_workflow 已在 start 时按 cand.id 登记，此处原地补充 taskId/logPath/活性，绝不再插入第二条造成双挂
-            state.onBgAdd({
-              id: cand.id,
-              taskId: l.fullId,
-              type: "workflow",
-              desc,
-              toolId: cand.id,
-              logPath: l.logPath,
-              observable: true,
-              startedAt: cand.startedAt || now,
-              lastActiveAt: l.mtimeMs || now,
-              bytes: l.size,
-            });
-          } else {
-            state.onBgAdd({
-              id: l.fullId,
-              type: inp.IsDaemon ? "daemon" : (k === "run_workflow" ? "workflow" : "shell"),
-              desc,
-              toolId: cand.id,
-              logPath: l.logPath,
-              observable: true,
-              startedAt: cand.startedAt || now,
-              lastActiveAt: l.mtimeMs || now,
-              bytes: l.size,
-            });
+
+          // Pass 2：仅对无 wantDesc 记录的新日志做时间合格兜底
+          for (const l of fallbackLogs) {
+            const freeTools = unboundTools.filter((t) => !t.bgTaskId && isTimeEligible(l, t));
+            if (!freeTools.length) continue;
+            const cand = freeTools.length === 1 ? freeTools[0] : (pickDue(freeTools)[0]?.t || null);
+            if (cand) bindLogToTool(l, cand);
           }
-          lastBgProgressAt = now;
-          forceSync = true;
         }
       }
 
@@ -4828,6 +4886,10 @@ export async function runAcpTurn({
       entry.nudgedBgTasks = entry.nudgedBgTasks || turnNudgedBgTasks;
       if (entry.nudgedBgTasks !== turnNudgedBgTasks) {
         for (const k of turnNudgedBgTasks) entry.nudgedBgTasks.add(k);
+      }
+      entry.retiredTaskIds = entry.retiredTaskIds || retiredTaskIds;
+      if (entry.retiredTaskIds !== retiredTaskIds) {
+        for (const k of retiredTaskIds) entry.retiredTaskIds.add(k);
       }
       // 同步轮次（含 /compact）结束入池前先补绑一次子代理日志并统一对账已完工子代理，杜绝幽灵后台条残留（C-09）
       discoverSubagentBindings({
