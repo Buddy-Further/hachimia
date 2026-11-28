@@ -65,6 +65,12 @@ rl.on("line", (line) => {
       }, 700);
       return;
     }
+    if (mode === "bgcancel") {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "cmd-bg-1", title: "run_command", rawInput: { CommandLine: "sleep 60", toolSummary: "bg job" }, status: "in_progress" } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "cmd-bg-1", status: "completed", rawOutput: "Tool is running as a background task with task id: task-1" } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "已启动后台任务 task-1" } } } });
+      return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+    }
     if (mode === "crash") {
       send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "半截正文" } } } });
       setTimeout(() => process.exit(1), 100);
@@ -172,6 +178,7 @@ test("B9 端到端：停单个后台任务不给整个会话发 session/cancel",
     assert.equal(r1.ok, true, r1.error || "");
     const ok = stopAcpBgTask(r1.sessionId, "task-1");
     assert.equal(ok, true);
+    assert.equal(stopAcpBgTask(r1.sessionId, "task-nonexistent"), false, "不存在的后台任务应返回 false 以便 /api/task/stop 回 409");
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(countMethod(logFile, "session/cancel"), 0, "停单个后台任务不应发 session/cancel");
   } finally { delete process.env.MOCK_MODE; closeAllAcpClients(); }

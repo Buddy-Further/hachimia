@@ -215,9 +215,12 @@
     for (const id of [...sess.sel]) if (!vis.has(id)) sess.sel.delete(id);
   }
 
-  // 杂项一键进回收站：在跑的跳过；回收站里照常保留几天，可恢复
+  // 杂项一键进回收站：在跑或有常驻 ACP 后台任务的跳过；回收站里照常保留几天，可恢复
   async function clearMisc() {
     const busy = new Set(srv.runs.map((r) => r.sessionId).filter(Boolean));
+    for (const [sid, list] of Object.entries(srv.acpBg || {})) {
+      if (Array.isArray(list) && list.length) busy.add(sid);
+    }
     // 只动当前筛选下、这一组里列出来的杂项，不要波及别的项目/搜索词之外的会话
     const list = state.sessions.filter((s) => s.misc && !s.pinned && !busy.has(s.id) && (sess.misc || []).includes(s.id));
     if (!list.length || !confirm(t("把杂项里的 {n} 个会话移进回收站？", { n: list.length }))) return;

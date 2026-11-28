@@ -392,10 +392,13 @@
       ${x.blocked && x.status !== "completed" ? `<span class="rs-meta">${t("等 {ids}", { ids: x.blocked.map((b) => "#" + esc(b)).join(" ") })}</span>` : ""}</div>`).join("")}</div>`;
     return `<div class="rs-tasks${all ? " ok" : ""}">${head}${rows}</div>`;
   }
+  const bgStopping = new Set();
   function renderRunStrip() {
     const bgRun = (srv.run && srv.run.bgList) || [];
     const bgPool = (view.sessionId && srv.acpBg && srv.acpBg[view.sessionId]) || [];
     const bg = bgRun.length ? bgRun : bgPool;
+    const liveTaskIds = new Set(bg.map((x) => x && String(x.id || "")));
+    for (const tid of [...bgStopping]) if (!liveTaskIds.has(tid)) bgStopping.delete(tid);
     // 清单的折叠管整条：收起时后台任务（包括不能单独折叠的单个任务）一起收起，展开再全露出来
     let html = "";
     if (bg.length) {
@@ -407,10 +410,10 @@
           const pr = String(x.progress).trim();
           if (pr) parts.push(esc(pr.length > 28 ? pr.slice(0, 28) + "…" : pr));
         }
-        if (x.oneShot && x.expiresAt > nowAt) {
-          parts.push(`<span class="rs-el" aria-hidden="true">${esc(t("剩 {d}", { d: fmtDur(x.expiresAt - nowAt) }))}</span>`);
+        if (x.oneShot && x.expiresAt > 0) {
+          parts.push(`<span class="rs-el" aria-hidden="true">${esc(t("剩 {d}", { d: fmtDur(Math.max(0, x.expiresAt - nowAt)) }))}</span>`);
         } else if (x.startedAt > 0) {
-          const observable = Boolean(x.observable || x.logPath || x.bytes > 0);
+          const observable = x.observable !== false && Boolean(x.observable || x.logPath || x.bytes > 0);
           const idleMs = observable && x.lastActiveAt > 0 ? nowAt - x.lastActiveAt : 0;
           const showIdle = !x.oneShot && x.type !== "daemon" && x.type !== "monitor" && observable && idleMs >= 90000;
           const lbl = showIdle ? t("静默 {d}", { d: fmtDur(idleMs) }) : t("已用 {d}", { d: fmtDur(nowAt - x.startedAt) });
@@ -420,7 +423,7 @@
       };
       // 后台任务：只有一个时直接一行带「停止」；多个时默认折成一行（数量 + 最新那个），点开看全部，列表过长自己滚
       const row = (x) => `<div class="rs-row rs-bg"><span class="rs-kind">${esc(BG_KIND(x.type))}</span>
-        <span class="rs-txt">${esc(x.desc || x.id)}</span>${bgMeta(x)}<button class="rs-stop" data-task="${esc(x.id)}">${t("停止")}</button></div>`;
+        <span class="rs-txt">${esc(x.desc || x.id)}</span>${bgMeta(x)}<button class="rs-stop" data-task="${esc(x.id)}"${bgStopping.has(String(x.id || "")) ? " disabled" : ""}>${t("停止")}</button></div>`;
       if (bg.length === 1) html += `<div class="rs-bgs">${row(bg[0])}</div>`;
       else {
         const last = bg[bg.length - 1];
@@ -455,11 +458,12 @@
       if (by) { const x = runStrip.querySelector(".rs-blist"); if (x) x.scrollTop = by; }
     }
     runStrip.classList.toggle("hidden", !html);
-    // 后台任务进行中：每秒刷新计时；别的情况停掉
-    const needTick = bg.some((x) => x && (x.startedAt > 0 || (x.oneShot && x.expiresAt > Date.now())));
+    // 后台任务可见且进行中：每秒刷新计时；折叠或页面不可见时停掉节省电量（P2-2）
+    const needTick = !fold && !document.hidden && bg.some((x) => x && (x.startedAt > 0 || (x.oneShot && x.expiresAt > Date.now())));
     if (needTick) { if (!stripTick) stripTick = setInterval(renderRunStrip, 1000); }
     else if (stripTick) { clearInterval(stripTick); stripTick = null; }
   }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) renderRunStrip(); else if (stripTick) { clearInterval(stripTick); stripTick = null; } });
   // 点 ✕ 收起的清单记录按会话记在 localStorage，重开 App 不再冒出来（只留最近 50 个会话）
   function stripHidden() { try { return JSON.parse(localStorage.getItem("cc.stripHide") || "{}"); } catch { return {}; } }
   function saveStripHidden() {
@@ -480,9 +484,11 @@
     if (b.classList.contains("rs-stop") && (srv.run || (view.sessionId && srv.acpBg?.[view.sessionId]?.length))) {
       // 输入已关时停不了单个任务，只能整轮结束：不止一个就先说清楚
       if (srv.run?.sealed && srv.run.bg > 1 && !confirm(t("这一轮已经收不进指令，只能把 {n} 个后台任务一起停掉。继续？", { n: srv.run.bg }))) return;
+      const tid = String(b.dataset.task || "");
+      if (tid) bgStopping.add(tid);
       b.disabled = true;
-      api("/api/task/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId: srv.run?.id || "", sessionId: view.sessionId || "", taskId: b.dataset.task }) })
-        .catch((err) => { b.disabled = false; toast(err.message, true); });
+      api("/api/task/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId: srv.run?.id || "", sessionId: view.sessionId || "", taskId: tid }) })
+        .catch((err) => { if (tid) bgStopping.delete(tid); b.disabled = false; toast(err.message, true); renderRunStrip(); });
     }
   });
 
@@ -851,7 +857,7 @@
       if (k === "boot" && phEv && phEv.phase !== "prep") return;
       if (ev.from === "init" && phEv && phEv.phase !== "prep" && phEv.phase !== "boot") return;
       const changed = !phEv || phEv.phase !== k || k === "retry" || (k === "tool" && phEv.name !== ev.name);
-      if (changed) phT0 = Date.now();
+      if (changed) phT0 = k === "bg" && ev.startedAt > 0 ? ev.startedAt : Date.now();
       phEv = ev;
       if (!ph) { ph = document.createElement("span"); ph.className = "run-phase"; }
       ph.title = k === "retry" ? [ev.status, ev.error].filter(Boolean).join(" · ") : "";
@@ -880,6 +886,7 @@
     return {
       msgEl, bubble, tailTime,
       phase: setPhase,
+      clearBgPhase() { if (phEv && phEv.phase === "bg") phClear(); },
       /** 工具结果回来：这一批工具都有结果了，下一步就是再请求模型 */
       toolDone(id) { if (pendTools.delete(id) && !pendTools.size) setPhase({ phase: "connect" }); },
       delta(t) { textB().append(t); },
@@ -959,10 +966,12 @@
 
   // ── 生成计时：从网关记下的开始时刻算（同一台机器的时钟），断线重连接上的那一轮也对得上 ──
   function fmtDur(ms, fine) {
+    if (!Number.isFinite(ms)) return "0s";
     const s = Math.max(0, ms / 1000);
-    if (s < 60) return (fine ? s.toFixed(1) : Math.floor(s)) + "s";
-    const m = Math.floor(s / 60);
-    if (m < 60) return m + "m " + String(Math.floor(s % 60)).padStart(2, "0") + "s";
+    if (s < (fine ? 59.95 : 60)) return (fine ? s.toFixed(1) : Math.floor(s)) + "s";
+    const totalSec = fine ? Math.round(s) : Math.floor(s);
+    const m = Math.floor(totalSec / 60);
+    if (m < 60) return m + "m " + String(totalSec % 60).padStart(2, "0") + "s";
     return Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
   }
   function RunTimer(startedAt) {
@@ -999,7 +1008,7 @@
     return el;
   }
   /** 历史页：一段 transcript 条目 → 一个 .page 容器 */
-  function renderItems(items) {
+  function renderItems(items, { hasAgents = false } = {}) {
     const page = document.createElement("div");
     page.className = "page";
     let av = null;
@@ -1025,7 +1034,8 @@
     // 联络簿先到、卡片所在的这页后到：子代理卡要挂在已经接进文档的工具卡后面（agCardFor 认 isConnected），
     // 这时 page 还没接上 —— 调用方拿到 page 都是当场同步接上的，等到微任务再补建（#95 01-004）
     if (agTools.length) queueMicrotask(() => { for (const id of agTools) if (AG.byTool.has(id)) agTouch(agCardFor(id)); });
-    if (view.sessionId && items.some((m) => m.sub)) agLoad(view.sessionId);
+    const needAgLoad = hasAgents || items.some((m) => m.sub || (m.role === "tool_use" && isAgentToolName(m.name)));
+    if (view.sessionId && needAgLoad) agLoad(view.sessionId);
     return page;
   }
 

@@ -380,7 +380,7 @@
     catch (e) { if (gen === view.gen) { view.loading = false; toast(t("读取历史失败：{msg}", { msg: e.message }), true); } return; }
     if (gen !== view.gen) return;
     view.loading = false;
-    const page = renderItems(r.items || []);
+    const page = renderItems(r.items || [], { hasAgents: !!r.hasAgents });
     page.dataset.from = after; page.dataset.to = r.next;
     histEl.appendChild(page);
     view.next = r.next < r.size ? r.next : null;
@@ -456,7 +456,7 @@
     // 请求在途时事件流已经送来更新的清单：历史里的是旧快照，不许盖回去（审查 #50 S2-07）
     const fresh = view.liveAt < sent;
     if (initial && fresh && "tasks" in r) { view.tasks = r.tasks || null; renderRunStrip(); }
-    const page = renderItems(r.items || []);
+    const page = renderItems(r.items || [], { hasAgents: !!r.hasAgents });
     page.dataset.from = r.cursor;
     page.dataset.to = fwd ? r.next : initial ? r.size : before;
     olderEl.textContent = t("加载更早的消息");
@@ -857,7 +857,8 @@
       for (const [id, rv] of missing) {
         if (runViews.get(id) !== rv || now.has(id)) continue;   // 已收到 run_end，或新的状态里仍有这一轮
         rv.timer?.stop();
-        rv.av.finish();
+        rv.av.finish(!view.sessionId, false);
+        if (!view.sessionId && typeof agStopAll === "function") agStopAll(Date.now());
         if (rv.av.empty) rv.av.remove();
         runViews.set(id, { startedAt: rv.startedAt, out: rv.out });
         runSid.delete(id);
@@ -1010,7 +1011,7 @@
       case "tasks":
         if (view.sessionId && ev.sessionId === view.sessionId) { view.tasks = ev.tasks || null; view.liveAt = Date.now(); renderRunStrip(); }
         break;
-      case "state": return applyState(ev);
+      case "state": if (busReplay) return; return applyState(ev);
       case "tamper": return showTamper(ev.tamper);
       case "archive": return loadSessions();   // 建档 / 归入杂项：标题、档号、分组跟着变
       // 新会话的记录已经落盘（网关核过文件才发）：侧栏 / 会话页立刻出现这个会话，不用等这一轮结束
@@ -1130,7 +1131,11 @@
       if (ev.type === "ag") agApply(ev, rv0?.av || null);
       else if (ev.type === "sub_text") TOOL_CARDS.get(ev.parent)?.subText?.(ev.text);
       else if (ev.type === "sub_progress") TOOL_CARDS.get(ev.parent)?.subProgress?.(ev.desc);
-      else TOOL_CARDS.get(ev.parent)?.subDone?.(ev.status);
+      else {
+        const tc = TOOL_CARDS.get(ev.parent);
+        if (tc?.subDone) tc.subDone(ev.status);
+        else if (ev.parent && typeof SUB_DONE_PENDING !== "undefined") SUB_DONE_PENDING.set(ev.parent, ev.status);
+      }
       return;
     }
     const rv = runViews.get(ev.runId);
@@ -1154,10 +1159,6 @@
         av.tool(ev.id, ev.name, ev.input); break;
       }
       case "tool_update":    toolUpdate(ev); break;
-      case "ag":             agApply(ev, av); break;
-      case "sub_text":       TOOL_CARDS.get(ev.parent)?.subText?.(ev.text); break;
-      case "sub_progress":   TOOL_CARDS.get(ev.parent)?.subProgress?.(ev.desc); break;
-      case "sub_done":       TOOL_CARDS.get(ev.parent)?.subDone?.(ev.status); break;
       case "tool_result":
         if (ev.parent && !TOOL_CARDS.get(ev.parent)) break;   // 同上：父卡不在，结果也不攒进待贴表
         toolResult(ev.id, ev.ok, ev.text, !!ev.cancelled, !!ev.isBgLaunch); av.toolDone(ev.id); queueToolFollow(); break;
@@ -1269,6 +1270,9 @@
     let adopted = false;
     if (!sid && adoptDrafts) for (const r of ev.runs || (ev.run ? [ev.run] : [])) if (!r.sessionId) { view.runIds.add(r.id); adopted = true; }
     pickViewRun();
+    if (typeof syncInterject === "function") syncInterject();
+    if (typeof renderQueue === "function") renderQueue();
+    if (typeof renderRunStrip === "function") renderRunStrip();
     if (typeof syncCtxPhase === "function") syncCtxPhase();
     renderSessions();
     if (sid) loadOlder(true);
@@ -1278,9 +1282,12 @@
   }
   /** 「已连接」「就绪」这类平静的状态：本会话在生成、等确认、有后台任务或别会话在跑时，不许把更具体的状态盖掉（审查 #51 第4项） */
   function calmStatus(text) {
+    const hasPerm = srv.runs?.some((r) => r.perms && r.perms.length) || (typeof PERMS !== "undefined" && [...PERMS.values()].some((it) => !it.done));
+    if (hasPerm) return;
+    const acpBgLen = view.sessionId && Array.isArray(srv.acpBg?.[view.sessionId]) ? srv.acpBg[view.sessionId].length : 0;
     if (isBusy()) setStatus(t("生成中…"), "live");
-    else if (srv.runs?.some((r) => r.perms && r.perms.length) || (typeof PERMS !== "undefined" && [...PERMS.values()].some((it) => !it.done))) return;
     else if (srv.run?.idle) setStatus(idleStatus(srv.run.bg), "ok");
+    else if (acpBgLen > 0) setStatus(idleStatus(acpBgLen), "ok");
     else if (srv.runs?.some((r) => !r.idle)) setStatus(t("另有 {n} 个会话在生成", { n: srv.runs.filter((r) => !r.idle).length }), "ok");
     else setStatus(text, "ok");
   }
@@ -1299,6 +1306,13 @@
   function onRunEnd(ev) {
     // retired：答完了、只剩后台任务，用户点了停止 / 立即发送把它整轮结束——回答是完整的，不算中断
     const cut = ev.aborted && !ev.retired;
+    // 立刻从本地 srv.runs 摘掉已结束的这一轮并刷新控件，防 idleBurst (acp-bg-*) 结束后卡死红色停止钮（P0-11）
+    if (typeof srv !== "undefined" && Array.isArray(srv.runs) && srv.runs.some((r) => r && r.id === ev.runId)) {
+      srv.runs = srv.runs.filter((r) => r && r.id !== ev.runId);
+      if (typeof pickViewRun === "function") pickViewRun();
+      if (typeof syncInterject === "function") syncInterject();
+      if (typeof renderRunStrip === "function") renderRunStrip();
+    }
     for (const m of chatEl.querySelectorAll(`.msg[data-run="${CSS.escape(ev.runId)}"]`)) m.dataset.done = ev.failed || cut ? "bad" : "ok";
     // 这一轮可能是在别的会话里跑完的：权限卡不管当前在看哪条会话都要收掉，游离 DOM 和表单值不能留到页面重载（FIND-007）
     for (const [id, it] of PERMS) if (it.runId === ev.runId && !it.done) permDone(id, "stopped");
@@ -1325,8 +1339,13 @@
     } else {
       const bad = !!(ev.failed || ev.isError);
       av?.finish(cut, bad);   // 超时对账可能已经收了气泡，仍要处理迟到的统计和轮次结果。
-      if (cut) { av?.note(t("已中断")); agStopAll(ev.at); }
-      else if (ev.retired || bad) agStopAll(ev.at);   // 后台子代理随进程一起停了 / 这一轮失败
+      const keepPoolAgents = new Set(
+        (typeof srv !== "undefined" && view.sessionId && Array.isArray(srv.acpBg?.[view.sessionId]) ? srv.acpBg[view.sessionId] : [])
+          .filter((x) => x && (x.type === "agent" || x.type === "workflow"))
+          .map((x) => x.id)
+      );
+      if (cut) { av?.note(t("已中断")); agStopAll(ev.at, { keepIds: keepPoolAgents.size ? keepPoolAgents : null }); }
+      else if (ev.retired || bad) agStopAll(ev.at, { keepIds: !ev.retired && keepPoolAgents.size ? keepPoolAgents : null });
       const st = statBits(ev, rv.out);
       if (st) { statEl.textContent = st; statSave(ev.sessionId || view.sessionId, st); }
     }
@@ -1432,8 +1451,14 @@
     for (const [id, it] of PERMS) if (!it.done && srv.run && it.runId === srv.run.id && !livePerms.has(id) && it.p.at < Date.now() - 1500) permDone(id, "gone");
     // 网关权威快照里还在等确认、前端却漏收的卡片补画出来；非续传 hello 马上会 resetView + 整轮重放，留到 endReplay 补齐
     if (!(s.type === "hello" && !s.resume)) syncLivePerms();
+    const acpBgLen = view.sessionId && Array.isArray(srv.acpBg?.[view.sessionId]) ? srv.acpBg[view.sessionId].length : 0;
+    const anyBgNow = !!((srv.run && Array.isArray(srv.run.bgList) && srv.run.bgList.length) || acpBgLen > 0);
+    if (!anyBgNow) {
+      for (const rv of runViews.values()) rv.av?.clearBgPhase?.();
+    }
     if (busy) setStatus(t("生成中…"), "live");
     else if (srv.run?.idle) setStatus(idleStatus(srv.run.bg), "ok");
+    else if (acpBgLen > 0) setStatus(idleStatus(acpBgLen), "ok");
     else if (srv.runs.some((r) => !r.idle)) setStatus(t("另有 {n} 个会话在生成", { n: srv.runs.filter((r) => !r.idle).length }), "ok");
     // 别的会话在等你确认：当前视图看不到它的卡片，状态栏和会话列表里提醒
     const elsewhere = srv.runs.filter((r) => r !== srv.run && r.perms && r.perms.length);
@@ -1442,7 +1467,7 @@
     // 没有任何一轮在等确认时回「就绪」：权限在别的会话解决后，状态栏以前会一直挂着「等你确认」直到下一轮（0.6.9 审计 195-B.10）。
     // 网关断开时不碰，留给 setConn 的重连提示（195-BB.2）
     else if (srv.connected && !srv.runs.some((r) => r.perms && r.perms.length)
-      && !isBusy() && !srv.run?.idle && !srv.runs.some((r) => !r.idle)) setStatus(t("就绪"), "ok");
+      && !isBusy() && !srv.run?.idle && !acpBgLen && !srv.runs.some((r) => !r.idle)) setStatus(t("就绪"), "ok");
     askNotice(srv.runs.flatMap((r) => (r.perms || []).map((p) => ({ id: p.id, runId: r.id }))));
     const acpBgSids = Object.keys(srv.acpBg || {}).filter((k) => Array.isArray(srv.acpBg[k]) && srv.acpBg[k].length > 0).sort();
     const live = srv.runs.map((r) => (r.sessionId || "") + (r.perms && r.perms.length ? "!" : "") + (r.idle ? "~" : "")).join(",") + "|" + srv.intr.map((e) => e.sessionId || "").join(",")

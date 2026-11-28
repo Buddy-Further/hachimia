@@ -77,13 +77,14 @@
   // 工具结果按 tool_use id 单独留一份，不跟着卡片走（#120-4）：结果可能比卡片先到（在同一页里结果排在调用后面、
   // 但跨页时可能先渲染），也可能卡片所在页已经被 MAX_PAGES 窗口裁掉、等往上翻回来时才重建；
   // 只贴着卡片存的话，裁掉再补回来结果正文和失败状态就没了。条数和总字数都有上限，长会话也不会一直涨。
-  const TOOL_RESULTS = new Map();     // tool_use id → { ok, text }
+  const TOOL_RESULTS = new Map();     // tool_use id → { ok, text, cancelled?, isBgLaunch? }
+  const SUB_DONE_PENDING = new Map(); // parent tool_use id → status（跨轮次/重载时先于工具卡到达的 sub_done 暂存，P0-13）
   const RESULT_MAX = 2000, RESULT_CHARS = 8000000;
   let resultChars = 0;
-  function rememberResult(id, ok, text, cancelled) {
+  function rememberResult(id, ok, text, cancelled, isBgLaunch) {
     const old = TOOL_RESULTS.get(id);
     if (old) { resultChars -= old.text.length; TOOL_RESULTS.delete(id); }
-    const v = { ok: !!ok, text: String(text || ""), ...(cancelled ? { cancelled: true } : {}) };
+    const v = { ok: !!ok, text: String(text || ""), ...(cancelled ? { cancelled: true } : {}), ...(isBgLaunch ? { isBgLaunch: true } : {}) };
     TOOL_RESULTS.set(id, v); resultChars += v.text.length;
     while (TOOL_RESULTS.size > RESULT_MAX || (resultChars > RESULT_CHARS && TOOL_RESULTS.size > 1)) {
       const k = TOOL_RESULTS.keys().next().value;      // 先丢最早的；刚存进来的最后才轮到（只剩它就不再丢）
@@ -92,7 +93,7 @@
     }
   }
   /** 换会话 / 重连时连同结果表一起清：历史重新加载时会再送一遍，跨会话的旧结果没必要留着 */
-  function clearToolResults() { TOOL_RESULTS.clear(); resultChars = 0; }
+  function clearToolResults() { TOOL_RESULTS.clear(); SUB_DONE_PENDING.clear(); resultChars = 0; }
   /** 用户亲手收起 / 展开过的步骤组、子代理卡：按会话记在内存里，切走再切回按原样还原（#87）。
    *  键是组里第一个工具的 id（"g:"）或代理卡第一个工具的 id（"a:"），值 true = 展开、false = 收起。只记这次打开应用期间 */
   const FOLDS = new Map();
@@ -533,10 +534,18 @@
     const b = baseToolName(n);
     return b === "Agent" || b === "Task" || b === "invoke_subagent" || b === "run_workflow" || /^(?:spawn|invoke)\s+(?:sub)?agent/i.test(b);
   };
-  const isAsyncAgentResult = (name, txt, isBgLaunch) => !!isBgLaunch
-    || /^Async agent launched/.test(txt)
-    || (isAgentToolName(name) && (/conversationId|running in (?:the )?background|launched/i.test(txt)
-      || (baseToolName(name) === "invoke_subagent" && !String(txt || "").trim())));
+  const isAsyncAgentResult = (name, txt, isBgLaunch) => {
+    if (isBgLaunch) return true;
+    const s = String(txt || ""), trimmed = s.trim();
+    if (/^Async agent launched/.test(s)) return true;
+    if (!isAgentToolName(name)) return false;
+    const b = baseToolName(name);
+    const head = s.split(/\r?\n/, 12).join("\n");
+    if ((b === "invoke_subagent" || b === "run_workflow") && !trimmed) return true;
+    return /^(?:Created the following subagent|Tool is running (?:as a background task|in the background)|Workflow running in (?:the )?background)/im.test(head)
+      || (/"conversationId"\s*:/.test(head) && head.length < 1500)
+      || /\b(?:running in (?:the )?background|as a background task)\b/i.test(head.slice(0, 320));
+  };
   const isShellToolName = (n, inp) => {
     const b = baseToolName(n);
     return b === "Bash" || b === "PowerShell" || b === "run_command" || b === "run_shell"
@@ -548,8 +557,20 @@
     const s = String(txt || "");
     const head = s.split(/\r?\n/, 6).join("\n");
     if (/^Command (?:exited with code \d+|was terminated by signal)/m.test(head)) return false;
+    const hasEnv = /^(?:Created At:|Tool is running|Command running|Task logs are available at:)/im.test(head);
     return !!(inp && inp.run_in_background)
-      || /^(?:Command running in (?:the )?background|Tool is running (?:as a background task|in the background))\b/im.test(head);
+      || /^Tool is running (?:as a background task|in the background)\b/im.test(head)
+      || /\bCommand running in (?:the )?background\b/i.test(head)
+      || (hasEnv && /\b(?:TaskId|task[_\s-]?id)["':=\s]+[A-Za-z0-9._/-]*[A-Za-z0-9_/-]/i.test(head));
+  };
+  const isToolActiveBg = (toolId) => {
+    if (!toolId) return false;
+    const check = (list) => Array.isArray(list) && list.some((x) => x && (x.toolId === toolId || x.id === toolId));
+    if (typeof srv === "object" && srv) {
+      if (check(srv.run?.bgList)) return true;
+      if (typeof view === "object" && view?.sessionId && check(srv.acpBg?.[view.sessionId])) return true;
+    }
+    return false;
   };
 
   /** 收着的子代理过程里的一步：只记数据，不建 DOM。子代理正在跑时每一步都会来，十几个子代理各几百步，
@@ -560,7 +581,7 @@
     const dName = displayToolName(name, input);
     const c = { kind: "tool", lazy: true, id, name: dName, input, live, calls, disposed: false, isAgent: isAgentToolName(dName),
                 state: live ? "run" : "unknown", summary: summarizeTool(dName, input), onChange: null };
-    for (const k of ["result", "update", "subText", "subProgress", "subDone", "stop", "fail", "finish", "subLazy"]) {
+    for (const k of ["result", "update", "subText", "subProgress", "subDone", "subResume", "stop", "fail", "finish", "subLazy"]) {
       c[k] = (...a) => {
         if (c.disposed) return;
         const prevUpd = k === "update" && calls[calls.length - 1]?.[0] === "update" ? calls[calls.length - 1][1]?.[0] : null;
@@ -574,16 +595,20 @@
           c.name = displayToolName(name, c.input);
           c.isAgent = isAgentToolName(c.name);
           c.summary = summarizeTool(c.name, c.input);
-          if (!c.hasResult && (u.status === "background" || u.bgTaskId)) c.state = "run";
+          if (!c.hasResult && !c.bgEnded && !c.subEnded && (u.status === "background" || u.bgTaskId)) c.state = "run";
         }
         if (k === "result") {
           const cancelled = !!a[2], isBgLaunch = !!a[3];
-          c.state = cancelled ? "cancel" : (a[0] ? "ok" : "err"); c.hasResult = true;
-          if (!cancelled && c.isAgent && a[0] && isAsyncAgentResult(c.name, String(a[1] || ""), isBgLaunch) && !c.subEnded) {
-            const fin = AG.byTool.get(id)?.status;
-            c.state = fin && fin !== "running" ? (fin === "done" ? "ok" : "err") : "run";
-          } else if (live && !cancelled && !c.isAgent && a[0] && isBgShellResult(c.name, c.input, String(a[1] || "")) && !c.bgEnded) {
-            c.state = "run";
+          const wasStoppedErr = (c.subEnded || c.bgEnded) && c.state === "err" && a[0] && !cancelled;
+          c.hasResult = true;
+          if (!wasStoppedErr) {
+            c.state = cancelled ? "cancel" : (a[0] ? "ok" : "err");
+            if (!cancelled && c.isAgent && a[0] && isAsyncAgentResult(c.name, String(a[1] || ""), isBgLaunch) && !c.subEnded) {
+              const fin = AG.byTool.get(id)?.status;
+              c.state = fin && fin !== "running" ? (fin === "done" ? "ok" : "err") : "run";
+            } else if ((live || isToolActiveBg(id)) && !cancelled && !c.isAgent && a[0] && isBgShellResult(c.name, c.input, String(a[1] || "")) && !c.bgEnded) {
+              c.state = "run";
+            }
           }
           c.attention = (!cancelled && !a[0] && live) || (!cancelled && a[0] && /\.(png|jpe?g|gif|webp)\b/i.test(String(a[1] || "")));
         }
@@ -591,6 +616,9 @@
           if (c.isAgent) c.subEnded = true;
           else c.bgEnded = true;
           if (c.isAgent || c.state === "run" || c.hasResult || a[0] !== "completed") c.state = a[0] === "completed" ? "ok" : "err";
+        }
+        if (k === "subResume") {
+          c.subEnded = false; c.bgEnded = false; c.state = "run";
         }
         if ((k === "stop" || k === "fail") && c.state === "run") c.state = "err";
         c.onChange && c.onChange();
@@ -609,13 +637,19 @@
       calls.length = 0; input = null; c.input = null; c.host = null; c.onChange = null; c.reveal = null; c.bind = null;
     };
     c.remove = c.dispose;
+    if (id && typeof SUB_DONE_PENDING !== "undefined" && SUB_DONE_PENDING.has(id)) {
+      const pendSt = SUB_DONE_PENDING.get(id);
+      SUB_DONE_PENDING.delete(id);
+      c.subDone(pendSt);
+    }
     return c;
   }
   const SUB_SHOW = 50;
   function realize(c, list) {
     if (c.disposed) return null;
     const host = c.host, reveal = c.reveal, bind = c.bind;
-    const b = ToolBlock(list, c.id, c.name, c.input, c.live);
+    const hasQueuedRes = c.calls.some(([k]) => k === "result");
+    const b = ToolBlock(list, c.id, c.name, c.input, c.live, hasQueuedRes ? { skipPendingResult: true } : null);
     bind?.(b);
     const replay = (from, to) => {
       for (const [k, a] of from.calls) {
@@ -629,7 +663,7 @@
     return b;
   }
 
-  function ToolBlock(parent, id, name, input, live) {
+  function ToolBlock(parent, id, name, input, live, opts = null) {
     let disposed = false;
     let dName = displayToolName(name, input);
     const card = document.createElement("div");
@@ -645,7 +679,7 @@
     parent.appendChild(card);
     const st = card.querySelector(".tool-state"), bodyEl = card.querySelector(".tool-body");
     const nameEl = card.querySelector(".tool-name"), argEl = card.querySelector(".tool-arg");
-    let result = null, liveOut = "", built = false, bgDone = false;
+    let result = null, liveOut = "", built = false, bgDone = false, subEnded = false, bgMeta = null;
     // 子代理（Agent / Task / agy invoke_subagent / run_workflow）：卡片下面挂一块「子代理过程」，默认收起
     let isAgent = isAgentToolName(dName);
     let sub = null;
@@ -750,13 +784,18 @@
           }
         }
         if (typeof u.output === "string" && u.output !== liveOut) liveOut = u.output;
-        if (!result && (u.status === "background" || u.bgTaskId)) {
+        if (u.status === "background" || u.bgTaskId) {
+          bgMeta = bgMeta ? { ...bgMeta, ...u } : { ...u };
+        }
+        const m = bgMeta || u;
+        if ((!result || api.state === "run") && !bgDone && !subEnded && !(sub && sub.done) && (u.status === "background" || u.bgTaskId)) {
           api.state = "run";
           st.className = "tool-state run";
           const parts = [t("后台运行")];
-          if (u.bytes > 0) parts.push(fmtSize(u.bytes));
-          const observable = u.observable !== false && Boolean(u.observable || u.logPath || u.bytes > 0);
-          const idleMs = observable && u.lastActiveAt > 0 ? Date.now() - u.lastActiveAt : 0;
+          if (m.bytes > 0) parts.push(fmtSize(m.bytes));
+          const observable = m.observable !== false && Boolean(m.observable || m.logPath || m.bytes > 0);
+          const isDaemon = !!(input && input.IsDaemon);
+          const idleMs = !isDaemon && observable && m.lastActiveAt > 0 ? Date.now() - m.lastActiveAt : 0;
           if (idleMs >= 90000) parts.push(t("静默 {d}", { d: fmtDur(idleMs) }));
           st.textContent = parts.join(" · ");
         }
@@ -767,20 +806,23 @@
         if (disposed) return;
         const repeat = !!result;
         const isCancel = !!cancelled;
+        const wasStoppedErr = (subEnded || bgDone || (sub && sub.done)) && api.state === "err" && ok && !isCancel;
         result = { ok, text: String(text || ""), cancelled: isCancel };
-        api.state = isCancel ? "cancel" : (ok ? "ok" : "err");
-        st.className = "tool-state " + (isCancel ? "cancel" : (ok ? "ok" : "err"));
-        st.textContent = isCancel ? t("已取消") : (ok ? t("完成") : t("失败"));
-        if (live && !busReplay) { MO.play(st, "mo-tick", 1400, repeat); if (ok && !isCancel) MO.play(card, "mo-ok", 1400, repeat); }
-        // 后台子代理：工具结果只是「已启动」，真正跑完靠 sub_done
-        // 状态也记成在跑：不然步骤组的摘要按「完成」算（审查 #48 UI07-03）
-        if (!isCancel && isAgent && ok && isAsyncAgentResult(dName, result.text, isBgLaunch) && !(sub && sub.done)) {
-          // 联络簿比这张卡先到、已经记着它结束了（翻历史时常见）：直接按终态收，别挂成「后台运行」（#95 01-003）
-          const fin = AG.byTool.get(id)?.status;
-          if (fin && fin !== "running") api.subDone(fin === "done" ? "completed" : fin);
-          else { api.state = "run"; st.className = "tool-state run"; st.textContent = t("后台运行"); }
-        } else if (live && !isCancel && !isAgent && ok && isBgShellResult(dName, input, result.text) && !bgDone) {
-          api.state = "run"; st.className = "tool-state run"; st.textContent = t("后台运行");
+        if (!wasStoppedErr) {
+          api.state = isCancel ? "cancel" : (ok ? "ok" : "err");
+          st.className = "tool-state " + (isCancel ? "cancel" : (ok ? "ok" : "err"));
+          st.textContent = isCancel ? t("已取消") : (ok ? t("完成") : t("失败"));
+          if (live && !busReplay) { MO.play(st, "mo-tick", 1400, repeat); if (ok && !isCancel) MO.play(card, "mo-ok", 1400, repeat); }
+          // 后台子代理：工具结果只是「已启动」，真正跑完靠 sub_done
+          // 状态也记成在跑：不然步骤组的摘要按「完成」算（审查 #48 UI07-03）
+          if (!isCancel && isAgent && ok && isAsyncAgentResult(dName, result.text, isBgLaunch) && !subEnded && !(sub && sub.done)) {
+            // 联络簿比这张卡先到、已经记着它结束了（翻历史时常见）：直接按终态收，别挂成「后台运行」（#95 01-003）
+            const fin = AG.byTool.get(id)?.status;
+            if (fin && fin !== "running") api.subDone(fin === "done" ? "completed" : fin);
+            else { api.state = "run"; st.className = "tool-state run"; st.textContent = t("后台运行"); }
+          } else if ((live || isToolActiveBg(id)) && !isCancel && !isAgent && ok && isBgShellResult(dName, input, result.text) && !bgDone) {
+            api.state = "run"; st.className = "tool-state run"; st.textContent = t("后台运行");
+          }
         }
         if (built) { built = false; build(); }
         if (!isCancel && !ok && live) { card.classList.add("open"); build(); }
@@ -865,6 +907,8 @@
         return b;
       },
       openSub,
+      hasSub() { return !!(sub && (sub.n > 0 || sub.lazy || sub.text != null || sub.queue.length || sub.kids.length)); },
+      openBody() { if (!disposed) { card.classList.add("open"); build(); } },
       // 联络卡要定位的孙代理在「更早的 n 步」里：把它所在的那一批建出来（#95 01-005）。找到了返回 true
       realizeFor(tid) {
         if (disposed) return false;
@@ -896,13 +940,23 @@
           if (api.state !== "run" && result && result.ok === ok) return;          // 工具结果已经说清楚了
           if (api.state !== "run" && !result && ok) return;                        // 结果马上就到，交给 result()
         } else {
-          const s = subArea();
-          s.done = true; s.now.textContent = "";
+          subEnded = true;
+          // 仅在已有子代理过程区时更新，不为无嵌套步骤的 ACP invoke_subagent 凭空塞入空的「子代理过程」（P2-3）
+          if (sub) { sub.done = true; sub.now.textContent = ""; }
         }
         st.className = "tool-state " + (ok ? "ok" : "err");
         st.textContent = ok ? t("完成") : status === "failed" ? t("失败") : t("已停止");
         api.state = ok ? "ok" : "err";
         api.onChange && api.onChange();      // 步骤组的摘要跟着变（审查 #48 UI07-03）
+      },
+      subResume() {
+        if (disposed) return;
+        subEnded = false; bgDone = false;
+        if (sub) sub.done = false;
+        api.state = "run";
+        st.className = "tool-state run";
+        st.textContent = t("后台运行");
+        api.onChange && api.onChange();
       },
       // 历史里的子代理：点开「过程」时才去取
       // mk(工具调用 id) → 取那个代理过程的函数：过程里又派了孙代理的，孙代理的卡也要能点开取它自己的（审查 #48 UI07-02）
@@ -945,8 +999,19 @@
     if (id) {
       TOOL_CARDS.set(id, api);
       // 结果已经先到过（结果排在调用前面、或者这页刚被裁掉又补回来）：当场贴上，别留一个默认成功的空卡（#120-4）
-      const res = TOOL_RESULTS.get(id);
-      if (res) { if (res.cancelled) api.result(res.ok, res.text, true); else api.result(res.ok, res.text); }
+      // realize() 构造时由 LazyCard.replay() 按原顺序重放 update/result/subDone，跳过此处防二次执行（P2-4）
+      if (!opts?.skipPendingResult) {
+        const res = TOOL_RESULTS.get(id);
+        if (res) {
+          if (res.cancelled || res.isBgLaunch) api.result(res.ok, res.text, !!res.cancelled, !!res.isBgLaunch);
+          else api.result(res.ok, res.text);
+        }
+        if (typeof SUB_DONE_PENDING !== "undefined" && SUB_DONE_PENDING.has(id)) {
+          const pendSt = SUB_DONE_PENDING.get(id);
+          SUB_DONE_PENDING.delete(id);
+          api.subDone(pendSt);
+        }
+      }
     }
     trackChatBlock(api);
     return api;
@@ -974,7 +1039,7 @@
         try { b = realize(e.block, e.box); } finally { e.mounting = false; }
         if (!b) return;
         e.block = b; b.host = el; b.reveal = () => reveal(e); b.onChange = () => changed(e);
-        if (b.state !== e.state) { counts[e.state]--; counts[b.state]++; e.state = b.state; }
+        if (b.state !== e.state) { counts[e.state]--; counts[b.state]++; e.state = b.state; if (!batching) summary(); }
       } else if (e.block.el?.parentNode !== e.box) e.box.appendChild(e.block.el);
       return e.box;
     }
@@ -1007,7 +1072,7 @@
       el.classList.toggle("single", n < 2);
       if (n < 2) return;
       const last = members[n - 1].block;
-      const [cls, label] = counts.run ? ["run", t("运行中")] : counts.err ? ["err", t("有失败")] : counts.unknown ? ["unknown", t("状态未知")] : ["ok", t("完成")];
+      const [cls, label] = counts.run ? ["run", t("运行中")] : counts.err ? ["err", t("有失败")] : counts.unknown ? ["unknown", t("状态未知")] : (counts.cancel && !counts.ok) ? ["cancel", t("已取消")] : ["ok", t("完成")];
       const html = `<span class="chev">▶</span><span class="tg-count">${esc(t("{n} 个步骤", { n }))}</span>` +
         `<span class="tool-arg">${esc(last.name + (last.summary ? " " + last.summary : ""))}</span><span class="tool-state ${cls}">${esc(label)}</span>`;
       if (head._html !== html) { head.innerHTML = html; head._html = html; }
@@ -1091,7 +1156,7 @@
         if (!e) return null;
         if (id && !m.disposed) TOOL_CARDS.set(id, m);
         const res = id && TOOL_RESULTS.get(id);
-        if (res) { if (e.block.lazy) e.block.result(res.ok, res.text, res.cancelled); else changed(e); }
+        if (res) { if (e.block.lazy) e.block.result(res.ok, res.text, !!res.cancelled, !!res.isBgLaunch); else changed(e); }
         return e.block;
       },
       add,
@@ -1113,7 +1178,7 @@
     if (typeof noteWrote === "function" && ev?.input) noteWrote(c?.name || displayToolName(ev.name, ev.input), ev.input);
   }
   function toolResult(id, ok, text, cancelled, isBgLaunch) {
-    if (id) rememberResult(id, ok, text, cancelled);   // 卡片现在没有、或以后被裁掉重建，结果都还在（#120-4）
+    if (id) rememberResult(id, ok, text, cancelled, !!isBgLaunch);   // 卡片现在没有、或以后被裁掉重建，结果都还在（#120-4）
     const c = TOOL_CARDS.get(id);
     if (c) c.result(ok, text, cancelled, !!isBgLaunch);
   }
