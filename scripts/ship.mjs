@@ -123,6 +123,7 @@ const S = {
   },
   changelog() {
     run("node", [path.join(ROOT, "scripts/changelog.mjs")], { cwd: ROOT });
+    if (VER.includes("-")) { console.log(`  预发布版本 ${VER} 不写入正式更新日志`); return; }
     for (const l of ["zh", "en"]) {
       const j = JSON.parse(fs.readFileSync(path.join(ROOT, `gateway/web/changelog/${l}.json`), "utf8"));
       if (!j.some((x) => x.v === VER)) throw new Error(`更新日志 ${l}.json 里没有 ${VER}`);
