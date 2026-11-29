@@ -294,7 +294,8 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.match(css, /\.tool\{border:1px solid transparent;border-radius:8px;margin:2px 0;background:transparent;overflow:hidden\}/);
   assert.match(css, /\.tool-body\{display:none;border-top:1px solid color-mix\(in srgb,var\(--fg\) 9%,transparent\);padding:9px 12px;background:transparent\}/);
   assert.match(css, /\.tgroup:not\(\.single\) \.tg-body \.think\{border-inline-start:0;margin:2px 0\}/);
-  assert.match(css, /#chat :is\(\.tg-head,\.tool-head\) > \.tool-state\.ok\{font-size:0\}/);
+  assert.match(css, /#chat \.tg-head > \.tool-state\.ok\{font-size:0\}/);
+  assert.match(css, /\.tool-head > \.tool-state\.ok\{display:none\}/);
   assert.match(css, /@media \(hover:hover\)\{\s*\.tg-head:hover/);
   assert.doesNotMatch(css, /html\[data-skin="shise"\] :is\(\.tool,\.agc\)\{[^}]*border-radius:16px/);
   //     (b) 折叠态路径前缀剥离（02-chat-view.js）：实测工作区、/data/data 与 /data/user/0 别名、home ~/ 与 >90 字符长路径还原

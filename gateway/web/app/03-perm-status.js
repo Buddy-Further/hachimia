@@ -624,7 +624,7 @@
     const acts = document.createElement("div");
     acts.className = "msg-acts";
     acts.innerHTML = (hasText ? actBtn("copy", t("复制")) + actBtn("share", t("转发")) : "") +
-      (sys ? "" : (hasText ? actBtn("mark", t("书签")) : "") + actBtn("del", t("删除")));
+      (sys ? "" : (hasText ? actBtn("mark", t("书签")) : "") + delBtn());
     acts.addEventListener("click", (e) => {
       const a = e.target.closest("button")?.dataset.a, text = getText();
       if (a === "copy") copyText(text).then((ok) => toast(ok ? t("已复制") : t("复制失败"), !ok));
@@ -634,10 +634,19 @@
         else copyText(text).then((ok) => toast(ok ? t("这里没有系统分享，已复制到剪贴板") : t("复制失败"), !ok));
       }
       if (a === "mark") toggleMark(msgEl);
-      if (a === "del") deleteMsg(msgEl, "bot");
+      if (a === "del") delMenu(e.target.closest("button"), () => deleteMsg(msgEl, "bot"));
     });
     msgEl.appendChild(acts);
   }
+  // 消息底下的按钮平时藏着（style.css .msg > .msg-acts）：手机上没有悬停，点一下这条消息才露出来，再点收起。
+  // 点的是链接、按钮、代码、图片、工具步骤、权限卡，或者正在选字，都不算
+  chatEl.addEventListener("click", (e) => {
+    if (e.target.closest("a, button, input, textarea, select, summary, label, pre, img, .tool, .tgroup, .perm, .think, .u-refs")) return;
+    if (String(window.getSelection?.() || "")) return;
+    const msg = e.target.closest(".msg");
+    for (const m of chatEl.querySelectorAll(".msg.acts-on")) if (m !== msg) m.classList.remove("acts-on");
+    if (msg && msg.querySelector(":scope > .msg-acts")) msg.classList.toggle("acts-on");
+  });
 
   // 删一条消息：提问只删这一条；回复删整条（连同它的工具调用和结果）。改的是会话记录本身，Claude 下一轮就看不到了。
   // 删完直接从界面上拿掉（不重载，滚动位置不跳）；提示条上能撤销最近一次

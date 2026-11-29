@@ -168,8 +168,8 @@
 168	Dernière vérification : {at}
 169	Jamais vérifié
 170	Rechercher des mises à jour
-171	CLI : stable
-172	CLI : latest
+171	Lire
+172	Écrire
 173	Mettre à jour le kit de développement ?\n\nLa taille à télécharger est indiquée à côté de cet élément (reprise possible) ; l'installation met le service en pause 1 à 2 minutes.\nCe que vous avez installé dans le kit avec pip / npm -g est conservé.
 174	Démarré
 175	Activer le renfort de maintien en vie ?\n\nCela modifie quelques réglages système : la limite des processus fantômes (toutes les applications), la liste blanche de batterie et les limites d'exécution en arrière-plan de cette application. Désactiver l'interrupteur restaure les deux premiers.
@@ -984,8 +984,8 @@
 984	Supprimer maintenant
 985	Supprimer maintenant les {n} anciens programmes en quarantaine ? Impossible de revenir en arrière.
 986	{n} supprimés
-987	CLI : épinglée {v}
-988	CLI : épingler une version…
+987	Épinglée {v}
+988	Épingler une version…
 989	Version…
 990	Suivre un canal (la mise à jour auto le suit)
 991	Épingler une version (la mise à jour auto n'y touche plus)
@@ -2421,3 +2421,23 @@
 2421	Réinstallez le composant « {id} » depuis la page Extensions
 2422	Échec de la vérification de la configuration utilisateur ; ce tour n'a pas démarré : {msg}
 2423	Ramène temporairement les permissions à la confirmation par défaut et désactive les outils intégrés de l'appareil ainsi que l'expansion des commandes personnalisées sans modifier les fichiers locaux ; désactivez pour rétablir.
+2424	Exécuter
+2425	Rechercher
+2426	Lister
+2427	Recherche web
+2428	Lire la page
+2429	Déléguer
+2430	Message
+2431	Mettre à jour les étapes
+2432	Mettre à jour les tâches
+2433	Gérer la tâche
+2434	@(v) => `${v.n} fichier${v.n == 1 ? "" : "s"} lu${v.n == 1 ? "" : "s"}`
+2435	@(v) => `${v.n} fichier${v.n == 1 ? "" : "s"} modifié${v.n == 1 ? "" : "s"}`
+2436	@(v) => `${v.n} commande${v.n == 1 ? "" : "s"}`
+2437	@(v) => `${v.n} recherche${v.n == 1 ? "" : "s"}`
+2438	@(v) => `${v.n} autre${v.n == 1 ? "" : "s"} étape${v.n == 1 ? "" : "s"}`
+2439	@(v) => `${v.n} commande${v.n == 1 ? "" : "s"}`
+2440	@(v) => `${v.n} requête${v.n == 1 ? "" : "s"}`
+2441	@(v) => `${v.n} image${v.n == 1 ? "" : "s"}`
+2442	@(v) => `${v.n} fichier${v.n == 1 ? "" : "s"}`
+2443	{s}, etc.

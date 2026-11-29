@@ -899,10 +899,27 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   function renderMdLines(text) {
     const run = (src, depth) => {
       const lines = String(src).split("\n");
-      let out = "", inCode = false, codeBuf = [], codeLang = "", listType = null, inTable = false, tblRows = [];
+      let out = "", inCode = false, codeBuf = [], codeLang = "", inTable = false, tblRows = [];
       let inMath = false, mathBuf = [], bqBuf = [];
 
-      const closeList = () => { if (listType) { out += `</${listType}>`; listType = null; } };
+      // 列表可以嵌套：lists 是打开着的各层 { type, indent }，每层最后一个 <li> 先不闭合（子列表要放进它里面）。
+      // 缩进比上一层多 ≥2 格算子列表；少了就逐层收回。列表中间的空行先记着（listGap），下一行还属于列表就接着排，
+      // 否则才收掉 —— 不然「1. …（空行）   - 子项（空行）2. …」会被拆成三个平级的列表，子项也不缩进
+      let lists = [], listGap = false;
+      const closeList = () => { while (lists.length) out += `</li></${lists.pop().type}>`; listGap = false; };
+      const indentOf = (s) => /^[ \t]*/.exec(s)[0].replace(/\t/g, "    ").length;
+      const listItem = (type, indent, startNum, li) => {
+        listGap = false;
+        while (lists.length && indent < lists[lists.length - 1].indent - 1) out += `</li></${lists.pop().type}>`;
+        const top = lists[lists.length - 1];
+        if (top && indent < top.indent + 2) {
+          if (top.type === type) { out += "</li>" + li; return; }
+          out += `</li></${lists.pop().type}>`;          // 同一层换了列表类型：收掉旧的，在同一个父项里另起
+        }
+        // 带上起始编号：增量渲染会把一个列表切成几段，不带的话每段都从 1 数起
+        out += (type === "ol" && startNum > 1 ? `<ol start="${startNum}">` : `<${type}>`) + li;
+        lists.push({ type, indent });
+      };
       const flushTable = () => {
         if (!inTable) return;
         inTable = false;
@@ -964,21 +981,18 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
 
         const ul = raw.match(/^\s*[-*+]\s+(.*)$/);
         if (ul) {
-          if (listType !== "ul") { closeList(); out += "<ul>"; listType = "ul"; }
           const task = ul[1].match(/^\[([ xX])\]\s+(.*)$/);      // 任务清单 - [ ] / - [x]
-          out += task
-            ? `<li class="task"><input type="checkbox" disabled${task[1] === " " ? "" : " checked"}>${inlineMd(task[2])}</li>`
-            : `<li>${inlineMd(ul[1])}</li>`;
+          listItem("ul", indentOf(raw), 0, task
+            ? `<li class="task"><input type="checkbox" disabled${task[1] === " " ? "" : " checked"}>${inlineMd(task[2])}`
+            : `<li>${inlineMd(ul[1])}`);
           continue;
         }
         const ol = raw.match(/^\s*(\d+)[.)]\s+(.*)$/);
-        if (ol) {
-          // 带上起始编号：增量渲染会把一个列表切成几段，不带的话每段都从 1 数起
-          if (listType !== "ol") { closeList(); out += Number(ol[1]) > 1 ? `<ol start="${Number(ol[1])}">` : "<ol>"; listType = "ol"; }
-          out += `<li>${inlineMd(ol[2])}</li>`; continue;
-        }
+        if (ol) { listItem("ol", indentOf(raw), Number(ol[1]), `<li>${inlineMd(ol[2])}`); continue; }
 
-        if (!raw.trim()) { closeList(); continue; }
+        if (!raw.trim()) { if (lists.length) listGap = true; continue; }
+        // 列表项下面缩进的续行：仍属于这一项（空行隔开的另起一段）
+        if (lists.length && indentOf(raw) >= 2) { out += (listGap ? "<p>" : "<br>") + inlineMd(raw.trim()) + (listGap ? "</p>" : ""); listGap = false; continue; }
         closeList();
         out += `<p>${inlineMd(raw)}</p>`;
       }

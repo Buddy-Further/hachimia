@@ -109,10 +109,9 @@
     const nav = $("side-nav"); if (!nav) return;
     const pins = navPins(), more = localStorage.getItem("cc.navMore") === "1";
     const ico = (k) => `<svg viewBox="0 0 24 24">${PAGES[k].icon}</svg>`;
-    const live = liveSessCount();
-    const badge = (k) => k === "sessions" && live ? `<span class="nav-badge"><i></i>${esc(t("{n} 个在跑", { n: live }))}</span>` : "";
     // 聊天态只在下方会话列表高亮当前会话，避免与上方「对话」导航项双亮；仅打开对话管理整页时高亮「对话」
-    const item = (k) => `<button class="nav-item${curPage === k ? " on" : ""}" data-page="${k}">${ico(k)}<span>${esc(t(PAGES[k].name))}</span>${badge(k)}</button>`;
+    // 不再在侧栏「对话」导航项重复挂「N 个在跑」徽标：下方列表绿点和顶栏已经说清楚了
+    const item = (k) => `<button class="nav-item${curPage === k ? " on" : ""}" data-page="${k}">${ico(k)}<span>${esc(t(PAGES[k].name))}</span></button>`;
     let h = pins.map(item).join("");
     const rest = NAV_ITEMS.filter((k) => !pins.includes(k));
     h += `<button class="nav-item nav-more${more ? " open" : ""}" data-nav="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg><span>${esc(t("更多"))}</span><svg viewBox="0 0 24 24" class="caret"><path d="M6 9l6 6 6-6"/></svg></button>`;
@@ -366,17 +365,21 @@
     const cur = view.sessionId && list.find((x) => x.id === view.sessionId);
     if (cur && cur.title && cur.title !== view.title) view.title = cur.title;
     paintTitle();   // 顶栏状态行后面的档号 / 日期也跟着会话列表变
-    const row = (x) => `<button class="sr-item${x.id === view.sessionId ? " on" : ""}" data-sid="${esc(x.id)}" title="${esc(x.title)}">${ask.has(x.id) ? '<i class="sr-dot ask"></i>' : live.has(x.id) ? '<i class="sr-dot"></i>' : intr.has(x.id) ? `<i class="sr-dot intr" title="${esc(t("已中断"))}"></i>` : idle.has(x.id) ? `<i class="sr-dot idle" title="${esc(t("后台任务在跑"))}"></i>` : ""}<span>${esc(x.title)}</span></button>`;
-    // 没建会话的草稿入口（#172）：停在确认卡上的、排着的、待重发的，会话列表里都没有，统一从这里进
-    const drafts = dr.n ? `<button class="sr-item sr-drafts" data-drafts>${dr.ask ? '<i class="sr-dot ask"></i>' : dr.live ? '<i class="sr-dot"></i>' : '<i class="sr-dot intr"></i>'}<span>${esc(t("未保存的新对话"))}</span><em>${dr.n}</em></button>` : "";
+    const row = (x) => `<button class="sr-item${x.id === view.sessionId ? " on" : ""}" data-sid="${esc(x.id)}" title="${esc(x.title)}"><span>${esc(x.title)}</span>${ask.has(x.id) ? '<i class="sr-dot ask"></i>' : live.has(x.id) ? '<i class="sr-dot"></i>' : intr.has(x.id) ? `<i class="sr-dot intr" title="${esc(t("已中断"))}"></i>` : idle.has(x.id) ? `<i class="sr-dot idle" title="${esc(t("后台任务在跑"))}"></i>` : ""}</button>`;
+    // 没建会话的草稿入口（#172）：停在确认卡上的、排着的、待重发的，会话列表里都没有，统一从这里进；绿点同样放右边保持左缘对齐
+    const drafts = dr.n ? `<button class="sr-item sr-drafts" data-drafts><span>${esc(t("未保存的新对话"))}</span>${dr.ask ? '<i class="sr-dot ask"></i>' : dr.live ? '<i class="sr-dot"></i>' : '<i class="sr-dot intr"></i>'}<em>${dr.n}</em></button>` : "";
+    const shownGroups = groups.filter(([, l]) => l.length);
+    let hintSeen = false;
+    try { hintSeen = localStorage.getItem("cc.srHintSeen") === "1"; } catch {}
+    const anyOpen = shownGroups.some(([, , k]) => !folds().has(k));
     box.innerHTML = drafts + (list.length
-      ? groups.filter(([, l]) => l.length).map(([g, l, k]) => {
+      ? shownGroups.map(([g, l, k]) => {
           // 分组可以收起：点标题切换，收起时标出有几个；记在本机
           const shut = folds().has(k);
           return `<h4 class="sr-g${shut ? " shut" : ""}" data-sgfold="${k}" role="button" aria-expanded="${!shut}"><svg viewBox="0 0 24 24"><path d="M8 10l4 4 4-4"/></svg><span>${esc(g)}</span>${shut ? `<em>${l.length}</em>` : ""}</h4>`
             + (shut ? "" : l.map(row).join("") + (k === "older" && more ? `<button class="sr-all" data-all>${esc(t("全部对话"))}</button>` : ""));
         }).join("")
-        + `<div class="sr-hint">${esc(t("长按会话：置顶、重命名、导出、删除"))}</div>`
+        + (!hintSeen && anyOpen ? `<div class="sr-hint">${esc(t("长按会话：置顶、重命名、导出、删除"))}</div>` : "")
       : `<div class="sr-empty">${esc(state.sessErr ? t("会话列表没读到：{msg}", { msg: state.sessErr }) : t("还没有历史会话。"))}</div>`);
   }
   $("side-scroll").addEventListener("scroll", (e) => e.target.classList.toggle("scrolled", e.target.scrollTop > 2), { passive: true });
@@ -397,7 +400,10 @@
   });
   $("side-recent").addEventListener("contextmenu", (e) => {
     const it = e.target.closest("[data-sid]"); if (!it) return;
-    e.preventDefault(); sessMenu(it.dataset.sid, it);
+    e.preventDefault();
+    try { localStorage.setItem("cc.srHintSeen", "1"); } catch {}
+    $("side-recent").querySelector(".sr-hint")?.remove();
+    sessMenu(it.dataset.sid, it);
   });
   // 单个会话的操作：置顶、重命名、导出、删除（进回收站）
   function sessMenu(id, anchor) {

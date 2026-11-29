@@ -168,8 +168,8 @@
 168	Última comprobación: {at}
 169	Nunca se ha comprobado
 170	Buscar actualizaciones
-171	CLI: stable
-172	CLI: latest
+171	Leer
+172	Escribir
 173	¿Actualizar el kit de desarrollo?\n\nEl tamaño de la descarga aparece junto a este elemento (se puede reanudar); al instalar, el servicio se pausa 1–2 minutos.\nLo que hayas instalado en el kit con pip / npm -g se conserva.
 174	Iniciado
 175	¿Activar el refuerzo de keep-alive?\n\nCambia algunos ajustes del sistema: el límite de procesos fantasma (afecta a todas las aplicaciones), la lista blanca de batería y los límites de ejecución en segundo plano de esta aplicación. Apagar el interruptor restaura los dos primeros.
@@ -984,8 +984,8 @@
 984	Borrar ahora
 985	¿Borrar ahora los {n} programas antiguos en cuarentena? No se puede deshacer.
 986	{n} borrados
-987	CLI: fijada {v}
-988	CLI: fijar una versión…
+987	Fijada {v}
+988	Fijar una versión…
 989	Versión…
 990	Seguir un canal (la actualización automática lo sigue)
 991	Fijar una versión (la actualización automática no la toca)
@@ -2421,3 +2421,23 @@
 2421	Vuelve a instalar el componente «{id}» en la página Extensiones
 2422	No se pudo verificar la configuración de usuario, así que este turno no se inició: {msg}
 2423	Reduce temporalmente los permisos a la confirmación por defecto y desactiva las herramientas integradas del dispositivo y la expansión de comandos personalizados sin modificar archivos locales; desactívalo para restaurar.
+2424	Ejecutar
+2425	Buscar
+2426	Listar
+2427	Buscar web
+2428	Leer web
+2429	Delegar
+2430	Mensaje
+2431	Actualizar pasos
+2432	Actualizar tareas
+2433	Gestionar tarea
+2434	@(v) => `Leer ${v.n} archivo${v.n == 1 ? "" : "s"}`
+2435	@(v) => `Editar ${v.n} archivo${v.n == 1 ? "" : "s"}`
+2436	@(v) => `${v.n} comando${v.n == 1 ? "" : "s"}`
+2437	@(v) => `${v.n} búsqueda${v.n == 1 ? "" : "s"}`
+2438	@(v) => `${v.n} otro${v.n == 1 ? "" : "s"} paso${v.n == 1 ? "" : "s"}`
+2439	@(v) => `${v.n} comando${v.n == 1 ? "" : "s"}`
+2440	@(v) => `${v.n} consulta${v.n == 1 ? "" : "s"}`
+2441	@(v) => `${v.n} ${v.n == 1 ? "imagen" : "imágenes"}`
+2442	@(v) => `${v.n} archivo${v.n == 1 ? "" : "s"}`
+2443	{s}, etc.

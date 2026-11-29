@@ -155,6 +155,7 @@
     resend: '<path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/>',
     mark: '<path d="M7 3.5h10a1 1 0 0 1 1 1V20l-6-4.2L6 20V4.5a1 1 0 0 1 1-1z"/>',
     del: '<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+    more: '<circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/>',
   };
   // 消息底下按钮行里藏哪几个（0.4.20，设置 → 通用 → 消息下面的按钮；存 ccapp-ui.json 的 msgActs = { user: [...], bot: [...] }）。
   // 只用一段样式藏起来，不改渲染：长对话里成百上千个按钮行不用重画
@@ -193,6 +194,9 @@
   const uiI = (n, cls) => `<svg class="ui-i${cls ? " " + cls : ""}" viewBox="0 0 24 24" aria-hidden="true">${UI_I[n]}</svg>`;
   const userTextOf = new WeakMap();   // 用户气泡 → 原文（删消息时拿它在 transcript 里认出是哪一轮）
   const actBtn = (a, label) => `<button data-a="${a}" title="${esc(label)}" aria-label="${esc(label)}"><svg viewBox="0 0 24 24">${ICONS[a]}</svg></button>`;
+  // 删除不放在第一层（和复制挨着容易误点）：按钮仍叫 del（设置里能单独藏它），画成「⋯」，点开的菜单里才是删除
+  const delBtn = () => `<button data-a="del" title="${esc(t("更多"))}" aria-label="${esc(t("更多"))}" aria-haspopup="menu"><svg viewBox="0 0 24 24">${ICONS.more}</svg></button>`;
+  const delMenu = (btn, fn) => popMenu(btn, [{ label: t("删除"), icon: ICONS.del, danger: true, fn }]);
   // 发送时附件以「@路径」接在末尾（claude 靠它读文件）。气泡里不露这串前缀：末尾那段纯 @路径 拆出来，
   // 图片画成缩略图、别的文件画成小卡片；复制 / 重发仍用原文
   const IMG_RE = /\.(png|jpe?g|gif|webp|bmp|avif|heic)$/i;
@@ -233,7 +237,7 @@
     }
     const acts = document.createElement("div");
     acts.className = "msg-acts";
-    acts.innerHTML = actBtn("copy", t("复制")) + actBtn("resend", t("重发")) + actBtn("mark", t("书签")) + actBtn("del", t("删除"));
+    acts.innerHTML = actBtn("copy", t("复制")) + actBtn("resend", t("重发")) + actBtn("mark", t("书签")) + delBtn();
     acts.addEventListener("click", (e) => {
       const a = e.target.closest("button")?.dataset.a;
       // 复制只要说的话：附件那几行 @/data/user/0/…/uploads/… 是给模型读文件用的，粘到别处只是一串长路径（群友 10-31）。
@@ -241,7 +245,7 @@
       if (a === "copy") copyText(body.trim() || text).then((ok) => toast(ok ? t("已复制") : t("复制失败"), !ok));
       if (a === "resend") { inputEl.value = text; autoGrow(); inputEl.focus(); draftPersistSoon(); }   // 程序性放回也要落盘（UIFS-008）
       if (a === "mark") toggleMark(b.parentElement);
-      if (a === "del") deleteMsg(b.parentElement, "user");
+      if (a === "del") delMenu(e.target.closest("button"), () => deleteMsg(b.parentElement, "user"));
     });
     b.parentElement.appendChild(acts);
     return b;
@@ -267,8 +271,19 @@
     const scan = /^[ \t]*```[^\n]*$|^[ \t]*(\$\$|\\\[|\\\])\s*$/gm;
     scan.lastIndex = from;   // from 只会落在代码块外的空行处，从这里起状态一定是「没开块」
     let open = null, regionStart = from, best = -1, m;
+    // 列表中间的空行不切：切开后前后两段各自渲染，子项就接不回父项下面了（嵌套列表，见 renderMdLines）。
+    // 空行后面是缩进行或列表项、前面也是列表项或缩进行，就算还在列表里；正文还没来（空行在末尾）时也先不切
+    const LI = /^[ \t]*(?:[-*+]|\d+[.)])\s/, IND = /^[ \t]+\S/;
+    const inList = (i) => {
+      const ps = s.lastIndexOf("\n", i - 1), pv = s.slice(ps + 1, i);
+      if (!LI.test(pv) && !IND.test(pv)) return false;
+      let j = i; while (s[j] === "\n") j++;
+      const e = s.indexOf("\n", j), nx = s.slice(j, e < 0 ? s.length : e);
+      return !nx || LI.test(nx) || IND.test(nx);
+    };
     const consider = (a, b) => {
-      const i = s.lastIndexOf("\n\n", b - 1);
+      let i = s.lastIndexOf("\n\n", b - 1);
+      while (i >= a && i > from && inList(i)) i = s.lastIndexOf("\n\n", i - 1);
       if (i >= a && i > from) best = i;
     };
     while ((m = scan.exec(s))) {
@@ -660,6 +675,81 @@
     return b;
   }
 
+  // ── 工具行左边：图标 + 动词（读取 / 运行 / 修改…），原始工具名放进 title；认不出的工具（MCP 等）照旧显示原名 ──
+  const TOOL_IMG_RE = /\.(png|jpe?g|gif|webp|bmp|avif|heic)$/i;
+  const TOOL_IC = {
+    read: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+    img: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 16l-5-5-8 8.5"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    shell: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7.5 10l2.5 2.5-2.5 2.5M12.5 15h4"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+    web: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5a13 13 0 0 1 0 17M12 3.5a13 13 0 0 0 0 17"/>',
+    agent: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 6M17.5 14.2A5.5 5.5 0 0 1 20.5 19"/>',
+    msg: '<path d="M4 5h16v11H9l-5 4z"/>',
+    list: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    ask: '<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6M12 16.5v.01"/>',
+  };
+  // 工具名 → { v: () => 译好的动词, ic: 图标, cat: 合并类别 }。用函数推迟调用 t()，离线单测里无需额外注入 tk()
+  const TOOL_VERB = {};
+  for (const [names, v, ic, cat] of [
+    [["read_file", "view_file", "Read", "NotebookRead"], () => t("读取"), "read", "read"],
+    [["write_file", "write_to_file", "Write"], () => t("写入"), "edit", "edit"],
+    [["edit_file", "replace_file_content", "multi_replace_file_content", "Edit", "MultiEdit", "NotebookEdit"], () => t("修改"), "edit", "edit"],
+    [["run_command", "Bash", "run_shell", "PowerShell"], () => t("运行"), "shell", "shell"],
+    [["grep_search", "Grep"], () => t("搜索"), "search", "search"],
+    [["find_by_name", "Glob"], () => t("查找"), "search", "search"],
+    [["list_dir", "LS"], () => t("列目录"), "search", "search"],
+    [["search_web", "WebSearch"], () => t("搜网页"), "web", "search"],
+    [["read_url_content", "WebFetch"], () => t("读网页"), "web", "search"],
+    [["invoke_subagent", "Agent", "Task"], () => t("委派"), "agent", ""],
+    [["run_workflow"], () => t("工作流"), "agent", ""],
+    [["send_message"], () => t("发消息"), "msg", ""],
+    [["ask_question"], () => t("询问"), "ask", ""],
+    [["update_steps"], () => t("更新步骤"), "list", ""],
+    [["TodoWrite"], () => t("更新待办"), "list", ""],
+    [["manage_task"], () => t("管理任务"), "list", ""],
+    [["schedule"], () => t("定时"), "clock", ""],
+  ]) for (const n of names) TOOL_VERB[n] = { v, ic, cat };
+  const toolVerb = (name, input) => TOOL_VERB[baseToolName(name, input)] || null;
+  const toolPath = (input) => {
+    const p = input && typeof input === "object" ? (input.Path || input.AbsolutePath || input.TargetFile || input.file_path || input.path || "") : "";
+    return typeof p === "string" ? p : "";
+  };
+  const isImgRead = (name, input) => toolVerb(name, input)?.ic === "read" && TOOL_IMG_RE.test(toolPath(input));
+  const toolIcon = (ic) => (ic ? `<svg class="tool-ic" viewBox="0 0 24 24" aria-hidden="true">${TOOL_IC[ic]}</svg>` : "");
+  // 步骤组标题的一句总结：「读取 10 个文件 · 运行 1 条命令」
+  function stepSummary(list) {
+    const c = { read: 0, edit: 0, shell: 0, search: 0, other: 0 };
+    for (const e of list) { const v = e.block && toolVerb(e.block.name, e.block.input); c[v && v.cat ? v.cat : "other"]++; }
+    return [c.read && t("读取 {n} 个文件", { n: c.read }), c.edit && t("修改 {n} 个文件", { n: c.edit }),
+      c.shell && t("运行 {n} 条命令", { n: c.shell }), c.search && t("搜索 {n} 次", { n: c.search }),
+      c.other && t("其他 {n} 步", { n: c.other })].filter(Boolean).join(" · ");
+  }
+  function toolHead(name, input) {
+    const vb = toolVerb(name, input);
+    if (!vb) return { ic: "", label: name, cls: "tool-name" };
+    return { ic: toolIcon(isImgRead(name, input) ? "img" : vb.ic), label: vb.v(), cls: "tool-name verb" };
+  }
+  // 说明是一句话（toolSummary / description / 子代理的任务…）就用正文字体；路径、命令、查询词才用等宽
+  const NL_KEYS = ["toolSummary", "description", "Prompt", "prompt", "Message", "Role"];
+  const isNlArg = (input) => !!input && typeof input === "object"
+    && (NL_KEYS.some((k) => typeof input[k] === "string" && input[k].trim()) || Array.isArray(input.questions));
+  // 路径从中间省略：目录部分被「…」吃掉，文件名尽量留全（两段 span：前段可缩、后段不缩）
+  function paintArg(el, text, nl) {
+    if (!el) return;
+    const s = String(text || "");
+    el.classList.toggle("nl", !!nl);
+    let cut = -1;
+    if (!nl && s.length > 28 && !s.endsWith("…") && !/\s/.test(s.slice(-24))) {
+      const i = s.lastIndexOf("/");
+      cut = i > 0 && s.length - i - 1 <= 28 ? i + 1 : s.length - 16;
+    }
+    el.classList.toggle("split", cut > 0);
+    if (cut > 0) el.innerHTML = `<span class="a-h">${esc(s.slice(0, cut))}</span><span class="a-t">${esc(s.slice(cut))}</span>`;
+    else el.textContent = s;
+  }
+
   /** 折叠态工具参数缩短工作区 / home 前缀，分屏窄列下保留文件名可读；完整路径保留于 title 与展开详情 */
   function shortToolArg(s) {
     if (typeof s !== "string" || !s.startsWith("/")) return s;
@@ -722,15 +812,28 @@
     const rawSum = summarizeTool(dName, input);
     const dispSum = toolArgDisplay(dName, input, rawSum);
     const argTitle = cmdTitle || (dispSum !== rawSum ? (openFile || rawSum) : "");
+    const hd = toolHead(dName, input);
     card.innerHTML =
-      `<div class="tool-head"><span class="chev">▶</span><span class="tool-name">${esc(dName)}</span>` +
-      `<span class="tool-arg"${argTitle ? ` title="${esc(argTitle.slice(0, 500))}"` : ""}>${esc(dispSum)}</span>` +
+      `<div class="tool-head"><span class="chev">▶</span>${hd.ic}<span class="${hd.cls}" title="${esc(dName)}">${esc(hd.label)}</span>` +
+      `<span class="tool-arg"${argTitle ? ` title="${esc(argTitle.slice(0, 500))}"` : ""}></span>` +
       (/^\//.test(openFile) ? `<a class="fpath tool-open" href="#" data-path="${esc(openFile)}" title="${t("在查看器中打开")}">↗</a>` : "") +
       `<span class="tool-state ${live ? "run" : "unknown"}">${live ? t("运行中") : t("状态未知")}</span></div>` +
       `<div class="tool-body"></div>`;
     parent.appendChild(card);
     const st = card.querySelector(".tool-state"), bodyEl = card.querySelector(".tool-body");
     const nameEl = card.querySelector(".tool-name"), argEl = card.querySelector(".tool-arg");
+    paintArg(argEl, dispSum, isNlArg(input));
+    // 名字或参数变了（agy 先报 run_command、后补 input）：动词和图标跟着换
+    const paintName = () => {
+      const h = toolHead(dName, input);
+      nameEl.className = h.cls; nameEl.textContent = h.label; nameEl.title = dName;
+      card.firstChild?.querySelector(":scope > .tool-ic")?.remove();
+      if (h.ic && nameEl.parentNode) {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = h.ic;
+        if (tmp.firstChild) nameEl.parentNode.insertBefore(tmp.firstChild, nameEl);
+      }
+    };
     let result = null, liveOut = "", built = false, bgDone = false, subEnded = false, bgMeta = null;
     // 子代理（Agent / Task / agy invoke_subagent / run_workflow）：卡片下面挂一块「子代理过程」，默认收起
     let isAgent = isAgentToolName(dName);
@@ -787,11 +890,18 @@
       if (disposed || built) return;
       built = true;
       const resText = result ? result.text.trim() : "";
-      let html = `<div class="lbl">${t("参数")}</div><pre>${esc(JSON.stringify(input, null, 2))}</pre>`;
-      if (resText) html += `<div class="lbl">${t("结果")}</div><pre>${esc(result.text)}</pre>`;
+      // 只有一个字符串参数（read_file 的 Path 之类）就直接摆出来，不包成 JSON
+      const keys = input && typeof input === "object" ? Object.keys(input) : [];
+      const one = keys.length === 1 && typeof input[keys[0]] === "string" ? input[keys[0]] : null;
+      let html = `<div class="lbl">${t("参数")}</div><pre>${esc(one != null ? one : JSON.stringify(input, null, 2))}</pre>`;
+      // 读的是图片：结果只有一句「Showing binary file…」，换成图本身
+      const imgPath = result && result.ok && typeof makeInlineImg === "function" && isImgRead(dName, input) && (!resText || /^Showing binary file/i.test(resText)) ? toolPath(input) : "";
+      if (imgPath) html += `<div class="lbl">${t("结果")}</div>`;
+      else if (resText) html += `<div class="lbl">${t("结果")}</div><pre>${esc(result.text)}</pre>`;
       else if (liveOut) html += `<div class="lbl">${t("输出（运行中）")}</div><pre>${esc(liveOut)}</pre>`;
       bodyEl.innerHTML = html;
-      if (result) embedLocalImages(bodyEl);
+      if (imgPath) bodyEl.appendChild(makeInlineImg(imgPath));
+      else if (result) embedLocalImages(bodyEl);
     };
     card.querySelector(".tool-head").addEventListener("click", (e) => {
       if (disposed || e.target.closest(".fpath")) return;          // 点的是"打开文件"，交给对话区的委托
@@ -802,7 +912,7 @@
       kind: "tool",
       id,
       el: card,
-      name: dName, summary: rawSum, dispSummary: dispSum, state: live ? "run" : "unknown",
+      name: dName, get input() { return input; }, summary: rawSum, dispSummary: dispSum, state: live ? "run" : "unknown",
       onChange: null,
       update(u) {
         if (disposed || !u) return;
@@ -814,14 +924,14 @@
           api.name = dName;
           isAgent = isAgentToolName(dName);
           api.isAgent = isAgent;
-          if (nameEl) nameEl.textContent = dName;
         }
+        if (nameEl && (u.name || u.input)) paintName();
         if (u.input && typeof u.input === "object") {
           api.summary = summarizeTool(dName, input);
           api.dispSummary = toolArgDisplay(dName, input, api.summary);
           const nextOpen = input.Path || input.TargetFile || input.AbsolutePath || input.ScriptPath || input.file_path || input.notebook_path || input.path || "";
           if (argEl) {
-            argEl.textContent = api.dispSummary;
+            paintArg(argEl, api.dispSummary, isNlArg(input));
             const ct = typeof input.CommandLine === "string" ? input.CommandLine : typeof input.command === "string" ? input.command : "";
             const at = ct || (api.dispSummary !== api.summary ? (nextOpen || api.summary) : "");
             argEl.title = at ? at.slice(0, 500) : "";
@@ -950,8 +1060,9 @@
         const s = subArea();
         s.n++; subLabel();
         const sd = displayToolName(sname, sinput);
+        const sv = toolVerb(sd, sinput);
         const sum = toolArgDisplay(sd, sinput, summarizeTool(sd, sinput));
-        s.now.textContent = sd + (sum ? " " + sum : "");
+        s.now.textContent = (sv ? sv.v() : sd) + (sum ? " " + sum : "");
         if (!s.box.classList.contains("open")) {          // 收着：只记数据
           const c = LazyCard(sid, sname, sinput, live);
           c.host = card;                                  // 没有 DOM：记下挂在哪张真卡下面，裁剪历史页时据此一并放掉
@@ -1103,6 +1214,7 @@
     }
     function draw() {
       if (disposed || drawing) return;
+      unfoldRuns();
       drawing = true;
       if (follow) start = Math.max(0, entries.length - TOOL_GROUP_PAGE);
       start = Math.max(0, Math.min(start, Math.max(0, entries.length - TOOL_GROUP_PAGE)));
@@ -1124,6 +1236,7 @@
       older.textContent = t("更早的 {n} 步", { n: start });
       newer.textContent = t("下一步") + " · " + t("{n} 个步骤", { n: entries.length - end });
       drawing = false;
+      foldRuns();
     }
     function summary() {
       const n = members.length;
@@ -1132,18 +1245,82 @@
       const last = members[n - 1].block;
       const [cls, label] = counts.run ? ["run", t("运行中")] : counts.err ? ["err", t("有失败")] : counts.unknown ? ["unknown", t("状态未知")] : (counts.cancel && !counts.ok) ? ["cancel", t("已取消")] : ["ok", t("完成")];
       const lastDisp = last.dispSummary != null ? last.dispSummary : toolArgDisplay(last.name, last.input, last.summary);
+      const lv = toolVerb(last.name, last.input), sum = stepSummary(members);
+      // 收着时：还在跑就预览最后一步（看得出正在干什么），跑完了显示「读取 N 个文件 · 运行 N 条命令」；展开后只留总结
       const html = `<span class="chev">▶</span><span class="tg-count">${esc(t("{n} 个步骤", { n }))}</span>` +
-        `<span class="tool-arg">${esc(last.name + (lastDisp ? " " + lastDisp : ""))}</span><span class="tool-state ${cls}">${esc(label)}</span>`;
+        `<span class="tool-arg">${esc(counts.run || !sum ? (lv ? lv.v() : last.name) + (lastDisp ? " " + lastDisp : "") : sum)}</span>` +
+        `<span class="tg-sum">${esc(sum)}</span><span class="tool-state ${cls}">${esc(label)}</span>`;
       if (head._html !== html) { head.innerHTML = html; head._html = html; }
+    }
+    // ── 连续同类的几步（读了 4 个文件、跑了 3 条命令）折成一行，点开再看每一步 ──
+    // 只折已经成功、没展开、没有图片预览 / 权限卡 / 子代理过程的；思考过程、失败、运行中的都会把它隔开。
+    // 折行是 draw() 摆好之后另外插进去的（.tg-run），每次重摆前先拿掉，所以分页、钉住那套逻辑不用改
+    const runOpen = new Set();   // 点开过的折行：记其中每一步的 entry.at，折行被拆开重组后照样算开着
+    function unfoldRuns() {
+      for (const n of body.querySelectorAll(":scope > .tg-run, :scope > .tg-thumbs")) n.remove();
+      for (const n of body.querySelectorAll(":scope > .tg-folded")) n.classList.remove("tg-folded");
+    }
+    function foldRuns() {
+      if (disposed || drawing) return;
+      unfoldRuns();
+      if (!showing() || members.length < 3) return;
+      const byBox = new Map([...shown].map((e) => [e.box, e]));
+      let run = [];
+      const flush = () => { if (run.length >= 2) makeRun(run); run = []; };
+      for (const box of [...body.childNodes]) {
+        if (box.nodeType !== 1) continue;
+        const e = byBox.get(box), b = e && e.block;
+        const v = b && b.kind === "tool" && !b.lazy && e.state === "ok" && !pinned.has(e)
+          && !box.querySelector(".tool.open, .tool-peek, .perm, .tool-sub") ? toolVerb(b.name, b.input) : null;
+        const cat = v && v.cat;
+        if (!cat) { flush(); continue; }
+        if (run.length && run[0].cat !== cat) flush();
+        run.push({ e, box, cat, b });
+      }
+      flush();
+    }
+    function makeRun(run) {
+      const open = run.some((r) => runOpen.has(r.e.at)), cat = run[0].cat, n = run.length;
+      const imgs = cat === "read" && run.every((r) => isImgRead(r.b.name, r.b.input));
+      const v = cat === "read" ? t("读取") : cat === "edit" ? t("修改") : cat === "shell" ? t("运行") : t("搜索");
+      const count = cat === "shell" ? t("{n} 条命令", { n }) : cat === "search" ? t("{n} 次查询", { n }) : imgs ? t("{n} 张图片", { n }) : t("{n} 个文件", { n });
+      const first = run[0].b, fp = toolPath(first.input);
+      const peek = fp ? fp.split("/").pop() : (first.dispSummary != null ? first.dispSummary : first.summary) || "";
+      const h = document.createElement("button");
+      h.type = "button"; h.className = "tg-run tool-head" + (open ? " open" : "");
+      if (h.setAttribute) h.setAttribute("aria-expanded", String(open));
+      h.innerHTML = `<span class="chev">▶</span>${toolIcon(imgs ? "img" : TOOL_VERB[baseToolName(first.name, first.input)]?.ic)}<span class="tool-name verb">${esc(v)}</span>`
+        + `<span class="tool-arg nl">${esc(count)}</span><span class="tg-run-more">${peek ? esc(t("{s} 等", { s: peek })) : ""}</span>`;
+      h.addEventListener("click", () => {
+        if (disposed) return;
+        for (const r of run) { if (open) runOpen.delete(r.e.at); else runOpen.add(r.e.at); }
+        foldRuns();
+      });
+      body.insertBefore(h, run[0].box);
+      if (!open) { for (const r of run) r.box.classList.add("tg-folded"); return; }
+      if (!imgs || typeof fileUrl !== "function") return;
+      // 一串读图：展开时先给一排缩略图，点开看大图；读不到的那张直接拿掉
+      const strip = document.createElement("div");
+      strip.className = "tg-thumbs";
+      for (const r of run) {
+        const p = toolPath(r.b.input), btn = document.createElement("button"), img = document.createElement("img");
+        btn.type = "button"; btn.className = "tg-thumb"; btn.title = p;
+        img.src = fileUrl(p); img.alt = p.split("/").pop(); img.loading = "lazy";
+        img.addEventListener("error", () => btn.remove());
+        btn.addEventListener("click", () => openLightbox(p));
+        btn.appendChild(img); strip.appendChild(btn);
+      }
+      h.after(strip);
     }
     function changed(e) {
       // replay 会同步汇报子卡/结果；等新卡接管 entry 后由 mount 一次校准，不能重入实化。
       if (disposed || e.mounting) return;
       const state = e.block.state;
-      if (state !== e.state) { counts[e.state]--; counts[state]++; e.state = state; }
+      const moved = state !== e.state;
+      if (moved) { counts[e.state]--; counts[state]++; e.state = state; }
       const show = e.block.lazy ? e.block.attention : e.block.el?.classList.contains("open") || e.block.el?.querySelector(".tool.open, .tool-peek");
       if (show) attention.add(e);
-      if (!batching) { flushAttention(); summary(); }
+      if (!batching) { flushAttention(); summary(); if (moved && !show) foldRuns(); }
     }
     function flushAttention() {
       if (!attention.size) return;
@@ -1155,6 +1332,7 @@
     function reveal(e) {
       if (disposed) return null;
       follow = false; start = Math.max(0, e.at - TOOL_GROUP_PAGE + 1);
+      runOpen.add(e.at);
       el.classList.add("open"); el.classList.remove("shut");
       if (key) foldSet(key, true);   // 视觉已展开，偏好跟着记，重建后别又折回去
       draw();
@@ -1224,7 +1402,7 @@
         const e = { block: b, box: null, at: entries.length }; entries.push(e);
         if (showing()) draw(); else { mount(e); stash.appendChild(e.box); }
       },
-      finish() { if (disposed) return; batching = true; for (const e of entries) e.block.finish?.(); batching = false; flushAttention(); summary(); },
+      finish() { if (disposed) return; batching = true; for (const e of entries) e.block.finish?.(); batching = false; flushAttention(); summary(); foldRuns(); },
       stop() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; flushAttention(); summary(); },
       fail() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.fail ? e.block.fail() : e.block.stop(); batching = false; flushAttention(); summary(); },
       dispose,

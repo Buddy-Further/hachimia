@@ -733,9 +733,9 @@
               <div class="sl"><b data-i18n>Antigravity CLI 通道</b></div>
               <div class="sc">
                 <select id="upd-channel">
-                  <option value="stable" data-i18n>CLI：stable</option>
-                  <option value="latest" data-i18n>CLI：latest</option>
-                  <option value="pinned" data-i18n>CLI：固定版本…</option>
+                  <option value="stable">stable</option>
+                  <option value="latest">latest</option>
+                  <option value="pinned" data-i18n>固定版本…</option>
                 </select>
               </div>
             </div>
@@ -744,11 +744,10 @@
               <div class="sc"><select id="upd-flavor"><option value="auto" data-i18n>自动</option><option value="28">targetSdk 28</option><option value="36">targetSdk 36</option></select></div>
             </div>
             <div class="srow sub">
-              <div class="sl"><b data-i18n>自动更新</b><p class="clamp" data-i18n>Antigravity CLI 静默更新；新版应用下载后提示安装（有 Shizuku 时空闲自动装）；工具包仅在 Wi‑Fi 预下载，下次启动安装。</p></div>
+              <div class="sl"><b data-i18n>自动更新</b><p class="clamp" data-i18n>Antigravity CLI 静默更新；新版应用下载后提示安装（有 Shizuku 时空闲自动装）；工具包仅在 Wi‑Fi 预下载，下次启动安装。</p><div class="tiny" id="upd-last"></div></div>
               <div class="sc"><input type="checkbox" class="sw" id="upd-auto"></div>
             </div>
             <div id="upd-orphans" class="hidden"></div>
-            <div class="tiny" id="upd-last"></div>
           </div>
           <div class="srow">
             <div class="sl"><b data-i18n>接收维护公告</b><p class="clamp" data-i18n>每 3 小时拉取签名维护提示（纯静态请求，不含本机信息）；关闭后不再请求。</p></div>

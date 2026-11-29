@@ -168,8 +168,8 @@
 168	Terakhir diperiksa: {at}
 169	Belum pernah diperiksa
 170	Periksa pembaruan
-171	CLI: stable
-172	CLI: latest
+171	Baca
+172	Tulis
 173	Perbarui devkit?\n\nUkuran unduhan tertera di samping item ini (dapat dilanjutkan); saat pemasangan, layanan akan dijeda selama 1–2 menit.\nApa pun yang Anda pasang ke devkit dengan pip / npm -g akan dipertahankan.
 174	Dimulai
 175	Aktifkan peningkatan keep-alive?\n\nIni akan mengubah beberapa pengaturan sistem: batas proses hantu (berdampak pada semua aplikasi), daftar putih baterai aplikasi ini, dan batas berjalan di latar belakang. Mematikan sakelar akan memulihkan dua pengaturan pertama.
@@ -984,8 +984,8 @@
 984	Hapus sekarang
 985	Hapus {n} program lama yang dikarantina sekarang? Yang sudah dihapus tidak bisa dikembalikan.
 986	{n} dihapus
-987	CLI: dipatok {v}
-988	CLI: patok versi…
+987	Dipatok {v}
+988	Patok versi…
 989	Versi…
 990	Ikuti kanal (pembaruan otomatis mengikutinya)
 991	Kunci ke satu versi (pembaruan otomatis tidak mengubahnya)
@@ -2421,3 +2421,23 @@
 2421	Pasang ulang komponen “{id}” di halaman Ekstensi
 2422	Gagal memeriksa konfigurasi tingkat pengguna, sehingga giliran ini tidak dimulai: {msg}
 2423	Menurunkan izin sementara ke konfirmasi default serta menonaktifkan alat perangkat bawaan dan ekspansi perintah kustom tanpa mengubah file lokal; matikan untuk memulihkan.
+2424	Jalankan
+2425	Cari
+2426	Daftar
+2427	Cari web
+2428	Ambil web
+2429	Delegasi
+2430	Pesan
+2431	Perbarui langkah
+2432	Perbarui tugas
+2433	Kelola tugas
+2434	Baca {n} berkas
+2435	Ubah {n} berkas
+2436	Jalankan {n} perintah
+2437	{n} pencarian
+2438	{n} langkah lain
+2439	{n} perintah
+2440	{n} pencarian
+2441	{n} gambar
+2442	{n} berkas
+2443	{s}, dkk.

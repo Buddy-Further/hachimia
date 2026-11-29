@@ -253,6 +253,7 @@
     } else if (!$("upd-retry")) {
       $("upd-items").insertAdjacentHTML("beforeend", `<div class="it-acts"><button class="btn ghost sm" id="upd-retry">${t("重试")}</button></div>`);
     }
+    $("upd-last").classList.remove("checking");
     $("upd-last").textContent = "✗ " + msg;
     const rt = $("upd-retry"); if (rt) rt.onclick = () => loadUpd();   // 反复失败也只挂一个监听
   }
@@ -293,7 +294,7 @@
       if (st.only36) now += " · " + t("系统已不让装 targetSdk 28，只能用 36");
       $("upd-flavor-now").textContent = now;
     }
-    $("upd-channel").querySelector("option[value=pinned]").textContent = st.channel === "pinned" && st.pin ? t("CLI：固定 {v}", { v: st.pin }) : t("CLI：固定版本…");
+    $("upd-channel").querySelector("option[value=pinned]").textContent = st.channel === "pinned" && st.pin ? t("固定 {v}", { v: st.pin }) : t("固定版本…");
     let moving = st.checking;
     $("upd-items").innerHTML = st.items.map((it) => {
       // CLI 更新项有两个 id：开发端报 "agy"，Android 端（Updater.java）仍报 "claude"，名字都是 Antigravity CLI (agy)
@@ -327,6 +328,7 @@
     if (v && v.manifest && (v.missing || v.changed) && (v.samples || []).length)
       $("upd-items").insertAdjacentHTML("beforeend", `<pre class="tiny mono" style="white-space:pre-wrap;margin:6px 0 0;color:var(--fg3)">${esc(v.samples.join("\n"))}${v.missing + v.changed > v.samples.length ? "\n…" : ""}</pre>`);
     if (orphanVisit !== visit) { orphanVisit = visit; loadOrphans(); }
+    $("upd-last").classList.toggle("checking", !!st.checking);
     $("upd-last").textContent = st.checking ? t("检查中…") : st.error ? "✗ " + st.error
       : st.lastCheck ? t("上次检查：{at}", { at: new Date(st.lastCheck).toLocaleString() }) : t("还没检查过");
     clearTimeout(updPoll);
