@@ -155,7 +155,6 @@
     resend: '<path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/>',
     mark: '<path d="M7 3.5h10a1 1 0 0 1 1 1V20l-6-4.2L6 20V4.5a1 1 0 0 1 1-1z"/>',
     del: '<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
-    more: '<circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/>',
   };
   // 消息底下按钮行里藏哪几个（0.4.20，设置 → 通用 → 消息下面的按钮；存 ccapp-ui.json 的 msgActs = { user: [...], bot: [...] }）。
   // 只用一段样式藏起来，不改渲染：长对话里成百上千个按钮行不用重画
@@ -194,9 +193,8 @@
   const uiI = (n, cls) => `<svg class="ui-i${cls ? " " + cls : ""}" viewBox="0 0 24 24" aria-hidden="true">${UI_I[n]}</svg>`;
   const userTextOf = new WeakMap();   // 用户气泡 → 原文（删消息时拿它在 transcript 里认出是哪一轮）
   const actBtn = (a, label) => `<button data-a="${a}" title="${esc(label)}" aria-label="${esc(label)}"><svg viewBox="0 0 24 24">${ICONS[a]}</svg></button>`;
-  // 删除不放在第一层（和复制挨着容易误点）：按钮仍叫 del（设置里能单独藏它），画成「⋯」，点开的菜单里才是删除
-  const delBtn = () => `<button data-a="del" title="${esc(t("更多"))}" aria-label="${esc(t("更多"))}" aria-haspopup="menu"><svg viewBox="0 0 24 24">${ICONS.more}</svg></button>`;
-  const delMenu = (btn, fn) => popMenu(btn, [{ label: t("删除"), icon: ICONS.del, danger: true, fn }]);
+  // 删除直接放第一层画垃圾桶（原来收进「⋯」，菜单里只有一项，多点一下没意义）；误点有 deleteMsg 里的 confirm 兜底
+  const delBtn = () => actBtn("del", t("删除"));
   // 发送时附件以「@路径」接在末尾（claude 靠它读文件）。气泡里不露这串前缀：末尾那段纯 @路径 拆出来，
   // 图片画成缩略图、别的文件画成小卡片；复制 / 重发仍用原文
   const IMG_RE = /\.(png|jpe?g|gif|webp|bmp|avif|heic)$/i;
@@ -245,7 +243,7 @@
       if (a === "copy") copyText(body.trim() || text).then((ok) => toast(ok ? t("已复制") : t("复制失败"), !ok));
       if (a === "resend") { inputEl.value = text; autoGrow(); inputEl.focus(); draftPersistSoon(); }   // 程序性放回也要落盘（UIFS-008）
       if (a === "mark") toggleMark(b.parentElement);
-      if (a === "del") delMenu(e.target.closest("button"), () => deleteMsg(b.parentElement, "user"));
+      if (a === "del") deleteMsg(b.parentElement, "user");
     });
     b.parentElement.appendChild(acts);
     return b;

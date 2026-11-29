@@ -634,7 +634,7 @@
         else copyText(text).then((ok) => toast(ok ? t("这里没有系统分享，已复制到剪贴板") : t("复制失败"), !ok));
       }
       if (a === "mark") toggleMark(msgEl);
-      if (a === "del") delMenu(e.target.closest("button"), () => deleteMsg(msgEl, "bot"));
+      if (a === "del") deleteMsg(msgEl, "bot");
     });
     msgEl.appendChild(acts);
   }
