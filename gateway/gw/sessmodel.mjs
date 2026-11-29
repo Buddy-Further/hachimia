@@ -171,8 +171,17 @@ export function effectiveModel(sid, projectId, over) {
     const want = model || pp.defaultModel, list = cachedModels(pp), mi = (want ? list.find((m) => m.id === want) : list[0]) || {};
     if (!effortLevelsOf(mi, pp).includes(effort)) effortRun = normEffort(mi, effort, pp) || "";
   }
+  const inhPp = (pdef.provider && providerById(pdef.provider)) || PROVIDER;
+  const inhModel = (inhPp.id === (pdef.provider || PROVIDER.id) ? pdef.model : "") || (inhPp.id === PROVIDER.id ? SETTINGS.model || "" : "");
+  const inhEffort = (pdef.effort || SETTINGS.effort) || "";
+  let inhEffortRun = inhEffort;
+  if (inhEffort) {
+    const want = inhModel || inhPp.defaultModel, list = cachedModels(inhPp), mi = (want ? list.find((m) => m.id === want) : list[0]) || {};
+    if (!effortLevelsOf(mi, inhPp).includes(inhEffort)) inhEffortRun = normEffort(mi, inhEffort, inhPp) || "";
+  }
   return { model, effort, effortRun, provider: pp.id, ownProvider: pp.id !== PROVIDER.id, own: !!r,
     defaultModel: pp.defaultModel || null,
+    inherited: { provider: inhPp.id, model: inhModel, defaultModel: inhPp.defaultModel || null, effort: inhEffort, effortRun: inhEffortRun },
     rec: r ? { model: r.model, effort: r.effort, provider: r.provider } : null };   // 原样的记录：null 的字段是「跟随默认」
 }
 

@@ -335,7 +335,7 @@
         setHtml(tail, renderMd(vis.slice(fz)));
         sl();
       }
-      scrollDown();
+      if (live && el.isConnected) scrollDown();
     }
     // 记下 tail 里各个代码块 / 表格的横向位置，重画后按顺序还回去；sl.into = 这次新冻结的那块（排在 tail 前面）
     function keepX() {
@@ -614,7 +614,10 @@
         if (k === "subResume") {
           c.subEnded = false; c.bgEnded = false; c.state = "run";
         }
-        if ((k === "stop" || k === "fail") && c.state === "run") c.state = "err";
+        if ((k === "stop" || k === "fail") && c.state === "run") {
+          if (id && isToolActiveBg(id)) { calls.pop(); return; }
+          c.state = "err";
+        }
         c.onChange && c.onChange();
       };
     }
@@ -904,14 +907,17 @@
         api.onChange && api.onChange();
       },
       // 停了这一轮：后台子代理（结果只是「已启动」）和它过程里还在跑的步骤也一起收成「中断」，别一直转圈计时（审查 #48 UI07-01）
+      // 例外：仍存活在 ACP_POOL 后台任务列表中的工具卡不打成中断（P1-35）
       stop() {
         if (disposed) return;
+        if (id && isToolActiveBg(id)) return;
         if (!result || api.state === "run") { api.state = "err"; st.className = "tool-state err"; st.textContent = t("中断"); if (sub) sub.now.textContent = ""; api.onChange && api.onChange(); }
         if (sub) { for (const c of sub.queue) c.stop(); for (const c of (sub.older || []).flat()) c.stop(); for (const k of sub.kids) k.stop(); }
       },
       // 这一轮失败（不是用户中断）：还在转圈的卡收成「失败」，别一直亮着「运行中」（0.6.9 审计 195-BB.1）
       fail() {
         if (disposed) return;
+        if (id && isToolActiveBg(id)) return;
         if (api.state === "run") { api.state = "err"; st.className = "tool-state err"; st.textContent = t("失败"); if (sub) sub.now.textContent = ""; api.onChange && api.onChange(); }
         if (sub) {
           for (const c of sub.queue) c.fail ? c.fail() : c.stop();
@@ -989,8 +995,8 @@
         const ok = status === "completed";
         if (!isAgent) {
           bgDone = true;
-          if (api.state !== "run" && result && result.ok === ok) return;          // 工具结果已经说清楚了
-          if (api.state !== "run" && !result && ok) return;                        // 结果马上就到，交给 result()
+          if (api.state === (ok ? "ok" : "err") && result && result.ok === ok) return;  // 工具结果已经说清楚且状态一致
+          if (api.state !== "run" && !result && ok) return;                              // 结果马上就到，交给 result()
         } else {
           subEnded = true;
           // 仅在已有子代理过程区时更新，不为无嵌套步骤的 ACP invoke_subagent 凭空塞入空的「子代理过程」（P2-3）

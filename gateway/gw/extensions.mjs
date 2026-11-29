@@ -434,7 +434,7 @@ export async function ensureSessionRetention() {
 }
 async function setSkillMode(dir, mode) {
   if (!skillDirOk(dir, listSkills().map((x) => x.dir))) return { ok: false, message: "bad name" };
-  const allowed = sealed() ? ["on", "off"] : SKILL_MODES;
+  const allowed = SKILL_MODES;
   if (!allowed.includes(mode)) return { ok: false, message: "bad mode" };
   await writeSkillOverrides((o) => { if (mode === "on") delete o[dir]; else o[dir] = mode; });
   log(`技能 ${dir} → ${mode}`);
@@ -676,7 +676,7 @@ export async function routeExtensions(req, res, u, p) {
       if (req.method === "POST" && p === "/api/ext/off") return sendJson(res, 200, await setOff(String(body.kind || ""), String(body.id || ""), !!body.on));
       if (req.method === "GET" && p === "/api/ext/skills") {
         if (PREFIX) await compIndex(false).catch(() => {});   // 组件技能的英文简介来自索引（有缓存，一般不联网）
-        return sendJson(res, 200, { items: listSkills(), dir: SKILLS_DIR, sealed: sealed() });
+        return sendJson(res, 200, { items: listSkills(), dir: SKILLS_DIR, sealed: false });
       }
       if (req.method === "POST" && p === "/api/ext/skills/delete") return sendJson(res, 200, deleteSkill(String(body.dir || "")));
       if (req.method === "POST" && p === "/api/ext/skills/import") return sendJson(res, 200, await importSkill(await readBodyBuf(req, 64 * 1024 * 1024)));

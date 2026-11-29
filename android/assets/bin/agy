@@ -77,4 +77,7 @@ if [ -f "$SEAL_SCRIPT" ]; then
     exit "$_rc"
   fi
 fi
+if [ "$CCAPP_EXEC" = "loader" ] && [ -z "$LD_PRELOAD" ] && [ -e /system/bin/linker64 ]; then
+  exec /system/bin/linker64 "$AGY_BIN" "$@"
+fi
 exec "$AGY_BIN" "$@"

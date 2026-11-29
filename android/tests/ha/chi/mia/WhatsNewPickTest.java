@@ -20,6 +20,16 @@ public class WhatsNewPickTest {
         eq("从没记过的旧版升上来：只弹当前版", WhatsNew.pick(FILES, "0.6.12-dev.1", null, false), "0.6.12");
         eq("全新安装：不弹", WhatsNew.pick(FILES, "0.6.12-dev.1", null, true) == null ? Arrays.asList("null") : Arrays.asList("x"), "null");
         eq("开发版装上正式版同号：不重弹", WhatsNew.pick(FILES, "0.6.12", "0.6.12-dev.1", false));
+
+        String[] PRE_FILES = {"v0.1.16.zh.md", "v0.1.17-beta1.zh.md", "v0.1.17-beta2.zh.md", "v0.1.17.zh.md"};
+        eq("beta1 升 beta2：弹 beta2", WhatsNew.pick(PRE_FILES, "0.1.17-beta2", "0.1.17-beta1", false), "0.1.17-beta2");
+        eq("beta1 升正式版 0.1.17：弹正式版 0.1.17", WhatsNew.pick(PRE_FILES, "0.1.17", "0.1.17-beta1", false), "0.1.17");
+        eq("0.1.16 直升 0.1.17：只弹正式版跳过冗余 beta", WhatsNew.pick(PRE_FILES, "0.1.17", "0.1.16", false), "0.1.17");
+        eq("0.1.16 升 0.1.17-beta1：弹 beta1", WhatsNew.pick(new String[]{"v0.1.16.zh.md", "v0.1.17-beta1.zh.md"}, "0.1.17-beta1", "0.1.16", false), "0.1.17-beta1");
+        if (Updater.cmpVer("0.1.17-beta1", "0.1.17-rc1") >= 0 || Updater.cmpVer("0.1.17-beta2", "0.1.17-beta10") >= 0 || Updater.cmpVer("0.1.17-beta1", "0.1.17") >= 0) {
+            fail++;
+            System.out.println("✗ Updater.cmpVer 预发布排序失败");
+        }
         if (fail > 0) { System.out.println(fail + " 条失败"); System.exit(1); }
     }
 }

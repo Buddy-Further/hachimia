@@ -134,17 +134,18 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
       stack.push({ el, kind, anchor: o.anchor || null, onClose: o.onClose, place: o.place, keep: !!o.keep, cover: !!o.cover, w0: innerWidth, from });
       sync();
       if (kind === "modal" && !again) requestAnimationFrame(() => { if (find(el) && top() === el) focusInto(el); });
-      if (!again) MO.enterOv(el, o.anchor);
+      if (!again) MO.enterOv(el, Array.isArray(o.anchor) ? o.anchor[0] : o.anchor);
       return el;
     }
+    const anchorHit = (a, t) => Array.isArray(a) ? a.some((x) => x && x.contains && x.contains(t)) : !!(a && a.contains && a.contains(t));
     // 锚点上开着的菜单（同一个按钮再点 = 收起）
-    const at = (anchor) => { const it = anchor && live().find((x) => x.anchor === anchor); return it ? it.el : null; };
+    const at = (anchor) => { const it = anchor && live().find((x) => x.anchor === anchor || (Array.isArray(x.anchor) && x.anchor.includes(anchor))); return it ? it.el : null; };
     const top = () => { const s = live(); return s.length ? s[s.length - 1].el : null; };
     function back() { const el = top(); if (!el) return false; close(el); return true; }
     // 点外面：从上往下关菜单，碰到点中的那层就停（菜单开在弹层里时，点弹层只关菜单）
     addEventListener("pointerdown", (e) => {
       for (const it of live().slice().reverse()) {
-        if (it.el.contains(e.target) || (it.anchor && it.anchor.contains && it.anchor.contains(e.target))) return;
+        if (it.el.contains(e.target) || anchorHit(it.anchor, e.target)) return;
         if (it.kind !== "menu") return;
         drop(it);
       }
@@ -632,7 +633,9 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   const API_INFLIGHT = new Map();
   const API_COALESCE = new Set(["/api/login/status", "/api/models"]);
   async function api(path, opts) {
-    const canCoalesce = API_COALESCE.has(path) && (!opts || ((!opts.method || opts.method === "GET") && !opts.body && !opts.signal && opts.timeout === undefined));
+    const method = String((opts && opts.method) || "GET").toUpperCase();
+    if (method !== "GET") API_INFLIGHT.clear();
+    const canCoalesce = API_COALESCE.has(path) && (!opts || (method === "GET" && !opts.body && !opts.signal && opts.timeout === undefined));
     if (canCoalesce && API_INFLIGHT.has(path)) return API_INFLIGHT.get(path);
     const run = apiOnce(path, opts);
     if (!canCoalesce) return run;
@@ -676,12 +679,14 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   //   uiGet(键, 旧的 localStorage 键)：新位置没有就读旧位置（cc.navPins 这类以前存在本地的），写只写新位置。
   //   启动时 uiSync() 拉一次网关的：和镜像不一样就以网关为准，再通知各处重画（cc:ui 事件）
   const UIS = { d: (() => { try { const j = JSON.parse(localStorage.getItem("cc.ui")); return j && typeof j === "object" ? j : {}; } catch { return {}; } })() };
+  const uiKeyVer = new Map();
   function uiGet(k, legacy) {
     if (UIS.d[k] !== undefined) return UIS.d[k];
     if (legacy) { try { const v = JSON.parse(localStorage.getItem(legacy)); if (v != null) return v; } catch {} }
     return undefined;
   }
   function uiSet(k, v) {
+    uiKeyVer.set(k, (uiKeyVer.get(k) || 0) + 1);
     if (v == null) delete UIS.d[k]; else UIS.d[k] = v;
     try { localStorage.setItem("cc.ui", JSON.stringify(UIS.d)); } catch {}
     // 网关没存上：这里先显示的新样子只是本地镜像，重开会被网关的旧值盖回去，要说一声（#133）
@@ -712,12 +717,20 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     b.replaceWith(i);
   }, true);
   async function uiSync() {
+    const snap = new Map(uiKeyVer);
     const d = await api("/api/ui").catch(() => null); if (!d || typeof d !== "object") return;
     for (const k of ["__proto__", "constructor", "prototype"]) if (Object.prototype.hasOwnProperty.call(d, k)) delete d[k];   // Object.assign 遇到它会改原型（11-03 审查 I-5）
     // 网关还没有、本地有（升级上来的第一次）：把本地的推上去，别被空的盖掉
     const up = {}; for (const k of Object.keys(UIS.d)) if (d[k] === undefined) up[k] = UIS.d[k];
     if (Object.keys(up).length) api("/api/ui", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(up) }).catch(() => {});
     const next = Object.assign({}, d, up);
+    // 在途期间被用户 uiSet 改过的键保留最新本地值，不被旧快照覆写（P2-26）
+    for (const [k, v] of uiKeyVer) {
+      if (snap.get(k) !== v) {
+        if (Object.prototype.hasOwnProperty.call(UIS.d, k)) next[k] = UIS.d[k];
+        else delete next[k];
+      }
+    }
     const changed = Object.keys(Object.assign({}, next, UIS.d)).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(UIS.d[k]));
     if (!changed.length) return;
     UIS.d = next;
@@ -1112,8 +1125,12 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     if (e.target.closest("#lightbox-dl")) shareFile(lightboxEl.dataset.path);
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") MO.hide(lightboxEl, "mo-out-fade");
-  });
+    if (e.key === "Escape" && !lightboxEl.classList.contains("hidden")) {
+      e.preventDefault();
+      e.stopPropagation();
+      MO.hide(lightboxEl, "mo-out-fade");
+    }
+  }, true);
 
   // 代码复制 + 图片点击（事件委托）
   const onCopyBtn = (e) => {

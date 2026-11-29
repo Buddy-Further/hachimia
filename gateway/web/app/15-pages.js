@@ -287,17 +287,21 @@
     // 只有简体有自己的一份；繁体（zh-Hant）没有译文就按注释回落英文，别再拉成简体（0.6.10 审计 195-L.1）
     const lang = ((window.I18N && I18N.lang) || "zh") === "zh" ? "zh" : "en";
     if (helpLang === lang) return spyHelp();
+    const ok = latest("help");
     const body = $("help-body"), toc = $("help-toc");
     body.innerHTML = `<p class="muted">${esc(t("加载中…"))}</p>`;
     try {
       const r = await fetch("/help/" + lang + ".md", { cache: "no-store" });
       if (!r.ok) throw new Error("HTTP " + r.status);
-      setHtml(body, renderMd(await r.text()));
+      const md = await r.text();
+      if (!ok()) return;
+      setHtml(body, renderMd(md));
       // 最后一节：交流群与参与（不写在 md 里：群号、二维码、链接要能点）
       body.insertAdjacentHTML("beforeend", `<h3>${esc(t("交流群与参与"))}</h3>` + communityHtml(false));
       if (!body.dataset.cm) { body.dataset.cm = "1"; communityBind(body); }
       helpLang = lang;
     } catch (e) {
+      if (!ok()) return;
       // 只显示原始英文/HTTP 状态，用户既看不懂也没法重试（195-N.8）
       body.innerHTML = `<div class="tiny err">${esc(t("帮助加载失败：{msg}", { msg: e.message }))}</div><div class="it-acts"><button class="btn ghost sm" id="help-retry">${esc(t("重试"))}</button></div>`;
       $("help-retry").onclick = () => { helpLang = ""; loadHelp(); };
@@ -418,6 +422,7 @@
     const lang = ((window.I18N && I18N.lang) || "zh") === "zh" ? "zh" : "en";
     const curNow = ((lastUpd && lastUpd.items) || []).find((x) => x.id === "app")?.current || (state.serverStatus && state.serverStatus.appVersion) || "";
     if (CL.lang === lang && CL.cur === curNow) return spyToc("changelog");
+    const ok = latest("changelog");
     const body = $("cl-body"), toc = $("cl-toc");
     if (CL.io) { CL.io.disconnect(); CL.io = null; }
     toc.innerHTML = "";
@@ -427,7 +432,9 @@
       const r = await fetch("/changelog/" + lang + ".json", { cache: "no-store" });
       if (!r.ok) throw new Error("HTTP " + r.status);
       list = await r.json();
+      if (!ok()) return;
     } catch (e) {
+      if (!ok()) return;
       // 和帮助页同一口径：说清楚是哪一步失败，并给重试（195-N.8）
       body.innerHTML = `<div class="tiny err">${esc(t("更新日志加载失败：{msg}", { msg: e.message }))}</div><div class="it-acts"><button class="btn ghost sm" id="cl-retry">${esc(t("重试"))}</button></div>`;
       $("cl-retry").onclick = () => { CL.lang = ""; loadChangelog(); };
@@ -443,6 +450,7 @@
       `<span class="cl-date">${esc(x.date || t("未发布"))}</span></h3><div class="cl-md" data-i="${i}" style="height:${est(x.md)}px"></div></section>`).join("");
     toc.innerHTML = list.map((x, i) => `<button type="button" data-sec="c${i}">v${esc(x.v)}</button>`).join("");
     $("cl-q").value = "";
+    if (CL.io) { CL.io.disconnect(); CL.io = null; }
     CL.io = new IntersectionObserver((ents) => ents.forEach((e) => clShow(e.target, e.isIntersecting)), { root: $("page-body"), rootMargin: "120% 0px" });
     body.querySelectorAll(".cl-md").forEach((el) => CL.io.observe(el));
     spyToc("changelog");

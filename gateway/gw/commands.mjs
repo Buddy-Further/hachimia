@@ -134,7 +134,7 @@ export function cmdDescs() {
  */
 export function expandCustomCommand(message, cwd) {
   const s = String(message || "");
-  const m = /^\/([A-Za-z0-9][A-Za-z0-9_-]{0,39})(?:\s+([\s\S]*))?$/.exec(s.trim());
+  const m = /^\/(?:user:)?([A-Za-z0-9][A-Za-z0-9_-]{0,39})(?:\s+([\s\S]*))?$/.exec(s.trim());
   if (!m) return { expanded: false, text: s };
   const name = m[1], argStr = (m[2] || "").trim();
   const findIn = (scope, dir) => {
@@ -198,9 +198,8 @@ export function commandRoutes(builtinNames) {
     if (!p.startsWith("/api/commands")) return NEXT;
     if (req.method === "GET" && p === "/api/commands") {
       const dir = u.searchParams.get("dir") || CFG.workspace;
-      // sealed：发行版把这些指令经合成插件交给 Claude，实际名字是 /user:<名字>（见 seal.mjs）；
-      // 界面插入输入框时要用带前缀的名字（195-J.6）
-      return sendJson(res, 200, { scopes: [listCmds("user"), listCmds("project", dir)], workspace: path.resolve(dir), sealed: sealed() });
+      // ACP 模式下自定义指令由网关直接展开 /<名字>，不再经旧 Claude 合成插件加 /user: 前缀（P1-37）
+      return sendJson(res, 200, { scopes: [listCmds("user"), listCmds("project", dir)], workspace: path.resolve(dir), sealed: false });
     }
     let b = {}; try { b = JSON.parse((await readBody(req)) || "{}"); } catch {}
     try {

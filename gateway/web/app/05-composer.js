@@ -29,9 +29,8 @@
     if (!text) return;
     if (fromInput) draftLast = "";      // 发出去的不算「误删」：有的输入法清空后还会补一个空的 input 事件
     hidePopup();
-    backToLatest();                     // 正看着中间某一章：先回到最新，新消息才看得见
 
-    // 纯界面命令：不惊动 claude
+    // 纯界面命令：不惊动 claude（也不破坏当前书签阅读位，P2-22）
     if (typed === "/clear" || typed === "/new") {
       if (fromInput) { inputEl.value = ""; autoGrow(); clearAttachments(true); }
       newConversation(t("已清空上下文，开始新会话"));
@@ -43,6 +42,7 @@
     if (typed === "/login" || typed.startsWith("/login ")) {
       if (fromInput) { inputEl.value = ""; autoGrow(); }
       const arg = typed.slice(6).trim().toLowerCase();
+      const lgen = view.gen;
       const post = (p, body) => api(p, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
       });
@@ -51,11 +51,12 @@
         const method = (arg === "enterprise" || arg === "console" || arg === "business") ? "enterprise" : "personal";
         const j = await post("/api/login/start", { method });
         if (!j.ok) throw new Error(j.message || t("启动登录失败"));
-        if (j.alreadyLoggedIn) { addNote(t("Google 账户已登录")); return; }
-        const bubble = addSysMsg(t("在浏览器打开下面的地址完成 Google 授权，拿到授权码后到 设置 → 接口 粘贴提交：") + `\n\n[${j.url}](${j.url})\n\n` +
-          t("也可以在应用内终端运行 {cmd} 完成登录。", { cmd: "`SSH_CONNECTION=1 agy`" }), "/login");
+        if (j.alreadyLoggedIn) { if (lgen === view.gen) addNote(t("Google 账户已登录")); else toast(t("Google 账户已登录")); return; }
         // OAuth 在应用内 WebView 里会被 Google 拦：和设置页登录卡一样交给系统浏览器（0.6.9 审计 195-G.1）
         if (j.url) openExternal(j.url);
+        if (lgen !== view.gen) return;
+        const bubble = addSysMsg(t("在浏览器打开下面的地址完成 Google 授权，拿到授权码后到 设置 → 接口 粘贴提交：") + `\n\n[${j.url}](${j.url})\n\n` +
+          t("也可以在应用内终端运行 {cmd} 完成登录。", { cmd: "`SSH_CONNECTION=1 agy`" }), "/login");
         bubble.querySelectorAll("a.weblink").forEach((a) => a.addEventListener("click", (e) => {
           e.preventDefault(); e.stopPropagation(); openExternal(a.getAttribute("href"));
         }));
@@ -68,14 +69,19 @@
       if (renameBusy === typed) return;
       renameBusy = typed;
       const rgen = view.gen;
+      const newTitle = typed.slice(8).trim();
       try {
         await api(`/api/session/${encodeURIComponent(view.sessionId)}/rename`, {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ title: typed.slice(8).trim() }),
+          body: JSON.stringify({ title: newTitle }),
         });
         // 等回执期间又写了新草稿：别把它清掉（审查 #50 S2-01）
         // 切过会话的话，输入框里同样的字是那边新写的，也不清（审查 #52 S2-01）
-        if (fromInput && rgen === view.gen && inputEl.value.trim() === typed) { inputEl.value = ""; autoGrow(); }
+        if (rgen === view.gen) {
+          view.title = newTitle;
+          if (typeof paintTitle === "function") paintTitle();
+          if (fromInput && inputEl.value.trim() === typed) { inputEl.value = ""; autoGrow(); }
+        }
         toast(t("已重命名")); loadSessions();
       } catch (e) { toast(e.message, true); }
       finally { if (renameBusy === typed) renameBusy = ""; }
@@ -133,6 +139,8 @@
       if (gen !== view.gen) return;
       view.runIds.add(r.id);
       view.lastRunId = r.id;
+      // 窗口化历史页发消息：拿到回执后再回到最新，避免 backToLatest 触发 view.gen++ 与在途 POST 竞态（P2-22）
+      if (view.next != null) backToLatest();
       // 斜杠命令只在空闲时插进去，送进去就画出来了（gw/run.mjs 的 run.inject），不用再提示
       if (r.duplicate) { /* 网关早就收过这条（重发）：别把「已排队」再说一遍 */ }
       else if (r.injected) { if (!text.trim().startsWith("/")) toast(t("已插话：当前这一步做完就会看到")); }
@@ -149,13 +157,17 @@
         if (fromInput) draftDropLost(dk1, idem);   // 有受理证据，算送到了：留底槽连同幂等键一起收掉
         if (gen === view.gen) {
           view.runIds.add(acceptedId); view.cidRuns.set(cid, acceptedId); view.lastRunId = acceptedId;
+          if (view.next != null) backToLatest();
           toast(t("消息已送达，无需重发"));
         }
         return;
       }
       // 服务端明确回了错误（带 status）才叫没发出去；已经发出 POST 但没有明确回执（断网 / 超时）是结果未知，
-      // 不能替用户下结论。没发出去 / 结果未知两种情况下这枚 cid 都还可能再出现，先留着认（BUG-R04）
-      if (!posted || e.status) view.cids.delete(cid);
+      // 不能替用户下结论。明确没发出去时清理 lost 槽避免 7 天残留「恢复刚清空的草稿」（P2-23）
+      if (!posted || e.status) {
+        view.cids.delete(cid);
+        if (fromInput) draftDropLost(dk1, idem);
+      }
       const msg = e.message || t("发送失败");
       // 已经发出 POST 又没拿到明确回执 = 结果未知；其余（服务端明确拒绝、本地就没发出去）按原样说「没发出去」
       const failTitle = posted && !e.status ? t("发送结果未确认：{msg}", { msg }) : t("没发出去：{msg}", { msg });
@@ -575,8 +587,9 @@
   }
   function draftKeepSent(k, text, att, idem) {
     const all = draftsRead(), d = all[k] || { text: "", att: [] };
+    d.text = ""; d.att = [];
     d.lost = { text, att: normAtts(att || []), at: Date.now(), idem };
-    d.at = d.at || Date.now(); all[k] = d;
+    d.at = Date.now(); all[k] = d;
     return draftsSave(all);
   }
   /** 这条正文的重发：该会话 lost 槽里还是同一条、还没确认送到，就沿用原来的幂等键 */
@@ -622,12 +635,14 @@
   // 新会话（还没有会话号）的草稿在第一轮 init 时拿到会话号：同一代次里的空草稿就是那个会话的。
   // 上传 / 选择器回执按这个找回发起的会话，不然切走之后会落进空草稿、被下一个新会话带出来（#133）
   const DRAFT_ALIAS = new Map();   // 换草稿的代次 → 这一代的空草稿后来成了哪个会话
-  function draftAdopt(sid) {
+  function draftAdopt(sid, fromSid = "") {
     if (!sid) return;
     DRAFT_ALIAS.set(draftEpoch, sid);
-    // 「新对话」名下的草稿挪到这个会话：进程被杀后按会话号还能找回（0.6.9 审计 195-D.3）
-    const all = draftsRead(), d = all[""];
-    if (d && !all[sid]) { all[sid] = d; delete all[""]; draftsSave(all); }
+    // 「新对话」或已切换旧会话名下的草稿挪到这个会话：进程被杀后按会话号还能找回（0.6.9 审计 195-D.3 / P1-31）
+    const srcKey = fromSid || "";
+    if (srcKey === sid) return;
+    const all = draftsRead(), d = all[srcKey];
+    if (d && !all[sid]) { all[sid] = d; delete all[srcKey]; draftsSave(all); }
   }
   const draftOwner = (ep, key) => key || DRAFT_ALIAS.get(ep) || "";
   // 当前会话的草稿及时落盘：以前只在切会话 / pagehide 时写，App 被系统杀时正在打的字和附件都会丢（0.6.9 审计 195-D.3）

@@ -337,15 +337,19 @@
     } catch (e) { toast(e.message, true); }
   });
   async function loadUsage() {
+    const ok = latest("usage");
     try {
-      us.raw = await api("/api/usage?detail=quarter"); us.err = "";
+      const r = await api("/api/usage?detail=quarter");
+      if (!ok()) return;
+      us.raw = r; us.err = "";
       if (/^✗/.test($("us-result").textContent)) $("us-result").textContent = "";   // 恢复了：旧的失败提示别留着
       if (!us.month) { const n = new Date(); us.month = [n.getFullYear(), n.getMonth()]; }
       usBuild(); usPaint();
       if (!$("us-field").classList.contains("hidden")) usRender();
       // 第一次打开：把装这个版本之前的历史会话补算进来
       if (!us.raw.imported && !us.raw.importing && !us.busy) usImport(true);
-    } catch (e) { us.err = e.message || "?"; $("us-result").textContent = "✗ " + e.message; usPaint(); if (!$("us-field").classList.contains("hidden")) usRender(); }
+      usPollArm();
+    } catch (e) { if (!ok()) return; us.err = e.message || "?"; $("us-result").textContent = "✗ " + e.message; usPaint(); if (!$("us-field").classList.contains("hidden")) usRender(); }
   }
   // 开着用量页时跟着刷新：token 现在是边跑边记的（gw/usage.mjs usageMeter），不用等这一轮结束、也不用退出重进。数没变就不重画
   // 本地日期 / 时区变了（跨午夜、换时区、夏令时）：日、周、月的分组全得按新的算（195-O.5–O.7、197-5.12）
@@ -357,25 +361,39 @@
     usSeen = s;
     return true;
   }
-  setInterval(async () => {
-    if (curPage !== "usage" || document.hidden || us.busy || !us.raw) return;
-    let r = null; try { r = await api("/api/usage?detail=quarter"); } catch {}
-    if (curPage !== "usage") return;
-    const moved = usDayMoved();
-    // 只比 hours 会漏掉补算进度 / 开关 / 起始时间的变化（195-O.7）
-    const sig = (x) => JSON.stringify([x.hours, x.quarters, x.imported, x.importing, x.off, x.since]);
-    if (!moved && (!r || sig(r) === sig(us.raw))) return;
-    if (r) us.raw = r;
-    usBuild(); usPaint();
-    if (!$("us-field").classList.contains("hidden")) usRender();
-  }, 20000);
+  function usPollArm() {
+    clearTimeout(us.poll); us.poll = 0;
+    if (curPage !== "usage" || document.hidden) return;
+    us.poll = setTimeout(async () => {
+      us.poll = 0;
+      if (curPage !== "usage" || document.hidden) return;
+      if (!us.busy && us.raw) {
+        const ok = latest("usage");
+        let r = null; try { r = await api("/api/usage?detail=quarter"); } catch {}
+        if (ok() && curPage === "usage" && !us.busy) {
+          const moved = usDayMoved();
+          // 只比 hours 会漏掉补算进度 / 开关 / 起始时间的变化（195-O.7）
+          const sig = (x) => JSON.stringify([x.hours, x.quarters, x.imported, x.importing, x.off, x.since]);
+          if (moved || (r && sig(r) !== sig(us.raw))) {
+            if (r) us.raw = r;
+            usBuild(); usPaint();
+            if (!$("us-field").classList.contains("hidden")) usRender();
+          }
+        }
+      }
+      usPollArm();
+    }, 20000);
+  }
   // 从后台回来：挂后台期间可能跨了午夜 / 换了时区，按现在的本地日期重算一遍
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden || curPage !== "usage" || !us.raw) return;
+    if (document.hidden) { clearTimeout(us.poll); us.poll = 0; return; }
+    if (curPage !== "usage" || !us.raw) return;
     usDayMoved(); usBuild(); usPaint();
     if (!$("us-field").classList.contains("hidden")) usRender();
+    usPollArm();
   });
   async function usImport(auto) {
+    if (us.busy) return;
     us.busy = true;
     $("us-result").textContent = t("正在从历史会话补算…");
     try {
@@ -435,6 +453,7 @@
           if (navigator.canShare({ files: [f] })) await navigator.share({ files: [f] }); else toast(t("已保存：{name}", { name: r.file }));
         } else toast(t("已保存：{name}", { name: r.file }));
       } else if (act === "import") {
+        if (us.busy) return;
         if (confirm(t("按现存的会话记录重新补算 {d} 之前的统计？删掉的会话补不回来，那部分会变少。", { d: new Date(us.raw.since).toLocaleDateString(I18N.lang) }))) usImport(false);
       } else if (act === "clear-month") {
         if (!confirm(t("清除 {m} 的统计？", { m: usMonthName(y, m) }))) return;

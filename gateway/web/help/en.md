@@ -174,4 +174,4 @@ Custom endpoints are your choice; the app does not vet or endorse them. The oper
 
 Start with Settings → Troubleshooting → Check records, then the Repair ledger. If that does not help, send a Diagnostics bundle to whoever is helping you, or use Report on GitHub: the device, system and self-test results are filled in, and keys and your messages are left out.
 
-If a plugin, MCP server or CLAUDE.md breaks things, turn on **Safe mode** under Settings → Antigravity behavior. Nothing custom is loaded until you turn it off again.
+To temporarily tighten permissions or troubleshoot custom commands and device tools, turn on **Safe mode** under Settings → Antigravity behavior. Permissions fall back to Default (ask), and built-in device tools and custom command expansion are suspended without changing local files until you turn it off.

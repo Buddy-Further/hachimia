@@ -1267,7 +1267,15 @@ if (cmd === "build" || cmd === "component") {
             listing.push("/" + R.to.replace(/^\//, "") + "files/" + clean + ".phar");
             tw.add({
               name: clean, type: "0", mode: 0o755, mtime: e.mtime,
-              data: Buffer.from("#!" + R.to + "files/usr/bin/sh\nexec \"" + R.to + "files/usr/bin/php\" \"" + R.to + "files/usr/" + clean.replace(/^usr\//, "") + ".phar\" \"$@\"\n"),
+              data: Buffer.from(
+                "#!" + R.to + "files/usr/bin/sh\n" +
+                "PHP=\"" + R.to + "files/usr/bin/php\"\n" +
+                "PHAR=\"" + R.to + "files/usr/" + clean.replace(/^usr\//, "") + ".phar\"\n" +
+                "if [ \"$CCAPP_EXEC\" = \"loader\" ] && [ -z \"$LD_PRELOAD\" ] && [ -e /system/bin/linker64 ]; then\n" +
+                "  exec /system/bin/linker64 \"$PHP\" \"$PHAR\" \"$@\"\n" +
+                "fi\n" +
+                "exec \"$PHP\" \"$PHAR\" \"$@\"\n"
+              ),
             });
             files += 2;
           } else {

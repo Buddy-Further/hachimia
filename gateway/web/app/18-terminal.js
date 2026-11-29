@@ -50,8 +50,17 @@
   // 首次加载 xterm 时连点两下顶栏入口：两次都拿到空列表、各建一个终端（审查 UI05-004）
   // 收起后再打开：上一次已经作废，重新开一次（closeTerm 清掉了 TERM.opening）
   function openTerm(opts = {}) {
-    if (TERM.opening) { MO.cancel(termEl); termEl.classList.remove("hidden"); raisePane("term"); return TERM.opening; }
-    const p = openTerm0(opts).finally(() => { if (TERM.opening === p) TERM.opening = null; });
+    if (TERM.opening) {
+      MO.cancel(termEl); termEl.classList.remove("hidden"); raisePane("term");
+      if (opts.cwd) TERM.pendCwd = opts.cwd;
+      return TERM.opening;
+    }
+    const p = openTerm0(opts).finally(() => {
+      if (TERM.opening === p) TERM.opening = null;
+      const cwd = TERM.pendCwd;
+      TERM.pendCwd = null;
+      if (cwd && !termEl.classList.contains("hidden") && !termEl._moLeave) openTerm({ cwd });
+    });
     return (TERM.opening = p);
   }
   async function openTerm0(opts = {}) {
@@ -79,7 +88,8 @@
   }
 
   function closeTerm() {
-    TERM.gen++; TERM.opening = null;
+    TERM.gen++; TERM.opening = null; TERM.pendCwd = null;
+    tkStop();
     $("term-textview").classList.add("hidden");
     MO.hide(termEl, MO.paneOut());
     TERM.inst.get(TERM.cur)?.xt.blur();
@@ -114,9 +124,12 @@
     let r;
     try { r = await api("/api/term/new", { method: "POST", body: JSON.stringify({ cols, rows, ...(opts.login ? { login: opts.login } : {}), ...(opts.cwd ? { cwd: opts.cwd } : {}) }) }); }
     catch (e) { toast(t("新建终端失败：{msg}", { msg: e.message }), true); return; }
-    TERM.list.push(r.term);
-    // 建的途中面板被收起了：终端已经在网关那边，留在标签里，下次打开时再连（不给藏着的面板挂输出流、抢焦点）
-    if (gen !== TERM.gen) return;
+    // 建的途中面板被收起或切代：不重复 push 已有标签，也不给藏着的面板挂输出流（P2-31）
+    if (gen !== TERM.gen) {
+      if (r.term && !TERM.list.some((x) => x.id === r.term.id)) TERM.list.push(r.term);
+      return;
+    }
+    if (r.term && !TERM.list.some((x) => x.id === r.term.id)) TERM.list.push(r.term);
     TERM.cur = r.term.id;
     renderTermTabs();
     showTerm(r.term.id);
@@ -144,7 +157,13 @@
     if (a) termDetach(a);
     try { await api(`/api/term/${encodeURIComponent(id)}/kill`, { method: "POST", body: "{}" }); }
     catch (e) { if (e.status !== 404) { toast(t("关闭终端失败：{msg}", { msg: e.message }), true); if (a && TERM.cur === id) termAttach(a); return; } }
-    if (a) { a.ro?.disconnect(); a.xt.dispose(); a.el.remove(); TERM.inst.delete(id); }
+    if (a) {
+      clearTimeout(a.timer); a.timer = 0;
+      clearTimeout(a.rt); a.rt = 0;
+      clearTimeout(a.outTimer); a.outTimer = 0;
+      clearTimeout(a.reconnTimer); a.reconnTimer = 0;
+      a.ro?.disconnect(); a.xt.dispose(); a.el.remove(); TERM.inst.delete(id);
+    }
     TERM.list = TERM.list.filter((y) => y.id !== id);
     if (TERM.cur === id) TERM.cur = TERM.list.length ? TERM.list[TERM.list.length - 1].id : null;
     renderTermTabs();

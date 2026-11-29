@@ -81,7 +81,20 @@ async function openSession(sid, expected) {
 }
 try {
   fixture = await startFrontendPerfServer();
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CCAPP_|CLAUDE_CODE_|ANTHROPIC_)/.test(k)));
+  const LOADER_SHIM_VARS = process.env.CCAPP_EXEC === "loader"
+    ? new Set(["CCAPP_EXEC", "CCAPP_LD", "CCAPP_BIONIC_PRELOAD", "CCAPP_GLIBC_LIB", "CCAPP_GLIBC_PRELOAD"])
+    : new Set();
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => LOADER_SHIM_VARS.has(k) || !/^(CCAPP_|CLAUDE_CODE_|ANTHROPIC_)/.test(k)));
+  const loaderBin = process.env.CCAPP_LOADER_BIN ? path.resolve(process.env.CCAPP_LOADER_BIN) : "";
+  if (clean.PATH) {
+    clean.PATH = clean.PATH.split(":").filter((d) => {
+      if (!d) return false;
+      const norm = path.resolve(d);
+      if (loaderBin && norm === loaderBin) return false;
+      if (path.basename(norm) === "loader-bin") return false;
+      return true;
+    }).join(":");
+  }
   const profile = path.join(tmp, "p");
   browser = spawn(process.env.CHROMIUM_BIN || "chromium-headless", [
     "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-zygote",
@@ -94,7 +107,10 @@ try {
   ], { env: { ...clean, HOME: tmp, TMPDIR: tmp }, stdio: ["ignore", "ignore", "pipe"], detached: true });
   browser.on("error", e => { launchError = e; }); browser.stderr.on("data", b => { stderr = (stderr + b).slice(-6000); });
   const port = await until(async () => {
-    if (launchError) throw launchError; if (browser.exitCode !== null) throw new Error("Chromium exited: " + stderr);
+    if (launchError) throw launchError;
+    if (browser.exitCode !== null || browser.signalCode !== null) {
+      throw new Error(`Chromium exited (code=${browser.exitCode}, signal=${browser.signalCode}): ${stderr}`);
+    }
     try { return Number((await fs.readFile(path.join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]); } catch { return false; }
   }, "Chromium startup");
   const targets = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json();

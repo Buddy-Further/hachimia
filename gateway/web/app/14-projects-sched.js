@@ -33,7 +33,7 @@
     navMo("projects", PJ.cur);
     const box = $("tab-projects");
     if (PJ.cur) return renderProject(box);
-    setOv("");
+    if (curPage === "projects") setOv("");
     setPageSub("projects", t("{n} 个", { n: PJ.list.length }));
     const card = (p) => `<button class="pj-card" data-pj="${esc(p.id)}">
         <span class="pj-ct"><span class="pj-fold" style="color:${pjCol(p.color)}">${pi("folder")}</span><b>${esc(p.name)}</b></span>
@@ -52,6 +52,7 @@
   const staleRow = (msg, act) => `<div class="panel">${emptyRow(t("刷新失败，显示的是上次读到的：{msg}", { msg }))}<div class="row"><button class="btn sm" data-a="${act}">${esc(t("重试"))}</button></div></div>`;
   async function renderProject(box) {
     const id = PJ.cur;
+    if (!id) return renderProjects();
     let d = PJ.detail && PJ.detail.project && PJ.detail.project.id === id ? PJ.detail : null;
     if (!d) {
       box.innerHTML = pageHead("", "", true) + `<div class="muted">${esc(t("加载中…"))}</div>`;
@@ -68,7 +69,8 @@
     const oldTa = box.querySelector(".pj-instr");
     const keepDraft = oldTa && oldTa.dataset.pid === id && oldTa.value !== (d.instr || "") ? oldTa.value : null;
     const p = d.project;
-    setOv(p.name); setPageSub("projects", p.path);
+    if (curPage === "projects") setOv(p.name);
+    setPageSub("projects", p.path);
     // 拉回来是空清单（端侧模型删光了）也算拉过：以前按「空 = 没拉过」判断，回执重画又拉，一直循环（#143-2）
     if (!MODELS.length && !PJ.mLoaded) api("/api/models").then((r) => { MODELS = r.models || []; PJ.mLoaded = true; PJ.effLevels = r.effortLevels || []; if (PJ.cur === id && curPage === "projects") renderProject(box); }).catch(() => {});
     const opt = (v, l, cur) => `<option value="${esc(v)}"${v === (cur || "") ? " selected" : ""}>${esc(l)}</option>`;
@@ -119,16 +121,19 @@
       if (!d.instrErr && draft) { ta.value = (d.instr ? d.instr.replace(/\n+$/, "") + "\n\n" : "") + draft; syncSave(); }
     }
   }
+  function leaveProjectDetail() {
+    const box = $("tab-projects");
+    // 指令改过还没保存：先问一句，别点返回或系统返回键就静默丢掉（195-K.7 / P2-32）
+    const ta0 = box && box.querySelector(".pj-instr");
+    if (ta0 && !ta0.readOnly && ta0.value !== ((PJ.detail && PJ.detail.instr) || "") &&
+        !confirm(t("项目指令还没保存，返回会丢掉这次修改。确定返回？"))) return false;
+    PJ.cur = null; PJ.detail = null; renderProjects();
+    return true;
+  }
   $("tab-projects").addEventListener("click", async (e) => {
     const box = $("tab-projects");
     const a = e.target.closest("[data-a]")?.dataset.a;
-    if (a === "back") {
-      // 指令改过还没保存：先问一句，别点返回就静默丢掉（195-K.7）
-      const ta0 = box.querySelector(".pj-instr");
-      if (ta0 && !ta0.readOnly && ta0.value !== ((PJ.detail && PJ.detail.instr) || "") &&
-          !confirm(t("项目指令还没保存，返回会丢掉这次修改。确定返回？"))) return;
-      PJ.cur = null; PJ.detail = null; return renderProjects();
-    }
+    if (a === "back") return leaveProjectDetail();
     if (a === "new") return newProjectDlg();
     if (a === "pj-retry") { PJ.err = ""; renderProjects(); return loadProjects(); }
     const card = e.target.closest("[data-pj]"); if (card) return openProject(card.dataset.pj);
@@ -176,7 +181,7 @@
     const k = e.target.dataset.def; const p = PJ.detail && PJ.detail.project; if (!k || !p) return;
     // 换接口时型号一起清掉：旧型号名是给原来那家的
     const patch = k === "provider" ? { provider: e.target.value, model: "" } : { [k]: e.target.value };
-    try { const r = await jsend("/api/projects/" + encodeURIComponent(p.id), patch, "PATCH"); Object.assign(p, r.project); toast(t("已保存")); loadProjects(); if (k === "provider") renderProject($("tab-projects")); }
+    try { const r = await jsend("/api/projects/" + encodeURIComponent(p.id), patch, "PATCH"); Object.assign(p, r.project); toast(t("已保存")); loadProjects(); if (k === "provider" && PJ.cur === p.id && curPage === "projects") renderProject($("tab-projects")); }
     catch (err) { e.target.value = p[k] || ""; toast(err.message, true); }   // 没存上：下拉框回到真正存着的值（审查 E11）
   });
   function openProject(id) { PJ.cur = id; PJ.detail = null; if (curPage !== "projects") openPage("projects"); else { renderProjects(); $("page-body").scrollTop = 0; } }
@@ -189,8 +194,8 @@
   }
   function projMenu(p, anchor) {
     popMenu(anchor, [
-      { label: t("重命名"), icon: PI.edit, fn: async () => { const n = prompt(t("项目名称"), p.name); if (!n || !n.trim()) return; try { await jsend("/api/projects/" + encodeURIComponent(p.id), { name: n.trim() }, "PATCH"); PJ.detail = null; await loadProjects(); renderProjects(); } catch (e) { toast(e.message, true); } } },
-      { label: t("换颜色"), icon: PI.palette, fn: () => popMenu(anchor, PJ.colors.map((c) => ({ label: c, icon: `<circle cx="12" cy="12" r="7" fill="${pjCol(c)}" stroke="none"/>`, fn: async () => { try { await jsend("/api/projects/" + encodeURIComponent(p.id), { color: c }, "PATCH"); PJ.detail = null; await loadProjects(); renderProjects(); } catch (e) { toast(e.message, true); } } }))) },
+      { label: t("重命名"), icon: PI.edit, fn: async () => { const n = prompt(t("项目名称"), p.name); if (!n || !n.trim()) return; try { await jsend("/api/projects/" + encodeURIComponent(p.id), { name: n.trim() }, "PATCH"); PJ.detail = null; await loadProjects(); if (curPage === "projects") renderProjects(); } catch (e) { toast(e.message, true); } } },
+      { label: t("换颜色"), icon: PI.palette, fn: () => popMenu(anchor, PJ.colors.map((c) => ({ label: c, icon: `<circle cx="12" cy="12" r="7" fill="${pjCol(c)}" stroke="none"/>`, fn: async () => { try { await jsend("/api/projects/" + encodeURIComponent(p.id), { color: c }, "PATCH"); PJ.detail = null; await loadProjects(); if (curPage === "projects") renderProjects(); } catch (e) { toast(e.message, true); } } }))) },
       { label: t("在文件浏览器打开目录"), icon: PI.folder, fn: () => openFiles(p.path) },
       { label: t("在终端打开这个目录"), icon: PI.term, fn: () => openTermAt(p.path) },
       "hr",
@@ -406,8 +411,18 @@
     popMenu(anchor, [{ head: t("移到项目（会话记录跟着挪到项目目录）") }, { label: t("不放进项目"), icon: cur ? "" : PI.check, fn: () => mv(null) },
       ...PJ.list.map((p) => ({ label: p.name, icon: cur && cur.id === p.id ? PI.check : PI.folder, fn: () => mv(p.id) }))]);
     async function mv(pid) {
-      try { await jsend(`/api/sessions/${encodeURIComponent(id)}/move`, { projectId: pid }); toast(pid ? t("已移到「{n}」", { n: pjById(pid).name }) : t("已移出项目")); PJ.detail = null; if (curPage === "projects" && PJ.cur) renderProjects(); loadSessions(); loadProjects(); }
-      catch (err) { toast(err.message, true); }
+      try {
+        await jsend(`/api/sessions/${encodeURIComponent(id)}/move`, { projectId: pid });
+        toast(pid ? t("已移到「{n}」", { n: pjById(pid).name }) : t("已移出项目"));
+        if (view.sessionId === id) {
+          view.cwd = pid ? (pjById(pid)?.path || view.cwd) : (state.settings?.workspace || "");
+          paintProjChip();
+          refreshSessModel();
+        }
+        PJ.detail = null;
+        if (curPage === "projects" && PJ.cur) renderProjects();
+        loadSessions(); loadProjects();
+      } catch (err) { toast(err.message, true); }
     }
   }
 
@@ -432,7 +447,7 @@
     const row = (x) => {
       const p = x.projectId && pjById(x.projectId);
       const last = running.has(x.id) ? `<span class="pill acc">${esc(t("在跑"))}</span>` : x.last ? `<span class="pill ${x.last.st === "ok" ? "ok" : x.last.st === "err" ? "err" : ""}">${x.last.st === "ok" ? pi("check") : x.last.st === "err" ? pi("x") : ""}${esc(whenText(x.last.at))}</span>` : `<span class="pill">${esc(t("没跑过"))}</span>`;
-      const lk = blocked.has(x.id) ? `<span class="pill err">${esc(t("订阅账户 · 不会跑"))}</span>` : x.projectId && !p && PJ.list.length ? `<span class="pill err">${esc(t("项目已删除 · 不会跑"))}</span>` : "";
+      const lk = blocked.has(x.id) ? `<span class="pill err">${esc(t("订阅账户 · 不会跑"))}</span>` : x.projectId && !p && PJ.loaded ? `<span class="pill err">${esc(t("项目已删除 · 不会跑"))}</span>` : "";
       return `<div class="row pj-row" data-task="${esc(x.id)}"><div class="grow"><div class="t1">${esc(x.name)}</div>
         <div class="muted pj-sub">${esc(freqText(x.freq))}${p ? " · " + pjMark(p) : ""} · ${esc(x.on ? (x.nextAt ? t("下次 {w}", { w: whenText(x.nextAt) }) : t("不会再跑")) : t("已关"))}</div></div>${lk}${last}${swHtml(x.on, `data-sw="${esc(x.id)}" aria-label="${esc(t("开关"))}"`)}</div>`;
     };

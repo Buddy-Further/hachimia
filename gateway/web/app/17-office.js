@@ -108,7 +108,8 @@
     $("vw-body").querySelector(".vw-docx").addEventListener("click", (e) => {
       const l = e.target.closest("a[href^=\"#\"]"); if (!l) return;
       e.preventDefault();
-      const id = decodeURIComponent(l.getAttribute("href").slice(1));
+      const raw = l.getAttribute("href").slice(1);
+      let id = raw; try { id = decodeURIComponent(raw); } catch {}
       const to = id && [...$("vw-body").querySelectorAll("[id],a[name]")].find((n) => n.id === id || n.getAttribute("name") === id);
       if (to) to.scrollIntoView({ block: "start" });
     });

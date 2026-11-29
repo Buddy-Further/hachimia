@@ -329,9 +329,10 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   //     (4) 全站搜索框 / 项目输入框与主输入框一致：聚焦仅亮边线、无外圈光晕
   assert.match(css, /\.searchbox:focus-within\{border-color:var\(--accent\)\}/);
   assert.match(css, /\.pj-field:focus\{border-color:var\(--accent\)\}/);
-  //     (5) 消息操作栏常态轻度降噪
-  assert.match(css, /\.msg-acts button\{[^}]*opacity:\.55/);
-  //     (6) 整页吸顶条 .subnav 去毛玻璃、统一纯色 --bg 底
+  //     (5) 消息操作栏去掉半透 opacity 以满足全皮肤触屏对比度 ≥3:1（P1-45）
+  assert.doesNotMatch(css, /\.msg-acts button\{[^}]*opacity:/);
+  //     (6) 整页吸顶条 .subnav 与 #pages .subnav 去毛玻璃、统一纯色实底（P1-43）
   assert.match(css, /\.subnav\{[^}]*background:var\(--bg\);border-bottom:1px solid var\(--line\)\}/);
+  assert.match(css, /#pages \.subnav\{[^}]*background:var\(--bg\)\}/);
   assert.doesNotMatch(css, /\.subnav\{[^}]*backdrop-filter/);
 });

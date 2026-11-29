@@ -77,14 +77,26 @@ function parseVersion(text) {
   return m ? m[1] : "";
 }
 
+function spawnBin(bin, args, opts = {}) {
+  const canLinker = process.env.CCAPP_EXEC === "loader" && bin.startsWith("/") && !bin.startsWith("/system/") && fs.existsSync("/system/bin/linker64");
+  const withLinker = () => {
+    const env = { ...(opts.env || process.env), TERMUX_EXEC__PROC_SELF_EXE: bin };
+    return spawnSync("/system/bin/linker64", [bin, ...args], { ...opts, env });
+  };
+  if (canLinker && !((opts.env || process.env).LD_PRELOAD)) return withLinker();
+  const r = spawnSync(bin, args, opts);
+  if ((r.error?.code === "EACCES" || (r.status !== 0 && r.error)) && canLinker) return withLinker();
+  return r;
+}
+
 function probeBinVersion(bin, timeoutMs = 10000) {
   const env = {
     ...process.env,
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS || "unix:path=/nonexistent",
   };
-  let r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: timeoutMs, env });
-  if ((r.status !== 0 || r.error?.code === "EACCES") && process.env.CCAPP_EXEC === "loader" && fs.existsSync("/system/bin/linker64")) {
+  let r = spawnBin(bin, ["--version"], { encoding: "utf8", timeout: timeoutMs, env });
+  if (r.status !== 0 && process.env.CCAPP_EXEC === "loader" && fs.existsSync("/system/bin/linker64")) {
     r = spawnSync("/system/bin/linker64", [bin, "--version"], {
       encoding: "utf8",
       timeout: timeoutMs,
@@ -144,7 +156,7 @@ function curlSmall(url, timeoutSec = 20) {
       }
     } catch {}
   }
-  const r = spawnSync(CURL, [
+  const r = spawnBin(CURL, [
     "-fsSL", "--proto", proto, "--proto-redir", proto,
     "--connect-timeout", "10", "--max-time", String(timeoutSec), url,
   ], { maxBuffer: 16 << 20 });
@@ -272,7 +284,7 @@ try {
     DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS || "unix:path=/nonexistent",
     ...(wantVer ? { ANTIGRAVITY_VERSION: wantVer, AGY_VERSION: wantVer } : {}),
   };
-  const run = spawnSync(SH, scriptArgs, {
+  const run = spawnBin(SH, scriptArgs, {
     cwd: stage,
     env,
     stdio: "inherit",

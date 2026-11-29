@@ -358,8 +358,12 @@ step.preview = async () => {
   const mf = path.join(ROOT, "android/AndroidManifest.xml");
   if (git(ROOT, "status", "--porcelain")) fail("工作区不干净，打预览包前先收拾");
   const m0 = fs.readFileSync(mf, "utf8");
-  const v = (/android:versionName="([^"]+)"/.exec(m0) || [])[1];
-  const [a, b2, c] = v.split(".").map(Number);
+  const v = (/android:versionName="([^"]+)"/.exec(m0) || [])[1] || "";
+  const parts = v.replace(/-.*$/, "").split(".").map(Number);
+  if (parts.length < 3 || parts.some((n) => !Number.isInteger(n) || n < 0)) {
+    fail(`无法解析 AndroidManifest.xml versionName: "${v}"`);
+  }
+  const [a, b2, c] = parts;
   const pv = `${a}.${b2}.${c + 1}-preview`;
   writeFresh(mf, m0.replace(`android:versionName="${v}"`, `android:versionName="${pv}"`));
   try { run("sh", [path.join(ROOT, "scripts/build.sh")], { cwd: ROOT }); }

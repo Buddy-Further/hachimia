@@ -178,7 +178,7 @@ export function forgetRecoveryHandoff(taskId, at) {
   recoveryHandoffs = recoveryHandoffs.filter((s) => s.taskId !== taskId || s.scheduledAt !== at);
 }
 onShutdown("运行标记", () => { STOPPING = true; if (RUNS.size || INTERRUPTED !== savedInterrupted) saveRunMark(); });
-function hasActiveAcpWork() {
+export function hasActiveAcpWork() {
   if (getAcpIdleRuns().length > 0) return true;
   const poolBg = getAcpPoolBg();
   for (const list of Object.values(poolBg || {})) {

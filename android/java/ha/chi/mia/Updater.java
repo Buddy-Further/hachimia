@@ -64,7 +64,9 @@ final class Updater {
     /** 最近一次校验的结果（给界面看） */
     private volatile JSONObject lastVerify;
     private volatile boolean repairing;    // 这次下载 / 安装是「修复」发起的（账本里分开记）
+    private volatile boolean devkitLaunching; // apply("devkit", true) 已切线程发起替换，待 MainActivity 接手进入 installing
     private long devkitVerifyGen;          // 每次工具包安装 / 修复 / 下载 / 清理递增，防过期 upd-verify 线程覆盖新状态（Wave 3 5.3）
+    private static final String APP_TAG_RE = "v\\d+(\\.\\d+)*(?:-[0-9A-Za-z.+-]+)?";
 
     static final class Item {
         final String id, name;
@@ -199,6 +201,7 @@ final class Updater {
         java.util.Set<String> s = new java.util.HashSet<>();
         if (mj == null) return s;
         JSONArray all = mj.optJSONArray("modules");
+        if (all == null) return s;
         for (int i = 0; i < all.length(); i++) {
             JSONObject gz = all.optJSONObject(i) == null ? null : all.optJSONObject(i).optJSONObject("gz");
             if (gz != null && !gz.optString("file").isEmpty() && !gz.optString("sha256").isEmpty())
@@ -209,13 +212,13 @@ final class Updater {
 
     /** 已下载待装的那份其实已经装上了（上次被打断、recover() 接着装完的）：删掉，别再装一遍 */
     synchronized void dropStagedIfInstalled() {
-        if (!"ready".equals(devkit.state) || devkit.sha == null || !devkit.sha.equals(installedDevkitSha())) return;
+        if (devkitLaunching || !"ready".equals(devkit.state) || devkit.sha == null || !devkit.sha.equals(installedDevkitSha())) return;
         clearStagedDevkit(null, "uptodate");
     }
 
     /** 预下载的工具包已被已装版本或升级后的 APK 钉子超越（如先预下 11.21.1、再升 APK 到钉 11.21.2）：直接丢弃清理，避免启动死循环与挡住检查新版 */
     synchronized boolean dropStagedIfOutdated() {
-        if (!"ready".equals(devkit.state)) return false;
+        if (devkitLaunching || !"ready".equals(devkit.state)) return false;
         String tag = tagOf(devkit.base), floor = devkitFloor();
         if (!stagedDevkitOutdated(tag, floor)) return false;
         Log.i(TAG, "丢弃过期的待装工具包 " + tag + "（基线 " + floor + "）");
@@ -723,7 +726,7 @@ final class Updater {
             JSONObject r = rels.optJSONObject(i);
             if (r == null) continue;
             String tag = r.optString("tag_name");
-            if (!r.optBoolean("draft") && tag.matches("v\\d+(\\.\\d+)*")) return tag.substring(1);
+            if (!r.optBoolean("draft") && tag.matches(APP_TAG_RE)) return tag.substring(1);
         }
         return "0";
     }
@@ -739,7 +742,7 @@ final class Updater {
         for (int i = 0; i < rels.length(); i++) {
             JSONObject r = rels.getJSONObject(i);
             String tag = r.optString("tag_name");
-            if (r.optBoolean("draft") || !tag.matches("v\\d+(\\.\\d+)*")) continue;
+            if (r.optBoolean("draft") || !tag.matches(APP_TAG_RE)) continue;
             app.latest = tag.substring(1);
             String want = wantFlavor(), name = apkName(want);
             // 版本相同但要换一套（28 ↔ 36）：也算有更新，同版本号覆盖安装系统是认的
@@ -1241,7 +1244,12 @@ final class Updater {
             }
             if ("ready".equals(it.state)) {
                 if (it == app) { app.set("installing", ""); new Thread(this::installApp, "upd-install").start(); return r.put("ok", true).put("message", Tr.t("正在安装")); }
-                if (user) { new Thread(this::startDevkitApply, "upd-devkit").start(); return r.put("ok", true).put("message", Tr.t("正在替换开发工具包")); }
+                if (user) {
+                    if (devkitLaunching) return r.put("ok", true).put("message", Tr.t("进行中"));
+                    devkitLaunching = true;
+                    new Thread(this::startDevkitApply, "upd-devkit").start();
+                    return r.put("ok", true).put("message", Tr.t("正在替换开发工具包"));
+                }
                 return r.put("ok", true).put("message", Tr.t("已下载，等待安装"));
             }
             if (it == devkit) devkitVerifyGen++;
@@ -1377,7 +1385,7 @@ final class Updater {
         return !"installing".equals(state) && !"downloading".equals(state);
     }
 
-    boolean devkitMoving() { return isDevkitMovingState(devkit.state); }
+    boolean devkitMoving() { return isDevkitMovingState(devkit.state) || devkitLaunching; }
 
     /** 推迟 APK，等工具包这一步走完（synchronized 防与 releaseApp 丢唤醒） */
     private synchronized boolean deferApp(boolean user) {
@@ -1477,10 +1485,22 @@ final class Updater {
     // ── 工具包替换 ───────────────────────────────────────────────────────
     boolean devkitStaged() { return "ready".equals(devkit.state) && devkit.file != null && devkit.file.isFile(); }
 
+    void cancelDevkitLaunch() { synchronized (this) { devkitLaunching = false; } releaseApp(); }
+
     /** 交给界面做：替换期间网关要停，界面切回安装进度页 */
     private void startDevkitApply() {
-        if (gatewayBusy()) { devkit.set("ready", Tr.t("有任务正在跑，等它结束再装")); releaseApp(); return; }
-        ctx.startActivity(MainActivity.internal(ctx, MainActivity.ACTION_APPLY_DEVKIT).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            if (gatewayBusy()) {
+                synchronized (this) { devkitLaunching = false; devkit.set("ready", Tr.t("有任务正在跑，等它结束再装")); }
+                releaseApp();
+                return;
+            }
+            ctx.startActivity(MainActivity.internal(ctx, MainActivity.ACTION_APPLY_DEVKIT).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            synchronized (this) { devkitLaunching = false; }
+            releaseApp();
+            Log.w(TAG, "startDevkitApply failed", e);
+        }
     }
 
     private static final class Unverified extends IOException {
@@ -1519,70 +1539,77 @@ final class Updater {
 
     /** interactive=false 用于冷启动 boot()：过期或降级的暂存包直接丢弃清理并返回 false，绝不在启动阶段弹确认框阻塞 */
     boolean applyDevkit(Installer ins, boolean interactive) throws Exception {
-        String tag = tagOf(devkit.base);
-        if (!interactive && stagedDevkitOutdated(tag, devkitFloor())) {
-            Log.i(TAG, "启动时跳过并清理过期的待装工具包 " + tag);
-            synchronized (this) { repairing = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
-            releaseApp();
-            return false;
-        }
-        JSONObject pin = devkitPin(ctx);
-        String floor = downgradeFloorForInstall(tag, tagOf(installedDevkitBase()), pin != null ? pin.optString("tag", "") : "", repairing);
-        if (floor != null) {
-            if (!interactive) {
-                Log.i(TAG, "启动时跳过降级工具包 " + tag + "（当前 " + floor + "）");
-                synchronized (this) { repairing = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
+        try {
+            String tag = tagOf(devkit.base);
+            if (!interactive && stagedDevkitOutdated(tag, devkitFloor())) {
+                Log.i(TAG, "启动时跳过并清理过期的待装工具包 " + tag);
+                synchronized (this) { repairing = false; devkitLaunching = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
                 releaseApp();
                 return false;
             }
-            if (!allowDevkitDowngrade(tag, floor, repairing ? Tr.t("修复开发工具包") : Tr.t("安装开发工具包"))) {
-                synchronized (this) { repairing = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
-                releaseApp();
-                throw new IOException(Tr.f("{0} 比现在装着的开发工具包旧，没有安装", tag));
+            JSONObject pin = devkitPin(ctx);
+            String floor = downgradeFloorForInstall(tag, tagOf(installedDevkitBase()), pin != null ? pin.optString("tag", "") : "", repairing);
+            if (floor != null) {
+                if (!interactive) {
+                    Log.i(TAG, "启动时跳过降级工具包 " + tag + "（当前 " + floor + "）");
+                    synchronized (this) { repairing = false; devkitLaunching = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
+                    releaseApp();
+                    return false;
+                }
+                if (!allowDevkitDowngrade(tag, floor, repairing ? Tr.t("修复开发工具包") : Tr.t("安装开发工具包"))) {
+                    synchronized (this) { repairing = false; devkitLaunching = false; clearStagedDevkit(null, pinnedInstalled() ? "uptodate" : "unknown"); }
+                    releaseApp();
+                    throw new IOException(Tr.f("{0} 比现在装着的开发工具包旧，没有安装", tag));
+                }
             }
-        }
-        synchronized (this) {
-            devkitVerifyGen++;
-            devkit.set("installing", "");
-        }
-        try {
-            // 落盘以后可能过了好几天、经历过 APK 升级：装之前再核一遍，坏了就删掉重下，不拿它去换掉能用的旧版
-            ins.step(Tr.t("核对已下载的工具包…"));
-            if (devkit.modSha != null ? !devkit.modSha.equals(Installer.sha256(devkit.file)) : devkit.sha != null && !devkit.sha.equals(Installer.sha256(devkit.file))) {
+            synchronized (this) {
+                devkitVerifyGen++;
+                devkitLaunching = false;
+                devkit.set("installing", "");
+            }
+            try {
+                // 落盘以后可能过了好几天、经历过 APK 升级：装之前再核一遍，坏了就删掉重下，不拿它去换掉能用的旧版
+                ins.step(Tr.t("核对已下载的工具包…"));
+                if (devkit.modSha != null ? !devkit.modSha.equals(Installer.sha256(devkit.file)) : devkit.sha != null && !devkit.sha.equals(Installer.sha256(devkit.file))) {
+                    devkit.file.delete();
+                    prefs().edit().remove("devkitStaged").apply();
+                    throw new IOException(Tr.t("已下载的工具包校验不通过，已删除；重新检查更新会再下一次"));
+                }
+                if (stagedFromPrefs) {
+                    try { verifyStaged(); }
+                    catch (Exception e) {
+                        // 连不上网核不了：留着下次再核；核出来不对：删掉
+                        if (e instanceof Unverified) { devkit.file.delete(); prefs().edit().remove("devkitStaged").apply(); }
+                        throw e;
+                    }
+                    stagedFromPrefs = false;
+                }
+            } catch (Exception e) { devkit.set("error", e.getMessage()); releaseApp(); throw e; }
+            GatewayService.pause(true);
+            try {
+                for (int i = 0; i < 40 && pingGateway(); i++) Thread.sleep(250);
+                if (devkit.modules != null) ins.installModules(devkit.modules, devkit.moduleIds, devkit.base, devkit.sha, false);
+                else ins.installDevkit(devkit.file.getPath(), devkit.base, devkit.sha, devkit.tarSha);
                 devkit.file.delete();
                 prefs().edit().remove("devkitStaged").apply();
-                throw new IOException(Tr.t("已下载的工具包校验不通过，已删除；重新检查更新会再下一次"));
+                refreshCurrent();
+                devkit.set("uptodate", "");
+                ctx.getSystemService(NotificationManager.class).cancel(20);
+                Ledger.add(env, repairing ? "repair" : "install", true, (repairing ? Tr.t("修复完成：重装 ") : Tr.t("已装上 ")) + tagOf(devkit.base),
+                    new JSONObject().put("sha256", devkit.sha));
+                return true;
+            } catch (Exception e) {
+                devkit.set("error", e.getMessage());
+                Ledger.add(env, repairing ? "repair" : "install", false, (repairing ? Tr.t("修复失败：") : Tr.t("安装失败：")) + e.getMessage(), null);
+                throw e;
+            } finally {
+                GatewayService.pause(false);
             }
-            if (stagedFromPrefs) {
-                try { verifyStaged(); }
-                catch (Exception e) {
-                    // 连不上网核不了：留着下次再核；核出来不对：删掉
-                    if (e instanceof Unverified) { devkit.file.delete(); prefs().edit().remove("devkitStaged").apply(); }
-                    throw e;
-                }
-                stagedFromPrefs = false;
-            }
-        } catch (Exception e) { devkit.set("error", e.getMessage()); releaseApp(); throw e; }
-        GatewayService.pause(true);
-        try {
-            for (int i = 0; i < 40 && pingGateway(); i++) Thread.sleep(250);
-            if (devkit.modules != null) ins.installModules(devkit.modules, devkit.moduleIds, devkit.base, devkit.sha, false);
-            else ins.installDevkit(devkit.file.getPath(), devkit.base, devkit.sha, devkit.tarSha);
-            devkit.file.delete();
-            prefs().edit().remove("devkitStaged").apply();
-            refreshCurrent();
-            devkit.set("uptodate", "");
-            ctx.getSystemService(NotificationManager.class).cancel(20);
-            Ledger.add(env, repairing ? "repair" : "install", true, (repairing ? Tr.t("修复完成：重装 ") : Tr.t("已装上 ")) + tagOf(devkit.base),
-                new JSONObject().put("sha256", devkit.sha));
-            return true;
-        } catch (Exception e) {
-            devkit.set("error", e.getMessage());
-            Ledger.add(env, repairing ? "repair" : "install", false, (repairing ? Tr.t("修复失败：") : Tr.t("安装失败：")) + e.getMessage(), null);
-            throw e;
         } finally {
-            repairing = false;
-            GatewayService.pause(false);
+            synchronized (this) {
+                repairing = false;
+                devkitLaunching = false;
+            }
             releaseApp();
         }
     }
@@ -1683,6 +1710,7 @@ final class Updater {
             repairing = true;
         }
         boolean started = false;
+        boolean touchedPlan = false;
         try {
             String base = installedDevkitBase();
             if (base.isEmpty()) base = pinnedDevkitBase();
@@ -1703,6 +1731,7 @@ final class Updater {
             if (!ctx.getPackageName().equals(lock.optString("target")) || lock.optInt("compat", 1) != DEVKIT_COMPAT)
                 return r.put("ok", false).put("message", Tr.f("{0} 与本版 hachimia 不兼容", tagOf(base)));
             JSONObject gz = lock.getJSONObject("gz"), tar = lock.optJSONObject("tar");
+            touchedPlan = true;
             devkit.base = base; devkit.latest = tagOf(base);
             devkit.sha = gz.getString("sha256"); devkit.size = gz.getLong("bytes");
             devkit.tarSha = tar != null ? tar.optString("sha256", null) : null;
@@ -1729,6 +1758,7 @@ final class Updater {
             if (!started) {
                 synchronized (this) {
                     repairing = false;
+                    if (touchedPlan) dropDevkitPlan();
                     if ("downloading".equals(devkit.state)) devkit.set("error", r.optString("message", ""));
                 }
                 releaseApp();
@@ -1800,7 +1830,45 @@ final class Updater {
         if (c != 0) return c;
         boolean sa = pa.length > 1, sb = pb.length > 1;
         if (sa != sb) return sa ? -1 : 1;
-        return sa ? cmpNums(pa[1], pb[1]) : 0;
+        return sa ? cmpPre(pa[1], pb[1]) : 0;
+    }
+
+    private static int cmpPre(String a, String b) {
+        String sa = a.split("\\+", 2)[0], sb = b.split("\\+", 2)[0];
+        String[] x = sa.split("\\."), y = sb.split("\\.");
+        int n = Math.min(x.length, y.length);
+        for (int i = 0; i < n; i++) {
+            int c = cmpPrePart(x[i], y[i]);
+            if (c != 0) return c;
+        }
+        return Integer.compare(x.length, y.length);
+    }
+
+    private static int cmpPrePart(String a, String b) {
+        int ia = 0, ib = 0, la = a.length(), lb = b.length();
+        while (ia < la && ib < lb) {
+            boolean da = Character.isDigit(a.charAt(ia)), db = Character.isDigit(b.charAt(ib));
+            if (da && db) {
+                int ja = ia, jb = ib;
+                while (ja < la && Character.isDigit(a.charAt(ja))) ja++;
+                while (jb < lb && Character.isDigit(b.charAt(jb))) jb++;
+                String p = a.substring(ia, ja).replaceFirst("^0+", "");
+                String q = b.substring(ib, jb).replaceFirst("^0+", "");
+                int c = p.length() != q.length() ? Integer.compare(p.length(), q.length()) : p.compareTo(q);
+                if (c != 0) return c < 0 ? -1 : 1;
+                ia = ja; ib = jb;
+            } else if (da != db) {
+                return da ? -1 : 1;
+            } else {
+                int ja = ia, jb = ib;
+                while (ja < la && !Character.isDigit(a.charAt(ja))) ja++;
+                while (jb < lb && !Character.isDigit(b.charAt(jb))) jb++;
+                int c = a.substring(ia, ja).compareToIgnoreCase(b.substring(ib, jb));
+                if (c != 0) return c < 0 ? -1 : 1;
+                ia = ja; ib = jb;
+            }
+        }
+        return Integer.compare(la - ia, lb - ib);
     }
 
     private static int cmpNums(String a, String b) {

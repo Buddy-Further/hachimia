@@ -1348,6 +1348,7 @@ public class MainActivity extends Activity {
     }
     private void applyDevkitRun(Updater upd) {
         if (Updater.gatewayBusy()) {
+            upd.cancelDevkitLaunch();
             ui.post(() -> android.widget.Toast.makeText(this, Tr.t("有任务正在跑，等它结束再更新开发工具包"), android.widget.Toast.LENGTH_LONG).show());
             return;
         }
@@ -1359,7 +1360,7 @@ public class MainActivity extends Activity {
             shown.countDown();
         });
         try {
-            if (!awaitShown(shown)) return;
+            if (!awaitShown(shown)) { upd.cancelDevkitLaunch(); return; }
             say(Tr.t("更新开发工具包…"));
             upd.applyDevkit(new Installer(env, new Installer.Progress() {
                 public void step(String m) { say(m); }

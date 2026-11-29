@@ -326,7 +326,7 @@
     it.el.addEventListener("click", (e) => { if (e.target.closest(".pa-more")) keep(); });
     renderPermBar();
     scrollDown();
-    askNotice([{ id: ev.id, runId: ev.runId }]);
+    if (!(typeof busReplay === "boolean" && busReplay)) askNotice([{ id: ev.id, runId: ev.runId }]);
   }
 
   /** 整页盖着对话时有新的确认请求：权限条和状态栏都被盖住了，弹一条带「查看」的提示，别让这一轮无声等着（#175-1）。
@@ -641,7 +641,9 @@
 
   // 删一条消息：提问只删这一条；回复删整条（连同它的工具调用和结果）。改的是会话记录本身，Claude 下一轮就看不到了。
   // 删完直接从界面上拿掉（不重载，滚动位置不跳）；提示条上能撤销最近一次
+  let delBusy = false;
   async function deleteMsg(msgEl, which) {
+    if (delBusy) return;
     const sid = view.sessionId;
     if (!sid) return toast(t("这个会话还没存下来，答完一轮再删"), true);
     if (isBusy()) return toast(t("正在生成，等它答完再删"), true);
@@ -656,6 +658,7 @@
     const pages = [...histPages()], gen = view.gen;
     const offs = [view.next, view.cursor, ...pages.flatMap((p) => [p.dataset.from, p.dataset.to])].filter((x) => x != null && x !== "").map(Number);
     if (!confirm(which === "user" ? t("删掉这条提问？Claude 之后就看不到它了（它的回复保留）。") : t("删掉这条回复？连同它的工具调用和结果一起删，Claude 之后就看不到了。"))) return;
+    delBusy = true;
     try {
       const r = await api("/api/session/" + encodeURIComponent(sid) + "/delmsg", {
         method: "POST", headers: { "content-type": "application/json" },
@@ -675,8 +678,13 @@
         // 它后面那几条回复（到下一条提问为止）成了没有提问的回复：标上，之后不许单独删
         const all = [...chatEl.querySelectorAll(".msg")];
         for (const m of all.slice(all.indexOf(msgEl) + 1)) { if (m.classList.contains("user")) break; if (m.classList.contains("bot")) m.dataset.orphan = "1"; }
-        userTextOf.delete(msgEl); msgEl.remove();
-      } else if (here) msgEl.remove();
+        userTextOf.delete(msgEl);
+        if (typeof dropCards === "function") dropCards(msgEl);
+        msgEl.remove();
+      } else if (here) {
+        if (typeof dropCards === "function") dropCards(msgEl);
+        msgEl.remove();
+      }
       toastAct(here ? t("已删除") : t("已在原来那个会话里删除"), t("撤销"), async () => {
         try {
           await api("/api/session/" + encodeURIComponent(sid) + "/undodel", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ undo: r.undo }) });
@@ -685,6 +693,7 @@
         } catch (e) { toast(e.message, true); }
       });
     } catch (e) { toast(e.message, true); }
+    finally { delBusy = false; }
   }
 
   /** 一条 Claude 回复：思考 / 正文 / 工具按真实顺序交错排列 */
@@ -818,13 +827,12 @@
         g.tool(id, name, input, live);
         keepTail();
         if (live) queueToolFollow();
-        else scrollDown();
       },
       error(msg) {
         undot(); any = true; last = null;
         bubble.insertAdjacentHTML("beforeend", `<div class="err-box">${esc(msg)}</div>`);
         keepTail();
-        scrollDown();
+        if (live) scrollDown();
       },
       // 主会话被子代理叫起来的那一轮：开头一行「← 谁：为什么事」，连着来的并成一行
       mark(text) {

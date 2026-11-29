@@ -553,7 +553,15 @@ function unpack(p, deb) {
             const pharRel = r + ".phar", pharAbs = f + ".phar";
             fs.renameSync(f, pharAbs);
             fs.chmodSync(pharAbs, 0o755);
-            fs.writeFileSync(f, `#!${TARGET}files/usr/bin/sh\nexec "${TARGET}files/usr/bin/php" "${TARGET}files/usr/${pharRel}" "$@"\n`, { mode: 0o755 });
+            fs.writeFileSync(f,
+              `#!${TARGET}files/usr/bin/sh\n` +
+              `PHP="${TARGET}files/usr/bin/php"\n` +
+              `PHAR="${TARGET}files/usr/${pharRel}"\n` +
+              `if [ "$CCAPP_EXEC" = "loader" ] && [ -z "$LD_PRELOAD" ] && [ -e /system/bin/linker64 ]; then\n` +
+              `  exec /system/bin/linker64 "$PHP" "$PHAR" "$@"\n` +
+              `fi\n` +
+              `exec "$PHP" "$PHAR" "$@"\n`,
+              { mode: 0o755 });
             files.push(pharRel);
             patched++;
           }

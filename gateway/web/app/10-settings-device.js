@@ -114,6 +114,7 @@
       (st.dev ? "" : `<button class="btn sm ghost" data-act="audit">${t("特权命令记录")}</button>`));
     $("priv-auto-row").classList.toggle("hidden", !(wl && st.paired));
     $("priv-auto").checked = !!st.autostart;
+    lastPrivOk = st.state === "ok";
     $("priv-ka-row").classList.toggle("hidden", !!st.dev);
     $("priv-ka-row").style.opacity = st.state === "ok" ? "1" : ".45";
     $("priv-ka").disabled = st.state !== "ok";
@@ -156,6 +157,7 @@
         }).join("");
     } catch (e) { box.textContent = e.message; }
   }
+  let privReqGen = 0, lastPrivOk = false;
   $("priv-actions").addEventListener("click", async (e) => {
     const act = e.target.dataset && e.target.dataset.act;
     if (!act) return;
@@ -168,12 +170,14 @@
     if (act === "repair") { await appPost("/api/app/shz_repair"); return privLater(500, visit); }
     if (act === "activate") { await appPost("/api/app/shz_activate"); return privLater(500, visit); }
     if (act === "request") {
+      const myGen = ++privReqGen;
       const r = await post("/api/priv/request").catch((e2) => ({ message: e2.message }));
+      if (myGen !== privReqGen) return;
       toast(r.message || t("已请求"));
-      // 授权对话框在 Shizuku 那边弹，回来后多刷几次
-      for (let i = 0; i < 10 && setVisible("device", visit); i++) {
+      // 授权对话框在 Shizuku 那边弹，回来后多刷几次（串行防重叠轮询，P2-39）
+      for (let i = 0; i < 10 && myGen === privReqGen && setVisible("device", visit); i++) {
         await new Promise((ok) => setTimeout(ok, 1500));
-        if (!setVisible("device", visit)) break;
+        if (myGen !== privReqGen || !setVisible("device", visit)) break;
         await loadPriv(); if ($("priv-state").classList.contains("ok")) break;
       }
       return;
@@ -528,7 +532,11 @@
     const visit = setVisit;
     const ok = latest("dev");
     return post("/api/app/dev_set", body).then((st) => {
-      if (!st || st.ok === false || !Array.isArray(st.tools)) { toast((st && st.message) || t("保存失败"), true); return devBack(visit); }
+      if (!st || st.ok === false || !Array.isArray(st.tools)) {
+        if (!ok()) return;
+        toast((st && st.message) || t("保存失败"), true);
+        return devBack(visit);
+      }
       if (!ok() || !setVisible("device", visit)) return;
       lastDev = st; devRender(st);
       // 打开设备工具、切读屏模式都要在原生对话框里点头（DeviceTools.set）：提示一下，点完把状态拉回来
@@ -544,7 +552,7 @@
         clearTimeout(devPoll); devPoll = setTimeout(tick, 1500);
       }
     })
-    .catch((e2) => { toast(e2.message, true); devBack(visit); });
+    .catch((e2) => { if (!ok()) return; toast(e2.message, true); devBack(visit); });
   }
   async function loadDev() {
     const visit = setVisit;
@@ -595,14 +603,14 @@
     followUpd(); updRev++; updLater(300);
   });
   $("upd-flavor").addEventListener("change", async (e) => {
-    const v = e.target.value;
+    const v = e.target.value, prev = (lastUpd && lastUpd.flavorPref) || "auto";
     if (v !== "auto" && lastUpd && v !== lastUpd.flavor &&
         !confirm(t("换成 targetSdk {n} 的安装包？\n\n会下载同一版本的另一套安装包（约 14 MB）覆盖安装，对话、设置、工具包都保留。安装时应用会重启一次。", { n: v }))) {
-      e.target.value = (lastUpd && lastUpd.flavorPref) || "auto"; return;
+      e.target.value = prev; return;
     }
     const r = await post("/api/app/upd_set", { flavor: v }).catch((e2) => ({ ok: false, message: e2.message }));
-    if (r.refused) alert(r.message);
-    else if (r.ok === false) toast(r.message, true);
+    if (r.refused) { e.target.value = prev; alert(r.message); }
+    else if (r.ok === false) { e.target.value = prev; toast(r.message, true); }
     followUpd(); loadUpd(true);
   });
   // 存不上（网关回 ok:false 或断了）：开关先退回上次读到的值，再重读（审查 #52 D-05）
@@ -619,26 +627,14 @@
     .then((r) => (r && r.ok === false ? updBack(r.message) : loadUpd(true))).catch((e2) => updBack(e2.message)));
   $("upd-notices")?.addEventListener("change", async (e) => {
     const want = e.target.checked;
-    try {
-      const r = await post("/api/settings", { remoteNotices: want });
-      if (!r || r.ok === false) throw new Error((r && (r.error || r.message)) || t("保存失败"));
-      if (state.settings) state.settings.remoteNotices = want;
-    } catch (e2) {
-      e.target.checked = !want;
-      toast(e2.message || t("保存失败"), true);
-    }
+    const r = await saveSettings({ remoteNotices: want });
+    if (!r) e.target.checked = !want;
   });
   $("upd-ghproxy")?.addEventListener("change", async (e) => {
     const want = e.target.checked;
-    try {
-      const r = await post("/api/settings", { ghProxy: want });
-      if (!r || r.ok === false) throw new Error((r && (r.error || r.message)) || t("保存失败"));
-      if (state.settings) state.settings.ghProxy = want;
-      if (lastUpd && lastUpd.items) loadUpd(true);
-    } catch (e2) {
-      e.target.checked = !want;
-      toast(e2.message || t("保存失败"), true);
-    }
+    const r = await saveSettings({ ghProxy: want });
+    if (!r) e.target.checked = !want;
+    else if (lastUpd && lastUpd.items) loadUpd(true);
   });
   $("upd-channel").addEventListener("change", (e) => {
     // 固定版本要先挑一版：开选单，下拉框先退回原样，挑完 loadUpd 会刷新成「固定 x.y.z」
@@ -663,7 +659,7 @@
       // 关的时候有几步没恢复成：开关留在开着，再点一次关就是重试（GHSA-7wwv）
       if (!on && !r.ok) $("priv-ka").checked = true;
     } finally {
-      if (ck.isConnected) ck.disabled = false;
+      if (ck.isConnected) ck.disabled = !lastPrivOk;
     }
   });
 
@@ -678,7 +674,7 @@
       out.textContent = r.ok ? (on ? t("已打开：特权命令不再逐条确认") : t("✓ 已关闭，恢复逐条确认")) : "✗ " + (r.message || t("失败"));
       await loadPriv();
     } finally {
-      if (ck.isConnected) ck.disabled = false;
+      if (ck.isConnected) ck.disabled = !lastPrivOk;
     }
   });
 
@@ -693,10 +689,12 @@
   let memSeq = 0;
   async function saveMem(patch) {
     const n = ++memSeq;
-    // 只送改了的那一项（网关按字段合并）：带上整份旧快照的话，先关开关、紧接着存白名单，后一个请求会把开关又开回去（审查 S2-04）
+    // 与 saveSettings 共用 saveGen/savePending 守卫，防并发 refreshSettings 把刚改的内存管家设置盖回旧快照（P2-30）
+    saveGen++; savePending++;
     let r;
     try { r = await api("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ memGuard: patch }) }); }
     catch (e) { if (n !== memSeq) e.stale = true; throw e; }
+    finally { savePending--; }
     // 连着存了两次、回执倒着到：只认最后一次的，旧的那份别把界面退回去（审查 #52 S2-04）
     if (n !== memSeq) return r;
     if (r && r.settings) state.settings.memGuard = r.settings.memGuard;

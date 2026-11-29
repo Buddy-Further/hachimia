@@ -346,14 +346,15 @@
     const live = new Set(srv.runs.filter((x) => !x.idle).map((x) => x.sessionId).filter(Boolean));
     const ask = new Set(srv.runs.filter((x) => x.perms && x.perms.length).map((x) => x.sessionId).filter(Boolean));
     const intr = new Set((srv.intr || []).map((x) => x.sessionId).filter(Boolean));
-    // 只剩后台任务在跑的：会话页标「后台任务在跑」、算进「在跑」，侧栏也给个不闪的点，同一口径（#172-4）
-    const idle = new Set(srv.runs.filter((x) => x.idle).map((x) => x.sessionId).filter(Boolean));
+    // 只剩后台任务在跑的（含 ACP 常驻池后台任务）：会话页标「后台任务在跑」、算进「在跑」，侧栏也给个不闪的点，同一口径（#172-4 / P1-36）
+    const acpBg = typeof acpBgActiveSids === "function" ? acpBgActiveSids() : [];
+    const idle = new Set([...srv.runs.filter((x) => x.idle).map((x) => x.sessionId).filter(Boolean), ...acpBg]);
     const dr = draftsElsewhere();
-    // 杂项不进侧栏，在「对话」整页最后一组；但正开着的、置顶的、在跑 / 等确认 / 中断了的照常列出——
+    // 杂项不进侧栏，在「对话」整页最后一组；但正开着的、置顶的、在跑 / 等确认 / 中断了 / 后台任务运行中的照常列出——
     // 被 AI 归进杂项的会话，用户置顶了或正在跑，从侧栏消失只会让人找不着（群反馈：置顶的在跑会话点一下就不见了）
     // 定时任务跑出来的会话同理：在「定时任务」页和「对话」页的定时任务筛选里看，不占侧栏
     const sched = schedSids();
-    const list = sessionsWithLive().filter((x) => (!x.misc && !sched.has(x.id)) || x.pinned || x.id === view.sessionId || live.has(x.id) || ask.has(x.id) || intr.has(x.id));
+    const list = sessionsWithLive().filter((x) => (!x.misc && !sched.has(x.id)) || x.pinned || x.id === view.sessionId || live.has(x.id) || ask.has(x.id) || intr.has(x.id) || idle.has(x.id));
     const d0 = new Date(); d0.setHours(0, 0, 0, 0);
     // 昨天按本地日历往前一天；拿 86400000 减，夏令时切换那天会少 / 多一小时，边界算错（0.6.10 审计 197-5.12）
     const yd = new Date(d0); yd.setDate(yd.getDate() - 1);
@@ -441,13 +442,17 @@
     ];
     // 官方账户：按实际登录状态给「退出登录」或「登录」（接口是官方账户 ≠ 已登录）；状态没问到时先不放
     if (st.keyMode === "login" && acctLogged) items.push("hr", { label: t("退出登录"), icon: SM.logout, danger: true, fn: async () => {
-      if (!confirm(t("退出这台设备上的 Claude 账户登录？"))) return;
+      if (!confirm(t("退出这台设备上的 Google Antigravity 账户登录？"))) return;
       const r = await post("/api/login/logout").catch((e) => ({ ok: false, output: e.message }));
       toast(r.ok ? t("已退出登录") : t("退出失败：{msg}", { msg: r.output || r.message || "" }), !r.ok);
-      // 立刻换成「登录账户」，不用等下一次状态查询（0.6.9 审计 195-G.3）
-      if (r.ok) { acctLogged = false; acctEmail = ""; acctWeek = null; }
-      acctEmailAt = 0;
-      refreshStatus();
+      // 立刻换成「登录账户」并同步清理额度与设置页卡片（0.6.9 审计 195-G.3 / P2-33）
+      if (r.ok) {
+        if (typeof onAcctLoggedOut === "function") onAcctLoggedOut();
+        else { acctLogged = false; acctEmail = ""; acctWeek = null; acctEmailAt = 0; refreshStatus(); }
+      } else {
+        acctEmailAt = 0;
+        refreshStatus();
+      }
     } });
     else if (st.keyMode === "login" && acctLogged === false) items.push("hr", { label: t("登录账户"), icon: SM.swap, fn: () => openPage("settings", "provider") });
     if (st.keyMode === "login") { acctEmailAt = 0; paintAcct(st); }

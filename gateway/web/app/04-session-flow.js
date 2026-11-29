@@ -109,15 +109,19 @@
       // 第三方接口不报窗口、也没设压缩线：没刻度就只报已用量，不画进度（以前整条藏掉，用量也看不到）
       // 新对话清零时收起，别残留上个会话的数
       if (!state.ctxUsed) {
-        $("ctxctx").textContent = ""; ctxFill.style.width = "0%"; ctxBar.style.setProperty("--p", "0%");
-        if (!ctxBar.classList.contains("has-q")) ctxBar.classList.add("hidden");   // 额度速览还挂在这条上就留着
+        $("ctxctx").textContent = phase === "compacting" ? t("压缩中…") : "";
+        ctxFill.style.width = "0%"; ctxBar.style.setProperty("--p", "0%");
+        if (!ctxBar.classList.contains("has-q") && phase !== "compacting") ctxBar.classList.add("hidden");   // 额度速览或压缩中留着
+        else if (phase === "compacting") ctxBar.classList.remove("hidden");
         syncSubCtx();
         if (persist) saveUiState(); return;
       }
       ctxBar.classList.remove("hidden", "warn", "danger");
       ctxFill.style.width = "0%";
       ctxBar.style.setProperty("--p", "0%");
-      $("ctxctx").textContent = t("上下文 {used} · 容量未知", { used: fmtTok(state.ctxUsed) });
+      $("ctxctx").textContent = phase === "compacting"
+        ? `${t("上下文 {used} · 容量未知", { used: fmtTok(state.ctxUsed) })} · ${t("压缩中…")}`
+        : t("上下文 {used} · 容量未知", { used: fmtTok(state.ctxUsed) });
       syncSubCtx();
       if (persist) saveUiState();
       return;
@@ -135,7 +139,9 @@
           : state.ctxUsed >= line && phase === "running"
             ? t("上下文 {used} / 压缩线 {line} · 轮末压缩", { used: fmtTok(state.ctxUsed), line: fmtTok(line) })
             : t("上下文 {used} / 压缩线 {line} · {pct}%", { used: fmtTok(state.ctxUsed), line: fmtTok(line), pct }))
-      : t("上下文 {used} / {total} · {pct}%", { used: fmtTok(state.ctxUsed), total: fmtTok(state.ctxTotal), pct });
+      : (phase === "compacting"
+          ? `${t("上下文 {used} / {total} · {pct}%", { used: fmtTok(state.ctxUsed), total: fmtTok(state.ctxTotal), pct })} · ${t("压缩中…")}`
+          : t("上下文 {used} / {total} · {pct}%", { used: fmtTok(state.ctxUsed), total: fmtTok(state.ctxTotal), pct }));
     syncSubCtx();
     if (persist) saveUiState();
   }
@@ -145,10 +151,11 @@
     if (!el) return;
     const line = ctxLineOf(), scale = line > 0 ? line : (state.ctxTotal || 0), phase = updateCtx._phase || "";
     let c = "";
-    if (scale > 0 && state.ctxUsed > 0) {
+    if (phase === "compacting") {
+      c = t("压缩中…");
+    } else if (scale > 0 && state.ctxUsed > 0) {
       const pct = Math.min(100, Math.round((state.ctxUsed / scale) * 100));
-      c = phase === "compacting" ? t("压缩中…")
-        : (line > 0 && state.ctxUsed >= line && phase === "running") ? t("轮末压缩")
+      c = (line > 0 && state.ctxUsed >= line && phase === "running") ? t("轮末压缩")
         : `${pct}% (${fmtTok(state.ctxUsed)}/${fmtTok(scale)})`;
     } else if (state.ctxUsed > 0) {
       c = fmtTok(state.ctxUsed);
@@ -180,7 +187,7 @@
     const phase = ctxPhaseOf();
     const prev = updateCtx._phase || "";
     if (phase === prev) return;
-    if (line > 0 && (state.ctxUsed >= line || phase === "compacting" || prev === "compacting")) {
+    if (phase === "compacting" || prev === "compacting" || (line > 0 && state.ctxUsed >= line)) {
       updateCtx(null, 0, { persist: false });
     } else {
       updateCtx._phase = phase;
@@ -272,6 +279,10 @@
     statStop();
     statEl.textContent = statLast[view.sessionId] || "";   // 正在跑的话，补发的 run_start 会接着转成实时
     pickViewRun();                     // 换了会话：「本会话在不在跑」要重新算
+    if (typeof setPermChip === "function") {
+      const wantMode = srv.run?.permMode || (state?.settings?.safeMode ? "default" : state?.settings?.permissionMode);
+      if (wantMode) setPermChip(wantMode);
+    }
     if (typeof syncCtxPhase === "function") syncCtxPhase();
     renderRunStrip(); renderPermBar(); // 后台任务条、权限条也按新算出来的这一轮重画：网关不可达时 hello 迟迟不来，不能一直挂着上一个会话的（#178-2）
     renderQueue();                     // 排队条也换成这个会话的：不然看着是 A 的，点清除却删 B 的（审查 #51 第2项）
@@ -338,7 +349,7 @@
   /** 眼前就是一张空白、还没发过东西的新对话（不在项目里、这页没起过一轮、也没有在途的发送） */
   function blankNew() {
     return !view.sessionId && !view.projectId && !view.runIds.size && !view.cids.size && !view.lastRunId
-      && !histEl.querySelector(".msg:not(.welcome)") && !liveEl.querySelector(".msg");
+      && !histEl.querySelector(".msg:not(.welcome), .hist-loading, .hist-err") && !liveEl.querySelector(".msg");
   }
   function newConversation(note) {
     view.userNav = true;   // 空白新对话上点「新对话」也要记：启动窗口里正等着接回上次会话（FIND-003）
@@ -455,6 +466,8 @@
       if (e.status === 404 && initial) {
         // 记着的会话已经不在了（删掉了 / 清过数据）：当新会话处理，回到欢迎页，别挂一条让人摸不着头脑的提示
         view.pendNav = null;
+        histEl.querySelector(".hist-loading")?.remove();
+        if (typeof draftSwap === "function") draftSwap(id, null);
         view.sessionId = null;
         view.title = ""; paintTitle(); renderSessions();   // 标题、侧栏高亮也别还挂着那个会话（审查 #48 S08-04）
         // 会话已经没了：上下文用量、钉住的型号跟着清零，别带进新对话还跨重启保存（0.6.9 审计 196-本地状态.1）
@@ -820,6 +833,7 @@
     if (!s || srv.foreign || document.hidden) return;
     if (typeof s.busBoot !== "string" || !s.busBoot || typeof s.busSeq !== "number") return;
     if (typeof busReplay === "boolean" && busReplay) return;
+    if (typeof busOpenAt === "number" && busOpenAt > 0) return;
     if (!es || es.readyState !== 1) return;
     const cur = typeof lastEventId === "string" ? parseBusCursor(lastEventId) : null;
     if (!cur) return;
@@ -918,7 +932,7 @@
     if (notOpen || stalled) {
       if (stalled && typeof busDropped === "boolean") busDropped = true;
       if (typeof lastBusAt === "number") lastBusAt = Date.now();
-      connectBus(true, stalled ? "stall" : "vis");
+      connectBus(true, "vis");
     }
   });
   // 前台 SSE 活性看门狗 + 活跃轮次周期对账：
@@ -989,6 +1003,26 @@
   // 网关刚为某轮发过 acp-session-switched 提示（旧会话续不上、新建会话续跑）：
   // init 随后就到，凭这个集合抑制一次 detachRun，本轮留在当前视图里（MIG-27）。
   // 集合只记最近 30 个，没等到 init 的过期条目随新登记挤掉。
+  function adoptSwitchedSession(newSid, runId) {
+    if (!newSid) return;
+    const oldSid = view.sessionId || "";
+    view.sessionId = newSid;
+    view.cursor = 0; view.next = null; view.title = ""; view.pendNav = null;
+    if (runId && typeof runSid !== "undefined") runSid.set(runId, newSid);
+    if (runId && typeof srv !== "undefined" && Array.isArray(srv.runs)) {
+      const r = srv.runs.find((x) => x && x.id === runId);
+      if (r) r.sessionId = newSid;
+    }
+    if (typeof syncWindow === "function") syncWindow();
+    if (typeof draftAdopt === "function") draftAdopt(newSid, oldSid);
+    if (typeof adoptPendingModel === "function") adoptPendingModel();
+    if (typeof saveUiState === "function") saveUiState();
+    if (typeof paintTitle === "function") paintTitle();
+    if (typeof refreshSessModel === "function") refreshSessModel();
+    if (typeof renderSessions === "function") renderSessions();
+    if (typeof pickViewRun === "function") pickViewRun();
+    if (typeof renderRunStrip === "function") renderRunStrip();
+  }
   const switchedRuns = new Set();
   // 会话号 → { text, at }：切走期间失败时网关给的错误文案没有别的落点（run_end 只有 failed 标记），
   // 留到下次进入那个会话时补一行；claude 自己写的 is_error 正文仍在历史里，这里只补网关层的（FIND-006）
@@ -1108,9 +1142,9 @@
       case "init": {
         if (!view.runIds.has(ev.runId)) return;
         // 本页已经属于 A，这个 run 却 init 成 B：它是聚合认回来的另一条草稿，从这里摘出去（0.6.9 #191-1）。
-        // 例外：网关刚为这轮发过 acp-session-switched——本轮是新建会话续跑的当前轮，提示已明示，留在当前视图（MIG-27）。
+        // 例外：网关刚为这轮发过 acp-session-switched——本轮是新建会话续跑的当前轮，真正切到新会话（P1-31 / MIG-27）。
         if (view.sessionId && ev.sessionId && ev.sessionId !== view.sessionId) {
-          if (switchedRuns.delete(ev.runId)) { /* 抑制一次摘走，落到下面继续画 init */ }
+          if (switchedRuns.delete(ev.runId)) adoptSwitchedSession(ev.sessionId, ev.runId);
           else return detachRun(ev.runId);
         }
         if (!view.sessionId && ev.sessionId) { view.sessionId = ev.sessionId; draftAdopt(ev.sessionId); adoptPendingModel(); saveUiState(); }
@@ -1126,6 +1160,15 @@
       // 必须经 belongs(ev) 校验归属当前视图，否则并行多会话 / 后台唤醒的 usage 会互相串台把上下文条拉满又弹回。
       case "usage":          if (belongs(ev) && (ev.contextTokens || ev.contextWindow)) liveCtx(ev.contextTokens ?? state.ctxUsed, ev.contextWindow || state.ctxTotal); return;
       case "perm_mode":
+        if (ev.runId) {
+          const hit = srv.runs?.find((r) => r && r.id === ev.runId);
+          if (hit) hit.permMode = ev.mode;
+          if ((srv.run && srv.run.id === ev.runId) || (typeof view !== "undefined" && view.runIds?.has(ev.runId))) {
+            setPermChip(ev.mode);
+          }
+          refreshPlanActs();
+          return;
+        }
         state.settings.permissionMode = ev.mode;
         setPermChip(ev.mode);
         if ($("set-perm")) $("set-perm").value = ev.mode;
@@ -1205,6 +1248,7 @@
 
   function onHello(ev) {
     helloCount++;
+    if (typeof clearBusLag === "function") clearBusLag();
     // 网关重启而 WebView 没刷新时 helloCount>1：boot 变了，按「刚打开」处理被中断的会话，
     // 否则「继续」卡只在会话列表里，眼前这页什么也没有（0.6.9 审计 195 恢复链）
     const bootRestart = helloCount > 1 && !!ev.boot && !!view.gwBoot && ev.boot !== view.gwBoot;
@@ -1255,7 +1299,7 @@
       view.sessionId = sid1;
       if (!sid1) view.runIds.add(ev.run.id);
       saveUiState();
-    } else if ((helloCount === 1 || bootRestart) && !ev.run && !view.sessionId && intrList(ev.interrupted).pop()?.sessionId) {
+    } else if ((helloCount === 1 || bootRestart) && !ev.run && !view.sessionId && !view.userNav && intrList(ev.interrupted).pop()?.sessionId) {
       // 刚打开、上一轮是被系统杀掉的：直接回到最近开始的那个会话，「继续」卡就挂在它底下；其余的在会话列表里标着
       // （最近那轮还没建会话就留在新会话页，「重发」卡在这里）
       const sid1 = intrList(ev.interrupted).pop().sessionId;
@@ -1327,6 +1371,7 @@
     if (typeof srv !== "undefined" && Array.isArray(srv.runs) && srv.runs.some((r) => r && r.id === ev.runId)) {
       srv.runs = srv.runs.filter((r) => r && r.id !== ev.runId);
       if (typeof pickViewRun === "function") pickViewRun();
+      if (typeof syncCtxPhase === "function") syncCtxPhase();
       if (typeof syncInterject === "function") syncInterject();
       if (typeof renderRunStrip === "function") renderRunStrip();
     }
@@ -1342,6 +1387,7 @@
     // 记到这一轮自己的会话头上：正在看的可能是刚认领的另一条草稿（FIND-008）
     if (statRun === ev.runId) { statStop(); statEl.textContent = statLast[ev.sessionId || view.sessionId] || ""; }
     if (ev.sessionId && !view.sessionId && view.runIds.has(ev.runId)) { view.sessionId = ev.sessionId; draftAdopt(ev.sessionId); adoptPendingModel(); saveUiState(); }
+    else if (ev.sessionId && view.sessionId && ev.sessionId !== view.sessionId && view.runIds.has(ev.runId) && switchedRuns.delete(ev.runId)) adoptSwitchedSession(ev.sessionId, ev.runId);
     if (ev.usage?.context_tokens) liveCtx(ev.usage.context_tokens, ev.usage.context_window || state.ctxTotal);
 
     if (ev.localCommand && ev.resultText) {
@@ -1373,7 +1419,7 @@
     if (!stillBusy) {
       if (ev.failed || ev.isError) setStatus(t("失败"), "err");
       else if (cut) setStatus(t("已中断"), "warn");
-      else setStatus(t("就绪"), "ok");
+      else calmStatus(t("就绪"));
     }
     if (rv && !replaying) srSay(ev.failed || ev.isError ? t("回复出错") : cut ? t("已中断") : t("回复完成"));
     trimLive();
@@ -1455,16 +1501,25 @@
     srv.acpBg = s.acpBg && typeof s.acpBg === "object" ? s.acpBg : {};
     if (s.maxParallel) srv.max = s.maxParallel;
     pickViewRun();
-    if (srv.run?.permMode) setPermChip(srv.run.permMode);   // 这一轮实际在用的模式，以网关为准（安全通告 GHSA-2w6p）
+    if (typeof setPermChip === "function") {
+      const wantMode = srv.run?.permMode || (state?.settings?.safeMode ? "default" : state?.settings?.permissionMode);
+      if (wantMode) setPermChip(wantMode);   // 这一轮实际在用的模式，以网关为准（安全通告 GHSA-2w6p）；切离覆盖会话时恢复默认（P1-34）
+    }
     refreshPlanActs();
     const busy = isBusy();
     if (typeof syncCtxPhase === "function") syncCtxPhase();
     syncPlaceholder();
     syncInterject();
     renderQueue();
-    // 别的窗口（或网关那边）已经答掉的，这里也收起来
-    const livePerms = new Set((srv.run?.perms || []).map((p) => p.id));
-    for (const [id, it] of PERMS) if (!it.done && srv.run && it.runId === srv.run.id && !livePerms.has(id) && it.p.at < Date.now() - 1500) permDone(id, "gone");
+    // 别的窗口（或网关那边）已经答掉的，以及网关重启或非当前会话已死轮次遗留的未决确认卡全部清理（P1-33）
+    const liveRunIds = new Set(srv.runs.map((r) => r && r.id).filter(Boolean));
+    const allLivePerms = new Set(srv.runs.flatMap((r) => (r && Array.isArray(r.perms) ? r.perms : [])).map((p) => p && p.id).filter(Boolean));
+    const permCutoff = Date.now() - 1500;
+    const isHelloSnap = s.type === "hello";
+    for (const [id, it] of PERMS) {
+      if (it.done || allLivePerms.has(id)) continue;
+      if ((isHelloSnap && !liveRunIds.has(it.runId)) || (it.p?.at || 0) < permCutoff) permDone(id, "gone");
+    }
     // 网关权威快照里还在等确认、前端却漏收的卡片补画出来；非续传 hello 马上会 resetView + 整轮重放，留到 endReplay 补齐
     if (!(s.type === "hello" && !s.resume)) syncLivePerms();
     const acpBgLen = view.sessionId && Array.isArray(srv.acpBg?.[view.sessionId]) ? srv.acpBg[view.sessionId].length : 0;

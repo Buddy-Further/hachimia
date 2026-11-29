@@ -155,7 +155,8 @@
     const n = GIT.sel.size;
     // 整块重画会换掉说明框：先把写了一半的说明收起来，画完放回去（#146-1：以前点一下全选或看一次对比再回来就没了）
     if ($("git-msg")) GIT.msg = $("git-msg").value;
-    box.innerHTML = `<div class="git-row tiny"><label><input type="checkbox" id="git-all" ${n === s.files.length ? "checked" : ""}> ${t("全选")}</label>
+    box.innerHTML = (s.truncated ? `<div class="tiny" style="padding:6px 4px;color:var(--warn)">${esc(t("改动文件过多，仅显示前 {n} 项", { n: s.files.length }))}</div>` : "") +
+      `<div class="git-row tiny"><label><input type="checkbox" id="git-all" ${n === s.files.length ? "checked" : ""}> ${t("全选")}</label>
         <span style="flex:1"></span><span>${t("点文件看改了哪几行")}</span></div>
       ${s.files.map((f, i) => `<div class="git-row" data-i="${i}">
         <input type="checkbox" data-ck="${i}" ${GIT.sel.has(f.path) ? "checked" : ""}>
@@ -168,7 +169,7 @@
         <textarea id="git-msg" placeholder="${esc(t("提交说明：这次改了什么（必填）"))}"></textarea>
         <div id="git-id" class="hidden"></div>
         <div class="row-actions"><button class="btn sm" id="git-do" ${n ? "" : "disabled"}>${t("提交选中的 {n} 个文件", { n })}</button>
-          <button class="btn ghost sm" id="git-ask">${t("让 Claude 写说明并提交")}</button></div>
+          <button class="btn ghost sm" id="git-ask">${t("让 Antigravity 写说明并提交")}</button></div>
       </div>`;
     const msgEl = box.querySelector("#git-msg");
     msgEl.value = GIT.msg || ""; GIT.msgRoot = GIT.dir;
@@ -302,6 +303,7 @@
   }
   /** 第一次提交：git 要知道署名。填一次，存进全局配置 */
   function gitAskIdentity() {
+    const dir = GIT.dir;
     const box = $("git-id"); box.classList.remove("hidden");
     box.innerHTML = `<div class="tiny">${t("第一次提交要先告诉 git 你的名字和邮箱（写进提交记录，存在本机）。")}</div>
       <input id="git-id-name" placeholder="${esc(t("名字"))}" autocomplete="off"><input id="git-id-mail" placeholder="${esc(t("邮箱"))}" autocomplete="off" inputmode="email">
@@ -311,7 +313,8 @@
       if (b.disabled) return;
       b.disabled = true;
       try { await gpost("identity", { name: $("git-id-name").value, email: $("git-id-mail").value }); }
-      catch (err) { b.disabled = false; return toast(err.message, true); }
+      catch (err) { if (b.isConnected) b.disabled = false; return toast(err.message, true); }
+      if (GIT.dir !== dir) return;
       box.classList.add("hidden");
       gitCommit(true);
     };
@@ -1080,7 +1083,9 @@
     try {
       const r = await api("/api/git/diff?" + new URLSearchParams({ dir: p, file: p }));
       const el = box(); if (!el) return;
-      el.innerHTML = (VW.dirty ? `<div class="tiny">${t("还有没保存的修改；这里对比的是磁盘上的版本和上次提交。")}</div>` : "") + diffHtml(r.diff);
+      el.innerHTML = (VW.dirty ? `<div class="tiny">${t("还有没保存的修改；这里对比的是磁盘上的版本和上次提交。")}</div>` : "")
+        + (r.truncated ? `<div class="tiny" style="color:var(--warn)">${esc(t("差异内容过长，仅显示前一部分"))}</div>` : "")
+        + diffHtml(r.diff);
     } catch (e) { const el = box(); if (el) el.innerHTML = `<div class="tiny">${esc(e.message)}</div>`; }
   }
 
@@ -1405,7 +1410,7 @@
         if (confirm(t("原文件已经不在了（被改名、移动或删除）。\n确定：按原来的名字另存一份\n取消：先不存，修改留在编辑器里"))) return vwSave(true);
         return;
       }
-      if (confirm(t("文件在你打开之后被改过了（可能是 Claude 改的）。\n确定：用你的版本覆盖\n取消：放弃你的修改，重新载入"))) return vwSave(true);
+      if (confirm(t("文件在你打开之后被改过了（可能是 Antigravity 改的）。\n确定：用你的版本覆盖\n取消：放弃你的修改，重新载入"))) return vwSave(true);
       VW.dirty = false;
       draftClear();
       return vwLoadText("edit");

@@ -157,6 +157,7 @@
       else if (act === "login-console") startLogin(p, "enterprise");
       else if (act === "cancel") {
         const mine = $("login-state");
+        stopLoginWatch();
         post("/api/login/cancel")
           .then(() => { if (state.provView === p.id && (!mine || mine === $("login-state"))) renderProvCard(); })
           .catch((err) => { if (state.provView === p.id && (!mine || mine === $("login-state"))) toast((err && err.message) || "?", true); });
@@ -209,8 +210,10 @@
   }
   /** 用量页的额度面板：只有用 Claude 账户登录时才显示，大数字 + 进度条 + 重置时间 */
   async function loadQuota() {
+    const ok = latest("loadQuota");
     let st = null;
     try { st = await api("/api/login/status"); } catch {}
+    if (!ok()) return;
     const box = $("quota-field"), l = st && st.loggedIn !== false && st.limits;
     // 无 5h/周百分比限额（如 Google Antigravity 订阅）时收起旧限额槽，改由下方账本卡片展示真实 token 用量
     box.classList.toggle("hidden", !(st && st.loggedIn && l));
@@ -362,6 +365,13 @@
     };
     state.loginTimer = setTimeout(step, 2000);
   }
+  function onAcctLoggedOut() {
+    if (typeof acctLogged !== "undefined") { acctLogged = false; acctEmail = ""; acctWeek = null; acctEmailAt = 0; }
+    refreshStatus();
+    qbLoad().catch(() => {});
+    loadQuota().catch(() => {});
+    if (state.provView) renderProvCard();
+  }
   async function logout(p) {
     if (logout._busy) return;
     if (!confirm(t("退出这台设备上的 Google Antigravity 账户登录？"))) return;
@@ -369,9 +379,9 @@
     try {
       const r = await post("/api/login/logout").catch((e) => ({ ok: false, output: e.message }));
       toast(r.ok ? t("已退出登录") : t("退出失败：{msg}", { msg: r.output || r.message || "" }), !r.ok);
-      if (state.provView === p.id) renderProvCard();
-      // 退出成功后顶栏 / 用量页的额度要跟着撤掉，不能留着上一个账户的数（195-O.9）
-      if (r.ok) { refreshStatus(); qbLoad(); loadQuota().catch(() => {}); }
+      // 退出成功后顶栏 / 侧栏 / 用量页的账户与额度统一撤掉，不能留着上一个账户的数（195-O.9 / P2-33）
+      if (r.ok) onAcctLoggedOut();
+      else if (state.provView === p.id) renderProvCard();
     } finally { logout._busy = false; }
   }
 
@@ -551,7 +561,7 @@
     el.className = "qcard";
     el.setAttribute("role", "dialog");
     el.setAttribute("aria-label", t("额度速览"));   // 不抢焦点的浮卡，不是模态，不加 aria-modal
-    OV.open(el, { anchor: ctxBar, place: qcPlace, keep: true, onClose: () => { if (qcEl === el) qcEl = null; } });
+    OV.open(el, { anchor: [ctxBar, $("sub-ctx")], place: qcPlace, keep: true, onClose: () => { if (qcEl === el) qcEl = null; } });
     el.addEventListener("click", (e) => {
       const a = e.target.closest("[data-qc]");
       if (!a) return;
@@ -602,16 +612,18 @@
   const usBrief = (id) => { const x = usOther.get(id); if (!x) return ""; const br = x.login ? loginBrief(x.limits) : billBrief(x.bill); return br.text || (x.login ? t("发一条消息后显示") : "—"); };
   async function loadAcctCard(force) {
     if (!$("us-acct")) return;
+    const ok = latest("acctCard");
     const cur = await qbLoad(force);
-    if (curPage !== "usage") return;
+    if (!ok() || curPage !== "usage") return;
     $("us-acct-name").textContent = cur ? cur.name : "";
     $("us-acct-cur").innerHTML = !cur ? "" : cur.login ? loginQuotaOrBill(cur, false)
       : cur.bill ? billRows(cur.bill, { id: cur.id }) : `<div class="tiny">${t("查不到这个接口的额度")}</div>`;
     let list = [];
     try { list = (await api("/api/providers")).providers || []; } catch {}
+    if (!ok() || curPage !== "usage") return;
     // 官方账户先问清登没登录再决定列不列：先列「读取中…」再删掉，行数一变下面的卡片就往上跳（#38）
     const lst = list.some((p) => p.login && p.id !== (cur ? cur.id : state.serverStatus?.provider)) ? await api("/api/login/status").catch(() => null) : null;
-    if (curPage !== "usage") return;
+    if (!ok() || curPage !== "usage") return;
     // 「其他」= 主卡那家以外的：主卡按会话那家算（可能不是全局），这里也按它排，别把会话那家列两遍、全局那家漏掉（#144-1）
     const others = list.filter((p) => p.id !== (cur ? cur.id : state.serverStatus?.provider) && (p.login ? !!(lst && lst.loggedIn) : p.hasKey));
     const box = $("us-acct-others");

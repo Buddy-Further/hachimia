@@ -119,7 +119,7 @@
 
     const list = fsVisible();
     $("fs-count").textContent = arc
-      ? t("{n} 项 · {path}", { n: list.length, path: arc.name + (arc.dir ? " / " + arc.dir : "") }) + (arc.truncated ? " · " + t("只列出前 {n} 项，用过滤找", { n: list.length }) : "")
+      ? t("{n} 项 · {path}", { n: list.length, path: arc.name + (arc.dir ? " / " + arc.dir : "") }) + (arc.truncated ? " · " + t("仅列出前 {n} 项，更多条目请解压后查看", { n: state.fs.entries.length }) : "")
       : t("{n} 项 · {path}", { n: list.length, path: state.fs.path || "" }) + (state.fs.truncated ? " · " + t("只显示了前 1000 项") : "");
     const multi = state.fs.multi;
     $("fs-list").innerHTML = list.length ? list.map((e, i) => `
@@ -400,7 +400,7 @@
       else toast(t("已删除 {n} 项", { n: deleted.size }));
     } finally {
       fsDeleting = false;
-      if (delBtn) delBtn.disabled = false;
+      fsSelectionBar();
     }
   }
   $("fs-del").addEventListener("click", () => { if (state.fs.multi) fsDelete([...state.fs.multi]); });
@@ -468,7 +468,6 @@
   async function arcOpen(path) {
     if (!fsHere()) return;
     state.fs.sel = null;
-    state.fs.qRemote = false;   // 外面那层大目录按网关搜索过：进了包再清过滤词别回头 fsLoad（会把人踢出压缩包）
     const stamp = state.fs.entries.find(e => fullPathOf(e) === path);
     state.fs.arc = { path, name: path.split("/").pop(), dir: "", enc: "auto", password: "", info: null, stamp };
     await arcLoad("");
@@ -500,6 +499,7 @@
     }
     fsPending = () => false;
     fsHere = ok;
+    state.fs.qRemote = false;   // 成功进入压缩包后再清外层远端搜索标记，失败时不破坏外层搜索（P2-33）
     if (stamp) arc.stamp = stamp;
     Object.assign(arc, { dir: r.dir, info: r, truncated: r.truncated });
     state.fs.entries = r.entries;

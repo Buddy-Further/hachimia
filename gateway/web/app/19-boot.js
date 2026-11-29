@@ -229,8 +229,11 @@
         else api("/api/state").then(applyState).catch(() => {});
       } else if (!s.busy) {
         // 官方账户实际没登录（或上次问到时没登）就别再说「就绪」：一发消息就失败（0.6.9 审计 195-G.3）
-        setStatus(needLogin ? t("需要登录账户") : s.ready && s.hasKey ? t("就绪") : s.hasKey ? t("运行时缺失") : t("需要配置密钥"),
-          s.ready && s.hasKey && !needLogin ? "ok" : "warn");
+        if (needLogin) setStatus(t("需要登录账户"), "warn");
+        else if (!s.hasKey) setStatus(t("需要配置密钥"), "warn");
+        else if (!s.ready) setStatus(t("运行时缺失"), "warn");
+        else if (typeof calmStatus === "function") calmStatus(t("就绪"));
+        else setStatus(t("就绪"), "ok");
       }
     } catch (e) {
       if (!ok()) return;
@@ -313,7 +316,7 @@
       let timer = 0, x0 = 0, y0 = 0;
       const stop = () => { clearTimeout(timer); timer = 0; tb.classList.remove("lp"); };
       tb.addEventListener("touchstart", (e) => {
-        if (e.touches.length !== 1) return stop();
+        if (e.touches.length !== 1 || e.target?.closest?.("#sub-ctx")) return stop();
         x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
         tb.classList.add("lp");
         clearTimeout(timer);
@@ -513,18 +516,18 @@
     if (OV.back()) return true;     // 菜单、速览卡、弹层：关最上面那个
     const steps = [
       ["lightbox", () => MO.hide($("lightbox"), "mo-out-fade")],
-      ["set-ov", setBack],             // 设置是模态（z80），盖在右侧窗格上面：先关它，别把底下看不见的窗格关了（审查 V-01）
+      ["set-ov", setBack],             // 设置是模态（z90），盖在浮层与窗格上面：先关它（审查 V-01 / P1-40）
+      ["popup", hidePopup],
+      ["sheet", () => MO.hide($("sheet"), "mo-out-sheet")],
+      ["drawer", closeDrawer],
       ["term-textview", () => $("term-textview").classList.add("hidden")],
       ["browser", closeBrowser],
       ["term", closeTerm],
       ["git", closeGit],
       ["viewer", closeViewer],          // 有未保存修改会先问；选了不丢弃也算处理过，别把界面退到后台
       ["files", closeFiles],
-      ["popup", hidePopup],
-      ["sheet", () => MO.hide($("sheet"), "mo-out-sheet")],
-      ["drawer", closeDrawer],
-      // 项目 / 定时任务的详情：先回列表，再关整页
-      ["pages", () => { if (curPage === "projects" && PJ.cur) { PJ.cur = null; PJ.detail = null; renderProjects(); } else if (curPage === "sched" && SC.cur) { SC.cur = null; SC.detail = null; renderSched(); } else closePage(); }],
+      // 项目 / 定时任务的详情：先回列表，再关整页（项目详情含未保存指令确认，P2-32）
+      ["pages", () => { if (curPage === "projects" && PJ.cur) { if (typeof leaveProjectDetail === "function") leaveProjectDetail(); else { PJ.cur = null; PJ.detail = null; renderProjects(); } } else if (curPage === "sched" && SC.cur) { SC.cur = null; SC.detail = null; renderSched(); } else closePage(); }],
     ];
     // 宽屏：文件 / 查看器 / 终端并排停在右边，先关最近打开的那个，而不是按 z-index；常驻的侧栏不算浮层
     const L = window.CCLayout;
