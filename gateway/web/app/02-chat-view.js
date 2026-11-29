@@ -717,9 +717,9 @@
   const isImgRead = (name, input) => toolVerb(name, input)?.ic === "read" && TOOL_IMG_RE.test(toolPath(input));
   const toolIcon = (ic) => (ic ? `<svg class="tool-ic" viewBox="0 0 24 24" aria-hidden="true">${TOOL_IC[ic]}</svg>` : "");
   // 步骤组标题的一句总结：「读取 10 个文件 · 运行 1 条命令」
-  function stepSummary(list) {
-    const c = { read: 0, edit: 0, shell: 0, search: 0, other: 0 };
-    for (const e of list) { const v = e.block && toolVerb(e.block.name, e.block.input); c[v && v.cat ? v.cat : "other"]++; }
+  //   c 是 ToolGroup 增量维护的分类计数（每步只 ±1）；原来每次 add/changed 都把整组重扫一遍，几百步时是 O(N²)
+  const stepCat = (b) => { const v = b && toolVerb(b.name, b.input); return v && v.cat ? v.cat : "other"; };
+  function stepSummary(c) {
     return [c.read && t("读取 {n} 个文件", { n: c.read }), c.edit && t("修改 {n} 个文件", { n: c.edit }),
       c.shell && t("运行 {n} 条命令", { n: c.shell }), c.search && t("搜索 {n} 次", { n: c.search }),
       c.other && t("其他 {n} 步", { n: c.other })].filter(Boolean).join(" · ");
@@ -1191,6 +1191,9 @@
     el.innerHTML = `<button class="tg-head" type="button"></button><div class="tg-body"></div>`;
     parent.appendChild(el);
     const head = el.firstChild, body = el.lastChild, entries = [], members = [], pinned = new Set(), shown = new Set(), counts = { run: 0, err: 0, unknown: 0, ok: 0, cancel: 0 };
+    const cats = { read: 0, edit: 0, shell: 0, search: 0, other: 0 };
+    // 这一步的分类变了（update 补上名字 / 参数、懒卡实化换了块）才挪计数
+    const recat = (e) => { const c = stepCat(e.block); if (c !== e.cat) { if (e.cat) cats[e.cat]--; cats[c]++; e.cat = c; } };
     const older = document.createElement("button"), newer = document.createElement("button");
     for (const b of [older, newer]) { b.type = "button"; b.className = "ts-older tg-page"; b.hidden = true; body.appendChild(b); }
     let key = "", disposed = false, start = 0, follow = true, drawing = false, batching = false;
@@ -1205,7 +1208,7 @@
         e.mounting = true;
         try { b = realize(e.block, e.box); } finally { e.mounting = false; }
         if (!b) return;
-        e.block = b; b.host = el; b.reveal = () => reveal(e); b.onChange = () => changed(e);
+        e.block = b; b.host = el; b.reveal = () => reveal(e); b.onChange = () => changed(e); recat(e);
         if (b.state !== e.state) { counts[e.state]--; counts[b.state]++; e.state = b.state; if (!batching) summary(); }
       } else if (e.block.el?.parentNode !== e.box) e.box.appendChild(e.block.el);
       return e.box;
@@ -1243,7 +1246,7 @@
       const last = members[n - 1].block;
       const [cls, label] = counts.run ? ["run", t("运行中")] : counts.err ? ["err", t("有失败")] : counts.unknown ? ["unknown", t("状态未知")] : (counts.cancel && !counts.ok) ? ["cancel", t("已取消")] : ["ok", t("完成")];
       const lastDisp = last.dispSummary != null ? last.dispSummary : toolArgDisplay(last.name, last.input, last.summary);
-      const lv = toolVerb(last.name, last.input), sum = stepSummary(members);
+      const lv = toolVerb(last.name, last.input), sum = stepSummary(cats);
       // 收着时：还在跑就预览最后一步（看得出正在干什么），跑完了显示「读取 N 个文件 · 运行 N 条命令」；展开后只留总结
       const html = `<span class="chev">▶</span><span class="tg-count">${esc(t("{n} 个步骤", { n }))}</span>` +
         `<span class="tool-arg">${esc(counts.run || !sum ? (lv ? lv.v() : last.name) + (lastDisp ? " " + lastDisp : "") : sum)}</span>` +
@@ -1314,6 +1317,7 @@
       // replay 会同步汇报子卡/结果；等新卡接管 entry 后由 mount 一次校准，不能重入实化。
       if (disposed || e.mounting) return;
       const state = e.block.state;
+      if (e.cat) recat(e);
       const moved = state !== e.state;
       if (moved) { counts[e.state]--; counts[state]++; e.state = state; }
       const show = e.block.lazy ? e.block.attention : e.block.el?.classList.contains("open") || e.block.el?.querySelector(".tool.open, .tool-peek");
@@ -1354,7 +1358,7 @@
       if (disposed) return;
       disposed = true;
       for (const e of entries) { e.block.onChange = null; e.block.reveal = null; e.block.dispose?.(); e.box?.remove(); }
-      entries.length = members.length = 0; pinned.clear(); shown.clear(); attention.clear(); stash.replaceChildren(); CHAT_BLOCKS.delete(el);
+      entries.length = members.length = 0; for (const k in cats) cats[k] = 0; pinned.clear(); shown.clear(); attention.clear(); stash.replaceChildren(); CHAT_BLOCKS.delete(el);
     };
     function add(m) {
       if (disposed) { m.dispose?.(); return; }
@@ -1364,7 +1368,7 @@
         if (f !== undefined) { el.classList.toggle("open", f); el.classList.toggle("shut", !f); }
       }
       const e = { block: m, state: m.state, box: null, at: entries.length };
-      entries.push(e); members.push(e); counts[m.state]++;
+      entries.push(e); members.push(e); counts[m.state]++; recat(e);
       const bind = (c, path = []) => {
         c.host = el;
         c.reveal = () => {
