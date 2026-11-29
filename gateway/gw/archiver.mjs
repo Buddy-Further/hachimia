@@ -226,7 +226,11 @@ export async function previewEntry(file, entry, { enc, password } = {}) {
   if (e.link) throw Object.assign(new Error("symbolic link"), { status: 400 });
   if (e.size > PREVIEW_MAX) throw Object.assign(new Error("too large to preview"), { status: 413 });
   const st = fs.statSync(file);
-  const key = crypto.createHash("sha1").update(`${file}|${st.size}|${st.mtimeMs}|${st.ino}|${st.ctimeMs}|${want}|${list.encoding || ""}`).digest("hex").slice(0, 20);
+  // 加密条目将口令摘要纳入缓存键，杜绝首人解开后后续无口令或错口令请求直接命中明文缓存（P1-25）
+  const pwTag = (e.enc || list.encrypted || password)
+    ? ("|pw:" + (password != null && password !== "" ? crypto.createHash("sha256").update(String(password)).digest("hex") : "none"))
+    : "";
+  const key = crypto.createHash("sha1").update(`${file}|${st.size}|${st.mtimeMs}|${st.ino}|${st.ctimeMs}|${want}|${list.encoding || ""}${pwTag}`).digest("hex").slice(0, 20);
   const dir = path.join(PREV_DIR(), key), out = path.join(dir, path.basename(want));
   if (fs.existsSync(out)) { const n = new Date(); try { fs.utimesSync(dir, n, n); } catch {} return { path: out, size: fs.statSync(out).size }; }
   if (PREV_INFLIGHT.has(key)) return PREV_INFLIGHT.get(key);
@@ -267,7 +271,8 @@ async function extractOne(file, list, e, out, password) {
       curChild = child;
       if (wsErr || over) return;
       n += d.length;
-      if (n > e.size + 1024 && e.size > 0) {
+      const limit = e.size > 0 ? Math.min(PREVIEW_MAX, e.size + 1024) : PREVIEW_MAX;
+      if (n > limit) {
         over = true;
         try { child.kill("SIGKILL"); } catch {}
         if (outer) try { outer.kill(); } catch {}
@@ -523,7 +528,7 @@ export function startCreate({ items, dest, format, level, password, encryptNames
   const j = newJob("create", { dest });
   (async () => {
     const parent = path.dirname(items[0]);
-    const tmp = path.join(path.dirname(dest), `.cc-pack-${j.id}-` + path.basename(dest));
+    const tmp = path.join(path.dirname(dest), `.cc-pack-${j.id}.tmp`);
     const lv = Math.max(0, Math.min(9, Number.isFinite(+level) ? +level : 5));
     const names = items.map((f) => "./" + path.basename(f));
     const common = ["-y", "-bsp1", "-bso0", "-spd", "-scsUTF-8", ...EXCLUDE_DIRS.map((x) => "-xr!" + x), ...[...SECRET_NAMES].map((x) => "-xr!" + x)];

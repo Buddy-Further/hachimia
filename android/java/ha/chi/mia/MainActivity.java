@@ -772,14 +772,18 @@ public class MainActivity extends Activity {
     }
     /** 收别的应用递来的流：单个最多 4 GB；60 秒没来新数据就关掉输入流（阻塞的 read 随之返回）、算失败；
      *  每写 64 MB 看一眼剩余空间，低于 512 MB 就停（审查 低12）。以前只有空间检查，一个不结束、或极慢的流能一直占着线程和存储（审查 v0.5.20 08-003） */
+    private static long monoMs() {
+        try { return android.os.SystemClock.elapsedRealtime(); }
+        catch (Throwable t) { return System.nanoTime() / 1_000_000L; }
+    }
     static final long SHARE_MAX = 4L << 30;
     static void copyIn(InputStream in, OutputStream o, java.io.File dir) throws java.io.IOException {
-        final java.util.concurrent.atomic.AtomicLong last = new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+        final java.util.concurrent.atomic.AtomicLong last = new java.util.concurrent.atomic.AtomicLong(monoMs());
         final java.util.concurrent.atomic.AtomicBoolean stalled = new java.util.concurrent.atomic.AtomicBoolean(), done = new java.util.concurrent.atomic.AtomicBoolean();
         Thread dog = new Thread(() -> {
             while (!done.get()) {
                 try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
-                if (!done.get() && System.currentTimeMillis() - last.get() > 60_000) { stalled.set(true); try { in.close(); } catch (Exception ignored) {} return; }
+                if (!done.get() && monoMs() - last.get() > 60_000) { stalled.set(true); try { in.close(); } catch (Exception ignored) {} return; }
             }
         }, "share-in-dog");
         dog.setDaemon(true);
@@ -789,7 +793,7 @@ public class MainActivity extends Activity {
             long w = 0, check = 0;
             for (int r; (r = in.read(buf)) >= 0; ) {
                 if (r == 0) continue;
-                last.set(System.currentTimeMillis());
+                last.set(monoMs());
                 o.write(buf, 0, r);
                 if ((w += r) > SHARE_MAX) throw new java.io.IOException(Tr.t("文件超过 4 GB，没收"));
                 if (w < check) continue;
@@ -2235,8 +2239,8 @@ public class MainActivity extends Activity {
         if (!GatewayService.serviceUp()) { android.util.Log.i("hachimia", "界面要用网关，服务不在：拉起来"); GatewayService.start(this); }
         if (!reload || recovering) return;
         // 网关答话、页面却还是取不到（资源缺了、对不上 HMAC）：别一秒一次地重载下去，一分钟最多三次，之后停在等待页
-        long now = System.currentTimeMillis();
-        if (now - recoverAt[0] < 60000) { android.util.Log.w("hachimia", "界面页面一直取不到，不再自动重新载入"); return; }
+        long now = monoMs();
+        if (recoverAt[0] > 0 && now - recoverAt[0] < 60000) { android.util.Log.w("hachimia", "界面页面一直取不到，不再自动重新载入"); return; }
         System.arraycopy(recoverAt, 1, recoverAt, 0, 2); recoverAt[2] = now;
         recovering = true;
         new Thread(() -> {
@@ -2937,8 +2941,13 @@ public class MainActivity extends Activity {
         if (isOwnAuthority(u.getAuthority(), u.getHost(), c.getPackageName())) return true;
         if ("file".equalsIgnoreCase(u.getScheme())) {
             try {
-                String p = new File(u.getPath()).getCanonicalPath(), d = c.getDataDir().getCanonicalPath();
-                return p.equals(d) || p.startsWith(d + File.separator);
+                File cf = new File(u.getPath()).getCanonicalFile();
+                String p = cf.getPath(), pkg = c.getPackageName();
+                if (p.equals("/data/data/" + pkg) || p.startsWith("/data/data/" + pkg + File.separator)) return true;
+                for (File d : new File[]{c.getDataDir(), c.createDeviceProtectedStorageContext().getDataDir()}) {
+                    if (Share.underDir(cf, d)) return true;
+                }
+                return false;
             } catch (Exception e) { return true; }   // 路径解不开的不认
         }
         return false;

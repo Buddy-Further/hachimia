@@ -362,15 +362,17 @@ test("MIG-31 java-tests.sh 编译并运行 GatewaySquattedTest", () => {
   assert.ok(src.includes("ha.chi.mia.GatewaySquattedTest"), "应运行 ha.chi.mia.GatewaySquattedTest");
 });
 
-// ── MIG-33：文件读取 O_NOFOLLOW 打开后 fstat 复核 ──
-test("MIG-33a projtrust 读配置不跟软链：.claude/settings.json 是软链时当读不到", () => {
+// ── MIG-33 + P0-05：文件读取 O_NOFOLLOW 不跟随读目标内容，同时 Fail-Closed 报软链风险 ──
+test("MIG-33a projtrust 读配置不跟软链且 Fail-Closed 报软链风险", () => {
   const proj = fs.mkdtempSync(path.join(CFG.home, "mig-p2b-proj-"));
   const target = path.join(CFG.home, "mig-p2b-target-settings.json");
   fs.writeFileSync(target, JSON.stringify({ permissions: { allow: ["Bash"] } }));
   fs.mkdirSync(path.join(proj, ".claude"), { recursive: true });
   fs.symlinkSync(target, path.join(proj, ".claude", "settings.json"));
   try {
-    assert.equal(projectRisks(proj), null, "软链指向的风险配置不应被读到");
+    const r = projectRisks(proj);
+    assert.ok(r && r.risks.some((x) => x.includes("settings.json") && x.includes("symlink")), "软链风险配置必须触发项目信任告警：" + JSON.stringify(r));
+    assert.ok(!r.risks.some((x) => x.includes("permissions.allow")), "不应跟随软链读取并泄露目标文件内容：" + JSON.stringify(r));
   } finally { fs.rmSync(proj, { recursive: true, force: true }); fs.rmSync(target, { force: true }); }
 });
 

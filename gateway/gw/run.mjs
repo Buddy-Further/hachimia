@@ -4,7 +4,7 @@ import { CFG, LAST_LANG, PATHS, log, tr, tz, permModeAction } from "./config.mjs
 import { SETTINGS, capList, settingsDiskCheck } from "./settings-store.mjs";
 import { PERM_MODES, PROVIDER, acpAuthType, hasAcpKeyChannel, isLegacyRetiredProvider, keyOf, noteTokenDelta, providerById, providersDiskCheck } from "./providers.mjs";
 import { compactLineOf, defaultAcpCompactLine, effortLevelsOf, fetchModels, learnWindow, modelsCached, normEffort } from "./models.mjs";
-import { agyEnv, currentModelInfo, safeModePerm, syncAgySettings } from "./claude.mjs";
+import { agyEnv, currentModelInfo, safeMode, safeModePerm, syncAgySettings } from "./claude.mjs";
 import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpToolAllowed, isAcpToolDisallowed, runAcpTurn, stopAcpBgTask } from "./acp.mjs";
 import { refreshAgyQuotaSoon } from "./login.mjs";
 import { expandCustomCommand } from "./commands.mjs";
@@ -219,6 +219,13 @@ function activeRunStarts(excludeRunId) {
 async function checkUcAndLeftovers(run, emit) {
   // agy 直接读取全部用户级配置（不再经 sealPrepare / --setting-sources "" 隔离），发行版亦须全量核查 userconf
   const ucp = ucPending(null);
+  if (ucp?.error) {
+    const msg = tr(LAST_LANG, tz("核查用户级配置失败，这一轮没有启动：{msg}", { msg: ucp.message || "I/O" }));
+    log(`⚠️ [用户配置] 扫描异常，拦截本轮：${ucp.message || "I/O"}`);
+    emit({ type: "error", message: msg });
+    endRun(run, { failed: true, finalText: msg });
+    return true;
+  }
   const procs = leftoverProcs(activeRunStarts(run.id));
   if (!ucp && !procs.length) return false;
   if (run.unattended || run.auto) {
@@ -547,10 +554,12 @@ export async function startRun(item) {
   const disallowed = capList([...(SETTINGS.disallowedTools || []), ...(Array.isArray(item.disallowedTools) ? item.disallowedTools : [])], 400, 512, 8192);
   const addDirsList = collectAddDirs(cwd, item, P);
 
-  // C-01：内置设备工具接入 ACP mcpServers（targetSdk 36 下经 linker64 + gwNode 拉起）
+  // C-01 + P0-03：内置设备工具接入 ACP mcpServers（安全模式下暂停注入）
   const acpMcpServers = [];
-  const devMcpEntry = deviceMcpAcpServer(process.env);
-  if (devMcpEntry && (await privCall({ op: "dev_status" }, 3000)).on) acpMcpServers.push(devMcpEntry);
+  if (!safeMode()) {
+    const devMcpEntry = deviceMcpAcpServer(process.env);
+    if (devMcpEntry && (await privCall({ op: "dev_status" }, 3000)).on) acpMcpServers.push(devMcpEntry);
+  }
   if (run.aborted) { log("⏹ 查设备工具时停止"); return endRun(run, { durationMs: 0 }); }
 
   const sealGate = prepareSealAndUc(run, cwd, P, emit);
@@ -607,7 +616,7 @@ export async function startRun(item) {
     const cleanMsg = neutralizeMarkers(message);
     let isSpoofed = cleanMsg !== message;
     displayMsg = cleanMsg;
-    const cmdExp = expandCustomCommand(cleanMsg, cwd);
+    const cmdExp = safeMode() ? { expanded: false, text: cleanMsg } : expandCustomCommand(cleanMsg, cwd);
     if (cmdExp.expanded) {
       log(`⌘ 展开常用指令 /${cmdExp.name}`);
       isSlashCmd = false;
@@ -700,9 +709,20 @@ export async function startRun(item) {
     onBgChange: () => publishState(),
     onBgWake: ({ sessionId: sid, tasks }) => {
       if (!sid || runOfSession(sid)) return;
+      // P0-02：无人值守 / 定时任务不走后台补唤醒，避免脱离预算、超时与工具白名单隔离
+      if (run.unattended || run.sched) {
+        log(`[agy-acp idle] 无人值守/定时轮次跳过后台补唤醒（${String(sid).slice(0, 8)}）`);
+        return;
+      }
       if (QUEUE.some((q) => !q.held && sidForItem(q) === sid)) return;
       const ids = (tasks || []).map((t) => String(t.id || "").split("/").pop()).filter(Boolean).join(", ");
       const wakeMsg = `<task-notification>Background shell task completed${ids ? ` (${ids})` : ""}. Please inspect the task result and continue.</task-notification>`;
+      // P0-02：唤醒时动态按当前生效的全局/项目权限与安全模式收敛（取更严者），不沿用过期 bypassPermissions，并继承受限字段
+      const livePdef = projectDefaults(item.projectId ? projectById(item.projectId) : projectOfDir(cwd));
+      const livePerm = safeModePerm(livePdef.perm || SETTINGS.permissionMode || "default");
+      const origPerm = safeModePerm(run.permMode || permMode || "default");
+      const rank = { dontAsk: 0, plan: 1, default: 2, acceptEdits: 3, auto: 4, bypassPermissions: 5 };
+      const wakePerm = (rank[livePerm] ?? 2) <= (rank[origPerm] ?? 2) ? livePerm : origPerm;
       enqueue({
         message: wakeMsg,
         sessionId: sid,
@@ -712,8 +732,11 @@ export async function startRun(item) {
         provider: P.id,
         model: model || null,
         effort: effort || null,
-        permissionMode: run.permMode || SETTINGS.permissionMode || permMode,
+        permissionMode: wakePerm,
         projectId: item.projectId || null,
+        ...(allowed.length ? { allowedTools: [...allowed] } : {}),
+        ...(disallowed.length ? { disallowedTools: [...disallowed] } : {}),
+        ...(item.timeoutMs > 0 ? { timeoutMs: item.timeoutMs } : {}),
       });
     },
     onSessionFileReady: (sid) => {
@@ -731,7 +754,7 @@ export async function startRun(item) {
       const isHuman = HUMAN_TOOLS.has(tool);
       if (run.unattended || run.auto) {
         if (!guard && !isHuman) {
-          if (run.auto === "bg" && run.permMode === "bypassPermissions") return { behavior: "allow" };
+          if (run.auto === "bg" && !safeMode() && !allowed.length && !disallowed.length && run.permMode === "bypassPermissions") return { behavior: "allow" };
           if (run.unattended && allowed.length && (isAcpToolAllowed(tool, kind, allowed) || (rawName && isAcpToolAllowed(rawName, kind, allowed)))) {
             return { behavior: "allow" };
           }

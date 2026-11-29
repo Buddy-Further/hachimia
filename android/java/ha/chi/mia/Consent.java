@@ -48,6 +48,7 @@ final class Consent {
     /** 等着弹锁屏验证去签名的（只由 grant 放进来，外面没法塞） */
     private static final ArrayDeque<String[]> PENDING = new ArrayDeque<>();
     private static final Object LOCK = new Object();
+    private static final Object KS_LOCK = new Object();
     /** Google 硬件密钥认证根的公钥（SubjectPublicKeyInfo 的 SHA-256）：RSA 老根，和 2025 年起的 EC P-384 根。
      *  取自 https://android.googleapis.com/attestation/root（11-04） */
     static final java.util.Set<String> ROOTS = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -144,13 +145,37 @@ final class Consent {
         }
     }
 
+    private static void deleteKeyEntry(String name) {
+        synchronized (KS_LOCK) {
+            try { KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null); ks.deleteEntry(ALIAS + name); }
+            catch (Exception e) { Log.w(TAG, "删钥匙失败 " + name, e); }
+        }
+    }
+
     private static void dropSaved(Context c, String name) {
         BAD_SIG.remove(name);
         SharedPreferences p = sp(c);
-        if (!p.contains("v." + name) && !p.contains("s." + name)) return;   // 本就没存档：主线程 showWeb() 不白做 commit + KeyStore IPC
-        p.edit().remove("v." + name).remove("s." + name).commit();
-        try { KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null); ks.deleteEntry(ALIAS + name); }
-        catch (Exception e) { Log.w(TAG, "删钥匙失败 " + name, e); }
+        if (p.contains("v." + name) || p.contains("s." + name)) {
+            p.edit().remove("v." + name).remove("s." + name).commit();
+        }
+        // P1-03：不得因为同 UID 可改写的 consent.xml 缺失而跳过 KeyStore.deleteEntry，防止撤销后写回旧 xml 重放复权；
+        // 主线程（如 showWeb()）转交后台线程删钥匙并二次确认未被重新 grant，避免阻塞 UI。
+        boolean onMain = false;
+        try { onMain = android.os.Looper.myLooper() == android.os.Looper.getMainLooper(); } catch (Throwable ignored) {}
+        if (onMain) {
+            new Thread(() -> {
+                synchronized (KS_LOCK) {
+                    synchronized (LOCK) {
+                        if (MEM.containsKey(name)) return;
+                        for (String[] q : PENDING) if (name.equals(q[0])) return;
+                    }
+                    try { KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null); ks.deleteEntry(ALIAS + name); }
+                    catch (Exception e) { Log.w(TAG, "删钥匙失败 " + name, e); }
+                }
+            }, "consent-drop").start();
+        } else {
+            deleteKeyEntry(name);
+        }
     }
 
     /** 老版本明文存的开关：一律不认（就是审查说的能被伪造的那份），删掉。返回删掉了几项，给更新说明 / 日志用 */
@@ -201,20 +226,23 @@ final class Consent {
         new Thread(() -> {
             final Signature s;
             try {
-                KeyPairGenerator g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
-                g.initialize(new KeyGenParameterSpec.Builder(ALIAS + name, KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY)
-                    .setDigests(KeyProperties.DIGEST_SHA256)
-                    .setUserAuthenticationRequired(true)
-                    .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG | KeyProperties.AUTH_DEVICE_CREDENTIAL)
-                    .setInvalidatedByBiometricEnrollment(false)
-                    .setAttestationChallenge(challenge(a, name, value))
-                    .build());
-                PrivateKey k = g.generateKeyPair().getPrivate();
-                KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
-                if (attested(a, ks, name, value) == null) {
-                    try { ks.deleteEntry(ALIAS + name); } catch (Exception ignored) {}
-                    a.runOnUiThread(() -> done(a, Tr.f("这台设备做不了硬件密钥认证，「{0}」只在这次运行有效", label(name, value))));
-                    return;
+                PrivateKey k;
+                synchronized (KS_LOCK) {
+                    KeyPairGenerator g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
+                    g.initialize(new KeyGenParameterSpec.Builder(ALIAS + name, KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY)
+                        .setDigests(KeyProperties.DIGEST_SHA256)
+                        .setUserAuthenticationRequired(true)
+                        .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG | KeyProperties.AUTH_DEVICE_CREDENTIAL)
+                        .setInvalidatedByBiometricEnrollment(false)
+                        .setAttestationChallenge(challenge(a, name, value))
+                        .build());
+                    k = g.generateKeyPair().getPrivate();
+                    KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
+                    if (attested(a, ks, name, value) == null) {
+                        try { ks.deleteEntry(ALIAS + name); } catch (Exception ignored) {}
+                        a.runOnUiThread(() -> done(a, Tr.f("这台设备做不了硬件密钥认证，「{0}」只在这次运行有效", label(name, value))));
+                        return;
+                    }
                 }
                 s = Signature.getInstance("SHA256withECDSA");
                 s.initSign(k);
@@ -224,7 +252,17 @@ final class Consent {
                 return;
             }
             a.runOnUiThread(() -> {
-                if (a.isDestroyed() || a.isFinishing()) { synchronized (LOCK) { running = false; } return; }
+                if (a.isDestroyed() || a.isFinishing()) {
+                    synchronized (LOCK) {
+                        // P2-04：生成密钥期间 Activity 旋转/重建，将未完成的持久化任务放回队首等待新 Activity 恢复弹框
+                        if (value.equals(MEM.get(name))) {
+                            PENDING.removeIf((x) -> x[0].equals(name));
+                            PENDING.addFirst(job);
+                        }
+                        running = false;
+                    }
+                    return;
+                }
                 BiometricPrompt bp = new BiometricPrompt.Builder(a)
                     .setTitle(Tr.t("用锁屏验证保存这项设置"))
                     .setSubtitle(label(name, value))

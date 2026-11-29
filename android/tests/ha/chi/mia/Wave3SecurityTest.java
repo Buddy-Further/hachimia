@@ -127,10 +127,21 @@ public final class Wave3SecurityTest {
             check("4.4 " + op + " requires foreground", Priv.hostOpGateError(op, true, false) != null);
             check("4.4 " + op + " allowed for gateway in foreground", Priv.hostOpGateError(op, true, true) == null);
         }
-        for (String op : new String[]{"upd_apply", "upd_verify", "upd_repair", "keepalive", "shz_install", "shz_autostart", "shz_repair", "notify_set"}) {
+        for (String op : new String[]{"upd_apply", "upd_verify", "upd_repair", "keepalive", "shz_install", "shz_autostart", "shz_repair", "shz_pair", "open_app_settings", "notify_settings", "a11y_settings", "open_manager", "notify_set"}) {
             check("4.4 " + op + " requires gateway", Priv.hostOpGateError(op, false, true) != null);
             check("4.4 " + op + " allowed for gateway even in background (reconcile)", Priv.hostOpGateError(op, true, false) == null);
         }
+        // P1-02：多参 sh -c 不得隐藏额外参数绕过自保护
+        String[] extraArgv = { "/system/bin/sh", "-c", "pm uninstall $1", "_", "ha.chi.mia" };
+        check("P1-02 execDisplayText shows extra args", Priv.execDisplayText(extraArgv, null).contains("ha.chi.mia"));
+        String chk = Priv.execCheckText(extraArgv, null);
+        check("P1-02 execCheckText triggers touchesSelf", PrivRules.touchesSelf(chk, "ha.chi.mia"));
+        check("P1-02 execCheckText triggers namesSelf", PrivRules.namesSelf(chk, "ha.chi.mia"));
+        eq("P1-02 simple 3-arg sh -c still abbreviated", Priv.execDisplayText(new String[]{ "/system/bin/sh", "-c", "ls /sdcard" }, null), "ls /sdcard");
+        // P2-08：Share.secret 对齐 .gemini 敏感文件
+        check("P2-08 Share.secret catches .gemini/settings.local.json", Share.secret(new File("/home/.gemini/settings.local.json")));
+        check("P2-08 Share.secret catches google_accounts.json", Share.secret(new File("/home/.gemini/antigravity-cli/google_accounts.json")));
+        check("P2-08 Share.secret catches accounts/", Share.secret(new File("/home/.gemini/antigravity-cli/accounts/u1.json")));
         check("4.4 dev:share_file requires ask", Priv.devToolRequiresAsk("share_file"));
         check("4.4 dev:open requires ask", Priv.devToolRequiresAsk("open"));
         check("4.4 dev:clipboard_read requires ask", Priv.devToolRequiresAsk("clipboard_read"));

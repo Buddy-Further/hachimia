@@ -25,6 +25,7 @@ import { noteAuthTier } from "./login.mjs";
 import { acpAgentSpawn, acpAgentDone, acpAgentMsg, acpAgentMsgOk, acpAgentResume } from "./agents.mjs";
 import { nowTicks, procStart } from "./leftover.mjs";
 import { checkSession, sealSession, sessionAnchor } from "./integrity.mjs";
+import { safeMode } from "./claude.mjs";
 import { judge } from "../guard/cc-guard.mjs";
 
 export const ACP_PROTOCOL_VERSION = 1;
@@ -883,23 +884,54 @@ export function abortAcpIdleBurst(idOrSid = null) {
   return stopped;
 }
 
-/** 全局切权限模式时同步更新 ACP 池中所有空闲项的 permMode（保证空闲期权限回调立即生效，
- *  不改 appliedPermMode，从而下次复用时若与服务端模式不符会自动 applyMode，C-02） */
-export function setAcpPoolPermMode(mode) {
+/** 全局切权限模式或开启安全模式时同步更新 ACP 池中所有项的 permMode：
+ *  - 带 --dangerously-skip-permissions 启动的常驻 worker 在 agy 内部锁定为 always-proceed，
+ *    降权时无论是否处于 idleBurstActive 都立即回收（busy 时标记释放即关）；
+ *  - 受限（unattended / sched / allowedTools）池项绝不提权；
+ *  - 不改非 idleBurst 项的 appliedPermMode，从而下次复用若与服务端模式不符会自动 applyMode（C-02 + P0-01）。 */
+export function setAcpPoolPermMode(mode, { clampOnly = false } = {}) {
   if (!mode) return 0;
+  const isPermissive = (m) => m === "bypassPermissions" || m === "acceptEdits" || m === "auto";
   let n = 0;
   for (const [sid, e] of [...ACP_POOL.entries()]) {
-    if (e && !e.busy && !e.idleBurstActive && !e.idleRun) {
-      // 以 --dangerously-skip-permissions 冷启动的常驻 worker 在 agy 内部锁定为 always-proceed，
-      // 仅靠 session/set_mode 无法降权；切离 bypassPermissions 时立即回收该空闲进程，下轮按新权限冷启恢复。
-      if (e.spawnedSkipPerms && mode !== "bypassPermissions") {
-        closeAcpSession(sid);
+    if (!e) continue;
+    const isRestricted = !!(e.restrictedRun || e.unattended || e.sched || (Array.isArray(e.allowedTools) && e.allowedTools.length > 0));
+    if (e.spawnedSkipPerms && mode !== "bypassPermissions") {
+      if (e.busy) {
+        e.forceCloseOnRelease = true;
         n++;
         continue;
       }
-      e.permMode = mode;
+      // 空闲或正在 idleBurst：立即中断并销毁常驻进程，禁止 --dangerously-skip-permissions 绕过降权
+      if (e.idleBurstActive || e.idleRun) {
+        try { e.client?.notify("session/cancel", { sessionId: sid }); } catch {}
+        try { e.flushIdle?.(true, { aborted: true }); } catch {}
+      }
+      closeAcpSession(sid, { immediate: true });
       n++;
+      continue;
     }
+    if (e.busy) continue;
+    if (clampOnly) {
+      if (!isPermissive(e.permMode)) continue;
+      e.permMode = "default";
+      if (e.idleRun) e.idleRun.permMode = "default";
+      if ((e.idleBurstActive || e.idleRun) && e.client && !e.client.closed) {
+        const modeId = mapUiModeToAcp("default", e.modes?.availableModes);
+        if (modeId) e.client.request("session/set_mode", { sessionId: sid, modeId }, 5000).then(() => { e.appliedPermMode = "default"; }).catch(() => {});
+      }
+      n++;
+      continue;
+    }
+    if (isRestricted && isPermissive(mode)) continue;
+    e.permMode = mode;
+    if (e.idleRun) e.idleRun.permMode = mode;
+    if ((e.idleBurstActive || e.idleRun) && e.client && !e.client.closed) {
+      const targetSrv = isRestricted && isPermissive(mode) ? "default" : mode;
+      const modeId = mapUiModeToAcp(targetSrv, e.modes?.availableModes);
+      if (modeId) e.client.request("session/set_mode", { sessionId: sid, modeId }, 5000).then(() => { e.appliedPermMode = targetSrv; }).catch(() => {});
+    }
+    n++;
   }
   return n;
 }
@@ -3628,22 +3660,23 @@ export async function runAcpTurn({
   };
   let activeSessionId = sessionId || null;
   let pendingPermCount = 0;
-  // W3-F1：若 disallowedTools 禁止了写文件或命令执行（如只读定时任务），只钳制发往服务端的权限模式，
-  // 绝不篡改本地 permMode / state.permMode / run.permMode，确保未禁用工具仍按原模式放行且界面徽标不变。
-  const restrictMode = Array.isArray(disallowedTools) && disallowedTools.some((t) => {
-    const g = acpToolGroups(t, "");
-    return g.has("__write_edit__") || g.has("__exec__");
-  });
-  const serverModeOf = (m) => (restrictMode && (m === "bypassPermissions" || m === "acceptEdits")) ? "default" : m;
-  const extraDirs = Array.isArray(addDirs) ? addDirs.filter((d) => typeof d === "string" && d.trim()) : [];
-  // agy 1.5.13 服务端无 bypassPermissions mode（accept-edits 仅豁免工作区内写文件，非白名单 run_command 仍走 policyguardian 确认甚至静默取消）；
-  // 在纯全部放行且无任何 disallowedTools 限制时，向 agy acp 注入 --dangerously-skip-permissions（仅写内存 settingsProvider，不落盘），
-  // 同时通过 --add-dir 传入附加目录（与 session/* 的 additionalDirectories 双保险对齐）。
+  // W3-F1 + P0-01：若 disallowedTools 禁止了写文件/命令执行，或本轮是无人值守/定时/带工具白名单的受限轮次，
+  // 发往服务端的权限模式一律钳制为 "default"，确保工具确认回到客户端按白/黑名单精细裁决；
+  // 绝不篡改非受限轮次的本地 permMode，保证未禁用工具仍按原模式放行且界面徽标不变。
   const isDefaultAgyArgs = Array.isArray(args) && args[0] === "acp";
   const hasDisallowed = Array.isArray(disallowedTools) && disallowedTools.length > 0;
   const hasAllowed = Array.isArray(allowedTools) && allowedTools.length > 0;
-  const restrictedRun = !!(run?.unattended || (run?.auto && run.auto !== "bg") || hasAllowed);
-  const useSkipPermsFlag = isDefaultAgyArgs && permMode === "bypassPermissions" && !restrictMode && !hasDisallowed && !restrictedRun;
+  const restrictedRun = !!(run?.unattended || run?.sched || (run?.auto && run.auto !== "bg") || hasAllowed);
+  const restrictMode = !!(restrictedRun || (hasDisallowed && disallowedTools.some((t) => {
+    const g = acpToolGroups(t, "");
+    return g.has("__write_edit__") || g.has("__exec__");
+  })));
+  const serverModeOf = (m) => (restrictMode && (m === "bypassPermissions" || m === "acceptEdits" || m === "auto")) ? "default" : m;
+  const extraDirs = Array.isArray(addDirs) ? addDirs.filter((d) => typeof d === "string" && d.trim()) : [];
+  // agy 1.5.13 服务端无 bypassPermissions mode（accept-edits 仅豁免工作区内写文件，非白名单 run_command 仍走 policyguardian 确认甚至静默取消）；
+  // 在纯全部放行、非安全模式且无任何受限策略时，向 agy acp 注入 --dangerously-skip-permissions（仅写内存 settingsProvider，不落盘），
+  // 同时通过 --add-dir 传入附加目录（与 session/* 的 additionalDirectories 双保险对齐）。
+  const useSkipPermsFlag = isDefaultAgyArgs && !safeMode() && permMode === "bypassPermissions" && !restrictMode && !hasDisallowed && !restrictedRun;
   const effectiveArgs = isDefaultAgyArgs
     ? [
         ...args,
@@ -3652,7 +3685,7 @@ export async function runAcpTurn({
       ]
     : args;
   let skipPermsDowngraded = false;
-  const pKey = poolKey({ bin, args: effectiveArgs, cwd, authType, apiKey, env, extraEnv, extraModels, addDirs: extraDirs, mcpServers });
+  const pKey = poolKey({ bin, args: effectiveArgs, cwd, authType, apiKey, env, extraEnv, extraModels, addDirs: extraDirs, mcpServers, safeMode: safeMode() });
 
   const isBenignStderr = (line) => /logging before google\.Init:.*Initialized Android local timezone/i.test(line);
   const makeHandlers = () => ({
@@ -3694,7 +3727,7 @@ export async function runAcpTurn({
         const guardHit = judge(guardPair.tool, guardPair.input);
         const isHumanTool = isAcpHumanTool(toolTitle, toolRaw, rawTitle);
 
-        if (!restrictedRun && (state.permMode === "bypassPermissions" || permMode === "bypassPermissions") && !isHumanTool && !guardHit && allowOpt) {
+        if (!restrictedRun && !safeMode() && (state.permMode === "bypassPermissions" || permMode === "bypassPermissions") && !isHumanTool && !guardHit && allowOpt) {
           log(`[agy-acp] 权限自动放行: ${toolTitle} -> ${allowOpt.optionId}`);
           return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
         }
@@ -4778,7 +4811,7 @@ export async function runAcpTurn({
       ...(state.usage ? { usage: state.usage } : {}),
     });
 
-    canKeep = keepAlive && !client.closed && !!activeSessionId && !skipPermsDowngraded;
+    canKeep = keepAlive && !client.closed && !!activeSessionId && !skipPermsDowngraded && !poolEntry?.forceCloseOnRelease;
 
     return {
       ok: true,
@@ -4856,6 +4889,11 @@ export async function runAcpTurn({
       entry.appliedPermMode = effectivePermMode;
       entry.spawnedSkipPerms = reused ? !!poolEntry?.spawnedSkipPerms : useSkipPermsFlag;
       entry.disallowedTools = Array.isArray(disallowedTools) ? [...disallowedTools] : [];
+      entry.allowedTools = Array.isArray(allowedTools) ? [...allowedTools] : [];
+      entry.restrictedRun = !!restrictedRun;
+      entry.unattended = !!run?.unattended;
+      entry.sched = !!run?.sched;
+      entry.forceCloseOnRelease = false;
       entry.knownToolIds = state.knownToolIds;
       entry.replayMessageIds = state.replayMessageIds || entry.replayMessageIds || null;
       entry.lastUsage = state.usage || entry.lastUsage || null;
@@ -5620,7 +5658,9 @@ export async function runAcpTurn({
             const toolTitle = rawTitle || Object.keys(tcInput).length ? resolveAcpToolName(params.toolCall, tcInput) : "Antigravity Tool";
             const toolRaw = params?.toolCall?.name || "";
             const toolKind = params?.toolCall?.kind || "";
-            if (isAcpToolDisallowed(toolTitle, toolKind, entry.disallowedTools) || (toolRaw && isAcpToolDisallowed(toolRaw, toolKind, entry.disallowedTools))) {
+            if (isAcpToolDisallowed(toolTitle, toolKind, entry.disallowedTools)
+              || (rawTitle && rawTitle !== toolTitle && isAcpToolDisallowed(rawTitle, toolKind, entry.disallowedTools))
+              || (toolRaw && isAcpToolDisallowed(toolRaw, toolKind, entry.disallowedTools))) {
               return rejectOpt
                 ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } }
                 : { outcome: { outcome: "cancelled" } };
@@ -5631,7 +5671,17 @@ export async function runAcpTurn({
                 ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } }
                 : { outcome: { outcome: "cancelled" } };
             }
-            if (entry.permMode === "bypassPermissions" && allowOpt) {
+            if (entry.restrictedRun || entry.unattended || entry.sched || (Array.isArray(entry.allowedTools) && entry.allowedTools.length > 0)) {
+              if (!safeMode() && entry.unattended && Array.isArray(entry.allowedTools) && entry.allowedTools.length > 0 && allowOpt
+                && (isAcpToolAllowed(toolTitle, toolKind, entry.allowedTools)
+                  || (toolRaw && isAcpToolAllowed(toolRaw, toolKind, entry.allowedTools)))) {
+                return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
+              }
+              return rejectOpt
+                ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } }
+                : { outcome: { outcome: "cancelled" } };
+            }
+            if (!safeMode() && entry.permMode === "bypassPermissions" && allowOpt) {
               return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
             }
             return { outcome: { outcome: "cancelled" } };

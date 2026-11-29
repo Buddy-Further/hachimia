@@ -140,12 +140,12 @@ test("P1 acp.mjs createAcpClient.close() 立刻 reject 在途 RPC，不挂死锁
   try { process.kill(c.child.pid, "SIGKILL"); } catch {}
 });
 
-test("P1 acp.mjs restrictedRun (autocompact/unattended/allowedTools) 不注入 --dangerously-skip-permissions 且不绕过 askPermission", () => {
+test("P1 acp.mjs restrictedRun (autocompact/unattended/sched/allowedTools) 不注入 --dangerously-skip-permissions 且不绕过 askPermission", () => {
   const src = fs.readFileSync(path.join(ROOT, "gateway/gw/acp.mjs"), "utf8");
   assert.match(src, /const hasAllowed = Array\.isArray\(allowedTools\) && allowedTools\.length > 0;/);
-  assert.match(src, /const restrictedRun = !!\(run\?\.unattended \|\| \(run\?\.auto && run\.auto !== "bg"\) \|\| hasAllowed\);/);
-  assert.match(src, /useSkipPermsFlag = isDefaultAgyArgs && permMode === "bypassPermissions" && !restrictMode && !hasDisallowed && !restrictedRun;/);
-  assert.match(src, /if \(!restrictedRun && \(state\.permMode === "bypassPermissions" \|\| permMode === "bypassPermissions"\)/);
+  assert.match(src, /const restrictedRun = !!\(run\?\.unattended \|\| run\?\.sched \|\| \(run\?\.auto && run\.auto !== "bg"\) \|\| hasAllowed\);/);
+  assert.match(src, /useSkipPermsFlag = isDefaultAgyArgs && !safeMode\(\) && permMode === "bypassPermissions" && !restrictMode && !hasDisallowed && !restrictedRun;/);
+  assert.match(src, /if \(!restrictedRun && !safeMode\(\) && \(state\.permMode === "bypassPermissions" \|\| permMode === "bypassPermissions"\)/);
 });
 
 test("P1 MIGRATED_ONCE 门禁收口：noteAcpInit 清洗旧 local/anthropic pin，接口拒绝不可选厂商", async () => {

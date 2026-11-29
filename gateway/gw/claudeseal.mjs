@@ -18,9 +18,15 @@ let askRecheck = null;
 export const onSealUnknown = (fn) => { askRecheck = fn; };
 
 export const sealStillValid = (bin0 = PATHS.agy) => {
-  if (!cache.res || cache.res.ok !== true) return true;
+  if (!cache.res) return !DEPLOYED;
+  if (cache.res.ok === false) return false;
+  if (cache.res.ok !== true) return true;
   try { return fpFor(fs.realpathSync(bin0)) === cache.fp; } catch { return false; }
 };
+
+export function _resetSealCacheForTest() {
+  cache = { fp: "", res: null };
+}
 
 const fpFor = (bin) => {
   const d = path.dirname(bin);

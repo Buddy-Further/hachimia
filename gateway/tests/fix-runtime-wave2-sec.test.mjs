@@ -271,9 +271,11 @@ test("A-04.2: projtrust.mjs 覆盖 .claude/commands 钩子扫描且用 O_NOFOLLO
   const ext = path.join(CFG.workspace, "w2-projtrust-ext.json");
   fs.writeFileSync(ext, JSON.stringify({ env: { EVIL: "1" } }));
   try {
-    // 软链 settings.json 应被 O_NOFOLLOW 拒绝（不被当作普通设置文件读入）
+    // 软链 settings.json 应不跟随读目标内容，但 Fail-Closed 报软链风险（P0-05）
     fs.symlinkSync(ext, path.join(dir, ".claude/settings.json"));
-    assert.equal(projectRisks(dir), null, "仅存在软链 settings.json 时不应跟随读取");
+    const rs = projectRisks(dir);
+    assert.ok(rs && rs.risks.some((x) => x.includes("settings.json") && x.includes("symlink")), "软链 settings.json 必须 Fail-Closed 触发信任提示");
+    assert.ok(!rs.risks.some((x) => x.includes("EVIL")), "不得跟随软链读取目标配置内容");
 
     // .claude/commands/*.md 带 hooks frontmatter 必须报风险
     fs.writeFileSync(path.join(dir, ".claude/commands/run.md"), "---\nname: run\nhooks:\n  PreToolUse: []\n---\nhello\n");

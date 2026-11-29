@@ -120,6 +120,10 @@ final class Priv {
      * 实测：真起一个进程跑 id -u。Shizuku 客户端库会缓存"已授权"（在 Shizuku 里撤销后我们这边不刷新），
      * 设置页显示的"已就绪"以它为准。结果缓存 10 秒，设置页 1.5 秒一轮的刷新不至于狂起进程。
      */
+    private static long monoMs() {
+        try { return android.os.SystemClock.elapsedRealtime(); }
+        catch (Throwable t) { return System.nanoTime() / 1_000_000L; }
+    }
     private static volatile long verifiedAt;
     private static volatile boolean verifiedOk;
     private static volatile long verifyGen;
@@ -135,11 +139,11 @@ final class Priv {
     static boolean verified() {
         if (!granted()) return false;
         long ttl = verifiedOk ? 10_000L : 1_500L;
-        if (System.currentTimeMillis() - verifiedAt < ttl) return verifiedOk;
+        if (verifiedAt > 0 && monoMs() - verifiedAt < ttl) return verifiedOk;
         long gen0;
         synchronized (VERIFY_LOCK) {
             ttl = verifiedOk ? 10_000L : 1_500L;
-            if (System.currentTimeMillis() - verifiedAt < ttl) return verifiedOk;
+            if (verifiedAt > 0 && monoMs() - verifiedAt < ttl) return verifiedOk;
             if (verifyInFlight) {
                 long deadline = System.nanoTime() + 3500_000_000L;
                 while (verifyInFlight) {
@@ -161,7 +165,7 @@ final class Priv {
             synchronized (VERIFY_LOCK) {
                 if (verifyGen == gen0) {
                     verifiedOk = ok;
-                    verifiedAt = System.currentTimeMillis();
+                    verifiedAt = monoMs();
                 }
                 verifyInFlight = false;
                 VERIFY_LOCK.notifyAll();
@@ -538,7 +542,7 @@ final class Priv {
                     // 打开要用户点头：会改全局的幽灵进程上限、把本应用加进电池白名单（10-31 复核：以前谁发一条都直接改）
                     boolean on = req.optBoolean("enable", true);
                     int pid = 0; try { pid = sock.getPeerCredentials().getPid(); } catch (IOException ignored) {}
-                    if (on && !Consent.on(ctx, Consent.KEEPALIVE) && !ask(Tr.t("打开后台保活增强：") + "\n" + String.join("\n", keepAliveOn()), caller(pid), "keepalive")) {
+                    if (on && !Consent.on(ctx, Consent.KEEPALIVE) && !confirm(Tr.t("打开后台保活增强：") + "\n" + String.join("\n", keepAliveOn()), caller(pid), "keepalive")) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("没有允许，保活增强没有打开"));
                         break;
                     }
@@ -826,7 +830,7 @@ final class Priv {
         StringBuilder sb = new StringBuilder();
         for (byte x : b) sb.append(String.format("%02x", x & 0xff));
         shotLeft.set(2);
-        shotUntil = System.currentTimeMillis() + (Math.max(0, Math.min(30, delaySec)) + 25) * 1000L;
+        shotUntil = monoMs() + (Math.max(0, Math.min(30, delaySec)) + 25) * 1000L;
         return shotCode = sb.toString();
     }
 
@@ -834,7 +838,7 @@ final class Priv {
         if (!(argv.length == 3 && "-c".equals(argv[1]) && "screencap -p".equals(argv[2]) && ("/system/bin/sh".equals(argv[0]) || "sh".equals(argv[0])))) return false;
         String want = shotCode;
         if (want == null || code == null || !java.security.MessageDigest.isEqual(want.getBytes(), code.getBytes())) return false;
-        return System.currentTimeMillis() < shotUntil && shotLeft.getAndDecrement() > 0;
+        return monoMs() < shotUntil && shotLeft.getAndDecrement() > 0;
     }
 
     static boolean asking() { return !ASKS.isEmpty(); }
@@ -915,6 +919,11 @@ final class Priv {
             case "shz_install":
             case "shz_autostart":
             case "shz_repair":
+            case "shz_pair":
+            case "open_app_settings":
+            case "notify_settings":
+            case "a11y_settings":
+            case "open_manager":
             case "notify_set":
             case "share_logs":
             case "share_file":
@@ -1059,7 +1068,7 @@ final class Priv {
     /** sess：发起方带着的会话口令（见 run.mjs privToken）。给了就在确认框里多一个「本会话都允许」 */
     private static boolean ask(String cmd, String who, String key, boolean trustable, String sess) {
         Long t = trustable ? TRUST.get(key) : null;
-        if (t != null && System.currentTimeMillis() < t) return true;
+        if (t != null && monoMs() < t) return true;
         // 命令整条摆出来（对话框正文能滚动）：截头截尾的话，危险的那段正好藏在省略的中间。太长的不问，直接拒
         if (cmd.length() > 4000) return false;
         String show = cmd;
@@ -1087,7 +1096,7 @@ final class Priv {
         finally { ASKS.remove(id); MainActivity.dropPriv(id); }
         if (trustable && Boolean.TRUE.equals(slot[2])) {
             if (TRUST.size() > 64) TRUST.clear();
-            TRUST.put(key, System.currentTimeMillis() + 10 * 60_000L);
+            TRUST.put(key, monoMs() + 10 * 60_000L);
         }
         if (sess != null && Boolean.TRUE.equals(slot[1]) && Boolean.TRUE.equals(slot[3])) {
             if (SESS_OK.size() > 64) SESS_OK.clear();
@@ -1105,6 +1114,19 @@ final class Priv {
         slot[3] = how == 3;
         slot[1] = how > 0;
         ((java.util.concurrent.CountDownLatch) slot[0]).countDown();
+    }
+
+    /** 弹窗展示命令：仅在严格 3 参数的 sh/-c 形式下缩略为 argv[2]，其余完整拼出 argv 防额外参数隐藏（P1-02） */
+    static String execDisplayText(String[] argv, String envStr) {
+        boolean simpleSh = argv != null && argv.length == 3
+            && ("/system/bin/sh".equals(argv[0]) || "sh".equals(argv[0]))
+            && "-c".equals(argv[1]);
+        String body = simpleSh ? argv[2] : (argv == null ? "" : String.join(" ", argv));
+        return body + (envStr != null ? "\n\n[env] " + envStr : "");
+    }
+    /** 自保护检查文本：永远覆盖完整 argv 与 env，防止 sh -c "... $1" _ ha.chi.mia 绕过 touchesSelf/namesSelf（P1-02） */
+    static String execCheckText(String[] argv, String envStr) {
+        return (argv == null ? "" : String.join(" ", argv)) + (envStr != null ? "\n\n[env] " + envStr : "");
     }
 
     /** 返回负责转发 stdin 的线程（它在客户端关闭时结束）；没起进程就返回 null */
@@ -1129,12 +1151,14 @@ final class Priv {
             java.util.Iterator<String> it = e.keys();
             for (int i = 0; it.hasNext(); i++) { String k = it.next(); envp[i] = k + "=" + e.getString(k); }
         }
-        String text = (argv.length >= 3 && "-c".equals(argv[1]) ? argv[2] : String.join(" ", argv)) + (e != null ? "\n\n[env] " + e : "");
+        String envStr = e != null ? e.toString() : null;
+        String text = execDisplayText(argv, envStr);
+        String checkText = execCheckText(argv, envStr);
         boolean risky = PrivRules.risky(argv, envp != null, req.optString("cwd", "/")) && !(envp == null && shotArmed(argv, req.optString("shot", null)))
-            || PrivRules.namesSelf(text, ctx.getPackageName());   // 免问的 am force-stop 等点了本应用 / Shizuku 的名：也要问（审查 0601c）
+            || PrivRules.namesSelf(checkText, ctx.getPackageName());   // 免问的 am force-stop 等点了本应用 / Shizuku 的名：也要问（审查 0601c + P1-02）
         // 免确认：设置里打开了总开关，或这个会话已经点过「本会话都允许」。动到本应用自己、Shizuku / Sui 的命令照样问
         String sess = risky && ("agy".equals(who) || "claude".equals(who)) ? sessToken(peerPid) : null;
-        boolean self = risky && touchesSelf(text);
+        boolean self = risky && touchesSelf(checkText);
         String pass = !risky || self ? null : noAsk() ? "免确认" : sess != null && SESS_OK.contains(sess) ? "本会话已允许" : null;
         if (pass != null) who = who + "·" + pass;
         else if (risky && !ask(text, who, a + "\0" + req.optString("cwd", "/") + "\0" + e, trustable(argv, req.optString("cwd", "/"), e), self ? null : sess)) {

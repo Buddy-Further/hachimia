@@ -27,10 +27,11 @@ final class FactoryReset {
     /** home 下整个挪走的（文件或目录）。shell 启动文件同 guard/cc-guard.mjs 认的那一组 */
     private static final String[] MOVE = {
         "ccapp-settings.json", "ccapp-userconf.json", ".ccapp-userconf", ".cccodroid", ".hachimia",
+        ".gemini/settings.json", ".gemini/settings.local.json",
         ".gemini/config/mcp_config.json",
         ".gemini/antigravity-cli/GEMINI.md", ".gemini/antigravity-cli/CLAUDE.md",
         ".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/settings.local.json",
-        ".gemini/antigravity-cli/rules", ".gemini/antigravity-cli/skills", ".gemini/antigravity-cli/plugins",
+        ".gemini/antigravity-cli/rules", ".gemini/antigravity-cli/memories", ".gemini/antigravity-cli/skills", ".gemini/antigravity-cli/plugins",
         ".gemini/antigravity-cli/commands", ".gemini/antigravity-cli/agents", ".gemini/antigravity-cli/hooks",
         ".claude/CLAUDE.md", ".claude/CLAUDE.local.md", ".claude/rules", ".claude/skills", ".claude/plugins", ".claude/commands",
         ".claude/agents", ".claude/output-styles", ".claude/settings.json", ".claude/settings.local.json", ".claude/keybindings.json",
@@ -112,19 +113,20 @@ final class FactoryReset {
         try { return android.system.OsConstants.S_ISLNK(Os.lstat(f.getPath()).st_mode); } catch (Exception e) { return false; }
     }
 
-    /** 递归收集 .gemini/antigravity-cli 下的 OAuth/登录凭据文件（跳过 brain 会话目录与软链，对齐 agy-creds.mjs，C-07） */
+    /** 递归收集 .gemini/antigravity-cli 下的 OAuth/登录凭据文件与 accounts 目录（跳过 brain 会话目录与软链，对齐 agy-creds.mjs / cc-guard.mjs，C-07 + P2-08） */
     private static void collectAgyCreds(File dir, String relBase, java.util.List<String> out, int depth) {
-        if (depth > 6 || dir == null || !dir.isDirectory() || isLink(dir)) return;
+        if (depth > 8 || dir == null || !dir.isDirectory() || isLink(dir)) return;
         File[] ents = dir.listFiles();
         if (ents == null) return;
         for (File f : ents) {
             String name = f.getName();
-            if ("brain".equals(name) || "settings.json".equals(name)) continue;
+            if ("brain".equals(name) || "settings.json".equals(name) || "settings.local.json".equals(name)) continue;
             String rel = relBase + "/" + name;
             if (isLink(f)) continue;
             if (f.isDirectory()) {
+                if ("accounts".equalsIgnoreCase(name)) { out.add(rel); continue; }
                 collectAgyCreds(f, rel, out, depth + 1);
-            } else if (f.isFile() && name.toLowerCase(java.util.Locale.ROOT).matches(".*(cred|token|auth|oauth|session|profile).*")) {
+            } else if (f.isFile() && name.toLowerCase(java.util.Locale.ROOT).matches(".*(cred|token|auth|oauth|session|profile|google_accounts|plugin-secrets).*")) {
                 out.add(rel);
             }
         }

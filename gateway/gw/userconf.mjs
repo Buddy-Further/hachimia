@@ -248,6 +248,30 @@ function flushSeen() {
   }
 }
 
+/** 将绝对路径转为相对 CFG.home 的路径，兼容 /data/data/<pkg> 与 /data/user/0/<pkg> 别名 */
+function relToHome(p) {
+  if (!p) return "";
+  if (!path.isAbsolute(p)) return p;
+  const bases = [CFG.home];
+  try { const rh = fs.realpathSync(CFG.home); if (rh && !bases.includes(rh)) bases.push(rh); } catch {}
+  const m = /^\/data\/(?:data|user\/\d+)\/([^/]+)(\/.*)?$/.exec(CFG.home);
+  if (m) {
+    const rest = m[2] || "";
+    const alt1 = `/data/data/${m[1]}${rest}`, alt2 = `/data/user/0/${m[1]}${rest}`;
+    if (!bases.includes(alt1)) bases.push(alt1);
+    if (!bases.includes(alt2)) bases.push(alt2);
+  }
+  const cands = [p];
+  try { const rp = fs.realpathSync(p); if (rp && !cands.includes(rp)) cands.push(rp); } catch {}
+  for (const cand of cands) {
+    for (const base of bases) {
+      const r = path.relative(base, cand);
+      if (r && !r.startsWith("..") && !path.isAbsolute(r)) return r;
+    }
+  }
+  return "";
+}
+
 /** 应用要动用户级配置之前：拍一份（给 ucAppWrote 比对） */
 export function ucAppBegin() {
   if (!loadRec()) return null;
@@ -256,7 +280,7 @@ export function ucAppBegin() {
 /** 应用刚写过这些地方（相对 home 的路径或目录前缀）：只认这次真改了、改之前是干净的那几项。
  *  keys：{ rel: [键…] } —— 设置类 JSON 只许这几个键变（装插件只动 enabledPlugins，存钩子只动 hooks），别的键变了留给卡片 */
 export function ucAppWrote(prefixes, before, keys) {
-  const list = (Array.isArray(prefixes) ? prefixes : [prefixes]).filter(Boolean).map((p) => path.isAbsolute(p) ? path.relative(CFG.home, p) : p).filter((p) => p && !p.startsWith(".."));
+  const list = (Array.isArray(prefixes) ? prefixes : [prefixes]).filter(Boolean).map(relToHome).filter((p) => p && !p.startsWith(".."));
   if (!list.length || !loadRec()) return;
   if (!before || !before.m) { log("[用户配置] 应用写入没带写之前的快照，不认（留给卡片）"); return; }
   const inside = (rel) => list.some((p) => rel === p || rel.startsWith(p.endsWith("/") ? p : p + "/"));
@@ -312,8 +336,11 @@ export function ucBeforeRun(run, only = null) {
     if (drift.length) { log(`⚠️ [用户配置] 确认之后又被改了：${drift.slice(0, 8).join(", ")}`); return drift; }
     const m = new Map(); for (const [k, f] of cur) m.set(k, f.h);
     SNAP.set(run.id, m); ACTIVE.set(run.id, run.sessionId || null);
-  } catch {}
-  return [];
+    return [];
+  } catch (e) {
+    log(`⚠️ [用户配置] 起进程前核查异常（Fail-Closed）：${e?.message || e}`);
+    return ["<scan-error>"];
+  }
 }
 export function ucAfterRun(run) {
   ACTIVE.delete(run.id);
@@ -373,7 +400,7 @@ export const UC_SEALED = [
 /** 起一轮前：有没有没确认的改动。没有返回 null。only：只看这几项（发行版给 UC_SEALED） */
 export function ucPending(only = null) {
   ensureWatch();
-  let cur; try { flushSeen(); cur = ucScan(); } catch (e) { log(`[用户配置] 核不了：${e.message}`); return null; }
+  let cur; try { flushSeen(); cur = ucScan(); } catch (e) { log(`[用户配置] 核不了（Fail-Closed）：${e.message}`); return { error: true, message: String(e?.message || e), first: false, changes: [], rels: [], ticket: null }; }
   let first = false;
   if (!loadRec()) {
     // 第一次：不强的直接认；强的留着问一次
@@ -450,6 +477,15 @@ function restorePart(rel, abs, copyText, qdir) {
   if (rel === ".claude.json") {
     if (old.mcpServers) curJ.mcpServers = old.mcpServers; else delete curJ.mcpServers;
     for (const [k, v] of Object.entries(curJ.projects || {})) if (v && typeof v === "object") { if (old.projects?.[k]) v.mcpServers = old.projects[k]; else delete v.mcpServers; }
+    if (old.projects && typeof old.projects === "object") {
+      if (!curJ.projects || typeof curJ.projects !== "object") curJ.projects = {};
+      for (const [k, v] of Object.entries(old.projects)) {
+        if (!curJ.projects[k] || typeof curJ.projects[k] !== "object") curJ.projects[k] = {};
+        curJ.projects[k].mcpServers = v;
+      }
+    }
+  } else if (rel === ".gemini/config/mcp_config.json") {
+    if (old.mcpServers) curJ.mcpServers = old.mcpServers; else delete curJ.mcpServers;
   } else {
     for (const k of Object.keys(curJ)) if (!SAFE_KEYS.has(k)) delete curJ[k];
     Object.assign(curJ, old);

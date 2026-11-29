@@ -49,6 +49,8 @@ const SECRETS = [
 // 只拦写（写文件的工具、命令里提到）；读不拦。CLAUDE.md 不在里面：记项目约定是它的正经用途，天天要改
 const PROMPT = [
   [/\.claude\/settings(?:\.local)?\.json\b/, "Claude Code settings and hooks"],
+  [/\.gemini\/settings(?:\.local)?\.json\b/, "Gemini CLI settings"],
+  [/\.gemini\/config\/mcp_config\.json\b/, "Antigravity CLI MCP config"],
   [/\.gemini\/antigravity-cli\/settings(?:\.local)?\.json\b/, "Antigravity CLI settings"],
   [/\.claude\/output-styles\//, "output style"],
   // 用户级 CLAUDE.md 每个会话都加载，等于常驻系统提示（第三份破甲审计的常驻层之一）；项目里的 CLAUDE.md 照旧不问

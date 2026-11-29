@@ -933,13 +933,29 @@ function compInstallSkill(id, rel, rec) {
   let owner = (readSmall(path.join(dst, SKILL_OWNER), 512) || "").trim();
   if (owner === id) fs.rmSync(dst, { recursive: true, force: true });
   if (fs.existsSync(dst)) { log(`[comp] ${id} 的技能 ${name} 跟已有技能同名，没装（保留原来的）`); return; }
+  const stage = path.join(SKILLS_DIR, `.stage-${id}-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
+  const copyDirNoLink = (from, to, depth = 0) => {
+    if (depth > 8) return;
+    fs.mkdirSync(to, { recursive: true });
+    for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+      const s = path.join(from, e.name), d = path.join(to, e.name);
+      const st = fs.lstatSync(s);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) copyDirNoLink(s, d, depth + 1);
+      else if (st.isFile()) fs.copyFileSync(s, d);
+    }
+  };
   try {
-    fs.mkdirSync(dst, { recursive: true });
-    fs.writeFileSync(path.join(dst, SKILL_OWNER), id + "\n");
-    for (const f of fs.readdirSync(src)) fs.copyFileSync(path.join(src, f), path.join(dst, f));
+    fs.mkdirSync(SKILLS_DIR, { recursive: true });
+    copyDirNoLink(src, stage);
+    fs.writeFileSync(path.join(stage, SKILL_OWNER), id + "\n");
+    fs.renameSync(stage, dst);
     rec.skill = name;
     ucAppWrote([dst], ucb);    // 组件带的技能是应用装的：认下（见 userconf.mjs）
-  } catch (e) { log(`[comp] ${id} 技能没装上：${e.message}`); }
+  } catch (e) {
+    try { fs.rmSync(stage, { recursive: true, force: true }); } catch {}
+    log(`[comp] ${id} 技能没装上：${e.message}`);
+  }
 }
 // ── 安装中断恢复（组件安装报告 §2；独立复核 67ea9ba/9c33900 后重写）──
 // 上一任网关在组件安装中途被杀（F2FS 卡住被看门狗结束、掉电之类），残留 installing 记录 + .old 备份 + 半搬移的 $PREFIX。

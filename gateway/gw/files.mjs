@@ -10,7 +10,7 @@ import { NEXT, fileKind, mimeOf, rangeOf, readBody, readBodyBuf, sendJson } from
 import { toFront } from "./devside.mjs";
 import { bodyToFile } from "./bigfile.mjs";
 import { fixUploadedImage } from "./imgfix.mjs";
-import { holdsPrivate, zoneOf } from "./pathguard.mjs";
+import { holdsPrivate, isProtectedRoot, zoneOf } from "./pathguard.mjs";
 
 // ── 文件收发：读图 / 读文件 / 把东西递进来 ────────────────────────────
 // /api/file   把磁盘上的文件流给界面（消息里的图片靠它显示）
@@ -108,11 +108,13 @@ export function writeNoFollow(file, buf) {
   let st = null; try { st = fs.lstatSync(file); } catch (e) { if (e.code !== "ENOENT") throw e; }
   if (st && st.isSymbolicLink()) throw Object.assign(new Error("symlink"), { code: "ELOOP" });
   if (st) {
-    const fd = fs.openSync(file, c.O_WRONLY | c.O_NOFOLLOW);
+    const fd = fs.openSync(file, c.O_WRONLY | c.O_NOFOLLOW | c.O_NONBLOCK);
     try {
+      const fst = fs.fstatSync(fd);
+      if (!fst.isFile()) throw Object.assign(new Error("not a regular file"), { code: "EINVAL" });
       let real = null; try { real = fs.readlinkSync("/proc/self/fd/" + fd); } catch (e) { log(`[file] 读不到打开的实际路径，跳过核对：${e.code || e.message}`); }
       if (real && real !== file) throw Object.assign(new Error("path changed"), { code: "ELOOP" });
-      mode = (fs.fstatSync(fd).mode & 0o777) || 0o644;
+      mode = (fst.mode & 0o777) || 0o644;
     } finally { fs.closeSync(fd); }
   }
   // 临时文件必须和目标同一目录（rename 不跨文件系统）；写完 fsync 再覆盖，失败只删临时文件
@@ -249,7 +251,7 @@ export async function routeFiles(req, res, u, p) {
     if (/^\/(proc|sys)(\/|$)/.test(r.file)) return sendJson(res, 400, { error: "not a regular file", message: tz("这类系统伪文件不能这样读") });
     // 按已核过的真实路径打开、不跟软链：核完到打开之间被换成指向别处的软链也读不到（审查 v0.5.4 B-L1）
     let fd;
-    try { fd = fs.openSync(r.file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch (e) { return sendJson(res, 404, { error: "not found", detail: e.code || e.message }); }
+    try { fd = fs.openSync(r.file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch (e) { return sendJson(res, 404, { error: "not found", detail: e.code || e.message }); }
     let size = r.size;
     try {
       const fst = fs.fstatSync(fd);
@@ -403,7 +405,7 @@ export async function routeFiles(req, res, u, p) {
     let st; try { st = fs.lstatSync(target); } catch { return sendJson(res, 404, { error: "not found" }); }
     if (path.dirname(target) === target || zoneOf(dir) === "private" || SECRET_NAMES.has(name.toLowerCase()) || SECRET_RE.test(target) ||
         (!st.isSymbolicLink() && pathBlocked(target))) return sendJson(res, 403, { error: "forbidden" });
-    if (st.isDirectory() && holdsPrivate(target)) return sendJson(res, 403, { error: "forbidden", message: tz("这个文件夹装着应用自己的目录或工作区，不能删") });
+    if (st.isDirectory() && (holdsPrivate(target) || isProtectedRoot(target, { allowCustomSharedSubdir: true }))) return sendJson(res, 403, { error: "forbidden", message: tz("这个文件夹受保护（系统/共享存储根或装着应用私有目录），不能删") });
     try { await fs.promises.rm(target, { recursive: st.isDirectory(), force: false }); }
     catch (e) { return sendJson(res, e.code === "EACCES" || e.code === "EPERM" ? 403 : 500, { error: e.code || e.message, message: e.message }); }
     log(`[file] 删除${st.isDirectory() ? "目录" : ""} ${target}`);

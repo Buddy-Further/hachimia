@@ -17,7 +17,7 @@ import { runOfSession } from "./runs.mjs";
 import { checkSession, resealAfterEdit } from "./integrity.mjs";
 import { rewriteLines } from "./bigfile.mjs";
 import { pathBlocked, writeNoFollow } from "./files.mjs";
-import { holdsPrivate, isPrivate } from "./pathguard.mjs";
+import { holdsPrivate, isPrivate, isProtectedRoot } from "./pathguard.mjs";
 import { loadState, saveState } from "./statefile.mjs";
 import { syncGitSafe } from "./gitsafe.mjs";
 import { PROVIDER_MIGRATED_FROM, isLegacyRetiredProvider, isSelectableProvider, providerById } from "./providers.mjs";
@@ -446,8 +446,7 @@ export async function routeProjects(req, res, u, p) {
         // 工作区 / home 本身及其上级、App 私有目录里工作区以外的地方（令牌、工具包、网关本体）、存储根和它下面一级（Download、DCIM…）、太浅的路径
         // 私有目录按目录身份判（gw/pathguard.mjs）：以前按字符串拼保护表，还拼错了（拼成 /data/data/files），
         // 应用数据根和它的别名都没进表，能递归删掉 shared_prefs 甚至整个 home（0.6.9 审计 P0-2）
-        if (r.split("/").length < 4 || holdsPrivate(r) || isPrivate(r)
-          || /^\/storage\/(emulated\/\d+|[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}|self\/primary)(\/[^/]+)?$/.test(r) || /^\/sdcard(\/[^/]+)?$/.test(r))
+        if (isProtectedRoot(r))
           return sendJson(res, 400, { error: tz("这个目录不能删") });
         const inDir = (s) => s.cwd && (real(s.cwd) === r || real(s.cwd).startsWith(r + "/"));
         // 有会话正在这个目录里跑：先别删（目录删了它还在往里写，对话也收不进回收站）
@@ -482,7 +481,13 @@ export async function routeProjects(req, res, u, p) {
       // 只有「文件不存在」才算空：没权限、读错了要报出来，前端据此只读，免得一保存把原文盖掉（审查 #52 E06）
       if (lst && lst.size > 4 << 20) return sendJson(res, 413, { message: tz("CLAUDE.md 太大了（超过 4 MB）") });
       let fd;
-      try { fd = fs.openSync(f, fs.constants.O_RDONLY | NOFOLLOW); return sendJson(res, 200, { text: fs.readFileSync(fd, "utf8"), exists: true }); }
+      try {
+        fd = fs.openSync(f, fs.constants.O_RDONLY | NOFOLLOW | (fs.constants.O_NONBLOCK || 0));
+        const fst = fs.fstatSync(fd);
+        if (!fst.isFile()) return sendJson(res, 409, { message: tz("这个项目的 CLAUDE.md 不是普通文件（可能是软链接），不在这里读写") });
+        if (fst.size > (4 << 20)) return sendJson(res, 413, { message: tz("CLAUDE.md 太大了（超过 4 MB）") });
+        return sendJson(res, 200, { text: fs.readFileSync(fd, "utf8"), exists: true });
+      }
       catch (e) { return e.code === "ENOENT" ? sendJson(res, 200, { text: "", exists: false }) : sendJson(res, 500, { message: e.code || e.message }); }
       finally { if (fd != null) fs.closeSync(fd); }
     }

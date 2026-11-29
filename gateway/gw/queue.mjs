@@ -13,7 +13,7 @@ const runProvider = (sid) => providerById(effectiveModel(sid).provider) || PROVI
 import { isLoginMode } from "./models.mjs";
 import { findSessionFile, sessionPresence } from "./sessions.mjs";
 import { sealSession } from "./integrity.mjs";
-import { descendants, killRunProcs, killTree, safeModePerm } from "./claude.mjs";
+import { descendants, killRunProcs, killTree, onSafeModeChange, safeModePerm } from "./claude.mjs";
 import { tasksCheck } from "./tasks.mjs";
 import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
@@ -26,6 +26,24 @@ import { closeAcpSession, getAcpIdleRuns, getAcpPoolBg, hasAcpIdleBurst, onAcpId
 
 // ACP 空闲冲刷（idleBurst）结束后立刻唤醒队列泵出，避免新消息在池空闲期并发撞上 session/prompt
 onAcpIdleSettled(() => pump());
+
+// 安全模式切换：开启时立即降权所有在跑轮次（含项目覆盖）并回收/降权 ACP 常驻池（含 idleBurst）
+onSafeModeChange((on) => {
+  const eff = safeModePerm(SETTINGS.permissionMode);
+  if (on) {
+    for (const r of RUNS.values()) {
+      if (!r.setMode) continue;
+      const cur = r.permMode || SETTINGS.permissionMode || "default";
+      const clamped = safeModePerm(cur);
+      if (clamped !== cur || cur === "bypassPermissions" || cur === "auto" || cur === "acceptEdits") {
+        r.setMode(clamped);
+        for (const e of r.log || []) if (e.type === "init") e.permissionMode = clamped;
+      }
+    }
+    setAcpPoolPermMode("default", { clampOnly: true });
+  }
+  publish({ type: "perm_mode", mode: eff });
+});
 
 // ── 生成与排队 ────────────────────────────────────────────────────────
 export const QUEUE = [];                 // 等着跑的消息：{ id, message, sessionId, follow, model, permissionMode, addDirs, at }
@@ -93,12 +111,22 @@ export function setPermMode(mode, { persist = true } = {}) {
   // 设置路由要一次请求只写一次盘（中途写盘 + 后面校验失败就是半套设置，FIND-051），由它传 persist:false 自己落盘
   const saved = persist ? saveSettings() !== false : undefined;
   const eff = safeModePerm(mode);   // 安全模式下不问人的几档退回 default（见 claude.mjs），界面显示实际生效的
+  const isPermissive = (m) => m === "bypassPermissions" || m === "acceptEdits" || m === "auto";
   for (const r of RUNS.values()) if (r.setMode) {
+    // 无人值守 / 定时任务 / 非后台自动轮次绝不接受全局广播提权；仅在收紧权限时允许降权
+    const isRestricted = !!(r.unattended || r.sched || (r.auto && r.auto !== "bg"));
+    if (isRestricted) {
+      if (!isPermissive(eff) && isPermissive(r.permMode || "default")) {
+        r.setMode(eff);
+        for (const e of r.log || []) if (e.type === "init") e.permissionMode = eff;
+      }
+      continue;
+    }
     r.setMode(eff);
     // 重放（切回会话、断线重连）时 init 里还是起跑时的模式，会把界面改回去，用户想收紧也发不出去（安全通告 GHSA-2w6p）
     for (const e of r.log || []) if (e.type === "init") e.permissionMode = eff;
   }
-  // 同步更新 ACP 空闲常驻池的 permMode，保证空闲期权限回调立即生效，且下次复用与 appliedPermMode 不符时自动 applyMode（C-02）
+  // 同步更新 ACP 常驻池的 permMode（含 idleBurst 降权与 skip-perms 回收，P0-01）
   setAcpPoolPermMode(eff);
   publish({ type: "perm_mode", mode: eff });
   return { mode: eff, saved };

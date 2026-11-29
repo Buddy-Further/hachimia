@@ -167,7 +167,8 @@ function userPluginFiles(cwd) {
       if (over) return;
       const s = path.join(src, e.name), r = rel + "/" + e.name;
       if (e.name === "node_modules" || e.name === ".git") continue;
-      let st; try { st = fs.statSync(s); } catch { continue; }
+      let st; try { st = fs.lstatSync(s); } catch { continue; }
+      if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) { if (depth < 6) walk(s, r, depth + 1); continue; }
       if (!st.isFile()) continue;
       if (++n > MAX_TREE_FILES || (isText(r) && (bytes += st.size) > MAX_TREE_BYTES)) { over = true; log(`[封口] skill 等目录太大，没回填全`); return; }
@@ -224,7 +225,8 @@ function pluginFiles(dir) {
       // 插件里的这两类文件不拷。官方语义只在插件根目录（Declare it in `.mcp.json` at the plugin root），但嵌套目录里的同名文件
       // 拷进去也没有合法用途，只多一个被当成配置读到的口子，所以任何深度都不拷。
       if (e.name === ".mcp.json" || e.name === ".lsp.json") continue;
-      let st; try { st = fs.statSync(s); } catch { continue; }
+      let st; try { st = fs.lstatSync(s); } catch { continue; }
+      if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) { if (depth < 8) walk(s, r, depth + 1); continue; }
       if (!st.isFile()) continue;
       if (++n > MAX_TREE_FILES || (isText(r) && (bytes += st.size) > MAX_TREE_BYTES)) return;
@@ -368,7 +370,7 @@ function materialize(name, files, manifest) {
       }
     }
   } catch {}
-  const tmp = dir + ".tmp-" + process.pid;
+  const tmp = dir + ".tmp-" + process.pid + "-" + crypto.randomBytes(4).toString("hex");
   fs.rmSync(tmp, { recursive: true, force: true });
   const found = [], skipped = [], text = {};
   for (const [rel, f] of files) {

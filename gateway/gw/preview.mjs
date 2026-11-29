@@ -180,9 +180,9 @@ function previewServe(req, res) {
     // 核完到读之间被换成别的文件（甚至 FIFO），不能把别处的内容当这个网页吐出去
     let src, fd0 = null;
     try {
-      fd0 = fs.openSync(r.file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      fd0 = fs.openSync(r.file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | (fs.constants.O_NONBLOCK || 0));
       const fst = fs.fstatSync(fd0);
-      if (!fst.isFile() || fst.size !== r.size) throw new Error("changed");
+      if (!fst.isFile() || fst.size !== r.size || fst.dev !== r.dev || fst.ino !== r.ino) throw new Error("changed");
       src = fs.readFileSync(fd0).toString("latin1");
     } catch { return fail(404, "read failed"); }
     finally { if (fd0 != null) { try { fs.closeSync(fd0); } catch {} } }
@@ -209,9 +209,9 @@ function previewServe(req, res) {
   if (req.method === "HEAD" || !r.size) return res.end();
   // 按 fd 出流，不按路径重开：safeFilePath 核完到 createReadStream 之间被换成软链，会读到被 pathBlocked 挡的文件
   let fd;
-  try { fd = fs.openSync(r.file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); }
+  try { fd = fs.openSync(r.file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | (fs.constants.O_NONBLOCK || 0)); }
   catch { try { res.destroy(); } catch {} return; }
-  try { const st0 = fs.fstatSync(fd); if (!st0.isFile() || st0.size !== r.size) throw new Error("changed"); }
+  try { const st0 = fs.fstatSync(fd); if (!st0.isFile() || st0.size !== r.size || st0.dev !== r.dev || st0.ino !== r.ino) throw new Error("changed"); }
   catch { try { fs.closeSync(fd); } catch {} try { res.destroy(); } catch {} return; }
   const st = fs.createReadStream(r.file, { fd, start, end });
   st.on("error", () => { try { res.destroy(); } catch {} });

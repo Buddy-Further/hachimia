@@ -89,17 +89,18 @@ public final class Share extends ContentProvider {
             || nm.equals(".yarnrc.yml") || nm.equals("pip.conf") || nm.equals(".pgpass") || nm.equals(".my.cnf") || nm.equals(".s3cfg") || nm.equals(".boto")
             || nm.equals(".terraformrc") || nm.equals("credentials.tfrc.json") || p.matches(".*/\\.m2/settings(-security)?\\.xml") || p.matches(".*/\\.gradle/gradle\\.properties")
             || p.matches(".*/\\.cargo/credentials(\\.toml)?")
-            // Antigravity / hachimia 登录凭据与配置（C-07，对齐 agy-creds.mjs 目录口径，限定路径防误拦工作区普通文件）
+            // Antigravity / hachimia 登录凭据与配置（C-07 + P2-08，对齐 cc-guard.mjs / agy-creds.mjs 口径）
             || nm.equals("hachimia-auth.json")
-            || p.matches(".*/\\.gemini/settings\\.json")
-            || p.matches(".*/\\.gemini/antigravity-cli/settings\\.json")
+            || p.matches(".*/\\.gemini/settings(\\.local)?\\.json")
+            || p.matches(".*/\\.gemini/antigravity-cli/settings(\\.local)?\\.json")
+            || p.contains("/.gemini/antigravity-cli/accounts/")
             || ((p.contains("/.gemini/antigravity-cli/") || p.contains("/.config/antigravity/") || p.contains("/.antigravity/"))
-                && nm.matches(".*(oauth|token|cred|auth|session|profile).*"))
+                && nm.matches(".*(oauth|token|cred|auth|session|profile|google_accounts|plugin-secrets).*"))
             || p.matches(".*/\\.(ssh|gnupg|aws|docker|kube|azure)/.*") || p.matches(".*/\\.config/gcloud/.*");
     }
 
     /** 路径是否在 root 目录内：同时比规范路径前缀与 (st_dev, st_ino) 目录身份，识别 /data/data/<pkg> ↔ /data/user/0/<pkg> 绑定挂载别名 */
-    private static boolean underDir(File cf, File root) {
+    static boolean underDir(File cf, File root) {
         if (root == null) return false;
         try {
             String p = cf.getPath(), rp = root.getCanonicalPath();
@@ -331,9 +332,9 @@ public final class Share extends ContentProvider {
             ts[i] = new Thread(() -> res[k] = probeHost(env, curl, PROBE_HOSTS[k]), "probe");
             ts[i].start();
         }
-        long end = System.currentTimeMillis() + 15000;
+        long end = System.nanoTime() + 15_000_000_000L;
         for (int i = 0; i < ts.length; i++) {
-            try { ts[i].join(Math.max(1, end - System.currentTimeMillis())); } catch (InterruptedException ignored) {}
+            try { ts[i].join(Math.max(1, (end - System.nanoTime()) / 1_000_000L)); } catch (InterruptedException ignored) {}
             sb.append("  ").append(PROBE_HOSTS[i]).append("  ").append(res[i] != null ? res[i] : "（没来得及测完）").append('\n');
         }
     }
