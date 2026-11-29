@@ -21,7 +21,6 @@ import { BOOT, publish } from "./bus.mjs";
 import { execIntent, forgetRunSessionState, lostProvider, pickProvider, startRun } from "./run.mjs";
 import { LOCAL_CMD_RE } from "./modelcmd.mjs";
 import { tamperPending } from "./tamper.mjs";
-import { RATE_LIMITS } from "./stream.mjs";
 import { closeAcpSession, getAcpIdleRuns, getAcpPoolBg, hasAcpIdleBurst, onAcpIdleSettled, setAcpPoolPermMode } from "./acp.mjs";
 
 // ACP 空闲冲刷（idleBurst）结束后立刻唤醒队列泵出，避免新消息在池空闲期并发撞上 session/prompt
@@ -705,8 +704,6 @@ function idleFire(sid) {
     if (laneRun("s:" + sid) || hasAcpIdleBurst(sid)) return "正在跑";
     if (QUEUE.some((q) => sidOfLane(laneOfItem(q)) === sid)) return "有排队的消息";
     try { if (fs.statSync(findSessionFile(sid).file).size !== x.size) return "会话有新内容"; } catch { return "会话文件不见了"; }
-    const rl = RATE_LIMITS;
-    if (rl && isLoginMode(P) && Math.max(rl.fiveHour?.used || 0, rl.sevenDay?.used || 0) >= 90) return "额度逼近上限";
     return null;
   })();
   if (why) { log(`⏲ 空闲压缩跳过（${why}）：会话 ${sid.slice(0, 8)}`); return; }

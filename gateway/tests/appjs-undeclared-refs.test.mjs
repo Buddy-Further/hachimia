@@ -26,7 +26,6 @@ test("app.js 跨分段依赖符号均已声明（防止移植遗漏导致 Refere
     ["refreshSettings", /\basync\s+function\s+refreshSettings\s*\(/],
     ["privLater", /\bfunction\s+privLater\s*\(/],
     ["updRev", /\bupdRev\s*=\s*0\b/],
-    ["orphanVisit", /\borphanVisit\s*=\s*-1\b/],
     ["readUpdateStatus", /\bfunction\s+readUpdateStatus\s*\(/],
     ["updLater", /\bfunction\s+updLater\s*\(/],
     ["devPoll", /\bdevPoll\s*=\s*0\b/],

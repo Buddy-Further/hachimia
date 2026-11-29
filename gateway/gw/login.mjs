@@ -10,7 +10,6 @@ import { RUNS } from "./runs.mjs";
 import { PROVIDER, keyOf, providerById } from "./providers.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { toFront } from "./devside.mjs";
-import { RATE_LIMITS, clearRateLimits } from "./stream.mjs";
 import { publish } from "./bus.mjs";
 import { writeAtomic } from "./statefile.mjs";
 
@@ -534,14 +533,13 @@ export async function routeLogin(req, res, u, p) {
       try { url = fs.readFileSync(LOGIN.urlFile, "utf8").trim(); } catch {}
       if (!url) url = pickAuthUrl(LOGIN.out);
     }
-    const fallbackLimits = RATE_LIMITS && (!RATE_LIMITS.email || RATE_LIMITS.email === st.email) ? RATE_LIMITS : null;
     return sendJson(res, 200, {
       ...st,
       pending: !!(LOGIN && !LOGIN.done),
       waitingCode: !!(LOGIN && !LOGIN.done && !LOGIN.codeSent && LOGIN.child.stdin && !LOGIN.child.stdin.destroyed),
       codeSent: !!(LOGIN && LOGIN.codeSent),
       url: url || null,
-      limits: st.loggedIn ? (agyLimits || fallbackLimits) : null,
+      limits: st.loggedIn ? agyLimits : null,
       last: LOGIN && LOGIN.done ? { ok: LOGIN.ok, output: LOGIN.ok ? "" : LOGIN.out.slice(-800) } : null,
     });
   }
@@ -600,7 +598,6 @@ export async function routeLogin(req, res, u, p) {
     LAST_LOGIN_METHOD = "personal";
     try { fs.unlinkSync(QUOTA_FILE); } catch {}
     noteLoggedIn(false);
-    clearRateLimits();
     const v = await authStatus(true);   // 重探：真退了才算数
     if (v.loggedIn) {
       return sendJson(res, 200, { ok: false, message: tz("本地凭据已清但探测仍显示已登录（凭据可能存在别处）。请在应用内终端跑一次 agy，执行 /logout。") });

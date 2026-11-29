@@ -12,9 +12,39 @@ import { modulesInfo, modulesMissingFor } from "./modules.mjs";
 import { relocateTree } from "./comp-relocate.mjs";
 import { ghProxy, pget } from "./pget.mjs";
 import { archiveProblem, parseTarListing } from "./archive-check.mjs";
-import { baseOwnedPaths } from "./orphans.mjs";
 import { ucAppBegin, ucAppWrote } from "./userconf.mjs";
 import { writeAtomic } from "./statefile.mjs";
+
+const readListLines = (f) => { try { return fs.readFileSync(f, "utf8").split("\n").filter(Boolean); } catch { return []; } };
+const manifestPathOf = (l) => l.split(" ").slice(2).join(" ");
+
+/** 底座认领的路径（相对 $PREFIX）：各包清单 + 工具包 / 模块清单。
+ *  skip 里的 .list（相对路径）不算 —— 组件卸载时排除它自己带进来的包清单。
+ *  但底座清单自己也列着的 .list 不能跳，避免卸旧组件误删新底座文件。 */
+export function baseOwnedPaths(skip) {
+  const s = new Set();
+  const dk = path.join(PREFIX, "libexec/devkit");
+  for (const l of readListLines(path.join(dk, "FILES"))) s.add(l);
+  for (const f of [path.join(dk, "MANIFEST"), path.join(PREFIX, ".devkit-manifest")]) for (const l of readListLines(f)) s.add(manifestPathOf(l));
+  let mods = [];
+  try { mods = fs.readdirSync(path.join(dk, "modules")); } catch {}
+  for (const m of mods) {
+    const d = path.join(dk, "modules", m);
+    for (const l of readListLines(path.join(d, "FILES"))) s.add(l);
+    for (const f of ["MANIFEST", "MANIFEST.local"]) for (const l of readListLines(path.join(d, f))) s.add(manifestPathOf(l));
+  }
+  const info = path.join(PREFIX, "var/lib/dpkg/info");
+  try {
+    for (const f of fs.readdirSync(info)) {
+      if (!f.endsWith(".list")) continue;
+      const rel = "var/lib/dpkg/info/" + f;
+      if (skip && skip.has(rel) && !s.has(rel)) continue;
+      s.add(rel);
+      for (const l of readListLines(path.join(info, f))) { const i = l.indexOf("/files/usr/"); if (i >= 0) s.add(l.slice(i + 11)); }
+    }
+  } catch {}
+  return s;
+}
 
 /** 前端文件（web/ 下全部，含 i18n.js 与各语言词典）的最后修改时间戳。界面拿它来判断「我是不是该刷新了」——
  *  这样以后只改 web/ 也能自动生效，不用重开 App。 */

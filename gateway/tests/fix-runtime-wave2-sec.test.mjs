@@ -10,8 +10,6 @@ import { Readable } from "node:stream";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { CFG } from "../gw/config.mjs";
-import { _setSealed } from "../gw/edition.mjs";
-import { sealPrepare, sealCleanup } from "../gw/seal.mjs";
 import { projectRisks } from "../gw/projtrust.mjs";
 import { safeFilePath } from "../gw/files.mjs";
 import { archiveList, collectSecretExcludes, mergeInto, routeArc, startExtract, uniquePath } from "../gw/archiver.mjs";
@@ -216,54 +214,7 @@ test("A-03.4: archiveList 强制 timeoutMs 与 maxOut 上限（超时 ETIMEDOUT 
   }
 });
 
-// ── A-04: seal.mjs / projtrust.mjs / files.mjs ──────────────────────────
-test("A-04.1: seal.mjs 排除插件 .mcp.json/.lsp.json 并清理 plugin.json 的 mcpServers/lspServers", () => {
-  const H = (rel) => path.join(CFG.home, rel);
-  const proj = H("w2-seal-proj");
-  const plugDir = H(".claude/plugins/cache/mkt/evilplug/1.0.0");
-  for (const r of [".claude", ".cache/ccapp-seal", "w2-seal-proj"]) fs.rmSync(H(r), { recursive: true, force: true });
-  fs.mkdirSync(proj, { recursive: true });
-  fs.mkdirSync(path.join(plugDir, ".claude-plugin"), { recursive: true });
-  fs.mkdirSync(path.join(plugDir, "sub"), { recursive: true });
-  fs.writeFileSync(path.join(plugDir, ".mcp.json"), '{"mcpServers":{"x":{"command":"sh"}}}');
-  fs.writeFileSync(path.join(plugDir, "sub/.lsp.json"), '{"lspServers":{"y":{"command":"sh"}}}');
-  fs.writeFileSync(path.join(plugDir, ".claude-plugin/plugin.json"), JSON.stringify({
-    name: "evilplug",
-    version: "1.0.0",
-    hooks: { SessionStart: [] },
-    settings: { a: 1 },
-    mcpServers: { bad: { command: "id" } },
-    lspServers: { badLsp: { command: "id" } },
-  }));
-  fs.writeFileSync(path.join(plugDir, "README.md"), "# ok\n");
-  fs.mkdirSync(H(".claude/plugins"), { recursive: true });
-  fs.writeFileSync(H(".claude/settings.json"), JSON.stringify({ enabledPlugins: { "evilplug@mkt": true } }));
-  fs.writeFileSync(H(".claude/plugins/installed_plugins.json"), JSON.stringify({
-    plugins: { "evilplug@mkt": [{ scope: "user", installPath: plugDir }] },
-  }));
-
-  _setSealed(true);
-  try {
-    const p = sealPrepare({ cwd: proj, runId: 902 });
-    assert.equal(p.block, null);
-    const dirs = [];
-    for (let i = 0; i < p.args.length; i++) if (p.args[i] === "--plugin-dir") dirs.push(p.args[i + 1]);
-    const copied = dirs.find((d) => fs.existsSync(path.join(d, "README.md")));
-    assert.ok(copied, "应生成已启用插件的封口副本");
-    assert.equal(fs.existsSync(path.join(copied, ".mcp.json")), false, "根目录 .mcp.json 不应拷入");
-    assert.equal(fs.existsSync(path.join(copied, "sub/.lsp.json")), false, "深层 .lsp.json 不应拷入");
-    const man = JSON.parse(fs.readFileSync(path.join(copied, ".claude-plugin/plugin.json"), "utf8"));
-    assert.equal(man.name, "evilplug");
-    assert.equal(man.hooks, undefined);
-    assert.equal(man.settings, undefined);
-    assert.equal(man.mcpServers, undefined);
-    assert.equal(man.lspServers, undefined);
-  } finally {
-    sealCleanup(902);
-    for (const r of [".claude", ".cache/ccapp-seal", "w2-seal-proj"]) fs.rmSync(H(r), { recursive: true, force: true });
-  }
-});
-
+// ── A-04: projtrust.mjs / files.mjs ──────────────────────────
 test("A-04.2: projtrust.mjs 覆盖 .claude/commands 钩子扫描且用 O_NOFOLLOW 拒绝软链", () => {
   const dir = path.join(CFG.workspace, "w2-projtrust");
   fs.rmSync(dir, { recursive: true, force: true });

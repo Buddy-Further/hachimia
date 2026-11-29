@@ -207,7 +207,7 @@
   let updPoll = null;
   let updFollowUntil = 0;
   const followUpd = () => { updFollowUntil = Date.now() + 15000; };
-  let lastUpd = {}, orphanVisit = -1, updRev = 0;
+  let lastUpd = {}, updRev = 0;
   function readUpdateStatus() {
     const rev = updRev;
     return viewRead("update-status", rev, () => rev === updRev, async () => {
@@ -221,27 +221,6 @@
     if (!setVisible("update", visit)) return;
     clearTimeout(updPoll);
     updPoll = setTimeout(() => { if (setVisible("update", visit)) loadUpd(); }, ms);
-  }
-  // 升级工具包时留下的旧程序（网关启动时隔离到 files/orphans-<日期>/，14 天后自动删）：有就提一句，给个立即删
-  async function loadOrphans() {
-    const visit = setVisit;
-    if (!setVisible("update", visit)) return;
-    const r = await api("/api/orphans").catch(() => null);
-    if (!setVisible("update", visit)) return;
-    const el = $("upd-orphans");
-    const n = r && r.ok ? r.dirs.reduce((a, d) => a + d.count, 0) : 0;
-    el.classList.toggle("hidden", !n);
-    if (!n) return;
-    const bytes = r.dirs.reduce((a, d) => a + d.bytes, 0);
-    el.innerHTML = `<div class="row-actions" style="justify-content:space-between">
-      <span class="tiny">${esc(t("旧工具包留下的 {n} 个程序（{size}）已隔离，{d} 天后自动删除。", { n, size: fmtSize(bytes), d: r.ttlDays }))}</span>
-      <button class="btn sm ghost danger" id="orphans-purge">${t("立即删除")}</button></div>`;
-    $("orphans-purge").onclick = async () => {
-      if (!confirm(t("立即删除隔离的 {n} 个旧程序？删了就找不回来了。", { n }))) return;
-      const x = await post("/api/orphans/purge", {}).catch((e2) => ({ ok: false, message: e2.message }));
-      toast(x.ok ? t("已删除 {n} 个", { n: x.removed }) : x.message, !x.ok);
-      loadOrphans();
-    };
   }
   // 更新状态取不到时不能把整个分类藏掉（用户会以为没有更新功能）；明确说失败、给重试（195-M.8）
   function updFailed(msg) {
@@ -327,7 +306,6 @@
     const v = st.verify;
     if (v && v.manifest && (v.missing || v.changed) && (v.samples || []).length)
       $("upd-items").insertAdjacentHTML("beforeend", `<pre class="tiny mono" style="white-space:pre-wrap;margin:6px 0 0;color:var(--fg3)">${esc(v.samples.join("\n"))}${v.missing + v.changed > v.samples.length ? "\n…" : ""}</pre>`);
-    if (orphanVisit !== visit) { orphanVisit = visit; loadOrphans(); }
     $("upd-last").classList.toggle("checking", !!st.checking);
     $("upd-last").textContent = st.checking ? t("检查中…") : st.error ? "✗ " + st.error
       : st.lastCheck ? t("上次检查：{at}", { at: new Date(st.lastCheck).toLocaleString() }) : t("还没检查过");

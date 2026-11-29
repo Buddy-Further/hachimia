@@ -19,7 +19,7 @@ const readRepo = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8");
 
 // ── Step 0 (W3-F1..W3-F4) 回归校验 ──────────────────────────────────────────
 test("W3-F1..W3-F4: acp restrictMode/coldInit 取消 + reconcile .agy-uninstalled + run 自定义指令管线", () => {
-  const acpSrc = readRepo("gateway/gw/acp.mjs");
+  const acpSrc = readRepo("gateway/gw/acp.mjs") + "\n" + readRepo("gateway/gw/acp-idle.mjs");
   assert.match(acpSrc, /const serverModeOf\s*=\s*\(m\)\s*=>\s*\(restrictMode/);
   assert.match(acpSrc, /applyMode\(serverModeOf\(mode\)\)/);
   assert.match(acpSrc, /entry\.disallowedTools\s*=/);

@@ -11,7 +11,7 @@ import { idleDisarmAll, publishState, pump, setPermMode, strList } from "./queue
 export { SETTINGS, saveSettings } from "./settings-store.mjs";
 import { SETTINGS, saveSettings } from "./settings-store.mjs";
 import { writeAtomic } from "./statefile.mjs";
-import { clampAutoCompact } from "./stream.mjs";
+import { clampAutoCompact } from "./models.mjs";
 import { ghProxyEnabled } from "./pget.mjs";
 
 // 设置回执只带认识的字段：设置文件能手改、能从旧版 / 分享的预置带过来，里面可能有类凭据字段。

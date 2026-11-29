@@ -822,8 +822,6 @@ final class Installer {
         writeResolvConf();
         for (File dir : modDirs) write(new File(dir, ".ok"), "{\"at\":" + System.currentTimeMillis() + "}\n");
         try { p.put("at", System.currentTimeMillis()); } catch (org.json.JSONException ignored) {}
-        // 这一版的 carryOver 已经按相对路径认主了：告诉网关别对这份工具包做「旧版残留」清理（见 gw/orphans.mjs）
-        write(new File(env.files, ".orphans-v1"), "{\"by\":\"installer\",\"at\":" + System.currentTimeMillis() + "}\n");
         write(new File(env.usr, ".devkit-ok"), p + "\n");       // 从这一刻起才算装好
         pend.delete();
         new File(env.files, CARRY_TRY).delete();
@@ -1046,7 +1044,7 @@ final class Installer {
      * site-packages 三处，其余位置的用户内容随着旧目录一起删掉了）。
      * 判断"用户自己装的"：不在旧工具包的任何一份清单里 —— dpkg 的 var/lib/dpkg/info/*.list、底座与各模块的
      * FILES / MANIFEST / MANIFEST.local、组件的 MANIFEST 与界面那边的安装记录（files/components/*.json）。
-     * 口径照网关的 gw/orphans.mjs baseOwnedPaths：旧工具包的文件一个都不能当用户内容搬进新版。
+     * 口径照网关的 gw/components.mjs baseOwnedPaths：旧工具包的文件一个都不能当用户内容搬进新版。
      * Python 小版本变了就不搬 lib/python3.X（编译过的扩展对不上新解释器）；tmp 与安装器自己的标记不搬。
      */
     private void carryOver(File old, File neu, boolean keepComponents, String identity) {

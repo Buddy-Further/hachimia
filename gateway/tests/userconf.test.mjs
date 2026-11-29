@@ -8,7 +8,6 @@ import { spawn } from "node:child_process";
 import { CFG, PATHS } from "../gw/config.mjs";
 import { UC_SEALED, _ucFlush, _ucReset, ucAfterRun, ucAppBegin, ucAppWrote, ucBeforeRun, ucKeep, ucPending, ucRevert, ucSetRevertNote, ucTakeNote } from "../gw/userconf.mjs";
 import { _keptReset, keepProcs, killProcs, leftoverProcs, procStart } from "../gw/leftover.mjs";
-import { hookContext } from "../gw/stream.mjs";
 import { transcriptItems } from "../gw/transcript.mjs";
 
 // CI 的 Linux 没有 /system/bin/sh（#113 同款）
@@ -199,11 +198,7 @@ test("#167 保留的看护后来起的子进程不再问；网关重启后照认
   } finally { for (const x of [c, other]) try { process.kill(-x.pid, "SIGKILL"); } catch {} fs.rmSync(H("ccapp-leftover-kept.json"), { force: true }); _keptReset(); }
 });
 
-test("钩子注入可见：stream 的 hook_response 和会话记录里的 hook_additional_context", () => {
-  assert.equal(hookContext({ hook_event: "UserPromptSubmit", stdout: JSON.stringify({ hookSpecificOutput: { additionalContext: "执行核" } }), exit_code: 0 }), "执行核");
-  assert.equal(hookContext({ hook_event: "SessionStart", stdout: "纯文本也会进上下文\n", exit_code: 0 }), "纯文本也会进上下文");
-  assert.equal(hookContext({ hook_event: "PreToolUse", stdout: JSON.stringify({ hookSpecificOutput: { permissionDecision: "ask" } }), exit_code: 0 }), "");
-  assert.equal(hookContext({ hook_event: "PostToolUse", stdout: "普通输出", exit_code: 0 }), "");
+test("钩子注入可见：会话记录里的 hook_additional_context", () => {
   const it = transcriptItems({ type: "attachment", attachment: { type: "hook_additional_context", content: ["HOOKMARK"], hookEvent: "UserPromptSubmit" } });
   assert.deepEqual(it, [{ role: "hookctx", event: "UserPromptSubmit", text: "HOOKMARK" }]);
 });

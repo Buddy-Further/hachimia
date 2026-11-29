@@ -24,7 +24,7 @@ const WORK = fs.mkdtempSync(path.join(process.env.CCAPP_TMP || CFG.workspace, "w
 const prevPaths = { agy: PATHS.agy, claude: PATHS.claude, loader: PATHS.loader, claudeLoader: PATHS.claudeLoader };
 const prevShared = process.env.CCAPP_SHARED;
 
-const { agyCmd, claudeBlocked, runClaude, stripAgyGlog } = await import("../gw/claude.mjs");
+const { agyCmd, claudeBlocked, stripAgyGlog } = await import("../gw/claude.mjs");
 const { ask } = await import("../gw/autotitle.mjs");
 const { addMcp, _extForTest, routeExtensions, SKILLS_DIR } = await import("../gw/extensions.mjs");
 const { COMP_DIR, compHealSkills, compRecord } = await import("../gw/components.mjs");
@@ -67,26 +67,12 @@ function makeMockAgy(name, jsBody) {
 
 // ── Bug 10.2: 纯 agy 模式下 backfill.ask / extensions / runClaude ──
 
-test("10.2: 纯 agy 模式下 isAgyOnlyCli / agyCmd / runClaude 正确走 PATHS.agy 并剥除 glog", async () => {
-  const logFile = path.join(WORK, "runclaude-args.json");
-  const mockAgy = makeMockAgy("mock-agy-run.mjs", `
-import fs from "node:fs";
-fs.writeFileSync(${JSON.stringify(logFile)}, JSON.stringify({ argv: process.argv.slice(2), autoUpd: process.env.AGY_CLI_DISABLE_AUTO_UPDATE }));
-process.stderr.write("ERROR: logging before google.Init: I1128 01:47:21.019277       1 server_zerog.go:46] Initialized Android local timezone to Asia/Shanghai\\n");
-process.stdout.write("ERROR: logging before google.Init: I1128 01:47:21.019277       1 server_zerog.go:46] Initialized Android local timezone to Asia/Shanghai\\n");
-process.stdout.write("agy-ok-output\\n");
-`);
+test("10.2: 纯 agy 模式下 agyCmd / stripAgyGlog 正确走 PATHS.agy 并剥除 glog", async () => {
+  const mockAgy = makeMockAgy("mock-agy-run.mjs", `process.stdout.write("agy-ok-output\\n");`);
   await withAgyOnly(mockAgy, async () => {
     assert.deepEqual(agyCmd(["--version"]), [mockAgy, ["--version"]]);
     assert.equal(stripAgyGlog("ERROR: logging before google.Init: x\nhello"), "hello");
-    const r = await runClaude(["mcp", "list"]);
-    assert.equal(r.code, 0);
-    assert.equal(r.out, "agy-ok-output");
-    assert.equal(r.err, "");
-    const rec = JSON.parse(fs.readFileSync(logFile, "utf8"));
-    assert.deepEqual(rec.argv, ["mcp", "list"]);
-    assert.equal(rec.autoUpd, "true");
-    assert.ok(!rec.argv.includes("--settings"), "agy 模式不应传 Claude 专属 settingsArgs");
+    assert.equal(await claudeBlocked(), "");
   });
 });
 

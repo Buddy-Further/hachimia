@@ -95,7 +95,6 @@ test("R-08 cc-seal.mjs 终端前缀写 hachimia，不写 cccodroid", () => {
   const s = read("gateway/guard/cc-seal.mjs");
   assert.doesNotMatch(s, /cccodroid: /);
   assert.match(s, /process\.stderr\.write\("hachimia: " \+ m/);
-  assert.match(s, /hachimia: \$\{flag\} 在发行版里不能用/);
 });
 
 test("R-08 guard 协议前缀改成 hachimia-guard", () => {
@@ -107,8 +106,8 @@ test("R-08 guard 协议前缀改成 hachimia-guard", () => {
 
 // ── R-09 模型侧系统提示 ──
 test("R-09 模型侧提示写 hachimia，自检二进制名 cccodroid-selftest 不动", () => {
-  assert.match(read("gateway/gw/stream.mjs"), /hachimia 不在前台时直接拒绝/);
-  assert.match(read("gateway/gw/stream.mjs"), /cccodroid-selftest/);
+  assert.match(read("android/assets/TOOLS.md"), /hachimia/);
+  assert.match(read("android/assets/TOOLS.md"), /cccodroid-selftest/);
   assert.match(read("gateway/gw/integrity.mjs"), /changed outside hachimia since your last turn/);
 });
 
@@ -201,7 +200,7 @@ test("C-02 应用名注释写 hachimia", () => {
     ["gateway/gw/usage.mjs", /不是 hachimia 布局/],
     ["gateway/gw/claude.mjs", /hachimia：用 \$PREFIX\/tmp/],
     ["gateway/gw/claude.mjs", /只在 hachimia 做：开发端换网关/],
-    ["gateway/gw/seal.mjs", /hachimia: your skills, commands, agents/],
+    ["gateway/gw/seal.mjs", /hachimia 不加载它们/],
     ["android/java/ha/chi/mia/MainActivity.java", /别让它冒充 hachimia 要密钥/],
     ["android/java/ha/chi/mia/Mark.java", /hachimia 的标识：三道套在一起的 c/],
     ["android/java/ha/chi/mia/ShizukuSetup.java", /由 hachimia 代劳/],

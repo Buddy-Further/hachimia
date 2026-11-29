@@ -12,7 +12,6 @@ import { sealed } from "./edition.mjs";
 import { readHeadFile, readSmallFile } from "./saferead.mjs";
 import { extIdOk, extOff, saveExtOff } from "./extoff.mjs";
 import { modulesInfo } from "./modules.mjs";
-import { RETENTION_DAYS } from "./retention.mjs";
 import { writeAtomic } from "./statefile.mjs";
 
 // ── 扩展：插件 / 技能 / MCP ───────────────────────────────────────────
@@ -421,16 +420,6 @@ function writeSkillOverrides(edit) {
     edit(cur);
     if (Object.keys(cur).length) j.skillOverrides = cur; else delete j.skillOverrides;
   });
-}
-/** 网关启动时：用户级设置没写会话保留期（cleanupPeriodDays）就补成永久，写过的不动（D10，见 retention.mjs）。
- *  文件坏了不修、不覆盖：每轮的 --settings 照样带着保留期 */
-export async function ensureSessionRetention() {
-  const r = await writeUserSetting("cleanupPeriodDays", (j) => {
-    if (j.cleanupPeriodDays !== undefined) return false;
-    j.cleanupPeriodDays = RETENTION_DAYS;
-  });
-  if (r.changed) log(`会话保留期：~/.claude/settings.json 没写 cleanupPeriodDays，已补成 ${RETENTION_DAYS} 天（claude 缺省 30 天就删会话）`);
-  return r;
 }
 async function setSkillMode(dir, mode) {
   if (!skillDirOk(dir, listSkills().map((x) => x.dir))) return { ok: false, message: "bad name" };

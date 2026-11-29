@@ -203,7 +203,7 @@ test("MIG-23 多行 pretty-JSON 通知不丢失；丢弃行记完整内容", asy
   } finally { closeAllAcpClients(); }
   // 丢弃行记完整内容：log() 在测试模式（!LIVE）是不写文件的 no-op，文件断言跑不出来，
   // 用源码锚点锁住——旧的 160 字截断已删，丢弃日志用完整 candidate。
-  const acpSrc = readSrc("gateway/gw/acp.mjs");
+  const acpSrc = readSrc("gateway/gw/acp-client.mjs");
   assert.ok(!acpSrc.includes("slice(0, 160)"), "丢弃行不应再截断 160 字");
   assert.ok(acpSrc.includes("log(`[acp] 非 JSON stdout 行: ${candidate}`)"), "丢弃行应记完整内容");
 });
@@ -295,7 +295,7 @@ test("MIG-19 killAcpChild：忽略 SIGTERM 的组长在宽限期后被 SIGKILL",
 });
 
 test("MIG-19 closeAcpSession 走进程组杀（源码锚点）", () => {
-  const src = readSrc("gateway/gw/acp.mjs");
+  const src = readSrc("gateway/gw/acp-pool.mjs");
   assert.ok(/killAcpChild\(entry\.client\.child(?:\s*,|\))/.test(src), "closeAcpSession 应调 killAcpChild");
   assert.ok(!src.includes('entry.client.child?.kill?.("SIGTERM")'), "不应再只 SIGTERM 组长单进程");
 });

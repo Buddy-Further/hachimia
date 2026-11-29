@@ -8,22 +8,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "stab-e-out-"));
-const { translate } = await import("../gw/stream.mjs");
 const { resolveTermCwd, _termForTest } = await import("../gw/terminal.mjs");
 after(() => { fs.rmSync(root, { recursive: true, force: true }); });
-
-test("FIND-045：工具结果超过 20000 字符时带截断标记", () => {
-  const out = [];
-  const bigTxt = "b".repeat(20001);
-  translate({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tu-1", content: bigTxt }] } }, { sse: (e) => out.push(e) });
-  assert.equal(out.length, 1);
-  assert.equal(out[0].type, "tool_result");
-  assert.equal(out[0].text.includes(bigTxt), false);
-  assert.equal(out[0].text.endsWith("…（已截断）"), true, "截断没有标记：" + out[0].text.slice(-40));
-  const small = [];
-  translate({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tu-2", content: "short" }] } }, { sse: (e) => small.push(e) });
-  assert.equal(small[0].text, "short", "没超长的不该加标记");
-});
 
 test("FIND-045：终端带来的目录不存在时回落到工作区，并给出提示用的原目录", () => {
   const missing = path.join(root, "no-such-dir");

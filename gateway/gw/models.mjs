@@ -8,7 +8,6 @@ import { MODEL_ID_RE, PROVIDER, extraModelsOf, fetchKeyed, keyOf, modelsUrlOk, p
 export { MODEL_ID_RE, extraModelsOf };
 import { NEXT, fetchJsonCapped, sendJson } from "./http.mjs";
 import { effectiveModel } from "./sessmodel.mjs";
-import { effectiveAutoCompact } from "./stream.mjs";
 import { hasAgySessionFiles } from "./agy-creds.mjs";
 
 // ── 模型清单（按厂商拉，10 分钟缓存，失败用该厂商的 fallback）─────────
@@ -584,6 +583,19 @@ export function defaultCompactLine(win, p) {
   const n = Math.floor(Math.min(win * 0.8, win - 40000, 1000000) / 1000) * 1000;
   return n >= 100000 ? n : null;
 }
+/** 自动压缩线边界（100k～1M）与生效值 */
+export const AC_BOUNDS = [1e5, 1e6];
+export const clampAutoCompact = (n) => Math.min(AC_BOUNDS[1], Math.max(AC_BOUNDS[0], Math.round(n)));
+export function effectiveAutoCompact() {
+  if (SETTINGS.autoCompactWindow) return clampAutoCompact(SETTINGS.autoCompactWindow);
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(CFG.home, ".claude", "settings.json"), "utf8"));
+    const n = Number(j.autoCompactWindow);
+    if (Number.isFinite(n) && n > 0) return clampAutoCompact(n);
+  } catch {}
+  return null;
+}
+
 /** ACP（agy）路径没设压缩线时的默认线：与 defaultCompactLine 同一套八成规则，
  *  但原生厂商也适用 —— agy 不读 CLAUDE_CODE_AUTO_COMPACT_WINDOW，defaultCompactLine 对原生恒返回 null，
  *  ACP 模式在默认配置下就没有任何阈值压缩保护（C9）。

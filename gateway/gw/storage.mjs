@@ -16,7 +16,6 @@ import { SETTINGS } from "./settings-store.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
 import { runList } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
-import { sessionRetention } from "./retention.mjs";
 
 const DAY = 86400e3;
 export const TMP_DAYS = 7, JUNK_DAYS = 30, KEEP_BACKUPS = 5;
@@ -311,11 +310,6 @@ async function programs() {
 async function entries() {
   const out = {};
   try { const { listTrash } = await import("./sessionops.mjs"); const t = listTrash(); out.trash = { count: t.length, bytes: t.reduce((a, m) => a + (m.size || 0), 0) }; } catch {}
-  try {
-    const root = FILES_DIR(); let bytes = 0, count = 0;
-    if (root) for (const n of fs.readdirSync(root)) if (/^orphans-\d{8}$/.test(n)) { count++; bytes += (await treeInfo(path.join(root, n))).bytes; }
-    out.orphans = { count, bytes };
-  } catch {}
   try { const { compLeftovers } = await import("./components.mjs"); const l = await compLeftovers(); out.compData = { count: l.length, bytes: l.reduce((a, x) => a + x.bytes, 0), items: l }; } catch {}
   try { out.usage = { bytes: fs.statSync(H("ccapp-usage.json")).size }; } catch { out.usage = { bytes: 0 }; }
   return out;
@@ -349,7 +343,6 @@ export function scanStorage() {
       at: Date.now(), ms: Date.now() - t0,
       device: { free, total },
       app: DATA() ? await du(DATA()) : await du(CFG.home),
-      retention: sessionRetention(),
       cache: { bytes: sum(cache), items: cache.map((c) => ({ id: c.id, path: tilde(c.path), bytes: c.bytes, count: c.files.length })) },
       tmp: { bytes: sum(tmp), auto: sum(tmp.filter((u) => u.auto)), count: tmp.length,
         top: [...tmp].sort((a, b) => b.bytes - a.bytes).slice(0, TOP).map((u) => ({ rel: u.rel, bytes: u.bytes, newest: u.newest, inUse: u.inUse, active: u.active, auto: u.auto })) },
@@ -424,7 +417,7 @@ export async function routeStorage(req, res, u, p) {
   if (!p.startsWith("/api/storage")) return NEXT;
   if (p === "/api/storage" && req.method === "GET") {
     const s = st();
-    return sendJson(res, 200, { ok: true, scan: s.scan, scanning: !!SCANNING, auto: { ...autoCleanCfg(), lastAt: s.lastAuto || 0 }, history: s.history.slice(-10).reverse(), retention: sessionRetention() });
+    return sendJson(res, 200, { ok: true, scan: s.scan, scanning: !!SCANNING, auto: { ...autoCleanCfg(), lastAt: s.lastAuto || 0 }, history: s.history.slice(-10).reverse() });
   }
   if (p === "/api/storage/scan" && req.method === "POST") {
     scanStorage().catch((e) => log("[存储] 扫描失败：" + e.message));

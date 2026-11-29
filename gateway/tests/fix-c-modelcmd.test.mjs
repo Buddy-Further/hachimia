@@ -34,7 +34,7 @@ async function settings() {
 // ── C10（P2）：/autocompact 50k 三处数值不一致 ──
 test("C10：/autocompact 50k 按 100k 下限钳制并如实回复，存的值与生效值一致", async () => {
   const { handleLocalCommand } = await import("../gw/modelcmd.mjs");
-  const { effectiveAutoCompact } = await import("../gw/stream.mjs");
+  const { effectiveAutoCompact } = await import("../gw/models.mjs");
   const SETTINGS = await settings();
   SETTINGS.model = null;
   SETTINGS.effort = null;

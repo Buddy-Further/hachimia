@@ -59,8 +59,7 @@
     $("st-scan").disabled = !!r.scanning;
     $("st-sum").textContent = s ? t("本应用共占 {app}，设备还剩 {free}", { app: sz(s.app), free: sz(s.device && s.device.free) }) : "";
     $("st-when").textContent = r.scanning ? t("正在扫描…") : s ? t("上次扫描：{when}", { when: relTime(s.at) }) : t("还没扫描过");
-    const k = r.retention || {};
-    $("st-keep").textContent = k.own ? t("按你设的 {n} 天", { n: k.days }) : t("永久保留");
+    $("st-keep").textContent = t("永久保留");
     const a = (state.settings && state.settings.autoClean) || r.auto || {};
     $("st-auto").checked = a.enabled !== false;
     $("st-every").value = a.every || "week";
@@ -114,7 +113,6 @@
     // 6 已有的清理入口
     const e = s.entries || {}, er = [];
     if (e.trash) er.push(row(t("会话回收站"), esc(t("{n} 个，{size}；放满 30 天自动清掉", { n: e.trash.count, size: sz(e.trash.bytes) })), btn("go-trash", t("打开"), "", "")));
-    if (e.orphans && e.orphans.count) er.push(row(t("旧工具包留下的程序"), sz(e.orphans.bytes), btn("go-update", t("去处理"), "", "")));
     for (const c of (e.compData && e.compData.items) || []) er.push(row(t("卸掉的组件 {id} 留下的运行数据", { id: c.id }), sz(c.bytes), btn("purge-comp", t("删除"), `data-id="${esc(c.id)}"`, "")));
     if (e.usage) er.push(row(t("用量统计"), sz(e.usage.bytes), btn("go-usage", t("打开"), "", "")));
     out.push(card(t("其他清理入口"), "", `<div class="list compact">${er.join("")}</div>`));

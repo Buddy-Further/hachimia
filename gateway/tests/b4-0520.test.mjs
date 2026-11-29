@@ -126,16 +126,13 @@ test("02-009 常用指令：引号里的转义存一次读一次不增多", asyn
 });
 
 test("02-008 同一秒里给同一个对象发两条长消息：外置成两个文件，不互相覆盖", async () => {
-  const { agentBook } = await import("../gw/agents.mjs");
-  const cwd = fs.mkdtempSync(path.join(process.env.CCAPP_TMP, "ag0520-")), out = [];
-  const b = agentBook({ sessionId: "b4-0520-ag", cwd }, { emit: (e) => out.push(e) });
-  const send = (id, text) => b.feed({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "SendMessage", input: { to: "worker", message: text } }] } });
-  send("toolu_01AAAAAAAAAAAA1111", "甲".repeat(400));
-  send("toolu_01AAAAAAAAAAAA2222", "乙".repeat(400));
-  const files = out.filter((e) => e.k === "msg").map((e) => e.file);
-  assert.equal(files.length, 2);
-  assert.notEqual(files[0], files[1]);
-  assert.match(fs.readFileSync(files[0], "utf8"), /甲/);
-  assert.match(fs.readFileSync(files[1], "utf8"), /乙/);
+  const { acpAgentMsg } = await import("../gw/agents.mjs");
+  const cwd = fs.mkdtempSync(path.join(process.env.CCAPP_TMP, "ag0520-"));
+  const f1 = acpAgentMsg(cwd, "b4-0520-ag", { mid: "toolu_01AAAAAAAAAAAA1111", from: "main", to: "worker", why: "a", body: "甲".repeat(400) });
+  const f2 = acpAgentMsg(cwd, "b4-0520-ag", { mid: "toolu_01AAAAAAAAAAAA2222", from: "main", to: "worker", why: "b", body: "乙".repeat(400) });
+  assert.ok(f1 && f2);
+  assert.notEqual(f1, f2);
+  assert.match(fs.readFileSync(f1, "utf8"), /甲/);
+  assert.match(fs.readFileSync(f2, "utf8"), /乙/);
   fs.rmSync(cwd, { recursive: true, force: true });
 });

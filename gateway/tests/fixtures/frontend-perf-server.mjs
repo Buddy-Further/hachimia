@@ -55,7 +55,7 @@ export async function startFrontendPerfServer() {
     "/api/projects": { projects: [], items: [] }, "/api/sched": { tasks: [], running: [], missed: [], budget: {} },
     "/api/components": { supported: false, items: [] }, "/api/devkit/modules": { supported: false, items: [] },
     "/api/ext/plugins": { installed: [], available: [], items: [] }, "/api/ext/skills": { items: [] }, "/api/ext/mcp": { items: [] },
-    "/api/bookmarks": { items: [] }, "/api/orphans": { items: [] }, "/api/usage": { items: [], hours: [], days: [], providers: {}, sessions: {} },
+    "/api/bookmarks": { items: [] }, "/api/usage": { items: [], hours: [], days: [], providers: {}, sessions: {} },
     // 启动 2.5s 的后台只读探测也合法；/api/chat 仍然禁止
     "/api/state": { runs: [], queue: [], interrupted: [], maxParallel: 3 },
     "/api/exec-mode": { active: "direct", pref: "direct" },

@@ -53,7 +53,6 @@ import { TERMS, routeTerminal } from "./gw/terminal.mjs";
 import { routeGit } from "./gw/git.mjs";
 import { compRecover, routeComponents } from "./gw/components.mjs";
 import { routeModules } from "./gw/modules.mjs";
-import { cleanOrphans, routeOrphans } from "./gw/orphans.mjs";
 import { routeBus } from "./gw/bus.mjs";
 import { recoverRunMark, routeQueue } from "./gw/queue.mjs";
 import { sweepTemps } from "./gw/statefile.mjs";
@@ -64,7 +63,7 @@ import { routePdfTools } from "./gw/pdf-tools.mjs";
 import { routeUsage } from "./gw/usage.mjs";
 import { routeDevside } from "./gw/devside.mjs";
 import { routeFeedback } from "./gw/feedback.mjs";
-import { ensureSessionRetention, routeExtensions } from "./gw/extensions.mjs";
+import { routeExtensions } from "./gw/extensions.mjs";
 import { routeNotices } from "./gw/notices.mjs";
 import { routeReconcile } from "./gw/reconcile.mjs";
 import { PROJECTS, routeProjects } from "./gw/projects.mjs";
@@ -82,7 +81,7 @@ import { routeStorage, startAutoClean } from "./gw/storage.mjs";
 import { COOKIE, SESSION, UI_HOST, cookieHostOk, denyLog, denyReason, localAddr, proofFor, tokenOk } from "./gw/access.mjs";
 
 // 各模块的路由函数，按原来分支的先后排；返回 NEXT 表示不归它管
-const ROUTES = [routeClaude, routeFeedback, routeUsage, routeCaps, routeProviders, routeSettings, routeProjects, routeBookmarks, routeFonts, commandRoutes(builtinCommands), routeUi, routeSched, routeSessModel, routeSessions, routeExtensions, routeModels, routeTerminal, routeComponents, routeModules, routeOrphans, routeStorage, routeGit, routeOffice, routePdfTools, routeArc, routeFiles, routePreview, routeBus, routeQueue, routeDevside, routeLogin, routeRun, routeNotices, routeReconcile];
+const ROUTES = [routeClaude, routeFeedback, routeUsage, routeCaps, routeProviders, routeSettings, routeProjects, routeBookmarks, routeFonts, commandRoutes(builtinCommands), routeUi, routeSched, routeSessModel, routeSessions, routeExtensions, routeModels, routeTerminal, routeComponents, routeModules, routeStorage, routeGit, routeOffice, routePdfTools, routeArc, routeFiles, routePreview, routeBus, routeQueue, routeDevside, routeLogin, routeRun, routeNotices, routeReconcile];
 
 // ── 路由 ──────────────────────────────────────────────────────────────
 const server = http.createServer(async (req, res) => {
@@ -227,10 +226,6 @@ server.listen(CFG.port, "127.0.0.1", () => {
     try { expireTrash(); } catch (e) { log("回收站清理失败: " + e.message); }
   });
   deferBoot(2100, () => {
-    try { cleanOrphans(); } catch (e) { log("旧工具包残留清理失败: " + e.message); }
-  });
-  deferBoot(2400, () => {
-    ensureSessionRetention().catch((e) => log("补会话保留期失败: " + e.message));
     try { startAutoClean(); } catch (e) { log("存储自动清理启动失败: " + e.message); }
   });
 });

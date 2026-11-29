@@ -16,7 +16,6 @@ const writeCli = () => fs.writeFileSync(cli, `#!${sh}\nfor a in "$@"; do printf 
 const prev = { agy: PATHS.agy, claude: PATHS.claude, loader: PATHS.loader, claudeLoader: PATHS.claudeLoader };
 PATHS.agy = cli; PATHS.claude = process.execPath; PATHS.loader = PATHS.claudeLoader = cli;
 const { _extForTest, SKILLS_DIR } = await import("../gw/extensions.mjs");
-const { sealPrepare, sealCleanup } = await import("../gw/seal.mjs");
 const { extOff, EXT_OFF_FILE } = await import("../gw/extoff.mjs");
 const X = _extForTest;
 const H = (r) => path.join(CFG.home, r);
@@ -43,18 +42,12 @@ test("技能模式：开发版四档写进 skillOverrides（键是目录名）�
   assert.equal((await X.setSkillMode("../etc", "off")).ok, false);
 });
 
-test("发行版 / ACP：技能模式全档可用，封口打包时关掉的技能不打进 user 插件", async () => {
+test("发行版 / ACP：技能模式全档可用", async () => {
   _setSealed(true);
   put(path.join(SKILLS_DIR, "f5b/SKILL.md"), "---\nname: f5b\ndescription: d\n---\ny\n");
   assert.equal((await X.setSkillMode("f5a", "name-only")).ok, true, "ACP 直读技能支持全部 4 档（P1-37）");
   assert.equal((await X.setSkillMode("f5a", "off")).ok, true);
-  fs.mkdirSync(H("sealproj-f5"), { recursive: true });
-  const p = sealPrepare({ cwd: H("sealproj-f5"), runId: 551 });
-  assert.equal(p.block, null);
-  const i = p.args.indexOf("--plugin-dir"), plug = p.args[i + 1];
-  assert.ok(fs.existsSync(path.join(plug, "skills/f5b/SKILL.md")), "开着的在");
-  assert.ok(!fs.existsSync(path.join(plug, "skills/f5a")), "关掉的不打进去");
-  sealCleanup(551);
+  assert.equal(X.listSkills().find((s) => s.dir === "f5a").mode, "off");
   await X.setSkillMode("f5a", "on");
 });
 

@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { CFG, LAST_LANG, PATHS, log, tr, tz, permModeAction } from "./config.mjs";
 import { SETTINGS, capList, settingsDiskCheck } from "./settings-store.mjs";
 import { PERM_MODES, PROVIDER, acpAuthType, hasAcpKeyChannel, isLegacyRetiredProvider, keyOf, noteTokenDelta, providerById, providersDiskCheck } from "./providers.mjs";
-import { compactLineOf, defaultAcpCompactLine, effortLevelsOf, fetchModels, learnWindow, modelsCached, normEffort } from "./models.mjs";
+import { compactLineOf, defaultAcpCompactLine, effectiveAutoCompact, effortLevelsOf, fetchModels, learnWindow, modelsCached, normEffort } from "./models.mjs";
 import { agyEnv, currentModelInfo, safeMode, safeModePerm, syncAgySettings } from "./claude.mjs";
 import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpToolAllowed, isAcpToolDisallowed, runAcpTurn, stopAcpBgTask } from "./acp.mjs";
 import { refreshAgyQuotaSoon } from "./login.mjs";
@@ -15,7 +15,6 @@ import { END_HOOKS, INTERRUPTED, QUEUE, RUN_LANE, RUN_SESSIONS, abortRun, clearI
 import { LOCAL_CMD_RE, handleLocalCommand } from "./modelcmd.mjs";
 import { latestContextTokens } from "./transcript.mjs";
 import { deviceMcpAcpServer, privCall, usageAdd, usageIsPrompt } from "./usage.mjs";
-import { effectiveAutoCompact } from "./stream.mjs";
 import { autoTitle } from "./autotitle.mjs";
 import { takeAgentNote, putAgentNote, onShared, privateAgentsBase } from "./agents.mjs";
 import { findSessionFile, peekSession } from "./sessions.mjs";

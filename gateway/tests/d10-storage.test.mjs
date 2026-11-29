@@ -104,7 +104,7 @@ test("缓存：写死的目录里的文件删、目录结构留；10 分钟内�
 test("扫描：六类都有；会话按大小列；临时文件列出哪些按规则会删", async () => {
   put(path.join(TMP, "d10", "big.bin"), "z".repeat(4096), 10); age(path.join(TMP, "d10"), 10);
   const s = await scanStorage();
-  for (const k of ["cache", "tmp", "junk", "sessions", "programs", "entries", "device", "retention"]) assert.ok(s[k] !== undefined, k);
+  for (const k of ["cache", "tmp", "junk", "sessions", "programs", "entries", "device"]) assert.ok(s[k] !== undefined, k);
   const row = s.tmp.top.find((x) => x.rel === "d10");
   assert.ok(row && row.auto && row.bytes >= 4096);
   assert.ok(Array.isArray(s.sessions.top));

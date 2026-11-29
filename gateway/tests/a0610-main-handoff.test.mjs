@@ -9,20 +9,9 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { NEXT } from "../gw/http.mjs";
 
-const stream = await import("../gw/stream.mjs");
 const { SKILLS_DIR, routeExtensions } = await import("../gw/extensions.mjs");
 const { QUEUE, RUN_LANE, enqueue, snapshot } = await import("../gw/queue.mjs");
 const { RUNS, maxParallel } = await import("../gw/runs.mjs");
-
-test("订阅额度：utilization 一律按比例换成百分数，超额度显示 120 而不是 1.2", () => {
-  const ev = (u5, u7) => ({ type: "rate_limit_event", rate_limit_info: { status: "allowed", unifiedWindows: {
-    five_hour: { utilization: u5, resetsAt: 1 }, seven_day: { utilization: u7, resetsAt: 2 } } } });
-  const opts = { sse() {}, onInit() {}, onResult() {}, flags: {}, provider: { id: "anthropic", login: true } };
-  stream.translate(ev(0.46, 1.2), opts);
-  assert.equal(stream.RATE_LIMITS.fiveHour.used, 46);
-  assert.equal(stream.RATE_LIMITS.sevenDay.used, 120);
-  stream.clearRateLimits();
-});
 
 const srv = http.createServer(async (req, res) => { const u = new URL(req.url, "http://x"); if ((await routeExtensions(req, res, u, u.pathname)) === NEXT) res.writeHead(404).end(); });
 await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
@@ -74,23 +63,7 @@ test("前端跟上：第三方不计花费提示、明文 http / 换主机清 Ke
   assert.match(s04, /it\.sched \? t\("定时任务"\)/);
 });
 
-test("分模型周额度：成为最紧窗口时记下，之后的事件不报它也留着，过了重置时间才丢", () => {
-  const opts = { sse() {}, onInit() {}, onResult() {}, flags: {}, provider: { id: "anthropic", login: true } };
-  const fut = Math.floor(Date.now() / 1000) + 86400, past = Math.floor(Date.now() / 1000) - 10;
-  const ev = (top) => ({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", ...top, unifiedWindows: {
-    five_hour: { utilization: 0.1, resetsAt: fut }, seven_day: { utilization: 0.5, resetsAt: fut } } } });
-  stream.clearRateLimits();
-  stream.translate(ev({ rateLimitType: "seven_day_opus", utilization: 0.92, resetsAt: fut }), opts);
-  assert.deepEqual(stream.RATE_LIMITS.modelWeek, { opus: { used: 92, resetsAt: fut } });
-  stream.translate(ev({ rateLimitType: "five_hour", utilization: 0.1, resetsAt: fut }), opts);
-  assert.equal(stream.RATE_LIMITS.modelWeek.opus.used, 92, "不报它的事件里照样留着");
-  stream.translate(ev({ rateLimitType: "seven_day_sonnet", utilization: 0.81, resetsAt: past }), opts);
-  stream.translate(ev({ rateLimitType: "seven_day", utilization: 0.5, resetsAt: fut }), opts);
-  assert.deepEqual(Object.keys(stream.RATE_LIMITS.modelWeek), ["opus"], "过了重置时间的丢掉");
-  stream.clearRateLimits();
-  stream.translate(ev({ rateLimitType: "seven_day", utilization: 0.5, resetsAt: fut }), opts);
-  assert.equal(stream.RATE_LIMITS.modelWeek, undefined, "没报过就没有这个字段");
-  stream.clearRateLimits();
+test("前端额度显示：四处都使用 quotaWins(l) 列出分模型窗口", () => {
   const s09 = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
   assert.equal((s09.match(/quotaWins\(l\)/g) || []).length, 5, "定义 + 四处额度显示都列出分模型窗口");
 });

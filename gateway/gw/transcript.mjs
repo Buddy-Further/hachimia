@@ -1,8 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { LAST_LANG, tr, tz } from "./config.mjs";
-import { promptTokens } from "./stream.mjs";
 import { isInjected } from "./integrity.mjs";
+
+/** 一次 API 调用的【提示词总量】= 那一刻的上下文占用（未命中缓存 + 命中缓存 + 写入缓存） */
+export const promptTokens = (u) => u
+  ? (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0)
+  : 0;
 
 // ── 读会话记录：分页翻 transcript、子代理 ─────────────────────────────
 const MAX_ASSISTANT_TEXT = 200000;   // 单条回复最多交给前端这么多字（195-Q.10）

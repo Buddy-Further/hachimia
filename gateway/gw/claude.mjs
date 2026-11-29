@@ -341,41 +341,6 @@ export async function claudeBlocked() {
   return tz("Antigravity CLI 程序核验没过，这次没有运行：{why}", { why: String(s.why || "") });
 }
 
-export async function runClaude(args, { cwd, timeoutMs = 60000 } = {}) {
-  const blocked = await claudeBlocked();
-  if (blocked) return { out: "", err: blocked, error: true };
-  return new Promise((resolve) => {
-    let out = "", err = "", done = false;
-    const [cmd0, args0] = agyCmd(args);
-    const child = spawn(cmd0, args0, {
-      cwd: cwd || (fs.existsSync(CFG.workspace) ? CFG.workspace : CFG.home),
-      env: agyEnv(),
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: true,          // 当进程组长，中断时好整组带走（见 killTree）
-    });
-    const timer = setTimeout(() => {
-      if (!done) {
-        done = true; killTree(child);
-        resolve({ out: stripAgyGlog(out), err: stripAgyGlog(err), timeout: true });
-      }
-    }, timeoutMs);
-    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");   // 按流解码：多字节字符跨块不会被拆坏
-    child.stdout.on("data", (d) => { out += d.toString("utf8"); });
-    child.stderr.on("data", (d) => { err += d.toString("utf8"); });
-    child.on("error", (e) => {
-      if (done) return;
-      done = true; clearTimeout(timer);
-      resolve({ out: stripAgyGlog(out), err: stripAgyGlog(err) + e.message, error: true });
-    });
-    child.on("close", (code, signal) => {
-      if (done) return;
-      // 被信号杀掉时 code 是 null：把信号名带出去，不然调用方只看到一片空白
-      done = true; clearTimeout(timer);
-      resolve({ out: stripAgyGlog(out), err: stripAgyGlog(err) + (signal ? `（agy 被信号 ${signal} 终止）` : ""), code, signal });
-    });
-  });
-}
-
 // ── 路由：/api/safe-mode ──
 export async function routeClaude(req, res, u, p) {
   if (req.method === "POST" && p === "/api/safe-mode") {

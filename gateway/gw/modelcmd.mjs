@@ -1,8 +1,7 @@
 import { log } from "./config.mjs";
 import { SETTINGS, saveSettings } from "./settings-store.mjs";
 import { PROVIDER, providerById, usesAcp } from "./providers.mjs";
-import { defaultCompactLine, defaultAcpCompactLine, effectiveCompactLines, effortLevelsOf, fetchModels, normEffort } from "./models.mjs";
-import { clampAutoCompact, effectiveAutoCompact } from "./stream.mjs";
+import { clampAutoCompact, defaultCompactLine, defaultAcpCompactLine, effectiveAutoCompact, effectiveCompactLines, effortLevelsOf, fetchModels, normEffort } from "./models.mjs";
 import { effectiveModel, setSessModel } from "./sessmodel.mjs";
 
 // ── /model 与 /effort：由网关本地处理 ─────────────────────────────────

@@ -10,7 +10,6 @@ import { ENV_FACTS, devkitVersion, envFactsKey } from "../gw/envfacts.mjs";
 import { reconcileNow } from "../gw/reconcile.mjs";
 import { routeFeedback } from "../gw/feedback.mjs";
 import { routeCaps } from "../gw/caps.mjs";
-import { sealArgv } from "../gw/edition.mjs";
 
 const FILES = path.dirname(PREFIX);
 // 同一轮测试共用临时 home：清掉本文件造的记录，别影响后面的测试
@@ -83,10 +82,4 @@ test("status 暴露真实登录态字段（195-G.3）", async () => {
   await routeCaps({ method: "GET", headers: {} }, res, new URL("http://x/api/status"), "/api/status");
   assert.equal(res.code, 200);
   assert.ok("auth" in res.body);
-});
-
-test("claude --version 不走封口（195-M.4）", () => {
-  assert.deepEqual(sealArgv(["--version"]), ["--version"]);
-  // 开会话的照旧封口
-  assert.ok(sealArgv(["-p", "hi"]).includes("--setting-sources"));
 });

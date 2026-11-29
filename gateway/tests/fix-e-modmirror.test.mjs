@@ -51,8 +51,16 @@ const server = http.createServer((req, res) => {
 await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 const B = `http://127.0.0.1:${server.address().port}/dl/`;
 
+const curlLink = path.join(PREFIX, "bin", "curl");
+const origCurlTarget = (() => { try { return fs.readlinkSync(curlLink); } catch { return null; } })();
+
 after(() => {
   server.close();
+  if (origCurlTarget) {
+    try { fs.rmSync(curlLink, { force: true }); fs.symlinkSync(origCurlTarget, curlLink); } catch {}
+  } else if (REAL_CURL) {
+    try { fs.rmSync(curlLink, { force: true }); fs.symlinkSync(REAL_CURL, curlLink); } catch {}
+  }
   fs.rmSync(path.join(DK, "modules.json"), { force: true });
   fs.rmSync(path.join(PREFIX, MODREL), { recursive: true, force: true });
   fs.rmSync(path.join(STAGE, ID), { recursive: true, force: true });
@@ -63,7 +71,6 @@ after(() => {
 
 test("E-06 模块下载不再请求已死的 dl.cccodroid.net 镜像", { skip: SKIP }, async () => {
   // curl 换成记日志的包装（记下每个参数，照原样 exec 真 curl）
-  const curlLink = path.join(PREFIX, "bin", "curl");
   fs.rmSync(curlLink, { force: true });
   fs.writeFileSync(curlLink, `#!/bin/sh\nprintf '%s\\n' "$@" >> "${LOG}"\nexec "${REAL_CURL}" "$@"\n`, { mode: 0o755 });
   for (const [name, target] of [["tar", TAR], ["sh", SH]]) {
