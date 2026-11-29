@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { CFG, PREFIX, log, tz } from "./config.mjs";
 import { agyCmd, agyEnv, claudeBlocked, killTree, stripAgyGlog } from "./claude.mjs";
 import { SID_RE, skillDirOk, zipReadAsync } from "./sessionops.mjs";
-import { NEXT, readBody, readBodyBuf, sendJson } from "./http.mjs";
+import { NEXT, readBodyBuf, readJsonObj, sendJson } from "./http.mjs";
 import { COMP_DIR, compIndex, compIndexCache, compRecord } from "./components.mjs";
 import { ucAppBegin, ucAppWrote } from "./userconf.mjs";
 import { sealed } from "./edition.mjs";
@@ -643,7 +643,11 @@ export const _extForTest = { importSkill, zipEntryCount, setSkillMode, disableMc
 export async function routeExtensions(req, res, u, p) {
   // ── 扩展：插件 / 市场 / MCP / 技能 ──
   if (p.startsWith("/api/ext/")) {
-    const body = req.method === "POST" && p !== "/api/ext/skills/import" ? JSON.parse((await readBody(req)) || "{}") : {};
+    let body = {};
+    if (req.method === "POST" && p !== "/api/ext/skills/import") {
+      body = await readJsonObj(req, res);
+      if (!body) return;
+    }
     try {
       if (req.method === "GET" && p === "/api/ext/plugins") {
         return sendJson(res, 200, await listPlugins());

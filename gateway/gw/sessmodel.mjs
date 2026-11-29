@@ -8,7 +8,7 @@
 import path from "node:path";
 import { CFG, log, tz } from "./config.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { PROVIDER, PROVIDER_MIGRATED_FROM, isLegacyRetiredProvider, isSelectableProvider, providerById } from "./providers.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { cachedModels, effortLevelsOf, normEffort } from "./models.mjs";
@@ -196,8 +196,8 @@ export async function routeSessModel(req, res, u, p) {
     return sendJson(res, 200, effectiveModel(q("id") || "", q("project"), { provider: q("provider"), model: q("model"), effort: q("effort") }));
   }
   if (req.method === "POST") {
-    let b = {};
-    try { b = JSON.parse((await readBody(req)) || "{}"); } catch {}
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const patch = {};
     if (typeof b.model === "string") patch.model = b.model.trim().slice(0, 200);
     if (typeof b.effort === "string") patch.effort = b.effort.trim().slice(0, 20);

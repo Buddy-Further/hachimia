@@ -242,7 +242,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     function apply() {
       const p = pref(), v = p === "on" || (p === "auto" && !reduce.matches) ? "on" : "off";
       if (root.dataset.motion !== v) root.dataset.motion = v;
-      document.querySelectorAll("#seg-motion [data-mo]").forEach((b) => b.classList.toggle("on", b.dataset.mo === p));
+      document.querySelectorAll("#seg-motion [data-mo]").forEach((b) => { const on = b.dataset.mo === p; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
     }
     function set(v) { try { localStorage.setItem("cc.motion", v); } catch {} apply(); }
     /** 现算帧播一次弹簧（给不挂 CSS 类的零散小件）：fn(p) → 样式对象；播完清掉，样式回到原样 */

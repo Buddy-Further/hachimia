@@ -486,7 +486,7 @@
           <!-- 选中那一家的配置卡：账户登录 / 密钥 / 自定义接口，由 app.js 按类型渲染 -->
           <div class="sblock prov-card" id="prov-card"></div>
           <div class="srow" id="prov-show-row">
-            <div class="sl"><b data-i18n>在模型选单里显示</b><p id="prov-show-info" class="clamp" data-i18n>关闭后从输入栏模型选单隐藏，保留配置与密钥</p></div>
+            <div class="sl"><b data-i18n>在模型选单里显示</b><p class="clamp" data-i18n>关闭后从输入栏模型选单隐藏，保留配置与密钥</p></div>
             <div class="sc"><input type="checkbox" class="sw" id="set-provshow"></div>
           </div>
           <div class="srow">
@@ -538,7 +538,7 @@
             <div class="sc"><input type="checkbox" class="sw" id="set-extimg"></div>
           </div>
           <div class="srow">
-            <div class="sl"><b data-i18n>自动压缩窗口（token）</b><p data-i18n>上下文到多少 token 时压缩</p><p id="ac-info" class="clamp" data-i18n-html>用量逼近这个值时自动摘要历史。留空即不干预；也可在输入框打 <code>/autocompact &lt;n&gt;k</code>。</p></div>
+            <div class="sl"><b data-i18n>自动压缩窗口（token）</b><p data-i18n>上下文到多少 token 时压缩</p><p class="clamp" data-i18n-html>用量逼近这个值时自动摘要历史。留空即不干预；也可在输入框打 <code>/autocompact &lt;n&gt;k</code>。</p></div>
             <div class="sc"><input id="set-autocompact" type="number" inputmode="numeric" min="100000" max="1000000" step="1000" placeholder="留空 = 交给 Antigravity 按窗口决定" data-i18n-attr="placeholder"></div>
           </div>
           <div class="srow">
@@ -584,7 +584,7 @@
             <div class="sc"><select id="set-exec"><option value="auto" data-i18n>自动</option><option value="direct" data-i18n>直接执行</option><option value="loader" data-i18n>经加载器</option></select></div>
           </div>
           <!-- 内存管家（cc-mem）：重活前清场、压住杀了又活的后台应用。默认关，经 Shizuku -->
-          <div class="sblock" id="mem-field">
+          <div class="sblock">
             <div class="srow head">
               <div class="sl"><b data-i18n>内存管家</b><p data-i18n>允许停止非白名单后台应用（需 Shizuku）</p>
                 <p class="clamp" data-i18n-html>运行重负载命令（<code>cc-mem run -- 命令</code>）前清理后台应用；保留前台、分屏、常驻通知应用（代理/音乐）、桌面、输入法、无障碍、VPN、Shizuku 与白名单。</p></div>
@@ -603,7 +603,7 @@
         <!-- ── 存储（D10）：占了多少、哪些能清。逻辑在 app/10b-storage.js，网关 gw/storage.mjs ── -->
         <div class="set-cat hidden" data-cat="storage">
           <h3 class="set-h" data-i18n>存储</h3>
-          <div class="sblock" id="st-top">
+          <div class="sblock">
             <div class="srow head">
               <div class="sl"><b data-i18n>占用空间</b><p id="st-sum"></p><p class="tiny" id="st-when"></p></div>
               <div class="sc"><button class="btn sm" id="st-scan" data-i18n>扫描</button></div>
@@ -773,7 +773,7 @@
             <div class="sc"><button class="btn sm ghost" data-gopage="usage" data-i18n>打开</button></div>
           </div>
           <div class="srow">
-            <div class="sl"><b data-i18n>耗电</b><p id="set-us-energy" data-i18n>本应用的 CPU 时间与整机掉电</p></div>
+            <div class="sl"><b data-i18n>耗电</b><p data-i18n>本应用的 CPU 时间与整机掉电</p></div>
             <div class="sc"><button class="btn sm ghost" data-gopage="usage" data-i18n>详情</button></div>
           </div>
         </div>
@@ -781,11 +781,11 @@
         <div class="set-cat hidden" data-cat="trouble">
           <h3 class="set-h" data-i18n>排障</h3>
           <div class="srow">
-            <div class="sl"><b data-i18n>打包诊断</b><p class="clamp" id="share-logs-hint" data-i18n>导出脱敏日志与环境状态（不含密钥、邮箱与对话内容），便于排查或附入 Issue。</p></div>
+            <div class="sl"><b data-i18n>打包诊断</b><p class="clamp" data-i18n>导出脱敏日志与环境状态（不含密钥、邮箱与对话内容），便于排查或附入 Issue。</p></div>
             <div class="sc"><button class="btn sm" id="btn-share-logs" data-i18n>导出诊断包</button></div>
           </div>
           <div class="srow">
-            <div class="sl"><b data-i18n>到 GitHub 反馈</b><p class="clamp" id="issue-hint" data-i18n>打开新建 Issue 页面并预填机型、系统版本与自检结果（不含日志与对话）。</p></div>
+            <div class="sl"><b data-i18n>到 GitHub 反馈</b><p class="clamp" data-i18n>打开新建 Issue 页面并预填机型、系统版本与自检结果（不含日志与对话）。</p></div>
             <div class="sc"><button class="btn sm" id="btn-issue" data-i18n>到 GitHub 反馈</button></div>
           </div>
           <div class="srow">

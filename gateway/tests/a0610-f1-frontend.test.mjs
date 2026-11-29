@@ -273,9 +273,11 @@ test("移动端：从输入区按钮起手不算抽屉手势", () => {
   assert.ok(src19.includes('#composer button,#composer .att,#composer .chip,#composer [role=button]'));
 });
 
-test("app.js 加载失败时静态壳给重试提示（#182 S-02 网页端半）", () => {
-  assert.ok(indexHtml.includes("界面加载失败，点此重试"));
-  assert.ok(indexHtml.includes("location.reload()"));
+test("app.js 加载失败时静态壳给重试提示（#182 S-02 网页端半 / P1-41 外链脚本合规 CSP）", () => {
+  assert.ok(indexHtml.includes('src="/boot-guard.js"'), "index.html 通过同源外链脚本加载启动兜底");
+  const guard = fs.readFileSync(new URL("../web/boot-guard.js", import.meta.url), "utf8");
+  assert.ok(guard.includes("界面加载失败，点此重试"));
+  assert.ok(guard.includes("location.reload()"));
 });
 
 test("f1 新增文案：九种语言的词典里都有（暂存的 i18n-f1.json 已灌进词典、移出仓库）", () => {

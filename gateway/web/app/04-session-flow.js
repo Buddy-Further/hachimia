@@ -932,7 +932,7 @@
     if (notOpen || stalled) {
       if (stalled && typeof busDropped === "boolean") busDropped = true;
       if (typeof lastBusAt === "number") lastBusAt = Date.now();
-      connectBus(true, "vis");
+      connectBus(true, stalled ? "stall" : "vis");
     }
   });
   // 前台 SSE 活性看门狗 + 活跃轮次周期对账：
@@ -1419,7 +1419,8 @@
     if (!stillBusy) {
       if (ev.failed || ev.isError) setStatus(t("失败"), "err");
       else if (cut) setStatus(t("已中断"), "warn");
-      else calmStatus(t("就绪"));
+      else if (typeof calmStatus === "function") calmStatus(t("就绪"));
+      else setStatus(t("就绪"), "ok");
     }
     if (rv && !replaying) srSay(ev.failed || ev.isError ? t("回复出错") : cut ? t("已中断") : t("回复完成"));
     trimLive();

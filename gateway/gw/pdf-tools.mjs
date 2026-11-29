@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 import { CFG, PREFIX } from "./config.mjs";
-import { NEXT, readBodyBuf, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { safeFilePath, safeWritePath } from "./files.mjs";
 import { ensureShell, killTree } from "./claude.mjs";
 import { markChild, unmarkChild } from "./components.mjs";
@@ -244,9 +244,15 @@ export async function routePdfTools(req, res, u, p) {
       const j = JOBS.get(u.searchParams.get("id"));
       return sendJson(res, j ? 200 : 404, j ? jobView(j) : { error: "not-found" });
     }
-    if (req.method === "POST" && p === "/api/pdf/start") return sendJson(res, 200, jobView(startPdfJob(JSON.parse((await readBodyBuf(req, 64 * 1024)).toString("utf8") || "{}"))));
+    if (req.method === "POST" && p === "/api/pdf/start") {
+      const b = await readJsonObj(req, res, 64 * 1024);
+      if (!b) return;
+      return sendJson(res, 200, jobView(startPdfJob(b)));
+    }
     if (req.method === "POST" && p === "/api/pdf/cancel") {
-      const b = JSON.parse((await readBodyBuf(req, 4096)).toString("utf8") || "{}"), j = JOBS.get(b.id);
+      const b = await readJsonObj(req, res, 4096);
+      if (!b) return;
+      const j = JOBS.get(b.id);
       if (!j) return sendJson(res, 404, { error: "not-found" });
       stop(j); return sendJson(res, 200, jobView(j));
     }

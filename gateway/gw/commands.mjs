@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, log } from "./config.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { pathBlocked } from "./files.mjs";
 import { ucAppBegin, ucAppWrote } from "./userconf.mjs";
 import { sealed } from "./edition.mjs";
@@ -201,10 +201,12 @@ export function commandRoutes(builtinNames) {
       // ACP 模式下自定义指令由网关直接展开 /<名字>，不再经旧 Claude 合成插件加 /user: 前缀（P1-37）
       return sendJson(res, 200, { scopes: [listCmds("user"), listCmds("project", dir)], workspace: path.resolve(dir), sealed: false });
     }
-    let b = {}; try { b = JSON.parse((await readBody(req)) || "{}"); } catch {}
+    if (req.method !== "POST" || (p !== "/api/commands/save" && p !== "/api/commands/del")) return NEXT;
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     try {
-      if (req.method === "POST" && p === "/api/commands/save") return sendJson(res, 200, saveCmd(b, new Set(builtinNames())));
-      if (req.method === "POST" && p === "/api/commands/del") {
+      if (p === "/api/commands/save") return sendJson(res, 200, saveCmd(b, new Set(builtinNames())));
+      if (p === "/api/commands/del") {
         const name = String(b.name || "");
         if (!CMD_NAME_RE.test(name)) return sendJson(res, 400, { ok: false, message: "bad name" });
         const f = path.join(cmdDir(b.scope === "project" ? "project" : "user", b.dir), name + ".md");

@@ -184,7 +184,7 @@ test("C-02 应用名注释写 hachimia", () => {
     ["gateway/web/app/19-boot.js", /日志分享靠安卓壳（hachimia）打包/],
     ["gateway/web/app/19-boot.js", /打包诊断、到 GitHub 反馈只有 hachimia 有/],
     ["gateway/web/app/10-settings-device.js", /更新：应用本体 \/ 开发工具包 \/ Antigravity CLI/],
-    ["gateway/web/app/08-extensions.js", /以插件「user」交给 Antigravity/],
+    ["gateway/web/app/08-extensions.js", /ACP 模式下直读技能/],
     ["gateway/gw/access.mjs", /hachimia 的界面因此改走 127\.0\.0\.2/],
     ["gateway/gw/access.mjs", /hachimia 里只有界面专用地址可以/],
     ["gateway/gw/access.mjs", /hachimia 里 Cookie 不用令牌本身/],

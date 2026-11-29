@@ -260,9 +260,10 @@ export function readBody(req) {
   });
 }
 
-export async function readJsonObj(req, res) {
+export async function readJsonObj(req, res, max) {
   let raw;
-  try { raw = await readBody(req); } catch (e) { sendJson(res, e.status || 400, { error: e.message || "bad body" }); return null; }
+  try { raw = max ? (await readBodyBuf(req, max)).toString("utf8") : await readBody(req); }
+  catch (e) { sendJson(res, e.status || 400, { error: e.message || "bad body" }); return null; }
   let b;
   try { b = JSON.parse(raw || "{}"); } catch { sendJson(res, 400, { error: "bad json" }); return null; }
   if (!b || typeof b !== "object" || Array.isArray(b)) { sendJson(res, 400, { error: "bad json" }); return null; }

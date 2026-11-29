@@ -8,7 +8,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { CFG, PATHS, log, tz } from "./config.mjs";
-import { dec, fileKind, NEXT, readBody, sendJson } from "./http.mjs";
+import { dec, fileKind, NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { PEEK_CACHE, findSessionFile, listSessions, peekSession } from "./sessions.mjs";
 import { trashSession } from "./sessionops.mjs";
 import { termEnv } from "./terminal.mjs";
@@ -352,11 +352,11 @@ function freeDir(name) {
 export async function routeProjects(req, res, u, p) {
   if (!p.startsWith("/api/projects") && !/^\/api\/sessions\/[^/]+\/move$/.test(p)) return NEXT;
   ensureMigrated();   // F-G4-3 B1：列表直接返回存下的 provider，先迁再读
-  const body = async () => { try { return JSON.parse((await readBody(req)) || "{}"); } catch { return {}; } };
 
   const mv = p.match(/^\/api\/sessions\/([^/]+)\/move$/);
   if (mv && req.method === "POST") {
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     try { return sendJson(res, 200, moveSession(decodeURIComponent(mv[1]), b.projectId || null)); }
     catch (e) { return sendJson(res, 400, { error: e.message }); }
   }
@@ -371,7 +371,8 @@ export async function routeProjects(req, res, u, p) {
   }
 
   if (p === "/api/projects" && req.method === "POST") {
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const name = String(b.name || "").trim().slice(0, 60);
     if (!name) return sendJson(res, 400, { error: tz("项目名不能为空") });
     let dir;
@@ -421,7 +422,8 @@ export async function routeProjects(req, res, u, p) {
       memory: memoryEntries(proj) });
   }
   if (!sub && req.method === "PATCH") {
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const before = { name: proj.name, color: proj.color, provider: proj.provider, model: proj.model, effort: proj.effort, perm: proj.perm };
     if (typeof b.name === "string" && b.name.trim()) proj.name = b.name.trim().slice(0, 60);
     if (typeof b.color === "string" && /^#[0-9a-f]{6}$/i.test(b.color)) proj.color = b.color;
@@ -494,7 +496,8 @@ export async function routeProjects(req, res, u, p) {
       finally { if (fd != null) fs.closeSync(fd); }
     }
     if (req.method === "PUT") {
-      const b = await body();
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       const text = String(b.text || "");
       if (!text.trim()) {
         try { fs.rmSync(f, { force: true }); } catch (e) { return sendJson(res, 500, { message: e.code || e.message }); }

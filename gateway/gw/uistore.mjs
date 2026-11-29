@@ -4,7 +4,7 @@
 // 只收白名单里的键，值整个替换（不做深合并）；null 表示删掉这一项、回到默认。
 import path from "node:path";
 import { CFG, log } from "./config.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { readSmallFile } from "./saferead.mjs";
 import { writeAtomic } from "./statefile.mjs";
 
@@ -31,8 +31,8 @@ export function patchUi(patch) {
 // ── 路由：GET/POST /api/ui 界面定制；POST /api/freeze 滚动冻结脱困日志 ──
 export async function routeUi(req, res, u, p) {
   if (req.method === "POST" && p === "/api/freeze") {
-    let j = {};
-    try { j = JSON.parse(await readBody(req)); } catch {}
+    const j = await readJsonObj(req, res);
+    if (!j) return;
     // 去掉换行：不能借它在日志里伪造一行（v0514 审查低-8）
     const touch = Array.isArray(j.touch) ? j.touch.slice(-40).map((x) => String(x).replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 80)).join(" | ") : "";
     log(`滚动冻结脱困（${j.why === "auto" ? "自动" : "手动"}）${touch ? "，触摸：" + touch : ""}`);
@@ -41,7 +41,8 @@ export async function routeUi(req, res, u, p) {
   if (p !== "/api/ui") return NEXT;
   if (req.method === "GET") return sendJson(res, 200, readUi());
   if (req.method === "POST") {
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     try { const d = patchUi(b); log(`[ui] 改了 ${Object.keys(b).filter((k) => UI_KEYS.includes(k)).join(", ") || "（无）"}`); return sendJson(res, 200, d); }
     catch (e) { return sendJson(res, 400, { error: e.message }); }
   }

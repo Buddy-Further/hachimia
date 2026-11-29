@@ -10,7 +10,7 @@ import { bodyToFile, forEachLine } from "./bigfile.mjs";
 import { agentFilesOf, findLineOffset, latestContextTokens, lineHas, readSessionForward, readSessionPage, transcriptItems } from "./transcript.mjs";
 import { incompleteItem } from "./incomplete.mjs";
 import { runList, runOfSession } from "./runs.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { isInjected } from "./integrity.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
 import { looksBackground } from "./sessmanaged.mjs";
@@ -521,7 +521,8 @@ export async function routeSessions(req, res, u, p) {
   }
   // ── 会话管理：批量进回收站 / 回收站 / 导出 / 导入 ──
   if (req.method === "POST" && p === "/api/sessions/trash") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     // busy：正在生成没删；failed：已经不在了（别处删了、已在回收站）或删的时候出错——界面分开说（#176-2）
     const done = [], failed = [], busy = [];
     for (const id of [].concat(b.ids || [])) {
@@ -535,7 +536,8 @@ export async function routeSessions(req, res, u, p) {
     return sendJson(res, 200, { items: listTrash(), keepDays: TRASH_KEEP_DAYS });
   }
   if (req.method === "POST" && p === "/api/trash/restore") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const done = [], failed = [];
     for (const id of [].concat(b.ids || [])) {
       let r; try { r = restoreSession(String(id)); } catch (e) { r = { ok: false, error: e.message }; }
@@ -544,7 +546,8 @@ export async function routeSessions(req, res, u, p) {
     return sendJson(res, 200, { ok: true, done, failed });
   }
   if (req.method === "POST" && p === "/api/trash/purge") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     try {
       const ids = b.all ? listTrash({ strict: true }).map((m) => m.id) : [].concat(b.ids || []).map(String);
       const n = await purgeTrash(ids);
@@ -555,7 +558,8 @@ export async function routeSessions(req, res, u, p) {
     }
   }
   if (req.method === "POST" && p === "/api/sessions/export") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const ids = b.all ? listSessions(100000).map((x) => x.id) : [].concat(b.ids || []).map(String);
     try {
       const r = await exportSessions(ids);
@@ -715,7 +719,8 @@ export async function routeSessions(req, res, u, p) {
     }
 
     if (req.method === "POST" && action === "rename") {
-      const b = JSON.parse((await readBody(req)) || "{}");
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       const name = String(b.title || "").trim().slice(0, 120);
       if (!name) return sendJson(res, 400, { error: "empty" });
       if (!found) return sendJson(res, 404, { error: "not found" });      // 不存在的会话不往名字表里记（审查 v0513b 低-6）
@@ -726,7 +731,8 @@ export async function routeSessions(req, res, u, p) {
 
     // 删一条消息（which: user = 这一轮的提问；bot = 这一轮 Claude 的整条回复），可撤销最近一次
     if (req.method === "POST" && (action === "delmsg" || action === "undodel")) {
-      const b = JSON.parse((await readBody(req)) || "{}");
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       // 只剩后台任务的 idle 轮：先结束它（否则永远 409），真正在生成的仍拒绝（195-A.3）
       if (action === "delmsg" && !(await idleRetired(id))) return sendJson(res, 409, { ok: false, error: action, message: tz("这个会话正在生成中，等它答完再删。") });
       let r;
@@ -736,7 +742,8 @@ export async function routeSessions(req, res, u, p) {
     }
 
     if (req.method === "POST" && action === "misc") {
-      const b = JSON.parse((await readBody(req)) || "{}");
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       if (!found) return sendJson(res, 404, { error: "not found" });
       const has = Object.hasOwn(MISC, id), before = MISC[id];
       MISC[id] = b.misc !== false;
@@ -748,9 +755,8 @@ export async function routeSessions(req, res, u, p) {
     }
 
     if (req.method === "POST" && action === "pin") {
-      let b;
-      try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
-      if (!b || typeof b !== "object" || Array.isArray(b)) return sendJson(res, 400, { error: "bad json" });
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       if (b.pin !== false && !findSessionFile(id)) return sendJson(res, 404, { error: "not found" });
       const before = PINS[id];
       if (b.pin === false) delete PINS[id]; else PINS[id] = Date.now();

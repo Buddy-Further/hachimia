@@ -5,7 +5,7 @@ import { spawn, execFile } from "node:child_process";
 import crypto from "node:crypto";
 import { CFG, LIVE, LAST_LANG, PREFIX, log, tr, tz } from "./config.mjs";
 import { killTree, toolEnv } from "./claude.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
 import { SKILLS_DIR, addMcp, removeMcp, skillMeta } from "./extensions.mjs";
 import { modulesInfo, modulesMissingFor } from "./modules.mjs";
@@ -1767,7 +1767,8 @@ function ghLogin() {
 async function handleGh(req, res, p) {
   if (req.method === "GET" && p === "/api/gh/auth") return sendJson(res, 200, await ghStatus());
   if (req.method !== "POST") return sendJson(res, 405, { error: "method" });
-  let body = {}; try { body = JSON.parse((await readBody(req)) || "{}"); } catch {}
+  const body = await readJsonObj(req, res);
+  if (!body) return;
   if (p === "/api/gh/login") return sendJson(res, 200, ghLogin());
   if (p === "/api/gh/cancel") {
     const j = GH.job;
@@ -1788,7 +1789,8 @@ async function handleGh(req, res, p) {
 async function handleComponents(req, res, p, u) {
   if (req.method === "GET" && p === "/api/components") return sendJson(res, 200, await compList(((r) => r === "1" ? true : /^\d+$/.test(r || "") ? Number(r) * 1000 : false)(u.searchParams.get("refresh"))));
   if (req.method !== "POST") return sendJson(res, 405, { error: "method" });
-  let body = {}; try { body = JSON.parse((await readBody(req)) || "{}"); } catch {}
+  const body = await readJsonObj(req, res);
+  if (!body) return;
   const id = String(body.id || "");
   if (!/^[a-z0-9-]{1,40}$/.test(id)) return sendJson(res, 400, { ok: false, message: "bad id" });
   if (p === "/api/components/install") return sendJson(res, 200, await compInstall(id));

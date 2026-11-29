@@ -10,7 +10,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { CFG, LIVE, log, tz } from "./config.mjs";
 import { isObj, loadState, saveState, writeAtomic } from "./statefile.mjs";
 import { guarded } from "./crashguard.mjs";
-import { dec, NEXT, readBody, sendJson } from "./http.mjs";
+import { dec, NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { END_HOOKS, INTERRUPTED, QUEUE, RECOVER_HOOKS, START_GUARDS, enqueue, forgetRecoveryHandoff, runnableQueueCount, wasResumed } from "./queue.mjs";
 import { capList } from "./settings-store.mjs";
 import { RUNS, TRASH_HOOKS, maxParallel } from "./runs.mjs";
@@ -321,19 +321,6 @@ const spend = (ms, cost) => {
   for (const d of Object.keys(DB.spent)) if (d < cut) delete DB.spent[d];
 };
 const costToday = () => DB.spent[dayKey(Date.now())] || 0;
-/** 脉络用：会话 → 所属定时任务 { id, name }。运行记录（留最近 500 条）+「同一个会话」任务的 lastSid，
- *  再往前的旧会话按名字「任务名 · 时间」认领；任务已删的只留名字（id 为 null） */
-export function schedSessions() {
-  const out = new Map(), put = (sid, t) => { if (sid && !out.has(sid)) out.set(sid, { id: t.id, name: t.name }); };
-  for (const t of DB.tasks) put(t.lastSid, t);
-  for (let i = RUNLOG.length - 1; i >= 0; i--) { const t = byId(RUNLOG[i].taskId); if (t) put(RUNLOG[i].sid, t); }
-  for (const sid of DB.sids) {
-    if (out.has(sid)) continue;
-    const n = NAMES[sid] || "", t = DB.tasks.find((x) => n === x.name || n.startsWith(x.name + " · "));
-    put(sid, t || { id: null, name: n.replace(/ · [\d-]+ [\d:]+$/, "") || "?" });
-  }
-  return out;
-}
 function addRun(rec, durable = false) {
   const before = RUNLOG;
   if (durable) RUNLOG = [...RUNLOG, rec]; else RUNLOG.push(rec);
@@ -857,7 +844,6 @@ function monthStats() {
 export async function routeSched(req, res, u, p) {
   if (!p.startsWith("/api/sched")) return NEXT;
   ensureMigrated();   // F-G4-3 B1/O3：列表直接返回存下的 provider，先迁再读
-  const body = async () => { try { return JSON.parse((await readBody(req)) || "{}"); } catch { return {}; } };
   if (p === "/api/sched" && req.method === "GET") {
     DB.missed = DB.missed.filter((m) => byId(m.taskId));
     return sendJson(res, 200, { tasks: DB.tasks.map(summary), missed: DB.missed, sids: DB.sids.slice(-2000),
@@ -866,7 +852,8 @@ export async function routeSched(req, res, u, p) {
       running: runningNow().map((x) => x.taskId) });
   }
   if (p === "/api/sched" && req.method === "POST") {
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     // 每 30 秒整份写盘：任务数设个顶（11-03 审查 I-7）
     if (DB.tasks.length >= 500) return sendJson(res, 400, { error: tz("定时任务太多了（上限 500 个），先删掉一些") });
     let t;
@@ -880,23 +867,29 @@ export async function routeSched(req, res, u, p) {
   }
   // 外壳的闹钟响了：立刻查一遍（不用等下一个 30 秒）。新外壳带上闹钟的计划时刻，Doze 推迟时据此照常执行（0.6.9 审计 13-04）
   if (p === "/api/sched/tick" && req.method === "POST") {
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     tick(Number(b.at) || 0);
     return sendJson(res, 200, { ok: true, next: lastNext });
   }
   if (p === "/api/sched/allow-login" && req.method === "PUT") {
-    const b = await body(), before = DB.allowLogin; DB.allowLogin = !!b.on;
+    const b = await readJsonObj(req, res);
+    if (!b) return;
+    const before = DB.allowLogin; DB.allowLogin = !!b.on;
     if (!save()) { DB.allowLogin = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
     log(`⏰ 用订阅账户跑定时任务：${DB.allowLogin ? "已打开（用户确认了条款提示）" : "已关闭"}`);
     return sendJson(res, 200, { ok: true, allowLogin: DB.allowLogin });
   }
   if (p === "/api/sched/budget" && req.method === "PUT") {
-    const b = await body(), before = DB.dailyBudget; DB.dailyBudget = Math.max(0, Math.min(1000, +b.daily || 0));
+    const b = await readJsonObj(req, res);
+    if (!b) return;
+    const before = DB.dailyBudget; DB.dailyBudget = Math.max(0, Math.min(1000, +b.daily || 0));
     if (!save()) { DB.dailyBudget = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
     return sendJson(res, 200, { ok: true });
   }
   if (p === "/api/sched/missed" && req.method === "POST") {
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const i = DB.missed.findIndex((m) => m.taskId === b.taskId && (!b.at || m.at === b.at));
     if (i < 0) return sendJson(res, 404, { error: "not missed" });
     const m = DB.missed[i];
@@ -917,7 +910,8 @@ export async function routeSched(req, res, u, p) {
   }
   if (p === "/api/sched/preview" && req.method === "POST") {
     // 表单里实时显示「下次 …」：不保存，只算
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     try { const t = clean(b, { ...DEFAULTS }); const n1 = nextAt(t); const n2 = n1 && nextAt(t, n1); return sendJson(res, 200, { next: [n1, n2].filter(Boolean) }); }
     catch (e) { return sendJson(res, 200, { next: [], error: e.message }); }
   }
@@ -932,7 +926,8 @@ export async function routeSched(req, res, u, p) {
     return sendJson(res, 200, { task: summary(t), runs: mine.slice(-100).reverse().map(({ full, ...r }) => (r.sid ? r : { ...r, full })), runsTotal: mine.length, running: runningNow().some((x) => x.taskId === t.id) });
   }
   if (!sub && req.method === "PATCH") {
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     let patch;
     try { patch = clean(b, t); } catch (e) { return sendJson(res, 400, { error: e.message }); }
     const before = { ...t }, pending = DB.pending;
@@ -955,7 +950,8 @@ export async function routeSched(req, res, u, p) {
     return sendJson(res, 200, { ok: true });
   }
   if (sub === "/run" && req.method === "POST") {
-    const b = await body();
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     // 同一任务手动跑还没结束（在排队或在跑）就别再起一次：连点会重复执行、重复花钱（审查 E05 / v0.5.3 B5）
     if (MANUAL.has(t.id) || runningNow().some((r) => r.taskId === t.id)) return sendJson(res, 409, { error: tz("这个任务已经在跑了") });
     MANUAL.add(t.id);
@@ -966,7 +962,9 @@ export async function routeSched(req, res, u, p) {
     return sendJson(res, 200, { ok: !!item, id: item && item.id });
   }
   if (sub === "/pause" && req.method === "POST") {
-    const b = await body(), before = { ...t }, pending = DB.pending;
+    const b = await readJsonObj(req, res);
+    if (!b) return;
+    const before = { ...t }, pending = DB.pending;
     t.skipNext = b.mode === "skip";
     t.skipAt = t.skipNext ? (t.nextAt || Date.now()) : 0;   // 绑定到下一次计划，不让之前的未交接项消费它
     t.pausedUntil = b.mode === "1d" ? Date.now() + 864e5 : b.mode === "1w" ? 7 * 864e5 + Date.now() : 0;

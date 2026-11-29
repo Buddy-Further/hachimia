@@ -41,7 +41,6 @@ const ymd = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => S
 async function fetchGithubReleases() {
   const tokenFile = [
     process.env.TOKEN,
-    "/data/user/0/li.dsh.claudecli/files/bldtools/gh-token-hachimia",
     path.join(process.env.BLDTOOLS || path.join(process.env.HOME || "", ".bldtools"), "gh-token-hachimia"),
   ].find((p) => p && fs.existsSync(p));
   const token = (process.env.GH_TOKEN || process.env.GITHUB_TOKEN || (tokenFile ? fs.readFileSync(tokenFile, "utf8") : "")).trim();

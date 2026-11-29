@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { CFG, PREFIX, log, tz } from "./config.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { SEED_FILE } from "./providers.mjs";
-import { NEXT, fileKind, mimeOf, rangeOf, readBody, readBodyBuf, sendJson } from "./http.mjs";
+import { NEXT, fileKind, mimeOf, rangeOf, readBodyBuf, readJsonObj, sendJson } from "./http.mjs";
 import { toFront } from "./devside.mjs";
 import { bodyToFile } from "./bigfile.mjs";
 import { fixUploadedImage } from "./imgfix.mjs";
@@ -150,7 +150,6 @@ export function fileRoots() {
   add(UPLOAD_DIR);
   add(CFG.workspace);
   add(process.env.CCAPP_SHARED);
-  add("/sdcard/DeepSeekHarness");
   add("/sdcard/Pictures"); add("/sdcard/DCIM/Camera"); add("/sdcard/Download"); add("/sdcard/Documents");
   add("/sdcard");
   for (const d of SETTINGS.addDirs || []) add(d);
@@ -467,7 +466,8 @@ export async function routeFiles(req, res, u, p) {
   }
   // ── 截屏给 Claude：经 priv 以 shell 身份 screencap，存进 uploads 当附件。delay 秒后再截（先切到要截的应用），截完叫回前台 ──
   if (req.method === "POST" && p === "/api/screenshot") {
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const delay = Math.max(0, Math.min(30, Number(b.delay) || 0));
     if (delay) await new Promise((r) => setTimeout(r, delay * 1000));
     let png;

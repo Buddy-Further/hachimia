@@ -89,7 +89,7 @@
 
   function closeTerm() {
     TERM.gen++; TERM.opening = null; TERM.pendCwd = null;
-    tkStop();
+    if (typeof tkStop === "function") tkStop();
     $("term-textview").classList.add("hidden");
     MO.hide(termEl, MO.paneOut());
     TERM.inst.get(TERM.cur)?.xt.blur();

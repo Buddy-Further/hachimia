@@ -705,7 +705,7 @@ final class Priv {
                     // 直连套接字的调用不经 Claude 那层确认，这里每次都问（11-01 独立审查低-4）
                     } else if ("clipboard_write".equals(tool) && !ask(Tr.t("设备工具：写入剪贴板") + "\n\n" + clip(da == null ? "" : da.optString("text", "")), who, "dev:clipboard_write", false)) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("用户没有允许写剪贴板（hachimia 不在前台时也会直接拒绝）"));
-                    } else if ("open".equals(tool) && !ask(Tr.t("设备工具：打开") + "\n\n" + clip(da == null ? "{}" : da.toString(2)), who, "dev:open", false)) {
+                    } else if ("open".equals(tool) && !ask(Tr.t("设备工具：打开") + "\n\n" + clip(da == null ? "{}" : da.toString(2)), who, openKeyOf(da), false)) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("用户没有允许打开（hachimia 不在前台时也会直接拒绝）"));
                     } else if ("share_file".equals(tool) && !ask(Tr.t("设备工具") + ": share_file\n\n" + clip(da == null ? "" : da.optString("path", "")), who, "dev:share_file", false)) {
                         resp = new JSONObject().put("ok", false).put("message", Tr.t("用户没有允许打开（hachimia 不在前台时也会直接拒绝）"));
@@ -1062,6 +1062,26 @@ final class Priv {
     /** 别的模块要用户点头时用（只给「允许这一次」） */
     static boolean confirm(String text, String who, String key) { return ask(text, who, key, false); }
 
+    private static String openKeyOf(JSONObject da) {
+        String k = da == null ? "" : da.optString("kind", "").trim().toLowerCase(java.util.Locale.ROOT);
+        return k.isEmpty() ? "dev:open" : "dev:open:" + k;
+    }
+
+    /** 将内部确认来路 key 映射到弹窗类型（P3-03：精确区分链接、其他打开动作、分享、读屏与降级，不误报为浏览器或 Shizuku） */
+    static String dialogKind(boolean trustable, String key) {
+        if (trustable || key == null) return "";
+        return !trustable && "noask".equals(key) ? "noask"
+            : !trustable && key.startsWith("apk:") ? "apk"
+            : !trustable && ("cli:open_url".equals(key) || "dev:open:url".equals(key)) ? "url"
+            : !trustable && ("dev:open".equals(key) || key.startsWith("dev:open:")) ? "dev_open"
+            : !trustable && ("cli:clip_set".equals(key) || "dev:clipboard_write".equals(key)) ? "clip_set"
+            : !trustable && ("cli:clip_get".equals(key) || "dev:clipboard_read".equals(key)) ? "clip_get"
+            : !trustable && "dev:share_file".equals(key) ? "share_file"
+            : !trustable && "dev:screen".equals(key) ? "screen"
+            : !trustable && (key.startsWith("upd:") || key.startsWith("devkit:")) ? "downgrade"
+            : "";
+    }
+
     /** trustable = false：只给「允许这一次」。命令里引用了文件（或工作目录不是根）时，信任的是文本不是文件内容，
      *  别人把文件换掉再原样发一遍就搭上车了（10-31 三轮复核） */
     private static boolean ask(String cmd, String who, String key, boolean trustable) { return ask(cmd, who, key, trustable, null); }
@@ -1083,13 +1103,8 @@ final class Priv {
             ctx.startActivity(MainActivity.internal(ctx, MainActivity.ACTION_PRIV_OK).putExtra("id", id)
                 .putExtra("cmd", show).putExtra("who", who).putExtra("trust", trustable).putExtra("sess", sess != null)
                 // 设置页的免责框：按来路认（exec 的 key 是 JSON 数组开头，撞不上），不看正文 —— 正文是命令原文，能伪造成免责说明的样子（审查 0601 高-2）
-                // 装 APK（apk_install）同理按来路认：标题和说明换成「安装应用」，别说成以 Shizuku 身份跑命令
-                .putExtra("kind", !trustable && "noask".equals(key) ? "noask"
-                    : !trustable && key.startsWith("apk:") ? "apk"
-                    : !trustable && ("cli:open_url".equals(key) || "dev:open".equals(key)) ? "url"
-                    : !trustable && ("cli:clip_set".equals(key) || "dev:clipboard_write".equals(key)) ? "clip_set"
-                    : !trustable && ("cli:clip_get".equals(key) || "dev:clipboard_read".equals(key)) ? "clip_get"
-                    : "")
+                // 装 APK（apk_install）及其他非 Shizuku 动作同理按来路认，避免误报为 Shizuku 特权命令或系统浏览器打开
+                .putExtra("kind", dialogKind(trustable, key))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             done.await(60, java.util.concurrent.TimeUnit.SECONDS);
         } catch (Exception e) { Log.w(TAG, "问不了用户", e); }

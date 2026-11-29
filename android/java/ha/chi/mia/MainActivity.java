@@ -554,12 +554,40 @@ public class MainActivity extends Activity {
         guard(d, android.content.DialogInterface.BUTTON_POSITIVE);
     }
 
+    /** 根据 Priv.dialogKind 生成原生确认框的标题、正文与确认按钮文案（P3-03，便于单测直接覆盖） */
+    static String[] privDialogCopy(String kind, boolean apk, String cmd) {
+        boolean clipGet = "clip_get".equals(kind) || Tr.t("设备工具：读取剪贴板").equals(cmd),
+            clipSet = "clip_set".equals(kind), openUrl = "url".equals(kind),
+            devOpen = "dev_open".equals(kind), shareFile = "share_file".equals(kind),
+            screen = "screen".equals(kind), downgrade = "downgrade".equals(kind);
+        String title = clipGet ? Tr.t("允许读取剪贴板？")
+            : clipSet ? Tr.t("允许写入剪贴板？")
+            : openUrl ? Tr.t("用系统浏览器打开")
+            : devOpen ? Tr.t("设备工具：打开")
+            : shareFile ? Tr.t("设备工具") + " · share_file"
+            : screen ? Tr.t("允许 Antigravity 读屏和点按？")
+            : downgrade ? Tr.t("需要确认：") + Tr.t("更新")
+            : apk ? Tr.t("安装这个应用？")
+            : Tr.t("允许执行这条特权命令？");
+        String body = clipGet ? Tr.t("剪贴板里可能有你从别的应用复制的密码、验证码。不是你发起的就拒绝。")
+            : clipSet ? cmd + "\n\n" + Tr.t("确认后这段内容会覆盖系统剪贴板。不是你发起的就拒绝。")
+            : openUrl ? cmd + "\n\n" + Tr.t("确认后会用系统浏览器打开这个地址。不认识就拒绝。")
+            : (devOpen || shareFile || screen || downgrade) ? cmd
+            // 装 APK：正文是 Priv 从安装包里读出的应用名、包名、版本和文件位置
+            : apk ? cmd + "\n\n" + Tr.t("点「允许」后还会弹出系统的安装确认。不是你自己点的「安装」、或者不认识这个安装包，就拒绝。")
+            : cmd + "\n\n" + Tr.t("它会以 Shizuku（shell）身份运行，能装卸应用、改权限或系统设置。不认识这条命令就拒绝。");
+        String pos = (openUrl || devOpen) ? Tr.t("打开") : Tr.t("允许");
+        return new String[] { title, body, pos };
+    }
+
     /** 白名单以外的特权命令执行前问一句（见 Priv.ask / PrivRules）：关掉、按返回都算拒绝。
      *  按钮一秒后才能点，盖在上面的窗口挡着时不收触摸 —— 防止脚本抢在用户前面把「允许」点掉 */
     private void confirmPriv(String id, String cmd, String who, boolean trustable, boolean sess, String kind, boolean noAskBox, boolean apk) {
         if (id == null) return;
         boolean clipGet = "clip_get".equals(kind) || Tr.t("设备工具：读取剪贴板").equals(cmd),
-            clipSet = "clip_set".equals(kind), openUrl = "url".equals(kind);
+            clipSet = "clip_set".equals(kind), openUrl = "url".equals(kind),
+            devOpen = "dev_open".equals(kind), shareFile = "share_file".equals(kind),
+            screen = "screen".equals(kind), downgrade = "downgrade".equals(kind);
         // 发起方是按对方进程的环境变量认的，对方能伪造：只作参考
         String by = ("agy".equals(who) || "claude".equals(who)) ? "Antigravity" : "terminal".equals(who) ? Tr.t("终端") : "cc-mem".equals(who) ? "cc-mem" : "gateway".equals(who) ? Tr.t("hachimia 网关接口（Antigravity 也能调用）") : Tr.t("不明程序");
         // 设置页打开「特权命令免确认」：整段是免责说明，标题和按钮换成对应的说法。按 Priv 给的来路认，不看正文（审查 0601 高-2）；
@@ -579,21 +607,13 @@ public class MainActivity extends Activity {
             return;
         }
         final boolean[] said = { false };
+        String[] copy = privDialogCopy(kind, apk, cmd);
         android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
-            .setTitle(clipGet ? Tr.t("允许读取剪贴板？")
-                : clipSet ? Tr.t("允许写入剪贴板？")
-                : openUrl ? Tr.t("用系统浏览器打开")
-                : apk ? Tr.t("安装这个应用？")
-                : Tr.t("允许执行这条特权命令？"))
-            .setMessage(Tr.t("发起方（自报，仅供参考）：") + by + "\n\n" + (clipGet ? Tr.t("剪贴板里可能有你从别的应用复制的密码、验证码。不是你发起的就拒绝。")
-                : clipSet ? cmd + "\n\n" + Tr.t("确认后这段内容会覆盖系统剪贴板。不是你发起的就拒绝。")
-                : openUrl ? cmd + "\n\n" + Tr.t("确认后会用系统浏览器打开这个地址。不认识就拒绝。")
-                // 装 APK：正文是 Priv 从安装包里读出的应用名、包名、版本和文件位置
-                : apk ? cmd + "\n\n" + Tr.t("点「允许」后还会弹出系统的安装确认。不是你自己点的「安装」、或者不认识这个安装包，就拒绝。")
-                : cmd + "\n\n" + Tr.t("它会以 Shizuku（shell）身份运行，能装卸应用、改权限或系统设置。不认识这条命令就拒绝。")))
+            .setTitle(copy[0])
+            .setMessage(Tr.t("发起方（自报，仅供参考）：") + by + "\n\n" + copy[1])
             .setNegativeButton(Tr.t("拒绝"), (x, w) -> { said[0] = true; Priv.answer(id, 0); });
-        // 这个会话后面的都允许（Claude 发来的才有）：勾上再点「允许」。只在内存里，应用重启就失效
-        final android.widget.CheckBox all = sess && !clipGet && !clipSet && !openUrl ? new android.widget.CheckBox(this) : null;
+        // 这个会话后面的都允许（Antigravity 发来的 Shizuku 命令才有）：勾上再点「允许」。只在内存里，应用重启就失效
+        final android.widget.CheckBox all = sess && !clipGet && !clipSet && !openUrl && !devOpen && !shareFile && !screen && !downgrade && !apk ? new android.widget.CheckBox(this) : null;
         if (all != null) {
             all.setText(Tr.t("这个会话后面的特权命令都允许，不再逐条问（应用重启后失效）"));
             int pad = (int) (20 * getResources().getDisplayMetrics().density);
@@ -602,7 +622,7 @@ public class MainActivity extends Activity {
             box.addView(all);
             b.setView(box);
         }
-        b.setPositiveButton(openUrl ? Tr.t("打开") : Tr.t("允许"), (x, w) -> { said[0] = true; Priv.answer(id, all != null && all.isChecked() ? 3 : 1); });
+        b.setPositiveButton(copy[2], (x, w) -> { said[0] = true; Priv.answer(id, all != null && all.isChecked() ? 3 : 1); });
         // 命令里引用了文件的，不给「不再问」：信任的是文字，文件内容随时能换（见 Priv.trustable）
         if (trustable) b.setNeutralButton(Tr.t("允许，这条命令 10 分钟内不再问"), (x, w) -> { said[0] = true; Priv.answer(id, 2); });
         android.app.AlertDialog d = b.create();

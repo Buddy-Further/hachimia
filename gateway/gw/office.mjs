@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { CFG, HERE, PREFIX, log, tz } from "./config.mjs";
 import { ensureShell, killTree } from "./claude.mjs";
-import { NEXT, rangeOf, readBody, sendJson } from "./http.mjs";
+import { NEXT, rangeOf, readJsonObj, sendJson } from "./http.mjs";
 import { safeFilePath } from "./files.mjs";
 import { termEnv } from "./terminal.mjs";
 import { markChild, unmarkChild } from "./components.mjs";
@@ -179,7 +179,14 @@ export async function routeOffice(req, res, u, p) {
     return sendJson(res, 200, { have: false, install: officeInstall() });
   }
   if (p === "/api/office/pdf") {
-    const r = safeFilePath(req.method === "GET" ? u.searchParams.get("path") : JSON.parse((await readBody(req)) || "{}").path);
+    let rawPath;
+    if (req.method === "GET") rawPath = u.searchParams.get("path");
+    else if (req.method === "POST") {
+      const b = await readJsonObj(req, res);
+      if (!b) return;
+      rawPath = b.path;
+    } else return NEXT;
+    const r = safeFilePath(rawPath);
     if (r.error) return sendJson(res, r.status || 404, { error: r.error });
     if (req.method === "GET") {
       const k = u.searchParams.get("k") || "";

@@ -93,14 +93,10 @@ priv 'sh /sdcard/hachimia/脚本.sh'      # 再执行
 
 **关于 `SIGSYS: bad system call`**：安卓的 seccomp 会拦一批比 targetSdk 新的系统调用
 （`clone3`、`faccessat2`、`openat2`、`epoll_pwait2`，以及 `mount` / `umount2` / `reboot` / `kcmp` 这类），
-程序一碰就被 SIGSYS 杀掉。hachimia 已经处理好了，**一般不用你管**：
+程序一碰就被 SIGSYS 杀掉（退出码 159）：
 
-- 设置里的「静态程序兼容」默认开着：必要时可在子进程外面套一层 `seccomp-enosys-run -f`，**你拉起的整棵进程树**
-  （bash、静态 Go 程序、它们的子进程）碰到这类调用都会拿到 `-ENOSYS`，程序自己退回老接口接着跑。
-  所以在这里看到 `faccessat2 -> -38` 之类的结果，是**被监督器改写过的**，不代表系统本来就返回 ENOSYS ——
-  不开监督器时同一个程序会直接被 SIGSYS 杀掉（退出码 159）。
-- gdb、strace、ltrace、lldb、valgrind、proot 这些自己要 ptrace 的工具，exec 时会被自动放开，照常能用。
-- 只有用户把开关关了（或者程序不是你拉起的，比如用户自己在终端里跑），撞上 SIGSYS 才需要手动套一层：
+- 动态链接的 glibc 程序已经自动预加载 `libccenosys.so`，碰到这些系统调用会收到 `-ENOSYS` 并自行退回老接口，**一般不用你管**。
+- 静态链接程序（如静态编译的 Go 二进制）吃不到预加载库；如果遇到 SIGSYS（退出码 159），可以手动套一层 `enosys-run`（基于 ptrace 将这类调用改写为 `-ENOSYS`，对 `gdb`/`strace`/`ltrace`/`lldb`/`valgrind`/`proot` 等自带 ptrace 的工具会自动放开）：
 
 ```sh
 enosys-run <程序> [参数...]

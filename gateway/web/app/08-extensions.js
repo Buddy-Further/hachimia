@@ -1050,7 +1050,7 @@
         if (!r.ok) return toast(r.message, true);
         if (MO.on() && it.animate) await it.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${MO.rtl() ? 24 : -24}px)` }], { duration: 155, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished.catch(() => {});
         await loadExtCmds(); loadCaps();
-      } finally { UC.saving = false; if (b.isConnected) b.disabled = false; }
+      } finally { UC.saving = false; b.disabled = false; }
       return;
     }
     if (act === "f-cancel") { if (UC.saving) return; return ucClose(); }
@@ -1069,6 +1069,6 @@
         await loadExtCmds(); loadCaps();
         const row = [...document.querySelectorAll("#ext-cmds .uc-item .mono")].find((x) => x.textContent === "/" + r.name);
         if (row) MO.play(row.closest(".uc-item"), "mo-in-rise", 1400);
-      } finally { UC.saving = false; if (b.isConnected) b.disabled = false; }
+      } finally { UC.saving = false; b.disabled = false; }
     }
   });

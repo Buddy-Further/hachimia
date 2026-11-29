@@ -163,11 +163,8 @@
         return;
       }
       // 服务端明确回了错误（带 status）才叫没发出去；已经发出 POST 但没有明确回执（断网 / 超时）是结果未知，
-      // 不能替用户下结论。明确没发出去时清理 lost 槽避免 7 天残留「恢复刚清空的草稿」（P2-23）
-      if (!posted || e.status) {
-        view.cids.delete(cid);
-        if (fromInput) draftDropLost(dk1, idem);
-      }
+      // 不能替用户下结论。失败分支保留 lost 槽与幂等键，避免重发走新键或「找回」前崩溃丢原文（FIND-048 / BUG-R04）
+      if (!posted || e.status) view.cids.delete(cid);
       const msg = e.message || t("发送失败");
       // 已经发出 POST 又没拿到明确回执 = 结果未知；其余（服务端明确拒绝、本地就没发出去）按原样说「没发出去」
       const failTitle = posted && !e.status ? t("发送结果未确认：{msg}", { msg }) : t("没发出去：{msg}", { msg });

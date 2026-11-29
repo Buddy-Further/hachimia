@@ -103,10 +103,27 @@ $CC_ANDROID -O2 -o "$NL/libccrun.so" "$A/native/loader-run.c"
 $CC_ANDROID -O2 -shared -fPIC -nostdlib -fno-stack-protector -Wl,-z,noexecstack -Wl,--hash-style=both \
   -o "$NL/libccnodump.so" "$A/native/nodump.c"
 # Termux 的 clang（没有 ~/.bldtools/cc4 时的回落）会给每个产物写死构建机的 RUNPATH（…/cc.codrdev/files/usr/lib）：
-# 装到别人手机上指向不存在、或别的应用的目录。去掉它；cc4 和 NDK 编的本来就没有，这步什么都不做
+# 装到别人手机上指向不存在、或别的应用的目录。去掉它；cc4 和 NDK 编的本来就没有。
+# 严格 Fail-Closed（P1-06）：缺 patchelf 时用 readelf/llvm-readelf 核查 ELF 动态段，只要存在 RPATH/RUNPATH 或两者都缺失就中止构建
+PATCHELF=$(command -v patchelf 2>/dev/null || true)
+READELF=$(command -v readelf 2>/dev/null || command -v llvm-readelf 2>/dev/null || true)
 for f in "$NL"/libcc*.so; do
-  [ -n "$(patchelf --print-rpath "$f" 2>/dev/null)" ] || continue
-  patchelf --remove-rpath "$f" && [ -z "$(patchelf --print-rpath "$f")" ] || { echo "✗ 去不掉 $(basename "$f") 的 RUNPATH（要 patchelf：C/C++ 构建模块）"; exit 1; }
+  if [ -n "$PATCHELF" ]; then
+    RP=$("$PATCHELF" --print-rpath "$f") || { echo "✗ patchelf 读不了 $(basename "$f") 的 RUNPATH"; exit 1; }
+    [ -n "$RP" ] || continue
+    "$PATCHELF" --remove-rpath "$f" && [ -z "$("$PATCHELF" --print-rpath "$f")" ] || { echo "✗ 去不掉 $(basename "$f") 的 RUNPATH（要 patchelf：C/C++ 构建模块）"; exit 1; }
+  elif [ -n "$READELF" ]; then
+    DYN=$("$READELF" -d "$f") || { echo "✗ $READELF 读不了 ${f##*/} 的动态段"; exit 1; }
+    case "$DYN" in
+      *"(RPATH)"*|*"(RUNPATH)"*)
+        echo "✗ ${f##*/} 带硬编码 RUNPATH/RPATH，但缺 patchelf 无法剥离（请装 patchelf：C/C++ 构建模块）"
+        exit 1
+        ;;
+    esac
+  else
+    echo "✗ 缺少 patchelf 且缺少 readelf/llvm-readelf，无法确认 ${f##*/} 是否带硬编码 RUNPATH/RPATH"
+    exit 1
+  fi
 done
 cp "$A/native/execpath.cjs" "$A/assets/app/lib/"
 # 7-Zip（压缩包浏览、解压、压缩）：成品存在仓库里，由 scripts/build-7zz.sh 从上游源码编出；核过哈希再进 APK

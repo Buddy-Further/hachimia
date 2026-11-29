@@ -105,7 +105,7 @@ async function readLines(file, a, b) {
   } finally { await fh.close(); }
 }
 
-/** 从 off 往后这一章里用户的提问：开头几句 + 末尾几句（大章只读头尾各 3 MB） */
+/** 从 off 往后这一会话里用户的提问：开头几句 + 末尾几句（大会话只读头尾各 3 MB） */
 async function promptsFrom(file, off) {
   const size = fs.statSync(file).size, W = 3 << 20;
   const parts = size - off > 2 * W ? [[off, off + W], [size - W, size]] : [[off, size]];
@@ -137,11 +137,11 @@ Output only one JSON object mapping number to title, e.g. {"1":"Add API permissi
 }
 
 export function userPrompt(sessTitle, items, fix) {
-  const head = zh() ? `会话：${sessTitle || "（无题）"}\n下面是要起题名的章。` : `Session: ${sessTitle || "(untitled)"}\nChapters to title:`;
+  const head = zh() ? `会话：${sessTitle || "（无题）"}\n下面是要起题名的会话内容。` : `Session: ${sessTitle || "(untitled)"}\nConversation to title:`;
   const body = items.map((it) => {
-    const label = zh() ? `【第 ${it.n} 章】` : `[Chapter ${it.n}]`;
-    const prev = it.prev ? (zh() ? `上一章题名：${it.prev}\n` : `Previous chapter title: ${it.prev}\n`) : "";
-    const kind = zh() ? "这一章用户的提问：" : "User prompts in this chapter:";
+    const label = zh() ? `【编号 ${it.n}】` : `[Item ${it.n}]`;
+    const prev = it.prev ? (zh() ? `上一个题名：${it.prev}\n` : `Previous title: ${it.prev}\n`) : "";
+    const kind = zh() ? "这一会话里用户的提问：" : "User prompts in this conversation:";
     const bad = fix && fix[it.n] ? (zh() ? `\n上次起的「${fix[it.n].title}」不合格：${fix[it.n].errors.join("；")}` : `\nLast attempt "${fix[it.n].title}" was rejected: ${fix[it.n].errors.join("; ")}`) : "";
     const reply = it.reply ? (zh() ? "\n助手的回答（节选）：\n" : "\nAssistant's reply (excerpt):\n") + it.reply : "";
     return `${label}\n${prev}${kind}\n${it.src}${reply}${bad}`;
@@ -149,7 +149,7 @@ export function userPrompt(sessTitle, items, fix) {
   return head + "\n\n" + body;
 }
 
-/** 模型回的文字 → { 章号: 题名 } */
+/** 模型回的文字 → { 编号: 题名 } */
 export function parseTitles(text) {
   const s = String(text || ""), a = s.indexOf("{"), b = s.lastIndexOf("}");
   if (a < 0 || b <= a) return {};

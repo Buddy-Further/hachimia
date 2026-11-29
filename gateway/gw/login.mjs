@@ -8,7 +8,7 @@ export { hasAgySessionFiles, listAgyCredentialFiles };
 import { agyEnv, claudeBlocked, killTree } from "./claude.mjs";
 import { RUNS } from "./runs.mjs";
 import { PROVIDER, keyOf, providerById } from "./providers.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { toFront } from "./devside.mjs";
 import { RATE_LIMITS, clearRateLimits } from "./stream.mjs";
 import { publish } from "./bus.mjs";
@@ -492,7 +492,8 @@ export async function authStatus(force) {
 // ── 路由：/api/login/start /api/login/status /api/login/code /api/login/cancel /api/login/logout ──
 export async function routeLogin(req, res, u, p) {
   if (req.method === "POST" && p === "/api/login/start") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     return sendJson(res, 200, await loginStart(b.method || "personal"));
   }
   if (req.method === "GET" && p === "/api/login/status") {
@@ -545,7 +546,8 @@ export async function routeLogin(req, res, u, p) {
     });
   }
   if (req.method === "POST" && p === "/api/login/code") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const code = String(b.code || "").trim();
     const L = LOGIN;
     if (!L || L.done || !L.child.stdin || L.child.stdin.destroyed) {

@@ -5,7 +5,6 @@ import { execFile } from "node:child_process";
 import { CFG, HERE, PATHS, PREFIX, log, tz } from "./config.mjs";
 import { verifiedInfo } from "./ccverified.mjs";
 import { ledger } from "./claude.mjs";
-import { onSealUnknown } from "./claudeseal.mjs";
 import { NEXT, fetchJsonCapped, readJsonObj, sendJson } from "./http.mjs";
 import { ghProxyEnabled } from "./pget.mjs";
 import { SETTINGS, saveSettings } from "./settings-store.mjs";
@@ -198,8 +197,6 @@ if (PREFIX && process.env.CCAPP_BIN) {
   };
   setTimeout(recheck, 120_000).unref?.();
   setInterval(recheck, 6 * 3600_000).unref?.();
-  let lastAsk = 0;
-  onSealUnknown(() => { if (Date.now() - lastAsk < 60_000) return; lastAsk = Date.now(); setTimeout(recheck, 1000).unref?.(); });
 }
 
 /** 开发端的 priv 状态：真跑一次 priv 'id -u'（rish → Shizuku），拿到 2000/0 才算就绪 */

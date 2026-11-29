@@ -15,7 +15,7 @@ import { CFG, PATHS, PREFIX, log } from "./config.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
 import { runList } from "./runs.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { sessionRetention } from "./retention.mjs";
 
 const DAY = 86400e3;
@@ -431,7 +431,8 @@ export async function routeStorage(req, res, u, p) {
     return sendJson(res, 200, { ok: true, scanning: true });
   }
   if (p === "/api/storage/clean" && req.method === "POST") {
-    let b = {}; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { ok: false, message: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const cat = String(b.cat || "");
     if (!["cache", "tmp", "junk"].includes(cat)) return sendJson(res, 400, { ok: false, message: "bad cat" });
     const picks = cat === "tmp" && Array.isArray(b.picks) ? b.picks.filter((x) => typeof x === "string" && x.length < 4096).slice(0, 200) : null;

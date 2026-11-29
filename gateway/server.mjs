@@ -20,17 +20,16 @@
 //    models      模型清单                               runs        正在跑的轮次、最近会话
 //    claude      shell、DNS 桥、agy 进程环境            queue       排队、车道、被杀接续、空闲压缩
 //    sessions    会话列表、重命名、搜索、会话接口       run         跑一轮
-//    sessionops  分叉、回退、回收站、导出导入           stream      系统提示补充、流事件翻译、订阅额度
+//    sessionops  删消息、回收站、导出导入               stream      系统提示补充、流事件翻译、订阅额度
 //    transcript  分页读会话记录                         modelcmd    /model /effort /autocompact
 //    tasks       会话后台/实时任务清单                  login       账户登录
 //    caps        能力清单、状态                         usage       耗电、使用统计、cc-mem
 //    files       文件收发、截屏                         devside     开发端（更新、Shizuku、priv）
 //    preview     HTML 预览                              envfacts    本机实况
 //    terminal    应用内终端                             feedback    反馈（GitHub Issue 草稿）
-//    git         git 可视化                             extensions  插件 / 技能 / MCP / Hooks / 官方目录
-//    components  可选组件、gh 登录
-//    custom      自定义组件                             office      Office 文档
-//    modules     模块化工具包（加装 / 卸载单个模块）
+//    git         git 可视化                             extensions  插件 / 技能 / MCP
+//    components  可选组件、gh 登录                      office      Office 文档
+//    modules     模块化工具包（加装 / 卸载单个模块）    pdf-tools   PDF 工具箱
 //
 //  每个模块导出一个 routeXxx(req, res, u, p)：认领的请求自己回完；不归它管就返回 NEXT。
 //  模块之间互相导入；ES 模块的导入是只读的，跨模块改状态走对方导出的函数（如 dropModelCache）。

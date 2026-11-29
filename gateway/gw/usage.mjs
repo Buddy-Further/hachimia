@@ -5,7 +5,7 @@ import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { CFG, LIVE, HERE, PATHS, PREFIX, log, tz } from "./config.mjs";
 import { killTree, readLedger, toolEnv } from "./claude.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { devPrivStatus } from "./devside.mjs";
 import { isInjected } from "./integrity.mjs";
 import { isObj, loadState, saveState, writeAtomic } from "./statefile.mjs";
@@ -665,7 +665,8 @@ export async function routeUsage(req, res, u, p) {
     return sendJson(res, 200, { since: USAGE.since, imported: USAGE.imported, off: !!USAGE.off, importing: !!usageImporting, ...buckets, now: Date.now() });
   }
   if (req.method === "POST" && p.startsWith("/api/usage/")) {
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const op = p.slice(11);
     if (op === "import") return sendJson(res, 200, { ok: true, ...(await usageImport()) });
     if (op === "set") {

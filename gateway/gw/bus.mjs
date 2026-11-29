@@ -190,9 +190,10 @@ export async function routeBus(req, res, u, p) {
     res.__qb = 0;
     BUS.clients.add(res);
     const onGone = () => dropClient(res);
-    req.once("close", onGone);
-    res.once("close", onGone);
-    res.once("error", onGone);
+    const onOnce = (t, ev, fn) => (typeof t?.once === "function" ? t.once(ev, fn) : typeof t?.on === "function" ? t.on(ev, fn) : null);
+    onOnce(req, "close", onGone);
+    onOnce(res, "close", onGone);
+    onOnce(res, "error", onGone);
     (async () => {
       try {
         for (const l of lines) {

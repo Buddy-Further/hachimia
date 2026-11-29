@@ -4,7 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
+const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const read = (p) => fs.readFileSync(new URL(`../web/${p}`, import.meta.url), "utf8");
 const css = read("style.css");
 const themeSrc = read("theme.js");
@@ -69,7 +72,7 @@ function parseRootVarBlocks(src) {
 }
 const rootBlocks = parseRootVarBlocks(css);
 
-function varsFor(skin, theme, shiseSeed = "#6750a4") {
+function varsFor(skin, theme, shiseSeed = "#4285f4") {
   const vars = {};
   const spec = (s) => (s === ":root" ? 1 : (s.match(/\[[^\]]+\]/g) || []).length * 10 + 1);
   const matched = rootBlocks
@@ -123,8 +126,9 @@ test("五套外观 × 深浅两档：主按钮 / 危险按钮 / 上下文条全�
   }
 });
 
-test("拾色外观跨色相种子：按钮、危险按钮与上下文条均 ≥4.5:1", () => {
-  for (const seed of ["#6750a4", "#e5484d", "#f5a623", "#f2d94e", "#46a758", "#0f8b8d", "#2b6fd6", "#c2408a", "#808080"]) {
+test("拾色外观跨色相种子（含默认 AGY #4285f4 与旧 #6750a4）：按钮、危险按钮与上下文条均 ≥4.5:1", () => {
+  assert.match(themeSrc, /const AGY_SEED = "#4285f4"/, "theme.js 默认拾色种子应为 #4285f4");
+  for (const seed of ["#4285f4", "#6750a4", "#e5484d", "#f5a623", "#f2d94e", "#46a758", "#0f8b8d", "#2b6fd6", "#c2408a", "#808080"]) {
     for (const theme of ["dark", "light"]) {
       const v = varsFor("shise", theme, seed);
       for (const [name, fg, bg] of [
@@ -335,4 +339,125 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.match(css, /\.subnav\{[^}]*background:var\(--bg\);border-bottom:1px solid var\(--line\)\}/);
   assert.match(css, /#pages \.subnav\{[^}]*background:var\(--bg\)\}/);
   assert.doesNotMatch(css, /\.subnav\{[^}]*backdrop-filter/);
+});
+
+test("Wave D (P2-34 ~ P2-37 / P3-08 ~ P3-09): 窄屏排版、RTL 镜像、键盘焦点与 aria-pressed、动效停止、#btn-send 对比度与静态清理", () => {
+  const idxHtml = read("index.html");
+  const src01 = read("app/01-core.js");
+  const layoutSrc = read("layout.js");
+
+  // P2-34: 360px 窄屏 #sub-row 折行保护报错态 + .sheet-tile 断词不溢出
+  assert.match(css, /@media \(max-width:420px\)\{[\s\S]*?#sub-row\{[^}]*flex-wrap:wrap/);
+  assert.match(css, /#sub-title\.err,#sub-title\.warn\{[^}]*min-width:/);
+  assert.match(css, /#sheet \.sheet-tile\{[^}]*min-width:0[^}]*overflow-wrap:anywhere[^}]*word-break:break-word[^}]*hyphens:auto/);
+  assert.match(css, /#sheet \.sheet-tile span\{[^}]*overflow-wrap:anywhere[^}]*word-break:break-word[^}]*hyphens:auto/);
+
+  // P2-35: Arabic RTL 逻辑属性与方向镜像（select、Markdown 搜索关闭钮、工具时间线、子代理缩进、抽屉/折叠箭头）
+  assert.match(css, /html\[dir="rtl"\] \.field select,html\[dir="rtl"\] \.set-cat select,html\[dir="rtl"\] #tab-settings \.sc select\{background-position:left 12px center,left 17px center\}/);
+  assert.match(css, /#tab-settings \.sc select\{[^}]*padding-inline:8px 30px/);
+  assert.match(css, /#pages \.panel > \.row select\{[^}]*padding-inline:9px 28px/);
+  assert.match(css, /\.pj-smain select\{[^}]*padding-inline:10px 28px/);
+  assert.match(css, /\.vw-mded \.cm-panel\.cm-search\{[^}]*padding-inline:8px 34px/);
+  assert.match(css, /\.vw-mded \.cm-search \[name=close\]\{[^}]*inset-inline-start:auto;inset-inline-end:8px/);
+  assert.match(css, /\.ts-head\{[^}]*padding-inline:14px 10px[^}]*text-align:start/);
+  assert.match(css, /\.ts-list\{[^}]*padding-inline:14px 8px/);
+  assert.match(css, /\.ts-text\{[^}]*border-inline-start:2px solid var\(--tool-line\);padding-block:2px;padding-inline:10px 0/);
+  assert.match(css, /\.agr\{[^}]*padding-inline:calc\(10px \+ var\(--d,0\) \* 16px\) 10px/);
+  assert.match(css, /html\[dir="rtl"\][^{]*#btn-close-drawer svg[^{]*\{transform:scaleX\(-1\)\}/);
+  assert.match(css, /html\[dir="rtl"\] \.side-recent h4\.sr-g\.shut svg\{transform:rotate\(90deg\)\}/);
+  assert.match(css, /html\[dir="rtl"\] \.sess-grp\.folded \.chev,html\[dir="rtl"\] #tab-sessions \.sess-grp\.folded \.chev\{transform:rotate\(90deg\)\}/);
+
+  // P2-36: 全局 :focus-visible 焦点环、.sw 去裸 outline:0、动效全停、#seg-motion / #row-fold 同步 aria-pressed
+  assert.match(css, /:focus-visible[\s\S]*?outline:2px solid var\(--accent\);outline-offset:2px/);
+  const swRule = css.match(/input\[type=checkbox\]\.sw\{([^}]+)\}/);
+  assert.ok(swRule && !/\boutline\s*:\s*0\b/.test(swRule[1]), "input[type=checkbox].sw 不得用裸 outline:0 吞掉键盘焦点");
+  assert.match(css, /html\[data-motion="off"\][^{]*\.cursor,\.dots,\.dots span,\.sr-dot,\.nav-badge i,#sub-title\.live::before\)\{animation:none!important\}/);
+  assert.match(css, /html\[data-motion="off"\]\[data-skin="qiusuo"\] :is\(\.think\.live:last-child > summary,\.run-phase:not\(\.slow\):not\(\.bad\)\)\{animation:none!important;background:none;color:var\(--think-ink\)\}/);
+  assert.match(css, /html\[data-motion="off"\]\[data-skin="qiusuo"\] #sub-title:is\(\.warn,\.live\)\{animation:none!important;background:none;color:var\(--accent\)\}/);
+  assert.match(css, /html\[data-motion="off"\]\[data-skin="qiusuo"\] :is\(\.tool-state\.run::before,\.dots span,\.cursor\)\{animation:none!important\}/);
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{[\s\S]*?\.cursor,\.dots,\.dots span,\.sr-dot,\.nav-badge i,#sub-title\.live::before\)\{animation:none!important\}/);
+
+  // 真行为测试：01-core.js MO.apply 同步 #seg-motion 的 aria-pressed
+  const moApplyMatch = src01.match(/function apply\(\) \{[\s\S]*?\n    \}/);
+  assert.ok(moApplyMatch, "找不到 01-core.js MO.apply()");
+  {
+    const mkBtn = (mo) => {
+      const attrs = {}, cls = new Set();
+      return {
+        dataset: { mo },
+        classList: { toggle: (c, f) => (f ? cls.add(c) : cls.delete(c)), has: (c) => cls.has(c) },
+        setAttribute: (k, v) => { attrs[k] = v; },
+        getAttribute: (k) => attrs[k],
+      };
+    };
+    const btns = [mkBtn("auto"), mkBtn("on"), mkBtn("off")];
+    let curPref = "off";
+    const ctx = {
+      pref: () => curPref,
+      reduce: { matches: false },
+      root: { dataset: {} },
+      document: { querySelectorAll: (s) => (s === "#seg-motion [data-mo]" ? btns : []) },
+    };
+    vm.runInNewContext(`${moApplyMatch[0]}\napply();`, ctx);
+    assert.equal(ctx.root.dataset.motion, "off");
+    assert.deepEqual(btns.map((b) => b.getAttribute("aria-pressed")), ["false", "false", "true"]);
+    curPref = "on";
+    vm.runInNewContext(`${moApplyMatch[0]}\napply();`, ctx);
+    assert.equal(ctx.root.dataset.motion, "on");
+    assert.deepEqual(btns.map((b) => b.getAttribute("aria-pressed")), ["false", "true", "false"]);
+  }
+
+  // 真行为测试：layout.js syncFoldSetting 同步 #row-fold 的 aria-pressed
+  const foldMatch = layoutSrc.match(/function syncFoldSetting\(\) \{[\s\S]*?\n  \}/);
+  assert.ok(foldMatch, "找不到 layout.js syncFoldSetting()");
+  {
+    const mkBtn = (v) => {
+      const attrs = {}, cls = new Set();
+      return {
+        dataset: { foldOn: v },
+        classList: { toggle: (c, f) => (f ? cls.add(c) : cls.delete(c)), has: (c) => cls.has(c) },
+        setAttribute: (k, v2) => { attrs[k] = v2; },
+        getAttribute: (k) => attrs[k],
+      };
+    };
+    const btns = [mkBtn("1"), mkBtn("0")];
+    const rowCls = new Set(["hidden"]);
+    const store = new Map([["cc_lay_fold_seen", "1"], ["cc_lay_fold", "0"]]);
+    const row = {
+      classList: { toggle: (c, f) => (f ? rowCls.add(c) : rowCls.delete(c)) },
+      querySelectorAll: (s) => (s === "[data-fold-on]" ? btns : []),
+    };
+    const ctx = {
+      LS_FOLD: "cc_lay_fold",
+      $: (id) => (id === "row-fold" ? row : null),
+      localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null) },
+    };
+    vm.runInNewContext(`${foldMatch[0]}\nsyncFoldSetting();`, ctx);
+    assert.equal(rowCls.has("hidden"), false);
+    assert.deepEqual(btns.map((b) => b.getAttribute("aria-pressed")), ["false", "true"]);
+    store.set("cc_lay_fold", "1");
+    vm.runInNewContext(`${foldMatch[0]}\nsyncFoldSetting();`, ctx);
+    assert.deepEqual(btns.map((b) => b.getAttribute("aria-pressed")), ["true", "false"]);
+  }
+
+  // P2-37: #btn-send 与 #btn-send.busy 改用 --accent-btn，且 scripts/contrast.mjs 覆盖全部 5 套皮肤并通过
+  const sendRule = css.match(/#btn-send\{([^}]+)\}/);
+  assert.ok(sendRule, "缺少 #btn-send 基础规则");
+  assert.match(sendRule[1], /background:var\(--accent-btn\)/);
+  assert.match(sendRule[1], /color:var\(--on-accent\)/);
+  assert.match(css, /#btn-send\.busy\{background:var\(--accent-btn\)\}/);
+  const contrastOut = execFileSync(process.execPath, ["scripts/contrast.mjs"], { cwd: REPO_ROOT, encoding: "utf8" });
+  for (const skin of ["shise(#4285f4)", "native", "qiusuo", "zhuyue", "goucheng"]) {
+    assert.ok(contrastOut.includes(`▸ ${skin} · 深色`) && contrastOut.includes(`▸ ${skin} · 浅色`), `contrast.mjs 应覆盖 ${skin} 深浅主题`);
+  }
+  assert.match(contrastOut, /✓ FAIL 0/);
+
+  // P3-08 & P3-09: 移除 7 个真未引用 ID、保留 4 个动态 *-idx ID、清理过期注释
+  for (const kept of ["comp-idx", "plugin-idx", "skill-idx", "mcp-idx"]) {
+    assert.ok(idxHtml.includes(`id="${kept}"`), `动态引用的 #${kept} 不得误删`);
+  }
+  for (const removed of ["ac-info", "issue-hint", "mem-field", "prov-show-info", "set-us-energy", "share-logs-hint", "st-top"]) {
+    assert.ok(!idxHtml.includes(`id="${removed}"`), `未引用 ID #${removed} 应已移除`);
+  }
+  assert.ok(!css.includes("/* 回退弹窗 */"), "过期注释 /* 回退弹窗 */ 应已清理");
 });

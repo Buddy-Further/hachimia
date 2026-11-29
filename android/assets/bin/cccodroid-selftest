@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# cccodroid 工具链自检：每项一行 PASS/FAIL；用法 cccodroid-selftest [-q 只看失败]
+# hachimia 工具链自检：每项一行 PASS/FAIL；用法 cccodroid-selftest [-q 只看失败]
 [ -n "$BASH_VERSION" ] || exec bash "$0" "$@"
 W=$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/st.XXXXXX") || { echo "FAIL mktemp"; exit 1; }
 cd "$W"
@@ -28,7 +28,7 @@ tn() {
   else NF=$((NF+1)); echo "FAIL $name (rc=$rc$([ $rc = 124 ] && echo ' 超时')) :: 几个网站都连不上，先确认联网正常 :: $why"; fi
 }
 # 注意：命令里带管道时退出码是最后一段的，前面的命令不存在也会算 PASS —— 要么加 set -o pipefail，要么别让管道收尾
-# 模块化工具包（0.3.9 起）：没装的模块整节跳过（打 SKIP，不算失败 —— 不然 Claude 会以为是这台设备坏了）。整包工具包一律算装了
+# 模块化工具包（0.3.9 起）：没装的模块整节跳过（打 SKIP，不算失败 —— 不然 Antigravity 会以为是这台设备坏了）。整包工具包一律算装了
 has() { [ ! -f "$PREFIX/libexec/devkit/modules.json" ] || [ -f "$PREFIX/libexec/devkit/modules/$1/.ok" ]; }
 skip() { echo "SKIP $1 :: 「$2」模块没装"; }
 echo "== 环境"; echo "PREFIX=$PREFIX TMPDIR=$TMPDIR"; echo "PATH=$PATH"; echo "LD_PRELOAD=${LD_PRELOAD:-（无）}"
@@ -151,7 +151,7 @@ fi
 cd /; rm -rf "$W"
 echo "== Antigravity CLI"
 t "agy 命令" "agy --version"
-# 记录 vs 磁盘（组件记录、包清单、模块、自定义组件）由网关核：它有全部记录。网关自己起的自检不再问（本机实况另外报）
+# 记录 vs 磁盘（组件记录、包清单、模块）由网关核：它有全部记录。网关自己起的自检不再问（本机实况另外报）
 TF=${CCAPP_TOKEN_FILE:-$HOME/.gateway-token}
 # 端口只认数字（审查 10-29 第六份 低2）：带 @ 之类就能把令牌头送到别处
 GP=${CCAPP_PORT:-9793}; case "$GP" in ''|*[!0-9]*) GP=9793;; esac

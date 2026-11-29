@@ -25,17 +25,13 @@ if (!files.length) { console.error("没有匹配的测试文件"); process.exit(
 // 不能删只能并行）。没列到的按 1s 计。权重只影响池子平衡，不影响执行顺序和结果；
 // 重测方式：用 --test-reporter 统计文件 dequeue→complete 墙钟后回填这张表。
 const MS = {
-  "run0520.test.mjs": 121831,
   "office-worker-model.test.mjs": 16259,
   "ccmem0520.test.mjs": 14743,
-  "a0610-main-run.test.mjs": 13430,
   "a0610-main-providers.test.mjs": 12797,
   "stab-e-perm.test.mjs": 7681,
   "audit1101.test.mjs": 6714,
   "a0610-f2-ext.test.mjs": 6706,
-  "stab2-h-run-pad.test.mjs": 6691,
   "session-created-070.test.mjs": 6386,
-  "ccmem.test.mjs": 6244,
 };
 
 const cores = os.availableParallelism ? os.availableParallelism() : (os.cpus().length || 1);

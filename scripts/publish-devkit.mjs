@@ -157,21 +157,15 @@ step.ci = async () => {
 
 step.fetch = async () => {
   for (const f of fs.readdirSync(REL)) fs.rmSync(path.join(REL, f));
-  gh("release", "download", TAG, "-R", REPO, "-D", REL, "-p", "devkit.lock.json", "-p", "modules.json", "-p", "modules.json.sig");
-  try { gh("release", "download", TAG, "-R", REPO, "-D", REL, "-p", "devkit.lock.json.sig"); } catch {}
+  gh("release", "download", TAG, "-R", REPO, "-D", REL, "-p", "devkit.lock.json", "-p", "devkit.lock.json.sig", "-p", "modules.json", "-p", "modules.json.sig");
   const lockBuf = fs.readFileSync(path.join(REL, "devkit.lock.json"));
   const lock = JSON.parse(lockBuf.toString()), mods = json(path.join(REL, "modules.json"));
   if (!verifySig(fs.readFileSync(path.join(REL, "modules.json")), fs.readFileSync(path.join(REL, "modules.json.sig"), "utf8"))) fail("modules.json 验签失败");
-  if (mods.release && mods.release !== TAG) fail(`modules.json 里的 release 是 ${mods.release}，不是 ${TAG}——App 会拒装`);
+  if (mods.release !== TAG) fail(`modules.json 里的 release 是 ${mods.release || "（空）"}，不是 ${TAG}——App 会拒装`);
   const lsigPath = path.join(REL, "devkit.lock.json.sig");
-  const ymd = (TAG.match(/(\d{4})\.(\d{1,2})\.(\d{1,2})/) || []).slice(1).map(Number);
-  const needLockSig = ymd.length && ymd[0] * 1e4 + ymd[1] * 100 + ymd[2] >= 20261029;
-  if (!fs.existsSync(lsigPath)) {
-    if (needLockSig) fail("devkit.lock.json.sig 不在 Release 上");
-  } else {
-    if (!verifySig(lockBuf, fs.readFileSync(lsigPath, "utf8"))) fail("devkit.lock.json 验签失败");
-    if (lock.release !== TAG) fail(`devkit.lock.json 签进去的 release 是 ${lock.release || "（空）"}，不是 ${TAG}——App 会拒装`);
-  }
+  if (!fs.existsSync(lsigPath)) fail("devkit.lock.json.sig 不在 Release 上");
+  if (!verifySig(lockBuf, fs.readFileSync(lsigPath, "utf8"))) fail("devkit.lock.json 验签失败");
+  if (lock.release !== TAG) fail(`devkit.lock.json 签进去的 release 是 ${lock.release || "（空）"}，不是 ${TAG}——App 会拒装`);
   say("  ✓ modules.json / devkit.lock.json 验签");
   // Release 里的每个 gz 都在，大小与清单一致
   const assets = new Map(JSON.parse(gh("release", "view", TAG, "-R", REPO, "--json", "assets")).assets.map((a) => [a.name, a.size]));
@@ -338,9 +332,13 @@ async function checkMirror() {
   const gz = lockOf().gz.sha256;
   const c = state.done.chromium && !state.done.chromium.skipped ? state.done.chromium : null;
   if (!c) {
-    let body = null;
-    try { body = await getBuf(`https://github.com/${REPO}/releases/download/components/components.json`); } catch {}
-    if (!body) { say("  · 镜像：预置组件索引尚未发布，浏览器组件一项跳过"); return; }
+    const r = await get(`https://github.com/${REPO}/releases/download/components/components.json`);
+    if (r.status === 404) { say("  · 镜像：预置组件索引尚未发布，浏览器组件一项跳过"); return; }
+    if (!r.ok) fail(`镜像核验：预置组件索引 HTTP ${r.status}`);
+    const body = Buffer.from(await r.arrayBuffer());
+    const rs = await get(`https://github.com/${REPO}/releases/download/components/components.json.sig`);
+    if (!rs.ok) fail(`镜像核验：预置组件索引缺签名或拉取失败 HTTP ${rs.status}`);
+    if (!verifySig(body, Buffer.from(await rs.arrayBuffer()).toString())) fail("镜像核验：预置组件索引验签失败");
     const found = JSON.parse(body).components.chromium?.builds.find((x) => x.base === gz);
     if (!found) { say("  · 镜像：预置索引里没有这版工具包的浏览器，浏览器组件一项跳过"); return; }
     return checkMirrorChromium(found);
@@ -402,13 +400,9 @@ step.check = async () => {
     const lockBuf = await getBuf(BASE + "devkit.lock.json"), lock = JSON.parse(lockBuf.toString());
     const mods = await getBuf(BASE + "modules.json"), sig = (await getBuf(BASE + "modules.json.sig")).toString();
     if (!verifySig(mods, sig)) fail("modules.json 验签失败");
-    // 整包清单的签名（10-29 起 CI 才签，之前的版本没有）：有就必须验得过
-    let lsig = null; try { lsig = (await getBuf(BASE + "devkit.lock.json.sig")).toString(); } catch {}
-    // 10-29 之后发的必须有：App 那边缺签名就拒装，这里不能比它松（审查 10-29 L21）
-    const ymd = (TAG.match(/(\d{4})\.(\d{1,2})\.(\d{1,2})/) || []).slice(1).map(Number);
-    if (lsig == null && ymd.length && ymd[0] * 1e4 + ymd[1] * 100 + ymd[2] >= 20261029) fail("devkit.lock.json.sig 不在 Release 上");
-    if (lsig != null && !verifySig(lockBuf, lsig)) fail("devkit.lock.json 验签失败");
-    if (lsig != null && lock.release !== TAG) fail(`devkit.lock.json 签进去的 release 是 ${lock.release || "（空）"}，不是 ${TAG}——App 会拒装`);
+    const lsig = (await getBuf(BASE + "devkit.lock.json.sig")).toString();
+    if (!verifySig(lockBuf, lsig)) fail("devkit.lock.json 验签失败");
+    if (lock.release !== TAG) fail(`devkit.lock.json 签进去的 release 是 ${lock.release || "（空）"}，不是 ${TAG}——App 会拒装`);
     if (lock.gz.sha256 !== gz) fail("线上清单的 gz 和本地留的那份不一致");
     if (state.done.fetch && state.done.fetch.gz !== gz) fail("线上清单的 gz 和 fetch 时记下的不一致");
     const src = fs.readFileSync(path.join(ROOT, "devkit-sources.txt"), "utf8").split("\n")[0].trim();
@@ -431,8 +425,7 @@ step.check = async () => {
     if (!r.ok) fail(`预置组件索引 HTTP ${r.status}`);
     const body = Buffer.from(await r.arrayBuffer());
     const rs = await get(`https://github.com/${REPO}/releases/download/components/components.json.sig`);
-    if (rs.status === 404) { say("  · 预置浏览器：预置组件索引尚未发布（缺签名），跳过"); return; }
-    if (!rs.ok) fail(`预置组件索引签名 HTTP ${rs.status}`);
+    if (!rs.ok) fail(`预置组件索引缺签名或拉取失败：HTTP ${rs.status}`);
     if (!verifySig(body, Buffer.from(await rs.arrayBuffer()).toString())) fail("预置组件索引验签失败");
     const b = JSON.parse(body).components.chromium.builds.find((x) => x.base === gz);
     if (!b) fail("预置索引里没有这版工具包的浏览器");

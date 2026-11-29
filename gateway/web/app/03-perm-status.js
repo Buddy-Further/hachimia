@@ -641,9 +641,8 @@
 
   // 删一条消息：提问只删这一条；回复删整条（连同它的工具调用和结果）。改的是会话记录本身，Claude 下一轮就看不到了。
   // 删完直接从界面上拿掉（不重载，滚动位置不跳）；提示条上能撤销最近一次
-  let delBusy = false;
   async function deleteMsg(msgEl, which) {
-    if (delBusy) return;
+    if (deleteMsg._busy) return;
     const sid = view.sessionId;
     if (!sid) return toast(t("这个会话还没存下来，答完一轮再删"), true);
     if (isBusy()) return toast(t("正在生成，等它答完再删"), true);
@@ -658,7 +657,7 @@
     const pages = [...histPages()], gen = view.gen;
     const offs = [view.next, view.cursor, ...pages.flatMap((p) => [p.dataset.from, p.dataset.to])].filter((x) => x != null && x !== "").map(Number);
     if (!confirm(which === "user" ? t("删掉这条提问？Claude 之后就看不到它了（它的回复保留）。") : t("删掉这条回复？连同它的工具调用和结果一起删，Claude 之后就看不到了。"))) return;
-    delBusy = true;
+    deleteMsg._busy = true;
     try {
       const r = await api("/api/session/" + encodeURIComponent(sid) + "/delmsg", {
         method: "POST", headers: { "content-type": "application/json" },
@@ -693,7 +692,7 @@
         } catch (e) { toast(e.message, true); }
       });
     } catch (e) { toast(e.message, true); }
-    finally { delBusy = false; }
+    finally { deleteMsg._busy = false; }
   }
 
   /** 一条 Claude 回复：思考 / 正文 / 工具按真实顺序交错排列 */

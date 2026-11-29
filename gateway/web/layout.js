@@ -307,7 +307,7 @@
     if (!row) return;
     row.classList.toggle("hidden", localStorage.getItem("cc_lay_fold_seen") !== "1");
     const on = localStorage.getItem(LS_FOLD) !== "0";
-    row.querySelectorAll("[data-fold-on]").forEach((b) => b.classList.toggle("on", (b.dataset.foldOn === "1") === on));
+    row.querySelectorAll("[data-fold-on]").forEach((b) => { const active = (b.dataset.foldOn === "1") === on; b.classList.toggle("on", active); b.setAttribute("aria-pressed", String(active)); });
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest && e.target.closest("#row-fold [data-fold-on]");

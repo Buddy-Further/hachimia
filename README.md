@@ -190,8 +190,6 @@ hachimia aims to follow Google's terms for products that run Antigravity CLI. Be
 
 ### What this project does not do
 
-hachimia is free and open source, has no server, and does not provide, pay for or resell any model usage: you sign in with your own account or bring your own API key, and usage is billed to you directly.
-
 - **No shared or resold accounts.** Splitting one subscription among multiple people, or repackaging subscription usage as an API for sale, is not supported; we don't build features for it or accept PRs that add it, and the component market does not accept such components.
 - **No jailbreaking.** Getting around a model's safety limits to extract harmful content it would otherwise refuse is not supported.
 - **No mass-controlled accounts.** Using agents to register, farm or run accounts in bulk to flood comment sections while passing as real people is not supported.

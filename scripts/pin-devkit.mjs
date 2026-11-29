@@ -46,6 +46,9 @@ if (mr.ok) {
   const mods = JSON.parse(b.toString("utf8"));
   if (!tag || mods.release !== tag) { console.error(`✗ modules.json 的 release（${mods.release || "空"}）与 tag（${tag || "空"}）不符`); process.exit(1); }
   pin.modules = { file: "modules.json", sha256: crypto.createHash("sha256").update(b).digest("hex"), bytes: b.length };
+} else if (mr.status !== 404) {
+  console.error(`✗ 拉取 modules.json 失败：HTTP ${mr.status}（仅 404 视为无模块的整包 Release）`);
+  process.exit(1);
 }
 fs.writeFileSync(out, JSON.stringify(pin, null, 1) + "\n");
 console.log(`✓ ${out}：${tag} gz ${pin.gz.sha256.slice(0, 12)}… · lock ${pin.lock.sha256.slice(0, 12)}…${pin.modules ? ` · modules.json ${pin.modules.sha256.slice(0, 12)}…` : "（整包，没有模块）"}`);

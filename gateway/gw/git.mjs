@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { CFG, log, tz } from "./config.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
 
 /** 终端里的环境：与 claude 的工具子进程同一套 PATH / TMPDIR / terminfo，但它是给人用的 —— 要颜色，不要 CI 标记。 */
@@ -327,7 +327,11 @@ async function gitStatus(root) {
 
 async function handleGit(req, res, p, u) {
   const q = (k) => u.searchParams.get(k) || "";
-  const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+  let body = {};
+  if (req.method === "POST") {
+    body = await readJsonObj(req, res);
+    if (!body) return;
+  }
   const act = p.slice("/api/git/".length);
   const repo = await gitRepo(req.method === "POST" ? body.dir : q("dir"));
   // 还不是仓库：只允许「建一个」（私有目录除外）

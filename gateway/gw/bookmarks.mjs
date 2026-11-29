@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { CFG, PATHS, log, tz } from "./config.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { NAMES, findSessionFile, peekSession, sessionPresence } from "./sessions.mjs";
 import { SID_RE, listTrash } from "./sessionops.mjs";
 import { findLineOffset, transcriptItems } from "./transcript.mjs";
@@ -115,7 +115,8 @@ export async function routeBookmarks(req, res, u, p) {
     return sendJson(res, 200, { items: out, ...(anyUnreadable ? { unreadable: true } : {}) });
   }
   if (req.method === "POST" && p === "/api/bookmarks") {
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const sid = String(b.session || ""), role = b.role === "user" ? "user" : "assistant";
     if (!SID_RE.test(sid)) return sendJson(res, 400, { error: "bad session" });
     const found = findSessionFile(sid);
@@ -144,7 +145,8 @@ export async function routeBookmarks(req, res, u, p) {
     return sendJson(res, 200, { ok: true, item: pub(item) });
   }
   if (req.method === "POST" && p === "/api/bookmarks/del") {
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const ids = new Set((Array.isArray(b.ids) ? b.ids : [b.id]).map(String));
     const before = BM, n = BM.length;
     BM = BM.filter((x) => !ids.has(x.id));

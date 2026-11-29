@@ -2,7 +2,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { MIME, NEXT, readBody, sendJson } from "./http.mjs";
+import { MIME, NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { fileRoots, safeFilePath } from "./files.mjs";
 import { PATHS } from "./config.mjs";
 import { APP } from "./appfiles.mjs";
@@ -223,7 +223,8 @@ function previewServe(req, res) {
 export async function routePreview(req, res, u, p) {
   // ── 回复里的路径被点了：先问一下是什么（文件 / 目录 / 不存在），前端再决定开查看器还是文件面板 ──
   if (req.method === "POST" && p === "/api/preview") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const r = await previewGrant(b.path, typeof b.net === "boolean" ? b.net : undefined);
     return sendJson(res, r.error ? r.status || 404 : 200, r);
   }

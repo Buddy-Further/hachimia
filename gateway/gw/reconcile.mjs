@@ -15,7 +15,7 @@ import { CFG, LIVE, PATHS, PREFIX, log, reqLang, tr, tz } from "./config.mjs";
 import { ledger } from "./claude.mjs";
 import { COMP_DIR, breathe, compRecord, compRepair, devkitIdentity } from "./components.mjs";
 import { modInstalled, modRepair, modulesInfo } from "./modules.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { privCall } from "./usage.mjs";
 import { saveState } from "./statefile.mjs";
 
@@ -328,7 +328,8 @@ export async function routeReconcile(req, res, u, p) {
     const lang = reqLang(req);
     if (req.method === "GET") return sendJson(res, 200, { ok: true, ...fixView(lang) });
     if (req.method !== "POST") return NEXT;
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { ok: false, message: tz("请求参数不对") }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const keys = b.keys === "all" ? "all" : Array.isArray(b.keys) && b.keys.length <= 200 && b.keys.every((k) => typeof k === "string" && k.length <= 200) ? b.keys : null;
     if (!keys) return sendJson(res, 400, { ok: false, message: tz("请求参数不对") });
     if ((fixJob && fixJob.running) || busy) return sendJson(res, 200, { ok: false, message: tz("正在修补或核对，等它结束再试") });

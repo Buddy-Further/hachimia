@@ -446,12 +446,13 @@
       const r = await post("/api/login/logout").catch((e) => ({ ok: false, output: e.message }));
       toast(r.ok ? t("已退出登录") : t("退出失败：{msg}", { msg: r.output || r.message || "" }), !r.ok);
       // 立刻换成「登录账户」并同步清理额度与设置页卡片（0.6.9 审计 195-G.3 / P2-33）
+      if (r.ok) { acctLogged = false; acctEmail = ""; acctWeek = null; }
+      acctEmailAt = 0;
+      refreshStatus();
       if (r.ok) {
-        if (typeof onAcctLoggedOut === "function") onAcctLoggedOut();
-        else { acctLogged = false; acctEmail = ""; acctWeek = null; acctEmailAt = 0; refreshStatus(); }
-      } else {
-        acctEmailAt = 0;
-        refreshStatus();
+        if (typeof qbLoad === "function") qbLoad();
+        if (typeof loadQuota === "function") loadQuota().catch(() => {});
+        if (state.provView && typeof renderProvCard === "function") renderProvCard();
       }
     } });
     else if (st.keyMode === "login" && acctLogged === false) items.push("hr", { label: t("登录账户"), icon: SM.swap, fn: () => openPage("settings", "provider") });

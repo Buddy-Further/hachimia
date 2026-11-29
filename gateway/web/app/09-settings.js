@@ -365,13 +365,6 @@
     };
     state.loginTimer = setTimeout(step, 2000);
   }
-  function onAcctLoggedOut() {
-    if (typeof acctLogged !== "undefined") { acctLogged = false; acctEmail = ""; acctWeek = null; acctEmailAt = 0; }
-    refreshStatus();
-    qbLoad().catch(() => {});
-    loadQuota().catch(() => {});
-    if (state.provView) renderProvCard();
-  }
   async function logout(p) {
     if (logout._busy) return;
     if (!confirm(t("退出这台设备上的 Google Antigravity 账户登录？"))) return;
@@ -380,8 +373,8 @@
       const r = await post("/api/login/logout").catch((e) => ({ ok: false, output: e.message }));
       toast(r.ok ? t("已退出登录") : t("退出失败：{msg}", { msg: r.output || r.message || "" }), !r.ok);
       // 退出成功后顶栏 / 侧栏 / 用量页的账户与额度统一撤掉，不能留着上一个账户的数（195-O.9 / P2-33）
-      if (r.ok) onAcctLoggedOut();
-      else if (state.provView === p.id) renderProvCard();
+      if (r.ok) { refreshStatus(); qbLoad(); loadQuota().catch(() => {}); if (typeof acctLogged !== "undefined") { acctLogged = false; acctEmail = ""; acctWeek = null; acctEmailAt = 0; } }
+      if (state.provView === p.id) renderProvCard();
     } finally { logout._busy = false; }
   }
 

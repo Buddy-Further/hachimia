@@ -13,9 +13,6 @@ import { tamperRecord } from "./tamper.mjs";
 const isVer = (v) => /^\d{1,6}\.\d{1,6}\.\d{1,6}(-[0-9A-Za-z.+-]{1,40})?$/.test(v || "");
 let cache = { fp: "", res: null };
 const DEPLOYED = fs.existsSync(path.join(HERE, "FILES"));
-let askRecheck = null;
-
-export const onSealUnknown = (fn) => { askRecheck = fn; };
 
 export const sealStillValid = (bin0 = PATHS.agy) => {
   if (!cache.res) return !DEPLOYED;

@@ -11,7 +11,7 @@ import { claudeSeal } from "./claudeseal.mjs";
 import { gwRuntimeBlocked } from "./gwpin.mjs";
 import { ucAppBegin, ucAppWrote } from "./userconf.mjs";
 import { writeAtomic } from "./statefile.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 
 // ── 给 claude 造一个它认得的 shell ────────────────────────────────────
 // 安卓既没有 /bin/sh 也没有 bash：claude 扫 /bin、/usr/bin 找 bash/zsh，
@@ -379,9 +379,8 @@ export async function runClaude(args, { cwd, timeoutMs = 60000 } = {}) {
 // ── 路由：/api/safe-mode ──
 export async function routeClaude(req, res, u, p) {
   if (req.method === "POST" && p === "/api/safe-mode") {
-    let b;
-    try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
-    if (!b || typeof b !== "object" || Array.isArray(b)) return sendJson(res, 400, { error: "bad json" });
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     setSafeMode(!!b.on);
     return sendJson(res, 200, { ok: true, safeMode: safeMode() });
   }

@@ -3,7 +3,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { LAST_LANG, PREFIX, log, tr, tz } from "./config.mjs";
 import { killTree } from "./claude.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { termEnv } from "./terminal.mjs";
 import {
   COMP_RUN_DIR, bootId, breathe, compBaseDeps, compFsExclusive, compJobsDeps, compNeeds, compRecords, compRun,
@@ -524,7 +524,8 @@ export async function routeModules(req, res, u, p) {
   if (p !== "/api/devkit/modules" && !p.startsWith("/api/devkit/modules/")) return NEXT;
   if (req.method === "GET" && p === "/api/devkit/modules") return sendJson(res, 200, modList());
   if (req.method !== "POST") return sendJson(res, 405, { error: "method" });
-  let body = {}; try { body = JSON.parse((await readBody(req)) || "{}"); } catch {}
+  const body = await readJsonObj(req, res);
+  if (!body) return;
   const id = String(body.id || "");
   if (!/^[a-z0-9-]{1,40}$/.test(id)) return sendJson(res, 400, { ok: false, message: "bad id" });
   if (p === "/api/devkit/modules/install") return sendJson(res, 200, await modInstall(id));

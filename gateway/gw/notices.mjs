@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { CFG, LIVE, PREFIX, log } from "./config.mjs";
-import { NEXT, fetchBufCapped, readBody, sendJson } from "./http.mjs";
+import { NEXT, fetchBufCapped, readJsonObj, sendJson } from "./http.mjs";
 import { privCall } from "./usage.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { saveState, writeAtomic } from "./statefile.mjs";
@@ -123,8 +123,9 @@ export async function routeNotices(req, res, u, p) {
     return sendJson(res, 200, { ok: true, items, error: lastError, at: fetchedAt, fetching: !!busy, cached: !!data });
   }
   if (p === "/api/notices/dismiss" && req.method === "POST") {
-    let id = "";
-    try { id = String(JSON.parse(await readBody(req)).id || ""); } catch {}
+    const b = await readJsonObj(req, res);
+    if (!b) return;
+    const id = String(b.id || "");
     if (!id) return sendJson(res, 400, { ok: false });
     const seen = readSeen(); seen.add(id);
     // 只留还在发布的那些 id，文件不会越积越大

@@ -6,7 +6,7 @@ import { CFG, PATHS, PREFIX, log, tz } from "./config.mjs";
 import { SETTINGS, SETTINGS_HAD_LEGACY_KEYS, saveSettings } from "./settings-store.mjs";
 import { dropModelCache, normalizeModels } from "./models.mjs";
 import { RUNS } from "./runs.mjs";
-import { NEXT, fetchText, readBody, sendJson } from "./http.mjs";
+import { NEXT, fetchText, readJsonObj, sendJson } from "./http.mjs";
 import { readSmallFile } from "./saferead.mjs";
 import { isObj, loadState, saveState, stateUnread, writeAtomic } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
@@ -780,7 +780,8 @@ function resolveProvider() {
 export async function routeProviders(req, res, u, p) {
   // 老接口：只存密钥。新界面走 /api/providers/save
   if (req.method === "POST" && p === "/api/key") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const k = String(b.apiKey || "").trim();
     if (!k) return sendJson(res, 400, { error: "empty" });
     const r = upsertProvider(b.provider ? String(b.provider) : PROVIDER.id, { apiKey: k });
@@ -801,12 +802,14 @@ export async function routeProviders(req, res, u, p) {
   }
   // 存一家：仅接受内置 Google / Gemini 接口
   if (req.method === "POST" && p === "/api/providers/save") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const r = upsertProvider(b.id ? String(b.id) : null, b);
     return sendJson(res, r.error ? r.status || 400 : 200, r);
   }
   if (req.method === "POST" && p === "/api/providers/delete") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const id = String(b.id || "");
     if ([...RUNS.values()].some((r) => !r.ended && r.provider === id)) return sendJson(res, 409, { error: "busy", message: tz("这一家正在用，等这一轮跑完再删。") });
     const previous = PROVIDERS_RAW.providers[id];
@@ -832,7 +835,8 @@ export async function routeProviders(req, res, u, p) {
     return sendJson(res, 200, { ok: true });
   }
   if (req.method === "POST" && p === "/api/providers/test") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     return sendJson(res, 200, await testProvider(String(b.id || PROVIDER.id)));
   }
   if (req.method === "GET" && p === "/api/billing") {

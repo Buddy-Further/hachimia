@@ -222,29 +222,90 @@ for (const k of html.keys) if (!used.has(k.key)) used.set(k.key, `index.html:${k
   const gwFiles = ["server.mjs", ...fs.readdirSync(path.join(WEB, "..", "gw")).filter((x) => x.endsWith(".mjs")).map((x) => "gw/" + x)];
   for (const f of jsFiles) for (const l of scanJs(fs.readFileSync(path.join(WEB, f), "utf8"))) lits.add(l.text);
   for (const f of gwFiles) for (const l of scanJs(fs.readFileSync(path.join(WEB, "..", f), "utf8"))) lits.add(l.text);
-  // index.html 的内联脚本（scanHtml 会整块抹掉）：I18N.t(msg) 这类变量查键的字面量来源
+  // index.html 的内联脚本（scanHtml 会整块抹掉）与外链兜底脚本 boot-guard.js：I18N.t(msg) 这类变量查键的字面量来源
   for (const m of fs.readFileSync(path.join(WEB, "index.html"), "utf8").matchAll(/<script>([\s\S]*?)<\/script>/g)) {
     for (const l of scanJs(m[1])) lits.add(l.text);
+  }
+  const bootGuard = path.join(WEB, "boot-guard.js");
+  if (fs.existsSync(bootGuard)) {
+    for (const l of scanJs(fs.readFileSync(bootGuard, "utf8"))) lits.add(l.text);
   }
   for (const k of lits) if (Object.hasOwn(enDict, k) && !used.has(k)) used.set(k, "dynamic-literal");
 }
 
+// ── 质量门禁：占位符一致性 & 非英词典未译英文句子检测 ─────────────────────
+function placeholdersOf(s) {
+  return [...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+}
+function placeholderMismatch(key, val) {
+  const want = placeholdersOf(key);
+  if (typeof val === "string") {
+    const got = placeholdersOf(val);
+    return want.length !== got.length || want.some((p, i) => p !== got[i]);
+  }
+  if (typeof val === "function") {
+    const src = val.toString();
+    return want.some((p) => !new RegExp(`\\bv\\.${p}\\b`).test(src));
+  }
+  return true;
+}
+function isRegexKey(k) {
+  // tk() 登记的正则表达式字面量（如 BIG_REF），并非展示给用户的自然语言文案
+  return /^\\\[.*\(\\\//.test(k) && k.includes("[^\\n");
+}
+function englishProseWords(s) {
+  const cleaned = s
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\{[^}]+\}/g, " ")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/(?:~\/|\/)[A-Za-z0-9._\-/]+/g, " ")
+    .replace(/\$[A-Z_][A-Z0-9_]*/g, " ")
+    .replace(/\b[A-Z0-9_]{2,}\b/g, " ");
+  return cleaned.match(/[A-Za-z]{2,}/g) || [];
+}
+function isUntranslatedEn(key, val, enVal) {
+  if (typeof val !== "string" || typeof enVal !== "string") return false;
+  if (val !== enVal) return false;
+  if (key === enVal || isRegexKey(key)) return false;
+  return englishProseWords(val).length >= 3;
+}
+
+const enDictRef = loadDict("en") || {};
+
 if (args.includes("--all")) {
   console.log(`已接入的键 ${used.size} 个；未接入：app.js ${A.length} 处，index.html ${html.issues.length} 处\n`);
+  let failed = A.length > 0 || html.issues.length > 0;
   for (const l of loadLangs()) {
     if (l.code === "zh") { console.log(`  zh       ${l.name}（源语言）`); continue; }
     const d = loadDict(l.code);
-    if (!d) { console.log(`  ${l.code.padEnd(8)} ${l.name}  ✗ 缺 lang-${l.code}.js`); continue; }
+    if (!d) { console.log(`  ${l.code.padEnd(8)} ${l.name}  ✗ 缺 lang-${l.code}.js`); failed = true; continue; }
     const miss = [...used.keys()].filter((k) => !(k in d)).length;
     const orphan = Object.keys(d).filter((k) => !used.has(k)).length;
-    console.log(`  ${l.code.padEnd(8)} ${l.name}  已译 ${used.size - miss}/${used.size}${orphan ? `，孤儿键 ${orphan}` : ""}`);
+    const phBad = Object.entries(d).filter(([k, v]) => used.has(k) && placeholderMismatch(k, v));
+    const untr = l.code === "en" ? [] : Object.entries(d).filter(([k, v]) => used.has(k) && isUntranslatedEn(k, v, enDictRef[k]));
+    const notes = [];
+    if (orphan) notes.push(`孤儿键 ${orphan}`);
+    if (phBad.length) notes.push(`占位符不匹配 ${phBad.length}`);
+    if (untr.length) notes.push(`未译英文 ${untr.length}`);
+    console.log(`  ${l.code.padEnd(8)} ${l.name}  已译 ${used.size - miss}/${used.size}${notes.length ? `，${notes.join("，")}` : ""}`);
+    if (phBad.length) {
+      for (const [k] of phBad.slice(0, 5)) console.log(`      占位符：${JSON.stringify(k)}`);
+      if (phBad.length > 5) console.log(`      …另有 ${phBad.length - 5} 条占位符不匹配`);
+    }
+    if (untr.length) {
+      for (const [k] of untr.slice(0, 5)) console.log(`      未译英文：${JSON.stringify(k)}`);
+      if (untr.length > 5) console.log(`      …另有 ${untr.length - 5} 条未译英文`);
+    }
+    if (miss || orphan || phBad.length || untr.length) failed = true;
   }
-  process.exit(0);
+  process.exit(failed ? 1 : 0);
 }
 const dict = loadDict(LANG);
 if (!dict) { console.error(`没有 gateway/web/lang-${LANG}.js`); process.exit(2); }
 const C = [...used].filter(([k]) => !(k in dict));
 const D = Object.keys(dict).filter((k) => !used.has(k));
+const E = Object.entries(dict).filter(([k, v]) => used.has(k) && placeholderMismatch(k, v));
+const F = LANG === "en" ? [] : Object.entries(dict).filter(([k, v]) => used.has(k) && isUntranslatedEn(k, v, enDictRef[k]));
 
 if (JSON_ONLY) {
   const o = {}; for (const [k] of C) o[k] = "";
@@ -260,5 +321,7 @@ show("A. app.js / layout.js 未接入的中文字面量", A, (r) => `${r.where} 
 show("B. index.html 未接入的中文", html.issues, (r) => `index.html:${r.line}  ${r.text}  ← ${r.why}`);
 show(`C. 缺译（lang-${LANG}.js 里没有）`, C, ([k, w]) => `${w}  ${JSON.stringify(k)}`);
 show("D. 孤儿键（词典有、代码没用）", D, (k) => JSON.stringify(k));
+show("E. 占位符不匹配", E, ([k, v]) => `${JSON.stringify(k)} → ${JSON.stringify(typeof v === "function" ? v.toString() : v)}`);
+if (LANG !== "en") show("F. 未译英文（与 lang-en.js 相同）", F, ([k, v]) => `${JSON.stringify(k)} → ${JSON.stringify(v)}`);
 console.log(`\n已接入的键 ${used.size} 个，已译 ${used.size - C.length} 个。`);
-process.exitCode = A.length + html.issues.length + C.length ? 1 : 0;
+process.exitCode = A.length + html.issues.length + C.length + D.length + E.length + F.length ? 1 : 0;

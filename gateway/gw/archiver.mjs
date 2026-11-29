@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { CFG, log } from "./config.mjs";
 import { onShutdown } from "./crashguard.mjs";
-import { NEXT, fileKind, readBody, sendJson } from "./http.mjs";
+import { NEXT, fileKind, readJsonObj, sendJson } from "./http.mjs";
 import { SECRET_NAMES, pathBlocked, safeFilePath, safeWritePath } from "./files.mjs";
 import { holdsPrivate } from "./pathguard.mjs";
 import { ZIP_ENCODINGS, zipExtract, zipList, zipNative } from "./zipread.mjs";
@@ -595,7 +595,8 @@ export async function routeArc(req, res, u, p) {
     return j ? sendJson(res, 200, jobView(j)) : sendJson(res, 404, { error: "no such job" });
   }
   if (req.method !== "POST") return NEXT;
-  let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+  const b = await readJsonObj(req, res);
+  if (!b) return;
   if (p === "/api/arc/cancel") {
     const j = JOBS.get(String(b.id || ""));
     if (!j) return sendJson(res, 404, { error: "no such job" });

@@ -16,7 +16,7 @@ import { sealSession } from "./integrity.mjs";
 import { descendants, killRunProcs, killTree, onSafeModeChange, safeModePerm } from "./claude.mjs";
 import { forgetTasksSeen, tasksCheck } from "./tasks.mjs";
 import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { BOOT, publish } from "./bus.mjs";
 import { execIntent, forgetRunSessionState, lostProvider, pickProvider, startRun } from "./run.mjs";
 import { LOCAL_CMD_RE } from "./modelcmd.mjs";
@@ -892,8 +892,8 @@ function idemPrune() {
 // ── 路由：/api/chat /api/interrupted/dismiss /api/queue/ ──
 export async function routeQueue(req, res, u, p) {
   if (req.method === "POST" && p === "/api/chat") {
-    let b;
-    try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     if (!String(b.message || "").trim()) return sendJson(res, 400, { error: "empty message" });
     // 幂等放在最前：第一次已经受理过了就直接回原来那条，别让「期间改了接口 / 队列满了 / Provider 没了」把重发拦成另一个错误
     const message = String(b.message), idem = idemKey(b.idem);
@@ -930,7 +930,8 @@ export async function routeQueue(req, res, u, p) {
   }
   if (req.method === "POST" && p === "/api/interrupted/dismiss") {
     // 带 id 只忽略那一条；不带（旧界面）全清
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const prev = INTERRUPTED;
     const saved = setInterrupted(b && typeof b.id === "string" ? INTERRUPTED.filter((e) => e.id !== b.id) : []);
     const pub = publishState();   // 回执文件写不进时，运行标记里的中断快照是第二份权威（兜底）
@@ -943,7 +944,8 @@ export async function routeQueue(req, res, u, p) {
     return sendJson(res, 200, { ok: true });
   }
   if (req.method === "POST" && p.startsWith("/api/queue/")) {
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const act = p.slice("/api/queue/".length);
     const i = QUEUE.findIndex((q) => q.id === b.id);
     if (act === "clear") {

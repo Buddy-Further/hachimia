@@ -8,7 +8,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { CFG, log } from "./config.mjs";
-import { NEXT, readBody, readBodyBuf, sendJson } from "./http.mjs";
+import { NEXT, readBodyBuf, readJsonObj, sendJson } from "./http.mjs";
 import { writeAtomic } from "./statefile.mjs";
 
 const DIR = path.join(CFG.home, "fonts");
@@ -191,7 +191,8 @@ export async function routeFonts(req, res, u, p) {
   }
 
   if (req.method === "POST" && p === "/api/fonts/del") {
-    let b = {}; try { b = JSON.parse((await readBody(req)) || "{}"); } catch {}
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const list = load(), i = list.findIndex((f) => f.id === b.id);
     if (i < 0) return sendJson(res, 404, { error: "not found" });
     const [f] = list.splice(i, 1);
