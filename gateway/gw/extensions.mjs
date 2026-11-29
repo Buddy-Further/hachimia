@@ -13,6 +13,7 @@ import { readHeadFile, readSmallFile } from "./saferead.mjs";
 import { extIdOk, extOff, saveExtOff } from "./extoff.mjs";
 import { modulesInfo } from "./modules.mjs";
 import { RETENTION_DAYS } from "./retention.mjs";
+import { writeAtomic } from "./statefile.mjs";
 
 // ── 扩展：插件 / 技能 / MCP ───────────────────────────────────────────
 // 全部转给 claude 自己的命令行（claude plugin … / claude mcp …），网关不自己改它的配置文件 ——
@@ -406,9 +407,8 @@ function writeUserSetting(key, edit) {
     if (edit(j) === false) return { ok: true, changed: false };
     const ucb = ucAppBegin();
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    if (r.exists) { try { const b = file + ".bak.tmp-" + process.pid; fs.copyFileSync(file, b); fs.renameSync(b, file + ".bak"); } catch {} }
-    const tmp = file + ".tmp-" + process.pid;
-    fs.writeFileSync(tmp, JSON.stringify(j, null, 2) + "\n"); fs.renameSync(tmp, file);
+    if (r.exists) { try { writeAtomic(file + ".bak", fs.readFileSync(file)); } catch {} }
+    if (!writeAtomic(file, JSON.stringify(j, null, 2) + "\n")) throw new Error(tz("写入 ~/.claude/settings.json 失败"));
     ucAppWrote([".claude/settings.json"], ucb, { ".claude/settings.json": [key] });
     return { ok: true, changed: true };
   });
@@ -519,11 +519,19 @@ async function setOff(kind, id, on) {
     const m = mj && (mj.modules || []).find((x) => x && x.id === id);
     if (!m || m.required || m.kind === "shared") return { ok: false, message: tz("这个模块不能停用") };
   } else return { ok: false, message: "bad kind" };
-  const off = extOff(), set = new Set(off[kind]);
+  const off = extOff(), prevKind = [...off[kind]], set = new Set(off[kind]);
   if (on) set.delete(id); else set.add(id);
   off[kind] = [...set];
   if (!saveExtOff(off)) return { ok: false, message: tz("停用名单写不进去") };
-  if (skill && fs.existsSync(path.join(SKILLS_DIR, skill))) await writeSkillOverrides((o) => { if (on) { if (o[skill] === "off") delete o[skill]; } else o[skill] = "off"; });
+  if (skill && fs.existsSync(path.join(SKILLS_DIR, skill))) {
+    try {
+      await writeSkillOverrides((o) => { if (on) { if (o[skill] === "off") delete o[skill]; } else o[skill] = "off"; });
+    } catch (e) {
+      off[kind] = prevKind;
+      saveExtOff(off);
+      return { ok: false, message: e.message || tz("技能开关没写进去") };
+    }
+  }
   log(`${kind === "comp" ? "组件" : "模块"} ${id} ${on ? "已启用" : "已停用"}`);
   return { ok: true };
 }

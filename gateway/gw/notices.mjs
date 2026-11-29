@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { CFG, LIVE, PREFIX, log } from "./config.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, fetchBufCapped, readBody, sendJson } from "./http.mjs";
 import { privCall } from "./usage.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { saveState, writeAtomic } from "./statefile.mjs";
@@ -48,8 +48,8 @@ const num = (v) => String(v || "").split("-")[0].split(".").map((x) => +x || 0);
 function cmpVer(a, b) { const x = num(a), y = num(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; }
 
 async function fetchOne(url) {
-  const get = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(20000), headers: { "cache-control": "no-cache" } }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return Buffer.from(await r.arrayBuffer()); };
-  const body = await get(url), sig = (await get(url + ".sig")).toString("utf8").trim();
+  const get = async (u, max) => { const r = await fetch(u, { signal: AbortSignal.timeout(20000), headers: { "cache-control": "no-cache" } }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return fetchBufCapped(r, max); };
+  const body = await get(url, 2 << 20), sig = (await get(url + ".sig", 16 << 10)).toString("utf8").trim();
   if (!crypto.verify(null, body, PUBKEY, Buffer.from(sig, "base64"))) throw new Error("签名对不上");
   const j = JSON.parse(body.toString("utf8"));
   if (!Array.isArray(j.notices)) throw new Error("格式不对");

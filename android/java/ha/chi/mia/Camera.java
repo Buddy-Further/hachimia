@@ -84,10 +84,29 @@ final class Camera {
         m.postRotate(deg);
         Bitmap r = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
         if (r != b) b.recycle();
-        try (FileOutputStream out = new FileOutputStream(f)) {
-            r.compress(Bitmap.CompressFormat.JPEG, 85, out);
-        } catch (Exception e) { return false; }
-        finally { r.recycle(); }
-        return true;
+        File tmp = new File(f.getParentFile(), "." + f.getName() + ".tmp");
+        try {
+            boolean ok;
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                ok = r.compress(Bitmap.CompressFormat.JPEG, 85, out);
+                out.flush();
+                try { out.getFD().sync(); } catch (Exception ignored) {}
+            }
+            if (!ok) {
+                tmp.delete();
+                return false;
+            }
+            if (!tmp.renameTo(f)) {
+                java.nio.file.Files.move(tmp.toPath(), f.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            }
+            return true;
+        } catch (Exception e) {
+            tmp.delete();
+            return false;
+        } finally {
+            r.recycle();
+        }
     }
 }

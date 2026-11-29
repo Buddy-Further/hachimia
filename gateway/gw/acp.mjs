@@ -1065,18 +1065,34 @@ export function closeAllAcpClients() {
 
 onShutdown("ACP 会话池", () => closeAllAcpClients());
 
-/** 将工作目录编码为会话项目目录名（对齐 sessions.mjs projEnc：超过 200 字符截断并拼 sha256 前 8 位防 ENAMETOOLONG，C-08.5） */
+/** 将工作目录编码为会话项目目录名（先 realpathSync 统一 /sdcard、/data/data 软链别名，对齐 sessions.mjs projEnc，P1-16） */
 export function encodeProjectDir(cwd) {
-  const p = String(cwd || CFG.workspace || CFG.home);
+  let p = String(cwd || CFG.workspace || CFG.home);
+  try { p = fs.realpathSync(p); } catch {}
   const s = p.replace(/[^A-Za-z0-9]/g, "-");
   return s.length <= 200 ? s : s.slice(0, 200) + "-" + crypto.createHash("sha256").update(p).digest("hex").slice(0, 8);
 }
 
-/** 构造本次会话的本地 jsonl 落盘路径（平滑兼容旧版未截断长目录里的既有文件） */
+/** 查找已有会话 jsonl 文件（跨项目目录扫描，避免软链/旧别名分裂写双份 .jsonl，P1-16） */
+function findExistingAcpSessionFile(sessionId) {
+  if (!sessionId) return null;
+  const want = `${sessionId}.jsonl`;
+  try {
+    for (const d of fs.readdirSync(PATHS.projects)) {
+      const f = path.join(PATHS.projects, d, want);
+      try { if (fs.statSync(f).isFile()) return f; } catch {}
+    }
+  } catch {}
+  return null;
+}
+
+/** 构造本次会话的本地 jsonl 落盘路径（优先复用已有会话文件，平滑兼容软链别名与未截断长目录，P1-16） */
 export function acpSessionFile(cwd, sessionId) {
-  const p = String(cwd || CFG.workspace || CFG.home);
-  const rawEnc = p.replace(/[^A-Za-z0-9]/g, "-");
-  const enc = encodeProjectDir(p);
+  const existing = findExistingAcpSessionFile(sessionId);
+  if (existing) return existing;
+  const rawP = String(cwd || CFG.workspace || CFG.home);
+  const rawEnc = rawP.replace(/[^A-Za-z0-9]/g, "-");
+  const enc = encodeProjectDir(rawP);
   if (rawEnc !== enc && rawEnc.length <= 250) {
     const legacy = path.join(PATHS.projects, rawEnc, `${sessionId}.jsonl`);
     try { if (fs.existsSync(legacy)) return legacy; } catch {}
@@ -1131,18 +1147,23 @@ export function acpTextOf(content, depth = 0) {
   return "";
 }
 
+const TOOL_MEM_OUT_MAX = 256 << 10; // 工具单条内存缓冲封顶 256 KB，防无限增长（P1-11）
+const MERGE_OVERLAP_MAX = 4096;     // 重叠扫描最大 4 KB，杜绝 O(N²) 卡死事件循环（P1-11）
+
 /** 合并工具输出：兼容增量追加与全量覆盖两种更新方式。
- *  重叠增量（next 的前缀与 prev 的后缀重叠，如 abc + bcd）只补新尾巴，不拼重复（MIG-20）。 */
+ *  重叠增量（next 的前缀与 prev 的后缀重叠，如 abc + bcd）只补新尾巴，不拼重复（MIG-20 + P1-11）。 */
 export function mergeToolOutput(prev, next) {
   if (!next) return prev || "";
-  if (!prev) return next;
+  if (!prev) return next.length > TOOL_MEM_OUT_MAX ? next.slice(-TOOL_MEM_OUT_MAX) : next;
   if (next === prev || prev.endsWith(next)) return prev;
-  if (next.startsWith(prev)) return next;
-  const max = Math.min(prev.length, next.length);
+  if (next.startsWith(prev)) return next.length > TOOL_MEM_OUT_MAX ? next.slice(-TOOL_MEM_OUT_MAX) : next;
+  let merged = null;
+  const max = Math.min(prev.length, next.length, MERGE_OVERLAP_MAX);
   for (let n = max; n > 0; n--) {
-    if (prev.endsWith(next.slice(0, n))) return prev + next.slice(n);
+    if (prev.endsWith(next.slice(0, n))) { merged = prev + next.slice(n); break; }
   }
-  return prev + (prev.endsWith("\n") ? "" : "\n") + next;
+  if (merged == null) merged = prev + (prev.endsWith("\n") ? "" : "\n") + next;
+  return merged.length > TOOL_MEM_OUT_MAX ? merged.slice(-TOOL_MEM_OUT_MAX) : merged;
 }
 
 /** 权限选项按 kind/optionId 精确匹配（MIG-21 + C-02）：
@@ -1782,7 +1803,7 @@ function mapAcpModeToUi(mode) {
 export function readKnownToolIds(cwd, sessionId) {
   const ids = new Set();
   if (!sessionId) return ids;
-  const file = path.join(PATHS.projects, encodeProjectDir(cwd), `${sessionId}.jsonl`);
+  const file = findExistingAcpSessionFile(sessionId) || path.join(PATHS.projects, encodeProjectDir(cwd), `${sessionId}.jsonl`);
   let raw = "";
   try {
     const st = fs.statSync(file);
@@ -2032,7 +2053,7 @@ export function createAcpClient({ bin, args = ["acp"], cwd, env, onNotification,
             const now = Date.now();
             if (maxTotalMs > 0 && now - startedAt >= maxTotalMs) {
               pending.delete(id);
-              reject(new Error(`ACP request timeout: ${method}`));
+              reject(Object.assign(new Error(`ACP request timeout: ${method}`), { code: "ETIMEDOUT" }));
               return;
             }
             const elapsed = now - entry.lastActivityAt;
@@ -2050,7 +2071,7 @@ export function createAcpClient({ bin, args = ["acp"], cwd, env, onNotification,
               return;
             }
             pending.delete(id);
-            reject(new Error(`ACP request timeout: ${method}`));
+            reject(Object.assign(new Error(`ACP request timeout: ${method}`), { code: "ETIMEDOUT" }));
           }, delayMs);
           t.unref?.();
           entry.timer = t;
@@ -2059,7 +2080,7 @@ export function createAcpClient({ bin, args = ["acp"], cwd, env, onNotification,
       } else if (hardMs > 0) {
         const t = setTimeout(() => {
           pending.delete(id);
-          reject(new Error(`ACP request timeout: ${method}`));
+          reject(Object.assign(new Error(`ACP request timeout: ${method}`), { code: "ETIMEDOUT" }));
         }, hardMs);
         t.unref?.();
         entry.timer = t;
@@ -4316,7 +4337,34 @@ export async function runAcpTurn({
 
     const isCompactCmd = /^\/compact(?:\s|$)/i.test(String(prompt || "").trim());
     const isBgWake = run?.auto === "bg";
-    const preCompactCtx = Number(poolEntry?.lastContextTokens) || 0;
+    // P1-17：54 分钟闲置压缩冷启时 poolEntry 为 null，回读传入的 preCompactCtx 或会话尾部 context_tokens
+    let preCompactCtx = Number(poolEntry?.lastContextTokens) || Number(run?.preCompactCtx) || 0;
+    if (isCompactCmd && !preCompactCtx && activeSessionId) {
+      try {
+        const sf = findExistingAcpSessionFile(activeSessionId);
+        if (sf) {
+          const st = fs.statSync(sf);
+          const tailCap = Math.min(st.size, 256 << 10);
+          if (tailCap > 0) {
+            const fd = fs.openSync(sf, "r");
+            try {
+              const b = Buffer.allocUnsafe(tailCap);
+              const n = fs.readSync(fd, b, 0, tailCap, st.size - tailCap);
+              const ls = b.subarray(0, n).toString("utf8").split("\n").reverse();
+              for (const l of ls) {
+                if (!l.includes('"usage"')) continue;
+                try {
+                  const j = JSON.parse(l);
+                  const u = j?.message?.usage || j?.usage;
+                  const ct = Number(u?.context_tokens) || ((Number(u?.input_tokens) || 0) + (Number(u?.cache_read_input_tokens) || 0) + (Number(u?.cache_creation_input_tokens) || 0));
+                  if (ct > 0) { preCompactCtx = ct; break; }
+                } catch {}
+              }
+            } finally { fs.closeSync(fd); }
+          }
+        }
+      } catch {}
+    }
     if (isCompactCmd) emit({ type: "compacting" });
     else emit({ type: "phase", phase: "wait" });
     // 从这里起的事件才算这一轮：之前的都是 agy 重放的历史（见 translateAcpUpdate 的守卫）
@@ -4337,8 +4385,10 @@ export async function runAcpTurn({
       try { onSessionFileReady?.(activeSessionId); } catch {}
     }
     let lastBgProgressAt = 0;
+    let promptCpuTicks = readProcCpuTicks(client?.child?.pid);
     const effIdleMs = idleTimeoutMs > 0 ? idleTimeoutMs : ACP_DEFAULT_PROMPT_TIMEOUT_MS;
-    const bgExtendWindowMs = Math.min(5 * 60e3, Math.max(effIdleMs * 2, 1000));
+    // P1-10：不再把 bgExtendWindowMs 硬截顶在 5 分钟（导致安静跑超 5 分钟的长子代理/构建任务在 30 分钟检测点被误杀）
+    const bgExtendWindowMs = Math.max(effIdleMs, 1000);
     const promptTimeoutCfg = timeoutMs > 0
       ? { timeoutMs }
       : {
@@ -4352,6 +4402,12 @@ export async function runAcpTurn({
                 if (t?.oneShot && t.expiresAt > now) return true;
               }
               if (lastBgProgressAt > 0 && now - lastBgProgressAt < bgExtendWindowMs) return true;
+              // 若常驻 agy 进程或非 daemon 后台子进程仍真实活跃（CPU 滴答增长 / 日志写入 / 子进程存活），允许在 maxTotalMs 上限内续期
+              const act = acpChildActive(client?.child?.pid, promptCpuTicks, now);
+              if (act.cpuTicks >= 0) promptCpuTicks = act.cpuTicks;
+              if (act.active) return true;
+              const liveKids = listAcpChildren(client?.child?.pid);
+              if (liveKids && liveKids.some((c) => !daemonChildKeys.has(c.key))) return true;
             }
             return false;
           },
@@ -5487,21 +5543,62 @@ export async function runAcpTurn({
             const runId = "acp-bg-" + crypto.randomBytes(4).toString("hex");
             const startedAt = Date.now();
             const idleLog = [];
+            let idleLogBytes = 0;
+            const IDLE_LOG_MAX_BYTES = 16 << 20;
             const spawnedIds = new Set();
+            const clipIdleEv = (ev) => {
+              if (!ev || typeof ev !== "object") return ev;
+              if ((ev.type === "tool_use" || ev.type === "tool_update") && ev.input && typeof ev.input === "object") {
+                const inp = {};
+                let cut = false;
+                for (const [k, v] of Object.entries(ev.input)) {
+                  if (typeof v === "string" && v.length > 16384) { inp[k] = v.slice(0, 16384) + "…"; cut = true; }
+                  else inp[k] = v;
+                }
+                return cut ? { ...ev, input: inp, inputCut: true } : ev;
+              }
+              return ev;
+            };
             const pushIdleLog = (ev) => {
               if (!ev) return;
               const prev = idleLog[idleLog.length - 1];
               if (prev && prev.type === ev.type && (ev.type === "text_delta" || ev.type === "thinking_delta" || ev.type === "delta") && typeof prev.text === "string" && typeof ev.text === "string") {
-                prev.text += ev.text;
+                if (idleLogBytes + ev.text.length <= IDLE_LOG_MAX_BYTES) {
+                  prev.text += ev.text;
+                  idleLogBytes += ev.text.length;
+                }
                 return;
               }
-              if (idleLog.length < 2000) idleLog.push(ev);
+              const c = clipIdleEv(ev);
+              if (c.type === "tool_update" && c.id) {
+                for (let i = idleLog.length - 1; i >= 0; i--) {
+                  if (idleLog[i]?.type === "tool_update" && idleLog[i].id === c.id) {
+                    idleLog[i] = c;
+                    return;
+                  }
+                }
+              }
+              const sz = (() => { try { return JSON.stringify(c).length; } catch { return 256; } })();
+              if (idleLog.length < 2000 && idleLogBytes + sz <= IDLE_LOG_MAX_BYTES) {
+                idleLog.push(c);
+                idleLogBytes += sz;
+              }
             };
             const bgEmit = (ev) => {
               const fullEv = { ...ev, runId, sessionId: activeSessionId };
               if (entry.idleRun) entry.idleRun.lastEvAt = Date.now();
               pushIdleLog(fullEv);
               publish(fullEv);
+            };
+            const retireIdleTaskRef = (ref) => {
+              if (!ref) return;
+              const s = String(ref);
+              const m = /(?:^|\/)(task-\d+)(?:\.log)?$/.exec(s);
+              if (m) {
+                entry.retiredTaskIds.add(m[1]);
+                if (activeSessionId) entry.retiredTaskIds.add(`${activeSessionId}/${m[1]}`);
+                while (entry.retiredTaskIds.size > 500) entry.retiredTaskIds.delete(entry.retiredTaskIds.values().next().value);
+              }
             };
             const bgState = {
               text: "",
@@ -5517,6 +5614,7 @@ export async function runAcpTurn({
               acpAgentsByConv: entry.acpAgentsByConv,
               acpAgentDirs: entry.acpAgentDirs,
               reportedAgentConvs: entry.reportedAgentConvs,
+              onTaskRetire: retireIdleTaskRef,
               clearEntryUserMsgTail: () => { entry._userMsgTail = ""; entry._userMsgId = ""; },
               onBgAdd: (t) => {
                 if (!t || !t.id) return;

@@ -165,7 +165,7 @@ export function deleteMessage(id, userText, after, which, uuid = "", replyUuid =
   const backup = id + "." + Date.now() + ".jsonl";
   fs.copyFileSync(found.file, path.join(bdir, backup));
   const dirty = checkSession(id, found.file);          // 改之前先核对，改完重新封签：网关自己改的不算外部改动，原本不干净的也不洗白
-  const tmp = found.file + ".tmp-del";
+  const tmp = found.file + ".tmp-del-" + process.pid + "-" + crypto.randomBytes(6).toString("hex");
   const w = lineWriter(tmp);
   // 界面手里的字节游标（续读起点、各页起止）换算成改写后的位置：删掉的行、改了父链接的行都会让后面的偏移挪动，
   // 拿旧偏移接着往下读会跳过没读的内容（#153-1）。旧偏移 X → 改写后第一条旧起点 ≥ X 的行的新起点
@@ -224,8 +224,13 @@ export function undoDelete(id, backup) {
   const dirty = checkSession(id, found.file);
   // 直接 copyFileSync 到活文件会先截断：写一半被杀/满盘会毁掉会话，而备份还在、size/mtime 校验却让重试被 409。
   // 先抄到同目录临时文件，成功后再 rename 替换。
-  const tmp = found.file + ".undo-" + process.pid;
-  try { fs.copyFileSync(src, tmp); fs.renameSync(tmp, found.file); }
+  const tmp = found.file + ".undo-" + process.pid + "-" + crypto.randomBytes(6).toString("hex");
+  try {
+    fs.copyFileSync(src, tmp, fs.constants.COPYFILE_EXCL);
+    const fd = fs.openSync(tmp, "r+");
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, found.file);
+  }
   catch (e) { try { fs.rmSync(tmp, { force: true }); } catch {} throw e; }
   resealAfterEdit(id, found.file, dirty);
   PEEK_CACHE.delete(found.file);
@@ -493,7 +498,7 @@ const isDirPath = (d) => { try { return fs.statSync(d).isDirectory(); } catch { 
 /** 把会话记录里的 cwd 改写成当前工作区（恢复 / 导入用来让 --resume 找得到）。临时文件 + 换名；改完重新封签 */
 function rewriteCwd(file, cwd, sid) {
   const dirty = checkSession(sid, file);
-  const tmp = file + ".cwd-" + process.pid;
+  const tmp = file + ".cwd-" + process.pid + "-" + crypto.randomBytes(6).toString("hex");
   const w = lineWriter(tmp);
   try {
     forEachLine(file, (l) => {

@@ -1340,15 +1340,20 @@ async function compRunInstall(id, b, job) {
   }
   catch (e) { if (!job.cancelled) fs.rmSync(gz, { force: true }); throw e; }
   const lx = `libexec/devkit/components/${id}`;
-  const man = fs.readFileSync(path.join(tree, "usr", lx, "MANIFEST"), "utf8").trim().split("\n");
+  const man = fs.readFileSync(path.join(tree, "usr", lx, "MANIFEST"), "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!man.length) throw new Error(tz("组件包清单为空"));
+  const manRelOk = (r) => typeof r === "string" && r.length > 0 && !r.startsWith("/") && !r.includes("\0") && !r.includes("\\")
+    && r.split("/").every((seg) => seg && seg !== "." && seg !== "..");
   // 进度按清单里的字节算：索引的 installed 是装好后的总占用（含链接等），按它算永远到不了头，看着像卡住
   job.total = man.reduce((a, l) => a + (Number(l.split(" ")[1]) || 0), 0);
   for (const line of man) {
     await breathe();
     if (job.cancelled) throw new Error("cancelled");
     const [h, n, ...rest] = line.split(" "), rel = rest.join(" ");
+    if (!manRelOk(rel) || !/^[0-9a-f]{64}$/i.test(h || "")) throw new Error(tz("组件包清单条目非法：{file}", { file: String(rel || line).slice(0, 120) }));
     const f = path.join(tree, "usr", rel);
-    let st; try { st = fs.statSync(f); } catch { throw new Error(tz("组件包缺文件：{file}", { file: rel })); }
+    let st; try { st = fs.lstatSync(f); } catch { throw new Error(tz("组件包缺文件：{file}", { file: rel })); }
+    if (st.isSymbolicLink() || !st.isFile()) throw new Error(tz("组件包里的文件类型异常：{file}", { file: rel }));
     if (st.size !== Number(n) || (await sha256File(f, null, st.size)) !== h) throw new Error(tz("组件包里的文件校验不符：{file}", { file: rel }));
     job.done += st.size;
   }
@@ -1469,8 +1474,12 @@ async function compSwitch(id, b, tree, job) {
     rec.backup = [...replaceable];
     // 写 installing 之前先把旧记录另存：进程一死，内存里的 old 就丢了，启动恢复要靠这份退回安装前（组件安装报告 §2）
     const prevFile = compRecFile(id) + ".prev";
-    if (old) { try { fs.copyFileSync(compRecFile(id), prevFile); } catch {} }
-    else try { fs.rmSync(prevFile, { force: true }); } catch {}   // 上次失败留下的 .prev 别跟着新装走（复核 P2-15）
+    if (old) {
+      try {
+        const rawOld = fs.readFileSync(compRecFile(id));
+        writeAtomic(prevFile, rawOld);
+      } catch {}
+    } else try { fs.rmSync(prevFile, { force: true }); } catch {}   // 上次失败留下的 .prev 别跟着新装走（复核 P2-15）
     // 记录写不进去就不能往下搬：文件搬进 $PREFIX 却没有清单，以后既卸不干净也认领不了（195-Z.10）
     if (!compWriteRecord(id, rec)) throw new Error(tz("安装记录写不进去（存储满了或没有权限），这次安装没有继续"));
     const backed = [], moved = [];
@@ -1734,9 +1743,10 @@ function ghLogin() {
   child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");   // 按流解码：多字节字符跨块不会被拆坏
   child.stdout.on("data", onData);
   child.stderr.on("data", onData);
-  child.on("error", (e) => { job.state = "error"; job.error = e.message; });
   // 设备码 15 分钟过期，过了还没授权就收掉
   const timer = setTimeout(() => { if (job.child) { job.state = "error"; job.error = "timeout"; ghKill(job); } }, 16 * 60000);
+  timer.unref?.();
+  child.on("error", (e) => { clearTimeout(timer); job.child = null; job.state = "error"; job.error = e.message; });
   child.on("exit", async (code) => {
     clearTimeout(timer);
     job.child = null;

@@ -423,8 +423,22 @@ async function handleGit(req, res, p, u) {
       if (s === "R" || s === "C") { f.orig = f.path; f.path = a[++i]; }
       files.push(f);
     }
+    const byPath = new Map(files.map((f) => [f.path, f]));
     const nums = ns.out.split("\0");
-    for (const rec of nums) { const m = rec.match(/^(\d+|-)\t(\d+|-)\t(.*)$/); if (!m) continue; const f = files.find((x) => x.path === m[3]) || files.find((x) => !("add" in x)); if (f) { f.add = m[1] === "-" ? null : +m[1]; f.del = m[2] === "-" ? null : +m[2]; } }
+    for (let i = 0; i < nums.length; i++) {
+      const rec = nums[i];
+      if (!rec) continue;
+      const m = rec.match(/^(\d+|-)\t(\d+|-)\t(.*)$/);
+      if (!m) continue;
+      // --numstat -M -z 对重命名/复制输出 "<add>\t<del>\t\0<orig>\0<new>\0" 三元组（P2-16）
+      let filePath = m[3];
+      if (filePath === "") {
+        i++; // 跳过 orig
+        filePath = nums[++i] || "";
+      }
+      const f = byPath.get(filePath);
+      if (f) { f.add = m[1] === "-" ? null : +m[1]; f.del = m[2] === "-" ? null : +m[2]; }
+    }
     return sendJson(res, 200, { root, hash, author, email, at: +at * 1000, message: (message || "").trim(), files });
   }
 

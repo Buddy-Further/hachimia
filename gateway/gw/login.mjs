@@ -111,7 +111,12 @@ async function loginStart(method = "personal") {
   }, 15 * 60e3);
   expire.unref?.();
 
-  const onData = (d) => { L.out += String(d); };
+  const LOGIN_OUT_CAP = 256 << 10;
+  const onData = (d) => {
+    const s = String(d);
+    if (L.out.length + s.length > LOGIN_OUT_CAP) L.out = (L.out + s).slice(-LOGIN_OUT_CAP);
+    else L.out += s;
+  };
   child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
   child.stdout.on("data", onData); child.stderr.on("data", onData);
   // stdin 写失败（agy 已关读端）是异步错误：socket 上的 'error' 事件无人监听时，
@@ -121,14 +126,10 @@ async function loginStart(method = "personal") {
     L.stdinError = e;
     log("登录：agy stdin 出错（" + (e.code || e.message) + "）");
   });
-  child.on("error", (e) => {
+  let exitTimer = null;
+  const finishLogin = (code) => {
     clearTimeout(expire);
-    if (L.done) return;
-    L.done = true; L.ok = false; L.out += "\n" + (e.code || e.message);
-    log("登录：agy 没起来（" + (e.code || e.message) + "）");
-  });
-  child.on("close", (code) => {
-    clearTimeout(expire);
+    if (exitTimer) { clearTimeout(exitTimer); exitTimer = null; }
     if (L.done) return;
     L.done = true;
     L.ok = code === 0;
@@ -136,7 +137,24 @@ async function loginStart(method = "personal") {
     // 不在这里断言登录成功：是否真登上，以下一次 /api/login/status 的探测为准
     // （close 后 need=true 会强制重探）。退出码 0 只说明 agy 自己干净收尾。
     if (L.ok) toFront("登录完成").then((r) => log("登录：回到前台 → " + (r.via || r.message || "?")));
+  };
+  child.on("error", (e) => {
+    clearTimeout(expire);
+    if (exitTimer) { clearTimeout(exitTimer); exitTimer = null; }
+    if (L.done) return;
+    L.done = true; L.ok = false; L.out += "\n" + (e.code || e.message);
+    log("登录：agy 没起来（" + (e.code || e.message) + "）");
   });
+  child.on("exit", (code) => {
+    if (L.done || exitTimer) return;
+    exitTimer = setTimeout(() => {
+      try { child.stdout?.destroy(); child.stderr?.destroy(); } catch {}
+      try { killTree(child); } catch {}
+      finishLogin(code);
+    }, 2000);
+    exitTimer.unref?.();
+  });
+  child.on("close", (code) => finishLogin(code));
   log("登录：已启动 agy acp --login（Google OAuth，" + method + "）");
 
   return new Promise((resolve) => {
@@ -427,7 +445,7 @@ export async function authStatus(force) {
   // 参数忽略报错）。必须用异步 execFile：以前用 spawnSync 会把整个网关事件循环冻住数秒，
   // 导致冷启动并发 /__proof 超时、WebView 收到 502 并闪「网关离线」再重连。
   const run = (async () => {
-    const r = await execAgyModels(bin, apiKey ? agyEnv({ provider: keyProv }) : undefined);
+    const r = await execAgyModels(bin, apiKey ? agyEnv({ provider: keyProv, sync: false }) : undefined);
     const out = `${r.stdout || ""}\n${r.stderr || ""}`.trim();
     // 未登录的文案先认（不赌退出码：实测 1.5.13 是 exit 1，别的版本可能不同）
     if (/please sign in|sign in to view/i.test(out)) {

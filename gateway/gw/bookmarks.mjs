@@ -9,7 +9,7 @@ import path from "node:path";
 import { CFG, PATHS, log, tz } from "./config.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readBody, sendJson } from "./http.mjs";
-import { NAMES, findSessionFile, peekSession } from "./sessions.mjs";
+import { NAMES, findSessionFile, peekSession, sessionPresence } from "./sessions.mjs";
 import { SID_RE, listTrash } from "./sessionops.mjs";
 import { findLineOffset, transcriptItems } from "./transcript.mjs";
 
@@ -91,19 +91,28 @@ export async function routeBookmarks(req, res, u, p) {
     try { trash = new Set(listTrash({ strict: true }).map((t) => t.id)); }
     catch { return sendJson(res, 200, { items: BM.map(pub), unreadable: true }); }
     const out = [], meta = new Map();
-    let gone = 0;
+    let gone = 0, anyUnreadable = false;
     for (const b of BM) {
       if (!meta.has(b.sid)) {
-        const f = findSessionFile(b.sid);
-        // 标题跟会话列表同一个口径：用户改名 / 自动起名 > 第一句提问（195-200-15-10 / #50）
-        meta.set(b.sid, f ? { title: NAMES[b.sid] || peekSession(f.file).title || "" } : trash.has(b.sid) ? { trashed: true } : null);
+        const pres = sessionPresence(b.sid);
+        if (pres === "unreadable") {
+          anyUnreadable = true;
+          meta.set(b.sid, { unreadable: true, title: NAMES[b.sid] || "" });
+        } else if (pres === "present") {
+          const f = findSessionFile(b.sid);
+          // 标题跟会话列表同一个口径：用户改名 / 自动起名 > 第一句提问（195-200-15-10 / #50）
+          if (f) meta.set(b.sid, { title: NAMES[b.sid] || peekSession(f.file).title || "" });
+          else { anyUnreadable = true; meta.set(b.sid, { unreadable: true, title: NAMES[b.sid] || "" }); }
+        } else {
+          meta.set(b.sid, trash.has(b.sid) ? { trashed: true } : null);
+        }
       }
       const m = meta.get(b.sid);
       if (!m) { gone++; continue; }
       if (!m.trashed) out.push({ ...pub(b), title: m.title });
     }
     if (gone) { BM = BM.filter((b) => meta.get(b.sid)); save(); }
-    return sendJson(res, 200, { items: out });
+    return sendJson(res, 200, { items: out, ...(anyUnreadable ? { unreadable: true } : {}) });
   }
   if (req.method === "POST" && p === "/api/bookmarks") {
     let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }

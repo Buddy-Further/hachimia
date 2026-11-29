@@ -109,7 +109,7 @@ function officeConvert(file, key, out) {
     const grab = (d) => { if (log2.length < 8192) log2 += d; };
     c.stdout.on("data", grab); c.stderr.on("data", grab);
     const timer = setTimeout(() => { try { killTree(c); } catch {} }, 4 * 60e3);
-    c.on("error", (e) => { clearTimeout(timer); unmarkChild(mark); reject(e); });
+    c.on("error", (e) => { clearTimeout(timer); unmarkChild(mark); try { fs.rmSync(work, { recursive: true, force: true }); } catch {} reject(e); });
     c.on("close", (code) => {
       clearTimeout(timer);
       unmarkChild(mark);

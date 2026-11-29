@@ -8,7 +8,7 @@ import { dropModelCache, normalizeModels } from "./models.mjs";
 import { RUNS } from "./runs.mjs";
 import { NEXT, fetchText, readBody, sendJson } from "./http.mjs";
 import { readSmallFile } from "./saferead.mjs";
-import { isObj, loadState, saveState, writeAtomic } from "./statefile.mjs";
+import { isObj, loadState, saveState, stateUnread, writeAtomic } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
 
 // ── 厂商配置（收敛至 Google Antigravity / Gemini）───────────────────────
@@ -269,6 +269,10 @@ export function isProviderVisible(id, v) {
   return !!(v && PRESETS[id] && v.group === "antigravity");
 }
 function saveProvidersRaw() {
+  // 若启动加载时因 EIO/权限故障读不到原文件，绝不用内存空表覆写磁盘（防止把用户 API Key 全抹掉，P1-29）
+  if (stateUnread(PROVIDERS_FILE)) {
+    throw new Error("providers file unreadable on load; refusing to overwrite");
+  }
   // 随机、独占且不跟随链接的临时文件；旧固定 .tmp 或碰撞文件都不能接收凭据。
   const temp = PROVIDERS_FILE + "." + crypto.randomBytes(12).toString("hex") + ".tmp";
   let fd, created = false;

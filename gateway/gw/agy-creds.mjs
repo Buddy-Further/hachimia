@@ -43,7 +43,7 @@ export function hasAgySessionFiles() {
   for (const fp of listAgyCredentialFiles()) {
     let st;
     try { st = fs.statSync(fp); } catch { continue; }
-    if (!st.isFile() || st.size === 0) continue;
+    if (!st.isFile() || st.size === 0 || st.size > (2 << 20)) continue;
     if (/\.json$/i.test(fp)) {
       try {
         const j = JSON.parse(fs.readFileSync(fp, "utf8"));

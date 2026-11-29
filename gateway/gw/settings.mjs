@@ -3,7 +3,7 @@ import path from "node:path";
 import { CFG, PATHS, PERM_MODES, log, tz } from "./config.mjs";
 import { API_KEY, BUILTIN_PROVIDER, PROVIDER, PROVIDERS_CFG, applyProvider, isLegacyRetiredProvider } from "./providers.mjs";
 import { MAX_PARALLEL_CAP, RUNS, maxParallel } from "./runs.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { clearFollowingModels } from "./projects.mjs";
 import { clearFollowingTaskModels } from "./sched.mjs";
 import { idleDisarmAll, publishState, pump, setPermMode, strList } from "./queue.mjs";
@@ -40,12 +40,19 @@ export async function routeSettings(req, res, u, p) {
       return sendJson(res, 200, { pref: pref(), active: process.env.CCAPP_EXEC || "direct", must, targetSdk: sdk, ldso, pid: process.pid });   // pid：界面靠它认出重启后的新网关
     }
     if (req.method === "POST") {
-      const b = JSON.parse((await readBody(req)) || "{}");
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       if ("mode" in b) {
         const m = String(b.mode);
         if (!["auto", "direct", "loader"].includes(m)) return sendJson(res, 400, { error: "bad mode" });
         if (must && m === "direct") return sendJson(res, 409, { error: tz("这个版本（targetSdk {n}）只能经加载器运行，不能切到直接执行", { n: sdk }) });
-        if (m === "auto") fs.rmSync(f, { force: true }); else writeAtomic(f, m + "\n");
+        try {
+          if (m === "auto") fs.rmSync(f, { force: true });
+          else if (!writeAtomic(f, m + "\n")) throw new Error("write .exec-mode failed");
+        } catch (e) {
+          log(`写入执行方式偏好失败：${e.message}`);
+          return sendJson(res, 500, { ok: false, error: tz("设置没能写入磁盘；本次运行内可能仍按新值生效，重启后恢复旧值（详情见网关日志）") });
+        }
         log(`执行方式偏好改为 ${m}`);
       }
       if (b.restart) {
@@ -60,7 +67,8 @@ export async function routeSettings(req, res, u, p) {
   if (p === "/api/settings") {
     if (req.method === "GET") return sendJson(res, 200, { ...settingsView(), maxParallel: maxParallel(), maxParallelCap: MAX_PARALLEL_CAP, workspace: CFG.workspace });
     if (req.method === "POST") {
-      const b = JSON.parse((await readBody(req)) || "{}");
+      const b = await readJsonObj(req, res);
+      if (!b) return;
       // 先校验、再动内存（FIND-051）：未知厂商、正在生成时切厂商都要在改任何设置之前拦下。
       // 否则 model 已经写进 SETTINGS、permissionMode 还会经 setPermMode 当场落盘，最后返回 400/409 却留下半套设置。
       if ("provider" in b) {
@@ -86,13 +94,19 @@ export async function routeSettings(req, res, u, p) {
         if (k in b) { if (b[k] != null && (typeof b[k] !== "string" || b[k].length > 200 || /[\x00-\x1f\x7f]/.test(b[k]))) return sendJson(res, 400, { error: `${k} must be a string (max 200)` }); }
       }
       // 先完成可能失败的 .gh-proxy 磁盘写入，避免已改动内存 SETTINGS / permissionMode 后中途 500 留下半套状态（FIND-051）
+      let ghProxyTouched = false;
+      const prevGhProxy = ghProxyEnabled();
+      const ghProxyFile = CFG.runtime ? path.join(CFG.runtime, ".gh-proxy") : "";
       if ("ghProxy" in b && CFG.runtime) {
         const want = !!b.ghProxy;
-        const gf = path.join(CFG.runtime, ".gh-proxy");
         try {
           fs.mkdirSync(CFG.runtime, { recursive: true });
-          if (want) writeAtomic(gf, "1\n");
-          else fs.rmSync(gf, { force: true });
+          if (want) {
+            if (!writeAtomic(ghProxyFile, "1\n")) throw new Error("write .gh-proxy failed");
+          } else {
+            fs.rmSync(ghProxyFile, { force: true });
+          }
+          ghProxyTouched = true;
         } catch (e) {
           log("写入 .gh-proxy 失败: " + e.message);
           return sendJson(res, 500, { ok: false, error: tz("设置没能写入磁盘；本次运行内可能仍按新值生效，重启后恢复旧值（详情见网关日志）") });
@@ -152,6 +166,12 @@ export async function routeSettings(req, res, u, p) {
       if (!saveSettings()) {
         for (const k of Object.keys(SETTINGS)) delete SETTINGS[k];
         Object.assign(SETTINGS, prevSettings);
+        if (ghProxyTouched && ghProxyFile) {
+          try {
+            if (prevGhProxy) writeAtomic(ghProxyFile, "1\n");
+            else fs.rmSync(ghProxyFile, { force: true });
+          } catch {}
+        }
         return sendJson(res, 500, { error: tz("设置没能写入磁盘；本次运行内可能仍按新值生效，重启后恢复旧值（详情见网关日志）") });
       }
       if (switchingProvider) {

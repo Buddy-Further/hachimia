@@ -98,27 +98,78 @@ int main(int argc, char **argv) {
   }
 
   signal(SIGPIPE, SIG_IGN);
-  char buf[16384], line[64];
-  size_t ll = 0;
+  /* 非阻塞 PTY 主端 + 有界写缓冲 + POLLOUT：避免粘贴大段文本且子进程同时大量输出时双向缓冲满导致死锁（P2-07） */
+  int mfl = fcntl(m, F_GETFL, 0);
+  if (mfl >= 0) fcntl(m, F_SETFL, mfl | O_NONBLOCK);
+  char buf[16384], line[64], txbuf[65536];
+  size_t ll = 0, txoff = 0, txlen = 0;
   for (;;) {
     struct pollfd p[3];
     int n = 0;
-    p[n].fd = m; p[n].events = POLLIN; n++;
+    p[n].fd = m; p[n].events = POLLIN | (txlen > 0 ? POLLOUT : 0); n++;
     int iin = -1, ictl = -1;
-    if (in_open) { iin = n; p[n].fd = 0; p[n].events = POLLIN; n++; }
+    if (in_open && txlen < sizeof txbuf) { iin = n; p[n].fd = 0; p[n].events = POLLIN; n++; }
     if (ctl >= 0) { ictl = n; p[n].fd = ctl; p[n].events = POLLIN; n++; }
     if (poll(p, n, -1) < 0) { if (errno == EINTR) continue; break; }
 
-    if (p[0].revents) {
+    if (p[0].revents & POLLOUT) {
+      while (txlen > 0) {
+        ssize_t w = write(m, txbuf + txoff, txlen);
+        if (w > 0) {
+          txoff += (size_t)w;
+          txlen -= (size_t)w;
+          if (txlen == 0) txoff = 0;
+        } else if (w < 0 && errno == EINTR) {
+          continue;
+        } else if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+          break;
+        } else {
+          txoff = txlen = 0;
+          break;
+        }
+      }
+      if (txlen > 0 && txoff > 0) {
+        memmove(txbuf, txbuf + txoff, txlen);
+        txoff = 0;
+      }
+    }
+    if (p[0].revents & (POLLIN | POLLHUP | POLLERR)) {
       ssize_t r = read(m, buf, sizeof buf);
       if (r > 0) { if (wr(1, buf, r) < 0) break; }
-      else if (r < 0 && errno == EINTR) continue;
+      else if (r < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {}
       else break;                               /* EIO：从端全关了，子进程（及其后代）都走了 */
     }
     if (iin >= 0 && p[iin].revents) {
-      ssize_t r = read(0, buf, sizeof buf);
-      if (r > 0) wr(m, buf, r);
-      else if (r == 0 || (r < 0 && errno != EINTR)) {
+      size_t space = sizeof txbuf - (txoff + txlen);
+      if (space == 0 && txoff > 0) {
+        memmove(txbuf, txbuf + txoff, txlen);
+        txoff = 0;
+        space = sizeof txbuf - txlen;
+      }
+      size_t want = space < sizeof buf ? space : sizeof buf;
+      ssize_t r = want > 0 ? read(0, txbuf + txoff + txlen, want) : 0;
+      if (r > 0) {
+        txlen += (size_t)r;
+        while (txlen > 0) {
+          ssize_t w = write(m, txbuf + txoff, txlen);
+          if (w > 0) {
+            txoff += (size_t)w;
+            txlen -= (size_t)w;
+            if (txlen == 0) txoff = 0;
+          } else if (w < 0 && errno == EINTR) {
+            continue;
+          } else if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            break;
+          } else {
+            txoff = txlen = 0;
+            break;
+          }
+        }
+        if (txlen > 0 && txoff > 0) {
+          memmove(txbuf, txbuf + txoff, txlen);
+          txoff = 0;
+        }
+      } else if (r == 0 || (r < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
         /* 网关关掉了终端：先 SIGHUP；交互式 mksh 会忽略它，1 秒后整组 SIGKILL */
         in_open = 0;
         kill(-pid, SIGHUP); kill(pid, SIGHUP);

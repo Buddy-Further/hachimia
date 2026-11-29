@@ -31,6 +31,7 @@ export function tasksOf(sid) {
 }
 
 const TASKS_SEEN = new Map();
+export function forgetTasksSeen(sid) { if (sid) TASKS_SEEN.delete(sid); }
 export function tasksCheck(sid) {
   if (!sid) return;
   const t = tasksOf(sid), j = JSON.stringify(t);

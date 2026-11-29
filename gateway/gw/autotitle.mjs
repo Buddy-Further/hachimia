@@ -168,55 +168,65 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model }) {
   const bin = PATHS.agy;
   if (!bin || !fs.existsSync(bin)) return { error: tz("Antigravity CLI (agy) 未安装。到 设置 → 更新 里点「安装」即可。") };
   let chunks = "", fullMsg = "", tin = 0, tout = 0, client = null;
-  let timer = null;
+  let timer = null, timedOut = false;
+  const OUT_CAP = 1 << 20;
   try {
-    client = createAcpClient({
-      bin,
-      args: ["acp"],
-      cwd: WORK,
-      env: agyEnv({ model: model || "", provider: P }),
-      onNotification: (method, params) => {
-        if (method !== "session/update") return;
-        const u = params?.update;
-        if (!u || typeof u !== "object") return;
-        if (u.sessionUpdate === "agent_message_chunk") {
-          const t = typeof u.content === "string" ? u.content : (u.content?.type === "text" ? String(u.content.text || "") : "");
-          if (t) chunks += t;
-        } else if (u.sessionUpdate === "agent_message") {
-          const t = typeof u.content === "string" ? u.content : (u.content?.type === "text" ? String(u.content.text || "") : "");
-          if (t) fullMsg = t;
-        } else if (u.sessionUpdate === "usage_update") {
-          const raw = u.usage || u;
-          const inp = Number(raw.inputTokens ?? raw.input_tokens ?? 0) || 0;
-          const cached = Number(raw.cachedReadTokens ?? raw.cache_read_input_tokens ?? 0) || 0;
-          const outT = Number(raw.outputTokens ?? raw.output_tokens ?? 0) || 0;
-          if (inp + cached > tin) tin = inp + cached;
-          if (outT > tout) tout = outT;
-        }
-      },
-      onRequest: async (method, params) => {
-        if (method === "session/request_permission") {
-          const opts = Array.isArray(params?.options) ? params.options : [];
-          const rej = opts.find((x) => /reject|deny|cancel/i.test(String(x?.kind || x?.optionId || "")));
-          return rej ? { outcome: { outcome: "selected", optionId: rej.optionId } } : { outcome: { outcome: "cancelled" } };
-        }
-        return {};
-      },
-    });
     const timeoutPromise = new Promise((_, reject) => {
       timer = setTimeout(() => {
-        try { killTree(client.child); } catch {}
-        try { client.close(); } catch {}
+        timedOut = true;
+        if (client) {
+          try { killTree(client.child); } catch {}
+          try { client.close(); } catch {}
+        }
         reject(new Error("timeout"));
       }, 180000);
       timer.unref?.();
     });
     const run = async () => {
-      const initRes = await client.request("initialize", {
-        protocolVersion: ACP_PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-        clientInfo: { name: "hachimia", version: process.env.CCAPP_APP_VERSION || "0.1.0" },
-      }, 30000);
+      // 在 settings 串行锁内完成 agyEnv + 冷启 + initialize，避免与常驻 ACP 池并发改写 ~/.gemini/settings.json（P1-12）
+      const initRes = await withAgySettingsLock(async () => {
+        if (timedOut) throw new Error("timeout");
+        const env = agyEnv({ model: model || "", provider: P });
+        client = createAcpClient({
+          bin,
+          args: ["acp"],
+          cwd: WORK,
+          env,
+          onNotification: (method, params) => {
+            if (method !== "session/update") return;
+            const u = params?.update;
+            if (!u || typeof u !== "object") return;
+            if (u.sessionUpdate === "agent_message_chunk") {
+              const t = typeof u.content === "string" ? u.content : (u.content?.type === "text" ? String(u.content.text || "") : "");
+              if (t && chunks.length < OUT_CAP) chunks += t.slice(0, OUT_CAP - chunks.length);
+            } else if (u.sessionUpdate === "agent_message") {
+              const t = typeof u.content === "string" ? u.content : (u.content?.type === "text" ? String(u.content.text || "") : "");
+              if (t) fullMsg = t.slice(0, OUT_CAP);
+            } else if (u.sessionUpdate === "usage_update") {
+              const raw = u.usage || u;
+              const inp = Number(raw.inputTokens ?? raw.input_tokens ?? 0) || 0;
+              const cached = Number(raw.cachedReadTokens ?? raw.cache_read_input_tokens ?? 0) || 0;
+              const outT = Number(raw.outputTokens ?? raw.output_tokens ?? 0) || 0;
+              if (inp + cached > tin) tin = inp + cached;
+              if (outT > tout) tout = outT;
+            }
+          },
+          onRequest: async (method, params) => {
+            if (method === "session/request_permission") {
+              const opts = Array.isArray(params?.options) ? params.options : [];
+              const rej = opts.find((x) => /reject|deny|cancel/i.test(String(x?.kind || x?.optionId || "")));
+              return rej ? { outcome: { outcome: "selected", optionId: rej.optionId } } : { outcome: { outcome: "cancelled" } };
+            }
+            return {};
+          },
+        });
+        return await client.request("initialize", {
+          protocolVersion: ACP_PROTOCOL_VERSION,
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+          clientInfo: { name: "hachimia", version: process.env.CCAPP_APP_VERSION || "0.1.0" },
+        }, 30000);
+      });
+      if (timedOut) throw new Error("timeout");
       const key = keyOf(P);
       const authType = P?.authType || (isGeminiApiKey(P, key) ? "gemini-api-key" : (P?.login ? "oauth-personal" : ""));
       const authMethods = Array.isArray(initRes?.authMethods) ? initRes.authMethods : [];
@@ -273,19 +283,28 @@ export async function ask(prompt, o = {}) {
   if (AGY_PRINT_INELIGIBLE && P?.login) {
     return askViaAcpOneShot(agyPrompt, { provider: P, model: o.model || "" });
   }
+  const OUT_CAP = 1 << 20;
   const printRes = await new Promise((resolve) => {
     const [cmd, args] = agyCmd(["--output-format", "json", "--disable-slash-commands", ...(o.model ? ["--model", o.model] : []), `-p=${agyPrompt}`]);
+    let done = false, timer = null, exitTimer = null;
+    const fin = (r) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      if (exitTimer) clearTimeout(exitTimer);
+      resolve(r);
+    };
     withAgySettingsLock(async () => {
       const env = o.provider ? agyEnv({ model: o.model || "", provider: P }) : agyEnv();
       const child = spawn(cmd, args, { cwd: WORK, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
-      let out = "", err = "", done = false;
-      const fin = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
-      const timer = setTimeout(() => { killTree(child); fin({ error: "timeout" }); }, 240000);
-      child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
-      child.stdout.on("data", (d) => { out += d; });
-      child.stderr.on("data", (d) => { err += d; });
-      child.on("error", (e) => fin({ error: e.message }));
-      child.on("close", (code) => {
+      let out = "", err = "";
+      let lockRel;
+      const lockHold = new Promise((r) => { lockRel = r; });
+      const bootTimer = setTimeout(() => lockRel(), 3000);
+      bootTimer.unref?.();
+      const releaseLock = () => { clearTimeout(bootTimer); lockRel(); };
+      const finishOutput = (code) => {
+        releaseLock();
         const cleanOut = stripAgyGlog(out), cleanErr = stripAgyGlog(err);
         let j = null;
         try { j = JSON.parse(cleanOut); } catch {}
@@ -311,8 +330,33 @@ export async function ask(prompt, o = {}) {
         }
         if (code === 0 && cleanOut) return fin({ text: cleanOut, tin: 0, tout: 0 });
         return fin({ error: (cleanErr || cleanOut).trim().slice(-300) || "no output" });
+      };
+      timer = setTimeout(() => { releaseLock(); killTree(child); fin({ error: "timeout" }); }, 240000);
+      timer.unref?.();
+      child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (d) => {
+        releaseLock();
+        if (out.length < OUT_CAP) out += d.slice(0, OUT_CAP - out.length);
       });
-    });
+      child.stderr.on("data", (d) => {
+        releaseLock();
+        if (err.length < OUT_CAP) err += d.slice(0, OUT_CAP - err.length);
+      });
+      child.on("error", (e) => { releaseLock(); fin({ error: e.message }); });
+      child.on("exit", (code) => {
+        releaseLock();
+        if (done || exitTimer) return;
+        // 子孙进程未关 stdio 时 close 永不触发：退出 2 秒后兜底收尾并销毁管道（P1-12）
+        exitTimer = setTimeout(() => {
+          try { child.stdout?.destroy(); child.stderr?.destroy(); } catch {}
+          try { killTree(child); } catch {}
+          finishOutput(code);
+        }, 2000);
+        exitTimer.unref?.();
+      });
+      child.on("close", (code) => finishOutput(code));
+      await lockHold;
+    }).catch((e) => fin({ error: String(e?.message || e || "spawn failed").slice(0, 300) }));
   });
   if (printRes?.error && isEligibilityErr(printRes.error)) {
     if (P?.login) AGY_PRINT_INELIGIBLE = true;
@@ -417,9 +461,11 @@ async function run(sid, P, model) {
     const got = parseTitles(r.text)[1];
     const v = validateTitle(got, LAST_LANG);
     if (v.ok) {
+      if (!findSessionFile(sid) || titled(sid) || MISC[sid]) return;
       NAMES[sid] = v.title;
       const ok = saveNames();
-      log(`自动起名${ok ? "" : "没存上"}「${v.title}」（${m || "默认型号"}，${r.tin}/${r.tout} token）`);
+      if (!ok) delete NAMES[sid];
+      log(`自动起名${ok ? "" : "没存上（已回滚）"}「${v.title}」（${m || "默认型号"}，${r.tin}/${r.tout} token）`);
       return;
     }
     fix = { 1: { title: got || "", errors: v.errors } };

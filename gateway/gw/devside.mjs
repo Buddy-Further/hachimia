@@ -6,7 +6,8 @@ import { CFG, HERE, PATHS, PREFIX, log, tz } from "./config.mjs";
 import { verifiedInfo } from "./ccverified.mjs";
 import { ledger } from "./claude.mjs";
 import { onSealUnknown } from "./claudeseal.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, fetchJsonCapped, readJsonObj, sendJson } from "./http.mjs";
+import { ghProxyEnabled } from "./pget.mjs";
 import { SETTINGS, saveSettings } from "./settings-store.mjs";
 import { writeAtomic } from "./statefile.mjs";
 import { termEnv } from "./terminal.mjs";
@@ -26,10 +27,27 @@ const devUpd = {
   agy: { id: "agy", name: "Antigravity CLI (agy)", current: "", latest: "", state: "unknown", message: "", done: 0, total: 0 },
 };
 try {
-  Object.assign(devUpd, JSON.parse(fs.readFileSync(DEV_UPD_FILE, "utf8")), { checking: false, checkedOnce: false, error: "" });
-  // 旧版持久化是 { claude: {...} }：id/name 换成 agy，版本号下次检查时按 agy 重读
-  if (!devUpd.agy && devUpd.claude) { devUpd.agy = { ...devUpd.claude, id: "agy", name: "Antigravity CLI (agy)" }; delete devUpd.claude; }
-  devUpd.agy.state = devUpd.agy.state === "installing" ? "unknown" : devUpd.agy.state;
+  const disk = JSON.parse(fs.readFileSync(DEV_UPD_FILE, "utf8"));
+  if (disk && typeof disk === "object" && !Array.isArray(disk)) {
+    const defAgy = { ...devUpd.agy };
+    if (typeof disk.auto === "boolean") devUpd.auto = disk.auto;
+    if (disk.channel === "stable" || disk.channel === "latest") devUpd.channel = disk.channel;
+    if (Number.isFinite(Number(disk.lastCheck))) devUpd.lastCheck = Number(disk.lastCheck);
+    if (Number.isFinite(Number(disk.lastAutoCheck))) devUpd.lastAutoCheck = Number(disk.lastAutoCheck);
+    const rawAgy = (disk.agy && typeof disk.agy === "object" && !Array.isArray(disk.agy))
+      ? disk.agy
+      : (disk.claude && typeof disk.claude === "object" && !Array.isArray(disk.claude) ? disk.claude : null);
+    if (rawAgy) {
+      devUpd.agy = {
+        ...defAgy,
+        current: typeof rawAgy.current === "string" ? rawAgy.current : "",
+        latest: typeof rawAgy.latest === "string" ? rawAgy.latest : "",
+        latestCh: rawAgy.latestCh === "stable" || rawAgy.latestCh === "latest" ? rawAgy.latestCh : undefined,
+        state: typeof rawAgy.state === "string" && rawAgy.state !== "installing" ? rawAgy.state : "unknown",
+        message: typeof rawAgy.message === "string" ? rawAgy.message : "",
+      };
+    }
+  }
 } catch {}
 const devUpdSave = () => {
   try {
@@ -142,7 +160,7 @@ async function devUpdInstall(version) {
 
 function devUpdStatus() {
   const { agy, ...rest } = devUpd;
-  return { ok: true, ...rest, ghProxy: !!SETTINGS.ghProxy, items: [agy] };
+  return { ok: true, ...rest, ghProxy: ghProxyEnabled(), items: [agy] };
 }
 
 // 自动：启动 1 分钟后、之后每 30 分钟看一眼，距上次自动检查超过 6 小时就查并按自动设置安装；本进程未查过则静默首查
@@ -178,10 +196,10 @@ if (PREFIX && process.env.CCAPP_BIN) {
       else if (/^✓/m.test(msg)) ledger("verify", true, "Antigravity CLI 已完成 sha256 校验", msg);
     });
   };
-  setTimeout(recheck, 120_000);
-  setInterval(recheck, 6 * 3600_000);
+  setTimeout(recheck, 120_000).unref?.();
+  setInterval(recheck, 6 * 3600_000).unref?.();
   let lastAsk = 0;
-  onSealUnknown(() => { if (Date.now() - lastAsk < 60_000) return; lastAsk = Date.now(); setTimeout(recheck, 1000); });
+  onSealUnknown(() => { if (Date.now() - lastAsk < 60_000) return; lastAsk = Date.now(); setTimeout(recheck, 1000).unref?.(); });
 }
 
 /** 开发端的 priv 状态：真跑一次 priv 'id -u'（rish → Shizuku），拿到 2000/0 才算就绪 */
@@ -336,7 +354,7 @@ async function claudeVersions(force) {
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
       if (!r.ok) throw new Error("HTTP " + r.status);
-      const j = await r.json();
+      const j = await fetchJsonCapped(r, 2 << 20);
       if (typeof j?.version === "string" && /^\d+\.\d+\.\d+/.test(j.version)) latest = j.version.trim();
     } catch (e) { err = e.message; }
     const set = new Set();
@@ -376,7 +394,8 @@ export async function routeDevside(req, res, u, p) {
   }
   if (req.method === "GET" && p === "/api/mem/status") return sendJson(res, 200, await ccMem(["status", "--json"]));
   if (req.method === "POST" && p === "/api/mem/clear") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     return sendJson(res, 200, await ccMem(["clear", "--json", ...(b.hard ? ["--hard"] : []), ...(b.dryRun ? ["--dry-run"] : [])]));
   }
   if (req.method === "GET" && p === "/api/priv/status") return sendJson(res, 200, await privCall({ op: "status" }));
@@ -393,13 +412,15 @@ export async function routeDevside(req, res, u, p) {
     return sendJson(res, 200, { ok: true, supported: !!PREFIX, items });
   }
   if (req.method === "POST" && p === "/api/priv/noask") {
-    let b; try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     // 时长只认固定几档（应用侧同样只认这几档，别的按 24 小时），最长一周（11-08 用户定）
     const hours = [1, 4, 24, 72, 168].includes(+b.hours) ? +b.hours : 24;
     return sendJson(res, 200, await privCall({ op: "noask", enable: b.enable === true, hours }, 90000));
   }
   if (req.method === "POST" && p === "/api/priv/keepalive") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     return sendJson(res, 200, await privCall({ op: "keepalive", enable: b.enable !== false }, 60000));
   }
   // 更新（APK / 工具包 / Antigravity CLI）与 Shizuku 一键安装激活：都在应用进程里做，这里只转话
@@ -407,7 +428,11 @@ export async function routeDevside(req, res, u, p) {
     const op = p.slice(9);
     const OPS = ["upd_status", "upd_check", "upd_apply", "upd_set", "upd_verify", "upd_repair", "share_logs", "factory_reset", "share_file", "apk_install", "shz_install", "shz_activate", "shz_pair", "shz_autostart", "shz_repair", "open_app_settings", "freeze_ack", "notify_status", "notify_set", "notify_settings", "dev_status", "dev_set", "a11y_settings"];
     if (!OPS.includes(op)) return sendJson(res, 404, { ok: false, message: tz("未知操作") });
-    const raw = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+    let raw = {};
+    if (req.method === "POST") {
+      raw = await readJsonObj(req, res);
+      if (!raw) return;
+    }
     // 只转各操作认的字段、认的类型：应用那头也逐项校验，这里再挡一道（11-01 独立审查低-3）
     const b = {};
     for (const [k, ty] of Object.entries(APP_FIELDS[op] || {})) {

@@ -9,7 +9,7 @@ import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpTool
 import { refreshAgyQuotaSoon } from "./login.mjs";
 import { expandCustomCommand } from "./commands.mjs";
 import { RUNS, SESSIONS, rememberSession, runFlag, runList, runOfSession } from "./runs.mjs";
-import { NEXT, readBody, sendJson } from "./http.mjs";
+import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { clearIncomplete, markIncomplete } from "./incomplete.mjs";
 import { END_HOOKS, INTERRUPTED, QUEUE, RUN_LANE, RUN_SESSIONS, abortRun, clearInterrupted, endRun, enqueue, holdLane, idleArm, idleDisarm, laneOfItem, permView, publishState, runEmit, runTag, saveRunMark, setInterrupted, setPermMode, sidForItem } from "./queue.mjs";
 import { LOCAL_CMD_RE, handleLocalCommand } from "./modelcmd.mjs";
@@ -47,6 +47,17 @@ const guardKey = (p) => (/^device:/.test(p.guard.cat) ? p.guard.cat : `${p.tool}
 const HUMAN_TOOLS = new Set(["AskUserQuestion", "ask_question", "ExitPlanMode", "exit_plan_mode"]);
 // ACP 网关级自动压缩防抖记录：sessionId -> { at, post }，避免连续死循环压缩
 const ACP_AUTOCOMPACT = new Map();
+function noteAcpAutoCompact(sid, rec) {
+  if (!sid) return;
+  ACP_AUTOCOMPACT.delete(sid);
+  ACP_AUTOCOMPACT.set(sid, rec);
+  if (ACP_AUTOCOMPACT.size > 500) ACP_AUTOCOMPACT.delete(ACP_AUTOCOMPACT.keys().next().value);
+}
+export function forgetRunSessionState(sid) {
+  if (!sid) return;
+  ACP_AUTOCOMPACT.delete(sid);
+  PRIV_TOK.delete(sid);
+}
 
 /** 这一轮在哪个目录跑：显式指定 → 接着的会话当初的 cwd（--resume 只在同一 cwd 下找得到）→ 项目目录 → 工作区 */
 const isDirSync = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
@@ -388,6 +399,7 @@ export async function startRun(item) {
     follow: item.follow,
     cid: item.cid,
     auto: item.auto || null,           // "idle" = 网关自己发起的空闲压缩（界面画成系统提示，不发通知）
+    preCompactCtx: Number(item.preCompactCtx) || 0,
     startedAt,
     lastEvAt: startedAt,
     child: null, aborted: false, ended: false, preSpawn: true,
@@ -422,9 +434,15 @@ export async function startRun(item) {
     local[1] = local[1].toLowerCase();   // /MODEL 也是网关的（复核 v067b-4）
     log(`⌘ 本地命令 /${local[1]}`);   // 参数不记：诊断包说了不含消息内容（审查 v0.5.20 08-001）
     return handleLocalCommand(local[1], (local[2] || "").trim(),
-      async (text, cmd) => {
+      async (text, cmd, meta) => {
         // 先读取当前上下文再释放 RUNS 槽位，避免 await 期间 pump() 抢先放出后续排队消息并丢失执行 Pin（Meta-Rule C）
-        const acLine = (cmd === "autocompact" || local[1] === "autocompact") && (local[2] || "").trim() ? effectiveAutoCompact() : null;
+        // 仅当 /autocompact 成功设了具体数值阈值时才按与 run 后自动压缩同一口径（acpAutoCompactLine）判断是否立即压缩（P1-13）
+        let acLine = null;
+        if ((cmd === "autocompact" || local[1] === "autocompact") && meta?.autoCompactSet) {
+          const ei = execIntent(item, { sid0, pdef0, P });
+          const win = Number(currentModelInfo(ei.model, P).context_window) || 0;
+          acLine = acpAutoCompactLine(win, P);
+        }
         let curCtx = 0;
         if (acLine && run.sessionId && autocompactImmediateApplies(P)) {
           try {
@@ -441,6 +459,7 @@ export async function startRun(item) {
             auto: "autocompact",
             front: true,
             internal: true,
+            preCompactCtx: curCtx,
             provider: P.id,
             permissionMode: run.permMode || item.permissionMode || SETTINGS.permissionMode,
             projectId: item.projectId || null,
@@ -822,7 +841,7 @@ export async function startRun(item) {
           if (act === "global") setPermMode(a.mode);
           else if (act === "run") run.setMode?.(a.mode);
           done({ behavior: allow ? "allow" : "deny", always: !!a.always, interrupt: !!a.interrupt, answers: a.answers });
-          if (a.interrupt) { try { run.cancelAcp?.(); } catch {} }
+          if (a.interrupt) abortRun(run, { hold: true, userStopped: true });
           return true;
         };
         log(`⏸ 等确认 ACP 工具 ${tool}`);
@@ -832,6 +851,12 @@ export async function startRun(item) {
     },
   });
   if (acpRes.timedOut) run.timedOut = true;
+  if (!acpRes.ok && (!run.aborted || (!acpRes.toolCount && !acpRes.resultText))) {
+    run.giveNotesBack?.();
+  } else {
+    run.giveNotesBack = null;
+  }
+  if (run.ended) return;
   if (acpRes.sessionId) {
     noteAcpInit(run, acpRes.sessionId, item);
     if (!hadAcpSid && !run.sched && !run.fileSeen && findSessionFile(run.sessionId, run.cwd)) {
@@ -839,15 +864,9 @@ export async function startRun(item) {
       emit({ type: "session_created", sessionId: run.sessionId, runId: run.id, cwd: run.cwd });
     }
   }
-  if (!acpRes.ok && (!run.aborted || (!acpRes.toolCount && !acpRes.resultText))) {
-    run.giveNotesBack?.();
-  } else {
-    run.giveNotesBack = null;
-  }
   if (!isSlashCmd && acpRes.ok && !run.aborted) {
     settlePathNote(run.sessionId, run.paths);
   }
-  if (run.ended) return;
   if (run.sessionId) {
     try {
       await sealSessionAsync(run.sessionId, sfile(), {
@@ -899,9 +918,9 @@ export async function startRun(item) {
   // ACP 网关级自动压缩（agy 不读取 CLAUDE_CODE_AUTO_COMPACT_WINDOW，由网关按用户设定的压缩线自动发 /compact）
   const usedCtx = Number(usageOut?.context_tokens) || 0;
   const isCompactMsg = /^\/compact(?:\s|$)/i.test(message.trim());
-  if (acpRes.ok && !run.aborted && run.sessionId) {
+  if (acpRes.ok && !run.aborted && !run.sched && !run.unattended && run.sessionId) {
     if (isCompactMsg || run.auto === "autocompact" || run.auto === "idle") {
-      ACP_AUTOCOMPACT.set(run.sessionId, { at: Date.now(), post: usedCtx });
+      noteAcpAutoCompact(run.sessionId, { at: Date.now(), post: usedCtx });
     } else if (!run.auto || run.auto === "bg") {
       // /plan、/boost、/grill-me 与自定义斜杠指令同样会消耗大量上下文，跑完超线后应照常触发自动压缩
       const acLine = acpAutoCompactLine(ctxWin, P);   // C9-2：未设线时按 ACP 默认线（窗口八成），不是没有线
@@ -909,7 +928,7 @@ export async function startRun(item) {
       const cooled = !prevAc || (Date.now() - prevAc.at > 60000) || (usedCtx > (prevAc.post || 0) + 10000);
       if (acLine && usedCtx >= acLine && cooled) {
         log(`🗜 ACP 自动压缩触发：会话 ${run.sessionId.slice(0, 8)} 上下文 ${usedCtx} ≥ 压缩线 ${acLine}`);
-        ACP_AUTOCOMPACT.set(run.sessionId, { at: Date.now(), post: usedCtx });
+        noteAcpAutoCompact(run.sessionId, { at: Date.now(), post: usedCtx });
         // 沿用本轮执行上下文并插至队首，保证命中常驻 ACP_POOL 进程且排在同会话后续排队消息之前
         enqueue({
           message: "/compact",
@@ -917,6 +936,7 @@ export async function startRun(item) {
           auto: "autocompact",
           front: true,
           internal: true,
+          preCompactCtx: usedCtx,
           cwd,
           provider: P.id,
           model: model || null,
@@ -943,7 +963,8 @@ export async function routeRun(req, res, u, p) {
   }
   // ── 权限确认：回答 claude 的 can_use_tool ──
   if (req.method === "POST" && p === "/api/perm/answer") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     // 不带 runId（通知里的「拒绝」）就按请求号找它属于哪一轮
     const run = b.runId ? RUNS.get(String(b.runId)) || null : runList().find((r) => r.perms && r.perms.has(String(b.id || ""))) || null;
     if (!run || !run.answerPerm) return sendJson(res, 409, { error: "gone", message: tz("这一轮已经结束了") });
@@ -955,14 +976,16 @@ export async function routeRun(req, res, u, p) {
     return sendJson(res, 200, { ok: true });
   }
   if (req.method === "POST" && p === "/api/perm/mode") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const r = setPermMode(String(b.mode || ""));
     if (!r) return sendJson(res, 400, { error: "bad mode" });
     // mode 是实际生效的（安全模式下可能被退回 default），wanted 是用户选的；saved=false 时这次切换重启后会丢（195-A.6）
     return sendJson(res, 200, { ok: true, mode: r.mode, wanted: SETTINGS.permissionMode, saved: r.saved, live: RUNS.size > 0 });
   }
   if (req.method === "POST" && p === "/api/task/stop") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     const run = RUNS.get(String(b.runId || ""));
     if (run && run.stopTask && run.stopTask(String(b.taskId || ""))) {
       log(`■ 停后台任务 ${String(b.taskId).slice(0, 12)}`);
@@ -977,7 +1000,8 @@ export async function routeRun(req, res, u, p) {
     return sendJson(res, 409, { error: "gone", message: tz("这个后台任务已经结束了") });
   }
   if (req.method === "POST" && p === "/api/abort") {
-    const b = JSON.parse((await readBody(req)) || "{}");
+    const b = await readJsonObj(req, res);
+    if (!b) return;
     if (b.clearQueue) QUEUE.length = 0;
     // 带 id 只停那一轮；不带 id（旧前端）停掉全部（含正在进行中的 ACP idleBurst，不短路）
     const stop = (run) => abortRun(run, { userStopped: true });

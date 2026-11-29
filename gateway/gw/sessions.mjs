@@ -748,7 +748,10 @@ export async function routeSessions(req, res, u, p) {
     }
 
     if (req.method === "POST" && action === "pin") {
-      const b = JSON.parse((await readBody(req)) || "{}");
+      let b;
+      try { b = JSON.parse((await readBody(req)) || "{}"); } catch { return sendJson(res, 400, { error: "bad json" }); }
+      if (!b || typeof b !== "object" || Array.isArray(b)) return sendJson(res, 400, { error: "bad json" });
+      if (b.pin !== false && !findSessionFile(id)) return sendJson(res, 404, { error: "not found" });
       const before = PINS[id];
       if (b.pin === false) delete PINS[id]; else PINS[id] = Date.now();
       if (!savePins()) { if (before === undefined) delete PINS[id]; else PINS[id] = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }

@@ -75,6 +75,25 @@ export function rangeOf(header, size) {
 }
 
 /** 二进制安全的体读取（readBody 走 utf8，会把图片读坏） */
+export async function fetchBufCapped(r, max = 8 * 1024 * 1024) {
+  const len = Number(r.headers.get("content-length") || 0);
+  if (len > max) { try { await r.body?.cancel(); } catch {} throw new Error("response too large"); }
+  if (!r.body) {
+    const b = Buffer.from(await r.arrayBuffer());
+    if (b.length > max) throw new Error("response too large");
+    return b;
+  }
+  const chunks = [];
+  let n = 0;
+  for await (const c of r.body) {
+    const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+    n += buf.length;
+    if (n > max) { try { await r.body.cancel(); } catch {} throw new Error("response too large"); }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, n);
+}
+
 /** 读 fetch 的响应体，超过 max 字节就断开报错：厂商端点出问题、或配置指到奇怪的地址时，别一口气读进几百 MB（审查 v0.5.7 L5） */
 export async function fetchText(r, max = 8 * 1024 * 1024) {
   const len = Number(r.headers.get("content-length") || 0);
@@ -241,6 +260,15 @@ export function readBody(req) {
   });
 }
 
+export async function readJsonObj(req, res) {
+  let raw;
+  try { raw = await readBody(req); } catch (e) { sendJson(res, e.status || 400, { error: e.message || "bad body" }); return null; }
+  let b;
+  try { b = JSON.parse(raw || "{}"); } catch { sendJson(res, 400, { error: "bad json" }); return null; }
+  if (!b || typeof b !== "object" || Array.isArray(b)) { sendJson(res, 400, { error: "bad json" }); return null; }
+  return b;
+}
+
 // 路由函数没认领这个请求时返回它，交给下一个
 export const NEXT = Symbol("next");
 /** 解网址里的一段：畸形的 %xx 返回空串（不抛 URIError 成 500，审查 v0513b 低-6） */
@@ -251,10 +279,14 @@ export const dec = (s) => { try { return decodeURIComponent(s); } catch { return
 // 等它的那一路就停在半路（事件流的补发发不出 sync、代理暂停了上游就再也不续）；同样的字节换成 Buffer 写就正常（0.6.9 审计 #187，本机复现过）
 /** 写一条；写满了就等对端收走再回来。drain 万一不来，待写字节清空也算（同上，多一道保险），连接断了直接回 */
 export function writePaced(res, chunk) {
-  if (res.write(typeof chunk === "string" ? Buffer.from(chunk) : chunk)) return null;
+  if (res.destroyed || res.writableEnded) return null;
+  let ok = true;
+  try { ok = res.write(typeof chunk === "string" ? Buffer.from(chunk) : chunk); } catch { return null; }
+  if (ok) return null;
   return new Promise((r) => {
-    const go = () => { clearInterval(t); res.off("drain", go); res.off("close", go); r(); };
-    const t = setInterval(() => { if (res.destroyed || res.writableLength === 0) go(); }, 200);
-    res.once("drain", go); res.once("close", go);
+    const go = () => { clearInterval(t); res.off("drain", go); res.off("close", go); res.off("error", go); r(); };
+    const t = setInterval(() => { if (res.destroyed || res.writableEnded || res.writableLength === 0) go(); }, 200);
+    t.unref?.();
+    res.once("drain", go); res.once("close", go); res.once("error", go);
   });
 }

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { CFG, PATHS, log } from "./config.mjs";
-import { isObj, loadState, saveState } from "./statefile.mjs";
+import { isObj, loadState, saveState, writeAtomic } from "./statefile.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { MODEL_ID_RE, PROVIDER, extraModelsOf, fetchKeyed, keyOf, modelsUrlOk, providerBrief, providerById, usesAcp } from "./providers.mjs";
 export { MODEL_ID_RE, extraModelsOf };
@@ -231,9 +231,7 @@ function writeAgyModelsDisk(list) {
   if (!Array.isArray(list) || !list.length) return;
   try {
     fs.mkdirSync(path.dirname(AGY_MODELS_FILE), { recursive: true });
-    const tmp = `${AGY_MODELS_FILE}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ at: Date.now(), list }));
-    fs.renameSync(tmp, AGY_MODELS_FILE);
+    writeAtomic(AGY_MODELS_FILE, JSON.stringify({ at: Date.now(), list }));
   } catch {}
 }
 

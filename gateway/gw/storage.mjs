@@ -45,13 +45,20 @@ function realOf(p) {
 }
 const realDir = (d) => { try { return fs.realpathSync(d); } catch { return null; } };
 const under = (p, root) => p === root || p.startsWith(root.endsWith("/") ? root : root + "/");
+const dataAlias = (p) => {
+  if (typeof p !== "string") return [];
+  if (p.startsWith("/data/user/0/")) return [p, "/data/data/" + p.slice("/data/user/0/".length)];
+  if (p.startsWith("/data/data/")) return [p, "/data/user/0/" + p.slice("/data/data/".length)];
+  return [p];
+};
+const neverPaths = () => NEVER().flatMap((x) => dataAlias(realOf(x) || x));
 /** 删之前最后一道：真实位置在允许的目录里（不能是目录本身）、不在永不碰名单里 */
 export function rmChecked(p, roots) {
   const r = realOf(p);
   if (!r) return { ok: false, why: "gone" };
   const rs = roots.map(realDir).filter(Boolean);
   if (!rs.some((root) => r !== root && under(r, root))) return { ok: false, why: "outside" };
-  const nv = NEVER().map((x) => realOf(x) || x);
+  const nv = neverPaths();
   if (nv.some((x) => under(r, x) || under(x, r)) || NEVER_NAME.test(path.basename(r))) return { ok: false, why: "protected" };
   try { fs.rmSync(r, { recursive: true, force: true }); return { ok: true }; }
   catch (e) {
@@ -71,7 +78,7 @@ export async function rmCheckedAsync(p, roots) {
   if (!r) return { ok: false, why: "gone" };
   const rs = roots.map(realDir).filter(Boolean);
   if (!rs.some((root) => r !== root && under(r, root))) return { ok: false, why: "outside" };
-  const nv = NEVER().map((x) => realOf(x) || x);
+  const nv = neverPaths();
   if (nv.some((x) => under(r, x) || under(x, r)) || NEVER_NAME.test(path.basename(r))) return { ok: false, why: "protected" };
   try { await fs.promises.rm(r, { recursive: true, force: true }); return { ok: true }; }
   catch (e) {
@@ -232,7 +239,7 @@ function du(p) {
   return new Promise((resolve) => {
     try { fs.lstatSync(p); } catch { return resolve(null); }
     const bin = PREFIX && fs.existsSync(path.join(PREFIX, "bin", "du")) ? path.join(PREFIX, "bin", "du") : "du";
-    execFile(bin, ["-sk", p], { timeout: 180e3, maxBuffer: 1 << 20 }, (_e, out) => {
+    execFile(bin, ["-sk", "--", p], { timeout: 180e3, maxBuffer: 1 << 20 }, (_e, out) => {
       const k = parseInt(String(out || "").trim().split(/\s/)[0], 10);
       resolve(Number.isFinite(k) ? k * 1024 : null);
     });

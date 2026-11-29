@@ -340,7 +340,7 @@ static int supervise(pid_t leader) {
             }
         }
 
-        if (ptrace(PTRACE_CONT, pid, 0, deliver) != 0) {
+        if (ptrace(PTRACE_CONT, pid, 0, (void *)(long)deliver) != 0) {
             if (errno == ESRCH) continue;   /* 线程刚好没了，无所谓 */
             perror("ptrace(PTRACE_CONT)");
             return 127;
@@ -434,6 +434,19 @@ int main(int argc, char **argv) {
         /* 被信号结束的照 shell 的规矩报 128+信号（审查 #108 09-008）：以前一律 127，和「找不到命令」混在一起 */
         return WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 127;
     }
+    /* 自己不能被这些信号打死（要活着带回退出码），收到就转给目标，见 forward()。
+       提前到 wants_ptrace 早退分支之前安装，避免 `-f gdb` 等早放手路径下收到 SIGTERM 时被杀并漏转信号（P2-07） */
+    g_leader = pid;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = forward;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    sigaction(SIGQUIT, &sa, NULL);
+
     /* 跟进模式下，一上来跑的就是 gdb / strace 这类要自己 ptrace 的：同中途 exec 到它们时一样放手（见 supervise），
        不然它 fork 出的被调试程序被我们先跟上了，它自己 attach 不上（11-04 报告 二） */
     if (follow && wants_ptrace(pid)) {
@@ -451,17 +464,6 @@ int main(int argc, char **argv) {
         perror("ptrace(PTRACE_SETOPTIONS)");
         return 127;
     }
-    /* 自己不能被这些信号打死（要活着带回退出码），收到就转给目标，见 forward() */
-    g_leader = pid;
-    struct sigaction sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sa_sigaction = forward;
-    sa.sa_flags = SA_SIGINFO | SA_RESTART;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, NULL);
-    sigaction(SIGTERM, &sa, NULL);
-    sigaction(SIGHUP, &sa, NULL);
-    sigaction(SIGQUIT, &sa, NULL);
 
     if (ptrace(PTRACE_CONT, pid, 0, 0) != 0) {
         perror("ptrace(PTRACE_CONT)");

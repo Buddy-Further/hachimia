@@ -50,6 +50,29 @@ export function swapBufInPlace(buf, pairs) {
   return hits;
 }
 
+/** 对 dpkg *.list 额外替换行尾/EOF 无尾斜杠的 data/data/<fromPkg> 与 data/user/0/<fromPkg>（如 gstreamer.list gdb auto-load 目录行，P1-08） */
+export function swapDpkgListInPlace(buf, fromPkg, toPkg) {
+  if (!fromPkg || !toPkg || fromPkg === toPkg || fromPkg.length !== toPkg.length) return 0;
+  let hits = 0;
+  const barePairs = [
+    [Buffer.from(`data/data/${fromPkg}`), Buffer.from(`data/data/${toPkg}`)],
+    [Buffer.from(`data/user/0/${fromPkg}`), Buffer.from(`data/user/0/${toPkg}`)],
+  ];
+  for (const [from, to] of barePairs) {
+    let i = buf.indexOf(from);
+    while (i >= 0) {
+      const end = i + from.length;
+      const next = end < buf.length ? buf[end] : -1;
+      if (next === -1 || next === 0x2f /* / */ || next === 0x0a /* \n */ || next === 0x0d /* \r */) {
+        to.copy(buf, i);
+        hits++;
+      }
+      i = buf.indexOf(from, end);
+    }
+  }
+  return hits;
+}
+
 function swapBufCopy(buf, pairs) {
   let has = false;
   for (const [from] of pairs) if (buf.indexOf(from) >= 0) { has = true; break; }
@@ -86,6 +109,7 @@ export function rewriteZip(buf, pairs) {
     if (p + 46 > buf.length || buf.readUInt32LE(p) !== CEN) return [buf, 0];
     const cen = Buffer.from(buf.subarray(p, p + 46));
     const nlen = cen.readUInt16LE(28), elen = cen.readUInt16LE(30), clen = cen.readUInt16LE(32);
+    if (p + 46 + nlen + elen + clen > buf.length) return [buf, 0];
     const name = Buffer.from(buf.subarray(p + 46, p + 46 + nlen));
     const extra = Buffer.from(buf.subarray(p + 46 + nlen, p + 46 + nlen + elen));
     const comment = Buffer.from(buf.subarray(p + 46 + nlen + elen, p + 46 + nlen + elen + clen));
@@ -94,6 +118,7 @@ export function rewriteZip(buf, pairs) {
 
     if (lo + 30 > buf.length || buf.readUInt32LE(lo) !== LOC) return [buf, 0];
     const lnlen = buf.readUInt16LE(lo + 26), lelen = buf.readUInt16LE(lo + 28);
+    if (lo + 30 + lnlen + lelen + csize > buf.length) return [buf, 0];
     const lh = Buffer.from(buf.subarray(lo, lo + 30));
     const lname = Buffer.from(buf.subarray(lo + 30, lo + 30 + lnlen));
     const lextra = buf.subarray(lo + 30 + lnlen, lo + 30 + lnlen + lelen);
@@ -106,7 +131,7 @@ export function rewriteZip(buf, pairs) {
     let usize = cen.readUInt32LE(24), crc = cen.readUInt32LE(16);
     if (method === 8) {
       let raw;
-      try { raw = zlib.inflateRawSync(data); } catch { return [buf, 0]; }
+      try { raw = zlib.inflateRawSync(data, { maxOutputLength: ZIP_LIMIT * 2 }); } catch { return [buf, 0]; }
       const k = swapBufInPlace(raw, pairs);
       if (k) {
         hits += k;
@@ -180,7 +205,7 @@ async function relocateLargeFile(file, st, pairs, yieldFn, cancelled) {
         totalHits += k;
       }
       if (pos + n >= st.size) break;
-      pos += n - OVERLAP;
+      pos += n > OVERLAP ? n - OVERLAP : n;
       if (yieldFn) await yieldFn();
     }
   } finally {
@@ -255,7 +280,7 @@ export async function relocateTree(stageUsr, fromPkg, toPkg, { yieldFn, cancelle
             }
           } else if (st.size <= SMALL_LIMIT) {
             const raw = fs.readFileSync(f);
-            const k = swapBufInPlace(raw, pairs);
+            const k = r.endsWith(".list") ? swapDpkgListInPlace(raw, fromPkg, toPkg) : swapBufInPlace(raw, pairs);
             if (k > 0) {
               if (st.nlink > 1) fs.unlinkSync(f);
               const perm = st.mode & 0o7777;

@@ -32,8 +32,9 @@ const SAME = ["", "follow"];   // 「跟随全局」存成空串
 export let PROJECTS = loadState(FILE, { shape: (j) => (Array.isArray(j) ? j.filter((p) => p && typeof p.id === "string" && typeof p.path === "string") : undefined), fallback: () => [] }).data;
 /** 落盘成功 true；失败 false —— 调用方要如实回报，别说「已保存」（0.6.9 审计 195-N.1） */
 function save() {
-  syncGitSafe(PROJECTS.map((p) => p.path));    // git 只信任登记过的项目目录（P1-10）
-  return saveState(FILE, PROJECTS, { mode: 0o644 });
+  const ok = saveState(FILE, PROJECTS, { mode: 0o644 });
+  if (ok) syncGitSafe(PROJECTS.map((p) => p.path));    // 落盘成功后再同步 git safe.directory（P2-18）
+  return ok;
 }
 const SAVE_FAIL = () => ({ ok: false, error: "save_failed", message: tz("项目清单没保存上（存储满了或不可写），重启后这次改动会丢") });
 
@@ -266,6 +267,7 @@ function gitClone(url, dest) {
   return new Promise((resolve, reject) => {
     // 和面板别处的 git 同口径：不许 ext:: 传输、不跑 fsmonitor；地址前加 --，别被当成选项（v4pro 复核 0.6.10，一致性）
     const c = spawn("git", ["-c", "protocol.ext.allow=never", "-c", "core.fsmonitor=false", "clone", "--depth", "50", "--", url, dest], { env: { ...termEnv(), GIT_TERMINAL_PROMPT: "0" }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    c.stdout.resume();
     let err = "";
     c.stderr.on("data", (d) => { err = (err + d).slice(-2000); });
     const t = setTimeout(() => { killTree(c); reject(new Error(tz("克隆超时（5 分钟）"))); }, 5 * 60000);

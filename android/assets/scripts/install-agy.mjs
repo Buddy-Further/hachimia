@@ -95,8 +95,25 @@ function probeBinVersion(bin, timeoutMs = 10000) {
   return parseVersion(r.stdout || r.stderr);
 }
 
+function writeAtomicSync(file, data, mode) {
+  const tmp = `${file}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
+  let fd;
+  try {
+    fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, mode ?? 0o644);
+    fs.writeFileSync(fd, data);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd); fd = undefined;
+    if (mode != null) fs.chmodSync(tmp, mode);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    throw e;
+  }
+}
+
 function switchCurrentLink(ver) {
-  const tmpLink = path.join(DEST, `.current.tmp.${process.pid}`);
+  const tmpLink = path.join(DEST, `.current.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`);
   try { fs.unlinkSync(tmpLink); } catch {}
   fs.symlinkSync(ver, tmpLink);
   fs.renameSync(tmpLink, path.join(DEST, "current"));
@@ -304,31 +321,34 @@ try {
   fs.mkdirSync(verDir, { recursive: true });
 
   const finalBin = path.join(verDir, "agy");
-  fs.copyFileSync(realFound, finalBin);
-  fs.chmodSync(finalBin, 0o755);
-
-  // 拷贝后的最终文件再校验一次 --version（A5）：截断/损坏的拷贝 sha256 是现算的，能自洽过关，但跑不起来
-  const ver2 = probeBinVersion(finalBin, 15000);
-  if (ver2 !== ver) {
-    try { fs.rmSync(finalBin, { force: true }); } catch {}
-    try { fs.rmSync(path.join(verDir, "manifest.json"), { force: true }); } catch {}
+  const tmpBin = path.join(verDir, `.agy.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`);
+  try {
+    fs.copyFileSync(realFound, tmpBin);
+    fs.chmodSync(tmpBin, 0o755);
+    const fd = fs.openSync(tmpBin, "r+");
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    // 拷贝后的临时文件先校验 --version 与 sha256 再原子换名，避免原地覆盖正在运行的 agy 或留下半截文件（A5 + P2-06）
+    const ver2 = probeBinVersion(tmpBin, 15000);
+    if (ver2 !== ver) {
+      throw new Error(`拷贝后的 agy 无法运行或版本号不对（期望 ${ver}，实得 ${ver2 || "无"}），未安装`);
+    }
+    const sum = sha256(tmpBin);
+    fs.renameSync(tmpBin, finalBin);
+    writeAtomicSync(path.join(verDir, "manifest.json"), JSON.stringify({
+      name: "agy",
+      version: ver,
+      sha256: sum,
+      source: INSTALL_URL,
+      installedAt: new Date().toISOString(),
+    }, null, 2) + "\n", 0o644);
+    fs.rmSync(path.join(verDir, ".mismatch"), { force: true });
+    switchCurrentLink(ver);
+    say(`✓ Antigravity CLI ${ver} 安装完成（sha256 ${sum.slice(0, 12)}…）`);
+  } catch (err) {
+    try { fs.rmSync(tmpBin, { force: true }); } catch {}
     if (!verDirExisted) { try { fs.rmSync(verDir, { recursive: true, force: true }); } catch {} }
-    throw new Error(`拷贝后的 agy 无法运行或版本号不对（期望 ${ver}，实得 ${ver2 || "无"}），未安装`);
+    throw err;
   }
-
-  const sum = sha256(finalBin);
-  fs.writeFileSync(path.join(verDir, "manifest.json"), JSON.stringify({
-    name: "agy",
-    version: ver,
-    sha256: sum,
-    source: INSTALL_URL,
-    installedAt: new Date().toISOString(),
-  }, null, 2) + "\n");
-  fs.rmSync(path.join(verDir, ".mismatch"), { force: true });
-
-  switchCurrentLink(ver);
-
-  say(`✓ Antigravity CLI ${ver} 安装完成（sha256 ${sum.slice(0, 12)}…）`);
 } catch (e) {
   // try 块里不直接 die()：die() 的 process.exit(1) 会跳过 finally，暂存目录就泄漏了（E-04）。
   // 先记下失败，让 finally 清掉 stage，再统一报错退出。

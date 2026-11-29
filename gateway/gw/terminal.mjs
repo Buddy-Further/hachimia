@@ -226,7 +226,7 @@ const SSE_MAX = 8 * 1024 * 1024;
 function sseSend(res, ev, data, t) {
   try {
     if (res.writableLength > SSE_MAX) { if (t) t.subs.delete(res); res.destroy(); return; }
-    res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
+    res.write(Buffer.from(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`));
   } catch {}
 }
 

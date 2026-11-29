@@ -42,17 +42,65 @@ export function publish(ev) {
   for (const fn of SUBSCRIBERS) { try { fn(ev); } catch {} }
   if (BUS.clients.size) for (const c of BUS.clients) busWrite(c, line);
 }
+function dropClient(res) {
+  if (!res) return;
+  BUS.clients.delete(res);
+  res.__q = null;
+  res.__qb = 0;
+  res.__draining = false;
+  res.__replaying = false;
+}
+function waitDrain(res) {
+  if (res.destroyed || res.writableEnded || res.writableLength === 0) return null;
+  return new Promise((r) => {
+    const go = () => { clearInterval(t); res.off("drain", go); res.off("close", go); res.off("error", go); r(); };
+    const t = setInterval(() => { if (res.destroyed || res.writableEnded || res.writableLength === 0) go(); }, 200);
+    t.unref?.();
+    res.once("drain", go); res.once("close", go); res.once("error", go);
+  });
+}
+async function drainClientQueue(res, waitFirst = false) {
+  if (res.__draining) return;
+  res.__draining = true;
+  try {
+    if (waitFirst) {
+      const w = waitDrain(res);
+      if (w) await w;
+    }
+    while (!res.destroyed && !res.writableEnded && Array.isArray(res.__q) && res.__q.length) {
+      const q = res.__q; res.__q = []; res.__qb = 0;
+      for (const l of q) {
+        if (res.destroyed || res.writableEnded) return;
+        const w = writePaced(res, l);
+        if (w) await w;
+      }
+    }
+    res.__q = null;
+    res.__qb = 0;
+    res.__replaying = false;
+  } finally {
+    res.__draining = false;
+    if (res.destroyed || res.writableEnded) dropClient(res);
+  }
+}
 function busWrite(res, line) {
   try {
-    if (res.__q) {                    // 还在补发：先排队；排太多说明对端根本不收，断掉让它重连
-      res.__q.push(line); res.__qb = (res.__qb || 0) + (typeof line === "string" ? Buffer.byteLength(line) : line.length);
-      if (res.__qb > REPLAY_MAX) { BUS.clients.delete(res); res.destroy(); }
+    if (res.destroyed || res.writableEnded) { dropClient(res); return; }
+    const buf = typeof line === "string" ? Buffer.from(line) : line;
+    if (res.__q) {                    // 还在补发或背压排水：先排队；排太多说明对端根本不收，断掉让它重连
+      res.__q.push(buf); res.__qb = (res.__qb || 0) + buf.length;
+      const cap = res.__replaying ? REPLAY_MAX : LIVE_MAX;
+      if (res.__qb > cap) { dropClient(res); res.destroy(); }
       return;
     }
     // 订阅者读得太慢（WebView 在后台被冻住）：别让它把网关内存撑爆，断掉让它重连续传
-    if (res.writableLength > LIVE_MAX) { BUS.clients.delete(res); res.destroy(); return; }
-    res.write(typeof line === "string" ? Buffer.from(line) : line);
-  } catch { BUS.clients.delete(res); }
+    if (res.writableLength > LIVE_MAX) { dropClient(res); res.destroy(); return; }
+    if (!res.write(buf)) {
+      res.__q = [];
+      res.__qb = 0;
+      drainClientQueue(res, true).catch(() => { dropClient(res); try { res.destroy(); } catch {} });
+    }
+  } catch { dropClient(res); try { res.destroy(); } catch {} }
 }
 if (LIVE) setInterval(() => { for (const c of BUS.clients) busWrite(c, 'data: {"type":"hb"}\n\n'); }, 10000).unref();
 const BUS_WHY_RE = /^(stall|lag|boot|connecting|vis)$/;
@@ -136,24 +184,32 @@ export async function routeBus(req, res, u, p) {
       })();
     }
     // 同时连着的事件流有上限：一直开新连接不关的，最早那条让位
-    if (BUS.clients.size >= CLIENTS_MAX) { const old = BUS.clients.values().next().value; BUS.clients.delete(old); try { old.destroy(); } catch {} }
+    if (BUS.clients.size >= CLIENTS_MAX) { const old = BUS.clients.values().next().value; dropClient(old); try { old.destroy(); } catch {} }
+    res.__replaying = true;
     res.__q = [];                     // 补发期间新来的事件先排在这里，补完接着发，顺序不乱
+    res.__qb = 0;
     BUS.clients.add(res);
+    const onGone = () => dropClient(res);
+    req.once("close", onGone);
+    res.once("close", onGone);
+    res.once("error", onGone);
     (async () => {
-      for (const l of lines) {
-        if (res.destroyed) return;
-        const w = writePaced(res, l);
-        if (w) await w;
+      try {
+        for (const l of lines) {
+          if (res.destroyed || res.writableEnded) return;
+          const w = writePaced(res, l);
+          if (w) await w;
+        }
+        // 补发期间排着的也按对端速度一批批写，写的时候新来的接着排；排空了才转成直接写。
+        // 以前一口气同步写完：排了十几 MB 时响应缓冲一下子超过上面「读得太慢」的 8MB 线，下一条事件就把正常在读的连接断了（#192）
+        await drainClientQueue(res, false);
+      } catch {
+        dropClient(res);
+        try { res.destroy(); } catch {}
+      } finally {
+        if (res.destroyed || res.writableEnded) dropClient(res);
       }
-      // 补发期间排着的也按对端速度一批批写，写的时候新来的接着排；排空了才转成直接写。
-      // 以前一口气同步写完：排了十几 MB 时响应缓冲一下子超过上面「读得太慢」的 8MB 线，下一条事件就把正常在读的连接断了（#192）
-      while (!res.destroyed && res.__q.length) {
-        const q = res.__q; res.__q = []; res.__qb = 0;
-        for (const l of q) { if (res.destroyed) return; const w = writePaced(res, l); if (w) await w; }
-      }
-      res.__q = null;
-    })().catch(() => { BUS.clients.delete(res); try { res.destroy(); } catch {} });
-    req.on("close", () => BUS.clients.delete(res));
+    })();
     return;
   }
   if (req.method === "GET" && p === "/api/state") return sendJson(res, 200, { ...snapshot(), busBoot: BOOT, busSeq: BUS.seq });
