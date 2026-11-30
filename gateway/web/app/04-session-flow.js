@@ -246,6 +246,7 @@
     refreshSessModel();                      // 模型标签换成这个会话自己的（打开、启动、重连都经过这里）
     view.gen++;
     WROTE.clear();                           // 写过的文件只认本会话的
+    if (typeof reviewReset === "function") reviewReset();   // 改动审阅栏也只认本会话的（05b-review.js）
     // 已答完的确认卡随旧视图一起放掉：只有还在文档里的卡才拿来挡重放，留着只会越攒越多（#95 01-007）；没答的留着，那一轮可能还在等
     for (const [id, it] of PERMS) if (it.done) PERMS.delete(id);
     view.cursor = null;
@@ -639,6 +640,7 @@
     if (document.documentElement.classList.contains("wel") === w) return;
     document.documentElement.classList.toggle("wel", w);
     syncPlaceholder(); paintProjChip(); welNarrow();
+    if (typeof queueReviewBar === "function") queueReviewBar();   // 首屏不显示审阅栏，离开首屏再亮
     // 首屏输入框两行高，autoGrow 量出来的高度写在行内；离开首屏要重量一次，不然发完第一条输入框还是两行高、发送键被挤偏
     autoGrow();
   }

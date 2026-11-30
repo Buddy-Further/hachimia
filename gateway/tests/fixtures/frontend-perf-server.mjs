@@ -63,7 +63,7 @@ export async function startFrontendPerfServer() {
     "/api/priv/status": { state: "unsupported" }, "/api/app/upd_status": { ok: false },
     "/api/app/notify_status": { ok: false }, "/api/app/dev_status": { ok: false },
   };
-  const ALLOWED_EXTRA = new Set(["/api/events", "/api/file", "/api/file/stat", "/api/sessions"]);
+  const ALLOWED_EXTRA = new Set(["/api/events", "/api/file", "/api/file/stat", "/api/sessions", "/api/git/diff"]);
   const ALLOWED_DYNAMIC = [/^\/api\/session\/[^/]+$/, /^\/api\/session\/[^/]+\/(agent|agents|marks)$/];
   const allowed = p => ALLOWED_EXTRA.has(p) || Object.hasOwn(defaults, p) || ALLOWED_DYNAMIC.some(re => re.test(p));
   const server = http.createServer(async (req, res) => {

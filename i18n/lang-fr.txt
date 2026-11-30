@@ -2431,3 +2431,10 @@
 2431	arrêté par {s}
 2432	En attente de réponse
 2433	Étapes
+2434	Fichiers modifiés : {n}
+2435	Voir les modifications
+2436	Modifications de la session
+2437	Aucune modification non validée dans l'espace de travail
+2438	Ouvrir le fichier
+2439	Afficher la barre des modifications au-dessus de la saisie
+2440	Résume dans une barre les fichiers modifiés pendant cette session ; touchez-la pour voir les modifications ligne par ligne de chaque fichier. Désactivée, rien n'est affiché ni enregistré

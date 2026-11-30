@@ -2431,3 +2431,10 @@
 2431	dihentikan oleh {s}
 2432	Menunggu balasan
 2433	Langkah
+2434	{n} file diubah
+2435	Lihat perubahan
+2436	Catatan edit sesi ini
+2437	Tidak ada perubahan yang belum di-commit di ruang kerja
+2438	Buka file
+2439	Tampilkan bilah tinjauan perubahan di atas kolom input
+2440	File yang diubah dalam sesi ini diringkas dalam satu bilah; ketuk untuk melihat perubahan baris demi baris per file. Jika dimatikan, tidak ada yang ditampilkan atau dicatat

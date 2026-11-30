@@ -210,6 +210,30 @@ try {
   }));
   check(`streaming tick p95 stays under ${BUDGET.tickP95}ms on a long answer`, stream.ticks > 20 && stream.p95 < BUDGET.tickP95, { budget: true, ...stream });
 
+  // v0.2.4 改动审阅栏：真页面里改一个文件 → 栏亮 → 点开抽屉（夹具没有 git diff，退回编辑记录）→ 关掉后抽屉整个移走
+  const review = await evaluate(() => new Promise(resolve => {
+    __cc.bus({ type: "run_start", runId: "rv-run", sessionId: __cc.view.sessionId, startedAt: Date.now(), text: "Synthetic review" });
+    __cc.bus({ type: "tool_use", runId: "rv-run", id: "rv-edit", name: "Edit", input: { file_path: "/synthetic/rv.js", old_string: "keep\nold line", new_string: "keep\nnew line" } });
+    __cc.bus({ type: "tool_result", runId: "rv-run", id: "rv-edit", ok: true, text: "ok" });
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const bar = document.getElementById("review-bar"), shown = !bar.hidden && !!bar.getClientRects().length && bar.textContent.includes("1");
+      const diag = { hidden: bar.hidden, text: bar.textContent, cls: document.documentElement.className, sid: __cc.view.sessionId };
+      bar.click();
+      const t0 = Date.now();
+      const poll = () => {
+        const sh = document.getElementById("review-sheet"), add = sh && sh.querySelector(".rv-body .gdiff .ln.add");
+        if (add) {
+          const r = { shown, add: add.textContent.trim(), fromEdits: !sh.querySelector(".rv-src").hidden };
+          sh.querySelector('[data-a="close"]').click();
+          setTimeout(() => { r.removed = !document.getElementById("review-sheet"); resolve(r); }, 600);
+        } else if (Date.now() - t0 > 5000) resolve({ shown, timeout: true, diag, html: sh && sh.innerHTML.slice(0, 300) });
+        else setTimeout(poll, 20);
+      };
+      poll();
+    }));
+  }));
+  check("review bar opens a lazily mounted diff sheet that is removed on close", review.shown && /new line/.test(review.add || "") && review.fromEdits && review.removed, review);
+
   for (const outcome of ["success", "failure"]) {
     fixture.state.agentHold = true; fixture.state.agentFailure = outcome === "failure";
     await openSession("synthetic-loader-" + outcome, 100);

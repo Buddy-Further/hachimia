@@ -643,10 +643,15 @@
   function toolUpdate(ev) {
     const c = ev && ev.id && TOOL_CARDS.get(ev.id);
     if (c && c.update) c.update(ev);
-    if (typeof noteWrote === "function" && ev?.input) noteWrote(c?.name || displayToolName(ev.name, ev.input), ev.input);
+    if (ev?.input) {
+      const n = c?.name || displayToolName(ev.name, ev.input);
+      if (typeof noteWrote === "function") noteWrote(n, ev.input);
+      if (typeof reviewNoteEdit === "function") reviewNoteEdit(ev.id, n, ev.input);
+    }
   }
   function toolResult(id, ok, text, cancelled, isBgLaunch) {
     if (id) rememberResult(id, ok, text, cancelled, !!isBgLaunch);   // 卡片现在没有、或以后被裁掉重建，结果都还在（#120-4）
+    if (typeof reviewNoteResult === "function") reviewNoteResult(id, ok, !!cancelled);
     const c = TOOL_CARDS.get(id);
     if (c) c.result(ok, text, cancelled, !!isBgLaunch);
   }

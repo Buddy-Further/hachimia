@@ -2431,3 +2431,10 @@
 2431	terminado por {s}
 2432	Esperando respuesta
 2433	Pasos
+2434	Archivos modificados: {n}
+2435	Ver cambios
+2436	Ediciones de esta sesión
+2437	No hay cambios sin confirmar en el árbol de trabajo
+2438	Abrir archivo
+2439	Mostrar la barra de cambios sobre el campo de entrada
+2440	Resume en una barra los archivos modificados en esta sesión; tócala para revisar los cambios línea por línea de cada archivo. Si está desactivada, no se muestra ni se registra nada

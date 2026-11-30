@@ -2434,4 +2434,11 @@ window.I18N_DICT["id"] = {
   "被 {s} 终止": "dihentikan oleh {s}",
   "等待回复": "Menunggu balasan",
   "步骤清单": "Langkah",
+  "已修改 {n} 个文件": "{n} file diubah",
+  "查看改动": "Lihat perubahan",
+  "本次编辑记录": "Catatan edit sesi ini",
+  "当前工作区无未提交改动": "Tidak ada perubahan yang belum di-commit di ruang kerja",
+  "打开文件": "Buka file",
+  "输入框上方显示改动审阅栏": "Tampilkan bilah tinjauan perubahan di atas kolom input",
+  "本会话里改过的文件汇总成一条，点开按文件看逐行改动；关掉后不显示也不记录": "File yang diubah dalam sesi ini diringkas dalam satu bilah; ketuk untuk melihat perubahan baris demi baris per file. Jika dimatikan, tidak ada yang ditampilkan atau dicatat",
 };

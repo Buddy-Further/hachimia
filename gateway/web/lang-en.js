@@ -2472,4 +2472,13 @@ window.I18N_DICT.en = {
   "被 {s} 终止": "killed by {s}",
   "等待回复": "Waiting for reply",
   "步骤清单": "Steps",
+
+  // ── 改动审阅栏（v0.2.4）──
+  "已修改 {n} 个文件": (v) => `${v.n} file${v.n == 1 ? "" : "s"} changed`,
+  "查看改动": "View changes",
+  "本次编辑记录": "This session's edits",
+  "当前工作区无未提交改动": "No uncommitted changes in the working tree",
+  "打开文件": "Open file",
+  "输入框上方显示改动审阅栏": "Show the changes bar above the input",
+  "本会话里改过的文件汇总成一条，点开按文件看逐行改动；关掉后不显示也不记录": "Files changed in this session are summarized in one bar; tap it to review line-by-line changes per file. When off, nothing is shown or recorded.",
 };

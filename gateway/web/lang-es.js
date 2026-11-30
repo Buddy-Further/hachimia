@@ -2434,4 +2434,11 @@ window.I18N_DICT["es"] = {
   "被 {s} 终止": "terminado por {s}",
   "等待回复": "Esperando respuesta",
   "步骤清单": "Pasos",
+  "已修改 {n} 个文件": "Archivos modificados: {n}",
+  "查看改动": "Ver cambios",
+  "本次编辑记录": "Ediciones de esta sesión",
+  "当前工作区无未提交改动": "No hay cambios sin confirmar en el árbol de trabajo",
+  "打开文件": "Abrir archivo",
+  "输入框上方显示改动审阅栏": "Mostrar la barra de cambios sobre el campo de entrada",
+  "本会话里改过的文件汇总成一条，点开按文件看逐行改动；关掉后不显示也不记录": "Resume en una barra los archivos modificados en esta sesión; tócala para revisar los cambios línea por línea de cada archivo. Si está desactivada, no se muestra ni se registra nada",
 };

@@ -830,6 +830,7 @@
       tool(id, name, input) {
         const dName = typeof displayToolName === "function" ? displayToolName(name, input) : name;
         noteWrote(dName, input);            // 回复里只写文件名也能点（见 01-core.js 的 WROTE）
+        if (typeof reviewNoteEdit === "function") reviewNoteEdit(id, dName, input);   // 输入框上方的改动审阅栏（05b-review.js）
         if (live) { pendTools.add(id); cardTools.add(id); phClear(); }     // 工具卡出来了，参数写完，接下来是工具在跑
         let g = last;
         if (!inGroup()) {
