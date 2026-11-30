@@ -121,6 +121,7 @@ html.tb-still #tb-tools,html.tb-still #tb-tools *,html.tb-still #btn-more path{t
 #sub-title:empty::before{content:"\200b"}
 #sub-title.ok{color:var(--ok)} #sub-title.err{color:var(--err)} #sub-title.warn{color:var(--warn)}
 #sub-title.err,#sub-title.warn{min-width:min(45%,10em)}
+html:not(.pg-on) #sub-title:not(.err):not(.warn):has(+ #sub-ctx:not(.hidden)){flex:0 0 auto;max-width:50%}
 #sub-ctx{flex:0 2 auto;min-width:0;border:0;background:none;padding:0;margin:0;font:inherit;font-size:11.5px;color:var(--fg3);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 #sub-ctx::before{content:"·";margin:0 5px;color:var(--fg3)}
 #sub-title:empty + #sub-ctx::before{content:none}
@@ -128,7 +129,8 @@ html.tb-still #tb-tools,html.tb-still #tb-tools *,html.tb-still #btn-more path{t
 #sub-ctx.warn,#sub-ctx.q-warm{color:var(--warn);font-weight:500}
 #sub-ctx.danger,#sub-ctx.q-hot{color:var(--err);font-weight:600}
 @media (max-width:420px){
-  #sub-row{flex-wrap:wrap;column-gap:4px;row-gap:1px}
+  #sub-row{flex-wrap:nowrap}
+  #sub-row:has(> #sub-title:is(.err,.warn)){flex-wrap:wrap;column-gap:4px;row-gap:1px}
   #sub-title{max-width:100%}
   #sub-title.err,#sub-title.warn{flex:1 1 100%;min-width:0}
   #sub-ctx{flex:0 1 auto;max-width:100%}

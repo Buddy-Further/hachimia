@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { CFG, PATHS, PREFIX, glibcEnv, log, tz } from "./config.mjs";
+import { CFG, LAST_LANG, PATHS, PREFIX, glibcEnv, log, tz } from "./config.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { PROVIDER, keyOf } from "./providers.mjs";
 import { cachedModels } from "./models.mjs";
@@ -454,6 +454,149 @@ export function syncAgySettings(p = PROVIDER, key = keyOf(p)) {
     }
   }
   return { file, isApiKey };
+}
+
+// ── 按界面语言同步 agy 工具说明规则插件（~/.gemini/config/plugins/hachimia-tool-summary）──
+// agy 内置 run_command 工具的 toolSummary 字段描述默认是英文；通过 agy 原生全局插件发现目录
+// （~/.gemini/config/plugins/）随当前界面语言同步一条轻量规则，让手机端/新装设备也能开箱显示中文等本地化步骤说明。
+// 安全与边界：
+//   · 只写由内置白名单映射生成的静态规则文本，绝不拼入用户输入
+//   · 逐级检查 lstat，绝不跟随软链；只修改/清理带 managedBy:"hachimia" 标记的自管目录
+//   · 英文界面移除自管插件（沿用 agy 原生英文摘要，零额外上下文开销）
+//   · 简体中文界面若用户已手动装有 zh-tool-summary 插件，跳过重复生成避免双份规则
+const TOOL_SUMMARY_RULES = {
+  zh: `## 工具说明（toolSummary 等）的写法
+- 用中文写，简短，动词开头。
+- 保留英文：产品名和工具名（git、npm、APK、Chromium 等）、文件名、路径、命令、代码标识符（如 \`style.css\`、\`--fg3\`）。
+- 翻成中文：动作和描述（查找、运行、修改、检查、打包等）。
+- 中英文之间加一个空格。
+
+示例：
+- 查找界面截图
+- 运行前端测试
+- 修改 style.css 的工具行样式
+- 重新打包 APK（targetSdk 36）
+- 提交改动到 git
+`,
+  "zh-Hant": `## 工具說明（toolSummary 等）的寫法
+- 用繁體中文寫，簡短，動詞開頭。
+- 保留英文：產品名與工具名（git、npm、APK、Chromium 等）、檔名、路徑、指令、程式碼識別符（如 \`style.css\`、\`--fg3\`）。
+- 翻成中文：動作與描述（尋找、執行、修改、檢查、打包等）。
+- 中英文之間加一個空格。
+
+範例：
+- 尋找介面截圖
+- 執行前端測試
+- 修改 style.css 的工具列樣式
+- 重新打包 APK（targetSdk 36）
+- 提交改動到 git
+`,
+  ja: `## ツール説明（toolSummary など）の書き方
+- 簡潔な日本語で書き、行動がすぐ分かる表現にする。
+- 製品名・ツール名（git、npm、APK、Chromium など）、ファイル名、パス、コマンド、コード識別子（\`style.css\`、\`--fg3\` など）は英語のまま残す。
+- 動作や説明は日本語にする（検索、実行、修正、確認、ビルドなど）。
+`,
+  ko: `## 도구 설명(toolSummary 등) 작성 규칙
+- 간결한 한국어로 작성한다.
+- 제품명/도구명(git, npm, APK, Chromium 등), 파일명, 경로, 명령어, 코드 식별자(\`style.css\`, \`--fg3\` 등)는 영어를 유지한다.
+- 동작과 설명은 한국어로 작성한다(검색, 실행, 수정, 확인, 빌드 등).
+`,
+  fr: `## Rédaction des résumés d'outils (toolSummary, etc.)
+- Rédiger en français concis, en commençant par un verbe à l'infinitif.
+- Conserver en anglais : noms de produits/outils (git, npm, APK, Chromium…), noms de fichiers, chemins, commandes et identifiants de code (\`style.css\`, \`--fg3\`).
+- Traduire l'action et la description en français (vérifier, exécuter, modifier, compiler…).
+`,
+  es: `## Redacción de resúmenes de herramientas (toolSummary, etc.)
+- Escribir en español breve, empezando por un verbo en infinitivo.
+- Mantener en inglés: nombres de productos/herramientas (git, npm, APK, Chromium…), nombres de archivos, rutas, comandos e identificadores de código (\`style.css\`, \`--fg3\`).
+- Traducir la acción y la descripción al español (buscar, ejecutar, modificar, comprobar, compilar…).
+`,
+  ru: `## Оформление описаний инструментов (toolSummary и др.)
+- Писать кратко на русском языке, начиная с действия.
+- Оставлять на английском: названия продуктов и инструментов (git, npm, APK, Chromium и др.), имена файлов, пути, команды и идентификаторы кода (\`style.css\`, \`--fg3\`).
+- Переводить на русский само действие и описание (поиск, запуск, изменение, проверка, сборка и др.).
+`,
+  id: `## Penulisan ringkasan alat (toolSummary, dll.)
+- Tulis singkat dalam bahasa Indonesia, diawali kata kerja.
+- Pertahankan bahasa Inggris untuk nama produk/alat (git, npm, APK, Chromium, dll.), nama file, path, perintah, dan identifier kode (\`style.css\`, \`--fg3\`).
+- Terjemahkan aksi dan deskripsi ke bahasa Indonesia (cari, jalankan, ubah, periksa, bangun, dll.).
+`,
+  ar: `## كتابة ملخصات الأدوات (toolSummary وغيرها)
+- اكتب وصفًا موجزًا باللغة العربية يبدأ بفعل أو مصدر واضح.
+- أبقِ أسماء المنتجات والأدوات (git وnpm وAPK وChromium وغيرها) وأسماء الملفات والمسارات والأوامر ومعرّفات الشيفرة (\`style.css\` و\`--fg3\`) بالإنجليزية.
+- اكتب الإجراء والوصف بالعربية (فحص، تشغيل، تعديل، بحث، بناء، إلخ).
+`,
+};
+const TOOL_SUMMARY_PLUGIN_JSON = JSON.stringify({
+  name: "hachimia-tool-summary",
+  displayName: "hachimia Tool Summary Language",
+  description: "Aligns short tool call summaries (toolSummary, etc.) with the active hachimia UI language.",
+  managedBy: "hachimia",
+}, null, 2) + "\n";
+
+function normToolSummaryLang(lang) {
+  const s = String(lang || "zh").trim();
+  if (!s || /^en(?:-|$)/i.test(s)) return null;
+  if (/^zh-(?:hant|tw|hk|mo)$/i.test(s)) return "zh-Hant";
+  if (/^zh(?:-|$)/i.test(s)) return "zh";
+  const base = s.split("-")[0].toLowerCase();
+  return Object.prototype.hasOwnProperty.call(TOOL_SUMMARY_RULES, base) ? base : null;
+}
+
+export function syncAgyToolSummary(lang = LAST_LANG, home = CFG.home) {
+  const code = normToolSummaryLang(lang);
+  const isSymlink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
+  const gDir = path.join(home, ".gemini");
+  const cfgDir = path.join(gDir, "config");
+  const pluginsDir = path.join(cfgDir, "plugins");
+  const pluginDir = path.join(pluginsDir, "hachimia-tool-summary");
+  const rulesDir = path.join(pluginDir, "rules");
+  const pjPath = path.join(pluginDir, "plugin.json");
+  const mdPath = path.join(rulesDir, "AGENTS.md");
+  try {
+    for (const p of [gDir, cfgDir, pluginsDir, pluginDir, rulesDir, pjPath, mdPath]) {
+      if (isSymlink(p)) return { lang: code || "en", skipped: "symlink" };
+    }
+    const exists = fs.existsSync(pluginDir);
+    if (exists) {
+      let managed = false;
+      try {
+        const j = JSON.parse(fs.readFileSync(pjPath, "utf8"));
+        managed = !!(j && typeof j === "object" && j.managedBy === "hachimia");
+      } catch {}
+      if (!managed) return { lang: code || "en", skipped: "unmanaged" };
+    }
+    // 简体中文界面且用户已装自己的 zh-tool-summary 插件时，不叠写重复规则
+    const userZhMd = path.join(pluginsDir, "zh-tool-summary", "rules", "AGENTS.md");
+    const hasUserZh = code === "zh" && !isSymlink(path.join(pluginsDir, "zh-tool-summary"))
+      && !isSymlink(path.join(pluginsDir, "zh-tool-summary", "rules"))
+      && !isSymlink(userZhMd) && fs.existsSync(userZhMd);
+    if (!code || hasUserZh) {
+      if (exists) {
+        fs.rmSync(pluginDir, { recursive: true, force: true });
+        return { lang: code || "en", removed: true, ...(hasUserZh ? { skipped: "user-zh-plugin" } : {}) };
+      }
+      return { lang: code || "en", changed: false, ...(hasUserZh ? { skipped: "user-zh-plugin" } : {}) };
+    }
+    const wantMd = TOOL_SUMMARY_RULES[code];
+    let curPj = "", curMd = "";
+    try { curPj = fs.readFileSync(pjPath, "utf8"); } catch {}
+    try { curMd = fs.readFileSync(mdPath, "utf8"); } catch {}
+    if (curPj === TOOL_SUMMARY_PLUGIN_JSON && curMd === wantMd) {
+      return { lang: code, changed: false, file: mdPath };
+    }
+    fs.mkdirSync(rulesDir, { recursive: true });
+    if (curPj !== TOOL_SUMMARY_PLUGIN_JSON && !writeAtomic(pjPath, TOOL_SUMMARY_PLUGIN_JSON)) {
+      return { lang: code, error: "write plugin.json failed" };
+    }
+    if (curMd !== wantMd && !writeAtomic(mdPath, wantMd)) {
+      return { lang: code, error: "write AGENTS.md failed" };
+    }
+    return { lang: code, changed: true, file: mdPath };
+  } catch (e) {
+    log(`[agy] 同步工具说明插件失败: ${e.message}`);
+    return { lang: code || "en", error: e.message };
+  }
 }
 
 // ── targetSdk ≥ 29「经加载器」模式下给 Go 二进制（agy）准备的可执行跳板目录 ──────────

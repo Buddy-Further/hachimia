@@ -347,8 +347,10 @@ test("Wave D (P2-34 ~ P2-37 / P3-08 ~ P3-09): 窄屏排版、RTL 镜像、键盘
   const src01 = read("app/01-core.js");
   const layoutSrc = read("layout.js");
 
-  // P2-34: 360px 窄屏 #sub-row 折行保护报错态 + .sheet-tile 断词不溢出
-  assert.match(css, /@media \(max-width:420px\)\{[\s\S]*?#sub-row\{[^}]*flex-wrap:wrap/);
+  // P2-34: 360px 窄屏 #sub-row 常态（含生成中）严格单行不折成三行，仅报错/警告态折行保护，且 .sheet-tile 断词不溢出
+  assert.match(css, /@media \(max-width:420px\)\{[\s\S]*?#sub-row\{flex-wrap:nowrap\}/);
+  assert.match(css, /@media \(max-width:420px\)\{[\s\S]*?#sub-row:has\(> #sub-title:is\(\.err,\.warn\)\)\{flex-wrap:wrap/);
+  assert.match(css, /html:not\(\.pg-on\) #sub-title:not\(\.err\):not\(\.warn\):has\(\+ #sub-ctx:not\(\.hidden\)\)\{flex:0 0 auto;max-width:50%\}/);
   assert.match(css, /#sub-title\.err,#sub-title\.warn\{[^}]*min-width:/);
   assert.match(css, /#sheet \.sheet-tile\{[^}]*min-width:0[^}]*overflow-wrap:anywhere[^}]*word-break:break-word[^}]*hyphens:auto/);
   assert.match(css, /#sheet \.sheet-tile span\{[^}]*overflow-wrap:anywhere[^}]*word-break:break-word[^}]*hyphens:auto/);

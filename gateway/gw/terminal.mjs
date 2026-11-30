@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { CFG, HERE, PATHS, PREFIX, log, tz } from "./config.mjs";
-import { ensureShell, killTree, syncAgySettings, termKeyFile, toolEnv } from "./claude.mjs";
+import { CFG, HERE, LAST_LANG, PATHS, PREFIX, log, tz } from "./config.mjs";
+import { ensureShell, killTree, syncAgySettings, syncAgyToolSummary, termKeyFile, toolEnv } from "./claude.mjs";
 import { PROVIDER, keyOf } from "./providers.mjs";
 import { NEXT, readBody, readJsonObj, sendJson } from "./http.mjs";
 
@@ -81,7 +81,9 @@ function ptyCommand() {
  *  需在真机上切 gemini-key、不发消息、开终端跑 `agy models` 核对。 */
 export function syncTermAgySettings(p = PROVIDER, key = keyOf(p)) {
   try {
-    return syncAgySettings(p, key);
+    const r = syncAgySettings(p, key);
+    syncAgyToolSummary(LAST_LANG);
+    return r;
   } catch (e) {
     log(`[term] 同步 agy 设置失败（终端按旧配置跑）：${e.message}`);
     return { error: String(e?.message || e) };

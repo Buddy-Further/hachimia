@@ -38,12 +38,12 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { CFG, PATHS, PREFIX, log, reqLang } from "./gw/config.mjs";
+import { CFG, LAST_LANG, PATHS, PREFIX, log, reqLang } from "./gw/config.mjs";
 import { SETTINGS, routeSettings, saveSettings } from "./gw/settings.mjs";
 import { API_KEY, PROVIDER, routeProviders } from "./gw/providers.mjs";
 import { fetchModels, normEffort, routeModels } from "./gw/models.mjs";
 import { listSessions, routeSessions } from "./gw/sessions.mjs";
-import { killTree, reapOrphans, routeClaude } from "./gw/claude.mjs";
+import { killTree, reapOrphans, routeClaude, syncAgyToolSummary } from "./gw/claude.mjs";
 import { expireTrash, recoverTrash } from "./gw/sessionops.mjs";
 import { routeCaps, builtinCommands } from "./gw/caps.mjs";
 import { NEXT, sendJson, serveStatic } from "./gw/http.mjs";
@@ -219,6 +219,7 @@ server.listen(CFG.port, "127.0.0.1", () => {
   deferBoot(1500, () => {
     log(`  历史会话 ${listSessions(500).length} 个`);
     try { reapOrphans(); } catch (e) { log("孤儿进程清理失败: " + e.message); }
+    try { syncAgyToolSummary(LAST_LANG); } catch (e) { log("同步工具说明插件失败: " + e.message); }
   });
   deferBoot(1800, () => {
     // 上次被结束时留下的隐藏临时文件（原子写换名前、导入没导完、上传没传完）：清掉一小时前的（FIND-016）

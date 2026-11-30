@@ -4,7 +4,7 @@ import { CFG, LAST_LANG, PATHS, log, tr, tz, permModeAction } from "./config.mjs
 import { SETTINGS, capList, settingsDiskCheck } from "./settings-store.mjs";
 import { PERM_MODES, PROVIDER, acpAuthType, hasAcpKeyChannel, isLegacyRetiredProvider, keyOf, noteTokenDelta, providerById, providersDiskCheck } from "./providers.mjs";
 import { compactLineOf, defaultAcpCompactLine, effectiveAutoCompact, effortLevelsOf, fetchModels, learnWindow, modelsCached, normEffort } from "./models.mjs";
-import { agyEnv, currentModelInfo, safeMode, safeModePerm, syncAgySettings } from "./claude.mjs";
+import { agyEnv, currentModelInfo, safeMode, safeModePerm, syncAgySettings, syncAgyToolSummary } from "./claude.mjs";
 import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpToolAllowed, isAcpToolDisallowed, runAcpTurn, stopAcpBgTask } from "./acp.mjs";
 import { refreshAgyQuotaSoon } from "./login.mjs";
 import { expandCustomCommand } from "./commands.mjs";
@@ -614,6 +614,7 @@ export async function startRun(item) {
     CCAPP_RUN_ID: String(run.id),
     CCAPP_GW_PORT: String(CFG.port),
     CCAPP_GW_PID: String(process.pid),
+    CCAPP_UI_LANG: LAST_LANG,
     ...((run.privTok = privToken(run)) ? { CCAPP_PRIV_SESS: run.privTok } : {}),
   };
   // C-01 + W3-F4：非内部唤醒的用户输入先经 neutralizeMarkers 脱敏；自定义常用指令（commands/*.md）展开后视为普通自然语言提示词，
@@ -719,7 +720,11 @@ export async function startRun(item) {
     addDirs: addDirsList,
     extraEnv: P.extraEnv || null,
     extraModels: P.extraModels || null,
-    syncSettings: () => syncAgySettings(P, KEY),
+    syncSettings: () => {
+      const r = syncAgySettings(P, KEY);
+      syncAgyToolSummary(LAST_LANG);
+      return r;
+    },
     disallowedTools: disallowed,
     allowedTools: allowed,
     run,
