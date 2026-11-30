@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { CFG } from "../gw/config.mjs";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 import {
   closeAllAcpClients,
   killAcpChild,
@@ -272,7 +273,7 @@ test("scanAcpTaskLogs 过滤陈旧日志并按任务号排序", () => {
 });
 
 test("前端 02-chat-view.js、03-perm-status.js 与 04-session-flow.js 后台任务可观测性及跨轮收口契约完备", () => {
-  const cv = fs.readFileSync(path.join(process.cwd(), "gateway/web/app/02-chat-view.js"), "utf8");
+  const cv = chatViewSrc();
   const ps = fs.readFileSync(path.join(process.cwd(), "gateway/web/app/03-perm-status.js"), "utf8");
   const sf = fs.readFileSync(path.join(process.cwd(), "gateway/web/app/04-session-flow.js"), "utf8");
   assert.match(cv, /isBgShellResult/);

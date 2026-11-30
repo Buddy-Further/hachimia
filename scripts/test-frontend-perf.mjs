@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Optional: node scripts/test-frontend-perf.mjs. Node built-ins + an installed Chromium only.
 // Synthetic APIs and workbooks, no gateway/user config/model traffic. GPU off; not WebView/IME acceptance.
-// PASS 只代表结构验收 + 一条宽松性能门槛（openMs < 5000ms），不是真机的流畅度/帧率/GPU/输入法结论。
+// PASS 只代表结构验收 + 几条宽松性能门槛（openMs < 5000ms；v0.2.3 起加 760 步历史打开 < 300ms、流式吐字 tick p95 < 20ms），不是真机的流畅度/帧率/GPU/输入法结论。
 // Synthetic APIs and workbooks, no gateway/user config/model traffic. GPU off; not WebView/IME acceptance.
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -12,6 +12,8 @@ import { once } from "node:events";
 import { startFrontendPerfServer } from "../gateway/tests/fixtures/frontend-perf-server.mjs";
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// 性能预算（v0.2.3）：门槛按本机无头 Chromium 基线留余量；更慢的机器可用环境变量放宽
+const BUDGET = { openMs: +process.env.PERF_OPEN_MS || 300, tickP95: +process.env.PERF_TICK_P95_MS || 20 };
 async function until(fn, label, timeout = 15000) {
   const end = Date.now() + timeout; let value;
   while (Date.now() < end) { value = await fn(); if (value) return value; await sleep(40); }
@@ -72,7 +74,7 @@ async function navigate(url) {
   await cdp.call("Page.navigate", { url });
   await until(() => loads > before, "fixture page load");
 }
-const check = (name, value, detail = {}) => { assert.ok(value, name + " " + JSON.stringify(detail)); checks.push({ name, ...detail }); console.log("PASS " + name); };
+const check = (name, value, detail = {}) => { assert.ok(value, name + " " + JSON.stringify(detail)); checks.push({ name, ...detail }); console.log("PASS " + name + (detail.budget ? " " + JSON.stringify(detail) : "")); };
 const evaluate = fn => cdp.eval("(" + fn.toString() + ")()");
 const click = selector => cdp.eval("document.querySelector(" + JSON.stringify(selector) + ").click()");
 async function openSession(sid, expected) {
@@ -131,7 +133,10 @@ try {
   const booted = await cdp.eval("!!(window.__cc?.srv.connected && __cc.state.sessions.length)");
   check("real app boots using only synthetic loopback APIs", booted && blocked.length === 0, { chromium: await cdp.eval("navigator.userAgent.match(/Chrome\\/([\\d.]+)/)?.[1]"), blocked });
 
-  await openSession("synthetic-tools", 760);
+  // v0.2.3 性能预算：打开 760 步历史（含回环取数）到折叠组标题出来的耗时。无头 Chromium、关 GPU，只防结构性回退（如 O(N²) 摘要），不代表真机帧率
+  const open760 = await cdp.eval(`new Promise(res => { const at = performance.now(); __cc.openSession("synthetic-tools");
+    const poll = () => { const h = document.querySelector("#hist .tg-head"); if (h && h.textContent.includes("760")) res(performance.now() - at); else setTimeout(poll, 2); }; poll(); })`);
+  check(`760-step history opens within ${BUDGET.openMs}ms`, open760 < BUDGET.openMs, { budget: true, openMs: Math.round(open760) });
   check("760-step folded group creates no full card tree", await cdp.eval("document.querySelectorAll('#hist .tool').length <= 1"));
   await click("#hist .tg-head");
   const history = await evaluate(() => {
@@ -181,6 +186,29 @@ try {
     return { parked, visible, released: !parent.isConnected };
   });
   check("late nested failure remounts a parked parent and dismissing it releases the page exception", lateChild.parked && lateChild.visible && lateChild.released, lateChild);
+
+  // v0.2.3 性能预算：长回答流式吐字时，每个 33ms 吐字 tick（TextBlock 的 setTimeout）自身耗时。
+  // 正文边到边冻结、只重渲染尾巴 —— 回答再长 tick 也该是常数级；p95 超了多半是有人把整段重渲染搬回了热路径
+  const stream = await evaluate(() => new Promise(resolve => {
+    const real = window.setTimeout, ticks = [];
+    window.setTimeout = function (fn, ms, ...rest) {
+      if (ms === 33 && typeof fn === "function") { const f = fn; fn = function (...a) { const at = performance.now(); try { return f.apply(this, a); } finally { ticks.push(performance.now() - at); } }; }
+      return real.call(window, fn, ms, ...rest);
+    };
+    const para = i => `第 ${i} 段：**流式**正文和 \`inline code\`，再来一句长一点的中文描述用来撑开行宽，看看换行与冻结。\n\n- 列表项 ${i}\n  - 嵌套项\n\n`;
+    const code = "```js\n" + "const x = 1; // comment\n".repeat(20) + "```\n\n";
+    let i = 0;
+    const push = () => {
+      if (i < 240) { __cc.bus({ type: "text_delta", runId: "synthetic-run", text: i % 30 === 29 ? code : para(i) }); i++; real(push, 16); return; }
+      real(() => {
+        window.setTimeout = real;
+        const s = ticks.slice().sort((a, b) => a - b), q = p => +(s[Math.min(s.length - 1, Math.floor(s.length * p))] || 0).toFixed(2);
+        resolve({ ticks: s.length, p50: q(0.5), p95: q(0.95), max: +(s.at(-1) || 0).toFixed(2), chars: [...document.querySelectorAll("#live .txt")].at(-1)?.textContent.length || 0 });
+      }, 1500);
+    };
+    push();
+  }));
+  check(`streaming tick p95 stays under ${BUDGET.tickP95}ms on a long answer`, stream.ticks > 20 && stream.p95 < BUDGET.tickP95, { budget: true, ...stream });
 
   for (const outcome of ["success", "failure"]) {
     fixture.state.agentHold = true; fixture.state.agentFailure = outcome === "failure";

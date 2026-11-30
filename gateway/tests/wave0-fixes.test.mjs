@@ -18,6 +18,7 @@ import { routeRun } from "../gw/run.mjs";
 import { RUNS } from "../gw/runs.mjs";
 import { NEXT } from "../gw/http.mjs";
 import { registryFlockFixture } from "./fixtures/registry-flock.mjs";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const readWeb = (rel) => fs.readFileSync(new URL("../web/" + rel, import.meta.url), "utf8");
 const cut = (text, start, end) => {
@@ -40,7 +41,7 @@ test("2.3: resolveAcpToolName 不允许带参数的 run_command title 绕过 acp
 });
 
 test("6.2: 03-perm-status.js PermCard / permDone / renderPermBar 一致使用 permToolLabel", () => {
-  const chatSrc = readWeb("app/02-chat-view.js");
+  const chatSrc = chatViewSrc();
   const permSrc = readWeb("app/03-perm-status.js");
   const toolsBlock = cut(chatSrc, "  function summarizeTool(", "  /** 收着的子代理");
   const permBlock = cut(permSrc, "  const permToolLabel =", "  // 卡片里已经勾的")
@@ -306,7 +307,7 @@ rl.on("line", (l) => {
 
 test("6.5 / 6.6 / 6.7: 归一化工具名、noteWrote 路径字段、ToolBlock.subLazy 与 12-model-caps 集合", () => {
   const coreSrc = readWeb("app/01-core.js");
-  const chatSrc = readWeb("app/02-chat-view.js");
+  const chatSrc = chatViewSrc();
   const capsSrc = readWeb("app/12-model-caps.js");
 
   // 6.6: noteWrote 支持 AbsolutePath / path 与 ACP 原始工具名（独立沙箱和联动沙箱都测）

@@ -7,9 +7,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const read = (p) => fs.readFileSync(new URL(`../web/${p}`, import.meta.url), "utf8");
-const src02 = read("app/02-chat-view.js");
+const src02 = chatViewSrc();
 const src05 = read("app/05-composer.js");
 
 const slice = (text, start, end) => {

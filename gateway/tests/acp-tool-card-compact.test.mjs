@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import { resolveAcpToolName, translateAcpUpdate } from "../gw/acp.mjs";
 import { permView } from "../gw/queue.mjs";
 import { pathWatch } from "../gw/pathnote.mjs";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const readWeb = (rel) => fs.readFileSync(new URL("../web/" + rel, import.meta.url), "utf8");
 
@@ -106,7 +107,7 @@ test("translateAcpUpdate 对命令行 title 发射简短 tool_use.name 并在补
 });
 
 test("前端 displayToolName 与 summarizeTool 兼容历史长命令、TargetFile、PascalCase 与单行化摘要", () => {
-  const src = readWeb("app/02-chat-view.js");
+  const src = chatViewSrc();
   const a = src.indexOf("  function summarizeTool(");
   const b = src.indexOf("  /** 收着的子代理", a);
   assert.ok(a >= 0 && b > a);
@@ -146,7 +147,7 @@ test("权限卡、底部权限条、子代理步骤与 style.css 同步单行省
   const agSrc = readWeb("app/03b-agents.js");
   assert.match(agSrc, /displayToolName\(name, input\)/);
 
-  const chatSrc = readWeb("app/02-chat-view.js");
+  const chatSrc = chatViewSrc();
   assert.match(chatSrc, /card\.querySelector\("\.tool-open"\)/);
   assert.match(chatSrc, /typeof noteWrote === "function"/);
 

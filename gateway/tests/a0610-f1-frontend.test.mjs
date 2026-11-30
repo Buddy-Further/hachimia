@@ -5,10 +5,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const read = (p) => fs.readFileSync(new URL(`../web/${p}`, import.meta.url), "utf8");
 const src01 = read("app/01-core.js");
-const src02 = read("app/02-chat-view.js");
+const src02 = chatViewSrc();
 const src03 = read("app/03-perm-status.js");
 const src04 = read("app/04-session-flow.js");
 const src05 = read("app/05-composer.js");

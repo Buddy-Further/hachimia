@@ -4,9 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 // 02-chat-view.js 里真实的结果表代码，单独拿出来跑
-const chatSrc = fs.readFileSync(new URL("../web/app/02-chat-view.js", import.meta.url), "utf8");
+const chatSrc = chatViewSrc();
 const take = (text, start, end) => { const i = text.indexOf(start), j = text.indexOf(end, i); assert.ok(i >= 0 && j > i, start); return text.slice(i, j); };
 function results() {
   const box = { Map, String };

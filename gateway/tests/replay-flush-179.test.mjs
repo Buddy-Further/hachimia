@@ -5,11 +5,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const read = (f) => fs.readFileSync(new URL("../web/app/" + f, import.meta.url), "utf8");
 const take = (src, a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); assert.ok(i >= 0 && j > i, a); return src.slice(i, j); };
 const scroll = take(read("01-core.js"), "  function scrollDown(force)", "  function relTime(");
-const block = take(read("02-chat-view.js"), "  function TextBlock(", "  function ThinkBlock(");
+const block = take(chatViewSrc(), "  function TextBlock(", "  function ThinkBlock(");
 const ending = take(read("04-session-flow.js"), "  function endReplay()", "  function updateCtx(");
 
 function run(n, { touch = false } = {}) {

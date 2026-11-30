@@ -3,9 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const readWeb = (rel) => fs.readFileSync(new URL("../web/" + rel, import.meta.url), "utf8");
-const src = readWeb("app/02-chat-view.js");
+const src = chatViewSrc();
 const core = readWeb("app/01-core.js");
 const viewer = readWeb("app/16-viewer-git.js");
 const css = readWeb("style.css");

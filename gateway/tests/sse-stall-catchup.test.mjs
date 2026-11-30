@@ -8,6 +8,7 @@ import net from "node:net";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const { BOOT, routeBus, publish } = await import("../gw/bus.mjs");
 const { runEmit, flushPend, snapshot } = await import("../gw/queue.mjs");
@@ -16,7 +17,7 @@ const { RUNS } = await import("../gw/runs.mjs");
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.join(HERE, "..", "web", "app");
 const src01 = fs.readFileSync(path.join(APP_DIR, "01-core.js"), "utf8");
-const src02 = fs.readFileSync(path.join(APP_DIR, "02-chat-view.js"), "utf8");
+const src02 = chatViewSrc();
 const src04 = fs.readFileSync(path.join(APP_DIR, "04-session-flow.js"), "utf8");
 
 const cut = (src, from, to) => {

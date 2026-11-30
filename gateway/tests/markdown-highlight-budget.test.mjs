@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const web = process.env.CCAPP_TEST_WEB || fileURLToPath(new URL("../web/", import.meta.url));
 const core = fs.readFileSync(path.join(web, "app/01-core.js"), "utf8");
@@ -107,7 +108,7 @@ test("lazy highlighting skips code removed by a later tail paint", async () => {
 });
 
 test("live tail invokes the streaming rather than final budget", () => {
-  const chat = fs.readFileSync(path.join(web, "app/02-chat-view.js"), "utf8");
+  const chat = chatViewSrc();
   assert.match(chat, /enhanceMd\(tail, true\)/);
   assert.ok(core.includes("window.hljs.highlight(text, { language: lang, ignoreIllegals: true })"));
 });

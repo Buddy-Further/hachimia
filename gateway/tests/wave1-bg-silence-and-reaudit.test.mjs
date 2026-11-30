@@ -23,6 +23,7 @@ import { _setSealed } from "../gw/edition.mjs";
 import { memoryDir, sealMemoryCheck } from "../gw/seal.mjs";
 import { tasksOf } from "../gw/tasks.mjs";
 import { _ucReset, ucAfterRun, ucAppBegin, ucAppWrote, ucBeforeRun, ucKeep, ucPending } from "../gw/userconf.mjs";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const GW = path.join(TESTS_DIR, "..", "gw");
@@ -316,7 +317,7 @@ rl.on("line", (line) => {
 // ── 3. 专项 1 前端四态隔离 + phase:bg + isAsyncAgentResult + LazyCard.update VM 行为测试 ──
 test("专项1前端：不可观测子代理显示「已用」而非「静默」，daemon/monitor 不触发橙色 .slow，空回执子代理保持 run", () => {
   const psSrc = fs.readFileSync(path.join(WEB_APP, "03-perm-status.js"), "utf8");
-  const cvSrc = fs.readFileSync(path.join(WEB_APP, "02-chat-view.js"), "utf8");
+  const cvSrc = chatViewSrc();
 
   // 验证 03-perm-status.js bgMeta 逻辑（真实 VM 执行）
   const bgMetaBody = psSrc.slice(psSrc.indexOf("const bgMeta = (x) => {"), psSrc.indexOf("// 后台任务：只有一个时"));

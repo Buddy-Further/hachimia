@@ -3,13 +3,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const read = (f) => fs.readFileSync(new URL("../web/app/" + f, import.meta.url), "utf8");
 const take = (src, start, end) => { const a = src.indexOf(start), b = src.indexOf(end, a); assert.ok(a >= 0 && b > a, start); return src.slice(a, b); };
 
 test("Bash 带说明：标题是说明；没说明照旧是命令；别的工具不受影响", () => {
   const box = {};
-  vm.runInNewContext(take(read("02-chat-view.js"), "  function summarizeTool(", "  /** 收着的子代理") + "\nglobalThis.f = summarizeTool;", box);
+  vm.runInNewContext(take(chatViewSrc(), "  function summarizeTool(", "  /** 收着的子代理") + "\nglobalThis.f = summarizeTool;", box);
   assert.equal(box.f("Bash", { command: "cd $TMPDIR/pcap; for p in …", description: "停止抓包并统计目的地址" }), "停止抓包并统计目的地址");
   assert.equal(box.f("Bash", { command: "ls -la" }), "ls -la");
   assert.equal(box.f("Bash", { command: "ls", description: "  " }), "ls");

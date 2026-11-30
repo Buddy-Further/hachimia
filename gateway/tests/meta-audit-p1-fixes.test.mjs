@@ -13,6 +13,7 @@ import { systemPrompt, trimUtf8Bytes, userPrompt } from "../gw/autotitle.mjs";
 import { syncAgySettings } from "../gw/claude.mjs";
 import { checkSession, checkSessionAsync, sealSession, sessionAnchor } from "../gw/integrity.mjs";
 import { UC_SEALED, _ucReset, ucKeep, ucPending, ucRevert } from "../gw/userconf.mjs";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -74,7 +75,7 @@ test("P0 #1：resolveAcpToolName 与 acpToGuardInput 不丢 ReplacementChunks，
 
 test("P0 #1 + P1 #8：前端真实执行 displayToolName / baseToolName / summarizeTool / permPreview / permActions / noteWrote", () => {
   const core = read("gateway/web/app/01-core.js");
-  const chat = read("gateway/web/app/02-chat-view.js");
+  const chat = chatViewSrc();
   const perm = read("gateway/web/app/03-perm-status.js");
 
   const sliceBetween = (src, startMarker, endMarker) => {

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const read = (p) => fs.readFileSync(new URL(`../web/${p}`, import.meta.url), "utf8");
@@ -299,7 +300,7 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.match(css, /@media \(hover:hover\)\{\s*\.tg-head:hover/);
   assert.doesNotMatch(css, /html\[data-skin="shise"\] :is\(\.tool,\.agc\)\{[^}]*border-radius:16px/);
   //     (b) 折叠态路径前缀剥离（02-chat-view.js）：实测工作区、/data/data 与 /data/user/0 别名、home ~/ 与 >90 字符长路径还原
-  const src02 = fs.readFileSync(new URL("../web/app/02-chat-view.js", import.meta.url), "utf8");
+  const src02 = chatViewSrc();
   assert.match(src02, /function shortToolArg\(s\)/);
   assert.match(src02, /function toolArgDisplay\(name, input, summary\)/);
   const a02 = src02.indexOf("  function shortToolArg(");

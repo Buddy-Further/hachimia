@@ -4,12 +4,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const read = (f) => fs.readFileSync(new URL("../web/app/" + f, import.meta.url), "utf8");
 const take = (src, start, end) => { const a = src.indexOf(start), b = src.indexOf(end, a); assert.ok(a >= 0 && b > a, start); return src.slice(a, b); };
 
 function splitFn() {
-  const chat = read("02-chat-view.js");
+  const chat = chatViewSrc();
   const box = { console };
   vm.runInNewContext(take(chat, "  function safeSplit(s, from)", "  // 匀速吐字") + "\nglobalThis.safeSplit = safeSplit;", box);
   return box.safeSplit;

@@ -12,6 +12,7 @@ import { imageRefs } from "../gw/inlineimg.mjs";
 import { transcriptItems } from "../gw/transcript.mjs";
 import { routeUsage } from "../gw/usage.mjs";
 import { QUEUE, laneOfItem } from "../gw/queue.mjs";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../..");
@@ -63,7 +64,7 @@ test("C-08.4: 后台池 acpBg 徽标/视口保护 + ACP noteWrote + 子代理卡
   assert.match(core, /input\.Path\s*\|\|\s*input\.TargetFile/);
   assert.match(core, /var SC\s*=\s*\{[^}]*openSeq:\s*0/);
 
-  const chat = readRepo("gateway/web/app/02-chat-view.js");
+  const chat = chatViewSrc();
   assert.match(chat, /spawn\|invoke/);
   assert.match(chat, /isAgentToolName\(m\.name\)/);
   assert.match(chat, /cancelled\s*\?\s*"cancel"/);

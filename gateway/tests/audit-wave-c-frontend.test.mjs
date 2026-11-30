@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const ROOT = path.resolve(new URL("../..", import.meta.url).pathname);
 const APP = path.join(ROOT, "gateway/web/app");
@@ -149,7 +150,7 @@ test("P1-34 带 runId 的 perm_mode 仅更新对应轮次，不污染全局 sett
 
 // ── P1-35: ToolBlock / LazyCard 存活后台任务不被 stop/fail 标死，subDone 可从 err 恢复 ──
 test("P1-35 存活后台任务在轮次中断/失败时不被标成中断，且 subDone 可把 err 恢复成 ok", () => {
-  const chat = readApp("02-chat-view.js");
+  const chat = chatViewSrc();
   assert.match(chat, /stop\(\)\s*\{\s*if\s*\(disposed\)\s*return;\s*if\s*\(id && isToolActiveBg\(id\)\)\s*return;/);
   assert.match(chat, /fail\(\)\s*\{\s*if\s*\(disposed\)\s*return;\s*if\s*\(id && isToolActiveBg\(id\)\)\s*return;/);
   assert.match(chat, /api\.state === \(ok \? "ok" : "err"\) && result && result\.ok === ok/);

@@ -6,10 +6,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const web = fileURLToPath(new URL("../web/", import.meta.url));
 const file = path.join(web, "app/02-chat-view.js");
-const source = fs.readFileSync(file, "utf8");
+const source = chatViewSrc();
 const begin = source.indexOf("  function summarizeTool(");
 const result = source.indexOf("  function toolResult(", begin);
 const end = source.indexOf("\n  }", result);

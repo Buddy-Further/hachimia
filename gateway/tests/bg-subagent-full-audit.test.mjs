@@ -22,6 +22,7 @@ import {
 } from "../gw/acp.mjs";
 import { readAgentIndex } from "../gw/agents.mjs";
 import { BOOT, onPublish, publish, routeBus } from "../gw/bus.mjs";
+import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(HERE, "../web");
@@ -417,7 +418,7 @@ test("P0-12：/api/events?since= 续传补播跳过环形缓冲里的旧 state �
 
 // ── 7. P0-10~P0-14 & P1/P2 前端多视图状态机行为级回归 ──
 test("前端 P0-10~P0-14 & P1/P2：agLoad 触发、AG.pending、subDone 防覆写、ag:resume、agStopAll keepIds、tgroup cancel、fmtDur", () => {
-  const s02 = fs.readFileSync(path.join(WEB, "app/02-chat-view.js"), "utf8");
+  const s02 = chatViewSrc();
   const s03 = fs.readFileSync(path.join(WEB, "app/03-perm-status.js"), "utf8");
   const s03b = fs.readFileSync(path.join(WEB, "app/03b-agents.js"), "utf8");
 

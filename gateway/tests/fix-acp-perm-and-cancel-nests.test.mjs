@@ -12,6 +12,7 @@ import {
   setAcpPoolPermMode,
 } from "../gw/acp.mjs";
 import { transcriptItems } from "../gw/transcript.mjs";
+import { chatViewSrc as readChatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const tmpDir = fs.mkdtempSync(path.join(CFG.workspace, "acp-perm-cancel-nests-"));
 after(() => {
@@ -327,7 +328,7 @@ rl.on("line", (line) => {
   assert.ok(restoredRes.text.includes("✓ v0.8.1-dev.1 已发布"));
 
   // 静态核验前端两处历史渲染入口均向 toolResult 透传第 4 参数 !!m.cancelled
-  const chatViewSrc = fs.readFileSync(new URL("../web/app/02-chat-view.js", import.meta.url), "utf8");
+  const chatViewSrc = readChatViewSrc();
   const permStatusSrc = fs.readFileSync(new URL("../web/app/03-perm-status.js", import.meta.url), "utf8");
   assert.match(chatViewSrc, /toolResult\(m\.id,\s*m\.ok,\s*m\.text,\s*!!m\.cancelled\)/);
   assert.match(permStatusSrc, /toolResult\(m\.id,\s*m\.ok,\s*m\.text,\s*!!m\.cancelled\)/);
