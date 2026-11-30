@@ -184,7 +184,7 @@ html[data-skin="zhuyue"] #ctxbar:not(.warn):not(.danger) #ctxfill{background:var
 /* ── 消息区 ── */
 #chat{flex:1;overflow-y:auto;padding:14px 12px 8px;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain}
 #hist > .page{contain:layout style}
-.msg{max-width:var(--chat-w,640px);margin:0 auto 16px;animation:fade .18s ease;contain:layout style}
+.msg{max-width:var(--chat-w,640px);margin:0 auto 16px;animation:fade .18s ease;contain:layout style paint;overflow-clip-margin:8px}
 @keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 /* 历史页是重建出来的旧消息，不播入场淡入（#36 复测）；新发的消息在 #live 里照常 */
 #hist>.page .msg{animation:none}
@@ -312,8 +312,8 @@ td{color:var(--fg2)}
   border-radius:8px;padding:5px 10px;font-size:12px}
 .txt{min-width:0}
 
-/* 工具步骤（方案 A 极简行 / 轻时间线：折叠态零灰砖，与思考过程共用左列纵轴与矢量箭头；仅展开/报错/预览时成卡） */
-.tool{border:1px solid transparent;border-radius:8px;margin:2px 0;background:transparent;overflow:hidden}
+/* 工具步骤（方案 A 极简行 / 轻时间线：折叠态零灰砖，与思考过程共用左列纵轴与矢量箭头；仅展开/报错/预览时成卡；overflow:clip 避免为数百条步骤分配滚动区） */
+.tool{border:1px solid transparent;border-radius:8px;margin:2px 0;background:transparent;overflow:clip}
 /* 连续的工具调用折成一行摘要（≥2 个时出现），点开看每一步；有待你确认的、失败的、带图片的组自动展开 */
 .tgroup{margin:6px 0 8px}
 .tg-head{display:flex;align-items:center;gap:8px;width:100%;padding:4px 6px;font:inherit;font-size:12.5px;
@@ -393,7 +393,7 @@ td{color:var(--fg2)}
 .tg-run > .tool-arg{flex:0 0 auto;font-weight:500}
 .tg-run-more{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg3);font-size:11.5px}
 .tg-thumbs{display:flex;flex-wrap:wrap;gap:8px;padding:4px 8px 8px 31px}
-.tg-thumb{width:96px;height:64px;padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg2);cursor:zoom-in}
+.tg-thumb{width:96px;height:64px;padding:0;border:1px solid var(--line);border-radius:8px;overflow:clip;background:var(--bg2);cursor:zoom-in}
 .tg-thumb img{width:100%;height:100%;object-fit:cover;object-position:top;display:block}
 /* 仅桌面有悬停设备给微底，平板触控点击不留残留灰杠 */
 @media (hover:hover){
@@ -416,7 +416,7 @@ td{color:var(--fg2)}
 .tool.is-err > .tool-head :is(.tool-name,.chev,.tool-ic){color:var(--err)}
 .tool.is-err > .tool-head .tool-arg{color:var(--err-fg)}
 .tool-body{display:none;border-top:1px solid color-mix(in srgb,var(--fg) 9%,transparent);padding:9px 12px;background:transparent}
-.tool-body{contain:layout style}
+.tool-body{contain:layout style paint}
 .tool.open .tool-body{display:block}
 .tool-body pre{margin:0;background:transparent;border:0;padding:0;max-height:340px;overflow:auto;font:12px/1.55 var(--mono);color:var(--fg2);white-space:pre-wrap;overflow-wrap:anywhere}
 .tool-body .inline-img img{max-width:220px;max-height:160px;object-fit:cover;object-position:top;border-radius:8px;border:1px solid var(--line)}
@@ -501,9 +501,6 @@ html[data-theme="light"] .tool-body pre .a-36,html[data-theme="light"] .tool-bod
 /* 还是原来的亮 / 灭硬闪，但切换不再是一帧跳变：亮→灭、灭→亮各用约 80ms 走完几帧；只动 opacity、单独成层，正文重排时由合成线程照常跑 */
 .cursor{display:inline-block;width:7px;height:15px;background:var(--accent);vertical-align:-2px;animation:blink 1s linear infinite;border-radius:1px;will-change:opacity}
 @keyframes blink{0%,42%{opacity:1}50%,92%{opacity:0}100%{opacity:1}}
-.dots span{display:inline-block;width:5px;height:5px;margin:0 1.5px;border-radius:50%;background:var(--fg3);animation:bounce 1.3s infinite}
-.dots span:nth-child(2){animation-delay:.18s} .dots span:nth-child(3){animation-delay:.36s}
-@keyframes bounce{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-4px);opacity:1}}
 
 /* 消息操作：平时隐藏、保留占位不跳动；手机点一下消息（.acts-on）、键盘聚焦或桌面悬停才露出（按钮本身不设半透 opacity，满足 P1-45） */
 .msg-acts{display:flex;gap:2px;margin-top:4px}
@@ -608,7 +605,7 @@ html[data-theme="light"] .tool-body pre .a-36,html[data-theme="light"] .tool-bod
 .perm-kind{color:var(--warn);font-weight:600;flex:0 0 auto;white-space:nowrap}
 .perm-res{flex:0 0 auto;white-space:nowrap}
 .perm-tool{color:var(--tool);font-family:var(--mono);font-size:12px;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.perm-head:has(.tool-arg:not(:empty)) .perm-tool{max-width:45%}
+.perm-head.has-arg .perm-tool{max-width:45%}
 .perm-body{padding:0 10px 4px}
 .perm-cmd,.perm-diff{margin:0 0 6px;max-height:260px;overflow:auto;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .perm-diff .del{color:var(--err)} .perm-diff .add{color:var(--ok)}
@@ -1425,13 +1422,12 @@ html[dir="rtl"] .field select,html[dir="rtl"] .set-cat select,html[dir="rtl"] #t
 .help-up{margin-inline-start:auto;background:none;border:0;color:var(--fg3);font-size:14px;padding:2px 6px}
 .help-body pre,.help-body table{display:block;max-width:100%;overflow-x:auto}
 #btn-send .ico-stop rect{fill:currentColor;stroke:none}
-.live-tail{display:flex;align-items:center;gap:8px;margin-top:4px;min-height:18px}
-.live-tail .cursor{vertical-align:0}
-.live-tail .tail-time{font-size:11.5px;color:var(--fg3);font-variant-numeric:tabular-nums}
+.live-tail{display:flex;align-items:center;gap:8px;margin-top:4px;min-height:20px;line-height:1.4}
+.live-tail:first-child{margin-top:0}
+.live-tail .cursor{flex:0 0 auto;vertical-align:0}
+.live-tail .tail-time{font-size:11.5px;line-height:1.4;color:var(--fg3);font-variant-numeric:tabular-nums}
 .live-tail.has-phase .tail-time{display:none}
-.run-phase{font-size:12px;color:var(--fg3);font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;max-width:100%}
-.bubble > .run-phase{display:inline-block;margin-left:10px;vertical-align:middle}
-.bubble > .dots{display:inline-block;vertical-align:middle}
+.run-phase{font-size:12px;line-height:1.4;color:var(--fg3);font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .run-phase.slow{color:var(--warn)}
 .run-phase.bad{color:var(--err);white-space:normal;overflow-wrap:anywhere}
 .bill{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
@@ -1737,18 +1733,14 @@ html[data-skin="qiusuo"] .tool-state.run::before{
 }
 @keyframes qs-spin{to{transform:rotate(360deg)}}
 
-/* 等回复的三个点、正文末尾的光标：纯合成层（transform/opacity）跳动与缩放脉冲，零伪元素重算、零主线程重绘 */
-html[data-skin="qiusuo"] .dots span{background:var(--accent);animation:qs-dot 1.15s ease-in-out infinite;will-change:transform,opacity}
-html[data-skin="qiusuo"] .dots span:nth-child(2){animation-delay:.16s}
-html[data-skin="qiusuo"] .dots span:nth-child(3){animation-delay:.32s}
-html[data-skin="qiusuo"] .cursor{width:8px;height:8px;border-radius:50%;vertical-align:1px;animation:qs-cursor 1s ease-in-out infinite alternate;will-change:transform,opacity}
+/* 正文末尾的光标：纯合成层（transform/opacity）缩放脉冲，零伪元素重算、零主线程重绘 */
+html[data-skin="qiusuo"] .cursor{width:8px;height:8px;border-radius:50%;vertical-align:0;animation:qs-cursor 1s ease-in-out infinite alternate;will-change:transform,opacity}
 @keyframes qs-pending{from{opacity:.35}to{opacity:1}}
-@keyframes qs-dot{0%,65%,100%{transform:translateY(0) scale(.85);opacity:.38}30%{transform:translateY(-3.5px) scale(1.12);opacity:1}}
 @keyframes qs-cursor{from{transform:scale(.68);opacity:.32}to{transform:scale(1.18);opacity:1}}
 
 @media (prefers-reduced-motion:reduce){
   html[data-skin="qiusuo"] .think.live:last-child > summary,html[data-skin="qiusuo"] .run-phase{animation:none;background:none;color:var(--think-ink)}
-  html[data-skin="qiusuo"] .tool-state.run::before,html[data-skin="qiusuo"] .dots span,html[data-skin="qiusuo"] .cursor{animation:none}
+  html[data-skin="qiusuo"] .tool-state.run::before,html[data-skin="qiusuo"] .cursor{animation:none}
 }
 
 /* 标题下的状态（就绪 / 生成中…）：原生用绿 / 琥珀，求索里太跳。照 DSH 的做法：
@@ -2793,7 +2785,7 @@ html.wel #hint-row #proj-chip:not(.hidden) ~ #model-chip > .chip:first-child{mar
 .u-ref svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .u-ref.img{padding:0;overflow:hidden;border-radius:13px}
 .u-ref.img img{display:block;width:89px;height:89px;object-fit:cover;background:var(--bg3)}
-.u-refs:has(.u-ref.img:nth-child(4)) .u-ref.img img{width:68px;height:68px}
+.u-refs.u-compact .u-ref.img img{width:68px;height:68px}
 .wl-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 /* 侧栏底部账户行上弹的菜单：宽度跟着侧栏走，长的接口名截断 */
 .pop-menu{box-sizing:border-box}
@@ -2984,7 +2976,7 @@ html[data-skin="goucheng"] .wl-greet{position:relative;padding-bottom:10px}
 html[data-skin="goucheng"] .wl-greet::after{content:"";position:absolute;left:50%;margin-left:-28px;bottom:0;width:56px;height:6px;background:var(--gc-red);
   clip-path:polygon(10% 0,100% 0,90% 100%,0 100%)}
 /* 全方角：圆角散在上百条规则里，逐条压不完，这里统一压平；只有状态点这类本来就该是圆的小点留着 */
-html[data-skin="goucheng"] :not(:is(.who .dot,.dots span,.sr-dot,.nav-badge i,.fs-git-dot,.mdot,.sdot i,.pj-dot,.agr-dot,.sc-st)){border-radius:0 !important}
+html[data-skin="goucheng"] :not(:is(.who .dot,.sr-dot,.nav-badge i,.fs-git-dot,.mdot,.sdot i,.pj-dot,.agr-dot,.sc-st)){border-radius:0 !important}
 /* 头像也是方的：墨线外框 + 小号硬投影；选中的账户外框换红（.prof-av 是设置里那枚，同一个类） */
 html[data-skin="goucheng"] .acct-av{border:2px solid var(--gc-ink);box-shadow:2px 2px 0 var(--gc-hard);box-sizing:border-box}
 html[data-skin="goucheng"] .side-acct.on .acct-av,html[data-skin="goucheng"] .prof-av:hover{border-color:var(--gc-red);box-shadow:2px 2px 0 var(--gc-hard)}
@@ -3109,22 +3101,22 @@ html[data-skin="shise"] .bubble ol > li::marker{color:var(--accent);font-weight:
 @keyframes mo-dim{from{opacity:1}}
 /* 侧栏：遮罩淡入、面板弹出、条目错开跟上；收起时滑回去（常驻左栏不放） */
 html[data-motion="on"]:not(.dock-l) .drawer-panel{animation:mo-drawer var(--mo-snap) linear}
-/* 关了动效（或跟随系统「减少动态效果」）：停掉全部入场与循环装饰动效（含求索扫光/脉冲、光标、省略点、状态点、顶栏折叠） */
-html[data-motion="off"] :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.bm-hit,.cursor,.dots,.dots span,.sr-dot,.nav-badge i,#sub-title.live::before){animation:none!important}
+/* 关了动效（或跟随系统「减少动态效果」）：停掉全部入场与循环装饰动效（含求索扫光/脉冲、光标、状态点、顶栏折叠） */
+html[data-motion="off"] :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.bm-hit,.cursor,.sr-dot,.nav-badge i,#sub-title.live::before){animation:none!important}
 html[data-motion="off"] :is(.tool-state.run::before,#upd-last.checking::before){animation:none!important}
 html[data-motion="off"] #sheet.pop .sheet-panel{animation:none!important}   /* 宽屏浮卡那条老规则带 id，上面一条压不住（审查 #52 A10-01） */
 html[data-motion="off"] :is(.wl-mark path,.wl-mark circle){animation:none!important;stroke-dashoffset:0;opacity:1}   /* 「减少动态效果」的待确认-4：首屏标识的描线也直接画好 */
 html[data-motion="off"] :is(#tb-tools,#tb-tools *,#btn-more path){transition:none!important}
 html[data-motion="off"][data-skin="qiusuo"] :is(.think.live:last-child > summary,.run-phase:not(.slow):not(.bad)){animation:none!important;background:none;color:var(--think-ink)}
 html[data-motion="off"][data-skin="qiusuo"] #sub-title:is(.warn,.live){animation:none!important;background:none;color:var(--accent)}
-html[data-motion="off"][data-skin="qiusuo"] :is(.tool-state.run::before,.dots span,.cursor){animation:none!important}
+html[data-motion="off"][data-skin="qiusuo"] :is(.tool-state.run::before,.cursor){animation:none!important}
 @media (prefers-reduced-motion:reduce){
-  :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.bm-hit,.cursor,.dots,.dots span,.sr-dot,.nav-badge i,#sub-title.live::before){animation:none!important}
+  :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.bm-hit,.cursor,.sr-dot,.nav-badge i,#sub-title.live::before){animation:none!important}
   :is(.tool-state.run::before,#upd-last.checking::before){animation:none!important}
   #sheet.pop .sheet-panel{animation:none!important}
   html[data-skin="qiusuo"] :is(.think.live:last-child > summary,.run-phase:not(.slow):not(.bad)){animation:none!important;background:none;color:var(--think-ink)}
   html[data-skin="qiusuo"] #sub-title:is(.warn,.live){animation:none!important;background:none;color:var(--accent)}
-  html[data-skin="qiusuo"] :is(.tool-state.run::before,.dots span,.cursor){animation:none!important}
+  html[data-skin="qiusuo"] :is(.tool-state.run::before,.cursor){animation:none!important}
 }
 html[data-motion="on"]:not(.dock-l)[dir="rtl"] .drawer-panel{animation-name:mo-drawer-r}
 html[data-motion="on"] #drawer.mo-enter .drawer-scrim{animation:mo-fade-in calc(.2s * var(--mo-x,1)) ease-out}

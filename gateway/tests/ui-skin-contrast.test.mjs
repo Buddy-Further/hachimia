@@ -291,7 +291,7 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   //     (a) 折叠态透明零框、展开/预览态成卡、纯 CSS 边框箭头与绿色对勾（零 mask 离屏层，仅作用于工具与组头，不影响 .agc 子代理汇总）
   assert.match(css, /\.tg-head \.chev::before,\.tool-head \.chev::before\{/);
   assert.match(css, /\.tg-head > \.tool-state\.ok::before\{/);
-  assert.match(css, /\.tool\{border:1px solid transparent;border-radius:8px;margin:2px 0;background:transparent;overflow:hidden\}/);
+  assert.match(css, /\.tool\{border:1px solid transparent;border-radius:8px;margin:2px 0;background:transparent;overflow:clip\}/);
   assert.match(css, /\.tool-body\{display:none;border-top:1px solid color-mix\(in srgb,var\(--fg\) 9%,transparent\);padding:9px 12px;background:transparent\}/);
   assert.match(css, /\.tgroup:not\(\.single\) \.tg-body \.think\{border-inline-start:0;margin:2px 0\}/);
   assert.match(css, /#chat \.tg-head > \.tool-state\.ok\{font-size:0\}/);
@@ -374,11 +374,11 @@ test("Wave D (P2-34 ~ P2-37 / P3-08 ~ P3-09): 窄屏排版、RTL 镜像、键盘
   assert.match(css, /:focus-visible[\s\S]*?outline:2px solid var\(--accent\);outline-offset:2px/);
   const swRule = css.match(/input\[type=checkbox\]\.sw\{([^}]+)\}/);
   assert.ok(swRule && !/\boutline\s*:\s*0\b/.test(swRule[1]), "input[type=checkbox].sw 不得用裸 outline:0 吞掉键盘焦点");
-  assert.match(css, /html\[data-motion="off"\][^{]*\.cursor,\.dots,\.dots span,\.sr-dot,\.nav-badge i,#sub-title\.live::before\)\{animation:none!important\}/);
+  assert.match(css, /html\[data-motion="off"\][^{]*\.cursor,\.sr-dot,\.nav-badge i,#sub-title\.live::before\)\{animation:none!important\}/);
   assert.match(css, /html\[data-motion="off"\]\[data-skin="qiusuo"\] :is\(\.think\.live:last-child > summary,\.run-phase:not\(\.slow\):not\(\.bad\)\)\{animation:none!important;background:none;color:var\(--think-ink\)\}/);
   assert.match(css, /html\[data-motion="off"\]\[data-skin="qiusuo"\] #sub-title:is\(\.warn,\.live\)\{animation:none!important;background:none;color:var\(--accent\)\}/);
-  assert.match(css, /html\[data-motion="off"\]\[data-skin="qiusuo"\] :is\(\.tool-state\.run::before,\.dots span,\.cursor\)\{animation:none!important\}/);
-  assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{[\s\S]*?\.cursor,\.dots,\.dots span,\.sr-dot,\.nav-badge i,#sub-title\.live::before\)\{animation:none!important\}/);
+  assert.match(css, /html\[data-motion="off"\]\[data-skin="qiusuo"\] :is\(\.tool-state\.run::before,\.cursor\)\{animation:none!important\}/);
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{[\s\S]*?\.cursor,\.sr-dot,\.nav-badge i,#sub-title\.live::before\)\{animation:none!important\}/);
 
   // 真行为测试：01-core.js MO.apply 同步 #seg-motion 的 aria-pressed
   const moApplyMatch = src01.match(/function apply\(\) \{[\s\S]*?\n    \}/);

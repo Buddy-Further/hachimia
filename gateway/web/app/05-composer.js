@@ -452,7 +452,7 @@
     inputEl.style.height = h + "px";
     const changed = h !== growState.h;
     growState.h = h; growState.len = val.length; growState.nl = nl; growState.w = w;
-    if (nl === 0 && val.length <= 2 && (!growState.base || force)) growState.base = h;
+    if (nl === 0 && (val.length <= 2 ? (!growState.base || force) : (growState.base > 0 && h < growState.base))) growState.base = h;
     if (changed && typeof placePopupSoon === "function") placePopupSoon();
   }
   // 同帧预编辑或连续 input 只合并测高；草稿、补全和光标仍按原事件处理。

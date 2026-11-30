@@ -297,7 +297,9 @@
       if (!isPlan && !isAsk) it.el.querySelector(".perm-body").remove();
       it.el.querySelectorAll(".perm-acts, .perm-deny").forEach((x) => x.remove());
       it.el.querySelectorAll("input").forEach((x) => { x.disabled = true; });
-      it.el.querySelector(".perm-head").innerHTML = `<span class="perm-res">${label}</span><span class="perm-tool">${esc(pTool)}</span><span class="tool-arg">${esc(String(what).replace(/\s+/g, " ").trim().slice(0, 90))}</span>`;
+      const ph = it.el.querySelector(".perm-head"), arg = String(what).replace(/\s+/g, " ").trim().slice(0, 90);
+      ph.classList?.toggle("has-arg", !!arg);
+      ph.innerHTML = `<span class="perm-res">${label}</span><span class="perm-tool">${esc(pTool)}</span><span class="tool-arg">${esc(arg)}</span>`;
     }
     if (typeof syncCardFlags === "function" && prevParent) syncCardFlags(prevParent);
     renderPermBar();
@@ -711,20 +713,18 @@
   function AssistantView(parent, live) {
     const bubble = mkMsg("bot", null, parent);
     const msgEl = bubble.parentElement;
-    let dots = null;
-    if (live) { bubble.innerHTML = DOTS; dots = bubble.firstChild; }
     const blocks = [];
     let last = null, any = false, ended = false;
-    const undot = () => { if (dots) { dots.remove(); dots = null; } };
-    // 生成中只在最末尾留一个光标 + 用时：每加一块就把它挪回气泡最后（工具卡跑着时也在）
+    // 生成中只在最末尾留一个光标 + 阶段/用时（flex 垂直居中对齐）：未出正文前直接占位，每加一块挪回气泡最后
     let liveTail = null, tailTime = null;
     if (live) {
       liveTail = document.createElement("div");
       liveTail.className = "live-tail";
       liveTail.innerHTML = '<span class="cursor"></span><span class="tail-time"></span>';
       tailTime = liveTail.lastChild;
+      bubble.appendChild(liveTail);
     }
-    // 进行到哪一步：三个点后面（还没出任何内容时）或末尾光标旁边的一行小字。
+    // 进行到哪一步：始终放在末尾光标旁边（.live-tail 内居中对齐）。
     // 连接中 / 已连上等待输出 / 重试 / 思考中 / 正在写工具参数；正文开始、工具开跑、答完就收起
     let ph = null, phEv = null, phT0 = 0, phIv = 0;
     const pendTools = new Set(), cardTools = new Set();
@@ -766,8 +766,7 @@
     };
     const phPlace = () => {
       if (!ph) { liveTail?.classList.remove("has-phase"); return; }
-      if (dots) { if (ph.previousSibling !== dots) dots.after(ph); liveTail?.classList.remove("has-phase"); }
-      else if (liveTail) {
+      if (liveTail) {
         if (ph.parentNode !== liveTail) liveTail.insertBefore(ph, tailTime);
         liveTail.classList.add("has-phase");
       }
@@ -799,7 +798,7 @@
       }
       phPlace();
     };
-    const push = (b) => { undot(); blocks.push(b); last = b; any = true; keepTail(); return b; };
+    const push = (b) => { blocks.push(b); last = b; any = true; keepTail(); return b; };
     const textB = () => (last && last.kind === "text" ? last : push(TextBlock(bubble, live)));
     // 正在攒的步骤组（工具 + 中间的思考）；一出正文就收口
     const inGroup = () => last && last.kind === "tgroup";
@@ -826,7 +825,7 @@
           if (last && last.kind === "think") dropTop(last, nThink);
           else if (inGroup() && last.lastInner && last.lastInner.kind === "think") last.lastInner.drop(nThink);
         }
-        if (!blocks.length && live) { any = false; if (!dots) { bubble.insertAdjacentHTML("afterbegin", DOTS); dots = bubble.firstChild; } phPlace(); }
+        if (!blocks.length && live) { any = false; keepTail(); }
       },
       tool(id, name, input) {
         const dName = typeof displayToolName === "function" ? displayToolName(name, input) : name;
@@ -844,14 +843,14 @@
         if (live) queueToolFollow();
       },
       error(msg) {
-        undot(); any = true; last = null;
+        any = true; last = null;
         bubble.insertAdjacentHTML("beforeend", `<div class="err-box">${esc(msg)}</div>`);
         keepTail();
         if (live) scrollDown();
       },
       // 主会话被子代理叫起来的那一轮：开头一行「← 谁：为什么事」，连着来的并成一行
       mark(text) {
-        undot(); any = true;
+        any = true;
         const tailEl = liveTail && liveTail.parentNode === bubble ? liveTail : null;
         const prev = tailEl ? tailEl.previousElementSibling : bubble.lastElementChild;
         if (last === null && prev && prev.classList.contains("ag-mark")) { prev.textContent += " · " + text; return; }
@@ -861,14 +860,14 @@
         bubble.insertBefore(p, tailEl);
         keepTail();
       },
-      hookCtx(e, text) { undot(); last = null; bubble.appendChild(hookCtxEl(e, text)); keepTail(); },
-      note(t, solid) { undot(); last = null; if (solid) any = true; bubble.insertAdjacentHTML("beforeend", `<p class="run-note">${esc(t)}</p>`); keepTail(); },
+      hookCtx(e, text) { last = null; bubble.appendChild(hookCtxEl(e, text)); keepTail(); },
+      note(t, solid) { last = null; if (solid) any = true; bubble.insertAdjacentHTML("beforeend", `<p class="run-note">${esc(t)}</p>`); keepTail(); },
       // 同一个 key 的提示原地更新（加载模型、读提示的进度），不一条条往下堆
       noteK(k, t, solid) {
         if (solid) any = true;
         const ex = [...bubble.querySelectorAll(".run-note[data-k]")].find((n) => n.dataset.k === k);
         if (ex) { ex.textContent = t; return; }
-        undot(); last = null;
+        last = null;
         bubble.insertAdjacentHTML("beforeend", `<p class="run-note" data-k="${esc(k)}">${esc(t)}</p>`); keepTail();
       },
       finish(aborted, failed) {
@@ -878,7 +877,6 @@
         liveTail?.remove();
         // 失败的一轮也要把还在跑的卡收口：优先「失败」，没有 fail 的（老块）退回 stop（0.6.9 审计 195-BB.1）
         for (const b of blocks) { b.finish && b.finish(); if (failed && b.fail) b.fail(); else if ((aborted || failed) && b.stop) b.stop(); }
-        undot();
         if (!any && live && !aborted) bubble.innerHTML = '<p class="muted">' + t("（无输出）") + '</p>';
         replyActs(msgEl, () => blocks.filter((b) => b.kind === "text").map((b) => b.text.trim()).filter(Boolean).join("\n\n"));
       },

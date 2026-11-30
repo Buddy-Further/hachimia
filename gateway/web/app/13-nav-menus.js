@@ -121,30 +121,36 @@
   var navEdit = false;
   // 手机端手指按在侧栏条目上期间，不原地重写 innerHTML：否则 loadSessions / loadSched 晚到几十毫秒就把按钮换掉，
   // 导致 pointerdown 与 pointerup 落到不同节点上、首次点击被吞掉（需要点两次才能切对话）。
+  // pointerup 后继续守 80ms 等 WebView 合成 click 落地；click 捕获阶段一到达立即解锁，避免 0ms 宏任务抢跑吞点击。
   let sidePressing = false, sidePressT = 0, sidePendNav = false, sidePendRecent = false;
-  const endSidePress = () => {
+  const flushSidePending = () => {
+    if (sidePressing || (!sidePendNav && !sidePendRecent)) return;
+    const dn = sidePendNav, dr = sidePendRecent;
+    sidePendNav = sidePendRecent = false;
+    if (dn) renderSideNav();
+    if (dr) renderSideRecent();
+  };
+  const endSidePress = (delay = 0) => {
     if (!sidePressing) return;
-    sidePressing = false;
-    clearTimeout(sidePressT); sidePressT = 0;
-    if (sidePendNav || sidePendRecent) {
-      setTimeout(() => {
-        if (sidePressing) return;
-        const dn = sidePendNav, dr = sidePendRecent;
-        sidePendNav = sidePendRecent = false;
-        if (dn) renderSideNav();
-        if (dr) renderSideRecent();
-      }, 0);
+    clearTimeout(sidePressT);
+    if (delay > 0) {
+      sidePressT = setTimeout(() => endSidePress(0), delay);
+      return;
     }
+    sidePressing = false;
+    sidePressT = 0;
+    if (sidePendNav || sidePendRecent) setTimeout(flushSidePending, 0);
   };
   const sideScrollEl = $("side-scroll");
   if (sideScrollEl) {
     sideScrollEl.addEventListener("pointerdown", () => {
       sidePressing = true;
       clearTimeout(sidePressT);
-      sidePressT = setTimeout(endSidePress, 600);
+      sidePressT = setTimeout(() => endSidePress(0), 600);
     }, { capture: true, passive: true });
-    addEventListener("pointerup", endSidePress, { capture: true, passive: true });
-    addEventListener("pointercancel", endSidePress, { capture: true, passive: true });
+    sideScrollEl.addEventListener("click", () => { if (sidePressing) endSidePress(0); }, { capture: true, passive: true });
+    addEventListener("pointerup", () => endSidePress(80), { capture: true, passive: true });
+    addEventListener("pointercancel", () => endSidePress(0), { capture: true, passive: true });
   }
   function renderSideNav() {
     const nav = $("side-nav"); if (!nav) return;

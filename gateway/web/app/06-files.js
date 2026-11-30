@@ -140,6 +140,7 @@
         const t = document.createElement("img");
         t.className = "fs-thumb";
         t.loading = "lazy";
+        t.decoding = "async";
         t.src = fileUrl(state.fs.path.replace(/\/$/, "") + "/" + e.name);
         el.querySelector(".fs-row").prepend(t);
         el.querySelector(".fs-ico").remove();

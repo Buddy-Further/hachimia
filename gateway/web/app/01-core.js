@@ -406,6 +406,14 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   // 视图焦点丢了、或输入法手里还是空连接时，只靠 focus() 只有边框变色，既没光标也没键盘（0.7.3 的新对话实测）。
   // click 还要管「DOM 焦点本来就在输入框、只是连接坏了」再点一次的情况；程序化自动聚焦（没有用户手势）不弹键盘。
   const ccFocusInput = () => { try { if (window.CCApp && CCApp.inputFocus) CCApp.inputFocus(); } catch {} };
+  // 网页端正在选字或拖动垂直控件（终端滚动条 / 排序把手）时通知原生层暂挂竖向滚动增益，结束后复位
+  const scrollHoldSet = new Set();
+  function setScrollHold(tag, on) {
+    const had = scrollHoldSet.size > 0;
+    if (on) scrollHoldSet.add(tag); else scrollHoldSet.delete(tag);
+    const now = scrollHoldSet.size > 0;
+    if (now !== had && window.CCApp && typeof CCApp.scrollHold === "function") { try { CCApp.scrollHold(now); } catch {} }
+  }
   inputEl.addEventListener("click", ccFocusInput);
   inputEl.addEventListener("focus", () => {
     if (!window.navigator.userActivation || navigator.userActivation.isActive) ccFocusInput();
@@ -571,15 +579,18 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   const chatScrollHooks = [];
   let chatScrollRaf = 0;
   chatEl.addEventListener("scroll", () => {
-    const byHand = touching || Date.now() - touchEndAt < 2000 || Date.now() - wheelAt < 500;
-    if (byHand && progTop >= 0 && chatEl.scrollTop < progTop - 1) stick = false;
+    const isByHand = () => touching || Date.now() - touchEndAt < 2000 || Date.now() - wheelAt < 500;
+    if (isByHand() && progTop >= 0 && chatEl.scrollTop < progTop - 1) stick = false;
     if (chatScrollRaf) return;
     chatScrollRaf = requestAnimationFrame(() => {
       chatScrollRaf = 0;
+      const byHand = isByHand();
+      const top = chatEl.scrollTop, height = chatEl.scrollHeight, client = chatEl.clientHeight;
       // 不是我们自己滚的；手指操作期间要真到底（4px）才恢复跟随，否则往上拖的前 40px 会被判回「贴底」又拽下去
       // 刚往上滚过滚轮（哪怕只 1–3px）：这是要离开底部，不许按「离底不到 4px」判回贴底（审查 #52 06-02）
-      if (chatEl.scrollTop !== progTop) stick = Date.now() - wheelUpAt < 500 ? false : chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < (byHand ? 4 : 40);
-      for (const f of chatScrollHooks) f();
+      if (top !== progTop) stick = Date.now() - wheelUpAt < 500 ? false : height - top - client < (byHand ? 4 : 40);
+      const metrics = { top, height, client };
+      for (const f of chatScrollHooks) f(metrics);
     });
   }, { passive: true });
   // 本地图片回复说完才拿到尺寸、把内容撑高：贴着底的接着跟下去（审查 #48 06-03）。load 不冒泡，捕获阶段接
@@ -719,7 +730,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     e.preventDefault(); e.stopPropagation();
     EXT_OK.add(b.dataset.src);
     const i = document.createElement("img");
-    i.className = "md-img"; i.src = b.dataset.src; i.alt = b.dataset.alt || ""; i.referrerPolicy = "no-referrer";
+    i.className = "md-img"; i.src = b.dataset.src; i.alt = b.dataset.alt || ""; i.decoding = "async"; i.referrerPolicy = "no-referrer";
     b.replaceWith(i);
   }, true);
   async function uiSync() {
@@ -850,7 +861,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
           const r = mdImg(mathRaw(u).replace(/&amp;/g, "&"));
           if (typeof r === "object") return hold(`<button type="button" class="md-img-ext" data-src="${esc(r.src)}" data-alt="${mathPlain(alt)}">${esc(r.label)}</button>`);
           const src = safeImgSrc(r);
-          return src ? hold(`<img class="md-img" src="${esc(src)}" alt="${mathPlain(alt)}" loading="lazy" referrerpolicy="no-referrer">`) : all; })
+          return src ? hold(`<img class="md-img" src="${esc(src)}" alt="${mathPlain(alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`) : all; })
       .replace(/`([^`\n]+)`/g, (_, c) => {
         const m = c.match(/^((?:\/storage|\/sdcard|\/data|\/mnt)(?:\/[^\n]*?))(:\d+(?::\d+)?)?$/);
         const w = !m && wroteOf(c);
@@ -1028,6 +1039,8 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     const img = document.createElement("img");
     img.src = fileUrl(path);
     img.alt = path;
+    img.loading = "lazy";
+    img.decoding = "async";
     img.loading = "lazy";
     img.addEventListener("click", () => openLightbox(path));
     img.addEventListener("error", () => {

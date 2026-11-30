@@ -462,10 +462,11 @@
       // 按在滑块上：抓住的那一点跟着手指；按在轨道上：滑块中心跳到手指处
       drag = { y0, off: at >= top && at <= top + h ? at - top : h / 2 };
       bar.classList.add("drag");
+      setScrollHold("termsb", true);
       move(e);
     });
     bar.addEventListener("pointermove", move);
-    const end = () => { if (!drag) return; drag = null; bar.classList.remove("drag"); paint(); };
+    const end = () => { if (!drag) return; drag = null; bar.classList.remove("drag"); setScrollHold("termsb", false); paint(); };
     bar.addEventListener("pointerup", end);
     bar.addEventListener("pointercancel", end);
     bar.addEventListener("lostpointercapture", end);

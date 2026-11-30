@@ -571,9 +571,11 @@
     histLoading();
     loadOlder(true);
   });
-  chatScrollHooks.push(() => {
-    if (chatEl.scrollTop < 240 && view.cursor && !view.loading && histEl.childElementCount) loadOlder(false);
-    else if (view.next != null && !view.loading && chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 240) loadNewer();
+  chatScrollHooks.push((m) => {
+    const top = m ? m.top : chatEl.scrollTop;
+    const rem = m ? (m.height - top - m.client) : (chatEl.scrollHeight - top - chatEl.clientHeight);
+    if (top < 900 && view.cursor && !view.loading && histEl.childElementCount) loadOlder(false);
+    else if (view.next != null && !view.loading && rem < 900) loadNewer();
   });
 
   // ── 新会话首屏（照网页版的布局）：问候语居中，输入框紧跟在下面，示例和使用提示在输入框下方；

@@ -274,19 +274,38 @@ test("末尾状态行去重双计时 + 工具完成后切为等待回复，以�
   assert.match(comp, /function stopFollowPopup\(\)/);
   assert.match(comp, /openCmdPalette\._triedAt/);
   assert.match(layout, /if \(wasHidden === nowHidden\) continue;/);
-  assert.match(css, /@keyframes qs-dot\{[^}]*transform:translateY/);
+  assert.doesNotMatch(css, /\.dots\b/);
+  assert.doesNotMatch(perm, /\bDOTS\b/);
+  assert.match(css, /\.live-tail\{display:flex;align-items:center;/);
   assert.match(css, /@keyframes qs-cursor\{[^}]*transform:scale/);
   assert.doesNotMatch(css, /qs-cursor-ring/);
 
-  // 手机端侧栏单次点击切换守卫：innerHTML 去重 + 按下态延后重绘 + 关闭手势防误触阈值
+  // 手机端侧栏单次点击切换守卫：innerHTML 去重 + 按下态延后重绘 + click 捕获释放 + 关闭手势防误触阈值
   const nav = readWeb("app/13-nav-menus.js");
   const sessJs = readWeb("app/07-sessions.js");
+  const coreJs = readWeb("app/01-core.js");
   assert.match(nav, /if \(box\._html === html\) return;/);
   assert.match(nav, /if \(sidePressing\) \{ sidePendRecent = true; return; \}/);
+  assert.match(nav, /sideScrollEl\.addEventListener\("click",[\s\S]{0,80}capture:\s*true/);
   assert.match(nav, /if \(nav\._html !== h\)/);
   assert.doesNotMatch(nav, /backdropFilter:\s*"blur\(0px\)"/);
   assert.match(boot, /if \(!\(dx >= 16 && dx >= Math\.abs\(dy\) \* 1\.35\)\)/);
   assert.match(boot, /drawerDragEndAt/);
+  assert.match(boot, /const shutX = drawerEl\._moShut \? drawerEl\._moShut\(\) : null;/);
+  assert.doesNotMatch(boot, /document\.querySelector\("#sheet:not\(\.hidden\), #popup:not\(\.hidden\)"\)/);
+  assert.match(boot, /Math\.abs\(dy\) >= 8 && Math\.abs\(dy\) > Math\.abs\(dx\) \* 1\.25/);
+  assert.match(coreJs, /const isByHand = \(\) => touching/);
+  assert.match(coreJs, /function setScrollHold\(tag, on\)/);
+  assert.match(coreJs, /loading="lazy" decoding="async"/);
+  assert.match(src, /loading="lazy" decoding="async"/);
+  assert.match(css, /\.msg\{[^}]*contain:layout style paint;overflow-clip-margin:8px/);
+  assert.match(css, /\.tool\{[^}]*overflow:clip/);
+  const flowJs = readWeb("app/04-session-flow.js");
+  assert.match(flowJs, /if \(top < 900 && view\.cursor/);
+  const themeJs = readWeb("theme.js");
+  assert.match(themeJs, /"scrollHold"/);
+  assert.doesNotMatch(css, /\.perm-head:has\(/);
+  assert.doesNotMatch(css, /\.u-refs:has\(/);
   assert.match(sessJs, /if \(box\._html !== h\)/);
 });
 
@@ -342,14 +361,14 @@ test("滚动冻结检测：在命令输出 <pre> 等内层容器滑动不误判�
   const textInCustom = mkNode({ parent: customBox, tags: ["span"], scrollHeight: 20, clientHeight: 20 });
   const pInChat = mkNode({ parent: chatEl, tags: ["p"], scrollHeight: 40, clientHeight: 40 });
 
-  let nowMs = 1_700_000_000_000;
+  let nowMs = 1_700_000_000_000, styleReads = 0;
   const ctx = {
     document: doc,
     chatEl,
     FZ_AT: "cc.unfrozeAt",
     window: { __touchLog: [] },
     sessionStorage: { getItem: () => null },
-    getComputedStyle: (el) => ({ overflowY: el.overflowY || "visible" }),
+    getComputedStyle: (el) => { styleReads++; return { overflowY: el.overflowY || "visible" }; },
     getSelection: () => "",
     performance: { now: () => nowMs },
     Date: { now: () => nowMs },
@@ -360,16 +379,19 @@ test("滚动冻结检测：在命令输出 <pre> 等内层容器滑动不误判�
   };
   vm.runInNewContext(snippet, ctx);
 
-  // 场景 1：用户在命令输出 <pre> 里的链接上连续竖滑 3 次，只有 pre 动、#chat 不动 -> 绝不触发重载
+  // 场景 1：用户在命令输出 <pre> 里的链接上连续竖滑 3 次，只有 pre 动、#chat 不动 -> 绝不触发重载，且 touchstart 零样式/布局读取
   for (let i = 0; i < 3; i++) {
     nowMs += 500;
+    const before = styleReads;
     fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: linkInPre });
+    assert.equal(styleReads, before, "touchstart 不应触发 getComputedStyle 同步布局读");
     preEl.scrollTop += 90;
     fire("scroll", { target: preEl });
     nowMs += 80;
     fire("touchend", { touches: [], changedTouches: [{ clientX: 200, clientY: 380 }] });
     flushTimers();
   }
+  assert.equal(styleReads, 0, "正常滚动全程不应触发冻结检测的 getComputedStyle");
   assert.deepEqual(unfrozen, [], "在命令输出 <pre> 内滚动不应误判整页冻结");
 
   // 场景 2：未列入选择器的内层容器在松手后才触发惯性 scroll -> 也不应误判整页冻结

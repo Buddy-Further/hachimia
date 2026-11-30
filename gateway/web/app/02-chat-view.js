@@ -20,10 +20,11 @@
     document.addEventListener("pointerdown", (e) => { box = boxOf(e.target); }, true);
     document.addEventListener("selectionchange", () => {
       const active = document.activeElement;
-      if (active?.matches("input, textarea, select") || active?.isContentEditable) { box = null; return; }
+      if (active?.matches("input, textarea, select") || active?.isContentEditable) { box = null; setScrollHold("sel", false); return; }
       const s = getSelection();
-      if (!s || !s.rangeCount) { box = null; return; }
-      if (s.isCollapsed) { if (!box?.contains(s.anchorNode)) box = null; return; }
+      if (!s || !s.rangeCount) { box = null; setScrollHold("sel", false); return; }
+      if (s.isCollapsed) { if (!box?.contains(s.anchorNode)) box = null; setScrollHold("sel", false); return; }
+      setScrollHold("sel", true);
       if (!box?.isConnected) box = null;
       const a = boxOf(s.anchorNode), f = boxOf(s.focusNode);
       if (a && a === f) box = a;
@@ -215,8 +216,9 @@
   }
   function refsHtml(refs) {
     const FILE = '<svg class="ui-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
-    return `<div class="u-refs">${refs.map(({ p, big }) => !big && IMG_RE.test(p)
-      ? `<button class="u-ref img" data-p="${esc(p)}"><img src="${fileUrl(p)}" alt="" loading="lazy"></button>`
+    const imgCount = refs.reduce((n, { p, big }) => n + (!big && IMG_RE.test(p) ? 1 : 0), 0);
+    return `<div class="u-refs${imgCount >= 4 ? " u-compact" : ""}">${refs.map(({ p, big }) => !big && IMG_RE.test(p)
+      ? `<button class="u-ref img" data-p="${esc(p)}"><img src="${fileUrl(p)}" alt="" loading="lazy" decoding="async"></button>`
       : `<button class="u-ref" data-p="${esc(p)}">${FILE}<span>${esc(p.split("/").pop())}</span></button>`).join("")}</div>`;
   }
   function renderUser(text, parent, uuid) {
@@ -257,7 +259,6 @@
   const THINK_TAIL = 4000;
   const THINK_CAP  = 200000;
   const THINK_TICK = 250;
-  const DOTS = `<div class="dots"><span></span><span></span><span></span></div>`;
   const fmtChars = (n) => (n < 1000 ? t("{n} 字", { n }) : t("{n}k 字", { n: (n / 1000).toFixed(1) }));
 
   /** from 之后、不在代码块里的最后一个空行位置；没有返回 -1 */
@@ -365,7 +366,10 @@
         hasXScroll = tailHtml.includes("<pre") || tailHtml.includes("tbl-wrap");
         sl();
       }
-      if (live && el.isConnected) scrollDown();
+      if (live && el.isConnected) {
+        if (!busReplay && typeof queueToolFollow === "function") queueToolFollow();
+        else scrollDown();
+      }
       lastPaintAt = nowMs();
       lastPaintMs = lastPaintAt - t0;
     }
@@ -476,7 +480,11 @@
         timer = 0;
         if (disposed) return;
         label.textContent = fmtChars(thinking.length);
-        if (el.open && !done) { render("tail"); scrollDown(); }
+        if (el.open && !done) {
+          render("tail");
+          if (typeof queueToolFollow === "function") queueToolFollow();
+          else scrollDown();
+        }
       }, THINK_TICK);
     };
     const finish = () => {
@@ -1647,7 +1655,7 @@
       for (const r of run) {
         const p = toolPath(r.b.input), btn = document.createElement("button"), img = document.createElement("img");
         btn.type = "button"; btn.className = "tg-thumb"; btn.title = p;
-        img.src = fileUrl(p); img.alt = p.split("/").pop(); img.loading = "lazy";
+        img.src = fileUrl(p); img.alt = p.split("/").pop(); img.loading = "lazy"; img.decoding = "async";
         img.addEventListener("error", () => btn.remove());
         btn.addEventListener("click", () => openLightbox(p));
         btn.appendChild(img); strip.appendChild(btn);

@@ -116,7 +116,7 @@ test("孤立 Bug 1: inlineMd 对链接文本/URL/alt/filePath 中的 $...$ 不�
   // 4) 图片 alt 含 $z$（mdImg 返回字符串 URL 与外链对象两种路径）
   const Rimg = loadCoreRenderer((u) => u);
   const hImg = Rimg.inlineMd("![img $z$](foo.png)");
-  assert.match(hImg, /^<img class="md-img" src="foo\.png" alt="img \$z\$" loading="lazy" referrerpolicy="no-referrer">$/);
+  assert.match(hImg, /^<img class="md-img" src="foo\.png" alt="img \$z\$" loading="lazy" decoding="async" referrerpolicy="no-referrer">$/);
 
   const Rext = loadCoreRenderer((u) => ({ src: u, label: "加载图片" }));
   const hExt = Rext.inlineMd("![img $z$](https://cdn.example/foo.png)");

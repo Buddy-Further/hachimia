@@ -127,6 +127,8 @@ public class MainActivity extends Activity {
     /** 交给网页时盖在 WebView 上的标识层，页面加载完再收起（不然中间有一下空白） */
     private View handoff;
     private WebView web;
+    /** 竖向滚动轻快手感适配（与当前主 WebView 同生命周期，重载时复位暂挂标志） */
+    private ScrollFeel scrollFeel;
     /** 折叠屏的折痕（没有折痕的设备上一直是空的），换算成页面坐标交给网页，见 pushFold */
     private Fold fold;
     /** 宽屏时嵌在右侧工作区的浏览器（null = 没开）。位置、显隐全听页面的（layout.js → CCApp.paneBounds） */
@@ -182,6 +184,7 @@ public class MainActivity extends Activity {
         closePane(false);
         if (fileCb != null) { try { fileCb.onReceiveValue(null); } catch (Exception ignored) {} fileCb = null; }
         if (web != null) { try { ((android.view.ViewGroup) web.getParent()).removeView(web); } catch (Exception ignored) {} web.destroy(); web = null; }
+        scrollFeel = null;
         if (Env.onBoot == myOnBoot) Env.onBoot = null;
         if (GatewayService.onSquat == mySquat) GatewayService.onSquat = null;
         super.onDestroy();
@@ -1829,12 +1832,15 @@ public class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(wantDbg && Consent.on(this, Consent.WEBDEBUG));
         if (wantDbg && !Consent.on(this, Consent.WEBDEBUG)) ui.post(this::confirmWebDebug);
         guardServiceWorkers();
+        scrollFeel = new ScrollFeel(this);
         web = new WebView(this) {
             @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
                 // 窗格关掉 / 被藏起来（GONE）后主 WebView 会丢视图焦点。必须在 super 分发这一下之前补回来：
                 // 页面处理按下 / 抬起时焦点已经就位，输入框才会正常建连接、出光标。放到抬手 300ms 后再补
                 // （imeCheck 里的兜底），这一下点击已经处理完了，页面收不到输入，输入法手里还是补焦点前那条空连接。
-                if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                int act = e.getActionMasked();
+                if (act == android.view.MotionEvent.ACTION_DOWN) {
+                    ui.removeCallbacks(deferredHangCheck);
                     webRefocused = false;
                     // 窗格正开着并拿着焦点时别抢（它的地址栏 / 网页可能在输入）。
                     // 窗口没有焦点的那一下补了也没用（requestFocus 不会把窗口焦点抢回来），留给 onWindowFocusChanged。
@@ -1844,13 +1850,28 @@ public class MainActivity extends Activity {
                         if (!isFocusableInTouchMode()) setFocusableInTouchMode(true);
                         webRefocused = requestFocus();
                     }
-                } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
-                    hangCheck(); imeCheck(webRefocused);
+                }
+                ScrollFeel sf = scrollFeel;
+                android.view.MotionEvent mapped = sf != null ? sf.onTouch(e) : e;
+                if (act == android.view.MotionEvent.ACTION_UP) {
+                    boolean scrolled = sf != null && sf.wasActive();
+                    if (scrolled) {
+                        // 竖向惯性滑行期间不唤醒 JS 主线程，待惯性基本落定（1200ms）后再做假死探测；焦点与连接正常时跳过空转 imeCheck
+                        ui.removeCallbacks(deferredHangCheck);
+                        ui.postDelayed(deferredHangCheck, 1200);
+                        if (webRefocused || imeNoConn || !hasFocus()) imeCheck(webRefocused);
+                    } else {
+                        hangCheck(); imeCheck(webRefocused);
+                    }
                     webRefocused = false;
-                } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) {
+                } else if (act == android.view.MotionEvent.ACTION_CANCEL) {
                     webRefocused = false;
                 }
-                return super.dispatchTouchEvent(e);
+                try {
+                    return super.dispatchTouchEvent(mapped);
+                } finally {
+                    if (mapped != null && mapped != e) mapped.recycle();
+                }
             }
             @Override public android.view.inputmethod.InputConnection onCreateInputConnection(android.view.inputmethod.EditorInfo o) {
                 android.view.inputmethod.InputConnection ic = super.onCreateInputConnection(o);
@@ -1949,6 +1970,7 @@ public class MainActivity extends Activity {
                 // 网关页面落地就清历史：脱困跳转、看门狗重载留下的条目都没有回去的意义
                 if (isOwnGateway(url)) v.clearHistory();
                 if (isOwnGateway(url)) pvOffline = false;   // 界面重新载入了：查看器没开着，别把「不联网」留下来
+                if (scrollFeel != null) scrollFeel.setHold(false);
                 pushInsets();
                 if (handoff != null && isOwnGateway(url)) ui.postDelayed(MainActivity.this::dropHandoff, 180);
                 if (pendingSid != null && isOwnGateway(url)) { String sid = pendingSid; pendingSid = null; openSession(sid); }
@@ -1957,6 +1979,11 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Object() {
             // 有副作用的方法第一个参数是口令 k（见 Env.BRIDGE_KEY）；界面在 theme.js 里包一层自动带上，调用处照旧写
             @android.webkit.JavascriptInterface public boolean keyed() { return true; }
+            /** 网页端正在选字或拖动垂直控件（终端滚动条 / 排序把手）时暂时切回纯 1:1，结束后恢复轻快竖向手感 */
+            @android.webkit.JavascriptInterface public void scrollHold(String k, boolean hold) { if (!Env.bridgeOk(k)) return;
+                ScrollFeel sf = scrollFeel;
+                if (sf != null) sf.setHold(hold);
+            }
             /** 页面上输入框被点了一下、或用户手势里它刚拿到焦点：确认主 WebView 有视图焦点，
              *  再重建输入连接、请键盘出来。视图焦点丢了、或输入法手里还是那条空连接时，
              *  只靠 JS focus() 只有边框变色，既没光标也没键盘。 */
@@ -2224,6 +2251,7 @@ public class MainActivity extends Activity {
     //  6 秒没回答（又没有正开着的对话框）就弹原生对话框问要不要重新载入。重新载入走 bounce()，回话在网关那边照常跑。
     private int jsDialogs = 0;
     private boolean hangPending = false, hangAsked = false;
+    private final Runnable deferredHangCheck = this::hangCheck;
     private void hangCheck() {
         if (hangPending || hangAsked || web == null || bounceStage != 0 || jsDialogs > 0) return;
         hangPending = true;
