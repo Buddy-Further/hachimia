@@ -485,7 +485,7 @@
   const isMd = (p) => /\.(md|markdown|mdx)$/i.test(p);
   const isHtml = (p) => /\.html?$/i.test(p);
 
-  async function openViewer(path, kind, size, { filesOrigin = fsViewerOrigin(path), archive = null } = {}) {
+  async function openViewer(path, kind, size, { filesOrigin = fsViewerOrigin(path), archive = null, line = 0 } = {}) {
     if (VW.dirty && !confirm(t("有未保存的修改，丢弃？"))) return;
     if (VW.dirty) draftClear();
     closeViewerSheet();
@@ -498,15 +498,15 @@
     vwMdStop();          // 换文件：上一份的分段预览 observer、行号栏状态都别再留着（FIND-026）
     gutStop();
     vwHtmlStop();
-    Object.assign(VW, { path, kind: kind || "other", size: size || 0, text: "", mtime: 0, dirty: false, saving: false, zoom: 1, git: null, gitInfo: "", gitMarks: null, plainMd: false, wb: null, sheets: null, ready: false, eol: "" });
-    Object.assign(VW, { filesOrigin, arc: archive, closing: false, mode: "" });
+    Object.assign(VW, { path, kind: kind || "other", size: size || 0, text: "", mtime: 0, dirty: false, saving: false, zoom: 1, git: null, gitInfo: "", gitMarks: null, plainMd: !!(line > 0 && isMd(path)), wb: null, sheets: null, ready: false, eol: "" });
+    Object.assign(VW, { filesOrigin, arc: archive, closing: false, mode: "", goLine: line > 0 ? Math.floor(line) : 0, hiLine: 0 });
     vwActs([]);    // 上一个文档的「保存」先撤掉：读取中点它会把空正文存进新文件（私下反馈 10-29）
     $("vw-name").textContent = path.split("/").pop();
     $("vw-name").title = path;
     $("vw-info").textContent = fmtSize(VW.size);
     MO.cancel(viewerEl); viewerEl.classList.remove("hidden"); window.CCLayout && CCLayout.raise("viewer");   // 被文件盖着时再开别的文件也要提上来（审查 UI05-001）
-    if (VW.kind === "text" && isHtml(path) && localStorage.getItem("cc.vw.htmlmode") !== "edit") return vwHtml();
-    if (VW.kind === "text") return vwLoadText(isMd(path) ? (localStorage.getItem("cc.vw.mdmode") === "edit" ? "edit" : "md") : "edit");
+    if (VW.kind === "text" && isHtml(path) && !VW.goLine && localStorage.getItem("cc.vw.htmlmode") !== "edit") return vwHtml();
+    if (VW.kind === "text") return vwLoadText(VW.goLine ? "edit" : isMd(path) ? (localStorage.getItem("cc.vw.mdmode") === "edit" ? "edit" : "md") : "edit");
     if (VW.kind === "image") return vwImage();
     if (VW.kind === "pdf") return vwPdf();
     if (VW.kind === "docx") return vwDocx();
@@ -995,9 +995,9 @@
   function gutDraw() {
     const ta = $("vw-text"); if (!ta) return;
     const wrap = ta.parentElement, gut = wrap.querySelector(".vw-gut");
-    if (ta.value.length > 2 * 1024 * 1024) { gut.classList.add("hidden"); gutM = null; return; }
+    if (ta.value.length > 2 * 1024 * 1024) { gut.classList.add("hidden"); gutM = null; vwGoLine(ta, null, null); return; }
     const lines = ta.value.split("\n");
-    if (lines.length > GUT_MAX) { gut.classList.add("hidden"); gutM = null; return; }
+    if (lines.length > GUT_MAX) { gut.classList.add("hidden"); gutM = null; vwGoLine(ta, null, lines); return; }
     gut.classList.remove("hidden");
     gut.style.width = (String(lines.length).length * 7.2 + 18) + "px";
     const cs = getComputedStyle(ta);
@@ -1027,7 +1027,23 @@
     tops[0] = parseFloat(cs.paddingTop) || 0;
     for (let i = 0; i < n; i++) tops[i + 1] = tops[i] + hs[i];
     gutM = { key, lines, hs, tops, r0: -1, r1: -1 };
+    vwGoLine(ta, tops, lines);
     gutPaint(true);
+  }
+  /** 从「文件:行号」点进来：滚到那一行（放在视口上三分之一处），选中整行；不 focus，免得手机弹键盘。
+   *  用行号栏量好的行顶（自动换行也准）；行号栏关掉的大文件按行高估。只跳一次 */
+  function vwGoLine(ta, tops, lines) {
+    const L = VW.goLine; if (!L) return;
+    VW.goLine = 0;
+    const lh = parseFloat(getComputedStyle(ta).lineHeight) || 19.5;
+    const n = lines ? lines.length : L, i = Math.min(L, n) - 1;
+    VW.hiLine = i + 1;
+    if (lines) {
+      let off = 0;
+      for (let k = 0; k < i; k++) off += lines[k].length + 1;
+      try { ta.setSelectionRange(off, off + lines[i].length); } catch {}
+    }
+    ta.scrollTop = Math.max(0, (tops ? tops[i] : i * lh) - ta.clientHeight / 3);
   }
   /** 只画视口上下各多一屏的行号和标记；force：内容变了，整段重画 */
   function gutPaint(force) {
@@ -1042,7 +1058,7 @@
     let html = "";
     for (let i = i0; i <= i1; i++) {
       const top = M.tops[i], ln = i + 1, mk = marks && marks.get(ln);
-      html += `<div class="gl" style="top:${top}px;height:${lh}px;line-height:${lh}px">${ln}</div>`;
+      html += `<div class="gl${ln === VW.hiLine ? " hi" : ""}" style="top:${top}px;height:${lh}px;line-height:${lh}px">${ln}</div>`;
       if (mk) html += mk.type === "del"
         ? `<div class="gm del" data-ln="${ln}" style="top:${top - 4}px" title="${esc(t("这里删掉了 {n} 行", { n: mk.old.length }))}"></div>`
         : `<div class="gm ${mk.type}" data-ln="${ln}" style="top:${top}px;height:${M.hs[i]}px"></div>`;

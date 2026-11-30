@@ -2430,4 +2430,6 @@ window.I18N_DICT["id"] = {
   "{n} 张图片": "{n} gambar",
   "{n} 个文件": "{n} berkas",
   "{s} 等": "{s}, dkk.",
+  "退出码 {n}": "kode keluar {n}",
+  "被 {s} 终止": "dihentikan oleh {s}",
 };

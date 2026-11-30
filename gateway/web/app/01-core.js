@@ -785,8 +785,13 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     try { p = decodeURIComponent(p); } catch { return null; }
     return /^\/[^/]/.test(p) && !/["'<>&`\u0000-\u001f]/.test(p) ? esc(p.replace(/:\d+(?::\d+)?$/, "")) : null;
   };
-  const pathLink = (p, line, label) =>
-    `<a class="fpath" data-path="${p}" href="#" title="${t("在查看器中打开")}">${label || p + (line || "")}</a>`;
+  // 带行号的（a.js:42、[a.js](/x/a.js#L42-L50)）记进 data-line：点开查看器滚到那一行
+  const pathLink = (p, line, label) => {
+    let ln = (/^:(\d+)/.exec(line || "") || [])[1] || "";
+    const rawP = p, h = /#L(\d+)(?:-L?\d+)?$/.exec(p);
+    if (h) { p = p.slice(0, h.index); ln = ln || h[1]; }
+    return `<a class="fpath" data-path="${p}" href="#" title="${t("在查看器中打开")}"${ln ? ` data-line="${ln}"` : ""}>${label || rawP + (line || "")}</a>`;
+  };
   // 行内公式：$…$、\(…\)、行内的 $$…$$。先于转义从原文里抠出来（换成 \u0001N\u0001），代码片段里的不认。
   // $ 的规矩照 pandoc：开头 $ 后面不能是空格；收尾 $ 前面不能是空格、后面不能紧跟数字或字母，
   // 中间不许再有 $。这样 $5 到 $10、$PATH:$HOME、$HOME 这类都不会被当成公式。
@@ -1159,7 +1164,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   $("vw-body").addEventListener("click", onCopyBtn);   // 文件查看器里渲染的 Markdown 也有代码块
 
   // 回复 / 查看器里的本机路径：点了直接在应用内打开
-  async function openPath(p) {
+  async function openPath(p, line = 0) {
     const ok = typeof latest === "function" ? latest("openPath") : () => true;
     let r;
     try { r = await api("/api/file/stat?path=" + encodeURIComponent(p)); }
@@ -1180,13 +1185,13 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     }
     // APK 也算压缩包（v0.7.9 起按 archive 分类），但会话里点它要的是安装，不是浏览包内（文件页有单独的「打开压缩包」按钮，两不耽误）
     if (r.kind === "archive" && /\.apk$/i.test(r.path) && canShare()) return vwInstallApk(r.path);
-    openViewer(r.path, r.kind, r.size);
+    openViewer(r.path, r.kind, r.size, line > 0 ? { line } : undefined);
   }
   const onPathLink = (e) => {
     const a = e.target.closest(".fpath");
     if (!a) return;
     e.preventDefault(); e.stopPropagation();
-    openPath(a.dataset.path);
+    openPath(a.dataset.path, +a.dataset.line || 0);   // 工具结果里的「文件:行号」带着行号，打开后滚到那一行
   };
   chatEl.addEventListener("click", onPathLink);
   $("vw-body").addEventListener("click", onPathLink);

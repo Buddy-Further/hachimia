@@ -2427,3 +2427,5 @@
 2427	@(v) => `${v.n} ${v.n == 1 ? "imagen" : "imágenes"}`
 2428	@(v) => `${v.n} archivo${v.n == 1 ? "" : "s"}`
 2429	{s}, etc.
+2430	código de salida {n}
+2431	terminado por {s}

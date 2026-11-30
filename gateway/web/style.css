@@ -423,6 +423,20 @@ td{color:var(--fg2)}
 .tool-sub.open .ts-head .chev,.tool-sub:has(.perm:not(.done)) .ts-head .chev{transform:rotate(90deg)}
 .ts-list .tool{margin:2px 0}
 .ts-text{font-size:13px;border-inline-start:2px solid var(--tool-line);padding-block:2px;padding-inline:10px 0;margin:6px 0 2px;color:var(--fg2);max-height:320px;overflow:auto}
+.tool-body pre.json .j-p{color:var(--fg3)}
+/* 改文件卡片的红绿对比：整行淡底 + 字色，首尾相同的行当上下文压灰 */
+.tool-body .tdiff{margin:0 0 6px;max-height:340px;overflow:auto;font:12px/1.55 var(--mono);color:var(--fg2);white-space:pre-wrap;overflow-wrap:anywhere;border-radius:6px}
+.tool-body .tdiff > div{padding:0 6px}
+.tool-body .tdiff .del{color:var(--err);background:color-mix(in srgb,var(--err) 10%,transparent)}
+.tool-body .tdiff .add{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.tool-body .tdiff :is(.ctx,.gap){color:var(--fg3)}
+.tool-body .tdiff + .lbl{margin-top:10px;padding-top:9px;border-top:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
+/* 结果里的路径：不抢眼的虚下划线；带行号的（报错位置）用强调色 */
+.tool-body pre a.fpath{color:inherit;border-bottom:1px dotted color-mix(in srgb,currentColor 50%,transparent)}
+.tool-body pre a.fpath[data-line]{color:var(--accent);border-bottom-color:currentColor}
+/* 命令非 0 退出：状态左边一个小红点 + 退出码 */
+.tool-exit{font-size:11px;color:var(--err);flex:0 0 auto;white-space:nowrap}
+.tool-exit::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-inline-end:4px;vertical-align:1px}
 .tool-body .lbl{font-size:10.5px;color:var(--fg3);margin:0 0 4px;letter-spacing:.3px}
 .tool-body pre + .lbl{margin-top:10px;padding-top:9px;border-top:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
 
@@ -1197,6 +1211,7 @@ html[dir="rtl"] .bubble code,html[dir="rtl"] .bubble pre,html[dir="rtl"] .mono{d
 .vw-gut{flex:0 0 auto;position:relative;overflow:hidden;border-right:1px solid var(--line);user-select:none;-webkit-user-select:none}
 .vw-gut-in{position:absolute;left:0;right:0;top:0;will-change:transform}
 .vw-gut .gl{position:absolute;right:7px;font-size:10.5px;color:var(--fg3);font-family:ui-monospace,monospace;opacity:.75}
+.vw-gut .gl.hi{color:var(--accent);font-weight:700;opacity:1}
 .vw-gut .gm{position:absolute;left:1px;width:4px;border-radius:2px;cursor:pointer}
 .vw-gut .gm::after{content:"";position:absolute;left:-2px;right:-8px;top:-3px;bottom:-3px}
 .vw-gut .gm.add{background:var(--ok)}
@@ -3335,6 +3350,7 @@ html[dir="rtl"] #perm-menu button{text-align:right}
 #chat .tool-arg.nl{font-size:calc(var(--fs-chat)*.862)}
 #chat .tg-sum,#chat .tg-run-more{font-size:calc(var(--fs-chat)*.793)}
 #chat .tool-body pre{font-size:calc(var(--fs-chat)*.80)}
+#chat .tool-body .tdiff{font-size:calc(var(--fs-chat)*.80)}
 #chat .tool-state{font-size:calc(var(--fs-chat)*.759)}
 #chat .tg-head > .tool-state.ok{font-size:0}
 /* L.9 辅助文字对比度：深色主题提亮到 ≥4.5:1，浅色主题压深；自定义皮肤自己定义 --fg3，不受影响 */

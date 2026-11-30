@@ -2427,3 +2427,5 @@
 2427	@(v) => `${v.n} image${v.n == 1 ? "" : "s"}`
 2428	@(v) => `${v.n} fichier${v.n == 1 ? "" : "s"}`
 2429	{s}, etc.
+2430	code de sortie {n}
+2431	arrêté par {s}

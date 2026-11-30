@@ -2468,4 +2468,6 @@ window.I18N_DICT.en = {
   "{n} 张图片": (v) => `${v.n} image${v.n == 1 ? "" : "s"}`,
   "{n} 个文件": (v) => `${v.n} file${v.n == 1 ? "" : "s"}`,
   "{s} 等": "{s}, etc.",
+  "退出码 {n}": "exit code {n}",
+  "被 {s} 终止": "killed by {s}",
 };

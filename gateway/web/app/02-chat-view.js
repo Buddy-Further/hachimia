@@ -748,6 +748,109 @@
     else el.textContent = s;
   }
 
+  /** 展开详情里的 JSON 上色（像 VS Code：键、字符串、数字、true/false/null 各一色，括号逗号压暗）。
+   *  只做词法切分不解析，复用代码块的 hljs-* 配色，随主题 / 皮肤走；太长就原样转义，不拖慢点开 */
+  function hlJson(src) {
+    const s = String(src);
+    if (s.length > 20000) return esc(s);
+    const re = /("(?:[^"\\\n]|\\.)*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|([{}[\],])/g;
+    let out = "", last = 0, m;
+    while ((m = re.exec(s))) {
+      out += esc(s.slice(last, m.index));
+      last = re.lastIndex;
+      if (m[1]) out += m[2] ? `<span class="hljs-attr">${esc(m[1])}</span><span class="j-p">${esc(m[2])}</span>` : `<span class="hljs-string">${esc(m[1])}</span>`;
+      else if (m[3]) out += `<span class="hljs-literal">${m[3]}</span>`;
+      else if (m[4]) out += `<span class="hljs-number">${m[4]}</span>`;
+      else out += `<span class="j-p">${m[5]}</span>`;
+    }
+    return out + esc(s.slice(last));
+  }
+  /** 结果文本整段就是 JSON（MCP / 子代理常回这种）才上色，其余照旧纯文本 */
+  function looksJson(s) {
+    const x = String(s || "").trim();
+    if (x.length < 2 || x.length > 20000 || !/^[[{]/.test(x)) return false;
+    try { JSON.parse(x); return true; } catch { return false; }
+  }
+
+  /** 改文件的工具：参数里的旧 / 新内容摆成红绿对比（VS Code 的对比视图）。
+   *  只比首尾相同的行（O(n)，不跑 LCS）：相同的当上下文各留 3 行，中间改动的标红绿；
+   *  每段红 + 绿合计最多 DIFF_MAX 行，最多摆 DIFF_EDITS 处，多出来的照旧留在下面的参数 JSON 里 */
+  const DIFF_MAX = 80, DIFF_EDITS = 20;
+  const EDIT_TOOL_RE = /^(?:Edit|MultiEdit|Write|edit_file|replace_file_content|multi_replace_file_content|write_file|write_to_file)$/;
+  const DIFF_OLD = ["old_string", "TargetContent", "Target"], DIFF_NEW = ["new_string", "ReplacementContent", "Replacement"];
+  const DIFF_BODY = ["Content", "CodeContent", "content"];
+  function editPairs(name, input) {
+    if (!input || typeof input !== "object" || !EDIT_TOOL_RE.test(baseToolName(name, input))) return null;
+    const pick = (o, ks) => { for (const k of ks) if (typeof o[k] === "string") return [k, o[k]]; return null; };
+    const listKey = Array.isArray(input.edits) ? "edits" : Array.isArray(input.ReplacementChunks) ? "ReplacementChunks" : "";
+    const list = listKey ? input[listKey] : [input];
+    const pairs = [], used = new Set();
+    for (const e of list.slice(0, DIFF_EDITS)) {
+      if (!e || typeof e !== "object") continue;
+      const o = pick(e, DIFF_OLD), n = pick(e, DIFF_NEW);
+      if (o && n) { pairs.push([o[1], n[1]]); if (!listKey) used.add(o[0]).add(n[0]); }
+    }
+    if (pairs.length && listKey && list.length <= DIFF_EDITS) used.add(listKey);
+    if (!pairs.length) { const c = pick(input, DIFF_BODY); if (c) { pairs.push(["", c[1]]); used.add(c[0]); } }   // 写整个文件：全是新增
+    if (!pairs.length) return null;
+    const rest = {};
+    for (const k of Object.keys(input)) if (!used.has(k)) rest[k] = input[k];
+    return { pairs, rest };
+  }
+  function lineDiffHtml(oldS, newS) {
+    const a = oldS ? String(oldS).split("\n") : [], b = newS ? String(newS).split("\n") : [];
+    let p = 0, s = 0;
+    while (p < a.length && p < b.length && a[p] === b[p]) p++;
+    while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+    const rows = [], row = (cls, sign, l) => rows.push(`<div class="${cls}">${sign} ${esc(l)}</div>`);
+    const gap = (txt) => rows.push(`<div class="gap">${esc(txt)}</div>`);
+    const head = a.slice(0, p), tail = a.slice(a.length - s);
+    if (head.length > 3) gap("⋯");
+    for (const l of head.slice(-3)) row("ctx", " ", l);
+    const del = a.slice(p, a.length - s), add = b.slice(p, b.length - s);
+    const delCap = del.length + add.length <= DIFF_MAX ? del.length : Math.max(DIFF_MAX >> 1, DIFF_MAX - add.length);
+    const addCap = DIFF_MAX - Math.min(del.length, delCap);
+    const take = (ls, cap, cls, sign) => {
+      const k = Math.min(ls.length, cap);
+      for (let i = 0; i < k; i++) row(cls, sign, ls[i]);
+      if (ls.length > k) gap(t("…（共 {n} 行）", { n: ls.length }));
+    };
+    take(del, delCap, "del", "-");
+    take(add, addCap, "add", "+");
+    for (const l of tail.slice(0, 3)) row("ctx", " ", l);
+    if (tail.length > 3) gap("⋯");
+    return `<div class="tdiff">${rows.join("")}</div>`;
+  }
+
+  /** 结果里的本机绝对路径（带不带 :行号 都认，file:// 也认）做成可点的链接，点了在查看器里打开、跳到那一行。
+   *  只在点开卡片时跑一次；太长的结果不处理，单段最多 TOOL_PATH_LINKS 个，点击走对话区已有的 .fpath 委托（不加监听） */
+  const TOOL_PATH_LINKS = 400;
+  const TOOL_PATH_RE = /(^|[\s(\[{'"`=,;<>])(?:file:\/\/)?(\/(?:[\w.@+~\u4e00-\u9fff-]+\/)+[\w.@+~\u4e00-\u9fff-]+\.[A-Za-z0-9]{1,8})(?::(\d+)(?::\d+)?)?(?![\w/])/g;
+  function linkPaths(raw) {
+    const s = String(raw);
+    if (s.length > 60000) return esc(s);
+    let out = "", last = 0, n = 0, m;
+    TOOL_PATH_RE.lastIndex = 0;
+    while (n < TOOL_PATH_LINKS && (m = TOOL_PATH_RE.exec(s))) {
+      const at = m.index + m[1].length;
+      out += esc(s.slice(last, at));
+      out += `<a class="fpath" href="#" data-path="${esc(m[2])}"${m[3] ? ` data-line="${m[3]}"` : ""}>${esc(s.slice(at, TOOL_PATH_RE.lastIndex))}</a>`;
+      last = TOOL_PATH_RE.lastIndex; n++;
+    }
+    return out + esc(s.slice(last));
+  }
+  /** 命令行工具的退出码：agy 的结果头里有「Command exited with code N」，非 0 时卡片头上标一个红点。
+   *  只看结果信封头（Command output: 之前，或前 6 行），避免正文里印着类似文字被误判；不改成「失败」——grep 没搜到、diff 有差异都是非 0 */
+  function shellExitNote(name, input, res) {
+    if (!res || !res.ok || res.cancelled || !isShellToolName(name, input)) return "";
+    const txt = String(res.text || "");
+    const sep = /\r?\n(?:Command|Log) output:\r?\n/;
+    const hdr = sep.test(txt) ? txt.split(sep)[0] : txt.split(/\r?\n/, 6).join("\n");
+    const m = hdr.slice(0, 800).match(/^Command (?:exited with code (\d+)|was terminated by signal (\S+?))\.?$/m);
+    if (!m || m[1] === "0") return "";
+    return m[1] ? t("退出码 {n}", { n: m[1] }) : t("被 {s} 终止", { s: m[2] });
+  }
+
   /** 折叠态工具参数缩短工作区 / home 前缀，分屏窄列下保留文件名可读；完整路径保留于 title 与展开详情 */
   function shortToolArg(s) {
     if (typeof s !== "string" || !s.startsWith("/")) return s;
@@ -833,6 +936,14 @@
       }
     };
     let result = null, liveOut = "", built = false, bgDone = false, subEnded = false, bgMeta = null;
+    // 非 0 退出码：状态左边挂一个小红点 +「退出码 N」，只在正常完成态显示（避免和失败 / 后台运行重复）
+    const paintExit = () => {
+      const note = api.state === "ok" ? shellExitNote(dName, input, result) : "";
+      let el = card.firstChild?.querySelector(":scope > .tool-exit") || null;
+      if (!note) { if (el) el.remove(); return; }
+      if (!el) { el = document.createElement("span"); el.className = "tool-exit"; st.before(el); }
+      el.textContent = note;
+    };
     // 子代理（Agent / Task / agy invoke_subagent / run_workflow）：卡片下面挂一块「子代理过程」，默认收起
     let isAgent = isAgentToolName(dName);
     let sub = null;
@@ -891,11 +1002,15 @@
       // 只有一个字符串参数（read_file 的 Path 之类）就直接摆出来，不包成 JSON
       const keys = input && typeof input === "object" ? Object.keys(input) : [];
       const one = keys.length === 1 && typeof input[keys[0]] === "string" ? input[keys[0]] : null;
-      let html = `<div class="lbl">${t("参数")}</div><pre>${esc(one != null ? one : JSON.stringify(input, null, 2))}</pre>`;
+      const ed = editPairs(dName, input);
+      let html = ed
+        ? `<div class="lbl">${t("改动")}</div>${ed.pairs.map(([o, n]) => lineDiffHtml(o, n)).join("")}` +
+          (Object.keys(ed.rest).length ? `<div class="lbl">${t("参数")}</div><pre class="json">${hlJson(JSON.stringify(ed.rest, null, 2))}</pre>` : "")
+        : `<div class="lbl">${t("参数")}</div>${one != null ? `<pre>${esc(one)}</pre>` : `<pre class="json">${hlJson(JSON.stringify(input, null, 2))}</pre>`}`;
       // 读的是图片：结果只有一句「Showing binary file…」，换成图本身
       const imgPath = result && result.ok && typeof makeInlineImg === "function" && isImgRead(dName, input) && (!resText || /^Showing binary file/i.test(resText)) ? toolPath(input) : "";
       if (imgPath) html += `<div class="lbl">${t("结果")}</div>`;
-      else if (resText) html += `<div class="lbl">${t("结果")}</div><pre>${esc(result.text)}</pre>`;
+      else if (resText) html += `<div class="lbl">${t("结果")}</div>${looksJson(resText) ? `<pre class="json">${hlJson(result.text)}</pre>` : `<pre>${linkPaths(result.text)}</pre>`}`;
       else if (liveOut) html += `<div class="lbl">${t("输出（运行中）")}</div><pre>${esc(liveOut)}</pre>`;
       bodyEl.innerHTML = html;
       if (imgPath) bodyEl.appendChild(makeInlineImg(imgPath));
@@ -962,6 +1077,7 @@
           if (idleMs >= 90000) parts.push(t("静默 {d}", { d: fmtDur(idleMs) }));
           st.textContent = parts.join(" · ");
         }
+        if (result && (u.name || u.input)) paintExit();
         if (built && !result) { built = false; build(); }
         api.onChange && api.onChange();
       },
@@ -987,6 +1103,7 @@
             api.state = "run"; st.className = "tool-state run"; st.textContent = t("后台运行");
           }
         }
+        paintExit();
         if (built) { built = false; build(); }
         if (!isCancel && !ok && live) { card.classList.add("open"); build(); }
         // 工具产出的图片（渲染结果、截图）直接露出来，不用点开

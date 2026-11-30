@@ -1,0 +1,155 @@
+// 工具卡片参考 VS Code 的几处上色 / 跳转：JSON 分色、改文件红绿对比、非 0 退出码红点、结果里的「文件:行号」可点
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+
+const readWeb = (rel) => fs.readFileSync(new URL("../web/" + rel, import.meta.url), "utf8");
+const src = readWeb("app/02-chat-view.js");
+const core = readWeb("app/01-core.js");
+const viewer = readWeb("app/16-viewer-git.js");
+const css = readWeb("style.css");
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const J = (v) => JSON.parse(JSON.stringify(v));
+const plain = (h) => h.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+
+// 把这几块纯函数抠出来单独跑
+function load() {
+  const a = src.indexOf("  function hlJson(src)");
+  const b = src.indexOf("  /** 折叠态工具参数缩短工作区");
+  assert.ok(a > 0 && b > a, "找得到工具卡片上色函数源码");
+  const ctx = {
+    esc,
+    t: (s, v = {}) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]),
+    baseToolName: (n) => String(n),
+    isShellToolName: (n) => /^(?:run_command|Bash)$/.test(n),
+  };
+  vm.runInNewContext(src.slice(a, b) + "\nObject.assign(this, { hlJson, looksJson, editPairs, lineDiffHtml, linkPaths, shellExitNote });", ctx);
+  return ctx;
+}
+
+test("工具参数 JSON 按键 / 字符串 / 数字 / 字面量分色，括号压暗", () => {
+  const { hlJson } = load();
+  const html = hlJson(JSON.stringify({ steps: [{ status: "done", n: -1.5e3, ok: true, x: null }] }, null, 2));
+  assert.match(html, /<span class="hljs-attr">&quot;steps&quot;<\/span><span class="j-p">:<\/span>/);
+  assert.match(html, /<span class="hljs-string">&quot;done&quot;<\/span>/);
+  assert.match(html, /<span class="hljs-number">-1500<\/span>/);
+  assert.match(html, /<span class="hljs-literal">true<\/span>/);
+  assert.match(html, /<span class="hljs-literal">null<\/span>/);
+  assert.match(html, /<span class="j-p">\[<\/span>/);
+  const tricky = JSON.stringify({ "a\"b": "x: true, 1 <script>&'", n: 0 }, null, 2);
+  const out = hlJson(tricky);
+  assert.equal(plain(out), tricky, "去掉标签、反转义后与原文逐字一致");
+  assert.ok(!out.includes("<script>"), "字符串里的标签要转义");
+  assert.ok(!/hljs-literal/.test(hlJson('"x: true 12"')), "字符串里的 true / 数字不单独上色");
+  assert.ok(!hlJson("[" + "1,".repeat(12000) + "1]").includes("<span"), "太长原样转义");
+});
+
+test("结果只有整段 JSON 才上色；参数与结果渲染接上 hlJson / linkPaths", () => {
+  const { looksJson } = load();
+  assert.equal(looksJson('{"a":1}'), true);
+  assert.equal(looksJson("  [1, 2]\n"), true);
+  assert.equal(looksJson("{not json"), false);
+  assert.equal(looksJson("Command exited with code 0"), false);
+  assert.match(src, /<pre class="json">\$\{hlJson\(JSON\.stringify\(input, null, 2\)\)\}<\/pre>/);
+  assert.match(src, /looksJson\(resText\) \? `<pre class="json">\$\{hlJson\(result\.text\)\}<\/pre>` : `<pre>\$\{linkPaths\(result\.text\)\}<\/pre>`/);
+  assert.match(css, /\.tool-body pre\.json \.j-p\{color:var\(--fg3\)\}/);
+});
+
+test("改文件卡片：旧 / 新内容摆成红绿对比，首尾相同的行当上下文，其余参数照旧显示", () => {
+  const { editPairs, lineDiffHtml } = load();
+  // agy edit_file：单处替换，内容字段从参数 JSON 里拿掉
+  const one = editPairs("edit_file", { TargetFile: "/a/b.js", TargetContent: "x", ReplacementContent: "y", Instruction: "改名" });
+  assert.deepEqual(J(one.pairs), [["x", "y"]]);
+  assert.deepEqual(Object.keys(one.rest), ["TargetFile", "Instruction"]);
+  // Claude Edit / MultiEdit
+  assert.deepEqual(J(editPairs("Edit", { file_path: "/a", old_string: "o", new_string: "n" }).pairs), [["o", "n"]]);
+  const multi = editPairs("multi_replace_file_content", { TargetFile: "/a", ReplacementChunks: [{ TargetContent: "1", ReplacementContent: "2" }, { TargetContent: "3", ReplacementContent: "4" }] });
+  assert.equal(multi.pairs.length, 2);
+  assert.ok(!("ReplacementChunks" in multi.rest));
+  // 超过 20 处：前 20 处画对比，完整列表留在参数 JSON 里
+  const many = editPairs("MultiEdit", { file_path: "/a", edits: Array.from({ length: 25 }, (_, i) => ({ old_string: "a" + i, new_string: "b" + i })) });
+  assert.equal(many.pairs.length, 20);
+  assert.ok("edits" in many.rest);
+  // 写整个文件：全是新增
+  assert.deepEqual(J(editPairs("write_file", { TargetFile: "/a", CodeContent: "l1\nl2" }).pairs), [["", "l1\nl2"]]);
+  // 不是改文件的工具不处理
+  assert.equal(editPairs("run_command", { CommandLine: "ls", Target: "x", Replacement: "y" }), null);
+
+  const html = lineDiffHtml("a\nb\nc\nd\ne\nold\nf\ng", "a\nb\nc\nd\ne\nnew1\nnew2\nf\ng");
+  assert.match(html, /^<div class="tdiff">/);
+  assert.match(html, /<div class="gap">⋯<\/div><div class="ctx">  c<\/div><div class="ctx">  d<\/div><div class="ctx">  e<\/div>/, "上文最多留 3 行，多的折成 ⋯");
+  assert.match(html, /<div class="del">- old<\/div><div class="add">\+ new1<\/div><div class="add">\+ new2<\/div><div class="ctx">  f<\/div><div class="ctx">  g<\/div><\/div>$/);
+  assert.ok(!html.includes("- a"), "相同的行不标红");
+  assert.ok(lineDiffHtml("<b>", "&").includes("- &lt;b&gt;"), "内容要转义");
+  // 新文件：没有红行
+  assert.ok(!lineDiffHtml("", "x\ny").includes('class="del"'));
+  // 每段红绿合计最多 80 行，超出给「共 n 行」；替换大块时红绿各分一半，不会只剩红行不见绿行
+  const big = lineDiffHtml("", Array.from({ length: 500 }, (_, i) => "l" + i).join("\n"));
+  assert.equal((big.match(/class="add"/g) || []).length, 80);
+  assert.match(big, /…（共 500 行）/);
+  const rep = lineDiffHtml(
+    Array.from({ length: 100 }, (_, i) => "old" + i).join("\n"),
+    Array.from({ length: 100 }, (_, i) => "new" + i).join("\n"),
+  );
+  assert.equal((rep.match(/class="del"/g) || []).length, 40);
+  assert.equal((rep.match(/class="add"/g) || []).length, 40);
+  assert.match(src, /<div class="lbl">\$\{t\("改动"\)\}<\/div>\$\{ed\.pairs\.map/);
+  assert.match(css, /\.tool-body \.tdiff \.del\{color:var\(--err\)/);
+  assert.match(css, /\.tool-body \.tdiff \.add\{color:var\(--ok\)/);
+});
+
+test("命令非 0 退出：卡片头标退出码红点，0、正文伪造与非命令工具不标", () => {
+  const { shellExitNote } = load();
+  const r = (text, ok = true) => ({ ok, text, cancelled: false });
+  assert.equal(shellExitNote("run_command", {}, r("Created At: x\nCompleted At: y\nCommand exited with code 1.\n\nCommand output:\nboom")), "退出码 1");
+  assert.equal(shellExitNote("run_command", {}, r("Command was terminated by signal SIGKILL.")), "被 SIGKILL 终止");
+  assert.equal(shellExitNote("run_command", {}, r("Command exited with code 0.")), "");
+  assert.equal(shellExitNote("run_command", {}, r("Created At: x\nCommand exited with code 0.\n\nCommand output:\nCommand exited with code 1.")), "", "正文里的文本不误判");
+  assert.equal(shellExitNote("run_command", {}, r("1\n2\n3\n4\n5\n6\nCommand exited with code 1.")), "", "无信封头时 6 行之后的正文不误判");
+  assert.equal(shellExitNote("read_file", {}, r("Command exited with code 2.")), "");
+  assert.equal(shellExitNote("run_command", {}, r("Command exited with code 2.", false)), "", "已经是失败态就不重复标");
+  assert.equal(shellExitNote("run_command", {}, null), "");
+  assert.match(src, /paintExit\(\);/);
+  assert.match(css, /\.tool-exit\{[^}]*color:var\(--err\)/);
+  for (const f of ["lang-en.js", "lang-ja.js", "lang-zh-Hant.js"]) assert.ok(readWeb(f).includes('"退出码 {n}"'), f + " 有退出码译文");
+});
+
+test("结果里的绝对路径可点，带行号的记进 data-line；查看器按行号滚过去并高亮行号", () => {
+  const { linkPaths } = load();
+  const txt = "at x (file:///data/a/tool.test.mjs:13:10)\nsee /sdcard/b/c.js and ./rel.js, /tmp/dir/\n<b>/x/y.md:7</b>";
+  const html = linkPaths(txt);
+  assert.match(html, /<a class="fpath" href="#" data-path="\/data\/a\/tool\.test\.mjs" data-line="13">file:\/\/\/data\/a\/tool\.test\.mjs:13:10<\/a>/);
+  assert.match(html, /<a class="fpath" href="#" data-path="\/sdcard\/b\/c\.js">\/sdcard\/b\/c\.js<\/a>/);
+  assert.match(html, /<a class="fpath" href="#" data-path="\/x\/y\.md" data-line="7">/);
+  assert.ok(!html.includes('data-path="./rel.js"') && !html.includes('data-path="/tmp/dir/"'), "相对路径、目录不链接");
+  assert.equal(plain(html), txt, "链接只包一层，文字不变");
+  assert.ok(!linkPaths("/a/b.js".repeat(1)).includes("<script"));
+  assert.ok(!linkPaths("x".repeat(60001) + " /a/b.js").includes("<a "), "太长的结果不处理");
+  // 点击：对话区委托把行号带给查看器，文本编辑器按行号栏量好的位置滚过去，不 focus
+  assert.match(core, /openPath\(a\.dataset\.path, \+a\.dataset\.line \|\| 0\)/);
+  assert.match(core, /openViewer\(r\.path, r\.kind, r\.size, line > 0 \? \{ line \} : undefined\)/);
+  assert.match(viewer, /archive = null, line = 0 \} = \{\}\)/);
+  assert.match(viewer, /plainMd: !!\(line > 0 && isMd\(path\)\)/);
+  assert.match(viewer, /goLine: line > 0 \? Math\.floor\(line\) : 0, hiLine: 0/);
+  assert.match(viewer, /VW\.goLine \? "edit" :/);
+  assert.match(viewer, /vwGoLine\(ta, tops, lines\);\s*gutPaint\(true\);/);
+  assert.match(viewer, /VW\.hiLine = i \+ 1;/);
+  assert.match(viewer, /gl\$\{ln === VW\.hiLine \? " hi" : ""\}/);
+  assert.ok(!/function vwGoLine[\s\S]{0,700}\.focus\(/.test(viewer), "跳行不 focus，手机不弹键盘");
+  assert.match(css, /\.tool-body pre a\.fpath\[data-line\]\{color:var\(--accent\)/);
+  assert.match(css, /\.vw-gut \.gl\.hi\{color:var\(--accent\)/);
+});
+
+test("回复正文里的路径链接：a.js:42 和 #L42-L50 也带上 data-line", () => {
+  const a = core.indexOf("  const pathLink = (p, line, label) => {");
+  assert.ok(a > 0);
+  const b = core.indexOf("};", a) + 2;
+  const ctx = { t: (s) => s };
+  vm.runInNewContext(core.slice(a, b).replace("const pathLink", "this.pathLink"), ctx);
+  assert.match(ctx.pathLink("/a/b.js", ":42:3"), /data-path="\/a\/b\.js" href="#" title="在查看器中打开" data-line="42">\/a\/b\.js:42:3<\/a>/);
+  assert.match(ctx.pathLink("/a/b.js#L10-L20", "", "b.js"), /data-path="\/a\/b\.js" [^>]*data-line="10">b\.js<\/a>/);
+  assert.match(ctx.pathLink("/a/b.js#L10-L20", ""), /data-path="\/a\/b\.js" [^>]*data-line="10">\/a\/b\.js#L10-L20<\/a>/);
+  assert.ok(!ctx.pathLink("/a/b.js", "").includes("data-line"));
+});

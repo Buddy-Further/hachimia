@@ -2427,3 +2427,5 @@
 2427	{n} gambar
 2428	{n} berkas
 2429	{s}, dkk.
+2430	kode keluar {n}
+2431	dihentikan oleh {s}

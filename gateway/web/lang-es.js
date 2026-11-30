@@ -2430,4 +2430,6 @@ window.I18N_DICT["es"] = {
   "{n} 张图片": (v) => `${v.n} ${v.n == 1 ? "imagen" : "imágenes"}`,
   "{n} 个文件": (v) => `${v.n} archivo${v.n == 1 ? "" : "s"}`,
   "{s} 等": "{s}, etc.",
+  "退出码 {n}": "código de salida {n}",
+  "被 {s} 终止": "terminado por {s}",
 };
