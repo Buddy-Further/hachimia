@@ -826,18 +826,118 @@
    *  只在点开卡片时跑一次；太长的结果不处理，单段最多 TOOL_PATH_LINKS 个，点击走对话区已有的 .fpath 委托（不加监听） */
   const TOOL_PATH_LINKS = 400;
   const TOOL_PATH_RE = /(^|[\s(\[{'"`=,;<>])(?:file:\/\/)?(\/(?:[\w.@+~\u4e00-\u9fff-]+\/)+[\w.@+~\u4e00-\u9fff-]+\.[A-Za-z0-9]{1,8})(?::(\d+)(?::\d+)?)?(?![\w/])/g;
-  function linkPaths(raw) {
+  function linkPaths(raw, lim) {
     const s = String(raw);
-    if (s.length > 60000) return esc(s);
-    let out = "", last = 0, n = 0, m;
+    if (!lim && s.length > 60000) return esc(s);
+    const st = lim || { n: 0 };
+    let out = "", last = 0, m;
     TOOL_PATH_RE.lastIndex = 0;
-    while (n < TOOL_PATH_LINKS && (m = TOOL_PATH_RE.exec(s))) {
+    while (st.n < TOOL_PATH_LINKS && (m = TOOL_PATH_RE.exec(s))) {
       const at = m.index + m[1].length;
       out += esc(s.slice(last, at));
       out += `<a class="fpath" href="#" data-path="${esc(m[2])}"${m[3] ? ` data-line="${m[3]}"` : ""}>${esc(s.slice(at, TOOL_PATH_RE.lastIndex))}</a>`;
-      last = TOOL_PATH_RE.lastIndex; n++;
+      last = TOOL_PATH_RE.lastIndex; st.n++;
     }
     return out + esc(s.slice(last));
+  }
+  /** 命令行 / 普通文本结果按 VS Code Output（log 语法）与终端 ANSI 标准分色：
+   *  - 含 ANSI 颜色转义（\x1b[...m）时按 16 色 SGR 还原，同时保留可点路径；
+   *  - 纯文本时：信封头与时间戳压淡、退出码 0 绿 / 非 0 红、diff 行红绿、状态标志（✓/PASS/✗/FAIL/Error/WARN/INFO）、
+   *    git 短哈希与分支、以及可点路径分色。只在点开卡片时跑，超长原样转义，不拖慢移动端 */
+  const LOG_TOK_RE = /(^|[\s(\[{'"`=,;<>])(?:file:\/\/)?(\/(?:[\w.@+~\u4e00-\u9fff-]+\/)+[\w.@+~\u4e00-\u9fff-]+\.[A-Za-z0-9]{1,8})(?::(\d+)(?::\d+)?)?(?![\w/])|(\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b)|([✗✖]|\b(?:FAIL|FAILED|ERROR|FATAL|ERR!)\b|\b[A-Z]\w*(?:Error|Exception)\b)|(⚠|\b(?:WARN|WARNING|DEPRECATED)\b)|([✓✔]|\b(?:PASS|PASSED|SUCCESS)\b)|([▸ℹ]|\b(?:INFO|NOTE|DEBUG)\b)/g;
+  function hlAnsi(s) {
+    const lim = { n: 0 };
+    const re = /\x1b\[([0-9;]*)([A-Za-z])/g;
+    let out = "", last = 0, fg = "", b = false, d = false, it = false, u = false, m;
+    const emit = (seg) => {
+      if (!seg) return;
+      const body = linkPaths(seg, lim);
+      const cls = [fg, b && "a-b", d && "a-d", it && "a-i", u && "a-u"].filter(Boolean).join(" ");
+      out += cls ? `<span class="${cls}">${body}</span>` : body;
+    };
+    while ((m = re.exec(s))) {
+      emit(s.slice(last, m.index));
+      last = re.lastIndex;
+      if (m[2] !== "m") continue;
+      for (const raw of (m[1] || "0").split(";")) {
+        const c = +raw || 0;
+        if (c === 0) { fg = ""; b = d = it = u = false; }
+        else if (c === 1) b = true;
+        else if (c === 2) d = true;
+        else if (c === 3) it = true;
+        else if (c === 4) u = true;
+        else if (c === 22) { b = false; d = false; }
+        else if (c === 23) it = false;
+        else if (c === 24) u = false;
+        else if (c === 39) fg = "";
+        else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) fg = "a-" + c;
+      }
+    }
+    emit(s.slice(last));
+    return out;
+  }
+  function hlLogLine(line, lim) {
+    let prefix = "", rest = line;
+    // sha256 / sha1 摘要（如 sha256sum 输出）压淡，突出后面的文件路径
+    let hm = /^([0-9a-f]{40,64})([ \t]+)/.exec(rest);
+    if (hm) { prefix = `<span class="r-meta">${hm[1]}</span>${hm[2]}`; rest = rest.slice(hm[0].length); }
+    // git log --oneline 短哈希 + 可选分支修饰（需同时含数字与 a-f，避免命中纯数字或纯字母英文词）
+    else if ((hm = /^((?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,12})( )(?:(\([^)\n]{1,60}\))(?=\s|$))?/.exec(rest))) {
+      prefix = `<span class="r-warn">${hm[1]}</span>${hm[2]}` + (hm[3] ? `<span class="r-ref">${esc(hm[3])}</span>` : "");
+      rest = rest.slice(hm[0].length);
+    }
+    let out = prefix, last = 0, m;
+    LOG_TOK_RE.lastIndex = 0;
+    while ((m = LOG_TOK_RE.exec(rest))) {
+      if (m[2]) {
+        if (lim.n >= TOOL_PATH_LINKS) continue;
+        const at = m.index + m[1].length;
+        out += esc(rest.slice(last, at));
+        out += `<a class="fpath" href="#" data-path="${esc(m[2])}"${m[3] ? ` data-line="${m[3]}"` : ""}>${esc(rest.slice(at, LOG_TOK_RE.lastIndex))}</a>`;
+        lim.n++;
+      } else {
+        out += esc(rest.slice(last, m.index));
+        const cls = m[4] ? "r-meta" : m[5] ? "r-err" : m[6] ? "r-warn" : m[7] ? "r-ok" : "r-info";
+        out += `<span class="${cls}">${esc(m[0])}</span>`;
+      }
+      last = LOG_TOK_RE.lastIndex;
+    }
+    return out + esc(rest.slice(last));
+  }
+  function hlResult(raw) {
+    const s = String(raw);
+    if (s.length > 60000) return esc(s);
+    if (/\x1b\[[0-9;]*m/.test(s)) return hlAnsi(s);
+    const lines = s.split("\n"), lim = { n: 0 };
+    const hasDiff = /^(?:diff --git |@@ -\d+)/m.test(s);
+    let inHdr = /^(?:Created At:|Completed At:|Command (?:exited|was terminated|output|running)|Tool is running|Task logs are available at:|Showing lines )/i.test(lines[0] || "");
+    const maxStyled = Math.min(lines.length, 1500);
+    const out = new Array(lines.length);
+    for (let i = 0; i < maxStyled; i++) {
+      const l = lines[i];
+      if (inHdr) {
+        if (!l.trim()) { out[i] = esc(l); if (i >= 7) inHdr = false; continue; }
+        if (/^(?:Command|Log) output:$/i.test(l)) { out[i] = `<span class="r-meta">${esc(l)}</span>`; inHdr = false; continue; }
+        if (/^Showing lines /i.test(l)) { out[i] = `<span class="r-meta">${esc(l)}</span>`; inHdr = false; continue; }
+        if (/^Command exited with code 0\.?$/.test(l)) { out[i] = `<span class="r-ok">${esc(l)}</span>`; continue; }
+        if (/^Command (?:exited with code [1-9]\d*|was terminated by signal .+?)\.?$/.test(l)) { out[i] = `<span class="r-err">${esc(l)}</span>`; continue; }
+        if (/^(?:Created At:|Completed At:|TaskId:|Task logs are available at:|Tool is running)/i.test(l)) {
+          out[i] = `<span class="r-meta">${linkPaths(l, lim)}</span>`;
+          if (i >= 7) inHdr = false;
+          continue;
+        }
+        inHdr = false;
+      }
+      if (hasDiff) {
+        if (/^@@ .* @@/.test(l)) { out[i] = `<span class="r-info">${esc(l)}</span>`; continue; }
+        if (/^(?:diff --git |index [0-9a-f]+\.\.|--- |\+\+\+ )/.test(l)) { out[i] = `<span class="r-meta">${esc(l)}</span>`; continue; }
+        if (l.startsWith("+")) { out[i] = `<span class="r-ok">${esc(l)}</span>`; continue; }
+        if (l.startsWith("-")) { out[i] = `<span class="r-err">${esc(l)}</span>`; continue; }
+      }
+      out[i] = hlLogLine(l, lim);
+    }
+    for (let i = maxStyled; i < lines.length; i++) out[i] = esc(lines[i]);
+    return out.join("\n");
   }
   /** 命令行工具的退出码：agy 的结果头里有「Command exited with code N」，非 0 时卡片头上标一个红点。
    *  只看结果信封头（Command output: 之前，或前 6 行），避免正文里印着类似文字被误判；不改成「失败」——grep 没搜到、diff 有差异都是非 0 */
@@ -1010,7 +1110,7 @@
       // 读的是图片：结果只有一句「Showing binary file…」，换成图本身
       const imgPath = result && result.ok && typeof makeInlineImg === "function" && isImgRead(dName, input) && (!resText || /^Showing binary file/i.test(resText)) ? toolPath(input) : "";
       if (imgPath) html += `<div class="lbl">${t("结果")}</div>`;
-      else if (resText) html += `<div class="lbl">${t("结果")}</div>${looksJson(resText) ? `<pre class="json">${hlJson(result.text)}</pre>` : `<pre>${linkPaths(result.text)}</pre>`}`;
+      else if (resText) html += `<div class="lbl">${t("结果")}</div>${looksJson(resText) ? `<pre class="json">${hlJson(result.text)}</pre>` : `<pre>${hlResult(result.text)}</pre>`}`;
       else if (liveOut) html += `<div class="lbl">${t("输出（运行中）")}</div><pre>${esc(liveOut)}</pre>`;
       bodyEl.innerHTML = html;
       if (imgPath) bodyEl.appendChild(makeInlineImg(imgPath));

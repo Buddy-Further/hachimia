@@ -431,9 +431,20 @@ td{color:var(--fg2)}
 .tool-body .tdiff .add{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent)}
 .tool-body .tdiff :is(.ctx,.gap){color:var(--fg3)}
 .tool-body .tdiff + .lbl{margin-top:10px;padding-top:9px;border-top:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
-/* 结果里的路径：不抢眼的虚下划线；带行号的（报错位置）用强调色 */
-.tool-body pre a.fpath{color:inherit;border-bottom:1px dotted color-mix(in srgb,currentColor 50%,transparent)}
+/* 结果里的路径（VS Code 链接蓝）与带行号的报错定位（强调色） */
+.tool-body pre a.fpath{color:var(--tool);border-bottom:1px dotted color-mix(in srgb,currentColor 55%,transparent)}
 .tool-body pre a.fpath[data-line]{color:var(--accent);border-bottom-color:currentColor}
+/* 工具结果按 VS Code Output / 终端标准分色：成功绿、报错红、警告黄、信息蓝、元信息淡灰、分支紫 */
+.tool-body pre .r-ok,.tool-body pre .a-32,.tool-body pre .a-92{color:var(--ok)}
+.tool-body pre .r-err,.tool-body pre .a-31,.tool-body pre .a-91{color:var(--err)}
+.tool-body pre .r-warn,.tool-body pre .a-33,.tool-body pre .a-93{color:var(--warn)}
+.tool-body pre .r-info,.tool-body pre .a-34,.tool-body pre .a-94{color:var(--tool)}
+.tool-body pre .r-meta,.tool-body pre .a-30,.tool-body pre .a-90{color:var(--fg3)}
+.tool-body pre .r-ref,.tool-body pre .a-35,.tool-body pre .a-95{color:var(--purple)}
+.tool-body pre .a-36,.tool-body pre .a-96{color:#7fc4b8}
+html[data-theme="light"] .tool-body pre .a-36,html[data-theme="light"] .tool-body pre .a-96{color:#1f7a6c}
+.tool-body pre .a-37,.tool-body pre .a-97{color:var(--fg)}
+.tool-body pre .a-b{font-weight:600} .tool-body pre .a-d{opacity:.65} .tool-body pre .a-i{font-style:italic} .tool-body pre .a-u{text-decoration:underline}
 /* 命令非 0 退出：状态左边一个小红点 + 退出码 */
 .tool-exit{font-size:11px;color:var(--err);flex:0 0 auto;white-space:nowrap}
 .tool-exit::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-inline-end:4px;vertical-align:1px}

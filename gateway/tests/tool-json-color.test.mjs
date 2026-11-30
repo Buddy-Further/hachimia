@@ -25,7 +25,7 @@ function load() {
     baseToolName: (n) => String(n),
     isShellToolName: (n) => /^(?:run_command|Bash)$/.test(n),
   };
-  vm.runInNewContext(src.slice(a, b) + "\nObject.assign(this, { hlJson, looksJson, editPairs, lineDiffHtml, linkPaths, shellExitNote });", ctx);
+  vm.runInNewContext(src.slice(a, b) + "\nObject.assign(this, { hlJson, looksJson, editPairs, lineDiffHtml, linkPaths, hlResult, shellExitNote });", ctx);
   return ctx;
 }
 
@@ -53,7 +53,7 @@ test("结果只有整段 JSON 才上色；参数与结果渲染接上 hlJson / l
   assert.equal(looksJson("{not json"), false);
   assert.equal(looksJson("Command exited with code 0"), false);
   assert.match(src, /<pre class="json">\$\{hlJson\(JSON\.stringify\(input, null, 2\)\)\}<\/pre>/);
-  assert.match(src, /looksJson\(resText\) \? `<pre class="json">\$\{hlJson\(result\.text\)\}<\/pre>` : `<pre>\$\{linkPaths\(result\.text\)\}<\/pre>`/);
+  assert.match(src, /looksJson\(resText\) \? `<pre class="json">\$\{hlJson\(result\.text\)\}<\/pre>` : `<pre>\$\{hlResult\(result\.text\)\}<\/pre>`/);
   assert.match(css, /\.tool-body pre\.json \.j-p\{color:var\(--fg3\)\}/);
 });
 
@@ -152,4 +152,57 @@ test("回复正文里的路径链接：a.js:42 和 #L42-L50 也带上 data-line"
   assert.match(ctx.pathLink("/a/b.js#L10-L20", "", "b.js"), /data-path="\/a\/b\.js" [^>]*data-line="10">b\.js<\/a>/);
   assert.match(ctx.pathLink("/a/b.js#L10-L20", ""), /data-path="\/a\/b\.js" [^>]*data-line="10">\/a\/b\.js#L10-L20<\/a>/);
   assert.ok(!ctx.pathLink("/a/b.js", "").includes("data-line"));
+});
+
+test("普通文本结果按 VS Code Output / ANSI 标准分色：信封头、退出码、路径、状态、git、diff 与 ANSI 还原", () => {
+  const { hlResult } = load();
+  const cmdOut = [
+    "Created At: 2026-11-30T11:31:24+08:00",
+    "Completed At: 2026-11-30T11:31:25+08:00",
+    "Command exited with code 0.",
+    "",
+    "Command output:",
+    "94f14bbd08d121a8c85a4a73245722b4347bbc3055a46d90a93bbb18285f3273  /sdcard/hachimia/hachimia-0.1.19.apk",
+    "d0b38b1 (HEAD -> main) v0.1.19：优化",
+    "fa41772 ui: 工具卡片分色",
+    "PASS 全部 25 项通过",
+    "WARN 3.55 对比度提示",
+    "AssertionError: expected true at /sdcard/app/a.js:42",
+    "18921906 bytes plain number",
+  ].join("\n");
+  const html = hlResult(cmdOut);
+  assert.equal(plain(html), cmdOut, "纯文本分色后文字与原文逐字一致");
+  assert.match(html, /<span class="r-meta">Created At:/);
+  assert.match(html, /<span class="r-ok">Command exited with code 0\.<\/span>/);
+  assert.match(html, /<span class="r-meta">Command output:<\/span>/);
+  assert.match(html, /<span class="r-meta">94f14bbd[0-9a-f]{56}<\/span>  <a class="fpath" href="#" data-path="\/sdcard\/hachimia\/hachimia-0\.1\.19\.apk">/);
+  assert.match(html, /<span class="r-warn">d0b38b1<\/span> <span class="r-ref">\(HEAD -&gt; main\)<\/span>/);
+  assert.match(html, /<span class="r-warn">fa41772<\/span> ui:/);
+  assert.match(html, /<span class="r-ok">PASS<\/span>/);
+  assert.match(html, /<span class="r-warn">WARN<\/span>/);
+  assert.match(html, /<span class="r-err">AssertionError<\/span>.*data-path="\/sdcard\/app\/a\.js" data-line="42"/);
+  assert.ok(!/<span class="r-warn">18921906<\/span>/.test(html), "纯数字不误判为 git 短哈希");
+
+  // 非 0 退出码标红
+  assert.match(hlResult("Command exited with code 2.\n\nCommand output:\nFAIL"), /<span class="r-err">Command exited with code 2\.<\/span>/);
+
+  // unified diff 输出按红绿分色
+  const diffOut = "diff --git a/x.js b/x.js\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx";
+  const dHtml = hlResult(diffOut);
+  assert.equal(plain(dHtml), diffOut);
+  assert.match(dHtml, /<span class="r-meta">diff --git/);
+  assert.match(dHtml, /<span class="r-info">@@ -1,2 \+1,2 @@<\/span>/);
+  assert.match(dHtml, /<span class="r-err">-old<\/span>/);
+  assert.match(dHtml, /<span class="r-ok">\+new<\/span>/);
+
+  // ANSI 颜色码还原 + 保留可点路径 + 转义 XSS
+  const ansiOut = "\x1b[1;32mPASS\x1b[0m \x1b[31m<err>\x1b[0m /sdcard/a/b.js:9";
+  const aHtml = hlResult(ansiOut);
+  assert.match(aHtml, /<span class="a-32 a-b">PASS<\/span>/);
+  assert.match(aHtml, /<span class="a-31">&lt;err&gt;<\/span>/);
+  assert.match(aHtml, /data-path="\/sdcard\/a\/b\.js" data-line="9"/);
+  assert.ok(!aHtml.includes("\x1b"), "ANSI 控制序列不残留在正文里");
+
+  // 超长原样转义
+  assert.ok(!hlResult("PASS\n".repeat(15000)).includes("<span"));
 });
