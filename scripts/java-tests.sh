@@ -40,8 +40,6 @@ if [ -f "$AJAR" ]; then
   java -cp "$OUT:$AJAR" ha.chi.mia.Wave3SecurityTest
   javac -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/Wave5AndroidTest.java"
   java -cp "$OUT:$AJAR" ha.chi.mia.Wave5AndroidTest
-  javac -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/ScrollFeelTest.java"
-  java -cp "$OUT:$AJAR" ha.chi.mia.ScrollFeelTest
 else
   if [ "${ALLOW_NO_ANDROID_JAR:-0}" = "1" ] && [ "${CI:-}" != "true" ] && [ "${GITHUB_ACTIONS:-}" != "true" ]; then
     echo "⚠ 跳过 8 组依赖 android.jar 的 Java 测试（ALLOW_NO_ANDROID_JAR=1，仅限本机）" >&2

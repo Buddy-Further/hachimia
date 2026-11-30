@@ -240,11 +240,13 @@ test("步骤清单工具（update_steps / TodoWrite）展开渲染紧凑清单�
   assert.match(css, /\.tool-body \.tsteps\{/);
 });
 
-test("末尾状态行去重双计时 + 工具完成后切为等待回复，以及 120Hz 关键流畅度守卫", () => {
+test("末尾状态行去重双计时 + 工具完成后切为等待回复，以及 v0.1.15 原版手感与动效对齐守卫", () => {
   const perm = readWeb("app/03-perm-status.js");
   const comp = readWeb("app/05-composer.js");
   const boot = readWeb("app/19-boot.js");
   const layout = readWeb("layout.js");
+  const mainJava = fs.readFileSync(new URL("../../android/java/ha/chi/mia/MainActivity.java", import.meta.url), "utf8");
+  const frameJava = fs.readFileSync(new URL("../../android/java/ha/chi/mia/FrameRate.java", import.meta.url), "utf8");
   const { hlJson, hlResult } = load();
 
   // 状态行去重与文案
@@ -253,7 +255,7 @@ test("末尾状态行去重双计时 + 工具完成后切为等待回复，以�
   assert.match(perm, /liveTail\.classList\.add\("has-phase"\)/);
   assert.match(css, /\.live-tail\.has-phase \.tail-time\{display:none\}/);
 
-  // 120Hz 守卫：大 JSON / 大 ANSI / 大日志 span 节点封顶不炸 DOM
+  // 大 JSON / 大 ANSI / 大日志 span 节点封顶不炸 DOM
   const bigJson = JSON.stringify({ list: Array.from({ length: 120 }, (_, i) => ({ id: i, v: "x" + i })) }, null, 2);
   assert.ok((hlJson(bigJson).match(/<span /g) || []).length <= 650, "大 JSON span 应封顶");
   const bigAnsi = Array.from({ length: 400 }, (_, i) => `\x1b[32mPASS\x1b[0m line ${i}`).join("\n");
@@ -261,57 +263,54 @@ test("末尾状态行去重双计时 + 工具完成后切为等待回复，以�
   assert.ok(!ansiOut.includes("\x1b"), "超预算 ANSI 仍需剥离转义码不留乱码");
   assert.ok((ansiOut.match(/<span /g) || []).length <= 500, "大 ANSI span 应封顶");
 
-  // 跟手性与 120Hz 守卫：#chat 不加 touch-action:pan-y（避免砍掉单手斜滑惯性）、抽屉遮罩走独立合成层 opacity、
-  // 拖动即停残留弹簧、流式上翻自动降频、无全屏 backdrop-filter、无热路径 body:has / SVG mask、无求索 32fps steps(48) 重绘、无补全空转 rAF
-  assert.doesNotMatch(css, /#chat\{[^}]*touch-action\s*:\s*pan-y/);
+  // 原生层对齐 v0.1.15：零 ScrollFeel 触摸篡改、纯 super.dispatchTouchEvent(e) 透传、FrameRate 不锁 preferredDisplayModeId
+  assert.ok(!fs.existsSync(new URL("../../android/java/ha/chi/mia/ScrollFeel.java", import.meta.url)), "不应残留 ScrollFeel.java");
+  assert.doesNotMatch(mainJava, /\bScrollFeel\b|scrollHold/);
+  assert.match(mainJava, /return super\.dispatchTouchEvent\(e\);/);
+  assert.doesNotMatch(frameJava, /preferredDisplayModeId|modeIdFor/);
+
+  // 滚动、流式与动效对齐 v0.1.15：#chat 保持极简原生滚、.msg/.tool-body 不加 contain、MO 60Hz 采样、33ms 固定节拍吐字、抽屉原版毛玻璃与求索原版动效
+  assert.doesNotMatch(css, /#chat\{[^}]*(touch-action|overscroll-behavior)/);
+  assert.doesNotMatch(css, /\.msg\{[^}]*contain\s*:/);
+  assert.doesNotMatch(css, /\.tool-body\{[^}]*contain\s*:/);
+  assert.match(css, /#drawer\{[^}]*backdrop-filter:blur\(2px\)/);
+  assert.match(css, /@keyframes qs-shimmer/);
+  assert.match(core, /next = 1 \/ 60/);
+  assert.doesNotMatch(core, /\bsetScrollHold\b/);
+  assert.match(src, /const STREAM_TICK = 33, STREAM_STEPS = 8;/);
+  assert.match(src, /timer = setTimeout\(tick, STREAM_TICK\)/);
   assert.doesNotMatch(css, /body:has\(/);
   assert.doesNotMatch(css, /-webkit-mask\s*:/);
-  assert.match(boot, /MO\.stopJs\(panel\)/);
-  assert.match(boot, /deferRefresh:\s*true/);
-  assert.match(src, /const minGap = ending \? 0[\s\S]{0,120}\(scrolling \|\| away\) \? 96/);
-  assert.doesNotMatch(css, /backdrop-filter\s*:\s*blur/);
-  assert.doesNotMatch(css, /steps\(48/);
   assert.match(comp, /function stopFollowPopup\(\)/);
   assert.match(comp, /openCmdPalette\._triedAt/);
   assert.match(layout, /if \(wasHidden === nowHidden\) continue;/);
   assert.doesNotMatch(css, /\.dots\b/);
   assert.doesNotMatch(perm, /\bDOTS\b/);
   assert.match(css, /\.live-tail\{display:flex;align-items:center;/);
-  assert.match(css, /@keyframes qs-cursor\{[^}]*transform:scale/);
-  assert.doesNotMatch(css, /qs-cursor-ring/);
 
-  // 手机端侧栏单次点击切换守卫：innerHTML 去重 + 按下态延后重绘 + click 捕获释放 + 关闭手势防误触阈值
+  // 侧栏单击防吞与现有样式守卫保持不变
   const nav = readWeb("app/13-nav-menus.js");
   const sessJs = readWeb("app/07-sessions.js");
-  const coreJs = readWeb("app/01-core.js");
   assert.match(nav, /if \(box\._html === html\) return;/);
   assert.match(nav, /if \(sidePressing\) \{ sidePendRecent = true; return; \}/);
   assert.match(nav, /sideScrollEl\.addEventListener\("click",[\s\S]{0,80}capture:\s*true/);
   assert.match(nav, /if \(nav\._html !== h\)/);
-  assert.doesNotMatch(nav, /backdropFilter:\s*"blur\(0px\)"/);
-  assert.match(boot, /if \(!\(dx >= 16 && dx >= Math\.abs\(dy\) \* 1\.35\)\)/);
-  assert.match(boot, /drawerDragEndAt/);
-  assert.match(boot, /const shutX = drawerEl\._moShut \? drawerEl\._moShut\(\) : null;/);
-  assert.doesNotMatch(boot, /document\.querySelector\("#sheet:not\(\.hidden\), #popup:not\(\.hidden\)"\)/);
-  assert.match(boot, /Math\.abs\(dy\) >= 8 && Math\.abs\(dy\) > Math\.abs\(dx\) \* 1\.25/);
-  assert.match(coreJs, /const isByHand = \(\) => touching/);
-  assert.match(coreJs, /function setScrollHold\(tag, on\)/);
-  assert.match(coreJs, /loading="lazy" decoding="async"/);
+  assert.match(nav, /backdropFilter:\s*"blur\(0px\)"/);
+  assert.match(core, /loading="lazy" decoding="async"/);
   assert.match(src, /loading="lazy" decoding="async"/);
-  assert.match(css, /\.msg\{[^}]*contain:layout style paint;overflow-clip-margin:8px/);
   assert.match(css, /\.tool\{[^}]*overflow:clip/);
   const flowJs = readWeb("app/04-session-flow.js");
-  assert.match(flowJs, /if \(top < 900 && view\.cursor/);
+  assert.match(flowJs, /chatEl\.scrollTop < 240 && view\.cursor/);
   const themeJs = readWeb("theme.js");
-  assert.match(themeJs, /"scrollHold"/);
+  assert.doesNotMatch(themeJs, /"scrollHold"/);
   assert.doesNotMatch(css, /\.perm-head:has\(/);
   assert.doesNotMatch(css, /\.u-refs:has\(/);
   assert.match(sessJs, /if \(box\._html !== h\)/);
 });
 
-test("滚动冻结检测：在命令输出 <pre> 等内层容器滑动不误判整页冻结，真正冻住仍可自动恢复", () => {
+test("滚动冻结检测（v0.1.15 原版）：内层可滚 <pre> 不误判，真正冻住仍可自动恢复", () => {
   const boot = readWeb("app/19-boot.js");
-  const start = boot.indexOf("    const INNER_SCROLLER =");
+  const start = boot.indexOf("    const scroller = (el) => {");
   const end = boot.indexOf("  // ── 竖屏横滑拉出侧栏", start);
   assert.ok(start > 0 && end > start, "应定位到 19-boot.js 滚动冻结检测片段");
   const snippet = boot.slice(start, end).replace(/\n\s*\}\)\(\);\s*$/, "");
@@ -327,7 +326,7 @@ test("滚动冻结检测：在命令输出 <pre> 等内层容器滑动不误判�
   const flushTimers = () => { const q = timers.splice(0); for (const fn of q) fn(); };
 
   function mkNode(opts) {
-    const n = {
+    return {
       nodeType: 1,
       isConnected: true,
       parentElement: opts.parent || doc.body,
@@ -336,39 +335,29 @@ test("滚动冻结检测：在命令输出 <pre> 等内层容器滑动不误判�
       clientHeight: opts.clientHeight || 100,
       overflowY: opts.overflowY || "visible",
       tags: new Set(opts.tags || []),
-      matches(sel) {
-        return sel.split(",").some((s) => this.tags.has(s.trim()));
-      },
+      matches(sel) { return sel.split(",").some((s) => this.tags.has(s.trim())); },
       closest(sel) {
         for (let cur = this; cur && cur !== doc.body; cur = cur.parentElement) {
           if (cur.matches && cur.matches(sel)) return cur;
         }
         return null;
       },
-      contains(child) {
-        for (let cur = child; cur; cur = cur.parentElement) if (cur === this) return true;
-        return false;
-      },
     };
-    return n;
   }
 
   const chatEl = mkNode({ tags: ["#chat"], scrollTop: 500, scrollHeight: 2000, clientHeight: 600, overflowY: "auto" });
   const preEl = mkNode({ parent: chatEl, tags: [".tool-body pre"], scrollTop: 120, scrollHeight: 900, clientHeight: 340, overflowY: "auto" });
   const shortPre = mkNode({ parent: chatEl, tags: [".tool-body pre"], scrollTop: 0, scrollHeight: 60, clientHeight: 60, overflowY: "auto" });
   const linkInPre = mkNode({ parent: preEl, tags: [".fpath"], scrollHeight: 20, clientHeight: 20 });
-  const customBox = mkNode({ parent: chatEl, tags: [".custom-box"], scrollTop: 100, scrollHeight: 600, clientHeight: 200, overflowY: "auto" });
-  const textInCustom = mkNode({ parent: customBox, tags: ["span"], scrollHeight: 20, clientHeight: 20 });
   const pInChat = mkNode({ parent: chatEl, tags: ["p"], scrollHeight: 40, clientHeight: 40 });
 
-  let nowMs = 1_700_000_000_000, styleReads = 0;
+  let nowMs = 1_700_000_000_000;
   const ctx = {
     document: doc,
-    chatEl,
     FZ_AT: "cc.unfrozeAt",
     window: { __touchLog: [] },
     sessionStorage: { getItem: () => null },
-    getComputedStyle: (el) => { styleReads++; return { overflowY: el.overflowY || "visible" }; },
+    getComputedStyle: (el) => ({ overflowY: el.overflowY || "visible" }),
     getSelection: () => "",
     performance: { now: () => nowMs },
     Date: { now: () => nowMs },
@@ -379,34 +368,19 @@ test("滚动冻结检测：在命令输出 <pre> 等内层容器滑动不误判�
   };
   vm.runInNewContext(snippet, ctx);
 
-  // 场景 1：用户在命令输出 <pre> 里的链接上连续竖滑 3 次，只有 pre 动、#chat 不动 -> 绝不触发重载，且 touchstart 零样式/布局读取
+  // 场景 1：在可纵滚的命令输出 <pre> 上连续滑动 -> scroller 命中 preEl，正常滚动不误判
   for (let i = 0; i < 3; i++) {
     nowMs += 500;
-    const before = styleReads;
     fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: linkInPre });
-    assert.equal(styleReads, before, "touchstart 不应触发 getComputedStyle 同步布局读");
     preEl.scrollTop += 90;
     fire("scroll", { target: preEl });
     nowMs += 80;
     fire("touchend", { touches: [], changedTouches: [{ clientX: 200, clientY: 380 }] });
     flushTimers();
   }
-  assert.equal(styleReads, 0, "正常滚动全程不应触发冻结检测的 getComputedStyle");
   assert.deepEqual(unfrozen, [], "在命令输出 <pre> 内滚动不应误判整页冻结");
 
-  // 场景 2：未列入选择器的内层容器在松手后才触发惯性 scroll -> 也不应误判整页冻结
-  for (let i = 0; i < 2; i++) {
-    nowMs += 500;
-    fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: textInCustom });
-    nowMs += 80;
-    fire("touchend", { touches: [], changedTouches: [{ clientX: 200, clientY: 380 }] });
-    customBox.scrollTop += 60;
-    fire("scroll", { target: customBox });
-    flushTimers();
-  }
-  assert.deepEqual(unfrozen, [], "未列入选择器的内层容器惯性滚动不应误判整页冻结");
-
-  // 场景 3：短 <pre>（不可纵滚）上滑动会透传给 #chat，#chat 正常滚动不误判
+  // 场景 2：短 <pre>（不可纵滚）上滑动会命中 #chat，#chat 正常滚动不误判
   for (let i = 0; i < 2; i++) {
     nowMs += 500;
     fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: shortPre });
@@ -418,7 +392,7 @@ test("滚动冻结检测：在命令输出 <pre> 等内层容器滑动不误判�
   }
   assert.deepEqual(unfrozen, [], "短 <pre> 透传给 #chat 正常滚动不应误判");
 
-  // 场景 4：普通正文区 #chat 真正冻住（连续 2 次竖滑 120px，scrollTop 纹丝不动）-> 仍应自动脱困
+  // 场景 3：普通正文区 #chat 真正冻住（连续 2 次竖滑 120px，scrollTop 纹丝不动）-> 仍应自动脱困
   for (let i = 0; i < 2; i++) {
     nowMs += 500;
     fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: pInChat });

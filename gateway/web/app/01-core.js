@@ -195,17 +195,17 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     const rtl = () => root.dir === "rtl";
     function curve(name) {
       if (cache[name]) return cache[name];
-      const [k, c] = SPR[name], dt = 1 / 240, step = 1 / 120, pts = [0];
-      let x = 0, v = 0, t = 0, next = step, still = 0;
+      const [k, c] = SPR[name], dt = 1 / 240, pts = [0];
+      let x = 0, v = 0, t = 0, next = 1 / 60, still = 0;
       while (t < 2) {
         v += (k * (1 - x) - c * v) * dt; x += v * dt; t += dt;
-        if (t >= next) { pts.push(x); next += step; }
+        if (t >= next) { pts.push(x); next += 1 / 60; }
         still = Math.abs(1 - x) < 0.002 && Math.abs(v) < 0.02 ? still + 1 : 0;
         if (still > 8) break;
       }
       pts.push(1);
       for (let i = 0; i < pts.length; i++) if (pts[i] > 1) pts[i] = 1 + (pts[i] - 1) * BOUNCE;
-      return (cache[name] = { pts, ms: Math.round((pts.length - 1) * 1000 * step * TEMPO) });
+      return (cache[name] = { pts, ms: Math.round((pts.length - 1) * 1000 / 60 * TEMPO) });
     }
     const ms = (name) => curve(name).ms;
     // 关键帧（写进 <style id="mo-kf">）：名字 → [弹簧档, 每一帧的声明]
@@ -406,14 +406,6 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   // 视图焦点丢了、或输入法手里还是空连接时，只靠 focus() 只有边框变色，既没光标也没键盘（0.7.3 的新对话实测）。
   // click 还要管「DOM 焦点本来就在输入框、只是连接坏了」再点一次的情况；程序化自动聚焦（没有用户手势）不弹键盘。
   const ccFocusInput = () => { try { if (window.CCApp && CCApp.inputFocus) CCApp.inputFocus(); } catch {} };
-  // 网页端正在选字或拖动垂直控件（终端滚动条 / 排序把手）时通知原生层暂挂竖向滚动增益，结束后复位
-  const scrollHoldSet = new Set();
-  function setScrollHold(tag, on) {
-    const had = scrollHoldSet.size > 0;
-    if (on) scrollHoldSet.add(tag); else scrollHoldSet.delete(tag);
-    const now = scrollHoldSet.size > 0;
-    if (now !== had && window.CCApp && typeof CCApp.scrollHold === "function") { try { CCApp.scrollHold(now); } catch {} }
-  }
   inputEl.addEventListener("click", ccFocusInput);
   inputEl.addEventListener("focus", () => {
     if (!window.navigator.userActivation || navigator.userActivation.isActive) ccFocusInput();
@@ -579,18 +571,15 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   const chatScrollHooks = [];
   let chatScrollRaf = 0;
   chatEl.addEventListener("scroll", () => {
-    const isByHand = () => touching || Date.now() - touchEndAt < 2000 || Date.now() - wheelAt < 500;
-    if (isByHand() && progTop >= 0 && chatEl.scrollTop < progTop - 1) stick = false;
+    const byHand = touching || Date.now() - touchEndAt < 2000 || Date.now() - wheelAt < 500;
+    if (byHand && progTop >= 0 && chatEl.scrollTop < progTop - 1) stick = false;
     if (chatScrollRaf) return;
     chatScrollRaf = requestAnimationFrame(() => {
       chatScrollRaf = 0;
-      const byHand = isByHand();
-      const top = chatEl.scrollTop, height = chatEl.scrollHeight, client = chatEl.clientHeight;
       // 不是我们自己滚的；手指操作期间要真到底（4px）才恢复跟随，否则往上拖的前 40px 会被判回「贴底」又拽下去
       // 刚往上滚过滚轮（哪怕只 1–3px）：这是要离开底部，不许按「离底不到 4px」判回贴底（审查 #52 06-02）
-      if (top !== progTop) stick = Date.now() - wheelUpAt < 500 ? false : height - top - client < (byHand ? 4 : 40);
-      const metrics = { top, height, client };
-      for (const f of chatScrollHooks) f(metrics);
+      if (chatEl.scrollTop !== progTop) stick = Date.now() - wheelUpAt < 500 ? false : chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < (byHand ? 4 : 40);
+      for (const f of chatScrollHooks) f();
     });
   }, { passive: true });
   // 本地图片回复说完才拿到尺寸、把内容撑高：贴着底的接着跟下去（审查 #48 06-03）。load 不冒泡，捕获阶段接

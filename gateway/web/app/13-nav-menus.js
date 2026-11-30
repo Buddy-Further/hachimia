@@ -1,13 +1,7 @@
   // ── 侧栏 / 整页 ───────────────────────────────────────────────────
   // 侧栏（#drawer）只放：新对话、去哪（导航）、对话列表、账户行。设置 / 能力 / 扩展 / 用量 / 帮助是主区域的整页（#pages），
   // 宽屏时侧栏和右侧窗格都留着、整页只占对话那一块；窄屏整页盖住对话，返回键回到对话。
-  function refreshDrawerData(tab) {
-    refreshStatus();
-    loadSessions();
-    if (!tab) loadCaps();
-    loadProjects(); loadSched();
-  }
-  function openDrawer(tab, sub, opts) {
+  function openDrawer(tab, sub) {
     if (tab && tab !== "sessions") return openPage(tab, sub);
     if (window.CCLayout && CCLayout.expand && CCLayout.expand()) return;   // 三栏收起时：回到常驻，布局层会回调这里把内容填上
     OV.closeAll();
@@ -22,15 +16,18 @@
     }
     if (back != null) MO.spring(drawerEl.querySelector(".drawer-panel"), "snap", (p) => ({ transform: `translateX(${back * (1 - p)}px)` }));
     drawerEl.classList.remove("hidden");
+    refreshStatus();
+    loadSessions();
+    if (!tab) loadCaps();
     renderSideNav();
-    const deferRefresh = !!(opts && opts.deferRefresh);
-    if (!deferRefresh) refreshDrawerData(tab);
-    // 点菜单键打开时播放条目的错开与淡入；横滑拉出期间跳过错开动画与首帧 6 路并发拉取，避免跟手拖动首帧卡顿
+    loadProjects(); loadSched();
+    // 条目一个接一个跟上（点菜单键、横滑拉出都放）；点菜单键的再加遮罩淡入、面板弹出 ——
+    // 横滑拉出的面板跟着手指走（手势把面板动画关了），松手由手势那边用弹簧落定。常驻左栏不放
     const panel = drawerEl.querySelector(".drawer-panel");
-    if (!deferRefresh && wasHidden && MO.on() && panel && !(window.CCLayout && CCLayout.docked())) {
+    if (wasHidden && MO.on() && panel && !(window.CCLayout && CCLayout.docked())) {
       MO.stagger(drawerEl.querySelectorAll(".side-new, .side-nav > .nav-item, .side-recent > :is(h4, .sr-item)"), 14);
-      MO.play(drawerEl, "mo-items", 1600, false);
-      if (panel.style.animation !== "none") MO.play(drawerEl, "mo-enter", 1400, false);
+      MO.play(drawerEl, "mo-items", 1600);
+      if (panel.style.animation !== "none") MO.play(drawerEl, "mo-enter", 1400);
     }
   }
   // 三栏宽屏时侧栏常驻在左边：开会话之类顺手的关闭不收它，只有用户点收起 / 菜单键（force）才收
@@ -63,31 +60,25 @@
       a.finished.then(() => g.remove(), () => g.remove());
       return;
     }
-    const scrimEl = drawerEl.querySelector(".drawer-scrim");
     const w = panel.getBoundingClientRect().width || 300, side = MO.rtl() ? 1 : -1;
     const tf = getComputedStyle(panel).transform, x0 = tf && tf !== "none" ? new DOMMatrix(tf).m41 : 0;
-    const op = scrimEl ? parseFloat(getComputedStyle(scrimEl).opacity) || 0 : 1;
-    const dcs = scrimEl ? null : getComputedStyle(drawerEl), bg = dcs ? dcs.backgroundColor : "";
-    MO.stopJs(panel); MO.stopJs(scrimEl || drawerEl);
+    const dcs = getComputedStyle(drawerEl), bg = dcs.backgroundColor, bf = dcs.backdropFilter && dcs.backdropFilter !== "none" ? dcs.backdropFilter : "blur(0px)";
+    MO.stopJs(panel); MO.stopJs(drawerEl);
     drawerEl.classList.remove("mo-enter", "mo-items");
     panel.style.animation = "none"; panel.style.transition = "none"; panel.style.transform = `translateX(${x0}px)`;
-    if (scrimEl) Object.assign(scrimEl.style, { transition: "none", opacity: String(op) });
-    else Object.assign(drawerEl.style, { transition: "none", background: bg });
+    Object.assign(drawerEl.style, { transition: "none", background: bg });
     drawerEl.classList.add("mo-shut");
     const left = Math.min(1, Math.abs(side * w - x0) / w);
     const dur = Math.max(90, Math.round((fling ? 200 : 260) / 1.1 * Math.sqrt(left)));
     const ease = fling ? "cubic-bezier(.2,.7,.3,1)" : "cubic-bezier(.4,0,.2,1)";
     const a = panel.animate([{ transform: `translateX(${x0}px)` }, { transform: `translateX(${side * w}px)` }], { duration: dur, easing: ease, fill: "forwards" });
-    // 独立 .drawer-scrim 只做纯合成层 opacity 淡出（零 backdrop-filter 动态模糊、零全屏背景重绘）
-    const b = scrimEl
-      ? scrimEl.animate([{ opacity: op }, { opacity: 0 }], { duration: dur, easing: "linear", fill: "forwards" })
-      : drawerEl.animate([{ backgroundColor: bg }, { backgroundColor: "transparent" }], { duration: dur, easing: "linear", fill: "forwards" });
+    // 遮罩底色和毛玻璃一起褪（毛玻璃一开始就关掉的话，背景会「突然一清」）；不对整个 #drawer 做透明度 —— 那会连面板一起淡、旧 WebView 上留残影
+    const b = drawerEl.animate([{ backgroundColor: bg, backdropFilter: bf }, { backgroundColor: "transparent", backdropFilter: "blur(0px)" }], { duration: dur, easing: "linear", fill: "forwards" });
     const clean = () => {
       drawerEl._moShut = null; drawerEl._moLeave = null; drawerEl.classList.remove("mo-shut");
       a.cancel(); b.cancel();
-      panel.style.animation = panel.style.transition = panel.style.transform = panel.style.willChange = "";
-      if (scrimEl) scrimEl.style.transition = scrimEl.style.opacity = scrimEl.style.willChange = "";
-      drawerEl.style.transition = drawerEl.style.background = "";
+      panel.style.animation = panel.style.transition = panel.style.transform = "";
+      drawerEl.style.transition = drawerEl.style.backdropFilter = drawerEl.style.background = "";
     };
     // 中途又打开：停下来，交出此刻的位置（openDrawer 从这里弹回去）
     drawerEl._moShut = () => {

@@ -53,9 +53,8 @@
   })();
   // 命令面板靠输入框里的 / 文本过滤：整页盖着输入框时先退回对话，不然字打在看不见的输入框里（0.6.9 审计 195-R.7）
   $("btn-palette").addEventListener("click", () => { if (curPage) closePage(); openCmdPalette(""); inputEl.focus(); });
-  let drawerDragEndAt = 0;
   $("btn-close-drawer").addEventListener("click", () => { if (window.CCLayout && CCLayout.docked()) CCLayout.collapse(); closeDrawer(true); });
-  drawerEl.addEventListener("click", (e) => { if (e.target === drawerEl && performance.now() - drawerDragEndAt > 350) closeDrawer(); });
+  drawerEl.addEventListener("click", (e) => { if (e.target === drawerEl) closeDrawer(); });
   // 刷新失败要说失败（审查 B-OBSERVED-1）
   $("btn-refresh-sessions").addEventListener("click", async () => { const r = sess.mode === "trash" ? await loadTrash() : await loadSessions(); r === true ? toast(t("已刷新")) : toast(t("刷新失败：{msg}", { msg: r.message }), true); });
   $("btn-close-session").addEventListener("click", () => {
@@ -332,75 +331,37 @@
 
     // 自动判定：单指竖向拖了 60px 以上、手指下的滚动容器明明还能往那个方向滚，
     // 松手 350ms 后 scrollTop 却没往那个方向动过 —— 连续两次（20 秒内）就算冻住。
-    // 快路径直接命中最常见滚动容器（同时优先识别命令输出 <pre> / diff / 错误框等内层可纵滚区域，
-    // 防止在内层滚动时被误判成外层 #chat 冻住而触发整页重载）。
-    const INNER_SCROLLER = ".tool-body pre, .tool-body .tdiff, .ts-text, .err-box, .perm-cmd, .perm-diff, .perm-plan, .hook-ctx-b, .qitem .bubble, .sblock > pre, .priv-audit, .fs-roots, .fs-prev-body, .vw-gpop, .cm-scroller, #cl-toc";
-    const OUTER_SCROLLER = "#chat, .side-scroll, .side-recent, #page-body, .vw-body, .vw-md, .vw-diff, .vw-doc, .vw-pdf, .vw-img, .vw-arc-list, .vw-grid-wrap, .wn-body, .pj-smain, .mp-list, .mp-panel, #term-textview, .pop-menu, #perm-menu, #popup-list, #fs-list, #git-body, .set-main, .set-cats, #tab-settings, .sel-menu, .sheet-panel, .qcard, .rs-blist, .rs-tlist, #wl-below, #pdf-tools .pdf-form";
-    const ANY_SCROLLER = INNER_SCROLLER + ", " + OUTER_SCROLLER;
-    const isVScrollable = (el) => el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY);
+    // 只看「朝手指方向的位移」：生成时贴底的程序滚动是往下的，不会把一次往上翻的失败盖掉。
     const scroller = (el) => {
-      for (let cur = el; cur && cur !== document.body;) {
-        const hit = cur.closest ? cur.closest(ANY_SCROLLER) : null;
-        if (!hit) break;
-        // 命中的若是内层局部滚动块（如命令输出 <pre>、diff、错误框），只在它确实能纵向滚动时接管；
-        // 内容很短滚不动时继续往上找外层 #chat 等主容器（普通聊天正文一次 closest 即命中 #chat，零强制布局）
-        if (!hit.matches(INNER_SCROLLER) || isVScrollable(hit)) return hit;
-        cur = hit.parentElement;
-      }
       for (; el && el !== document.body; el = el.parentElement)
-        if (/auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 2) return el;
+        if (el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
       return null;
     };
     let g = null, sus = 0, susAt = 0;
-    const pending = new Set();
     document.addEventListener("touchstart", (e) => {
       g = null;
       const tgt = e.target && e.target.nodeType === 1 ? e.target : e.target?.parentElement;
-      if (e.touches.length !== 1 || !tgt || tgt.closest("textarea,input,.xterm,#topbar,#ctxbar,#composer")) return;
-      // touchstart 零布局查询：不在此处调 getComputedStyle / scrollTop / scrollHeight，仅记起手点；
-      // 正常滑动会在手势中触发 scroll 直接放行，仅当竖拖 >= 60px 且全程无滚动时才在 touchend 查容器测高
-      g = { el: null, target: tgt, x: e.touches[0].clientX, y: e.touches[0].clientY, top: 0, lo: 0, hi: 0, t: performance.now(), prevented: false, moved: false, otherScrolled: false };
+      if (e.touches.length !== 1 || !tgt || tgt.closest("textarea,input,.xterm")) return;
+      const el = scroller(tgt);
+      if (el) g = { el, x: e.touches[0].clientX, y: e.touches[0].clientY, top: el.scrollTop, lo: el.scrollTop, hi: el.scrollTop, t: performance.now(), prevented: false };
     }, { capture: true, passive: true });
     document.addEventListener("touchmove", (e) => { if (g && e.defaultPrevented) g.prevented = true; }, { passive: true });
     document.addEventListener("touchcancel", () => { g = null; }, { capture: true, passive: true });
     document.addEventListener("scroll", (e) => {
-      const t = e.target;
-      const track = (s) => {
-        if (!s) return;
-        if (!s.el) {
-          if (s.moved) return;
-          if (t && t.nodeType === 1 && t !== document.scrollingElement && t !== document.body && t.contains && t.contains(s.target)) s.moved = true;
-          return;
-        }
-        if (t === s.el) { const v = s.el.scrollTop; if (v < s.lo) s.lo = v; if (v > s.hi) s.hi = v; }
-        else if (t && t.nodeType === 1 && t !== chatEl && t.contains && t.contains(s.target)) s.otherScrolled = true;
-      };
-      track(g);
-      for (const s of pending) track(s);
+      if (g && e.target === g.el) { const v = g.el.scrollTop; if (v < g.lo) g.lo = v; if (v > g.hi) g.hi = v; }
     }, { capture: true, passive: true });
     document.addEventListener("touchend", (e) => {
       const s = g; g = null;
       if (!s || e.touches.length || s.prevented) return;
-      if (s.moved) { sus = 0; return; }
       const p = e.changedTouches[0], dx = p.clientX - s.x, dy = p.clientY - s.y;
       if (Math.abs(dy) < 60 || Math.abs(dy) < 2 * Math.abs(dx) || performance.now() - s.t > 2000) return;
-      const el = scroller(s.target);
-      if (!el) return;
-      s.el = el;
-      s.top = s.lo = s.hi = el.scrollTop;
-      const max = el.scrollHeight - el.clientHeight;
-      if (max <= 2 || (dy > 0 ? s.top : max - s.top) < 40) return;           // 到头了或只剩一点能滚（内容刚好比屏幕长一丁点），滚不动不算冻住
+      const max = s.el.scrollHeight - s.el.clientHeight;
+      if ((dy > 0 ? s.top : max - s.top) < 40) return;           // 到头了或只剩一点能滚（内容刚好比屏幕长一丁点），滚不动不算冻住
       if (String(getSelection() || "").length) return;            // 在拖选文字
-      pending.add(s);
       setTimeout(() => {
-        pending.delete(s);
         if (!s.el.isConnected) return;
-        const v = s.el.scrollTop, moved = s.otherScrolled || (dy > 0 ? Math.min(s.lo, v) < s.top - 8 : Math.max(s.hi, v) > s.top + 8);
+        const v = s.el.scrollTop, moved = dy > 0 ? Math.min(s.lo, v) < s.top - 8 : Math.max(s.hi, v) > s.top + 8;
         if (moved) { sus = 0; return; }
-        // 兜底：若起手元素与 s.el 之间存在未列入选择器的内层可纵滚容器，绝不误判为外层冻结
-        for (let cur = s.target; cur && cur !== s.el && cur !== document.body; cur = cur.parentElement) {
-          if (cur.nodeType === 1 && isVScrollable(cur)) { sus = 0; return; }
-        }
         const now = Date.now();
         sus = now - susAt < 20000 ? sus + 1 : 1; susAt = now;
         (window.__touchLog || []).push("freeze? " + sus);
@@ -413,137 +374,84 @@
     }, { capture: true, passive: true });
   })();
 
-  // ── 竖屏横滑拉出侧栏（跟手 + 纯合成层方案）────────────────────────────
-  //  不在 #chat / .drawer-panel 上加 touch-action: pan-y（会砍掉单手斜滑惯性并在抖动时发 pointercancel 打断拖抽屉）；
-  //  仅在横向锁定后按需 preventDefault 锁住对话区竖滚，同时以 rAF 合帧仅改 transform 与 .drawer-scrim 独立合成层 opacity，
-  //  拖动开始即打断残留弹簧/入场动画，并延迟侧栏 6 路接口刷新到松手展开后执行，零首帧阻塞、零 backdrop-filter。
+  // ── 竖屏横滑拉出侧栏 ───────────────────────────────────────────────
+  //  在对话区里从左往右滑（RTL 反过来；首屏时输入框和它下面那块不在 #chat 里，一并算进来，不然那片划不动）：侧栏跟着手指出来，松手时过了五分之一或轻轻一甩就展开，否则缩回去。
+  //  贴边那一条留给系统的返回手势（安卓会先吃掉），这里管的是对话区里面起手的横滑。
+  //  不抢的情况：常驻左栏（宽屏）、侧栏 / 整页 / 浮层已开、多指、在输入框 / 终端里、在拖选文字、
+  //  手指下有还能往右滚的横向内容（代码块、表格滚过了就先让它滚回去）。
+  //  起手 8px 就判方向（赶在系统开始滚动之前）：横向不小于竖向就接管，接管后拦掉这次的竖向滚动；否则整个手势交还系统。
   (() => {
     const panel = drawerEl.querySelector(".drawer-panel");
-    const scrimEl = drawerEl.querySelector(".drawer-scrim");
     if (!panel) return;
     const rtl = () => document.documentElement.dir === "rtl";
-    const H_SEL = "pre, .tbl-wrap, .math-d, .seg-scroll, .subnav, .ext-idx, .mp-scroll, .drawer-head .tabs, .term-tabs, .vw-acts, .vw-mdbar";
-    const hScrollable = (hit) => {
-      if (!hit) return false;
-      return hit.scrollWidth > hit.clientWidth + 2 && (rtl() ? hit.scrollLeft < 0 : hit.scrollLeft > 0);
+    const hScrollable = (el) => {
+      for (; el && el !== document.body; el = el.parentElement)
+        if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)
+            && (rtl() ? el.scrollLeft < 0 : el.scrollLeft > 0)) return true;
+      return false;
     };
-    let g = null, gRaf = 0, dragResetT = 0;
-    const scrim = (k) => {
-      const v = Math.max(0, Math.min(1, k));
-      if (scrimEl) scrimEl.style.opacity = v.toFixed(3);
-      else drawerEl.style.background = `color-mix(in srgb, var(--scrim) ${Math.round(v * 100)}%, transparent)`;
-    };
-    const reset = () => {
-      if (gRaf) { cancelAnimationFrame(gRaf); gRaf = 0; }
-      if (dragResetT) { clearTimeout(dragResetT); dragResetT = 0; }
-      panel.style.willChange = ""; panel.style.transition = ""; panel.style.transform = "";
-      if (scrimEl) { scrimEl.style.willChange = ""; scrimEl.style.transition = ""; scrimEl.style.opacity = ""; }
-      drawerEl.style.transition = ""; drawerEl.style.background = "";
-    };
-    const paintOpenDrag = () => {
-      gRaf = 0;
-      if (!g || !g.on) return;
-      panel.style.transform = `translateX(${(rtl() ? 1 : -1) * (g.w - g.dx)}px)`;
-      scrim(g.dx / g.w);
-    };
+    let g = null;
+    // 遮罩跟着手指由浅到深（只改 #drawer 的底色，别动 opacity —— 那会让侧栏本身也半透明）
+    // 毛玻璃也跟着手指由无到有（原来拖动时关着、松手才一下打开，背景「突然一虚」—— 群友 10-27）
+    const scrim = (k) => { drawerEl.style.background = `color-mix(in srgb, var(--scrim) ${Math.round(k * 100)}%, transparent)`; drawerEl.style.backdropFilter = k >= 1 ? "" : `blur(${(2 * k).toFixed(2)}px)`; };
+    const reset = () => { panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; };
     // 手势开出来的侧栏把滑入动画关了（不然展开后再播一遍）；收起时还原，下次点菜单键照常有动画
-    new MutationObserver(() => {
-      if (drawerEl.classList.contains("mo-shut") && dragResetT) { clearTimeout(dragResetT); dragResetT = 0; }
-      if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); }
-    })
+    new MutationObserver(() => { if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); } })
       .observe(drawerEl, { attributes: true, attributeFilter: ["class"] });
-    const pagesEl = $("pages"), composerEl = $("composer");
-    const zones = [chatEl, composerEl, $("wl-below")].filter(Boolean);
+    const zones = [chatEl, $("composer"), $("wl-below")].filter(Boolean);
     const onStart = (e) => {
       g = null;
-      if (e.touches.length !== 1 || (!drawerEl.classList.contains("hidden") && !drawerEl._moShut) || (pagesEl && !pagesEl.classList.contains("hidden"))) return;
-      if ((window.CCLayout && CCLayout.docked()) || OV.top() || !sheetEl.classList.contains("hidden") || !popupEl.classList.contains("hidden")) return;
+      if (e.touches.length !== 1 || !drawerEl.classList.contains("hidden") || !$("pages").classList.contains("hidden")) return;
+      if ((window.CCLayout && CCLayout.docked()) || OV.top() || document.querySelector("#sheet:not(.hidden), #popup:not(.hidden)")) return;
       // 输入区的按钮 / 附件卡起手不算抽屉手势：从发送、附加这些键上滑过去时别被抽屉抢走（0.6.9 审计 196-移动.2）
-      const tgt = e.target && e.target.nodeType === 1 ? e.target : e.target?.parentElement;
-      if (!tgt || !tgt.closest) return;
-      if (tgt.closest("textarea,input,select,.xterm") || (e.currentTarget === composerEl && tgt.closest("#composer button,#composer .att,#composer .chip,#composer [role=button]"))) return;
-      const sel = getSelection();
-      if (sel && !sel.isCollapsed) return;
+      if (e.target.closest("textarea,input,select,.xterm") || e.target.closest("#composer button,#composer .att,#composer .chip,#composer [role=button]")
+        || String(getSelection() || "").length || hScrollable(e.target)) return;
       const p = e.touches[0];
-      g = { x: p.clientX, y: p.clientY, t: performance.now(), on: false, w: 0, baseDx: 0, dx: 0, lastX: p.clientX, lastT: performance.now(), v: 0, target: tgt };
+      g = { x: p.clientX, y: p.clientY, t: performance.now(), on: false, w: 0, dx: 0, lastX: p.clientX, lastT: performance.now(), v: 0 };
     };
     const onMove = (e) => {
       if (!g || e.touches.length !== 1) { g = null; return; }
       const p = e.touches[0], dx = (p.clientX - g.x) * (rtl() ? -1 : 1), dy = p.clientY - g.y;
       if (!g.on) {
-        if (Math.abs(dy) >= 8 && Math.abs(dy) > Math.abs(dx) * 1.25) { g = null; return; }
-        if (Math.abs(dx) < 14 && Math.abs(dy) < 14) return;
-        if (!(dx >= 14 && dx >= Math.abs(dy) * 1.25)) { g = null; return; }
-        const hEl = g.target.closest ? g.target.closest(H_SEL) : null;
-        if (hEl && hScrollable(hEl)) { g = null; return; }
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (!(dx > 0 && dx >= Math.abs(dy))) { g = null; return; }
         g.on = true;
         // 三栏宽屏收起时：横滑同样回到常驻侧栏，和菜单键一致（不拉出盖在对话上的抽屉）
         if (window.CCLayout && CCLayout.expand && CCLayout.tier() >= 3) { g = null; CCLayout.expand(); return; }
-        if (dragResetT) { clearTimeout(dragResetT); dragResetT = 0; }
-        // 若抽屉正在播收起动画（_moShut），先停掉退场并接过此刻视觉位置，从半路无缝拉回
-        const shutX = drawerEl._moShut ? drawerEl._moShut() : null;
-        MO.cancel(drawerEl); MO.stopJs(panel); MO.stopJs(scrimEl || drawerEl);
-        drawerEl.classList.remove("mo-enter", "mo-items");
         panel.style.animation = "none";
-        panel.style.willChange = "transform";
-        panel.style.transition = "none";
-        if (scrimEl) { scrimEl.style.willChange = "opacity"; scrimEl.style.transition = "none"; }
-        else drawerEl.style.transition = "none";
-        if (shutX != null) {
-          g.w = panel.getBoundingClientRect().width || 300;
-          g.baseDx = Math.max(0, Math.min(g.w, g.w - Math.abs(shutX)));
-          panel.style.transform = `translateX(${(rtl() ? 1 : -1) * (g.w - g.baseDx)}px)`;
-          scrim(g.baseDx / g.w);
-          openDrawer(null, null, { deferRefresh: true });
-        } else {
-          panel.style.transform = rtl() ? "translateX(100%)" : "translateX(-100%)";   // 先藏在屏外再显示，别闪一下全开
-          scrim(0);
-          openDrawer(null, null, { deferRefresh: true });
-          g.w = panel.getBoundingClientRect().width || 300;
-        }
-        panel.style.transition = "none";
+        panel.style.transition = drawerEl.style.transition = "none";
+        panel.style.transform = rtl() ? "translateX(100%)" : "translateX(-100%)";   // 先藏在屏外再显示，别闪一下全开
+        scrim(0);
+        openDrawer();
+        g.w = panel.getBoundingClientRect().width || 300;
+        panel.style.transition = drawerEl.style.transition = "none";
       }
-      if (e.cancelable) e.preventDefault();
+      if (e.cancelable) e.preventDefault();      // 系统已经开始滚了就拦不住，照样跟手
       const now = performance.now();
       g.v = ((p.clientX - g.lastX) * (rtl() ? -1 : 1)) / Math.max(1, now - g.lastT);
       g.lastX = p.clientX; g.lastT = now;
-      g.dx = Math.max(0, Math.min(g.w, g.baseDx + dx - 14));
-      if (!gRaf) gRaf = requestAnimationFrame(paintOpenDrag);
+      g.dx = Math.max(0, Math.min(g.w, dx - 8));
+      const k = g.dx / g.w;
+      panel.style.transform = `translateX(${(rtl() ? 1 : -1) * (g.w - g.dx)}px)`;
+      scrim(k);
     };
     const end = () => {
       const s = g; g = null;
-      if (gRaf) { cancelAnimationFrame(gRaf); gRaf = 0; }
       if (!s || !s.on) return;
-      drawerDragEndAt = performance.now();
       const open = s.dx > s.w / 5 || s.v > 0.3;
-      if (open && typeof refreshDrawerData === "function") refreshDrawerData();
-      if (!open && MO.on()) {
-        // 取消了挂起的 rAF，先将面板和遮罩同步到松手瞬间的位置，避免 closeDrawer 读到上一帧旧坐标
-        panel.style.transform = `translateX(${(rtl() ? 1 : -1) * (s.w - s.dx)}px)`;
-        scrim(s.dx / s.w);
-        closeDrawer(true, true);
-        return;
-      }   // 没拉够：从手指那里缩回去，走统一的收起
-      if (scrimEl) scrimEl.style.transition = "opacity .18s ease";
-      else drawerEl.style.transition = "background-color .18s ease";
-      let spr = null;
+      if (!open && MO.on()) { closeDrawer(true, true); return; }   // 没拉够：从手指那里缩回去，走统一的收起
+      drawerEl.style.transition = "background-color .18s ease";
       if (open && MO.on()) {
         // 松手展开：从手指放开的位置用弹簧落定（和点菜单键打开一个手感）；收回去仍是干脆的缓动
         const x0 = (rtl() ? 1 : -1) * (s.w - s.dx);
         panel.style.transition = "none"; panel.style.transform = "translateX(0)";
-        spr = MO.spring(panel, "snap", (p) => ({ transform: `translateX(${x0 * (1 - p)}px)` }));
+        MO.spring(panel, "snap", (p) => ({ transform: `translateX(${x0 * (1 - p)}px)` }));
       } else {
         panel.style.transition = "transform .18s ease";
         panel.style.transform = open ? "translateX(0)" : `translateX(${(rtl() ? 1 : -1) * s.w}px)`;
       }
-      scrim(open ? 1 : 0);
-      if (spr && spr.finished) {
-        spr.finished.then(() => {
-          if (!g && !c && !drawerEl.classList.contains("mo-shut") && !drawerEl.classList.contains("hidden")) reset();
-        }, () => {});
-      } else {
-        dragResetT = setTimeout(() => { dragResetT = 0; if (open) reset(); else closeDrawer(true); }, 190);
-      }
+      scrim(open ? 0.999 : 0);
+      setTimeout(() => { if (open) reset(); else closeDrawer(true); }, 190);
     };
     for (const z of zones) {
       z.addEventListener("touchstart", onStart, { passive: true });
@@ -552,80 +460,51 @@
       z.addEventListener("touchcancel", end, { passive: true });
     }
 
-    // 收回：侧栏开着时，在侧栏或遮罩上从右往左推（RTL 反过来），跟手退回；
-    // 起手阈值 16px 且横向明显主导，避免拇指轻点会话按钮时的轻微抖动抢走首次点击；起手即打断残留弹簧/入场动画
-    let c = null, cRaf = 0;
-    // 死区内若起手命中的滚动容器（含 #chat 与横向滚动块）本身已开始滚动，立即放弃抽屉接管
-    document.addEventListener("scroll", (e) => {
-      if (!g && !c) return;
-      const t = e.target;
-      if (g && !g.on && t && t.nodeType === 1 && t.contains && t.contains(g.target)) g = null;
-      if (c && !c.on && c.hEl && t === c.hEl) c = null;
-    }, { capture: true, passive: true });
-    const paintCloseDrag = () => {
-      cRaf = 0;
-      if (!c || !c.on) return;
-      const side = rtl() ? 1 : -1;
-      const x = side < 0 ? Math.max(-c.w, Math.min(0, c.x0 - c.dx)) : Math.min(c.w, Math.max(0, c.x0 + c.dx));
-      panel.style.transform = `translateX(${x}px)`;
-      scrim(1 - Math.abs(x) / c.w);
-    };
-    const hScrollableIn = (hit) => {
-      if (!hit || !drawerEl.contains(hit)) return false;
-      return hit.scrollWidth > hit.clientWidth + 2 && (rtl() ? hit.scrollLeft > -(hit.scrollWidth - hit.clientWidth) + 1 : hit.scrollLeft < hit.scrollWidth - hit.clientWidth - 1);
+    // 收回：侧栏开着时，在侧栏或遮罩上从右往左推（RTL 反过来），侧栏跟手退回去；推过五分之一或轻轻一甩就收起，否则弹回。
+    // 同样先判方向（横向明显大于竖向才接管，竖着滑照常滚对话列表）；拖宽度的把手、输入框、能往左滚的横向内容不接管
+    let c = null;
+    const hScrollableIn = (el) => {
+      for (; el && el !== drawerEl; el = el.parentElement)
+        if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)
+            && (rtl() ? el.scrollLeft > -(el.scrollWidth - el.clientWidth) + 1 : el.scrollLeft < el.scrollWidth - el.clientWidth - 1)) return true;
+      return false;
     };
     drawerEl.addEventListener("touchstart", (e) => {
       c = null;
       if (e.touches.length !== 1 || drawerEl.classList.contains("hidden") || (window.CCLayout && CCLayout.docked()) || OV.top()) return;
-      if (e.target.closest("textarea,input,select,.drawer-split") || String(getSelection() || "").length) return;
+      if (e.target.closest("textarea,input,select,.drawer-split") || String(getSelection() || "").length || hScrollableIn(e.target)) return;
       const p = e.touches[0];
-      const hEl = e.target && e.target.closest ? e.target.closest(H_SEL) : null;
-      c = { x: p.clientX, y: p.clientY, on: false, w: 0, x0: 0, dx: 0, lastX: p.clientX, lastT: performance.now(), v: 0, hEl };
+      c = { x: p.clientX, y: p.clientY, on: false, w: 0, dx: 0, lastX: p.clientX, lastT: performance.now(), v: 0 };
     }, { passive: true });
     drawerEl.addEventListener("touchmove", (e) => {
       if (!c || e.touches.length !== 1) { c = null; return; }
       const p = e.touches[0], dx = (c.x - p.clientX) * (rtl() ? -1 : 1), dy = p.clientY - c.y;   // dx > 0：往收起的方向推
       if (!c.on) {
-        if (Math.abs(dx) < 16 && Math.abs(dy) < 16) return;
-        if (!(dx >= 16 && dx >= Math.abs(dy) * 1.35)) { c = null; return; }
-        if (c.hEl && hScrollableIn(c.hEl)) { c = null; return; }
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (!(dx > 0 && dx >= Math.abs(dy))) { c = null; return; }
         c.on = true;
-        if (dragResetT) { clearTimeout(dragResetT); dragResetT = 0; }
-        // 先读取当前实际视觉位置再停掉残留弹簧/入场动画，避免弹簧尾巴压住 transform 或跳回原点
-        const tf = getComputedStyle(panel).transform;
-        c.x0 = tf && tf !== "none" ? new DOMMatrix(tf).m41 : 0;
-        MO.cancel(drawerEl); MO.stopJs(panel); MO.stopJs(scrimEl || drawerEl);
-        drawerEl.classList.remove("mo-enter", "mo-items");
         c.w = panel.getBoundingClientRect().width || 300;
         panel.style.animation = "none";               // 别让收起途中再播滑入动画
-        panel.style.willChange = "transform";
-        panel.style.transition = "none";
-        if (scrimEl) { scrimEl.style.willChange = "opacity"; scrimEl.style.transition = "none"; }
-        else drawerEl.style.transition = "none";
+        panel.style.transition = drawerEl.style.transition = "none";
       }
-      if (e.cancelable) e.preventDefault();
+      if (e.cancelable) e.preventDefault();      // 系统已经开始滚了就拦不住，照样跟手
       const now = performance.now();
       c.v = ((c.lastX - p.clientX) * (rtl() ? -1 : 1)) / Math.max(1, now - c.lastT);
       c.lastX = p.clientX; c.lastT = now;
-      c.dx = Math.max(0, Math.min(c.w, dx - 16));
-      if (!cRaf) cRaf = requestAnimationFrame(paintCloseDrag);
+      c.dx = Math.max(0, Math.min(c.w, dx - 8));
+      panel.style.transform = `translateX(${(rtl() ? 1 : -1) * c.dx}px)`;
+      scrim(1 - c.dx / c.w);
     }, { passive: false });
     const endClose = () => {
       const s = c; c = null;
-      if (cRaf) { cancelAnimationFrame(cRaf); cRaf = 0; }
       if (!s || !s.on) return;
-      drawerDragEndAt = performance.now();
-      const side = rtl() ? 1 : -1;
-      const curX = side < 0 ? Math.max(-s.w, Math.min(0, s.x0 - s.dx)) : Math.min(s.w, Math.max(0, s.x0 + s.dx));
-      const moved = Math.abs(curX);
-      const shut = moved > s.w / 5 || s.v > 0.3;
-      if (shut && MO.on()) { panel.style.transform = `translateX(${curX}px)`; closeDrawer(true, true); return; }   // 从手指放开的位置接着滑出去
+      const shut = s.dx > s.w / 5 || s.v > 0.3;
+      if (shut && MO.on()) { closeDrawer(true, true); return; }   // 从手指放开的位置接着滑出去，和点遮罩收起同一套
       panel.style.transition = "transform .18s ease";
-      if (scrimEl) scrimEl.style.transition = "opacity .18s ease";
-      else drawerEl.style.transition = "background-color .18s ease";
-      panel.style.transform = shut ? `translateX(${side * s.w}px)` : "translateX(0)";
-      scrim(shut ? 0 : 1);
-      dragResetT = setTimeout(() => { dragResetT = 0; if (shut) closeDrawer(true); else reset(); }, 190);
+      drawerEl.style.transition = "background-color .18s ease";
+      panel.style.transform = shut ? `translateX(${(rtl() ? 1 : -1) * s.w}px)` : "translateX(0)";
+      scrim(shut ? 0 : 0.999);
+      setTimeout(() => { if (shut) closeDrawer(true); else reset(); }, 190);
     };
     drawerEl.addEventListener("touchend", endClose, { passive: true });
     drawerEl.addEventListener("touchcancel", endClose, { passive: true });

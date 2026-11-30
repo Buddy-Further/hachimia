@@ -20,11 +20,10 @@
     document.addEventListener("pointerdown", (e) => { box = boxOf(e.target); }, true);
     document.addEventListener("selectionchange", () => {
       const active = document.activeElement;
-      if (active?.matches("input, textarea, select") || active?.isContentEditable) { box = null; setScrollHold("sel", false); return; }
+      if (active?.matches("input, textarea, select") || active?.isContentEditable) { box = null; return; }
       const s = getSelection();
-      if (!s || !s.rangeCount) { box = null; setScrollHold("sel", false); return; }
-      if (s.isCollapsed) { if (!box?.contains(s.anchorNode)) box = null; setScrollHold("sel", false); return; }
-      setScrollHold("sel", true);
+      if (!s || !s.rangeCount) { box = null; return; }
+      if (s.isCollapsed) { if (!box?.contains(s.anchorNode)) box = null; return; }
       if (!box?.isConnected) box = null;
       const a = boxOf(s.anchorNode), f = boxOf(s.focusNode);
       if (a && a === f) box = a;
@@ -309,8 +308,9 @@
     return best;
   }
 
-  // 匀速吐字：按屏幕实际刷新率（rAF）与经过时间自适应推进，120Hz 屏每帧顺滑跟进；
-  // 未冻结尾块较长或上一帧重绘超时时自动拉长间隔保护帧率；回复结束 / 切到后台 / 重放时一次补齐
+  // 匀速吐字：厂商常常一口吐一大段（几十上百字），原样贴上去就是一顿一顿地跳。
+  // 收到的先进缓冲，每 STREAM_TICK 吐一截；积压越多吐得越快（约 STREAM_STEPS 步追平），不会越落越远。
+  // 只管显示，text 永远是收全了的；回复结束 / 切到后台时一次补齐
   const STREAM_TICK = 33, STREAM_STEPS = 8;
   function TextBlock(parent, live) {
     const el = document.createElement("div");
@@ -318,32 +318,18 @@
     const frozen = document.createElement("div"), tail = document.createElement("div");
     el.append(frozen, tail);
     parent.appendChild(el);
-    let text = "", fz = 0, timer = 0, raf = 0, shown = 0, ending = false, hlAt = 0, disposed = false;
-    let lastTick = 0, lastPaintAt = 0, lastPaintMs = 0, hasXScroll = false;
-    const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    let text = "", fz = 0, timer = 0, shown = 0, ending = false, hlAt = 0, disposed = false;
     el._src = () => text;   // 书签：没有 uuid 时按正文开头去文件里认领
 
-    function cancelSched() {
-      if (timer) { clearTimeout(timer); timer = 0; }
-      if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    }
-    function schedule() {
-      if (disposed || timer || raf) return;
-      if (document.hidden || busReplay || typeof requestAnimationFrame !== "function") {
-        timer = setTimeout(tick, STREAM_TICK);
-      } else {
-        raf = requestAnimationFrame(tick);
-      }
-    }
     function paint(final) {
       if (disposed) return;
-      cancelSched();
-      const t0 = nowMs();
+      if (timer) { clearTimeout(timer); timer = 0; }
       if (final) shown = text.length;
       const vis = text.slice(0, shown);
-      if (fz > vis.length) { frozen.innerHTML = ""; fz = 0; hasXScroll = false; }
+      if (fz > vis.length) { frozen.innerHTML = ""; fz = 0; }
       if (!final) {
-        // 整块重画会新建 <pre> / 表格：仅当尾块确实含可横滚节点时才记横向位置，纯文字 0 querySelectorAll
+        // 整块重画会新建 <pre> / 表格：正横着看长行的，横向位置别每来一个字就归零（审查 #48 06-04）。
+        // 先记下来再冻结：冻进 frozen 的那几块也要接着原来的位置（审查 #52 06-04）
         const sl = keepX();
         const idx = safeSplit(vis, fz);
         if (idx > fz) {
@@ -353,83 +339,47 @@
           fz = idx;
           sl.into = c;
         }
-        const tailHtml = renderMd(vis.slice(fz));
-        tail.innerHTML = tailHtml;   // 光标不跟在每段正文后面：整条回复只留一个，见 AssistantView 的 liveTail
-        hasXScroll = tailHtml.includes("<pre") || tailHtml.includes("tbl-wrap");
+        tail.innerHTML = renderMd(vis.slice(fz));   // 光标不跟在每段正文后面：整条回复只留一个，见 AssistantView 的 liveTail
         // 未闭合的尾块会反复换 DOM：限频之外再按字数/行数降级，长代码先显示原文。
         if (Date.now() - hlAt > 300) { hlAt = Date.now(); enhanceMd(tail, true); }
         sl();
       } else {
         const sl = keepX();
-        const tailHtml = renderMd(vis.slice(fz));
-        setHtml(tail, tailHtml);
-        hasXScroll = tailHtml.includes("<pre") || tailHtml.includes("tbl-wrap");
+        setHtml(tail, renderMd(vis.slice(fz)));
         sl();
       }
-      if (live && el.isConnected) {
-        if (!busReplay && typeof queueToolFollow === "function") queueToolFollow();
-        else scrollDown();
-      }
-      lastPaintAt = nowMs();
-      lastPaintMs = lastPaintAt - t0;
+      if (live && el.isConnected) scrollDown();
     }
     // 记下 tail 里各个代码块 / 表格的横向位置，重画后按顺序还回去；sl.into = 这次新冻结的那块（排在 tail 前面）
     function keepX() {
-      if (!hasXScroll) return () => {};
       const SEL = "pre, .tbl-wrap", xs = [...tail.querySelectorAll(SEL)].map((x) => x.scrollLeft);
       if (!xs.some(Boolean)) return () => {};
       const sl = () => [...(sl.into ? sl.into.querySelectorAll(SEL) : []), ...tail.querySelectorAll(SEL)].forEach((x, i) => { if (xs[i]) x.scrollLeft = xs[i]; });
       return sl;
     }
     function tick() {
-      timer = 0; raf = 0;
-      const now = nowMs();
+      timer = 0;
       const left = text.length - shown;
-      if (document.hidden || left <= 0) {
-        lastTick = 0;
-        if (ending) return paint(true);
-        shown = text.length;
-        return paint(false);
-      }
-      // 帧预算节流：贴底流式稳定在 ~30Hz（rAF 对齐，对齐 v0.1.16 流畅节奏，避免 120Hz 每 8ms 重建 tail.innerHTML）；
-      // 手指滑动中或用户已上翻看历史（!stick）时自动降到 ~10Hz，不抢占滚动主线程与样式重算预算；等待期间用 setTimeout 休眠不空转 rAF
-      const tailLen = shown - fz;
-      const scrolling = live && typeof touching !== "undefined" && (touching || (typeof touchEndAt !== "undefined" && Date.now() - touchEndAt < 400));
-      const away = live && typeof stick !== "undefined" && !stick;
-      const minGap = ending ? 0
-        : (scrolling || away) ? 96
-        : (lastPaintMs > 7 || tailLen > 2400) ? 60
-        : (lastPaintMs > 4 || tailLen > 1200) ? 44
-        : 28;
-      if (minGap && lastPaintAt && now - lastPaintAt < minGap) {
-        const wait = minGap - (now - lastPaintAt);
-        if (wait > 12) timer = setTimeout(() => { timer = 0; schedule(); }, Math.max(4, Math.floor(wait - 4)));
-        else schedule();
-        return;
-      }
-      const dt = lastTick ? Math.max(4, Math.min(120, now - lastTick)) : 16;
-      lastTick = now;
-      const tau = ending ? 90 : 210;
-      let n = Math.max(1, Math.ceil(left * Math.min(1, dt / tau)));
+      if (document.hidden || left <= 0) { if (ending) return paint(true); shown = text.length; return paint(false); }
+      let n = Math.max(2, Math.ceil(left / (ending ? 3 : STREAM_STEPS)));
       // 别把一个代理对（emoji、生僻字）劈成两半
       const c = text.charCodeAt(shown + n - 1); if (c >= 0xd800 && c <= 0xdbff) n++;
       shown = Math.min(text.length, shown + n);
       paint(false);
-      if (shown < text.length || ending) schedule();
-      else lastTick = 0;
+      if (shown < text.length || ending) timer = setTimeout(tick, STREAM_TICK);
     }
-    const kick = () => { if (disposed) return; if (busReplay) REPLAY_FLUSH.add(flushNow); schedule(); };
-    function flushNow() { if ((timer || raf) && el.isConnected) { shown = text.length; paint(ending); } }
+    const kick = () => { if (disposed) return; if (busReplay) REPLAY_FLUSH.add(flushNow); if (!timer) timer = setTimeout(tick, STREAM_TICK); };
+    function flushNow() { if (timer && el.isConnected) { shown = text.length; paint(ending); } }
     // 释放链（dropCards）：流到一半切会话/换页，tick 不能继续在新会话里滚屏
-    function dispose() { if (disposed) return; disposed = true; cancelSched(); text = ""; shown = 0; lastTick = 0; CHAT_BLOCKS.delete(el); }
+    function dispose() { if (disposed) return; disposed = true; if (timer) { clearTimeout(timer); timer = 0; } text = ""; shown = 0; CHAT_BLOCKS.delete(el); }
     return trackChatBlock({
       kind: "text",
       append(t) { if (disposed) return; text += t; if (busReplay) shown = text.length; kick(); },
       // 整段正文（没有逐字增量的厂商）重放时同样直接整段显示，不再从头吐一遍（审查 #48 06-06 / F8）
       set(t) { if (disposed) return; text = t; if (live) { shown = busReplay ? text.length : Math.min(shown, text.length); kick(); } else paint(true); },
-      finish() { if (disposed || !live) return; if (shown >= text.length) paint(true); else { ending = true; if (timer) { clearTimeout(timer); timer = 0; } kick(); } },
+      finish() { if (disposed || !live) return; if (shown >= text.length) paint(true); else { ending = true; kick(); } },
       /** 从末尾删掉 n 个字（流断了、那半截不算数）；冻结的段落可能也在里面，整块重画 */
-      drop(n) { if (disposed) return 0; text = text.slice(0, Math.max(0, text.length - n)); shown = Math.min(shown, text.length); frozen.innerHTML = ""; fz = 0; hasXScroll = false; paint(!live); return text.length; },
+      drop(n) { if (disposed) return 0; text = text.slice(0, Math.max(0, text.length - n)); shown = Math.min(shown, text.length); frozen.innerHTML = ""; fz = 0; paint(!live); return text.length; },
       remove() { dispose(); el.remove(); },
       dispose,
       get text() { return text; },
@@ -480,11 +430,7 @@
         timer = 0;
         if (disposed) return;
         label.textContent = fmtChars(thinking.length);
-        if (el.open && !done) {
-          render("tail");
-          if (typeof queueToolFollow === "function") queueToolFollow();
-          else scrollDown();
-        }
+        if (el.open && !done) { render("tail"); scrollDown(); }
       }, THINK_TICK);
     };
     const finish = () => {

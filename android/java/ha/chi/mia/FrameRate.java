@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.hardware.display.DisplayManager;
-import android.os.Build;
 import android.provider.Settings;
 import android.view.Display;
 import android.view.Window;
@@ -28,56 +27,19 @@ final class FrameRate {
 
     private FrameRate() {}
 
-    /** 回到前台 / 心跳时调：窗口投票 + Android 12–14 LTPO 高刷模式匹配 + （小米上）给 PowerKeeper 报应用自己的帧率 */
+    /** 回到前台 / 心跳时调：窗口投票 + （小米上）给 PowerKeeper 报应用自己的帧率 */
     static void apply(Activity a) {
         int rate = target(a);
-        // Android 15+ (SDK 35+) 支持原生 ARR（Adaptive Refresh Rate），硬锁 preferredDisplayModeId 会打断系统无缝变频；
-        // 仅在 Android 14 及以下且目标刷新率高于 60Hz 时才匹配 modeId，绝不把窗口硬锁到低刷档。
-        int modeId = (Build.VERSION.SDK_INT < 35 && rate > 60) ? modeIdFor(a, rate) : 0;
         Window w = a.getWindow();
         WindowManager.LayoutParams lp = w.getAttributes();
-        boolean dirty = false;
         if (lp.preferredRefreshRate != rate) {
             lp.preferredRefreshRate = rate;
-            dirty = true;
-        }
-        if (lp.preferredDisplayModeId != modeId) {
-            lp.preferredDisplayModeId = modeId;
-            dirty = true;
-        }
-        if (dirty) {
             try { w.setAttributes(lp); } catch (Throwable ignored) {}
         }
         Intent i = new Intent(ACTION_MIUI_GAME_FPS).setPackage("com.miui.powerkeeper");
         i.putExtra("override_pkg_name", a.getPackageName());
         i.putExtra("override_freshrate", rate);
         try { a.sendBroadcast(i); } catch (Throwable ignored) {}
-    }
-
-    /** 与当前分辨率一致且刷新率最接近 want 的 Display.Mode ID（部分 Android 12+ LTPO 机型更认 modeId） */
-    private static int modeIdFor(Context c, int want) {
-        try {
-            DisplayManager dm = (DisplayManager) c.getSystemService(Context.DISPLAY_SERVICE);
-            Display d = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
-            if (d == null) return 0;
-            Display.Mode cur = d.getMode();
-            int cw = cur == null ? 0 : cur.getPhysicalWidth();
-            int ch = cur == null ? 0 : cur.getPhysicalHeight();
-            int bestId = 0, bestDiff = Integer.MAX_VALUE, bestRate = 0;
-            for (Display.Mode m : d.getSupportedModes()) {
-                if (cw > 0 && (m.getPhysicalWidth() != cw || m.getPhysicalHeight() != ch)) continue;
-                int r = Math.round(m.getRefreshRate());
-                int diff = Math.abs(r - want);
-                if (diff < bestDiff || (diff == bestDiff && r > bestRate)) {
-                    bestDiff = diff;
-                    bestRate = r;
-                    bestId = m.getModeId();
-                }
-            }
-            return bestId;
-        } catch (Throwable ignored) {
-            return 0;
-        }
     }
 
     /** 实际要的刷新率：系统里设的刷新率，按屏幕支持的模式取最接近的 */
@@ -98,11 +60,7 @@ final class FrameRate {
         try {
             String s = Settings.System.getString(c.getContentResolver(), key);
             if (s == null || s.isEmpty()) return 0;
-            float f = Float.parseFloat(s);
-            if (!Float.isFinite(f)) return 0;
-            int v = Math.round(f);
-            // 部分 ROM 在智能/自适应刷新率下写入枚举值（0/1/2），不是有效 Hz，过滤后回落到屏幕最高支持刷新率
-            return (v >= 30 && v <= 480) ? v : 0;
+            return Math.round(Float.parseFloat(s));
         } catch (Throwable t) {
             return 0;
         }

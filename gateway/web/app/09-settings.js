@@ -934,7 +934,6 @@ Context window: 1m</pre>
       d = { row, rows, i, to: i, y0: e.clientY, step, id: e.pointerId, a: gi[0], z: gi[gi.length - 1] };
       try { g.setPointerCapture(e.pointerId); } catch {}
       row.classList.add("dragging"); box.classList.add("sorting");
-      setScrollHold("tb", true);
     });
     box.addEventListener("pointermove", (e) => {
       if (!d || e.pointerId !== d.id) return;
@@ -952,7 +951,6 @@ Context window: 1m</pre>
     const end = (e) => {
       if (!d || e.pointerId !== d.id) return;
       const { row, rows, i, to } = d; d = null;
-      setScrollHold("tb", false);
       const y0 = row.getBoundingClientRect().top;
       box.classList.remove("sorting"); row.classList.remove("dragging");
       rows.forEach((r) => (r.style.transform = ""));
