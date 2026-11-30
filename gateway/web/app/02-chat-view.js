@@ -387,11 +387,23 @@
         shown = text.length;
         return paint(false);
       }
-      // 120Hz 护栏：未冻结尾块偏长或上帧重画偏慢时自动降频到 60/40Hz，绝不拖垮滚动和输入
+      // 帧预算节流：贴底流式稳定在 ~30Hz（rAF 对齐，对齐 v0.1.16 流畅节奏，避免 120Hz 每 8ms 重建 tail.innerHTML）；
+      // 手指滑动中或用户已上翻看历史（!stick）时自动降到 ~10Hz，不抢占滚动主线程与样式重算预算；等待期间用 setTimeout 休眠不空转 rAF
       const tailLen = shown - fz;
-      const minGap = (!ending && (lastPaintMs > 6 || tailLen > 2400)) ? 24 : (!ending && (lastPaintMs > 3.5 || tailLen > 1200)) ? 16 : 0;
-      if (minGap && lastPaintAt && now - lastPaintAt < minGap) { schedule(); return; }
-      const dt = lastTick ? Math.max(4, Math.min(64, now - lastTick)) : 16;
+      const scrolling = live && typeof touching !== "undefined" && (touching || (typeof touchEndAt !== "undefined" && Date.now() - touchEndAt < 400));
+      const away = live && typeof stick !== "undefined" && !stick;
+      const minGap = ending ? 0
+        : (scrolling || away) ? 96
+        : (lastPaintMs > 7 || tailLen > 2400) ? 60
+        : (lastPaintMs > 4 || tailLen > 1200) ? 44
+        : 28;
+      if (minGap && lastPaintAt && now - lastPaintAt < minGap) {
+        const wait = minGap - (now - lastPaintAt);
+        if (wait > 12) timer = setTimeout(() => { timer = 0; schedule(); }, Math.max(4, Math.floor(wait - 4)));
+        else schedule();
+        return;
+      }
+      const dt = lastTick ? Math.max(4, Math.min(120, now - lastTick)) : 16;
       lastTick = now;
       const tau = ending ? 90 : 210;
       let n = Math.max(1, Math.ceil(left * Math.min(1, dt / tau)));
@@ -411,7 +423,7 @@
       append(t) { if (disposed) return; text += t; if (busReplay) shown = text.length; kick(); },
       // 整段正文（没有逐字增量的厂商）重放时同样直接整段显示，不再从头吐一遍（审查 #48 06-06 / F8）
       set(t) { if (disposed) return; text = t; if (live) { shown = busReplay ? text.length : Math.min(shown, text.length); kick(); } else paint(true); },
-      finish() { if (disposed || !live) return; if (shown >= text.length) paint(true); else { ending = true; kick(); } },
+      finish() { if (disposed || !live) return; if (shown >= text.length) paint(true); else { ending = true; if (timer) { clearTimeout(timer); timer = 0; } kick(); } },
       /** 从末尾删掉 n 个字（流断了、那半截不算数）；冻结的段落可能也在里面，整块重画 */
       drop(n) { if (disposed) return 0; text = text.slice(0, Math.max(0, text.length - n)); shown = Math.min(shown, text.length); frozen.innerHTML = ""; fz = 0; hasXScroll = false; paint(!live); return text.length; },
       remove() { dispose(); el.remove(); },
@@ -767,10 +779,26 @@
   const NL_KEYS = ["toolSummary", "description", "Prompt", "prompt", "Message", "Role"];
   const isNlArg = (input) => !!input && typeof input === "object"
     && (NL_KEYS.some((k) => typeof input[k] === "string" && input[k].trim()) || Array.isArray(input.questions));
+  /** 维护工具卡 / 子代理 / 步骤组祖先状态类，替代高开销的 CSS :has() 后代选择器 */
+  function syncCardFlags(from) {
+    const stop = typeof chatEl !== "undefined" ? chatEl : null;
+    for (let el = from; el && el !== stop; el = el.parentNode) {
+      if (!el.classList) continue;
+      if (el.classList.contains("tool-sub")) {
+        el.classList.toggle("has-perm", !!el.querySelector(".perm:not(.done)"));
+      } else if (el.classList.contains("tool")) {
+        el.classList.toggle("is-box", el.classList.contains("open") || !!el.querySelector(".tool-peek, .tool-sub.open, .perm:not(.done)"));
+      } else if (el.classList.contains("tgroup")) {
+        el.classList.toggle("has-perm", !!el.querySelector(".perm:not(.done)"));
+        el.classList.toggle("has-focus", !!el.querySelector(".tool.open, .tool-peek"));
+      }
+    }
+  }
   // 路径从中间省略：目录部分被「…」吃掉，文件名尽量留全（两段 span：前段可缩、后段不缩）
   function paintArg(el, text, nl) {
     if (!el) return;
     const s = String(text || "");
+    el.parentNode?.classList?.toggle("has-arg", !!s);
     el.classList.toggle("nl", !!nl);
     let cut = -1;
     if (!nl && s.length > 28 && !s.endsWith("…") && !/\s/.test(s.slice(-24))) {
@@ -1136,7 +1164,7 @@
       sub = { box, list: box.lastChild, label: box.querySelector(".ts-label"), now: box.querySelector(".ts-now"), n: 0, textEl: null, text: null, lazy: null, queue: [], kids: [] };
       box.firstChild.addEventListener("click", (e) => {
         e.stopPropagation();
-        if (box.classList.contains("open")) box.classList.remove("open");
+        if (box.classList.contains("open")) { box.classList.remove("open"); syncCardFlags(box); }
         else openSub();
       });
       subLabel();
@@ -1147,6 +1175,7 @@
       if (disposed) return;
       const s = subArea();
       s.box.classList.add("open");
+      syncCardFlags(s.box);
       // 一次只建最近 SUB_SHOW 步（200 步全建要卡半秒多，压测实测），更早的点一下再建，插在最前面
       if (s.queue.length) {
         const q = s.queue; s.queue = [];
@@ -1206,7 +1235,9 @@
       if (disposed || e.target.closest(".fpath")) return;          // 点的是"打开文件"，交给对话区的委托
       card.classList.toggle("open");
       if (card.classList.contains("open")) build();
+      syncCardFlags(card);
     });
+    const syncErr = () => card.classList.toggle("is-err", api.state === "err");
     const api = {
       kind: "tool",
       id,
@@ -1263,6 +1294,7 @@
           if (idleMs >= 90000) parts.push(t("静默 {d}", { d: fmtDur(idleMs) }));
           st.textContent = parts.join(" · ");
         }
+        syncErr();
         if (result && (u.name || u.input)) paintExit();
         if (built && !result) { built = false; build(); }
         api.onChange && api.onChange();
@@ -1289,6 +1321,7 @@
             api.state = "run"; st.className = "tool-state run"; st.textContent = t("后台运行");
           }
         }
+        syncErr();
         paintExit();
         if (built) { built = false; build(); }
         if (!isCancel && !ok && live) { card.classList.add("open"); build(); }
@@ -1311,10 +1344,11 @@
               if (e.target.tagName !== "IMG") return;
               e.stopPropagation();
               e.target.closest(".inline-img")?.remove();
-              if (!peek.querySelector(".inline-img")) { peek.remove(); api.onChange && api.onChange(); }
+              if (!peek.querySelector(".inline-img")) { peek.remove(); syncCardFlags(card); api.onChange && api.onChange(); }
             }, true);
           }
         }
+        syncCardFlags(card);
         api.onChange && api.onChange();
       },
       // 停了这一轮：后台子代理（结果只是「已启动」）和它过程里还在跑的步骤也一起收成「中断」，别一直转圈计时（审查 #48 UI07-01）
@@ -1322,14 +1356,14 @@
       stop() {
         if (disposed) return;
         if (id && isToolActiveBg(id)) return;
-        if (!result || api.state === "run") { api.state = "err"; st.className = "tool-state err"; st.textContent = t("中断"); if (sub) sub.now.textContent = ""; api.onChange && api.onChange(); }
+        if (!result || api.state === "run") { api.state = "err"; st.className = "tool-state err"; st.textContent = t("中断"); syncErr(); if (sub) sub.now.textContent = ""; api.onChange && api.onChange(); }
         if (sub) { for (const c of sub.queue) c.stop(); for (const c of (sub.older || []).flat()) c.stop(); for (const k of sub.kids) k.stop(); }
       },
       // 这一轮失败（不是用户中断）：还在转圈的卡收成「失败」，别一直亮着「运行中」（0.6.9 审计 195-BB.1）
       fail() {
         if (disposed) return;
         if (id && isToolActiveBg(id)) return;
-        if (api.state === "run") { api.state = "err"; st.className = "tool-state err"; st.textContent = t("失败"); if (sub) sub.now.textContent = ""; api.onChange && api.onChange(); }
+        if (api.state === "run") { api.state = "err"; st.className = "tool-state err"; st.textContent = t("失败"); syncErr(); if (sub) sub.now.textContent = ""; api.onChange && api.onChange(); }
         if (sub) {
           for (const c of sub.queue) c.fail ? c.fail() : c.stop();
           for (const c of (sub.older || []).flat()) c.fail ? c.fail() : c.stop();
@@ -1378,7 +1412,7 @@
       },
       openSub,
       hasSub() { return !!(sub && (sub.n > 0 || sub.lazy || sub.text != null || sub.queue.length || sub.kids.length)); },
-      openBody() { if (!disposed) { card.classList.add("open"); build(); } },
+      openBody() { if (!disposed) { card.classList.add("open"); build(); syncCardFlags(card); } },
       // 联络卡要定位的孙代理在「更早的 n 步」里：把它所在的那一批建出来（#95 01-005）。找到了返回 true
       realizeFor(tid) {
         if (disposed) return false;
@@ -1417,6 +1451,7 @@
         st.className = "tool-state " + (ok ? "ok" : "err");
         st.textContent = ok ? t("完成") : status === "failed" ? t("失败") : t("已停止");
         api.state = ok ? "ok" : "err";
+        syncErr();
         api.onChange && api.onChange();      // 步骤组的摘要跟着变（审查 #48 UI07-03）
       },
       subResume() {
@@ -1426,6 +1461,7 @@
         api.state = "run";
         st.className = "tool-state run";
         st.textContent = t("后台运行");
+        syncErr();
         api.onChange && api.onChange();
       },
       // 历史里的子代理：点开「过程」时才去取
@@ -1445,6 +1481,7 @@
             // 先按「收着」只记数据，再走 openSub 那套「一次只建最近 SUB_SHOW 步」；以前展开着来就逐项全建（#71）
             const wasOpen = s.box.classList.contains("open");
             s.box.classList.remove("open");
+            syncCardFlags(s.box);
             if (items.more) {
               const note = document.createElement("div");
               note.className = "ts-older ts-skipped"; note.textContent = t("过程太长，只显示最近的部分");
@@ -1541,6 +1578,7 @@
       newer.textContent = t("下一步") + " · " + t("{n} 个步骤", { n: entries.length - end });
       drawing = false;
       foldRuns();
+      syncCardFlags(el);
     }
     function summary() {
       const n = members.length;
@@ -1651,7 +1689,7 @@
       el.classList.toggle("open", !open); el.classList.toggle("shut", open); foldSet(key, !open);
       if (open) {
         for (const root of [body, stash]) {
-          root.querySelectorAll(".tool.open, .tool-sub.open").forEach((x) => x.classList.remove("open"));
+          root.querySelectorAll(".tool.open, .tool-sub.open").forEach((x) => { x.classList.remove("open"); x.classList.remove("is-box"); });
           root.querySelectorAll("details[open]").forEach((d) => { d.open = false; });
         }
       }

@@ -129,7 +129,7 @@ test("权限卡、底部权限条、子代理步骤与 style.css 同步单行省
   const css = readWeb("style.css");
   assert.match(css, /\.tool-name\{[^}]*white-space:nowrap/);
   assert.match(css, /\.tool-name\{[^}]*text-overflow:ellipsis/);
-  assert.match(css, /\.tool-head:has\(\.tool-arg:not\(:empty\)\)\s*\.tool-name\{max-width:45%\}/);
+  assert.match(css, /\.tool-head\.has-arg \.tool-name\{max-width:45%\}/);
   assert.match(css, /\.perm-tool\{[^}]*white-space:nowrap/);
   assert.match(css, /\.perm-tool\{[^}]*text-overflow:ellipsis/);
   assert.match(css, /\.perm-head:has\(\.tool-arg:not\(:empty\)\)\s*\.perm-tool\{max-width:45%\}/);

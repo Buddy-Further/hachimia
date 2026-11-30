@@ -168,6 +168,8 @@
     el.classList.toggle("danger", ctxBar.classList.contains("danger"));
     el.classList.toggle("q-warm", !!qEl && qEl.classList.contains("warm"));
     el.classList.toggle("q-hot", !!qEl && qEl.classList.contains("hot"));
+    document.body.classList.toggle("has-ctxbar", !ctxBar.classList.contains("hidden"));
+    if (typeof syncSubRow === "function") syncSubRow();
   }
   updateCtx._phase = "";
   function ctxLineOf() {

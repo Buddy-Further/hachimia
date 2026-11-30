@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.hardware.display.DisplayManager;
+import android.os.Build;
 import android.provider.Settings;
 import android.view.Display;
 import android.view.Window;
@@ -27,10 +28,12 @@ final class FrameRate {
 
     private FrameRate() {}
 
-    /** 回到前台 / 心跳时调：窗口投票 + 锁定同分辨率高刷模式 + （小米上）给 PowerKeeper 报应用自己的帧率 */
+    /** 回到前台 / 心跳时调：窗口投票 + Android 12–14 LTPO 高刷模式匹配 + （小米上）给 PowerKeeper 报应用自己的帧率 */
     static void apply(Activity a) {
         int rate = target(a);
-        int modeId = modeIdFor(a, rate);
+        // Android 15+ (SDK 35+) 支持原生 ARR（Adaptive Refresh Rate），硬锁 preferredDisplayModeId 会打断系统无缝变频；
+        // 仅在 Android 14 及以下且目标刷新率高于 60Hz 时才匹配 modeId，绝不把窗口硬锁到低刷档。
+        int modeId = (Build.VERSION.SDK_INT < 35 && rate > 60) ? modeIdFor(a, rate) : 0;
         Window w = a.getWindow();
         WindowManager.LayoutParams lp = w.getAttributes();
         boolean dirty = false;
@@ -38,7 +41,7 @@ final class FrameRate {
             lp.preferredRefreshRate = rate;
             dirty = true;
         }
-        if (modeId > 0 && lp.preferredDisplayModeId != modeId) {
+        if (lp.preferredDisplayModeId != modeId) {
             lp.preferredDisplayModeId = modeId;
             dirty = true;
         }
@@ -95,7 +98,11 @@ final class FrameRate {
         try {
             String s = Settings.System.getString(c.getContentResolver(), key);
             if (s == null || s.isEmpty()) return 0;
-            return Math.round(Float.parseFloat(s));
+            float f = Float.parseFloat(s);
+            if (!Float.isFinite(f)) return 0;
+            int v = Math.round(f);
+            // 部分 ROM 在智能/自适应刷新率下写入枚举值（0/1/2），不是有效 Hz，过滤后回落到屏幕最高支持刷新率
+            return (v >= 30 && v <= 480) ? v : 0;
         } catch (Throwable t) {
             return 0;
         }

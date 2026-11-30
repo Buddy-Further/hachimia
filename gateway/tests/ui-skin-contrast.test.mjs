@@ -282,15 +282,15 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   //     (7) 五套外观极细进度条与三栏边框适配：构成纯红不透明 + 直角 + 有条时隐藏顶栏红斜块 + 右侧 2px 粗墨线，原生有条时隐藏顶栏底边免双线，逐月轨深 90%
   assert.match(css, /html\[data-skin="goucheng"\]\.has-right :is\(#files,#viewer,#git,#term,#term-textview,#browser\)\{border-inline-start:2px solid var\(--gc-ink\)\}/);
   assert.match(css, /html\[data-skin="goucheng"\] #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:var\(--gc-red\);opacity:1\}/);
-  assert.match(css, /html\[data-skin="goucheng"\]:not\(\.pg-on\) body:has\(> #ctxbar:not\(\.hidden\)\) #topbar::after\{display:none\}/);
+  assert.match(css, /html\[data-skin="goucheng"\]:not\(\.pg-on\) body\.has-ctxbar #topbar::after\{display:none\}/);
   assert.match(css, /html\[data-skin="goucheng"\] #ctxbar #ctxfill\{border-radius:0\}/);
-  assert.match(css, /html\[data-skin="native"\]:not\(\.pg-on\) body:has\(> #ctxbar:not\(\.hidden\)\) #topbar\{border-bottom-color:transparent\}/);
+  assert.match(css, /html\[data-skin="native"\]:not\(\.pg-on\) body\.has-ctxbar #topbar\{border-bottom-color:transparent\}/);
   assert.match(css, /html\[data-skin="zhuyue"\] #ctxbar\{background:color-mix\(in srgb,var\(--line\) 90%,transparent\)\}/);
 
   // 14. 工具调用极简时间线（方案 A）与路径精简回归守卫：
-  //     (a) 折叠态透明零框、展开/预览态成卡、统一矢量箭头与绿色对勾（仅作用于工具与组头，不影响 .agc 子代理汇总）
-  assert.match(css, /--chev-svg:url\("data:image\/svg\+xml/);
-  assert.match(css, /--ok-svg:url\("data:image\/svg\+xml/);
+  //     (a) 折叠态透明零框、展开/预览态成卡、纯 CSS 边框箭头与绿色对勾（零 mask 离屏层，仅作用于工具与组头，不影响 .agc 子代理汇总）
+  assert.match(css, /\.tg-head \.chev::before,\.tool-head \.chev::before\{/);
+  assert.match(css, /\.tg-head > \.tool-state\.ok::before\{/);
   assert.match(css, /\.tool\{border:1px solid transparent;border-radius:8px;margin:2px 0;background:transparent;overflow:hidden\}/);
   assert.match(css, /\.tool-body\{display:none;border-top:1px solid color-mix\(in srgb,var\(--fg\) 9%,transparent\);padding:9px 12px;background:transparent\}/);
   assert.match(css, /\.tgroup:not\(\.single\) \.tg-body \.think\{border-inline-start:0;margin:2px 0\}/);
@@ -349,8 +349,8 @@ test("Wave D (P2-34 ~ P2-37 / P3-08 ~ P3-09): 窄屏排版、RTL 镜像、键盘
 
   // P2-34: 360px 窄屏 #sub-row 常态（含生成中）严格单行不折成三行，仅报错/警告态折行保护，且 .sheet-tile 断词不溢出
   assert.match(css, /@media \(max-width:420px\)\{[\s\S]*?#sub-row\{flex-wrap:nowrap\}/);
-  assert.match(css, /@media \(max-width:420px\)\{[\s\S]*?#sub-row:has\(> #sub-title:is\(\.err,\.warn\)\)\{flex-wrap:wrap/);
-  assert.match(css, /html:not\(\.pg-on\) #sub-title:not\(\.err\):not\(\.warn\):has\(\+ #sub-ctx:not\(\.hidden\)\)\{flex:0 0 auto;max-width:50%\}/);
+  assert.match(css, /@media \(max-width:420px\)\{[\s\S]*?#sub-row\.is-alert\{flex-wrap:wrap/);
+  assert.match(css, /html:not\(\.pg-on\) #sub-row\.has-ctx #sub-title:not\(\.err\):not\(\.warn\)\{flex:0 0 auto;max-width:50%\}/);
   assert.match(css, /#sub-title\.err,#sub-title\.warn\{[^}]*min-width:/);
   assert.match(css, /#sheet \.sheet-tile\{[^}]*min-width:0[^}]*overflow-wrap:anywhere[^}]*word-break:break-word[^}]*hyphens:auto/);
   assert.match(css, /#sheet \.sheet-tile span\{[^}]*overflow-wrap:anywhere[^}]*word-break:break-word[^}]*hyphens:auto/);

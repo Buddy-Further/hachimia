@@ -204,6 +204,7 @@
       const rv = runViews.get(runId);
       (rv?.av ? rv.av.bubble : liveEl).appendChild(el);
     }
+    if (typeof syncCardFlags === "function") syncCardFlags(el.parentNode);
     el.addEventListener("click", (e) => {
       const b = e.target.closest("button");
       if (!b || el.classList.contains("done")) return;
@@ -277,6 +278,7 @@
       : behavior === "deny" ? (o.expired ? t("超时") : o.interrupt ? t("✗ 已拒绝并停止") : isPlan ? t("↩ 已退回修改") : t("✗ 已拒绝"))
       : behavior === "cancel" ? t("已撤回") : behavior === "stopped" ? t("已停止（这一轮结束了）") : t("已失效");
     const tc = p.toolUseId && TOOL_CARDS.get(p.toolUseId);
+    const prevParent = it.el ? it.el.parentNode : null;
     if (it.el && tc && tc.el && tc.el.isConnected && !isPlan && !isAsk) {
       const tag = document.createElement("span");
       tag.className = "perm-tag " + (behavior === "allow" ? "ok" : "no");
@@ -297,6 +299,7 @@
       it.el.querySelectorAll("input").forEach((x) => { x.disabled = true; });
       it.el.querySelector(".perm-head").innerHTML = `<span class="perm-res">${label}</span><span class="perm-tool">${esc(pTool)}</span><span class="tool-arg">${esc(String(what).replace(/\s+/g, " ").trim().slice(0, 90))}</span>`;
     }
+    if (typeof syncCardFlags === "function" && prevParent) syncCardFlags(prevParent);
     renderPermBar();
   }
 

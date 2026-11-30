@@ -1,7 +1,13 @@
   // ── 侧栏 / 整页 ───────────────────────────────────────────────────
   // 侧栏（#drawer）只放：新对话、去哪（导航）、对话列表、账户行。设置 / 能力 / 扩展 / 用量 / 帮助是主区域的整页（#pages），
   // 宽屏时侧栏和右侧窗格都留着、整页只占对话那一块；窄屏整页盖住对话，返回键回到对话。
-  function openDrawer(tab, sub) {
+  function refreshDrawerData(tab) {
+    refreshStatus();
+    loadSessions();
+    if (!tab) loadCaps();
+    loadProjects(); loadSched();
+  }
+  function openDrawer(tab, sub, opts) {
     if (tab && tab !== "sessions") return openPage(tab, sub);
     if (window.CCLayout && CCLayout.expand && CCLayout.expand()) return;   // 三栏收起时：回到常驻，布局层会回调这里把内容填上
     OV.closeAll();
@@ -9,20 +15,22 @@
     // 收到一半又打开：从停下的位置用弹簧弹回来，别跳
     const back = drawerEl._moShut ? drawerEl._moShut() : null;
     const wasHidden = drawerEl.classList.contains("hidden");
+    // 手机竖屏打开侧栏时先收起输入区焦点，避免软键盘在用户首点会话时失焦弹回导致列表位错
+    if (wasHidden && !(window.CCLayout && CCLayout.docked())) {
+      const ae = document.activeElement;
+      if (ae && !drawerEl.contains(ae) && typeof ae.blur === "function" && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT")) ae.blur();
+    }
     if (back != null) MO.spring(drawerEl.querySelector(".drawer-panel"), "snap", (p) => ({ transform: `translateX(${back * (1 - p)}px)` }));
     drawerEl.classList.remove("hidden");
-    refreshStatus();
-    loadSessions();
-    if (!tab) loadCaps();
     renderSideNav();
-    loadProjects(); loadSched();
-    // 条目一个接一个跟上（点菜单键、横滑拉出都放）；点菜单键的再加遮罩淡入、面板弹出 ——
-    // 横滑拉出的面板跟着手指走（手势把面板动画关了），松手由手势那边用弹簧落定。常驻左栏不放
+    const deferRefresh = !!(opts && opts.deferRefresh);
+    if (!deferRefresh) refreshDrawerData(tab);
+    // 点菜单键打开时播放条目的错开与淡入；横滑拉出期间跳过错开动画与首帧 6 路并发拉取，避免跟手拖动首帧卡顿
     const panel = drawerEl.querySelector(".drawer-panel");
-    if (wasHidden && MO.on() && panel && !(window.CCLayout && CCLayout.docked())) {
+    if (!deferRefresh && wasHidden && MO.on() && panel && !(window.CCLayout && CCLayout.docked())) {
       MO.stagger(drawerEl.querySelectorAll(".side-new, .side-nav > .nav-item, .side-recent > :is(h4, .sr-item)"), 14);
-      MO.play(drawerEl, "mo-items", 1600);
-      if (panel.style.animation !== "none") MO.play(drawerEl, "mo-enter", 1400);
+      MO.play(drawerEl, "mo-items", 1600, false);
+      if (panel.style.animation !== "none") MO.play(drawerEl, "mo-enter", 1400, false);
     }
   }
   // 三栏宽屏时侧栏常驻在左边：开会话之类顺手的关闭不收它，只有用户点收起 / 菜单键（force）才收
@@ -55,25 +63,31 @@
       a.finished.then(() => g.remove(), () => g.remove());
       return;
     }
+    const scrimEl = drawerEl.querySelector(".drawer-scrim");
     const w = panel.getBoundingClientRect().width || 300, side = MO.rtl() ? 1 : -1;
     const tf = getComputedStyle(panel).transform, x0 = tf && tf !== "none" ? new DOMMatrix(tf).m41 : 0;
-    const dcs = getComputedStyle(drawerEl), bg = dcs.backgroundColor, bf = dcs.backdropFilter && dcs.backdropFilter !== "none" ? dcs.backdropFilter : "blur(0px)";
-    MO.stopJs(panel); MO.stopJs(drawerEl);
+    const op = scrimEl ? parseFloat(getComputedStyle(scrimEl).opacity) || 0 : 1;
+    const dcs = scrimEl ? null : getComputedStyle(drawerEl), bg = dcs ? dcs.backgroundColor : "";
+    MO.stopJs(panel); MO.stopJs(scrimEl || drawerEl);
     drawerEl.classList.remove("mo-enter", "mo-items");
     panel.style.animation = "none"; panel.style.transition = "none"; panel.style.transform = `translateX(${x0}px)`;
-    Object.assign(drawerEl.style, { transition: "none", background: bg });
+    if (scrimEl) Object.assign(scrimEl.style, { transition: "none", opacity: String(op) });
+    else Object.assign(drawerEl.style, { transition: "none", background: bg });
     drawerEl.classList.add("mo-shut");
     const left = Math.min(1, Math.abs(side * w - x0) / w);
     const dur = Math.max(90, Math.round((fling ? 200 : 260) / 1.1 * Math.sqrt(left)));
     const ease = fling ? "cubic-bezier(.2,.7,.3,1)" : "cubic-bezier(.4,0,.2,1)";
     const a = panel.animate([{ transform: `translateX(${x0}px)` }, { transform: `translateX(${side * w}px)` }], { duration: dur, easing: ease, fill: "forwards" });
-    // 遮罩底色和毛玻璃一起褪（毛玻璃一开始就关掉的话，背景会「突然一清」）；不对整个 #drawer 做透明度 —— 那会连面板一起淡、旧 WebView 上留残影
-    const b = drawerEl.animate([{ backgroundColor: bg, backdropFilter: bf }, { backgroundColor: "transparent", backdropFilter: "blur(0px)" }], { duration: dur, easing: "linear", fill: "forwards" });
+    // 独立 .drawer-scrim 只做纯合成层 opacity 淡出（零 backdrop-filter 动态模糊、零全屏背景重绘）
+    const b = scrimEl
+      ? scrimEl.animate([{ opacity: op }, { opacity: 0 }], { duration: dur, easing: "linear", fill: "forwards" })
+      : drawerEl.animate([{ backgroundColor: bg }, { backgroundColor: "transparent" }], { duration: dur, easing: "linear", fill: "forwards" });
     const clean = () => {
       drawerEl._moShut = null; drawerEl._moLeave = null; drawerEl.classList.remove("mo-shut");
       a.cancel(); b.cancel();
-      panel.style.animation = panel.style.transition = panel.style.transform = "";
-      drawerEl.style.transition = drawerEl.style.backdropFilter = drawerEl.style.background = "";
+      panel.style.animation = panel.style.transition = panel.style.transform = panel.style.willChange = "";
+      if (scrimEl) scrimEl.style.transition = scrimEl.style.opacity = scrimEl.style.willChange = "";
+      drawerEl.style.transition = drawerEl.style.background = "";
     };
     // 中途又打开：停下来，交出此刻的位置（openDrawer 从这里弹回去）
     drawerEl._moShut = () => {
@@ -105,6 +119,33 @@
   const navPins = () => { const p = uiGet("navPins", "cc.navPins"); if (Array.isArray(p)) return NAV_ITEMS.filter((k) => p.includes(k)); return ["sessions", "projects", "sched"]; };
   document.addEventListener("cc:ui", (e) => { if (e.detail.key === "navPins") renderSideNav(); });
   var navEdit = false;
+  // 手机端手指按在侧栏条目上期间，不原地重写 innerHTML：否则 loadSessions / loadSched 晚到几十毫秒就把按钮换掉，
+  // 导致 pointerdown 与 pointerup 落到不同节点上、首次点击被吞掉（需要点两次才能切对话）。
+  let sidePressing = false, sidePressT = 0, sidePendNav = false, sidePendRecent = false;
+  const endSidePress = () => {
+    if (!sidePressing) return;
+    sidePressing = false;
+    clearTimeout(sidePressT); sidePressT = 0;
+    if (sidePendNav || sidePendRecent) {
+      setTimeout(() => {
+        if (sidePressing) return;
+        const dn = sidePendNav, dr = sidePendRecent;
+        sidePendNav = sidePendRecent = false;
+        if (dn) renderSideNav();
+        if (dr) renderSideRecent();
+      }, 0);
+    }
+  };
+  const sideScrollEl = $("side-scroll");
+  if (sideScrollEl) {
+    sideScrollEl.addEventListener("pointerdown", () => {
+      sidePressing = true;
+      clearTimeout(sidePressT);
+      sidePressT = setTimeout(endSidePress, 600);
+    }, { capture: true, passive: true });
+    addEventListener("pointerup", endSidePress, { capture: true, passive: true });
+    addEventListener("pointercancel", endSidePress, { capture: true, passive: true });
+  }
   function renderSideNav() {
     const nav = $("side-nav"); if (!nav) return;
     const pins = navPins(), more = localStorage.getItem("cc.navMore") === "1";
@@ -121,7 +162,10 @@
       else h += rest.map(item).join("") + `<button class="nav-edit" data-nav="edit">${esc(t("自定常驻项…"))}</button>`;
       h += "</div>";
     }
-    nav.innerHTML = h;
+    if (nav._html !== h) {
+      if (sidePressing) sidePendNav = true;
+      else { nav._html = h; nav.innerHTML = h; }
+    }
     $("side-acct")?.classList.toggle("on", !!setOpen);
   }
   $("side-nav").addEventListener("click", (e) => {
@@ -372,7 +416,7 @@
     let hintSeen = false;
     try { hintSeen = localStorage.getItem("cc.srHintSeen") === "1"; } catch {}
     const anyOpen = shownGroups.some(([, , k]) => !folds().has(k));
-    box.innerHTML = drafts + (list.length
+    const html = drafts + (list.length
       ? shownGroups.map(([g, l, k]) => {
           // 分组可以收起：点标题切换，收起时标出有几个；记在本机
           const shut = folds().has(k);
@@ -381,6 +425,10 @@
         }).join("")
         + (!hintSeen && anyOpen ? `<div class="sr-hint">${esc(t("长按会话：置顶、重命名、导出、删除"))}</div>` : "")
       : `<div class="sr-empty">${esc(state.sessErr ? t("会话列表没读到：{msg}", { msg: state.sessErr }) : t("还没有历史会话。"))}</div>`);
+    if (box._html === html) return;
+    if (sidePressing) { sidePendRecent = true; return; }
+    box._html = html;
+    box.innerHTML = html;
   }
   $("side-scroll").addEventListener("scroll", (e) => e.target.classList.toggle("scrolled", e.target.scrollTop > 2), { passive: true });
   $("side-recent").addEventListener("click", (e) => {
@@ -402,7 +450,8 @@
     const it = e.target.closest("[data-sid]"); if (!it) return;
     e.preventDefault();
     try { localStorage.setItem("cc.srHintSeen", "1"); } catch {}
-    $("side-recent").querySelector(".sr-hint")?.remove();
+    const hint = $("side-recent").querySelector(".sr-hint");
+    if (hint) { hint.remove(); $("side-recent")._html = ""; }
     sessMenu(it.dataset.sid, it);
   });
   // 单个会话的操作：置顶、重命名、导出、删除（进回收站）
