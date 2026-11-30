@@ -330,7 +330,7 @@
     window.__ccUnfreeze = unfreeze;
 
     // 自动判定：单指竖向拖了 60px 以上、手指下的滚动容器明明还能往那个方向滚，
-    // 松手 350ms 后 scrollTop 却没往那个方向动过 —— 连续两次（20 秒内）就算冻住。
+    // 松手 350ms 后 scrollTop 却没往那个方向动过 —— 30 秒内连续 3 次就算冻住（对话区内层滚动区不参与判定）。
     // 只看「朝手指方向的位移」：生成时贴底的程序滚动是往下的，不会把一次往上翻的失败盖掉。
     const scroller = (el) => {
       for (; el && el !== document.body; el = el.parentElement)
@@ -343,6 +343,9 @@
       const tgt = e.target && e.target.nodeType === 1 ? e.target : e.target?.parentElement;
       if (e.touches.length !== 1 || !tgt || tgt.closest("textarea,input,.xterm")) return;
       const el = scroller(tgt);
+      // 对话区里的内层滚动区（命令输出、Diff、长代码）不算：它们到头后手势交给 #chat、内容重画会复位 scrollTop，
+      // 「拖了不动」在这里是正常现象，以前就是它们把整页误判冻住、半小时连重载 7 次（v0.1.19 / v0.2.0 真机）
+      if (el && el !== chatEl && chatEl.contains(el)) return;
       if (el) g = { el, x: e.touches[0].clientX, y: e.touches[0].clientY, top: el.scrollTop, lo: el.scrollTop, hi: el.scrollTop, t: performance.now(), prevented: false };
     }, { capture: true, passive: true });
     document.addEventListener("touchmove", (e) => { if (g && e.defaultPrevented) g.prevented = true; }, { passive: true });
@@ -363,9 +366,9 @@
         const v = s.el.scrollTop, moved = dy > 0 ? Math.min(s.lo, v) < s.top - 8 : Math.max(s.hi, v) > s.top + 8;
         if (moved) { sus = 0; return; }
         const now = Date.now();
-        sus = now - susAt < 20000 ? sus + 1 : 1; susAt = now;
+        sus = now - susAt < 30000 ? sus + 1 : 1; susAt = now;
         (window.__touchLog || []).push("freeze? " + sus);
-        if (sus < 2) return;
+        if (sus < 3) return;   // 30 秒内连续 3 次才算（以前 20 秒 2 次，误判时代价是整页重载）
         sus = 0;
         const last = Number(sessionStorage.getItem(FZ_AT)) || 0;
         if (now - last < 60000) toast(t("滚动卡住时，长按顶栏标题约 0.6 秒可恢复"), true);   // 刚自动救过一次，别来回跳
@@ -384,17 +387,27 @@
     const panel = drawerEl.querySelector(".drawer-panel");
     if (!panel) return;
     const rtl = () => document.documentElement.dir === "rtl";
+    // 起手处有「已经往里滚过」的横向内容（代码块、表格…）：横滑归它，不拉侧栏。
+    // 先看 scrollLeft（没滚过的是 0，LTR 滚过 > 0、RTL 滚过 < 0），只有滚过的才去算样式：
+    // 以前逐级 getComputedStyle，流式输出时每次按下都强制整页样式重算，主线程一忙滚动起步就慢（v0.2.2）
     const hScrollable = (el) => {
       for (; el && el !== document.body; el = el.parentElement)
-        if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)
-            && (rtl() ? el.scrollLeft < 0 : el.scrollLeft > 0)) return true;
+        if (el.scrollLeft !== 0 && (rtl() ? el.scrollLeft < 0 : el.scrollLeft > 0)
+            && el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
       return false;
     };
     let g = null;
     // 遮罩跟着手指由浅到深（只改 #drawer 的底色，别动 opacity —— 那会让侧栏本身也半透明）
     // 毛玻璃也跟着手指由无到有（原来拖动时关着、松手才一下打开，背景「突然一虚」—— 群友 10-27）
-    const scrim = (k) => { drawerEl.style.background = `color-mix(in srgb, var(--scrim) ${Math.round(k * 100)}%, transparent)`; drawerEl.style.backdropFilter = k >= 1 ? "" : `blur(${(2 * k).toFixed(2)}px)`; };
-    const reset = () => { panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; };
+    // 模糊半径按 4 档量化：每帧改 backdrop-filter 会让 WebView 每帧重新模糊整屏（拖侧栏卡的元凶之一），
+    // 量化后一次拖动只换几次，「由无到有」的观感保留（v0.2.2）
+    let scrimBlur = "";
+    const scrim = (k) => {
+      drawerEl.style.background = `color-mix(in srgb, var(--scrim) ${Math.round(k * 100)}%, transparent)`;
+      const b = k >= 1 ? "" : `blur(${(Math.round(k * 4) / 2).toFixed(1)}px)`;
+      if (b !== scrimBlur || drawerEl.style.backdropFilter !== b) { scrimBlur = b; drawerEl.style.backdropFilter = b; }
+    };
+    const reset = () => { panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; scrimBlur = ""; };
     // 手势开出来的侧栏把滑入动画关了（不然展开后再播一遍）；收起时还原，下次点菜单键照常有动画
     new MutationObserver(() => { if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); } })
       .observe(drawerEl, { attributes: true, attributeFilter: ["class"] });

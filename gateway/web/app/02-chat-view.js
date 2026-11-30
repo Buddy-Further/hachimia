@@ -368,15 +368,17 @@
       paint(false);
       if (shown < text.length || ending) timer = setTimeout(tick, STREAM_TICK);
     }
-    const kick = () => { if (disposed) return; if (busReplay) REPLAY_FLUSH.add(flushNow); if (!timer) timer = setTimeout(tick, STREAM_TICK); };
+    // 整轮重放：正文直接整段、攒到 sync 一次画；增量续传（busCatchup）不攒，照常吐字（tick 按剩余量自适应提速追平）
+    const batch = () => busReplay && !(typeof busCatchup === "boolean" && busCatchup);
+    const kick = () => { if (disposed) return; if (batch()) REPLAY_FLUSH.add(flushNow); if (!timer) timer = setTimeout(tick, STREAM_TICK); };
     function flushNow() { if (timer && el.isConnected) { shown = text.length; paint(ending); } }
     // 释放链（dropCards）：流到一半切会话/换页，tick 不能继续在新会话里滚屏
     function dispose() { if (disposed) return; disposed = true; if (timer) { clearTimeout(timer); timer = 0; } text = ""; shown = 0; CHAT_BLOCKS.delete(el); }
     return trackChatBlock({
       kind: "text",
-      append(t) { if (disposed) return; text += t; if (busReplay) shown = text.length; kick(); },
+      append(t) { if (disposed) return; text += t; if (batch()) shown = text.length; kick(); },
       // 整段正文（没有逐字增量的厂商）重放时同样直接整段显示，不再从头吐一遍（审查 #48 06-06 / F8）
-      set(t) { if (disposed) return; text = t; if (live) { shown = busReplay ? text.length : Math.min(shown, text.length); kick(); } else paint(true); },
+      set(t) { if (disposed) return; text = t; if (live) { shown = batch() ? text.length : Math.min(shown, text.length); kick(); } else paint(true); },
       finish() { if (disposed || !live) return; if (shown >= text.length) paint(true); else { ending = true; kick(); } },
       /** 从末尾删掉 n 个字（流断了、那半截不算数）；冻结的段落可能也在里面，整块重画 */
       drop(n) { if (disposed) return 0; text = text.slice(0, Math.max(0, text.length - n)); shown = Math.min(shown, text.length); frozen.innerHTML = ""; fz = 0; paint(!live); return text.length; },

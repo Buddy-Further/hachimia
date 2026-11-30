@@ -17,7 +17,9 @@ export const BOOT = Date.now().toString(36);
 const REPLAY_MAX = 64 << 20;      // 补发期间排队的上限
 const LIVE_MAX = 8 << 20;        // 直接写时响应缓冲的上限：超过说明对端读得太慢（WebView 被冻住），断掉让它重连续传
 const CLIENTS_MAX = 32;
-const BUS = { seq: 0, ring: [], bytes: 0, clients: new Set() };
+const BUS = { seq: 0, ring: [], bytes: 0, clients: new Set(), byCid: new Map() };
+// 每条事件流一个编号（hello 里带给前端）：前端探活时凭它问「这条连接你那头还在不在」，并让网关在这条流上回 pong（v0.2.2）
+let cidSeq = 0;
 const RING_MAX = 4000;
 // 条数之外再按字节封顶：一条 Write / Edit 的入参可能几 MB，4000 条全是这种就是几个 GB（审查 10-29 L1）。
 // 挤掉的那段续不上时 hello 会改从各轮的 log 重放，不丢东西
@@ -45,6 +47,7 @@ export function publish(ev) {
 function dropClient(res) {
   if (!res) return;
   BUS.clients.delete(res);
+  if (res.__cid && BUS.byCid.get(res.__cid) === res) BUS.byCid.delete(res.__cid);
   res.__q = null;
   res.__qb = 0;
   res.__draining = false;
@@ -102,8 +105,9 @@ function busWrite(res, line) {
     }
   } catch { dropClient(res); try { res.destroy(); } catch {} }
 }
-if (LIVE) setInterval(() => { for (const c of BUS.clients) busWrite(c, 'data: {"type":"hb"}\n\n'); }, 10000).unref();
-const BUS_WHY_RE = /^(stall|lag|boot|connecting|vis)$/;
+// 心跳只发给直接写的连接：还在补发 / 背压排水（res.__q）的连接本身就在出数据，心跳排到积压后面也没意义（v0.2.2）
+if (LIVE) setInterval(() => { for (const c of BUS.clients) if (!c.__q) busWrite(c, 'data: {"type":"hb"}\n\n'); }, 10000).unref();
+const BUS_WHY_RE = /^(stall|lag|boot|connecting|vis|gone|nohello)$/;
 // 诊断日志按 why 做 10s 限频聚合，避免异常重连循环同步写盘冲刷 gateway.log（同 http.mjs 404 节流口径）
 const sseLogGate = new Map();
 function logSseRecover(key, msg) {
@@ -149,13 +153,15 @@ export async function routeBus(req, res, u, p) {
     const catchup = catchupLines.length;
     const rawWhy = String(u.searchParams.get("why") || "");
     const why = BUS_WHY_RE.test(rawWhy) ? rawWhy : "";
-    if (why === "stall" || why === "lag" || why === "boot" || why === "connecting" || (resume && catchup >= 5)) {
+    if ((why && why !== "vis") || (resume && catchup >= 5)) {
       const k = why || "resume";
-      logSseRecover(k, `[sse] 恢复重连 why=${k} resume=${resume} catchup=${catchup} seq=${since}->${BUS.seq}`);
+      const idle = Math.max(0, Math.round(Number(u.searchParams.get("idle")) || 0));
+      logSseRecover(k, `[sse] 恢复重连 why=${k} resume=${resume} catchup=${catchup} seq=${since}->${BUS.seq}${idle ? ` idle=${Math.round(idle / 1000)}s` : ""}`);
     }
+    const cid = `${BOOT}-${(++cidSeq).toString(36)}`;
     // 要补发的先按条取成快照（这一刻的样子；之后的增量走下面的队列），再按对端的接收速度逐条写：
     // 以前拼成一整个字符串一次写出，整轮重放几十 MB 时就是双份内存，对端不收还全堆在缓冲里（审查 v0513b 低-4）
-    const head = "retry: 1500\n\n" + `data: ${JSON.stringify({ type: "hello", boot: BOOT, busSeq: BUS.seq, resume, ...(resume ? { catchup } : {}), uiTag: uiTag(), ...snapshot() })}\n\n`;
+    const head = "retry: 1500\n\n" + `data: ${JSON.stringify({ type: "hello", boot: BOOT, cid, busSeq: BUS.seq, resume, ...(resume ? { catchup } : {}), uiTag: uiTag(), ...snapshot() })}\n\n`;
     const tail = `id: ${BOOT}.${BUS.seq}\ndata: {"type":"sync"}\n\n`;
     let lines;
     if (resume) {
@@ -189,6 +195,8 @@ export async function routeBus(req, res, u, p) {
     res.__q = [];                     // 补发期间新来的事件先排在这里，补完接着发，顺序不乱
     res.__qb = 0;
     BUS.clients.add(res);
+    res.__cid = cid;
+    BUS.byCid.set(cid, res);
     const onGone = () => dropClient(res);
     const onOnce = (t, ev, fn) => (typeof t?.once === "function" ? t.once(ev, fn) : typeof t?.on === "function" ? t.on(ev, fn) : null);
     onOnce(req, "close", onGone);
@@ -212,6 +220,15 @@ export async function routeBus(req, res, u, p) {
       }
     })();
     return;
+  }
+  // 探活：attached=false 说明网关这头已经没有这条连接（被背压上限断掉 / 让位），前端应立刻续传重连；
+  // 还在的话往这条流上写一个 pong，前端几秒内收不到就说明流本身卡了。writable/queued 只作诊断
+  if (req.method === "GET" && p === "/api/bus/ping") {
+    const c = BUS.byCid.get(String(u.searchParams.get("cid") || ""));
+    const attached = !!c && BUS.clients.has(c) && !c.destroyed && !c.writableEnded;
+    const n = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(Number(u.searchParams.get("n")) || 0)));
+    if (attached) busWrite(c, `data: {"type":"pong","n":${n}}\n\n`);
+    return sendJson(res, 200, { attached, writable: attached ? c.writableLength : 0, queued: attached ? c.__qb || 0 : 0 });
   }
   if (req.method === "GET" && p === "/api/state") return sendJson(res, 200, { ...snapshot(), busBoot: BOOT, busSeq: BUS.seq });
   if (req.method === "POST" && p === "/api/tamper/ack") {

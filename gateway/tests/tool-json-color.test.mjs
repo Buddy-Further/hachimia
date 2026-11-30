@@ -308,7 +308,7 @@ test("末尾状态行去重双计时 + 工具完成后切为等待回复，以�
   assert.match(sessJs, /if \(box\._html !== h\)/);
 });
 
-test("滚动冻结检测（v0.1.15 原版）：内层可滚 <pre> 不误判，真正冻住仍可自动恢复", () => {
+test("滚动冻结检测（v0.1.15 原版 + v0.2.2 收紧）：内层可滚 <pre> 不误判，真正冻住仍可自动恢复", () => {
   const boot = readWeb("app/19-boot.js");
   const start = boot.indexOf("    const scroller = (el) => {");
   const end = boot.indexOf("  // ── 竖屏横滑拉出侧栏", start);
@@ -336,6 +336,7 @@ test("滚动冻结检测（v0.1.15 原版）：内层可滚 <pre> 不误判，�
       overflowY: opts.overflowY || "visible",
       tags: new Set(opts.tags || []),
       matches(sel) { return sel.split(",").some((s) => this.tags.has(s.trim())); },
+      contains(el) { for (let cur = el; cur; cur = cur.parentElement) if (cur === this) return true; return false; },
       closest(sel) {
         for (let cur = this; cur && cur !== doc.body; cur = cur.parentElement) {
           if (cur.matches && cur.matches(sel)) return cur;
@@ -365,6 +366,7 @@ test("滚动冻结检测（v0.1.15 原版）：内层可滚 <pre> 不误判，�
     toast: () => {},
     t: (s) => s,
     unfreeze: (why) => unfrozen.push(why),
+    chatEl,
   };
   vm.runInNewContext(snippet, ctx);
 
@@ -392,8 +394,26 @@ test("滚动冻结检测（v0.1.15 原版）：内层可滚 <pre> 不误判，�
   }
   assert.deepEqual(unfrozen, [], "短 <pre> 透传给 #chat 正常滚动不应误判");
 
-  // 场景 3：普通正文区 #chat 真正冻住（连续 2 次竖滑 120px，scrollTop 纹丝不动）-> 仍应自动脱困
+  // 场景 2b（v0.2.2）：内层 <pre> 上「拖了不动」（内容重画复位 scrollTop 等）不参与判定，连拖 5 次也不重载
+  for (let i = 0; i < 5; i++) {
+    nowMs += 500;
+    fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: linkInPre });
+    nowMs += 80;
+    fire("touchend", { touches: [], changedTouches: [{ clientX: 200, clientY: 380 }] });
+    flushTimers();
+  }
+  assert.deepEqual(unfrozen, [], "对话区内层滚动区不参与冻结判定");
+
+  // 场景 3：普通正文区 #chat 真正冻住（v0.2.2 起 30 秒内连续 3 次竖滑 120px，scrollTop 纹丝不动）-> 仍应自动脱困
   for (let i = 0; i < 2; i++) {
+    nowMs += 500;
+    fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: pInChat });
+    nowMs += 100;
+    fire("touchend", { touches: [], changedTouches: [{ clientX: 200, clientY: 380 }] });
+    flushTimers();
+  }
+  assert.deepEqual(unfrozen, [], "两次还不够（以前 2 次就整页重载）");
+  for (let i = 0; i < 1; i++) {
     nowMs += 500;
     fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: pInChat });
     nowMs += 100;

@@ -175,6 +175,46 @@ test("后端 /api/events?since= 覆盖 catchup=0/N、since>BUS.seq、boot 失配
   assert.equal("catchup" in hEvicted, false);
 });
 
+test("后端 v0.2.2 探活：hello 带 cid；/api/bus/ping 认得的连接回 attached 并在流上写 pong，断开或未知 cid 回 attached=false", async () => {
+  const port = await startBusServer();
+  const c = connectSse(port, "/api/events");
+  assert.ok(await c.wait((b) => b.includes('"type":"sync"')));
+  const hello = JSON.parse(/data: (\{"type":"hello".*?)\n\n/s.exec(c.got())[1]);
+  assert.match(hello.cid, new RegExp(`^${BOOT}-[0-9a-z]+$`), "hello 应下发本连接的 cid");
+
+  const r1 = await (await fetch(`http://127.0.0.1:${port}/api/bus/ping?cid=${encodeURIComponent(hello.cid)}&n=7`)).json();
+  assert.equal(r1.attached, true);
+  assert.equal(typeof r1.writable, "number");
+  assert.ok(await c.wait((b) => b.includes('data: {"type":"pong","n":7}')), "pong 应写在同一条事件流上");
+  assert.ok(!/id: [^\n]*\ndata: \{"type":"pong"/.test(c.got()), "pong 不带 id，不推进续传游标");
+
+  const r2 = await (await fetch(`http://127.0.0.1:${port}/api/bus/ping?cid=nope&n=1`)).json();
+  assert.equal(r2.attached, false, "未知 cid → attached=false");
+  const r3 = await (await fetch(`http://127.0.0.1:${port}/api/bus/ping?cid=${encodeURIComponent(hello.cid)}&n=abc%0a`)).json();
+  assert.equal(r3.attached, true);
+  assert.ok(await c.wait((b) => b.includes('data: {"type":"pong","n":0}')), "非法 n 归零，不能注入事件流");
+
+  c.sock.destroy();
+  let gone = false;
+  for (let i = 0; i < 100 && !gone; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+    gone = (await (await fetch(`http://127.0.0.1:${port}/api/bus/ping?cid=${encodeURIComponent(hello.cid)}&n=2`)).json()).attached === false;
+  }
+  assert.ok(gone, "连接断开后同一 cid 应回 attached=false（前端据此立刻 why=gone 重连）");
+
+  const c2 = connectSse(port, "/api/events");
+  assert.ok(await c2.wait((b) => b.includes('"type":"sync"')));
+  const hello2 = JSON.parse(/data: (\{"type":"hello".*?)\n\n/s.exec(c2.got())[1]);
+  assert.notEqual(hello2.cid, hello.cid, "每条连接的 cid 都不同");
+  c2.sock.destroy();
+});
+
+test("后端 v0.2.2：心跳不排到背压 / 补发队列后面；why 白名单收录 gone / nohello", () => {
+  const src = fs.readFileSync(path.join(HERE, "..", "gw", "bus.mjs"), "utf8");
+  assert.match(src, /for \(const c of BUS\.clients\) if \(!c\.__q\) busWrite\(c, 'data: \{"type":"hb"\}/);
+  assert.match(src, /BUS_WHY_RE = \/\^\(stall\|lag\|boot\|connecting\|vis\|gone\|nohello\)\$\//);
+});
+
 // ── 2. 前端：/api/state 滞后检测、游标前进防误杀、并发乱序、resumeTail 避让与看门狗 ───
 
 function createBusHarness({ api = () => Promise.resolve({ runs: [] }), hidden = false, withEnsure = false } = {}) {
@@ -433,7 +473,7 @@ test("前端 checkBusLag 反向守卫：busReplay 中、空游标、切视图 vi
   assert.equal(f.created.length, 1, "进入后台后不得触发重连");
 });
 
-test("前端看门狗与断线对称自愈：CONNECTING/无首帧(>15s) 走统一退避与探测自愈，OPEN 静默(>25s) 与 8s 对账生效", async () => {
+test("前端看门狗与断线对称自愈：CONNECTING/无首帧(>15s) 走统一退避与探测自愈，OPEN 静默先探活(>35s)再判卡死，8s 对账生效", async () => {
   let stateCalls = 0, statusProbes = 0;
   const f = createBusHarness({
     withEnsure: true,
@@ -472,7 +512,7 @@ test("前端看门狗与断线对称自愈：CONNECTING/无首帧(>15s) 走统�
   assert.equal(f.srv.connected, false, "onopen 后无首帧卡死超 15s 必须断开自愈");
   f.advance(1500);
   assert.equal(f.created.length, 3);
-  assert.equal(f.created[2].url, "/api/events?focus=s-1&why=stall");
+  assert.equal(f.created[2].url, "/api/events?focus=s-1&why=nohello", "握手后无首帧单独记 why=nohello，不和流卡死混在一起");
 
   // 再次卡死 >4s 后触发 ensureGateway
   f.advance(16000);
@@ -481,7 +521,7 @@ test("前端看门狗与断线对称自愈：CONNECTING/无首帧(>15s) 走统�
   f.advance(3000);   // 第 2 档退避 3000ms
   assert.equal(f.created.length, 4);
 
-  // 3) 正常连上并收到首帧后，活跃轮次每 8s 拉一次 /api/state；静默超 25s 触发 why=stall
+  // 3) 正常连上并收到首帧后，活跃轮次每 8s 拉一次 /api/state；看得见的状态下静默超 35s 先探活，3s 内无一帧才 why=stall
   const es3 = f.created[3];
   es3.readyState = 1;
   es3.onopen();
@@ -494,10 +534,15 @@ test("前端看门狗与断线对称自愈：CONNECTING/无首帧(>15s) 走统�
   await flush();
   assert.equal(stateCalls, beforeSync + 1, "活跃轮次超 8s 应触发周期 /api/state 对账");
 
-  f.advance(17000);   // 距上次 onmessage 共 26s
+  f.advance(17000);   // 距上次 onmessage 共 26s：旧版此处就砍连接，现在不动
   f.tickWatchdog();
-  assert.equal(f.created.length, 5, "静默超 25s 应触发 why=stall 重连");
-  assert.equal(f.created[4].url, "/api/events?since=b1.10&why=stall");
+  assert.equal(f.created.length, 4, "静默 26s（网关 10s 一次 hb，只丢了 2 次）不得砍连接");
+  f.advance(10000);   // 共 36s：发起探活（老网关没有 cid，只能按到点判定）
+  f.tickWatchdog();
+  assert.equal(f.created.length, 4, "探针在途，先不重连");
+  f.advance(3000);
+  assert.equal(f.created.length, 5, "探活 3s 内一帧未到才判卡死");
+  assert.equal(f.created[4].url, "/api/events?since=b1.10&why=stall&idle=36000");
 });
 
 test("前端 connectBus / onerror / visibilitychange 对称收尾：主动换连与断线均不残留 busReplay 与 busDropped", () => {
@@ -531,7 +576,7 @@ test("前端 connectBus / onerror / visibilitychange 对称收尾：主动换连
   assert.equal(f.box.busReplay, false);
   assert.equal(f.endReplayCalls(), 2);
 
-  // 4) visibilitychange 切回前台：静默超过 25s 立刻 why=stall 重连
+  // 4) visibilitychange 切回前台：哪怕挂钟已过 26s，也不得按时间直接判死（后台冻住的时长不算）
   const es2 = f.created[2];
   es2.readyState = 1;
   es2.onopen();
@@ -539,8 +584,110 @@ test("前端 connectBus / onerror / visibilitychange 对称收尾：主动换连
   f.advance(26000);
   f.box.document.hidden = false;
   f.listeners.visibilitychange();
+  f.advance(5000);
+  assert.equal(f.created.length, 3, "回前台不按挂钟砍掉健康连接（v0.2.1 两天 94 次 why=stall 的根因）");
+  // 5) 连接确实不在了（readyState 非 OPEN）：回前台立即 why=vis 续传
+  es2.readyState = 2;
+  f.listeners.visibilitychange();
   assert.equal(f.created.length, 4);
-  assert.equal(f.created[3].url, "/api/events?since=b1.6&why=stall");
+  assert.equal(f.created[3].url, "/api/events?since=b1.6&why=vis");
+});
+
+// ── 2b. v0.2.2 主动探活：回前台 / 久无消息时问网关 + 等 pong，不再按挂钟误杀 ─────────────
+
+function probeHarness(pingReply = () => Promise.resolve({ attached: true })) {
+  const pings = [];
+  const f = createBusHarness({
+    api: (p) => {
+      if (p.startsWith("/api/bus/ping")) { pings.push(p); return pingReply(p); }
+      return Promise.resolve({ runs: [], busBoot: "b1", busSeq: 10 });
+    },
+  });
+  f.h.connectBus(false);
+  const es0 = f.created[0];
+  es0.readyState = 1;
+  es0.onopen();
+  es0.onmessage({ data: '{"type":"hello","cid":"c-1","resume":false}' });
+  es0.onmessage({ data: '{"type":"sync"}', lastEventId: "b1.10" });
+  return { f, es0, pings };
+}
+const hideFor = (f, ms) => {
+  f.box.document.hidden = true;
+  f.listeners.visibilitychange();
+  f.advance(ms);
+  f.box.document.hidden = false;
+  f.listeners.visibilitychange();
+};
+
+test("探活：后台 60s 回前台，缓冲事件在 3s 内派发 → 健康连接不重连", async () => {
+  const { f, es0, pings } = probeHarness();
+  hideFor(f, 60000);
+  await flush();
+  assert.equal(pings.length, 1, "回前台应发一次探针");
+  assert.match(pings[0], /^\/api\/bus\/ping\?cid=c-1&n=\d+$/);
+  f.advance(800);
+  es0.onmessage({ data: '{"type":"text_delta","text":"后台攒着的"}', lastEventId: "b1.11" });
+  f.advance(5000);
+  assert.equal(f.created.length, 1, "收到任何一帧即证明存活，不得重连");
+  assert.equal(f.h.getState().busDropped, false);
+});
+
+test("探活：回前台收到 pong（空闲无新事件）→ 不重连；pong 不进 onBus", async () => {
+  const { f, es0 } = probeHarness();
+  const before = f.busEvents.length;
+  hideFor(f, 120000);
+  await flush();
+  es0.onmessage({ data: '{"type":"pong","n":1}' });
+  f.advance(5000);
+  assert.equal(f.created.length, 1, "空闲连接 pong 回来即健康（旧版 catchup=0 也照砍）");
+  assert.equal(f.busEvents.length, before, "pong 是探活内部帧，不派发给业务");
+});
+
+test("探活：网关说 attached=false → 立刻 why=gone 续传；3s 无一帧 → why=stall", async () => {
+  const g = probeHarness(() => Promise.resolve({ attached: false }));
+  hideFor(g.f, 30000);
+  await flush();
+  assert.equal(g.f.created.length, 2, "网关那头已丢连接，不等 3s");
+  assert.match(g.f.created[1].url, /^\/api\/events\?since=b1\.10&why=gone&idle=\d+$/);
+  assert.equal(g.f.h.getState().busDropped, true);
+
+  const s = probeHarness(() => new Promise(() => {}));
+  hideFor(s.f, 30000);
+  await flush();
+  s.f.advance(2900);
+  assert.equal(s.f.created.length, 1);
+  s.f.advance(200);
+  assert.equal(s.f.created.length, 2, "3s 内无 pong 也无任何帧 → 判卡死");
+  assert.match(s.f.created[1].url, /why=stall&idle=\d+$/);
+});
+
+test("探活：探针在途时切回后台 → 作废，不在后台重连；同一时刻只有一个探针", async () => {
+  const { f, pings } = probeHarness(() => new Promise(() => {}));
+  hideFor(f, 30000);
+  f.listeners.visibilitychange();          // 重复的 visible 事件不叠探针
+  await flush();
+  assert.equal(pings.length, 1);
+  f.box.document.hidden = true;
+  f.listeners.visibilitychange();
+  f.advance(10000);
+  assert.equal(f.created.length, 1, "后台不得因旧探针到点而重连");
+});
+
+test("探活：看得见的时间才计入空闲——回前台后 30s 无消息不探，超过 35s 才探", async () => {
+  const { f, pings } = probeHarness(() => new Promise(() => {}));
+  f.srv.connected = true;
+  hideFor(f, 600000);                       // 后台 10 分钟
+  await flush();
+  f.box.onBus = () => {};
+  f.created[0].onmessage({ data: '{"type":"pong","n":1}' });   // 回前台那次探活通过
+  const n0 = pings.length;
+  f.advance(30000);
+  f.tickWatchdog();
+  assert.equal(pings.length, n0, "回前台后只过了 30s，不得探活");
+  f.advance(6000);
+  f.tickWatchdog();
+  await flush();
+  assert.equal(pings.length, n0 + 1, "看得见的空闲超过 35s 才探活");
 });
 
 // ── 3. 前端：resume:true 无遮罩静默追赶 + TextBlock + ToolBlock + onRunEnd + calmStatus ─
@@ -575,7 +722,7 @@ test("前端 onHello resume:true 追赶：无遮罩 busReplay、TextBlock 批量
   const chatEl = { scrollHeight: 1000, clientHeight: 500, scrollTop: 0, querySelectorAll() { return []; } };
 
   const code = `
-    let busReplay = false, stick = true, touching = false, scrollRaf = 0, progTop = -1;
+    let busReplay = false, busCatchup = false, stick = true, touching = false, scrollRaf = 0, progTop = -1;
     let helloCount = 0, uiTag = "t1", busDropped = false;
     let statRun = null;
     const statLast = {};
@@ -624,13 +771,14 @@ test("前端 onHello resume:true 追赶：无遮罩 busReplay、TextBlock 批量
     ${cut(src04, "  function onRunEnd(", "  // ── 忙闲与排队")}
     globalThis.__r = {
       onHello, endReplay, liveCtx, TextBlock, onRunEnd, calmStatus, srv, runViews, PERMS,
-      state: () => ({ busReplay, replayCtx, mask: liveClasses.has("replaying"), flushSize: REPLAY_FLUSH.size }),
+      state: () => ({ busReplay, busCatchup, replayCtx, mask: liveClasses.has("replaying"), flushSize: REPLAY_FLUSH.size }),
     };
   `;
 
   const box = {
     Set, Map, Math, Number, String, Array, Object, Date, Error,
-    document: { hidden: false, createElement: () => makeEl() },
+    // 先按「页面在后台」跑：后台 / 积压很大时增量续传仍按批一次落位（v0.2.2 前的行为），第 6 步再切到前台验证平滑追赶
+    document: { hidden: true, createElement: () => makeEl() },
     liveEl, chatEl,
     scrollDown: () => { scrollCalls++; },
     setTimeout: (fn, ms) => { const id = timerId++; timers.set(id, { fn, ms }); return id; },
@@ -700,4 +848,26 @@ test("前端 onHello resume:true 追赶：无遮罩 busReplay、TextBlock 批量
   assert.equal(r.state().busReplay, true);
   r.onHello({ type: "hello", boot: "b1", resume: true, catchup: 0, uiTag: "t1", runs: [] });
   assert.equal(r.state().busReplay, false, "catchup=0 时应清理残留 busReplay");
+
+  // 6) v0.2.2：页面看得见、积压不多的增量续传 → busCatchup：其余仍按重放规矩，正文不攒批、照常吐字追平
+  box.document.hidden = false;
+  r.onHello({ type: "hello", boot: "b1", resume: true, catchup: 20, uiTag: "t1", runs: [] });
+  assert.equal(r.state().busReplay, true, "仍处于重放态：动效、权限卡、状态栏照旧压住");
+  assert.equal(r.state().busCatchup, true, "前台小积压走平滑追赶");
+  assert.equal(maskAdds, 0, "平滑追赶同样无遮罩");
+  const tb2 = r.TextBlock(makeEl(), true);
+  tb2.append("断线期间漏掉的一大段正文");
+  assert.equal(r.state().flushSize, 0, "平滑追赶时正文不进 REPLAY_FLUSH（不等 sync 一次砸出）");
+  assert.ok([...timers.values()].some((x) => x.ms === 33), "正文按 STREAM_TICK 匀速吐字");
+  r.endReplay();
+  assert.equal(r.state().busReplay, false);
+  assert.equal(r.state().busCatchup, false, "sync 收尾时 busCatchup 对称清零");
+
+  // 7) 积压超过上限（长时间断开）：即使在前台也按批一次落位
+  r.onHello({ type: "hello", boot: "b1", resume: true, catchup: 401, uiTag: "t1", runs: [] });
+  assert.equal(r.state().busCatchup, false, "大积压不逐字追");
+  const tb3 = r.TextBlock(makeEl(), true);
+  tb3.append("很长的补发");
+  assert.equal(r.state().flushSize, 1, "大积压正文仍攒到 sync 一次画");
+  r.endReplay();
 });

@@ -556,6 +556,9 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   let stick = true, progTop = -1, touching = false, touchEndAt = 0;
   // 网关整轮重放（切会话 / 重连续不上）期间为真，到 sync 为止：那些是已经说过的话，正文直接整段显示，不再匀速吐一遍（#36）
   let busReplay = false;
+  // 前台小断线的增量续传（resume 且积压不多、页面可见）：其余照重放规矩（不弹动效、不抢状态、权限卡攒到 sync），
+  // 只有正文照常匀速吐字追上来，不再攒到 sync 一次砸出整坨（v0.2.2）
+  let busCatchup = false;
   // 重放期间等着画的正文：到 sync 一次画完再定位，别先按半截布局滚、正文随后再撑高（#88）
   const REPLAY_FLUSH = new Set();
   // 这次打开应用后进过的会话：再切回来不重播入场动画

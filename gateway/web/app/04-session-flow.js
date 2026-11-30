@@ -55,6 +55,7 @@
     replayCtx = null;
     replayEnded = false;
     busReplay = false;
+    if (typeof busCatchup === "boolean") busCatchup = false;
     liveEl.classList.remove("replaying");
   }
   /** 续不上的重连：网关接着整轮重放。重放的是已经说过的过程（旧错误、已处理的确认卡、半截正文）：
@@ -62,6 +63,7 @@
    *  15 秒还没来（连接断在重放中途、再没续上）就按到头收尾，别让用量一直攒着不上屏、新回复不吐字 */
   function beginReplay(opts) {
     const mask = !opts || opts.mask !== false;
+    if (typeof busCatchup === "boolean") busCatchup = !mask && !!(opts && opts.smooth);
     if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; } // 不让旧轮次排的工具跟底挡住新一轮重放的跟底
     busReplay = true;
     // 新一轮重放开始：上一代没等到 sync 的用量缓冲作废。留着的话下一次 sync 会把旧值当成
@@ -85,6 +87,7 @@
     for (const f of REPLAY_FLUSH) f();
     REPLAY_FLUSH.clear();
     busReplay = false;
+    if (typeof busCatchup === "boolean") busCatchup = false;
     if (replayCtx) { const [u, tot] = replayCtx; replayCtx = null; liveCtx(u, tot); }
     else if (typeof syncCtxPhase === "function") syncCtxPhase();
     liveEl.classList.remove("replaying");
@@ -757,7 +760,7 @@
     probeGateway();
   }
   function abortHungBus(reason) { handleBusDrop(es, reason); }
-  function connectBus(resume, reason) {
+  function connectBus(resume, reason, idleMs) {
     // 新的连接已经由用户在开头：把上一轮排着的重拨定时器取消，否则过一会儿它会把刚建好的连接再断一次（0.6.9 审计 195-P.6）
     clearTimeout(busWatch); busWatch = 0;
     if (typeof clearBusLag === "function") clearBusLag();
@@ -776,7 +779,8 @@
     if (!resume) { lastEventId = ""; busRetryN = 0; }
     // 整轮重放时带上正在看的会话 / 轮次：网关先放它们，别的会话的长轮排后面（#188）
     const focus = !resume || !lastEventId ? [view.sessionId ? "focus=" + encodeURIComponent(view.sessionId) : "", view.runIds.size ? "run=" + encodeURIComponent([...view.runIds].slice(-64).join(",")) : ""].filter(Boolean).join("&") : "";
-    const whyQ = typeof reason === "string" && reason ? "why=" + encodeURIComponent(reason) : "";
+    if (typeof busPinging === "number") { busPinging = 0; busCid = ""; }
+    const whyQ = typeof reason === "string" && reason ? "why=" + encodeURIComponent(reason) + (idleMs > 0 ? "&idle=" + Math.round(idleMs) : "") : "";
     const baseQ = resume && lastEventId ? "since=" + encodeURIComponent(lastEventId) : focus;
     const qs = [baseQ, whyQ].filter(Boolean).join("&");
     const url = "/api/events" + (qs ? "?" + qs : "");
@@ -789,8 +793,13 @@
       if (es !== cur || cur.dead) return;
       lastBusAt = Date.now();
       busOpenAt = 0;   // 真正收到首帧（hello / 数据）才算握手完全通畅，兜住 onopen 后半开无帧的盲区
+      // 任何一帧送到都说明这条流还在往前走：在途探针作废（typeof：界面测试会单独切这一段跑，没有下面的探活变量）
+      const probeVars = typeof busPinging === "number";
+      if (probeVars) busPinging = 0;
       if (m.lastEventId) lastEventId = m.lastEventId;
       let ev; try { ev = JSON.parse(m.data); } catch { return; }
+      if (ev && ev.type === "hello" && probeVars) busCid = typeof ev.cid === "string" ? ev.cid : "";
+      if (ev && ev.type === "pong") return;
       try { onBus(ev); } catch (e) { console.error(e); }
     };
     es.onopen = () => {
@@ -813,8 +822,12 @@
   /** 回前台把界面状态和网关对一遍（FIND-017）。HTTP 快照可能先于 SSE 尾帧到：
    *  忙闲和队列立即更新，气泡留给 SSE 收尾；如果流仍不派发，才超时退回历史。 */
   const RESUME_TAIL_MS = 2000;
-  const BUS_STALL_MS = 25000, BUS_CONNECT_STALL_MS = 15000, BUS_LAG_GRACE_MS = 1500, STATE_SYNC_MS = 8000;
+  // BUS_PING_MS：探针等回音的时间；BUS_IDLE_PING_MS：看得见的状态下多久没任何消息才去探（网关 10s 一次 hb，35s = 连丢 3 次）
+  const BUS_CONNECT_STALL_MS = 15000, BUS_LAG_GRACE_MS = 1500, STATE_SYNC_MS = 8000, BUS_PING_MS = 3000, BUS_IDLE_PING_MS = 35000;
   let resumeRead = 0, resumeTail = 0, stateRev = 0, stateSyncSeq = 0;
+  // 探活（v0.2.2）：busCid = hello 里网关给这条连接的编号；busPinging = 在途探针号（0 = 没有）；
+  // visibleSince = 最近一次回到前台的时刻——「多久没消息」只按看得见的时间算，后台冻住的那段不算
+  let busCid = "", busPinging = 0, busPingSeq = 0, visibleSince = Date.now();
   let busLagTimer = 0, busLagBoot = "", busLagSeq = 0, busLagStartSeq = 0;
   function parseBusCursor(id) {
     const m = typeof id === "string" && /^([0-9a-z]+)\.(\d+)$/.exec(id);
@@ -922,42 +935,64 @@
       }).catch(() => {});
     }
   }
+  /** 主动探活（v0.2.2，替代按挂钟「25 秒没消息就砍」）：问网关这条连接还在不在，并请它在这条流上回一个 pong。
+   *  - 网关说 attached=false（它那头已经把这条连接丢了）→ 立刻续传重连（why=gone）；
+   *  - BUS_PING_MS 内收到 pong 或任何一帧 → 活的，什么也不做（后台攒在缓冲里的事件正好借这几秒派发完）；
+   *  - 到点仍无一帧 → 才判定卡死，续传重连（why=stall）。
+   *  老网关（hello 不带 cid）问不了：回前台不探，只在看得见且久无消息（idle）时按到点判定，和以前一样兜底 */
+  function probeBus(why) {
+    if (busPinging || srv.foreign || document.hidden || !es || es.readyState !== 1) return;
+    if (typeof busOpenAt === "number" && busOpenAt > 0) return;          // 握手 / 首帧还没到，归 BUS_CONNECT_STALL_MS 管
+    if (typeof busReplay === "boolean" && busReplay && why !== "idle") return;   // 正在补发，流本身就在动
+    if (!busCid && why !== "idle") return;
+    const cur = es, n = busPinging = ++busPingSeq;
+    const idle = Date.now() - lastBusAt;   // 只进日志：距上一帧的挂钟时间（含后台），用来区分「回前台」和「前台真卡」
+    const fail = (reason) => {
+      if (busPinging !== n || es !== cur || cur.dead || document.hidden) return;
+      busPinging = 0;
+      lastBusAt = Date.now();
+      busDropped = true;
+      connectBus(true, reason, idle);
+      syncStateAndReconcile();
+    };
+    if (busCid && typeof api === "function") {
+      api("/api/bus/ping?cid=" + encodeURIComponent(busCid) + "&n=" + n, { timeout: BUS_PING_MS })
+        .then((r) => { if (r && r.attached === false) fail("gone"); })
+        .catch(() => {});                     // HTTP 也不通：交给 onerror / probeGateway，别在这里重复拨
+    }
+    setTimeout(() => fail("stall"), BUS_PING_MS);
+  }
   document.addEventListener("visibilitychange", () => {
     const read = ++resumeRead;
     ++stateSyncSeq;
     clearResumeTail();
     clearBusLag();
-    if (document.hidden) return;
+    if (document.hidden) { busPinging = 0; return; }
+    visibleSince = Date.now();
     syncStateAndReconcile(read);
-    const notOpen = !es || es.readyState !== 1;
-    const stalled = !notOpen && typeof lastBusAt === "number" && Date.now() - lastBusAt > BUS_STALL_MS;
-    if (notOpen || stalled) {
-      if (stalled && typeof busDropped === "boolean") busDropped = true;
+    if (!es || es.readyState !== 1) {
       if (typeof lastBusAt === "number") lastBusAt = Date.now();
-      connectBus(true, stalled ? "stall" : "vis");
+      connectBus(true, "vis");
+      return;
     }
+    // 回前台不按时间判死：后台冻住期间已到达缓冲区的事件，往往排在这个 visibilitychange 之后才派发
+    probeBus("resume");
   });
   // 前台 SSE 活性看门狗 + 活跃轮次周期对账：
-  // 1) 网关每 10s 发一次 {"type":"hb"}；若握手/首帧卡死超 15s 走统一断线退避与自愈（setConn/probeGateway/ensureGateway/FIND-037），
-  //    已通畅连接超过 25s 无任何 SSE 消息则主动续传重连并对账；
-  // 2) 屏幕常亮未切后台时，若有气泡仍在转圈/计时，每 8s 拉一次 /api/state 对账（同时比对 busBoot/busSeq 发现半开滞后）
+  // 1) 握手 / 首帧卡死超 15s 走统一断线退避与自愈（setConn/probeGateway/ensureGateway/FIND-037）；
+  // 2) 看得见的状态下超过 BUS_IDLE_PING_MS 没有任何消息（网关 10s 一次 hb）→ 先探活，探不到才重连；
+  // 3) 屏幕常亮未切后台时，若有气泡仍在转圈/计时，每 8s 拉一次 /api/state 对账（同时比对 busBoot/busSeq 发现半开滞后）
   if (typeof setInterval === "function") setInterval(() => {
     if (document.hidden || srv.foreign) return;
     const now = Date.now();
     if (es && (es.readyState === 0 || es.readyState === 1) && typeof busOpenAt === "number" && busOpenAt > 0 && now - busOpenAt > BUS_CONNECT_STALL_MS) {
       if (typeof lastBusAt === "number") lastBusAt = now;
-      const why = es.readyState === 0 ? "connecting" : "stall";
+      const why = es.readyState === 0 ? "connecting" : "nohello";
       if (typeof abortHungBus === "function") abortHungBus(why);
       else { busOpenAt = 0; if (typeof busDropped === "boolean") busDropped = true; connectBus(true, why); }
       return;
     }
-    if (srv.connected && es && es.readyState === 1 && typeof lastBusAt === "number" && now - lastBusAt > BUS_STALL_MS) {
-      lastBusAt = now;
-      if (typeof busDropped === "boolean") busDropped = true;
-      connectBus(true, "stall");
-      syncStateAndReconcile();
-      return;
-    }
+    if (srv.connected && es && es.readyState === 1 && now - Math.max(lastBusAt, visibleSince) > BUS_IDLE_PING_MS) probeBus("idle");
     if (hasLiveRunView() && typeof lastStateSyncAt === "number" && now - lastStateSyncAt > STATE_SYNC_MS) syncStateAndReconcile();
   }, 5000);
 
@@ -1249,6 +1284,7 @@
   }
 
   function onHello(ev) {
+    const CATCHUP_SMOOTH_MAX = 400;   // 增量续传积压超过这么多条（长时间断开）就不逐字追了，按批一次落位
     helloCount++;
     if (typeof clearBusLag === "function") clearBusLag();
     // 网关重启而 WebView 没刷新时 helloCount>1：boot 变了，按「刚打开」处理被中断的会话，
@@ -1263,8 +1299,9 @@
     }
     if (ev.uiTag) uiTag = ev.uiTag;
     // 断线续传且有积压事件待补发：进入无遮罩静默批处理，避免几十条已完成工具卡逐条弹动效 / 匀速吐字，到尾帧 sync 统一落位
+    // 页面看得见、积压不多（前台小断线）：正文不攒批，照常吐字追平；在后台或积压很大时仍按批处理一次落位（v0.2.2）
     const catchup = !!ev.resume && Number(ev.catchup) > 0;
-    if (catchup) beginReplay({ mask: false });
+    if (catchup) beginReplay({ mask: false, smooth: !document.hidden && Number(ev.catchup) <= CATCHUP_SMOOTH_MAX });
     // 认领没建会话的草稿（#171/#172）：只在首次连接（重载、重开 App）或点了侧栏「没建会话的新对话」时做；
     // 平常点「新对话」是一张白纸，不把别的草稿拽进来
     const adoptDrafts = helloCount === 1 || view.adoptDrafts;
