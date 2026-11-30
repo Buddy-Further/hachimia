@@ -2429,3 +2429,5 @@
 2429	{s}, dkk.
 2430	kode keluar {n}
 2431	dihentikan oleh {s}
+2432	Menunggu balasan
+2433	Langkah

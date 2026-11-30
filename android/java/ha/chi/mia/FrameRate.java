@@ -27,19 +27,54 @@ final class FrameRate {
 
     private FrameRate() {}
 
-    /** 回到前台 / 心跳时调：窗口投票 + （小米上）给 PowerKeeper 报应用自己的帧率 */
+    /** 回到前台 / 心跳时调：窗口投票 + 锁定同分辨率高刷模式 + （小米上）给 PowerKeeper 报应用自己的帧率 */
     static void apply(Activity a) {
         int rate = target(a);
+        int modeId = modeIdFor(a, rate);
         Window w = a.getWindow();
         WindowManager.LayoutParams lp = w.getAttributes();
+        boolean dirty = false;
         if (lp.preferredRefreshRate != rate) {
             lp.preferredRefreshRate = rate;
+            dirty = true;
+        }
+        if (modeId > 0 && lp.preferredDisplayModeId != modeId) {
+            lp.preferredDisplayModeId = modeId;
+            dirty = true;
+        }
+        if (dirty) {
             try { w.setAttributes(lp); } catch (Throwable ignored) {}
         }
         Intent i = new Intent(ACTION_MIUI_GAME_FPS).setPackage("com.miui.powerkeeper");
         i.putExtra("override_pkg_name", a.getPackageName());
         i.putExtra("override_freshrate", rate);
         try { a.sendBroadcast(i); } catch (Throwable ignored) {}
+    }
+
+    /** 与当前分辨率一致且刷新率最接近 want 的 Display.Mode ID（部分 Android 12+ LTPO 机型更认 modeId） */
+    private static int modeIdFor(Context c, int want) {
+        try {
+            DisplayManager dm = (DisplayManager) c.getSystemService(Context.DISPLAY_SERVICE);
+            Display d = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
+            if (d == null) return 0;
+            Display.Mode cur = d.getMode();
+            int cw = cur == null ? 0 : cur.getPhysicalWidth();
+            int ch = cur == null ? 0 : cur.getPhysicalHeight();
+            int bestId = 0, bestDiff = Integer.MAX_VALUE, bestRate = 0;
+            for (Display.Mode m : d.getSupportedModes()) {
+                if (cw > 0 && (m.getPhysicalWidth() != cw || m.getPhysicalHeight() != ch)) continue;
+                int r = Math.round(m.getRefreshRate());
+                int diff = Math.abs(r - want);
+                if (diff < bestDiff || (diff == bestDiff && r > bestRate)) {
+                    bestDiff = diff;
+                    bestRate = r;
+                    bestId = m.getModeId();
+                }
+            }
+            return bestId;
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     /** 实际要的刷新率：系统里设的刷新率，按屏幕支持的模式取最接近的 */

@@ -2470,4 +2470,6 @@ window.I18N_DICT.en = {
   "{s} 等": "{s}, etc.",
   "退出码 {n}": "exit code {n}",
   "被 {s} 终止": "killed by {s}",
+  "等待回复": "Waiting for reply",
+  "步骤清单": "Steps",
 };

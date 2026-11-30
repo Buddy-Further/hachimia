@@ -2429,3 +2429,5 @@
 2429	{s}, etc.
 2430	código de salida {n}
 2431	terminado por {s}
+2432	Esperando respuesta
+2433	Pasos

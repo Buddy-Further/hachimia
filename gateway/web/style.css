@@ -184,8 +184,10 @@ html[data-skin="zhuyue"] #ctxbar:not(.warn):not(.danger) #ctxfill{background:var
 }
 
 /* ── 消息区 ── */
-#chat{flex:1;overflow-y:auto;padding:14px 12px 8px;-webkit-overflow-scrolling:touch}
-.msg{max-width:var(--chat-w,640px);margin:0 auto 16px;animation:fade .18s ease}
+#chat{flex:1;overflow-y:auto;padding:14px 12px 8px;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior-y:contain}
+#chat pre,#chat .tbl-wrap,#chat .math-d{touch-action:pan-x pan-y}
+#hist > .page{contain:layout style}
+.msg{max-width:var(--chat-w,640px);margin:0 auto 16px;animation:fade .18s ease;contain:layout style}
 @keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 /* 历史页是重建出来的旧消息，不播入场淡入（#36 复测）；新发的消息在 #live 里照常 */
 #hist>.page .msg{animation:none}
@@ -407,6 +409,7 @@ td{color:var(--fg2)}
 .tool:has(> .tool-head > .tool-state.err) > .tool-head :is(.tool-name,.chev,.tool-ic){color:var(--err)}
 .tool:has(> .tool-head > .tool-state.err) > .tool-head .tool-arg{color:var(--err-fg)}
 .tool-body{display:none;border-top:1px solid color-mix(in srgb,var(--fg) 9%,transparent);padding:9px 12px;background:transparent}
+.tool-body{contain:layout style}
 .tool.open .tool-body{display:block}
 .tool-body pre{margin:0;background:transparent;border:0;padding:0;max-height:340px;overflow:auto;font:12px/1.55 var(--mono);color:var(--fg2);white-space:pre-wrap;overflow-wrap:anywhere}
 .tool-body .inline-img img{max-width:220px;max-height:160px;object-fit:cover;object-position:top;border-radius:8px;border:1px solid var(--line)}
@@ -431,6 +434,32 @@ td{color:var(--fg2)}
 .tool-body .tdiff .add{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent)}
 .tool-body .tdiff :is(.ctx,.gap){color:var(--fg3)}
 .tool-body .tdiff + .lbl{margin-top:10px;padding-top:9px;border-top:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
+/* update_steps / TodoWrite 步骤清单视图 */
+.tool-body .tsteps-hd{display:flex;align-items:center;gap:8px;margin:0 0 6px}
+.tool-body .tsteps-hd .lbl{margin:0}
+.tool-body .tsteps-bar{flex:1;max-width:120px;height:4px;border-radius:99px;background:var(--bg3);overflow:hidden}
+.tool-body .tsteps-bar i{display:block;width:100%;height:100%;background:var(--ok);border-radius:99px;transform-origin:left center}
+html[dir="rtl"] .tool-body .tsteps-bar i{transform-origin:right center}
+.tool-body .tsteps-cnt{font-size:11px;color:var(--fg3);font-variant-numeric:tabular-nums}
+.tool-body .tsteps{display:flex;flex-direction:column;gap:4px;margin:0}
+.tool-body .tstep{display:flex;align-items:flex-start;gap:8px;padding:3px 6px;border-radius:7px;font-size:13px;line-height:1.45;color:var(--fg)}
+.tool-body .tstep-ic{flex:0 0 16px;width:16px;height:19px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.tool-body .tstep-title{flex:1;min-width:0;overflow-wrap:anywhere}
+.tool-body .tstep-tag{flex:0 0 auto;font-size:11px;padding:0 6px;border-radius:99px;line-height:18px;margin-top:1px}
+.tool-body .tstep.done .tstep-ic{color:var(--ok)}
+.tool-body .tstep.done .tstep-title{color:var(--fg2)}
+.tool-body .tstep.in_progress{background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.tool-body .tstep.in_progress .tstep-ic{color:var(--accent)}
+.tool-body .tstep.in_progress .tstep-title{color:var(--fg);font-weight:600}
+.tool-body .tstep.in_progress .tstep-tag{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
+.tool-body .tstep.pending .tstep-ic{color:var(--fg3);font-weight:400}
+.tool-body .tstep.pending .tstep-title{color:var(--fg2)}
+.tool-body .tstep.failed{background:color-mix(in srgb,var(--err) 9%,transparent)}
+.tool-body .tstep.failed .tstep-ic,.tool-body .tstep.failed .tstep-title{color:var(--err)}
+.tool-body .tstep.failed .tstep-tag{background:color-mix(in srgb,var(--err) 14%,transparent);color:var(--err)}
+.tool-body .tstep.skipped .tstep-ic{color:var(--fg3)}
+.tool-body .tstep.skipped .tstep-title{color:var(--fg3);text-decoration:line-through}
+.tool-body .tsteps + .lbl{margin-top:10px;padding-top:9px;border-top:1px solid color-mix(in srgb,var(--fg) 7%,transparent)}
 /* 结果里的路径（VS Code 链接蓝）与带行号的报错定位（强调色） */
 .tool-body pre a.fpath{color:var(--tool);border-bottom:1px dotted color-mix(in srgb,currentColor 55%,transparent)}
 .tool-body pre a.fpath[data-line]{color:var(--accent);border-bottom-color:currentColor}
@@ -628,13 +657,13 @@ html[data-theme="light"] .tool-body pre .a-36,html[data-theme="light"] .tool-bod
 .pgroup{padding:7px 10px 3px;font-size:10.5px;color:var(--fg3);letter-spacing:.5px}
 
 /* ── 抽屉 ── */
-#drawer{position:fixed;inset:0;z-index:70;background:var(--scrim);backdrop-filter:blur(2px)}
+#drawer{position:fixed;inset:0;z-index:70;background:var(--scrim)}
 /* 侧栏从左边滑出（菜单键在左上角）；内容自上而下：标题 / 新对话 / 去哪 / 对话列表，账户行贴底 */
 .drawer-panel{
   position:absolute;top:0;inset-inline-start:0;bottom:0;width:var(--dw,min(340px,86vw));
   background:var(--bg);border-inline-end:1px solid var(--line);
   padding:calc(var(--safe-t) + 10px) 10px 0;display:flex;flex-direction:column;
-  overflow:hidden;animation:slide .2s ease;
+  overflow:hidden;animation:slide .2s ease;touch-action:pan-y;
 }
 @keyframes slide{from{transform:translateX(-100%)}to{transform:none}}
 html[dir="rtl"] .drawer-panel{animation-name:slide-rtl}
@@ -939,7 +968,7 @@ a.weblink{overflow-wrap:anywhere}
 /* 拖放提示 */
 #dropzone{
   position:fixed;inset:0;z-index:95;background:var(--veil);
-  backdrop-filter:blur(3px);display:grid;place-items:center;pointer-events:none;
+  display:grid;place-items:center;pointer-events:none;
 }
 #dropzone>div{
   border:2px dashed var(--accent);border-radius:18px;padding:34px 52px;
@@ -1385,6 +1414,7 @@ html[dir="rtl"] .field select,html[dir="rtl"] .set-cat select,html[dir="rtl"] #t
 .live-tail{display:flex;align-items:center;gap:8px;margin-top:4px;min-height:18px}
 .live-tail .cursor{vertical-align:0}
 .live-tail .tail-time{font-size:11.5px;color:var(--fg3);font-variant-numeric:tabular-nums}
+.live-tail.has-phase .tail-time{display:none}
 .run-phase{font-size:12px;color:var(--fg3);font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .bubble > .run-phase{display:inline-block;margin-left:10px;vertical-align:middle}
 .bubble > .dots{display:inline-block;vertical-align:middle}
@@ -1672,19 +1702,17 @@ html[data-skin="qiusuo"] #topbar{border-bottom-color:transparent}
 html[data-skin="qiusuo"] #composer-inner{background:var(--input-bg);border-radius:24px;box-shadow:0 2px 12px var(--shadow)}
 html[data-skin="qiusuo"] .msg.user .bubble{border-radius:20px}
 
-/* 思考中：标题用「深潜」蓝，一道光从左往右扫过（DSH TextShimmer 的节奏） */
+/* 思考中 / 运行阶段：求索蓝纯合成层轻呼吸（120Hz 零主线程 background-position 重绘） */
 html[data-skin="qiusuo"] .think summary{color:var(--think-ink)}
 html[data-skin="qiusuo"] .think.live:last-child > summary,
 html[data-skin="qiusuo"] .run-phase{
-  color:transparent;
-  background:linear-gradient(105deg,var(--think-ink) 0 35%,var(--think-shine) 45% 55%,var(--think-ink) 65% 100%) 0 0/300% 100% no-repeat;
-  -webkit-background-clip:text;background-clip:text;
-  animation:qs-shimmer 1.5s steps(48,end) .3s infinite;
+  color:var(--think-ink);
+  animation:qs-pending 1.6s ease-in-out infinite alternate;
+  will-change:opacity;
 }
 html[data-skin="qiusuo"] .think.live:last-child > summary::before{color:var(--think-ink)}
-html[data-skin="qiusuo"] .run-phase.slow{color:var(--warn);background:none;animation:none}
-html[data-skin="qiusuo"] .run-phase.bad{color:var(--err);background:none;animation:none}
-@keyframes qs-shimmer{0%{background-position:100% 0}66.6667%,100%{background-position:0 0}}
+html[data-skin="qiusuo"] .run-phase.slow{color:var(--warn);background:none;animation:none;will-change:auto}
+html[data-skin="qiusuo"] .run-phase.bad{color:var(--err);background:none;animation:none;will-change:auto}
 
 /* 工具运行中：字前面一个转圈（淡色整圈 + 一段弧） */
 html[data-skin="qiusuo"] .tool-state.run{color:var(--fg3)}
@@ -1711,10 +1739,9 @@ html[data-skin="qiusuo"] .cursor{width:8px;height:8px;border-radius:50%;vertical
    空闲是中性灰，忙是品牌蓝并带同一道扫光；出错仍是红 */
 html[data-skin="qiusuo"] #sub-title.ok{color:var(--fg3)}
 html[data-skin="qiusuo"] #sub-title:is(.warn,.live){
-  color:transparent;
-  background:linear-gradient(105deg,var(--accent) 0 35%,var(--think-shine) 45% 55%,var(--accent) 65% 100%) 0 0/300% 100% no-repeat;
-  -webkit-background-clip:text;background-clip:text;
-  animation:qs-shimmer 1.5s steps(48,end) .3s infinite;
+  color:var(--accent);
+  animation:qs-pending 1.6s ease-in-out infinite alternate;
+  will-change:opacity;
 }
 @media (prefers-reduced-motion:reduce){html[data-skin="qiusuo"] #sub-title:is(.warn,.live){animation:none;background:none;color:var(--accent)}}
 
@@ -1775,9 +1802,10 @@ input[type=checkbox].sw{appearance:none;-webkit-appearance:none;width:42px;heigh
   flex:none;cursor:pointer;transition:background .15s;border:0}
 input[type=checkbox].sw:focus:not(:focus-visible){outline:0}
 input[type=checkbox].sw::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:18px;height:18px;border-radius:50%;background:#fff;   /* 对比度：固定（未开时的白滑块） */
-  box-shadow:0 1px 2px rgba(0,0,0,.3);transition:inset-inline-start .15s}
+  box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s,background-color .15s}
 input[type=checkbox].sw:checked{background:var(--accent)}
-input[type=checkbox].sw:checked::after{inset-inline-start:21px;background:var(--on-accent)}   /* 逐月深色强调色是白：滑块跟着变黑，不然看不见 */
+input[type=checkbox].sw:checked::after{transform:translateX(18px);background:var(--on-accent)}   /* 逐月深色强调色是白：滑块跟着变黑，不然看不见 */
+html[dir="rtl"] input[type=checkbox].sw:checked::after{transform:translateX(-18px)}
 input[type=checkbox].sw:disabled{opacity:.45;cursor:default}
 /* 窄：控件掉到说明下面整行（竖排必须 nowrap，防 Blink 按 min-content 虚撑 .sl 高度或横溢） */
 #tab-settings.set-one .srow:has(.sc select),#tab-settings.set-one .srow:has(.sc input:not(.sw):not(.narrow)){flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:8px}
@@ -3030,9 +3058,10 @@ html[data-skin="shise"] .chip:not(.hl){border-color:var(--ss-ov)}
 html[data-skin="shise"] :is(input[type=text],input[type=search],input[type=url],input[type=number],textarea,select){border-radius:12px}
 /* 开关：M3 switch —— 关时空心轨道 + 小圆点，开时主色轨道 + 大圆点 */
 html[data-skin="shise"] input[type=checkbox].sw{width:46px;height:28px;min-height:28px;background:var(--ss-c5);box-shadow:inset 0 0 0 2px var(--ss-outline)}
-html[data-skin="shise"] input[type=checkbox].sw::after{top:8px;inset-inline-start:8px;width:12px;height:12px;background:var(--ss-outline);transition:all .2s}
+html[data-skin="shise"] input[type=checkbox].sw::after{top:4px;inset-inline-start:4px;width:20px;height:20px;background:var(--ss-outline);transform:scale(.6);transition:transform .2s,background-color .2s}
 html[data-skin="shise"] input[type=checkbox].sw:checked{background:var(--accent);box-shadow:none}
-html[data-skin="shise"] input[type=checkbox].sw:checked::after{top:4px;inset-inline-start:22px;width:20px;height:20px;background:var(--on-accent)}
+html[data-skin="shise"] input[type=checkbox].sw:checked::after{transform:translateX(18px) scale(1);background:var(--on-accent)}
+html[dir="rtl"][data-skin="shise"] input[type=checkbox].sw:checked::after{transform:translateX(-18px) scale(1)}
 /* 上下文条：M3 linear progress —— 次要色容器做轨道，主色实心填充，不要渐变（双色切字由顶部通用规则统一处理，不扫 #ctxq） */
 html[data-skin="shise"] #ctxbar:not(.warn):not(.danger) #ctxfill{background:var(--accent)}
 /* 有序列表序号、思考与运行阶段提示用主色 */

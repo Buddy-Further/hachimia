@@ -308,9 +308,8 @@
     return best;
   }
 
-  // 匀速吐字：厂商常常一口吐一大段（几十上百字），原样贴上去就是一顿一顿地跳。
-  // 收到的先进缓冲，每 STREAM_TICK 吐一截；积压越多吐得越快（约 STREAM_STEPS 步追平），不会越落越远。
-  // 只管显示，text 永远是收全了的；回复结束 / 切到后台时一次补齐
+  // 匀速吐字：按屏幕实际刷新率（rAF）与经过时间自适应推进，120Hz 屏每帧顺滑跟进；
+  // 未冻结尾块较长或上一帧重绘超时时自动拉长间隔保护帧率；回复结束 / 切到后台 / 重放时一次补齐
   const STREAM_TICK = 33, STREAM_STEPS = 8;
   function TextBlock(parent, live) {
     const el = document.createElement("div");
@@ -318,18 +317,32 @@
     const frozen = document.createElement("div"), tail = document.createElement("div");
     el.append(frozen, tail);
     parent.appendChild(el);
-    let text = "", fz = 0, timer = 0, shown = 0, ending = false, hlAt = 0, disposed = false;
+    let text = "", fz = 0, timer = 0, raf = 0, shown = 0, ending = false, hlAt = 0, disposed = false;
+    let lastTick = 0, lastPaintAt = 0, lastPaintMs = 0, hasXScroll = false;
+    const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
     el._src = () => text;   // 书签：没有 uuid 时按正文开头去文件里认领
 
+    function cancelSched() {
+      if (timer) { clearTimeout(timer); timer = 0; }
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    }
+    function schedule() {
+      if (disposed || timer || raf) return;
+      if (document.hidden || busReplay || typeof requestAnimationFrame !== "function") {
+        timer = setTimeout(tick, STREAM_TICK);
+      } else {
+        raf = requestAnimationFrame(tick);
+      }
+    }
     function paint(final) {
       if (disposed) return;
-      if (timer) { clearTimeout(timer); timer = 0; }
+      cancelSched();
+      const t0 = nowMs();
       if (final) shown = text.length;
       const vis = text.slice(0, shown);
-      if (fz > vis.length) { frozen.innerHTML = ""; fz = 0; }
+      if (fz > vis.length) { frozen.innerHTML = ""; fz = 0; hasXScroll = false; }
       if (!final) {
-        // 整块重画会新建 <pre> / 表格：正横着看长行的，横向位置别每来一个字就归零（审查 #48 06-04）。
-        // 先记下来再冻结：冻进 frozen 的那几块也要接着原来的位置（审查 #52 06-04）
+        // 整块重画会新建 <pre> / 表格：仅当尾块确实含可横滚节点时才记横向位置，纯文字 0 querySelectorAll
         const sl = keepX();
         const idx = safeSplit(vis, fz);
         if (idx > fz) {
@@ -339,39 +352,60 @@
           fz = idx;
           sl.into = c;
         }
-        tail.innerHTML = renderMd(vis.slice(fz));   // 光标不跟在每段正文后面：整条回复只留一个，见 AssistantView 的 liveTail
+        const tailHtml = renderMd(vis.slice(fz));
+        tail.innerHTML = tailHtml;   // 光标不跟在每段正文后面：整条回复只留一个，见 AssistantView 的 liveTail
+        hasXScroll = tailHtml.includes("<pre") || tailHtml.includes("tbl-wrap");
         // 未闭合的尾块会反复换 DOM：限频之外再按字数/行数降级，长代码先显示原文。
         if (Date.now() - hlAt > 300) { hlAt = Date.now(); enhanceMd(tail, true); }
         sl();
       } else {
         const sl = keepX();
-        setHtml(tail, renderMd(vis.slice(fz)));
+        const tailHtml = renderMd(vis.slice(fz));
+        setHtml(tail, tailHtml);
+        hasXScroll = tailHtml.includes("<pre") || tailHtml.includes("tbl-wrap");
         sl();
       }
       if (live && el.isConnected) scrollDown();
+      lastPaintAt = nowMs();
+      lastPaintMs = lastPaintAt - t0;
     }
     // 记下 tail 里各个代码块 / 表格的横向位置，重画后按顺序还回去；sl.into = 这次新冻结的那块（排在 tail 前面）
     function keepX() {
+      if (!hasXScroll) return () => {};
       const SEL = "pre, .tbl-wrap", xs = [...tail.querySelectorAll(SEL)].map((x) => x.scrollLeft);
       if (!xs.some(Boolean)) return () => {};
       const sl = () => [...(sl.into ? sl.into.querySelectorAll(SEL) : []), ...tail.querySelectorAll(SEL)].forEach((x, i) => { if (xs[i]) x.scrollLeft = xs[i]; });
       return sl;
     }
     function tick() {
-      timer = 0;
+      timer = 0; raf = 0;
+      const now = nowMs();
       const left = text.length - shown;
-      if (document.hidden || left <= 0) { if (ending) return paint(true); shown = text.length; return paint(false); }
-      let n = Math.max(2, Math.ceil(left / (ending ? 3 : STREAM_STEPS)));
+      if (document.hidden || left <= 0) {
+        lastTick = 0;
+        if (ending) return paint(true);
+        shown = text.length;
+        return paint(false);
+      }
+      // 120Hz 护栏：未冻结尾块偏长或上帧重画偏慢时自动降频到 60/40Hz，绝不拖垮滚动和输入
+      const tailLen = shown - fz;
+      const minGap = (!ending && (lastPaintMs > 6 || tailLen > 2400)) ? 24 : (!ending && (lastPaintMs > 3.5 || tailLen > 1200)) ? 16 : 0;
+      if (minGap && lastPaintAt && now - lastPaintAt < minGap) { schedule(); return; }
+      const dt = lastTick ? Math.max(4, Math.min(64, now - lastTick)) : 16;
+      lastTick = now;
+      const tau = ending ? 90 : 210;
+      let n = Math.max(1, Math.ceil(left * Math.min(1, dt / tau)));
       // 别把一个代理对（emoji、生僻字）劈成两半
       const c = text.charCodeAt(shown + n - 1); if (c >= 0xd800 && c <= 0xdbff) n++;
       shown = Math.min(text.length, shown + n);
       paint(false);
-      if (shown < text.length || ending) timer = setTimeout(tick, STREAM_TICK);
+      if (shown < text.length || ending) schedule();
+      else lastTick = 0;
     }
-    const kick = () => { if (disposed) return; if (busReplay) REPLAY_FLUSH.add(flushNow); if (!timer) timer = setTimeout(tick, STREAM_TICK); };
-    function flushNow() { if (timer && el.isConnected) { shown = text.length; paint(ending); } }
+    const kick = () => { if (disposed) return; if (busReplay) REPLAY_FLUSH.add(flushNow); schedule(); };
+    function flushNow() { if ((timer || raf) && el.isConnected) { shown = text.length; paint(ending); } }
     // 释放链（dropCards）：流到一半切会话/换页，tick 不能继续在新会话里滚屏
-    function dispose() { if (disposed) return; disposed = true; if (timer) { clearTimeout(timer); timer = 0; } text = ""; shown = 0; CHAT_BLOCKS.delete(el); }
+    function dispose() { if (disposed) return; disposed = true; cancelSched(); text = ""; shown = 0; lastTick = 0; CHAT_BLOCKS.delete(el); }
     return trackChatBlock({
       kind: "text",
       append(t) { if (disposed) return; text += t; if (busReplay) shown = text.length; kick(); },
@@ -379,7 +413,7 @@
       set(t) { if (disposed) return; text = t; if (live) { shown = busReplay ? text.length : Math.min(shown, text.length); kick(); } else paint(true); },
       finish() { if (disposed || !live) return; if (shown >= text.length) paint(true); else { ending = true; kick(); } },
       /** 从末尾删掉 n 个字（流断了、那半截不算数）；冻结的段落可能也在里面，整块重画 */
-      drop(n) { if (disposed) return 0; text = text.slice(0, Math.max(0, text.length - n)); shown = Math.min(shown, text.length); frozen.innerHTML = ""; fz = 0; paint(!live); return text.length; },
+      drop(n) { if (disposed) return 0; text = text.slice(0, Math.max(0, text.length - n)); shown = Math.min(shown, text.length); frozen.innerHTML = ""; fz = 0; hasXScroll = false; paint(!live); return text.length; },
       remove() { dispose(); el.remove(); },
       dispose,
       get text() { return text; },
@@ -749,15 +783,15 @@
   }
 
   /** 展开详情里的 JSON 上色（像 VS Code：键、字符串、数字、true/false/null 各一色，括号逗号压暗）。
-   *  只做词法切分不解析，复用代码块的 hljs-* 配色，随主题 / 皮肤走；太长就原样转义，不拖慢点开 */
+   *  只做词法切分不解析，复用代码块的 hljs-* 配色，随主题 / 皮肤走；超长或超节点预算原样转义，保证 120Hz 点开不掉帧 */
   function hlJson(src) {
     const s = String(src);
-    if (s.length > 20000) return esc(s);
+    if (s.length > 12000) return esc(s);
     const re = /("(?:[^"\\\n]|\\.)*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|([{}[\],])/g;
-    let out = "", last = 0, m;
-    while ((m = re.exec(s))) {
+    let out = "", last = 0, toks = 0, m;
+    while (toks < 500 && (m = re.exec(s))) {
       out += esc(s.slice(last, m.index));
-      last = re.lastIndex;
+      last = re.lastIndex; toks++;
       if (m[1]) out += m[2] ? `<span class="hljs-attr">${esc(m[1])}</span><span class="j-p">${esc(m[2])}</span>` : `<span class="hljs-string">${esc(m[1])}</span>`;
       else if (m[3]) out += `<span class="hljs-literal">${m[3]}</span>`;
       else if (m[4]) out += `<span class="hljs-number">${m[4]}</span>`;
@@ -768,8 +802,48 @@
   /** 结果文本整段就是 JSON（MCP / 子代理常回这种）才上色，其余照旧纯文本 */
   function looksJson(s) {
     const x = String(s || "").trim();
-    if (x.length < 2 || x.length > 20000 || !/^[[{]/.test(x)) return false;
+    if (x.length < 2 || x.length > 12000 || !/^[[{]/.test(x)) return false;
     try { JSON.parse(x); return true; } catch { return false; }
+  }
+
+  /** 步骤清单工具（update_steps / TodoWrite）：把冗长的 steps / todos JSON 摆成紧凑清单 */
+  function stepsCard(name, input) {
+    if (!input || typeof input !== "object") return null;
+    const bn = baseToolName(name, input);
+    const key = bn === "update_steps" && Array.isArray(input.steps) ? "steps"
+      : bn === "TodoWrite" && Array.isArray(input.todos) ? "todos" : "";
+    if (!key) return null;
+    const raw = input[key], items = [];
+    let done = 0;
+    for (const x of raw) {
+      if (!x || typeof x !== "object") continue;
+      const title = String(x.title ?? x.content ?? x.activeForm ?? "").trim();
+      if (!title) continue;
+      const st = String(x.status || "pending").toLowerCase();
+      const norm = st === "done" || st === "completed" ? "done"
+        : st === "in_progress" || st === "running" ? "in_progress"
+        : st === "failed" || st === "error" ? "failed"
+        : st === "skipped" || st === "cancelled" ? "skipped" : "pending";
+      if (norm === "done") done++;
+      items.push({ status: norm, title });
+    }
+    if (!items.length) return null;
+    const rest = {};
+    for (const k of Object.keys(input)) if (k !== key) rest[k] = input[k];
+    return { items, done, total: items.length, rest };
+  }
+  function stepsCardHtml(st) {
+    const ic = { done: "✓", in_progress: "●", pending: "○", failed: "✗", skipped: "–" };
+    const ratio = st.total > 0 ? Math.max(0, Math.min(1, st.done / st.total)) : 0;
+    const rows = st.items.map((it) => {
+      const tag = it.status === "in_progress" ? `<span class="tstep-tag">${esc(t("进行中"))}</span>`
+        : it.status === "failed" ? `<span class="tstep-tag">${esc(t("失败"))}</span>` : "";
+      return `<div class="tstep ${it.status}"><span class="tstep-ic">${ic[it.status]}</span><span class="tstep-title">${esc(it.title)}</span>${tag}</div>`;
+    }).join("");
+    return `<div class="tsteps-hd"><div class="lbl">${esc(t("步骤清单"))}</div>` +
+      `<div class="tsteps-bar"><i style="transform:scaleX(${ratio.toFixed(4)})"></i></div>` +
+      `<span class="tsteps-cnt">${st.done} / ${st.total}</span></div>` +
+      `<div class="tsteps">${rows}</div>`;
   }
 
   /** 改文件的工具：参数里的旧 / 新内容摆成红绿对比（VS Code 的对比视图）。
@@ -823,13 +897,13 @@
   }
 
   /** 结果里的本机绝对路径（带不带 :行号 都认，file:// 也认）做成可点的链接，点了在查看器里打开、跳到那一行。
-   *  只在点开卡片时跑一次；太长的结果不处理，单段最多 TOOL_PATH_LINKS 个，点击走对话区已有的 .fpath 委托（不加监听） */
-  const TOOL_PATH_LINKS = 400;
+   *  只在点开卡片时跑一次；严格限长与节点预算，保证 120Hz 移动端展开不掉帧，点击走对话区已有的 .fpath 委托 */
+  const TOOL_PATH_LINKS = 200, TOOL_HL_CHARS = 24000, TOOL_HL_LINES = 350, TOOL_HL_SPANS = 450;
   const TOOL_PATH_RE = /(^|[\s(\[{'"`=,;<>])(?:file:\/\/)?(\/(?:[\w.@+~\u4e00-\u9fff-]+\/)+[\w.@+~\u4e00-\u9fff-]+\.[A-Za-z0-9]{1,8})(?::(\d+)(?::\d+)?)?(?![\w/])/g;
   function linkPaths(raw, lim) {
     const s = String(raw);
-    if (!lim && s.length > 60000) return esc(s);
-    const st = lim || { n: 0 };
+    if (!lim && s.length > TOOL_HL_CHARS) return esc(s);
+    const st = lim || { n: 0, s: 0 };
     let out = "", last = 0, m;
     TOOL_PATH_RE.lastIndex = 0;
     while (st.n < TOOL_PATH_LINKS && (m = TOOL_PATH_RE.exec(s))) {
@@ -843,17 +917,19 @@
   /** 命令行 / 普通文本结果按 VS Code Output（log 语法）与终端 ANSI 标准分色：
    *  - 含 ANSI 颜色转义（\x1b[...m）时按 16 色 SGR 还原，同时保留可点路径；
    *  - 纯文本时：信封头与时间戳压淡、退出码 0 绿 / 非 0 红、diff 行红绿、状态标志（✓/PASS/✗/FAIL/Error/WARN/INFO）、
-   *    git 短哈希与分支、以及可点路径分色。只在点开卡片时跑，超长原样转义，不拖慢移动端 */
+   *    git 短哈希与分支、以及可点路径分色。只在点开卡片时跑，超长或超 span 预算后直出纯文本，保 120Hz 流畅 */
   const LOG_TOK_RE = /(^|[\s(\[{'"`=,;<>])(?:file:\/\/)?(\/(?:[\w.@+~\u4e00-\u9fff-]+\/)+[\w.@+~\u4e00-\u9fff-]+\.[A-Za-z0-9]{1,8})(?::(\d+)(?::\d+)?)?(?![\w/])|(\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b)|([✗✖]|\b(?:FAIL|FAILED|ERROR|FATAL|ERR!)\b|\b[A-Z]\w*(?:Error|Exception)\b)|(⚠|\b(?:WARN|WARNING|DEPRECATED)\b)|([✓✔]|\b(?:PASS|PASSED|SUCCESS)\b)|([▸ℹ]|\b(?:INFO|NOTE|DEBUG)\b)/g;
   function hlAnsi(s) {
-    const lim = { n: 0 };
+    const lim = { n: 0, s: 0 };
     const re = /\x1b\[([0-9;]*)([A-Za-z])/g;
     let out = "", last = 0, fg = "", b = false, d = false, it = false, u = false, m;
     const emit = (seg) => {
       if (!seg) return;
+      if (lim.s >= TOOL_HL_SPANS) { out += esc(seg); return; }
       const body = linkPaths(seg, lim);
       const cls = [fg, b && "a-b", d && "a-d", it && "a-i", u && "a-u"].filter(Boolean).join(" ");
-      out += cls ? `<span class="${cls}">${body}</span>` : body;
+      if (cls) { lim.s++; out += `<span class="${cls}">${body}</span>`; }
+      else out += body;
     };
     while ((m = re.exec(s))) {
       emit(s.slice(last, m.index));
@@ -877,28 +953,31 @@
     return out;
   }
   function hlLogLine(line, lim) {
+    if (lim.s >= TOOL_HL_SPANS) return esc(line);
     let prefix = "", rest = line;
     // sha256 / sha1 摘要（如 sha256sum 输出）压淡，突出后面的文件路径
     let hm = /^([0-9a-f]{40,64})([ \t]+)/.exec(rest);
-    if (hm) { prefix = `<span class="r-meta">${hm[1]}</span>${hm[2]}`; rest = rest.slice(hm[0].length); }
+    if (hm) { lim.s++; prefix = `<span class="r-meta">${hm[1]}</span>${hm[2]}`; rest = rest.slice(hm[0].length); }
     // git log --oneline 短哈希 + 可选分支修饰（需同时含数字与 a-f，避免命中纯数字或纯字母英文词）
     else if ((hm = /^((?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,12})( )(?:(\([^)\n]{1,60}\))(?=\s|$))?/.exec(rest))) {
+      lim.s += hm[3] ? 2 : 1;
       prefix = `<span class="r-warn">${hm[1]}</span>${hm[2]}` + (hm[3] ? `<span class="r-ref">${esc(hm[3])}</span>` : "");
       rest = rest.slice(hm[0].length);
     }
     let out = prefix, last = 0, m;
     LOG_TOK_RE.lastIndex = 0;
-    while ((m = LOG_TOK_RE.exec(rest))) {
+    while (lim.s < TOOL_HL_SPANS && (m = LOG_TOK_RE.exec(rest))) {
       if (m[2]) {
         if (lim.n >= TOOL_PATH_LINKS) continue;
         const at = m.index + m[1].length;
         out += esc(rest.slice(last, at));
         out += `<a class="fpath" href="#" data-path="${esc(m[2])}"${m[3] ? ` data-line="${m[3]}"` : ""}>${esc(rest.slice(at, LOG_TOK_RE.lastIndex))}</a>`;
-        lim.n++;
+        lim.n++; lim.s++;
       } else {
         out += esc(rest.slice(last, m.index));
         const cls = m[4] ? "r-meta" : m[5] ? "r-err" : m[6] ? "r-warn" : m[7] ? "r-ok" : "r-info";
         out += `<span class="${cls}">${esc(m[0])}</span>`;
+        lim.s++;
       }
       last = LOG_TOK_RE.lastIndex;
     }
@@ -906,33 +985,34 @@
   }
   function hlResult(raw) {
     const s = String(raw);
-    if (s.length > 60000) return esc(s);
+    if (s.length > TOOL_HL_CHARS) return esc(s.includes("\x1b[") ? s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "") : s);
     if (/\x1b\[[0-9;]*m/.test(s)) return hlAnsi(s);
-    const lines = s.split("\n"), lim = { n: 0 };
+    const lines = s.split("\n"), lim = { n: 0, s: 0 };
     const hasDiff = /^(?:diff --git |@@ -\d+)/m.test(s);
     let inHdr = /^(?:Created At:|Completed At:|Command (?:exited|was terminated|output|running)|Tool is running|Task logs are available at:|Showing lines )/i.test(lines[0] || "");
-    const maxStyled = Math.min(lines.length, 1500);
+    const maxStyled = Math.min(lines.length, TOOL_HL_LINES);
     const out = new Array(lines.length);
     for (let i = 0; i < maxStyled; i++) {
       const l = lines[i];
       if (inHdr) {
         if (!l.trim()) { out[i] = esc(l); if (i >= 7) inHdr = false; continue; }
-        if (/^(?:Command|Log) output:$/i.test(l)) { out[i] = `<span class="r-meta">${esc(l)}</span>`; inHdr = false; continue; }
-        if (/^Showing lines /i.test(l)) { out[i] = `<span class="r-meta">${esc(l)}</span>`; inHdr = false; continue; }
-        if (/^Command exited with code 0\.?$/.test(l)) { out[i] = `<span class="r-ok">${esc(l)}</span>`; continue; }
-        if (/^Command (?:exited with code [1-9]\d*|was terminated by signal .+?)\.?$/.test(l)) { out[i] = `<span class="r-err">${esc(l)}</span>`; continue; }
+        if (/^(?:Command|Log) output:$/i.test(l)) { lim.s++; out[i] = `<span class="r-meta">${esc(l)}</span>`; inHdr = false; continue; }
+        if (/^Showing lines /i.test(l)) { lim.s++; out[i] = `<span class="r-meta">${esc(l)}</span>`; inHdr = false; continue; }
+        if (/^Command exited with code 0\.?$/.test(l)) { lim.s++; out[i] = `<span class="r-ok">${esc(l)}</span>`; continue; }
+        if (/^Command (?:exited with code [1-9]\d*|was terminated by signal .+?)\.?$/.test(l)) { lim.s++; out[i] = `<span class="r-err">${esc(l)}</span>`; continue; }
         if (/^(?:Created At:|Completed At:|TaskId:|Task logs are available at:|Tool is running)/i.test(l)) {
-          out[i] = `<span class="r-meta">${linkPaths(l, lim)}</span>`;
+          lim.s++; out[i] = `<span class="r-meta">${linkPaths(l, lim)}</span>`;
           if (i >= 7) inHdr = false;
           continue;
         }
         inHdr = false;
       }
+      if (lim.s >= TOOL_HL_SPANS) { out[i] = esc(l); continue; }
       if (hasDiff) {
-        if (/^@@ .* @@/.test(l)) { out[i] = `<span class="r-info">${esc(l)}</span>`; continue; }
-        if (/^(?:diff --git |index [0-9a-f]+\.\.|--- |\+\+\+ )/.test(l)) { out[i] = `<span class="r-meta">${esc(l)}</span>`; continue; }
-        if (l.startsWith("+")) { out[i] = `<span class="r-ok">${esc(l)}</span>`; continue; }
-        if (l.startsWith("-")) { out[i] = `<span class="r-err">${esc(l)}</span>`; continue; }
+        if (/^@@ .* @@/.test(l)) { lim.s++; out[i] = `<span class="r-info">${esc(l)}</span>`; continue; }
+        if (/^(?:diff --git |index [0-9a-f]+\.\.|--- |\+\+\+ )/.test(l)) { lim.s++; out[i] = `<span class="r-meta">${esc(l)}</span>`; continue; }
+        if (l.startsWith("+")) { lim.s++; out[i] = `<span class="r-ok">${esc(l)}</span>`; continue; }
+        if (l.startsWith("-")) { lim.s++; out[i] = `<span class="r-err">${esc(l)}</span>`; continue; }
       }
       out[i] = hlLogLine(l, lim);
     }
@@ -1102,14 +1182,20 @@
       // 只有一个字符串参数（read_file 的 Path 之类）就直接摆出来，不包成 JSON
       const keys = input && typeof input === "object" ? Object.keys(input) : [];
       const one = keys.length === 1 && typeof input[keys[0]] === "string" ? input[keys[0]] : null;
-      const ed = editPairs(dName, input);
-      let html = ed
+      const st = stepsCard(dName, input);
+      const ed = st ? null : editPairs(dName, input);
+      let html = st
+        ? stepsCardHtml(st) +
+          (Object.keys(st.rest).length ? `<div class="lbl">${t("参数")}</div><pre class="json">${hlJson(JSON.stringify(st.rest, null, 2))}</pre>` : "")
+        : ed
         ? `<div class="lbl">${t("改动")}</div>${ed.pairs.map(([o, n]) => lineDiffHtml(o, n)).join("")}` +
           (Object.keys(ed.rest).length ? `<div class="lbl">${t("参数")}</div><pre class="json">${hlJson(JSON.stringify(ed.rest, null, 2))}</pre>` : "")
         : `<div class="lbl">${t("参数")}</div>${one != null ? `<pre>${esc(one)}</pre>` : `<pre class="json">${hlJson(JSON.stringify(input, null, 2))}</pre>`}`;
       // 读的是图片：结果只有一句「Showing binary file…」，换成图本身
       const imgPath = result && result.ok && typeof makeInlineImg === "function" && isImgRead(dName, input) && (!resText || /^Showing binary file/i.test(resText)) ? toolPath(input) : "";
+      const skipStepsOk = !!(st && result && result.ok && !result.cancelled && /^ok$/i.test(resText));
       if (imgPath) html += `<div class="lbl">${t("结果")}</div>`;
+      else if (skipStepsOk) { /* 步骤清单成功且回执仅为 OK 时省去冗余空块 */ }
       else if (resText) html += `<div class="lbl">${t("结果")}</div>${looksJson(resText) ? `<pre class="json">${hlJson(result.text)}</pre>` : `<pre>${hlResult(result.text)}</pre>`}`;
       else if (liveOut) html += `<div class="lbl">${t("输出（运行中）")}</div><pre>${esc(liveOut)}</pre>`;
       bodyEl.innerHTML = html;

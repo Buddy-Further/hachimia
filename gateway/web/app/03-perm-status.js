@@ -731,6 +731,7 @@
         case "prep":    return t("准备中") + sec;
         case "boot":    return t("启动中，连接工具") + sec;
         case "connect": return t("连接中") + sec;
+        case "reply":   return t("等待回复") + sec;
         case "wait":    return t("已连上，等待输出") + sec;
         // 出错原因第一次重试就写出来（手机上看不到悬停提示），不用等十次都失败（群反馈 11-06）
         case "retry": {
@@ -756,16 +757,19 @@
       if (!ph || !phEv) return;
       ph.textContent = phText();
       const bgSlow = phEv.phase === "bg" && phEv.silentEligible !== false && phEv.lastActiveAt > 0 && Date.now() - phEv.lastActiveAt >= 90000;
-      const slow = bgSlow || (["prep", "boot", "connect", "wait"].includes(phEv.phase) && Date.now() - phT0 > 30000);
+      const slow = bgSlow || (["prep", "boot", "connect", "reply", "wait"].includes(phEv.phase) && Date.now() - phT0 > 30000);
       ph.classList.toggle("slow", slow);
       ph.classList.toggle("bad", phEv.phase === "retry");
     };
     const phPlace = () => {
-      if (!ph) return;
-      if (dots) { if (ph.previousSibling !== dots) dots.after(ph); }
-      else if (liveTail && ph.parentNode !== liveTail) liveTail.insertBefore(ph, tailTime);
+      if (!ph) { liveTail?.classList.remove("has-phase"); return; }
+      if (dots) { if (ph.previousSibling !== dots) dots.after(ph); liveTail?.classList.remove("has-phase"); }
+      else if (liveTail) {
+        if (ph.parentNode !== liveTail) liveTail.insertBefore(ph, tailTime);
+        liveTail.classList.add("has-phase");
+      }
     };
-    const phClear = () => { if (phIv) { clearInterval(phIv); phIv = 0; } ph?.remove(); ph = null; phEv = null; };
+    const phClear = () => { if (phIv) { clearInterval(phIv); phIv = 0; } ph?.remove(); ph = null; phEv = null; liveTail?.classList.remove("has-phase"); };
     const setPhase = (ev) => {
       if (!live || ended) return;
       const k = ev && ev.phase;
@@ -805,8 +809,8 @@
       msgEl, bubble, tailTime,
       phase: setPhase,
       clearBgPhase() { if (phEv && phEv.phase === "bg") phClear(); },
-      /** 工具结果回来：这一批工具都有结果了，下一步就是再请求模型 */
-      toolDone(id) { if (pendTools.delete(id) && !pendTools.size) setPhase({ phase: "connect" }); },
+      /** 工具结果回来：这一批工具都有结果了，下一步就是等模型继续回复 */
+      toolDone(id) { if (pendTools.delete(id) && !pendTools.size) setPhase({ phase: "reply" }); },
       delta(t) { textB().append(t); },
       text(t, uuid) { const b = push(TextBlock(bubble, live)); b.set(t); if (uuid) b.el.dataset.uuid = uuid; },
       thinkDelta(t) { thinkB().append(t); },

@@ -2432,4 +2432,6 @@ window.I18N_DICT["fr"] = {
   "{s} 等": "{s}, etc.",
   "退出码 {n}": "code de sortie {n}",
   "被 {s} 终止": "arrêté par {s}",
+  "等待回复": "En attente de réponse",
+  "步骤清单": "Étapes",
 };

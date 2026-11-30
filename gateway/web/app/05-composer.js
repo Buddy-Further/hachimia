@@ -211,6 +211,7 @@
   // ── 补全浮层（/ 命令 与 @ 文件）───────────────────────────────────
   function hidePopup() {
     dropReq("filepal");
+    stopFollowPopup();
     MO.hide(popupEl, "mo-out-fade", 120);
     state.popup.mode = null;
     state.popup.items = [];
@@ -239,31 +240,65 @@
     return r.width > 0 ? { left: r.left, right: r.right, width: r.width } : { left: 0, right: innerWidth, width: innerWidth };
   }
   // 补全浮层贴着输入框上沿、和输入框一样宽 —— 首屏输入框在屏幕中间，平常在底部，都跟着走
-  // 输入框会动：首屏 ↔ 平常、多行长高、软键盘起落、附件栏、右侧窗格开合、分屏改宽……
-  // 浮层开着时每帧对一次输入框和对话栏的位置，变了才重摆；收起就停
-  let popKey = "", popRaf = 0;
+  // 仅在浮层打开期间用 ResizeObserver + 视口 resize 按需合帧重摆，避免 120Hz 屏上每帧 rAF 空转读几何触发重排
+  let popKey = "", popRaf = 0, popRo = null, popListening = false;
+  function placePopupSoon() {
+    if (popRaf || popupEl.classList.contains("hidden")) return;
+    popRaf = requestAnimationFrame(() => {
+      popRaf = 0;
+      if (!popupEl.classList.contains("hidden")) placePopup();
+    });
+  }
+  function stopFollowPopup() {
+    if (popRaf) { cancelAnimationFrame(popRaf); popRaf = 0; }
+    if (popRo) { popRo.disconnect(); popRo = null; }
+    if (popListening) {
+      popListening = false;
+      removeEventListener("resize", placePopupSoon);
+      if (window.visualViewport) {
+        window.visualViewport.removeEventListener("resize", placePopupSoon);
+        window.visualViewport.removeEventListener("scroll", placePopupSoon);
+      }
+    }
+  }
   function followPopup() {
-    cancelAnimationFrame(popRaf); popKey = "";
-    const tick = () => {
-      if (popupEl.classList.contains("hidden")) { popRaf = 0; return; }
-      placePopup();
-      popRaf = requestAnimationFrame(tick);
-    };
-    tick();
+    stopFollowPopup();
+    popKey = "";
+    if (!popListening) {
+      popListening = true;
+      addEventListener("resize", placePopupSoon);
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", placePopupSoon);
+        window.visualViewport.addEventListener("scroll", placePopupSoon);
+      }
+    }
+    if (typeof ResizeObserver === "function") {
+      popRo = new ResizeObserver(placePopupSoon);
+      const ci = $("composer-inner"), ch = $("chat");
+      if (ci) popRo.observe(ci);
+      if (ch) popRo.observe(ch);
+      popRo.observe(popupEl);
+    }
+    placePopup();
   }
   function placePopup() {
-    const c = $("composer-inner").getBoundingClientRect(), col = colRect(), top = $("chat").getBoundingClientRect().top;
+    if (popupEl.classList.contains("hidden")) return;
+    const c = $("composer-inner").getBoundingClientRect();
     if (!c.width) return;
-    const key = [c.left, c.right, c.top, col.left, col.right, top].map(Math.round).join();
+    const cr = $("chat").getBoundingClientRect();
+    const col = cr.width > 0 ? { left: cr.left, right: cr.right } : { left: 0, right: innerWidth };
+    const top = cr.top;
+    const key = [c.left, c.right, c.top, col.left, col.right, top, popupEl.offsetHeight].map(Math.round).join();
     if (key === popKey) return;
-    popKey = key;
     const left = Math.max(col.left + 8, c.left), right = Math.min(col.right - 8, c.right);
     // 用 top 从输入框上沿往上量，不用 bottom：软键盘悬浮 / 可视区缩放时 innerHeight 和固定定位的参照高度对不上，会压住输入框
     // 不再给 120px 下限：键盘上方只剩几十像素时，硬留 120px 会把浮层顶到输入框上盖住已输入的字（0.6.9 审计 196-移动.1）
     const avail = Math.max(0, c.top - top - 8);
     const maxH = Math.max(24, Math.min(fixedH() * 0.46, avail));   // 不盖顶栏、不盖输入框
     Object.assign(popupEl.style, { left: left + "px", right: "auto", width: (right - left) + "px", bottom: "auto", maxHeight: maxH + "px" });
-    popupEl.style.top = Math.max(top, c.top - 8 - popupEl.offsetHeight) + "px";
+    const h = popupEl.offsetHeight;
+    popupEl.style.top = Math.max(top, c.top - 8 - h) + "px";
+    popKey = [c.left, c.right, c.top, col.left, col.right, top, h].map(Math.round).join();
   }
 
   function renderPopup() {
@@ -281,16 +316,19 @@
     popKey = "";
     const selEl = popupList.querySelector(".pitem.sel");
     if (selEl) selEl.scrollIntoView({ block: "nearest" });
+    placePopupSoon();
   }
 
   function openCmdPalette(filter) {
     dropReq("filepal");   // 在途的 @ 文件请求作废：整段换成 /xx 时它迟到会把命令面板盖成文件面板（审查 #52 A-CHAT-003）
     const caps = state.caps;
-    if (!caps?.slashCommands?.length && !openCmdPalette._loading) {
+    const now = Date.now();
+    if (!caps?.slashCommands?.length && !openCmdPalette._loading && now - (openCmdPalette._triedAt || 0) > 5000) {
       openCmdPalette._loading = true;
+      openCmdPalette._triedAt = now;
       loadCaps().finally(() => {
         openCmdPalette._loading = false;
-        if (state.popup.mode === "cmd") {
+        if (state.popup.mode === "cmd" && state.caps?.slashCommands?.length) {
           const caret = inputEl.selectionStart ?? inputEl.value.length;
           const m = inputEl.value.slice(0, caret).match(/(?:^|\s)\/([a-zA-Z0-9_-]*)$/);
           if (m) openCmdPalette(m[1]);
@@ -377,14 +415,49 @@
 
   // ── 输入框 ────────────────────────────────────────────────────────
   let growFrame = 0;
-  function autoGrow() {
+  const growState = { h: 0, base: 0, len: -1, nl: 0, w: 0 };
+  function countNl(s) { let n = 0, i = -1; while ((i = s.indexOf("\n", i + 1)) >= 0) n++; return n; }
+  function autoGrow(force = true) {
     if (growFrame) { cancelAnimationFrame(growFrame); growFrame = 0; }
+    const val = inputEl.value, w = inputEl.clientWidth || 0;
+    // 纯测高环境（单测替身无 value / 宽度）或显式强测：沿用先 auto 再量高
+    if (typeof val !== "string" || !w) {
+      inputEl.style.height = "auto";
+      const h = Math.min(inputEl.scrollHeight, 180);
+      inputEl.style.height = h + "px";
+      growState.h = h;
+      return;
+    }
+    const nl = countNl(val);
+    // 常规打字（force=false）：文字变长时绝不先塌缩成 height:auto 触发二次重排；没撑破当前高度直接 0 写入跳过
+    if (!force && growState.h > 0 && w === growState.w) {
+      if (val.length >= growState.len && nl >= growState.nl) {
+        if (growState.h >= 180) { growState.len = val.length; growState.nl = nl; return; }
+        const sh = inputEl.scrollHeight;
+        growState.len = val.length; growState.nl = nl;
+        if (sh <= growState.h) return;
+        const h = Math.min(sh, 180);
+        inputEl.style.height = h + "px";
+        growState.h = h;
+        if (typeof placePopupSoon === "function") placePopupSoon();
+        return;
+      }
+      if (growState.base > 0 && growState.h <= growState.base && nl === 0) {
+        growState.len = val.length; growState.nl = 0;
+        return;
+      }
+    }
     inputEl.style.height = "auto";
-    inputEl.style.height = Math.min(inputEl.scrollHeight, 180) + "px";
+    const h = Math.min(inputEl.scrollHeight, 180);
+    inputEl.style.height = h + "px";
+    const changed = h !== growState.h;
+    growState.h = h; growState.len = val.length; growState.nl = nl; growState.w = w;
+    if (nl === 0 && val.length <= 2 && (!growState.base || force)) growState.base = h;
+    if (changed && typeof placePopupSoon === "function") placePopupSoon();
   }
   // 同帧预编辑或连续 input 只合并测高；草稿、补全和光标仍按原事件处理。
   function growSoon() {
-    if (!growFrame) growFrame = requestAnimationFrame(() => { growFrame = 0; autoGrow(); });
+    if (!growFrame) growFrame = requestAnimationFrame(() => { growFrame = 0; autoGrow(false); });
   }
 
   /** 在光标处插入一段文本 */

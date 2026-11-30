@@ -2432,4 +2432,6 @@ window.I18N_DICT["id"] = {
   "{s} 等": "{s}, dkk.",
   "退出码 {n}": "kode keluar {n}",
   "被 {s} 终止": "dihentikan oleh {s}",
+  "等待回复": "Menunggu balasan",
+  "步骤清单": "Langkah",
 };

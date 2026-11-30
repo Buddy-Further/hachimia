@@ -2429,3 +2429,5 @@
 2429	{s}, etc.
 2430	code de sortie {n}
 2431	arrêté par {s}
+2432	En attente de réponse
+2433	Étapes

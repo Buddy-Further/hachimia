@@ -195,17 +195,17 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     const rtl = () => root.dir === "rtl";
     function curve(name) {
       if (cache[name]) return cache[name];
-      const [k, c] = SPR[name], dt = 1 / 240, pts = [0];
-      let x = 0, v = 0, t = 0, next = 1 / 60, still = 0;
+      const [k, c] = SPR[name], dt = 1 / 240, step = 1 / 120, pts = [0];
+      let x = 0, v = 0, t = 0, next = step, still = 0;
       while (t < 2) {
         v += (k * (1 - x) - c * v) * dt; x += v * dt; t += dt;
-        if (t >= next) { pts.push(x); next += 1 / 60; }
+        if (t >= next) { pts.push(x); next += step; }
         still = Math.abs(1 - x) < 0.002 && Math.abs(v) < 0.02 ? still + 1 : 0;
         if (still > 8) break;
       }
       pts.push(1);
       for (let i = 0; i < pts.length; i++) if (pts[i] > 1) pts[i] = 1 + (pts[i] - 1) * BOUNCE;
-      return (cache[name] = { pts, ms: Math.round((pts.length - 1) * 1000 / 60 * TEMPO) });
+      return (cache[name] = { pts, ms: Math.round((pts.length - 1) * 1000 * step * TEMPO) });
     }
     const ms = (name) => curve(name).ms;
     // 关键帧（写进 <style id="mo-kf">）：名字 → [弹簧档, 每一帧的声明]

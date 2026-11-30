@@ -25,7 +25,7 @@ function load() {
     baseToolName: (n) => String(n),
     isShellToolName: (n) => /^(?:run_command|Bash)$/.test(n),
   };
-  vm.runInNewContext(src.slice(a, b) + "\nObject.assign(this, { hlJson, looksJson, editPairs, lineDiffHtml, linkPaths, hlResult, shellExitNote });", ctx);
+  vm.runInNewContext(src.slice(a, b) + "\nObject.assign(this, { hlJson, looksJson, stepsCard, stepsCardHtml, editPairs, lineDiffHtml, linkPaths, hlResult, shellExitNote });", ctx);
   return ctx;
 }
 
@@ -205,4 +205,67 @@ test("普通文本结果按 VS Code Output / ANSI 标准分色：信封头、退
 
   // 超长原样转义
   assert.ok(!hlResult("PASS\n".repeat(15000)).includes("<span"));
+});
+
+test("步骤清单工具（update_steps / TodoWrite）展开渲染紧凑清单，成功纯 OK 省去多余结果块", () => {
+  const { stepsCard, stepsCardHtml } = load();
+  const st = stepsCard("update_steps", {
+    steps: [
+      { status: "done", title: "修复手机顶栏" },
+      { status: "in_progress", title: "同步 APK" },
+      { status: "pending", title: "发版" },
+      { status: "failed", title: "验签失败" },
+      { status: "skipped", title: "跳过旧项" },
+    ],
+    extra: 1,
+  });
+  assert.equal(st.done, 1);
+  assert.equal(st.total, 5);
+  assert.deepEqual(J(st.rest), { extra: 1 });
+  const html = stepsCardHtml(st);
+  assert.match(html, /class="tsteps-bar"><i style="transform:scaleX\(0\.2000\)"/);
+  assert.match(html, /1 \/ 5/);
+  assert.match(html, /class="tstep done"><span class="tstep-ic">✓<\/span>/);
+  assert.match(html, /class="tstep in_progress"><span class="tstep-ic">●<\/span><span class="tstep-title">同步 APK<\/span><span class="tstep-tag">进行中<\/span>/);
+  assert.match(html, /class="tstep pending"><span class="tstep-ic">○<\/span>/);
+  assert.match(html, /class="tstep failed"><span class="tstep-ic">✗<\/span>.*<span class="tstep-tag">失败<\/span>/);
+  assert.match(html, /class="tstep skipped"><span class="tstep-ic">–<\/span>/);
+
+  // TodoWrite 兼容 todos[].content 与 completed 状态
+  const td = stepsCard("TodoWrite", { todos: [{ status: "completed", content: "写单测" }, { status: "in_progress", content: "跑压测" }] });
+  assert.equal(td.done, 1);
+  assert.equal(td.total, 2);
+  assert.equal(stepsCard("run_command", { CommandLine: "ls" }), null);
+  assert.match(src, /const skipStepsOk = !!\(st && result && result\.ok && !result\.cancelled && \/\^ok\$\/i\.test\(resText\)\);/);
+  assert.match(css, /\.tool-body \.tsteps\{/);
+});
+
+test("末尾状态行去重双计时 + 工具完成后切为等待回复，以及 120Hz 关键流畅度守卫", () => {
+  const perm = readWeb("app/03-perm-status.js");
+  const comp = readWeb("app/05-composer.js");
+  const boot = readWeb("app/19-boot.js");
+  const layout = readWeb("layout.js");
+  const { hlJson, hlResult } = load();
+
+  // 状态行去重与文案
+  assert.match(perm, /case "reply":\s*return t\("等待回复"\) \+ sec;/);
+  assert.match(perm, /toolDone\(id\)\s*\{\s*if \(pendTools\.delete\(id\) && !pendTools\.size\) setPhase\(\{ phase: "reply" \}\);/);
+  assert.match(perm, /liveTail\.classList\.add\("has-phase"\)/);
+  assert.match(css, /\.live-tail\.has-phase \.tail-time\{display:none\}/);
+
+  // 120Hz 守卫：大 JSON / 大 ANSI / 大日志 span 节点封顶不炸 DOM
+  const bigJson = JSON.stringify({ list: Array.from({ length: 120 }, (_, i) => ({ id: i, v: "x" + i })) }, null, 2);
+  assert.ok((hlJson(bigJson).match(/<span /g) || []).length <= 650, "大 JSON span 应封顶");
+  const bigAnsi = Array.from({ length: 400 }, (_, i) => `\x1b[32mPASS\x1b[0m line ${i}`).join("\n");
+  const ansiOut = hlResult(bigAnsi);
+  assert.ok(!ansiOut.includes("\x1b"), "超预算 ANSI 仍需剥离转义码不留乱码");
+  assert.ok((ansiOut.match(/<span /g) || []).length <= 500, "大 ANSI span 应封顶");
+
+  // 120Hz 守卫：无阻塞式 passive:false touchmove、无全屏 backdrop-filter、无求索 32fps steps(48) 重绘、无补全空转 rAF
+  assert.doesNotMatch(boot.replace(/\/\/[^\n]*/g, ""), /passive\s*:\s*false/);
+  assert.doesNotMatch(css, /backdrop-filter\s*:\s*blur/);
+  assert.doesNotMatch(css, /steps\(48/);
+  assert.match(comp, /function stopFollowPopup\(\)/);
+  assert.match(comp, /openCmdPalette\._triedAt/);
+  assert.match(layout, /if \(wasHidden === nowHidden\) continue;/);
 });

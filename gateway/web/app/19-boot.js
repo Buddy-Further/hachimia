@@ -331,10 +331,13 @@
 
     // 自动判定：单指竖向拖了 60px 以上、手指下的滚动容器明明还能往那个方向滚，
     // 松手 350ms 后 scrollTop 却没往那个方向动过 —— 连续两次（20 秒内）就算冻住。
-    // 只看「朝手指方向的位移」：生成时贴底的程序滚动是往下的，不会把一次往上翻的失败盖掉。
+    // 快路径直接命中最常见滚动容器，touchstart 阶段零 getComputedStyle / scrollHeight 强制布局。
+    const KNOWN_SCROLLER = "#chat, .side-scroll, #page-body, .vw-body, .vw-grid-wrap, .wn-body, .pj-smain, .mp-list, .mp-panel, #term-textview, .pop-menu, #perm-menu";
     const scroller = (el) => {
+      const hit = el && el.closest ? el.closest(KNOWN_SCROLLER) : null;
+      if (hit) return hit;
       for (; el && el !== document.body; el = el.parentElement)
-        if (el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
+        if (/auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 2) return el;
       return null;
     };
     let g = null, sus = 0, susAt = 0;
@@ -355,7 +358,7 @@
       const p = e.changedTouches[0], dx = p.clientX - s.x, dy = p.clientY - s.y;
       if (Math.abs(dy) < 60 || Math.abs(dy) < 2 * Math.abs(dx) || performance.now() - s.t > 2000) return;
       const max = s.el.scrollHeight - s.el.clientHeight;
-      if ((dy > 0 ? s.top : max - s.top) < 40) return;           // 到头了或只剩一点能滚（内容刚好比屏幕长一丁点），滚不动不算冻住
+      if (max <= 2 || (dy > 0 ? s.top : max - s.top) < 40) return;           // 到头了或只剩一点能滚（内容刚好比屏幕长一丁点），滚不动不算冻住
       if (String(getSelection() || "").length) return;            // 在拖选文字
       setTimeout(() => {
         if (!s.el.isConnected) return;
@@ -373,51 +376,58 @@
     }, { capture: true, passive: true });
   })();
 
-  // ── 竖屏横滑拉出侧栏 ───────────────────────────────────────────────
-  //  在对话区里从左往右滑（RTL 反过来；首屏时输入框和它下面那块不在 #chat 里，一并算进来，不然那片划不动）：侧栏跟着手指出来，松手时过了五分之一或轻轻一甩就展开，否则缩回去。
-  //  贴边那一条留给系统的返回手势（安卓会先吃掉），这里管的是对话区里面起手的横滑。
-  //  不抢的情况：常驻左栏（宽屏）、侧栏 / 整页 / 浮层已开、多指、在输入框 / 终端里、在拖选文字、
-  //  手指下有还能往右滚的横向内容（代码块、表格滚过了就先让它滚回去）。
-  //  起手 8px 就判方向（赶在系统开始滚动之前）：横向不小于竖向就接管，接管后拦掉这次的竖向滚动；否则整个手势交还系统。
+  // ── 竖屏横滑拉出侧栏（120Hz 零阻塞方案）────────────────────────────
+  //  配合 CSS touch-action: pan-y 使用 Pointer Events：竖向滑动完全交由合成器线程 120Hz 原生滚动，
+  //  不在对话区挂任何 { passive: false } 的 touchmove 监听；横滑拉出/收回以 rAF 合帧仅改 transform 与遮罩纯色（零 backdrop-filter 动态模糊）。
   (() => {
     const panel = drawerEl.querySelector(".drawer-panel");
     if (!panel) return;
     const rtl = () => document.documentElement.dir === "rtl";
+    const H_SEL = "pre, .tbl-wrap, .math-d, .seg-scroll, .subnav, .ext-idx, .mp-scroll";
     const hScrollable = (el) => {
-      for (; el && el !== document.body; el = el.parentElement)
-        if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)
-            && (rtl() ? el.scrollLeft < 0 : el.scrollLeft > 0)) return true;
-      return false;
+      const hit = el && el.closest ? el.closest(H_SEL) : null;
+      if (!hit) return false;
+      return hit.scrollWidth > hit.clientWidth + 2 && (rtl() ? hit.scrollLeft < 0 : hit.scrollLeft > 0);
     };
-    let g = null;
-    // 遮罩跟着手指由浅到深（只改 #drawer 的底色，别动 opacity —— 那会让侧栏本身也半透明）
-    // 毛玻璃也跟着手指由无到有（原来拖动时关着、松手才一下打开，背景「突然一虚」—— 群友 10-27）
-    const scrim = (k) => { drawerEl.style.background = `color-mix(in srgb, var(--scrim) ${Math.round(k * 100)}%, transparent)`; drawerEl.style.backdropFilter = k >= 1 ? "" : `blur(${(2 * k).toFixed(2)}px)`; };
-    const reset = () => { panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; };
+    let g = null, gRaf = 0;
+    const scrim = (k) => { drawerEl.style.background = `color-mix(in srgb, var(--scrim) ${Math.round(k * 100)}%, transparent)`; };
+    const reset = () => {
+      if (gRaf) { cancelAnimationFrame(gRaf); gRaf = 0; }
+      panel.style.willChange = ""; panel.style.transition = ""; panel.style.transform = "";
+      drawerEl.style.transition = ""; drawerEl.style.background = "";
+    };
+    const paintOpenDrag = () => {
+      gRaf = 0;
+      if (!g || !g.on) return;
+      panel.style.transform = `translateX(${(rtl() ? 1 : -1) * (g.w - g.dx)}px)`;
+      scrim(g.dx / g.w);
+    };
     // 手势开出来的侧栏把滑入动画关了（不然展开后再播一遍）；收起时还原，下次点菜单键照常有动画
     new MutationObserver(() => { if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); } })
       .observe(drawerEl, { attributes: true, attributeFilter: ["class"] });
     const zones = [chatEl, $("composer"), $("wl-below")].filter(Boolean);
-    const onStart = (e) => {
+    const onDown = (e) => {
+      if (e.pointerType !== "touch" || !e.isPrimary) { g = null; return; }
       g = null;
-      if (e.touches.length !== 1 || !drawerEl.classList.contains("hidden") || !$("pages").classList.contains("hidden")) return;
+      if (!drawerEl.classList.contains("hidden") || !$("pages").classList.contains("hidden")) return;
       if ((window.CCLayout && CCLayout.docked()) || OV.top() || document.querySelector("#sheet:not(.hidden), #popup:not(.hidden)")) return;
       // 输入区的按钮 / 附件卡起手不算抽屉手势：从发送、附加这些键上滑过去时别被抽屉抢走（0.6.9 审计 196-移动.2）
       if (e.target.closest("textarea,input,select,.xterm") || e.target.closest("#composer button,#composer .att,#composer .chip,#composer [role=button]")
         || String(getSelection() || "").length || hScrollable(e.target)) return;
-      const p = e.touches[0];
-      g = { x: p.clientX, y: p.clientY, t: performance.now(), on: false, w: 0, dx: 0, lastX: p.clientX, lastT: performance.now(), v: 0 };
+      g = { id: e.pointerId, zone: e.currentTarget, x: e.clientX, y: e.clientY, t: performance.now(), on: false, w: 0, dx: 0, lastX: e.clientX, lastT: performance.now(), v: 0 };
     };
     const onMove = (e) => {
-      if (!g || e.touches.length !== 1) { g = null; return; }
-      const p = e.touches[0], dx = (p.clientX - g.x) * (rtl() ? -1 : 1), dy = p.clientY - g.y;
+      if (!g || e.pointerId !== g.id) return;
+      const dx = (e.clientX - g.x) * (rtl() ? -1 : 1), dy = e.clientY - g.y;
       if (!g.on) {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
         if (!(dx > 0 && dx >= Math.abs(dy))) { g = null; return; }
         g.on = true;
         // 三栏宽屏收起时：横滑同样回到常驻侧栏，和菜单键一致（不拉出盖在对话上的抽屉）
         if (window.CCLayout && CCLayout.expand && CCLayout.tier() >= 3) { g = null; CCLayout.expand(); return; }
+        try { g.zone.setPointerCapture(e.pointerId); } catch {}
         panel.style.animation = "none";
+        panel.style.willChange = "transform";
         panel.style.transition = drawerEl.style.transition = "none";
         panel.style.transform = rtl() ? "translateX(100%)" : "translateX(-100%)";   // 先藏在屏外再显示，别闪一下全开
         scrim(0);
@@ -425,18 +435,18 @@
         g.w = panel.getBoundingClientRect().width || 300;
         panel.style.transition = drawerEl.style.transition = "none";
       }
-      if (e.cancelable) e.preventDefault();      // 系统已经开始滚了就拦不住，照样跟手
       const now = performance.now();
-      g.v = ((p.clientX - g.lastX) * (rtl() ? -1 : 1)) / Math.max(1, now - g.lastT);
-      g.lastX = p.clientX; g.lastT = now;
+      g.v = ((e.clientX - g.lastX) * (rtl() ? -1 : 1)) / Math.max(1, now - g.lastT);
+      g.lastX = e.clientX; g.lastT = now;
       g.dx = Math.max(0, Math.min(g.w, dx - 8));
-      const k = g.dx / g.w;
-      panel.style.transform = `translateX(${(rtl() ? 1 : -1) * (g.w - g.dx)}px)`;
-      scrim(k);
+      if (!gRaf) gRaf = requestAnimationFrame(paintOpenDrag);
     };
-    const end = () => {
+    const end = (e) => {
+      if (!g || (e && e.pointerId !== g.id)) return;
       const s = g; g = null;
-      if (!s || !s.on) return;
+      if (gRaf) { cancelAnimationFrame(gRaf); gRaf = 0; }
+      if (!s.on) return;
+      try { s.zone.releasePointerCapture(s.id); } catch {}
       const open = s.dx > s.w / 5 || s.v > 0.3;
       if (!open && MO.on()) { closeDrawer(true, true); return; }   // 没拉够：从手指那里缩回去，走统一的收起
       drawerEl.style.transition = "background-color .18s ease";
@@ -453,50 +463,57 @@
       setTimeout(() => { if (open) reset(); else closeDrawer(true); }, 190);
     };
     for (const z of zones) {
-      z.addEventListener("touchstart", onStart, { passive: true });
-      z.addEventListener("touchmove", onMove, { passive: false });
-      z.addEventListener("touchend", end, { passive: true });
-      z.addEventListener("touchcancel", end, { passive: true });
+      z.addEventListener("pointerdown", onDown, { passive: true });
+      z.addEventListener("pointermove", onMove, { passive: true });
+      z.addEventListener("pointerup", end, { passive: true });
+      z.addEventListener("pointercancel", end, { passive: true });
     }
 
-    // 收回：侧栏开着时，在侧栏或遮罩上从右往左推（RTL 反过来），侧栏跟手退回去；推过五分之一或轻轻一甩就收起，否则弹回。
-    // 同样先判方向（横向明显大于竖向才接管，竖着滑照常滚对话列表）；拖宽度的把手、输入框、能往左滚的横向内容不接管
-    let c = null;
-    const hScrollableIn = (el) => {
-      for (; el && el !== drawerEl; el = el.parentElement)
-        if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)
-            && (rtl() ? el.scrollLeft > -(el.scrollWidth - el.clientWidth) + 1 : el.scrollLeft < el.scrollWidth - el.clientWidth - 1)) return true;
-      return false;
+    // 收回：侧栏开着时，在侧栏或遮罩上从右往左推（RTL 反过来），同样使用 Pointer Events + rAF 合帧，零 passive:false 阻塞
+    let c = null, cRaf = 0;
+    const paintCloseDrag = () => {
+      cRaf = 0;
+      if (!c || !c.on) return;
+      panel.style.transform = `translateX(${(rtl() ? 1 : -1) * c.dx}px)`;
+      scrim(1 - c.dx / c.w);
     };
-    drawerEl.addEventListener("touchstart", (e) => {
+    const hScrollableIn = (el) => {
+      const hit = el && el.closest ? el.closest(H_SEL) : null;
+      if (!hit || !drawerEl.contains(hit)) return false;
+      return hit.scrollWidth > hit.clientWidth + 2 && (rtl() ? hit.scrollLeft > -(hit.scrollWidth - hit.clientWidth) + 1 : hit.scrollLeft < hit.scrollWidth - hit.clientWidth - 1);
+    };
+    drawerEl.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "touch" || !e.isPrimary) { c = null; return; }
       c = null;
-      if (e.touches.length !== 1 || drawerEl.classList.contains("hidden") || (window.CCLayout && CCLayout.docked()) || OV.top()) return;
+      if (drawerEl.classList.contains("hidden") || (window.CCLayout && CCLayout.docked()) || OV.top()) return;
       if (e.target.closest("textarea,input,select,.drawer-split") || String(getSelection() || "").length || hScrollableIn(e.target)) return;
-      const p = e.touches[0];
-      c = { x: p.clientX, y: p.clientY, on: false, w: 0, dx: 0, lastX: p.clientX, lastT: performance.now(), v: 0 };
+      c = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false, w: 0, dx: 0, lastX: e.clientX, lastT: performance.now(), v: 0 };
     }, { passive: true });
-    drawerEl.addEventListener("touchmove", (e) => {
-      if (!c || e.touches.length !== 1) { c = null; return; }
-      const p = e.touches[0], dx = (c.x - p.clientX) * (rtl() ? -1 : 1), dy = p.clientY - c.y;   // dx > 0：往收起的方向推
+    drawerEl.addEventListener("pointermove", (e) => {
+      if (!c || e.pointerId !== c.id) return;
+      const dx = (c.x - e.clientX) * (rtl() ? -1 : 1), dy = e.clientY - c.y;   // dx > 0：往收起的方向推
       if (!c.on) {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
         if (!(dx > 0 && dx >= Math.abs(dy))) { c = null; return; }
         c.on = true;
+        try { drawerEl.setPointerCapture(e.pointerId); } catch {}
         c.w = panel.getBoundingClientRect().width || 300;
         panel.style.animation = "none";               // 别让收起途中再播滑入动画
+        panel.style.willChange = "transform";
         panel.style.transition = drawerEl.style.transition = "none";
       }
-      if (e.cancelable) e.preventDefault();      // 系统已经开始滚了就拦不住，照样跟手
       const now = performance.now();
-      c.v = ((c.lastX - p.clientX) * (rtl() ? -1 : 1)) / Math.max(1, now - c.lastT);
-      c.lastX = p.clientX; c.lastT = now;
+      c.v = ((c.lastX - e.clientX) * (rtl() ? -1 : 1)) / Math.max(1, now - c.lastT);
+      c.lastX = e.clientX; c.lastT = now;
       c.dx = Math.max(0, Math.min(c.w, dx - 8));
-      panel.style.transform = `translateX(${(rtl() ? 1 : -1) * c.dx}px)`;
-      scrim(1 - c.dx / c.w);
-    }, { passive: false });
-    const endClose = () => {
+      if (!cRaf) cRaf = requestAnimationFrame(paintCloseDrag);
+    }, { passive: true });
+    const endClose = (e) => {
+      if (!c || (e && e.pointerId !== c.id)) return;
       const s = c; c = null;
-      if (!s || !s.on) return;
+      if (cRaf) { cancelAnimationFrame(cRaf); cRaf = 0; }
+      if (!s.on) return;
+      try { drawerEl.releasePointerCapture(s.id); } catch {}
       const shut = s.dx > s.w / 5 || s.v > 0.3;
       if (shut && MO.on()) { closeDrawer(true, true); return; }   // 从手指放开的位置接着滑出去，和点遮罩收起同一套
       panel.style.transition = "transform .18s ease";
@@ -505,8 +522,8 @@
       scrim(shut ? 0 : 0.999);
       setTimeout(() => { if (shut) closeDrawer(true); else reset(); }, 190);
     };
-    drawerEl.addEventListener("touchend", endClose, { passive: true });
-    drawerEl.addEventListener("touchcancel", endClose, { passive: true });
+    drawerEl.addEventListener("pointerup", endClose, { passive: true });
+    drawerEl.addEventListener("pointercancel", endClose, { passive: true });
   })();
 
   // 返回键 / 侧滑返回：壳先问这里，从最上层往下关一层浮层，关了就返回 true；什么都没开才由壳把界面退到后台。
