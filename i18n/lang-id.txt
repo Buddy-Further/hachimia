@@ -2438,3 +2438,6 @@
 2438	Buka file
 2439	Tampilkan bilah tinjauan perubahan di atas kolom input
 2440	File yang diubah dalam sesi ini diringkas dalam satu bilah; ketuk untuk melihat perubahan baris demi baris per file. Jika dimatikan, tidak ada yang ditampilkan atau dicatat
+2441	{n} baris
+2442	Tampilkan jumlah baris, durasi, dan nomor baris pada langkah
+2443	Langkah yang diciutkan menampilkan berapa baris yang dibaca atau diubah (+/−) dan berapa lama perintah berjalan; saat membuka hasil baca file, nomor baris ditampilkan. Rencana yang dibuat agy dengan update_steps juga muncul di daftar tugas di atas kolom input

@@ -263,6 +263,7 @@
     view.liveAt = 0;
     const hid = stripHidden()[view.sessionId] || {};
     view.tasks = null;
+    view.tasksSrc = ""; view._planSig = "";   // 清单来源：acp = ACP plan 事件，steps = update_steps 工具（02d-tool-extras.js）
     view.tasksHide = hid.t || "";
     renderRunStrip();
     // 新会话的首屏留着：点「新对话」时已经画过一次，重连回来（hello）又会走到这里——清掉重画就是空一帧再整块冒出来，
@@ -499,7 +500,8 @@
     if (r.cwd) view.cwd = r.cwd;   // 旧会话不在最近 150 条里时，项目 chip 靠它认（0.6.9 审计 196-显示.3）
     // 请求在途时事件流已经送来更新的清单：历史里的是旧快照，不许盖回去（审查 #50 S2-07）
     const fresh = view.liveAt < sent;
-    if (initial && fresh && "tasks" in r) { view.tasks = r.tasks || null; renderRunStrip(); }
+    // 历史里没有清单时别冲掉续传重放里 update_steps 刚喂的（02d-tool-extras.js）
+    if (initial && fresh && "tasks" in r && (r.tasks || view.tasksSrc !== "steps")) { view.tasks = r.tasks || null; renderRunStrip(); }
     const page = renderItems(r.items || [], { hasAgents: !!r.hasAgents });
     page.dataset.from = r.cursor;
     page.dataset.to = fwd ? r.next : initial ? r.size : before;
@@ -1101,7 +1103,7 @@
       case "hb": return;
       case "hello": return onHello(ev);
       case "tasks":
-        if (view.sessionId && ev.sessionId === view.sessionId) { view.tasks = ev.tasks || null; view.liveAt = Date.now(); renderRunStrip(); }
+        if (view.sessionId && ev.sessionId === view.sessionId) { view.tasks = ev.tasks || null; view.tasksSrc = "acp"; view.liveAt = Date.now(); renderRunStrip(); }
         break;
       case "state": if (busReplay) return; return applyState(ev);
       case "tamper": return showTamper(ev.tamper);
@@ -1125,6 +1127,7 @@
         if (ev.cid) view.cidRuns.set(ev.cid, ev.runId);
         view.lastRunId = ev.runId;
         if (runViews.has(ev.runId)) return;
+        if (typeof planFeedReset === "function") planFeedReset();   // 新一轮：上一轮 update_steps 喂的清单收掉，这一轮有计划会再喂
         if (ev.auto !== "idle" && ev.auto !== "bg" && ev.auto !== "autocompact") { renderUser(ev.text, liveEl); tagRun(liveEl.lastElementChild, ev.runId); }
         const av = AssistantView(liveEl, true);
         tagRun(av.msgEl, ev.runId);

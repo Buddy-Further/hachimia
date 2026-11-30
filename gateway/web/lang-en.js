@@ -2481,4 +2481,9 @@ window.I18N_DICT.en = {
   "打开文件": "Open file",
   "输入框上方显示改动审阅栏": "Show the changes bar above the input",
   "本会话里改过的文件汇总成一条，点开按文件看逐行改动；关掉后不显示也不记录": "Files changed in this session are summarized in one bar; tap it to review line-by-line changes per file. When off, nothing is shown or recorded.",
+
+  // ── 步骤行增强（v0.2.5）──
+  "{n} 行": (v) => `${v.n} line${v.n == 1 ? "" : "s"}`,
+  "步骤行显示行数、耗时与行号": "Show line counts, durations and line numbers on steps",
+  "折叠的步骤右侧标出读了几行、改了几行（+/−）、命令跑了多久；点开读文件时带行号。agy 用 update_steps 列的计划同步到输入框上方的清单条": "Collapsed steps show how many lines were read or changed (+/−) and how long a command ran; expanded file reads get line numbers. Plans that agy lists with update_steps also appear in the checklist above the input.",
 };

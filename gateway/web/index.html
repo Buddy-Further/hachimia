@@ -544,6 +544,10 @@
             <div class="sc"><input type="checkbox" class="sw" id="set-reviewbar"></div>
           </div>
           <div class="srow">
+            <div class="sl"><b data-i18n>步骤行显示行数、耗时与行号</b><p data-i18n>折叠的步骤右侧标出读了几行、改了几行（+/−）、命令跑了多久；点开读文件时带行号。agy 用 update_steps 列的计划同步到输入框上方的清单条</p></div>
+            <div class="sc"><input type="checkbox" class="sw" id="set-toolextras"></div>
+          </div>
+          <div class="srow">
             <div class="sl"><b data-i18n>自动压缩窗口（token）</b><p data-i18n>上下文到多少 token 时压缩</p><p class="clamp" data-i18n-html>用量逼近这个值时自动摘要历史。留空即不干预；也可在输入框打 <code>/autocompact &lt;n&gt;k</code>。</p></div>
             <div class="sc"><input id="set-autocompact" type="number" inputmode="numeric" min="100000" max="1000000" step="1000" placeholder="留空 = 交给 Antigravity 按窗口决定" data-i18n-attr="placeholder"></div>
           </div>

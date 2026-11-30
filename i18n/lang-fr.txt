@@ -2438,3 +2438,6 @@
 2438	Ouvrir le fichier
 2439	Afficher la barre des modifications au-dessus de la saisie
 2440	Résume dans une barre les fichiers modifiés pendant cette session ; touchez-la pour voir les modifications ligne par ligne de chaque fichier. Désactivée, rien n'est affiché ni enregistré
+2441	Lignes : {n}
+2442	Afficher lignes, durée et numéros de ligne dans les étapes
+2443	Les étapes repliées indiquent le nombre de lignes lues ou modifiées (+/−) et la durée d'une commande ; une lecture de fichier dépliée affiche les numéros de ligne. Le plan établi par agy avec update_steps apparaît aussi dans la liste au-dessus de la saisie

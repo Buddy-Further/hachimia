@@ -2438,3 +2438,6 @@
 2438	Abrir archivo
 2439	Mostrar la barra de cambios sobre el campo de entrada
 2440	Resume en una barra los archivos modificados en esta sesión; tócala para revisar los cambios línea por línea de cada archivo. Si está desactivada, no se muestra ni se registra nada
+2441	Líneas: {n}
+2442	Mostrar líneas, duración y números de línea en los pasos
+2443	Los pasos plegados muestran cuántas líneas se leyeron o cambiaron (+/−) y cuánto tardó un comando; al abrir una lectura de archivo aparecen los números de línea. El plan que agy crea con update_steps también aparece en la lista sobre el campo de entrada

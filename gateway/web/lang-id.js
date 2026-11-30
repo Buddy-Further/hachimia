@@ -2441,4 +2441,7 @@ window.I18N_DICT["id"] = {
   "打开文件": "Buka file",
   "输入框上方显示改动审阅栏": "Tampilkan bilah tinjauan perubahan di atas kolom input",
   "本会话里改过的文件汇总成一条，点开按文件看逐行改动；关掉后不显示也不记录": "File yang diubah dalam sesi ini diringkas dalam satu bilah; ketuk untuk melihat perubahan baris demi baris per file. Jika dimatikan, tidak ada yang ditampilkan atau dicatat",
+  "{n} 行": "{n} baris",
+  "步骤行显示行数、耗时与行号": "Tampilkan jumlah baris, durasi, dan nomor baris pada langkah",
+  "折叠的步骤右侧标出读了几行、改了几行（+/−）、命令跑了多久；点开读文件时带行号。agy 用 update_steps 列的计划同步到输入框上方的清单条": "Langkah yang diciutkan menampilkan berapa baris yang dibaca atau diubah (+/−) dan berapa lama perintah berjalan; saat membuka hasil baca file, nomor baris ditampilkan. Rencana yang dibuat agy dengan update_steps juga muncul di daftar tugas di atas kolom input",
 };

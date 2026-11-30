@@ -2441,4 +2441,7 @@ window.I18N_DICT["es"] = {
   "打开文件": "Abrir archivo",
   "输入框上方显示改动审阅栏": "Mostrar la barra de cambios sobre el campo de entrada",
   "本会话里改过的文件汇总成一条，点开按文件看逐行改动；关掉后不显示也不记录": "Resume en una barra los archivos modificados en esta sesión; tócala para revisar los cambios línea por línea de cada archivo. Si está desactivada, no se muestra ni se registra nada",
+  "{n} 行": "Líneas: {n}",
+  "步骤行显示行数、耗时与行号": "Mostrar líneas, duración y números de línea en los pasos",
+  "折叠的步骤右侧标出读了几行、改了几行（+/−）、命令跑了多久；点开读文件时带行号。agy 用 update_steps 列的计划同步到输入框上方的清单条": "Los pasos plegados muestran cuántas líneas se leyeron o cambiaron (+/−) y cuánto tardó un comando; al abrir una lectura de archivo aparecen los números de línea. El plan que agy crea con update_steps también aparece en la lista sobre el campo de entrada",
 };

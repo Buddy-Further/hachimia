@@ -3561,3 +3561,15 @@ input[type=checkbox].sw:focus-visible{outline:2px solid var(--accent);outline-of
 #review-sheet .rv-body .tiny{padding:24px 4px;text-align:center;color:var(--fg3);font-size:12.5px}
 @media (max-width:820px){#review-sheet .rv-panel{border-inline:0}}
 html[dir="rtl"] :is(#review-bar .rv-sub,#review-sheet .rv-path-t){direction:ltr;unicode-bidi:isolate}
+
+/* ── 步骤行增强（v0.2.5，app/02d-tool-extras.js）：折叠行右侧指标 + 读文件行号代码表 ──
+   代码表替换原 .tool-body pre（同一个 340px 上限，不新增滚动层）；长行折行、不横滑，不加 touch-action / contain（滚动宪法） */
+.tool-meta{flex:0 0 auto;display:inline-flex;gap:5px;font-size:11px;color:var(--fg3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.tool-meta:empty,html.no-tool-extras .tool-meta{display:none}
+.tool-head > .tool-meta{margin-inline-start:auto}
+.tool-meta .tm-add{color:var(--ok)} .tool-meta .tm-del{color:var(--err)}
+.tool-body .code-tbl{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:10px;max-height:340px;overflow-x:hidden;overflow-y:auto;font:12px/1.55 var(--mono);color:var(--fg2);direction:ltr;text-align:left}
+.code-tbl .ln{color:var(--fg3);opacity:.7;text-align:right;user-select:none;-webkit-user-select:none}
+.code-tbl .lc{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.code-tbl .ct-more{color:var(--fg3)}
+.tool-body .lbl .ct-range{margin-inline-start:6px;color:var(--fg3);font-weight:400;font-variant-numeric:tabular-nums}
