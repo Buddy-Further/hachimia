@@ -3568,8 +3568,27 @@ html[dir="rtl"] :is(#review-bar .rv-sub,#review-sheet .rv-path-t){direction:ltr;
 .tool-meta:empty,html.no-tool-extras .tool-meta{display:none}
 .tool-head > .tool-meta{margin-inline-start:auto}
 .tool-meta .tm-add{color:var(--ok)} .tool-meta .tm-del{color:var(--err)}
+.tool-meta :is(.tm-add,.tm-del){direction:ltr;unicode-bidi:isolate}
 .tool-body .code-tbl{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:10px;max-height:340px;overflow-x:hidden;overflow-y:auto;font:12px/1.55 var(--mono);color:var(--fg2);direction:ltr;text-align:left}
 .code-tbl .ln{color:var(--fg3);opacity:.7;text-align:right;user-select:none;-webkit-user-select:none}
 .code-tbl .lc{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .code-tbl .ct-more{color:var(--fg3)}
 .tool-body .lbl .ct-range{margin-inline-start:6px;color:var(--fg3);font-weight:400;font-variant-numeric:tabular-nums}
+
+/* ── 统一步骤行结构（v0.2.6，设置里开 html[data-flow="lite"]，默认关）：只统一结构，不换肤、不动颜色 ──
+   ① 工具行 / 步骤组头 / 折行 / 子代理头 / 思考头同一套：左图标、中间动词与参数、右侧指标与状态，箭头一律放最右，
+      收起朝下、展开朝上（不分 LTR / RTL，免掉 scaleX 翻转和 rotate 打架）；可点的行至少 32px 高（单手点按）
+   ② 过程（步骤组 / 思考）和后面的正文之间一条 1px 分割线
+   ③ 展开的同类折行：子项缩进 + 1px 左引导线
+   ④ 箭头不做过渡，直接切换。不加 touch-action / overscroll / contain / sticky / 内层滚动（滚动宪法） */
+html[data-flow="lite"] :is(.tool-head,.tg-head,.ts-head,.think summary){min-height:32px;gap:8px}
+html[data-flow="lite"] :is(.tool-head,.tg-head,.ts-head) .chev{order:99;transform:none!important;transition:none}
+html[data-flow="lite"] .tool-head:not(.has-arg):not(.tg-run) > .tool-name{flex:1}
+html[data-flow="lite"] :is(.tool-head,.tg-head) .chev::before{transform:translateY(-1.5px) rotate(45deg)}
+html[data-flow="lite"] .ts-head .chev::before{transform:translateY(-1px) rotate(45deg)}
+html[data-flow="lite"] :is(.tool.open > .tool-head,.tg-run.open,.tool-sub:is(.open,.has-perm) > .ts-head,.tgroup:is(.open,.has-perm,.has-focus) > .tg-head) .chev::before{transform:translateY(1.5px) rotate(225deg)}
+html[data-flow="lite"] .tgroup.shut:not(.has-perm) > .tg-head .chev::before{transform:translateY(-1.5px) rotate(45deg)}
+html[data-flow="lite"] .think summary::before{order:99;margin-inline-start:auto;transform:translateY(-1.5px) rotate(45deg);transition:none}
+html[data-flow="lite"] .think[open] summary::before{transform:translateY(1.5px) rotate(225deg)}
+html[data-flow="lite"] .bubble > :is(.tgroup,.tool,.think) + .txt{margin-top:6px;padding-top:10px;border-top:1px solid var(--line)}
+html[data-flow="lite"] .tg-entry.tg-in{margin-inline-start:14px;padding-inline-start:6px;border-inline-start:1px solid var(--line)}

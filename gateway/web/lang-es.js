@@ -2444,4 +2444,6 @@ window.I18N_DICT["es"] = {
   "{n} 行": "Líneas: {n}",
   "步骤行显示行数、耗时与行号": "Mostrar líneas, duración y números de línea en los pasos",
   "折叠的步骤右侧标出读了几行、改了几行（+/−）、命令跑了多久；点开读文件时带行号。agy 用 update_steps 列的计划同步到输入框上方的清单条": "Los pasos plegados muestran cuántas líneas se leyeron o cambiaron (+/−) y cuánto tardó un comando; al abrir una lectura de archivo aparecen los números de línea. El plan que agy crea con update_steps también aparece en la lista sobre el campo de entrada",
+  "统一步骤行结构（试用）": "Filas de pasos unificadas (prueba)",
+  "步骤、步骤组、思考、子代理的行统一成「图标 · 内容 · 状态与箭头」，箭头放到最右；过程和正文之间加一条分割线。只改排布，不换皮肤和颜色": "Los pasos, grupos de pasos, pensamientos y subagentes comparten el formato «icono · contenido · estado y flecha», con la flecha al extremo, y se añade una línea entre el proceso y la respuesta. Solo cambia la disposición; aspecto y colores se mantienen",
 };

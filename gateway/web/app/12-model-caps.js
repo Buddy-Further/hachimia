@@ -592,6 +592,14 @@
   };
   txSync(); document.addEventListener("cc:ui", (e) => { if (e.detail.key === "toolExtras" || e.detail.key == null) txSync(); });
   $("set-toolextras").addEventListener("change", (e) => uiSet("toolExtras", e.target.checked ? null : "off"));
+  // 统一步骤行结构（v0.2.6，默认关）：只切 <html data-flow="lite">，样式见 style.css 末尾那一块，不重建 DOM
+  const flowSync = () => {
+    const on = uiGet("flow") === "lite";
+    $("set-flowlite").checked = on;
+    if (on) document.documentElement.dataset.flow = "lite"; else delete document.documentElement.dataset.flow;
+  };
+  flowSync(); document.addEventListener("cc:ui", (e) => { if (e.detail.key === "flow" || e.detail.key == null) flowSync(); });
+  $("set-flowlite").addEventListener("change", (e) => uiSet("flow", e.target.checked ? "lite" : null));
   $("set-parallel").addEventListener("change", (e) => {
     const v = Math.round(Number(e.target.value));
     if (!(v >= 1)) { e.target.value = state.settings.maxParallel || 3; return; }

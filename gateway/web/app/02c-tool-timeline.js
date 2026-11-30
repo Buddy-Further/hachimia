@@ -499,6 +499,7 @@
     function unfoldRuns() {
       for (const n of body.querySelectorAll(":scope > .tg-run, :scope > .tg-thumbs")) n.remove();
       for (const n of body.querySelectorAll(":scope > .tg-folded")) n.classList.remove("tg-folded");
+      for (const n of body.querySelectorAll(":scope > .tg-in")) n.classList.remove("tg-in");
     }
     function foldRuns() {
       if (disposed || drawing) return;
@@ -538,6 +539,7 @@
       });
       body.insertBefore(h, run[0].box);
       if (!open) { for (const r of run) r.box.classList.add("tg-folded"); return; }
+      for (const r of run) r.box.classList.add("tg-in");   // 展开的折行：子项标记，统一结构（data-flow=lite）下缩进 + 左引导线
       if (!imgs || typeof fileUrl !== "function") return;
       // 一串读图：展开时先给一排缩略图，点开看大图；读不到的那张直接拿掉
       const strip = document.createElement("div");

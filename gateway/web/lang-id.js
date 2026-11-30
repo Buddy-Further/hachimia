@@ -2444,4 +2444,6 @@ window.I18N_DICT["id"] = {
   "{n} 行": "{n} baris",
   "步骤行显示行数、耗时与行号": "Tampilkan jumlah baris, durasi, dan nomor baris pada langkah",
   "折叠的步骤右侧标出读了几行、改了几行（+/−）、命令跑了多久；点开读文件时带行号。agy 用 update_steps 列的计划同步到输入框上方的清单条": "Langkah yang diciutkan menampilkan berapa baris yang dibaca atau diubah (+/−) dan berapa lama perintah berjalan; saat membuka hasil baca file, nomor baris ditampilkan. Rencana yang dibuat agy dengan update_steps juga muncul di daftar tugas di atas kolom input",
+  "统一步骤行结构（试用）": "Baris langkah seragam (uji coba)",
+  "步骤、步骤组、思考、子代理的行统一成「图标 · 内容 · 状态与箭头」，箭头放到最右；过程和正文之间加一条分割线。只改排布，不换皮肤和颜色": "Baris langkah, grup langkah, pemikiran, dan subagen diseragamkan menjadi «ikon · isi · status dan panah», panah di ujung, plus garis pemisah antara proses dan jawaban. Hanya tata letak yang berubah; tema dan warna tetap",
 };
