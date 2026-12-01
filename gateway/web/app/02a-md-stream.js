@@ -56,6 +56,106 @@
     return best;
   }
 
+  // ── 流式尾巴：只换变了的节点 + 同步套用高亮/公式（v0.2.7）────────────
+  // 以前每 33ms 把 tail 整块 innerHTML 重写，另外每 300ms 才异步上一次高亮 / KaTeX：
+  // 刚上好的色 33ms 后就被抹回素颜 → 代码、公式约每 0.3 秒闪一次（公式还连带高度跳）；
+  // 长列表 / 表格冻不住时，整屏节点每帧拔掉重建。现在：
+  //   ① 新旧节点按位置比「渲染出来的原始 HTML」，没变的原样留着（列表 / 引用 / 表格往里再比几层）；
+  //   ② 高亮、公式结果按「语言+原文」「公式源码」缓存，换上来的新节点当帧同步套上，不再等限频；
+  //   ③ 还在长的代码块只高亮已写完的整行（按行缓存），最后半行先显示原文 —— 一行算一次，不是一帧一次。
+  const SYNC_IN = new Set(["OL", "UL", "LI", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR"]);
+  const HL_CACHE = new Map(), HL_CAP = 400;
+  const hlPut = (k, v) => { if (HL_CACHE.size >= HL_CAP) HL_CACHE.delete(HL_CACHE.keys().next().value); HL_CACHE.set(k, v); return v; };
+  const sameAttrs = (a, b) => {
+    const x = a.attributes, y = b.attributes;
+    if (x.length !== y.length) return false;
+    for (const at of y) if (a.getAttribute(at.name) !== at.value) return false;
+    return true;
+  };
+  function syncKids(dst, src, depth) {
+    let o = dst.firstChild;
+    for (const n of [...src.childNodes]) {
+      const raw = n.nodeType === 1 ? n.outerHTML : n.nodeValue;
+      if (o && o.nodeType === n.nodeType && o._raw === raw) { o = o.nextSibling; continue; }
+      if (o && depth < 4 && n.nodeType === 1 && o.nodeType === 1 && o.nodeName === n.nodeName
+          && (SYNC_IN.has(n.nodeName) || n.classList.contains("tbl-wrap")) && sameAttrs(o, n)) {
+        syncKids(o, n, depth + 1); o._raw = raw; o = o.nextSibling; continue;
+      }
+      n._raw = raw;   // 记的是上色前的样子：套过高亮 / 公式的节点下次照样认得出没变
+      if (o) { const nx = o.nextSibling; dst.replaceChild(n, o); o = nx; } else dst.appendChild(n);
+    }
+    while (o) { const nx = o.nextSibling; o.remove(); o = nx; }
+  }
+  /** 末尾是不是停在没收尾的代码块里（判据同 safeSplit / renderMdLines） */
+  function fenceOpen(s) {
+    const scan = /^[ \t]*```[^\n]*$|^[ \t]*(\$\$|\\\[|\\\])\s*$/gm;
+    let open = null, m;
+    while ((m = scan.exec(s))) {
+      const line = m[0];
+      if (/^[ \t]*```/.test(line)) {
+        if (open === "math") continue;
+        if (open === "code") { if (/^\s*```\s*$/.test(line)) open = null; continue; }
+        if (/^\s*```\s*([^\s`]*)(?:\s+.*)?$/.test(line)) open = "code";
+        continue;
+      }
+      if (open === "code") continue;
+      if (!open) { if (m[1] !== "\\]") open = "math"; }
+      else if (m[1] === "$$" || m[1] === "\\]") open = null;
+    }
+    return open === "code";
+  }
+  function hlText(H, lang, text) {
+    const k = lang + "\0" + text, hit = HL_CACHE.get(k);
+    if (hit !== undefined) return hit;
+    let v = null;
+    try { v = H.highlight(text, { language: lang, ignoreIllegals: true }).value; } catch {}
+    return hlPut(k, v);
+  }
+  function quickEnhance(el, openLast) {
+    if (el.querySelector("code[data-lang]:not(.hlq)")) {
+      const H = window.hljs;
+      if (!H) loadScript("/vendor/hljs/highlight.min.js").then(() => { if (el.isConnected) quickEnhance(el, openLast); }).catch(() => {});
+      else {
+        const all = el.querySelectorAll("pre code"), last = all[all.length - 1];
+        for (const c of el.querySelectorAll("code[data-lang]:not(.hlq)")) {
+          c.classList.add("hlq");
+          const lang = c.dataset.lang, text = c.textContent;
+          if (!H.getLanguage(lang) || !codeHighlightable(text, true)) continue;
+          let html;
+          if (openLast && c === last) {
+            const cut = text.lastIndexOf("\n"), head = cut < 0 ? "" : text.slice(0, cut);
+            const hh = head ? hlText(H, lang, head) : "";
+            if (hh == null) continue;
+            html = (head ? hh + "\n" : "") + esc(text.slice(cut + 1));
+          } else html = hlText(H, lang, text);
+          if (html != null) c.innerHTML = html;
+        }
+      }
+    }
+    if (el.querySelector(".math:not(.k)")) {
+      const K = window.katex;
+      if (!K) loadScript("/vendor/katex/katex.min.js", "/vendor/katex/katex.min.css").then(() => { if (el.isConnected) quickEnhance(el, openLast); }).catch(() => {});
+      else for (const m of el.querySelectorAll(".math:not(.k)")) {
+        m.classList.add("k");
+        const d = m.classList.contains("math-d"), k = (d ? "$D\0" : "$I\0") + m.dataset.tex;
+        let h = HL_CACHE.get(k);
+        if (h === undefined) {
+          h = null;
+          try { h = K.renderToString(m.dataset.tex, { displayMode: d, throwOnError: false, output: "html" }); } catch {}
+          hlPut(k, h);
+        }
+        if (h != null) m.innerHTML = h;
+      }
+    }
+  }
+  /** 流式中重画 tail：渲染 → 只换变了的节点 → 同步上色 */
+  function streamTail(tail, src) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = renderMd(src);
+    syncKids(tail, tpl.content, 0);
+    quickEnhance(tail, fenceOpen(src));
+  }
+
   // 匀速吐字：厂商常常一口吐一大段（几十上百字），原样贴上去就是一顿一顿地跳。
   // 收到的先进缓冲，每 STREAM_TICK 吐一截；积压越多吐得越快（约 STREAM_STEPS 步追平），不会越落越远。
   // 只管显示，text 永远是收全了的；回复结束 / 切到后台时一次补齐
@@ -66,7 +166,7 @@
     const frozen = document.createElement("div"), tail = document.createElement("div");
     el.append(frozen, tail);
     parent.appendChild(el);
-    let text = "", fz = 0, timer = 0, shown = 0, ending = false, hlAt = 0, disposed = false;
+    let text = "", fz = 0, timer = 0, shown = 0, ending = false, disposed = false;
     el._src = () => text;   // 书签：没有 uuid 时按正文开头去文件里认领
 
     function paint(final) {
@@ -87,9 +187,9 @@
           fz = idx;
           sl.into = c;
         }
-        tail.innerHTML = renderMd(vis.slice(fz));   // 光标不跟在每段正文后面：整条回复只留一个，见 AssistantView 的 liveTail
-        // 未闭合的尾块会反复换 DOM：限频之外再按字数/行数降级，长代码先显示原文。
-        if (Date.now() - hlAt > 300) { hlAt = Date.now(); enhanceMd(tail, true); }
+        // 光标不跟在每段正文后面：整条回复只留一个，见 AssistantView 的 liveTail
+        // 只换变了的节点、当帧套上缓存的高亮/公式（见 streamTail）；长代码仍按流式预算先显示原文
+        streamTail(tail, vis.slice(fz));
         sl();
       } else {
         const sl = keepX();

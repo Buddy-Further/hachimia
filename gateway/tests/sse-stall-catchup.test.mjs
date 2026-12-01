@@ -753,6 +753,7 @@ test("前端 onHello resume:true 追赶：无遮罩 busReplay、TextBlock 批量
     const renderMd = (s) => s;
     const enhanceMd = () => {};
     const setHtml = (el, h) => { el.innerHTML = h; };
+    const streamTail = (el, s) => { el.innerHTML = renderMd(s); };
     const t = (s, v) => v ? s.replace("{n}", v.n) : s;
     const esc = (s) => String(s);
     const CSS = { escape: (s) => String(s) };
