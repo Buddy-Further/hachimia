@@ -64,8 +64,18 @@
   //   ② 高亮、公式结果按「语言+原文」「公式源码」缓存，换上来的新节点当帧同步套上，不再等限频；
   //   ③ 还在长的代码块只高亮已写完的整行（按行缓存），最后半行先显示原文 —— 一行算一次，不是一帧一次。
   const SYNC_IN = new Set(["OL", "UL", "LI", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR"]);
-  const HL_CACHE = new Map(), HL_CAP = 400;
-  const hlPut = (k, v) => { if (HL_CACHE.size >= HL_CAP) HL_CACHE.delete(HL_CACHE.keys().next().value); HL_CACHE.set(k, v); return v; };
+  // 缓存按总字数封顶（约 40 万字符 ≈ 0.8MB），只放写完的代码块和公式；正在长的那块走 hlOpen 单槽
+  const HL_CACHE = new Map(), HL_BUDGET = 400000;
+  let hlSize = 0;
+  const hlPut = (k, v) => {
+    const sz = k.length + (v ? v.length : 0);
+    if (sz > HL_BUDGET / 8) return v;   // 单条太大不进缓存
+    while (hlSize + sz > HL_BUDGET && HL_CACHE.size) {
+      const [ok, ov] = HL_CACHE.entries().next().value;
+      HL_CACHE.delete(ok); hlSize -= ok.length + (ov ? ov.length : 0);
+    }
+    HL_CACHE.set(k, v); hlSize += sz; return v;
+  };
   const sameAttrs = (a, b) => {
     const x = a.attributes, y = b.attributes;
     if (x.length !== y.length) return false;
@@ -111,6 +121,17 @@
     try { v = H.highlight(text, { language: lang, ignoreIllegals: true }).value; } catch {}
     return hlPut(k, v);
   }
+  // 正在长的代码块：前缀每多一行就换一次，旧前缀再也用不上 —— 只占一个槽，不进 HL_CACHE
+  let openHl = { k: "", v: null };
+  function hlOpen(H, lang, head) {
+    const k = lang + "\0" + head;
+    if (openHl.k !== k) {
+      let v = null;
+      try { v = H.highlight(head, { language: lang, ignoreIllegals: true }).value; } catch {}
+      openHl = { k, v };
+    }
+    return openHl.v;
+  }
   function quickEnhance(el, openLast) {
     if (el.querySelector("code[data-lang]:not(.hlq)")) {
       const H = window.hljs;
@@ -124,7 +145,7 @@
           let html;
           if (openLast && c === last) {
             const cut = text.lastIndexOf("\n"), head = cut < 0 ? "" : text.slice(0, cut);
-            const hh = head ? hlText(H, lang, head) : "";
+            const hh = head ? hlOpen(H, lang, head) : "";
             if (hh == null) continue;
             html = (head ? hh + "\n" : "") + esc(text.slice(cut + 1));
           } else html = hlText(H, lang, text);
