@@ -20,12 +20,16 @@
 
   function permRules(p) {
     const out = [];
-    for (const s of p.suggestions || []) {
-      if (s.type === "addRules") for (const r of s.rules || []) out.push(r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName);
+    for (const s of (Array.isArray(p?.suggestions) ? p.suggestions : [])) {
+      if (s && typeof s === "object" && s.type === "addRules") {
+        for (const r of (Array.isArray(s.rules) ? s.rules : [])) {
+          if (r && typeof r === "object" && r.toolName) out.push(r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName);
+        }
+      }
     }
     return out;
   }
-  const permSuggestsEdits = (p) => (p.suggestions || []).some((s) => s.type === "setMode" && s.mode === "acceptEdits");
+  const permSuggestsEdits = (p) => (Array.isArray(p?.suggestions) ? p.suggestions : []).some((s) => s && typeof s === "object" && s.type === "setMode" && s.mode === "acceptEdits");
 
   // 别叫 diffHtml：各段拼在同一个作用域里，16 段版本面板的 diffHtml(text) 会把它盖掉，
   // 权限卡上 Edit 的新内容就不显示了，人可能在看不到要写什么的情况下点了允许（审查 #49 P1-1）
@@ -60,15 +64,18 @@
       case "edit_file":
       case "replace_file_content":
         if (Array.isArray(i.edits) || Array.isArray(i.ReplacementChunks)) {
-          h = `<div class="perm-path">${esc(i.Path || i.TargetFile || i.AbsolutePath || i.file_path || i.path || "")}</div>` + ((i.edits || i.ReplacementChunks || []).slice(0, 8).map((e) => permDiffHtml(e.old_string ?? e.TargetContent ?? e.Target, e.new_string ?? e.ReplacementContent ?? e.Replacement)).join(""));
+          const chunks = (Array.isArray(i.edits) ? i.edits : i.ReplacementChunks).filter((e) => e && typeof e === "object");
+          h = `<div class="perm-path">${esc(i.Path || i.TargetFile || i.AbsolutePath || i.file_path || i.path || "")}</div>` + (chunks.slice(0, 8).map((e) => permDiffHtml(e.old_string ?? e.TargetContent ?? e.Target, e.new_string ?? e.ReplacementContent ?? e.Replacement)).join(""));
         } else {
           h = `<div class="perm-path">${esc(i.Path || i.TargetFile || i.AbsolutePath || i.file_path || i.path || "")}</div>` + permDiffHtml(i.Target ?? i.TargetContent ?? i.old_string, i.Replacement ?? i.ReplacementContent ?? i.new_string);
         }
         break;
       case "MultiEdit":
-      case "multi_replace_file_content":
-        h = `<div class="perm-path">${esc(i.Path || i.TargetFile || i.AbsolutePath || i.file_path || i.path || "")}</div>` + ((i.edits || i.ReplacementChunks || []).slice(0, 8).map((e) => permDiffHtml(e.old_string ?? e.TargetContent ?? e.Target, e.new_string ?? e.ReplacementContent ?? e.Replacement)).join(""));
+      case "multi_replace_file_content": {
+        const chunks = (Array.isArray(i.edits) ? i.edits : Array.isArray(i.ReplacementChunks) ? i.ReplacementChunks : []).filter((e) => e && typeof e === "object");
+        h = `<div class="perm-path">${esc(i.Path || i.TargetFile || i.AbsolutePath || i.file_path || i.path || "")}</div>` + (chunks.slice(0, 8).map((e) => permDiffHtml(e.old_string ?? e.TargetContent ?? e.Target, e.new_string ?? e.ReplacementContent ?? e.Replacement)).join(""));
         break;
+      }
       case "Write":
       case "write_file": {
         // 内容很大时网关只发了前一段（inputCut 里是原来的行数，195-B.4）
@@ -93,12 +100,14 @@
       case "UserConfig": {
         // 用户级配置的改动 + 之前的对话留下的后台进程（网关 userconf.mjs / leftover.mjs）
         const kindL = (k) => ({ added: t("新增"), changed: t("改动"), removed: t("删除"), transient: t("改过又改回") }[k] || "");
+        const changes = (Array.isArray(i.changes) ? i.changes : []).filter((c) => c && typeof c === "object");
+        const procs = (Array.isArray(i.procs) ? i.procs : []).filter((x) => x && typeof x === "object");
         h = (i.first ? `<div class="perm-sub">${t("首次检查：以下全局配置每轮都会生效，请确认是否由你本人添加（撤销会移入 ~/.ccapp-userconf/quarantine 备份）。")}</div>` : "")
-          + (i.changes || []).map((c) => c.kind === "more" ? `<div class="perm-path">${esc(c.rel)}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}` : `<div class="perm-path">${esc(kindL(c.kind))} ~/${esc(c.rel)}${c.during ? " · " + t("在一轮对话运行期间改的") : ""}${c.again ? " · " + t("撤销后又被改回来（第 {n} 次）", { n: c.again + 1 }) : ""}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}`).join("")
-          + ((i.procs || []).length ? `<div class="perm-sub">${t("之前的对话留下、还在后台运行的程序：")}</div><pre class="perm-cmd">${esc(i.procs.map((x) => `${x.pid}  ${x.kind === "unknown" ? "[" + t("来源不明") + "] " : ""}${x.cmd}`).join("\n"))}</pre>` : "");
+          + changes.map((c) => c.kind === "more" ? `<div class="perm-path">${esc(c.rel)}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}` : `<div class="perm-path">${esc(kindL(c.kind))} ~/${esc(c.rel)}${c.during ? " · " + t("在一轮对话运行期间改的") : ""}${c.again ? " · " + t("撤销后又被改回来（第 {n} 次）", { n: c.again + 1 }) : ""}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}`).join("")
+          + (procs.length ? `<div class="perm-sub">${t("之前的对话留下、还在后台运行的程序：")}</div><pre class="perm-cmd">${esc(procs.map((x) => `${x.pid}  ${x.kind === "unknown" ? "[" + t("来源不明") + "] " : ""}${x.cmd}`).join("\n"))}</pre>` : "");
         break;
       }
-      case "ProjectConfig": h = `<div class="perm-path">${esc(i.dir || "")}</div><pre class="perm-cmd">${esc((i.risks || []).join("\n"))}</pre>`; break;
+      case "ProjectConfig": h = `<div class="perm-path">${esc(i.dir || "")}</div><pre class="perm-cmd">${esc((Array.isArray(i.risks) ? i.risks : []).join("\n"))}</pre>`; break;
       case "WebSearch": h = `<pre class="perm-cmd">${esc(i.query || "")}</pre>`; break;
       case "ExitPlanMode":
       case "exit_plan_mode":
@@ -106,10 +115,10 @@
         break;
       case "AskUserQuestion":
       case "ask_question":
-        h = (i.questions || []).map((q, qi) => `
+        h = (Array.isArray(i.questions) ? i.questions : []).filter((q) => q && typeof q === "object").map((q, qi) => `
           <div class="perm-q" data-q="${qi}">
             <div class="perm-qt">${esc(q.question || "")}</div>
-            <div class="perm-opts">${(q.options || []).map((o) => {
+            <div class="perm-opts">${(Array.isArray(q.options) ? q.options : []).filter((o) => o != null).map((o) => {
               const lbl = typeof o === "string" ? o : (o?.label || "");
               const desc = typeof o === "object" && o?.description ? o.description : "";
               return `<label class="perm-opt"><input type="${(q.multiSelect || q.is_multi_select) ? "checkbox" : "radio"}" name="pq-${esc(p.id)}-${qi}" value="${esc(lbl)}">
@@ -322,9 +331,15 @@
     if (old && old.el && old.el.isConnected) return;      // 重放来的重复事件
     // 缺 input 的事件：preview、权限条、提问卡都会读 p.input.*，以前一处抛错就整张卡 busy 卡死（0.6.9 审计 196-前端注入.1）
     if (!ev.input || typeof ev.input !== "object" || Array.isArray(ev.input)) ev = Object.assign({}, ev, { input: {} });
-    const it = { p: ev, runId: ev.runId, el: null, done: false, form: old && old.form };
+    // 先成功建卡再入 PERMS：畸形输入导致建卡失败时，绝不在 PERMS 里留下 {done:false, el:null} 僵尸项引发级联崩溃和死锁
+    let el;
+    try { el = PermCard(ev, ev.runId); }
+    catch {
+      const safeEv = Object.assign({}, ev, { input: {}, suggestions: [] });
+      try { el = PermCard(safeEv, ev.runId); ev = safeEv; } catch { return; }
+    }
+    const it = { p: ev, runId: ev.runId, el, done: false, form: old && old.form };
     PERMS.set(ev.id, it);
-    it.el = PermCard(ev, ev.runId);
     if (it.form) permFormRestore(it.el, it.form);
     const keep = () => { it.form = permFormRead(it.el); };
     it.el.addEventListener("input", keep); it.el.addEventListener("change", keep);
@@ -525,7 +540,7 @@
         <button class="pb-view">${t("查看")}</button>
       </div>
       ${list.length > 1 ? `<div class="pb-more">${t("还有 {n} 项", { n: list.length - 1 })}
-        ${list.every(simple) ? `<button class="pb-all">${t("全部允许")}</button>` : ""}</div>` : ""}`;
+        ${list.every(simple) ? `<button class="pb-all" data-ids="${esc(JSON.stringify(list.map((x) => String(x.p.id))))}">${t("全部允许")}</button>` : ""}</div>` : ""}`;
     setStatus(t("等你确认…"), "warn");
     permWaiting = true;
   }
@@ -555,7 +570,15 @@
     }
     // 只放条上显示的那一张：渲染后列表变了（新来一张排到前面）也不会顺手放掉没看到的卡
     if (b.classList.contains("pb-allow")) { const it = list.find((x) => String(x.p.id) === b.dataset.id); return it ? permAnswer(it.p.id, { behavior: "allow" }) : renderPermBar(); }
-    if (b.classList.contains("pb-all")) list.forEach((it) => permAnswer(it.p.id, { behavior: "allow" }));
+    // 只放渲染时快照里且仍通过 simple() 复检的卡，防止毫秒级并发窗口静默放行新到的敏感操作或命令
+    if (b.classList.contains("pb-all")) {
+      let allowIds = null;
+      try { const a = JSON.parse(b.dataset.ids || "[]"); if (Array.isArray(a)) allowIds = new Set(a.map(String)); } catch {}
+      if (!allowIds || !allowIds.size) return renderPermBar();
+      const targets = list.filter((it) => allowIds.has(String(it.p.id)) && simple(it));
+      if (!targets.length) return renderPermBar();
+      targets.forEach((it) => permAnswer(it.p.id, { behavior: "allow" }));
+    }
   });
 
   // 顶栏（输入框下）的权限标签：点开切模式，对应官方 TUI 的 Shift+Tab

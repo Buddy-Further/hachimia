@@ -306,7 +306,7 @@
       // 没有对应构建时说明原因，并给「检查更新」：索引可能还没拉到（0.6.10 审计 195-I.7）
       if (c.state === "outdated" && !c.available) desc += '<div class="tiny warn">' + t("工具包更新过，组件库里暂时没有适配当前工具包的版本；先更新工具包，或点「检查更新」重新拉一次清单。") + "</div>";
       if (miss.length && c.state !== "ok") desc += '<div class="tiny warn">' + t("要先装：{names}", { names: listOf(miss) }) + "</div>";
-      if (webUrl(c.homepage) && c.state !== "ok") desc += '<div class="tiny"><a class="weblink" href="' + esc(c.homepage) + '">' + esc(c.homepage) + "</a></div>";
+      if (webUrl(c.homepage) && c.state !== "ok") desc += '<div class="tiny"><a class="weblink" href="' + esc(c.homepage) + '" target="_blank" rel="noopener noreferrer">' + esc(c.homepage) + "</a></div>";
       if (c.state === "ok" && c.bin.length) desc += '<div class="tiny">' + t("命令：") + " " + c.bin.map((b) => "<code>" + esc(b) + "</code>").join(" ") + "</div>";
       if (c.id === "gh" && c.state === "ok") desc += '<div class="gh-auth" id="gh-auth">' + ghAuth.html + "</div>";
       const used = (c.usedBy || []).map((d) => esc(pickLang(d.name) || d.id));
@@ -321,18 +321,18 @@
       let cbtn = "";
       if (c.state === "removing") cbtn = compRemovalHint();
       else if (c.unsupported && c.state !== "ok") cbtn = '<span class="muted">' + t("本机用不了") + "</span>";
-      else if (c.state === "absent" && c.available) cbtn = btn("install", c.id, ei("download") + MB(c.bytes)).replace("<button ", '<button class="btn sm ghost" ');
-      else if (c.state === "downloading" || c.state === "verifying") cbtn = btn("cancel", c.id, t("取消")).replace("<button ", '<button class="btn sm ghost" ');
+      else if (c.state === "absent" && c.available) cbtn = btn("install", c.id, ei("download") + MB(c.bytes)).replace("<button ", () => '<button class="btn sm ghost" ');
+      else if (c.state === "downloading" || c.state === "verifying") cbtn = btn("cancel", c.id, t("取消")).replace("<button ", () => '<button class="btn sm ghost" ');
       else if (c.state === "ok") {
         // 停用放最前
         const isOff = compOff.has(c.id);
-        cbtn = btn("toggle", c.id, isOff ? t("启用") : t("停用")).replace("<button ", `<button class="btn sm ghost" data-on="${isOff ? 1 : 0}" title="${esc(OFF_TIP())}" `);
-        cbtn += btn("remove", c.id, t("卸载")).replace("<button ", '<button class="btn sm ghost" ');
+        cbtn = btn("toggle", c.id, isOff ? t("启用") : t("停用")).replace("<button ", () => `<button class="btn sm ghost" data-on="${isOff ? 1 : 0}" title="${esc(OFF_TIP())}" `);
+        cbtn += btn("remove", c.id, t("卸载")).replace("<button ", () => '<button class="btn sm ghost" ');
       } else if (["update", "outdated", "damaged", "error"].includes(c.state)) {
-        if (c.available) cbtn += btn("install", c.id, ei("download") + (c.state === "update" ? t("更新") : t("重新安装"))).replace("<button ", '<button class="btn sm" ');
-        if (c.installedVersion) cbtn += btn("remove", c.id, t("卸载")).replace("<button ", '<button class="btn sm ghost" ');
+        if (c.available) cbtn += btn("install", c.id, ei("download") + (c.state === "update" ? t("更新") : t("重新安装"))).replace("<button ", () => '<button class="btn sm" ');
+        if (c.installedVersion) cbtn += btn("remove", c.id, t("卸载")).replace("<button ", () => '<button class="btn sm ghost" ');
         // 索引里没有对应构建时没有安装按钮，至少给个重新拉清单的入口（0.6.10 审计 195-I.7）
-        if (c.state === "outdated" && !c.available) cbtn += btn("reindex", c.id, t("检查更新")).replace("<button ", '<button class="btn sm ghost" ');
+        if (c.state === "outdated" && !c.available) cbtn += btn("reindex", c.id, t("检查更新")).replace("<button ", () => '<button class="btn sm ghost" ');
       }
       const live = c.id === "gh" && c.state === "ok" ? desc.slice(desc.indexOf('<div class="gh-auth"')) : "";
       const more = (live ? desc.slice(0, desc.length - live.length) : desc) + '<div class="it-meta">' + meta + "</div>";
@@ -341,8 +341,8 @@
         <div class="cc-top"><span class="icobox" style="--c:${cc}">${ei(ci)}</span><div class="grow"><b>${name}</b><div class="mono muted">${esc(ver || "")}${ver ? " · " : ""}${MB(c.state === "ok" ? c.installed : c.bytes)}</div></div>${c.verified ? `<span class="vmark" title="${esc(t("真机验证过"))}">${ei("shield")}</span>` : ""}</div>
         ${warn}${bar}${live}<div class="it-more">${more}</div>
         <div class="cc-foot">${sdot(dotSt, dotL)}<span class="cc-btns">${cbtn}</span></div></div>`)
-        .replace(" data-c=\"install\"", " data-c=\"install\"" + (c.verified ? "" : " data-unverified=\"1\"") + (miss.length ? " disabled" : ""))
-        .replace(" data-c=\"remove\"", " data-c=\"remove\"" + (used.length ? ' data-usedby="' + listOf(used) + '"' : ""));
+        .replace(" data-c=\"install\"", () => " data-c=\"install\"" + (c.verified ? "" : " data-unverified=\"1\"") + (miss.length ? " disabled" : ""))
+        .replace(" data-c=\"remove\"", () => " data-c=\"remove\"" + (used.length ? ' data-usedby="' + listOf(used) + '"' : ""));
     }).join("");
     const next = (r.allowUnsigned ? '<div class="tiny err">' + esc(t("组件签名检查已关闭（网关带了测试开关启动）")) + "</div>" : "") +
       (html || '<div class="tiny">' + (r.indexError ? t("组件清单取不到：{msg}", { msg: esc(r.indexError) }) : t("暂时没有可装的组件。")) + "</div>") +
@@ -798,11 +798,24 @@
       $("safe-off").onclick = () => setSafe(false);
     } else if (!on && bar) bar.remove();
   }
+  let safeSeq = 0;
   async function setSafe(on) {
-    const r = await post("/api/safe-mode", { on }).catch((e) => ({ ok: false, message: e.message }));
-    if (!r.ok) { paintSafeMode(!on); return toast(r.message || "", true); }   // 没切成：开关拨回去（审查 D-05）
-    paintSafeMode(r.safeMode);
-    toast(r.safeMode ? t("已进入安全模式，下一条消息生效") : t("已退出安全模式，下一条消息生效"));
+    const my = ++safeSeq;
+    $("safe-mode").disabled = true;
+    try {
+      const r = await post("/api/safe-mode", { on }).catch((e) => ({ ok: false, message: e.message }));
+      if (my !== safeSeq) return;
+      if (!r.ok) { paintSafeMode(!!state.safeMode); return toast(r.message || "", true); }   // 没切成：开关拨回去（审查 D-05）
+      state.safeMode = !!r.safeMode;
+      paintSafeMode(state.safeMode);
+      if (typeof setPermChip === "function") {
+        const wantMode = srv.run?.permMode || (state.safeMode ? "default" : state.settings?.permissionMode);
+        if (wantMode) setPermChip(wantMode);
+      }
+      toast(state.safeMode ? t("已进入安全模式，下一条消息生效") : t("已退出安全模式，下一条消息生效"));
+    } finally {
+      if (my === safeSeq) $("safe-mode").disabled = false;
+    }
   }
   $("safe-mode").addEventListener("change", (e) => setSafe(e.target.checked));
   $("upd-log").addEventListener("click", () => { closeSettings(); openPage("changelog"); });

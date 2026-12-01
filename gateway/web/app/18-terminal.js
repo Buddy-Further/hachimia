@@ -207,6 +207,13 @@
     });
   }
 
+  /** 幂等剥离括号粘贴控制序列（防嵌套序列如 \x1b[2\x1b[201~01~ 绕过单次正则，及系统原生粘贴绕过） */
+  function cleanTermPaste(s) {
+    let cur = String(s || ""), prev;
+    do { prev = cur; cur = cur.replace(/\x1b\[20[01]~/g, ""); } while (cur !== prev);
+    return cur;
+  }
+
   function mountTerm(id) {
     const el = document.createElement("div");
     el.className = "term-screen";
@@ -218,9 +225,18 @@
       // claude 打的 OSC 8 超链接（登录授权页等）：交给系统浏览器，别在 WebView 里开
       linkHandler: { activate: (e, uri) => openExternal(uri), allowNonHttpProtocols: false },
     });
+    if (typeof xt.paste === "function") { const rawPaste = xt.paste.bind(xt); xt.paste = (data) => rawPaste(cleanTermPaste(data)); }
     const fit = new window.FitAddon.FitAddon();
     xt.loadAddon(fit);
     xt.open(el);
+    // 系统键盘粘贴 / 长按粘贴 / Ctrl+Shift+V 同样走幂等过滤，防括号粘贴逃逸执行命令
+    el.addEventListener("paste", (e) => {
+      const text = e.clipboardData?.getData("text/plain");
+      if (text == null) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (text) xt.paste(text);
+    }, true);
     const a = { id, el, xt, fit, es: null, ro: null, q: "", sending: Promise.resolve(), timer: 0, cols: 0, rows: 0,
       pendingOut: "", outTimer: 0 };
     TERM.inst.set(id, a);
@@ -557,8 +573,8 @@
       try { s = await navigator.clipboard.readText(); } catch {}
       if (gen !== TERM.gen || !termCurrent(a) || termCovered()) return;
       if (!s) s = prompt(t("粘贴到终端：")) || "";
-      // 剪贴板里自带的括号粘贴结束标记会提前结束粘贴，后面的内容被 shell 当命令执行（199-4.02）：去掉
-      if (s) a.xt.paste(s.replace(/\x1b\[20[01]~/g, ""));
+      // 剪贴板里自带的括号粘贴结束标记会提前结束粘贴，后面的内容被 shell 当命令执行（199-4.02）：幂等去掉
+      if (s) a.xt.paste(cleanTermPaste(s));
       return a.xt.focus();
     }
     // 方向键在应用光标模式（vim、less…）下要换成 ESC O x

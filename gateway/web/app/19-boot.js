@@ -581,7 +581,8 @@
     // 本地不知道用哪条，就问网关「最近真正跑过哪条会话」—— 总比默默开个新会话强；
     // 用户在 /api/status 回来之前已经自己点了新对话 / 打开过会话，就不接（FIND-003，规则见 04 的 adoptLastSession）
     adoptLastSession(state.serverStatus?.lastSessionId);
-    connectBus(false);                   // hello 到了就会去取历史 / 接上正在跑的那一轮
+    // 等 refreshStatus 期间用户若已主动切会话或回前台建了 SSE，绝不能再强拆重连
+    if (!es) connectBus(false);                   // hello 到了就会去取历史 / 接上正在跑的那一轮
 
     await Promise.all([loadSettings(), loadCaps(), loadSessions()]);
     // 启动时网关没起来 / 接口闪断：loadSettings 自己把错吞了，基础设置会长期停在默认值。

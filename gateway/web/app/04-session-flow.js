@@ -292,7 +292,7 @@
     statEl.textContent = statLast[view.sessionId] || "";   // 正在跑的话，补发的 run_start 会接着转成实时
     pickViewRun();                     // 换了会话：「本会话在不在跑」要重新算
     if (typeof setPermChip === "function") {
-      const wantMode = srv.run?.permMode || (state?.settings?.safeMode ? "default" : state?.settings?.permissionMode);
+      const wantMode = srv.run?.permMode || ((state?.safeMode || state?.settings?.safeMode) ? "default" : state?.settings?.permissionMode);
       if (wantMode) setPermChip(wantMode);
     }
     if (typeof syncCtxPhase === "function") syncCtxPhase();
@@ -340,7 +340,6 @@
     view.pendNav = null;      // 用户明确打开某一页：上一次在途的锚点 / 续读意图不再适用
     resetView(id);
     if (!id) showWelcome();   // 新会话当场画首屏，不等重连回来——中间空着那一下就是闪
-    showFailNote(id);         // 切走期间它在后台失败了：回到这个会话时把网关层的报错补在最新处（FIND-006）
     view.jumpQ = id && jumpQ ? jumpQ : "";   // 从搜索结果点进来：历史加载完后跳到命中的那条
     view.jumpPages = 0;
     view.anchor = id && anchor ? anchor : "";
@@ -1216,6 +1215,13 @@
           refreshPlanActs();
           return;
         }
+        // 空闲态 ACP 按会话推送的 perm_mode（不带 runId，带 sessionId）：只更新对应会话，绝不覆盖全局默认与其他会话轮次
+        if (ev.sessionId) {
+          for (const r of srv.runs || []) if (r && r.sessionId === ev.sessionId) r.permMode = ev.mode;
+          if (typeof view !== "undefined" && view.sessionId === ev.sessionId) setPermChip(ev.mode);
+          refreshPlanActs();
+          return;
+        }
         state.settings.permissionMode = ev.mode;
         setPermChip(ev.mode);
         if ($("set-perm")) $("set-perm").value = ev.mode;
@@ -1388,6 +1394,8 @@
     if (sid) loadOlder(true);
     else if (!adopted && !(ev.run && keepRuns.has(ev.run.id))) showWelcome();
     renderInterrupted(ev.interrupted);   // resetView 清掉了 liveEl，重挂一次
+    // 后台失败提示（FIND-006）放到 onHello resetView 之后挂载，防止刚挂上就被 onHello 抹空
+    if (sid && typeof showFailNote === "function") showFailNote(sid);
     calmStatus(t("已连接"));
   }
   /** 「已连接」「就绪」这类平静的状态：本会话在生成、等确认、有后台任务或别会话在跑时，不许把更具体的状态盖掉（审查 #51 第4项） */
@@ -1408,10 +1416,26 @@
   // 更早的内容重开会话时照样从会话记录读回来；用户正在往上翻就不动，免得脚下被抽走
   const LIVE_MAX = 80;
   function trimLive() {
-    if (!stick) return;
+    // 窗口式看历史（view.next != null）时 #live 藏在后面，不能裁掉刚落盘的边界消息导致向下滚动断层
+    if (!stick || view.next != null) return;
     const done = [...liveEl.children].filter((el) => el.classList.contains("msg") && el.dataset.done);
     if (done.length <= LIVE_MAX) return;
-    for (const m of done.slice(0, done.length - LIVE_MAX)) { dropCards(m); m.remove(); }
+    const drop = done.slice(0, done.length - LIVE_MAX);
+    const removedRuns = new Set();
+    for (const m of drop) {
+      if (m.dataset.run) removedRuns.add(m.dataset.run);
+      dropCards(m); m.remove();
+    }
+    // 已被完全裁离 #live 且已收尾的旧轮次一并从 runViews/view.runIds 清理，防止长会话 Map 无限涨
+    if (removedRuns.size) {
+      const aliveRuns = new Set();
+      for (const el of liveEl.children) if (el.dataset?.run) aliveRuns.add(el.dataset.run);
+      for (const rid of removedRuns) {
+        if (aliveRuns.has(rid)) continue;
+        const rv = runViews.get(rid);
+        if (rv && !rv.av) { runViews.delete(rid); view.runIds.delete(rid); }
+      }
+    }
   }
   function onRunEnd(ev) {
     // retired：答完了、只剩后台任务，用户点了停止 / 立即发送把它整轮结束——回答是完整的，不算中断
@@ -1552,7 +1576,7 @@
     if (s.maxParallel) srv.max = s.maxParallel;
     pickViewRun();
     if (typeof setPermChip === "function") {
-      const wantMode = srv.run?.permMode || (state?.settings?.safeMode ? "default" : state?.settings?.permissionMode);
+      const wantMode = srv.run?.permMode || ((state?.safeMode || state?.settings?.safeMode) ? "default" : state?.settings?.permissionMode);
       if (wantMode) setPermChip(wantMode);   // 这一轮实际在用的模式，以网关为准（安全通告 GHSA-2w6p）；切离覆盖会话时恢复默认（P1-34）
     }
     refreshPlanActs();

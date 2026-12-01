@@ -201,17 +201,68 @@
   // 大附件（超过 BIG_ATT）不写成 @路径（claude 会整份读进上下文），写成「[附件：路径 · 大小，…]」只给路径，
   // 气泡里照样画成文件卡片（不出缩略图）
   //   认准后面那段固定文字（05-composer.js attRef），路径按最短匹配取：文件名里带「 · 」「]」也不截错
+  //   保留 BIG_REF 词典标记供 i18n/scan 校对；实际解析改为从末尾线性逆向扫描（O(N)），根治回溯正则 O(2^N) ReDoS
   const BIG_REF = tk("\\[附件：(\\/[^\\n]+?) · [^\\n·，\\]]+，文件较大没有直接读入，需要时按路径读取\\]");
-  // 文件名带空白时发送端写成 @"…"（05-composer.js attAt）：这里也要当成一条引用拆出来，
-  // 否则气泡里会露出一串 @路径，文件卡片也没有（0.6.9 审计 195-D.2）
-  const AT_REF = '@"(?:[^"\\\\]|\\\\.)*"';
-  const REF1 = "(?:" + AT_REF + "|@\\/\\S+|" + BIG_REF + ")", REF_TAIL = new RegExp(REF1 + "(?:\\s+" + REF1 + ")*\\s*$");
+  const BIG_HEAD = tk("[附件：") + "/", BIG_TAIL = tk("，文件较大没有直接读入，需要时按路径读取]");   // 与 05-composer.js attRef 同一对词条
+  const isWs = (ch) => ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f" || ch === "\v" || /\s/.test(ch);
   function splitRefs(text) {
-    const m = REF_TAIL.exec(text || "");
-    if (!m) return [text, []];
-    const refs = [...m[0].matchAll(new RegExp(REF1, "g"))].map(([r, big]) =>
-      big ? { p: big, big: true } : r.startsWith('@"') ? { p: r.slice(2, -1).replace(/\\(\\|"|n|r|t)/g, (_, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c)) } : { p: r.slice(1) });
-    return [text.slice(0, m.index).trimEnd(), refs];
+    const s = String(text || "");
+    let end = s.length;
+    while (end > 0 && isWs(s[end - 1])) end--;
+    if (!end) return [text, []];
+    const refs = [];
+    let best = s.length;
+    const bsBefore = (idx) => { let k = 0; for (let i = idx - 1; i >= 0 && s[i] === "\\"; i--) k++; return k; };
+    while (end > 0) {
+      let cut = -1, item = null;
+      // 1) 大附件：[附件：/路径 · 大小，文件较大没有直接读入，需要时按路径读取]
+      if (s[end - 1] === "]" && end >= BIG_HEAD.length + BIG_TAIL.length + 4 && s.slice(end - BIG_TAIL.length, end) === BIG_TAIL) {
+        const sizeEnd = end - BIG_TAIL.length;
+        const lineStart = s.lastIndexOf("\n", sizeEnd - 1) + 1;
+        const sep = s.lastIndexOf(" · ", sizeEnd - 1);
+        if (sep >= lineStart + BIG_HEAD.length) {
+          const sizePart = s.slice(sep + 3, sizeEnd);
+          if (sizePart.length && !/[\n·，\]]/.test(sizePart)) {
+            const headPos = s.lastIndexOf(BIG_HEAD, sep - 1);
+            if (headPos >= lineStart) {
+              cut = headPos;
+              item = { p: s.slice(headPos + BIG_HEAD.length - 1, sep), big: true };
+            }
+          }
+        }
+      }
+      // 2) 带引号的路径：@"..."（处理 \" \\ \n \r \t 转义）
+      if (!item && s[end - 1] === '"' && bsBefore(end - 1) % 2 === 0) {
+        for (let j = end - 2; j >= 1; j--) {
+          if (s[j] === '"' && bsBefore(j) % 2 === 0) {
+            if (s[j - 1] === "@") {
+              cut = j - 1;
+              item = { p: s.slice(j + 1, end - 1).replace(/\\(\\|"|n|r|t)/g, (_, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c)) };
+            }
+            break;
+          }
+        }
+      }
+      // 3) 裸 @/路径（不含空白）：和原正则 @\/\S+ 一样取这段里最左边的 @/（路径里再带 @/ 也整段算一个路径）
+      if (!item) {
+        let ws = end;
+        while (ws > 0 && !isWs(s[ws - 1])) ws--;
+        const at = s.indexOf("@/", ws);
+        if (at >= ws && at + 2 < end) {
+          cut = at;
+          item = { p: s.slice(at + 1, end) };
+        }
+      }
+      if (!item) break;
+      refs.push(item);
+      best = cut;
+      if (cut === 0 || !isWs(s[cut - 1])) break;
+      end = cut;
+      while (end > 0 && isWs(s[end - 1])) end--;
+    }
+    if (!refs.length) return [text, []];
+    refs.reverse();
+    return [s.slice(0, best).trimEnd(), refs];
   }
   function refsHtml(refs) {
     const FILE = '<svg class="ui-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';

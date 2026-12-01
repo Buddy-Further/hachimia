@@ -6,10 +6,23 @@
   //     · 改动来了不重画正在看的那一页，只亮「刷新」（滚着的时候内容一换，体感就是冻住）
   //     · 审阅栏一帧最多画一次、内容没变不写 DOM（打开 760 步历史时会连着来几百次改动）
   //   设置里能关（uiGet("reviewBar") === "off"）：关了不显示也不记录。
-  const RV_MAX_LINES = 1500, RV_CAP = 120000;
+  const RV_MAX_LINES = 1500, RV_CAP = 120000, RV_TOTAL_CAP = 2 * 1024 * 1024;
   const RV_EDIT_RE = /^(?:Write|Edit|MultiEdit|NotebookEdit|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|write file|edit file|replace file)$/i;
-  const RV = { files: new Map(), byTool: new Map(), sheet: null, active: "", seq: 0, barKey: "", tabsKey: "", queued: false };
+  const RV = { files: new Map(), byTool: new Map(), sheet: null, active: "", seq: 0, barKey: "", tabsKey: "", queued: false, chars: 0 };
   const reviewOn = () => uiGet("reviewBar") !== "off";
+  const rvPairsChars = (ps) => (Array.isArray(ps) ? ps.reduce((n, p) => n + (p[0]?.length || 0) + (p[1]?.length || 0), 0) : 0);
+  function rvTrimBudget(keepPath) {
+    if (RV.chars <= RV_TOTAL_CAP) return;
+    for (const [p, rec] of RV.files) {
+      if (p === keepPath) continue;
+      for (const op of rec.values()) {
+        if (!op.pairs || !op.pairs.length) continue;
+        RV.chars = Math.max(0, RV.chars - rvPairsChars(op.pairs));
+        op.pairs = [];
+        if (RV.chars <= RV_TOTAL_CAP) return;
+      }
+    }
+  }
 
   /** 工具调用 → { path, pairs: [[旧, 新, 起始行]] }；认不出、路径可疑的返回 null（路径要进 data-path 属性） */
   function reviewEditOf(name, input) {
@@ -64,6 +77,8 @@
   function reviewDropOp(id) {
     const old = RV.byTool.get(id), rec = old && RV.files.get(old);
     if (!rec) return;
+    const prev = rec.get(id);
+    if (prev) RV.chars = Math.max(0, RV.chars - rvPairsChars(prev.pairs));
     rec.delete(id);
     if (!rec.size) RV.files.delete(old);
   }
@@ -80,17 +95,25 @@
     const key = id || "_" + rec.size;
     const prev = rec.get(key), r = id ? TOOL_RESULTS.get(id) : null;
     const ok = r ? !!(r.ok && !r.cancelled) : prev ? prev.ok : true;
-    rec.set(key, { pairs: ed.pairs, ok });
+    if (prev) RV.chars = Math.max(0, RV.chars - rvPairsChars(prev.pairs));
+    const pairs = ok === false ? [] : ed.pairs;
+    RV.chars += rvPairsChars(pairs);
+    rec.set(key, { pairs, ok });
     if (id) RV.byTool.set(id, ed.path);
+    rvTrimBudget(RV.active || ed.path);
     queueReviewBar();
     reviewSheetChanged(ed.path);
   }
 
-  /** 工具结果回来（02c 的 toolResult）：失败 / 取消的改动不算 */
+  /** 工具结果回来（02c 的 toolResult）：失败 / 取消的改动不算，同时释放暂存正文 */
   function reviewNoteResult(id, ok, cancelled) {
     const p = id && RV.byTool.get(id), op = p && RV.files.get(p)?.get(id);
     if (!op) return;
     const v = !!(ok && !cancelled);
+    if (!v && op.pairs && op.pairs.length) {
+      RV.chars = Math.max(0, RV.chars - rvPairsChars(op.pairs));
+      op.pairs = [];
+    }
     if (op.ok === v) return;
     op.ok = v;
     queueReviewBar();
@@ -102,6 +125,7 @@
     closeReview();
     RV.files.clear();
     RV.byTool.clear();
+    RV.chars = 0;
     RV.barKey = "\u0000";
     renderReviewBar();
   }

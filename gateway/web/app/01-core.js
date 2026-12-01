@@ -802,6 +802,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   // file:// 网址 → 本机路径：模型常把路径包成 [路径](file:///…)，原样显示点不开。传进来的是转义过的文本；
   // %xx 先解码，解出引号、尖括号、控制字符的不认（要进 data-path 属性），返回转义好的路径或 null
   const fileUrlPath = (u) => {
+    if (!u || String(u).includes("\u0000")) return null;
     let p = u.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
     try { p = decodeURIComponent(p); } catch { return null; }
     return /^\/[^/]/.test(p) && !/["'<>&`\u0000-\u001f]/.test(p) ? esc(p.replace(/:\d+(?::\d+)?$/, "")) : null;
@@ -859,24 +860,25 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     const mathRaw = (x) => String(x).replace(/\u0001(\d+)\u0001/g, (_, n) => maths[n].raw);
     const mathSpan = (m) => `<span class="math" data-tex="${esc(m.tex)}">${esc(m.raw)}</span>`;
     let out = esc(s)
-      // 图片：只有调用方给了解析函数（查看器预览按文件所在目录解析相对路径）才渲染；聊天里不认
-      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (all, alt, u) =>
-        { if (!mdImg) return all;
-          const r = mdImg(mathRaw(u).replace(/&amp;/g, "&"));
-          if (typeof r === "object") return hold(`<button type="button" class="md-img-ext" data-src="${esc(r.src)}" data-alt="${mathPlain(alt)}">${esc(r.label)}</button>`);
-          const src = safeImgSrc(r);
-          return src ? hold(`<img class="md-img" src="${esc(src)}" alt="${mathPlain(alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`) : all; })
+      // 代码片段先于图片/链接占位：避免行内代码里的 `![alt](x.png)` 被当成真实图片，也避免 \u0000 占位符落进属性里破坏边界
       .replace(/`([^`\n]+)`/g, (_, c) => {
         const m = c.match(/^((?:\/storage|\/sdcard|\/data|\/mnt)(?:\/[^\n]*?))(:\d+(?::\d+)?)?$/);
         const w = !m && wroteOf(c);
         return hold(m ? `<code>${pathLink(m[1], m[2], c)}</code>` : w ? `<code>${pathLink(w, "", c)}</code>` : `<code>${c}</code>`);
       })
-      // 链接里的路径按完整括号配平来取（0.6.9 审计 195-C.1），%xx 解码后进 data-path；
+      // 图片：只有调用方给了解析函数（查看器预览按文件所在目录解析相对路径）才渲染；聊天里不认
+      .replace(/!\[([^\]]*)\]\(([^)\s\u0000]+)\)/g, (all, alt, u) =>
+        { if (!mdImg) return all;
+          const r = mdImg(mathRaw(u).replace(/&amp;/g, "&"));
+          if (typeof r === "object") return hold(`<button type="button" class="md-img-ext" data-src="${esc(r.src)}" data-alt="${mathPlain(alt).replace(/\u0000/g, "")}">${esc(r.label)}</button>`);
+          const src = safeImgSrc(r);
+          return src ? hold(`<img class="md-img" src="${esc(src)}" alt="${mathPlain(alt).replace(/\u0000/g, "")}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`) : all; })
+      // 链接里的路径按完整括号配平来取（0.6.9 审计 195-C.1），%xx 解码后进 data-path；禁止 \u0000 进 URL 破坏 href/data-path 属性边界
       // 带空格/括号的路径用 Markdown 的尖括号写法：[说明](</sdcard/My Files/a.pdf>)
-      .replace(/\[([^\]]+)\]\(&lt;(\/[^\n]*?)&gt;\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
-      .replace(/\[([^\]]+)\]\((\/(?:[^()\s]|\([^()\s]*\))+)\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
-      .replace(/\[([^\]]+)\]\(file:\/\/(\/(?:[^()\s]|\([^()\s]*\))+)\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
-      .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)/g, (_, l, u) => hold(`<a class="weblink" href="${mathPlain(u)}" target="_blank" rel="noopener">${l}</a>`))
+      .replace(/\[([^\]]+)\]\(&lt;(\/[^\n\u0000]*?)&gt;\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
+      .replace(/\[([^\]]+)\]\((\/(?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
+      .replace(/\[([^\]]+)\]\(file:\/\/(\/(?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
+      .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (_, l, u) => hold(`<a class="weblink" href="${mathPlain(u)}" target="_blank" rel="noopener">${l}</a>`))
       // 裸网址也能点（本机开发服务 http://127.0.0.1:端口 最常见）；句末标点不算
       .replace(/https?:\/\/[^\s<>"'`）)】」，。；、\u0000]+/g, (u) => {
         // 结尾的 * 也不算：**http://…** 这种加粗包着的网址，不然 ** 会进链接、点开 404
@@ -953,7 +955,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
         const cells = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
         let html = '<div class="tbl-wrap"><table>';
         tblRows.forEach((row, i) => {
-          if (/^\s*\|?[\s:|-]+\|?\s*$/.test(row) && i === 1) return;   // 分隔行
+          if (i === 1 && /^[\s:|-]+$/.test(row)) return;   // 分隔行（先判 i === 1 且无重叠量词，避免长空格行 O(N²) 回溯）
           const tag = i === 0 ? "th" : "td";
           html += "<tr>" + cells(row).map((c) => `<${tag}>${inlineMd(c)}</${tag}>`).join("") + "</tr>";
         });

@@ -667,19 +667,23 @@
   function memOut(cls, text) { const o = $("mem-result"); o.className = "prov-state " + cls; o.textContent = text; }
   const GB = (b) => (b / 1073741824).toFixed(1) + "G";
   let memSeq = 0;
-  async function saveMem(patch) {
+  function saveMem(patch) {
     const n = ++memSeq;
-    // 与 saveSettings 共用 saveGen/savePending 守卫，防并发 refreshSettings 把刚改的内存管家设置盖回旧快照（P2-30）
+    // 串入 saveQ：既防与 saveSettings 并发互盖，也防 refreshSettings 看到 savePending>0 却拿到已兑现 saveQ 形成微任务请求风暴
     saveGen++; savePending++;
-    let r;
-    try { r = await api("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ memGuard: patch }) }); }
-    catch (e) { if (n !== memSeq) e.stale = true; throw e; }
-    finally { savePending--; }
-    // 连着存了两次、回执倒着到：只认最后一次的，旧的那份别把界面退回去（审查 #52 S2-04）
-    if (n !== memSeq) return r;
-    if (r && r.settings) state.settings.memGuard = r.settings.memGuard;
-    fillMem();
-    return r;
+    const run = async () => {
+      let r;
+      try { r = await api("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ memGuard: patch }) }); }
+      catch (e) { if (n !== memSeq) e.stale = true; throw e; }
+      // 连着存了两次、回执倒着到：只认最后一次的，旧的那份别把界面退回去（审查 #52 S2-04）
+      if (n !== memSeq) return r;
+      if (r && r.settings) state.settings.memGuard = r.settings.memGuard;
+      fillMem();
+      return r;
+    };
+    const p = saveQ.then(run, run);
+    saveQ = p.catch(() => {}).finally(() => { savePending--; });
+    return p;
   }
   $("mem-on").addEventListener("change", async (e) => {
     const on = e.target.checked;

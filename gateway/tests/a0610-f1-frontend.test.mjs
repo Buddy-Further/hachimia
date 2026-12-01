@@ -200,7 +200,8 @@ test("底部确认条：单张敏感卡带风险说明给「允许」，配置�
   assert.equal(quick(P("AskUserQuestion")), false);
   // 条上要有卡片同一句风险说明；「全部允许」仍按 simple（不含敏感卡）
   assert.ok(src03.includes('quick(list[0]) ? `<b>${t("敏感操作")}</b> ${esc(permGuardWhat(f.guard, f.input))}`'));
-  assert.ok(src03.includes('${list.every(simple) ? `<button class="pb-all">'));
+  // 「全部允许」带上渲染时的卡号快照（波次 2：点击时只放快照里且仍 simple 的卡）
+  assert.ok(src03.includes('${list.every(simple) ? `<button class="pb-all" data-ids="'));
 });
 
 test("复制失败不再假报成功（两处调用点都看返回值）", () => {

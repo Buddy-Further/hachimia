@@ -129,6 +129,10 @@
   /** 收着的子代理过程里的一步：只记数据，不建 DOM。子代理正在跑时每一步都会来，十几个子代理各几百步，
    *  全建成卡片就是几千个节点常驻页面（展开过程时才 realize 成真卡片，见 ToolBlock 的 openSub）。
    *  孙代理的步骤挂在它下面同样记着；结果、汇报、状态都按调用顺序存，展开时原样重放 */
+  // 折叠子代理步骤缓存封顶：单条结果正文最多留 64K 字符，避免长会话几百个折叠子步撑爆堆内存。
+  // 重放队列本身不截：里面的 "sub" 是子步骤（截掉就丢步骤，子卡还留在 TOOL_CARDS 里 dispose 不到，反而泄漏），
+  // "result" 截掉卡会一直转圈；连续的同类增量本来就合并成一条，长度只随真实步骤数涨
+  const LAZY_TEXT_CAP = 65536;
   function LazyCard(id, name, input, live) {
     const calls = [];
     const dName = displayToolName(name, input);
@@ -137,6 +141,10 @@
     for (const k of ["result", "update", "subText", "subProgress", "subDone", "subResume", "stop", "fail", "finish", "subLazy"]) {
       c[k] = (...a) => {
         if (c.disposed) return;
+        if ((k === "result" || k === "subText") && typeof a[k === "result" ? 1 : 0] === "string") {
+          const idx = k === "result" ? 1 : 0;
+          if (a[idx].length > LAZY_TEXT_CAP) a = a.slice(), a[idx] = a[idx].slice(0, LAZY_TEXT_CAP) + "\n…";
+        }
         const prevUpd = k === "update" && calls[calls.length - 1]?.[0] === "update" ? calls[calls.length - 1][1]?.[0] : null;
         if (calls[calls.length - 1]?.[0] === k && ["update", "subText", "subProgress", "subLazy", "finish"].includes(k)) calls[calls.length - 1][1] = a;
         else calls.push([k, a]);
