@@ -408,12 +408,14 @@
       const b = k >= 1 ? "" : `blur(${Math.round(k * 4) / 2}px)`;
       if (b !== scrimBlur || drawerEl.style.backdropFilter !== b) { scrimBlur = b; drawerEl.style.backdropFilter = b; }
     };
-    const reset = () => { panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; scrimBlur = ""; };
+    let settleTimer = 0;
+    const reset = () => { clearTimeout(settleTimer); settleTimer = 0; panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; scrimBlur = ""; };
     // 手势开出来的侧栏把滑入动画关了（不然展开后再播一遍）；收起时还原，下次点菜单键照常有动画
     new MutationObserver(() => { if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); } })
       .observe(drawerEl, { attributes: true, attributeFilter: ["class"] });
     const zones = [chatEl, $("composer"), $("wl-below")].filter(Boolean);
     const onStart = (e) => {
+      clearTimeout(settleTimer); settleTimer = 0;
       g = null;
       if (e.touches.length !== 1 || !drawerEl.classList.contains("hidden") || !$("pages").classList.contains("hidden")) return;
       if ((window.CCLayout && CCLayout.docked()) || OV.top() || document.querySelector("#sheet:not(.hidden), #popup:not(.hidden)")) return;
@@ -465,7 +467,8 @@
         panel.style.transform = open ? "translateX(0)" : `translateX(${(rtl() ? 1 : -1) * s.w}px)`;
       }
       scrim(open ? 0.999 : 0);
-      setTimeout(() => { if (open) reset(); else closeDrawer(true); }, 190);
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => { settleTimer = 0; if (open) reset(); else closeDrawer(true); }, 190);
     };
     for (const z of zones) {
       z.addEventListener("touchstart", onStart, { passive: true });
@@ -484,6 +487,7 @@
       return false;
     };
     drawerEl.addEventListener("touchstart", (e) => {
+      clearTimeout(settleTimer); settleTimer = 0;
       c = null;
       if (e.touches.length !== 1 || drawerEl.classList.contains("hidden") || (window.CCLayout && CCLayout.docked()) || OV.top()) return;
       if (e.target.closest("textarea,input,select,.drawer-split") || String(getSelection() || "").length || hScrollableIn(e.target)) return;
@@ -518,7 +522,8 @@
       drawerEl.style.transition = "background-color .18s ease";
       panel.style.transform = shut ? `translateX(${(rtl() ? 1 : -1) * s.w}px)` : "translateX(0)";
       scrim(shut ? 0 : 0.999);
-      setTimeout(() => { if (shut) closeDrawer(true); else reset(); }, 190);
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => { settleTimer = 0; if (shut) closeDrawer(true); else reset(); }, 190);
     };
     drawerEl.addEventListener("touchend", endClose, { passive: true });
     drawerEl.addEventListener("touchcancel", endClose, { passive: true });
@@ -530,7 +535,7 @@
     const open = (id) => !$(id).classList.contains("hidden") && !$(id)._moLeave;   // 正在退场的不算开着，返回键往下一层走
     if (OV.back()) return true;     // 菜单、速览卡、弹层：关最上面那个
     const steps = [
-      ["lightbox", () => MO.hide($("lightbox"), "mo-out-fade")],
+      ["lightbox", closeLightbox],
       ["set-ov", setBack],             // 设置是模态（z90），盖在浮层与窗格上面：先关它（审查 V-01 / P1-40）
       ["popup", hidePopup],
       ["sheet", () => MO.hide($("sheet"), "mo-out-sheet")],

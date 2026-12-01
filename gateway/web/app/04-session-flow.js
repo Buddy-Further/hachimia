@@ -18,8 +18,13 @@
     if (ev.costUsd) bits.push("$" + ev.costUsd.toFixed(4));
     return bits.join(" · ");
   }
-  function statLive(runId) { statStop(); statRun = runId; statIv = setInterval(statPaint, 1000); statPaint(); }
+  function statLive(runId) { statStop(); statRun = runId; if (!document.hidden) statIv = setInterval(statPaint, 1000); statPaint(); }
   function statStop() { clearInterval(statIv); statIv = 0; statRun = null; }
+  document.addEventListener("visibilitychange", () => {
+    if (!statRun) return;
+    if (document.hidden) { clearInterval(statIv); statIv = 0; }
+    else { if (!statIv) statIv = setInterval(statPaint, 1000); statPaint(); }
+  });
   function statSave(sid, text) {
     if (!sid) return;
     delete statLast[sid];

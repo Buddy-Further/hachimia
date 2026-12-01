@@ -241,8 +241,8 @@
     const batch = () => busReplay && !(typeof busCatchup === "boolean" && busCatchup);
     const kick = () => { if (disposed) return; if (batch()) REPLAY_FLUSH.add(flushNow); if (!timer) timer = setTimeout(tick, STREAM_TICK); };
     function flushNow() { if (timer && el.isConnected) { shown = text.length; paint(ending); } }
-    // 释放链（dropCards）：流到一半切会话/换页，tick 不能继续在新会话里滚屏
-    function dispose() { if (disposed) return; disposed = true; if (timer) { clearTimeout(timer); timer = 0; } text = ""; shown = 0; CHAT_BLOCKS.delete(el); }
+    // 释放链（dropCards）：流到一半切会话/换页，tick 不能继续在新会话里滚屏，也不能残留进 REPLAY_FLUSH
+    function dispose() { if (disposed) return; disposed = true; if (timer) { clearTimeout(timer); timer = 0; } if (typeof REPLAY_FLUSH !== "undefined") REPLAY_FLUSH.delete(flushNow); text = ""; shown = 0; CHAT_BLOCKS.delete(el); }
     return trackChatBlock({
       kind: "text",
       append(t) { if (disposed) return; text += t; if (batch()) shown = text.length; kick(); },

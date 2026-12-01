@@ -2447,4 +2447,5 @@ window.I18N_DICT["es"] = {
   "统一步骤行结构（试用）": "Filas de pasos unificadas (prueba)",
   "步骤、步骤组、思考、子代理的行统一成「图标 · 内容 · 状态与箭头」，箭头放到最右；过程和正文之间加一条分割线。只改排布，不换皮肤和颜色": "Los pasos, grupos de pasos, pensamientos y subagentes comparten el formato «icono · contenido · estado y flecha», con la flecha al extremo, y se añade una línea entre el proceso y la respuesta. Solo cambia la disposición; aspecto y colores se mantienen",
   "指令": "Comandos",
+  "这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。": "Este documento es demasiado grande al expandirse. Cambia a «Diseño original» para verlo en PDF o ábrelo en una aplicación externa.",
 };

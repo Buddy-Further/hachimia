@@ -363,14 +363,14 @@
   }
   function usPollArm() {
     clearTimeout(us.poll); us.poll = 0;
-    if (curPage !== "usage" || document.hidden) return;
+    if (curPage !== "usage" || document.hidden || (typeof setOpen === "boolean" && setOpen)) return;
     us.poll = setTimeout(async () => {
       us.poll = 0;
-      if (curPage !== "usage" || document.hidden) return;
+      if (curPage !== "usage" || document.hidden || (typeof setOpen === "boolean" && setOpen)) return;
       if (!us.busy && us.raw) {
         const ok = latest("usage");
         let r = null; try { r = await api("/api/usage?detail=quarter"); } catch {}
-        if (ok() && curPage === "usage" && !us.busy) {
+        if (ok() && curPage === "usage" && !us.busy && !(typeof setOpen === "boolean" && setOpen)) {
           const moved = usDayMoved();
           // 只比 hours 会漏掉补算进度 / 开关 / 起始时间的变化（195-O.7）
           const sig = (x) => JSON.stringify([x.hours, x.quarters, x.imported, x.importing, x.off, x.since]);
@@ -387,7 +387,7 @@
   // 从后台回来：挂后台期间可能跨了午夜 / 换了时区，按现在的本地日期重算一遍
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { clearTimeout(us.poll); us.poll = 0; return; }
-    if (curPage !== "usage" || !us.raw) return;
+    if (curPage !== "usage" || !us.raw || (typeof setOpen === "boolean" && setOpen)) return;
     usDayMoved(); usBuild(); usPaint();
     if (!$("us-field").classList.contains("hidden")) usRender();
     usPollArm();

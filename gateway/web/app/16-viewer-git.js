@@ -140,6 +140,7 @@
 
   function gitRender() {
     dropReq("gitbody");    // 切了标签 / 视图：在途的历史、对比、分支读取作废（审查 C-007）
+    $("git-body").onclick = null;
     gitEl.querySelectorAll(".git-tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === GIT.tab));
     if (GIT.view && GIT.view.kind === "diff") return gitShowDiff(GIT.file, GIT.view.commit);
     if (GIT.view && GIT.view.kind === "commit") return gitShowCommit(GIT.view.commit);
@@ -320,37 +321,75 @@
     };
   }
 
-  /** 统一 diff → 带行号的红绿行。合并提交的 diff --cc（两列 +/-）也认（11-04 报告 三） */
-  function diffHtml(text) {
-    if (!text.trim()) return `<div class="tiny">${t("没有差异")}</div>`;
-    const out = []; let o = 0, n = 0, open = false, inHunk = false, cols = 1;
+  /** 统一 diff → 带行号的红绿行。合并提交的 diff --cc（两列 +/-）也认（11-04 报告 三）
+   *  单行超长截断 + 按页限行，避免万行差异或压缩单行一次塞进数万 DOM 节点卡死主线程 */
+  const DIFF_PAGE_LINES = 1500, DIFF_LINE_MAX = 4000;
+  function diffCreateState(text) {
+    return { lines: String(text || "").split("\n"), at: 0, o: 0, n: 0, inHunk: false, cols: 1 };
+  }
+  function diffChunk(st, limit = DIFF_PAGE_LINES) {
+    const out = [];
+    let open = false, rendered = 0;
     const close = () => { if (open) out.push("</div>"); open = false; };
-    for (const line of text.split("\n")) {
+    const clip = (s) => s.length > DIFF_LINE_MAX ? s.slice(0, DIFF_LINE_MAX) + "…" : s;
+    for (; st.at < st.lines.length; st.at++) {
+      if (rendered >= limit) break;
+      const line = st.lines[st.at];
       const fh = line.match(/^diff --(?:git a\/.+ b\/(.+)|cc (.+)|combined (.+))$/);
       if (fh) {
         close();
         out.push(`<div class="gdiff${GIT.wrap ? "" : " nowrap"}"><div class="fh">${esc(fh[1] || fh[2] || fh[3])}</div>`); open = true;
-        inHunk = false; cols = line.startsWith("diff --git ") ? 1 : 2;
+        st.inHunk = false; st.cols = line.startsWith("diff --git ") ? 1 : 2;
+        rendered++;
         continue;
       }
       if (!open) { out.push(`<div class="gdiff${GIT.wrap ? "" : " nowrap"}">`); open = true; }
       // 文件头只在头部认：进了块以后，删掉的「-- 注释」是「--- …」、加上的「++ x」是「+++ …」，都是正文
-      if (!inHunk && /^(index |--- |\+\+\+ |new file|deleted file|similarity|dissimilarity|rename |copy |old mode|new mode|mode )/.test(line)) {
-        if (/^(new file|deleted file|rename )/.test(line)) out.push(`<div class="ln meta"><span class="no"></span><span class="tx">${esc(line)}</span></div>`);
+      if (!st.inHunk && /^(index |--- |\+\+\+ |new file|deleted file|similarity|dissimilarity|rename |copy |old mode|new mode|mode )/.test(line)) {
+        if (/^(new file|deleted file|rename )/.test(line)) { out.push(`<div class="ln meta"><span class="no"></span><span class="tx">${esc(clip(line))}</span></div>`); rendered++; }
         continue;
       }
-      if (!inHunk && line.startsWith("Binary files")) { out.push(`<div class="ln meta"><span class="no"></span><span class="tx">${t("二进制文件，无法逐行对比")}</span></div>`); continue; }
-      const h = cols === 1 ? line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/) : line.match(/^@@@ -(\d+)(?:,\d+)? -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@@(.*)$/);
-      if (h) { o = +h[1]; n = +h[2]; inHunk = true; out.push(`<div class="ln hunk"><span class="no">⋯</span><span class="tx">${esc(h[3].trim() || "")}</span></div>`); continue; }
-      if (!inHunk) continue;
+      if (!st.inHunk && line.startsWith("Binary files")) { out.push(`<div class="ln meta"><span class="no"></span><span class="tx">${t("二进制文件，无法逐行对比")}</span></div>`); rendered++; continue; }
+      const h = st.cols === 1 ? line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/) : line.match(/^@@@ -(\d+)(?:,\d+)? -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@@(.*)$/);
+      if (h) { st.o = +h[1]; st.n = +h[2]; st.inHunk = true; out.push(`<div class="ln hunk"><span class="no">⋯</span><span class="tx">${esc(clip(h[3].trim() || ""))}</span></div>`); rendered++; continue; }
+      if (!st.inHunk) continue;
       if (line.startsWith("\\")) continue;      // \ No newline at end of file
-      const pre = line.slice(0, cols), body = esc(line.slice(cols)) || " ";
-      if (pre.includes("+")) out.push(`<div class="ln add"><span class="no">${n++}</span><span class="tx">${body}</span></div>`);
-      else if (pre.includes("-")) out.push(`<div class="ln del"><span class="no">${o++}</span><span class="tx">${body}</span></div>`);
-      else if (pre.trim() === "" && pre.length === cols) { out.push(`<div class="ln"><span class="no">${n}</span><span class="tx">${body}</span></div>`); o++; n++; }
+      const pre = line.slice(0, st.cols), body = esc(clip(line.slice(st.cols))) || " ";
+      if (pre.includes("+")) { out.push(`<div class="ln add"><span class="no">${st.n++}</span><span class="tx">${body}</span></div>`); rendered++; }
+      else if (pre.includes("-")) { out.push(`<div class="ln del"><span class="no">${st.o++}</span><span class="tx">${body}</span></div>`); rendered++; }
+      else if (pre.trim() === "" && pre.length === st.cols) { out.push(`<div class="ln"><span class="no">${st.n}</span><span class="tx">${body}</span></div>`); st.o++; st.n++; rendered++; }
     }
     close();
-    return out.join("");
+    return { html: out.join(""), done: st.at >= st.lines.length, remaining: Math.max(0, st.lines.length - st.at), total: st.lines.length };
+  }
+  function diffHtml(text, opts = {}) {
+    if (!String(text || "").trim()) return `<div class="tiny">${t("没有差异")}</div>`;
+    const st = diffCreateState(text);
+    const r = diffChunk(st, opts.maxLines || DIFF_PAGE_LINES);
+    return r.html + (!r.done && !opts.noNote ? `<div class="tiny">${t("改动太多，只显示了前一部分")}</div>` : "");
+  }
+  function mountPagedDiff(host, text, serverTruncated) {
+    if (!String(text || "").trim()) { host.innerHTML = `<div class="tiny">${t("没有差异")}</div>`; return; }
+    const st = diffCreateState(text);
+    const first = diffChunk(st, DIFF_PAGE_LINES);
+    host.innerHTML = first.html;
+    const appendMore = (r) => {
+      if (r.done) {
+        if (serverTruncated) host.insertAdjacentHTML("beforeend", `<div class="tiny">${t("改动太多，只显示了前一部分")}</div>`);
+        return;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "btn ghost sm"; btn.style.margin = "8px 0";
+      btn.textContent = t("再显示 {n} 行（共 {total} 行）", { n: Math.min(DIFF_PAGE_LINES, r.remaining), total: r.total });
+      btn.addEventListener("click", () => {
+        btn.remove();
+        const nx = diffChunk(st, DIFF_PAGE_LINES);
+        if (nx.html) host.insertAdjacentHTML("beforeend", nx.html);
+        appendMore(nx);
+      });
+      host.appendChild(btn);
+    };
+    appendMore(first);
   }
 
   async function gitShowDiff(file, commit) {
@@ -389,7 +428,7 @@
     const ok = latest("gitbody");
     try {
       const r = await gapi("diff", { file: file || "", commit: commit || "" });
-      if (ok()) $("git-diff").innerHTML = diffHtml(r.diff) + (r.truncated ? `<div class="tiny">${t("改动太多，只显示了前一部分")}</div>` : "");
+      if (ok()) mountPagedDiff($("git-diff"), r.diff, r.truncated);
     } catch (e) { if (ok()) $("git-diff").innerHTML = `<div class="tiny">${esc(e.message)}</div>`; }
   }
 
@@ -490,6 +529,7 @@
     if (VW.dirty) draftClear();
     closeViewerSheet();
     closeViewerPdf();
+    closeViewerDocx();
     // 换了文档就换代：同一路径重开也不是旧回执的查看器。
     const gen = VW.gen = (VW.gen || 0) + 1;
     stopPaneMedia($("vw-body"));
@@ -1001,27 +1041,43 @@
     gut.classList.remove("hidden");
     gut.style.width = (String(lines.length).length * 7.2 + 18) + "px";
     const cs = getComputedStyle(ta);
-    const key = [ta.clientWidth, cs.padding, cs.font, cs.lineHeight, cs.tabSize, cs.whiteSpace, cs.wordBreak, cs.overflowWrap].join("|");
+    const nowrap = cs.whiteSpace === "pre" || cs.whiteSpace === "nowrap" || ta.classList.contains("nowrap");
+    const key = [nowrap ? 0 : ta.clientWidth, cs.padding, cs.font, cs.lineHeight, cs.tabSize, cs.whiteSpace, cs.wordBreak, cs.overflowWrap].join("|");
     const n = lines.length, hs = new Array(n);
-    // 和上次比：头尾没变的行沿用高度，只量中间改过的那几行
-    let a = 0, b = 0;
-    if (gutM && gutM.key === key) {
-      const old = gutM.lines, m = old.length;
-      while (a < n && a < m && lines[a] === old[a]) { hs[a] = gutM.hs[a]; a++; }
-      while (b < n - a && b < m - a && lines[n - 1 - b] === old[m - 1 - b]) { hs[n - 1 - b] = gutM.hs[m - 1 - b]; b++; }
-    }
-    if (a + b < n) {
-      // 镜像层：和 textarea 同宽同字体同换行规则，只放要量的行
-      const mir = document.createElement("div");
-      mir.className = "vw-mirror mono";
-      mir.style.cssText = `position:absolute;visibility:hidden;left:0;top:0;width:${ta.clientWidth}px;box-sizing:border-box;padding:0 ${cs.paddingRight} 0 ${cs.paddingLeft};font:${cs.font};line-height:${cs.lineHeight};tab-size:${cs.tabSize};white-space:${cs.whiteSpace};word-break:${cs.wordBreak};overflow-wrap:${cs.overflowWrap}`;
-      const frag = document.createDocumentFragment();
-      for (let i = a; i < n - b; i++) { const d = document.createElement("div"); d.textContent = lines[i] || " "; frag.appendChild(d); }
-      mir.appendChild(frag);
-      wrap.appendChild(mir);
-      const kids = mir.children;
-      for (let i = 0; i < kids.length; i++) hs[a + i] = kids[i].offsetHeight;
-      mir.remove();
+    if (nowrap) {
+      // 不换行时所有行等高：只量一行，不再为两万行建镜像 DOM 和同步读两万次 offsetHeight
+      let h1 = parseFloat(cs.lineHeight);
+      if (!Number.isFinite(h1) || h1 <= 0) {
+        const mir = document.createElement("div");
+        mir.className = "vw-mirror mono";
+        mir.style.cssText = `position:absolute;visibility:hidden;left:0;top:0;font:${cs.font};line-height:${cs.lineHeight};white-space:pre`;
+        mir.textContent = " ";
+        wrap.appendChild(mir);
+        h1 = mir.offsetHeight || 19.5;
+        mir.remove();
+      }
+      hs.fill(h1);
+    } else {
+      // 和上次比：头尾没变的行沿用高度，只量中间改过的那几行
+      let a = 0, b = 0;
+      if (gutM && gutM.key === key) {
+        const old = gutM.lines, m = old.length;
+        while (a < n && a < m && lines[a] === old[a]) { hs[a] = gutM.hs[a]; a++; }
+        while (b < n - a && b < m - a && lines[n - 1 - b] === old[m - 1 - b]) { hs[n - 1 - b] = gutM.hs[m - 1 - b]; b++; }
+      }
+      if (a + b < n) {
+        // 镜像层：和 textarea 同宽同字体同换行规则，只放要量的行
+        const mir = document.createElement("div");
+        mir.className = "vw-mirror mono";
+        mir.style.cssText = `position:absolute;visibility:hidden;left:0;top:0;width:${ta.clientWidth}px;box-sizing:border-box;padding:0 ${cs.paddingRight} 0 ${cs.paddingLeft};font:${cs.font};line-height:${cs.lineHeight};tab-size:${cs.tabSize};white-space:${cs.whiteSpace};word-break:${cs.wordBreak};overflow-wrap:${cs.overflowWrap}`;
+        const frag = document.createDocumentFragment();
+        for (let i = a; i < n - b; i++) { const d = document.createElement("div"); d.textContent = lines[i] || " "; frag.appendChild(d); }
+        mir.appendChild(frag);
+        wrap.appendChild(mir);
+        const kids = mir.children;
+        for (let i = 0; i < kids.length; i++) hs[a + i] = kids[i].offsetHeight;
+        mir.remove();
+      }
     }
     const tops = new Float64Array(n + 1);
     tops[0] = parseFloat(cs.paddingTop) || 0;

@@ -70,7 +70,11 @@
       if (state.fs.q && state.fs.truncated) fsSearchNow(state.fs.q);
       return ok;
     } catch (e) {
-      if (ok()) { fsPending = () => false; fsHere = ok; toast(t("打开目录失败：{msg}", { msg: e.message }), true); }
+      if (ok()) {
+        fsPending = () => false; fsHere = ok;
+        if (state.fs.arc && !state.fs.arc.info) state.fs.arc = null;
+        toast(t("打开目录失败：{msg}", { msg: e.message }), true);
+      }
     }
   }
 
@@ -342,7 +346,7 @@
   const badName = (n) => !n || n === "." || n === ".." || /[\/\0]/.test(n);
   async function fsCreate(dir) {
     const here = fsHere, base = state.fs.path;
-    if (!here() || !base) return;
+    if (!here() || !base || state.fs.arc) return;
     const name = (prompt(dir ? t("新文件夹名称") : t("新文件名称（改后缀就是别的类型）"), dir ? t("新建文件夹") : t("新建文本") + ".txt") || "").trim();
     if (!name) return;
     if (badName(name)) return toast(t("名称里不能有 /"), true);
@@ -449,9 +453,11 @@
   }
 
   function renderArcBar() {
-    const bar = $("fs-arcbar"), arc = state.fs.arc;
-    bar.classList.toggle("hidden", !arc);
-    if (!arc) { bar.innerHTML = ""; return; }
+    const bar = $("fs-arcbar"), arc = state.fs.arc, ready = !!(arc && arc.info);
+    bar.classList.toggle("hidden", !ready);
+    if ($("fs-newfile")) $("fs-newfile").disabled = !!arc;
+    if ($("fs-mkdir")) $("fs-mkdir").disabled = !!arc;
+    if (!ready) { bar.innerHTML = ""; return; }
     const i = arc.info;
     const encSel = i.kind === "zip" && i.legacy
       ? `<select class="fs-arcenc" aria-label="${esc(t("文件名编码"))}" title="${esc(t("文件名乱码就换一个编码"))}">${(arc.encodings || ["auto"]).map((x) =>

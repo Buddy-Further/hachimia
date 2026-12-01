@@ -2447,4 +2447,5 @@ window.I18N_DICT["fr"] = {
   "统一步骤行结构（试用）": "Lignes d'étapes unifiées (essai)",
   "步骤、步骤组、思考、子代理的行统一成「图标 · 内容 · 状态与箭头」，箭头放到最右；过程和正文之间加一条分割线。只改排布，不换皮肤和颜色": "Les étapes, groupes d'étapes, réflexions et sous-agents partagent la disposition « icône · contenu · état et flèche », flèche à l'extrémité, avec un séparateur entre le processus et la réponse. Seule la disposition change ; thème et couleurs restent identiques",
   "指令": "Commandes",
+  "这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。": "Ce document est trop volumineux une fois décompressé. Passez en « Mise en page d'origine » pour le prévisualiser en PDF, ou ouvrez-le dans une application externe.",
 };

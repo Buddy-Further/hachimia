@@ -319,9 +319,11 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
         break;
       }
       // 垫在下面：上面那个必须是定位元素才压得住替身（静态元素的 z-index 不起作用，fixed 的替身反倒画在它上面）
+      // 引用计数保存原始行内样式：250ms 内连切两次时，后一次不能把前一次垫上去的临时底色当成「原样」写死
       let lift = null;
       if (!above && top) {
-        lift = { pos: top.style.position, z: top.style.zIndex, bg: top.style.backgroundColor };
+        lift = top._moLift || (top._moLift = { n: 0, pos: top.style.position, z: top.style.zIndex, bg: top.style.backgroundColor });
+        lift.n++;
         { const b = solidBg(top); if (b) top.style.backgroundColor = b; }   // 透明底的新内容挡不住身后的替身（项目页换层同理）
         if (getComputedStyle(top).position === "static") top.style.position = "relative";
         if (!top.style.zIndex) top.style.zIndex = "1";
@@ -334,7 +336,17 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
         drop: [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(16px)" }] }[kind];
       const dur = kind === "back" ? ms("snap") * .5 : k(170);
       const a = g.animate(fr, { duration: dur, easing: kind === "back" ? "cubic-bezier(.2,.8,.2,1)" : OUT, fill: "forwards" });
-      const fin = () => { g.remove(); if (lift) { top.style.position = lift.pos; top.style.zIndex = lift.z; top.style.backgroundColor = lift.bg; top.classList.remove("mo-lift"); } };
+      let done = false;
+      const fin = () => {
+        if (done) return;
+        done = true;
+        g.remove();
+        if (lift && --lift.n <= 0) {
+          delete top._moLift;
+          top.style.position = lift.pos; top.style.zIndex = lift.z; top.style.backgroundColor = lift.bg;
+          top.classList.remove("mo-lift");
+        }
+      };
       a.finished.then(fin, fin);
     }
     function unfrom(el) { el.style.removeProperty("--mo-from"); el.style.removeProperty("--mo-op"); }
@@ -1152,15 +1164,24 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     $("lightbox-dl").innerHTML = shareIco() + esc(t("分享"));
     MO.cancel(lightboxEl); lightboxEl.classList.remove("hidden");
   }
+  function closeLightbox() {
+    if (lightboxEl.classList.contains("hidden")) return;
+    MO.hide(lightboxEl, "mo-out-fade", 170, () => {
+      if (lightboxEl.classList.contains("hidden")) {
+        $("lightbox-img").removeAttribute("src");
+        lightboxEl.dataset.path = "";
+      }
+    });
+  }
   lightboxEl.addEventListener("click", (e) => {
-    if (e.target === lightboxEl || e.target.id === "lightbox-close") MO.hide(lightboxEl, "mo-out-fade");
+    if (e.target === lightboxEl || e.target.id === "lightbox-close") closeLightbox();
     if (e.target.closest("#lightbox-dl")) shareFile(lightboxEl.dataset.path);
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !lightboxEl.classList.contains("hidden")) {
       e.preventDefault();
       e.stopPropagation();
-      MO.hide(lightboxEl, "mo-out-fade");
+      closeLightbox();
     }
   }, true);
 

@@ -243,6 +243,7 @@
   function pauseExtReads() {
     clearTimeout(compTimer); clearTimeout(modTimer); clearTimeout(ghAuth.timer);
     compLoad++; modLoad++; ghAuth.seq = (ghAuth.seq || 0) + 1;
+    if (typeof dropReq === "function") for (const k of ["ext-plugins", "ext-skills", "ext-mcp", "ext-cmds"]) dropReq(k);
   }
   async function loadComponents(refresh) {
     if (!pageOn("ext")) return "stale";

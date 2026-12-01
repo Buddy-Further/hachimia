@@ -96,15 +96,35 @@
     for (const a of TERM.inst.values()) termDetach(a);   // 收起了就不占连接，下次打开重连回放
   }
 
+  function disposeTermInst(id) {
+    const a = TERM.inst.get(id);
+    if (!a) return;
+    termDetach(a);
+    clearTimeout(a.timer); a.timer = 0;
+    clearTimeout(a.rt); a.rt = 0;
+    clearTimeout(a.outTimer); a.outTimer = 0;
+    clearTimeout(a.reconnTimer); a.reconnTimer = 0;
+    a.ro?.disconnect(); a.xt.dispose(); a.el.remove();
+    TERM.inst.delete(id);
+  }
+
   /** 手动登录：开一个新终端，网关替你敲好 SSH_CONNECTION=1 agy，并在终端里提示该点的登录入口
    *  （个人选 Google OAuth，企业选 Use a Google Cloud project）；method 原样透传，网关按它区分提示。
    *  授权码贴给 agy 自己的提示 */
   async function openLoginTerm(method) {
     const gen = ++TERM.gen;
+    TERM.opening = null; TERM.pendCwd = null;
     MO.cancel(termEl); termEl.classList.remove("hidden"); raisePane("term");
     try { await loadXterm(); } catch (e) { toast(t("终端组件加载失败：{msg}", { msg: e.message }), true); return; }
     if (gen !== TERM.gen) return;
-    try { const r = await api("/api/term/list"); if (gen !== TERM.gen) return; TERM.list = (r.terms || []).filter((x) => x.alive || TERM.inst.has(x.id)); } catch {}
+    try {
+      const r = await api("/api/term/list");
+      if (gen !== TERM.gen) return;
+      TERM.list = (r.terms || []).filter((x) => x.alive || TERM.inst.has(x.id));
+      // 网关已不存在且不在标签列表中的旧终端实例立刻销毁，避免残留 xterm 与 ResizeObserver
+      const keep = new Set(TERM.list.map((x) => x.id));
+      for (const oldId of [...TERM.inst.keys()]) if (!keep.has(oldId)) disposeTermInst(oldId);
+    } catch {}
     if (gen !== TERM.gen) return;
     await newTerm({ gen, login: method });
   }
@@ -153,20 +173,23 @@
     // 关闭失败（网关出错）不能当成关掉了：标签和输出一删，里面的程序却还在跑，人也不知道（审查 C-008）
     // 404 = 网关已经不认识这个终端（重启过），本来就没了，照常清掉
     // 先断本地的输出流再发 kill：连接池满的时候 kill 请求排在它后面，等它就永远等不到（审查 #49 P2-7）
+    const gen = TERM.gen;
     const a = TERM.inst.get(id);
     if (a) termDetach(a);
     try { await api(`/api/term/${encodeURIComponent(id)}/kill`, { method: "POST", body: "{}" }); }
-    catch (e) { if (e.status !== 404) { toast(t("关闭终端失败：{msg}", { msg: e.message }), true); if (a && TERM.cur === id) termAttach(a); return; } }
-    if (a) {
-      clearTimeout(a.timer); a.timer = 0;
-      clearTimeout(a.rt); a.rt = 0;
-      clearTimeout(a.outTimer); a.outTimer = 0;
-      clearTimeout(a.reconnTimer); a.reconnTimer = 0;
-      a.ro?.disconnect(); a.xt.dispose(); a.el.remove(); TERM.inst.delete(id);
+    catch (e) {
+      if (e.status !== 404) {
+        toast(t("关闭终端失败：{msg}", { msg: e.message }), true);
+        if (gen === TERM.gen && a && termCurrent(a)) termAttach(a);
+        return;
+      }
     }
+    disposeTermInst(id);
     TERM.list = TERM.list.filter((y) => y.id !== id);
     if (TERM.cur === id) TERM.cur = TERM.list.length ? TERM.list[TERM.list.length - 1].id : null;
     renderTermTabs();
+    // kill 在途期间面板若已收起，绝不能给隐藏面板私开新 SSE
+    if (gen !== TERM.gen || termEl.classList.contains("hidden") || termEl._moLeave) return;
     if (TERM.cur) showTerm(TERM.cur); else closeTerm();
   }
 
@@ -283,7 +306,7 @@
     a.cols = a.rows = 0;   // 再连上时补发一次 resize（195-H.1）
   }
   function termAttach(a) {
-    if (a.es || a.exited) return;
+    if (a.es || a.exited || !termCurrent(a)) return;
     if (a.reconnTimer) { clearTimeout(a.reconnTimer); a.reconnTimer = 0; }
     const { id, xt } = a;
     const es = new EventSource(`/api/term/${encodeURIComponent(id)}/stream`);
@@ -334,10 +357,10 @@
         const wait = Math.min(5000, 1000 * (++a.closedRetries || (a.closedRetries = 1)));
         a.reconnTimer = setTimeout(async () => {
           a.reconnTimer = 0;
-          if (gen !== TERM.gen || a.es || a.exited || !TERM.inst.has(id)) return;
+          if (gen !== TERM.gen || a.es || a.exited || !TERM.inst.has(id) || !termCurrent(a)) return;
           try {
             const r = await api("/api/term/list");
-            if (gen !== TERM.gen || a.es || a.exited || !TERM.inst.has(id)) return;
+            if (gen !== TERM.gen || a.es || a.exited || !TERM.inst.has(id) || !termCurrent(a)) return;
             const found = (r.terms || []).find((y) => y.id === id);
             if (!found || found.alive === false) {
               a.exited = true;

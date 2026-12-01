@@ -14,7 +14,7 @@
       state.sessions = r.sessions || [];
       state.sessTotal = r.total || state.sessions.length;
       state.sessErr = "";
-      if (sess.q.trim()) resessSearch(); else renderSessions();
+      if (sess.q.trim() && curPage === "sessions") resessSearch(); else renderSessions();
       return true;
     } catch (e) {
       // 读失败和「真的没有」分开：空着的说没读到、给重试；有旧列表的标出没刷新上（#178-4）
