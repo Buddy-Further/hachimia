@@ -18,9 +18,10 @@ test("开关：默认关，只切 <html data-flow>，设置项在", () => {
   assert.match(mc, /uiSet\("flow", e\.target\.checked \? "lite" : null\)/);
 });
 
-test("展开的同类折行给子项打 tg-in，重排前清掉（关着开关时这个类不带任何样式）", () => {
+test("展开的同类折行给子项打 tg-in，关着打 tg-folded，不在折行里的清掉（关着开关时这个类不带任何样式）", () => {
   const tl = read("app/02c-tool-timeline.js");
-  assert.match(tl, /if \(!open\) \{ for \(const r of run\) r\.box\.classList\.add\("tg-folded"\); return; \}\s*for \(const r of run\) r\.box\.classList\.add\("tg-in"\);/);
+  assert.match(tl, /for \(const r of run\) \{ setCls\(r\.box, "tg-folded", !open\); setCls\(r\.box, "tg-in", open\); \}/);
+  assert.match(tl, /if \(!inRun\.has\(box\)\) \{ setCls\(box, "tg-folded", false\); setCls\(box, "tg-in", false\); \}/);
   assert.match(tl, /querySelectorAll\(":scope > \.tg-in"\)\) n\.classList\.remove\("tg-in"\)/);
   const before = css.slice(0, css.indexOf("/* ── 统一步骤行结构（v0.2.6"));
   assert.doesNotMatch(before, /\.tg-in\b/);

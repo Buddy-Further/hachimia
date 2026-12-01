@@ -149,7 +149,9 @@ try {
     return { reachable: seen.size, maxCards };
   });
   check("all 760 steps remain reachable with forty-card windows", history.reachable === 760 && history.maxCards === 40, history);
-  const live = await evaluate(() => {
+  // 实时轮次的步骤组按帧合批（同帧涌入的工具事件下一帧一次落位）：派完事件先等一帧再查 DOM
+  const live = await evaluate(async () => {
+    const frame = () => new Promise(r => requestAnimationFrame(() => r()));
     __cc.bus({ type: "run_start", runId: "synthetic-run", sessionId: "synthetic-tools", startedAt: Date.now(), text: "Synthetic live" });
     __cc.bus({ type: "tool_result", runId: "synthetic-run", id: "pre-result", ok: false, text: "Result before invocation" });
     __cc.bus({ type: "tool_use", runId: "synthetic-run", id: "pre-result", name: "Read", input: { path: "/synthetic/first" } });
@@ -157,6 +159,7 @@ try {
       __cc.bus({ type: "tool_use", runId: "synthetic-run", id: "live-" + i, name: "Read", input: { path: "/synthetic/" + i } });
       __cc.bus({ type: "tool_result", runId: "synthetic-run", id: "live-" + i, ok: true, text: "Done" });
     }
+    await frame();
     return [...document.querySelectorAll("#live .tool.open .tool-body")].some(el => el.textContent.includes("Result before invocation") && el.getClientRects().length);
   });
   check("result-before-invocation failure remains exposed after group growth", live);
@@ -169,20 +172,25 @@ try {
   });
   const nested = await evaluate(() => [...document.querySelectorAll("#live .tool-sub .perm")].filter(el => el.getClientRects().length).length);
   check("old and newly-created nested permission cards reveal their exact steps", nested === 2, { nested });
-  const lateChild = await evaluate(() => {
+  const lateChild = await evaluate(async () => {
+    const frame = () => new Promise(r => requestAnimationFrame(() => r()));
     __cc.bus({ type: "tool_use", runId: "synthetic-run", id: "late-parent", name: "Agent", input: { prompt: "Synthetic late child parent" } });
     __cc.bus({ type: "tool_use", runId: "synthetic-run", parent: "late-parent", id: "late-child", name: "Read", input: { path: "/synthetic/late-child" } });
+    await frame();
     const group = document.querySelector("#live .tgroup"), newer = [...group.querySelectorAll(".tg-page")].at(-1);
     for (let i = 0; i < 10 && !newer.hidden; i++) newer.click();
     const parent = [...document.querySelectorAll("#live .tool")].find(el => el.querySelector(".tool-arg")?.textContent === "Synthetic late child parent");
     parent.querySelector(".ts-head").click();
     const child = parent.querySelector(".tool-sub .tool");
     for (let i = 0; i < 60; i++) __cc.bus({ type: "tool_use", runId: "synthetic-run", id: "after-child-" + i, name: "Read", input: { path: "/synthetic/after-child-" + i } });
+    await frame();
     const parked = !parent.isConnected && !child.isConnected;
     __cc.bus({ type: "tool_result", runId: "synthetic-run", id: "late-child", ok: false, text: "Synthetic late child failure" });
+    await frame();
     const visible = child.isConnected && !!child.querySelector(".tool-body").getClientRects().length && child.textContent.includes("Synthetic late child failure");
     child.querySelector(".tool-head").click();
     __cc.bus({ type: "tool_use", runId: "synthetic-run", id: "after-dismiss", name: "Read", input: {} });
+    await frame();
     return { parked, visible, released: !parent.isConnected };
   });
   check("late nested failure remounts a parked parent and dismissing it releases the page exception", lateChild.parked && lateChild.visible && lateChild.released, lateChild);
@@ -244,9 +252,10 @@ try {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const strip = document.getElementById("run-strip");
       const r = { strip: strip.classList.contains("hidden") ? "" : strip.textContent.replace(/\s+/g, " ").trim() };
-      const g = [...document.querySelectorAll("#live .tgroup")].at(-1);
+      // 只在这一轮（tx-run）的气泡里找：前面场景留在 #live 的卡（同样带 .tool-meta）不能被误认成读文件卡
+      const g = [...document.querySelectorAll('#live .msg[data-run="tx-run"] .tgroup')].at(-1);
       if (g && !g.classList.contains("open")) g.querySelector(".tg-head")?.click();
-      const card = [...document.querySelectorAll("#live .tool")].find((c) => c.querySelector(".tool-meta")?.textContent);
+      const card = [...document.querySelectorAll('#live .msg[data-run="tx-run"] .tool')].find((c) => c.querySelector(".tool-meta")?.textContent);
       r.meta = card ? card.querySelector(".tool-meta").textContent : "";
       if (card) {
         card.querySelector(".tool-head").click();

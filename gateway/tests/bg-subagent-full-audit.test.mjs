@@ -578,5 +578,7 @@ test("前端 P0-10~P0-14 & P1/P2：agLoad 触发、AG.pending、subDone 防覆�
   const c2 = tg.tool("c-2", "read_file", { Path: "/b" }, true);
   c1.result(true, "（已中断）", true);
   c2.result(true, "（已中断）", true);
-  assert.match(tg.el.firstChild.innerHTML, /tool-state cancel/, "P2-1：全组取消的步骤组头部必须显示「已取消」而非绿色「完成」");
+  // 组头各段只建一次、之后原地改类名（不再整块写 innerHTML）：直接看状态那一段
+  const headState = tg.el.firstChild.children.find((c) => c.classList.contains("tool-state"));
+  assert.match(headState?.className || "", /tool-state cancel/, "P2-1：全组取消的步骤组头部必须显示「已取消」而非绿色「完成」");
 });

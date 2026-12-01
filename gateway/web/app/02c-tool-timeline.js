@@ -1,4 +1,6 @@
   // ── 工具时间线：单步工具行 ToolBlock、同类连续折叠 ToolGroup、结果回填 ──
+  // 实化懒卡时 replay 会把早到的结果一次补上：卡片本来就是刚出现，这一下不放「完成」动效（只添合成层抖动）
+  let toolMoQuiet = 0;
   function ToolBlock(parent, id, name, input, live, opts = null) {
     let disposed = false;
     let dName = displayToolName(name, input);
@@ -206,7 +208,11 @@
           api.state = isCancel ? "cancel" : (ok ? "ok" : "err");
           st.className = "tool-state " + (isCancel ? "cancel" : (ok ? "ok" : "err"));
           st.textContent = isCancel ? t("已取消") : (ok ? t("完成") : t("失败"));
-          if (live && !busReplay) { MO.play(st, "mo-tick", 1400, repeat); if (ok && !isCancel) MO.play(card, "mo-ok", 1400, repeat); }
+          // 同类连续成功、马上要被折行收起（或步骤组收着根本看不见）的卡，不放缩放 + 绿框：
+          // 并行十个 read_file 时几十毫秒里十张卡的合成层升了又降，WebView 里整片文字跟着虚实跳
+          if (live && !busReplay && !toolMoQuiet && !(ok && !isCancel && typeof api.quiet === "function" && api.quiet())) {
+            MO.play(st, "mo-tick", 1400, repeat); if (ok && !isCancel) MO.play(card, "mo-ok", 1400, repeat);
+          }
           // 后台子代理：工具结果只是「已启动」，真正跑完靠 sub_done
           // 状态也记成在跑：不然步骤组的摘要按「完成」算（审查 #48 UI07-03）
           if (!isCancel && isAgent && ok && isAsyncAgentResult(dName, result.text, isBgLaunch) && !subEnded && !(sub && sub.done)) {
@@ -423,6 +429,9 @@
   }
   // 折叠组只存调用数据；展开也只挂一页。失败、图片和权限所在条目单独保留，不能被分页藏住。
   const TOOL_GROUP_PAGE = 40;
+  // 步骤组的重画分四样，实时轮次里攒到下一帧一起做：模型一次并行吐 10 个 read_file，
+  // 10 个 tool_use + 10 个 tool_result 逐条到，以前每条都整组重摆、拆折行再重建、重写组头，一帧里来回二三十次
+  const TG_SUM = 1, TG_FOLD = 2, TG_DRAW = 4, TG_ATT = 8;
   function ToolGroup(parent) {
     const el = document.createElement("div");
     el.className = "tgroup single";
@@ -434,26 +443,57 @@
     const recat = (e) => { const c = stepCat(e.block); if (c !== e.cat) { if (e.cat) cats[e.cat]--; cats[c]++; e.cat = c; } };
     const older = document.createElement("button"), newer = document.createElement("button");
     for (const b of [older, newer]) { b.type = "button"; b.className = "ts-older tg-page"; b.hidden = true; body.appendChild(b); }
-    let key = "", disposed = false, start = 0, follow = true, drawing = false, batching = false;
+    let key = "", disposed = false, start = 0, follow = true, drawing = false, batching = false, isLive = false, dirty = 0, raf = 0;
     const attention = new Set();
     const stash = document.createDocumentFragment();
     const showing = () => members.length < 2 || el.classList.contains("open");
+    // 只改变了的：字一样不写 textContent，类一样不碰 classList（写了也会让 WebView 重算样式）
+    const setText = (n, s) => { if (n._t !== s) { n.textContent = s; n._t = s; } };
+    const setCls = (n, c, on) => { if (n.classList.contains(c) !== on) n.classList.toggle(c, on); };
+    // ── 按帧合批 ──
+    // 只有实时轮次走「攒到下一帧」：翻历史 / 整轮重放的调用方紧接着要量高度、定滚动位置，得当场画好。
+    // 点击、reveal、finish / stop / fail 照旧同步；draw / foldRuns / summary 自己会把对应的待办位清掉，攒着的那帧就成了空跑
+    const deferPaint = () => isLive && !busReplay && typeof requestAnimationFrame === "function";
+    function paint(f) {
+      if (disposed) return;
+      if (!deferPaint()) return paintNow(f);
+      dirty |= f;
+      if (raf) return;
+      raf = -1;
+      const id = requestAnimationFrame(flushPaint);
+      if (raf === -1) raf = id;   // 回调同步跑掉的环境（单测桩）里 flushPaint 已经把 raf 清成 0
+    }
+    function flushPaint() {
+      raf = 0;
+      const f = dirty; dirty = 0;
+      if (!disposed && f) paintNow(f);
+    }
+    function paintNow(f) {
+      const drew = f & TG_ATT ? flushAttention() : false;
+      if (!drew) { if (f & TG_DRAW) draw(); else if (f & TG_FOLD) foldRuns(); }
+      if (f & TG_SUM) summary();
+    }
+    // 这步成功后马上会被同类折行收起（或者组收着、根本看不见）：不放「完成」的缩放 + 绿框
+    const quietDone = (e) => !showing() || (members.length >= 3 && !!toolVerb(e.block.name, e.block.input)?.cat);
     function mount(e) {
       if (!e.box) { e.box = document.createElement("div"); e.box.className = "tg-entry"; }
       if (e.block.lazy) {
         if (e.mounting) return e.box;
         let b;
-        e.mounting = true;
-        try { b = realize(e.block, e.box); } finally { e.mounting = false; }
+        e.mounting = true; toolMoQuiet++;
+        try { b = realize(e.block, e.box); } finally { e.mounting = false; toolMoQuiet--; }
         if (!b) return;
-        e.block = b; b.host = el; b.reveal = () => reveal(e); b.onChange = () => changed(e); recat(e);
-        if (b.state !== e.state) { counts[e.state]--; counts[b.state]++; e.state = b.state; if (!batching) summary(); }
+        e.block = b; b.host = el; b.reveal = () => reveal(e); b.onChange = () => changed(e); b.quiet = () => quietDone(e); recat(e);
+        if (b.state !== e.state) { counts[e.state]--; counts[b.state]++; e.state = b.state; if (!batching) paint(TG_SUM); }
       } else if (e.block.el?.parentNode !== e.box) e.box.appendChild(e.block.el);
       return e.box;
     }
+    // 下一个条目（跳过插在中间的折行头 / 缩略图条）：它们不算错位，不能因此把整页条目挨个拔出来再插回去（会重启转圈动画）
+    const isRunNode = (n) => !!n && !!n.classList && (n.classList.contains("tg-run") || n.classList.contains("tg-thumbs"));
+    const nextEntry = (box) => { let n = box.nextSibling; while (isRunNode(n)) n = n.nextSibling; return n; };
     function draw() {
       if (disposed || drawing) return;
-      unfoldRuns();
+      dirty &= ~(TG_DRAW | TG_FOLD);
       drawing = true;
       if (follow) start = Math.max(0, entries.length - TOOL_GROUP_PAGE);
       start = Math.max(0, Math.min(start, Math.max(0, entries.length - TOOL_GROUP_PAGE)));
@@ -468,17 +508,20 @@
       for (const e of shown) if (!wanted.has(e)) { stash.appendChild(e.box); shown.delete(e); }
       let next = newer;
       for (const e of [...wanted].sort((a, b) => b.at - a.at)) {
-        const box = mount(e); if (box && (box.parentNode !== body || box.nextSibling !== next)) body.insertBefore(box, next);
+        const box = mount(e); if (box && (box.parentNode !== body || nextEntry(box) !== next)) body.insertBefore(box, next);
         if (box) { shown.add(e); next = box; }
       }
       older.hidden = !visible || !start; newer.hidden = !visible || end >= entries.length;
-      older.textContent = t("更早的 {n} 步", { n: start });
-      newer.textContent = t("下一步") + " · " + t("{n} 个步骤", { n: entries.length - end });
+      setText(older, t("更早的 {n} 步", { n: start }));
+      setText(newer, t("下一步") + " · " + t("{n} 个步骤", { n: entries.length - end }));
       drawing = false;
       foldRuns();
       syncCardFlags(el);
     }
+    // 组头各段只建一次，之后只改字和类名：以前每步都整块写 head.innerHTML，标题文字和右侧转圈一起销毁重画
+    let hd = null;
     function summary() {
+      dirty &= ~TG_SUM;
       const n = members.length;
       el.classList.toggle("single", n < 2);
       if (n < 2) return;
@@ -486,31 +529,45 @@
       const [cls, label] = counts.run ? ["run", t("运行中")] : counts.err ? ["err", t("有失败")] : counts.unknown ? ["unknown", t("状态未知")] : (counts.cancel && !counts.ok) ? ["cancel", t("已取消")] : ["ok", t("完成")];
       const lastDisp = last.dispSummary != null ? last.dispSummary : toolArgDisplay(last.name, last.input, last.summary);
       const lv = toolVerb(last.name, last.input), sum = stepSummary(cats);
+      if (!hd) {
+        head.textContent = "";
+        const mk = (c) => { const s = document.createElement("span"); s.className = c; head.appendChild(s); return s; };
+        mk("chev").textContent = "▶";
+        hd = { count: mk("tg-count"), arg: mk("tool-arg"), sum: mk("tg-sum"), state: mk("tool-state") };
+      }
       // 收着时：还在跑就预览最后一步（看得出正在干什么），跑完了显示「读取 N 个文件 · 运行 N 条命令」；展开后只留总结
-      const html = `<span class="chev">▶</span><span class="tg-count">${esc(t("{n} 个步骤", { n }))}</span>` +
-        `<span class="tool-arg">${esc(counts.run || !sum ? (lv ? lv.v() : last.name) + (lastDisp ? " " + lastDisp : "") : sum)}</span>` +
-        `<span class="tg-sum">${esc(sum)}</span><span class="tool-state ${cls}">${esc(label)}</span>`;
-      if (head._html !== html) { head.innerHTML = html; head._html = html; }
+      setText(hd.count, t("{n} 个步骤", { n }));
+      setText(hd.arg, counts.run || !sum ? (lv ? lv.v() : last.name) + (lastDisp ? " " + lastDisp : "") : sum);
+      setText(hd.sum, sum);
+      const sc = "tool-state " + cls;
+      if (hd.state._c !== sc) { hd.state.className = sc; hd.state._c = sc; }
+      setText(hd.state, label);
     }
     // ── 连续同类的几步（读了 4 个文件、跑了 3 条命令）折成一行，点开再看每一步 ──
     // 只折已经成功、没展开、没有图片预览 / 权限卡 / 子代理过程的；思考过程、失败、运行中的都会把它隔开。
-    // 折行是 draw() 摆好之后另外插进去的（.tg-run），每次重摆前先拿掉，所以分页、钉住那套逻辑不用改
+    // 折行头（.tg-run）按「类别 + 第一步的 entry.at」认：后面接上新的一步只改计数，已经折好的旧折行原样不动；
+    // 以前每来一条事件都把整组折行全拆掉再建，10 个并行读文件会从 2 → 3 → … → 10 连着坍缩 9 次
     const runOpen = new Set();   // 点开过的折行：记其中每一步的 entry.at，折行被拆开重组后照样算开着
+    const runHeads = new Map();
     function unfoldRuns() {
+      for (const h of runHeads.values()) { h._strip?.remove(); h.remove(); }
+      runHeads.clear();
       for (const n of body.querySelectorAll(":scope > .tg-run, :scope > .tg-thumbs")) n.remove();
       for (const n of body.querySelectorAll(":scope > .tg-folded")) n.classList.remove("tg-folded");
       for (const n of body.querySelectorAll(":scope > .tg-in")) n.classList.remove("tg-in");
     }
     function foldRuns() {
       if (disposed || drawing) return;
-      unfoldRuns();
-      if (!showing() || members.length < 3) return;
+      dirty &= ~TG_FOLD;
+      if (!showing() || members.length < 3) { unfoldRuns(); return; }
       const byBox = new Map([...shown].map((e) => [e.box, e]));
+      const runs = [], boxes = [];
       let run = [];
-      const flush = () => { if (run.length >= 2) makeRun(run); run = []; };
+      const flush = () => { if (run.length >= 2) runs.push(run); run = []; };
       for (const box of [...body.childNodes]) {
-        if (box.nodeType !== 1) continue;
+        if (box.nodeType !== 1 || isRunNode(box)) continue;
         const e = byBox.get(box), b = e && e.block;
+        if (e) boxes.push(box);
         const v = b && b.kind === "tool" && !b.lazy && e.state === "ok" && !pinned.has(e)
           && !box.querySelector(".tool.open, .tool-peek, .perm, .tool-sub") ? toolVerb(b.name, b.input) : null;
         const cat = v && v.cat;
@@ -519,40 +576,71 @@
         run.push({ e, box, cat, b });
       }
       flush();
+      const keep = new Set(), inRun = new Set();
+      for (const r of runs) { keep.add(placeRun(r)); for (const x of r) inRun.add(x.box); }
+      for (const [k, h] of runHeads) if (!keep.has(h)) { h._strip?.remove(); h.remove(); runHeads.delete(k); }
+      for (const box of boxes) if (!inRun.has(box)) { setCls(box, "tg-folded", false); setCls(box, "tg-in", false); }
     }
-    function makeRun(run) {
+    function placeRun(run) {
       const open = run.some((r) => runOpen.has(r.e.at)), cat = run[0].cat, n = run.length;
       const imgs = cat === "read" && run.every((r) => isImgRead(r.b.name, r.b.input));
       const v = cat === "read" ? t("读取") : cat === "edit" ? t("修改") : cat === "shell" ? t("运行") : t("搜索");
       const count = cat === "shell" ? t("{n} 条命令", { n }) : cat === "search" ? t("{n} 次查询", { n }) : imgs ? t("{n} 张图片", { n }) : t("{n} 个文件", { n });
       const first = run[0].b, fp = toolPath(first.input);
       const peek = fp ? fp.split("/").pop() : (first.dispSummary != null ? first.dispSummary : first.summary) || "";
-      const h = document.createElement("button");
-      h.type = "button"; h.className = "tg-run tool-head" + (open ? " open" : "");
-      if (h.setAttribute) h.setAttribute("aria-expanded", String(open));
-      h.innerHTML = `<span class="chev">▶</span>${toolIcon(imgs ? "img" : TOOL_VERB[baseToolName(first.name, first.input)]?.ic)}<span class="tool-name verb">${esc(v)}</span>`
-        + `<span class="tool-arg nl">${esc(count)}</span><span class="tg-run-more">${peek ? esc(t("{s} 等", { s: peek })) : ""}</span>`;
-      h.addEventListener("click", () => {
-        if (disposed) return;
-        for (const r of run) { if (open) runOpen.delete(r.e.at); else runOpen.add(r.e.at); }
-        foldRuns();
-      });
-      body.insertBefore(h, run[0].box);
-      if (!open) { for (const r of run) r.box.classList.add("tg-folded"); return; }
-      for (const r of run) r.box.classList.add("tg-in");   // 展开的折行：子项标记，统一结构（data-flow=lite）下缩进 + 左引导线
-      if (!imgs || typeof fileUrl !== "function") return;
-      // 一串读图：展开时先给一排缩略图，点开看大图；读不到的那张直接拿掉
-      const strip = document.createElement("div");
-      strip.className = "tg-thumbs";
-      for (const r of run) {
-        const p = toolPath(r.b.input), btn = document.createElement("button"), img = document.createElement("img");
-        btn.type = "button"; btn.className = "tg-thumb"; btn.title = p;
-        img.src = fileUrl(p); img.alt = p.split("/").pop(); img.loading = "lazy"; img.decoding = "async";
-        img.addEventListener("error", () => btn.remove());
-        btn.addEventListener("click", () => openLightbox(p));
-        btn.appendChild(img); strip.appendChild(btn);
+      const k = cat + ":" + run[0].e.at;
+      let h = runHeads.get(k);
+      if (!h) {
+        h = document.createElement("button");
+        h.type = "button";
+        h.addEventListener("click", () => {
+          if (disposed) return;
+          for (const r of h._run) { if (h._open) runOpen.delete(r.e.at); else runOpen.add(r.e.at); }
+          foldRuns();
+        });
+        runHeads.set(k, h);
       }
-      h.after(strip);
+      h._run = run;
+      const ic = imgs ? "img" : TOOL_VERB[baseToolName(first.name, first.input)]?.ic;
+      if (h._sig !== ic + "|" + v) {
+        h._sig = ic + "|" + v;
+        h.innerHTML = `<span class="chev">▶</span>${toolIcon(ic)}<span class="tool-name verb">${esc(v)}</span><span class="tool-arg nl"></span><span class="tg-run-more"></span>`;
+        h._cnt = h.querySelector(".tool-arg"); h._more = h.querySelector(".tg-run-more");
+      }
+      setText(h._cnt, count);
+      setText(h._more, peek ? t("{s} 等", { s: peek }) : "");
+      if (h._open !== open) {
+        h._open = open;
+        h.className = "tg-run tool-head" + (open ? " open" : "");
+        if (h.setAttribute) h.setAttribute("aria-expanded", String(open));
+      }
+      const box0 = run[0].box;
+      let anchor = box0;
+      // 一串读图：展开时先给一排缩略图，点开看大图；读不到的那张直接拿掉。图没变就沿用这条，不重新拉图
+      if (open && imgs && typeof fileUrl === "function") {
+        const sig = run.map((r) => toolPath(r.b.input)).join("\n");
+        let strip = h._strip;
+        if (!strip || strip._sig !== sig) {
+          strip?.remove();
+          strip = document.createElement("div");
+          strip.className = "tg-thumbs"; strip._sig = sig;
+          for (const r of run) {
+            const p = toolPath(r.b.input), btn = document.createElement("button"), img = document.createElement("img");
+            btn.type = "button"; btn.className = "tg-thumb"; btn.title = p;
+            img.src = fileUrl(p); img.alt = p.split("/").pop(); img.loading = "lazy"; img.decoding = "async";
+            img.addEventListener("error", () => btn.remove());
+            btn.addEventListener("click", () => openLightbox(p));
+            btn.appendChild(img); strip.appendChild(btn);
+          }
+          h._strip = strip;
+        }
+        if (strip.parentNode !== body || strip.nextSibling !== box0) body.insertBefore(strip, box0);
+        anchor = strip;
+      } else if (h._strip) { h._strip.remove(); h._strip = null; }
+      if (h.parentNode !== body || h.nextSibling !== anchor) body.insertBefore(h, anchor);
+      // 关着：子项藏起（tg-folded）；开着：子项打 tg-in（统一步骤行结构 data-flow=lite 下缩进 + 左引导线）
+      for (const r of run) { setCls(r.box, "tg-folded", !open); setCls(r.box, "tg-in", open); }
+      return h;
     }
     function changed(e) {
       // replay 会同步汇报子卡/结果；等新卡接管 entry 后由 mount 一次校准，不能重入实化。
@@ -563,14 +651,15 @@
       if (moved) { counts[e.state]--; counts[state]++; e.state = state; }
       const show = e.block.lazy ? e.block.attention : e.block.el?.classList.contains("open") || e.block.el?.querySelector(".tool.open, .tool-peek");
       if (show) attention.add(e);
-      if (!batching) { flushAttention(); summary(); if (moved && !show) foldRuns(); }
+      if (!batching) paint(TG_SUM | (attention.size ? TG_ATT : 0) | (moved && !show ? TG_FOLD : 0));
     }
     function flushAttention() {
-      if (!attention.size) return;
+      if (!attention.size) return false;
       const pending = [...attention]; attention.clear();
       for (const e of pending) { pinned.add(e); mount(e); }
       if (!el.classList.contains("shut")) el.classList.add("open");
       draw();
+      return true;
     }
     function reveal(e) {
       if (disposed) return null;
@@ -598,8 +687,10 @@
     const dispose = () => {
       if (disposed) return;
       disposed = true;
-      for (const e of entries) { e.block.onChange = null; e.block.reveal = null; e.block.dispose?.(); e.box?.remove(); }
-      entries.length = members.length = 0; for (const k in cats) cats[k] = 0; pinned.clear(); shown.clear(); attention.clear(); stash.replaceChildren(); CHAT_BLOCKS.delete(el);
+      if (raf > 0 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+      raf = 0; dirty = 0;
+      for (const e of entries) { e.block.onChange = null; e.block.reveal = null; e.block.quiet = null; e.block.dispose?.(); e.box?.remove(); }
+      entries.length = members.length = 0; for (const k in cats) cats[k] = 0; pinned.clear(); shown.clear(); attention.clear(); runHeads.clear(); stash.replaceChildren(); CHAT_BLOCKS.delete(el);
     };
     function add(m) {
       if (disposed) { m.dispose?.(); return; }
@@ -622,7 +713,8 @@
         const sub = c.sub; c.sub = (...a) => { const child = sub(...a); if (child) bind(child, [...path, child.id]); return child; };
       };
       bind(m);
-      summary(); if (showing() || members.length <= 2) draw();
+      m.quiet = () => quietDone(e);
+      paint(TG_SUM | (showing() || members.length <= 2 ? TG_DRAW : 0));
       return e;
     }
     return trackChatBlock({
@@ -632,6 +724,7 @@
       pause() { for (const e of entries) e.block.pause?.(); },
       resume() { for (const e of entries) e.block.resume?.(); },
       tool(id, name, input, live) {
+        if (live) isLive = true;
         const m = LazyCard(id, name, input, live), e = add(m);
         if (!e) return null;
         if (id && !m.disposed) TOOL_CARDS.set(id, m);

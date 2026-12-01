@@ -133,14 +133,20 @@ class Node {
   }
 }
 
-function fixture({ images = true, fold } = {}) {
+function fixture({ images = true, fold, live = false } = {}) {
   const document = { createElement: tag => new Node(tag), createDocumentFragment: () => new Node("#fragment", 11) };
   const root = document.createElement("main"); root.connectedRoot = true;
   const cards = new Map(), results = new Map(), blocks = new WeakMap(), view = { gen: 1 };
-  const groups = [], created = [], folds = new Map(); let embeds = 0;
+  const groups = [], created = [], folds = new Map(), plays = []; let embeds = 0;
+  // live：实时轮次（busReplay=false）+ 手动推进的 requestAnimationFrame，验证步骤组按帧合批
+  const frames = new Map(); let frameId = 0;
+  const rafCtx = live ? {
+    requestAnimationFrame: fn => { frames.set(++frameId, fn); return frameId; },
+    cancelAnimationFrame: id => { frames.delete(id); },
+  } : {};
   const context = {
     document, view, TOOL_CARDS: cards, TOOL_RESULTS: results, CHAT_BLOCKS: blocks,
-    AG: { byTool: new Map() }, busReplay: true, MO: { play() {} }, clearTimeout,
+    AG: { byTool: new Map() }, busReplay: !live, MO: { play(el, name) { plays.push(name); } }, clearTimeout, ...rafCtx,
     t: (s, args = {}) => String(s).replace(/\{([^}]+)\}/g, (m, k) => args[k] ?? m), esc: escape,
     foldGet: key => folds.has(key) ? folds.get(key) : fold, foldSet: (key, value) => folds.set(key, value),
     trackChatBlock(block) { created.push(block); if (block.el) blocks.set(block.el, block); return block; },
@@ -155,7 +161,9 @@ function fixture({ images = true, fold } = {}) {
   };
   const api = new Function(...Object.keys(context), components + "\nreturn {ToolGroup, ToolBlock, LazyCard, realize, toolResult};")(...Object.values(context));
   return {
-    ...api, root, view, cards, results, created, document, get embeds() { return embeds; },
+    ...api, root, view, cards, results, created, document, plays, get embeds() { return embeds; },
+    get pendingFrames() { return frames.size; },
+    frame() { const fs = [...frames.values()]; frames.clear(); for (const fn of fs) fn(); return fs.length; },
     group(count = 100, live = true, agentAt = -1) {
       const group = api.ToolGroup(root); groups.push(group);
       for (let i = 0; i < count; i++) group.tool("t" + i, i === agentAt ? "Agent" : "Read", { file_path: "/synthetic/" + i }, live);
@@ -404,4 +412,104 @@ for (const count of [400, 760]) test("分页按钮能到达全部 " + count + " 
   while (!newer.hidden) { newer.click(); pageIds(group).forEach(id => back.add(id)); }   // 再翻回最后一页
   assert.equal(back.size, count);
   assert.deepEqual([...back].sort((a, b) => a - b), Array.from({ length: count }, (_, i) => i));
+});
+
+// ── 实时轮次按帧合批 + 折行差量复用（Gemini 一次并行 10 个 read_file 时步骤组剧烈抖动）──
+const runHeads = group => group.el.querySelectorAll(".tg-run");
+const liveRead = (group, id) => group.tool(id, "Read", { file_path: "/synthetic/" + id + ".js" }, true);
+
+test("实时：同一帧涌进来的 10 个 tool_use / tool_result 攒到下一帧一次落位", t => {
+  const f = setup(t, { live: true }), group = f.ToolGroup(f.root);
+  liveRead(group, "a"); liveRead(group, "b"); f.frame();
+  group.el.querySelector(".tg-head").click();                  // 截图里的场景：步骤组是展开的
+  assert.equal(rows(group), 2);
+  for (let i = 0; i < 10; i++) liveRead(group, "p" + i);
+  assert.equal(rows(group), 2, "同帧到的调用不当场摆进 DOM");
+  assert.equal(f.pendingFrames, 1, "一帧只排一次重画");
+  for (let i = 0; i < 10; i++) f.toolResult("p" + i, true, "Done " + i);
+  assert.equal(f.pendingFrames, 1);
+  f.frame();
+  assert.equal(rows(group), 12);
+  assert.equal(f.cards.get("p9").lazy, undefined, "下一帧实化，结果随 replay 补上");
+  assert.equal(f.cards.get("p9").state, "ok");
+  assert.equal(runHeads(group).length, 1);
+  assert.match(runHeads(group)[0].textContent, /10 个文件/);
+  assert.equal(group.el.querySelectorAll(".tg-folded").length, 10);
+  assert.equal(f.plays.length, 0, "实化 replay 补上的完成不放动效");
+  assert.equal(status(group).textContent, "运行中", "a、b 还在跑");
+  assert.equal(f.pendingFrames, 0, "落位后不再空排帧");
+});
+
+test("实时：已折好的旧折行原样保留，新到的一步只改计数，不拆了重建", t => {
+  const f = setup(t, { live: true }), group = f.ToolGroup(f.root);
+  for (const id of ["r1", "r2", "r3"]) liveRead(group, id);
+  f.frame(); group.el.querySelector(".tg-head").click();
+  for (const id of ["r1", "r2", "r3"]) f.toolResult(id, true, "Done");
+  f.frame();
+  const old = runHeads(group)[0];
+  assert.match(old.textContent, /3 个文件/);
+  group.tool("sh", "Bash", { command: "ls" }, true); f.toolResult("sh", true, "ok"); f.frame();   // 命令把两串读文件隔开
+  const ids = Array.from({ length: 10 }, (_, i) => "q" + i);
+  for (const id of ids) liveRead(group, id);
+  f.frame();
+  // 结果分三帧陆续回来：第二串折行头第一次建出来以后一直是同一个节点，只是计数变
+  f.toolResult("q0", true, "Done"); f.toolResult("q1", true, "Done"); f.frame();
+  const fresh = runHeads(group)[1];
+  assert.match(fresh.textContent, /2 个文件/);
+  for (const id of ids.slice(2, 6)) f.toolResult(id, true, "Done");
+  f.frame();
+  assert.equal(runHeads(group)[1], fresh); assert.match(fresh.textContent, /6 个文件/);
+  for (const id of ids.slice(6)) f.toolResult(id, true, "Done");
+  f.frame();
+  assert.equal(runHeads(group).length, 2);
+  assert.equal(runHeads(group)[0], old, "上面早就折好的「读取 3 个文件」整个过程没被销毁");
+  assert.equal(runHeads(group)[1], fresh); assert.match(fresh.textContent, /10 个文件/);
+  assert.equal(group.el.querySelectorAll(".tg-folded").length, 13);
+  // 点开第二串：只换它自己的类，旧折行不动
+  fresh.click();
+  assert.equal(runHeads(group)[0], old); assert.equal(group.el.querySelectorAll(".tg-folded").length, 3);
+  assert.equal(group.el.querySelectorAll(".tg-in").length, 10);
+  fresh.click();
+  assert.equal(group.el.querySelectorAll(".tg-folded").length, 13); assert.equal(group.el.querySelectorAll(".tg-in").length, 0);
+});
+
+test("实时：组头各段原地改字，不整块重建", t => {
+  const f = setup(t, { live: true }), group = f.ToolGroup(f.root);
+  liveRead(group, "h1"); liveRead(group, "h2"); f.frame();
+  const head = group.el.querySelector(".tg-head"), st = status(group), count = head.querySelector(".tg-count");
+  assert.equal(st.textContent, "运行中"); assert.ok(st.classList.contains("run"));
+  liveRead(group, "h3"); f.frame();
+  f.toolResult("h1", true, "Done"); f.toolResult("h2", true, "Done"); f.toolResult("h3", true, "Done"); f.frame();
+  assert.equal(status(group), st, "状态那一段还是同一个节点");
+  assert.equal(head.querySelector(".tg-count"), count);
+  assert.equal(st.textContent, "完成"); assert.ok(st.classList.contains("ok") && !st.classList.contains("run"));
+  assert.equal(count.textContent, "3 个步骤");
+});
+
+test("实时：会被同类折行收起的成功不放完成动效，失败照旧提示", t => {
+  const f = setup(t, { live: true }), group = f.ToolGroup(f.root);
+  for (const id of ["m1", "m2", "m3", "m4"]) liveRead(group, id);
+  f.frame(); group.el.querySelector(".tg-head").click();
+  assert.equal(f.cards.get("m1").lazy, undefined);
+  f.toolResult("m1", true, "Done"); f.toolResult("m2", true, "Done");
+  assert.equal(f.plays.length, 0);
+  f.toolResult("m3", false, "Synthetic failure");
+  assert.ok(f.plays.includes("mo-tick"), "失败仍然要有提示动效");
+  assert.ok(!f.plays.includes("mo-ok"));
+});
+
+test("非实时（翻历史 / 整轮重放）照旧当场画好，调用方紧接着能量高度", t => {
+  const f = setup(t), group = f.ToolGroup(f.root);
+  group.tool("x1", "Read", { file_path: "/synthetic/x1" }, false);
+  assert.equal(rows(group), 1, "单步组当场就挂上了");
+  assert.equal(f.cards.get("x1").lazy, undefined);
+});
+
+test("实时：组被拆掉时排着的那一帧作废", t => {
+  const f = setup(t, { live: true }), group = f.ToolGroup(f.root);
+  liveRead(group, "d1"); liveRead(group, "d2");
+  assert.equal(f.pendingFrames, 1);
+  group.dispose();
+  assert.equal(f.pendingFrames, 0);
+  assert.doesNotThrow(() => f.frame());
 });
