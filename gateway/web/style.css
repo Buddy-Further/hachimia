@@ -3542,44 +3542,46 @@ input[type=checkbox].sw:focus-visible{outline:2px solid var(--accent);outline-of
    这里 .live-tail 一个属性都不碰，只换里面光标的画法；步骤行收起态只是藏一个 14px 宽的行内箭头（行高不变）。
    统一步骤行结构（html[data-flow="lite"]）开着时，下面 ① 一律让位给那一套。 */
 
-/* ① 步骤时间线：左列只留语义图标（工具图标 / 思考的四角星），收起的行不再每行一个箭头；
-      展开的卡片在行尾给一个朝上的「收起」箭头。组头保留左侧箭头，它是整条竖线的根 */
+/* ① 步骤时间线：左列只留语义图标（工具图标 / 思考的线描四角星），收起的行不再每行一个箭头；
+      展开的卡片在行尾给一个朝上的「收起」箭头。组头保留左侧箭头，它是整条竖线的根。
+      四角星是 summary 里的 svg.tool-ic.think-ic（和工具图标同一套描边），原来的 ::before 箭头在这里藏掉 */
 html:not([data-flow="lite"]) .tool-head > .chev{display:none}
 html:not([data-flow="lite"]) :is(.tool.open > .tool-head, .tg-run.open) > .chev{display:inline-flex;order:99;margin-inline-start:auto;transform:none!important;transition:none}
 html:not([data-flow="lite"]) :is(.tool.open > .tool-head, .tg-run.open) > .chev::before{transform:translateY(1.5px) rotate(-135deg)}
-html:not([data-flow="lite"]) .think summary::before{
-  width:13.5px;height:13.5px;flex:0 0 13.5px;margin:0;opacity:.8;border:0;background:currentColor;
-  clip-path:polygon(50% 2%,61% 39%,98% 50%,61% 61%,50% 98%,39% 61%,2% 50%,39% 39%);
-  transform:none!important;transition:none;
-}
+html:not([data-flow="lite"]) .think summary::before{content:none}
+.think-ic{color:inherit;opacity:.85}
 html:not([data-flow="lite"]) .tgroup:not(.single) .tg-body .think summary{gap:7px}
 html:not([data-flow="lite"]) .think[open] > summary::after{
   content:"";order:99;margin-inline:auto 4px;width:5.5px;height:5.5px;flex:0 0 5.5px;opacity:.75;
   border-right:1.75px solid currentColor;border-bottom:1.75px solid currentColor;transform:translateY(1.5px) rotate(-135deg);
 }
 
-/* ② 步骤清单卡片：等宽字符（✓ ● ○ ✗ –）随字体变形，换成同一套 12px 圆形状态点，竖线串成进度轨；
+/* ② 步骤清单卡片：等宽字符（✓ ● ○ ✗ –）随字体变形，换成同一套 13px 线描圆环——和时间线的线描图标一个调子，
+      不涂实心色块：完成 = 绿环 + 勾，进行中 = 强调色环 + 圆心 + 一圈淡光晕，待办 = 灰环，失败 = 红环 + ×，跳过 = 淡灰环 + 横线。
+      环与环之间一根 1px 淡灰细线（不染色，免得一串绿色压过正文）。进度条换成淡一档的颜色。
       去掉「进行中」的通栏底色和重复胶囊，失败只留红字。图标盒子仍是 16×19，行高不变；字符留在 DOM 里给读屏 */
 .tool-body .tstep{position:relative}
 .tool-body .tstep:not(:last-child)::before{
-  content:"";position:absolute;inset-inline-start:13.25px;top:20.5px;bottom:-8px;width:1.5px;border-radius:1px;
-  background:color-mix(in srgb,var(--fg) 14%,transparent);pointer-events:none;
+  content:"";position:absolute;inset-inline-start:13px;top:21px;bottom:-8px;width:1px;
+  background:color-mix(in srgb,var(--fg) 12%,transparent);pointer-events:none;
 }
-.tool-body .tstep.done:not(:last-child)::before{background:color-mix(in srgb,var(--ok) 55%,transparent)}
 .tool-body .tstep-ic{position:relative;font-size:0;color:transparent}
-.tool-body .tstep-ic::before{content:"";box-sizing:border-box;width:12px;height:12px;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--fg) 28%,transparent)}
+.tool-body .tstep-ic::before{content:"";box-sizing:border-box;width:13px;height:13px;border-radius:50%;border:1.4px solid color-mix(in srgb,var(--fg) 24%,transparent)}
 .tool-body .tstep-ic::after{content:"";position:absolute;left:50%;top:50%}   /* 居中与方向无关：用物理 left，RTL 不用另算 */
-.tool-body .tstep.done .tstep-ic::before{border:0;background:var(--ok)}
-.tool-body .tstep.done .tstep-ic::after{width:3px;height:6px;margin:-4.4px 0 0 -2.3px;border-right:1.6px solid var(--bg);border-bottom:1.6px solid var(--bg);transform:rotate(42deg)}
-.tool-body .tstep.in_progress .tstep-ic::before{border-color:var(--accent)}
+.tool-body .tstep.done .tstep-ic::before{border-color:color-mix(in srgb,var(--ok) 80%,transparent)}
+.tool-body .tstep.done .tstep-ic::after{width:2.6px;height:5.2px;margin:-3.8px 0 0 -2.1px;border-right:1.4px solid var(--ok);border-bottom:1.4px solid var(--ok);transform:rotate(42deg)}
+.tool-body .tstep.in_progress .tstep-ic::before{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}
 .tool-body .tstep.in_progress .tstep-ic::after{width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:var(--accent)}
-.tool-body .tstep.failed .tstep-ic::before{border:0;background:var(--err)}
+.tool-body .tstep.failed .tstep-ic::before{border-color:color-mix(in srgb,var(--err) 85%,transparent)}
 .tool-body .tstep.failed .tstep-ic::after{width:6px;height:6px;margin:-3px 0 0 -3px;
-  background:linear-gradient(45deg,transparent 41%,var(--bg) 41% 59%,transparent 59%),linear-gradient(-45deg,transparent 41%,var(--bg) 41% 59%,transparent 59%)}
-.tool-body .tstep.skipped .tstep-ic::after{width:6px;height:1.5px;margin:-.75px 0 0 -3px;border-radius:1px;background:color-mix(in srgb,var(--fg) 40%,transparent)}
+  background:linear-gradient(45deg,transparent 40%,var(--err) 40% 60%,transparent 60%),linear-gradient(-45deg,transparent 40%,var(--err) 40% 60%,transparent 60%)}
+.tool-body .tstep.skipped .tstep-ic::before{border-color:color-mix(in srgb,var(--fg) 16%,transparent)}
+.tool-body .tstep.skipped .tstep-ic::after{width:5px;height:1.4px;margin:-.7px 0 0 -2.5px;border-radius:1px;background:color-mix(in srgb,var(--fg) 34%,transparent)}
 .tool-body .tstep:is(.in_progress,.failed){background:transparent}
 .tool-body .tstep.in_progress .tstep-tag{display:none}
 .tool-body .tstep.failed .tstep-tag{background:none;padding:0;font-weight:500}
+.tool-body .tsteps-bar{background:color-mix(in srgb,var(--fg) 7%,transparent)}
+.tool-body .tsteps-bar i{background:color-mix(in srgb,var(--ok) 70%,transparent)}
 
 /* ③ 生成末尾的光标：实心方块闪烁 → 强调色小圆点呼吸（透明度 + 缩放，只走合成层）。
       .live-tail 容器的尺寸、显隐一概不动；求索有自己的圆点规则，权重更高，照旧 */
@@ -3587,9 +3589,9 @@ html:not([data-flow="lite"]) .think[open] > summary::after{
 @keyframes tail-breathe{from{opacity:.3;transform:scale(.62)}to{opacity:1;transform:scale(1)}}
 
 /* ④ 展开的工具卡：头部留在卡面上，正文落进一块微微下沉的底（凹槽），头与内容有前后层次；
-      只改背景色，不动边框粗细和内外边距。报错红卡保持原样 */
-.tool.open:not(.is-err) > .tool-body{background:color-mix(in srgb,var(--fg) 2.6%,transparent)}
-html[data-theme="dark"] .tool.open:not(.is-err) > .tool-body{background:color-mix(in srgb,var(--fg) 3.6%,transparent)}
+      只改背景色，不动边框粗细和内外边距。报错红卡、步骤清单卡（线描圆环在白底上更清爽）保持原样 */
+.tool.open:not(.is-err):not(:has(.tsteps)) > .tool-body{background:color-mix(in srgb,var(--fg) 2.6%,transparent)}
+html[data-theme="dark"] .tool.open:not(.is-err):not(:has(.tsteps)) > .tool-body{background:color-mix(in srgb,var(--fg) 3.6%,transparent)}
 
 /* ── 改动审阅栏 + 审阅抽屉（v0.2.4，app/05b-review.js）：样子跟 #run-strip 一路，用各皮肤已有的变量 ──
    抽屉的内层竖向滚动在弹层里、不在 #chat 里；不加 touch-action / overscroll-behavior / contain（滚动宪法） */
