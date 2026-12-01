@@ -360,6 +360,8 @@
         cat: r.path,
         raw: e.name,
       }));
+      // 打了筛选词却一个都没匹配上：别只剩一个「..」挂着——回车会把它选上、改掉正文还跳到父目录（0.2.6 审计 P0-12）
+      if (filter && !items.length) { hidePopup(); return; }
       if (r.parent && r.parent !== r.path) items.unshift({ label: "..", dir: true, cat: r.path, raw: ".." });
       showPopup("file", items, t("引用文件 · {path}", { path: r.path }));
     } catch (e) {
@@ -381,7 +383,8 @@
     try { inputEl.setSelectionRange(pos, pos); } catch {}
     draftPersistSoon();   // 程序性改的也要落盘：没有真的 input 事件，不排这一下就只有切会话 / pagehide 才存（UIFS-008）
   }
-  const CMD_TOKEN = /(^|\s)\/[a-zA-Z0-9_-]*$/, AT_TOKEN = /()@[^\s@]*$/;
+  // @ 前面得是开头、空白或标点/中文：user@gmail.com、a@b 里的 @ 不是引用文件，别弹补全、别被回车改写（0.2.6 审计 P0-12）
+  const CMD_TOKEN = /(^|\s)\/[a-zA-Z0-9_-]*$/, AT_TOKEN = /(^|[^A-Za-z0-9._%+\-])@[^\s@]*$/;
 
   function applyPopupChoice(i) {
     const it = state.popup.items[i];
@@ -517,7 +520,7 @@
 
     const cmdM = before.match(/(?:^|\s)\/([a-zA-Z0-9_-]*)$/);
     if (cmdM) { openCmdPalette(cmdM[1]); return; }
-    const atM = before.match(/@([^\s@]*)$/);
+    const atM = before.match(/(?:^|[^A-Za-z0-9._%+\-])@([^\s@]*)$/);
     if (atM) { openFilePalette(atM[1]); return; }
     hidePopup();
   });

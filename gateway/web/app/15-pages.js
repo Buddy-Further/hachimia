@@ -61,6 +61,8 @@
   // ── 页内分区导航（扩展、能力）：吸顶一排，点了展开并滚到那一节，滚动时高亮当前节 ──
   // 节 = 页里直接挂着的 .ext-sec / .ext-sec-plain（没藏起来的）；名字取标题，计数取标题里的 .pill（「3 / 7 · 1.2 GB」只留前半）
   const SUBNAVS = { ext: "ext-subnav" };
+  // index.html 里 data-short 的短名靠下面 t(x.dataset.short) 翻译，扫描器看不到属性：在这里登记键，别成孤儿（0.2.6 审计 P1-5）
+  tk("指令");
   function subnavSecs(name) { return [...$("tab-" + name).querySelectorAll(":scope > .ext-sec, :scope > .ext-sec-plain")].filter((x) => !x.classList.contains("hidden")); }
   function paintSubnav(name) {
     const nav = $(SUBNAVS[name]); if (!nav) return;

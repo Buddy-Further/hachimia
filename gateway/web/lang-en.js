@@ -2490,4 +2490,6 @@ window.I18N_DICT.en = {
   // ── 统一步骤行结构（v0.2.6）──
   "统一步骤行结构（试用）": "Unified step rows (preview)",
   "步骤、步骤组、思考、子代理的行统一成「图标 · 内容 · 状态与箭头」，箭头放到最右；过程和正文之间加一条分割线。只改排布，不换皮肤和颜色": "Steps, step groups, thinking and subagent rows share one layout — icon · content · status and chevron — with the chevron on the far right, plus a divider between the process and the answer. Layout only; skins and colors stay the same.",
+  // ── 扩展页分区导航短名（data-short，0.2.6 审计 P1-5）──
+  "指令": "Commands",
 };

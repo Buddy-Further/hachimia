@@ -404,7 +404,8 @@
     let scrimBlur = "";
     const scrim = (k) => {
       drawerEl.style.background = `color-mix(in srgb, var(--scrim) ${Math.round(k * 100)}%, transparent)`;
-      const b = k >= 1 ? "" : `blur(${(Math.round(k * 4) / 2).toFixed(1)}px)`;
+      // 不用 toFixed(1)：浏览器读回会规范成 "blur(1px)"，拼成 "blur(1.0px)" 就和读回值永远对不上、每帧重写（0.2.6 审计第二节 #4）
+      const b = k >= 1 ? "" : `blur(${Math.round(k * 4) / 2}px)`;
       if (b !== scrimBlur || drawerEl.style.backdropFilter !== b) { scrimBlur = b; drawerEl.style.backdropFilter = b; }
     };
     const reset = () => { panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; scrimBlur = ""; };

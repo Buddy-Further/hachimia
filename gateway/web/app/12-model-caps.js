@@ -589,6 +589,8 @@
     const on = uiGet("toolExtras") !== "off";
     $("set-toolextras").checked = on;
     document.documentElement.classList.toggle("no-tool-extras", !on);
+    // 关掉时顺手收起 update_steps 喂到输入框上方的清单条，别留个关不掉的残影（0.2.6 审计第二节 #6）
+    if (!on && typeof planFeedReset === "function") planFeedReset();
   };
   txSync(); document.addEventListener("cc:ui", (e) => { if (e.detail.key === "toolExtras" || e.detail.key == null) txSync(); });
   $("set-toolextras").addEventListener("change", (e) => uiSet("toolExtras", e.target.checked ? null : "off"));

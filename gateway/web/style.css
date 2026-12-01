@@ -3586,6 +3586,7 @@ html[data-flow="lite"] :is(.tool-head,.tg-head,.ts-head) .chev{order:99;transfor
 html[data-flow="lite"] .tool-head:not(.has-arg):not(.tg-run) > .tool-name{flex:1}
 html[data-flow="lite"] :is(.tool-head,.tg-head) .chev::before{transform:translateY(-1.5px) rotate(45deg)}
 html[data-flow="lite"] .ts-head .chev::before{transform:translateY(-1px) rotate(45deg)}
+html[data-flow="lite"] .ts-head .chev{margin-inline-start:auto}
 html[data-flow="lite"] :is(.tool.open > .tool-head,.tg-run.open,.tool-sub:is(.open,.has-perm) > .ts-head,.tgroup:is(.open,.has-perm,.has-focus) > .tg-head) .chev::before{transform:translateY(1.5px) rotate(225deg)}
 html[data-flow="lite"] .tgroup.shut:not(.has-perm) > .tg-head .chev::before{transform:translateY(-1.5px) rotate(45deg)}
 html[data-flow="lite"] .think summary::before{order:99;margin-inline-start:auto;transform:translateY(-1.5px) rotate(45deg);transition:none}

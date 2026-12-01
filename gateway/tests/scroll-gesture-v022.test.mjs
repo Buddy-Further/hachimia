@@ -60,6 +60,17 @@ test("抽屉遮罩：模糊半径量化，同一档内不重复写 backdrop-filt
   assert.equal(writes[writes.length - 1], "", "完全展开交回样式表的 blur(2px)");
 });
 
+test("抽屉遮罩：浏览器把 blur(1.0px) 读回成 blur(1px) 时缓存仍命中（0.2.6 审计第二节 #4）", () => {
+  const writes = [];
+  const style = { background: "", _bf: "" };
+  // 模拟浏览器规范化：写入的数字去掉多余的 .0 再读回
+  Object.defineProperty(style, "backdropFilter", { get() { return this._bf; }, set(v) { this._bf = String(v).replace(/(\d+)\.0px/g, "$1px"); writes.push(v); } });
+  const box = { drawerEl: { style }, Math };
+  vm.runInNewContext(cut(src19, "    let scrimBlur = \"\";", "    const reset = () =>") + "\nglobalThis.scrim = scrim;", box);
+  for (let k = 0; k <= 0.99; k += 0.01) box.scrim(k);
+  assert.ok(writes.length <= 5, `5 档（0/0.5/1/1.5/2px）各写一次，实际写了 ${writes.length} 次`);
+});
+
 test("冻结检测：对话区内层滚动区不参与判定，30 秒内连续 3 次才重载", () => {
   const det = cut(src19, "    const scroller = (el) => {", "  // ── 竖屏横滑拉出侧栏");
   assert.match(det, /if \(el && el !== chatEl && chatEl\.contains\(el\)\) return;/);

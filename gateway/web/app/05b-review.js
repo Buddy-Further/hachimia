@@ -222,7 +222,8 @@
       const a = e.target.closest("[data-a]")?.dataset.a;
       if (a === "close") { closeReview(); return; }
       if (a === "refresh") { selectReviewTab(RV.active); return; }
-      if (a === "open") { const f = RV.active; closeReview(); if (f) openViewer(f); return; }
+      // 走 openPath：先 stat 出 kind/size 再开。直接 openViewer(f) 漏了 kind，任何文件都落进「不支持预览」兜底（0.2.6 审计第二节 #2）
+      if (a === "open") { const f = RV.active; closeReview(); if (f) openPath(f); return; }
       const tab = e.target.closest(".rv-tab");
       if (tab && tab.dataset.path !== RV.active) selectReviewTab(tab.dataset.path);
     });

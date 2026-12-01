@@ -73,10 +73,12 @@
     const ease = fling ? "cubic-bezier(.2,.7,.3,1)" : "cubic-bezier(.4,0,.2,1)";
     const a = panel.animate([{ transform: `translateX(${x0}px)` }, { transform: `translateX(${side * w}px)` }], { duration: dur, easing: ease, fill: "forwards" });
     // 遮罩底色和毛玻璃一起褪（毛玻璃一开始就关掉的话，背景会「突然一清」）；不对整个 #drawer 做透明度 —— 那会连面板一起淡、旧 WebView 上留残影
-    const b = drawerEl.animate([{ backgroundColor: bg, backdropFilter: bf }, { backgroundColor: "transparent", backdropFilter: "blur(0px)" }], { duration: dur, easing: "linear", fill: "forwards" });
+    // 毛玻璃单独走 steps(4)：和拖动时一样只换 4 档，别让 WebView 每帧重新模糊整屏（0.2.6 审计第二节 #4）
+    const b = drawerEl.animate([{ backgroundColor: bg }, { backgroundColor: "transparent" }], { duration: dur, easing: "linear", fill: "forwards" });
+    const bfa = drawerEl.animate([{ backdropFilter: bf }, { backdropFilter: "blur(0px)" }], { duration: dur, easing: "steps(4, end)", fill: "forwards" });
     const clean = () => {
       drawerEl._moShut = null; drawerEl._moLeave = null; drawerEl.classList.remove("mo-shut");
-      a.cancel(); b.cancel();
+      a.cancel(); b.cancel(); bfa.cancel();
       panel.style.animation = panel.style.transition = panel.style.transform = "";
       drawerEl.style.transition = drawerEl.style.backdropFilter = drawerEl.style.background = "";
     };

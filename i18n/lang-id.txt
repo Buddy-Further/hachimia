@@ -2443,3 +2443,4 @@
 2443	Langkah yang diciutkan menampilkan berapa baris yang dibaca atau diubah (+/−) dan berapa lama perintah berjalan; saat membuka hasil baca file, nomor baris ditampilkan. Rencana yang dibuat agy dengan update_steps juga muncul di daftar tugas di atas kolom input
 2444	Baris langkah seragam (uji coba)
 2445	Baris langkah, grup langkah, pemikiran, dan subagen diseragamkan menjadi «ikon · isi · status dan panah», panah di ujung, plus garis pemisah antara proses dan jawaban. Hanya tata letak yang berubah; tema dan warna tetap
+2446	Perintah
