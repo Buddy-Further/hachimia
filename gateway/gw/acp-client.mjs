@@ -121,18 +121,18 @@ export function createAcpClient({ bin, args = ["acp"], cwd, env, onNotification,
   const handleJsonLine = (line) => {
     const t = line.trim();
     if (!t) return undefined;
-    let msg = tryParseJson(t);
-    if (msg !== undefined) { jsonBuf = ""; return msg; }
-    if (jsonBuf) {
-      // 上一段没拼完、新行自己却是完整 JSON：旧缓冲已是死内容，记下来再处理新行
-      const staled = jsonBuf;
-      jsonBuf = "";
+    if (!jsonBuf) {
+      const msg = tryParseJson(t);
+      if (msg !== undefined) return msg;
+    } else {
+      // 上一段没拼完、新行自己却是独立的 JSON-RPC 2.0 对象：旧缓冲已是死内容，记下来再处理新行；
+      // 纯标量/数组/内嵌子对象（如多行 pretty-JSON 里的 `"ok",` 不带尾逗号行或 `{}` 字段值）必须继续拼入 jsonBuf
       const alone = tryParseJson(t);
-      if (alone !== undefined) {
-        log(`[acp] 丢弃的非 JSON stdout 内容: ${staled}`);
+      if (alone && typeof alone === "object" && !Array.isArray(alone) && alone.jsonrpc === "2.0") {
+        log(`[acp] 丢弃的非 JSON stdout 内容: ${jsonBuf}`);
+        jsonBuf = "";
         return alone;
       }
-      jsonBuf = staled;
     }
     const candidate = jsonBuf ? jsonBuf + "\n" + t : t;
     if (jsonDepth(candidate) > 0) {
@@ -144,7 +144,7 @@ export function createAcpClient({ bin, args = ["acp"], cwd, env, onNotification,
       jsonBuf = candidate;
       return undefined;
     }
-    msg = tryParseJson(candidate);
+    const msg = tryParseJson(candidate);
     if (msg !== undefined) { jsonBuf = ""; return msg; }
     log(`[acp] 非 JSON stdout 行: ${candidate}`);
     jsonBuf = "";

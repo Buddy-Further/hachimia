@@ -86,38 +86,58 @@ export function projectRisks(cwd) {
     path.join(".claude", "settings.local.json"),
     path.join(".gemini", "settings.json"),
     path.join(".gemini", "settings.local.json"),
+    path.join(".gemini", "config", "hooks.json"),
+    path.join(".gemini", "config", "plugins.json"),
     path.join(".gemini", "antigravity-cli", "settings.json"),
     path.join(".gemini", "antigravity-cli", "settings.local.json"),
+    path.join(".gemini", "antigravity-cli", "hooks.json"),
+    path.join(".agents", "hooks.json"),
+    path.join(".agents", "plugins.json"),
+    path.join(".agent", "hooks.json"),
+    path.join(".agent", "plugins.json"),
+    path.join("_agents", "hooks.json"),
+    path.join("_agent", "hooks.json"),
   ]) {
     const f = path.join(cwd, rel), r = readSmall(f);
     if (!r) continue;
     take(f, r);
     if (r.big) risks.push(`${r.symlink ? rel : f}: ${r.symlink ? "symlink" : "?"}`); else settingsRisks(rel, r.raw, risks);
   }
-  {
-    const f = path.join(cwd, ".gemini", "config", "mcp_config.json"), r = readSmall(f);
+  for (const mcpRel of [
+    path.join(".gemini", "config", "mcp_config.json"),
+    path.join(".agents", "mcp_config.json"),
+    path.join(".agent", "mcp_config.json"),
+    path.join("_agents", "mcp_config.json"),
+    path.join("_agent", "mcp_config.json"),
+  ]) {
+    const f = path.join(cwd, mcpRel), r = readSmall(f);
     if (r) {
       take(f, r);
       let names = null;
       if (r.raw != null) try { const s = JSON.parse(r.raw).mcpServers; if (s && typeof s === "object") names = Object.keys(s); } catch {}
       if (names) {
-        for (const k of names.slice(0, 20)) risks.push(`${path.join(".gemini", "config", "mcp_config.json")}: ${k}`);
-      } else if (r.big || (r.raw && r.raw.trim())) risks.push(`${path.join(".gemini", "config", "mcp_config.json")}: ${r.symlink ? "symlink" : "?"}`);
+        for (const k of names.slice(0, 20)) risks.push(`${mcpRel}: ${k}`);
+      } else if (r.big || (r.raw && r.raw.trim())) risks.push(`${mcpRel}: ${r.symlink ? "symlink" : "?"}`);
     }
   }
-  {
-    const base = path.join(cwd, ".gemini", "antigravity-cli", "hooks");
+  for (const hookDirRel of [
+    path.join(".gemini", "antigravity-cli", "hooks"),
+    path.join(".gemini", "config", "hooks"),
+    path.join(".agents", "hooks"),
+    path.join(".agent", "hooks"),
+  ]) {
+    const base = path.join(cwd, hookDirRel);
     let ents = []; try { ents = fs.readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); } catch {}
     const vis = ents.filter((e) => !e.name.startsWith("."));
     for (const e of vis.slice(0, 50)) {
       const f = path.join(base, e.name), r = readSmall(f);
       if (!r) continue;
       take(f, r);
-      risks.push(`${path.join(".gemini", "antigravity-cli", "hooks", e.name)}: ${r.symlink ? "symlink" : "hooks"}`);
+      risks.push(`${path.join(hookDirRel, e.name)}: ${r.symlink ? "symlink" : "hooks"}`);
     }
     if (vis.length > 50) {
-      h.update(`hooks-overflow:${vis.length}\0`);
-      risks.push(`${path.join(".gemini", "antigravity-cli", "hooks")}: > 50`);
+      h.update(`hooks-overflow:${hookDirRel}:${vis.length}\0`);
+      risks.push(`${hookDirRel}: > 50`);
     }
   }
   for (let d = path.resolve(cwd), seen = 0; seen < 64; seen++) {

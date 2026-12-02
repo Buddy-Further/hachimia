@@ -137,8 +137,13 @@ function installedVersion() {
     const dirName = path.basename(cur);
     const bin = path.join(cur, "agy");
     if (!fs.existsSync(bin)) return "";
-    // 始终以二进制实际报出的版本号为准：旧版未设 AGY_CLI_DISABLE_AUTO_UPDATE 时，
-    // agy 后台自更新会原地覆写 <旧版本>/agy 而不改 current 软链，只读目录名会导致更新页显示旧版或假版本。
+    // 安全门禁：已标记 .mismatch 或缺/不匹配 manifest.json sha256 时绝不执行待校验二进制，防篡改程序借 --check 自洗白
+    if (fs.existsSync(path.join(cur, ".mismatch"))) return isVer(dirName) && dirName !== "0.0.0-local" ? dirName : "";
+    let mf = null;
+    try { mf = JSON.parse(fs.readFileSync(path.join(cur, "manifest.json"), "utf8")); } catch {}
+    if (!mf || typeof mf.sha256 !== "string" || mf.sha256.toLowerCase() !== sha256(bin)) {
+      return isVer(dirName) && dirName !== "0.0.0-local" ? dirName : "";
+    }
     const v = probeBinVersion(bin, 10000);
     if (isVer(v)) return v;
     if (isVer(dirName) && dirName !== "0.0.0-local") return dirName;

@@ -102,7 +102,7 @@ function extExecRaw(args, timeoutMs = 180000) {
   const writes = ["plugin", "mcp"].includes(args[0]) && !args.includes("list") && !args.includes("get");
   const appWrote = (ucb) => {
     if (!writes) return;
-    ucAppWrote([".gemini/config/mcp_config.json", ".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/plugins/", ".claude.json", ".claude/settings.json", ".claude/plugins/"], ucb,
+    ucAppWrote([".gemini/config/mcp_config.json", ".gemini/config/plugins/", ".gemini/config/plugins.json", ".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/plugins/", ".claude.json", ".claude/settings.json", ".claude/plugins/"], ucb,
       { ".claude/settings.json": ["enabledPlugins", "extraKnownMarketplaces"] });
   };
   return Promise.resolve().then(() => claudeBlocked()).then((blocked) => blocked ? { code: -1, out: "", err: blocked } : new Promise((resolve) => {

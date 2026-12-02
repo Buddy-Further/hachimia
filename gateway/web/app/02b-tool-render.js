@@ -190,7 +190,7 @@
     }
     c.sub = (sid, sn, si) => {
       if (c.disposed) return null;
-      const n = LazyCard(sid, sn, si, live); n.host = c.host;
+      const n = LazyCard(sid, sn, si, live); n.host = c.host; n.isSub = true;
       calls.push(["sub", [sid, sn, si, n]]); if (sid) TOOL_CARDS.set(sid, n); return n;
     };
     c.dispose = () => {
@@ -211,9 +211,10 @@
   const SUB_SHOW = 50;
   function realize(c, list) {
     if (c.disposed) return null;
-    const host = c.host, reveal = c.reveal, bind = c.bind;
+    const host = c.host, reveal = c.reveal, bind = c.bind, wasSub = !!c.isSub;
     const hasQueuedRes = c.calls.some(([k]) => k === "result");
     const b = ToolBlock(list, c.id, c.name, c.input, c.live, hasQueuedRes ? { skipPendingResult: true } : null);
+    if (wasSub) b.isSub = true;
     bind?.(b);
     const replay = (from, to) => {
       for (const [k, a] of from.calls) {

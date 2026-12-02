@@ -95,11 +95,12 @@
   }
   function docxSession() {
     const abort = new AbortController();
-    let worker = null, observer = null, timer = 0, pending = null, dead = false;
+    let worker = null, observer = null, timer = 0, pending = null, dead = false, reason = null;
     const cancel = () => new DOMException("Aborted", "AbortError");
     const stop = (err = cancel()) => {
       if (dead) return;
       dead = true;
+      reason = err;
       observer?.disconnect(); observer = null;
       clearTimeout(timer); timer = 0;
       abort.abort();
@@ -121,14 +122,14 @@
       } else p.resolve(data.value);
     };
     const convert = (buffer) => new Promise((resolve, reject) => {
-      if (dead) return reject(cancel());
+      if (dead) return reject(reason || cancel());
       clearTimeout(timer);
       timer = setTimeout(() => stop(new Error(t("读取失败"))), 120000);
       pending = { resolve, reject };
       try { worker.postMessage({ id: 1, op: "convert", buffer }, [buffer]); }
       catch (e) { pending = null; clearTimeout(timer); timer = 0; reject(e); stop(e); }
     });
-    const session = { convert, stop, signal: abort.signal };
+    const session = { convert, stop, signal: abort.signal, get reason() { return reason; } };
     observer = new MutationObserver(() => { if (viewerEl.classList.contains("hidden")) closeViewerDocx(session); });
     observer.observe(viewerEl, { attributes: true, attributeFilter: ["class"] });
     timer = setTimeout(() => stop(new Error(t("读取失败"))), 120000);
@@ -147,8 +148,9 @@
       r = await s.convert(arrayBuffer);
       closeViewerDocx(s);   // 一次性转换完成：立刻释放 Worker 与 mammoth 堆内存
     } catch (e) {
+      const err = (e?.name === "AbortError" && s?.reason) ? s.reason : e;
       closeViewerDocx(s);
-      if (still() && e?.name !== "AbortError") vwFail(t("这个文档读不出来：{msg}", { msg: e.message || String(e) }), true);
+      if (still() && err?.name !== "AbortError") vwFail(t("这个文档读不出来：{msg}", { msg: err.message || String(err) }), true);
       return;
     }
     if (!still()) return;

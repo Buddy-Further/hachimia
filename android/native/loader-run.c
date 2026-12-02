@@ -393,6 +393,7 @@ int main(int argc, char **argv) {
             execv(cur, av + s);
             break;
         }
+        if (!bionic_preload || !*bionic_preload) unsetenv("LD_PRELOAD");
         execv(cur, av + s);
         if ((errno == ENOEXEC || (errno == EACCES && is_plain_script(cur))) && s > 0) {
             const char *sh = file_exists_stat("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";

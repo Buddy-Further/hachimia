@@ -127,7 +127,7 @@
     const next = st.items.map((it, i) => ({ id: planTaskId(it.title, i), subject: it.title, status: PLAN_STATUS[it.status] || "pending" }));
     const sig = JSON.stringify(next);
     if (view.tasksSrc === "steps" && view._planSig === sig) return true;   // 同一份清单重发（tool + tool_update）不重画
-    view.tasks = next; view.tasksSrc = "steps"; view._planSig = sig;
+    view.tasks = next; view.tasksSrc = "steps"; view._planSig = sig; view.liveAt = Date.now();
     if (typeof renderRunStrip === "function") renderRunStrip();
     return true;
   }

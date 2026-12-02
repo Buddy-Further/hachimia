@@ -31,7 +31,7 @@ const SECRETS = [
   [/\.git-credentials\b/, "git credentials"],
   [/(?:^|[\/\s"'=~@<>:])\.netrc\b/, ".netrc credentials"],
   [/\.claude\/\.credentials\.json\b/, "Claude login credentials"],
-  [/\.gemini\/antigravity-cli\/(?:(?:\.?credentials|oauth_creds|google_accounts|plugin-secrets|mcp-oauth-tokens|auth|session)[\w.-]*\.json\b|accounts(?:\/|\b))/, "Antigravity CLI credentials"],
+  [/\.gemini\/antigravity-cli\/(?:(?:\.?credentials|oauth_creds|google_accounts|plugin-secrets|mcp-oauth-tokens|auth|session)[\w.-]*\.json\b|(?:antigravity-oauth-token|jetski-standalone-oauth-token|gemini-api-key)(?:\.json)?\b|accounts(?:\/|\b))/, "Antigravity CLI credentials"],
   [/(?:^|[\/\s"'=~@<>:])(?:\.config\/antigravity|\.antigravity)(?:\/|\b)/, "Antigravity CLI credentials"],
   [/\.(?:keystore|jks|p12|pfx)\b/, "signing keystore"],
   [/[\w-]\.(?:pem|key)(?=$|[\s"'\/;|&)])/, "private key file"],
@@ -50,8 +50,10 @@ const SECRETS = [
 const PROMPT = [
   [/\.claude\/settings(?:\.local)?\.json\b/, "Claude Code settings and hooks"],
   [/\.gemini\/settings(?:\.local)?\.json\b/, "Gemini CLI settings"],
-  [/\.gemini\/config\/mcp_config\.json\b/, "Antigravity CLI MCP config"],
-  [/\.gemini\/antigravity-cli\/settings(?:\.local)?\.json\b/, "Antigravity CLI settings"],
+  [/\.gemini\/(?:GEMINI|AGENTS)\.md\b/, "user-level Gemini rules"],
+  [/\.gemini\/(?:commands|skills|extensions)\//, "user-level Gemini extensions and skills"],
+  [/\.gemini\/config\/(?:(?:mcp_config|config|hooks|workflows|plugins|skills|rules)\.json\b|(?:GEMINI|AGENTS)\.md\b|(?:plugins|skills|workflows|global_workflows|rules|agents|commands|hooks)\/)/, "Antigravity CLI global config, hooks and plugins"],
+  [/\.gemini\/antigravity-cli\/(?:settings(?:\.local)?|hooks)\.json\b/, "Antigravity CLI settings and hooks"],
   [/\.claude\/output-styles\//, "output style"],
   // 用户级 CLAUDE.md 每个会话都加载，等于常驻系统提示（第三份破甲审计的常驻层之一）；项目里的 CLAUDE.md 照旧不问
   [/(?:(?:^|[\s"'=:])(?:~|\$\{?HOME\}?)|\/files\/home)\/\.claude\/(?:CLAUDE\.md|rules\/)/, "user-level CLAUDE.md (loaded into every session)"],
@@ -137,7 +139,7 @@ function normCmd(s) {
 }
 
 export function judge(tool, inp) {
-  const m = /^mcp__device__(.+)$/.exec(String(tool || ""));
+  const m = /^mcp__?device__?(.+)$/.exec(String(tool || ""));
   if (m && DEVICE[m[1]]) return { cat: DEVICE[m[1]], what: m[1] };
   const list = strings(tool, inp);
   // Bash 命令：原文和归一后的两条都查（归一后能认出拼接/展开/base64 改形的密钥路径）

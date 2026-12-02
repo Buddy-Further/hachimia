@@ -1160,12 +1160,16 @@ export function isAcpHumanTool(...names) {
 }
 
 /** 将 ACP 工具名与 rawInput 适配为 cc-guard（judge）期望的 Claude 工具形状（2.1） */
-export function acpToGuardInput(toolTitle, tcInput, { toolRaw = "", toolKind = "" } = {}) {
+export function acpToGuardInput(toolTitle, tcInput, { toolRaw = "", toolKind = "", rawTitle = "" } = {}) {
   const inp = tcInput && typeof tcInput === "object" ? tcInput : {};
   const rawStr = String(toolRaw || "").trim();
   const titleStr = String(toolTitle || "").trim();
-  if (/^mcp__device__/.test(rawStr)) return { tool: rawStr, input: inp };
-  if (/^mcp__device__/.test(titleStr)) return { tool: titleStr, input: inp };
+  const devRaw = /^(?:run\s+)?mcp__?device__?([a-z0-9_]+)$/i.exec(rawStr);
+  if (devRaw) return { tool: `mcp__device__${devRaw[1].toLowerCase()}`, input: inp };
+  const devTitle = /^(?:run\s+)?mcp__?device__?([a-z0-9_]+)$/i.exec(titleStr);
+  if (devTitle) return { tool: `mcp__device__${devTitle[1].toLowerCase()}`, input: inp };
+  const devOrig = /^(?:run\s+)?mcp__?device__?([a-z0-9_]+)$/i.exec(String(rawTitle || "").trim());
+  if (devOrig) return { tool: `mcp__device__${devOrig[1].toLowerCase()}`, input: inp };
   const norm = (s) => String(s || "").trim().toLowerCase().replace(/^run\s+/, "").replace(/\(.*\)$/, "").trim();
   const n = norm(titleStr) || norm(rawStr);
   const k = String(toolKind || "").trim().toLowerCase();
@@ -1175,7 +1179,13 @@ export function acpToGuardInput(toolTitle, tcInput, { toolRaw = "", toolKind = "
 
   if (ACP_TOOL_EXEC.has(n) || /^run\s+(?:command|shell)/i.test(n) || k === "execute"
     || typeof inp.CommandLine === "string" || typeof inp.command === "string" || typeof inp.cmd === "string") {
-    return { tool: "Bash", input: { command: inp.CommandLine ?? inp.command ?? inp.cmd ?? "" } };
+    let cmd = inp.CommandLine ?? inp.command ?? inp.cmd ?? "";
+    if (!cmd && rawTitle) {
+      const rt = String(rawTitle).trim();
+      const rn = norm(rt);
+      if (rt && !ACP_TOOL_EXEC.has(rn) && !/^run\s+(?:command|shell)$/i.test(rt)) cmd = rt;
+    }
+    return { tool: "Bash", input: { command: cmd } };
   }
   // 优先按真实载荷结构判定写/改工具，避免展示用 toolTitle 丢弃 ReplacementChunks/edits 或把长标题写入降级为 Read
   if (Array.isArray(inp.edits) || Array.isArray(inp.ReplacementChunks) || n === "multi_replace_file_content" || n === "multiedit") {

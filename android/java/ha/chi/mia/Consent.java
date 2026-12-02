@@ -123,58 +123,74 @@ final class Consent {
      * 用户刚在 hachimia 自己的原生对话框里点了「允许」之后调（别的地方别调：这里不再问）。
      * 本次运行立即生效；能签名就排队弹锁屏验证，验过了存到下次启动
      */
+    private static final java.util.Map<String, Long> GEN = new java.util.HashMap<>();
+    private static final java.util.Map<String, Long> KEY_GEN = new java.util.HashMap<>();
+    private static long genSeq = 0;
+
+    private static long nextGenLocked(String name) {
+        long g = ++genSeq;
+        GEN.put(name, g);
+        return g;
+    }
+
     static void grant(Context c, String name, String value) {
+        final long dropGen;
+        final boolean canPersist;
         synchronized (LOCK) {
+            dropGen = nextGenLocked(name);
             MEM.put(name, value);
             // 旧签名先作废：值变了（读屏 自动 → 常开）不能让旧的那份还验得过
-            dropSaved(c, name);
-            if (!persistable(c)) return;
+            clearSavedPrefsLocked(c, name);
+            canPersist = persistable(c);
             PENDING.removeIf((x) -> x[0].equals(name));
-            PENDING.add(new String[]{name, value});
+            if (canPersist) PENDING.add(new String[]{name, value, String.valueOf(dropGen)});
         }
+        // 在 LOCK 锁外清理旧硬件钥匙，彻底消除 LOCK ↔ KS_LOCK 交叉死锁，且保证值变更时旧别名必被作废
+        dropKeyOutsideLock(name, dropGen);
+        if (!canPersist) return;
         try { c.startActivity(MainActivity.internal(c, MainActivity.ACTION_CONSENT).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); }
         catch (Exception e) { Log.w(TAG, "弹不出锁屏验证", e); }
     }
 
     /** 关掉：内存、存档、钥匙一起清。不用验证 */
     static void revoke(Context c, String name) {
+        final long dropGen;
         synchronized (LOCK) {
+            dropGen = nextGenLocked(name);
             MEM.remove(name);
             PENDING.removeIf((x) -> x[0].equals(name));
-            dropSaved(c, name);
+            clearSavedPrefsLocked(c, name);
         }
+        dropKeyOutsideLock(name, dropGen);
     }
 
-    private static void deleteKeyEntry(String name) {
+    private static void deleteKeyUpToGen(String name, long dropGen) {
         synchronized (KS_LOCK) {
+            Long kg = KEY_GEN.get(name);
+            if (kg != null && kg > dropGen) return;   // 已有更新一代的 grant 完成生成钥匙，不误删新钥匙
             try { KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null); ks.deleteEntry(ALIAS + name); }
             catch (Exception e) { Log.w(TAG, "删钥匙失败 " + name, e); }
+            KEY_GEN.put(name, dropGen);
         }
     }
 
-    private static void dropSaved(Context c, String name) {
+    private static void clearSavedPrefsLocked(Context c, String name) {
         BAD_SIG.remove(name);
         SharedPreferences p = sp(c);
         if (p.contains("v." + name) || p.contains("s." + name)) {
             p.edit().remove("v." + name).remove("s." + name).commit();
         }
+    }
+
+    private static void dropKeyOutsideLock(String name, long dropGen) {
         // P1-03：不得因为同 UID 可改写的 consent.xml 缺失而跳过 KeyStore.deleteEntry，防止撤销后写回旧 xml 重放复权；
-        // 主线程（如 showWeb()）转交后台线程删钥匙并二次确认未被重新 grant，避免阻塞 UI。
+        // 全程只拿 KS_LOCK 单锁（按代次防误删新钥匙），与 LOCK 完全解耦杜绝 ABBA 死锁导致的 UI ANR。
         boolean onMain = false;
         try { onMain = android.os.Looper.myLooper() == android.os.Looper.getMainLooper(); } catch (Throwable ignored) {}
         if (onMain) {
-            new Thread(() -> {
-                synchronized (KS_LOCK) {
-                    synchronized (LOCK) {
-                        if (MEM.containsKey(name)) return;
-                        for (String[] q : PENDING) if (name.equals(q[0])) return;
-                    }
-                    try { KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null); ks.deleteEntry(ALIAS + name); }
-                    catch (Exception e) { Log.w(TAG, "删钥匙失败 " + name, e); }
-                }
-            }, "consent-drop").start();
+            new Thread(() -> deleteKeyUpToGen(name, dropGen), "consent-drop").start();
         } else {
-            deleteKeyEntry(name);
+            deleteKeyUpToGen(name, dropGen);
         }
     }
 
@@ -222,12 +238,21 @@ final class Consent {
             running = true;
         }
         final String name = job[0], value = job[1];
+        final long jobGen;
+        long parsedGen = 0;
+        try { if (job.length > 2) parsedGen = Long.parseLong(job[2]); } catch (Exception ignored) {}
+        jobGen = parsedGen;
         // 硬件密钥生成与认证链核对放到后台线程，完成后回主线程弹 BiometricPrompt，避免 StrongBox 机型主线程卡顿 0.5–3s
         new Thread(() -> {
             final Signature s;
             try {
                 PrivateKey k;
                 synchronized (KS_LOCK) {
+                    Long kg = KEY_GEN.get(name);
+                    if (jobGen > 0 && kg != null && kg > jobGen) {
+                        a.runOnUiThread(() -> done(a, null));
+                        return;
+                    }
                     KeyPairGenerator g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
                     g.initialize(new KeyGenParameterSpec.Builder(ALIAS + name, KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY)
                         .setDigests(KeyProperties.DIGEST_SHA256)
@@ -243,6 +268,7 @@ final class Consent {
                         a.runOnUiThread(() -> done(a, Tr.f("这台设备做不了硬件密钥认证，「{0}」只在这次运行有效", label(name, value))));
                         return;
                     }
+                    if (jobGen > 0) KEY_GEN.put(name, jobGen);
                 }
                 s = Signature.getInstance("SHA256withECDSA");
                 s.initSign(k);

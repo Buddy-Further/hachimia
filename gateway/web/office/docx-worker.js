@@ -10,7 +10,9 @@ const DOCX_HTML_MAX = 8 * 1024 * 1024;   // UTF-16 至多约 16 MiB，避免回�
 
 function zipExpandsTooMuch(buf) {
   const b = new Uint8Array(buf);
-  if (b.length < 22 || b[0] !== 0x50 || b[1] !== 0x4b) return false;
+  if (b.length < 22 || b[0] !== 0x50 || b[1] !== 0x4b) {
+    throw new Error("Invalid .docx archive header");
+  }
   let end = -1;
   for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 65535); i--) {
     if (b[i] === 0x50 && b[i + 1] === 0x4b && b[i + 2] === 0x05 && b[i + 3] === 0x06) { end = i; break; }
@@ -25,6 +27,9 @@ function zipExpandsTooMuch(buf) {
     if (size === 0xffffffff || size > DOCX_ZIP_ENTRY || (total += size) > DOCX_ZIP_TOTAL) return true;
     off += 46 + dv.getUint16(off + 28, true) + dv.getUint16(off + 30, true) + dv.getUint16(off + 32, true);
     if (off > end) return true;
+  }
+  if (b[2] !== 0x03 || b[3] !== 0x04) {
+    throw new Error("Invalid .docx archive header");
   }
   return false;
 }

@@ -1,6 +1,7 @@
 #!/system/bin/sh
 # 官方 Antigravity CLI (agy) 包装脚本 —— Android (bionic) 原生构建，直接执行。
 # 证书与临时目录补齐安卓缺失的默认路径；应用内终端若由网关下发了 0600 密钥文件，则自动读取为 GEMINI_API_KEY。
+[ -z "$NODE_TEST_CONTEXT" ] && unset CCAPP_TEST
 [ -n "$PREFIX" ] && [ -r "$PREFIX/etc/tls/cert.pem" ] && export SSL_CERT_FILE="${SSL_CERT_FILE:-$PREFIX/etc/tls/cert.pem}"
 [ -n "$PREFIX" ] && [ -d "$PREFIX/tmp" ] && export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
 
@@ -32,14 +33,32 @@ run_node() {
   fi
   return 127
 }
-# 终端里直接敲 `agy update` 时，转交本应用的 install-agy.mjs 走标准版本目录 + manifest.json + current 软链原子更新，
-# 避免 agy 内置自更新原地覆写旧版本目录导致更新页版本脱节与 sha256 封签失效。
+# 终端里直接敲 `agy update [...]` 时，一律转交本应用的 install-agy.mjs 走标准版本目录 + manifest.json + current 软链原子更新，
+# 杜绝 `agy update --force/-y/<ver>` 落回上游内置原地覆写导致更新页版本脱节与 sha256 封签失效。
 if [ "$1" = "update" ] && [ "$#" -eq 1 ]; then
   AGY_INSTALLER="$(dirname "$0")/../scripts/install-agy.mjs"
   if [ -f "$AGY_INSTALLER" ]; then
     run_node "$AGY_INSTALLER" stable
     exit $?
   fi
+  echo "hachimia: 找不到 install-agy.mjs，请到 设置 → 更新 中升级。" >&2
+  exit 127
+elif [ "$1" = "update" ]; then
+  if [ "$2" = "-h" ] || [ "$2" = "--help" ]; then
+    echo "Usage: agy update [stable|latest|<version>]"
+    exit 0
+  fi
+  if [ "$#" -gt 2 ] || case "$2" in -*) true ;; *) false ;; esac; then
+    echo "hachimia: agy update 请直接指定通道或版本号（如 agy update stable），不支持原地覆写旗标。" >&2
+    exit 2
+  fi
+  AGY_INSTALLER="$(dirname "$0")/../scripts/install-agy.mjs"
+  if [ -f "$AGY_INSTALLER" ]; then
+    run_node "$AGY_INSTALLER" "$2"
+    exit $?
+  fi
+  echo "hachimia: 找不到 install-agy.mjs，请到 设置 → 更新 中升级。" >&2
+  exit 127
 fi
 if [ ! -e "$AGY_BIN" ]; then
   echo "hachimia: Antigravity CLI (agy) 未安装，请到 设置 → 更新 中安装。" >&2

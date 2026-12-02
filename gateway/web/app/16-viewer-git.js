@@ -325,9 +325,10 @@
    *  单行超长截断 + 按页限行，避免万行差异或压缩单行一次塞进数万 DOM 节点卡死主线程 */
   const DIFF_PAGE_LINES = 1500, DIFF_LINE_MAX = 4000;
   function diffCreateState(text) {
-    return { lines: String(text || "").split("\n"), at: 0, o: 0, n: 0, inHunk: false, cols: 1 };
+    const clean = String(text || "").replace(/\r?\n$/, "");
+    return { lines: clean ? clean.split("\n") : [], at: 0, o: 0, n: 0, inHunk: false, cols: 1 };
   }
-  function diffChunk(st, limit = DIFF_PAGE_LINES) {
+  function diffChunk(st, limit = DIFF_PAGE_LINES, wrap = GIT.wrap) {
     const out = [];
     let open = false, rendered = 0;
     const close = () => { if (open) out.push("</div>"); open = false; };
@@ -338,12 +339,12 @@
       const fh = line.match(/^diff --(?:git a\/.+ b\/(.+)|cc (.+)|combined (.+))$/);
       if (fh) {
         close();
-        out.push(`<div class="gdiff${GIT.wrap ? "" : " nowrap"}"><div class="fh">${esc(fh[1] || fh[2] || fh[3])}</div>`); open = true;
+        out.push(`<div class="gdiff${wrap ? "" : " nowrap"}"><div class="fh">${esc(fh[1] || fh[2] || fh[3])}</div>`); open = true;
         st.inHunk = false; st.cols = line.startsWith("diff --git ") ? 1 : 2;
         rendered++;
         continue;
       }
-      if (!open) { out.push(`<div class="gdiff${GIT.wrap ? "" : " nowrap"}">`); open = true; }
+      if (!open) { out.push(`<div class="gdiff${wrap ? "" : " nowrap"}">`); open = true; }
       // 文件头只在头部认：进了块以后，删掉的「-- 注释」是「--- …」、加上的「++ x」是「+++ …」，都是正文
       if (!st.inHunk && /^(index |--- |\+\+\+ |new file|deleted file|similarity|dissimilarity|rename |copy |old mode|new mode|mode )/.test(line)) {
         if (/^(new file|deleted file|rename )/.test(line)) { out.push(`<div class="ln meta"><span class="no"></span><span class="tx">${esc(clip(line))}</span></div>`); rendered++; }
@@ -359,13 +360,22 @@
       else if (pre.includes("-")) { out.push(`<div class="ln del"><span class="no">${st.o++}</span><span class="tx">${body}</span></div>`); rendered++; }
       else if (pre.trim() === "" && pre.length === st.cols) { out.push(`<div class="ln"><span class="no">${st.n}</span><span class="tx">${body}</span></div>`); st.o++; st.n++; rendered++; }
     }
+    while (st.at < st.lines.length) {
+      const rem = st.lines[st.at];
+      if (rem.startsWith("\\") || (!st.inHunk && !/^diff --(?:git a\/.+ b\/|cc |combined )/.test(rem)
+        && !/^(new file|deleted file|rename |Binary files)/.test(rem)
+        && !(st.cols === 1 ? /^@@ -\d+/.test(rem) : /^@@@ -\d+/.test(rem)))) {
+        st.at++;
+      } else break;
+    }
     close();
     return { html: out.join(""), done: st.at >= st.lines.length, remaining: Math.max(0, st.lines.length - st.at), total: st.lines.length };
   }
   function diffHtml(text, opts = {}) {
     if (!String(text || "").trim()) return `<div class="tiny">${t("没有差异")}</div>`;
     const st = diffCreateState(text);
-    const r = diffChunk(st, opts.maxLines || DIFF_PAGE_LINES);
+    const wrap = opts.wrap !== undefined ? !!opts.wrap : GIT.wrap;
+    const r = diffChunk(st, opts.maxLines || DIFF_PAGE_LINES, wrap);
     return r.html + (!r.done && !opts.noNote ? `<div class="tiny">${t("改动太多，只显示了前一部分")}</div>` : "");
   }
   function mountPagedDiff(host, text, serverTruncated) {
@@ -1157,7 +1167,7 @@
       const el = box(); if (!el) return;
       el.innerHTML = (VW.dirty ? `<div class="tiny">${t("还有没保存的修改；这里对比的是磁盘上的版本和上次提交。")}</div>` : "")
         + (r.truncated ? `<div class="tiny" style="color:var(--warn)">${esc(t("差异内容过长，仅显示前一部分"))}</div>` : "")
-        + diffHtml(r.diff);
+        + diffHtml(r.diff, { noNote: !!r.truncated });
     } catch (e) { const el = box(); if (el) el.innerHTML = `<div class="tiny">${esc(e.message)}</div>`; }
   }
 

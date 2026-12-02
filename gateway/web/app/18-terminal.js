@@ -362,13 +362,17 @@
       if (x) { x.alive = false; x.code = code; renderTermTabs(); }
     });
     // EventSource 收到 HTTP 502/503 会直接进入 CLOSED：先探 /api/term/list 确认终端真不在才判死，否则退避重连
-    let lost = false;
-    es.onopen = () => { lost = false; a.closedRetries = 0; };
+    es.onopen = () => {
+      a.lost = false;
+      a.closedRetries = 0;
+      const x = TERM.list.find((y) => y.id === id);
+      if (x && !a.exited && !x.alive) { x.alive = true; renderTermTabs(); }
+    };
     es.onerror = () => {
       if (a.es !== es) return;   // 已关闭或换过连接，不补提示
       if (es.readyState === EventSource.CLOSED) {
         a.es = null; es.close();
-        if (!lost) { lost = true; termOutput(a, "\r\n\x1b[2m" + t("[与网关的连接断了，正在重连…]") + "\x1b[0m\r\n"); }
+        if (!a.lost) { a.lost = true; termOutput(a, "\r\n\x1b[2m" + t("[与网关的连接断了，正在重连…]") + "\x1b[0m\r\n"); }
         const gen = TERM.gen;
         const wait = Math.min(5000, 1000 * (++a.closedRetries || (a.closedRetries = 1)));
         a.reconnTimer = setTimeout(async () => {
@@ -398,7 +402,7 @@
         }, wait);
         return;
       }
-      if (!lost) { lost = true; termOutput(a, "\r\n\x1b[2m" + t("[与网关的连接断了，正在重连…]") + "\x1b[0m\r\n"); }
+      if (!a.lost) { a.lost = true; termOutput(a, "\r\n\x1b[2m" + t("[与网关的连接断了，正在重连…]") + "\x1b[0m\r\n"); }
     };
   }
 

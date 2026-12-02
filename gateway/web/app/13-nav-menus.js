@@ -8,6 +8,7 @@
     MO.cancel(drawerEl);
     // 收到一半又打开：从停下的位置用弹簧弹回来，别跳
     const back = drawerEl._moShut ? drawerEl._moShut() : null;
+    drawerEl._gestureReset?.();
     const wasHidden = drawerEl.classList.contains("hidden");
     // 手机竖屏打开侧栏时先收起输入区焦点，避免软键盘在用户首点会话时失焦弹回导致列表位错
     if (wasHidden && !(window.CCLayout && CCLayout.docked())) {

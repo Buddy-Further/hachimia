@@ -1159,6 +1159,11 @@ final class Priv {
         JSONArray a = req.getJSONArray("argv");
         String[] argv = new String[a.length()];
         for (int i = 0; i < argv.length; i++) argv[i] = a.getString(i);
+        if (argv.length == 0 || argv[0] == null || argv[0].isEmpty()) {
+            frame(out, 4, "priv: empty command".getBytes(StandardCharsets.UTF_8));
+            frameExit(out, 2);
+            return null;
+        }
         String[] envp = null;
         JSONObject e = req.optJSONObject("env");
         if (e != null) {

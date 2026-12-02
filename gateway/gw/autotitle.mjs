@@ -10,7 +10,7 @@ import { CFG, LAST_LANG, PATHS, log, tz } from "./config.mjs";
 import { ucPending } from "./userconf.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { agyCmd, agyEnv, claudeBlocked, isGeminiApiKey, killTree, stripAgyGlog } from "./claude.mjs";
-import { ACP_PROTOCOL_VERSION, createAcpClient, withAgySettingsLock } from "./acp.mjs";
+import { ACP_PROTOCOL_VERSION, acpTextOf, createAcpClient, withAgySettingsLock } from "./acp.mjs";
 import { PROVIDER, hasAcpKeyChannel, keyOf } from "./providers.mjs";
 import { cachedModels } from "./models.mjs";
 import { MISC, NAMES, findSessionFile, saveNames } from "./sessions.mjs";
@@ -167,7 +167,7 @@ const isEligibilityErr = (msg) => /Eligibility check failed|not currently availa
 async function askViaAcpOneShot(agyPrompt, { provider: P, model }) {
   const bin = PATHS.agy;
   if (!bin || !fs.existsSync(bin)) return { error: tz("Antigravity CLI (agy) 未安装。到 设置 → 更新 里点「安装」即可。") };
-  let chunks = "", fullMsg = "", tin = 0, tout = 0, client = null;
+  let chunks = "", fullMsg = "", tin = 0, tout = 0, client = null, sid = "";
   let timer = null, timedOut = false;
   const OUT_CAP = 1 << 20;
   try {
@@ -183,8 +183,11 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model }) {
       timer.unref?.();
     });
     const run = async () => {
-      // 在 settings 串行锁内完成 agyEnv + 冷启 + initialize，避免与常驻 ACP 池并发改写 ~/.gemini/settings.json（P1-12）
-      const initRes = await withAgySettingsLock(async () => {
+      const key = keyOf(P);
+      const authType = P?.authType || (isGeminiApiKey(P, key) ? "gemini-api-key" : (P?.login ? "oauth-personal" : ""));
+      // 在 settings 串行锁内完成 agyEnv + 冷启 + initialize + authenticate + session/new，
+      // 避免另一条并发 ACP 轮次在 session/new 前改写 ~/.gemini/antigravity-cli/settings.json（P1-12）
+      const sessRes = await withAgySettingsLock(async () => {
         if (timedOut) throw new Error("timeout");
         const env = agyEnv({ model: model || "", provider: P });
         client = createAcpClient({
@@ -194,15 +197,16 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model }) {
           env,
           onNotification: (method, params) => {
             if (method !== "session/update") return;
-            const u = params?.update;
+            const u = params?.update || params;
             if (!u || typeof u !== "object") return;
-            if (u.sessionUpdate === "agent_message_chunk") {
-              const t = typeof u.content === "string" ? u.content : (u.content?.type === "text" ? String(u.content.text || "") : "");
+            const kind = u.sessionUpdate || u.type || "";
+            if (kind === "agent_message_chunk" || kind === "text_delta") {
+              const t = acpTextOf(u.content ?? u.text);
               if (t && chunks.length < OUT_CAP) chunks += t.slice(0, OUT_CAP - chunks.length);
-            } else if (u.sessionUpdate === "agent_message") {
-              const t = typeof u.content === "string" ? u.content : (u.content?.type === "text" ? String(u.content.text || "") : "");
+            } else if (kind === "agent_message") {
+              const t = acpTextOf(u.content ?? u.text);
               if (t) fullMsg = t.slice(0, OUT_CAP);
-            } else if (u.sessionUpdate === "usage_update") {
+            } else if (kind === "usage_update" || kind === "usage") {
               const raw = u.usage || u;
               const inp = Number(raw.inputTokens ?? raw.input_tokens ?? 0) || 0;
               const cached = Number(raw.cachedReadTokens ?? raw.cache_read_input_tokens ?? 0) || 0;
@@ -220,26 +224,25 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model }) {
             return {};
           },
         });
-        return await client.request("initialize", {
+        const initRes = await client.request("initialize", {
           protocolVersion: ACP_PROTOCOL_VERSION,
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
           clientInfo: { name: "hachimia", version: process.env.CCAPP_APP_VERSION || "0.1.0" },
         }, 30000);
+        if (timedOut) throw new Error("timeout");
+        const authMethods = Array.isArray(initRes?.authMethods) ? initRes.authMethods : [];
+        if (authType && authMethods.some((m) => m.id === authType)) {
+          const authParams = { methodId: authType };
+          if (authType === "gemini-api-key" && key) authParams._meta = { "api-key": key };
+          try { await client.request("authenticate", authParams, 20000); }
+          catch (e) {
+            if (!/already (authenticated|authorized|logged in|signed in)|authentication (not required|not needed)/i.test(e.message || "")) throw e;
+          }
+        }
+        return await client.request("session/new", { cwd: WORK, mcpServers: [] }, 30000);
       });
       if (timedOut) throw new Error("timeout");
-      const key = keyOf(P);
-      const authType = P?.authType || (isGeminiApiKey(P, key) ? "gemini-api-key" : (P?.login ? "oauth-personal" : ""));
-      const authMethods = Array.isArray(initRes?.authMethods) ? initRes.authMethods : [];
-      if (authType && authMethods.some((m) => m.id === authType)) {
-        const authParams = { methodId: authType };
-        if (authType === "gemini-api-key" && key) authParams._meta = { "api-key": key };
-        try { await client.request("authenticate", authParams, 20000); }
-        catch (e) {
-          if (!/already (authenticated|authorized|logged in|signed in)|authentication (not required|not needed)/i.test(e.message || "")) throw e;
-        }
-      }
-      const sessRes = await client.request("session/new", { cwd: WORK, mcpServers: [] }, 30000);
-      const sid = sessRes?.sessionId;
+      sid = String(sessRes?.sessionId || "");
       if (!sid) throw new Error("ACP session/new returned no sessionId");
       if (model) {
         const cfgOpts = Array.isArray(sessRes?.configOptions) ? sessRes.configOptions : [];
@@ -262,6 +265,13 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model }) {
     if (client) {
       try { client.close(); } catch {}
       try { killTree(client.child); } catch {}
+    }
+    if (sid && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sid)) {
+      const agyRoot = path.join(CFG.home, ".gemini", "antigravity-cli");
+      await fs.promises.rm(path.join(agyRoot, "brain", sid), { recursive: true, force: true }).catch(() => {});
+      for (const suf of [".db", ".db-wal", ".db-shm"]) {
+        await fs.promises.rm(path.join(agyRoot, "conversations", sid + suf), { force: true }).catch(() => {});
+      }
     }
   }
 }

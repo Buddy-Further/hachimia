@@ -571,9 +571,12 @@ export function syncAgyToolSummary(lang = LAST_LANG, home = CFG.home) {
     const hasUserZh = code === "zh" && !isSymlink(path.join(pluginsDir, "zh-tool-summary"))
       && !isSymlink(path.join(pluginsDir, "zh-tool-summary", "rules"))
       && !isSymlink(userZhMd) && fs.existsSync(userZhMd);
+    const isDefaultHome = path.resolve(home) === path.resolve(CFG.home);
     if (!code || hasUserZh) {
       if (exists) {
+        const ucb = isDefaultHome ? ucAppBegin() : null;
         fs.rmSync(pluginDir, { recursive: true, force: true });
+        if (isDefaultHome) ucAppWrote([".gemini/config/plugins/hachimia-tool-summary"], ucb);
         return { lang: code || "en", removed: true, ...(hasUserZh ? { skipped: "user-zh-plugin" } : {}) };
       }
       return { lang: code || "en", changed: false, ...(hasUserZh ? { skipped: "user-zh-plugin" } : {}) };
@@ -585,6 +588,7 @@ export function syncAgyToolSummary(lang = LAST_LANG, home = CFG.home) {
     if (curPj === TOOL_SUMMARY_PLUGIN_JSON && curMd === wantMd) {
       return { lang: code, changed: false, file: mdPath };
     }
+    const ucb = isDefaultHome ? ucAppBegin() : null;
     fs.mkdirSync(rulesDir, { recursive: true });
     if (curPj !== TOOL_SUMMARY_PLUGIN_JSON && !writeAtomic(pjPath, TOOL_SUMMARY_PLUGIN_JSON)) {
       return { lang: code, error: "write plugin.json failed" };
@@ -592,6 +596,7 @@ export function syncAgyToolSummary(lang = LAST_LANG, home = CFG.home) {
     if (curMd !== wantMd && !writeAtomic(mdPath, wantMd)) {
       return { lang: code, error: "write AGENTS.md failed" };
     }
+    if (isDefaultHome) ucAppWrote([".gemini/config/plugins/hachimia-tool-summary"], ucb);
     return { lang: code, changed: true, file: mdPath };
   } catch (e) {
     log(`[agy] 同步工具说明插件失败: ${e.message}`);

@@ -225,9 +225,10 @@ export async function routeBus(req, res, u, p) {
   // 还在的话往这条流上写一个 pong，前端几秒内收不到就说明流本身卡了。writable/queued 只作诊断
   if (req.method === "GET" && p === "/api/bus/ping") {
     const c = BUS.byCid.get(String(u.searchParams.get("cid") || ""));
-    const attached = !!c && BUS.clients.has(c) && !c.destroyed && !c.writableEnded;
+    const wasAttached = !!c && BUS.clients.has(c) && !c.destroyed && !c.writableEnded;
     const n = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(Number(u.searchParams.get("n")) || 0)));
-    if (attached) busWrite(c, `data: {"type":"pong","n":${n}}\n\n`);
+    if (wasAttached) busWrite(c, `data: {"type":"pong","n":${n}}\n\n`);
+    const attached = !!c && BUS.clients.has(c) && !c.destroyed && !c.writableEnded;
     return sendJson(res, 200, { attached, writable: attached ? c.writableLength : 0, queued: attached ? c.__qb || 0 : 0 });
   }
   if (req.method === "GET" && p === "/api/state") return sendJson(res, 200, { ...snapshot(), busBoot: BOOT, busSeq: BUS.seq });

@@ -333,7 +333,7 @@ export async function runAcpTurn({
         }
 
         // 2.1：复用 cc-guard 审查敏感操作与人工问题（bypassPermissions 下也不得自动放行）
-        const guardPair = acpToGuardInput(toolTitle, tcInput, { toolRaw, toolKind });
+        const guardPair = acpToGuardInput(toolTitle, tcInput, { toolRaw, toolKind, rawTitle });
         const guardHit = judge(guardPair.tool, guardPair.input);
         const isHumanTool = isAcpHumanTool(toolTitle, toolRaw, rawTitle);
 
@@ -648,6 +648,15 @@ export async function runAcpTurn({
     };
     run.forceFinish = () => {
       try { persistInterruptedTurn("forced stop"); } catch {}
+      try {
+        if (activeSessionId && cwd) {
+          sealSession(activeSessionId, acpSessionFile(cwd, activeSessionId), {
+            base: run?.sealBase?.sid === activeSessionId && run.sealBase.hash ? run.sealBase : null,
+          });
+        }
+      } catch (e) {
+        log(`[agy-acp] 强制停止落盘封签失败: ${e.message}`);
+      }
       canKeep = false;
       destroyClient({ immediate: true });
     };
