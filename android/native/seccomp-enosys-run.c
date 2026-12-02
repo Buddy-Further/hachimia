@@ -57,13 +57,15 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/audit.h>
-#include <linux/ptrace.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
+#ifdef __BIONIC__
+#include <linux/ptrace.h>
+#endif
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -308,11 +310,19 @@ static int supervise(pid_t leader) {
             /* ptrace 事件停（clone / fork / vfork / exec）：不是信号，别投进目标程序。
                开了 TRACEEXEC 之后 exec 也走这里，所以剩下的裸 SIGTRAP 就是真信号，照常投递 */
             deliver = 0;
-            if (follow && (status >> 16) == PTRACE_EVENT_EXEC && wants_ptrace(pid)) {
-                if (verbose) fprintf(stderr, "[enosys] pid %d: exec 了要用 ptrace 的工具，放手\n", (int)pid);
-                del_known(pid);
-                ptrace(PTRACE_DETACH, pid, 0, 0);
-                continue;
+            if ((status >> 16) == PTRACE_EVENT_EXEC) {
+                /* Go 等多线程运行时常由非组长工作线程发起 execve，旧线程 TID 被内核直接销毁且不发退出事件；
+                   若不从 known 表剔除，长会话 TID 回绕复用时会把新子线程的首个自动挂接 SIGSTOP 当真信号投递导致进程组挂死 */
+                unsigned long old_tid = 0;
+                if (ptrace(PTRACE_GETEVENTMSG, pid, 0, &old_tid) == 0 && old_tid > 0 && (pid_t)old_tid != pid) {
+                    del_known((pid_t)old_tid);
+                }
+                if (follow && wants_ptrace(pid)) {
+                    if (verbose) fprintf(stderr, "[enosys] pid %d: exec 了要用 ptrace 的工具，放手\n", (int)pid);
+                    del_known(pid);
+                    ptrace(PTRACE_DETACH, pid, 0, 0);
+                    continue;
+                }
             }
         } else if (deliver != 0 && sig == SIGSYS) {
             siginfo_t si;

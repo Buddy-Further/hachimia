@@ -740,7 +740,11 @@ async function purgeUnlocked(id) {
   removeSlot(slot);
   if (!meta.tx.detached && UUID_RE.test(id)) {
     const brainDir = path.join(CFG.home, ".gemini", "antigravity-cli", "brain", id);
+    const convBase = path.join(CFG.home, ".gemini", "antigravity-cli", "conversations", id);
     await fs.promises.rm(brainDir, { recursive: true, force: true }).catch(() => {});
+    for (const suf of [".db", ".db-wal", ".db-shm"]) {
+      await fs.promises.rm(convBase + suf, { force: true }).catch(() => {});
+    }
   }
   return true;
 }

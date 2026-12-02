@@ -309,8 +309,18 @@ final class Updater {
         // 要的和装着的不一样：马上查一次，查到就照自动更新的规则下（用户在设置页点「安装」走系统确认）
         // 在途的那份不删不清（05-008）：下完 checkApkSigner 会按方案拒掉，之后的检查再按新方案找
         boolean moving = "downloading".equals(app.state) || "installing".equals(app.state);
-        if (!moving && app.file != null && !app.file.getName().endsWith("-" + wantFlavor() + ".apk")) { app.file.delete(); app.url = null; }
-        if (!"downloading".equals(app.state) && !"installing".equals(app.state)) app.set("unknown", "");
+        if (!moving) {
+            if (app.file != null && !app.file.getName().endsWith("-" + wantFlavor() + ".apk")) {
+                app.file.delete();
+                app.file = null;
+                app.url = null;
+            }
+            appWaiting = false;
+            appWaitingUser = false;
+            prefs().edit().remove("appStaged").apply();
+            try { ctx.getSystemService(NotificationManager.class).cancel(21); } catch (Exception ignored) {}
+            app.set("unknown", "");
+        }
         checkAsync(true);
         return null;
     }
@@ -1571,15 +1581,14 @@ final class Updater {
                 // 落盘以后可能过了好几天、经历过 APK 升级：装之前再核一遍，坏了就删掉重下，不拿它去换掉能用的旧版
                 ins.step(Tr.t("核对已下载的工具包…"));
                 if (devkit.modSha != null ? !devkit.modSha.equals(Installer.sha256(devkit.file)) : devkit.sha != null && !devkit.sha.equals(Installer.sha256(devkit.file))) {
-                    devkit.file.delete();
-                    prefs().edit().remove("devkitStaged").apply();
+                    clearStagedDevkit(null, null);
                     throw new IOException(Tr.t("已下载的工具包校验不通过，已删除；重新检查更新会再下一次"));
                 }
                 if (stagedFromPrefs) {
                     try { verifyStaged(); }
                     catch (Exception e) {
-                        // 连不上网核不了：留着下次再核；核出来不对：删掉
-                        if (e instanceof Unverified) { devkit.file.delete(); prefs().edit().remove("devkitStaged").apply(); }
+                        // 连不上网核不了：留着下次再核；核出来不对：连同模块分块包一起清干净
+                        if (e instanceof Unverified) clearStagedDevkit(null, null);
                         throw e;
                     }
                     stagedFromPrefs = false;

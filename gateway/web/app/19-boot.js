@@ -410,9 +410,12 @@
     };
     let settleTimer = 0;
     const reset = () => { clearTimeout(settleTimer); settleTimer = 0; panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; scrimBlur = ""; };
+    drawerEl._gestureReset = () => { if (!g?.on) { panel.style.animation = ""; reset(); } };
     // 手势开出来的侧栏把滑入动画关了（不然展开后再播一遍）；收起时还原，下次点菜单键照常有动画
-    new MutationObserver(() => { if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); } })
-      .observe(drawerEl, { attributes: true, attributeFilter: ["class"] });
+    new MutationObserver(() => {
+      if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); }
+      else if (drawerEl.classList.contains("mo-shut")) { clearTimeout(settleTimer); settleTimer = 0; }
+    }).observe(drawerEl, { attributes: true, attributeFilter: ["class"] });
     const zones = [chatEl, $("composer"), $("wl-below")].filter(Boolean);
     const onStart = (e) => {
       clearTimeout(settleTimer); settleTimer = 0;

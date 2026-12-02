@@ -319,19 +319,20 @@ export function parkAcpEntryInPool({
   const IDLE_TOOL_MAX_WAIT_MS = 60000;
   let idleBurst = null;
   let idleFlushTimer = null;
-  const flushIdle = (noRearm = false, { aborted = false } = {}) => {
+  const flushIdle = (noRearm = false, { aborted = false, crashed = false } = {}) => {
     if (idleFlushTimer) { clearTimeout(idleFlushTimer); idleFlushTimer = null; }
     const b = idleBurst;
     if (!b) return;
     idleBurst = null;
     entry.idleRun = null;
     entry.idleBurstActive = false;
+    entry.syncIdlePermMode = null;
     for (const tool of b.state.tools.values()) {
       if (!tool.done) {
         const st = String(tool.status || "").toLowerCase();
-        tool.cancelled = aborted || st === "cancelled" || st === "canceled";
-        tool.isError = !tool.cancelled && (st === "failed" || st === "error");
-        if (tool.cancelled && !tool.output) tool.output = "（已中断）";
+        tool.cancelled = !crashed && (aborted || st === "cancelled" || st === "canceled");
+        tool.isError = crashed || (!tool.cancelled && (st === "failed" || st === "error"));
+        if ((tool.cancelled || crashed) && !tool.output) tool.output = "（已中断）";
         emitToolResult(tool, b.emit, b.state);
       }
       entry.knownToolIds.add(tool.id);
@@ -387,7 +388,7 @@ export function parkAcpEntryInPool({
         now,
       });
       let oneShotSettled = false;
-      if (!noRearm && !aborted && b.state.text && entry.bgTasks?.size) {
+      if (!noRearm && !aborted && !crashed && b.state.text && entry.bgTasks?.size) {
         for (const [k, v] of [...entry.bgTasks]) {
           if (!v?.oneShot || b.spawnedIds?.has(k)) continue;
           const cond = typeof v.timerCondition === "string" ? v.timerCondition : "never";
@@ -501,8 +502,9 @@ export function parkAcpEntryInPool({
       type: "run_end",
       runId: b.runId,
       sessionId: activeSessionId,
-      ok: !aborted,
+      ok: !aborted && !crashed,
       ...(aborted ? { aborted: true } : {}),
+      ...(crashed ? { failed: true } : {}),
       resultText: b.state.text,
       durationMs: Date.now() - b.startedAt,
       costUsd: 0,
@@ -510,7 +512,7 @@ export function parkAcpEntryInPool({
     });
     // 无论 bgChanged 与否，idleRun 清空后必推一次权威 state 快照，彻底消除前端 srv.run 卡死红色停止钮（P0-11）
     onBgChange?.([...entry.bgTasks.values()]);
-    log(`[agy-acp idle] 后台唤醒回报已${aborted ? "中断" : "推送并落盘"}（${activeSessionId.slice(0, 8)}，${b.state.text.length} 字）`);
+    log(`[agy-acp idle] 后台唤醒回报已${aborted || crashed ? "中断" : "推送并落盘"}（${activeSessionId.slice(0, 8)}，${b.state.text.length} 字）`);
     if (!noRearm && ACP_POOL.get(activeSessionId) === entry && !entry.busy && !entry.client.closed) {
       armBgShellWatch();
       armPoolBgWatch();
@@ -552,7 +554,7 @@ export function parkAcpEntryInPool({
     onClose: () => {
       try { clearBgWatch(); } catch {}
       try { clearPoolBgWatch(); } catch {}
-      try { flushIdle(true); } catch {}
+      try { flushIdle(true, { crashed: true }); } catch {}
       try {
         if (ACP_POOL.get(activeSessionId) === entry) {
           if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
@@ -833,6 +835,7 @@ export function parkAcpEntryInPool({
         };
         idleBurst = { runId, startedAt, lastUpdateAt: startedAt, state: bgState, emit: bgEmit, prunedAny: bgPruned, spawnedIds, lastWasThought: false };
         entry.idleBurstActive = true;
+        entry.syncIdlePermMode = (m) => { if (idleBurst?.state) idleBurst.state.permMode = m; };
         const curBgList = [...entry.bgTasks.values()];
         const idleRunObj = {
           id: runId, cid: null, text: "", sessionId: activeSessionId, follow: null, startedAt, lastEvAt: startedAt,
@@ -873,7 +876,7 @@ export function parkAcpEntryInPool({
             ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } }
             : { outcome: { outcome: "cancelled" } };
         }
-        const gPair = acpToGuardInput(toolTitle, tcInput, { toolRaw, toolKind });
+        const gPair = acpToGuardInput(toolTitle, tcInput, { toolRaw, toolKind, rawTitle });
         if (judge(gPair.tool, gPair.input) || isAcpHumanTool(toolTitle, toolRaw, rawTitle)) {
           return rejectOpt
             ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } }
@@ -959,12 +962,11 @@ export function parkAcpEntryInPool({
   if (run) run.acpPooledPid = entry.client?.child?.pid || 0;
   armBgShellWatch();
   armPoolBgWatch();
-  // 最多保留 6 个空闲常驻会话，超出先清最久未用且无后台任务/在跑子代理/空闲唤醒的
+  // 最多保留 6 个空闲常驻会话，超出只清最久未用且无后台任务/在跑子代理/空闲唤醒的（不误杀正在跑后台任务/子代理的活跃会话）
   if (ACP_POOL.size > 6) {
     const idleEntries = [...ACP_POOL.entries()].filter(([, v]) => !v.busy && !v.idleBurstActive && !v.idleRun);
     const quietEntries = idleEntries.filter(([, v]) => !(v.bgTasks?.size > 0) && ![...(v.acpAgents?.values() || [])].some((r) => r && r.status === "running"));
-    const pool = quietEntries.length ? quietEntries : idleEntries;
-    const oldest = pool.sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
+    const oldest = quietEntries.sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
     if (oldest) closeAcpSession(oldest[0]);
   }
 }

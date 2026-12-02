@@ -141,6 +141,7 @@
       kind: "tool",
       id,
       el: card,
+      live: !!live,
       name: dName, get input() { return input; }, summary: rawSum, dispSummary: dispSum, state: live ? "run" : "unknown",
       onChange: null,
       update(u) {
@@ -304,12 +305,13 @@
         s.now.textContent = (sv ? sv.v() : sd) + (sum ? " " + sum : "");
         if (!s.box.classList.contains("open")) {          // 收着：只记数据
           const c = LazyCard(sid, sname, sinput, live);
-          c.host = card;                                  // 没有 DOM：记下挂在哪张真卡下面，裁剪历史页时据此一并放掉
+          c.host = card; c.isSub = true;                  // 没有 DOM：记下挂在哪张真卡下面，裁剪历史页时据此一并放掉
           s.queue.push(c);
           if (sid) TOOL_CARDS.set(sid, c);
           return c;
         }
         const b = ToolBlock(s.list, sid, sname, sinput, live);
+        b.isSub = true;
         s.kids.push(b);
         if (s.textEl) s.list.appendChild(s.textEl);       // 汇报总在最后
         return b;
@@ -678,8 +680,15 @@
       el.classList.toggle("open", !open); el.classList.toggle("shut", open); foldSet(key, !open);
       if (open) {
         for (const root of [body, stash]) {
-          root.querySelectorAll(".tool.open, .tool-sub.open").forEach((x) => { x.classList.remove("open"); x.classList.remove("is-box"); });
+          const parents = new Set();
+          root.querySelectorAll(".tool.open, .tool-sub.open").forEach((x) => {
+            x.classList.remove("open");
+            x.classList.remove("is-box");
+            const p = x.parentElement?.closest(".tool");
+            if (p) parents.add(p);
+          });
           root.querySelectorAll("details[open]").forEach((d) => { d.open = false; });
+          parents.forEach((p) => syncCardFlags(p));
         }
       }
       draw();
@@ -752,7 +761,9 @@
       const n = c?.name || displayToolName(ev.name, ev.input);
       if (typeof noteWrote === "function") noteWrote(n, ev.input);
       if (typeof reviewNoteEdit === "function") reviewNoteEdit(ev.id, n, ev.input);
-      if (c && typeof planFeed === "function") planFeed(n, ev.input);
+      if (c && c.live && !c.isSub && !ev.parent) {
+        if (c && typeof planFeed === "function") planFeed(n, ev.input);
+      }
     }
   }
   function toolResult(id, ok, text, cancelled, isBgLaunch) {

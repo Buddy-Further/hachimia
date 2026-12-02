@@ -119,7 +119,11 @@ public class GatewayService extends Service {
             return p.isAlive() && processPid(p) == pid;
         }
         long[] saved = s.env != null ? readGatewayPid(s.env.files) : null;
-        return saved != null && (int) saved[0] == pid && procStartTime(pid) == saved[1];
+        if (saved == null || (int) saved[0] != pid || !alivePid(pid)) return false;
+        // PR_SET_DUMPABLE=0 + hidepid=invisible 下 /proc/<pid>/stat 对本应用不可见（procStartTime 返 -1）；
+        // 此时 alivePid(Os.kill(pid, 0)) 已由内核校验存活且同 UID，仅在两侧均有有效 starttime 时比对防复用
+        long curSt = procStartTime(pid);
+        return saved[1] <= 0 || curSt <= 0 || curSt == saved[1];
     }
 
     static void start(Context c) {
@@ -565,8 +569,8 @@ public class GatewayService extends Service {
         // 收尾放在锁外：停止方可能正等着这把锁；没交出去的这个进程也要收干净
         if (cancel) { terminate(p); throw new Cancelled(); }
         int gpid = processPid(p);
-        long gst = gpid > 0 ? procStartTime(gpid) : -1;
-        if (gpid > 0 && gst > 0) writeGatewayPid(env.files, gpid, gst);
+        long gst = gpid > 0 ? Math.max(0L, procStartTime(gpid)) : -1;
+        if (gpid > 0) writeGatewayPid(env.files, gpid, gst);
         try (java.io.OutputStream o = p.getOutputStream()) { o.write((ks + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII)); }
         catch (java.io.IOException e) { Log.w(TAG, "启动随机数没交过去：" + e.getMessage()); }
     }
@@ -858,9 +862,9 @@ public class GatewayService extends Service {
         } catch (Exception e) { return -1; }
     }
 
-    /** 原子落盘网关 pid:starttime（A-06）：App 重建后即使 PR_SET_DUMPABLE=0 阻断 /proc/cmdline/environ/fd 也能精准收割旧网关 */
+    /** 原子落盘网关 pid:starttime（A-06）：子进程先跑完 nodump_init 时 procStartTime 可能返 -1，允许记 0 并配合 Os.kill(pid, 0) 同 UID 活性校验 */
     static void writeGatewayPid(File files, int pid, long startTime) {
-        if (files == null || pid <= 0 || startTime <= 0) return;
+        if (files == null || pid <= 0 || startTime < 0) return;
         File dst = new File(files, GW_PID_FILE);
         File tmp = null;
         byte[] data = (pid + ":" + startTime + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII);
@@ -885,12 +889,15 @@ public class GatewayService extends Service {
             if (i <= 0) return null;
             long pid = Long.parseLong(s.substring(0, i).trim());
             long st = Long.parseLong(s.substring(i + 1).trim());
-            return pid > 0 && st > 0 ? new long[]{ pid, st } : null;
+            return pid > 0 && st >= 0 ? new long[]{ pid, st } : null;
         } catch (Exception e) { return null; }
     }
 
+    /** PR_SET_DUMPABLE=0 在安卓 hidepid=invisible 下会让 /proc/<pid> 隐藏返 ENOENT；
+     *  改用 Os.kill(pid, 0)：存活且同 UID 返 0，进程已死抛 ESRCH，被其它 UID 复用抛 EPERM */
     private static boolean alivePid(int pid) {
-        try { android.system.Os.stat("/proc/" + pid); return true; } catch (Exception e) { return false; }
+        if (pid <= 0) return false;
+        try { android.system.Os.kill(pid, 0); return true; } catch (Exception e) { return false; }
     }
     private static boolean anyAlive(java.util.List<Integer> pids) {
         for (int p : pids) if (alivePid(p)) return true;
@@ -986,18 +993,18 @@ public class GatewayService extends Service {
                 gw.add(Integer.parseInt(name));
             } catch (Exception ignored) {}
         }
-        // A-06：PR_SET_DUMPABLE=0 下部分内核同 UID 读 /proc/<pid>/cmdline 也会 EACCES；补充查 .gateway.pid（校验同 UID + starttime 防 PID 复用）
+        // A-06：PR_SET_DUMPABLE=0 + hidepid=invisible 下 /proc/<spid> 会隐藏返 ENOENT（或 st_uid=0）；
+        // 用 alivePid(Os.kill(spid, 0)) 由内核判定存活且属于本应用同一 UID，并在可读到 starttime 时校对防复用
         long[] savedPid = readGatewayPid(env.files);
         if (savedPid != null) {
             int spid = (int) savedPid[0];
             long sstart = savedPid[1];
-            if (spid > 0 && spid != android.os.Process.myPid() && !gw.contains(spid)) {
-                try {
-                    if (android.system.Os.stat("/proc/" + spid).st_uid == me && procStartTime(spid) == sstart) {
-                        Log.w(TAG, "经 .gateway.pid 识别到本应用残留网关 pid=" + spid);
-                        gw.add(spid);
-                    }
-                } catch (Exception ignored) {}
+            if (spid > 0 && spid != android.os.Process.myPid() && !gw.contains(spid) && alivePid(spid)) {
+                long curSt = procStartTime(spid);
+                if (sstart <= 0 || curSt <= 0 || curSt == sstart) {
+                    Log.w(TAG, "经 .gateway.pid 识别到本应用残留网关 pid=" + spid);
+                    gw.add(spid);
+                }
             }
         }
         // 残留网关正在安装（心跳新鲜）且它的进程真活着：先别发信号杀它，回循环顶部让 alive() 按安装心跳继续等。

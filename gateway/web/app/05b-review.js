@@ -76,11 +76,29 @@
 
   function reviewDropOp(id) {
     const old = RV.byTool.get(id), rec = old && RV.files.get(old);
+    RV.byTool.delete(id);
     if (!rec) return;
     const prev = rec.get(id);
     if (prev) RV.chars = Math.max(0, RV.chars - rvPairsChars(prev.pairs));
     rec.delete(id);
     if (!rec.size) RV.files.delete(old);
+  }
+
+  function reviewDropRoot(root) {
+    if (!root || !RV.byTool.size) return;
+    const touched = new Set();
+    for (const [id, c] of TOOL_CARDS) {
+      const el = c?.el || c?.host;
+      if (el && root.contains(el) && RV.byTool.has(id)) {
+        const p = RV.byTool.get(id);
+        reviewDropOp(id);
+        if (p) touched.add(p);
+      }
+    }
+    if (touched.size) {
+      queueReviewBar();
+      for (const p of touched) reviewSheetChanged(p);
+    }
   }
 
   /** 工具调用出来 / 参数更新时（03-perm-status.js 的 tool、02c 的 toolUpdate） */
@@ -156,10 +174,11 @@
     return out.join("\n");
   }
 
-  function reviewDiffHtml(text) {
-    const ls = text.split("\n"), cut = ls.length > RV_MAX_LINES;
-    return diffHtml(cut ? ls.slice(0, RV_MAX_LINES).join("\n") : text)
-      + (cut ? `<div class="tiny">${esc(t("改动太多，只显示了前一部分"))}</div>` : "");
+  function reviewDiffHtml(text, opts = {}) {
+    const ls = String(text || "").replace(/\r?\n$/, "").split("\n"), cut = ls.length > RV_MAX_LINES;
+    const truncated = cut || !!opts.truncated;
+    return diffHtml(cut ? ls.slice(0, RV_MAX_LINES).join("\n") : text, { wrap: opts.wrap !== undefined ? opts.wrap : true, noNote: true })
+      + (truncated ? `<div class="tiny">${esc(t("改动太多，只显示了前一部分"))}</div>` : "");
   }
 
   function paintReviewTabs(list) {
@@ -203,16 +222,16 @@
     sh.querySelector(".rv-stale").hidden = true;
     sh.querySelector(".rv-src").hidden = true;
     body.innerHTML = `<div class="tiny">${esc(t("读取中…"))}</div>`;
-    let diff = "";
+    let diff = "", srvTrunc = false;
     try {
       const r = await api("/api/git/diff?" + new URLSearchParams({ dir: path.replace(/\/[^/]+$/, "") || "/", file: path }), { timeout: 8000 });
-      if (r && typeof r.diff === "string") diff = r.diff;
+      if (r && typeof r.diff === "string") { diff = r.diff; srvTrunc = !!r.truncated; }
     } catch {}
     if (seq !== RV.seq || RV.sheet !== sh || !sh.isConnected) return;   // 切了标签 / 关了：慢回执作废
     let tool = false;
-    if (!diff.trim()) { diff = reviewFallbackDiff(path); tool = true; }
+    if (!diff.trim()) { diff = reviewFallbackDiff(path); tool = true; srvTrunc = false; }
     sh.querySelector(".rv-src").hidden = !tool || !diff.trim();
-    body.innerHTML = diff.trim() ? reviewDiffHtml(diff) : `<div class="tiny">${esc(t("当前工作区无未提交改动"))}</div>`;
+    body.innerHTML = diff.trim() ? reviewDiffHtml(diff, { wrap: true, truncated: srvTrunc }) : `<div class="tiny">${esc(t("当前工作区无未提交改动"))}</div>`;
     body.scrollTop = 0;
   }
 

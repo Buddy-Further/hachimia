@@ -1708,8 +1708,20 @@
     view.runIds.delete(runId);
     for (const [cid, rid] of view.cidRuns) if (rid === runId) { view.cidRuns.delete(cid); view.cids.delete(cid); }
     const rv = runViews.get(runId);
-    if (rv) { rv.timer?.stop(); rv.av?.remove(); runViews.delete(runId); }
-    for (const m of chatEl.querySelectorAll(`.msg[data-run="${CSS.escape(runId)}"]`)) m.remove();
+    if (rv) {
+      rv.timer?.stop();
+      if (rv.av?.msgEl) {
+        if (typeof reviewDropRoot === "function") reviewDropRoot(rv.av.msgEl);
+        if (typeof dropCards === "function") dropCards(rv.av.msgEl);
+      }
+      rv.av?.remove();
+      runViews.delete(runId);
+    }
+    for (const m of chatEl.querySelectorAll(`.msg[data-run="${CSS.escape(runId)}"]`)) {
+      if (typeof reviewDropRoot === "function") reviewDropRoot(m);
+      if (typeof dropCards === "function") dropCards(m);
+      m.remove();
+    }
     for (const [id, it] of PERMS) if (it.runId === runId) { it.el?.remove(); PERMS.delete(id); }
     if (srv.run?.id === runId) { srv.run = null; pickViewRun(); if (typeof syncCtxPhase === "function") syncCtxPhase(); }
     renderPermBar(); renderRunStrip(); renderQueue(); syncInterject();

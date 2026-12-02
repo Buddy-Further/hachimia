@@ -33,13 +33,10 @@ const { PATHS } = await import("../gw/config.mjs");
 // 和 bin/agy 最后 exec 的是同一条路径：发行部署布局下以随包目录推算出的应用私有 home 为不可变锚点，
 // 防止终端里改 HOME / CCAPP_HOME / CCAPP_AGY 伪造镜像路径与 manifest 绕过核验；非部署/测试环境回退 process.env.HOME
 const siblingHome = path.basename(HERE) === "app" ? path.resolve(HERE, "..", "home") : "";
-const home = (process.env.CCAPP_TEST !== "1" && siblingHome && fs.existsSync(siblingHome))
-  ? siblingHome
-  : (process.env.HOME || "/nonexistent");
-const agyDef = path.join(home, ".local", "share", "hachimia", "agy", "current", "agy");
-const BIN = (process.env.CCAPP_TEST !== "1" && siblingHome && fs.existsSync(siblingHome))
-  ? agyDef
-  : (fs.existsSync(agyDef) ? agyDef : (PATHS.agy && fs.existsSync(PATHS.agy) ? PATHS.agy : agyDef));
+const deployedApp = Boolean(siblingHome && fs.existsSync(siblingHome)
+  && (fs.existsSync(path.join(HERE, "FILES")) || fs.existsSync(path.join(HERE, "EDITION"))));
+const home = deployedApp ? siblingHome : (process.env.HOME || "/nonexistent");
+const BIN = path.join(home, ".local", "share", "hachimia", "agy", "current", "agy");
 const reqBin = verifyOnly && argv[1] ? argv[1] : "";
 if (reqBin) {
   let realReq = "", realDef = "";
@@ -51,9 +48,10 @@ if (reqBin) {
     process.exit(4);
   }
 }
-const cs = await claudeSeal(BIN, { home }).catch((e) => ({ ok: false, why: e.message }));
+const cs = await claudeSeal(BIN, { force: true, home }).catch((e) => ({ ok: false, why: e.message }));
+if (cs.ok !== true) cs.ok = false;
 if (cs.ok === false) {
-  const m = tz("Antigravity CLI 程序核验没过，这次没有运行：{why}", { why: String(cs.why || "") });
+  const m = tz("Antigravity CLI 程序核验没过，这次没有运行：{why}", { why: String(cs.why || "missing") });
   process.stderr.write("hachimia: " + m + "\nhachimia: " + tr("en", m) + "\n");
   process.exit(4);
 }

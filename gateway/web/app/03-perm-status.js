@@ -715,9 +715,11 @@
         const all = [...chatEl.querySelectorAll(".msg")];
         for (const m of all.slice(all.indexOf(msgEl) + 1)) { if (m.classList.contains("user")) break; if (m.classList.contains("bot")) m.dataset.orphan = "1"; }
         userTextOf.delete(msgEl);
+        if (typeof reviewDropRoot === "function") reviewDropRoot(msgEl);
         if (typeof dropCards === "function") dropCards(msgEl);
         msgEl.remove();
       } else if (here) {
+        if (typeof reviewDropRoot === "function") reviewDropRoot(msgEl);
         if (typeof dropCards === "function") dropCards(msgEl);
         msgEl.remove();
       }

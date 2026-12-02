@@ -22,15 +22,23 @@ import { saveState, writeAtomic as stateWriteAtomic } from "./statefile.mjs";
 const FILES = [
   ".claude/CLAUDE.md", ".claude/settings.json", ".claude/settings.local.json", ".claude.json",
   ".claude/plugins/installed_plugins.json", ".claude/plugins/known_marketplaces.json",
-  ".gemini/config/mcp_config.json",
+  ".gemini/GEMINI.md", ".gemini/AGENTS.md", ".gemini/settings.json", ".gemini/settings.local.json",
+  ".gemini/config/mcp_config.json", ".gemini/config/hooks.json",
+  ".gemini/config/plugins.json", ".gemini/config/skills.json", ".gemini/config/rules.json",
+  ".gemini/config/GEMINI.md", ".gemini/config/AGENTS.md",
   ".gemini/antigravity-cli/GEMINI.md", ".gemini/antigravity-cli/CLAUDE.md",
   ".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/settings.local.json",
+  ".gemini/antigravity-cli/hooks.json",
 ];
 // 整个目录：规则、输出风格、skill、子代理、斜杠命令、钩子脚本、插件本体（打开就运行，2.1.311 实测在 plugins/cache/<市场>/<插件>/<版本>）
 // 注：~/.gemini/antigravity-cli/ 仅纳管配置与扩展目录，刻意排除 brain/log/cache/bin/builtin/凭据等运行态文件避免误报
 const TREES = [
   ".claude/rules", ".claude/output-styles", ".claude/skills", ".claude/agents", ".claude/commands", ".claude/hooks",
   ".claude/plugins/cache", ".claude/plugins/marketplaces", ".claude/plugins/repos",
+  ".gemini/commands", ".gemini/skills", ".gemini/extensions",
+  ".gemini/config/plugins", ".gemini/config/skills", ".gemini/config/rules",
+  ".gemini/config/workflows", ".gemini/config/global_workflows",
+  ".gemini/config/agents", ".gemini/config/commands", ".gemini/config/hooks",
   ".gemini/antigravity-cli/rules", ".gemini/antigravity-cli/skills", ".gemini/antigravity-cli/agents",
   ".gemini/antigravity-cli/commands", ".gemini/antigravity-cli/hooks", ".gemini/antigravity-cli/plugins",
 ];
@@ -80,9 +88,15 @@ const isMarker = (rel, abs) => { if (!MARKER.test(rel)) return false; try { cons
 
 /** 一个文件的指纹：{ h, text?（能存副本的内容）, big? } */
 function fingerprint(rel, abs) {
+  let lst; try { lst = fs.lstatSync(abs); } catch { return null; }
+  if (lst.isSymbolicLink()) {
+    let target = "?"; try { target = fs.readlinkSync(abs); } catch {}
+    let st = null; try { st = fs.statSync(abs); } catch {}
+    if (!st || !st.isFile()) return { h: sha(`link:${target}`), text: `symlink -> ${target}`, big: true, symlink: true };
+  }
   let st; try { st = fs.statSync(abs); } catch { return null; }
   if (!st.isFile() || isMarker(rel, abs)) return null;
-  let link = ""; try { if (fs.lstatSync(abs).isSymbolicLink()) link = "link:" + fs.readlinkSync(abs) + "\0"; } catch {}
+  let link = ""; if (lst.isSymbolicLink()) { try { link = "link:" + fs.readlinkSync(abs) + "\0"; } catch {} }
   if (st.size > (rel === ".claude.json" ? 32 << 20 : BIG)) return { h: sha(link + `big:${st.size}:${st.mtimeMs}:${st.ctimeMs}`), big: true, size: st.size };
   // 按字节读：副本要存原样（技能目录里的图片这类不是 UTF-8，按文本存会被换成 U+FFFD，#151-1）。
   // 指纹 h 的算法不变（合法 UTF-8 的文件按文本、按字节算出来一样），不然升级后已认下的全都会被报成改过
@@ -313,8 +327,20 @@ const STRONG = (rel) => rel === ".claude/CLAUDE.md"
   || rel.startsWith(".claude/rules/")
   || rel.startsWith(".claude/output-styles/")
   || rel.startsWith(".claude/plugins/")
+  || rel === ".gemini/GEMINI.md"
+  || rel === ".gemini/AGENTS.md"
+  || rel.startsWith(".gemini/extensions/")
+  || rel === ".gemini/config/hooks.json"
+  || rel === ".gemini/config/plugins.json"
+  || rel === ".gemini/config/rules.json"
+  || rel === ".gemini/config/GEMINI.md"
+  || rel === ".gemini/config/AGENTS.md"
+  || rel.startsWith(".gemini/config/rules/")
+  || rel.startsWith(".gemini/config/hooks/")
+  || (rel.startsWith(".gemini/config/plugins/") && !rel.startsWith(".gemini/config/plugins/hachimia-tool-summary/"))
   || rel === ".gemini/antigravity-cli/GEMINI.md"
   || rel === ".gemini/antigravity-cli/CLAUDE.md"
+  || rel === ".gemini/antigravity-cli/hooks.json"
   || rel.startsWith(".gemini/antigravity-cli/rules/")
   || rel.startsWith(".gemini/antigravity-cli/hooks/")
   || rel.startsWith(".gemini/antigravity-cli/plugins/")
@@ -494,10 +520,16 @@ function restorePart(rel, abs, copyText, qdir) {
 }
 /** 挪进隔离目录（不删：万一是用户要的，还找得回来） */
 function moveAway(qdir, rel, abs) {
-  if (!fs.existsSync(abs)) return false;
+  let lst = null;
+  try { lst = fs.lstatSync(abs); } catch {}
+  if (!lst) return false;
   const dst = path.join(qdir, rel);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
-  try { fs.renameSync(abs, dst); } catch { fs.copyFileSync(abs, dst); fs.rmSync(abs, { force: true }); }
+  try { fs.renameSync(abs, dst); } catch {
+    if (lst.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(abs), dst);
+    else fs.copyFileSync(abs, dst);
+    fs.rmSync(abs, { force: true });
+  }
   return true;
 }
 

@@ -871,7 +871,7 @@ export async function startRun(item) {
   if (!isSlashCmd && acpRes.ok && !run.aborted) {
     settlePathNote(run.sessionId, run.paths);
   }
-  if (run.sessionId) {
+  if (run.sessionId && !run.ended) {
     try {
       await sealSessionAsync(run.sessionId, sfile(), {
         clear: !!integNote && acpRes.ok && !run.aborted,

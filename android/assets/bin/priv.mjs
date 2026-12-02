@@ -117,7 +117,10 @@ try {
   if (args[0] === "--status") console.log(JSON.stringify(await oneShot({ op: "status" }), null, 2));
   else if (args[0] === "--request") console.log((await oneShot({ op: "request" }, Number(process.env.CCAPP_PRIV_TIMEOUT_MS) > 0 ? Number(process.env.CCAPP_PRIV_TIMEOUT_MS) : 60000)).message);
   else if (args[0] === "--keepalive") console.log(JSON.stringify(await oneShot({ op: "keepalive", enable: args[1] !== "off" }), null, 2));
-  else if (args[0] === "--") exec(args.slice(1));
+  else if (args[0] === "--") {
+    if (args.length < 2 || !args[1]) { console.log(HELP); process.exit(2); }
+    exec(args.slice(1));
+  }
   else exec(["/system/bin/sh", "-c", args.join(" ")]);
 } catch (e) {
   process.stderr.write(`priv: ${e.message}\n`);

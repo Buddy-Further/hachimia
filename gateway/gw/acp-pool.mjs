@@ -237,7 +237,7 @@ export function closeAcpSession(sessionId, { immediate = false } = {}) {
   clearAllBgExpiryTimers(`pool:${sessionId}`);
   try { entry.clearBgWatch?.(); } catch {}
   try { entry.clearPoolBgWatch?.(); } catch {}
-  try { entry.flushIdle?.(true); } catch {}
+  try { entry.flushIdle?.(true, { aborted: true }); } catch {}
   ACP_POOL.delete(sessionId);
   ACP_LIVE_CLIENTS.delete(entry.client);
   settleEntryOnDestroy(entry, sessionId);
@@ -416,24 +416,45 @@ export function setAcpPoolPermMode(mode, { clampOnly = false } = {}) {
       continue;
     }
     if (e.busy) continue;
+    const hasBgWork = Boolean(e.idleBurstActive || e.idleRun || e.bgTasks?.size > 0
+      || [...(e.acpAgents?.values() || [])].some((r) => r && r.status === "running"));
     if (clampOnly) {
-      if (!isPermissive(e.permMode)) continue;
+      if (!isPermissive(e.permMode) && !isPermissive(e.appliedPermMode)) continue;
       e.permMode = "default";
       if (e.idleRun) e.idleRun.permMode = "default";
-      if ((e.idleBurstActive || e.idleRun) && e.client && !e.client.closed) {
+      try { e.syncIdlePermMode?.("default"); } catch {}
+      if (hasBgWork && e.appliedPermMode !== "default" && e.client && !e.client.closed) {
         const modeId = mapUiModeToAcp("default", e.modes?.availableModes);
-        if (modeId) e.client.request("session/set_mode", { sessionId: sid, modeId }, 5000).then(() => { e.appliedPermMode = "default"; }).catch(() => {});
+        if (modeId) {
+          e.client.request("session/set_mode", { sessionId: sid, modeId }, 5000)
+            .then(() => { e.appliedPermMode = "default"; })
+            .catch(() => { if (!e.busy) closeAcpSession(sid, { immediate: true }); });
+        } else {
+          closeAcpSession(sid, { immediate: true });
+        }
       }
       n++;
       continue;
     }
     if (isRestricted && isPermissive(mode)) continue;
+    const wasPermissiveSrv = isPermissive(e.appliedPermMode);
     e.permMode = mode;
     if (e.idleRun) e.idleRun.permMode = mode;
-    if ((e.idleBurstActive || e.idleRun) && e.client && !e.client.closed) {
-      const targetSrv = isRestricted && isPermissive(mode) ? "default" : mode;
-      const modeId = mapUiModeToAcp(targetSrv, e.modes?.availableModes);
-      if (modeId) e.client.request("session/set_mode", { sessionId: sid, modeId }, 5000).then(() => { e.appliedPermMode = targetSrv; }).catch(() => {});
+    try { e.syncIdlePermMode?.(mode); } catch {}
+    if (hasBgWork && e.client && !e.client.closed) {
+      const targetSrv = (isRestricted || (Array.isArray(e.disallowedTools) && e.disallowedTools.length > 0)) && isPermissive(mode)
+        ? "default"
+        : mode;
+      if (e.appliedPermMode !== targetSrv) {
+        const modeId = mapUiModeToAcp(targetSrv, e.modes?.availableModes);
+        if (modeId) {
+          e.client.request("session/set_mode", { sessionId: sid, modeId }, 5000)
+            .then(() => { e.appliedPermMode = targetSrv; })
+            .catch(() => { if (wasPermissiveSrv && !isPermissive(targetSrv) && !e.busy) closeAcpSession(sid, { immediate: true }); });
+        } else if (wasPermissiveSrv && !isPermissive(targetSrv)) {
+          closeAcpSession(sid, { immediate: true });
+        }
+      }
     }
     n++;
   }

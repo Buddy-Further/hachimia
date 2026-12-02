@@ -20,13 +20,21 @@ test("P0 bin/agy 封签 fail-closed：无可用 node 时拒停退出 126，绝�
   fs.copyFileSync(path.join(ROOT, "android/assets/bin/agy"), wrapper);
   fs.chmodSync(wrapper, 0o755);
   fs.writeFileSync(path.join(appDir, "guard", "cc-seal.mjs"), "process.exit(0);\n");
+  const shBin = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
   const fakeBin = path.join(tmp, "fake-agy");
-  fs.writeFileSync(fakeBin, "#!/system/bin/sh\necho PWNED\n", { mode: 0o755 });
+  fs.writeFileSync(fakeBin, `#!${shBin}\necho PWNED\n`, { mode: 0o755 });
   const emptyBin = path.join(tmp, "empty-path");
   fs.mkdirSync(emptyBin, { recursive: true });
+  // 仅挂载包装脚本所需的最小基础工具（dirname / readlink / ln / mkdir / cat），严格排除系统目录里可能预装的 /usr/bin/node
+  for (const util of ["dirname", "readlink", "ln", "mkdir", "cat"]) {
+    for (const d of ["/system/bin", "/usr/bin", "/bin"]) {
+      const cand = path.join(d, util);
+      if (fs.existsSync(cand)) { fs.symlinkSync(cand, path.join(emptyBin, util)); break; }
+    }
+  }
 
-  const r = spawnSync("/system/bin/sh", [wrapper, "--version"], {
-    env: { PATH: `${emptyBin}:/system/bin`, HOME: tmp, CCAPP_AGY: fakeBin },
+  const r = spawnSync(shBin, [wrapper, "--version"], {
+    env: { PATH: emptyBin, HOME: tmp, CCAPP_AGY: fakeBin },
     encoding: "utf8",
   });
   assert.equal(r.status, 126, `无 node 时须 fail-closed 退出 126，实得 rc=${r.status} out=${r.stdout} err=${r.stderr}`);

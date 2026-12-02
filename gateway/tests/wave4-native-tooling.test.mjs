@@ -375,12 +375,28 @@ test("Bug 3.4 (exec-shim.c): clang 零警告编译 + CRLF shebang / ELOOP / 溢�
   const shimSrc = path.join(REPO, "android/native/exec-shim.c");
   const soGlibc = path.join(TMP, "libccexecshim.so");
   const soBionic = path.join(TMP, "libccexecshimb.so");
+  const targetFlags = process.arch === "arm64" ? [] : ["--target=aarch64-linux-gnu"];
   const c1 = spawnSync("clang", [
+    ...targetFlags,
     "-O2", "-shared", "-fPIC", "-nostdlib", "-fno-stack-protector",
     "-Wall", "-Wextra", "-Werror", "-Wl,-z,noexecstack", "-Wl,--hash-style=both",
     "-o", soGlibc, shimSrc,
   ], { encoding: "utf8" });
+  if (process.arch !== "arm64" && c1.status !== 0 && /unable to execute command|ld\.lld|aarch64.*ld/i.test(c1.stderr || "")) {
+    // x86_64 runner 无 aarch64 交叉链接器时退化做 -fsyntax-only + 内联汇编零警告编译检查
+    const cSyntax = spawnSync("clang", [
+      "--target=aarch64-linux-gnu", "-fsyntax-only", "-O2", "-fPIC", "-nostdlib", "-fno-stack-protector",
+      "-Wall", "-Wextra", "-Werror", shimSrc,
+    ], { encoding: "utf8" });
+    assert.equal(cSyntax.status, 0, `aarch64 exec-shim 语法与内联汇编检查失败:\n${cSyntax.stderr}`);
+    t.skip("非 arm64 宿主：已完成 aarch64 clang 语法/警告校验，跳过 Bionic 链接与真机进程运行");
+    return;
+  }
   assert.equal(c1.status, 0, `glibc exec-shim 编译失败:\n${c1.stderr}`);
+  if (process.arch !== "arm64") {
+    t.skip("非 arm64 宿主：已完成 aarch64 -nostdlib 零警告编译校验，跳过 Bionic 链接与真机运行");
+    return;
+  }
 
   const c2 = spawnSync("clang", [
     "-DBIONIC", "-O2", "-shared", "-fPIC", "-fno-stack-protector",

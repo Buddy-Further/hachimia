@@ -52,15 +52,16 @@ test("ptyhost.c: clang -Wall -Wextra -Werror 零警告编译 + 正常回显/退�
 
   await withTempDir(async (dir) => {
     const bin = path.join(dir, "ptyhost");
+    const shBin = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
     compile("android/native/ptyhost.c", bin);
 
     // 1. 正常命令回显与退出码透传（保持 stdin 打开直到子进程结束）
-    const r1 = await runPty(bin, ["24", "80", "/system/bin/sh", "-c", "printf 'hello-pty\\n'; exit 42"]);
+    const r1 = await runPty(bin, ["24", "80", shBin, "-c", "printf 'hello-pty\\n'; exit 42"]);
     assert.equal(r1.status, 42, `退出码应透传为 42，实际 ${r1.status}, stderr=${r1.stderr}`);
     assert.match(r1.stdout, /hello-pty/);
 
     // 2. 超大 rows/cols (70000 / 80000 及 65536) 夹紧到 1..65535，不回绕为 0 且正常退出
-    const r2 = await runPty(bin, ["70000", "80000", "/system/bin/sh", "-c", "stty size 2>/dev/null || echo clamped; exit 0"]);
+    const r2 = await runPty(bin, ["70000", "80000", shBin, "-c", "stty size 2>/dev/null || echo clamped; exit 0"]);
     assert.equal(r2.status, 0, `超大尺寸应正常退出 0，实际 ${r2.status}, stderr=${r2.stderr}`);
     const m = r2.stdout.trim().match(/^(\d+)\s+(\d+)$/);
     if (m) {
@@ -68,7 +69,7 @@ test("ptyhost.c: clang -Wall -Wextra -Werror 零警告编译 + 正常回显/退�
       assert.equal(Number(m[2]), 65535, `cols 应饱和夹紧为 65535，实际 ${m[2]}`);
     }
 
-    const r3 = await runPty(bin, ["65536", "0", "/system/bin/sh", "-c", "stty size 2>/dev/null || echo clamped; exit 0"]);
+    const r3 = await runPty(bin, ["65536", "0", shBin, "-c", "stty size 2>/dev/null || echo clamped; exit 0"]);
     assert.equal(r3.status, 0);
     const m3 = r3.stdout.trim().match(/^(\d+)\s+(\d+)$/);
     if (m3) {
@@ -78,9 +79,9 @@ test("ptyhost.c: clang -Wall -Wextra -Werror 零警告编译 + 正常回显/退�
 
     // 3. 父进程关闭 fd 1/2（保持 stdin 管道打开不触发 EOF 退出的前提下）启动 ptyhost，验证子进程从端 stdin/stdout/stderr 正常可用
     const outFile = path.join(dir, "closed-fds.txt");
-    const r4 = await runPty("/system/bin/sh", [
+    const r4 = await runPty(shBin, [
       "-c",
-      'exec 1>&- 2>&-; exec "$1" 24 80 /system/bin/sh -c "printf \'alive-closed-fds\\n\' > \\"$2\\"; exit 7"',
+      `exec 1>&- 2>&-; exec "$1" 24 80 "${shBin}" -c "printf 'alive-closed-fds\\n' > \\"$2\\"; exit 7"`,
       "_",
       bin,
       outFile,
@@ -154,6 +155,9 @@ test("seccomp-enosys-run.c: 源码关键修复点 + clang -Wall -Wextra -Werror 
     });
     assert.equal(r2.status, 23, `-f 模式退出码应透传为 23，实际 ${r2.status}, stderr=${r2.stderr}`);
     assert.match(r2.stdout, /enosys-follow-ok/);
+
+    // 真实 SIGSYS 寄存器改写（x0 = -ENOSYS）仅针对 arm64 NT_PRSTATUS 生效；x86_64 CI 已验证零警告编译与 ptrace 跟进生命周期
+    if (process.arch !== "arm64") return;
 
     // 真实 SIGSYS 拦截测试：安装 BPF 过滤器对 SYS_getpid 触发 SECCOMP_RET_TRAP (data=0 / data=1)
     const probeC = path.join(dir, "sigsys_probe.c");

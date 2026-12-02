@@ -166,11 +166,14 @@ async function callTool(name, args) {
 
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
 const rl = readline.createInterface({ input: process.stdin });
+let inflight = 0, stdinClosed = false;
+const maybeExit = () => { if (stdinClosed && inflight === 0) process.exit(0); };
 rl.on("line", async (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
   if (!m || typeof m !== "object" || Array.isArray(m)) return;
   if (m.id === undefined || m.id === null) return;            // 通知（initialized 等）不用回
+  inflight++;
   try {
     switch (m.method) {
       case "initialize":
@@ -187,6 +190,9 @@ rl.on("line", async (line) => {
     }
   } catch (e) {
     send({ id: m.id, error: { code: -32603, message: String(e && e.message || e) } });
+  } finally {
+    inflight--;
+    maybeExit();
   }
 });
-rl.on("close", () => process.exit(0));
+rl.on("close", () => { stdinClosed = true; maybeExit(); });
