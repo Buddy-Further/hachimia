@@ -93,7 +93,7 @@ test("ptyhost.c: clang -Wall -Wextra -Werror 零警告编译 + 正常回显/退�
     //    确保真机与 Linux CI 上都真正命中 m == 0 (m <= 2 -> F_DUPFD_CLOEXEC)、in_open == 0 与子进程 s == 0 路径
     const wrapC = path.join(dir, "ptyhost_closed0.c");
     const wrapBin = path.join(dir, "ptyhost_closed0");
-    fs.writeFileSync(wrapC, `
+    fs.writeFileSync(wrapC, `#define _GNU_SOURCE
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -116,12 +116,12 @@ int main(int argc, char **argv) {
     const cw = spawnSync("clang", ["-Wall", "-Wextra", "-Werror", "-O2", "-o", wrapBin, wrapC], { encoding: "utf8" });
     assert.equal(cw.status, 0, `编译 ptyhost_closed0 失败: ${cw.stderr}`);
 
-    const r5 = await runPty(wrapBin, ["close0", "24", "80", "/system/bin/sh", "-c", "printf 'fd0-closed-ok\\n'; exit 9"]);
+    const r5 = await runPty(wrapBin, ["close0", "24", "80", shBin, "-c", "printf 'fd0-closed-ok\\n'; exit 9"]);
     assert.equal(r5.status, 9, `真实关闭 fd 0 启动应命中 m<=2 且透传退出码 9，实际 ${r5.status}, stderr=${r5.stderr}`);
     assert.match(r5.stdout, /fd0-closed-ok/);
 
     const outFile012 = path.join(dir, "closed-012.txt");
-    const r6 = await runPty(wrapBin, ["close012", "24", "80", "/system/bin/sh", "-c", `printf 'all-012-closed\\n' > "${outFile012}"; exit 11`]);
+    const r6 = await runPty(wrapBin, ["close012", "24", "80", shBin, "-c", `printf 'all-012-closed\\n' > "${outFile012}"; exit 11`]);
     assert.equal(r6.status, 11, `真实关闭 fd 0/1/2 启动应透传退出码 11，实际 ${r6.status}`);
     assert.equal(fs.readFileSync(outFile012, "utf8").trim(), "all-012-closed");
   });
