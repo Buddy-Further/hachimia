@@ -8,7 +8,7 @@
 | 部分 | 来源 | 处理方式 |
 |---|---|---|
 | 256 个包：clang/lld/cmake/ninja/make、git/ssh、gdb/strace、python、node+npm、JDK 21、aapt2/d8/apksigner、bash/coreutils/grep/sed/awk、rg/fd/bat/delta/helix/yq/jq/sqlite… | [Termux 官方仓库](https://packages.termux.dev)，构建配方开源：[termux-packages](https://github.com/termux/termux-packages) | 构建时下载，校验哈希，**原样**打进 tar，只做前缀改写（见下） |
-| `android.jar`（编译 APK 用的平台存根） | Google 官方 SDK 仓库 `platform-36_r02.zip` | **不入包**，许可协议不允许再分发。由用户在设备上自行下载并同意许可，与 Claude Code 本体同样处理 |
+| `android.jar`（编译 APK 用的平台存根） | Google 官方 SDK 仓库 `platform-36_r02.zip` | **不入包**，许可协议不允许再分发。由用户在设备上自行下载并同意许可，与 Antigravity CLI 本体同样处理 |
 
 **不再使用的：** C4droid 的 GCC 和原 `dshtc/prefix` 里的那批工具，全部被上表取代。
 
@@ -48,7 +48,7 @@ node devkit.mjs build --target <10字符包名> [--groups ...]     # 产出 out/
 `node scripts/publish-devkit.mjs devkit-YYYY.MM.DD[.n] --why "这版改了什么"`：打 tag → 等 CI → 验签并核对 Release（每个 gz 都在、大小对；`devkit.json` 点名的包都进了清单；和上一版比少了包就停）→ 改钉 App（`devkit-sources.txt`、`devkit-pin.json`、本文的包数）→ 市场 `bases.json` 加一行并等组件重打 → 重打预置浏览器、签索引、上传 → 等镜像同步并逐字节核对 → 打预览包 → main 合到 test → 全链对账。
 中途失败再跑同一条命令，从没做完的那步接着来；`--check` 只对账不改东西。`devkit.json` 的分组里要写实际的包名，不写虚包（`man` 要写成提供它的 `mandoc`），否则对账认不出。
 
-## 模块（`modules`，cccodroid 0.3.9 起）
+## 模块（`modules`）
 
 工具包按 `devkit.json` 的 `modules` 拆成基础模块 + 若干可选模块，App 里随装随卸：
 

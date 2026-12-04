@@ -2,23 +2,23 @@
  "schema_version": 1,
  "diagram_type": "architecture",
  "meta": {
-  "title": "cccodroid 运行时架构",
-  "output": "cccodroid-architecture.zh-CN.html",
+  "title": "hachimia runtime architecture",
+  "output": "hachimia-architecture.en.html",
   "quality_profile": "showcase",
-  "locale": "zh-CN",
+  "locale": "en",
   "repository": {
-   "url": "https://github.com/greyoak111/cccodroid",
+   "url": "https://github.com/Buddy-Further/hachimia",
    "provider": "github",
    "link_mode": "web",
-   "revision": "bff420821970149c7bf40a3c967858840288936e"
+   "revision": "6c56b7a032a8053f30c111254de202aa644a8e47"
   }
  },
  "components": [
   {
    "id": "user",
    "type": "external",
-   "label": "用户",
-   "sublabel": "手机 / 平板",
+   "label": "User",
+   "sublabel": "phone / tablet",
    "pos": [
     20,
     200
@@ -31,9 +31,9 @@
   {
    "id": "ui",
    "type": "frontend",
-   "label": "界面",
-   "sublabel": "WebView · web/app 27 段",
-   "tag": "10 种语言",
+   "label": "UI",
+   "sublabel": "WebView · web/app, 26 parts",
+   "tag": "10 languages",
    "pos": [
     220,
     196
@@ -45,13 +45,13 @@
    "sources": [
     {
      "path": "android/java/ha/chi/mia/MainActivity.java",
-     "line": 1897,
-     "end_line": 1897
+     "line": 1832,
+     "end_line": 1832
     },
     {
      "path": "gateway/gw/http.mjs",
-     "line": 100,
-     "end_line": 101
+     "line": 145,
+     "end_line": 150
     }
    ]
   },
@@ -59,7 +59,7 @@
    "id": "svc",
    "type": "backend",
    "label": "GatewayService",
-   "sublabel": "前台服务 · 冻结检测",
+   "sublabel": "foreground service · freeze watch",
    "pos": [
     460,
     40
@@ -71,17 +71,22 @@
    "sources": [
     {
      "path": "android/java/ha/chi/mia/GatewayService.java",
-     "line": 68,
-     "end_line": 69
+     "line": 24,
+     "end_line": 24
+    },
+    {
+     "path": "android/java/ha/chi/mia/GatewayService.java",
+     "line": 86,
+     "end_line": 86
     }
    ]
   },
   {
    "id": "gwrt",
    "type": "security",
-   "label": "网关运行库",
+   "label": "Gateway runtime",
    "sublabel": "files/gw · Node · glibc",
-   "tag": "按 APK 钉的哈希核",
+   "tag": "pinned to the APK",
    "pos": [
     220,
     40
@@ -106,9 +111,9 @@
   {
    "id": "gw",
    "type": "backend",
-   "label": "网关",
-   "sublabel": "server.mjs + gw/ 模块",
-   "tag": "令牌 · 按次签名 · 事件总线",
+   "label": "Gateway",
+   "sublabel": "server.mjs + gw/ modules",
+   "tag": "token · signed requests · bus",
    "pos": [
     460,
     196
@@ -138,9 +143,9 @@
   {
    "id": "claude",
    "type": "backend",
-   "label": "Claude Code",
-   "sublabel": "官方原版二进制",
-   "tag": "签名清单 · seccomp 垫片",
+   "label": "Antigravity CLI",
+   "sublabel": "official agy binary, unmodified",
+   "tag": "sha256 manifest · seccomp shim",
    "pos": [
     740,
     196
@@ -151,27 +156,27 @@
    ],
    "sources": [
     {
-     "path": "gateway/gw/run.mjs",
-     "line": 454,
-     "end_line": 454
+     "path": "gateway/gw/acp.mjs",
+     "line": 1,
+     "end_line": 12
     },
     {
-     "path": "gateway/gw/stream.mjs",
-     "line": 126,
-     "end_line": 126
+     "path": "gateway/gw/run.mjs",
+     "line": 527,
+     "end_line": 527
     },
     {
      "path": "gateway/gw/claudeseal.mjs",
      "line": 1,
-     "end_line": 9
+     "end_line": 6
     }
    ]
   },
   {
    "id": "seal",
    "type": "security",
-   "label": "配置检查",
-   "sublabel": "破甲特征 · 白名单回填",
+   "label": "Config check",
+   "sublabel": "config baseline · trust · memory",
    "pos": [
     990,
     124
@@ -182,14 +187,19 @@
    ],
    "sources": [
     {
-     "path": "gateway/gw/seal.mjs",
+     "path": "gateway/gw/userconf.mjs",
      "line": 1,
-     "end_line": 11
+     "end_line": 8
     },
     {
-     "path": "gateway/gw/breach.mjs",
+     "path": "gateway/gw/projtrust.mjs",
      "line": 1,
-     "end_line": 6
+     "end_line": 8
+    },
+    {
+     "path": "gateway/gw/seal.mjs",
+     "line": 1,
+     "end_line": 8
     },
     {
      "path": "gateway/gw/edition.mjs",
@@ -201,9 +211,9 @@
   {
    "id": "api",
    "type": "cloud",
-   "label": "模型 API",
-   "sublabel": "官方账户 · DeepSeek · Kimi 等",
-   "tag": "每个会话各选",
+   "label": "Model APIs",
+   "sublabel": "Google · Gemini API · custom…",
+   "tag": "per conversation",
    "pos": [
     1250,
     196
@@ -215,13 +225,13 @@
    "sources": [
     {
      "path": "gateway/gw/providers.mjs",
-     "line": 12,
-     "end_line": 14
+     "line": 14,
+     "end_line": 24
     },
     {
      "path": "gateway/gw/sessmodel.mjs",
-     "line": 32,
-     "end_line": 44
+     "line": 19,
+     "end_line": 35
     }
    ]
   },
@@ -229,7 +239,7 @@
    "id": "upd",
    "type": "backend",
    "label": "Updater / Installer",
-   "sublabel": "APK 28/36 · 工具包模块",
+   "sublabel": "APK 28/36 · toolkit modules",
    "pos": [
     740,
     40
@@ -246,8 +256,8 @@
     },
     {
      "path": "android/java/ha/chi/mia/Updater.java",
-     "line": 175,
-     "end_line": 178
+     "line": 176,
+     "end_line": 180
     },
     {
      "path": "android/java/ha/chi/mia/Installer.java",
@@ -259,8 +269,8 @@
   {
    "id": "dl",
    "type": "cloud",
-   "label": "发布源与镜像",
-   "sublabel": "GitHub · cccodroid.net · 官方",
+   "label": "Releases & upstream",
+   "sublabel": "GitHub · Google · Termux",
    "pos": [
     1250,
     40
@@ -277,7 +287,7 @@
     },
     {
      "path": "android/java/ha/chi/mia/Updater.java",
-     "line": 45,
+     "line": 42,
      "end_line": 45
     }
    ]
@@ -286,7 +296,7 @@
    "id": "shz",
    "type": "external",
    "label": "Shizuku",
-   "sublabel": "shell 身份 uid 2000",
+   "sublabel": "shell identity, uid 2000",
    "pos": [
     20,
     380
@@ -306,8 +316,8 @@
   {
    "id": "priv",
    "type": "security",
-   "label": "Priv 提权中转",
-   "sublabel": "私有文件套接字 · 核对 uid",
+   "label": "Priv relay",
+   "sublabel": "private file socket · peer uid",
    "pos": [
     220,
     380
@@ -320,12 +330,12 @@
     {
      "path": "android/java/ha/chi/mia/Priv.java",
      "line": 31,
-     "end_line": 37
+     "end_line": 38
     },
     {
      "path": "android/java/ha/chi/mia/Priv.java",
-     "line": 322,
-     "end_line": 322
+     "line": 489,
+     "end_line": 495
     }
    ]
   },
@@ -333,7 +343,7 @@
    "id": "home",
    "type": "database",
    "label": "home/",
-   "sublabel": "会话 · 设置 · 令牌",
+   "sublabel": "sessions · settings · token",
    "pos": [
     470,
     380
@@ -345,22 +355,22 @@
    "sources": [
     {
      "path": "gateway/gw/config.mjs",
-     "line": 21,
+     "line": 19,
      "end_line": 21
     },
     {
      "path": "gateway/gw/sessions.mjs",
-     "line": 96,
-     "end_line": 96
+     "line": 166,
+     "end_line": 166
     }
    ]
   },
   {
    "id": "devkit",
    "type": "database",
-   "label": "devkit 工具链",
-   "sublabel": "基础 + 按需模块",
-   "tag": "Termux 包等长改前缀",
+   "label": "devkit toolchain",
+   "sublabel": "base + optional modules",
+   "tag": "Termux, equal-length prefix",
    "pos": [
     740,
     380
@@ -377,16 +387,16 @@
     },
     {
      "path": "gateway/gw/modules.mjs",
-     "line": 23,
-     "end_line": 40
+     "line": 26,
+     "end_line": 36
     }
    ]
   },
   {
    "id": "loader",
    "type": "security",
-   "label": "APK 内的加载器",
-   "sublabel": "libldlinux.so · exec 垫片",
+   "label": "Loader in the APK",
+   "sublabel": "libldlinux.so · exec shim",
    "tag": "targetSdk 36",
    "pos": [
     990,
@@ -399,8 +409,8 @@
    "sources": [
     {
      "path": "android/java/ha/chi/mia/Env.java",
-     "line": 345,
-     "end_line": 345
+     "line": 537,
+     "end_line": 545
     },
     {
      "path": "android/native/exec-shim.c",
@@ -417,9 +427,9 @@
   {
    "id": "mcp",
    "type": "backend",
-   "label": "设备工具 MCP",
-   "sublabel": "通知 · 剪贴板 · 分享 · 无障碍",
-   "tag": "Claude 的 MCP 服务器",
+   "label": "Device tools MCP",
+   "sublabel": "notify · clipboard · share · a11y",
+   "tag": "MCP server for Antigravity",
    "pos": [
     220,
     540
@@ -445,7 +455,7 @@
    "id": "skills",
    "type": "database",
    "label": "~/.claude/skills",
-   "sublabel": "组件带来的 skill",
+   "sublabel": "skills from components",
    "pos": [
     470,
     540
@@ -457,16 +467,16 @@
    "sources": [
     {
      "path": "gateway/gw/components.mjs",
-     "line": 460,
-     "end_line": 460
+     "line": 943,
+     "end_line": 954
     }
    ]
   },
   {
    "id": "comp",
    "type": "backend",
-   "label": "组件管理",
-   "sublabel": "验签 · 装卸 · 按记录清理",
+   "label": "Components",
+   "sublabel": "verify · install · clean up",
    "tag": "ed25519",
    "pos": [
     740,
@@ -479,21 +489,21 @@
    "sources": [
     {
      "path": "gateway/gw/components.mjs",
-     "line": 35,
-     "end_line": 35
+     "line": 55,
+     "end_line": 69
     },
     {
      "path": "gateway/gw/components.mjs",
-     "line": 106,
-     "end_line": 106
+     "line": 204,
+     "end_line": 210
     }
    ]
   },
   {
    "id": "market",
    "type": "cloud",
-   "label": "组件市场",
-   "sublabel": "配方 → CI 审计 → 签名索引",
+   "label": "Component market",
+   "sublabel": "recipe → CI audit → signed index",
    "pos": [
     1250,
     540
@@ -507,7 +517,7 @@
  "boundaries": [
   {
    "kind": "region",
-   "label": "ha.chi.mia 应用沙箱（只写私有目录）",
+   "label": "ha.chi.mia app sandbox (writes only its private dirs)",
    "wraps": [
     "ui",
     "svc",
@@ -531,7 +541,7 @@
    "id": "touch",
    "from": "user",
    "to": "ui",
-   "label": "操作",
+   "label": "uses",
    "variant": "emphasis"
   },
   {
@@ -545,7 +555,7 @@
    "id": "gw-claude",
    "from": "gw",
    "to": "claude",
-   "label": "stream-json",
+   "label": "ACP JSON-RPC",
    "variant": "emphasis"
   },
   {
@@ -559,65 +569,65 @@
    "id": "svc-gw",
    "from": "svc",
    "to": "gw",
-   "label": "拉起 · 崩溃重启"
+   "label": "starts · restarts"
   },
   {
    "id": "gwrt-gw",
    "from": "gwrt",
    "to": "gw",
-   "label": "运行网关",
+   "label": "runs the gateway",
    "variant": "security"
   },
   {
    "id": "gw-seal",
    "from": "gw",
    "to": "seal",
-   "label": "起进程前",
+   "label": "before each run",
    "variant": "security"
   },
   {
    "id": "seal-claude",
    "from": "seal",
    "to": "claude",
-   "label": "查过才回填",
+   "label": "verified before run",
    "variant": "security"
   },
   {
    "id": "upd-dl",
    "from": "upd",
    "to": "dl",
-   "label": "下载 · 验哈希",
+   "label": "download · hash",
    "variant": "dashed"
   },
   {
    "id": "upd-claude",
    "from": "upd",
    "to": "claude",
-   "label": "安装 / 升级"
+   "label": "install / update"
   },
   {
    "id": "gw-home",
    "from": "gw",
    "to": "home",
-   "label": "读写"
+   "label": "reads / writes"
   },
   {
    "id": "claude-devkit",
    "from": "claude",
    "to": "devkit",
-   "label": "Bash 工具"
+   "label": "Bash tool"
   },
   {
    "id": "loader-devkit",
    "from": "loader",
    "to": "devkit",
-   "label": "改写 exec"
+   "label": "rewrites exec"
   },
   {
    "id": "gw-priv",
    "from": "gw",
    "to": "priv",
-   "label": "本地套接字",
+   "label": "local socket",
    "variant": "security"
   },
   {
@@ -631,7 +641,7 @@
    "id": "mcp-priv",
    "from": "mcp",
    "to": "priv",
-   "label": "本地套接字",
+   "label": "local socket",
    "variant": "security"
   },
   {
@@ -644,66 +654,66 @@
    "id": "comp-market",
    "from": "comp",
    "to": "market",
-   "label": "索引 + 包 · 验签",
+   "label": "index + packages · verify",
    "variant": "dashed"
   },
   {
    "id": "comp-devkit",
    "from": "comp",
    "to": "devkit",
-   "label": "装进 $PREFIX"
+   "label": "into $PREFIX"
   },
   {
    "id": "comp-skills",
    "from": "comp",
    "to": "skills",
-   "label": "拷入 skill"
+   "label": "copy skills"
   },
   {
    "id": "claude-skills",
    "from": "claude",
    "to": "skills",
-   "label": "学会用新工具",
+   "label": "learns new tools",
    "variant": "emphasis"
   }
  ],
  "cards": [
   {
    "dot": "emerald",
-   "title": "主路径",
+   "title": "Main path",
    "items": [
-    "界面只是订阅者：生成归网关管，刷新、切后台都不断",
-    "每个对话可以各用各的模型和接口，同时跑",
-    "Claude Code 是官方原版，不改一个字节",
-    "要确认的工具调用弹卡片：默认逐项确认，与官方一致"
+    "The UI only subscribes: runs belong to the gateway, so refreshing or backgrounding never cuts them",
+    "Each conversation can use its own model and provider, running side by side",
+    "Antigravity CLI (agy) is Google's official build, not a byte changed",
+    "Tool calls that need approval show a card: ask each time by default, as upstream does"
    ]
   },
   {
    "dot": "rose",
-   "title": "安全",
+   "title": "Security",
    "items": [
-    "界面在专用的 127.0.0.2；App 的请求按次 HMAC 签名，令牌原文不出私有目录",
-    "Claude Code 每轮按 Anthropic 签名清单核对；网关跑在按 APK 核对的独立运行库上",
-    "交给 Claude Code 的配置先过破甲特征检查；会自动运行的配置、留下的后台程序先问你",
-    "priv 只接受本应用 uid；设备工具默认关，登录授权码网关不经手"
+    "The UI lives on a dedicated 127.0.0.2; the app signs every request with HMAC, so the token never leaves the private dir",
+    "Antigravity CLI is checked against its official sha256 manifest every run; the gateway runs on its own runtime, checked against the APK",
+    "User configs are checked against your baseline; self-running project config and leftover background programs ask you first",
+    "priv accepts only this app's uid; device tools are off by default; Google sign-in codes never pass through the gateway"
    ]
   },
   {
    "dot": "cyan",
-   "title": "工具链与安装包",
+   "title": "Toolchain & packages",
    "items": [
-    "devkit 由 Termux 官方仓库组装，等长改前缀原生运行；基础之外按模块装",
-    "28 / 36 两套安装包，同版本同签名可互相覆盖",
-    "36 版不能直接执行私有目录里的程序：经 APK 自带的 ld.so 和 linker64 间接启动"
+    "devkit is assembled from the official Termux repos and relocated with equal-length prefixes; extras install as modules",
+    "Two APKs, targetSdk 28 and 36 — same version and signature, either installs over the other",
+    "The 36 build can't exec files in its data dir: programs start via the APK's own ld.so or linker64"
    ]
   },
   {
    "dot": "amber",
-   "title": "组件生态",
+   "title": "Components",
    "items": [
-    "装一个组件 = 多一组命令 + 一份 skill：Claude 自己就学会用",
-    "社区 PR 配方，只引用 Termux 官方仓库的包或按 sha256 钉死的上游文件",
-    "App 只认 ed25519 签名的索引；索引里有每个包的 sha256"
+    "One component = new commands + a skill: Antigravity learns to use them on its own",
+    "Community recipes may only use official Termux packages or upstream files pinned by sha256",
+    "The app only trusts an ed25519-signed index, which lists every package's sha256"
    ]
   }
  ]

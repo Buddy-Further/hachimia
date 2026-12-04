@@ -23,12 +23,12 @@ These are problems whose root cause we have **not found and cannot fully rule ou
   - **Automatic**: after two drags in a row where the finger moves vertically, the area under it could scroll that way, and it does not move, the app sends the interface to another site and back. It takes about a second. A reply in progress keeps running in the gateway, and unsent text in the message box is put back. This happens at most once a minute.
   - **Manual**: press and hold the title in the top bar (the conversation name) for about a second; it does the same thing. Use it when the automatic one does not kick in. (Up to 0.3.18 this was the snowflake button, ❄.)
   - This works around the problem; it does not fix it.
-- **Diagnostics**: each unfreeze stores the recent touch log in page storage (`localStorage` key `cc.freezeLog`, last 5 times). For now only the development build can read it.
+- **Diagnostics**: each unfreeze stores the recent touch log and non-sensitive viewport/container metrics in page storage (`localStorage` key `cc.freezeLog`) and syncs them to the gateway; **Settings → Troubleshooting → Diagnostics bundle** (and the launch-screen **Export diagnostics**) automatically include the scrubbed `freeze-log.json` together with the system WebView package name and version in the zip.
 - **Earlier approach** (0.1.19 to 0.2.0-rc1): when a drag did not scroll, a script took over the scrolling. In testing it did not help and sometimes made things worse, so it is gone.
 
 ## 3. Foldables (experimental)
 
-Since 0.4.18 the layout follows the fold (see "Foldables" in [large-screen.md](large-screen.md)). It has only been tested on the Android emulator, so real devices may differ. Please report in [#19](https://github.com/greyoak111/cccodroid/issues/19). You can turn it off in Settings → Appearance.
+Since 0.4.18 the layout follows the fold (see "Foldables" in [large-screen.md](large-screen.md)). It has only been tested on the Android emulator, so real devices may differ. Please report it in [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues) or [Discussions](https://github.com/Buddy-Further/hachimia/discussions). You can turn it off in Settings → Appearance.
 
 ## 4. A brief grey scrim when not launched from the home screen
 
@@ -47,13 +47,13 @@ Only two devices have been tested by hand: a **Lenovo TB320FC** (ZUXOS, Android 
 
 If something breaks on your device, go to **Settings → Troubleshooting → Report on GitHub**. Your device, Android version and self-test results are filled in for you; you only describe what went wrong. No GitHub account? Use **I'm stuck · bundle diagnostics** next to it.
 
-If everything works, please tell us too: open a GitHub issue with the [Device report](https://github.com/greyoak111/cccodroid/issues/new?template=device.yml) template, or post in [Discussions](https://github.com/greyoak111/cccodroid/discussions). The more devices are tested, the more reliable this section becomes.
+If everything works, please tell us too: open a GitHub issue with the [Device report](https://github.com/Buddy-Further/hachimia/issues/new?template=device.yml) template, or post in [Discussions](https://github.com/Buddy-Further/hachimia/discussions). The more devices are tested, the more reliable this section becomes.
 
 ### On every device
 
 - **Android version**: the minimum is Android 8.0; 14, 15 and 16 have actually been tested.
 - **Background**: the app keeps a foreground service running (the notification), which is enough for stock Android's background limits. **It does not stop vendors' own freezers and cleaners.** While frozen, the gateway and any running task stop completely and resume when you come back. If the app notices it was frozen, Settings shows a notice with the steps for your brand.
-- **Most GPU components are Snapdragon-only**: the two Snapdragon GPU drivers, GPU benchmarks and clvk need Qualcomm Adreno's `/dev/kgsl-3d0`. Since 0.3.3, devices with a Mali GPU (MediaTek Dimensity and others) can install `gpu-driver-mali`, which uses the vendor's own Vulkan driver; it has been tested on a Redmi K70 Ultra and a vivo V2502A ([#14](https://github.com/greyoak111/cccodroid/issues/14)). On Samsung Exynos and Huawei Kirin devices the extensions page marks them "Snapdragon only" and they can't be installed. Components that can use the GPU, like Blender and llama.cpp, still install where no matching driver exists and fall back to the CPU, just slower. Reports from people with those devices help a lot.
+- **Most GPU components are Snapdragon-only**: the two Snapdragon GPU drivers, GPU benchmarks and clvk need Qualcomm Adreno's `/dev/kgsl-3d0`. Since 0.3.3, devices with a Mali GPU (MediaTek Dimensity and others) can install `gpu-driver-mali`, which uses the vendor's own Vulkan driver; it has been tested on a Redmi K70 Ultra and a vivo V2502A (community device reports). On Samsung Exynos and Huawei Kirin devices the extensions page marks them "Snapdragon only" and they can't be installed. Components that can use the GPU, like Blender and llama.cpp, still install where no matching driver exists and fall back to the CPU, just slower. Reports from people with those devices help a lot.
 
 ### Lenovo (ZUI / ZUXOS) · tested
 
@@ -68,11 +68,11 @@ The main development device; every feature has been tested on it. No vendor free
 
 ### Xiaomi / Redmi (HyperOS / MIUI) · not tested
 
-Known for aggressive background killing. App info → **Battery saver: No restrictions**, turn **Autostart** on, and lock the cccodroid card in the recents screen so "clear all" doesn't kill it.
+Known for aggressive background killing. App info → **Battery saver: No restrictions**, turn **Autostart** on, and lock the hachimia card in the recents screen so "clear all" doesn't kill it.
 
 ### OPPO / OnePlus / realme (ColorOS / OxygenOS / realme UI) · tested
 
-On a OnePlus Ace 5 (ColorOS 16, Android 16), first install with the devkit download, chatting, the terminal, optional components, and split screen / landscape all work ([#61](https://github.com/greyoak111/cccodroid/issues/61)).
+On a OnePlus Ace 5 (ColorOS 16, Android 16), first install with the devkit download, chatting, the terminal, optional components, and split screen / landscape all work (community device report).
 
 On a OnePlus Ace 7 Pro (PMS110, OPlus ROM 17, Android 17), chatting, the terminal, Shizuku, device tools and short stretches in the background all work, and 20 of 23 optional components work (community device report, 2026-11-04). The two that don't are `gpu-driver-glibc` and `clvk-glibc`: the glibc-side Turnip doesn't know the Adreno 840 yet, while the bionic-side `gpu-driver` works. Long stretches in the background and split screen / landscape haven't been tested.
 
@@ -81,15 +81,15 @@ On a OnePlus Ace 7 Pro (PMS110, OPlus ROM 17, Android 17), chatting, the termina
 
 ### vivo / iQOO (OriginOS / Funtouch OS) · not tested
 
-Settings → Battery → Background power consumption management → cccodroid: **Allow high background power consumption**. Allow **Autostart** in i Manager.
+Settings → Battery → Background power consumption management → hachimia: **Allow high background power consumption**. Allow **Autostart** in i Manager.
 
 ### Huawei / Honor (HarmonyOS / MagicOS) · not tested
 
-Settings → App launch → cccodroid: turn off "Manage automatically" and allow **Auto-launch**, **Secondary launch** and **Run in background** by hand. HarmonyOS NEXT can't install Android apps at all.
+Settings → App launch → hachimia: turn off "Manage automatically" and allow **Auto-launch**, **Secondary launch** and **Run in background** by hand. HarmonyOS NEXT can't install Android apps at all.
 
 ### Samsung (One UI) · not tested
 
-App info → Battery → **Unrestricted**, and in Settings → Battery → Background usage limits, add cccodroid to "Never sleeping apps". Models sold in the US and China are mostly Snapdragon; many others use Exynos, which can't use the GPU components.
+App info → Battery → **Unrestricted**, and in Settings → Battery → Background usage limits, add hachimia to "Never sleeping apps". Models sold in the US and China are mostly Snapdragon; many others use Exynos, which can't use the GPU components.
 
 ### Google Pixel and near-stock systems · not tested
 
@@ -113,15 +113,17 @@ Another case has been tracked down: on some phones (where the app directory path
 
 ## 9. The chat area occasionally goes blank and won't scroll (investigating)
 
-One user hit this on a Xiaomi phone (HyperOS, Android 16): after a cold start they opened a long chat, and while the top bar and input box were there, the message area stayed blank and didn't respond to a dozen or more swipes; the only way out was to swipe the app away and reopen it. The diagnostics showed the gateway running normally, no UI errors, and no automatic unfreeze (each swipe was short). The trigger isn't known yet; it may be the same kind of WebView problem as item 2.
+One user hit this on a Xiaomi phone (HyperOS, Android 16): after a cold start they opened a long chat, and while the top bar and input box were there, the message area stayed blank and didn't respond to a dozen or more swipes; the only way out was to swipe the app away and reopen it. The diagnostics showed the gateway running normally, no UI errors, and no automatic unfreeze (each swipe was short). The trigger isn't known yet; it may be the same kind of WebView problem as item 2. A lightweight self-check now runs 1.5 s after the first cold-start session render: if messages exist but the container height or visible content is abnormal, it first tries a silent in-page recovery, then triggers a single guarded unfreeze (or shows a "Recover now" prompt to avoid reload loops), and records the scrubbed snapshot into `freeze-log.json`.
 
-**Workaround:** first long-press the title in the top bar for about 0.6 s (unfreeze), or switch to another chat and back. If neither helps, reopen the app, send a diagnostics bundle from Settings → Troubleshooting, and tell us what you were doing right before (just launched the app, just opened that chat, or came back from the background).
+**Workaround:** if it does not recover automatically, first long-press the title in the top bar for about 0.6 s (unfreeze), or switch to another chat and back. If neither helps, reopen the app, send a diagnostics bundle from Settings → Troubleshooting (the zip now includes the system WebView package/version and scrubbed `freeze-log.json`), and tell us what you were doing right before (just launched the app, just opened that chat, or came back from the background).
 
-## 10. In-app update fails with "Error · Couldn't read the signature" (not fixed)
+## 10. ~~In-app update fails with "Error · Couldn't read the signature"~~ Fallback added (awaiting wider device verification)
 
-On one user's phone every in-app update stops here. Before installing, the app checks that the downloaded APK is signed with the same release key, reading the signature through a system API. On that phone the API returns nothing, so the install is refused. The APKs themselves are fine (each was checked; the signature matches every earlier release); the phone's system API just can't read it.
+On some Android 13–16 vendor ROMs, calling `getPackageArchiveInfo` on an uninstalled v1+v2 APK with only `GET_SIGNING_CERTIFICATES` leaves `signingInfo` or `getSigningCertificateHistory()` empty, causing the in-app updater's signature check to reject a valid APK. The APKs themselves are fine (the signature matches every earlier release); the ROM's package-archive API simply didn't populate that field.
 
-**Workaround:** download the APK from the GitHub Release or the website and install it over the current one. Your data isn't affected.
+**Fix ([`Apk.java`](../android/java/ha/chi/mia/Apk.java)):** Signature lookup now passes `GET_SIGNING_CERTIFICATES | GET_SIGNATURES` and falls back through the tail of `getSigningCertificateHistory()` → `getApkContentsSigners()[0]` → legacy `signatures[0]`.
+
+**If you still hit it:** please report your device and Android version as described at the top, and download the APK from [GitHub Releases](https://github.com/Buddy-Further/hachimia/releases) to install over the current one. Your data isn't affected.
 
 ## For developers: tests can create fake bugs
 

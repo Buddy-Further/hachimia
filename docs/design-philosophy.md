@@ -6,7 +6,7 @@
 
 When you use AI on a phone today and the model needs to actually *do* something (run code, edit files, install dependencies, build a package), the work is almost always shipped off to a cloud sandbox: a temporary container somewhere else runs it and sends the result back. The phone is just a screen.
 
-cccodroid sets out to show that **this step is not necessary.**
+hachimia sets out to show that **this step is not necessary.**
 
 An Android phone already runs a Linux kernel, with a multi-core CPU, a dozen or more GB of RAM and hundreds of GB of storage. Once the tools run natively on that kernel, an AI agent can execute directly on your own device: your files, your toolchain, your network, with no third-party container in between. The cloud does model inference; execution comes home.
 
@@ -19,26 +19,26 @@ That means more than "you can code offline":
 
 ## The approach is not tied to one agent
 
-cccodroid runs the official Claude Code today, but the method underneath is general: a native toolchain, a system-call compatibility layer, a local gateway and a graphical shell. In principle, any AI agent delivered as a command-line program that runs on Linux arm64 can be brought to a phone the same way (Codex CLI or Kimi CLI, for example), and official mobile versions may well appear.
+hachimia runs the official Antigravity CLI (`agy`) today, but the method underneath is general: a native toolchain, a system-call compatibility layer, a local gateway and a graphical shell. In principle, any AI agent delivered as a command-line program that runs on Linux arm64 can be brought to a phone the same way (Claude Code, Codex CLI or Kimi CLI, for example), and official mobile versions may well appear.
 
 We welcome that. This project is released under Apache-2.0, and both the methods and the pitfalls are documented in this repository. If it helps make on-device execution the norm, it has done its job.
 
-> For the record: the first commit and the first release, v0.1.0, were both published on 2026-10-13.
+> For the record: this native architecture grew out of the open-source foundation first published on 2026-10-13, and hachimia carries it forward specifically for the official Antigravity CLI (`agy`).
 
 ## Principles
 
 Most of these were not decided up front. They were settled one at a time, each time something broke on a real device.
 
 ### 1. Run the original, unmodified
-Claude Code is downloaded from Anthropic's official channel, verified against the official sha256 manifest, and never modified by a single byte. The toolchain comes from the official Termux repositories. We only build the layer that makes it run: prefix relocation, system-call compatibility, passing keys through `apiKeyHelper`.
+Antigravity CLI (`agy`) is downloaded from Google's official channel, verified against the official sha256 manifest, and never modified by a single byte. The toolchain comes from the official Termux repositories. We only build the layer that makes it run: prefix relocation, system-call compatibility, driving it over the standard ACP protocol (JSON-RPC), and passing user-configured API keys as needed.
 
 Build on other people's work without tampering with it. That is engineering restraint, and it is respect for upstream terms and for users' trust.
 
 ### 2. Work with the platform's native capabilities
 No root, no custom ROM, no chroot / proot / virtual machine.
 
-- **Same-length prefix relocation.** Termux binaries have `/data/data/com.termux/` baked in at build time. This one was a happy accident: the product name `cccodroid` was picked on a whim and happens to be 9 characters; add a dot and `ha.chi.mia` is 10, exactly the length of `com.termux`. Once we noticed, we **deliberately made it the package name**, so a byte-for-byte replacement fixes every RUNPATH, shebang and config path — no `LD_LIBRARY_PATH`, wrapper scripts or binary patching.
-- **System-call compatibility.** Android installs a system-call allow-list on app processes and kills anything outside it with SIGSYS (Android 14 does not allow `epoll_pwait2`). cccodroid does not loosen that restriction — a blocked call is still blocked. It only turns "blocked means killed" into "returns ENOSYS", so the program takes the fallback path it already has. **The security boundary stays where it is; failures just become graceful.**
+- **Same-length prefix relocation.** Termux binaries have `/data/data/com.termux/` baked in at build time. To keep byte-for-byte prefix relocation working without binary patches, we **deliberately chose the 10-character package name `ha.chi.mia`** — the exact length of `com.termux` — so a byte-for-byte replacement fixes every RUNPATH, shebang and config path, with no `LD_LIBRARY_PATH`, wrapper scripts or binary patching.
+- **System-call compatibility.** Android installs a system-call allow-list on app processes and kills anything outside it with SIGSYS (Android 14 does not allow `epoll_pwait2`). hachimia does not loosen that restriction — a blocked call is still blocked. It only turns "blocked means killed" into "returns ENOSYS", so the program takes the fallback path it already has. **The security boundary stays where it is; failures just become graceful.**
 - Elevated privileges come from [Shizuku](https://shizuku.rikka.app) (optional); background work relies on a foreground service.
 
 Find out what the system actually allows, then do as much as possible within that boundary.
@@ -66,9 +66,9 @@ The software doesn't make decisions on the user's behalf, least of all irreversi
 Mistakes are allowed; getting stuck is not.
 
 ### 7. Secure by default
-- The gateway listens on 127.0.0.1 only. Every `/api/*` request must carry a 256-bit token from the app's private directory, and Host and Origin are checked. Other apps and web pages on the phone cannot drive it.
-- Account sign-in is done by Claude Code itself; cccodroid never reads, stores or relays claude.ai credentials.
-- Third-party API keys live only in the app's private directory and reach claude through `apiKeyHelper`, never through environment variables.
+- The gateway listens on loopback only (127.0.0.2 dedicated to the UI, 127.0.0.1 for local tools). Every `/api/*` request must carry a 256-bit token from the app's private directory, alongside Host, Origin and per-request HMAC signature checks. Other apps and web pages on the phone cannot drive it.
+- Account sign-in is done by Antigravity CLI itself; hachimia never reads, stores or relays Google credentials.
+- Third-party API keys live only in the app's private directory and reach `agy` only through subprocess environment variables, never through world-readable files.
 - App and toolchain updates are verified by signature or checksum before they are installed.
 
 Turn the phone into a development machine without turning it into a door for someone else.
