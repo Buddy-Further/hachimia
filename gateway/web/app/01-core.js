@@ -1144,6 +1144,8 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
           c.classList.add("hl");
           const text = c.textContent, lang = window.hljs.getLanguage(c.dataset.lang) ? c.dataset.lang : null;
           if (!lang || !codeHighlightable(text, streaming)) continue;   // 等库回来时尾块可能已经长大，再核一次预算
+          // 流式尾巴刚上过色的同一块，冻结 / 收尾重画时直接拿缓存（02a-md-stream.js 的 hlText），不再整块重算一遍
+          if (typeof hlText === "function") { const v = hlText(window.hljs, lang, text); if (v != null) c.innerHTML = v; continue; }
           try { c.innerHTML = window.hljs.highlight(text, { language: lang, ignoreIllegals: true }).value; } catch {}
         }
       }).catch(() => {});

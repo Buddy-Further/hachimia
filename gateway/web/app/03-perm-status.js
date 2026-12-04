@@ -859,7 +859,7 @@
         let g = last;
         if (!inGroup()) {
           const prev = last && last.kind === "think" ? last : null;      // 紧挨着的那段思考也收进来
-          g = ToolGroup(bubble);
+          g = ToolGroup(bubble, !live);   // 历史页：步骤一口气加完，finish 时才画（见 ToolGroup 的 held）
           if (prev) { blocks.splice(blocks.indexOf(prev), 1); g.addThink(prev); }
           push(g);
         }

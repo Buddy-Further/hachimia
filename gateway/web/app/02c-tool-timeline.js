@@ -432,7 +432,9 @@
   // 步骤组的重画分四样，实时轮次里攒到下一帧一起做：模型一次并行吐 10 个 read_file，
   // 10 个 tool_use + 10 个 tool_result 逐条到，以前每条都整组重摆、拆折行再重建、重写组头，一帧里来回二三十次
   const TG_SUM = 1, TG_FOLD = 2, TG_DRAW = 4, TG_ATT = 8;
-  function ToolGroup(parent) {
+  // held：历史页里的组（renderItems 一口气加完、紧接着 finish）。加步骤时只记待办，finish 时画一次（v0.2.9）：
+  // 以前展开过的大组重新打开，每加一步就同步 draw + foldRuns + syncCardFlags 整页过一遍，760 步就是 760 遍
+  function ToolGroup(parent, held = false) {
     const el = document.createElement("div");
     el.className = "tgroup single";
     el.innerHTML = `<button class="tg-head" type="button"></button><div class="tg-body"></div>`;
@@ -456,6 +458,7 @@
     const deferPaint = () => isLive && !busReplay && typeof requestAnimationFrame === "function";
     function paint(f) {
       if (disposed) return;
+      if (held) { dirty |= f; return; }
       if (!deferPaint()) return paintNow(f);
       dirty |= f;
       if (raf) return;
@@ -467,6 +470,13 @@
       raf = 0;
       const f = dirty; dirty = 0;
       if (!disposed && f) paintNow(f);
+    }
+    // 收口（finish / stop / fail）时放开 held：攒着的「要重画」由调用方在收口里一次画掉
+    function release() {
+      if (!held) return 0;
+      held = false;
+      const f = dirty; dirty = 0;
+      return f;
     }
     function paintNow(f) {
       const drew = f & TG_ATT ? flushAttention() : false;
@@ -736,11 +746,11 @@
       addThink(b) {
         if (disposed) { b.dispose?.(); return; }
         const e = { block: b, box: null, at: entries.length }; entries.push(e);
-        if (showing()) draw(); else { mount(e); stash.appendChild(e.box); }
+        if (showing() && !held) draw(); else { mount(e); stash.appendChild(e.box); if (held && showing()) dirty |= TG_DRAW; }
       },
-      finish() { if (disposed) return; batching = true; for (const e of entries) e.block.finish?.(); batching = false; flushAttention(); summary(); foldRuns(); },
-      stop() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; flushAttention(); summary(); },
-      fail() { if (disposed) return; batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.fail ? e.block.fail() : e.block.stop(); batching = false; flushAttention(); summary(); },
+      finish() { if (disposed) return; const f = release(); batching = true; for (const e of entries) e.block.finish?.(); batching = false; if (!flushAttention() && f & TG_DRAW) draw(); summary(); foldRuns(); },
+      stop() { if (disposed) return; const f = release(); batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; if (!flushAttention() && f & TG_DRAW) draw(); summary(); },
+      fail() { if (disposed) return; const f = release(); batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.fail ? e.block.fail() : e.block.stop(); batching = false; if (!flushAttention() && f & TG_DRAW) draw(); summary(); },
       dispose,
       remove() { dispose(); el.remove(); },
     });

@@ -82,11 +82,13 @@
     for (const at of y) if (a.getAttribute(at.name) !== at.value) return false;
     return true;
   };
-  function syncKids(dst, src, depth) {
+  // open：tail 末尾停在没收尾的代码块里 —— 最后那个 .code-wrap 就是正在长的那块，原地改（见 syncCode）
+  function syncKids(dst, src, depth, open) {
     let o = dst.firstChild;
     for (const n of [...src.childNodes]) {
       const raw = n.nodeType === 1 ? n.outerHTML : n.nodeValue;
       if (o && o.nodeType === n.nodeType && o._raw === raw) { o = o.nextSibling; continue; }
+      if (open && !depth && o && o._live && n.nodeType === 1 && !n.nextSibling && syncCode(o, n)) { o._raw = raw; o = o.nextSibling; continue; }
       if (o && depth < 4 && n.nodeType === 1 && o.nodeType === 1 && o.nodeName === n.nodeName
           && (SYNC_IN.has(n.nodeName) || n.classList.contains("tbl-wrap")) && sameAttrs(o, n)) {
         syncKids(o, n, depth + 1); o._raw = raw; o = o.nextSibling; continue;
@@ -114,6 +116,46 @@
     }
     return open === "code";
   }
+  // ── 正在长的代码块原地更新（v0.2.9）────────────────────────────────
+  // 以前代码块每多一个字，整个 .code-wrap（语言标签、行号、上百个高亮 span、复制键）就被拔掉重建：
+  // 样式重算、排版和高亮 innerHTML 每 33ms 整块来一遍，代码块流式单 tick 比纯文本贵一倍。现在同一块原地改：
+  //   · 最后半行单独一个文本节点，没换行时每帧只改它的字；
+  //   · 写完一整行才重画已完成的部分（照旧 hlOpen 单槽缓存）；行号、pre 的类名变了才动
+  function paintOpenCode(c, st, text) {
+    st.text = text;
+    const cut = text.lastIndexOf("\n"), head = cut < 0 ? "" : text.slice(0, cut), last = text.slice(cut + 1);
+    const H = window.hljs, hl = !!(H && st.lang && H.getLanguage(st.lang) && codeHighlightable(text, true));
+    if (!st.tail || head !== st.head || hl !== st.hl) {
+      const hh = head && hl ? hlOpen(H, st.lang, head) : null;
+      c.innerHTML = head ? (hh != null ? hh : esc(head)) + "\n" : "";
+      st.tail = c.appendChild(document.createTextNode(last));
+      st.head = head; st.hl = hl;
+    } else if (st.tail.data !== last) st.tail.data = last;
+  }
+  function liveCode(wrap) {
+    const c = wrap.querySelector("pre code");
+    if (!c) return;
+    c.classList.add("hlq");   // 交给 paintOpenCode 上色，quickEnhance 的整块高亮别再碰它
+    const st = wrap._live = { code: c, lang: c.dataset.lang || "", head: "", tail: null, hl: false, text: "" };
+    paintOpenCode(c, st, c.textContent);
+    if (st.lang && !window.hljs) {
+      // 库回来时流可能正好停着（等模型）：别等下一帧，已写完的行当场补色
+      loadScript("/vendor/hljs/highlight.min.js").then(() => { if (wrap._live === st && c.isConnected) paintOpenCode(c, st, st.text); }).catch(() => {});
+    }
+  }
+  function syncCode(o, n) {
+    const st = o._live;
+    if (!n.classList.contains("code-wrap") || o.className !== n.className) return false;
+    const nc = n.querySelector("pre code"), op = o.querySelector("pre"), np = n.querySelector("pre");
+    if (!nc || !op || !np || !st.code.isConnected || (nc.dataset.lang || "") !== st.lang) return false;
+    if (op.className !== np.className) op.className = np.className;
+    const ol = op.querySelector(".code-ln"), nl = np.querySelector(".code-ln");
+    if (nl && !ol) op.insertBefore(nl, op.firstChild);
+    else if (ol && !nl) ol.remove();
+    else if (ol && ol.textContent !== nl.textContent) ol.textContent = nl.textContent;
+    paintOpenCode(st.code, st, nc.textContent);
+    return true;
+  }
   function hlText(H, lang, text) {
     const k = lang + "\0" + text, hit = HL_CACHE.get(k);
     if (hit !== undefined) return hit;
@@ -133,22 +175,18 @@
     return openHl.v;
   }
   function quickEnhance(el, openLast) {
+    // 没收尾的代码块一定是 tail 的最后一个子节点：新换上来的就接成「原地更新」，之后由 syncCode 接着改
+    const w = openLast ? el.lastElementChild : null;
+    if (w && !w._live && w.classList.contains("code-wrap")) liveCode(w);
     if (el.querySelector("code[data-lang]:not(.hlq)")) {
       const H = window.hljs;
       if (!H) loadScript("/vendor/hljs/highlight.min.js").then(() => { if (el.isConnected) quickEnhance(el, openLast); }).catch(() => {});
       else {
-        const all = el.querySelectorAll("pre code"), last = all[all.length - 1];
         for (const c of el.querySelectorAll("code[data-lang]:not(.hlq)")) {
           c.classList.add("hlq");
           const lang = c.dataset.lang, text = c.textContent;
           if (!H.getLanguage(lang) || !codeHighlightable(text, true)) continue;
-          let html;
-          if (openLast && c === last) {
-            const cut = text.lastIndexOf("\n"), head = cut < 0 ? "" : text.slice(0, cut);
-            const hh = head ? hlOpen(H, lang, head) : "";
-            if (hh == null) continue;
-            html = (head ? hh + "\n" : "") + esc(text.slice(cut + 1));
-          } else html = hlText(H, lang, text);
+          const html = hlText(H, lang, text);
           if (html != null) c.innerHTML = html;
         }
       }
@@ -173,8 +211,9 @@
   function streamTail(tail, src) {
     const tpl = document.createElement("template");
     tpl.innerHTML = renderMd(src);
-    syncKids(tail, tpl.content, 0);
-    quickEnhance(tail, fenceOpen(src));
+    const open = fenceOpen(src);
+    syncKids(tail, tpl.content, 0, open);
+    quickEnhance(tail, open);
   }
 
   // 匀速吐字：厂商常常一口吐一大段（几十上百字），原样贴上去就是一顿一顿地跳。

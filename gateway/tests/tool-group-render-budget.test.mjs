@@ -513,3 +513,36 @@ test("实时：组被拆掉时排着的那一帧作废", t => {
   assert.equal(f.pendingFrames, 0);
   assert.doesNotThrow(() => f.frame());
 });
+
+// v0.2.9：历史页的组（AssistantView(…, false) 传 held）一口气加完、finish 时才画一次。
+// 以前展开过的大组重新打开，每加一步都同步 draw + foldRuns + syncCardFlags 整页过一遍
+const histGroup = (f, held, n, fail = -1) => {
+  const group = f.ToolGroup(f.root, held);
+  for (let i = 0; i < n; i++) {
+    f.toolResult("h" + i, i !== fail, i === fail ? "Synthetic failure" : "Done " + i);
+    group.tool("h" + i, "Read", { file_path: "/synthetic/" + i }, false);
+  }
+  return group;
+};
+const snapshot = group => ({
+  rows: rows(group), ids: pageIds(group), runs: runHeads(group).map(h => h.textContent),
+  folded: group.el.querySelectorAll(".tg-folded").length, status: status(group)?.textContent,
+  open: group.el.classList.contains("open"), older: group.el.querySelector(".tg-page")?.hidden,
+});
+for (const fail of [-1, 95]) test("历史页 held：展开的大组加步骤时不逐条重画，finish 后与逐条画的结果一致" + (fail < 0 ? "" : "（含失败卡）"), t => {
+  const a = setup(t, { fold: true }), b = setup(t, { fold: true });
+  const held = histGroup(a, true, 120, fail);
+  assert.equal(rows(held), 0, "finish 之前不往组里摆条目");
+  held.finish();
+  const plain = histGroup(b, false, 120, fail); plain.finish();
+  assert.deepEqual(snapshot(held), snapshot(plain));
+  assert.equal(rows(held) > 0, true);
+  if (fail >= 0) assert.ok(a.cards.get("h" + fail).el.isConnected, "失败卡照旧亮出来");
+});
+
+test("历史页 held：收口后放开，迟到的结果照旧当场重画", t => {
+  const f = setup(t, { fold: true }), group = histGroup(f, true, 3);
+  group.finish();
+  group.tool("late", "Bash", { command: "echo late" }, false);
+  assert.ok(group.el.querySelectorAll(".tg-entry").some(box => box.textContent.includes("echo late")), "finish 之后加的步骤不再攒着");
+});
