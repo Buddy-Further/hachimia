@@ -16,6 +16,17 @@ const MAX_IMAGES = 5;
 const MAX_RAW = 3.75 * 1024 * 1024;        // base64 后 5 MB 是官方单图上限，第三方只会更紧
 const MAX_SHRINK = 64 * 1024 * 1024;       // 再大的原图不交给 magick 缩（缩在别的进程里，但也要读、要时间），只走 Read
 const REF = /@"(\/[^"<>`\r\n]+?\.(?:png|jpe?g|gif|webp))"|@(\/[^\s"'<>`]+?\.(?:png|jpe?g|gif|webp))(?=[\s"'<>`),.;，。；]|$)/gi;
+const IMG_EXT = /\.(?:png|jpe?g|gif|webp)$/i;
+
+/** 路径核验：brain/ 产物只读放行，但只限真实路径仍是图片扩展名的普通文件（nlink===1 由 safeFilePath 核过），
+ *  和前端缩略图读得到的一致（P2-12） */
+function checkImage(p) {
+  const r = safeFilePath(p, { allowBrainRead: true });
+  if (r.error || !r.file) return null;
+  if (r.readonly && !IMG_EXT.test(r.file)) return null;
+  if (!r.readonly && pathBlocked(r.file)) return null;
+  return r;
+}
 
 /** 按文件头认格式：扩展名和内容对不上时，按扩展名报 media_type 会被拒 */
 function sniff(buf) {
@@ -35,8 +46,8 @@ export function imageRefs(msg) {
   const out = [];
   for (const m of String(msg || "").matchAll(REF)) {
     const p = m[1] || m[2];
-    const r = safeFilePath(p);
-    if (r.error || !r.file || out.includes(r.file)) continue;
+    const r = checkImage(p);
+    if (!r || out.includes(r.file)) continue;
     out.push(r.file);
     if (out.length >= MAX_IMAGES) break;
   }
@@ -47,11 +58,12 @@ export function imageRefs(msg) {
 function safeReadImage(f, max) {
   let fd = -1;
   try {
-    const r = safeFilePath(f);
-    if (r.error || pathBlocked(r.file)) return null;
+    const r = checkImage(f);
+    if (!r) return null;
     fd = fs.openSync(r.file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | (fs.constants.O_NONBLOCK || 0));
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.dev !== r.dev || st.ino !== r.ino || st.size > max) return null;
+    if (r.readonly && st.nlink !== 1) return null;   // brain/ 只认单链接：硬链可能指向私有文件
     const buf = Buffer.alloc(st.size);
     let off = 0;
     while (off < buf.length) {
@@ -103,7 +115,8 @@ export async function inlineImages(msg, P, { tmpDir, env } = {}) {
     let b = null;
     try {
       if (size <= MAX_RAW) b = block(safeReadImage(f, MAX_RAW));
-      else if (size <= MAX_SHRINK && tmpDir && sniff(head(f))) { const s = await shrink(f, { tmpDir, env }); if (s) b = block(s); }
+      // brain/ 里的大图不交给 magick（外部进程按路径读、不带 O_NOFOLLOW），只走 Read
+      else if (size <= MAX_SHRINK && tmpDir && !pathBlocked(f) && sniff(head(f))) { const s = await shrink(f, { tmpDir, env }); if (s) b = block(s); }
     } catch { continue; }
     if (b) blocks.push(b); else log(`[图片随消息] ${path.basename(f)} 没带上（格式不认或太大且缩不了），只走 Read`);
   }

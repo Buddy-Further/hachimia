@@ -115,7 +115,8 @@
         break;
       case "AskUserQuestion":
       case "ask_question":
-        h = (Array.isArray(i.questions) ? i.questions : []).filter((q) => q && typeof q === "object").map((q, qi) => `
+        // data-q 用原始下标：先过滤脏元素再编号会和提交时 questions[+data-q] 错位
+        h = (Array.isArray(i.questions) ? i.questions : []).map((q, qi) => [q, qi]).filter(([q]) => q && typeof q === "object" && !Array.isArray(q) && typeof q.question === "string" && q.question).map(([q, qi]) => `
           <div class="perm-q" data-q="${qi}">
             <div class="perm-qt">${esc(q.question || "")}</div>
             <div class="perm-opts">${(Array.isArray(q.options) ? q.options : []).filter((o) => o != null).map((o) => {
@@ -234,7 +235,7 @@
           const other = qe.querySelector(".perm-other").value.trim();
           const picked = [...qe.querySelectorAll("input:checked")].map((x) => x.value);
           const v = other || picked.join(", ");
-          if (q && v) answers[q.question] = v;
+          if (q && typeof q.question === "string" && q.question && v) answers[q.question] = v;
         });
         if (!Object.keys(answers).length) return toast(t("先选一个选项，或者写下你的回答"), true);
         return permAnswer(p.id, { behavior: "allow", answers });
@@ -512,6 +513,10 @@
     }
   });
 
+  // 渲染与点击（「全部允许」复检）共用同一套判定：原先写在 renderPermBar 里，点击处理调 simple 必抛 ReferenceError
+  const isPlanOrAsk = (p) => { const pt = permToolLabel(p).replace(/^run\s+/i, "").replace(/\s*\([^)]+\)$/, "").trim(); return pt === "ExitPlanMode" || pt === "exit_plan_mode" || pt === "AskUserQuestion" || pt === "ask_question"; };
+  const simple = (it) => !it.p.guard && !isPlanOrAsk(it.p);
+  const quick = (it) => simple(it) || (!!it.p.guard && !isPlanOrAsk(it.p) && it.p.guard.cat !== "userconf" && it.p.guard.cat !== "project");
   function renderPermBar() {
     const list = pendingPerms();
     permBar.classList.toggle("hidden", !list.length && !state.settings.permNotice);
@@ -527,9 +532,6 @@
     // 底部条一个「允许」都没有（用户 11-09）：单个敏感卡带上卡片同一句风险说明再给「允许」；
     // 用户级配置 / 项目配置两种的选项不是允许拒绝（保留撤销、记住），仍只给「查看」
     const f = list[0].p, fTool = permToolLabel(f), fBase = permToolBase(f);
-    const isPlanOrAsk = (p) => { const pt = permToolLabel(p).replace(/^run\s+/i, "").replace(/\s*\([^)]+\)$/, "").trim(); return pt === "ExitPlanMode" || pt === "exit_plan_mode" || pt === "AskUserQuestion" || pt === "ask_question"; };
-    const simple = (it) => !it.p.guard && !isPlanOrAsk(it.p);
-    const quick = (it) => simple(it) || (!!it.p.guard && !isPlanOrAsk(it.p) && it.p.guard.cat !== "userconf" && it.p.guard.cat !== "project");
     const what = permWhat(fBase, f.input);
     permBar.innerHTML = `
       <div class="pb-main">

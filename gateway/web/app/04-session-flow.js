@@ -245,6 +245,7 @@
     const wel = !view.sessionId && histEl.childElementCount === 1 ? histEl.querySelector(":scope > .msg.welcome") : null;
     welKeep = wel || null;
     dropCards(histEl); dropCards(liveEl);
+    if (typeof hlWorkerReset === "function") hlWorkerReset();
     histEl.innerHTML = "";
     // typeof 守卫：部分单测会单独切 resetView 出来跑，那里没有 histLoading
     if (view.sessionId && typeof histLoading === "function") histLoading();
@@ -515,6 +516,9 @@
     if (aObj) landOnMark(page, aObj);
     else chatEl.scrollTop = 0;
     progTop = chatEl.scrollTop;
+    // 落在书签 / 上次读到的冷启动同样要做首屏白屏自检（以前只有贴底那条路挂了，见 19-boot.js）
+    const expectedMsgs = histEl.querySelectorAll(".msg").length;
+    if (expectedMsgs > 0 && typeof scheduleColdBlankCheck === "function") scheduleColdBlankCheck(gen, expectedMsgs);
   }
   /** 回到最新：窗口没到最新时整个重开（#live 本来就在，重开会按正常方式从尾巴取） */
   function backToLatest() {
@@ -1027,6 +1031,10 @@
     const oldSid = view.sessionId || "";
     view.sessionId = newSid;
     view.cursor = 0; view.next = null; view.title = ""; view.pendNav = null;
+    // 旧会话的「加载更早」和任务清单不跟过来：游标已归零，点了会去新会话里翻；任务条由新会话的 tasks 事件重新填
+    if (typeof olderEl !== "undefined") olderEl.classList.add("hidden");
+    view.tasks = null;
+    view.tasksHide = (typeof stripHidden === "function" ? stripHidden()[newSid]?.t : "") || "";
     if (runId && typeof runSid !== "undefined") runSid.set(runId, newSid);
     if (runId && typeof srv !== "undefined" && Array.isArray(srv.runs)) {
       const r = srv.runs.find((x) => x && x.id === runId);
@@ -1131,7 +1139,8 @@
         if (rv.av.empty) rv.av.remove();
         renderUser(ev.text, liveEl); tagRun(liveEl.lastElementChild, ev.runId);
         rv.av = AssistantView(liveEl, true); tagRun(rv.av.msgEl, ev.runId);
-        if (ev.text.trim().startsWith("/")) rv.av.msgEl.classList.add("sys");   // 后台任务在跑时插进去的命令，样式同单跑的命令
+        // 后台任务在跑时插进去的本地设置/压缩类命令，样式同单跑的命令；/plan /teamwork 等工作流命令与 run_start 一样保持正常气泡
+        if (ev.text && /^\/(model|models|effort|autocompact|compact|login)\b/i.test(String(ev.text).trim())) rv.av.msgEl.classList.add("sys");
         rv.avDone = false;
         if (rv.idle) { rv.idle = false; rv.timer = RunTimer(Date.now()); }   // 空闲时发来的消息：算新的一轮
         rv.timer?.attach(rv.av);          // 计时算整轮的，跟着最新的气泡走
@@ -1693,6 +1702,9 @@
     }
     for (const [id, it] of PERMS) if (it.runId === runId) { it.el?.remove(); PERMS.delete(id); }
     if (srv.run?.id === runId) { srv.run = null; pickViewRun(); if (typeof syncCtxPhase === "function") syncCtxPhase(); }
+    // 这一轮已经不属于本页：底栏的实时统计和「上一轮」指针别再指着它
+    if (typeof statRun !== "undefined" && statRun === runId) { statStop(); statEl.textContent = statLast[view.sessionId] || ""; }
+    if (view.lastRunId === runId) view.lastRunId = null;
     renderPermBar(); renderRunStrip(); renderQueue(); syncInterject();
     loadSessions();          // B 已经是独立会话了，让它出现在列表里
   }

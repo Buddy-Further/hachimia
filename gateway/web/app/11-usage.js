@@ -183,22 +183,28 @@
     text("hachimia.net", W - P, y + 56, font(600, 24), FG2, "right");
   }
 
-  // 换外观时重画月报（theme.js 只改 html 的 data-theme / data-skin 和 <style id="user-accent"> 的内容，不发事件）
-  const usRepaint = () => { if (us.raw && $("us-card")) usRender(); };
+  // 换外观时重画月报（theme.js 只改 html 的 data-theme / data-skin 和几段 <style> 的内容，不发事件）
+  // 只在月报看得见时重画：离页 / 收起时换主题别空绘那张大 Canvas，回来时 loadUsage / 点开会再画
+  const usReportOpen = () => pageVisible("usage") && !$("us-field").classList.contains("hidden");
+  const usRepaint = () => { if (us.raw && $("us-card") && usReportOpen()) usRender(); };
   new MutationObserver(usRepaint)
     .observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin"] });
-  // 强调色只换那段 style 的文字、不碰 html 属性，得单独盯着（195-L.10）：第一次创建、之后每次改色都要重画
-  let usAccStyle = null;
+  // 强调色只换那段 style 的文字、不碰 html 属性，得单独盯着（195-L.10）：第一次创建、之后每次改色都要重画。
+  // 默认「拾色」皮肤的变量在 #shise-vars、勾陈纸色在 #gc-paper，和 #user-accent 一样要盯
+  const usAccStyle = {};
   const usWatchAccent = () => {
-    const el = document.getElementById("user-accent");
-    if (el === usAccStyle) return;
-    usAccStyle = el;
-    if (el) new MutationObserver(usRepaint).observe(el, { childList: true, characterData: true, subtree: true });
+    const els = { "user-accent": document.getElementById("user-accent"), "shise-vars": document.getElementById("shise-vars"), "gc-paper": document.getElementById("gc-paper") };
+    for (const [id, el] of Object.entries(els)) {
+      if (el === usAccStyle[id]) continue;
+      usAccStyle[id] = el;
+      if (el) new MutationObserver(usRepaint).observe(el, { childList: true, characterData: true, subtree: true });
+    }
   };
   new MutationObserver(usWatchAccent).observe(document.head, { childList: true });
   usWatchAccent();
 
   function usRender() {
+    if (!$("us-prev")) return;
     // 还没读回来：月份标签说明在等/失败了，翻月和保存分享先灰掉，别看着能点、点了没反应（审查 F-009）
     const idle = !us.raw;
     for (const b of [$("us-prev"), $("us-next"), ...$("us-actions").querySelectorAll("button")]) b.disabled = idle;
@@ -235,6 +241,7 @@
   const usDash = { view: "chart", quota: null, energy: null };
   const MODEL_COLORS = ["#c96442", "#2f6aa8", "#d6a84a"];      // 按出现顺序固定分配；第 4 个起并进「其他」
   function usPaint() {
+    if (!$("us-kpis")) return;
     const now = new Date(), d0 = usDay0(now), m0 = usMonth0(now.getFullYear(), now.getMonth());
     const today = us.raw ? usSum(d0, usAddDays(d0, 1)) : usEmpty(), month = us.raw ? usSum(m0, usAddDays(d0, 1)) : usEmpty();
     // 数字一排：额度（官方账户才有）、今天、本月、缓存命中
@@ -302,39 +309,42 @@
       + k(b && b.c ? fmtDur(b.c * 1000) : "—", t("本应用 CPU")) : "";
     $("en-kpi-note").textContent = e ? (e.native ? t("电量是整机今天掉了多少；CPU 是本应用（含 Claude 和它跑的命令）实际干活的时间。") : t("这个版本没有原生层，只记 CPU 时间（电量、亮屏要 hachimia）。")) : "";
   }
-  $("us-view").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-v]"); if (!b) return;
-    usDash.view = b.dataset.v; $("us-view").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); usPaint();
-  });
-  // 柱子、占比条：点或悬停出提示
-  for (const id of ["us-daily", "us-share-bar"]) {
-    const box = $(id);
-    const show = (e) => {
-      const tip = box.querySelector(".tip"), hit = e.target.closest("[data-tip]"); if (!tip) return;
-      if (!hit) return tip.classList.remove("show");
-      const br = box.getBoundingClientRect(), r = hit.getBoundingClientRect();
-      tip.textContent = hit.dataset.tip; tip.classList.add("show");
-      // 夹取按提示实际宽度算：写死 40px 时，长提示在左右边缘会露出图表外。
-      // 先把提示自身宽度压进图表，免得比图表还宽时怎么摆都会溢出
-      tip.style.maxWidth = Math.max(0, br.width - 8) + "px";
-      const half = Math.min(tip.offsetWidth / 2, Math.max(0, br.width / 2 - 4));
-      tip.style.left = Math.max(half + 4, Math.min(br.width - half - 4, r.left + r.width / 2 - br.left)) + "px"; tip.style.top = (r.top - br.top - 6) + "px";
-    };
-    box.addEventListener("click", show); box.addEventListener("pointermove", show);
-    box.addEventListener("pointerleave", () => box.querySelector(".tip")?.classList.remove("show"));
-  }
-  $("us-top").addEventListener("click", (e) => { const r = e.target.closest("[data-sid]"); if (r) openSession(r.dataset.sid); });
-  $("en-more").addEventListener("click", () => { $("en-field").classList.toggle("hidden"); if (!$("en-field").classList.contains("hidden")) $("en-field").scrollIntoView({ behavior: "smooth", block: "start" }); });
-  $("us-report-btn").addEventListener("click", () => { $("us-field").classList.toggle("hidden"); if (!$("us-field").classList.contains("hidden")) { usRender(); $("us-field").scrollIntoView({ behavior: "smooth", block: "start" }); } });
-  $("us-csv").addEventListener("click", async () => {
-    if (!us.raw) return;
-    const keys = [...us.days.keys()].sort();
-    const rows = [[t("日期"), t("消息"), t("回复轮数"), t("工具调用"), t("输入 tokens"), t("输出 tokens"), t("读缓存 tokens")].join(",")]
-      .concat(keys.map((k) => { const x = us.days.get(k); return [k, x.m, x.t, x.tl, x.i, x.o, x.c].join(","); }));
-    try {
-      const r = await post("/api/usage/csv", { name: "hachimia-usage-" + usDayKey(new Date()) + ".csv", text: rows.join("\n") });
-      if (canSaveAs()) saveAs(r.file, "text/csv"); else toast(t("已保存：{name}", { name: r.file }));
-    } catch (e) { toast(e.message, true); }
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("usage", () => {
+    $("us-view").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-v]"); if (!b) return;
+      usDash.view = b.dataset.v; $("us-view").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); usPaint();
+    });
+    // 柱子、占比条：点或悬停出提示
+    for (const id of ["us-daily", "us-share-bar"]) {
+      const box = $(id);
+      const show = (e) => {
+        const tip = box.querySelector(".tip"), hit = e.target.closest("[data-tip]"); if (!tip) return;
+        if (!hit) return tip.classList.remove("show");
+        const br = box.getBoundingClientRect(), r = hit.getBoundingClientRect();
+        tip.textContent = hit.dataset.tip; tip.classList.add("show");
+        // 夹取按提示实际宽度算：写死 40px 时，长提示在左右边缘会露出图表外。
+        // 先把提示自身宽度压进图表，免得比图表还宽时怎么摆都会溢出
+        tip.style.maxWidth = Math.max(0, br.width - 8) + "px";
+        const half = Math.min(tip.offsetWidth / 2, Math.max(0, br.width / 2 - 4));
+        tip.style.left = Math.max(half + 4, Math.min(br.width - half - 4, r.left + r.width / 2 - br.left)) + "px"; tip.style.top = (r.top - br.top - 6) + "px";
+      };
+      box.addEventListener("click", show); box.addEventListener("pointermove", show);
+      box.addEventListener("pointerleave", () => box.querySelector(".tip")?.classList.remove("show"));
+    }
+    $("us-top").addEventListener("click", (e) => { const r = e.target.closest("[data-sid]"); if (r) openSession(r.dataset.sid); });
+    $("en-more").addEventListener("click", () => { $("en-field").classList.toggle("hidden"); if (!$("en-field").classList.contains("hidden")) $("en-field").scrollIntoView({ behavior: "smooth", block: "start" }); });
+    $("us-report-btn").addEventListener("click", () => { $("us-field").classList.toggle("hidden"); if (!$("us-field").classList.contains("hidden")) { usRender(); $("us-field").scrollIntoView({ behavior: "smooth", block: "start" }); } });
+    $("us-csv").addEventListener("click", async () => {
+      if (!us.raw) return;
+      const keys = [...us.days.keys()].sort();
+      const rows = [[t("日期"), t("消息"), t("回复轮数"), t("工具调用"), t("输入 tokens"), t("输出 tokens"), t("读缓存 tokens")].join(",")]
+        .concat(keys.map((k) => { const x = us.days.get(k); return [k, x.m, x.t, x.tl, x.i, x.o, x.c].join(","); }));
+      try {
+        const r = await post("/api/usage/csv", { name: "hachimia-usage-" + usDayKey(new Date()) + ".csv", text: rows.join("\n") });
+        if (canSaveAs()) saveAs(r.file, "text/csv"); else toast(t("已保存：{name}", { name: r.file }));
+      } catch (e) { toast(e.message, true); }
+    });
+    if (usDash.quota || us.raw || us.err) usPaint();
   });
   async function loadUsage() {
     const ok = latest("usage");
@@ -342,14 +352,15 @@
       const r = await api("/api/usage?detail=quarter");
       if (!ok()) return;
       us.raw = r; us.err = "";
-      if (/^✗/.test($("us-result").textContent)) $("us-result").textContent = "";   // 恢复了：旧的失败提示别留着
+      const ur = $("us-result");
+      if (ur && /^✗/.test(ur.textContent)) ur.textContent = "";   // 恢复了：旧的失败提示别留着
       if (!us.month) { const n = new Date(); us.month = [n.getFullYear(), n.getMonth()]; }
       usBuild(); usPaint();
-      if (!$("us-field").classList.contains("hidden")) usRender();
+      if ($("us-field") && !$("us-field").classList.contains("hidden")) usRender();
       // 第一次打开：把装这个版本之前的历史会话补算进来
       if (!us.raw.imported && !us.raw.importing && !us.busy) usImport(true);
       usPollArm();
-    } catch (e) { if (!ok()) return; us.err = e.message || "?"; $("us-result").textContent = "✗ " + e.message; usPaint(); if (!$("us-field").classList.contains("hidden")) usRender(); }
+    } catch (e) { if (!ok()) return; us.err = e.message || "?"; if ($("us-result")) $("us-result").textContent = "✗ " + e.message; usPaint(); if ($("us-field") && !$("us-field").classList.contains("hidden")) usRender(); }
   }
   // 开着用量页时跟着刷新：token 现在是边跑边记的（gw/usage.mjs usageMeter），不用等这一轮结束、也不用退出重进。数没变就不重画
   // 本地日期 / 时区变了（跨午夜、换时区、夏令时）：日、周、月的分组全得按新的算（195-O.5–O.7、197-5.12）
@@ -377,7 +388,7 @@
           if (moved || (r && sig(r) !== sig(us.raw))) {
             if (r) us.raw = r;
             usBuild(); usPaint();
-            if (!$("us-field").classList.contains("hidden")) usRender();
+            if ($("us-field") && !$("us-field").classList.contains("hidden")) usRender();
           }
         }
       }
@@ -389,37 +400,39 @@
     if (document.hidden) { clearTimeout(us.poll); us.poll = 0; return; }
     if (curPage !== "usage" || !us.raw || (typeof setOpen === "boolean" && setOpen)) return;
     usDayMoved(); usBuild(); usPaint();
-    if (!$("us-field").classList.contains("hidden")) usRender();
+    if ($("us-field") && !$("us-field").classList.contains("hidden")) usRender();
     usPollArm();
   });
   async function usImport(auto) {
     if (us.busy) return;
     us.busy = true;
-    $("us-result").textContent = t("正在从历史会话补算…");
+    if ($("us-result")) $("us-result").textContent = t("正在从历史会话补算…");
     try {
       const r = await post("/api/usage/import", {});
-      $("us-result").textContent = r.aborted ? t("补算期间使用统计被清空了，这次补算的结果已丢弃。")
+      if ($("us-result")) $("us-result").textContent = r.aborted ? t("补算期间使用统计被清空了，这次补算的结果已丢弃。")
         : t("补算完成：{f} 个会话记录、{n} 条消息。", { f: r.files, n: usNum(r.prompts) });
       us.busy = false;
       if (!auto || r.prompts) loadUsage();
-    } catch (e) { us.busy = false; $("us-result").textContent = "✗ " + e.message; }
+    } catch (e) { us.busy = false; if ($("us-result")) $("us-result").textContent = "✗ " + e.message; }
   }
-  $("us-year").addEventListener("click", (e) => {
-    const b = e.target.closest(".us-mb");
-    if (!b || !us.raw) return;
-    us.month = b.dataset.ym.split("-").map(Number);
-    usRender();
-  });
-  // 用量还没读回来时月份还没定：翻月先等一等，不然 null[0] 报脚本错误（审查 F-009）
-  $("us-prev").addEventListener("click", () => { if (!us.month || !us.raw) return; const d = usMonth0(us.month[0], us.month[1] - 1); us.month = [d.getFullYear(), d.getMonth()]; usRender(); });
-  $("us-next").addEventListener("click", () => { if (!us.month || !us.raw) return; const d = usMonth0(us.month[0], us.month[1] + 1); us.month = [d.getFullYear(), d.getMonth()]; usRender(); });
-  // 没存上：开关弹回原样（以前停在点过的位置，看着像生效了）；存的过程中先禁用，免得连点叠请求
-  $("us-off").addEventListener("change", async (e) => {
-    const box = e.target, want = box.checked;
-    box.disabled = true;
-    try { await post("/api/usage/set", { off: !want }); loadUsage(); }
-    catch (err) { box.checked = !want; toast(err.message, true); }
-    finally { box.disabled = !us.raw; }
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("usage", () => {
+    $("us-year").addEventListener("click", (e) => {
+      const b = e.target.closest(".us-mb");
+      if (!b || !us.raw) return;
+      us.month = b.dataset.ym.split("-").map(Number);
+      usRender();
+    });
+    // 用量还没读回来时月份还没定：翻月先等一等，不然 null[0] 报脚本错误（审查 F-009）
+    $("us-prev").addEventListener("click", () => { if (!us.month || !us.raw) return; const d = usMonth0(us.month[0], us.month[1] - 1); us.month = [d.getFullYear(), d.getMonth()]; usRender(); });
+    $("us-next").addEventListener("click", () => { if (!us.month || !us.raw) return; const d = usMonth0(us.month[0], us.month[1] + 1); us.month = [d.getFullYear(), d.getMonth()]; usRender(); });
+    // 没存上：开关弹回原样（以前停在点过的位置，看着像生效了）；存的过程中先禁用，免得连点叠请求
+    $("us-off").addEventListener("change", async (e) => {
+      const box = e.target, want = box.checked;
+      box.disabled = true;
+      try { await post("/api/usage/set", { off: !want }); loadUsage(); }
+      catch (err) { box.checked = !want; toast(err.message, true); }
+      finally { box.disabled = !us.raw; }
+    });
   });
   // 月报图片：先交给网关落成文件，再走「保存到」/ 系统分享；都没有就让浏览器自己下载
   async function usCardFile() {
@@ -433,40 +446,42 @@
     const data = cv.toDataURL("image/png");
     return { name, data, file: (await post("/api/usage/card", { name, data: data.split(",")[1] })).file };
   }
-  $("us-actions").addEventListener("click", async (e) => {
-    const act = e.target.dataset && e.target.dataset.act;
-    if (!act) return;
-    if (!us.month || !us.raw) return;
-    const [y, m] = us.month;
-    try {
-      if (act === "save") {
-        const r = await usCardFile();
-        if (canSaveAs()) return saveAs(r.file, "image/png");
-        const a = document.createElement("a"); a.href = r.data; a.download = r.name; a.click();
-      } else if (act === "share") {
-        const r = await usCardFile();
-        if (canShare()) {
-          const j = await post("/api/app/share_file", { path: r.file, mime: "image/png" });
-          if (!j.ok) toast(j.message || t("分享失败"), true);
-        } else if (navigator.canShare) {
-          const f = new File([await (await fetch(r.data)).blob()], r.name, { type: "image/png" });
-          if (navigator.canShare({ files: [f] })) await navigator.share({ files: [f] }); else toast(t("已保存：{name}", { name: r.file }));
-        } else toast(t("已保存：{name}", { name: r.file }));
-      } else if (act === "import") {
-        if (us.busy) return;
-        if (confirm(t("按现存的会话记录重新补算 {d} 之前的统计？删掉的会话补不回来，那部分会变少。", { d: new Date(us.raw.since).toLocaleDateString(I18N.lang) }))) usImport(false);
-      } else if (act === "clear-month") {
-        if (!confirm(t("清除 {m} 的统计？", { m: usMonthName(y, m) }))) return;
-        const clearFrom = usMonth0(y, m).getTime();
-        const clearTo = usMonth0(y, m + 1).getTime();
-        await post("/api/usage/clear", { from: clearFrom, to: clearTo });
-        loadUsage();
-      } else if (act === "clear-all") {
-        if (!confirm(t("清空全部使用统计？之后从现在重新开始记。"))) return;
-        await post("/api/usage/clear", { all: true });
-        loadUsage();
-      }
-    } catch (err) { toast(err.message, true); }
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("usage", () => {
+    $("us-actions").addEventListener("click", async (e) => {
+      const act = e.target.dataset && e.target.dataset.act;
+      if (!act) return;
+      if (!us.month || !us.raw) return;
+      const [y, m] = us.month;
+      try {
+        if (act === "save") {
+          const r = await usCardFile();
+          if (canSaveAs()) return saveAs(r.file, "image/png");
+          const a = document.createElement("a"); a.href = r.data; a.download = r.name; a.click();
+        } else if (act === "share") {
+          const r = await usCardFile();
+          if (canShare()) {
+            const j = await post("/api/app/share_file", { path: r.file, mime: "image/png" });
+            if (!j.ok) toast(j.message || t("分享失败"), true);
+          } else if (navigator.canShare) {
+            const f = new File([await (await fetch(r.data)).blob()], r.name, { type: "image/png" });
+            if (navigator.canShare({ files: [f] })) await navigator.share({ files: [f] }); else toast(t("已保存：{name}", { name: r.file }));
+          } else toast(t("已保存：{name}", { name: r.file }));
+        } else if (act === "import") {
+          if (us.busy) return;
+          if (confirm(t("按现存的会话记录重新补算 {d} 之前的统计？删掉的会话补不回来，那部分会变少。", { d: new Date(us.raw.since).toLocaleDateString(I18N.lang) }))) usImport(false);
+        } else if (act === "clear-month") {
+          if (!confirm(t("清除 {m} 的统计？", { m: usMonthName(y, m) }))) return;
+          const clearFrom = usMonth0(y, m).getTime();
+          const clearTo = usMonth0(y, m + 1).getTime();
+          await post("/api/usage/clear", { from: clearFrom, to: clearTo });
+          loadUsage();
+        } else if (act === "clear-all") {
+          if (!confirm(t("清空全部使用统计？之后从现在重新开始记。"))) return;
+          await post("/api/usage/clear", { all: true });
+          loadUsage();
+        }
+      } catch (err) { toast(err.message, true); }
+    });
   });
 
   async function loadEnergy() {
@@ -474,21 +489,23 @@
     // 快速切 小时 / 日 / 周：慢的那次迟到不许盖掉现在这一档（数据形状也不一样，会报类型错误）（审查 F-005）
     const ok = latest("energy"), v = en.view;
     try { const d = await api("/api/energy?view=" + v); if (!ok() || en.view !== v) return; d.view = v; en.data = d; en.sel = -1; enRender(); if (d.sys) enSys(d.sys); }
-    catch (e) { if (ok()) $("en-cap").textContent = "✗ " + e.message; }
+    catch (e) { if (ok() && $("en-cap")) $("en-cap").textContent = "✗ " + e.message; }
   }
-  $("en-seg").addEventListener("click", (e) => {
-    const v = e.target.dataset && e.target.dataset.v;
-    if (!v || v === en.view) return;
-    en.view = v;
-    $("en-seg").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
-    loadEnergy();
-  });
-  // 点柱子看那一格的明细，再点一下（或点同一格）回到合计
-  $("en-charts").addEventListener("click", (e) => {
-    const i = e.target.dataset && e.target.dataset.i;
-    if (i == null) return;
-    en.sel = en.sel === +i ? -1 : +i;
-    enRender();
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("usage", () => {
+    $("en-seg").addEventListener("click", (e) => {
+      const v = e.target.dataset && e.target.dataset.v;
+      if (!v || v === en.view) return;
+      en.view = v;
+      $("en-seg").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
+      loadEnergy();
+    });
+    // 点柱子看那一格的明细，再点一下（或点同一格）回到合计
+    $("en-charts").addEventListener("click", (e) => {
+      const i = e.target.dataset && e.target.dataset.i;
+      if (i == null) return;
+      en.sel = en.sel === +i ? -1 : +i;
+      enRender();
+    });
   });
   function enSys(s) {
     const ago = fmtDur(s.sinceMs || 0), me = s.me;
@@ -498,13 +515,15 @@
       : t("系统估算（自上次充满，{ago}）：整机已用 {used} mAh，本应用没有记录。", { ago, used: Math.round(s.used) }))}</div>`;
     h += `<ul class="en-sys-list">${(s.top || []).map((a) => `<li class="${a.me ? "me" : ""}"><span>${esc(a.name)}</span><span>${Math.round(a.mah * 10) / 10} mAh</span></li>`).join("")}</ul>`;
     h += `<div class="tiny">${esc(t("安卓把亮屏时的屏幕耗电记在前台应用头上，开着看得越久排名越靠前；CPU 那部分才是应用自己干活用掉的。{time} 查询。", { time: new Date(s.at).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) }))}</div>`;
-    $("en-sys").innerHTML = h;
+    if ($("en-sys")) $("en-sys").innerHTML = h;
   }
-  $("en-sys-btn").addEventListener("click", async () => {
-    $("en-sys").innerHTML = `<div class="tiny">${esc(t("正在向系统查询…"))}</div>`;
-    const r = await post("/api/energy/system", {}).catch((e) => ({ ok: false, message: e.message }));
-    if (r.ok) enSys(r.sys);
-    else $("en-sys").innerHTML = `<div class="prov-state err">${esc(t("查不到：{msg}（要先到 设置 → 设备与权限 开好 Shizuku）", { msg: r.message || t("失败") }))}</div>`;
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("usage", () => {
+    $("en-sys-btn").addEventListener("click", async () => {
+      $("en-sys").innerHTML = `<div class="tiny">${esc(t("正在向系统查询…"))}</div>`;
+      const r = await post("/api/energy/system", {}).catch((e) => ({ ok: false, message: e.message }));
+      if (r.ok) enSys(r.sys);
+      else $("en-sys").innerHTML = `<div class="prov-state err">${esc(t("查不到：{msg}（要先到 设置 → 设备与权限 开好 Shizuku）", { msg: r.message || t("失败") }))}</div>`;
+    });
   });
 
 

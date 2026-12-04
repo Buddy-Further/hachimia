@@ -148,7 +148,7 @@ test("权限卡、底部权限条、子代理步骤与 style.css 同步单行省
   assert.match(agSrc, /displayToolName\(name, input\)/);
 
   const chatSrc = chatViewSrc();
-  assert.match(chatSrc, /card\.querySelector\("\.tool-open"\)/);
+  assert.match(chatSrc, /querySelector\(":scope > \.tool-open"\)/);
   assert.match(chatSrc, /typeof noteWrote === "function"/);
 
   // 真执行 02-chat-view.js + 03-perm-status.js：验证 PermCard / permPreview / permWhat / renderPermBar 实际渲染输出
@@ -156,7 +156,7 @@ test("权限卡、底部权限条、子代理步骤与 style.css 同步单行省
   const b02 = chatSrc.indexOf("  /** 收着的子代理", a02);
   assert.ok(a02 >= 0 && b02 > a02);
   const pEnd1 = permSrc.indexOf("  // ── 输入框上方的状态带");
-  const pStart2 = permSrc.indexOf("  function renderPermBar()");
+  const pStart2 = permSrc.indexOf("  const isPlanOrAsk =");
   const pEnd2 = permSrc.indexOf("  permBar.addEventListener(", pStart2);
   assert.ok(pEnd1 > 0 && pStart2 > pEnd1 && pEnd2 > pStart2);
   const elems = new Map();

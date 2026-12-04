@@ -194,7 +194,7 @@ test("draftFallbackNew：清理死会话草稿并递增 draftEpoch，非空不�
       t: (s) => s,
     };
     vm.runInNewContext(
-      "let draftLast = \"\";\n" +
+      "let draftLast = \"\", draftStash = \"\", draftStashOpt = null;\n" +
         normSlice + "\n" + draftSlice +
         "\nglobalThis.draftFallbackNew = draftFallbackNew;" +
         "\nglobalThis.getEpoch = () => draftEpoch;" +
@@ -222,7 +222,7 @@ test("draftFallbackNew：清理死会话草稿并递增 draftEpoch，非空不�
   assert.equal(h1.calls.render, 0);
   const d1 = h1.readDrafts();
   assert.equal(d1.dead1, undefined);
-  assert.equal(d1[""].text, "new blank");
+  assert.equal(d1[""].text, "unsaved typing");
   assert.equal(d1.keep.text, "k");
 
   // 2) 输入框为空但已有附件：同样不覆盖

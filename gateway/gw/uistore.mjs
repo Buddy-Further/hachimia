@@ -38,24 +38,23 @@ function sanitizeFreezeDiag(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const out = {};
   if (typeof raw.reason === "string" && DIAG_REASONS.has(raw.reason)) out.reason = raw.reason;
+  const numVal = (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
   for (const k of DIAG_INT_KEYS) {
-    if (raw[k] === undefined || raw[k] === null || raw[k] === "") continue;
-    const n = Number(raw[k]);
+    const n = numVal(raw[k]);
     if (Number.isFinite(n)) out[k] = Math.round(n);
   }
-  if (raw.dpr !== undefined && raw.dpr !== null && raw.dpr !== "") {
-    const n = Number(raw.dpr);
-    if (Number.isFinite(n) && n > 0 && n <= 16) out.dpr = Math.round(n * 10) / 10;
-  }
+  const dpr = numVal(raw.dpr);
+  if (Number.isFinite(dpr) && dpr > 0 && dpr <= 16) out.dpr = Math.round(dpr * 10) / 10;
   for (const k of ["chatOp", "histOp"]) {
-    if (raw[k] === undefined || raw[k] === null || raw[k] === "") continue;
-    const n = Number(raw[k]);
+    const n = numVal(raw[k]);
     if (Number.isFinite(n) && n >= 0 && n <= 1) out[k] = Math.round(n * 100) / 100;
   }
   for (const k of ["chatVis", "histVis"]) {
     if (typeof raw[k] === "string" && VIS_VALUES.has(raw[k])) out[k] = raw[k];
   }
   if (typeof raw.uaVer === "string" && UA_VER_RE.test(raw.uaVer.trim())) out.uaVer = raw.uaVer.trim();
+  // 布尔位只收真布尔：是否卡在加载占位、是否输入法聚焦（区分「软键盘挤压」与真塌陷）
+  for (const k of ["hasLoading", "ime"]) if (typeof raw[k] === "boolean") out[k] = raw[k];
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -135,7 +134,7 @@ export async function routeUi(req, res, u, p) {
     const entry = sanitizeFreezeEntry(j);
     if (entry) mergeFreezeLog([entry]);
     const touch = entry ? entry.touch.join(" | ") : "";
-    const whyLabel = FREEZE_WHY_LABEL[entry?.why] || "手动";
+    const whyLabel = FREEZE_WHY_LABEL[entry?.why] || "未知";
     const diagNote = entry?.diag?.reason ? `，原因：${entry.diag.reason}` : "";
     log(`滚动冻结脱困（${whyLabel}）${diagNote}${touch ? "，触摸：" + touch : ""}`);
     return sendJson(res, 200, { ok: true });

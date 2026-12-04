@@ -552,7 +552,8 @@
     if (VW.kind === "pdf") return vwPdf();
     if (VW.kind === "docx") return vwDocx();
     if (VW.kind === "sheet") return vwSheet();
-    if (VW.kind === "office") return vwOffice();
+    // brain/ 只读：/api/office/pdf、/api/arc/* 都不放行，走兜底页（P1-8 / P1-9）
+    if (VW.kind === "office") return VW.readonly ? vwFallback() : vwOffice();
     if (VW.kind === "video" || VW.kind === "audio") {
       vwActs([]);
       const tag = VW.kind === "video" ? "video" : "audio";
@@ -564,7 +565,7 @@
       });
       return;
     }
-    if (VW.kind === "archive") return vwArcOpen();
+    if (VW.kind === "archive") return VW.readonly ? vwFallback() : vwArcOpen();
     vwFallback();
   }
 
@@ -669,7 +670,7 @@
       return vwPdfRelayout();
     }
     if (a === "arcback") return openViewer(VW.arc.path, "archive", VW.arc.fileSize || VW.size, { archive: VW.arc, filesOrigin: VW.filesOrigin });   // 复用会话，不重读
-    if (a === "arcall") return arcExtractDlg({ path: VW.arc.path, entries: null, arc: VW.arc });
+    if (a === "arcall") { if (VW.readonly || !VW.arc) return; return arcExtractDlg({ path: VW.arc.path, entries: null, arc: VW.arc }); }
     if (a === "arcexit") return closeViewer();
   });
 
@@ -758,7 +759,12 @@
     bar.addEventListener("click", (e) => {
       const c = e.target.closest(".crumb");
       if (!c) return;
-      if (c.dataset.ad != null) return vwArcLoad(c.dataset.ad);
+      if (c.dataset.adi != null) {
+        const a = VW.arc;
+        if (!a) return;
+        const idx = +c.dataset.adi;
+        return vwArcLoad(idx < 0 ? "" : (a.dir ? a.dir.split("/") : []).slice(0, idx + 1).join("/"));
+      }
       closeViewer();   // 「…」= 压缩包所在目录：查看器关掉就回到之前的位置（聊天 / 文件页）
     });
     bar.querySelector(".fs-arcenc")?.addEventListener("change", (ev) => { arc.enc = ev.target.value; vwArcLoad(arc.dir); });
@@ -886,6 +892,8 @@
   async function vwLoadText(mode) {
     if (VW.size > VW_EDIT_MAX) {
       vwActs([]);
+      // 只读（brain/）不给下载：安卓壳会拦私有目录的下载，点了只会报错；只说打不开（P2-10）
+      if (VW.readonly) { $("vw-body").innerHTML = `<div class="vw-empty"><div>${esc(t("打不开：{msg}", { msg: fmtSize(VW.size) + " · " + t("只读") }))}</div></div>`; return; }
       // 说“只能下载查看”却没有下载入口；给一个（195-C.10）
       $("vw-body").innerHTML = `<div class="vw-empty"><div>${t("文件太大（{size}），只能下载查看。", { size: fmtSize(VW.size) })}</div>
         <a class="btn ghost sm" href="${fileUrl(VW.path, true)}" download>⤓ ${t("下载")}</a>
@@ -937,7 +945,8 @@
       acts.push([t("预览"), "html"]);
     }
     if (VW.mode === "edit") {
-      if (!isMd(VW.path)) acts.push([t("换行"), "wrap", VW.wrap]);
+      // md 源码态走 textarea（只读 / 纯文本回退）时同样能切换行（P3-4）
+      if (!isMd(VW.path) || vwReadOnly() || VW.plainMd) acts.push([t("换行"), "wrap", VW.wrap]);
       if (!VW.readonly) acts.push([VW.dirty ? t("保存") + " •" : t("保存"), "save", VW.dirty]);
     }
     // 在 git 仓库里：改过就给「对比」（和上次提交比，红删绿增），随时可看这个文件的历史
@@ -1234,12 +1243,15 @@
     pickInsert(String(d.url || "").slice(0, 300), d);
   };
   function vwHtmlReload() {
+    const wasPick = VW.picking;
     VW.picking = false;
+    if (wasPick) vwRenderActs();
     const f = $("vw-body").querySelector(".vw-html");
     if (f && VW.pv) f.src = pvSrc(true);
   }
   // 不再显示预览：iframe 一并拆掉（藏起来的页面脚本还在跑），壳里的「只许连本机」也撤掉
   function vwHtmlStop() {
+    VW.picking = false;   // 预览拆了，「选取元素」不能还亮着（P3-4）
     VW.pvSeq = (VW.pvSeq || 0) + 1;
     clearInterval(VW.pvTimer); VW.pvTimer = 0; VW.pv = null;
     $("vw-body").querySelector(".vw-html")?.remove();
@@ -1414,14 +1426,19 @@
   function mdImgSrc(u) {
     u = String(u || "").replace(/^file:\/\/(?:localhost)?(?=\/)/i, "");
     if (/^(https?:|data:|blob:)/i.test(u)) return extImg(u) || u;   // 外链图默认先给按钮（01-core extImg）
+    return fileUrl(mdImgSrc.local(u));
+  }
+  /** 本地地址 → 本机绝对路径（相对的按这个文件所在目录算）；01-core 解析 md 里的相对链接也用它（P2-11） */
+  mdImgSrc.local = (u) => {
+    u = String(u || "");
     // 按段 decodeURIComponent：decodeURI 不解 %23 %3F（# ?），fig%23one.png 会被当成字面带百分号的文件名（审查 #50 S2-08）
     const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
     const rel = u.startsWith("/");
     let p = (rel ? "" : VW.path.replace(/\/[^/]*$/, "")) + "/" + u.split("/").map(dec).join("/");
     const out = [];
     for (const seg of p.split("/")) { if (seg === "..") out.pop(); else if (seg !== "." && seg !== "") out.push(seg); }
-    return fileUrl("/" + out.join("/"));
-  }
+    return "/" + out.join("/");
+  };
   async function vwMdEditor() {
     const gen = VW.gen, body = $("vw-body");
     body.innerHTML = `<div class="vw-empty">${t("读取中…")}</div>`;

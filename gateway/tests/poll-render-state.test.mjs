@@ -146,7 +146,7 @@ function scheduler() {
   const task = { id: "t", name: "Synthetic", prompt: "read only", freq: { kind: "every" }, on: true, skipNext: false, pausedUntil: 0 };
   const sc = { cur: "t", rflt: "all", detail: { task, runs: [{ at: 100, attempt: 1, st: "ok", msg: "summary", full: "first result" }], runsTotal: 1 } };
   const ctx = {
-    SC: sc, $: id => id === "tab-sched" ? box : page, document: { createElement: () => ({}) },
+    SC: sc, curPage: "sched", $: id => id === "tab-sched" ? box : page, document: { createElement: () => ({}) },
     t: fill, esc: x => String(x ?? ""), navMo() {}, setOv() {}, setPageSub() {}, loadSched() {},
     toast: (...args) => toasts.push(args),
     jsend: async (url, body) => { requests.push({ url, body }); throw new Error("Synthetic request rejected"); },

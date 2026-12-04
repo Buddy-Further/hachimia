@@ -88,7 +88,11 @@
     let o = dst.firstChild;
     for (const n of [...src.childNodes]) {
       const raw = n.nodeType === 1 ? n.outerHTML : n.nodeValue;
-      if (o && o.nodeType === n.nodeType && o._raw === raw) { o = o.nextSibling; continue; }
+      if (o && o.nodeType === n.nodeType && o._raw === raw) {
+        // 闭合围栏到了（或后面又有了新节点）：渲染结果和闭合前逐字一致会走到这里，原地更新的块要在这儿收口补色
+        if (o._live && !(open && !depth && !n.nextSibling)) finishLiveCode(o);
+        o = o.nextSibling; continue;
+      }
       if (open && !depth && o && o._live && n.nodeType === 1 && !n.nextSibling && syncCode(o, n)) { o._raw = raw; o = o.nextSibling; continue; }
       if (o && depth < 4 && n.nodeType === 1 && o.nodeType === 1 && o.nodeName === n.nodeName
           && (SYNC_IN.has(n.nodeName) || n.classList.contains("tbl-wrap")) && sameAttrs(o, n)) {
@@ -143,6 +147,22 @@
       // 库回来时流可能正好停着（等模型）：别等下一帧，已写完的行当场补色
       loadScript("/vendor/hljs/highlight.min.js").then(() => { if (wrap._live === st && c.isConnected) paintOpenCode(c, st, st.text); }).catch(() => {});
     }
+  }
+  // 代码块收口：.hlq 让 quickEnhance 不再碰它、最后一行是纯文本，不补的话尾行（单行块就是整块）一直不上色
+  function finishLiveCode(wrap) {
+    const st = wrap && wrap._live;
+    if (!st) return;
+    wrap._live = null;
+    const c = st.code, text = st.text;
+    if (!c || !st.lang) return;
+    const paint = () => {
+      const H = window.hljs;
+      if (!H || !c.isConnected || c.textContent !== text || !H.getLanguage(st.lang) || !codeHighlightable(text, true)) return;
+      const html = hlText(H, st.lang, text);
+      if (html != null) c.innerHTML = html;
+    };
+    if (window.hljs) paint();
+    else loadScript("/vendor/hljs/highlight.min.js").then(paint).catch(() => {});
   }
   function syncCode(o, n) {
     const st = o._live;
@@ -260,10 +280,18 @@
       }
       if (live && el.isConnected) scrollDown();
     }
-    // 记下 tail 里各个代码块 / 表格的横向位置，重画后按顺序还回去；sl.into = 这次新冻结的那块（排在 tail 前面）
+    // 记下 tail 里各个代码块 / 表格的横向位置，重画后按顺序还回去；sl.into = 这次新冻结的那块（排在 tail 前面）。
+    // 没人横向滚过就不读 scrollLeft：每 33ms 一次 querySelectorAll + 读布局属性，长回复里白白多一次同步排版
+    let xTouched = false;
+    const markX = (e) => { if (e.target !== tail) xTouched = true; };
+    if (tail.addEventListener) {
+      tail.addEventListener("scroll", markX, { capture: true, passive: true });
+      tail.addEventListener("touchstart", markX, { capture: true, passive: true });
+    }
     function keepX() {
+      if (!xTouched) return () => {};
       const SEL = "pre, .tbl-wrap", xs = [...tail.querySelectorAll(SEL)].map((x) => x.scrollLeft);
-      if (!xs.some(Boolean)) return () => {};
+      if (!xs.some(Boolean)) { xTouched = false; return () => {}; }
       const sl = () => [...(sl.into ? sl.into.querySelectorAll(SEL) : []), ...tail.querySelectorAll(SEL)].forEach((x, i) => { if (xs[i]) x.scrollLeft = xs[i]; });
       return sl;
     }

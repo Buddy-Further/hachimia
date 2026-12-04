@@ -40,22 +40,37 @@
     // /login console 会被当成网页登录（11-04 报告 三）。附件留在附件栏里，下一条照常带上
     // 官方账户登录：OAuth 全程由 claude 自己完成，网关只转递授权页地址；授权码不经手（要贴码就在终端里贴给 claude）
     if (typed === "/login" || typed.startsWith("/login ")) {
-      backToLatest();
+      // 正翻着历史窗口时回到最新会重连事件流：hello 到了还会再重置一次视图（gen 变、#live 清空），
+      // 回执晚于它时以前按 gen 变了静默返回，登录链接气泡被吞。记下会话号，同一会话就等重载落定再画
+      const sid0 = view.sessionId || null;
+      const switched = backToLatest();
       if (fromInput) { inputEl.value = ""; autoGrow(); }
       const arg = typed.slice(6).trim().toLowerCase();
       const lgen = view.gen;
       const post = (p, body) => api(p, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
       });
+      const sameSess = () => (view.sessionId || null) === sid0;
+      const settled = async () => {
+        if (!switched && lgen === view.gen) return true;
+        const t0 = Date.now();
+        while (Date.now() - t0 < 8000) {
+          if (!sameSess()) return false;
+          if ((!switched || view.gen !== lgen) && !view.loading && !(typeof busReplay === "boolean" && busReplay)) return true;
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        return sameSess();
+      };
       try {
-        addNote(t("正在启动 Google Antigravity 登录…"));
+        if (switched) toast(t("正在启动 Google Antigravity 登录…"));
+        else addNote(t("正在启动 Google Antigravity 登录…"));
         const method = (arg === "enterprise" || arg === "console" || arg === "business") ? "enterprise" : "personal";
         const j = await post("/api/login/start", { method });
         if (!j.ok) throw new Error(j.message || t("启动登录失败"));
-        if (j.alreadyLoggedIn) { if (lgen === view.gen) addNote(t("Google 账户已登录")); else toast(t("Google 账户已登录")); return; }
+        if (j.alreadyLoggedIn) { if (lgen === view.gen && !switched) addNote(t("Google 账户已登录")); else toast(t("Google 账户已登录")); return; }
         // OAuth 在应用内 WebView 里会被 Google 拦：和设置页登录卡一样交给系统浏览器（0.6.9 审计 195-G.1）
         if (j.url) openExternal(j.url);
-        if (lgen !== view.gen) return;
+        if (!(await settled())) return;
         const bubble = addSysMsg(t("在浏览器打开下面的地址完成 Google 授权，拿到授权码后到 设置 → 接口 粘贴提交：") + `\n\n[${j.url}](${j.url})\n\n` +
           t("也可以在应用内终端运行 {cmd} 完成登录。", { cmd: "`SSH_CONNECTION=1 agy`" }), "/login");
         bubble.querySelectorAll("a.weblink").forEach((a) => a.addEventListener("click", (e) => {
@@ -711,6 +726,8 @@
     const all = draftsRead(), k0 = deadId || "";
     draftEpoch++;
     if (k0 && all[k0]) delete all[k0];
+    // 「恢复误删」是死会话的，别带进新对话（同 draftSwap）
+    draftStash = ""; draftStashOpt = null; if (typeof draftChip !== "undefined") draftChip.classList.add("hidden");
     const hasCur = !!(inputEl.value.trim() || state.attachments.length);
     const d = all[""];
     if (!hasCur && d) {
@@ -721,6 +738,10 @@
       renderAttachments(); autoGrow();
       draftLast = inputEl.value;
       draftOfferLost("", d);
+    } else if (hasCur) {
+      // 留在输入框里的字当场落到新对话槽：调用方随后才把 view.sessionId 清空，不能等 draftPersist（它按当前会话号写，会写回死键）
+      const lost = lostLive(d);
+      all[""] = { text: inputEl.value, att: normAtts(state.attachments), at: Date.now(), ...(lost ? { lost } : {}) };
     }
     draftsSave(all);
   }

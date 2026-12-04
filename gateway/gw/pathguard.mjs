@@ -128,8 +128,11 @@ export function isBrainArtifact(real) {
   if (!real || typeof real !== "string") return false;
   const brainDir = path.join(CFG.home, ".gemini", "antigravity-cli", "brain");
   let st;
-  try { st = fs.lstatSync(brainDir); } catch { return false; }
-  if (!st.isDirectory()) return false;
+  // .gemini / antigravity-cli / brain 每一级都得是真目录：任一级是软链就可能把别处接进来（P3-6）
+  for (const d of [path.join(CFG.home, ".gemini"), path.join(CFG.home, ".gemini", "antigravity-cli"), brainDir]) {
+    try { st = fs.lstatSync(d); } catch { return false; }
+    if (!st.isDirectory()) return false;
+  }
   const brainId = idOf(brainDir);
   if (!brainId) return false;
   let cur = path.resolve(real);

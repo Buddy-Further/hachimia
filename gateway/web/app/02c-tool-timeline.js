@@ -116,7 +116,7 @@
       if (imgPath) html += `<div class="lbl">${t("结果")}</div>`;
       else if (skipStepsOk) { /* 步骤清单成功且回执仅为 OK 时省去冗余空块 */ }
       else if (resText) html += `<div class="lbl">${t("结果")}</div>${looksJson(resText) ? `<pre class="json">${hlJson(result.text)}</pre>` : `<pre>${hlResult(result.text)}</pre>`}`;
-      else if (liveOut) html += `<div class="lbl">${t("输出（运行中）")}</div><pre>${esc(liveOut)}</pre>`;
+      else if (liveOut) html += `<div class="lbl">${t("输出（运行中）")}</div><pre data-live="1">${esc(liveOut)}</pre>`;
       bodyEl.innerHTML = html;
       if (imgPath) bodyEl.appendChild(makeInlineImg(imgPath));
       else if (result) embedLocalImages(bodyEl);
@@ -157,7 +157,8 @@
             argEl.title = at ? at.slice(0, 500) : "";
           }
           if (/^\//.test(nextOpen)) {
-            let openEl = card.querySelector(".tool-open");
+            // 只在自己的卡头里找：子代理卡的 .tool-sub 里还有子卡的 .tool-open，别篡改成父卡的路径
+            let openEl = card.firstChild?.querySelector(":scope > .tool-open");
             if (!openEl) {
               const tmp = document.createElement("div");
               tmp.innerHTML = `<a class="fpath tool-open" href="#" data-path="${esc(nextOpen)}" title="${t("在查看器中打开")}">↗</a>`;
@@ -186,7 +187,12 @@
         }
         syncErr();
         if (result && (u.name || u.input)) paintExit();
-        if (built && !result) { built = false; build(); }
+        if (built && !result) {
+          // 只是运行中输出变了：原地改那块 <pre>，别整块重建把用户的滚动位置、划词选中清掉
+          const lp = !u.name && !u.input && liveOut ? bodyEl.querySelector(":scope > pre[data-live]") : null;
+          if (lp) { if (lp.textContent !== liveOut) lp.textContent = liveOut; }
+          else { built = false; build(); }
+        }
         api.onChange && api.onChange();
       },
       result(ok, text, cancelled, isBgLaunch) {
@@ -221,7 +227,7 @@
         if (!isCancel && !ok && live) { card.classList.add("open"); build(); }
         // 工具产出的图片（渲染结果、截图）直接露出来，不用点开
         if (ok && /\.(png|jpe?g|gif|webp)\b/i.test(result.text)) {
-          const peek = card.querySelector(".tool-peek") || document.createElement("div");
+          const peek = card.querySelector(":scope > .tool-peek") || document.createElement("div");
           peek.className = "tool-peek";
           peek.textContent = result.text.slice(0, 600);
           card.appendChild(peek);
@@ -465,6 +471,13 @@
     function release() {
       if (!held) return 0;
       held = false;
+      const f = dirty; dirty = 0;
+      return f;
+    }
+    // 实时轮次挂在下一帧的待办也在收口里当场拿出来：onRunEnd 紧接着 scrollDown，最后一张卡还没挂上就会被留在视口下面
+    function takeDirty() {
+      if (raf > 0 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+      raf = 0;
       const f = dirty; dirty = 0;
       return f;
     }
@@ -736,9 +749,9 @@
         const e = { block: b, box: null, at: entries.length }; entries.push(e);
         if (showing() && !held) draw(); else { mount(e); stash.appendChild(e.box); if (held && showing()) dirty |= TG_DRAW; }
       },
-      finish() { if (disposed) return; const f = release(); batching = true; for (const e of entries) e.block.finish?.(); batching = false; if (!flushAttention() && f & TG_DRAW) draw(); summary(); foldRuns(); },
-      stop() { if (disposed) return; const f = release(); batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; if (!flushAttention() && f & TG_DRAW) draw(); summary(); },
-      fail() { if (disposed) return; const f = release(); batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.fail ? e.block.fail() : e.block.stop(); batching = false; if (!flushAttention() && f & TG_DRAW) draw(); summary(); },
+      finish() { if (disposed) return; let f = release(); batching = true; for (const e of entries) e.block.finish?.(); batching = false; f |= takeDirty(); if (!flushAttention() && f & TG_DRAW) draw(); summary(); foldRuns(); },
+      stop() { if (disposed) return; let f = release(); batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.stop(); batching = false; f |= takeDirty(); if (!flushAttention()) { if (f & TG_DRAW) draw(); else if (f & TG_FOLD) foldRuns(); } summary(); },
+      fail() { if (disposed) return; let f = release(); batching = true; for (const e of entries) if (e.block.kind === "think") e.block.finish(); for (const e of members) e.block.fail ? e.block.fail() : e.block.stop(); batching = false; f |= takeDirty(); if (!flushAttention()) { if (f & TG_DRAW) draw(); else if (f & TG_FOLD) foldRuns(); } summary(); },
       dispose,
       remove() { dispose(); el.remove(); },
     });

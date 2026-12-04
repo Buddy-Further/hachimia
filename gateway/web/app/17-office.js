@@ -7,7 +7,8 @@
   const VW_OFFICE_MAX = 32 * 1024 * 1024;
   async function vwFetchBuf(max, signal) {
     const path = VW.path, knownSize = VW.size;
-    const tooBig = (size) => new Error(t("文件太大（{size}），请切换「原版式」转 PDF 预览，或用外部应用打开。", { size: fmtSize(size) }));
+    // 只读（brain/）没有「原版式」和分享：别叫人去点看不见的按钮，只报大小（P3-6）
+    const tooBig = (size) => new Error(VW.readonly ? fmtSize(size) + " · " + t("只读") : t("文件太大（{size}），请切换「原版式」转 PDF 预览，或用外部应用打开。", { size: fmtSize(size) }));
     // 先按大小拦，别把 32MB 以上的文件整份读进内存再判：手机主线程可能直接卡死 / 内存不够（稳定性报告 FIND-024）。
     // 打开时一般已带 size；没有（0）就向网关补一次 stat。stat 失败按老路走，读回来那个判断还留着兜底
     if (max) {
@@ -116,7 +117,7 @@
       clearTimeout(timer); timer = 0;
       if (data.error) {
         p.reject(new Error(data.error.code === "tooBig"
-          ? t("这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。")
+          ? (VW.readonly ? t("读取失败") : t("这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。"))
           : data.error.message || t("读取失败")));
       } else p.resolve(data.value);
     };
@@ -306,7 +307,7 @@
         if (typeof r.html !== "string" || r.html.length > 256 * 1024 || typeof r.header !== "string" || r.header.length > 32768 || !Number.isInteger(r.next) || (!first && r.next <= page.next && !r.done)) throw new Error(t("读取失败"));
         page = r;
         if (first) {
-          wrap.innerHTML = `<table class="vw-grid">${r.header}<tbody>${r.html}</tbody></table>${moreHtml()}${r.cut ? `<div class="vw-cut tiny">${t("表太大，只显示了前 {r} 行、{c} 列；完整内容请用「原版式」或下载后用别的应用看", { r: r.rows, c: r.cols })}</div>` : ""}`;
+          wrap.innerHTML = `<table class="vw-grid">${r.header}<tbody>${r.html}</tbody></table>${moreHtml()}${r.cut ? `<div class="vw-cut tiny">${VW.readonly ? `… ${Number(r.rows) || 0} × ${Number(r.cols) || 0}` : t("表太大，只显示了前 {r} 行、{c} 列；完整内容请用「原版式」或下载后用别的应用看", { r: r.rows, c: r.cols })}</div>` : ""}`;
           wrap.scrollTop = 0; wrap.scrollLeft = 0;
           $("vw-info").textContent = `${fmtSize(VW.size)}${VW.readonly ? " · " + t("只读") : ""} · ${VW.sheets[i]} · ${r.range}`;
         } else {

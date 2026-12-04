@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no,interactive-widget=resizes-content">
 <meta name="theme-color" content="#1f1e1d">
 <title>hachimia</title>
 <link rel="icon" type="image/png" href="/icon.png">
@@ -153,7 +153,7 @@
     <section id="tab-projects" class="tab-pane hidden"></section>
     <section id="tab-sched" class="tab-pane hidden"></section>
     <section id="tab-bookmarks" class="tab-pane hidden"></section>
-    <section id="tab-usage" class="tab-pane hidden">
+    <section id="tab-usage" class="tab-pane hidden"><template id="tpl-tab-usage">
       <!-- 用量（照设计稿）：一排数字（额度、今天、本月、缓存命中）→ 每天用量柱状图（可切表格）→ 按型号占比 → 最费的对话 / 耗电 → 月报与数据管理。
            数据：额度来自 /api/login/status；token 来自网关的使用统计（home/ccapp-usage.json）；耗电来自 /api/energy -->
       <!-- 额度与消费：当前接口（账户额度 / 厂商余额与消费）+ 其他配过的接口 + 快用完时的提醒。顶栏细条的速览卡「查看用量」跳到这里 -->
@@ -232,10 +232,10 @@
       <!-- 旧的额度块：数字已挪到上面那排，这里只留更新时间说明（JS 仍写它） -->
       <div class="hidden" id="quota-field"><div id="quota-tiles"></div><div class="tiny" id="quota-note"></div></div>
       <div class="hidden" id="us-tiles"></div>
-    </section>
+    </template></section>
 
     <!-- 能力：这一轮 Claude 能用的全部东西（取自 init 报告）。顶上计数格点了跳到那一节；搜索框同时筛所有节 -->
-    <section id="tab-caps" class="tab-pane hidden">
+    <section id="tab-caps" class="tab-pane hidden"><template id="tpl-tab-caps">
       <!-- 能力（照设计稿）：一句说明 → 计数格 → 搜索 → 各节（节头在外，列表是一张底板） -->
       <div class="muted caps-lead" data-i18n>当前 Antigravity 可用的斜杠命令、工具、技能与扩展。点斜杠命令插进输入框；工具的「允许 / 询问 / 拒绝」跟着权限模式和规则走。</div>
       <div class="tiles" id="cap-tiles"></div>
@@ -252,29 +252,29 @@
         <div id="caps-mcp" class="panel"></div></div>
       <div class="ext-sec-plain" data-sec="plugin"><div class="sec-h"><span class="icobox"><svg class="ei" viewBox="0 0 24 24"><path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z"/></svg></span><div class="grow"><h3 data-i18n>插件</h3></div></div>
         <div id="caps-plugins" class="panel"></div></div>
-    </section>
+    </template></section>
 
     <!-- 帮助：第一次点开才去取 help/<语言>.md 渲染（懒加载），目录点了跳到对应小节 -->
-    <section id="tab-help" class="tab-pane hidden">
+    <section id="tab-help" class="tab-pane hidden"><template id="tpl-tab-help">
       <label class="searchbox"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="help-q" type="search" placeholder="搜帮助…" data-i18n-attr="placeholder" autocomplete="off"></label>
       <div class="help-layout">
         <nav id="help-toc" class="help-toc"></nav>
         <div id="help-body" class="help-body"></div>
       </div>
-    </section>
+    </template></section>
 
     <!-- 更新日志：和 GitHub Releases 同一份（changelog/<语言>.json），第一次点开才取；正文只渲染眼前那几版 -->
-    <section id="tab-changelog" class="tab-pane hidden">
+    <section id="tab-changelog" class="tab-pane hidden"><template id="tpl-tab-changelog">
       <label class="searchbox"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="cl-q" type="search" placeholder="搜更新日志…" data-i18n-attr="placeholder" autocomplete="off"></label>
       <div class="help-layout">
         <nav id="cl-toc" class="help-toc"></nav>
         <div id="cl-body" class="help-body"></div>
       </div>
       <p id="cl-none" class="muted hidden" data-i18n>没有相关的版本</p>
-    </section>
+    </template></section>
 
     <!-- 扩展：插件 / 技能 / MCP 的安装与卸载（都转给 claude 自己的命令行） -->
-    <section id="tab-ext" class="tab-pane hidden">
+    <section id="tab-ext" class="tab-pane hidden"><template id="tpl-tab-ext">
       <nav class="subnav" id="ext-subnav"></nav>
       <div class="storage hidden" id="ext-storage"></div>
       <!-- 四节都是折叠容器（展开状态记在本机），每节一条横向滚动的分类索引条：点一下只看那一类 -->
@@ -328,7 +328,7 @@
           </div>
         </details>
       </details>
-    </section>
+    </template></section>
   </div>
 </div>
 

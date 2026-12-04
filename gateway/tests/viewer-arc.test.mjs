@@ -32,12 +32,12 @@ test("包内一行：目录/文件都有图标、名字、大小，目录名带�
 });
 
 test("接线：archive 分支、返回/解压/退出动作、会话复用与清理", () => {
-  assert.ok(src16.includes('if (VW.kind === "archive") return vwArcOpen();'), "openViewer 有 archive 分支");
+  assert.ok(src16.includes('if (VW.kind === "archive") return VW.readonly ? vwFallback() : vwArcOpen();'), "openViewer 有 archive 分支（只读走兜底）");
   assert.ok(src16.includes('[[t("返回压缩包"), "arcback"]]') && src16.includes("VW.arc.path !== VW.path"), "嵌套预览时顶栏放返回按钮");
   assert.ok(src16.includes('if (a === "arcback") return openViewer(VW.arc.path, "archive"'), "返回走 openViewer 全套清理");
   assert.ok(src16.includes("VW.arc.fileSize || VW.size"), "返回时标题栏用压缩包自己的大小，不用未压缩总量");
   assert.match(src16, /"arcback"[^\n]*archive: VW\.arc, filesOrigin: VW\.filesOrigin/, "返回显式传回原查看器压缩包会话");
-  assert.ok(src16.includes('if (a === "arcall") return arcExtractDlg({ path: VW.arc.path, entries: null, arc: VW.arc });'), "全部解压带会话");
+  assert.ok(src16.includes('if (a === "arcall") { if (VW.readonly || !VW.arc) return; return arcExtractDlg({ path: VW.arc.path, entries: null, arc: VW.arc }); }'), "全部解压带会话且只读禁入");
   assert.ok(src16.includes('if (a === "arcexit") return closeViewer();'), "退出压缩包=关查看器");
   assert.ok(src16.includes("VW.arc.path === VW.path && VW.arc.info"), "返回时不重读，复用已有会话");
   assert.ok(src16.includes("arc.entries[Number(row.dataset.i)]"), "点击按下标认领条目（不按名字）");

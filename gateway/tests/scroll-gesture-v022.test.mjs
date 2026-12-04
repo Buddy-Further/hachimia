@@ -58,14 +58,16 @@ test("抽屉遮罩：拖动按 4 档量化 backdrop-filter，同档不重复写 
   assert.deepEqual(writes, ["blur(0px)", "blur(0.5px)", "blur(1px)", "blur(1.5px)", "blur(2px)", ""]);
 });
 
-test("抽屉手势：系统已启动滚动 (!cancelable) 或斜上滑时绝不接管侧栏，且延迟首帧数据刷新", () => {
+test("抽屉手势：系统已启动滚动 (!cancelable) 或竖向主导滑动时绝不接管侧栏，同步上游 8px/45° 阈值并延迟首帧数据刷新", () => {
   const block = cut(src19, "    const onMove = (e) => {", "    const end = () => {");
   assert.match(block, /if \(!e\.cancelable\) \{ g = null; return; \}/);
-  assert.match(block, /if \(dx \* dx \+ dy \* dy < 36\) return;/);
-  assert.match(block, /dx > Math\.abs\(dy\) \* 1\.4/);
+  assert.match(block, /if \(Math\.abs\(dx\) < 8 && Math\.abs\(dy\) < 8\) return;/);
+  assert.match(block, /dx >= Math\.abs\(dy\)/);
   assert.match(block, /openDrawer\(null, null, \{ deferRefresh: true \}\)/);
   const closeBlock = cut(src19, '    drawerEl.addEventListener("touchmove", (e) => {', "    const endClose = () => {");
   assert.match(closeBlock, /if \(!e\.cancelable\) \{ c = null; return; \}/);
+  assert.match(closeBlock, /if \(Math\.abs\(dx\) < 8 && Math\.abs\(dy\) < 8\) return;/);
+  assert.match(closeBlock, /dx >= Math\.abs\(dy\)/);
 });
 
 test("冻结检测：对话区内层滚动区不参与判定，20 秒内连续 2 次即自动脱困", () => {
@@ -242,14 +244,14 @@ function createDrawerHarness() {
   };
 }
 
-test("抽屉手势行为：斜上滑 (dx=8, dy=-8, cancelable) 不触发 openDrawer 也不调用 preventDefault", () => {
+test("抽屉手势行为：竖向主导斜上滑 (dx=8, dy=-12, cancelable) 不触发 openDrawer 也不调用 preventDefault", () => {
   const h = createDrawerHarness();
   h.chatEl.dispatch(h.makeTouchEvent("touchstart", { x: 100, y: 300 }));
-  const move = h.makeTouchEvent("touchmove", { x: 108, y: 292, cancelable: true });
+  const move = h.makeTouchEvent("touchmove", { x: 108, y: 288, cancelable: true });
   h.chatEl.dispatch(move);
-  const follow = h.makeTouchEvent("touchmove", { x: 180, y: 292, cancelable: true });
+  const follow = h.makeTouchEvent("touchmove", { x: 180, y: 288, cancelable: true });
   h.chatEl.dispatch(follow);
-  h.chatEl.dispatch(h.makeTouchEvent("touchend", { x: 180, y: 292 }));
+  h.chatEl.dispatch(h.makeTouchEvent("touchend", { x: 180, y: 288 }));
 
   assert.equal(h.openDrawerCalls.length, 0);
   assert.equal(move.preventDefaultCalls, 0);

@@ -663,7 +663,8 @@ final class Updater {
             } else {
                 try { checkClaude(); } catch (Exception e) {
                     synchronized (this) {
-                        if (canOverwriteClaudeOnCheck(claude.state)) claude.set("error", Tr.t("检查 Antigravity CLI 更新失败：") + e.getMessage());
+                        if (canOverwriteClaudeOnCheck(claude.state) && !(env.claudeOff() && !env.claudeReady()))
+                            claude.set("error", Tr.t("检查 Antigravity CLI 更新失败：") + e.getMessage());
                     }
                 }
             }
@@ -1052,29 +1053,45 @@ final class Updater {
         return j.optString("latest", "").trim();
     }
 
+    private void clearClaudeMissingLocked() {
+        claude.latest = "";
+        latestCh = "";
+        claudeHeld = false;
+        claudeOlder = false;
+        if (!"installing".equals(claude.state)) claude.set("missing", "");
+    }
+
     private void checkClaude() throws Exception {
         synchronized (claudeCheckLock) {
         // hachimia：通过 install-agy.mjs --check 检查官方 Antigravity CLI (agy) 版本与可用性
-        claudeHeld = false;
-        claudeOlder = false;
-        refreshCurrent();
-        if (env.claudeOff() && !env.claudeReady()) {
-            if (!"installing".equals(claude.state)) claude.set("missing", "");
-            return;
+        synchronized (this) {
+            claudeHeld = false;
+            claudeOlder = false;
+            refreshCurrent();
+            if (env.claudeOff() && !env.claudeReady()) {
+                clearClaudeMissingLocked();
+                return;
+            }
         }
         File script = new File(env.app, "scripts/install-agy.mjs");
         if (!script.isFile() || !env.devkitReady()) {
-            if (pinned()) {
-                String pin = pinVer();
-                claudeOlder = !claude.current.isEmpty() && cmpVer(pin, claude.current) < 0;
-                claude.latest = pin; latestCh = "pinned";
-                if (!"installing".equals(claude.state)) {
-                    if (pin.equals(claude.current)) claude.set("uptodate", Tr.f("已固定 {0}", pin));
-                    else claude.set("available", Tr.f("固定到 {0}", pin));
+            synchronized (this) {
+                if (env.claudeOff() && !env.claudeReady()) {
+                    clearClaudeMissingLocked();
+                    return;
                 }
-                return;
+                if (pinned()) {
+                    String pin = pinVer();
+                    claudeOlder = !claude.current.isEmpty() && cmpVer(pin, claude.current) < 0;
+                    claude.latest = pin; latestCh = "pinned";
+                    if (!"installing".equals(claude.state)) {
+                        if (pin.equals(claude.current)) claude.set("uptodate", Tr.f("已固定 {0}", pin));
+                        else claude.set("available", Tr.f("固定到 {0}", pin));
+                    }
+                    return;
+                }
+                if (!"installing".equals(claude.state)) claude.set(env.claudeReady() ? "uptodate" : "available", "");
             }
-            if (!"installing".equals(claude.state)) claude.set(env.claudeReady() ? "uptodate" : "available", "");
             return;
         }
         String v = "";
@@ -1084,42 +1101,60 @@ final class Updater {
         } catch (Exception ex) {
             checkErr = ex;
         }
+        synchronized (this) {
+            refreshCurrent();
+            if (env.claudeOff() && !env.claudeReady()) {
+                clearClaudeMissingLocked();
+                return;
+            }
+        }
         // C-07：尊重 pinned 固定版本（对齐 cccodroid）；查不到在线新版也不报错，且 autoApply 绝不升级到 latest
         if (pinned()) {
             String pin = pinVer();
-            refreshCurrent();
-            claudeOlder = !claude.current.isEmpty() && cmpVer(pin, claude.current) < 0;
-            claude.latest = pin;
-            latestCh = "pinned";
-            if (env.claudeOff() && !env.claudeReady()) {
-                if (!"installing".equals(claude.state)) claude.set("missing", "");
-                return;
-            }
-            if (!"installing".equals(claude.state)) {
-                String info = !v.isEmpty() && cmpVer(v, pin) != 0 ? Tr.f("已固定 {0} · stable 已到 {1}", pin, v) : Tr.f("已固定 {0}", pin);
-                if (pin.equals(claude.current)) claude.set("uptodate", info);
-                else claude.set("available", Tr.f("固定到 {0}", pin));
-                if (new File(env.home, ".local/share/hachimia/agy/current/.mismatch").isFile())
-                    claude.set("available", Tr.t("这一版与清单的 sha256 对不上，点更新重新下载"));
+            boolean mismatch = new File(env.home, ".local/share/hachimia/agy/current/.mismatch").isFile();
+            synchronized (this) {
+                refreshCurrent();
+                if (env.claudeOff() && !env.claudeReady()) {
+                    clearClaudeMissingLocked();
+                    return;
+                }
+                claudeOlder = !claude.current.isEmpty() && cmpVer(pin, claude.current) < 0;
+                claude.latest = pin;
+                latestCh = "pinned";
+                if (!"installing".equals(claude.state)) {
+                    String info = !v.isEmpty() && cmpVer(v, pin) != 0 ? Tr.f("已固定 {0} · stable 已到 {1}", pin, v) : Tr.f("已固定 {0}", pin);
+                    if (pin.equals(claude.current)) claude.set("uptodate", info);
+                    else claude.set("available", Tr.f("固定到 {0}", pin));
+                    if (mismatch)
+                        claude.set("available", Tr.t("这一版与清单的 sha256 对不上，点更新重新下载"));
+                }
             }
             return;
         }
         if (checkErr != null) throw checkErr;
-        if (!v.isEmpty()) claude.latest = v;
-        latestCh = channel();
         // 渠道新版被标成有问题时（E-07）：自动更新不装它（claudeHeld），界面上也写明原因；用户自己点更新仍可装。
         // 以前 knownBad() 定义了却从没被调用，这道防线不存在。
         String badReason = v.isEmpty() ? null : knownBad(v);
-        claudeHeld = badReason != null;
-        // 渠道版本比已装的旧（例如切回 stable）：自动更新不装旧的，等用户自己点
-        claudeOlder = !v.isEmpty() && !claude.current.isEmpty() && cmpVer(v, claude.current) < 0;
-        if (!"installing".equals(claude.state)) {
-            if (claude.current.isEmpty()) claude.set("available", badReason != null ? badReason : "");
-            else if (v.isEmpty() || cmpVer(v, claude.current) <= 0) claude.set("uptodate", "");
-            else claude.set("available", badReason != null ? badReason : "");
+        boolean mismatch = new File(env.home, ".local/share/hachimia/agy/current/.mismatch").isFile();
+        synchronized (this) {
+            refreshCurrent();
+            if (env.claudeOff() && !env.claudeReady()) {
+                clearClaudeMissingLocked();
+                return;
+            }
+            if (!v.isEmpty()) claude.latest = v;
+            latestCh = channel();
+            claudeHeld = badReason != null;
+            // 渠道版本比已装的旧（例如切回 stable）：自动更新不装旧的，等用户自己点
+            claudeOlder = !v.isEmpty() && !claude.current.isEmpty() && cmpVer(v, claude.current) < 0;
+            if (!"installing".equals(claude.state)) {
+                if (claude.current.isEmpty()) claude.set("available", badReason != null ? badReason : "");
+                else if (v.isEmpty() || cmpVer(v, claude.current) <= 0) claude.set("uptodate", "");
+                else claude.set("available", badReason != null ? badReason : "");
+            }
+            if (!"installing".equals(claude.state) && mismatch)
+                claude.set("available", Tr.t("这一版与清单的 sha256 对不上，点更新重新下载"));
         }
-        if (!"installing".equals(claude.state) && new File(env.home, ".local/share/hachimia/agy/current/.mismatch").isFile())
-            claude.set("available", Tr.t("这一版与清单的 sha256 对不上，点更新重新下载"));
         }
     }
 
@@ -1216,6 +1251,20 @@ final class Updater {
         return v.matches("\\d+\\.\\d+\\.\\d+[\\w.+-]*") && !claude.current.isEmpty() && cmpVer(v, claude.current) < 0;
     }
 
+    /**
+     * upd_apply 不带版本号时装哪一版：先取当前渠道查到的 latest。
+     * 用户卸载过（claudeOff）时 checkClaude 早退、latest 永远是空的，以前只会回「先检查更新」而检查又不查（死锁）：
+     * 这时按渠道设置回落——固定了就装固定的那版，否则装 stable / latest 渠道当前版。返回空 = 确实得先检查
+     */
+    static String claudeApplyVer(String ver, String latest, boolean off, String channel, String pin) {
+        String v = ver == null ? "" : ver.trim();
+        if (!v.isEmpty()) return v;
+        if (latest != null && !latest.isEmpty()) return latest;
+        if (!off) return "";
+        if ("pinned".equals(channel) && pin != null && !pin.trim().isEmpty()) return pin.trim();
+        return "latest".equals(channel) ? "latest" : "stable";
+    }
+
     // synchronized + 起线程前先把状态占上（审查 #105 05-007）：每个 Priv 连接一条线程，两次请求挨得近时，
     // 以前都只看到旧状态、各起一份下载/安装，共用 .part 与临时目录互相踩
     synchronized JSONObject apply(String id, boolean user, String version) {
@@ -1228,7 +1277,7 @@ final class Updater {
                 String ver = version == null ? "" : version.trim();
                 if (!ver.isEmpty() && !ver.matches("stable|latest|\\d+\\.\\d+\\.\\d+[\\w.+-]*"))
                     return r.put("ok", false).put("message", Tr.f("版本号不对：{0}（填 stable、latest 或 2.1.100 这样的版本号）", ver));
-                if (ver.isEmpty()) ver = claude.latest;
+                ver = claudeApplyVer(ver, claude.latest, env.claudeOff(), channel(), pinVer());
                 if (ver.isEmpty()) return r.put("ok", false).put("message", Tr.t("先检查更新"));
                 final String v = ver;
                 claude.set("installing", "");
@@ -1466,7 +1515,14 @@ final class Updater {
     }
 
     /** 卸载之后（MainActivity.uninstallUi）：状态改成「未安装」 */
-    void claudeRemoved() { refreshCurrent(); claude.set("missing", ""); }
+    synchronized void claudeRemoved() {
+        refreshCurrent();
+        claude.latest = "";
+        latestCh = "";
+        claudeHeld = false;
+        claudeOlder = false;
+        claude.set("missing", "");
+    }
 
     private boolean installClaude(String ver) {
         claude.set("installing", "");

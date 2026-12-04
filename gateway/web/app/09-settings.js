@@ -128,7 +128,12 @@
     if (!live()) return;
     paintLoginState(st, p);
     // 登录进行到一半又回到这张卡：把授权码贴入框也恢复出来（authorization code 还要等用户贴）
-    if (st.pending) { watchLogin(p); paintLoginFlow(st.url || "", state.loginMethod || "personal"); }
+    // 已画出的地址记成已开：轮询别再拉一次外部浏览器、重画清掉贴了一半的授权码；方式一并带上（企业不丢）
+    if (st.pending) {
+      const m = state.loginMethod || "personal";
+      if (st.url) loginUrlOpened = st.url;
+      watchLogin(p, m); paintLoginFlow(st.url || "", m);
+    }
   }
   function paintLoginState(st, p) {
     const el = $("login-state"); if (!el) return;
@@ -216,9 +221,10 @@
     if (!ok()) return;
     const box = $("quota-field"), l = st && st.loggedIn !== false && st.limits;
     // 无 5h/周百分比限额（如 Google Antigravity 订阅）时收起旧限额槽，改由下方账本卡片展示真实 token 用量
-    box.classList.toggle("hidden", !(st && st.loggedIn && l));
+    if (box) box.classList.toggle("hidden", !(st && st.loggedIn && l));
     if (!l) {
-      $("quota-tiles").innerHTML = ""; $("quota-note").textContent = "";
+      if ($("quota-tiles")) $("quota-tiles").innerHTML = "";
+      if ($("quota-note")) $("quota-note").textContent = "";
       // 退出 / 换了个还没额度数据的账户：用量看板和设置摘要里的周额度也得撤掉，别挂着上一个账户的数（#144-2）
       if (usDash.quota) { usDash.quota = null; usPaint(); paintSetUsage(); }
       return;
@@ -235,13 +241,13 @@
       return `<div class="q-tile ${cls}"><span class="q-l">${esc(label)}</span><b>${pct}<small>%</small></b>
         <span class="quota-bar"><i class="${cls}" style="width:${bar}%"></i></span><span class="q-r">${reset}</span></div>`;
     };
-    $("quota-tiles").innerHTML = quotaWins(l).map(([, label, w]) => tile(label, w)).join("");
+    if ($("quota-tiles")) $("quota-tiles").innerHTML = quotaWins(l).map(([, label, w]) => tile(label, w)).join("");
     const lq = $("login-state") && $("login-state").querySelector(".quota");   // 设置里登录卡片上的那两条
     if (lq) lq.outerHTML = quotaHtml(l);
     usDash.quota = l.sevenDay || null; usPaint(); paintSetUsage();
     const ago = Math.max(0, Math.round((Date.now() - l.at) / 60000));
     const creditsPart = Number.isFinite(l.credits) ? " · " + t("AI Credits 剩余：{n}", { n: l.credits }) : "";
-    $("quota-note").textContent = (ago < 1 ? t("额度刚刚更新") : t("额度更新于 {n} 分钟前（每轮对话后刷新）", { n: ago })) + creditsPart;
+    if ($("quota-note")) $("quota-note").textContent = (ago < 1 ? t("额度刚刚更新") : t("额度更新于 {n} 分钟前（每轮对话后刷新）", { n: ago })) + creditsPart;
   }
   // 额度看得见的地方（用量页、设置里的用量行 / 登录卡片、第三方的余额卡片）只在打开时拉过一次，
   // 之后要切页面才更新。现在：网关记下新额度时推 quota、每轮跑完、回到前台，都把看得见的那几处重画一遍
@@ -646,8 +652,8 @@
     }));
     if (!box.querySelector("details")) box.innerHTML = "";
   }
-  // 提醒设置
-  (function () {
+  // 提醒设置（用量页按需挂载后绑定）
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("usage", () => {
     const q = $("qb-warn-quota");
     if (!q) return;
     const paint = () => { q.checked = qbWarnCfg().quota !== false; };
@@ -655,9 +661,9 @@
       localStorage.setItem("cc.qbWarn", JSON.stringify({ quota: q.checked }));
       qbPaint();
     });
-    $("us-acct-ref").addEventListener("click", () => loadAcctCard(true));
+    $("us-acct-ref")?.addEventListener("click", () => loadAcctCard(true));
     paint();
-  })();
+  });
 
   function renderKeyCard(box, p) {
     box.innerHTML = `<div class="sub">${esc(pLabel(p))}</div>

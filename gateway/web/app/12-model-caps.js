@@ -706,9 +706,8 @@
       if (!ok()) return;
       // 一次都没拿到过：说清楚读取失败、给重试，别只剩空标题（审查 F-008）
       state.capsErr = e.message || "?";
-      if (!state.caps) { renderCaps(); $("cap-tiles").innerHTML = `<div class="tile big"><span class="k">${esc(t("能力清单读取失败：{msg}", { msg: state.capsErr }))}</span><button class="btn sm ghost" id="caps-retry">${esc(t("重试"))}</button></div>`; }
-      // 读成过、这次刷新失败：旧清单照摆，顶上标明是上次的并给重试（审查 F-008 复测）
-      else renderCaps();
+      // 一次都没拿到过 / 读成过、这次刷新失败：都交给 renderCaps 分辨（旧清单照摆，顶上标明是上次的并给重试，审查 F-008 复测）
+      renderCaps();
     }
   }
 
@@ -747,6 +746,7 @@
   const capRows = (arr, fn) => arr?.length ? arr.map(fn).join("") : '<div class="row"><span class="tiny">' + t("（暂无数据，先发一条消息即可从 CLI 获取）") + "</span></div>";
 
   function renderCaps() {
+    if (!$("cap-tiles")) return;
     const c = state.caps || {};
     const eng = "Antigravity";
     const subParts = [c.version ? `${eng} ${c.version}` : eng, c.tier || "", t("当前可用的能力")].filter(Boolean);
@@ -773,10 +773,13 @@
     $("caps-mcp").innerHTML = capRows(mcp, (m) => { const ok = /^connected$/i.test(m.status || ""), bad = /fail|error|disconn/i.test(m.status || "");
       return `<div class="row"><span class="mono grow">${esc(m.name)}</span>${sdot(ok ? "ok" : bad ? "err" : "", ok ? t("已连接") : bad ? t("没连上") : m.status || "—")}</div>`; });
     $("caps-plugins").innerHTML = capRows(c.plugins, (x) => `<div class="row"><span class="mono grow">${esc(x)}</span></div>`);
+    // 一次都没拿到过就失败：说清楚读取失败、给重试；前后台切换重画时也别翻成全 0 磁贴 +「上次读到的清单」（审查 F-008）
+    if (!state.caps && state.capsErr) $("cap-tiles").innerHTML = `<div class="tile big"><span class="k">${esc(t("能力清单读取失败：{msg}", { msg: state.capsErr }))}</span><button class="btn sm ghost" id="caps-retry">${esc(t("重试"))}</button></div>`;
     filterCaps();
   }
   // 搜索：同时筛命令卡片和各节的标签；一节里一个都不剩就整节先藏起来
   function filterCaps() {
+    if (!$("caps-q")) return;
     const q = ($("caps-q").value || "").trim().toLowerCase();
     for (const sec of document.querySelectorAll("#tab-caps > .ext-sec-plain")) {
       let any = !q;
@@ -787,21 +790,22 @@
       sec.classList.toggle("hidden", !any);
     }
   }
-  $("caps-q").addEventListener("input", filterCaps);
-  $("caps-rules").addEventListener("click", () => openSettings("claude"));
-  $("cap-tiles").addEventListener("click", (e) => {
-    const rt = e.target.closest("#caps-retry"); if (rt) { rt.disabled = true; return loadCaps(); }
-    const b = e.target.closest("[data-sec]"), x = b && document.querySelector(`#tab-caps > [data-sec="${b.dataset.sec}"]`); if (!x) return;
-    const body = $("page-body");
-    body.scrollTo({ top: body.scrollTop + x.getBoundingClientRect().top - body.getBoundingClientRect().top - 12, behavior: "smooth" });
-  });
-  $("caps-cmds").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-cmd]"); if (!b) return;
-    closePage();
-    insertAtCursor(b.dataset.cmd); inputEl.focus();   // 不覆盖未发送草稿（196 输入框域）
-  });
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("caps", () => {
+    $("caps-q").addEventListener("input", filterCaps);
+    $("caps-rules").addEventListener("click", () => openSettings("claude"));
+    $("cap-tiles").addEventListener("click", (e) => {
+      const rt = e.target.closest("#caps-retry"); if (rt) { rt.disabled = true; return loadCaps(); }
+      const b = e.target.closest("[data-sec]"), x = b && document.querySelector(`#tab-caps > [data-sec="${b.dataset.sec}"]`); if (!x) return;
+      const body = $("page-body");
+      body.scrollTo({ top: body.scrollTop + x.getBoundingClientRect().top - body.getBoundingClientRect().top - 12, behavior: "smooth" });
+    });
+    $("caps-cmds").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-cmd]"); if (!b) return;
+      closePage();
+      insertAtCursor(b.dataset.cmd); inputEl.focus();   // 不覆盖未发送草稿（196 输入框域）
+    });
 
-  $("btn-refresh-mcp").addEventListener("click", async () => {
+    $("btn-refresh-mcp").addEventListener("click", async () => {
     $("caps-mcp").innerHTML = '<div class="row"><span class="tiny">' + esc(t("查询中…")) + "</span></div>";
     try {
       const r = await api("/api/cli?cmd=" + encodeURIComponent("mcp list"));
@@ -827,5 +831,7 @@
         ? items.slice(0, 40).map((it) => `<div class="row"><span class="mono grow">${esc(it.name)}</span>${sdot(it.ok ? "ok" : "err", it.label)}</div>`).join("")
         : '<div class="row"><span class="tiny">' + esc(t("(无 MCP 服务器)")) + "</span></div>";
     } catch (e) { $("caps-mcp").innerHTML = '<div class="row"><span class="tiny">' + esc(t("查询失败：{msg}", { msg: e.message })) + "</span></div>"; }
+    });
+    if (state.caps || state.capsErr) renderCaps();
   });
 

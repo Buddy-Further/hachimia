@@ -285,9 +285,13 @@
         : (it.state === "installing" || it.state === "verifying") && it.total ? `（${Math.floor(it.done * 100 / it.total)}%）` : "";
       const cls = it.state === "error" || it.state === "damaged" || it.state === "missing" ? "err" : it.state === "uptodate" ? "ok" : it.state === "unknown" ? "" : "warn";
       const btn = it.state === "missing" ? t("安装") : it.state === "available" ? (isCli ? t("更新") : t("下载并安装"))
-        : it.state === "ready" ? t("安装") : it.state === "damaged" ? t("修复") : it.state === "error" && it.latest ? t("重试") : "";
+        : it.state === "ready" ? t("安装") : it.state === "damaged" ? t("修复")
+        : it.state === "error" && (it.latest || (isCli && !it.current)) ? t("重试") : "";
       // 工具包：随时可以逐个核对文件；坏了就「修复」（重装同一版本）；agy 未安装时直接走 upd_apply 安装最新官方版
       const act = it.state === "damaged" ? "repair" : "";
+      // agy 卸载后宿主不再查版本（latest 为空），不带版本号点「安装」/「重试」会回「先检查更新」死锁：按当前渠道明说装哪一版
+      const insVer = isCli && (it.state === "missing" || (it.state === "error" && !it.current))
+        ? it.latest || (st.channel === "pinned" && st.pin) || (st.channel === "latest" ? "latest" : "stable") : "";
       const verifyBtn = it.id === "devkit" && it.current && ["uptodate", "unknown", "error", "damaged"].includes(it.state)
         ? `<button class="btn sm ghost" data-item="devkit" data-act="verify">${t("校验")}</button>` : "";
       // 从本地文件装（离线、或者已经用电脑下好了）：外壳弹系统文件选择器，认身份、替换都在外壳里做
@@ -301,7 +305,7 @@
       return `<div class="row-actions" style="justify-content:space-between">
         <div><b>${esc(it.name)}</b> <span class="tiny">${ver}</span><br>
           <span class="prov-state ${cls}" style="margin:0">${UPD_TEXT[it.state] || esc(it.state)}${prog}${it.message ? " · " + esc(it.message) : ""}</span></div>
-        <div class="row-actions">${verifyBtn}${localBtn}${verBtn}${unBtn}${btn ? `<button class="btn sm" data-item="${esc(it.id)}"${act ? ` data-act="${act}"` : ""}>${btn}</button>` : ""}</div></div>`;
+        <div class="row-actions">${verifyBtn}${localBtn}${verBtn}${unBtn}${btn ? `<button class="btn sm" data-item="${esc(it.id)}"${act ? ` data-act="${act}"` : ""}${insVer ? ` data-ver="${esc(insVer)}"` : ""}>${btn}</button>` : ""}</div></div>`;
     }).join("");
     const v = st.verify;
     if (v && v.manifest && (v.missing || v.changed) && (v.samples || []).length)
@@ -408,7 +412,8 @@
     if (item === "devkit" && !confirm(t("更新开发工具包？\n\n要下多少见这一项旁边标的大小（断点续传），装的时候会暂停服务 1–2 分钟。\n你用 pip / npm -g 装进工具包的东西会被保留。"))) return;
     if (btn) btn.disabled = true;
     try {
-      const r = await post("/api/app/upd_apply", { item }).catch((e2) => ({ ok: false, message: e2.message }));
+      const ver = btn && btn.dataset.ver;
+      const r = await post("/api/app/upd_apply", ver ? { item, version: ver } : { item }).catch((e2) => ({ ok: false, message: e2.message }));
       toast(r.message || (r.ok ? t("开始") : t("失败")), !r.ok);
       followUpd(); updRev++; updLater(500);
     } finally { if (btn && btn.isConnected) btn.disabled = false; }
@@ -796,18 +801,18 @@
   }
   const enDot = (cls, text) => `<span class="en-dot ${cls}"><i></i>${esc(text)}</span>`;
   function enCaption() {
-    const d = en.data;
-    if (!d) return;
+    const d = en.data, cap = $("en-cap");
+    if (!d || !cap) return;
     const pick = en.sel >= 0 ? [d.bars[en.sel]] : d.bars;
     const tot = pick.reduce((a, b) => { for (const k of ["c", "f", "s", "d"]) a[k] += b[k] || 0; return a; }, { c: 0, f: 0, s: 0, d: 0 });
     const head = en.sel >= 0 ? enLabel(d.bars[en.sel], d.view, true) : t({ hour: tk("近 24 小时"), day: tk("近 14 天"), week: tk("近 12 周") }[d.view]);
     const parts = [t("本应用 CPU {d}", { d: fmtDur(tot.c * 1000) })];
     if (d.native) parts.push(t("前台 {d}", { d: fmtDur(tot.f * 1000) }), t("亮屏 {d}", { d: fmtDur(tot.s * 1000) }), t("整机掉电 {p}", { p: enPct(tot.d) }));
-    $("en-cap").textContent = head + " · " + parts.join(" · ");
+    cap.textContent = head + " · " + parts.join(" · ");
   }
   function enRender() {
     const d = en.data, box = $("en-charts");
-    if (!d) return;
+    if (!d || !box) return;
     // 一律按数据自己那一档解释：切档请求还在路上时，图上还是旧档的柱子（审查 #52 F-005）
     const every = { hour: 6, day: 2, week: 3 }[d.view];
     const empty = !d.bars.some((b) => b.c || b.s);

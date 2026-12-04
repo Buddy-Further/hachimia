@@ -88,14 +88,16 @@
     });
   }
   for (const [name, id] of Object.entries(SUBNAVS)) {
-    $(id)?.addEventListener("click", (e) => {
-      const b = e.target.closest("[data-sec]"); if (!b) return;
-      const x = $("tab-" + name).querySelector(`:scope > [data-sec="${b.dataset.sec}"]`); if (!x) return;
-      if (x.tagName === "DETAILS") x.open = true;
-      const body = $("page-body");
-      const d = x.getBoundingClientRect().top - body.getBoundingClientRect().top - $(id).offsetHeight - 10;
-      if (Math.abs(d) < 24) return;   // 已经在这一节了：再点别挪那几像素（来回一挪就是「抽一下」）
-      body.scrollTo({ top: body.scrollTop + d, behavior: "smooth" });
+    (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())(name, () => {
+      $(id)?.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-sec]"); if (!b) return;
+        const x = $("tab-" + name).querySelector(`:scope > [data-sec="${b.dataset.sec}"]`); if (!x) return;
+        if (x.tagName === "DETAILS") x.open = true;
+        const body = $("page-body");
+        const d = x.getBoundingClientRect().top - body.getBoundingClientRect().top - $(id).offsetHeight - 10;
+        if (Math.abs(d) < 24) return;   // 已经在这一节了：再点别挪那几像素（来回一挪就是「抽一下」）
+        body.scrollTo({ top: body.scrollTop + d, behavior: "smooth" });
+      });
     });
     // 计数、哪节显示都是异步加载出来的：内容一变就重画（下一帧合并；导航自己重画引起的变化不算）
     let raf = 0;
@@ -406,20 +408,22 @@
       b.classList.toggle("on", on);
     });
   }
-  $("help-toc").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-sec]"); if (!b) return;
-    const x = $("help-body").querySelector(`.help-sec[data-sec="${b.dataset.sec}"]`); if (!x) return;
-    const body = $("page-body"), toc = $("help-toc");
-    const off = getComputedStyle(toc).flexDirection === "row" ? toc.offsetHeight + 8 : 8;
-    tocPin = { name: "help", sec: b.dataset.sec };
-    body.scrollTo({ top: body.scrollTop + x.getBoundingClientRect().top - body.getBoundingClientRect().top - off, behavior: "smooth" });
-  });
-  $("help-q").addEventListener("input", (e) => {
-    const q = e.target.value.trim().toLowerCase();
-    $("help-body").querySelectorAll(".help-sec").forEach((x) => x.classList.toggle("hidden", !!q && !x.textContent.toLowerCase().includes(q)));
-    $("help-body").querySelectorAll(".help-lead").forEach((x) => x.classList.toggle("hidden", !!q));
-    $("help-toc").querySelectorAll("button").forEach((b) => b.classList.toggle("hidden", !!q && !!$("help-body").querySelector(`.help-sec.hidden[data-sec="${b.dataset.sec}"]`)));
-    spyHelp();
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("help", () => {
+    $("help-toc").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-sec]"); if (!b) return;
+      const x = $("help-body").querySelector(`.help-sec[data-sec="${b.dataset.sec}"]`); if (!x) return;
+      const body = $("page-body"), toc = $("help-toc");
+      const off = getComputedStyle(toc).flexDirection === "row" ? toc.offsetHeight + 8 : 8;
+      tocPin = { name: "help", sec: b.dataset.sec };
+      body.scrollTo({ top: body.scrollTop + x.getBoundingClientRect().top - body.getBoundingClientRect().top - off, behavior: "smooth" });
+    });
+    $("help-q").addEventListener("input", (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      $("help-body").querySelectorAll(".help-sec").forEach((x) => x.classList.toggle("hidden", !!q && !x.textContent.toLowerCase().includes(q)));
+      $("help-body").querySelectorAll(".help-lead").forEach((x) => x.classList.toggle("hidden", !!q));
+      $("help-toc").querySelectorAll("button").forEach((b) => b.classList.toggle("hidden", !!q && !!$("help-body").querySelector(`.help-sec.hidden[data-sec="${b.dataset.sec}"]`)));
+      spyHelp();
+    });
   });
   // ── 更新日志 ── 和 GitHub Releases 同一份（scripts/changelog.mjs 生成 web/changelog/zh|en.json，其余语言用英文）。
   // 第一次点开才取。五十多版、上百 KB：每版只先放标题和一个估了高度的空壳，进到视口上下一屏多的范围才渲染正文，
@@ -499,27 +503,29 @@
     CL.pinT = setTimeout(() => { CL.pin = null; }, 600);
   }
   ["touchstart", "wheel", "keydown"].forEach((ev) => $("page-body").addEventListener(ev, () => { CL.pin = null; }, { passive: true }));
-  $("cl-body").addEventListener("click", (e) => {
-    const a = e.target.closest("a[href]"); if (!a) return;
-    const u = a.getAttribute("href") || "";
-    if (!/^https?:\/\//.test(u)) return;
-    e.preventDefault();
-    if (window.CCApp && CCApp.openUrl) CCApp.openUrl(u); else window.open(u, "_blank", "noopener");
-  });
-  $("cl-toc").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-sec]"); if (!b) return;
-    const x = $("cl-body").querySelector(`.help-sec[data-sec="${b.dataset.sec}"]`); if (!x) return;
-    const toc = $("cl-toc");
-    const off = getComputedStyle(toc).flexDirection === "row" ? toc.offsetHeight + 8 : 8;
-    // 直接跳，不平滑：一路滑过去会把沿途几十版挨个渲染又收回
-    tocPin = { name: "changelog", sec: b.dataset.sec };
-    clPin(x, off);
-  });
-  $("cl-q").addEventListener("input", (e) => {
-    const q = e.target.value.trim().toLowerCase();
-    $("cl-body").querySelectorAll(".cl-sec").forEach((x, i) => x.classList.toggle("hidden", !!q && !CL.low[i].includes(q)));
-    $("cl-toc").querySelectorAll("button").forEach((b, i) => b.classList.toggle("hidden", !!q && !CL.low[i].includes(q)));
-    $("cl-none").classList.toggle("hidden", !q || CL.low.some((x) => x.includes(q)));
-    spyToc("changelog");
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("changelog", () => {
+    $("cl-body").addEventListener("click", (e) => {
+      const a = e.target.closest("a[href]"); if (!a) return;
+      const u = a.getAttribute("href") || "";
+      if (!/^https?:\/\//.test(u)) return;
+      e.preventDefault();
+      if (window.CCApp && CCApp.openUrl) CCApp.openUrl(u); else window.open(u, "_blank", "noopener");
+    });
+    $("cl-toc").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-sec]"); if (!b) return;
+      const x = $("cl-body").querySelector(`.help-sec[data-sec="${b.dataset.sec}"]`); if (!x) return;
+      const toc = $("cl-toc");
+      const off = getComputedStyle(toc).flexDirection === "row" ? toc.offsetHeight + 8 : 8;
+      // 直接跳，不平滑：一路滑过去会把沿途几十版挨个渲染又收回
+      tocPin = { name: "changelog", sec: b.dataset.sec };
+      clPin(x, off);
+    });
+    $("cl-q").addEventListener("input", (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      $("cl-body").querySelectorAll(".cl-sec").forEach((x, i) => x.classList.toggle("hidden", !!q && !CL.low[i].includes(q)));
+      $("cl-toc").querySelectorAll("button").forEach((b, i) => b.classList.toggle("hidden", !!q && !CL.low[i].includes(q)));
+      $("cl-none").classList.toggle("hidden", !q || CL.low.some((x) => x.includes(q)));
+      spyToc("changelog");
+    });
   });
   $("btn-menu").addEventListener("click", () => { if (!(window.CCLayout && CCLayout.toggleDock())) openDrawer("sessions"); });

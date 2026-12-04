@@ -432,7 +432,12 @@
   $("fs-crumbs").addEventListener("click", (e) => {
     const c = e.target.closest(".crumb");
     if (!c) return;
-    if (c.dataset.ad != null) return arcLoad(c.dataset.ad);
+    if (c.dataset.adi != null) {
+      // 按序号从当前包内目录重建路径：路径写进属性会被 HTML 规整（\r 变 \n），带这类字符的条目就回不去
+      const arc = state.fs.arc; if (!arc) return;
+      const i = +c.dataset.adi;
+      return arcLoad(i < 0 ? "" : (arc.dir ? arc.dir.split("/") : []).slice(0, i + 1).join("/"));
+    }
     fsLoad(c.dataset.p);
   });
 
@@ -446,9 +451,8 @@
 
   function arcCrumbs(arc) {
     const parts = arc.dir ? arc.dir.split("/") : [];
-    const html = [`<span class="crumb" data-p="${esc(dirOf(arc.path))}">…</span>`, `<span class="crumb ${parts.length ? "" : "cur"}" data-ad="">${kindIcon("archive")}${esc(arc.name)}</span>`];
-    let acc = "";
-    parts.forEach((seg, i) => { acc = arcJoin(acc, seg); html.push(`<span class="crumb ${i === parts.length - 1 ? "cur" : ""}" data-ad="${esc(acc)}">${esc(seg)}</span>`); });
+    const html = [`<span class="crumb" data-p="${esc(dirOf(arc.path))}">…</span>`, `<span class="crumb ${parts.length ? "" : "cur"}" data-adi="-1">${kindIcon("archive")}${esc(arc.name)}</span>`];
+    parts.forEach((seg, i) => { html.push(`<span class="crumb ${i === parts.length - 1 ? "cur" : ""}" data-adi="${i}">${esc(seg)}</span>`); });
     return html.join('<span class="sep">/</span>');
   }
 
@@ -656,7 +660,7 @@
     arcProgress.set(key, token);
     const jobBox = () => {
       if (arcProgress.get(key) !== token) return null;
-      if (!origin.arc) return key;
+      if (!origin.arc) return key.isConnected ? key : null;   // 进度条已不在文档里（面板被重建 / 拆掉）就不再往上画
       // 包内导航会重建 DOM；只在原会话里重新绑定进度条。
       return origin.here() && VW.path === origin.arc.path ? $("vw-arc-job") : null;
     };

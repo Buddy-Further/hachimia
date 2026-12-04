@@ -83,7 +83,9 @@
     const clean = () => {
       drawerEl._moShut = null; drawerEl._moLeave = null; drawerEl.classList.remove("mo-shut");
       a.cancel(); b.cancel(); bfa.cancel();
-      panel.style.animation = panel.style.transition = panel.style.transform = "";
+      // 收到一半又打开（侧栏仍可见）时保持 none：清成空串会让 CSS 的 mo-drawer 滑入重播；藏起后由 19-boot 的监听还原
+      panel.style.animation = drawerEl.classList.contains("hidden") ? "" : "none";
+      panel.style.transition = panel.style.transform = "";
       drawerEl.style.transition = drawerEl.style.backdropFilter = drawerEl.style.background = "";
     };
     // 中途又打开：停下来，交出此刻的位置（openDrawer 从这里弹回去）

@@ -55,14 +55,19 @@
     if (!id) return renderProjects();
     let d = PJ.detail && PJ.detail.project && PJ.detail.project.id === id ? PJ.detail : null;
     if (!d) {
+      // 进页时 renderProjects / loadProjects / loadSched 会连画三次：同一项目详情已在拉就等它回来，别并发再拉
+      if (PJ.dLoad && PJ.dLoad.id === id) return;
+      const ld = PJ.dLoad = { id }, live = () => PJ.cur === id && curPage === "projects";
       box.innerHTML = pageHead("", "", true) + `<div class="muted">${esc(t("加载中…"))}</div>`;
       // 先放局部变量，确认还在看这个项目再写全局：先点甲再点乙，甲迟到会把页面画成甲、保存却写进乙（审查 E02）
       let d0;
-      try { d0 = await api("/api/projects/" + encodeURIComponent(id)); } catch (e) { if (PJ.cur === id) box.innerHTML = pageHead("", "", true) + `<div class="muted">${esc(e.message)}</div>`; return; }
-      if (PJ.cur !== id) return;
-      // 指令读不出来：不能当成空的，不然一保存就把原来的 CLAUDE.md 盖掉（审查 E06）
-      try { const r = await api("/api/projects/" + encodeURIComponent(id) + "/instr"); d0.instr = r.text || ""; } catch (e) { d0.instr = ""; d0.instrErr = e.message || "?"; }
-      if (PJ.cur !== id) return;
+      try {
+        try { d0 = await api("/api/projects/" + encodeURIComponent(id)); } catch (e) { if (live()) box.innerHTML = pageHead("", "", true) + `<div class="muted">${esc(e.message)}</div>`; return; }
+        if (!live()) return;
+        // 指令读不出来：不能当成空的，不然一保存就把原来的 CLAUDE.md 盖掉（审查 E06）
+        try { const r = await api("/api/projects/" + encodeURIComponent(id) + "/instr"); d0.instr = r.text || ""; } catch (e) { d0.instr = ""; d0.instrErr = e.message || "?"; }
+        if (!live()) return;
+      } finally { if (PJ.dLoad === ld) PJ.dLoad = null; }
       d = PJ.detail = d0;
     }
     // 定时任务、模型清单刷新会重画整页：正在改、还没保存的指令草稿接着留着（审查 E03）
@@ -432,7 +437,7 @@
     const box = $("tab-sched");
     if (SC.cur) return renderTask(box);
     box._taskId = null; box._taskHtml = null;
-    setOv("");
+    if (curPage === "sched") setOv("");   // 异步回执重画时可能已离页：别清掉别页（如项目详情）的顶栏标题
     if (!SC.data && SC.err) { box.innerHTML = pageHead(esc(t("定时任务"))) + `<div class="panel">${emptyRow(t("定时任务读取失败：{msg}", { msg: SC.err }))}<div class="row"><button class="btn sm" data-a="sc-retry">${esc(t("重试"))}</button></div></div>`; return; }
     if (!SC.data) { box.innerHTML = pageHead(esc(t("定时任务"))) + `<div class="muted">${esc(t("加载中…"))}</div>`; return loadSched(); }
     const D = SC.data, tasks = D.tasks || [];
@@ -490,7 +495,8 @@
       });
     }
     const x = d.task, p = x.projectId && pjById(x.projectId);
-    setOv(x.name); setPageSub("sched", freqText(x.freq));
+    if (curPage === "sched") setOv(x.name);
+    setPageSub("sched", freqText(x.freq));
     const pauseNow = x.skipNext ? "skip" : x.pausedUntil > Date.now() ? "until" : "none";
     const yes = (b) => b ? t("是") : t("否");
     const kv = [
@@ -859,6 +865,7 @@
   }
   function resumePageReads(name) {
     if (!name || !pageVisible(name)) return;
+    if (typeof ensurePageMount === "function") ensurePageMount(name);
     if (name === "usage") { loadUsage(); loadEnergy(); loadQuota(); loadAcctCard(false); }
     if (name === "ext") { loadModules(); loadComponents(60); }
     if (name === "sched") { renderSched(); loadSched(); schedPollSet(true); }
@@ -877,6 +884,7 @@
   /** 打开整页：窄屏收起侧栏、盖住对话；宽屏侧栏照旧常驻，高亮当前项 */
   function openPage(name, cat) {
     if (!PAGES[name] || name === "settings") return openSettings(cat);
+    if (typeof ensurePageMount === "function") ensurePageMount(name);
     OV.closeAll();
     const prev = curPage;
     if (prev && prev !== name) pausePageReads(prev, true);

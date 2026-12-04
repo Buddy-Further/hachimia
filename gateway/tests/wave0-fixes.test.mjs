@@ -46,7 +46,7 @@ test("6.2: 03-perm-status.js PermCard / permDone / renderPermBar 一致使用 pe
   const toolsBlock = cut(chatSrc, "  function summarizeTool(", "  /** 收着的子代理");
   const permBlock = cut(permSrc, "  const permToolLabel =", "  // 卡片里已经勾的")
     + "\n"
-    + cut(permSrc, "  function renderPermBar(", "  permBar.addEventListener");
+    + cut(permSrc, "  const isPlanOrAsk =", "  permBar.addEventListener");
 
   const makeEl = (tag = "div") => {
     const classes = new Set();

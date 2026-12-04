@@ -134,34 +134,36 @@
     // 装 / 卸完成后（列表里不再有进行中的那块）再刷组件卡；模块 POST 一返回任务才刚起，不能当场刷
     if (!moving && modTouched && pageOn("ext")) { modTouched = false; loadComponents(); }
   }
-  $("mod-list").addEventListener("click", async (e) => {
-    const b = e.target.closest("button[data-c]");
-    if (!b) return;
-    // 模块列表在扩展页里：同样是 data-c 按钮，冒泡上去会被组件的处理器当成组件再装/卸一遍（取消确认框之后也会）
-    e.stopPropagation();
-    const c = b.dataset.c, id = b.dataset.id;
-    if (c === "toggle") {
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("ext", () => {
+    $("mod-list").addEventListener("click", async (e) => {
+      const b = e.target.closest("button[data-c]");
+      if (!b) return;
+      // 模块列表在扩展页里：同样是 data-c 按钮，冒泡上去会被组件的处理器当成组件再装/卸一遍（取消确认框之后也会）
+      e.stopPropagation();
+      const c = b.dataset.c, id = b.dataset.id;
+      if (c === "toggle") {
+        b.disabled = true;
+        try {
+          const r = await post("/api/ext/off", { kind: "mod", id, on: b.dataset.on === "1" }).catch((e2) => ({ ok: false, message: e2.message }));
+          toast(r.ok ? (b.dataset.on === "1" ? t("已启用") : t("已停用") + " · " + OFF_TIP()) : t("失败：{msg}", { msg: r.message || "" }), !r.ok);
+          await loadModules();
+        } finally { if (b.isConnected) b.disabled = false; }
+        return;
+      }
+      if (c === "remove") {
+        if (b.dataset.usedby) return toast(t("{names} 要用它，先卸载那些", { names: b.dataset.usedby }), true);
+        if (!confirm(t("卸载这个模块？它的命令会从工具包里删掉，别的模块和组件还在用的文件会留下。以后可以随时再装。"))) return;
+      }
+      if (c === "install" && b.dataset.chain && !confirm(t("会一起装上：{list}。继续？", { list: b.dataset.chain }))) return;
       b.disabled = true;
-      try {
-        const r = await post("/api/ext/off", { kind: "mod", id, on: b.dataset.on === "1" }).catch((e2) => ({ ok: false, message: e2.message }));
-        toast(r.ok ? (b.dataset.on === "1" ? t("已启用") : t("已停用") + " · " + OFF_TIP()) : t("失败：{msg}", { msg: r.message || "" }), !r.ok);
-        await loadModules();
-      } finally { if (b.isConnected) b.disabled = false; }
-      return;
-    }
-    if (c === "remove") {
-      if (b.dataset.usedby) return toast(t("{names} 要用它，先卸载那些", { names: b.dataset.usedby }), true);
-      if (!confirm(t("卸载这个模块？它的命令会从工具包里删掉，别的模块和组件还在用的文件会留下。以后可以随时再装。"))) return;
-    }
-    if (c === "install" && b.dataset.chain && !confirm(t("会一起装上：{list}。继续？", { list: b.dataset.chain }))) return;
-    b.disabled = true;
-    const r = await post("/api/devkit/modules/" + c, { id }).catch((e2) => ({ ok: false, message: e2.message }));
-    if (!r.ok) {
-      toast(r.message || t("失败"), true);
-      if (b.isConnected) b.disabled = false;
-    } else modTouched = true;   // 任务结束后刷组件卡（见 loadModules 末尾）
-    clearTimeout(modTimer);
-    modTimer = setTimeout(() => loadModules().finally(() => { if (b.isConnected) b.disabled = false; }), 300);
+      const r = await post("/api/devkit/modules/" + c, { id }).catch((e2) => ({ ok: false, message: e2.message }));
+      if (!r.ok) {
+        toast(r.message || t("失败"), true);
+        if (b.isConnected) b.disabled = false;
+      } else modTouched = true;   // 任务结束后刷组件卡（见 loadModules 末尾）
+      clearTimeout(modTimer);
+      modTimer = setTimeout(() => loadModules().finally(() => { if (b.isConnected) b.disabled = false; }), 300);
+    });
   });
 
   function loadExt() { loadModules(); loadComponents(60); loadExtPlugins(); loadExtCmds(); loadExtSkills(); loadExtMcp(); }
@@ -198,12 +200,14 @@
     extPick[c.dataset.sec] = c.dataset.idx; renderIdx(c.dataset.sec);
   });
   // 节头照设计稿：图标块 + 标题，下面一句说明（原来是节里第一行小字，挪进标题里）；节不再折叠，靠顶上的分区导航跳
-  for (const d of document.querySelectorAll("#tab-ext details.ext-sec")) {
-    d.open = true;
-    const sum = d.querySelector(":scope > summary"), tip = sum.nextElementSibling;
-    if (tip && tip.classList.contains("tiny")) { tip.classList.add("sec-desc"); sum.appendChild(tip); }
-    sum.addEventListener("click", (e) => e.preventDefault());
-  }
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("ext", () => {
+    for (const d of document.querySelectorAll("#tab-ext details.ext-sec")) {
+      d.open = true;
+      const sum = d.querySelector(":scope > summary"), tip = sum.nextElementSibling;
+      if (tip && tip.classList.contains("tiny")) { tip.classList.add("sec-desc"); sum.appendChild(tip); }
+      sum.addEventListener("click", (e) => e.preventDefault());
+    }
+  });
 
   // ── 可选组件（浏览器组件 = 无头 Chromium）：下载 → 校验 → 换进工具包，进度靠轮询 ──
   let compTimer = 0, compLoad = 0, compHasItems = false;
@@ -232,12 +236,14 @@
   }
   // 组件节头的「检查更新」：强制重拉组件索引
   // 只在这次真查成了才说「已检查」：清单取不到报原因，被后来的刷新顶掉就不吭声（#177-10）
-  $("comp-check").addEventListener("click", (e) => {
-    e.preventDefault(); e.stopPropagation();
-    loadComponents(true).then((st) => {
-      if (st === "stale") return;
-      if (st && st.err) return toast(t("组件清单取不到：{msg}", { msg: st.err }), true);
-      toast(t("已检查组件更新"));
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("ext", () => {
+    $("comp-check").addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      loadComponents(true).then((st) => {
+        if (st === "stale") return;
+        if (st && st.err) return toast(t("组件清单取不到：{msg}", { msg: st.err }), true);
+        toast(t("已检查组件更新"));
+      });
     });
   });
   function pauseExtReads() {
@@ -475,20 +481,22 @@
     renderIdx("skill", [["official", t("官方")], ["comp", t("组件自带")], ["user", t("自己装的")]]);
   }
 
-  $("ext-skills").addEventListener("change", async (e) => {
-    const sel = e.target.closest("select.sk-mode");
-    if (!sel) return;
-    const prev = sel.dataset.prev || "on";
-    sel.disabled = true;
-    try {
-      const r = await post("/api/ext/skills/mode", { dir: sel.dataset.id, mode: sel.value }).catch((err) => ({ ok: false, message: err.message }));
-      toast(r.ok ? t("下一轮对话起生效") : t("失败：{msg}", { msg: r.message || "" }), !r.ok);
-      if (r.ok) sel.dataset.prev = sel.value;
-      else if (sel.isConnected) sel.value = prev;
-      await loadExtSkills();
-    } finally {
-      if (sel.isConnected) sel.disabled = false;
-    }
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("ext", () => {
+    $("ext-skills").addEventListener("change", async (e) => {
+      const sel = e.target.closest("select.sk-mode");
+      if (!sel) return;
+      const prev = sel.dataset.prev || "on";
+      sel.disabled = true;
+      try {
+        const r = await post("/api/ext/skills/mode", { dir: sel.dataset.id, mode: sel.value }).catch((err) => ({ ok: false, message: err.message }));
+        toast(r.ok ? t("下一轮对话起生效") : t("失败：{msg}", { msg: r.message || "" }), !r.ok);
+        if (r.ok) sel.dataset.prev = sel.value;
+        else if (sel.isConnected) sel.value = prev;
+        await loadExtSkills();
+      } finally {
+        if (sel.isConnected) sel.disabled = false;
+      }
+    });
   });
 
   async function loadExtMcp() {
@@ -512,24 +520,26 @@
     renderIdx("mcp", [["ok", t("已连接")], ["bad", t("连不上")], ["off", t("已停用")], ["cloud", t("账户连接器")], ["local", t("本地")], ["remote", t("远程")]]);
   }
 
-  $("ext-s-import").addEventListener("click", () => $("ext-s-file").click());
-  $("ext-s-file").addEventListener("change", async (e) => {
-    // 文件选择器不限类型（群里转来的 zip 常被标成别的类型，限了就选不中）；可一次选多个，zip 里有几个技能装几个
-    const list = [...(e.target.files || [])]; e.target.value = "";
-    if (!list.length) return;
-    const ok = [], bad = [];
-    for (const f of list) {
-      // 后端整包接收上限 64 MB：先看大小，别把几百 MB 读进内存再撞 413（196 HTTP/静态/路由）
-      if (f.size > 64 * 1024 * 1024) { bad.push(`${f.name}：${t("技能包超过 64 MB，请解压后逐个导入")}`); continue; }
-      const r = await api("/api/ext/skills/import", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: await f.arrayBuffer() })
-        .catch((err) => ({ ok: false, message: err.message }));
-      if (r.ok) ok.push(...(r.dirs || [r.dir]));
-      else bad.push(`${f.name}：${r.message || ""}`);
-      for (const x of r.skipped || []) bad.push(`${x.name}：${x.why}`);
-    }
-    if (ok.length) toast(t("已安装技能 {name}", { name: ok.join("、") }) + (bad.length ? "\n" + t("未装：{msg}", { msg: bad.join("；") }) : ""), !!bad.length);
-    else toast(t("安装失败：{msg}", { msg: bad.join("；") }), true);
-    loadExtSkills();
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("ext", () => {
+    $("ext-s-import").addEventListener("click", () => $("ext-s-file").click());
+    $("ext-s-file").addEventListener("change", async (e) => {
+      // 文件选择器不限类型（群里转来的 zip 常被标成别的类型，限了就选不中）；可一次选多个，zip 里有几个技能装几个
+      const list = [...(e.target.files || [])]; e.target.value = "";
+      if (!list.length) return;
+      const ok = [], bad = [];
+      for (const f of list) {
+        // 后端整包接收上限 64 MB：先看大小，别把几百 MB 读进内存再撞 413（196 HTTP/静态/路由）
+        if (f.size > 64 * 1024 * 1024) { bad.push(`${f.name}：${t("技能包超过 64 MB，请解压后逐个导入")}`); continue; }
+        const r = await api("/api/ext/skills/import", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: await f.arrayBuffer() })
+          .catch((err) => ({ ok: false, message: err.message }));
+        if (r.ok) ok.push(...(r.dirs || [r.dir]));
+        else bad.push(`${f.name}：${r.message || ""}`);
+        for (const x of r.skipped || []) bad.push(`${x.name}：${x.why}`);
+      }
+      if (ok.length) toast(t("已安装技能 {name}", { name: ok.join("、") }) + (bad.length ? "\n" + t("未装：{msg}", { msg: bad.join("；") }) : ""), !!bad.length);
+      else toast(t("安装失败：{msg}", { msg: bad.join("；") }), true);
+      loadExtSkills();
+    });
   });
   // 选 http / sse 时把输入框提示换成请求头的写法：远程服务器常要 Bearer 令牌，
   // 写成 KEY=值 会被当成环境变量（远程没有子进程，-e 无处注入），令牌根本没发出去。
@@ -558,10 +568,12 @@
     tip.classList.toggle("warn", lan);
     tip.classList.remove("hidden");
   };
-  $("ext-mcp-tr").addEventListener("change", () => { syncMcpHint(); syncMcpIpTip(); });
-  $("ext-mcp-target").addEventListener("input", syncMcpIpTip);
-  syncMcpHint();
-  syncMcpIpTip();
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("ext", () => {
+    $("ext-mcp-tr").addEventListener("change", () => { syncMcpHint(); syncMcpIpTip(); });
+    $("ext-mcp-target").addEventListener("input", syncMcpIpTip);
+    syncMcpHint();
+    syncMcpIpTip();
+  });
   // ── MCP 编辑模式：mcpEdit = null 是添加；有值 = 正在编辑这条（名字和点掉的键存这里，表单字段直接读）──
   // 值（令牌等）不回到表单：留空 = 保留原值，要换就填新的；点掉 chip 的键会从配置里删掉。
   let mcpEdit = null, mcpSaving = false, mcpEditSeq = 0;
@@ -612,78 +624,80 @@
   };
   // 长按 = contextmenu（和文件列表长按一致）；桌面没有长按，双击也能进
   const mcpEditTarget = (e) => (e.target.closest("button, a, input, select, textarea") ? null : e.target.closest(".item[data-mcp]"));
-  $("ext-mcp").addEventListener("contextmenu", (e) => {
-    const it = mcpEditTarget(e);
-    if (!it) return;
-    e.preventDefault();
-    openMcpEdit(it.dataset.mcp);
-  });
-  $("ext-mcp").addEventListener("dblclick", (e) => {
-    const it = mcpEditTarget(e);
-    if (it) openMcpEdit(it.dataset.mcp);
-  });
-  $("ext-mcp-cancel").addEventListener("click", () => { if (mcpSaving) return; mcpEditSeq++; endMcpEdit(); });
-  $("ext-mcp-save").addEventListener("click", async () => {
-    if (!mcpEdit || mcpSaving) return;
-    const btn = $("ext-mcp-save");
-    if (btn.disabled) return;
-    const transport = $("ext-mcp-tr").value;
-    // 请求头的值本身可能带英文逗号：有换行就按行分（一行一条），没换行才退回逗号（195-J.11）
-    const raw = $("ext-mcp-env").value;
-    const extra = (raw.includes("\n") ? raw.split("\n") : raw.split(",")).map((x) => x.trim()).filter(Boolean);
-    const envLike = extra.filter((x) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(x));
-    const hdrLike = extra.filter((x) => x.includes(":") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(x));
-    // 远程 MCP 只认请求头。旧代码把 Authorization=Bearer … 静默塞进 -e，claude
-    // 收不到 --header → 服务器 401 → 按 MCP 规范转去 OAuth 动态客户端注册 →
-    // 界面只报 "Dynamic Client Registration rejected (HTTP 404)"，用户看不出是令牌没带上。
-    // 这里直接拦下并给出正确写法，不再生成一条注定连不上的配置。
-    if (transport !== "stdio" && envLike.length) {
-      return toast(t("远程 MCP 要填请求头：把 {bad} 改成冒号写法，例如 Authorization: Bearer 你的令牌", { bad: envLike[0] }), true);
-    }
-    // claude 对 stdio 条目不存请求头：留着头的条目切成 stdio 会静默丢令牌（和 #225 同类），先问一句
-    if (transport === "stdio") {
-      const keep = mcpEdit.fullHdr.filter((k) => !mcpEdit.dropHdr.has(k));
-      if (keep.length && !confirm(t("stdio 不保存请求头：{names} 会被丢掉，继续吗？", { names: keep.join("、") }))) return;
-    }
-    const editing = mcpEdit;
-    const body = { name: editing.name, newName: $("ext-mcp-name").value.trim(), transport, target: $("ext-mcp-target").value.trim(),
-      env: envLike, headers: hdrLike, dropEnv: [...editing.dropEnv], dropHeaders: [...editing.dropHdr] };
-    mcpSaving = true;
-    btn.disabled = true;
-    try {
-      const r = await post("/api/ext/mcp/edit", body).catch((e) => ({ ok: false, message: e.message }));
-      toast(r.ok ? t("已保存修改 {name}", { name: body.newName }) : t("编辑失败：{msg}", { msg: r.message || "" }), !r.ok);
-      if (r.ok) {
-        if (mcpEdit === editing) endMcpEdit();
-        loadExtMcp();
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("ext", () => {
+    $("ext-mcp").addEventListener("contextmenu", (e) => {
+      const it = mcpEditTarget(e);
+      if (!it) return;
+      e.preventDefault();
+      openMcpEdit(it.dataset.mcp);
+    });
+    $("ext-mcp").addEventListener("dblclick", (e) => {
+      const it = mcpEditTarget(e);
+      if (it) openMcpEdit(it.dataset.mcp);
+    });
+    $("ext-mcp-cancel").addEventListener("click", () => { if (mcpSaving) return; mcpEditSeq++; endMcpEdit(); });
+    $("ext-mcp-save").addEventListener("click", async () => {
+      if (!mcpEdit || mcpSaving) return;
+      const btn = $("ext-mcp-save");
+      if (btn.disabled) return;
+      const transport = $("ext-mcp-tr").value;
+      // 请求头的值本身可能带英文逗号：有换行就按行分（一行一条），没换行才退回逗号（195-J.11）
+      const raw = $("ext-mcp-env").value;
+      const extra = (raw.includes("\n") ? raw.split("\n") : raw.split(",")).map((x) => x.trim()).filter(Boolean);
+      const envLike = extra.filter((x) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(x));
+      const hdrLike = extra.filter((x) => x.includes(":") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(x));
+      // 远程 MCP 只认请求头。旧代码把 Authorization=Bearer … 静默塞进 -e，claude
+      // 收不到 --header → 服务器 401 → 按 MCP 规范转去 OAuth 动态客户端注册 →
+      // 界面只报 "Dynamic Client Registration rejected (HTTP 404)"，用户看不出是令牌没带上。
+      // 这里直接拦下并给出正确写法，不再生成一条注定连不上的配置。
+      if (transport !== "stdio" && envLike.length) {
+        return toast(t("远程 MCP 要填请求头：把 {bad} 改成冒号写法，例如 Authorization: Bearer 你的令牌", { bad: envLike[0] }), true);
       }
-    } finally {
-      mcpSaving = false;
-      btn.disabled = false;
-    }
-  });
-  $("ext-mcp-add").addEventListener("click", async () => {
-    const btn = $("ext-mcp-add");
-    if (btn.disabled) return;
-    const transport = $("ext-mcp-tr").value;
-    const raw = $("ext-mcp-env").value;
-    const extra = (raw.includes("\n") ? raw.split("\n") : raw.split(",")).map((x) => x.trim()).filter(Boolean);
-    const envLike = extra.filter((x) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(x));
-    const hdrLike = extra.filter((x) => x.includes(":") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(x));
-    if (transport !== "stdio" && envLike.length) {
-      return toast(t("远程 MCP 要填请求头：把 {bad} 改成冒号写法，例如 Authorization: Bearer 你的令牌", { bad: envLike[0] }), true);
-    }
-    const body = {
-      name: $("ext-mcp-name").value.trim(), transport, target: $("ext-mcp-target").value.trim(),
-      env: envLike,
-      headers: hdrLike,
-    };
-    btn.disabled = true;
-    try {
-      const r = await post("/api/ext/mcp/add", body).catch((e) => ({ ok: false, message: e.message }));
-      toast(r.ok ? t("已添加 {name}", { name: body.name }) : t("添加失败：{msg}", { msg: r.message || "" }), !r.ok);
-      if (r.ok) { ["ext-mcp-name", "ext-mcp-target", "ext-mcp-env"].forEach((id) => ($(id).value = "")); loadExtMcp(); }
-    } finally { btn.disabled = false; }
+      // claude 对 stdio 条目不存请求头：留着头的条目切成 stdio 会静默丢令牌（和 #225 同类），先问一句
+      if (transport === "stdio") {
+        const keep = mcpEdit.fullHdr.filter((k) => !mcpEdit.dropHdr.has(k));
+        if (keep.length && !confirm(t("stdio 不保存请求头：{names} 会被丢掉，继续吗？", { names: keep.join("、") }))) return;
+      }
+      const editing = mcpEdit;
+      const body = { name: editing.name, newName: $("ext-mcp-name").value.trim(), transport, target: $("ext-mcp-target").value.trim(),
+        env: envLike, headers: hdrLike, dropEnv: [...editing.dropEnv], dropHeaders: [...editing.dropHdr] };
+      mcpSaving = true;
+      btn.disabled = true;
+      try {
+        const r = await post("/api/ext/mcp/edit", body).catch((e) => ({ ok: false, message: e.message }));
+        toast(r.ok ? t("已保存修改 {name}", { name: body.newName }) : t("编辑失败：{msg}", { msg: r.message || "" }), !r.ok);
+        if (r.ok) {
+          if (mcpEdit === editing) endMcpEdit();
+          loadExtMcp();
+        }
+      } finally {
+        mcpSaving = false;
+        btn.disabled = false;
+      }
+    });
+    $("ext-mcp-add").addEventListener("click", async () => {
+      const btn = $("ext-mcp-add");
+      if (btn.disabled) return;
+      const transport = $("ext-mcp-tr").value;
+      const raw = $("ext-mcp-env").value;
+      const extra = (raw.includes("\n") ? raw.split("\n") : raw.split(",")).map((x) => x.trim()).filter(Boolean);
+      const envLike = extra.filter((x) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(x));
+      const hdrLike = extra.filter((x) => x.includes(":") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(x));
+      if (transport !== "stdio" && envLike.length) {
+        return toast(t("远程 MCP 要填请求头：把 {bad} 改成冒号写法，例如 Authorization: Bearer 你的令牌", { bad: envLike[0] }), true);
+      }
+      const body = {
+        name: $("ext-mcp-name").value.trim(), transport, target: $("ext-mcp-target").value.trim(),
+        env: envLike,
+        headers: hdrLike,
+      };
+      btn.disabled = true;
+      try {
+        const r = await post("/api/ext/mcp/add", body).catch((e) => ({ ok: false, message: e.message }));
+        toast(r.ok ? t("已添加 {name}", { name: body.name }) : t("添加失败：{msg}", { msg: r.message || "" }), !r.ok);
+        if (r.ok) { ["ext-mcp-name", "ext-mcp-target", "ext-mcp-env"].forEach((id) => ($(id).value = "")); loadExtMcp(); }
+      } finally { btn.disabled = false; }
+    });
   });
 
   $("tab-ext").addEventListener("click", async (e) => {
@@ -1047,44 +1061,46 @@
     q(c ? "body" : "name").focus({ preventScroll: true });
   }
   function ucClose() { UC.edit = null; const f = $("cmd-form"); MO.leave(f, "mo-out-fade", 170, () => { f.classList.add("hidden"); f.innerHTML = ""; }); }
-  $("ext-c-new").addEventListener("click", () => { if (UC.saving) return; ucForm(null); });
-  $("ext-cmd-sec").addEventListener("click", async (e) => {
-    const chip = e.target.closest("[data-cscope]");
-    if (chip) { if (UC.saving) return; UC.scope = chip.dataset.cscope; localStorage.setItem("cc.cmdScope", UC.scope); if (UC.edit != null) ucClose(); return renderCmds(); }
-    const b = e.target.closest("[data-uc]"); if (!b) return;
-    const sc = ucScope(), it = b.closest(".uc-item"), c = it && sc ? sc.items[+it.dataset.i] : null;
-    const act = b.dataset.uc;
-    // ACP 模式下自定义指令直接按 /<名字> 展开（P1-37）；插到光标处，别把还没发的草稿整个盖掉（196 输入框域）
-    if (act === "use" && c) { closePage(); insertAtCursor("/" + c.name); inputEl.focus(); return; }
-    if (act === "edit" && c) { if (UC.saving) return; return ucForm(c); }
-    if (act === "del" && c) {
-      if (UC.saving || b.disabled) return;
-      if (!confirm(t("删除指令 /{name}？", { name: c.name }))) return;
-      UC.saving = true; b.disabled = true;
-      try {
-        const r = await post("/api/commands/del", { scope: UC.scope, dir: UC.data?.workspace || view.cwd || "", name: c.name }).catch((err) => ({ ok: false, message: err.message }));
-        if (!r.ok) return toast(r.message, true);
-        if (MO.on() && it.animate) await it.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${MO.rtl() ? 24 : -24}px)` }], { duration: 155, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished.catch(() => {});
-        await loadExtCmds(); loadCaps();
-      } finally { UC.saving = false; b.disabled = false; }
-      return;
-    }
-    if (act === "f-cancel") { if (UC.saving) return; return ucClose(); }
-    if (act === "f-save") {
-      if (UC.saving || b.disabled) return;
-      const f = $("cmd-form"), q = (k) => f.querySelector(`[data-f="${k}"]`).value;
-      const saveScope = UC.scope, saveEdit = UC.edit;
-      const body = { scope: saveScope, dir: UC.data?.workspace || view.cwd || "", name: q("name").trim().replace(/^\//, ""), description: q("description"), hint: q("hint"), body: q("body") };
-      if (saveEdit) { if (saveEdit !== body.name) body.oldName = saveEdit; } else body.fresh = true;
-      UC.saving = true; b.disabled = true;
-      try {
-        const r = await post("/api/commands/save", body).catch((err) => ({ ok: false, message: err.message }));
-        if (!r.ok) return toast(t("保存失败：{msg}", { msg: t(r.message || "") }), true);
-        toast(t("已保存 /{name}，输入框里打 / 就能用", { name: r.name }));
-        if (UC.scope === saveScope && UC.edit === saveEdit) ucClose();
-        await loadExtCmds(); loadCaps();
-        const row = [...document.querySelectorAll("#ext-cmds .uc-item .mono")].find((x) => x.textContent === "/" + r.name);
-        if (row) MO.play(row.closest(".uc-item"), "mo-in-rise", 1400);
-      } finally { UC.saving = false; b.disabled = false; }
-    }
+  (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("ext", () => {
+    $("ext-c-new").addEventListener("click", () => { if (UC.saving) return; ucForm(null); });
+    $("ext-cmd-sec").addEventListener("click", async (e) => {
+      const chip = e.target.closest("[data-cscope]");
+      if (chip) { if (UC.saving) return; UC.scope = chip.dataset.cscope; localStorage.setItem("cc.cmdScope", UC.scope); if (UC.edit != null) ucClose(); return renderCmds(); }
+      const b = e.target.closest("[data-uc]"); if (!b) return;
+      const sc = ucScope(), it = b.closest(".uc-item"), c = it && sc ? sc.items[+it.dataset.i] : null;
+      const act = b.dataset.uc;
+      // ACP 模式下自定义指令直接按 /<名字> 展开（P1-37）；插到光标处，别把还没发的草稿整个盖掉（196 输入框域）
+      if (act === "use" && c) { closePage(); insertAtCursor("/" + c.name); inputEl.focus(); return; }
+      if (act === "edit" && c) { if (UC.saving) return; return ucForm(c); }
+      if (act === "del" && c) {
+        if (UC.saving || b.disabled) return;
+        if (!confirm(t("删除指令 /{name}？", { name: c.name }))) return;
+        UC.saving = true; b.disabled = true;
+        try {
+          const r = await post("/api/commands/del", { scope: UC.scope, dir: UC.data?.workspace || view.cwd || "", name: c.name }).catch((err) => ({ ok: false, message: err.message }));
+          if (!r.ok) return toast(r.message, true);
+          if (MO.on() && it.animate) await it.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${MO.rtl() ? 24 : -24}px)` }], { duration: 155, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished.catch(() => {});
+          await loadExtCmds(); loadCaps();
+        } finally { UC.saving = false; b.disabled = false; }
+        return;
+      }
+      if (act === "f-cancel") { if (UC.saving) return; return ucClose(); }
+      if (act === "f-save") {
+        if (UC.saving || b.disabled) return;
+        const f = $("cmd-form"), q = (k) => f.querySelector(`[data-f="${k}"]`).value;
+        const saveScope = UC.scope, saveEdit = UC.edit;
+        const body = { scope: saveScope, dir: UC.data?.workspace || view.cwd || "", name: q("name").trim().replace(/^\//, ""), description: q("description"), hint: q("hint"), body: q("body") };
+        if (saveEdit) { if (saveEdit !== body.name) body.oldName = saveEdit; } else body.fresh = true;
+        UC.saving = true; b.disabled = true;
+        try {
+          const r = await post("/api/commands/save", body).catch((err) => ({ ok: false, message: err.message }));
+          if (!r.ok) return toast(t("保存失败：{msg}", { msg: t(r.message || "") }), true);
+          toast(t("已保存 /{name}，输入框里打 / 就能用", { name: r.name }));
+          if (UC.scope === saveScope && UC.edit === saveEdit) ucClose();
+          await loadExtCmds(); loadCaps();
+          const row = [...document.querySelectorAll("#ext-cmds .uc-item .mono")].find((x) => x.textContent === "/" + r.name);
+          if (row) MO.play(row.closest(".uc-item"), "mo-in-rise", 1400);
+        } finally { UC.saving = false; b.disabled = false; }
+      }
+    });
   });

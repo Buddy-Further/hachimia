@@ -321,7 +321,8 @@
     if (!(m.vh >= 240)) return { abnormal: false, reason: "" };
     if (!(m.msgCount > 0)) return { abnormal: true, reason: "empty_dom" };
     if (m.hasLoading) return { abnormal: true, reason: "stuck_loading" };
-    if (m.chatH < 40) return { abnormal: true, reason: "chat_collapsed" };
+    // 输入法弹着 / 可视高太矮（分屏、软键盘挤压）时对话区本来就会被压扁：不算异常
+    if (m.chatH < 40) return m.ime || m.vh < 320 ? { abnormal: false, reason: "" } : { abnormal: true, reason: "chat_collapsed" };
     if (m.histH < 8 && m.histScrollH < 8 && m.liveScrollH < 8) return { abnormal: true, reason: "hist_collapsed" };
     if (m.chatVis === "hidden" || m.histVis === "hidden" || m.chatOp < 0.05 || m.histOp < 0.05) return { abnormal: true, reason: "invisible_layer" };
     if (m.chatTop < -10 || m.chatTop > m.chatScrollH + 50) return { abnormal: true, reason: "scroll_oob" };
@@ -335,6 +336,8 @@
     const histCs = getComputedStyle(histEl);
     const histMsgs = histEl.querySelectorAll(".msg");
     const liveMsgs = liveEl.querySelectorAll(".msg");
+    // 尾部的提示行 / 钩子行 / 权限卡也是看得见的内容，别因为最后一屏只有它们就判成空白
+    const histSeen = histEl.querySelectorAll(".msg, .note, .hook-ctx");
     const msgCount = histMsgs.length + liveMsgs.length;
     // 首屏刚贴底：从尾往头扫，正常情况下第 1 条消息即落在视口内，O(1) 提前结束
     let visCount = 0;
@@ -345,13 +348,15 @@
       }
       return false;
     };
-    if (chatRect.height > 0 && !hitVisible(liveEl.querySelectorAll(".msg, .note, #intr-card"))) hitVisible(histMsgs);
+    if (chatRect.height > 0 && !hitVisible(liveEl.querySelectorAll(".msg, .note, .perm, #intr-card"))) hitVisible(histSeen);
+    const ae = document.activeElement;
     const vh = Math.round((window.visualViewport && window.visualViewport.height) || window.innerHeight || 0);
     const vw = Math.round((window.visualViewport && window.visualViewport.width) || window.innerWidth || 0);
     return {
       expectedMsgs: Number(expectedMsgs) || 0,
       msgCount,
       hasLoading: !!histEl.querySelector(".hist-loading"),
+      ime: !!(ae && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT" || ae.isContentEditable)),
       vw,
       vh,
       dpr: Number(window.devicePixelRatio) || 1,
@@ -371,18 +376,24 @@
     };
   }
   function recordFreezeLog(why, diag) {
+    let entry;
+    try {
+      entry = { at: new Date().toISOString(), why, touch: (window.__touchLog || []).slice(-40) };
+      if (diag && typeof diag === "object") entry.diag = diag;
+    } catch { return null; }
+    // 本地存储坏了 / 满了不能连带吞掉网关上报：两边各自兜底
     try {
       const parsed = JSON.parse(localStorage.getItem(FZ_LOG_KEY) || "[]");
       const arr = Array.isArray(parsed) ? parsed : [];
-      const entry = { at: new Date().toISOString(), why, touch: (window.__touchLog || []).slice(-40) };
-      if (diag && typeof diag === "object") entry.diag = diag;
       arr.push(entry);
       localStorage.setItem(FZ_LOG_KEY, JSON.stringify(arr.slice(-5)));
+    } catch {}
+    try {
       // keepalive：紧接着可能跨站跳走，普通请求会被掐掉
       fetch("/api/freeze", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
         body: JSON.stringify(entry) }).catch(() => {});
-      return entry;
-    } catch { return null; }
+    } catch {}
+    return entry;
   }
   /** 打包诊断前 / 启动补传：把 localStorage["cc.freezeLog"] 合并落盘到网关 ccapp-freeze-log.json，失败不阻塞主流程 */
   async function syncFreezeLog() {
@@ -401,10 +412,11 @@
     } catch { return false; }
   }
   let coldBlankArmed = true;
+  let coldBlankWait = null;   // 已排上 1.5s 自检的那一代 gen（同一代不重复排）
   /** 冷启动首屏历史渲染完成后 1.5s 轻量自检（known-issues #9）：先无感自愈，仍异常再按防循环冷却自动恢复或提示 */
   function scheduleColdBlankCheck(gen, expectedMsgs) {
-    if (!coldBlankArmed || !(expectedMsgs > 0)) return;
-    coldBlankArmed = false;
+    if (!coldBlankArmed || !(expectedMsgs > 0) || coldBlankWait === gen) return;
+    coldBlankWait = gen;
     const canInspect = () => (
       gen === view.gen && !!view.sessionId && !!view.histOk && !view.loading
       && !document.hidden && !curPage
@@ -412,16 +424,28 @@
       && !document.documentElement.classList.contains("wel")
     );
     setTimeout(() => {
-      if (!canInspect()) return;
+      if (coldBlankWait === gen) coldBlankWait = null;
+      // 到点时看不了（切走 / 切后台 / 还在加载）不算查过：留给下一次首屏渲染再排
+      if (!coldBlankArmed || !canInspect()) return;
+      coldBlankArmed = false;
       const m1 = measureChatBlank(expectedMsgs);
       const r1 = inspectChatBlank(m1);
       if (!r1.abnormal) return;
       // 1) 无感本地自愈：清可能卡住的入场动画与内联样式，重新贴底
       try {
-        if (typeof MO !== "undefined" && MO.cancel) MO.cancel(histEl);
+        // mo-in-rise 是 MO.play 挂的类、靠定时器摘，MO.cancel 管不到：手动清定时器、摘类、停脚本动画
+        if (histEl["_mo_mo-in-rise"]) { clearTimeout(histEl["_mo_mo-in-rise"]); histEl["_mo_mo-in-rise"] = 0; }
+        if (histEl.classList) histEl.classList.remove("mo-in-rise");
+        if (typeof MO !== "undefined") { if (MO.stopJs) MO.stopJs(histEl); if (MO.cancel) MO.cancel(histEl); }
         histEl.style.opacity = "";
         histEl.style.transform = "";
         scrollDown(true);
+        // 隔帧往上轻推 1px 再贴回底部：逼合成层重画瓦片
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => {
+          if (!canInspect() || !(chatEl.scrollTop > 0)) return;
+          chatEl.scrollTop -= 1;
+          requestAnimationFrame(() => { if (canInspect()) scrollDown(true); });
+        });
       } catch {}
       // 2) 300ms 后复检：已恢复只静默记取证；仍异常则最多自动跨站恢复一次，否则弹操作提示防循环
       setTimeout(() => {
@@ -540,7 +564,8 @@
         (window.__touchLog || []).push("freeze? " + sus);
         if (sus < 2) return;   // 20 秒内连续 2 次才算（已排除对话区内层滚动区，不再误判重载）
         sus = 0;
-        const last = Number(sessionStorage.getItem(FZ_AT)) || 0;
+        let last = 0;
+        try { last = Number(sessionStorage.getItem(FZ_AT)) || 0; } catch {}
         if (now - last < 60000) toast(t("滚动卡住时，长按顶栏标题约 0.6 秒可恢复"), true);   // 刚自动救过一次，别来回跳
         else unfreeze("auto");
       }, 350);
@@ -575,9 +600,11 @@
       const b = k >= 1 ? "" : `blur(${Math.round(k * 4) / 2}px)`;
       if (b !== scrimBlur || drawerEl.style.backdropFilter !== b) { scrimBlur = b; drawerEl.style.backdropFilter = b; }
     };
+    // 松手后 190ms 落定期在做什么："open" 展开 / "close" 收起（透明 #drawer 还盖着）/ "snap" 取消收起弹回
     let settleTimer = 0;
-    let settleOpen = false, needRefresh = false;
-    const clearSettle = () => { clearTimeout(settleTimer); settleTimer = 0; settleOpen = false; };
+    let settleKind = "", needRefresh = false;
+    const clearSettle = () => { clearTimeout(settleTimer); settleTimer = 0; settleKind = ""; };
+    const dockedNow = () => !!(window.CCLayout && CCLayout.docked());
     const flushRefresh = () => {
       if (!needRefresh) return;
       needRefresh = false;
@@ -586,7 +613,15 @@
       }
     };
     const reset = () => { clearSettle(); panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; scrimBlur = ""; };
-    drawerEl._gestureReset = () => { if (!g?.on) { needRefresh = false; panel.style.animation = ""; reset(); } };
+    // 侧栏开着时保持 animation:none：清成空串会让 CSS 的 mo-drawer 滑入重播一遍
+    drawerEl._gestureReset = () => { if (!g?.on) { needRefresh = false; if (drawerEl.classList.contains("hidden")) panel.style.animation = ""; reset(); } };
+    // 落定期间又按下：收起的立刻收口（绝不把透明遮罩留在屏上挡触摸），展开 / 弹回的清掉行内样式
+    const cutSettle = () => {
+      const kind = settleKind;
+      clearSettle();
+      if (kind === "close") { needRefresh = false; if (dockedNow()) reset(); else closeDrawer(true); }
+      else if (kind) { reset(); if (kind === "open") flushRefresh(); }
+    };
     // 手势开出来的侧栏把滑入动画关了（不然展开后再播一遍）；收起时还原，下次点菜单键照常有动画
     new MutationObserver(() => {
       if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); needRefresh = false; }
@@ -594,29 +629,35 @@
     }).observe(drawerEl, { attributes: true, attributeFilter: ["class"] });
     const zones = [chatEl, $("composer"), $("wl-below")].filter(Boolean);
     const onStart = (e) => {
-      clearSettle();
+      if (g?.on) { end(); return; }   // 第二指落下：按当前位置收口
+      cutSettle();
       g = null;
       if (e.touches.length !== 1 || !drawerEl.classList.contains("hidden") || !$("pages").classList.contains("hidden")) return;
       if ((window.CCLayout && CCLayout.docked()) || OV.top() || document.querySelector("#sheet:not(.hidden), #popup:not(.hidden)")) return;
       // 输入区的按钮 / 附件卡起手不算抽屉手势：从发送、附加这些键上滑过去时别被抽屉抢走（0.6.9 审计 196-移动.2）
-      if (e.target.closest("textarea,input,select,.xterm") || e.target.closest("#composer button,#composer .att,#composer .chip,#composer [role=button]")
-        || String(getSelection() || "").length || hScrollable(e.target)) return;
+      const tgt = e.target?.nodeType === 3 ? e.target.parentElement : e.target;   // 文本节点没有 closest：归到父元素
+      if (!tgt || tgt.closest("textarea,input,select,.xterm") || tgt.closest("#composer button,#composer .att,#composer .chip,#composer [role=button]")
+        || String(getSelection() || "").length || hScrollable(tgt)) return;
       const p = e.touches[0];
       g = { x: p.clientX, y: p.clientY, t: performance.now(), on: false, w: 0, dx: 0, lastX: p.clientX, lastT: performance.now(), v: 0 };
     };
     const onMove = (e) => {
       if (!g) return;
       if (e.touches.length !== 1) { if (g.on) end(); else g = null; return; }
+      // 拖到一半转屏 / 展开成常驻左栏：清掉跟手样式就收手（还在 <6px 死区内也一并取消，防滑出死区瞬间激活 g.on）
+      if (dockedNow()) { const wasOn = g.on; g = null; if (wasOn) { reset(); flushRefresh(); } return; }
       const p = e.touches[0], dx = (p.clientX - g.x) * (rtl() ? -1 : 1), dy = p.clientY - g.y;
       if (!g.on) {
         // 系统已经启动原生滚动（!cancelable）时绝不接管侧栏，避免一边滚消息一边拉侧栏引发全屏模糊掉帧
         if (!e.cancelable) { g = null; return; }
-        // 用 6px 欧氏死区抢在系统 8px touchSlop 之前决断，并收紧横向主导比例防斜上滑误触
-        if (dx * dx + dy * dy < 36) return;
-        if (!(dx > 0 && dx > Math.abs(dy) * 1.4)) { g = null; return; }
+        // 同步上游 v0.8.4 手感：8px 死区 + 45° 横向主导（dx >= |dy|），单手斜滑也能轻松拉出侧栏
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (!(dx > 0 && dx >= Math.abs(dy))) { g = null; return; }
         g.on = true;
-        // 三栏宽屏收起时：横滑同样回到常驻侧栏，和菜单键一致（不拉出盖在对话上的抽屉）
-        if (window.CCLayout && CCLayout.expand && CCLayout.tier() >= 3) { g = null; CCLayout.expand(); return; }
+        // 三栏宽屏收起时：横滑同样回到常驻侧栏，和菜单键一致（不拉出盖在对话上的抽屉）；
+        // 让位期（横屏手机 / 折叠屏开右栏）expand 不接手，照常拉抽屉，和 openDrawer 一致
+        if (window.CCLayout && CCLayout.expand && CCLayout.expand()) { g = null; return; }
+        MO.stopJs?.(panel); MO.stopJs?.(drawerEl);   // 弹簧尾巴压着 transform：先停掉，跟手才看得见
         panel.style.animation = "none";
         panel.style.transition = drawerEl.style.transition = "none";
         panel.style.transform = rtl() ? "translateX(100%)" : "translateX(-100%)";   // 先藏在屏外再显示，别闪一下全开
@@ -630,7 +671,7 @@
       const now = performance.now();
       g.v = ((p.clientX - g.lastX) * (rtl() ? -1 : 1)) / Math.max(1, now - g.lastT);
       g.lastX = p.clientX; g.lastT = now;
-      g.dx = Math.max(0, Math.min(g.w, dx - 6));
+      g.dx = Math.max(0, Math.min(g.w, dx - 8));
       const k = g.dx / g.w;
       panel.style.transform = `translateX(${(rtl() ? 1 : -1) * (g.w - g.dx)}px)`;
       scrim(k);
@@ -638,6 +679,7 @@
     const end = () => {
       const s = g; g = null;
       if (!s || !s.on) return;
+      if (dockedNow()) { reset(); flushRefresh(); return; }   // 已成常驻左栏：绝不对它调收起
       const open = s.dx > s.w / 5 || s.v > 0.3;
       if (!open) needRefresh = false;
       if (!open && MO.on()) { closeDrawer(true, true); return; }   // 没拉够：从手指那里缩回去，走统一的收起
@@ -653,8 +695,8 @@
       }
       scrim(open ? 0.999 : 0);
       clearSettle();
-      settleOpen = open;
-      settleTimer = setTimeout(() => { settleTimer = 0; settleOpen = false; if (open) { reset(); flushRefresh(); } else closeDrawer(true); }, 190);
+      settleKind = open ? "open" : "close";
+      settleTimer = setTimeout(() => { settleTimer = 0; settleKind = ""; if (open || dockedNow()) { reset(); flushRefresh(); } else closeDrawer(true); }, 190);
     };
     for (const z of zones) {
       z.addEventListener("touchstart", onStart, { passive: true });
@@ -673,27 +715,29 @@
       return false;
     };
     drawerEl.addEventListener("touchstart", (e) => {
-      const wasOpenSettle = settleOpen;
-      clearSettle();
-      if (wasOpenSettle) {
-        drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; scrimBlur = "";
-        flushRefresh();
-      }
+      // 拖动中第二指落下（touchstart 先于 touchmove，先清掉 c 会让多指收口永远走不到）：按当前位置收口，别把面板冻在半路
+      if (c?.on) { endClose(); return; }
+      if (g?.on) { end(); return; }
+      cutSettle();
       c = null;
-      if (e.touches.length !== 1 || drawerEl.classList.contains("hidden") || (window.CCLayout && CCLayout.docked()) || OV.top()) return;
-      if (e.target.closest("textarea,input,select,.drawer-split") || String(getSelection() || "").length || hScrollableIn(e.target)) return;
+      // 正在收起（mo-shut）时不接管：停掉它的动画会让收起永远落不了地
+      if (e.touches.length !== 1 || drawerEl.classList.contains("hidden") || drawerEl.classList.contains("mo-shut") || dockedNow() || OV.top()) return;
+      const tgt = e.target?.nodeType === 3 ? e.target.parentElement : e.target;   // 文本节点没有 closest：归到父元素
+      if (!tgt || tgt.closest("textarea,input,select,.drawer-split") || String(getSelection() || "").length || hScrollableIn(tgt)) return;
       const p = e.touches[0];
       c = { x: p.clientX, y: p.clientY, on: false, w: 0, dx: 0, lastX: p.clientX, lastT: performance.now(), v: 0 };
     }, { passive: true });
     drawerEl.addEventListener("touchmove", (e) => {
       if (!c) return;
       if (e.touches.length !== 1) { if (c.on) endClose(); else c = null; return; }
+      if (dockedNow()) { const wasOn = c.on; c = null; if (wasOn) reset(); return; }
       const p = e.touches[0], dx = (c.x - p.clientX) * (rtl() ? -1 : 1), dy = p.clientY - c.y;   // dx > 0：往收起的方向推
       if (!c.on) {
         if (!e.cancelable) { c = null; return; }
-        if (dx * dx + dy * dy < 36) return;
-        if (!(dx > 0 && dx > Math.abs(dy) * 1.4)) { c = null; return; }
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (!(dx > 0 && dx >= Math.abs(dy))) { c = null; return; }
         c.on = true;
+        MO.stopJs?.(panel); MO.stopJs?.(drawerEl);   // 展开弹簧还没播完（约 0.6 秒）会压住行内 transform
         c.w = panel.getBoundingClientRect().width || 300;
         panel.style.animation = "none";               // 别让收起途中再播滑入动画
         panel.style.transition = drawerEl.style.transition = "none";
@@ -702,13 +746,14 @@
       const now = performance.now();
       c.v = ((c.lastX - p.clientX) * (rtl() ? -1 : 1)) / Math.max(1, now - c.lastT);
       c.lastX = p.clientX; c.lastT = now;
-      c.dx = Math.max(0, Math.min(c.w, dx - 6));
+      c.dx = Math.max(0, Math.min(c.w, dx - 8));
       panel.style.transform = `translateX(${(rtl() ? 1 : -1) * c.dx}px)`;
       scrim(1 - c.dx / c.w);
     }, { passive: false });
     const endClose = () => {
       const s = c; c = null;
       if (!s || !s.on) return;
+      if (dockedNow()) { reset(); return; }
       const shut = s.dx > s.w / 5 || s.v > 0.3;
       if (shut && MO.on()) { closeDrawer(true, true); return; }   // 从手指放开的位置接着滑出去，和点遮罩收起同一套
       panel.style.transition = "transform .18s ease";
@@ -716,7 +761,8 @@
       panel.style.transform = shut ? `translateX(${(rtl() ? 1 : -1) * s.w}px)` : "translateX(0)";
       scrim(shut ? 0 : 0.999);
       clearSettle();
-      settleTimer = setTimeout(() => { settleTimer = 0; settleOpen = false; if (shut) closeDrawer(true); else reset(); }, 190);
+      settleKind = shut ? "close" : "snap";
+      settleTimer = setTimeout(() => { settleTimer = 0; settleKind = ""; if (shut && !dockedNow()) closeDrawer(true); else reset(); }, 190);
     };
     drawerEl.addEventListener("touchend", endClose, { passive: true });
     drawerEl.addEventListener("touchcancel", endClose, { passive: true });

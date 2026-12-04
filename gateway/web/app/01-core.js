@@ -51,6 +51,28 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   });
 
   const $ = (id) => document.getElementById(id);
+  // 非首屏整页面板按需克隆挂载（<template id="tpl-tab-*">）：
+  // 冷启动不解析/不挂载隐藏页子 DOM，也不在首屏做它的 i18n 与事件绑定；首次打开该页时同步挂载、补齐翻译并运行一次绑定回调。
+  const PAGE_BINDERS = new Map(), PAGE_MOUNTED = new Set();
+  function onPageMount(name, fn) {
+    if (PAGE_MOUNTED.has(name)) { fn(); return; }
+    let list = PAGE_BINDERS.get(name);
+    if (!list) PAGE_BINDERS.set(name, (list = []));
+    list.push(fn);
+  }
+  function ensurePageMount(name) {
+    if (!name || PAGE_MOUNTED.has(name)) return true;
+    const host = $("tab-" + name), tpl = $("tpl-tab-" + name);
+    if (host && tpl && tpl.content) {
+      host.appendChild(tpl.content.cloneNode(true));
+      tpl.remove();
+      if (window.I18N && typeof I18N.apply === "function") I18N.apply(host);
+    }
+    PAGE_MOUNTED.add(name);
+    const list = PAGE_BINDERS.get(name);
+    if (list) { PAGE_BINDERS.delete(name); for (const fn of list) fn(); }
+    return true;
+  }
   // 复制到剪贴板：外壳的系统剪贴板优先（WebView 里 navigator.clipboard.writeText 常被拒，拒了还会变成顶栏的「界面脚本出错」），
   // 再试 Clipboard API，最后退回 execCommand。不抛错，结果是 true / false
   async function copyText(text) {
@@ -806,6 +828,8 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     let ln = (/^:(\d+)/.exec(line || "") || [])[1] || "";
     const rawP = p, h = /#L(\d+)(?:-L?\d+)?$/.exec(p);
     if (h) { p = p.slice(0, h.index); ln = ln || h[1]; }
+    // 其余页内锚点（plan.md#summary）不进 data-path：带着它 stat 会 404；文件名自己带 # 的（notes#1.md）不动（P2-11）
+    else { const f = /^(.*\/[^/]*\.[A-Za-z0-9]{1,8})#[^/#]*$/.exec(p); if (f) p = f[1]; }
     return `<a class="fpath" data-path="${p}" href="#" title="${t("在查看器中打开")}"${ln ? ` data-line="${ln}"` : ""}>${label || rawP + (line || "")}</a>`;
   };
   // 行内公式：$…$、\(…\)、行内的 $$…$$。先于转义从原文里抠出来（换成 \u0001N\u0001），代码片段里的不认。
@@ -853,6 +877,19 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     const mathPlain = (x) => String(x).replace(/\u0001(\d+)\u0001/g, (_, n) => esc(maths[n].raw));
     const mathRaw = (x) => String(x).replace(/\u0001(\d+)\u0001/g, (_, n) => maths[n].raw);
     const mathSpan = (m) => `<span class="math" data-tex="${esc(m.tex)}">${esc(m.raw)}</span>`;
+    // 相对链接 → { path（转义好的绝对路径）, line }；只在查看器给了 mdImg.local（按文档目录解析）时才认
+    const relMdPath = (u) => {
+      if (!mdImg || typeof mdImg.local !== "function") return null;
+      let s = String(u).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+      if (/^[a-z][a-z0-9+.-]*:/i.test(s) || /^[/\\#?]/.test(s) || /[\u0000-\u001f]/.test(s)) return null;
+      const i = s.search(/[?#]/), frag = i >= 0 ? s.slice(i) : "";
+      if (i >= 0) s = s.slice(0, i);
+      if (!s) return null;
+      const p = mdImg.local(s);
+      if (typeof p !== "string" || !/^\/[^/]/.test(p) || /["'<>&`\u0000-\u001f]/.test(p)) return null;
+      const ln = (/^#L(\d+)(?:-L?\d+)?$/.exec(frag) || [])[1];
+      return { path: esc(p), line: ln ? ":" + ln : "" };
+    };
     let out = esc(s)
       // 代码片段先于图片/链接占位：避免行内代码里的 `![alt](x.png)` 被当成真实图片，也避免 \u0000 占位符落进属性里破坏边界
       .replace(/`([^`\n]+)`/g, (_, c) => {
@@ -871,8 +908,11 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
       // 带空格/括号的路径用 Markdown 的尖括号写法：[说明](</sdcard/My Files/a.pdf>)
       .replace(/\[([^\]]+)\]\(&lt;(\/[^\n\u0000]*?)&gt;\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
       .replace(/\[([^\]]+)\]\((\/(?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
-      .replace(/\[([^\]]+)\]\(file:\/\/(\/(?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
+      .replace(/\[([^\]]+)\]\(file:\/\/(?:localhost)?(\/(?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (all, l, u) => { const p = fileUrlPath(mathPlain(u)); return p ? hold(pathLink(p, "", l)) : all; })
       .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (_, l, u) => hold(`<a class="weblink" href="${mathPlain(u)}" target="_blank" rel="noopener">${l}</a>`))
+      // 查看器里的本地 .md：相对链接（plan.md、./scratch/a.md）按文档目录解析成可点的本机路径（P2-11）；
+      // 带协议的（javascript: 等）、//主机、纯 #锚点 一概不认，只生成 data-path（href 恒为 #）
+      .replace(/\[([^\]]+)\]\(((?:[^()\s\u0000]|\([^()\s\u0000]*\))+)\)/g, (all, l, u) => { const p = relMdPath(mathRaw(u)); return p ? hold(pathLink(p.path, p.line, l)) : all; })
       // 裸网址也能点（本机开发服务 http://127.0.0.1:端口 最常见）；句末标点不算
       .replace(/https?:\/\/[^\s<>"'`）)】」，。；、\u0000]+/g, (u) => {
         // 结尾的 * 也不算：**http://…** 这种加粗包着的网址，不然 ** 会进链接、点开 404
@@ -881,7 +921,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
         return hold(`<a class="weblink" href="${h}" target="_blank" rel="noopener">${h}</a>`) + tail;
       })
       // 裸 file:///… 也认；句末标点、加粗的 * 不算（! ? 留着，文件名里可能有）；:行号 照 PATH_RE 显示在链接里
-      .replace(/(^|[\s(（:：,，、;'"`“*])file:\/\/(\/[^\s<>"'`）)】」，。；、\u0000]+)/g, (all, pre, u) => {
+      .replace(/(^|[\s(（:：,，、;'"`“*])file:\/\/(?:localhost)?(\/[^\s<>"'`）)】」，。；、\u0000]+)/g, (all, pre, u) => {
         const tail = (u.match(/[.,;:*]+$/) || [""])[0], body = u.slice(0, u.length - tail.length);
         const p = fileUrlPath(mathPlain(body));
         return p ? pre + hold(pathLink(p, (body.match(/:\d+(?::\d+)?$/) || [""])[0])) + tail : all;
@@ -1124,13 +1164,94 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     while ((at = text.indexOf("\n", at + 1)) >= 0) if (++lines > (streaming ? 40 : 160)) return false;
     return true;
   }
+  // 定稿长代码块（41~600 行、≤48000 字）交同源 Classic Worker 异步着色：
+  //   · 首帧立即可读可复制，不阻塞主线程滚动；
+  //   · 空闲 2s 或切会话自动 terminate，不在移动端常驻额外 V8 Isolate 内存；
+  //   · 超过 600 行保持素颜，防生成数万个 <span> 撑爆移动端 DOM 内存。
+  function codeWorkerEligible(text) {
+    if (text.length > 48000) return false;
+    let lines = 1, at = -1;
+    while ((at = text.indexOf("\n", at + 1)) >= 0) if (++lines > 600) return false;
+    return true;
+  }
+  const HL_WORKER_IDLE_MS = 2000;
+  let hlWorker = null, hlWorkerSeq = 0, hlWorkerIdle = 0, hlWorkerBroken = false;
+  const hlWorkerPending = new Map(), HL_NO_LANG = new Set();
+  function hlWorkerReset() {
+    if (hlWorkerIdle && typeof clearTimeout === "function") { clearTimeout(hlWorkerIdle); hlWorkerIdle = 0; }
+    if (hlWorker) {
+      const w = hlWorker; hlWorker = null;
+      w.onmessage = w.onerror = w.onmessageerror = null;
+      try { w.terminate(); } catch {}
+    }
+    for (const item of hlWorkerPending.values()) item.resolve(null);
+    hlWorkerPending.clear();
+  }
+  function hlWorkerArmIdle() {
+    if (hlWorkerIdle && typeof clearTimeout === "function") { clearTimeout(hlWorkerIdle); hlWorkerIdle = 0; }
+    if (hlWorker && !hlWorkerPending.size && typeof setTimeout === "function") {
+      hlWorkerIdle = setTimeout(() => { hlWorkerIdle = 0; if (!hlWorkerPending.size) hlWorkerReset(); }, HL_WORKER_IDLE_MS);
+    }
+  }
+  function hlWorkerRun(lang, text) {
+    if (hlWorkerBroken || typeof Worker !== "function" || !lang || HL_NO_LANG.has(lang)) return Promise.resolve(null);
+    if (typeof window !== "undefined" && window.hljs && typeof window.hljs.getLanguage === "function" && !window.hljs.getLanguage(lang)) {
+      if (HL_NO_LANG.size < 128) HL_NO_LANG.add(lang);
+      return Promise.resolve(null);
+    }
+    if (typeof HL_CACHE !== "undefined") {
+      const hit = HL_CACHE.get(lang + "\0" + text);
+      if (hit !== undefined) return Promise.resolve(hit);
+    }
+    return new Promise((resolve) => {
+      try {
+        if (!hlWorker) {
+          const w = hlWorker = new Worker("/vendor/hljs/hljs-worker.js");
+          w.onmessage = (e) => {
+            if (hlWorker !== w) return;
+            const d = e && e.data, item = d && hlWorkerPending.get(d.id);
+            if (!item) return;
+            hlWorkerPending.delete(d.id);
+            if (d.unknown && item.lang && HL_NO_LANG.size < 128) HL_NO_LANG.add(item.lang);
+            const html = typeof d.html === "string" ? d.html : null;
+            if (html != null && typeof hlPut === "function") hlPut(item.key, html);
+            item.resolve(html);
+            hlWorkerArmIdle();
+          };
+          w.onerror = (e) => { e?.preventDefault?.(); hlWorkerBroken = true; if (hlWorker === w) hlWorkerReset(); };
+          w.onmessageerror = () => { hlWorkerBroken = true; if (hlWorker === w) hlWorkerReset(); };
+        }
+        if (hlWorkerIdle && typeof clearTimeout === "function") { clearTimeout(hlWorkerIdle); hlWorkerIdle = 0; }
+        const id = ++hlWorkerSeq;
+        hlWorkerPending.set(id, { key: lang + "\0" + text, lang, resolve });
+        hlWorker.postMessage({ id, lang, text });
+      } catch {
+        hlWorkerBroken = true;
+        hlWorkerReset();
+        resolve(null);
+      }
+    });
+  }
   function enhanceMd(el, streaming = false) {
     if (!el || !el.querySelector) return;
     if (el.querySelector("code[data-lang]:not(.hl)")) {
-      const codes = [...el.querySelectorAll("code[data-lang]:not(.hl)")].filter((c) => {
-        if (codeHighlightable(c.textContent, streaming)) return true;
-        c.classList.add("hl"); return false;
-      });
+      const hasWorker = !streaming && !hlWorkerBroken && typeof Worker === "function";
+      const codes = [], workerCodes = [];
+      for (const c of el.querySelectorAll("code[data-lang]:not(.hl)")) {
+        const text = c.textContent;
+        if (streaming) {
+          if (codeHighlightable(text, true)) codes.push(c);
+          else c.classList.add("hl");
+        } else if (hasWorker) {
+          // ≤160 行沿用原版同步高亮（零先白后彩闪变）；仅 >160 行（原版完全不高亮的超长块）交给 Worker 异步着色
+          if (codeHighlightable(text, false)) codes.push(c);
+          else if (codeWorkerEligible(text)) { c.classList.add("hl"); workerCodes.push({ c, lang: c.dataset.lang, text }); }
+          else c.classList.add("hl");
+        } else {
+          if (codeHighlightable(text, false)) codes.push(c);
+          else c.classList.add("hl");
+        }
+      }
       if (codes.length) loadScript("/vendor/hljs/highlight.min.js").then(() => {
         // 只处理这次画出的节点，别让旧流式回调按小预算标掉最终正文。
         for (const c of codes) {
@@ -1143,6 +1264,24 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
           try { c.innerHTML = window.hljs.highlight(text, { language: lang, ignoreIllegals: true }).value; } catch {}
         }
       }).catch(() => {});
+      if (workerCodes.length) {
+        for (const { c, lang, text } of workerCodes) {
+          if (!lang || HL_NO_LANG.has(lang)) continue;
+          hlWorkerRun(lang, text).then((html) => {
+            if (c.isConnected === false || !el.contains(c) || c.textContent !== text) return;
+            if (html != null) { c.innerHTML = html; return; }
+            // Worker 加载失败时，对原同步预算内的块（≤160 行）回退主线程高亮，避免功能退化
+            if (hlWorkerBroken && codeHighlightable(text, false)) {
+              loadScript("/vendor/hljs/highlight.min.js").then(() => {
+                if (c.isConnected === false || !el.contains(c) || c.textContent !== text) return;
+                if (!window.hljs || !window.hljs.getLanguage(lang)) return;
+                if (typeof hlText === "function") { const v = hlText(window.hljs, lang, text); if (v != null) c.innerHTML = v; return; }
+                try { c.innerHTML = window.hljs.highlight(text, { language: lang, ignoreIllegals: true }).value; } catch {}
+              }).catch(() => {});
+            }
+          });
+        }
+      }
     }
     if (el.querySelector(".math:not(.k)")) {
       loadScript("/vendor/katex/katex.min.js", "/vendor/katex/katex.min.css").then(() => {
@@ -1156,7 +1295,17 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
 
   // ── 图片查看器 ────────────────────────────────────────────────────
   function openLightbox(path, opts = {}) {
-    const ro = !!(opts.readonly || /\/\.gemini\/antigravity-cli\/brain\//.test(String(path || "")));
+    // 先把连续斜杠、/./、/../ 折掉再认 brain/：…/.gemini//antigravity-cli/scratch/../brain/… 也算（P3-5）
+    const normPath = (p) => {
+      const s = String(p || ""), out = [];
+      for (const seg of s.split("/")) {
+        if (!seg || seg === ".") continue;
+        if (seg === "..") out.pop();
+        else out.push(seg);
+      }
+      return (s.startsWith("/") ? "/" : "") + out.join("/");
+    };
+    const ro = !!(opts.readonly || /\/\.gemini\/antigravity-cli\/brain\//.test(normPath(path)));
     $("lightbox-img").src = fileUrl(path);
     $("lightbox-cap").textContent = String(path || "").split("/").pop();
     lightboxEl.dataset.path = path;
