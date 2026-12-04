@@ -2446,3 +2446,5 @@
 2446	Commandes
 2447	Ce document est trop volumineux une fois décompressé. Passez en « Mise en page d'origine » pour le prévisualiser en PDF, ou ouvrez-le dans une application externe.
 2448	Aller au plus récent
+2449	Affichage de la conversation anormal
+2450	Rétablir

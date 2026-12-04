@@ -447,7 +447,8 @@
         // 记着的会话已经不在了（删掉了 / 清过数据）：当新会话处理，回到欢迎页，别挂一条让人摸不着头脑的提示
         view.pendNav = null;
         histEl.querySelector(".hist-loading")?.remove();
-        if (typeof draftSwap === "function") draftSwap(id, null);
+        if (typeof draftFallbackNew === "function") draftFallbackNew(id);
+        else if (typeof draftSwap === "function") draftSwap(id, null);
         view.sessionId = null;
         view.title = ""; paintTitle(); renderSessions();   // 标题、侧栏高亮也别还挂着那个会话（审查 #48 S08-04）
         // 会话已经没了：上下文用量、钉住的型号跟着清零，别带进新对话还跨重启保存（0.6.9 审计 196-本地状态.1）
@@ -490,7 +491,13 @@
       if (anchor) return landOnAnchor(page, gen, aObj);
       if (fwd) { stick = false; chatEl.scrollTop = 0; }   // 重连时接着原来那一段
       // 长会话不对整棵 #hist 跑 transform+opacity 动画：超过安卓 WebView 合成层纹理上限易触发白屏瓦片（known-issues #9）
-      else { scrollDown(true); if (!seenSessions.has(id) && histEl.scrollHeight <= (window.innerHeight || 900) * 4) MO.play(histEl, "mo-in-rise", 1400); }
+      else {
+        scrollDown(true);
+        if (!seenSessions.has(id) && histEl.scrollHeight <= (window.innerHeight || 900) * 4) MO.play(histEl, "mo-in-rise", 1400);
+        // 冷启动首次渲染出消息后 1.5s 做一次轻量可见性/高度自检（known-issues #9）
+        const expectedMsgs = page.querySelectorAll(".msg").length;
+        if (expectedMsgs > 0 && typeof scheduleColdBlankCheck === "function") scheduleColdBlankCheck(gen, expectedMsgs);
+      }
       seenSessions.add(id);
     } else {
       const h0 = chatEl.scrollHeight, t0 = chatEl.scrollTop;
@@ -1674,8 +1681,16 @@
     view.runIds.delete(runId);
     for (const [cid, rid] of view.cidRuns) if (rid === runId) { view.cidRuns.delete(cid); view.cids.delete(cid); }
     const rv = runViews.get(runId);
-    if (rv) { rv.timer?.stop(); rv.av?.remove(); runViews.delete(runId); }
-    for (const m of chatEl.querySelectorAll(`.msg[data-run="${CSS.escape(runId)}"]`)) m.remove();
+    if (rv) {
+      rv.timer?.stop();
+      if (rv.av?.msgEl && typeof dropCards === "function") dropCards(rv.av.msgEl);
+      rv.av?.remove();
+      runViews.delete(runId);
+    }
+    for (const m of chatEl.querySelectorAll(`.msg[data-run="${CSS.escape(runId)}"]`)) {
+      if (typeof dropCards === "function") dropCards(m);
+      m.remove();
+    }
     for (const [id, it] of PERMS) if (it.runId === runId) { it.el?.remove(); PERMS.delete(id); }
     if (srv.run?.id === runId) { srv.run = null; pickViewRun(); if (typeof syncCtxPhase === "function") syncCtxPhase(); }
     renderPermBar(); renderRunStrip(); renderQueue(); syncInterject();

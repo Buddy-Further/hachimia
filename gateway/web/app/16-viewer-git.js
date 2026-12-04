@@ -515,7 +515,7 @@
 
   const viewerEl = $("viewer");
   const VW = {
-    path: "", kind: "", size: 0, mode: "", text: "", mtime: 0, dirty: false,
+    path: "", kind: "", size: 0, mode: "", text: "", mtime: 0, dirty: false, readonly: false,
     pdf: null, pdfTask: null, pdfLayout: null, zoom: 1, wrap: localStorage.getItem("cc.vw.wrap") !== "0",
   };
   const VW_EDIT_MAX = 16 * 1024 * 1024;
@@ -523,8 +523,9 @@
   const VW_BIN_EXT = /\.(apk|apks|aab|xapk|zip|jar|aar|dex|class|so|o|a|ko|exe|dll|bin|img|iso|gz|tgz|xz|zst|bz2|7z|rar|tar|deb|rpm|db|sqlite3?|wasm|ttf|otf|woff2?|mp[34]|m4a|aac|flac|opus|ogg|wav|webm|mkv|mov|avi|png|jpe?g|gif|webp)$/i;   // 几百万字的长稿也要能开；预览分段渲染、字数增量统计
   const isMd = (p) => /\.(md|markdown|mdx)$/i.test(p);
   const isHtml = (p) => /\.html?$/i.test(p);
+  const vwReadOnly = () => !!(VW.readonly || VW.enc);
 
-  async function openViewer(path, kind, size, { filesOrigin = fsViewerOrigin(path), archive = null, line = 0 } = {}) {
+  async function openViewer(path, kind, size, { filesOrigin = fsViewerOrigin(path), archive = null, line = 0, readonly = false } = {}) {
     if (VW.dirty && !confirm(t("有未保存的修改，丢弃？"))) return;
     if (VW.dirty) draftClear();
     closeViewerSheet();
@@ -538,15 +539,15 @@
     vwMdStop();          // 换文件：上一份的分段预览 observer、行号栏状态都别再留着（FIND-026）
     gutStop();
     vwHtmlStop();
-    Object.assign(VW, { path, kind: kind || "other", size: size || 0, text: "", mtime: 0, dirty: false, saving: false, zoom: 1, git: null, gitInfo: "", gitMarks: null, plainMd: !!(line > 0 && isMd(path)), wb: null, sheets: null, ready: false, eol: "" });
+    Object.assign(VW, { path, kind: kind || "other", size: size || 0, text: "", mtime: 0, dirty: false, saving: false, zoom: 1, git: null, gitInfo: "", gitMarks: null, plainMd: !!(line > 0 && isMd(path)), wb: null, sheets: null, ready: false, eol: "", enc: "", readonly: !!readonly });
     Object.assign(VW, { filesOrigin, arc: archive, closing: false, mode: "", goLine: line > 0 ? Math.floor(line) : 0, hiLine: 0 });
     vwActs([]);    // 上一个文档的「保存」先撤掉：读取中点它会把空正文存进新文件（私下反馈 10-29）
     $("vw-name").textContent = path.split("/").pop();
     $("vw-name").title = path;
-    $("vw-info").textContent = fmtSize(VW.size);
+    $("vw-info").textContent = fmtSize(VW.size) + (VW.readonly ? " · " + t("只读") : "");
     MO.cancel(viewerEl); viewerEl.classList.remove("hidden"); window.CCLayout && CCLayout.raise("viewer");   // 被文件盖着时再开别的文件也要提上来（审查 UI05-001）
-    if (VW.kind === "text" && isHtml(path) && !VW.goLine && localStorage.getItem("cc.vw.htmlmode") !== "edit") return vwHtml();
-    if (VW.kind === "text") return vwLoadText(VW.goLine ? "edit" : isMd(path) ? (localStorage.getItem("cc.vw.mdmode") === "edit" ? "edit" : "md") : "edit");
+    if (VW.kind === "text" && isHtml(path) && !VW.readonly && !VW.goLine && localStorage.getItem("cc.vw.htmlmode") !== "edit") return vwHtml();
+    if (VW.kind === "text") return vwLoadText(VW.goLine ? "edit" : isMd(path) ? ((VW.readonly || localStorage.getItem("cc.vw.mdmode") !== "edit") ? "md" : "edit") : "edit");
     if (VW.kind === "image") return vwImage();
     if (VW.kind === "pdf") return vwPdf();
     if (VW.kind === "docx") return vwDocx();
@@ -574,8 +575,7 @@
     $("vw-body").innerHTML = `<div class="vw-empty">
       <div>${t("这种文件没有内置预览。")}</div>
       ${VW.size <= VW_EDIT_MAX && !VW_BIN_EXT.test(path) ? `<button class="btn ghost sm" data-a="astext">${t("当作文本打开")}</button>` : ""}
-      ${/\.apk$/i.test(path) && canShare() ? `<button class="btn sm" data-a="apk">${t("安装")}</button>` : ""}
-      <button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button></div>`;
+      ${VW.readonly ? "" : `${/\.apk$/i.test(path) && canShare() ? `<button class="btn sm" data-a="apk">${t("安装")}</button>` : ""}<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button>`}</div>`;
     $("vw-body").querySelector('[data-a="astext"]')?.addEventListener("click", () => { VW.kind = "text"; vwLoadText("edit"); });
   }
 
@@ -586,13 +586,13 @@
     const back = (VW.arc && VW.arc.path !== VW.path) ? [[t("返回压缩包"), "arcback"]] : [];
     $("vw-acts").innerHTML = back.concat(list, base).map(([l, a, on]) =>
       `<button class="btn ${on ? "" : "ghost"} sm" data-a="${a}">${esc(l)}</button>`).join("") +
-      `<button class="btn ghost sm vw-ico" data-a="share" title="${esc(t("分享"))}" aria-label="${esc(t("分享"))}">${shareIco()}</button>`;
+      (VW.readonly ? "" : `<button class="btn ghost sm vw-ico" data-a="share" title="${esc(t("分享"))}" aria-label="${esc(t("分享"))}">${shareIco()}</button>`);
   }
 
   // 预览不了 / 转换失败时正文里的「分享」按钮
   $("vw-body").addEventListener("click", (e) => {
-    if (e.target.closest('.vw-empty [data-a="share"]')) shareFile(VW.path);
-    if (e.target.closest('.vw-empty [data-a="apk"]')) vwInstallApk(VW.path);
+    if (e.target.closest('.vw-empty [data-a="share"]') && !VW.readonly) shareFile(VW.path);
+    if (e.target.closest('.vw-empty [data-a="apk"]') && !VW.readonly) vwInstallApk(VW.path);
   });
   // APK 的「安装」：应用先弹自己的确认框（应用名、包名、版本），点了允许才轮到系统的安装确认（Priv.java apk_install）
   async function vwInstallApk(p) {
@@ -609,18 +609,19 @@
       toast(t("已插入文件路径"));
       return closeViewer();
     }
-    if (a === "share") return shareFile(VW.path);
-    if (a === "pdftools") return openPdfToolbox([VW.path]);
-    if (a === "save") return vwSave(false);
-    if (a === "md") { VW.text = vwText(); if (isMd(VW.path)) localStorage.setItem("cc.vw.mdmode", "md"); return vwRenderText("md"); }
+    if (a === "share") { if (VW.readonly) return; return shareFile(VW.path); }
+    if (a === "pdftools") { if (VW.readonly) return; return openPdfToolbox([VW.path]); }
+    if (a === "save") { if (VW.readonly) return; return vwSave(false); }
+    if (a === "md") { VW.text = vwText(); if (isMd(VW.path) && !VW.readonly) localStorage.setItem("cc.vw.mdmode", "md"); return vwRenderText("md"); }
     if (a === "edit" && VW.mode === "html") {
       // 从预览切回源码：预览期间文件可能被 Claude 改过，重新读
-      localStorage.setItem("cc.vw.htmlmode", "edit");
+      if (!VW.readonly) localStorage.setItem("cc.vw.htmlmode", "edit");
       vwHtmlStop();
       return vwLoadText("edit");
     }
-    if (a === "edit") { if (isMd(VW.path) && VW.mode === "md") localStorage.setItem("cc.vw.mdmode", "edit"); return vwRenderText("edit"); }
+    if (a === "edit") { if (isMd(VW.path) && VW.mode === "md" && !VW.readonly) localStorage.setItem("cc.vw.mdmode", "edit"); return vwRenderText("edit"); }
     if (a === "html") {
+      if (VW.readonly) return;
       if (VW.dirty) {
         if (!confirm(t("预览显示的是磁盘上的文件。先保存你的修改再预览？"))) return;
         // 对比和源码都能发起保存；旧回执不能把用户后来打开的文档或版式切走。
@@ -653,7 +654,7 @@
       return;
     }
     if (a === "gitdiff") return vwShowDiff();
-    if (a === "aspdf") return vwOffice();
+    if (a === "aspdf") { if (VW.readonly) return; return vwOffice(); }
     if (a === "native") { closeViewerPdf(); return VW.kind === "docx" ? vwDocx() : vwSheet(); }
     if (a === "githist") return openGit(VW.path, { file: VW.git.rel, tab: "history" });
     if (a === "wrap") {
@@ -825,7 +826,7 @@
 
   /** 顶栏小字：大小 · git 状态 · 字数（md 编辑时） */
   function vwInfo() {
-    let s = fmtSize(VW.size) + (VW.enc ? " · " + VW.enc + " · " + t("只读") : "") + (VW.gitInfo || "");
+    let s = fmtSize(VW.size) + (VW.enc ? " · " + VW.enc + " · " + t("只读") : VW.readonly ? " · " + t("只读") : "") + (VW.gitInfo || "");
     if (VW.ed) {
       const w = VW.ed.words();
       s += " · " + (w == null ? t("统计字数…") : t("{n} 字", { n: w.toLocaleString() }));
@@ -888,7 +889,7 @@
       // 说“只能下载查看”却没有下载入口；给一个（195-C.10）
       $("vw-body").innerHTML = `<div class="vw-empty"><div>${t("文件太大（{size}），只能下载查看。", { size: fmtSize(VW.size) })}</div>
         <a class="btn ghost sm" href="${fileUrl(VW.path, true)}" download>⤓ ${t("下载")}</a>
-        <button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button></div>`;
+        ${VW.readonly ? "" : `<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button>`}</div>`;
       return;
     }
     $("vw-body").innerHTML = `<div class="vw-empty">${t("读取中…")}</div>`;
@@ -903,7 +904,7 @@
       if (gen !== VW.gen) return;
       // 二进制当文本解码会卡死界面（扩展名没认出来的也在这里拦）
       if (vwLooksBinary(bytes)) {
-        if (gen === VW.gen) { vwActs([]); $("vw-body").innerHTML = `<div class="vw-empty"><div>${t("二进制文件，不支持按文本打开。")}</div><button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button></div>`; }
+        if (gen === VW.gen) { vwActs([]); $("vw-body").innerHTML = `<div class="vw-empty"><div>${t("二进制文件，不支持按文本打开。")}</div>${VW.readonly ? "" : `<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button>`}</div>`; }
         return;
       }
       dec = vwDecode(bytes);
@@ -919,27 +920,28 @@
     VW.eol = lf && (dec.text.match(/\r\n/g) || []).length === lf ? "\r\n" : "";
     VW.mtime = mtime; VW.text = dec.text;
     VW.dirty = false;
-    const draft = await draftTake(gen);
+    const draft = VW.readonly ? null : await draftTake(gen);
     if (gen !== VW.gen) return;
     if (draft != null) { VW.text = draft; VW.dirty = true; mode = "edit"; }
     VW.ready = true;
+    vwInfo();
     vwRenderText(mode);
-    vwGitCheck();
+    if (!VW.readonly) vwGitCheck();
   }
 
   function vwRenderActs() {
     const acts = [];
-    if (isMd(VW.path)) acts.push(VW.mode === "md" ? [t("编辑"), "edit"] : [t("预览"), "md"]);
-    if (isHtml(VW.path)) {
+    if (isMd(VW.path)) acts.push(VW.mode === "md" ? [VW.readonly ? t("源码") : t("编辑"), "edit"] : [t("预览"), "md"]);
+    if (isHtml(VW.path) && !VW.readonly) {
       if (VW.mode === "html") { vwActs([[t("源码"), "edit"], [t("刷新"), "reload"], [VW.pv && VW.pv.blocked && !VW.pv.net ? t("联网") + " •" : t("联网"), "pvnet", !!(VW.pv && VW.pv.net)], [t("开发者工具"), "devtools", pvDevtools()], ...(pvDevtools() ? [[t("选取元素"), "pick", VW.picking]] : []), [t("在浏览器打开"), "openweb"]]); return; }
       acts.push([t("预览"), "html"]);
     }
     if (VW.mode === "edit") {
       if (!isMd(VW.path)) acts.push([t("换行"), "wrap", VW.wrap]);
-      acts.push([VW.dirty ? t("保存") + " •" : t("保存"), "save", VW.dirty]);
+      if (!VW.readonly) acts.push([VW.dirty ? t("保存") + " •" : t("保存"), "save", VW.dirty]);
     }
     // 在 git 仓库里：改过就给「对比」（和上次提交比，红删绿增），随时可看这个文件的历史
-    if (VW.git && VW.git.root) {
+    if (!VW.readonly && VW.git && VW.git.root) {
       if (VW.mode === "diff") acts.unshift([t("编辑"), "edit"]);
       else if (VW.git.kind) acts.push([t("对比"), "gitdiff"]);
       acts.push([t("历史"), "githist"]);
@@ -1272,18 +1274,22 @@
     gutStop();           // 行号栏的 observer / 行文本也一起放下，等新的编辑框建好再挂（FIND-026）
     VW.mgen = (VW.mgen || 0) + 1;
     VW.mode = mode;
-    if (mode === "edit" && isMd(VW.path) && !VW.plainMd && !VW.enc) { vwRenderActs(); return vwMdEditor(); }
+    const ro = vwReadOnly();
+    if (mode === "edit" && isMd(VW.path) && !VW.plainMd && !ro) { vwRenderActs(); return vwMdEditor(); }
     if (mode === "md") vwMdPreview(VW.text);
     else {
       $("vw-body").innerHTML = `<div class="vw-edwrap"><div class="vw-gut"><div class="vw-gut-in"></div></div><textarea id="vw-text" class="mono ${VW.wrap ? "" : "nowrap"}" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div>`;
       const ta = $("vw-text");
       ta.value = VW.text;
-      ta.readOnly = !!VW.enc;
+      ta.readOnly = ro;
       gutAttach(ta);
-      ta.addEventListener("input", () => { if (!VW.dirty) { VW.dirty = true; vwRenderActs(); } draftSave(); gutSchedule(); });
+      ta.addEventListener("input", () => {
+        if (vwReadOnly()) { ta.value = VW.text; return; }
+        if (!VW.dirty) { VW.dirty = true; vwRenderActs(); } draftSave(); gutSchedule();
+      });
       ta.addEventListener("keydown", (e) => {
-        if ((e.ctrlKey || e.metaKey) && String(e.key || "").toLowerCase() === "s") { e.preventDefault(); vwSave(false); }
-        else if (e.key === "Tab" && !e.ctrlKey && !e.altKey) { e.preventDefault(); document.execCommand("insertText", false, "\t"); }
+        if ((e.ctrlKey || e.metaKey) && String(e.key || "").toLowerCase() === "s") { e.preventDefault(); if (!vwReadOnly()) vwSave(false); }
+        else if (e.key === "Tab" && !e.ctrlKey && !e.altKey) { e.preventDefault(); if (!vwReadOnly()) document.execCommand("insertText", false, "\t"); }
       });
     }
     vwRenderActs();
@@ -1406,6 +1412,7 @@
   ];
   /** md 里的图片地址 → 能加载的地址（相对路径按这个文件所在目录算） */
   function mdImgSrc(u) {
+    u = String(u || "").replace(/^file:\/\/(?:localhost)?(?=\/)/i, "");
     if (/^(https?:|data:|blob:)/i.test(u)) return extImg(u) || u;   // 外链图默认先给按钮（01-core extImg）
     // 按段 decodeURIComponent：decodeURI 不解 %23 %3F（# ?），fig%23one.png 会被当成字面带百分号的文件名（审查 #50 S2-08）
     const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
@@ -1453,6 +1460,7 @@
   }
 
   async function vwSave(force) {
+    if (VW.readonly) return toast(t("只读"), true);
     // 还没读完（或读失败）就没有正文可存：存了就是拿空内容盖掉文件
     if (!VW.ready || !VW.mtime && VW.size) return toast(t("文件还没读完，等一下再保存"), true);
     if (VW.saving) return;
@@ -1518,7 +1526,7 @@
       box.querySelector('[data-a="img-retry"]').onclick = () => vwImage();
     });
     img.addEventListener("load", () => {
-      if (gen === VW.gen && img.isConnected) $("vw-info").textContent = `${img.naturalWidth}×${img.naturalHeight} · ${fmtSize(VW.size)}`;
+      if (gen === VW.gen && img.isConnected) $("vw-info").textContent = `${img.naturalWidth}×${img.naturalHeight} · ${fmtSize(VW.size)}${VW.readonly ? " · " + t("只读") : ""}`;
     });
     img.addEventListener("click", (e) => {
       // 放大时以点到的位置为中心

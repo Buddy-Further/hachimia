@@ -2446,3 +2446,5 @@
 2446	Perintah
 2447	Dokumen ini terlalu besar saat dibuka. Beralih ke "Tata letak asli" untuk pratinjau PDF, atau buka di aplikasi eksternal.
 2448	Lompat ke terbaru
+2449	Tampilan area pesan bermasalah
+2450	Pulihkan sekarang

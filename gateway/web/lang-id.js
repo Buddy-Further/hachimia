@@ -2449,4 +2449,6 @@ window.I18N_DICT["id"] = {
   "指令": "Perintah",
   "这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。": "Dokumen ini terlalu besar saat dibuka. Beralih ke \"Tata letak asli\" untuk pratinjau PDF, atau buka di aplikasi eksternal.",
   "回到最新": "Lompat ke terbaru",
+  "消息区显示异常": "Tampilan area pesan bermasalah",
+  "立即恢复": "Pulihkan sekarang",
 };

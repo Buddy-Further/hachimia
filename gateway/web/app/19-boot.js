@@ -308,12 +308,154 @@
     // 说明卡在 WebView 给这个文档的手势状态上，不在页面代码里。上面的 __touchLog 只被动记录，留着抓触发现场。
   })();
 
+  // ── 滚冻 / 空白自检取证闭环（known-issues #2 / #9）────────────────────
+  //  只采集非敏感几何/可见性/引擎版本字段，严禁记录会话号、标题、正文、路径或凭据。
+  const FZ_LOG_KEY = "cc.freezeLog", FZ_AT_KEY = "cc.unfrozeAt", FZ_DRAFT_KEY = "cc.draft", FZ_BLANK_TRIED_KEY = "cc.coldBlankTried";
+  function freezeUaVer() {
+    const m = /(?:Chrome|Chromium|EdgA|AppleWebKit)\/[0-9.]{1,24}/.exec((typeof navigator !== "undefined" && navigator.userAgent) || "");
+    return m ? m[0] : "";
+  }
+  /** 纯逻辑判断冷启动首屏渲染后消息区是否存在可见性/高度异常（便于无 DOM 单测） */
+  function inspectChatBlank(m) {
+    if (!m || !(m.expectedMsgs > 0)) return { abnormal: false, reason: "" };
+    if (!(m.vh >= 240)) return { abnormal: false, reason: "" };
+    if (!(m.msgCount > 0)) return { abnormal: true, reason: "empty_dom" };
+    if (m.hasLoading) return { abnormal: true, reason: "stuck_loading" };
+    if (m.chatH < 40) return { abnormal: true, reason: "chat_collapsed" };
+    if (m.histH < 8 && m.histScrollH < 8 && m.liveScrollH < 8) return { abnormal: true, reason: "hist_collapsed" };
+    if (m.chatVis === "hidden" || m.histVis === "hidden" || m.chatOp < 0.05 || m.histOp < 0.05) return { abnormal: true, reason: "invisible_layer" };
+    if (m.chatTop < -10 || m.chatTop > m.chatScrollH + 50) return { abnormal: true, reason: "scroll_oob" };
+    if (m.visCount === 0) return { abnormal: true, reason: "no_visible_msg" };
+    return { abnormal: false, reason: "" };
+  }
+  function measureChatBlank(expectedMsgs) {
+    const chatRect = chatEl.getBoundingClientRect();
+    const histRect = histEl.getBoundingClientRect();
+    const chatCs = getComputedStyle(chatEl);
+    const histCs = getComputedStyle(histEl);
+    const histMsgs = histEl.querySelectorAll(".msg");
+    const liveMsgs = liveEl.querySelectorAll(".msg");
+    const msgCount = histMsgs.length + liveMsgs.length;
+    // 首屏刚贴底：从尾往头扫，正常情况下第 1 条消息即落在视口内，O(1) 提前结束
+    let visCount = 0;
+    const hitVisible = (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const r = list[i].getBoundingClientRect();
+        if (r.height > 0 && r.bottom > chatRect.top + 1 && r.top < chatRect.bottom - 1) { visCount++; return true; }
+      }
+      return false;
+    };
+    if (chatRect.height > 0 && !hitVisible(liveEl.querySelectorAll(".msg, .note, #intr-card"))) hitVisible(histMsgs);
+    const vh = Math.round((window.visualViewport && window.visualViewport.height) || window.innerHeight || 0);
+    const vw = Math.round((window.visualViewport && window.visualViewport.width) || window.innerWidth || 0);
+    return {
+      expectedMsgs: Number(expectedMsgs) || 0,
+      msgCount,
+      hasLoading: !!histEl.querySelector(".hist-loading"),
+      vw,
+      vh,
+      dpr: Number(window.devicePixelRatio) || 1,
+      chatH: Math.round(chatEl.clientHeight || 0),
+      chatScrollH: Math.round(chatEl.scrollHeight || 0),
+      chatTop: Math.round(chatEl.scrollTop || 0),
+      histH: Math.round(histRect.height || 0),
+      histScrollH: Math.round(histEl.scrollHeight || 0),
+      liveScrollH: Math.round(liveEl.scrollHeight || 0),
+      chatVis: chatCs.visibility || "visible",
+      histVis: histCs.visibility || "visible",
+      chatOp: parseFloat(chatCs.opacity),
+      histOp: parseFloat(histCs.opacity),
+      visCount,
+      bootMs: Math.round(performance.now()),
+      uaVer: freezeUaVer(),
+    };
+  }
+  function recordFreezeLog(why, diag) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(FZ_LOG_KEY) || "[]");
+      const arr = Array.isArray(parsed) ? parsed : [];
+      const entry = { at: new Date().toISOString(), why, touch: (window.__touchLog || []).slice(-40) };
+      if (diag && typeof diag === "object") entry.diag = diag;
+      arr.push(entry);
+      localStorage.setItem(FZ_LOG_KEY, JSON.stringify(arr.slice(-5)));
+      // keepalive：紧接着可能跨站跳走，普通请求会被掐掉
+      fetch("/api/freeze", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(entry) }).catch(() => {});
+      return entry;
+    } catch { return null; }
+  }
+  /** 打包诊断前 / 启动补传：把 localStorage["cc.freezeLog"] 合并落盘到网关 ccapp-freeze-log.json，失败不阻塞主流程 */
+  async function syncFreezeLog() {
+    try {
+      const raw = localStorage.getItem(FZ_LOG_KEY);
+      if (!raw) return false;
+      const entries = JSON.parse(raw);
+      if (!Array.isArray(entries) || !entries.length) return false;
+      await api("/api/freeze", {
+        method: "POST",
+        timeout: 2000,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entries: entries.slice(-5) }),
+      });
+      return true;
+    } catch { return false; }
+  }
+  let coldBlankArmed = true;
+  /** 冷启动首屏历史渲染完成后 1.5s 轻量自检（known-issues #9）：先无感自愈，仍异常再按防循环冷却自动恢复或提示 */
+  function scheduleColdBlankCheck(gen, expectedMsgs) {
+    if (!coldBlankArmed || !(expectedMsgs > 0)) return;
+    coldBlankArmed = false;
+    const canInspect = () => (
+      gen === view.gen && !!view.sessionId && !!view.histOk && !view.loading
+      && !document.hidden && !curPage
+      && $("pages").classList.contains("hidden") && $("set-ov").classList.contains("hidden")
+      && !document.documentElement.classList.contains("wel")
+    );
+    setTimeout(() => {
+      if (!canInspect()) return;
+      const m1 = measureChatBlank(expectedMsgs);
+      const r1 = inspectChatBlank(m1);
+      if (!r1.abnormal) return;
+      // 1) 无感本地自愈：清可能卡住的入场动画与内联样式，重新贴底
+      try {
+        if (typeof MO !== "undefined" && MO.cancel) MO.cancel(histEl);
+        histEl.style.opacity = "";
+        histEl.style.transform = "";
+        scrollDown(true);
+      } catch {}
+      // 2) 300ms 后复检：已恢复只静默记取证；仍异常则最多自动跨站恢复一次，否则弹操作提示防循环
+      setTimeout(() => {
+        if (!canInspect()) return;
+        const m2 = measureChatBlank(expectedMsgs);
+        const r2 = inspectChatBlank(m2);
+        if (!r2.abnormal) {
+          recordFreezeLog("cold_blank_healed", Object.assign({ reason: r1.reason }, m1));
+          return;
+        }
+        const diag = Object.assign({ reason: r2.reason }, m2);
+        const now = Date.now();
+        let last = 0, tried = false;
+        try {
+          last = Number(sessionStorage.getItem(FZ_AT_KEY)) || 0;
+          tried = sessionStorage.getItem(FZ_BLANK_TRIED_KEY) === "1";
+        } catch {}
+        if (window.CCApp && window.CCApp.unfreeze && !tried && now - last >= 60000) {
+          try { sessionStorage.setItem(FZ_BLANK_TRIED_KEY, "1"); } catch {}
+          window.__ccUnfreeze("cold_blank", diag);
+        } else {
+          recordFreezeLog("cold_blank_prompt", diag);
+          toastAct(t("消息区显示异常"), t("立即恢复"), () => window.__ccUnfreeze("cold_blank", diag));
+        }
+      }, 300);
+    }, 1500);
+  }
+
   // ── 滚动冻结脱困（自动 + 顶栏雪花按钮）──────────────────────────────
   //  冻住时页面救不了自己：跨站跳转会被壳当外链拦掉，只能请壳（CCApp.unfreeze）跳一次别的站点（localhost:9，见 MainActivity.bounce）再回来。
   //  会话 id 本来就在 localStorage；输入框草稿先放 sessionStorage，回来再填上。
-  //  每次脱困都在 localStorage["cc.freezeLog"] 留最近 5 次现场（含触摸日志尾巴），以后找触发条件用。
+  //  每次脱困都在 localStorage["cc.freezeLog"] 留最近 5 次现场（含触摸日志尾巴），并同步给网关纳入诊断包。
   (() => {
-    const FZ_LOG = "cc.freezeLog", FZ_AT = "cc.unfrozeAt", FZ_DRAFT = "cc.draft";
+    const FZ_AT = FZ_AT_KEY, FZ_DRAFT = FZ_DRAFT_KEY;
     try {
       const d = sessionStorage.getItem(FZ_DRAFT);
       sessionStorage.removeItem(FZ_DRAFT);
@@ -321,16 +463,12 @@
     } catch {}
     // 普通的重新载入（切语言、换执行方式、刷新状态）也一样：页面卸掉前把没发的草稿记下（审查 #49 待确认-3）
     addEventListener("pagehide", () => { try { draftPersist(); if (inputEl.value) sessionStorage.setItem(FZ_DRAFT, inputEl.value); } catch {} });
-    function unfreeze(why) {
+    function unfreeze(why, diag) {
       try {
-        const log = JSON.parse(localStorage.getItem(FZ_LOG) || "[]");
-        log.push({ at: new Date().toISOString(), why, touch: (window.__touchLog || []).slice(-40) });
-        localStorage.setItem(FZ_LOG, JSON.stringify(log.slice(-5)));
+        const snap = diag && typeof diag === "object" ? diag : (() => { try { return measureChatBlank(0); } catch { return null; } })();
+        recordFreezeLog(why, snap);
         if (inputEl.value) sessionStorage.setItem(FZ_DRAFT, inputEl.value);
         sessionStorage.setItem(FZ_AT, String(Date.now()));
-        // keepalive：紧接着就跳走了，普通请求会被掐掉
-        fetch("/api/freeze", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ why, touch: log[log.length - 1].touch }) }).catch(() => {});
       } catch {}
       if (window.CCApp && window.CCApp.unfreeze) { toast(t("正在重载界面…")); window.CCApp.unfreeze(); }
       else toast(t("当前应用版本不支持自动恢复，请更新应用或重启网关"), true);
@@ -430,19 +568,33 @@
     };
     let g = null;
     // 遮罩跟着手指由浅到深（只改 #drawer 的底色，别动 opacity —— 那会让侧栏本身也半透明）
-    // 毛玻璃也跟着手指由无到有（原来拖动时关着、松手才一下打开，背景「突然一虚」—— 群友 10-27）
+    // 模糊半径按 4 档量化：每帧改 backdrop-filter 会让 WebView 每帧重新模糊整屏，量化后一次拖动只换几次
+    let scrimBlur = "";
     const scrim = (k) => {
       drawerEl.style.background = `color-mix(in srgb, var(--scrim) ${Math.round(k * 100)}%, transparent)`;
-      drawerEl.style.backdropFilter = k >= 1 ? "" : `blur(${(2 * k).toFixed(2)}px)`;
+      const b = k >= 1 ? "" : `blur(${Math.round(k * 4) / 2}px)`;
+      if (b !== scrimBlur || drawerEl.style.backdropFilter !== b) { scrimBlur = b; drawerEl.style.backdropFilter = b; }
     };
     let settleTimer = 0;
-    const reset = () => { clearTimeout(settleTimer); settleTimer = 0; panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; };
+    let settleOpen = false, needRefresh = false;
+    const clearSettle = () => { clearTimeout(settleTimer); settleTimer = 0; settleOpen = false; };
+    const flushRefresh = () => {
+      if (!needRefresh) return;
+      needRefresh = false;
+      if (!drawerEl.classList.contains("hidden") && !drawerEl.classList.contains("mo-shut") && typeof refreshDrawerData === "function") {
+        refreshDrawerData();
+      }
+    };
+    const reset = () => { clearSettle(); panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; scrimBlur = ""; };
+    drawerEl._gestureReset = () => { if (!g?.on) { needRefresh = false; panel.style.animation = ""; reset(); } };
     // 手势开出来的侧栏把滑入动画关了（不然展开后再播一遍）；收起时还原，下次点菜单键照常有动画
-    new MutationObserver(() => { if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); } })
-      .observe(drawerEl, { attributes: true, attributeFilter: ["class"] });
+    new MutationObserver(() => {
+      if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); needRefresh = false; }
+      else if (drawerEl.classList.contains("mo-shut")) { clearSettle(); needRefresh = false; }
+    }).observe(drawerEl, { attributes: true, attributeFilter: ["class"] });
     const zones = [chatEl, $("composer"), $("wl-below")].filter(Boolean);
     const onStart = (e) => {
-      clearTimeout(settleTimer); settleTimer = 0;
+      clearSettle();
       g = null;
       if (e.touches.length !== 1 || !drawerEl.classList.contains("hidden") || !$("pages").classList.contains("hidden")) return;
       if ((window.CCLayout && CCLayout.docked()) || OV.top() || document.querySelector("#sheet:not(.hidden), #popup:not(.hidden)")) return;
@@ -453,11 +605,15 @@
       g = { x: p.clientX, y: p.clientY, t: performance.now(), on: false, w: 0, dx: 0, lastX: p.clientX, lastT: performance.now(), v: 0 };
     };
     const onMove = (e) => {
-      if (!g || e.touches.length !== 1) { g = null; return; }
+      if (!g) return;
+      if (e.touches.length !== 1) { if (g.on) end(); else g = null; return; }
       const p = e.touches[0], dx = (p.clientX - g.x) * (rtl() ? -1 : 1), dy = p.clientY - g.y;
       if (!g.on) {
-        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-        if (!(dx > 0 && dx >= Math.abs(dy))) { g = null; return; }
+        // 系统已经启动原生滚动（!cancelable）时绝不接管侧栏，避免一边滚消息一边拉侧栏引发全屏模糊掉帧
+        if (!e.cancelable) { g = null; return; }
+        // 用 6px 欧氏死区抢在系统 8px touchSlop 之前决断，并收紧横向主导比例防斜上滑误触
+        if (dx * dx + dy * dy < 36) return;
+        if (!(dx > 0 && dx > Math.abs(dy) * 1.4)) { g = null; return; }
         g.on = true;
         // 三栏宽屏收起时：横滑同样回到常驻侧栏，和菜单键一致（不拉出盖在对话上的抽屉）
         if (window.CCLayout && CCLayout.expand && CCLayout.tier() >= 3) { g = null; CCLayout.expand(); return; }
@@ -465,15 +621,16 @@
         panel.style.transition = drawerEl.style.transition = "none";
         panel.style.transform = rtl() ? "translateX(100%)" : "translateX(-100%)";   // 先藏在屏外再显示，别闪一下全开
         scrim(0);
-        openDrawer();
+        needRefresh = true;
+        openDrawer(null, null, { deferRefresh: true });
         g.w = panel.getBoundingClientRect().width || 300;
         panel.style.transition = drawerEl.style.transition = "none";
       }
-      if (e.cancelable) e.preventDefault();      // 系统已经开始滚了就拦不住，照样跟手
+      if (e.cancelable) e.preventDefault();
       const now = performance.now();
       g.v = ((p.clientX - g.lastX) * (rtl() ? -1 : 1)) / Math.max(1, now - g.lastT);
       g.lastX = p.clientX; g.lastT = now;
-      g.dx = Math.max(0, Math.min(g.w, dx - 8));
+      g.dx = Math.max(0, Math.min(g.w, dx - 6));
       const k = g.dx / g.w;
       panel.style.transform = `translateX(${(rtl() ? 1 : -1) * (g.w - g.dx)}px)`;
       scrim(k);
@@ -482,6 +639,7 @@
       const s = g; g = null;
       if (!s || !s.on) return;
       const open = s.dx > s.w / 5 || s.v > 0.3;
+      if (!open) needRefresh = false;
       if (!open && MO.on()) { closeDrawer(true, true); return; }   // 没拉够：从手指那里缩回去，走统一的收起
       drawerEl.style.transition = "background-color .18s ease";
       if (open && MO.on()) {
@@ -494,8 +652,9 @@
         panel.style.transform = open ? "translateX(0)" : `translateX(${(rtl() ? 1 : -1) * s.w}px)`;
       }
       scrim(open ? 0.999 : 0);
-      clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => { settleTimer = 0; if (open) reset(); else closeDrawer(true); }, 190);
+      clearSettle();
+      settleOpen = open;
+      settleTimer = setTimeout(() => { settleTimer = 0; settleOpen = false; if (open) { reset(); flushRefresh(); } else closeDrawer(true); }, 190);
     };
     for (const z of zones) {
       z.addEventListener("touchstart", onStart, { passive: true });
@@ -514,7 +673,12 @@
       return false;
     };
     drawerEl.addEventListener("touchstart", (e) => {
-      clearTimeout(settleTimer); settleTimer = 0;
+      const wasOpenSettle = settleOpen;
+      clearSettle();
+      if (wasOpenSettle) {
+        drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; scrimBlur = "";
+        flushRefresh();
+      }
       c = null;
       if (e.touches.length !== 1 || drawerEl.classList.contains("hidden") || (window.CCLayout && CCLayout.docked()) || OV.top()) return;
       if (e.target.closest("textarea,input,select,.drawer-split") || String(getSelection() || "").length || hScrollableIn(e.target)) return;
@@ -522,21 +686,23 @@
       c = { x: p.clientX, y: p.clientY, on: false, w: 0, dx: 0, lastX: p.clientX, lastT: performance.now(), v: 0 };
     }, { passive: true });
     drawerEl.addEventListener("touchmove", (e) => {
-      if (!c || e.touches.length !== 1) { c = null; return; }
+      if (!c) return;
+      if (e.touches.length !== 1) { if (c.on) endClose(); else c = null; return; }
       const p = e.touches[0], dx = (c.x - p.clientX) * (rtl() ? -1 : 1), dy = p.clientY - c.y;   // dx > 0：往收起的方向推
       if (!c.on) {
-        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-        if (!(dx > 0 && dx >= Math.abs(dy))) { c = null; return; }
+        if (!e.cancelable) { c = null; return; }
+        if (dx * dx + dy * dy < 36) return;
+        if (!(dx > 0 && dx > Math.abs(dy) * 1.4)) { c = null; return; }
         c.on = true;
         c.w = panel.getBoundingClientRect().width || 300;
         panel.style.animation = "none";               // 别让收起途中再播滑入动画
         panel.style.transition = drawerEl.style.transition = "none";
       }
-      if (e.cancelable) e.preventDefault();      // 系统已经开始滚了就拦不住，照样跟手
+      if (e.cancelable) e.preventDefault();
       const now = performance.now();
       c.v = ((c.lastX - p.clientX) * (rtl() ? -1 : 1)) / Math.max(1, now - c.lastT);
       c.lastX = p.clientX; c.lastT = now;
-      c.dx = Math.max(0, Math.min(c.w, dx - 8));
+      c.dx = Math.max(0, Math.min(c.w, dx - 6));
       panel.style.transform = `translateX(${(rtl() ? 1 : -1) * c.dx}px)`;
       scrim(1 - c.dx / c.w);
     }, { passive: false });
@@ -549,8 +715,8 @@
       drawerEl.style.transition = "background-color .18s ease";
       panel.style.transform = shut ? `translateX(${(rtl() ? 1 : -1) * s.w}px)` : "translateX(0)";
       scrim(shut ? 0 : 0.999);
-      clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => { settleTimer = 0; if (shut) closeDrawer(true); else reset(); }, 190);
+      clearSettle();
+      settleTimer = setTimeout(() => { settleTimer = 0; settleOpen = false; if (shut) closeDrawer(true); else reset(); }, 190);
     };
     drawerEl.addEventListener("touchend", endClose, { passive: true });
     drawerEl.addEventListener("touchcancel", endClose, { passive: true });
@@ -621,6 +787,7 @@
     }, 4000);
     ensureSettings(3);
     uiSync(); loadFonts();               // 界面定制（ccapp-ui.json）、导入字体的清单，各和本地缓存对一下（换过机、清过缓存时补回来）
+    syncFreezeLog().catch(() => {});     // 若本地留有未落盘的脱困/空白现场，低优先级补同步给网关，供诊断 zip 直接收走
     updateCtx(state.ctxUsed, state.ctxTotal);   // 别把恢复回来的用量抹成 0
     // 后台时不轮询（#56），切回前台补一次
     let statusMissed = false;

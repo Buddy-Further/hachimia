@@ -2446,3 +2446,5 @@
 2446	Comandos
 2447	Este documento es demasiado grande al expandirse. Cambia a «Diseño original» para verlo en PDF o ábrelo en una aplicación externa.
 2448	Ir a lo más reciente
+2449	El área de mensajes no se muestra bien
+2450	Recuperar ahora

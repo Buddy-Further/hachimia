@@ -130,8 +130,8 @@ test("结果里的绝对路径可点，带行号的记进 data-line；查看器�
   assert.ok(!linkPaths("x".repeat(60001) + " /a/b.js").includes("<a "), "太长的结果不处理");
   // 点击：对话区委托把行号带给查看器，文本编辑器按行号栏量好的位置滚过去，不 focus
   assert.match(core, /openPath\(a\.dataset\.path, \+a\.dataset\.line \|\| 0\)/);
-  assert.match(core, /openViewer\(r\.path, r\.kind, r\.size, line > 0 \? \{ line \} : undefined\)/);
-  assert.match(viewer, /archive = null, line = 0 \} = \{\}\)/);
+  assert.match(core, /if \(line > 0\) vwOpts\.line = line;[\s\S]*?openViewer\(r\.path, r\.kind, r\.size, Object\.keys\(vwOpts\)\.length \? vwOpts : undefined\)/);
+  assert.match(viewer, /archive = null, line = 0, readonly = false \} = \{\}\)/);
   assert.match(viewer, /plainMd: !!\(line > 0 && isMd\(path\)\)/);
   assert.match(viewer, /goLine: line > 0 \? Math\.floor\(line\) : 0, hiLine: 0/);
   assert.match(viewer, /VW\.goLine \? "edit" :/);

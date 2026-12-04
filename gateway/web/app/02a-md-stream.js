@@ -15,7 +15,7 @@
     // 围栏开闭的判据必须与 renderMdLines 一致（BUG-UIFS-003）：开块允许带 info string（```js）；
     // 块里只有不带 info 的围栏才是收尾，否则代码里以 ``` 开头的一行（如 ```js）会被当成收尾，
     // 切段器在代码块中间冻一段，收尾时 tail 又从代码内容中间开始渲染，排版就跟一次性渲染对不上了。
-    const scan = /^[ \t]*```[^\n]*$|^[ \t]*(\$\$|\\\[|\\\])\s*$/gm;
+    const scan = /^[ \t]*```[^\n]*$|^[ \t]*(\$\$|\\\[|\\\])[ \t]*$/gm;
     scan.lastIndex = from;   // from 只会落在代码块外的空行处，从这里起状态一定是「没开块」
     let open = null, regionStart = from, best = -1, m;
     // 列表中间的空行不切：切开后前后两段各自渲染，子项就接不回父项下面了（嵌套列表，见 renderMdLines）。
@@ -38,10 +38,10 @@
       if (/^[ \t]*```/.test(line)) {
         if (open === "math") continue;                       // 公式块里的 ``` 是内容
         if (open === "code") {
-          if (/^\s*```\s*$/.test(line)) { open = null; regionStart = m.index + line.length; }
+          if (/^[ \t]*```[ \t]*$/.test(line)) { open = null; regionStart = m.index + line.length; }
           continue;                                          // 带 info 的 ```（```js）是代码内容
         }
-        if (/^\s*```\s*([^\s`]*)(?:\s+.*)?$/.test(line)) { consider(regionStart, m.index); open = "code"; }
+        if (/^[ \t]*```[ \t]*([^\s`]*)(?:[ \t]+.*)?$/.test(line)) { consider(regionStart, m.index); open = "code"; }
         continue;
       }
       const tok = m[1];
@@ -101,14 +101,14 @@
   }
   /** 末尾是不是停在没收尾的代码块里（判据同 safeSplit / renderMdLines） */
   function fenceOpen(s) {
-    const scan = /^[ \t]*```[^\n]*$|^[ \t]*(\$\$|\\\[|\\\])\s*$/gm;
+    const scan = /^[ \t]*```[^\n]*$|^[ \t]*(\$\$|\\\[|\\\])[ \t]*$/gm;
     let open = null, m;
     while ((m = scan.exec(s))) {
       const line = m[0];
       if (/^[ \t]*```/.test(line)) {
         if (open === "math") continue;
-        if (open === "code") { if (/^\s*```\s*$/.test(line)) open = null; continue; }
-        if (/^\s*```\s*([^\s`]*)(?:\s+.*)?$/.test(line)) open = "code";
+        if (open === "code") { if (/^[ \t]*```[ \t]*$/.test(line)) open = null; continue; }
+        if (/^[ \t]*```[ \t]*([^\s`]*)(?:[ \t]+.*)?$/.test(line)) open = "code";
         continue;
       }
       if (open === "code") continue;
@@ -176,12 +176,13 @@
     return openHl.v;
   }
   function quickEnhance(el, openLast) {
+    el._openLast = !!openLast;
     // 没收尾的代码块一定是 tail 的最后一个子节点：新换上来的就接成「原地更新」，之后由 syncCode 接着改
     const w = openLast ? el.lastElementChild : null;
     if (w && !w._live && w.classList.contains("code-wrap")) liveCode(w);
     if (el.querySelector("code[data-lang]:not(.hlq)")) {
       const H = window.hljs;
-      if (!H) loadScript("/vendor/hljs/highlight.min.js").then(() => { if (el.isConnected) quickEnhance(el, openLast); }).catch(() => {});
+      if (!H) loadScript("/vendor/hljs/highlight.min.js").then(() => { if (el.isConnected) quickEnhance(el, el._openLast); }).catch(() => {});
       else {
         for (const c of el.querySelectorAll("code[data-lang]:not(.hlq)")) {
           c.classList.add("hlq");
@@ -194,7 +195,7 @@
     }
     if (el.querySelector(".math:not(.k)")) {
       const K = window.katex;
-      if (!K) loadScript("/vendor/katex/katex.min.js", "/vendor/katex/katex.min.css").then(() => { if (el.isConnected) quickEnhance(el, openLast); }).catch(() => {});
+      if (!K) loadScript("/vendor/katex/katex.min.js", "/vendor/katex/katex.min.css").then(() => { if (el.isConnected) quickEnhance(el, el._openLast); }).catch(() => {});
       else for (const m of el.querySelectorAll(".math:not(.k)")) {
         m.classList.add("k");
         const d = m.classList.contains("math-d"), k = (d ? "$D\0" : "$I\0") + m.dataset.tex;

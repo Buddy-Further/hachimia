@@ -54,8 +54,8 @@
   const vwLoading = (msg) => { $("vw-body").innerHTML = `<div class="vw-empty">${msg || t("读取中…")}</div>`; };
   function vwFail(msg, withPdf) {
     $("vw-body").innerHTML = `<div class="vw-empty"><div>${esc(msg)}</div>
-      ${withPdf ? `<button class="btn ghost sm" data-a="aspdf">${t("用 LibreOffice 转成 PDF 看")}</button>` : ""}
-      <button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button></div>`;
+      ${withPdf && !VW.readonly ? `<button class="btn ghost sm" data-a="aspdf">${t("用 LibreOffice 转成 PDF 看")}</button>` : ""}
+      ${VW.readonly ? "" : `<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button>`}</div>`;
     $("vw-body").querySelector('[data-a="aspdf"]')?.addEventListener("click", () => vwOffice());
   }
 
@@ -137,7 +137,7 @@
 
   async function vwDocx() {
     const still = vwTake();
-    vwActs([[t("原版式"), "aspdf"]]);
+    vwActs(VW.readonly ? [] : [[t("原版式"), "aspdf"]]);
     vwLoading();
     let s, r;
     try {
@@ -175,7 +175,7 @@
       if (to) to.scrollIntoView({ block: "start" });
     });
     const words = ($("vw-body").textContent || "").replace(/\s+/g, "").length;
-    $("vw-info").textContent = `${fmtSize(VW.size)} · ${t("{n} 字", { n: words.toLocaleString() })}`;
+    $("vw-info").textContent = `${fmtSize(VW.size)}${VW.readonly ? " · " + t("只读") : ""} · ${t("{n} 字", { n: words.toLocaleString() })}`;
   }
 
   // zipExpandsTooMuch / SheetJS / 替格与合并处理均在 Worker；页面只收有界分页。
@@ -229,7 +229,7 @@
   }
   async function vwSheet() {
     const still = vwTake();
-    vwActs([[t("原版式"), "aspdf"]]);
+    vwActs(VW.readonly ? [] : [[t("原版式"), "aspdf"]]);
     vwLoading();
     let s;
     try {
@@ -308,7 +308,7 @@
         if (first) {
           wrap.innerHTML = `<table class="vw-grid">${r.header}<tbody>${r.html}</tbody></table>${moreHtml()}${r.cut ? `<div class="vw-cut tiny">${t("表太大，只显示了前 {r} 行、{c} 列；完整内容请用「原版式」或下载后用别的应用看", { r: r.rows, c: r.cols })}</div>` : ""}`;
           wrap.scrollTop = 0; wrap.scrollLeft = 0;
-          $("vw-info").textContent = `${fmtSize(VW.size)} · ${VW.sheets[i]} · ${r.range}`;
+          $("vw-info").textContent = `${fmtSize(VW.size)}${VW.readonly ? " · " + t("只读") : ""} · ${VW.sheets[i]} · ${r.range}`;
         } else {
           wrap.querySelector(".vw-grid tbody").insertAdjacentHTML("beforeend", r.html);
           if (r.done) more?.remove(); else if (more) { more.textContent = moreLabel(); more.disabled = false; }
@@ -340,7 +340,7 @@
     $("vw-body").innerHTML = `<div class="vw-empty">
       <div>${t("看这类文件要先装 LibreOffice（下载约 190 MB，装好约 830 MB）。装一次，以后 PPT、Word、Excel 都能直接看。")}</div>
       <button class="btn sm" data-a="lo-install">${t("安装 LibreOffice")}</button>
-      <button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button></div>`;
+      ${VW.readonly ? "" : `<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button>`}</div>`;
     $("vw-body").querySelector('[data-a="lo-install"]').addEventListener("click", vwOfficeInstall);
     api("/api/office/info").then((j) => { if (still() && j.install && j.install.running) vwOfficeInstall(); }).catch(() => {});
   }
@@ -380,7 +380,7 @@
   async function vwPdf(url, extra) {
     const still = vwTake(), src = url || fileUrl(VW.path);
     closeViewerPdf();
-    vwActs([["−", "zoom-"], ["+", "zoom+"]].concat(extra || [], !url ? [[t("PDF 工具箱"), "pdftools"]] : []));
+    vwActs([["−", "zoom-"], ["+", "zoom+"]].concat(extra || [], !url && !VW.readonly ? [[t("PDF 工具箱"), "pdftools"]] : []));
     vwLoading();
     let doc, p1;
     try {

@@ -1155,11 +1155,16 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   }
 
   // ── 图片查看器 ────────────────────────────────────────────────────
-  function openLightbox(path) {
+  function openLightbox(path, opts = {}) {
+    const ro = !!(opts.readonly || /\/\.gemini\/antigravity-cli\/brain\//.test(String(path || "")));
     $("lightbox-img").src = fileUrl(path);
-    $("lightbox-cap").textContent = path.split("/").pop();
+    $("lightbox-cap").textContent = String(path || "").split("/").pop();
     lightboxEl.dataset.path = path;
-    $("lightbox-dl").innerHTML = shareIco() + esc(t("分享"));
+    const dl = $("lightbox-dl");
+    if (dl) {
+      dl.classList.toggle("hidden", ro);
+      if (!ro) dl.innerHTML = shareIco() + esc(t("分享"));
+    }
     MO.cancel(lightboxEl); lightboxEl.classList.remove("hidden");
   }
   function closeLightbox() {
@@ -1173,7 +1178,8 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   }
   lightboxEl.addEventListener("click", (e) => {
     if (e.target === lightboxEl || e.target.id === "lightbox-close") closeLightbox();
-    if (e.target.closest("#lightbox-dl")) shareFile(lightboxEl.dataset.path);
+    const dl = e.target.closest("#lightbox-dl");
+    if (dl && !dl.classList.contains("hidden")) shareFile(lightboxEl.dataset.path);
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !lightboxEl.classList.contains("hidden")) {
@@ -1216,8 +1222,11 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
       return openFiles(r.path);
     }
     // APK 也算压缩包（v0.7.9 起按 archive 分类），但会话里点它要的是安装，不是浏览包内（文件页有单独的「打开压缩包」按钮，两不耽误）
-    if (r.kind === "archive" && /\.apk$/i.test(r.path) && canShare()) return vwInstallApk(r.path);
-    openViewer(r.path, r.kind, r.size, line > 0 ? { line } : undefined);
+    if (r.kind === "archive" && /\.apk$/i.test(r.path) && !r.readonly && canShare()) return vwInstallApk(r.path);
+    const vwOpts = {};
+    if (line > 0) vwOpts.line = line;
+    if (r.readonly) vwOpts.readonly = true;
+    openViewer(r.path, r.kind, r.size, Object.keys(vwOpts).length ? vwOpts : undefined);
   }
   const onPathLink = (e) => {
     const a = e.target.closest(".fpath");

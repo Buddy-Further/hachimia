@@ -10,7 +10,7 @@ import { NEXT, fileKind, mimeOf, rangeOf, readBodyBuf, readJsonObj, sendJson } f
 import { toFront } from "./devside.mjs";
 import { bodyToFile } from "./bigfile.mjs";
 import { fixUploadedImage } from "./imgfix.mjs";
-import { holdsPrivate, isProtectedRoot, zoneOf } from "./pathguard.mjs";
+import { holdsPrivate, isBrainArtifact, isProtectedRoot, zoneOf } from "./pathguard.mjs";
 
 // ── 文件收发：读图 / 读文件 / 把东西递进来 ────────────────────────────
 // /api/file   把磁盘上的文件流给界面（消息里的图片靠它显示）
@@ -35,10 +35,7 @@ export const SECRET_NAMES = new Set([
 // 大小写不敏感：/sdcard（FUSE）不区分大小写，.SSH / ID_RSA 等同样指向敏感路径（与列目录 L479、preview.mjs 保持一致）
 const SECRET_RE = /(^|\/)(\.ssh|\.gnupg|\.aws|\.config\/gcloud)(\/|$)/i;
 
-/** 读文件和列目录共用的路径政策：应用私有目录（home、运行时、工具链、整个应用数据目录；工作区除外）、种子文件和凭据目录一律不碰。
- *  私有目录按目录身份判（gw/pathguard.mjs）：/data/data/<包名> 与 /data/user/0/<包名> 这类别名一并认得（0.6.9 审计 P0-1） */
-export function pathBlocked(real) {
-  if (zoneOf(real) === "private") return true;
+function isHardBlocked(real) {
   if (SEED_FILE) {
     let rr; try { rr = fs.realpathSync(SEED_FILE); } catch { rr = SEED_FILE; }
     if (real === rr) return true;
@@ -50,7 +47,14 @@ export function pathBlocked(real) {
   return SECRET_RE.test(real);
 }
 
-export function safeFilePath(p) {
+/** 读文件和列目录共用的路径政策：应用私有目录（home、运行时、工具链、整个应用数据目录；工作区除外）、种子文件和凭据目录一律不碰。
+ *  私有目录按目录身份判（gw/pathguard.mjs）：/data/data/<包名> 与 /data/user/0/<包名> 这类别名一并认得（0.6.9 审计 P0-1） */
+export function pathBlocked(real) {
+  if (zoneOf(real) === "private") return true;
+  return isHardBlocked(real);
+}
+
+export function safeFilePath(p, { allowBrainRead = false } = {}) {
   if (!p) return { error: "path required" };
   // 先按原样找：「report.txt 」（末尾真有空格）和「report.txt」是两个文件，先 trim 会认成另一个（私下反馈 10-29）。
   // 原样找不到才去掉首尾空白再试（从对话里复制出来的路径常带个换行）
@@ -66,14 +70,20 @@ export function safeFilePath(p) {
     try { if (tp === String(p)) throw e; real = resolve(tp); } catch (e2) { return { error: "not found", detail: e2.message }; }
   }
 
-  if (pathBlocked(real) || SECRET_NAMES.has(path.basename(real).toLowerCase())) return { error: "forbidden", status: 403 };
+  if (SECRET_NAMES.has(path.basename(real).toLowerCase()) || isHardBlocked(real)) return { error: "forbidden", status: 403 };
+  let readonly = false;
+  if (pathBlocked(real)) {
+    if (allowBrainRead && isBrainArtifact(real)) readonly = true;
+    else return { error: "forbidden", status: 403 };
+  }
 
   let st; try { st = fs.statSync(real); } catch (e) { return { error: e.message }; }
   if (st.isDirectory()) return { error: "is a directory", status: 400 };
   // 只交普通文件：/dev/zero 这类设备读不完，管道会一直挂着（/proc 里的伪文件 fstat 也报普通文件，上面按路径拦）
   if (!st.isFile()) return { error: "not a regular file", status: 400 };
+  if (readonly && st.nlink > 1) return { error: "forbidden", status: 403 };
   // dev/ino 供调用方打开后 fstat 复核：核完到打开之间文件被换成另一个 inode 就认得出来（MIG-33）
-  return { file: real, size: st.size, mtime: st.mtimeMs, dev: st.dev, ino: st.ino };
+  return { file: real, size: st.size, mtime: st.mtimeMs, dev: st.dev, ino: st.ino, ...(readonly ? { readonly: true } : {}) };
 }
 
 /** 写文件前的同一套防呆：已有文件走 safeFilePath；新文件看父目录 */
@@ -238,7 +248,7 @@ const deniedMsg = () => tz("没有读取这个位置的权限（共享存储需�
 export async function routeFiles(req, res, u, p) {
   // ── 取文件内容（消息里的图片、文件预览、下载都走这里）──
   if (req.method === "GET" && p === "/api/file") {
-    const r = safeFilePath(u.searchParams.get("path"));
+    const r = safeFilePath(u.searchParams.get("path"), { allowBrainRead: true });
     if (r.error) {
       // 没有共享存储权限时 realpath 报 EACCES，以前一律当 404，界面以为文件没了（195-C.7）
       const denied = deniedCode(r.detail);
@@ -258,6 +268,7 @@ export async function routeFiles(req, res, u, p) {
       // MIG-33：核完路径到打开之间文件被换成另一个 inode（重命名替换）时，fstat 的身份
       // 与核查时的 stat 对不上——不读换进来的内容，让客户端重试。
       if (fst.dev !== r.dev || fst.ino !== r.ino) { fs.closeSync(fd); return sendJson(res, 404, { error: "not found" }); }
+      if (r.readonly && fst.nlink > 1) { fs.closeSync(fd); return sendJson(res, 403, { error: "forbidden" }); }
       size = fst.size;
     }
     catch (e) { try { fs.closeSync(fd); } catch {} return sendJson(res, 500, { error: e.message }); }
@@ -308,9 +319,9 @@ export async function routeFiles(req, res, u, p) {
     }
     // 目录也过同一道闸：不然私有目录、运行时目录在不在、真实路径是什么都探得出来（11-01 独立审查低-1）
     if (st.isDirectory()) return pathBlocked(real) ? sendJson(res, 403, { error: "forbidden" }) : sendJson(res, 200, { path: real, dir: true });
-    const r = safeFilePath(real);
+    const r = safeFilePath(real, { allowBrainRead: true });
     if (r.error) return sendJson(res, r.status || 404, { error: r.error });
-    return sendJson(res, 200, { path: r.file, dir: false, size: r.size, mtime: r.mtime, kind: fileKind(r.file, false) });
+    return sendJson(res, 200, { path: r.file, dir: false, size: r.size, mtime: r.mtime, kind: fileKind(r.file, false), ...(r.readonly ? { readonly: true } : {}) });
   }
   // ── 文件编辑器保存：带上打开时的 mtime，磁盘上的已经被别人（多半是 Claude）改过就拒绝，免得互相覆盖 ──
   if (req.method === "POST" && p === "/api/file/save") {

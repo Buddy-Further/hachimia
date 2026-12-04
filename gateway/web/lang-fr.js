@@ -2449,4 +2449,6 @@ window.I18N_DICT["fr"] = {
   "指令": "Commandes",
   "这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。": "Ce document est trop volumineux une fois décompressé. Passez en « Mise en page d'origine » pour le prévisualiser en PDF, ou ouvrez-le dans une application externe.",
   "回到最新": "Aller au plus récent",
+  "消息区显示异常": "Affichage de la conversation anormal",
+  "立即恢复": "Rétablir",
 };

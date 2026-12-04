@@ -237,7 +237,170 @@ public final class Share extends ContentProvider {
         Tr.t("· 密钥、令牌、凭据、邮箱\n") +
         Tr.t("· 消息正文与会话记录\n"); }
 
-    /** 打包：诊断信息 + 本应用 logcat + 网关日志尾部 + 修复账本 → files/cache/share/hachimia-logs-*.zip */
+    static final String FREEZE_LOG_FILE = "ccapp-freeze-log.json";
+    private static final int FREEZE_LOG_MAX_BYTES = 64 * 1024;
+
+    static final class WebViewInfo {
+        final String pkg;
+        final String versionName;
+        final long versionCode;
+        final String error;
+        WebViewInfo(String pkg, String versionName, long versionCode, String error) {
+            this.pkg = pkg; this.versionName = versionName; this.versionCode = versionCode; this.error = error;
+        }
+    }
+
+    /** 读当前系统 WebView 提供方包名与版本（API 26+ 标准接口，不初始化 Chromium，后台线程安全） */
+    static WebViewInfo webViewInfo() {
+        try {
+            android.content.pm.PackageInfo pi = android.webkit.WebView.getCurrentWebViewPackage();
+            if (pi == null) return new WebViewInfo(null, null, -1L, null);
+            long vc = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            return new WebViewInfo(pi.packageName, pi.versionName, vc, null);
+        } catch (Throwable t) {
+            String msg = t.getMessage();
+            return new WebViewInfo(null, null, -1L, msg != null && !msg.isEmpty() ? msg : t.getClass().getSimpleName());
+        }
+    }
+
+    /** 纯逻辑格式化（供 diagnostics.txt 与无安卓运行时单测共用） */
+    static String formatWebViewLine(String pkg, String versionName, long versionCode, String error) {
+        String p = pkg == null ? "" : pkg.trim();
+        if (!p.isEmpty()) {
+            StringBuilder sb = new StringBuilder("WebView ").append(p);
+            String vn = versionName == null ? "" : versionName.trim();
+            if (!vn.isEmpty()) sb.append(' ').append(vn);
+            if (versionCode >= 0) sb.append(" (").append(versionCode).append(')');
+            return sb.toString();
+        }
+        String err = error == null ? "" : error.trim();
+        if (!err.isEmpty()) return "WebView （获取失败：" + err + "）";
+        return "WebView （未知）";
+    }
+
+    private static String jsonQuote(String s) {
+        if (s == null) return "null";
+        StringBuilder sb = new StringBuilder(s.length() + 2);
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            switch (ch) {
+                case '"': sb.append("\\\""); break;
+                case '\\': sb.append("\\\\"); break;
+                case '\b': sb.append("\\b"); break;
+                case '\f': sb.append("\\f"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (ch < 0x20) sb.append(String.format(Locale.ROOT, "\\u%04x", (int) ch));
+                    else sb.append(ch);
+            }
+        }
+        sb.append('"');
+        return sb.toString();
+    }
+
+    /** 校验是否为结构完整的 JSON 数组并返回顶层元素数；无效返回 -1（纯 Java 实现，不依赖 org.json Stub） */
+    static int countJsonArrayItems(String raw) {
+        if (raw == null) return -1;
+        String s = raw.trim();
+        int n = s.length();
+        if (n < 2 || s.charAt(0) != '[' || s.charAt(n - 1) != ']') return -1;
+        int depth = 0, items = 0;
+        java.util.ArrayDeque<Character> stack = new java.util.ArrayDeque<>();
+        boolean inStr = false, esc = false, hasToken = false, expectingValue = false;
+        for (int i = 0; i < n; i++) {
+            char ch = s.charAt(i);
+            if (inStr) {
+                if (esc) { esc = false; continue; }
+                if (ch == '\\') { esc = true; continue; }
+                if (ch == '"') inStr = false;
+                continue;
+            }
+            if (Character.isWhitespace(ch)) continue;
+            if (depth == 0 && i > 0) return -1;   // 根数组提前闭合且后面还有垃圾
+            if (ch == '"') {
+                inStr = true;
+                if (depth == 1) { hasToken = true; expectingValue = false; }
+            } else if (ch == '[' || ch == '{') {
+                if (depth == 1) { hasToken = true; expectingValue = false; }
+                stack.push(ch == '[' ? ']' : '}');
+                depth++;
+            } else if (ch == ']' || ch == '}') {
+                if (stack.isEmpty() || stack.pop() != ch) return -1;
+                if (depth == 1) {
+                    if (expectingValue) return -1;   // 尾逗号 [1,]
+                    if (hasToken) items++;
+                }
+                depth--;
+            } else if (ch == ',') {
+                if (depth == 1) {
+                    if (!hasToken) return -1;        // 空元素 [,1] / [1,,2]
+                    items++;
+                    hasToken = false;
+                    expectingValue = true;
+                }
+            } else {
+                if (depth == 1) { hasToken = true; expectingValue = false; }
+            }
+        }
+        return (!inStr && !esc && depth == 0 && stack.isEmpty()) ? items : -1;
+    }
+
+    /** 拼装 zip 内的 freeze-log.json（含系统 WebView 版本与脱敏后的脱困/空白自检记录） */
+    static String buildFreezeLogJson(File freezeFile, String wvPkg, String wvVersionName, long wvVersionCode, String wvError) {
+        String entriesJson = "[]";
+        int count = 0;
+        String note = null;
+        if (freezeFile != null && freezeFile.isFile()) {
+            try {
+                if (freezeFile.length() > FREEZE_LOG_MAX_BYTES) {
+                    note = "too_large";
+                } else {
+                    String raw = new String(java.nio.file.Files.readAllBytes(freezeFile.toPath()), StandardCharsets.UTF_8).trim();
+                    int c = countJsonArrayItems(raw);
+                    if (c >= 0) {
+                        entriesJson = raw;
+                        count = c;
+                    } else {
+                        note = "invalid_json";
+                    }
+                }
+            } catch (Exception e) {
+                note = "read_error";
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\n  \"webview\": ");
+        String p = wvPkg == null ? "" : wvPkg.trim();
+        if (!p.isEmpty()) {
+            sb.append("{\n    \"package\": ").append(jsonQuote(p));
+            String vn = wvVersionName == null ? "" : wvVersionName.trim();
+            if (!vn.isEmpty()) sb.append(",\n    \"versionName\": ").append(jsonQuote(vn));
+            if (wvVersionCode >= 0) sb.append(",\n    \"versionCode\": ").append(wvVersionCode);
+            sb.append("\n  }");
+        } else if (wvError != null && !wvError.trim().isEmpty()) {
+            sb.append("{\"error\": ").append(jsonQuote(wvError.trim())).append('}');
+        } else {
+            sb.append("null");
+        }
+        sb.append(",\n  \"count\": ").append(count);
+        if (note != null) sb.append(",\n  \"note\": ").append(jsonQuote(note));
+        sb.append(",\n  \"entries\": ").append(entriesJson).append("\n}\n");
+        return scrub(sb.toString());
+    }
+
+    private static int readFreezeCount(File freezeFile) {
+        if (freezeFile == null || !freezeFile.isFile() || freezeFile.length() > FREEZE_LOG_MAX_BYTES) return 0;
+        try {
+            String raw = new String(java.nio.file.Files.readAllBytes(freezeFile.toPath()), StandardCharsets.UTF_8);
+            int c = countJsonArrayItems(raw);
+            return Math.max(0, c);
+        } catch (Exception ignored) { return 0; }
+    }
+
+    /** 打包：诊断信息 + 脱困现场与 WebView 版本 + 本应用 logcat + 网关日志尾部 + 修复账本 → files/cache/share/hachimia-logs-*.zip */
     static File bundleLogs(Context c) throws Exception {
         Env env = new Env(c);
         File dir = new File(env.files, "cache/share");
@@ -247,10 +410,13 @@ public final class Share extends ContentProvider {
         if (old != null) for (File o : old) if (o.getName().startsWith("hachimia-logs-") && o.lastModified() < cutoff) o.delete();
         String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date());
         File out = new File(dir, "hachimia-logs-" + stamp + ".zip");
+        WebViewInfo wv = webViewInfo();
+        File freezeFile = new File(env.home, FREEZE_LOG_FILE);
         JSONObject parts = new JSONObject();
         try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(out))) {
             parts.put("README.txt", put(z, "README.txt", Tr.t("hachimia 诊断包\n\n") + contents()));
-            parts.put("diagnostics.txt", put(z, "diagnostics.txt", diagnostics(c, env)));
+            parts.put("diagnostics.txt", put(z, "diagnostics.txt", diagnostics(c, env, wv, freezeFile)));
+            parts.put("freeze-log.json", put(z, "freeze-log.json", buildFreezeLogJson(freezeFile, wv.pkg, wv.versionName, wv.versionCode, wv.error)));
             parts.put("logcat.txt", put(z, "logcat.txt", scrub(logcat())));
             if (env.log.isFile()) parts.put("gateway.log", put(z, "gateway.log", scrub(tail(env.log, 1024 * 1024))));
             // 网关进程的标准输出 / 错误：node 崩溃的堆栈只在这里
@@ -272,12 +438,13 @@ public final class Share extends ContentProvider {
         return b.length;
     }
 
-    private static String diagnostics(Context c, Env env) {
+    private static String diagnostics(Context c, Env env, WebViewInfo wv, File freezeFile) {
         StringBuilder sb = new StringBuilder();
         try {
             sb.append("hachimia ").append(c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName).append('\n');
             sb.append("Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")  ")
               .append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append("  ").append(Build.SUPPORTED_ABIS[0]).append('\n');
+            sb.append(formatWebViewLine(wv.pkg, wv.versionName, wv.versionCode, wv.error)).append('\n');
             sb.append("user=").append(android.os.Process.myUid() / 100000).append("  files=").append(c.getFilesDir().getAbsolutePath())
               .append(MainActivity.secondaryUser(c) ? "  （非主空间）" : "").append('\n');
             sb.append("SoC ").append(Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : "?").append("  内核 ").append(System.getProperty("os.version")).append('\n');
@@ -287,6 +454,7 @@ public final class Share extends ContentProvider {
             File ok = new File(env.usr, ".devkit-ok");
             if (ok.isFile()) sb.append(".devkit-ok ").append(new String(java.nio.file.Files.readAllBytes(ok.toPath()), StandardCharsets.UTF_8).trim()).append('\n');
             sb.append("安全模式 ").append(new File(env.home, ".ccapp-safe-mode").exists()).append('\n');
+            sb.append("滚冻/空白脱困记录 ").append(readFreezeCount(freezeFile)).append(" 条（详见 freeze-log.json）\n");
             sb.append("\n更新状态\n").append(Updater.get(c).status().toString(1)).append('\n');
         } catch (Exception e) { sb.append("（诊断信息不全：").append(e).append("）\n"); }
         envFails(env, sb);

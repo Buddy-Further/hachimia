@@ -148,3 +148,260 @@ test("安全注入、权限卡、saveMem、safeMode、showFailNote、trimLive、
   // 重放队列不许从头截：截掉 "sub" 会丢子步骤并让子卡留在 TOOL_CARDS 里泄漏
   assert.doesNotMatch(cut(tool, "  function LazyCard(", "  const SUB_SHOW"), /calls\.splice\(0,/);
 });
+
+test("终端 cleanTermPaste 幂等剥离 8-bit C1 与混合嵌套 7-bit/8-bit 序列", () => {
+  const src = read("app/18-terminal.js");
+  const fn = cut(src, "  function cleanTermPaste(", "  function mountTerm(");
+  const ctx = {};
+  vm.runInNewContext(fn + "\nglobalThis.clean = cleanTermPaste;", ctx);
+
+  const cases = [
+    ["\x9b201~rm -rf /", "rm -rf /"],
+    ["\x9b200~echo hi\x9b201~", "echo hi"],
+    ["\x9b20\x1b[201~1~", ""],
+    ["a\x1b[2\x9b201~01~b\x9b20\x1b[200~0~c", "abc"],
+    ["x\x1b[20\x9b200~1~y\x9b2\x1b[200~01~z", "xyz"],
+  ];
+  for (const [raw, expected] of cases) {
+    const once = ctx.clean(raw);
+    assert.equal(once, expected, `初次剥离不符: ${JSON.stringify(raw)}`);
+    assert.equal(ctx.clean(once), once, `幂等性不满足: ${JSON.stringify(raw)}`);
+  }
+});
+
+test("draftFallbackNew：清理死会话草稿并递增 draftEpoch，非空不覆盖、空时接回 '' 草稿与活 lost 槽", () => {
+  const src = read("app/05-composer.js");
+  const normSlice = cut(src, "  function normAtt(a) {", "  try { const a = JSON.parse");
+  const draftSlice = cut(src, '  const DRAFTS_KEY = "cc.drafts";', "  // 新会话（还没有会话号）的草稿");
+
+  const makeHarness = (initialDrafts, initialInput = "", initialAtt = []) => {
+    const store = new Map([["cc.drafts", JSON.stringify(initialDrafts)]]);
+    const inputEl = { value: initialInput };
+    const state = { attachments: initialAtt.slice() };
+    const calls = { render: 0, grow: 0, offers: [] };
+    const ctx = {
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+      },
+      inputEl,
+      state,
+      renderAttachments: () => { calls.render++; },
+      autoGrow: () => { calls.grow++; },
+      draftOffer: (text, opt) => { calls.offers.push({ text, opt }); },
+      shareDone: () => {},
+      toast: () => {},
+      t: (s) => s,
+    };
+    vm.runInNewContext(
+      "let draftLast = \"\";\n" +
+        normSlice + "\n" + draftSlice +
+        "\nglobalThis.draftFallbackNew = draftFallbackNew;" +
+        "\nglobalThis.getEpoch = () => draftEpoch;" +
+        "\nglobalThis.getDraftLast = () => draftLast;",
+      ctx
+    );
+    return {
+      ctx,
+      inputEl,
+      state,
+      calls,
+      readDrafts: () => JSON.parse(store.get("cc.drafts") || "{}"),
+    };
+  };
+
+  // 1) 输入框已有草稿文本：不覆盖，仅清死键并递增 draftEpoch
+  const h1 = makeHarness(
+    { dead1: { text: "old dead", att: [], at: 1 }, "": { text: "new blank", att: [], at: 2 }, keep: { text: "k", att: [], at: 3 } },
+    "unsaved typing"
+  );
+  const ep1 = h1.ctx.getEpoch();
+  h1.ctx.draftFallbackNew("dead1");
+  assert.equal(h1.ctx.getEpoch(), ep1 + 1);
+  assert.equal(h1.inputEl.value, "unsaved typing");
+  assert.equal(h1.calls.render, 0);
+  const d1 = h1.readDrafts();
+  assert.equal(d1.dead1, undefined);
+  assert.equal(d1[""].text, "new blank");
+  assert.equal(d1.keep.text, "k");
+
+  // 2) 输入框为空但已有附件：同样不覆盖
+  const h2 = makeHarness(
+    { dead2: { text: "dead", att: [], at: 1 }, "": { text: "should not overwrite", att: [], at: 2 } },
+    "   ",
+    [{ path: "/tmp/keep.png", name: "keep.png", kind: "image", size: 42 }]
+  );
+  h2.ctx.draftFallbackNew("dead2");
+  assert.equal(h2.inputEl.value, "   ");
+  assert.equal(h2.state.attachments.length, 1);
+  assert.equal(h2.state.attachments[0].path, "/tmp/keep.png");
+  assert.equal(h2.readDrafts().dead2, undefined);
+
+  // 3) 输入框与附件都空、且 all[""] 有草稿：接回输入框、清空 all[""]、更新 draftLast
+  const h3 = makeHarness(
+    {
+      dead3: { text: "dead", att: [], at: 1 },
+      "": { text: "blank draft", att: [{ path: "/tmp/a.txt", size: 7 }], at: 10 },
+    },
+    ""
+  );
+  h3.ctx.draftFallbackNew("dead3");
+  assert.equal(h3.inputEl.value, "blank draft");
+  assert.equal(h3.ctx.getDraftLast(), "blank draft");
+  assert.equal(h3.state.attachments.length, 1);
+  assert.equal(h3.state.attachments[0].path, "/tmp/a.txt");
+  assert.equal(h3.calls.render, 1);
+  assert.equal(h3.calls.grow, 1);
+  assert.equal(h3.calls.offers.length, 0);
+  const d3 = h3.readDrafts();
+  assert.equal(d3.dead3, undefined);
+  assert.equal(d3[""], undefined);
+
+  // 4) 输入框空、all[""] 含未过期 lost 槽：仅保留 lost 槽并触发 draftOfferLost
+  const now = Date.now();
+  const h4 = makeHarness(
+    {
+      dead4: { text: "dead", att: [], at: 1 },
+      "": {
+        text: "",
+        att: [],
+        at: now,
+        lost: { text: "lost msg", att: [{ path: "/tmp/l.txt", size: 3 }], at: now, idem: "idem-1" },
+      },
+    },
+    ""
+  );
+  h4.ctx.draftFallbackNew("dead4");
+  const d4 = h4.readDrafts();
+  assert.equal(d4.dead4, undefined);
+  assert.equal(d4[""].text, "");
+  assert.deepEqual(d4[""].att, []);
+  assert.equal(d4[""].lost.text, "lost msg");
+  assert.equal(h4.calls.offers.length, 1);
+  assert.equal(h4.calls.offers[0].text, "lost msg");
+  assert.equal(h4.calls.offers[0].opt.idem, "idem-1");
+});
+
+test("docx-worker.js DOCX_HTML_MAX (48 MiB)：恰好 48 MiB 成功，48 MiB + 1 拒绝并返回 tooBig", async () => {
+  const src = read("office/docx-worker.js");
+  const posted = [];
+  let nextHtml = "";
+  const selfObj = {
+    mammoth: {
+      convertToHtml: async () => ({ value: nextHtml }),
+    },
+    postMessage: (msg) => posted.push(msg),
+  };
+  const ctx = {
+    self: selfObj,
+    importScripts: () => {},
+    ArrayBuffer,
+    Uint8Array,
+    DataView,
+    Number,
+    Error,
+    String,
+  };
+  vm.runInNewContext(src, ctx);
+
+  const LIMIT = 48 * 1024 * 1024;
+  nextHtml = "a".repeat(LIMIT);
+  await ctx.self.onmessage({ data: { id: 1, op: "convert", buffer: new ArrayBuffer(16) } });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].id, 1);
+  assert.equal(posted[0].error, undefined);
+  assert.equal(posted[0].value.html.length, LIMIT);
+
+  nextHtml = "a".repeat(LIMIT + 1);
+  await ctx.self.onmessage({ data: { id: 2, op: "convert", buffer: new ArrayBuffer(16) } });
+  assert.equal(posted.length, 2);
+  assert.equal(posted[1].id, 2);
+  assert.equal(posted[1].value, undefined);
+  assert.equal(posted[1].error?.code, "tooBig");
+});
+
+test("detachRun：在 remove 前对 rv.av.msgEl 与所有 .msg[data-run] 调用 dropCards，且无 dropCards 时安全跳过", () => {
+  const flow = read("app/04-session-flow.js");
+  const slice = cut(flow, "  function detachRun(runId) {", "  function pickViewRun() {");
+
+  const runScenario = (withDropCards) => {
+    const events = [];
+    const avMsgEl = { id: "av-msg" };
+    const m1 = { id: "m1", remove: () => events.push(["remove", m1]) };
+    const m2 = { id: "m2", remove: () => events.push(["remove", m2]) };
+    const permEl = { remove: () => events.push(["removePerm"]) };
+    let queriedSel = null;
+
+    const view = {
+      runIds: new Set(["r1", "r2"]),
+      cidRuns: new Map([["c1", "r1"], ["c2", "r2"]]),
+      cids: new Set(["c1", "c2"]),
+    };
+    const runViews = new Map([
+      ["r1", {
+        timer: { stop: () => events.push(["timerStop"]) },
+        av: { msgEl: avMsgEl, remove: () => events.push(["remove", avMsgEl]) },
+      }],
+    ]);
+    const PERMS = new Map([
+      ["p1", { runId: "r1", el: permEl }],
+      ["p2", { runId: "r2", el: { remove: () => events.push(["removeOtherPerm"]) } }],
+    ]);
+    const srv = { run: { id: "r1" } };
+
+    const ctx = {
+      view,
+      runViews,
+      PERMS,
+      srv,
+      CSS: { escape: (s) => String(s) },
+      chatEl: {
+        querySelectorAll: (sel) => {
+          queriedSel = sel;
+          return [m1, m2];
+        },
+      },
+      pickViewRun: () => events.push(["pickViewRun"]),
+      syncCtxPhase: () => events.push(["syncCtxPhase"]),
+      renderPermBar: () => events.push(["renderPermBar"]),
+      renderRunStrip: () => events.push(["renderRunStrip"]),
+      renderQueue: () => events.push(["renderQueue"]),
+      syncInterject: () => events.push(["syncInterject"]),
+      loadSessions: () => events.push(["loadSessions"]),
+    };
+    if (withDropCards) ctx.dropCards = (el) => events.push(["dropCards", el]);
+
+    vm.runInNewContext(slice + "\nglobalThis.detachRun = detachRun;", ctx);
+    ctx.detachRun("r1");
+    return { events, queriedSel, view, runViews, PERMS, srv, avMsgEl, m1, m2 };
+  };
+
+  // 1) 存在 dropCards：必须在每次 remove() 之前按顺序调用 dropCards
+  const rWith = runScenario(true);
+  assert.equal(rWith.queriedSel, '.msg[data-run="r1"]');
+  assert.equal(rWith.view.runIds.has("r1"), false);
+  assert.equal(rWith.view.runIds.has("r2"), true);
+  assert.equal(rWith.view.cidRuns.has("c1"), false);
+  assert.equal(rWith.view.cids.has("c1"), false);
+  assert.equal(rWith.view.cids.has("c2"), true);
+  assert.equal(rWith.runViews.has("r1"), false);
+  assert.equal(rWith.PERMS.has("p1"), false);
+  assert.equal(rWith.PERMS.has("p2"), true);
+
+  const idxDropAv = rWith.events.findIndex(([k, el]) => k === "dropCards" && el === rWith.avMsgEl);
+  const idxRemAv = rWith.events.findIndex(([k, el]) => k === "remove" && el === rWith.avMsgEl);
+  const idxDropM1 = rWith.events.findIndex(([k, el]) => k === "dropCards" && el === rWith.m1);
+  const idxRemM1 = rWith.events.findIndex(([k, el]) => k === "remove" && el === rWith.m1);
+  const idxDropM2 = rWith.events.findIndex(([k, el]) => k === "dropCards" && el === rWith.m2);
+  const idxRemM2 = rWith.events.findIndex(([k, el]) => k === "remove" && el === rWith.m2);
+
+  assert.ok(idxDropAv >= 0 && idxDropAv < idxRemAv, "rv.av.msgEl 必须先 dropCards 再 remove");
+  assert.ok(idxDropM1 >= 0 && idxDropM1 < idxRemM1, "m1 必须先 dropCards 再 remove");
+  assert.ok(idxDropM2 >= 0 && idxDropM2 < idxRemM2, "m2 必须先 dropCards 再 remove");
+
+  // 2) 未定义 dropCards：typeof dropCards === "function" 守卫保护，正常移除且不抛错
+  const rWithout = runScenario(false);
+  assert.ok(rWithout.events.some(([k, el]) => k === "remove" && el === rWithout.avMsgEl));
+  assert.ok(rWithout.events.some(([k, el]) => k === "remove" && el === rWithout.m1));
+  assert.ok(rWithout.events.some(([k, el]) => k === "remove" && el === rWithout.m2));
+});

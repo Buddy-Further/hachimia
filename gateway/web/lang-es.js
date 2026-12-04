@@ -2449,4 +2449,6 @@ window.I18N_DICT["es"] = {
   "指令": "Comandos",
   "这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。": "Este documento es demasiado grande al expandirse. Cambia a «Diseño original» para verlo en PDF o ábrelo en una aplicación externa.",
   "回到最新": "Ir a lo más reciente",
+  "消息区显示异常": "El área de mensajes no se muestra bien",
+  "立即恢复": "Recuperar ahora",
 };

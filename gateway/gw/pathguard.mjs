@@ -121,3 +121,37 @@ export function holdsPrivate(dir, { workspace = true } = {}) {
 
 /** 两个路径是不是同一个目录 / 文件（别名也认） */
 export const sameFile = (a, b) => { const x = idOf(a); return !!x && x === idOf(b); };
+
+/** 是否为 Antigravity 产物目录（~/.gemini/antigravity-cli/brain/<conv-id>/...）内的普通非内部产物路径。
+ *  仅用于只读文件查看（GET /api/file 与 /api/file/stat），绝不用于写入、删除或列目录。 */
+export function isBrainArtifact(real) {
+  if (!real || typeof real !== "string") return false;
+  const brainDir = path.join(CFG.home, ".gemini", "antigravity-cli", "brain");
+  let st;
+  try { st = fs.lstatSync(brainDir); } catch { return false; }
+  if (!st.isDirectory()) return false;
+  const brainId = idOf(brainDir);
+  if (!brainId) return false;
+  let cur = path.resolve(real);
+  const segs = [];
+  let matched = false;
+  for (;;) {
+    const up = path.dirname(cur);
+    if (up === cur) break;
+    segs.push(path.basename(cur));
+    cur = up;
+    if (idOf(cur) === brainId) { matched = true; break; }
+  }
+  if (!matched || segs.length < 2) return false;
+  segs.reverse();
+  for (const seg of segs) {
+    if (!seg || seg === "." || seg === "..") return false;
+  }
+  if (segs[0].startsWith(".")) return false;
+  for (let i = 1; i < segs.length; i++) {
+    if (segs[i].startsWith(".") && !(segs[i] === ".user_uploaded" && i < segs.length - 1)) {
+      return false;
+    }
+  }
+  return true;
+}

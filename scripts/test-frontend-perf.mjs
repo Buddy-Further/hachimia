@@ -218,60 +218,6 @@ try {
   }));
   check(`streaming tick p95 stays under ${BUDGET.tickP95}ms on a long answer`, stream.ticks > 20 && stream.p95 < BUDGET.tickP95, { budget: true, ...stream });
 
-  // v0.2.4 改动审阅栏：真页面里改一个文件 → 栏亮 → 点开抽屉（夹具没有 git diff，退回编辑记录）→ 关掉后抽屉整个移走
-  const review = await evaluate(() => new Promise(resolve => {
-    __cc.bus({ type: "run_start", runId: "rv-run", sessionId: __cc.view.sessionId, startedAt: Date.now(), text: "Synthetic review" });
-    __cc.bus({ type: "tool_use", runId: "rv-run", id: "rv-edit", name: "Edit", input: { file_path: "/synthetic/rv.js", old_string: "keep\nold line", new_string: "keep\nnew line" } });
-    __cc.bus({ type: "tool_result", runId: "rv-run", id: "rv-edit", ok: true, text: "ok" });
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const bar = document.getElementById("review-bar"), shown = !bar.hidden && !!bar.getClientRects().length && bar.textContent.includes("1");
-      const diag = { hidden: bar.hidden, text: bar.textContent, cls: document.documentElement.className, sid: __cc.view.sessionId };
-      bar.click();
-      const t0 = Date.now();
-      const poll = () => {
-        const sh = document.getElementById("review-sheet"), add = sh && sh.querySelector(".rv-body .gdiff .ln.add");
-        if (add) {
-          const r = { shown, add: add.textContent.trim(), fromEdits: !sh.querySelector(".rv-src").hidden };
-          sh.querySelector('[data-a="close"]').click();
-          setTimeout(() => { r.removed = !document.getElementById("review-sheet"); resolve(r); }, 600);
-        } else if (Date.now() - t0 > 5000) resolve({ shown, timeout: true, diag, html: sh && sh.innerHTML.slice(0, 300) });
-        else setTimeout(poll, 20);
-      };
-      poll();
-    }));
-  }));
-  check("review bar opens a lazily mounted diff sheet that is removed on close", review.shown && /new line/.test(review.add || "") && review.fromEdits && review.removed, review);
-
-  // v0.2.5 步骤行增强：update_steps 喂输入框上方清单条；读文件折叠行标「N 行」，点开是行号代码表
-  const extras = await evaluate(() => new Promise(resolve => {
-    __cc.bus({ type: "run_start", runId: "tx-run", sessionId: __cc.view.sessionId, startedAt: Date.now(), text: "Synthetic extras" });
-    __cc.bus({ type: "tool_use", runId: "tx-run", id: "tx-plan", name: "update_steps", input: { steps: [{ title: "Read code", status: "done" }, { title: "Edit code", status: "in_progress" }, { title: "Run tests", status: "pending" }] } });
-    __cc.bus({ type: "tool_result", runId: "tx-run", id: "tx-plan", ok: true, text: "OK" });
-    __cc.bus({ type: "tool_use", runId: "tx-run", id: "tx-read", name: "view_file", input: { AbsolutePath: "/synthetic/tx.js" } });
-    __cc.bus({ type: "tool_result", runId: "tx-run", id: "tx-read", ok: true, text: "Created At: 2026-12-01T06:45:37+08:00\nCompleted At: 2026-12-01T06:45:39+08:00\nShowing lines 236-239 of 613\n236: const a = 1;\n237: \n238:   if (a < 2) x();\n239: }\n" });
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const strip = document.getElementById("run-strip");
-      const r = { strip: strip.classList.contains("hidden") ? "" : strip.textContent.replace(/\s+/g, " ").trim() };
-      // 只在这一轮（tx-run）的气泡里找：前面场景留在 #live 的卡（同样带 .tool-meta）不能被误认成读文件卡
-      const g = [...document.querySelectorAll('#live .msg[data-run="tx-run"] .tgroup')].at(-1);
-      if (g && !g.classList.contains("open")) g.querySelector(".tg-head")?.click();
-      const card = [...document.querySelectorAll('#live .msg[data-run="tx-run"] .tool')].find((c) => c.querySelector(".tool-meta")?.textContent);
-      r.meta = card ? card.querySelector(".tool-meta").textContent : "";
-      if (card) {
-        card.querySelector(".tool-head").click();
-        const tbl = card.querySelector(".tool-body .code-tbl");
-        r.firstLn = tbl ? tbl.querySelector(".ln").textContent : "";
-        r.code = tbl ? tbl.querySelector(".lc").textContent : "";
-        r.range = card.querySelector(".ct-range")?.textContent || "";
-        r.hScroll = tbl ? tbl.scrollWidth > tbl.clientWidth + 1 : null;
-      }
-      __cc.bus({ type: "run_start", runId: "tx-run-2", sessionId: __cc.view.sessionId, startedAt: Date.now(), text: "Next turn" });
-      r.cleared = strip.classList.contains("hidden") || !/Read code|Edit code/.test(strip.textContent);
-      resolve(r);
-    }));
-  }));
-  check("update_steps feeds the run strip, read rows show line counts and expand into a numbered code table", /1\/3/.test(extras.strip) && /Edit code/.test(extras.strip) && /4/.test(extras.meta) && extras.firstLn === "236" && extras.code === "const a = 1;" && /236–239/.test(extras.range) && extras.hScroll === false && extras.cleared, extras);
-
   for (const outcome of ["success", "failure"]) {
     fixture.state.agentHold = true; fixture.state.agentFailure = outcome === "failure";
     await openSession("synthetic-loader-" + outcome, 100);

@@ -823,6 +823,8 @@
     // 打包前给用户看清单：发出去的是什么、去掉了什么
     if (!confirm(t("导出诊断包并调用系统分享？\n\n包含：版本与机型、工具包与自检状态、近期脱敏日志、修复账本、网络连通结果。\n不含：密钥、凭据、邮箱、消息正文与会话记录。"))) return;
     toast(t("正在打包日志…"));
+    // 打包前把 localStorage["cc.freezeLog"] 同步落盘，确保 zip 里的 freeze-log.json 含最新现场（超时或失败不阻断分享）
+    if (typeof syncFreezeLog === "function") await syncFreezeLog();
     const r = await post("/api/app/share_logs").catch((e) => ({ ok: false, message: e.message }));
     if (!r.ok) toast(t("没分享成：{msg}", { msg: r.message || "" }), true);
   });
