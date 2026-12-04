@@ -6,6 +6,7 @@
   const THINK_TAIL = 4000;
   const THINK_CAP  = 200000;
   const THINK_TICK = 250;
+  const DOTS = `<div class="dots"><span></span><span></span><span></span></div>`;
   const fmtChars = (n) => (n < 1000 ? t("{n} 字", { n }) : t("{n}k 字", { n: (n / 1000).toFixed(1) }));
 
   /** from 之后、不在代码块里的最后一个空行位置；没有返回 -1 */
@@ -300,8 +301,7 @@
   function ThinkBlock(parent) {
     const el = document.createElement("details");
     el.className = "think";
-    // 行首四角星：和工具行同一套线描 SVG（.tool-ic 的描边粗细），镂空不涂实
-    el.innerHTML = `<summary><svg class="tool-ic think-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5C12.7 8.3 15.7 11.3 20.5 12C15.7 12.7 12.7 15.7 12 20.5C11.3 15.7 8.3 12.7 3.5 12C8.3 11.3 11.3 8.3 12 3.5Z"/></svg>${t("思考过程")} <span class="think-size"></span></summary><div class="think-body"></div>`;
+    el.innerHTML = `<summary>${t("思考过程")} <span class="think-size"></span></summary><div class="think-body"></div>`;
     parent.appendChild(el);
     const body = el.querySelector(".think-body"), label = el.querySelector(".think-size");
     let thinking = "", timer = 0, shown = 0, moreBtn = null, done = false, disposed = false;

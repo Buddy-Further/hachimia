@@ -16,10 +16,10 @@
       `<div class="tool-head"><span class="chev">▶</span>${hd.ic}<span class="${hd.cls}" title="${esc(dName)}">${esc(hd.label)}</span>` +
       `<span class="tool-arg"${argTitle ? ` title="${esc(argTitle.slice(0, 500))}"` : ""}></span>` +
       (/^\//.test(openFile) ? `<a class="fpath tool-open" href="#" data-path="${esc(openFile)}" title="${t("在查看器中打开")}">↗</a>` : "") +
-      `<span class="tool-meta"></span><span class="tool-state ${live ? "run" : "unknown"}">${live ? t("运行中") : t("状态未知")}</span></div>` +
+      `<span class="tool-state ${live ? "run" : "unknown"}">${live ? t("运行中") : t("状态未知")}</span></div>` +
       `<div class="tool-body"></div>`;
     parent.appendChild(card);
-    const st = card.querySelector(".tool-state"), bodyEl = card.querySelector(".tool-body"), metaEl = card.querySelector(".tool-meta");
+    const st = card.querySelector(".tool-state"), bodyEl = card.querySelector(".tool-body");
     const nameEl = card.querySelector(".tool-name"), argEl = card.querySelector(".tool-arg");
     paintArg(argEl, dispSum, isNlArg(input));
     // 名字或参数变了（agy 先报 run_command、后补 input）：动词和图标跟着换
@@ -41,12 +41,6 @@
       if (!note) { if (el) el.remove(); return; }
       if (!el) { el = document.createElement("span"); el.className = "tool-exit"; st.before(el); }
       el.textContent = note;
-    };
-    // 折叠行右侧的紧凑指标：读了几行 / 改了 +a −b / 命令跑了多久（02d-tool-extras.js，设置可关）
-    const paintMeta = () => {
-      if (!metaEl) return;
-      const h = typeof toolMetaHtml === "function" ? toolMetaHtml(dName, input, result, api.state) : "";
-      if (metaEl._h !== h) { metaEl.innerHTML = h; metaEl._h = h; }
     };
     // 子代理（Agent / Task / agy invoke_subagent / run_workflow）：卡片下面挂一块「子代理过程」，默认收起
     let isAgent = isAgentToolName(dName);
@@ -119,11 +113,8 @@
       // 读的是图片：结果只有一句「Showing binary file…」，换成图本身
       const imgPath = result && result.ok && typeof makeInlineImg === "function" && isImgRead(dName, input) && (!resText || /^Showing binary file/i.test(resText)) ? toolPath(input) : "";
       const skipStepsOk = !!(st && result && result.ok && !result.cancelled && /^ok$/i.test(resText));
-      // 读文件：行号列 + 代码列（02d-tool-extras.js），不适用时返回空串照旧走 <pre>
-      const codeHtml = !imgPath && resText && typeof toolCodeHtml === "function" ? toolCodeHtml(dName, input, result) : "";
       if (imgPath) html += `<div class="lbl">${t("结果")}</div>`;
       else if (skipStepsOk) { /* 步骤清单成功且回执仅为 OK 时省去冗余空块 */ }
-      else if (codeHtml) html += codeHtml;
       else if (resText) html += `<div class="lbl">${t("结果")}</div>${looksJson(resText) ? `<pre class="json">${hlJson(result.text)}</pre>` : `<pre>${hlResult(result.text)}</pre>`}`;
       else if (liveOut) html += `<div class="lbl">${t("输出（运行中）")}</div><pre>${esc(liveOut)}</pre>`;
       bodyEl.innerHTML = html;
@@ -194,7 +185,7 @@
           st.textContent = parts.join(" · ");
         }
         syncErr();
-        if (result && (u.name || u.input)) { paintExit(); paintMeta(); }
+        if (result && (u.name || u.input)) paintExit();
         if (built && !result) { built = false; build(); }
         api.onChange && api.onChange();
       },
@@ -226,7 +217,6 @@
         }
         syncErr();
         paintExit();
-        paintMeta();
         if (built) { built = false; build(); }
         if (!isCancel && !ok && live) { card.classList.add("open"); build(); }
         // 工具产出的图片（渲染结果、截图）直接露出来，不用点开
@@ -564,7 +554,6 @@
       runHeads.clear();
       for (const n of body.querySelectorAll(":scope > .tg-run, :scope > .tg-thumbs")) n.remove();
       for (const n of body.querySelectorAll(":scope > .tg-folded")) n.classList.remove("tg-folded");
-      for (const n of body.querySelectorAll(":scope > .tg-in")) n.classList.remove("tg-in");
     }
     function foldRuns() {
       if (disposed || drawing) return;
@@ -589,7 +578,7 @@
       const keep = new Set(), inRun = new Set();
       for (const r of runs) { keep.add(placeRun(r)); for (const x of r) inRun.add(x.box); }
       for (const [k, h] of runHeads) if (!keep.has(h)) { h._strip?.remove(); h.remove(); runHeads.delete(k); }
-      for (const box of boxes) if (!inRun.has(box)) { setCls(box, "tg-folded", false); setCls(box, "tg-in", false); }
+      for (const box of boxes) if (!inRun.has(box)) setCls(box, "tg-folded", false);
     }
     function placeRun(run) {
       const open = run.some((r) => runOpen.has(r.e.at)), cat = run[0].cat, n = run.length;
@@ -648,8 +637,7 @@
         anchor = strip;
       } else if (h._strip) { h._strip.remove(); h._strip = null; }
       if (h.parentNode !== body || h.nextSibling !== anchor) body.insertBefore(h, anchor);
-      // 关着：子项藏起（tg-folded）；开着：子项打 tg-in（统一步骤行结构 data-flow=lite 下缩进 + 左引导线）
-      for (const r of run) { setCls(r.box, "tg-folded", !open); setCls(r.box, "tg-in", open); }
+      for (const r of run) setCls(r.box, "tg-folded", !open);
       return h;
     }
     function changed(e) {
@@ -761,13 +749,10 @@
     if (ev?.input) {
       const n = c?.name || displayToolName(ev.name, ev.input);
       if (typeof noteWrote === "function") noteWrote(n, ev.input);
-      if (typeof reviewNoteEdit === "function") reviewNoteEdit(ev.id, n, ev.input);
-      if (c && typeof planFeed === "function") planFeed(n, ev.input);
     }
   }
   function toolResult(id, ok, text, cancelled, isBgLaunch) {
     if (id) rememberResult(id, ok, text, cancelled, !!isBgLaunch);   // 卡片现在没有、或以后被裁掉重建，结果都还在（#120-4）
-    if (typeof reviewNoteResult === "function") reviewNoteResult(id, ok, !!cancelled);
     const c = TOOL_CARDS.get(id);
     if (c) c.result(ok, text, cancelled, !!isBgLaunch);
   }

@@ -285,8 +285,8 @@ test("末尾状态行去重双计时 + 工具完成后切为等待回复，以�
   assert.match(comp, /function stopFollowPopup\(\)/);
   assert.match(comp, /openCmdPalette\._triedAt/);
   assert.match(layout, /if \(wasHidden === nowHidden\) continue;/);
-  assert.doesNotMatch(css, /\.dots\b/);
-  assert.doesNotMatch(perm, /\bDOTS\b/);
+  assert.match(css, /\.dots span\{/);
+  assert.match(perm, /if \(live\) \{ bubble\.innerHTML = DOTS;/);
   assert.match(css, /\.live-tail\{display:flex;align-items:center;/);
 
   // 侧栏单击防吞与现有样式守卫保持不变

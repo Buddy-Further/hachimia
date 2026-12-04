@@ -9,9 +9,7 @@ import { readSmallFile } from "./saferead.mjs";
 import { writeAtomic } from "./statefile.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-ui.json");
-// reviewBar（0.2.4 改动审阅栏）、toolExtras（0.2.5 步骤行增强）、flow（0.2.6 统一步骤行）：前端早就在 uiSet，
-// 这里漏收会被静默丢掉——重启回默认，且每次启动 uiSync 都把它们重推一遍、空写一次盘（0.2.6 审计第二节 #1）
-export const UI_KEYS = ["topbar", "navPins", "accent", "msgActs", "extImg", "gcPaper", "reviewBar", "toolExtras", "flow"];
+export const UI_KEYS = ["topbar", "navPins", "accent", "msgActs", "extImg", "gcPaper"];
 const MAX = 16 * 1024;
 
 export function readUi() {

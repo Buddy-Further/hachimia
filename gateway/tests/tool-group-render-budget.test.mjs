@@ -468,9 +468,8 @@ test("实时：已折好的旧折行原样保留，新到的一步只改计数�
   // 点开第二串：只换它自己的类，旧折行不动
   fresh.click();
   assert.equal(runHeads(group)[0], old); assert.equal(group.el.querySelectorAll(".tg-folded").length, 3);
-  assert.equal(group.el.querySelectorAll(".tg-in").length, 10);
   fresh.click();
-  assert.equal(group.el.querySelectorAll(".tg-folded").length, 13); assert.equal(group.el.querySelectorAll(".tg-in").length, 0);
+  assert.equal(group.el.querySelectorAll(".tg-folded").length, 13);
 });
 
 test("实时：组头各段原地改字，不整块重建", t => {

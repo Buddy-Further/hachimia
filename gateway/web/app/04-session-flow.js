@@ -121,7 +121,6 @@
         ctxFill.style.width = "0%"; ctxBar.style.setProperty("--p", "0%");
         if (!ctxBar.classList.contains("has-q") && phase !== "compacting") ctxBar.classList.add("hidden");   // 额度速览或压缩中留着
         else if (phase === "compacting") ctxBar.classList.remove("hidden");
-        syncSubCtx();
         if (persist) saveUiState(); return;
       }
       ctxBar.classList.remove("hidden", "warn", "danger");
@@ -130,7 +129,6 @@
       $("ctxctx").textContent = phase === "compacting"
         ? `${t("上下文 {used} · 容量未知", { used: fmtTok(state.ctxUsed) })} · ${t("压缩中…")}`
         : t("上下文 {used} · 容量未知", { used: fmtTok(state.ctxUsed) });
-      syncSubCtx();
       if (persist) saveUiState();
       return;
     }
@@ -150,34 +148,7 @@
       : (phase === "compacting"
           ? `${t("上下文 {used} / {total} · {pct}%", { used: fmtTok(state.ctxUsed), total: fmtTok(state.ctxTotal), pct })} · ${t("压缩中…")}`
           : t("上下文 {used} / {total} · {pct}%", { used: fmtTok(state.ctxUsed), total: fmtTok(state.ctxTotal), pct }));
-    syncSubCtx();
     if (persist) saveUiState();
-  }
-  // 极细上下文进度线（1A）：把精简用量与额度速览同步到顶栏副标题 #sub-ctx，不占进度条文字位
-  function syncSubCtx() {
-    const el = $("sub-ctx");
-    if (!el) return;
-    const line = ctxLineOf(), scale = line > 0 ? line : (state.ctxTotal || 0), phase = updateCtx._phase || "";
-    let c = "";
-    if (phase === "compacting") {
-      c = t("压缩中…");
-    } else if (scale > 0 && state.ctxUsed > 0) {
-      const pct = Math.min(100, Math.round((state.ctxUsed / scale) * 100));
-      c = (line > 0 && state.ctxUsed >= line && phase === "running") ? t("轮末压缩")
-        : `${pct}% (${fmtTok(state.ctxUsed)}/${fmtTok(scale)})`;
-    } else if (state.ctxUsed > 0) {
-      c = fmtTok(state.ctxUsed);
-    }
-    const qEl = $("ctxq"), q = qEl ? qEl.textContent.trim() : "";
-    const txt = [c, q].filter(Boolean).join(" · ");
-    el.textContent = txt;
-    el.classList.toggle("hidden", !txt);
-    el.classList.toggle("warn", ctxBar.classList.contains("warn"));
-    el.classList.toggle("danger", ctxBar.classList.contains("danger"));
-    el.classList.toggle("q-warm", !!qEl && qEl.classList.contains("warm"));
-    el.classList.toggle("q-hot", !!qEl && qEl.classList.contains("hot"));
-    document.body.classList.toggle("has-ctxbar", !ctxBar.classList.contains("hidden"));
-    if (typeof syncSubRow === "function") syncSubRow();
   }
   updateCtx._phase = "";
   function ctxLineOf() {
@@ -251,7 +222,6 @@
     refreshSessModel();                      // 模型标签换成这个会话自己的（打开、启动、重连都经过这里）
     view.gen++;
     WROTE.clear();                           // 写过的文件只认本会话的
-    if (typeof reviewReset === "function") reviewReset();   // 改动审阅栏也只认本会话的（05b-review.js）
     // 已答完的确认卡随旧视图一起放掉：只有还在文档里的卡才拿来挡重放，留着只会越攒越多（#95 01-007）；没答的留着，那一轮可能还在等
     for (const [id, it] of PERMS) if (it.done) PERMS.delete(id);
     view.cursor = null;
@@ -268,7 +238,6 @@
     view.liveAt = 0;
     const hid = stripHidden()[view.sessionId] || {};
     view.tasks = null;
-    view.tasksSrc = ""; view._planSig = "";   // 清单来源：acp = ACP plan 事件，steps = update_steps 工具（02d-tool-extras.js）
     view.tasksHide = hid.t || "";
     renderRunStrip();
     // 新会话的首屏留着：点「新对话」时已经画过一次，重连回来（hello）又会走到这里——清掉重画就是空一帧再整块冒出来，
@@ -504,8 +473,7 @@
     if (r.cwd) view.cwd = r.cwd;   // 旧会话不在最近 150 条里时，项目 chip 靠它认（0.6.9 审计 196-显示.3）
     // 请求在途时事件流已经送来更新的清单：历史里的是旧快照，不许盖回去（审查 #50 S2-07）
     const fresh = view.liveAt < sent;
-    // 历史里没有清单时别冲掉续传重放里 update_steps 刚喂的（02d-tool-extras.js）
-    if (initial && fresh && "tasks" in r && (r.tasks || view.tasksSrc !== "steps")) { view.tasks = r.tasks || null; renderRunStrip(); }
+    if (initial && fresh && "tasks" in r) { view.tasks = r.tasks || null; renderRunStrip(); }
     const page = renderItems(r.items || [], { hasAgents: !!r.hasAgents });
     page.dataset.from = r.cursor;
     page.dataset.to = fwd ? r.next : initial ? r.size : before;
@@ -646,7 +614,6 @@
     if (document.documentElement.classList.contains("wel") === w) return;
     document.documentElement.classList.toggle("wel", w);
     syncPlaceholder(); paintProjChip(); welNarrow();
-    if (typeof queueReviewBar === "function") queueReviewBar();   // 首屏不显示审阅栏，离开首屏再亮
     // 首屏输入框两行高，autoGrow 量出来的高度写在行内；离开首屏要重量一次，不然发完第一条输入框还是两行高、发送键被挤偏
     autoGrow();
   }
@@ -1107,7 +1074,7 @@
       case "hb": return;
       case "hello": return onHello(ev);
       case "tasks":
-        if (view.sessionId && ev.sessionId === view.sessionId) { view.tasks = ev.tasks || null; view.tasksSrc = "acp"; view.liveAt = Date.now(); renderRunStrip(); }
+        if (view.sessionId && ev.sessionId === view.sessionId) { view.tasks = ev.tasks || null; view.liveAt = Date.now(); renderRunStrip(); }
         break;
       case "state": if (busReplay) return; return applyState(ev);
       case "tamper": return showTamper(ev.tamper);
@@ -1131,7 +1098,6 @@
         if (ev.cid) view.cidRuns.set(ev.cid, ev.runId);
         view.lastRunId = ev.runId;
         if (runViews.has(ev.runId)) return;
-        if (typeof planFeedReset === "function") planFeedReset();   // 新一轮：上一轮 update_steps 喂的清单收掉，这一轮有计划会再喂
         if (ev.auto !== "idle" && ev.auto !== "bg" && ev.auto !== "autocompact") { renderUser(ev.text, liveEl); tagRun(liveEl.lastElementChild, ev.runId); }
         const av = AssistantView(liveEl, true);
         tagRun(av.msgEl, ev.runId);

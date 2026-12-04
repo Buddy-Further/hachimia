@@ -584,24 +584,6 @@
   const extSync = () => { $("set-extimg").checked = uiGet("extImg") !== "auto"; };
   extSync(); document.addEventListener("cc:ui", (e) => { if (e.detail.key === "extImg" || e.detail.key == null) extSync(); });
   $("set-extimg").addEventListener("change", (e) => uiSet("extImg", e.target.checked ? null : "auto"));
-  // 步骤行增强（02d-tool-extras.js）：关掉时已画出的指标靠 html.no-tool-extras 立刻藏起，新画的不再算
-  const txSync = () => {
-    const on = uiGet("toolExtras") !== "off";
-    $("set-toolextras").checked = on;
-    document.documentElement.classList.toggle("no-tool-extras", !on);
-    // 关掉时顺手收起 update_steps 喂到输入框上方的清单条，别留个关不掉的残影（0.2.6 审计第二节 #6）
-    if (!on && typeof planFeedReset === "function") planFeedReset();
-  };
-  txSync(); document.addEventListener("cc:ui", (e) => { if (e.detail.key === "toolExtras" || e.detail.key == null) txSync(); });
-  $("set-toolextras").addEventListener("change", (e) => uiSet("toolExtras", e.target.checked ? null : "off"));
-  // 统一步骤行结构（v0.2.6，默认关）：只切 <html data-flow="lite">，样式见 style.css 末尾那一块，不重建 DOM
-  const flowSync = () => {
-    const on = uiGet("flow") === "lite";
-    $("set-flowlite").checked = on;
-    if (on) document.documentElement.dataset.flow = "lite"; else delete document.documentElement.dataset.flow;
-  };
-  flowSync(); document.addEventListener("cc:ui", (e) => { if (e.detail.key === "flow" || e.detail.key == null) flowSync(); });
-  $("set-flowlite").addEventListener("change", (e) => uiSet("flow", e.target.checked ? "lite" : null));
   $("set-parallel").addEventListener("change", (e) => {
     const v = Math.round(Number(e.target.value));
     if (!(v >= 1)) { e.target.value = state.settings.maxParallel || 3; return; }

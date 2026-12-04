@@ -48,27 +48,16 @@ test("抽屉 hScrollable：起手处的代码块已往里滚过 → 横滑归它
   assert.equal(rtl.hs(rtl.chain([node({ scrollLeft: 40, scrollWidth: 800, clientWidth: 300, ox: "auto" })])), false);
 });
 
-test("抽屉遮罩：模糊半径量化，同一档内不重复写 backdrop-filter", () => {
+test("抽屉遮罩：拖动连续过渡 backdrop-filter，完全展开交回样式表", () => {
   const writes = [];
   const style = { background: "", _bf: "" };
   Object.defineProperty(style, "backdropFilter", { get() { return this._bf; }, set(v) { this._bf = v; writes.push(v); } });
   const box = { drawerEl: { style }, Math };
-  vm.runInNewContext(cut(src19, "    let scrimBlur = \"\";", "    const reset = () =>") + "\nglobalThis.scrim = scrim;", box);
-  for (let k = 0; k <= 0.99; k += 0.01) box.scrim(k);   // 模拟一次拖动的 100 帧
+  vm.runInNewContext(cut(src19, "    const scrim = (k) => {", "    let settleTimer = 0;") + "\nglobalThis.scrim = scrim;", box);
+  box.scrim(0);
+  box.scrim(0.5);
   box.scrim(1);
-  assert.ok(writes.length <= 6, `一次拖动只换几档模糊，实际写了 ${writes.length} 次`);
-  assert.equal(writes[writes.length - 1], "", "完全展开交回样式表的 blur(2px)");
-});
-
-test("抽屉遮罩：浏览器把 blur(1.0px) 读回成 blur(1px) 时缓存仍命中（0.2.6 审计第二节 #4）", () => {
-  const writes = [];
-  const style = { background: "", _bf: "" };
-  // 模拟浏览器规范化：写入的数字去掉多余的 .0 再读回
-  Object.defineProperty(style, "backdropFilter", { get() { return this._bf; }, set(v) { this._bf = String(v).replace(/(\d+)\.0px/g, "$1px"); writes.push(v); } });
-  const box = { drawerEl: { style }, Math };
-  vm.runInNewContext(cut(src19, "    let scrimBlur = \"\";", "    const reset = () =>") + "\nglobalThis.scrim = scrim;", box);
-  for (let k = 0; k <= 0.99; k += 0.01) box.scrim(k);
-  assert.ok(writes.length <= 5, `5 档（0/0.5/1/1.5/2px）各写一次，实际写了 ${writes.length} 次`);
+  assert.deepEqual(writes, ["blur(0.00px)", "blur(1.00px)", ""]);
 });
 
 test("冻结检测：对话区内层滚动区不参与判定，30 秒内连续 3 次才重载", () => {

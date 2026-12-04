@@ -533,13 +533,7 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
   }
   const shareIco = () => `<svg class="ico-share" viewBox="0 0 24 24">${ICONS.share}</svg>`;
 
-  function syncSubRow() {
-    const row = $("sub-row"), ctx = $("sub-ctx");
-    if (!row) return;
-    row.classList.toggle("has-ctx", !!ctx && !ctx.classList.contains("hidden"));
-    row.classList.toggle("is-alert", subEl.classList.contains("err") || subEl.classList.contains("warn"));
-  }
-  function setStatus(text, cls) { chatStatus = [text, cls || ""]; if (!curPage) { subEl.textContent = text; subEl.className = cls || ""; syncSubRow(); } }
+  function setStatus(text, cls) { chatStatus = [text, cls || ""]; if (!curPage) { subEl.textContent = text; subEl.className = cls || ""; } }
 
   // ── 跨刷新要记住的东西 ────────────────────────────────────────────
   //  界面代码一变网关就会让前端自动 reload（uiTag 机制）。要是会话号只存在内存里，

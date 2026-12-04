@@ -18,7 +18,7 @@
   </button>
   <div id="title-block">
     <div id="app-title">hachimia</div>
-    <div id="sub-row"><div id="sub-title" data-i18n>连接中…</div><button type="button" id="sub-ctx" class="hidden" aria-label="额度与余额" data-i18n-attr="aria-label"></button></div>
+    <div id="sub-title" data-i18n>连接中…</div>
   </div>
   <!-- 工具键横向折叠：常态只露「⋯」，点开从它左边依次滑出，再点收回（状态记在 localStorage cc.tbOpen）。
        冻结脱困不再占按钮：长按标题（见 19-boot.js） -->
@@ -61,8 +61,6 @@
   <div id="perm-bar" class="hidden" role="status"></div>
   <!-- 当前会话的后台任务与任务清单（见 app.js renderRunStrip） -->
   <div id="run-strip" class="hidden" role="status"></div>
-  <!-- 改动审阅栏：本会话改过的文件，点开看逐行改动（见 app/05b-review.js） -->
-  <button id="review-bar" type="button" hidden></button>
   <div id="composer-inner">
         <button id="btn-plus" class="mini-btn" aria-label="更多" data-i18n-attr="aria-label">
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
@@ -538,18 +536,6 @@
           <div class="srow">
             <div class="sl"><b data-i18n>外链图片点一下才加载</b><p data-i18n>md 文件里引用的网络图片先显示成按钮，点了才去请求，对方服务器看不到你何时在读</p></div>
             <div class="sc"><input type="checkbox" class="sw" id="set-extimg"></div>
-          </div>
-          <div class="srow">
-            <div class="sl"><b data-i18n>输入框上方显示改动审阅栏</b><p data-i18n>本会话里改过的文件汇总成一条，点开按文件看逐行改动；关掉后不显示也不记录</p></div>
-            <div class="sc"><input type="checkbox" class="sw" id="set-reviewbar"></div>
-          </div>
-          <div class="srow">
-            <div class="sl"><b data-i18n>步骤行显示行数、耗时与行号</b><p data-i18n>折叠的步骤右侧标出读了几行、改了几行（+/−）、命令跑了多久；点开读文件时带行号。agy 用 update_steps 列的计划同步到输入框上方的清单条</p></div>
-            <div class="sc"><input type="checkbox" class="sw" id="set-toolextras"></div>
-          </div>
-          <div class="srow">
-            <div class="sl"><b data-i18n>统一步骤行结构（试用）</b><p data-i18n>步骤、步骤组、思考、子代理的行统一成「图标 · 内容 · 状态与箭头」，箭头放到最右；过程和正文之间加一条分割线。只改排布，不换皮肤和颜色</p></div>
-            <div class="sc"><input type="checkbox" class="sw" id="set-flowlite"></div>
           </div>
           <div class="srow">
             <div class="sl"><b data-i18n>自动压缩窗口（token）</b><p data-i18n>上下文到多少 token 时压缩</p><p class="clamp" data-i18n-html>用量逼近这个值时自动摘要历史。留空即不干预；也可在输入框打 <code>/autocompact &lt;n&gt;k</code>。</p></div>

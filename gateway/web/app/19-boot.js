@@ -1,5 +1,22 @@
-  // 软键盘 / 窗口压矮时没有 scroll 事件：原本贴底的跟着新视口继续贴底（0.6.9 审计 195-R.6）
-  const onViewportResize = () => { if (stick && !touching) scrollDown(true); };
+  // ── 回到最新：往上翻得远了，右下角出一个 ↓ 圆钮；翻着的时候有新内容进来，钮上亮个点 ──
+  const toBottomEl = document.createElement("button");
+  toBottomEl.id = "btn-bottom";
+  toBottomEl.className = "hidden";
+  toBottomEl.setAttribute("aria-label", t("回到最新"));
+  toBottomEl.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></svg>';
+  $("composer").appendChild(toBottomEl);
+  let bottomH = 0, bottomRaf = 0;
+  function syncBottomBtn() {
+    bottomRaf = 0;
+    const away = view.next != null || chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight > 320;
+    toBottomEl.classList.toggle("hidden", !away);
+    if (!away) toBottomEl.classList.remove("new");
+    else if (chatEl.scrollHeight > bottomH + 4 && bottomH) toBottomEl.classList.add("new");
+    bottomH = chatEl.scrollHeight;
+  }
+  const queueBottomSync = () => { if (!bottomRaf) bottomRaf = requestAnimationFrame(syncBottomBtn); };
+  // 软键盘 / 窗口压矮时没有 scroll 事件：↓ 按钮要当场重算；原本贴底的跟着新视口继续贴底（0.6.9 审计 195-R.6）
+  const onViewportResize = () => { queueBottomSync(); if (stick && !touching) scrollDown(true); };
   addEventListener("resize", onViewportResize);
   if (window.visualViewport) window.visualViewport.addEventListener("resize", onViewportResize);
   // 整页本身永远停在顶上：根是 overflow:hidden，手指滚不动它，可长按选字拖到边缘、输入框聚焦、scrollIntoView 照样能把它滚走，
@@ -9,6 +26,15 @@
     const el = e.target === document ? document.scrollingElement : e.target;
     if ((el === document.scrollingElement || el === document.body) && (el.scrollTop || el.scrollLeft)) el.scrollTop = el.scrollLeft = 0;
   }, { capture: true, passive: true });
+  chatScrollHooks.push(syncBottomBtn);
+  // 内容长高才需要重算（以前盯整棵子树的每个字符变化，计时器每秒跳一下也触发）
+  const bottomRO = new ResizeObserver(queueBottomSync);
+  bottomRO.observe(histEl); bottomRO.observe(liveEl);
+  toBottomEl.addEventListener("click", () => {
+    toBottomEl.classList.remove("new");
+    if (backToLatest()) return;
+    chatEl.scrollTo({ top: chatEl.scrollHeight, behavior: "smooth" });
+  });
 
   $("btn-files").addEventListener("click", () => openFiles());
   // 顶栏按钮怎么摆（0.4.20）：五个工具键各自「常驻」（挪进 #tb-pins，不折叠）/「收起」（照旧收在 ⋯ 里）/「隐藏」，外加先后顺序。
@@ -316,7 +342,7 @@
       let timer = 0, x0 = 0, y0 = 0;
       const stop = () => { clearTimeout(timer); timer = 0; tb.classList.remove("lp"); };
       tb.addEventListener("touchstart", (e) => {
-        if (e.touches.length !== 1 || e.target?.closest?.("#sub-ctx")) return stop();
+        if (e.touches.length !== 1) return stop();
         x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
         tb.classList.add("lp");
         clearTimeout(timer);
@@ -399,17 +425,12 @@
     let g = null;
     // 遮罩跟着手指由浅到深（只改 #drawer 的底色，别动 opacity —— 那会让侧栏本身也半透明）
     // 毛玻璃也跟着手指由无到有（原来拖动时关着、松手才一下打开，背景「突然一虚」—— 群友 10-27）
-    // 模糊半径按 4 档量化：每帧改 backdrop-filter 会让 WebView 每帧重新模糊整屏（拖侧栏卡的元凶之一），
-    // 量化后一次拖动只换几次，「由无到有」的观感保留（v0.2.2）
-    let scrimBlur = "";
     const scrim = (k) => {
       drawerEl.style.background = `color-mix(in srgb, var(--scrim) ${Math.round(k * 100)}%, transparent)`;
-      // 不用 toFixed(1)：浏览器读回会规范成 "blur(1px)"，拼成 "blur(1.0px)" 就和读回值永远对不上、每帧重写（0.2.6 审计第二节 #4）
-      const b = k >= 1 ? "" : `blur(${Math.round(k * 4) / 2}px)`;
-      if (b !== scrimBlur || drawerEl.style.backdropFilter !== b) { scrimBlur = b; drawerEl.style.backdropFilter = b; }
+      drawerEl.style.backdropFilter = k >= 1 ? "" : `blur(${(2 * k).toFixed(2)}px)`;
     };
     let settleTimer = 0;
-    const reset = () => { clearTimeout(settleTimer); settleTimer = 0; panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; scrimBlur = ""; };
+    const reset = () => { clearTimeout(settleTimer); settleTimer = 0; panel.style.transition = ""; panel.style.transform = ""; drawerEl.style.transition = ""; drawerEl.style.background = ""; drawerEl.style.backdropFilter = ""; };
     // 手势开出来的侧栏把滑入动画关了（不然展开后再播一遍）；收起时还原，下次点菜单键照常有动画
     new MutationObserver(() => { if (drawerEl.classList.contains("hidden")) { panel.style.animation = ""; reset(); } })
       .observe(drawerEl, { attributes: true, attributeFilter: ["class"] });

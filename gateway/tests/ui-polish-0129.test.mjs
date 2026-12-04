@@ -267,41 +267,33 @@ test("步骤组：标题带一句总结、连续同类步骤折成一行、展�
   assert.equal(g.el.querySelectorAll(".tg-folded").length, 0);
 });
 
-test("界面改动守卫：消息操作栏隐藏与删除直出、思考降档、正文收窄、侧栏、设置页", () => {
-  // 1. 消息操作平时隐藏，点消息切 .acts-on，删除按钮画成「⋯」弹菜单
-  assert.match(css, /\.msg > \.msg-acts\{[^}]*visibility:hidden[^}]*opacity:0/);
-  assert.match(css, /\.msg\.acts-on > \.msg-acts,\.msg:focus-within > \.msg-acts\{[^}]*visibility:visible[^}]*opacity:1/);
-  // 删除直接是第一层的垃圾桶按钮（不再收进只有一项的「⋯」菜单），误点靠 deleteMsg 的 confirm 兜底
+test("界面改动守卫：消息操作栏常显与删除直出、v0.1.15 原版排版与侧栏/设置页", () => {
+  // 1. 消息操作常显（回归 v0.1.15），删除直接是第一层的垃圾桶按钮，误点靠 deleteMsg 的 confirm 兜底
+  assert.doesNotMatch(css, /\.msg > \.msg-acts\{[^}]*visibility:hidden/);
   assert.match(src02, /const delBtn = \(\) => actBtn\("del", t\("删除"\)\);/);
   assert.doesNotMatch(src02 + src03, /delMenu/);
   assert.match(src03, /if \(!confirm\(which === "user"/);
-  assert.match(src03, /msg\.classList\.toggle\("acts-on"\)/);
+  assert.doesNotMatch(src03, /msg\.classList\.toggle\("acts-on"\)/);
 
-  // 2. 思考正文降档到 12px / --fg3
-  assert.match(css, /\.think \.think-body\{[^}]*font-size:12px;line-height:1\.65;color:var\(--fg3\)/);
-  assert.match(css, /#chat \.think \.think-body\{font-size:calc\(var\(--fs-chat\)\*\.828\)\}/);
+  // 2. 思考正文与阅读栏对齐 v0.1.15 原版
+  assert.match(css, /\.think \.think-body\{[^}]*font-size:12\.6px;color:var\(--fg2\)/);
+  assert.match(css, /:root\{--col:clamp\(640px,61\.8vw,860px\)\}/);
 
-  // 3. 正文宽度：--chat-w（640px 随字号联动）是下限，大屏按 61.8vw 放宽，最多 +220px
-  assert.match(css, /--chat-w:640px/);
-  assert.match(css, /:root\{--col:clamp\(var\(--chat-w,640px\),61\.8vw,calc\(var\(--chat-w,640px\) \+ 220px\)\)\}/);
-
-  // 4. 侧边栏：去掉 nav-badge 渲染、绿点放标题右边、长按提示记住 cc.srHintSeen 且全折叠隐藏
+  // 3. 侧边栏：去掉 nav-badge 渲染、绿点放标题右边、长按提示记住 cc.srHintSeen 且全折叠隐藏
   assert.doesNotMatch(src13, /class="nav-badge"/);
   assert.match(src13, /<span>\$\{esc\(x\.title\)\}<\/span>\$\{ask\.has\(x\.id\)/);
   assert.match(src13, /localStorage\.getItem\("cc\.srHintSeen"\)/);
   assert.match(src13, /!hintSeen && anyOpen/);
 
-  // 5. 设置页：说明不再单行截断、下拉去掉 CLI：、#upd-last 挪进自动更新 .sl
-  assert.doesNotMatch(css, /#set-ov \.sl p\.clamp:not\(\.open\)\{[^}]*text-overflow:ellipsis/);
-  assert.match(css, /\.sl p\.clamp\{max-height:none;overflow:visible/);
+  // 4. 设置页：说明回归 v0.1.15 单行省略折叠、下拉去掉 CLI：、#upd-last 挪进自动更新 .sl
+  assert.match(css, /#set-ov \.sl p\.clamp:not\(\.open\)\{[^}]*text-overflow:ellipsis/);
   assert.match(html, /<option value="stable">stable<\/option>/);
   assert.match(html, /<option value="pinned" data-i18n>固定版本…<\/option>/);
   assert.match(html, /<b data-i18n>自动更新<\/b><p class="clamp"[^>]*>[^<]*<\/p><div class="tiny" id="upd-last"><\/div>/);
   assert.match(src10, /t\("固定 \{v\}", \{ v: st\.pin \}\) : t\("固定版本…"\)/);
   assert.match(src10, /\$\("upd-last"\)\.classList\.toggle\("checking", !!st\.checking\)/);
 
-  // 6. 工具行：↗ 平时隐藏、单步成功不打 ✓、全局运行中转圈
-  assert.match(css, /\.tool:not\(\.open\) > \.tool-head > \.tool-open\{display:none\}/);
-  assert.match(css, /\.tool-head > \.tool-state\.ok\{display:none\}/);
-  assert.match(css, /\.tool-state\.run::before\{/);
+  // 5. 工具卡片：↗ 与单步完成状态常显（回归 v0.1.15 实体卡片风）
+  assert.doesNotMatch(css, /\.tool:not\(\.open\) > \.tool-head > \.tool-open\{display:none\}/);
+  assert.doesNotMatch(css, /\.tool-head > \.tool-state\.ok\{display:none\}/);
 });

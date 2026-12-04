@@ -171,10 +171,9 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.match(css, /html\[data-skin="goucheng"\] \.btn\.ghost\.danger/);
   assert.match(css, /html\[data-skin="shise"\] :is\(#pages,#set-ov\) \.btn\.ghost/);
 
-  // 6. 上下文条正常态用实色填充；逐月在 3px 极细线上改用均匀 --zy-blue（不再左浅右深渐变）；只对 #ctxctx 设透明、绝不扫 #ctxtxt *；清零时同步重置 --p
+  // 6. 上下文条正常态用实色填充；逐月保留 v0.1.15 原版三成浓度灰阶渐变；只对 #ctxctx 设透明、绝不扫 #ctxtxt *；清零时同步重置 --p
   assert.match(css, /html:not\(\[data-skin="zhuyue"\]\) #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:var\(--accent-btn\)\}/);
-  assert.match(css, /html\[data-skin="zhuyue"\] #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:var\(--zy-blue\)\}/);
-  assert.doesNotMatch(css, /html\[data-skin="zhuyue"\] #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:linear-gradient/);
+  assert.match(css, /html\[data-skin="zhuyue"\] #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:linear-gradient/);
   assert.match(css, /html:not\(\[data-skin="zhuyue"\]\) #ctxbar:not\(\.warn\):not\(\.danger\) #ctxtxt > #ctxctx\{color:transparent\}/);
   assert.doesNotMatch(css, /:not\(\.warn\):not\(\.danger\) #ctxtxt \*/, "正常态不可用 #ctxtxt * 覆盖 #ctxq.warm / .hot");
   assert.match(css, /#ctxbar\.warn #ctxfill\{background:var\(--ctx-warn\)\}/);
@@ -232,74 +231,31 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.match(css, /html\[data-theme="light"\] \.hljs-char\.escape_\{color:#3d7a2a\}/);
   assert.match(css, /html\[data-theme="light"\] \.hljs-variable\.constant_\{color:#9a6a00\}/);
 
-  // 12. 移动端浮层抽屉与平板常驻侧栏（dock-l）区分：
-  //     (a) 所有皮肤平板常驻侧栏交界保持直边，不再在 #drawer::before / ::after 画内凹弧角，且侧栏/账户栏与主画布统一用 --bg 底色
-  assert.doesNotMatch(css, /html\.dock-l #drawer::(?:before|after)/);
-  assert.match(css, /\.drawer-panel\{[^}]*background:var\(--bg\)/);
-  assert.match(css, /\.side-acct\{[^}]*background:var\(--bg\)/);
-  //     (b) 拾色皮肤仅对非 dock-l 的浮层抽屉加 16px 外圆角；dock-l 常驻侧栏直角直边 + 极浅分隔线
-  assert.doesNotMatch(css, /html\[data-skin="shise"\] \.drawer-panel\{/);
-  assert.match(css, /html\[data-skin="shise"\]:not\(\.dock-l\) \.drawer-panel\{border-inline-end:0;border-start-end-radius:16px;border-end-end-radius:16px\}/);
-  assert.match(css, /html\[data-skin="shise"\]\.dock-l \.drawer-panel\{border-inline-end:1px solid color-mix\(in srgb,var\(--ss-ov\) 45%,transparent\);border-radius:0\}/);
-  //     (c) 常驻侧栏收起替身（.mo-ghost）同步抄 borderRadius，避免摘 dock-l 滑出瞬间闪圆角
+  // 12. v0.1.15 原版视觉与交互回归守卫（侧栏分层、内凹圆角、16px 用量条、回到最新圆钮、拾色 M3 原版）：
+  assert.match(css, /html\.dock-l #drawer::before,html\.dock-l #drawer::after\{/);
+  assert.match(css, /\.drawer-panel\{[^}]*background:var\(--bg2\)/);
+  assert.match(css, /\.side-acct\{[^}]*background:var\(--bg2\)/);
+  assert.match(css, /html\[data-skin="shise"\] \.drawer-panel\{border-inline-end:0;border-start-end-radius:16px;border-end-end-radius:16px\}/);
   const src13 = fs.readFileSync(new URL("../web/app/13-nav-menus.js", import.meta.url), "utf8");
   assert.match(src13, /borderInlineEnd:\s*cs\.borderInlineEnd,\s*borderRadius:\s*cs\.borderRadius/);
-  //     (d) 拾色方案一：浅色侧栏「新对话」采用纯白微边卡片（深色用 --bg3），与选中药丸拉开层级；常驻侧栏按钮高与顶栏对齐
-  assert.match(css, /html\[data-skin="shise"\] \.side-new\{background:var\(--bg\);color:var\(--fg\);border:1px solid/);
-  assert.match(css, /html\[data-skin="shise"\]\[data-theme="dark"\] \.side-new\{background:var\(--bg3\);box-shadow:none\}/);
-  assert.match(css, /html\[data-skin="shise"\] \.nav-item\.on svg\{color:var\(--accent\)\}/);
-  assert.match(css, /html\.dock-l \.side-head \.icon-btn\{height:34px\}/);
-  //     (e) 平板常驻侧栏展开时顶栏隐藏重复菜单键 #btn-menu，收起（摘 dock-l）后自动恢复
+  assert.match(css, /html\[data-skin="shise"\] \.side-new\{background:var\(--ss-pc\);color:var\(--ss-on-pc\)/);
+  assert.match(css, /html\[data-skin="shise"\] #composer-inner,html\[data-skin="shise"\]\.wel #composer-inner\{background:var\(--input-bg\);border:0;border-radius:28px;box-shadow:none\}/);
   assert.match(css, /html\.dock-l #btn-menu\{display:none\}/);
   assert.match(css, /html\.dock-l #topbar\{padding-inline-start:16px\}/);
-
-  // 13. 六项视觉与交互细节打磨回归守卫（1A + 2 + 3 + 4 + 5 + 6）：
-  //     (1A) 极细 3px 上下文进度线，详情文字移至顶栏副标题 #sub-ctx，#ctxtxt 保留给读屏
-  assert.match(css, /#ctxbar\{overflow:visible;height:3px;border-bottom:0;/);
-  assert.match(css, /#ctxbar #ctxtxt\{position:absolute;width:1px;height:1px;/);
-  assert.match(css, /html\.pg-on #sub-ctx\{display:none\}/);
-  const idxHtml = fs.readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
-  assert.match(idxHtml, /<div id="sub-row"><div id="sub-title"[^>]*>[^<]*<\/div><button type="button" id="sub-ctx"/);
-  assert.match(src04, /function syncSubCtx\(\)/);
-  const src09 = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
-  assert.match(src09, /\$\("sub-ctx"\)\?\.addEventListener\("click"/);
-  //     (2) 右侧停靠工作区拉直（无 13px 左弯角）且拾色使用同款 45% 极浅竖线
-  assert.doesNotMatch(css, /html\.has-right #files[^{]*\{[^}]*border-start-start-radius/);
-  assert.match(css, /html\[data-skin="shise"\]\.has-right :is\(#files,#viewer,#git,#term,#term-textview,#browser\)\{border-inline-start-color:color-mix\(in srgb,var\(--ss-ov\) 45%,transparent\)\}/);
-  //     (3) 平板常驻侧栏展开时隐藏顶栏工具区未钉选的重复 ＋（#btn-new）
   assert.match(css, /html\.dock-l #tb-tools #btn-new\{display:none\}/);
-  //     (4) 侧栏导航项仅在对应整页打开时高亮，聊天态不与当前会话双亮
   assert.match(src13, /const item = \(k\) => `<button class="nav-item\$\{curPage === k \? " on" : ""\}"/);
-  //     (5) 拾色输入框改为纯白微边微投影浮卡（深色用 --bg3），聚焦态仅亮主题边线、无外圈光晕
-  assert.match(css, /html\[data-skin="shise"\] #composer-inner,html\[data-skin="shise"\]\.wel #composer-inner\{background:var\(--bg\);border:1px solid/);
-  assert.match(css, /html\[data-skin="shise"\]\[data-theme="dark"\] #composer-inner,html\[data-skin="shise"\]\[data-theme="dark"\]\.wel #composer-inner\{background:var\(--bg3\);/);
-  assert.match(css, /html\[data-skin="shise"\] #composer-inner:focus-within,html\[data-skin="shise"\]\.wel #composer-inner:focus-within\{border-color:var\(--accent\)\}/);
-  //     (6) 侧栏内部树状线 / 账户顶线统一 45% 轻线，并移除悬浮「回到最新 ↓」圆钮
-  assert.match(css, /html\[data-skin="shise"\] \.nav-sub\{border-inline-start-color:color-mix\(in srgb,var\(--ss-ov\) 45%,transparent\)\}/);
-  assert.match(css, /html\[data-skin="shise"\] \.side-acct\{border-top-color:color-mix\(in srgb,var\(--ss-ov\) 45%,transparent\)\}/);
-  assert.doesNotMatch(css, /#btn-bottom\b/);
+  // 16px 上下文用量条（48px 触控热区）与「回到最新 ↓」圆钮
+  assert.match(css, /#ctxbar::after\{content:"";position:absolute;left:0;right:0;top:0;height:48px\}/);
+  assert.doesNotMatch(css, /#sub-ctx\b/);
+  assert.match(css, /#btn-bottom\{/);
   const src19 = fs.readFileSync(new URL("../web/app/19-boot.js", import.meta.url), "utf8");
-  assert.doesNotMatch(src19, /#?btn-bottom/);
-  //     (7) 五套外观极细进度条与三栏边框适配：构成纯红不透明 + 直角 + 有条时隐藏顶栏红斜块 + 右侧 2px 粗墨线，原生有条时隐藏顶栏底边免双线，逐月轨深 90%
-  assert.match(css, /html\[data-skin="goucheng"\]\.has-right :is\(#files,#viewer,#git,#term,#term-textview,#browser\)\{border-inline-start:2px solid var\(--gc-ink\)\}/);
-  assert.match(css, /html\[data-skin="goucheng"\] #ctxbar:not\(\.warn\):not\(\.danger\) #ctxfill\{background:var\(--gc-red\);opacity:1\}/);
-  assert.match(css, /html\[data-skin="goucheng"\]:not\(\.pg-on\) body\.has-ctxbar #topbar::after\{display:none\}/);
-  assert.match(css, /html\[data-skin="goucheng"\] #ctxbar #ctxfill\{border-radius:0\}/);
-  assert.match(css, /html\[data-skin="native"\]:not\(\.pg-on\) body\.has-ctxbar #topbar\{border-bottom-color:transparent\}/);
-  assert.match(css, /html\[data-skin="zhuyue"\] #ctxbar\{background:color-mix\(in srgb,var\(--line\) 90%,transparent\)\}/);
+  assert.match(src19, /toBottomEl\.id = "btn-bottom"/);
 
-  // 14. 工具调用极简时间线（方案 A）与路径精简回归守卫：
-  //     (a) 折叠态透明零框、展开/预览态成卡、纯 CSS 边框箭头与绿色对勾（零 mask 离屏层，仅作用于工具与组头，不影响 .agc 子代理汇总）
-  assert.match(css, /\.tg-head \.chev::before,\.tool-head \.chev::before\{/);
-  assert.match(css, /\.tg-head > \.tool-state\.ok::before\{/);
-  assert.match(css, /\.tool\{border:1px solid transparent;border-radius:8px;margin:2px 0;background:transparent;overflow:clip\}/);
-  assert.match(css, /\.tool-body\{display:none;border-top:1px solid color-mix\(in srgb,var\(--fg\) 9%,transparent\);padding:9px 12px;background:transparent\}/);
-  assert.match(css, /\.tgroup:not\(\.single\) \.tg-body \.think\{border-inline-start:0;margin:2px 0\}/);
-  assert.match(css, /#chat \.tg-head > \.tool-state\.ok\{font-size:0\}/);
-  assert.match(css, /\.tool-head > \.tool-state\.ok\{display:none\}/);
-  assert.match(css, /@media \(hover:hover\)\{\s*\.tg-head:hover/);
-  assert.doesNotMatch(css, /html\[data-skin="shise"\] :is\(\.tool,\.agc\)\{[^}]*border-radius:16px/);
-  //     (b) 折叠态路径前缀剥离（02-chat-view.js）：实测工作区、/data/data 与 /data/user/0 别名、home ~/ 与 >90 字符长路径还原
+  // 13. 工具卡片回归 v0.1.15 实体卡片视觉，并保留路径精简与详情分色能力：
+  assert.match(css, /\.tool\{border:1px solid var\(--tool-line\);border-radius:10px;margin:6px 0;background:var\(--tool-bg\);overflow:clip\}/);
+  assert.match(css, /\.tool-body\{display:none;border-top:1px solid var\(--tool-sep\);padding:8px 10px;background:var\(--code-bg\)\}/);
+  assert.match(css, /html\[data-skin="shise"\] :is\(\.tool,\.agc,\.tg-head,\.tg-run\)\{[^}]*border-radius:16px/);
+  // 折叠态路径前缀剥离（02b-tool-render.js）：实测工作区、/data/data 与 /data/user/0 别名、home ~/ 与 >90 字符长路径还原
   const src02 = chatViewSrc();
   assert.match(src02, /function shortToolArg\(s\)/);
   assert.match(src02, /function toolArgDisplay\(name, input, summary\)/);
@@ -312,32 +268,20 @@ test("样式覆写守卫：灯箱按钮重置底色、.btn.danger 自带底与�
   assert.equal(h1.shortToolArg("/data/data/ha.chi.mia/files/home/workspace/hachimia/gateway/web/style.css"), "gateway/web/style.css");
   assert.equal(h1.shortToolArg("/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/x/foo.svg"), "~/.gemini/antigravity-cli/brain/x/foo.svg");
   assert.equal(h1.shortToolArg("Measure exact text glyph heights"), "Measure exact text glyph heights");
-  // 超长路径被 summarizeTool 裁到 90 字符后，toolArgDisplay 仍能先还原完整路径再剥前缀，完整保留文件名和行号
   const longPath = "/data/user/0/ha.chi.mia/files/home/workspace/hachimia/gateway/tests/ui-skin-contrast.test.mjs";
   const clipped = (longPath + ":155-285").slice(0, 90) + "…";
   assert.equal(h1.toolArgDisplay("read_file", { Path: longPath, StartLine: 155, EndLine: 285 }, clipped), "gateway/tests/ui-skin-contrast.test.mjs:155-285");
-  // 未注入 view/state 时保持原样（兼容离线单测）
   const h0 = runArg(undefined, undefined, (n) => n);
   assert.equal(h0.shortToolArg("/synthetic/42"), "/synthetic/42");
 
-  // 15. 现代瑞士极简六项细部统一守卫：
-  //     (1) 工具展开详情 .tool-body pre 降档等宽二级色 + 自动折行 + 空结果不画空区块
+  // 14. 细节回归与审计守卫（工具输出折行、聚焦无外圈光晕、P1-43 subnav 实底、P1-45 msg-acts 去半透）：
   assert.match(css, /\.tool-body pre\{[^}]*font:12px\/1\.55 var\(--mono\);color:var\(--fg2\);white-space:pre-wrap;overflow-wrap:anywhere\}/);
   assert.match(css, /#chat \.tool-body pre\{font-size:calc\(var\(--fs-chat\)\*\.80\)\}/);
   assert.match(css, /\.tool-body pre \+ \.lbl\{margin-top:10px;padding-top:9px;border-top:1px solid/);
   assert.match(src02, /const resText = result \? result\.text\.trim\(\) : "";[\s\S]*if \(resText\) html \+=/);
-  //     (2) 代码块语言顶栏改极细实线、复制键去灰底
-  assert.doesNotMatch(css, /\.code-wrap\.has-lang>pre\{[^}]*dashed/);
-  assert.match(css, /\.copy-btn\{[^}]*background:transparent/);
-  //     (3) 极简横线表格（去四面竖框与灰表头）
-  assert.match(css, /th,td\{border:0;border-bottom:1px solid/);
-  assert.match(css, /th\{background:transparent;color:var\(--fg\);font-weight:600/);
-  //     (4) 全站搜索框 / 项目输入框与主输入框一致：聚焦仅亮边线、无外圈光晕
   assert.match(css, /\.searchbox:focus-within\{border-color:var\(--accent\)\}/);
   assert.match(css, /\.pj-field:focus\{border-color:var\(--accent\)\}/);
-  //     (5) 消息操作栏去掉半透 opacity 以满足全皮肤触屏对比度 ≥3:1（P1-45）
   assert.doesNotMatch(css, /\.msg-acts button\{[^}]*opacity:/);
-  //     (6) 整页吸顶条 .subnav 与 #pages .subnav 去毛玻璃、统一纯色实底（P1-43）
   assert.match(css, /\.subnav\{[^}]*background:var\(--bg\);border-bottom:1px solid var\(--line\)\}/);
   assert.match(css, /#pages \.subnav\{[^}]*background:var\(--bg\)\}/);
   assert.doesNotMatch(css, /\.subnav\{[^}]*backdrop-filter/);
@@ -348,11 +292,8 @@ test("Wave D (P2-34 ~ P2-37 / P3-08 ~ P3-09): 窄屏排版、RTL 镜像、键盘
   const src01 = read("app/01-core.js");
   const layoutSrc = read("layout.js");
 
-  // P2-34: 360px 窄屏 #sub-row 常态（含生成中）严格单行不折成三行，仅报错/警告态折行保护，且 .sheet-tile 断词不溢出
-  assert.match(css, /@media \(max-width:420px\)\{[\s\S]*?#sub-row\{flex-wrap:nowrap\}/);
-  assert.match(css, /@media \(max-width:420px\)\{[\s\S]*?#sub-row\.is-alert\{flex-wrap:wrap/);
-  assert.match(css, /html:not\(\.pg-on\) #sub-row\.has-ctx #sub-title:not\(\.err\):not\(\.warn\)\{flex:0 0 auto;max-width:50%\}/);
-  assert.match(css, /#sub-title\.err,#sub-title\.warn\{[^}]*min-width:/);
+  // P2-34: 360px 窄屏 .sheet-tile 断词不溢出（顶栏副标题已回归 v0.1.15 原版 #sub-title 单行截断）
+  assert.match(css, /#sub-title\{font-size:11\.5px;color:var\(--fg3\);white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/);
   assert.match(css, /#sheet \.sheet-tile\{[^}]*min-width:0[^}]*overflow-wrap:anywhere[^}]*word-break:break-word[^}]*hyphens:auto/);
   assert.match(css, /#sheet \.sheet-tile span\{[^}]*overflow-wrap:anywhere[^}]*word-break:break-word[^}]*hyphens:auto/);
 
@@ -363,8 +304,8 @@ test("Wave D (P2-34 ~ P2-37 / P3-08 ~ P3-09): 窄屏排版、RTL 镜像、键盘
   assert.match(css, /\.pj-smain select\{[^}]*padding-inline:10px 28px/);
   assert.match(css, /\.vw-mded \.cm-panel\.cm-search\{[^}]*padding-inline:8px 34px/);
   assert.match(css, /\.vw-mded \.cm-search \[name=close\]\{[^}]*inset-inline-start:auto;inset-inline-end:8px/);
-  assert.match(css, /\.ts-head\{[^}]*padding-inline:14px 10px[^}]*text-align:start/);
-  assert.match(css, /\.ts-list\{[^}]*padding-inline:14px 8px/);
+  assert.match(css, /\.ts-head\{[^}]*padding-inline:18px 10px[^}]*text-align:start/);
+  assert.match(css, /\.ts-list\{[^}]*padding-inline:18px 8px/);
   assert.match(css, /\.ts-text\{[^}]*border-inline-start:2px solid var\(--tool-line\);padding-block:2px;padding-inline:10px 0/);
   assert.match(css, /\.agr\{[^}]*padding-inline:calc\(10px \+ var\(--d,0\) \* 16px\) 10px/);
   assert.match(css, /html\[dir="rtl"\][^{]*#btn-close-drawer svg[^{]*\{transform:scaleX\(-1\)\}/);

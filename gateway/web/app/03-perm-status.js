@@ -666,15 +666,6 @@
     });
     msgEl.appendChild(acts);
   }
-  // 消息底下的按钮平时藏着（style.css .msg > .msg-acts）：手机上没有悬停，点一下这条消息才露出来，再点收起。
-  // 点的是链接、按钮、代码、图片、工具步骤、权限卡，或者正在选字，都不算
-  chatEl.addEventListener("click", (e) => {
-    if (e.target.closest("a, button, input, textarea, select, summary, label, pre, img, .tool, .tgroup, .perm, .think, .u-refs")) return;
-    if (String(window.getSelection?.() || "")) return;
-    const msg = e.target.closest(".msg");
-    for (const m of chatEl.querySelectorAll(".msg.acts-on")) if (m !== msg) m.classList.remove("acts-on");
-    if (msg && msg.querySelector(":scope > .msg-acts")) msg.classList.toggle("acts-on");
-  });
 
   // 删一条消息：提问只删这一条；回复删整条（连同它的工具调用和结果）。改的是会话记录本身，Claude 下一轮就看不到了。
   // 删完直接从界面上拿掉（不重载，滚动位置不跳）；提示条上能撤销最近一次
@@ -736,18 +727,20 @@
   function AssistantView(parent, live) {
     const bubble = mkMsg("bot", null, parent);
     const msgEl = bubble.parentElement;
+    let dots = null;
+    if (live) { bubble.innerHTML = DOTS; dots = bubble.firstChild; }
     const blocks = [];
     let last = null, any = false, ended = false;
-    // 生成中只在最末尾留一个光标 + 阶段/用时（flex 垂直居中对齐）：未出正文前直接占位，每加一块挪回气泡最后
+    const undot = () => { if (dots) { dots.remove(); dots = null; } };
+    // 生成中只在最末尾留一个光标 + 用时：每加一块就把它挪回气泡最后（工具卡跑着时也在）
     let liveTail = null, tailTime = null;
     if (live) {
       liveTail = document.createElement("div");
       liveTail.className = "live-tail";
       liveTail.innerHTML = '<span class="cursor"></span><span class="tail-time"></span>';
       tailTime = liveTail.lastChild;
-      bubble.appendChild(liveTail);
     }
-    // 进行到哪一步：始终放在末尾光标旁边（.live-tail 内居中对齐）。
+    // 进行到哪一步：三个点后面（还没出任何内容时）或末尾光标旁边的一行小字。
     // 连接中 / 已连上等待输出 / 重试 / 思考中 / 正在写工具参数；正文开始、工具开跑、答完就收起
     let ph = null, phEv = null, phT0 = 0, phIv = 0;
     const pendTools = new Set(), cardTools = new Set();
@@ -789,7 +782,8 @@
     };
     const phPlace = () => {
       if (!ph) { liveTail?.classList.remove("has-phase"); return; }
-      if (liveTail) {
+      if (dots) { if (ph.previousSibling !== dots) dots.after(ph); liveTail?.classList.remove("has-phase"); }
+      else if (liveTail) {
         if (ph.parentNode !== liveTail) liveTail.insertBefore(ph, tailTime);
         liveTail.classList.add("has-phase");
       }
@@ -821,7 +815,7 @@
       }
       phPlace();
     };
-    const push = (b) => { blocks.push(b); last = b; any = true; keepTail(); return b; };
+    const push = (b) => { undot(); blocks.push(b); last = b; any = true; keepTail(); return b; };
     const textB = () => (last && last.kind === "text" ? last : push(TextBlock(bubble, live)));
     // 正在攒的步骤组（工具 + 中间的思考）；一出正文就收口
     const inGroup = () => last && last.kind === "tgroup";
@@ -848,13 +842,11 @@
           if (last && last.kind === "think") dropTop(last, nThink);
           else if (inGroup() && last.lastInner && last.lastInner.kind === "think") last.lastInner.drop(nThink);
         }
-        if (!blocks.length && live) { any = false; keepTail(); }
+        if (!blocks.length && live) { any = false; if (!dots) { bubble.insertAdjacentHTML("afterbegin", DOTS); dots = bubble.firstChild; } phPlace(); }
       },
       tool(id, name, input) {
         const dName = typeof displayToolName === "function" ? displayToolName(name, input) : name;
         noteWrote(dName, input);            // 回复里只写文件名也能点（见 01-core.js 的 WROTE）
-        if (typeof reviewNoteEdit === "function") reviewNoteEdit(id, dName, input);   // 输入框上方的改动审阅栏（05b-review.js）
-        if (live && typeof planFeed === "function") planFeed(dName, input);         // update_steps 喂输入框上方的清单条（02d-tool-extras.js）
         if (live) { pendTools.add(id); cardTools.add(id); phClear(); }     // 工具卡出来了，参数写完，接下来是工具在跑
         let g = last;
         if (!inGroup()) {
@@ -868,14 +860,14 @@
         if (live) queueToolFollow();
       },
       error(msg) {
-        any = true; last = null;
+        undot(); any = true; last = null;
         bubble.insertAdjacentHTML("beforeend", `<div class="err-box">${esc(msg)}</div>`);
         keepTail();
         if (live) scrollDown();
       },
       // 主会话被子代理叫起来的那一轮：开头一行「← 谁：为什么事」，连着来的并成一行
       mark(text) {
-        any = true;
+        undot(); any = true;
         const tailEl = liveTail && liveTail.parentNode === bubble ? liveTail : null;
         const prev = tailEl ? tailEl.previousElementSibling : bubble.lastElementChild;
         if (last === null && prev && prev.classList.contains("ag-mark")) { prev.textContent += " · " + text; return; }
@@ -885,10 +877,11 @@
         bubble.insertBefore(p, tailEl);
         keepTail();
       },
-      hookCtx(e, text) { last = null; bubble.appendChild(hookCtxEl(e, text)); keepTail(); },
-      note(t, solid) { last = null; if (solid) any = true; bubble.insertAdjacentHTML("beforeend", `<p class="run-note">${esc(t)}</p>`); keepTail(); },
+      hookCtx(e, text) { undot(); last = null; bubble.appendChild(hookCtxEl(e, text)); keepTail(); },
+      note(t, solid) { undot(); last = null; if (solid) any = true; bubble.insertAdjacentHTML("beforeend", `<p class="run-note">${esc(t)}</p>`); keepTail(); },
       // 同一个 key 的提示原地更新（加载模型、读提示的进度），不一条条往下堆
       noteK(k, t, solid) {
+        undot();
         if (solid) any = true;
         const ex = [...bubble.querySelectorAll(".run-note[data-k]")].find((n) => n.dataset.k === k);
         if (ex) { ex.textContent = t; return; }
@@ -898,6 +891,7 @@
       finish(aborted, failed) {
         if (ended) return;
         phClear();
+        undot();
         ended = true;
         liveTail?.remove();
         // 失败的一轮也要把还在跑的卡收口：优先「失败」，没有 fail 的（老块）退回 stop（0.6.9 审计 195-BB.1）
