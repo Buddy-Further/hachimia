@@ -199,14 +199,31 @@ test("P2-16：拾色 / 勾陈纸色变了也重画月报，且只在月报看得
   for (const id of ["user-accent", "shise-vars", "gc-paper"]) assert.ok(s.includes(`document.getElementById("${id}")`), "盯住 #" + id);
 });
 
-test("P2-17 / P3-7：CSS 变量与减弱动效下的等待圆点", () => {
+test("P2-17 / P3-7：CSS 变量与减弱动效下保留等待圆点与光标", () => {
   const css = read("style.css");
   assert.ok(!css.includes("var(--sans)"), "不再引用未定义的 --sans");
   assert.ok(css.includes(".tool-body .tstep-ic{") && /\.tool-body \.tstep-ic\{[^}]*font-family:var\(--font-sans\)/.test(css), "步骤图标用 --font-sans");
-  const off = css.split("\n").find((l) => l.startsWith("html[data-motion=\"off\"] :is(.drawer-panel,"));
-  assert.ok(off && off.includes(".dots span"), "关了动效：三个点不再跳");
-  const rm = css.slice(css.lastIndexOf("@media (prefers-reduced-motion:reduce){\n  :is(.drawer-panel"));
-  assert.ok(rm.split("}")[0].includes(".dots span"), "系统减少动态效果：三个点不再跳");
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const offRules = stripped.match(/html\[data-motion="off"\][^{]*\{[^}]*\}/g) || [];
+  assert.ok(offRules.some((r) => r.includes(":is(.drawer-panel,")), "存在关动效主规则");
+  assert.ok(offRules.some((r) => r.includes('[data-skin="qiusuo"]')), "存在求索关动效规则");
+  for (const r of offRules) {
+    assert.ok(!r.includes(".dots span") && !r.includes(".cursor"), `关动效规则不得停用等待圆点或光标: ${r}`);
+  }
+  const rmBlocks = [];
+  for (const m of stripped.matchAll(/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{/g)) {
+    let depth = 1, j = m.index + m[0].length;
+    for (; j < stripped.length && depth; j++) {
+      if (stripped[j] === "{") depth++;
+      else if (stripped[j] === "}") depth--;
+    }
+    rmBlocks.push(stripped.slice(m.index, j));
+  }
+  assert.ok(rmBlocks.some((b) => b.includes(":is(.drawer-panel,")), "存在系统减少动态效果主规则");
+  assert.ok(rmBlocks.some((b) => b.includes('html[data-skin="qiusuo"] .tool-state.run::before')), "存在求索系统减少动态效果规则");
+  for (const b of rmBlocks) {
+    assert.ok(!b.includes(".dots span") && !b.includes(".cursor"), `系统减少动态效果规则不得停用等待圆点或光标: ${b}`);
+  }
 });
 
 test("P3-7：能力页从没读成过时，重画（前后台切换）仍显示读取失败而不是全 0 磁贴", () => {

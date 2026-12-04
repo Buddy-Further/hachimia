@@ -1656,7 +1656,7 @@ html[data-skin="qiusuo"] .cursor{width:8px;height:8px;border-radius:50%;vertical
 
 @media (prefers-reduced-motion:reduce){
   html[data-skin="qiusuo"] .think.live:last-child > summary,html[data-skin="qiusuo"] .run-phase{animation:none;background:none;color:var(--think-ink)}
-  html[data-skin="qiusuo"] .tool-state.run::before,html[data-skin="qiusuo"] .dots span,html[data-skin="qiusuo"] .cursor{animation:none}
+  html[data-skin="qiusuo"] .tool-state.run::before{animation:none}
 }
 
 /* 标题下的状态（就绪 / 生成中…）：原生用绿 / 琥珀，求索里太跳。照 DSH 的做法：
@@ -3016,22 +3016,22 @@ html[data-skin="shise"] .bubble ol > li::marker{color:var(--accent);font-weight:
 @keyframes mo-dim{from{opacity:1}}
 /* 侧栏：遮罩淡入、面板弹出、条目错开跟上；收起时滑回去（常驻左栏不放） */
 html[data-motion="on"]:not(.dock-l) .drawer-panel{animation:mo-drawer var(--mo-snap) linear}
-/* 关了动效（或跟随系统「减少动态效果」）：停掉全部入场与循环装饰动效（含求索扫光/脉冲、光标、状态点、顶栏折叠） */
-html[data-motion="off"] :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.bm-hit,.dots span,.cursor,.sr-dot,.nav-badge i,#sub-title.live::before){animation:none!important}
+/* 关了动效（或跟随系统「减少动态效果」）：停掉入场与装饰动效（含求索扫光、状态点、顶栏折叠）；保留等待三点与末尾光标作为生成存活信号 */
+html[data-motion="off"] :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.bm-hit,.sr-dot,.nav-badge i,#sub-title.live::before){animation:none!important}
 html[data-motion="off"] :is(.tool-state.run::before,#upd-last.checking::before){animation:none!important}
 html[data-motion="off"] #sheet.pop .sheet-panel{animation:none!important}   /* 宽屏浮卡那条老规则带 id，上面一条压不住（审查 #52 A10-01） */
 html[data-motion="off"] :is(.wl-mark path,.wl-mark circle){animation:none!important;stroke-dashoffset:0;opacity:1}   /* 「减少动态效果」的待确认-4：首屏标识的描线也直接画好 */
 html[data-motion="off"] :is(#tb-tools,#tb-tools *,#btn-more path){transition:none!important}
 html[data-motion="off"][data-skin="qiusuo"] :is(.think.live:last-child > summary,.run-phase:not(.slow):not(.bad)){animation:none!important;background:none;color:var(--think-ink)}
 html[data-motion="off"][data-skin="qiusuo"] #sub-title:is(.warn,.live){animation:none!important;background:none;color:var(--accent)}
-html[data-motion="off"][data-skin="qiusuo"] :is(.tool-state.run::before,.cursor){animation:none!important}
+html[data-motion="off"][data-skin="qiusuo"] .tool-state.run::before{animation:none!important}
 @media (prefers-reduced-motion:reduce){
-  :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.bm-hit,.dots span,.cursor,.sr-dot,.nav-badge i,#sub-title.live::before){animation:none!important}
+  :is(.drawer-panel,.sheet-panel,#set-ov,.pj-ov,.msg,#popup,.pop-menu,#toast,.mp-panel,.qcard,.msg.hit-flash .bubble,.bm-hit,.sr-dot,.nav-badge i,#sub-title.live::before){animation:none!important}
   :is(.tool-state.run::before,#upd-last.checking::before){animation:none!important}
   #sheet.pop .sheet-panel{animation:none!important}
   html[data-skin="qiusuo"] :is(.think.live:last-child > summary,.run-phase:not(.slow):not(.bad)){animation:none!important;background:none;color:var(--think-ink)}
   html[data-skin="qiusuo"] #sub-title:is(.warn,.live){animation:none!important;background:none;color:var(--accent)}
-  html[data-skin="qiusuo"] :is(.tool-state.run::before,.cursor){animation:none!important}
+  html[data-skin="qiusuo"] .tool-state.run::before{animation:none!important}
 }
 html[data-motion="on"]:not(.dock-l)[dir="rtl"] .drawer-panel{animation-name:mo-drawer-r}
 html[data-motion="on"] #drawer.mo-enter{animation:mo-fade-in calc(.2s * var(--mo-x,1)) ease-out}

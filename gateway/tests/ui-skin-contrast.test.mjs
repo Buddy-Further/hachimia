@@ -316,11 +316,59 @@ test("Wave D (P2-34 ~ P2-37 / P3-08 ~ P3-09): 窄屏排版、RTL 镜像、键盘
   assert.match(css, /:focus-visible[\s\S]*?outline:2px solid var\(--accent\);outline-offset:2px/);
   const swRule = css.match(/input\[type=checkbox\]\.sw\{([^}]+)\}/);
   assert.ok(swRule && !/\boutline\s*:\s*0\b/.test(swRule[1]), "input[type=checkbox].sw 不得用裸 outline:0 吞掉键盘焦点");
-  assert.match(css, /html\[data-motion="off"\][^{]*\.cursor,\.sr-dot,\.nav-badge i,#sub-title\.live::before\)\{animation:none!important\}/);
-  assert.match(css, /html\[data-motion="off"\]\[data-skin="qiusuo"\] :is\(\.think\.live:last-child > summary,\.run-phase:not\(\.slow\):not\(\.bad\)\)\{animation:none!important;background:none;color:var\(--think-ink\)\}/);
-  assert.match(css, /html\[data-motion="off"\]\[data-skin="qiusuo"\] #sub-title:is\(\.warn,\.live\)\{animation:none!important;background:none;color:var\(--accent\)\}/);
-  assert.match(css, /html\[data-motion="off"\]\[data-skin="qiusuo"\] :is\(\.tool-state\.run::before,\.cursor\)\{animation:none!important\}/);
-  assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{[\s\S]*?\.cursor,\.sr-dot,\.nav-badge i,#sub-title\.live::before\)\{animation:none!important\}/);
+  const strippedCss = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const offRules = strippedCss.match(/html\[data-motion="off"\][^{]*\{[^}]*\}/g) || [];
+  const rmBlocks = [];
+  for (const m of strippedCss.matchAll(/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{/g)) {
+    let depth = 1, j = m.index + m[0].length;
+    for (; j < strippedCss.length && depth; j++) {
+      if (strippedCss[j] === "{") depth++;
+      else if (strippedCss[j] === "}") depth--;
+    }
+    rmBlocks.push(strippedCss.slice(m.index, j));
+  }
+
+  // 关动效 / 系统减少动态效果：.sr-dot、.nav-badge i、#sub-title.live::before、.tool-state.run::before 与求索扫光保持停用
+  assert.match(strippedCss, /html\[data-motion="off"\][^{]*\.sr-dot,\.nav-badge i,#sub-title\.live::before\)\{animation:none!important\}/);
+  assert.match(strippedCss, /html\[data-motion="off"\] :is\(\.tool-state\.run::before,#upd-last\.checking::before\)\{animation:none!important\}/);
+  assert.match(strippedCss, /html\[data-motion="off"\]\[data-skin="qiusuo"\] :is\(\.think\.live:last-child > summary,\.run-phase:not\(\.slow\):not\(\.bad\)\)\{animation:none!important;background:none;color:var\(--think-ink\)\}/);
+  assert.match(strippedCss, /html\[data-motion="off"\]\[data-skin="qiusuo"\] #sub-title:is\(\.warn,\.live\)\{animation:none!important;background:none;color:var\(--accent\)\}/);
+  assert.match(strippedCss, /html\[data-motion="off"\]\[data-skin="qiusuo"\] \.tool-state\.run::before\{animation:none!important\}/);
+  assert.ok(
+    rmBlocks.some((b) =>
+      /html\[data-skin="qiusuo"\] \.think\.live:last-child > summary,html\[data-skin="qiusuo"\] \.run-phase\{animation:none;background:none;color:var\(--think-ink\)\}/.test(b) &&
+      /html\[data-skin="qiusuo"\] \.tool-state\.run::before\{animation:none\}/.test(b)
+    ),
+    "求索皮肤 @media (prefers-reduced-motion:reduce) 应继续停用扫光与工具转圈"
+  );
+  assert.ok(
+    rmBlocks.some((b) => /html\[data-skin="qiusuo"\] #sub-title:is\(\.warn,\.live\)\{animation:none;background:none;color:var\(--accent\)\}/.test(b)),
+    "求索皮肤 @media (prefers-reduced-motion:reduce) 应继续停用副标题扫光"
+  );
+  const globalRm = rmBlocks.find((b) => b.includes(".sr-dot,.nav-badge i,#sub-title.live::before"));
+  assert.ok(globalRm, "缺少全局 @media (prefers-reduced-motion:reduce) 规则");
+  assert.match(globalRm, /:is\(\.tool-state\.run::before,#upd-last\.checking::before\)\{animation:none!important\}/);
+  assert.match(globalRm, /html\[data-skin="qiusuo"\] :is\(\.think\.live:last-child > summary,\.run-phase:not\(\.slow\):not\(\.bad\)\)\{animation:none!important;background:none;color:var\(--think-ink\)\}/);
+  assert.match(globalRm, /html\[data-skin="qiusuo"\] #sub-title:is\(\.warn,\.live\)\{animation:none!important;background:none;color:var\(--accent\)\}/);
+  assert.match(globalRm, /html\[data-skin="qiusuo"\] \.tool-state\.run::before\{animation:none!important\}/);
+
+  // 等待三点 (.dots span) 与底部流式光标 (.cursor) 在 5 处关/减动效规则中均豁免，并保留原动效定义
+  assert.ok(offRules.some((r) => r.includes(":is(.drawer-panel,")), "缺少 html[data-motion=\"off\"] 主规则");
+  assert.ok(offRules.some((r) => r.includes('[data-skin="qiusuo"]')), "缺少 html[data-motion=\"off\"][data-skin=\"qiusuo\"] 规则");
+  for (const r of offRules) {
+    assert.ok(!r.includes(".dots span") && !r.includes(".cursor"), `html[data-motion="off"] 不得停用 .dots span / .cursor: ${r}`);
+  }
+  assert.ok(rmBlocks.length >= 4, "缺少 @media (prefers-reduced-motion:reduce) 规则");
+  for (const b of rmBlocks) {
+    assert.ok(!b.includes(".dots span") && !b.includes(".cursor"), `@media (prefers-reduced-motion:reduce) 不得停用 .dots span / .cursor: ${b}`);
+  }
+  assert.match(strippedCss, /\.cursor\{[^}]*animation:blink\s+1s\s+linear\s+infinite/);
+  assert.match(strippedCss, /@keyframes blink\{/);
+  assert.match(strippedCss, /\.dots span\{[^}]*animation:bounce\s+1\.3s\s+infinite/);
+  assert.match(strippedCss, /@keyframes bounce\{/);
+  assert.match(strippedCss, /html\[data-skin="qiusuo"\] \.dots span\{[^}]*animation:qs-pending\s+1s\s+ease-in-out\s+infinite\s+alternate/);
+  assert.match(strippedCss, /html\[data-skin="qiusuo"\] \.cursor\{[^}]*animation:qs-pending\s+1s\s+ease-in-out\s+infinite\s+alternate/);
+  assert.match(strippedCss, /@keyframes qs-pending\{/);
 
   // 真行为测试：01-core.js MO.apply 同步 #seg-motion 的 aria-pressed
   const moApplyMatch = src01.match(/function apply\(\) \{[\s\S]*?\n    \}/);
