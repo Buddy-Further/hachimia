@@ -2448,4 +2448,5 @@ window.I18N_DICT["id"] = {
   "步骤、步骤组、思考、子代理的行统一成「图标 · 内容 · 状态与箭头」，箭头放到最右；过程和正文之间加一条分割线。只改排布，不换皮肤和颜色": "Baris langkah, grup langkah, pemikiran, dan subagen diseragamkan menjadi «ikon · isi · status dan panah», panah di ujung, plus garis pemisah antara proses dan jawaban. Hanya tata letak yang berubah; tema dan warna tetap",
   "指令": "Perintah",
   "这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。": "Dokumen ini terlalu besar saat dibuka. Beralih ke \"Tata letak asli\" untuk pratinjau PDF, atau buka di aplikasi eksternal.",
+  "回到最新": "Lompat ke terbaru",
 };

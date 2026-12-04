@@ -2494,4 +2494,6 @@ window.I18N_DICT.en = {
   "指令": "Commands",
   // ── DOCX Worker 展开超限提示（v0.2.7 波次 3）──
   "这个文档内部展开后太大，请切换「原版式」转 PDF 预览，或用外部应用打开。": "This document expands too large to open safely. Switch to \"Original layout\" to preview as PDF, or open it in an external app.",
+  // ── 回到最新按钮无障碍标签（恢复 v0.1.15）──
+  "回到最新": "Jump to latest",
 };

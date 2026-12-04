@@ -271,23 +271,51 @@ function isUntranslatedEn(key, val, enVal) {
 }
 
 const enDictRef = loadDict("en") || {};
+// 受 i18n-append-only.test.mjs 保护的已下线功能历史键（不可从 lang-en.js / lang-*.txt 删除）：
+// 仅豁免这 13 个确切键不计入孤儿报错，仍强制校验它们存在于 en 与各目标词典中。
+const RETIRED_KEYS = new Set([
+  "轮末压缩",
+  "已修改 {n} 个文件",
+  "查看改动",
+  "本次编辑记录",
+  "当前工作区无未提交改动",
+  "打开文件",
+  "输入框上方显示改动审阅栏",
+  "本会话里改过的文件汇总成一条，点开按文件看逐行改动；关掉后不显示也不记录",
+  "{n} 行",
+  "步骤行显示行数、耗时与行号",
+  "折叠的步骤右侧标出读了几行、改了几行（+/−）、命令跑了多久；点开读文件时带行号。agy 用 update_steps 列的计划同步到输入框上方的清单条",
+  "统一步骤行结构（试用）",
+  "步骤、步骤组、思考、子代理的行统一成「图标 · 内容 · 状态与箭头」，箭头放到最右；过程和正文之间加一条分割线。只改排布，不换皮肤和颜色",
+]);
 
 if (args.includes("--all")) {
   console.log(`已接入的键 ${used.size} 个；未接入：app.js ${A.length} 处，index.html ${html.issues.length} 处\n`);
   let failed = A.length > 0 || html.issues.length > 0;
+  const retiredMissEn = [...RETIRED_KEYS].filter((k) => !Object.hasOwn(enDictRef, k));
+  if (retiredMissEn.length) {
+    console.log(`  ✗ lang-en.js 缺失 ${retiredMissEn.length} 个受保护退役键：${retiredMissEn.map((k) => JSON.stringify(k)).join(", ")}`);
+    failed = true;
+  }
   for (const l of loadLangs()) {
     if (l.code === "zh") { console.log(`  zh       ${l.name}（源语言）`); continue; }
     const d = loadDict(l.code);
     if (!d) { console.log(`  ${l.code.padEnd(8)} ${l.name}  ✗ 缺 lang-${l.code}.js`); failed = true; continue; }
     const miss = [...used.keys()].filter((k) => !(k in d)).length;
-    const orphan = Object.keys(d).filter((k) => !used.has(k)).length;
+    const orphan = Object.keys(d).filter((k) => !used.has(k) && !RETIRED_KEYS.has(k)).length;
+    const retiredMiss = [...RETIRED_KEYS].filter((k) => !Object.hasOwn(d, k) || !Object.hasOwn(enDictRef, k));
     const phBad = Object.entries(d).filter(([k, v]) => used.has(k) && placeholderMismatch(k, v));
     const untr = l.code === "en" ? [] : Object.entries(d).filter(([k, v]) => used.has(k) && isUntranslatedEn(k, v, enDictRef[k]));
     const notes = [];
     if (orphan) notes.push(`孤儿键 ${orphan}`);
+    if (retiredMiss.length) notes.push(`退役键缺失 ${retiredMiss.length}`);
     if (phBad.length) notes.push(`占位符不匹配 ${phBad.length}`);
     if (untr.length) notes.push(`未译英文 ${untr.length}`);
     console.log(`  ${l.code.padEnd(8)} ${l.name}  已译 ${used.size - miss}/${used.size}${notes.length ? `，${notes.join("，")}` : ""}`);
+    if (retiredMiss.length) {
+      for (const k of retiredMiss.slice(0, 5)) console.log(`      退役键缺失：${JSON.stringify(k)}`);
+      if (retiredMiss.length > 5) console.log(`      …另有 ${retiredMiss.length - 5} 条退役键缺失`);
+    }
     if (phBad.length) {
       for (const [k] of phBad.slice(0, 5)) console.log(`      占位符：${JSON.stringify(k)}`);
       if (phBad.length > 5) console.log(`      …另有 ${phBad.length - 5} 条占位符不匹配`);
@@ -296,14 +324,15 @@ if (args.includes("--all")) {
       for (const [k] of untr.slice(0, 5)) console.log(`      未译英文：${JSON.stringify(k)}`);
       if (untr.length > 5) console.log(`      …另有 ${untr.length - 5} 条未译英文`);
     }
-    if (miss || orphan || phBad.length || untr.length) failed = true;
+    if (miss || orphan || retiredMiss.length || phBad.length || untr.length) failed = true;
   }
   process.exit(failed ? 1 : 0);
 }
 const dict = loadDict(LANG);
 if (!dict) { console.error(`没有 gateway/web/lang-${LANG}.js`); process.exit(2); }
 const C = [...used].filter(([k]) => !(k in dict));
-const D = Object.keys(dict).filter((k) => !used.has(k));
+const D = Object.keys(dict).filter((k) => !used.has(k) && !RETIRED_KEYS.has(k));
+const retiredMiss = [...RETIRED_KEYS].filter((k) => !Object.hasOwn(enDictRef, k) || !Object.hasOwn(dict, k));
 const E = Object.entries(dict).filter(([k, v]) => used.has(k) && placeholderMismatch(k, v));
 const F = LANG === "en" ? [] : Object.entries(dict).filter(([k, v]) => used.has(k) && isUntranslatedEn(k, v, enDictRef[k]));
 
@@ -321,7 +350,8 @@ show("A. app.js / layout.js 未接入的中文字面量", A, (r) => `${r.where} 
 show("B. index.html 未接入的中文", html.issues, (r) => `index.html:${r.line}  ${r.text}  ← ${r.why}`);
 show(`C. 缺译（lang-${LANG}.js 里没有）`, C, ([k, w]) => `${w}  ${JSON.stringify(k)}`);
 show("D. 孤儿键（词典有、代码没用）", D, (k) => JSON.stringify(k));
+if (retiredMiss.length) show("退役键缺失（受 append-only 保护但词典里没有）", retiredMiss, (k) => JSON.stringify(k));
 show("E. 占位符不匹配", E, ([k, v]) => `${JSON.stringify(k)} → ${JSON.stringify(typeof v === "function" ? v.toString() : v)}`);
 if (LANG !== "en") show("F. 未译英文（与 lang-en.js 相同）", F, ([k, v]) => `${JSON.stringify(k)} → ${JSON.stringify(v)}`);
 console.log(`\n已接入的键 ${used.size} 个，已译 ${used.size - C.length} 个。`);
-process.exitCode = A.length + html.issues.length + C.length + D.length + E.length + F.length ? 1 : 0;
+process.exitCode = A.length + html.issues.length + C.length + D.length + retiredMiss.length + E.length + F.length ? 1 : 0;

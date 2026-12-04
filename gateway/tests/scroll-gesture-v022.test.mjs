@@ -60,9 +60,9 @@ test("抽屉遮罩：拖动连续过渡 backdrop-filter，完全展开交回样�
   assert.deepEqual(writes, ["blur(0.00px)", "blur(1.00px)", ""]);
 });
 
-test("冻结检测：对话区内层滚动区不参与判定，30 秒内连续 3 次才重载", () => {
+test("冻结检测：对话区内层滚动区不参与判定，20 秒内连续 2 次即自动脱困", () => {
   const det = cut(src19, "    const scroller = (el) => {", "  // ── 竖屏横滑拉出侧栏");
   assert.match(det, /if \(el && el !== chatEl && chatEl\.contains\(el\)\) return;/);
-  assert.match(det, /sus = now - susAt < 30000 \? sus \+ 1 : 1;/);
-  assert.match(det, /if \(sus < 3\) return;/);
+  assert.match(det, /sus = now - susAt < 20000 \? sus \+ 1 : 1;/);
+  assert.match(det, /if \(sus < 2\) return;/);
 });

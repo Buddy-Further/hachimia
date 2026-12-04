@@ -356,9 +356,15 @@
     window.__ccUnfreeze = unfreeze;
 
     // 自动判定：单指竖向拖了 60px 以上、手指下的滚动容器明明还能往那个方向滚，
-    // 松手 350ms 后 scrollTop 却没往那个方向动过 —— 30 秒内连续 3 次就算冻住（对话区内层滚动区不参与判定）。
+    // 松手 350ms 后 scrollTop 却没往那个方向动过 —— 20 秒内连续 2 次就算冻住（对话区内层滚动区不参与判定）。
     // 只看「朝手指方向的位移」：生成时贴底的程序滚动是往下的，不会把一次往上翻的失败盖掉。
     const scroller = (el) => {
+      // 对话区内直判已知内层滚动区与 #chat：避免每次按下沿父链逐级触发 getComputedStyle / 布局测量
+      if (chatEl.contains(el)) {
+        const inner = el.closest(".tool-body pre,.ts-text,.tool-body .tdiff,.err-box,.perm-cmd,.perm-diff,.perm-plan,.qitem .bubble,.hook-ctx-b");
+        if (inner && inner !== chatEl && inner.scrollHeight > inner.clientHeight + 2) return inner;
+        return chatEl.scrollHeight > chatEl.clientHeight + 2 ? chatEl : null;
+      }
       for (; el && el !== document.body; el = el.parentElement)
         if (el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
       return null;
@@ -392,9 +398,9 @@
         const v = s.el.scrollTop, moved = dy > 0 ? Math.min(s.lo, v) < s.top - 8 : Math.max(s.hi, v) > s.top + 8;
         if (moved) { sus = 0; return; }
         const now = Date.now();
-        sus = now - susAt < 30000 ? sus + 1 : 1; susAt = now;
+        sus = now - susAt < 20000 ? sus + 1 : 1; susAt = now;
         (window.__touchLog || []).push("freeze? " + sus);
-        if (sus < 3) return;   // 30 秒内连续 3 次才算（以前 20 秒 2 次，误判时代价是整页重载）
+        if (sus < 2) return;   // 20 秒内连续 2 次才算（已排除对话区内层滚动区，不再误判重载）
         sus = 0;
         const last = Number(sessionStorage.getItem(FZ_AT)) || 0;
         if (now - last < 60000) toast(t("滚动卡住时，长按顶栏标题约 0.6 秒可恢复"), true);   // 刚自动救过一次，别来回跳

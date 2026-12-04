@@ -2635,14 +2635,13 @@ html:not(.dock-l) .drawer-panel{border-start-end-radius:var(--g4);border-end-end
   --font-ui:var(--font-sans);
   --font-read:var(--font-serif);
   --fs-chat:14.5px;
-  --chat-w:640px;
 }
 /* 跟随系统：界面字体换成系统的；等宽处的中文也别再点名 Noto，交给系统字体兜底（厂商字体主题才盖得到工具卡、数字旁的中文） */
 html[data-uifont="system"]{--font-ui:sans-serif;--font-sans:sans-serif;--mono:"CC Mono",ui-monospace,"Droid Sans Mono",monospace}
 html[data-readfont="sans"]{--font-read:var(--font-ui)}
-html[data-fs="s"]{--fs-chat:13.5px;--chat-w:600px}
-html[data-fs="l"]{--fs-chat:16px;--chat-w:700px}
-html[data-fs="xl"]{--fs-chat:18px;--chat-w:760px}
+html[data-fs="s"]{--fs-chat:13.5px}
+html[data-fs="l"]{--fs-chat:16px}
+html[data-fs="xl"]{--fs-chat:18px}
 body{font-family:var(--font-ui)}
 button,input,select,textarea,optgroup{font-family:inherit}
 /* 正文字号只管对话和输入框（同网页版的 Transcript text size），界面控件不跟着变 */

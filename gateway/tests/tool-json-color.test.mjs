@@ -353,13 +353,13 @@ test("滚动冻结检测（v0.1.15 原版 + v0.2.2 收紧）：内层可滚 <pre
   const linkInPre = mkNode({ parent: preEl, tags: [".fpath"], scrollHeight: 20, clientHeight: 20 });
   const pInChat = mkNode({ parent: chatEl, tags: ["p"], scrollHeight: 40, clientHeight: 40 });
 
-  let nowMs = 1_700_000_000_000;
+  let nowMs = 1_700_000_000_000, styleCalls = 0;
   const ctx = {
     document: doc,
     FZ_AT: "cc.unfrozeAt",
     window: { __touchLog: [] },
     sessionStorage: { getItem: () => null },
-    getComputedStyle: (el) => ({ overflowY: el.overflowY || "visible" }),
+    getComputedStyle: (el) => { styleCalls++; return { overflowY: el.overflowY || "visible" }; },
     getSelection: () => "",
     performance: { now: () => nowMs },
     Date: { now: () => nowMs },
@@ -405,21 +405,19 @@ test("滚动冻结检测（v0.1.15 原版 + v0.2.2 收紧）：内层可滚 <pre
   }
   assert.deepEqual(unfrozen, [], "对话区内层滚动区不参与冻结判定");
 
-  // 场景 3：普通正文区 #chat 真正冻住（v0.2.2 起 30 秒内连续 3 次竖滑 120px，scrollTop 纹丝不动）-> 仍应自动脱困
-  for (let i = 0; i < 2; i++) {
-    nowMs += 500;
-    fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: pInChat });
-    nowMs += 100;
-    fire("touchend", { touches: [], changedTouches: [{ clientX: 200, clientY: 380 }] });
-    flushTimers();
-  }
-  assert.deepEqual(unfrozen, [], "两次还不够（以前 2 次就整页重载）");
-  for (let i = 0; i < 1; i++) {
-    nowMs += 500;
-    fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: pInChat });
-    nowMs += 100;
-    fire("touchend", { touches: [], changedTouches: [{ clientX: 200, clientY: 380 }] });
-    flushTimers();
-  }
-  assert.deepEqual(unfrozen, ["auto"], "#chat 真正冻住时仍应触发自动脱困");
+  // 场景 3：普通正文区 #chat 真正冻住（20 秒内连续 2 次竖滑 120px，scrollTop 纹丝不动）-> 自动脱困
+  nowMs += 500;
+  fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: pInChat });
+  nowMs += 100;
+  fire("touchend", { touches: [], changedTouches: [{ clientX: 200, clientY: 380 }] });
+  flushTimers();
+  assert.deepEqual(unfrozen, [], "单次还不够，需连续 2 次");
+
+  nowMs += 500;
+  fire("touchstart", { touches: [{ clientX: 200, clientY: 500 }], target: pInChat });
+  nowMs += 100;
+  fire("touchend", { touches: [], changedTouches: [{ clientX: 200, clientY: 380 }] });
+  flushTimers();
+  assert.deepEqual(unfrozen, ["auto"], "#chat 真正冻住时 20 秒内连续 2 次即触发自动脱困");
+  assert.equal(styleCalls, 0, "对话区内 touchstart 不应触发同步 getComputedStyle");
 });

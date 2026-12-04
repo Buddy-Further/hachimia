@@ -1061,8 +1061,8 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
         if (!n.nodeValue || n.nodeValue.indexOf("/") < 0) return NodeFilter.FILTER_REJECT;
         for (let p = n.parentNode; p && p !== root; p = p.parentNode) {
           if (SKIP_TAGS.has(p.nodeName)) return NodeFilter.FILTER_REJECT;
-          // 行号代码表 / 行内 diff 是 div+span 拼的源码：里面的 "/assets/x.png" 是字面量，不能换成图（0.2.6 审计第二节 #3）
-          if (p.classList && (p.classList.contains("code-tbl") || p.classList.contains("tdiff"))) return NodeFilter.FILTER_REJECT;
+          // 行内 diff 是 div+span 拼的源码：里面的 "/assets/x.png" 是字面量，不能换成图（0.2.6 审计第二节 #3）
+          if (p.classList && p.classList.contains("tdiff")) return NodeFilter.FILTER_REJECT;
         }
         return NodeFilter.FILTER_ACCEPT;
       },

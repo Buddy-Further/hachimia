@@ -2445,3 +2445,4 @@
 2445	Baris langkah, grup langkah, pemikiran, dan subagen diseragamkan menjadi «ikon · isi · status dan panah», panah di ujung, plus garis pemisah antara proses dan jawaban. Hanya tata letak yang berubah; tema dan warna tetap
 2446	Perintah
 2447	Dokumen ini terlalu besar saat dibuka. Beralih ke "Tata letak asli" untuk pratinjau PDF, atau buka di aplikasi eksternal.
+2448	Lompat ke terbaru

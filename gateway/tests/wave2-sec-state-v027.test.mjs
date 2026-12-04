@@ -143,10 +143,6 @@ test("安全注入、权限卡、saveMem、safeMode、showFailNote、trimLive、
   const core = read("app/01-core.js");
   assert.match(core, /if \(i === 1 && \/\^\[\\s:\|-\]\+\$\/\.test\(row\)\) return;/);
 
-  const rev = read("app/05b-review.js");
-  assert.match(rev, /RV_TOTAL_CAP/);
-  assert.match(rev, /rvTrimBudget/);
-
   const tool = read("app/02b-tool-render.js");
   assert.match(tool, /LAZY_TEXT_CAP/);
   // 重放队列不许从头截：截掉 "sub" 会丢子步骤并让子卡留在 TOOL_CARDS 里泄漏

@@ -294,8 +294,6 @@
       if (!el.classList) continue;
       if (el.classList.contains("tool-sub")) {
         el.classList.toggle("has-perm", !!el.querySelector(".perm:not(.done)"));
-      } else if (el.classList.contains("tool")) {
-        el.classList.toggle("is-box", el.classList.contains("open") || !!el.querySelector(".tool-peek, .tool-sub.open, .perm:not(.done)"));
       } else if (el.classList.contains("tgroup")) {
         el.classList.toggle("has-perm", !!el.querySelector(".perm:not(.done)"));
         el.classList.toggle("has-focus", !!el.querySelector(".tool.open, .tool-peek"));

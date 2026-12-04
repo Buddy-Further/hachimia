@@ -2445,3 +2445,4 @@
 2445	Los pasos, grupos de pasos, pensamientos y subagentes comparten el formato «icono · contenido · estado y flecha», con la flecha al extremo, y se añade una línea entre el proceso y la respuesta. Solo cambia la disposición; aspecto y colores se mantienen
 2446	Comandos
 2447	Este documento es demasiado grande al expandirse. Cambia a «Diseño original» para verlo en PDF o ábrelo en una aplicación externa.
+2448	Ir a lo más reciente

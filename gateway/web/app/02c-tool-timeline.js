@@ -676,7 +676,7 @@
       el.classList.toggle("open", !open); el.classList.toggle("shut", open); foldSet(key, !open);
       if (open) {
         for (const root of [body, stash]) {
-          root.querySelectorAll(".tool.open, .tool-sub.open").forEach((x) => { x.classList.remove("open"); x.classList.remove("is-box"); });
+          root.querySelectorAll(".tool.open, .tool-sub.open").forEach((x) => { x.classList.remove("open"); });
           root.querySelectorAll("details[open]").forEach((d) => { d.open = false; });
         }
       }
