@@ -2499,4 +2499,9 @@ window.I18N_DICT.en = {
   // ── 冷启动空白自检恢复提示（known-issues #9）──
   "消息区显示异常": "Chat view looks blank",
   "立即恢复": "Recover now",
+  // ── 快捷面板工作流命令与 /goal 说明 ──
+  "自主完成目标": "Autonomous goal mode",
+  "定时提醒": "Timer & schedule",
+  "沉淀技能规则": "Save as rule or skill",
+  "持续自主执行直到目标完全达成": "Run autonomously until the goal is completely finished",
 };

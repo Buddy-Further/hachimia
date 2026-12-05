@@ -2448,3 +2448,7 @@
 2448	Lompat ke terbaru
 2449	Tampilan area pesan bermasalah
 2450	Pulihkan sekarang
+2451	Selesaikan target otomatis
+2452	Pengingat terjadwal
+2453	Simpan aturan & skill
+2454	Jalankan secara otonom hingga target benar-benar tercapai
