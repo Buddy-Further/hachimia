@@ -1,7 +1,11 @@
 package ha.chi.mia.ui.drawer;
 
 import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
+import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.DiffUtil;
@@ -28,6 +32,92 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
         void onBookmarkClicked(DrawerModels.BookmarkItem item);
         void onDeleteBookmark(String id);
         void onLoadMoreClicked();
+    }
+
+    static final class GroupVH extends RecyclerView.ViewHolder {
+        final ImageView chevIcon;
+        final TextView label, clearBtn;
+        final GradientDrawable clearBtnBg = new GradientDrawable();
+        NativeTheme lastTheme;
+        boolean lastPin, lastFolded, lastFoldInit, lastShowClear;
+
+        GroupVH(View r, ImageView chevIcon, TextView label, TextView clearBtn) {
+            super(r);
+            this.chevIcon = chevIcon;
+            this.label = label;
+            this.clearBtn = clearBtn;
+            this.clearBtn.setBackground(clearBtnBg);
+        }
+    }
+
+    static final class SessionVH extends RecyclerView.ViewHolder {
+        final View activeBar, statusDot;
+        final ImageView pinIcon, moreBtn;
+        final TextView title, snippet, meta, badge;
+        final GradientDrawable cardBg = new GradientDrawable();
+        final GradientDrawable dotBg = new GradientDrawable();
+        NativeTheme lastActiveTheme, lastBindTheme;
+        boolean lastActive, lastActiveInit, lastPinned, lastPinActive, lastHasBadge;
+        int lastBadgeTone = -1;
+
+        SessionVH(View r, View activeBar, ImageView pinIcon, TextView title, TextView snippet,
+                  TextView meta, View statusDot, TextView badge, ImageView moreBtn) {
+            super(r);
+            this.activeBar = activeBar;
+            this.pinIcon = pinIcon;
+            this.title = title;
+            this.snippet = snippet;
+            this.meta = meta;
+            this.statusDot = statusDot;
+            this.badge = badge;
+            this.moreBtn = moreBtn;
+            this.dotBg.setShape(GradientDrawable.OVAL);
+            this.statusDot.setBackground(dotBg);
+            r.setBackground(cardBg);
+        }
+    }
+
+    static final class TrashVH extends RecyclerView.ViewHolder {
+        final TextView title, meta, restoreBtn, purgeBtn;
+        final GradientDrawable cardBg = new GradientDrawable();
+        final GradientDrawable restoreBg = new GradientDrawable();
+        final GradientDrawable purgeBg = new GradientDrawable();
+        NativeTheme lastTheme;
+
+        TrashVH(View r, TextView title, TextView meta, TextView restoreBtn, TextView purgeBtn) {
+            super(r);
+            this.title = title;
+            this.meta = meta;
+            this.restoreBtn = restoreBtn;
+            this.purgeBtn = purgeBtn;
+            r.setBackground(cardBg);
+            restoreBtn.setBackground(restoreBg);
+            purgeBtn.setBackground(purgeBg);
+        }
+    }
+
+    static final class BookmarkVH extends RecyclerView.ViewHolder {
+        final TextView excerpt, sub;
+        final ImageView delBtn;
+        final GradientDrawable cardBg = new GradientDrawable();
+        NativeTheme lastTheme;
+
+        BookmarkVH(View r, TextView excerpt, TextView sub, ImageView delBtn) {
+            super(r);
+            this.excerpt = excerpt;
+            this.sub = sub;
+            this.delBtn = delBtn;
+            r.setBackground(cardBg);
+        }
+    }
+
+    static final class TextVH extends RecyclerView.ViewHolder {
+        final TextView tv;
+        final GradientDrawable footerBg = new GradientDrawable();
+        NativeTheme lastTheme;
+        boolean lastClickable, lastInit;
+
+        TextVH(TextView tv) { super(tv); this.tv = tv; }
     }
 
     private static final int VT_GROUP = 1, VT_SESSION = 2, VT_TRASH = 3, VT_BM_GROUP = 4, VT_BM_ROW = 5, VT_FOOTER = 6;
@@ -99,17 +189,17 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
     @Override
     public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
         DrawerRow row = getItem(position);
-        if (row instanceof DrawerRow.GroupHeader g && holder instanceof DrawerRowBinder.GroupVH h) {
+        if (row instanceof DrawerRow.GroupHeader g && holder instanceof GroupVH h) {
             rowBinder.bindGroup(h, g, theme, listener);
-        } else if (row instanceof DrawerRow.SessionRow s && holder instanceof DrawerRowBinder.SessionVH h) {
+        } else if (row instanceof DrawerRow.SessionRow s && holder instanceof SessionVH h) {
             rowBinder.bindSession(h, s, isRowActive(s), theme, listener);
-        } else if (row instanceof DrawerRow.TrashRow t && holder instanceof DrawerRowBinder.TrashVH h) {
+        } else if (row instanceof DrawerRow.TrashRow t && holder instanceof TrashVH h) {
             rowBinder.bindTrash(h, t, theme, listener);
-        } else if (row instanceof DrawerRow.BookmarkGroup bg && holder instanceof DrawerRowBinder.TextVH h) {
+        } else if (row instanceof DrawerRow.BookmarkGroup bg && holder instanceof TextVH h) {
             rowBinder.bindBmGroup(h, bg, theme);
-        } else if (row instanceof DrawerRow.BookmarkRow bm && holder instanceof DrawerRowBinder.BookmarkVH h) {
+        } else if (row instanceof DrawerRow.BookmarkRow bm && holder instanceof BookmarkVH h) {
             rowBinder.bindBookmark(h, bm, theme, listener);
-        } else if (row instanceof DrawerRow.FooterRow f && holder instanceof DrawerRowBinder.TextVH h) {
+        } else if (row instanceof DrawerRow.FooterRow f && holder instanceof TextVH h) {
             rowBinder.bindFooter(h, f, theme, listener);
         }
     }
@@ -117,7 +207,7 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
     @Override
     public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position, @NonNull List<Object> payloads) {
         if (payloads.size() == 1 && PAYLOAD_ACTIVE.equals(payloads.get(0))
-            && holder instanceof DrawerRowBinder.SessionVH h && getItem(position) instanceof DrawerRow.SessionRow r) {
+            && holder instanceof SessionVH h && getItem(position) instanceof DrawerRow.SessionRow r) {
             rowBinder.applySessionActive(h, isRowActive(r), theme);
             return;
         }

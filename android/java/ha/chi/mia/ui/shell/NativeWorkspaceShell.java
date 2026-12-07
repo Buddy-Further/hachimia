@@ -69,7 +69,6 @@ public final class NativeWorkspaceShell extends FrameLayout {
         final NativeWorkspaceController[] ctrlRef = new NativeWorkspaceController[1];
 
         chatView = new NativeChatView(act, this::toggleDrawer);
-        chatView.setDrawerButtonLabel("☰ 对话");
         chatColumn.addView(chatView, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -78,6 +77,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         drawerView = new SessionDrawerView(act, theme, NativeHostBridge.appLabel(), new DrawerDelegateProxy(ctrlRef));
+        drawerView.setChromeActions(this::toggleDrawer, chatView::openThemeDialog);
 
         overlayLayer = new FrameLayout(act);
         overlayLayer.setVisibility(GONE);
@@ -108,6 +108,12 @@ public final class NativeWorkspaceShell extends FrameLayout {
             }
             @Override public ha.chi.mia.ui.model.LiveStatusModels.PendingPermInfo getPendingPerm(String permId) {
                 return findPermViaController(permId);
+            }
+            @Override public void onNewChat() {
+                controller.onSwitchToNewChat();
+            }
+            @Override public ha.chi.mia.ui.model.ComposerModels.QuotaBrief getQuotaBrief() {
+                return controller.quotaBrief();
             }
         });
 
@@ -216,7 +222,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
                 dockedDrawerSlot.addView(drawerView, new LayoutParams(
                     LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
                 dockedDrawerSlot.setVisibility(VISIBLE);
-                drawerDivider.setVisibility(VISIBLE);
+                drawerDivider.setVisibility(theme.tokens.hasHairline ? VISIBLE : GONE);
             } else {
                 dockedDrawerSlot.setVisibility(GONE);
                 drawerDivider.setVisibility(GONE);
@@ -244,7 +250,19 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private void applyShellTheme(NativeTheme nextTheme) {
         this.theme = nextTheme;
         setBackgroundColor(theme.bg);
-        drawerDivider.setBackgroundColor(theme.divider);
+        if (!theme.tokens.hasHairline) {
+            drawerDivider.setVisibility(GONE);
+        } else {
+            boolean gc = "goucheng".equals(theme.skin);
+            int divW = gc ? theme.dp(2) : Math.max(1, Math.round(theme.dpF(0.5f)));
+            ViewGroup.LayoutParams dlp = drawerDivider.getLayoutParams();
+            if (dlp != null && dlp.width != divW) {
+                dlp.width = divW;
+                drawerDivider.setLayoutParams(dlp);
+            }
+            drawerDivider.setBackgroundColor(gc ? theme.fg : theme.tokens.borderSubtle);
+            drawerDivider.setVisibility(wideMode && dockedDrawerOpen ? VISIBLE : GONE);
+        }
     }
 
     /** 轻量代理：避免构造顺序循环，零额外状态。 */

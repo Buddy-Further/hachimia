@@ -23,6 +23,8 @@ public final class EdgeFadeOverlay {
     private final GradientDrawable topDrawable;
     private final GradientDrawable bottomDrawable;
     private final int[] gradientColors = new int[2];
+    private boolean hasBg;
+    private int lastBg;
 
     private EdgeFadeOverlay(Context ctx, NativeTheme theme) {
         topDrawable = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0, 0 });
@@ -81,10 +83,16 @@ public final class EdgeFadeOverlay {
 
     public void applyTheme(NativeTheme theme) {
         if (theme == null) return;
-        gradientColors[0] = theme.bg;
-        gradientColors[1] = transparentEdgeColor(theme.bg);
+        int bg = theme.bg;
+        if (hasBg && bg == lastBg) return;
+        hasBg = true;
+        lastBg = bg;
+        gradientColors[0] = bg;
+        gradientColors[1] = transparentEdgeColor(bg);
         topDrawable.setColors(gradientColors);
         bottomDrawable.setColors(gradientColors);
+        topView.invalidate();
+        bottomView.invalidate();
     }
 
     public void syncFor(View scrollable) {

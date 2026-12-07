@@ -71,6 +71,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     }
 
     DrawerCallbacks drawerCallbacks() { return drawerCtrl; }
+    ComposerModels.QuotaBrief quotaBrief() { return metaSync.quotaBrief(); }
     void boot() { drawerCtrl.onRefreshSessions(); metaSync.refreshPermModeAndQuota(); metaSync.refreshSessionModel(); }
     void onHostResume() { if (!destroyed) drawerCtrl.onRefreshSessions(); }
     boolean onActivityResult(int req, int res, Intent data) { return actions.onActivityResult(req, res, data); }
@@ -150,9 +151,11 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         LiveStatusModels.ActiveRunInfo run = snapshot.runForSession(sid, tracked);
         boolean busy = run != null && !run.idle();
         boolean sealed = run != null && run.sealed();
+        List<LiveStatusModels.PendingPermInfo> perms = snapshot.pendingPermsForSession(sid, tracked);
+        chatView.setHasPendingPerm(!perms.isEmpty());
         composer.updateLiveStatus(
             busy, sealed,
-            snapshot.pendingPermsForSession(sid, tracked),
+            perms,
             currentTasks,
             snapshot.bgTasksForSession(sid, tracked),
             snapshot.queueForSession(sid, tracked),

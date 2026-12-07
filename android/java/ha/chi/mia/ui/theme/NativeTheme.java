@@ -210,6 +210,14 @@ public final class NativeTheme {
         return NativeHostBridge.bridgeOnly() || NativeHostBridge.withDevBridge();
     }
 
+    public static String t(String zh) {
+        return NativeHostBridge.t(zh);
+    }
+
+    public static String f(String zh, Object... args) {
+        return NativeHostBridge.f(zh, args);
+    }
+
     public int dp(float v) { return Math.round(v * density); }
     public float dpF(float v) { return v * density; }
 

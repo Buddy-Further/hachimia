@@ -2,10 +2,18 @@ package ha.chi.mia.ui.drawer;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -14,6 +22,8 @@ import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.ThemePrefs;
 
 import java.util.HashMap;
 import java.util.List;
@@ -24,6 +34,7 @@ import java.util.Map;
  * - 对话列表（时间分组 + 折叠记忆 + 置顶/杂项 + 实时状态徽章 + 长按/⋯菜单）
  * - 全文搜索（本地标题即时过滤 + 300ms 防抖服务端全文搜索 + 点击精准跳回命中消息）
  * - 回收站（恢复 / 彻底删除 / 清空回收站）与书签页（按会话分组 + 精准回跳 + 删除）
+ * - 底部固定「外观与排版」入口 + 皮肤化表面与边界（零装饰动画）
  */
 public final class SessionDrawerView extends LinearLayout implements DrawerListAdapter.RowListener {
     public enum Mode { SESSIONS, BOOKMARKS, TRASH }
@@ -39,6 +50,14 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     private final DrawerChromeViews chrome;
     private final RecyclerView rv;
     private final DrawerListAdapter adapter;
+    private final View footerDivider;
+    private final LinearLayout footerBar;
+    private final ImageView footerIcon;
+    private final TextView footerLabel;
+    private final ImageView footerChev;
+    private final ColorDrawable drawerBorderColor = new ColorDrawable();
+    private final ColorDrawable drawerBgColor = new ColorDrawable();
+    private final LayerDrawable drawerBg = new LayerDrawable(new Drawable[] { drawerBorderColor, drawerBgColor });
 
     private Mode mode = Mode.SESSIONS;
     private String filter = "all";
@@ -56,6 +75,8 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     private List<String> visibleMiscIds = List.of();
     private final Map<String, Boolean> foldState = new HashMap<>();
     private int insetL, insetT, insetR, insetB;
+    private Runnable onCloseDrawer;
+    private Runnable onOpenAppearance;
 
     private final Runnable fireSearchTask = this::triggerDeferredSearch;
 
@@ -71,10 +92,12 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
         this.callbacks = callbacks;
         this.foldPref = ctx.getApplicationContext().getSharedPreferences(PREF_FOLD, Context.MODE_PRIVATE);
         setOrientation(VERTICAL);
+        setBackground(drawerBg);
 
         chrome = new DrawerChromeViews(ctx, theme, headerTitle, this, new DrawerChromeViews.Listener() {
             @Override public void onNewChat() { if (callbacks != null) callbacks.onNewChat(); }
             @Override public void onRefresh() { refreshCurrentTab(); }
+            @Override public void onCloseDrawer() { if (onCloseDrawer != null) onCloseDrawer.run(); }
             @Override public void onSwitchMode(Mode target) { switchMode(target); }
             @Override public void onSearchTextChanged(String q) { handleSearchChanged(q); }
             @Override public void onFilterSelected(String key) {
@@ -97,8 +120,43 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
         rv.setAdapter(adapter);
         addView(rv, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        footerDivider = new View(ctx);
+        addView(footerDivider, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, theme.dp(0.5f))));
+
+        footerBar = new LinearLayout(ctx);
+        footerBar.setOrientation(HORIZONTAL);
+        footerBar.setGravity(Gravity.CENTER_VERTICAL);
+        footerBar.setClickable(true);
+        footerBar.setFocusable(true);
+        footerBar.setStateListAnimator(null);
+        footerBar.setOnClickListener(v -> { if (onOpenAppearance != null) onOpenAppearance.run(); });
+        addView(footerBar, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        footerIcon = new ImageView(ctx);
+        footerIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        LayoutParams filp = new LayoutParams(theme.dp(18), theme.dp(18));
+        filp.rightMargin = theme.dp(10);
+        footerBar.addView(footerIcon, filp);
+
+        footerLabel = new TextView(ctx);
+        footerLabel.setText(NativeTheme.t("外观与排版"));
+        footerLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        footerLabel.setSingleLine(true);
+        footerBar.addView(footerLabel, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        footerChev = new ImageView(ctx);
+        footerChev.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        LayoutParams fclp = new LayoutParams(theme.dp(16), theme.dp(16));
+        fclp.leftMargin = theme.dp(8);
+        footerBar.addView(footerChev, fclp);
+
         applyInsetsPadding();
         applyTheme(theme);
+    }
+
+    public void setChromeActions(Runnable onCloseDrawer, Runnable onOpenAppearance) {
+        this.onCloseDrawer = onCloseDrawer;
+        this.onOpenAppearance = onOpenAppearance;
     }
 
     private void handleSearchChanged(String q) {
@@ -122,7 +180,8 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
 
     private void applyInsetsPadding() {
         chrome.applyInsets(insetL, insetT, insetR);
-        rv.setPadding(theme.dp(10) + insetL, theme.dp(2), theme.dp(10) + insetR, theme.dp(16) + insetB);
+        rv.setPadding(theme.dp(10) + insetL, theme.dp(2), theme.dp(10) + insetR, theme.dp(10));
+        footerBar.setPadding(theme.dp(14) + insetL, theme.dp(11), theme.dp(14) + insetR, theme.dp(11) + insetB);
     }
 
     public void setActiveSessionId(String sid) {
@@ -152,13 +211,13 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     public void setTrash(List<DrawerModels.TrashItem> items, int keepDays, String error) {
         this.trashItems = items == null ? List.of() : List.copyOf(items);
         this.trashKeepDays = keepDays > 0 ? keepDays : 30;
-        chrome.setStatusText(error != null && !error.isEmpty() ? ("回收站读取失败：" + error) : "");
+        chrome.setStatusText(error != null && !error.isEmpty() ? NativeTheme.f("回收站读取失败：{0}", error) : "");
         if (mode == Mode.TRASH) rebuildRows();
     }
 
     public void setBookmarks(List<DrawerModels.BookmarkItem> items, String error) {
         this.bookmarks = items == null ? List.of() : List.copyOf(items);
-        chrome.setStatusText(error != null && !error.isEmpty() ? ("书签读取失败：" + error) : "");
+        chrome.setStatusText(error != null && !error.isEmpty() ? NativeTheme.f("书签读取失败：{0}", error) : "");
         if (mode == Mode.BOOKMARKS) rebuildRows();
     }
 
@@ -170,7 +229,31 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     public void applyTheme(NativeTheme nextTheme) {
         if (nextTheme == null) return;
         this.theme = nextTheme;
-        setBackgroundColor(theme.bg);
+        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
+        int rightStroke = goucheng ? Math.max(1, theme.dp(2)) : 0;
+        drawerBorderColor.setColor(goucheng ? theme.fg : theme.tokens.bg2);
+        drawerBgColor.setColor(theme.tokens.bg2);
+        drawerBg.setLayerInset(1, 0, 0, rightStroke, 0);
+        setPadding(0, 0, rightStroke, 0);
+        invalidate();
+
+        if (theme.tokens.hasHairline) {
+            footerDivider.setVisibility(View.VISIBLE);
+            int divH = goucheng ? Math.max(1, theme.dp(1.5f)) : Math.max(1, theme.dp(0.5f));
+            if (footerDivider.getLayoutParams() instanceof LayoutParams dlp && dlp.height != divH) {
+                dlp.height = divH;
+                footerDivider.setLayoutParams(dlp);
+            }
+            footerDivider.setBackgroundColor(goucheng ? theme.fg : theme.tokens.borderSubtle);
+        } else {
+            footerDivider.setVisibility(View.GONE);
+        }
+
+        ThemeIcons.applyTo(footerIcon, "ic_sliders", theme.fgSub);
+        footerLabel.setTextColor(theme.fg);
+        footerLabel.setTypeface(theme.bodyTypeface);
+        ThemeIcons.applyTo(footerChev, "ic_chev_up", theme.fgMuted);
+
         chrome.applyTheme(theme, mode, filter);
         adapter.updateTheme(theme);
     }

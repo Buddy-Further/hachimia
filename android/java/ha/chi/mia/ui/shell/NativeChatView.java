@@ -23,6 +23,7 @@ import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
 import ha.chi.mia.ui.chat.core.ChatPaginationController;
 import ha.chi.mia.ui.chat.core.ChatSelectionOverlay;
 import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.LiveStatusModels;
@@ -55,6 +56,8 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         void onThemeChanged(NativeTheme nextTheme);
         void onBlockAction(String action, String blockId, String payload);
         LiveStatusModels.PendingPermInfo getPendingPerm(String permId);
+        void onNewChat();
+        ComposerModels.QuotaBrief getQuotaBrief();
     }
 
     private final Activity act;
@@ -90,17 +93,13 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         chrome = new NativeChatChrome(
-            act,
-            theme,
-            root,
+            act, theme, root,
             () -> { if (onBackOrDrawer != null) onBackOrDrawer.run(); },
-            this::cycleTheme,
-            this::onReloadClicked,
-            this::onRetryClicked,
-            this::onJumpBottomClicked,
-            this::onCopySelectionClicked,
-            this::onClearSelectionClicked
-        );
+            () -> { if (hostDelegate != null) hostDelegate.onNewChat(); },
+            this::openThemeDialog, this::onOpenContextUsage, this::onOpenSessionInfo,
+            this::onReloadClicked, this::onRetryClicked, this::onJumpBottomClicked,
+            this::onCopySelectionClicked, this::onClearSelectionClicked);
+        chrome.contextBarView().setQuotaSupplier(this::quotaBrief);
 
         FrameLayout listHost = new FrameLayout(act);
         root.addView(listHost, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -161,7 +160,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     void setHostDelegate(HostDelegate delegate) { this.hostDelegate = delegate; }
     NativeChatController controller() { return controller; }
     NativeTheme currentTheme() { return theme; }
-    void setDrawerButtonLabel(String label) { chrome.setBackLabel(label); }
+    void setHasPendingPerm(boolean hasPending) { chrome.setHasPendingPerm(hasPending); }
 
     public void openNewConversation() {
         recyclerView.stopScroll();
@@ -342,8 +341,16 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         pagination.setHasDroppedFromBottom(s.droppedFromBottom() > 0);
     }
 
-    private void cycleTheme() {
-        openThemeDialog();
+    private ComposerModels.QuotaBrief quotaBrief() {
+        return hostDelegate != null ? hostDelegate.getQuotaBrief() : ComposerModels.QuotaBrief.EMPTY;
+    }
+
+    private void onOpenContextUsage() {
+        NativeDetailDialogs.showContextUsageDialog(act, theme, controller.store().getState().contextUsage(), quotaBrief());
+    }
+
+    private void onOpenSessionInfo() {
+        NativeDetailDialogs.showSessionInfoDialog(act, theme, controller.store().getState());
     }
 
     public void openThemeDialog() {
@@ -354,7 +361,6 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         if (next == null) return;
         theme = next;
         controller.setTheme(theme);
-        chrome.setThemeLabel(theme.presetLabel());
         applyThemeAll();
         adapter.updateTheme(theme);
         selectionOverlay.setTheme(theme);

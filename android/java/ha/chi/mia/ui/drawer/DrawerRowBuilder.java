@@ -4,6 +4,7 @@ import ha.chi.mia.ui.model.DrawerLogic;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.SessionSummary;
+import ha.chi.mia.ui.theme.NativeTheme;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -24,7 +25,7 @@ final class DrawerRowBuilder {
 
     static List<DrawerRow> buildTrashRows(List<DrawerModels.TrashItem> trashItems) {
         if (trashItems == null || trashItems.isEmpty()) {
-            return List.of(new DrawerRow.FooterRow("trash-empty", "回收站是空的", false));
+            return List.of(new DrawerRow.FooterRow("trash-empty", NativeTheme.t("回收站是空的"), false));
         }
         List<DrawerRow> rows = new ArrayList<>(trashItems.size());
         for (DrawerModels.TrashItem t : trashItems) rows.add(new DrawerRow.TrashRow(t));
@@ -36,7 +37,7 @@ final class DrawerRowBuilder {
         List<SessionSummary> sessions
     ) {
         if (bookmarks == null || bookmarks.isEmpty()) {
-            return List.of(new DrawerRow.FooterRow("bm-empty", "暂无书签，点消息底部的「☆ 书签」即可添加", false));
+            return List.of(new DrawerRow.FooterRow("bm-empty", NativeTheme.t("暂无书签，点消息底部的书签图标即可添加"), false));
         }
         Map<String, String> titles = new LinkedHashMap<>();
         if (sessions != null) {
@@ -91,9 +92,9 @@ final class DrawerRowBuilder {
         String q = searchQuery == null ? "" : searchQuery.trim();
         if (!q.isEmpty()) {
             if (searchError != null && !searchError.isEmpty()) {
-                rows.add(new DrawerRow.FooterRow("search-err", "搜索失败：" + searchError, false));
+                rows.add(new DrawerRow.FooterRow("search-err", NativeTheme.f("搜索失败：{0}", searchError), false));
             } else if (searchHits == null) {
-                rows.add(new DrawerRow.FooterRow("searching", "正在搜索全文内容…", false));
+                rows.add(new DrawerRow.FooterRow("searching", NativeTheme.t("正在搜索全文内容…"), false));
                 String lo = q.toLowerCase(Locale.ROOT);
                 for (SessionSummary s : sessions) {
                     if (s.title().toLowerCase(Locale.ROOT).contains(lo)) {
@@ -101,13 +102,14 @@ final class DrawerRowBuilder {
                     }
                 }
             } else if (searchHits.isEmpty()) {
-                rows.add(new DrawerRow.FooterRow("search-none", "没有找到包含「" + q + "」的会话", false));
+                rows.add(new DrawerRow.FooterRow("search-none", NativeTheme.f("没有找到包含「{0}」的会话", q), false));
             } else {
                 for (DrawerModels.SearchHit h : searchHits) {
                     rows.add(makeRow(h.toSummary(), activeSessionId, askSids, liveSids, idleSids, intrSids, h.snippet(), h.count()));
                 }
                 if (searchTotal > searchHits.size()) {
-                    rows.add(new DrawerRow.FooterRow("search-cap", "仅展示前 " + searchHits.size() + " 条，共命中 " + searchTotal + " 条", false));
+                    rows.add(new DrawerRow.FooterRow("search-cap",
+                        NativeTheme.f("仅展示前 {0} 条，共命中 {1} 条", searchHits.size(), searchTotal), false));
                 }
             }
             return new SessionBuildResult(rows, List.of(), anyLive.size());
@@ -116,7 +118,7 @@ final class DrawerRowBuilder {
         List<SessionSummary> merged = DrawerLogic.mergeWithLiveRuns(sessions, snap.runs());
         List<SessionSummary> filtered = DrawerLogic.filterSessions(merged, filter, anyLive);
         if (filtered.isEmpty()) {
-            rows.add(new DrawerRow.FooterRow("sess-empty", "暂无会话，点右上角「＋ 新对话」开始聊天", false));
+            rows.add(new DrawerRow.FooterRow("sess-empty", NativeTheme.t("暂无会话，点上方「新建对话」开始聊天"), false));
             return new SessionBuildResult(rows, List.of(), anyLive.size());
         }
 
@@ -139,7 +141,7 @@ final class DrawerRowBuilder {
         }
         int remaining = totalSessions - sessions.size();
         if (remaining > 0 && "all".equals(filter)) {
-            rows.add(new DrawerRow.FooterRow("load-more", "还有 " + remaining + " 个更早会话 · 点此加载更多", true));
+            rows.add(new DrawerRow.FooterRow("load-more", NativeTheme.f("还有 {0} 个更早会话 · 点此加载更多", remaining), true));
         }
         return new SessionBuildResult(rows, miscIds, anyLive.size());
     }
@@ -156,10 +158,10 @@ final class DrawerRowBuilder {
     ) {
         String badge = "";
         int tone = 0;
-        if (askSids.contains(s.id())) { badge = "等你确认"; tone = 2; }
-        else if (liveSids.contains(s.id())) { badge = "生成中"; tone = 1; }
-        else if (idleSids.contains(s.id())) { badge = "后台任务"; tone = 0; }
-        else if (intrSids.contains(s.id())) { badge = "已中断"; tone = 2; }
+        if (askSids.contains(s.id())) { badge = NativeTheme.t("等你确认"); tone = 2; }
+        else if (liveSids.contains(s.id())) { badge = NativeTheme.t("生成中"); tone = 1; }
+        else if (idleSids.contains(s.id())) { badge = NativeTheme.t("后台任务"); tone = 0; }
+        else if (intrSids.contains(s.id())) { badge = NativeTheme.t("已中断"); tone = 2; }
         return new DrawerRow.SessionRow(s, s.id().equals(activeSid), badge, tone, snippet, hitCount);
     }
 }
