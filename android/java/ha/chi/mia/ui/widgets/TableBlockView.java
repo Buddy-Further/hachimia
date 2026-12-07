@@ -2,6 +2,7 @@ package ha.chi.mia.ui.widgets;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.text.Layout;
 import android.text.StaticLayout;
@@ -11,6 +12,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.widget.HorizontalScrollView;
 
 import ha.chi.mia.ui.model.TableBlock;
@@ -26,7 +28,7 @@ import java.util.List;
  */
 public final class TableBlockView extends HorizontalScrollView {
     private final TableCanvasView canvasView;
-    private final NativeTheme theme;
+    private NativeTheme theme;
     private final int touchSlop;
     private float downX;
     private float downY;
@@ -37,6 +39,15 @@ public final class TableBlockView extends HorizontalScrollView {
         this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
         setHorizontalScrollBarEnabled(true);
         setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                NativeTheme t = TableBlockView.this.theme;
+                float r = (t != null && "goucheng".equals(t.skin)) ? 0f : (t != null ? t.dpF(12f) : 0f);
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
+            }
+        });
+        setClipToOutline(true);
         ViewGroup.MarginLayoutParams lp = new ViewGroup.MarginLayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
@@ -105,6 +116,10 @@ public final class TableBlockView extends HorizontalScrollView {
     }
 
     public void bind(TableBlock block, NativeTheme theme, Runnable onRenderCrash, Runnable onLongPress) {
+        if (theme != null && this.theme != theme) {
+            this.theme = theme;
+            invalidateOutline();
+        }
         canvasView.bind(block, theme, onRenderCrash);
         OnLongClickListener ll = v -> {
             if (onLongPress != null) onLongPress.run();
@@ -119,6 +134,7 @@ public final class TableBlockView extends HorizontalScrollView {
         private final TextPaint cellPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint outerBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         private TableBlock block;
         private NativeTheme theme;
@@ -143,14 +159,23 @@ public final class TableBlockView extends HorizontalScrollView {
 
         TableCanvasView(Context ctx, NativeTheme theme) {
             super(ctx);
+            setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    NativeTheme t = TableCanvasView.this.theme;
+                    float r = (t != null && "goucheng".equals(t.skin)) ? 0f : (t != null ? t.dpF(12f) : 0f);
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
+                }
+            });
+            setClipToOutline(true);
             applyTheme(theme);
         }
 
         void applyTheme(NativeTheme t) {
-            if (this.theme == t) return;
+            if (t == null || this.theme == t) return;
             this.theme = t;
             float textPx = TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP, 13.5f, getResources().getDisplayMetrics());
+                TypedValue.COMPLEX_UNIT_SP, 13.5f * t.fontScale, getResources().getDisplayMetrics());
             headerPaint.setTextSize(textPx);
             headerPaint.setTypeface(t.bodyBoldTypeface);
             headerPaint.setColor(t.fg);
@@ -161,9 +186,17 @@ public final class TableBlockView extends HorizontalScrollView {
 
             fillPaint.setStyle(Paint.Style.FILL);
             borderPaint.setStyle(Paint.Style.STROKE);
-            borderPaint.setColor(t.tableBorder);
-            borderPaint.setStrokeWidth(Math.max(1f, t.dpF(1f)));
+            borderPaint.setColor(t.tokens.borderSubtle);
+            borderPaint.setStrokeWidth(Math.max(1f, t.dpF(0.5f)));
+
+            outerBorderPaint.setStyle(Paint.Style.STROKE);
+            outerBorderPaint.setColor(t.fg);
+            outerBorderPaint.setStrokeWidth(Math.max(1f, t.dpF(1.5f)));
+
+            invalidateOutline();
             dirty = true;
+            requestLayout();
+            invalidate();
         }
 
         void bind(TableBlock next, NativeTheme t, Runnable crashCb) {
@@ -282,7 +315,8 @@ public final class TableBlockView extends HorizontalScrollView {
         protected void onDraw(Canvas canvas) {
             if (colCount == 0 || rowCount == 0 || totalWidth <= 0 || totalHeight <= 0) return;
             try {
-                float r = theme.dpF(8f);
+                boolean gc = "goucheng".equals(theme.skin);
+                float r = gc ? 0f : theme.dpF(12f);
                 int padH = theme.dp(11);
                 int padV = theme.dp(8);
 
@@ -323,9 +357,11 @@ public final class TableBlockView extends HorizontalScrollView {
                     }
                 }
 
-                // 外框描边
-                float half = borderPaint.getStrokeWidth() * 0.5f;
-                canvas.drawRoundRect(half, half, totalWidth - half, totalHeight - half, r, r, borderPaint);
+                // 外框描边（仅构成皮肤保留 1.5dp 硬边框，其余皮肤外框无描边）
+                if (gc) {
+                    float half = outerBorderPaint.getStrokeWidth() * 0.5f;
+                    canvas.drawRect(half, half, totalWidth - half, totalHeight - half, outerBorderPaint);
+                }
             } catch (Throwable t) {
                 if (onRenderCrash != null) onRenderCrash.run();
             }

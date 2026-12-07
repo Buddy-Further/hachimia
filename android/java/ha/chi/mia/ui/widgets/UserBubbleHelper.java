@@ -12,14 +12,18 @@ import ha.chi.mia.ui.theme.NativeTheme;
 public final class UserBubbleHelper {
     private UserBubbleHelper() {}
 
-    /** 纯 JVM 可测用户气泡最大宽（Wave 0 保持容器宽 78%，封顶 maxCapPx）。 */
+    /** 纯 JVM 可测用户气泡最大宽（Web 同步：容器宽 85%，封顶 maxCapPx / 680dp）。 */
     public static int computeUserBubbleMaxWidthPx(int containerWidthPx, int maxCapPx) {
-        return Math.max(1, Math.min(maxCapPx, Math.round(containerWidthPx * 0.78f)));
+        return Math.max(1, Math.min(maxCapPx, Math.round(containerWidthPx * 0.85f)));
     }
 
     /** 纯 JVM 可测边距变更重排守卫：仅当已布局且已挂载的视图真正发生边距变化时才触发 requestLayout。 */
     public static boolean shouldRequestLayoutOnMarginChange(boolean changed, boolean isLaidOut, boolean isAttached) {
         return changed && isLaidOut && isAttached;
+    }
+
+    public static boolean isRtl(View v) {
+        return v != null && v.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
     }
 
     public static void applyBackground(
@@ -28,14 +32,62 @@ public final class UserBubbleHelper {
         boolean joinPrev,
         boolean joinNext
     ) {
+        applyBackground(drawable, theme, joinPrev, joinNext, false);
+    }
+
+    public static void applyBackground(
+        UserBubbleDrawable drawable,
+        NativeTheme theme,
+        boolean joinPrev,
+        boolean joinNext,
+        boolean rtl
+    ) {
+        float strokeWidthPx = theme.tokens.borderBubbleDp > 0f ? theme.dpF(theme.tokens.borderBubbleDp) : 0f;
+        float cornerRadiusPx = theme.tokens.cornerBubbleDp > 0f ? theme.dpF(theme.tokens.cornerBubbleDp) : 0f;
+        float tailCornerPx = theme.tokens.cornerBubbleDp > 0f ? theme.dpF(6f) : 0f;
         drawable.configure(
             theme.userBubble,
             theme.userBorder,
-            Math.max(1, theme.dp(1)),
-            theme.dpF(12),
+            strokeWidthPx,
+            cornerRadiusPx,
+            tailCornerPx,
             joinPrev,
-            joinNext
+            joinNext,
+            rtl
         );
+    }
+
+    public static int userTextColor(NativeTheme theme) {
+        return "shise".equals(theme.skin) ? theme.tokens.onPc : theme.fg;
+    }
+
+    public static float textSizeSpForParagraph(NativeTheme theme, String variant, int level) {
+        if ("quote".equals(variant)) {
+            return 14.0f * theme.fontScale;
+        }
+        if ("heading".equals(variant)) {
+            float base = switch (level) {
+                case 1 -> 19.0f;
+                case 2 -> 17.5f;
+                case 3 -> 16.0f;
+                default -> 15.0f;
+            };
+            return base * theme.fontScale;
+        }
+        return theme.bodySp;
+    }
+
+    public static int markerColor(NativeTheme theme, String variant, String marker, boolean checked) {
+        boolean isOrdered = marker != null && !marker.isEmpty()
+            && marker.charAt(0) >= '0' && marker.charAt(0) <= '9';
+        if ("zhuyue".equals(theme.skin) && ("task".equals(variant) || isOrdered)) {
+            return theme.tokens.zyBlue;
+        }
+        return "task".equals(variant) && checked ? theme.tokens.okColor : theme.accent;
+    }
+
+    public static float quoteCornerPx(NativeTheme theme) {
+        return theme.tokens.cornerCardDp <= 0f ? 0f : theme.dpF(8);
     }
 
     public static int resolveContainerWidthPx(View box, NativeTheme theme) {
@@ -46,7 +98,7 @@ public final class UserBubbleHelper {
     }
 
     public static int computeMaxWidthPx(View box, NativeTheme theme) {
-        return computeUserBubbleMaxWidthPx(resolveContainerWidthPx(box, theme), theme.dp(600));
+        return computeUserBubbleMaxWidthPx(resolveContainerWidthPx(box, theme), theme.dp(680));
     }
 
     public static int boxPadH(NativeTheme theme) {

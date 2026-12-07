@@ -32,6 +32,10 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         final UserBubbleDrawable userBg = new UserBubbleDrawable();
         NativeTheme theme;
         NativeTheme markerTheme;
+        float fontScale;
+        boolean useSerif;
+        String skin = "";
+        boolean rtl;
         String variant;
         boolean isUser;
         boolean joinPrev;
@@ -48,7 +52,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         boolean userBubbleMode;
         int lastMaxWidthPx = Integer.MAX_VALUE;
         int tvTextColor;
-        float tvTextSizeSp = 15.5f;
+        float tvTextSizeSp = 14.5f;
         int tvStyle; // 0=body, 1=bold
         int lastMarginL, lastMarginT, lastMarginR, lastMarginB;
         boolean quoteBgStyled;
@@ -75,7 +79,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         this.theme = theme;
     }
 
-    /** 纯 JVM 可测用户气泡最大宽（Wave 0 保持容器宽 78%，封顶 maxCapPx）。 */
+    /** 纯 JVM 可测用户气泡最大宽（Web 同步：容器宽 85%，封顶 maxCapPx / 680dp）。 */
     public static int computeUserBubbleMaxWidthPx(int containerWidthPx, int maxCapPx) {
         return UserBubbleHelper.computeUserBubbleMaxWidthPx(containerWidthPx, maxCapPx);
     }
@@ -95,18 +99,18 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         View quoteBar = new View(ctx);
         quoteBar.setVisibility(View.GONE);
         LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(theme.dp(3), LinearLayout.LayoutParams.MATCH_PARENT);
-        qlp.rightMargin = theme.dp(10);
+        qlp.setMarginEnd(theme.dp(10));
         box.addView(quoteBar, qlp);
 
         TextView markerView = new TextView(ctx);
         markerView.setVisibility(View.GONE);
         markerView.setIncludeFontPadding(false);
-        markerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-        markerView.setLineSpacing(theme.dpF(4f), 1.22f);
+        markerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.bodySp);
+        markerView.setLineSpacing(0f, theme.lineSpacingMultiplier);
         markerView.setTypeface(theme.bodyTypeface, Typeface.NORMAL);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        mlp.rightMargin = theme.dp(7);
+        mlp.setMarginEnd(theme.dp(7));
         box.addView(markerView, mlp);
 
         LinearLayout bubble = new LinearLayout(ctx);
@@ -117,14 +121,17 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         tv.applyTheme(theme);
         tv.setTextColor(theme.fg);
         tv.setTypeface(theme.bodyTypeface, Typeface.NORMAL);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-        tv.setLineSpacing(theme.dpF(4f), 1.22f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.bodySp);
+        tv.setLineSpacing(0f, theme.lineSpacingMultiplier);
         tv.setMaxWidth(Integer.MAX_VALUE);
         bubble.addView(tv, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         StyleState s = getOrInitState(box, bubble, tv);
         s.theme = theme;
+        s.fontScale = theme.fontScale;
+        s.useSerif = theme.useSerif;
+        s.skin = theme.skin;
         s.variant = "body";
         s.isUser = false;
         s.bgMode = 0;
@@ -133,7 +140,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         s.padR = padH;
         s.padB = padB;
         s.tvTextColor = theme.fg;
-        s.tvTextSizeSp = 15.5f;
+        s.tvTextSizeSp = theme.bodySp;
         s.tvStyle = 0;
         s.lastMarginL = 0;
         s.lastMarginT = 0;
@@ -157,10 +164,15 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         state.callbacks = ctx.callbacks();
         state.msgId = block.msgId();
 
-        boolean themeChanged = state.theme != theme;
+        boolean rtl = UserBubbleHelper.isRtl(box);
+        boolean themeChanged = state.theme != theme
+            || Float.compare(state.fontScale, theme.fontScale) != 0
+            || state.useSerif != theme.useSerif
+            || !Objects.equals(state.skin, theme.skin);
         if (themeChanged) {
             tv.applyTheme(theme);
             state.quoteBgStyled = false;
+            state.markerStyled = false;
         }
         if (state.onRenderCrash != ctx.onRenderCrash()) {
             state.onRenderCrash = ctx.onRenderCrash();
@@ -175,6 +187,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         int level = block.level();
 
         boolean styleChanged = themeChanged
+            || state.rtl != rtl
             || state.isUser != isUser
             || state.joinPrev != joinPrev
             || state.joinNext != joinNext
@@ -200,23 +213,24 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
                 }
                 if (themeChanged || !state.quoteBgStyled) {
                     state.quoteBg.setColor(theme.quoteBg);
-                    state.quoteBg.setCornerRadius(theme.dpF(8));
+                    state.quoteBg.setCornerRadius(UserBubbleHelper.quoteCornerPx(theme));
                     state.quoteBgStyled = true;
                 }
                 nextBgMode = 1;
                 nPadL = theme.dp(12); nPadT = theme.dp(8); nPadR = theme.dp(14); nPadB = theme.dp(8);
                 setMargins(box, state, theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(6));
-                nTextColor = theme.fgSub; nStyle = 0; nTextSizeSp = 14.8f;
+                nTextColor = theme.fgSub; nStyle = 0;
+                nTextSizeSp = UserBubbleHelper.textSizeSpForParagraph(theme, variant, level);
             } else if (isUser) {
                 setVisibilityIfChanged(quoteBar, false, state);
-                UserBubbleHelper.applyBackground(state.userBg, theme, joinPrev, joinNext);
+                UserBubbleHelper.applyBackground(state.userBg, theme, joinPrev, joinNext, rtl);
                 nextBgMode = 0;
                 nPadL = UserBubbleHelper.boxPadH(theme); nPadT = 0; nPadR = UserBubbleHelper.boxPadH(theme); nPadB = 0;
                 nbPadL = UserBubbleHelper.innerPadH(theme); nbPadT = UserBubbleHelper.innerPadTop(theme, joinPrev);
                 nbPadR = UserBubbleHelper.innerPadH(theme); nbPadB = UserBubbleHelper.innerPadBottom(theme, joinNext);
                 setMargins(box, state, 0, UserBubbleHelper.marginTop(theme, joinPrev),
                     0, UserBubbleHelper.marginBottom(theme, joinNext));
-                nTextColor = theme.fg; nStyle = 0; nTextSizeSp = 15.5f;
+                nTextColor = UserBubbleHelper.userTextColor(theme); nStyle = 0; nTextSizeSp = theme.bodySp;
             } else {
                 setVisibilityIfChanged(quoteBar, false, state);
                 nextBgMode = 0;
@@ -227,19 +241,13 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
                 int padBot = isList ? theme.dp(4) : theme.dp(6);
                 int extraLeft = isList ? theme.dp(indent * 16 + 4) : 0;
 
+                nTextSizeSp = UserBubbleHelper.textSizeSpForParagraph(theme, variant, level);
                 if ("heading".equals(variant)) {
-                    nTextSizeSp = switch (level) {
-                        case 1 -> 20.5f;
-                        case 2 -> 18.5f;
-                        case 3 -> 17.0f;
-                        default -> 15.8f;
-                    };
                     nStyle = 1;
                     nTextColor = theme.fg;
                     padTop = theme.dp(level <= 2 ? 13 : 11);
                     padBot = theme.dp(5);
                 } else {
-                    nTextSizeSp = 15.5f;
                     nStyle = 0;
                     nTextColor = theme.fg;
                 }
@@ -289,6 +297,9 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
                 if (nStyle == 1) tv.setTypeface(theme.bodyBoldTypeface);
                 else tv.setTypeface(theme.bodyTypeface, Typeface.NORMAL);
             }
+            if (themeChanged) {
+                tv.setLineSpacing(0f, theme.lineSpacingMultiplier);
+            }
             if (Build.VERSION.SDK_INT >= 28 && (tvFontChanged || state.cachedMetricsParams == null)) {
                 state.cachedMetricsParams = tv.getTextMetricsParams();
                 int sk = RichTextFormatter.styleKeyForParagraph(block.role(), variant, level);
@@ -296,6 +307,10 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             }
 
             state.theme = theme;
+            state.fontScale = theme.fontScale;
+            state.useSerif = theme.useSerif;
+            state.skin = theme.skin;
+            state.rtl = rtl;
             state.variant = variant;
             state.isUser = isUser;
             state.joinPrev = joinPrev;
@@ -319,8 +334,9 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
                 markerView.setVisibility(View.VISIBLE);
             }
             if (!state.markerStyled || state.markerTheme != theme) {
+                markerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.bodySp);
                 markerView.setTypeface(theme.bodyTypeface, Typeface.NORMAL);
-                markerView.setLineSpacing(theme.dpF(4f), 1.22f);
+                markerView.setLineSpacing(0f, theme.lineSpacingMultiplier);
                 state.markerStyled = true;
                 state.markerTheme = theme;
             }
@@ -329,7 +345,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
                 state.lastMarkerText = mText;
                 markerView.setText(mText);
             }
-            int mColor = "task".equals(variant) && block.checked() ? theme.okColor : theme.accent;
+            int mColor = UserBubbleHelper.markerColor(theme, variant, mText, block.checked());
             if (state.lastMarkerColor != mColor) {
                 state.lastMarkerColor = mColor;
                 markerView.setTextColor(mColor);

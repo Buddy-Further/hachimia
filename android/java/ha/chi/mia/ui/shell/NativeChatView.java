@@ -20,6 +20,7 @@ import ha.chi.mia.ui.chat.contract.BlockActionSink;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.chat.core.ChatAdapter;
 import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
+import ha.chi.mia.ui.chat.core.ChatLiveFooterHelper;
 import ha.chi.mia.ui.chat.core.ChatPaginationController;
 import ha.chi.mia.ui.chat.core.ChatSelectionOverlay;
 import ha.chi.mia.ui.model.ChatState;
@@ -337,6 +338,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         if (s.viewGen() < lastChromeViewGen) return;
         lastChromeViewGen = s.viewGen();
         chrome.renderChrome(s);
+        adapter.setLiveFooter(ChatLiveFooterHelper.resolveState(s));
         pagination.setHasMoreOlder(s.hasMoreOlder());
         pagination.setHasDroppedFromBottom(s.droppedFromBottom() > 0);
     }

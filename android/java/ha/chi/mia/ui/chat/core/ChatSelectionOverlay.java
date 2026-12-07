@@ -18,6 +18,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -29,6 +30,7 @@ import ha.chi.mia.ui.model.MsgFooterBlock;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.widgets.ParagraphTextView;
 
 import java.util.Collections;
@@ -87,7 +89,7 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
 
     public void copyPointerSelection() {
         if (!selectedTextCache.isEmpty() && onCopy != null) {
-            onCopy.accept(selectedTextCache, "已选文字");
+            onCopy.accept(selectedTextCache, NativeTheme.t("已选文字"));
         }
         clearPointerSelection();
     }
@@ -117,13 +119,16 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
         Dialog dialog = new Dialog(ctx);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
+        boolean gc = "goucheng".equals(theme.skin);
         LinearLayout sheet = new LinearLayout(ctx);
         sheet.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable sbg = new GradientDrawable();
-        sbg.setColor(theme.surface);
-        float r = theme.dpF(16);
+        sbg.setColor(theme.tokens.bg2);
+        float r = gc ? 0f : theme.dpF(22f);
         sbg.setCornerRadii(new float[] { r, r, r, r, 0f, 0f, 0f, 0f });
-        sbg.setStroke(Math.max(1, theme.dp(1)), theme.border);
+        int strokeW = gc ? Math.max(1, Math.round(theme.dpF(1.5f)))
+            : (theme.tokens.hasHairline ? Math.max(1, Math.round(theme.dpF(0.5f))) : 0);
+        sbg.setStroke(strokeW, gc ? theme.fg : theme.tokens.borderSubtle);
         sheet.setBackground(sbg);
 
         LinearLayout bar = new LinearLayout(ctx);
@@ -134,30 +139,54 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView title = new TextView(ctx);
-        title.setText("自由选字（长按或拖动选区）");
+        title.setText(NativeTheme.t("自由选字（长按或拖动选区）"));
         title.setTextColor(theme.fg);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * theme.fontScale);
         title.setTypeface(theme.bodyBoldTypeface);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView copyAll = makeBarBtn(ctx, "复制全文", theme.accent);
-        copyAll.setOnClickListener(v -> {
-            if (onCopy != null) onCopy.accept(fullText, "整条消息");
+        // 只读无软键盘 EditText：完整保留系统原位自由选字手柄与复制菜单，绝不触碰 setTextIsSelectable
+        EditText reader = new EditText(ctx);
+        reader.setKeyListener(null);
+        reader.setShowSoftInputOnFocus(false);
+        reader.setCursorVisible(false);
+        reader.setBackground(null);
+        reader.setText(fullText);
+        reader.setTextColor(theme.fg);
+        reader.setTypeface(theme.bodyTypeface);
+        reader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f * theme.fontScale);
+        reader.setLineSpacing(0f, theme.lineSpacingMultiplier);
+        reader.setHighlightColor(theme.selectionBg);
+
+        ImageView selectAllBtn = makeIconPillBtn(ctx, "ic_select", NativeTheme.t("全选"), theme.fgSub, gc);
+        selectAllBtn.setOnClickListener(v -> {
+            reader.requestFocus();
+            reader.selectAll();
+        });
+        bar.addView(selectAllBtn);
+
+        ImageView copyAllBtn = makeIconPillBtn(ctx, "ic_copy", NativeTheme.t("复制全文"), theme.accent, gc);
+        LinearLayout.LayoutParams copyLp = (LinearLayout.LayoutParams) copyAllBtn.getLayoutParams();
+        copyLp.leftMargin = theme.dp(6);
+        copyAllBtn.setOnClickListener(v -> {
+            if (onCopy != null) onCopy.accept(fullText, NativeTheme.t("整条消息"));
             dialog.dismiss();
         });
-        bar.addView(copyAll);
+        bar.addView(copyAllBtn, copyLp);
 
-        TextView closeBtn = makeBarBtn(ctx, "关闭", theme.fgSub);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.leftMargin = theme.dp(8);
+        ImageView closeBtn = makeIconPillBtn(ctx, "ic_close", NativeTheme.t("关闭"), theme.fgSub, gc);
+        LinearLayout.LayoutParams clp = (LinearLayout.LayoutParams) closeBtn.getLayoutParams();
+        clp.leftMargin = theme.dp(6);
         closeBtn.setOnClickListener(v -> dialog.dismiss());
         bar.addView(closeBtn, clp);
 
-        View sep = new View(ctx);
-        sep.setBackgroundColor(theme.divider);
-        sheet.addView(sep, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, theme.dp(1))));
+        if (theme.tokens.hasHairline) {
+            View sep = new View(ctx);
+            sep.setBackgroundColor(gc ? theme.fg : theme.tokens.borderSubtle);
+            int sepH = gc ? Math.max(1, Math.round(theme.dpF(1.5f))) : Math.max(1, Math.round(theme.dpF(0.5f)));
+            sheet.addView(sep, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, sepH));
+        }
 
         final int baseH = theme.dp(20);
         final int baseTop = 0;
@@ -173,18 +202,6 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
             return insets;
         });
 
-        // 只读无软键盘 EditText：完整保留系统原位自由选字手柄与复制菜单，绝不触碰 setTextIsSelectable
-        EditText reader = new EditText(ctx);
-        reader.setKeyListener(null);
-        reader.setShowSoftInputOnFocus(false);
-        reader.setCursorVisible(false);
-        reader.setBackground(null);
-        reader.setText(fullText);
-        reader.setTextColor(theme.fg);
-        reader.setTypeface(theme.bodyTypeface);
-        reader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-        reader.setLineSpacing(theme.dpF(4f), 1.25f);
-        reader.setHighlightColor(theme.selectionBg);
         scroll.addView(reader, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -194,6 +211,7 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
         dialog.setContentView(sheet);
         Window win = dialog.getWindow();
         if (win != null) {
+            win.setWindowAnimations(0);
             int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
             int sheetW = computeSheetWidthPx(screenW, theme.dp(32), theme.dp(720));
             win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -219,17 +237,27 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
         return sb.toString();
     }
 
-    private TextView makeBarBtn(Context ctx, String label, int color) {
-        TextView btn = new TextView(ctx);
-        btn.setText(label);
-        btn.setTextColor(color);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        btn.setTypeface(theme.bodyBoldTypeface);
-        btn.setPadding(theme.dp(12), theme.dp(6), theme.dp(12), theme.dp(6));
+    private ImageView makeIconPillBtn(Context ctx, String iconName, String desc, int tintColor, boolean gc) {
+        ImageView btn = new ImageView(ctx);
+        int w = theme.dp(40);
+        int h = theme.dp(34);
+        int padH = theme.dp(11);
+        int padV = theme.dp(8);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(w, h));
+        btn.setPadding(padH, padV, padH, padV);
+        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        btn.setContentDescription(desc);
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        btn.setStateListAnimator(null);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(theme.surfaceAlt);
-        bg.setCornerRadius(theme.dpF(8));
+        bg.setColor(theme.tokens.bg3);
+        bg.setCornerRadius(gc ? 0f : theme.dpF(22f));
+        if (gc) {
+            bg.setStroke(Math.max(1, Math.round(theme.dpF(1.5f))), theme.fg);
+        }
         btn.setBackground(bg);
+        ThemeIcons.applyTo(btn, iconName, tintColor);
         return btn;
     }
 
@@ -294,11 +322,11 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
             int tp = p0; p0 = p1; p1 = tp;
             int to = o0; o0 = o1; o1 = to;
         }
-        List<UiBlock> blocks = adapter.currentBlocks();
         Map<String, int[]> ranges = new HashMap<>();
         StringBuilder sb = new StringBuilder();
-        for (int pos = p0; pos <= p1 && pos < blocks.size(); pos++) {
-            UiBlock b = blocks.get(pos);
+        for (int pos = p0; pos <= p1; pos++) {
+            UiBlock b = adapter.getBlock(pos);
+            if (b == null) continue;
             String txt = SafeBlockBinder.safeFallbackText(b);
             if (txt.isEmpty()) continue;
             int s = pos == p0 ? Math.max(0, Math.min(txt.length(), o0)) : 0;
@@ -321,6 +349,7 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
         if (child == null) return null;
         int pos = recyclerView.getChildAdapterPosition(child);
         if (pos == RecyclerView.NO_POSITION) return null;
+        if (adapter.getBlock(pos) == null) return null;
         ParagraphTextView ptv = findParagraphTextView(child);
         if (ptv == null) return null;
         int[] rvLoc = new int[2];

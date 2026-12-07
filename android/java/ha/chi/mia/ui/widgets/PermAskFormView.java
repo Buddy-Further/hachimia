@@ -14,11 +14,13 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemePrefs;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 原生 ask_question / AskUserQuestion 单选/多选 + 补充回答表单控件（供 PermCardBinder 复用）。
@@ -38,6 +40,8 @@ public final class PermAskFormView extends LinearLayout {
     }
 
     private final List<Slot> slots = new ArrayList<>();
+    private List<LiveStatusModels.PermQuestion> lastQuestions;
+    private NativeTheme lastTheme;
 
     public PermAskFormView(Context ctx) {
         super(ctx);
@@ -46,14 +50,22 @@ public final class PermAskFormView extends LinearLayout {
     }
 
     public void bindQuestions(List<LiveStatusModels.PermQuestion> questions, NativeTheme theme) {
-        removeAllViews();
-        slots.clear();
         if (questions == null || questions.isEmpty()) {
-            setVisibility(GONE);
+            clearForm();
             return;
         }
+        if (theme == lastTheme && Objects.equals(questions, lastQuestions) && getVisibility() == VISIBLE) {
+            return;
+        }
+        lastTheme = theme;
+        lastQuestions = questions;
+        removeAllViews();
+        slots.clear();
         setVisibility(VISIBLE);
         Context c = getContext();
+        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
+        float chipRadius = goucheng ? 0f : theme.dpF(theme.tokens.cornerChipDp);
+
         for (int qi = 0; qi < questions.size(); qi++) {
             LiveStatusModels.PermQuestion q = questions.get(qi);
             Slot slot = new Slot(q.question(), q.multiSelect());
@@ -61,7 +73,7 @@ public final class PermAskFormView extends LinearLayout {
 
             TextView qt = new TextView(c);
             qt.setText((qi + 1) + ". " + q.question());
-            qt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            qt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f * theme.fontScale);
             qt.setTypeface(theme.bodyBoldTypeface);
             qt.setTextColor(theme.fg);
             qt.setPadding(0, theme.dp(8), 0, theme.dp(4));
@@ -73,7 +85,7 @@ public final class PermAskFormView extends LinearLayout {
                     cb.setText(o.description().isEmpty() ? o.label() : (o.label() + " — " + o.description()));
                     cb.setTag(o.label());
                     cb.setTextColor(theme.fgSub);
-                    cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                    cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * theme.fontScale);
                     cb.setTypeface(theme.bodyTypeface);
                     slot.checks.add(cb);
                     addView(cb);
@@ -87,7 +99,7 @@ public final class PermAskFormView extends LinearLayout {
                     rb.setText(o.description().isEmpty() ? o.label() : (o.label() + " — " + o.description()));
                     rb.setTag(o.label());
                     rb.setTextColor(theme.fgSub);
-                    rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                    rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * theme.fontScale);
                     rb.setTypeface(theme.bodyTypeface);
                     rg.addView(rb);
                 }
@@ -96,17 +108,21 @@ public final class PermAskFormView extends LinearLayout {
             }
 
             EditText other = new EditText(c);
-            other.setHint("或者直接输入你的回答…");
+            other.setHint(NativeTheme.t("或者直接输入你的回答…"));
             other.setHintTextColor(theme.fgMuted);
             other.setTextColor(theme.fg);
-            other.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            other.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * theme.fontScale);
             other.setTypeface(theme.bodyTypeface);
             other.setSingleLine(true);
             other.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(theme.surfaceAlt);
-            bg.setCornerRadius(theme.dpF(8));
-            bg.setStroke(Math.max(1, theme.dp(1)), theme.border);
+            bg.setColor(theme.tokens.bg3);
+            bg.setCornerRadius(chipRadius);
+            if (goucheng) {
+                bg.setStroke(Math.max(1, theme.dp(1.5f)), theme.fg);
+            } else {
+                bg.setStroke(0, 0);
+            }
             other.setBackground(bg);
             slot.otherInput = other;
             LayoutParams olp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -142,6 +158,8 @@ public final class PermAskFormView extends LinearLayout {
 
     public void clearForm() {
         slots.clear();
+        lastQuestions = null;
+        lastTheme = null;
         removeAllViews();
         setVisibility(GONE);
     }

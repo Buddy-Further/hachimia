@@ -14,6 +14,11 @@ import java.util.List;
 
 /** 水平分隔线独立绑定器。 */
 public final class DividerBinder implements BlockBinder<DividerBlock, FrameLayout> {
+    private static final class StyleState {
+        NativeTheme theme;
+        int lastHeight;
+    }
+
     private NativeTheme theme;
 
     public DividerBinder(NativeTheme theme) {
@@ -31,14 +36,32 @@ public final class DividerBinder implements BlockBinder<DividerBlock, FrameLayou
         wrap.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         View line = new View(ctx);
+        int h = Math.max(1, Math.round(theme.dpF(0.5f)));
         wrap.addView(line, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, Math.max(1, theme.dp(1))));
+            FrameLayout.LayoutParams.MATCH_PARENT, h));
+        StyleState st = new StyleState();
+        st.lastHeight = h;
+        wrap.setTag(st);
         return wrap;
     }
 
     @Override
     public void bind(FrameLayout wrap, DividerBlock block, BlockBindContext ctx) {
-        wrap.getChildAt(0).setBackgroundColor(theme.divider);
+        StyleState st = wrap.getTag() instanceof StyleState s ? s : new StyleState();
+        wrap.setTag(st);
+        if (st.theme == theme) return;
+        st.theme = theme;
+        View line = wrap.getChildAt(0);
+        line.setBackgroundColor(theme.tokens.borderSubtle);
+        int h = Math.max(1, Math.round(theme.dpF(0.5f)));
+        if (st.lastHeight != h) {
+            st.lastHeight = h;
+            ViewGroup.LayoutParams lp = line.getLayoutParams();
+            if (lp != null) {
+                lp.height = h;
+                line.setLayoutParams(lp);
+            }
+        }
     }
 
     @Override

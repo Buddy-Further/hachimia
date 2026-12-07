@@ -13,8 +13,10 @@ import ha.chi.mia.ui.chat.contract.BlockBindContext;
 import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemePrefs;
 
 import java.util.List;
+import java.util.Objects;
 
 /** 消息头绑定器（独立积木，严禁引用同级 Block）。 */
 public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, LinearLayout> {
@@ -22,6 +24,10 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
         final GradientDrawable dotBg = new GradientDrawable();
         final GradientDrawable badgeBg = new GradientDrawable();
         NativeTheme theme;
+        float fontScale;
+        boolean useSerif;
+        String skin = "";
+        boolean collapsed;
         int dotColor;
         boolean badgeStreaming;
         boolean badgeStyled;
@@ -54,8 +60,8 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         View dot = new View(ctx);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(theme.dp(8), theme.dp(8));
-        dlp.rightMargin = theme.dp(8);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(theme.dp(6), theme.dp(6));
+        dlp.setMarginEnd(theme.dp(8));
         row.addView(dot, dlp);
 
         TextView label = new TextView(ctx);
@@ -70,7 +76,7 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
         badge.setVisibility(View.GONE);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        blp.leftMargin = theme.dp(8);
+        blp.setMarginStart(theme.dp(8));
         row.addView(badge, blp);
 
         getOrInitState(row, dot, badge);
@@ -84,10 +90,43 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
         TextView badge = (TextView) row.getChildAt(2);
         StyleState state = getOrInitState(row, dot, badge);
 
-        boolean themeChanged = state.theme != theme;
         boolean isUser = "user".equals(block.role());
+        if (isUser) {
+            row.setVisibility(View.GONE);
+            if (!state.collapsed) {
+                ViewGroup.LayoutParams lp = row.getLayoutParams();
+                if (lp != null) {
+                    lp.height = 0;
+                    row.setLayoutParams(lp);
+                }
+                row.setPadding(0, 0, 0, 0);
+                state.collapsed = true;
+            }
+            return;
+        }
+
+        if (row.getVisibility() != View.VISIBLE) {
+            row.setVisibility(View.VISIBLE);
+        }
+        boolean themeChanged = state.theme != theme
+            || Float.compare(state.fontScale, theme.fontScale) != 0
+            || state.useSerif != theme.useSerif
+            || !Objects.equals(state.skin, theme.skin);
+
+        if (state.collapsed) {
+            ViewGroup.LayoutParams lp = row.getLayoutParams();
+            if (lp != null) {
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                row.setLayoutParams(lp);
+            }
+            row.setPadding(theme.dp(16), theme.dp(14), theme.dp(16), theme.dp(4));
+            state.collapsed = false;
+        } else if (themeChanged) {
+            row.setPadding(theme.dp(16), theme.dp(14), theme.dp(16), theme.dp(4));
+        }
+
         boolean streaming = block.streaming();
-        int dotColor = isUser ? theme.okColor : (streaming ? theme.warnColor : theme.accent);
+        int dotColor = streaming ? theme.warnColor : theme.accent;
 
         if (themeChanged || state.dotColor != dotColor) {
             state.dotBg.setColor(dotColor);
@@ -97,18 +136,16 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
             label.setTextColor(theme.fgSub);
             label.setTypeface(theme.bodyBoldTypeface);
             badge.setTypeface(theme.bodyTypeface);
+            state.badgeStyled = false;
         }
 
-        String text = block.label().isEmpty() ? (isUser ? "你" : "Antigravity") : block.label();
+        String text = block.label().isEmpty() ? "Antigravity" : block.label();
         if (!text.equals(state.lastLabel)) {
             state.lastLabel = text;
             label.setText(text);
         }
 
-        if (themeChanged) {
-            state.badgeStyled = false;
-        }
-        String badgeStr = streaming ? "生成中…" : block.badge();
+        String badgeStr = streaming ? NativeTheme.t("生成中…") : block.badge();
         if (badgeStr.isEmpty()) {
             if (state.badgeVisible) {
                 state.badgeVisible = false;
@@ -124,14 +161,19 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
                 badge.setText(badgeStr);
             }
             if (themeChanged || !state.badgeStyled || state.badgeStreaming != streaming) {
+                boolean gc = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
                 badge.setTextColor(streaming ? theme.accent : theme.fgMuted);
-                state.badgeBg.setColor(streaming ? theme.accentSoft : theme.surfaceAlt);
-                state.badgeBg.setCornerRadius(theme.dpF(6));
+                state.badgeBg.setColor(streaming ? theme.tokens.navActiveBg : theme.tokens.bg3);
+                state.badgeBg.setCornerRadius(gc ? 0f : theme.dpF(Math.min(6f, Math.max(0f, theme.tokens.cornerChipDp))));
+                state.badgeBg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1f))) : 0, theme.fg);
                 state.badgeStreaming = streaming;
                 state.badgeStyled = true;
             }
         }
         state.theme = theme;
+        state.fontScale = theme.fontScale;
+        state.useSerif = theme.useSerif;
+        state.skin = theme.skin;
     }
 
     @Override
@@ -141,7 +183,12 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
             for (Object p : payloads) {
                 if (!"sel".equals(p)) { selOnly = false; break; }
             }
-            if (selOnly) return;
+            if (selOnly) {
+                if (row.getTag() instanceof StyleState s && s.collapsed) {
+                    row.setVisibility(View.GONE);
+                }
+                return;
+            }
         }
         bind(row, block, ctx);
     }

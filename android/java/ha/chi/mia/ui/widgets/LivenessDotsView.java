@@ -41,7 +41,7 @@ public final class LivenessDotsView extends View {
                 tickerRunning = false;
                 return;
             }
-            phase = (phase + 1) % 3;
+            phase = (phase + 1) % 6;
             invalidate();
             handler.postDelayed(this, TICK_INTERVAL_MS);
         }
@@ -58,7 +58,7 @@ public final class LivenessDotsView extends View {
         if (theme == null) return;
         paint.setTypeface(theme.bodyTypeface);
         float sp = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_SP, 12f, getResources().getDisplayMetrics()
+            TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale, getResources().getDisplayMetrics()
         );
         paint.setTextSize(sp);
     }
@@ -67,6 +67,7 @@ public final class LivenessDotsView extends View {
         if (nextTheme == null || nextTheme == theme) return;
         this.theme = nextTheme;
         applyPaintDefaults();
+        if (mode != Mode.HIDDEN && !label.isEmpty()) requestLayout();
         invalidate();
     }
 
@@ -133,6 +134,16 @@ public final class LivenessDotsView extends View {
     }
 
     @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility != VISIBLE) {
+            stopTicker();
+        } else if (isAttachedToWindow() && mode != Mode.HIDDEN && getVisibility() == VISIBLE) {
+            startTicker();
+        }
+    }
+
+    @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         if (mode == Mode.HIDDEN || theme == null) {
             setMeasuredDimension(resolveSize(0, widthMeasureSpec), resolveSize(0, heightMeasureSpec));
@@ -170,9 +181,10 @@ public final class LivenessDotsView extends View {
         if (mode == Mode.DOTS) {
             float r = theme.dpF(DOT_RADIUS_DP);
             float step = 2f * r + theme.dpF(DOT_GAP_DP);
+            int activeIdx = phase % 3;
             paint.setStyle(Paint.Style.FILL);
             for (int i = 0; i < 3; i++) {
-                boolean active = (i == phase);
+                boolean active = (i == activeIdx);
                 paint.setColor(active ? theme.accent : theme.fgMuted);
                 paint.setAlpha(active ? 255 : 96);
                 canvas.drawCircle(startX + r + i * step, centerY, r, paint);

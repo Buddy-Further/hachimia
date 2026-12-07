@@ -9,6 +9,8 @@ import ha.chi.mia.ui.chat.core.SafeBlockBinder;
 import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.UnknownBlock;
 import ha.chi.mia.ui.widgets.BlockShellFrame;
+import ha.chi.mia.ui.widgets.UserBubbleDrawable;
+import ha.chi.mia.ui.widgets.UserBubbleHelper;
 
 import java.util.List;
 
@@ -78,11 +80,12 @@ public final class P1SafeBinderTest {
         check(FrameRate.parseValidRate("120.4") == 120, "120.4 rounded to 120");
         check(FrameRate.parseValidRate("144") == 144, "144Hz accepted");
 
-        // 8. M2 纯静态契约：ParagraphBinder 用户气泡限宽（78% 比例与 maxCap 封顶）
-        check(ParagraphBinder.computeUserBubbleMaxWidthPx(1000, 1800) == 780, "78% of 1000 = 780");
-        check(ParagraphBinder.computeUserBubbleMaxWidthPx(2580, 1800) == 1800, "capped at 600dp (1800px)");
-        check(ParagraphBinder.computeUserBubbleMaxWidthPx(500, 1800) == 390, "narrow drawer width 390");
-        check(ParagraphBinder.computeUserBubbleMaxWidthPx(0, 1800) == 1, "zero width clamped to 1");
+        // 8. M2/Wave 4 纯静态契约：ParagraphBinder 用户气泡限宽（Web 85% 比例与 680dp / maxCap 封顶）
+        check(ParagraphBinder.computeUserBubbleMaxWidthPx(1000, 2040) == 850, "85% of 1000 = 850");
+        check(ParagraphBinder.computeUserBubbleMaxWidthPx(2580, 2040) == 2040, "capped at 680dp (2040px)");
+        check(ParagraphBinder.computeUserBubbleMaxWidthPx(500, 2040) == 425, "narrow drawer width 425");
+        check(ParagraphBinder.computeUserBubbleMaxWidthPx(0, 2040) == 1, "zero width clamped to 1");
+        check(UserBubbleHelper.computeUserBubbleMaxWidthPx(1000, 2040) == 850, "UserBubbleHelper matches 85%");
 
         // 9. M2 纯静态契约：ChatLightboxDialog 顶栏 Insets 内边距
         int[] lbPad = ChatLightboxDialog.computeLightboxTopBarPadding(48, 48, 36, 20, 96, 12);
@@ -107,6 +110,15 @@ public final class P1SafeBinderTest {
         check(!ChatPaginationController.isNearBottomPx(3000, 1000, 1855, 144, true), "145px > 144px threshold -> not near bottom");
         check(ChatPaginationController.isNearBottomPx(3000, 1000, 0, 144, false), "cannot scroll down -> near bottom");
         check(ChatPaginationController.isNearBottomPx(0, 1000, 0, 144, true), "empty range -> near bottom");
+
+        // 13. Wave 4 纯静态契约：UserBubbleDrawable.BubbleConfig 8 参尾角与 RTL 脏检查
+        UserBubbleDrawable.BubbleConfig bcfg = new UserBubbleDrawable.BubbleConfig();
+        check(bcfg.update(0xFF111111, 0, 0f, 60f, 18f, false, false, false), "8-arg initial update true");
+        check(!bcfg.update(0xFF111111, 0, 0f, 60f, 18f, false, false, false), "8-arg repeat update false");
+        check(bcfg.update(0xFF111111, 0, 0f, 60f, 0f, false, false, false), "tailCornerPx change dirty");
+        check(!bcfg.update(0xFF111111, 0, 0f, 60f, 0f, false, false, false), "tailCornerPx stabilized");
+        check(bcfg.update(0xFF111111, 0, 0f, 60f, 0f, false, false, true), "rtl change dirty");
+        check(!bcfg.update(0xFF111111, 0, 0f, 60f, 0f, false, false, true), "rtl stabilized");
 
         System.out.println("PASS P1SafeBinderTest (" + passed + " assertions)");
     }

@@ -276,7 +276,7 @@ public final class ChatPaginationController {
     }
 
     private void notifyJumpBtn() {
-        boolean nextVisible = hasDroppedFromBottom || (!stickToBottom && adapter.getItemCount() > 4);
+        boolean nextVisible = hasDroppedFromBottom || (!stickToBottom && adapter.getBlockCount() > 4);
         if (nextVisible != lastJumpVisible) {
             lastJumpVisible = nextVisible;
             if (onJumpBottomVisibility != null) {

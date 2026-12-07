@@ -12,6 +12,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemePrefs;
 
 /**
  * 护栏 2：单块防爆舱固定外框（BlockShellFrame）。
@@ -111,7 +112,7 @@ public final class BlockShellFrame extends FrameLayout {
         fallbackBox.addView(devBadgeView, blp);
 
         fallbackView = new TextView(ctx);
-        fallbackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        fallbackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * theme.fontScale);
         fallbackView.setTypeface(theme.bodyTypeface);
         fallbackView.setLineSpacing(theme.dpF(3), 1.15f);
         fallbackBox.addView(fallbackView, new LinearLayout.LayoutParams(
@@ -154,11 +155,19 @@ public final class BlockShellFrame extends FrameLayout {
     public void applyTheme(NativeTheme theme) {
         if (theme == null || boundTheme == theme) return;
         boundTheme = theme;
-        fbBg.setColor(theme.surfaceAlt);
-        fbBg.setCornerRadius(theme.dpF(10));
-        fbBg.setStroke(Math.max(1, theme.dp(1)), theme.border);
+        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
+        fbBg.setColor(theme.tokens.bg2);
+        fbBg.setCornerRadius(theme.dpF(theme.tokens.cornerCardDp));
+        float borderDp = theme.tokens.borderCardDp;
+        if (borderDp <= 0f) {
+            fbBg.setStroke(0, 0);
+        } else {
+            int strokeColor = goucheng ? theme.fg : theme.tokens.borderSubtle;
+            fbBg.setStroke(Math.max(1, theme.dp(borderDp)), strokeColor);
+        }
         fallbackView.setTextColor(theme.fgSub);
         fallbackView.setTypeface(theme.bodyTypeface);
+        fallbackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * theme.fontScale);
         devBadgeView.setTypeface(theme.bodyBoldTypeface);
     }
 }

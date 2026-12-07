@@ -1,13 +1,21 @@
 package ha.chi.mia.ui.chat.core;
 
 import android.app.Dialog;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Matrix;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.DisplayCutout;
@@ -23,10 +31,16 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import ha.chi.mia.ui.chat.contract.ImageFetcher;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeIcons;
+
+import java.io.OutputStream;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** 原生全屏图片灯箱（支持双指缩放、双击复位与路径展示，零 WebView）。 */
 public final class ChatLightboxDialog {
@@ -63,7 +77,6 @@ public final class ChatLightboxDialog {
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(baseH, baseTop, baseH, baseBot);
-        topBar.setBackgroundColor(Color.parseColor("#88000000"));
         root.addView(topBar, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
@@ -75,19 +88,22 @@ public final class ChatLightboxDialog {
         caption.setTypeface(theme.bodyTypeface);
         caption.setMaxLines(1);
         caption.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        topBar.addView(caption, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        caption.setShadowLayer(theme.dpF(2f), 0f, theme.dpF(1f), 0xCC000000);
+        LinearLayout.LayoutParams capLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        capLp.rightMargin = theme.dp(12);
+        topBar.addView(caption, capLp);
 
-        TextView close = new TextView(ctx);
-        close.setText("关闭");
-        close.setTextColor(Color.WHITE);
-        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        close.setTypeface(theme.bodyBoldTypeface);
-        close.setPadding(theme.dp(12), theme.dp(6), theme.dp(4), theme.dp(6));
-        close.setOnClickListener(v -> dialog.dismiss());
-        topBar.addView(close);
+        ImageView downloadBtn = makeCircleIconBtn(ctx, theme, "ic_download", NativeTheme.t("保存"));
+        topBar.addView(downloadBtn);
+
+        ImageView closeBtn = makeCircleIconBtn(ctx, theme, "ic_close", NativeTheme.t("关闭"));
+        LinearLayout.LayoutParams closeLp = (LinearLayout.LayoutParams) closeBtn.getLayoutParams();
+        closeLp.leftMargin = theme.dp(10);
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        topBar.addView(closeBtn, closeLp);
 
         TextView loading = new TextView(ctx);
-        loading.setText("加载原图中…");
+        loading.setText(NativeTheme.t("加载原图中…"));
         loading.setTextColor(Color.LTGRAY);
         loading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         loading.setTypeface(theme.bodyTypeface);
@@ -123,6 +139,7 @@ public final class ChatLightboxDialog {
         dialog.setContentView(root);
         Window win = dialog.getWindow();
         if (win != null) {
+            win.setWindowAnimations(0);
             win.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -151,12 +168,46 @@ public final class ChatLightboxDialog {
         dialog.show();
         root.requestApplyInsets();
 
-        int maxW = ctx.getResources().getDisplayMetrics().widthPixels;
-        int maxH = ctx.getResources().getDisplayMetrics().heightPixels;
+        final int maxW = ctx.getResources().getDisplayMetrics().widthPixels;
+        final int maxH = ctx.getResources().getDisplayMetrics().heightPixels;
+        final Bitmap[] loadedBmp = new Bitmap[1];
+        final AtomicBoolean saving = new AtomicBoolean(false);
+        final Context appCtx = ctx.getApplicationContext();
+
+        downloadBtn.setOnClickListener(v -> {
+            if (saving.get()) return;
+            Bitmap cur = loadedBmp[0];
+            if (cur != null && !cur.isRecycled()) {
+                saveBitmapAsync(appCtx, cur, block, saving);
+                return;
+            }
+            saving.set(true);
+            fetcher.loadImage(block.path(), block.url(), maxW, maxH, new ImageFetcher.Callback() {
+                @Override
+                public void onLoaded(Bitmap bitmap) {
+                    if (bitmap != null && !bitmap.isRecycled()) {
+                        loadedBmp[0] = bitmap;
+                        saveBitmapAsync(appCtx, bitmap, block, saving);
+                    } else {
+                        saving.set(false);
+                        toastMain(appCtx, NativeTheme.f("保存失败：{0}", NativeTheme.t("未知错误")));
+                    }
+                }
+
+                @Override
+                public void onError(String reason) {
+                    saving.set(false);
+                    String err = reason == null || reason.isEmpty() ? NativeTheme.t("未知错误") : reason;
+                    toastMain(appCtx, NativeTheme.f("保存失败：{0}", err));
+                }
+            });
+        });
+
         fetcher.loadImage(block.path(), block.url(), maxW, maxH, new ImageFetcher.Callback() {
             @Override
             public void onLoaded(Bitmap bitmap) {
                 if (!dialog.isShowing()) return;
+                loadedBmp[0] = bitmap;
                 loading.setVisibility(TextView.GONE);
                 img.setImageBitmap(bitmap);
             }
@@ -164,9 +215,86 @@ public final class ChatLightboxDialog {
             @Override
             public void onError(String reason) {
                 if (!dialog.isShowing()) return;
-                loading.setText("加载失败：" + (reason == null ? "未知错误" : reason));
+                String err = reason == null || reason.isEmpty() ? NativeTheme.t("未知错误") : reason;
+                loading.setText(NativeTheme.f("加载失败：{0}", err));
             }
         });
+    }
+
+    private static ImageView makeCircleIconBtn(Context ctx, NativeTheme theme, String iconName, String desc) {
+        ImageView btn = new ImageView(ctx);
+        int sz = theme.dp(40);
+        int pad = theme.dp(10);
+        btn.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
+        btn.setPadding(pad, pad, pad, pad);
+        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        btn.setContentDescription(desc);
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        btn.setStateListAnimator(null);
+        GradientDrawable scrim = new GradientDrawable();
+        scrim.setShape(GradientDrawable.OVAL);
+        scrim.setColor(0x88000000);
+        btn.setBackground(scrim);
+        ThemeIcons.applyTo(btn, iconName, Color.WHITE);
+        return btn;
+    }
+
+    private static void saveBitmapAsync(Context appCtx, Bitmap bmp, ImageBlock block, AtomicBoolean saving) {
+        saving.set(true);
+        new Thread(() -> {
+            Uri inserted = null;
+            ContentResolver cr = appCtx.getContentResolver();
+            try {
+                String src = (!block.path().isEmpty() ? block.path() : block.url()).toLowerCase(Locale.ROOT);
+                boolean isJpeg = src.endsWith(".jpg") || src.endsWith(".jpeg");
+                Bitmap.CompressFormat fmt = isJpeg ? Bitmap.CompressFormat.JPEG : Bitmap.CompressFormat.PNG;
+                String mime = isJpeg ? "image/jpeg" : "image/png";
+                String ext = isJpeg ? ".jpg" : ".png";
+                int quality = isJpeg ? 95 : 100;
+
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, "hachimia_" + System.currentTimeMillis() + ext);
+                values.put(MediaStore.Images.Media.MIME_TYPE, mime);
+                if (Build.VERSION.SDK_INT >= 29) {
+                    values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/hachimia");
+                    values.put(MediaStore.Images.Media.IS_PENDING, 1);
+                }
+                inserted = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (inserted == null) throw new IllegalStateException("MediaStore insert returned null");
+
+                try (OutputStream out = cr.openOutputStream(inserted)) {
+                    if (out == null || !bmp.compress(fmt, quality, out)) {
+                        throw new IllegalStateException("Bitmap compress failed");
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues ready = new ContentValues();
+                    ready.put(MediaStore.Images.Media.IS_PENDING, 0);
+                    cr.update(inserted, ready, null, null);
+                }
+                toastMain(appCtx, NativeTheme.t("已保存到相册"));
+            } catch (Exception e) {
+                if (inserted != null) {
+                    try {
+                        cr.delete(inserted, null, null);
+                    } catch (Exception ignored) {
+                        /* 忽略清理未完成的 MediaStore 记录异常 */
+                    }
+                }
+                String msg = e.getMessage() == null || e.getMessage().isEmpty()
+                    ? NativeTheme.t("未知错误") : e.getMessage();
+                toastMain(appCtx, NativeTheme.f("保存失败：{0}", msg));
+            } finally {
+                saving.set(false);
+            }
+        }, "hachimia-save-img").start();
+    }
+
+    private static void toastMain(Context appCtx, String msg) {
+        new Handler(Looper.getMainLooper()).post(() ->
+            Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
+        );
     }
 
     private static final class ZoomImageView extends ImageView {

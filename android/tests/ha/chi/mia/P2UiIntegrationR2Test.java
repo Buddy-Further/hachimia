@@ -3,11 +3,15 @@ package ha.chi.mia;
 import ha.chi.mia.ui.chat.core.ChatLiveFooterHelper;
 import ha.chi.mia.ui.drawer.DrawerDialogs;
 import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.CodeBlock;
 import ha.chi.mia.ui.model.ContextUsageState;
+import ha.chi.mia.ui.model.DividerBlock;
+import ha.chi.mia.ui.model.MsgFooterBlock;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
 import ha.chi.mia.ui.model.NativeSessionPage;
 import ha.chi.mia.ui.model.NativeStreamEvent;
 import ha.chi.mia.ui.model.ParagraphBlock;
+import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.shell.ChatFrameBatcher;
 import ha.chi.mia.ui.shell.NativeChatChrome;
@@ -453,10 +457,77 @@ public final class P2UiIntegrationR2Test {
             "empty list has no assistant blocks");
         ParagraphBlock userPara = new ParagraphBlock("u1:0", "u1", "user", "body", 0, 0, "", false, "hi", List.of());
         MsgHeaderBlock headOnly = new MsgHeaderBlock("a1:head", "a1", "assistant", "Claude", "", true);
+        MsgFooterBlock footOnly = new MsgFooterBlock("a1:foot", "a1", "assistant", "1s", "", true);
+        DividerBlock divOnly = new DividerBlock("a1:div", "a1", "assistant");
         check(!ChatLiveFooterHelper.hasAssistantBlocksInLiveTurn(List.of(userPara, headOnly)),
             "user + msg_header only has no assistant content blocks");
+        check(!ChatLiveFooterHelper.hasAssistantBlocksInLiveTurn(List.of(userPara, headOnly, footOnly, divOnly)),
+            "msg_header + msg_footer + divider alone stay Mode.DOTS");
         check(ChatLiveFooterHelper.hasAssistantBlocksInLiveTurn(List.of(userPara, headOnly, para("a1:0", "a1", "reply"))),
             "assistant paragraph after user yields hasAssistantBlocks=true");
+
+        ToolGroupBlock toolGroup = new ToolGroupBlock("a1:tg", "a1", "assistant", "Read", "1", "running", false, List.of());
+        CodeBlock codeBlock = new CodeBlock("a1:code", "a1", "assistant", "java", "int x = 1;", List.of(), false, 1, false);
+        check(ChatLiveFooterHelper.hasAssistantBlocksInLiveTurn(List.of(userPara, toolGroup)),
+            "ToolGroupBlock triggers hasAssistantBlocks=true (Mode.TAIL)");
+        check(ChatLiveFooterHelper.hasAssistantBlocksInLiveTurn(List.of(userPara, codeBlock)),
+            "CodeBlock triggers hasAssistantBlocks=true (Mode.TAIL)");
+        check(!ChatLiveFooterHelper.hasAssistantBlocksInLiveTurn(List.of(
+                para("a0:0", "a0", "prev reply"), userPara, headOnly)),
+            "new user turn resets live turn even after prior assistant blocks");
+
+        // resolveState(ChatState) checks
+        ChatState hiddenState = ChatState.initial(1L, "s1", "T").withDocument(
+            new ha.chi.mia.ui.model.BlockReducer.Document(1, List.of(userPara, codeBlock), Map.of()), false);
+        ChatLiveFooterHelper.FooterState fsHidden = ChatLiveFooterHelper.resolveState(hiddenState);
+        check(fsHidden.mode() == LivenessDotsView.Mode.HIDDEN && !fsHidden.showFooter() && fsHidden.label().isEmpty(),
+            "!liveStreaming -> Mode.HIDDEN");
+        check(ChatLiveFooterHelper.resolveState(null).mode() == LivenessDotsView.Mode.HIDDEN,
+            "null ChatState -> Mode.HIDDEN");
+
+        ChatState dotsState = ChatState.initial(1L, "s1", "T").withDocument(
+            new ha.chi.mia.ui.model.BlockReducer.Document(1, List.of(userPara, headOnly, footOnly, divOnly), Map.of()), true);
+        ChatLiveFooterHelper.FooterState fsDots = ChatLiveFooterHelper.resolveState(dotsState);
+        check(fsDots.mode() == LivenessDotsView.Mode.DOTS && fsDots.showFooter() && fsDots.label().isEmpty(),
+            "liveStreaming + header/footer/divider alone -> Mode.DOTS");
+
+        ChatState tailToolState = ChatState.initial(1L, "s1", "T").withDocument(
+            new ha.chi.mia.ui.model.BlockReducer.Document(1, List.of(userPara, toolGroup), Map.of()), true);
+        check(ChatLiveFooterHelper.resolveState(tailToolState).mode() == LivenessDotsView.Mode.TAIL,
+            "liveStreaming + ToolGroupBlock -> Mode.TAIL");
+
+        ChatState compactingState = ChatState.initial(1L, "s1", "T")
+            .withDocument(new ha.chi.mia.ui.model.BlockReducer.Document(1, List.of(userPara, codeBlock), Map.of()), true)
+            .withContextUsage(new ContextUsageState(90000, 100000, 80000, true));
+        ChatLiveFooterHelper.FooterState fsComp = ChatLiveFooterHelper.resolveState(compactingState);
+        check(fsComp.mode() == LivenessDotsView.Mode.TAIL && "正在压缩上下文…".equals(fsComp.label()),
+            "compacting sets compacting label while preserving Mode.TAIL");
+
+        // Boundary guards: isLiveFooterPosition & itemCountFor & resolveFooterDiffOp
+        check(!ChatLiveFooterHelper.isLiveFooterPosition(0, 0, false), "hidden footer -> pos 0 not footer");
+        check(ChatLiveFooterHelper.isLiveFooterPosition(0, 0, true), "empty list + showFooter -> pos 0 is footer");
+        check(ChatLiveFooterHelper.isLiveFooterPosition(5, 5, true), "pos == blockCount + showFooter -> footer");
+        check(!ChatLiveFooterHelper.isLiveFooterPosition(4, 5, true), "pos < blockCount -> not footer");
+        check(!ChatLiveFooterHelper.isLiveFooterPosition(6, 5, true), "pos > blockCount -> not footer");
+        check(!ChatLiveFooterHelper.isLiveFooterPosition(-1, -1, true), "negative blockCount guarded");
+
+        check(ChatLiveFooterHelper.itemCountFor(0, false) == 0, "itemCountFor(0, false) == 0");
+        check(ChatLiveFooterHelper.itemCountFor(0, true) == 1, "itemCountFor(0, true) == 1");
+        check(ChatLiveFooterHelper.itemCountFor(4, true) == 5, "itemCountFor(4, true) == 5");
+        check(ChatLiveFooterHelper.itemCountFor(-3, true) == 1, "itemCountFor negative clamped to 0 + 1");
+
+        check(ChatLiveFooterHelper.resolveFooterDiffOp(ChatLiveFooterHelper.HIDDEN, fsDots)
+                == ChatLiveFooterHelper.FooterDiffOp.INSERT,
+            "HIDDEN -> DOTS resolves INSERT");
+        check(ChatLiveFooterHelper.resolveFooterDiffOp(fsDots, fsComp)
+                == ChatLiveFooterHelper.FooterDiffOp.CHANGE,
+            "DOTS -> TAIL resolves CHANGE");
+        check(ChatLiveFooterHelper.resolveFooterDiffOp(fsComp, ChatLiveFooterHelper.HIDDEN)
+                == ChatLiveFooterHelper.FooterDiffOp.REMOVE,
+            "TAIL -> HIDDEN resolves REMOVE");
+        check(ChatLiveFooterHelper.resolveFooterDiffOp(fsDots, new ChatLiveFooterHelper.FooterState(LivenessDotsView.Mode.DOTS, ""))
+                == ChatLiveFooterHelper.FooterDiffOp.NONE,
+            "identical FooterState resolves NONE");
     }
 
     private static void testChatFrameBatcherContextUsageAndAdoptSessionId() {

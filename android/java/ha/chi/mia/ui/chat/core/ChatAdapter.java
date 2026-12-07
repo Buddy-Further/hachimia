@@ -33,7 +33,6 @@ import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.widgets.LivenessDotsView;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -125,9 +124,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     private final Map<String, int[]> selectionRanges = new HashMap<>();
     private List<UiBlock> committedList = List.of();
     private final IntConsumer userBubbleChangedNotifier = idx -> notifyItemChanged(idx, PAYLOAD_UPDATE);
-    private boolean showLiveFooter;
-    private LivenessDotsView.Mode liveFooterMode = LivenessDotsView.Mode.HIDDEN;
-    private String liveFooterLabel = "";
+    private ChatLiveFooterHelper.FooterState liveFooter = ChatLiveFooterHelper.HIDDEN;
 
     public static void configurePool(RecyclerView.RecycledViewPool pool) {
         ChatViewTypes.configurePool(pool);
@@ -353,14 +350,20 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         return -1;
     }
 
+    public void setLiveFooter(ChatLiveFooterHelper.FooterState next) {
+        ChatLiveFooterHelper.FooterState prev = this.liveFooter;
+        this.liveFooter = ChatLiveFooterHelper.normalize(next);
+        ChatLiveFooterHelper.applyFooterState(this, prev, this.liveFooter, getBlockCount());
+    }
+
     @Override
     public int getItemCount() {
-        return getBlockCount() + (showLiveFooter ? 1 : 0);
+        return ChatLiveFooterHelper.itemCountFor(getBlockCount(), liveFooter.showFooter());
     }
 
     @Override
     public int getItemViewType(int position) {
-        if (showLiveFooter && position == getBlockCount()) return ChatViewTypes.VT_LIVE_FOOTER;
+        if (ChatLiveFooterHelper.isLiveFooterPosition(position, getBlockCount(), liveFooter.showFooter())) return ChatViewTypes.VT_LIVE_FOOTER;
         return ChatViewTypes.viewTypeFor(getBlock(position));
     }
 
@@ -395,7 +398,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
     private void bindLiveFooter(RecyclerView.ViewHolder holder) {
         if (holder instanceof ChatLiveFooterHelper.FooterViewHolder fh) {
-            ChatLiveFooterHelper.bindHolder(fh, liveFooterMode, liveFooterLabel, theme);
+            ChatLiveFooterHelper.bindHolder(fh, liveFooter.mode(), liveFooter.label(), theme);
         }
     }
 

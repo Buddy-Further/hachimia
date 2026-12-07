@@ -14,6 +14,7 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemePrefs;
 
 /**
  * 144Hz 锁宽高比图片块控件（防图片加载把文字顶跳）：
@@ -51,7 +52,7 @@ public final class ImageBlockView extends FrameLayout {
         addView(imageView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         statusLabel = new TextView(ctx);
-        statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
         statusLabel.setGravity(Gravity.CENTER);
         statusLabel.setMaxLines(2);
         statusLabel.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -66,10 +67,20 @@ public final class ImageBlockView extends FrameLayout {
         if (t == null || boundTheme == t) return;
         boundTheme = t;
         this.theme = t;
-        cardBg.setColor(t.surfaceAlt);
-        cardBg.setCornerRadius(t.dpF(10));
-        cardBg.setStroke(Math.max(1, t.dp(1)), t.border);
+        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(t.skin);
+        cardBg.setColor(t.tokens.bg3);
+        cardBg.setCornerRadius(goucheng ? 0f : t.dpF(12));
+        if (goucheng) {
+            int strokePx = Math.max(1, t.dp(1.5f));
+            cardBg.setStroke(strokePx, t.fg);
+            setPadding(strokePx, strokePx, strokePx, strokePx);
+        } else {
+            cardBg.setStroke(0, 0);
+            setPadding(0, 0, 0, 0);
+        }
         statusLabel.setTextColor(t.fgSub);
+        statusLabel.setTypeface(t.bodyTypeface);
+        statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * t.fontScale);
     }
 
     public long beginBind(ImageBlock block, NativeTheme t) {
@@ -132,7 +143,7 @@ public final class ImageBlockView extends FrameLayout {
                 setVisibilityIfChanged(imageView, View.GONE);
                 setVisibilityIfChanged(statusLabel, View.VISIBLE);
                 String label = block.path().isEmpty() ? block.url() : block.path();
-                setStatusTextIfChanged("本机读不到图片：" + (label.isEmpty() ? block.alt() : label));
+                setStatusTextIfChanged(NativeTheme.f("本机读不到图片：{0}", label.isEmpty() ? block.alt() : label));
             } else if (hasPreloaded) {
                 boundSourceKey = nextSourceKey;
                 setVisibilityIfChanged(statusLabel, View.GONE);
@@ -143,7 +154,7 @@ public final class ImageBlockView extends FrameLayout {
                     clearImageDrawable();
                     setVisibilityIfChanged(imageView, View.VISIBLE);
                     setVisibilityIfChanged(statusLabel, View.VISIBLE);
-                    setStatusTextIfChanged("加载图片中…");
+                    setStatusTextIfChanged(NativeTheme.t("加载图片中…"));
                 } else {
                     setVisibilityIfChanged(statusLabel, View.GONE);
                     setVisibilityIfChanged(imageView, View.VISIBLE);
@@ -163,7 +174,7 @@ public final class ImageBlockView extends FrameLayout {
     public void deliverBitmap(long gen, Bitmap bmp) {
         if (gen != bindGen) return;
         if (bmp == null || bmp.isRecycled()) {
-            deliverError(gen, "解码失败");
+            deliverError(gen, NativeTheme.t("解码失败"));
             return;
         }
         boolean needRelayout = shouldRelayoutOnDeliver(aspectW, aspectH);
@@ -190,7 +201,8 @@ public final class ImageBlockView extends FrameLayout {
         clearImageDrawable();
         setVisibilityIfChanged(imageView, View.GONE);
         setVisibilityIfChanged(statusLabel, View.VISIBLE);
-        setStatusTextIfChanged("图片加载失败：" + (reason == null ? "未知原因" : reason));
+        setStatusTextIfChanged(NativeTheme.f("图片加载失败：{0}",
+            (reason == null || reason.isEmpty()) ? NativeTheme.t("未知原因") : reason));
         super.requestLayout();
     }
 

@@ -12,6 +12,7 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemePrefs;
 
 import java.util.List;
 import java.util.Objects;
@@ -44,7 +45,7 @@ public final class AgentsMiniStripView extends LinearLayout {
         setVisibility(GONE);
 
         headView = new TextView(ctx);
-        headView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        headView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
         headView.setTypeface(theme.bodyBoldTypeface);
         addView(headView);
 
@@ -68,20 +69,22 @@ public final class AgentsMiniStripView extends LinearLayout {
         this.lastTheme = nextTheme;
         this.lastAgents = list;
 
-        bg.setColor(theme.surfaceAlt);
-        bg.setCornerRadius(theme.dpF(8));
-        bg.setStroke(Math.max(1, theme.dp(1)), theme.border);
+        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
+        bg.setColor(theme.tokens.bg3);
+        bg.setCornerRadius(goucheng ? 0f : theme.dpF(theme.tokens.cornerChipDp));
+        bg.setStroke(goucheng ? Math.max(1, theme.dp(1.5f)) : 0, goucheng ? theme.fg : 0);
         headView.setTextColor(theme.accent);
         headView.setTypeface(theme.bodyBoldTypeface);
+        headView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
 
         int running = 0, done = 0;
         for (DrawerModels.AgentRecord a : list) {
             if ("running".equals(a.status())) running++;
             else if ("done".equals(a.status())) done++;
         }
-        StringBuilder h = new StringBuilder("子代理 · ").append(list.size());
-        if (running > 0) h.append(" · ").append(running).append(" 在跑");
-        if (done > 0) h.append(" · ").append(done).append(" 完成");
+        StringBuilder h = new StringBuilder(NativeTheme.t("子代理")).append(" · ").append(list.size());
+        if (running > 0) h.append(" · ").append(running).append(" ").append(NativeTheme.t("在跑"));
+        if (done > 0) h.append(" · ").append(done).append(" ").append(NativeTheme.t("完成"));
         headView.setText(h.toString());
 
         rowsBox.removeAllViews();
@@ -97,20 +100,20 @@ public final class AgentsMiniStripView extends LinearLayout {
             View dot = new View(ctx);
             GradientDrawable dd = new GradientDrawable();
             dd.setShape(GradientDrawable.OVAL);
-            dd.setColor("running".equals(a.status()) ? theme.warnColor
+            dd.setColor("running".equals(a.status()) ? theme.tokens.dotLive
                 : "done".equals(a.status()) ? theme.okColor : theme.errColor);
             dot.setBackground(dd);
-            LayoutParams dlp = new LayoutParams(theme.dp(6), theme.dp(6));
+            LayoutParams dlp = new LayoutParams(theme.dp(7), theme.dp(7));
             dlp.rightMargin = theme.dp(7);
             row.addView(dot, dlp);
 
             StringBuilder label = new StringBuilder(a.name());
-            if (a.steps() > 0) label.append(" · ").append(a.steps()).append(" 步");
+            if (a.steps() > 0) label.append(" · ").append(a.steps()).append(" ").append(NativeTheme.t("步"));
             String sub = "running".equals(a.status()) ? a.now() : a.why();
             if (!sub.isEmpty()) label.append(" — ").append(sub);
             TextView tv = new TextView(ctx);
             tv.setText(label.toString());
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
             tv.setTypeface(theme.bodyTypeface);
             tv.setTextColor(theme.fg);
             tv.setMaxLines(1);
@@ -118,8 +121,8 @@ public final class AgentsMiniStripView extends LinearLayout {
             row.addView(tv, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView open = new TextView(ctx);
-            open.setText("过程 ▸");
-            open.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            open.setText(NativeTheme.t("过程") + " ▸");
+            open.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * theme.fontScale);
             open.setTypeface(theme.bodyTypeface);
             open.setTextColor(theme.accent);
             open.setPadding(theme.dp(8), 0, 0, 0);

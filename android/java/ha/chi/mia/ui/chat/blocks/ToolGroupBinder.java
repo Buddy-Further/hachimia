@@ -7,6 +7,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -19,6 +20,8 @@ import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.widgets.AgentsMiniStripView;
 import ha.chi.mia.ui.widgets.ToolStepViewHelper;
 
@@ -45,7 +48,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         AgentsMiniStripView agentsStrip;
         String lastTitle = "";
         String lastSummary = "";
-        String lastChevron = "";
+        boolean expandedInit;
         boolean lastExpanded;
 
         StyleState() {
@@ -85,20 +88,21 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         header.addView(statusDot, dlp);
 
         TextView title = new TextView(ctx);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * theme.fontScale);
         title.setTypeface(theme.bodyBoldTypeface);
         header.addView(title);
 
         TextView summary = new TextView(ctx);
-        summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
         summary.setMaxLines(1);
         summary.setEllipsize(TextUtils.TruncateAt.END);
         summary.setPadding(theme.dp(8), 0, theme.dp(8), 0);
         header.addView(summary, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView chevron = new TextView(ctx);
-        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        header.addView(chevron);
+        ImageView chevron = new ImageView(ctx);
+        chevron.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        chevron.setContentDescription(NativeTheme.t("展开"));
+        header.addView(chevron, new LinearLayout.LayoutParams(theme.dp(16), theme.dp(16)));
 
         LinearLayout detailBox = new LinearLayout(ctx);
         detailBox.setOrientation(LinearLayout.VERTICAL);
@@ -124,7 +128,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         View statusDot = header.getChildAt(0);
         TextView title = (TextView) header.getChildAt(1);
         TextView summary = (TextView) header.getChildAt(2);
-        TextView chevron = (TextView) header.getChildAt(3);
+        ImageView chevron = (ImageView) header.getChildAt(3);
         LinearLayout detailBox = (LinearLayout) card.getChildAt(1);
         StyleState state = getOrInitState(card, header, statusDot);
 
@@ -136,13 +140,23 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
 
         boolean headerThemeChanged = state.headerTheme != theme;
         if (headerThemeChanged) {
-            state.cardBg.setColor(theme.surface);
-            state.cardBg.setCornerRadius(theme.dpF(10));
-            state.cardBg.setStroke(Math.max(1, theme.dp(1)), theme.border);
+            boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
+            state.cardBg.setColor(theme.tokens.bg2);
+            state.cardBg.setCornerRadius(theme.dpF(theme.tokens.cornerCardDp));
+            float borderDp = theme.tokens.borderCardDp;
+            if (borderDp <= 0f) {
+                state.cardBg.setStroke(0, 0);
+            } else {
+                int strokeColor = goucheng ? theme.fg : theme.tokens.borderSubtle;
+                state.cardBg.setStroke(Math.max(1, theme.dp(borderDp)), strokeColor);
+            }
             title.setTextColor(theme.fg);
             title.setTypeface(theme.bodyBoldTypeface);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * theme.fontScale);
             summary.setTextColor(theme.fgSub);
-            chevron.setTextColor(theme.fgMuted);
+            summary.setTypeface(theme.bodyTypeface);
+            summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
+            ThemeIcons.applyTo(chevron, "ic_chev_down", theme.fgMuted);
         }
 
         String status = block.status();
@@ -158,7 +172,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         }
         state.headerTheme = theme;
 
-        String nextTitle = block.title().isEmpty() ? "执行步骤" : block.title();
+        String nextTitle = block.title().isEmpty() ? NativeTheme.t("执行步骤") : block.title();
         if (!nextTitle.equals(state.lastTitle)) {
             state.lastTitle = nextTitle;
             title.setText(nextTitle);
@@ -172,14 +186,11 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         boolean expanded = ctx.callbacks() != null
             ? ctx.callbacks().isToolGroupExpanded(block.blockId())
             : block.expanded();
-        String nextChevron = expanded ? "收起 ▴" : "展开 ▾";
-        if (!nextChevron.equals(state.lastChevron)) {
-            state.lastChevron = nextChevron;
-            chevron.setText(nextChevron);
-        }
-
-        if (state.lastExpanded != expanded) {
+        if (!state.expandedInit || state.lastExpanded != expanded) {
+            state.expandedInit = true;
             state.lastExpanded = expanded;
+            chevron.setRotation(expanded ? 180f : 0f);
+            chevron.setContentDescription(expanded ? NativeTheme.t("收起") : NativeTheme.t("展开"));
             detailBox.setVisibility(expanded ? View.VISIBLE : View.GONE);
         }
         if (state.agentsStrip != null) {

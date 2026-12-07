@@ -15,6 +15,7 @@ import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.model.MathBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.widgets.ParagraphTextView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 
@@ -60,13 +61,13 @@ public final class MathBinder implements BlockBinder<MathBlock, LinearLayout> {
         ParagraphTextView formula = new ParagraphTextView(ctx);
         formula.setGravity(Gravity.CENTER_HORIZONTAL);
         formula.setTypeface(Typeface.SERIF);
-        formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f * theme.fontScale);
         formula.setLineSpacing(theme.dpF(4f), 1.2f);
         card.addView(formula, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         TextView action = new TextView(ctx);
-        action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
         action.setTypeface(theme.bodyBoldTypeface);
         action.setGravity(Gravity.CENTER);
         action.setPadding(theme.dp(10), theme.dp(4), theme.dp(10), theme.dp(4));
@@ -90,13 +91,20 @@ public final class MathBinder implements BlockBinder<MathBlock, LinearLayout> {
         state.boundBlock = block;
 
         boolean themeChanged = state.theme != theme;
+        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
         if (themeChanged) {
-            state.cardBg.setColor(theme.surface);
-            state.cardBg.setCornerRadius(theme.dpF(10));
-            state.cardBg.setStroke(Math.max(1, theme.dp(1)), theme.border);
+            state.cardBg.setColor(theme.tokens.bg2);
+            state.cardBg.setCornerRadius(theme.dpF(theme.tokens.cornerCardDp));
+            float borderDp = theme.tokens.borderCardDp;
+            if (borderDp <= 0f) {
+                state.cardBg.setStroke(0, 0);
+            } else {
+                state.cardBg.setStroke(Math.max(1, theme.dp(borderDp)), goucheng ? theme.fg : theme.tokens.borderSubtle);
+            }
             formula.applyTheme(theme);
             formula.setTextColor(theme.fg);
             action.setTypeface(theme.bodyBoldTypeface);
+            action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
         }
         formula.setOnRenderCrash(ctx.onRenderCrash());
 
@@ -106,19 +114,20 @@ public final class MathBinder implements BlockBinder<MathBlock, LinearLayout> {
         if (complex) {
             if (modeChanged) {
                 formula.setTypeface(theme.monoTypeface);
-                formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f * theme.fontScale);
                 action.setVisibility(View.VISIBLE);
-                action.setText("点击查看离线 KaTeX 排版公式");
+                action.setText(NativeTheme.t("点击查看离线 KaTeX 排版公式"));
                 action.setTextColor(theme.accent);
                 state.actionBg.setColor(theme.accentSoft);
-                state.actionBg.setCornerRadius(theme.dpF(8));
+                state.actionBg.setCornerRadius(goucheng ? 0f : theme.dpF(theme.tokens.cornerChipDp));
+                state.actionBg.setStroke(goucheng ? Math.max(1, theme.dp(1.5f)) : 0, goucheng ? theme.fg : 0);
                 card.setOnClickListener(state.complexClick);
             }
             formula.setRichContent(block.tex(), EMPTY_RANGES, null);
         } else {
             if (modeChanged) {
                 formula.setTypeface(Typeface.SERIF);
-                formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+                formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f * theme.fontScale);
                 action.setVisibility(View.GONE);
                 card.setOnClickListener(null);
             }

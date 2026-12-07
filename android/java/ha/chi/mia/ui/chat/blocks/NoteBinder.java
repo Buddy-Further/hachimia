@@ -13,6 +13,7 @@ import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.model.NoteBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemePrefs;
 
 import java.util.List;
 
@@ -22,7 +23,6 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
         final GradientDrawable bg = new GradientDrawable();
         NativeTheme theme;
         boolean isErr;
-        boolean isCompact;
         boolean initialized;
         BlockHostCallbacks callbacks;
         String msgId = "";
@@ -42,16 +42,20 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
     @Override
     public FrameLayout createContentView(Context ctx) {
         FrameLayout wrap = new FrameLayout(ctx);
-        wrap.setPadding(theme.dp(14), theme.dp(5), theme.dp(14), theme.dp(5));
+        wrap.setPadding(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
         wrap.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView tv = new TextView(ctx);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        tv.setLineSpacing(theme.dpF(3f), 1.15f);
-        tv.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
-        wrap.addView(tv, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
+        tv.setTypeface(theme.bodyTypeface);
+        tv.setGravity(Gravity.CENTER);
+        tv.setLineSpacing(theme.dpF(2f), 1.15f);
+        tv.setPadding(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        tlp.gravity = Gravity.CENTER_HORIZONTAL;
+        wrap.addView(tv, tlp);
 
         getOrInitState(wrap, tv);
         return wrap;
@@ -65,18 +69,22 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
         state.msgId = block.msgId();
 
         boolean isErr = "error".equals(block.kind());
-        boolean isCompact = "compact".equals(block.kind());
 
         if (!state.initialized || state.theme != theme || state.isErr != isErr) {
-            state.bg.setColor(theme.surfaceAlt);
-            state.bg.setCornerRadius(theme.dpF(8));
-            state.bg.setStroke(Math.max(1, theme.dp(1)), isErr ? theme.errColor : theme.border);
-            tv.setTextColor(isErr ? theme.errColor : theme.fgSub);
+            boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
+            state.bg.setColor(theme.tokens.bg3);
+            state.bg.setCornerRadius(goucheng ? 0f : (isErr ? theme.dpF(theme.tokens.cornerCardDp) : theme.dpF(999f)));
+            if (isErr) {
+                state.bg.setStroke(Math.max(1, theme.dp(1)), theme.errColor);
+            } else if (goucheng) {
+                state.bg.setStroke(Math.max(1, theme.dp(1.5f)), theme.fg);
+            } else {
+                state.bg.setStroke(0, 0);
+            }
+            tv.setTextColor(isErr ? theme.errColor : theme.fgMuted);
+            tv.setTypeface(theme.bodyTypeface);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
             state.isErr = isErr;
-        }
-        if (!state.initialized || state.isCompact != isCompact) {
-            tv.setGravity(isCompact ? Gravity.CENTER : Gravity.START);
-            state.isCompact = isCompact;
         }
         state.theme = theme;
         state.initialized = true;

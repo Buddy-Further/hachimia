@@ -16,12 +16,17 @@ import ha.chi.mia.ui.widgets.ParagraphTextView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 /** 合并纯文本段（MsgProseBlock）独立绑定器。 */
 public final class MsgProseBinder implements BlockBinder<MsgProseBlock, ParagraphTextView> {
     private static final class StyleState {
         NativeTheme theme;
+        float fontScale;
+        boolean useSerif;
+        String skin = "";
+        float bodySp;
         int textColor;
         Object cachedMetricsParams;
         Runnable onRenderCrash;
@@ -52,13 +57,17 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
         tv.applyTheme(theme);
         tv.setTextColor(theme.fg);
         tv.setTypeface(theme.bodyTypeface, Typeface.NORMAL);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
-        tv.setLineSpacing(theme.dpF(4f), 1.22f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.bodySp);
+        tv.setLineSpacing(0f, theme.lineSpacingMultiplier);
         tv.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(6));
         tv.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         StyleState state = getOrInitState(tv);
         state.theme = theme;
+        state.fontScale = theme.fontScale;
+        state.useSerif = theme.useSerif;
+        state.skin = theme.skin;
+        state.bodySp = theme.bodySp;
         state.textColor = theme.fg;
         if (Build.VERSION.SDK_INT >= 28) {
             state.cachedMetricsParams = tv.getTextMetricsParams();
@@ -73,10 +82,21 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
         state.callbacks = ctx.callbacks();
         state.msgId = block.msgId();
 
-        boolean themeChanged = state.theme != theme;
+        boolean themeChanged = state.theme != theme
+            || Float.compare(state.fontScale, theme.fontScale) != 0
+            || state.useSerif != theme.useSerif
+            || !Objects.equals(state.skin, theme.skin)
+            || Float.compare(state.bodySp, theme.bodySp) != 0;
         if (themeChanged) {
             tv.applyTheme(theme);
+            tv.setTypeface(theme.bodyTypeface, Typeface.NORMAL);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.bodySp);
+            tv.setLineSpacing(0f, theme.lineSpacingMultiplier);
             state.theme = theme;
+            state.fontScale = theme.fontScale;
+            state.useSerif = theme.useSerif;
+            state.skin = theme.skin;
+            state.bodySp = theme.bodySp;
         }
         if (state.textColor != theme.fg) {
             state.textColor = theme.fg;

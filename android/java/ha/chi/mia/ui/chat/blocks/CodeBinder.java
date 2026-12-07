@@ -44,7 +44,7 @@ public final class CodeBinder implements BlockBinder<CodeBlock, CodeBlockView> {
             },
             () -> {
                 if (ctx.callbacks() != null) {
-                    String tag = block.lang().isEmpty() ? "代码" : block.lang();
+                    String tag = block.lang().isEmpty() ? NativeTheme.t("代码") : block.lang();
                     ctx.callbacks().onCopyText(block.code(), tag);
                 }
             },

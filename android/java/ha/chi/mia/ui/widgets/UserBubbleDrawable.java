@@ -19,8 +19,10 @@ public final class UserBubbleDrawable extends Drawable {
         public int borderColor;
         public float strokeWidthPx;
         public float cornerRadiusPx;
+        public float tailCornerPx;
         public boolean joinPrev;
         public boolean joinNext;
+        public boolean rtl;
         private boolean configured;
 
         public boolean update(
@@ -31,21 +33,41 @@ public final class UserBubbleDrawable extends Drawable {
             boolean joinPrev,
             boolean joinNext
         ) {
+            return update(
+                fillColor, borderColor, strokeWidthPx, cornerRadiusPx,
+                cornerRadiusPx, joinPrev, joinNext, false
+            );
+        }
+
+        public boolean update(
+            int fillColor,
+            int borderColor,
+            float strokeWidthPx,
+            float cornerRadiusPx,
+            float tailCornerPx,
+            boolean joinPrev,
+            boolean joinNext,
+            boolean rtl
+        ) {
             boolean changed = !configured
                 || this.fillColor != fillColor
                 || this.borderColor != borderColor
                 || Float.compare(this.strokeWidthPx, strokeWidthPx) != 0
                 || Float.compare(this.cornerRadiusPx, cornerRadiusPx) != 0
+                || Float.compare(this.tailCornerPx, tailCornerPx) != 0
                 || this.joinPrev != joinPrev
-                || this.joinNext != joinNext;
+                || this.joinNext != joinNext
+                || this.rtl != rtl;
             if (!changed) return false;
             this.configured = true;
             this.fillColor = fillColor;
             this.borderColor = borderColor;
             this.strokeWidthPx = strokeWidthPx;
             this.cornerRadiusPx = cornerRadiusPx;
+            this.tailCornerPx = tailCornerPx;
             this.joinPrev = joinPrev;
             this.joinNext = joinNext;
+            this.rtl = rtl;
             return true;
         }
     }
@@ -73,7 +95,26 @@ public final class UserBubbleDrawable extends Drawable {
         boolean joinPrev,
         boolean joinNext
     ) {
-        if (!config.update(fillColor, borderColor, strokeWidthPx, cornerRadiusPx, joinPrev, joinNext)) {
+        return configure(
+            fillColor, borderColor, strokeWidthPx, cornerRadiusPx,
+            cornerRadiusPx, joinPrev, joinNext, false
+        );
+    }
+
+    public boolean configure(
+        int fillColor,
+        int borderColor,
+        float strokeWidthPx,
+        float cornerRadiusPx,
+        float tailCornerPx,
+        boolean joinPrev,
+        boolean joinNext,
+        boolean rtl
+    ) {
+        if (!config.update(
+            fillColor, borderColor, strokeWidthPx, cornerRadiusPx,
+            tailCornerPx, joinPrev, joinNext, rtl
+        )) {
             return false;
         }
         fillPaint.setColor(fillColor);
@@ -104,18 +145,22 @@ public final class UserBubbleDrawable extends Drawable {
         if (r <= l || b <= t) return;
 
         float maxVertR = (!config.joinPrev && !config.joinNext) ? (b - t) * 0.5f : (b - t);
-        float cr = Math.max(0f, Math.min(config.cornerRadiusPx, Math.min((r - l) * 0.5f, maxVertR)));
+        float maxR = Math.min((r - l) * 0.5f, maxVertR);
+        float cr = Float.isNaN(config.cornerRadiusPx) ? 0f : Math.max(0f, Math.min(config.cornerRadiusPx, maxR));
+        float tr = Float.isNaN(config.tailCornerPx) ? cr : Math.max(0f, Math.min(config.tailCornerPx, maxR));
+        float topL = config.joinPrev ? 0f : cr;
         float topR = config.joinPrev ? 0f : cr;
-        float botR = config.joinNext ? 0f : cr;
+        float botL = config.joinNext ? 0f : (config.rtl ? tr : cr);
+        float botR = config.joinNext ? 0f : (config.rtl ? cr : tr);
 
-        radii[0] = topR;
-        radii[1] = topR;
+        radii[0] = topL;
+        radii[1] = topL;
         radii[2] = topR;
         radii[3] = topR;
         radii[4] = botR;
         radii[5] = botR;
-        radii[6] = botR;
-        radii[7] = botR;
+        radii[6] = botL;
+        radii[7] = botL;
 
         rectF.set(l, t, r, b);
         fillPath.addRoundRect(rectF, radii, Path.Direction.CW);
@@ -129,34 +174,38 @@ public final class UserBubbleDrawable extends Drawable {
             strokePath.lineTo(r, b);
         } else if (!config.joinPrev) {
             strokePath.moveTo(l, b);
-            if (topR > 0f) {
-                strokePath.lineTo(l, t + topR);
-                rectF.set(l, t, l + 2f * topR, t + 2f * topR);
+            if (topL > 0f) {
+                strokePath.lineTo(l, t + topL);
+                rectF.set(l, t, l + 2f * topL, t + 2f * topL);
                 strokePath.arcTo(rectF, 180f, 90f, false);
+            } else {
+                strokePath.lineTo(l, t);
+            }
+            if (topR > 0f) {
                 strokePath.lineTo(r - topR, t);
                 rectF.set(r - 2f * topR, t, r, t + 2f * topR);
                 strokePath.arcTo(rectF, 270f, 90f, false);
-                strokePath.lineTo(r, b);
             } else {
-                strokePath.lineTo(l, t);
                 strokePath.lineTo(r, t);
-                strokePath.lineTo(r, b);
             }
+            strokePath.lineTo(r, b);
         } else {
             strokePath.moveTo(r, t);
             if (botR > 0f) {
                 strokePath.lineTo(r, b - botR);
                 rectF.set(r - 2f * botR, b - 2f * botR, r, b);
                 strokePath.arcTo(rectF, 0f, 90f, false);
-                strokePath.lineTo(l + botR, b);
-                rectF.set(l, b - 2f * botR, l + 2f * botR, b);
-                strokePath.arcTo(rectF, 90f, 90f, false);
-                strokePath.lineTo(l, t);
             } else {
                 strokePath.lineTo(r, b);
-                strokePath.lineTo(l, b);
-                strokePath.lineTo(l, t);
             }
+            if (botL > 0f) {
+                strokePath.lineTo(l + botL, b);
+                rectF.set(l, b - 2f * botL, l + 2f * botL, b);
+                strokePath.arcTo(rectF, 90f, 90f, false);
+            } else {
+                strokePath.lineTo(l, b);
+            }
+            strokePath.lineTo(l, t);
         }
     }
 

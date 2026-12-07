@@ -3,6 +3,8 @@ package ha.chi.mia.ui.widgets;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.style.ForegroundColorSpan;
@@ -13,12 +15,15 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import ha.chi.mia.ui.model.CodeBlock;
 import ha.chi.mia.ui.model.CodeToken;
+import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeIcons;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -36,17 +41,17 @@ public final class CodeBlockView extends LinearLayout {
     private final TextView langText;
     private final TextView metaText;
     private final TextView wrapBtn;
-    private final TextView copyBtn;
+    private final ImageView copyBtn;
     private final TrackScrollView hScroll;
     private final LinearLayout codeRow;
     private final CodeGutterView gutterView;
     private final CodeTextView codeView;
     private final TextView expandBtn;
 
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private final GradientDrawable cardBg = new GradientDrawable();
     private final GradientDrawable headBg = new GradientDrawable();
     private final GradientDrawable wrapBtnBg = new GradientDrawable();
-    private final GradientDrawable copyBtnBg = new GradientDrawable();
     private final GradientDrawable expandBtnBg = new GradientDrawable();
     private final float[] headRadii = new float[8];
 
@@ -60,10 +65,16 @@ public final class CodeBlockView extends LinearLayout {
     private boolean wrapped;
     private boolean boundExpanded;
     private boolean localExpanded;
+    private boolean copyShowingCheck;
     private int lastSavedScrollX;
     private long bindGen;
     private int pendingRestoreX = -1;
     private long pendingRestoreGen;
+
+    private final Runnable resetCopyIcon = () -> {
+        copyShowingCheck = false;
+        applyCopyIcon();
+    };
 
     /** 纯 JVM 可测逻辑行起始 UTF-16 偏移表（每遇到 '\n' 新增一行起点）。 */
     public static int[] computeLogicalLineStarts(String code) {
@@ -83,6 +94,7 @@ public final class CodeBlockView extends LinearLayout {
         outerLp.setMargins(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
         setLayoutParams(outerLp);
         setBackground(cardBg);
+        setClipToOutline(true);
 
         headerBar = new LinearLayout(ctx);
         headerBar.setOrientation(HORIZONTAL);
@@ -92,22 +104,23 @@ public final class CodeBlockView extends LinearLayout {
         addView(headerBar, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         langText = new TextView(ctx);
-        langText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        langText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
         langText.setTypeface(theme.monoTypeface, Typeface.BOLD);
         headerBar.addView(langText);
 
         metaText = new TextView(ctx);
-        metaText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        metaText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * theme.fontScale);
         metaText.setTypeface(theme.bodyTypeface);
         metaText.setPadding(theme.dp(8), 0, 0, 0);
         headerBar.addView(metaText, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
         wrapBtn = new TextView(ctx);
-        wrapBtn.setText("换行");
-        wrapBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        wrapBtn.setText(NativeTheme.t("换行"));
+        wrapBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * theme.fontScale);
         wrapBtn.setTypeface(theme.bodyBoldTypeface);
         wrapBtn.setPadding(theme.dp(10), theme.dp(3), theme.dp(10), theme.dp(3));
         wrapBtn.setBackground(wrapBtnBg);
+        wrapBtn.setStateListAnimator(null);
         LayoutParams wrapLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         wrapLp.rightMargin = theme.dp(6);
         headerBar.addView(wrapBtn, wrapLp);
@@ -120,12 +133,16 @@ public final class CodeBlockView extends LinearLayout {
             }
         });
 
-        copyBtn = new TextView(ctx);
-        copyBtn.setText("复制");
-        copyBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        copyBtn.setTypeface(theme.bodyBoldTypeface);
-        copyBtn.setPadding(theme.dp(10), theme.dp(3), theme.dp(10), theme.dp(3));
-        copyBtn.setBackground(copyBtnBg);
+        copyBtn = new ImageView(ctx);
+        int copySz = theme.dp(32);
+        int copyPad = theme.dp(7);
+        copyBtn.setLayoutParams(new LayoutParams(copySz, copySz));
+        copyBtn.setPadding(copyPad, copyPad, copyPad, copyPad);
+        copyBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        copyBtn.setContentDescription(NativeTheme.t("复制"));
+        copyBtn.setClickable(true);
+        copyBtn.setFocusable(true);
+        copyBtn.setStateListAnimator(null);
         headerBar.addView(copyBtn);
 
         hScroll = new TrackScrollView(ctx);
@@ -143,7 +160,8 @@ public final class CodeBlockView extends LinearLayout {
 
         codeView = new CodeTextView(ctx);
         codeView.setTypeface(theme.monoTypeface);
-        codeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        codeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
+        codeView.setFontFeatureSettings(NativeFontLoader.MONO_FONT_FEATURE_SETTINGS);
         codeView.setLineSpacing(theme.dpF(3), 1.15f);
         codeView.setIncludeFontPadding(false);
         codeView.setHorizontallyScrolling(true);
@@ -155,11 +173,12 @@ public final class CodeBlockView extends LinearLayout {
             LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
         expandBtn = new TextView(ctx);
-        expandBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        expandBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
         expandBtn.setTypeface(theme.bodyBoldTypeface);
         expandBtn.setGravity(Gravity.CENTER);
         expandBtn.setPadding(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
         expandBtn.setBackground(expandBtnBg);
+        expandBtn.setStateListAnimator(null);
         expandBtn.setVisibility(View.GONE);
         LayoutParams expLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         expLp.gravity = Gravity.CENTER_HORIZONTAL;
@@ -175,38 +194,87 @@ public final class CodeBlockView extends LinearLayout {
         if (theme == null || boundTheme == theme) return;
         boundTheme = theme;
 
+        boolean gc = "goucheng".equals(theme.skin);
+        float r = gc ? 0f : theme.dpF(12f);
+        int strokeW = gc
+            ? Math.max(1, Math.round(theme.dpF(1.5f)))
+            : Math.max(1, Math.round(theme.dpF(0.5f)));
+        int strokeColor = gc
+            ? theme.fg
+            : (("shise".equals(theme.skin) || "zhuyue".equals(theme.skin))
+                ? theme.tokens.borderSubtle
+                : theme.codeBorder);
+
+        setPadding(strokeW, strokeW, strokeW, strokeW);
         cardBg.setColor(theme.codeBg);
-        cardBg.setCornerRadius(theme.dpF(10));
-        cardBg.setStroke(Math.max(1, theme.dp(1)), theme.codeBorder);
+        cardBg.setCornerRadius(r);
+        cardBg.setStroke(strokeW, strokeColor);
 
         headBg.setColor(theme.codeHeaderBg);
-        float r = theme.dpF(10);
-        headRadii[0] = headRadii[1] = headRadii[2] = headRadii[3] = r;
+        float innerR = Math.max(0f, r - strokeW);
+        headRadii[0] = headRadii[1] = headRadii[2] = headRadii[3] = innerR;
         headRadii[4] = headRadii[5] = headRadii[6] = headRadii[7] = 0f;
         headBg.setCornerRadii(headRadii);
 
         langText.setTextColor(theme.fg);
         langText.setTypeface(theme.monoTypeface, Typeface.BOLD);
+        langText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
         metaText.setTextColor(theme.fgMuted);
         metaText.setTypeface(theme.bodyTypeface);
+        metaText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * theme.fontScale);
 
-        styleBtn(wrapBtn, wrapBtnBg, theme, 6f);
-        styleBtn(copyBtn, copyBtnBg, theme, 6f);
-        styleBtn(expandBtn, expandBtnBg, theme, 16f);
+        styleBtn(wrapBtn, wrapBtnBg, theme, 6f, wrapped);
+        wrapBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * theme.fontScale);
+        styleBtn(expandBtn, expandBtnBg, theme, 16f, true);
+        expandBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
+        applyCopyIcon();
 
         hScroll.setFadingEdgeLength(theme.dp(18));
-        gutterView.applyTheme(theme, codeView.getTextSize());
         codeView.setTypeface(theme.monoTypeface);
+        codeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
+        codeView.setFontFeatureSettings(NativeFontLoader.MONO_FONT_FEATURE_SETTINGS);
         codeView.setTextColor(theme.fg);
+        gutterView.applyTheme(theme, codeView.getTextSize());
         boundKey = ""; // 主题变更时重建高亮色
     }
 
-    private static void styleBtn(TextView b, GradientDrawable bg, NativeTheme t, float radiusDp) {
-        b.setTextColor(t.accent);
+    private static void styleBtn(TextView b, GradientDrawable bg, NativeTheme t, float radiusDp, boolean accentText) {
+        boolean gc = "goucheng".equals(t.skin);
+        b.setTextColor(accentText ? t.accent : t.fgSub);
         b.setTypeface(t.bodyBoldTypeface);
-        bg.setColor(t.surface);
-        bg.setCornerRadius(t.dpF(radiusDp));
-        bg.setStroke(Math.max(1, t.dp(1)), t.border);
+        bg.setColor(t.tokens.bg3);
+        bg.setCornerRadius(gc ? 0f : t.dpF(radiusDp));
+        bg.setStroke(gc ? Math.max(1, Math.round(t.dpF(1.5f))) : 0, t.fg);
+    }
+
+    private void applyCopyIcon() {
+        if (boundTheme == null) return;
+        ThemeIcons.applyTo(
+            copyBtn,
+            copyShowingCheck ? "ic_check" : "ic_copy",
+            copyShowingCheck ? boundTheme.accent : boundTheme.fgSub
+        );
+    }
+
+    private void showCopiedIcon() {
+        copyShowingCheck = true;
+        handler.removeCallbacks(resetCopyIcon);
+        applyCopyIcon();
+        handler.postDelayed(resetCopyIcon, 1400L);
+    }
+
+    private void clearCopiedIcon() {
+        handler.removeCallbacks(resetCopyIcon);
+        if (copyShowingCheck) {
+            copyShowingCheck = false;
+            applyCopyIcon();
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        clearCopiedIcon();
+        super.onDetachedFromWindow();
     }
 
     public void bind(CodeBlock block, NativeTheme theme, int savedScrollX,
@@ -232,13 +300,19 @@ public final class CodeBlockView extends LinearLayout {
         String nextBlockId = block.blockId();
         if (!nextBlockId.equals(boundBlockId)) {
             boundBlockId = nextBlockId;
+            clearCopiedIcon();
             if (wrapped) applyWrapMode(false);
         }
 
         langText.setText(block.lang().isEmpty() ? "code" : block.lang());
         int lines = Math.max(1, block.lineCount());
-        metaText.setText(block.closed() ? (lines + " 行") : (lines + " 行 · 生成中…"));
-        copyBtn.setOnClickListener(v -> { if (onCopy != null) onCopy.run(); });
+        metaText.setText(block.closed()
+            ? NativeTheme.f("{0} 行", lines)
+            : NativeTheme.f("{0} 行 · 生成中…", lines));
+        copyBtn.setOnClickListener(v -> {
+            if (onCopy != null) onCopy.run();
+            showCopiedIcon();
+        });
         OnLongClickListener longListener = v -> { if (onLongPress != null) onLongPress.run(); return true; };
         setOnLongClickListener(longListener);
         codeView.setOnLongClickListener(longListener);
@@ -280,8 +354,8 @@ public final class CodeBlockView extends LinearLayout {
             displayCode = expanded ? block.code() : slice.displayCode();
             displayTokens = expanded ? block.tokens() : slice.displayTokens();
             expandBtn.setText(expanded
-                ? ("收起代码（仅看前 " + CodeBlockSlicer.DEFAULT_COLLAPSE_LINES + " 行）")
-                : ("展开全部（共 " + slice.totalLines() + " 行）"));
+                ? NativeTheme.f("收起代码（仅看前 {0} 行）", CodeBlockSlicer.DEFAULT_COLLAPSE_LINES)
+                : NativeTheme.f("展开全部（共 {0} 行）", slice.totalLines()));
         } else {
             expandBtn.setVisibility(View.GONE);
             displayCode = block.code();
@@ -308,7 +382,8 @@ public final class CodeBlockView extends LinearLayout {
 
     private void applyWrapMode(boolean nextWrapped) {
         wrapped = nextWrapped;
-        wrapBtn.setText(wrapped ? "横向" : "换行");
+        wrapBtn.setText(NativeTheme.t(wrapped ? "横向" : "换行"));
+        if (boundTheme != null) styleBtn(wrapBtn, wrapBtnBg, boundTheme, 6f, wrapped);
         codeView.setHorizontallyScrolling(!wrapped);
         LayoutParams clp = (LayoutParams) codeView.getLayoutParams();
         if (wrapped) {
