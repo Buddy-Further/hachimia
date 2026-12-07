@@ -278,7 +278,7 @@ for rdir in "$ROOT"/third_party/androidx/res/*; do
   $AAPT2 compile --dir "$rdir" -o "$A/build/res-compiled/androidx-$(basename "$rdir").zip"
 done
 $AAPT2 compile --dir "$A/res" -o "$A/build/res-compiled/zz-app.zip"
-EXTRA_PKGS="androidx.recyclerview:androidx.core:androidx.annotation.experimental:androidx.lifecycle.runtime"
+EXTRA_PKGS="androidx.recyclerview:androidx.core:androidx.core.ktx:androidx.customview.poolingcontainer:androidx.annotation.experimental:androidx.lifecycle.runtime:androidx.arch.core"
 if [ "$APP_PKG" != "ha.chi.mia" ]; then
   EXTRA_PKGS="ha.chi.mia:$EXTRA_PKGS"
 fi
