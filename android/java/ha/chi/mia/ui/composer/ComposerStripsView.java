@@ -33,6 +33,7 @@ final class ComposerStripsView extends LinearLayout {
     }
 
     void setTheme(NativeTheme nextTheme) {
+        if (nextTheme == null) return;
         permStrip.setTheme(nextTheme);
         runStrip.setTheme(nextTheme);
     }

@@ -1,10 +1,12 @@
 package ha.chi.mia.ui.composer;
 
 import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -93,7 +95,7 @@ final class ComposerRunStripView {
             return;
         }
         runStrip.setVisibility(View.VISIBLE);
-        ComposerPermStripView.styleCard(runStrip, theme, theme.surface, theme.border);
+        ComposerPermStripView.styleCard(runStrip, theme, theme.accent);
 
         if (showTasks) {
             int done = 0;
@@ -102,28 +104,36 @@ final class ComposerRunStripView {
                 if ("completed".equals(t.status())) done++;
                 else if (current == null || "in_progress".equals(t.status())) current = t;
             }
+            boolean allDone = done == lastTasks.size();
+
             LinearLayout head = new LinearLayout(ctx);
             head.setOrientation(LinearLayout.HORIZONTAL);
             head.setGravity(Gravity.CENTER_VERTICAL);
+            head.setStateListAnimator(null);
             head.setOnClickListener(v -> {
                 tasksExpanded = !tasksExpanded;
                 rebuildRunStrip();
             });
 
-            String headTxt = (done == lastTasks.size() ? "✓ 清单完成 " : "清单 ") + done + "/" + lastTasks.size()
+            ImageView leadIv = ComposerPermStripView.makeIconView(ctx, theme,
+                allDone ? "ic_check" : "ic_bolt", allDone ? theme.okColor : theme.accent, 15);
+            head.addView(leadIv, rightGapLp(6));
+
+            String headTxt = (allDone ? NativeTheme.t("清单完成") : NativeTheme.t("清单"))
+                + " " + done + "/" + lastTasks.size()
                 + (!tasksExpanded && current != null ? (" · " + current.displayText()) : "");
             TextView tv = ComposerPermStripView.makeLabel(ctx, theme, headTxt, 12.5f,
-                done == lastTasks.size() ? theme.okColor : theme.fg, true);
+                allDone ? theme.okColor : theme.fg, true);
             tv.setMaxLines(1);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             head.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            TextView chev = ComposerPermStripView.makeLabel(ctx, theme, tasksExpanded ? "收起 ▴" : "展开 ▾",
-                11.5f, theme.fgMuted, false);
+            ImageView chev = ComposerPermStripView.makeIconView(ctx, theme,
+                tasksExpanded ? "ic_chev_up" : "ic_chev_down", theme.fgMuted, 16);
             head.addView(chev, ComposerPermStripView.marginLeftLp(theme, 6));
 
-            TextView closeBtn = ComposerPermStripView.makeActionChip(ctx, theme, "×",
-                theme.fgMuted, theme.surfaceAlt, theme.border);
+            ImageView closeBtn = ComposerPermStripView.makeIconBtn(ctx, theme,
+                "ic_close", theme.fgMuted, NativeTheme.t("关闭"));
             closeBtn.setOnClickListener(v -> {
                 dismissedTasksSig = sig;
                 rebuildRunStrip();
@@ -133,12 +143,7 @@ final class ComposerRunStripView {
 
             if (tasksExpanded) {
                 for (LiveStatusModels.TaskItem t : lastTasks) {
-                    String mark = "completed".equals(t.status()) ? "✓ "
-                        : "in_progress".equals(t.status()) ? "◐ " : "○ ";
-                    TextView row = ComposerPermStripView.makeLabel(ctx, theme, mark + t.displayText(), 12f,
-                        "completed".equals(t.status()) ? theme.fgMuted : theme.fgSub, false);
-                    row.setPadding(theme.dp(4), theme.dp(4), 0, 0);
-                    runStrip.addView(row);
+                    runStrip.addView(buildTaskRow(t));
                 }
             }
         }
@@ -146,10 +151,18 @@ final class ComposerRunStripView {
         if (showBg) {
             if (lastBg.size() == 1 || bgExpanded) {
                 if (lastBg.size() > 1) {
-                    TextView bHead = ComposerPermStripView.makeLabel(ctx, theme,
-                        "后台在跑 " + lastBg.size() + " 个 ▴", 12f, theme.fgSub, true);
+                    LinearLayout bHead = new LinearLayout(ctx);
+                    bHead.setOrientation(LinearLayout.HORIZONTAL);
+                    bHead.setGravity(Gravity.CENTER_VERTICAL);
                     bHead.setPadding(0, showTasks ? theme.dp(6) : 0, 0, theme.dp(2));
+                    bHead.setStateListAnimator(null);
                     bHead.setOnClickListener(v -> { bgExpanded = false; rebuildRunStrip(); });
+                    bHead.addView(ComposerPermStripView.makeIconView(ctx, theme, "ic_bolt", theme.accent, 14), rightGapLp(6));
+                    bHead.addView(ComposerPermStripView.makeLabel(ctx, theme,
+                        NativeTheme.f("后台在跑 {0} 个", lastBg.size()), 12f, theme.fgSub, true),
+                        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    bHead.addView(ComposerPermStripView.makeIconView(ctx, theme, "ic_chev_up", theme.fgMuted, 16),
+                        ComposerPermStripView.marginLeftLp(theme, 6));
                     runStrip.addView(bHead);
                 }
                 for (int i = 0; i < lastBg.size(); i++) {
@@ -161,18 +174,51 @@ final class ComposerRunStripView {
                 sum.setOrientation(LinearLayout.HORIZONTAL);
                 sum.setGravity(Gravity.CENTER_VERTICAL);
                 sum.setPadding(0, showTasks ? theme.dp(6) : 0, 0, 0);
+                sum.setStateListAnimator(null);
                 sum.setOnClickListener(v -> { bgExpanded = true; rebuildRunStrip(); });
+
+                sum.addView(ComposerPermStripView.makeIconView(ctx, theme, "ic_bolt", theme.accent, 14), rightGapLp(6));
                 TextView tv = ComposerPermStripView.makeLabel(ctx, theme,
-                    "⏳ 后台在跑 " + lastBg.size() + " 个 · " + (last.desc().isEmpty() ? last.id() : last.desc()),
+                    NativeTheme.f("后台在跑 {0} 个", lastBg.size()) + " · "
+                        + (last.desc().isEmpty() ? last.id() : last.desc()),
                     12f, theme.fgSub, false);
                 tv.setMaxLines(1);
                 tv.setEllipsize(TextUtils.TruncateAt.END);
                 sum.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                sum.addView(ComposerPermStripView.makeLabel(ctx, theme, "展开 ▾", 11.5f, theme.fgMuted, false),
+                sum.addView(ComposerPermStripView.makeIconView(ctx, theme, "ic_chev_down", theme.fgMuted, 16),
                     ComposerPermStripView.marginLeftLp(theme, 6));
                 runStrip.addView(sum);
             }
         }
+    }
+
+    private View buildTaskRow(LiveStatusModels.TaskItem t) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(theme.dp(4), theme.dp(4), 0, 0);
+
+        String st = t.status();
+        if ("completed".equals(st)) {
+            row.addView(ComposerPermStripView.makeIconView(ctx, theme, "ic_check", theme.okColor, 13), rightGapLp(6));
+        } else if ("in_progress".equals(st)) {
+            row.addView(ComposerPermStripView.makeIconView(ctx, theme, "ic_bolt", theme.accent, 13), rightGapLp(6));
+        } else {
+            View dot = new View(ctx);
+            GradientDrawable gd = new GradientDrawable();
+            gd.setShape(GradientDrawable.OVAL);
+            gd.setColor(theme.fgMuted);
+            dot.setBackground(gd);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(theme.dp(5), theme.dp(5));
+            dlp.leftMargin = theme.dp(4);
+            dlp.rightMargin = theme.dp(10);
+            row.addView(dot, dlp);
+        }
+
+        TextView tv = ComposerPermStripView.makeLabel(ctx, theme, t.displayText(), 12f,
+            "completed".equals(st) ? theme.fgMuted : theme.fgSub, false);
+        row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
     }
 
     private View buildBgRow(LiveStatusModels.BgTaskInfo bg, boolean topPad) {
@@ -181,15 +227,18 @@ final class ComposerRunStripView {
         row.setGravity(Gravity.CENTER_VERTICAL);
         if (topPad) row.setPadding(0, theme.dp(6), 0, 0);
 
-        String desc = (bg.type().isEmpty() ? "后台" : bg.type()) + " · " + (bg.desc().isEmpty() ? bg.id() : bg.desc());
+        row.addView(ComposerPermStripView.makeIconView(ctx, theme, "ic_bolt", theme.accent, 14), rightGapLp(6));
+
+        String desc = (bg.type().isEmpty() ? NativeTheme.t("后台") : bg.type())
+            + " · " + (bg.desc().isEmpty() ? bg.id() : bg.desc());
         if (!bg.progress().isEmpty()) desc += " (" + bg.progress() + ")";
         TextView tv = ComposerPermStripView.makeLabel(ctx, theme, desc, 12f, theme.fgSub, false);
         tv.setMaxLines(1);
         tv.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView stop = ComposerPermStripView.makeActionChip(ctx, theme, "停止",
-            theme.errColor, theme.surfaceAlt, theme.border);
+        View stop = ComposerPermStripView.makeSecondaryBtn(ctx, theme,
+            NativeTheme.t("停止"), theme.errColor, "ic_stop");
         stop.setOnClickListener(v -> {
             if (callbacks != null) callbacks.onStopBgTask(bg.id());
         });
@@ -204,7 +253,7 @@ final class ComposerRunStripView {
             return;
         }
         queueStrip.setVisibility(View.VISIBLE);
-        ComposerPermStripView.styleCard(queueStrip, theme, theme.surface, theme.border);
+        ComposerPermStripView.styleCard(queueStrip, theme, theme.accent);
 
         boolean anyHeld = false;
         for (LiveStatusModels.QueueEntry q : lastQueue) {
@@ -213,20 +262,25 @@ final class ComposerRunStripView {
         LinearLayout head = new LinearLayout(ctx);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
+
+        head.addView(ComposerPermStripView.makeIconView(ctx, theme,
+            anyHeld ? "ic_warn" : "ic_bolt",
+            anyHeld ? theme.tokens.warnColor : theme.accent, 14), rightGapLp(6));
+
         String summary = anyHeld
-            ? ("已挂起 " + lastQueue.size() + " 条待发消息（点「立即发送」放行）")
+            ? NativeTheme.f("已挂起 {0} 条待发消息（点「立即发送」放行）", lastQueue.size())
             : lastBusy
-                ? ("待发 " + lastQueue.size() + " 条 · 当前轮次结束后自动发出")
+                ? NativeTheme.f("待发 {0} 条 · 当前轮次结束后自动发出", lastQueue.size())
                 : lastSealed
-                    ? ("待发 " + lastQueue.size() + " 条 · 后台任务运行中")
-                    : ("排队中 " + lastQueue.size() + " 条");
+                    ? NativeTheme.f("待发 {0} 条 · 后台任务运行中", lastQueue.size())
+                    : NativeTheme.f("排队中 {0} 条", lastQueue.size());
         TextView htv = ComposerPermStripView.makeLabel(ctx, theme, summary, 12f, theme.fgSub, true);
         head.addView(htv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         List<String> allIds = new ArrayList<>(lastQueue.size());
         for (LiveStatusModels.QueueEntry q : lastQueue) allIds.add(q.id());
-        TextView clearBtn = ComposerPermStripView.makeActionChip(ctx, theme, "全部清除",
-            theme.fgMuted, theme.surfaceAlt, theme.border);
+        View clearBtn = ComposerPermStripView.makeSecondaryBtn(ctx, theme,
+            NativeTheme.t("全部清除"), theme.fgMuted, "ic_close");
         clearBtn.setOnClickListener(v -> {
             if (callbacks != null) callbacks.onQueueClear(allIds);
         });
@@ -241,28 +295,35 @@ final class ComposerRunStripView {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, theme.dp(6), 0, 0);
 
-            String tag = q.held() ? "[暂停] " : "";
+            String tag = q.held() ? (NativeTheme.t("[暂停]") + " ") : "";
             TextView tv = ComposerPermStripView.makeLabel(ctx, theme,
                 tag + q.text().replace('\n', ' '), 12.5f, theme.fg, false);
             tv.setMaxLines(2);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            TextView nowBtn = ComposerPermStripView.makeActionChip(ctx, theme, "立即发送",
-                theme.accent, theme.accentSoft, theme.accent);
+            View nowBtn = ComposerPermStripView.makePrimaryBtn(ctx, theme,
+                NativeTheme.t("立即发送"), null);
             nowBtn.setOnClickListener(v -> {
                 if (callbacks != null) callbacks.onQueuePromote(q.id());
             });
             row.addView(nowBtn, ComposerPermStripView.marginLeftLp(theme, 6));
 
-            TextView rmBtn = ComposerPermStripView.makeActionChip(ctx, theme, "撤销",
-                theme.fgMuted, theme.surfaceAlt, theme.border);
+            View rmBtn = ComposerPermStripView.makeSecondaryBtn(ctx, theme,
+                NativeTheme.t("撤销"), theme.fgMuted, null);
             rmBtn.setOnClickListener(v -> {
                 if (callbacks != null) callbacks.onQueueRemove(q.id());
             });
             row.addView(rmBtn, ComposerPermStripView.marginLeftLp(theme, 4));
             queueStrip.addView(row);
         }
+    }
+
+    private LinearLayout.LayoutParams rightGapLp(int dpVal) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = theme.dp(dpVal);
+        return lp;
     }
 
     private static String tasksSignature(List<LiveStatusModels.TaskItem> list) {

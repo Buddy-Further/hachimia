@@ -12,13 +12,15 @@ import android.view.ViewGroup;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.ThemePrefs;
 
 /**
- * 底部输入主胶囊栏（承载 ＋、EditText、插话⚡、发送/停止按钮与主题着色）。
+ * 底部输入主胶囊栏（承载 ＋、EditText、插话⚡、发送/停止矢量图标按钮与 144Hz StyleState 着色）。
  */
 final class ComposerPillBar extends LinearLayout {
     interface Listener {
@@ -33,11 +35,23 @@ final class ComposerPillBar extends LinearLayout {
     private final Listener listener;
     private NativeTheme theme;
 
-    private final TextView plusBtn;
+    private final ImageView plusBtn;
     private final EditText inputEdit;
-    private final TextView interjectBtn;
-    private final TextView sendStopBtn;
+    private final ImageView interjectBtn;
+    private final ImageView sendStopBtn;
+
+    private final GradientDrawable containerBg = new GradientDrawable();
+    private final GradientDrawable interjectBg = new GradientDrawable();
+    private final GradientDrawable sendStopBg = new GradientDrawable();
+
     private boolean suppressTextWatch;
+    private NativeTheme lastTheme;
+    private float lastFontScale = -1f;
+    private boolean lastUseSerif;
+    private NativeTheme lastBtnTheme;
+    private boolean lastBusy;
+    private boolean lastHasDraft;
+    private boolean btnStyleInit;
 
     ComposerPillBar(Context ctx, NativeTheme theme, Listener listener) {
         super(ctx);
@@ -46,18 +60,20 @@ final class ComposerPillBar extends LinearLayout {
         this.listener = listener;
         setOrientation(HORIZONTAL);
         setGravity(Gravity.BOTTOM);
-        setPadding(theme.dp(8), theme.dp(6), theme.dp(8), theme.dp(6));
+        setPadding(theme.dp(8), theme.dp(6), theme.dp(6), theme.dp(6));
+        setBackground(containerBg);
 
-        plusBtn = makeAction("＋", 17f, 11, 6);
+        plusBtn = makeIconBtn(NativeTheme.t("添加附件"), 36, 8);
         plusBtn.setOnClickListener(v -> {
-            if (listener != null) listener.onPlusClicked();
+            if (this.listener != null) this.listener.onPlusClicked();
         });
-        addView(plusBtn);
+        LayoutParams plp = new LayoutParams(theme.dp(36), theme.dp(36));
+        plp.bottomMargin = theme.dp(2);
+        addView(plusBtn, plp);
 
         inputEdit = new EditText(ctx);
         inputEdit.setBackground(null);
-        inputEdit.setHint("说点什么…（@ 引用文件，/ 唤出命令）");
-        inputEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        inputEdit.setHint(NativeTheme.t("说点什么…（@ 引用文件，/ 唤出命令）"));
         inputEdit.setInputType(InputType.TYPE_CLASS_TEXT
             | InputType.TYPE_TEXT_FLAG_MULTI_LINE
             | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -69,20 +85,28 @@ final class ComposerPillBar extends LinearLayout {
         inputEdit.setPadding(theme.dp(8), theme.dp(6), theme.dp(8), theme.dp(6));
         addView(inputEdit, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        interjectBtn = makeAction("插话⚡", 13f, 10, 8);
+        interjectBtn = makeIconBtn(NativeTheme.t("插话"), 34, 8);
+        interjectBtn.setBackground(interjectBg);
         interjectBtn.setVisibility(GONE);
         interjectBtn.setOnClickListener(v -> {
-            if (listener != null) listener.onInterjectClicked();
+            if (this.listener != null) this.listener.onInterjectClicked();
         });
-        addView(interjectBtn, leftMargin(6));
+        LayoutParams ilp = new LayoutParams(theme.dp(34), theme.dp(34));
+        ilp.leftMargin = theme.dp(4);
+        ilp.bottomMargin = theme.dp(3);
+        addView(interjectBtn, ilp);
 
-        sendStopBtn = makeAction("发送", 13f, 12, 8);
+        sendStopBtn = makeIconBtn(NativeTheme.t("发送"), 40, 10);
+        sendStopBtn.setBackground(sendStopBg);
         sendStopBtn.setOnClickListener(v -> {
-            if (listener != null) listener.onSendOrStopClicked();
+            if (this.listener != null) this.listener.onSendOrStopClicked();
         });
-        addView(sendStopBtn, leftMargin(6));
+        LayoutParams slp = new LayoutParams(theme.dp(40), theme.dp(40));
+        slp.leftMargin = theme.dp(6);
+        addView(sendStopBtn, slp);
 
         wireInputListeners();
+        applyTheme(theme);
     }
 
     EditText inputEdit() {
@@ -116,33 +140,70 @@ final class ComposerPillBar extends LinearLayout {
     }
 
     void applyTheme(NativeTheme nextTheme) {
-        if (nextTheme == null) return;
+        if (nextTheme == null || nextTheme == lastTheme) return;
         this.theme = nextTheme;
+        this.lastTheme = nextTheme;
 
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(theme.surfaceAlt);
-        cardBg.setCornerRadius(theme.dpF(14));
-        cardBg.setStroke(Math.max(1, theme.dp(1)), theme.border);
-        setBackground(cardBg);
+        boolean gc = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
+        boolean bordered = gc
+            || ThemePrefs.SKIN_NATIVE.equals(theme.skin)
+            || ThemePrefs.SKIN_QIUSUO.equals(theme.skin);
+        int strokeW = gc ? Math.max(1, Math.round(theme.dpF(1.5f)))
+            : (bordered ? Math.max(1, Math.round(theme.dpF(0.5f))) : 0);
+        int strokeColor = gc ? theme.fg : theme.tokens.borderSubtle;
+
+        containerBg.setColor(theme.tokens.bg2);
+        containerBg.setCornerRadius(gc ? 0f : theme.dpF(26f));
+        containerBg.setStroke(strokeW, strokeColor);
 
         inputEdit.setTextColor(theme.fg);
         inputEdit.setHintTextColor(theme.fgMuted);
-        inputEdit.setTypeface(theme.bodyTypeface);
+        if (lastFontScale != theme.fontScale || lastUseSerif != theme.useSerif) {
+            lastFontScale = theme.fontScale;
+            lastUseSerif = theme.useSerif;
+            inputEdit.setTypeface(theme.bodyTypeface);
+            inputEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.0f * theme.fontScale);
+            inputEdit.setLineSpacing(0f, theme.lineSpacingMultiplier);
+        }
 
-        styleChip(plusBtn, theme.fg, theme.surface, theme.border);
-        plusBtn.setTypeface(theme.bodyBoldTypeface);
-        interjectBtn.setTypeface(theme.bodyBoldTypeface);
-        sendStopBtn.setTypeface(theme.bodyBoldTypeface);
+        ThemeIcons.applyTo(plusBtn, "ic_plus", theme.fgSub);
+
+        interjectBg.setColor(theme.tokens.accentSoft);
+        interjectBg.setCornerRadius(gc ? 0f : theme.dpF(17f));
+        interjectBg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1.5f))) : 0, theme.accent);
+        ThemeIcons.applyTo(interjectBtn, "ic_bolt", theme.accent);
+
+        lastBtnTheme = null;
+        syncSendButtons(lastBusy, lastHasDraft);
     }
 
     void syncSendButtons(boolean busy, boolean hasDraft) {
+        if (btnStyleInit && lastBtnTheme == theme && lastBusy == busy && lastHasDraft == hasDraft) {
+            return;
+        }
+        btnStyleInit = true;
+        lastBtnTheme = theme;
+        lastBusy = busy;
+        lastHasDraft = hasDraft;
+
+        boolean showInterject = busy && hasDraft;
+        int nextInterjectVis = showInterject ? VISIBLE : GONE;
+        if (interjectBtn.getVisibility() != nextInterjectVis) {
+            interjectBtn.setVisibility(nextInterjectVis);
+        }
+
         boolean showStop = busy && !hasDraft;
-        interjectBtn.setVisibility(busy && hasDraft ? VISIBLE : GONE);
-        sendStopBtn.setText(showStop ? "停止 ■" : "发送");
-        styleChip(interjectBtn, theme.accent, theme.accentSoft, theme.accent);
-        if (showStop) styleChip(sendStopBtn, theme.bg, theme.errColor, theme.errColor);
-        else if (hasDraft) styleChip(sendStopBtn, theme.bg, theme.accent, theme.accent);
-        else styleChip(sendStopBtn, theme.fgMuted, theme.surface, theme.border);
+        boolean active = showStop || hasDraft;
+        boolean gc = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
+
+        sendStopBg.setColor(active ? theme.tokens.accentBtn : theme.tokens.bg3);
+        sendStopBg.setCornerRadius(gc ? 0f : theme.dpF(20f));
+        sendStopBg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1.5f))) : 0, theme.fg);
+
+        String iconName = showStop ? "ic_stop" : "ic_send";
+        int iconTint = active ? theme.tokens.onAccent : theme.tokens.fgMuted;
+        ThemeIcons.applyTo(sendStopBtn, iconName, iconTint);
+        sendStopBtn.setContentDescription(NativeTheme.t(showStop ? "停止" : "发送"));
     }
 
     private void wireInputListeners() {
@@ -167,28 +228,17 @@ final class ComposerPillBar extends LinearLayout {
         });
     }
 
-    private TextView makeAction(String text, float sp, int padH, int padV) {
-        TextView tv = new TextView(ctx);
-        tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        tv.setTypeface(theme.bodyBoldTypeface);
-        tv.setGravity(Gravity.CENTER);
-        tv.setPadding(theme.dp(padH), theme.dp(padV), theme.dp(padH), theme.dp(padV));
-        return tv;
-    }
-
-    private LayoutParams leftMargin(int dpVal) {
-        LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = theme.dp(dpVal);
-        return lp;
-    }
-
-    private void styleChip(TextView tv, int fg, int fill, int stroke) {
-        tv.setTextColor(fg);
-        GradientDrawable d = tv.getBackground() instanceof GradientDrawable cur ? cur : new GradientDrawable();
-        d.setColor(fill);
-        d.setCornerRadius(theme.dpF(9));
-        d.setStroke(Math.max(1, theme.dp(1)), stroke);
-        tv.setBackground(d);
+    private ImageView makeIconBtn(String desc, int sizeDp, int padDp) {
+        ImageView iv = new ImageView(ctx);
+        int sz = theme.dp(sizeDp);
+        int pad = theme.dp(padDp);
+        iv.setLayoutParams(new LayoutParams(sz, sz));
+        iv.setPadding(pad, pad, pad, pad);
+        iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        iv.setContentDescription(desc);
+        iv.setClickable(true);
+        iv.setFocusable(true);
+        iv.setStateListAnimator(null);
+        return iv;
     }
 }
