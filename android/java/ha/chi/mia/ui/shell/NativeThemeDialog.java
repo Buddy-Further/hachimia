@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
@@ -93,11 +92,13 @@ public final class NativeThemeDialog {
         final List<SkinRow> skinRows = new ArrayList<>();
         final List<SegmentGroup> segmentGroups = new ArrayList<>();
         final AlertDialog[] dialogRef = new AlertDialog[1];
+        final GradientDrawable dialogBg = new GradientDrawable();
 
         final Runnable restyle = () -> {
             NativeTheme t = themeRef[0];
             ThemePrefs p = prefsRef[0];
             boolean effectiveDark = ThemePrefs.isModeDark(act, p.mode);
+            boolean gc = ThemePrefs.SKIN_GOUCHENG.equals(t.skin);
 
             titleView.setTextColor(t.fg);
             titleView.setTypeface(t.bodyBoldTypeface);
@@ -141,6 +142,7 @@ public final class NativeThemeDialog {
             for (SegmentGroup group : segmentGroups) {
                 group.trackBg().setCornerRadius(trackRadius);
                 group.trackBg().setColor(t.tokens.bg3);
+                group.trackBg().setStroke(gc ? activeStrokePx : 0, gc ? t.fg : 0);
                 String selected = group.selector().apply(p);
                 for (SegmentItem item : group.items()) {
                     boolean active = item.key().equals(selected);
@@ -156,11 +158,17 @@ public final class NativeThemeDialog {
                 }
             }
 
+            dialogBg.setColor(t.tokens.bg2);
+            dialogBg.setCornerRadius(gc ? 0f : t.dpF(t.tokens.cornerCardDp));
+            int dlgStrokePx = t.tokens.borderCardDp > 0f
+                ? Math.max(1, Math.round(t.dpF(t.tokens.borderCardDp))) : 0;
+            dialogBg.setStroke(dlgStrokePx, gc ? t.fg : t.tokens.borderSubtle);
+
             AlertDialog dlg = dialogRef[0];
             if (dlg != null) {
                 Window w = dlg.getWindow();
                 if (w != null) {
-                    w.setBackgroundDrawable(new ColorDrawable(t.tokens.bg2));
+                    w.setBackgroundDrawable(dialogBg);
                 }
                 Button neg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
                 if (neg != null) {
@@ -226,7 +234,7 @@ public final class NativeThemeDialog {
         Window window = dialog.getWindow();
         if (window != null) {
             window.setWindowAnimations(0);
-            window.setBackgroundDrawable(new ColorDrawable(init.tokens.bg2));
+            window.setBackgroundDrawable(dialogBg);
         }
 
         restyle.run();

@@ -253,7 +253,8 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
 
         String renderKey = block.permId() + "|"
             + (live == null ? "basic" : (live.runId() + ":" + live.suggestions().size() + ":" + live.questions().size() + ":" + live.hasGuard()))
-            + "|" + state.denyOpen + "|" + state.submitting + "|" + theme.skin + "|" + theme.dark + "|" + theme.fontScale + "|" + theme.useSerif;
+            + "|" + state.denyOpen + "|" + state.submitting + "|" + System.identityHashCode(theme)
+            + "|" + theme.skin + "|" + theme.dark + "|" + theme.fontScale + "|" + theme.useSerif;
         if (renderKey.equals(state.lastRenderKey)) return;
         state.lastRenderKey = renderKey;
 

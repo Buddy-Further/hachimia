@@ -16,12 +16,18 @@ import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.shell.ChatFrameBatcher;
 import ha.chi.mia.ui.shell.NativeChatChrome;
 import ha.chi.mia.ui.shell.NativeChatView;
+import ha.chi.mia.ui.shell.NativeContextBarView;
 import ha.chi.mia.ui.shell.NativeKeyboardHelper;
 import ha.chi.mia.ui.shell.SessionPageCache;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.widgets.LivenessDotsView;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -91,7 +97,7 @@ public final class P2UiIntegrationR2Test {
         }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         testSessionPageCacheLruAndSafety();
         testChatFrameBatcherFifoAndGenerationIsolation();
         testChatFrameBatcherResetLiveMetaAndSessionGone();
@@ -101,6 +107,8 @@ public final class P2UiIntegrationR2Test {
         testDrawerDialogsAndNativeThemeAlertDialogParity();
         testChatLiveFooterResolveLivenessMode();
         testChatFrameBatcherContextUsageAndAdoptSessionId();
+        testNativeContextBarFormatting();
+        testRecyclerViewAntiFlickerAndOverscrollGuards();
 
         System.out.println("PASS P2UiIntegrationR2Test (" + passed + " assertions)");
     }
@@ -603,5 +611,120 @@ public final class P2UiIntegrationR2Test {
             "PatchBlocks adopted sessionId");
         check(batches2.get(0).nextState.contextUsage().equals(new ContextUsageState(35_000, 128_000, 100_000, false)),
             "PatchBlocks-triggered adoptSessionId preserves contextUsage");
+    }
+
+    private static void testNativeContextBarFormatting() {
+        // null & EMPTY
+        check("".equals(NativeContextBarView.formatUsageLabel(null)),
+            "formatUsageLabel(null) returns empty string");
+        check("".equals(NativeContextBarView.formatPercentText(null)),
+            "formatPercentText(null) returns empty string");
+        check("".equals(NativeContextBarView.formatUsageLabel(ContextUsageState.EMPTY)),
+            "formatUsageLabel(EMPTY) returns empty string");
+        check("".equals(NativeContextBarView.formatPercentText(ContextUsageState.EMPTY)),
+            "formatPercentText(EMPTY) returns empty string");
+        check(ContextUsageState.EMPTY.percent() == -1,
+            "EMPTY.percent() == -1");
+
+        // No scale -> !hasBarData -> empty strings
+        ContextUsageState noScale = new ContextUsageState(50_000, 0, 0, false);
+        check(!noScale.hasBarData() && noScale.percent() == -1,
+            "noScale hasBarData() is false and percent() == -1");
+        check("".equals(NativeContextBarView.formatUsageLabel(noScale)),
+            "formatUsageLabel(noScale) returns empty string");
+        check("".equals(NativeContextBarView.formatPercentText(noScale)),
+            "formatPercentText(noScale) returns empty string");
+
+        // compacting=true without bar data
+        ContextUsageState compactingNoData = new ContextUsageState(-1, 0, 0, true);
+        check("正在压缩上下文…".equals(NativeContextBarView.formatUsageLabel(compactingNoData)),
+            "formatUsageLabel(compacting without bar data) shows compacting text");
+        check("".equals(NativeContextBarView.formatPercentText(compactingNoData)),
+            "formatPercentText(compacting without bar data) returns empty string");
+
+        // compacting=true with bar data
+        ContextUsageState compactingWithData = new ContextUsageState(40_000, 100_000, 80_000, true);
+        check("正在压缩上下文…".equals(NativeContextBarView.formatUsageLabel(compactingWithData)),
+            "formatUsageLabel(compacting with bar data) shows compacting text");
+        check(compactingWithData.percent() == 50
+            && "50%".equals(NativeContextBarView.formatPercentText(compactingWithData)),
+            "formatPercentText(compacting with bar data) formats percent");
+
+        // Tokens < 1000
+        ContextUsageState zeroTokens = new ContextUsageState(0, 500, 0, false);
+        check("0 / 500".equals(NativeContextBarView.formatUsageLabel(zeroTokens)),
+            "formatUsageLabel(0 / 500)");
+        check(zeroTokens.percent() == 0 && "0%".equals(NativeContextBarView.formatPercentText(zeroTokens)),
+            "formatPercentText(0 / 500) -> 0%");
+
+        ContextUsageState subK = new ContextUsageState(512, 900, 0, false);
+        check("512 / 900".equals(NativeContextBarView.formatUsageLabel(subK)),
+            "formatUsageLabel(512 / 900)");
+        check(subK.percent() == 57 && "57%".equals(NativeContextBarView.formatPercentText(subK)),
+            "formatPercentText(512 / 900) -> 57%");
+
+        ContextUsageState boundarySubK = new ContextUsageState(999, 1_500, 0, false);
+        check("999 / 1.5k".equals(NativeContextBarView.formatUsageLabel(boundarySubK)),
+            "formatUsageLabel(999 / 1500) -> 999 / 1.5k");
+
+        // Tokens in thousands (k) and compactLine precedence
+        ContextUsageState exactK = new ContextUsageState(1_000, 2_000, 0, false);
+        check("1.0k / 2.0k".equals(NativeContextBarView.formatUsageLabel(exactK)),
+            "formatUsageLabel(1000 / 2000) -> 1.0k / 2.0k");
+        check(exactK.percent() == 50 && "50%".equals(NativeContextBarView.formatPercentText(exactK)),
+            "formatPercentText(1000 / 2000) -> 50%");
+
+        ContextUsageState scaledK = new ContextUsageState(88_000, 200_000, 160_000, false);
+        check("88.0k / 160.0k".equals(NativeContextBarView.formatUsageLabel(scaledK)),
+            "formatUsageLabel uses compactLine (160.0k) over contextWindow (200.0k)");
+        check(scaledK.percent() == 55 && "55%".equals(NativeContextBarView.formatPercentText(scaledK)),
+            "formatPercentText(88k / 160k) -> 55%");
+
+        // Tokens in millions (M)
+        ContextUsageState exactM = new ContextUsageState(1_000_000, 2_000_000, 0, false);
+        check("1.00M / 2.00M".equals(NativeContextBarView.formatUsageLabel(exactM)),
+            "formatUsageLabel(1M / 2M) -> 1.00M / 2.00M");
+        check(exactM.percent() == 50 && "50%".equals(NativeContextBarView.formatPercentText(exactM)),
+            "formatPercentText(1M / 2M) -> 50%");
+
+        ContextUsageState fracM = new ContextUsageState(1_250_000, 2_000_000, 0, false);
+        check("1.25M / 2.00M".equals(NativeContextBarView.formatUsageLabel(fracM)),
+            "formatUsageLabel(1.25M / 2.00M)");
+        check(fracM.percent() == 63 && "63%".equals(NativeContextBarView.formatPercentText(fracM)),
+            "formatPercentText(1.25M / 2.00M) -> 63%");
+
+        // Over-limit clamped to 100%
+        ContextUsageState overLimit = new ContextUsageState(250_000, 200_000, 0, false);
+        check(overLimit.percent() == 100 && "100%".equals(NativeContextBarView.formatPercentText(overLimit)),
+            "percent() clamped at 100% when contextTokens > effectiveScale");
+    }
+
+    private static String readRepoFile(String relPath) throws IOException {
+        String repoProp = System.getProperty("repo.root", "").trim();
+        if (!repoProp.isEmpty()) {
+            Path p = Paths.get(repoProp).resolve(relPath);
+            if (Files.exists(p)) return Files.readString(p, StandardCharsets.UTF_8);
+        }
+        Path cur = Paths.get("").toAbsolutePath();
+        while (cur != null) {
+            Path candidate = cur.resolve(relPath);
+            if (Files.exists(candidate)) return Files.readString(candidate, StandardCharsets.UTF_8);
+            cur = cur.getParent();
+        }
+        throw new IOException("Cannot locate repo file: " + relPath);
+    }
+
+    private static void testRecyclerViewAntiFlickerAndOverscrollGuards() throws IOException {
+        String chatSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeChatView.java");
+        check(chatSrc.contains("setItemAnimator(null)"),
+            "NativeChatView preserves setItemAnimator(null)");
+        check(!chatSrc.contains("OVER_SCROLL_NEVER"),
+            "NativeChatView must not contain OVER_SCROLL_NEVER");
+
+        String drawerSrc = readRepoFile("android/java/ha/chi/mia/ui/drawer/SessionDrawerView.java");
+        check(drawerSrc.contains("setItemAnimator(null)"),
+            "SessionDrawerView preserves setItemAnimator(null)");
+        check(!drawerSrc.contains("OVER_SCROLL_NEVER"),
+            "SessionDrawerView must not contain OVER_SCROLL_NEVER");
     }
 }

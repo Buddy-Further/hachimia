@@ -195,7 +195,7 @@ public final class NativeContextBarView extends FrameLayout {
         } else if ("zhuyue".equals(theme.skin)) {
             c0 = theme.tokens.bg4;
             c1 = mixColors(theme.accent, theme.tokens.bg4, 0.30f);
-            onFill = theme.fgSub;
+            onFill = theme.fg;
             offFill = theme.fgSub;
         } else {
             c0 = theme.tokens.accentBtn;
@@ -283,7 +283,7 @@ public final class NativeContextBarView extends FrameLayout {
         }
     }
 
-    private static int mixColors(int c1, int c2, float w1) {
+    public static int mixColors(int c1, int c2, float w1) {
         float w2 = 1f - w1;
         int a = Math.round(((c1 >>> 24) & 0xFF) * w1 + ((c2 >>> 24) & 0xFF) * w2);
         int r = Math.round(((c1 >>> 16) & 0xFF) * w1 + ((c2 >>> 16) & 0xFF) * w2);
@@ -292,14 +292,14 @@ public final class NativeContextBarView extends FrameLayout {
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
-    static String formatUsageLabel(ContextUsageState u) {
+    public static String formatUsageLabel(ContextUsageState u) {
         if (u == null) return "";
         if (u.compacting()) return NativeTheme.t("正在压缩上下文…");
         if (!u.hasBarData()) return "";
         return formatTokens(u.contextTokens()) + " / " + formatTokens(u.effectiveScale());
     }
 
-    static String formatPercentText(ContextUsageState u) {
+    public static String formatPercentText(ContextUsageState u) {
         if (u == null || !u.hasBarData()) return "";
         return u.percent() + "%";
     }

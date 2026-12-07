@@ -1,5 +1,6 @@
 package ha.chi.mia;
 
+import ha.chi.mia.ui.shell.NativeContextBarView;
 import ha.chi.mia.ui.theme.ThemePalettes;
 import ha.chi.mia.ui.theme.ThemeTokens;
 
@@ -94,9 +95,15 @@ public final class ThemeContrastTest {
                         checkAa(t.fg, t.userBubble, tag + " fg/userBubble");
                     }
 
-                    if ("goucheng".equals(skin)) {
-                        checkAa(0xFF111111, t.ctxWarn, tag + " barText/ctxWarn");
-                        checkAa(0xFF111111, t.ctxErr, tag + " barText/ctxErr");
+                    checkAa(0xFF111111, t.ctxWarn, tag + " barText/ctxWarn");
+                    checkAa(0xFF111111, t.ctxErr, tag + " barText/ctxErr");
+                    checkAa(t.onSc, t.sc, tag + " onSc/sc");
+                    checkAa(t.navActiveFg, t.navActiveBg, tag + " navActiveFg/navActiveBg");
+
+                    if ("zhuyue".equals(skin)) {
+                        checkAa(t.fg, t.bg4, tag + " zhuyue fg/bg4");
+                        checkAa(t.fg, NativeContextBarView.mixColors(t.accent, t.bg4, 0.30f),
+                            tag + " zhuyue fg/mix(accent,bg4,0.30)");
                     }
 
                     assertGeometryInvariants(skin, dark, t, tag);

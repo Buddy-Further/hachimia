@@ -40,12 +40,15 @@ public final class MathPreviewDialog {
         Dialog dialog = new Dialog(ctx);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
+        boolean gc = "goucheng".equals(theme.skin);
         LinearLayout sheet = new LinearLayout(ctx);
         sheet.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(theme.surface);
-        bg.setCornerRadius(theme.dpF(14));
-        bg.setStroke(Math.max(1, theme.dp(1)), theme.border);
+        bg.setColor(theme.tokens.bg2);
+        bg.setCornerRadius(gc ? 0f : theme.dpF(theme.tokens.cornerCardDp));
+        int strokePx = theme.tokens.borderCardDp > 0f
+            ? Math.max(1, Math.round(theme.dpF(theme.tokens.borderCardDp))) : 0;
+        bg.setStroke(strokePx, gc ? theme.fg : theme.tokens.borderSubtle);
         sheet.setBackground(bg);
 
         LinearLayout bar = new LinearLayout(ctx);
@@ -127,6 +130,7 @@ public final class MathPreviewDialog {
         dialog.setContentView(sheet);
         Window win = dialog.getWindow();
         if (win != null) {
+            win.setWindowAnimations(0);
             win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             int w = Math.min(ctx.getResources().getDisplayMetrics().widthPixels - theme.dp(32), theme.dp(640));
             win.setLayout(w, WindowManager.LayoutParams.WRAP_CONTENT);
@@ -136,15 +140,18 @@ public final class MathPreviewDialog {
     }
 
     private static TextView makeBtn(Context ctx, String text, int fg, NativeTheme theme) {
+        boolean gc = "goucheng".equals(theme.skin);
         TextView b = new TextView(ctx);
         b.setText(text);
         b.setTextColor(fg);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         b.setTypeface(theme.bodyBoldTypeface);
+        b.setStateListAnimator(null);
         b.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(theme.surfaceAlt);
-        bg.setCornerRadius(theme.dpF(7));
+        bg.setColor(theme.tokens.bg3);
+        bg.setCornerRadius(gc ? 0f : theme.dpF(Math.min(8f, theme.tokens.cornerChipDp)));
+        bg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1.5f))) : 0, gc ? theme.fg : 0);
         b.setBackground(bg);
         return b;
     }
