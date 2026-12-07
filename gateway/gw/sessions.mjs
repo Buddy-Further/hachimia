@@ -15,6 +15,7 @@ import { isInjected } from "./integrity.mjs";
 import { isObj, loadState, saveState } from "./statefile.mjs";
 import { looksBackground } from "./sessmanaged.mjs";
 import { closeAcpSession, getLiveAcpAgentIds, getLiveAcpAgentRecords, hasAcpIdleBurst } from "./acp.mjs";
+import { publish } from "./bus.mjs";
 
 // ── 会话重命名表 ──────────────────────────────────────────────────────
 // 文件坏了（解析不了、或是 null / 数组之类）：留底成 .bad-* 再当没有，别让整个会话列表跟着抛错（#98 03-012）
@@ -529,7 +530,10 @@ export async function routeSessions(req, res, u, p) {
       if (runOfSession(id) || hasAcpIdleBurst(id)) { busy.push(id); failed.push(id); continue; }
       try { (trashSession(String(id)).ok ? done : failed).push(id); } catch { failed.push(id); }
     }
-    if (done.length) log(`${done.length} 个会话进回收站`);
+    if (done.length) {
+      log(`${done.length} 个会话进回收站`);
+      publish({ type: "sessions_changed", op: "trash", ids: done });
+    }
     return sendJson(res, 200, { ok: true, done, failed, busy });
   }
   if (req.method === "GET" && p === "/api/trash") {
@@ -543,6 +547,7 @@ export async function routeSessions(req, res, u, p) {
       let r; try { r = restoreSession(String(id)); } catch (e) { r = { ok: false, error: e.message }; }
       (r.ok ? done : failed).push(r.ok ? id : { id, error: r.error });
     }
+    if (done.length) publish({ type: "sessions_changed", op: "restore", ids: done });
     return sendJson(res, 200, { ok: true, done, failed });
   }
   if (req.method === "POST" && p === "/api/trash/purge") {
@@ -552,6 +557,7 @@ export async function routeSessions(req, res, u, p) {
       const ids = b.all ? listTrash({ strict: true }).map((m) => m.id) : [].concat(b.ids || []).map(String);
       const n = await purgeTrash(ids);
       log(`回收站：彻底删除 ${n} 个会话`);
+      if (n > 0) publish({ type: "sessions_changed", op: "purge", ids, purged: n });
       return sendJson(res, 200, { ok: true, purged: n });
     } catch (e) {
       return sendJson(res, 500, { ok: false, error: e.message, message: tz("删除失败：{msg}", { msg: e.message }), purged: e.purged ?? 0 });
@@ -582,6 +588,7 @@ export async function routeSessions(req, res, u, p) {
       await bodyToFile(req, tmp, Math.min(0xffffffff, Number.isFinite(free) ? Math.max(0, Math.floor((free - (512 << 20)) / 2)) : 0xffffffff));
       const r = await importSessions(tmp);
       log(`导入会话：${r.imported.length} 个，跳过 ${r.skipped.length} 个`);
+      if (r.imported.length) publish({ type: "sessions_changed", op: "import", ids: r.imported });
       return sendJson(res, 200, { ok: true, ...r });
     } catch (e) { if (e.imported?.length) log(`导入会话：放好 ${e.imported.length} 个后出错`); return sendJson(res, 400, { ok: false, message: e.message, imported: e.imported || [] }); }
     finally { importBusy = false; fs.rmSync(tmp, { force: true }); }
@@ -713,7 +720,10 @@ export async function routeSessions(req, res, u, p) {
       // 删除先进回收站（30 天内可恢复），彻底删除走 /api/trash/purge
       let r;
       try { r = trashSession(id); } catch (e) { return sendJson(res, 500, { error: e.message }); }
-      if (r.ok) log(`会话进回收站 ${id.slice(0, 8)}`);
+      if (r.ok) {
+        log(`会话进回收站 ${id.slice(0, 8)}`);
+        publish({ type: "sessions_changed", op: "trash", ids: [id] });
+      }
       // 写不进 meta 是服务端/存储问题，别报成 404（195-N.1）
       return sendJson(res, r.ok ? 200 : r.error === "write_failed" ? 500 : ["busy", "exists"].includes(r.error) ? 409 : 404, r);
     }
@@ -726,6 +736,7 @@ export async function routeSessions(req, res, u, p) {
       if (!found) return sendJson(res, 404, { error: "not found" });      // 不存在的会话不往名字表里记（审查 v0513b 低-6）
       const before = NAMES[id]; NAMES[id] = name;
       if (!saveNames()) { if (before === undefined) delete NAMES[id]; else NAMES[id] = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
+      publish({ type: "session_meta", sessionId: id, op: "rename", title: name });
       return sendJson(res, 200, { ok: true, title: name });
     }
 
@@ -751,6 +762,7 @@ export async function routeSessions(req, res, u, p) {
         if (has) MISC[id] = before; else delete MISC[id];
         return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") });
       }
+      publish({ type: "session_meta", sessionId: id, op: "misc", misc: MISC[id] });
       return sendJson(res, 200, { ok: true, misc: MISC[id] });
     }
 
@@ -761,6 +773,7 @@ export async function routeSessions(req, res, u, p) {
       const before = PINS[id];
       if (b.pin === false) delete PINS[id]; else PINS[id] = Date.now();
       if (!savePins()) { if (before === undefined) delete PINS[id]; else PINS[id] = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
+      publish({ type: "session_meta", sessionId: id, op: "pin", pinned: PINS[id] || 0 });
       return sendJson(res, 200, { ok: true, pinned: PINS[id] || 0 });
     }
   }

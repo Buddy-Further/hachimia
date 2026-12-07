@@ -15,6 +15,7 @@ import { PROVIDER, hasAcpKeyChannel, keyOf } from "./providers.mjs";
 import { cachedModels } from "./models.mjs";
 import { MISC, NAMES, findSessionFile, saveNames } from "./sessions.mjs";
 import { isInjected } from "./integrity.mjs";
+import { publish } from "./bus.mjs";
 
 const CJK = /[㐀-鿿豈-﫿]/;
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -465,6 +466,7 @@ async function run(sid, P, model) {
       NAMES[sid] = v.title;
       const ok = saveNames();
       if (!ok) delete NAMES[sid];
+      else publish({ type: "session_meta", sessionId: sid, op: "autotitle", title: v.title });
       log(`自动起名${ok ? "" : "没存上（已回滚）"}「${v.title}」（${m || "默认型号"}，${r.tin}/${r.tout} token）`);
       return;
     }

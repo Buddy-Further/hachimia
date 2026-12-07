@@ -1,0 +1,536 @@
+package ha.chi.mia;
+
+import ha.chi.mia.ui.chat.core.ChatLiveFooterHelper;
+import ha.chi.mia.ui.drawer.DrawerDialogs;
+import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.ContextUsageState;
+import ha.chi.mia.ui.model.MsgHeaderBlock;
+import ha.chi.mia.ui.model.NativeSessionPage;
+import ha.chi.mia.ui.model.NativeStreamEvent;
+import ha.chi.mia.ui.model.ParagraphBlock;
+import ha.chi.mia.ui.model.UiBlock;
+import ha.chi.mia.ui.shell.ChatFrameBatcher;
+import ha.chi.mia.ui.shell.NativeChatChrome;
+import ha.chi.mia.ui.shell.NativeChatView;
+import ha.chi.mia.ui.shell.NativeKeyboardHelper;
+import ha.chi.mia.ui.shell.SessionPageCache;
+import ha.chi.mia.ui.store.Store;
+import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.widgets.LivenessDotsView;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * M4 Tier-2 黑盒验收集成单测（纯 JVM 零 android.* Stub!，随 sh scripts/java-tests.sh 执行）。
+ * 覆盖：SessionPageCache、ChatFrameBatcher（注入同步桩 FrameScheduler）、
+ * NativeChatView.shouldReStickOnHeightShrink、NativeKeyboardHelper.computeImeLiftBottom、
+ * NativeChatChrome 阅读栏边距与回底按钮锚定、DrawerDialogs/NativeTheme 弹窗主题一致性。
+ */
+public final class P2UiIntegrationR2Test {
+    private static int passed = 0;
+
+    private static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError("FAIL: " + msg);
+        passed++;
+    }
+
+    private static NativeSessionPage dummyPage(String id, String title, String text) {
+        ParagraphBlock b = new ParagraphBlock("b-" + id, "m-" + id, "assistant", "body", 0, 0, "", false, text, List.of());
+        return new NativeSessionPage(id, title, "/tmp/" + id, 1, List.of(b), "0:0", false, 1L, "", Collections.emptyMap(), "boot1", 10L);
+    }
+
+    private static ParagraphBlock para(String blockId, String msgId, String text) {
+        return new ParagraphBlock(blockId, msgId, "assistant", "body", 0, 0, "", false, text, List.of());
+    }
+
+    private static final class RecordingScheduler implements ChatFrameBatcher.FrameScheduler {
+        int scheduleCalls;
+        int cancelCalls;
+        Runnable pendingTask;
+
+        @Override
+        public void schedule(Runnable frameTask) {
+            scheduleCalls++;
+            pendingTask = frameTask;
+        }
+
+        @Override
+        public void cancel() {
+            cancelCalls++;
+            pendingTask = null;
+        }
+
+        void runScheduledFrame() {
+            Runnable task = pendingTask;
+            pendingTask = null;
+            if (task != null) task.run();
+        }
+    }
+
+    private static final class RecordedBatch {
+        final long viewGen;
+        final ChatState nextState;
+        final String adoptedSessionId;
+        final boolean needsRefresh;
+        final boolean needsAgents;
+
+        RecordedBatch(long viewGen, ChatState nextState, String adoptedSessionId, boolean needsRefresh, boolean needsAgents) {
+            this.viewGen = viewGen;
+            this.nextState = nextState;
+            this.adoptedSessionId = adoptedSessionId;
+            this.needsRefresh = needsRefresh;
+            this.needsAgents = needsAgents;
+        }
+    }
+
+    public static void main(String[] args) {
+        testSessionPageCacheLruAndSafety();
+        testChatFrameBatcherFifoAndGenerationIsolation();
+        testChatFrameBatcherResetLiveMetaAndSessionGone();
+        testNativeChatViewShouldReStickOnHeightShrink();
+        testNativeKeyboardHelperComputeImeLiftBottom();
+        testNativeChatChromeReadingPadAndJumpBottomMargin();
+        testDrawerDialogsAndNativeThemeAlertDialogParity();
+        testChatLiveFooterResolveLivenessMode();
+        testChatFrameBatcherContextUsageAndAdoptSessionId();
+
+        System.out.println("PASS P2UiIntegrationR2Test (" + passed + " assertions)");
+    }
+
+    private static void testSessionPageCacheLruAndSafety() {
+        check(SessionPageCache.DEFAULT_CAPACITY == 20, "SessionPageCache.DEFAULT_CAPACITY == 20");
+
+        SessionPageCache cache = new SessionPageCache();
+        check(cache.size() == 0, "new cache starts empty");
+
+        // Null / empty key & null page safety
+        NativeSessionPage pSample = dummyPage("s0", "T0", "hello");
+        check(cache.get(null) == null, "get(null) returns null");
+        check(cache.get("") == null, "get(\"\") returns null");
+        cache.put(null, pSample);
+        cache.put("", pSample);
+        cache.put("s0", null);
+        check(cache.size() == 0, "null/empty key or null page puts are ignored");
+        cache.invalidate(null);
+        cache.invalidate("");
+        cache.invalidate("non-existent");
+        check(cache.size() == 0, "invalidate null/empty/missing is safe no-op");
+
+        // Fill exactly to capacity 20: s0..s19
+        for (int i = 0; i < 20; i++) {
+            String sid = "s" + i;
+            cache.put(sid, dummyPage(sid, "Title " + i, "Body " + i));
+        }
+        check(cache.size() == 20, "cache holds all 20 entries at capacity");
+        check("Title 0".equals(cache.get("s0").title()), "get(s0) hits and refreshes LRU order");
+
+        // Overwrite existing entry keeps size at 20 and refreshes order
+        cache.put("s2", dummyPage("s2", "Title 2 updated", "Body 2b"));
+        check(cache.size() == 20, "overwriting existing key keeps size == 20");
+        check("Title 2 updated".equals(cache.get("s2").title()), "overwritten entry reflects new page");
+
+        // Insert 21st distinct key s20 -> least recently used s1 must be evicted; s0 and s2..s20 survive
+        cache.put("s20", dummyPage("s20", "Title 20", "Body 20"));
+        check(cache.size() == 20, "size stays capped at 20 after eviction");
+        check(cache.get("s1") == null, "least-recently-used s1 was evicted");
+        check(cache.get("s0") != null && "Title 0".equals(cache.get("s0").title()), "recently accessed s0 retained");
+        check(cache.get("s2") != null && "Title 2 updated".equals(cache.get("s2").title()), "s2 retained");
+        check(cache.get("s20") != null && "Title 20".equals(cache.get("s20").title()), "newly inserted s20 retained");
+
+        // Invalidate removes only target entry
+        cache.invalidate("s0");
+        check(cache.get("s0") == null, "invalidate(s0) removes s0");
+        check(cache.size() == 19, "invalidate decrements size to 19");
+        check(cache.get("s20") != null, "invalidate(s0) leaves s20 intact");
+
+        // Clear empties cache
+        cache.clear();
+        check(cache.size() == 0, "clear() empties cache");
+        check(cache.get("s20") == null, "after clear(), previous entries return null");
+
+        // Custom capacity <= 0 clamped to 1
+        SessionPageCache minCache = new SessionPageCache(0);
+        minCache.put("a", dummyPage("a", "A", "a"));
+        minCache.put("b", dummyPage("b", "B", "b"));
+        check(minCache.size() == 1 && minCache.get("a") == null && minCache.get("b") != null,
+            "capacity <= 0 clamps to 1");
+    }
+
+    private static void testChatFrameBatcherFifoAndGenerationIsolation() {
+        ChatState init = ChatState.initial(1L, "", "").withInitialPage(
+            new NativeSessionPage("", "", "", 1, List.of(), "0:0", false, 0L, "", Collections.emptyMap())
+        );
+        Store<ChatState> store = new Store<>(init);
+        AtomicInteger storeDispatches = new AtomicInteger(0);
+        store.subscribe(s -> storeDispatches.incrementAndGet());
+        storeDispatches.set(0); // ignore initial subscribe callback
+
+        RecordingScheduler scheduler = new RecordingScheduler();
+        List<RecordedBatch> batches = new ArrayList<>();
+        ChatFrameBatcher batcher = new ChatFrameBatcher(store, scheduler, (gen, next, adopted, refresh, agents) ->
+            batches.add(new RecordedBatch(gen, next, adopted, refresh, agents))
+        );
+        batcher.reset(1L);
+        check(scheduler.cancelCalls == 1, "reset(1) calls scheduler.cancel()");
+
+        // Null event ignored
+        batcher.enqueue(1L, null);
+        check(batcher.pendingCount() == 0 && scheduler.scheduleCalls == 0, "null event ignored");
+
+        // Enqueue multiple events within a single frame -> coalesced into 1 schedule call & 1 Store dispatch in FIFO order
+        batcher.enqueue(1L, new NativeStreamEvent.RunLifecycle("run_start", "sess-A", "run-1", false));
+        batcher.enqueue(1L, new NativeStreamEvent.PatchBlocks(
+            "sess-A", "run-1", "live:1", 1, 0, 0,
+            List.of(para("b1", "live:1", "first"))
+        ));
+        batcher.enqueue(1L, new NativeStreamEvent.PatchBlocks(
+            "sess-A", "run-1", "live:1", 1, 1, 0,
+            List.of(para("b2", "live:1", "second"))
+        ));
+        batcher.enqueue(1L, new NativeStreamEvent.UpdateBlock(
+            "sess-A", "run-1", "live:1", 1, "b1", Map.of("text", "first-updated")
+        ));
+        batcher.enqueue(1L, new NativeStreamEvent.PatchBlocks(
+            "sess-A", "run-1", "live:2", 1, 0, 0,
+            List.of(para("b3", "live:2", "third"))
+        ));
+        batcher.enqueue(1L, new NativeStreamEvent.ResetMsg(
+            "sess-A", "run-1", "live:2", 1,
+            List.of(para("b3", "live:2", "third-reset"))
+        ));
+
+        check(batcher.pendingCount() == 6, "6 events queued before frame tick");
+        check(scheduler.scheduleCalls == 1, "multiple enqueues in same frame coalesce to 1 schedule() call");
+        check(storeDispatches.get() == 0, "events are not dispatched before frame callback runs");
+
+        // Stale viewGen events are dropped immediately before touching queue or scheduler
+        batcher.enqueue(0L, new NativeStreamEvent.PatchBlocks(
+            "sess-OLD", "run-0", "live:old", 1, 0, 0,
+            List.of(para("bold", "live:old", "stale"))
+        ));
+        batcher.enqueue(2L, new NativeStreamEvent.SessionGone("sess-A"));
+        check(batcher.pendingCount() == 6 && scheduler.scheduleCalls == 1, "wrong viewGen events dropped cleanly");
+
+        // Flush frame
+        scheduler.runScheduledFrame();
+        check(batcher.pendingCount() == 0, "queue drained after flushFrame");
+        check(storeDispatches.get() == 1, "entire frame batch applied in single Store.dispatch");
+        check(batches.size() == 1, "BatchListener notified once");
+
+        RecordedBatch b0 = batches.get(0);
+        check(b0.viewGen == 1L, "batch viewGen == 1");
+        check("sess-A".equals(b0.adoptedSessionId), "adoptedSessionId captured from first RunLifecycle/PatchBlocks");
+        check(!b0.needsRefresh && !b0.needsAgents, "no refresh or agents needed while run active");
+        check("sess-A".equals(b0.nextState.sessionId()), "Store state adopted sessionId");
+        check(b0.nextState.liveStreaming(), "liveStreaming is true after RunLifecycle(run_start) + PatchBlocks");
+        List<UiBlock> blocks = b0.nextState.blocks();
+        check(blocks.size() == 3, "3 blocks present after FIFO PatchBlocks + UpdateBlock + ResetMsg");
+        check("first-updated".equals(((ParagraphBlock) blocks.get(0)).text()), "FIFO UpdateBlock modified b1");
+        check("second".equals(((ParagraphBlock) blocks.get(1)).text()), "b2 preserved in FIFO order");
+        check("third-reset".equals(((ParagraphBlock) blocks.get(2)).text()), "ResetMsg replaced live:2 in FIFO order");
+
+        // run_end clears liveStreaming and sets needsAgents = true
+        batcher.enqueue(1L, new NativeStreamEvent.RunLifecycle("run_end", "sess-A", "run-1", false));
+        check(scheduler.scheduleCalls == 2, "next frame schedules again after prior frame flushed");
+        scheduler.runScheduledFrame();
+        check(batches.size() == 2 && !batches.get(1).nextState.liveStreaming() && batches.get(1).needsAgents,
+            "run_end stops liveStreaming and sets needsAgents=true");
+
+        // reset(nextViewGen) cancels pending scheduled frame and drops queued events
+        batcher.enqueue(1L, new NativeStreamEvent.PatchBlocks(
+            "sess-A", "run-2", "live:3", 1, 0, 0,
+            List.of(para("b4", "live:3", "should-be-dropped"))
+        ));
+        check(batcher.pendingCount() == 1 && scheduler.pendingTask != null, "event queued & frame scheduled before reset");
+        int cancelsBefore = scheduler.cancelCalls;
+        store.setState(ChatState.initial(2L, "sess-B", "Session B").withInitialPage(
+            dummyPage("sess-B", "Session B", "existing-B")
+        ));
+        batcher.reset(2L);
+        check(scheduler.cancelCalls == cancelsBefore + 1, "reset(2) calls scheduler.cancel()");
+        check(scheduler.pendingTask == null, "reset(2) cleared scheduled frame task");
+        check(batcher.pendingCount() == 0, "reset(2) cleared queued events");
+
+        // Enqueue with old gen 1 after reset(2) is dropped
+        batcher.enqueue(1L, new NativeStreamEvent.SessionGone("sess-B"));
+        check(batcher.pendingCount() == 0 && scheduler.pendingTask == null, "gen 1 dropped after reset(2)");
+
+        // Even if store advanced to gen 3 behind batcher's back, flushFrame guards on s.viewGen() == gen
+        batcher.enqueue(2L, new NativeStreamEvent.SessionGone("sess-B"));
+        store.setState(ChatState.initial(3L, "sess-C", "Session C"));
+        int batchesBeforeMismatch = batches.size();
+        scheduler.runScheduledFrame();
+        check(batches.size() == batchesBeforeMismatch && store.getState().error().isEmpty(),
+            "flushFrame skips dispatch & listener when store.viewGen != batch viewGen");
+    }
+
+    private static void testChatFrameBatcherResetLiveMetaAndSessionGone() {
+        NativeSessionPage initialPage = new NativeSessionPage(
+            "sess-1", "Old Title", "/tmp", 1,
+            List.of(para("c1", "msg-1", "committed"), para("l1", "live:1", "streaming")),
+            "0:0", false, 2L, "run-1", Collections.emptyMap()
+        );
+        Store<ChatState> store = new Store<>(ChatState.initial(5L, "sess-1", "Old Title").withInitialPage(initialPage));
+        RecordingScheduler scheduler = new RecordingScheduler();
+        List<RecordedBatch> batches = new ArrayList<>();
+        ChatFrameBatcher batcher = new ChatFrameBatcher(store, scheduler, (gen, next, adopted, refresh, agents) ->
+            batches.add(new RecordedBatch(gen, next, adopted, refresh, agents))
+        );
+        batcher.reset(5L);
+
+        // 1. SessionMeta for wrong sessionId or empty title does not overwrite title; matching sessionId updates title
+        batcher.enqueue(5L, new NativeStreamEvent.SessionMeta("other-sess", "rename", "Wrong", 0L, false));
+        batcher.enqueue(5L, new NativeStreamEvent.SessionMeta("sess-1", "rename", "", 0L, false));
+        batcher.enqueue(5L, new NativeStreamEvent.SessionMeta("sess-1", "rename", "New Title", 0L, false));
+        // 2. ResetLive with bumped schemaEpoch (2 > 1) strips live:* blocks and sets needsRefresh = true
+        batcher.enqueue(5L, new NativeStreamEvent.ResetLive(2));
+        // 3. SessionGone for wrong session ignored; for matching session sets error message
+        batcher.enqueue(5L, new NativeStreamEvent.SessionGone("other-sess"));
+        batcher.enqueue(5L, new NativeStreamEvent.SessionGone("sess-1"));
+
+        scheduler.runScheduledFrame();
+        check(batches.size() == 1, "ResetLive + SessionMeta + SessionGone applied in 1 batch");
+        RecordedBatch b = batches.get(0);
+        check("New Title".equals(b.nextState.title()), "SessionMeta updated matching session title");
+        check(b.needsRefresh, "ResetLive with non-empty sessionId sets needsRefresh=true");
+        check(b.nextState.schemaEpoch() == 2, "ResetLive bumped schemaEpoch from 1 to 2");
+        check(b.nextState.blocks().size() == 1 && "c1".equals(b.nextState.blocks().get(0).blockId()),
+            "ResetLive stripped live:* block and kept committed block");
+        check("该会话已被移入回收站".equals(b.nextState.error()), "SessionGone set trash error on matching session");
+
+        // Verify SessionMeta / SessionGone / ResetLive with empty sessionId
+        Store<ChatState> emptySidStore = new Store<>(ChatState.initial(6L, "", "Draft"));
+        List<RecordedBatch> emptyBatches = new ArrayList<>();
+        ChatFrameBatcher emptyBatcher = new ChatFrameBatcher(emptySidStore, scheduler, (gen, next, adopted, refresh, agents) ->
+            emptyBatches.add(new RecordedBatch(gen, next, adopted, refresh, agents))
+        );
+        emptyBatcher.reset(6L);
+        emptyBatcher.enqueue(6L, new NativeStreamEvent.SessionMeta("", "rename", "Ignored", 0L, false));
+        emptyBatcher.enqueue(6L, new NativeStreamEvent.SessionGone(""));
+        emptyBatcher.enqueue(6L, new NativeStreamEvent.ResetLive(2));
+        scheduler.runScheduledFrame();
+        check(emptyBatches.size() == 1, "empty-session batch processed");
+        check("Draft".equals(emptyBatches.get(0).nextState.title()), "SessionMeta ignored when sessionId empty");
+        check(emptyBatches.get(0).nextState.error().isEmpty(), "SessionGone ignored when sessionId empty");
+        check(!emptyBatches.get(0).needsRefresh, "ResetLive does not set needsRefresh when sessionId empty");
+    }
+
+    private static void testNativeChatViewShouldReStickOnHeightShrink() {
+        // Height shrink + sticking + non-empty items + oldH > 0 -> true
+        check(NativeChatView.shouldReStickOnHeightShrink(800, 1400, true, 12),
+            "height shrink + sticking + items > 0 -> true");
+        check(NativeChatView.shouldReStickOnHeightShrink(1399, 1400, true, 1),
+            "1px shrink + sticking + 1 item -> true");
+        check(NativeChatView.shouldReStickOnHeightShrink(0, 500, true, 3),
+            "shrink to 0 + sticking + items > 0 -> true");
+
+        // Height grow or equal -> false
+        check(!NativeChatView.shouldReStickOnHeightShrink(1400, 1400, true, 12),
+            "equal height -> false");
+        check(!NativeChatView.shouldReStickOnHeightShrink(1600, 1400, true, 12),
+            "height grow -> false");
+
+        // Not sticking -> false
+        check(!NativeChatView.shouldReStickOnHeightShrink(800, 1400, false, 12),
+            "not sticking -> false");
+
+        // Empty items -> false
+        check(!NativeChatView.shouldReStickOnHeightShrink(800, 1400, true, 0),
+            "itemCount == 0 -> false");
+        check(!NativeChatView.shouldReStickOnHeightShrink(800, 1400, true, -1),
+            "negative itemCount -> false");
+
+        // oldH <= 0 or newH < 0 -> false
+        check(!NativeChatView.shouldReStickOnHeightShrink(0, 0, true, 10),
+            "oldH == 0 -> false");
+        check(!NativeChatView.shouldReStickOnHeightShrink(100, -1, true, 10),
+            "oldH < 0 -> false");
+        check(!NativeChatView.shouldReStickOnHeightShrink(-1, 500, true, 10),
+            "newH < 0 -> false");
+    }
+
+    private static void testNativeKeyboardHelperComputeImeLiftBottom() {
+        // Normal IME open over gesture bar
+        check(NativeKeyboardHelper.computeImeLiftBottom(72, 900) == 828,
+            "sysBottom=72, imeBottom=900 -> 828");
+        check(NativeKeyboardHelper.computeImeLiftBottom(120, 1080) == 960,
+            "sysBottom=120, imeBottom=1080 -> 960");
+
+        // Zero cases
+        check(NativeKeyboardHelper.computeImeLiftBottom(0, 0) == 0,
+            "sysBottom=0, imeBottom=0 -> 0");
+        check(NativeKeyboardHelper.computeImeLiftBottom(0, 800) == 800,
+            "sysBottom=0, imeBottom=800 -> 800");
+        check(NativeKeyboardHelper.computeImeLiftBottom(72, 72) == 0,
+            "sysBottom=72, imeBottom=72 -> 0");
+
+        // Smaller-than-sys cases
+        check(NativeKeyboardHelper.computeImeLiftBottom(72, 0) == 0,
+            "sysBottom=72, imeBottom=0 -> 0");
+        check(NativeKeyboardHelper.computeImeLiftBottom(72, 48) == 0,
+            "sysBottom=72, imeBottom=48 -> 0");
+
+        // Negative safety
+        check(NativeKeyboardHelper.computeImeLiftBottom(-10, 100) == 100,
+            "negative sysBottom clamped to 0");
+        check(NativeKeyboardHelper.computeImeLiftBottom(50, -20) == 0,
+            "negative imeBottom clamped to 0 lift");
+    }
+
+    private static void testNativeChatChromeReadingPadAndJumpBottomMargin() {
+        // Wide tablet (3408px landscape, 860dp max reading column):
+        // Example densities: 2.0f -> 860dp = 1720px; 2.5f -> 860dp = 2150px
+        check(NativeChatChrome.computeReadingSidePad(3408, 1720) == 844,
+            "3408px usable with 860dp@2x (1720px) -> sidePad 844");
+        check(NativeChatChrome.computeReadingSidePad(3408, 2150) == 629,
+            "3408px usable with 860dp@2.5x (2150px) -> sidePad 629");
+
+        // Tablet with docked drawer & right cutout inset: usableW = 3408 - drawerW - insetR
+        int insetRight = 80;
+        int usableWithInset = 3408 - insetRight; // 3328
+        int sidePad = NativeChatChrome.computeReadingSidePad(usableWithInset, 2150);
+        check(sidePad == (3328 - 2150) / 2, "usable width subtracts insetRight before centering");
+
+        // Jump-bottom button anchored at reading column bottom-right without double-counting insetRight
+        int gap = 40;
+        int jumpRightMargin = NativeChatChrome.computeJumpBottomRightMarginPx(insetRight, sidePad, gap);
+        check(jumpRightMargin == insetRight + sidePad + gap,
+            "jumpBottom rightMargin == insetRight + sidePad + gap (no double insetRight)");
+        check(jumpRightMargin != (insetRight * 2 + sidePad + gap),
+            "jumpBottom rightMargin must not double-count insetRight");
+
+        // Narrow pane / phone / split-screen: usableW <= maxReadWidth -> sidePad == 0
+        check(NativeChatChrome.computeReadingSidePad(1080, 1720) == 0,
+            "narrow 1080px pane with 1720px max -> sidePad 0");
+        check(NativeChatChrome.computeReadingSidePad(1720, 1720) == 0,
+            "exact fit usableW == maxReadW -> sidePad 0");
+        check(NativeChatChrome.computeReadingSidePad(0, 1720) == 0,
+            "zero usableW -> sidePad 0");
+        check(NativeChatChrome.computeReadingSidePad(3408, 0) == 0,
+            "zero maxReadW -> sidePad 0");
+        check(NativeChatChrome.computeReadingSidePad(-100, 1720) == 0,
+            "negative usableW -> sidePad 0");
+
+        // Narrow pane jumpBottom rightMargin with zero sidePad
+        check(NativeChatChrome.computeJumpBottomRightMarginPx(0, 0, 32) == 32,
+            "narrow pane zero inset -> gap only");
+        check(NativeChatChrome.computeJumpBottomRightMarginPx(48, 0, 32) == 80,
+            "narrow pane with right cutout -> insetRight + gap");
+        check(NativeChatChrome.computeJumpBottomRightMarginPx(-10, -20, -5) == 0,
+            "negative margins clamped to 0");
+    }
+
+    private static void testDrawerDialogsAndNativeThemeAlertDialogParity() {
+        int themeDark = NativeTheme.resolveAlertDialogTheme(true);
+        int themeLight = NativeTheme.resolveAlertDialogTheme(false);
+        int drawerDark = DrawerDialogs.resolveThemeId(true);
+        int drawerLight = DrawerDialogs.resolveThemeId(false);
+
+        check(drawerDark == themeDark, "DrawerDialogs.resolveThemeId(true) matches NativeTheme.resolveAlertDialogTheme(true)");
+        check(drawerLight == themeLight, "DrawerDialogs.resolveThemeId(false) matches NativeTheme.resolveAlertDialogTheme(false)");
+        check(drawerDark == android.R.style.Theme_Material_Dialog_Alert,
+            "dark dialog theme is Theme_Material_Dialog_Alert");
+        check(drawerLight == android.R.style.Theme_Material_Light_Dialog_Alert,
+            "light dialog theme is Theme_Material_Light_Dialog_Alert");
+        check(drawerDark != drawerLight, "dark and light dialog theme IDs differ");
+    }
+
+    private static void testChatLiveFooterResolveLivenessMode() {
+        check(ChatLiveFooterHelper.resolveLivenessMode(false, false) == LivenessDotsView.Mode.HIDDEN,
+            "not streaming + no assistant blocks -> HIDDEN");
+        check(ChatLiveFooterHelper.resolveLivenessMode(false, true) == LivenessDotsView.Mode.HIDDEN,
+            "not streaming + has assistant blocks -> HIDDEN");
+        check(ChatLiveFooterHelper.resolveLivenessMode(true, false) == LivenessDotsView.Mode.DOTS,
+            "streaming + no assistant blocks -> DOTS");
+        check(ChatLiveFooterHelper.resolveLivenessMode(true, true) == LivenessDotsView.Mode.TAIL,
+            "streaming + has assistant blocks -> TAIL");
+
+        check(!ChatLiveFooterHelper.hasAssistantBlocksInLiveTurn(List.of()),
+            "empty list has no assistant blocks");
+        ParagraphBlock userPara = new ParagraphBlock("u1:0", "u1", "user", "body", 0, 0, "", false, "hi", List.of());
+        MsgHeaderBlock headOnly = new MsgHeaderBlock("a1:head", "a1", "assistant", "Claude", "", true);
+        check(!ChatLiveFooterHelper.hasAssistantBlocksInLiveTurn(List.of(userPara, headOnly)),
+            "user + msg_header only has no assistant content blocks");
+        check(ChatLiveFooterHelper.hasAssistantBlocksInLiveTurn(List.of(userPara, headOnly, para("a1:0", "a1", "reply"))),
+            "assistant paragraph after user yields hasAssistantBlocks=true");
+    }
+
+    private static void testChatFrameBatcherContextUsageAndAdoptSessionId() {
+        // 1. Pre-existing model limits survive adoptSessionId when sessionId starts empty
+        ChatState init = ChatState.initial(10L, "", "")
+            .withContextUsage(ContextUsageState.EMPTY.withModelLimits(200_000, 160_000));
+        Store<ChatState> store = new Store<>(init);
+        RecordingScheduler scheduler = new RecordingScheduler();
+        List<RecordedBatch> batches = new ArrayList<>();
+        ChatFrameBatcher batcher = new ChatFrameBatcher(store, scheduler, (gen, next, adopted, refresh, agents) ->
+            batches.add(new RecordedBatch(gen, next, adopted, refresh, agents))
+        );
+        batcher.reset(10L);
+
+        batcher.enqueue(10L, new NativeStreamEvent.RunLifecycle("run_start", "sess-adopted", "run-10", false));
+        batcher.enqueue(10L, new NativeStreamEvent.Compacting("sess-adopted", "run-10"));
+        batcher.enqueue(10L, new NativeStreamEvent.Usage("sess-adopted", "run-10", 88_000, 0));
+        scheduler.runScheduledFrame();
+
+        check(batches.size() == 1, "contextUsage batch applied");
+        RecordedBatch b0 = batches.get(0);
+        check("sess-adopted".equals(b0.adoptedSessionId) && "sess-adopted".equals(b0.nextState.sessionId()),
+            "adoptSessionId adopted sess-adopted");
+        check(b0.nextState.contextUsage().contextTokens() == 88_000
+            && b0.nextState.contextUsage().contextWindow() == 200_000
+            && b0.nextState.contextUsage().compactLine() == 160_000
+            && !b0.nextState.contextUsage().compacting(),
+            "adoptSessionId preserved model limits and Usage updated tokens & cleared compacting");
+
+        // 2. Compacting -> Compacted(-1) preserves tokens & clears compacting -> Compacted(4200) -> Usage(12000, 250000)
+        batcher.enqueue(10L, new NativeStreamEvent.Compacting("sess-adopted", "run-10"));
+        scheduler.runScheduledFrame();
+        check(batches.get(1).nextState.contextUsage().compacting()
+            && batches.get(1).nextState.contextUsage().contextTokens() == 88_000,
+            "Compacting sets flag without altering tokens");
+
+        batcher.enqueue(10L, new NativeStreamEvent.Compacted("sess-adopted", "run-10", -1));
+        batcher.enqueue(10L, new NativeStreamEvent.Compacting("sess-adopted", "run-10"));
+        batcher.enqueue(10L, new NativeStreamEvent.Compacted("sess-adopted", "run-10", 4_200));
+        batcher.enqueue(10L, new NativeStreamEvent.Usage("sess-adopted", "run-10", 12_000, 250_000));
+        scheduler.runScheduledFrame();
+
+        ContextUsageState cu2 = batches.get(2).nextState.contextUsage();
+        check(!cu2.compacting() && cu2.contextTokens() == 12_000
+            && cu2.contextWindow() == 250_000 && cu2.compactLine() == 160_000,
+            "FIFO Compacted(-1) -> Compacting -> Compacted(4200) -> Usage(12000, 250000) reduces in order");
+
+        // 3. run_end clears stuck compacting flag when no compacted/usage arrived
+        batcher.enqueue(10L, new NativeStreamEvent.Compacting("sess-adopted", "run-10"));
+        batcher.enqueue(10L, new NativeStreamEvent.RunLifecycle("run_end", "sess-adopted", "run-10", false));
+        scheduler.runScheduledFrame();
+
+        RecordedBatch b3 = batches.get(3);
+        check(!b3.nextState.liveStreaming() && !b3.nextState.contextUsage().compacting()
+            && b3.nextState.contextUsage().contextTokens() == 12_000,
+            "run_end stops liveStreaming and clears stuck compacting flag");
+
+        // 4. PatchBlocks-triggered adoptSessionId also preserves contextUsage
+        ChatState init2 = ChatState.initial(11L, "", "")
+            .withContextUsage(new ContextUsageState(35_000, 128_000, 100_000, false));
+        Store<ChatState> store2 = new Store<>(init2);
+        List<RecordedBatch> batches2 = new ArrayList<>();
+        ChatFrameBatcher batcher2 = new ChatFrameBatcher(store2, scheduler, (gen, next, adopted, refresh, agents) ->
+            batches2.add(new RecordedBatch(gen, next, adopted, refresh, agents))
+        );
+        batcher2.reset(11L);
+        batcher2.enqueue(11L, new NativeStreamEvent.PatchBlocks(
+            "sess-pb", "run-11", "live:pb", 1, 0, 0,
+            List.of(para("pb1", "live:pb", "hello"))
+        ));
+        scheduler.runScheduledFrame();
+        check(batches2.size() == 1 && "sess-pb".equals(batches2.get(0).adoptedSessionId),
+            "PatchBlocks adopted sessionId");
+        check(batches2.get(0).nextState.contextUsage().equals(new ContextUsageState(35_000, 128_000, 100_000, false)),
+            "PatchBlocks-triggered adoptSessionId preserves contextUsage");
+    }
+}

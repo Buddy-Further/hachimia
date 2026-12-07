@@ -41,7 +41,7 @@ import java.util.concurrent.CountDownLatch;
  */
 public class MainActivity extends Activity {
 
-    static final String ACTION_APPLY_DEVKIT = "ha.chi.mia.APPLY_DEVKIT";
+    static final String ACTION_APPLY_DEVKIT = AppConfig.APP_PKG + ".APPLY_DEVKIT";
     // 内部动作的口令：MainActivity 是导出的（启动器、分享要用），别的应用也能发这些 action 让我们去下 650MB 工具包、
     // 重装 APK（审查 v0.5.5 Android-M2）。我们自己发的 Intent / PendingIntent 都带上这个口令，对不上的一律不理。
     // 口令不再明文落盘（0.6.10 审计 200-1-06）：由 Android Keystore 里不可导出的 HMAC 密钥派生，跨进程重启 / 应用更新都不变
@@ -95,21 +95,22 @@ public class MainActivity extends Activity {
         String k = i.getStringExtra(IK);
         return k != null && java.security.MessageDigest.isEqual(k.getBytes(), intentKey(this).getBytes());
     }
-    static final String ACTION_UPDATE = "ha.chi.mia.UPDATE";
+    static final String ACTION_UPDATE = AppConfig.APP_PKG + ".UPDATE";
     /** 设置页「恢复初始设置」：网关只能请求弹框（Priv 的 factory_reset），执行要用户在这里点 */
-    static final String ACTION_FACTORY_RESET = "ha.chi.mia.FACTORY_RESET";
-    static final String ACTION_SHIZUKU = "ha.chi.mia.SHIZUKU";
-    static final String ACTION_A11Y_OK = "ha.chi.mia.A11Y_OK";
-    static final String ACTION_PRIV_OK = "ha.chi.mia.PRIV_OK";
-    static final String ACTION_CONSENT = "ha.chi.mia.CONSENT";
+    static final String ACTION_FACTORY_RESET = AppConfig.APP_PKG + ".FACTORY_RESET";
+    static final String ACTION_SHIZUKU = AppConfig.APP_PKG + ".SHIZUKU";
+    static final String ACTION_A11Y_OK = AppConfig.APP_PKG + ".A11Y_OK";
+    static final String ACTION_PRIV_OK = AppConfig.APP_PKG + ".PRIV_OK";
+    static final String ACTION_CONSENT = AppConfig.APP_PKG + ".CONSENT";
     /** 配对通知的 fullScreenIntent：只为让通知常驻顶部，真被拉起（锁屏时）也什么都不做 */
-    static final String ACTION_SHIZUKU_NOOP = "ha.chi.mia.SHIZUKU_NOOP";
+    static final String ACTION_SHIZUKU_NOOP = AppConfig.APP_PKG + ".SHIZUKU_NOOP";
     /** 主界面（聊天）在前台吗：通知只在用户没盯着聊天时发 */
     static volatile boolean visible;
     /** 本应用有界面在前台吗（主界面或独立浏览器）：静默更新、读剪贴板这类按「用户在不在用本应用」判断（11-04 报告 A4） */
     static boolean appForeground() { return visible || BrowserActivity.visible; }
 
     private Env env;
+    private ha.chi.mia.ui.shell.NativeWorkspaceShell p0Shell;
     private volatile boolean booted;
     private Intent pending;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -159,6 +160,15 @@ public class MainActivity extends Activity {
         // 启动画面结束就直接拿掉，不做淡出：淡出那半秒它压在安装页上，深浅不一致时就是一块颜色不对的区域
         if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setOnExitAnimationListener(v -> v.remove());
         syncSplash();
+        guardServiceWorkers();
+        if (AppConfig.BRIDGE_ONLY) {
+            p0Shell = new ha.chi.mia.ui.shell.NativeWorkspaceShell(this);
+            setContentView(p0Shell);
+            applyBars(uiDark());
+            getWindow().setBackgroundDrawable(null);
+            booted = true;
+            return;
+        }
         env = new Env(this);
         buildSetupUi(env.devkitReady() && !secondaryUser(this));
         fold = new Fold(this, f -> pushFold());
@@ -175,6 +185,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (p0Shell != null) { p0Shell.destroy(); p0Shell = null; }
         if (fold != null) fold.stop();
         // 放掉这一个界面占着的东西（审查 #105 06-008）：窗格的 500ms 轮询、两个 WebView、网页的选文件回调、
         // 静态回调里捕获的本界面（新界面 showWeb 时会换成它自己的，这里只清还指着自己的）
@@ -226,6 +237,7 @@ public class MainActivity extends Activity {
     }
 
     private void boot() {
+        if (AppConfig.BRIDGE_ONLY) return;
         if (secondaryUser(this)) {
             say(Tr.t("✗ hachimia 只能装在手机的主空间里。"));
             say(Tr.t("分身、第二空间、安全文件夹、工作资料里的应用目录路径不同，开发工具包跑不起来（Termux 也有同样的限制）。请卸载这里的 hachimia，在主空间安装。"));
@@ -384,24 +396,25 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() { super.onResume(); visible = true; applyLandBars(); Battery.foreground(true); FrameRate.apply(this);
         // 在后台从常驻通知点了「停止」、界面还活着：回来时把网关服务拉起来（审查 #105 06-007）。以前只有 boot 起服务，回来只能对着连不上的页面
-        if (booted && !GatewayService.serviceUp()) GatewayService.start(this);
+        if (!AppConfig.BRIDGE_ONLY && booted && !GatewayService.serviceUp()) GatewayService.start(this);
+        if (p0Shell != null) p0Shell.onHostResume();
         Consent.runNext(this);   // 上次排着的锁屏签名（界面当时正在关、没问成）
         ui.removeCallbacks(fpsBeat); ui.postDelayed(fpsBeat, 30000);
         if (pane != null) pane.resume();
         pushWall();
         getSystemService(android.app.NotificationManager.class).cancel(41);    // Priv.toFront 的「点此回来」
-        Notify.get(this).onForeground(); }                                    // 确认卡就在眼前，通知撤掉
+        if (!AppConfig.BRIDGE_ONLY) Notify.get(this).onForeground(); }         // 确认卡就在眼前，通知撤掉
     @Override protected void onPause() { ui.removeCallbacks(fpsBeat); Battery.foreground(false); super.onPause();
         if (pane != null) pane.pause();
         // 分屏 / 自由窗口里换个窗口点一下也会走到 onPause，可聊天还看得见：不算到后台，也不补发通知
         // （0.6.10 审计 200-13-07）。真正看不见了由 onStop 收尾。
-        if (!isInMultiWindowMode()) { visible = false; Notify.get(this).onBackground(); } }
+        if (!isInMultiWindowMode()) { visible = false; if (!AppConfig.BRIDGE_ONLY) Notify.get(this).onBackground(); } }
     @Override protected void onStop() {
         super.onStop();
         // 分屏里被整个切走 / 熄屏时 onPause 没记过账，这里补上；转屏重建不算到后台
         boolean was = visible;
         visible = false;
-        if (was && !isChangingConfigurations()) Notify.get(this).onBackground(); }   // 还有没答的确认：现在补发通知
+        if (was && !isChangingConfigurations() && !AppConfig.BRIDGE_ONLY) Notify.get(this).onBackground(); }   // 还有没答的确认：现在补发通知
 
     // ── 外观：界面（theme.js）定浅 / 深，系统夜间模式只有原生层知道 ──
     private boolean systemNight() {
@@ -418,7 +431,7 @@ public class MainActivity extends Activity {
         try { getSplashScreen().setSplashScreenTheme(id); } catch (Exception ignored) {}
     }
     /** 状态栏 / 导航栏跟着界面换色；浅色时图标改深色 */
-    private void applyBars(boolean dark) {
+    void applyBars(boolean dark) {
         android.view.Window w = getWindow();
         int bg = BrowserPane.pal(this, dark, "bg");
         // 状态栏保持透明（见 edgeToEdge），只换图标深浅；安卓 11+ 导航栏也透明，页面底色透上来
@@ -451,6 +464,7 @@ public class MainActivity extends Activity {
     @Override public void onMultiWindowModeChanged(boolean on, android.content.res.Configuration cfg) {
         super.onMultiWindowModeChanged(on, cfg);
         applyLandBars();
+        FrameRate.apply(this);
     }
     /** 壁纸主色（安卓 12+ 的动态取色，系统 system_accent1_500）；更早的系统没有，返回空串。
      *  按名字查资源：编译用的 SDK 不一定认得 android.R.color.system_accent1_500 这个常量 */
@@ -475,7 +489,9 @@ public class MainActivity extends Activity {
     @Override public void onConfigurationChanged(android.content.res.Configuration cfg) {
         super.onConfigurationChanged(cfg);
         applyLandBars();
+        FrameRate.apply(this);
         pushWall();
+        if (p0Shell != null) p0Shell.onHostConfigChanged();
         if (web != null) web.evaluateJavascript(guarded("Theme.system", "window.Theme&&Theme.system(" + systemNight() + ")"), null);
     }
 
@@ -641,7 +657,7 @@ public class MainActivity extends Activity {
         String a = i == null ? null : i.getAction();
         if (a == null) return;
         if (Intent.ACTION_SEND.equals(a) || Intent.ACTION_SEND_MULTIPLE.equals(a)) { receiveShare(i); return; }
-        if (a.startsWith("ha.chi.mia.") && !fromUs(i)) { android.util.Log.w("hachimia", "忽略外来的内部动作 " + a); return; }
+        if ((a.startsWith(AppConfig.APP_PKG + ".") || a.startsWith(AppConfig.MAIN_PKG + ".")) && !fromUs(i)) { android.util.Log.w("hachimia", "忽略外来的内部动作 " + a); return; }
         if (ACTION_APPLY_DEVKIT.equals(a) || ACTION_UPDATE.equals(a) && "devkit".equals(i.getStringExtra("item"))) applyDevkitUi();
         else if (ACTION_UPDATE.equals(a)) {
             // 通知点进来的安装请求没接住（文件没了、状态对不上）：至少给一句提示，不再静默返回（#123-2）
@@ -727,6 +743,7 @@ public class MainActivity extends Activity {
         }
     }
     private void shareDone(String path, boolean drop) {
+        if (AppConfig.BRIDGE_ONLY || env == null) return;
         if (path == null) return;
         synchronized (SHARE_LOCK) {
             SharedPreferences sp = getSharedPreferences("share", MODE_PRIVATE);
@@ -744,6 +761,7 @@ public class MainActivity extends Activity {
     }
 
     private void copyShares(java.util.ArrayList<android.net.Uri> uris, String text) {
+        if (AppConfig.BRIDGE_ONLY || env == null) return;
         new Thread(() -> {
           try {
             java.io.File dir = new java.io.File(env.workspace(), "uploads");
@@ -884,6 +902,7 @@ public class MainActivity extends Activity {
      *  每次选择器带一个批次号（BUG-A06）：拷完时用户可能已经又开了一次选择器，光看「当前选择器」会把这一批记到新草稿上 */
     /** big=false：不是因为大才走这里（界面重建后回调没了），别提示「文件较大」 */
     private void attachBig(java.util.List<Uri> list, boolean big, long pick) {
+        if (AppConfig.BRIDGE_ONLY) return;
         final String id = pick > 0 ? String.valueOf(pick) : "";
         new Thread(() -> {
             try {
@@ -2256,7 +2275,7 @@ public class MainActivity extends Activity {
     private volatile boolean recovering;
     private final long[] recoverAt = new long[3];   // 最近三次自动重新载入的时刻
     private void recoverGateway(boolean reload) {
-        if (!booted || isFinishing()) return;
+        if (AppConfig.BRIDGE_ONLY || !booted || isFinishing()) return;
         if (!GatewayService.serviceUp()) { android.util.Log.i("hachimia", "界面要用网关，服务不在：拉起来"); GatewayService.start(this); }
         if (!reload || recovering) return;
         // 网关答话、页面却还是取不到（资源缺了、对不上 HMAC）：别一秒一次地重载下去，一分钟最多三次，之后停在等待页
@@ -2305,10 +2324,12 @@ public class MainActivity extends Activity {
      *  即便调用线程恰好有 Looper，同线程立刻 latch.await 也会堵死回调派发。
      *  因此非主线程统一投递到主线程 Looper 调用 setCookie(..., callback) 并等待内存写入完成。 */
     private static void writeGatewayCookie(Handler main, String v) {
-        final String mainUrl = "http://" + Env.HOST + ":" + Env.PORT;
-        final String oldUrl = "http://" + ("127.0.0.1".equals(Env.HOST) ? "127.0.0.2" : "127.0.0.1") + ":" + Env.PORT;
-        final String mainCookie = "cc_t_" + Env.PORT + "=" + v + "; Path=/; HttpOnly; SameSite=Strict";
-        final String oldCookie = "cc_t_" + Env.PORT + "=; Path=/; Max-Age=0";
+        final String h = Env.host();
+        final int p = Env.port();
+        final String mainUrl = "http://" + h + ":" + p;
+        final String oldUrl = "http://" + ("127.0.0.1".equals(h) ? "127.0.0.2" : "127.0.0.1") + ":" + p;
+        final String mainCookie = "cc_t_" + p + "=" + v + "; Path=/; HttpOnly; SameSite=Strict";
+        final String oldCookie = "cc_t_" + p + "=; Path=/; Max-Age=0";
         if (Looper.myLooper() == Looper.getMainLooper()) {
             try {
                 android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
@@ -2393,7 +2414,7 @@ public class MainActivity extends Activity {
         String why = GatewayService.gwBlocked;
         String html = "<meta name=viewport content=\"width=device-width\"><body style=\"font:16px/1.6 sans-serif;padding:32px;background:"
             + css(BrowserPane.pal(this, dark, "bg")) + ";color:" + css(BrowserPane.pal(this, dark, "fg")) + "\">"
-            + android.text.TextUtils.htmlEncode(why != null ? why : Tr.f("端口 {0} 被别的应用占着，网关起不来。重启手机，或卸载最近装的可疑应用", Env.PORT)).replace("\n", "<br>")
+            + android.text.TextUtils.htmlEncode(why != null ? why : Tr.f("端口 {0} 被别的应用占着，网关起不来。重启手机，或卸载最近装的可疑应用", Env.port())).replace("\n", "<br>")
             + rescueLinks(dark ? "#8fb4ff" : "#2a5db0") + "</body>";
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
         squatShown = true;
@@ -2430,7 +2451,7 @@ public class MainActivity extends Activity {
         guard(d, android.content.DialogInterface.BUTTON_POSITIVE);
     }
     private void doFactoryReset(boolean keys) {
-        if (resetting) return;
+        if (AppConfig.BRIDGE_ONLY || resetting) return;
         resetting = true;
         say(Tr.t("正在恢复初始设置…"));
         android.widget.Toast.makeText(this, Tr.t("正在恢复初始设置…"), android.widget.Toast.LENGTH_SHORT).show();
@@ -2441,7 +2462,7 @@ public class MainActivity extends Activity {
             catch (Exception e) { android.util.Log.e("hachimia-reset", "恢复初始设置失败", e); msg = Tr.t("恢复初始设置失败：") + e.getMessage(); }
             say(msg);
             final String m = msg;
-            if (!GatewayService.serviceUp()) GatewayService.start(this);
+            if (!AppConfig.BRIDGE_ONLY && !GatewayService.serviceUp()) GatewayService.start(this);
             try { waitGateway(false); } catch (InterruptedException ignored) {}
             ui.post(() -> {
                 resetting = false;
@@ -2668,6 +2689,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (p0Shell != null && p0Shell.onActivityResult(req, res, data)) return;
         if (req == 9) { if (pane != null) pane.onResult(res, data); return; }
         if (req == REQ_DEVKIT) {
             Uri u = res == RESULT_OK && data != null ? data.getData() : null;
@@ -2692,6 +2714,12 @@ public class MainActivity extends Activity {
             if (res != RESULT_OK || f == null) { if (f != null) f.delete(); if (cb != null) cb.onReceiveValue(null); return; }
             new Thread(() -> {
                 boolean ok = Camera.shrink(f);
+                String bridgeUploaded = null;
+                if (ok && cb == null && AppConfig.BRIDGE_ONLY) {
+                    try { bridgeUploaded = NativeHostBridge.uploadFileViaGateway(f); } catch (Exception ignored) {}
+                    f.delete();
+                }
+                final String uploadedPath = bridgeUploaded;
                 ui.post(() -> {
                     if (!ok) {
                         f.delete();
@@ -2701,6 +2729,10 @@ public class MainActivity extends Activity {
                     }
                     if (cb != null) {
                         try { cb.onReceiveValue(new Uri[]{Share.uriFor(this, f)}); } catch (Exception e) { cb.onReceiveValue(null); }
+                        return;
+                    }
+                    if (AppConfig.BRIDGE_ONLY) {
+                        if (uploadedPath != null) toPage("ccapp-attach", uploadedPath);
                         return;
                     }
                     File dir = new File(env.workspace(), "uploads");
@@ -2788,7 +2820,7 @@ public class MainActivity extends Activity {
     /** 是不是界面专用地址（Env.HOST：默认 127.0.0.2，个别设备回退 127.0.0.1，见 Env.checkHost）：
      *  各种写法（2130706434、0x7f000002、127.2、[0:0:0:0:0:ffff:127.0.0.2] …）浏览器都会规范成它，一并认 */
     static boolean isUiHost(String h) {
-        boolean one = "127.0.0.1".equals(Env.HOST);
+        boolean one = "127.0.0.1".equals(Env.host());
         return isMappedOrIpv4(h, one ? 0x7f000001L : 0x7f000002L);
     }
     /** 老界面专用地址 127.0.0.2（各种写法，含 IPv4-mapped IPv6 全写/缩写）。内置浏览器（BrowserPane）的拦截锚在这里，不跟 Env.HOST 的回退走：
@@ -2831,7 +2863,7 @@ public class MainActivity extends Activity {
         if (url == null) return false;
         try {
             Uri u = Uri.parse(url.trim());
-            return "http".equalsIgnoreCase(u.getScheme()) && Env.HOST.equals(u.getHost()) && u.getPort() == Env.PORT && u.getUserInfo() == null;
+            return "http".equalsIgnoreCase(u.getScheme()) && Env.host().equals(u.getHost()) && u.getPort() == Env.port() && u.getUserInfo() == null;
         } catch (Exception e) { return false; }
     }
 
@@ -2944,7 +2976,7 @@ public class MainActivity extends Activity {
                 || (v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0xffff && ((v6[6] >>> 8) == 127 || (v6[6] == 0 && v6[7] == 0)))
             );
             boolean local = isLoopbackHost(h) || hNoDot.endsWith(".localhost") || v6Local || loopbackV4(h);
-            return local && u.getPort() == Env.PORT;
+            return local && (u.getPort() == Env.port() || u.getPort() == 9793);
         } catch (Exception e) { return true; }
     }
 
@@ -2991,6 +3023,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (p0Shell != null) { if (!p0Shell.onBackPressed()) moveTaskToBack(true); return; }
         if (web == null) { moveTaskToBack(true); return; }
         // 先让页面关最上层的浮层（侧栏 / 查看器 / 终端 / 弹窗…，见 app.js __ccBack），都没开才退
         web.evaluateJavascript(guarded("__ccBack", "window.__ccBack?__ccBack():false"), v -> {

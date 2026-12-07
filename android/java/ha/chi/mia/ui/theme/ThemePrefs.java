@@ -1,0 +1,119 @@
+package ha.chi.mia.ui.theme;
+
+import android.content.Context;
+
+import ha.chi.mia.NativeHostBridge;
+
+import java.util.Map;
+
+/**
+ * `"ui"` SharedPreferences 读写与旧主题迁移（纯 JVM 辅助方法零 Stub! 调用）。
+ */
+public final class ThemePrefs {
+    public static final String KEY_SKIN = "skin";
+    public static final String KEY_THEME = "theme";
+    public static final String KEY_READFONT = "readfont";
+    public static final String KEY_FS = "fs";
+    public static final String KEY_PAL_LIGHT = "pal_light";
+    public static final String KEY_PAL_DARK = "pal_dark";
+
+    public static final String SKIN_SHISE = "shise";
+    public static final String SKIN_NATIVE = "native";
+    public static final String SKIN_QIUSUO = "qiusuo";
+    public static final String SKIN_ZHUYUE = "zhuyue";
+    public static final String SKIN_GOUCHENG = "goucheng";
+
+    public final String skin;
+    public final String mode;
+    public final String readfont;
+    public final String fs;
+    public final String palLight;
+    public final String palDark;
+
+    public ThemePrefs(String skin, String mode, String readfont, String fs, String palLight, String palDark) {
+        this.skin = normalizeSkin(skin);
+        this.mode = normalizeMode(mode);
+        this.readfont = "serif".equals(readfont) ? "serif" : "sans";
+        this.fs = normalizeFs(fs);
+        this.palLight = palLight == null ? "" : palLight;
+        this.palDark = palDark == null ? "" : palDark;
+    }
+
+    public static String migrateLegacyPreset(String legacy) {
+        if (legacy == null) return SKIN_SHISE;
+        return switch (legacy) {
+            case "PAPER" -> SKIN_NATIVE;
+            case "MONET" -> SKIN_SHISE;
+            case "MINIMAL" -> SKIN_QIUSUO;
+            case SKIN_SHISE, SKIN_NATIVE, SKIN_QIUSUO, SKIN_ZHUYUE, SKIN_GOUCHENG -> legacy;
+            default -> SKIN_SHISE;
+        };
+    }
+
+    public static float fontScaleForKey(String fs) {
+        if (fs == null) return 1.0f;
+        return switch (fs) {
+            case "s" -> 13.0f / 14.5f;
+            case "l" -> 16.0f / 14.5f;
+            case "xl" -> 17.5f / 14.5f;
+            default -> 1.0f;
+        };
+    }
+
+    public static boolean useSerifForKey(String readfont) {
+        return "serif".equals(readfont);
+    }
+
+    public static ThemePrefs read(Context ctx) {
+        Map<String, String> m = NativeHostBridge.readUiPrefs(ctx);
+        return new ThemePrefs(
+            m.get(KEY_SKIN),
+            m.get(KEY_THEME),
+            m.get(KEY_READFONT),
+            m.get(KEY_FS),
+            m.get(KEY_PAL_LIGHT),
+            m.get(KEY_PAL_DARK)
+        );
+    }
+
+    public static void saveSkin(Context ctx, String skin) {
+        NativeHostBridge.writeUiPref(ctx, KEY_SKIN, normalizeSkin(skin));
+    }
+
+    public static void saveMode(Context ctx, String mode) {
+        NativeHostBridge.writeUiPref(ctx, KEY_THEME, normalizeMode(mode));
+    }
+
+    public static void saveReadFont(Context ctx, String readfont) {
+        NativeHostBridge.writeUiPref(ctx, KEY_READFONT, "serif".equals(readfont) ? "serif" : "sans");
+    }
+
+    public static void saveFontSize(Context ctx, String fs) {
+        NativeHostBridge.writeUiPref(ctx, KEY_FS, normalizeFs(fs));
+    }
+
+    public static void syncShisePalettes(Context ctx, String light8, String dark8) {
+        if (isPal8(light8)) NativeHostBridge.writeUiPref(ctx, KEY_PAL_LIGHT, light8);
+        if (isPal8(dark8)) NativeHostBridge.writeUiPref(ctx, KEY_PAL_DARK, dark8);
+    }
+
+    private static boolean isPal8(String v) {
+        return v != null && v.matches("#[0-9a-f]{6}(,#[0-9a-f]{6}){7}");
+    }
+
+    private static String normalizeSkin(String s) {
+        if (s == null) return SKIN_SHISE;
+        return switch (s) {
+            case SKIN_SHISE, SKIN_NATIVE, SKIN_QIUSUO, SKIN_ZHUYUE, SKIN_GOUCHENG -> s;
+            default -> migrateLegacyPreset(s);
+        };
+    }
+
+    private static String normalizeMode(String m) {
+        return "light".equals(m) || "dark".equals(m) ? m : "auto";
+    }
+
+    private static String normalizeFs(String f) {
+        return "s".equals(f) || "l".equals(f) || "xl".equals(f) ? f : "m";
+    }
+}

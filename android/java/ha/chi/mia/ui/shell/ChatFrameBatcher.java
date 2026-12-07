@@ -1,0 +1,175 @@
+package ha.chi.mia.ui.shell;
+
+import android.os.Handler;
+import android.view.Choreographer;
+
+import ha.chi.mia.ui.model.BlockReducer;
+import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.NativeStreamEvent;
+import ha.chi.mia.ui.store.Store;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * UI 线程 Choreographer 按帧合批 SSE 增量归约器（144Hz 零冗余重排）：
+ * - 后台线程仅入队并合并调度一次帧回调；
+ * - 帧回调在单次 Store.dispatch 内按 FIFO 顺序连续归约同一帧内全部增量事件；
+ * - 通过可注入 FrameScheduler 实现纯 JVM 零 Stub! 单元测试。
+ */
+public final class ChatFrameBatcher {
+    public interface FrameScheduler {
+        void schedule(Runnable frameTask);
+        void cancel();
+    }
+
+    public interface BatchListener {
+        void onBatchApplied(long viewGen, ChatState nextState, String adoptedSessionId, boolean needsRefresh, boolean needsAgents);
+    }
+
+    private record QueuedEvent(long viewGen, NativeStreamEvent event) {}
+
+    private final Store<ChatState> store;
+    private final FrameScheduler scheduler;
+    private final BatchListener listener;
+    private final ArrayDeque<QueuedEvent> queue = new ArrayDeque<>();
+    private final AtomicBoolean scheduled = new AtomicBoolean(false);
+    private volatile long activeViewGen;
+
+    public ChatFrameBatcher(Store<ChatState> store, Handler ui, BatchListener listener) {
+        this(store, new DefaultFrameScheduler(Objects.requireNonNull(ui, "ui handler")), listener);
+    }
+    public ChatFrameBatcher(Store<ChatState> store, FrameScheduler scheduler) { this(store, scheduler, null); }
+    public ChatFrameBatcher(Store<ChatState> store, FrameScheduler scheduler, BatchListener listener) {
+        this.store = Objects.requireNonNull(store, "store");
+        this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+        this.listener = listener;
+    }
+
+    public void reset(long nextViewGen) {
+        synchronized (queue) { activeViewGen = nextViewGen; queue.clear(); scheduled.set(false); }
+        scheduler.cancel();
+    }
+
+    public void enqueue(long viewGen, NativeStreamEvent event) {
+        if (event == null) return;
+        boolean needSchedule = false;
+        synchronized (queue) {
+            if (viewGen != activeViewGen) return;
+            queue.addLast(new QueuedEvent(viewGen, event));
+            needSchedule = scheduled.compareAndSet(false, true);
+        }
+        if (needSchedule) scheduler.schedule(this::flushFrame);
+    }
+
+    public int pendingCount() { synchronized (queue) { return queue.size(); } }
+
+    public void flushFrame() {
+        final List<NativeStreamEvent> batch;
+        final long gen;
+        synchronized (queue) {
+            scheduled.set(false);
+            gen = activeViewGen;
+            if (queue.isEmpty()) return;
+            batch = new ArrayList<>(queue.size());
+            while (!queue.isEmpty()) {
+                QueuedEvent qe = queue.pollFirst();
+                if (qe != null && qe.viewGen() == gen) batch.add(qe.event());
+            }
+        }
+        if (batch.isEmpty()) return;
+
+        final String[] adoptedSid = { null };
+        final boolean[] flags = new boolean[2]; // [0]=needsRefresh, [1]=needsAgents
+        ChatState next = store.dispatch(s -> {
+            if (s.viewGen() != gen) return s;
+            adoptedSid[0] = null;
+            flags[0] = false;
+            flags[1] = false;
+            ChatState cur = s;
+            for (NativeStreamEvent ev : batch) {
+                if (ev instanceof NativeStreamEvent.ResetLive rl) {
+                    cur = cur.withDocument(BlockReducer.applyEvent(cur.toDocument(), rl), cur.liveStreaming());
+                    if (!cur.sessionId().isEmpty()) flags[0] = true;
+                } else if (ev instanceof NativeStreamEvent.PatchBlocks pb) {
+                    if (cur.sessionId().isEmpty() && !pb.sessionId().isEmpty()) {
+                        cur = adoptSessionId(cur, pb.sessionId());
+                        adoptedSid[0] = pb.sessionId();
+                    }
+                    cur = cur.withDocument(BlockReducer.applyEvent(cur.toDocument(), pb, cur.droppedFromBottom()), true);
+                } else if (ev instanceof NativeStreamEvent.UpdateBlock ub) {
+                    cur = cur.withDocument(BlockReducer.applyEvent(cur.toDocument(), ub), cur.liveStreaming());
+                } else if (ev instanceof NativeStreamEvent.ResetMsg rm) {
+                    cur = cur.withDocument(BlockReducer.applyEvent(cur.toDocument(), rm, cur.droppedFromBottom()), cur.liveStreaming());
+                } else if (ev instanceof NativeStreamEvent.RunLifecycle rl) {
+                    if (cur.sessionId().isEmpty() && !rl.sessionId().isEmpty()) {
+                        cur = adoptSessionId(cur, rl.sessionId());
+                        adoptedSid[0] = rl.sessionId();
+                    }
+                    boolean live = "run_start".equals(rl.kind());
+                    cur = cur.withDocument(cur.toDocument(), live);
+                    if (!live && cur.contextUsage().compacting()) {
+                        cur = cur.withContextUsage(cur.contextUsage().withCompacting(false));
+                    }
+                    if (!live && !cur.sessionId().isEmpty()) flags[1] = true;
+                } else if (ev instanceof NativeStreamEvent.Usage u) {
+                    cur = cur.withContextUsage(cur.contextUsage().withUsageEvent(u.contextTokens(), u.contextWindow()));
+                } else if (ev instanceof NativeStreamEvent.Compacted c) {
+                    cur = cur.withContextUsage(cur.contextUsage().withCompacted(c.postTokens()));
+                } else if (ev instanceof NativeStreamEvent.Compacting) {
+                    cur = cur.withContextUsage(cur.contextUsage().withCompacting(true));
+                } else if (ev instanceof NativeStreamEvent.SessionMeta sm) {
+                    if (!cur.sessionId().isEmpty() && cur.sessionId().equals(sm.sessionId()) && !sm.title().isEmpty()) {
+                        cur = cur.withTitle(sm.title());
+                    }
+                } else if (ev instanceof NativeStreamEvent.SessionGone sg) {
+                    if (!cur.sessionId().isEmpty() && cur.sessionId().equals(sg.sessionId())) {
+                        cur = cur.withError("该会话已被移入回收站");
+                    }
+                }
+            }
+            return cur;
+        });
+        if (listener != null && next.viewGen() == gen) {
+            listener.onBatchApplied(gen, next, adoptedSid[0], flags[0], flags[1]);
+        }
+    }
+
+    static ChatState adoptSessionId(ChatState s, String sid) {
+        return new ChatState(s.viewGen(), sid, s.title(), s.cwd(), s.schemaEpoch(), s.blocks(), s.pages(),
+            s.toolResults(), s.oldestCursor(), s.hasMoreOlder(), s.loadingInitial(), s.loadingOlder(),
+            s.liveStreaming(), s.sseConnected(), s.error(), s.expandedToolIds(),
+            s.blocksSeq(), s.prependSeq(), s.droppedFromBottom(), s.contextUsage());
+    }
+
+    private static final class DefaultFrameScheduler implements FrameScheduler {
+        private final Handler ui;
+        private final AtomicLong token = new AtomicLong();
+        private Choreographer choreographer;
+        private Choreographer.FrameCallback pendingCb;
+
+        DefaultFrameScheduler(Handler ui) { this.ui = ui; }
+
+        @Override public void schedule(Runnable frameTask) {
+            final long myToken = token.incrementAndGet();
+            ui.post(() -> {
+                if (myToken != token.get()) return;
+                if (choreographer == null) choreographer = Choreographer.getInstance();
+                if (pendingCb != null) choreographer.removeFrameCallback(pendingCb);
+                pendingCb = nanos -> { pendingCb = null; if (myToken == token.get()) frameTask.run(); };
+                choreographer.postFrameCallback(pendingCb);
+            });
+        }
+
+        @Override public void cancel() {
+            token.incrementAndGet();
+            ui.post(() -> {
+                if (choreographer != null && pendingCb != null) { choreographer.removeFrameCallback(pendingCb); pendingCb = null; }
+            });
+        }
+    }
+}

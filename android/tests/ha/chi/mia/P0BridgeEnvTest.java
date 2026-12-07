@@ -1,0 +1,62 @@
+package ha.chi.mia;
+
+/**
+ * P0 桥接隔离与包名参数化纯逻辑回归（零 aapt2）：
+ * 验证 AppConfig 参数化常量、Env.port()/host() 非内联访问、正式包 applyBridge 忽略保护及双端口封锁。
+ */
+public final class P0BridgeEnvTest {
+    private static int fail = 0;
+
+    private static void check(String name, boolean ok) {
+        if (!ok) {
+            fail++;
+            System.out.println("FAIL " + name);
+        }
+    }
+
+    private static void eq(String name, Object got, Object want) {
+        boolean ok = want == null ? got == null : want.equals(got);
+        if (!ok) {
+            fail++;
+            System.out.println("FAIL " + name + ": got=" + got + " want=" + want);
+        }
+    }
+
+    public static void main(String[] args) {
+        // 1. 包名参数化常量一致（纯 JVM 回归使用正式包桩 ha.chi.mia）
+        eq("Docs.AUTH parameterized", Docs.AUTH, AppConfig.APP_PKG + ".docs");
+        eq("Share.AUTH parameterized", Share.AUTH, AppConfig.APP_PKG + ".share");
+        eq("Events.ACTION_INSTALLED", Events.ACTION_INSTALLED, AppConfig.APP_PKG + ".INSTALLED");
+        eq("Events.ACTION_PAIR", Events.ACTION_PAIR, AppConfig.APP_PKG + ".PAIR");
+        eq("GatewayService.ACTION_STOP", GatewayService.ACTION_STOP, AppConfig.APP_PKG + ".STOP");
+        eq("GatewayService.ACTION_BOOT", GatewayService.ACTION_BOOT, AppConfig.APP_PKG + ".BOOT");
+        eq("GatewayService.ACTION_ALARM", GatewayService.ACTION_ALARM, AppConfig.APP_PKG + ".ALARM");
+        eq("Notify.ACTION_DENY", Notify.ACTION_DENY, AppConfig.APP_PKG + ".PERM_DENY");
+        eq("Notify.ACTION_OPEN", Notify.ACTION_OPEN, AppConfig.APP_PKG + ".OPEN_SESSION");
+        eq("SchedAlarm.ACTION", SchedAlarm.ACTION, AppConfig.APP_PKG + ".SCHED_ALARM");
+        eq("Usb.ACTION", Usb.ACTION, AppConfig.APP_PKG + ".USB_PERMISSION");
+        eq("MainActivity.ACTION_APPLY_DEVKIT", MainActivity.ACTION_APPLY_DEVKIT, AppConfig.APP_PKG + ".APPLY_DEVKIT");
+
+        // 2. Env.port() / Env.host() 在非 BRIDGE_ONLY 下不受 applyBridge 覆盖（安全防线）
+        eq("Env.port default", Env.port(), AppConfig.PORT);
+        eq("Env.host default", Env.host(), Env.HOST);
+        Env.applyBridge("127.0.0.1", 9999, "badtok", "badkey", "/tmp/bad");
+        eq("Env.port ignores bridge in release", Env.port(), AppConfig.PORT);
+        eq("Env.host ignores bridge in release", Env.host(), Env.HOST);
+        eq("NativeHostBridge.gatewayPort", NativeHostBridge.gatewayPort(), AppConfig.PORT);
+        eq("NativeHostBridge.appPkg", NativeHostBridge.appPkg(), AppConfig.APP_PKG);
+        eq("NativeHostBridge.bridgeOnly", NativeHostBridge.bridgeOnly(), false);
+
+        // 3. Env 无 static final int PORT 编译期内联字段
+        boolean hasPortField = true;
+        try {
+            Env.class.getDeclaredField("PORT");
+        } catch (NoSuchFieldException e) {
+            hasPortField = false;
+        }
+        check("Env.PORT compile-time final field removed", !hasPortField);
+
+        if (fail > 0) System.exit(1);
+        System.out.println("PASS P0BridgeEnvTest");
+    }
+}

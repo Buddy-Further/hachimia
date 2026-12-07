@@ -12,6 +12,7 @@ import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { NAMES, findSessionFile, peekSession, sessionPresence } from "./sessions.mjs";
 import { SID_RE, listTrash } from "./sessionops.mjs";
 import { findLineOffset, transcriptItems } from "./transcript.mjs";
+import { publish } from "./bus.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-bookmarks.json");
 const PER_SESSION = 50, TOTAL = 2000;
@@ -142,6 +143,7 @@ export async function routeBookmarks(req, res, u, p) {
     BM.push(item);
     if (BM.length > TOTAL) BM.splice(0, BM.length - TOTAL);
     if (!save()) { BM = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("书签没保存上：存储满了或没有权限") }); }
+    publish({ type: "bookmarks_changed", sessionId: sid, op: "add", id: item.id });
     return sendJson(res, 200, { ok: true, item: pub(item) });
   }
   if (req.method === "POST" && p === "/api/bookmarks/del") {
@@ -151,6 +153,7 @@ export async function routeBookmarks(req, res, u, p) {
     const before = BM, n = BM.length;
     BM = BM.filter((x) => !ids.has(x.id));
     if (BM.length !== n && !save()) { BM = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("书签没保存上：存储满了或没有权限") }); }
+    if (BM.length !== n) publish({ type: "bookmarks_changed", sessionId: null, op: "del", removed: n - BM.length });
     return sendJson(res, 200, { ok: true, removed: n - BM.length });
   }
   return NEXT;

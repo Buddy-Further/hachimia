@@ -1,0 +1,191 @@
+package ha.chi.mia.ui.net;
+
+import android.content.Context;
+import android.os.Bundle;
+import android.util.Log;
+
+import ha.chi.mia.NativeHostBridge;
+import ha.chi.mia.ui.model.JsonWriter;
+import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.model.SessionSummary;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+
+/**
+ * 开发期桥接与本机网关签名客户端：
+ * - 从主力包 ha.chi.mia 的 DevBridgeProvider 获取 {host, port, token, spawnKey, workspaceDir}
+ * - 独立在 ha.chi.nat 侧执行 proveGateway(true) 完成 /__proof 校验
+ * - 每次 /__proof 失败或遇到 401/403 自动重调 DevBridgeProvider 刷新凭据并重试一次（支持 GET/POST/DELETE/二进制上传）
+ */
+public final class DevBridgeClient {
+    private static final String TAG = "hachimia-dev-net";
+    private static final String METHOD_GET_CREDENTIALS = "getCredentials";
+    private static final String JSON_CT = "application/json; charset=utf-8";
+
+    public record FetchResult(boolean ok, int statusCode, String body, String endpoint, String error) {}
+
+    public record SessionsResult(boolean ok, SessionSummary.Page page, String endpoint, String error) {}
+
+    private DevBridgeClient() {}
+
+    /** 拉取最新桥接凭据并独立完成 /__proof 校验；成功返回 null，失败返回可读错误说明 */
+    public static synchronized String refreshAndProve(Context ctx) {
+        if (!NativeHostBridge.bridgeOnly()) {
+            return NativeHostBridge.proveGateway(true) ? null : "本地网关未就绪";
+        }
+        Bundle b;
+        try {
+            b = NativeHostBridge.callDevBridge(ctx.getApplicationContext(), METHOD_GET_CREDENTIALS);
+        } catch (SecurityException se) {
+            Log.w(TAG, "DevBridge 权限校验被拒: " + se.getMessage());
+            return "桥接门禁拒绝访问（请确认主力版与试验包使用同一把签名钥匙）";
+        } catch (IllegalArgumentException iae) {
+            Log.w(TAG, "找不到主力版调试桥: " + iae.getMessage());
+            return "未找到主力版调试桥（请先覆盖安装带调试桥的主力版 hachimia）";
+        } catch (Exception e) {
+            Log.w(TAG, "调用主力版调试桥异常", e);
+            return "连接主力版失败：" + e.getMessage();
+        }
+        if (b == null) {
+            return "主力版未返回桥接凭据（请先打开主力版 hachimia）";
+        }
+        boolean ready = b.getBoolean("ready", false);
+        String host = b.getString("host", "");
+        int port = b.getInt("port", 0);
+        String token = b.getString("token", "");
+        String spawnKey = b.getString("spawnKey", "");
+        String ws = b.getString("workspaceDir", "");
+        if (!ready || host.isEmpty() || port <= 0 || token.isEmpty() || spawnKey.isEmpty()) {
+            NativeHostBridge.clearBridge();
+            return "主力版 hachimia 网关尚未就绪，请先打开主力版等待启动完成";
+        }
+        NativeHostBridge.applyBridge(host, port, token, spawnKey, ws);
+        if (!NativeHostBridge.proveGateway(true)) {
+            return "已拿到主力凭据，但网关身份校验（/__proof）未通过，请稍后重试";
+        }
+        return null;
+    }
+
+    public static FetchResult getJsonWithAutoRefresh(Context ctx, String path) {
+        return requestWithAutoRefresh(ctx, "GET", path, null, null, 8000);
+    }
+
+    public static FetchResult postJsonWithAutoRefresh(Context ctx, String path, Map<String, Object> payload, int timeoutMs) {
+        byte[] bytes = JsonWriter.stringify(payload == null ? Map.of() : payload).getBytes(StandardCharsets.UTF_8);
+        return requestWithAutoRefresh(ctx, "POST", path, bytes, JSON_CT, timeoutMs);
+    }
+
+    public static FetchResult deleteWithAutoRefresh(Context ctx, String path) {
+        return requestWithAutoRefresh(ctx, "DELETE", path, null, null, 10000);
+    }
+
+    public static FetchResult postBytesWithAutoRefresh(Context ctx, String path, byte[] body, String contentType, int timeoutMs) {
+        return requestWithAutoRefresh(ctx, "POST", path, body == null ? new byte[0] : body,
+            contentType == null ? "application/octet-stream" : contentType, timeoutMs);
+    }
+
+    public static FetchResult requestWithAutoRefresh(
+        Context ctx,
+        String method,
+        String path,
+        byte[] body,
+        String contentType,
+        int readTimeoutMs
+    ) {
+        if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasGatewayCredentials()) {
+            String err = refreshAndProve(ctx);
+            if (err != null) return new FetchResult(false, 0, "", endpoint(), err);
+        }
+        FetchResult first = doRequest(method, path, body, contentType, readTimeoutMs);
+        if (first.ok()) return first;
+        boolean shouldRetry = NativeHostBridge.bridgeOnly()
+            && (first.statusCode() == 0 || first.statusCode() == 401 || first.statusCode() == 403);
+        if (!shouldRetry) return first;
+
+        Log.i(TAG, "网关凭据失效或重启（code=" + first.statusCode() + "），自动重刷 DevBridge 凭据");
+        String refreshErr = refreshAndProve(ctx);
+        if (refreshErr != null) {
+            return new FetchResult(false, first.statusCode(), "", endpoint(), refreshErr);
+        }
+        return doRequest(method, path, body, contentType, readTimeoutMs);
+    }
+
+    public static SessionsResult fetchSessions(Context ctx, int limit) {
+        int clamped = Math.max(50, Math.min(5000, limit));
+        FetchResult res = getJsonWithAutoRefresh(ctx, "/api/sessions?limit=" + clamped);
+        if (!res.ok()) {
+            return new SessionsResult(false, null, res.endpoint(), res.error());
+        }
+        try {
+            SessionSummary.Page page = SessionSummary.parsePage(res.body());
+            return new SessionsResult(true, page, res.endpoint(), null);
+        } catch (Exception e) {
+            Log.w(TAG, "解析 /api/sessions 失败", e);
+            return new SessionsResult(false, null, res.endpoint(), "解析会话列表失败：" + e.getMessage());
+        }
+    }
+
+    private static FetchResult doRequest(String method, String path, byte[] body, String contentType, int readTimeoutMs) {
+        HttpURLConnection conn = null;
+        try {
+            conn = NativeHostBridge.openGateway(method, path, body);
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(Math.max(3000, readTimeoutMs));
+            if (body != null) {
+                conn.setDoOutput(true);
+                if (contentType != null && !contentType.isEmpty()) {
+                    conn.setRequestProperty("Content-Type", contentType);
+                }
+                conn.setFixedLengthStreamingMode(body.length);
+                try (OutputStream out = conn.getOutputStream()) {
+                    out.write(body);
+                }
+            }
+            int code = conn.getResponseCode();
+            InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+            String resp = readUtf8(stream);
+            if (code >= 200 && code < 300) {
+                return new FetchResult(true, code, resp, endpoint(), null);
+            }
+            String errMsg = extractErrorMessage(resp, code);
+            return new FetchResult(false, code, resp, endpoint(), errMsg);
+        } catch (IOException e) {
+            return new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关失败" : e.getMessage());
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String extractErrorMessage(String body, int code) {
+        if (body != null && !body.isEmpty()) {
+            try {
+                Map<String, Object> m = MiniJson.asObj(MiniJson.parse(body));
+                String msg = MiniJson.str(m, "message", "");
+                if (!msg.isEmpty()) return msg;
+                String err = MiniJson.str(m, "error", "");
+                if (!err.isEmpty()) return err;
+            } catch (Exception ignored) { /* 非 JSON 错误体退回状态码 */ }
+        }
+        return "网关返回 HTTP " + code;
+    }
+
+    private static String readUtf8(InputStream in) throws IOException {
+        if (in == null) return "";
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        try (InputStream s = in) {
+            for (int n; (n = s.read(buf)) > 0; ) out.write(buf, 0, n);
+        }
+        return out.toString(StandardCharsets.UTF_8.name());
+    }
+
+    private static String endpoint() {
+        return NativeHostBridge.gatewayHost() + ":" + NativeHostBridge.gatewayPort();
+    }
+}

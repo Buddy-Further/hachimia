@@ -1,0 +1,130 @@
+package ha.chi.mia.ui.drawer;
+
+import android.content.Context;
+import android.view.ViewGroup;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.DiffUtil;
+import androidx.recyclerview.widget.ListAdapter;
+import androidx.recyclerview.widget.RecyclerView;
+
+import ha.chi.mia.ui.model.DrawerModels;
+import ha.chi.mia.ui.model.SessionSummary;
+import ha.chi.mia.ui.theme.NativeTheme;
+
+import java.util.List;
+
+/**
+ * 左栏抽屉高性能 RecyclerView 适配器（DiffUtil 增量差分，零 notifyDataSetChanged，行绑定委托 DrawerRowBinder）。
+ */
+final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHolder> {
+    interface RowListener {
+        void onToggleGroup(String groupKey);
+        void onClearMiscClicked();
+        void onSessionClicked(SessionSummary summary, boolean hasHit);
+        void onSessionMenuClicked(SessionSummary summary);
+        void onRestoreTrash(String id);
+        void onPurgeTrash(String id);
+        void onBookmarkClicked(DrawerModels.BookmarkItem item);
+        void onDeleteBookmark(String id);
+        void onLoadMoreClicked();
+    }
+
+    private static final int VT_GROUP = 1, VT_SESSION = 2, VT_TRASH = 3, VT_BM_GROUP = 4, VT_BM_ROW = 5, VT_FOOTER = 6;
+    private static final String PAYLOAD_ACTIVE = "active";
+
+    private static final DiffUtil.ItemCallback<DrawerRow> DIFF = new DiffUtil.ItemCallback<>() {
+        @Override public boolean areItemsTheSame(@NonNull DrawerRow a, @NonNull DrawerRow b) { return a.stableId().equals(b.stableId()); }
+        @Override public boolean areContentsTheSame(@NonNull DrawerRow a, @NonNull DrawerRow b) { return a.equals(b); }
+    };
+
+    private NativeTheme theme;
+    private final RowListener listener;
+    private final DrawerRowBinder rowBinder = new DrawerRowBinder();
+    private String activeSid;
+
+    DrawerListAdapter(NativeTheme theme, RowListener listener) {
+        super(DIFF);
+        this.theme = theme;
+        this.listener = listener;
+    }
+
+    void updateTheme(NativeTheme nextTheme) {
+        if (nextTheme == null || nextTheme == theme) return;
+        this.theme = nextTheme;
+        if (getItemCount() > 0) notifyItemRangeChanged(0, getItemCount(), "theme");
+    }
+
+    void setActiveSessionIdImmediate(String sid) {
+        String next = sid == null ? "" : sid;
+        if (next.equals(activeSid)) return;
+        String prev = activeSid;
+        activeSid = next;
+        List<DrawerRow> cur = getCurrentList();
+        for (int i = 0; i < cur.size(); i++) {
+            if (cur.get(i) instanceof DrawerRow.SessionRow sr) {
+                String id = sr.summary().id();
+                if (id.equals(prev) || id.equals(next) || (sr.active() && !id.equals(next))) {
+                    notifyItemChanged(i, PAYLOAD_ACTIVE);
+                }
+            }
+        }
+    }
+
+    @Override
+    public int getItemViewType(int position) {
+        DrawerRow row = getItem(position);
+        if (row instanceof DrawerRow.GroupHeader) return VT_GROUP;
+        if (row instanceof DrawerRow.SessionRow) return VT_SESSION;
+        if (row instanceof DrawerRow.TrashRow) return VT_TRASH;
+        if (row instanceof DrawerRow.BookmarkGroup) return VT_BM_GROUP;
+        if (row instanceof DrawerRow.BookmarkRow) return VT_BM_ROW;
+        return VT_FOOTER;
+    }
+
+    @NonNull
+    @Override
+    public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        Context c = parent.getContext();
+        return switch (viewType) {
+            case VT_GROUP -> rowBinder.createGroupHolder(c, theme);
+            case VT_SESSION -> rowBinder.createSessionHolder(c, theme);
+            case VT_TRASH -> rowBinder.createTrashHolder(c, theme);
+            case VT_BM_GROUP -> rowBinder.createBmGroupHolder(c, theme);
+            case VT_BM_ROW -> rowBinder.createBmRowHolder(c, theme);
+            default -> rowBinder.createFooterHolder(c, theme);
+        };
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+        DrawerRow row = getItem(position);
+        if (row instanceof DrawerRow.GroupHeader g && holder instanceof DrawerRowBinder.GroupVH h) {
+            rowBinder.bindGroup(h, g, theme, listener);
+        } else if (row instanceof DrawerRow.SessionRow s && holder instanceof DrawerRowBinder.SessionVH h) {
+            rowBinder.bindSession(h, s, isRowActive(s), theme, listener);
+        } else if (row instanceof DrawerRow.TrashRow t && holder instanceof DrawerRowBinder.TrashVH h) {
+            rowBinder.bindTrash(h, t, theme, listener);
+        } else if (row instanceof DrawerRow.BookmarkGroup bg && holder instanceof DrawerRowBinder.TextVH h) {
+            rowBinder.bindBmGroup(h, bg, theme);
+        } else if (row instanceof DrawerRow.BookmarkRow bm && holder instanceof DrawerRowBinder.BookmarkVH h) {
+            rowBinder.bindBookmark(h, bm, theme, listener);
+        } else if (row instanceof DrawerRow.FooterRow f && holder instanceof DrawerRowBinder.TextVH h) {
+            rowBinder.bindFooter(h, f, theme, listener);
+        }
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position, @NonNull List<Object> payloads) {
+        if (payloads.size() == 1 && PAYLOAD_ACTIVE.equals(payloads.get(0))
+            && holder instanceof DrawerRowBinder.SessionVH h && getItem(position) instanceof DrawerRow.SessionRow r) {
+            rowBinder.applySessionActive(h, isRowActive(r), theme);
+            return;
+        }
+        onBindViewHolder(holder, position);
+    }
+
+    private boolean isRowActive(DrawerRow.SessionRow r) {
+        return activeSid != null ? r.summary().id().equals(activeSid) : r.active();
+    }
+}

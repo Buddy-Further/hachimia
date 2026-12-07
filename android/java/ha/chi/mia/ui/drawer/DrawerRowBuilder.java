@@ -1,0 +1,165 @@
+package ha.chi.mia.ui.drawer;
+
+import ha.chi.mia.ui.model.DrawerLogic;
+import ha.chi.mia.ui.model.DrawerModels;
+import ha.chi.mia.ui.model.LiveStatusModels;
+import ha.chi.mia.ui.model.SessionSummary;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+
+/**
+ * 纯行列表构造器（将对话/搜索/回收站/书签状态转为扁平 DrawerRow 列表，供 SessionDrawerView 提交给 ListAdapter）。
+ */
+final class DrawerRowBuilder {
+    record SessionBuildResult(List<DrawerRow> rows, List<String> clearableMiscIds, int liveCount) {}
+
+    private DrawerRowBuilder() {}
+
+    static List<DrawerRow> buildTrashRows(List<DrawerModels.TrashItem> trashItems) {
+        if (trashItems == null || trashItems.isEmpty()) {
+            return List.of(new DrawerRow.FooterRow("trash-empty", "回收站是空的", false));
+        }
+        List<DrawerRow> rows = new ArrayList<>(trashItems.size());
+        for (DrawerModels.TrashItem t : trashItems) rows.add(new DrawerRow.TrashRow(t));
+        return rows;
+    }
+
+    static List<DrawerRow> buildBookmarkRows(
+        List<DrawerModels.BookmarkItem> bookmarks,
+        List<SessionSummary> sessions
+    ) {
+        if (bookmarks == null || bookmarks.isEmpty()) {
+            return List.of(new DrawerRow.FooterRow("bm-empty", "暂无书签，点消息底部的「☆ 书签」即可添加", false));
+        }
+        Map<String, String> titles = new LinkedHashMap<>();
+        if (sessions != null) {
+            for (SessionSummary s : sessions) titles.put(s.id(), s.title());
+        }
+        Map<String, List<DrawerModels.BookmarkItem>> grouped = new LinkedHashMap<>();
+        for (DrawerModels.BookmarkItem b : bookmarks) {
+            grouped.computeIfAbsent(b.sid(), k -> new ArrayList<>()).add(b);
+        }
+        List<DrawerRow> rows = new ArrayList<>();
+        for (Map.Entry<String, List<DrawerModels.BookmarkItem>> e : grouped.entrySet()) {
+            List<DrawerModels.BookmarkItem> grp = e.getValue();
+            String title = titles.getOrDefault(e.getKey(), grp.get(0).title());
+            rows.add(new DrawerRow.BookmarkGroup(e.getKey(), title));
+            for (DrawerModels.BookmarkItem b : grp) rows.add(new DrawerRow.BookmarkRow(b));
+        }
+        return rows;
+    }
+
+    static SessionBuildResult buildSessionRows(
+        List<SessionSummary> sessions,
+        int totalSessions,
+        String activeSessionId,
+        String filter,
+        String searchQuery,
+        List<DrawerModels.SearchHit> searchHits,
+        int searchTotal,
+        String searchError,
+        LiveStatusModels.LiveSnapshot liveSnapshot,
+        Predicate<String> isGroupFolded
+    ) {
+        Set<String> askSids = new HashSet<>();
+        Set<String> liveSids = new HashSet<>();
+        Set<String> idleSids = new HashSet<>();
+        Set<String> intrSids = new HashSet<>();
+        LiveStatusModels.LiveSnapshot snap = liveSnapshot == null ? LiveStatusModels.LiveSnapshot.EMPTY : liveSnapshot;
+        for (LiveStatusModels.ActiveRunInfo r : snap.runs()) {
+            if (r.sessionId().isEmpty()) continue;
+            if (!r.perms().isEmpty()) askSids.add(r.sessionId());
+            if (r.idle()) idleSids.add(r.sessionId());
+            else liveSids.add(r.sessionId());
+        }
+        idleSids.addAll(snap.acpBg().keySet());
+        for (LiveStatusModels.InterruptedRun it : snap.interrupted()) {
+            if (!it.sessionId().isEmpty()) intrSids.add(it.sessionId());
+        }
+        Set<String> anyLive = new HashSet<>(liveSids);
+        anyLive.addAll(idleSids);
+        anyLive.addAll(askSids);
+
+        List<DrawerRow> rows = new ArrayList<>();
+        String q = searchQuery == null ? "" : searchQuery.trim();
+        if (!q.isEmpty()) {
+            if (searchError != null && !searchError.isEmpty()) {
+                rows.add(new DrawerRow.FooterRow("search-err", "搜索失败：" + searchError, false));
+            } else if (searchHits == null) {
+                rows.add(new DrawerRow.FooterRow("searching", "正在搜索全文内容…", false));
+                String lo = q.toLowerCase(Locale.ROOT);
+                for (SessionSummary s : sessions) {
+                    if (s.title().toLowerCase(Locale.ROOT).contains(lo)) {
+                        rows.add(makeRow(s, activeSessionId, askSids, liveSids, idleSids, intrSids, "", 0));
+                    }
+                }
+            } else if (searchHits.isEmpty()) {
+                rows.add(new DrawerRow.FooterRow("search-none", "没有找到包含「" + q + "」的会话", false));
+            } else {
+                for (DrawerModels.SearchHit h : searchHits) {
+                    rows.add(makeRow(h.toSummary(), activeSessionId, askSids, liveSids, idleSids, intrSids, h.snippet(), h.count()));
+                }
+                if (searchTotal > searchHits.size()) {
+                    rows.add(new DrawerRow.FooterRow("search-cap", "仅展示前 " + searchHits.size() + " 条，共命中 " + searchTotal + " 条", false));
+                }
+            }
+            return new SessionBuildResult(rows, List.of(), anyLive.size());
+        }
+
+        List<SessionSummary> merged = DrawerLogic.mergeWithLiveRuns(sessions, snap.runs());
+        List<SessionSummary> filtered = DrawerLogic.filterSessions(merged, filter, anyLive);
+        if (filtered.isEmpty()) {
+            rows.add(new DrawerRow.FooterRow("sess-empty", "暂无会话，点右上角「＋ 新对话」开始聊天", false));
+            return new SessionBuildResult(rows, List.of(), anyLive.size());
+        }
+
+        long[] bounds = DrawerLogic.localDayBoundaries(System.currentTimeMillis());
+        List<DrawerModels.SessionGroup> groups = DrawerLogic.groupSessions(filtered, bounds[0], bounds[1], bounds[2]);
+        List<String> miscIds = new ArrayList<>();
+        for (DrawerModels.SessionGroup g : groups) {
+            boolean folded = isGroupFolded != null && isGroupFolded.test(g.key());
+            boolean isMisc = "misc".equals(g.key());
+            if (isMisc) {
+                for (SessionSummary ms : g.items()) {
+                    if (!anyLive.contains(ms.id())) miscIds.add(ms.id());
+                }
+            }
+            rows.add(new DrawerRow.GroupHeader(g.key(), g.label(), g.items().size(), folded, isMisc && !miscIds.isEmpty()));
+            for (SessionSummary s : g.items()) {
+                if (folded && !s.id().equals(activeSessionId)) continue;
+                rows.add(makeRow(s, activeSessionId, askSids, liveSids, idleSids, intrSids, "", 0));
+            }
+        }
+        int remaining = totalSessions - sessions.size();
+        if (remaining > 0 && "all".equals(filter)) {
+            rows.add(new DrawerRow.FooterRow("load-more", "还有 " + remaining + " 个更早会话 · 点此加载更多", true));
+        }
+        return new SessionBuildResult(rows, miscIds, anyLive.size());
+    }
+
+    private static DrawerRow.SessionRow makeRow(
+        SessionSummary s,
+        String activeSid,
+        Set<String> askSids,
+        Set<String> liveSids,
+        Set<String> idleSids,
+        Set<String> intrSids,
+        String snippet,
+        int hitCount
+    ) {
+        String badge = "";
+        int tone = 0;
+        if (askSids.contains(s.id())) { badge = "等你确认"; tone = 2; }
+        else if (liveSids.contains(s.id())) { badge = "生成中"; tone = 1; }
+        else if (idleSids.contains(s.id())) { badge = "后台任务"; tone = 0; }
+        else if (intrSids.contains(s.id())) { badge = "已中断"; tone = 2; }
+        return new DrawerRow.SessionRow(s, s.id().equals(activeSid), badge, tone, snippet, hitCount);
+    }
+}

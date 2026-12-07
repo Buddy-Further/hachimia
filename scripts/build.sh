@@ -1,6 +1,13 @@
 #!/bin/sh
 # ─────────────────────────────────────────────────────────────────────
-#  build.sh —— 构建 hachimia APK：原生小库 → javac → d8 → aapt2 → 签名
+#  build.sh —— 构建 hachimia APK：原生小库 → aapt2 → javac --release 17 → d8 → 签名 → 产物验尸
+#
+#  同仓双生构建选项（默认构建正式主力包 ha.chi.mia）：
+#    --flavor=dev         构建并排试验包 ha.chi.nat（label "hachimia dev"，BRIDGE_ONLY=true，端口 9795，产物 dist/hachimia-dev.apk）
+#    --with-dev-bridge    在主力包 ha.chi.mia 中显式编入 android/java-dev/DevBridgeProvider（仅开发期首次覆盖安装用，正式发版严禁开启）
+#    TARGET_SDK=36        覆写 targetSdkVersion（默认沿用清单里的 28）
+#    VERSION_CODE=<N>     覆写 versionCode（默认沿用清单里的版本号）
+#    OUT_APK=<path>       自定义输出 APK 路径（默认正式包 dist/hachimia.apk，dev 包 dist/hachimia-dev.apk）
 #
 #  在哪都能跑：默认用作者平板上的一套工具；别的机器（含 GitHub Actions，见 .github/workflows/apk.yml）
 #  用环境变量换掉 ——
@@ -13,6 +20,45 @@
 #        KS 只有 apksigner 那条路认；默认的签名库（scripts/apklib.mjs）只认 KEY。
 # ─────────────────────────────────────────────────────────────────────
 set -e
+FLAVOR=${FLAVOR:-main}
+WITH_DEV_BRIDGE=${WITH_DEV_BRIDGE:-0}
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --flavor=*) FLAVOR=${1#--flavor=} ;;
+    --flavor) shift; FLAVOR=$1 ;;
+    --with-dev-bridge) WITH_DEV_BRIDGE=1 ;;
+    *) echo "✗ 未知参数：$1（支持 --flavor=dev | --with-dev-bridge）"; exit 1 ;;
+  esac
+  shift
+done
+case "$FLAVOR" in
+  main)
+    APP_PKG="ha.chi.mia"
+    APP_PORT=9793
+    BRIDGE_ONLY="false"
+    APP_LABEL="hachimia"
+    ;;
+  dev)
+    if [ "$WITH_DEV_BRIDGE" = "1" ]; then
+      echo "✗ --flavor=dev（ha.chi.nat）不能与 --with-dev-bridge 同时开启（DevBridgeProvider 只宿主于主力包 ha.chi.mia）"
+      exit 1
+    fi
+    APP_PKG="ha.chi.nat"
+    APP_PORT=9795
+    BRIDGE_ONLY="true"
+    APP_LABEL="hachimia dev"
+    ;;
+  *)
+    echo "✗ 不支持的 --flavor=$FLAVOR（仅支持 main 或 dev）"
+    exit 1
+    ;;
+esac
+if [ "$WITH_DEV_BRIDGE" = "1" ]; then
+  WITH_DEV_BRIDGE_BOOL="true"
+else
+  WITH_DEV_BRIDGE_BOOL="false"
+fi
+
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC=${SRC:-$ROOT/gateway}
 F=/data/user/0/li.dsh.claudecli/files
@@ -47,14 +93,20 @@ KEY=${KEY:-$B/hachimia-release.json}
 SIGN=${SIGN:-apklib}
 A=$ROOT/android
 OUT=$ROOT/dist
+if [ "$FLAVOR" = "dev" ]; then
+  OUT_APK=${OUT_APK:-$OUT/hachimia-dev.apk}
+else
+  OUT_APK=${OUT_APK:-$OUT/hachimia.apk}
+fi
 [ -z "$KS" ] || [ "$SIGN" = apksigner ] || { echo "✗ KS 要配 SIGN=apksigner 用（默认的签名库只认 KEY 钥匙 JSON）"; exit 1; }
 [ -n "$KS" ] || [ -f "$KEY" ] || { echo "✗ 找不到签名钥匙 $KEY（不会自动生成：换钥匙会让已装用户无法升级）"; exit 1; }
+echo "▸ flavor=$FLAVOR pkg=$APP_PKG bridgeOnly=$BRIDGE_ONLY withDevBridge=$WITH_DEV_BRIDGE_BOOL port=$APP_PORT"
 
 echo "▸ assets"
 rm -rf "$A/assets/app"; mkdir -p "$A/assets/app/web" "$A/assets/app/scripts" "$A/assets/app/bin"
 cp "$SRC/server.mjs" "$A/assets/app/"
 cp "$SRC/boot.mjs" "$A/assets/app/"      # 网关引导：应用从安装包里读出来经 -e 交给 node（安全 5，见 gateway/boot.mjs）
-mkdir -p "$A/assets/app/gw"; cp "$SRC/gw/"*.mjs "$A/assets/app/gw/"     # 网关的各功能模块
+mkdir -p "$A/assets/app/gw"; cp "$SRC/gw/"*.mjs "$SRC/gw/"*.js "$A/assets/app/gw/"     # 网关的各功能模块（含 ui-blocks.js 经典脚本）
 mkdir -p "$A/assets/app/guard"; cp "$SRC/guard/"* "$A/assets/app/guard/"       # 敏感操作再确认的钩子（见 gw/claude.mjs guardHooks）
 for f in "$SRC/web/"*; do case "$f" in *.bak*) ;; *) cp -R "$f" "$A/assets/app/web/";; esac; done
 cp "$A/assets/scripts/"* "$A/assets/app/scripts/"
@@ -62,8 +114,11 @@ cp "$A/assets/bin/"* "$A/assets/app/bin/"
 cp "$ROOT/devkit/pgp.mjs" "$A/assets/app/bin/"     # OpenPGP 验签：pkg.mjs 与 devkit 构建共用这一份
 mkdir -p "$A/assets/app/pre"; cp "$A/assets/pre/"* "$A/assets/app/pre/"     # pkg / apt：PATH 最前，压过工具包里的旧替身
 cp "$A/assets/TOOLS.md" "$A/assets/app/"     # 给 claude 的工具说明（网关读进系统提示）
-# 随包的第三方许可：Shizuku-API 编进了 classes.dex，MIT 要求随包带上版权与许可原文（#110 10-003）；网页里的库各自带着 LICENSE
-mkdir -p "$A/assets/app/licenses"; cp "$ROOT/NOTICE" "$ROOT/LICENSE" "$A/assets/app/licenses/"; cp "$ROOT/third_party/shizuku/LICENSE" "$A/assets/app/licenses/Shizuku-API-LICENSE"
+# 随包的第三方许可：Shizuku-API（MIT）与 AndroidX 最小闭包（Apache-2.0）编进了 classes.dex
+mkdir -p "$A/assets/app/licenses"
+cp "$ROOT/NOTICE" "$ROOT/LICENSE" "$A/assets/app/licenses/"
+cp "$ROOT/third_party/shizuku/LICENSE" "$A/assets/app/licenses/Shizuku-API-LICENSE"
+cp "$ROOT/third_party/androidx/LICENSE" "$A/assets/app/licenses/AndroidX-LICENSE"
 # glibc 的 ld.so 以 libldlinux.so 进了 lib/：LGPL 要求随包带上许可原文和取源码的途径
 cp "$ROOT/third_party/glibc/COPYING.LIB" "$A/assets/app/licenses/glibc-COPYING.LIB"; cp "$ROOT/third_party/glibc/README.md" "$A/assets/app/licenses/glibc-README.md"
 # 7-Zip 以 libcc7zz.so 进了 lib/：LGPL 与 unRAR 许可原文、取源码的途径随包带上
@@ -80,7 +135,7 @@ else cp "$ROOT/devkit-pin.json" "$A/assets/devkit-pin.json"; fi
 node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(p.base!==process.argv[2]){console.error("✗ devkit-pin.json 是 "+p.base+"，devkit-sources.txt 是 "+process.argv[2]+"：跑 node scripts/pin-devkit.mjs 重新生成");process.exit(1)}' "$A/assets/devkit-pin.json" "$DK_BASE" || exit 1
 # 原生小库与小程序一律进 APK 的原生库目录（lib/arm64-v8a，名字得是 lib*.so）：安装时系统解到 /data/app/…/lib/arm64，
 # 应用自己的 uid 也改不了，起网关、起 claude 时直接从那里加载，没有「核过之后被换」的窗口（安全 4 第 1 层）。路径由 Env.java 经环境变量交出去
-NL="$A/nativelib"; rm -rf "$NL"; mkdir -p "$NL" "$A/assets/app/lib"     # build/ 下面会被 javac 那步整个清掉，先放这里、打包前拷过去
+NL="$A/nativelib"; rm -rf "$NL"; mkdir -p "$NL" "$A/assets/app/lib"     # build/ 下面会被清空，先放这里、打包前拷过去
 # seccomp 拦截 → ENOSYS（不依赖 libc，见源码注释）。Android 14 上没有它 claude 起不来
 $CC_ANDROID -O2 -shared -fPIC -nostdlib -fno-stack-protector -Wl,-z,noexecstack -Wl,--hash-style=both \
   -o "$NL/libccenosys.so" "$A/native/seccomp-enosys.c"
@@ -147,24 +202,13 @@ echo "  tag $TAG"
 node -e 'const fs=require("fs"),p=require("path"),c=require("crypto"),R=process.argv[1],o=[];const w=(d)=>{for(const e of fs.readdirSync(p.join(R,d),{withFileTypes:true})){const r=d?d+"/"+e.name:e.name;if(e.name.startsWith("."))continue;if(e.isDirectory())w(r);else if(r!=="FILES")o.push(c.createHash("sha256").update(fs.readFileSync(p.join(R,r))).digest("hex")+" "+r)}};w("");o.sort((a,b)=>a.slice(65)<b.slice(65)?-1:1);fs.writeFileSync(p.join(R,"FILES"),o.join("\n")+"\n")' "$A/assets/app" || exit 1
 echo "  清单 $(wc -l < "$A/assets/app/FILES") 个文件"
 
-# 第三方库：Shizuku-API 13.1.5（MIT，Maven Central 原样，sha1 已核）
-LIBS=$(ls "$ROOT"/third_party/shizuku/*.jar | tr '\n' ':')
-echo "▸ javac"
-rm -rf "$A/build"; mkdir -p "$A/build/classes"
-$JAVAC -encoding UTF-8 --release 8 -nowarn \
-  -cp "$AJAR:$LIBS" -d "$A/build/classes" $(find "$A/java" -name '*.java')
-
-echo "▸ d8"
-$D8 --release --min-api 26 \
-  --lib "$AJAR" --output "$A/build" $(find "$A/build/classes" -name '*.class') "$ROOT"/third_party/shizuku/*.jar
-
-# 「经加载器」要的 glibc ld.so：targetSdk 36 只能 exec APK 原生库目录里的文件，ld.so 就以 libldlinux.so 进 lib/。
-# 取钉住那一版工具包锁文件里的同一个 glibc 包（核 sha256）—— ld.so 与工具包里的 libc.so.6 必须出自同一次构建。
-# 仓库里 android/prebuilt/glibc 存了一份，和锁文件对得上就不联网
+# 准备 build 目录与原生库/ld.so
+rm -rf "$A/build"
+mkdir -p "$A/build/classes" "$A/build/gen/ha/chi/mia" "$A/build/res-compiled" "$A/build/lib/arm64-v8a"
 PIN_BASE=$(node -p 'require(process.argv[1]).base' "$A/assets/devkit-pin.json")
 PIN_TARGET=$(node -p 'require(process.argv[1]).target' "$A/assets/devkit-pin.json")
 LOCK="$ROOT/devkit/cache/lock-$(node -p 'require(process.argv[1]).tag' "$A/assets/devkit-pin.json").json"
-mkdir -p "$ROOT/devkit/cache" "$A/build/lib/arm64-v8a"
+mkdir -p "$ROOT/devkit/cache"
 [ -s "$LOCK" ] || curl -fsSL --retry 3 -o "$LOCK" "${PIN_BASE}devkit.lock.json"
 # 锁文件只靠 TLS 不够（审计 M-2c）：对 devkit-pin.json 里钉的 sha256，对不上就删掉缓存、停下
 node -e 'const fs=require("fs"),c=require("crypto");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
@@ -173,54 +217,134 @@ const h=c.createHash("sha256").update(fs.readFileSync(process.argv[2])).digest("
 if(h!==p.lock.sha256){fs.rmSync(process.argv[2],{force:true});console.error("✗ devkit.lock.json 的 sha256 是 "+h+"，钉的是 "+p.lock.sha256+"（已删缓存）");process.exit(1)}' "$A/assets/devkit-pin.json" "$LOCK" || exit 1
 cp "$NL/"libcc*.so "$A/build/lib/arm64-v8a/"
 # 网关和 claude 执行链上来自工具包的文件该有的 sha256（安全 4 第 2 层，见 devkit.mjs gwpin、GwRuntime.java）。
-# 算一次要下基础模块包（约 130 MB），结果按包名存在 android/prebuilt/，钉的工具包没变就直接用
 node "$ROOT/devkit/devkit.mjs" gwpin --pin "$A/assets/devkit-pin.json" --target "$PIN_TARGET" --vendored "$A/prebuilt" --out "$A/assets/gwpin.json" || exit 1
 node "$ROOT/devkit/devkit.mjs" ldso --lock "$LOCK" --target "$PIN_TARGET" --release "$PIN_BASE" --vendored "$A/prebuilt/glibc" --out "$A/build/lib/arm64-v8a/libldlinux.so"
 
-echo "▸ aapt2 + 签名"
-mkdir -p "$OUT"
-$AAPT2 compile --dir "$A/res" -o "$A/build/res.zip"
-# TARGET_SDK=36：出 targetSdk 36 的包（工具链全走「经加载器」，见 Env.applyLoader）。默认照清单里的 28
-MANIFEST="$A/AndroidManifest.xml"
-if [ -n "$TARGET_SDK" ]; then
-  MANIFEST="$A/build/AndroidManifest.xml"
-  sed "s/android:targetSdkVersion=\"[0-9]*\"/android:targetSdkVersion=\"$TARGET_SDK\"/" "$A/AndroidManifest.xml" > "$MANIFEST"
-  grep -q "android:targetSdkVersion=\"$TARGET_SDK\"" "$MANIFEST" || { echo "✗ 清单里改不动 targetSdkVersion"; exit 1; }
-  echo "  targetSdk $TARGET_SDK"
+# 生成 AppConfig.java 与模板化 AndroidManifest.xml
+cat > "$A/build/gen/ha/chi/mia/AppConfig.java" <<EOF
+package ha.chi.mia;
+
+public final class AppConfig {
+    private AppConfig() {}
+    public static final String APP_PKG = "$APP_PKG";
+    public static final String MAIN_PKG = "ha.chi.mia";
+    public static final int PORT = $APP_PORT;
+    public static final boolean BRIDGE_ONLY = $BRIDGE_ONLY;
+    public static final boolean WITH_DEV_BRIDGE = $WITH_DEV_BRIDGE_BOOL;
+    public static final String APP_LABEL = "$APP_LABEL";
+}
+EOF
+
+MANIFEST="$A/build/AndroidManifest.xml"
+node -e '
+const fs = require("fs");
+const [srcPath, outPath, flavor, appPkg, appLabel, withBridge, targetSdk, verCode] = process.argv.slice(1);
+let xml = fs.readFileSync(srcPath, "utf8");
+if (targetSdk) {
+  if (!/android:targetSdkVersion="[0-9]+"/.test(xml)) throw new Error("清单里改不动 targetSdkVersion");
+  xml = xml.replace(/android:targetSdkVersion="[0-9]+"/, `android:targetSdkVersion="${targetSdk}"`);
+}
+if (verCode) {
+  if (!/android:versionCode="[0-9]+"/.test(xml)) throw new Error("清单里改不动 versionCode");
+  xml = xml.replace(/android:versionCode="[0-9]+"/, `android:versionCode="${verCode}"`);
+}
+if (flavor === "dev") {
+  xml = xml.replace(/package="ha\.chi\.mia"/, `package="${appPkg}"`);
+  // 展开相对组件名（.MainActivity -> ha.chi.mia.MainActivity），保持类仍在 ha.chi.mia 包
+  xml = xml.replace(/android:name="\.([A-Za-z0-9_$.]+)"/g, `android:name="ha.chi.mia.$1"`);
+  xml = xml.replace(/android:label="hachimia"/, `android:label="${appLabel}"`);
+  xml = xml.replace(/android:authorities="ha\.chi\.mia\.shizuku"/, `android:authorities="${appPkg}.shizuku"`);
+  xml = xml.replace(/android:authorities="ha\.chi\.mia\.share"/, `android:authorities="${appPkg}.share"`);
+  xml = xml.replace(/android:authorities="ha\.chi\.mia\.docs"/, `android:authorities="${appPkg}.docs"`);
+  // ha.chi.nat 仅声明 uses-permission（严禁声明 permission，防权限抢注）+ queries 主力包
+  xml = xml.replace(/<uses-permission /, `<uses-permission android:name="ha.chi.mia.permission.DEV_BRIDGE" />\n    <uses-permission `);
+  xml = xml.replace(/<queries>/, `<queries>\n        <package android:name="ha.chi.mia" />`);
+} else if (withBridge === "1") {
+  // 仅主力包在 --with-dev-bridge 显式构建时声明 signature permission 与 DevBridgeProvider
+  xml = xml.replace(/<uses-permission /, `<permission android:name="ha.chi.mia.permission.DEV_BRIDGE" android:protectionLevel="signature" />\n    <uses-permission `);
+  xml = xml.replace(/<\/application>/, `        <provider\n            android:name="ha.chi.mia.DevBridgeProvider"\n            android:authorities="ha.chi.mia.devbridge"\n            android:exported="true"\n            android:permission="ha.chi.mia.permission.DEV_BRIDGE" />\n    </application>`);
+}
+if (/sharedUserId/.test(xml.replace(/<!--[\s\S]*?-->/g, ""))) throw new Error("安全红线：清单禁止 sharedUserId");
+fs.writeFileSync(outPath, xml);
+' "$A/AndroidManifest.xml" "$MANIFEST" "$FLAVOR" "$APP_PKG" "$APP_LABEL" "$WITH_DEV_BRIDGE" "${TARGET_SDK:-}" "${VERSION_CODE:-}"
+[ -z "$TARGET_SDK" ] || echo "  targetSdk $TARGET_SDK"
+[ -z "$VERSION_CODE" ] || echo "  versionCode $VERSION_CODE"
+
+# ── 构建顺序：先 aapt2（含 AndroidX res + --auto-add-overlay + --java + --extra-packages）→ 再 javac --release 17 → 再 d8 ──
+echo "▸ aapt2"
+mkdir -p "$OUT" "$(dirname "$OUT_APK")"
+for rdir in "$ROOT"/third_party/androidx/res/*; do
+  [ -d "$rdir" ] || continue
+  $AAPT2 compile --dir "$rdir" -o "$A/build/res-compiled/androidx-$(basename "$rdir").zip"
+done
+$AAPT2 compile --dir "$A/res" -o "$A/build/res-compiled/zz-app.zip"
+EXTRA_PKGS="androidx.recyclerview:androidx.core:androidx.annotation.experimental:androidx.lifecycle.runtime"
+if [ "$APP_PKG" != "ha.chi.mia" ]; then
+  EXTRA_PKGS="ha.chi.mia:$EXTRA_PKGS"
 fi
 $AAPT2 link -o "$A/build/unsigned.apk" -I "$AJAR" \
-  --manifest "$MANIFEST" -A "$A/assets" "$A/build/res.zip"
+  --manifest "$MANIFEST" -A "$A/assets" \
+  --auto-add-overlay --java "$A/build/gen" --extra-packages "$EXTRA_PKGS" \
+  "$A/build/res-compiled/androidx-"*.zip "$A/build/res-compiled/zz-app.zip"
 # FILES 里的每个文件都得真进了包（aapt2 会丢点开头的、_ 开头目录这类）：少一个，装好后 AppFiles 每次启动都判「被改过」、整个重铺
 node -e 'const fs=require("fs"),b=fs.readFileSync(process.argv[1]);let e=b.length-22;while(e>=0&&b.readUInt32LE(e)!==0x06054b50)e--;
   const n=b.readUInt16LE(e+10),names=new Set();for(let i=0,p=b.readUInt32LE(e+16);i<n;i++){const l=b.readUInt16LE(p+28);names.add(b.toString("utf8",p+46,p+46+l));p+=46+l+b.readUInt16LE(p+30)+b.readUInt16LE(p+32)}
   const miss=fs.readFileSync(process.argv[2],"utf8").split("\n").filter(Boolean).map((l)=>"assets/app/"+l.slice(65)).filter((x)=>!names.has(x));
   if(miss.length){console.error("✗ FILES 里有 "+miss.length+" 个文件没进 APK：",miss.slice(0,5).join(" "));process.exit(1)}' "$A/build/unsigned.apk" "$A/assets/app/FILES" || exit 1
+
+# 第三方库：Shizuku-API 13.1.5（MIT）+ AndroidX 纯 Java 最小闭包（Apache-2.0）
+LIBS=$(ls "$ROOT"/third_party/shizuku/*.jar "$ROOT"/third_party/androidx/jars/*.jar | tr '\n' ':')
+echo "▸ javac"
+JAVA_SRCS=$(find "$A/java" "$A/build/gen" -name '*.java')
+if [ "$WITH_DEV_BRIDGE" = "1" ]; then
+  JAVA_SRCS="$JAVA_SRCS $(find "$A/java-dev" -name '*.java')"
+fi
+$JAVAC -encoding UTF-8 --release 17 -nowarn \
+  -cp "$AJAR:$LIBS" -d "$A/build/classes" $JAVA_SRCS
+
+echo "▸ d8"
+$D8 --release --min-api 26 \
+  --lib "$AJAR" --output "$A/build" \
+  $(find "$A/build/classes" -name '*.class') \
+  "$ROOT"/third_party/shizuku/*.jar \
+  "$ROOT"/third_party/androidx/jars/*.jar
+
+echo "▸ 签名"
 if [ "$SIGN" = apksigner ]; then
   # SDK 的 apksigner：先把 classes.dex 塞进包、对齐，再签（最低 API 26，它自己决定出 v2 / v3）
   ( cd "$A/build" && zip -q unsigned.apk classes.dex && zip -q -0 unsigned.apk lib/arm64-v8a/libldlinux.so lib/arm64-v8a/libcc*.so )
   ${ZIPALIGN:-zipalign} -p -f 4 "$A/build/unsigned.apk" "$A/build/aligned.apk"
   if [ -n "$KS" ]; then
-    ${APKSIGNER:-apksigner} sign --ks "$KS" --ks-pass "pass:${KS_PASS:-android}" --out "$OUT/hachimia.apk" "$A/build/aligned.apk"
+    ${APKSIGNER:-apksigner} sign --ks "$KS" --ks-pass "pass:${KS_PASS:-android}" --out "$OUT_APK" "$A/build/aligned.apk"
   else
     # 钥匙 JSON → PKCS#8 DER + 证书，只在构建目录里待一下，签完就删
     trap 'rm -f "$A/build/key.pk8" "$A/build/cert.pem"' EXIT
     node -e 'const fs=require("fs"),c=require("crypto"),j=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
       fs.writeFileSync(process.argv[2],c.createPrivateKey(j.key).export({type:"pkcs8",format:"der"}),{mode:0o600});
       fs.writeFileSync(process.argv[3],j.cert)' "$KEY" "$A/build/key.pk8" "$A/build/cert.pem"
-    ${APKSIGNER:-apksigner} sign --key "$A/build/key.pk8" --cert "$A/build/cert.pem" --out "$OUT/hachimia.apk" "$A/build/aligned.apk"
+    ${APKSIGNER:-apksigner} sign --key "$A/build/key.pk8" --cert "$A/build/cert.pem" --out "$OUT_APK" "$A/build/aligned.apk"
   fi
-  rm -f "$OUT/hachimia.apk.idsig"
-  echo "  $(du -h "$OUT/hachimia.apk" | cut -f1)"
+  rm -f "${OUT_APK}.idsig"
+  echo "  $(du -h "$OUT_APK" | cut -f1)"
 else
 node --input-type=module -e '
 import fs from "node:fs"; import { pathToFileURL } from "node:url";
-const [root, a, out, nl, key] = process.argv.slice(1);
+const [root, a, outApk, nl, key] = process.argv.slice(1);
 const { signApk } = await import(pathToFileURL(root + "/scripts/apklib.mjs").href);
-const r = signApk(a + "/build/unsigned.apk", out + "/hachimia.apk",
+const r = signApk(a + "/build/unsigned.apk", outApk,
   [{ name: "classes.dex", data: fs.readFileSync(a + "/build/classes.dex"), method: 8 },
    ...["libldlinux.so", ...fs.readdirSync(nl).filter((n) => /^libcc.*\.so$/.test(n)).sort()]
      .map((n) => ({ name: "lib/arm64-v8a/" + n, data: fs.readFileSync(a + "/build/lib/arm64-v8a/" + n), method: 0 }))], key);
 console.log("  " + r.entries + " 个条目 · " + (r.size / 1048576).toFixed(2) + " MB");
-' -- "$ROOT" "$A" "$OUT" "$NL" "$KEY"
+' -- "$ROOT" "$A" "$OUT_APK" "$NL" "$KEY"
 fi
-echo "✓ $OUT/hachimia.apk"
+
+# 产物二次验尸：非 --with-dev-bridge 构建的 APK 绝不允许含 DevBridgeProvider
+if [ "$WITH_DEV_BRIDGE" != "1" ]; then
+  if [ "$FLAVOR" = "dev" ]; then
+    node "$ROOT/scripts/verify-apk-no-devbridge.mjs" "$OUT_APK" "aapt2" --allow-dev-client
+  else
+    node "$ROOT/scripts/verify-apk-no-devbridge.mjs" "$OUT_APK" "aapt2"
+  fi
+fi
+echo "✓ $OUT_APK"

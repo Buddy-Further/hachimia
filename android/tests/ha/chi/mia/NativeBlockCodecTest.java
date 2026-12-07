@@ -1,0 +1,516 @@
+package ha.chi.mia;
+
+import ha.chi.mia.ui.model.BlockCodec;
+import ha.chi.mia.ui.model.BlockReducer;
+import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.CodeBlock;
+import ha.chi.mia.ui.model.CodeToken;
+import ha.chi.mia.ui.model.ComposerCodec;
+import ha.chi.mia.ui.model.ComposerModels;
+import ha.chi.mia.ui.model.ContextUsageState;
+import ha.chi.mia.ui.model.DividerBlock;
+import ha.chi.mia.ui.model.ImageBlock;
+import ha.chi.mia.ui.model.InlineSpan;
+import ha.chi.mia.ui.model.MathBlock;
+import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.model.MsgProseBlock;
+import ha.chi.mia.ui.model.NativeSessionPage;
+import ha.chi.mia.ui.model.NativeStreamEvent;
+import ha.chi.mia.ui.model.NoteBlock;
+import ha.chi.mia.ui.model.ParagraphBlock;
+import ha.chi.mia.ui.model.PermCardBlock;
+import ha.chi.mia.ui.model.StreamEventCodec;
+import ha.chi.mia.ui.model.TableBlock;
+import ha.chi.mia.ui.model.ToolEntry;
+import ha.chi.mia.ui.model.ToolGroupBlock;
+import ha.chi.mia.ui.model.UiBlock;
+import ha.chi.mia.ui.model.UnknownBlock;
+import ha.chi.mia.ui.store.Store;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 护栏 3：纯 JVM 双向黄金快照契约与归约等价测试（零 android.jar、零 aapt2）：
+ * 读取 -Drepo.root 下 gateway/tests/fixtures/native-blocks/*.json 全部 12 份黄金样本，
+ * 验证 MiniJson + BlockCodec + BlockReducer + Store<ChatState> 全链路等价与降级安全。
+ */
+public final class NativeBlockCodecTest {
+    private static int passed = 0;
+
+    private static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError("FAIL: " + msg);
+        passed++;
+    }
+
+    private static Map<String, Object> loadFixture(Path fixDir, String name) throws Exception {
+        String raw = Files.readString(fixDir.resolve(name), StandardCharsets.UTF_8);
+        return MiniJson.asObj(MiniJson.parse(raw));
+    }
+
+    private static void assertAllBlocksValid(List<UiBlock> blocks, String tag) {
+        check(blocks != null && !blocks.isEmpty(), tag + " blocks non-empty");
+        for (UiBlock b : blocks) {
+            check(b != null, tag + " block non-null");
+            check(b.blockId() != null && !b.blockId().isEmpty(), tag + " blockId non-empty");
+            check(b.blockType() != null && !b.blockType().isEmpty(), tag + " blockType non-empty");
+            check(b.fallbackPlainText() != null, tag + " fallbackPlainText non-null");
+            check(b.equals(b) && b.hashCode() == b.hashCode(), tag + " equals/hashCode stable");
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        String repoRoot = System.getProperty("repo.root", ".");
+        Path fixDir = Path.of(repoRoot, "gateway", "tests", "fixtures", "native-blocks");
+        check(Files.isDirectory(fixDir), "fixtures dir exists: " + fixDir);
+
+        // 01: Markdown basic
+        Map<String, Object> f01 = loadFixture(fixDir, "01-markdown-basic.json");
+        List<UiBlock> b01 = BlockCodec.decodeBlockList(MiniJson.asArr(f01.get("expectedBlocks")));
+        assertAllBlocksValid(b01, "01");
+        check(b01.get(0) instanceof ParagraphBlock h1 && "heading".equals(h1.variant()) && h1.level() == 1, "01 H1 heading");
+        ParagraphBlock p01 = (ParagraphBlock) b01.get(1);
+        check(p01.spans().stream().anyMatch(s -> "bold".equals(s.kind())), "01 bold span");
+        check(p01.spans().stream().anyMatch(s -> "italic".equals(s.kind())), "01 italic span");
+        check(p01.spans().stream().anyMatch(s -> "code".equals(s.kind())), "01 inline code span");
+        check(p01.spans().stream().anyMatch(s -> "link".equals(s.kind()) && "https://example.com/doc".equals(s.arg())), "01 link span");
+        check(b01.get(b01.size() - 1) instanceof DividerBlock, "01 trailing divider");
+
+        // 02: BiDi + inline code exact UTF-16 offsets
+        Map<String, Object> f02 = loadFixture(fixDir, "02-bidi-inline-code.json");
+        List<UiBlock> b02 = BlockCodec.decodeBlockList(MiniJson.asArr(f02.get("expectedBlocks")));
+        assertAllBlocksValid(b02, "02");
+        ParagraphBlock p02 = (ParagraphBlock) b02.get(0);
+        List<String> codeTexts = new ArrayList<>();
+        for (InlineSpan sp : p02.spans()) {
+            check(sp.start() >= 0 && sp.end() <= p02.text().length(), "02 span bounds valid");
+            if ("code".equals(sp.kind())) codeTexts.add(p02.text().substring(sp.start(), sp.end()));
+        }
+        check(codeTexts.equals(List.of("getSelectionPath(s, e)", "RegionIterator")), "02 BiDi UTF-16 code offsets exact: " + codeTexts);
+
+        // 03: Table & alignments
+        Map<String, Object> f03 = loadFixture(fixDir, "03-tables-alignments.json");
+        List<UiBlock> b03 = BlockCodec.decodeBlockList(MiniJson.asArr(f03.get("expectedBlocks")));
+        assertAllBlocksValid(b03, "03");
+        check(b03.get(0) instanceof TableBlock tb
+            && tb.headers().size() == 3
+            && tb.rows().size() == 2
+            && tb.alignments().equals(List.of("left", "center", "right")), "03 table structure & alignments");
+
+        // 04: Nested code fences + hljs tokens
+        Map<String, Object> f04 = loadFixture(fixDir, "04-code-nested-fences.json");
+        List<UiBlock> b04 = BlockCodec.decodeBlockList(MiniJson.asArr(f04.get("expectedBlocks")));
+        assertAllBlocksValid(b04, "04");
+        CodeBlock cb04 = (CodeBlock) b04.get(1);
+        check("js".equals(cb04.lang()) && cb04.closed(), "04 code lang & closed");
+        check(cb04.code().contains("```python"), "04 nested fence preserved inside code");
+        check(!cb04.tokens().isEmpty(), "04 hljs tokens decoded");
+        for (CodeToken tk : cb04.tokens()) {
+            check(tk.start() >= 0 && tk.end() <= cb04.code().length(), "04 token bounds valid");
+        }
+
+        // 05: Setext heading rewrite via streaming reducer
+        verifyStreamEquivalence(fixDir, "05-setext-heading-rewrite.json");
+
+        // 06: Math Unicode + complex card
+        Map<String, Object> f06 = loadFixture(fixDir, "06-math-unicode-and-complex.json");
+        List<UiBlock> b06 = BlockCodec.decodeBlockList(MiniJson.asArr(f06.get("expectedBlocks")));
+        assertAllBlocksValid(b06, "06");
+        ParagraphBlock p06 = (ParagraphBlock) b06.get(0);
+        check(p06.text().contains("mc²") && p06.text().contains("α₁"), "06 inline unicode math");
+        MathBlock mSimple = (MathBlock) b06.get(1);
+        MathBlock mComplex = (MathBlock) b06.get(2);
+        check(!mSimple.complex() && mSimple.unicode().contains("x²"), "06 simple math block");
+        check(mComplex.complex() && mComplex.tex().contains("\\begin{pmatrix}"), "06 complex math card");
+
+        // 07: Images & missing
+        Map<String, Object> f07 = loadFixture(fixDir, "07-images-and-missing.json");
+        List<UiBlock> b07 = BlockCodec.decodeBlockList(MiniJson.asArr(f07.get("expectedBlocks")));
+        assertAllBlocksValid(b07, "07");
+        check(b07.stream().anyMatch(x -> x instanceof ImageBlock ib && ib.width() == 1280 && ib.height() == 720 && !ib.missing()), "07 image dims");
+        check(b07.stream().anyMatch(x -> x instanceof ImageBlock ib && ib.missing()), "07 missing image flag");
+
+        // 08: Interleaved tools, perms, noteK
+        List<UiBlock> b08 = verifyStreamEquivalence(fixDir, "08-tools-and-perms-interleaved.json");
+        check(b08.stream().anyMatch(x -> x instanceof ToolGroupBlock tg && "done".equals(tg.status())), "08 tool group settled");
+        check(b08.stream().anyMatch(x -> x instanceof PermCardBlock pc && pc.resolved() && "allow".equals(pc.decision())), "08 perm card resolved");
+        long cmpNotes = b08.stream().filter(x -> x instanceof NoteBlock nb && "cmp1".equals(nb.noteKey())).count();
+        check(cmpNotes == 1, "08 noteK replaced in-place (count=" + cmpNotes + ")");
+
+        // 09: Complex multi-chunk stream reducer equivalence
+        verifyStreamEquivalence(fixDir, "09-stream-reducer-equivalence.json");
+
+        // 10: schemaEpoch out-of-order rejection & reset_live
+        Map<String, Object> f10 = loadFixture(fixDir, "10-schema-epoch-and-reset.json");
+        int initEpoch = MiniJson.numInt(f10, "initialEpoch", 1);
+        List<UiBlock> initBlocks = BlockCodec.decodeBlockList(MiniJson.asArr(f10.get("initialBlocks")));
+        BlockReducer.Document doc10 = new BlockReducer.Document(initEpoch, initBlocks, Map.of());
+        for (Object pObj : MiniJson.asArr(f10.get("patches"))) {
+            NativeStreamEvent ev = BlockCodec.decodeStreamEventObj(MiniJson.asObj(pObj));
+            doc10 = BlockReducer.applyEvent(doc10, ev);
+        }
+        int wantEpoch10 = MiniJson.numInt(f10, "expectedEpoch", 1);
+        List<UiBlock> wantBlocks10 = BlockCodec.decodeBlockList(MiniJson.asArr(f10.get("expectedBlocks")));
+        check(doc10.schemaEpoch() == wantEpoch10, "10 schemaEpoch == " + wantEpoch10);
+        check(doc10.blocks().equals(wantBlocks10), "10 stale epoch dropped & reset_live matched");
+
+        // 11: 200KB compound cursor sample
+        Map<String, Object> f11 = loadFixture(fixDir, "11-large-200kb-compound-cursor.json");
+        check(MiniJson.numInt(f11, "totalChars", 0) > 200000, "11 fixture > 200KB");
+        UiBlock first11 = BlockCodec.decodeBlock(MiniJson.asObj(f11.get("sampleFirstBlock")));
+        UiBlock last11 = BlockCodec.decodeBlock(MiniJson.asObj(f11.get("sampleLastBlock")));
+        check(first11 instanceof ParagraphBlock && last11 instanceof ParagraphBlock, "11 sample blocks decoded");
+
+        // 12: Cross-page tool_result correlation & unknown blockType degradation
+        Map<String, Object> f12 = loadFixture(fixDir, "12-cross-page-tool-result-and-unknown.json");
+        NativeSessionPage older12 = BlockCodec.decodeSessionPageObj(MiniJson.asObj(f12.get("olderPage")));
+        NativeSessionPage newer12 = BlockCodec.decodeSessionPageObj(MiniJson.asObj(f12.get("newerPage")));
+        BlockReducer.Document cur12 = new BlockReducer.Document(newer12.schemaEpoch(), newer12.blocks(), newer12.toolResults());
+        BlockReducer.Document merged12 = BlockReducer.prependOlderPage(cur12, older12);
+
+        ToolGroupBlock tg12 = null;
+        UnknownBlock unk12 = null;
+        for (UiBlock b : merged12.blocks()) {
+            if (b instanceof ToolGroupBlock t) tg12 = t;
+            if (b instanceof UnknownBlock u) unk12 = u;
+        }
+        check(tg12 != null, "12 ToolGroupBlock present");
+        ToolEntry te12 = tg12.items().get(0);
+        check(MiniJson.str(f12, "expectedCorrelatedStatus", "").equals(te12.status()), "12 cross-page tool_result status done");
+        check(MiniJson.str(f12, "expectedCorrelatedOutput", "").equals(te12.outputPreview()), "12 cross-page tool_result output correlated");
+        check(unk12 != null, "12 unknown blockType degraded to UnknownBlock");
+        check(MiniJson.str(f12, "expectedUnknownType", "").equals(unk12.rawType()), "12 unknown rawType preserved");
+        check(MiniJson.str(f12, "expectedUnknownFallback", "").equals(unk12.fallbackPlainText()), "12 unknown fallbackPlainText preserved");
+
+        // MsgProseBlock + 8-page boundary window trim + Store<ChatState>
+        MsgProseBlock prose = new MsgProseBlock("mp:0", "m_mp", "assistant", "合并段落测试", List.of());
+        check("msg_prose".equals(prose.blockType()) && "合并段落测试".equals(prose.fallbackPlainText()), "MsgProseBlock contract");
+
+        List<UiBlock> tenPagesBlocks = new ArrayList<>();
+        List<BlockReducer.PageSlice> tenSlices = new ArrayList<>();
+        for (int p = 0; p < 10; p++) {
+            for (int k = 0; k < 5; k++) {
+                tenPagesBlocks.add(new ParagraphBlock("p" + p + ":b" + k, "m" + p, "assistant", "body", 0, 0, "", false, "txt", List.of()));
+            }
+            tenSlices.add(new BlockReducer.PageSlice("off" + p + ":0", 5));
+        }
+        BlockReducer.PagedWindow win = BlockReducer.trimPagesFromBottom(tenPagesBlocks, tenSlices, "off0:0", true, BlockReducer.MAX_CACHED_PAGES);
+        check(win.pages().size() == 8 && win.blocks().size() == 40 && win.droppedFromBottom() == 10, "8-page boundary trim exact");
+
+        Store<ChatState> store = new Store<>(ChatState.initial(1L, "s1", "旧标题"));
+        AtomicInteger titleHits = new AtomicInteger();
+        Runnable unsub = store.select(ChatState::title, t -> titleHits.incrementAndGet());
+        check(titleHits.get() == 1, "Store select initial delivery");
+        store.dispatch(s -> s.withConnection(true));
+        check(titleHits.get() == 1, "Store select dedup skips unchanged slice");
+        store.dispatch(s -> s.withTitle("新标题"));
+        check(titleHits.get() == 2 && "新标题".equals(store.getState().title()), "Store select fires on title change");
+        store.dispatch(s -> s.toggleToolExpanded("tg1"));
+        check(store.getState().expandedToolIds().contains("tg1"), "toggleToolExpanded adds");
+        store.dispatch(s -> s.toggleToolExpanded("tg1"));
+        check(!store.getState().expandedToolIds().contains("tg1"), "toggleToolExpanded removes");
+        unsub.run();
+        store.dispatch(s -> s.withTitle("退订后"));
+        check(titleHits.get() == 2, "Store unsubscribe stops callbacks");
+
+        // Idempotent live-replay dedup (initial page already had live blocks, SSE replays fromIndex=0)
+        ParagraphBlock liveHead = new ParagraphBlock("live:r1:a1:head", "live:r1:a1", "assistant", "body", 0, 0, "", false, "A", List.of());
+        ParagraphBlock liveBody = new ParagraphBlock("live:r1:a1:b0", "live:r1:a1", "assistant", "body", 0, 0, "", false, "B", List.of());
+        BlockReducer.Document liveDoc = new BlockReducer.Document(1, List.of(liveHead, liveBody), Map.of());
+        NativeStreamEvent replayStart = new NativeStreamEvent.PatchBlocks("s1", "r1", "live:r1:a1", 1, 0, 0, List.of(liveHead));
+        BlockReducer.Document afterReplay = BlockReducer.applyEvent(liveDoc, replayStart);
+        check(afterReplay.blocks().size() == 1 && "live:r1:a1:head".equals(afterReplay.blocks().get(0).blockId()), "live replay dedup replaces cleanly");
+
+        // Wave 1 (RC-2 / RC-3): ChatState blocksSeq / prependSeq / droppedFromBottom 累加与断层保护
+        ChatState cs0 = ChatState.initial(1L, "s1", "旧标题");
+        check(cs0.blocksSeq() == 0L && cs0.prependSeq() == 0L && cs0.droppedFromBottom() == 0, "initial seq & dropped are 0");
+        NativeSessionPage initPg = new NativeSessionPage(
+            "s1", "标题A", "", 1,
+            List.of(new ParagraphBlock("pg0:b0", "m0", "assistant", "body", 0, 0, "", false, "最新消息", List.of())),
+            "1000:0", true, 2000L, "", Map.of()
+        );
+        ChatState cs1 = cs0.withInitialPage(initPg);
+        check(cs1.blocksSeq() == 1L && cs1.prependSeq() == 0L && cs1.droppedFromBottom() == 0, "withInitialPage bumps blocksSeq only");
+
+        // 元数据状态变化绝不递增 blocksSeq / prependSeq
+        ChatState csMeta = cs1
+            .withLoadingOlder(true)
+            .withConnection(true)
+            .withTitle("新标题X")
+            .withError("临时错误")
+            .toggleToolExpanded("tg_1")
+            .withDocument(cs1.toDocument(), true);
+        check(csMeta.blocksSeq() == 1L && csMeta.prependSeq() == 0L, "metadata & unchanged doc keep blocksSeq/prependSeq unchanged");
+
+        // withDocument 块内容变动仅递增 blocksSeq，不递增 prependSeq
+        ParagraphBlock extraLive = new ParagraphBlock("live:r2:a1:b0", "live:r2:a1", "assistant", "body", 0, 0, "", false, "流式新段", List.of());
+        BlockReducer.Document docChanged = BlockReducer.applyEvent(cs1.toDocument(), new NativeStreamEvent.PatchBlocks("s1", "r2", "live:r2:a1", 1, 0, 0, List.of(extraLive)));
+        ChatState csDoc = cs1.withDocument(docChanged, true);
+        check(csDoc.blocksSeq() == 2L && csDoc.prependSeq() == 0L, "changed doc bumps blocksSeq only");
+
+        // withOlderPage 严格递增 blocksSeq 与 prependSeq（含重复块 0 新增场景）并在超 32 页后累加 droppedFromBottom
+        ChatState csPaged = cs1;
+        for (int p = 1; p <= ChatState.UI_MAX_CACHED_PAGES + 3; p++) {
+            List<UiBlock> olderBlks = List.of(
+                new ParagraphBlock("old" + p + ":0", "mo" + p, "assistant", "body", 0, 0, "", false, "历史" + p, List.of()),
+                new ParagraphBlock("old" + p + ":1", "mo" + p, "assistant", "body", 0, 0, "", false, "历史B" + p, List.of())
+            );
+            NativeSessionPage olderPg = new NativeSessionPage("s1", "", "", 1, olderBlks, (1000 - p * 10) + ":0", true, 2000L, "", Map.of());
+            long prevBSeq = csPaged.blocksSeq();
+            long prevPSeq = csPaged.prependSeq();
+            csPaged = csPaged.withOlderPage(olderPg);
+            check(csPaged.blocksSeq() == prevBSeq + 1L && csPaged.prependSeq() == prevPSeq + 1L, "withOlderPage bumps both seqs at p=" + p);
+        }
+        check(csPaged.pages().size() == ChatState.UI_MAX_CACHED_PAGES, "pages capped at UI_MAX_CACHED_PAGES=32");
+        // 第 1 页有 1 块，第 2~4 页各 2 块，共裁剪 1 + 2 + 2 + 2 = 7 块（35 页 -> 留 32 页，裁掉最旧底部的 3 次？共 1+35=36 页 -> 裁掉底部 4 页 = 1+2+2+2=7 块）
+        check(csPaged.droppedFromBottom() == 7, "droppedFromBottom accumulates across trims: got=" + csPaged.droppedFromBottom());
+
+        // 重复块 older page 仍须递增 prependSeq 保证回调复位不死锁
+        long preDupPSeq = csPaged.prependSeq();
+        NativeSessionPage dupOlder = new NativeSessionPage("s1", "", "", 1, csPaged.blocks().subList(0, 1), "10:0", false, 2000L, "", Map.of());
+        ChatState csDup = csPaged.withOlderPage(dupOlder);
+        check(csDup.prependSeq() == preDupPSeq + 1L, "duplicate older page still increments prependSeq");
+
+        // withInitialPage 不归零 prependSeq（单调不减），且清零 droppedFromBottom
+        ChatState csResetInit = csDup.withInitialPage(initPg);
+        check(csResetInit.prependSeq() == csDup.prependSeq(), "withInitialPage keeps prependSeq monotonic");
+        check(csResetInit.droppedFromBottom() == 0, "withInitialPage resets droppedFromBottom to 0");
+
+        // 13: msg_prose merge + compactToolPatches (entryPatches)
+        List<UiBlock> b13 = verifyStreamEquivalence(fixDir, "13-prose-merge-and-tool-patch.json");
+        long userParas13 = b13.stream().filter(x -> x instanceof ParagraphBlock p && "user".equals(p.role())).count();
+        check(userParas13 == 2, "13 user paragraphs remain unmerged (count=" + userParas13 + ")");
+        MsgProseBlock mp13 = (MsgProseBlock) b13.stream().filter(x -> x instanceof MsgProseBlock).findFirst().orElseThrow();
+        check(mp13.spans().size() == 2 && "加粗".equals(mp13.text().substring(mp13.spans().get(0).start(), mp13.spans().get(0).end()))
+            && "code".equals(mp13.text().substring(mp13.spans().get(1).start(), mp13.spans().get(1).end())), "13 msg_prose spans remapped");
+        ToolGroupBlock tg13 = (ToolGroupBlock) b13.stream().filter(x -> x instanceof ToolGroupBlock).findFirst().orElseThrow();
+        check("done".equals(tg13.status()) && tg13.items().size() == 2 && "OK".equals(tg13.items().get(1).outputPreview()), "13 entryPatches applied");
+
+        // NativeSessionPage busBoot/busSeq + ToolGroupBlock.applyEntryPatchesFromMaps
+        NativeSessionPage pg13 = BlockCodec.decodeSessionPage("{\"id\":\"s1\",\"busBoot\":\"boot9\",\"busSeq\":42,\"blocks\":[]}");
+        check("boot9".equals(pg13.busBoot()) && pg13.busSeq() == 42L, "decodeSessionPage busBoot/busSeq");
+        check(tg13.applyEntryPatchesFromMaps(List.of()) == tg13, "applyEntryPatchesFromMaps empty returns this");
+        ToolGroupBlock tgMod = tg13.applyEntryPatchesFromMaps(List.of(Map.of("id", "tu_new", "kind", "tool", "name", "bash", "status", "running")));
+        check(tgMod.items().size() == 3 && "running".equals(tgMod.status()), "applyEntryPatchesFromMaps appends & recomputes status");
+
+        // droppedFromBottom > 0 时，未出现在当前窗口的 live:* PatchBlocks 必须被断层保护拦截
+        BlockReducer.Document truncDoc = csPaged.toDocument();
+        NativeStreamEvent unseenLive = new NativeStreamEvent.PatchBlocks("s1", "r9", "live:r9:a1", 1, 0, 0, List.of(
+            new ParagraphBlock("live:r9:a1:b0", "live:r9:a1", "assistant", "body", 0, 0, "", false, "断层新块", List.of())
+        ));
+        BlockReducer.Document guardedDoc = BlockReducer.applyEvent(truncDoc, unseenLive, csPaged.droppedFromBottom());
+        check(guardedDoc.blocks().equals(truncDoc.blocks()), "droppedFromBottom>0 blocks unseen live PatchBlocks append");
+        BlockReducer.Document unguardedDoc = BlockReducer.applyEvent(truncDoc, unseenLive, 0);
+        check(unguardedDoc.blocks().size() == truncDoc.blocks().size() + 1, "droppedFromBottom==0 appends live PatchBlocks normally");
+
+        // M3: ChatState.withRefreshedInitialPage (single page vs multi-page preservation)
+        NativeSessionPage samePg = new NativeSessionPage("s1", "刷新标题", "/w", 1, initPg.blocks(), "1000:0", true, 2000L, "r_live", Map.of(), "b1", 9L);
+        ChatState refSame = cs1.withRefreshedInitialPage(samePg);
+        check(refSame.blocksSeq() == cs1.blocksSeq() && refSame.liveStreaming() && "刷新标题".equals(refSame.title()), "withRefreshedInitialPage unchanged blocks keeps blocksSeq");
+        NativeSessionPage diffPg = new NativeSessionPage("s1", "新首屏", "/w", 1, List.of(extraLive), "1100:0", false, 2100L, "", Map.of(), "b1", 10L);
+        ChatState refDiff = cs1.withRefreshedInitialPage(diffPg);
+        check(refDiff.blocksSeq() == cs1.blocksSeq() + 1L && refDiff.blocks().equals(List.of(extraLive)), "withRefreshedInitialPage changed blocks bumps blocksSeq");
+        ChatState refPaged = csPaged.withRefreshedInitialPage(diffPg);
+        check(refPaged.pages().size() == csPaged.pages().size() && refPaged.blocks().equals(csPaged.blocks())
+            && refPaged.oldestCursor().equals(csPaged.oldestCursor()) && refPaged.blocksSeq() == csPaged.blocksSeq()
+            && "新首屏".equals(refPaged.title()), "withRefreshedInitialPage preserves paged history when pages > 1");
+
+        verifyWave0ContextUsageModels();
+
+        System.out.println("PASS NativeBlockCodecTest (" + passed + " assertions, 13 golden fixtures)");
+    }
+
+    private static void verifyWave0ContextUsageModels() {
+        // 1. ContextUsageState: EMPTY, normalization, clamping, percent, Level, transitions
+        ContextUsageState empty = ContextUsageState.EMPTY;
+        check(empty.contextTokens() == -1 && empty.contextWindow() == 0 && empty.compactLine() == 0 && !empty.compacting(),
+            "ContextUsageState.EMPTY fields");
+        check(!empty.hasBarData() && empty.percent() == -1 && empty.level() == ContextUsageState.Level.NORMAL,
+            "ContextUsageState.EMPTY hasBarData/percent/level");
+
+        ContextUsageState clampedNeg = new ContextUsageState(-50, -100, -20, true);
+        check(clampedNeg.contextTokens() == -1 && clampedNeg.contextWindow() == 0 && clampedNeg.compactLine() == 0 && clampedNeg.compacting(),
+            "ContextUsageState clamps negatives");
+
+        ContextUsageState clampLine = new ContextUsageState(50_000, 100_000, 160_000, false);
+        check(clampLine.effectiveCompactLine() == 100_000 && clampLine.effectiveScale() == 100_000,
+            "effectiveCompactLine clamps compactLine > contextWindow");
+        check(clampLine.hasBarData() && clampLine.percent() == 50 && clampLine.level() == ContextUsageState.Level.NORMAL,
+            "50% ContextUsageState is NORMAL");
+
+        ContextUsageState noWindowLine = new ContextUsageState(40_000, 0, 80_000, false);
+        check(noWindowLine.effectiveCompactLine() == 80_000 && noWindowLine.effectiveScale() == 80_000 && noWindowLine.percent() == 50,
+            "effectiveCompactLine uses compactLine when contextWindow == 0");
+
+        ContextUsageState zeroTokens = new ContextUsageState(0, 200_000, 0, false);
+        check(zeroTokens.hasBarData() && zeroTokens.percent() == 0 && zeroTokens.level() == ContextUsageState.Level.NORMAL,
+            "0 tokens with positive window hasBarData=true, percent=0");
+
+        // Level thresholds: <85 NORMAL, >=85 WARN, >=100 or >= compactLine DANGER
+        ContextUsageState belowWarn = new ContextUsageState(844, 1000, 0, false);
+        check(belowWarn.percent() == 84 && belowWarn.level() == ContextUsageState.Level.NORMAL, "84% -> NORMAL");
+        ContextUsageState atWarn = new ContextUsageState(845, 1000, 0, false);
+        check(atWarn.percent() == 85 && atWarn.level() == ContextUsageState.Level.WARN, "85% (rounded) -> WARN");
+        ContextUsageState highWarn = new ContextUsageState(994, 1000, 0, false);
+        check(highWarn.percent() == 99 && highWarn.level() == ContextUsageState.Level.WARN, "99% -> WARN");
+        ContextUsageState atDanger = new ContextUsageState(1000, 1000, 0, false);
+        check(atDanger.percent() == 100 && atDanger.level() == ContextUsageState.Level.DANGER, "100% -> DANGER");
+        ContextUsageState overDanger = new ContextUsageState(1500, 2000, 1000, false);
+        check(overDanger.percent() == 100 && overDanger.level() == ContextUsageState.Level.DANGER, "over compactLine clamps percent to 100 and is DANGER");
+
+        // Immutable transitions
+        ContextUsageState s = ContextUsageState.EMPTY.withModelLimits(200_000, 150_000);
+        check(s.contextWindow() == 200_000 && s.compactLine() == 150_000 && s.contextTokens() == -1, "withModelLimits sets limits");
+        check(s.withPageTokens(-1) == s, "withPageTokens(-1) returns same instance");
+        s = s.withPageTokens(60_000);
+        check(s.contextTokens() == 60_000 && s.contextWindow() == 200_000 && s.compactLine() == 150_000, "withPageTokens(60000) preserves limits");
+        s = s.withCompacting(true);
+        check(s.compacting() && s.contextTokens() == 60_000, "withCompacting(true) sets flag");
+        s = s.withUsageEvent(-1, 0);
+        check(!s.compacting() && s.contextTokens() == 60_000 && s.contextWindow() == 200_000, "withUsageEvent(-1, 0) preserves values and clears compacting");
+        s = s.withUsageEvent(127_500, 250_000);
+        check(!s.compacting() && s.contextTokens() == 127_500 && s.contextWindow() == 250_000 && s.compactLine() == 150_000, "withUsageEvent updates tokens/window");
+        s = s.withCompacting(true).withCompacted(-1);
+        check(!s.compacting() && s.contextTokens() == 127_500, "withCompacted(-1) preserves tokens and clears compacting");
+        s = s.withCompacting(true).withCompacted(4200);
+        check(!s.compacting() && s.contextTokens() == 4200, "withCompacted(4200) updates tokens and clears compacting");
+        s = s.withModelLimits(-1, -1);
+        check(s.contextWindow() == 250_000 && s.compactLine() == 150_000, "withModelLimits(-1, -1) preserves existing limits");
+
+        // 2. NativeSessionPage 10-arg, 12-arg, 13-arg + BlockCodec.decodeSessionPage
+        NativeSessionPage p10 = new NativeSessionPage("s1", "t", "/w", 1, List.of(), "0:0", false, 0L, "", Map.of());
+        NativeSessionPage p12 = new NativeSessionPage("s1", "t", "/w", 1, List.of(), "0:0", false, 0L, "", Map.of(), "b1", 5L);
+        NativeSessionPage p13 = new NativeSessionPage("s1", "t", "/w", 1, List.of(), "0:0", false, 0L, "", Map.of(), "b1", 5L, 9876);
+        NativeSessionPage p13Neg = new NativeSessionPage("s1", "t", "/w", 1, List.of(), "0:0", false, 0L, "", Map.of(), "b1", 5L, -5);
+        check(p10.contextTokens() == -1 && p12.contextTokens() == -1 && p13.contextTokens() == 9876 && p13Neg.contextTokens() == -1,
+            "NativeSessionPage 10/12/13-arg contextTokens");
+
+        NativeSessionPage decWith = BlockCodec.decodeSessionPage("{\"id\":\"s1\",\"contextTokens\":45678,\"blocks\":[]}");
+        NativeSessionPage decZero = BlockCodec.decodeSessionPage("{\"id\":\"s1\",\"contextTokens\":0,\"blocks\":[]}");
+        NativeSessionPage decWithout = BlockCodec.decodeSessionPage("{\"id\":\"s1\",\"blocks\":[]}");
+        NativeSessionPage decNull = BlockCodec.decodeSessionPage("{\"id\":\"s1\",\"contextTokens\":null,\"blocks\":[]}");
+        check(decWith.contextTokens() == 45678 && decZero.contextTokens() == 0 && decWithout.contextTokens() == -1 && decNull.contextTokens() == -1,
+            "BlockCodec.decodeSessionPage contextTokens with/zero/without/null");
+
+        // 3. ComposerCodec.parseModelsCatalog + 8-arg ModelsCatalog
+        ComposerModels.ModelsCatalog cat8 = new ComposerModels.ModelsCatalog("anthropic", "m1", "m0", "high", true, List.of("high"), List.of(), List.of());
+        check(cat8.contextWindow() == 0 && cat8.compactLine() == 0, "8-arg ModelsCatalog defaults limits to 0");
+        ComposerModels.ModelsCatalog catParsed = ComposerCodec.parseModelsCatalog(
+            "{\"provider\":\"anthropic\",\"current\":\"c1\",\"contextWindow\":200000,\"compactLine\":160000,\"models\":[],\"providers\":[]}"
+        );
+        check(catParsed.contextWindow() == 200_000 && catParsed.compactLine() == 160_000,
+            "ComposerCodec.parseModelsCatalog decodes contextWindow & compactLine");
+        ComposerModels.ModelsCatalog catMissing = ComposerCodec.parseModelsCatalog("{\"provider\":\"anthropic\"}");
+        check(catMissing.contextWindow() == 0 && catMissing.compactLine() == 0,
+            "ComposerCodec.parseModelsCatalog missing limits default to 0");
+
+        // 4. StreamEventCodec: usage / compacted / compacting
+        NativeStreamEvent evUsage1 = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"usage\",\"sessionId\":\"s1\",\"runId\":\"r1\",\"contextTokens\":12345,\"used\":999,\"context_tokens\":888,\"contextWindow\":200000}"
+        );
+        check(evUsage1 instanceof NativeStreamEvent.Usage u1 && u1.contextTokens() == 12345 && u1.contextWindow() == 200_000
+            && "s1".equals(u1.sessionId()) && "r1".equals(u1.runId()), "StreamEventCodec usage prefers contextTokens");
+        NativeStreamEvent evUsageUsed = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"usage\",\"sessionId\":\"s1\",\"runId\":\"r1\",\"used\":5432,\"context_tokens\":111}"
+        );
+        check(evUsageUsed instanceof NativeStreamEvent.Usage u2 && u2.contextTokens() == 5432 && u2.contextWindow() == 0,
+            "StreamEventCodec usage falls back to used & defaults window 0");
+        NativeStreamEvent evUsageSnake = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"usage\",\"sessionId\":\"s1\",\"runId\":\"r1\",\"context_tokens\":3210}"
+        );
+        check(evUsageSnake instanceof NativeStreamEvent.Usage u3 && u3.contextTokens() == 3210,
+            "StreamEventCodec usage falls back to context_tokens");
+        NativeStreamEvent evUsageMissing = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"usage\",\"sessionId\":\"s1\",\"runId\":\"r1\",\"contextTokens\":null}"
+        );
+        check(evUsageMissing instanceof NativeStreamEvent.Usage u4 && u4.contextTokens() == -1 && u4.contextWindow() == 0,
+            "StreamEventCodec usage missing/null uses -1 sentinel");
+        NativeStreamEvent evUsageZero = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"usage\",\"sessionId\":\"s1\",\"runId\":\"r1\",\"contextTokens\":0}"
+        );
+        check(evUsageZero instanceof NativeStreamEvent.Usage u5 && u5.contextTokens() == 0,
+            "StreamEventCodec usage explicit 0 stays 0");
+
+        NativeStreamEvent evComp1 = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"compacted\",\"sessionId\":\"s1\",\"runId\":\"r1\",\"post\":4100,\"postTokens\":99}"
+        );
+        check(evComp1 instanceof NativeStreamEvent.Compacted c1 && c1.postTokens() == 4100,
+            "StreamEventCodec compacted prefers post");
+        NativeStreamEvent evComp2 = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"compacted\",\"sessionId\":\"s1\",\"runId\":\"r1\",\"postTokens\":2200}"
+        );
+        check(evComp2 instanceof NativeStreamEvent.Compacted c2 && c2.postTokens() == 2200,
+            "StreamEventCodec compacted falls back to postTokens");
+        NativeStreamEvent evCompNull = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"compacted\",\"sessionId\":\"s1\",\"runId\":\"r1\",\"post\":null}"
+        );
+        check(evCompNull instanceof NativeStreamEvent.Compacted c3 && c3.postTokens() == -1,
+            "StreamEventCodec compacted post=null uses -1 sentinel");
+
+        NativeStreamEvent evCompacting = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"compacting\",\"sessionId\":\"s1\",\"runId\":\"r1\"}"
+        );
+        check(evCompacting instanceof NativeStreamEvent.Compacting cg && "s1".equals(cg.sessionId()) && "r1".equals(cg.runId()),
+            "StreamEventCodec decodes compacting");
+
+        // 5. ChatState: 19-arg ctor, withInitialPage / withRefreshedInitialPage limit preservation
+        ChatState cs19 = new ChatState(1L, "s1", "T", "/w", 1, List.of(), List.of(), Map.of(),
+            "0:0", false, false, false, false, false, "", java.util.Set.of(), 0L, 0L, 0);
+        check(cs19.contextUsage().equals(ContextUsageState.EMPTY), "19-arg ChatState ctor defaults contextUsage to EMPTY");
+
+        ChatState csWithLimits = cs19.withContextUsage(ContextUsageState.EMPTY.withModelLimits(200_000, 160_000));
+        NativeSessionPage pageWithTok = new NativeSessionPage("s1", "T", "/w", 1, List.of(), "0:0", false, 0L, "", Map.of(), "b1", 1L, 88_000);
+        ChatState csAfterInit = csWithLimits.withInitialPage(pageWithTok);
+        check(csAfterInit.contextUsage().contextTokens() == 88_000
+            && csAfterInit.contextUsage().contextWindow() == 200_000
+            && csAfterInit.contextUsage().compactLine() == 160_000,
+            "withInitialPage preserves model limits while applying page.contextTokens");
+
+        NativeSessionPage pageNoTok = new NativeSessionPage("s1", "T", "/w", 1, List.of(), "0:0", false, 0L, "", Map.of(), "b1", 2L, -1);
+        ChatState csAfterRefreshNoTok = csAfterInit.withRefreshedInitialPage(pageNoTok);
+        check(csAfterRefreshNoTok.contextUsage().contextTokens() == 88_000
+            && csAfterRefreshNoTok.contextUsage().contextWindow() == 200_000
+            && csAfterRefreshNoTok.contextUsage().compactLine() == 160_000,
+            "withRefreshedInitialPage with -1 preserves tokens and limits");
+
+        NativeSessionPage pageNewTok = new NativeSessionPage("s1", "T", "/w", 1, List.of(), "0:0", false, 0L, "", Map.of(), "b1", 3L, 95_000);
+        ChatState csAfterRefreshNewTok = csAfterInit.withRefreshedInitialPage(pageNewTok);
+        check(csAfterRefreshNewTok.contextUsage().contextTokens() == 95_000
+            && csAfterRefreshNewTok.contextUsage().contextWindow() == 200_000
+            && csAfterRefreshNewTok.contextUsage().compactLine() == 160_000,
+            "withRefreshedInitialPage updates tokens while preserving model limits");
+
+        // Other ChatState transitions preserve contextUsage
+        ChatState csOther = csAfterRefreshNewTok
+            .withLoadingOlder(true)
+            .withConnection(true)
+            .withTitle("T2")
+            .withError("err")
+            .toggleToolExpanded("tg_x")
+            .withOlderPage(pageNoTok);
+        check(csOther.contextUsage().equals(csAfterRefreshNewTok.contextUsage()),
+            "ChatState metadata and older-page transitions preserve contextUsage");
+    }
+
+    private static List<UiBlock> verifyStreamEquivalence(Path fixDir, String name) throws Exception {
+        Map<String, Object> fix = loadFixture(fixDir, name);
+        BlockReducer.Document doc = BlockReducer.Document.empty(1);
+        for (Object pObj : MiniJson.asArr(fix.get("expectedPatches"))) {
+            NativeStreamEvent ev = BlockCodec.decodeStreamEventObj(MiniJson.asObj(pObj));
+            doc = BlockReducer.applyEvent(doc, ev);
+        }
+        List<UiBlock> expected = BlockCodec.decodeBlockList(MiniJson.asArr(fix.get("expectedBlocks")));
+        assertAllBlocksValid(doc.blocks(), name);
+        if (!Objects.equals(doc.blocks(), expected)) {
+            throw new AssertionError("FAIL: " + name + " reducer output != golden expectedBlocks\n  got=" + doc.blocks().size() + " want=" + expected.size());
+        }
+        passed++;
+        return doc.blocks();
+    }
+}

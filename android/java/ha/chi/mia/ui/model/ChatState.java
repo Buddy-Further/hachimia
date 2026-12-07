@@ -1,0 +1,218 @@
+package ha.chi.mia.ui.model;
+
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 纯 JVM 聊天视图不可变状态模型（驱动 Adapter / Controller 级 Store<ChatState>）。
+ * - blocksSeq / prependSeq 单调版本号避免无关元数据刷新触发重复列表差分；
+ * - UI_MAX_CACHED_PAGES = 32 与 droppedFromBottom 累加保护长会话翻页与回底恢复闭环。
+ */
+public record ChatState(
+    long viewGen,
+    String sessionId,
+    String title,
+    String cwd,
+    int schemaEpoch,
+    List<UiBlock> blocks,
+    List<BlockReducer.PageSlice> pages,
+    Map<String, ToolResultPatch> toolResults,
+    String oldestCursor,
+    boolean hasMoreOlder,
+    boolean loadingInitial,
+    boolean loadingOlder,
+    boolean liveStreaming,
+    boolean sseConnected,
+    String error,
+    Set<String> expandedToolIds,
+    long blocksSeq,
+    long prependSeq,
+    int droppedFromBottom,
+    ContextUsageState contextUsage
+) {
+    public static final int UI_MAX_CACHED_PAGES = 32;
+
+    public ChatState(
+        long viewGen,
+        String sessionId,
+        String title,
+        String cwd,
+        int schemaEpoch,
+        List<UiBlock> blocks,
+        List<BlockReducer.PageSlice> pages,
+        Map<String, ToolResultPatch> toolResults,
+        String oldestCursor,
+        boolean hasMoreOlder,
+        boolean loadingInitial,
+        boolean loadingOlder,
+        boolean liveStreaming,
+        boolean sseConnected,
+        String error,
+        Set<String> expandedToolIds,
+        long blocksSeq,
+        long prependSeq,
+        int droppedFromBottom
+    ) {
+        this(
+            viewGen, sessionId, title, cwd, schemaEpoch,
+            blocks, pages, toolResults, oldestCursor, hasMoreOlder,
+            loadingInitial, loadingOlder, liveStreaming, sseConnected,
+            error, expandedToolIds, blocksSeq, prependSeq, droppedFromBottom,
+            ContextUsageState.EMPTY
+        );
+    }
+
+    public ChatState {
+        sessionId = UiBlock.safe(sessionId);
+        title = UiBlock.safe(title);
+        cwd = UiBlock.safe(cwd);
+        schemaEpoch = Math.max(1, schemaEpoch);
+        blocks = blocks == null ? List.of() : List.copyOf(blocks);
+        pages = pages == null ? List.of() : List.copyOf(pages);
+        toolResults = toolResults == null ? Collections.emptyMap() : Map.copyOf(toolResults);
+        oldestCursor = oldestCursor == null || oldestCursor.isEmpty() ? "0:0" : oldestCursor;
+        error = UiBlock.safe(error);
+        expandedToolIds = expandedToolIds == null
+            ? Collections.emptySet()
+            : Collections.unmodifiableSet(new LinkedHashSet<>(expandedToolIds));
+        blocksSeq = Math.max(0L, blocksSeq);
+        prependSeq = Math.max(0L, prependSeq);
+        droppedFromBottom = Math.max(0, droppedFromBottom);
+        contextUsage = contextUsage == null ? ContextUsageState.EMPTY : contextUsage;
+    }
+
+    public static ChatState initial(long viewGen, String sessionId, String title) {
+        return new ChatState(
+            viewGen, sessionId, title, "", 1,
+            List.of(), List.of(), Collections.emptyMap(),
+            "0:0", false, true, false, false, false, "", Collections.emptySet(),
+            0L, 0L, 0, ContextUsageState.EMPTY
+        );
+    }
+
+    public BlockReducer.Document toDocument() {
+        return new BlockReducer.Document(schemaEpoch, blocks, toolResults);
+    }
+
+    public ChatState withContextUsage(ContextUsageState next) {
+        return new ChatState(
+            viewGen, sessionId, title, cwd, schemaEpoch,
+            blocks, pages, toolResults, oldestCursor, hasMoreOlder,
+            loadingInitial, loadingOlder, liveStreaming, sseConnected,
+            error, expandedToolIds, blocksSeq, prependSeq, droppedFromBottom, next
+        );
+    }
+
+    public ChatState withInitialPage(NativeSessionPage page) {
+        List<BlockReducer.PageSlice> nextPages = List.of(new BlockReducer.PageSlice(page.cursor(), page.blocks().size()));
+        boolean streaming = !page.liveRunId().isEmpty();
+        return new ChatState(
+            viewGen, page.id().isEmpty() ? sessionId : page.id(),
+            page.title().isEmpty() ? title : page.title(),
+            page.cwd(), page.schemaEpoch(),
+            page.blocks(), nextPages, page.toolResults(),
+            page.cursor(), page.hasMore(),
+            false, false, streaming, sseConnected, "", expandedToolIds,
+            blocksSeq + 1L, prependSeq, 0,
+            contextUsage.withPageTokens(page.contextTokens())
+        );
+    }
+
+    /** 静默刷新首屏页：若用户已上滑加载更多历史页（pages > 1）则保留现有块与分页，仅同步元数据。 */
+    public ChatState withRefreshedInitialPage(NativeSessionPage page) {
+        boolean streaming = !page.liveRunId().isEmpty();
+        String nextSid = page.id().isEmpty() ? sessionId : page.id();
+        String nextTitle = page.title().isEmpty() ? title : page.title();
+        ContextUsageState nextCtx = contextUsage.withPageTokens(page.contextTokens());
+        if (pages.size() > 1) {
+            return new ChatState(viewGen, nextSid, nextTitle, page.cwd().isEmpty() ? cwd : page.cwd(),
+                Math.max(schemaEpoch, page.schemaEpoch()), blocks, pages, toolResults, oldestCursor, hasMoreOlder,
+                false, loadingOlder, streaming, sseConnected, "", expandedToolIds, blocksSeq, prependSeq, droppedFromBottom, nextCtx);
+        }
+        List<BlockReducer.PageSlice> nextPages = List.of(new BlockReducer.PageSlice(page.cursor(), page.blocks().size()));
+        long nextBlocksSeq = !page.blocks().equals(blocks) ? (blocksSeq + 1L) : blocksSeq;
+        return new ChatState(viewGen, nextSid, nextTitle, page.cwd(), page.schemaEpoch(),
+            page.blocks(), nextPages, page.toolResults(), page.cursor(), page.hasMore(),
+            false, false, streaming, sseConnected, "", expandedToolIds, nextBlocksSeq, prependSeq, 0, nextCtx);
+    }
+
+    public ChatState withOlderPage(NativeSessionPage older) {
+        BlockReducer.Document merged = BlockReducer.prependOlderPage(toDocument(), older);
+        int added = Math.max(0, merged.blocks().size() - blocks.size());
+        java.util.ArrayList<BlockReducer.PageSlice> nextPages = new java.util.ArrayList<>(pages.size() + 1);
+        nextPages.add(new BlockReducer.PageSlice(older.cursor(), added));
+        nextPages.addAll(pages);
+        BlockReducer.PagedWindow trimmed = BlockReducer.trimPagesFromBottom(
+            merged.blocks(), nextPages, older.cursor(), older.hasMore(), UI_MAX_CACHED_PAGES
+        );
+        int nextDropped = droppedFromBottom + trimmed.droppedFromBottom();
+        return new ChatState(
+            viewGen, sessionId, title, cwd, merged.schemaEpoch(),
+            trimmed.blocks(), trimmed.pages(), merged.toolResults(),
+            trimmed.oldestCursor(), trimmed.hasMoreOlder(),
+            false, false, liveStreaming, sseConnected, "", expandedToolIds,
+            blocksSeq + 1L, prependSeq + 1L, nextDropped, contextUsage
+        );
+    }
+
+    public ChatState withDocument(BlockReducer.Document doc, boolean streaming) {
+        long nextBlocksSeq = !doc.blocks().equals(blocks) ? (blocksSeq + 1L) : blocksSeq;
+        return new ChatState(
+            viewGen, sessionId, title, cwd, doc.schemaEpoch(),
+            doc.blocks(), pages, doc.toolResults(),
+            oldestCursor, hasMoreOlder, loadingInitial, loadingOlder,
+            streaming, sseConnected, error, expandedToolIds,
+            nextBlocksSeq, prependSeq, droppedFromBottom, contextUsage
+        );
+    }
+
+    public ChatState withLoadingOlder(boolean flag) {
+        return new ChatState(
+            viewGen, sessionId, title, cwd, schemaEpoch,
+            blocks, pages, toolResults, oldestCursor, hasMoreOlder,
+            loadingInitial, flag, liveStreaming, sseConnected, error, expandedToolIds,
+            blocksSeq, prependSeq, droppedFromBottom, contextUsage
+        );
+    }
+
+    public ChatState withError(String err) {
+        return new ChatState(
+            viewGen, sessionId, title, cwd, schemaEpoch,
+            blocks, pages, toolResults, oldestCursor, hasMoreOlder,
+            false, false, liveStreaming, sseConnected, UiBlock.safe(err), expandedToolIds,
+            blocksSeq, prependSeq, droppedFromBottom, contextUsage
+        );
+    }
+
+    public ChatState withConnection(boolean connected) {
+        return new ChatState(
+            viewGen, sessionId, title, cwd, schemaEpoch,
+            blocks, pages, toolResults, oldestCursor, hasMoreOlder,
+            loadingInitial, loadingOlder, liveStreaming, connected, error, expandedToolIds,
+            blocksSeq, prependSeq, droppedFromBottom, contextUsage
+        );
+    }
+
+    public ChatState withTitle(String nextTitle) {
+        return new ChatState(
+            viewGen, sessionId, nextTitle == null || nextTitle.isEmpty() ? title : nextTitle,
+            cwd, schemaEpoch, blocks, pages, toolResults, oldestCursor, hasMoreOlder,
+            loadingInitial, loadingOlder, liveStreaming, sseConnected, error, expandedToolIds,
+            blocksSeq, prependSeq, droppedFromBottom, contextUsage
+        );
+    }
+
+    public ChatState toggleToolExpanded(String blockId) {
+        LinkedHashSet<String> next = new LinkedHashSet<>(expandedToolIds);
+        if (!next.remove(blockId)) next.add(blockId);
+        return new ChatState(
+            viewGen, sessionId, title, cwd, schemaEpoch,
+            blocks, pages, toolResults, oldestCursor, hasMoreOlder,
+            loadingInitial, loadingOlder, liveStreaming, sseConnected, error, next,
+            blocksSeq, prependSeq, droppedFromBottom, contextUsage
+        );
+    }
+}

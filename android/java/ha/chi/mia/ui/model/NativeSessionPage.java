@@ -1,0 +1,71 @@
+package ha.chi.mia.ui.model;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** /api/native/session/:id 单页分页响应（含复合游标、跨页 tool_result 表与原子事件水位）。 */
+public record NativeSessionPage(
+    String id,
+    String title,
+    String cwd,
+    int schemaEpoch,
+    List<UiBlock> blocks,
+    String cursor,
+    boolean hasMore,
+    long size,
+    String liveRunId,
+    Map<String, ToolResultPatch> toolResults,
+    String busBoot,
+    long busSeq,
+    int contextTokens
+) {
+    public NativeSessionPage(
+        String id,
+        String title,
+        String cwd,
+        int schemaEpoch,
+        List<UiBlock> blocks,
+        String cursor,
+        boolean hasMore,
+        long size,
+        String liveRunId,
+        Map<String, ToolResultPatch> toolResults,
+        String busBoot,
+        long busSeq
+    ) {
+        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, busBoot, busSeq, -1);
+    }
+
+    public NativeSessionPage(
+        String id,
+        String title,
+        String cwd,
+        int schemaEpoch,
+        List<UiBlock> blocks,
+        String cursor,
+        boolean hasMore,
+        long size,
+        String liveRunId,
+        Map<String, ToolResultPatch> toolResults
+    ) {
+        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, "", 0L, -1);
+    }
+
+    public NativeSessionPage {
+        id = UiBlock.safe(id);
+        title = UiBlock.safe(title);
+        cwd = UiBlock.safe(cwd);
+        schemaEpoch = Math.max(1, schemaEpoch);
+        blocks = blocks == null ? List.of() : List.copyOf(blocks);
+        cursor = cursor == null || cursor.isEmpty() ? "0:0" : cursor;
+        liveRunId = UiBlock.safe(liveRunId);
+        toolResults = toolResults == null
+            ? Collections.emptyMap()
+            : Collections.unmodifiableMap(new LinkedHashMap<>(toolResults));
+        busBoot = UiBlock.safe(busBoot);
+        busSeq = Math.max(0L, busSeq);
+        contextTokens = contextTokens < 0 ? -1 : contextTokens;
+    }
+}

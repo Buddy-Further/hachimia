@@ -36,6 +36,7 @@ jobs:
           node scripts/appjs.mjs
           node scripts/contrast.mjs
           node i18n/scan.mjs --all
+          node scripts/native-lint.mjs
       - name: 网关测试
         # KEEP_TEST_TMP=1：测试失败时保留池日志（/tmp/hachimia-test-*/pool-*.log），供下面的 artifact 步骤上传；
         # runner 默认会删掉它们。只影响日志留存，不影响测试执行与判定。
@@ -119,6 +120,7 @@ jobs:
           # 注意：README 里的指纹已与正式钥匙一致（D3:41…F4:5A:48），与下面这行 EXPECT 相符
           EXPECT=d341c391a825bbb730397f009f7b8254b97a00db57cae254fa14aa3a2ff45a48
           for a in dist/hachimia.apk dist/hachimia-36.apk; do
+            node scripts/verify-apk-no-devbridge.mjs "$a" "$BT/aapt2"
             got=$("$BT/apksigner" verify --print-certs "$a" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
             echo "$a  $got"
             if [ "$SIGNED" = release ] && [ "$got" != "$EXPECT" ]; then echo "::error::$a 的签名证书不是正式钥匙（$got）"; exit 1; fi

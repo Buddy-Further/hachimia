@@ -1,0 +1,334 @@
+package ha.chi.mia.ui.widgets;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
+import android.util.TypedValue;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.widget.HorizontalScrollView;
+
+import ha.chi.mia.ui.model.TableBlock;
+import ha.chi.mia.ui.theme.NativeTheme;
+
+import java.util.List;
+
+/**
+ * 单 View Canvas 表格控件（规格 §2.4.3）：
+ * - 内部单自绘 View 直接绘制表头底纹、斑马行、细边框与预建 StaticLayout；
+ * - 全部 StaticLayout / 列宽 / 行高仅在数据或宽度变化时于 onMeasure 重算，onDraw 0 对象分配；
+ * - 护栏 2：onMeasure / onDraw 全量异常保护，失败时上报防爆舱降级。
+ */
+public final class TableBlockView extends HorizontalScrollView {
+    private final TableCanvasView canvasView;
+    private final NativeTheme theme;
+    private final int touchSlop;
+    private float downX;
+    private float downY;
+
+    public TableBlockView(Context ctx, NativeTheme theme) {
+        super(ctx);
+        this.theme = theme;
+        this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+        setHorizontalScrollBarEnabled(true);
+        setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        ViewGroup.MarginLayoutParams lp = new ViewGroup.MarginLayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
+        setLayoutParams(lp);
+
+        canvasView = new TableCanvasView(ctx, theme);
+        addView(canvasView, new LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** 纯 JVM 可测视口宽度解析：优先采用父容器 MeasureSpec 赋予宽度（减去自身水平 padding），UNSPECIFIED 时回退。 */
+    public static int resolveViewportWidth(
+            boolean isUnspecified, int widthSpecSize, int horizontalPadding, int fallbackWidth) {
+        if (!isUnspecified && widthSpecSize > 0) {
+            return Math.max(1, widthSpecSize - Math.max(0, horizontalPadding));
+        }
+        return Math.max(1, fallbackWidth);
+    }
+
+    /** 纯 JVM 可测列宽分配：窄表均匀拉伸至 availWidth（避免留白且不越界），宽表保持自然列宽以启用横向滚动。 */
+    public static int computeColumnWidthsAndTotal(int[] colWidths, int availWidth) {
+        if (colWidths == null || colWidths.length == 0) return 0;
+        int sumW = 0;
+        for (int w : colWidths) sumW += w;
+        if (sumW < availWidth && sumW > 0) {
+            int extra = availWidth - sumW;
+            int colCount = colWidths.length;
+            int addEach = extra / colCount;
+            for (int c = 0; c < colCount; c++) colWidths[c] += addEach;
+            colWidths[colCount - 1] += extra - addEach * colCount;
+            return availWidth;
+        }
+        return sumW;
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        boolean isUnspecified = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED;
+        int specSize = MeasureSpec.getSize(widthMeasureSpec);
+        int hPad = getPaddingLeft() + getPaddingRight();
+        int fallback = getResources().getDisplayMetrics().widthPixels - theme.dp(28);
+        int viewportW = resolveViewportWidth(isUnspecified, specSize, hPad, fallback);
+        canvasView.setViewportWidth(viewportW);
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+    }
+
+    @Override
+    public boolean onInterceptTouchEvent(MotionEvent ev) {
+        int act = ev.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN) {
+            downX = ev.getX();
+            downY = ev.getY();
+            return super.onInterceptTouchEvent(ev);
+        }
+        if (act == MotionEvent.ACTION_MOVE) {
+            float dx = ev.getX() - downX;
+            float dy = ev.getY() - downY;
+            float adx = Math.abs(dx);
+            float ady = Math.abs(dy);
+            if (adx > touchSlop && adx > ady && canScrollHorizontally(dx < 0 ? 1 : -1)) {
+                return super.onInterceptTouchEvent(ev);
+            }
+            return false;
+        }
+        return super.onInterceptTouchEvent(ev);
+    }
+
+    public void bind(TableBlock block, NativeTheme theme, Runnable onRenderCrash, Runnable onLongPress) {
+        canvasView.bind(block, theme, onRenderCrash);
+        OnLongClickListener ll = v -> {
+            if (onLongPress != null) onLongPress.run();
+            return true;
+        };
+        setOnLongClickListener(ll);
+        canvasView.setOnLongClickListener(ll);
+    }
+
+    private static final class TableCanvasView extends View {
+        private final TextPaint headerPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint cellPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private TableBlock block;
+        private NativeTheme theme;
+        private Runnable onRenderCrash;
+
+        private int colCount;
+        private int rowCount; // 含表头行（0 = header）
+        private int[] colWidths = new int[0];
+        private int[] colLefts = new int[0];
+        private int[] rowHeights = new int[0];
+        private int[] rowTops = new int[0];
+        private StaticLayout[] layouts = new StaticLayout[0]; // row * colCount + col
+        private int totalWidth;
+        private int totalHeight;
+        private int viewportWidth;
+        private int lastAvailWidth = -1;
+        private boolean dirty = true;
+
+        void setViewportWidth(int w) {
+            this.viewportWidth = w;
+        }
+
+        TableCanvasView(Context ctx, NativeTheme theme) {
+            super(ctx);
+            applyTheme(theme);
+        }
+
+        void applyTheme(NativeTheme t) {
+            if (this.theme == t) return;
+            this.theme = t;
+            float textPx = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, 13.5f, getResources().getDisplayMetrics());
+            headerPaint.setTextSize(textPx);
+            headerPaint.setTypeface(t.bodyBoldTypeface);
+            headerPaint.setColor(t.fg);
+
+            cellPaint.setTextSize(textPx);
+            cellPaint.setTypeface(t.bodyTypeface);
+            cellPaint.setColor(t.fg);
+
+            fillPaint.setStyle(Paint.Style.FILL);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setColor(t.tableBorder);
+            borderPaint.setStrokeWidth(Math.max(1f, t.dpF(1f)));
+            dirty = true;
+        }
+
+        void bind(TableBlock next, NativeTheme t, Runnable crashCb) {
+            this.onRenderCrash = crashCb;
+            applyTheme(t);
+            if (!next.equals(this.block)) {
+                this.block = next;
+                this.dirty = true;
+                requestLayout();
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            try {
+                int avail = viewportWidth > 0 ? viewportWidth : MeasureSpec.getSize(widthMeasureSpec);
+                if (avail <= 0) {
+                    avail = Math.max(1, getResources().getDisplayMetrics().widthPixels - theme.dp(28));
+                }
+                if (dirty || avail != lastAvailWidth) {
+                    lastAvailWidth = avail;
+                    rebuildLayouts(avail);
+                }
+                setMeasuredDimension(Math.max(1, totalWidth), Math.max(1, totalHeight));
+            } catch (Throwable t) {
+                setMeasuredDimension(1, 1);
+                if (onRenderCrash != null) onRenderCrash.run();
+            }
+        }
+
+        private void rebuildLayouts(int availWidth) {
+            dirty = false;
+            if (block == null) {
+                colCount = 0; rowCount = 0; totalWidth = 0; totalHeight = 0;
+                return;
+            }
+            List<String> headers = block.headers();
+            List<List<String>> rows = block.rows();
+            colCount = headers.size();
+            for (List<String> r : rows) if (r.size() > colCount) colCount = r.size();
+            if (colCount == 0) {
+                rowCount = 0; totalWidth = 0; totalHeight = 0;
+                return;
+            }
+            rowCount = 1 + rows.size();
+            int padH = theme.dp(11);
+            int padV = theme.dp(8);
+            int minCol = theme.dp(68);
+            int maxCol = theme.dp(240);
+
+            colWidths = new int[colCount];
+            for (int c = 0; c < colCount; c++) {
+                float w = c < headers.size() ? headerPaint.measureText(headers.get(c)) : 0f;
+                for (List<String> r : rows) {
+                    if (c < r.size()) {
+                        float cw = cellPaint.measureText(r.get(c));
+                        if (cw > w) w = cw;
+                    }
+                }
+                int colW = Math.round(w) + padH * 2 + theme.dp(4);
+                colWidths[c] = Math.max(minCol, Math.min(maxCol, colW));
+            }
+
+            int sumW = computeColumnWidthsAndTotal(colWidths, availWidth);
+
+            colLefts = new int[colCount];
+            int x = 0;
+            for (int c = 0; c < colCount; c++) {
+                colLefts[c] = x;
+                x += colWidths[c];
+            }
+            totalWidth = sumW;
+
+            layouts = new StaticLayout[rowCount * colCount];
+            rowHeights = new int[rowCount];
+            rowTops = new int[rowCount];
+            List<String> aligns = block.alignments();
+
+            int y = 0;
+            for (int r = 0; r < rowCount; r++) {
+                rowTops[r] = y;
+                int maxH = theme.dp(32);
+                TextPaint tp = r == 0 ? headerPaint : cellPaint;
+                for (int c = 0; c < colCount; c++) {
+                    String txt;
+                    if (r == 0) txt = c < headers.size() ? headers.get(c) : "";
+                    else {
+                        List<String> row = rows.get(r - 1);
+                        txt = c < row.size() ? row.get(c) : "";
+                    }
+                    int innerW = Math.max(theme.dp(24), colWidths[c] - padH * 2);
+                    Layout.Alignment align = alignmentFor(c < aligns.size() ? aligns.get(c) : "left");
+                    StaticLayout sl = StaticLayout.Builder.obtain(txt, 0, txt.length(), tp, innerW)
+                        .setAlignment(align)
+                        .setLineSpacing(theme.dpF(2f), 1.1f)
+                        .setIncludePad(false)
+                        .build();
+                    layouts[r * colCount + c] = sl;
+                    int cellH = sl.getHeight() + padV * 2;
+                    if (cellH > maxH) maxH = cellH;
+                }
+                rowHeights[r] = maxH;
+                y += maxH;
+            }
+            totalHeight = y;
+        }
+
+        private static Layout.Alignment alignmentFor(String a) {
+            if ("center".equals(a)) return Layout.Alignment.ALIGN_CENTER;
+            if ("right".equals(a)) return Layout.Alignment.ALIGN_OPPOSITE;
+            return Layout.Alignment.ALIGN_NORMAL;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (colCount == 0 || rowCount == 0 || totalWidth <= 0 || totalHeight <= 0) return;
+            try {
+                float r = theme.dpF(8f);
+                int padH = theme.dp(11);
+                int padV = theme.dp(8);
+
+                // 底背景
+                fillPaint.setColor(theme.surface);
+                canvas.drawRoundRect(0f, 0f, totalWidth, totalHeight, r, r, fillPaint);
+
+                // 表头背景与偶数行斑马纹
+                fillPaint.setColor(theme.tableHeaderBg);
+                canvas.drawRect(0f, 0f, totalWidth, rowHeights[0], fillPaint);
+
+                fillPaint.setColor(theme.tableStripeBg);
+                for (int row = 2; row < rowCount; row += 2) {
+                    canvas.drawRect(0f, rowTops[row], totalWidth, rowTops[row] + rowHeights[row], fillPaint);
+                }
+
+                // 横向分割线与纵向列线
+                for (int row = 1; row < rowCount; row++) {
+                    float ly = rowTops[row];
+                    canvas.drawLine(0f, ly, totalWidth, ly, borderPaint);
+                }
+                for (int col = 1; col < colCount; col++) {
+                    float lx = colLefts[col];
+                    canvas.drawLine(lx, 0f, lx, totalHeight, borderPaint);
+                }
+
+                // 绘制全部预建 StaticLayout（0 对象分配）
+                for (int row = 0; row < rowCount; row++) {
+                    int top = rowTops[row] + padV;
+                    int base = row * colCount;
+                    for (int col = 0; col < colCount; col++) {
+                        StaticLayout sl = layouts[base + col];
+                        if (sl == null) continue;
+                        canvas.save();
+                        canvas.translate(colLefts[col] + padH, top);
+                        sl.draw(canvas);
+                        canvas.restore();
+                    }
+                }
+
+                // 外框描边
+                float half = borderPaint.getStrokeWidth() * 0.5f;
+                canvas.drawRoundRect(half, half, totalWidth - half, totalHeight - half, r, r, borderPaint);
+            } catch (Throwable t) {
+                if (onRenderCrash != null) onRenderCrash.run();
+            }
+        }
+    }
+}

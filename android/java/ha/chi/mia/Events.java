@@ -18,8 +18,8 @@ import android.util.Log;
  *   Notify.ACTION_DENY 通知里点「拒绝」（权限确认 / 计划）
  */
 public class Events extends BroadcastReceiver {
-    static final String ACTION_INSTALLED = "ha.chi.mia.INSTALLED";
-    static final String ACTION_PAIR = "ha.chi.mia.PAIR";
+    static final String ACTION_INSTALLED = AppConfig.APP_PKG + ".INSTALLED";
+    static final String ACTION_PAIR = AppConfig.APP_PKG + ".PAIR";
     static final String KEY_CODE = "code";
 
     @Override public void onReceive(Context c, Intent i) {

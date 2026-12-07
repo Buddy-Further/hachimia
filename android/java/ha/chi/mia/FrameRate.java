@@ -27,19 +27,19 @@ final class FrameRate {
 
     private FrameRate() {}
 
-    /** 回到前台 / 心跳时调：窗口投票 + （小米上）给 PowerKeeper 报应用自己的帧率 */
+    /** 回到前台 / 心跳 / 分屏与配置变更时调：窗口投票 + （小米上）给 PowerKeeper 报应用自己的帧率 */
     static void apply(Activity a) {
         int rate = target(a);
         Window w = a.getWindow();
         WindowManager.LayoutParams lp = w.getAttributes();
         if (lp.preferredRefreshRate != rate) {
             lp.preferredRefreshRate = rate;
-            try { w.setAttributes(lp); } catch (Throwable ignored) {}
+            try { w.setAttributes(lp); } catch (Throwable ignored) { /* 窗口销毁期容错 */ }
         }
         Intent i = new Intent(ACTION_MIUI_GAME_FPS).setPackage("com.miui.powerkeeper");
         i.putExtra("override_pkg_name", a.getPackageName());
         i.putExtra("override_freshrate", rate);
-        try { a.sendBroadcast(i); } catch (Throwable ignored) {}
+        try { a.sendBroadcast(i); } catch (Throwable ignored) { /* 非小米系统忽略 */ }
     }
 
     /** 实际要的刷新率：系统里设的刷新率，按屏幕支持的模式取最接近的 */
@@ -56,32 +56,56 @@ final class FrameRate {
         return m.length > 0 ? m[m.length - 1] : 60;
     }
 
-    private static int readRate(Context c, String key) {
+    /** 过滤 HyperOS 智能/自适应刷新率代号（如 1 / 0）与非法值，仅接受 [30, 480] Hz。 */
+    static int parseValidRate(String raw) {
+        if (raw == null || raw.isEmpty()) return 0;
         try {
-            String s = Settings.System.getString(c.getContentResolver(), key);
-            if (s == null || s.isEmpty()) return 0;
-            return Math.round(Float.parseFloat(s));
+            float f = Float.parseFloat(raw.trim());
+            if (!Float.isFinite(f) || f < 30f || f > 480f) return 0;
+            return Math.round(f);
         } catch (Throwable t) {
+            /* 非法数值字符串回退 0 */
             return 0;
         }
     }
 
-    /** 屏幕支持的刷新率，升序去重 */
+    private static int readRate(Context c, String key) {
+        try {
+            String s = Settings.System.getString(c.getContentResolver(), key);
+            return parseValidRate(s);
+        } catch (Throwable t) {
+            /* 系统设置读取异常回退 0 */
+            return 0;
+        }
+    }
+
+    /** 屏幕支持的刷新率（优先过滤当前活跃物理分辨率，升序去重） */
     static int[] modes(Context c) {
-        TreeSet<Integer> set = new TreeSet<>();
+        TreeSet<Integer> sameRes = new TreeSet<>();
+        TreeSet<Integer> allRes = new TreeSet<>();
         try {
             DisplayManager dm = (DisplayManager) c.getSystemService(Context.DISPLAY_SERVICE);
             Display d = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
             if (d != null) {
+                Display.Mode cur = d.getMode();
                 for (Display.Mode m : d.getSupportedModes()) {
                     int r = Math.round(m.getRefreshRate());
-                    if (r > 0) set.add(r);
+                    if (r < 30 || r > 480) continue;
+                    allRes.add(r);
+                    if (cur != null
+                        && m.getPhysicalWidth() == cur.getPhysicalWidth()
+                        && m.getPhysicalHeight() == cur.getPhysicalHeight()) {
+                        sameRes.add(r);
+                    }
                 }
             }
-        } catch (Throwable ignored) {}
-        int[] out = new int[set.size()];
+        } catch (Throwable ignored) {
+            /* 极端固件回退 */
+        }
+        TreeSet<Integer> chosen = sameRes.isEmpty() ? allRes : sameRes;
+        int[] out = new int[chosen.size()];
         int n = 0;
-        for (int r : set) out[n++] = r;
+        for (int r : chosen) out[n++] = r;
         return out;
     }
 

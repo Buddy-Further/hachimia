@@ -17,7 +17,8 @@ export const BOOT = Date.now().toString(36);
 const REPLAY_MAX = 64 << 20;      // 补发期间排队的上限
 const LIVE_MAX = 8 << 20;        // 直接写时响应缓冲的上限：超过说明对端读得太慢（WebView 被冻住），断掉让它重连续传
 const CLIENTS_MAX = 32;
-const BUS = { seq: 0, ring: [], bytes: 0, clients: new Set(), byCid: new Map() };
+const NATIVE_CLIENTS_MAX = 8;
+const BUS = { seq: 0, ring: [], bytes: 0, clients: new Set(), nativeClients: new Set(), byCid: new Map() };
 // 每条事件流一个编号（hello 里带给前端）：前端探活时凭它问「这条连接你那头还在不在」，并让网关在这条流上回 pong（v0.2.2）
 let cidSeq = 0;
 const RING_MAX = 4000;
@@ -41,12 +42,13 @@ export function publish(ev) {
   let drop = 0;
   while (drop < BUS.ring.length - 1 && (BUS.ring.length - drop > RING_MAX || BUS.bytes > RING_BYTES)) BUS.bytes -= BUS.ring[drop++].line.length;
   if (drop) BUS.ring.splice(0, drop);
-  for (const fn of SUBSCRIBERS) { try { fn(ev); } catch {} }
+  for (const fn of SUBSCRIBERS) { try { fn(ev, seq); } catch {} }
   if (BUS.clients.size) for (const c of BUS.clients) busWrite(c, line);
 }
 function dropClient(res) {
   if (!res) return;
   BUS.clients.delete(res);
+  BUS.nativeClients.delete(res);
   if (res.__cid && BUS.byCid.get(res.__cid) === res) BUS.byCid.delete(res.__cid);
   res.__q = null;
   res.__qb = 0;
@@ -106,7 +108,61 @@ function busWrite(res, line) {
   } catch { dropClient(res); try { res.destroy(); } catch {} }
 }
 // 心跳只发给直接写的连接：还在补发 / 背压排水（res.__q）的连接本身就在出数据，心跳排到积压后面也没意义（v0.2.2）
-if (LIVE) setInterval(() => { for (const c of BUS.clients) if (!c.__q) busWrite(c, 'data: {"type":"hb"}\n\n'); }, 10000).unref();
+if (LIVE) setInterval(() => {
+  for (const c of BUS.clients) if (!c.__q) busWrite(c, 'data: {"type":"hb"}\n\n');
+  for (const c of BUS.nativeClients) if (!c.__q) busWrite(c, 'data: {"type":"hb"}\n\n');
+}, 10000).unref();
+
+/** 原生事件流专用重放快照：复用 bus.mjs 同一套 flushPend / BUS.ring / replayableRuns / snapshot 链路 */
+export function currentSeq() { return BUS.seq; }
+export function flushAllPending() { for (const r of RUNS.values()) flushPend(r); }
+
+export function getBusReplay(lastId) {
+  const m = String(lastId || "").match(/^([0-9a-z]+)\.(\d+)$/);
+  const since = m && m[1] === BOOT ? Number(m[2]) : -1;
+  flushAllPending();
+  const first = BUS.ring[0];
+  const resume = since >= 0 && since <= BUS.seq && (since === BUS.seq || (first && first.seq <= since + 1));
+  const catchupEvents = [];
+  if (resume) {
+    for (const r of BUS.ring) {
+      if (r.seq <= since || r.type === "state") continue;
+      const raw = r.line.toString("utf8");
+      const di = raw.indexOf("\ndata: ");
+      if (di < 0) continue;
+      const jsonStr = raw.slice(di + 7).trim();
+      try { catchupEvents.push({ seq: r.seq, ev: JSON.parse(jsonStr) }); } catch {}
+    }
+  }
+  return { boot: BOOT, seq: BUS.seq, resume, catchupEvents, runs: replayableRuns(), snapshot: snapshot() };
+}
+
+/** 原生事件流独立配额登记：不与 WebView CLIENTS_MAX = 32 互挤 */
+export function registerNativeClient(res) {
+  const cid = `${BOOT}-n${(++cidSeq).toString(36)}`;
+  if (BUS.nativeClients.size >= NATIVE_CLIENTS_MAX) {
+    const old = BUS.nativeClients.values().next().value;
+    dropClient(old);
+    try { old.destroy(); } catch {}
+  }
+  res.__native = true;
+  res.__cid = cid;
+  BUS.nativeClients.add(res);
+  BUS.byCid.set(cid, res);
+  return cid;
+}
+
+export function unregisterNativeClient(res) {
+  dropClient(res);
+}
+
+export function writeNativeClient(res, payload) {
+  busWrite(res, payload);
+}
+
+export function nativeClientCount() {
+  return BUS.nativeClients.size;
+}
 const BUS_WHY_RE = /^(stall|lag|boot|connecting|vis|gone|nohello)$/;
 // 诊断日志按 why 做 10s 限频聚合，避免异常重连循环同步写盘冲刷 gateway.log（同 http.mjs 404 节流口径）
 const sseLogGate = new Map();
@@ -225,7 +281,7 @@ export async function routeBus(req, res, u, p) {
   // 还在的话往这条流上写一个 pong，前端几秒内收不到就说明流本身卡了。writable/queued 只作诊断
   if (req.method === "GET" && p === "/api/bus/ping") {
     const c = BUS.byCid.get(String(u.searchParams.get("cid") || ""));
-    const attached = !!c && BUS.clients.has(c) && !c.destroyed && !c.writableEnded;
+    const attached = !!c && (BUS.clients.has(c) || BUS.nativeClients.has(c)) && !c.destroyed && !c.writableEnded;
     const n = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(Number(u.searchParams.get("n")) || 0)));
     if (attached) busWrite(c, `data: {"type":"pong","n":${n}}\n\n`);
     return sendJson(res, 200, { attached, writable: attached ? c.writableLength : 0, queued: attached ? c.__qb || 0 : 0 });

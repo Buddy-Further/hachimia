@@ -15,6 +15,7 @@ import { cachedModels, effortLevelsOf, normEffort } from "./models.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
 import { findSessionFile, peekSession } from "./sessions.mjs";
 import { onShutdown } from "./crashguard.mjs";
+import { publish } from "./bus.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-session-models.json");
 // 文件是 [] 或原语时：数组写进去的键会被 JSON.stringify 丢掉（钉选全没）、原语上写属性直接抛 TypeError（195-Z.6 / 197-9.4）
@@ -209,7 +210,9 @@ export async function routeSessModel(req, res, u, p) {
     const before = { ...DB };
     if (b.reset) clearSessModel(String(b.id)); else setSessModel(String(b.id), patch);
     if (!flushSessModel()) { DB = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
-    return sendJson(res, 200, { ok: true, ...effectiveModel(String(b.id)) });
+    const eff = effectiveModel(String(b.id));
+    publish({ type: "session_model", sessionId: String(b.id), model: eff.model, effort: eff.effort, provider: eff.provider });
+    return sendJson(res, 200, { ok: true, ...eff });
   }
   return NEXT;
 }

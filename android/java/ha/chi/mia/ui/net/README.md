@@ -1,0 +1,17 @@
+# ui/net 接手须知
+
+## 1. 职责
+- 本机网关客户端、/api/native/events SSE 与 DevBridge 自动重刷（单文件 ≤ 450 行）。
+
+## 2. 禁碰项
+- 仅允许依赖 ui/model、ui/store、NativeHostBridge；禁止依赖 View/WebView/ui/chat/*。
+
+## 3. 新增积木注册入口
+- 新增网关接口调用须统一走签名请求并兼容桥接 401/403 自动重刷。
+
+## 4. 改完必跑命令
+```sh
+node scripts/native-lint.mjs
+sh scripts/java-tests.sh
+node scripts/test.mjs
+```

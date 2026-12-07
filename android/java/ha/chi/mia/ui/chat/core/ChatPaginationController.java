@@ -1,0 +1,287 @@
+package ha.chi.mia.ui.chat.core;
+
+import android.os.SystemClock;
+import android.view.View;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
+import java.util.function.Consumer;
+
+/**
+ * 144Hz 聊天列表分页与锚点保护控制器（规格 §2.4.3 / R1.2）：
+ * - 翻旧页提交瞬间（onBeforeCommitDispatch）即时读取首可见 ViewHolder 的 boundBlockId 与 decoratedTop，
+ *   纯前置插入直接复用 RecyclerView 原生 notifyItemRangeInserted(0, count) 锚点保位（不中断 fling 惯性）；
+ * - 仅在顶部结构被打断或无 attached child 时才降级用即时重采样偏移执行 scrollToPositionWithOffset；
+ * - 预取阈值 LOAD_OLDER_THRESHOLD = 36，同步 hasMoreOlder 防到顶后 144Hz 空转。
+ */
+public final class ChatPaginationController {
+    public enum PrependDecision {
+        NONE,
+        SCROLL_BOTTOM,
+        PRESERVE_NATIVE,
+        SCROLL_FALLBACK
+    }
+
+    public static final int LOAD_OLDER_THRESHOLD = 36;
+    private static final int STICK_BOTTOM_SLACK_DP = 48;
+    private static final long OLDER_RETRY_COOLDOWN_MS = 1000L;
+
+    private final RecyclerView recyclerView;
+    private final LinearLayoutManager layoutManager;
+    private final ChatAdapter adapter;
+    private final Runnable onNeedLoadOlder;
+    private final Consumer<Boolean> onJumpBottomVisibility;
+    private final int stickThresholdPx;
+
+    private boolean stickToBottom = true;
+    private boolean pendingInitialScrollToEnd = true;
+    private boolean pendingPrependCommit;
+    private String pendingAnchorBlockId = "";
+    private int pendingAnchorTopOffset;
+    private int anchorPreCommitPos = -1;
+    private boolean olderLoadRequested;
+    private long olderCooldownUntilMs;
+    private boolean hasDroppedFromBottom;
+    private boolean hasMoreOlder;
+    private boolean lastJumpVisible;
+
+    public ChatPaginationController(
+        RecyclerView recyclerView,
+        LinearLayoutManager layoutManager,
+        ChatAdapter adapter,
+        Runnable onNeedLoadOlder,
+        Consumer<Boolean> onJumpBottomVisibility
+    ) {
+        this.recyclerView = recyclerView;
+        this.layoutManager = layoutManager;
+        this.adapter = adapter;
+        this.onNeedLoadOlder = onNeedLoadOlder;
+        this.onJumpBottomVisibility = onJumpBottomVisibility;
+        this.stickThresholdPx = Math.round(STICK_BOTTOM_SLACK_DP * recyclerView.getResources().getDisplayMetrics().density);
+
+        layoutManager.setStackFromEnd(false);
+        recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView rv, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    updateStickState();
+                }
+            }
+
+            @Override
+            public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+                updateStickState();
+                if (!hasMoreOlder) return;
+                int first = layoutManager.findFirstVisibleItemPosition();
+                if (first != RecyclerView.NO_POSITION && first > LOAD_OLDER_THRESHOLD + 2) {
+                    olderCooldownUntilMs = 0L;
+                }
+                if (dy < 0 && first != RecyclerView.NO_POSITION && first <= LOAD_OLDER_THRESHOLD && !olderLoadRequested) {
+                    if (SystemClock.uptimeMillis() >= olderCooldownUntilMs) {
+                        olderLoadRequested = true;
+                        if (onNeedLoadOlder != null) onNeedLoadOlder.run();
+                    }
+                }
+            }
+        });
+    }
+
+    public void resetForNewSession() {
+        stickToBottom = true;
+        pendingInitialScrollToEnd = true;
+        pendingPrependCommit = false;
+        pendingAnchorBlockId = "";
+        pendingAnchorTopOffset = 0;
+        anchorPreCommitPos = -1;
+        olderLoadRequested = false;
+        olderCooldownUntilMs = 0L;
+        hasDroppedFromBottom = false;
+        hasMoreOlder = false;
+        notifyJumpBtn();
+    }
+
+    public void setHasMoreOlder(boolean hasMoreOlder) {
+        this.hasMoreOlder = hasMoreOlder;
+    }
+
+    public void markOlderLoadFinished() {
+        olderLoadRequested = false;
+        olderCooldownUntilMs = 0L;
+    }
+
+    /** 翻旧页失败时施加 1000ms 冷却，防停在顶部阈值处 144Hz 连续重发请求。 */
+    public void markOlderLoadFailed() {
+        olderCooldownUntilMs = SystemClock.uptimeMillis() + OLDER_RETRY_COOLDOWN_MS;
+        olderLoadRequested = false;
+    }
+
+    /** 标记即将发生翻旧页提交（不在 diff 前冻结旧像素偏移）。 */
+    public void preparePrependAnchor() {
+        pendingPrependCommit = true;
+        pendingAnchorBlockId = "";
+        pendingAnchorTopOffset = 0;
+        anchorPreCommitPos = -1;
+    }
+
+    public void setHasDroppedFromBottom(boolean dropped) {
+        if (this.hasDroppedFromBottom != dropped) {
+            this.hasDroppedFromBottom = dropped;
+            notifyJumpBtn();
+        }
+    }
+
+    /**
+     * 在 AdapterListUpdateCallback 派发首个更新前（UI 线程 0ms 零延迟）采样实时顶部可见块。
+     * 严禁调用 adapter.getBlock(first)，因 AsyncListDiffer.latchList() 已替换底层列表。
+     */
+    public int samplePrependAnchorAtCommit() {
+        if (!pendingPrependCommit) return -1;
+        int first = layoutManager.findFirstVisibleItemPosition();
+        if (first == RecyclerView.NO_POSITION) return -1;
+        View child = layoutManager.findViewByPosition(first);
+        if (child == null) return -1;
+        RecyclerView.ViewHolder vh = recyclerView.getChildViewHolder(child);
+        if (vh instanceof SafeBlockBinder.BlockViewHolder bvh && bvh.boundBlockId != null) {
+            pendingAnchorBlockId = bvh.boundBlockId;
+        } else {
+            pendingAnchorBlockId = "";
+        }
+        pendingAnchorTopOffset = layoutManager.getDecoratedTop(child) - recyclerView.getPaddingTop();
+        anchorPreCommitPos = first;
+        return first;
+    }
+
+    /** 纯 JVM 可测的提交后锚点决策器。 */
+    public static PrependDecision decidePrependCommit(
+        int itemCount,
+        boolean pendingInitialScrollToEnd,
+        boolean pendingPrependCommit,
+        boolean pureTopPrepend,
+        boolean hasAttachedChildren,
+        boolean hasAnchorBlockId,
+        boolean stickToBottom,
+        boolean liveStreaming
+    ) {
+        if (itemCount <= 0) return PrependDecision.NONE;
+        if (pendingInitialScrollToEnd) return PrependDecision.SCROLL_BOTTOM;
+        if (pendingPrependCommit) {
+            if (pureTopPrepend && hasAttachedChildren && hasAnchorBlockId) {
+                return PrependDecision.PRESERVE_NATIVE;
+            }
+            return hasAnchorBlockId ? PrependDecision.SCROLL_FALLBACK : PrependDecision.NONE;
+        }
+        if (stickToBottom && liveStreaming) return PrependDecision.SCROLL_BOTTOM;
+        return PrependDecision.NONE;
+    }
+
+    /** AsyncListDiffer 提交完成后按策略保位、降级对齐或贴底跟随。 */
+    public void onListCommitted(boolean liveStreaming) {
+        onListCommitted(liveStreaming, false);
+    }
+
+    public void onListCommitted(boolean liveStreaming, boolean pureTopPrepend) {
+        int count = adapter.getItemCount();
+        String captured = pendingAnchorBlockId;
+        int offset = pendingAnchorTopOffset;
+        PrependDecision decision = decidePrependCommit(
+            count,
+            pendingInitialScrollToEnd,
+            pendingPrependCommit,
+            pureTopPrepend,
+            layoutManager.getChildCount() > 0,
+            !captured.isEmpty(),
+            stickToBottom,
+            liveStreaming
+        );
+
+        if (count <= 0) {
+            clearPrependState();
+            return;
+        }
+
+        if (pendingInitialScrollToEnd) {
+            pendingInitialScrollToEnd = false;
+            clearPrependState();
+            olderCooldownUntilMs = 0L;
+            scrollToBottomImmediate();
+            return;
+        }
+
+        if (pendingPrependCommit) {
+            clearPrependState();
+            olderCooldownUntilMs = 0L;
+            if (decision == PrependDecision.SCROLL_FALLBACK) {
+                int newPos = adapter.findBlockPosition(captured);
+                if (newPos >= 0) {
+                    layoutManager.scrollToPositionWithOffset(newPos, offset);
+                }
+            }
+            updateStickState();
+            return;
+        }
+
+        if (decision == PrependDecision.SCROLL_BOTTOM) {
+            scrollToBottomImmediate();
+        } else {
+            updateStickState();
+        }
+    }
+
+    private void clearPrependState() {
+        pendingPrependCommit = false;
+        pendingAnchorBlockId = "";
+        pendingAnchorTopOffset = 0;
+        anchorPreCommitPos = -1;
+        olderLoadRequested = false;
+    }
+
+    /** 纯 JVM 可测像素贴底判定：不可继续下滚、无可滚范围或距底 <= 48dp 阈值即视为贴底。 */
+    public static boolean isNearBottomPx(int range, int extent, int offset, int thresholdPx, boolean canScrollDown) {
+        if (!canScrollDown || range <= 0) return true;
+        return Math.max(0, range - extent - offset) <= Math.max(0, thresholdPx);
+    }
+
+    public void scrollToBottomImmediate() {
+        recyclerView.stopScroll();
+        int count = adapter.getItemCount();
+        if (count <= 0) return;
+        stickToBottom = true;
+        pendingAnchorBlockId = "";
+        layoutManager.scrollToPositionWithOffset(count - 1, -100000);
+        notifyJumpBtn();
+    }
+
+    public boolean isStickingToBottom() {
+        return stickToBottom;
+    }
+
+    private void updateStickState() {
+        int count = adapter.getItemCount();
+        if (count <= 0) {
+            stickToBottom = true;
+            notifyJumpBtn();
+            return;
+        }
+        int last = layoutManager.findLastVisibleItemPosition();
+        if (last == RecyclerView.NO_POSITION) {
+            return;
+        }
+        int range = recyclerView.computeVerticalScrollRange();
+        int extent = recyclerView.computeVerticalScrollExtent();
+        int offset = recyclerView.computeVerticalScrollOffset();
+        stickToBottom = isNearBottomPx(range, extent, offset, stickThresholdPx, recyclerView.canScrollVertically(1));
+        notifyJumpBtn();
+    }
+
+    private void notifyJumpBtn() {
+        boolean nextVisible = hasDroppedFromBottom || (!stickToBottom && adapter.getItemCount() > 4);
+        if (nextVisible != lastJumpVisible) {
+            lastJumpVisible = nextVisible;
+            if (onJumpBottomVisibility != null) {
+                onJumpBottomVisibility.accept(nextVisible);
+            }
+        }
+    }
+}

@@ -1,0 +1,195 @@
+package ha.chi.mia.ui.web;
+
+import android.app.Dialog;
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import ha.chi.mia.NativeHostBridge;
+import ha.chi.mia.ui.model.MathBlock;
+import ha.chi.mia.ui.theme.NativeTheme;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * 复杂矩阵 / 多重积分公式按需离线 KaTeX 预览窗（用完即毁，0 网关 Cookie，不挂载 CCApp）。
+ * 静态资源严格经 shouldInterceptRequest -> NativeHostBridge.fetchStatic() 验 X-CC-Mac，屏蔽所有外网。
+ */
+public final class MathPreviewDialog {
+    private static final String VIRTUAL_ORIGIN = "https://katex.local";
+
+    private MathPreviewDialog() {}
+
+    public static void show(Context ctx, MathBlock block, NativeTheme theme, Runnable onCopyTex) {
+        if (ctx == null || block == null) return;
+        Dialog dialog = new Dialog(ctx);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout sheet = new LinearLayout(ctx);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(theme.surface);
+        bg.setCornerRadius(theme.dpF(14));
+        bg.setStroke(Math.max(1, theme.dp(1)), theme.border);
+        sheet.setBackground(bg);
+
+        LinearLayout bar = new LinearLayout(ctx);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(theme.dp(16), theme.dp(12), theme.dp(14), theme.dp(10));
+        sheet.addView(bar, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView title = new TextView(ctx);
+        title.setText("公式预览（离线 KaTeX）");
+        title.setTextColor(theme.fg);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        title.setTypeface(theme.bodyBoldTypeface);
+        bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView copyBtn = makeBtn(ctx, "复制 TeX", theme.accent, theme);
+        copyBtn.setOnClickListener(v -> {
+            if (onCopyTex != null) onCopyTex.run();
+        });
+        bar.addView(copyBtn);
+
+        TextView closeBtn = makeBtn(ctx, "关闭", theme.fgSub, theme);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.leftMargin = theme.dp(8);
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        bar.addView(closeBtn, clp);
+
+        WebView web = new WebView(ctx);
+        web.setBackgroundColor(theme.surface);
+        WebSettings ws = web.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(false);
+        ws.setDatabaseEnabled(false);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setAllowFileAccessFromFileURLs(false);
+        ws.setAllowUniversalAccessFromFileURLs(false);
+        ws.setBlockNetworkLoads(false);
+        ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
+
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return true; // 禁止一切跳转
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri u = request == null ? null : request.getUrl();
+                if (u == null) return emptyBlocked();
+                String path = u.getPath() == null ? "" : u.getPath();
+                if ("katex.local".equals(u.getHost()) && path.startsWith("/vendor/katex/")) {
+                    WebResourceResponse r = NativeHostBridge.fetchStatic(path);
+                    return r != null ? r : emptyBlocked();
+                }
+                return emptyBlocked();
+            }
+        });
+
+        sheet.addView(web, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, theme.dp(240)));
+
+        String html = buildHtml(block.tex(), theme);
+        web.loadDataWithBaseURL(VIRTUAL_ORIGIN + "/", html, "text/html", "UTF-8", null);
+
+        dialog.setOnDismissListener(d -> {
+            try {
+                web.stopLoading();
+                web.loadUrl("about:blank");
+                web.removeAllViews();
+                web.destroy();
+            } catch (Throwable ignored) {
+                /* 弹窗销毁清理 WebView */
+            }
+        });
+
+        dialog.setContentView(sheet);
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int w = Math.min(ctx.getResources().getDisplayMetrics().widthPixels - theme.dp(32), theme.dp(640));
+            win.setLayout(w, WindowManager.LayoutParams.WRAP_CONTENT);
+            win.setGravity(Gravity.CENTER);
+        }
+        dialog.show();
+    }
+
+    private static TextView makeBtn(Context ctx, String text, int fg, NativeTheme theme) {
+        TextView b = new TextView(ctx);
+        b.setText(text);
+        b.setTextColor(fg);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        b.setTypeface(theme.bodyBoldTypeface);
+        b.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(theme.surfaceAlt);
+        bg.setCornerRadius(theme.dpF(7));
+        b.setBackground(bg);
+        return b;
+    }
+
+    private static WebResourceResponse emptyBlocked() {
+        return new WebResourceResponse(
+            "text/plain", "UTF-8", 403, "Forbidden", null,
+            new ByteArrayInputStream(new byte[0])
+        );
+    }
+
+    private static String buildHtml(String tex, NativeTheme theme) {
+        String bgHex = String.format("#%06X", 0xFFFFFF & theme.surface);
+        String fgHex = String.format("#%06X", 0xFFFFFF & theme.fg);
+        String escaped = escapeJsString(tex == null ? "" : tex);
+        return "<!doctype html><html><head><meta charset='utf-8'>"
+            + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            + "<link rel='stylesheet' href='/vendor/katex/katex.min.css'>"
+            + "<style>body{margin:0;padding:18px;background:" + bgHex + ";color:" + fgHex
+            + ";font-size:18px;overflow:auto;display:flex;align-items:center;justify-content:center;min-height:180px;box-sizing:border-box}"
+            + "pre{white-space:pre-wrap;font-size:14px;}</style></head><body>"
+            + "<div id='out'></div>"
+            + "<script src='/vendor/katex/katex.min.js'></script>"
+            + "<script>(function(){var s=" + escaped + ";var el=document.getElementById('out');"
+            + "if(window.katex){try{el.innerHTML=katex.renderToString(s,{displayMode:true,throwOnError:false});return;}catch(e){/* katex fallback */}}"
+            + "var p=document.createElement('pre');p.textContent=s;el.appendChild(p);})();</script>"
+            + "</body></html>";
+    }
+
+    private static String escapeJsString(String s) {
+        StringBuilder sb = new StringBuilder(s.length() + 16);
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '<' -> sb.append("\\u003C");
+                case '>' -> sb.append("\\u003E");
+                default -> sb.append(c);
+            }
+        }
+        sb.append('"');
+        return sb.toString();
+    }
+}

@@ -24,10 +24,10 @@ import java.net.URL;
 public class GatewayService extends Service {
     static final String TAG = "hachimia";
     static final String CH = "gateway";
-    static final String ACTION_STOP = "ha.chi.mia.STOP";
-    static final String ACTION_BOOT = "ha.chi.mia.BOOT";
+    static final String ACTION_STOP = AppConfig.APP_PKG + ".STOP";
+    static final String ACTION_BOOT = AppConfig.APP_PKG + ".BOOT";
     /** 系统闹钟叫醒（SchedAlarm）：跑完到点的任务就自己退，不常驻（0.6.9 审计 13-01） */
-    static final String ACTION_ALARM = "ha.chi.mia.ALARM";
+    static final String ACTION_ALARM = AppConfig.APP_PKG + ".ALARM";
 
     /** 替换工具包期间停住网关（引用计数：多个并发暂停方都放开才恢复，且 pause(true) 递增 lifeGen 阻断在途 spawnGateway） */
     private static final Object PAUSE_LOCK = new Object();
@@ -133,6 +133,7 @@ public class GatewayService extends Service {
     }
 
     private static boolean start(Context c, Intent i) {
+        if (AppConfig.BRIDGE_ONLY) return false;
         // targetSdk ≥ 31：后台（非精确闹钟、没在电池优化白名单）拉前台服务会抛 ForegroundServiceStartNotAllowedException，别让它崩掉调用方
         try { c.startForegroundService(i); return true; } catch (RuntimeException e) { Log.w(TAG, "拉起网关服务被系统拒绝", e); return false; }
     }
@@ -390,12 +391,12 @@ public class GatewayService extends Service {
                     if (!env.devkitReady()) { update(Tr.t("工具链未安装")); sleep(3000); continue; }
                     // 走到这里的是接手的网关（不是本服务拉起的，拉起的在下面 waitFor 里，一退出就作废核身份缓存）：
                     // 2 秒看一次，缩短它挂掉到发现端口换了人之间的空档（审查 10-30 第九份 中5）
-                    if (alive()) { gwBlocked = null; update(Tr.t("运行中 · 127.0.0.1:") + Env.PORT); sleep(2000); continue; }
+                    if (alive()) { gwBlocked = null; update(Tr.t("运行中 · 127.0.0.1:") + Env.port()); sleep(2000); continue; }
                     int sq = squatted();
                     if (shouldClearBlockedOnAdopt(sq)) gwBlocked = null;
                     if (sq == SQUAT_ADOPTED || sq == SQUAT_WAIT) { sleep(500); continue; }   // 真网关起来了 / 残留网关在安装：回循环顶部让 alive() 再判断，别抢端口、别杀它
                     if (sq == SQUAT_HIJACKED) {
-                        update(Tr.f("端口 {0} 被别的应用占着，网关起不来。重启手机，或卸载最近装的可疑应用", Env.PORT));
+                        update(Tr.f("端口 {0} 被别的应用占着，网关起不来。重启手机，或卸载最近装的可疑应用", Env.port()));
                         Env.resetBoot();
                         Runnable cb = onSquat;
                         if (cb != null) cb.run();
@@ -404,7 +405,7 @@ public class GatewayService extends Service {
                     long t0 = android.os.SystemClock.elapsedRealtime();
                     try {
                         spawnGateway();
-                        update(Tr.t("运行中 · 127.0.0.1:") + Env.PORT);
+                        update(Tr.t("运行中 · 127.0.0.1:") + Env.port());
                         // 有界等待 + 身份检查交替：以前这里是无界 waitFor()，自己拉起的网关活着但卡死 / 失联时
                         // 永远走不到循环顶部的 alive()，只能等它自己退出（BUG-A01）
                         int rc = waitGatewayExit();
@@ -489,7 +490,7 @@ public class GatewayService extends Service {
         File node = own ? gw.node() : env.bin("node");
         // --openssl-config：node 默认读 $PREFIX/etc/tls/openssl.cnf 的 nodejs_conf 段，那里能写 providers 让 libcrypto 去 dlopen 任意模块。
         // 网关用不上它（根证书是 node 自带的），给一份空的；只管网关自己，子进程照旧
-        ProcessBuilder pb = new ProcessBuilder(env.cmd(node.getPath(), "--openssl-config=/dev/null", "--input-type=module", "-e", boot, env.app.getPath(), String.valueOf(Env.PORT)));
+        ProcessBuilder pb = new ProcessBuilder(env.cmd(node.getPath(), "--openssl-config=/dev/null", "--input-type=module", "-e", boot, env.app.getPath(), String.valueOf(Env.port())));
         env.apply(pb.environment());
         // NODE_OPTIONS 的 --require 也是从盘上读的：网关自己不挂（引导里做同样的事），交给引导转给它拉的子 node
         String nodeOpts = pb.environment().remove("NODE_OPTIONS");
@@ -535,7 +536,8 @@ public class GatewayService extends Service {
         for (byte x : kb) ks.append(String.format("%02x", x));
         pb.environment().put("CCAPP_SPAWN_KEY", "stdin");
         // 界面地址探测的结果（见 Env.checkHost）：回退设备上让网关把界面地址并进主地址（gateway/gw/access.mjs 的 UI_HOST）
-        pb.environment().put("CCAPP_UI_HOST", Env.HOST);
+        pb.environment().put("CCAPP_UI_HOST", Env.host());
+        if (AppConfig.WITH_DEV_BRIDGE) pb.environment().put("CCAPP_WITH_DEV_BRIDGE", "1");
         pb.redirectInput(ProcessBuilder.Redirect.PIPE);
         pb.directory(env.app);
         pb.redirectErrorStream(true);
@@ -819,7 +821,7 @@ public class GatewayService extends Service {
      *  升级前留下的旧网关是 node <files/app>/server.mjs <端口> */
     static boolean isGatewayCmd(String cmd, String app) {
         if (cmd.contains(app + "/server.mjs")) return true;
-        return cmd.contains("\0--input-type=module\0-e\0") && cmd.endsWith("\0" + app + "\0" + Env.PORT + "\0");
+        return cmd.contains("\0--input-type=module\0-e\0") && cmd.endsWith("\0" + app + "\0" + Env.port() + "\0");
     }
 
     private static final String GW_PID_FILE = ".gateway.pid";
@@ -1033,7 +1035,7 @@ public class GatewayService extends Service {
                 int pid = Integer.parseInt(name);
                 String cmd = new String(java.nio.file.Files.readAllBytes(new File(d, "cmdline").toPath()), java.nio.charset.StandardCharsets.UTF_8);
                 if (isInstallerCmd(cmd)) { Log.w(TAG, "端口被占、网关不在：pid=" + name + " 是安装子进程，不碰"); continue; }
-                if (portSockets == null) portSockets = listenSocketInodes(Env.PORT);
+                if (portSockets == null) portSockets = listenSocketInodes(Env.port());
                 if (!squattableLeftover(true, pidHoldsSocket(pid, portSockets), cmd)) {
                     Log.w(TAG, "端口被占、网关不在：pid=" + name + " 带网关标记但不占网关端口（安装子进程/残留子进程），不碰");
                     continue;
@@ -1049,7 +1051,7 @@ public class GatewayService extends Service {
             for (int i = 0; i < 30; i++) { sleep(100); if (!Env.portBusy()) return SQUAT_NO; }
         }
         if (Env.proveGateway(true)) return SQUAT_ADOPTED;  // 这期间已经有能证明自己的网关了：交给上面接管（不吃 3 秒缓存）
-        Log.e(TAG, "端口 " + Env.PORT + " 被别的应用占着（证明不了自己是网关）");
+        Log.e(TAG, "端口 " + Env.port() + " 被别的应用占着（证明不了自己是网关）");
         return SQUAT_HIJACKED;
     }
 
