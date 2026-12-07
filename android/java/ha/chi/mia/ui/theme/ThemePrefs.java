@@ -1,6 +1,7 @@
 package ha.chi.mia.ui.theme;
 
 import android.content.Context;
+import android.content.res.Configuration;
 
 import ha.chi.mia.NativeHostBridge;
 
@@ -16,6 +17,8 @@ public final class ThemePrefs {
     public static final String KEY_FS = "fs";
     public static final String KEY_PAL_LIGHT = "pal_light";
     public static final String KEY_PAL_DARK = "pal_dark";
+    public static final String KEY_ACCENT_LIGHT = "accent_light";
+    public static final String KEY_ACCENT_DARK = "accent_dark";
 
     public static final String SKIN_SHISE = "shise";
     public static final String SKIN_NATIVE = "native";
@@ -64,6 +67,32 @@ public final class ThemePrefs {
         return "serif".equals(readfont);
     }
 
+    public ThemePrefs withSkin(String nextSkin) {
+        return new ThemePrefs(nextSkin, mode, readfont, fs, palLight, palDark);
+    }
+
+    public ThemePrefs withMode(String nextMode) {
+        return new ThemePrefs(skin, nextMode, readfont, fs, palLight, palDark);
+    }
+
+    public ThemePrefs withReadFont(String nextReadFont) {
+        return new ThemePrefs(skin, mode, nextReadFont, fs, palLight, palDark);
+    }
+
+    public ThemePrefs withFs(String nextFs) {
+        return new ThemePrefs(skin, mode, readfont, nextFs, palLight, palDark);
+    }
+
+    public static boolean isModeDark(Context ctx, String mode) {
+        if ("dark".equals(mode)) return true;
+        if ("light".equals(mode)) return false;
+        if (ctx == null || ctx.getResources() == null || ctx.getResources().getConfiguration() == null) {
+            return false;
+        }
+        return (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+    }
+
     public static ThemePrefs read(Context ctx) {
         Map<String, String> m = NativeHostBridge.readUiPrefs(ctx);
         return new ThemePrefs(
@@ -97,8 +126,25 @@ public final class ThemePrefs {
         if (isPal8(dark8)) NativeHostBridge.writeUiPref(ctx, KEY_PAL_DARK, dark8);
     }
 
-    private static boolean isPal8(String v) {
+    public static void syncAccentPrefs(Context ctx, String lightHex, String darkHex) {
+        if (ctx == null) return;
+        if ("".equals(lightHex) && "".equals(darkHex)) {
+            NativeHostBridge.writeUiPref(ctx, KEY_ACCENT_LIGHT, "");
+            NativeHostBridge.writeUiPref(ctx, KEY_ACCENT_DARK, "");
+            return;
+        }
+        if (isHex6(lightHex) && isHex6(darkHex)) {
+            NativeHostBridge.writeUiPref(ctx, KEY_ACCENT_LIGHT, lightHex);
+            NativeHostBridge.writeUiPref(ctx, KEY_ACCENT_DARK, darkHex);
+        }
+    }
+
+    public static boolean isPal8(String v) {
         return v != null && v.matches("#[0-9a-f]{6}(,#[0-9a-f]{6}){7}");
+    }
+
+    private static boolean isHex6(String v) {
+        return v != null && v.matches("#[0-9a-f]{6}");
     }
 
     private static String normalizeSkin(String s) {

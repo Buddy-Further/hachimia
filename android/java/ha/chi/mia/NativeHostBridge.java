@@ -148,6 +148,43 @@ public final class NativeHostBridge {
     public static int drawableId(Context ctx, String name) {
         if (name == null || name.isEmpty()) return 0;
         return switch (name) {
+            case "ic_menu" -> R.drawable.ic_menu;
+            case "ic_sidebar_close" -> R.drawable.ic_sidebar_close;
+            case "ic_plus" -> R.drawable.ic_plus;
+            case "ic_more_horiz" -> R.drawable.ic_more_horiz;
+            case "ic_search" -> R.drawable.ic_search;
+            case "ic_chev_down" -> R.drawable.ic_chev_down;
+            case "ic_chev_up" -> R.drawable.ic_chev_up;
+            case "ic_pin" -> R.drawable.ic_pin;
+            case "ic_bolt" -> R.drawable.ic_bolt;
+            case "ic_send" -> R.drawable.ic_send;
+            case "ic_stop" -> R.drawable.ic_stop;
+            case "ic_paperclip" -> R.drawable.ic_paperclip;
+            case "ic_camera" -> R.drawable.ic_camera;
+            case "ic_shot" -> R.drawable.ic_shot;
+            case "ic_folder" -> R.drawable.ic_folder;
+            case "ic_sliders" -> R.drawable.ic_sliders;
+            case "ic_copy" -> R.drawable.ic_copy;
+            case "ic_bookmark" -> R.drawable.ic_bookmark;
+            case "ic_bookmark_filled" -> R.drawable.ic_bookmark_filled;
+            case "ic_select" -> R.drawable.ic_select;
+            case "ic_trash" -> R.drawable.ic_trash;
+            case "ic_refresh" -> R.drawable.ic_refresh;
+            case "ic_close" -> R.drawable.ic_close;
+            case "ic_download" -> R.drawable.ic_download;
+            case "ic_check" -> R.drawable.ic_check;
+            case "ic_warn" -> R.drawable.ic_warn;
+            case "ic_tool_read" -> R.drawable.ic_tool_read;
+            case "ic_tool_img" -> R.drawable.ic_tool_img;
+            case "ic_tool_edit" -> R.drawable.ic_tool_edit;
+            case "ic_tool_shell" -> R.drawable.ic_tool_shell;
+            case "ic_tool_search" -> R.drawable.ic_tool_search;
+            case "ic_tool_web" -> R.drawable.ic_tool_web;
+            case "ic_tool_agent" -> R.drawable.ic_tool_agent;
+            case "ic_tool_msg" -> R.drawable.ic_tool_msg;
+            case "ic_tool_list" -> R.drawable.ic_tool_list;
+            case "ic_tool_clock" -> R.drawable.ic_tool_clock;
+            case "ic_tool_ask" -> R.drawable.ic_tool_ask;
             default -> 0;
         };
     }

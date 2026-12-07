@@ -59,6 +59,7 @@ public final class ThemeTokens {
     public final int dotLive;
     public final int dotWarn;
     public final int dotIdle;
+    public final int zyBlue;
 
     // 语法高亮
     public final int hlKeyword;
@@ -129,6 +130,7 @@ public final class ThemeTokens {
         this.dotLive = b.dotLive;
         this.dotWarn = b.dotWarn;
         this.dotIdle = b.dotIdle;
+        this.zyBlue = b.zyBlue;
         this.hlKeyword = b.hlKeyword;
         this.hlString = b.hlString;
         this.hlNumber = b.hlNumber;
@@ -166,6 +168,24 @@ public final class ThemeTokens {
         return (a << 24) | (argb & 0x00FFFFFF);
     }
 
+    /** 纯 JVM WCAG 2.x 相对亮度对比度计算（剥离 alpha，不依赖 android.graphics.Color）。 */
+    public static double contrastRatio(int argbFg, int argbBg) {
+        double l1 = relLum(argbFg & 0xFFFFFF);
+        double l2 = relLum(argbBg & 0xFFFFFF);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    }
+
+    private static double relLum(int rgb) {
+        return 0.2126 * srgbLin((rgb >> 16) & 0xFF)
+            + 0.7152 * srgbLin((rgb >> 8) & 0xFF)
+            + 0.0722 * srgbLin(rgb & 0xFF);
+    }
+
+    private static double srgbLin(int c) {
+        double v = c / 255.0;
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    }
+
     public static Builder builder() { return new Builder(); }
 
     public static final class Builder {
@@ -175,6 +195,7 @@ public final class ThemeTokens {
         private int inlineCodeBg, inlineCodeBorder, inlineCodeFg, codeBg, codeHeaderBg, codeBorder, codeLineNo;
         private int quoteBar, quoteBg, tableHeaderBg, tableStripeBg, tableBorder;
         private int okColor, warnColor, errColor, ctxWarn, ctxErr, dotLive, dotWarn, dotIdle;
+        private int zyBlue = 0xFF2B80F7;
         private int hlKeyword, hlString, hlNumber, hlComment, hlTitle, hlType, hlAttr, hlMeta, hlAdd, hlDel;
         private float fontScale = 1.0f;
         private boolean useSerif = false;
@@ -220,6 +241,11 @@ public final class ThemeTokens {
             this.okColor = okColor; this.warnColor = warnColor; this.errColor = errColor;
             this.ctxWarn = ctxWarn; this.ctxErr = ctxErr;
             this.dotLive = dotLive; this.dotWarn = dotWarn; this.dotIdle = dotIdle;
+            return this;
+        }
+
+        public Builder zyBlue(int zyBlue) {
+            this.zyBlue = zyBlue;
             return this;
         }
 

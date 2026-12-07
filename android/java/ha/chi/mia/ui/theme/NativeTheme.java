@@ -7,7 +7,7 @@ import android.util.DisplayMetrics;
 import ha.chi.mia.NativeHostBridge;
 
 /**
- * 3 套护眼主题（纸面暖色 / 拾色莫奈 / 深邃极简）× 深浅 6 套配色令牌与字体缓存门面。
+ * 5 套 Web 同步外观（拾色/原生/求索/逐月/构成）+ 兼容 Preset 令牌与字体缓存门面。
  */
 public final class NativeTheme {
     public enum Preset { PAPER, MONET, MINIMAL }
@@ -17,6 +17,15 @@ public final class NativeTheme {
     public final boolean dark;
     public final float density;
     public final float scaledDensity;
+    public final String skin;
+    public final String mode;
+    public final String readfont;
+    public final String fs;
+    public final float fontScale;
+    public final boolean useSerif;
+    public final float lineSpacingMultiplier;
+    public final float bodySp;
+    private final boolean webSkin;
 
     // 表面与层级
     public final int bg;
@@ -71,14 +80,24 @@ public final class NativeTheme {
     public final Typeface monoTypeface;
 
     private NativeTheme(Context ctx, Preset preset, boolean dark,
-                        float density, float scaledDensity, ThemeTokens tokens) {
+                        float density, float scaledDensity, ThemeTokens tokens,
+                        String skin, String mode, String readfont, String fs, boolean webSkin) {
         this.tokens = tokens;
         this.preset = preset;
         this.dark = dark;
         this.density = density;
         this.scaledDensity = scaledDensity;
-        this.bodyTypeface = NativeFontLoader.bodyTypeface(ctx);
-        this.bodyBoldTypeface = NativeFontLoader.bodyBoldTypeface(ctx);
+        this.skin = skin;
+        this.mode = mode;
+        this.readfont = readfont;
+        this.fs = fs;
+        this.fontScale = tokens.fontScale;
+        this.useSerif = tokens.useSerif;
+        this.lineSpacingMultiplier = NativeFontLoader.LINE_SPACING_MULTIPLIER;
+        this.bodySp = NativeFontLoader.bodySpForFs(fs);
+        this.webSkin = webSkin;
+        this.bodyTypeface = NativeFontLoader.bodyTypeface(ctx, tokens.useSerif);
+        this.bodyBoldTypeface = NativeFontLoader.bodyBoldTypeface(ctx, tokens.useSerif);
         this.monoTypeface = NativeFontLoader.monoTypeface(ctx);
 
         this.bg = tokens.bg;
@@ -129,14 +148,46 @@ public final class NativeTheme {
         Preset p = preset == null ? Preset.PAPER : preset;
         DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
         ThemeTokens t = ThemePalettes.forLegacyPreset(p, dark);
-        return new NativeTheme(ctx, p, dark, dm.density, dm.scaledDensity, t);
+        return new NativeTheme(ctx, p, dark, dm.density, dm.scaledDensity, t,
+            ThemePrefs.migrateLegacyPreset(p.name()), dark ? "dark" : "light", "sans", "m", false);
     }
 
     public static NativeTheme fromTokens(Context ctx, Preset preset, boolean dark, ThemeTokens tokens) {
         Preset p = preset == null ? Preset.PAPER : preset;
         DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
         ThemeTokens t = tokens == null ? ThemePalettes.forLegacyPreset(p, dark) : tokens;
-        return new NativeTheme(ctx, p, dark, dm.density, dm.scaledDensity, t);
+        return new NativeTheme(ctx, p, dark, dm.density, dm.scaledDensity, t,
+            ThemePrefs.migrateLegacyPreset(p.name()), dark ? "dark" : "light",
+            t.useSerif ? "serif" : "sans", "m", false);
+    }
+
+    public static NativeTheme resolve(Context ctx, ThemePrefs prefs) {
+        ThemePrefs p = prefs == null ? ThemePrefs.read(ctx) : prefs;
+        boolean dark = ThemePrefs.isModeDark(ctx, p.mode);
+        String wallHex = NativeHostBridge.wallColor(ctx);
+        float scale = ThemePrefs.fontScaleForKey(p.fs);
+        boolean serif = ThemePrefs.useSerifForKey(p.readfont);
+        ThemeTokens t;
+        if (ThemePrefs.SKIN_SHISE.equals(p.skin)) {
+            ThemeTokens lightT = OklchMonet.shiseScheme(wallHex, false, scale, serif);
+            ThemeTokens darkT = OklchMonet.shiseScheme(wallHex, true, scale, serif);
+            ThemePrefs.syncShisePalettes(ctx,
+                OklchMonet.pal8CommaString(lightT), OklchMonet.pal8CommaString(darkT));
+            ThemePrefs.syncAccentPrefs(ctx,
+                ThemeTokens.toLowerHex(lightT.accent), ThemeTokens.toLowerHex(darkT.accent));
+            t = dark ? darkT : lightT;
+        } else {
+            ThemePrefs.syncAccentPrefs(ctx, "", "");
+            t = ThemePalettes.forWebSkin(p.skin, wallHex, dark, scale, serif);
+        }
+        Preset compat = switch (p.skin) {
+            case ThemePrefs.SKIN_NATIVE -> Preset.PAPER;
+            case ThemePrefs.SKIN_QIUSUO -> Preset.MINIMAL;
+            default -> Preset.MONET;
+        };
+        DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        return new NativeTheme(ctx, compat, dark, dm.density, dm.scaledDensity,
+            t, p.skin, p.mode, p.readfont, p.fs, true);
     }
 
     public static int resolveAlertDialogTheme(boolean dark) {
@@ -152,7 +203,7 @@ public final class NativeTheme {
     public static double contrastRatioHex(String fgHex, String bgHex) { return ThemePalettes.contrastRatioHex(fgHex, bgHex); }
 
     public static NativeTheme defaultTheme(Context ctx) {
-        return create(ctx, Preset.PAPER, NativeHostBridge.isUiDark(ctx));
+        return resolve(ctx, ThemePrefs.read(ctx));
     }
 
     public static boolean isDevBuild() {
@@ -180,6 +231,16 @@ public final class NativeTheme {
     }
 
     public String presetLabel() {
+        if (webSkin) {
+            String key = switch (skin) {
+                case ThemePrefs.SKIN_NATIVE -> "原生";
+                case ThemePrefs.SKIN_QIUSUO -> "求索";
+                case ThemePrefs.SKIN_ZHUYUE -> "逐月";
+                case ThemePrefs.SKIN_GOUCHENG -> "构成";
+                default -> "拾色";
+            };
+            return NativeHostBridge.t(key) + " · " + NativeHostBridge.t(dark ? "深色" : "浅色");
+        }
         String name = switch (preset) {
             case PAPER -> "纸面";
             case MONET -> "莫奈";

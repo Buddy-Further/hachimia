@@ -68,7 +68,6 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     private final LinearLayoutManager layoutManager;
     private final EdgeFadeOverlay edgeFade;
 
-    private final NativeThemeDialog themeDialog;
     private NativeTheme theme;
     private HostDelegate hostDelegate;
 
@@ -82,7 +81,6 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         super(act);
         this.act = act;
         this.theme = NativeTheme.defaultTheme(act);
-        this.themeDialog = new NativeThemeDialog(this.theme);
         this.controller = new NativeChatController(act);
         this.controller.setTheme(this.theme);
         this.imageLoader = new NativeImageLoader(act);
@@ -345,7 +343,11 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     }
 
     private void cycleTheme() {
-        applySelectedTheme(themeDialog.cycleTheme(act));
+        openThemeDialog();
+    }
+
+    public void openThemeDialog() {
+        NativeThemeDialog.show(act, theme, this::applySelectedTheme);
     }
 
     private void applySelectedTheme(NativeTheme next) {

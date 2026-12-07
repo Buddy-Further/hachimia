@@ -86,11 +86,27 @@ public final class AppConfig {
     public static final String APP_LABEL = "hachimia";
 }
 EOF
+  {
+    echo 'package ha.chi.mia;'
+    echo 'public final class R {'
+    echo '    private R() {}'
+    echo '    public static final class drawable {'
+    echo '        private drawable() {}'
+    _rid=2131230721
+    for _xml in $(find "$ROOT/android/res/drawable" -maxdepth 1 -name '*.xml' 2>/dev/null | LC_ALL=C sort); do
+      _bn=$(basename "$_xml" .xml)
+      printf '        public static final int %s = 0x%08x;\n' "$_bn" "$_rid"
+      _rid=$((_rid + 1))
+    done
+    echo '    }'
+    echo '}'
+  } > "$STUB_DIR/R.java"
   LIBS=$(ls "$ROOT"/third_party/shizuku/*.jar "$ROOT"/third_party/androidx/jars/*.jar 2>/dev/null | tr '\n' ':')
   ROOT_JAVA=$(find "$ROOT/android/java/ha/chi/mia" -maxdepth 1 -name '*.java')
   UI_ALL_JAVA=$(find "$ROOT/android/java/ha/chi/mia/ui" -name '*.java' 2>/dev/null || true)
   javac --release 17 -nowarn -d "$OUT" -cp "$AJAR:$LIBS" \
     "$STUB_DIR/AppConfig.java" \
+    "$STUB_DIR/R.java" \
     $ROOT_JAVA $UI_ALL_JAVA \
     "$ROOT/android/tests/ha/chi/mia/WhatsNewPickTest.java"
   java -Drepo.root="$ROOT" -cp "$OUT:$AJAR" ha.chi.mia.WhatsNewPickTest
@@ -130,6 +146,12 @@ EOF
 
   javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/P2UiIntegrationR2Test.java"
   java -Drepo.root="$ROOT" -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.P2UiIntegrationR2Test
+
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/OklchMonetTest.java"
+  java -Drepo.root="$ROOT" -cp "$OUT:$AJAR" ha.chi.mia.OklchMonetTest
+
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/ThemeContrastTest.java"
+  java -Drepo.root="$ROOT" -cp "$OUT:$AJAR" ha.chi.mia.ThemeContrastTest
 
   # 隔离编译检查 android/java-dev/（不混入主测试目录）
   DEV_JAVA=$(find "$ROOT/android/java-dev" -name '*.java' 2>/dev/null || true)
