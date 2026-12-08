@@ -108,6 +108,13 @@ try {
     };
     seen.add(route);
     try {
+      if (route === '/api/document' && lastDocument !== pdf) {
+        // Exercise the Android contract with an HTTP stream that has no usable Content-Length.
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-document-length': lastDocument.length,
+          'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        res.write(lastDocument.subarray(0, 8));
+        return res.end(lastDocument.subarray(8));
+      }
       if (route === '/api/document') return reply('application/octet-stream', lastDocument);
       if (route === '/api/page') return reply('text/plain; charset=utf-8', snapshot);
       if (route === '/api/resource/c3R5bGU') return reply('text/css; charset=utf-8', css);

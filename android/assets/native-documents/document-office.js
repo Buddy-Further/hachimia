@@ -55,9 +55,11 @@
   }
 
   async function readDocument(url, signal) {
-    const response = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
-    const length = Number(response.headers.get('content-length'));
-    if (!response.ok || !Number.isSafeInteger(length) || length < 1 || length > MAX_FILE || !response.body) {
+    const response = await fetch(url, { signal, mode: 'same-origin', cache: 'no-store', credentials: 'omit', redirect: 'error' });
+    const declared = response.headers.get('x-document-length') || '';
+    // WebView can synthesize a second Content-Length or report only the currently buffered bytes.
+    const length = /^[1-9][0-9]{0,7}$/.test(declared) ? Number(declared) : 0;
+    if (response.status !== 200 || length < 1 || length > MAX_FILE || !response.body) {
       await response.body?.cancel();
       throw new Error('Document unavailable');
     }

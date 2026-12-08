@@ -66,8 +66,7 @@ public final class DocumentToolPanel extends ToolPanel {
         retirePage();
         retry.setVisibility(GONE);
         status(NativeTheme.t("加载中…"));
-        Source source = new Source(pdfMode && file.kind() != ToolDocument.Kind.PDF ? converted : file.fileRequest(),
-            pdfMode ? ToolDocument.PDF_LIMIT : ToolDocument.OFFICE_LIMIT);
+        Source source = new Source(pdfMode && file.kind() != ToolDocument.Kind.PDF ? converted : file.fileRequest(), pdfMode);
         String kind = pdfMode ? "pdf" : file.kind() == ToolDocument.Kind.DOCX ? "docx" : "sheet";
         Predicate<String> assets = verifiedAssets(kind);
         var client = new ToolGatewayClient(getContext());
@@ -88,23 +87,35 @@ public final class DocumentToolPanel extends ToolPanel {
         return path -> PDF.contains(path) || path.matches("/pdfjs/cmaps/[A-Za-z0-9_-]{1,64}\\.bcmap");
     }
 
-    private record Source(String request, long limit) {}
+    private record Source(String request, boolean pdf) {}
 
     private static WebResourceResponse read(ToolGatewayClient client, Source source, String path, String range) {
         if (!DATA.equals(path)) return ToolWebPane.response(403, "Forbidden");
+        if (!source.pdf() && range != null) return ToolWebPane.response(416, "Range not supported");
         try {
-            var result = client.stream(source.request(), range, source.limit());
+            var result = client.stream(source.request(), range, source.pdf() ? ToolDocument.PDF_LIMIT : ToolDocument.OFFICE_LIMIT);
             if (result.body() == null) {
                 int code = result.status();
                 return ToolWebPane.response(code >= 400 && code <= 599 ? code : 502, "Document unavailable");
+            }
+            if (!source.pdf() && result.status() != 200) {
+                result.body().close();
+                return ToolWebPane.response(502, "Document unavailable");
             }
             Map<String, String> headers = new LinkedHashMap<>();
             headers.put("Cache-Control", "no-store");
             headers.put("X-Content-Type-Options", "nosniff");
             headers.put("Content-Security-Policy", "sandbox; default-src 'none'");
-            headers.put("Content-Length", Long.toString(result.length()));
-            headers.put("Accept-Ranges", "bytes");
-            if (result.status() == 206) headers.put("Content-Range", result.range());
+            String length = Long.toString(result.length());
+            if (source.pdf()) {
+                headers.put("Content-Length", length);
+                headers.put("Accept-Ranges", "bytes");
+                if (result.status() == 206) headers.put("Content-Range", result.range());
+            } else {
+                // WebView generates Content-Length from InputStream.available() before adding our headers.
+                // That describes buffered bytes, not the whole file. Pass the validated size separately.
+                headers.put("X-Document-Length", length);
+            }
             return new WebResourceResponse("application/octet-stream", null, result.status(),
                 result.status() == 206 ? "Partial Content" : "OK", headers, result.body());
         } catch (IOException e) { return ToolWebPane.response(503, "Document unavailable"); }

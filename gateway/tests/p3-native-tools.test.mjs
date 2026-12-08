@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const sources = path.join(root, 'android/java');
@@ -12,6 +13,58 @@ let tmp;
 after(async () => { if (tmp) await fs.rm(tmp, { recursive: true, force: true }); });
 const javac = spawnSync('javac', ['-version'], { encoding: 'utf8' });
 const unavailable = javac.error?.code === 'ENOENT';
+
+const officeSource = await fs.readFile(new URL('../../android/assets/native-documents/document-office.js', import.meta.url), 'utf8');
+
+function officePage(response) {
+  const renderers = new Map();
+  let workerStarts = 0, cancelled = 0;
+  const stopAfterRead = new Error('bytes reached worker startup');
+  const body = {
+    cancel: async () => { cancelled++; },
+    getReader: () => {
+      const reader = new ReadableStream({ start: stream => {
+        for (const chunk of response.chunks) stream.enqueue(Uint8Array.from(chunk));
+        stream.close();
+      }}).getReader();
+      return { read: () => reader.read(), releaseLock: () => reader.releaseLock(), cancel: () => { cancelled++; return reader.cancel(); } };
+    },
+  };
+  const headers = new Headers(response.headers);
+  vm.runInNewContext(officeSource, {
+    DocumentTool: { register: (kind, renderer) => renderers.set(kind, renderer) },
+    fetch: async () => ({ status: response.status ?? 200, headers, body }),
+    Worker: class { constructor() { workerStarts++; throw stopAfterRead; } },
+  });
+  return { run: kind => renderers.get(kind)({ signal: new AbortController().signal }, '/api/document'),
+    stopAfterRead, workerStarts: () => workerStarts, cancelled: () => cancelled };
+}
+
+test('Office renderers use the bound size despite duplicate, missing or inaccurate Content-Length', async () => {
+  for (const kind of ['docx', 'sheet']) {
+    for (const lengths of [['4', '4'], ['1', '4'], ['0'], []]) {
+      const page = officePage({ headers: [...lengths.map(value => ['Content-Length', value]), ['X-Document-Length', '4']],
+        chunks: [[80], [75, 3, 4]] });
+      await assert.rejects(page.run(kind), error => error === page.stopAfterRead);
+      assert.equal(page.workerStarts(), 1);
+      assert.equal(page.cancelled(), 1);
+    }
+  }
+});
+
+test('Office renderers reject missing, ambiguous, oversized, partial or incomplete bodies before starting a worker', async () => {
+  const invalid = [
+    [[], [[1, 2, 3, 4]]], [['0'], []], [['-1'], []], [['4, 4'], [[1, 2, 3, 4]]],
+    [['4', '4'], [[1, 2, 3, 4]]], [[String(32 * 1024 * 1024 + 1)], []],
+    [['4'], [[1, 2, 3]]], [['4'], [[1, 2, 3, 4], [5]]], [['4'], [[1, 2, 3, 4]], 206],
+  ];
+  for (const [lengths, chunks, status] of invalid) {
+    const page = officePage({ headers: [['Content-Length', '4'], ...lengths.map(value => ['X-Document-Length', value])], chunks, status });
+    await assert.rejects(page.run('docx'), { message: /^(Document unavailable|Unexpected file length|Incomplete document)$/ });
+    assert.equal(page.workerStarts(), 0);
+    assert.equal(page.cancelled(), 1);
+  }
+});
 
 test('P3 native tools bind preview resources, gateway ports, Office cache and PDF actions', { skip: unavailable }, async () => {
   tmp = await fs.mkdtemp(path.join(process.env.TMPDIR || os.tmpdir(), 'p3-tools-'));
