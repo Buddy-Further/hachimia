@@ -51,13 +51,14 @@ public final class BlockShellFrame extends FrameLayout {
     }
 
     private final View contentView;
-    private final LinearLayout fallbackBox;
-    private final TextView devBadgeView;
-    private final TextView fallbackView;
+    private LinearLayout fallbackBox;
+    private TextView devBadgeView;
+    private TextView fallbackView;
     private final CircuitState circuit = new CircuitState();
-    private final GradientDrawable fbBg = new GradientDrawable();
-    private final HardShadowDrawable fbHardBg = new HardShadowDrawable();
+    private GradientDrawable fbBg;
+    private HardShadowDrawable fbHardBg;
     private NativeTheme boundTheme;
+    private NativeTheme fallbackStyledTheme;
 
     /** 纯 JVM 可测边距保留辅助方法（避免 JVM 单测直接实例化 android.jar Stub! MarginLayoutParams）。 */
     public static int[] resolveContentMargins(boolean hasMargins, int l, int t, int r, int b) {
@@ -67,6 +68,7 @@ public final class BlockShellFrame extends FrameLayout {
     public BlockShellFrame(Context ctx, View contentView, NativeTheme theme) {
         super(ctx);
         this.contentView = contentView;
+        this.boundTheme = theme;
         setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -86,7 +88,14 @@ public final class BlockShellFrame extends FrameLayout {
             }
             addView(contentView, clp);
         }
+    }
 
+    private void ensureFallbackViews() {
+        if (fallbackBox != null) return;
+        Context ctx = getContext();
+        NativeTheme theme = boundTheme != null ? boundTheme : NativeTheme.defaultTheme(ctx);
+        fbBg = new GradientDrawable();
+        fbHardBg = new HardShadowDrawable();
         fallbackBox = new LinearLayout(ctx);
         fallbackBox.setOrientation(LinearLayout.VERTICAL);
         fallbackBox.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
@@ -118,7 +127,7 @@ public final class BlockShellFrame extends FrameLayout {
         fallbackView.setLineSpacing(theme.dpF(3), 1.15f);
         fallbackBox.addView(fallbackView, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        applyTheme(theme);
+        applyFallbackTheme(theme);
     }
 
     public View contentView() {
@@ -133,15 +142,22 @@ public final class BlockShellFrame extends FrameLayout {
     public void resetForBind() {
         circuit.resetForBind(contentView != null);
         if (contentView != null) {
-            contentView.setVisibility(circuit.contentVisible ? View.VISIBLE : View.GONE);
+            int cv = circuit.contentVisible ? View.VISIBLE : View.GONE;
+            if (contentView.getVisibility() != cv) contentView.setVisibility(cv);
         }
-        fallbackBox.setVisibility(circuit.fallbackVisible ? View.VISIBLE : View.GONE);
-        devBadgeView.setVisibility(circuit.devBadgeVisible ? View.VISIBLE : View.GONE);
+        if (circuit.fallbackVisible) ensureFallbackViews();
+        if (fallbackBox != null) {
+            int fv = circuit.fallbackVisible ? View.VISIBLE : View.GONE;
+            if (fallbackBox.getVisibility() != fv) fallbackBox.setVisibility(fv);
+            int bv = circuit.devBadgeVisible ? View.VISIBLE : View.GONE;
+            if (devBadgeView.getVisibility() != bv) devBadgeView.setVisibility(bv);
+        }
     }
 
     /** 熔断降级：隐藏受损正文视图，展示兜底纯文本（开发版附带红色降级角标）。 */
     public void showFallback(String blockType, String plainText, boolean devMode) {
         circuit.trip(blockType, plainText, devMode);
+        ensureFallbackViews();
         if (contentView != null) contentView.setVisibility(View.GONE);
         fallbackBox.setVisibility(View.VISIBLE);
         fallbackView.setText(circuit.fallbackText);
@@ -156,6 +172,12 @@ public final class BlockShellFrame extends FrameLayout {
     public void applyTheme(NativeTheme theme) {
         if (theme == null || boundTheme == theme) return;
         boundTheme = theme;
+        if (fallbackBox != null) applyFallbackTheme(theme);
+    }
+
+    private void applyFallbackTheme(NativeTheme theme) {
+        if (theme == null || fallbackBox == null || fallbackStyledTheme == theme) return;
+        fallbackStyledTheme = theme;
         boolean goucheng = theme.tokens.rules.isHardEdge();
         float borderDp = theme.tokens.borderCardDp;
         if (goucheng) {

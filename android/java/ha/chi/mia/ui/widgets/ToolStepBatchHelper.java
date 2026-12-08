@@ -161,14 +161,54 @@ public final class ToolStepBatchHelper {
 
     private static String extractPathFromInput(String inputPreview) {
         if (inputPreview == null || inputPreview.isEmpty()) return "";
-        Object parsed = MiniJson.parse(inputPreview);
-        if (!(parsed instanceof Map<?, ?>)) return "";
-        Map<String, Object> obj = MiniJson.asObj(parsed);
-        for (String key : new String[] { "Path", "file_path", "path", "TargetFile", "AbsolutePath" }) {
-            String v = MiniJson.str(obj, key, "").trim();
+        String[] keys = { "Path", "file_path", "path", "TargetFile", "AbsolutePath" };
+        try {
+            Object parsed = MiniJson.parse(inputPreview);
+            if (parsed instanceof Map<?, ?>) {
+                Map<String, Object> obj = MiniJson.asObj(parsed);
+                for (String key : keys) {
+                    String v = MiniJson.str(obj, key, "").trim();
+                    if (!v.isEmpty()) return v;
+                }
+                return "";
+            }
+        } catch (RuntimeException ignored) {
+            // 截断的 JSON 预览走轻量字段扫描兜底，绝不抛异常触发 [降级: tool_group]
+        }
+        for (String key : keys) {
+            String v = extractJsonStringField(inputPreview, key);
             if (!v.isEmpty()) return v;
         }
         return "";
+    }
+
+    private static String extractJsonStringField(String raw, String key) {
+        String needle = "\"" + key + "\"";
+        int idx = raw.indexOf(needle);
+        if (idx < 0) return "";
+        int i = idx + needle.length();
+        int len = raw.length();
+        while (i < len && Character.isWhitespace(raw.charAt(i))) i++;
+        if (i >= len || raw.charAt(i) != ':') return "";
+        i++;
+        while (i < len && Character.isWhitespace(raw.charAt(i))) i++;
+        if (i >= len || raw.charAt(i) != '"') return "";
+        i++;
+        StringBuilder sb = new StringBuilder();
+        while (i < len) {
+            char c = raw.charAt(i++);
+            if (c == '\\' && i < len) {
+                char esc = raw.charAt(i++);
+                if (esc == '"' || esc == '\\' || esc == '/') sb.append(esc);
+                else if (esc == 'n') sb.append('\n');
+                else if (esc == 't') sb.append('\t');
+            } else if (c == '"') {
+                break;
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString().trim();
     }
 
     private static String stripLineRangeSuffix(String path) {
@@ -265,8 +305,8 @@ public final class ToolStepBatchHelper {
         rv.lastStatus = "";
         rv.lastError = false;
         if (rv.jumpBtn != null && rv.jumpBtn.getVisibility() != View.GONE) rv.jumpBtn.setVisibility(View.GONE);
-        if (rv.bodyTopDivider.getVisibility() != View.GONE) rv.bodyTopDivider.setVisibility(View.GONE);
-        if (rv.bodyBox.getVisibility() != View.GONE) rv.bodyBox.setVisibility(View.GONE);
+        if (rv.bodyTopDivider != null && rv.bodyTopDivider.getVisibility() != View.GONE) rv.bodyTopDivider.setVisibility(View.GONE);
+        if (rv.bodyBox != null && rv.bodyBox.getVisibility() != View.GONE) rv.bodyBox.setVisibility(View.GONE);
         rv.bodyBound = false;
         if (rv.richVisible || !rv.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(rv);
         rv.outVisible = false;
@@ -309,19 +349,22 @@ public final class ToolStepBatchHelper {
         Consumer<ToolEntry> onStepLongClick,
         Consumer<String> onLinkClick
     ) {
-        if (rv.subBox == null) return;
         if (!expanded) {
             stopBatchSpinners(rv);
-            if (rv.subBox.getVisibility() != View.GONE) rv.subBox.setVisibility(View.GONE);
+            if (rv.subBox != null) {
+                if (rv.subBox.getVisibility() != View.GONE) rv.subBox.setVisibility(View.GONE);
+                trimBatchChildPool(rv.subBox, 4);
+            }
             return;
         }
-        rv.subBox.setPadding(0, 0, 0, 0);
-        if (rv.subBox.getVisibility() != View.VISIBLE) rv.subBox.setVisibility(View.VISIBLE);
+        LinearLayout subBox = rv.ensureSubBox();
+        subBox.setPadding(0, 0, 0, 0);
+        if (subBox.getVisibility() != View.VISIBLE) subBox.setVisibility(View.VISIBLE);
         List<ToolEntry> items = batch.entries();
-        List<ToolStepViewHelper.RowViews> childPool = rv.subBox.getTag() instanceof List<?> l
+        List<ToolStepViewHelper.RowViews> childPool = subBox.getTag() instanceof List<?> l
             ? (List<ToolStepViewHelper.RowViews>) l
             : new ArrayList<>();
-        rv.subBox.setTag(childPool);
+        subBox.setTag(childPool);
 
         for (int i = 0; i < items.size(); i++) {
             ToolStepViewHelper.RowViews crv;
@@ -332,7 +375,7 @@ public final class ToolStepBatchHelper {
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 lp.topMargin = theme.dp(6);
-                rv.subBox.addView(crv.box, lp);
+                subBox.addView(crv.box, lp);
                 childPool.add(crv);
             }
             if (crv.box.getVisibility() != View.VISIBLE) crv.box.setVisibility(View.VISIBLE);
@@ -351,8 +394,10 @@ public final class ToolStepBatchHelper {
                 crv.chev.setRotation(0f);
                 crv.chev.setText(SkinRules.toggleTriGlyph(next));
                 boolean hasBody = crv.richVisible || crv.outVisible || crv.inpVisible;
-                crv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
-                crv.bodyTopDivider.setVisibility(next && hasBody && !step.isThinking() ? View.VISIBLE : View.GONE);
+                if (crv.bodyBox != null) crv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
+                if (crv.bodyTopDivider != null) {
+                    crv.bodyTopDivider.setVisibility(next && hasBody && !step.isThinking() ? View.VISIBLE : View.GONE);
+                }
             });
             View.OnLongClickListener lc = v -> {
                 if (onStepLongClick != null) onStepLongClick.accept(step);
@@ -366,6 +411,18 @@ public final class ToolStepBatchHelper {
             ToolGroupHeadHelper.applySpinningIcon(extra.status, false, theme.fgMuted, theme);
             if (extra.richVisible || !extra.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(extra);
             if (extra.box.getVisibility() != View.GONE) extra.box.setVisibility(View.GONE);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    static void trimBatchChildPool(LinearLayout subBox, int keepMax) {
+        if (subBox == null || !(subBox.getTag() instanceof List<?> l)) return;
+        List<ToolStepViewHelper.RowViews> childPool = (List<ToolStepViewHelper.RowViews>) l;
+        while (childPool.size() > keepMax) {
+            ToolStepViewHelper.RowViews removed = childPool.remove(childPool.size() - 1);
+            ToolGroupHeadHelper.applySpinningIcon(removed.status, false, 0, null);
+            if (removed.richVisible || !removed.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(removed);
+            subBox.removeView(removed.box);
         }
     }
 }

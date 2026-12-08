@@ -35,14 +35,14 @@ public final class EdgeFadeOverlay {
         topView.setFocusable(false);
         topView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         topView.setBackground(topDrawable);
-        topView.setVisibility(View.GONE);
+        topView.setVisibility(View.INVISIBLE);
 
         bottomView = new View(ctx);
         bottomView.setClickable(false);
         bottomView.setFocusable(false);
         bottomView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         bottomView.setBackground(bottomDrawable);
-        bottomView.setVisibility(View.GONE);
+        bottomView.setVisibility(View.INVISIBLE);
 
         applyTheme(theme);
     }
@@ -104,9 +104,9 @@ public final class EdgeFadeOverlay {
     }
 
     public void updateVisibility(boolean canScrollUp, boolean canScrollDown) {
-        int topVis = canScrollUp ? View.VISIBLE : View.GONE;
+        int topVis = canScrollUp ? View.VISIBLE : View.INVISIBLE;
         if (topView.getVisibility() != topVis) topView.setVisibility(topVis);
-        int botVis = canScrollDown ? View.VISIBLE : View.GONE;
+        int botVis = canScrollDown ? View.VISIBLE : View.INVISIBLE;
         if (bottomView.getVisibility() != botVis) bottomView.setVisibility(botVis);
     }
 }

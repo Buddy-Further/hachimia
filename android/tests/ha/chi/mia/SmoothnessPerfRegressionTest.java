@@ -11,7 +11,9 @@ import ha.chi.mia.ui.model.ToolResultPatch;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.shell.ChatFrameBatcher;
 import ha.chi.mia.ui.store.Store;
+import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
+import ha.chi.mia.ui.widgets.ToolStepBatchHelper;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -285,5 +287,45 @@ public final class SmoothnessPerfRegressionTest {
 
         String chrome = readSrc("android/java/ha/chi/mia/ui/shell/NativeChatChrome.java");
         check(chrome.contains("getFontMetricsInt()"), "NativeChatChrome locks header line height with FontMetricsInt");
+
+        // 8. Round 2 real-device bottlenecks & crash regression tests
+        String truncJson = "{\"Path\":\"/ws/android/java/ha/chi/mia/ui/widgets/ToolStepViewHelper.java\",\"Replacement\":\"unterminated string...";
+        ToolStepBatchHelper.FoldedStep truncBatch = new ToolStepBatchHelper.FoldedStep(
+            true, "edit", false, "batch:edit:0", List.of(
+                new ToolEntry("e1", "tool", "edit_file", "edit", truncJson, "ok", "done"),
+                new ToolEntry("e2", "tool", "edit_file", "edit", truncJson, "ok", "done"),
+                new ToolEntry("e3", "tool", "edit_file", "edit", truncJson, "ok", "done")
+            ), 0);
+        String peek = ToolStepBatchHelper.extractBatchPeek(truncBatch, "/ws");
+        check("ToolStepViewHelper.java".equals(peek),
+            "ToolStepBatchHelper.extractBatchPeek survives truncated JSON without fallback crash: " + peek);
+
+        check(stepHelper.contains("ensureBodyViews(") && stepHelper.contains("ensureSubBox(") && stepHelper.contains("trimPool("),
+            "ToolStepViewHelper lazily inflates body/subBox views and trims excess pool rows");
+        check(groupBinder.contains("ensureAgentsStrip(") && groupBinder.contains("ToolStepViewHelper.trimPool("),
+            "ToolGroupBinder lazily creates AgentsMiniStripView and trims collapsed step pools");
+        String shellFrame = readSrc("android/java/ha/chi/mia/ui/widgets/BlockShellFrame.java");
+        check(shellFrame.contains("ensureFallbackViews()"),
+            "BlockShellFrame lazily creates fallback views only when tripped");
+        String paraTv = readSrc("android/java/ha/chi/mia/ui/widgets/ParagraphTextView.java");
+        check(paraTv.contains("BREAK_STRATEGY_SIMPLE") && paraTv.contains("HYPHENATION_FREQUENCY_NONE"),
+            "ParagraphTextView uses fast simple break strategy without hyphenation");
+        String richFmt = readSrc("android/java/ha/chi/mia/ui/widgets/RichTextFormatter.java");
+        check(richFmt.contains("warmMetricsFromTheme(") && richFmt.contains("CodeBlockView.prewarmBlock("),
+            "RichTextFormatter proactively warms all 7 TextMetricsParams and prewarms CodeBlock highlights");
+        String edgeFade = readSrc("android/java/ha/chi/mia/ui/widgets/EdgeFadeOverlay.java");
+        check(!edgeFade.contains("View.GONE") && edgeFade.contains("View.INVISIBLE"),
+            "EdgeFadeOverlay toggles INVISIBLE instead of GONE to avoid RecyclerView relayout on scroll");
+        String layoutHelper = readSrc("android/java/ha/chi/mia/ui/shell/NativeChatLayoutHelper.java");
+        check(layoutHelper.contains("stickUpdatePending"),
+            "NativeChatLayoutHelper coalesces postUpdateStickState runnables");
+        check(shell.contains("deferredOverlayBlur") && chrome.contains("setOverlayCovered("),
+            "NativeWorkspaceShell defers overlay blur past slide-in and pauses covered pulse redraws");
+        String permBinder = readSrc("android/java/ha/chi/mia/ui/chat/blocks/PermCardBinder.java");
+        check(permBinder.contains("MiniJson.parse(rawDetail)") && permBinder.contains("catch (RuntimeException"),
+            "PermCardBinder guards MiniJson.parse on truncated rawDetail previews");
+        String perfBench = readSrc("android/java/ha/chi/mia/ui/shell/NativePerfBench.java");
+        check(perfBench.contains("OnFrameMetricsAvailableListener") && perfBench.contains("perf-report.json"),
+            "NativePerfBench provides dev-only hardware FrameMetrics benchmark suite");
     }
 }

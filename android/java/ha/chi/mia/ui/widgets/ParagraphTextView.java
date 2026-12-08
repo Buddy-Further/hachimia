@@ -68,6 +68,10 @@ public final class ParagraphTextView extends TextView {
         linkUnderlinePaint.setStrokeCap(Paint.Cap.BUTT);
         linkUnderlinePaint.setStrokeWidth(canvasHelper.defaultLinkStrokePx());
         setIncludeFontPadding(false);
+        if (Build.VERSION.SDK_INT >= 23) {
+            setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
+            setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+        }
     }
 
     public long nextBindGen() {

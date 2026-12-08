@@ -1,5 +1,6 @@
 package ha.chi.mia.ui.widgets;
 
+import android.content.Context;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -8,6 +9,7 @@ import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.SpannedString;
 import android.text.TextPaint;
+import android.util.TypedValue;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.LineHeightSpan;
 import android.text.style.MetricAffectingSpan;
@@ -19,10 +21,13 @@ import android.text.style.SubscriptSpan;
 import android.text.style.SuperscriptSpan;
 import android.text.style.TypefaceSpan;
 
+import ha.chi.mia.ui.model.CodeBlock;
 import ha.chi.mia.ui.model.InlineSpan;
 import ha.chi.mia.ui.model.MsgProseBlock;
 import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.UiBlock;
+import ha.chi.mia.ui.model.UserBubbleClusterBlock;
+import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 
 import java.util.ArrayList;
@@ -430,30 +435,66 @@ public final class RichTextFormatter {
         }
     }
 
-    /** 后台线程预热富文本 Span 缓存与 PrecomputedText（锁外执行 PrecomputedText.create）。 */
+    /** 主动从主题预登记全部 7 组 TextMetricsParams，避免首屏加载或切主题后 PrecomputedText 命中率为 0。 */
+    public static void warmMetricsFromTheme(Context ctx, NativeTheme theme) {
+        if (ctx == null || theme == null || Build.VERSION.SDK_INT < 28) return;
+        try {
+            ParagraphTextView probe = new ParagraphTextView(ctx);
+            probe.setIncludeFontPadding(false);
+            ParagraphBindHelper.applyCssLineBase(probe);
+            float readLs = NativeFontLoader.readLetterSpacing(theme.useSerif);
+            probe.setTypeface(theme.readTypeface, Typeface.NORMAL);
+            probe.setLetterSpacing(readLs);
+            probe.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(theme.bodySp));
+            registerMetricsParams(STYLE_BODY, probe.getTextMetricsParams());
+            probe.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(UserBubbleHelper.textSizeSpForParagraph(theme, "quote", 0)));
+            registerMetricsParams(STYLE_QUOTE, probe.getTextMetricsParams());
+            probe.setTypeface(theme.readBoldTypeface, Typeface.NORMAL);
+            for (int lv = 1; lv <= 4; lv++) {
+                probe.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(UserBubbleHelper.textSizeSpForParagraph(theme, "heading", lv)));
+                registerMetricsParams(metricsStyleKeyForParagraph("assistant", "heading", lv), probe.getTextMetricsParams());
+            }
+            probe.setTypeface(theme.uiTypeface, Typeface.NORMAL);
+            probe.setLetterSpacing(0f);
+            probe.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(theme.bodySp));
+            registerMetricsParams(STYLE_USER_BODY, probe.getTextMetricsParams());
+        } catch (Throwable ignored) {
+            // 非 UI 环境或定制 ROM 构造探针异常时保持原有懒登记路径
+        }
+    }
+
+    /** 后台线程预热富文本 Span 缓存、代码块高亮与 PrecomputedText（锁外执行 PrecomputedText.create）。 */
     public static void prewarmBlocks(List<UiBlock> blocks, NativeTheme theme) {
         if (blocks == null || blocks.isEmpty() || theme == null) return;
         for (int i = 0, n = blocks.size(); i < n; i++) {
             UiBlock b = blocks.get(i);
             if (b instanceof ParagraphBlock pb) {
-                boolean isUser = "user".equals(pb.role());
-                String variant = pb.variant();
-                boolean useRead = !isUser || "quote".equals(variant);
-                float cssSp = (isUser && !"quote".equals(variant))
-                    ? theme.bodySp
-                    : UserBubbleHelper.textSizeSpForParagraph(theme, variant, pb.level());
-                float lhRatio = "heading".equals(variant)
-                    ? 1.35f
-                    : cssLineHeightRatio(useRead && theme.useSerif);
-                int lhPx = computeLineHeightPx(theme, cssSp, lhRatio);
-                Built built = format(pb.text(), pb.spans(), theme, lhPx, useRead && theme.useSerif);
-                int sk = metricsStyleKeyForParagraph(pb.role(), variant, pb.level());
-                prewarmPrecomputed(built.text(), sk);
+                prewarmParagraph(pb, theme);
+            } else if (b instanceof UserBubbleClusterBlock ubc) {
+                for (ParagraphBlock pb : ubc.items()) prewarmParagraph(pb, theme);
             } else if (b instanceof MsgProseBlock mp) {
                 Built built = format(mp.text(), mp.spans(), theme);
                 prewarmPrecomputed(built.text(), STYLE_BODY);
+            } else if (b instanceof CodeBlock cb) {
+                CodeBlockView.prewarmBlock(cb, theme);
             }
         }
+    }
+
+    private static void prewarmParagraph(ParagraphBlock pb, NativeTheme theme) {
+        boolean isUser = "user".equals(pb.role());
+        String variant = pb.variant();
+        boolean useRead = !isUser || "quote".equals(variant);
+        float cssSp = (isUser && !"quote".equals(variant))
+            ? theme.bodySp
+            : UserBubbleHelper.textSizeSpForParagraph(theme, variant, pb.level());
+        float lhRatio = "heading".equals(variant)
+            ? 1.35f
+            : cssLineHeightRatio(useRead && theme.useSerif);
+        int lhPx = computeLineHeightPx(theme, cssSp, lhRatio);
+        Built built = format(pb.text(), pb.spans(), theme, lhPx, useRead && theme.useSerif);
+        int sk = metricsStyleKeyForParagraph(pb.role(), variant, pb.level());
+        prewarmPrecomputed(built.text(), sk);
     }
 
     private static void prewarmPrecomputed(CharSequence text, int styleKey) {

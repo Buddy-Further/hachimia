@@ -56,7 +56,7 @@ public final class NativeChatChrome {
 
     private ChatState lastChromeState;
     private long lastViewGen = -1L;
-    private boolean destroyed, hasPendingPerm, docked, lastSubDotVisible;
+    private boolean destroyed, hasPendingPerm, docked, lastSubDotVisible, overlayCovered;
     private final Runnable bannerTick = () -> {
         if (!destroyed && lastChromeState != null) applyBannerMode(lastChromeState);
     };
@@ -312,13 +312,19 @@ public final class NativeChatChrome {
         if (running != lastSubDotVisible) {
             lastSubDotVisible = running;
             subDot.setVisibility(running ? View.VISIBLE : View.GONE);
-            UiMotion.setPulseRunning(subDot, running);
+            UiMotion.setPulseRunning(subDot, running && !overlayCovered);
         }
         if (!nextSub.equals(lastSub)) {
             lastSub = nextSub;
             subtitleView.setText(nextSub);
         }
         if (nextColor != lastSubColor) { lastSubColor = nextColor; subtitleView.setTextColor(nextColor); }
+    }
+
+    void setOverlayCovered(boolean covered) {
+        if (this.overlayCovered == covered) return;
+        this.overlayCovered = covered;
+        UiMotion.setPulseRunning(subDot, lastSubDotVisible && !covered);
     }
 
     void resetBannerDebounce() {

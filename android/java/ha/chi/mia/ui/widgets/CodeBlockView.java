@@ -408,6 +408,12 @@ public final class CodeBlockView extends FrameLayout {
         return false;
     }
 
+    /** 后台预热代码块高亮 Span 缓存（线程安全，缩短冷滚动首绑耗时）。 */
+    public static void prewarmBlock(CodeBlock block, NativeTheme theme) {
+        if (block == null || theme == null) return;
+        buildHighlighted(block.blockId(), block.code(), block.tokens(), theme);
+    }
+
     private static CharSequence buildHighlighted(String blockId, String code, List<CodeToken> tokens, NativeTheme theme) {
         if (tokens == null || tokens.isEmpty() || code.isEmpty()) return code;
         String key = code.length() <= 32768

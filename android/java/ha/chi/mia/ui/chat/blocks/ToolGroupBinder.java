@@ -163,15 +163,19 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         outer.addView(thinkBody, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        AgentsMiniStripView agentsStrip = new AgentsMiniStripView(ctx, theme);
+        getOrInitState(outer, headCard, bodyBox, thinkBody);
+        return outer;
+    }
+
+    private AgentsMiniStripView ensureAgentsStrip(LinearLayout outer, StyleState state) {
+        if (state.agentsStrip != null) return state.agentsStrip;
+        AgentsMiniStripView agentsStrip = new AgentsMiniStripView(outer.getContext(), theme);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         alp.topMargin = theme.dp(6);
         outer.addView(agentsStrip, alp);
-
-        StyleState st = getOrInitState(outer, headCard, bodyBox, thinkBody);
-        st.agentsStrip = agentsStrip;
-        return outer;
+        state.agentsStrip = agentsStrip;
+        return agentsStrip;
     }
 
     @Override
@@ -292,15 +296,16 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
             }
         }
 
-        if (state.agentsStrip != null) {
-            List<DrawerModels.AgentRecord> matchedAgents = List.of();
-            if (ctx.callbacks() != null && !block.items().isEmpty()) {
-                List<String> tids = new ArrayList<>(block.items().size());
-                for (ToolEntry te : block.items()) if (!te.id().isEmpty()) tids.add(te.id());
-                matchedAgents = ctx.callbacks().getAgentsForToolIds(tids);
-            }
+        List<DrawerModels.AgentRecord> matchedAgents = List.of();
+        if (ctx.callbacks() != null && !block.items().isEmpty()) {
+            List<String> tids = new ArrayList<>(block.items().size());
+            for (ToolEntry te : block.items()) if (!te.id().isEmpty()) tids.add(te.id());
+            matchedAgents = ctx.callbacks().getAgentsForToolIds(tids);
+        }
+        if (!matchedAgents.isEmpty() || state.agentsStrip != null) {
+            AgentsMiniStripView strip = !matchedAgents.isEmpty() ? ensureAgentsStrip(outer, state) : state.agentsStrip;
             boolean agExpanded = ctx.callbacks() != null && ctx.callbacks().isAgentsStripExpanded(block.blockId());
-            state.agentsStrip.bind(matchedAgents, theme, agExpanded,
+            strip.bind(matchedAgents, theme, agExpanded,
                 next -> { if (state.callbacks != null) state.callbacks.setAgentsStripExpanded(state.blockId, next); },
                 (toolId, agentName) -> {
                     if (state.actionSink != null) state.actionSink.onBlockAction("agent_open", state.blockId, toolId + "|" + agentName);
@@ -313,6 +318,9 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         boolean showBody = isSingleUnwrap || state.lastExpanded;
         if (!showBody) {
             ToolStepViewHelper.stopSpinners(state.stepPool);
+            if (ToolStepViewHelper.trimPool(bodyBox, state.stepPool, 4)) {
+                state.lastItems = null;
+            }
             return;
         }
         List<ToolEntry> items = block.items();

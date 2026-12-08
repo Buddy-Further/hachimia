@@ -12,6 +12,7 @@ import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.theme.UiMotion;
 
 /**
  * P2 响应式双栏纯原生工作台宿主（0 WebView，≤ 330 行；容器/分隔条/遮罩接线拆入 NativeWorkspaceDrawerHost）：
@@ -37,10 +38,19 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private boolean wideMode;
     private boolean dockedDrawerOpen = true;
     private boolean overlayDrawerOpen;
+    private boolean lastSyncedDockedVisible;
+    private boolean placementInit;
     private boolean inMeasure;
     private boolean destroyed;
     private int drawerWidthDp;
     private int sysL, sysT, sysR, sysB;
+    private final Runnable deferredOverlayBlur = this::applyDeferredOverlayBlur;
+
+    private void applyDeferredOverlayBlur() {
+        if (!destroyed && !wideMode && overlayDrawerOpen) {
+            ShellLayoutHelper.applyDrawerBlur(mainRow, true, theme.dpF(2.5f));
+        }
+    }
 
     public NativeWorkspaceShell(Activity act) {
         super(act);
@@ -193,6 +203,8 @@ public final class NativeWorkspaceShell extends FrameLayout {
         wideMode = nextWide;
         if (wideMode && overlayDrawerOpen) {
             overlayDrawerOpen = false;
+            removeCallbacks(deferredOverlayBlur);
+            chatView.setOverlayCovered(false);
             ShellLayoutHelper.applyDrawerBlur(mainRow, false, 0f);
         }
         boolean dockedVisible = wideMode && dockedDrawerOpen;
@@ -229,6 +241,8 @@ public final class NativeWorkspaceShell extends FrameLayout {
             wideMode = ShellLayoutHelper.isWideWindowPx(w, theme.dp(WIDE_BREAKPOINT_DP));
             if (wideMode && overlayDrawerOpen) {
                 overlayDrawerOpen = false;
+                removeCallbacks(deferredOverlayBlur);
+                chatView.setOverlayCovered(false);
                 ShellLayoutHelper.applyDrawerBlur(mainRow, false, 0f);
             }
             applyDrawerWidthsForWidth(w, true);
@@ -248,6 +262,8 @@ public final class NativeWorkspaceShell extends FrameLayout {
 
     public void destroy() {
         destroyed = true;
+        removeCallbacks(deferredOverlayBlur);
+        chatView.setOverlayCovered(false);
         ShellLayoutHelper.applyDrawerBlur(mainRow, false, 0f);
         controller.destroy();
         composerView.destroy();
@@ -269,13 +285,22 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private void openOverlayDrawer() {
         if (wideMode) return;
         overlayDrawerOpen = true;
+        chatView.setOverlayCovered(true);
         syncDrawerPlacement();
-        ShellLayoutHelper.applyDrawerBlur(mainRow, true, theme.dpF(2.5f));
+        removeCallbacks(deferredOverlayBlur);
+        if (UiMotion.enabled()) {
+            // 抽屉 220ms 滑入期间不与全屏 RenderEffect 争抢 GPU，落位后再施柔和 2.5dp 毛玻璃
+            postDelayed(deferredOverlayBlur, 225L);
+        } else {
+            ShellLayoutHelper.applyDrawerBlur(mainRow, true, theme.dpF(2.5f));
+        }
     }
 
     private void closeOverlayDrawer() {
         if (!overlayDrawerOpen && drawerView.getParent() != drawerHost.overlayDrawerSlot) return;
         overlayDrawerOpen = false;
+        removeCallbacks(deferredOverlayBlur);
+        chatView.setOverlayCovered(false);
         ShellLayoutHelper.applyDrawerBlur(mainRow, false, 0f);
         syncDrawerPlacement();
     }
@@ -289,10 +314,18 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private void syncDrawerPlacement() {
         boolean dockedVisible = wideMode && dockedDrawerOpen;
         drawerHost.syncDrawerPlacement(drawerView, wideMode, dockedDrawerOpen, overlayDrawerOpen, theme);
-        ShellLayoutHelper.applyDrawerBlur(mainRow, !wideMode && overlayDrawerOpen, theme.dpF(2.5f));
+        if (!(!wideMode && overlayDrawerOpen)) {
+            removeCallbacks(deferredOverlayBlur);
+            chatView.setOverlayCovered(false);
+            ShellLayoutHelper.applyDrawerBlur(mainRow, false, 0f);
+        }
         applyDrawerWidthLayout(true);
         NativeChatChrome.setDockedForHost(chatView, dockedVisible);
-        dispatchSplitInsets();
+        if (!placementInit || dockedVisible != lastSyncedDockedVisible) {
+            placementInit = true;
+            lastSyncedDockedVisible = dockedVisible;
+            dispatchSplitInsets();
+        }
     }
 
     private void applyShellTheme(NativeTheme nextTheme) {

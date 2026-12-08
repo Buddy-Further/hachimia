@@ -220,11 +220,15 @@ public final class ToolStepRichBodyHelper {
     }
 
     public static void clearRichSection(ToolStepViewHelper.RowViews rv) {
+        if (rv == null || rv.richBox == null) {
+            if (rv != null) { rv.richVisible = false; rv.lastRichKey = ""; }
+            return;
+        }
         if (rv.richVisible) {
             rv.richVisible = false;
             rv.richBox.setVisibility(View.GONE);
         }
-        if (rv.richDivider.getVisibility() != View.GONE) rv.richDivider.setVisibility(View.GONE);
+        if (rv.richDivider != null && rv.richDivider.getVisibility() != View.GONE) rv.richDivider.setVisibility(View.GONE);
         if (!rv.lastRichKey.isEmpty()) {
             rv.lastRichKey = "";
             rv.richBox.removeAllViews();

@@ -81,7 +81,8 @@ public final class ChatPaginationController {
                     int range = rv.computeVerticalScrollRange();
                     int extent = rv.computeVerticalScrollExtent();
                     int offset = rv.computeVerticalScrollOffset();
-                    if (!isNearBottomPx(range, extent, offset, dragUnstickPx, rv.canScrollVertically(1))) {
+                    boolean canDown = range > extent && (offset + extent) < range;
+                    if (!isNearBottomPx(range, extent, offset, dragUnstickPx, canDown)) {
                         if (stickToBottom) {
                             stickToBottom = false;
                             notifyJumpBtn();
@@ -290,7 +291,8 @@ public final class ChatPaginationController {
         int range = recyclerView.computeVerticalScrollRange();
         int extent = recyclerView.computeVerticalScrollExtent();
         int offset = recyclerView.computeVerticalScrollOffset();
-        stickToBottom = isNearBottomPx(range, extent, offset, stickThresholdPx, recyclerView.canScrollVertically(1));
+        boolean canDown = range > extent && (offset + extent) < range;
+        stickToBottom = isNearBottomPx(range, extent, offset, stickThresholdPx, canDown);
         notifyJumpBtn();
     }
 

@@ -31,6 +31,9 @@ public final class ToolStepContentFormatter {
         boolean isThink,
         boolean themeChanged
     ) {
+        boolean bodyJustCreated = rv.bodyBox == null;
+        rv.ensureBodyViews(theme, isThink);
+        boolean styleDirty = themeChanged || bodyJustCreated;
         if (isThink) {
             ToolStepRichBodyHelper.clearRichSection(rv);
             clearInput(rv);
@@ -42,11 +45,11 @@ public final class ToolStepContentFormatter {
                     rv.outVisible = true;
                     rv.out.setVisibility(View.VISIBLE);
                 }
-                if (themeChanged || !outStr.equals(rv.lastOut)) {
+                if (styleDirty || !outStr.equals(rv.lastOut)) {
                     rv.lastOut = outStr;
                     rv.out.setText(outStr);
                 }
-                if (themeChanged || !entry.kind().equals(rv.kind)) {
+                if (styleDirty || !entry.kind().equals(rv.kind)) {
                     rv.out.setTypeface(theme.uiTypeface);
                     rv.kind = entry.kind();
                 }
@@ -57,7 +60,7 @@ public final class ToolStepContentFormatter {
         }
 
         ToolStepRichBodyHelper.RichBindResult rich = ToolStepRichBodyHelper.bindRichSection(
-            rv, entry.name(), entry.inputPreview(), theme, themeChanged);
+            rv, entry.name(), entry.inputPreview(), theme, styleDirty);
         String inpStr = rich.remainingInput();
 
         if (!inpStr.isEmpty()) {
@@ -69,7 +72,7 @@ public final class ToolStepContentFormatter {
                 rv.inpVisible = true;
                 rv.inp.setVisibility(View.VISIBLE);
             }
-            if (themeChanged || !inpStr.equals(rv.lastInp)) {
+            if (styleDirty || !inpStr.equals(rv.lastInp)) {
                 rv.lastInp = inpStr;
                 rv.inp.setText(highlightJsonIfLooksJson(inpStr, theme));
             }
@@ -90,11 +93,11 @@ public final class ToolStepContentFormatter {
                 rv.outVisible = true;
                 rv.out.setVisibility(View.VISIBLE);
             }
-            if (themeChanged || !outStr.equals(rv.lastOut)) {
+            if (styleDirty || !outStr.equals(rv.lastOut)) {
                 rv.lastOut = outStr;
                 rv.out.setText(formatToolOutput(outStr, theme));
             }
-            if (themeChanged || !entry.kind().equals(rv.kind)) {
+            if (styleDirty || !entry.kind().equals(rv.kind)) {
                 rv.out.setTypeface(theme.monoTypeface);
                 rv.kind = entry.kind();
             }

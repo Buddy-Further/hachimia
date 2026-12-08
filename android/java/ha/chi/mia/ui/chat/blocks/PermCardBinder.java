@@ -314,7 +314,8 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         SpannableStringBuilder sb = new SpannableStringBuilder();
         String path = sum, body = rawDetail;
         if (rawDetail.startsWith("{")) {
-            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(rawDetail));
+            Map<String, Object> m = Map.of();
+            try { m = MiniJson.asObj(MiniJson.parse(rawDetail)); } catch (RuntimeException ignored) { /* 截断 JSON 直接退回纯文本展示 */ }
             String p = firstStr(m, "Path", "TargetFile", "AbsolutePath", "file_path", "path", "notebook_path", "dir");
             if (!p.isEmpty()) path = p;
             String oldS = firstStr(m, "Target", "TargetContent", "old_string");

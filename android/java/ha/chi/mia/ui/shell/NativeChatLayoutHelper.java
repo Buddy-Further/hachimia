@@ -35,6 +35,11 @@ final class NativeChatLayoutHelper {
 
     private long lastChromeViewGen = -1L;
     private volatile boolean destroyed;
+    private boolean stickUpdatePending;
+    private final Runnable stickUpdateTask = () -> {
+        stickUpdatePending = false;
+        if (!destroyed) pagination.updateStickState();
+    };
 
     NativeChatLayoutHelper(NativeChatController controller, NativeChatChrome chrome, ChatAdapter adapter,
                            RecyclerView recyclerView, LinearLayoutManager layoutManager, FrameLayout listHost,
@@ -120,7 +125,9 @@ final class NativeChatLayoutHelper {
     private void markOlderFailed() { pagination.markOlderLoadFailed(); }
 
     void postUpdateStickState() {
-        recyclerView.post(() -> { if (!destroyed) pagination.updateStickState(); });
+        if (destroyed || stickUpdatePending) return;
+        stickUpdatePending = true;
+        recyclerView.post(stickUpdateTask);
     }
 
     void applyTheme(NativeTheme theme, Consumer<NativeTheme> onAdapterUpdated) {
@@ -133,6 +140,8 @@ final class NativeChatLayoutHelper {
 
     void destroy() {
         destroyed = true;
+        stickUpdatePending = false;
+        recyclerView.removeCallbacks(stickUpdateTask);
         liveSync.destroy();
         chrome.destroy();
         adapter.detachStore();

@@ -27,6 +27,7 @@ import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.web.MathPreviewDialog;
+import ha.chi.mia.ui.widgets.RichTextFormatter;
 
 import java.util.List;
 
@@ -75,6 +76,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         super(act);
         this.act = act;
         this.theme = initialTheme != null ? initialTheme : NativeTheme.defaultTheme(act);
+        RichTextFormatter.warmMetricsFromTheme(act, this.theme);
         this.controller = new NativeChatController(act);
         this.controller.setTheme(this.theme);
         this.imageLoader = new NativeImageLoader(act);
@@ -141,6 +143,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         return (bar.getVisibility() == View.VISIBLE && bar.getHeight() > 0) ? bar : chrome.topBar();
     }
     void setHasPendingPerm(boolean hasPending) { chrome.setHasPendingPerm(hasPending); }
+    void setOverlayCovered(boolean covered) { chrome.setOverlayCovered(covered); }
 
     int computeImeListLiftPx(int startLift, int endLift) {
         if (!layoutHelper.isStickingToBottom() || recyclerView.getChildCount() == 0) return 0;
@@ -355,6 +358,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     private void applySelectedTheme(NativeTheme next) {
         if (next == null) return;
         theme = next;
+        RichTextFormatter.warmMetricsFromTheme(act, theme);
         controller.setTheme(theme);
         layoutHelper.applyTheme(theme, adapter::updateTheme);
         NativeHostBridge.applySystemBars(act, theme.dark);
