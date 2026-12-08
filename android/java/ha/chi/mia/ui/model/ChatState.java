@@ -4,6 +4,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -174,7 +175,8 @@ public record ChatState(
     }
 
     public ChatState withDocument(BlockReducer.Document doc, boolean streaming) {
-        long nextBlocksSeq = !doc.blocks().equals(blocks) ? (blocksSeq + 1L) : blocksSeq;
+        boolean unchanged = sameBlockList(doc.blocks(), blocks);
+        long nextBlocksSeq = unchanged ? blocksSeq : (blocksSeq + 1L);
         return new ChatState(
             viewGen, sessionId, title, cwd, doc.schemaEpoch(),
             doc.blocks(), pages, doc.toolResults(),
@@ -183,6 +185,16 @@ public record ChatState(
             nextBlocksSeq, prependSeq, droppedFromBottom, contextUsage,
             lastRunDurationMs, lastRunOutputTokens
         );
+    }
+
+    /** 倒序判等：流式补丁 99% 落在尾块，O(1) 命中差异避免顺扫数千历史块。 */
+    private static boolean sameBlockList(List<UiBlock> a, List<UiBlock> b) {
+        if (a == b) return true;
+        if (a == null || b == null || a.size() != b.size()) return false;
+        for (int i = a.size() - 1; i >= 0; i--) {
+            if (!Objects.equals(a.get(i), b.get(i))) return false;
+        }
+        return true;
     }
 
     public ChatState withLoadingOlder(boolean flag) {
@@ -235,5 +247,34 @@ public record ChatState(
             blocksSeq, prependSeq, droppedFromBottom, contextUsage,
             lastRunDurationMs, lastRunOutputTokens
         );
+    }
+
+    /** 标量版本号前置 O(1) 判等，避免流式热路径上 Store.dispatch 对数千 UiBlock 做深 equals。 */
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof ChatState other)) return false;
+        return viewGen == other.viewGen
+            && blocksSeq == other.blocksSeq
+            && prependSeq == other.prependSeq
+            && schemaEpoch == other.schemaEpoch
+            && hasMoreOlder == other.hasMoreOlder
+            && loadingInitial == other.loadingInitial
+            && loadingOlder == other.loadingOlder
+            && liveStreaming == other.liveStreaming
+            && sseConnected == other.sseConnected
+            && droppedFromBottom == other.droppedFromBottom
+            && lastRunDurationMs == other.lastRunDurationMs
+            && lastRunOutputTokens == other.lastRunOutputTokens
+            && Objects.equals(sessionId, other.sessionId)
+            && Objects.equals(title, other.title)
+            && Objects.equals(cwd, other.cwd)
+            && Objects.equals(oldestCursor, other.oldestCursor)
+            && Objects.equals(error, other.error)
+            && Objects.equals(contextUsage, other.contextUsage)
+            && Objects.equals(expandedToolIds, other.expandedToolIds)
+            && Objects.equals(pages, other.pages)
+            && (blocks == other.blocks || Objects.equals(blocks, other.blocks))
+            && (toolResults == other.toolResults || Objects.equals(toolResults, other.toolResults));
     }
 }

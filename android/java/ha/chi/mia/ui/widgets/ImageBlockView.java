@@ -36,6 +36,10 @@ public final class ImageBlockView extends FrameLayout {
 
     private NativeTheme theme;
     private NativeTheme boundTheme;
+    private NativeTheme lastChromeTheme;
+    private boolean lastChromeMissing;
+    private boolean lastChromeLoaded;
+    private boolean lastChromeThumb;
     private int aspectW;
     private int aspectH;
     private boolean missingMode;
@@ -111,6 +115,20 @@ public final class ImageBlockView extends FrameLayout {
     }
 
     private void applyCardChrome(NativeTheme t) {
+        if (lastChromeTheme == t && lastChromeMissing == missingMode
+                && lastChromeLoaded == hasLoadedBitmap && lastChromeThumb == userThumbMode) {
+            return;
+        }
+        boolean onlyLoadedChanged = lastChromeTheme == t && lastChromeMissing == missingMode
+            && lastChromeThumb == userThumbMode && lastChromeLoaded != hasLoadedBitmap;
+        lastChromeTheme = t;
+        lastChromeMissing = missingMode;
+        lastChromeLoaded = hasLoadedBitmap;
+        lastChromeThumb = userThumbMode;
+        if (onlyLoadedChanged && !missingMode && !userThumbMode) {
+            cardBg.setColor(hasLoadedBitmap ? INLINE_BG : t.tokens.bg3);
+            return;
+        }
         SkinRules rules = t.tokens.rules;
         boolean goucheng = rules.isHardEdge();
         if (missingMode && !userThumbMode) {
@@ -118,8 +136,8 @@ public final class ImageBlockView extends FrameLayout {
             cardBg.setColor(0);
             cardBg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(6f)));
             cardBg.setStroke(strokePx, goucheng ? t.fg : t.tokens.border, t.dpF(3f), t.dpF(3f));
-            setPadding(strokePx, strokePx, strokePx, strokePx);
-            statusBox.setPadding(t.dp(7), t.dp(3), t.dp(7), t.dp(3));
+            setPaddingIfChanged(this, strokePx, strokePx, strokePx, strokePx);
+            setPaddingIfChanged(statusBox, t.dp(7), t.dp(3), t.dp(7), t.dp(3));
             applyStatusTextStyle(t);
             return;
         }
@@ -130,9 +148,16 @@ public final class ImageBlockView extends FrameLayout {
         cardBg.setColor(fill);
         cardBg.setCornerRadius(t.dpF(cornerDp));
         cardBg.setStroke(strokePx, strokeCol);
-        setPadding(strokePx, strokePx, strokePx, strokePx);
-        statusBox.setPadding(t.dp(16), t.dp(12), t.dp(16), t.dp(12));
+        setPaddingIfChanged(this, strokePx, strokePx, strokePx, strokePx);
+        setPaddingIfChanged(statusBox, t.dp(16), t.dp(12), t.dp(16), t.dp(12));
         applyStatusTextStyle(t);
+    }
+
+    private static void setPaddingIfChanged(View v, int l, int t, int r, int b) {
+        if (v.getPaddingLeft() != l || v.getPaddingTop() != t
+                || v.getPaddingRight() != r || v.getPaddingBottom() != b) {
+            v.setPadding(l, t, r, b);
+        }
     }
 
     private void applyStatusTextStyle(NativeTheme t) {
@@ -221,9 +246,6 @@ public final class ImageBlockView extends FrameLayout {
         this.missingMode = nextMissing;
         this.hasLoadedBitmap = hasPreloaded || (sameSourceKey && imageView.getDrawable() != null);
         applyTheme(t);
-        if (wasMissingMode != nextMissing || this.theme == t) {
-            applyCardChrome(t);
-        }
 
         boolean nextStatusVisible = nextMissing
             || (!hasPreloaded && (!sameSourceKey || imageView.getDrawable() == null));

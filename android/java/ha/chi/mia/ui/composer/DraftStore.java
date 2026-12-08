@@ -44,12 +44,17 @@ public final class DraftStore {
         List<ComposerModels.AttachmentItem> list = atts == null ? List.of() : List.copyOf(atts);
 
         if (t.trim().isEmpty() && list.isEmpty()) {
+            if (old == null) return;
             if (liveLost != null) {
+                if (old.text().isEmpty() && old.attachments().isEmpty() && old.lost() == liveLost) return;
                 cache.put(k, new ComposerModels.DraftSlot("", List.of(), old.at(), liveLost));
             } else {
                 cache.remove(k);
             }
         } else {
+            if (old != null && old.text().equals(t) && old.attachments().equals(list) && old.lost() == liveLost) {
+                return;
+            }
             cache.put(k, new ComposerModels.DraftSlot(t, list, now, liveLost));
         }
         pruneAndPersist(now);

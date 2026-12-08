@@ -315,6 +315,7 @@ public final class ComposerView extends LinearLayout {
 
     public void destroy() {
         persistDraftNow();
+        stripsView.destroy();
         attachmentBar.destroy();
         metaBar.destroy();
         ui.removeCallbacksAndMessages(null);

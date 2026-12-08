@@ -281,10 +281,12 @@ public final class NativeThemeDialog {
         }
 
         restyle.run();
-        ThemeDialogHelper.showZeroAnim(dialog, d -> {
-            restyle.run();
-            UiMotion.dialogFadeScaleIn(root);
-        });
+        if (UiMotion.enabled()) {
+            root.setAlpha(0f);
+            root.setScaleX(0.97f);
+            root.setScaleY(0.97f);
+        }
+        ThemeDialogHelper.showZeroAnim(dialog, d -> UiMotion.dialogFadeScaleIn(root));
     }
 
     private static SkinRow buildSkinRow(Activity act, NativeTheme t, String key, String label) {

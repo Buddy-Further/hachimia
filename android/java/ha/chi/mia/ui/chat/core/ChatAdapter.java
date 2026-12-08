@@ -244,6 +244,10 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         if (pos >= 0) notifyItemChanged(pos, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
     }
 
+    public void notifyBlockPositionUpdated(int pos) {
+        if (pos >= 0 && pos < getBlockCount()) notifyItemChanged(pos, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
+    }
+
     public void setSelectionRanges(Map<String, int[]> nextRanges) {
         Map<String, int[]> prev = new HashMap<>(selectionRanges);
         selectionRanges.clear();

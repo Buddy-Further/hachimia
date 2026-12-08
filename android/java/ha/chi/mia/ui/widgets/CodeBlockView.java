@@ -3,12 +3,15 @@ package ha.chi.mia.ui.widgets;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
+import android.text.SpannedString;
 import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -27,8 +30,10 @@ import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -40,9 +45,14 @@ import java.util.function.IntConsumer;
  * - 严禁 setTextIsSelectable。
  */
 public final class CodeBlockView extends FrameLayout {
+    private static final int HL_CACHE_MAX = 128;
+    private static final Map<String, CharSequence> HL_CACHE = new LinkedHashMap<>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, CharSequence> e) { return size() > HL_CACHE_MAX; }
+    };
+
     private final LinearLayout cardCol;
     private final LinearLayout headerBar;
-    private final View headerDivider;
+    private final DashedDividerView headerDivider;
     private final TextView langText;
     private final TextView metaText;
     private final TextView copyBtn;
@@ -55,7 +65,6 @@ public final class CodeBlockView extends FrameLayout {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final GradientDrawable cardBg = new GradientDrawable();
     private final GradientDrawable headBg = new GradientDrawable();
-    private final GradientDrawable headDivBg = new GradientDrawable();
     private final GradientDrawable copyBtnBg = new GradientDrawable();
     private final GradientDrawable expandBtnBg = new GradientDrawable();
     private final float[] headRadii = new float[8];
@@ -110,10 +119,7 @@ public final class CodeBlockView extends FrameLayout {
         headerBar.setBackground(headBg);
         cardCol.addView(headerBar, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        headerDivider = new View(ctx);
-        headDivBg.setShape(GradientDrawable.LINE);
-        headerDivider.setBackground(headDivBg);
-        headerDivider.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        headerDivider = new DashedDividerView(ctx);
         cardCol.addView(headerDivider, new LinearLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, Math.max(2, theme.dp(1.5f))));
 
@@ -140,8 +146,7 @@ public final class CodeBlockView extends FrameLayout {
         hScroll.setHorizontalScrollBarEnabled(true);
         hScroll.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
         hScroll.setScrollbarFadingEnabled(true);
-        hScroll.setHorizontalFadingEdgeEnabled(true);
-        hScroll.setFadingEdgeLength(theme.dp(18));
+        hScroll.setHorizontalFadingEdgeEnabled(false);
         hScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         hScroll.setClipToPadding(false);
 
@@ -218,8 +223,7 @@ public final class CodeBlockView extends FrameLayout {
         headRadii[0] = headRadii[1] = headRadii[2] = headRadii[3] = innerR;
         headRadii[4] = headRadii[5] = headRadii[6] = headRadii[7] = 0f;
         headBg.setCornerRadii(headRadii);
-        headDivBg.setStroke(theme.borderPx(1f), rules.strokeColor(strokeColor, theme.tokens),
-            theme.dpF(3f), theme.dpF(3f));
+        headerDivider.configure(rules.strokeColor(strokeColor, theme.tokens), theme.dpF(3f), theme.dpF(3f));
 
         langText.setTextColor(theme.tokens.fg3Decor);
         langText.setTypeface(theme.monoTypeface, Typeface.NORMAL);
@@ -232,7 +236,7 @@ public final class CodeBlockView extends FrameLayout {
         expandBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
         applyCopyIcon();
 
-        hScroll.setFadingEdgeLength(theme.dp(18));
+        hScroll.applyEdgeFade(theme.codeBg, theme.dp(18));
         codeView.setTypeface(theme.monoTypeface);
         codeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(theme.bodySp * 0.862f));
         codeView.setFontFeatureSettings(NativeFontLoader.MONO_FONT_FEATURE_SETTINGS);
@@ -266,28 +270,18 @@ public final class CodeBlockView extends FrameLayout {
     }
 
     private void showCopiedIcon() {
-        copyShowingCheck = true;
-        copyFailed = false;
-        handler.removeCallbacks(resetCopyIcon);
-        applyCopyIcon();
-        handler.postDelayed(resetCopyIcon, 1400L);
+        copyShowingCheck = true; copyFailed = false;
+        handler.removeCallbacks(resetCopyIcon); applyCopyIcon(); handler.postDelayed(resetCopyIcon, 1400L);
     }
 
     private void showCopyFailed() {
-        copyShowingCheck = false;
-        copyFailed = true;
-        handler.removeCallbacks(resetCopyIcon);
-        applyCopyIcon();
-        handler.postDelayed(resetCopyIcon, 1400L);
+        copyShowingCheck = false; copyFailed = true;
+        handler.removeCallbacks(resetCopyIcon); applyCopyIcon(); handler.postDelayed(resetCopyIcon, 1400L);
     }
 
     private void clearCopiedIcon() {
         handler.removeCallbacks(resetCopyIcon);
-        if (copyShowingCheck || copyFailed) {
-            copyShowingCheck = false;
-            copyFailed = false;
-            applyCopyIcon();
-        }
+        if (copyShowingCheck || copyFailed) { copyShowingCheck = false; copyFailed = false; applyCopyIcon(); }
     }
 
     @Override
@@ -356,24 +350,14 @@ public final class CodeBlockView extends FrameLayout {
         try {
             ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
             if (onCopy != null) {
-                if (cm == null) {
-                    showCopyFailed();
-                    return;
-                }
-                onCopy.run();
-                showCopiedIcon();
-                return;
+                if (cm == null) { showCopyFailed(); return; }
+                onCopy.run(); showCopiedIcon(); return;
             }
-            if (cm == null || block == null || block.code().isEmpty()) {
-                showCopyFailed();
-                return;
-            }
+            if (cm == null || block == null || block.code().isEmpty()) { showCopyFailed(); return; }
             String tag = block.lang().isEmpty() ? NativeTheme.t("代码") : block.lang();
             cm.setPrimaryClip(ClipData.newPlainText(tag, block.code()));
             showCopiedIcon();
-        } catch (Throwable t) {
-            showCopyFailed();
-        }
+        } catch (Throwable t) { showCopyFailed(); }
     }
 
     private void updateLayoutChrome() {
@@ -420,12 +404,21 @@ public final class CodeBlockView extends FrameLayout {
         } else {
             gutterView.setVisibility(View.GONE);
         }
-        codeView.setText(buildHighlighted(displayCode, displayTokens, theme));
+        codeView.setText(buildHighlighted(block.blockId(), displayCode, displayTokens, theme));
         return false;
     }
 
-    private static CharSequence buildHighlighted(String code, List<CodeToken> tokens, NativeTheme theme) {
+    private static CharSequence buildHighlighted(String blockId, String code, List<CodeToken> tokens, NativeTheme theme) {
         if (tokens == null || tokens.isEmpty() || code.isEmpty()) return code;
+        String key = code.length() <= 32768
+            ? (blockId + ":" + code.length() + ":" + code.hashCode() + ":" + tokens.size()
+                + ":" + theme.fg + ":" + theme.hlKeyword + ":" + theme.hlString) : null;
+        if (key != null) {
+            synchronized (HL_CACHE) {
+                CharSequence hit = HL_CACHE.get(key);
+                if (hit != null && hit.length() == code.length()) return hit;
+            }
+        }
         SpannableStringBuilder sb = new SpannableStringBuilder(code);
         int len = code.length();
         for (CodeToken tok : tokens) {
@@ -433,11 +426,27 @@ public final class CodeBlockView extends FrameLayout {
             int e = Math.max(s, Math.min(len, tok.end()));
             if (e <= s) continue;
             int color = theme.colorForToken(tok.cls());
-            if (color != theme.fg) {
-                sb.setSpan(new ForegroundColorSpan(color), s, e, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
+            if (color != theme.fg) sb.setSpan(new ForegroundColorSpan(color), s, e, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        return sb;
+        CharSequence res = new SpannedString(sb);
+        if (key != null) synchronized (HL_CACHE) { HL_CACHE.put(key, res); }
+        return res;
+    }
+
+    /** 硬件加速自绘虚线分隔条（零 LAYER_TYPE_SOFTWARE 离屏位图）。 */
+    private static final class DashedDividerView extends View {
+        private final Paint paint = new Paint();
+        private float dashPx = 6f, gapPx = 6f;
+        DashedDividerView(Context ctx) { super(ctx); paint.setStyle(Paint.Style.FILL); }
+        void configure(int color, float dashPx, float gapPx) {
+            paint.setColor(color); this.dashPx = Math.max(1f, dashPx); this.gapPx = Math.max(1f, gapPx); invalidate();
+        }
+        @Override protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float step = dashPx + gapPx, top = Math.max(0f, h * 0.5f - 0.5f), bot = Math.min(h, top + Math.max(1f, h * 0.65f));
+            for (float x = 0f; x < w; x += step) c.drawRect(x, top, Math.min(w, x + dashPx), bot, paint);
+        }
     }
 
     private final class CodeTextView extends TextView {
@@ -452,12 +461,33 @@ public final class CodeBlockView extends FrameLayout {
 
     private final class TrackScrollView extends HorizontalScrollView {
         private final int touchSlop;
+        private final GradientDrawable leftFade = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] { 0, 0 });
+        private final GradientDrawable rightFade = new GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT, new int[] { 0, 0 });
+        private int fadeW;
         private float downX;
         private float downY;
 
         TrackScrollView(Context ctx) {
             super(ctx);
             this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+        }
+
+        void applyEdgeFade(int bgColor, int widthPx) {
+            this.fadeW = Math.max(0, widthPx);
+            int tr = bgColor & 0x00FFFFFF;
+            leftFade.setColors(new int[] { bgColor, tr });
+            rightFade.setColors(new int[] { bgColor, tr });
+            invalidate();
+        }
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            super.dispatchDraw(canvas);
+            if (fadeW <= 0 || getChildCount() == 0) return;
+            int w = getWidth(), h = getHeight(), contentW = getChildAt(0).getWidth();
+            if (w <= 0 || h <= 0 || contentW <= w) return;
+            int sx = getScrollX(), fw = Math.min(fadeW, w / 2);
+            if (sx > 0) { leftFade.setBounds(sx, 0, sx + fw, h); leftFade.draw(canvas); }
+            if (sx + w < contentW) { rightFade.setBounds(sx + w - fw, 0, sx + w, h); rightFade.draw(canvas); }
         }
 
         @Override

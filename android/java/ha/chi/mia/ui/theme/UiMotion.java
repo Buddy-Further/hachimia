@@ -2,9 +2,10 @@ package ha.chi.mia.ui.theme;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
-import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
+import android.os.SystemClock;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
@@ -33,28 +34,29 @@ public final class UiMotion {
         }
     }
 
-    /** 锚定浮卡进场（对齐 Web mo-pop：从锚点轻缩放到位 + 淡入）。 */
+    /** 锚定浮卡进场（对齐 Web mo-pop：从锚点轻缩放到位 + 淡入，首帧预绘制前落位零闪屏）。 */
     public static void popIn(View panel, float pivotXFrac, float pivotYFrac) {
         if (panel == null) return;
         panel.animate().cancel();
-        if (!enabled()) {
-            panel.setAlpha(1f);
-            panel.setScaleX(1f);
-            panel.setScaleY(1f);
-            return;
-        }
-        panel.setAlpha(0f);
-        panel.setScaleX(0.94f);
-        panel.setScaleY(0.94f);
-        panel.post(() -> {
+        if (!enabled()) { panel.setAlpha(1f); panel.setScaleX(1f); panel.setScaleY(1f); return; }
+        panel.setAlpha(0f); panel.setScaleX(0.94f); panel.setScaleY(0.94f);
+        Runnable startAnim = () -> {
             if (panel.getWidth() > 0) panel.setPivotX(panel.getWidth() * pivotXFrac);
             if (panel.getHeight() > 0) panel.setPivotY(panel.getHeight() * pivotYFrac);
-            panel.animate()
-                .alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(175L)
-                .setInterpolator(EASE_OUT_SNAP)
-                .start();
-        });
+            panel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(175L).setInterpolator(EASE_OUT_SNAP).start();
+        };
+        if (panel.getWidth() > 0 && panel.getHeight() > 0) {
+            startAnim.run();
+        } else {
+            panel.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() {
+                    ViewTreeObserver cur = panel.getViewTreeObserver();
+                    if (cur.isAlive()) cur.removeOnPreDrawListener(this);
+                    startAnim.run();
+                    return true;
+                }
+            });
+        }
     }
 
     /** 底部 Sheet 进场（对齐 Web mo-sheet：轻量上浮 + 淡入）。 */
@@ -231,35 +233,62 @@ public final class UiMotion {
         }
     }
 
-    /** 呼吸圆点（对齐 Web sr-pulse：1.4s 1.0 ↔ 0.3，脱离窗口自动停止）。 */
+    private static final long PULSE_PERIOD_MS = 1400L;
+    private static final long PULSE_FRAME_MS = 48L;
+    private static final long PULSE_HIDDEN_POLL_MS = 500L;
+
+    /** 呼吸圆点（对齐 Web sr-pulse：1.4s 1.0 ↔ 0.3；隐藏/离屏 0 帧零空转，可见时 ~20fps 节流）。 */
     public static void setPulseRunning(View v, boolean running) {
         if (v == null) return;
         Object existing = v.getTag(TAG_PULSE);
         if (!running || !enabled()) {
-            if (existing instanceof ObjectAnimator oa) {
-                oa.cancel();
-                v.setTag(TAG_PULSE, null);
-            }
-            v.setAlpha(1f);
+            if (existing instanceof PulseRunner pr) pr.stop();
+            v.setTag(TAG_PULSE, null);
+            if (v.getAlpha() != 1f) v.setAlpha(1f);
             return;
         }
-        if (existing instanceof ObjectAnimator oa && oa.isStarted()) return;
-        ObjectAnimator oa = ObjectAnimator.ofFloat(v, View.ALPHA, 1f, 0.3f);
-        oa.setDuration(700L);
-        oa.setRepeatMode(ValueAnimator.REVERSE);
-        oa.setRepeatCount(ValueAnimator.INFINITE);
-        v.setTag(TAG_PULSE, oa);
-        v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View view) {
-                if (view.getTag(TAG_PULSE) == oa && !oa.isStarted()) oa.start();
-            }
-            @Override public void onViewDetachedFromWindow(View view) {
-                oa.cancel();
-                view.setAlpha(1f);
-                if (view.getTag(TAG_PULSE) == oa) view.setTag(TAG_PULSE, null);
-                view.removeOnAttachStateChangeListener(this);
-            }
-        });
-        oa.start();
+        if (existing instanceof PulseRunner pr && pr.active) return;
+        if (existing instanceof PulseRunner pr) pr.stop();
+        PulseRunner runner = new PulseRunner(v);
+        v.setTag(TAG_PULSE, runner);
+        runner.start();
+    }
+
+    private static final class PulseRunner implements Runnable, View.OnAttachStateChangeListener {
+        private final View view;
+        private final long startMs = SystemClock.uptimeMillis();
+        boolean active;
+        PulseRunner(View view) { this.view = view; }
+        void start() {
+            active = true;
+            view.addOnAttachStateChangeListener(this);
+            if (view.isAttachedToWindow()) schedule(0L);
+        }
+        void stop() {
+            active = false;
+            view.removeCallbacks(this);
+            view.removeOnAttachStateChangeListener(this);
+        }
+        private void schedule(long delayMs) {
+            if (!active) return;
+            view.removeCallbacks(this);
+            view.postDelayed(this, delayMs);
+        }
+        @Override public void run() {
+            if (!active || view.getTag(TAG_PULSE) != this) { stop(); return; }
+            if (!view.isAttachedToWindow()) return;
+            if (!view.isShown() || view.getWindowVisibility() != View.VISIBLE) { schedule(PULSE_HIDDEN_POLL_MS); return; }
+            long elapsed = Math.max(0L, SystemClock.uptimeMillis() - startMs);
+            float wave = (float) (0.5 + 0.5 * Math.cos(2.0 * Math.PI * (elapsed / (double) PULSE_PERIOD_MS)));
+            float nextAlpha = 0.3f + 0.7f * wave;
+            if (Math.abs(view.getAlpha() - nextAlpha) > 0.01f) view.setAlpha(nextAlpha);
+            schedule(PULSE_FRAME_MS);
+        }
+        @Override public void onViewAttachedToWindow(View v) { if (active && v.getTag(TAG_PULSE) == this) schedule(0L); }
+        @Override public void onViewDetachedFromWindow(View v) {
+            stop();
+            v.setAlpha(1f);
+            if (v.getTag(TAG_PULSE) == this) v.setTag(TAG_PULSE, null);
+        }
     }
 }

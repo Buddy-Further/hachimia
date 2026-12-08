@@ -297,7 +297,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             state.lineHeightPx = RichTextFormatter.computeLineHeightPx(theme, cssSp, lhRatio);
             if (Build.VERSION.SDK_INT >= 28 && (tvFontChanged || state.cachedMetricsParams == null)) {
                 state.cachedMetricsParams = tv.getTextMetricsParams();
-                int sk = RichTextFormatter.styleKeyForParagraph(block.role(), variant, level);
+                int sk = RichTextFormatter.metricsStyleKeyForParagraph(block.role(), variant, level);
                 RichTextFormatter.registerMetricsParams(sk, state.cachedMetricsParams);
             }
 

@@ -196,6 +196,14 @@ public final class ChatLightboxDialog {
             });
         });
 
+        Bitmap cachedBmp = fetcher.peekCached(block.path(), block.url(), maxW, maxH);
+        if (cachedBmp != null && !cachedBmp.isRecycled()) {
+            loadedBmp[0] = cachedBmp;
+            loading.setVisibility(TextView.GONE);
+            img.setImageBitmap(cachedBmp);
+            return;
+        }
+
         fetcher.loadImage(block.path(), block.url(), maxW, maxH, new ImageFetcher.Callback() {
             @Override public void onLoaded(Bitmap bitmap) {
                 if (!dialog.isShowing()) return;

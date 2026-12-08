@@ -217,48 +217,58 @@ public final class ToolStepBatchHelper {
         Consumer<ToolEntry> onStepLongClick,
         Consumer<String> onLinkClick
     ) {
-        SkinRules rules = theme.tokens.rules;
-        rv.box.setMinimumHeight(0);
-        rv.headRow.setMinimumHeight(theme.dp(35));
-        rv.bg.setColor(theme.tokens.bg2);
-        rv.bg.setCornerRadius(theme.dpF(rules.toolCardCornerDp()));
-        rv.bg.setStroke(theme.borderPx(1f), rules.toolCardBorderColor(theme.tokens, theme.dark));
-        rv.box.setBackground(null);
-        rv.headRow.setBackground(rv.bg);
-
-        rv.headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
-        rv.chev.setTextColor(theme.tokens.fg3Decor);
-        rv.chev.setTypeface(theme.uiTypeface);
-        rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
-        rv.chev.setIncludeFontPadding(false);
-        ToolStepViewHelper.setMarginEndIfChanged(rv.chev, theme.dp(8));
+        boolean batchModeChanged = rv.theme != theme || rv.headRow.getBackground() != rv.bg;
+        if (batchModeChanged) {
+            SkinRules rules = theme.tokens.rules;
+            rv.box.setMinimumHeight(0);
+            rv.headRow.setMinimumHeight(theme.dp(35));
+            rv.bg.setColor(theme.tokens.bg2);
+            rv.bg.setCornerRadius(theme.dpF(rules.toolCardCornerDp()));
+            rv.bg.setStroke(theme.borderPx(1f), rules.toolCardBorderColor(theme.tokens, theme.dark));
+            if (rv.box.getBackground() != null) rv.box.setBackground(null);
+            rv.headRow.setBackground(rv.bg);
+            rv.headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
+            rv.chev.setTextColor(theme.tokens.fg3Decor);
+            rv.chev.setTypeface(theme.uiTypeface);
+            rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
+            rv.chev.setIncludeFontPadding(false);
+            ToolStepViewHelper.setMarginEndIfChanged(rv.chev, theme.dp(8));
+            rv.head.setTypeface(theme.uiTypeface);
+            rv.head.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+            rv.head.setIncludeFontPadding(false);
+            rv.head.setEllipsize(TextUtils.TruncateAt.END);
+        }
+        rv.lastIsThinkInit = false;
         rv.chev.animate().cancel();
         rv.chev.setRotation(0f);
         rv.chev.setText(SkinRules.toggleTriGlyph(expanded));
 
-        rv.icon.setVisibility(View.VISIBLE);
+        if (rv.icon.getVisibility() != View.VISIBLE) rv.icon.setVisibility(View.VISIBLE);
         String iconName = batchIconName(batch);
         if (rv.theme != theme || !iconName.equals(rv.lastIconName)) {
             rv.lastIconName = iconName;
             ThemeIcons.applyTo(rv.icon, iconName, theme.tokens.fg3Decor);
         }
 
-        rv.head.setTypeface(theme.uiTypeface);
-        rv.head.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
-        rv.head.setIncludeFontPadding(false);
-        rv.head.setEllipsize(TextUtils.TruncateAt.END);
         CharSequence headText = formatBatchHead(batch, theme, cwd);
-        rv.lastHead = headText.toString();
-        rv.head.setText(headText);
+        String headStr = headText.toString();
+        if (batchModeChanged || !headStr.equals(rv.lastHead)) {
+            rv.lastHead = headStr;
+            rv.head.setText(headText);
+        }
 
         // 折叠批量摘要行右侧不显示「完成」标签
-        ToolGroupHeadHelper.applySpinningIcon(rv.status, false, theme.fgMuted, theme);
-        rv.status.setVisibility(View.GONE);
+        if (rv.status.getVisibility() != View.GONE || rv.status.getTag() != null) {
+            ToolGroupHeadHelper.applySpinningIcon(rv.status, false, theme.fgMuted, theme);
+            rv.status.setVisibility(View.GONE);
+        }
         rv.lastStatus = "";
         rv.lastError = false;
-        if (rv.jumpBtn != null) rv.jumpBtn.setVisibility(View.GONE);
-        rv.bodyTopDivider.setVisibility(View.GONE);
-        rv.bodyBox.setVisibility(View.GONE);
+        if (rv.jumpBtn != null && rv.jumpBtn.getVisibility() != View.GONE) rv.jumpBtn.setVisibility(View.GONE);
+        if (rv.bodyTopDivider.getVisibility() != View.GONE) rv.bodyTopDivider.setVisibility(View.GONE);
+        if (rv.bodyBox.getVisibility() != View.GONE) rv.bodyBox.setVisibility(View.GONE);
+        rv.bodyBound = false;
+        if (rv.richVisible || !rv.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(rv);
         rv.outVisible = false;
         rv.inpVisible = false;
         rv.stepExpanded = expanded;
@@ -279,6 +289,15 @@ public final class ToolStepBatchHelper {
     }
 
     @SuppressWarnings("unchecked")
+    static void stopBatchSpinners(ToolStepViewHelper.RowViews rv) {
+        if (rv == null || rv.subBox == null || !(rv.subBox.getTag() instanceof List<?> l)) return;
+        List<ToolStepViewHelper.RowViews> childPool = (List<ToolStepViewHelper.RowViews>) l;
+        for (int i = 0; i < childPool.size(); i++) {
+            ToolGroupHeadHelper.applySpinningIcon(childPool.get(i).status, false, 0, null);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
     private static void bindBatchChildren(
         Context ctx,
         ToolStepViewHelper.RowViews rv,
@@ -292,11 +311,12 @@ public final class ToolStepBatchHelper {
     ) {
         if (rv.subBox == null) return;
         if (!expanded) {
-            rv.subBox.setVisibility(View.GONE);
+            stopBatchSpinners(rv);
+            if (rv.subBox.getVisibility() != View.GONE) rv.subBox.setVisibility(View.GONE);
             return;
         }
         rv.subBox.setPadding(0, 0, 0, 0);
-        rv.subBox.setVisibility(View.VISIBLE);
+        if (rv.subBox.getVisibility() != View.VISIBLE) rv.subBox.setVisibility(View.VISIBLE);
         List<ToolEntry> items = batch.entries();
         List<ToolStepViewHelper.RowViews> childPool = rv.subBox.getTag() instanceof List<?> l
             ? (List<ToolStepViewHelper.RowViews>) l
@@ -315,7 +335,7 @@ public final class ToolStepBatchHelper {
                 rv.subBox.addView(crv.box, lp);
                 childPool.add(crv);
             }
-            crv.box.setVisibility(View.VISIBLE);
+            if (crv.box.getVisibility() != View.VISIBLE) crv.box.setVisibility(View.VISIBLE);
             ToolEntry step = items.get(i);
             String stepKey = !step.id().isEmpty() ? step.id() : (batch.key() + ":" + i);
             boolean stepOpen = expandState != null && expandState.isExpanded(stepKey);
@@ -324,11 +344,15 @@ public final class ToolStepBatchHelper {
                 boolean next = !crv.stepExpanded;
                 crv.stepExpanded = next;
                 if (expandState != null) expandState.setExpanded(stepKey, next);
+                if (next && !crv.bodyBound) {
+                    ToolStepContentFormatter.bindExpandedBody(crv, step, theme, step.isThinking(), false);
+                    crv.bodyBound = true;
+                }
                 crv.chev.setRotation(0f);
                 crv.chev.setText(SkinRules.toggleTriGlyph(next));
                 boolean hasBody = crv.richVisible || crv.outVisible || crv.inpVisible;
                 crv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
-                crv.bodyTopDivider.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
+                crv.bodyTopDivider.setVisibility(next && hasBody && !step.isThinking() ? View.VISIBLE : View.GONE);
             });
             View.OnLongClickListener lc = v -> {
                 if (onStepLongClick != null) onStepLongClick.accept(step);
@@ -338,7 +362,10 @@ public final class ToolStepBatchHelper {
             crv.box.setOnLongClickListener(lc);
         }
         for (int i = items.size(); i < childPool.size(); i++) {
-            childPool.get(i).box.setVisibility(View.GONE);
+            ToolStepViewHelper.RowViews extra = childPool.get(i);
+            ToolGroupHeadHelper.applySpinningIcon(extra.status, false, theme.fgMuted, theme);
+            if (extra.richVisible || !extra.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(extra);
+            if (extra.box.getVisibility() != View.GONE) extra.box.setVisibility(View.GONE);
         }
     }
 }

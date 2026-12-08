@@ -36,8 +36,15 @@ public final class NativeContextBarView extends View {
     private final Paint fillPaint = new Paint();
     private final Paint divPaint = new Paint();
     private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint.FontMetrics textFm = new Paint.FontMetrics();
 
     private String combinedText = "";
+    private String cachedEllipSrc = "";
+    private float cachedEllipAvailW = -1f;
+    private String cachedDrawStr = "";
+    private float cachedDrawFullW;
+    private float cachedDrawPrefixW;
+    private int cachedQuotaStart = -1;
     private String quotaSuffixText = "";
     private int quotaWarnLevel;
     private ContextUsageState.Level lastLevel = ContextUsageState.Level.NORMAL;
@@ -100,9 +107,11 @@ public final class NativeContextBarView extends View {
             lastQuota = quota;
             lastLiveStreaming = liveStreaming;
             String nextText = formatCombinedBarText(safe, quota, liveStreaming);
-            boolean textChanged = !nextText.equals(combinedText);
+            String nextQuotaSuffix = formatQuotaPart(quota);
+            boolean textChanged = !nextText.equals(combinedText) || !nextQuotaSuffix.equals(quotaSuffixText);
             combinedText = nextText;
-            quotaSuffixText = formatQuotaPart(quota);
+            quotaSuffixText = nextQuotaSuffix;
+            if (textChanged) cachedEllipAvailW = -1f;
             quotaWarnLevel = resolveQuotaWarnLevel(quota);
             if (safe.level() != lastLevel) {
                 lastLevel = safe.level();
@@ -155,6 +164,8 @@ public final class NativeContextBarView extends View {
         textPaint.setTypeface(theme.uiTypeface);
         textPaint.setTextSize(TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f), getResources().getDisplayMetrics()));
+        textPaint.getFontMetrics(textFm);
+        cachedEllipAvailW = -1f;
         applyLevelColors(lastLevel);
         requestLayout();
         invalidate();
@@ -252,19 +263,28 @@ public final class NativeContextBarView extends View {
         if (!combinedText.isEmpty() && barH > 0) {
             int padH = theme.dp(12);
             float availW = Math.max(0f, w - insetLeft - insetRight - padH * 2f);
-            CharSequence drawTxt = availW > 0f
-                ? TextUtils.ellipsize(combinedText, textPaint, availW, TextUtils.TruncateAt.END)
-                : "";
-            if (drawTxt.length() > 0) {
+            if (availW != cachedEllipAvailW || !combinedText.equals(cachedEllipSrc)) {
+                cachedEllipAvailW = availW;
+                cachedEllipSrc = combinedText;
+                cachedDrawStr = availW > 0f
+                    ? TextUtils.ellipsize(combinedText, textPaint, availW, TextUtils.TruncateAt.END).toString()
+                    : "";
+                cachedQuotaStart = (!quotaSuffixText.isEmpty() && cachedDrawStr.endsWith(quotaSuffixText))
+                    ? (cachedDrawStr.length() - quotaSuffixText.length()) : -1;
+                if (cachedQuotaStart >= 0) {
+                    cachedDrawFullW = textPaint.measureText(cachedDrawStr);
+                    cachedDrawPrefixW = cachedQuotaStart > 0 ? textPaint.measureText(cachedDrawStr, 0, cachedQuotaStart) : 0f;
+                }
+            }
+            if (!cachedDrawStr.isEmpty()) {
                 float cx = insetLeft + Math.max(0, w - insetLeft - insetRight) * 0.5f;
-                Paint.FontMetrics fm = textPaint.getFontMetrics();
-                float baselineY = barH * 0.5f - (fm.ascent + fm.descent) * 0.5f - theme.dpF(0.6f);
+                float baselineY = barH * 0.5f - (textFm.ascent + textFm.descent) * 0.5f - theme.dpF(0.6f);
 
                 if (fillW > 0) {
                     canvas.save();
                     canvas.clipRect(fillLeft, 0, fillRight, barH);
                     textPaint.setColor(onFillColor);
-                    canvas.drawText(drawTxt, 0, drawTxt.length(), cx, baselineY, textPaint);
+                    canvas.drawText(cachedDrawStr, 0, cachedDrawStr.length(), cx, baselineY, textPaint);
                     canvas.restore();
                 }
                 if (fillW < w) {
@@ -272,31 +292,27 @@ public final class NativeContextBarView extends View {
                     int offRight = rtl ? (w - fillW) : w;
                     canvas.save();
                     canvas.clipRect(offLeft, 0, offRight, barH);
-                    String drawStr = drawTxt.toString();
                     boolean tintQuota = lastLevel == ContextUsageState.Level.NORMAL
-                        && quotaWarnLevel > 0 && !quotaSuffixText.isEmpty()
-                        && drawStr.endsWith(quotaSuffixText);
+                        && quotaWarnLevel > 0 && cachedQuotaStart >= 0;
                     if (tintQuota) {
-                        int qStart = drawStr.length() - quotaSuffixText.length();
-                        float fullW = textPaint.measureText(drawStr);
-                        float leftX = cx - fullW * 0.5f;
+                        float leftX = cx - cachedDrawFullW * 0.5f;
                         textPaint.setTextAlign(Paint.Align.LEFT);
-                        if (qStart > 0) {
+                        if (cachedQuotaStart > 0) {
                             textPaint.setColor(offFillColor);
-                            canvas.drawText(drawStr, 0, qStart, leftX, baselineY, textPaint);
+                            canvas.drawText(cachedDrawStr, 0, cachedQuotaStart, leftX, baselineY, textPaint);
                         }
-                        float qX = leftX + (qStart > 0 ? textPaint.measureText(drawStr, 0, qStart) : 0f);
+                        float qX = leftX + cachedDrawPrefixW;
                         int qCol = quotaWarnLevel >= 2
                             ? mixColors(theme.tokens.ctxErr, theme.fg, 0.75f)
                             : mixColors(theme.tokens.ctxWarn, theme.fg, 0.70f);
                         textPaint.setColor(qCol);
                         if (quotaWarnLevel >= 2) textPaint.setFakeBoldText(true);
-                        canvas.drawText(drawStr, qStart, drawStr.length(), qX, baselineY, textPaint);
+                        canvas.drawText(cachedDrawStr, cachedQuotaStart, cachedDrawStr.length(), qX, baselineY, textPaint);
                         textPaint.setFakeBoldText(false);
                         textPaint.setTextAlign(Paint.Align.CENTER);
                     } else {
                         textPaint.setColor(offFillColor);
-                        canvas.drawText(drawTxt, 0, drawTxt.length(), cx, baselineY, textPaint);
+                        canvas.drawText(cachedDrawStr, 0, cachedDrawStr.length(), cx, baselineY, textPaint);
                     }
                     canvas.restore();
                 }

@@ -91,27 +91,34 @@ public final class ChatFrameBatcher {
             flags[0] = false;
             flags[1] = false;
             ChatState cur = s;
+            BlockReducer.Document doc = s.toDocument();
+            boolean docChanged = false;
+            boolean live = s.liveStreaming();
             for (NativeStreamEvent ev : batch) {
                 if (ev instanceof NativeStreamEvent.ResetLive rl) {
-                    cur = cur.withDocument(BlockReducer.applyEvent(cur.toDocument(), rl), cur.liveStreaming());
+                    BlockReducer.Document nd = BlockReducer.applyEvent(doc, rl);
+                    if (nd != doc) { doc = nd; docChanged = true; }
                     if (!cur.sessionId().isEmpty()) flags[0] = true;
                 } else if (ev instanceof NativeStreamEvent.PatchBlocks pb) {
                     if (cur.sessionId().isEmpty() && !pb.sessionId().isEmpty()) {
                         cur = adoptSessionId(cur, pb.sessionId());
                         adoptedSid[0] = pb.sessionId();
                     }
-                    cur = cur.withDocument(BlockReducer.applyEvent(cur.toDocument(), pb, cur.droppedFromBottom()), true);
+                    BlockReducer.Document nd = BlockReducer.applyEvent(doc, pb, cur.droppedFromBottom());
+                    if (nd != doc) { doc = nd; docChanged = true; }
+                    live = true;
                 } else if (ev instanceof NativeStreamEvent.UpdateBlock ub) {
-                    cur = cur.withDocument(BlockReducer.applyEvent(cur.toDocument(), ub), cur.liveStreaming());
+                    BlockReducer.Document nd = BlockReducer.applyEvent(doc, ub);
+                    if (nd != doc) { doc = nd; docChanged = true; }
                 } else if (ev instanceof NativeStreamEvent.ResetMsg rm) {
-                    cur = cur.withDocument(BlockReducer.applyEvent(cur.toDocument(), rm, cur.droppedFromBottom()), cur.liveStreaming());
+                    BlockReducer.Document nd = BlockReducer.applyEvent(doc, rm, cur.droppedFromBottom());
+                    if (nd != doc) { doc = nd; docChanged = true; }
                 } else if (ev instanceof NativeStreamEvent.RunLifecycle rl) {
                     if (cur.sessionId().isEmpty() && !rl.sessionId().isEmpty()) {
                         cur = adoptSessionId(cur, rl.sessionId());
                         adoptedSid[0] = rl.sessionId();
                     }
-                    boolean live = "run_start".equals(rl.kind());
-                    cur = cur.withDocument(cur.toDocument(), live);
+                    live = "run_start".equals(rl.kind());
                     if (live) {
                         cur = cur.withTurnStats(0L, 0);
                     } else {
@@ -133,15 +140,13 @@ public final class ChatFrameBatcher {
                     }
                 } else if (ev instanceof NativeStreamEvent.AgEvent ag) {
                     if ("done".equals(ag.k())) {
-                        cur = cur.withDocument(
-                            BlockReducer.applyEvent(cur.toDocument(), ag, cur.droppedFromBottom()),
-                            cur.liveStreaming());
+                        BlockReducer.Document nd = BlockReducer.applyEvent(doc, ag, cur.droppedFromBottom());
+                        if (nd != doc) { doc = nd; docChanged = true; }
                     }
                     if (!cur.sessionId().isEmpty()) flags[1] = true;
                 } else if (ev instanceof NativeStreamEvent.SubDoneEvent sub) {
-                    cur = cur.withDocument(
-                        BlockReducer.applyEvent(cur.toDocument(), sub, cur.droppedFromBottom()),
-                        cur.liveStreaming());
+                    BlockReducer.Document nd = BlockReducer.applyEvent(doc, sub, cur.droppedFromBottom());
+                    if (nd != doc) { doc = nd; docChanged = true; }
                     if (!cur.sessionId().isEmpty()) flags[1] = true;
                 } else if (ev instanceof NativeStreamEvent.Usage u) {
                     cur = cur.withContextUsage(cur.contextUsage().withUsageEvent(u.contextTokens(), u.contextWindow()));
@@ -158,6 +163,9 @@ public final class ChatFrameBatcher {
                         cur = cur.withError("该会话已被移入回收站");
                     }
                 }
+            }
+            if (docChanged || live != cur.liveStreaming()) {
+                cur = cur.withDocument(doc, live);
             }
             return cur;
         });

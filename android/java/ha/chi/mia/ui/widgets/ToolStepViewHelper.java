@@ -63,10 +63,7 @@ public final class ToolStepViewHelper {
         public String lastInp = "";
         public String lastRichKey = "";
         public boolean lastError;
-        public boolean richVisible;
-        public boolean outVisible;
-        public boolean inpVisible;
-        public boolean stepExpanded;
+        public boolean richVisible, outVisible, inpVisible, stepExpanded, bodyBound, lastIsThink, lastIsThinkInit;
 
         public RowViews(Context ctx, NativeTheme theme) {
             box = new LinearLayout(ctx);
@@ -82,14 +79,10 @@ public final class ToolStepViewHelper {
             box.addView(headRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-            chev = new TextView(ctx);
+            chev = makeTv(ctx, theme, 8.5f, false);
             chev.setText(SkinRules.toggleTriGlyph(false));
-            chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
-            chev.setTypeface(theme.uiTypeface);
-            chev.setIncludeFontPadding(false);
             chev.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams clp = wrapLp();
             clp.setMarginEnd(theme.dp(8));
             headRow.addView(chev, clp);
 
@@ -99,32 +92,20 @@ public final class ToolStepViewHelper {
             ilp.setMarginEnd(theme.dp(8));
             headRow.addView(icon, ilp);
 
-            head = new TextView(ctx);
-            head.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
-            head.setTypeface(theme.uiTypeface);
-            head.setIncludeFontPadding(false);
+            head = makeTv(ctx, theme, 12.5f, false);
             head.setMaxLines(1);
             head.setEllipsize(TextUtils.TruncateAt.END);
-            headRow.addView(head, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            headRow.addView(head, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            jumpBtn = new TextView(ctx);
+            jumpBtn = makeTv(ctx, theme, 12f, false);
             jumpBtn.setText("↗");
-            jumpBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
-            jumpBtn.setTypeface(theme.uiTypeface);
-            jumpBtn.setIncludeFontPadding(false);
             jumpBtn.setPadding(theme.dp(6), theme.dp(2), theme.dp(4), theme.dp(2));
             jumpBtn.setVisibility(View.GONE);
-            headRow.addView(jumpBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            headRow.addView(jumpBtn, wrapLp());
 
-            status = new TextView(ctx);
-            status.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
-            status.setTypeface(theme.uiTypeface);
-            status.setIncludeFontPadding(false);
+            status = makeTv(ctx, theme, 11f, false);
             status.setVisibility(View.GONE);
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams slp = wrapLp();
             slp.setMarginStart(theme.dp(6));
             headRow.addView(status, slp);
 
@@ -137,14 +118,12 @@ public final class ToolStepViewHelper {
             bodyBox.setOrientation(LinearLayout.VERTICAL);
             bodyBox.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
             bodyBox.setVisibility(View.GONE);
-            box.addView(bodyBox, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            box.addView(bodyBox, matchWrapLp());
 
             richBox = new LinearLayout(ctx);
             richBox.setOrientation(LinearLayout.VERTICAL);
             richBox.setVisibility(View.GONE);
-            bodyBox.addView(richBox, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            bodyBox.addView(richBox, matchWrapLp());
 
             richDivider = new View(ctx);
             richDivider.setVisibility(View.GONE);
@@ -154,21 +133,14 @@ public final class ToolStepViewHelper {
             rtdLp.bottomMargin = theme.dp(9);
             bodyBox.addView(richDivider, rtdLp);
 
-            inpLabel = new TextView(ctx);
+            inpLabel = makeTv(ctx, theme, 10.5f, false);
             inpLabel.setText(NativeTheme.t("参数"));
-            inpLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
-            inpLabel.setTypeface(theme.uiTypeface);
-            inpLabel.setIncludeFontPadding(false);
             inpLabel.setPadding(0, 0, 0, theme.dp(4));
             inpLabel.setVisibility(View.GONE);
             bodyBox.addView(inpLabel);
 
-            inp = new TextView(ctx);
-            inp.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
-            inp.setTypeface(theme.monoTypeface);
-            inp.setIncludeFontPadding(false);
+            inp = makeTv(ctx, theme, 12f, true);
             inp.setLineSpacing(0f, 1.35f);
-            inp.setPadding(0, 0, 0, 0);
             inp.setVisibility(View.GONE);
             bodyBox.addView(inp);
 
@@ -180,29 +152,39 @@ public final class ToolStepViewHelper {
             otdLp.bottomMargin = theme.dp(9);
             bodyBox.addView(outTopDivider, otdLp);
 
-            outLabel = new TextView(ctx);
+            outLabel = makeTv(ctx, theme, 10.5f, false);
             outLabel.setText(NativeTheme.t("结果"));
-            outLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
-            outLabel.setTypeface(theme.uiTypeface);
-            outLabel.setIncludeFontPadding(false);
             outLabel.setPadding(0, 0, 0, theme.dp(4));
             outLabel.setVisibility(View.GONE);
             bodyBox.addView(outLabel);
 
-            out = new TextView(ctx);
-            out.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
-            out.setIncludeFontPadding(false);
+            out = makeTv(ctx, theme, 12f, false);
             out.setLineSpacing(0f, 1.35f);
-            out.setPadding(0, 0, 0, 0);
             out.setVisibility(View.GONE);
             bodyBox.addView(out);
 
             subBox = new LinearLayout(ctx);
             subBox.setOrientation(LinearLayout.VERTICAL);
-            subBox.setPadding(0, 0, 0, 0);
             subBox.setVisibility(View.GONE);
-            box.addView(subBox, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            box.addView(subBox, matchWrapLp());
+        }
+
+        private static TextView makeTv(Context ctx, NativeTheme t, float sp, boolean mono) {
+            TextView tv = new TextView(ctx);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(sp));
+            tv.setTypeface(mono ? t.monoTypeface : t.uiTypeface);
+            tv.setIncludeFontPadding(false);
+            return tv;
+        }
+
+        private static LinearLayout.LayoutParams wrapLp() {
+            return new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        }
+
+        private static LinearLayout.LayoutParams matchWrapLp() {
+            return new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         }
     }
 
@@ -213,43 +195,23 @@ public final class ToolStepViewHelper {
     private ToolStepViewHelper() {}
 
     public static void bindStepRows(
-        Context ctx,
-        LinearLayout detailBox,
-        StepPoolState pool,
-        List<ToolEntry> items,
-        NativeTheme theme,
-        Consumer<ToolEntry> onStepClick,
-        Runnable onMoreClick
+        Context ctx, LinearLayout detailBox, StepPoolState pool, List<ToolEntry> items,
+        NativeTheme theme, Consumer<ToolEntry> onStepClick, Runnable onMoreClick
     ) {
         bindStepRows(ctx, detailBox, pool, "", items, theme, null, onStepClick, onMoreClick, "", null);
     }
 
     public static void bindStepRows(
-        Context ctx,
-        LinearLayout detailBox,
-        StepPoolState pool,
-        String groupBlockId,
-        List<ToolEntry> items,
-        NativeTheme theme,
-        StepExpandState expandState,
-        Consumer<ToolEntry> onStepLongClick,
-        Runnable onMoreClick
+        Context ctx, LinearLayout detailBox, StepPoolState pool, String groupBlockId, List<ToolEntry> items,
+        NativeTheme theme, StepExpandState expandState, Consumer<ToolEntry> onStepLongClick, Runnable onMoreClick
     ) {
         bindStepRows(ctx, detailBox, pool, groupBlockId, items, theme, expandState, onStepLongClick, onMoreClick, "", null);
     }
 
     public static void bindStepRows(
-        Context ctx,
-        LinearLayout detailBox,
-        StepPoolState pool,
-        String groupBlockId,
-        List<ToolEntry> items,
-        NativeTheme theme,
-        StepExpandState expandState,
-        Consumer<ToolEntry> onStepLongClick,
-        Runnable onMoreClick,
-        String cwd,
-        Consumer<String> onLinkClick
+        Context ctx, LinearLayout detailBox, StepPoolState pool, String groupBlockId, List<ToolEntry> items,
+        NativeTheme theme, StepExpandState expandState, Consumer<ToolEntry> onStepLongClick,
+        Runnable onMoreClick, String cwd, Consumer<String> onLinkClick
     ) {
         List<ToolStepBatchHelper.FoldedStep> folded = ToolStepBatchHelper.foldRuns(items, groupBlockId);
         int total = folded.size();
@@ -287,6 +249,10 @@ public final class ToolStepViewHelper {
                     boolean next = !rv.stepExpanded;
                     rv.stepExpanded = next;
                     if (expandState != null) expandState.setExpanded(entryKey, next);
+                    if (next && !rv.bodyBound) {
+                        ToolStepContentFormatter.bindExpandedBody(rv, step, theme, step.isThinking(), false);
+                        rv.bodyBound = true;
+                    }
                     rv.chev.setRotation(0f);
                     rv.chev.setText(step.isThinking() ? (next ? "\u25BE" : "\u25B8") : SkinRules.toggleTriGlyph(next));
                     boolean hasBody = rv.richVisible || rv.outVisible || rv.inpVisible;
@@ -302,7 +268,20 @@ public final class ToolStepViewHelper {
             }
         }
         for (int i = total; i < pool.rows.size(); i++) {
-            pool.rows.get(i).box.setVisibility(View.GONE);
+            RowViews extra = pool.rows.get(i);
+            ToolGroupHeadHelper.applySpinningIcon(extra.status, false, theme.fgMuted, theme);
+            ToolStepBatchHelper.stopBatchSpinners(extra);
+            if (extra.richVisible || !extra.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(extra);
+            if (extra.box.getVisibility() != View.GONE) extra.box.setVisibility(View.GONE);
+        }
+    }
+
+    public static void stopSpinners(StepPoolState pool) {
+        if (pool == null) return;
+        for (int i = 0; i < pool.rows.size(); i++) {
+            RowViews rv = pool.rows.get(i);
+            ToolGroupHeadHelper.applySpinningIcon(rv.status, false, 0, null);
+            ToolStepBatchHelper.stopBatchSpinners(rv);
         }
     }
 
@@ -362,40 +341,45 @@ public final class ToolStepViewHelper {
             rv.headRow.setBackground(null);
         }
 
+        boolean modeChanged = themeChanged || !rv.lastIsThinkInit || rv.lastIsThink != isThink;
         if (isThink) {
-            rv.chev.setTextColor(rules.standaloneThinkTitleInk(theme.tokens, theme.dark));
-            rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
-            setMarginEndIfChanged(rv.chev, theme.dp(6));
-            rv.box.setMinimumHeight(0);
-            rv.headRow.setMinimumHeight(0);
-            rv.headRow.setPadding(theme.dp(11), theme.dp(6), theme.dp(11), theme.dp(6));
-            rv.box.setBackground(rv.thinkLineBg);
-            rv.bodyBox.setBackground(null);
-            rv.bodyBox.setPadding(theme.dp(11), theme.dp(2), theme.dp(11), theme.dp(8));
+            if (modeChanged || rv.box.getBackground() != rv.thinkLineBg) {
+                rv.chev.setTextColor(rules.standaloneThinkTitleInk(theme.tokens, theme.dark));
+                rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
+                setMarginEndIfChanged(rv.chev, theme.dp(6));
+                rv.box.setMinimumHeight(0);
+                rv.headRow.setMinimumHeight(0);
+                rv.headRow.setPadding(theme.dp(11), theme.dp(6), theme.dp(11), theme.dp(6));
+                rv.box.setBackground(rv.thinkLineBg);
+                rv.bodyBox.setBackground(null);
+                rv.bodyBox.setPadding(theme.dp(11), theme.dp(2), theme.dp(11), theme.dp(8));
+                rv.head.setEllipsize(TextUtils.TruncateAt.END);
+            }
             if (rv.icon.getVisibility() != View.GONE) rv.icon.setVisibility(View.GONE);
             if (rv.jumpBtn.getVisibility() != View.GONE) rv.jumpBtn.setVisibility(View.GONE);
             rv.jumpBtn.setOnClickListener(null);
-            rv.head.setEllipsize(TextUtils.TruncateAt.END);
             CharSequence headSpan = ToolStepContentFormatter.formatStepHead(entry, theme, cwd);
-            rv.lastHead = headSpan.toString();
-            rv.head.setText(headSpan);
-            if (rv.status.getVisibility() != View.GONE) {
+            String headStr = headSpan.toString();
+            if (modeChanged || !headStr.equals(rv.lastHead)) { rv.lastHead = headStr; rv.head.setText(headSpan); }
+            if (rv.status.getVisibility() != View.GONE || rv.status.getTag() != null) {
                 ToolGroupHeadHelper.applySpinningIcon(rv.status, false, theme.fgMuted, theme);
                 rv.status.setVisibility(View.GONE);
             }
             rv.lastStatus = "";
             rv.lastError = false;
         } else {
-            rv.chev.setTextColor(theme.tokens.fg3Decor);
-            rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
-            setMarginEndIfChanged(rv.chev, theme.dp(8));
-            rv.box.setMinimumHeight(0);
-            rv.headRow.setMinimumHeight(theme.dp(35));
-            rv.headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
-            rv.bodyBox.setBackground(rv.bodyBg);
-            rv.bodyBox.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+            if (modeChanged) {
+                rv.chev.setTextColor(theme.tokens.fg3Decor);
+                rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
+                setMarginEndIfChanged(rv.chev, theme.dp(8));
+                rv.box.setMinimumHeight(0);
+                rv.headRow.setMinimumHeight(theme.dp(35));
+                rv.headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
+                rv.bodyBox.setBackground(rv.bodyBg);
+                rv.bodyBox.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+            }
             boolean errorChanged = rv.lastError != isErr;
-            if (themeChanged || errorChanged || rv.box.getBackground() != rv.bg) {
+            if (modeChanged || errorChanged || rv.box.getBackground() != rv.bg) {
                 rv.bg.setColor(theme.tokens.bg2);
                 rv.bg.setCornerRadius(theme.dpF(rules.toolCardCornerDp()));
                 int strokeW = theme.borderPx(1f);
@@ -413,19 +397,20 @@ public final class ToolStepViewHelper {
                 rv.lastIconName = iconName;
                 ThemeIcons.applyTo(rv.icon, iconName, iconTint);
             }
-            rv.head.setEllipsize(ToolStepContentFormatter.isPathLikeArg(entry)
-                ? TextUtils.TruncateAt.MIDDLE : TextUtils.TruncateAt.END);
+            TextUtils.TruncateAt wantEll = ToolStepContentFormatter.isPathLikeArg(entry)
+                ? TextUtils.TruncateAt.MIDDLE : TextUtils.TruncateAt.END;
+            if (rv.head.getEllipsize() != wantEll) rv.head.setEllipsize(wantEll);
             CharSequence headSpan = ToolStepContentFormatter.formatStepHead(entry, theme, cwd);
-            rv.lastHead = headSpan.toString();
-            rv.head.setText(headSpan);
+            String headStr = headSpan.toString();
+            if (modeChanged || !headStr.equals(rv.lastHead)) { rv.lastHead = headStr; rv.head.setText(headSpan); }
 
             String jumpPath = ToolStepContentFormatter.resolveJumpPath(entry, cwd);
             if (!jumpPath.isEmpty() && onLinkClick != null) {
-                rv.jumpBtn.setVisibility(View.VISIBLE);
-                rv.jumpBtn.setTextColor(theme.tokens.toolColor);
+                if (rv.jumpBtn.getVisibility() != View.VISIBLE) rv.jumpBtn.setVisibility(View.VISIBLE);
+                if (modeChanged) rv.jumpBtn.setTextColor(theme.tokens.toolColor);
                 rv.jumpBtn.setOnClickListener(v -> onLinkClick.accept(jumpPath));
             } else {
-                rv.jumpBtn.setVisibility(View.GONE);
+                if (rv.jumpBtn.getVisibility() != View.GONE) rv.jumpBtn.setVisibility(View.GONE);
                 rv.jumpBtn.setOnClickListener(null);
             }
 
@@ -434,15 +419,15 @@ public final class ToolStepViewHelper {
             String stStr = stSpin && stRaw.startsWith("○ ") ? stRaw.substring(2) : stRaw;
             String exitNote = entry.isDone()
                 ? ToolStepRichBodyHelper.shellExitNote(entry.name(), entry.inputPreview(), entry.outputPreview()) : "";
-            String stKey = exitNote.isEmpty() ? stStr : (exitNote + "|" + stStr);
+            String stKey = (stSpin ? "1|" : "0|") + (exitNote.isEmpty() ? stStr : (exitNote + "|" + stStr));
             int stColor = ToolStepContentFormatter.statusColor(entry.status(), theme);
-            if (!stKey.equals(rv.lastStatus) || themeChanged || rv.status.getVisibility() == View.GONE || stSpin) {
+            if (!stKey.equals(rv.lastStatus) || themeChanged || (rv.status.getVisibility() == View.GONE && (!stStr.isEmpty() || !exitNote.isEmpty()))) {
                 rv.lastStatus = stKey;
                 if (stStr.isEmpty() && exitNote.isEmpty()) {
                     ToolGroupHeadHelper.applySpinningIcon(rv.status, false, stColor, theme);
                     rv.status.setVisibility(View.GONE);
                 } else {
-                    rv.status.setVisibility(View.VISIBLE);
+                    if (rv.status.getVisibility() != View.VISIBLE) rv.status.setVisibility(View.VISIBLE);
                     ToolGroupHeadHelper.applySpinningIcon(rv.status, stSpin, stColor, theme);
                     if (!exitNote.isEmpty() && !stStr.isEmpty()) {
                         SpannableStringBuilder sb = new SpannableStringBuilder();
@@ -460,16 +445,27 @@ public final class ToolStepViewHelper {
                 }
             }
         }
+        rv.lastIsThink = isThink;
+        rv.lastIsThinkInit = true;
 
-        ToolStepContentFormatter.bindExpandedBody(rv, entry, theme, isThink, themeChanged);
+        if (expanded) {
+            ToolStepContentFormatter.bindExpandedBody(rv, entry, theme, isThink, themeChanged);
+            rv.bodyBound = true;
+        } else {
+            rv.bodyBound = false;
+            if (rv.richVisible || !rv.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(rv);
+        }
 
         rv.stepExpanded = expanded;
         rv.chev.animate().cancel();
         rv.chev.setRotation(0f);
         rv.chev.setText(isThink ? (expanded ? "\u25BE" : "\u25B8") : SkinRules.toggleTriGlyph(expanded));
         boolean showBody = expanded && (rv.richVisible || rv.outVisible || rv.inpVisible);
-        rv.bodyBox.setVisibility(showBody ? View.VISIBLE : View.GONE);
-        rv.bodyTopDivider.setVisibility(showBody && !isThink ? View.VISIBLE : View.GONE);
+        if (rv.bodyBox.getVisibility() != (showBody ? View.VISIBLE : View.GONE)) {
+            rv.bodyBox.setVisibility(showBody ? View.VISIBLE : View.GONE);
+        }
+        int divVis = (showBody && !isThink) ? View.VISIBLE : View.GONE;
+        if (rv.bodyTopDivider.getVisibility() != divVis) rv.bodyTopDivider.setVisibility(divVis);
         rv.theme = theme;
     }
 

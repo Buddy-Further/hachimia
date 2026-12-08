@@ -268,8 +268,11 @@ public final class ToolGroupHeadHelper {
             SpinRingDrawable ring = tag instanceof SpinRingDrawable d ? d : new SpinRingDrawable(theme, color);
             ring.setColor(color);
             tv.setTag(ring);
-            tv.setCompoundDrawablePadding(theme != null ? theme.dp(5) : 5);
-            tv.setCompoundDrawablesRelative(ring, null, null, null);
+            int pad = theme != null ? theme.dp(5) : 5;
+            if (tv.getCompoundDrawablePadding() != pad) tv.setCompoundDrawablePadding(pad);
+            if (tv.getCompoundDrawablesRelative()[0] != ring) {
+                tv.setCompoundDrawablesRelative(ring, null, null, null);
+            }
             ring.start();
         } else {
             if (tag instanceof SpinRingDrawable d) {

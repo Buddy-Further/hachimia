@@ -58,10 +58,16 @@ public final class ShellLayoutHelper {
         return Math.max(1, Math.min(pillWidthPx, safeMin));
     }
 
+    private static final int TAG_BLUR_KEY = 0x7F0A1911;
+
     public static void applyDrawerBlur(View target, boolean blur, float radiusPx) {
         if (target == null || Build.VERSION.SDK_INT < 31) return;
-        if (blur && radiusPx > 0f) {
-            target.setRenderEffect(RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP));
+        float key = (blur && radiusPx > 0f) ? radiusPx : 0f;
+        Object prev = target.getTag(TAG_BLUR_KEY);
+        if (prev instanceof Float f && Float.compare(f, key) == 0) return;
+        target.setTag(TAG_BLUR_KEY, key);
+        if (key > 0f) {
+            target.setRenderEffect(RenderEffect.createBlurEffect(key, key, Shader.TileMode.CLAMP));
         } else {
             target.setRenderEffect(null);
         }

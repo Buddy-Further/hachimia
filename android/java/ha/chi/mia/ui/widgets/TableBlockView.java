@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Outline;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
@@ -136,6 +137,7 @@ public final class TableBlockView extends HorizontalScrollView {
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint outerBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Rect clipBounds = new Rect();
 
         private TableBlock block;
         private NativeTheme theme;
@@ -160,15 +162,6 @@ public final class TableBlockView extends HorizontalScrollView {
 
         TableCanvasView(Context ctx, NativeTheme theme) {
             super(ctx);
-            setOutlineProvider(new ViewOutlineProvider() {
-                @Override
-                public void getOutline(View view, Outline outline) {
-                    NativeTheme t = TableCanvasView.this.theme;
-                    float r = t != null ? t.dpF(SkinVisuals.tableCornerDp(t.tokens.rules)) : 0f;
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
-                }
-            });
-            setClipToOutline(true);
             applyTheme(theme);
         }
 
@@ -319,40 +312,56 @@ public final class TableBlockView extends HorizontalScrollView {
                 int padH = theme.dp(9);
                 int padV = theme.dp(5);
 
+                boolean hasClip = canvas.getClipBounds(clipBounds);
+                int clipL = hasClip ? clipBounds.left : 0;
+                int clipT = hasClip ? clipBounds.top : 0;
+                int clipR = hasClip ? clipBounds.right : totalWidth;
+                int clipB = hasClip ? clipBounds.bottom : totalHeight;
+
                 // 底背景
                 fillPaint.setColor(theme.bg);
                 canvas.drawRoundRect(0f, 0f, totalWidth, totalHeight, r, r, fillPaint);
 
                 // 表头背景（th bg3）与可选斑马纹
-                fillPaint.setColor(SkinVisuals.tableHeaderBgColor(theme.tokens));
-                canvas.drawRect(0f, 0f, totalWidth, rowHeights[0], fillPaint);
+                if (rowHeights[0] >= clipT && 0 <= clipB) {
+                    fillPaint.setColor(SkinVisuals.tableHeaderBgColor(theme.tokens));
+                    canvas.drawRect(0f, 0f, totalWidth, rowHeights[0], fillPaint);
+                }
 
                 if (SkinVisuals.tableShowZebra()) {
                     fillPaint.setColor(theme.tableStripeBg);
                     for (int row = 2; row < rowCount; row += 2) {
-                        canvas.drawRect(0f, rowTops[row], totalWidth, rowTops[row] + rowHeights[row], fillPaint);
+                        int rt = rowTops[row], rb = rt + rowHeights[row];
+                        if (rb < clipT || rt > clipB) continue;
+                        canvas.drawRect(0f, rt, totalWidth, rb, fillPaint);
                     }
                 }
 
-                // 横向分割线与纵向列线
+                // 横向分割线与纵向列线（仅绘制可见区）
                 for (int row = 1; row < rowCount; row++) {
-                    float ly = rowTops[row];
-                    canvas.drawLine(0f, ly, totalWidth, ly, borderPaint);
+                    int ly = rowTops[row];
+                    if (ly < clipT - 2 || ly > clipB + 2) continue;
+                    canvas.drawLine(clipL, ly, clipR, ly, borderPaint);
                 }
                 for (int col = 1; col < colCount; col++) {
-                    float lx = colLefts[col];
-                    canvas.drawLine(lx, 0f, lx, totalHeight, borderPaint);
+                    int lx = colLefts[col];
+                    if (lx < clipL - 2 || lx > clipR + 2) continue;
+                    canvas.drawLine(lx, clipT, lx, clipB, borderPaint);
                 }
 
-                // 绘制全部预建 StaticLayout（0 对象分配）
+                // 绘制可见区内的预建 StaticLayout（0 对象分配 + 视口裁剪）
                 for (int row = 0; row < rowCount; row++) {
-                    int top = rowTops[row] + padV;
+                    int rt = rowTops[row], rb = rt + rowHeights[row];
+                    if (rb < clipT || rt > clipB) continue;
+                    int top = rt + padV;
                     int base = row * colCount;
                     for (int col = 0; col < colCount; col++) {
+                        int cl = colLefts[col], cr = cl + colWidths[col];
+                        if (cr < clipL || cl > clipR) continue;
                         StaticLayout sl = layouts[base + col];
                         if (sl == null) continue;
                         canvas.save();
-                        canvas.translate(colLefts[col] + padH, top);
+                        canvas.translate(cl + padH, top);
                         sl.draw(canvas);
                         canvas.restore();
                     }

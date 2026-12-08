@@ -47,7 +47,8 @@ public final class RichTextFormatter {
     public static final int STYLE_H2 = 3;
     public static final int STYLE_H3 = 4;
     public static final int STYLE_H4 = 5;
-    private static final int STYLE_COUNT = 6;
+    public static final int STYLE_USER_BODY = 6;
+    private static final int STYLE_COUNT = 7;
     private static final int MAX_PRECOMPUTED_ENTRIES = 256;
     private static final int MAX_CACHEABLE_TEXT_LEN = 8192;
     private static final int[] EMPTY_RANGES = new int[0];
@@ -107,8 +108,14 @@ public final class RichTextFormatter {
         }
     }
 
+    private record PlainLhKey(String raw, int lineHeightPx, int paraGapPx) {}
+
+    private record AltFormatKey(FormatKey base, int lineHeightPx, boolean useSerif) {}
+
     private static final Object CACHE_LOCK = new Object();
     private static final LruCacheMap<FormatKey, Built> CACHE = new LruCacheMap<>(MAX_CACHE_ENTRIES);
+    private static final LruCacheMap<PlainLhKey, Built> PLAIN_LH_CACHE = new LruCacheMap<>(512);
+    private static final LruCacheMap<AltFormatKey, Built> ALT_SPAN_CACHE = new LruCacheMap<>(256);
     private static boolean lastCacheUseSerif;
     private static int lastCacheLineHeightPx;
     private static final Object PRECOMPUTED_LOCK = new Object();
@@ -237,9 +244,16 @@ public final class RichTextFormatter {
         return STYLE_BODY;
     }
 
+    public static int metricsStyleKeyForParagraph(String role, String variant, int level) {
+        if ("user".equals(role) && !"quote".equals(variant)) return STYLE_USER_BODY;
+        return styleKeyForParagraph(role, variant, level);
+    }
+
     public static void clearCacheForTest() {
         synchronized (CACHE_LOCK) {
             CACHE.clear();
+            PLAIN_LH_CACHE.clear();
+            ALT_SPAN_CACHE.clear();
         }
         synchronized (PRECOMPUTED_LOCK) {
             PRECOMPUTED_CACHE.clear();
@@ -263,16 +277,29 @@ public final class RichTextFormatter {
         String s = raw == null ? "" : raw;
         boolean hasSpans = spans != null && !spans.isEmpty();
         boolean hasParaBreak = !s.isEmpty() && s.indexOf("\n\n") >= 0;
-        if (s.isEmpty()) {
+        if (s.isEmpty() || (!hasSpans && lineHeightPx <= 0 && !hasParaBreak)) {
             return new Built(s, EMPTY_RANGES, List.of());
+        }
+        int paraGapPx = (lineHeightPx > 0 && hasParaBreak && theme != null) ? theme.dp(10) : 0;
+        PlainLhKey plainKey = (!hasSpans && lineHeightPx > 0 && s.length() <= MAX_CACHEABLE_TEXT_LEN)
+            ? new PlainLhKey(s, lineHeightPx, paraGapPx)
+            : null;
+        if (plainKey != null) {
+            synchronized (CACHE_LOCK) {
+                Built hit = PLAIN_LH_CACHE.get(plainKey);
+                if (hit != null) return hit;
+            }
         }
         int bodyLhPx = theme != null
             ? computeLineHeightPx(theme, theme.bodySp, cssLineHeightRatio(theme.useSerif))
             : 0;
-        boolean cacheable = shouldCache(s, spans) && theme != null
-            && lineHeightPx == bodyLhPx && useSerif == theme.useSerif;
+        boolean baseCacheable = shouldCache(s, spans) && theme != null;
+        boolean cacheable = baseCacheable && lineHeightPx == bodyLhPx && useSerif == theme.useSerif;
         FormatKey key = cacheable
             ? new FormatKey(s, spans, theme.inlineCodeFg, theme.tokens.toolColor, theme.fg)
+            : null;
+        AltFormatKey altKey = (baseCacheable && !cacheable)
+            ? new AltFormatKey(new FormatKey(s, spans, theme.inlineCodeFg, theme.tokens.toolColor, theme.fg), lineHeightPx, useSerif)
             : null;
         if (key != null) {
             synchronized (CACHE_LOCK) {
@@ -284,6 +311,11 @@ public final class RichTextFormatter {
                     Built hit = CACHE.get(key);
                     if (hit != null) return hit;
                 }
+            }
+        } else if (altKey != null) {
+            synchronized (CACHE_LOCK) {
+                Built hit = ALT_SPAN_CACHE.get(altKey);
+                if (hit != null) return hit;
             }
         }
 
@@ -356,7 +388,6 @@ public final class RichTextFormatter {
         }
 
         if (lineHeightPx > 0) {
-            int paraGapPx = hasParaBreak && theme != null ? theme.dp(10) : 0;
             sb.setSpan(new FixedLineHeightSpan(lineHeightPx, paraGapPx), 0, len, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         } else if (hasParaBreak) {
             for (int pos = s.indexOf("\n\n"); pos >= 0 && pos + 2 <= len; pos = s.indexOf("\n\n", pos + 2)) {
@@ -376,6 +407,14 @@ public final class RichTextFormatter {
         if (key != null) {
             synchronized (CACHE_LOCK) {
                 CACHE.put(key, built);
+            }
+        } else if (altKey != null) {
+            synchronized (CACHE_LOCK) {
+                ALT_SPAN_CACHE.put(altKey, built);
+            }
+        } else if (plainKey != null) {
+            synchronized (CACHE_LOCK) {
+                PLAIN_LH_CACHE.put(plainKey, built);
             }
         }
         return built;
@@ -397,8 +436,18 @@ public final class RichTextFormatter {
         for (int i = 0, n = blocks.size(); i < n; i++) {
             UiBlock b = blocks.get(i);
             if (b instanceof ParagraphBlock pb) {
-                Built built = format(pb.text(), pb.spans(), theme);
-                int sk = styleKeyForParagraph(pb.role(), pb.variant(), pb.level());
+                boolean isUser = "user".equals(pb.role());
+                String variant = pb.variant();
+                boolean useRead = !isUser || "quote".equals(variant);
+                float cssSp = (isUser && !"quote".equals(variant))
+                    ? theme.bodySp
+                    : UserBubbleHelper.textSizeSpForParagraph(theme, variant, pb.level());
+                float lhRatio = "heading".equals(variant)
+                    ? 1.35f
+                    : cssLineHeightRatio(useRead && theme.useSerif);
+                int lhPx = computeLineHeightPx(theme, cssSp, lhRatio);
+                Built built = format(pb.text(), pb.spans(), theme, lhPx, useRead && theme.useSerif);
+                int sk = metricsStyleKeyForParagraph(pb.role(), variant, pb.level());
                 prewarmPrecomputed(built.text(), sk);
             } else if (b instanceof MsgProseBlock mp) {
                 Built built = format(mp.text(), mp.spans(), theme);

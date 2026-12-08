@@ -21,9 +21,9 @@ public final class BlockReducer {
         public Document {
             schemaEpoch = Math.max(1, schemaEpoch);
             blocks = blocks == null ? List.of() : List.copyOf(blocks);
-            toolResults = toolResults == null
+            toolResults = toolResults == null || toolResults.isEmpty()
                 ? Collections.emptyMap()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(toolResults));
+                : Map.copyOf(toolResults);
         }
 
         public static Document empty(int epoch) {
@@ -63,10 +63,10 @@ public final class BlockReducer {
         if (ev instanceof NativeStreamEvent.PatchBlocks pb) {
             if (pb.schemaEpoch() < doc.schemaEpoch()) return doc;
             int nextEpoch = Math.max(doc.schemaEpoch(), pb.schemaEpoch());
-            List<UiBlock> list = new ArrayList<>(doc.blocks());
+            List<UiBlock> curBlocks = doc.blocks();
             int first = -1, count = 0;
-            for (int i = 0; i < list.size(); i++) {
-                if (pb.msgId().equals(list.get(i).msgId())) {
+            for (int i = 0, n = curBlocks.size(); i < n; i++) {
+                if (pb.msgId().equals(curBlocks.get(i).msgId())) {
                     if (first < 0) first = i;
                     count++;
                 }
@@ -75,6 +75,8 @@ public final class BlockReducer {
             if (first < 0 && droppedFromBottom > 0 && pb.msgId().startsWith("live:")) {
                 return doc;
             }
+            List<UiBlock> list = new ArrayList<>(curBlocks.size() + pb.blocks().size());
+            list.addAll(curBlocks);
             List<UiBlock> incoming = correlateList(pb.blocks(), doc.toolResults());
             if (first < 0) {
                 list.addAll(incoming);
@@ -96,23 +98,32 @@ public final class BlockReducer {
         if (ev instanceof NativeStreamEvent.UpdateBlock ub) {
             if (ub.schemaEpoch() < doc.schemaEpoch()) return doc;
             int nextEpoch = Math.max(doc.schemaEpoch(), ub.schemaEpoch());
-            List<UiBlock> list = new ArrayList<>(doc.blocks());
-            for (int i = 0; i < list.size(); i++) {
-                UiBlock cur = list.get(i);
-                if (!ub.blockId().equals(cur.blockId())) continue;
-                list.set(i, BlockReducerHelper.patchBlock(cur, ub.patch()));
-                break;
+            List<UiBlock> curBlocks = doc.blocks();
+            int hitIdx = -1;
+            for (int i = curBlocks.size() - 1; i >= 0; i--) {
+                if (ub.blockId().equals(curBlocks.get(i).blockId())) {
+                    hitIdx = i;
+                    break;
+                }
             }
+            if (hitIdx < 0) {
+                return nextEpoch == doc.schemaEpoch() ? doc : new Document(nextEpoch, curBlocks, doc.toolResults());
+            }
+            UiBlock cur = curBlocks.get(hitIdx);
+            UiBlock patched = BlockReducerHelper.patchBlock(cur, ub.patch());
+            if (patched.equals(cur) && nextEpoch == doc.schemaEpoch()) return doc;
+            List<UiBlock> list = new ArrayList<>(curBlocks);
+            list.set(hitIdx, patched);
             return new Document(nextEpoch, list, doc.toolResults());
         }
 
         if (ev instanceof NativeStreamEvent.ResetMsg rm) {
             if (rm.schemaEpoch() < doc.schemaEpoch()) return doc;
             int nextEpoch = Math.max(doc.schemaEpoch(), rm.schemaEpoch());
-            List<UiBlock> list = new ArrayList<>(doc.blocks());
+            List<UiBlock> curBlocks = doc.blocks();
             int first = -1, count = 0;
-            for (int i = 0; i < list.size(); i++) {
-                if (rm.msgId().equals(list.get(i).msgId())) {
+            for (int i = 0, n = curBlocks.size(); i < n; i++) {
+                if (rm.msgId().equals(curBlocks.get(i).msgId())) {
                     if (first < 0) first = i;
                     count++;
                 }
@@ -120,6 +131,8 @@ public final class BlockReducer {
             if (first < 0 && droppedFromBottom > 0 && rm.msgId().startsWith("live:")) {
                 return doc;
             }
+            List<UiBlock> list = new ArrayList<>(curBlocks.size() + rm.blocks().size());
+            list.addAll(curBlocks);
             List<UiBlock> rep = correlateList(rm.blocks(), doc.toolResults());
             if (first < 0) {
                 list.addAll(rep);

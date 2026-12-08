@@ -221,6 +221,9 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         state.headerTheme = theme;
 
         if (isThinkOnly) {
+            ToolGroupHeadHelper.applySpinningIcon(statusView, false, theme.fgMuted, theme);
+            state.lastStatus = null;
+            ToolStepViewHelper.stopSpinners(state.stepPool);
             if (headCard.getVisibility() != View.VISIBLE) headCard.setVisibility(View.VISIBLE);
             ToolEntry te = block.items().get(0);
             String entryKey = !te.id().isEmpty() ? te.id() : block.blockId();
@@ -256,6 +259,8 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         thinkBody.setVisibility(View.GONE);
 
         if (isSingleUnwrap) {
+            ToolGroupHeadHelper.applySpinningIcon(statusView, false, theme.fgMuted, theme);
+            state.lastStatus = null;
             if (headCard.getVisibility() != View.GONE) headCard.setVisibility(View.GONE);
             applyBodyGuide(bodyBox, state.bodyLineBg, false);
             if (bodyBox.getVisibility() != View.VISIBLE) bodyBox.setVisibility(View.VISIBLE);
@@ -306,7 +311,10 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         }
 
         boolean showBody = isSingleUnwrap || state.lastExpanded;
-        if (!showBody) return;
+        if (!showBody) {
+            ToolStepViewHelper.stopSpinners(state.stepPool);
+            return;
+        }
         List<ToolEntry> items = block.items();
         String cwd = ctx.cwd();
         if (state.lastTheme == theme && items.equals(state.lastItems)

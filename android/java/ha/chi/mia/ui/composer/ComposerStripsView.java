@@ -44,6 +44,10 @@ final class ComposerStripsView extends LinearLayout {
         permStrip.updateInterrupted(null);
     }
 
+    void destroy() {
+        runStrip.destroy();
+    }
+
     void updateState(
         List<LiveStatusModels.PendingPermInfo> perms,
         List<LiveStatusModels.TaskItem> tasks,

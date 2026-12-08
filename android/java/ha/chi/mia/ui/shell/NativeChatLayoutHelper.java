@@ -114,6 +114,7 @@ final class NativeChatLayoutHelper {
 
     void onCopySelectionClicked() { selectionOverlay.copyPointerSelection(); }
     void onClearSelectionClicked() { selectionOverlay.clearPointerSelection(); }
+    boolean isStickingToBottom() { return pagination.isStickingToBottom(); }
     void showMessageSelectionSheet(Activity act, String msgId) { selectionOverlay.showMessageSelectionSheet(act, msgId); }
     private void markOlderDone() { pagination.markOlderLoadFinished(); }
     private void markOlderFailed() { pagination.markOlderLoadFailed(); }

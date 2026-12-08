@@ -1,6 +1,7 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
+import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -92,7 +93,7 @@ public final class NativeChatChrome {
         titleView = makeHeaderLine(theme.uiSp(15f));
         titleView.setTypeface(theme.uiBoldTypeface);
         titleCol.addView(titleView, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            ViewGroup.LayoutParams.MATCH_PARENT, singleLineHeightPx(titleView)));
 
         LinearLayout subRow = new LinearLayout(act);
         subRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -113,7 +114,7 @@ public final class NativeChatChrome {
         subtitleView = makeHeaderLine(theme.uiSp(11.5f));
         subtitleView.setTypeface(theme.uiTypeface);
         subRow.addView(subtitleView, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            ViewGroup.LayoutParams.MATCH_PARENT, singleLineHeightPx(subtitleView)));
 
         topbarMenu = new ChatTopbarMenu(
             act, theme, topBar, onNewChat, onOpenThemePicker, onOpenContextUsage, onOpenSessionInfo, onReload);
@@ -195,7 +196,24 @@ public final class NativeChatChrome {
         tv.setIncludeFontPadding(false);
         tv.setMaxLines(1);
         tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setGravity(Gravity.CENTER_VERTICAL);
         return tv;
+    }
+
+    private static int singleLineHeightPx(IsolatedTextView tv) {
+        Paint.FontMetricsInt fm = tv.getPaint().getFontMetricsInt();
+        int metricH = fm.bottom - fm.top;
+        int spacingH = (int) Math.ceil(tv.getPaint().getFontSpacing());
+        return Math.max(1, Math.max(metricH, spacingH) + 2);
+    }
+
+    private static void syncLockedLineHeight(IsolatedTextView tv) {
+        ViewGroup.LayoutParams lp = tv.getLayoutParams();
+        int h = singleLineHeightPx(tv);
+        if (lp != null && lp.height != h) {
+            lp.height = h;
+            tv.setLayoutParams(lp);
+        }
     }
 
     void attachOverlays(FrameLayout listHost) {
@@ -268,7 +286,6 @@ public final class NativeChatChrome {
         if (!nextTitle.equals(lastTitle)) {
             lastTitle = nextTitle;
             titleView.setText(nextTitle);
-            titleView.requestLayout();
         }
         syncSubtitle(s);
         applyBannerMode(s);
@@ -300,7 +317,6 @@ public final class NativeChatChrome {
         if (!nextSub.equals(lastSub)) {
             lastSub = nextSub;
             subtitleView.setText(nextSub);
-            subtitleView.requestLayout();
         }
         if (nextColor != lastSubColor) { lastSubColor = nextColor; subtitleView.setTextColor(nextColor); }
     }
@@ -342,9 +358,11 @@ public final class NativeChatChrome {
         titleView.setTextColor(theme.fg);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
         titleView.setTypeface(theme.uiBoldTypeface);
+        syncLockedLineHeight(titleView);
         subDotBg.setColor(theme.okColor);
         subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
         subtitleView.setTypeface(theme.uiTypeface);
+        syncLockedLineHeight(subtitleView);
         if (lastChromeState != null) syncSubtitle(lastChromeState);
         else subtitleView.setTextColor(theme.fgSub);
 

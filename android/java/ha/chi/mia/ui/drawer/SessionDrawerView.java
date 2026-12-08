@@ -3,15 +3,15 @@ package ha.chi.mia.ui.drawer;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
-import androidx.core.widget.NestedScrollView;
+import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * P2 左栏纯原生会话抽屉（1:1 对齐 Web 左栏结构）：
@@ -48,12 +49,12 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     private final DrawerNavViews navViews;
     private final DrawerChromeViews chrome;
     private final View scrollTopDivider;
-    private final NestedScrollView sideScroll;
     private final LinearLayout scrollBody;
     private final RecyclerView rv;
     private final DrawerListAdapter adapter;
     private final GradientDrawable drawerBg = new GradientDrawable();
     private boolean sideScrolled;
+    private int rowPadL, rowPadR;
 
     private Mode mode = Mode.SESSIONS;
     private String filter = "all";
@@ -124,6 +125,8 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
 
         scrollBody = new LinearLayout(ctx);
         scrollBody.setOrientation(VERTICAL);
+        scrollBody.setLayoutParams(new RecyclerView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         chrome = new DrawerChromeViews(ctx, theme, headerTitle, this, scrollBody, navViews, new DrawerChromeViews.Listener() {
             @Override public void onNewChat() {
@@ -149,29 +152,35 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
         addView(scrollTopDivider, new LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, theme.borderPx(1f)));
 
-        sideScroll = new NestedScrollView(ctx);
-        sideScroll.setClipToPadding(false);
-        sideScroll.setOnScrollChangeListener((NestedScrollView v, int sx, int sy, int osx, int osy) -> {
-            boolean sc = sy > this.theme.dp(2);
-            if (sc != sideScrolled) {
-                sideScrolled = sc;
-                syncScrollTopDivider();
-            }
-        });
-        sideScroll.addView(scrollBody, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        addView(sideScroll, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
         rv = new RecyclerView(ctx);
-        rv.setLayoutManager(new LinearLayoutManager(ctx));
+        LinearLayoutManager lm = new LinearLayoutManager(ctx);
+        lm.setInitialPrefetchItemCount(6);
+        rv.setLayoutManager(lm);
+        rv.setHasFixedSize(true);
+        rv.setItemViewCacheSize(8);
         rv.setItemAnimator(null);
         rv.setClipToPadding(false);
-        rv.setNestedScrollingEnabled(false);
-        rv.setFocusable(false);
-        adapter = new DrawerListAdapter(theme, this);
+        rv.setOverScrollMode(RecyclerView.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        rv.addItemDecoration(new RecyclerView.ItemDecoration() {
+            @Override public void getItemOffsets(@NonNull Rect outRect, @NonNull View view,
+                                                 @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
+                if (view == scrollBody) return;
+                outRect.left = rowPadL;
+                outRect.right = rowPadR;
+            }
+        });
+        rv.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                boolean sc = !isDrawerAtTop();
+                if (sc != sideScrolled) {
+                    sideScrolled = sc;
+                    syncScrollTopDivider();
+                }
+            }
+        });
+        adapter = new DrawerListAdapter(theme, this, scrollBody);
         rv.setAdapter(adapter);
-        scrollBody.addView(rv, new LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addView(rv, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         addView(navViews.accountView(), new LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -201,6 +210,13 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
             rebuildRows();
         }
         chrome.setSearchFilterExpanded(expanded, mode);
+        if (expanded) rv.scrollToPosition(0);
+    }
+
+    private boolean isDrawerAtTop() {
+        if (rv.getChildCount() == 0) return true;
+        View first = rv.getChildAt(0);
+        return first == scrollBody && first.getTop() >= rv.getPaddingTop() - this.theme.dp(2);
     }
 
     private void handleSearchChanged(String q) {
@@ -224,7 +240,14 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
 
     private void applyInsetsPadding() {
         chrome.applyInsets(insetL, insetT, insetR);
-        rv.setPadding(theme.dp(8) + insetL, theme.dp(2), theme.dp(8) + insetR, theme.dp(8));
+        int nextL = theme.dp(8) + insetL;
+        int nextR = theme.dp(8) + insetR;
+        if (nextL != rowPadL || nextR != rowPadR) {
+            rowPadL = nextL;
+            rowPadR = nextR;
+            rv.invalidateItemDecorations();
+        }
+        rv.setPadding(0, theme.dp(2), 0, theme.dp(8));
         navViews.applyAccountInsets(insetL, insetR, insetB);
     }
 
@@ -266,7 +289,9 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     }
 
     public void setLiveSnapshot(LiveStatusModels.LiveSnapshot snap) {
-        this.liveSnapshot = snap == null ? LiveStatusModels.LiveSnapshot.EMPTY : snap;
+        LiveStatusModels.LiveSnapshot next = snap == null ? LiveStatusModels.LiveSnapshot.EMPTY : snap;
+        if (Objects.equals(this.liveSnapshot, next)) return;
+        this.liveSnapshot = next;
         if (mode == Mode.SESSIONS) rebuildRows();
     }
 

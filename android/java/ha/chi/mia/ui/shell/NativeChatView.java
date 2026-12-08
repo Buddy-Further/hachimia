@@ -68,9 +68,13 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     private boolean inMeasure;
 
     public NativeChatView(Activity act, Runnable onBackOrDrawer) {
+        this(act, NativeTheme.defaultTheme(act), onBackOrDrawer);
+    }
+
+    NativeChatView(Activity act, NativeTheme initialTheme, Runnable onBackOrDrawer) {
         super(act);
         this.act = act;
-        this.theme = NativeTheme.defaultTheme(act);
+        this.theme = initialTheme != null ? initialTheme : NativeTheme.defaultTheme(act);
         this.controller = new NativeChatController(act);
         this.controller.setTheme(this.theme);
         this.imageLoader = new NativeImageLoader(act);
@@ -137,6 +141,24 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         return (bar.getVisibility() == View.VISIBLE && bar.getHeight() > 0) ? bar : chrome.topBar();
     }
     void setHasPendingPerm(boolean hasPending) { chrome.setHasPendingPerm(hasPending); }
+
+    int computeImeListLiftPx(int startLift, int endLift) {
+        if (!layoutHelper.isStickingToBottom() || recyclerView.getChildCount() == 0) return 0;
+        int span = Math.abs(endLift - startLift);
+        if (recyclerView.canScrollVertically(-1)) return span;
+        View last = recyclerView.getChildAt(recyclerView.getChildCount() - 1);
+        int lastBottom = last.getBottom() + recyclerView.getPaddingBottom();
+        int targetH = recyclerView.getHeight() - Math.max(0, endLift - startLift);
+        return Math.max(0, Math.min(span, lastBottom - targetH));
+    }
+
+    void setImeTranslationY(float overlayTy, float listTy) {
+        if (recyclerView.getTranslationY() != listTy) recyclerView.setTranslationY(listTy);
+        View jb = chrome.jumpBottomBtn();
+        if (jb.getTranslationY() != overlayTy) jb.setTranslationY(overlayTy);
+        View sb = chrome.selectionBar();
+        if (sb.getTranslationY() != overlayTy) sb.setTranslationY(overlayTy);
+    }
     void refreshContextBar() {
         if (destroyed) return;
         ChatState st = controller.store().getState();
@@ -190,17 +212,33 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         return null;
     }
 
-    /** 局部刷新权限卡/工具组/书签按钮，绝不调用 notifyDataSetChanged。 */
+    /** 局部刷新权限卡/工具组/书签按钮，绝不调用 notifyDataSetChanged（单遍 O(N) 按位派发）。 */
     public void refreshInteractiveBlocks() {
-        for (UiBlock b : adapter.currentBlocks()) {
-            if (b instanceof PermCardBlock || b instanceof ToolGroupBlock) adapter.notifyBlockUpdated(b.blockId());
+        refreshInteractiveBlocks(true);
+    }
+
+    public void refreshInteractiveBlocks(boolean includeCompletedToolGroups) {
+        List<UiBlock> blocks = adapter.currentBlocks();
+        boolean touched = false;
+        for (int i = 0, n = blocks.size(); i < n; i++) {
+            UiBlock b = blocks.get(i);
+            if (b instanceof PermCardBlock) {
+                adapter.notifyBlockPositionUpdated(i);
+                touched = true;
+            } else if (b instanceof ToolGroupBlock tg) {
+                if (includeCompletedToolGroups || "running".equals(tg.status()) || "background".equals(tg.status())) {
+                    adapter.notifyBlockPositionUpdated(i);
+                    touched = true;
+                }
+            }
         }
-        layoutHelper.postUpdateStickState();
+        if (touched) layoutHelper.postUpdateStickState();
     }
 
     public void refreshFootersForBookmarks() {
-        for (UiBlock b : adapter.currentBlocks()) {
-            if ("msg_footer".equals(b.blockType())) adapter.notifyBlockUpdated(b.blockId());
+        List<UiBlock> blocks = adapter.currentBlocks();
+        for (int i = 0, n = blocks.size(); i < n; i++) {
+            if ("msg_footer".equals(blocks.get(i).blockType())) adapter.notifyBlockPositionUpdated(i);
         }
     }
 

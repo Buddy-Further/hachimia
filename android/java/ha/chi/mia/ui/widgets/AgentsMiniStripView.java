@@ -61,6 +61,7 @@ public final class AgentsMiniStripView extends LinearLayout {
     private Consumer<String> onLinkClick;
     private boolean expanded;
     private boolean showAllMsgs;
+    private boolean bodyDirty;
 
     public AgentsMiniStripView(Context ctx, NativeTheme theme) {
         super(ctx);
@@ -210,6 +211,19 @@ public final class AgentsMiniStripView extends LinearLayout {
         headView.setText(NativeTheme.t("子代理") + " · " + list.size());
         bindMultiStatusBadges(list, rules);
 
+        bodyDirty = true;
+        if (expanded) {
+            renderBody(list);
+        } else {
+            if (rowsBox.getChildCount() > 0) rowsBox.removeAllViews();
+            if (feedBox.getChildCount() > 0) feedBox.removeAllViews();
+            runningRefs.clear();
+            stopTick();
+        }
+    }
+
+    private void renderBody(List<DrawerModels.AgentRecord> list) {
+        bodyDirty = false;
         rowsBox.removeAllViews();
         runningRefs.clear();
         long nowMs = System.currentTimeMillis();
@@ -218,7 +232,6 @@ public final class AgentsMiniStripView extends LinearLayout {
             rowsBox.addView(AgentCardHelper.buildAgentRow(
                 ctx, list.get(i), theme, nowMs, runningRefs, onAgentClick, onLinkClick));
         }
-
         renderTraceFeed(list);
         refreshTickState();
     }
@@ -235,7 +248,6 @@ public final class AgentsMiniStripView extends LinearLayout {
     }
 
     private void bindMultiStatusBadges(List<DrawerModels.AgentRecord> list, SkinRules rules) {
-        statusBox.removeAllViews();
         int running = 0, done = 0, stopped = 0, failed = 0;
         for (DrawerModels.AgentRecord a : list) {
             switch (a.status()) {
@@ -245,24 +257,36 @@ public final class AgentsMiniStripView extends LinearLayout {
                 default -> failed++;
             }
         }
-        if (running > 0) addBadge("○ " + NativeTheme.f("{0} 在跑", running), rules.runningStatusInk(theme.tokens));
-        if (done > 0) addBadge(NativeTheme.f("{0} 完成", done), theme.okColor);
-        if (stopped > 0) addBadge(NativeTheme.f("{0} 已停止", stopped), theme.errColor);
-        if (failed > 0) addBadge(NativeTheme.f("{0} 失败", failed), theme.errColor);
-        statusBox.setVisibility(statusBox.getChildCount() > 0 ? VISIBLE : GONE);
+        int idx = 0;
+        if (running > 0) bindBadgeAt(idx++, "○ " + NativeTheme.f("{0} 在跑", running), rules.runningStatusInk(theme.tokens));
+        if (done > 0) bindBadgeAt(idx++, NativeTheme.f("{0} 完成", done), theme.okColor);
+        if (stopped > 0) bindBadgeAt(idx++, NativeTheme.f("{0} 已停止", stopped), theme.errColor);
+        if (failed > 0) bindBadgeAt(idx++, NativeTheme.f("{0} 失败", failed), theme.errColor);
+        for (int i = idx; i < statusBox.getChildCount(); i++) {
+            View child = statusBox.getChildAt(i);
+            if (child.getVisibility() != GONE) child.setVisibility(GONE);
+        }
+        int vis = idx > 0 ? VISIBLE : GONE;
+        if (statusBox.getVisibility() != vis) statusBox.setVisibility(vis);
     }
 
-    private void addBadge(String text, int color) {
-        TextView tv = new TextView(ctx);
-        tv.setText(text);
+    private void bindBadgeAt(int idx, String text, int color) {
+        TextView tv;
+        if (idx < statusBox.getChildCount() && statusBox.getChildAt(idx) instanceof TextView existing) {
+            tv = existing;
+            if (tv.getVisibility() != VISIBLE) tv.setVisibility(VISIBLE);
+        } else {
+            tv = new TextView(ctx);
+            tv.setIncludeFontPadding(false);
+            tv.setMaxLines(1);
+            LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (idx > 0) lp.setMarginStart(theme.dp(8));
+            statusBox.addView(tv, lp);
+        }
+        if (!text.contentEquals(tv.getText())) tv.setText(text);
         tv.setTextColor(color);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
         tv.setTypeface(theme.uiTypeface);
-        tv.setIncludeFontPadding(false);
-        tv.setMaxLines(1);
-        LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (statusBox.getChildCount() > 0) lp.setMarginStart(theme.dp(8));
-        statusBox.addView(tv, lp);
     }
 
     private void setExpanded(boolean nextExpanded) {
@@ -273,11 +297,16 @@ public final class AgentsMiniStripView extends LinearLayout {
         if (divider.getVisibility() != vis) divider.setVisibility(vis);
         if (bodyBox.getVisibility() != vis) bodyBox.setVisibility(vis);
         if (rowsBox.getVisibility() != vis) rowsBox.setVisibility(vis);
+        if (nextExpanded && bodyDirty && !lastAgents.isEmpty()) {
+            renderBody(lastAgents);
+        } else {
+            refreshTickState();
+        }
     }
 
     private void refreshTickState() {
         stopTick();
-        if (!runningRefs.isEmpty() && isAttachedToWindow() && getVisibility() == VISIBLE) {
+        if (expanded && !runningRefs.isEmpty() && isAttachedToWindow() && getVisibility() == VISIBLE) {
             uiHandler.postDelayed(tickRunnable, 1000L);
         }
     }

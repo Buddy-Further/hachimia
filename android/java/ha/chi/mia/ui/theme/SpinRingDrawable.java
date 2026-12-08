@@ -9,6 +9,7 @@ import android.graphics.RectF;
 import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
+import android.view.View;
 
 /**
  * 零 GC 轻量旋转圆环（对齐 Web style.css:1643-1648 .tool-state.run::before + qs-spin）：
@@ -107,6 +108,11 @@ public final class SpinRingDrawable extends Drawable implements Animatable, Runn
     @Override
     public void run() {
         if (!running || !isVisible() || !UiMotion.enabled()) return;
+        Callback cb = getCallback();
+        if (cb instanceof View v && (!v.isAttachedToWindow() || !v.isShown() || v.getWindowVisibility() != View.VISIBLE)) {
+            scheduleSelf(this, SystemClock.uptimeMillis() + 500L);
+            return;
+        }
         invalidateSelf();
         scheduleSelf(this, SystemClock.uptimeMillis() + FRAME_MS);
     }

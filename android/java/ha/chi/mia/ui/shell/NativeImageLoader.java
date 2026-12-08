@@ -15,8 +15,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 144Hz 异步降采样图片加载器（实现 ui/chat/contract/ImageFetcher）：
@@ -28,11 +30,17 @@ public final class NativeImageLoader implements ImageFetcher {
 
     private final Context appCtx;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ExecutorService pool = Executors.newFixedThreadPool(2, r -> {
-        Thread t = new Thread(r, "native-img-decode");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ExecutorService pool = new ThreadPoolExecutor(
+        2, 2, 0L, TimeUnit.MILLISECONDS,
+        new LinkedBlockingDeque<Runnable>() {
+            @Override public boolean offer(Runnable r) { return offerFirst(r); }
+        },
+        r -> {
+            Thread t = new Thread(r, "native-img-decode");
+            t.setDaemon(true);
+            return t;
+        }
+    );
     private final Object inFlightLock = new Object();
     private final Map<String, List<Callback>> inFlight = new HashMap<>();
     private final LruCache<String, Bitmap> cache = new LruCache<>(

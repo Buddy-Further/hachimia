@@ -24,6 +24,7 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -215,10 +216,19 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
             syncStripsAndDrawer();
             chatView.refreshInteractiveBlocks();
         } else if (ev instanceof NativeStreamEvent.StateSnapshot ss) {
+            LiveStatusModels.LiveSnapshot prev = snapshot;
             snapshot = ss.snapshot();
             tryAdoptFromSnapshot();
+            String sid = currentSessionId();
+            String tracked = chatView.controller().trackedRunId();
+            boolean permsChanged = !prev.pendingPermsForSession(sid, tracked)
+                .equals(snapshot.pendingPermsForSession(sid, tracked));
+            boolean runChanged = !Objects.equals(
+                prev.runForSession(sid, tracked), snapshot.runForSession(sid, tracked));
             syncStripsAndDrawer();
-            chatView.refreshInteractiveBlocks();
+            if (permsChanged || runChanged) {
+                chatView.refreshInteractiveBlocks(false);
+            }
         } else if (ev instanceof NativeStreamEvent.TasksUpdate tu) {
             if (tu.sessionId().isEmpty() || tu.sessionId().equals(currentSessionId())) {
                 currentTasks = tu.tasks();

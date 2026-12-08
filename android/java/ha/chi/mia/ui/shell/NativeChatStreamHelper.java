@@ -121,7 +121,7 @@ final class NativeChatStreamHelper {
 
     void handleStreamEvent(long gen, NativeStreamEvent ev) {
         if (host.isDestroyed() || gen != host.viewGenCounter() || ev == null) return;
-        if (host.globalListener() != null) {
+        if (host.globalListener() != null && needsGlobalDispatch(ev)) {
             ui.post(() -> {
                 if (!host.isDestroyed() && gen == host.viewGenCounter() && host.globalListener() != null) {
                     host.globalListener().onGlobalStreamEvent(ev);
@@ -143,6 +143,18 @@ final class NativeChatStreamHelper {
         else if (ev instanceof NativeStreamEvent.BookmarksChanged bc && !sid.isEmpty() && (bc.sessionId().isEmpty() || sid.equals(bc.sessionId()))) fetchSessionBookmarksAsync(gen, sid);
         else if (ev instanceof NativeStreamEvent.SubDoneEvent sub && (sid.isEmpty() || sub.sessionId().isEmpty() || sid.equals(sub.sessionId()))) batcher.enqueue(gen, sub);
         else if (ev instanceof NativeStreamEvent.SessionGone sg && !sid.isEmpty() && sid.equals(sg.sessionId())) { pageCache.invalidate(sg.sessionId()); batcher.enqueue(gen, sg); }
+    }
+
+    private static boolean needsGlobalDispatch(NativeStreamEvent ev) {
+        return !(ev instanceof NativeStreamEvent.PatchBlocks
+            || ev instanceof NativeStreamEvent.UpdateBlock
+            || ev instanceof NativeStreamEvent.ResetMsg
+            || ev instanceof NativeStreamEvent.ResetLive
+            || ev instanceof NativeStreamEvent.Usage
+            || ev instanceof NativeStreamEvent.Compacted
+            || ev instanceof NativeStreamEvent.Compacting
+            || ev instanceof NativeStreamEvent.BookmarksChanged
+            || ev instanceof NativeStreamEvent.SessionGone);
     }
 
     private void acceptAndEnqueue(long gen, NativeStreamEvent ev) { liveness.onAcceptedEvent(ev); batcher.enqueue(gen, ev); }

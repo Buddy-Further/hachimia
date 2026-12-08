@@ -8,20 +8,23 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.AsyncDifferConfig;
+import androidx.recyclerview.widget.AsyncListDiffer;
 import androidx.recyclerview.widget.DiffUtil;
-import androidx.recyclerview.widget.ListAdapter;
+import androidx.recyclerview.widget.ListUpdateCallback;
 import androidx.recyclerview.widget.RecyclerView;
 
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.List;
 
 /**
- * 左栏抽屉高性能 RecyclerView 适配器（DiffUtil 增量差分，零 notifyDataSetChanged，行绑定委托 DrawerRowBinder）。
+ * 左栏抽屉高性能 RecyclerView 适配器（内联顶部 Header + AsyncListDiffer 增量差分，零 NestedScrollView 套娃）。
  */
-final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHolder> {
+final class DrawerListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     interface RowListener {
         void onToggleGroup(String groupKey);
         void onClearMiscClicked();
@@ -124,7 +127,11 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
         TextVH(TextView tv) { super(tv); this.tv = tv; }
     }
 
-    private static final int VT_GROUP = 1, VT_SESSION = 2, VT_TRASH = 3, VT_BM_GROUP = 4, VT_BM_ROW = 5, VT_FOOTER = 6;
+    private static final class HeaderVH extends RecyclerView.ViewHolder {
+        HeaderVH(View v) { super(v); }
+    }
+
+    private static final int VT_HEADER = 0, VT_GROUP = 1, VT_SESSION = 2, VT_TRASH = 3, VT_BM_GROUP = 4, VT_BM_ROW = 5, VT_FOOTER = 6;
     private static final String PAYLOAD_ACTIVE = "active";
 
     private static final DiffUtil.ItemCallback<DrawerRow> DIFF = new DiffUtil.ItemCallback<>() {
@@ -134,19 +141,35 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
 
     private NativeTheme theme;
     private final RowListener listener;
+    private final View headerView;
+    private final int headerOffset;
     private final DrawerRowBinder rowBinder = new DrawerRowBinder();
+    private final AsyncListDiffer<DrawerRow> differ;
     private String activeSid;
 
-    DrawerListAdapter(NativeTheme theme, RowListener listener) {
-        super(DIFF);
+    DrawerListAdapter(NativeTheme theme, RowListener listener, View headerView) {
         this.theme = theme;
         this.listener = listener;
+        this.headerView = headerView;
+        this.headerOffset = headerView != null ? 1 : 0;
+        ListUpdateCallback cb = new ListUpdateCallback() {
+            @Override public void onInserted(int pos, int count) { notifyItemRangeInserted(pos + headerOffset, count); }
+            @Override public void onRemoved(int pos, int count) { notifyItemRangeRemoved(pos + headerOffset, count); }
+            @Override public void onMoved(int from, int to) { notifyItemMoved(from + headerOffset, to + headerOffset); }
+            @Override public void onChanged(int pos, int count, Object payload) { notifyItemRangeChanged(pos + headerOffset, count, payload); }
+        };
+        this.differ = new AsyncListDiffer<>(cb, new AsyncDifferConfig.Builder<>(DIFF).build());
+    }
+
+    void submitList(List<DrawerRow> rows) {
+        differ.submitList(rows == null || rows.isEmpty() ? null : rows);
     }
 
     void updateTheme(NativeTheme nextTheme) {
         if (nextTheme == null || nextTheme == theme) return;
         this.theme = nextTheme;
-        if (getItemCount() > 0) notifyItemRangeChanged(0, getItemCount(), "theme");
+        int count = differ.getCurrentList().size();
+        if (count > 0) notifyItemRangeChanged(headerOffset, count, "theme");
     }
 
     void setActiveSessionIdImmediate(String sid) {
@@ -154,20 +177,26 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
         if (next.equals(activeSid)) return;
         String prev = activeSid;
         activeSid = next;
-        List<DrawerRow> cur = getCurrentList();
+        List<DrawerRow> cur = differ.getCurrentList();
         for (int i = 0; i < cur.size(); i++) {
             if (cur.get(i) instanceof DrawerRow.SessionRow sr) {
                 String id = sr.summary().id();
                 if (id.equals(prev) || id.equals(next) || (sr.active() && !id.equals(next))) {
-                    notifyItemChanged(i, PAYLOAD_ACTIVE);
+                    notifyItemChanged(i + headerOffset, PAYLOAD_ACTIVE);
                 }
             }
         }
     }
 
     @Override
+    public int getItemCount() {
+        return headerOffset + differ.getCurrentList().size();
+    }
+
+    @Override
     public int getItemViewType(int position) {
-        DrawerRow row = getItem(position);
+        if (headerOffset > 0 && position == 0) return VT_HEADER;
+        DrawerRow row = differ.getCurrentList().get(position - headerOffset);
         if (row instanceof DrawerRow.GroupHeader) return VT_GROUP;
         if (row instanceof DrawerRow.SessionRow) return VT_SESSION;
         if (row instanceof DrawerRow.TrashRow) return VT_TRASH;
@@ -179,6 +208,10 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
     @NonNull
     @Override
     public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        if (viewType == VT_HEADER) {
+            if (headerView.getParent() instanceof ViewGroup vg) vg.removeView(headerView);
+            return new HeaderVH(headerView);
+        }
         Context c = parent.getContext();
         return switch (viewType) {
             case VT_GROUP -> rowBinder.createGroupHolder(c, theme);
@@ -192,7 +225,8 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
 
     @Override
     public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
-        DrawerRow row = getItem(position);
+        if (position < headerOffset) return;
+        DrawerRow row = differ.getCurrentList().get(position - headerOffset);
         if (row instanceof DrawerRow.GroupHeader g && holder instanceof GroupVH h) {
             rowBinder.bindGroup(h, g, theme, listener);
         } else if (row instanceof DrawerRow.SessionRow s && holder instanceof SessionVH h) {
@@ -210,12 +244,20 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
 
     @Override
     public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position, @NonNull List<Object> payloads) {
+        if (position < headerOffset) return;
         if (payloads.size() == 1 && PAYLOAD_ACTIVE.equals(payloads.get(0))
-            && holder instanceof SessionVH h && getItem(position) instanceof DrawerRow.SessionRow r) {
+            && holder instanceof SessionVH h
+            && differ.getCurrentList().get(position - headerOffset) instanceof DrawerRow.SessionRow r) {
             rowBinder.applySessionActive(h, isRowActive(r), theme);
             return;
         }
         onBindViewHolder(holder, position);
+    }
+
+    @Override
+    public void onViewRecycled(@NonNull RecyclerView.ViewHolder holder) {
+        if (holder instanceof SessionVH sh) UiMotion.setPulseRunning(sh.statusDot, false);
+        super.onViewRecycled(holder);
     }
 
     private boolean isRowActive(DrawerRow.SessionRow r) {

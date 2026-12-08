@@ -124,11 +124,12 @@ final class ComposerRunStripCardHelper {
         boolean sealed,
         ComposerCallbacks callbacks
     ) {
-        queueStrip.removeAllViews();
         if (queue.isEmpty()) {
-            queueStrip.setVisibility(View.GONE);
+            if (queueStrip.getChildCount() > 0) queueStrip.removeAllViews();
+            if (queueStrip.getVisibility() != View.GONE) queueStrip.setVisibility(View.GONE);
             return;
         }
+        queueStrip.removeAllViews();
         queueStrip.setVisibility(View.VISIBLE);
         boolean anyHeld = false;
         for (LiveStatusModels.QueueEntry q : queue) {

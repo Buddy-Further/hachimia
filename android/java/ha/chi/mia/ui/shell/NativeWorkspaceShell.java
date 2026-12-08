@@ -61,7 +61,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
 
         final NativeWorkspaceController[] ctrlRef = new NativeWorkspaceController[1];
 
-        chatView = new NativeChatView(act, this::toggleDrawer);
+        chatView = new NativeChatView(act, theme, this::toggleDrawer);
         chatColumn.addView(chatView, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -113,7 +113,15 @@ public final class NativeWorkspaceShell extends FrameLayout {
         int initW = act.getResources().getDisplayMetrics().widthPixels;
         wideMode = ShellLayoutHelper.isWideWindowPx(initW, theme.dp(WIDE_BREAKPOINT_DP));
         syncDrawerPlacement();
-        NativeKeyboardHelper.attach(act, this, this::onSystemInsets);
+        NativeKeyboardHelper.attach(act, this, this::onSystemInsets, new NativeKeyboardHelper.ImeAnimationDelegate() {
+            @Override public int computeListLiftPx(int startLift, int endLift) {
+                return chatView.computeImeListLiftPx(startLift, endLift);
+            }
+            @Override public void onImeTranslation(float composerTy, float listTy) {
+                if (composerView.getTranslationY() != composerTy) composerView.setTranslationY(composerTy);
+                chatView.setImeTranslationY(composerTy, listTy);
+            }
+        });
         controller.boot();
     }
 

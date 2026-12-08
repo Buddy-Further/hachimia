@@ -62,6 +62,8 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
     private int endOff = -1;
     private String selectedTextCache = "";
     private Runnable onSelectionStateChanged;
+    private final int[] rvLoc = new int[2];
+    private final int[] tvLoc = new int[2];
 
     public ChatSelectionOverlay(
         RecyclerView recyclerView,
@@ -299,7 +301,7 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
         int act = e.getActionMasked();
         if (act == MotionEvent.ACTION_MOVE && draggingPointer) {
             Hit hit = hitTest(e.getX(), e.getY());
-            if (hit != null) {
+            if (hit != null && (hit.pos != endPos || hit.offset != endOff)) {
                 endPos = hit.pos;
                 endOff = hit.offset;
                 applyCrossBlockSelection();
@@ -349,8 +351,6 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
         if (adapter.getBlock(pos) == null) return null;
         ParagraphTextView ptv = findParagraphTextView(child);
         if (ptv == null) return null;
-        int[] rvLoc = new int[2];
-        int[] tvLoc = new int[2];
         recyclerView.getLocationInWindow(rvLoc);
         ptv.getLocationInWindow(tvLoc);
         float localX = (rvLoc[0] + rvX) - tvLoc[0];

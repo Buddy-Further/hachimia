@@ -34,8 +34,10 @@ public final class ChatPaginationController {
     private final Runnable onNeedLoadOlder;
     private final Consumer<Boolean> onJumpBottomVisibility;
     private final int stickThresholdPx;
+    private final int dragUnstickPx;
 
     private boolean stickToBottom = true;
+    private boolean userDragging;
     private boolean pendingInitialScrollToEnd = true;
     private boolean pendingPrependCommit;
     private String pendingAnchorBlockId = "";
@@ -59,20 +61,35 @@ public final class ChatPaginationController {
         this.adapter = adapter;
         this.onNeedLoadOlder = onNeedLoadOlder;
         this.onJumpBottomVisibility = onJumpBottomVisibility;
-        this.stickThresholdPx = Math.round(STICK_BOTTOM_SLACK_DP * recyclerView.getResources().getDisplayMetrics().density);
+        float density = recyclerView.getResources().getDisplayMetrics().density;
+        this.stickThresholdPx = Math.round(STICK_BOTTOM_SLACK_DP * density);
+        this.dragUnstickPx = Math.round(24f * density);
 
         layoutManager.setStackFromEnd(false);
         recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrollStateChanged(@NonNull RecyclerView rv, int newState) {
-                if (newState == RecyclerView.SCROLL_STATE_DRAGGING || newState == RecyclerView.SCROLL_STATE_IDLE) {
+                userDragging = (newState == RecyclerView.SCROLL_STATE_DRAGGING);
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     updateStickState();
                 }
             }
 
             @Override
             public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
-                updateStickState();
+                if (dy < 0 && userDragging) {
+                    int range = rv.computeVerticalScrollRange();
+                    int extent = rv.computeVerticalScrollExtent();
+                    int offset = rv.computeVerticalScrollOffset();
+                    if (!isNearBottomPx(range, extent, offset, dragUnstickPx, rv.canScrollVertically(1))) {
+                        if (stickToBottom) {
+                            stickToBottom = false;
+                            notifyJumpBtn();
+                        }
+                    }
+                } else if (!userDragging || dy > 0) {
+                    updateStickState();
+                }
                 if (!hasMoreOlder) return;
                 int first = layoutManager.findFirstVisibleItemPosition();
                 if (first != RecyclerView.NO_POSITION && first > LOAD_OLDER_THRESHOLD + 2) {
@@ -223,7 +240,9 @@ public final class ChatPaginationController {
         }
 
         if (decision == PrependDecision.SCROLL_BOTTOM) {
-            scrollToBottomImmediate();
+            if (!userDragging && recyclerView.getScrollState() != RecyclerView.SCROLL_STATE_DRAGGING) {
+                scrollToBottomImmediate();
+            }
         } else {
             updateStickState();
         }

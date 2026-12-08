@@ -1,0 +1,289 @@
+package ha.chi.mia;
+
+import ha.chi.mia.ui.model.BlockReducer;
+import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.ContextUsageState;
+import ha.chi.mia.ui.model.InlineSpan;
+import ha.chi.mia.ui.model.NativeSessionPage;
+import ha.chi.mia.ui.model.NativeStreamEvent;
+import ha.chi.mia.ui.model.ParagraphBlock;
+import ha.chi.mia.ui.model.ToolResultPatch;
+import ha.chi.mia.ui.model.UiBlock;
+import ha.chi.mia.ui.shell.ChatFrameBatcher;
+import ha.chi.mia.ui.store.Store;
+import ha.chi.mia.ui.widgets.RichTextFormatter;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 原生 P2 144Hz 流畅度、零空转重绘与防闪屏回归测试（纯 JVM + 源码结构护栏）。
+ */
+public final class SmoothnessPerfRegressionTest {
+    private static int passed;
+    private static int failed;
+
+    public static void main(String[] args) throws Exception {
+        testChatStateFastEqualsAndReverseBlockCompare();
+        testBlockReducerNoOpZeroCopyAndMapCopyOf();
+        testChatFrameBatcherSingleDispatchCoalescing();
+        testRichTextFormatterFastPathAndUserMetricsIsolation();
+        testSmoothnessSourceInvariants();
+
+        if (failed > 0) {
+            System.err.println("FAIL SmoothnessPerfRegressionTest (" + failed + " failed, " + passed + " passed)");
+            System.exit(1);
+        }
+        System.out.println("PASS SmoothnessPerfRegressionTest (" + passed + " assertions)");
+    }
+
+    private static void check(boolean cond, String msg) {
+        if (cond) {
+            passed++;
+        } else {
+            failed++;
+            System.err.println("  FAIL: " + msg);
+        }
+    }
+
+    private static ParagraphBlock para(String id, String msgId, String text) {
+        return new ParagraphBlock(id, msgId, "assistant", "body", 0, 0, "", false, text, List.of());
+    }
+
+    private static void testChatStateFastEqualsAndReverseBlockCompare() {
+        List<UiBlock> blocksA = new ArrayList<>();
+        List<UiBlock> blocksB = new ArrayList<>();
+        for (int i = 0; i < 64; i++) {
+            ParagraphBlock b = para("b" + i, "m" + i, "paragraph-" + i);
+            blocksA.add(b);
+            blocksB.add(para("b" + i, "m" + i, "paragraph-" + i));
+        }
+
+        ChatState s1 = new ChatState(
+            1L, "sid-1", "Title", "/tmp", 1,
+            blocksA, List.of(new BlockReducer.PageSlice("c0", 64)), Collections.emptyMap(),
+            "0:0", false, false, false, false, true, "", Collections.emptySet(),
+            10L, 0L, 0, ContextUsageState.EMPTY
+        );
+        ChatState s2 = new ChatState(
+            1L, "sid-1", "Title", "/tmp", 1,
+            blocksB, List.of(new BlockReducer.PageSlice("c0", 64)), Collections.emptyMap(),
+            "0:0", false, false, false, false, true, "", Collections.emptySet(),
+            10L, 0L, 0, ContextUsageState.EMPTY
+        );
+        check(s1.equals(s2), "ChatState equal across equivalent block lists");
+        check(s1.hashCode() == s2.hashCode(), "ChatState hashCode consistent when equal");
+
+        // Different blocksSeq -> fast scalar short-circuit
+        ChatState sSeq = new ChatState(
+            1L, "sid-1", "Title", "/tmp", 1,
+            blocksA, List.of(new BlockReducer.PageSlice("c0", 64)), Collections.emptyMap(),
+            "0:0", false, false, false, false, true, "", Collections.emptySet(),
+            11L, 0L, 0, ContextUsageState.EMPTY
+        );
+        check(!s1.equals(sSeq), "ChatState detects blocksSeq change");
+
+        // Same blocksSeq, tail diff -> reverse scan detects immediately
+        List<UiBlock> blocksTailDiff = new ArrayList<>(blocksA);
+        blocksTailDiff.set(63, para("b63", "m63", "paragraph-63-updated"));
+        ChatState sTail = new ChatState(
+            1L, "sid-1", "Title", "/tmp", 1,
+            blocksTailDiff, List.of(new BlockReducer.PageSlice("c0", 64)), Collections.emptyMap(),
+            "0:0", false, false, false, false, true, "", Collections.emptySet(),
+            10L, 0L, 0, ContextUsageState.EMPTY
+        );
+        check(!s1.equals(sTail), "ChatState detects tail block diff with same blocksSeq");
+
+        // Same blocksSeq, head diff -> reverse scan still verifies all items
+        List<UiBlock> blocksHeadDiff = new ArrayList<>(blocksA);
+        blocksHeadDiff.set(0, para("b0", "m0", "paragraph-0-updated"));
+        ChatState sHead = new ChatState(
+            1L, "sid-1", "Title", "/tmp", 1,
+            blocksHeadDiff, List.of(new BlockReducer.PageSlice("c0", 64)), Collections.emptyMap(),
+            "0:0", false, false, false, false, true, "", Collections.emptySet(),
+            10L, 0L, 0, ContextUsageState.EMPTY
+        );
+        check(!s1.equals(sHead), "ChatState detects head block diff with same blocksSeq");
+    }
+
+    private static void testBlockReducerNoOpZeroCopyAndMapCopyOf() {
+        ParagraphBlock b0 = para("b0", "m0", "hello");
+        Map<String, ToolResultPatch> tr = Map.of("t1", new ToolResultPatch("t1", true, false, "ok"));
+        BlockReducer.Document doc = new BlockReducer.Document(1, List.of(b0), tr);
+        // No-op UpdateBlock on missing blockId returns identical Document reference
+        BlockReducer.Document afterMissing = BlockReducer.applyEvent(
+            doc, new NativeStreamEvent.UpdateBlock("sid", "r1", "m1", 1, "missing-id", Map.of("text", "x"))
+        );
+        check(afterMissing == doc, "UpdateBlock on missing id returns identical Document (zero-copy)");
+
+        // No-op UpdateBlock with identical block content returns identical Document reference
+        BlockReducer.Document afterSame = BlockReducer.applyEvent(
+            doc, new NativeStreamEvent.UpdateBlock("sid", "r1", "m0", 1, "b0", Map.of("text", "hello"))
+        );
+        check(afterSame == doc, "UpdateBlock with equal block returns identical Document (zero-copy)");
+
+        // Real UpdateBlock updates target cleanly and keeps toolResults intact
+        BlockReducer.Document afterReal = BlockReducer.applyEvent(
+            doc, new NativeStreamEvent.UpdateBlock("sid", "r1", "m0", 1, "b0", Map.of("text", "world"))
+        );
+        check(afterReal != doc && "world".equals(((ParagraphBlock) afterReal.blocks().get(0)).text()),
+            "UpdateBlock with changed content produces updated Document");
+        check(afterReal.toolResults().equals(tr), "Document preserves toolResults via Map.copyOf");
+    }
+
+    private static void testChatFrameBatcherSingleDispatchCoalescing() {
+        NativeSessionPage page = new NativeSessionPage(
+            "sess-perf", "Perf", "/tmp", 1,
+            List.of(para("b0", "m0", "init")), "0:0", false, 1L, "", Collections.emptyMap()
+        );
+        Store<ChatState> store = new Store<>(ChatState.initial(1L, "sess-perf", "Perf").withInitialPage(page));
+        int[] notifyCount = { 0 };
+        store.subscribe(st -> notifyCount[0]++);
+        int baselineNotifies = notifyCount[0];
+
+        Runnable[] pending = { null };
+        ChatFrameBatcher.FrameScheduler sched = new ChatFrameBatcher.FrameScheduler() {
+            @Override public void schedule(Runnable frameTask) { pending[0] = frameTask; }
+            @Override public void cancel() { pending[0] = null; }
+        };
+        int[] batchCallbacks = { 0 };
+        ChatFrameBatcher batcher = new ChatFrameBatcher(store, sched,
+            (gen, next, adopted, refresh, agents) -> batchCallbacks[0]++);
+        batcher.reset(1L);
+
+        // Enqueue 20 streaming deltas in a single frame
+        batcher.enqueue(1L, new NativeStreamEvent.PatchBlocks(
+            "sess-perf", "run-1", "live:1", 1, 0, 0,
+            List.of(para("live:1:p0", "live:1", "tok-0"))
+        ));
+        for (int i = 1; i <= 19; i++) {
+            batcher.enqueue(1L, new NativeStreamEvent.UpdateBlock(
+                "sess-perf", "run-1", "live:1", 1, "live:1:p0", Map.of("text", "tok-" + i)
+            ));
+        }
+        check(pending[0] != null, "ChatFrameBatcher scheduled 1 frame callback");
+        Runnable task = pending[0];
+        pending[0] = null;
+        task.run();
+
+        check(batchCallbacks[0] == 1, "20 streaming patches coalesced into 1 batch callback");
+        check(notifyCount[0] == baselineNotifies + 1, "20 streaming patches produced exactly 1 Store notification");
+        List<UiBlock> out = store.getState().blocks();
+        check(out.size() == 2 && "tok-19".equals(((ParagraphBlock) out.get(1)).text()),
+            "coalesced final block matches last streaming token");
+        check(store.getState().blocksSeq() == 2L,
+            "coalesced single-frame document commit bumps blocksSeq once");
+    }
+
+    private static void testRichTextFormatterFastPathAndUserMetricsIsolation() {
+        // 1. User bubble metrics key is isolated from assistant STYLE_BODY
+        check(RichTextFormatter.STYLE_USER_BODY != RichTextFormatter.STYLE_BODY,
+            "STYLE_USER_BODY distinct from STYLE_BODY");
+        check(RichTextFormatter.metricsStyleKeyForParagraph("user", "body", 0) == RichTextFormatter.STYLE_USER_BODY,
+            "metricsStyleKeyForParagraph user body -> STYLE_USER_BODY");
+        check(RichTextFormatter.metricsStyleKeyForParagraph("user", "quote", 0) == RichTextFormatter.STYLE_QUOTE,
+            "metricsStyleKeyForParagraph user quote -> STYLE_QUOTE");
+        check(RichTextFormatter.metricsStyleKeyForParagraph("assistant", "body", 0) == RichTextFormatter.STYLE_BODY,
+            "metricsStyleKeyForParagraph assistant body -> STYLE_BODY");
+        check(RichTextFormatter.metricsStyleKeyForParagraph("assistant", "heading", 2) == RichTextFormatter.STYLE_H2,
+            "metricsStyleKeyForParagraph assistant h2 -> STYLE_H2");
+        // Backward-compat styleKeyForParagraph preserved
+        check(RichTextFormatter.styleKeyForParagraph("user", "body", 0) == RichTextFormatter.STYLE_BODY,
+            "legacy styleKeyForParagraph user body preserved");
+
+        // 2. Zero-alloc plain text fast path when lineHeightPx == 0 & no spans/para-break
+        String raw = "plain paragraph without spans or breaks";
+        RichTextFormatter.Built built = RichTextFormatter.format(raw, List.of(), null, 0, false);
+        check(built.text() == raw, "plain format with lineHeightPx=0 returns exact raw String (zero-alloc)");
+        check(built.codeRanges().length == 0 && built.linkSpans().isEmpty(),
+            "plain format returns empty ranges and links");
+        check(!RichTextFormatter.shouldCache(raw, List.of()), "shouldCache remains false for empty spans");
+        check(RichTextFormatter.shouldCache(raw, List.of(new InlineSpan(0, 5, "bold", ""))),
+            "shouldCache true for non-empty spans");
+    }
+
+    private static String readSrc(String relPath) throws Exception {
+        String rootProp = System.getProperty("repo.root", ".");
+        Path p = Paths.get(rootProp, relPath);
+        return Files.readString(p, StandardCharsets.UTF_8);
+    }
+
+    private static void testSmoothnessSourceInvariants() throws Exception {
+        // 1. Zero infinite idle animators & visibility-aware pulse/spinner
+        String uiMotion = readSrc("android/java/ha/chi/mia/ui/theme/UiMotion.java");
+        check(!uiMotion.contains("ValueAnimator.INFINITE") && !uiMotion.contains("ObjectAnimator.INFINITE"),
+            "UiMotion has no infinite 120Hz ObjectAnimator/ValueAnimator");
+        check(uiMotion.contains("OnPreDrawListener"), "UiMotion.popIn uses OnPreDrawListener to avoid 1-frame flash");
+        check(uiMotion.contains("isShown()"), "UiMotion PulseRunner gates on View.isShown()");
+
+        String spin = readSrc("android/java/ha/chi/mia/ui/theme/SpinRingDrawable.java");
+        check(spin.contains("isShown()"), "SpinRingDrawable stops ticking when owner view is hidden");
+
+        // 2. Drawer uses inline VT_HEADER instead of NestedScrollView wrapping RecyclerView
+        String drawerView = readSrc("android/java/ha/chi/mia/ui/drawer/SessionDrawerView.java");
+        String drawerAdapter = readSrc("android/java/ha/chi/mia/ui/drawer/DrawerListAdapter.java");
+        check(!drawerView.contains("NestedScrollView"), "SessionDrawerView does not wrap RecyclerView in NestedScrollView");
+        check(drawerAdapter.contains("VT_HEADER") && drawerAdapter.contains("onViewRecycled"),
+            "DrawerListAdapter hosts inline VT_HEADER and stops pulse in onViewRecycled");
+
+        // 3. Hardware-accelerated CodeBlockView & culled TableBlockView
+        String codeView = readSrc("android/java/ha/chi/mia/ui/widgets/CodeBlockView.java");
+        check(!codeView.contains("setLayerType("), "CodeBlockView never calls setLayerType(LAYER_TYPE_SOFTWARE)");
+        check(codeView.contains("setHorizontalFadingEdgeEnabled(false)") && codeView.contains("HL_CACHE"),
+            "CodeBlockView disables saveLayer FadingEdge and caches syntax highlight spans");
+
+        String tableView = readSrc("android/java/ha/chi/mia/ui/widgets/TableBlockView.java");
+        check(tableView.contains("getClipBounds("), "TableBlockView culls offscreen rows/cols with getClipBounds");
+
+        // 4. Lazy expanded body & spinner cleanup in ToolStep + ToolStepBatch + ToolGroupBinder
+        String stepHelper = readSrc("android/java/ha/chi/mia/ui/widgets/ToolStepViewHelper.java");
+        String batchHelper = readSrc("android/java/ha/chi/mia/ui/widgets/ToolStepBatchHelper.java");
+        String groupBinder = readSrc("android/java/ha/chi/mia/ui/chat/blocks/ToolGroupBinder.java");
+        check(stepHelper.contains("rv.bodyBound") && stepHelper.contains("stopSpinners("),
+            "ToolStepViewHelper lazily binds expanded body and exposes stopSpinners");
+        check(batchHelper.contains("crv.bodyBound") && batchHelper.contains("rv.lastIsThinkInit = false")
+                && batchHelper.contains("stopBatchSpinners("),
+            "ToolStepBatchHelper lazily binds child expanded body, resets mode flag, and stops child spinners");
+        check(groupBinder.contains("ToolStepViewHelper.stopSpinners("),
+            "ToolGroupBinder stops step pool spinners when collapsed or think-only");
+
+        // 5. ImageBlockView chrome memoization without duplicate applyCardChrome
+        String imgView = readSrc("android/java/ha/chi/mia/ui/widgets/ImageBlockView.java");
+        check(imgView.contains("onlyLoadedChanged") && imgView.contains("lastChromeTheme"),
+            "ImageBlockView memoizes card chrome and swaps loaded fill without relayout");
+
+        // 6. GPU translationY IME animation + shared NativeTheme startup
+        String kbHelper = readSrc("android/java/ha/chi/mia/ui/shell/NativeKeyboardHelper.java");
+        String shell = readSrc("android/java/ha/chi/mia/ui/shell/NativeWorkspaceShell.java");
+        String chatView = readSrc("android/java/ha/chi/mia/ui/shell/NativeChatView.java");
+        check(kbHelper.contains("ImeAnimationDelegate") && kbHelper.contains("onImeTranslation"),
+            "NativeKeyboardHelper drives API 30+ GPU translationY IME animation");
+        check(shell.contains("new NativeChatView(act, theme,") && chatView.contains("NativeTheme initialTheme"),
+            "NativeWorkspaceShell shares initial NativeTheme with NativeChatView");
+
+        // 7. Pagination drag unstick + Composer lifecycle + DraftStore write guard + LIFO image queue + blur dedup
+        String pagination = readSrc("android/java/ha/chi/mia/ui/chat/core/ChatPaginationController.java");
+        check(pagination.contains("userDragging"), "ChatPaginationController tracks userDragging to avoid fighting upward scroll");
+
+        String composer = readSrc("android/java/ha/chi/mia/ui/composer/ComposerView.java");
+        String draftStore = readSrc("android/java/ha/chi/mia/ui/composer/DraftStore.java");
+        check(composer.contains("stripsView.destroy()"), "ComposerView.destroy() stops stripsView background timer");
+        check(draftStore.contains("if (old == null) return;"), "DraftStore.saveDraft skips no-op empty writes");
+
+        String imgLoader = readSrc("android/java/ha/chi/mia/ui/shell/NativeImageLoader.java");
+        check(imgLoader.contains("LinkedBlockingDeque") && imgLoader.contains("offerFirst"),
+            "NativeImageLoader uses LIFO deque so visible images decode first");
+
+        String shellHelper = readSrc("android/java/ha/chi/mia/ui/shell/ShellLayoutHelper.java");
+        check(shellHelper.contains("TAG_BLUR_KEY"), "ShellLayoutHelper deduplicates RenderEffect blur updates");
+
+        String chrome = readSrc("android/java/ha/chi/mia/ui/shell/NativeChatChrome.java");
+        check(chrome.contains("getFontMetricsInt()"), "NativeChatChrome locks header line height with FontMetricsInt");
+    }
+}

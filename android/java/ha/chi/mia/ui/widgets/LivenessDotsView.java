@@ -29,6 +29,7 @@ public final class LivenessDotsView extends View {
     private static final float CURSOR_HEIGHT_DP = 14.0f;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint.FontMetrics fm = new Paint.FontMetrics();
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private NativeTheme theme;
@@ -66,6 +67,7 @@ public final class LivenessDotsView extends View {
             TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f), getResources().getDisplayMetrics()
         );
         paint.setTextSize(sp);
+        paint.getFontMetrics(fm);
     }
 
     public void setTheme(NativeTheme nextTheme) {
@@ -267,7 +269,6 @@ public final class LivenessDotsView extends View {
     private void drawLabel(Canvas canvas, float x, float centerY, int color) {
         paint.setColor(color);
         paint.setAlpha(255);
-        Paint.FontMetrics fm = paint.getFontMetrics();
         float baseline = centerY - (fm.ascent + fm.descent) * 0.5f;
         canvas.drawText(label, x, baseline, paint);
     }

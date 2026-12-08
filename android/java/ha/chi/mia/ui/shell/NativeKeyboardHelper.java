@@ -27,6 +27,12 @@ public final class NativeKeyboardHelper {
         void onSystemInsets(int left, int top, int right, int bottom);
     }
 
+    /** API 30+ 软键盘 120/144Hz GPU 平移委托：动画帧仅改 translationY（0 measure/layout），结束一次性落 padding。 */
+    public interface ImeAnimationDelegate {
+        int computeListLiftPx(int startLift, int endLift);
+        void onImeTranslation(float composerTy, float listTy);
+    }
+
     private NativeKeyboardHelper() {}
 
     /** 纯 JVM 可测软键盘净顶起高度计算（剥离底部系统手势条高度，避免二重抬升）。 */
@@ -35,17 +41,21 @@ public final class NativeKeyboardHelper {
     }
 
     public static void attach(Activity act, View root) {
-        attach(act, root, null);
+        attach(act, root, null, null);
     }
 
     public static void attach(Activity act, View root, InsetsListener listener) {
+        attach(act, root, listener, null);
+    }
+
+    public static void attach(Activity act, View root, InsetsListener listener, ImeAnimationDelegate imeDelegate) {
         if (act == null || root == null) return;
         root.setFitsSystemWindows(false);
         configureSystemBars(act.getWindow());
 
         if (Build.VERSION.SDK_INT >= 30) {
             act.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
-            attachApi30(act, root, listener);
+            attachApi30(act, root, listener, imeDelegate);
         } else {
             attachLegacy(root, listener);
         }
@@ -65,31 +75,92 @@ public final class NativeKeyboardHelper {
         decor.setSystemUiVisibility(decor.getSystemUiVisibility() | vis);
     }
 
-    private static void attachApi30(Activity act, View root, InsetsListener listener) {
+    private static void attachApi30(Activity act, View root, InsetsListener listener, ImeAnimationDelegate imeDelegate) {
         if (Build.VERSION.SDK_INT < 30) return;
         act.getWindow().setDecorFitsSystemWindows(false);
+
+        final boolean[] imeAnimating = { false };
+        final boolean[] opening = { false };
+        final int[] startLift = { 0 };
+        final int[] endLift = { 0 };
+        final float[] listRatio = { 0f };
 
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             Insets sys = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             Insets ime = insets.getInsets(WindowInsets.Type.ime());
-            applyPaddingIfChanged(v, 0, 0, 0, computeImeLiftBottom(sys.bottom, ime.bottom));
+            int lift = computeImeLiftBottom(sys.bottom, ime.bottom);
             if (listener != null) listener.onSystemInsets(sys.left, sys.top, sys.right, sys.bottom);
+            if (imeDelegate == null || !imeAnimating[0]) {
+                applyPaddingIfChanged(v, 0, 0, 0, lift);
+                if (imeDelegate != null) imeDelegate.onImeTranslation(0f, 0f);
+            } else {
+                endLift[0] = lift;
+                opening[0] = lift > startLift[0];
+                int span = Math.abs(lift - startLift[0]);
+                if (opening[0]) {
+                    int listLift = imeDelegate.computeListLiftPx(startLift[0], lift);
+                    listRatio[0] = span > 0 ? Math.max(0f, Math.min(1f, listLift / (float) span)) : 0f;
+                } else {
+                    int listLift = imeDelegate.computeListLiftPx(lift, startLift[0]);
+                    listRatio[0] = span > 0 ? Math.max(0f, Math.min(1f, listLift / (float) span)) : 0f;
+                    applyPaddingIfChanged(v, 0, 0, 0, lift);
+                    imeDelegate.onImeTranslation(-span, -span * listRatio[0]);
+                }
+            }
             return WindowInsets.CONSUMED;
         });
 
         root.setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(
             WindowInsetsAnimation.Callback.DISPATCH_MODE_STOP) {
+            @Override
+            public void onPrepare(@NonNull WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                    imeAnimating[0] = true;
+                    startLift[0] = root.getPaddingBottom();
+                    endLift[0] = startLift[0];
+                }
+            }
+
             @NonNull
             @Override
             public WindowInsets onProgress(
                 @NonNull WindowInsets insets,
                 @NonNull List<WindowInsetsAnimation> runningAnimations
             ) {
+                boolean hasIme = false;
+                for (int i = 0; i < runningAnimations.size(); i++) {
+                    if ((runningAnimations.get(i).getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                        hasIme = true;
+                        break;
+                    }
+                }
                 Insets sys = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 Insets ime = insets.getInsets(WindowInsets.Type.ime());
-                applyPaddingIfChanged(root, 0, 0, 0, computeImeLiftBottom(sys.bottom, ime.bottom));
-                if (listener != null) listener.onSystemInsets(sys.left, sys.top, sys.right, sys.bottom);
+                int curLift = computeImeLiftBottom(sys.bottom, ime.bottom);
+                if (imeDelegate != null && imeAnimating[0] && hasIme) {
+                    float base = opening[0] ? startLift[0] : endLift[0];
+                    float delta = Math.max(0f, curLift - base);
+                    imeDelegate.onImeTranslation(-delta, -delta * listRatio[0]);
+                } else {
+                    applyPaddingIfChanged(root, 0, 0, 0, curLift);
+                    if (listener != null) listener.onSystemInsets(sys.left, sys.top, sys.right, sys.bottom);
+                }
                 return insets;
+            }
+
+            @Override
+            public void onEnd(@NonNull WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & WindowInsets.Type.ime()) == 0) return;
+                imeAnimating[0] = false;
+                int finalLift = endLift[0];
+                WindowInsets latest = root.getRootWindowInsets();
+                if (latest != null) {
+                    Insets sys = latest.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    Insets ime = latest.getInsets(WindowInsets.Type.ime());
+                    finalLift = computeImeLiftBottom(sys.bottom, ime.bottom);
+                }
+                if (imeDelegate != null) imeDelegate.onImeTranslation(0f, 0f);
+                applyPaddingIfChanged(root, 0, 0, 0, finalLift);
             }
         });
     }
