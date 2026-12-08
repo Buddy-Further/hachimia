@@ -19,13 +19,21 @@ import ha.chi.mia.ui.chat.blocks.ParagraphBinder;
 import ha.chi.mia.ui.chat.blocks.PermCardBinder;
 import ha.chi.mia.ui.chat.blocks.TableBinder;
 import ha.chi.mia.ui.chat.blocks.ToolGroupBinder;
+import ha.chi.mia.ui.chat.blocks.ToolStepRowBinder;
 import ha.chi.mia.ui.chat.blocks.UserBubbleClusterBinder;
 import ha.chi.mia.ui.chat.blocks.UserClusterHelper;
 import ha.chi.mia.ui.chat.blocks.UserImageGridBinder;
 import ha.chi.mia.ui.chat.contract.BlockBinder;
+import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
+import ha.chi.mia.ui.model.ToolGroupBlock;
+import ha.chi.mia.ui.model.ToolStepRowBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.widgets.ToolGroupHeadHelper;
+import ha.chi.mia.ui.widgets.ToolStepBatchHelper;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntConsumer;
@@ -47,6 +55,7 @@ final class ChatAdapterDiffHelper {
         final MathBinder math;
         final ImageBinder image;
         final ToolGroupBinder toolGroup;
+        final ToolStepRowBinder toolStepRow;
         final PermCardBinder permCard;
         final NoteBinder note;
         final DividerBinder divider;
@@ -64,6 +73,8 @@ final class ChatAdapterDiffHelper {
             this.math = new MathBinder(theme);
             this.image = new ImageBinder(theme);
             this.toolGroup = new ToolGroupBinder(theme);
+            this.toolGroup.setVirtualizeExpandedSteps(true);
+            this.toolStepRow = new ToolStepRowBinder(theme);
             this.permCard = new PermCardBinder(theme);
             this.note = new NoteBinder(theme);
             this.divider = new DividerBinder(theme);
@@ -76,7 +87,7 @@ final class ChatAdapterDiffHelper {
         void setTheme(NativeTheme t) {
             msgHeader.setTheme(t); paragraph.setTheme(t); msgProse.setTheme(t);
             code.setTheme(t); table.setTheme(t); math.setTheme(t);
-            image.setTheme(t); toolGroup.setTheme(t); permCard.setTheme(t);
+            image.setTheme(t); toolGroup.setTheme(t); toolStepRow.setTheme(t); permCard.setTheme(t);
             note.setTheme(t); divider.setTheme(t); msgFooter.setTheme(t);
             userBubbleCluster.setTheme(t); userImageGrid.setTheme(t);
             agMark.setTheme(t);
@@ -94,6 +105,7 @@ final class ChatAdapterDiffHelper {
                 case ChatViewTypes.VT_MATH -> math;
                 case ChatViewTypes.VT_IMAGE -> image;
                 case ChatViewTypes.VT_TOOL_GROUP -> toolGroup;
+                case ChatViewTypes.VT_TOOL_STEP_ROW -> toolStepRow;
                 case ChatViewTypes.VT_PERM_CARD -> permCard;
                 case ChatViewTypes.VT_NOTE -> note;
                 case ChatViewTypes.VT_DIVIDER -> divider;
@@ -130,6 +142,63 @@ final class ChatAdapterDiffHelper {
         return UserClusterHelper.clusterUserBlocks(
             ChatViewTypes.reorderUserAttachmentsBeforeText(normalizeForDiffer(blocks))
         );
+    }
+
+    /**
+     * 将展开态多步工具组投影为「组头 + N 条独立 ToolStepRowBlock」，交由 RecyclerView 视口级虚拟化回收。
+     * 无任何展开态多步工具组时 O(N) 零分配直接返回原列表。
+     */
+    static List<UiBlock> expandVirtualizedToolGroups(List<UiBlock> clustered, BlockHostCallbacks callbacks) {
+        if (clustered == null || clustered.isEmpty()) return clustered;
+        boolean anyExpanded = false;
+        for (int i = 0, n = clustered.size(); i < n; i++) {
+            if (clustered.get(i) instanceof ToolGroupBlock tg && isVirtualizableExpandedGroup(tg, callbacks)) {
+                anyExpanded = true;
+                break;
+            }
+        }
+        if (!anyExpanded) return clustered;
+        List<UiBlock> out = new ArrayList<>(clustered.size() + 16);
+        for (int i = 0, n = clustered.size(); i < n; i++) {
+            UiBlock b = clustered.get(i);
+            out.add(b);
+            if (b instanceof ToolGroupBlock tg && isVirtualizableExpandedGroup(tg, callbacks)) {
+                List<ToolStepBatchHelper.FoldedStep> folded = ToolStepBatchHelper.foldRuns(tg.items(), tg.blockId());
+                int total = folded.size();
+                for (int s = 0; s < total; s++) {
+                    ToolStepBatchHelper.FoldedStep fs = folded.get(s);
+                    out.add(new ToolStepRowBlock(
+                        tg.blockId() + "#step:" + fs.key(),
+                        tg.msgId(),
+                        tg.role(),
+                        tg.blockId(),
+                        fs.key(),
+                        fs.isBatch(),
+                        fs.category(),
+                        fs.allImages(),
+                        fs.entries(),
+                        fs.startIndex(),
+                        s == 0,
+                        s == total - 1
+                    ));
+                }
+            }
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    static boolean isVirtualizableExpandedGroup(ToolGroupBlock tg, BlockHostCallbacks callbacks) {
+        if (tg == null || tg.items().isEmpty()) return false;
+        if (ToolGroupHeadHelper.isStandaloneThinking(tg) || ToolGroupHeadHelper.isSingleToolUnwrap(tg)) return false;
+        return callbacks != null ? callbacks.isToolGroupExpanded(tg.blockId()) : tg.expanded();
+    }
+
+    static boolean containsToolGroup(List<UiBlock> list, String blockId) {
+        if (list == null || blockId == null || blockId.isEmpty()) return false;
+        for (int i = 0, n = list.size(); i < n; i++) {
+            if (list.get(i) instanceof ToolGroupBlock tg && blockId.equals(tg.blockId())) return true;
+        }
+        return false;
     }
 
     static List<UiBlock> commitUserBubbleChanges(

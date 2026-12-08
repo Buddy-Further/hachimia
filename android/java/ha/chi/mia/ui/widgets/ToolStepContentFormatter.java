@@ -346,13 +346,10 @@ public final class ToolStepContentFormatter {
         if (!"read".equals(cat) && !"edit".equals(cat)) return "";
         String candidate = entry.targetPath();
         if (candidate.isEmpty()) return "";
-        // 剥离末尾行号后缀 :10-20
+        // 剥离末尾行号后缀 :10-20（零正则快速扫描）
         int colon = candidate.lastIndexOf(':');
-        if (colon > 0) {
-            String after = candidate.substring(colon + 1);
-            if (after.matches("\\d+(?:-\\d*)?")) {
-                candidate = candidate.substring(0, colon);
-            }
+        if (colon > 0 && ToolStepBatchHelper.isLineRangeSuffix(candidate, colon + 1)) {
+            candidate = candidate.substring(0, colon);
         }
         if (candidate.isEmpty() || candidate.contains(" → ") || candidate.endsWith("…")) return "";
         if (candidate.startsWith("/")) return candidate;

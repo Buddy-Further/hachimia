@@ -203,9 +203,22 @@ function cmdCompare() {
 
   if (!r2) {
     console.log(`=== NativePerfBench Report (${f1}) ===`);
-    console.log(`meta: skin=${r1.meta?.skin} dark=${r1.meta?.dark} refreshHz=${r1.meta?.refreshHz} window=${r1.meta?.windowPx} fallbacks=${r1.summary?.totalFallbacks}`);
+    const sm = r1.summary || {};
+    console.log(`meta: preset=${r1.meta?.preset || "legacy"} seed=${r1.meta?.seed ?? "-"} skin=${r1.meta?.skin} dark=${r1.meta?.dark} hz=${r1.meta?.refreshHz} win=${r1.meta?.windowPx} dbg=${r1.meta?.debuggable ?? "?"} temp=${r1.meta?.peakTempC ?? "-"}C | red=${sm.redCount ?? "-"} yel=${sm.yellowCount ?? "-"} fb=${sm.totalFallbacks ?? 0} pss=${sm.pssBaseMb ?? "-"}->${sm.pssPeakMb ?? "-"}->${sm.pssEndMb ?? "-"}MB`);
     for (const [name, sc] of Object.entries(r1.scenarios || {})) {
-      console.log(`  ${name.padEnd(22)} frames=${String(sc.frames).padStart(4)} p50=${sc.p50Ms}ms p95=${sc.p95Ms}ms p99=${sc.p99Ms}ms max=${sc.maxMs}ms >8.33ms=${sc.over8ms} >16.67ms=${sc.over16ms} | peakMeas=${sc.peakMeasureMs}ms peakDraw=${sc.peakDrawMs}ms peakIssue=${sc.peakIssueMs}ms | views=${sc.viewsBefore}->${sc.viewsAfter} fb=${sc.fallbacks}`);
+      const icon = sc.grade === "RED" ? "🔴" : (sc.grade === "YELLOW" ? "🟡" : "🟢");
+      const extra = [
+        sc.peakAnimMs != null ? `anim=${sc.peakAnimMs}` : null,
+        sc.peakMeasureMs != null ? `meas=${sc.peakMeasureMs}` : null,
+        sc.peakDrawMs != null ? `draw=${sc.peakDrawMs}` : null,
+        sc.peakIssueMs != null ? `issue=${sc.peakIssueMs}` : null,
+        sc.peakGpuMs ? `gpu=${sc.peakGpuMs}` : null,
+        sc.peakWorkMs ? `work=${sc.peakWorkMs}` : null,
+        sc.parcelBytes ? `parcel=${(sc.parcelBytes / 1024).toFixed(1)}KB` : null,
+      ].filter(Boolean).join(" ");
+      console.log(`  ${icon} ${name.padEnd(24)} f=${String(sc.frames).padStart(4)} p50=${sc.p50Ms}ms p95=${sc.p95Ms}ms max=${sc.maxMs}ms >8ms=${sc.over8ms} >16ms=${sc.over16ms} | ${extra} | V:${sc.viewsBefore}->${sc.viewsAfter} fb=${sc.fallbacks}`);
+      if (Array.isArray(sc.hotspots) && sc.hotspots.length) console.log(`      HOT: ${sc.hotspots[0]}`);
+      if (Array.isArray(sc.redReasons) && sc.redReasons.length) console.log(`      RED: ${sc.redReasons.join(" ; ")}`);
     }
     return;
   }

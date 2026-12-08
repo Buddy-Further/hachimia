@@ -24,6 +24,7 @@ final class CodeGutterView extends View {
     private int[] lineStarts = new int[0];
     private String[] lineLabels = new String[0];
     private int lineCount;
+    private int cachedDigits;
     private int leftPadPx;
     private int rightPadPx;
     private int borderPx;
@@ -56,7 +57,8 @@ final class CodeGutterView extends View {
         leftPadPx = theme.dp(12);
         rightPadPx = theme.dp(8);
         borderPx = theme.borderPx(1f);
-        recomputeWidth();
+        cachedDigits = 0;
+        recomputeWidth(true);
         invalidate();
     }
 
@@ -70,11 +72,22 @@ final class CodeGutterView extends View {
                 lineLabels[i] = Integer.toString(i + 1);
             }
         }
-        recomputeWidth();
+        recomputeWidth(false);
         invalidate();
     }
 
-    private void recomputeWidth() {
+    private static int digitCount(int n) {
+        if (n < 10) return 1;
+        if (n < 100) return 2;
+        if (n < 1000) return 3;
+        if (n < 10000) return 4;
+        return 5;
+    }
+
+    private void recomputeWidth(boolean force) {
+        int digits = lineCount > 0 ? digitCount(lineCount) : 0;
+        if (!force && digits == cachedDigits && desiredWidthPx > 0) return;
+        cachedDigits = digits;
         int labelW = lineCount > 0
             ? (int) Math.ceil(paint.measureText(lineLabels[lineCount - 1]))
             : 0;

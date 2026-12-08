@@ -23,6 +23,9 @@ public final class LivenessDotsView extends View {
 
     private static final long TICK_INTERVAL_MS = 420L;
     private static final long SMOOTH_FRAME_MS = 33L;
+    private static volatile boolean overlayPaused;
+
+    public static void setOverlayPaused(boolean paused) { overlayPaused = paused; }
     private static final float DOT_RADIUS_DP = 2.5f;
     private static final float DOT_GAP_DP = 6.0f;
     private static final float CURSOR_WIDTH_DP = 2.0f;
@@ -45,6 +48,10 @@ public final class LivenessDotsView extends View {
         public void run() {
             if (!tickerRunning || mode == Mode.HIDDEN || getVisibility() != VISIBLE || !isAttachedToWindow()) {
                 tickerRunning = false;
+                return;
+            }
+            if (overlayPaused) {
+                handler.postDelayed(this, 500L);
                 return;
             }
             phase = (phase + 1) % 6;

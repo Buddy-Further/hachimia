@@ -66,9 +66,11 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
     }
 
     private NativeTheme theme;
+    private boolean virtualizeExpandedSteps;
 
     public ToolGroupBinder(NativeTheme theme) { this.theme = theme; }
     public void setTheme(NativeTheme theme) { this.theme = theme; }
+    public void setVirtualizeExpandedSteps(boolean enabled) { this.virtualizeExpandedSteps = enabled; }
 
     public static boolean isThinkKind(String kind) {
         return ToolGroupHeadHelper.isThinkKind(kind);
@@ -285,6 +287,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
             String nextSummary = formatGroupSummary(block, expanded, ctx.cwd());
             if (!nextSummary.equals(state.lastSummary)) { state.lastSummary = nextSummary; summary.setText(nextSummary); }
             boolean sameBlock = block.blockId().equals(state.lastBoundBlockId);
+            boolean virtExpanded = virtualizeExpandedSteps && expanded && !block.items().isEmpty();
             if (!state.expandedInit || !sameBlock || state.lastExpanded != expanded) {
                 state.expandedInit = true;
                 state.lastExpanded = expanded;
@@ -292,7 +295,14 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
                 chevron.animate().cancel();
                 chevron.setRotation(0f);
                 chevron.setText(SkinRules.toggleTriGlyph(expanded));
-                bodyBox.setVisibility(expanded ? View.VISIBLE : View.GONE);
+                bodyBox.setVisibility(expanded && !virtExpanded ? View.VISIBLE : View.GONE);
+            }
+            if (outer.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
+                int wantBot = virtExpanded ? 0 : theme.dp(5);
+                if (mlp.bottomMargin != wantBot) {
+                    mlp.bottomMargin = wantBot;
+                    outer.setLayoutParams(mlp);
+                }
             }
         }
 
@@ -315,7 +325,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
                 });
         }
 
-        boolean showBody = isSingleUnwrap || state.lastExpanded;
+        boolean showBody = isSingleUnwrap || (state.lastExpanded && !virtualizeExpandedSteps);
         if (!showBody) {
             ToolStepViewHelper.stopSpinners(state.stepPool);
             if (ToolStepViewHelper.trimPool(bodyBox, state.stepPool, 4)) {

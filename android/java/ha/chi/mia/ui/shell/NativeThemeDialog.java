@@ -62,6 +62,12 @@ public final class NativeThemeDialog {
 
     private NativeThemeDialog() {}
 
+    static String[] skinKeys() {
+        String[] out = new String[SKIN_OPTIONS.length];
+        for (int i = 0; i < SKIN_OPTIONS.length; i++) out[i] = SKIN_OPTIONS[i][0];
+        return out;
+    }
+
     public static void show(Activity act, NativeTheme current, Consumer<NativeTheme> onThemeSelected) {
         if (act == null || act.isFinishing() || onThemeSelected == null) return;
 
@@ -272,7 +278,7 @@ public final class NativeThemeDialog {
             body.addView(parityBtn, dLp);
 
             TextView perfBtn = new TextView(act);
-            perfBtn.setText("Dev · 运行真机流畅度压测");
+            perfBtn.setText("Dev · 地狱级流畅度与混沌压测台");
             perfBtn.setGravity(Gravity.CENTER);
             perfBtn.setIncludeFontPadding(false);
             perfBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, init.uiSp(13f));
@@ -289,7 +295,7 @@ public final class NativeThemeDialog {
             perfBtn.setStateListAnimator(null);
             perfBtn.setOnClickListener(v -> {
                 dialog.dismiss();
-                NativePerfBench.runBenchmark(act, themeRef[0]);
+                ChaosConsoleUi.showConsole(act, themeRef[0]);
             });
             LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

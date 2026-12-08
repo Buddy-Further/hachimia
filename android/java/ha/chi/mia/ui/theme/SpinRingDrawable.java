@@ -19,6 +19,9 @@ import android.view.View;
 public final class SpinRingDrawable extends Drawable implements Animatable, Runnable {
     private static final long PERIOD_MS = 1500L;
     private static final long FRAME_MS = 33L;
+    private static volatile boolean overlayPaused;
+
+    public static void setOverlayPaused(boolean paused) { overlayPaused = paused; }
 
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -109,7 +112,7 @@ public final class SpinRingDrawable extends Drawable implements Animatable, Runn
     public void run() {
         if (!running || !isVisible() || !UiMotion.enabled()) return;
         Callback cb = getCallback();
-        if (cb instanceof View v && (!v.isAttachedToWindow() || !v.isShown() || v.getWindowVisibility() != View.VISIBLE)) {
+        if (overlayPaused || (cb instanceof View v && (!v.isAttachedToWindow() || !v.isShown() || v.getWindowVisibility() != View.VISIBLE))) {
             scheduleSelf(this, SystemClock.uptimeMillis() + 500L);
             return;
         }

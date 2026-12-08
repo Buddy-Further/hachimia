@@ -88,6 +88,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         () -> onBeforeCommitDispatch != null ? onBeforeCommitDispatch.getAsInt() : -1
     );
     private final Map<String, int[]> selectionRanges = new HashMap<>();
+    private List<UiBlock> lastClusteredBlocks = List.of();
     private List<UiBlock> committedList = List.of();
     private final IntConsumer userBubbleChangedNotifier = idx -> notifyItemChanged(idx, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
     private ChatLiveFooterHelper.FooterState liveFooter = ChatLiveFooterHelper.HIDDEN;
@@ -218,7 +219,13 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         if (viewGen < activeViewGen) return;
         cancelPendingClear();
         activeViewGen = viewGen;
-        List<UiBlock> list = ChatAdapterDiffHelper.prepareListForSubmit(blocks);
+        List<UiBlock> clustered = ChatAdapterDiffHelper.prepareListForSubmit(blocks);
+        lastClusteredBlocks = clustered == null ? List.of() : clustered;
+        List<UiBlock> list = ChatAdapterDiffHelper.expandVirtualizedToolGroups(clustered, callbacks);
+        submitProjectedList(viewGen, list, afterCommit);
+    }
+
+    private void submitProjectedList(long viewGen, List<UiBlock> list, OnListCommittedListener afterCommit) {
         final long commitGen = viewGen;
         updateCallback.reset();
         differ.submitList(list, () -> {
@@ -240,6 +247,14 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     }
 
     public void notifyBlockUpdated(String blockId) {
+        if (blockId == null || blockId.isEmpty()) return;
+        if (ChatAdapterDiffHelper.containsToolGroup(lastClusteredBlocks, blockId)) {
+            int pos = ChatAdapterDiffHelper.findBlockPosition(differ.getCurrentList(), blockId);
+            if (pos >= 0) notifyItemChanged(pos, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
+            List<UiBlock> projected = ChatAdapterDiffHelper.expandVirtualizedToolGroups(lastClusteredBlocks, callbacks);
+            submitProjectedList(activeViewGen, projected, onListCommitted);
+            return;
+        }
         int pos = ChatAdapterDiffHelper.findBlockPosition(differ.getCurrentList(), blockId);
         if (pos >= 0) notifyItemChanged(pos, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
     }

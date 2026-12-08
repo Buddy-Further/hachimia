@@ -10,7 +10,6 @@ import android.util.TypedValue;
 import android.view.View;
 import android.widget.LinearLayout;
 
-import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
@@ -18,7 +17,6 @@ import ha.chi.mia.ui.theme.ThemeIcons;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -162,19 +160,7 @@ public final class ToolStepBatchHelper {
     private static String extractPathFromInput(String inputPreview) {
         if (inputPreview == null || inputPreview.isEmpty()) return "";
         String[] keys = { "Path", "file_path", "path", "TargetFile", "AbsolutePath" };
-        try {
-            Object parsed = MiniJson.parse(inputPreview);
-            if (parsed instanceof Map<?, ?>) {
-                Map<String, Object> obj = MiniJson.asObj(parsed);
-                for (String key : keys) {
-                    String v = MiniJson.str(obj, key, "").trim();
-                    if (!v.isEmpty()) return v;
-                }
-                return "";
-            }
-        } catch (RuntimeException ignored) {
-            // 截断的 JSON 预览走轻量字段扫描兜底，绝不抛异常触发 [降级: tool_group]
-        }
+        // 先走零异常、零整对象分配的轻量字段扫描，覆盖完整与截断 JSON 预览
         for (String key : keys) {
             String v = extractJsonStringField(inputPreview, key);
             if (!v.isEmpty()) return v;
@@ -211,10 +197,23 @@ public final class ToolStepBatchHelper {
         return sb.toString().trim();
     }
 
+    /** 零正则校验 :10 或 :10-20 行号后缀（避免 UI 线程频繁编译 Pattern）。 */
+    public static boolean isLineRangeSuffix(String s, int from) {
+        if (s == null || from < 0 || from >= s.length()) return false;
+        int i = from, len = s.length();
+        if (s.charAt(i) < '0' || s.charAt(i) > '9') return false;
+        while (i < len && s.charAt(i) >= '0' && s.charAt(i) <= '9') i++;
+        if (i == len) return true;
+        if (s.charAt(i) != '-') return false;
+        i++;
+        while (i < len && s.charAt(i) >= '0' && s.charAt(i) <= '9') i++;
+        return i == len;
+    }
+
     private static String stripLineRangeSuffix(String path) {
         if (path == null || path.isEmpty()) return "";
         int colon = path.lastIndexOf(':');
-        if (colon > 0 && path.substring(colon + 1).matches("\\d+(?:-\\d*)?")) {
+        if (colon > 0 && isLineRangeSuffix(path, colon + 1)) {
             return path.substring(0, colon);
         }
         return path;
@@ -246,7 +245,7 @@ public final class ToolStepBatchHelper {
         return sb;
     }
 
-    static void bindBatchRow(
+    public static void bindBatchRow(
         Context ctx,
         ToolStepViewHelper.RowViews rv,
         FoldedStep batch,
@@ -418,11 +417,14 @@ public final class ToolStepBatchHelper {
     static void trimBatchChildPool(LinearLayout subBox, int keepMax) {
         if (subBox == null || !(subBox.getTag() instanceof List<?> l)) return;
         List<ToolStepViewHelper.RowViews> childPool = (List<ToolStepViewHelper.RowViews>) l;
-        while (childPool.size() > keepMax) {
-            ToolStepViewHelper.RowViews removed = childPool.remove(childPool.size() - 1);
+        int cur = childPool.size();
+        if (cur <= keepMax) return;
+        for (int i = cur - 1; i >= keepMax; i--) {
+            ToolStepViewHelper.RowViews removed = childPool.remove(i);
             ToolGroupHeadHelper.applySpinningIcon(removed.status, false, 0, null);
             if (removed.richVisible || !removed.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(removed);
-            subBox.removeView(removed.box);
         }
+        int childCount = subBox.getChildCount();
+        if (childCount > keepMax) subBox.removeViews(keepMax, childCount - keepMax);
     }
 }

@@ -264,27 +264,7 @@ public final class ToolStepViewHelper {
                 ToolEntry step = fs.entries().get(0);
                 String entryKey = fs.key();
                 boolean expanded = expandState != null && expandState.isExpanded(entryKey);
-                bindRow(rv, step, theme, expanded, cwd, onLinkClick);
-                rv.headRow.setOnClickListener(v -> {
-                    boolean next = !rv.stepExpanded;
-                    rv.stepExpanded = next;
-                    if (expandState != null) expandState.setExpanded(entryKey, next);
-                    if (next && !rv.bodyBound) {
-                        ToolStepContentFormatter.bindExpandedBody(rv, step, theme, step.isThinking(), false);
-                        rv.bodyBound = true;
-                    }
-                    rv.chev.setRotation(0f);
-                    rv.chev.setText(step.isThinking() ? (next ? "\u25BE" : "\u25B8") : SkinRules.toggleTriGlyph(next));
-                    boolean hasBody = rv.richVisible || rv.outVisible || rv.inpVisible;
-                    if (rv.bodyBox != null) rv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
-                    if (rv.bodyTopDivider != null) rv.bodyTopDivider.setVisibility(next && hasBody && !step.isThinking() ? View.VISIBLE : View.GONE);
-                });
-                View.OnLongClickListener lc = v -> {
-                    if (onStepLongClick != null) onStepLongClick.accept(step);
-                    return true;
-                };
-                rv.headRow.setOnLongClickListener(lc);
-                rv.box.setOnLongClickListener(lc);
+                bindSingleRowInteractive(rv, step, entryKey, theme, expanded, cwd, expandState, onStepLongClick, onLinkClick);
             }
         }
         int keepCap = Math.max(total, 6);
@@ -298,15 +278,44 @@ public final class ToolStepViewHelper {
         }
     }
 
+    /** 绑定单条可交互步骤行（供 ToolStepViewHelper 池与虚拟化 ToolStepRowBinder 共享）。 */
+    public static void bindSingleRowInteractive(
+        RowViews rv, ToolEntry step, String entryKey, NativeTheme theme, boolean expanded, String cwd,
+        StepExpandState expandState, Consumer<ToolEntry> onStepLongClick, Consumer<String> onLinkClick
+    ) {
+        bindRow(rv, step, theme, expanded, cwd, onLinkClick);
+        rv.headRow.setOnClickListener(v -> {
+            boolean next = !rv.stepExpanded;
+            rv.stepExpanded = next;
+            if (expandState != null) expandState.setExpanded(entryKey, next);
+            if (next && !rv.bodyBound) {
+                ToolStepContentFormatter.bindExpandedBody(rv, step, theme, step.isThinking(), false);
+                rv.bodyBound = true;
+            }
+            rv.chev.setRotation(0f);
+            rv.chev.setText(step.isThinking() ? (next ? "\u25BE" : "\u25B8") : SkinRules.toggleTriGlyph(next));
+            boolean hasBody = rv.richVisible || rv.outVisible || rv.inpVisible;
+            if (rv.bodyBox != null) rv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
+            if (rv.bodyTopDivider != null) rv.bodyTopDivider.setVisibility(next && hasBody && !step.isThinking() ? View.VISIBLE : View.GONE);
+        });
+        View.OnLongClickListener lc = v -> {
+            if (onStepLongClick != null) onStepLongClick.accept(step);
+            return true;
+        };
+        rv.headRow.setOnLongClickListener(lc);
+        rv.box.setOnLongClickListener(lc);
+    }
+
     public static boolean trimPool(LinearLayout detailBox, StepPoolState pool, int keepMax) {
         if (detailBox == null || pool == null || pool.rows.size() <= keepMax) return false;
-        while (pool.rows.size() > keepMax) {
-            RowViews removed = pool.rows.remove(pool.rows.size() - 1);
+        for (int i = pool.rows.size() - 1; i >= keepMax; i--) {
+            RowViews removed = pool.rows.remove(i);
             ToolGroupHeadHelper.applySpinningIcon(removed.status, false, 0, null);
             ToolStepBatchHelper.stopBatchSpinners(removed);
             if (removed.richVisible || !removed.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(removed);
-            detailBox.removeView(removed.box);
         }
+        int childCount = detailBox.getChildCount();
+        if (childCount > keepMax) detailBox.removeViews(keepMax, childCount - keepMax);
         return true;
     }
 

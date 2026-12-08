@@ -20,7 +20,9 @@ import ha.chi.mia.ui.model.TableBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinVisuals;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 单 View Canvas 表格控件（规格 §2.4.3）：
@@ -132,6 +134,18 @@ public final class TableBlockView extends HorizontalScrollView {
     }
 
     private static final class TableCanvasView extends View {
+        private record LayoutCacheKey(TableBlock block, int availWidth, int fg, float bodySp, float fontScale, float density) {}
+        private record CachedTableLayout(
+            int colCount, int rowCount, int[] colWidths, int[] colLefts,
+            int[] rowHeights, int[] rowTops, StaticLayout[] layouts, int totalWidth, int totalHeight
+        ) {}
+        private static final int LAYOUT_CACHE_MAX = 24;
+        private static final Map<LayoutCacheKey, CachedTableLayout> LAYOUT_CACHE = new LinkedHashMap<>(32, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<LayoutCacheKey, CachedTableLayout> e) {
+                return size() > LAYOUT_CACHE_MAX;
+            }
+        };
+
         private final TextPaint headerPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint cellPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -229,6 +243,16 @@ public final class TableBlockView extends HorizontalScrollView {
                 colCount = 0; rowCount = 0; totalWidth = 0; totalHeight = 0;
                 return;
             }
+            LayoutCacheKey ck = new LayoutCacheKey(block, availWidth, theme.fg, theme.bodySp, theme.fontScale, theme.density);
+            CachedTableLayout hit;
+            synchronized (LAYOUT_CACHE) { hit = LAYOUT_CACHE.get(ck); }
+            if (hit != null) {
+                colCount = hit.colCount; rowCount = hit.rowCount;
+                colWidths = hit.colWidths; colLefts = hit.colLefts;
+                rowHeights = hit.rowHeights; rowTops = hit.rowTops;
+                layouts = hit.layouts; totalWidth = hit.totalWidth; totalHeight = hit.totalHeight;
+                return;
+            }
             List<String> headers = block.headers();
             List<List<String>> rows = block.rows();
             colCount = headers.size();
@@ -287,6 +311,8 @@ public final class TableBlockView extends HorizontalScrollView {
                     StaticLayout sl = StaticLayout.Builder.obtain(txt, 0, txt.length(), tp, innerW)
                         .setAlignment(align)
                         .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
                         .build();
                     layouts[r * colCount + c] = sl;
                     int cellH = sl.getHeight() + padV * 2;
@@ -296,6 +322,9 @@ public final class TableBlockView extends HorizontalScrollView {
                 y += maxH;
             }
             totalHeight = y;
+            CachedTableLayout built = new CachedTableLayout(
+                colCount, rowCount, colWidths, colLefts, rowHeights, rowTops, layouts, totalWidth, totalHeight);
+            synchronized (LAYOUT_CACHE) { LAYOUT_CACHE.put(ck, built); }
         }
 
         private static Layout.Alignment alignmentFor(String a) {

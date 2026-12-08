@@ -7,8 +7,10 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Layout;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.SpannedString;
@@ -69,18 +71,16 @@ public final class CodeBlockView extends FrameLayout {
     private final GradientDrawable expandBtnBg = new GradientDrawable();
     private final float[] headRadii = new float[8];
 
-    private String boundBlockId = "";
-    private String boundKey = "";
+    private String boundBlockId = "", boundKey = "", lastLang = "\u0000";
     private NativeTheme boundTheme;
+    private CodeBlock boundBlock;
+    private Runnable onCopyAction, onLongPressAction;
     private IntConsumer onScrollXChanged;
-    private boolean restoringScroll;
-    private boolean hasLangHeader;
-    private boolean copyShowingCheck;
-    private boolean copyFailed;
-    private int lastSavedScrollX;
-    private long bindGen;
-    private int pendingRestoreX = -1;
-    private long pendingRestoreGen;
+    private boolean restoringScroll, hasLangHeader, copyShowingCheck, copyFailed;
+    private int lastSavedScrollX, pendingRestoreX = -1;
+    private long bindGen, pendingRestoreGen;
+    private final OnClickListener copyClickListener = v -> handleCopyClick(boundBlock, onCopyAction);
+    private final OnLongClickListener longPressListener = v -> { if (onLongPressAction != null) onLongPressAction.run(); return true; };
 
     private final Runnable resetCopyIcon = () -> {
         copyShowingCheck = false;
@@ -157,6 +157,10 @@ public final class CodeBlockView extends FrameLayout {
         codeView.setLineSpacing(0f, 1.6f);
         codeView.setIncludeFontPadding(false);
         codeView.setHorizontallyScrolling(true);
+        if (Build.VERSION.SDK_INT >= 23) {
+            codeView.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
+            codeView.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+        }
         hScroll.addView(codeView, new HorizontalScrollView.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -195,6 +199,9 @@ public final class CodeBlockView extends FrameLayout {
         copyBtn.setClickable(true);
         copyBtn.setFocusable(true);
         copyBtn.setStateListAnimator(null);
+        copyBtn.setOnClickListener(copyClickListener);
+        setOnLongClickListener(longPressListener);
+        codeView.setOnLongClickListener(longPressListener);
         LayoutParams copyLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         copyLp.gravity = Gravity.TOP | Gravity.END;
         copyLp.topMargin = theme.dp(6);
@@ -303,7 +310,10 @@ public final class CodeBlockView extends FrameLayout {
     private void bindInternal(CodeBlock block, NativeTheme theme, int savedScrollX,
             IntConsumer onScrollX, Runnable onCopy, Runnable onLongPress) {
         applyTheme(theme);
+        this.boundBlock = block;
         this.onScrollXChanged = onScrollX;
+        this.onCopyAction = onCopy;
+        this.onLongPressAction = onLongPress;
 
         String nextBlockId = block.blockId();
         if (!nextBlockId.equals(boundBlockId)) {
@@ -314,20 +324,18 @@ public final class CodeBlockView extends FrameLayout {
         String rawLang = block.lang() == null ? "" : block.lang().trim();
         this.hasLangHeader = !rawLang.isEmpty();
         if (hasLangHeader) {
-            headerBar.setVisibility(View.VISIBLE);
-            headerDivider.setVisibility(View.VISIBLE);
-            langText.setText(rawLang.toLowerCase(Locale.ROOT));
+            if (headerBar.getVisibility() != View.VISIBLE) headerBar.setVisibility(View.VISIBLE);
+            if (headerDivider.getVisibility() != View.VISIBLE) headerDivider.setVisibility(View.VISIBLE);
         } else {
-            headerBar.setVisibility(View.GONE);
-            headerDivider.setVisibility(View.GONE);
-            langText.setText("");
+            if (headerBar.getVisibility() != View.GONE) headerBar.setVisibility(View.GONE);
+            if (headerDivider.getVisibility() != View.GONE) headerDivider.setVisibility(View.GONE);
         }
-        metaText.setVisibility(View.GONE);
-
-        copyBtn.setOnClickListener(v -> handleCopyClick(block, onCopy));
-        OnLongClickListener longListener = v -> { if (onLongPress != null) onLongPress.run(); return true; };
-        setOnLongClickListener(longListener);
-        codeView.setOnLongClickListener(longListener);
+        String nextLang = hasLangHeader ? rawLang.toLowerCase(Locale.ROOT) : "";
+        if (!nextLang.equals(lastLang)) {
+            lastLang = nextLang;
+            langText.setText(nextLang);
+        }
+        if (metaText.getVisibility() != View.GONE) metaText.setVisibility(View.GONE);
 
         long gen = ++bindGen;
         boolean sameContent = renderCodeContent(block, theme);
@@ -404,19 +412,19 @@ public final class CodeBlockView extends FrameLayout {
         } else {
             gutterView.setVisibility(View.GONE);
         }
-        codeView.setText(buildHighlighted(block.blockId(), displayCode, displayTokens, theme));
+        codeView.setText(buildHighlighted(block.blockId(), displayCode, displayTokens, theme, block.closed()));
         return false;
     }
 
     /** 后台预热代码块高亮 Span 缓存（线程安全，缩短冷滚动首绑耗时）。 */
     public static void prewarmBlock(CodeBlock block, NativeTheme theme) {
         if (block == null || theme == null) return;
-        buildHighlighted(block.blockId(), block.code(), block.tokens(), theme);
+        buildHighlighted(block.blockId(), block.code(), block.tokens(), theme, block.closed());
     }
 
-    private static CharSequence buildHighlighted(String blockId, String code, List<CodeToken> tokens, NativeTheme theme) {
+    private static CharSequence buildHighlighted(String blockId, String code, List<CodeToken> tokens, NativeTheme theme, boolean cacheable) {
         if (tokens == null || tokens.isEmpty() || code.isEmpty()) return code;
-        String key = code.length() <= 32768
+        String key = (cacheable && code.length() <= 32768)
             ? (blockId + ":" + code.length() + ":" + code.hashCode() + ":" + tokens.size()
                 + ":" + theme.fg + ":" + theme.hlKeyword + ":" + theme.hlString) : null;
         if (key != null) {
@@ -470,13 +478,8 @@ public final class CodeBlockView extends FrameLayout {
         private final GradientDrawable leftFade = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] { 0, 0 });
         private final GradientDrawable rightFade = new GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT, new int[] { 0, 0 });
         private int fadeW;
-        private float downX;
-        private float downY;
-
-        TrackScrollView(Context ctx) {
-            super(ctx);
-            this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
-        }
+        private float downX, downY;
+        TrackScrollView(Context ctx) { super(ctx); this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop(); }
 
         void applyEdgeFade(int bgColor, int widthPx) {
             this.fadeW = Math.max(0, widthPx);
@@ -499,17 +502,10 @@ public final class CodeBlockView extends FrameLayout {
         @Override
         public boolean onInterceptTouchEvent(MotionEvent ev) {
             int act = ev.getActionMasked();
-            if (act == MotionEvent.ACTION_DOWN) {
-                downX = ev.getX();
-                downY = ev.getY();
-                return super.onInterceptTouchEvent(ev);
-            }
+            if (act == MotionEvent.ACTION_DOWN) { downX = ev.getX(); downY = ev.getY(); return super.onInterceptTouchEvent(ev); }
             if (act == MotionEvent.ACTION_MOVE) {
-                float dx = ev.getX() - downX;
-                float dy = ev.getY() - downY;
-                float adx = Math.abs(dx);
-                float ady = Math.abs(dy);
-                if (adx > touchSlop && adx > ady && canScrollHorizontally(dx < 0 ? 1 : -1)) {
+                float dx = ev.getX() - downX, dy = ev.getY() - downY;
+                if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) && canScrollHorizontally(dx < 0 ? 1 : -1)) {
                     return super.onInterceptTouchEvent(ev);
                 }
                 return false;

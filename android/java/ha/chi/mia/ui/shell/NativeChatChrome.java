@@ -17,9 +17,11 @@ import android.widget.LinearLayout;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.SpinRingDrawable;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.widgets.IsolatedTextView;
+import ha.chi.mia.ui.widgets.LivenessDotsView;
 
 import java.util.Collections;
 import java.util.Map;
@@ -324,6 +326,8 @@ public final class NativeChatChrome {
     void setOverlayCovered(boolean covered) {
         if (this.overlayCovered == covered) return;
         this.overlayCovered = covered;
+        SpinRingDrawable.setOverlayPaused(covered);
+        LivenessDotsView.setOverlayPaused(covered);
         UiMotion.setPulseRunning(subDot, lastSubDotVisible && !covered);
     }
 
@@ -334,6 +338,8 @@ public final class NativeChatChrome {
 
     void destroy() {
         destroyed = true;
+        SpinRingDrawable.setOverlayPaused(false);
+        LivenessDotsView.setOverlayPaused(false);
         UiMotion.setPulseRunning(subDot, false);
         uiHandler.removeCallbacks(bannerTick);
         lastChromeState = null;

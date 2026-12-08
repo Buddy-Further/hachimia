@@ -105,8 +105,12 @@ public final class NativeWorkspaceShell extends FrameLayout {
         chatView.setHostDelegate(new NativeChatView.HostDelegate() {
             @Override public void onThemeChanged(NativeTheme nextTheme) {
                 applyShellTheme(nextTheme);
-                drawerView.applyTheme(nextTheme);
                 composerView.applyTheme(nextTheme);
+                if (wideMode || overlayDrawerOpen) {
+                    drawerView.applyTheme(nextTheme);
+                } else {
+                    post(() -> { if (!destroyed) drawerView.applyTheme(theme); });
+                }
             }
             @Override public void onBlockAction(String action, String blockId, String payload) {
                 controller.onBlockActionFromShell(action, blockId, payload);
@@ -133,6 +137,9 @@ public final class NativeWorkspaceShell extends FrameLayout {
             }
         });
         controller.boot();
+        if (NativeTheme.isDevBuild()) {
+            postDelayed(() -> { if (!destroyed) ChaosConsoleUi.checkCrashWalOnStart(act, theme); }, 600L);
+        }
     }
 
     private int clampDrawerDpForContainer(int candidateDp) {

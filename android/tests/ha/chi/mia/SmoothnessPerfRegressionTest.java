@@ -327,5 +327,41 @@ public final class SmoothnessPerfRegressionTest {
         String perfBench = readSrc("android/java/ha/chi/mia/ui/shell/NativePerfBench.java");
         check(perfBench.contains("OnFrameMetricsAvailableListener") && perfBench.contains("perf-report.json"),
             "NativePerfBench provides dev-only hardware FrameMetrics benchmark suite");
+
+        // 9. Round 3 true virtualization, streaming/cold-scroll speedups & Chaos Stress Suite contracts
+        check(ToolStepBatchHelper.isLineRangeSuffix("a.java:10-25", 7), "isLineRangeSuffix accepts :10-25");
+        check(ToolStepBatchHelper.isLineRangeSuffix("a.java:42", 7), "isLineRangeSuffix accepts :42");
+        check(!ToolStepBatchHelper.isLineRangeSuffix("a.java:abc", 7), "isLineRangeSuffix rejects non-digits");
+        check(!ToolStepBatchHelper.isLineRangeSuffix("a.java:10-20-30", 7), "isLineRangeSuffix rejects double-dash");
+
+        ha.chi.mia.ui.model.ToolStepRowBlock rowBlock = new ha.chi.mia.ui.model.ToolStepRowBlock(
+            "tg1#step:s0", "m1", "assistant", "tg1", "s0", false, "", false,
+            List.of(new ToolEntry("s0", "tool", "read_file", "read a.java", "", "ok", "done")), 0, true, true);
+        check(ha.chi.mia.ui.chat.core.ChatViewTypes.viewTypeFor(rowBlock) == ha.chi.mia.ui.chat.core.ChatViewTypes.VT_TOOL_STEP_ROW,
+            "ToolStepRowBlock maps to VT_TOOL_STEP_ROW for viewport-level RecyclerView virtualization");
+        check(groupBinder.contains("setVirtualizeExpandedSteps") && stepHelper.contains("removeViews("),
+            "ToolGroupBinder supports virtualized step rows and ToolStepViewHelper uses batch removeViews");
+        String codeViewSrc = readSrc("android/java/ha/chi/mia/ui/widgets/CodeBlockView.java");
+        String tableViewSrc = readSrc("android/java/ha/chi/mia/ui/widgets/TableBlockView.java");
+        check(codeViewSrc.contains("BREAK_STRATEGY_SIMPLE") && codeViewSrc.contains("lastLang"),
+            "CodeBlockView enables BREAK_STRATEGY_SIMPLE and guards streaming langText relayout");
+        check(tableViewSrc.contains("LAYOUT_CACHE") && tableViewSrc.contains("BREAK_STRATEGY_SIMPLE"),
+            "TableBlockView caches StaticLayout measurements and uses BREAK_STRATEGY_SIMPLE");
+        String spinSrc = readSrc("android/java/ha/chi/mia/ui/theme/SpinRingDrawable.java");
+        String liveDotsSrc = readSrc("android/java/ha/chi/mia/ui/widgets/LivenessDotsView.java");
+        check(spinSrc.contains("setOverlayPaused(") && liveDotsSrc.contains("setOverlayPaused(")
+                && chrome.contains("SpinRingDrawable.setOverlayPaused("),
+            "SpinRingDrawable and LivenessDotsView pause under blurred overlay drawer");
+        String blackboxSrc = readSrc("android/java/ha/chi/mia/ui/shell/ChaosBlackbox.java");
+        String metricsSrc = readSrc("android/java/ha/chi/mia/ui/shell/ChaosMetrics.java");
+        String stagesSrc = readSrc("android/java/ha/chi/mia/ui/shell/ChaosStressStages.java");
+        String destructSrc = readSrc("android/java/ha/chi/mia/ui/shell/ChaosDestructionStages.java");
+        check(blackboxSrc.contains("MappedByteBuffer") && blackboxSrc.contains("MAX_PSS_MB") && blackboxSrc.contains("ANR_HALT_MS"),
+            "ChaosBlackbox implements mmap WAL crash log and 250ms circuit breaker");
+        check(metricsSrc.contains("formatAiTicket") && metricsSrc.contains("GPU_DURATION"),
+            "ChaosMetrics captures full 10-stage FrameMetrics and generates AI scalpel ticket");
+        check(stagesSrc.contains("l1_stream_chaos") && destructSrc.contains("l7_byte_split_poison")
+                && destructSrc.contains("l8_multitouch_2mb_binder") && destructSrc.contains("l10_freeze_avalanche"),
+            "ChaosStressStages & ChaosDestructionStages cover L1-L4 and L7-L10 chaos scenarios");
     }
 }
