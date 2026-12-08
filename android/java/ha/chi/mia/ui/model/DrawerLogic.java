@@ -51,6 +51,41 @@ public final class DrawerLogic {
         return Collections.unmodifiableList(out);
     }
 
+    /** 侧栏精简分组（对齐 Web 13-nav-menus.js:410）：置顶 → 今天 / 昨天 / 更早（杂项按杂项桶保留）。 */
+    public static List<DrawerModels.SessionGroup> groupSidebarSessions(List<SessionSummary> sessions, long nowMs) {
+        if (sessions == null || sessions.isEmpty()) return List.of();
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(nowMs);
+        c.set(Calendar.HOUR_OF_DAY, 0);
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        long todayStart = c.getTimeInMillis();
+        c.add(Calendar.DAY_OF_MONTH, -1);
+        long yesterdayStart = c.getTimeInMillis();
+
+        List<SessionSummary> pins = new ArrayList<>();
+        List<SessionSummary> today = new ArrayList<>();
+        List<SessionSummary> yday = new ArrayList<>();
+        List<SessionSummary> older = new ArrayList<>();
+        List<SessionSummary> misc = new ArrayList<>();
+        for (SessionSummary s : sessions) {
+            if (s == null) continue;
+            if (s.pinned() > 0L) pins.add(s);
+            else if (s.misc()) misc.add(s);
+            else if (s.mtime() >= todayStart) today.add(s);
+            else if (s.mtime() >= yesterdayStart) yday.add(s);
+            else older.add(s);
+        }
+        List<DrawerModels.SessionGroup> out = new ArrayList<>();
+        if (!pins.isEmpty()) out.add(new DrawerModels.SessionGroup("pin", "置顶", pins));
+        if (!today.isEmpty()) out.add(new DrawerModels.SessionGroup("today", "今天", today));
+        if (!yday.isEmpty()) out.add(new DrawerModels.SessionGroup("yday", "昨天", yday));
+        if (!older.isEmpty()) out.add(new DrawerModels.SessionGroup("older", "更早", older));
+        if (!misc.isEmpty()) out.add(new DrawerModels.SessionGroup("misc", "杂项", misc));
+        return Collections.unmodifiableList(out);
+    }
+
     /** 计算本地日历的今天零点、7 天前零点、30 天前零点（对齐夏令时安全口径）。 */
     public static long[] localDayBoundaries(long nowMs) {
         Calendar c = Calendar.getInstance();

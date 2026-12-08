@@ -78,17 +78,62 @@ public final class DrawerCodec {
         return Collections.unmodifiableList(out);
     }
 
-    /** 归并 /api/session/:id/agents 的 spawn/done/resume 联络簿记录为子代理当前态列表。 */
+    /** 归并 /api/session/:id/agents 的 spawn/done/resume/msg/msg_ok/summary 联络簿记录。 */
     public static List<DrawerModels.AgentRecord> parseAgentsLedger(String json) {
         Map<String, Object> root = MiniJson.asObj(MiniJson.parse(json));
         List<Object> recs = MiniJson.asArr(root.get("records"));
         Map<String, MutableAgent> byId = new LinkedHashMap<>();
+        Map<String, MutableTrace> msgsByMid = new LinkedHashMap<>();
+        List<MutableTrace> orderedMsgs = new ArrayList<>();
+        Map<String, String> summaryByAgent = new LinkedHashMap<>();
+        String globalSummaryFile = "";
         for (Object o : recs) {
             Map<String, Object> r = MiniJson.asObj(o);
             String k = MiniJson.str(r, "k", "");
+            long at = MiniJson.numLong(r, "at", 0L);
+            if ("msg".equals(k)) {
+                String mid = MiniJson.str(r, "mid", "");
+                MutableTrace existing = !mid.isEmpty() ? msgsByMid.get(mid) : null;
+                String file = MiniJson.str(r, "file", "");
+                if (existing != null) {
+                    if (!file.isEmpty() && existing.file.isEmpty()) existing.file = file;
+                } else {
+                    MutableTrace tr = new MutableTrace(
+                        mid, k, MiniJson.str(r, "from", ""), MiniJson.str(r, "to", ""),
+                        MiniJson.str(r, "why", ""), file, at
+                    );
+                    if (!mid.isEmpty()) msgsByMid.put(mid, tr);
+                    orderedMsgs.add(tr);
+                }
+                continue;
+            }
+            if ("msg_ok".equals(k)) {
+                String mid = MiniJson.str(r, "mid", "");
+                MutableTrace tr = !mid.isEmpty() ? msgsByMid.get(mid) : null;
+                if (tr != null && !tr.acked) {
+                    tr.acked = true;
+                    tr.ok = MiniJson.bool(r, "ok", true);
+                    tr.err = MiniJson.str(r, "err", "");
+                }
+                continue;
+            }
+            if ("summary".equals(k)) {
+                String file = MiniJson.str(r, "file", "");
+                if (!file.isEmpty()) {
+                    List<Object> ids = MiniJson.asArr(r.get("ids"));
+                    if (ids.isEmpty()) {
+                        globalSummaryFile = file;
+                    } else {
+                        for (Object idObj : ids) {
+                            String aid = idObj == null ? "" : String.valueOf(idObj);
+                            if (!aid.isEmpty()) summaryByAgent.put(aid, file);
+                        }
+                    }
+                }
+                continue;
+            }
             String id = MiniJson.str(r, "id", "");
             if (id.isEmpty()) continue;
-            long at = MiniJson.numLong(r, "at", 0L);
             if ("spawn".equals(k)) {
                 MutableAgent a = byId.computeIfAbsent(id, x -> new MutableAgent(id));
                 if (a.tool.isEmpty()) a.tool = MiniJson.str(r, "tool", id);
@@ -125,10 +170,19 @@ public final class DrawerCodec {
         }
         List<DrawerModels.AgentRecord> out = new ArrayList<>(byId.size());
         for (MutableAgent a : byId.values()) {
+            List<DrawerModels.AgentTraceItem> trace = new ArrayList<>();
+            for (MutableTrace tr : orderedMsgs) {
+                if (a.id.equals(tr.from) || a.id.equals(tr.to)) {
+                    trace.add(new DrawerModels.AgentTraceItem(
+                        tr.mid, tr.kind, tr.from, tr.to, tr.why, tr.file, tr.ok, tr.err, tr.at
+                    ));
+                }
+            }
+            String sumFile = summaryByAgent.getOrDefault(a.id, globalSummaryFile);
             out.add(new DrawerModels.AgentRecord(
                 a.id, a.tool, a.name, a.parent, a.by, a.depth,
                 a.status.isEmpty() ? "done" : a.status,
-                a.at, a.runAt, a.endAt, a.steps, a.now, a.why, a.brief, a.report
+                a.at, a.runAt, a.endAt, a.steps, a.now, a.why, a.brief, a.report, trace, sumFile
             ));
         }
         return Collections.unmodifiableList(out);
@@ -192,6 +246,25 @@ public final class DrawerCodec {
 
         MutableAgent(String id) {
             this.id = id;
+        }
+    }
+
+    private static final class MutableTrace {
+        final String mid, kind, from, to, why;
+        String file;
+        final long at;
+        boolean ok = true;
+        boolean acked;
+        String err = "";
+
+        MutableTrace(String mid, String kind, String from, String to, String why, String file, long at) {
+            this.mid = mid;
+            this.kind = kind;
+            this.from = from;
+            this.to = to;
+            this.why = why;
+            this.file = file;
+            this.at = at;
         }
     }
 }

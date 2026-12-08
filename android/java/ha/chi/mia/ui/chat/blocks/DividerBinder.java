@@ -32,11 +32,11 @@ public final class DividerBinder implements BlockBinder<DividerBlock, FrameLayou
     @Override
     public FrameLayout createContentView(Context ctx) {
         FrameLayout wrap = new FrameLayout(ctx);
-        wrap.setPadding(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(10));
+        wrap.setPadding(theme.dp(13), theme.dp(12), theme.dp(13), theme.dp(12));
         wrap.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         View line = new View(ctx);
-        int h = Math.max(1, Math.round(theme.dpF(0.5f)));
+        int h = theme.borderPx(1f);
         wrap.addView(line, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, h));
         StyleState st = new StyleState();
@@ -51,9 +51,10 @@ public final class DividerBinder implements BlockBinder<DividerBlock, FrameLayou
         wrap.setTag(st);
         if (st.theme == theme) return;
         st.theme = theme;
+        wrap.setPadding(theme.dp(13), theme.dp(12), theme.dp(13), theme.dp(12));
         View line = wrap.getChildAt(0);
-        line.setBackgroundColor(theme.tokens.borderSubtle);
-        int h = Math.max(1, Math.round(theme.dpF(0.5f)));
+        line.setBackgroundColor(theme.tokens.rules.strokeColor(theme.tokens.borderSubtle, theme.tokens));
+        int h = theme.borderPx(1f);
         if (st.lastHeight != h) {
             st.lastHeight = h;
             ViewGroup.LayoutParams lp = line.getLayoutParams();
@@ -66,13 +67,7 @@ public final class DividerBinder implements BlockBinder<DividerBlock, FrameLayou
 
     @Override
     public void bindPayload(FrameLayout wrap, DividerBlock block, List<Object> payloads, BlockBindContext ctx) {
-        if (payloads != null && !payloads.isEmpty()) {
-            boolean selOnly = true;
-            for (Object p : payloads) {
-                if (!"sel".equals(p)) { selOnly = false; break; }
-            }
-            if (selOnly) return;
-        }
+        if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
         bind(wrap, block, ctx);
     }
 }

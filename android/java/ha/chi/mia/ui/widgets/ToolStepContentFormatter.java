@@ -1,0 +1,526 @@
+package ha.chi.mia.ui.widgets;
+
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.UnderlineSpan;
+import android.view.View;
+
+import ha.chi.mia.ui.model.ToolEntry;
+import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeTokens;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * ToolStepViewHelper 步骤内容、路径缩短、状态文案、动词与图标映射辅助类。
+ */
+public final class ToolStepContentFormatter {
+    private static final int JSON_HL_MAX_CHARS = 12000;
+    private static final int JSON_HL_MAX_TOKENS = 500;
+
+    private ToolStepContentFormatter() {}
+
+    static void bindExpandedBody(
+        ToolStepViewHelper.RowViews rv,
+        ToolEntry entry,
+        NativeTheme theme,
+        boolean isThink,
+        boolean themeChanged
+    ) {
+        if (isThink) {
+            ToolStepRichBodyHelper.clearRichSection(rv);
+            clearInput(rv);
+            if (rv.outTopDivider.getVisibility() != View.GONE) rv.outTopDivider.setVisibility(View.GONE);
+            if (rv.outLabel.getVisibility() != View.GONE) rv.outLabel.setVisibility(View.GONE);
+            String outStr = !entry.outputPreview().isEmpty() ? entry.outputPreview() : entry.summary();
+            if (!outStr.isEmpty()) {
+                if (!rv.outVisible) {
+                    rv.outVisible = true;
+                    rv.out.setVisibility(View.VISIBLE);
+                }
+                if (themeChanged || !outStr.equals(rv.lastOut)) {
+                    rv.lastOut = outStr;
+                    rv.out.setText(outStr);
+                }
+                if (themeChanged || !entry.kind().equals(rv.kind)) {
+                    rv.out.setTypeface(theme.uiTypeface);
+                    rv.kind = entry.kind();
+                }
+            } else {
+                clearOutput(rv);
+            }
+            return;
+        }
+
+        ToolStepRichBodyHelper.RichBindResult rich = ToolStepRichBodyHelper.bindRichSection(
+            rv, entry.name(), entry.inputPreview(), theme, themeChanged);
+        String inpStr = rich.remainingInput();
+
+        if (!inpStr.isEmpty()) {
+            if (rv.inpLabel.getVisibility() != View.VISIBLE) {
+                rv.inpLabel.setText(NativeTheme.t("参数"));
+                rv.inpLabel.setVisibility(View.VISIBLE);
+            }
+            if (!rv.inpVisible) {
+                rv.inpVisible = true;
+                rv.inp.setVisibility(View.VISIBLE);
+            }
+            if (themeChanged || !inpStr.equals(rv.lastInp)) {
+                rv.lastInp = inpStr;
+                rv.inp.setText(highlightJsonIfLooksJson(inpStr, theme));
+            }
+        } else {
+            clearInput(rv);
+        }
+
+        String outStr = entry.outputPreview();
+        boolean skipStepsOk = rich.hasSteps() && entry.isDone()
+            && "ok".equalsIgnoreCase(outStr == null ? "" : outStr.trim());
+        if (skipStepsOk) outStr = "";
+        if (!outStr.isEmpty()) {
+            if (rv.outLabel.getVisibility() != View.VISIBLE) {
+                rv.outLabel.setText(NativeTheme.t("结果"));
+                rv.outLabel.setVisibility(View.VISIBLE);
+            }
+            if (!rv.outVisible) {
+                rv.outVisible = true;
+                rv.out.setVisibility(View.VISIBLE);
+            }
+            if (themeChanged || !outStr.equals(rv.lastOut)) {
+                rv.lastOut = outStr;
+                rv.out.setText(formatToolOutput(outStr, theme));
+            }
+            if (themeChanged || !entry.kind().equals(rv.kind)) {
+                rv.out.setTypeface(theme.monoTypeface);
+                rv.kind = entry.kind();
+            }
+        } else {
+            clearOutput(rv);
+        }
+        int richSepVis = (rv.richVisible && (rv.inpVisible || rv.outVisible)) ? View.VISIBLE : View.GONE;
+        if (rv.richDivider.getVisibility() != richSepVis) rv.richDivider.setVisibility(richSepVis);
+        int sepVis = (rv.inpVisible && rv.outVisible) ? View.VISIBLE : View.GONE;
+        if (rv.outTopDivider.getVisibility() != sepVis) rv.outTopDivider.setVisibility(sepVis);
+    }
+
+    /** 工具输出着色：JSON 走 JSON 高亮；普通终端输出高亮退出码（绿/红）与绝对文件路径（蓝下划线）。 */
+    public static CharSequence formatToolOutput(String raw, NativeTheme theme) {
+        if (raw == null || raw.isEmpty() || theme == null) return raw == null ? "" : raw;
+        String trimmed = raw.trim();
+        if ((trimmed.startsWith("{") && trimmed.endsWith("}"))
+            || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+            return highlightJsonIfLooksJson(raw, theme);
+        }
+        SpannableStringBuilder sb = new SpannableStringBuilder(raw);
+        int len = raw.length();
+        int lineStart = 0;
+        while (lineStart < len) {
+            int nl = raw.indexOf('\n', lineStart);
+            int lineEnd = nl >= 0 ? nl : len;
+            String line = raw.substring(lineStart, lineEnd);
+            String t = line.trim();
+            if (t.startsWith("Command exited with code 0")) {
+                sb.setSpan(new ForegroundColorSpan(theme.okColor), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (t.startsWith("Command exited with code ") || t.startsWith("Error:") || t.startsWith("error:")) {
+                sb.setSpan(new ForegroundColorSpan(theme.errColor), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else {
+                int i = lineStart;
+                while (i < lineEnd) {
+                    if (raw.charAt(i) == '/' && (i == lineStart || Character.isWhitespace(raw.charAt(i - 1)))) {
+                        int j = i + 1;
+                        while (j < lineEnd && !Character.isWhitespace(raw.charAt(j))) j++;
+                        if (j - i >= 4 && raw.indexOf('/', i + 1) > i && raw.indexOf('/', i + 1) < j) {
+                            sb.setSpan(new ForegroundColorSpan(theme.tokens.toolColor), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            sb.setSpan(new UnderlineSpan(), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        }
+                        i = j;
+                    } else {
+                        i++;
+                    }
+                }
+            }
+            lineStart = lineEnd + 1;
+        }
+        return sb;
+    }
+
+    private static void clearOutput(ToolStepViewHelper.RowViews rv) {
+        if (rv.outLabel.getVisibility() != View.GONE) rv.outLabel.setVisibility(View.GONE);
+        if (rv.outVisible) {
+            rv.outVisible = false;
+            rv.out.setVisibility(View.GONE);
+        }
+        if (!rv.lastOut.isEmpty()) {
+            rv.lastOut = "";
+            rv.out.setText("");
+        }
+    }
+
+    private static void clearInput(ToolStepViewHelper.RowViews rv) {
+        if (rv.inpLabel.getVisibility() != View.GONE) rv.inpLabel.setVisibility(View.GONE);
+        if (rv.inpVisible) {
+            rv.inpVisible = false;
+            rv.inp.setVisibility(View.GONE);
+        }
+        if (!rv.lastInp.isEmpty()) {
+            rv.lastInp = "";
+            rv.inp.setText("");
+        }
+    }
+
+    private static boolean looksJson(String raw) {
+        if (raw == null) return false;
+        String s = raw.trim();
+        int len = s.length();
+        if (len < 2 || len > JSON_HL_MAX_CHARS) return false;
+        char first = s.charAt(0), last = s.charAt(len - 1);
+        return (first == '{' && last == '}') || (first == '[' && last == ']');
+    }
+
+    private static CharSequence highlightJsonIfLooksJson(String src, NativeTheme theme) {
+        if (!looksJson(src) || theme == null) return src;
+        SpannableStringBuilder sb = new SpannableStringBuilder(src);
+        int len = src.length();
+        int toks = 0;
+        int i = 0;
+        while (i < len && toks < JSON_HL_MAX_TOKENS) {
+            char c = src.charAt(i);
+            if (c == '"') {
+                int start = i++;
+                while (i < len) {
+                    char sc = src.charAt(i++);
+                    if (sc == '\\' && i < len) i++;
+                    else if (sc == '"') break;
+                }
+                int j = i;
+                while (j < len && Character.isWhitespace(src.charAt(j))) j++;
+                boolean isKey = j < len && src.charAt(j) == ':';
+                sb.setSpan(new ForegroundColorSpan(isKey ? theme.hlAttr : theme.hlString),
+                    start, i, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                toks++;
+                continue;
+            }
+            if (c == '{' || c == '}' || c == '[' || c == ']' || c == ',' || c == ':') {
+                sb.setSpan(new ForegroundColorSpan(theme.tokens.fg3Decor),
+                    i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                toks++;
+                i++;
+                continue;
+            }
+            if ((c == '-' && i + 1 < len && Character.isDigit(src.charAt(i + 1))) || Character.isDigit(c)) {
+                int start = i;
+                if (i == 0 || !isJsonWordChar(src.charAt(i - 1))) {
+                    i++;
+                    while (i < len) {
+                        char nc = src.charAt(i);
+                        if (Character.isDigit(nc) || nc == '.' || nc == 'e' || nc == 'E' || nc == '+' || nc == '-') {
+                            i++;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (i >= len || !isJsonWordChar(src.charAt(i))) {
+                        sb.setSpan(new ForegroundColorSpan(theme.hlNumber),
+                            start, i, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        toks++;
+                    }
+                    continue;
+                }
+            }
+            if (c == 't' || c == 'f' || c == 'n') {
+                String kw = c == 't' ? "true" : (c == 'f' ? "false" : "null");
+                int kwLen = kw.length();
+                if (i + kwLen <= len && src.regionMatches(i, kw, 0, kwLen)
+                    && (i == 0 || !isJsonWordChar(src.charAt(i - 1)))
+                    && (i + kwLen >= len || !isJsonWordChar(src.charAt(i + kwLen)))) {
+                    sb.setSpan(new ForegroundColorSpan(theme.hlKeyword),
+                        i, i + kwLen, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    toks++;
+                    i += kwLen;
+                    continue;
+                }
+            }
+            i++;
+        }
+        return sb;
+    }
+
+    private static boolean isJsonWordChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_';
+    }
+
+    public static String statusLabel(String status) {
+        if ("running".equals(status)) return NativeTheme.t("在跑");
+        if ("background".equals(status)) return "○ " + NativeTheme.t("后台运行");
+        if ("interrupted".equals(status)) return NativeTheme.t("中断");
+        if ("unknown".equals(status)) return NativeTheme.t("状态未知");
+        if ("stopped".equals(status)) return NativeTheme.t("已停止");
+        if ("error".equals(status) || "failed".equals(status)) return NativeTheme.t("失败");
+        if ("done".equals(status) || "completed".equals(status)) return NativeTheme.t("完成");
+        if ("cancelled".equals(status)) return NativeTheme.t("已取消");
+        return "";
+    }
+
+    public static int statusColor(String status, NativeTheme theme) {
+        if ("running".equals(status) || "background".equals(status)) {
+            return theme.tokens.rules.runningStatusInk(theme.tokens);
+        }
+        if ("unknown".equals(status)) return theme.warnColor;
+        if ("interrupted".equals(status) || "stopped".equals(status)
+            || "error".equals(status) || "failed".equals(status)) {
+            return theme.errColor;
+        }
+        if ("done".equals(status) || "completed".equals(status)) return theme.okColor;
+        return theme.fgMuted;
+    }
+
+    /** 剥离 cwd（兼容 /data/user/0/ <-> /data/data/ 软链别名）与 home 前缀，尽量保留可读文件名。 */
+    public static String shortToolArg(String raw, String cwd) {
+        if (raw == null || raw.isEmpty()) return "";
+        String s = raw.trim();
+        if (!s.startsWith("/")) return s;
+        String cleanCwd = trimTrailingSlashes(cwd);
+        if (!cleanCwd.isEmpty()) {
+            List<String> roots = new ArrayList<>(2);
+            addPathWithAlias(roots, cleanCwd);
+            for (String r : roots) {
+                if (s.equals(r)) return ".";
+                if (s.startsWith(r + "/")) return s.substring(r.length() + 1);
+                if (s.startsWith(r + ":")) return s.substring(r.length());
+            }
+            if (cleanCwd.endsWith("/workspace")) {
+                String home = cleanCwd.substring(0, cleanCwd.length() - "/workspace".length());
+                if (!home.isEmpty() && !"/".equals(home)) {
+                    List<String> homes = new ArrayList<>(2);
+                    addPathWithAlias(homes, home);
+                    for (String h : homes) {
+                        if (s.startsWith(h + "/")) return "~/" + s.substring(h.length() + 1);
+                    }
+                }
+            }
+        }
+        return s;
+    }
+
+    /** 路径中间省略，尽量保留末尾文件名完整。 */
+    public static String middleTruncatePath(String s, int maxLen) {
+        if (s == null || s.isEmpty()) return "";
+        if (maxLen <= 8 || s.length() <= maxLen) return s;
+        int slash = s.lastIndexOf('/');
+        String tail;
+        if (slash > 0 && s.length() - slash <= maxLen - 4) {
+            tail = s.substring(slash);
+        } else {
+            int keepTail = Math.max(8, maxLen / 2);
+            tail = s.substring(Math.max(0, s.length() - keepTail));
+        }
+        int headLen = Math.max(3, maxLen - tail.length() - 1);
+        if (headLen >= s.length()) return s;
+        return s.substring(0, headLen) + "…" + tail;
+    }
+
+    public static boolean isPathLikeArg(ToolEntry entry) {
+        if (entry == null || entry.isThinking()) return false;
+        String cat = entry.category();
+        return "read".equals(cat) || "edit".equals(cat);
+    }
+
+    public static boolean isImageToolEntry(ToolEntry entry) {
+        if (entry == null || !"read".equals(entry.category())) return false;
+        return hasImageExtension(entry.targetPath())
+            || hasImageExtension(entry.inputPreview())
+            || hasImageExtension(entry.summary());
+    }
+
+    /** 文件类工具（read/edit/write）解析可点击跳转路径，非文件工具或无路径时返回空串。 */
+    public static String resolveJumpPath(ToolEntry entry, String cwd) {
+        if (entry == null || entry.isThinking()) return "";
+        String cat = entry.category();
+        if (!"read".equals(cat) && !"edit".equals(cat)) return "";
+        String candidate = entry.targetPath();
+        if (candidate.isEmpty()) return "";
+        // 剥离末尾行号后缀 :10-20
+        int colon = candidate.lastIndexOf(':');
+        if (colon > 0) {
+            String after = candidate.substring(colon + 1);
+            if (after.matches("\\d+(?:-\\d*)?")) {
+                candidate = candidate.substring(0, colon);
+            }
+        }
+        if (candidate.isEmpty() || candidate.contains(" → ") || candidate.endsWith("…")) return "";
+        if (candidate.startsWith("/")) return candidate;
+        if (candidate.startsWith("~/")) {
+            String cleanCwd = trimTrailingSlashes(cwd);
+            if (cleanCwd.endsWith("/workspace")) {
+                String home = cleanCwd.substring(0, cleanCwd.length() - "/workspace".length());
+                return home + "/" + candidate.substring(2);
+            }
+            return "";
+        }
+        if (!candidate.contains("/") && !candidate.contains(".")) return "";
+        if (candidate.contains(" ")) return "";
+        String cleanCwd = trimTrailingSlashes(cwd);
+        return cleanCwd.isEmpty() ? "" : (cleanCwd + "/" + candidate);
+    }
+
+    public static CharSequence formatStepHead(ToolEntry entry, NativeTheme theme, String cwd) {
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        if (entry.isThinking()) {
+            String title = NativeTheme.t("思考过程");
+            sb.append(title);
+            int thinkInk = theme.tokens.rules.standaloneThinkTitleInk(theme.tokens, theme.dark);
+            sb.setSpan(new ForegroundColorSpan(thinkInk), 0, title.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (!entry.summary().isEmpty()) {
+                int s = sb.length();
+                sb.append(" ").append(entry.summary());
+                sb.setSpan(new ForegroundColorSpan(ThemeTokens.withAlpha(theme.tokens.fg3Decor, 179)),
+                    s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new RelativeSizeSpan(11f / 12f),
+                    s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            return sb;
+        }
+        String verb = toolVerb(entry.name());
+        sb.append(verb);
+        int verbColor = entry.isError() ? theme.errColor : theme.tokens.toolColor;
+        sb.setSpan(new ForegroundColorSpan(verbColor), 0, verb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        String rawArg = !entry.summary().isEmpty() ? entry.summary() : firstLine(entry.inputPreview());
+        rawArg = ToolStepRichBodyHelper.summarizeStepsFallback(entry.name(), rawArg, entry.inputPreview());
+        String arg = shortToolArg(rawArg, cwd);
+        if (isPathLikeArg(entry) && arg.length() > 72) {
+            arg = middleTruncatePath(arg, 72);
+        }
+        if (!arg.isEmpty()) {
+            int s = sb.length();
+            sb.append(" ").append(arg);
+            sb.setSpan(new ForegroundColorSpan(theme.tokens.fg3Decor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return sb;
+    }
+
+    private static String firstLine(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        int nl = raw.indexOf('\n');
+        return (nl >= 0 ? raw.substring(0, nl) : raw).trim();
+    }
+
+    private static String trimTrailingSlashes(String p) {
+        if (p == null) return "";
+        String s = p.trim();
+        while (s.length() > 1 && s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    private static void addPathWithAlias(List<String> out, String clean) {
+        if (clean.isEmpty()) return;
+        out.add(clean);
+        if (clean.startsWith("/data/user/0/")) {
+            out.add("/data/data/" + clean.substring("/data/user/0/".length()));
+        } else if (clean.startsWith("/data/data/")) {
+            out.add("/data/user/0/" + clean.substring("/data/data/".length()));
+        }
+    }
+
+    private static String normalizeToolKey(String name) {
+        if (name == null) return "";
+        String s = name.trim();
+        if (s.regionMatches(true, 0, "run ", 0, 4)) s = s.substring(4).trim();
+        int paren = s.lastIndexOf(" (");
+        if (paren > 0 && s.endsWith(")")) s = s.substring(0, paren).trim();
+        return s.toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean hasImageExtension(String inputPreview) {
+        if (inputPreview == null || inputPreview.isEmpty()) return false;
+        String s = inputPreview.toLowerCase(Locale.ROOT);
+        return s.contains(".png") || s.contains(".jpg") || s.contains(".jpeg")
+            || s.contains(".gif") || s.contains(".webp") || s.contains(".bmp")
+            || s.contains(".avif") || s.contains(".heic");
+    }
+
+    public static String toolVerb(String name) {
+        if (name == null || name.isEmpty()) return NativeTheme.t("执行");
+        String n = normalizeToolKey(name);
+        switch (n) {
+            case "read_file": case "view_file": case "read": case "notebookread":
+                return NativeTheme.t("读取");
+            case "write_file": case "write_to_file": case "write":
+                return NativeTheme.t("写入");
+            case "edit_file": case "replace_file_content": case "multi_replace_file_content":
+            case "edit": case "multiedit": case "notebookedit":
+                return NativeTheme.t("修改");
+            case "run_command": case "bash": case "run_shell": case "powershell":
+                return NativeTheme.t("运行");
+            case "grep_search": case "grep":
+                return NativeTheme.t("搜索");
+            case "find_by_name": case "glob":
+                return NativeTheme.t("查找");
+            case "list_dir": case "ls":
+                return NativeTheme.t("列目录");
+            case "search_web": case "websearch":
+                return NativeTheme.t("搜网页");
+            case "read_url_content": case "webfetch":
+                return NativeTheme.t("读网页");
+            case "invoke_subagent": case "agent": case "task":
+                return NativeTheme.t("委派");
+            case "run_workflow":
+                return NativeTheme.t("工作流");
+            case "send_message":
+                return NativeTheme.t("发消息");
+            case "ask_question": case "askuserquestion":
+                return NativeTheme.t("询问");
+            case "update_steps":
+                return NativeTheme.t("更新步骤");
+            case "todowrite": case "todoread":
+                return NativeTheme.t("更新待办");
+            case "manage_task":
+                return NativeTheme.t("管理任务");
+            case "schedule":
+                return NativeTheme.t("定时");
+            default:
+                break;
+        }
+        if (n.contains("fetch") || n.equals("read_url_content")) return NativeTheme.t("读网页");
+        if (n.contains("web") || n.contains("url")) return NativeTheme.t("搜网页");
+        if (n.contains("read") || n.contains("view")) return NativeTheme.t("读取");
+        if (n.contains("write")) return NativeTheme.t("写入");
+        if (n.contains("edit") || n.contains("replace")) return NativeTheme.t("修改");
+        if (n.contains("bash") || n.contains("command") || n.contains("shell")) return NativeTheme.t("运行");
+        if (n.contains("grep") || n.contains("find") || n.contains("list")) return NativeTheme.t("查找");
+        if (n.contains("workflow")) return NativeTheme.t("工作流");
+        if (n.contains("agent")) return NativeTheme.t("委派");
+        if (n.contains("message")) return NativeTheme.t("发消息");
+        if (n.contains("todo")) return NativeTheme.t("更新待办");
+        if (n.contains("step")) return NativeTheme.t("更新步骤");
+        if (n.contains("schedule")) return NativeTheme.t("定时");
+        if (n.contains("ask")) return NativeTheme.t("询问");
+        return name;
+    }
+
+    public static String toolIconName(String name, String inputPreview) {
+        if (name == null || name.isEmpty()) return "ic_tool_shell";
+        String n = normalizeToolKey(name);
+        if (n.contains("web") || n.contains("url") || n.contains("fetch")) return "ic_tool_web";
+        if (n.contains("image") || n.contains("img")) return "ic_tool_img";
+        if (n.contains("read") || n.contains("view")) {
+            return hasImageExtension(inputPreview) ? "ic_tool_img" : "ic_tool_read";
+        }
+        if (n.contains("edit") || n.contains("write") || n.contains("replace")) return "ic_tool_edit";
+        if (n.equals("ls") || n.contains("grep") || n.contains("find") || n.contains("glob") || n.contains("list_dir")) {
+            return "ic_tool_search";
+        }
+        if (n.contains("todo") || n.contains("step") || n.equals("manage_task")
+            || n.equals("taskcreate") || n.equals("taskupdate") || n.equals("tasklist") || n.equals("taskget")) {
+            return "ic_tool_list";
+        }
+        if (n.contains("agent") || n.contains("workflow") || n.equals("task")) return "ic_tool_agent";
+        if (n.contains("message") || n.contains("msg")) return "ic_tool_msg";
+        if (n.contains("schedule") || n.contains("cron") || n.contains("timer")) return "ic_tool_clock";
+        if (n.contains("ask")) return "ic_tool_ask";
+        return "ic_tool_shell";
+    }
+}

@@ -10,6 +10,9 @@ import ha.chi.mia.NativeHostBridge;
  * 5 套 Web 同步外观（拾色/原生/求索/逐月/构成）+ 兼容 Preset 令牌与字体缓存门面。
  */
 public final class NativeTheme {
+    public static final float UI_SIZE_ADJUST = 0.93f;
+    public static final float SERIF_SIZE_ADJUST = 0.96f;
+
     public enum Preset { PAPER, MONET, MINIMAL }
 
     public final ThemeTokens tokens;
@@ -75,6 +78,10 @@ public final class NativeTheme {
     public final int hlAdd;
     public final int hlDel;
 
+    public final Typeface uiTypeface;
+    public final Typeface uiBoldTypeface;
+    public final Typeface readTypeface;
+    public final Typeface readBoldTypeface;
     public final Typeface bodyTypeface;
     public final Typeface bodyBoldTypeface;
     public final Typeface monoTypeface;
@@ -96,8 +103,12 @@ public final class NativeTheme {
         this.lineSpacingMultiplier = NativeFontLoader.LINE_SPACING_MULTIPLIER;
         this.bodySp = NativeFontLoader.bodySpForFs(fs);
         this.webSkin = webSkin;
-        this.bodyTypeface = NativeFontLoader.bodyTypeface(ctx, tokens.useSerif);
-        this.bodyBoldTypeface = NativeFontLoader.bodyBoldTypeface(ctx, tokens.useSerif);
+        this.uiTypeface = NativeFontLoader.bodyTypeface(ctx, false);
+        this.uiBoldTypeface = NativeFontLoader.bodyBoldTypeface(ctx, false);
+        this.readTypeface = NativeFontLoader.bodyTypeface(ctx, tokens.useSerif);
+        this.readBoldTypeface = NativeFontLoader.bodyBoldTypeface(ctx, tokens.useSerif);
+        this.bodyTypeface = this.readTypeface;
+        this.bodyBoldTypeface = this.readBoldTypeface;
         this.monoTypeface = NativeFontLoader.monoTypeface(ctx);
 
         this.bg = tokens.bg;
@@ -167,18 +178,30 @@ public final class NativeTheme {
         String wallHex = NativeHostBridge.wallColor(ctx);
         float scale = ThemePrefs.fontScaleForKey(p.fs);
         boolean serif = ThemePrefs.useSerifForKey(p.readfont);
+        String userAccentLight = ThemePrefs.readAccentOverride(ctx, false);
+        String userAccentDark = ThemePrefs.readAccentOverride(ctx, true);
+        String userAccent = dark ? userAccentDark : userAccentLight;
+        String gcPalLight = ThemePrefs.readGcPalLight(ctx);
         ThemeTokens t;
         if (ThemePrefs.SKIN_SHISE.equals(p.skin)) {
-            ThemeTokens lightT = OklchMonet.shiseScheme(wallHex, false, scale, serif);
-            ThemeTokens darkT = OklchMonet.shiseScheme(wallHex, true, scale, serif);
+            String lightSeed = !userAccentLight.isEmpty() ? userAccentLight : wallHex;
+            String darkSeed = !userAccentDark.isEmpty() ? userAccentDark : wallHex;
+            ThemeTokens lightT = OklchMonet.shiseScheme(lightSeed, false, scale, serif);
+            ThemeTokens darkT = OklchMonet.shiseScheme(darkSeed, true, scale, serif);
             ThemePrefs.syncShisePalettes(ctx,
                 OklchMonet.pal8CommaString(lightT), OklchMonet.pal8CommaString(darkT));
-            ThemePrefs.syncAccentPrefs(ctx,
+            ThemePrefs.syncShiseAccentPrefs(ctx,
                 ThemeTokens.toLowerHex(lightT.accent), ThemeTokens.toLowerHex(darkT.accent));
             t = dark ? darkT : lightT;
         } else {
-            ThemePrefs.syncAccentPrefs(ctx, "", "");
-            t = ThemePalettes.forWebSkin(p.skin, wallHex, dark, scale, serif);
+            ThemeTokens base = ThemePalettes.forWebSkin(p.skin, wallHex, dark, scale, serif);
+            if (ThemePrefs.SKIN_GOUCHENG.equals(p.skin) && !dark && !gcPalLight.isEmpty()) {
+                t = AccentAdjuster.applyGcPalLight(base, gcPalLight, userAccent);
+            } else if (!userAccent.isEmpty()) {
+                t = AccentAdjuster.applyCustomAccent(base, p.skin, dark, userAccent);
+            } else {
+                t = base;
+            }
         }
         Preset compat = switch (p.skin) {
             case ThemePrefs.SKIN_NATIVE -> Preset.PAPER;
@@ -220,6 +243,16 @@ public final class NativeTheme {
 
     public int dp(float v) { return Math.round(v * density); }
     public float dpF(float v) { return v * density; }
+    /** 对齐 Chromium BorderPainter：CSS 1px 边框按 floor(cssPx * density) 贴齐物理像素，防止 1.5x/2.5x/2.75x 向上取整显粗。 */
+    public int borderPx(float cssPx) {
+        return cssPx <= 0f ? 0 : Math.max(1, (int) Math.floor(cssPx * density));
+    }
+    public float uiSp(float cssPx) { return cssPx * UI_SIZE_ADJUST; }
+    public float readSp(float cssPx) { return cssPx * (useSerif ? SERIF_SIZE_ADJUST : UI_SIZE_ADJUST); }
+    public static float computeUiSp(float cssPx) { return cssPx * UI_SIZE_ADJUST; }
+    public static float computeReadSp(float cssPx, boolean useSerif) {
+        return cssPx * (useSerif ? SERIF_SIZE_ADJUST : UI_SIZE_ADJUST);
+    }
 
     public int colorForToken(String cls) {
         if (cls == null || cls.isEmpty()) return fg;

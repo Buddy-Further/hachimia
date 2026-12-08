@@ -32,4 +32,8 @@ public interface ComposerCallbacks {
     void onQuerySlashCommands(Consumer<List<ComposerModels.SlashCommandItem>> onLoaded);
     void onQueryFiles(String dir, String query, Consumer<ComposerCodec.FilesPage> onLoaded);
     void onOpenQuotaHint();
+    default void onNewSession() {}
+    default void onOpenCapabilities() {}
+    default void onPreviewAttachment(ComposerModels.AttachmentItem att) {}
+    default void onTakeScreenshotDelayed(int delaySec) {}
 }

@@ -2,9 +2,7 @@ package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.graphics.Color;
-import android.view.Gravity;
-import android.view.View;
+import android.content.res.Configuration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -13,59 +11,54 @@ import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemePrefs;
 
 /**
- * P2 响应式双栏纯原生工作台宿主（0 WebView）：
- * - 大平板横屏（宽度 >= 840dp）：左侧常驻可折叠 300dp 原生会话抽屉 + 1dp 分割线 + 右侧聊天与原生输入区；
- * - 窄屏 / 竖屏分屏（< 840dp）：全宽聊天输入区 + 左侧滑出抽屉遮罩；
- * - 接入 NativeKeyboardHelper（API >= 30 SOFT_INPUT_ADJUST_NOTHING + WindowInsetsAnimation 144Hz 顺滑顶起）。
+ * P2 响应式双栏纯原生工作台宿主（0 WebView，≤ 330 行；容器/分隔条/遮罩接线拆入 NativeWorkspaceDrawerHost）：
+ * - 大平板横屏（>= 840dp）：左侧常驻可拖拽调宽抽屉 + 唯一边线分割条；
+ * - 窄屏 / 自由浮窗（< 840dp）：onMeasure 前置尺寸同步 + 延后 reparent，杜绝小窗白屏；
+ * - 浮层抽屉开启时在 API 31+ 对 mainRow 启用零动画柔和模糊。
  */
 public final class NativeWorkspaceShell extends FrameLayout {
     private static final int WIDE_BREAKPOINT_DP = 840;
-    private static final int DRAWER_WIDTH_DP = 304;
+    private static final int MIN_CHAT_DP = 340;
 
     private final Activity act;
     private NativeTheme theme;
 
     private final LinearLayout mainRow;
-    private final FrameLayout dockedDrawerSlot;
-    private final View drawerDivider;
+    private final NativeWorkspaceDrawerHost drawerHost;
     private final LinearLayout chatColumn;
     private final NativeChatView chatView;
     private final ComposerView composerView;
     private final SessionDrawerView drawerView;
-    private final FrameLayout overlayLayer;
-    private final View scrimView;
-    private final FrameLayout overlayDrawerSlot;
     private final NativeWorkspaceController controller;
 
     private boolean wideMode;
     private boolean dockedDrawerOpen = true;
     private boolean overlayDrawerOpen;
+    private boolean inMeasure;
+    private boolean destroyed;
+    private int drawerWidthDp;
     private int sysL, sysT, sysR, sysB;
 
     public NativeWorkspaceShell(Activity act) {
         super(act);
         this.act = act;
         this.theme = NativeTheme.defaultTheme(act);
+        this.drawerWidthDp = ShellLayoutHelper.resolveInitialDrawerWidthDp(act, theme);
 
         mainRow = new LinearLayout(act);
         mainRow.setOrientation(LinearLayout.HORIZONTAL);
         addView(mainRow, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        dockedDrawerSlot = new FrameLayout(act);
-        mainRow.addView(dockedDrawerSlot, new LinearLayout.LayoutParams(
-            theme.dp(DRAWER_WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT));
-
-        drawerDivider = new View(act);
-        mainRow.addView(drawerDivider, new LinearLayout.LayoutParams(
-            Math.max(1, theme.dp(1)), ViewGroup.LayoutParams.MATCH_PARENT));
+        drawerHost = new NativeWorkspaceDrawerHost(act, theme, drawerWidthDp);
+        drawerHost.attachDockedChrome(mainRow, theme, drawerWidthDp);
 
         chatColumn = new LinearLayout(act);
         chatColumn.setOrientation(LinearLayout.VERTICAL);
         mainRow.addView(chatColumn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        // 延迟持有 controller 回调（先装配视图树，再挂 controller）
         final NativeWorkspaceController[] ctrlRef = new NativeWorkspaceController[1];
 
         chatView = new NativeChatView(act, this::toggleDrawer);
@@ -76,22 +69,24 @@ public final class NativeWorkspaceShell extends FrameLayout {
         chatColumn.addView(composerView, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        drawerView = new SessionDrawerView(act, theme, NativeHostBridge.appLabel(), new DrawerDelegateProxy(ctrlRef));
+        drawerView = new SessionDrawerView(act, theme, NativeHostBridge.appLabel(), ShellLayoutHelper.drawerProxy(ctrlRef));
         drawerView.setChromeActions(this::toggleDrawer, chatView::openThemeDialog);
 
-        overlayLayer = new FrameLayout(act);
-        overlayLayer.setVisibility(GONE);
-        addView(overlayLayer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-
-        scrimView = new View(act);
-        scrimView.setBackgroundColor(Color.argb(120, 0, 0, 0));
-        scrimView.setOnClickListener(v -> closeOverlayDrawer());
-        overlayLayer.addView(scrimView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-
-        overlayDrawerSlot = new FrameLayout(act);
-        overlayDrawerSlot.setElevation(theme.dpF(8));
-        LayoutParams olp = new LayoutParams(theme.dp(DRAWER_WIDTH_DP), LayoutParams.MATCH_PARENT, Gravity.START);
-        overlayLayer.addView(overlayDrawerSlot, olp);
+        drawerHost.attachOverlays(this, act, theme, this::closeOverlayDrawer, new NativeWorkspaceDrawerHost.SplitterHost() {
+            @Override public boolean isWideAndDockedOpen() { return wideMode && dockedDrawerOpen; }
+            @Override public NativeTheme theme() { return theme; }
+            @Override public int drawerWidthDp() { return drawerWidthDp; }
+            @Override public void onDoubleTapResetWidth() {
+                drawerWidthDp = ThemePrefs.DEFAULT_DRAWER_W_DP;
+                ThemePrefs.saveDrawerWidthDp(act, drawerWidthDp);
+                applyDrawerWidthLayout(true);
+            }
+            @Override public void onDragDrawerWidth(int candidateDp) {
+                drawerWidthDp = clampDrawerDpForContainer(candidateDp);
+                applyDrawerWidthLayout(true);
+            }
+            @Override public void onCommitDrawerWidth() { ThemePrefs.saveDrawerWidthDp(act, drawerWidthDp); }
+        });
 
         controller = new NativeWorkspaceController(act, drawerView, chatView, composerView, this::closeOverlayDrawer);
         ctrlRef[0] = controller;
@@ -104,31 +99,60 @@ public final class NativeWorkspaceShell extends FrameLayout {
                 composerView.applyTheme(nextTheme);
             }
             @Override public void onBlockAction(String action, String blockId, String payload) {
-                handleBlockActionViaController(action, blockId, payload);
+                controller.onBlockActionFromShell(action, blockId, payload);
             }
             @Override public ha.chi.mia.ui.model.LiveStatusModels.PendingPermInfo getPendingPerm(String permId) {
-                return findPermViaController(permId);
+                return controller.findPendingPermPublic(permId);
             }
-            @Override public void onNewChat() {
-                controller.onSwitchToNewChat();
-            }
+            @Override public void onNewChat() { controller.onSwitchToNewChat(); }
             @Override public ha.chi.mia.ui.model.ComposerModels.QuotaBrief getQuotaBrief() {
                 return controller.quotaBrief();
             }
         });
 
-        updateLayoutForWidth(act.getResources().getDisplayMetrics().widthPixels);
+        int initW = act.getResources().getDisplayMetrics().widthPixels;
+        wideMode = ShellLayoutHelper.isWideWindowPx(initW, theme.dp(WIDE_BREAKPOINT_DP));
+        syncDrawerPlacement();
         NativeKeyboardHelper.attach(act, this, this::onSystemInsets);
         controller.boot();
+    }
+
+    private int clampDrawerDpForContainer(int candidateDp) {
+        int totalPx = getWidth() > 0 ? getWidth() : act.getResources().getDisplayMetrics().widthPixels;
+        return ShellLayoutHelper.clampDrawerDp(totalPx, theme.density, MIN_CHAT_DP, candidateDp);
+    }
+
+    private void applyDrawerWidthLayout(boolean requestLayoutOnChange) {
+        int totalPx = getWidth() > 0 ? getWidth() : act.getResources().getDisplayMetrics().widthPixels;
+        applyDrawerWidthsForWidth(totalPx, requestLayoutOnChange);
+    }
+
+    private void applyDrawerWidthsForWidth(int totalPx, boolean requestLayoutOnChange) {
+        int dockedW = ShellLayoutHelper.dockedDrawerWidthPx(
+            totalPx, theme.dp(ThemePrefs.MIN_DRAWER_W_DP), theme.dp(MIN_CHAT_DP),
+            theme.dp(ThemePrefs.MAX_DRAWER_W_DP), theme.dp(drawerWidthDp));
+        if (drawerHost.dockedDrawerSlot.getLayoutParams() instanceof LinearLayout.LayoutParams dlp && dlp.width != dockedW) {
+            dlp.width = dockedW;
+            if (requestLayoutOnChange) drawerHost.dockedDrawerSlot.setLayoutParams(dlp);
+        }
+        int overlayW = ShellLayoutHelper.drawerWidthPx(totalPx, theme.density, theme.dp(drawerWidthDp));
+        if (drawerHost.overlayDrawerSlot.getLayoutParams() instanceof LayoutParams olp && olp.width != overlayW) {
+            olp.width = overlayW;
+            if (requestLayoutOnChange) drawerHost.overlayDrawerSlot.setLayoutParams(olp);
+        }
+        if (drawerHost.splitterHandle.getLayoutParams() instanceof LayoutParams slp) {
+            int startMargin = Math.max(0, dockedW - theme.dp(NativeWorkspaceDrawerHost.SPLIT_HIT_DP / 2f));
+            if (slp.getMarginStart() != startMargin) {
+                slp.setMarginStart(startMargin);
+                if (requestLayoutOnChange) drawerHost.splitterHandle.setLayoutParams(slp);
+            }
+        }
     }
 
     private void onSystemInsets(int l, int t, int r, int b) {
         int nl = Math.max(0, l), nt = Math.max(0, t), nr = Math.max(0, r), nb = Math.max(0, b);
         if (nl == sysL && nt == sysT && nr == sysR && nb == sysB) return;
-        sysL = nl;
-        sysT = nt;
-        sysR = nr;
-        sysB = nb;
+        sysL = nl; sysT = nt; sysR = nr; sysB = nb;
         dispatchSplitInsets();
     }
 
@@ -136,46 +160,87 @@ public final class NativeWorkspaceShell extends FrameLayout {
         boolean dockedVisible = wideMode && dockedDrawerOpen;
         int chatLeft = dockedVisible ? 0 : sysL;
         drawerView.applySystemInsets(sysL, sysT, 0, sysB);
-        chatView.applySystemInsets(chatLeft, sysT, sysR, 0);
+        chatView.applySystemInsets(chatLeft, sysT, sysR, 0, inMeasure);
         composerView.applySystemInsets(chatLeft, sysR, sysB);
     }
 
-    private void handleBlockActionViaController(String action, String blockId, String payload) {
-        controller.onBlockActionFromShell(action, blockId, payload);
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        inMeasure = true;
+        try {
+            int mode = MeasureSpec.getMode(widthMeasureSpec);
+            int size = MeasureSpec.getSize(widthMeasureSpec);
+            if (mode != MeasureSpec.UNSPECIFIED && size > 0) {
+                preMeasureForWidth(size);
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        } finally {
+            inMeasure = false;
+        }
     }
 
-    private ha.chi.mia.ui.model.LiveStatusModels.PendingPermInfo findPermViaController(String permId) {
-        return controller.findPendingPermPublic(permId);
+    private void preMeasureForWidth(int widthPx) {
+        boolean nextWide = ShellLayoutHelper.isWideWindowPx(widthPx, theme.dp(WIDE_BREAKPOINT_DP));
+        boolean wideChanged = nextWide != wideMode;
+        wideMode = nextWide;
+        if (wideMode && overlayDrawerOpen) {
+            overlayDrawerOpen = false;
+            ShellLayoutHelper.applyDrawerBlur(mainRow, false, 0f);
+        }
+        boolean dockedVisible = wideMode && dockedDrawerOpen;
+        drawerHost.updateVisibility(dockedVisible, !wideMode && overlayDrawerOpen, theme);
+        applyDrawerWidthsForWidth(widthPx, false);
+        NativeChatChrome.setDockedForHost(chatView, dockedVisible);
+        int chatLeft = dockedVisible ? 0 : sysL;
+        chatView.applySystemInsets(chatLeft, sysT, sysR, 0, true);
+        if (wideChanged || drawerHost.needsDrawerReparent(drawerView, wideMode, dockedDrawerOpen, overlayDrawerOpen)) {
+            schedulePlacementSync();
+        }
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (w > 0 && w != oldw) updateLayoutForWidth(w);
+        if (w > 0 && w != oldw) schedulePlacementSync();
+    }
+
+    @Override
+    protected void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        onHostConfigChanged();
     }
 
     public void onHostResume() {
+        onHostConfigChanged();
         controller.onHostResume();
     }
 
     public void onHostConfigChanged() {
-        updateLayoutForWidth(getWidth() > 0 ? getWidth() : act.getResources().getDisplayMetrics().widthPixels);
+        int w = getWidth() > 0 ? getWidth() : act.getResources().getDisplayMetrics().widthPixels;
+        if (w > 0) {
+            wideMode = ShellLayoutHelper.isWideWindowPx(w, theme.dp(WIDE_BREAKPOINT_DP));
+            if (wideMode && overlayDrawerOpen) {
+                overlayDrawerOpen = false;
+                ShellLayoutHelper.applyDrawerBlur(mainRow, false, 0f);
+            }
+            applyDrawerWidthsForWidth(w, true);
+            schedulePlacementSync();
+        }
+        requestApplyInsets();
+        requestLayout();
     }
 
-    public boolean onActivityResult(int req, int res, Intent data) {
-        return controller.onActivityResult(req, res, data);
-    }
+    public boolean onActivityResult(int req, int res, Intent data) { return controller.onActivityResult(req, res, data); }
 
     public boolean onBackPressed() {
         if (composerView.dismissOverlaysIfOpen()) return true;
-        if (!wideMode && overlayDrawerOpen) {
-            closeOverlayDrawer();
-            return true;
-        }
+        if (!wideMode && overlayDrawerOpen) { closeOverlayDrawer(); return true; }
         return false;
     }
 
     public void destroy() {
+        destroyed = true;
+        ShellLayoutHelper.applyDrawerBlur(mainRow, false, 0f);
         controller.destroy();
         composerView.destroy();
         drawerView.destroy();
@@ -186,9 +251,10 @@ public final class NativeWorkspaceShell extends FrameLayout {
         if (wideMode) {
             dockedDrawerOpen = !dockedDrawerOpen;
             syncDrawerPlacement();
+        } else if (overlayDrawerOpen) {
+            closeOverlayDrawer();
         } else {
-            if (overlayDrawerOpen) closeOverlayDrawer();
-            else openOverlayDrawer();
+            openOverlayDrawer();
         }
     }
 
@@ -196,76 +262,38 @@ public final class NativeWorkspaceShell extends FrameLayout {
         if (wideMode) return;
         overlayDrawerOpen = true;
         syncDrawerPlacement();
+        ShellLayoutHelper.applyDrawerBlur(mainRow, true, theme.dpF(2.5f));
     }
 
     private void closeOverlayDrawer() {
-        if (!overlayDrawerOpen) return;
+        if (!overlayDrawerOpen && drawerView.getParent() != drawerHost.overlayDrawerSlot) return;
         overlayDrawerOpen = false;
+        ShellLayoutHelper.applyDrawerBlur(mainRow, false, 0f);
         syncDrawerPlacement();
     }
 
-    private void updateLayoutForWidth(int widthPx) {
-        float dpWidth = widthPx / Math.max(1f, theme.density);
-        boolean nextWide = dpWidth >= WIDE_BREAKPOINT_DP;
-        if (nextWide != wideMode || drawerView.getParent() == null) {
-            wideMode = nextWide;
-            if (wideMode) overlayDrawerOpen = false;
-            syncDrawerPlacement();
-        }
+    private void schedulePlacementSync() {
+        drawerHost.schedulePlacementSync(this, destroyed, () -> {
+            if (!destroyed) syncDrawerPlacement();
+        });
     }
 
     private void syncDrawerPlacement() {
-        detachDrawerFromParent();
-        if (wideMode) {
-            overlayLayer.setVisibility(GONE);
-            if (dockedDrawerOpen) {
-                dockedDrawerSlot.addView(drawerView, new LayoutParams(
-                    LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-                dockedDrawerSlot.setVisibility(VISIBLE);
-                drawerDivider.setVisibility(theme.tokens.hasHairline ? VISIBLE : GONE);
-            } else {
-                dockedDrawerSlot.setVisibility(GONE);
-                drawerDivider.setVisibility(GONE);
-            }
-        } else {
-            dockedDrawerSlot.setVisibility(GONE);
-            drawerDivider.setVisibility(GONE);
-            if (overlayDrawerOpen) {
-                overlayDrawerSlot.addView(drawerView, new LayoutParams(
-                    LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-                overlayLayer.setVisibility(VISIBLE);
-            } else {
-                overlayLayer.setVisibility(GONE);
-            }
-        }
+        boolean dockedVisible = wideMode && dockedDrawerOpen;
+        drawerHost.syncDrawerPlacement(drawerView, wideMode, dockedDrawerOpen, overlayDrawerOpen, theme);
+        ShellLayoutHelper.applyDrawerBlur(mainRow, !wideMode && overlayDrawerOpen, theme.dpF(2.5f));
+        applyDrawerWidthLayout(true);
+        NativeChatChrome.setDockedForHost(chatView, dockedVisible);
         dispatchSplitInsets();
-    }
-
-    private void detachDrawerFromParent() {
-        if (drawerView.getParent() instanceof ViewGroup vg) {
-            vg.removeView(drawerView);
-        }
     }
 
     private void applyShellTheme(NativeTheme nextTheme) {
         this.theme = nextTheme;
         setBackgroundColor(theme.bg);
-        if (!theme.tokens.hasHairline) {
-            drawerDivider.setVisibility(GONE);
-        } else {
-            boolean gc = "goucheng".equals(theme.skin);
-            int divW = gc ? theme.dp(2) : Math.max(1, Math.round(theme.dpF(0.5f)));
-            ViewGroup.LayoutParams dlp = drawerDivider.getLayoutParams();
-            if (dlp != null && dlp.width != divW) {
-                dlp.width = divW;
-                drawerDivider.setLayoutParams(dlp);
-            }
-            drawerDivider.setBackgroundColor(gc ? theme.fg : theme.tokens.borderSubtle);
-            drawerDivider.setVisibility(wideMode && dockedDrawerOpen ? VISIBLE : GONE);
-        }
+        drawerHost.applyTheme(theme, wideMode, dockedDrawerOpen);
+        applyDrawerWidthLayout(true);
     }
 
-    /** 轻量代理：避免构造顺序循环，零额外状态。 */
     private static final class ComposerDelegateProxy implements ha.chi.mia.ui.composer.ComposerCallbacks {
         private final NativeWorkspaceController[] ref;
         ComposerDelegateProxy(NativeWorkspaceController[] ref) { this.ref = ref; }
@@ -291,28 +319,9 @@ public final class NativeWorkspaceShell extends FrameLayout {
         @Override public void onQuerySlashCommands(java.util.function.Consumer<java.util.List<ha.chi.mia.ui.model.ComposerModels.SlashCommandItem>> cb) { if (c() != null) c().onQuerySlashCommands(cb); }
         @Override public void onQueryFiles(String d, String q, java.util.function.Consumer<ha.chi.mia.ui.model.ComposerCodec.FilesPage> cb) { if (c() != null) c().onQueryFiles(d, q, cb); }
         @Override public void onOpenQuotaHint() { if (c() != null) c().onOpenQuotaHint(); }
-    }
-
-    private static final class DrawerDelegateProxy implements ha.chi.mia.ui.drawer.DrawerCallbacks {
-        private final NativeWorkspaceController[] ref;
-        DrawerDelegateProxy(NativeWorkspaceController[] ref) { this.ref = ref; }
-        private ha.chi.mia.ui.drawer.DrawerCallbacks d() { return ref[0] == null ? null : ref[0].drawerCallbacks(); }
-        @Override public void onNewChat() { if (d() != null) d().onNewChat(); }
-        @Override public void onSelectSession(ha.chi.mia.ui.model.SessionSummary s, String q) { if (d() != null) d().onSelectSession(s, q); }
-        @Override public void onRefreshSessions() { if (d() != null) d().onRefreshSessions(); }
-        @Override public void onLoadMoreSessions() { if (d() != null) d().onLoadMoreSessions(); }
-        @Override public void onSearchSessions(String q) { if (d() != null) d().onSearchSessions(q); }
-        @Override public void onPinSession(ha.chi.mia.ui.model.SessionSummary s, boolean p) { if (d() != null) d().onPinSession(s, p); }
-        @Override public void onRenameSession(ha.chi.mia.ui.model.SessionSummary s, String n) { if (d() != null) d().onRenameSession(s, n); }
-        @Override public void onSetMiscSession(ha.chi.mia.ui.model.SessionSummary s, boolean m) { if (d() != null) d().onSetMiscSession(s, m); }
-        @Override public void onTrashSession(ha.chi.mia.ui.model.SessionSummary s) { if (d() != null) d().onTrashSession(s); }
-        @Override public void onClearMiscSessions(java.util.List<String> ids) { if (d() != null) d().onClearMiscSessions(ids); }
-        @Override public void onLoadTrash() { if (d() != null) d().onLoadTrash(); }
-        @Override public void onRestoreTrash(String id) { if (d() != null) d().onRestoreTrash(id); }
-        @Override public void onPurgeTrash(String id) { if (d() != null) d().onPurgeTrash(id); }
-        @Override public void onEmptyTrash() { if (d() != null) d().onEmptyTrash(); }
-        @Override public void onLoadBookmarks() { if (d() != null) d().onLoadBookmarks(); }
-        @Override public void onOpenBookmark(ha.chi.mia.ui.model.DrawerModels.BookmarkItem b) { if (d() != null) d().onOpenBookmark(b); }
-        @Override public void onDeleteBookmark(String id) { if (d() != null) d().onDeleteBookmark(id); }
+        @Override public void onNewSession() { if (c() != null) c().onNewSession(); }
+        @Override public void onOpenCapabilities() { if (c() != null) c().onOpenCapabilities(); }
+        @Override public void onPreviewAttachment(ha.chi.mia.ui.model.ComposerModels.AttachmentItem att) { if (c() != null) c().onPreviewAttachment(att); }
+        @Override public void onTakeScreenshotDelayed(int delaySec) { if (c() != null) c().onTakeScreenshotDelayed(delaySec); }
     }
 }

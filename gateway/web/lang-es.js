@@ -2451,4 +2451,8 @@ window.I18N_DICT["es"] = {
   "回到最新": "Ir a lo más reciente",
   "消息区显示异常": "El área de mensajes no se muestra bien",
   "立即恢复": "Recuperar ahora",
+  "自主完成目标": "Completar objetivo",
+  "定时提醒": "Recordatorio programado",
+  "沉淀技能规则": "Guardar regla o skill",
+  "持续自主执行直到目标完全达成": "Ejecutar de forma autónoma hasta completar por completo el objetivo",
 };

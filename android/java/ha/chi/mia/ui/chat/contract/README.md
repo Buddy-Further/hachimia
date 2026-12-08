@@ -1,7 +1,7 @@
 # ui/chat/contract 接手须知
 
 ## 1. 职责
-- 聊天区公共接口（BlockBinder/BlockHostCallbacks/ImageFetcher/BlockActionSink，≤ 200 行）。
+- 聊天区公共接口（BlockBinder/BlockBindContext(含 cwd)/BlockHostCallbacks/ImageFetcher/BlockActionSink，≤ 200 行）。
 
 ## 2. 禁碰项
 - 仅允许依赖 ui/model；严禁依赖任何具体实现包。

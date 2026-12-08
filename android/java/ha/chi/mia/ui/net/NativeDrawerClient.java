@@ -8,6 +8,7 @@ import ha.chi.mia.ui.model.DrawerCodec;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.MiniJson;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,12 @@ public final class NativeDrawerClient {
     public record AddBookmarkResult(boolean ok, DrawerModels.BookmarkItem item, int statusCode, String error) {}
 
     public record OpResult(boolean ok, String error) {}
+
+    public record ProjectItem(String id, String name, String path, String color) {}
+
+    public record ProjectsResult(boolean ok, List<ProjectItem> projects, String workspace, String error) {}
+
+    public record ExportResult(boolean ok, int count, String file, boolean shared, String error) {}
 
     private NativeDrawerClient() {}
 
@@ -165,6 +172,62 @@ public final class NativeDrawerClient {
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
             ctx, "/api/bookmarks/del", Map.of("ids", ids == null ? List.of() : ids), 10000);
         return new OpResult(res.ok(), res.ok() ? "" : res.error());
+    }
+
+    public static ProjectsResult fetchProjects(Context ctx) {
+        DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, "/api/projects");
+        if (!res.ok()) return new ProjectsResult(false, List.of(), "", res.error());
+        try {
+            Map<String, Object> root = MiniJson.asObj(MiniJson.parse(res.body()));
+            List<Object> raw = MiniJson.asArr(root.get("projects"));
+            List<ProjectItem> out = new ArrayList<>(raw.size());
+            for (Object o : raw) {
+                Map<String, Object> pm = MiniJson.asObj(o);
+                String id = MiniJson.str(pm, "id", "");
+                String name = MiniJson.str(pm, "name", "");
+                if (!id.isEmpty()) {
+                    out.add(new ProjectItem(id, name.isEmpty() ? id : name,
+                        MiniJson.str(pm, "path", ""), MiniJson.str(pm, "color", "")));
+                }
+            }
+            return new ProjectsResult(true, out, MiniJson.str(root, "workspace", ""), "");
+        } catch (Exception e) {
+            return new ProjectsResult(false, List.of(), "", e.getMessage());
+        }
+    }
+
+    public static OpResult moveSession(Context ctx, String sessionId, String projectId) {
+        if (sessionId == null || sessionId.isEmpty()) return new OpResult(false, "会话为空");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("projectId", (projectId == null || projectId.isEmpty()) ? null : projectId);
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/sessions/" + Uri.encode(sessionId) + "/move", body, 12000);
+        if (res.ok()) return new OpResult(true, "");
+        String err = res.error() == null ? "" : res.error();
+        try {
+            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(res.body()));
+            String msg = MiniJson.str(m, "error", MiniJson.str(m, "message", ""));
+            if (!msg.isEmpty()) err = msg;
+        } catch (Exception ignored) { /* 非 JSON 错误体保留原 error */ }
+        return new OpResult(false, err);
+    }
+
+    public static ExportResult exportSession(Context ctx, String sessionId) {
+        if (sessionId == null || sessionId.isEmpty()) return new ExportResult(false, 0, "", false, "会话为空");
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/sessions/export", Map.of("ids", List.of(sessionId)), 30000);
+        try {
+            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(res.body()));
+            boolean ok = res.ok() && MiniJson.bool(m, "ok", true);
+            if (!ok) {
+                String msg = MiniJson.str(m, "message", MiniJson.str(m, "error", res.error()));
+                return new ExportResult(false, 0, "", false, msg);
+            }
+            return new ExportResult(true, MiniJson.numInt(m, "count", 1),
+                MiniJson.str(m, "file", ""), MiniJson.bool(m, "shared", false), "");
+        } catch (Exception e) {
+            return new ExportResult(false, 0, "", false, res.ok() ? e.getMessage() : res.error());
+        }
     }
 
     private static String mapRestoreError(String err) {

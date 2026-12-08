@@ -18,10 +18,15 @@ import { NEXT, sendJson } from "./http.mjs";
 import { BOOT, currentSeq, flushAllPending, getBusReplay, onPublish, registerNativeClient, unregisterNativeClient, writeNativeClient } from "./bus.mjs";
 import { NAMES, findSessionFile, peekSession } from "./sessions.mjs";
 import { inTrash } from "./sessionops.mjs";
-import { findLineOffset, latestContextTokens, lineHas, readSessionForward, readSessionPage } from "./transcript.mjs";
+import { findLineOffset, latestContextTokens, latestTurnStats, lineHas, readSessionForward, readSessionPage } from "./transcript.mjs";
 import { incompleteItem } from "./incomplete.mjs";
 import { runOfSession } from "./runs.mjs";
 import { safeFilePath } from "./files.mjs";
+import { cachedModels, effectiveCompactLines, withWindows } from "./models.mjs";
+import { PROVIDER, providerById } from "./providers.mjs";
+import { effectiveModel } from "./sessmodel.mjs";
+import { readAgentIndex } from "./agents.mjs";
+import { getAcpPoolBg } from "./acp.mjs";
 
 const WITH_DEV_BRIDGE = process.env.CCAPP_WITH_DEV_BRIDGE === "1";
 const HOT_CHECK_INTERVAL_MS = 500;
@@ -394,23 +399,48 @@ function parseCompoundCursor(raw) {
 function collectToolResults(items, out = {}) {
   for (const it of items || []) {
     if (it && it.role === "tool_result" && it.id) {
-      out[it.id] = { ok: it.ok !== false, text: String(it.text || ""), cancelled: !!it.cancelled };
+      out[it.id] = {
+        ok: it.ok !== false,
+        text: String(it.text || ""),
+        cancelled: !!it.cancelled,
+        ...(it.isBgLaunch ? { isBgLaunch: true } : {}),
+      };
     }
   }
   return out;
 }
 
+function loadSessionLedgers(sid) {
+  let agents = [];
+  let bgList = [];
+  try {
+    const rawAg = sid ? readAgentIndex(sid) : null;
+    if (Array.isArray(rawAg)) agents = rawAg;
+    else if (rawAg && typeof rawAg === "object") agents = Array.isArray(rawAg.agents) ? rawAg.agents : Object.values(rawAg);
+  } catch {}
+  try {
+    const rawBg = sid ? getAcpPoolBg(sid) : null;
+    if (Array.isArray(rawBg)) bgList = rawBg;
+    else if (rawBg && typeof rawBg === "object") bgList = Object.values(rawBg);
+  } catch {}
+  return { agents, bgList };
+}
+
 function hasPendingTools(blocks) {
   for (const b of blocks) {
     if (b && b.type === "tool_group" && Array.isArray(b.items)) {
-      if (b.items.some((it) => it && it.kind === "tool" && it.status === "running")) return true;
+      if (b.items.some((it) => it && it.kind === "tool" && (it.status === "running" || it.status === "background" || it.status === "unknown"))) return true;
     }
   }
   return false;
 }
 
-function applyExtraToolResultsInPlace(blocks, extraRes) {
+export function applyExtraToolResultsInPlace(blocks, extraRes, mod = null, opts = {}) {
   if (!Array.isArray(blocks) || !extraRes) return;
+  const o = opts || {};
+  const live = !!o.live;
+  const agents = Array.isArray(o.agents) ? o.agents : [];
+  const bgList = Array.isArray(o.bgList) ? o.bgList : [];
   for (const b of blocks) {
     if (!b || b.type !== "tool_group" || !Array.isArray(b.items)) continue;
     let changed = false;
@@ -418,20 +448,90 @@ function applyExtraToolResultsInPlace(blocks, extraRes) {
       if (!item || item.kind !== "tool" || !item.id) continue;
       const res = extraRes[item.id];
       if (!res) continue;
-      if (item.status === "running" || item.outputPreview === "") {
-        item.status = res.cancelled ? "cancelled" : res.ok ? "done" : "error";
-        item.outputPreview = String(res.text || "").slice(0, 1600);
+      if (item.status === "running" || item.status === "background" || item.status === "unknown" || item.outputPreview === "") {
+        const resOk = res.ok !== false;
+        const resCancelled = !!res.cancelled;
+        const resText = String(res.text || "");
+        let nextStatus = resCancelled ? "cancelled" : resOk ? "done" : "error";
+        if (!resCancelled && resOk) {
+          let parsedInput = null;
+          try {
+            if (typeof item.inputPreview === "string" && item.inputPreview.trim().startsWith("{")) {
+              parsedInput = JSON.parse(item.inputPreview);
+            }
+          } catch {}
+          const isBgLaunch = Boolean(res.isBgLaunch)
+            || (mod && typeof mod.isAsyncAgentResult === "function" && mod.isAsyncAgentResult(item.name, parsedInput, resText, resOk))
+            || (mod && typeof mod.isBgShellResult === "function" && mod.isBgShellResult(item.name, parsedInput, resText, resOk));
+          if (isBgLaunch) {
+            let ledgerStatus = null;
+            for (const ag of agents) {
+              if (!ag || typeof ag !== "object") continue;
+              const matched = (ag.toolId && ag.toolId === item.id)
+                || (ag.id && resText.includes(String(ag.id)))
+                || (ag.conversationId && resText.includes(String(ag.conversationId)));
+              if (matched) {
+                const ast = String(ag.status || "").toLowerCase();
+                ledgerStatus = (ast === "running" || ast === "pending") ? "background"
+                  : (ast === "failed" || ast === "error") ? "error"
+                  : (ast === "stopped" || ast === "cancelled") ? "cancelled"
+                  : "done";
+                break;
+              }
+            }
+            if (!ledgerStatus) {
+              const cmd = parsedInput && typeof parsedInput === "object" ? String(parsedInput.CommandLine || parsedInput.command || "") : "";
+              for (const bg of bgList) {
+                if (!bg || typeof bg !== "object") continue;
+                const matched = (bg.toolId && bg.toolId === item.id)
+                  || (bg.id && resText.includes(String(bg.id)))
+                  || (cmd && bg.cmd && String(bg.cmd) === cmd);
+                if (matched) {
+                  const bst = String(bg.status || "running").toLowerCase();
+                  ledgerStatus = (bst === "running" || bst === "pending") ? "background"
+                    : (bst === "failed" || bst === "error") ? "error"
+                    : (bst === "stopped" || bst === "cancelled") ? "cancelled"
+                    : "done";
+                  break;
+                }
+              }
+            }
+            nextStatus = ledgerStatus || "background";
+          }
+        }
+        item.status = nextStatus;
+        item.outputPreview = resText.slice(0, 1600);
         changed = true;
       }
     }
     if (changed) {
-      let running = 0, errs = 0;
-      for (const item of b.items) {
-        if (!item) continue;
-        if (item.status === "running") running++;
-        else if (item.status === "error") errs++;
+      if (mod && typeof mod.summarizeGroupTitle === "function") {
+        const meta = mod.summarizeGroupTitle(b.items);
+        b.title = meta.title;
+        b.summary = meta.summary;
+        b.status = meta.status;
+      } else {
+        let running = 0, bg = 0, errs = 0, interr = 0, unk = 0, cancel = 0, ok = 0;
+        for (const item of b.items) {
+          if (!item) continue;
+          if (item.status === "running") running++;
+          else if (item.status === "background") bg++;
+          else if (item.kind !== "thinking") {
+            if (item.status === "error") errs++;
+            else if (item.status === "interrupted") interr++;
+            else if (item.status === "unknown") unk++;
+            else if (item.status === "cancelled") cancel++;
+            else ok++;
+          } else if (item.status === "error") errs++;
+        }
+        b.status = running > 0 ? "running"
+          : bg > 0 ? "background"
+          : errs > 0 ? "error"
+          : interr > 0 ? "interrupted"
+          : unk > 0 ? "unknown"
+          : (cancel > 0 && ok === 0) ? "cancelled"
+          : "done";
       }
-      b.status = running > 0 ? "running" : errs > 0 ? "error" : "done";
     }
   }
 }
@@ -458,6 +558,34 @@ function extractLiveContextTokens(log) {
   return undefined;
 }
 
+function sessionContextMeta(sid, liveLog = null) {
+  let liveWin = 0;
+  if (Array.isArray(liveLog)) {
+    for (let i = liveLog.length - 1; i >= 0; i--) {
+      const e = liveLog[i];
+      if (e && e.type === "usage" && Number(e.contextWindow) > 0) {
+        liveWin = Number(e.contextWindow);
+        break;
+      }
+    }
+  }
+  try {
+    const now = effectiveModel(sid || "");
+    const pp = providerById(now.provider) || PROVIDER;
+    const own = withWindows(cachedModels(pp));
+    const want = now.model || pp.defaultModel;
+    const cur = (want ? own.find((m) => m.id === want) : own[0]) || {};
+    const cw = liveWin > 0 ? liveWin : (Number(cur.context_window) || 0);
+    const lines = effectiveCompactLines(cw, pp);
+    return {
+      contextWindow: cw,
+      compactLine: Number(lines.compactLine) || 0,
+    };
+  } catch {
+    return { contextWindow: liveWin, compactLine: 0 };
+  }
+}
+
 /**
  * 构建一页原生聊天块（支持 ~120 块/页、单条 200 KB 消息复合游标切片与跨页 tool_result 关联）。
  */
@@ -479,6 +607,7 @@ export async function buildNativeSessionPage(file, {
   const itemLimit = Math.max(12, Math.min(40, Math.ceil(budget / 3)));
   const cur = parseCompoundCursor(before);
   const isLatest = !cur;
+  const ledgers = loadSessionLedgers(id);
 
   let blocks = [];
   let cursorOut = "0:0";
@@ -493,7 +622,7 @@ export async function buildNativeSessionPage(file, {
     fileSize = fwd.size;
     const items = fwd.items.slice();
     let nextOff = fwd.next;
-    let conv = mod.itemsToBlocks(items, { pageKey: "o" + cur.byteOffset, mergeProse });
+    let conv = mod.itemsToBlocks(items, { pageKey: "o" + cur.byteOffset, mergeProse, cwd, live: !!liveRun, agents: ledgers.agents, bgList: ledgers.bgList });
     let guard = 0;
     while (conv.blocks.length < cur.blockIndex && nextOff < fileSize && guard++ < 16) {
       const moreFwd = await readSessionForward(file, { after: nextOff, limit: itemLimit, excludeFrom });
@@ -501,14 +630,14 @@ export async function buildNativeSessionPage(file, {
       nextOff = moreFwd.next;
       if (moreFwd.items.length) {
         items.push(...moreFwd.items);
-        conv = mod.itemsToBlocks(items, { pageKey: "o" + cur.byteOffset, mergeProse });
+        conv = mod.itemsToBlocks(items, { pageKey: "o" + cur.byteOffset, mergeProse, cwd, live: !!liveRun, agents: ledgers.agents, bgList: ledgers.bgList });
       }
     }
     if (nextOff < fileSize && hasPendingTools(conv.blocks)) {
       const lookahead = await readSessionForward(file, { after: nextOff, limit: 16, excludeFrom });
       const extraRes = collectToolResults(lookahead.items);
       if (Object.keys(extraRes).length) {
-        applyExtraToolResultsInPlace(conv.blocks, extraRes);
+        applyExtraToolResultsInPlace(conv.blocks, extraRes, mod, { live: !!liveRun, agents: ledgers.agents, bgList: ledgers.bgList });
       }
     }
     const sliceStart = Math.max(0, cur.blockIndex - budget);
@@ -520,8 +649,14 @@ export async function buildNativeSessionPage(file, {
     const beforeOff = cur ? cur.byteOffset : null;
     const page = await readSessionPage(file, { before: beforeOff, limit: itemLimit, excludeFrom });
     fileSize = page.size;
-    if (isLatest && typeof page.contextTokens === "number" && Number.isFinite(page.contextTokens) && page.contextTokens >= 0) {
-      contextTokens = page.contextTokens;
+    if (isLatest) {
+      let pageCtx = page.contextTokens;
+      if (!pageCtx) {
+        pageCtx = await latestContextTokens(file);
+      }
+      if (typeof pageCtx === "number" && Number.isFinite(pageCtx) && pageCtx >= 0) {
+        contextTokens = pageCtx;
+      }
     }
 
     const items = page.items.slice();
@@ -530,13 +665,13 @@ export async function buildNativeSessionPage(file, {
       if (inc) items.push(inc);
     }
 
-    const conv = mod.itemsToBlocks(items, { pageKey: "o" + page.cursor, mergeProse });
+    const conv = mod.itemsToBlocks(items, { pageKey: "o" + page.cursor, mergeProse, cwd, live: !!liveRun, agents: ledgers.agents, bgList: ledgers.bgList });
     // 跨页 tool_result 关联：本页存在尚未闭环的 tool_use 且后面还有内容时，向后窥探 1 小页就地回填（避免二次全量 itemsToBlocks）
     if (beforeOff != null && beforeOff < page.size && hasPendingTools(conv.blocks)) {
       const lookahead = await readSessionForward(file, { after: beforeOff, limit: 16, excludeFrom });
       const extraRes = collectToolResults(lookahead.items);
       if (Object.keys(extraRes).length) {
-        applyExtraToolResultsInPlace(conv.blocks, extraRes);
+        applyExtraToolResultsInPlace(conv.blocks, extraRes, mod, { live: !!liveRun, agents: ledgers.agents, bgList: ledgers.bgList });
       }
     }
 
@@ -562,7 +697,7 @@ export async function buildNativeSessionPage(file, {
     const logEnd = liveRunLogLen != null && !Array.isArray(liveLogSnapshot)
       ? Math.max(0, Math.min(snapLog.length, Number(liveRunLogLen)))
       : snapLog.length;
-    const st = mod.createLiveTurnState(liveRun.id, id, schemaEpoch, { mergeProse, compactToolPatches: true });
+    const st = mod.createLiveTurnState(liveRun.id, id, schemaEpoch, { mergeProse, compactToolPatches: true, cwd });
     let doc = { schemaEpoch, blocks: [] };
     for (let i = 0; i < logEnd; i++) {
       const patches = mod.reduceLiveEvent(st, snapLog[i]);
@@ -572,6 +707,18 @@ export async function buildNativeSessionPage(file, {
   }
 
   await enrichImageBlocks(blocks);
+
+  let latestMeta = {};
+  if (isLatest) {
+    const ctxMeta = sessionContextMeta(id, snapLog);
+    const turnStats = await latestTurnStats(file);
+    latestMeta = {
+      contextWindow: ctxMeta.contextWindow,
+      compactLine: ctxMeta.compactLine,
+      lastRunDurationMs: turnStats.durationMs,
+      lastRunOutputTokens: turnStats.outputTokens,
+    };
+  }
 
   return {
     id,
@@ -585,6 +732,7 @@ export async function buildNativeSessionPage(file, {
     liveRunId: liveRun ? liveRun.id : null,
     toolResults,
     ...(isLatest && typeof contextTokens === "number" && Number.isFinite(contextTokens) && contextTokens >= 0 ? { contextTokens } : {}),
+    ...latestMeta,
   };
 }
 
@@ -657,7 +805,10 @@ const PASSTHROUGH_TYPES = new Set([
   "session_msg_deleted", "session_msg_restored", "bookmarks_changed",
   "session_model", "perm_mode", "tasks", "run_start", "run_end",
   "usage", "compacted", "compacting",
+  "ag", "sub_done", "sub_progress", "sub_text", "sub_resume", "bg_done",
+  "quota", "billing", "run_tokens",
 ]);
+const GATED_LIVE_TYPES = new Set(["ag", "sub_done", "bg_done", "sub_progress", "sub_text", "sub_resume"]);
 
 function trimLiveMap(ctx) {
   while ((ctx.liveRuns.size > MAX_LIVE_RUNS || ctx.liveBytes > MAX_LIVE_BYTES) && ctx.liveRuns.size > 1) {
@@ -668,14 +819,14 @@ function trimLiveMap(ctx) {
   }
 }
 
-function getOrCreateRunState(ctx, mod, runId, sessionId) {
+function getOrCreateRunState(ctx, mod, runId, sessionId, cwd = "") {
   let entry = ctx.liveRuns.get(runId);
   if (entry) {
     ctx.liveRuns.delete(runId);
     ctx.liveRuns.set(runId, entry);
     return entry;
   }
-  entry = { state: mod.createLiveTurnState(runId, sessionId, schemaEpoch, { mergeProse: true, compactToolPatches: true }), bytes: 256 };
+  entry = { state: mod.createLiveTurnState(runId, sessionId, schemaEpoch, { mergeProse: true, compactToolPatches: true, cwd }), bytes: 256 };
   ctx.liveRuns.set(runId, entry);
   ctx.liveBytes += entry.bytes;
   trimLiveMap(ctx);
@@ -701,8 +852,9 @@ function translateBusEvent(ctx, mod, ev) {
     return out;
   }
 
-  if (ev.runId) {
-    const entry = getOrCreateRunState(ctx, mod, ev.runId, ev.sessionId || "");
+  if (ev.runId && (!GATED_LIVE_TYPES.has(ev.type) || ctx.liveRuns.has(ev.runId))) {
+    const runCwd = ev.cwd || (ev.sessionId ? runOfSession(ev.sessionId)?.cwd : "") || "";
+    const entry = getOrCreateRunState(ctx, mod, ev.runId, ev.sessionId || "", runCwd);
     const beforeLen = entry.state.segText ? entry.state.segText.length : 0;
     const patches = mod.reduceLiveEvent(entry.state, ev);
     const afterLen = entry.state.segText ? entry.state.segText.length : 0;
@@ -768,18 +920,26 @@ export async function routeNative(req, res, u, p) {
       if (live && !live.ended) {
         maybeHotReload();
         const mod = ensureUiBlocksLoaded();
-        const st = mod.createLiveTurnState(live.id, sid, schemaEpoch, { mergeProse: true, compactToolPatches: true });
+        const liveCwd = live.cwd || CFG.workspace;
+        const st = mod.createLiveTurnState(live.id, sid, schemaEpoch, { mergeProse: true, compactToolPatches: true, cwd: liveCwd });
         let doc = { schemaEpoch, blocks: [] };
         for (const ev of liveLogSnap || []) {
           for (const patch of mod.reduceLiveEvent(st, ev)) doc = mod.applyNativePatch(doc, patch);
         }
         await enrichImageBlocks(doc.blocks);
         const liveCtx = extractLiveContextTokens(liveLogSnap);
+        const ctxMeta = sessionContextMeta(sid, liveLogSnap);
+        let liveOutTok = 0;
+        for (let i = (liveLogSnap?.length || 0) - 1; i >= 0; i--) {
+          const le = liveLogSnap[i];
+          if (le && le.type === "run_tokens" && Number(le.out) > 0) { liveOutTok = Number(le.out); break; }
+          if (le && le.type === "usage" && Number(le.outputTokens) > 0) { liveOutTok = Number(le.outputTokens); break; }
+        }
         const fallbackTitle = String(live.text || "").replace(/\s+/g, " ").trim().slice(0, 90) || "(无标题)";
         return sendJson(res, 200, {
           id: sid,
           title: NAMES[sid] || fallbackTitle,
-          cwd: live.cwd || CFG.workspace,
+          cwd: liveCwd,
           schemaEpoch,
           blocks: doc.blocks,
           cursor: "0:0",
@@ -790,6 +950,10 @@ export async function routeNative(req, res, u, p) {
           busBoot,
           busSeq,
           ...(typeof liveCtx === "number" && Number.isFinite(liveCtx) && liveCtx >= 0 ? { contextTokens: liveCtx } : {}),
+          contextWindow: ctxMeta.contextWindow,
+          compactLine: ctxMeta.compactLine,
+          lastRunDurationMs: 0,
+          lastRunOutputTokens: liveOutTok,
         });
       }
       return sendJson(res, 404, { error: "not found", trashed: inTrash(sid) });
@@ -819,18 +983,22 @@ export async function routeNative(req, res, u, p) {
         const mod = ensureUiBlocksLoaded();
         const budget = Math.max(20, Math.min(400, Math.floor(limit || 120)));
         const itemLimit = Math.max(12, Math.min(40, Math.ceil(budget / 3)));
+        const sessCwd = meta.cwd || CFG.workspace;
         const fwdPage = await readSessionForward(found.file, { after: fwd, limit: itemLimit, excludeFrom });
-        const conv = mod.itemsToBlocks(fwdPage.items || [], { pageKey: "o" + fwdPage.from, mergeProse: true });
+        const anchorLedgers = loadSessionLedgers(sid);
+        const conv = mod.itemsToBlocks(fwdPage.items || [], { pageKey: "o" + fwdPage.from, mergeProse: true, cwd: sessCwd, live: !!live, agents: anchorLedgers.agents, bgList: anchorLedgers.bgList });
         await enrichImageBlocks(conv.blocks);
         let anchorCtx = await latestContextTokens(found.file);
         if (live && liveLogSnap && liveLogSnap.length) {
           const liveCtx = extractLiveContextTokens(liveLogSnap);
           if (liveCtx !== undefined) anchorCtx = liveCtx;
         }
+        const ctxMeta = sessionContextMeta(sid, liveLogSnap);
+        const turnStats = await latestTurnStats(found.file);
         return sendJson(res, 200, {
           id: sid,
           title,
-          cwd: meta.cwd || CFG.workspace,
+          cwd: sessCwd,
           schemaEpoch,
           blocks: conv.blocks,
           cursor: `${fwdPage.from}:0`,
@@ -842,6 +1010,10 @@ export async function routeNative(req, res, u, p) {
           busBoot,
           busSeq,
           ...(typeof anchorCtx === "number" && Number.isFinite(anchorCtx) && anchorCtx >= 0 ? { contextTokens: anchorCtx } : {}),
+          contextWindow: ctxMeta.contextWindow,
+          compactLine: ctxMeta.compactLine,
+          lastRunDurationMs: turnStats.durationMs,
+          lastRunOutputTokens: turnStats.outputTokens,
         });
       }
     }

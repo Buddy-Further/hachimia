@@ -2,39 +2,37 @@ package ha.chi.mia.ui.drawer;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.Drawable;
-import android.graphics.drawable.LayerDrawable;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ImageView;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
+import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import ha.chi.mia.ui.model.DrawerLogic;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.theme.SkinRules;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * P2 左栏纯原生会话抽屉（替换 P0 临时列表）：
- * - 对话列表（时间分组 + 折叠记忆 + 置顶/杂项 + 实时状态徽章 + 长按/⋯菜单）
- * - 全文搜索（本地标题即时过滤 + 300ms 防抖服务端全文搜索 + 点击精准跳回命中消息）
- * - 回收站（恢复 / 彻底删除 / 清空回收站）与书签页（按会话分组 + 精准回跳 + 删除）
- * - 底部固定「外观与排版」入口 + 皮肤化表面与边界（零装饰动画）
+ * P2 左栏纯原生会话抽屉（1:1 对齐 Web 左栏结构）：
+ * - 顶部 #side-head + 左对齐 #side-new + 竖排 #side-nav（对话 / 书签 / 回收站）
+ * - 单行 .sr-item 最近对话列表（时间分组 + 折叠记忆 + 全文搜索 + 书签/回收站）
+ * - 底部固定 .side-acct 账户/外观栏（0dp 右边界，由宿主拖拽分割条绘制唯一边线）
  */
 public final class SessionDrawerView extends LinearLayout implements DrawerListAdapter.RowListener {
     public enum Mode { SESSIONS, BOOKMARKS, TRASH }
@@ -47,17 +45,15 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     private final Handler ui = new Handler(Looper.getMainLooper());
     private NativeTheme theme;
 
+    private final DrawerNavViews navViews;
     private final DrawerChromeViews chrome;
+    private final View scrollTopDivider;
+    private final NestedScrollView sideScroll;
+    private final LinearLayout scrollBody;
     private final RecyclerView rv;
     private final DrawerListAdapter adapter;
-    private final View footerDivider;
-    private final LinearLayout footerBar;
-    private final ImageView footerIcon;
-    private final TextView footerLabel;
-    private final ImageView footerChev;
-    private final ColorDrawable drawerBorderColor = new ColorDrawable();
-    private final ColorDrawable drawerBgColor = new ColorDrawable();
-    private final LayerDrawable drawerBg = new LayerDrawable(new Drawable[] { drawerBorderColor, drawerBgColor });
+    private final GradientDrawable drawerBg = new GradientDrawable();
+    private boolean sideScrolled;
 
     private Mode mode = Mode.SESSIONS;
     private String filter = "all";
@@ -94,11 +90,47 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
         setOrientation(VERTICAL);
         setBackground(drawerBg);
 
-        chrome = new DrawerChromeViews(ctx, theme, headerTitle, this, new DrawerChromeViews.Listener() {
-            @Override public void onNewChat() { if (callbacks != null) callbacks.onNewChat(); }
-            @Override public void onRefresh() { refreshCurrentTab(); }
+        navViews = new DrawerNavViews(
+            ctx, theme, headerTitle,
+            new DrawerNavViews.NavActionListener() {
+                @Override public void onOpenSessions() {
+                    if (mode != Mode.SESSIONS) switchMode(Mode.SESSIONS);
+                    else if (onCloseDrawer != null) onCloseDrawer.run();
+                }
+                @Override public void onOpenProjects() { if (callbacks != null) callbacks.onOpenProjects(); }
+                @Override public void onOpenScheduledTasks() { if (callbacks != null) callbacks.onOpenScheduledTasks(); }
+                @Override public void onOpenExtensions() { if (callbacks != null) callbacks.onOpenExtensions(); }
+                @Override public void onOpenCapabilities() { if (callbacks != null) callbacks.onOpenCapabilities(); }
+                @Override public void onOpenUsage() { if (callbacks != null) callbacks.onOpenUsage(); }
+                @Override public void onOpenHelp() { if (callbacks != null) callbacks.onOpenHelp(); }
+                @Override public void onOpenChangelog() { if (callbacks != null) callbacks.onOpenChangelog(); }
+                @Override public void onCustomizePins() { if (callbacks != null) callbacks.onCustomizePins(); }
+                @Override public void onToggleBookmarks() {
+                    switchMode(mode == Mode.BOOKMARKS ? Mode.SESSIONS : Mode.BOOKMARKS);
+                    if (callbacks != null) callbacks.onToggleBookmarks();
+                }
+                @Override public void onToggleTrash() {
+                    switchMode(mode == Mode.TRASH ? Mode.SESSIONS : Mode.TRASH);
+                    if (callbacks != null) callbacks.onToggleTrash();
+                }
+                @Override public void onToggleSearchFilter() {
+                    setSearchFilterExpanded(!isSearchFilterExpanded());
+                    if (callbacks != null) callbacks.onToggleSearch();
+                }
+            },
+            this::isSearchFilterExpanded,
+            () -> { if (onOpenAppearance != null) onOpenAppearance.run(); }
+        );
+
+        scrollBody = new LinearLayout(ctx);
+        scrollBody.setOrientation(VERTICAL);
+
+        chrome = new DrawerChromeViews(ctx, theme, headerTitle, this, scrollBody, navViews, new DrawerChromeViews.Listener() {
+            @Override public void onNewChat() {
+                if (mode != Mode.SESSIONS) switchMode(Mode.SESSIONS);
+                if (callbacks != null) callbacks.onNewChat();
+            }
             @Override public void onCloseDrawer() { if (onCloseDrawer != null) onCloseDrawer.run(); }
-            @Override public void onSwitchMode(Mode target) { switchMode(target); }
             @Override public void onSearchTextChanged(String q) { handleSearchChanged(q); }
             @Override public void onFilterSelected(String key) {
                 if (!filter.equals(key)) {
@@ -112,43 +144,37 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
             }
         });
 
+        scrollTopDivider = new View(ctx);
+        scrollTopDivider.setBackgroundColor(Color.TRANSPARENT);
+        addView(scrollTopDivider, new LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, theme.borderPx(1f)));
+
+        sideScroll = new NestedScrollView(ctx);
+        sideScroll.setClipToPadding(false);
+        sideScroll.setOnScrollChangeListener((NestedScrollView v, int sx, int sy, int osx, int osy) -> {
+            boolean sc = sy > this.theme.dp(2);
+            if (sc != sideScrolled) {
+                sideScrolled = sc;
+                syncScrollTopDivider();
+            }
+        });
+        sideScroll.addView(scrollBody, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addView(sideScroll, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
         rv = new RecyclerView(ctx);
         rv.setLayoutManager(new LinearLayoutManager(ctx));
         rv.setItemAnimator(null);
         rv.setClipToPadding(false);
+        rv.setNestedScrollingEnabled(false);
+        rv.setFocusable(false);
         adapter = new DrawerListAdapter(theme, this);
         rv.setAdapter(adapter);
-        addView(rv, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        scrollBody.addView(rv, new LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        footerDivider = new View(ctx);
-        addView(footerDivider, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, theme.dp(0.5f))));
-
-        footerBar = new LinearLayout(ctx);
-        footerBar.setOrientation(HORIZONTAL);
-        footerBar.setGravity(Gravity.CENTER_VERTICAL);
-        footerBar.setClickable(true);
-        footerBar.setFocusable(true);
-        footerBar.setStateListAnimator(null);
-        footerBar.setOnClickListener(v -> { if (onOpenAppearance != null) onOpenAppearance.run(); });
-        addView(footerBar, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        footerIcon = new ImageView(ctx);
-        footerIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        LayoutParams filp = new LayoutParams(theme.dp(18), theme.dp(18));
-        filp.rightMargin = theme.dp(10);
-        footerBar.addView(footerIcon, filp);
-
-        footerLabel = new TextView(ctx);
-        footerLabel.setText(NativeTheme.t("外观与排版"));
-        footerLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        footerLabel.setSingleLine(true);
-        footerBar.addView(footerLabel, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        footerChev = new ImageView(ctx);
-        footerChev.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        LayoutParams fclp = new LayoutParams(theme.dp(16), theme.dp(16));
-        fclp.leftMargin = theme.dp(8);
-        footerBar.addView(footerChev, fclp);
+        addView(navViews.accountView(), new LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         applyInsetsPadding();
         applyTheme(theme);
@@ -157,6 +183,24 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     public void setChromeActions(Runnable onCloseDrawer, Runnable onOpenAppearance) {
         this.onCloseDrawer = onCloseDrawer;
         this.onOpenAppearance = onOpenAppearance;
+    }
+
+    public void setAccountInfo(String subtitle) {
+        navViews.setAccountInfo(subtitle);
+    }
+
+    public boolean isSearchFilterExpanded() {
+        return chrome != null && chrome.isSearchFilterExpanded();
+    }
+
+    public void setSearchFilterExpanded(boolean expanded) {
+        if (expanded && mode != Mode.SESSIONS) {
+            mode = Mode.SESSIONS;
+            chrome.syncNavMode(mode);
+            refreshCurrentTab();
+            rebuildRows();
+        }
+        chrome.setSearchFilterExpanded(expanded, mode);
     }
 
     private void handleSearchChanged(String q) {
@@ -180,8 +224,8 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
 
     private void applyInsetsPadding() {
         chrome.applyInsets(insetL, insetT, insetR);
-        rv.setPadding(theme.dp(10) + insetL, theme.dp(2), theme.dp(10) + insetR, theme.dp(10));
-        footerBar.setPadding(theme.dp(14) + insetL, theme.dp(11), theme.dp(14) + insetR, theme.dp(11) + insetB);
+        rv.setPadding(theme.dp(8) + insetL, theme.dp(2), theme.dp(8) + insetR, theme.dp(8));
+        navViews.applyAccountInsets(insetL, insetR, insetB);
     }
 
     public void setActiveSessionId(String sid) {
@@ -229,33 +273,29 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     public void applyTheme(NativeTheme nextTheme) {
         if (nextTheme == null) return;
         this.theme = nextTheme;
-        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-        int rightStroke = goucheng ? Math.max(1, theme.dp(2)) : 0;
-        drawerBorderColor.setColor(goucheng ? theme.fg : theme.tokens.bg2);
-        drawerBgColor.setColor(theme.tokens.bg2);
-        drawerBg.setLayerInset(1, 0, 0, rightStroke, 0);
-        setPadding(0, 0, rightStroke, 0);
-        invalidate();
-
-        if (theme.tokens.hasHairline) {
-            footerDivider.setVisibility(View.VISIBLE);
-            int divH = goucheng ? Math.max(1, theme.dp(1.5f)) : Math.max(1, theme.dp(0.5f));
-            if (footerDivider.getLayoutParams() instanceof LayoutParams dlp && dlp.height != divH) {
-                dlp.height = divH;
-                footerDivider.setLayoutParams(dlp);
-            }
-            footerDivider.setBackgroundColor(goucheng ? theme.fg : theme.tokens.borderSubtle);
+        SkinRules rules = theme.tokens.rules;
+        drawerBg.setColor(theme.tokens.bg2);
+        if (rules.hasDrawerRightRounding()) {
+            float r = theme.dpF(rules.drawerRightRoundingDp());
+            boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+            drawerBg.setCornerRadii(rtl
+                ? new float[] { r, r, 0f, 0f, 0f, 0f, r, r }
+                : new float[] { 0f, 0f, r, r, r, r, 0f, 0f });
         } else {
-            footerDivider.setVisibility(View.GONE);
+            drawerBg.setCornerRadius(0f);
         }
-
-        ThemeIcons.applyTo(footerIcon, "ic_sliders", theme.fgSub);
-        footerLabel.setTextColor(theme.fg);
-        footerLabel.setTypeface(theme.bodyTypeface);
-        ThemeIcons.applyTo(footerChev, "ic_chev_up", theme.fgMuted);
+        drawerBg.setStroke(0, 0);
+        setPadding(0, 0, 0, 0);
+        invalidate();
 
         chrome.applyTheme(theme, mode, filter);
         adapter.updateTheme(theme);
+        syncScrollTopDivider();
+        applyInsetsPadding();
+    }
+
+    private void syncScrollTopDivider() {
+        scrollTopDivider.setBackgroundColor(sideScrolled ? theme.tokens.border : Color.TRANSPARENT);
     }
 
     public void destroy() { ui.removeCallbacksAndMessages(null); }
@@ -263,8 +303,11 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     private void switchMode(Mode next) {
         if (mode == next) return;
         mode = next;
+        if (next != Mode.SESSIONS && chrome.isSearchFilterExpanded()) {
+            chrome.setSearchFilterExpanded(false, next);
+        }
         chrome.updateModeVisibility(mode, !searchQuery.trim().isEmpty());
-        chrome.syncTabStyles(mode);
+        chrome.syncNavMode(mode);
         refreshCurrentTab();
         rebuildRows();
     }
@@ -293,13 +336,51 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
         }
         boolean searching = !searchQuery.trim().isEmpty();
         chrome.setFilterBarVisible(!searching);
+        boolean showSrHint = !DrawerRowStyleHelper.isSrHintSeen(ctx);
         DrawerRowBuilder.SessionBuildResult res = DrawerRowBuilder.buildSessionRows(
             sessions, totalSessions, activeSessionId, filter, searchQuery,
-            searchHits, searchTotal, searchError, liveSnapshot, this::isGroupFolded
+            searchHits, searchTotal, searchError, liveSnapshot, searching ? this::isGroupFolded : k -> false, false
         );
         chrome.updateLiveCount(res.liveCount());
         visibleMiscIds = res.clearableMiscIds();
-        adapter.submitList(res.rows());
+        adapter.submitList(searching ? res.rows() : regroupSidebarRows(res.rows(), res.clearableMiscIds(), showSrHint));
+    }
+
+    private List<DrawerRow> regroupSidebarRows(
+        List<DrawerRow> builtRows, List<String> clearableMiscIds, boolean showSrHint
+    ) {
+        List<SessionSummary> ordered = new ArrayList<>();
+        Map<String, DrawerRow.SessionRow> byId = new LinkedHashMap<>();
+        List<DrawerRow> footers = new ArrayList<>();
+        for (DrawerRow row : builtRows) {
+            if (row instanceof DrawerRow.SessionRow sr) {
+                ordered.add(sr.summary());
+                byId.put(sr.summary().id(), sr);
+            } else if (row instanceof DrawerRow.FooterRow) {
+                footers.add(row);
+            }
+        }
+        if (byId.isEmpty()) return builtRows;
+        List<DrawerModels.SessionGroup> groups = DrawerLogic.groupSidebarSessions(ordered, System.currentTimeMillis());
+        List<DrawerRow> out = new ArrayList<>(groups.size() + byId.size() + footers.size() + 1);
+        boolean anyOpen = false;
+        for (DrawerModels.SessionGroup g : groups) {
+            boolean folded = isGroupFolded(g.key());
+            if (!folded) anyOpen = true;
+            boolean isMisc = "misc".equals(g.key());
+            out.add(new DrawerRow.GroupHeader(
+                g.key(), g.label(), g.items().size(), folded, isMisc && !clearableMiscIds.isEmpty()));
+            for (SessionSummary s : g.items()) {
+                if (folded) continue;
+                DrawerRow.SessionRow sr = byId.get(s.id());
+                if (sr != null) out.add(sr);
+            }
+        }
+        out.addAll(footers);
+        if (showSrHint && anyOpen) {
+            out.add(new DrawerRow.FooterRow("sr-hint", NativeTheme.t("长按会话：置顶、重命名、导出、删除"), false));
+        }
+        return out;
     }
 
     private boolean isGroupFolded(String key) {
@@ -322,7 +403,12 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     @Override public void onSessionClicked(SessionSummary summary, boolean hasHit) {
         if (callbacks != null) callbacks.onSelectSession(summary, hasHit ? searchQuery.trim() : "");
     }
-    @Override public void onSessionMenuClicked(SessionSummary summary) { DrawerDialogs.showSessionMenu(ctx, theme, summary, callbacks); }
+    @Override public void onSessionMenuClicked(SessionSummary summary) { onSessionMenuClicked(null, summary); }
+    @Override public void onSessionMenuClicked(View anchor, SessionSummary summary) {
+        DrawerRowStyleHelper.markSrHintSeen(ctx);
+        if (mode == Mode.SESSIONS) rebuildRows();
+        DrawerDialogs.showSessionMenu(ctx, theme, anchor, summary, callbacks);
+    }
     @Override public void onRestoreTrash(String id) { if (callbacks != null) callbacks.onRestoreTrash(id); }
     @Override public void onPurgeTrash(String id) { DrawerDialogs.confirmPurgeSingle(ctx, theme, id, callbacks); }
     @Override public void onBookmarkClicked(DrawerModels.BookmarkItem item) { if (callbacks != null) callbacks.onOpenBookmark(item); }

@@ -25,7 +25,7 @@ public final class ChatPaginationController {
     }
 
     public static final int LOAD_OLDER_THRESHOLD = 36;
-    private static final int STICK_BOTTOM_SLACK_DP = 48;
+    public static final int STICK_BOTTOM_SLACK_DP = 320;
     private static final long OLDER_RETRY_COOLDOWN_MS = 1000L;
 
     private final RecyclerView recyclerView;
@@ -65,7 +65,7 @@ public final class ChatPaginationController {
         recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrollStateChanged(@NonNull RecyclerView rv, int newState) {
-                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING || newState == RecyclerView.SCROLL_STATE_IDLE) {
                     updateStickState();
                 }
             }
@@ -237,7 +237,7 @@ public final class ChatPaginationController {
         olderLoadRequested = false;
     }
 
-    /** 纯 JVM 可测像素贴底判定：不可继续下滚、无可滚范围或距底 <= 48dp 阈值即视为贴底。 */
+    /** 纯 JVM 可测像素贴底判定：不可继续下滚、无可滚范围或距底 <= 320dp 阈值即视为贴底。 */
     public static boolean isNearBottomPx(int range, int extent, int offset, int thresholdPx, boolean canScrollDown) {
         if (!canScrollDown || range <= 0) return true;
         return Math.max(0, range - extent - offset) <= Math.max(0, thresholdPx);
@@ -257,7 +257,7 @@ public final class ChatPaginationController {
         return stickToBottom;
     }
 
-    private void updateStickState() {
+    public void updateStickState() {
         int count = adapter.getItemCount();
         if (count <= 0) {
             stickToBottom = true;

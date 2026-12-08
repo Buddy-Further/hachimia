@@ -162,16 +162,53 @@ public final class ComposerModels {
         }
     }
 
-    public record QuotaBrief(String shortLabel, String detail, double percent, boolean warn) {
-        public static final QuotaBrief EMPTY = new QuotaBrief("", "", -1.0, false);
+    public record QuotaBucket(String key, String label, double usedPct, String resetAt) {
+        public QuotaBucket {
+            key = UiBlock.safe(key);
+            label = UiBlock.safe(label);
+            resetAt = UiBlock.safe(resetAt);
+        }
+    }
+
+    public record QuotaBrief(
+        String shortLabel,
+        String detail,
+        double percent,
+        boolean warn,
+        double fiveHourPct,
+        double sevenDayPct,
+        String accountLabel,
+        long updatedAtMs,
+        int credits,
+        List<QuotaBucket> buckets
+    ) {
+        public static final QuotaBrief EMPTY = new QuotaBrief("", "", -1.0, false, -1.0, -1.0, "", 0L, -1, List.of());
+
+        public QuotaBrief(String shortLabel, String detail, double percent, boolean warn) {
+            this(shortLabel, detail, percent, warn, -1.0, -1.0, "", 0L, -1, List.of());
+        }
+
+        public QuotaBrief(
+            String shortLabel,
+            String detail,
+            double percent,
+            boolean warn,
+            double fiveHourPct,
+            double sevenDayPct
+        ) {
+            this(shortLabel, detail, percent, warn, fiveHourPct, sevenDayPct, "", 0L, -1, List.of());
+        }
 
         public QuotaBrief {
             shortLabel = UiBlock.safe(shortLabel);
             detail = UiBlock.safe(detail);
+            accountLabel = UiBlock.safe(accountLabel);
+            updatedAtMs = Math.max(0L, updatedAtMs);
+            buckets = buckets == null ? List.of() : List.copyOf(buckets);
         }
 
         public boolean hasData() {
-            return !shortLabel.isEmpty();
+            return !shortLabel.isEmpty() || fiveHourPct >= 0.0 || sevenDayPct >= 0.0 || !buckets.isEmpty();
         }
     }
 

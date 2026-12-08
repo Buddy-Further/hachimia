@@ -607,6 +607,13 @@ final class Env {
         e.put("TERMUX_APP__DATA_DIR", files.getParent());
         e.put("TERMUX_APP__LEGACY_DATA_DIR", "/data/data/" + pkg);
         e.put("TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE", "force");
+        // termux-exec 的 linker 模式会先读 ANDROID__BUILD_VERSION_SDK，未设置时才回退调 __system_property_get；
+        // 但 android-tools（adb / fastboot）主程序自身导出了弱符号 __system_property_get（空内存 map 假实现）
+        // 并遮蔽 libc.so，导致回退拿到 -1、system_linker_exec_enabled 退化为 0，在 targetSdk 36 W^X 下
+        // adb fork-server 裸调 execve 报 Permission denied。显式传入本机 SDK 版本即可绕开符号遮蔽。
+        if (android.os.Build.VERSION.SDK_INT > 0) {
+            e.put("ANDROID__BUILD_VERSION_SDK", String.valueOf(android.os.Build.VERSION.SDK_INT));
+        }
         e.put("CCAPP_LOADER_BIN", new File(files, "loader-bin").getPath());
         e.put("NODE_OPTIONS", "--require=" + new File(app, "lib/execpath.cjs").getPath());
     }

@@ -5,10 +5,12 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.View;
 
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.UiMotion;
 
 /**
  * v0.2.13 双模式活跃指示控件：
@@ -20,6 +22,7 @@ public final class LivenessDotsView extends View {
     public enum Mode { HIDDEN, DOTS, TAIL }
 
     private static final long TICK_INTERVAL_MS = 420L;
+    private static final long SMOOTH_FRAME_MS = 33L;
     private static final float DOT_RADIUS_DP = 2.5f;
     private static final float DOT_GAP_DP = 6.0f;
     private static final float CURSOR_WIDTH_DP = 2.0f;
@@ -31,7 +34,9 @@ public final class LivenessDotsView extends View {
     private NativeTheme theme;
     private Mode mode = Mode.HIDDEN;
     private String label = "";
+    private boolean slow;
     private int phase;
+    private long startMs;
     private boolean tickerRunning;
 
     private final Runnable tick = new Runnable() {
@@ -43,7 +48,7 @@ public final class LivenessDotsView extends View {
             }
             phase = (phase + 1) % 6;
             invalidate();
-            handler.postDelayed(this, TICK_INTERVAL_MS);
+            handler.postDelayed(this, UiMotion.enabled() ? SMOOTH_FRAME_MS : TICK_INTERVAL_MS);
         }
     };
 
@@ -56,9 +61,9 @@ public final class LivenessDotsView extends View {
 
     private void applyPaintDefaults() {
         if (theme == null) return;
-        paint.setTypeface(theme.bodyTypeface);
+        paint.setTypeface(theme.uiTypeface);
         float sp = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale, getResources().getDisplayMetrics()
+            TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f), getResources().getDisplayMetrics()
         );
         paint.setTextSize(sp);
     }
@@ -72,20 +77,29 @@ public final class LivenessDotsView extends View {
     }
 
     public void setMode(Mode nextMode, String nextLabel) {
+        setMode(nextMode, nextLabel, false);
+    }
+
+    public void setMode(Mode nextMode, String nextLabel, boolean nextSlow) {
         Mode m = nextMode == null ? Mode.HIDDEN : nextMode;
         String lbl = nextLabel == null ? "" : nextLabel;
-        boolean changed = this.mode != m || !lbl.equals(this.label);
+        boolean s = m != Mode.HIDDEN && nextSlow;
+        boolean layoutChanged = this.mode != m || !lbl.equals(this.label);
+        boolean slowChanged = this.slow != s;
         this.mode = m;
         this.label = lbl;
+        this.slow = s;
         if (m == Mode.HIDDEN) {
             stopTicker();
             if (getVisibility() != GONE) setVisibility(GONE);
             return;
         }
         if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
-        if (changed) {
+        if (layoutChanged) {
             phase = 0;
             requestLayout();
+            invalidate();
+        } else if (slowChanged) {
             invalidate();
         }
         if (isAttachedToWindow() && getVisibility() == VISIBLE) {
@@ -100,8 +114,9 @@ public final class LivenessDotsView extends View {
     private void startTicker() {
         if (tickerRunning || mode == Mode.HIDDEN || getVisibility() != VISIBLE) return;
         tickerRunning = true;
+        startMs = SystemClock.uptimeMillis();
         handler.removeCallbacks(tick);
-        handler.postDelayed(tick, TICK_INTERVAL_MS);
+        handler.postDelayed(tick, UiMotion.enabled() ? SMOOTH_FRAME_MS : TICK_INTERVAL_MS);
     }
 
     private void stopTicker() {
@@ -156,6 +171,8 @@ public final class LivenessDotsView extends View {
             float r = theme.dpF(DOT_RADIUS_DP);
             float gap = theme.dpF(DOT_GAP_DP);
             contentW = 6f * r + 2f * gap;
+        } else if (!label.isEmpty()) {
+            contentW = theme.dpF(7f);
         } else {
             contentW = theme.dpF(CURSOR_WIDTH_DP);
         }
@@ -178,36 +195,75 @@ public final class LivenessDotsView extends View {
         float startX = theme.dpF(16);
         float centerY = getHeight() * 0.5f;
 
+        boolean smooth = UiMotion.enabled();
+        long elapsed = smooth ? Math.max(0L, SystemClock.uptimeMillis() - startMs) : 0L;
+
         if (mode == Mode.DOTS) {
             float r = theme.dpF(DOT_RADIUS_DP);
             float step = 2f * r + theme.dpF(DOT_GAP_DP);
             int activeIdx = phase % 3;
             paint.setStyle(Paint.Style.FILL);
             for (int i = 0; i < 3; i++) {
-                boolean active = (i == activeIdx);
-                paint.setColor(active ? theme.accent : theme.fgMuted);
-                paint.setAlpha(active ? 255 : 96);
-                canvas.drawCircle(startX + r + i * step, centerY, r, paint);
+                if (smooth) {
+                    double wave = 0.5 + 0.5 * Math.cos(2.0 * Math.PI * ((elapsed - i * 200L) / 1400.0));
+                    int alpha = Math.round((float) (90 + 165 * wave));
+                    float dy = theme.tokens.rules.isMinimal() ? 0f : (float) (-theme.dpF(2.5f) * Math.max(0.0, wave - 0.5) * 2.0);
+                    paint.setColor(theme.tokens.accent);
+                    paint.setAlpha(alpha);
+                    canvas.drawCircle(startX + r + i * step, centerY + dy, r, paint);
+                } else {
+                    boolean active = (i == activeIdx);
+                    paint.setColor(active ? theme.tokens.accent : theme.tokens.fg3Decor);
+                    paint.setAlpha(active ? 255 : 96);
+                    canvas.drawCircle(startX + r + i * step, centerY, r, paint);
+                }
             }
             if (!label.isEmpty()) {
-                drawLabel(canvas, startX + 6f * r + 2f * theme.dpF(DOT_GAP_DP) + theme.dpF(8), centerY);
+                drawLabel(canvas, startX + 6f * r + 2f * theme.dpF(DOT_GAP_DP) + theme.dpF(8), centerY,
+                    slow ? theme.tokens.warnColor : theme.fgMuted);
             }
-        } else {
-            float cw = theme.dpF(CURSOR_WIDTH_DP);
-            float ch = theme.dpF(CURSOR_HEIGHT_DP);
-            float top = centerY - ch * 0.5f;
+        } else if (!label.isEmpty()) {
+            float r = theme.dpF(3.5f);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(theme.accent);
-            paint.setAlpha((phase % 2 == 0) ? 255 : 100);
-            canvas.drawRect(startX, top, startX + cw, top + ch, paint);
-            if (!label.isEmpty()) {
-                drawLabel(canvas, startX + cw + theme.dpF(8), centerY);
+            paint.setColor(slow ? theme.tokens.warnColor : theme.tokens.accent);
+            if (smooth) {
+                double pulse = 0.5 + 0.5 * Math.cos(2.0 * Math.PI * (elapsed / 1400.0));
+                paint.setAlpha(Math.round((float) (90 + 165 * pulse)));
+            } else {
+                paint.setAlpha((phase % 2 == 0) ? 230 : 140);
+            }
+            canvas.drawCircle(startX + r, centerY, r, paint);
+            drawLabel(canvas, startX + 2f * r + theme.dpF(8), centerY,
+                slow ? theme.tokens.warnColor : theme.tokens.fg3Decor);
+        } else {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(theme.tokens.accent);
+            int alpha;
+            if (smooth) {
+                double pulse = 0.5 + 0.5 * Math.cos(2.0 * Math.PI * (elapsed / 1200.0));
+                alpha = Math.round((float) (89 + 166 * pulse));
+            } else {
+                alpha = (phase % 2 == 0) ? 255 : 100;
+            }
+            paint.setAlpha(alpha);
+            if (theme.tokens.rules.isMinimal()) {
+                float r = theme.dpF(4f);
+                canvas.drawCircle(startX + r, centerY, r, paint);
+            } else {
+                float cw = theme.dpF(CURSOR_WIDTH_DP);
+                float ch = theme.dpF(CURSOR_HEIGHT_DP);
+                float top = centerY - ch * 0.5f;
+                canvas.drawRect(startX, top, startX + cw, top + ch, paint);
             }
         }
     }
 
     private void drawLabel(Canvas canvas, float x, float centerY) {
-        paint.setColor(theme.fgMuted);
+        drawLabel(canvas, x, centerY, theme.fgMuted);
+    }
+
+    private void drawLabel(Canvas canvas, float x, float centerY, int color) {
+        paint.setColor(color);
         paint.setAlpha(255);
         Paint.FontMetrics fm = paint.getFontMetrics();
         float baseline = centerY - (fm.ascent + fm.descent) * 0.5f;

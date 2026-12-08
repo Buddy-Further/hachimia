@@ -25,6 +25,11 @@ public sealed interface NativeStreamEvent permits
     NativeStreamEvent.Usage,
     NativeStreamEvent.Compacted,
     NativeStreamEvent.Compacting,
+    NativeStreamEvent.QuotaSignal,
+    NativeStreamEvent.BillingSignal,
+    NativeStreamEvent.RunTokens,
+    NativeStreamEvent.AgEvent,
+    NativeStreamEvent.SubDoneEvent,
     NativeStreamEvent.Heartbeat {
 
     record Hello(
@@ -104,7 +109,30 @@ public sealed interface NativeStreamEvent permits
 
     record SessionGone(String sessionId) implements NativeStreamEvent {}
 
-    record RunLifecycle(String kind, String sessionId, String runId, boolean aborted) implements NativeStreamEvent {}
+    record RunLifecycle(
+        String kind,
+        String sessionId,
+        String runId,
+        boolean aborted,
+        long durationMs,
+        int contextTokens,
+        int contextWindow,
+        int outputTokens
+    ) implements NativeStreamEvent {
+        public RunLifecycle {
+            kind = UiBlock.safe(kind);
+            sessionId = UiBlock.safe(sessionId);
+            runId = UiBlock.safe(runId);
+            durationMs = Math.max(0L, durationMs);
+            contextTokens = contextTokens < 0 ? -1 : contextTokens;
+            contextWindow = Math.max(0, contextWindow);
+            outputTokens = Math.max(0, outputTokens);
+        }
+
+        public RunLifecycle(String kind, String sessionId, String runId, boolean aborted) {
+            this(kind, sessionId, runId, aborted, 0L, -1, 0, 0);
+        }
+    }
 
     record StateSnapshot(LiveStatusModels.LiveSnapshot snapshot) implements NativeStreamEvent {
         public StateSnapshot {
@@ -162,6 +190,61 @@ public sealed interface NativeStreamEvent permits
         public Compacting {
             sessionId = UiBlock.safe(sessionId);
             runId = UiBlock.safe(runId);
+        }
+    }
+
+    record QuotaSignal() implements NativeStreamEvent {}
+
+    record BillingSignal() implements NativeStreamEvent {}
+
+    record RunTokens(String sessionId, String runId, int out) implements NativeStreamEvent {
+        public RunTokens {
+            sessionId = UiBlock.safe(sessionId);
+            runId = UiBlock.safe(runId);
+            out = Math.max(0, out);
+        }
+    }
+
+    record AgEvent(
+        String k,
+        String sessionId,
+        String id,
+        String name,
+        String by,
+        String status,
+        String why,
+        String file,
+        long at
+    ) implements NativeStreamEvent {
+        public AgEvent {
+            k = UiBlock.safe(k);
+            sessionId = UiBlock.safe(sessionId);
+            id = UiBlock.safe(id);
+            name = UiBlock.safe(name);
+            by = UiBlock.safe(by);
+            status = UiBlock.safe(status);
+            why = UiBlock.safe(why);
+            file = UiBlock.safe(file);
+            at = Math.max(0L, at);
+        }
+    }
+
+    record SubDoneEvent(
+        String sessionId,
+        String id,
+        String toolId,
+        String status,
+        boolean ok,
+        String summary,
+        String error
+    ) implements NativeStreamEvent {
+        public SubDoneEvent {
+            sessionId = UiBlock.safe(sessionId);
+            id = UiBlock.safe(id);
+            toolId = UiBlock.safe(toolId);
+            status = UiBlock.safe(status);
+            summary = UiBlock.safe(summary);
+            error = UiBlock.safe(error);
         }
     }
 

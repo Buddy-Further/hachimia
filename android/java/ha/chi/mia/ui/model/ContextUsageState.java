@@ -35,6 +35,10 @@ public record ContextUsageState(
         return effectiveScale() > 0 && contextTokens >= 0;
     }
 
+    public boolean hasDisplayData() {
+        return hasBarData() || contextTokens > 0 || compacting || compactLine > 0 || contextWindow > 0;
+    }
+
     public int percent() {
         return hasBarData()
             ? Math.min(100, Math.max(0, Math.round(contextTokens * 100f / effectiveScale())))

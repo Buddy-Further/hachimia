@@ -41,13 +41,7 @@ public final class TableBinder implements BlockBinder<TableBlock, TableBlockView
 
     @Override
     public void bindPayload(TableBlockView view, TableBlock block, List<Object> payloads, BlockBindContext ctx) {
-        if (payloads != null && !payloads.isEmpty()) {
-            boolean selOnly = true;
-            for (Object p : payloads) {
-                if (!"sel".equals(p)) { selOnly = false; break; }
-            }
-            if (selOnly) return;
-        }
+        if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
         bind(view, block, ctx);
     }
 }

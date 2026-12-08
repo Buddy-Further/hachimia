@@ -31,7 +31,9 @@ public final class BlockCodec {
         String busBoot = MiniJson.str(root, "busBoot", "");
         long busSeq = MiniJson.numLong(root, "busSeq", 0L);
         int contextTokens = MiniJson.numInt(root, "contextTokens", -1);
-        return new NativeSessionPage(id, title, cwd, epoch, blocks, cursor, hasMore, size, liveRunId, trMap, busBoot, busSeq, contextTokens);
+        long lastRunDurationMs = MiniJson.numLong(root, "lastRunDurationMs", 0L);
+        int lastRunOutputTokens = MiniJson.numInt(root, "lastRunOutputTokens", 0);
+        return new NativeSessionPage(id, title, cwd, epoch, blocks, cursor, hasMore, size, liveRunId, trMap, busBoot, busSeq, contextTokens, lastRunDurationMs, lastRunOutputTokens);
     }
 
     public static List<UiBlock> decodeBlockList(List<Object> arr) {
@@ -109,6 +111,12 @@ public final class BlockCodec {
                 MiniJson.str(m, "status", "done"),
                 MiniJson.bool(m, "expanded", false),
                 decodeToolEntries(MiniJson.asArr(m.get("items")))
+            );
+            case "ag_mark" -> new AgMarkBlock(
+                blockId, msgId, role,
+                MiniJson.str(m, "name", ""),
+                MiniJson.str(m, "status", "done"),
+                MiniJson.str(m, "text", "")
             );
             case "perm_card" -> new PermCardBlock(
                 blockId, msgId, role,

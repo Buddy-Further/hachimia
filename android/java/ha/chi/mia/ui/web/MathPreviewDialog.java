@@ -22,9 +22,9 @@ import android.widget.TextView;
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.MathBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
 import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 
 /**
  * 复杂矩阵 / 多重积分公式按需离线 KaTeX 预览窗（用完即毁，0 网关 Cookie，不挂载 CCApp）。
@@ -37,10 +37,10 @@ public final class MathPreviewDialog {
 
     public static void show(Context ctx, MathBlock block, NativeTheme theme, Runnable onCopyTex) {
         if (ctx == null || block == null) return;
-        Dialog dialog = new Dialog(ctx);
+        Dialog dialog = new Dialog(ctx, ThemeDialogHelper.resolveNoAnimDialogTheme(ctx, theme.dark));
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        boolean gc = "goucheng".equals(theme.skin);
+        boolean gc = theme.tokens.rules.isHardEdge();
         LinearLayout sheet = new LinearLayout(ctx);
         sheet.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
@@ -61,8 +61,8 @@ public final class MathPreviewDialog {
         TextView title = new TextView(ctx);
         title.setText("公式预览（离线 KaTeX）");
         title.setTextColor(theme.fg);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        title.setTypeface(theme.bodyBoldTypeface);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
+        title.setTypeface(theme.uiBoldTypeface);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView copyBtn = makeBtn(ctx, "复制 TeX", theme.accent, theme);
@@ -130,22 +130,21 @@ public final class MathPreviewDialog {
         dialog.setContentView(sheet);
         Window win = dialog.getWindow();
         if (win != null) {
-            win.setWindowAnimations(0);
             win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             int w = Math.min(ctx.getResources().getDisplayMetrics().widthPixels - theme.dp(32), theme.dp(640));
             win.setLayout(w, WindowManager.LayoutParams.WRAP_CONTENT);
             win.setGravity(Gravity.CENTER);
         }
-        dialog.show();
+        ThemeDialogHelper.showZeroAnim(dialog);
     }
 
     private static TextView makeBtn(Context ctx, String text, int fg, NativeTheme theme) {
-        boolean gc = "goucheng".equals(theme.skin);
+        boolean gc = theme.tokens.rules.isHardEdge();
         TextView b = new TextView(ctx);
         b.setText(text);
         b.setTextColor(fg);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        b.setTypeface(theme.bodyBoldTypeface);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+        b.setTypeface(theme.uiBoldTypeface);
         b.setStateListAnimator(null);
         b.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
         GradientDrawable bg = new GradientDrawable();

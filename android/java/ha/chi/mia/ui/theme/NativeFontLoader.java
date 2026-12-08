@@ -13,6 +13,14 @@ public final class NativeFontLoader {
     public static final float LINE_SPACING_MULTIPLIER = 1.48f;
     public static final String MONO_FONT_FEATURE_SETTINGS = "tnum";
 
+    public static float readLineSpacingMultiplier(boolean useSerif) {
+        return useSerif ? 1.54f : LINE_SPACING_MULTIPLIER;
+    }
+
+    public static float readLetterSpacing(boolean useSerif) {
+        return useSerif ? 0.01f : 0f;
+    }
+
     private static final String[] BODY_FONT_PATHS = {
         "/system/fonts/NotoSansCJK-Regular.ttc",
         "/system/fonts/NotoSansSC-Regular.otf",

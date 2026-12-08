@@ -920,17 +920,232 @@ function parseMarkdownBlocks(text, opts) {
   return mergeProse && role === "assistant" ? mergeProseBlocks(blocks) : blocks;
 }
 
-function summarizeToolInput(name, input) {
+function fmtDur(ms, fine) {
+  if (!Number.isFinite(ms)) return "0s";
+  var s = Math.max(0, ms / 1000);
+  if (s < (fine ? 59.95 : 60)) return (fine ? s.toFixed(1) : Math.floor(s)) + "s";
+  var totalSec = fine ? Math.round(s) : Math.floor(s);
+  var m = Math.floor(totalSec / 60);
+  if (m < 60) {
+    var sec = totalSec % 60;
+    return m + "m " + (sec < 10 ? "0" : "") + sec + "s";
+  }
+  var minRem = m % 60;
+  return Math.floor(m / 60) + "h " + (minRem < 10 ? "0" : "") + minRem + "m";
+}
+
+function fmtChars(n) {
+  var v = Number(n) || 0;
+  if (v < 1000) return v + " 字";
+  return (v / 1000).toFixed(1) + "k 字";
+}
+
+function fmtComma(n) {
+  var v = Math.round(Number(n) || 0);
+  return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function normAliasPath(p) {
+  var s = String(p || "");
+  if (s.indexOf("/data/user/0/") === 0) return "/data/data/" + s.slice("/data/user/0/".length);
+  return s;
+}
+
+function shortPath(p, cwd) {
+  var s = String(p || "").trim();
+  if (!s || !cwd) return s;
+  var c = String(cwd).trim().replace(/\/+$/, "");
+  if (!c) return s;
+  if (s === c) return ".";
+  if (s.indexOf(c + "/") === 0) return s.slice(c.length + 1);
+  var ns = normAliasPath(s);
+  var nc = normAliasPath(c);
+  if (ns === nc) return ".";
+  if (ns.indexOf(nc + "/") === 0) return ns.slice(nc.length + 1);
+  return s;
+}
+
+function clipToolArg(s) {
+  var t = String(s || "").trim().replace(/\s+/g, " ");
+  return t.length > 90 ? t.slice(0, 90) + "…" : t;
+}
+
+function baseNameOfTool(name, input) {
+  var raw = String(name || "").trim()
+    .replace(/^run\s+/i, "")
+    .replace(/^default_api:/i, "")
+    .replace(/^mcp__[^_]+__/i, "")
+    .replace(/\s*\([^)]+\)$/, "")
+    .trim();
+  if (!raw && input && typeof input === "object") {
+    if (typeof input.Recipient === "string" && typeof input.Message === "string") return "send_message";
+    if (typeof input.TypeName === "string" && typeof input.Prompt === "string") return "invoke_subagent";
+    if (typeof input.CommandLine === "string") return "run_command";
+    if (Array.isArray(input.questions)) return "ask_question";
+    if (Array.isArray(input.steps) || Array.isArray(input.Steps)) return "update_steps";
+    if (Array.isArray(input.todos)) return "TodoWrite";
+    if (typeof input.CronExpression === "string" || input.DurationSeconds != null) return "schedule";
+  }
+  return raw;
+}
+
+function displayToolName(name, input) {
+  var bn = baseNameOfTool(name, input);
+  return bn || String(name || "Tool");
+}
+
+function isAgentToolName(name, input) {
+  var bn = baseNameOfTool(name, input).toLowerCase();
+  return bn === "invoke_subagent" || bn === "run_workflow" || bn === "task" || bn === "agent";
+}
+
+function isAsyncAgentResult(name, input, text, ok) {
+  if (ok === false) return false;
+  var bn = baseNameOfTool(name, input).toLowerCase();
+  if (!(bn === "invoke_subagent" || bn === "run_workflow" || bn === "task" || bn === "agent")) return false;
+  if (input && typeof input === "object" && input.run_in_background === true) return true;
+  var t = String(text || "");
+  if ((bn === "invoke_subagent" || bn === "run_workflow") && !t.trim()) return true;
+  if (!t) return false;
+  return /async|background|conversation[_ ]?id|launched|started\s+in\s+background|logAbsoluteUri|已转入后台|后台运行/i.test(t);
+}
+
+function isShellToolName(name, input) {
+  var bn = baseNameOfTool(name, input).toLowerCase();
+  return bn === "bash" || bn === "run_command" || bn === "shell" || bn === "execute_command" || bn === "terminal";
+}
+
+function isBgShellResult(name, input, text, ok) {
+  if (ok === false) return false;
+  if (!isShellToolName(name, input)) return false;
+  var t = String(text || "");
+  var head = t.split(/\r?\n/, 6).join("\n");
+  if (/^Command (?:exited with code \d+|was terminated by signal)/m.test(head)) return false;
+  if (input && typeof input === "object" && (input.IsDaemon === true || input.run_in_background === true)) return true;
+  if (!head) return false;
+  return /background\s+command|running\s+in\s+(?:the\s+)?background|command\s+is\s+still\s+running|still\s+running.*background|background\s+task|已转入后台|后台运行/i.test(head);
+}
+
+function toolCategory(name, input) {
+  var bn = baseNameOfTool(name, input).toLowerCase();
+  if (bn === "read_file" || bn === "view_file" || bn === "view_file_outline" || bn === "view_code_item" || bn === "read" || bn === "list_dir") return "read";
+  if (bn === "edit_file" || bn === "write_file" || bn === "write_to_file" || bn === "replace_file_content" || bn === "multi_replace_file_content" || bn === "edit" || bn === "write" || bn === "multiedit" || bn === "notebookedit" || bn === "generate_image") return "edit";
+  if (isShellToolName(name, input) || bn === "command_status" || bn === "send_command_input" || bn === "read_terminal") return "shell";
+  if (bn === "grep_search" || bn === "grep" || bn === "find_by_name" || bn === "glob" || bn === "search_web" || bn === "read_url_content" || bn === "webfetch" || bn === "websearch") return "search";
+  return "other";
+}
+
+function stepSummary(cats) {
+  var parts = [];
+  if (cats.read) parts.push("读取 " + cats.read + " 个文件");
+  if (cats.edit) parts.push("修改 " + cats.edit + " 个文件");
+  if (cats.shell) parts.push("运行 " + cats.shell + " 条命令");
+  if (cats.search) parts.push("搜索 " + cats.search + " 次");
+  if (cats.other) parts.push("其他 " + cats.other + " 步");
+  return parts.join(" · ");
+}
+
+function summarizeToolInput(name, input, cwd) {
   if (!input || typeof input !== "object") return "";
-  var keys = ["toolSummary", "command", "CommandLine", "file_path", "Path", "TargetFile", "pattern", "query", "url", "Description", "Role", "Prompt"];
-  for (var i = 0; i < keys.length; i++) {
-    var v = input[keys[i]];
-    if (typeof v === "string" && v.trim()) {
-      var s = v.trim().replace(/\s+/g, " ");
-      return s.length > 90 ? s.slice(0, 90) + "…" : s;
+  if (typeof input.toolSummary === "string" && input.toolSummary.trim()) return clipToolArg(input.toolSummary);
+  var bn = baseNameOfTool(name, input).toLowerCase();
+  if (isShellToolName(name, input) && typeof input.description === "string" && input.description.trim()) {
+    return clipToolArg(input.description);
+  }
+  if (bn === "send_message" || bn === "sendmessage" || (typeof input.Recipient === "string" && typeof input.Message === "string")) {
+    var rawRec = String(input.Recipient || input.recipient || "").trim();
+    var recShort = rawRec ? ("→ " + rawRec.slice(0, 12)) : "";
+    var msg = String(input.Message || input.message || "").trim().replace(/\s+/g, " ");
+    if (recShort && msg) return clipToolArg(recShort + " · " + msg);
+    if (recShort || msg) return clipToolArg(recShort || msg);
+  }
+  if (bn === "invoke_subagent" || bn === "run_workflow" || (typeof input.TypeName === "string" && typeof input.Prompt === "string")) {
+    var role = String(input.Role || input.role || input.TypeName || "").trim();
+    var pr = String(input.Prompt || input.prompt || input.Description || input.description || "").trim();
+    var subParts = [];
+    if (role) subParts.push(role);
+    if (pr) subParts.push(pr);
+    if (subParts.length) return clipToolArg(subParts.join(" · "));
+  }
+  if (bn === "manage_task" || bn === "manage_subagents") {
+    var act = String(input.Action || "").trim();
+    var tgt = String(input.TaskId || input.Input || (Array.isArray(input.ConversationIds) ? input.ConversationIds.join(",") : "") || "").trim();
+    var mtParts = [];
+    if (act) mtParts.push(act);
+    if (tgt) mtParts.push(tgt);
+    if (mtParts.length) return clipToolArg(mtParts.join(" "));
+  }
+  if (bn === "schedule") {
+    var when = String(input.CronExpression || (input.DurationSeconds != null ? input.DurationSeconds + "s" : "") || "").trim();
+    var scPr = String(input.Prompt || "").trim();
+    var scParts = [];
+    if (when) scParts.push(when);
+    if (scPr) scParts.push(scPr);
+    if (scParts.length) return clipToolArg(scParts.join(" · "));
+  }
+  if (bn === "ask_question" || bn === "askuserquestion" || Array.isArray(input.questions)) {
+    var qs = Array.isArray(input.questions) ? input.questions : [];
+    var q0 = qs[0] && typeof qs[0] === "object"
+      ? String(qs[0].question || qs[0].header || "").trim()
+      : String(qs[0] || "").trim();
+    var qTxt = q0 || String(input.question || "").trim();
+    if (qTxt) return clipToolArg(qs.length > 1 ? (qTxt + " (+" + (qs.length - 1) + ")") : qTxt);
+  }
+  if (bn === "update_steps" || bn === "todowrite" || Array.isArray(input.steps) || Array.isArray(input.Steps) || Array.isArray(input.todos)) {
+    var steps = Array.isArray(input.steps) ? input.steps
+      : (Array.isArray(input.Steps) ? input.Steps
+      : (Array.isArray(input.todos) ? input.todos : []));
+    if (steps.length) {
+      var doneCnt = 0;
+      for (var si = 0; si < steps.length; si++) {
+        var sst = String((steps[si] && (steps[si].status || steps[si].Status)) || "").toLowerCase();
+        if (sst === "done" || sst === "completed") doneCnt++;
+      }
+      return doneCnt + "/" + steps.length;
     }
   }
+  var fpRaw = input.Path || input.AbsolutePath || input.file_path || input.TargetFile || input.path;
+  if ((bn === "read_file" || bn === "view_file" || bn === "read") && typeof fpRaw === "string" && fpRaw.trim()) {
+    var fp = shortPath(fpRaw, cwd);
+    var rng = (input.StartLine || input.EndLine) ? (":" + (input.StartLine || 1) + "-" + (input.EndLine || "")) : "";
+    return clipToolArg(fp + rng);
+  }
+  var keys = [
+    "command", "CommandLine",
+    "file_path", "Path", "TargetFile", "AbsolutePath", "ScriptPath",
+    "DirectoryPath", "SearchPath", "TargetDirectory", "path",
+    "pattern", "Pattern", "query", "Query", "url", "Url",
+    "skill", "Skill", "description", "Description", "Role", "prompt", "Prompt"
+  ];
+  var pathKeys = {
+    file_path: 1, Path: 1, TargetFile: 1, AbsolutePath: 1,
+    ScriptPath: 1, DirectoryPath: 1, SearchPath: 1, TargetDirectory: 1, path: 1
+  };
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    var v = input[k];
+    if (typeof v === "string" && v.trim()) {
+      var val = pathKeys[k] ? shortPath(v, cwd) : v;
+      return clipToolArg(val);
+    }
+  }
+  try {
+    var rawKeys = Object.keys(input);
+    if (rawKeys.length) {
+      var j = JSON.stringify(input);
+      if (j && j !== "{}") return clipToolArg(j);
+    }
+  } catch (_e) {}
   return "";
+}
+
+function previewToolInput(name, input) {
+  var bn = baseNameOfTool(name, input).toLowerCase();
+  var rich = bn === "update_steps" || bn === "todowrite"
+    || bn === "edit" || bn === "multiedit" || bn === "write"
+    || bn === "edit_file" || bn === "write_file" || bn === "write_to_file"
+    || bn === "replace_file_content" || bn === "multi_replace_file_content";
+  return previewJson(input, rich ? 4000 : 1200);
 }
 
 function previewJson(v, maxLen) {
@@ -944,21 +1159,41 @@ function previewJson(v, maxLen) {
 }
 
 function summarizeGroupTitle(entries) {
-  var tools = 0, thinks = 0, running = 0, errs = 0;
+  var tools = 0, thinks = 0, running = 0, bg = 0, errs = 0, interr = 0, unk = 0, cancel = 0, okTool = 0, okThink = 0;
+  var cats = { read: 0, edit: 0, shell: 0, search: 0, other: 0 };
   for (var i = 0; i < entries.length; i++) {
     var e = entries[i];
-    if (e.kind === "thinking") thinks++;
-    else tools++;
+    if (!e) continue;
+    var isTool = e.kind !== "thinking";
+    if (!isTool) thinks++;
+    else {
+      tools++;
+      cats[toolCategory(e.name, null)]++;
+    }
     if (e.status === "running") running++;
+    else if (e.status === "background") bg++;
     else if (e.status === "error") errs++;
+    else if (e.status === "interrupted" || e.status === "stopped") interr++;
+    else if (e.status === "unknown") unk++;
+    else if (e.status === "cancelled") { if (isTool) cancel++; }
+    else if (isTool) okTool++;
+    else okThink++;
   }
+  var ok = tools > 0 ? okTool : okThink;
   var parts = [];
   if (thinks) parts.push("思考");
   if (tools) parts.push(tools + " 个步骤");
   var title = parts.length ? parts.join(" · ") : "执行步骤";
-  var status = running > 0 ? "running" : errs > 0 ? "error" : "done";
+  var status = running > 0 ? "running"
+    : bg > 0 ? "background"
+    : errs > 0 ? "error"
+    : interr > 0 ? "interrupted"
+    : unk > 0 ? "unknown"
+    : (cancel > 0 && ok === 0) ? "cancelled"
+    : "done";
   var last = entries[entries.length - 1];
-  var summary = last ? (last.summary || last.name || "") : "";
+  var summary = (tools >= 2 && running === 0 && bg === 0) ? stepSummary(cats) : "";
+  if (!summary && last) summary = last.summary || last.name || "";
   return { title: title, status: status, summary: summary };
 }
 
@@ -972,30 +1207,104 @@ function itemsToBlocks(items, opts) {
   var pageKey = String(o.pageKey || "p0");
   var knownResults = o.toolResultsMap || {};
   var mergeProse = !!o.mergeProse;
+  var cwd = String(o.cwd || "");
+  var live = !!o.live;
+  var agentsList = Array.isArray(o.agents) ? o.agents : [];
+  var bgList = Array.isArray(o.bgList) ? o.bgList : [];
   var list = Array.isArray(items) ? items : [];
 
-  // 第一遍收集本页内的 tool_result，同时记录跨页孤儿结果供前页回填
+  // 第一遍收集本页内的 tool_result 与 ag_mark，同时记录跨页孤儿结果供前页回填
   var pageResults = {};
   var usedToolIds = {};
+  var pageAgMarks = [];
   for (var i = 0; i < list.length; i++) {
     var it = list[i];
-    if (it && it.role === "tool_result" && it.id) {
+    if (!it || typeof it !== "object") continue;
+    if (it.role === "tool_result" && it.id) {
       pageResults[it.id] = {
         ok: it.ok !== false,
         text: String(it.text || ""),
         cancelled: !!it.cancelled
       };
+    } else if (it.role === "ag_mark") {
+      pageAgMarks.push({
+        idx: i,
+        id: String(it.id || ""),
+        name: String(it.name || ""),
+        status: String(it.status || "done")
+      });
     }
+  }
+
+  function resolveAsyncAgentReplayStatus(tid, itemIdx, itemName, input, resText) {
+    var txt = String(resText || "");
+    var roleName = input && typeof input === "object" ? String(input.Role || input.TypeName || "") : "";
+    for (var ai = 0; ai < agentsList.length; ai++) {
+      var ag = agentsList[ai];
+      if (!ag || typeof ag !== "object") continue;
+      var matched = (ag.toolId && ag.toolId === tid)
+        || (ag.id && txt.indexOf(String(ag.id)) >= 0)
+        || (ag.conversationId && txt.indexOf(String(ag.conversationId)) >= 0);
+      if (matched) {
+        var ast = String(ag.status || "").toLowerCase();
+        if (ast === "running" || ast === "pending") return "background";
+        if (ast === "failed" || ast === "error") return "error";
+        if (ast === "stopped" || ast === "cancelled") return "cancelled";
+        return "done";
+      }
+    }
+    for (var mi = 0; mi < pageAgMarks.length; mi++) {
+      var mk = pageAgMarks[mi];
+      if (mk.idx <= itemIdx) continue;
+      if ((mk.id && txt.indexOf(mk.id) >= 0) || (mk.name && roleName && mk.name === roleName)) {
+        if (mk.status === "failed" || mk.status === "error") return "error";
+        if (mk.status === "stopped" || mk.status === "cancelled") return "cancelled";
+        return "done";
+      }
+    }
+    return live ? "background" : "done";
+  }
+
+  function resolveBgShellReplayStatus(tid, input, resText) {
+    var txt = String(resText || "");
+    var cmd = input && typeof input === "object" ? String(input.CommandLine || input.command || "") : "";
+    for (var bi = 0; bi < bgList.length; bi++) {
+      var bg = bgList[bi];
+      if (!bg || typeof bg !== "object") continue;
+      var matched = (bg.toolId && bg.toolId === tid)
+        || (bg.id && txt.indexOf(String(bg.id)) >= 0)
+        || (cmd && bg.cmd && String(bg.cmd) === cmd);
+      if (matched) {
+        var bst = String(bg.status || "running").toLowerCase();
+        if (bst === "running" || bst === "pending") return "background";
+        if (bst === "failed" || bst === "error") return "error";
+        if (bst === "stopped" || bst === "cancelled") return "cancelled";
+        return "done";
+      }
+    }
+    return live ? "background" : "done";
   }
 
   var blocks = [];
   var msgSeq = 0;
   var curMsgId = null;
   var curRole = null;
+  var curHeaderBlock = null;
   var curBodyIdx = 0;
   var curCopyParts = [];
+  var curMsgInterrupted = false;
   var pendingTools = [];
   var toolGroupSeq = 0;
+
+  function applyItemDuration(it) {
+    if (curHeaderBlock && curHeaderBlock.role === "assistant" && typeof it.durationMs === "number" && Number.isFinite(it.durationMs) && it.durationMs > 0) {
+      curHeaderBlock.badge = "用时 " + fmtDur(it.durationMs, true);
+    }
+  }
+
+  function applyItemInterrupted(it) {
+    if (it && it.interrupted) curMsgInterrupted = true;
+  }
 
   function flushTools() {
     if (!pendingTools.length) return;
@@ -1018,6 +1327,17 @@ function itemsToBlocks(items, opts) {
   function closeMessage() {
     if (!curMsgId) return;
     flushTools();
+    if (curMsgInterrupted) {
+      blocks.push({
+        blockId: curMsgId + ":incomplete",
+        msgId: curMsgId,
+        role: "note",
+        type: "note",
+        noteKey: "incomplete",
+        kind: "incomplete",
+        text: "已中断"
+      });
+    }
     blocks.push({
       blockId: curMsgId + ":foot",
       msgId: curMsgId,
@@ -1029,8 +1349,10 @@ function itemsToBlocks(items, opts) {
     });
     curMsgId = null;
     curRole = null;
+    curHeaderBlock = null;
     curBodyIdx = 0;
     curCopyParts = [];
+    curMsgInterrupted = false;
   }
 
   function openMessage(role, uuid) {
@@ -1041,7 +1363,8 @@ function itemsToBlocks(items, opts) {
     curMsgId = uuid ? (role.charAt(0) + ":" + uuid) : (pageKey + ":m" + msgSeq);
     curBodyIdx = 0;
     curCopyParts = [];
-    blocks.push({
+    curMsgInterrupted = false;
+    var hdr = {
       blockId: curMsgId + ":head",
       msgId: curMsgId,
       role: role,
@@ -1049,7 +1372,9 @@ function itemsToBlocks(items, opts) {
       label: role === "user" ? "你" : role === "system" ? "命令" : "Antigravity",
       badge: "",
       streaming: false
-    });
+    };
+    curHeaderBlock = hdr;
+    blocks.push(hdr);
   }
 
   for (var idx = 0; idx < list.length; idx++) {
@@ -1067,32 +1392,38 @@ function itemsToBlocks(items, opts) {
         role: "note",
         type: "note",
         noteKey: item.key || "",
-        kind: item.compact ? "compact" : item.incomplete ? "incomplete" : "info",
+        kind: item.kind ? String(item.kind) : (item.compact ? "compact" : item.incomplete ? "incomplete" : "info"),
         text: String(item.text || "")
       });
       continue;
     }
 
     if (item.role === "hookctx") {
-      openMessage("assistant", null);
-      pendingTools.push({
-        id: "hook_" + idx,
+      openMessage("assistant", item.uuid || null);
+      flushTools();
+      applyItemDuration(item);
+      applyItemInterrupted(item);
+      var hEv = String(item.event || "context");
+      var hLen = String(item.text || "").length;
+      blocks.push({
+        blockId: curMsgId + ":hook:" + (curBodyIdx++),
+        msgId: curMsgId,
+        role: "note",
+        type: "note",
+        noteKey: "hookctx",
         kind: "hookctx",
-        name: "Hook: " + String(item.event || "context"),
-        summary: String(item.text || "").length + " 字",
-        inputPreview: "",
-        outputPreview: String(item.text || "").slice(0, 1200),
-        status: "done"
+        text: "钩子（" + hEv + "）往这一轮的上下文里加了 " + fmtComma(hLen) + " 字"
       });
       continue;
     }
 
-    if (item.role === "user") {
-      openMessage("user", item.uuid || null);
+    if (item.role === "user" || item.role === "system") {
+      var uRole = item.role === "system" ? "system" : "user";
+      openMessage(uRole, item.uuid || null);
       var uText = String(item.text || "");
       curCopyParts.push(uText);
       var uBlocks = parseMarkdownBlocks(uText, {
-        msgId: curMsgId, role: "user", streaming: false, blockIndexOffset: curBodyIdx
+        msgId: curMsgId, role: uRole, streaming: false, blockIndexOffset: curBodyIdx
       });
       curBodyIdx += uBlocks.length;
       for (var ub = 0; ub < uBlocks.length; ub++) blocks.push(uBlocks[ub]);
@@ -1102,12 +1433,14 @@ function itemsToBlocks(items, opts) {
 
     if (item.role === "thinking") {
       openMessage("assistant", item.uuid || null);
+      applyItemDuration(item);
+      applyItemInterrupted(item);
       var th = String(item.text || "");
       pendingTools.push({
         id: "think_" + idx,
         kind: "thinking",
         name: "思考过程",
-        summary: th.length + " 字",
+        summary: fmtChars(th.length),
         inputPreview: "",
         outputPreview: th.slice(0, 1600),
         status: "done"
@@ -1117,32 +1450,94 @@ function itemsToBlocks(items, opts) {
 
     if (item.role === "tool_use") {
       openMessage("assistant", item.uuid || null);
+      applyItemDuration(item);
+      applyItemInterrupted(item);
       var tid = String(item.id || ("t_" + idx));
       usedToolIds[tid] = true;
       var res = pageResults[tid] || knownResults[tid] || null;
-      var st = !res ? "running" : res.cancelled ? "cancelled" : res.ok ? "done" : "error";
+      var tDispName = displayToolName(item.name, item.input);
+      var st;
+      if (!res) {
+        st = live ? "running" : "unknown";
+      } else if (res.cancelled) {
+        st = "cancelled";
+      } else if (!res.ok) {
+        st = "error";
+      } else if (isAsyncAgentResult(item.name, item.input, res.text, true)) {
+        st = resolveAsyncAgentReplayStatus(tid, idx, item.name, item.input, res.text);
+      } else if (isBgShellResult(item.name, item.input, res.text, true)) {
+        st = resolveBgShellReplayStatus(tid, item.input, res.text);
+      } else {
+        st = "done";
+      }
       pendingTools.push({
         id: tid,
         kind: "tool",
-        name: String(item.name || "Tool"),
-        summary: summarizeToolInput(item.name, item.input),
-        inputPreview: previewJson(item.input, 1200),
+        name: tDispName,
+        summary: summarizeToolInput(item.name, item.input, cwd),
+        inputPreview: previewToolInput(item.name, item.input),
         outputPreview: res ? String(res.text || "").slice(0, 1600) : "",
         status: st
       });
       continue;
     }
 
-    if (item.role === "assistant") {
+    if (item.role === "ag_mark") {
       openMessage("assistant", item.uuid || null);
       flushTools();
+      applyItemDuration(item);
+      applyItemInterrupted(item);
+      var agNameH = String(item.name || "agent");
+      var agStH = (item.status === "failed" || item.status === "error") ? "error" : (item.status === "stopped" ? "stopped" : "done");
+      var agLabelH = agStH === "error" ? "失败" : agStH === "stopped" ? "已停止" : "完成";
+      var agTextH = String(item.text || ("← " + agNameH + " " + agLabelH));
+      var prevBlk = blocks.length ? blocks[blocks.length - 1] : null;
+      if (prevBlk && prevBlk.type === "ag_mark" && prevBlk.msgId === curMsgId) {
+        prevBlk.name = prevBlk.name + " · " + agNameH;
+        prevBlk.status = agStH;
+        prevBlk.text = prevBlk.text + " · " + agTextH;
+      } else {
+        blocks.push({
+          blockId: curMsgId + ":ag:" + (curBodyIdx++),
+          msgId: curMsgId,
+          role: "assistant",
+          type: "ag_mark",
+          name: agNameH,
+          status: agStH,
+          text: agTextH
+        });
+      }
+      continue;
+    }
+
+    if (item.role === "assistant") {
       var aText = String(item.text || "");
-      curCopyParts.push(aText);
-      var aBlocks = parseMarkdownBlocks(aText, {
-        msgId: curMsgId, role: "assistant", streaming: false, blockIndexOffset: curBodyIdx
-      });
-      curBodyIdx += aBlocks.length;
-      for (var ab = 0; ab < aBlocks.length; ab++) blocks.push(aBlocks[ab]);
+      if (item.compact || (!item.interrupted && /^上下文已压缩[：（]/.test(aText.trim()))) {
+        closeMessage();
+        var cmpNoteId = pageKey + ":n" + idx;
+        blocks.push({
+          blockId: cmpNoteId,
+          msgId: cmpNoteId,
+          role: "note",
+          type: "note",
+          noteKey: "compact",
+          kind: "compact",
+          text: aText.trim()
+        });
+        continue;
+      }
+      openMessage("assistant", item.uuid || null);
+      flushTools();
+      applyItemDuration(item);
+      applyItemInterrupted(item);
+      if (aText) {
+        curCopyParts.push(aText);
+        var aBlocks = parseMarkdownBlocks(aText, {
+          msgId: curMsgId, role: "assistant", streaming: false, blockIndexOffset: curBodyIdx
+        });
+        curBodyIdx += aBlocks.length;
+        for (var ab = 0; ab < aBlocks.length; ab++) blocks.push(aBlocks[ab]);
+      }
       continue;
     }
   }
@@ -1169,9 +1564,13 @@ function createLiveTurnState(runId, sessionId, schemaEpoch, opts) {
     schemaEpoch: Number(schemaEpoch || 1),
     mergeProse: !!o.mergeProse,
     compactToolPatches: !!o.compactToolPatches,
+    cwd: String(o.cwd || ""),
+    startedAt: 0,
     turnSeq: 0,
     msgId: "",
     headerEmitted: false,
+    idle: false,
+    sys: false,
     // 当前正在吐字的正文段状态（按 safeSplit 冻结前缀，仅重排尾段）
     segSeq: 0,
     segText: "",
@@ -1182,11 +1581,19 @@ function createLiveTurnState(runId, sessionId, schemaEpoch, opts) {
     segTailCount: 0,
     segBaseIndex: 0,
     totalMsgBlocks: 0,
-    // 工具组 / 权限卡 / noteK 索引
+    // 工具组 / 权限卡 / noteK / 异步子代理索引
     activeToolGroupId: "",
     activeToolGroupEntries: [],
+    groupEntries: {},
     toolToGroup: {},
+    toolMeta: {},
+    agToolByAgent: {},
+    lastBgToolId: "",
+    thinkCharCounts: {},
     noteKeys: {},
+    openPerms: {},
+    lastAgMark: null,
+    hasAnyContent: false,
     copyParts: [],
     ended: false
   };
@@ -1215,11 +1622,23 @@ function reduceLiveEvent(st, ev) {
     st.totalMsgBlocks = 1;
     st.activeToolGroupId = "";
     st.activeToolGroupEntries = [];
+    st.thinkCharCounts = {};
+    st.openPerms = {};
+    st.lastAgMark = null;
+    st.hasAnyContent = false;
     st.copyParts = [];
     out.push({
       type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId, schemaEpoch: epoch,
       fromIndex: 0, deleteCount: 0,
-      blocks: [{ blockId: st.msgId + ":head", msgId: st.msgId, role: "assistant", type: "msg_header", label: "Antigravity", badge: "", streaming: true }]
+      blocks: [{
+        blockId: st.msgId + ":head",
+        msgId: st.msgId,
+        role: st.sys ? "system" : "assistant",
+        type: "msg_header",
+        label: st.sys ? "命令" : "Antigravity",
+        badge: st.idle ? "等待中" : "",
+        streaming: true
+      }]
     });
   }
 
@@ -1265,6 +1684,25 @@ function reduceLiveEvent(st, ev) {
 
   function pushTextDelta(delta, isFull) {
     ensureAssistantMsg();
+    st.hasAnyContent = true;
+    st.lastAgMark = null;
+    if (st.activeToolGroupId && st.activeToolGroupEntries.length) {
+      var closedThinks = [];
+      for (var cti = 0; cti < st.activeToolGroupEntries.length; cti++) {
+        if (st.activeToolGroupEntries[cti].kind === "thinking" && st.activeToolGroupEntries[cti].status === "running") {
+          st.activeToolGroupEntries[cti].status = "done";
+          closedThinks.push({ id: st.activeToolGroupEntries[cti].id, status: "done" });
+        }
+      }
+      if (closedThinks.length) {
+        var metaThDone = summarizeGroupTitle(st.activeToolGroupEntries);
+        out.push({
+          type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
+          schemaEpoch: epoch, blockId: st.activeToolGroupId,
+          patch: makeToolUpdatePatch(metaThDone, closedThinks, st.activeToolGroupEntries)
+        });
+      }
+    }
     closeToolGroup();
     if (!st.segText && st.segTailCount === 0) {
       st.segBaseIndex = st.totalMsgBlocks;
@@ -1333,18 +1771,22 @@ function reduceLiveEvent(st, ev) {
     st.totalMsgBlocks = st.segBaseIndex + st.segFrozenBlocks + st.segTailCount;
   }
 
-  function makeToolUpdatePatch(meta, epList) {
+  function makeToolUpdatePatch(meta, epList, targetEntries) {
+    var listRef = targetEntries || st.activeToolGroupEntries;
     return st.compactToolPatches
       ? { title: meta.title, summary: meta.summary, status: meta.status, entryPatches: epList }
-      : { title: meta.title, summary: meta.summary, status: meta.status, items: st.activeToolGroupEntries.slice() };
+      : { title: meta.title, summary: meta.summary, status: meta.status, items: listRef.slice() };
   }
 
   function appendToolEntry(entry, extraPatches) {
     ensureAssistantMsg();
     finalizeTextSegment();
+    st.hasAnyContent = true;
+    st.lastAgMark = null;
     if (!st.activeToolGroupId) {
       st.activeToolGroupId = st.msgId + ":tg:" + entry.id;
       st.activeToolGroupEntries = [entry];
+      st.groupEntries[st.activeToolGroupId] = st.activeToolGroupEntries;
       st.toolToGroup[entry.id] = st.activeToolGroupId;
       var metaNew = summarizeGroupTitle(st.activeToolGroupEntries);
       out.push({
@@ -1381,9 +1823,40 @@ function reduceLiveEvent(st, ev) {
         msgId: st.msgId,
         schemaEpoch: epoch,
         blockId: st.activeToolGroupId,
-        patch: makeToolUpdatePatch(metaUpd, eps)
+        patch: makeToolUpdatePatch(metaUpd, eps, st.activeToolGroupEntries)
       });
     }
+  }
+
+  function findGroupAndEntryByToolId(tid) {
+    if (tid && st.toolToGroup[tid]) {
+      var gidFound = st.toolToGroup[tid];
+      var arrFound = st.groupEntries[gidFound] || (gidFound === st.activeToolGroupId ? st.activeToolGroupEntries : null);
+      if (arrFound) {
+        for (var k = 0; k < arrFound.length; k++) {
+          if (arrFound[k] && arrFound[k].id === tid) return { gid: gidFound, entries: arrFound, entry: arrFound[k] };
+        }
+      }
+    }
+    return null;
+  }
+
+  function findBgEntryFallback(kindPredicate) {
+    var gids = Object.keys(st.groupEntries);
+    for (var gi = gids.length - 1; gi >= 0; gi--) {
+      var gId = gids[gi];
+      var arr = st.groupEntries[gId];
+      if (!Array.isArray(arr)) continue;
+      for (var ei = arr.length - 1; ei >= 0; ei--) {
+        var e = arr[ei];
+        if (!e || e.kind !== "tool" || e.status !== "background") continue;
+        var tMeta = st.toolMeta[e.id] || {};
+        if (!kindPredicate || kindPredicate(tMeta.rawName || tMeta.name || e.name, tMeta.input)) {
+          return { gid: gId, entries: arr, entry: e };
+        }
+      }
+    }
+    return null;
   }
 
   function emitUserMessage(text, tag) {
@@ -1421,10 +1894,44 @@ function reduceLiveEvent(st, ev) {
 
   switch (ev.type) {
     case "run_start": {
-      if (ev.auto !== "idle" && ev.auto !== "bg" && ev.auto !== "autocompact" && ev.text) {
+      st.startedAt = Number.isFinite(ev.startedAt) ? ev.startedAt : (Number.isFinite(ev.at) ? ev.at : 0);
+      st.idle = false;
+      var cmdText = String(ev.text || "").trim();
+      st.sys = !!(ev.sys || /^\/(?:model|mode|perm|compact|login|logout|clear|cost|status|help|memory|mcp|hooks|agents|skills|doctor|bug|init|review|terminal-setup)\b/i.test(cmdText));
+      if (ev.auto === "bg") {
+        out.push.apply(out, reduceLiveEvent(st, {
+          type: "note", sessionId: sid, key: "auto-bg-" + st.runId, kind: "info",
+          text: String(ev.text || "后台任务触发自动继续")
+        }));
+      } else if (ev.auto === "autocompact") {
+        out.push.apply(out, reduceLiveEvent(st, {
+          type: "note", sessionId: sid, key: "auto-compact-" + st.runId, kind: "compact",
+          text: String(ev.text || "上下文接近上限，正在自动压缩…")
+        }));
+      } else if (ev.auto !== "idle" && ev.text) {
         emitUserMessage(ev.text, "0");
       }
       ensureAssistantMsg();
+      break;
+    }
+    case "run_idle": {
+      st.idle = true;
+      if (st.headerEmitted) {
+        out.push({
+          type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
+          schemaEpoch: epoch, blockId: st.msgId + ":head", patch: { badge: "等待中" }
+        });
+      }
+      break;
+    }
+    case "run_busy": {
+      st.idle = false;
+      if (st.headerEmitted) {
+        out.push({
+          type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
+          schemaEpoch: epoch, blockId: st.msgId + ":head", patch: { badge: "" }
+        });
+      }
       break;
     }
     case "inject": {
@@ -1437,11 +1944,12 @@ function reduceLiveEvent(st, ev) {
         out.push({
           type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId,
           schemaEpoch: epoch, fromIndex: st.totalMsgBlocks, deleteCount: 0,
-          blocks: [{ blockId: st.msgId + ":foot", msgId: st.msgId, role: "assistant", type: "msg_footer", meta: "", copyText: st.copyParts.join("\n\n").slice(0, 60000), streaming: false }]
+          blocks: [{ blockId: st.msgId + ":foot", msgId: st.msgId, role: st.sys ? "system" : "assistant", type: "msg_footer", meta: "", copyText: st.copyParts.join("\n\n").slice(0, 60000), streaming: false }]
         });
       }
       st.headerEmitted = false;
       st.msgId = "";
+      st.sys = false;
       emitUserMessage(ev.text || "", String(st.turnSeq + 1));
       ensureAssistantMsg();
       break;
@@ -1457,6 +1965,8 @@ function reduceLiveEvent(st, ev) {
     case "thinking": {
       ensureAssistantMsg();
       finalizeTextSegment();
+      st.hasAnyContent = true;
+      st.lastAgMark = null;
       var tChunk = String(ev.text || "");
       var existing = null;
       if (st.activeToolGroupEntries.length) {
@@ -1464,20 +1974,29 @@ function reduceLiveEvent(st, ev) {
         if (lastE.kind === "thinking" && lastE.status === "running") existing = lastE;
       }
       if (existing) {
-        existing.outputPreview = (ev.type === "thinking" ? tChunk : (existing.outputPreview + tChunk)).slice(0, 2000);
-        existing.summary = existing.outputPreview.length + " 字";
+        var prevLen = st.thinkCharCounts[existing.id] != null ? st.thinkCharCounts[existing.id] : existing.outputPreview.length;
+        var isCumulativeSnapshot = ev.type === "thinking" && (
+          ev.full === true
+          || (existing.outputPreview && tChunk.length >= prevLen && tChunk.indexOf(existing.outputPreview.slice(0, Math.min(40, existing.outputPreview.length))) === 0)
+        );
+        var nextLen = isCumulativeSnapshot ? tChunk.length : (prevLen + tChunk.length);
+        st.thinkCharCounts[existing.id] = nextLen;
+        existing.outputPreview = (isCumulativeSnapshot ? tChunk : (existing.outputPreview + tChunk)).slice(0, 2000);
+        existing.summary = fmtChars(nextLen);
         var metaTh = summarizeGroupTitle(st.activeToolGroupEntries);
         out.push({
           type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
           schemaEpoch: epoch, blockId: st.activeToolGroupId,
-          patch: makeToolUpdatePatch(metaTh, [{ id: existing.id, summary: existing.summary, outputPreview: existing.outputPreview }])
+          patch: makeToolUpdatePatch(metaTh, [{ id: existing.id, summary: existing.summary, outputPreview: existing.outputPreview }], st.activeToolGroupEntries)
         });
       } else {
+        var newThId = "think_" + st.totalMsgBlocks;
+        st.thinkCharCounts[newThId] = tChunk.length;
         appendToolEntry({
-          id: "think_" + st.totalMsgBlocks,
+          id: newThId,
           kind: "thinking",
           name: "思考过程",
-          summary: tChunk.length + " 字",
+          summary: fmtChars(tChunk.length),
           inputPreview: "",
           outputPreview: tChunk.slice(0, 2000),
           status: "running"
@@ -1495,12 +2014,15 @@ function reduceLiveEvent(st, ev) {
           closedThinks.push({ id: st.activeToolGroupEntries[ti].id, status: "done" });
         }
       }
+      var tuId = String(ev.id || ("t_" + st.totalMsgBlocks));
+      var tuDisp = displayToolName(ev.name, ev.input);
+      st.toolMeta[tuId] = { name: tuDisp, rawName: String(ev.name || ""), input: ev.input || null, bg: false };
       appendToolEntry({
-        id: String(ev.id || ("t_" + st.totalMsgBlocks)),
+        id: tuId,
         kind: "tool",
-        name: String(ev.name || "Tool"),
-        summary: summarizeToolInput(ev.name, ev.input),
-        inputPreview: previewJson(ev.input, 1200),
+        name: tuDisp,
+        summary: summarizeToolInput(ev.name, ev.input, st.cwd),
+        inputPreview: previewToolInput(ev.name, ev.input),
         outputPreview: "",
         status: "running"
       }, closedThinks);
@@ -1508,98 +2030,197 @@ function reduceLiveEvent(st, ev) {
     }
     case "tool_update": {
       if (ev.parent || !ev.id) break;
-      var ugid = st.toolToGroup[ev.id];
-      if (ugid && ugid === st.activeToolGroupId) {
-        var updEp = null;
-        for (var uj = 0; uj < st.activeToolGroupEntries.length; uj++) {
-          if (st.activeToolGroupEntries[uj].id === ev.id) {
-            updEp = { id: ev.id };
-            if (ev.input) {
-              st.activeToolGroupEntries[uj].inputPreview = previewJson(ev.input, 1200);
-              updEp.inputPreview = st.activeToolGroupEntries[uj].inputPreview;
-            }
-            if (typeof ev.output === "string") {
-              st.activeToolGroupEntries[uj].outputPreview = ev.output.slice(-1600);
-              updEp.outputPreview = st.activeToolGroupEntries[uj].outputPreview;
-            }
-            var sum = summarizeToolInput(ev.name || st.activeToolGroupEntries[uj].name, ev.input);
-            if (sum) {
-              st.activeToolGroupEntries[uj].summary = sum;
-              updEp.summary = sum;
-            }
+      var uFound = findGroupAndEntryByToolId(ev.id);
+      if (uFound) {
+        var uEntry = uFound.entry;
+        var uMeta = st.toolMeta[ev.id] || {};
+        var updEp = { id: ev.id };
+        if (ev.name || ev.input) {
+          if (ev.name) uMeta.rawName = String(ev.name);
+          if (ev.input) uMeta.input = ev.input;
+          st.toolMeta[ev.id] = uMeta;
+          var newDisp = displayToolName(uMeta.rawName || uEntry.name, ev.input || uMeta.input);
+          if (newDisp && newDisp !== uEntry.name) {
+            uEntry.name = newDisp;
+            updEp.name = newDisp;
           }
         }
-        var metaU = summarizeGroupTitle(st.activeToolGroupEntries);
+        if (ev.input) {
+          uEntry.inputPreview = previewToolInput(uMeta.rawName || ev.name || uEntry.name, ev.input);
+          updEp.inputPreview = uEntry.inputPreview;
+        }
+        if (typeof ev.output === "string") {
+          uEntry.outputPreview = ev.output.slice(-1600);
+          updEp.outputPreview = uEntry.outputPreview;
+        }
+        if (ev.status && (ev.status === "background" || ev.status === "running")) {
+          uEntry.status = ev.status;
+          updEp.status = ev.status;
+        }
+        var sum = summarizeToolInput(uMeta.rawName || ev.name || uEntry.name, ev.input || uMeta.input, st.cwd);
+        if (sum) {
+          uEntry.summary = sum;
+          updEp.summary = sum;
+        }
+        var metaU = summarizeGroupTitle(uFound.entries);
         out.push({
           type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
-          schemaEpoch: epoch, blockId: ugid,
-          patch: makeToolUpdatePatch(metaU, updEp ? [updEp] : [])
+          schemaEpoch: epoch, blockId: uFound.gid,
+          patch: makeToolUpdatePatch(metaU, [updEp], uFound.entries)
         });
       }
       break;
     }
     case "hook_ctx": {
-      appendToolEntry({
-        id: "hook_" + st.totalMsgBlocks,
-        kind: "hookctx",
-        name: "Hook: " + String(ev.event || "context"),
-        summary: String(ev.text || "").length + " 字",
-        inputPreview: "",
-        outputPreview: String(ev.text || "").slice(0, 1200),
-        status: "done"
+      ensureAssistantMsg();
+      finalizeTextSegment();
+      closeToolGroup();
+      st.hasAnyContent = true;
+      st.lastAgMark = null;
+      var hcEv = String(ev.event || "context");
+      var hcLen = String(ev.text || "").length;
+      var hcText = "钩子（" + hcEv + "）往这一轮的上下文里加了 " + fmtComma(hcLen) + " 字";
+      out.push({
+        type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId,
+        schemaEpoch: epoch, fromIndex: st.totalMsgBlocks, deleteCount: 0,
+        blocks: [{
+          blockId: st.msgId + ":hook:" + st.totalMsgBlocks,
+          msgId: st.msgId,
+          role: "note",
+          type: "note",
+          noteKey: "hookctx",
+          kind: "hookctx",
+          text: hcText
+        }]
       });
+      st.totalMsgBlocks++;
+      st.segBaseIndex = st.totalMsgBlocks;
       break;
     }
     case "discard_partial": {
       if (ev.text && st.segText) {
         var delAll = st.segFrozenBlocks + st.segTailCount;
-        st.segText = "";
-        st.segFrozenChar = 0;
-        st.segFrozenRawCount = 0;
-        st.segFrozenBlocks = 0;
-        st.segOpenProse = null;
-        st.segTailCount = 0;
-        if (delAll > 0) {
+        var trimN = typeof ev.text === "number" ? ev.text : st.segText.length;
+        if (trimN >= st.segText.length) {
+          st.segText = "";
+          st.segFrozenChar = 0;
+          st.segFrozenRawCount = 0;
+          st.segFrozenBlocks = 0;
+          st.segOpenProse = null;
+          st.segTailCount = 0;
+          if (delAll > 0) {
+            out.push({
+              type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId,
+              schemaEpoch: epoch, fromIndex: st.segBaseIndex, deleteCount: delAll, blocks: []
+            });
+            st.totalMsgBlocks = st.segBaseIndex;
+          }
+        } else if (trimN > 0) {
+          st.segText = st.segText.slice(0, st.segText.length - trimN);
+          st.segFrozenChar = 0;
+          st.segFrozenRawCount = 0;
+          st.segFrozenBlocks = 0;
+          st.segOpenProse = null;
+          st.segTailCount = 0;
+          var reBlocks = st.segText ? parseMarkdownBlocks(st.segText, {
+            msgId: st.msgId, role: "assistant", streaming: true,
+            blockIndexOffset: 0, idPrefix: st.msgId + ":s" + st.segSeq + "b", mergeProse: st.mergeProse
+          }) : [];
           out.push({
             type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId,
-            schemaEpoch: epoch, fromIndex: st.segBaseIndex, deleteCount: delAll, blocks: []
+            schemaEpoch: epoch, fromIndex: st.segBaseIndex, deleteCount: delAll, blocks: reBlocks
           });
-          st.totalMsgBlocks = st.segBaseIndex;
+          st.segTailCount = reBlocks.length;
+          st.totalMsgBlocks = st.segBaseIndex + reBlocks.length;
+        }
+      }
+      if (ev.think && st.activeToolGroupId && st.activeToolGroupEntries.length) {
+        for (var dti = st.activeToolGroupEntries.length - 1; dti >= 0; dti--) {
+          var thE = st.activeToolGroupEntries[dti];
+          if (thE && thE.kind === "thinking" && thE.status === "running") {
+            var oldThLen = st.thinkCharCounts[thE.id] != null ? st.thinkCharCounts[thE.id] : thE.outputPreview.length;
+            var cutTh = typeof ev.think === "number" ? ev.think : oldThLen;
+            var newThLen = Math.max(0, oldThLen - cutTh);
+            st.thinkCharCounts[thE.id] = newThLen;
+            if (newThLen === 0) {
+              thE.outputPreview = "";
+              thE.status = "done";
+            } else if (thE.outputPreview.length > cutTh) {
+              thE.outputPreview = thE.outputPreview.slice(0, thE.outputPreview.length - cutTh);
+            }
+            thE.summary = fmtChars(newThLen);
+            var metaDt = summarizeGroupTitle(st.activeToolGroupEntries);
+            out.push({
+              type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
+              schemaEpoch: epoch, blockId: st.activeToolGroupId,
+              patch: makeToolUpdatePatch(metaDt, [{ id: thE.id, summary: thE.summary, outputPreview: thE.outputPreview, status: thE.status }], st.activeToolGroupEntries)
+            });
+            break;
+          }
         }
       }
       break;
     }
-    case "compacting":
+    case "compacting": {
+      out.push.apply(out, reduceLiveEvent(st, {
+        type: "note", sessionId: sid, key: "compact-ing-" + st.totalMsgBlocks, kind: "compact", text: "正在压缩上下文…"
+      }));
+      break;
+    }
     case "compacted": {
-      var cmpText = ev.type === "compacting"
-        ? "正在压缩上下文…"
-        : (ev.pre != null && ev.post != null ? ("上下文已压缩：" + ev.pre + " → " + ev.post + " tokens") : "上下文已压缩");
-      out.push.apply(out, reduceLiveEvent(st, { type: "note", sessionId: sid, key: "compact-live", text: cmpText }));
+      var cmpText = (ev.pre != null && ev.post != null)
+        ? ("上下文已压缩：" + fmtComma(ev.pre) + " → " + ((ev.estimated || ev.approx) ? "~" : "") + fmtComma(ev.post) + " tokens")
+        : (ev.summaryLen != null ? ("上下文已压缩（摘要约 " + fmtComma(ev.summaryLen) + " 字）") : "上下文已压缩");
+      out.push.apply(out, reduceLiveEvent(st, {
+        type: "note", sessionId: sid, key: "compact-" + st.totalMsgBlocks, kind: "compact", text: cmpText
+      }));
       break;
     }
     case "tool_result": {
       if (ev.parent) break;
       var gid = st.toolToGroup[ev.id];
-      if (gid && gid === st.activeToolGroupId) {
+      var entries = gid ? (st.groupEntries[gid] || (gid === st.activeToolGroupId ? st.activeToolGroupEntries : null)) : null;
+      var tMeta = st.toolMeta[ev.id] || {};
+      var resOk = ev.ok !== false;
+      var resCancelled = !!ev.cancelled;
+      var resText = String(ev.text || "");
+      var isBg = !resCancelled && resOk && !tMeta.subEnded && (
+        Boolean(ev.isBgLaunch) ||
+        isAsyncAgentResult(tMeta.rawName || tMeta.name, tMeta.input, resText, resOk) ||
+        isBgShellResult(tMeta.rawName || tMeta.name, tMeta.input, resText, resOk)
+      );
+      var resStatus = resCancelled ? "cancelled" : (!resOk ? "error" : (isBg ? "background" : "done"));
+      tMeta.done = !isBg;
+      tMeta.resolvedStatus = resStatus;
+      st.toolMeta[ev.id] = tMeta;
+      if (isBg) {
+        tMeta.bg = true;
+        st.lastBgToolId = ev.id;
+        if (ev.agentId) st.agToolByAgent[String(ev.agentId)] = ev.id;
+        var cidM = resText.match(/(?:ConversationId|conversation_id|conversationId|agentId)["':\s=]+([0-9a-f]{8}-[0-9a-f-]{4,}|[a-zA-Z0-9_-]{4,})/i);
+        if (cidM && cidM[1]) st.agToolByAgent[cidM[1]] = ev.id;
+      }
+      if (gid && (gid === st.activeToolGroupId || isBg) && entries) {
         var resEp = null;
-        for (var rj = 0; rj < st.activeToolGroupEntries.length; rj++) {
-          if (st.activeToolGroupEntries[rj].id === ev.id) {
-            st.activeToolGroupEntries[rj].status = ev.cancelled ? "cancelled" : (ev.ok === false ? "error" : "done");
-            st.activeToolGroupEntries[rj].outputPreview = String(ev.text || "").slice(0, 1600);
-            resEp = { id: ev.id, status: st.activeToolGroupEntries[rj].status, outputPreview: st.activeToolGroupEntries[rj].outputPreview };
+        for (var rj = 0; rj < entries.length; rj++) {
+          if (entries[rj] && entries[rj].id === ev.id) {
+            entries[rj].status = resStatus;
+            entries[rj].outputPreview = resText.slice(0, 1600);
+            resEp = { id: ev.id, status: resStatus, outputPreview: entries[rj].outputPreview };
+            break;
           }
         }
-        var metaR = summarizeGroupTitle(st.activeToolGroupEntries);
+        var metaR = summarizeGroupTitle(entries);
         out.push({
           type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
           schemaEpoch: epoch, blockId: gid,
-          patch: makeToolUpdatePatch(metaR, resEp ? [resEp] : [])
+          patch: makeToolUpdatePatch(metaR, resEp ? [resEp] : [], entries)
         });
       } else if (gid) {
         out.push({
           type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
           schemaEpoch: epoch, blockId: gid,
-          patch: { toolResult: { id: ev.id, ok: ev.ok !== false, cancelled: !!ev.cancelled, text: String(ev.text || "").slice(0, 1600) } }
+          patch: { toolResult: { id: ev.id, ok: resOk, cancelled: resCancelled, text: resText.slice(0, 1600) } }
         });
       }
       break;
@@ -1608,18 +2229,24 @@ function reduceLiveEvent(st, ev) {
       ensureAssistantMsg();
       finalizeTextSegment();
       closeToolGroup();
+      st.hasAnyContent = true;
+      st.lastAgMark = null;
       var pid = String(ev.id || ("p_" + st.totalMsgBlocks));
+      var permBlkId = st.msgId + ":perm:" + pid;
+      st.openPerms[pid] = permBlkId;
+      var permToolName = displayToolName(ev.tool || ev.name || "", ev.input);
+      if (!ev.tool && !ev.name && permToolName === "Tool") permToolName = "权限确认";
       out.push({
         type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId,
         schemaEpoch: epoch, fromIndex: st.totalMsgBlocks, deleteCount: 0,
         blocks: [{
-          blockId: st.msgId + ":perm:" + pid,
+          blockId: permBlkId,
           msgId: st.msgId,
           role: "assistant",
           type: "perm_card",
           permId: pid,
-          toolName: String(ev.tool || ev.name || "权限确认"),
-          summary: summarizeToolInput(ev.tool || ev.name, ev.input),
+          toolName: permToolName || "权限确认",
+          summary: summarizeToolInput(ev.tool || ev.name, ev.input, st.cwd),
           detail: previewJson(ev.input, 1200),
           decision: "",
           resolved: false
@@ -1631,10 +2258,17 @@ function reduceLiveEvent(st, ev) {
     }
     case "perm_resolved": {
       if (!st.msgId) break;
+      var rPid = String(ev.id || "");
+      delete st.openPerms[rPid];
+      var pBeh = String(ev.behavior || "done");
+      var pDec = (pBeh === "allow" && ev.always) ? "allow_always"
+        : (pBeh === "deny" && ev.expired) ? "expired"
+        : (pBeh === "deny" && ev.interrupt) ? "interrupt"
+        : pBeh;
       out.push({
         type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
-        schemaEpoch: epoch, blockId: st.msgId + ":perm:" + String(ev.id || ""),
-        patch: { decision: String(ev.behavior || "done"), resolved: true }
+        schemaEpoch: epoch, blockId: st.msgId + ":perm:" + rPid,
+        patch: { decision: pDec, resolved: true }
       });
       break;
     }
@@ -1643,11 +2277,13 @@ function reduceLiveEvent(st, ev) {
       ensureAssistantMsg();
       finalizeTextSegment();
       closeToolGroup();
+      st.hasAnyContent = true;
+      st.lastAgMark = null;
       var nk = ev.type === "error" ? "" : String(ev.key || "");
       var nText = ev.type === "error"
         ? String(ev.message || "执行出错") + (ev.detail ? "\n" + ev.detail : "")
         : String(ev.text || "");
-      var nKind = ev.type === "error" ? "error" : "info";
+      var nKind = ev.type === "error" ? "error" : String(ev.kind || "info");
       if (nk && st.noteKeys[nk]) {
         out.push({
           type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
@@ -1670,28 +2306,230 @@ function reduceLiveEvent(st, ev) {
       }
       break;
     }
-    case "run_end": {
-      st.ended = true;
-      if (st.headerEmitted) {
-        finalizeTextSegment();
-        var endEps = [];
-        for (var ei = 0; ei < st.activeToolGroupEntries.length; ei++) {
-          if (st.activeToolGroupEntries[ei].status === "running") {
-            st.activeToolGroupEntries[ei].status = ev.aborted ? "cancelled" : "done";
-            endEps.push({ id: st.activeToolGroupEntries[ei].id, status: st.activeToolGroupEntries[ei].status });
+    case "sub_progress":
+    case "sub_text":
+    case "sub_resume":
+    case "sub_done":
+    case "bg_done": {
+      var targetTid = ev.toolId || (ev.id ? (st.agToolByAgent[String(ev.id)] || (st.toolToGroup[ev.id] ? ev.id : "")) : "");
+      var matchObj = targetTid ? findGroupAndEntryByToolId(targetTid) : null;
+      if (!matchObj) {
+        if (ev.type === "bg_done") matchObj = findBgEntryFallback(isShellToolName);
+        else matchObj = findBgEntryFallback(isAgentToolName);
+      }
+      if (matchObj) {
+        var mEntry = matchObj.entry;
+        var mEp = { id: mEntry.id };
+        if (ev.type === "sub_progress") {
+          var spSum = String(ev.summary || ev.text || "").trim();
+          if (spSum) {
+            mEntry.summary = clipToolArg(spSum);
+            mEp.summary = mEntry.summary;
+          }
+        } else if (ev.type === "sub_text") {
+          var stTxt = String(ev.delta || ev.text || "");
+          if (stTxt) {
+            mEntry.outputPreview = (ev.delta ? (mEntry.outputPreview + stTxt) : stTxt).slice(-1600);
+            mEp.outputPreview = mEntry.outputPreview;
+          }
+        } else if (ev.type === "sub_resume") {
+          mEntry.status = "background";
+          mEp.status = "background";
+        } else {
+          var sdSt = (ev.cancelled || ev.status === "stopped" || ev.status === "cancelled") ? "cancelled"
+            : (ev.ok === false || ev.status === "failed" || ev.status === "error") ? "error"
+            : "done";
+          mEntry.status = sdSt;
+          mEp.status = sdSt;
+          var sdMeta = st.toolMeta[mEntry.id] || {};
+          sdMeta.subEnded = true;
+          sdMeta.done = true;
+          sdMeta.resolvedStatus = sdSt;
+          st.toolMeta[mEntry.id] = sdMeta;
+          var sdOut = ev.text || ev.output || ev.summary;
+          if (typeof sdOut === "string" && sdOut) {
+            mEntry.outputPreview = sdOut.slice(-1600);
+            mEp.outputPreview = mEntry.outputPreview;
           }
         }
-        if (st.activeToolGroupId) {
-          var metaEnd = summarizeGroupTitle(st.activeToolGroupEntries);
-          out.push({
-            type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
-            schemaEpoch: epoch, blockId: st.activeToolGroupId,
-            patch: makeToolUpdatePatch(metaEnd, endEps)
-          });
-        }
+        var mMeta = summarizeGroupTitle(matchObj.entries);
         out.push({
           type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
-          schemaEpoch: epoch, blockId: st.msgId + ":head", patch: { streaming: false }
+          schemaEpoch: epoch, blockId: matchObj.gid,
+          patch: makeToolUpdatePatch(mMeta, [mEp], matchObj.entries)
+        });
+      }
+      break;
+    }
+    case "ag": {
+      if (ev.k === "spawn") {
+        if (ev.id) {
+          var spTid = ev.toolId || st.lastBgToolId || "";
+          if (spTid && st.toolToGroup[spTid]) st.agToolByAgent[String(ev.id)] = spTid;
+        }
+        break;
+      }
+      if (ev.k === "resume") {
+        var rsTid = ev.toolId || (ev.id ? st.agToolByAgent[String(ev.id)] : "");
+        var rsObj = rsTid ? findGroupAndEntryByToolId(rsTid) : null;
+        if (rsObj) {
+          rsObj.entry.status = "background";
+          var rsMeta = summarizeGroupTitle(rsObj.entries);
+          out.push({
+            type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
+            schemaEpoch: epoch, blockId: rsObj.gid,
+            patch: makeToolUpdatePatch(rsMeta, [{ id: rsObj.entry.id, status: "background" }], rsObj.entries)
+          });
+        }
+        break;
+      }
+      if (ev.k !== "done") break;
+      var agStL = (ev.status === "failed" || ev.status === "error") ? "error" : (ev.status === "stopped" ? "stopped" : "done");
+      var agToolSt = agStL === "error" ? "error" : (agStL === "stopped" ? "cancelled" : "done");
+      var agTid = ev.toolId || (ev.id ? st.agToolByAgent[String(ev.id)] : "");
+      var agObj = agTid ? findGroupAndEntryByToolId(agTid) : findBgEntryFallback(isAgentToolName);
+      if (agObj) {
+        agObj.entry.status = agToolSt;
+        var agMetaEntry = st.toolMeta[agObj.entry.id] || {};
+        agMetaEntry.subEnded = true;
+        agMetaEntry.done = true;
+        agMetaEntry.resolvedStatus = agToolSt;
+        st.toolMeta[agObj.entry.id] = agMetaEntry;
+        var agEp = { id: agObj.entry.id, status: agToolSt };
+        if (typeof ev.summary === "string" && ev.summary) {
+          agObj.entry.outputPreview = ev.summary.slice(0, 1600);
+          agEp.outputPreview = agObj.entry.outputPreview;
+        }
+        var agMeta = summarizeGroupTitle(agObj.entries);
+        out.push({
+          type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
+          schemaEpoch: epoch, blockId: agObj.gid,
+          patch: makeToolUpdatePatch(agMeta, [agEp], agObj.entries)
+        });
+      }
+      if (ev.by && ev.by !== "main") break;
+      ensureAssistantMsg();
+      finalizeTextSegment();
+      closeToolGroup();
+      st.hasAnyContent = true;
+      var agNameL = String(ev.name || ev.id || "agent");
+      var agLabelL = agStL === "error" ? "失败" : agStL === "stopped" ? "已停止" : "完成";
+      var agTextL = String(ev.text || ("← " + agNameL + " " + agLabelL));
+      if (st.lastAgMark && st.lastAgMark.msgId === st.msgId) {
+        st.lastAgMark.names.push(agNameL);
+        st.lastAgMark.texts.push(agTextL);
+        out.push({
+          type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
+          schemaEpoch: epoch, blockId: st.lastAgMark.blockId,
+          patch: {
+            name: st.lastAgMark.names.join(" · "),
+            status: agStL,
+            text: st.lastAgMark.texts.join(" · ")
+          }
+        });
+      } else {
+        var agBlockId = st.msgId + ":ag:" + String(ev.id || st.totalMsgBlocks);
+        out.push({
+          type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId,
+          schemaEpoch: epoch, fromIndex: st.totalMsgBlocks, deleteCount: 0,
+          blocks: [{
+            blockId: agBlockId,
+            msgId: st.msgId,
+            role: "assistant",
+            type: "ag_mark",
+            name: agNameL,
+            status: agStL,
+            text: agTextL
+          }]
+        });
+        st.lastAgMark = { blockId: agBlockId, msgId: st.msgId, names: [agNameL], texts: [agTextL] };
+        st.totalMsgBlocks++;
+        st.segBaseIndex = st.totalMsgBlocks;
+      }
+      break;
+    }
+    case "run_end": {
+      st.ended = true;
+      var cut = !!(ev.aborted && !ev.retired);
+      var bad = !!ev.failed;
+      if (st.headerEmitted) {
+        if (ev.localCommand && ev.resultText) {
+          pushTextDelta(String(ev.resultText), false);
+        }
+        if (!st.hasAnyContent && !cut && !bad && !ev.retired) {
+          pushTextDelta("（无输出）", false);
+        }
+        finalizeTextSegment();
+        var openPermKeys = Object.keys(st.openPerms);
+        for (var opi = 0; opi < openPermKeys.length; opi++) {
+          out.push({
+            type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
+            schemaEpoch: epoch, blockId: st.openPerms[openPermKeys[opi]],
+            patch: { decision: "stopped", resolved: true }
+          });
+        }
+        st.openPerms = {};
+
+        var endGroupIds = Object.keys(st.groupEntries);
+        for (var egi = 0; egi < endGroupIds.length; egi++) {
+          var egId = endGroupIds[egi];
+          var egList = st.groupEntries[egId];
+          if (!Array.isArray(egList)) continue;
+          var endEps = [];
+          for (var ei = 0; ei < egList.length; ei++) {
+            var ee = egList[ei];
+            if (!ee || ee.status !== "running") continue;
+            if (st.toolMeta[ee.id] && st.toolMeta[ee.id].done) continue;
+            ee.status = (ee.kind === "thinking") ? "done" : (bad ? "error" : cut ? "interrupted" : "done");
+            endEps.push({ id: ee.id, status: ee.status });
+          }
+          if (endEps.length || egId === st.activeToolGroupId) {
+            var metaEnd = summarizeGroupTitle(egList);
+            out.push({
+              type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
+              schemaEpoch: epoch, blockId: egId,
+              patch: makeToolUpdatePatch(metaEnd, endEps, egList)
+            });
+          }
+        }
+        if (bad && ev.error) {
+          out.push({
+            type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId,
+            schemaEpoch: epoch, fromIndex: st.totalMsgBlocks, deleteCount: 0,
+            blocks: [{
+              blockId: st.msgId + ":note:err", msgId: st.msgId, role: "note", type: "note",
+              noteKey: "error", kind: "error", text: String(ev.error)
+            }]
+          });
+          st.totalMsgBlocks++;
+          st.segBaseIndex = st.totalMsgBlocks;
+        }
+        if (cut) {
+          out.push({
+            type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId,
+            schemaEpoch: epoch, fromIndex: st.totalMsgBlocks, deleteCount: 0,
+            blocks: [{
+              blockId: st.msgId + ":incomplete",
+              msgId: st.msgId,
+              role: "note",
+              type: "note",
+              noteKey: "incomplete",
+              kind: "incomplete",
+              text: "已中断"
+            }]
+          });
+          st.totalMsgBlocks++;
+          st.segBaseIndex = st.totalMsgBlocks;
+        }
+        var dur = (typeof ev.durationMs === "number" && Number.isFinite(ev.durationMs) && ev.durationMs > 0)
+          ? ev.durationMs
+          : (typeof ev.at === "number" && Number.isFinite(ev.at) && st.startedAt > 0 && ev.at > st.startedAt ? ev.at - st.startedAt : 0);
+        var headPatch = { streaming: false };
+        if (dur > 0) headPatch.badge = "用时 " + fmtDur(dur, true);
+        else if (st.idle) headPatch.badge = "";
+        out.push({
+          type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
+          schemaEpoch: epoch, blockId: st.msgId + ":head", patch: headPatch
         });
         out.push({
           type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId,
@@ -1699,9 +2537,9 @@ function reduceLiveEvent(st, ev) {
           blocks: [{
             blockId: st.msgId + ":foot",
             msgId: st.msgId,
-            role: "assistant",
+            role: st.sys ? "system" : "assistant",
             type: "msg_footer",
-            meta: ev.aborted ? "已停止" : "",
+            meta: "",
             copyText: st.copyParts.join("\n\n").slice(0, 60000),
             streaming: false
           }]
@@ -1833,6 +2671,15 @@ function applyNativePatch(state, ev) {
 }
 
 exports.SCHEMA_VERSION = SCHEMA_VERSION;
+exports.fmtDur = fmtDur;
+exports.fmtChars = fmtChars;
+exports.fmtComma = fmtComma;
+exports.shortPath = shortPath;
+exports.displayToolName = displayToolName;
+exports.isAsyncAgentResult = isAsyncAgentResult;
+exports.isBgShellResult = isBgShellResult;
+exports.summarizeToolInput = summarizeToolInput;
+exports.summarizeGroupTitle = summarizeGroupTitle;
 exports.safeSplit = safeSplit;
 exports.parseInline = parseInline;
 exports.texToUnicodeSpans = texToUnicodeSpans;

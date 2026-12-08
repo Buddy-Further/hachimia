@@ -104,6 +104,29 @@ public final class SafeBlockBinder {
         int selEnd,
         int groupFlags
     ) {
+        bindHolder(
+            holder, binder, block, payloads, theme, callbacks, imageFetcher, actionSink,
+            devMode, schemaEpoch, selStart, selEnd, groupFlags, ""
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <B extends UiBlock, V extends View> void bindHolder(
+        BlockViewHolder holder,
+        BlockBinder<B, V> binder,
+        UiBlock block,
+        List<Object> payloads,
+        NativeTheme theme,
+        BlockHostCallbacks callbacks,
+        ImageFetcher imageFetcher,
+        BlockActionSink actionSink,
+        boolean devMode,
+        int schemaEpoch,
+        int selStart,
+        int selEnd,
+        int groupFlags,
+        String cwd
+    ) {
         boolean wasTripped = holder.frame.isTripped();
         String nextId = block == null ? "" : safeId(block.blockId());
         boolean sameBlock = !nextId.isEmpty() && nextId.equals(holder.boundBlockId);
@@ -135,7 +158,7 @@ public final class SafeBlockBinder {
         });
 
         BlockBindContext bindCtx = new BlockBindContext(
-            callbacks, imageFetcher, actionSink, devMode, schemaEpoch, selStart, selEnd, onRenderCrash, groupFlags
+            callbacks, imageFetcher, actionSink, devMode, schemaEpoch, selStart, selEnd, onRenderCrash, groupFlags, cwd
         );
 
         try {

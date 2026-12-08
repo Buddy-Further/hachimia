@@ -115,6 +115,7 @@ public final class OklchMonet {
                 dark ? 0xFFF28B82 : 0xFFB91C1C
             )
             .geometry(fontScale, useSerif, 16f, 20f, 16f, 0f, 0f, false)
+            .rules(SkinRules.forSkin(ThemePrefs.SKIN_SHISE))
             .build();
     }
 

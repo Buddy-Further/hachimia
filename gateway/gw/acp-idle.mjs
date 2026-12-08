@@ -16,7 +16,7 @@ import {
 } from "./acp-proc.mjs";
 import { acpSessionFile, persistAcpAssistantOnly } from "./acp-store.mjs";
 import {
-  acpTextOf, acpToGuardInput, captureSubagentSenders, emitToolResult, isAcpHumanTool, isAcpRejectOpt,
+  acpTextOf, acpToGuardInput, appendAgMarkSegment, captureSubagentSenders, emitToolResult, isAcpHumanTool, isAcpRejectOpt,
   isAcpToolAllowed, isAcpToolDisallowed, pickAcpAllowOption, resolveAcpToolName, shouldOpenIdleBurst, translateAcpUpdate,
 } from "./acp-events.mjs";
 import {
@@ -336,7 +336,7 @@ export function parkAcpEntryInPool({
       }
       entry.knownToolIds.add(tool.id);
     }
-    const hasIdleData = !!(activeSessionId && (b.state.text || b.state.thinking || b.state.tools.size));
+    const hasIdleData = !!(activeSessionId && (b.state.text || b.state.thinking || b.state.tools.size || b.state.segments?.length));
     const idleFile = hasIdleData ? acpSessionFile(entry.cwd, activeSessionId) : null;
     if (idleFile) {
       try { checkSession(activeSessionId, idleFile); } catch {}
@@ -348,8 +348,10 @@ export function parkAcpEntryInPool({
       assistantText: b.state.text,
       thinking: b.state.thinking,
       tools: [...b.state.tools.values()],
+      segments: b.state.segments,
       model: entry.model,
       usage: b.state.usage,
+      durationMs: Date.now() - b.startedAt,
     });
     if (idleFile) {
       try { sealSession(activeSessionId, idleFile, { base: idleAnchor }); } catch (e) { log(`[agy-acp] 空闲落盘封签失败: ${e.message}`); }
@@ -457,7 +459,7 @@ export function parkAcpEntryInPool({
                   });
                 } catch {}
               }
-              publish({ type: "ag", runId: b.runId, sessionId: activeSessionId, k: "done", id: k, status: "done", why, ...(reportFile ? { file: reportFile } : {}), at: Date.now() });
+              publish({ type: "ag", runId: b.runId, sessionId: activeSessionId, k: "done", id: k, name: rec.name || "agent", by: rec.by || "main", status: "done", why, ...(reportFile ? { file: reportFile } : {}), at: Date.now() });
             }
           }
         };
@@ -714,6 +716,7 @@ export function parkAcpEntryInPool({
           text: "",
           thinking: "",
           tools: new Map(),
+          segments: [],
           knownToolIds: entry.knownToolIds,
           usage: null,
           promptSent: true,
@@ -782,7 +785,9 @@ export function parkAcpEntryInPool({
                   if (entry.cwd && activeSessionId) {
                     try { rf = acpAgentDone(entry.cwd, activeSessionId, { id: rec.id, dir: entry.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: agSt, why, report: "" }); } catch {}
                   }
-                  bgEmit({ type: "ag", k: "done", id: rec.id, status: agSt, why, ...(rf ? { file: rf } : {}), at: Date.now() });
+                  const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "workflow", by: rec.by || "main", status: agSt, why, ...(rf ? { file: rf } : {}), at: Date.now() };
+                  appendAgMarkSegment(bgState, agEv);
+                  bgEmit(agEv);
                 }
               }
             };
@@ -804,7 +809,9 @@ export function parkAcpEntryInPool({
                     if (entry.cwd && activeSessionId) {
                       try { rf = acpAgentDone(entry.cwd, activeSessionId, { id: rec.id, dir: entry.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: "done", why: "已完成", report: "" }); } catch {}
                     }
-                    bgEmit({ type: "ag", k: "done", id: rec.id, status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() });
+                    const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "workflow", by: rec.by || "main", status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() };
+                    appendAgMarkSegment(bgState, agEv);
+                    bgEmit(agEv);
                   }
                 }
                 changed = true;
@@ -823,7 +830,9 @@ export function parkAcpEntryInPool({
                   if (entry.cwd && activeSessionId) {
                     try { rf = acpAgentDone(entry.cwd, activeSessionId, { id: rec.id, dir: entry.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: "done", why: "已完成", report: "" }); } catch {}
                   }
-                  bgEmit({ type: "ag", k: "done", id: rec.id, status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() });
+                  const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "workflow", by: rec.by || "main", status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() };
+                  appendAgMarkSegment(bgState, agEv);
+                  bgEmit(agEv);
                 }
               }
             };

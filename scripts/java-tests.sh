@@ -153,6 +153,16 @@ EOF
   javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/ThemeContrastTest.java"
   java -Drepo.root="$ROOT" -cp "$OUT:$AJAR" ha.chi.mia.ThemeContrastTest
 
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/ChatLivenessTrackerTest.java"
+  java -Drepo.root="$ROOT" -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.shell.ChatLivenessTrackerTest
+
+  for _qt in QiusuoFontTokensTest A3LayoutAndContextQuotaTest QiusuoChatBlocksTest QiusuoComposerDrawerTest SkinRulesRegressionTest; do
+    if [ -f "$ROOT/android/tests/ha/chi/mia/$_qt.java" ]; then
+      javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/$_qt.java"
+      java -Drepo.root="$ROOT" -cp "$OUT:$AJAR:$LIBS" "ha.chi.mia.$_qt"
+    fi
+  done
+
   # 隔离编译检查 android/java-dev/（不混入主测试目录）
   DEV_JAVA=$(find "$ROOT/android/java-dev" -name '*.java' 2>/dev/null || true)
   if [ -n "$DEV_JAVA" ]; then

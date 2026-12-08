@@ -69,6 +69,23 @@ final class DrawerRowBuilder {
         LiveStatusModels.LiveSnapshot liveSnapshot,
         Predicate<String> isGroupFolded
     ) {
+        return buildSessionRows(sessions, totalSessions, activeSessionId, filter, searchQuery,
+            searchHits, searchTotal, searchError, liveSnapshot, isGroupFolded, false);
+    }
+
+    static SessionBuildResult buildSessionRows(
+        List<SessionSummary> sessions,
+        int totalSessions,
+        String activeSessionId,
+        String filter,
+        String searchQuery,
+        List<DrawerModels.SearchHit> searchHits,
+        int searchTotal,
+        String searchError,
+        LiveStatusModels.LiveSnapshot liveSnapshot,
+        Predicate<String> isGroupFolded,
+        boolean showSrHint
+    ) {
         Set<String> askSids = new HashSet<>();
         Set<String> liveSids = new HashSet<>();
         Set<String> idleSids = new HashSet<>();
@@ -118,15 +135,17 @@ final class DrawerRowBuilder {
         List<SessionSummary> merged = DrawerLogic.mergeWithLiveRuns(sessions, snap.runs());
         List<SessionSummary> filtered = DrawerLogic.filterSessions(merged, filter, anyLive);
         if (filtered.isEmpty()) {
-            rows.add(new DrawerRow.FooterRow("sess-empty", NativeTheme.t("暂无会话，点上方「新建对话」开始聊天"), false));
+            rows.add(new DrawerRow.FooterRow("sess-empty", NativeTheme.t("暂无对话"), false));
             return new SessionBuildResult(rows, List.of(), anyLive.size());
         }
 
         long[] bounds = DrawerLogic.localDayBoundaries(System.currentTimeMillis());
         List<DrawerModels.SessionGroup> groups = DrawerLogic.groupSessions(filtered, bounds[0], bounds[1], bounds[2]);
         List<String> miscIds = new ArrayList<>();
+        boolean anyOpen = false;
         for (DrawerModels.SessionGroup g : groups) {
             boolean folded = isGroupFolded != null && isGroupFolded.test(g.key());
+            if (!folded) anyOpen = true;
             boolean isMisc = "misc".equals(g.key());
             if (isMisc) {
                 for (SessionSummary ms : g.items()) {
@@ -135,13 +154,16 @@ final class DrawerRowBuilder {
             }
             rows.add(new DrawerRow.GroupHeader(g.key(), g.label(), g.items().size(), folded, isMisc && !miscIds.isEmpty()));
             for (SessionSummary s : g.items()) {
-                if (folded && !s.id().equals(activeSessionId)) continue;
+                if (folded) continue;
                 rows.add(makeRow(s, activeSessionId, askSids, liveSids, idleSids, intrSids, "", 0));
             }
         }
         int remaining = totalSessions - sessions.size();
         if (remaining > 0 && "all".equals(filter)) {
             rows.add(new DrawerRow.FooterRow("load-more", NativeTheme.f("还有 {0} 个更早会话 · 点此加载更多", remaining), true));
+        }
+        if (showSrHint && anyOpen) {
+            rows.add(new DrawerRow.FooterRow("sr-hint", NativeTheme.t("长按会话：置顶、重命名、导出、删除"), false));
         }
         return new SessionBuildResult(rows, miscIds, anyLive.size());
     }

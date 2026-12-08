@@ -2,27 +2,36 @@ package ha.chi.mia.ui.chat.blocks;
 
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import ha.chi.mia.ui.chat.contract.BlockBindContext;
 import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
+import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.NoteBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.SkinVisuals;
+import ha.chi.mia.ui.theme.ThemeIcons;
 
 import java.util.List;
 
-/** 系统提示 / 压缩分界 / 错误横幅独立绑定器。 */
+/** 系统提示 / 压缩分界 / 未完成提醒 / 错误横幅与用户文件附件胶囊独立绑定器。 */
 public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
     private static final class StyleState {
         final GradientDrawable bg = new GradientDrawable();
         NativeTheme theme;
         boolean isErr;
+        boolean isUserFile;
+        boolean isIncomplete;
         boolean initialized;
         BlockHostCallbacks callbacks;
         String msgId = "";
@@ -39,56 +48,139 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
         this.theme = theme;
     }
 
+    /** 纯 JVM 可测用户文件胶囊判断（user 角色且以 "📎 " 开头）。 */
+    public static boolean isUserFileNote(NoteBlock block) {
+        return block != null && "user".equals(block.role()) && block.text().startsWith("📎 ");
+    }
+
+    /** 纯 JVM 可测用户文件胶囊标题：剥离 "📎 " 与绝对路径，仅保留文件名。 */
+    public static String formatUserFilePillLabel(String rawText) {
+        if (rawText == null || rawText.isEmpty()) return "file";
+        String stripped = rawText.startsWith("📎 ") ? rawText.substring(2).trim() : rawText.trim();
+        return ComposerTextUtil.basename(stripped);
+    }
+
     @Override
     public FrameLayout createContentView(Context ctx) {
         FrameLayout wrap = new FrameLayout(ctx);
-        wrap.setPadding(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
+        wrap.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(4));
         wrap.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        LinearLayout pill = new LinearLayout(ctx);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        plp.gravity = Gravity.CENTER_HORIZONTAL;
+        wrap.addView(pill, plp);
+
+        ImageView icon = new ImageView(ctx);
+        icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        icon.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(theme.dp(16), theme.dp(16));
+        ilp.setMarginEnd(theme.dp(6));
+        pill.addView(icon, ilp);
+
         TextView tv = new TextView(ctx);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
-        tv.setTypeface(theme.bodyTypeface);
+        tv.setIncludeFontPadding(false);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f * theme.fontScale));
+        tv.setTypeface(theme.uiTypeface);
         tv.setGravity(Gravity.CENTER);
         tv.setLineSpacing(theme.dpF(2f), 1.15f);
-        tv.setPadding(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
-        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        tlp.gravity = Gravity.CENTER_HORIZONTAL;
-        wrap.addView(tv, tlp);
+        pill.addView(tv, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        getOrInitState(wrap, tv);
+        getOrInitState(wrap, pill);
         return wrap;
     }
 
     @Override
     public void bind(FrameLayout wrap, NoteBlock block, BlockBindContext ctx) {
-        TextView tv = (TextView) wrap.getChildAt(0);
-        StyleState state = getOrInitState(wrap, tv);
+        LinearLayout pill = (LinearLayout) wrap.getChildAt(0);
+        ImageView icon = (ImageView) pill.getChildAt(0);
+        TextView tv = (TextView) pill.getChildAt(1);
+        StyleState state = getOrInitState(wrap, pill);
         state.callbacks = ctx.callbacks();
         state.msgId = block.msgId();
 
-        boolean isErr = "error".equals(block.kind());
+        boolean isUserFile = isUserFileNote(block);
+        boolean isErr = !isUserFile && "error".equals(block.kind());
+        boolean isIncomplete = !isUserFile && !isErr && "incomplete".equals(block.kind());
 
-        if (!state.initialized || state.theme != theme || state.isErr != isErr) {
-            boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-            state.bg.setColor(theme.tokens.bg3);
-            state.bg.setCornerRadius(goucheng ? 0f : (isErr ? theme.dpF(theme.tokens.cornerCardDp) : theme.dpF(999f)));
-            if (isErr) {
-                state.bg.setStroke(Math.max(1, theme.dp(1)), theme.errColor);
-            } else if (goucheng) {
-                state.bg.setStroke(Math.max(1, theme.dp(1.5f)), theme.fg);
+        if (!state.initialized || state.theme != theme || state.isErr != isErr
+            || state.isUserFile != isUserFile || state.isIncomplete != isIncomplete) {
+            SkinRules rules = theme.tokens.rules;
+            boolean goucheng = rules.isHardEdge();
+            FrameLayout.LayoutParams plp = (FrameLayout.LayoutParams) pill.getLayoutParams();
+            plp.width = isErr ? FrameLayout.LayoutParams.MATCH_PARENT : FrameLayout.LayoutParams.WRAP_CONTENT;
+            plp.gravity = isUserFile ? Gravity.END : (isIncomplete ? Gravity.START : Gravity.CENTER_HORIZONTAL);
+            pill.setLayoutParams(plp);
+            tv.setIncludeFontPadding(false);
+
+            if (isUserFile) {
+                wrap.setPadding(theme.dp(14), theme.dp(3), theme.dp(14), theme.dp(4));
+                pill.setPadding(theme.dp(11), theme.dp(7), theme.dp(11), theme.dp(7));
+                icon.setVisibility(View.VISIBLE);
+                ThemeIcons.applyTo(icon, "ic_file", theme.fgSub);
+                state.bg.setColor(theme.tokens.bg2);
+                state.bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(12f)));
+                state.bg.setStroke(theme.borderPx(rules.cardStrokeDp(1f)),
+                    rules.strokeColor(theme.tokens.border, theme.tokens));
+
+                int availW = Math.min(wrap.getResources().getDisplayMetrics().widthPixels, theme.dp(860)) - theme.dp(28);
+                int maxPillW = Math.max(theme.dp(120), Math.round(availW * 0.82f));
+                tv.setSingleLine(true);
+                tv.setMaxLines(1);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
+                tv.setMaxWidth(Math.max(theme.dp(60), maxPillW - theme.dp(44)));
+                tv.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                tv.setLineSpacing(0f, 1.0f);
+                tv.setTextColor(theme.fgSub);
+                tv.setTypeface(theme.uiTypeface);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f * theme.fontScale));
+            } else if (isErr) {
+                wrap.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(4));
+                pill.setPadding(theme.dp(11), theme.dp(9), theme.dp(11), theme.dp(9));
+                icon.setVisibility(View.GONE);
+                state.bg.setColor(SkinVisuals.errBgColor(rules, theme.tokens, theme.dark));
+                state.bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(10f)));
+                state.bg.setStroke(theme.borderPx(goucheng ? 1.5f : 1f),
+                    goucheng ? theme.fg : SkinVisuals.errLineColor(rules, theme.tokens, theme.dark));
+
+                tv.setSingleLine(false);
+                tv.setMaxLines(Integer.MAX_VALUE);
+                tv.setEllipsize(null);
+                tv.setMaxWidth(Integer.MAX_VALUE);
+                tv.setGravity(Gravity.START);
+                tv.setLineSpacing(theme.dpF(2f), 1.2f);
+                tv.setTextColor(SkinVisuals.errFgColor(rules, theme.tokens, theme.dark));
+                tv.setTypeface(theme.uiTypeface);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13f * theme.fontScale));
             } else {
+                wrap.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(4));
+                pill.setPadding(0, 0, 0, 0);
+                icon.setVisibility(View.GONE);
+                state.bg.setColor(0);
+                state.bg.setCornerRadius(0f);
                 state.bg.setStroke(0, 0);
+                tv.setSingleLine(false);
+                tv.setMaxLines(Integer.MAX_VALUE);
+                tv.setEllipsize(null);
+                tv.setMaxWidth(Integer.MAX_VALUE);
+                tv.setGravity(isIncomplete ? Gravity.START : Gravity.CENTER);
+                tv.setLineSpacing(theme.dpF(2f), 1.15f);
+                tv.setTextColor(theme.tokens.fg3Decor);
+                tv.setTypeface(theme.uiTypeface);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f * theme.fontScale));
             }
-            tv.setTextColor(isErr ? theme.errColor : theme.fgMuted);
-            tv.setTypeface(theme.bodyTypeface);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
             state.isErr = isErr;
+            state.isUserFile = isUserFile;
+            state.isIncomplete = isIncomplete;
         }
         state.theme = theme;
         state.initialized = true;
-        String nextText = block.text();
+        String nextText = isUserFile ? formatUserFilePillLabel(block.text()) : block.text();
         if (!nextText.equals(state.lastText)) {
             state.lastText = nextText;
             tv.setText(nextText);
@@ -97,22 +189,16 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
 
     @Override
     public void bindPayload(FrameLayout wrap, NoteBlock block, List<Object> payloads, BlockBindContext ctx) {
-        if (payloads != null && !payloads.isEmpty()) {
-            boolean selOnly = true;
-            for (Object p : payloads) {
-                if (!"sel".equals(p)) { selOnly = false; break; }
-            }
-            if (selOnly) return;
-        }
+        if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
         bind(wrap, block, ctx);
     }
 
-    private static StyleState getOrInitState(FrameLayout wrap, TextView tv) {
+    private static StyleState getOrInitState(FrameLayout wrap, LinearLayout pill) {
         Object tag = wrap.getTag();
         if (tag instanceof StyleState s) return s;
         StyleState s = new StyleState();
-        tv.setBackground(s.bg);
-        tv.setOnLongClickListener(v -> {
+        pill.setBackground(s.bg);
+        pill.setOnLongClickListener(v -> {
             if (s.callbacks != null) s.callbacks.onLongPressMessage(s.msgId);
             return true;
         });

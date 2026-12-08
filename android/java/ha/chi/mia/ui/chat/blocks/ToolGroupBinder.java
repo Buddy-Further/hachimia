@@ -7,7 +7,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -20,179 +19,278 @@ import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.widgets.AgentsMiniStripView;
+import ha.chi.mia.ui.widgets.ToolGroupHeadHelper;
 import ha.chi.mia.ui.widgets.ToolStepViewHelper;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
-/** 折叠工具/思考步骤组独立绑定器（默认折叠零大文本负担，点开展示受控步长摘要）。 */
+/** 折叠工具/思考步骤组独立绑定器（支持单步解包 .tgroup.single、平级 .tg-head / .tg-body / .agc）。 */
 public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, LinearLayout> {
     private static final class StyleState {
-        final GradientDrawable cardBg = new GradientDrawable();
-        final GradientDrawable dotBg = new GradientDrawable();
+        final GradientDrawable headBg = new GradientDrawable();
+        final ToolGroupHeadHelper.LeftLineDrawable bodyLineBg = new ToolGroupHeadHelper.LeftLineDrawable();
+        final ToolGroupHeadHelper.LeftLineDrawable thinkLineBg = new ToolGroupHeadHelper.LeftLineDrawable();
         final ToolStepViewHelper.StepPoolState stepPool = new ToolStepViewHelper.StepPoolState();
         NativeTheme headerTheme;
         String lastStatus;
         NativeTheme lastTheme;
         List<ToolEntry> lastItems;
+        String lastCwd = "";
+        boolean lastSingleMode;
         BlockHostCallbacks callbacks;
         BlockActionSink actionSink;
         String blockId = "";
         String msgId = "";
-        ToolGroupBlock currentBlock;
+        boolean standaloneThink;
+        boolean styleThinkMode;
         AgentsMiniStripView agentsStrip;
         String lastTitle = "";
         String lastSummary = "";
+        String lastBoundBlockId = "";
         boolean expandedInit;
         boolean lastExpanded;
-
-        StyleState() {
-            dotBg.setShape(GradientDrawable.OVAL);
-        }
+        final ToolStepViewHelper.StepExpandState stepExpandState = new ToolStepViewHelper.StepExpandState() {
+            @Override public boolean isExpanded(String entryId) {
+                return callbacks != null && callbacks.isToolStepExpanded(entryId);
+            }
+            @Override public void setExpanded(String entryId, boolean expanded) {
+                if (callbacks != null) callbacks.setToolStepExpanded(entryId, expanded);
+            }
+        };
     }
 
     private NativeTheme theme;
 
-    public ToolGroupBinder(NativeTheme theme) {
-        this.theme = theme;
+    public ToolGroupBinder(NativeTheme theme) { this.theme = theme; }
+    public void setTheme(NativeTheme theme) { this.theme = theme; }
+
+    public static boolean isThinkKind(String kind) {
+        return ToolGroupHeadHelper.isThinkKind(kind);
     }
 
-    public void setTheme(NativeTheme theme) {
-        this.theme = theme;
+    public static boolean isStandaloneThinking(ToolGroupBlock block) {
+        return ToolGroupHeadHelper.isStandaloneThinking(block);
+    }
+
+    public static boolean isSingleToolUnwrap(ToolGroupBlock block) {
+        return ToolGroupHeadHelper.isSingleToolUnwrap(block);
+    }
+
+    public static String formatGroupTitle(ToolGroupBlock block) {
+        return ToolGroupHeadHelper.formatGroupTitle(block);
+    }
+
+    public static String formatGroupSummary(ToolGroupBlock block) {
+        return ToolGroupHeadHelper.formatGroupSummary(block);
+    }
+
+    public static String formatGroupSummary(ToolGroupBlock block, boolean expanded, String cwd) {
+        return ToolGroupHeadHelper.formatGroupSummary(block, expanded, cwd);
     }
 
     @Override
     public LinearLayout createContentView(Context ctx) {
-        LinearLayout card = new LinearLayout(ctx);
-        card.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout outer = new LinearLayout(ctx);
+        outer.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(theme.dp(14), theme.dp(5), theme.dp(14), theme.dp(5));
-        card.setLayoutParams(lp);
+        outer.setLayoutParams(lp);
 
-        LinearLayout header = new LinearLayout(ctx);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(theme.dp(12), theme.dp(9), theme.dp(12), theme.dp(9));
-        card.addView(header, new LinearLayout.LayoutParams(
+        LinearLayout headCard = new LinearLayout(ctx);
+        headCard.setOrientation(LinearLayout.HORIZONTAL);
+        headCard.setGravity(Gravity.CENTER_VERTICAL);
+        headCard.setMinimumHeight(0);
+        headCard.setPadding(theme.dp(10), theme.dp(6), theme.dp(10), theme.dp(6));
+        outer.addView(headCard, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        View statusDot = new View(ctx);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(theme.dp(7), theme.dp(7));
-        dlp.rightMargin = theme.dp(8);
-        header.addView(statusDot, dlp);
+        TextView chevron = new TextView(ctx);
+        chevron.setText(SkinRules.toggleTriGlyph(false));
+        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+        chevron.setTypeface(theme.uiTypeface);
+        chevron.setIncludeFontPadding(false);
+        chevron.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.setMarginEnd(theme.dp(8));
+        headCard.addView(chevron, clp);
 
         TextView title = new TextView(ctx);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * theme.fontScale);
-        title.setTypeface(theme.bodyBoldTypeface);
-        header.addView(title);
+        title.setIncludeFontPadding(false);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+        title.setTypeface(theme.uiBoldTypeface);
+        headCard.addView(title);
 
         TextView summary = new TextView(ctx);
-        summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
+        summary.setIncludeFontPadding(false);
+        summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+        summary.setTypeface(theme.uiTypeface);
         summary.setMaxLines(1);
         summary.setEllipsize(TextUtils.TruncateAt.END);
         summary.setPadding(theme.dp(8), 0, theme.dp(8), 0);
-        header.addView(summary, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        headCard.addView(summary, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        ImageView chevron = new ImageView(ctx);
-        chevron.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        chevron.setContentDescription(NativeTheme.t("展开"));
-        header.addView(chevron, new LinearLayout.LayoutParams(theme.dp(16), theme.dp(16)));
+        TextView status = new TextView(ctx);
+        status.setIncludeFontPadding(false);
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+        status.setTypeface(theme.uiTypeface);
+        status.setMaxLines(1);
+        headCard.addView(status);
 
-        LinearLayout detailBox = new LinearLayout(ctx);
-        detailBox.setOrientation(LinearLayout.VERTICAL);
-        detailBox.setPadding(theme.dp(12), 0, theme.dp(12), theme.dp(10));
-        detailBox.setVisibility(View.GONE);
-        card.addView(detailBox, new LinearLayout.LayoutParams(
+        LinearLayout bodyBox = new LinearLayout(ctx);
+        bodyBox.setOrientation(LinearLayout.VERTICAL);
+        bodyBox.setPadding(theme.dp(8), 0, 0, 0);
+        bodyBox.setVisibility(View.GONE);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        blp.setMarginStart(theme.dp(12));
+        blp.topMargin = theme.dp(4);
+        outer.addView(bodyBox, blp);
+
+        TextView thinkBody = new TextView(ctx);
+        thinkBody.setIncludeFontPadding(false);
+        thinkBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+        thinkBody.setTypeface(theme.uiTypeface);
+        thinkBody.setPadding(theme.dp(11), theme.dp(2), theme.dp(11), theme.dp(8));
+        thinkBody.setVisibility(View.GONE);
+        outer.addView(thinkBody, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         AgentsMiniStripView agentsStrip = new AgentsMiniStripView(ctx, theme);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        alp.setMargins(theme.dp(10), 0, theme.dp(10), theme.dp(8));
-        card.addView(agentsStrip, alp);
+        alp.topMargin = theme.dp(6);
+        outer.addView(agentsStrip, alp);
 
-        StyleState st = getOrInitState(card, header, statusDot);
+        StyleState st = getOrInitState(outer, headCard, bodyBox, thinkBody);
         st.agentsStrip = agentsStrip;
-        return card;
+        return outer;
     }
 
     @Override
-    public void bind(LinearLayout card, ToolGroupBlock block, BlockBindContext ctx) {
-        LinearLayout header = (LinearLayout) card.getChildAt(0);
-        View statusDot = header.getChildAt(0);
-        TextView title = (TextView) header.getChildAt(1);
-        TextView summary = (TextView) header.getChildAt(2);
-        ImageView chevron = (ImageView) header.getChildAt(3);
-        LinearLayout detailBox = (LinearLayout) card.getChildAt(1);
-        StyleState state = getOrInitState(card, header, statusDot);
+    public void bind(LinearLayout outer, ToolGroupBlock block, BlockBindContext ctx) {
+        LinearLayout headCard = (LinearLayout) outer.getChildAt(0);
+        TextView chevron = (TextView) headCard.getChildAt(0);
+        TextView title = (TextView) headCard.getChildAt(1);
+        TextView summary = (TextView) headCard.getChildAt(2);
+        TextView statusView = (TextView) headCard.getChildAt(3);
+        LinearLayout bodyBox = (LinearLayout) outer.getChildAt(1);
+        TextView thinkBody = (TextView) outer.getChildAt(2);
+        StyleState state = getOrInitState(outer, headCard, bodyBox, thinkBody);
 
         state.callbacks = ctx.callbacks();
         state.actionSink = ctx.actionSink();
         state.blockId = block.blockId();
         state.msgId = block.msgId();
-        state.currentBlock = block;
+        boolean isThinkOnly = isStandaloneThinking(block);
+        boolean isSingleUnwrap = !isThinkOnly && isSingleToolUnwrap(block);
+        state.standaloneThink = isThinkOnly;
 
-        boolean headerThemeChanged = state.headerTheme != theme;
-        if (headerThemeChanged) {
-            boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-            state.cardBg.setColor(theme.tokens.bg2);
-            state.cardBg.setCornerRadius(theme.dpF(theme.tokens.cornerCardDp));
-            float borderDp = theme.tokens.borderCardDp;
-            if (borderDp <= 0f) {
-                state.cardBg.setStroke(0, 0);
-            } else {
-                int strokeColor = goucheng ? theme.fg : theme.tokens.borderSubtle;
-                state.cardBg.setStroke(Math.max(1, theme.dp(borderDp)), strokeColor);
+        boolean themeChanged = state.headerTheme != theme || state.styleThinkMode != isThinkOnly;
+        if (themeChanged) {
+            state.styleThinkMode = isThinkOnly;
+            if (outer.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
+                int ml = theme.dp(isThinkOnly ? 16 : 14);
+                int mt = theme.dp(isThinkOnly ? 8 : 5);
+                int mr = theme.dp(isThinkOnly ? 16 : 14);
+                int mb = theme.dp(isThinkOnly ? 8 : 5);
+                if (mlp.leftMargin != ml || mlp.topMargin != mt || mlp.rightMargin != mr || mlp.bottomMargin != mb) {
+                    mlp.setMargins(ml, mt, mr, mb);
+                    outer.setLayoutParams(mlp);
+                }
             }
-            title.setTextColor(theme.fg);
-            title.setTypeface(theme.bodyBoldTypeface);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * theme.fontScale);
-            summary.setTextColor(theme.fgSub);
-            summary.setTypeface(theme.bodyTypeface);
-            summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
-            ThemeIcons.applyTo(chevron, "ic_chev_down", theme.fgMuted);
-        }
-
-        String status = block.status();
-        if (headerThemeChanged || !status.equals(state.lastStatus)) {
-            int dotColor = switch (status) {
-                case "running" -> theme.warnColor;
-                case "error" -> theme.errColor;
-                case "cancelled" -> theme.fgMuted;
-                default -> theme.okColor;
-            };
-            state.dotBg.setColor(dotColor);
-            state.lastStatus = status;
+            ToolGroupHeadHelper.applyHeadTheme(
+                headCard, chevron, title, summary, statusView, thinkBody,
+                state.headBg, state.bodyLineBg, state.thinkLineBg, theme, isThinkOnly
+            );
+            if (isThinkOnly) {
+                outer.setBackground(state.thinkLineBg);
+                headCard.setBackground(null);
+            } else {
+                outer.setBackground(null);
+                headCard.setBackground(state.headBg);
+            }
         }
         state.headerTheme = theme;
 
-        String nextTitle = block.title().isEmpty() ? NativeTheme.t("执行步骤") : block.title();
-        if (!nextTitle.equals(state.lastTitle)) {
-            state.lastTitle = nextTitle;
-            title.setText(nextTitle);
-        }
-        String nextSummary = block.summary();
-        if (!nextSummary.equals(state.lastSummary)) {
-            state.lastSummary = nextSummary;
-            summary.setText(nextSummary);
+        if (isThinkOnly) {
+            if (headCard.getVisibility() != View.VISIBLE) headCard.setVisibility(View.VISIBLE);
+            ToolEntry te = block.items().get(0);
+            String entryKey = !te.id().isEmpty() ? te.id() : block.blockId();
+            String nextTitle = NativeTheme.t("思考过程");
+            if (!nextTitle.equals(state.lastTitle)) { state.lastTitle = nextTitle; title.setText(nextTitle); }
+            String sum = te.summary();
+            if (!sum.equals(state.lastSummary)) { state.lastSummary = sum; summary.setText(sum); }
+            boolean open = ctx.callbacks() != null && ctx.callbacks().isToolStepExpanded(entryKey);
+            state.expandedInit = false;
+            state.lastExpanded = false;
+            state.lastBoundBlockId = block.blockId();
+            chevron.animate().cancel();
+            chevron.setText("\u25B8");
+            chevron.setRotation(open ? 90f : 0f);
+            bodyBox.setVisibility(View.GONE);
+            String txt = !te.outputPreview().isEmpty() ? te.outputPreview() : te.summary();
+            thinkBody.setText(txt);
+            thinkBody.setVisibility(open && !txt.isEmpty() ? View.VISIBLE : View.GONE);
+            headCard.setOnClickListener(v -> {
+                boolean next = thinkBody.getVisibility() != View.VISIBLE;
+                if (state.callbacks != null) state.callbacks.setToolStepExpanded(entryKey, next);
+                UiMotion.rotateTo(chevron, next ? 90f : 0f, 150L);
+                thinkBody.setVisibility(next && !txt.isEmpty() ? View.VISIBLE : View.GONE);
+            });
+            if (state.agentsStrip != null) state.agentsStrip.setVisibility(View.GONE);
+            return;
         }
 
-        boolean expanded = ctx.callbacks() != null
-            ? ctx.callbacks().isToolGroupExpanded(block.blockId())
-            : block.expanded();
-        if (!state.expandedInit || state.lastExpanded != expanded) {
-            state.expandedInit = true;
-            state.lastExpanded = expanded;
-            chevron.setRotation(expanded ? 180f : 0f);
-            chevron.setContentDescription(expanded ? NativeTheme.t("收起") : NativeTheme.t("展开"));
-            detailBox.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        headCard.setOnClickListener(v -> {
+            if (state.callbacks != null) state.callbacks.onToggleToolGroup(state.blockId);
+        });
+        thinkBody.setVisibility(View.GONE);
+
+        if (isSingleUnwrap) {
+            if (headCard.getVisibility() != View.GONE) headCard.setVisibility(View.GONE);
+            applyBodyGuide(bodyBox, state.bodyLineBg, false);
+            if (bodyBox.getVisibility() != View.VISIBLE) bodyBox.setVisibility(View.VISIBLE);
+            state.expandedInit = false;
+            state.lastExpanded = false;
+        } else {
+            if (headCard.getVisibility() != View.VISIBLE) headCard.setVisibility(View.VISIBLE);
+            applyBodyGuide(bodyBox, state.bodyLineBg, true);
+            String status = ToolGroupHeadHelper.effectiveGroupStatus(block);
+            if (themeChanged || !status.equals(state.lastStatus)) {
+                state.lastStatus = status;
+                ToolGroupHeadHelper.bindStatusView(statusView, status, theme);
+            }
+            boolean expanded = ctx.callbacks() != null
+                ? ctx.callbacks().isToolGroupExpanded(block.blockId()) : block.expanded();
+            String nextTitle = formatGroupTitle(block);
+            if (!nextTitle.equals(state.lastTitle)) { state.lastTitle = nextTitle; title.setText(nextTitle); }
+            String nextSummary = formatGroupSummary(block, expanded, ctx.cwd());
+            if (!nextSummary.equals(state.lastSummary)) { state.lastSummary = nextSummary; summary.setText(nextSummary); }
+            boolean sameBlock = block.blockId().equals(state.lastBoundBlockId);
+            if (!state.expandedInit || !sameBlock || state.lastExpanded != expanded) {
+                boolean animate = state.expandedInit && sameBlock && state.lastExpanded != expanded;
+                state.expandedInit = true;
+                state.lastExpanded = expanded;
+                state.lastBoundBlockId = block.blockId();
+                chevron.setText(SkinRules.toggleTriGlyph(false));
+                if (animate) UiMotion.rotateTo(chevron, expanded ? 90f : 0f, 150L);
+                else {
+                    chevron.animate().cancel();
+                    chevron.setRotation(expanded ? 90f : 0f);
+                }
+                bodyBox.setVisibility(expanded ? View.VISIBLE : View.GONE);
+            }
         }
+
         if (state.agentsStrip != null) {
             List<DrawerModels.AgentRecord> matchedAgents = List.of();
             if (ctx.callbacks() != null && !block.items().isEmpty()) {
@@ -200,24 +298,28 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
                 for (ToolEntry te : block.items()) if (!te.id().isEmpty()) tids.add(te.id());
                 matchedAgents = ctx.callbacks().getAgentsForToolIds(tids);
             }
-            state.agentsStrip.bind(matchedAgents, theme, (toolId, agentName) -> {
-                if (state.actionSink != null) {
-                    state.actionSink.onBlockAction("agent_open", state.blockId, toolId + "|" + agentName);
-                }
-            });
+            boolean agExpanded = ctx.callbacks() != null && ctx.callbacks().isAgentsStripExpanded(block.blockId());
+            state.agentsStrip.bind(matchedAgents, theme, agExpanded,
+                next -> { if (state.callbacks != null) state.callbacks.setAgentsStripExpanded(state.blockId, next); },
+                (toolId, agentName) -> {
+                    if (state.actionSink != null) state.actionSink.onBlockAction("agent_open", state.blockId, toolId + "|" + agentName);
+                },
+                url -> {
+                    if (state.callbacks != null && url != null && !url.isEmpty()) state.callbacks.onLinkClick(url);
+                });
         }
 
-        if (!expanded) {
-            return;
-        }
+        boolean showBody = isSingleUnwrap || state.lastExpanded;
+        if (!showBody) return;
         List<ToolEntry> items = block.items();
-        if (state.lastTheme == theme && items.equals(state.lastItems)) {
+        String cwd = ctx.cwd();
+        if (state.lastTheme == theme && items.equals(state.lastItems)
+            && Objects.equals(state.lastCwd, cwd) && state.lastSingleMode == isSingleUnwrap) {
             return;
         }
 
-        Context c = card.getContext();
         ToolStepViewHelper.bindStepRows(
-            c, detailBox, state.stepPool, items, theme,
+            outer.getContext(), bodyBox, state.stepPool, block.blockId(), items, theme, state.stepExpandState,
             step -> {
                 if (state.actionSink != null) {
                     Map<String, Object> m = new LinkedHashMap<>();
@@ -230,42 +332,63 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
                 }
             },
             () -> {
-                if (state.actionSink != null) {
-                    state.actionSink.onBlockAction("tool_group_all", state.blockId, state.blockId);
-                }
+                if (state.actionSink != null) state.actionSink.onBlockAction("tool_group_all", state.blockId, state.blockId);
+            },
+            cwd,
+            url -> {
+                if (state.callbacks != null && url != null && !url.isEmpty()) state.callbacks.onLinkClick(url);
             }
         );
-
         state.lastTheme = theme;
         state.lastItems = items;
+        state.lastCwd = cwd;
+        state.lastSingleMode = isSingleUnwrap;
+    }
+
+    private void applyBodyGuide(LinearLayout bodyBox, ToolGroupHeadHelper.LeftLineDrawable lineBg, boolean showGuide) {
+        if (showGuide) {
+            if (bodyBox.getBackground() != lineBg) bodyBox.setBackground(lineBg);
+            bodyBox.setPadding(theme.dp(8), 0, 0, 0);
+            if (bodyBox.getLayoutParams() instanceof LinearLayout.LayoutParams blp) {
+                int ms = theme.dp(12), tm = theme.dp(6);
+                if (blp.getMarginStart() != ms || blp.topMargin != tm) {
+                    blp.setMarginStart(ms);
+                    blp.topMargin = tm;
+                    bodyBox.setLayoutParams(blp);
+                }
+            }
+        } else {
+            if (bodyBox.getBackground() != null) bodyBox.setBackground(null);
+            bodyBox.setPadding(0, 0, 0, 0);
+            if (bodyBox.getLayoutParams() instanceof LinearLayout.LayoutParams blp) {
+                if (blp.getMarginStart() != 0 || blp.topMargin != 0) {
+                    blp.setMarginStart(0);
+                    blp.topMargin = 0;
+                    bodyBox.setLayoutParams(blp);
+                }
+            }
+        }
     }
 
     @Override
-    public void bindPayload(LinearLayout card, ToolGroupBlock block, List<Object> payloads, BlockBindContext ctx) {
-        if (payloads != null && !payloads.isEmpty()) {
-            boolean selOnly = true;
-            for (Object p : payloads) {
-                if (!"sel".equals(p)) { selOnly = false; break; }
-            }
-            if (selOnly) return;
-        }
-        bind(card, block, ctx);
+    public void bindPayload(LinearLayout outer, ToolGroupBlock block, List<Object> payloads, BlockBindContext ctx) {
+        if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
+        bind(outer, block, ctx);
     }
 
-    private static StyleState getOrInitState(LinearLayout card, LinearLayout header, View statusDot) {
-        Object tag = card.getTag();
+    private static StyleState getOrInitState(LinearLayout outer, LinearLayout headCard, LinearLayout bodyBox, TextView thinkBody) {
+        Object tag = outer.getTag();
         if (tag instanceof StyleState s) return s;
         StyleState s = new StyleState();
-        card.setBackground(s.cardBg);
-        statusDot.setBackground(s.dotBg);
-        header.setOnClickListener(v -> {
-            if (s.callbacks != null) s.callbacks.onToggleToolGroup(s.blockId);
-        });
-        card.setOnLongClickListener(v -> {
+        bodyBox.setBackground(s.bodyLineBg);
+        View.OnLongClickListener lc = v -> {
             if (s.callbacks != null) s.callbacks.onLongPressMessage(s.msgId);
             return true;
-        });
-        card.setTag(s);
+        };
+        outer.setOnLongClickListener(lc);
+        headCard.setOnLongClickListener(lc);
+        thinkBody.setOnLongClickListener(lc);
+        outer.setTag(s);
         return s;
     }
 }

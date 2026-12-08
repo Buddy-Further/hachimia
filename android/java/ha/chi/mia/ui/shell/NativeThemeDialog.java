@@ -1,9 +1,7 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.graphics.Color;
-import android.graphics.Typeface;
+import android.app.Dialog;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
@@ -11,7 +9,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.widget.Button;
+import android.view.WindowManager;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -19,18 +17,21 @@ import android.widget.TextView;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.SkinVisuals;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemePalettes;
 import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.ThemeTokens;
+import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 /**
- * 原生外观与排版实时选择器（5 套皮肤 + 明暗 + 字体 + 字号，R3 零动画即点即现，≤ 450 行）。
+ * 原生外观与排版实时选择器（5 套皮肤 + 明暗 + 字体 + 字号，R3 零动画即点即现，<= 450 行）。
  */
 public final class NativeThemeDialog {
     private static final String[][] SKIN_OPTIONS = {
@@ -43,13 +44,13 @@ public final class NativeThemeDialog {
 
     private static final String[][] MODE_OPTIONS = {
         { "auto", "跟随系统" },
-        { "light", "浅色" },
-        { "dark", "深色" }
+        { "light", "浅" },
+        { "dark", "深" }
     };
 
     private static final String[][] FONT_OPTIONS = {
-        { "sans", "黑体" },
-        { "serif", "宋体" }
+        { "serif", "衬线" },
+        { "sans", "无衬线" }
     };
 
     private static final String[][] SIZE_OPTIONS = {
@@ -71,46 +72,82 @@ public final class NativeThemeDialog {
         final String wallHex = NativeHostBridge.wallColor(act);
         final NativeTheme init = themeRef[0];
 
+        LinearLayout root = new LinearLayout(act);
+        root.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable dialogBg = new GradientDrawable();
+        root.setBackground(dialogBg);
+
         LinearLayout header = new LinearLayout(act);
-        header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(init.dp(20), init.dp(16), init.dp(20), init.dp(6));
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(init.dp(20), init.dp(14), init.dp(12), init.dp(10));
+
         TextView titleView = new TextView(act);
         titleView.setText(NativeHostBridge.t("外观与排版"));
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
-        header.addView(titleView, new LinearLayout.LayoutParams(
+        titleView.setIncludeFontPadding(false);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, init.uiSp(17f));
+        header.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageView closeBtn = new ImageView(act);
+        closeBtn.setLayoutParams(new LinearLayout.LayoutParams(init.dp(34), init.dp(34)));
+        int cp = init.dp(7);
+        closeBtn.setPadding(cp, cp, cp, cp);
+        closeBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        closeBtn.setContentDescription(NativeHostBridge.t("关闭"));
+        closeBtn.setClickable(true);
+        closeBtn.setFocusable(true);
+        closeBtn.setStateListAnimator(null);
+        header.addView(closeBtn);
+        root.addView(header, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        View headerDiv = new View(act);
+        root.addView(headerDiv, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, init.borderPx(1f)));
 
         ScrollView scroll = new ScrollView(act);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = new LinearLayout(act);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(init.dp(20), init.dp(4), init.dp(20), init.dp(12));
+        body.setPadding(init.dp(20), init.dp(10), init.dp(20), init.dp(18));
         scroll.addView(body, new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final List<TextView> sectionTitles = new ArrayList<>();
         final List<SkinRow> skinRows = new ArrayList<>();
-        final List<SegmentGroup> segmentGroups = new ArrayList<>();
-        final AlertDialog[] dialogRef = new AlertDialog[1];
-        final GradientDrawable dialogBg = new GradientDrawable();
+        final List<NativeThemeSegHelper.SegmentGroup> segmentGroups = new ArrayList<>();
+        final Dialog dialog = new Dialog(act, ThemeDialogHelper.resolveNoAnimDialogTheme(act, init.dark));
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+
+        final TextView previewTv = new TextView(act);
+        previewTv.setIncludeFontPadding(false);
+        previewTv.setPadding(init.dp(12), init.dp(10), init.dp(12), init.dp(10));
+        GradientDrawable previewBg = new GradientDrawable();
+        previewTv.setBackground(previewBg);
 
         final Runnable restyle = () -> {
             NativeTheme t = themeRef[0];
             ThemePrefs p = prefsRef[0];
             boolean effectiveDark = ThemePrefs.isModeDark(act, p.mode);
-            boolean gc = ThemePrefs.SKIN_GOUCHENG.equals(t.skin);
+            SkinRules rules = t.tokens.rules;
 
             titleView.setTextColor(t.fg);
-            titleView.setTypeface(t.bodyBoldTypeface);
+            titleView.setTypeface(t.uiBoldTypeface);
+            ThemeIcons.applyTo(closeBtn, "ic_close", t.fgSub);
+            headerDiv.setBackgroundColor(t.divider);
 
             for (TextView st : sectionTitles) {
                 st.setTextColor(t.fgSub);
-                st.setTypeface(t.bodyBoldTypeface);
+                st.setTypeface(t.uiBoldTypeface);
             }
 
-            float cardRadius = t.tokens.cornerCardDp <= 0f ? 0f : t.dpF(10f);
-            int hairlinePx = t.tokens.hasHairline ? Math.max(1, t.dp(0.5f)) : 0;
-            int activeStrokePx = Math.max(1, t.dp(1.5f));
+            float cardRadius = t.dpF(rules.cornerOrZeroDp(10f));
+            int hairlinePx = t.tokens.borderCardDp > 0f
+                ? t.borderPx(t.tokens.borderCardDp) : 0;
+            int activeStrokePx = t.borderPx(1.5f);
             int dotStrokeColor = ThemeTokens.withAlpha(t.fg, 0x33);
             int dotStrokePx = Math.max(1, t.dp(0.75f));
 
@@ -130,52 +167,30 @@ public final class NativeThemeDialog {
                 row.dotAccentDr().setStroke(dotStrokePx, dotStrokeColor);
 
                 row.label().setTextColor(active ? t.tokens.navActiveFg : t.fg);
-                row.label().setTypeface(active ? t.bodyBoldTypeface : t.bodyTypeface);
+                row.label().setTypeface(active ? t.uiBoldTypeface : t.uiTypeface);
 
                 Drawable checkDr = active ? ThemeIcons.get(act, "ic_check", t.accent) : null;
                 row.check().setImageDrawable(checkDr);
                 row.check().setVisibility(active && checkDr != null ? View.VISIBLE : View.INVISIBLE);
             }
 
-            float trackRadius = t.tokens.cornerChipDp <= 0f ? 0f : t.dpF(10f);
-            float pillRadius = t.tokens.cornerChipDp <= 0f ? 0f : t.dpF(8f);
-            for (SegmentGroup group : segmentGroups) {
-                group.trackBg().setCornerRadius(trackRadius);
-                group.trackBg().setColor(t.tokens.bg3);
-                group.trackBg().setStroke(gc ? activeStrokePx : 0, gc ? t.fg : 0);
-                String selected = group.selector().apply(p);
-                for (SegmentItem item : group.items()) {
-                    boolean active = item.key().equals(selected);
-                    item.btnBg().setCornerRadius(pillRadius);
-                    item.btnBg().setColor(active ? t.tokens.accentBtn : Color.TRANSPARENT);
-                    item.btn().setTextColor(active ? t.tokens.onAccent : t.fg);
-                    if (item.fixedTypeface() != null) {
-                        item.btn().setTypeface(Typeface.create(
-                            item.fixedTypeface(), active ? Typeface.BOLD : Typeface.NORMAL));
-                    } else {
-                        item.btn().setTypeface(active ? t.bodyBoldTypeface : t.bodyTypeface);
-                    }
-                }
-            }
+            NativeThemeSegHelper.styleSegmentGroups(act, t, p, segmentGroups);
 
-            dialogBg.setColor(t.tokens.bg2);
-            dialogBg.setCornerRadius(gc ? 0f : t.dpF(t.tokens.cornerCardDp));
+            previewBg.setColor(t.tokens.bg2);
+            previewBg.setCornerRadius(cardRadius);
+            previewBg.setStroke(Math.max(1, hairlinePx), t.tokens.borderSubtle);
+            previewTv.setText(t.presetLabel() + " · " + NativeHostBridge.t("Antigravity 回复正文的字体"));
+            previewTv.setTextColor(t.fg);
+            previewTv.setTypeface(t.readTypeface);
+            previewTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.readSp(t.bodySp));
+
+            dialogBg.setColor(rules.panelBgColor(t.tokens, t.dark));
+            dialogBg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(t.tokens.cornerCardDp)));
             int dlgStrokePx = t.tokens.borderCardDp > 0f
-                ? Math.max(1, Math.round(t.dpF(t.tokens.borderCardDp))) : 0;
-            dialogBg.setStroke(dlgStrokePx, gc ? t.fg : t.tokens.borderSubtle);
-
-            AlertDialog dlg = dialogRef[0];
-            if (dlg != null) {
-                Window w = dlg.getWindow();
-                if (w != null) {
-                    w.setBackgroundDrawable(dialogBg);
-                }
-                Button neg = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
-                if (neg != null) {
-                    neg.setTextColor(t.accent);
-                    neg.setTypeface(t.bodyBoldTypeface);
-                }
-            }
+                ? t.borderPx(rules.dialogStrokeDp(t.tokens.borderCardDp)) : 0;
+            dialogBg.setStroke(dlgStrokePx, rules.strokeColor(t.tokens.borderSubtle, t.tokens));
+            ThemeDialogHelper.applyLightShadow(root, rules.useHardShadow() ? 0f : t.dpF(8f),
+                SkinVisuals.cardShadowColor(rules, t.dark));
         };
 
         final Consumer<ThemePrefs> applyPrefs = updated -> {
@@ -186,8 +201,7 @@ public final class NativeThemeDialog {
             restyle.run();
         };
 
-        // ── 第 1 节：皮肤 ──
-        sectionTitles.add(addSectionTitle(act, init, body, NativeHostBridge.t("皮肤"), false));
+        sectionTitles.add(NativeThemeSegHelper.addSectionTitle(act, init, body, NativeHostBridge.t("皮肤"), false));
         for (int i = 0; i < SKIN_OPTIONS.length; i++) {
             String key = SKIN_OPTIONS[i][0];
             String labelKey = SKIN_OPTIONS[i][1];
@@ -203,62 +217,66 @@ public final class NativeThemeDialog {
             skinRows.add(row);
         }
 
-        // ── 第 2 节：明暗 ──
-        sectionTitles.add(addSectionTitle(act, init, body, NativeHostBridge.t("明暗"), true));
-        segmentGroups.add(buildSegmentGroup(act, init, body, MODE_OPTIONS, false, p -> p.mode, key -> {
+        sectionTitles.add(NativeThemeSegHelper.addSectionTitle(act, init, body, NativeHostBridge.t("明暗"), true));
+        segmentGroups.add(NativeThemeSegHelper.buildSegmentGroup(act, init, body, MODE_OPTIONS, false, p -> p.mode, key -> {
             ThemePrefs.saveMode(act, key);
             applyPrefs.accept(prefsRef[0].withMode(key));
         }));
 
-        // ── 第 3 节：字体 ──
-        sectionTitles.add(addSectionTitle(act, init, body, NativeHostBridge.t("字体"), true));
-        segmentGroups.add(buildSegmentGroup(act, init, body, FONT_OPTIONS, true, p -> p.readfont, key -> {
+        sectionTitles.add(NativeThemeSegHelper.addSectionTitle(act, init, body, NativeHostBridge.t("字体"), true));
+        segmentGroups.add(NativeThemeSegHelper.buildSegmentGroup(act, init, body, FONT_OPTIONS, true, p -> p.readfont, key -> {
             ThemePrefs.saveReadFont(act, key);
             applyPrefs.accept(prefsRef[0].withReadFont(key));
         }));
 
-        // ── 第 4 节：字号 ──
-        sectionTitles.add(addSectionTitle(act, init, body, NativeHostBridge.t("字号"), true));
-        segmentGroups.add(buildSegmentGroup(act, init, body, SIZE_OPTIONS, false, p -> p.fs, key -> {
+        sectionTitles.add(NativeThemeSegHelper.addSectionTitle(act, init, body, NativeHostBridge.t("字号"), true));
+        segmentGroups.add(NativeThemeSegHelper.buildSegmentGroup(act, init, body, SIZE_OPTIONS, false, p -> p.fs, key -> {
             ThemePrefs.saveFontSize(act, key);
             applyPrefs.accept(prefsRef[0].withFs(key));
         }));
 
-        AlertDialog dialog = new AlertDialog.Builder(act, NativeTheme.resolveAlertDialogTheme(init.dark))
-            .setCustomTitle(header)
-            .setView(scroll)
-            .setNegativeButton(NativeHostBridge.t("关闭"), null)
-            .create();
-        dialogRef[0] = dialog;
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pLp.topMargin = init.dp(12);
+        body.addView(previewTv, pLp);
 
+        if (NativeTheme.isDevBuild()) {
+            TextView parityBtn = new TextView(act);
+            parityBtn.setText("Dev · 导出 UI 自检快照");
+            parityBtn.setGravity(Gravity.CENTER);
+            parityBtn.setIncludeFontPadding(false);
+            parityBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, init.uiSp(13f));
+            parityBtn.setTypeface(init.uiTypeface);
+            parityBtn.setTextColor(init.accent);
+            parityBtn.setPadding(init.dp(12), init.dp(9), init.dp(12), init.dp(9));
+            GradientDrawable pBg = new GradientDrawable();
+            pBg.setColor(init.tokens.bg2);
+            pBg.setCornerRadius(init.dpF(init.tokens.rules.cornerOrZeroDp(10f)));
+            pBg.setStroke(init.borderPx(1f), init.tokens.border);
+            parityBtn.setBackground(pBg);
+            parityBtn.setClickable(true);
+            parityBtn.setFocusable(true);
+            parityBtn.setStateListAnimator(null);
+            parityBtn.setOnClickListener(v -> NativeParityDumper.exportSnapshot(act, themeRef[0]));
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dLp.topMargin = init.dp(10);
+            body.addView(parityBtn, dLp);
+        }
+
+        dialog.setContentView(root);
         Window window = dialog.getWindow();
         if (window != null) {
-            window.setWindowAnimations(0);
-            window.setBackgroundDrawable(dialogBg);
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            int maxW = act.getResources().getDisplayMetrics().widthPixels;
+            window.setLayout(Math.min(maxW - init.dp(32), init.dp(460)), WindowManager.LayoutParams.WRAP_CONTENT);
         }
 
         restyle.run();
-        dialog.show();
-
-        Button neg = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
-        if (neg != null) {
-            neg.setTextColor(init.accent);
-            neg.setTypeface(init.bodyBoldTypeface);
-            neg.setStateListAnimator(null);
-        }
-    }
-
-    private static TextView addSectionTitle(Activity act, NativeTheme t, LinearLayout parent,
-                                            String text, boolean topSpace) {
-        TextView tv = new TextView(act);
-        tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = t.dp(topSpace ? 12 : 4);
-        lp.bottomMargin = t.dp(6);
-        parent.addView(tv, lp);
-        return tv;
+        ThemeDialogHelper.showZeroAnim(dialog, d -> {
+            restyle.run();
+            UiMotion.dialogFadeScaleIn(root);
+        });
     }
 
     private static SkinRow buildSkinRow(Activity act, NativeTheme t, String key, String label) {
@@ -275,25 +293,22 @@ public final class NativeThemeDialog {
 
         GradientDrawable dotBgDr = new GradientDrawable();
         dotBgDr.setShape(GradientDrawable.OVAL);
-        View dotBg = makeDot(act, t, dotBgDr, 5);
-        card.addView(dotBg);
+        card.addView(makeDot(act, t, dotBgDr, 5));
 
         GradientDrawable dotBubbleDr = new GradientDrawable();
         dotBubbleDr.setShape(GradientDrawable.OVAL);
-        View dotBubble = makeDot(act, t, dotBubbleDr, 5);
-        card.addView(dotBubble);
+        card.addView(makeDot(act, t, dotBubbleDr, 5));
 
         GradientDrawable dotAccentDr = new GradientDrawable();
         dotAccentDr.setShape(GradientDrawable.OVAL);
-        View dotAccent = makeDot(act, t, dotAccentDr, 10);
-        card.addView(dotAccent);
+        card.addView(makeDot(act, t, dotAccentDr, 10));
 
         TextView tv = new TextView(act);
         tv.setText(label);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        tv.setIncludeFontPadding(false);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(14f));
         tv.setSingleLine(true);
-        card.addView(tv, new LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         ImageView check = new ImageView(act);
         check.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -314,67 +329,9 @@ public final class NativeThemeDialog {
         return v;
     }
 
-    private static SegmentGroup buildSegmentGroup(
-        Activity act,
-        NativeTheme t,
-        LinearLayout parent,
-        String[][] options,
-        boolean fontPreview,
-        Function<ThemePrefs, String> selector,
-        Consumer<String> onPick
-    ) {
-        LinearLayout track = new LinearLayout(act);
-        track.setOrientation(LinearLayout.HORIZONTAL);
-        track.setPadding(t.dp(3), t.dp(3), t.dp(3), t.dp(3));
-        GradientDrawable trackBg = new GradientDrawable();
-        track.setBackground(trackBg);
-
-        List<SegmentItem> items = new ArrayList<>(options.length);
-        for (int i = 0; i < options.length; i++) {
-            String key = options[i][0];
-            String label = NativeHostBridge.t(options[i][1]);
-            TextView btn = new TextView(act);
-            btn.setText(label);
-            btn.setGravity(Gravity.CENTER);
-            btn.setSingleLine(true);
-            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            btn.setPadding(t.dp(6), t.dp(8), t.dp(6), t.dp(8));
-            btn.setClickable(true);
-            btn.setFocusable(true);
-            btn.setStateListAnimator(null);
-
-            GradientDrawable btnBg = new GradientDrawable();
-            btn.setBackground(btnBg);
-            btn.setOnClickListener(v -> onPick.accept(key));
-
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = t.dp(2);
-            track.addView(btn, lp);
-
-            Typeface fixedTf = fontPreview
-                ? ("serif".equals(key) ? Typeface.SERIF : Typeface.SANS_SERIF)
-                : null;
-            items.add(new SegmentItem(key, btn, btnBg, fixedTf));
-        }
-
-        parent.addView(track, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return new SegmentGroup(trackBg, items, selector);
-    }
-
     private record SkinRow(
         String key, LinearLayout card, GradientDrawable cardBg,
         GradientDrawable dotBgDr, GradientDrawable dotBubbleDr,
         GradientDrawable dotAccentDr, TextView label, ImageView check
-    ) {}
-
-    private record SegmentGroup(
-        GradientDrawable trackBg, List<SegmentItem> items,
-        Function<ThemePrefs, String> selector
-    ) {}
-
-    private record SegmentItem(
-        String key, TextView btn, GradientDrawable btnBg, Typeface fixedTypeface
     ) {}
 }

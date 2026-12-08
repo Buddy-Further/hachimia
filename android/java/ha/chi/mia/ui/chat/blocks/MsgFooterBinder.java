@@ -19,13 +19,18 @@ import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MsgFooterBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/** 消息底栏独立绑定器（紧凑矢量图标按钮：书签 / 选字 / 复制 + 消息间呼吸留白）。 */
+/**
+ * 消息底栏独立绑定器（1:1 对齐 Web .msg-acts 4 键栏）：
+ * - 用户气泡（右对齐）：[复制, 重发, 书签, 删除]
+ * - 助手回复（左对齐）：[复制, 转发, 书签, 删除]
+ */
 public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, LinearLayout> {
     private static final long COPY_RESET_DELAY_MS = 1400L;
     private static final Handler UI_HANDLER = new Handler(Looper.getMainLooper());
@@ -35,34 +40,25 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
         float fontScale;
         boolean useSerif;
         String skin = "";
-        int fgMuted;
+        int fgDecor;
         int accent;
         BlockHostCallbacks callbacks;
         BlockActionSink actionSink;
         MsgFooterBlock block;
         ImageView copyBtn;
+        boolean isUser = false;
+        boolean initialized;
         String lastMeta = "";
         boolean hasCopy;
+        boolean canDelete;
         boolean bookmarked;
         boolean copyFeedbackActive;
 
         final Runnable resetCopyIcon = () -> {
             copyFeedbackActive = false;
             if (copyBtn != null && theme != null) {
-                ThemeIcons.applyTo(copyBtn, "ic_copy", theme.tokens.fgMuted);
+                ThemeIcons.applyTo(copyBtn, "ic_copy", theme.tokens.fg3Decor);
             }
-        };
-        final View.OnClickListener bookmarkClick = v -> {
-            if (actionSink != null && block != null) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("msgId", block.msgId());
-                m.put("role", block.role());
-                m.put("copyText", block.copyText());
-                actionSink.onBlockAction("toggle_bookmark", block.blockId(), JsonWriter.stringify(m));
-            }
-        };
-        final View.OnClickListener selectClick = v -> {
-            if (callbacks != null && block != null) callbacks.onLongPressMessage(block.msgId());
         };
         final View.OnClickListener copyClick = v -> {
             if (callbacks != null && block != null && !block.copyText().isEmpty()) {
@@ -70,11 +66,37 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
                 if (copyBtn != null && theme != null) {
                     UI_HANDLER.removeCallbacks(resetCopyIcon);
                     copyFeedbackActive = true;
-                    ThemeIcons.applyTo(copyBtn, "ic_check", theme.accent);
+                    ThemeIcons.applyTo(copyBtn, "ic_check", theme.tokens.accent);
+                    UiMotion.bounceTick(copyBtn);
                     UI_HANDLER.postDelayed(resetCopyIcon, COPY_RESET_DELAY_MS);
                 }
             }
         };
+        final View.OnClickListener secondaryClick = v -> {
+            if (actionSink != null && block != null) {
+                String action = "user".equals(block.role()) ? "resend_msg" : "share_msg";
+                actionSink.onBlockAction(action, block.blockId(), buildPayload(block));
+            }
+        };
+        final View.OnClickListener bookmarkClick = v -> {
+            UiMotion.bounceTick(v);
+            if (actionSink != null && block != null) {
+                actionSink.onBlockAction("toggle_bookmark", block.blockId(), buildPayload(block));
+            }
+        };
+        final View.OnClickListener deleteClick = v -> {
+            if (actionSink != null && block != null) {
+                actionSink.onBlockAction("delete_msg", block.blockId(), buildPayload(block));
+            }
+        };
+
+        private static String buildPayload(MsgFooterBlock block) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("msgId", block.msgId());
+            m.put("role", block.role());
+            m.put("copyText", block.copyText());
+            return JsonWriter.stringify(m);
+        }
     }
 
     private NativeTheme theme;
@@ -91,39 +113,48 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
     public LinearLayout createContentView(Context ctx) {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(12));
+        row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        row.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(4));
         row.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView meta = new TextView(ctx);
-        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        meta.setTypeface(theme.bodyTypeface);
-        row.addView(meta, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        ImageView copyBtn = makeIconBtn(ctx, NativeTheme.t("复制"));
+        row.addView(copyBtn, iconLp(0));
+
+        ImageView secBtn = makeIconBtn(ctx, NativeTheme.t("转发"));
+        row.addView(secBtn, iconLp(2));
 
         ImageView markBtn = makeIconBtn(ctx, NativeTheme.t("书签"));
-        row.addView(markBtn, iconLp());
+        row.addView(markBtn, iconLp(2));
 
-        ImageView selectBtn = makeIconBtn(ctx, NativeTheme.t("选字"));
-        row.addView(selectBtn, iconLp());
+        ImageView delBtn = makeIconBtn(ctx, NativeTheme.t("删除"));
+        row.addView(delBtn, iconLp(2));
 
-        ImageView copyBtn = makeIconBtn(ctx, NativeTheme.t("复制"));
-        row.addView(copyBtn, iconLp());
+        TextView meta = new TextView(ctx);
+        meta.setIncludeFontPadding(false);
+        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+        meta.setTypeface(theme.uiTypeface);
+        meta.setVisibility(View.GONE);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mlp.setMarginStart(theme.dp(6));
+        row.addView(meta, mlp);
 
-        getOrInitState(row, markBtn, selectBtn, copyBtn);
+        getOrInitState(row, copyBtn, secBtn, markBtn, delBtn);
         return row;
     }
 
-    private LinearLayout.LayoutParams iconLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(theme.dp(32), theme.dp(32));
-        lp.setMarginStart(theme.dp(2));
+    private LinearLayout.LayoutParams iconLp(int marginStartDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(theme.dp(32), theme.dp(30));
+        if (marginStartDp > 0) lp.setMarginStart(theme.dp(marginStartDp));
         return lp;
     }
 
     private ImageView makeIconBtn(Context ctx, String desc) {
         ImageView btn = new ImageView(ctx);
-        int pad = theme.dp(7);
-        btn.setPadding(pad, pad, pad, pad);
+        int padH = theme.dp(8);
+        int padV = theme.dp(7);
+        btn.setPadding(padH, padV, padH, padV);
         btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         btn.setBackground(null);
         btn.setStateListAnimator(null);
@@ -136,11 +167,12 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
 
     @Override
     public void bind(LinearLayout row, MsgFooterBlock block, BlockBindContext ctx) {
-        TextView meta = (TextView) row.getChildAt(0);
-        ImageView markBtn = (ImageView) row.getChildAt(1);
-        ImageView selectBtn = (ImageView) row.getChildAt(2);
-        ImageView copyBtn = (ImageView) row.getChildAt(3);
-        StyleState state = getOrInitState(row, markBtn, selectBtn, copyBtn);
+        ImageView copyBtn = (ImageView) row.getChildAt(0);
+        ImageView secBtn = (ImageView) row.getChildAt(1);
+        ImageView markBtn = (ImageView) row.getChildAt(2);
+        ImageView delBtn = (ImageView) row.getChildAt(3);
+        TextView meta = (TextView) row.getChildAt(4);
+        StyleState state = getOrInitState(row, copyBtn, secBtn, markBtn, delBtn);
 
         state.callbacks = ctx.callbacks();
         state.actionSink = ctx.actionSink();
@@ -153,73 +185,102 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
             resetFromFeedback = true;
         }
 
+        boolean isUser = "user".equals(block.role());
         boolean marked = ctx.callbacks() != null && ctx.callbacks().isMessageBookmarked(block.msgId());
         boolean themeChanged = state.theme != theme
             || Float.compare(state.fontScale, theme.fontScale) != 0
             || state.useSerif != theme.useSerif
             || !Objects.equals(state.skin, theme.skin);
-        boolean colorChanged = state.fgMuted != theme.tokens.fgMuted || state.accent != theme.accent;
+        boolean colorChanged = state.fgDecor != theme.tokens.fg3Decor || state.accent != theme.tokens.accent;
+        boolean roleChanged = !state.initialized || state.isUser != isUser;
+
+        if (roleChanged || themeChanged) {
+            int padH = theme.dp(isUser ? 14 : 16);
+            row.setGravity((isUser ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL);
+            row.setPadding(padH, theme.dp(4), padH, theme.dp(4));
+            if (meta.getLayoutParams() instanceof LinearLayout.LayoutParams mlp) {
+                int ms = theme.dp(6);
+                if (mlp.getMarginStart() != ms) {
+                    mlp.setMarginStart(ms);
+                    meta.setLayoutParams(mlp);
+                }
+            }
+            state.isUser = isUser;
+        }
 
         if (themeChanged || colorChanged) {
-            meta.setTextColor(theme.tokens.fgMuted);
+            meta.setTextColor(theme.tokens.fg3Decor);
             if (themeChanged) {
-                meta.setTypeface(theme.bodyTypeface);
+                meta.setTypeface(theme.uiTypeface);
+                meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
             }
-            ThemeIcons.applyTo(selectBtn, "ic_select", theme.tokens.fgMuted);
+            ThemeIcons.applyTo(delBtn, "ic_trash", theme.tokens.fg3Decor);
         }
-        if (themeChanged || colorChanged || state.bookmarked != marked) {
+        if (themeChanged || colorChanged || roleChanged) {
+            ThemeIcons.applyTo(secBtn, isUser ? "ic_resend" : "ic_share", theme.tokens.fg3Decor);
+            secBtn.setContentDescription(NativeTheme.t(isUser ? "重发" : "转发"));
+        }
+        if (themeChanged || colorChanged || !state.initialized || state.bookmarked != marked) {
             ThemeIcons.applyTo(markBtn, marked ? "ic_bookmark_filled" : "ic_bookmark",
-                marked ? theme.accent : theme.tokens.fgMuted);
+                marked ? theme.tokens.accent : theme.tokens.fg3Decor);
             state.bookmarked = marked;
         }
-        if (themeChanged || colorChanged || resetFromFeedback) {
-            ThemeIcons.applyTo(copyBtn, "ic_copy", theme.tokens.fgMuted);
+        if (themeChanged || colorChanged || !state.initialized || resetFromFeedback) {
+            ThemeIcons.applyTo(copyBtn, "ic_copy", theme.tokens.fg3Decor);
         }
         if (themeChanged || colorChanged) {
             state.theme = theme;
             state.fontScale = theme.fontScale;
             state.useSerif = theme.useSerif;
             state.skin = theme.skin;
-            state.fgMuted = theme.tokens.fgMuted;
-            state.accent = theme.accent;
+            state.fgDecor = theme.tokens.fg3Decor;
+            state.accent = theme.tokens.accent;
         }
 
         String nextMeta = block.meta();
         if (!nextMeta.equals(state.lastMeta)) {
             state.lastMeta = nextMeta;
             meta.setText(nextMeta);
+            meta.setVisibility(nextMeta.isEmpty() ? View.GONE : View.VISIBLE);
         }
 
         boolean hasCopy = !block.copyText().isEmpty();
-        if (state.hasCopy != hasCopy) {
+        boolean canDelete = !block.streaming();
+        if (!state.initialized || state.hasCopy != hasCopy) {
             state.hasCopy = hasCopy;
             int vis = hasCopy ? View.VISIBLE : View.GONE;
-            markBtn.setVisibility(vis);
-            selectBtn.setVisibility(vis);
             copyBtn.setVisibility(vis);
+            secBtn.setVisibility(vis);
+            markBtn.setVisibility(vis);
         }
+        if (!state.initialized || state.canDelete != canDelete) {
+            state.canDelete = canDelete;
+            delBtn.setVisibility(canDelete ? View.VISIBLE : View.GONE);
+        }
+        state.initialized = true;
     }
 
     @Override
     public void bindPayload(LinearLayout row, MsgFooterBlock block, List<Object> payloads, BlockBindContext ctx) {
-        if (payloads != null && !payloads.isEmpty()) {
-            boolean selOnly = true;
-            for (Object p : payloads) {
-                if (!"sel".equals(p)) { selOnly = false; break; }
-            }
-            if (selOnly) return;
-        }
+        if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
         bind(row, block, ctx);
     }
 
-    private static StyleState getOrInitState(LinearLayout row, ImageView markBtn, ImageView selectBtn, ImageView copyBtn) {
+    private static StyleState getOrInitState(
+        LinearLayout row,
+        ImageView copyBtn,
+        ImageView secBtn,
+        ImageView markBtn,
+        ImageView delBtn
+    ) {
         Object tag = row.getTag();
         if (tag instanceof StyleState s) return s;
         StyleState s = new StyleState();
         s.copyBtn = copyBtn;
-        markBtn.setOnClickListener(s.bookmarkClick);
-        selectBtn.setOnClickListener(s.selectClick);
         copyBtn.setOnClickListener(s.copyClick);
+        secBtn.setOnClickListener(s.secondaryClick);
+        markBtn.setOnClickListener(s.bookmarkClick);
+        delBtn.setOnClickListener(s.deleteClick);
         row.setTag(s);
         return s;
     }

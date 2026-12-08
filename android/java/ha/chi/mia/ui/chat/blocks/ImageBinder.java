@@ -54,6 +54,7 @@ public final class ImageBinder implements BlockBinder<ImageBlock, ImageBlockView
         state.block = block;
         state.ctx = ctx;
 
+        view.setUserThumbOptions("user".equals(block.role()), ctx.compactUserImages());
         int reqW = view.targetWidthPx();
         int reqH = view.targetHeightPx();
         Bitmap cached = (!block.missing() && ctx.imageFetcher() != null)
@@ -105,6 +106,7 @@ public final class ImageBinder implements BlockBinder<ImageBlock, ImageBlockView
                 if ("update".equals(p)) { hasUpdate = true; break; }
             }
             if (!hasUpdate) {
+                view.setUserThumbOptions("user".equals(block.role()), ctx.compactUserImages());
                 view.applyTheme(theme);
                 return;
             }

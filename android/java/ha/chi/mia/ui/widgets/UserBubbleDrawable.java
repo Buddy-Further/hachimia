@@ -23,6 +23,9 @@ public final class UserBubbleDrawable extends Drawable {
         public boolean joinPrev;
         public boolean joinNext;
         public boolean rtl;
+        public int shadowColor;
+        public float shadowDxPx;
+        public float shadowDyPx;
         private boolean configured;
 
         public boolean update(
@@ -49,6 +52,25 @@ public final class UserBubbleDrawable extends Drawable {
             boolean joinNext,
             boolean rtl
         ) {
+            return update(
+                fillColor, borderColor, strokeWidthPx, cornerRadiusPx,
+                tailCornerPx, joinPrev, joinNext, rtl, 0, 0f, 0f
+            );
+        }
+
+        public boolean update(
+            int fillColor,
+            int borderColor,
+            float strokeWidthPx,
+            float cornerRadiusPx,
+            float tailCornerPx,
+            boolean joinPrev,
+            boolean joinNext,
+            boolean rtl,
+            int shadowColor,
+            float shadowDxPx,
+            float shadowDyPx
+        ) {
             boolean changed = !configured
                 || this.fillColor != fillColor
                 || this.borderColor != borderColor
@@ -57,7 +79,10 @@ public final class UserBubbleDrawable extends Drawable {
                 || Float.compare(this.tailCornerPx, tailCornerPx) != 0
                 || this.joinPrev != joinPrev
                 || this.joinNext != joinNext
-                || this.rtl != rtl;
+                || this.rtl != rtl
+                || this.shadowColor != shadowColor
+                || Float.compare(this.shadowDxPx, shadowDxPx) != 0
+                || Float.compare(this.shadowDyPx, shadowDyPx) != 0;
             if (!changed) return false;
             this.configured = true;
             this.fillColor = fillColor;
@@ -68,19 +93,25 @@ public final class UserBubbleDrawable extends Drawable {
             this.joinPrev = joinPrev;
             this.joinNext = joinNext;
             this.rtl = rtl;
+            this.shadowColor = shadowColor;
+            this.shadowDxPx = shadowDxPx;
+            this.shadowDyPx = shadowDyPx;
             return true;
         }
     }
 
     private final BubbleConfig config = new BubbleConfig();
+    private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path shadowPath = new Path();
     private final Path fillPath = new Path();
     private final Path strokePath = new Path();
     private final RectF rectF = new RectF();
     private final float[] radii = new float[8];
 
     public UserBubbleDrawable() {
+        shadowPaint.setStyle(Paint.Style.FILL);
         fillPaint.setStyle(Paint.Style.FILL);
         strokePaint.setStyle(Paint.Style.STROKE);
         strokePaint.setStrokeCap(Paint.Cap.BUTT);
@@ -111,12 +142,32 @@ public final class UserBubbleDrawable extends Drawable {
         boolean joinNext,
         boolean rtl
     ) {
+        return configure(
+            fillColor, borderColor, strokeWidthPx, cornerRadiusPx,
+            tailCornerPx, joinPrev, joinNext, rtl, 0, 0f, 0f
+        );
+    }
+
+    public boolean configure(
+        int fillColor,
+        int borderColor,
+        float strokeWidthPx,
+        float cornerRadiusPx,
+        float tailCornerPx,
+        boolean joinPrev,
+        boolean joinNext,
+        boolean rtl,
+        int shadowColor,
+        float shadowDxPx,
+        float shadowDyPx
+    ) {
         if (!config.update(
             fillColor, borderColor, strokeWidthPx, cornerRadiusPx,
-            tailCornerPx, joinPrev, joinNext, rtl
+            tailCornerPx, joinPrev, joinNext, rtl, shadowColor, shadowDxPx, shadowDyPx
         )) {
             return false;
         }
+        shadowPaint.setColor(shadowColor);
         fillPaint.setColor(fillColor);
         strokePaint.setColor(borderColor);
         strokePaint.setStrokeWidth(strokeWidthPx);
@@ -132,16 +183,22 @@ public final class UserBubbleDrawable extends Drawable {
     }
 
     private void rebuildPaths() {
+        shadowPath.reset();
         fillPath.reset();
         strokePath.reset();
         Rect bounds = getBounds();
         if (bounds.isEmpty()) return;
 
+        float shadowL = Math.max(0f, -config.shadowDxPx);
+        float shadowT = config.joinPrev ? 0f : Math.max(0f, -config.shadowDyPx);
+        float shadowR = Math.max(0f, config.shadowDxPx);
+        float shadowB = config.joinNext ? 0f : Math.max(0f, config.shadowDyPx);
+
         float halfStroke = config.strokeWidthPx * 0.5f;
-        float l = bounds.left + halfStroke;
-        float r = bounds.right - halfStroke;
-        float t = config.joinPrev ? bounds.top : (bounds.top + halfStroke);
-        float b = config.joinNext ? bounds.bottom : (bounds.bottom - halfStroke);
+        float l = bounds.left + shadowL + halfStroke;
+        float r = bounds.right - shadowR - halfStroke;
+        float t = config.joinPrev ? bounds.top : (bounds.top + shadowT + halfStroke);
+        float b = config.joinNext ? bounds.bottom : (bounds.bottom - shadowB - halfStroke);
         if (r <= l || b <= t) return;
 
         float maxVertR = (!config.joinPrev && !config.joinNext) ? (b - t) * 0.5f : (b - t);
@@ -164,6 +221,16 @@ public final class UserBubbleDrawable extends Drawable {
 
         rectF.set(l, t, r, b);
         fillPath.addRoundRect(rectF, radii, Path.Direction.CW);
+
+        if ((config.shadowDxPx != 0f || config.shadowDyPx != 0f) && ((config.shadowColor >>> 24) != 0)) {
+            float sxL = bounds.left + shadowL + config.shadowDxPx;
+            float sxT = (config.joinPrev ? bounds.top : bounds.top + shadowT) + config.shadowDyPx;
+            float sxR = bounds.right - shadowR + config.shadowDxPx;
+            float sxB = (config.joinNext ? bounds.bottom : bounds.bottom - shadowB) + (config.joinNext ? 0f : config.shadowDyPx);
+            rectF.set(sxL, sxT, sxR, sxB);
+            shadowPath.addRoundRect(rectF, radii, Path.Direction.CW);
+            rectF.set(l, t, r, b);
+        }
 
         if (!config.joinPrev && !config.joinNext) {
             strokePath.addRoundRect(rectF, radii, Path.Direction.CW);
@@ -212,6 +279,9 @@ public final class UserBubbleDrawable extends Drawable {
     @Override
     public void draw(Canvas canvas) {
         if (fillPath.isEmpty()) return;
+        if (!shadowPath.isEmpty()) {
+            canvas.drawPath(shadowPath, shadowPaint);
+        }
         canvas.drawPath(fillPath, fillPaint);
         if (config.strokeWidthPx > 0f && !strokePath.isEmpty()) {
             canvas.drawPath(strokePath, strokePaint);
@@ -220,6 +290,7 @@ public final class UserBubbleDrawable extends Drawable {
 
     @Override
     public void setAlpha(int alpha) {
+        shadowPaint.setAlpha(alpha);
         fillPaint.setAlpha(alpha);
         strokePaint.setAlpha(alpha);
         invalidateSelf();
@@ -227,6 +298,7 @@ public final class UserBubbleDrawable extends Drawable {
 
     @Override
     public void setColorFilter(ColorFilter colorFilter) {
+        shadowPaint.setColorFilter(colorFilter);
         fillPaint.setColorFilter(colorFilter);
         strokePaint.setColorFilter(colorFilter);
         invalidateSelf();

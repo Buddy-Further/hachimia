@@ -11,6 +11,7 @@ import ha.chi.mia.ui.chat.contract.BlockBindContext;
 import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.model.MsgProseBlock;
+import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.widgets.ParagraphTextView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
@@ -56,9 +57,10 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
         ParagraphTextView tv = new ParagraphTextView(ctx);
         tv.applyTheme(theme);
         tv.setTextColor(theme.fg);
-        tv.setTypeface(theme.bodyTypeface, Typeface.NORMAL);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.bodySp);
-        tv.setLineSpacing(0f, theme.lineSpacingMultiplier);
+        tv.setTypeface(theme.readTypeface, Typeface.NORMAL);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(theme.bodySp));
+        tv.setLineSpacing(0f, NativeFontLoader.readLineSpacingMultiplier(theme.useSerif));
+        tv.setLetterSpacing(NativeFontLoader.readLetterSpacing(theme.useSerif));
         tv.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(6));
         tv.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -89,9 +91,10 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
             || Float.compare(state.bodySp, theme.bodySp) != 0;
         if (themeChanged) {
             tv.applyTheme(theme);
-            tv.setTypeface(theme.bodyTypeface, Typeface.NORMAL);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.bodySp);
-            tv.setLineSpacing(0f, theme.lineSpacingMultiplier);
+            tv.setTypeface(theme.readTypeface, Typeface.NORMAL);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(theme.bodySp));
+            tv.setLineSpacing(0f, NativeFontLoader.readLineSpacingMultiplier(theme.useSerif));
+            tv.setLetterSpacing(NativeFontLoader.readLetterSpacing(theme.useSerif));
             state.theme = theme;
             state.fontScale = theme.fontScale;
             state.useSerif = theme.useSerif;
@@ -119,13 +122,7 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
 
     @Override
     public void bindPayload(ParagraphTextView tv, MsgProseBlock block, List<Object> payloads, BlockBindContext ctx) {
-        boolean selOnly = payloads != null && !payloads.isEmpty();
-        if (selOnly) {
-            for (Object p : payloads) {
-                if (!"sel".equals(p)) { selOnly = false; break; }
-            }
-        }
-        if (selOnly) {
+        if (BlockBindContext.isSelectionOnlyPayload(payloads)) {
             tv.setSelectionRange(ctx.selectionStart(), ctx.selectionEnd());
             return;
         }

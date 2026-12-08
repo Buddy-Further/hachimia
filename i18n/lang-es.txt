@@ -2448,3 +2448,7 @@
 2448	Ir a lo más reciente
 2449	El área de mensajes no se muestra bien
 2450	Recuperar ahora
+2451	Completar objetivo
+2452	Recordatorio programado
+2453	Guardar regla o skill
+2454	Ejecutar de forma autónoma hasta completar por completo el objetivo

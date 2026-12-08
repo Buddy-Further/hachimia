@@ -7,7 +7,6 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.text.Layout;
 import android.text.PrecomputedText;
-import android.text.TextPaint;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.widget.TextView;
@@ -31,71 +30,12 @@ import java.util.function.Consumer;
 public final class ParagraphTextView extends TextView {
     private static final int[] EMPTY_RANGES = new int[0];
 
-    private static final class LayoutAdapter implements ParagraphGeometry.LineLayoutAccess {
-        Layout layout;
-        CharSequence text;
-        TextPaint paint;
-
-        void bind(Layout layout, CharSequence text, TextPaint paint) {
-            this.layout = layout;
-            this.text = text;
-            this.paint = paint;
-        }
-
-        void clear() {
-            this.layout = null;
-            this.text = null;
-            this.paint = null;
-        }
-
-        @Override public int getLineCount() { return layout.getLineCount(); }
-        @Override public int getLineForOffset(int offset) { return layout.getLineForOffset(offset); }
-        @Override public int getLineStart(int line) { return layout.getLineStart(line); }
-        @Override public int getLineEnd(int line) { return layout.getLineEnd(line); }
-        @Override public int getLineVisibleEnd(int line) { return layout.getLineVisibleEnd(line); }
-        @Override public int getLineTop(int line) { return layout.getLineTop(line); }
-        @Override public int getLineBottom(int line) { return layout.getLineBottom(line); }
-        @Override public int getLineBaseline(int line) { return layout.getLineBaseline(line); }
-        @Override public float getLineLeft(int line) { return layout.getLineLeft(line); }
-        @Override public float getLineRight(int line) { return layout.getLineRight(line); }
-        @Override public int getParagraphDirection(int line) { return layout.getParagraphDirection(line); }
-        @Override public boolean isRtlCharAt(int offset) { return layout.isRtlCharAt(offset); }
-        @Override public float getPrimaryHorizontal(int offset) { return layout.getPrimaryHorizontal(offset); }
-        @Override public float getSecondaryHorizontal(int offset) { return layout.getSecondaryHorizontal(offset); }
-        @Override public boolean isLowSurrogateAt(int offset) { return Character.isLowSurrogate(text.charAt(offset)); }
-        @Override public float measureText(int start, int end) {
-            return Layout.getDesiredWidth(text, start, end, paint);
-        }
-    }
-
-    private final Paint pillFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pillStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint selPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint linkUnderlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-    // 预分配复用缓冲：仅在 onLayout 中使用，onDraw / rebuildGeometry 绝不 new 对象
-    private final Paint.FontMetricsInt tmpFm = new Paint.FontMetricsInt();
-    private final LayoutAdapter layoutAdapter = new LayoutAdapter();
-    private float curPadL;
-    private float curPadT;
+    private final ParagraphCanvasHelper canvasHelper;
 
     private int[] codeRanges = EMPTY_RANGES;
-    private float[] pillRects = new float[32];
-    private int pillFloatCount;
-
     private int selStart = -1;
     private int selEnd = -1;
-    private float[] selRects = new float[16];
-    private int selFloatCount;
-
-    private float pillRadiusPx;
-    private float pillPadHPx;
-    private float pillPadVPx;
-    private float pillMinGapPx;
-    private float linkUnderlineStrokePx;
-    private float linkUnderlineOffsetPx;
-    private float[] linkUnderlines = new float[16];
-    private int linkUnderlineCount;
     private boolean geometryDirty = true;
     private int lastLayoutWidth = -1;
     private int lastLayoutHeight = -1;
@@ -107,59 +47,23 @@ public final class ParagraphTextView extends TextView {
     private Consumer<String> onLinkClick;
     private Runnable onRenderCrash;
 
-    private final ParagraphGeometry.BoxSink pillSink = (left, right, line) -> {
-        Layout layout = layoutAdapter.layout;
-        int baseline = layout.getLineBaseline(line);
-        float lineTop = layout.getLineTop(line);
-        float lineBot = layout.getLineBottom(line);
-        float t = Math.max(lineTop, baseline + tmpFm.ascent - pillPadVPx);
-        float b = Math.min(lineBot, baseline + tmpFm.descent + pillPadVPx);
-        appendPill(
-            curPadL + left - pillPadHPx,
-            curPadT + t,
-            curPadL + right + pillPadHPx,
-            curPadT + b
-        );
-    };
-    private final ParagraphGeometry.BoxSink selSink = (left, right, line) -> {
-        Layout layout = layoutAdapter.layout;
-        appendSel(
-            curPadL + left,
-            curPadT + layout.getLineTop(line),
-            curPadL + right,
-            curPadT + layout.getLineBottom(line)
-        );
-    };
-    private final ParagraphGeometry.BoxSink linkSink = (left, right, line) -> {
-        Layout layout = layoutAdapter.layout;
-        float y = ParagraphGeometry.computeLinkUnderlineY(
-            layout.getLineBaseline(line),
-            layout.getLineBottom(line),
-            tmpFm.descent,
-            linkUnderlineOffsetPx,
-            linkUnderlineStrokePx
-        );
-        appendLinkUnderline(curPadL + left, curPadT + y, curPadL + right);
-    };
-
     private float downX, downY;
     private long downAt;
     private boolean trackingTap;
     private final int touchSlop;
+    private float pillPadVPx;
+    private int extraTopPadPx;
+    private int extraBotPadPx;
 
     public ParagraphTextView(Context ctx) {
         super(ctx);
         this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
         float density = ctx.getResources().getDisplayMetrics().density;
-        this.pillMinGapPx = 1.5f * density;
-        this.linkUnderlineStrokePx = Math.max(1f, 1.1f * density);
-        this.linkUnderlineOffsetPx = 2.0f * density;
-        pillFillPaint.setStyle(Paint.Style.FILL);
-        pillStrokePaint.setStyle(Paint.Style.STROKE);
-        selPaint.setStyle(Paint.Style.FILL);
+        this.pillPadVPx = ParagraphGeometry.inlineCodePadVDp() * density;
+        this.canvasHelper = new ParagraphCanvasHelper(density);
         linkUnderlinePaint.setStyle(Paint.Style.STROKE);
         linkUnderlinePaint.setStrokeCap(Paint.Cap.BUTT);
-        linkUnderlinePaint.setStrokeWidth(linkUnderlineStrokePx);
+        linkUnderlinePaint.setStrokeWidth(canvasHelper.defaultLinkStrokePx());
         setIncludeFontPadding(false);
     }
 
@@ -175,19 +79,39 @@ public final class ParagraphTextView extends TextView {
         if (theme == null || boundTheme == theme) return;
         boundTheme = theme;
         lastBoundSource = null;
-        pillFillPaint.setColor(theme.inlineCodeBg);
-        pillStrokePaint.setColor(theme.inlineCodeBorder);
-        pillStrokePaint.setStrokeWidth(Math.max(1f, theme.dpF(0.75f)));
-        selPaint.setColor(theme.selectionBg);
-        pillRadiusPx = theme.dpF(5f);
-        pillPadHPx = theme.dpF(2.2f);
-        pillPadVPx = theme.dpF(1.2f);
-        pillMinGapPx = theme.dpF(1.5f);
-        linkUnderlineStrokePx = Math.max(1f, theme.dpF(1.1f));
-        linkUnderlineOffsetPx = theme.dpF(2.0f);
-        linkUnderlinePaint.setColor(theme.accent);
-        linkUnderlinePaint.setStrokeWidth(linkUnderlineStrokePx);
+        pillPadVPx = theme.dpF(ParagraphGeometry.inlineCodePadVDp());
+        float linkStrokePx = canvasHelper.applyTheme(theme);
+        linkUnderlinePaint.setColor(theme.tokens.toolColor);
+        linkUnderlinePaint.setStrokeWidth(linkStrokePx);
+        syncCodeVerticalPadding();
         geometryDirty = true;
+    }
+
+    public void setInUserBubble(boolean inUserBubble) {
+        if (canvasHelper.setInUserBubble(inUserBubble)) {
+            invalidate();
+        }
+    }
+
+    @Override
+    public void setPadding(int left, int top, int right, int bottom) {
+        int minV = codeRanges.length >= 2 ? (int) Math.ceil(pillPadVPx) : 0;
+        extraTopPadPx = Math.max(0, minV - top);
+        extraBotPadPx = Math.max(0, minV - bottom);
+        super.setPadding(left, top + extraTopPadPx, right, bottom + extraBotPadPx);
+    }
+
+    private void syncCodeVerticalPadding() {
+        int baseTop = Math.max(0, getPaddingTop() - extraTopPadPx);
+        int baseBot = Math.max(0, getPaddingBottom() - extraBotPadPx);
+        int minV = codeRanges.length >= 2 ? (int) Math.ceil(pillPadVPx) : 0;
+        int needTop = Math.max(0, minV - baseTop);
+        int needBot = Math.max(0, minV - baseBot);
+        if (needTop != extraTopPadPx || needBot != extraBotPadPx) {
+            extraTopPadPx = needTop;
+            extraBotPadPx = needBot;
+            super.setPadding(getPaddingLeft(), baseTop + needTop, getPaddingRight(), baseBot + needBot);
+        }
     }
 
     @Override
@@ -238,6 +162,7 @@ public final class ParagraphTextView extends TextView {
         int[] next = ranges == null ? EMPTY_RANGES : ranges;
         if (!Arrays.equals(this.codeRanges, next)) {
             this.codeRanges = next;
+            syncCodeVerticalPadding();
             geometryDirty = true;
             if (getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(true);
         }
@@ -265,10 +190,9 @@ public final class ParagraphTextView extends TextView {
         if (samePrecomputed || samePlain) return;
 
         this.codeRanges = nextRanges;
+        syncCodeVerticalPadding();
         this.geometryDirty = true;
-        this.pillFloatCount = 0;
-        this.selFloatCount = 0;
-        this.linkUnderlineCount = 0;
+        this.canvasHelper.clearCounts();
         if (Build.VERSION.SDK_INT >= 28 && precomputed instanceof PrecomputedText pt
                 && pt.getParams().equals(getTextMetricsParams())) {
             setText(pt);
@@ -307,9 +231,7 @@ public final class ParagraphTextView extends TextView {
             rebuildGeometry();
             if (doInvalidate) invalidate();
         } catch (Throwable t) {
-            pillFloatCount = 0;
-            selFloatCount = 0;
-            linkUnderlineCount = 0;
+            canvasHelper.clearCounts();
             if (onRenderCrash != null) onRenderCrash.run();
         }
     }
@@ -329,44 +251,9 @@ public final class ParagraphTextView extends TextView {
 
     private void rebuildGeometry() {
         geometryDirty = false;
-        pillFloatCount = 0;
-        selFloatCount = 0;
-        linkUnderlineCount = 0;
-        if (!needsGeometryPass(codeRanges, selStart, selEnd, linkSpans)) return;
-        Layout layout = getLayout();
-        CharSequence txt = getText();
-        if (layout == null || txt == null || txt.length() == 0) return;
-
-        int textLen = txt.length();
-        int lw = layout.getWidth();
-        int lh = layout.getHeight();
-        if (lw <= 0 || lh <= 0) return;
-
-        curPadL = getTotalPaddingLeft() - getScrollX();
-        curPadT = getTotalPaddingTop() - getScrollY();
-        getPaint().getFontMetricsInt(tmpFm);
-        layoutAdapter.bind(layout, txt, getPaint());
-        try {
-            // 1. 行内代码圆角底框（纯行几何零 GC 分段）
-            for (int i = 0; i + 1 < codeRanges.length; i += 2) {
-                ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, codeRanges[i], codeRanges[i + 1], pillSink);
-            }
-            resolvePillOverlaps(pillRects, pillFloatCount, pillMinGapPx);
-
-            // 2. 鼠/笔跨块选字高亮区间
-            if (selEnd > selStart && selStart >= 0) {
-                ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, selStart, selEnd, selSink);
-            }
-
-            // 3. BiDi 安全 1.1dp 链接下划线
-            for (int i = 0, n = linkSpans.size(); i < n; i++) {
-                InlineSpan sp = linkSpans.get(i);
-                if (sp == null || !"link".equals(sp.kind())) continue;
-                ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, sp.start(), sp.end(), linkSink);
-            }
-        } finally {
-            layoutAdapter.clear();
-        }
+        float padL = getTotalPaddingLeft() - getScrollX();
+        float padT = getTotalPaddingTop() - getScrollY();
+        canvasHelper.rebuild(getLayout(), getText(), getPaint(), padL, padT, getHeight(), codeRanges, selStart, selEnd, linkSpans);
     }
 
     /**
@@ -405,56 +292,10 @@ public final class ParagraphTextView extends TextView {
         }
     }
 
-    private void appendPill(float l, float t, float r, float b) {
-        if (pillFloatCount + 4 > pillRects.length) {
-            pillRects = Arrays.copyOf(pillRects, pillRects.length * 2);
-        }
-        pillRects[pillFloatCount++] = l;
-        pillRects[pillFloatCount++] = t;
-        pillRects[pillFloatCount++] = r;
-        pillRects[pillFloatCount++] = b;
-    }
-
-    private void appendSel(float l, float t, float r, float b) {
-        if (selFloatCount + 4 > selRects.length) {
-            selRects = Arrays.copyOf(selRects, selRects.length * 2);
-        }
-        selRects[selFloatCount++] = l;
-        selRects[selFloatCount++] = t;
-        selRects[selFloatCount++] = r;
-        selRects[selFloatCount++] = b;
-    }
-
-    private void appendLinkUnderline(float x0, float y, float x1) {
-        if (linkUnderlineCount + 3 > linkUnderlines.length) {
-            linkUnderlines = Arrays.copyOf(linkUnderlines, linkUnderlines.length * 2);
-        }
-        linkUnderlines[linkUnderlineCount++] = x0;
-        linkUnderlines[linkUnderlineCount++] = y;
-        linkUnderlines[linkUnderlineCount++] = x1;
-    }
-
     @Override
     protected void onDraw(Canvas canvas) {
         try {
-            // 0 GC：纯原始下标循环绘制行内代码圆角底框、选区高亮与链接下划线
-            for (int i = 0; i < pillFloatCount; i += 4) {
-                float l = pillRects[i], t = pillRects[i + 1], r = pillRects[i + 2], b = pillRects[i + 3];
-                canvas.drawRoundRect(l, t, r, b, pillRadiusPx, pillRadiusPx, pillFillPaint);
-                canvas.drawRoundRect(l, t, r, b, pillRadiusPx, pillRadiusPx, pillStrokePaint);
-            }
-            for (int i = 0; i < selFloatCount; i += 4) {
-                canvas.drawRect(selRects[i], selRects[i + 1], selRects[i + 2], selRects[i + 3], selPaint);
-            }
-            for (int i = 0; i < linkUnderlineCount; i += 3) {
-                canvas.drawLine(
-                    linkUnderlines[i],
-                    linkUnderlines[i + 1],
-                    linkUnderlines[i + 2],
-                    linkUnderlines[i + 1],
-                    linkUnderlinePaint
-                );
-            }
+            canvasHelper.draw(canvas, linkUnderlinePaint);
             super.onDraw(canvas);
         } catch (Throwable t) {
             if (onRenderCrash != null) onRenderCrash.run();

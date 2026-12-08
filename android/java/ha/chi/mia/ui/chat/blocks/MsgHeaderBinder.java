@@ -2,6 +2,7 @@ package ha.chi.mia.ui.chat.blocks;
 
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -13,7 +14,7 @@ import ha.chi.mia.ui.chat.contract.BlockBindContext;
 import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.theme.SkinRules;
 
 import java.util.List;
 import java.util.Objects;
@@ -29,7 +30,7 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
         String skin = "";
         boolean collapsed;
         int dotColor;
-        boolean badgeStreaming;
+        boolean badgePlain;
         boolean badgeStyled;
         boolean badgeVisible;
         String lastLabel = "";
@@ -55,24 +56,31 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(theme.dp(16), theme.dp(14), theme.dp(16), theme.dp(4));
+        row.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(4));
         row.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         View dot = new View(ctx);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(theme.dp(6), theme.dp(6));
-        dlp.setMarginEnd(theme.dp(8));
+        dlp.setMarginEnd(theme.dp(7));
         row.addView(dot, dlp);
 
         TextView label = new TextView(ctx);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        label.setTypeface(theme.bodyBoldTypeface);
-        row.addView(label);
+        label.setIncludeFontPadding(false);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+        label.setTypeface(theme.uiBoldTypeface);
+        label.setLetterSpacing(0.035f);
+        label.setMaxLines(1);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(label, new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView badge = new TextView(ctx);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        badge.setTypeface(theme.bodyTypeface);
-        badge.setPadding(theme.dp(7), theme.dp(1), theme.dp(7), theme.dp(1));
+        badge.setIncludeFontPadding(false);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
+        badge.setTypeface(theme.uiTypeface);
+        badge.setGravity(Gravity.END);
+        badge.setMaxLines(1);
         badge.setVisibility(View.GONE);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -119,23 +127,23 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
                 lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
                 row.setLayoutParams(lp);
             }
-            row.setPadding(theme.dp(16), theme.dp(14), theme.dp(16), theme.dp(4));
+            row.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(4));
             state.collapsed = false;
         } else if (themeChanged) {
-            row.setPadding(theme.dp(16), theme.dp(14), theme.dp(16), theme.dp(4));
+            row.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(4));
         }
 
-        boolean streaming = block.streaming();
-        int dotColor = streaming ? theme.warnColor : theme.accent;
+        int dotColor = theme.accent;
 
         if (themeChanged || state.dotColor != dotColor) {
             state.dotBg.setColor(dotColor);
             state.dotColor = dotColor;
         }
         if (themeChanged) {
-            label.setTextColor(theme.fgSub);
-            label.setTypeface(theme.bodyBoldTypeface);
-            badge.setTypeface(theme.bodyTypeface);
+            label.setTextColor(theme.tokens.fg3Decor);
+            label.setTypeface(theme.uiBoldTypeface);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+            badge.setTypeface(theme.uiTypeface);
             state.badgeStyled = false;
         }
 
@@ -145,7 +153,8 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
             label.setText(text);
         }
 
-        String badgeStr = streaming ? NativeTheme.t("生成中…") : block.badge();
+        String badgeStr = block.badge();
+        boolean plainDuration = "assistant".equals(block.role());
         if (badgeStr.isEmpty()) {
             if (state.badgeVisible) {
                 state.badgeVisible = false;
@@ -160,13 +169,24 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
                 state.lastBadge = badgeStr;
                 badge.setText(badgeStr);
             }
-            if (themeChanged || !state.badgeStyled || state.badgeStreaming != streaming) {
-                boolean gc = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-                badge.setTextColor(streaming ? theme.accent : theme.fgMuted);
-                state.badgeBg.setColor(streaming ? theme.tokens.navActiveBg : theme.tokens.bg3);
-                state.badgeBg.setCornerRadius(gc ? 0f : theme.dpF(Math.min(6f, Math.max(0f, theme.tokens.cornerChipDp))));
-                state.badgeBg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1f))) : 0, theme.fg);
-                state.badgeStreaming = streaming;
+            if (themeChanged || !state.badgeStyled || state.badgePlain != plainDuration) {
+                if (plainDuration) {
+                    badge.setBackground(null);
+                    badge.setPadding(0, 0, 0, 0);
+                    badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
+                    badge.setTextColor(theme.tokens.fg3Decor);
+                } else {
+                    SkinRules rules = theme.tokens.rules;
+                    boolean gc = rules.isHardEdge();
+                    badge.setBackground(state.badgeBg);
+                    badge.setPadding(theme.dp(7), theme.dp(1), theme.dp(7), theme.dp(1));
+                    badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+                    badge.setTextColor(theme.fgMuted);
+                    state.badgeBg.setColor(theme.tokens.bg3);
+                    state.badgeBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(Math.min(6f, Math.max(0f, theme.tokens.cornerChipDp)))));
+                    state.badgeBg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1f))) : 0, theme.fg);
+                }
+                state.badgePlain = plainDuration;
                 state.badgeStyled = true;
             }
         }
@@ -178,17 +198,11 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
 
     @Override
     public void bindPayload(LinearLayout row, MsgHeaderBlock block, List<Object> payloads, BlockBindContext ctx) {
-        if (payloads != null && !payloads.isEmpty()) {
-            boolean selOnly = true;
-            for (Object p : payloads) {
-                if (!"sel".equals(p)) { selOnly = false; break; }
+        if (BlockBindContext.isSelectionOnlyPayload(payloads)) {
+            if (row.getTag() instanceof StyleState s && s.collapsed) {
+                row.setVisibility(View.GONE);
             }
-            if (selOnly) {
-                if (row.getTag() instanceof StyleState s && s.collapsed) {
-                    row.setVisibility(View.GONE);
-                }
-                return;
-            }
+            return;
         }
         bind(row, block, ctx);
     }
@@ -198,7 +212,6 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
         if (tag instanceof StyleState s) return s;
         StyleState s = new StyleState();
         dot.setBackground(s.dotBg);
-        badge.setBackground(s.badgeBg);
         row.setTag(s);
         return s;
     }

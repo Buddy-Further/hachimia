@@ -19,6 +19,15 @@ public final class ThemePrefs {
     public static final String KEY_PAL_DARK = "pal_dark";
     public static final String KEY_ACCENT_LIGHT = "accent_light";
     public static final String KEY_ACCENT_DARK = "accent_dark";
+    public static final String KEY_ACCENT = "accent";
+    public static final String KEY_GC_PAL_LIGHT = "gc_pal_light";
+    public static final String KEY_SHISE_ACCENT_LIGHT = "shise_accent_light";
+    public static final String KEY_SHISE_ACCENT_DARK = "shise_accent_dark";
+    public static final String KEY_DRAWER_W = "drawer_w";
+
+    public static final int DEFAULT_DRAWER_W_DP = 286;
+    public static final int MIN_DRAWER_W_DP = 240;
+    public static final int MAX_DRAWER_W_DP = 560;
 
     public static final String SKIN_SHISE = "shise";
     public static final String SKIN_NATIVE = "native";
@@ -137,6 +146,47 @@ public final class ThemePrefs {
             NativeHostBridge.writeUiPref(ctx, KEY_ACCENT_LIGHT, lightHex);
             NativeHostBridge.writeUiPref(ctx, KEY_ACCENT_DARK, darkHex);
         }
+    }
+
+    public static void syncShiseAccentPrefs(Context ctx, String lightHex, String darkHex) {
+        if (ctx == null) return;
+        if (isHex6(lightHex)) NativeHostBridge.writeUiPref(ctx, KEY_SHISE_ACCENT_LIGHT, lightHex);
+        if (isHex6(darkHex)) NativeHostBridge.writeUiPref(ctx, KEY_SHISE_ACCENT_DARK, darkHex);
+    }
+
+    public static String readAccentOverride(Context ctx, boolean dark) {
+        if (ctx == null) return "";
+        Map<String, String> m = NativeHostBridge.readUiPrefs(ctx);
+        String scoped = AccentAdjuster.normalizeHex6(m.get(dark ? KEY_ACCENT_DARK : KEY_ACCENT_LIGHT));
+        if (!scoped.isEmpty()) return scoped;
+        return AccentAdjuster.normalizeHex6(m.get(KEY_ACCENT));
+    }
+
+    public static String readGcPalLight(Context ctx) {
+        if (ctx == null) return "";
+        String v = NativeHostBridge.readUiPrefs(ctx).get(KEY_GC_PAL_LIGHT);
+        return isPal8(v) ? v : "";
+    }
+
+    public static int clampDrawerWidthDp(int widthDp) {
+        return Math.max(MIN_DRAWER_W_DP, Math.min(MAX_DRAWER_W_DP, widthDp));
+    }
+
+    public static int readDrawerWidthDp(Context ctx) {
+        if (ctx == null) return DEFAULT_DRAWER_W_DP;
+        String raw = NativeHostBridge.readUiPrefs(ctx).get(KEY_DRAWER_W);
+        if (raw == null || raw.trim().isEmpty()) return DEFAULT_DRAWER_W_DP;
+        try {
+            return clampDrawerWidthDp(Integer.parseInt(raw.trim()));
+        } catch (NumberFormatException ignored) {
+            /* 非法宽度字符串回退默认 286dp */
+            return DEFAULT_DRAWER_W_DP;
+        }
+    }
+
+    public static void saveDrawerWidthDp(Context ctx, int widthDp) {
+        if (ctx == null) return;
+        NativeHostBridge.writeUiPref(ctx, KEY_DRAWER_W, String.valueOf(clampDrawerWidthDp(widthDp)));
     }
 
     public static boolean isPal8(String v) {

@@ -48,21 +48,18 @@ public record ToolGroupBlock(
         if (results == null || results.isEmpty() || items.isEmpty()) return this;
         boolean changed = false;
         List<ToolEntry> updated = new ArrayList<>(items.size());
-        boolean anyRunning = false, anyError = false;
         for (ToolEntry e : items) {
             ToolResultPatch p = results.get(e.id());
             ToolEntry ne = e;
-            if (p != null && ("running".equals(e.status()) || e.outputPreview().isEmpty())) {
+            if (p != null && ("running".equals(e.status()) || "background".equals(e.status())
+                || "unknown".equals(e.status()) || e.outputPreview().isEmpty())) {
                 ne = e.withResult(p.ok(), p.cancelled(), p.text());
                 if (!ne.equals(e)) changed = true;
             }
-            if ("running".equals(ne.status())) anyRunning = true;
-            else if ("error".equals(ne.status())) anyError = true;
             updated.add(ne);
         }
         if (!changed) return this;
-        String nextStatus = anyRunning ? "running" : (anyError ? "error" : "done");
-        return new ToolGroupBlock(blockId, msgId, role, title, summary, nextStatus, expanded, updated);
+        return new ToolGroupBlock(blockId, msgId, role, title, summary, computeGroupStatus(updated), expanded, updated);
     }
 
     /** 按 id 就地合并非空字段或追加新条目，重算组 status，无实质变更时返回 this。 */
@@ -107,13 +104,29 @@ public record ToolGroupBlock(
             }
         }
         if (!changed) return this;
-        boolean anyRunning = false, anyError = false;
-        for (ToolEntry e : updated) {
-            if ("running".equals(e.status())) anyRunning = true;
-            else if ("error".equals(e.status())) anyError = true;
+        return new ToolGroupBlock(blockId, msgId, role, title, summary, computeGroupStatus(updated), expanded, updated);
+    }
+
+    public static String computeGroupStatus(List<ToolEntry> entries) {
+        if (entries == null || entries.isEmpty()) return "done";
+        boolean anyRunning = false, anyBg = false, anyErr = false, anyIntr = false, anyCancel = false, anyUnknown = false;
+        for (ToolEntry e : entries) {
+            if (e == null) continue;
+            String s = e.status();
+            if ("running".equals(s)) anyRunning = true;
+            else if ("background".equals(s)) anyBg = true;
+            else if ("error".equals(s) || "failed".equals(s)) anyErr = true;
+            else if ("interrupted".equals(s)) anyIntr = true;
+            else if ("cancelled".equals(s) || "stopped".equals(s)) anyCancel = true;
+            else if ("unknown".equals(s)) anyUnknown = true;
         }
-        String nextStatus = anyRunning ? "running" : (anyError ? "error" : "done");
-        return new ToolGroupBlock(blockId, msgId, role, title, summary, nextStatus, expanded, updated);
+        if (anyRunning) return "running";
+        if (anyBg) return "background";
+        if (anyErr) return "error";
+        if (anyIntr) return "interrupted";
+        if (anyCancel) return "cancelled";
+        if (anyUnknown) return "unknown";
+        return "done";
     }
 
     private static String nonEmpty(String candidate, String fallback) {

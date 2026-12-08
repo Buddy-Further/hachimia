@@ -60,6 +60,7 @@ public final class ThemeTokens {
     public final int dotWarn;
     public final int dotIdle;
     public final int zyBlue;
+    public final int toolColor;
 
     // 语法高亮
     public final int hlKeyword;
@@ -82,6 +83,7 @@ public final class ThemeTokens {
     public final float borderCardDp;
     public final float borderBubbleDp;
     public final boolean hasHairline;
+    public final SkinRules rules;
 
     private ThemeTokens(Builder b) {
         this.bg = b.bg;
@@ -131,6 +133,7 @@ public final class ThemeTokens {
         this.dotWarn = b.dotWarn;
         this.dotIdle = b.dotIdle;
         this.zyBlue = b.zyBlue;
+        this.toolColor = b.toolColor != 0 ? b.toolColor : (b.accent != 0 ? b.accent : 0xFF2563EB);
         this.hlKeyword = b.hlKeyword;
         this.hlString = b.hlString;
         this.hlNumber = b.hlNumber;
@@ -149,6 +152,7 @@ public final class ThemeTokens {
         this.borderCardDp = b.borderCardDp;
         this.borderBubbleDp = b.borderBubbleDp;
         this.hasHairline = b.hasHairline;
+        this.rules = b.rules;
     }
 
     public static int parseHex(String hex) {
@@ -196,6 +200,7 @@ public final class ThemeTokens {
         private int quoteBar, quoteBg, tableHeaderBg, tableStripeBg, tableBorder;
         private int okColor, warnColor, errColor, ctxWarn, ctxErr, dotLive, dotWarn, dotIdle;
         private int zyBlue = 0xFF2B80F7;
+        private int toolColor = 0;
         private int hlKeyword, hlString, hlNumber, hlComment, hlTitle, hlType, hlAttr, hlMeta, hlAdd, hlDel;
         private float fontScale = 1.0f;
         private boolean useSerif = false;
@@ -205,6 +210,7 @@ public final class ThemeTokens {
         private float borderCardDp = 1f;
         private float borderBubbleDp = 1f;
         private boolean hasHairline = true;
+        private SkinRules rules = SkinRules.forSkin(ThemePrefs.SKIN_SHISE);
 
         public Builder surfaces(int bg, int bg2, int bg3, int bg4, int surface, int surfaceAlt,
                                 int userBubble, int userBorder, int border, int borderSubtle, int divider) {
@@ -249,6 +255,11 @@ public final class ThemeTokens {
             return this;
         }
 
+        public Builder toolColor(int toolColor) {
+            this.toolColor = toolColor;
+            return this;
+        }
+
         public Builder syntax(int hlKeyword, int hlString, int hlNumber, int hlComment, int hlTitle,
                               int hlType, int hlAttr, int hlMeta, int hlAdd, int hlDel) {
             this.hlKeyword = hlKeyword; this.hlString = hlString; this.hlNumber = hlNumber;
@@ -264,6 +275,11 @@ public final class ThemeTokens {
             this.cornerCardDp = cornerCardDp; this.cornerBubbleDp = cornerBubbleDp;
             this.cornerChipDp = cornerChipDp; this.borderCardDp = borderCardDp;
             this.borderBubbleDp = borderBubbleDp; this.hasHairline = hasHairline;
+            return this;
+        }
+
+        public Builder rules(SkinRules rules) {
+            this.rules = rules != null ? rules : SkinRules.forSkin(ThemePrefs.SKIN_SHISE);
             return this;
         }
 

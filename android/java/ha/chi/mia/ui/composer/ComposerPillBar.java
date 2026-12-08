@@ -2,12 +2,14 @@ package ha.chi.mia.ui.composer;
 
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -15,9 +17,10 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 
+import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.ThemePrefs;
 
 /**
  * 底部输入主胶囊栏（承载 ＋、EditText、插话⚡、发送/停止矢量图标按钮与 144Hz StyleState 着色）。
@@ -40,12 +43,13 @@ final class ComposerPillBar extends LinearLayout {
     private final ImageView interjectBtn;
     private final ImageView sendStopBtn;
 
-    private final GradientDrawable containerBg = new GradientDrawable();
+    private final ComposerShadowDrawable containerBg = new ComposerShadowDrawable();
     private final GradientDrawable interjectBg = new GradientDrawable();
-    private final GradientDrawable sendStopBg = new GradientDrawable();
+    private final ComposerShadowDrawable sendStopBg = new ComposerShadowDrawable();
 
     private boolean suppressTextWatch;
     private NativeTheme lastTheme;
+    private float lastBodySp = -1f;
     private float lastFontScale = -1f;
     private boolean lastUseSerif;
     private NativeTheme lastBtnTheme;
@@ -60,29 +64,35 @@ final class ComposerPillBar extends LinearLayout {
         this.listener = listener;
         setOrientation(HORIZONTAL);
         setGravity(Gravity.BOTTOM);
+        setClipToPadding(false);
+        setClipChildren(false);
         setPadding(theme.dp(8), theme.dp(6), theme.dp(6), theme.dp(6));
         setBackground(containerBg);
 
-        plusBtn = makeIconBtn(NativeTheme.t("添加附件"), 36, 8);
+        plusBtn = makeIconBtn(NativeTheme.t("添加附件"), 32, 7);
         plusBtn.setOnClickListener(v -> {
             if (this.listener != null) this.listener.onPlusClicked();
         });
-        LayoutParams plp = new LayoutParams(theme.dp(36), theme.dp(36));
-        plp.bottomMargin = theme.dp(2);
+        LayoutParams plp = new LayoutParams(theme.dp(32), theme.dp(32));
+        plp.bottomMargin = theme.dp(4);
+        plp.rightMargin = theme.dp(6);
         addView(plusBtn, plp);
 
         inputEdit = new EditText(ctx);
         inputEdit.setBackground(null);
-        inputEdit.setHint(NativeTheme.t("说点什么…（@ 引用文件，/ 唤出命令）"));
+        inputEdit.setHint(NativeTheme.t("输入 / 调用技能和命令"));
         inputEdit.setInputType(InputType.TYPE_CLASS_TEXT
             | InputType.TYPE_TEXT_FLAG_MULTI_LINE
             | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         inputEdit.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         inputEdit.setMinLines(1);
         inputEdit.setMaxLines(5);
+        inputEdit.setMinHeight(0);
+        inputEdit.setMinWidth(theme.dp(48));
+        inputEdit.setIncludeFontPadding(false);
         inputEdit.setHorizontallyScrolling(false);
         inputEdit.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        inputEdit.setPadding(theme.dp(8), theme.dp(6), theme.dp(8), theme.dp(6));
+        inputEdit.setPadding(theme.dp(4), theme.dp(8), theme.dp(4), theme.dp(8));
         addView(inputEdit, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         interjectBtn = makeIconBtn(NativeTheme.t("插话"), 34, 8);
@@ -109,8 +119,16 @@ final class ComposerPillBar extends LinearLayout {
         applyTheme(theme);
     }
 
+    View plusBtn() {
+        return plusBtn;
+    }
+
     EditText inputEdit() {
         return inputEdit;
+    }
+
+    void clearInputFocus() {
+        inputEdit.clearFocus();
     }
 
     String getInputText() {
@@ -144,33 +162,58 @@ final class ComposerPillBar extends LinearLayout {
         this.theme = nextTheme;
         this.lastTheme = nextTheme;
 
-        boolean gc = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-        boolean bordered = gc
-            || ThemePrefs.SKIN_NATIVE.equals(theme.skin)
-            || ThemePrefs.SKIN_QIUSUO.equals(theme.skin);
-        int strokeW = gc ? Math.max(1, Math.round(theme.dpF(1.5f)))
-            : (bordered ? Math.max(1, Math.round(theme.dpF(0.5f))) : 0);
-        int strokeColor = gc ? theme.fg : theme.tokens.borderSubtle;
+        SkinRules rules = theme.tokens.rules;
+        SkinRules.ComposerPillStyle style = rules.composerPillStyle(theme.tokens, theme.dark);
+        int gcHard = style.useHardShadow() ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : 0;
+        float shadowPx = theme.dpF(style.hardShadowDp());
 
-        containerBg.setColor(theme.tokens.bg2);
-        containerBg.setCornerRadius(gc ? 0f : theme.dpF(26f));
-        containerBg.setStroke(strokeW, strokeColor);
+        int borderInset = theme.borderPx(style.strokeDp());
+        containerBg.configure(style.bgColor(), style.strokeColor(), style.focusStrokeColor(),
+            inputEdit.hasFocus(), borderInset, theme.dpF(style.cornerDp()),
+            gcHard, shadowPx, shadowPx);
+        containerBg.setSoftHalo(0, 0f);
+        int padV = theme.dp(style.containerPadVDp()) + borderInset;
+        containerBg.applyPaddingTo(this, theme.dp(8) + borderInset, padV, theme.dp(6) + borderInset, padV);
+        setMinimumHeight(theme.dp(style.minHeightDp()) + containerBg.shadowInsetBottomPx());
+        setElevation(0f);
+        inputEdit.setMinWidth(theme.dp(48));
+
+        if (plusBtn.getLayoutParams() instanceof LayoutParams plp) {
+            plp.width = theme.dp(32);
+            plp.height = theme.dp(32);
+            int plusMarginV = theme.dp(style.plusBtnBottomDp());
+            plp.topMargin = plusMarginV;
+            plp.bottomMargin = plusMarginV;
+            plp.rightMargin = theme.dp(6);
+            plusBtn.setLayoutParams(plp);
+        }
+        if (interjectBtn.getLayoutParams() instanceof LayoutParams ilp) {
+            ilp.bottomMargin = theme.dp(style.interjectBtnBottomDp());
+            interjectBtn.setLayoutParams(ilp);
+        }
+        int inputPadV = theme.dp(style.inputPadVDp());
+        inputEdit.setPadding(0, inputPadV, 0, inputPadV);
+        inputEdit.setMinHeight(theme.dp(style.sendBtnSizeDp()));
+        inputEdit.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
 
         inputEdit.setTextColor(theme.fg);
         inputEdit.setHintTextColor(theme.fgMuted);
-        if (lastFontScale != theme.fontScale || lastUseSerif != theme.useSerif) {
+        ComposerAttachMenuHelper.applyAccentCursor(inputEdit, theme);
+        if (lastBodySp != theme.bodySp || lastFontScale != theme.fontScale || lastUseSerif != theme.useSerif) {
+            lastBodySp = theme.bodySp;
             lastFontScale = theme.fontScale;
             lastUseSerif = theme.useSerif;
-            inputEdit.setTypeface(theme.bodyTypeface);
-            inputEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.0f * theme.fontScale);
-            inputEdit.setLineSpacing(0f, theme.lineSpacingMultiplier);
+            inputEdit.setTypeface(theme.uiTypeface);
+            inputEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
+            inputEdit.setLineSpacing(0f, 1.0f);
         }
 
         ThemeIcons.applyTo(plusBtn, "ic_plus", theme.fgSub);
 
         interjectBg.setColor(theme.tokens.accentSoft);
-        interjectBg.setCornerRadius(gc ? 0f : theme.dpF(17f));
-        interjectBg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1.5f))) : 0, theme.accent);
+        interjectBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(17f)));
+        float accentStrokeDp = rules.accentPillStrokeDp();
+        interjectBg.setStroke(accentStrokeDp > 0f ? Math.max(1, theme.dp(accentStrokeDp)) : 0, theme.accent);
         ThemeIcons.applyTo(interjectBtn, "ic_bolt", theme.accent);
 
         lastBtnTheme = null;
@@ -193,20 +236,37 @@ final class ComposerPillBar extends LinearLayout {
         }
 
         boolean showStop = busy && !hasDraft;
-        boolean active = showStop || hasDraft;
-        boolean gc = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
+        SkinRules rules = theme.tokens.rules;
+        SkinRules.ComposerPillStyle style = rules.composerPillStyle(theme.tokens, theme.dark);
 
-        sendStopBg.setColor(active ? theme.tokens.accentBtn : theme.tokens.bg3);
-        sendStopBg.setCornerRadius(gc ? 0f : theme.dpF(20f));
-        sendStopBg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1.5f))) : 0, theme.fg);
+        int btnFill = theme.tokens.accentBtn;
+        int btnSizeDp = style.sendBtnSizeDp();
+        float btnRadiusPx = theme.dpF(rules.cornerOrZeroDp(btnSizeDp * 0.5f));
+        int shadowCol = style.useHardShadow() ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : 0;
+        float shadowPx = theme.dpF(style.sendHardShadowDp());
+        sendStopBg.configure(btnFill, 0, 0, false, 0f, btnRadiusPx, shadowCol, shadowPx, shadowPx);
+        int btnPad = Math.round(theme.dpF(btnSizeDp == 34 ? 7.5f : style.sendIconPadDp()));
+        sendStopBg.applyPaddingTo(sendStopBtn, btnPad, btnPad, btnPad, btnPad);
+        if (sendStopBtn.getLayoutParams() instanceof LayoutParams slp) {
+            int w = theme.dp(btnSizeDp) + sendStopBg.shadowInsetRightPx();
+            int h = theme.dp(btnSizeDp) + sendStopBg.shadowInsetBottomPx();
+            if (slp.width != w || slp.height != h) {
+                slp.width = w;
+                slp.height = h;
+                sendStopBtn.setLayoutParams(slp);
+            }
+        }
 
-        String iconName = showStop ? "ic_stop" : "ic_send";
-        int iconTint = active ? theme.tokens.onAccent : theme.tokens.fgMuted;
+        String iconName = showStop ? "ic_stop_solid" : "ic_send";
+        int iconTint = theme.tokens.onAccent;
         ThemeIcons.applyTo(sendStopBtn, iconName, iconTint);
         sendStopBtn.setContentDescription(NativeTheme.t(showStop ? "停止" : "发送"));
     }
 
     private void wireInputListeners() {
+        inputEdit.setOnFocusChangeListener((v, hasFocus) ->
+            containerBg.setFocused(theme.tokens.rules.useFocusRingOnComposer() && hasFocus));
+
         inputEdit.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}

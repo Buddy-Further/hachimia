@@ -6,7 +6,9 @@ import android.view.ViewGroup;
 import androidx.recyclerview.widget.RecyclerView;
 
 import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.DividerBlock;
+import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.MsgFooterBlock;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
 import ha.chi.mia.ui.model.UiBlock;
@@ -14,6 +16,7 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.widgets.LivenessDotsView;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 活跃流式尾项（VT_LIVE_FOOTER）模式决策与 ViewHolder 绑定辅助类：
@@ -21,11 +24,17 @@ import java.util.List;
  */
 public final class ChatLiveFooterHelper {
     public enum FooterDiffOp { NONE, INSERT, REMOVE, CHANGE }
+    public enum Phase { IDLE, WAITING, THINKING, TOOLING, STREAMING, COMPACTING }
 
-    public record FooterState(LivenessDotsView.Mode mode, String label) {
+    public record FooterState(LivenessDotsView.Mode mode, String label, boolean slow) {
+        public FooterState(LivenessDotsView.Mode mode, String label) {
+            this(mode, label, false);
+        }
+
         public FooterState {
             mode = mode == null ? LivenessDotsView.Mode.HIDDEN : mode;
             label = label == null ? "" : label;
+            slow = mode != LivenessDotsView.Mode.HIDDEN && slow;
         }
 
         public boolean showFooter() {
@@ -33,7 +42,7 @@ public final class ChatLiveFooterHelper {
         }
     }
 
-    public static final FooterState HIDDEN = new FooterState(LivenessDotsView.Mode.HIDDEN, "");
+    public static final FooterState HIDDEN = new FooterState(LivenessDotsView.Mode.HIDDEN, "", false);
 
     public static final class FooterViewHolder extends RecyclerView.ViewHolder {
         public final LivenessDotsView view;
@@ -58,11 +67,96 @@ public final class ChatLiveFooterHelper {
 
     /** 纯 JVM 可测完整尾块状态解析：压缩上下文时附带本地化状态提示。 */
     public static FooterState resolveState(ChatState state) {
-        if (state == null || !state.liveStreaming()) return HIDDEN;
+        return resolveState(state, null, 0L);
+    }
+
+    /** 纯 JVM 可测多阶段活跃态解析（支持 WAITING「等待回复 · Ns」/ THINKING / TOOLING / STREAMING / COMPACTING）。 */
+    public static FooterState resolveState(ChatState state, Phase phase, long elapsedSec) {
+        boolean hasPhase = phase != null && phase != Phase.IDLE;
+        if (state == null || (!state.liveStreaming() && !hasPhase)) return HIDDEN;
         boolean hasContent = hasAssistantBlocksInLiveTurn(state.blocks());
+        boolean compacting = state.contextUsage().compacting() || phase == Phase.COMPACTING;
         LivenessDotsView.Mode mode = resolveLivenessMode(true, hasContent);
-        String label = state.contextUsage().compacting() ? NativeTheme.t("正在压缩上下文…") : "";
-        return new FooterState(mode, label);
+        if (phase == Phase.WAITING && !hasContent) {
+            mode = LivenessDotsView.Mode.DOTS;
+        } else if (phase == Phase.THINKING || phase == Phase.TOOLING || phase == Phase.STREAMING) {
+            mode = hasContent ? LivenessDotsView.Mode.TAIL : LivenessDotsView.Mode.DOTS;
+        }
+        String label = "";
+        if (compacting) {
+            label = NativeTheme.t("正在压缩上下文…");
+        } else if (mode == LivenessDotsView.Mode.DOTS && elapsedSec > 0L) {
+            label = NativeTheme.f("等待回复 · {0} 秒", elapsedSec);
+        }
+        boolean slow = !compacting && phase == Phase.WAITING && elapsedSec >= 30L;
+        return new FooterState(mode, label, slow);
+    }
+
+    /** 纯 JVM 可测带后台任务字节与静默计时解析（C4 对齐 Web .run-phase / .run-phase.slow）。 */
+    public static FooterState resolveState(
+        ChatState state,
+        Phase phase,
+        long elapsedSec,
+        List<LiveStatusModels.BgTaskInfo> bgTasks,
+        long nowMs
+    ) {
+        FooterState base = resolveState(state, phase, elapsedSec);
+        if (base.mode() == LivenessDotsView.Mode.HIDDEN) return base;
+        if (state.contextUsage().compacting() || phase == Phase.COMPACTING) return base;
+        if (bgTasks != null && !bgTasks.isEmpty()) {
+            int count = bgTasks.size();
+            long totalBytes = 0L;
+            long latestSilentActivityMs = 0L;
+            boolean anySilentEligible = false;
+            long earliestStartMs = Long.MAX_VALUE;
+            for (LiveStatusModels.BgTaskInfo t : bgTasks) {
+                if (t == null) continue;
+                if (t.bytes() > 0L) totalBytes += t.bytes();
+                if (t.startedAt() > 0L && t.startedAt() < earliestStartMs) earliestStartMs = t.startedAt();
+                String type = t.type();
+                boolean silentEligible = t.observable() && !t.oneShot()
+                    && !"daemon".equals(type) && !"monitor".equals(type);
+                if (silentEligible) {
+                    anySilentEligible = true;
+                    long act = t.lastActiveAt() > 0L ? t.lastActiveAt() : t.startedAt();
+                    if (act > latestSilentActivityMs) latestSilentActivityMs = act;
+                }
+            }
+            String cnt = count > 1 ? (" (" + count + ")") : "";
+            String sz = totalBytes > 0L ? (" · " + ComposerTextUtil.formatBytes(totalBytes)) : "";
+            long idleMs = (anySilentEligible && latestSilentActivityMs > 0L && nowMs > latestSilentActivityMs)
+                ? (nowMs - latestSilentActivityMs) : 0L;
+            String label;
+            boolean slow;
+            if (idleMs >= 90_000L) {
+                label = NativeTheme.t("等待后台任务") + cnt + sz + " · " + NativeTheme.t("静默") + " " + formatDur(idleMs);
+                slow = true;
+            } else {
+                long runMs = (earliestStartMs < Long.MAX_VALUE && nowMs > earliestStartMs)
+                    ? (nowMs - earliestStartMs) : Math.max(0L, elapsedSec * 1000L);
+                String sec = runMs >= 3000L ? (" · " + formatDur(runMs)) : "";
+                label = NativeTheme.t("等待后台任务") + cnt + sz + sec;
+                slow = base.slow();
+            }
+            return new FooterState(base.mode(), label, slow);
+        }
+        if (base.mode() == LivenessDotsView.Mode.TAIL && base.label().isEmpty() && phase == Phase.TOOLING) {
+            return new FooterState(LivenessDotsView.Mode.TAIL, NativeTheme.t("等待工具返回…"), false);
+        }
+        return base;
+    }
+
+    /** 纯 JVM 可测耗时格式化（对齐 Web 03-perm-status.js fmtDur）。 */
+    public static String formatDur(long ms) {
+        long sec = Math.max(0L, ms / 1000L);
+        if (sec < 60L) return sec + "s";
+        long m = sec / 60L;
+        if (m < 60L) return String.format(Locale.US, "%dm %02ds", m, sec % 60L);
+        return String.format(Locale.US, "%dh %02dm", m / 60L, m % 60L);
+    }
+
+    public static int adapterPositionForBlock(int blockIndex, int blockCount) {
+        return (blockIndex >= 0 && blockIndex < blockCount) ? blockIndex : -1;
     }
 
     public static boolean isLiveFooterPosition(int pos, int blockCount, boolean showFooter) {
@@ -133,8 +227,18 @@ public final class ChatLiveFooterHelper {
         String label,
         NativeTheme theme
     ) {
+        bindHolder(holder, mode, label, theme, false);
+    }
+
+    public static void bindHolder(
+        FooterViewHolder holder,
+        LivenessDotsView.Mode mode,
+        String label,
+        NativeTheme theme,
+        boolean slow
+    ) {
         if (holder == null) return;
         holder.view.setTheme(theme);
-        holder.view.setMode(mode, label);
+        holder.view.setMode(mode, label, slow);
     }
 }

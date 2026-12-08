@@ -118,6 +118,11 @@ public final class ThemePalettes {
         int warn = dark ? 0xFFE5B567 : 0xFFB26B00;
         int err = dark ? 0xFFF28B82 : 0xFFC62828;
 
+        String compatSkin = switch (p) {
+            case PAPER -> "native";
+            case MONET -> "shise";
+            case MINIMAL -> "qiusuo";
+        };
         return ThemeTokens.builder()
             .surfaces(bg, surface, surfaceAlt, surfaceAlt, surface, surfaceAlt,
                 userBubble, userBorder, border, border, divider)
@@ -134,6 +139,7 @@ public final class ThemePalettes {
                 dark ? 0xFF73C991 : 0xFF15803D, dark ? 0xFFF28B82 : 0xFFB91C1C
             )
             .geometry(1.0f, false, 10f, 12f, 9f, 1f, 1f, true)
+            .rules(SkinRules.forSkin(compatSkin))
             .build();
     }
 
@@ -145,7 +151,7 @@ public final class ThemePalettes {
             return OklchMonet.shiseScheme(wallHex, dark, fontScale, useSerif);
         }
         return switch (s) {
-            case "native" -> buildSkin(dark, fontScale, useSerif,
+            case "native" -> buildSkin("native", dark, fontScale, useSerif,
                 dark ? 0xFF1F1E1D : 0xFFFAF9F5, dark ? 0xFF262624 : 0xFFF3F1EA,
                 dark ? 0xFF2F2E2B : 0xFFEBE8DF, dark ? 0xFF383732 : 0xFFE3DFD4,
                 dark ? 0xFF3A3935 : 0xFFE0DCD0, dark ? 0xFFECE9E1 : 0xFF29261F,
@@ -155,10 +161,11 @@ public final class ThemePalettes {
                 0xFFB4553A, 0xFFFFFFFF, dark ? 0xFF191817 : 0xFFF3F1EA,
                 dark ? 0xFF2C221D : 0xFFF8EBE4, dark ? 0xFFF0B984 : 0xFF9B3D1F,
                 dark ? 0xFF7B9AC7 : 0xFF8CA7C9, 0xFF2B80F7,
+                dark ? 0xFF8FB0D4 : 0xFF2F6AA8,
                 dark ? 0xFF7FB069 : 0xFF3D7A2A, dark ? 0xFFD6A24A : 0xFF9A6A00,
                 dark ? 0xFFE5675A : 0xFFC0392B, dark ? 0xFFC98F4E : 0xFFDBA15C,
                 dark ? 0xFFC95F4A : 0xFFCF6A4C, 12f, 18f, 10f, 0.5f, 0f, true);
-            case "qiusuo" -> buildSkin(dark, fontScale, useSerif,
+            case "qiusuo" -> buildSkin("qiusuo", dark, fontScale, useSerif,
                 dark ? 0xFF151517 : 0xFFFFFFFF, dark ? 0xFF1B1B1C : 0xFFF9FAFB,
                 dark ? 0xFF232324 : 0xFFF1F3F5, dark ? 0xFF2C2C2E : 0xFFEBEEF2,
                 dark ? 0xFF2F3033 : 0xFFE5E7EB, dark ? 0xFFF9FAFB : 0xFF0F1115,
@@ -167,11 +174,12 @@ public final class ThemePalettes {
                 dark ? 0xFF2C2C2E : 0xFFEDF3FE, dark ? 0xFF5686FE : 0xFF4176E6,
                 0xFF3563D6, 0xFFFFFFFF, dark ? 0xFF1B1B1C : 0xFFF9FAFB,
                 dark ? 0xFF283142 : 0xFFE4EDFD, dark ? 0xFFF9FAFB : 0xFF0F1115,
-                dark ? 0xFF5686FE : 0xFF4176E6, 0xFF2B80F7,
+                dark ? 0xFF4868B2 : 0xFFB7C8FE, 0xFF2B80F7,
+                dark ? 0xFF7AAAFF : 0xFF2563EB,
                 dark ? 0xFF4ED17E : 0xFF16A34A, dark ? 0xFFF59E0B : 0xFFB45309,
                 dark ? 0xFFF25A5A : 0xFFDC2626, dark ? 0xFFB9955F : 0xFFE5B467,
                 dark ? 0xFFC46A78 : 0xFFE07B86, 12f, 20f, 12f, 0.5f, 0f, false);
-            case "zhuyue" -> buildSkin(dark, fontScale, useSerif,
+            case "zhuyue" -> buildSkin("zhuyue", dark, fontScale, useSerif,
                 dark ? 0xFF111111 : 0xFFFFFFFF, dark ? 0xFF1A1A1A : 0xFFF5F5F5,
                 dark ? 0xFF1F1F1F : 0xFFF0F0F0, dark ? 0xFF292929 : 0xFFE8E8E8,
                 dark ? 0xFF2B2B2B : 0xFFEEEEEE, dark ? 0xFFF2F2F2 : 0xFF141414,
@@ -182,10 +190,11 @@ public final class ThemePalettes {
                 dark ? 0xFF1A1A1A : 0xFFF7F7F7, dark ? 0xFF262626 : 0xFFEEEEEE,
                 dark ? 0xFFF2F2F2 : 0xFF141414, dark ? 0xFF3A8EF6 : 0xFF2B80F7,
                 dark ? 0xFF3A8EF6 : 0xFF2B80F7,
+                dark ? 0xFF4A95F7 : 0xFF2B80F7,
                 dark ? 0xFF3ECF7A : 0xFF16A34A, dark ? 0xFFF0A020 : 0xFFB45309,
                 dark ? 0xFFF25A5A : 0xFFDC2626, dark ? 0xFFA8916B : 0xFFD9BD8C,
                 dark ? 0xFFB5675F : 0xFFD98A80, 12f, 22f, 12f, 0f, 0f, false);
-            case "goucheng" -> buildSkin(dark, fontScale, useSerif,
+            case "goucheng" -> buildSkin("goucheng", dark, fontScale, useSerif,
                 dark ? 0xFF151412 : 0xFFF3EEE3, dark ? 0xFF1F1D1A : 0xFFFAF7EF,
                 dark ? 0xFF2A2723 : 0xFFE9E2D2, dark ? 0xFF35312B : 0xFFDDD4C0,
                 dark ? 0xFF4A453D : 0xFFCDC2AA, dark ? 0xFFF0E6D2 : 0xFF1A1A1A,
@@ -196,6 +205,7 @@ public final class ThemePalettes {
                 dark ? 0xFF1F1D1A : 0xFFE9E2D2, dark ? 0xFF3A1F1B : 0xFFF3D8C2,
                 dark ? 0xFFF0E6D2 : 0xFF1A1A1A, dark ? 0xFFF0473B : 0xFFC8211B,
                 0xFF2B80F7,
+                dark ? 0xFF8FB4E6 : 0xFF1F4E8C,
                 dark ? 0xFF8FBF6A : 0xFF3D6B35, dark ? 0xFFE0B04A : 0xFF7F5D06,
                 dark ? 0xFFFF7B6E : 0xFF9C1C16, dark ? 0xFFC98F4E : 0xFFDBA15C,
                 dark ? 0xFFC95F4A : 0xFFCF6A4C, 0f, 0f, 0f, 1.5f, 1.5f, true);
@@ -203,12 +213,12 @@ public final class ThemePalettes {
         };
     }
 
-    private static ThemeTokens buildSkin(boolean dark, float fontScale, boolean useSerif,
+    private static ThemeTokens buildSkin(String skin, boolean dark, float fontScale, boolean useSerif,
                                          int bg, int bg2, int bg3, int bg4, int line,
                                          int fg, int fgSub, int fg3Decor, int fgMuted,
                                          int userBg, int userLine, int accent, int accentBtn,
                                          int onAccent, int codeBg, int activeBg,
-                                         int inlineCodeFg, int quoteBar, int zyBlue,
+                                         int inlineCodeFg, int quoteBar, int zyBlue, int toolColor,
                                          int ok, int warn, int err, int ctxWarn, int ctxErr,
                                          float cCard, float cBubble, float cChip,
                                          float bCard, float bBubble, boolean hairline) {
@@ -219,6 +229,7 @@ public final class ThemePalettes {
             .blocks(bg3, line, inlineCodeFg, codeBg, bg2, line, fgMuted, quoteBar, bg2, bg2, bg, line)
             .status(ok, warn, err, ctxWarn, ctxErr, ok, warn, fgMuted)
             .zyBlue(zyBlue)
+            .toolColor(toolColor)
             .syntax(
                 dark ? 0xFFC792EA : 0xFF7E22CE, dark ? 0xFFA3D977 : 0xFF1B7F3B,
                 dark ? 0xFFF78C6C : 0xFFC2410C, h(hlCommentHex(dark)),
@@ -227,6 +238,7 @@ public final class ThemePalettes {
                 dark ? 0xFF73C991 : 0xFF15803D, dark ? 0xFFF28B82 : 0xFFB91C1C
             )
             .geometry(fontScale, useSerif, cCard, cBubble, cChip, bCard, bBubble, hairline)
+            .rules(SkinRules.forSkin(skin))
             .build();
     }
 }

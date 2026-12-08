@@ -100,7 +100,7 @@ public final class BlockReducer {
             for (int i = 0; i < list.size(); i++) {
                 UiBlock cur = list.get(i);
                 if (!ub.blockId().equals(cur.blockId())) continue;
-                list.set(i, patchBlock(cur, ub.patch()));
+                list.set(i, BlockReducerHelper.patchBlock(cur, ub.patch()));
                 break;
             }
             return new Document(nextEpoch, list, doc.toolResults());
@@ -128,6 +128,14 @@ public final class BlockReducer {
                 list.addAll(first, rep);
             }
             return new Document(nextEpoch, list, doc.toolResults());
+        }
+
+        if (ev instanceof NativeStreamEvent.AgEvent ag && "done".equals(ag.k())) {
+            return BlockReducerHelper.applyAgDone(doc, ag);
+        }
+
+        if (ev instanceof NativeStreamEvent.SubDoneEvent sub) {
+            return BlockReducerHelper.applySubDone(doc, sub);
         }
 
         return doc;
@@ -177,77 +185,5 @@ public final class BlockReducer {
             return tg.applyToolResults(results);
         }
         return b;
-    }
-
-    private static UiBlock patchBlock(UiBlock cur, Map<String, Object> patch) {
-        if (patch == null || patch.isEmpty()) return cur;
-        if (cur instanceof ToolGroupBlock tg) {
-            Object rawTr = patch.get("toolResult");
-            if (rawTr instanceof Map<?, ?>) {
-                Map<String, Object> tr = MiniJson.asObj(rawTr);
-                String tid = MiniJson.str(tr, "id", "");
-                ToolResultPatch trp = new ToolResultPatch(
-                    tid,
-                    MiniJson.bool(tr, "ok", true),
-                    MiniJson.bool(tr, "cancelled", false),
-                    MiniJson.str(tr, "text", "")
-                );
-                return tg.applyToolResults(Map.of(tid, trp));
-            }
-            List<Map<String, Object>> epMaps = null;
-            Object rawEps = patch.get("entryPatches");
-            if (rawEps instanceof List<?> list) {
-                epMaps = new ArrayList<>(list.size());
-                for (Object o : list) {
-                    if (o instanceof Map<?, ?>) epMaps.add(MiniJson.asObj(o));
-                }
-            } else if (patch.get("entryPatch") instanceof Map<?, ?>) {
-                epMaps = List.of(MiniJson.asObj(patch.get("entryPatch")));
-            }
-            if (epMaps != null) {
-                ToolGroupBlock nextTg = tg.applyEntryPatchesFromMaps(epMaps);
-                String title = patch.containsKey("title") ? MiniJson.str(patch, "title", nextTg.title()) : null;
-                String summary = patch.containsKey("summary") ? MiniJson.str(patch, "summary", nextTg.summary()) : null;
-                String status = patch.containsKey("status") ? MiniJson.str(patch, "status", nextTg.status()) : null;
-                return (title != null || summary != null || status != null)
-                    ? nextTg.withPatch(title, summary, status, null)
-                    : nextTg;
-            }
-            String title = patch.containsKey("title") ? MiniJson.str(patch, "title", tg.title()) : null;
-            String summary = patch.containsKey("summary") ? MiniJson.str(patch, "summary", tg.summary()) : null;
-            String status = patch.containsKey("status") ? MiniJson.str(patch, "status", tg.status()) : null;
-            List<ToolEntry> items = patch.containsKey("items")
-                ? BlockCodec.decodeToolEntries(MiniJson.asArr(patch.get("items")))
-                : null;
-            return tg.withPatch(title, summary, status, items);
-        }
-        if (cur instanceof PermCardBlock pc) {
-            String decision = patch.containsKey("decision") ? MiniJson.str(patch, "decision", pc.decision()) : null;
-            boolean resolved = MiniJson.bool(patch, "resolved", pc.resolved());
-            return pc.withDecision(decision, resolved);
-        }
-        if (cur instanceof NoteBlock nb) {
-            String text = patch.containsKey("text") ? MiniJson.str(patch, "text", nb.text()) : null;
-            String kind = patch.containsKey("kind") ? MiniJson.str(patch, "kind", nb.kind()) : null;
-            return nb.withPatch(text, kind);
-        }
-        if (cur instanceof MsgHeaderBlock mh) {
-            boolean streaming = MiniJson.bool(patch, "streaming", mh.streaming());
-            String badge = patch.containsKey("badge") ? MiniJson.str(patch, "badge", mh.badge()) : null;
-            return mh.withStreaming(streaming, badge);
-        }
-        if (cur instanceof MsgFooterBlock mf) {
-            String meta = patch.containsKey("meta") ? MiniJson.str(patch, "meta", mf.meta()) : null;
-            Boolean streaming = patch.containsKey("streaming") ? MiniJson.bool(patch, "streaming", mf.streaming()) : null;
-            return mf.withPatch(meta, streaming);
-        }
-        if (cur instanceof ParagraphBlock pb) {
-            String text = patch.containsKey("text") ? MiniJson.str(patch, "text", pb.text()) : null;
-            List<InlineSpan> spans = patch.containsKey("spans")
-                ? BlockCodec.decodeSpans(MiniJson.asArr(patch.get("spans")))
-                : null;
-            return pb.withText(text, spans);
-        }
-        return cur;
     }
 }

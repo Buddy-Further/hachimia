@@ -1,20 +1,23 @@
 package ha.chi.mia.ui.widgets;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.TextView;
 
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.theme.SkinRules;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -30,7 +33,8 @@ public final class PermAskFormView extends LinearLayout {
         final String question;
         final boolean multi;
         final List<CheckBox> checks = new ArrayList<>();
-        RadioGroup radioGroup;
+        final List<RadioButton> radios = new ArrayList<>();
+        final List<View> cards = new ArrayList<>();
         EditText otherInput;
 
         Slot(String question, boolean multi) {
@@ -42,6 +46,7 @@ public final class PermAskFormView extends LinearLayout {
     private final List<Slot> slots = new ArrayList<>();
     private List<LiveStatusModels.PermQuestion> lastQuestions;
     private NativeTheme lastTheme;
+    private boolean formEnabled = true;
 
     public PermAskFormView(Context ctx) {
         super(ctx);
@@ -63,8 +68,15 @@ public final class PermAskFormView extends LinearLayout {
         slots.clear();
         setVisibility(VISIBLE);
         Context c = getContext();
-        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-        float chipRadius = goucheng ? 0f : theme.dpF(theme.tokens.cornerChipDp);
+        SkinRules rules = theme.tokens.rules;
+        boolean goucheng = rules.isHardEdge();
+        float cardRadius = theme.dpF(rules.cornerOrZeroDp(8f));
+        int strokePx = theme.borderPx(goucheng ? 1.5f : 1f);
+        int strokeCol = goucheng ? theme.fg : theme.tokens.border;
+        ColorStateList tint = new ColorStateList(
+            new int[][] { new int[] { android.R.attr.state_checked }, new int[0] },
+            new int[] { theme.accent, theme.tokens.fg3Decor }
+        );
 
         for (int qi = 0; qi < questions.size(); qi++) {
             LiveStatusModels.PermQuestion q = questions.get(qi);
@@ -72,62 +84,157 @@ public final class PermAskFormView extends LinearLayout {
             slots.add(slot);
 
             TextView qt = new TextView(c);
-            qt.setText((qi + 1) + ". " + q.question());
-            qt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f * theme.fontScale);
-            qt.setTypeface(theme.bodyBoldTypeface);
+            qt.setText(q.question());
+            qt.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13.5f * theme.fontScale));
+            qt.setTypeface(theme.uiBoldTypeface);
             qt.setTextColor(theme.fg);
-            qt.setPadding(0, theme.dp(8), 0, theme.dp(4));
+            qt.setIncludeFontPadding(false);
+            qt.setPadding(0, theme.dp(qi == 0 ? 4 : 8), 0, theme.dp(6));
             addView(qt);
 
-            if (q.multiSelect()) {
-                for (LiveStatusModels.PermOption o : q.options()) {
-                    CheckBox cb = new CheckBox(c);
-                    cb.setText(o.description().isEmpty() ? o.label() : (o.label() + " — " + o.description()));
-                    cb.setTag(o.label());
-                    cb.setTextColor(theme.fgSub);
-                    cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * theme.fontScale);
-                    cb.setTypeface(theme.bodyTypeface);
-                    slot.checks.add(cb);
-                    addView(cb);
-                }
-            } else {
-                RadioGroup rg = new RadioGroup(c);
-                rg.setOrientation(RadioGroup.VERTICAL);
-                for (LiveStatusModels.PermOption o : q.options()) {
-                    RadioButton rb = new RadioButton(c);
-                    rb.setId(View.generateViewId());
-                    rb.setText(o.description().isEmpty() ? o.label() : (o.label() + " — " + o.description()));
-                    rb.setTag(o.label());
-                    rb.setTextColor(theme.fgSub);
-                    rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * theme.fontScale);
-                    rb.setTypeface(theme.bodyTypeface);
-                    rg.addView(rb);
-                }
-                slot.radioGroup = rg;
-                addView(rg);
+            LinearLayout optsCol = new LinearLayout(c);
+            optsCol.setOrientation(VERTICAL);
+            addView(optsCol, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            for (int oi = 0; oi < q.options().size(); oi++) {
+                LiveStatusModels.PermOption o = q.options().get(oi);
+                LinearLayout optCard = buildOptionCard(
+                    c, theme, slot, o, q.multiSelect(), cardRadius, strokePx, strokeCol, tint
+                );
+                LayoutParams clp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (oi > 0) clp.topMargin = theme.dp(5);
+                optsCol.addView(optCard, clp);
             }
 
             EditText other = new EditText(c);
-            other.setHint(NativeTheme.t("或者直接输入你的回答…"));
+            other.setHint(NativeTheme.t("或者直接写你的回答…"));
             other.setHintTextColor(theme.fgMuted);
             other.setTextColor(theme.fg);
-            other.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f * theme.fontScale);
-            other.setTypeface(theme.bodyTypeface);
+            other.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13f * theme.fontScale));
+            other.setTypeface(theme.uiTypeface);
+            other.setIncludeFontPadding(false);
             other.setSingleLine(true);
-            other.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
+            other.setPadding(theme.dp(8), theme.dp(6), theme.dp(8), theme.dp(6));
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(theme.tokens.bg3);
-            bg.setCornerRadius(chipRadius);
-            if (goucheng) {
-                bg.setStroke(Math.max(1, theme.dp(1.5f)), theme.fg);
-            } else {
-                bg.setStroke(0, 0);
-            }
+            bg.setColor(theme.bg);
+            bg.setCornerRadius(cardRadius);
+            bg.setStroke(strokePx, strokeCol);
             other.setBackground(bg);
+            applyAccentCursor(other, theme);
+            other.setEnabled(formEnabled);
             slot.otherInput = other;
             LayoutParams olp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            olp.topMargin = theme.dp(4);
+            olp.topMargin = theme.dp(6);
             addView(other, olp);
+        }
+    }
+
+    private LinearLayout buildOptionCard(
+        Context c,
+        NativeTheme theme,
+        Slot slot,
+        LiveStatusModels.PermOption o,
+        boolean multi,
+        float radiusPx,
+        int strokePx,
+        int strokeCol,
+        ColorStateList tint
+    ) {
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(HORIZONTAL);
+        card.setGravity(Gravity.TOP);
+        card.setPadding(theme.dp(8), theme.dp(6), theme.dp(8), theme.dp(6));
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(theme.bg);
+        cardBg.setCornerRadius(radiusPx);
+        cardBg.setStroke(strokePx, strokeCol);
+        card.setBackground(cardBg);
+
+        CompoundButton btn;
+        if (multi) {
+            CheckBox cb = new CheckBox(c);
+            slot.checks.add(cb);
+            btn = cb;
+        } else {
+            RadioButton rb = new RadioButton(c);
+            slot.radios.add(rb);
+            btn = rb;
+        }
+        btn.setTag(o.label());
+        btn.setButtonTintList(tint);
+        btn.setMinimumWidth(0);
+        btn.setMinimumHeight(0);
+        btn.setPadding(0, 0, 0, 0);
+        btn.setEnabled(formEnabled);
+        LayoutParams blp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = theme.dp(1);
+        card.addView(btn, blp);
+
+        LinearLayout textCol = new LinearLayout(c);
+        textCol.setOrientation(VERTICAL);
+        LayoutParams tlp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.setMarginStart(theme.dp(8));
+        card.addView(textCol, tlp);
+
+        TextView labelTv = new TextView(c);
+        labelTv.setText(o.label());
+        labelTv.setTextColor(theme.fg);
+        labelTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13f * theme.fontScale));
+        labelTv.setTypeface(theme.uiTypeface);
+        labelTv.setIncludeFontPadding(false);
+        textCol.addView(labelTv);
+
+        if (!o.description().isEmpty()) {
+            TextView descTv = new TextView(c);
+            descTv.setText(o.description());
+            descTv.setTextColor(theme.tokens.fg3Decor);
+            descTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f * theme.fontScale));
+            descTv.setTypeface(theme.uiTypeface);
+            descTv.setIncludeFontPadding(false);
+            descTv.setSingleLine(false);
+            LayoutParams dlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.topMargin = theme.dp(2);
+            textCol.addView(descTv, dlp);
+        }
+
+        if (multi) {
+            card.setOnClickListener(v -> {
+                if (formEnabled) btn.toggle();
+            });
+        } else {
+            OnClickListener pickRadio = v -> {
+                if (!formEnabled) return;
+                for (RadioButton r : slot.radios) {
+                    r.setChecked(r == btn);
+                }
+            };
+            card.setOnClickListener(pickRadio);
+            btn.setOnClickListener(pickRadio);
+        }
+        card.setEnabled(formEnabled);
+        slot.cards.add(card);
+        return card;
+    }
+
+    static void applyAccentCursor(EditText edit, NativeTheme theme) {
+        if (edit == null || theme == null) return;
+        edit.setHighlightColor((theme.accent & 0x00FFFFFF) | 0x38000000);
+        if (Build.VERSION.SDK_INT >= 29) {
+            GradientDrawable cursor = new GradientDrawable();
+            cursor.setShape(GradientDrawable.RECTANGLE);
+            cursor.setColor(theme.accent);
+            cursor.setSize(Math.max(2, Math.round(2f * theme.density)), -1);
+            edit.setTextCursorDrawable(cursor);
+        }
+    }
+
+    public void setFormEnabled(boolean enabled) {
+        this.formEnabled = enabled;
+        for (Slot slot : slots) {
+            for (CheckBox cb : slot.checks) cb.setEnabled(enabled);
+            for (RadioButton rb : slot.radios) rb.setEnabled(enabled);
+            for (View c : slot.cards) c.setEnabled(enabled);
+            if (slot.otherInput != null) slot.otherInput.setEnabled(enabled);
         }
     }
 
@@ -145,11 +252,12 @@ public final class PermAskFormView extends LinearLayout {
                     if (cb.isChecked() && cb.getTag() instanceof String s) picked.add(s);
                 }
                 if (!picked.isEmpty()) out.put(slot.question, String.join(", ", picked));
-            } else if (slot.radioGroup != null) {
-                int id = slot.radioGroup.getCheckedRadioButtonId();
-                if (id != View.NO_ID) {
-                    View v = slot.radioGroup.findViewById(id);
-                    if (v != null && v.getTag() instanceof String s) out.put(slot.question, s);
+            } else {
+                for (RadioButton rb : slot.radios) {
+                    if (rb.isChecked() && rb.getTag() instanceof String s) {
+                        out.put(slot.question, s);
+                        break;
+                    }
                 }
             }
         }
@@ -160,6 +268,7 @@ public final class PermAskFormView extends LinearLayout {
         slots.clear();
         lastQuestions = null;
         lastTheme = null;
+        formEnabled = true;
         removeAllViews();
         setVisibility(GONE);
     }

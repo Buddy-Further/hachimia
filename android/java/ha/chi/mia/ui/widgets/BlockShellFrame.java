@@ -11,8 +11,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemePrefs;
 
 /**
  * 护栏 2：单块防爆舱固定外框（BlockShellFrame）。
@@ -56,6 +56,7 @@ public final class BlockShellFrame extends FrameLayout {
     private final TextView fallbackView;
     private final CircuitState circuit = new CircuitState();
     private final GradientDrawable fbBg = new GradientDrawable();
+    private final HardShadowDrawable fbHardBg = new HardShadowDrawable();
     private NativeTheme boundTheme;
 
     /** 纯 JVM 可测边距保留辅助方法（避免 JVM 单测直接实例化 android.jar Stub! MarginLayoutParams）。 */
@@ -97,8 +98,8 @@ public final class BlockShellFrame extends FrameLayout {
 
         devBadgeView = new TextView(ctx);
         devBadgeView.setTextColor(Color.WHITE);
-        devBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        devBadgeView.setTypeface(theme.bodyBoldTypeface);
+        devBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+        devBadgeView.setTypeface(theme.uiBoldTypeface);
         devBadgeView.setPadding(theme.dp(8), theme.dp(2), theme.dp(8), theme.dp(2));
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setColor(Color.parseColor("#C62828"));
@@ -112,8 +113,8 @@ public final class BlockShellFrame extends FrameLayout {
         fallbackBox.addView(devBadgeView, blp);
 
         fallbackView = new TextView(ctx);
-        fallbackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * theme.fontScale);
-        fallbackView.setTypeface(theme.bodyTypeface);
+        fallbackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(14f * theme.fontScale));
+        fallbackView.setTypeface(theme.uiTypeface);
         fallbackView.setLineSpacing(theme.dpF(3), 1.15f);
         fallbackBox.addView(fallbackView, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -155,19 +156,37 @@ public final class BlockShellFrame extends FrameLayout {
     public void applyTheme(NativeTheme theme) {
         if (theme == null || boundTheme == theme) return;
         boundTheme = theme;
-        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-        fbBg.setColor(theme.tokens.bg2);
-        fbBg.setCornerRadius(theme.dpF(theme.tokens.cornerCardDp));
+        boolean goucheng = theme.tokens.rules.isHardEdge();
         float borderDp = theme.tokens.borderCardDp;
-        if (borderDp <= 0f) {
-            fbBg.setStroke(0, 0);
+        if (goucheng) {
+            float bw = borderDp > 0f ? Math.max(1f, theme.dpF(borderDp)) : theme.dpF(1.5f);
+            float sh = theme.dpF(3f);
+            fbHardBg.configure(
+                theme.tokens.bg2,
+                theme.fg,
+                bw,
+                0f,
+                AccentAdjuster.gcHardColor(theme.tokens, theme.dark),
+                sh,
+                sh
+            );
+            fallbackBox.setBackground(fbHardBg);
+            fbHardBg.applyPaddingTo(fallbackBox, theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
         } else {
-            int strokeColor = goucheng ? theme.fg : theme.tokens.borderSubtle;
-            fbBg.setStroke(Math.max(1, theme.dp(borderDp)), strokeColor);
+            fbBg.setColor(theme.tokens.bg2);
+            fbBg.setCornerRadius(theme.dpF(theme.tokens.cornerCardDp));
+            if (borderDp <= 0f) {
+                fbBg.setStroke(0, 0);
+            } else {
+                fbBg.setStroke(theme.borderPx(borderDp), theme.tokens.borderSubtle);
+            }
+            fallbackBox.setBackground(fbBg);
+            fallbackBox.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
         }
         fallbackView.setTextColor(theme.fgSub);
-        fallbackView.setTypeface(theme.bodyTypeface);
-        fallbackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f * theme.fontScale);
-        devBadgeView.setTypeface(theme.bodyBoldTypeface);
+        fallbackView.setTypeface(theme.uiTypeface);
+        fallbackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(14f * theme.fontScale));
+        devBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+        devBadgeView.setTypeface(theme.uiBoldTypeface);
     }
 }

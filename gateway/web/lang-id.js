@@ -2451,4 +2451,8 @@ window.I18N_DICT["id"] = {
   "回到最新": "Lompat ke terbaru",
   "消息区显示异常": "Tampilan area pesan bermasalah",
   "立即恢复": "Pulihkan sekarang",
+  "自主完成目标": "Selesaikan target otomatis",
+  "定时提醒": "Pengingat terjadwal",
+  "沉淀技能规则": "Simpan aturan & skill",
+  "持续自主执行直到目标完全达成": "Jalankan secara otonom hingga target benar-benar tercapai",
 };

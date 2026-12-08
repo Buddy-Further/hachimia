@@ -2,9 +2,7 @@ package ha.chi.mia.ui.model;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -23,12 +21,17 @@ public final class ComposerCodec {
             MiniJson.str(m, "model", ""),
             MiniJson.str(m, "defaultModel", ""),
             MiniJson.str(m, "effort", ""),
-            MiniJson.str(m, "effortRun", MiniJson.str(m, "effort", "")),
+            firstNonEmpty(m, "effortRun", "effort"),
             MiniJson.bool(m, "own", false),
             MiniJson.str(inh, "provider", ""),
-            MiniJson.str(inh, "model", MiniJson.str(inh, "defaultModel", "")),
-            MiniJson.str(inh, "effortRun", MiniJson.str(inh, "effort", ""))
+            firstNonEmpty(inh, "model", "defaultModel"),
+            firstNonEmpty(inh, "effortRun", "effort")
         );
+    }
+
+    private static String firstNonEmpty(Map<String, Object> m, String primary, String fallback) {
+        String v = MiniJson.str(m, primary, "");
+        return v.trim().isEmpty() ? MiniJson.str(m, fallback, "") : v;
     }
 
     public static ComposerModels.ModelsCatalog parseModelsCatalog(String json) {
@@ -123,129 +126,20 @@ public final class ComposerCodec {
         return new FilesPage(curPath, parent, Collections.unmodifiableList(entries));
     }
 
-    /** 解析 /api/login/status 返回的订阅额度限制或 /api/billing 账本摘要。 */
+    /** 解析 /api/login/status 返回的订阅额度限制或 /api/billing 账本摘要（委托 ComposerQuotaCodec）。 */
     public static ComposerModels.QuotaBrief parseLoginQuota(String json) {
-        Map<String, Object> root = MiniJson.asObj(MiniJson.parse(json));
-        if (!MiniJson.bool(root, "loggedIn", false)) return ComposerModels.QuotaBrief.EMPTY;
-        Map<String, Object> limits = MiniJson.asObj(root.get("limits"));
-        if (limits.isEmpty()) return ComposerModels.QuotaBrief.EMPTY;
-        double maxPct = -1.0;
-        StringBuilder parts = new StringBuilder();
-        for (Map.Entry<String, Object> e : limits.entrySet()) {
-            Map<String, Object> item = MiniJson.asObj(e.getValue());
-            Object pctObj = item.get("utilization");
-            if (!(pctObj instanceof Number)) pctObj = item.get("percent");
-            if (!(pctObj instanceof Number)) pctObj = item.get("usedPct");
-            if (pctObj instanceof Number n) {
-                double pct = n.doubleValue();
-                if (pct <= 1.0 && pct >= 0.0 && item.containsKey("utilization")) pct = pct * 100.0;
-                if (pct > maxPct) maxPct = pct;
-                if (parts.length() > 0) parts.append(" · ");
-                parts.append(e.getKey()).append(' ').append(Math.round(pct)).append('%');
-            }
-        }
-        if (maxPct < 0.0) return ComposerModels.QuotaBrief.EMPTY;
-        String label = "额度 " + Math.round(maxPct) + "%";
-        return new ComposerModels.QuotaBrief(label, parts.toString(), maxPct, maxPct >= 80.0);
+        return ComposerQuotaCodec.parseLoginQuota(json, null);
+    }
+
+    public static ComposerModels.QuotaBrief parseLoginQuota(String json, String activeModel) {
+        return ComposerQuotaCodec.parseLoginQuota(json, activeModel);
     }
 
     public static ComposerModels.QuotaBrief parseBillingQuota(String json) {
-        Map<String, Object> root = MiniJson.asObj(MiniJson.parse(json));
-        if (!MiniJson.str(root, "error", "").isEmpty()) return ComposerModels.QuotaBrief.EMPTY;
-        Object bal = root.get("balance");
-        if (bal instanceof Number n) {
-            String cur = MiniJson.str(root, "currency", "$");
-            String txt = String.format(Locale.US, "余额 %s%.2f", cur, n.doubleValue());
-            return new ComposerModels.QuotaBrief(txt, txt, -1.0, n.doubleValue() < 1.0);
-        }
-        long todayTokens = MiniJson.numLong(root, "todayTokens", MiniJson.numLong(root, "tokens", 0L));
-        if (todayTokens > 0L) {
-            String lbl = todayTokens >= 1_000_000L
-                ? String.format(Locale.US, "今日 %.1fM", todayTokens / 1_000_000.0)
-                : String.format(Locale.US, "今日 %dk", Math.max(1L, todayTokens / 1000L));
-            return new ComposerModels.QuotaBrief(lbl, "本机账本 " + lbl + " tokens", -1.0, false);
-        }
-        return ComposerModels.QuotaBrief.EMPTY;
+        return ComposerQuotaCodec.parseBillingQuota(json);
     }
 
-    public static String encodeDraftMap(Map<String, ComposerModels.DraftSlot> drafts) {
-        Map<String, Object> root = new LinkedHashMap<>();
-        if (drafts != null) {
-            for (Map.Entry<String, ComposerModels.DraftSlot> e : drafts.entrySet()) {
-                ComposerModels.DraftSlot d = e.getValue();
-                if (d == null) continue;
-                Map<String, Object> dm = new LinkedHashMap<>();
-                dm.put("text", d.text());
-                dm.put("att", encodeAttachments(d.attachments()));
-                dm.put("at", d.at());
-                if (d.lost() != null) {
-                    Map<String, Object> lm = new LinkedHashMap<>();
-                    lm.put("text", d.lost().text());
-                    lm.put("att", encodeAttachments(d.lost().attachments()));
-                    lm.put("at", d.lost().at());
-                    lm.put("idem", d.lost().idem());
-                    dm.put("lost", lm);
-                }
-                root.put(e.getKey(), dm);
-            }
-        }
-        return JsonWriter.stringify(root);
-    }
+    public static String encodeDraftMap(Map<String, ComposerModels.DraftSlot> drafts) { return ComposerDraftCodec.encodeDraftMap(drafts); }
 
-    public static Map<String, ComposerModels.DraftSlot> decodeDraftMap(String json) {
-        Map<String, ComposerModels.DraftSlot> out = new LinkedHashMap<>();
-        if (json == null || json.isEmpty()) return out;
-        Map<String, Object> root = MiniJson.asObj(MiniJson.parse(json));
-        for (Map.Entry<String, Object> e : root.entrySet()) {
-            Map<String, Object> dm = MiniJson.asObj(e.getValue());
-            ComposerModels.LostSlot lost = null;
-            if (dm.get("lost") instanceof Map<?, ?>) {
-                Map<String, Object> lm = MiniJson.asObj(dm.get("lost"));
-                lost = new ComposerModels.LostSlot(
-                    MiniJson.str(lm, "text", ""),
-                    decodeAttachments(MiniJson.asArr(lm.get("att"))),
-                    MiniJson.numLong(lm, "at", 0L),
-                    MiniJson.str(lm, "idem", "")
-                );
-            }
-            out.put(e.getKey(), new ComposerModels.DraftSlot(
-                MiniJson.str(dm, "text", ""),
-                decodeAttachments(MiniJson.asArr(dm.get("att"))),
-                MiniJson.numLong(dm, "at", 0L),
-                lost
-            ));
-        }
-        return out;
-    }
-
-    private static List<Object> encodeAttachments(List<ComposerModels.AttachmentItem> list) {
-        List<Object> arr = new ArrayList<>(list.size());
-        for (ComposerModels.AttachmentItem a : list) {
-            Map<String, Object> am = new LinkedHashMap<>();
-            am.put("path", a.path());
-            am.put("name", a.name());
-            am.put("kind", a.kind());
-            am.put("size", a.size());
-            am.put("big", a.big());
-            arr.add(am);
-        }
-        return arr;
-    }
-
-    private static List<ComposerModels.AttachmentItem> decodeAttachments(List<Object> arr) {
-        List<ComposerModels.AttachmentItem> out = new ArrayList<>(arr.size());
-        for (Object o : arr) {
-            Map<String, Object> am = MiniJson.asObj(o);
-            String path = MiniJson.str(am, "path", "");
-            if (path.isEmpty()) continue;
-            out.add(new ComposerModels.AttachmentItem(
-                path,
-                MiniJson.str(am, "name", ""),
-                MiniJson.str(am, "kind", ""),
-                MiniJson.numLong(am, "size", 0L),
-                MiniJson.bool(am, "big", false)
-            ));
-        }
-        return out;
-    }
+    public static Map<String, ComposerModels.DraftSlot> decodeDraftMap(String json) { return ComposerDraftCodec.decodeDraftMap(json); }
 }

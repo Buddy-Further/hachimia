@@ -1,5 +1,7 @@
 package ha.chi.mia.ui.widgets;
 
+import ha.chi.mia.ui.theme.SkinRules;
+
 /**
  * 纯行几何排版计算器（零 Android 视图依赖、零对象分配，支持纯 JVM 单元测试）：
  * - 基于 LineLayoutAccess 抽象精确计算行内代码胶囊、跨块选字高亮与链接下划线的逐行视觉包围盒；
@@ -131,5 +133,25 @@ public final class ParagraphGeometry {
         float desired = baseline + Math.max(minOffsetPx, Math.max(0, descent) * 0.42f);
         float maxSafeY = lineBottom - Math.max(0.5f, strokeWidthPx * 0.5f);
         return Math.max((float) baseline, Math.min(maxSafeY, desired));
+    }
+
+    /** 纯 JVM 可测行内 code 胶囊圆角（构成 0dp、拾色 6dp、其余 5dp）。 */
+    public static float inlineCodeCornerDp(String skin) {
+        return SkinRules.forSkin(skin).inlineCodeCornerDp();
+    }
+
+    /** 纯 JVM 可测行内 code 描边宽度（全皮肤 0dp）。 */
+    public static float inlineCodeBorderDp(String skin) {
+        return SkinRules.forSkin(skin).inlineCodeBorderDp();
+    }
+
+    /** 纯 JVM 可测行内 code 水平内边距（对齐 Web padding: 1.5px 5px）。 */
+    public static float inlineCodePadHDp() {
+        return 5f;
+    }
+
+    /** 纯 JVM 可测行内 code 垂直内边距（对齐 Web padding: 1.5px 5px）。 */
+    public static float inlineCodePadVDp() {
+        return 1.5f;
     }
 }

@@ -4,7 +4,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 
+import ha.chi.mia.ui.model.ParagraphBlock;
+import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.SkinRules;
+
+import java.util.List;
 
 /**
  * 用户气泡宽度、边距、内边距、圆角与布局更新辅助类（抽离自 ParagraphBinder，零 ui/chat/* 依赖）。
@@ -42,9 +47,14 @@ public final class UserBubbleHelper {
         boolean joinNext,
         boolean rtl
     ) {
-        float strokeWidthPx = theme.tokens.borderBubbleDp > 0f ? theme.dpF(theme.tokens.borderBubbleDp) : 0f;
-        float cornerRadiusPx = theme.tokens.cornerBubbleDp > 0f ? theme.dpF(theme.tokens.cornerBubbleDp) : 0f;
-        float tailCornerPx = theme.tokens.cornerBubbleDp > 0f ? theme.dpF(6f) : 0f;
+        SkinRules rules = theme.tokens.rules;
+        float strokeWidthPx = theme.tokens.borderBubbleDp > 0f ? theme.borderPx(theme.tokens.borderBubbleDp) : 0f;
+        float cornerDp = Math.max(0f, theme.tokens.cornerBubbleDp);
+        float cornerRadiusPx = cornerDp > 0f ? theme.dpF(cornerDp) : 0f;
+        float tailCornerPx = theme.dpF(rules.userBubbleTailCornerDp(cornerDp));
+        boolean goucheng = rules.isHardEdge();
+        int shadowColor = goucheng ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : 0;
+        float shadowDp = goucheng ? theme.dpF(3f) : 0f;
         drawable.configure(
             theme.userBubble,
             theme.userBorder,
@@ -53,17 +63,20 @@ public final class UserBubbleHelper {
             tailCornerPx,
             joinPrev,
             joinNext,
-            rtl
+            rtl,
+            shadowColor,
+            shadowDp,
+            shadowDp
         );
     }
 
     public static int userTextColor(NativeTheme theme) {
-        return "shise".equals(theme.skin) ? theme.tokens.onPc : theme.fg;
+        return theme.tokens.rules.userBubbleTextColor(theme.tokens);
     }
 
     public static float textSizeSpForParagraph(NativeTheme theme, String variant, int level) {
         if ("quote".equals(variant)) {
-            return 14.0f * theme.fontScale;
+            return theme.bodySp;
         }
         if ("heading".equals(variant)) {
             float base = switch (level) {
@@ -80,10 +93,7 @@ public final class UserBubbleHelper {
     public static int markerColor(NativeTheme theme, String variant, String marker, boolean checked) {
         boolean isOrdered = marker != null && !marker.isEmpty()
             && marker.charAt(0) >= '0' && marker.charAt(0) <= '9';
-        if ("zhuyue".equals(theme.skin) && ("task".equals(variant) || isOrdered)) {
-            return theme.tokens.zyBlue;
-        }
-        return "task".equals(variant) && checked ? theme.tokens.okColor : theme.accent;
+        return theme.tokens.rules.listMarkerColor(theme.tokens, variant, isOrdered, checked);
     }
 
     public static float quoteCornerPx(NativeTheme theme) {
@@ -101,6 +111,31 @@ public final class UserBubbleHelper {
         return computeUserBubbleMaxWidthPx(resolveContainerWidthPx(box, theme), theme.dp(680));
     }
 
+    public static int computeBubbleTextMaxWidthPx(View box, NativeTheme theme) {
+        return Math.max(1, computeMaxWidthPx(box, theme) - innerPadH(theme) - innerPadRight(theme));
+    }
+
+    /** 纯 JVM 可测用户气泡簇选区切片（按 fallbackPlainText '\n' 拼接偏移映射至子段落正文区间）。 */
+    public static int[] sliceClusterSelection(List<ParagraphBlock> items, int index, int selStart, int selEnd) {
+        if (items == null || index < 0 || index >= items.size() || selStart < 0 || selEnd <= selStart) {
+            return new int[] { -1, -1 };
+        }
+        int offset = 0;
+        for (int i = 0; i < index; i++) {
+            if (i > 0) offset += 1;
+            offset += items.get(i).fallbackPlainText().length();
+        }
+        if (index > 0) offset += 1;
+        ParagraphBlock item = items.get(index);
+        int markerPrefix = item.marker().isEmpty() ? 0 : (item.marker().length() + 1);
+        int textStart = offset + markerPrefix;
+        int textLen = item.text().length();
+        int s = Math.max(0, selStart - textStart);
+        int e = Math.min(textLen, selEnd - textStart);
+        if (e <= s) return new int[] { -1, -1 };
+        return new int[] { s, e };
+    }
+
     public static int boxPadH(NativeTheme theme) {
         return theme.dp(14);
     }
@@ -109,12 +144,17 @@ public final class UserBubbleHelper {
         return theme.dp(14);
     }
 
+    public static int innerPadRight(NativeTheme theme) {
+        return theme.dp(14) + (theme.tokens.rules.hasHardShadowInset() ? theme.dp(3) : 0);
+    }
+
     public static int innerPadTop(NativeTheme theme, boolean joinPrev) {
-        return !joinPrev ? theme.dp(10) : theme.dp(3);
+        return !joinPrev ? theme.dp(13) : theme.dp(3);
     }
 
     public static int innerPadBottom(NativeTheme theme, boolean joinNext) {
-        return !joinNext ? theme.dp(10) : theme.dp(3);
+        int base = !joinNext ? theme.dp(13) : theme.dp(3);
+        return base + (!joinNext && theme.tokens.rules.hasHardShadowInset() ? theme.dp(3) : 0);
     }
 
     public static int marginTop(NativeTheme theme, boolean joinPrev) {

@@ -1,139 +1,140 @@
 package ha.chi.mia.ui.chat.blocks;
 
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.drawable.Drawable;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.TypefaceSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import ha.chi.mia.ui.chat.contract.BlockActionSink;
 import ha.chi.mia.ui.chat.contract.BlockBindContext;
 import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.LiveStatusModels;
+import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.PermCardBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.SkinVisuals;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.theme.ThemeTokens;
 import ha.chi.mia.ui.widgets.PermAskFormView;
+import ha.chi.mia.ui.widgets.PermCardActionsHelper;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
-/**
- * P2 交互式权限确认卡独立绑定器：
- * - 普通工具：允许 / 始终允许 / 允许后续编辑不问 / 拒绝（可填原因）/ 拒绝并停止；
- * - 计划审批（ExitPlanMode）：批准执行 / 批准·自动编辑 / 再改改；
- * - 提问卡（ask_question / AskUserQuestion）：复用 PermAskFormView 单选/多选 + 自定义补充输入；
- * - 敏感操作（guard）：显著风险提示框 + 对应按钮。
- */
+/** P2 交互式权限确认卡独立绑定器（对齐 Web .perm / .perm.guard / .perm.done）。 */
 public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLayout> {
     private static final class CardState {
-        final GradientDrawable stripeLayer = new GradientDrawable();
-        final GradientDrawable bodyLayer = new GradientDrawable();
-        final GradientDrawable borderLayer = new GradientDrawable();
-        final LayerDrawable cardBg = new LayerDrawable(new Drawable[] { stripeLayer, bodyLayer, borderLayer });
-        final GradientDrawable statusBg = new GradientDrawable();
+        final GradientDrawable cardBg = new GradientDrawable();
         final GradientDrawable guardBg = new GradientDrawable();
         NativeTheme theme;
-        int accent;
-        boolean initialized;
-        String lastIcon = "";
-        String lastRenderKey = "";
-        boolean submitting;
-        boolean denyOpen;
+        boolean initialized, lastResolved, lastGuard, submitting, denyOpen;
+        String lastIcon = "", lastRenderKey = "", blockId = "", permId = "", runId = "";
+        int lastIconAccent;
         BlockActionSink sink;
-        String blockId = "";
-        String permId = "";
-        String runId = "";
-
-        CardState() {
-            borderLayer.setColor(Color.TRANSPARENT);
-        }
+        List<LiveStatusModels.PermQuestion> lastAskQuestions = List.of();
     }
 
     private NativeTheme theme;
 
-    public PermCardBinder(NativeTheme theme) {
-        this.theme = theme;
-    }
+    public PermCardBinder(NativeTheme theme) { this.theme = theme; }
+    public void setTheme(NativeTheme theme) { this.theme = theme; }
 
-    public void setTheme(NativeTheme theme) {
-        this.theme = theme;
+    private TextView makeTv(Context ctx, float sp, Typeface tf, int maxLines, boolean singleLine) {
+        TextView tv = new TextView(ctx);
+        tv.setIncludeFontPadding(false);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(sp));
+        tv.setTypeface(tf);
+        if (singleLine) { tv.setSingleLine(true); tv.setEllipsize(TextUtils.TruncateAt.END); }
+        else if (maxLines > 0) { tv.setMaxLines(maxLines); tv.setEllipsize(TextUtils.TruncateAt.END); }
+        return tv;
     }
 
     @Override
     public LinearLayout createContentView(Context ctx) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(theme.dp(17), theme.dp(10), theme.dp(14), theme.dp(10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
+        lp.setMargins(theme.dp(14), theme.dp(4), theme.dp(14), theme.dp(8));
         card.setLayoutParams(lp);
 
         LinearLayout head = new LinearLayout(ctx);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
         card.addView(head, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         ImageView warnIcon = new ImageView(ctx);
         warnIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(theme.dp(16), theme.dp(16));
-        ilp.rightMargin = theme.dp(7);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(theme.dp(14), theme.dp(14));
+        ilp.setMarginEnd(theme.dp(6));
         head.addView(warnIcon, ilp);
 
-        TextView title = new TextView(ctx);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f * theme.fontScale);
-        title.setTypeface(theme.bodyBoldTypeface);
-        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView title = makeTv(ctx, 12.5f, theme.uiBoldTypeface, 1, false);
+        head.addView(title, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView status = new TextView(ctx);
-        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * theme.fontScale);
-        status.setTypeface(theme.bodyBoldTypeface);
-        status.setPadding(theme.dp(8), theme.dp(2), theme.dp(8), theme.dp(2));
-        head.addView(status);
+        TextView toolLabel = makeTv(ctx, 12f, theme.monoTypeface, 1, true);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.setMarginStart(theme.dp(8));
+        head.addView(toolLabel, tlp);
 
-        TextView guardBox = new TextView(ctx);
-        guardBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
-        guardBox.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
+        TextView argLabel = makeTv(ctx, 12f, theme.uiTypeface, 1, true);
+        argLabel.setVisibility(View.GONE);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        alp.setMarginStart(theme.dp(8));
+        head.addView(argLabel, alp);
+
+        LinearLayout guardBox = new LinearLayout(ctx);
+        guardBox.setOrientation(LinearLayout.VERTICAL);
+        guardBox.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
         guardBox.setVisibility(View.GONE);
+        guardBox.addView(makeTv(ctx, 12.5f, theme.uiBoldTypeface, 0, false), new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView guardText = makeTv(ctx, 12.5f, theme.uiTypeface, 0, false);
+        LinearLayout.LayoutParams gtlp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gtlp.topMargin = theme.dp(3);
+        guardBox.addView(guardText, gtlp);
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        glp.topMargin = theme.dp(6);
+        glp.setMargins(theme.dp(10), 0, theme.dp(10), theme.dp(6));
         card.addView(guardBox, glp);
 
-        TextView detail = new TextView(ctx);
-        detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
-        detail.setTypeface(theme.monoTypeface);
-        detail.setMaxLines(8);
-        detail.setEllipsize(TextUtils.TruncateAt.END);
-        detail.setPadding(0, theme.dp(6), 0, 0);
+        TextView detail = makeTv(ctx, 12f, theme.monoTypeface, 14, false);
+        detail.setPadding(theme.dp(10), 0, theme.dp(10), theme.dp(6));
         card.addView(detail);
 
         PermAskFormView askForm = new PermAskFormView(ctx);
+        askForm.setPadding(theme.dp(10), 0, theme.dp(10), theme.dp(4));
         card.addView(askForm, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout actionsBox = new LinearLayout(ctx);
         actionsBox.setOrientation(LinearLayout.VERTICAL);
+        actionsBox.setPadding(theme.dp(10), 0, theme.dp(10), theme.dp(10));
         actionsBox.setVisibility(View.GONE);
         card.addView(actionsBox, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        getOrInitState(card, status, guardBox);
+        getOrInitState(card, guardBox);
         return card;
     }
 
@@ -142,13 +143,16 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         LinearLayout head = (LinearLayout) card.getChildAt(0);
         ImageView warnIcon = (ImageView) head.getChildAt(0);
         TextView title = (TextView) head.getChildAt(1);
-        TextView status = (TextView) head.getChildAt(2);
-        TextView guardBox = (TextView) card.getChildAt(1);
+        TextView toolLabel = (TextView) head.getChildAt(2);
+        TextView argLabel = (TextView) head.getChildAt(3);
+        LinearLayout guardBox = (LinearLayout) card.getChildAt(1);
+        TextView guardTitle = (TextView) guardBox.getChildAt(0);
+        TextView guardText = (TextView) guardBox.getChildAt(1);
         TextView detail = (TextView) card.getChildAt(2);
         PermAskFormView askForm = (PermAskFormView) card.getChildAt(3);
         LinearLayout actionsBox = (LinearLayout) card.getChildAt(4);
 
-        CardState state = getOrInitState(card, status, guardBox);
+        CardState state = getOrInitState(card, guardBox);
         LiveStatusModels.PendingPermInfo live = (!block.resolved() && ctx.callbacks() != null)
             ? ctx.callbacks().getPendingPerm(block.permId()) : null;
 
@@ -156,100 +160,122 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
             state.submitting = false;
             state.denyOpen = false;
             state.lastRenderKey = "";
+            state.lastAskQuestions = List.of();
         }
         state.sink = ctx.actionSink();
         state.blockId = block.blockId();
         state.permId = block.permId();
         state.runId = live != null ? live.runId() : "";
         if (block.resolved()) state.submitting = false;
+        if (live != null && live.isAsk() && !live.questions().isEmpty()) state.lastAskQuestions = live.questions();
 
-        int accent = block.resolved()
-            ? ("allow".equals(block.decision()) ? theme.okColor : theme.errColor)
-            : (live != null && live.hasGuard() ? theme.errColor : theme.warnColor);
+        String baseTool = normalizeBaseTool(block.toolName());
+        boolean isAsk = (live != null && live.isAsk()) || isAskTool(baseTool);
+        boolean isPlan = (live != null && live.isPlan()) || isPlanTool(baseTool);
+        boolean hasGuard = !block.resolved() && live != null && live.hasGuard();
+        String dec = block.decision();
+        boolean allowed = "allow".equals(dec) || "allow_always".equals(dec);
+        int accent = block.resolved() ? (allowed ? theme.okColor : theme.errColor)
+            : (hasGuard ? theme.errColor : theme.warnColor);
 
         boolean themeChanged = !state.initialized || state.theme != theme;
-        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-        if (themeChanged) {
-            float radius = goucheng ? 0f : theme.dpF(theme.tokens.cornerCardDp);
-            float chipRadius = goucheng ? 0f : theme.dpF(theme.tokens.cornerChipDp);
-            int stripePx = Math.max(1, theme.dp(3));
-            state.stripeLayer.setCornerRadius(radius);
-            state.bodyLayer.setColor(theme.tokens.bg2);
-            state.bodyLayer.setCornerRadii(new float[] { 0f, 0f, radius, radius, radius, radius, 0f, 0f });
-            state.cardBg.setLayerInset(1, stripePx, 0, 0, 0);
-            state.borderLayer.setCornerRadius(radius);
-            state.borderLayer.setStroke(goucheng ? Math.max(1, theme.dp(1.5f)) : 0, goucheng ? theme.fg : 0);
-            card.setPadding(theme.dp(14) + stripePx, theme.dp(10), theme.dp(14), theme.dp(10));
-
-            state.statusBg.setColor(theme.tokens.bg3);
-            state.statusBg.setCornerRadius(chipRadius);
-            state.statusBg.setStroke(goucheng ? Math.max(1, theme.dp(1.5f)) : 0, goucheng ? theme.fg : 0);
-
-            state.guardBg.setColor(theme.tokens.bg3);
-            state.guardBg.setCornerRadius(goucheng ? 0f : theme.dpF(Math.min(10f, theme.tokens.cornerChipDp)));
-            state.guardBg.setStroke(Math.max(1, theme.dp(1)), theme.errColor);
-
-            title.setTextColor(theme.fg);
-            title.setTypeface(theme.bodyBoldTypeface);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f * theme.fontScale);
-            status.setTypeface(theme.bodyBoldTypeface);
-            status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * theme.fontScale);
-            detail.setTextColor(theme.fgSub);
-            detail.setTypeface(theme.monoTypeface);
-            detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
-            guardBox.setTextColor(theme.errColor);
-            guardBox.setTypeface(theme.bodyTypeface);
-            guardBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
+        if (themeChanged || state.lastResolved != block.resolved() || state.lastGuard != hasGuard) {
+            SkinRules rules = theme.tokens.rules;
+            boolean goucheng = rules.isHardEdge();
+            state.cardBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(10f)));
+            int strokePx = theme.borderPx(rules.cardStrokeDp(1f));
+            if (block.resolved()) {
+                state.cardBg.setColor(0);
+                state.cardBg.setStroke(strokePx, goucheng ? theme.fg : theme.tokens.border);
+            } else {
+                state.cardBg.setColor(theme.tokens.bg2);
+                int pb = goucheng ? theme.fg
+                    : (hasGuard ? SkinVisuals.errLineColor(rules, theme.tokens, theme.dark) : theme.warnColor);
+                state.cardBg.setStroke(strokePx, pb);
+            }
+            if (themeChanged) {
+                int errBg = SkinVisuals.errBgColor(rules, theme.tokens, theme.dark);
+                int errFg = SkinVisuals.errFgColor(rules, theme.tokens, theme.dark);
+                state.guardBg.setColor(errBg);
+                state.guardBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
+                state.guardBg.setStroke(0, 0);
+                guardTitle.setTextColor(errFg);
+                guardTitle.setTypeface(theme.uiBoldTypeface);
+                guardTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+                guardText.setTextColor(ThemeTokens.withAlpha(errFg, 217));
+                guardText.setTypeface(theme.uiTypeface);
+                guardText.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+                toolLabel.setTextColor(theme.tokens.toolColor);
+                toolLabel.setTypeface(theme.monoTypeface);
+                toolLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
+                argLabel.setTextColor(theme.tokens.fg3Decor);
+                argLabel.setTypeface(theme.uiTypeface);
+                argLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
+            }
+            state.lastResolved = block.resolved();
+            state.lastGuard = hasGuard;
         }
-        String nextIcon = block.resolved() && "allow".equals(block.decision()) ? "ic_check" : "ic_warn";
-        if (themeChanged || state.accent != accent || !nextIcon.equals(state.lastIcon)) {
-            state.stripeLayer.setColor(accent);
-            status.setTextColor(accent);
-            ThemeIcons.applyTo(warnIcon, nextIcon, accent);
-            state.accent = accent;
-            state.lastIcon = nextIcon;
+        card.setAlpha(!block.resolved() && state.submitting ? 0.6f : 1f);
+
+        if (block.resolved()) {
+            warnIcon.setVisibility(View.GONE);
+            title.setTypeface(theme.uiTypeface);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+            title.setTextColor(allowed ? theme.okColor : theme.errColor);
+            title.setText(resolveDecisionLabel(dec, isPlan, isAsk, baseTool));
+            toolLabel.setText(block.toolName());
+            String arg = compactArg(!block.summary().isEmpty() ? block.summary() : block.detail());
+            argLabel.setText(arg);
+            argLabel.setVisibility(arg.isEmpty() ? View.GONE : View.VISIBLE);
+        } else {
+            warnIcon.setVisibility(View.VISIBLE);
+            String iconKey = hasGuard ? "ic_warn" : "ic_pause";
+            if (themeChanged || state.lastIconAccent != accent || !iconKey.equals(state.lastIcon)) {
+                if (!ThemeIcons.applyTo(warnIcon, iconKey, accent)) ThemeIcons.applyTo(warnIcon, "ic_warn", accent);
+                state.lastIcon = iconKey;
+                state.lastIconAccent = accent;
+            }
+            title.setTypeface(theme.uiBoldTypeface);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+            title.setTextColor(accent);
+            title.setText(isPlan ? NativeTheme.t("计划待批准") : isAsk ? NativeTheme.t("Antigravity 想问你")
+                : hasGuard ? NativeTheme.t("敏感操作") : NativeTheme.t("需要确认"));
+            toolLabel.setText(block.toolName());
+            argLabel.setVisibility(View.GONE);
         }
         state.theme = theme;
         state.initialized = true;
 
-        boolean isAsk = live != null && live.isAsk();
-        boolean isPlan = live != null && live.isPlan();
-        String prefix = (isAsk ? NativeTheme.t("提问确认")
-            : isPlan ? NativeTheme.t("计划审批")
-            : (live != null && live.hasGuard()) ? NativeTheme.t("敏感操作")
-            : NativeTheme.t("权限确认")) + " · ";
-        title.setText(prefix + block.toolName());
-
-        String stText = block.resolved()
-            ? ("allow".equals(block.decision()) ? ("✓ " + NativeTheme.t("已允许")) : ("✗ " + NativeTheme.t("已拒绝")))
-            : (state.submitting ? NativeTheme.t("提交中…") : NativeTheme.t("等待确认"));
-        status.setText(stText);
-
-        if (!block.resolved() && live != null && live.hasGuard()) {
+        if (hasGuard) {
             String what = live.guardWhat().isEmpty() ? live.guardCat() : live.guardWhat();
-            guardBox.setText(NativeTheme.f("⚠ 敏感操作提醒：{0}（请核对是否为本人主动发起）", what));
+            guardTitle.setText(NativeTheme.f("敏感操作提醒：{0}", what));
+            guardText.setText(guardDescription(live.guardCat()));
             guardBox.setVisibility(View.VISIBLE);
         } else {
             guardBox.setVisibility(View.GONE);
         }
 
-        String body = !block.summary().isEmpty() ? block.summary() : block.detail();
-        if (live != null && !live.detail().isEmpty() && !live.detail().equals(body) && !isAsk) {
-            body = body.isEmpty() ? live.detail() : (body + "\n" + live.detail());
-        }
-        if (body.isEmpty() || isAsk) {
-            detail.setVisibility(View.GONE);
-        } else {
-            detail.setVisibility(View.VISIBLE);
-            detail.setText(body);
-        }
-
         if (block.resolved()) {
-            askForm.clearForm();
+            if (isAsk) {
+                detail.setVisibility(View.GONE);
+                if (askForm.getChildCount() == 0 && !state.lastAskQuestions.isEmpty()) {
+                    askForm.bindQuestions(state.lastAskQuestions, theme);
+                }
+                askForm.setFormEnabled(false);
+            } else if (isPlan) {
+                askForm.clearForm();
+                bindPreview(detail, block, live, true);
+            } else {
+                askForm.clearForm();
+                detail.setVisibility(View.GONE);
+            }
             actionsBox.setVisibility(View.GONE);
             state.lastRenderKey = "resolved";
             return;
         }
+
+        if (isAsk) detail.setVisibility(View.GONE);
+        else bindPreview(detail, block, live, isPlan);
 
         String renderKey = block.permId() + "|"
             + (live == null ? "basic" : (live.runId() + ":" + live.suggestions().size() + ":" + live.questions().size() + ":" + live.hasGuard()))
@@ -259,109 +285,143 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         state.lastRenderKey = renderKey;
 
         if (isAsk && live != null && !live.questions().isEmpty()) {
+            askForm.setFormEnabled(true);
             askForm.bindQuestions(live.questions(), theme);
         } else {
             askForm.clearForm();
         }
-
         actionsBox.setVisibility(View.VISIBLE);
-        rebuildActions(card.getContext(), actionsBox, askForm, block, live, state, isAsk, isPlan);
+        PermCardActionsHelper.rebuildActions(card.getContext(), actionsBox, askForm, theme, live, isAsk, isPlan,
+            state.denyOpen, state.submitting, fields -> dispatchPermAction(state, fields),
+            () -> { state.denyOpen = !state.denyOpen; state.lastRenderKey = ""; bind(card, block, ctx); });
+    }
+
+    private void bindPreview(TextView detail, PermCardBlock block, LiveStatusModels.PendingPermInfo live, boolean isPlan) {
+        String sum = block.summary();
+        String rawDetail = (live != null && !live.detail().isEmpty()) ? live.detail() : block.detail();
+        CharSequence preview = formatPreview(sum, rawDetail, live, isPlan);
+        if (preview.length() == 0) { detail.setVisibility(View.GONE); return; }
+        detail.setVisibility(View.VISIBLE);
+        detail.setTypeface(isPlan ? theme.uiTypeface : theme.monoTypeface);
+        detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(isPlan ? 13f : 12f));
+        detail.setMaxLines(isPlan ? 24 : 16);
+        detail.setTextColor(theme.fgSub);
+        detail.setText(preview);
+    }
+
+    private CharSequence formatPreview(String sum, String rawDetail, LiveStatusModels.PendingPermInfo live, boolean isPlan) {
+        if (isPlan) return rawDetail.isEmpty() ? sum : rawDetail;
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        String path = sum, body = rawDetail;
+        if (rawDetail.startsWith("{")) {
+            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(rawDetail));
+            String p = firstStr(m, "Path", "TargetFile", "AbsolutePath", "file_path", "path", "notebook_path", "dir");
+            if (!p.isEmpty()) path = p;
+            String oldS = firstStr(m, "Target", "TargetContent", "old_string");
+            String newS = firstStr(m, "Replacement", "ReplacementContent", "new_string");
+            String content = firstStr(m, "Content", "CodeContent", "content");
+            String cmd = firstStr(m, "CommandLine", "command");
+            if (!oldS.isEmpty() || !newS.isEmpty()) body = buildDiffString(oldS, newS);
+            else if (!content.isEmpty()) body = buildDiffString("", content);
+            else if (!cmd.isEmpty()) body = cmd;
+        }
+        if (!path.isEmpty() && !path.equals(body)) {
+            int s = sb.length();
+            sb.append(path);
+            sb.setSpan(new TypefaceSpan("monospace"), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new ForegroundColorSpan(theme.fgSub), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (!body.isEmpty()) {
+            if (sb.length() > 0) sb.append('\n');
+            String[] lines = body.split("\n", -1);
+            for (int i = 0; i < Math.min(lines.length, 40); i++) {
+                if (i > 0) sb.append('\n');
+                String line = lines[i];
+                int s = sb.length();
+                sb.append(line);
+                if (line.startsWith("+") && !line.startsWith("+++")) {
+                    sb.setSpan(new ForegroundColorSpan(theme.okColor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                } else if (line.startsWith("-") && !line.startsWith("---")) {
+                    sb.setSpan(new ForegroundColorSpan(theme.errColor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                } else if (line.startsWith("+++ ") || line.startsWith("--- ") || ((line.startsWith("/") || line.startsWith("~/")) && !line.contains(" "))) {
+                    sb.setSpan(new TypefaceSpan("monospace"), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    sb.setSpan(new ForegroundColorSpan(theme.fgSub), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+            }
+        }
+        if (live != null && !live.blockedPath().isEmpty() && !sb.toString().contains(live.blockedPath())) {
+            appendSub(sb, NativeTheme.f("涉及路径：{0}", live.blockedPath()));
+        }
+        if (live != null && !live.reason().isEmpty()) appendSub(sb, NativeTheme.f("原因：{0}", live.reason()));
+        return sb;
+    }
+
+    private void appendSub(SpannableStringBuilder sb, String line) {
+        if (sb.length() > 0) sb.append('\n');
+        int s = sb.length();
+        sb.append(line);
+        sb.setSpan(new ForegroundColorSpan(theme.tokens.fg3Decor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    private static String buildDiffString(String oldS, String newS) {
+        StringBuilder b = new StringBuilder();
+        if (!oldS.isEmpty()) for (String l : oldS.split("\n", -1)) b.append("- ").append(l).append('\n');
+        if (!newS.isEmpty()) {
+            String[] nl = newS.split("\n", -1);
+            for (int i = 0; i < Math.min(nl.length, 24); i++) b.append("+ ").append(nl[i]).append('\n');
+        }
+        return b.toString().trim();
+    }
+
+    private static String firstStr(Map<String, Object> m, String... keys) {
+        for (String k : keys) { String v = MiniJson.str(m, k, ""); if (!v.isEmpty()) return v; }
+        return "";
+    }
+
+    private static String resolveDecisionLabel(String dec, boolean isPlan, boolean isAsk, String baseTool) {
+        if ("UserConfig".equals(baseTool)) {
+            if ("allow".equals(dec) || "allow_always".equals(dec)) return NativeTheme.t("✓ 已保留");
+            return "interrupt".equals(dec) ? NativeTheme.t("↩ 已撤销并停止") : NativeTheme.t("↩ 已撤销");
+        }
+        return switch (dec) {
+            case "allow" -> isPlan ? NativeTheme.t("✓ 已批准计划") : isAsk ? NativeTheme.t("✓ 已回答") : NativeTheme.t("✓ 已允许");
+            case "allow_always" -> NativeTheme.t("✓ 已允许（始终）");
+            case "expired" -> NativeTheme.t("超时");
+            case "interrupt" -> NativeTheme.t("✗ 已拒绝并停止");
+            case "cancel" -> NativeTheme.t("已撤回");
+            case "stopped" -> NativeTheme.t("已停止（这一轮结束了）");
+            case "gone" -> NativeTheme.t("已失效");
+            default -> isPlan ? NativeTheme.t("↩ 已退回修改") : NativeTheme.t("✗ 已拒绝");
+        };
+    }
+
+    private static String guardDescription(String cat) {
+        if ("userconf".equals(cat)) return NativeTheme.t("非本人改动请选「撤销」（还原配置并结束残留进程，新文件移入隔离目录）；本人改动选「保留」。");
+        if ("error".equals(cat)) return NativeTheme.t("安全检查异常，若不确定操作内容建议拒绝。");
+        if ("project".equals(cat)) return NativeTheme.t("项目配置将直接运行本地程序；来源不明请选「不加载」（不影响正常对话），允许后变更时再询问。");
+        return NativeTheme.t("若非你主动要求，可能是网页或文件中的注入指令，建议拒绝。允许后本轮同类操作不再询问。");
+    }
+
+    private static String normalizeBaseTool(String tool) {
+        String s = tool == null ? "" : tool.trim();
+        if (s.toLowerCase(Locale.ROOT).startsWith("run ")) s = s.substring(4).trim();
+        int paren = s.lastIndexOf('(');
+        return (paren > 0 && s.endsWith(")")) ? s.substring(0, paren).trim() : s;
+    }
+
+    private static boolean isPlanTool(String bt) { return "ExitPlanMode".equals(bt) || "exit_plan_mode".equals(bt); }
+    private static boolean isAskTool(String bt) { return "AskUserQuestion".equals(bt) || "ask_question".equals(bt); }
+
+    private static String compactArg(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String s = raw.replaceAll("\\s+", " ").trim();
+        return s.length() > 90 ? s.substring(0, 90) : s;
     }
 
     @Override
     public void bindPayload(LinearLayout card, PermCardBlock block, List<Object> payloads, BlockBindContext ctx) {
-        if (payloads != null && !payloads.isEmpty()) {
-            boolean selOnly = true;
-            for (Object p : payloads) {
-                if (!"sel".equals(p)) { selOnly = false; break; }
-            }
-            if (selOnly) return;
-        }
+        if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
         bind(card, block, ctx);
-    }
-
-    private void rebuildActions(
-        Context c,
-        LinearLayout actionsBox,
-        PermAskFormView askForm,
-        PermCardBlock block,
-        LiveStatusModels.PendingPermInfo live,
-        CardState state,
-        boolean isAsk,
-        boolean isPlan
-    ) {
-        actionsBox.removeAllViews();
-        LinearLayout row = new LinearLayout(c);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, theme.dp(10), 0, 0);
-        actionsBox.addView(row);
-
-        if (isAsk) {
-            row.addView(makeBtn(c, NativeTheme.t("提交回答"), theme.tokens.onAccent, theme.tokens.accentBtn, !state.submitting, () -> {
-                Map<String, String> answers = askForm.collectAnswers();
-                if (answers.isEmpty()) {
-                    Toast.makeText(c, NativeTheme.t("请先选择选项或填写回答"), Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                Map<String, Object> body = new LinkedHashMap<>();
-                body.put("behavior", "allow");
-                body.put("answers", answers);
-                dispatchPermAction(state, body);
-            }));
-            row.addView(makeBtn(c, NativeTheme.t("不回答"), theme.errColor, theme.tokens.bg3, !state.submitting,
-                () -> dispatchPermAction(state, Map.of("behavior", "deny", "message", ""))), leftGap(8));
-            return;
-        }
-
-        if (isPlan) {
-            row.addView(makeBtn(c, NativeTheme.t("批准执行"), theme.tokens.onAccent, theme.tokens.accentBtn, !state.submitting,
-                () -> dispatchPermAction(state, Map.of("behavior", "allow", "mode", "default"))));
-            row.addView(makeBtn(c, NativeTheme.t("批准·自动编辑"), theme.accent, theme.tokens.bg3, !state.submitting,
-                () -> dispatchPermAction(state, Map.of("behavior", "allow", "mode", "acceptEdits"))), leftGap(6));
-            row.addView(makeBtn(c, state.denyOpen ? (NativeTheme.t("收起") + " ▴") : (NativeTheme.t("再改改") + " ▾"),
-                theme.fgSub, theme.tokens.bg3, !state.submitting,
-                () -> { state.denyOpen = !state.denyOpen; state.lastRenderKey = ""; rebuildActions(c, actionsBox, askForm, block, live, state, false, true); }), leftGap(6));
-        } else {
-            row.addView(makeBtn(c, NativeTheme.t("允许"), theme.tokens.onAccent, theme.tokens.accentBtn, !state.submitting,
-                () -> dispatchPermAction(state, Map.of("behavior", "allow"))));
-
-            if (live != null && !live.hasGuard() && !live.suggestions().isEmpty()) {
-                row.addView(makeBtn(c, NativeTheme.t("始终允许"), theme.okColor, theme.tokens.bg3, !state.submitting,
-                    () -> dispatchPermAction(state, Map.of("behavior", "allow", "always", true))), leftGap(6));
-            } else if (live != null && !live.hasGuard() && live.suggestsEdits()) {
-                row.addView(makeBtn(c, NativeTheme.t("允许并自动编辑"), theme.okColor, theme.tokens.bg3, !state.submitting,
-                    () -> dispatchPermAction(state, Map.of("behavior", "allow", "mode", "acceptEdits"))), leftGap(6));
-            }
-
-            row.addView(makeBtn(c, state.denyOpen ? (NativeTheme.t("收起") + " ▴") : (NativeTheme.t("拒绝") + " ▾"),
-                theme.errColor, theme.tokens.bg3, !state.submitting,
-                () -> { state.denyOpen = !state.denyOpen; state.lastRenderKey = ""; rebuildActions(c, actionsBox, askForm, block, live, state, false, false); }), leftGap(6));
-        }
-
-        if (state.denyOpen) {
-            EditText reason = new EditText(c);
-            reason.setHint(isPlan ? NativeTheme.t("告诉 AI 需要怎么修改计划…")
-                : NativeTheme.t("可选：说明拒绝理由或指示下一步…"));
-            reason.setHintTextColor(theme.fgMuted);
-            reason.setTextColor(theme.fg);
-            reason.setTypeface(theme.bodyTypeface);
-            reason.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
-            reason.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
-            reason.setBackground(pillBg(theme.tokens.bg3));
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = theme.dp(8);
-            actionsBox.addView(reason, rlp);
-
-            LinearLayout dRow = new LinearLayout(c);
-            dRow.setOrientation(LinearLayout.HORIZONTAL);
-            dRow.setPadding(0, theme.dp(6), 0, 0);
-            dRow.addView(makeBtn(c, isPlan ? NativeTheme.t("发回意见") : NativeTheme.t("拒绝"), theme.errColor, theme.tokens.bg3, !state.submitting,
-                () -> dispatchPermAction(state, Map.of("behavior", "deny", "message", reason.getText().toString().trim()))));
-            dRow.addView(makeBtn(c, NativeTheme.t("拒绝并停止"), theme.bg, theme.errColor, !state.submitting,
-                () -> dispatchPermAction(state, Map.of("behavior", "deny", "message", reason.getText().toString().trim(), "interrupt", true))), leftGap(8));
-            actionsBox.addView(dRow);
-        }
     }
 
     private void dispatchPermAction(CardState state, Map<String, Object> fields) {
@@ -374,43 +434,11 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         state.sink.onBlockAction("perm_answer", state.blockId, JsonWriter.stringify(payload));
     }
 
-    private TextView makeBtn(Context c, String label, int fg, int fill, boolean enabled, Runnable onClick) {
-        TextView tv = new TextView(c);
-        tv.setText(label);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
-        tv.setTextColor(fg);
-        tv.setTypeface(theme.bodyBoldTypeface);
-        tv.setStateListAnimator(null);
-        tv.setPadding(theme.dp(12), theme.dp(6), theme.dp(12), theme.dp(6));
-        tv.setBackground(pillBg(fill));
-        tv.setAlpha(enabled ? 1f : 0.5f);
-        tv.setEnabled(enabled);
-        tv.setOnClickListener(v -> onClick.run());
-        return tv;
-    }
-
-    private GradientDrawable pillBg(int fill) {
-        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(fill);
-        d.setCornerRadius(goucheng ? 0f : theme.dpF(theme.tokens.cornerChipDp));
-        d.setStroke(goucheng ? Math.max(1, theme.dp(1.5f)) : 0, goucheng ? theme.fg : 0);
-        return d;
-    }
-
-    private LinearLayout.LayoutParams leftGap(int dp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = theme.dp(dp);
-        return lp;
-    }
-
-    private static CardState getOrInitState(LinearLayout card, TextView status, TextView guardBox) {
+    private static CardState getOrInitState(LinearLayout card, View guardBox) {
         Object tag = card.getTag();
         if (tag instanceof CardState s) return s;
         CardState s = new CardState();
         card.setBackground(s.cardBg);
-        status.setBackground(s.statusBg);
         guardBox.setBackground(s.guardBg);
         card.setTag(s);
         return s;

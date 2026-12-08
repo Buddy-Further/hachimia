@@ -2,6 +2,8 @@ package ha.chi.mia.ui.chat.core;
 
 import androidx.recyclerview.widget.RecyclerView;
 
+import ha.chi.mia.ui.chat.contract.BlockBindContext;
+import ha.chi.mia.ui.model.AgMarkBlock;
 import ha.chi.mia.ui.model.CodeBlock;
 import ha.chi.mia.ui.model.DividerBlock;
 import ha.chi.mia.ui.model.ImageBlock;
@@ -15,8 +17,11 @@ import ha.chi.mia.ui.model.PermCardBlock;
 import ha.chi.mia.ui.model.TableBlock;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.model.UiBlock;
+import ha.chi.mia.ui.model.UserBubbleClusterBlock;
+import ha.chi.mia.ui.model.UserImageGridBlock;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.IntConsumer;
 
@@ -42,6 +47,9 @@ public final class ChatViewTypes {
     public static final int VT_PARA_LIST    = 15;
     public static final int VT_PARA_QUOTE   = 16;
     public static final int VT_LIVE_FOOTER  = 17;
+    public static final int VT_USER_BUBBLE_CLUSTER = 18;
+    public static final int VT_USER_IMAGE_GRID     = 19;
+    public static final int VT_AG_MARK             = 20;
 
     private ChatViewTypes() {}
 
@@ -56,6 +64,8 @@ public final class ChatViewTypes {
 
     public static int viewTypeFor(UiBlock b) {
         if (b instanceof MsgHeaderBlock) return VT_MSG_HEADER;
+        if (b instanceof UserBubbleClusterBlock) return VT_USER_BUBBLE_CLUSTER;
+        if (b instanceof UserImageGridBlock) return VT_USER_IMAGE_GRID;
         if (b instanceof ParagraphBlock pb) return paragraphViewType(pb.role(), pb.variant());
         if (b instanceof MsgProseBlock) return VT_MSG_PROSE;
         if (b instanceof CodeBlock) return VT_CODE;
@@ -67,6 +77,7 @@ public final class ChatViewTypes {
         if (b instanceof NoteBlock) return VT_NOTE;
         if (b instanceof DividerBlock) return VT_DIVIDER;
         if (b instanceof MsgFooterBlock) return VT_MSG_FOOTER;
+        if (b instanceof AgMarkBlock) return VT_AG_MARK;
         return VT_UNKNOWN;
     }
 
@@ -89,6 +100,9 @@ public final class ChatViewTypes {
             case VT_DIVIDER    -> "divider";
             case VT_MSG_FOOTER -> "msg_footer";
             case VT_LIVE_FOOTER -> "live_footer";
+            case VT_USER_BUBBLE_CLUSTER -> "user_bubble_cluster";
+            case VT_USER_IMAGE_GRID -> "user_image_grid";
+            case VT_AG_MARK      -> "ag_mark";
             default            -> "unknown";
         };
     }
@@ -112,6 +126,9 @@ public final class ChatViewTypes {
         pool.setMaxRecycledViews(VT_DIVIDER, 8);
         pool.setMaxRecycledViews(VT_PERM_CARD, 6);
         pool.setMaxRecycledViews(VT_LIVE_FOOTER, 2);
+        pool.setMaxRecycledViews(VT_USER_BUBBLE_CLUSTER, 12);
+        pool.setMaxRecycledViews(VT_USER_IMAGE_GRID, 8);
+        pool.setMaxRecycledViews(VT_AG_MARK, 8);
     }
 
     static boolean isUserBubbleParagraph(UiBlock block) {
@@ -119,6 +136,96 @@ public final class ChatViewTypes {
             && "user".equals(pb.role())
             && !"quote".equals(pb.variant())
             && !pb.msgId().isEmpty();
+    }
+
+    static boolean isUserAttachment(UiBlock block) {
+        if (block instanceof ImageBlock img) return "user".equals(img.role());
+        if (block instanceof NoteBlock nb) return "user".equals(nb.role()) && nb.text().startsWith("📎 ");
+        return false;
+    }
+
+    /** 纯 JVM 可测用户附件前置重排：将同一用户 msgId 尾随的 ImageBlock / "📎 " NoteBlock 移至正文与底栏之前。 */
+    public static List<UiBlock> reorderUserAttachmentsBeforeText(List<UiBlock> blocks) {
+        if (blocks == null || blocks.size() < 2) return blocks;
+        int n = blocks.size();
+        List<UiBlock> out = null;
+        int i = 0;
+        while (i < n) {
+            UiBlock first = blocks.get(i);
+            String mid = first == null ? "" : first.msgId();
+            if (mid.isEmpty() || !"user".equals(first.role())) {
+                if (out != null) out.add(first);
+                i++;
+                continue;
+            }
+            int j = i + 1;
+            while (j < n) {
+                UiBlock b = blocks.get(j);
+                if (b == null || !mid.equals(b.msgId()) || !"user".equals(b.role())) break;
+                j++;
+            }
+            boolean seenBody = false;
+            boolean needsReorder = false;
+            for (int k = i; k < j; k++) {
+                UiBlock b = blocks.get(k);
+                if (b instanceof MsgHeaderBlock || b instanceof MsgFooterBlock) continue;
+                if (isUserAttachment(b)) {
+                    if (seenBody) { needsReorder = true; break; }
+                } else {
+                    seenBody = true;
+                }
+            }
+            if (!needsReorder) {
+                if (out != null) {
+                    for (int k = i; k < j; k++) out.add(blocks.get(k));
+                }
+            } else {
+                if (out == null) {
+                    out = new ArrayList<>(n);
+                    for (int p = 0; p < i; p++) out.add(blocks.get(p));
+                }
+                for (int k = i; k < j; k++) if (blocks.get(k) instanceof MsgHeaderBlock) out.add(blocks.get(k));
+                for (int k = i; k < j; k++) if (isUserAttachment(blocks.get(k))) out.add(blocks.get(k));
+                for (int k = i; k < j; k++) {
+                    UiBlock b = blocks.get(k);
+                    if (!(b instanceof MsgHeaderBlock) && !(b instanceof MsgFooterBlock) && !isUserAttachment(b)) {
+                        out.add(b);
+                    }
+                }
+                for (int k = i; k < j; k++) if (blocks.get(k) instanceof MsgFooterBlock) out.add(blocks.get(k));
+            }
+            i = j;
+        }
+        return out == null ? blocks : Collections.unmodifiableList(out);
+    }
+
+    /** 纯 JVM 可测用户气泡与紧凑图片组标记计算（同用户 msgId >= 4 张图片置 GROUP_COMPACT_USER_IMAGES）。 */
+    public static int computeUserBubbleGroupFlags(List<UiBlock> list, int position) {
+        if (list == null || position < 0 || position >= list.size()) return BlockBindContext.GROUP_NONE;
+        UiBlock cur = list.get(position);
+        if (cur instanceof ImageBlock img && "user".equals(img.role()) && !img.msgId().isEmpty()) {
+            String msgId = img.msgId();
+            int imgCount = 1;
+            for (int k = position - 1; k >= 0 && msgId.equals(list.get(k).msgId()); k--) {
+                if (list.get(k) instanceof ImageBlock pi && "user".equals(pi.role())) imgCount++;
+            }
+            for (int k = position + 1; k < list.size() && msgId.equals(list.get(k).msgId()); k++) {
+                if (list.get(k) instanceof ImageBlock ni && "user".equals(ni.role())) imgCount++;
+            }
+            return imgCount >= 4
+                ? BlockBindContext.GROUP_COMPACT_USER_IMAGES
+                : BlockBindContext.GROUP_NONE;
+        }
+        if (!isUserBubbleParagraph(cur)) return BlockBindContext.GROUP_NONE;
+        String msgId = cur.msgId();
+        int flags = BlockBindContext.GROUP_NONE;
+        if (position > 0 && isUserBubbleParagraph(list.get(position - 1)) && msgId.equals(list.get(position - 1).msgId())) {
+            flags |= BlockBindContext.GROUP_JOIN_PREV;
+        }
+        if (position + 1 < list.size() && isUserBubbleParagraph(list.get(position + 1)) && msgId.equals(list.get(position + 1).msgId())) {
+            flags |= BlockBindContext.GROUP_JOIN_NEXT;
+        }
+        return flags;
     }
 
     /** 纯 JVM 可测便捷重载：返回用户气泡合并标记发生变化的当前列表索引列表。 */
@@ -155,16 +262,16 @@ public final class ChatViewTypes {
         if (isSinglePureInsert) {
             int leftIdx = insertPos - 1;
             if (leftIdx >= 0 && leftIdx < oldSize && leftIdx < newSize && isUserBubbleParagraph(cur.get(leftIdx))) {
-                int oldFlags = ChatAdapter.computeUserBubbleGroupFlags(prevList, leftIdx);
-                int newFlags = ChatAdapter.computeUserBubbleGroupFlags(cur, leftIdx);
+                int oldFlags = computeUserBubbleGroupFlags(prevList, leftIdx);
+                int newFlags = computeUserBubbleGroupFlags(cur, leftIdx);
                 if (oldFlags != newFlags) onChanged.accept(leftIdx);
             }
             int rightIdx = insertPos + insertCount;
             int oldRightIdx = insertPos;
             if (rightIdx >= 0 && rightIdx < newSize && oldRightIdx >= 0 && oldRightIdx < oldSize
                     && isUserBubbleParagraph(cur.get(rightIdx))) {
-                int oldFlags = ChatAdapter.computeUserBubbleGroupFlags(prevList, oldRightIdx);
-                int newFlags = ChatAdapter.computeUserBubbleGroupFlags(cur, rightIdx);
+                int oldFlags = computeUserBubbleGroupFlags(prevList, oldRightIdx);
+                int newFlags = computeUserBubbleGroupFlags(cur, rightIdx);
                 if (oldFlags != newFlags) onChanged.accept(rightIdx);
             }
             return;
@@ -201,8 +308,8 @@ public final class ChatViewTypes {
                 }
             }
             if (oldIdx >= 0 && isUserBubbleParagraph(prevList.get(oldIdx))) {
-                int oldFlags = ChatAdapter.computeUserBubbleGroupFlags(prevList, oldIdx);
-                int newFlags = ChatAdapter.computeUserBubbleGroupFlags(cur, i);
+                int oldFlags = computeUserBubbleGroupFlags(prevList, oldIdx);
+                int newFlags = computeUserBubbleGroupFlags(cur, i);
                 if (oldFlags != newFlags) onChanged.accept(i);
             }
         }

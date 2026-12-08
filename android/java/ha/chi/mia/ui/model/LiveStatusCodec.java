@@ -212,16 +212,22 @@ public final class LiveStatusCodec {
             Map<String, Object> m = MiniJson.asObj(o);
             String id = MiniJson.str(m, "id", "");
             if (id.isEmpty()) continue;
+            long bytes = MiniJson.numLong(m, "bytes", 0L);
+            boolean hasObsField = m.containsKey("observable");
+            boolean obsNotFalse = !hasObsField || MiniJson.bool(m, "observable", true);
+            boolean observable = obsNotFalse
+                && (MiniJson.bool(m, "observable", false) || !MiniJson.str(m, "logPath", "").isEmpty() || bytes > 0L);
             out.add(new LiveStatusModels.BgTaskInfo(
                 id,
                 MiniJson.str(m, "type", ""),
                 MiniJson.str(m, "desc", ""),
                 MiniJson.str(m, "progress", ""),
-                MiniJson.numLong(m, "bytes", 0L),
+                bytes,
                 MiniJson.numLong(m, "startedAt", 0L),
                 MiniJson.numLong(m, "lastActiveAt", 0L),
                 MiniJson.numLong(m, "expiresAt", 0L),
-                MiniJson.bool(m, "oneShot", false)
+                MiniJson.bool(m, "oneShot", false),
+                observable
             ));
         }
         return Collections.unmodifiableList(out);

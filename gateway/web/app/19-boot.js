@@ -163,7 +163,7 @@
     if (a === "model" || a === "effort") return openModelPicker();
     if (a === "compact") return send("/compact");
     // 带参数的 Antigravity 工作流斜杠命令：填入输入框并聚焦，方便补充需求再发送
-    if (["plan", "grill-me", "teamwork", "boost", "schedule", "learn"].includes(a)) {
+    if (["plan", "grill-me", "teamwork", "boost", "goal", "schedule", "learn"].includes(a)) {
       inputEl.value = "/" + a + " " + (inputEl.value ? inputEl.value.trimStart() : "");
       autoGrow(); syncInterject(); inputEl.focus();
       try { const p = inputEl.value.length; inputEl.setSelectionRange(p, p); } catch {}

@@ -10,19 +10,27 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.ThemeIcons;
 
 /**
  * 144Hz 锁宽高比图片块控件（防图片加载把文字顶跳）：
  * - 网关已窥探本地图片宽高时，首帧 onMeasure 即锁死准确高度；
- * - 支持 bindGen 守卫丢弃过期异步回调，缺图时展示清晰提示胶囊。
+ * - 行内大图使用 10dp 圆角 + 1dp border 描边 + #000 底色 + 460dp 高上限；
+ * - 缺图展示为可点击虚线等宽胶囊，点击提示本机读不到路径。
  */
 public final class ImageBlockView extends FrameLayout {
+    private static final int INLINE_BG = 0xFF000000;
+
     private final ImageView imageView;
+    private final LinearLayout statusBox;
+    private final ImageView statusIcon;
     private final TextView statusLabel;
     private final GradientDrawable cardBg = new GradientDrawable();
 
@@ -31,18 +39,28 @@ public final class ImageBlockView extends FrameLayout {
     private int aspectW;
     private int aspectH;
     private boolean missingMode;
+    private boolean hasLoadedBitmap;
+    private String missingToastText = "";
     private String boundSourceKey = "";
     private long bindGen;
     private Bitmap boundBitmap;
     private String lastStatusText = "";
+    private String lastStatusIcon = "";
+    private int lastStatusIconTint;
     private boolean suppressChildRelayout;
+    private boolean userThumbMode;
+    private boolean compactUserImages;
+
+    public static int userThumbSizeDp(boolean compact) {
+        return compact ? 68 : 89;
+    }
 
     public ImageBlockView(Context ctx, NativeTheme theme) {
         super(ctx);
         this.theme = theme;
         LayoutParams lp = new LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
+        lp.setMargins(theme.dp(13), theme.dp(8), theme.dp(13), theme.dp(8));
         setLayoutParams(lp);
         setClipToOutline(true);
 
@@ -51,36 +69,108 @@ public final class ImageBlockView extends FrameLayout {
         imageView.setAdjustViewBounds(false);
         addView(imageView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
+        statusBox = new LinearLayout(ctx);
+        statusBox.setOrientation(LinearLayout.VERTICAL);
+        statusBox.setGravity(Gravity.CENTER);
+        statusBox.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(12));
+
+        statusIcon = new ImageView(ctx);
+        statusIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(theme.dp(24), theme.dp(24));
+        icLp.bottomMargin = theme.dp(6);
+        statusBox.addView(statusIcon, icLp);
+
         statusLabel = new TextView(ctx);
-        statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * theme.fontScale);
+        statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+        statusLabel.setIncludeFontPadding(false);
         statusLabel.setGravity(Gravity.CENTER);
         statusLabel.setMaxLines(2);
         statusLabel.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        statusLabel.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
-        addView(statusLabel, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        statusBox.addView(statusLabel, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addView(statusBox, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         setBackground(cardBg);
         applyTheme(theme);
     }
 
     public void applyTheme(NativeTheme t) {
-        if (t == null || boundTheme == t) return;
+        if (t == null) return;
+        boolean changed = boundTheme != t;
         boundTheme = t;
         this.theme = t;
-        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(t.skin);
-        cardBg.setColor(t.tokens.bg3);
-        cardBg.setCornerRadius(goucheng ? 0f : t.dpF(12));
-        if (goucheng) {
-            int strokePx = Math.max(1, t.dp(1.5f));
-            cardBg.setStroke(strokePx, t.fg);
-            setPadding(strokePx, strokePx, strokePx, strokePx);
-        } else {
-            cardBg.setStroke(0, 0);
-            setPadding(0, 0, 0, 0);
+        applyCardChrome(t);
+        if (changed) {
+            applyStatusTextStyle(t);
+            if (!lastStatusIcon.isEmpty()) {
+                int tint = "ic_warn".equals(lastStatusIcon) ? t.warnColor : t.fgMuted;
+                lastStatusIconTint = tint;
+                ThemeIcons.applyTo(statusIcon, lastStatusIcon, tint);
+            }
         }
-        statusLabel.setTextColor(t.fgSub);
-        statusLabel.setTypeface(t.bodyTypeface);
-        statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f * t.fontScale);
+    }
+
+    private void applyCardChrome(NativeTheme t) {
+        SkinRules rules = t.tokens.rules;
+        boolean goucheng = rules.isHardEdge();
+        if (missingMode && !userThumbMode) {
+            int strokePx = t.borderPx(1f);
+            cardBg.setColor(0);
+            cardBg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(6f)));
+            cardBg.setStroke(strokePx, goucheng ? t.fg : t.tokens.border, t.dpF(3f), t.dpF(3f));
+            setPadding(strokePx, strokePx, strokePx, strokePx);
+            statusBox.setPadding(t.dp(7), t.dp(3), t.dp(7), t.dp(3));
+            applyStatusTextStyle(t);
+            return;
+        }
+        float cornerDp = userThumbMode ? rules.cornerOrZeroDp(13f) : rules.cornerOrZeroDp(10f);
+        int strokePx = t.borderPx(goucheng ? 1.5f : 1f);
+        int strokeCol = goucheng ? t.fg : t.tokens.border;
+        int fill = (!userThumbMode && hasLoadedBitmap) ? INLINE_BG : t.tokens.bg3;
+        cardBg.setColor(fill);
+        cardBg.setCornerRadius(t.dpF(cornerDp));
+        cardBg.setStroke(strokePx, strokeCol);
+        setPadding(strokePx, strokePx, strokePx, strokePx);
+        statusBox.setPadding(t.dp(16), t.dp(12), t.dp(16), t.dp(12));
+        applyStatusTextStyle(t);
+    }
+
+    private void applyStatusTextStyle(NativeTheme t) {
+        if (missingMode && !userThumbMode) {
+            statusLabel.setTextColor(t.fgMuted);
+            statusLabel.setTypeface(t.monoTypeface);
+            statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(11.5f));
+        } else {
+            statusLabel.setTextColor(t.fgSub);
+            statusLabel.setTypeface(t.uiTypeface);
+            statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(12.5f));
+        }
+        statusLabel.setIncludeFontPadding(false);
+    }
+
+    public void setUserThumbOptions(boolean userThumb, boolean compact) {
+        if (this.userThumbMode == userThumb && this.compactUserImages == compact) return;
+        this.userThumbMode = userThumb;
+        this.compactUserImages = compact;
+        imageView.setScaleType(userThumb ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+        ViewGroup.LayoutParams lp = getLayoutParams();
+        if (lp instanceof FrameLayout.LayoutParams flp && theme != null) {
+            if (userThumb) {
+                int sz = theme.dp(userThumbSizeDp(compact));
+                flp.width = sz;
+                flp.height = sz;
+                flp.gravity = Gravity.END;
+                flp.setMargins(theme.dp(14), theme.dp(3), theme.dp(14), theme.dp(4));
+            } else {
+                flp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                flp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                flp.gravity = Gravity.START;
+                flp.setMargins(theme.dp(13), theme.dp(8), theme.dp(13), theme.dp(8));
+            }
+            setLayoutParams(flp);
+        }
+        if (theme != null) applyTheme(theme);
+        super.requestLayout();
     }
 
     public long beginBind(ImageBlock block, NativeTheme t) {
@@ -109,7 +199,6 @@ public final class ImageBlockView extends FrameLayout {
     }
 
     public long beginBind(ImageBlock block, NativeTheme t, Bitmap preloaded) {
-        applyTheme(t);
         long gen = ++bindGen;
         boolean wasMissingMode = this.missingMode;
         int prevW = this.aspectW;
@@ -130,6 +219,11 @@ public final class ImageBlockView extends FrameLayout {
         this.aspectW = nextW;
         this.aspectH = nextH;
         this.missingMode = nextMissing;
+        this.hasLoadedBitmap = hasPreloaded || (sameSourceKey && imageView.getDrawable() != null);
+        applyTheme(t);
+        if (wasMissingMode != nextMissing || this.theme == t) {
+            applyCardChrome(t);
+        }
 
         boolean nextStatusVisible = nextMissing
             || (!hasPreloaded && (!sameSourceKey || imageView.getDrawable() == null));
@@ -141,22 +235,31 @@ public final class ImageBlockView extends FrameLayout {
                 boundSourceKey = "";
                 clearImageDrawable();
                 setVisibilityIfChanged(imageView, View.GONE);
-                setVisibilityIfChanged(statusLabel, View.VISIBLE);
+                setVisibilityIfChanged(statusBox, View.VISIBLE);
+                setVisibilityIfChanged(statusIcon, userThumbMode ? View.VISIBLE : View.GONE);
                 String label = block.path().isEmpty() ? block.url() : block.path();
-                setStatusTextIfChanged(NativeTheme.f("本机读不到图片：{0}", label.isEmpty() ? block.alt() : label));
+                String shown = label.isEmpty() ? block.alt() : label;
+                missingToastText = NativeTheme.f("本机读不到图片：{0}", shown);
+                if (userThumbMode) setStatusIconIfChanged("ic_warn", t.warnColor);
+                setStatusTextIfChanged(userThumbMode ? missingToastText : shown);
+                updateMissingClick(true);
             } else if (hasPreloaded) {
                 boundSourceKey = nextSourceKey;
-                setVisibilityIfChanged(statusLabel, View.GONE);
+                updateMissingClick(false);
+                setVisibilityIfChanged(statusBox, View.GONE);
                 setVisibilityIfChanged(imageView, View.VISIBLE);
                 setImageBitmapIfChanged(preloaded);
             } else {
+                updateMissingClick(false);
                 if (!sameSourceKey || imageView.getDrawable() == null) {
                     clearImageDrawable();
                     setVisibilityIfChanged(imageView, View.VISIBLE);
-                    setVisibilityIfChanged(statusLabel, View.VISIBLE);
+                    setVisibilityIfChanged(statusBox, View.VISIBLE);
+                    setVisibilityIfChanged(statusIcon, View.VISIBLE);
+                    setStatusIconIfChanged("ic_tool_img", t.fgMuted);
                     setStatusTextIfChanged(NativeTheme.t("加载图片中…"));
                 } else {
-                    setVisibilityIfChanged(statusLabel, View.GONE);
+                    setVisibilityIfChanged(statusBox, View.GONE);
                     setVisibilityIfChanged(imageView, View.VISIBLE);
                 }
                 boundSourceKey = nextSourceKey;
@@ -171,6 +274,20 @@ public final class ImageBlockView extends FrameLayout {
         return gen;
     }
 
+    private void updateMissingClick(boolean enableMissingToast) {
+        if (enableMissingToast) {
+            statusBox.setClickable(true);
+            statusBox.setOnClickListener(v -> {
+                if (missingMode && !missingToastText.isEmpty()) {
+                    Toast.makeText(getContext(), missingToastText, Toast.LENGTH_SHORT).show();
+                }
+            });
+        } else {
+            statusBox.setClickable(false);
+            statusBox.setOnClickListener(null);
+        }
+    }
+
     public void deliverBitmap(long gen, Bitmap bmp) {
         if (gen != bindGen) return;
         if (bmp == null || bmp.isRecycled()) {
@@ -183,10 +300,12 @@ public final class ImageBlockView extends FrameLayout {
             aspectH = bmp.getHeight();
             super.requestLayout();
         }
+        hasLoadedBitmap = true;
+        if (theme != null) applyCardChrome(theme);
         boolean suppress = !needRelayout && isLaidOut();
         if (suppress) suppressChildRelayout = true;
         try {
-            setVisibilityIfChanged(statusLabel, View.GONE);
+            setVisibilityIfChanged(statusBox, View.GONE);
             setVisibilityIfChanged(imageView, View.VISIBLE);
             setImageBitmapIfChanged(bmp);
         } finally {
@@ -198,11 +317,18 @@ public final class ImageBlockView extends FrameLayout {
         if (gen != bindGen) return;
         boundSourceKey = "";
         missingMode = true;
+        hasLoadedBitmap = false;
         clearImageDrawable();
+        if (theme != null) applyCardChrome(theme);
         setVisibilityIfChanged(imageView, View.GONE);
-        setVisibilityIfChanged(statusLabel, View.VISIBLE);
-        setStatusTextIfChanged(NativeTheme.f("图片加载失败：{0}",
-            (reason == null || reason.isEmpty()) ? NativeTheme.t("未知原因") : reason));
+        setVisibilityIfChanged(statusBox, View.VISIBLE);
+        setVisibilityIfChanged(statusIcon, userThumbMode ? View.VISIBLE : View.GONE);
+        if (userThumbMode) setStatusIconIfChanged("ic_warn", theme.errColor);
+        String msg = NativeTheme.f("图片加载失败：{0}",
+            (reason == null || reason.isEmpty()) ? NativeTheme.t("未知原因") : reason);
+        missingToastText = msg;
+        setStatusTextIfChanged(msg);
+        updateMissingClick(true);
         super.requestLayout();
     }
 
@@ -234,26 +360,61 @@ public final class ImageBlockView extends FrameLayout {
         }
     }
 
+    private void setStatusIconIfChanged(String iconName, int tint) {
+        if (!iconName.equals(lastStatusIcon) || lastStatusIconTint != tint) {
+            lastStatusIcon = iconName;
+            lastStatusIconTint = tint;
+            ThemeIcons.applyTo(statusIcon, iconName, tint);
+        }
+    }
+
     public int targetWidthPx() {
-        int maxW = Math.min(getResources().getDisplayMetrics().widthPixels - theme.dp(28), theme.dp(460));
+        if (userThumbMode && theme != null) {
+            return Math.max(1, theme.dp(userThumbSizeDp(compactUserImages)));
+        }
+        int maxW = Math.min(getResources().getDisplayMetrics().widthPixels - theme.dp(26), theme.dp(460));
         return Math.max(theme.dp(180), maxW);
     }
 
     public int targetHeightPx() {
-        return theme.dp(340);
+        if (userThumbMode && theme != null) {
+            return Math.max(1, theme.dp(userThumbSizeDp(compactUserImages)));
+        }
+        return theme.dp(460);
     }
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (userThumbMode && theme != null) {
+            int thumbPx = Math.max(1, theme.dp(userThumbSizeDp(compactUserImages)));
+            super.onMeasure(
+                MeasureSpec.makeMeasureSpec(thumbPx, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(thumbPx, MeasureSpec.EXACTLY)
+            );
+            return;
+        }
         int availW = MeasureSpec.getSize(widthMeasureSpec);
         if (availW <= 0) availW = targetWidthPx();
         int maxW = Math.min(availW, theme.dp(460));
-        int maxH = theme.dp(340);
+        int maxH = theme.dp(460);
+        if (missingMode) {
+            int padH = getPaddingLeft() + getPaddingRight();
+            int padV = getPaddingTop() + getPaddingBottom();
+            statusBox.measure(
+                MeasureSpec.makeMeasureSpec(Math.max(1, maxW - padH), MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            );
+            int pillW = Math.min(maxW, statusBox.getMeasuredWidth() + padH);
+            int pillH = Math.max(theme.dp(24), statusBox.getMeasuredHeight() + padV);
+            super.onMeasure(
+                MeasureSpec.makeMeasureSpec(pillW, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(pillH, MeasureSpec.EXACTLY)
+            );
+            return;
+        }
         int outW = maxW;
         int outH;
-        if (missingMode) {
-            outH = theme.dp(56);
-        } else if (aspectW > 0 && aspectH > 0) {
+        if (aspectW > 0 && aspectH > 0) {
             float ratio = (float) aspectH / (float) aspectW;
             outH = Math.round(maxW * ratio);
             if (outH > maxH) {
@@ -262,8 +423,7 @@ public final class ImageBlockView extends FrameLayout {
             }
             outH = Math.max(theme.dp(64), outH);
         } else {
-            // 未知尺寸先用稳态 16:9 占位，尽量减少高度跳变
-            outH = Math.min(maxH, Math.round(maxW * 0.56f));
+            outH = Math.max(theme.dp(96), Math.min(maxH, Math.round(maxW * 0.56f)));
         }
         int ws = MeasureSpec.makeMeasureSpec(outW, MeasureSpec.EXACTLY);
         int hs = MeasureSpec.makeMeasureSpec(outH, MeasureSpec.EXACTLY);

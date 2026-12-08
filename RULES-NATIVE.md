@@ -15,7 +15,7 @@
 |---|---|---|---|---|
 | `ui/model/` | 不可变 `record` + 纯 Java `MiniJson` 解码器 | **无** | `android.*`、`org.json.*`、`ui/*` 其他包 | ≤ 300 行 |
 | `ui/store/` | 单向 `Store<S>`、Selector、主线程派发器 | `ui/model` | 任何 `View`/`ViewHolder`/`Activity` | ≤ 250 行 |
-| `ui/theme/` | 6 套护眼主题 token、`.ttf`/`.otf` 字体缓存 | `ui/model`、`NativeHostBridge` | `ui/chat/*`、`ui/net/*` | ≤ 300 行 |
+| `ui/theme/` | 5 套皮肤（深浅 10 套主题）token、`.ttf`/`.otf` 字体缓存 | `ui/model`、`NativeHostBridge` | `ui/chat/*`、`ui/net/*` | ≤ 300 行 |
 | `ui/net/` | `GwClient`、SSE 与自动重刷桥接 | `ui/model`、`ui/store`、`NativeHostBridge` | 任何 `View`/`ui/chat/*` | ≤ 450 行 |
 | `ui/widgets/` | 纯展示自绘基础控件（含 `BlockShellFrame`） | `ui/model`、`ui/theme` | `ui/chat/*`、`ui/net/*`、`ui/store/*` | ≤ 550 行 |
 | `ui/chat/contract/` | 公共接口（`BlockBinder`、`ImageFetcher` 等） | `ui/model` | 任何具体实现包 | ≤ 200 行 |

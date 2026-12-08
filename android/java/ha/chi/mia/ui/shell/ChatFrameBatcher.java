@@ -112,10 +112,37 @@ public final class ChatFrameBatcher {
                     }
                     boolean live = "run_start".equals(rl.kind());
                     cur = cur.withDocument(cur.toDocument(), live);
-                    if (!live && cur.contextUsage().compacting()) {
-                        cur = cur.withContextUsage(cur.contextUsage().withCompacting(false));
+                    if (live) {
+                        cur = cur.withTurnStats(0L, 0);
+                    } else {
+                        if (rl.contextTokens() > 0 || rl.contextWindow() > 0) {
+                            cur = cur.withContextUsage(cur.contextUsage().withUsageEvent(rl.contextTokens(), rl.contextWindow()));
+                        } else if (cur.contextUsage().compacting()) {
+                            cur = cur.withContextUsage(cur.contextUsage().withCompacting(false));
+                        }
+                        if (rl.durationMs() > 0L || rl.outputTokens() > 0) {
+                            cur = cur.withTurnStats(
+                                rl.durationMs() > 0L ? rl.durationMs() : -1L,
+                                rl.outputTokens() > 0 ? rl.outputTokens() : -1);
+                        }
+                        if (!cur.sessionId().isEmpty()) flags[1] = true;
                     }
-                    if (!live && !cur.sessionId().isEmpty()) flags[1] = true;
+                } else if (ev instanceof NativeStreamEvent.RunTokens rt) {
+                    if (rt.out() > 0) {
+                        cur = cur.withTurnStats(-1L, rt.out());
+                    }
+                } else if (ev instanceof NativeStreamEvent.AgEvent ag) {
+                    if ("done".equals(ag.k())) {
+                        cur = cur.withDocument(
+                            BlockReducer.applyEvent(cur.toDocument(), ag, cur.droppedFromBottom()),
+                            cur.liveStreaming());
+                    }
+                    if (!cur.sessionId().isEmpty()) flags[1] = true;
+                } else if (ev instanceof NativeStreamEvent.SubDoneEvent sub) {
+                    cur = cur.withDocument(
+                        BlockReducer.applyEvent(cur.toDocument(), sub, cur.droppedFromBottom()),
+                        cur.liveStreaming());
+                    if (!cur.sessionId().isEmpty()) flags[1] = true;
                 } else if (ev instanceof NativeStreamEvent.Usage u) {
                     cur = cur.withContextUsage(cur.contextUsage().withUsageEvent(u.contextTokens(), u.contextWindow()));
                 } else if (ev instanceof NativeStreamEvent.Compacted c) {
@@ -143,7 +170,8 @@ public final class ChatFrameBatcher {
         return new ChatState(s.viewGen(), sid, s.title(), s.cwd(), s.schemaEpoch(), s.blocks(), s.pages(),
             s.toolResults(), s.oldestCursor(), s.hasMoreOlder(), s.loadingInitial(), s.loadingOlder(),
             s.liveStreaming(), s.sseConnected(), s.error(), s.expandedToolIds(),
-            s.blocksSeq(), s.prependSeq(), s.droppedFromBottom(), s.contextUsage());
+            s.blocksSeq(), s.prependSeq(), s.droppedFromBottom(), s.contextUsage(),
+            s.lastRunDurationMs(), s.lastRunOutputTokens());
     }
 
     private static final class DefaultFrameScheduler implements FrameScheduler {

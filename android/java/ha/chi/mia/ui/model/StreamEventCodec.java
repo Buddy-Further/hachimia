@@ -61,12 +61,23 @@ public final class StreamEventCodec {
                 BlockCodec.decodeStrList(MiniJson.asArr(m.get("ids")))
             );
             case "session_gone" -> new NativeStreamEvent.SessionGone(MiniJson.str(m, "id", ""));
-            case "run_start", "run_end" -> new NativeStreamEvent.RunLifecycle(
-                type,
-                MiniJson.str(m, "sessionId", ""),
-                MiniJson.str(m, "runId", ""),
-                MiniJson.bool(m, "aborted", false)
-            );
+            case "run_start", "run_end" -> {
+                Map<String, Object> u = MiniJson.asObj(m.get("usage"));
+                int ctxTok = MiniJson.numInt(m, "contextTokens",
+                    MiniJson.numInt(u, "context_tokens", MiniJson.numInt(u, "contextTokens", -1)));
+                int ctxWin = Math.max(0, MiniJson.numInt(m, "contextWindow",
+                    MiniJson.numInt(u, "contextWindow", 0)));
+                int outTok = Math.max(0, MiniJson.numInt(m, "outputTokens",
+                    MiniJson.numInt(u, "output_tokens", MiniJson.numInt(u, "outputTokens", 0))));
+                long durMs = Math.max(0L, MiniJson.numLong(m, "durationMs", 0L));
+                yield new NativeStreamEvent.RunLifecycle(
+                    type,
+                    MiniJson.str(m, "sessionId", ""),
+                    MiniJson.str(m, "runId", ""),
+                    MiniJson.bool(m, "aborted", false),
+                    durMs, ctxTok, ctxWin, outTok
+                );
+            }
             case "state" -> new NativeStreamEvent.StateSnapshot(LiveStatusCodec.decodeSnapshotObj(m));
             case "tasks" -> new NativeStreamEvent.TasksUpdate(
                 MiniJson.str(m, "sessionId", ""),
@@ -98,6 +109,48 @@ public final class StreamEventCodec {
                 MiniJson.str(m, "sessionId", ""),
                 MiniJson.str(m, "runId", "")
             );
+            case "quota" -> new NativeStreamEvent.QuotaSignal();
+            case "billing" -> new NativeStreamEvent.BillingSignal();
+            case "run_tokens" -> new NativeStreamEvent.RunTokens(
+                MiniJson.str(m, "sessionId", ""),
+                MiniJson.str(m, "runId", ""),
+                MiniJson.numInt(m, "out", MiniJson.numInt(m, "outputTokens", 0))
+            );
+            case "ag" -> new NativeStreamEvent.AgEvent(
+                MiniJson.str(m, "k", ""),
+                MiniJson.str(m, "sessionId", ""),
+                MiniJson.str(m, "id", ""),
+                MiniJson.str(m, "name", ""),
+                MiniJson.str(m, "by", ""),
+                MiniJson.str(m, "status", ""),
+                MiniJson.str(m, "why", ""),
+                MiniJson.str(m, "file", ""),
+                MiniJson.numLong(m, "at", 0L)
+            );
+            case "sub_done", "bg_done" -> {
+                String rawSt = MiniJson.str(m, "status", "");
+                boolean ok = m.containsKey("ok")
+                    ? MiniJson.bool(m, "ok", true)
+                    : !("error".equals(rawSt) || "failed".equals(rawSt)
+                        || "stopped".equals(rawSt) || "cancelled".equals(rawSt) || "canceled".equals(rawSt));
+                String normSt = switch (rawSt) {
+                    case "completed", "done" -> "done";
+                    case "cancelled", "canceled" -> "cancelled";
+                    case "stopped" -> "stopped";
+                    case "error", "failed" -> "error";
+                    case "" -> ok ? "done" : "error";
+                    default -> rawSt;
+                };
+                yield new NativeStreamEvent.SubDoneEvent(
+                    MiniJson.str(m, "sessionId", ""),
+                    MiniJson.str(m, "id", ""),
+                    MiniJson.str(m, "toolId", MiniJson.str(m, "parent", "")),
+                    normSt,
+                    ok,
+                    MiniJson.str(m, "summary", ""),
+                    MiniJson.str(m, "error", "")
+                );
+            }
             default -> new NativeStreamEvent.Heartbeat(type);
         };
     }

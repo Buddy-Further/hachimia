@@ -282,6 +282,8 @@ export function reconcileFinishedSubagents({
       sessionId,
       k: "done",
       id: rec.id,
+      name: rec.name || "agent",
+      by: rec.by || "main",
       status: "done",
       why,
       ...(reportFile ? { file: reportFile } : {}),

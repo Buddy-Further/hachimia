@@ -6,7 +6,9 @@ import android.text.PrecomputedText;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.SpannedString;
+import android.text.TextPaint;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.MetricAffectingSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StrikethroughSpan;
 import android.text.style.StyleSpan;
@@ -109,6 +111,24 @@ public final class RichTextFormatter {
         new LruCacheMap<>(MAX_PRECOMPUTED_ENTRIES);
     private static final AtomicReferenceArray<Object> METRICS_PARAMS = new AtomicReferenceArray<>(STYLE_COUNT);
 
+    private static final class MonoTypefaceSpan extends MetricAffectingSpan {
+        private final Typeface tf;
+
+        MonoTypefaceSpan(Typeface tf) {
+            this.tf = tf;
+        }
+
+        @Override
+        public void updateDrawState(TextPaint ds) {
+            if (tf != null) ds.setTypeface(tf);
+        }
+
+        @Override
+        public void updateMeasureState(TextPaint ds) {
+            if (tf != null) ds.setTypeface(tf);
+        }
+    }
+
     private RichTextFormatter() {}
 
     public static boolean shouldCache(String raw, List<InlineSpan> spans) {
@@ -157,12 +177,14 @@ public final class RichTextFormatter {
 
     public static Built format(String raw, List<InlineSpan> spans, NativeTheme theme) {
         String s = raw == null ? "" : raw;
-        if (spans == null || spans.isEmpty() || s.isEmpty()) {
+        boolean hasSpans = spans != null && !spans.isEmpty();
+        boolean hasParaBreak = !s.isEmpty() && s.indexOf("\n\n") >= 0;
+        if (s.isEmpty() || (!hasSpans && !hasParaBreak)) {
             return new Built(s, EMPTY_RANGES, List.of());
         }
         boolean cacheable = shouldCache(s, spans);
         FormatKey key = cacheable
-            ? new FormatKey(s, spans, theme.inlineCodeFg, theme.accent, theme.fg)
+            ? new FormatKey(s, spans, theme.inlineCodeFg, theme.tokens.toolColor, theme.fg)
             : null;
         if (key != null) {
             synchronized (CACHE_LOCK) {
@@ -176,7 +198,7 @@ public final class RichTextFormatter {
         List<Integer> codeList = null;
         List<InlineSpan> links = null;
 
-        for (InlineSpan sp : spans) {
+        if (hasSpans) for (InlineSpan sp : spans) {
             int st = Math.max(0, Math.min(len, sp.start()));
             int en = Math.max(st, Math.min(len, sp.end()));
             if (en <= st) continue;
@@ -186,15 +208,18 @@ public final class RichTextFormatter {
                 case "bold_italic" -> sb.setSpan(new StyleSpan(Typeface.BOLD_ITALIC), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 case "strike" -> sb.setSpan(new StrikethroughSpan(), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 case "code" -> {
-                    sb.setSpan(new TypefaceSpan("monospace"), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    sb.setSpan(new RelativeSizeSpan(0.90f), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    sb.setSpan(
+                        theme.monoTypeface != null ? new MonoTypefaceSpan(theme.monoTypeface) : new TypefaceSpan("monospace"),
+                        st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    );
+                    sb.setSpan(new RelativeSizeSpan(0.86f), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                     sb.setSpan(new ForegroundColorSpan(theme.inlineCodeFg), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                     if (codeList == null) codeList = new ArrayList<>(8);
                     codeList.add(st);
                     codeList.add(en);
                 }
                 case "link" -> {
-                    sb.setSpan(new ForegroundColorSpan(theme.accent), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    sb.setSpan(new ForegroundColorSpan(theme.tokens.toolColor), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                     if (links == null) links = new ArrayList<>(4);
                     links.add(new InlineSpan(st, en, "link", sp.arg()));
                 }
@@ -211,6 +236,13 @@ public final class RichTextFormatter {
                     sb.setSpan(new RelativeSizeSpan(0.75f), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 default -> { /* 未知行内 span 静默忽略，保正文可读 */ }
+            }
+        }
+
+        if (hasParaBreak) {
+            // 压缩 MsgProseBlock 段落间空行至 Web p { margin-bottom: 10px } 视觉高度，不改动文本偏移与选区索引
+            for (int pos = s.indexOf("\n\n"); pos >= 0 && pos + 2 <= len; pos = s.indexOf("\n\n", pos + 2)) {
+                sb.setSpan(new RelativeSizeSpan(0.38f), pos + 1, pos + 2, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
 

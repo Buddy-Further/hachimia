@@ -37,7 +37,7 @@ import {
   createAcpClient, killAcpChild, poolKey, withAgySettingsLock,
 } from "./acp-client.mjs";
 import {
-  acpTextOf, acpToGuardInput, acpToolGroups, captureSubagentSenders, classifyAcpTool, emitToolResult, extractAcpUsage,
+  acpTextOf, acpToGuardInput, acpToolGroups, appendAgMarkSegment, captureSubagentSenders, classifyAcpTool, emitToolResult, ensureTurnSegments, extractAcpUsage,
   isAcpAllowAlwaysOpt, isAcpCanceledToolOutput, isAcpHumanTool, isAcpRejectOpt, isAcpToolAllowed, isAcpToolDisallowed,
   mapAcpModeToUi, mapUiModeToAcp, mergeToolOutput, pickAcpAllowOption, resolveAcpToolName,
   shouldOpenIdleBurst, translateAcpUpdate,
@@ -62,7 +62,7 @@ export {
   getAcpPoolBg, getAcpIdleRuns, onAcpIdleSettled, hasAcpIdleBurst, abortAcpIdleBurst, setAcpPoolPermMode, stopAcpBgTask, closeAllAcpClients,
   encodeProjectDir, acpSessionFile, acpTextOf, mergeToolOutput, pickAcpAllowOption,
   isSubagentTranscriptIdle, discoverSubagentBindings, readKnownToolIds, createAcpClient,
-  classifyAcpTool, resolveAcpToolName, isAcpCanceledToolOutput, translateAcpUpdate,
+  classifyAcpTool, resolveAcpToolName, isAcpCanceledToolOutput, translateAcpUpdate, ensureTurnSegments, appendAgMarkSegment,
   persistAcpAssistantOnly, persistAcpUserTurn, persistAcpTurn,
   withAgySettingsLock, acpPoolSessionForPid, isAcpToolDisallowed, isAcpToolAllowed, acpToGuardInput, poolKey,
 };
@@ -130,6 +130,7 @@ export async function runAcpTurn({
     text: "",
     thinking: "",
     tools: new Map(),
+    segments: [],
     knownToolIds: sessionId ? readKnownToolIds(cwd, sessionId) : new Set(),
     usage: null,
     promptSent: false,
@@ -199,7 +200,9 @@ export async function runAcpTurn({
             if (cwd && (activeSessionId || state.sessionId)) {
               try { rf = acpAgentDone(cwd, activeSessionId || state.sessionId, { id: rec.id, dir: state.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: agSt, why, report: "" }); } catch {}
             }
-            emit({ type: "ag", k: "done", id: rec.id, status: agSt, why, ...(rf ? { file: rf } : {}), at: Date.now() });
+            const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "workflow", by: rec.by || "main", status: agSt, why, ...(rf ? { file: rf } : {}), at: Date.now() };
+            appendAgMarkSegment(state, agEv);
+            emit(agEv);
           }
         }
       };
@@ -223,7 +226,9 @@ export async function runAcpTurn({
               if (cwd && (activeSessionId || state.sessionId)) {
                 try { rf = acpAgentDone(cwd, activeSessionId || state.sessionId, { id: rec.id, dir: state.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: "done", why: "已完成", report: "" }); } catch {}
               }
-              emit({ type: "ag", k: "done", id: rec.id, status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() });
+              const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "workflow", by: rec.by || "main", status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() };
+              appendAgMarkSegment(state, agEv);
+              emit(agEv);
             }
           }
           changed = true;
@@ -243,7 +248,9 @@ export async function runAcpTurn({
             if (cwd && (activeSessionId || state.sessionId)) {
               try { rf = acpAgentDone(cwd, activeSessionId || state.sessionId, { id: rec.id, dir: state.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: "done", why: "已完成", report: "" }); } catch {}
             }
-            emit({ type: "ag", k: "done", id: rec.id, status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() });
+            const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "workflow", by: rec.by || "main", status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() };
+            appendAgMarkSegment(state, agEv);
+            emit(agEv);
           }
         }
       };
@@ -500,7 +507,9 @@ export async function runAcpTurn({
           });
         } catch {}
       }
-      emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已停止", ...(rf ? { file: rf } : {}), at: Date.now() });
+      const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "agent", by: rec.by || "main", status: "stopped", why: "已停止", ...(rf ? { file: rf } : {}), at: Date.now() };
+      appendAgMarkSegment(state, agEv);
+      emit(agEv);
     };
     const clearToolBgRef = (rm) => {
       const t = rm?.toolId ? state.tools.get(rm.toolId) : null;
@@ -597,6 +606,8 @@ export async function runAcpTurn({
       state.knownToolIds.add(tool.id);
     }
     const isCompactCmd = /^\/compact(?:\s|$)/i.test(String(prompt || "").trim());
+    const intDurMs = Date.now() - t0;
+    const isInterrupted = !run?.retired;
     if (run?.auto === "bg") {
       persistAcpAssistantOnly({
         cwd,
@@ -604,8 +615,11 @@ export async function runAcpTurn({
         assistantText: state.text,
         thinking: state.thinking,
         tools: [...state.tools.values()],
+        segments: state.segments,
         model: model || sessModels?.currentModelId || "antigravity",
         usage: state.usage,
+        durationMs: intDurMs,
+        interrupted: isInterrupted,
       });
     } else if (!isCompactCmd || state.text || state.tools.size) {
       persistAcpTurn({
@@ -615,9 +629,12 @@ export async function runAcpTurn({
         assistantText: state.text,
         thinking: state.thinking,
         tools: [...state.tools.values()],
+        segments: state.segments,
         model: model || sessModels?.currentModelId || "antigravity",
         usage: state.usage,
+        durationMs: intDurMs,
         existingUserUuid: state.persistedUserUuid || null,
+        interrupted: isInterrupted,
       });
     }
   };
@@ -960,7 +977,7 @@ export async function runAcpTurn({
     state.isCompact = isCompactCmd;
     state.promptSent = true;
     state.sawCompacted = false;
-    state.text = ""; state.thinking = ""; state.tools.clear();
+    state.text = ""; state.thinking = ""; state.tools.clear(); state.segments = [];
     // 首轮 / 普通回合在发出 session/prompt 前就先把用户行落盘，让新会话立刻出现在侧栏与 /api/sessions；
     // timestamp 确保 >= run.startedAt，使进行中重开该会话时 excludeFrom 过滤掉此行、与 live SSE 不重画。
     if (activeSessionId && !isCompactCmd && !isBgWake) {
@@ -1201,7 +1218,7 @@ export async function runAcpTurn({
         agentDirs: state.acpAgentDirs,
         reportedConvs: state.reportedAgentConvs,
         runId: run?.id || null,
-        emitAg: emit,
+        emitAg: (agEv) => { appendAgMarkSegment(state, agEv); emit(agEv); },
         brainDir,
         now,
       })) {
@@ -1407,6 +1424,7 @@ export async function runAcpTurn({
     // 后台命令补唤醒（auto="bg"）与空闲推送对齐，只落盘助手回复与工具记录、不写合成用户气泡
     if (!turnPersisted) {
       turnPersisted = true;
+      const wasInterrupted = turnCancelled && !run?.retired;
       if (isBgWake) {
         persistAcpAssistantOnly({
           cwd,
@@ -1414,8 +1432,11 @@ export async function runAcpTurn({
           assistantText: state.text,
           thinking: state.thinking,
           tools: [...state.tools.values()],
+          segments: state.segments,
           model: activeModel,
           usage: state.usage,
+          durationMs,
+          interrupted: wasInterrupted,
         });
       } else if (!isCompactCmd || state.text || state.tools.size) {
         persistAcpTurn({
@@ -1425,9 +1446,12 @@ export async function runAcpTurn({
           assistantText: state.text,
           thinking: state.thinking,
           tools: [...state.tools.values()],
+          segments: state.segments,
           model: activeModel,
           usage: state.usage,
+          durationMs,
           existingUserUuid: state.persistedUserUuid || null,
+          interrupted: wasInterrupted,
         });
       } else if (compactConfirmed && state.usage?.context_tokens > 0) {
         // C7：只有确认压缩已生效时才记“已压缩”摘要；未确认时不写这条，免得会话历史里留假记录。
@@ -1440,8 +1464,11 @@ export async function runAcpTurn({
             : `上下文已压缩（摘要约 ${state.usage.context_tokens.toLocaleString()} tokens）`,
           thinking: "",
           tools: [],
+          segments: [],
           model: activeModel,
           usage: state.usage,
+          durationMs,
+          compactNotice: true,
         });
       }
     }

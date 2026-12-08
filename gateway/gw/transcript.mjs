@@ -73,7 +73,17 @@ export function transcriptItems(ev) {
   } else if (ev.type === "assistant") {
     // 接口报错落成的合成记录（isApiErrorMessage）：不是模型说的话，别混进正常回复里（OBS-005）
     const apiErr = ev.isApiErrorMessage === true;
-    for (const c of blocksOf(ev.message?.content)) {
+    const durMs = Number(ev.durationMs ?? ev.message?.durationMs);
+    const hasDur = Number.isFinite(durMs) && durMs > 0;
+    const isInterrupted = ev.interrupted === true;
+    const cBlocks = blocksOf(ev.message?.content);
+    if (!apiErr && !isInterrupted && (ev.isCompactNotice === true || (cBlocks.length === 1 && cBlocks[0].type === "text" && typeof cBlocks[0].text === "string" && /^\u4e0a\u4e0b\u6587\u5df2\u538b\u7f29[\uff1a\uff08]/.test(cBlocks[0].text.trim())))) {
+      const cmpTxt = String(cBlocks[0]?.text || "").trim();
+      if (cmpTxt) out.push({ role: "note", compact: true, text: cmpTxt, uuid: ev.uuid || null });
+      return out;
+    }
+    let emitted = 0;
+    for (const c of cBlocks) {
       if (apiErr) {
         if (c.type === "text" && typeof c.text === "string" && c.text) out.push({ role: "note", text: (tr(LAST_LANG, tz("接口报错，不是正常回复：")) + "\n" + c.text).slice(0, 4000) });
         continue;
@@ -82,10 +92,21 @@ export function transcriptItems(ev) {
         // 单条正文不设上限：重开大会话时整段 renderMd 会把界面卡死（195-Q.10）。留一个很大的顶，超出的标出来
         const over = c.text.length > MAX_ASSISTANT_TEXT;
         const text = over ? c.text.slice(0, MAX_ASSISTANT_TEXT) + "\n\n" + tr(LAST_LANG, tz("（正文太长，只显示前 {n} 字）", { n: MAX_ASSISTANT_TEXT })) : c.text;
-        out.push({ role: "assistant", text, uuid: ev.uuid || null, ...(over ? { truncated: true } : {}) });   // uuid：书签落点
+        out.push({ role: "assistant", text, uuid: ev.uuid || null, ...(over ? { truncated: true } : {}), ...(hasDur ? { durationMs: durMs } : {}), ...(isInterrupted ? { interrupted: true } : {}) });   // uuid：书签落点
+        emitted++;
       }
-      else if (c.type === "thinking" && typeof c.thinking === "string" && c.thinking) out.push({ role: "thinking", text: c.thinking.slice(0, 60000) });
-      else if (c.type === "tool_use" && c.id && c.name) out.push({ role: "tool_use", id: c.id, name: c.name, input: clipInput(c.input) });
+      else if (c.type === "thinking" && typeof c.thinking === "string" && c.thinking) { out.push({ role: "thinking", text: c.thinking.slice(0, 60000), ...(hasDur ? { durationMs: durMs } : {}), ...(isInterrupted ? { interrupted: true } : {}) }); emitted++; }
+      else if (c.type === "tool_use" && c.id && c.name) { out.push({ role: "tool_use", id: c.id, name: c.name, input: clipInput(c.input), ...(hasDur ? { durationMs: durMs } : {}), ...(isInterrupted ? { interrupted: true } : {}) }); emitted++; }
+      else if (c.type === "ag_mark" && (c.name || c.text)) {
+        const nm = String(c.name || "agent");
+        const st = String(c.status || "done");
+        const txt = String(c.text || `← ${nm} ${st === "error" || st === "failed" ? "失败" : st === "stopped" ? "已停止" : "完成"}`);
+        out.push({ role: "ag_mark", name: nm, status: st, text: txt, ...(hasDur ? { durationMs: durMs } : {}), ...(isInterrupted ? { interrupted: true } : {}) });
+        emitted++;
+      }
+    }
+    if (isInterrupted && emitted === 0) {
+      out.push({ role: "assistant", text: "", interrupted: true, uuid: ev.uuid || null, ...(hasDur ? { durationMs: durMs } : {}) });
     }
   }
   return out;
@@ -169,6 +190,78 @@ export async function latestContextTokens(file, { maxLine = 16 << 20 } = {}) {
       }
     }
     return null;
+  } finally {
+    await fh.close();
+  }
+}
+
+/** 读取末尾最终一条有效 assistant 记录的 durationMs 与 usage.output_tokens（用于会话切换后恢复底栏统计） */
+export async function latestTurnStats(file, { maxLine = 16 << 20 } = {}) {
+  const CH = 256 * 1024, MAX_SCAN = 12 * 1024 * 1024, MAX_LINE = maxLine;
+  const pickStats = (ev) => {
+    if (!ev || ev.isSidechain || ev.isMeta) return null;
+    if (ev.type === "assistant" && !ev.isApiErrorMessage && ev.message?.model !== "<synthetic>") {
+      const d = Number(ev.durationMs ?? ev.message?.durationMs);
+      const outTok = Number(ev.message?.usage?.output_tokens ?? ev.usage?.output_tokens);
+      return {
+        durationMs: Number.isFinite(d) && d > 0 ? Math.round(d) : 0,
+        outputTokens: Number.isFinite(outTok) && outTok > 0 ? Math.round(outTok) : 0,
+      };
+    }
+    return null;
+  };
+  let fh;
+  try { fh = await fs.promises.open(file, "r"); } catch { return { durationMs: 0, outputTokens: 0 }; }
+  try {
+    let pos = (await fh.stat()).size, scanned = 0;
+    let carry = [], carryLen = 0, carryOver = false;
+    while (pos > 0 && scanned < MAX_SCAN) {
+      const start = Math.max(0, pos - CH);
+      const chunk = Buffer.alloc(pos - start);
+      await fh.read(chunk, 0, chunk.length, start);
+      pos = start; scanned += chunk.length;
+      let end = chunk.length;
+      for (;;) {
+        const searchFrom = (carry.length || carryOver) ? end - 1 : end - 2;
+        const nl = searchFrom >= 0 ? chunk.lastIndexOf(10, searchFrom) : -1;
+        if (nl < 0) {
+          if (start > 0) {
+            if (!carryOver) {
+              carry.push(Buffer.from(chunk.subarray(0, end)));
+              carryLen += end;
+              if (carryLen > MAX_LINE) { carry = []; carryLen = 0; carryOver = true; }
+            }
+            break;
+          }
+          let line = "";
+          if (!carryOver && end + carryLen <= MAX_LINE) {
+            const parts = carry.length ? [chunk.subarray(0, end), ...carry.slice().reverse()] : [chunk.subarray(0, end)];
+            line = Buffer.concat(parts).toString("utf8").trim();
+          }
+          carry = []; carryLen = 0; carryOver = false;
+          if (line) {
+            let ev = null; try { ev = JSON.parse(line); } catch {}
+            const st = pickStats(ev);
+            if (st) return st;
+          }
+          break;
+        }
+        const seg = chunk.subarray(nl + 1, end);
+        let line = "";
+        if (!carryOver && seg.length + carryLen <= MAX_LINE) {
+          line = carry.length ? Buffer.concat([seg, ...carry.slice().reverse()]).toString("utf8").trim() : seg.toString("utf8").trim();
+        }
+        carry = []; carryLen = 0; carryOver = false;
+        if (line) {
+          let ev = null; try { ev = JSON.parse(line); } catch {}
+          const st = pickStats(ev);
+          if (st) return st;
+        }
+        end = nl;
+        if (end === 0) break;
+      }
+    }
+    return { durationMs: 0, outputTokens: 0 };
   } finally {
     await fh.close();
   }

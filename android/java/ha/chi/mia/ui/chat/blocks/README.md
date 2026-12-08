@@ -1,7 +1,7 @@
 # ui/chat/blocks 接手须知
 
 ## 1. 职责
-- 每类聊天 Block 的独立绑定器（单文件 ≤ 450 行）。
+- 每类聊天 Block 的独立绑定器（单文件 ≤ 450 行）：含 `MsgHeaderBinder`、`ParagraphBinder`、`UserBubbleClusterBinder`/`UserClusterHelper`、`UserImageGridBinder`、`ToolGroupBinder`、`AgMarkBinder` 等。
 
 ## 2. 禁碰项
 - 仅允许依赖 ui/model、ui/theme、ui/widgets、ui/chat/contract；严禁同级 Block 互相引用或依赖 core/net。

@@ -465,6 +465,7 @@ public class MainActivity extends Activity {
         super.onMultiWindowModeChanged(on, cfg);
         applyLandBars();
         FrameRate.apply(this);
+        if (p0Shell != null) p0Shell.onHostConfigChanged();
     }
     /** 壁纸主色（安卓 12+ 的动态取色，系统 system_accent1_500）；更早的系统没有，返回空串。
      *  按名字查资源：编译用的 SDK 不一定认得 android.R.color.system_accent1_500 这个常量 */

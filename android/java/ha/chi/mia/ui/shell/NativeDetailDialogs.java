@@ -2,18 +2,13 @@ package ha.chi.mia.ui.shell;
 
 import android.app.AlertDialog;
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -24,7 +19,7 @@ import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
 import java.util.List;
 import java.util.Locale;
@@ -32,97 +27,36 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * 原生只读详情弹窗与顶栏更多菜单集合（PopupWindow/AlertDialog 均零动画）。
+ * 原生只读详情弹窗集合（统一经 ThemeDialogHelper 实现 R3 零动画）。
  */
 final class NativeDetailDialogs {
     private NativeDetailDialogs() {}
 
-    static void showChatMoreMenu(
-        Context ctx,
-        NativeTheme theme,
+    static void showContextUsagePopover(
         View anchor,
-        Runnable onOpenAppearance,
-        Runnable onOpenContextUsage,
-        Runnable onOpenSessionInfo,
-        Runnable onReload
+        NativeTheme theme,
+        ContextUsageState usage,
+        ComposerModels.QuotaBrief quota,
+        Runnable onRefreshQuota,
+        Runnable onOpenUsage
     ) {
-        if (ctx == null || theme == null) return;
-        LinearLayout panel = new LinearLayout(ctx);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setMinimumWidth(theme.dp(188));
-        panel.setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor("goucheng".equals(theme.skin) ? theme.tokens.bg2 : theme.tokens.bg3);
-        bg.setCornerRadius(theme.tokens.cornerCardDp <= 0f ? 0f : theme.dpF(12f));
-        int strokePx = borderStrokePx(theme);
-        if (strokePx > 0) bg.setStroke(strokePx, borderStrokeColor(theme));
-        panel.setBackground(bg);
-        panel.setElevation(theme.dpF(6));
-
-        PopupWindow pop = new PopupWindow(
-            panel, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        pop.setAnimationStyle(0);
-        pop.setOutsideTouchable(true);
-        pop.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        pop.setElevation(theme.dpF(6));
-
-        addMenuItem(ctx, theme, panel, "ic_sliders", NativeTheme.t("外观与排版"), () -> {
-            pop.dismiss();
-            if (onOpenAppearance != null) onOpenAppearance.run();
-        });
-        addMenuItem(ctx, theme, panel, "ic_tool_list", NativeTheme.t("上下文用量"), () -> {
-            pop.dismiss();
-            if (onOpenContextUsage != null) onOpenContextUsage.run();
-        });
-        addMenuItem(ctx, theme, panel, "ic_tool_read", NativeTheme.t("会话详情"), () -> {
-            pop.dismiss();
-            if (onOpenSessionInfo != null) onOpenSessionInfo.run();
-        });
-        addMenuItem(ctx, theme, panel, "ic_refresh", NativeTheme.t("重新加载"), () -> {
-            pop.dismiss();
-            if (onReload != null) onReload.run();
-        });
-
-        if (anchor != null && anchor.isAttachedToWindow()) {
-            pop.showAsDropDown(anchor, 0, theme.dp(4), Gravity.END);
+        if (anchor == null || anchor.getWindowToken() == null) {
+            if (anchor != null) showContextUsageDialog(anchor.getContext(), theme, usage, quota);
+            return;
         }
+        QuotaPopoverHelper.show(anchor, theme, usage, quota, onRefreshQuota, onOpenUsage);
     }
 
-    private static void addMenuItem(
-        Context ctx,
+    static void updateOpenQuotaPopover(
         NativeTheme theme,
-        LinearLayout parent,
-        String iconName,
-        String label,
-        Runnable action
+        ContextUsageState usage,
+        ComposerModels.QuotaBrief quota
     ) {
-        LinearLayout row = new LinearLayout(ctx);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(theme.dp(44));
-        row.setPadding(theme.dp(12), theme.dp(8), theme.dp(14), theme.dp(8));
-        row.setClickable(true);
-        row.setFocusable(true);
-        row.setStateListAnimator(null);
-        row.setOnClickListener(v -> action.run());
+        QuotaPopoverHelper.updateIfShowing(theme, usage, quota);
+    }
 
-        ImageView iv = new ImageView(ctx);
-        iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        ThemeIcons.applyTo(iv, iconName, theme.fgSub);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(theme.dp(18), theme.dp(18));
-        ilp.rightMargin = theme.dp(10);
-        row.addView(iv, ilp);
-
-        TextView tv = new TextView(ctx);
-        tv.setText(label);
-        tv.setTextColor(theme.fg);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        tv.setTypeface(theme.bodyTypeface);
-        tv.setSingleLine(true);
-        row.addView(tv, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        parent.addView(row, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    static void dismissQuotaPopover() {
+        QuotaPopoverHelper.dismiss();
     }
 
     static void showContextUsageDialog(
@@ -133,7 +67,7 @@ final class NativeDetailDialogs {
     ) {
         ContextUsageState u = usage == null ? ContextUsageState.EMPTY : usage;
         StringBuilder sb = new StringBuilder();
-        if (!u.hasBarData() && !u.compacting()) {
+        if (!u.hasDisplayData()) {
             sb.append(NativeTheme.t("当前暂无上下文用量数据。"));
         } else {
             sb.append(NativeTheme.t("压缩状态")).append("：")
@@ -141,25 +75,41 @@ final class NativeDetailDialogs {
             sb.append(NativeTheme.t("当前上下文")).append("：")
                 .append(u.contextTokens() >= 0
                     ? formatTokens(u.contextTokens()) + " (" + u.contextTokens() + " tokens)"
-                    : "-").append('\n');
+                    : "—").append('\n');
             sb.append(NativeTheme.t("窗口上限")).append("：")
                 .append(u.contextWindow() > 0
                     ? formatTokens(u.contextWindow()) + " (" + u.contextWindow() + ")"
-                    : "-").append('\n');
+                    : "—").append('\n');
             sb.append(NativeTheme.t("自动压缩线")).append("：")
                 .append(u.effectiveCompactLine() > 0
                     ? formatTokens(u.effectiveCompactLine()) + " (" + u.effectiveCompactLine() + ")"
-                    : "-").append('\n');
+                    : "—").append('\n');
             if (u.percent() >= 0) {
                 sb.append(NativeTheme.t("上下文用量")).append("：").append(u.percent()).append('%');
             }
         }
         if (quota != null && quota.hasData()) {
-            sb.append("\n\n").append(NativeTheme.t("额度与用量")).append("：\n")
-                .append(quota.detail().isEmpty() ? quota.shortLabel() : quota.detail());
+            sb.append("\n\n").append(NativeTheme.t("额度与用量")).append("：\n");
+            if (!quota.accountLabel().isEmpty()) {
+                sb.append(quota.accountLabel()).append('\n');
+            }
+            if (!quota.buckets().isEmpty()) {
+                for (ComposerModels.QuotaBucket b : quota.buckets()) {
+                    sb.append(b.label()).append(' ').append(Math.round(Math.max(0.0, b.usedPct()))).append('%');
+                    if (!b.resetAt().isEmpty()) {
+                        sb.append(" · ").append(NativeTheme.f("{0} 重置", b.resetAt()));
+                    }
+                    sb.append('\n');
+                }
+            } else {
+                sb.append(quota.detail().isEmpty() ? quota.shortLabel() : quota.detail()).append('\n');
+            }
+            if (quota.credits() >= 0) {
+                sb.append(NativeTheme.f("AI Credits 剩余：{0}", quota.credits()));
+            }
         }
-        AlertDialog dlg = new AlertDialog.Builder(ctx, NativeTheme.resolveAlertDialogTheme(theme != null && theme.dark))
-            .setTitle(NativeTheme.t("上下文用量"))
+        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
+            .setTitle(NativeTheme.t("用量"))
             .setView(buildMonoScroll(ctx, theme, sb.toString().trim()))
             .setNegativeButton(NativeTheme.t("关闭"), null)
             .create();
@@ -183,7 +133,7 @@ final class NativeDetailDialogs {
             sb.append(NativeTheme.t("结构代次")).append("：epoch ").append(s.schemaEpoch()).append('\n');
             sb.append(NativeTheme.t("连接状态")).append("：").append(status);
         }
-        AlertDialog dlg = new AlertDialog.Builder(ctx, NativeTheme.resolveAlertDialogTheme(theme != null && theme.dark))
+        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
             .setTitle(NativeTheme.t("会话详情"))
             .setView(buildMonoScroll(ctx, theme, sb.toString()))
             .setNegativeButton(NativeTheme.t("关闭"), null)
@@ -202,19 +152,19 @@ final class NativeDetailDialogs {
         BiConsumer<String, String> onCopy
     ) {
         StringBuilder sb = new StringBuilder();
-        if (summary != null && !summary.isEmpty()) sb.append("摘要：").append(summary).append("\n\n");
-        if (input != null && !input.isEmpty()) sb.append("【输入参数】\n").append(input).append("\n\n");
-        if (output != null && !output.isEmpty()) sb.append("【执行输出】\n").append(output);
-        if (sb.length() == 0) sb.append("（无详细内容）");
+        if (summary != null && !summary.isEmpty()) sb.append(NativeTheme.t("摘要：")).append(summary).append("\n\n");
+        if (input != null && !input.isEmpty()) sb.append(NativeTheme.t("【输入参数】")).append('\n').append(input).append("\n\n");
+        if (output != null && !output.isEmpty()) sb.append(NativeTheme.t("【执行输出】")).append('\n').append(output);
+        if (sb.length() == 0) sb.append(NativeTheme.t("（无详细内容）"));
 
         String fullText = sb.toString();
         ScrollView sv = buildMonoScroll(ctx, theme, fullText);
-        AlertDialog dlg = new AlertDialog.Builder(ctx, NativeTheme.resolveAlertDialogTheme(theme != null && theme.dark))
-            .setTitle((name == null || name.isEmpty() ? "步骤详情" : name)
+        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
+            .setTitle((name == null || name.isEmpty() ? NativeTheme.t("步骤清单") : name)
                 + (status == null || status.isEmpty() ? "" : (" · " + status)))
             .setView(sv)
-            .setPositiveButton("复制全部", (d, w) -> {
-                if (onCopy != null) onCopy.accept(fullText, "步骤内容");
+            .setPositiveButton(NativeTheme.t("复制全部"), (d, w) -> {
+                if (onCopy != null) onCopy.accept(fullText, NativeTheme.t("步骤清单"));
             })
             .setNegativeButton(NativeTheme.t("关闭"), null)
             .create();
@@ -232,12 +182,16 @@ final class NativeDetailDialogs {
         String[] labels = new String[items.size()];
         for (int i = 0; i < items.size(); i++) {
             ToolEntry e = items.get(i);
-            String st = "running".equals(e.status()) ? " [运行中]" : "error".equals(e.status()) ? " [失败]" : "";
+            String st = "running".equals(e.status()) ? (" [" + NativeTheme.t("运行中") + "]")
+                : ("error".equals(e.status()) ? (" [" + NativeTheme.t("失败") + "]") : "");
             String sum = e.summary().isEmpty() ? "" : (" — " + e.summary());
             labels[i] = (i + 1) + ". " + e.name() + st + sum;
         }
-        AlertDialog dlg = new AlertDialog.Builder(ctx, NativeTheme.resolveAlertDialogTheme(theme != null && theme.dark))
-            .setTitle(group.title() + "（共 " + items.size() + " 步）")
+        String modalTitle = items.isEmpty()
+            ? NativeTheme.t("步骤清单")
+            : NativeTheme.f("全部步骤（{0}）", items.size());
+        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
+            .setTitle(modalTitle)
             .setItems(labels, (d, which) -> {
                 if (onPickStep != null && which >= 0 && which < items.size()) {
                     onPickStep.accept(items.get(which));
@@ -249,9 +203,9 @@ final class NativeDetailDialogs {
     }
 
     static AlertDialog showAgentLoadingDialog(Context ctx, NativeTheme theme, String agentName) {
-        AlertDialog dlg = new AlertDialog.Builder(ctx, NativeTheme.resolveAlertDialogTheme(theme != null && theme.dark))
-            .setTitle("子代理过程 · " + (agentName == null || agentName.isEmpty() ? "agent" : agentName))
-            .setMessage("正在按需拉取子代理执行记录…")
+        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
+            .setTitle(NativeTheme.t("子代理") + " · " + (agentName == null || agentName.isEmpty() ? "agent" : agentName))
+            .setMessage(NativeTheme.t("加载中…"))
             .setNegativeButton(NativeTheme.t("取消"), null)
             .create();
         showNoAnim(dlg, theme);
@@ -269,32 +223,32 @@ final class NativeDetailDialogs {
     ) {
         StringBuilder sb = new StringBuilder();
         if (error != null && !error.isEmpty()) {
-            sb.append("拉取失败：").append(error);
+            sb.append(NativeTheme.f("加载失败：{0}", error));
         } else if (steps == null || steps.isEmpty()) {
-            sb.append("该子代理暂无详细工具执行记录（或尚未落盘）。");
+            sb.append(NativeTheme.t("该子代理暂无详细工具执行记录（或尚未落盘）。"));
         } else {
-            if (more) sb.append("（仅展示最近 ").append(steps.size()).append(" 条过程记录）\n\n");
+            if (more) sb.append(NativeTheme.f("（仅展示最近 {0} 条过程记录）", steps.size())).append("\n\n");
             for (int i = 0; i < steps.size(); i++) {
                 DrawerModels.AgentStepItem s = steps.get(i);
                 if ("tool_use".equals(s.role())) {
-                    sb.append("▸ [调用] ").append(s.name());
+                    sb.append(NativeTheme.t("▸ [调用] ")).append(s.name());
                     if (!s.summary().isEmpty()) sb.append(" — ").append(s.summary());
                     sb.append('\n');
                     if (!s.text().isEmpty()) sb.append(trimClip(s.text(), 600)).append("\n\n");
                 } else if ("tool_result".equals(s.role())) {
-                    sb.append(s.ok() ? "  ✓ [结果] " : "  ✗ [失败] ");
+                    sb.append(s.ok() ? NativeTheme.t("  ✓ [结果] ") : NativeTheme.t("  ✗ [失败] "));
                     sb.append(trimClip(s.text(), 800)).append("\n\n");
                 } else {
-                    sb.append("◆ [汇报]\n").append(trimClip(s.text(), 1200)).append("\n\n");
+                    sb.append(NativeTheme.t("◆ [汇报]")).append('\n').append(trimClip(s.text(), 1200)).append("\n\n");
                 }
             }
         }
         String text = sb.toString().trim();
-        AlertDialog dlg = new AlertDialog.Builder(ctx, NativeTheme.resolveAlertDialogTheme(theme != null && theme.dark))
-            .setTitle("子代理 · " + (agentName == null || agentName.isEmpty() ? "agent" : agentName))
+        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
+            .setTitle(NativeTheme.t("子代理") + " · " + (agentName == null || agentName.isEmpty() ? "agent" : agentName))
             .setView(buildMonoScroll(ctx, theme, text))
-            .setPositiveButton("复制记录", (d, w) -> {
-                if (onCopy != null) onCopy.accept(text, "子代理过程");
+            .setPositiveButton(NativeTheme.t("复制全部"), (d, w) -> {
+                if (onCopy != null) onCopy.accept(text, NativeTheme.t("子代理"));
             })
             .setNegativeButton(NativeTheme.t("关闭"), null)
             .create();
@@ -304,49 +258,53 @@ final class NativeDetailDialogs {
     static void showQuotaDialog(Context ctx, NativeTheme theme, ComposerModels.QuotaBrief quota) {
         String msg = quota != null && quota.hasData()
             ? (quota.detail().isEmpty() ? quota.shortLabel() : quota.detail())
-            : "当前暂无额度或账本统计数据。";
-        AlertDialog dlg = new AlertDialog.Builder(ctx, NativeTheme.resolveAlertDialogTheme(theme != null && theme.dark))
-            .setTitle("额度与用量速览")
+            : NativeTheme.t("当前暂无额度或账本统计数据。");
+        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
+            .setTitle(NativeTheme.t("额度速览"))
             .setMessage(msg)
-            .setPositiveButton("知道了", null)
+            .setPositiveButton(NativeTheme.t("好"), null)
             .create();
         showNoAnim(dlg, theme);
     }
 
     private static void showNoAnim(AlertDialog dlg, NativeTheme theme) {
         Window w = dlg.getWindow();
-        if (w != null) {
-            w.setWindowAnimations(0);
+        if (w != null && theme != null) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(theme.tokens.bg2);
+            bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(16f)));
+            int strokePx = borderStrokePx(theme);
+            if (strokePx > 0) bg.setStroke(strokePx, borderStrokeColor(theme));
+            w.setBackgroundDrawable(bg);
+        }
+        ThemeDialogHelper.showZeroAnim(dlg, d -> {
             if (theme != null) {
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(theme.tokens.bg2);
-                bg.setCornerRadius(theme.tokens.cornerCardDp <= 0f ? 0f : theme.dpF(16f));
-                int strokePx = borderStrokePx(theme);
-                if (strokePx > 0) bg.setStroke(strokePx, borderStrokeColor(theme));
-                w.setBackgroundDrawable(bg);
+                TextView msgTv = dlg.findViewById(android.R.id.message);
+                if (msgTv != null) {
+                    msgTv.setTypeface(theme.uiTypeface);
+                    msgTv.setIncludeFontPadding(false);
+                }
+                styleButton(dlg.getButton(AlertDialog.BUTTON_POSITIVE), theme, true);
+                styleButton(dlg.getButton(AlertDialog.BUTTON_NEGATIVE), theme, false);
             }
-        }
-        dlg.show();
-        if (theme != null) {
-            styleButton(dlg.getButton(AlertDialog.BUTTON_POSITIVE), theme, true);
-            styleButton(dlg.getButton(AlertDialog.BUTTON_NEGATIVE), theme, false);
-        }
+        });
     }
 
     private static void styleButton(Button btn, NativeTheme theme, boolean accent) {
         if (btn == null) return;
         btn.setStateListAnimator(null);
         btn.setTextColor(accent ? theme.accent : theme.fgSub);
-        btn.setTypeface(theme.bodyBoldTypeface);
+        btn.setTypeface(theme.uiBoldTypeface);
+        btn.setIncludeFontPadding(false);
     }
 
     private static int borderStrokePx(NativeTheme theme) {
         if (theme == null || theme.tokens.borderCardDp <= 0f) return 0;
-        return Math.max(1, Math.round(theme.dpF(theme.tokens.borderCardDp)));
+        return Math.max(1, Math.round(theme.dpF(theme.tokens.rules.dialogStrokeDp(theme.tokens.borderCardDp))));
     }
 
     private static int borderStrokeColor(NativeTheme theme) {
-        return "goucheng".equals(theme.skin) ? theme.fg : theme.tokens.borderSubtle;
+        return theme.tokens.rules.strokeColor(theme.tokens.borderSubtle, theme.tokens);
     }
 
     private static ScrollView buildMonoScroll(Context ctx, NativeTheme theme, String content) {
@@ -357,8 +315,9 @@ final class NativeDetailDialogs {
         TextView tv = new TextView(ctx);
         tv.setText(content);
         tv.setTextColor(theme.fg);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
         tv.setTypeface(theme.monoTypeface);
+        tv.setIncludeFontPadding(false);
         tv.setLineSpacing(theme.dpF(3), 1f);
         box.addView(tv, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -368,7 +327,8 @@ final class NativeDetailDialogs {
 
     private static String formatTokens(int tokens) {
         if (tokens < 1000) return String.valueOf(Math.max(0, tokens));
-        if (tokens < 1_000_000) return String.format(Locale.ROOT, "%.1fk", tokens / 1000.0);
+        if (tokens < 9950) return String.format(Locale.ROOT, "%.1fk", tokens / 1000.0);
+        if (tokens < 999_500) return Math.round(tokens / 1000.0) + "k";
         return String.format(Locale.ROOT, "%.2fM", tokens / 1_000_000.0);
     }
 

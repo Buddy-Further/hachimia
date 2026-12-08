@@ -44,7 +44,8 @@ public final class CodeBinder implements BlockBinder<CodeBlock, CodeBlockView> {
             },
             () -> {
                 if (ctx.callbacks() != null) {
-                    String tag = block.lang().isEmpty() ? NativeTheme.t("代码") : block.lang();
+                    String lang = block.lang() == null ? "" : block.lang().trim();
+                    String tag = lang.isEmpty() ? NativeTheme.t("代码") : lang;
                     ctx.callbacks().onCopyText(block.code(), tag);
                 }
             },
@@ -56,13 +57,7 @@ public final class CodeBinder implements BlockBinder<CodeBlock, CodeBlockView> {
 
     @Override
     public void bindPayload(CodeBlockView view, CodeBlock block, List<Object> payloads, BlockBindContext ctx) {
-        if (payloads != null && !payloads.isEmpty()) {
-            boolean selOnly = true;
-            for (Object p : payloads) {
-                if (!"sel".equals(p)) { selOnly = false; break; }
-            }
-            if (selOnly) return;
-        }
+        if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
         bind(view, block, ctx);
     }
 }

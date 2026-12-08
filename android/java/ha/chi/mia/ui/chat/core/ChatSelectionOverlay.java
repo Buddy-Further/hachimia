@@ -3,7 +3,6 @@ package ha.chi.mia.ui.chat.core;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
-import android.graphics.Insets;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -29,7 +28,9 @@ import androidx.recyclerview.widget.RecyclerView;
 import ha.chi.mia.ui.model.MsgFooterBlock;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
 import ha.chi.mia.ui.model.UiBlock;
+import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.widgets.ParagraphTextView;
 
@@ -116,10 +117,10 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
         String fullText = collectMessageText(msgId);
         if (fullText.isEmpty()) return;
 
-        Dialog dialog = new Dialog(ctx);
+        Dialog dialog = new Dialog(ctx, ThemeDialogHelper.resolveNoAnimDialogTheme(ctx, theme.dark));
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        boolean gc = "goucheng".equals(theme.skin);
+        boolean gc = theme.tokens.rules.isHardEdge();
         LinearLayout sheet = new LinearLayout(ctx);
         sheet.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable sbg = new GradientDrawable();
@@ -139,12 +140,14 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView title = new TextView(ctx);
+        title.setIncludeFontPadding(false);
         title.setText(NativeTheme.t("自由选字（长按或拖动选区）"));
         title.setTextColor(theme.fg);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * theme.fontScale);
-        title.setTypeface(theme.bodyBoldTypeface);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f * theme.fontScale));
+        title.setTypeface(theme.uiBoldTypeface);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        boolean isUserMsg = isUserMessage(msgId);
         // 只读无软键盘 EditText：完整保留系统原位自由选字手柄与复制菜单，绝不触碰 setTextIsSelectable
         EditText reader = new EditText(ctx);
         reader.setKeyListener(null);
@@ -153,9 +156,11 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
         reader.setBackground(null);
         reader.setText(fullText);
         reader.setTextColor(theme.fg);
-        reader.setTypeface(theme.bodyTypeface);
-        reader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f * theme.fontScale);
-        reader.setLineSpacing(0f, theme.lineSpacingMultiplier);
+        reader.setTypeface(isUserMsg ? theme.uiTypeface : theme.readTypeface);
+        reader.setTextSize(TypedValue.COMPLEX_UNIT_SP,
+            isUserMsg ? theme.uiSp(theme.bodySp) : theme.readSp(theme.bodySp));
+        reader.setLineSpacing(0f,
+            isUserMsg ? theme.lineSpacingMultiplier : NativeFontLoader.readLineSpacingMultiplier(theme.useSerif));
         reader.setHighlightColor(theme.selectionBg);
 
         ImageView selectAllBtn = makeIconPillBtn(ctx, "ic_select", NativeTheme.t("全选"), theme.fgSub, gc);
@@ -194,13 +199,6 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
         ScrollView scroll = new ScrollView(ctx);
         scroll.setClipToPadding(false);
         scroll.setPadding(baseH, baseTop, baseH, baseBot);
-        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
-            int sysBottom = Build.VERSION.SDK_INT >= 30
-                ? insets.getInsets(WindowInsets.Type.systemBars()).bottom
-                : insets.getSystemWindowInsetBottom();
-            scroll.setPadding(baseH, baseTop, baseH, baseBot + Math.max(0, sysBottom));
-            return insets;
-        });
 
         scroll.addView(reader, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -209,17 +207,16 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
         sheet.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, halfH));
 
         dialog.setContentView(sheet);
-        Window win = dialog.getWindow();
-        if (win != null) {
-            win.setWindowAnimations(0);
-            int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
-            int sheetW = computeSheetWidthPx(screenW, theme.dp(32), theme.dp(720));
-            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            win.setLayout(sheetW, WindowManager.LayoutParams.WRAP_CONTENT);
-            win.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        ThemeDialogHelper.prepareBottomSheetDialog(dialog);
+        ThemeDialogHelper.applyBottomSheetInsets(sheet);
+        ThemeDialogHelper.showZeroAnim(dialog);
+    }
+
+    private boolean isUserMessage(String msgId) {
+        for (UiBlock b : adapter.currentBlocks()) {
+            if (msgId.equals(b.msgId())) return "user".equals(b.role());
         }
-        dialog.show();
-        scroll.requestApplyInsets();
+        return false;
     }
 
     private String collectMessageText(String msgId) {

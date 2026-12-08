@@ -27,6 +27,7 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
         void onClearMiscClicked();
         void onSessionClicked(SessionSummary summary, boolean hasHit);
         void onSessionMenuClicked(SessionSummary summary);
+        default void onSessionMenuClicked(View anchor, SessionSummary summary) { onSessionMenuClicked(summary); }
         void onRestoreTrash(String id);
         void onPurgeTrash(String id);
         void onBookmarkClicked(DrawerModels.BookmarkItem item);
@@ -36,16 +37,19 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
 
     static final class GroupVH extends RecyclerView.ViewHolder {
         final ImageView chevIcon;
-        final TextView label, clearBtn;
+        final TextView label, countBadge, clearBtn;
+        final GradientDrawable countBadgeBg = new GradientDrawable();
         final GradientDrawable clearBtnBg = new GradientDrawable();
         NativeTheme lastTheme;
         boolean lastPin, lastFolded, lastFoldInit, lastShowClear;
 
-        GroupVH(View r, ImageView chevIcon, TextView label, TextView clearBtn) {
+        GroupVH(View r, ImageView chevIcon, TextView label, TextView countBadge, TextView clearBtn) {
             super(r);
             this.chevIcon = chevIcon;
             this.label = label;
+            this.countBadge = countBadge;
             this.clearBtn = clearBtn;
+            this.countBadge.setBackground(countBadgeBg);
             this.clearBtn.setBackground(clearBtnBg);
         }
     }
@@ -115,7 +119,7 @@ final class DrawerListAdapter extends ListAdapter<DrawerRow, RecyclerView.ViewHo
         final TextView tv;
         final GradientDrawable footerBg = new GradientDrawable();
         NativeTheme lastTheme;
-        boolean lastClickable, lastInit;
+        boolean lastClickable, lastIsSrHint, lastInit;
 
         TextVH(TextView tv) { super(tv); this.tv = tv; }
     }

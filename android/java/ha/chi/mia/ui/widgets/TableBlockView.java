@@ -17,6 +17,7 @@ import android.widget.HorizontalScrollView;
 
 import ha.chi.mia.ui.model.TableBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.SkinVisuals;
 
 import java.util.List;
 
@@ -43,14 +44,14 @@ public final class TableBlockView extends HorizontalScrollView {
             @Override
             public void getOutline(View view, Outline outline) {
                 NativeTheme t = TableBlockView.this.theme;
-                float r = (t != null && "goucheng".equals(t.skin)) ? 0f : (t != null ? t.dpF(12f) : 0f);
+                float r = t != null ? t.dpF(SkinVisuals.tableCornerDp(t.tokens.rules)) : 0f;
                 outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
             }
         });
         setClipToOutline(true);
         ViewGroup.MarginLayoutParams lp = new ViewGroup.MarginLayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
+        lp.setMargins(theme.dp(13), theme.dp(9), theme.dp(13), theme.dp(9));
         setLayoutParams(lp);
 
         canvasView = new TableCanvasView(ctx, theme);
@@ -163,7 +164,7 @@ public final class TableBlockView extends HorizontalScrollView {
                 @Override
                 public void getOutline(View view, Outline outline) {
                     NativeTheme t = TableCanvasView.this.theme;
-                    float r = (t != null && "goucheng".equals(t.skin)) ? 0f : (t != null ? t.dpF(12f) : 0f);
+                    float r = t != null ? t.dpF(SkinVisuals.tableCornerDp(t.tokens.rules)) : 0f;
                     outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
                 }
             });
@@ -175,23 +176,24 @@ public final class TableBlockView extends HorizontalScrollView {
             if (t == null || this.theme == t) return;
             this.theme = t;
             float textPx = TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP, 13.5f * t.fontScale, getResources().getDisplayMetrics());
+                TypedValue.COMPLEX_UNIT_SP, t.uiSp(t.bodySp * 0.862f), getResources().getDisplayMetrics());
             headerPaint.setTextSize(textPx);
-            headerPaint.setTypeface(t.bodyBoldTypeface);
+            headerPaint.setTypeface(t.uiBoldTypeface);
             headerPaint.setColor(t.fg);
 
             cellPaint.setTextSize(textPx);
-            cellPaint.setTypeface(t.bodyTypeface);
-            cellPaint.setColor(t.fg);
+            cellPaint.setTypeface(t.uiTypeface);
+            cellPaint.setColor(SkinVisuals.tableCellFgColor(t.tokens));
 
+            boolean gc = t.tokens.rules.isHardEdge();
             fillPaint.setStyle(Paint.Style.FILL);
             borderPaint.setStyle(Paint.Style.STROKE);
-            borderPaint.setColor(t.tokens.borderSubtle);
-            borderPaint.setStrokeWidth(Math.max(1f, t.dpF(0.5f)));
+            borderPaint.setColor(t.tableBorder);
+            borderPaint.setStrokeWidth(t.borderPx(1f));
 
             outerBorderPaint.setStyle(Paint.Style.STROKE);
-            outerBorderPaint.setColor(t.fg);
-            outerBorderPaint.setStrokeWidth(Math.max(1f, t.dpF(1.5f)));
+            outerBorderPaint.setColor(gc ? t.fg : t.tableBorder);
+            outerBorderPaint.setStrokeWidth(t.borderPx(gc ? 1.5f : 1f));
 
             invalidateOutline();
             dirty = true;
@@ -243,10 +245,9 @@ public final class TableBlockView extends HorizontalScrollView {
                 return;
             }
             rowCount = 1 + rows.size();
-            int padH = theme.dp(11);
-            int padV = theme.dp(8);
-            int minCol = theme.dp(68);
-            int maxCol = theme.dp(240);
+            int padH = theme.dp(9);
+            int padV = theme.dp(5);
+            int minCol = theme.dp(36);
 
             colWidths = new int[colCount];
             for (int c = 0; c < colCount; c++) {
@@ -257,8 +258,8 @@ public final class TableBlockView extends HorizontalScrollView {
                         if (cw > w) w = cw;
                     }
                 }
-                int colW = Math.round(w) + padH * 2 + theme.dp(4);
-                colWidths[c] = Math.max(minCol, Math.min(maxCol, colW));
+                int colW = (int) Math.ceil(w) + padH * 2 + theme.dp(2);
+                colWidths[c] = Math.max(minCol, colW);
             }
 
             int sumW = computeColumnWidthsAndTotal(colWidths, availWidth);
@@ -279,7 +280,7 @@ public final class TableBlockView extends HorizontalScrollView {
             int y = 0;
             for (int r = 0; r < rowCount; r++) {
                 rowTops[r] = y;
-                int maxH = theme.dp(32);
+                int maxH = theme.dp(26);
                 TextPaint tp = r == 0 ? headerPaint : cellPaint;
                 for (int c = 0; c < colCount; c++) {
                     String txt;
@@ -288,11 +289,10 @@ public final class TableBlockView extends HorizontalScrollView {
                         List<String> row = rows.get(r - 1);
                         txt = c < row.size() ? row.get(c) : "";
                     }
-                    int innerW = Math.max(theme.dp(24), colWidths[c] - padH * 2);
+                    int innerW = Math.max(1, colWidths[c] - padH * 2);
                     Layout.Alignment align = alignmentFor(c < aligns.size() ? aligns.get(c) : "left");
                     StaticLayout sl = StaticLayout.Builder.obtain(txt, 0, txt.length(), tp, innerW)
                         .setAlignment(align)
-                        .setLineSpacing(theme.dpF(2f), 1.1f)
                         .setIncludePad(false)
                         .build();
                     layouts[r * colCount + c] = sl;
@@ -315,22 +315,23 @@ public final class TableBlockView extends HorizontalScrollView {
         protected void onDraw(Canvas canvas) {
             if (colCount == 0 || rowCount == 0 || totalWidth <= 0 || totalHeight <= 0) return;
             try {
-                boolean gc = "goucheng".equals(theme.skin);
-                float r = gc ? 0f : theme.dpF(12f);
-                int padH = theme.dp(11);
-                int padV = theme.dp(8);
+                float r = theme.dpF(SkinVisuals.tableCornerDp(theme.tokens.rules));
+                int padH = theme.dp(9);
+                int padV = theme.dp(5);
 
                 // 底背景
-                fillPaint.setColor(theme.surface);
+                fillPaint.setColor(theme.bg);
                 canvas.drawRoundRect(0f, 0f, totalWidth, totalHeight, r, r, fillPaint);
 
-                // 表头背景与偶数行斑马纹
-                fillPaint.setColor(theme.tableHeaderBg);
+                // 表头背景（th bg3）与可选斑马纹
+                fillPaint.setColor(SkinVisuals.tableHeaderBgColor(theme.tokens));
                 canvas.drawRect(0f, 0f, totalWidth, rowHeights[0], fillPaint);
 
-                fillPaint.setColor(theme.tableStripeBg);
-                for (int row = 2; row < rowCount; row += 2) {
-                    canvas.drawRect(0f, rowTops[row], totalWidth, rowTops[row] + rowHeights[row], fillPaint);
+                if (SkinVisuals.tableShowZebra()) {
+                    fillPaint.setColor(theme.tableStripeBg);
+                    for (int row = 2; row < rowCount; row += 2) {
+                        canvas.drawRect(0f, rowTops[row], totalWidth, rowTops[row] + rowHeights[row], fillPaint);
+                    }
                 }
 
                 // 横向分割线与纵向列线
@@ -357,9 +358,11 @@ public final class TableBlockView extends HorizontalScrollView {
                     }
                 }
 
-                // 外框描边（仅构成皮肤保留 1.5dp 硬边框，其余皮肤外框无描边）
-                if (gc) {
-                    float half = outerBorderPaint.getStrokeWidth() * 0.5f;
+                // 全皮肤外框 1dp（构成皮肤 1.5dp）描边
+                float half = outerBorderPaint.getStrokeWidth() * 0.5f;
+                if (r > 0f) {
+                    canvas.drawRoundRect(half, half, totalWidth - half, totalHeight - half, r, r, outerBorderPaint);
+                } else {
                     canvas.drawRect(half, half, totalWidth - half, totalHeight - half, outerBorderPaint);
                 }
             } catch (Throwable t) {

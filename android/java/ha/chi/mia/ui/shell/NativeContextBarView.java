@@ -1,179 +1,168 @@
 package ha.chi.mia.ui.shell;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.LinearGradient;
+import android.graphics.Paint;
 import android.graphics.Shader;
-import android.graphics.drawable.GradientDrawable;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
+import android.view.animation.DecelerateInterpolator;
 
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ContextUsageState;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.widgets.IsolatedTextView;
+import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.Locale;
 import java.util.function.Supplier;
 
 /**
- * 原生会话上下文用量条（外层 40dp 触控区 + 16dp 视觉进度条，144Hz StyleState 脏检查复用）。
+ * 原生会话上下文用量条（16dp 单行居中 Canvas split-clip 精确对齐 Web #ctxbar，支持额度联合展示）。
  */
-public final class NativeContextBarView extends FrameLayout {
+public final class NativeContextBarView extends View {
     private static final int WARN_DANGER_TEXT = 0xFF111111;
 
     private NativeTheme theme;
     private ContextUsageState lastUsage = ContextUsageState.EMPTY;
+    private ComposerModels.QuotaBrief lastQuota = ComposerModels.QuotaBrief.EMPTY;
     private Supplier<ComposerModels.QuotaBrief> quotaSupplier;
+    private Runnable onRefreshQuota;
+    private Runnable onOpenUsage;
 
-    private final FrameLayout visualBar;
-    private final View trackFill;
-    private final GradientDrawable fillDrawable;
-    private final int[] fillColors = new int[2];
-    private final LinearLayout row;
-    private final IsolatedTextView labelView;
-    private final IsolatedTextView pctView;
-    private final View bottomDivider;
+    private final Paint fillPaint = new Paint();
+    private final Paint divPaint = new Paint();
+    private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
 
-    private String lastLabelText = "";
-    private String lastPctText = "";
+    private String combinedText = "";
     private ContextUsageState.Level lastLevel = ContextUsageState.Level.NORMAL;
+    private boolean lastLiveStreaming;
     private String lastSkin = "";
-    private int lastBg2, lastFillC0, lastFillC1, lastOnFillColor, lastOffFillColor;
-    private int lastFillW = -1, lastPct = -1;
-    private int lastLabelW = -1, lastLabelL = -1, lastPctW = -1, lastPctL = -1;
-    private boolean lastCompacting;
+    private int fillC0, fillC1, onFillColor, offFillColor;
+    private int insetLeft, insetRight;
+    private int lastFillW = -1, lastFillH = -1;
+    private LinearGradient fillGradient;
+    private float animatedPct = -1f;
+    private ValueAnimator pctAnimator;
 
     public NativeContextBarView(Context ctx, NativeTheme theme) {
         super(ctx);
         this.theme = theme;
-        setMinimumHeight(theme.dp(40));
+        fillPaint.setStyle(Paint.Style.FILL);
+        divPaint.setStyle(Paint.Style.FILL);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        setMinimumHeight(0);
         setClickable(true);
         setFocusable(true);
         setStateListAnimator(null);
-        setOnClickListener(v -> NativeDetailDialogs.showContextUsageDialog(
-            getContext(), this.theme, lastUsage,
-            quotaSupplier != null ? quotaSupplier.get() : ComposerModels.QuotaBrief.EMPTY));
-
-        visualBar = new FrameLayout(ctx);
-        addView(visualBar, new LayoutParams(LayoutParams.MATCH_PARENT, theme.dp(16), Gravity.TOP));
-
-        fillDrawable = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] { 0, 0 });
-        trackFill = new View(ctx);
-        trackFill.setBackground(fillDrawable);
-        visualBar.addView(trackFill, new LayoutParams(0, LayoutParams.MATCH_PARENT));
-
-        row = new LinearLayout(ctx);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(theme.dp(14), 0, theme.dp(14), 0);
-        visualBar.addView(row, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-
-        labelView = new IsolatedTextView(ctx);
-        labelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        labelView.setIncludeFontPadding(false);
-        labelView.setMaxLines(1);
-        labelView.setEllipsize(TextUtils.TruncateAt.END);
-        row.addView(labelView, new LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        pctView = new IsolatedTextView(ctx);
-        pctView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        pctView.setIncludeFontPadding(false);
-        pctView.setMaxLines(1);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.leftMargin = theme.dp(8);
-        row.addView(pctView, plp);
-
-        bottomDivider = new View(ctx);
-        visualBar.addView(bottomDivider, new LayoutParams(
-            LayoutParams.MATCH_PARENT, Math.max(1, theme.dp(1)), Gravity.BOTTOM));
-
-        visualBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if ((r - l) > 0) syncFillAndTextShaders(false);
-        });
-
+        setOnClickListener(v -> NativeDetailDialogs.showContextUsagePopover(
+            this, this.theme, lastUsage, currentQuota(), onRefreshQuota, onOpenUsage));
         applyTheme(theme);
-        setVisibility(View.GONE);
+        setVisibility(GONE);
     }
 
     public void setQuotaSupplier(Supplier<ComposerModels.QuotaBrief> supplier) {
         this.quotaSupplier = supplier;
+        render(lastUsage, theme);
+    }
+
+    public void setQuotaCallbacks(Runnable onRefreshQuota, Runnable onOpenUsage) {
+        this.onRefreshQuota = onRefreshQuota;
+        this.onOpenUsage = onOpenUsage;
+    }
+
+    private ComposerModels.QuotaBrief currentQuota() {
+        ComposerModels.QuotaBrief q = quotaSupplier != null ? quotaSupplier.get() : null;
+        return q == null ? ComposerModels.QuotaBrief.EMPTY : q;
     }
 
     public void render(ContextUsageState usage, NativeTheme nextTheme) {
+        render(usage, nextTheme, lastLiveStreaming);
+    }
+
+    public void render(ContextUsageState usage, NativeTheme nextTheme, boolean liveStreaming) {
         ContextUsageState safe = usage == null ? ContextUsageState.EMPTY : usage;
+        ComposerModels.QuotaBrief quota = currentQuota();
         if (nextTheme != null && nextTheme != this.theme) {
             applyTheme(nextTheme);
         }
-        boolean show = safe.hasBarData() || safe.compacting();
-        int nextVis = show ? View.VISIBLE : View.GONE;
+        boolean show = safe.hasDisplayData() || quota.hasData();
+        int nextVis = show ? VISIBLE : GONE;
         if (getVisibility() != nextVis) setVisibility(nextVis);
 
-        if (!safe.equals(lastUsage)) {
+        if (!safe.equals(lastUsage) || !quota.equals(lastQuota) || liveStreaming != lastLiveStreaming) {
             lastUsage = safe;
-            String nextLabel = formatUsageLabel(safe);
-            String nextPct = formatPercentText(safe);
-            ContextUsageState.Level nextLevel = safe.level();
-            if (!nextLabel.equals(lastLabelText)) {
-                lastLabelText = nextLabel;
-                labelView.setText(nextLabel);
+            lastQuota = quota;
+            lastLiveStreaming = liveStreaming;
+            String nextText = formatCombinedBarText(safe, quota, liveStreaming);
+            boolean textChanged = !nextText.equals(combinedText);
+            combinedText = nextText;
+            if (safe.level() != lastLevel) {
+                lastLevel = safe.level();
+                applyLevelColors(lastLevel);
             }
-            if (!nextPct.equals(lastPctText)) {
-                lastPctText = nextPct;
-                pctView.setText(nextPct);
-            }
-            if (nextLevel != lastLevel || safe.compacting() != lastCompacting) {
-                lastLevel = nextLevel;
-                lastCompacting = safe.compacting();
-                applyLevelColors(nextLevel);
-            }
-            syncFillAndTextShaders(true);
+            updateAnimatedPct(targetPct(safe));
+            if (textChanged || show) invalidate();
         }
+    }
+
+    private static float targetPct(ContextUsageState u) {
+        if (u == null) return 0f;
+        if (u.compacting() && !u.hasBarData()) return 100f;
+        if (!u.hasBarData()) return 0f;
+        return Math.max(0f, Math.min(100f, u.percent()));
+    }
+
+    private void updateAnimatedPct(float target) {
+        if (pctAnimator != null) {
+            pctAnimator.cancel();
+            pctAnimator = null;
+        }
+        if (animatedPct < 0f || !UiMotion.enabled() || !isAttachedToWindow() || Math.abs(target - animatedPct) < 0.5f) {
+            animatedPct = target;
+            return;
+        }
+        pctAnimator = ValueAnimator.ofFloat(animatedPct, target);
+        pctAnimator.setDuration(320L);
+        pctAnimator.setInterpolator(new DecelerateInterpolator());
+        pctAnimator.addUpdateListener(a -> {
+            animatedPct = (float) a.getAnimatedValue();
+            invalidate();
+        });
+        pctAnimator.start();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (pctAnimator != null) {
+            pctAnimator.cancel();
+            pctAnimator = null;
+        }
+        super.onDetachedFromWindow();
     }
 
     public void applyTheme(NativeTheme nextTheme) {
         if (nextTheme == null) return;
         this.theme = nextTheme;
-        setMinimumHeight(theme.dp(40));
-        ViewGroup.LayoutParams vlp = visualBar.getLayoutParams();
-        int barH = theme.dp(16);
-        if (vlp != null && vlp.height != barH) {
-            vlp.height = barH;
-            visualBar.setLayoutParams(vlp);
-        }
-        if (lastBg2 != theme.tokens.bg2) {
-            lastBg2 = theme.tokens.bg2;
-            visualBar.setBackgroundColor(lastBg2);
-        }
-        if (theme.tokens.hasHairline) {
-            bottomDivider.setVisibility(View.VISIBLE);
-            boolean gc = "goucheng".equals(theme.skin);
-            int divH = gc ? theme.dp(1) : Math.max(1, Math.round(theme.dpF(0.5f)));
-            ViewGroup.LayoutParams dlp = bottomDivider.getLayoutParams();
-            if (dlp != null && dlp.height != divH) {
-                dlp.height = divH;
-                bottomDivider.setLayoutParams(dlp);
-            }
-            bottomDivider.setBackgroundColor(gc ? theme.fg : theme.tokens.borderSubtle);
-        } else {
-            bottomDivider.setVisibility(View.GONE);
-        }
-        labelView.setTypeface(theme.bodyTypeface);
-        pctView.setTypeface(theme.bodyBoldTypeface);
+        divPaint.setColor(theme.tokens.border);
+        textPaint.setTypeface(theme.uiTypeface);
+        textPaint.setTextSize(TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f), getResources().getDisplayMetrics()));
         applyLevelColors(lastLevel);
-        syncFillAndTextShaders(true);
+        requestLayout();
+        invalidate();
     }
 
     public void applyHorizontalInsets(int leftPx, int rightPx) {
-        int nl = Math.max(0, leftPx);
-        int nr = Math.max(0, rightPx);
-        row.setPadding(theme.dp(14) + nl, 0, theme.dp(14) + nr, 0);
+        int nl = Math.max(0, leftPx), nr = Math.max(0, rightPx);
+        if (nl != insetLeft || nr != insetRight) {
+            insetLeft = nl;
+            insetRight = nr;
+            invalidate();
+        }
     }
 
     public ContextUsageState lastUsage() {
@@ -192,95 +181,157 @@ public final class NativeContextBarView extends FrameLayout {
             c1 = theme.tokens.ctxWarn;
             onFill = WARN_DANGER_TEXT;
             offFill = theme.fg;
-        } else if ("zhuyue".equals(theme.skin)) {
-            c0 = theme.tokens.bg4;
-            c1 = mixColors(theme.accent, theme.tokens.bg4, 0.30f);
-            onFill = theme.fg;
-            offFill = theme.fgSub;
         } else {
-            c0 = theme.tokens.accentBtn;
-            c1 = theme.tokens.accentBtn;
-            onFill = theme.tokens.onAccent;
+            c0 = theme.tokens.rules.contextBarFillStart(theme.tokens);
+            c1 = theme.tokens.rules.contextBarFillEnd(theme.tokens);
+            onFill = theme.tokens.rules.contextBarOnFill(theme.tokens);
             offFill = theme.fgSub;
         }
-        if (c0 != lastFillC0 || c1 != lastFillC1 || !theme.skin.equals(lastSkin)) {
-            lastFillC0 = c0;
-            lastFillC1 = c1;
+        if (c0 != fillC0 || c1 != fillC1 || !theme.skin.equals(lastSkin)) {
+            fillC0 = c0;
+            fillC1 = c1;
             lastSkin = theme.skin;
-            fillColors[0] = c0;
-            fillColors[1] = c1;
-            fillDrawable.setColors(fillColors);
-            trackFill.invalidate();
+            fillGradient = null;
         }
-        if (onFill != lastOnFillColor || offFill != lastOffFillColor) {
-            lastOnFillColor = onFill;
-            lastOffFillColor = offFill;
-            lastLabelW = -1;
-            lastPctW = -1;
-        }
+        onFillColor = onFill;
+        offFillColor = offFill;
     }
 
-    private void syncFillAndTextShaders(boolean forceColorSync) {
-        int barW = visualBar.getWidth();
-        int pct = (lastUsage.compacting() && !lastUsage.hasBarData())
-            ? 100 : Math.max(0, Math.min(100, lastUsage.percent()));
-        int fillW = barW <= 0 ? 0 : Math.round(barW * (pct / 100f));
-        if (fillW != lastFillW || pct != lastPct) {
-            lastFillW = fillW;
-            lastPct = pct;
-            ViewGroup.LayoutParams flp = trackFill.getLayoutParams();
-            if (flp != null && flp.width != fillW) {
-                flp.width = fillW;
-                if (visualBar.isInLayout()) trackFill.post(() -> trackFill.setLayoutParams(flp));
-                else trackFill.setLayoutParams(flp);
-            }
-            forceColorSync = true;
-        }
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int w = MeasureSpec.getSize(widthMeasureSpec);
+        int h = getVisibility() == GONE ? 0 : theme.dp(16);
+        setMeasuredDimension(resolveSize(w, widthMeasureSpec), resolveSize(h, heightMeasureSpec));
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) return;
+
+        int divH = Math.min(h, theme.borderPx(1f));
+        int barH = Math.max(0, h - divH);
+
+        fillPaint.setShader(null);
+        fillPaint.setColor(theme.tokens.bg2);
+        canvas.drawRect(0f, 0f, w, h, fillPaint);
+
+        float pct = animatedPct >= 0f ? animatedPct : targetPct(lastUsage);
+        int fillW = Math.round(w * (pct / 100f));
         boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-        int fillEdge = rtl ? (barW - fillW) : fillW;
-        applySplitColor(labelView, true, fillEdge, rtl, forceColorSync);
-        applySplitColor(pctView, false, fillEdge, rtl, forceColorSync);
+        int fillLeft = rtl ? (w - fillW) : 0;
+        int fillRight = rtl ? w : fillW;
+
+        if (fillW > 0 && barH > 0) {
+            if (fillC0 != fillC1) {
+                if (fillGradient == null || lastFillW != fillW || lastFillH != barH) {
+                    lastFillW = fillW;
+                    lastFillH = barH;
+                    fillGradient = new LinearGradient(
+                        fillLeft, 0f, fillRight, 0f,
+                        fillC0, fillC1, Shader.TileMode.CLAMP);
+                }
+                fillPaint.setShader(fillGradient);
+            } else {
+                fillPaint.setShader(null);
+                fillPaint.setColor(fillC0);
+            }
+            canvas.drawRect(fillLeft, 0f, fillRight, barH, fillPaint);
+        }
+
+        if (divH > 0) {
+            canvas.drawRect(0f, barH, w, h, divPaint);
+        }
+
+        if (!combinedText.isEmpty() && barH > 0) {
+            int padH = theme.dp(12);
+            float availW = Math.max(0f, w - insetLeft - insetRight - padH * 2f);
+            CharSequence drawTxt = availW > 0f
+                ? TextUtils.ellipsize(combinedText, textPaint, availW, TextUtils.TruncateAt.END)
+                : "";
+            if (drawTxt.length() > 0) {
+                float cx = insetLeft + Math.max(0, w - insetLeft - insetRight) * 0.5f;
+                Paint.FontMetrics fm = textPaint.getFontMetrics();
+                float baselineY = barH * 0.5f - (fm.ascent + fm.descent) * 0.5f - theme.dpF(0.6f);
+
+                if (fillW > 0) {
+                    canvas.save();
+                    canvas.clipRect(fillLeft, 0, fillRight, barH);
+                    textPaint.setColor(onFillColor);
+                    canvas.drawText(drawTxt, 0, drawTxt.length(), cx, baselineY, textPaint);
+                    canvas.restore();
+                }
+                if (fillW < w) {
+                    int offLeft = rtl ? 0 : fillW;
+                    int offRight = rtl ? (w - fillW) : w;
+                    canvas.save();
+                    canvas.clipRect(offLeft, 0, offRight, barH);
+                    textPaint.setColor(offFillColor);
+                    canvas.drawText(drawTxt, 0, drawTxt.length(), cx, baselineY, textPaint);
+                    canvas.restore();
+                }
+            }
+        }
     }
 
-    private void applySplitColor(
-        IsolatedTextView tv,
-        boolean isLabel,
-        int fillEdgeInBar,
-        boolean rtl,
-        boolean force
-    ) {
-        int w = tv.getWidth();
-        int l = tv.getLeft() + row.getLeft();
-        boolean changed = force || (isLabel ? (w != lastLabelW || l != lastLabelL) : (w != lastPctW || l != lastPctL));
-        if (!changed) return;
-        if (isLabel) { lastLabelW = w; lastLabelL = l; }
-        else { lastPctW = w; lastPctL = l; }
+    public static String formatCombinedBarText(ContextUsageState u, ComposerModels.QuotaBrief quota) {
+        return formatCombinedBarText(u, quota, false);
+    }
 
-        if (lastOnFillColor == lastOffFillColor || w <= 0) {
-            tv.getPaint().setShader(null);
-            tv.setTextColor(lastOffFillColor);
-            return;
+    public static String formatCombinedBarText(ContextUsageState u, ComposerModels.QuotaBrief quota, boolean liveStreaming) {
+        String ctxPart = "";
+        if (u != null) {
+            if (u.compacting() && !u.hasBarData()) {
+                ctxPart = NativeTheme.t("正在压缩上下文…");
+            } else if (u.hasBarData()) {
+                int line = u.effectiveCompactLine();
+                String usedStr = formatCompactTokens(u.contextTokens());
+                if (line > 0) {
+                    String scaleStr = formatCompactTokens(line);
+                    ctxPart = u.compacting()
+                        ? NativeTheme.t("上下文") + " " + usedStr + " / " + NativeTheme.t("压缩线")
+                            + " " + scaleStr + " · " + NativeTheme.t("正在压缩上下文…")
+                        : (liveStreaming && u.contextTokens() >= line
+                            ? NativeTheme.f("上下文 {0} / 压缩线 {1} · 轮末压缩", usedStr, scaleStr)
+                            : NativeTheme.f("上下文 {0} / 压缩线 {1} · {2}%", usedStr, scaleStr, u.percent()));
+                } else {
+                    String scaleStr = formatCompactTokens(u.effectiveScale());
+                    ctxPart = NativeTheme.t("上下文") + " " + usedStr + " / " + scaleStr + " · "
+                        + (u.compacting() ? NativeTheme.t("正在压缩上下文…") : (u.percent() + "%"));
+                }
+            } else if (u.contextTokens() > 0) {
+                ctxPart = NativeTheme.f("上下文 {0} · 容量未知", formatCompactTokens(u.contextTokens()));
+            } else if (u.hasDisplayData()) {
+                int line = u.effectiveCompactLine();
+                if (line > 0) {
+                    ctxPart = NativeTheme.f("上下文 {0} · 压缩线 {1}", "—", formatCompactTokens(line));
+                } else if (u.contextWindow() > 0) {
+                    ctxPart = NativeTheme.t("上下文") + " — / " + formatCompactTokens(u.contextWindow());
+                }
+            }
         }
-        int localSplit = fillEdgeInBar - l;
-        if (localSplit <= 0) {
-            tv.getPaint().setShader(null);
-            tv.setTextColor(rtl ? lastOnFillColor : lastOffFillColor);
-        } else if (localSplit >= w) {
-            tv.getPaint().setShader(null);
-            tv.setTextColor(rtl ? lastOffFillColor : lastOnFillColor);
-        } else {
-            float frac = localSplit / (float) w;
-            int leftC = rtl ? lastOffFillColor : lastOnFillColor;
-            int rightC = rtl ? lastOnFillColor : lastOffFillColor;
-            tv.getPaint().setShader(new LinearGradient(
-                0f, 0f, w, 0f,
-                new int[] { leftC, leftC, rightC, rightC },
-                new float[] { 0f, frac, frac, 1f },
-                Shader.TileMode.CLAMP
-            ));
-            tv.setTextColor(lastOffFillColor);
-            tv.invalidate();
+
+        String qPart = "";
+        if (quota != null && quota.hasData()) {
+            if (quota.fiveHourPct() >= 0.0 || quota.sevenDayPct() >= 0.0) {
+                StringBuilder qsb = new StringBuilder();
+                if (quota.fiveHourPct() >= 0.0) {
+                    qsb.append(NativeTheme.t("5 小时")).append(' ').append(Math.round(quota.fiveHourPct())).append('%');
+                }
+                if (quota.sevenDayPct() >= 0.0) {
+                    if (qsb.length() > 0) qsb.append(" · ");
+                    qsb.append(NativeTheme.t("每周")).append(' ').append(Math.round(quota.sevenDayPct())).append('%');
+                }
+                qPart = qsb.toString();
+            } else if (!quota.shortLabel().isEmpty()) {
+                qPart = quota.shortLabel();
+            }
         }
+
+        if (!ctxPart.isEmpty() && !qPart.isEmpty()) return ctxPart + " · " + qPart;
+        return !ctxPart.isEmpty() ? ctxPart : qPart;
     }
 
     public static int mixColors(int c1, int c2, float w1) {
@@ -299,6 +350,16 @@ public final class NativeContextBarView extends FrameLayout {
         return formatTokens(u.contextTokens()) + " / " + formatTokens(u.effectiveScale());
     }
 
+    public static String formatDisplayLabel(ContextUsageState u) {
+        if (u == null) return "";
+        if (u.compacting()) return NativeTheme.t("正在压缩上下文…");
+        if (u.hasBarData()) return formatTokens(u.contextTokens()) + " / " + formatTokens(u.effectiveScale());
+        if (u.contextTokens() > 0) {
+            return NativeTheme.f("上下文 {0} · 容量未知", formatTokens(u.contextTokens()));
+        }
+        return "";
+    }
+
     public static String formatPercentText(ContextUsageState u) {
         if (u == null || !u.hasBarData()) return "";
         return u.percent() + "%";
@@ -307,6 +368,13 @@ public final class NativeContextBarView extends FrameLayout {
     private static String formatTokens(int tokens) {
         if (tokens < 1000) return String.valueOf(Math.max(0, tokens));
         if (tokens < 1_000_000) return String.format(Locale.ROOT, "%.1fk", tokens / 1000.0);
+        return String.format(Locale.ROOT, "%.2fM", tokens / 1_000_000.0);
+    }
+
+    private static String formatCompactTokens(int tokens) {
+        if (tokens < 1000) return String.valueOf(Math.max(0, tokens));
+        if (tokens < 9950) return String.format(Locale.ROOT, "%.1fk", tokens / 1000.0);
+        if (tokens < 999_500) return Math.round(tokens / 1000.0) + "k";
         return String.format(Locale.ROOT, "%.2fM", tokens / 1_000_000.0);
     }
 }

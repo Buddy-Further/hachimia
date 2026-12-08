@@ -90,13 +90,131 @@ export function readKnownToolIds(cwd, sessionId) {
 
 
 /**
+ * 按真实时间线顺序将 segments（thinking / tool_use / text / ag_mark）切分为有效 Anthropic 配对的多行 JSONL，
+ * 并在行间串联 parentUuid，将 usage 与 durationMs 写入最终一条 assistant 行。
+ */
+function persistChronologicalSegments({ file, cwd, sessionId, segments, tools, model, usage, durationMs = 0, initialParentUuid = null, interrupted = false }) {
+  const list = Array.isArray(tools) ? tools : [];
+  const toolsById = new Map();
+  for (const t of list) if (t && t.id) toolsById.set(t.id, t);
+
+  const records = [];
+  let curAsst = [];
+  let pendingRes = [];
+  const flushAsst = () => {
+    if (curAsst.length) {
+      records.push({ type: "assistant", content: curAsst });
+      curAsst = [];
+    }
+    if (pendingRes.length) {
+      records.push({ type: "user", content: pendingRes });
+      pendingRes = [];
+    }
+  };
+  const hasTextBlock = () => curAsst.some((b) => b.type === "text");
+
+  for (const seg of segments) {
+    if (!seg || typeof seg !== "object") continue;
+    if (seg.type === "thinking" && seg.thinking) {
+      if (pendingRes.length || hasTextBlock()) flushAsst();
+      curAsst.push({ type: "thinking", thinking: String(seg.thinking) });
+    } else if (seg.type === "tool_use" && seg.id && seg.name) {
+      if (hasTextBlock()) flushAsst();
+      curAsst.push({ type: "tool_use", id: seg.id, name: seg.name, input: seg.input && typeof seg.input === "object" ? seg.input : {} });
+      const t = toolsById.get(seg.id);
+      const res = t
+        ? {
+            type: "tool_result",
+            tool_use_id: seg.id,
+            content: String(t.output || "").slice(0, TOOL_OUT_MAX),
+            is_error: !t.cancelled && !!t.isError,
+            ...(t.cancelled ? { cancelled: true } : {}),
+          }
+        : {
+            type: "tool_result",
+            tool_use_id: seg.id,
+            content: String(seg.result?.text ?? "").slice(0, TOOL_OUT_MAX),
+            is_error: !seg.result?.cancelled && !!seg.result?.is_error,
+            ...(seg.result?.cancelled ? { cancelled: true } : {}),
+          };
+      pendingRes.push(res);
+    } else if (seg.type === "text" && seg.text) {
+      if (pendingRes.length) flushAsst();
+      curAsst.push({ type: "text", text: String(seg.text) });
+    } else if (seg.type === "ag_mark" && (seg.name || seg.text)) {
+      if (pendingRes.length) flushAsst();
+      const nm = String(seg.name || "agent");
+      const st = seg.status === "error" || seg.status === "failed" ? "error" : (seg.status === "stopped" ? "stopped" : "done");
+      const txt = String(seg.text || `← ${nm} ${st === "error" ? "失败" : st === "stopped" ? "已停止" : "完成"}`);
+      curAsst.push({ type: "ag_mark", name: nm, status: st, text: txt });
+    }
+  }
+  flushAsst();
+
+  if (!records.length) return false;
+  let lastAsstIdx = -1;
+  for (let i = records.length - 1; i >= 0; i--) {
+    if (records[i].type === "assistant") { lastAsstIdx = i; break; }
+  }
+  let prevUuid = initialParentUuid;
+  const durVal = Number(durationMs);
+  const hasDur = Number.isFinite(durVal) && durVal > 0;
+
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
+    const uuid = crypto.randomUUID();
+    if (rec.type === "assistant") {
+      const isFinal = i === lastAsstIdx;
+      appendJsonl(file, {
+        type: "assistant",
+        uuid,
+        parentUuid: prevUuid,
+        sessionId,
+        cwd,
+        timestamp: new Date().toISOString(),
+        ...(isFinal && hasDur ? { durationMs: Math.round(durVal) } : {}),
+        ...(isFinal && interrupted ? { interrupted: true } : {}),
+        message: {
+          id: "acp-" + crypto.randomUUID(),
+          role: "assistant",
+          model: model || "antigravity",
+          content: rec.content,
+          ...(isFinal && usage ? { usage } : {}),
+        },
+      });
+    } else {
+      appendJsonl(file, {
+        type: "user",
+        uuid,
+        parentUuid: prevUuid,
+        sessionId,
+        cwd,
+        timestamp: new Date().toISOString(),
+        message: {
+          role: "user",
+          content: rec.content,
+        },
+      });
+    }
+    prevUuid = uuid;
+  }
+  return true;
+}
+
+/**
  * 仅追加助手回复与工具记录（无 user 行）：用于 ACP 空闲期间后台任务 / 子代理主动唤醒回报落盘。
  */
-export function persistAcpAssistantOnly({ cwd, sessionId, assistantText, thinking, tools, model, usage }) {
+export function persistAcpAssistantOnly({ cwd, sessionId, assistantText, thinking, tools, segments = null, model, usage, durationMs = 0, interrupted = false, compactNotice = false }) {
   if (!sessionId) return;
   const list = Array.isArray(tools) ? tools : [];
-  if (!assistantText && !thinking && !list.length) return;
+  const segs = Array.isArray(segments) ? segments : [];
+  if (!segs.length && !assistantText && !thinking && !list.length && !interrupted) return;
   const file = acpSessionFile(cwd, sessionId);
+  if (segs.length && persistChronologicalSegments({ file, cwd, sessionId, segments: segs, tools: list, model, usage, durationMs, initialParentUuid: null, interrupted })) {
+    return;
+  }
+  const durVal = Number(durationMs);
+  const hasDur = Number.isFinite(durVal) && durVal > 0;
   if (!list.length) {
     const blocks = [];
     if (thinking) blocks.push({ type: "thinking", thinking });
@@ -108,11 +226,14 @@ export function persistAcpAssistantOnly({ cwd, sessionId, assistantText, thinkin
       sessionId,
       cwd,
       timestamp: new Date().toISOString(),
+      ...(hasDur ? { durationMs: Math.round(durVal) } : {}),
+      ...(interrupted ? { interrupted: true } : {}),
+      ...(compactNotice ? { isCompactNotice: true } : {}),
       message: {
         id: "acp-" + crypto.randomUUID(),
         role: "assistant",
         model: model || "antigravity",
-        content: blocks,
+        content: blocks.length ? blocks : [{ type: "text", text: "" }],
         ...(usage ? { usage } : {}),
       },
     });
@@ -129,6 +250,8 @@ export function persistAcpAssistantOnly({ cwd, sessionId, assistantText, thinkin
     sessionId,
     cwd,
     timestamp: new Date().toISOString(),
+    ...(!assistantText && hasDur ? { durationMs: Math.round(durVal) } : {}),
+    ...(!assistantText && interrupted ? { interrupted: true } : {}),
     message: {
       id: "acp-" + crypto.randomUUID(),
       role: "assistant",
@@ -164,6 +287,8 @@ export function persistAcpAssistantOnly({ cwd, sessionId, assistantText, thinkin
       sessionId,
       cwd,
       timestamp: new Date().toISOString(),
+      ...(hasDur ? { durationMs: Math.round(durVal) } : {}),
+      ...(interrupted ? { interrupted: true } : {}),
       message: {
         id: "acp-" + crypto.randomUUID(),
         role: "assistant",
@@ -201,12 +326,13 @@ export function persistAcpUserTurn({ cwd, sessionId, userText, timestamp = null 
  * 有工具调用时按标准 transcript 结构把 tool_use 与 tool_result 分行落盘，
  * 使历史重载能完整还原每个工具的完成/失败状态与输出正文。
  */
-export function persistAcpTurn({ cwd, sessionId, userText, assistantText, thinking, tools, model, usage, existingUserUuid = null }) {
+export function persistAcpTurn({ cwd, sessionId, userText, assistantText, thinking, tools, segments = null, model, usage, durationMs = 0, existingUserUuid = null, interrupted = false }) {
   if (!sessionId) return;
   const file = acpSessionFile(cwd, sessionId);
   const now = new Date().toISOString();
   const userUuid = existingUserUuid || crypto.randomUUID();
   const list = Array.isArray(tools) ? tools : [];
+  const segs = Array.isArray(segments) ? segments : [];
 
   if (!existingUserUuid) {
     appendJsonl(file, {
@@ -220,6 +346,13 @@ export function persistAcpTurn({ cwd, sessionId, userText, assistantText, thinki
     });
   }
 
+  if (segs.length && persistChronologicalSegments({ file, cwd, sessionId, segments: segs, tools: list, model, usage, durationMs, initialParentUuid: userUuid, interrupted })) {
+    return;
+  }
+
+  const durVal = Number(durationMs);
+  const hasDur = Number.isFinite(durVal) && durVal > 0;
+
   if (!list.length) {
     const blocks = [];
     if (thinking) blocks.push({ type: "thinking", thinking });
@@ -231,6 +364,8 @@ export function persistAcpTurn({ cwd, sessionId, userText, assistantText, thinki
       sessionId,
       cwd,
       timestamp: new Date().toISOString(),
+      ...(hasDur ? { durationMs: Math.round(durVal) } : {}),
+      ...(interrupted ? { interrupted: true } : {}),
       message: {
         id: "acp-" + crypto.randomUUID(),
         role: "assistant",
@@ -255,6 +390,8 @@ export function persistAcpTurn({ cwd, sessionId, userText, assistantText, thinki
     sessionId,
     cwd,
     timestamp: new Date().toISOString(),
+    ...(!assistantText && hasDur ? { durationMs: Math.round(durVal) } : {}),
+    ...(!assistantText && interrupted ? { interrupted: true } : {}),
     message: {
       id: "acp-" + crypto.randomUUID(),
       role: "assistant",
@@ -290,6 +427,8 @@ export function persistAcpTurn({ cwd, sessionId, userText, assistantText, thinki
       sessionId,
       cwd,
       timestamp: new Date().toISOString(),
+      ...(hasDur ? { durationMs: Math.round(durVal) } : {}),
+      ...(interrupted ? { interrupted: true } : {}),
       message: {
         id: "acp-" + crypto.randomUUID(),
         role: "assistant",

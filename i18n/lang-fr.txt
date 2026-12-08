@@ -2448,3 +2448,7 @@
 2448	Aller au plus récent
 2449	Affichage de la conversation anormal
 2450	Rétablir
+2451	Atteindre l'objectif
+2452	Rappel planifié
+2453	Enregistrer en règle/skill
+2454	Exécuter en autonomie jusqu'à ce que l'objectif soit entièrement atteint

@@ -2,11 +2,12 @@ package ha.chi.mia.ui.chat.blocks;
 
 import android.content.Context;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -15,26 +16,25 @@ import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.model.MathBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.widgets.ParagraphTextView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 
 import java.util.List;
 
-/** 数学公式块独立绑定器（常用公式原生 Unicode + 上下标；复杂公式卡片点击按需打开离线 KaTeX 预览）。 */
+/** 数学公式块独立绑定器（无框居中展示 + 横向滚动；复杂公式保留单机回退等宽排版并支持点击离线 KaTeX 预览）。 */
 public final class MathBinder implements BlockBinder<MathBlock, LinearLayout> {
     private static final int[] EMPTY_RANGES = new int[0];
 
     private static final class StyleState {
-        final GradientDrawable cardBg = new GradientDrawable();
-        final GradientDrawable actionBg = new GradientDrawable();
         NativeTheme theme;
         boolean complex;
         boolean modeStyled;
         BlockHostCallbacks callbacks;
         MathBlock boundBlock;
         final View.OnClickListener complexClick = v -> {
-            if (callbacks != null && boundBlock != null) callbacks.onMathCardClick(boundBlock);
+            if (callbacks != null && boundBlock != null && boundBlock.complex()) {
+                callbacks.onMathCardClick(boundBlock);
+            }
         };
     }
 
@@ -50,61 +50,69 @@ public final class MathBinder implements BlockBinder<MathBlock, LinearLayout> {
 
     @Override
     public LinearLayout createContentView(Context ctx) {
-        LinearLayout card = new LinearLayout(ctx);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(12));
+        LinearLayout outer = new LinearLayout(ctx);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setPadding(0, theme.dp(2), 0, theme.dp(2));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
-        card.setLayoutParams(lp);
+        lp.setMargins(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(10));
+        outer.setLayoutParams(lp);
+
+        HorizontalScrollView scroll = new HorizontalScrollView(ctx);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setFillViewport(true);
+        outer.addView(scroll, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout centerBox = new LinearLayout(ctx);
+        centerBox.setOrientation(LinearLayout.VERTICAL);
+        centerBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        scroll.addView(centerBox, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
 
         ParagraphTextView formula = new ParagraphTextView(ctx);
         formula.setGravity(Gravity.CENTER_HORIZONTAL);
+        formula.setIncludeFontPadding(false);
         formula.setTypeface(Typeface.SERIF);
-        formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f * theme.fontScale);
-        formula.setLineSpacing(theme.dpF(4f), 1.2f);
-        card.addView(formula, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(theme.bodySp * 1.08f));
+        formula.setLineSpacing(theme.dpF(2f), 1.15f);
+        centerBox.addView(formula, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         TextView action = new TextView(ctx);
-        action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
-        action.setTypeface(theme.bodyBoldTypeface);
+        action.setIncludeFontPadding(false);
+        action.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f * theme.fontScale));
+        action.setTypeface(theme.uiTypeface);
         action.setGravity(Gravity.CENTER);
-        action.setPadding(theme.dp(10), theme.dp(4), theme.dp(10), theme.dp(4));
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        alp.gravity = Gravity.CENTER_HORIZONTAL;
-        alp.topMargin = theme.dp(8);
-        card.addView(action, alp);
+        action.setVisibility(View.GONE);
+        centerBox.addView(action, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        getOrInitState(card, action);
-        return card;
+        getOrInitState(outer, scroll, centerBox, formula, action);
+        return outer;
     }
 
     @Override
-    public void bind(LinearLayout card, MathBlock block, BlockBindContext ctx) {
-        ParagraphTextView formula = (ParagraphTextView) card.getChildAt(0);
-        TextView action = (TextView) card.getChildAt(1);
-        StyleState state = getOrInitState(card, action);
+    public void bind(LinearLayout outer, MathBlock block, BlockBindContext ctx) {
+        HorizontalScrollView scroll = (HorizontalScrollView) outer.getChildAt(0);
+        LinearLayout centerBox = (LinearLayout) scroll.getChildAt(0);
+        ParagraphTextView formula = (ParagraphTextView) centerBox.getChildAt(0);
+        TextView action = (TextView) centerBox.getChildAt(1);
+        StyleState state = getOrInitState(outer, scroll, centerBox, formula, action);
 
         state.callbacks = ctx.callbacks();
         state.boundBlock = block;
 
         boolean themeChanged = state.theme != theme;
-        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
         if (themeChanged) {
-            state.cardBg.setColor(theme.tokens.bg2);
-            state.cardBg.setCornerRadius(theme.dpF(theme.tokens.cornerCardDp));
-            float borderDp = theme.tokens.borderCardDp;
-            if (borderDp <= 0f) {
-                state.cardBg.setStroke(0, 0);
-            } else {
-                state.cardBg.setStroke(Math.max(1, theme.dp(borderDp)), goucheng ? theme.fg : theme.tokens.borderSubtle);
+            outer.setPadding(0, theme.dp(2), 0, theme.dp(2));
+            if (outer.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
+                mlp.setMargins(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(10));
             }
             formula.applyTheme(theme);
-            formula.setTextColor(theme.fg);
-            action.setTypeface(theme.bodyBoldTypeface);
-            action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * theme.fontScale);
+            action.setTypeface(theme.uiTypeface);
+            action.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f * theme.fontScale));
+            action.setTextColor(theme.tokens.fg3Decor);
         }
         formula.setOnRenderCrash(ctx.onRenderCrash());
 
@@ -114,22 +122,21 @@ public final class MathBinder implements BlockBinder<MathBlock, LinearLayout> {
         if (complex) {
             if (modeChanged) {
                 formula.setTypeface(theme.monoTypeface);
-                formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f * theme.fontScale);
-                action.setVisibility(View.VISIBLE);
-                action.setText(NativeTheme.t("点击查看离线 KaTeX 排版公式"));
-                action.setTextColor(theme.accent);
-                state.actionBg.setColor(theme.accentSoft);
-                state.actionBg.setCornerRadius(goucheng ? 0f : theme.dpF(theme.tokens.cornerChipDp));
-                state.actionBg.setStroke(goucheng ? Math.max(1, theme.dp(1.5f)) : 0, goucheng ? theme.fg : 0);
-                card.setOnClickListener(state.complexClick);
+                formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(theme.bodySp * 0.9f));
+                formula.setTextColor(theme.fgSub);
+                action.setVisibility(View.GONE);
+                outer.setClickable(true);
+                formula.setClickable(true);
             }
             formula.setRichContent(block.tex(), EMPTY_RANGES, null);
         } else {
             if (modeChanged) {
                 formula.setTypeface(Typeface.SERIF);
-                formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f * theme.fontScale);
+                formula.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(theme.bodySp * 1.08f));
+                formula.setTextColor(theme.fg);
                 action.setVisibility(View.GONE);
-                card.setOnClickListener(null);
+                outer.setClickable(false);
+                formula.setClickable(false);
             }
             RichTextFormatter.Built built = RichTextFormatter.format(block.unicode(), block.spans(), theme);
             RichTextFormatter.bindToView(formula, built, ctx.onRenderCrash());
@@ -141,30 +148,36 @@ public final class MathBinder implements BlockBinder<MathBlock, LinearLayout> {
     }
 
     @Override
-    public void bindPayload(LinearLayout card, MathBlock block, List<Object> payloads, BlockBindContext ctx) {
-        if (payloads != null && !payloads.isEmpty()) {
-            boolean selOnly = true;
-            for (Object p : payloads) {
-                if (!"sel".equals(p)) { selOnly = false; break; }
-            }
-            if (selOnly) return;
-        }
-        bind(card, block, ctx);
+    public void bindPayload(LinearLayout outer, MathBlock block, List<Object> payloads, BlockBindContext ctx) {
+        if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
+        bind(outer, block, ctx);
     }
 
-    private static StyleState getOrInitState(LinearLayout card, TextView action) {
-        Object tag = card.getTag();
+    private static StyleState getOrInitState(
+        LinearLayout outer,
+        HorizontalScrollView scroll,
+        LinearLayout centerBox,
+        ParagraphTextView formula,
+        TextView action
+    ) {
+        Object tag = outer.getTag();
         if (tag instanceof StyleState s) return s;
         StyleState s = new StyleState();
-        card.setBackground(s.cardBg);
-        action.setBackground(s.actionBg);
-        card.setOnLongClickListener(v -> {
+        outer.setBackground(null);
+        outer.setOnClickListener(s.complexClick);
+        centerBox.setOnClickListener(s.complexClick);
+        formula.setOnClickListener(s.complexClick);
+        action.setOnClickListener(s.complexClick);
+        View.OnLongClickListener lc = v -> {
             if (s.callbacks != null && s.boundBlock != null) {
                 s.callbacks.onLongPressMessage(s.boundBlock.msgId());
             }
             return true;
-        });
-        card.setTag(s);
+        };
+        outer.setOnLongClickListener(lc);
+        scroll.setOnLongClickListener(lc);
+        formula.setOnLongClickListener(lc);
+        outer.setTag(s);
         return s;
     }
 }

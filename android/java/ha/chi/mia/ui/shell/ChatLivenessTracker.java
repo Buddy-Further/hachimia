@@ -1,10 +1,14 @@
 package ha.chi.mia.ui.shell;
 
+import ha.chi.mia.ui.chat.core.ChatLiveFooterHelper;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.DividerBlock;
+import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.MsgFooterBlock;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
 import ha.chi.mia.ui.model.NativeStreamEvent;
+import ha.chi.mia.ui.model.ToolEntry;
+import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.model.UiBlock;
 
 import java.util.ArrayList;
@@ -23,6 +27,7 @@ final class ChatLivenessTracker {
     private volatile boolean awaitingNewRunId;
     private volatile TurnPhase phase = TurnPhase.IDLE;
     private volatile long liveTurnStartedAtMs;
+    private volatile List<LiveStatusModels.BgTaskInfo> activeBgTasks = List.of();
     private final List<NativeStreamEvent> pendingNewEvents = new ArrayList<>();
 
     String trackedRunId() { return trackedRunId; }
@@ -30,6 +35,72 @@ final class ChatLivenessTracker {
     TurnPhase phase() { return phase; }
     long liveTurnStartedAtMs() { return liveTurnStartedAtMs; }
     boolean isLive() { return phase != TurnPhase.IDLE; }
+
+    long elapsedSec(long nowMs) {
+        return liveTurnStartedAtMs > 0L ? Math.max(0L, (nowMs - liveTurnStartedAtMs) / 1000L) : 0L;
+    }
+
+    ChatLiveFooterHelper.Phase footerPhase(ChatState state) {
+        return toFooterPhase(phase, state);
+    }
+
+    ChatLiveFooterHelper.FooterState resolveFooterState(ChatState state, long nowMs) {
+        return ChatLiveFooterHelper.resolveState(state, footerPhase(state), elapsedSec(nowMs), activeBgTasks, nowMs);
+    }
+
+    boolean updateBgTasks(LiveStatusModels.ActiveRunInfo run, List<LiveStatusModels.BgTaskInfo> bgTasks) {
+        List<LiveStatusModels.BgTaskInfo> next = (bgTasks != null && !bgTasks.isEmpty())
+            ? List.copyOf(bgTasks)
+            : (run != null && !run.bgList().isEmpty() ? run.bgList() : List.of());
+        if (run != null && run.startedAt() > 0L && liveTurnStartedAtMs == 0L) {
+            liveTurnStartedAtMs = run.startedAt();
+        }
+        if (next.equals(activeBgTasks)) return false;
+        activeBgTasks = next;
+        return true;
+    }
+
+    /** 纯 JVM 可测阶段映射：将底层 TurnPhase 与当前活跃轮次积木转为 WAITING / THINKING / TOOLING / STREAMING / COMPACTING。 */
+    public static ChatLiveFooterHelper.Phase toFooterPhase(TurnPhase tp, ChatState state) {
+        if (tp == TurnPhase.COMPACTING || (state != null && state.contextUsage().compacting())) {
+            return ChatLiveFooterHelper.Phase.COMPACTING;
+        }
+        boolean live = (tp != null && tp != TurnPhase.IDLE) || (state != null && state.liveStreaming());
+        if (!live) return ChatLiveFooterHelper.Phase.IDLE;
+        List<UiBlock> blocks = state != null ? state.blocks() : null;
+        if (blocks != null && !blocks.isEmpty()) {
+            boolean hasContent = false;
+            for (int i = blocks.size() - 1; i >= 0; i--) {
+                UiBlock b = blocks.get(i);
+                if (b == null) continue;
+                if ("user".equals(b.role())) break;
+                if (b instanceof ToolGroupBlock tg) {
+                    hasContent = true;
+                    ChatLiveFooterHelper.Phase running = detectRunningToolPhase(tg);
+                    if (running != null) return running;
+                } else if (isAssistantContentBlock(b)) {
+                    hasContent = true;
+                }
+            }
+            if (hasContent) return ChatLiveFooterHelper.Phase.STREAMING;
+        }
+        return ChatLiveFooterHelper.Phase.WAITING;
+    }
+
+    private static ChatLiveFooterHelper.Phase detectRunningToolPhase(ToolGroupBlock tg) {
+        if (tg == null) return null;
+        List<ToolEntry> items = tg.items();
+        for (int i = items.size() - 1; i >= 0; i--) {
+            ToolEntry e = items.get(i);
+            if (e != null && "running".equals(e.status())) {
+                String k = e.kind();
+                return ("think".equals(k) || "thinking".equals(k))
+                    ? ChatLiveFooterHelper.Phase.THINKING
+                    : ChatLiveFooterHelper.Phase.TOOLING;
+            }
+        }
+        return "running".equals(tg.status()) ? ChatLiveFooterHelper.Phase.TOOLING : null;
+    }
 
     void reset() {
         trackedRunId = "";
@@ -39,6 +110,7 @@ final class ChatLivenessTracker {
         }
         phase = TurnPhase.IDLE;
         liveTurnStartedAtMs = 0L;
+        activeBgTasks = List.of();
     }
 
     void beginPendingNewSend() {

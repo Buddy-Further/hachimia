@@ -2,110 +2,95 @@ package ha.chi.mia.ui.drawer;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.text.Editable;
-import android.text.TextWatcher;
+import android.graphics.drawable.LayerDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.ThemePrefs;
 
 /**
- * 左栏抽屉顶部 chrome 视图群（标题栏、主新建按钮、标签栏、搜索框、筛选条、回收站栏、状态提示行）。
- * 抽离自 SessionDrawerView 以控制单文件行数，保持零 NativeHostBridge 依赖。
+ * 左栏抽屉顶部 chrome 视图群（#side-head、左对齐 #side-new、竖排 #side-nav、搜索/筛选条、回收站栏、状态提示行）。
+ * 严格遵循 MATRIX 依赖（仅 ui/model, ui/store, ui/theme）。
  */
 final class DrawerChromeViews {
     interface Listener {
         void onNewChat();
-        void onRefresh();
         void onCloseDrawer();
-        void onSwitchMode(SessionDrawerView.Mode target);
         void onSearchTextChanged(String query);
         void onFilterSelected(String key);
         void onEmptyTrash();
     }
 
-    private final Context ctx;
     private final Listener listener;
+    private final DrawerNavViews navViews;
+    private final DrawerSearchFilterBar searchFilterBar;
     private NativeTheme theme;
 
     private final LinearLayout header;
     private final TextView titleView;
-    private final ImageView refreshBtn;
     private final ImageView closeBtn;
     private final LinearLayout newChatBtn;
     private final ImageView newChatIcon;
     private final TextView newChatLabel;
-    private final LinearLayout tabs;
-    private final TextView tabSessions;
-    private final TextView tabBookmarks;
-    private final TextView tabTrash;
     private final LinearLayout searchBox;
-    private final ImageView searchIcon;
-    private final EditText searchEdit;
-    private final ImageView searchClearBtn;
     private final LinearLayout filterBar;
-    private final TextView fltAll;
-    private final TextView fltLive;
-    private final TextView fltPin;
     private final LinearLayout trashBar;
     private final TextView trashHint;
     private final TextView trashEmptyBtn;
     private final TextView statusLine;
 
-    private final GradientDrawable newChatBg = new GradientDrawable();
-    private final GradientDrawable searchBoxBg = new GradientDrawable();
-    private final GradientDrawable tabSessionsBg = new GradientDrawable();
-    private final GradientDrawable tabBookmarksBg = new GradientDrawable();
-    private final GradientDrawable tabTrashBg = new GradientDrawable();
-    private final GradientDrawable fltAllBg = new GradientDrawable();
-    private final GradientDrawable fltLiveBg = new GradientDrawable();
-    private final GradientDrawable fltPinBg = new GradientDrawable();
+    private final GradientDrawable newChatShadowDr = new GradientDrawable();
+    private final GradientDrawable newChatBoxDr = new GradientDrawable();
+    private final LayerDrawable newChatBg = new LayerDrawable(new Drawable[] { newChatShadowDr, newChatBoxDr });
     private final GradientDrawable trashEmptyBg = new GradientDrawable();
+    private int insetL, insetT, insetR;
+    private boolean searchFilterExpanded;
 
     DrawerChromeViews(
         Context ctx,
         NativeTheme theme,
         String headerTitle,
-        LinearLayout host,
+        LinearLayout topHost,
+        LinearLayout scrollHost,
+        DrawerNavViews navViews,
         Listener listener
     ) {
-        this.ctx = ctx;
         this.theme = theme;
+        this.navViews = navViews;
         this.listener = listener;
 
         header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        host.addView(header, new LinearLayout.LayoutParams(
+        header.setMinimumHeight(theme.dp(44));
+        topHost.addView(header, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         titleView = new TextView(ctx);
         titleView.setText(headerTitle == null || headerTitle.isEmpty() ? "hachimia" : headerTitle);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
-        titleView.setTypeface(theme.bodyBoldTypeface);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
+        titleView.setTypeface(theme.uiBoldTypeface);
+        titleView.setIncludeFontPadding(false);
+        titleView.setPadding(theme.dp(6), 0, 0, 0);
         header.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        refreshBtn = makeIconBtn(NativeTheme.t("刷新"), 38, 10);
-        refreshBtn.setOnClickListener(v -> { if (this.listener != null) this.listener.onRefresh(); });
-        header.addView(refreshBtn);
-
-        closeBtn = makeIconBtn(NativeTheme.t("关闭"), 38, 10);
+        closeBtn = makeIconBtn(ctx, theme, NativeTheme.t("关闭"), 38, 34, 7);
         closeBtn.setOnClickListener(v -> { if (this.listener != null) this.listener.onCloseDrawer(); });
-        header.addView(closeBtn, leftGap(2));
+        header.addView(closeBtn);
 
         newChatBtn = new LinearLayout(ctx);
         newChatBtn.setOrientation(LinearLayout.HORIZONTAL);
-        newChatBtn.setGravity(Gravity.CENTER);
-        newChatBtn.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
+        newChatBtn.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         newChatBtn.setClickable(true);
         newChatBtn.setFocusable(true);
         newChatBtn.setStateListAnimator(null);
@@ -113,210 +98,152 @@ final class DrawerChromeViews {
         newChatBtn.setOnClickListener(v -> { if (this.listener != null) this.listener.onNewChat(); });
         LinearLayout.LayoutParams nclp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nclp.setMargins(theme.dp(12), 0, theme.dp(12), theme.dp(8));
-        host.addView(newChatBtn, nclp);
+        nclp.setMargins(theme.dp(8), theme.dp(4), theme.dp(8), theme.dp(6));
+        topHost.addView(newChatBtn, nclp);
 
         newChatIcon = new ImageView(ctx);
         newChatIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         newChatBtn.addView(newChatIcon, new LinearLayout.LayoutParams(theme.dp(18), theme.dp(18)));
 
         newChatLabel = new TextView(ctx);
-        newChatLabel.setText(NativeTheme.t("新建对话"));
-        newChatLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        newChatLabel.setText(NativeTheme.t("新对话"));
+        newChatLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
         newChatLabel.setSingleLine(true);
-        newChatBtn.addView(newChatLabel, leftGap(8));
+        newChatLabel.setIncludeFontPadding(false);
+        newChatBtn.addView(newChatLabel, leftGap(theme, 10));
 
-        tabs = new LinearLayout(ctx);
-        tabs.setOrientation(LinearLayout.HORIZONTAL);
-        host.addView(tabs, new LinearLayout.LayoutParams(
+        scrollHost.addView(navViews.navView(), new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        tabSessions = makeTab(NativeTheme.t("对话"), SessionDrawerView.Mode.SESSIONS, tabSessionsBg);
-        tabBookmarks = makeTab(NativeTheme.t("书签"), SessionDrawerView.Mode.BOOKMARKS, tabBookmarksBg);
-        tabTrash = makeTab(NativeTheme.t("回收站"), SessionDrawerView.Mode.TRASH, tabTrashBg);
-        tabs.addView(tabSessions, tabLp());
-        tabs.addView(tabBookmarks, tabLp());
-        tabs.addView(tabTrash, tabLp());
-
-        searchBox = new LinearLayout(ctx);
-        searchBox.setOrientation(LinearLayout.HORIZONTAL);
-        searchBox.setGravity(Gravity.CENTER_VERTICAL);
-        searchBox.setPadding(theme.dp(10), theme.dp(4), theme.dp(4), theme.dp(4));
-        searchBox.setBackground(searchBoxBg);
+        searchFilterBar = new DrawerSearchFilterBar(ctx, theme, listener);
+        searchBox = searchFilterBar.searchBox();
+        searchBox.setVisibility(View.GONE);
         LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sblp.setMargins(theme.dp(12), 0, theme.dp(12), theme.dp(6));
-        host.addView(searchBox, sblp);
+        sblp.setMargins(theme.dp(8), 0, theme.dp(8), theme.dp(6));
+        scrollHost.addView(searchBox, sblp);
 
-        searchIcon = new ImageView(ctx);
-        searchIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        LinearLayout.LayoutParams silp = new LinearLayout.LayoutParams(theme.dp(16), theme.dp(16));
-        silp.rightMargin = theme.dp(6);
-        searchBox.addView(searchIcon, silp);
-
-        searchEdit = new EditText(ctx);
-        searchEdit.setBackground(null);
-        searchEdit.setHint(NativeTheme.t("搜索对话标题或正文…"));
-        searchEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        searchEdit.setSingleLine(true);
-        searchEdit.setPadding(theme.dp(2), theme.dp(4), theme.dp(4), theme.dp(4));
-        searchBox.addView(searchEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        searchClearBtn = makeIconBtn(NativeTheme.t("清空"), 32, 8);
-        searchClearBtn.setVisibility(View.GONE);
-        searchClearBtn.setOnClickListener(v -> searchEdit.setText(""));
-        searchBox.addView(searchClearBtn);
-
-        filterBar = new LinearLayout(ctx);
-        filterBar.setOrientation(LinearLayout.HORIZONTAL);
-        host.addView(filterBar, new LinearLayout.LayoutParams(
+        filterBar = searchFilterBar.filterBar();
+        filterBar.setVisibility(View.GONE);
+        scrollHost.addView(filterBar, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        fltAll = makeFilterChip(NativeTheme.t("全部"), "all", fltAllBg);
-        fltLive = makeFilterChip(NativeTheme.t("在跑"), "live", fltLiveBg);
-        fltPin = makeFilterChip(NativeTheme.t("置顶"), "pin", fltPinBg);
-        filterBar.addView(fltAll);
-        filterBar.addView(fltLive, leftGap(6));
-        filterBar.addView(fltPin, leftGap(6));
 
         trashBar = new LinearLayout(ctx);
         trashBar.setOrientation(LinearLayout.HORIZONTAL);
         trashBar.setGravity(Gravity.CENTER_VERTICAL);
         trashBar.setVisibility(View.GONE);
-        host.addView(trashBar, new LinearLayout.LayoutParams(
+        scrollHost.addView(trashBar, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         trashHint = new TextView(ctx);
-        trashHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        trashHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+        trashHint.setIncludeFontPadding(false);
         trashBar.addView(trashHint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        trashEmptyBtn = makePill(NativeTheme.t("清空回收站"), trashEmptyBg);
+        trashEmptyBtn = makePill(ctx, theme, NativeTheme.t("清空回收站"), trashEmptyBg);
         trashEmptyBtn.setOnClickListener(v -> { if (this.listener != null) this.listener.onEmptyTrash(); });
         trashBar.addView(trashEmptyBtn);
 
         statusLine = new TextView(ctx);
-        statusLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        statusLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+        statusLine.setIncludeFontPadding(false);
         statusLine.setVisibility(View.GONE);
-        host.addView(statusLine);
-
-        searchEdit.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
-            @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) {
-                String q = s == null ? "" : s.toString();
-                searchClearBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
-                if (listener != null) listener.onSearchTextChanged(q);
-            }
-        });
+        scrollHost.addView(statusLine);
     }
 
     void applyInsets(int insetL, int insetT, int insetR) {
-        header.setPadding(theme.dp(14) + insetL, theme.dp(10) + insetT, theme.dp(8) + insetR, theme.dp(6));
+        this.insetL = insetL;
+        this.insetT = insetT;
+        this.insetR = insetR;
+        int edge = theme.dp(8);
+        int safeTop = Math.max(0, insetT - theme.dp(6));
+        header.setMinimumHeight(theme.dp(44));
+        header.setPadding(edge + theme.dp(2) + insetL, safeTop, edge + theme.dp(2) + insetR, theme.dp(6));
         if (newChatBtn.getLayoutParams() instanceof LinearLayout.LayoutParams nlp) {
-            nlp.setMargins(theme.dp(12) + insetL, 0, theme.dp(12) + insetR, theme.dp(8));
+            nlp.setMargins(edge + insetL, theme.dp(4), edge + insetR, theme.dp(6));
             newChatBtn.setLayoutParams(nlp);
         }
-        tabs.setPadding(theme.dp(12) + insetL, 0, theme.dp(12) + insetR, theme.dp(8));
-        if (searchBox.getLayoutParams() instanceof LinearLayout.LayoutParams lp) {
-            lp.setMargins(theme.dp(12) + insetL, 0, theme.dp(12) + insetR, theme.dp(6));
-            searchBox.setLayoutParams(lp);
-        }
-        filterBar.setPadding(theme.dp(12) + insetL, 0, theme.dp(12) + insetR, theme.dp(6));
-        trashBar.setPadding(theme.dp(14) + insetL, 0, theme.dp(12) + insetR, theme.dp(6));
-        statusLine.setPadding(theme.dp(14) + insetL, 0, theme.dp(14) + insetR, theme.dp(6));
+        navViews.applyNavInsets(insetL, insetR);
+        searchFilterBar.applyInsets(edge, insetL, insetR);
+        trashBar.setPadding(edge + theme.dp(4) + insetL, 0, edge + insetR, theme.dp(6));
+        statusLine.setPadding(edge + theme.dp(4) + insetL, 0, edge + theme.dp(4) + insetR, theme.dp(6));
     }
 
     void applyTheme(NativeTheme nextTheme, SessionDrawerView.Mode mode, String filter) {
         if (nextTheme == null) return;
         this.theme = nextTheme;
-        boolean goucheng = isGoucheng();
-        float chipRadius = goucheng ? 0f : theme.dpF(theme.tokens.cornerChipDp);
-        int gcStroke = goucheng ? Math.max(1, theme.dp(1.5f)) : 0;
+        SkinRules rules = theme.tokens.rules;
+        SkinRules.DrawerStyle ds = rules.drawerStyle();
+        float chipRadius = theme.dpF(rules.cornerOrZeroDp(theme.tokens.cornerChipDp));
 
         titleView.setTextColor(theme.fg);
-        titleView.setTypeface(theme.bodyBoldTypeface);
-        ThemeIcons.applyTo(refreshBtn, "ic_refresh", theme.fgSub);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
+        titleView.setTypeface(theme.uiBoldTypeface);
         ThemeIcons.applyTo(closeBtn, "ic_sidebar_close", theme.fgSub);
 
-        newChatBg.setColor(theme.tokens.pc);
-        newChatBg.setCornerRadius(chipRadius);
-        newChatBg.setStroke(gcStroke, theme.fg);
-        ThemeIcons.applyTo(newChatIcon, "ic_plus", theme.tokens.onPc);
-        newChatLabel.setTextColor(theme.tokens.onPc);
-        newChatLabel.setTypeface(theme.bodyBoldTypeface);
+        int ncShadow = theme.dp(ds.newChatShadowDp());
+        int ncPadH = theme.dp(ds.newChatPadHDp());
+        int ncPadV = theme.dp(ds.newChatPadVDp());
+        newChatBtn.setMinimumHeight(theme.dp(rules.isSoftTonal() ? 50 : 44) + ncShadow);
+        newChatBtn.setPadding(ncPadH, ncPadV, ncPadH + ncShadow, ncPadV + ncShadow);
+        float ncRadius = theme.dpF(ds.newChatCornerDp());
+        newChatShadowDr.setCornerRadius(ncRadius);
+        newChatShadowDr.setColor(rules.useHardShadow()
+            ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : Color.TRANSPARENT);
+        newChatBg.setLayerInset(0, ncShadow, ncShadow, 0, 0);
+        newChatBoxDr.setCornerRadius(ncRadius);
+        newChatBoxDr.setColor(rules.newChatBgColor(theme.tokens));
+        int ncStrokeW = ds.newChatStrokeDp() > 0f ? theme.borderPx(ds.newChatStrokeDp()) : 0;
+        newChatBoxDr.setStroke(ncStrokeW, rules.newChatStrokeColor(theme.tokens));
+        newChatBg.setLayerInset(1, 0, 0, ncShadow, ncShadow);
+        newChatBtn.setElevation(0f);
 
-        searchBoxBg.setColor(theme.tokens.bg3);
-        searchBoxBg.setCornerRadius(chipRadius);
-        searchBoxBg.setStroke(gcStroke, theme.fg);
-        ThemeIcons.applyTo(searchIcon, "ic_search", theme.fgMuted);
-        searchEdit.setTextColor(theme.fg);
-        searchEdit.setHintTextColor(theme.fgMuted);
-        searchEdit.setTypeface(theme.bodyTypeface);
-        ThemeIcons.applyTo(searchClearBtn, "ic_close", theme.fgMuted);
+        ThemeIcons.applyTo(newChatIcon, "ic_plus", rules.newChatIconColor(theme.tokens));
+        newChatLabel.setTextColor(rules.newChatTextColor(theme.tokens));
+        newChatLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
+        newChatLabel.setTypeface(theme.uiBoldTypeface);
 
-        stylePill(trashEmptyBtn, trashEmptyBg, theme.errColor, theme.tokens.bg3,
-            goucheng ? theme.border : Color.TRANSPARENT, gcStroke, chipRadius, true);
+        float trashStrokeDp = rules.cardStrokeDp(0f);
+        stylePill(theme, trashEmptyBtn, trashEmptyBg, theme.errColor, theme.tokens.bg3,
+            rules.strokeColor(theme.tokens.border, theme.tokens),
+            trashStrokeDp > 0f ? theme.borderPx(trashStrokeDp) : 0, chipRadius, true);
         trashHint.setTextColor(theme.fgMuted);
-        trashHint.setTypeface(theme.bodyTypeface);
+        trashHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+        trashHint.setTypeface(theme.uiTypeface);
         statusLine.setTextColor(theme.fgSub);
-        statusLine.setTypeface(theme.bodyTypeface);
-        syncTabStyles(mode);
-        syncFilterStyles(filter);
+        statusLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+        statusLine.setTypeface(theme.uiTypeface);
+
+        navViews.applyTheme(theme, mode);
+        searchFilterBar.applyTheme(theme, filter);
+        applyInsets(insetL, insetT, insetR);
     }
 
-    void syncTabStyles(SessionDrawerView.Mode mode) {
-        boolean goucheng = isGoucheng();
-        float radius = goucheng ? 0f : theme.dpF(theme.tokens.cornerChipDp);
-        int activeStroke = goucheng ? Math.max(1, theme.dp(1.5f)) : 0;
-        int inactiveStroke = goucheng ? Math.max(1, theme.dp(1)) : 0;
-        styleTab(tabSessions, tabSessionsBg, mode == SessionDrawerView.Mode.SESSIONS, radius, activeStroke, inactiveStroke);
-        styleTab(tabBookmarks, tabBookmarksBg, mode == SessionDrawerView.Mode.BOOKMARKS, radius, activeStroke, inactiveStroke);
-        styleTab(tabTrash, tabTrashBg, mode == SessionDrawerView.Mode.TRASH, radius, activeStroke, inactiveStroke);
-    }
+    void syncNavMode(SessionDrawerView.Mode mode) { navViews.syncActiveMode(mode); }
+    void syncFilterStyles(String filter) { searchFilterBar.syncFilterStyles(filter); }
+    boolean isSearchFilterExpanded() { return searchFilterExpanded; }
 
-    private void styleTab(TextView tv, GradientDrawable bg, boolean active,
-                          float radius, int activeStroke, int inactiveStroke) {
-        stylePill(tv, bg,
-            active ? theme.tokens.navActiveFg : theme.fgSub,
-            active ? theme.tokens.navActiveBg : Color.TRANSPARENT,
-            active ? theme.fg : theme.tokens.border,
-            active ? activeStroke : inactiveStroke,
-            radius, active);
-    }
-
-    void syncFilterStyles(String filter) {
-        boolean goucheng = isGoucheng();
-        float radius = goucheng ? 0f : theme.dpF(theme.tokens.cornerChipDp);
-        int activeStroke = goucheng ? Math.max(1, theme.dp(1.5f)) : 0;
-        int inactiveStroke = goucheng ? Math.max(1, theme.dp(1)) : 0;
-        styleChip(fltAll, fltAllBg, "all".equals(filter), radius, activeStroke, inactiveStroke);
-        styleChip(fltLive, fltLiveBg, "live".equals(filter), radius, activeStroke, inactiveStroke);
-        styleChip(fltPin, fltPinBg, "pin".equals(filter), radius, activeStroke, inactiveStroke);
-    }
-
-    private void styleChip(TextView tv, GradientDrawable bg, boolean active,
-                           float radius, int activeStroke, int inactiveStroke) {
-        stylePill(tv, bg,
-            active ? theme.tokens.onSc : theme.fgSub,
-            active ? theme.tokens.sc : theme.tokens.bg3,
-            active ? theme.fg : theme.tokens.border,
-            active ? activeStroke : inactiveStroke,
-            radius, active);
+    void setSearchFilterExpanded(boolean expanded, SessionDrawerView.Mode mode) {
+        if (this.searchFilterExpanded == expanded) return;
+        this.searchFilterExpanded = expanded;
+        if (!expanded) searchFilterBar.clearText();
+        updateModeVisibility(mode, searchFilterBar.hasQuery());
+        navViews.syncActiveMode(mode);
+        if (expanded && mode == SessionDrawerView.Mode.SESSIONS) searchFilterBar.focusSearch();
     }
 
     void updateModeVisibility(SessionDrawerView.Mode mode, boolean searching) {
-        searchBox.setVisibility(mode == SessionDrawerView.Mode.SESSIONS ? View.VISIBLE : View.GONE);
-        filterBar.setVisibility(mode == SessionDrawerView.Mode.SESSIONS && !searching ? View.VISIBLE : View.GONE);
+        boolean isSessions = mode == SessionDrawerView.Mode.SESSIONS;
+        searchBox.setVisibility(isSessions && (searchFilterExpanded || searching) ? View.VISIBLE : View.GONE);
+        filterBar.setVisibility(isSessions && searchFilterExpanded && !searching ? View.VISIBLE : View.GONE);
         trashBar.setVisibility(mode == SessionDrawerView.Mode.TRASH ? View.VISIBLE : View.GONE);
     }
 
     void setFilterBarVisible(boolean visible) {
-        filterBar.setVisibility(visible ? View.VISIBLE : View.GONE);
+        filterBar.setVisibility(visible && searchFilterExpanded ? View.VISIBLE : View.GONE);
     }
 
-    void updateLiveCount(int liveCount) {
-        fltLive.setText(liveCount == 0 ? NativeTheme.t("在跑") : (NativeTheme.t("在跑") + " " + liveCount));
-    }
+    void updateLiveCount(int liveCount) { searchFilterBar.updateLiveCount(liveCount); }
 
     void updateTrashBar(int keepDays, boolean empty) {
         trashHint.setText(NativeTheme.f("已删除会话保留 {0} 天", keepDays));
@@ -328,11 +255,7 @@ final class DrawerChromeViews {
         else { statusLine.setText(txt); statusLine.setVisibility(View.VISIBLE); }
     }
 
-    private boolean isGoucheng() {
-        return ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-    }
-
-    private ImageView makeIconBtn(String desc, int sizeDp, int padDp) {
+    static ImageView makeIconBtn(Context ctx, NativeTheme theme, String desc, int wDp, int hDp, int padDp) {
         ImageView iv = new ImageView(ctx);
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         iv.setContentDescription(desc);
@@ -341,58 +264,33 @@ final class DrawerChromeViews {
         iv.setClickable(true);
         iv.setFocusable(true);
         iv.setStateListAnimator(null);
-        int s = theme.dp(sizeDp);
-        iv.setLayoutParams(new LinearLayout.LayoutParams(s, s));
+        iv.setLayoutParams(new LinearLayout.LayoutParams(theme.dp(wDp), theme.dp(hDp)));
         return iv;
     }
 
-    private TextView makeTab(String label, SessionDrawerView.Mode target, GradientDrawable bg) {
+    static TextView makePill(Context ctx, NativeTheme theme, String label, GradientDrawable bg) {
         TextView tv = new TextView(ctx);
         tv.setText(label);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        tv.setTypeface(theme.bodyBoldTypeface);
-        tv.setGravity(Gravity.CENTER);
-        tv.setSingleLine(true);
-        tv.setPadding(theme.dp(8), theme.dp(7), theme.dp(8), theme.dp(7));
-        tv.setStateListAnimator(null);
-        tv.setBackground(bg);
-        tv.setOnClickListener(v -> { if (listener != null) listener.onSwitchMode(target); });
-        return tv;
-    }
-
-    private TextView makeFilterChip(String label, String key, GradientDrawable bg) {
-        TextView tv = makePill(label, bg);
-        tv.setOnClickListener(v -> { if (listener != null) listener.onFilterSelected(key); });
-        return tv;
-    }
-
-    private TextView makePill(String label, GradientDrawable bg) {
-        TextView tv = new TextView(ctx);
-        tv.setText(label);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        tv.setTypeface(theme.bodyTypeface);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
+        tv.setTypeface(theme.uiTypeface);
+        tv.setIncludeFontPadding(false);
         tv.setPadding(theme.dp(11), theme.dp(5), theme.dp(11), theme.dp(5));
         tv.setStateListAnimator(null);
         tv.setBackground(bg);
         return tv;
     }
 
-    private void stylePill(TextView tv, GradientDrawable bg, int fg, int fill,
-                           int stroke, int strokeW, float radius, boolean bold) {
+    static void stylePill(NativeTheme theme, TextView tv, GradientDrawable bg, int fg, int fill,
+                          int stroke, int strokeW, float radius, boolean bold) {
         tv.setTextColor(fg);
-        tv.setTypeface(bold ? theme.bodyBoldTypeface : theme.bodyTypeface);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
+        tv.setTypeface(bold ? theme.uiBoldTypeface : theme.uiTypeface);
         bg.setColor(fill);
         bg.setCornerRadius(radius);
         bg.setStroke(strokeW, stroke);
     }
 
-    private LinearLayout.LayoutParams tabLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.setMargins(theme.dp(2), 0, theme.dp(2), 0);
-        return lp;
-    }
-
-    private LinearLayout.LayoutParams leftGap(int dp) {
+    static LinearLayout.LayoutParams leftGap(NativeTheme theme, int dp) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = theme.dp(dp);

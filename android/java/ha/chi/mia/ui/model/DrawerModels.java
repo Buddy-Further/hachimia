@@ -79,6 +79,35 @@ public final class DrawerModels {
         }
     }
 
+    public record AgentTraceItem(
+        String mid,
+        String kind,
+        String from,
+        String to,
+        String why,
+        String file,
+        boolean ok,
+        String err,
+        long at
+    ) {
+        public AgentTraceItem {
+            mid = UiBlock.safe(mid);
+            kind = kind == null || kind.isEmpty() ? "msg" : kind;
+            from = UiBlock.safe(from);
+            to = UiBlock.safe(to);
+            why = UiBlock.safe(why);
+            file = UiBlock.safe(file);
+            err = UiBlock.safe(err);
+            at = Math.max(0L, at);
+        }
+
+        public AgentTraceItem(String kind, String text, long at, String file, String from, String to, boolean ok, String err) {
+            this("", kind, from, to, text, file, ok, err, at);
+        }
+
+        public String text() { return why; }
+    }
+
     public record AgentRecord(
         String id,
         String tool,
@@ -94,8 +123,30 @@ public final class DrawerModels {
         String now,
         String why,
         String brief,
-        String report
+        String report,
+        List<AgentTraceItem> trace,
+        String summaryFile
     ) {
+        public AgentRecord(
+            String id,
+            String tool,
+            String name,
+            String parent,
+            String by,
+            int depth,
+            String status,
+            long at,
+            long runAt,
+            long endAt,
+            int steps,
+            String now,
+            String why,
+            String brief,
+            String report
+        ) {
+            this(id, tool, name, parent, by, depth, status, at, runAt, endAt, steps, now, why, brief, report, List.of(), "");
+        }
+
         public AgentRecord {
             id = UiBlock.safe(id);
             tool = UiBlock.safe(tool);
@@ -108,6 +159,8 @@ public final class DrawerModels {
             why = UiBlock.safe(why);
             brief = UiBlock.safe(brief);
             report = UiBlock.safe(report);
+            trace = trace == null ? List.of() : List.copyOf(trace);
+            summaryFile = UiBlock.safe(summaryFile);
         }
     }
 

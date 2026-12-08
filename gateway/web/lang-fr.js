@@ -2451,4 +2451,8 @@ window.I18N_DICT["fr"] = {
   "回到最新": "Aller au plus récent",
   "消息区显示异常": "Affichage de la conversation anormal",
   "立即恢复": "Rétablir",
+  "自主完成目标": "Atteindre l'objectif",
+  "定时提醒": "Rappel planifié",
+  "沉淀技能规则": "Enregistrer en règle/skill",
+  "持续自主执行直到目标完全达成": "Exécuter en autonomie jusqu'à ce que l'objectif soit entièrement atteint",
 };

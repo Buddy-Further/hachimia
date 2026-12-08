@@ -1,11 +1,13 @@
 package ha.chi.mia.ui.composer;
 
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
+import android.text.style.TypefaceSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -16,8 +18,8 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.ThemePrefs;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -77,38 +79,49 @@ final class ComposerPermStripView {
             return;
         }
         permBar.setVisibility(View.VISIBLE);
-        styleCard(permBar, theme, theme.tokens.warnColor);
+        styleCard(permBar, theme, theme.tokens.warnColor, 7);
 
         LiveStatusModels.PendingPermInfo first = lastPerms.get(0);
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        ImageView warnIv = makeIconView(ctx, theme, "ic_warn", theme.tokens.warnColor, 16);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(theme.dp(16), theme.dp(16));
-        wlp.rightMargin = theme.dp(8);
+        if (lastPerms.size() > 1) {
+            TextView nView = makeLabel(ctx, theme,
+                NativeTheme.f("第 {0}/{1} 个", 1, lastPerms.size()),
+                11f, theme.tokens.warnColor, false);
+            nView.setSingleLine(true);
+            nView.setFontFeatureSettings("tnum");
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            nlp.rightMargin = theme.dp(8);
+            row.addView(nView, nlp);
+        }
+
+        ImageView warnIv = makeIconView(ctx, theme, "ic_warn", theme.tokens.warnColor, 14);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(theme.dp(14), theme.dp(14));
+        wlp.rightMargin = theme.dp(6);
         row.addView(warnIv, wlp);
 
-        String prefix = lastPerms.size() > 1 ? ("[" + lastPerms.size() + "] ") : "";
-        String what = first.isAsk() ? NativeTheme.t("AI 想问你一个问题")
-            : first.isPlan() ? NativeTheme.t("计划待批准")
-            : first.hasGuard() ? (NativeTheme.t("敏感操作") + " · " + first.tool())
-            : (NativeTheme.t("等待确认") + " · " + first.tool()
-                + (first.summary().isEmpty() ? "" : (" " + first.summary())));
-        TextView msg = makeLabel(ctx, theme, prefix + what, 12.5f, theme.fg, true);
-        msg.setMaxLines(2);
+        TextView msg = makeLabel(ctx, theme, "", 12.5f, theme.fg, false);
+        msg.setText(buildPermSummary(first));
+        if (first.hasGuard()) {
+            msg.setMaxLines(2);
+        } else {
+            msg.setSingleLine(true);
+        }
         msg.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(msg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         if (first.isQuickAllowable()) {
-            View allowBtn = makePrimaryBtn(ctx, theme, NativeTheme.t("允许"), "ic_check");
+            View allowBtn = makePermActionBtn(ctx, theme, NativeTheme.t("允许"), true);
             allowBtn.setOnClickListener(v -> {
                 if (callbacks != null) callbacks.onQuickAllowPerm(first.id());
             });
-            row.addView(allowBtn, marginLeftLp(theme, 6));
+            row.addView(allowBtn, marginLeftLp(theme, 8));
         }
 
-        View viewBtn = makeSecondaryBtn(ctx, theme, NativeTheme.t("查看"), theme.fg, null);
+        View viewBtn = makePermActionBtn(ctx, theme, NativeTheme.t("查看"), false);
         viewBtn.setOnClickListener(v -> {
             if (callbacks != null) callbacks.onJumpToPerm(first.id());
         });
@@ -116,27 +129,59 @@ final class ComposerPermStripView {
 
         permBar.addView(row);
 
-        if (lastPerms.size() > 1 && LiveStatusModels.allSimpleBatchAllowable(lastPerms)) {
+        if (lastPerms.size() > 1) {
             LinearLayout sub = new LinearLayout(ctx);
             sub.setOrientation(LinearLayout.HORIZONTAL);
             sub.setGravity(Gravity.CENTER_VERTICAL);
             sub.setPadding(0, theme.dp(6), 0, 0);
 
             TextView hint = makeLabel(ctx, theme,
-                NativeTheme.f("另有 {0} 项普通权限待确认", lastPerms.size() - 1),
-                11.5f, theme.fgSub, false);
+                NativeTheme.f("还有 {0} 项", lastPerms.size() - 1),
+                11.5f, theme.tokens.fg3Decor, false);
             sub.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            List<String> snapIds = new ArrayList<>(lastPerms.size());
-            for (LiveStatusModels.PendingPermInfo p : lastPerms) snapIds.add(p.id());
-            View allBtn = makeSecondaryBtn(ctx, theme,
-                NativeTheme.f("全部允许 ({0})", snapIds.size()), theme.okColor, "ic_check");
-            allBtn.setOnClickListener(v -> {
-                if (callbacks != null) callbacks.onBatchAllowPerms(snapIds);
-            });
-            sub.addView(allBtn, marginLeftLp(theme, 6));
+            if (LiveStatusModels.allSimpleBatchAllowable(lastPerms)) {
+                List<String> snapIds = new ArrayList<>(lastPerms.size());
+                for (LiveStatusModels.PendingPermInfo p : lastPerms) snapIds.add(p.id());
+                View allBtn = makePermActionBtn(ctx, theme, NativeTheme.t("全部允许"), false);
+                allBtn.setOnClickListener(v -> {
+                    if (callbacks != null) callbacks.onBatchAllowPerms(snapIds);
+                });
+                sub.addView(allBtn, marginLeftLp(theme, 8));
+            }
             permBar.addView(sub);
         }
+    }
+
+    private CharSequence buildPermSummary(LiveStatusModels.PendingPermInfo first) {
+        if (first.isPlan()) return NativeTheme.t("计划待批准");
+        if (first.isAsk()) return NativeTheme.t("Antigravity 想问你");
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        if (first.hasGuard()) {
+            if (first.isQuickAllowable()) {
+                String head = NativeTheme.t("敏感操作");
+                sb.append(head);
+                sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, head.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                String what = first.guardWhat().isEmpty() ? first.tool() : first.guardWhat();
+                if (!what.isEmpty()) sb.append(' ').append(what);
+            } else {
+                sb.append(NativeTheme.t("Antigravity 在等你确认")).append(" · ");
+            }
+            return sb;
+        }
+        sb.append(NativeTheme.t("Antigravity 在等你确认")).append(" · ");
+        int toolStart = sb.length();
+        sb.append(first.tool());
+        sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), toolStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        String sum = first.summary().replaceAll("\\s+", " ").trim();
+        if (!sum.isEmpty()) {
+            if (sum.length() > 80) sum = sum.substring(0, 80);
+            int sumStart = sb.length();
+            sb.append(' ').append(sum);
+            sb.setSpan(new TypefaceSpan("monospace"), sumStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new ForegroundColorSpan(theme.fgSub), sumStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return sb;
     }
 
     private void rebuildIntrCard() {
@@ -146,7 +191,7 @@ final class ComposerPermStripView {
             return;
         }
         intrCard.setVisibility(View.VISIBLE);
-        styleCard(intrCard, theme, theme.tokens.warnColor);
+        styleCard(intrCard, theme, theme.tokens.warnColor, 7);
 
         String why = lastIntr.card() ? NativeTheme.t("上次确认超时，本轮未启动")
             : lastIntr.unstarted() ? NativeTheme.t("上次消息尚未开始执行就被中断")
@@ -157,8 +202,8 @@ final class ComposerPermStripView {
         LinearLayout head = new LinearLayout(ctx);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView warnIv = makeIconView(ctx, theme, "ic_warn", theme.tokens.warnColor, 16);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(theme.dp(16), theme.dp(16));
+        ImageView warnIv = makeIconView(ctx, theme, "ic_warn", theme.tokens.warnColor, 15);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(theme.dp(15), theme.dp(15));
         wlp.rightMargin = theme.dp(6);
         head.addView(warnIv, wlp);
         head.addView(makeLabel(ctx, theme, why, 12.5f, theme.tokens.warnColor, true),
@@ -179,8 +224,8 @@ final class ComposerPermStripView {
 
         LiveStatusModels.InterruptedRun snap = lastIntr;
         boolean cont = snap.canContinue();
-        View goBtn = makePrimaryBtn(ctx, theme,
-            cont ? NativeTheme.t("继续执行") : NativeTheme.t("放回输入框重发"), "ic_bolt");
+        View goBtn = makePermActionBtn(ctx, theme,
+            cont ? NativeTheme.t("继续") : NativeTheme.t("重发"), true);
         goBtn.setOnClickListener(v -> {
             if (callbacks == null) return;
             if (cont) callbacks.onInterruptedContinue(snap);
@@ -188,7 +233,7 @@ final class ComposerPermStripView {
         });
         acts.addView(goBtn);
 
-        View ignBtn = makeSecondaryBtn(ctx, theme, NativeTheme.t("忽略"), theme.fgSub, null);
+        View ignBtn = makePermActionBtn(ctx, theme, NativeTheme.t("忽略"), false);
         ignBtn.setOnClickListener(v -> {
             if (callbacks != null) callbacks.onInterruptedDismiss(snap.id());
         });
@@ -208,44 +253,42 @@ final class ComposerPermStripView {
     }
 
     static boolean isGoucheng(NativeTheme theme) {
-        return theme != null && ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
+        return theme != null && theme.tokens.rules.isHardEdge();
     }
 
-    static void styleCard(LinearLayout box, NativeTheme theme, int stripeColor) {
-        boolean goucheng = isGoucheng(theme);
-        float radius = goucheng ? 0f : theme.dpF(theme.tokens.cornerCardDp);
-        int stripePx = Math.max(1, theme.dp(3));
+    static void styleCard(LinearLayout box, NativeTheme theme, int borderColor) {
+        styleCard(box, theme, borderColor, 6);
+    }
 
-        GradientDrawable stripeLayer = new GradientDrawable();
-        stripeLayer.setColor(stripeColor);
-        stripeLayer.setCornerRadius(radius);
-
-        GradientDrawable bodyLayer = new GradientDrawable();
-        bodyLayer.setColor(theme.tokens.bg2);
-        bodyLayer.setCornerRadius(radius);
-
-        if (goucheng) {
-            GradientDrawable borderLayer = new GradientDrawable();
-            borderLayer.setColor(Color.TRANSPARENT);
-            borderLayer.setCornerRadius(0f);
-            borderLayer.setStroke(Math.max(1, theme.dp(1.5f)), theme.fg);
-            LayerDrawable ld = new LayerDrawable(new Drawable[] { stripeLayer, bodyLayer, borderLayer });
-            ld.setLayerInset(1, stripePx, 0, 0, 0);
-            box.setBackground(ld);
-        } else {
-            LayerDrawable ld = new LayerDrawable(new Drawable[] { stripeLayer, bodyLayer });
-            ld.setLayerInset(1, stripePx, 0, 0, 0);
-            box.setBackground(ld);
+    static void styleCard(LinearLayout box, NativeTheme theme, int borderColor, int padVDp) {
+        SkinRules rules = theme.tokens.rules;
+        if (rules.useSingleLayerPermStrip()) {
+            GradientDrawable card = new GradientDrawable();
+            card.setColor(theme.tokens.bg2);
+            card.setCornerRadius(theme.dpF(10f));
+            card.setStroke(theme.borderPx(1f), borderColor);
+            box.setBackground(card);
+            box.setPadding(theme.dp(10), theme.dp(padVDp), theme.dp(10), theme.dp(padVDp));
+            return;
         }
-        box.setPadding(theme.dp(12) + stripePx, theme.dp(9), theme.dp(12), theme.dp(9));
+        float radius = theme.dpF(rules.cornerOrZeroDp(rules.toolCardCornerDp()));
+        GradientDrawable card = new GradientDrawable();
+        card.setColor(theme.tokens.bg2);
+        card.setCornerRadius(radius);
+        int strokeCol = rules.isHardEdge() ? theme.fg : borderColor;
+        int strokePx = theme.borderPx(rules.cardStrokeDp(1f));
+        card.setStroke(strokePx, strokeCol);
+        box.setBackground(card);
+        box.setPadding(theme.dp(10), theme.dp(padVDp), theme.dp(10), theme.dp(padVDp));
     }
 
     static TextView makeLabel(Context ctx, NativeTheme theme, String text, float sp, int color, boolean bold) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(sp));
         tv.setTextColor(color);
-        tv.setTypeface(bold ? theme.bodyBoldTypeface : theme.bodyTypeface);
+        tv.setTypeface(bold ? theme.uiBoldTypeface : theme.uiTypeface);
+        tv.setIncludeFontPadding(false);
         return tv;
     }
 
@@ -265,8 +308,32 @@ final class ComposerPermStripView {
         return makePillBtn(ctx, theme, text, fg, theme.tokens.bg3, iconName);
     }
 
+    private static View makePermActionBtn(Context ctx, NativeTheme theme, String text, boolean primary) {
+        SkinRules rules = theme.tokens.rules;
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+        tv.setTextColor(primary ? theme.tokens.onAccent : theme.fg);
+        tv.setTypeface(theme.uiTypeface);
+        tv.setIncludeFontPadding(false);
+        tv.setSingleLine(true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setClickable(true);
+        tv.setFocusable(true);
+        tv.setStateListAnimator(null);
+        tv.setPadding(theme.dp(11), theme.dp(5), theme.dp(11), theme.dp(5));
+
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(primary ? theme.tokens.accentBtn : theme.tokens.bg3);
+        d.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
+        int strokeCol = rules.isHardEdge() ? theme.fg : (primary ? theme.tokens.accentBtn : theme.tokens.border);
+        d.setStroke(theme.borderPx(rules.cardStrokeDp(1f)), strokeCol);
+        tv.setBackground(d);
+        return tv;
+    }
+
     private static View makePillBtn(Context ctx, NativeTheme theme, String text, int fg, int bg, String iconName) {
-        boolean goucheng = isGoucheng(theme);
+        SkinRules rules = theme.tokens.rules;
         LinearLayout btn = new LinearLayout(ctx);
         btn.setOrientation(LinearLayout.HORIZONTAL);
         btn.setGravity(Gravity.CENTER_VERTICAL);
@@ -277,8 +344,9 @@ final class ComposerPermStripView {
 
         GradientDrawable d = new GradientDrawable();
         d.setColor(bg);
-        d.setCornerRadius(goucheng ? 0f : theme.dpF(999f));
-        if (goucheng) d.setStroke(Math.max(1, theme.dp(1.5f)), theme.fg);
+        d.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
+        d.setStroke(theme.borderPx(rules.cardStrokeDp(1f)),
+            rules.isHardEdge() ? theme.fg : theme.tokens.border);
         btn.setBackground(d);
 
         if (iconName != null && !iconName.isEmpty()) {
@@ -290,16 +358,31 @@ final class ComposerPermStripView {
 
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
         tv.setTextColor(fg);
-        tv.setTypeface(theme.bodyBoldTypeface);
+        tv.setTypeface(theme.uiTypeface);
+        tv.setIncludeFontPadding(false);
         tv.setSingleLine(true);
         btn.addView(tv);
         return btn;
     }
 
+    static ImageView makeBorderlessIconBtn(Context ctx, NativeTheme theme, String iconName, int tint, String desc) {
+        ImageView iv = new ImageView(ctx);
+        iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        iv.setContentDescription(desc);
+        iv.setClickable(true);
+        iv.setFocusable(true);
+        iv.setStateListAnimator(null);
+        int pad = theme.dp(4);
+        iv.setPadding(pad, pad, pad, pad);
+        ThemeIcons.applyTo(iv, iconName, tint);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(theme.dp(22), theme.dp(22)));
+        return iv;
+    }
+
     static ImageView makeIconBtn(Context ctx, NativeTheme theme, String iconName, int tint, String desc) {
-        boolean goucheng = isGoucheng(theme);
+        SkinRules rules = theme.tokens.rules;
         ImageView iv = new ImageView(ctx);
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         iv.setContentDescription(desc);
@@ -311,8 +394,8 @@ final class ComposerPermStripView {
         ThemeIcons.applyTo(iv, iconName, tint);
         GradientDrawable d = new GradientDrawable();
         d.setColor(theme.tokens.bg3);
-        d.setCornerRadius(goucheng ? 0f : theme.dpF(999f));
-        if (goucheng) d.setStroke(Math.max(1, theme.dp(1.5f)), theme.fg);
+        d.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(999f)));
+        if (rules.useHardShadow()) d.setStroke(Math.max(1, theme.dp(rules.cardStrokeDp(1.5f))), theme.fg);
         iv.setBackground(d);
         iv.setLayoutParams(new LinearLayout.LayoutParams(theme.dp(26), theme.dp(26)));
         return iv;

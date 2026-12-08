@@ -1,6 +1,7 @@
 package ha.chi.mia;
 
 import ha.chi.mia.ui.chat.core.ChatLiveFooterHelper;
+import ha.chi.mia.ui.chat.core.ChatPaginationController;
 import ha.chi.mia.ui.drawer.DrawerDialogs;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.CodeBlock;
@@ -21,6 +22,7 @@ import ha.chi.mia.ui.shell.NativeKeyboardHelper;
 import ha.chi.mia.ui.shell.SessionPageCache;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.widgets.LivenessDotsView;
 
 import java.io.IOException;
@@ -33,6 +35,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * M4 Tier-2 黑盒验收集成单测（纯 JVM 零 android.* Stub!，随 sh scripts/java-tests.sh 执行）。
@@ -109,6 +113,10 @@ public final class P2UiIntegrationR2Test {
         testChatFrameBatcherContextUsageAndAdoptSessionId();
         testNativeContextBarFormatting();
         testRecyclerViewAntiFlickerAndOverscrollGuards();
+        testContextUsageHasDisplayDataAndFormatDisplayLabel();
+        testChatPaginationSlackAndScrollStateIdle();
+        testZeroAnimStylesAndDrawableResources();
+        testGate2SizeAdjustReadingColAndLightboxGuards();
 
         System.out.println("PASS P2UiIntegrationR2Test (" + passed + " assertions)");
     }
@@ -726,5 +734,170 @@ public final class P2UiIntegrationR2Test {
             "SessionDrawerView preserves setItemAnimator(null)");
         check(!drawerSrc.contains("OVER_SCROLL_NEVER"),
             "SessionDrawerView must not contain OVER_SCROLL_NEVER");
+    }
+
+    private static void testContextUsageHasDisplayDataAndFormatDisplayLabel() {
+        check(!ContextUsageState.EMPTY.hasBarData() && !ContextUsageState.EMPTY.hasDisplayData(),
+            "EMPTY has neither barData nor displayData");
+        ContextUsageState zeroZero = new ContextUsageState(0, 0, 0, false);
+        check(!zeroZero.hasBarData() && !zeroZero.hasDisplayData(),
+            "zero tokens with contextWindow==0 hasBarData=false and hasDisplayData=false");
+
+        ContextUsageState unknownWindow = new ContextUsageState(50_000, 0, 0, false);
+        check(!unknownWindow.hasBarData(),
+            "contextWindow == 0 keeps hasBarData() == false");
+        check(unknownWindow.hasDisplayData(),
+            "contextTokens > 0 with contextWindow == 0 sets hasDisplayData() == true");
+        check("".equals(NativeContextBarView.formatUsageLabel(unknownWindow)),
+            "formatUsageLabel preserves empty string for unknown contextWindow");
+        check("".equals(NativeContextBarView.formatPercentText(unknownWindow)),
+            "formatPercentText preserves empty string for unknown contextWindow");
+        check("上下文 50.0k · 容量未知".equals(NativeContextBarView.formatDisplayLabel(unknownWindow)),
+            "formatDisplayLabel shows unknown-window summary when contextTokens > 0");
+
+        ContextUsageState compactingOnly = new ContextUsageState(-1, 0, 0, true);
+        check(!compactingOnly.hasBarData() && compactingOnly.hasDisplayData(),
+            "compacting == true with contextWindow == 0 sets hasDisplayData() == true");
+        check("正在压缩上下文…".equals(NativeContextBarView.formatDisplayLabel(compactingOnly)),
+            "formatDisplayLabel shows compacting text");
+
+        ContextUsageState knownWindow = new ContextUsageState(40_000, 100_000, 0, false);
+        check(knownWindow.hasBarData() && knownWindow.hasDisplayData(),
+            "known window sets both hasBarData() and hasDisplayData() true");
+        check("40.0k / 100.0k".equals(NativeContextBarView.formatDisplayLabel(knownWindow)),
+            "formatDisplayLabel formats known window usage");
+    }
+
+    private static void testChatPaginationSlackAndScrollStateIdle() throws IOException {
+        check(ChatPaginationController.STICK_BOTTOM_SLACK_DP == 320,
+            "ChatPaginationController.STICK_BOTTOM_SLACK_DP == 320");
+        int thresholdAt25x = Math.round(ChatPaginationController.STICK_BOTTOM_SLACK_DP * 2.5f);
+        check(thresholdAt25x == 800, "320dp @ 2.5x == 800px");
+        check(ChatPaginationController.isNearBottomPx(4000, 1000, 2200, thresholdAt25x, true),
+            "800px from bottom <= 320dp threshold -> near bottom");
+        check(!ChatPaginationController.isNearBottomPx(4000, 1000, 2199, thresholdAt25x, true),
+            "801px from bottom > 320dp threshold -> not near bottom");
+
+        String pgSrc = readRepoFile("android/java/ha/chi/mia/ui/chat/core/ChatPaginationController.java");
+        check(pgSrc.contains("SCROLL_STATE_IDLE") && pgSrc.contains("updateStickState()"),
+            "ChatPaginationController syncs stick state on SCROLL_STATE_IDLE");
+
+        // Verify ChatLiveFooterHelper.Phase multi-phase resolution & adapterPositionForBlock
+        ParagraphBlock userPara = new ParagraphBlock("u1:0", "u1", "user", "body", 0, 0, "", false, "hi", List.of());
+        ParagraphBlock replyPara = para("a1:0", "a1", "reply");
+        ChatState waitingState = ChatState.initial(1L, "s1", "T").withDocument(
+            new ha.chi.mia.ui.model.BlockReducer.Document(1, List.of(userPara), Map.of()), true);
+        ChatLiveFooterHelper.FooterState fsWait = ChatLiveFooterHelper.resolveState(
+            waitingState, ChatLiveFooterHelper.Phase.WAITING, 3L);
+        check(fsWait.mode() == LivenessDotsView.Mode.DOTS && "等待回复 · 3 秒".equals(fsWait.label()),
+            "WAITING phase with elapsed 3s shows DOTS and elapsed label");
+
+        ChatState streamState = ChatState.initial(1L, "s1", "T").withDocument(
+            new ha.chi.mia.ui.model.BlockReducer.Document(1, List.of(userPara, replyPara), Map.of()), true);
+        for (ChatLiveFooterHelper.Phase p : new ChatLiveFooterHelper.Phase[] {
+            ChatLiveFooterHelper.Phase.THINKING,
+            ChatLiveFooterHelper.Phase.TOOLING,
+            ChatLiveFooterHelper.Phase.STREAMING
+        }) {
+            ChatLiveFooterHelper.FooterState fs = ChatLiveFooterHelper.resolveState(streamState, p, 3L);
+            check(fs.mode() == LivenessDotsView.Mode.TAIL,
+                p.name() + " with content resolves Mode.TAIL");
+        }
+        ChatLiveFooterHelper.FooterState fsCompact = ChatLiveFooterHelper.resolveState(
+            streamState, ChatLiveFooterHelper.Phase.COMPACTING, 5L);
+        check(fsCompact.mode() == LivenessDotsView.Mode.TAIL && "正在压缩上下文…".equals(fsCompact.label()),
+            "COMPACTING phase resolves Mode.TAIL with compacting label");
+
+        check(ChatLiveFooterHelper.adapterPositionForBlock(0, 3) == 0, "adapterPositionForBlock(0,3) == 0");
+        check(ChatLiveFooterHelper.adapterPositionForBlock(2, 3) == 2, "adapterPositionForBlock(2,3) == 2");
+        check(ChatLiveFooterHelper.adapterPositionForBlock(3, 3) == -1, "adapterPositionForBlock(3,3) == -1");
+        check(ChatLiveFooterHelper.adapterPositionForBlock(-1, 3) == -1, "adapterPositionForBlock(-1,3) == -1");
+    }
+
+    private static void testZeroAnimStylesAndDrawableResources() throws IOException {
+        String noAnimXml = readRepoFile("android/res/anim/no_window_anim.xml");
+        check(noAnimXml.contains("<alpha") && noAnimXml.contains("android:duration=\"0\""),
+            "android/res/anim/no_window_anim.xml defines 0ms alpha animation");
+
+        for (String stylePath : new String[] {
+            "android/res/values/styles.xml",
+            "android/res/values-night/styles.xml"
+        }) {
+            String xml = readRepoFile(stylePath);
+            check(xml.contains("name=\"NoWindowAnim\""), stylePath + " defines NoWindowAnim");
+            check(xml.contains("android:windowEnterAnimation\">@anim/no_window_anim</item>")
+                    && xml.contains("android:windowExitAnimation\">@anim/no_window_anim</item>"),
+                stylePath + " NoWindowAnim uses @anim/no_window_anim for enter & exit animations");
+            check(xml.contains("name=\"NoAnimDialogDark\"")
+                    && xml.contains("name=\"NoAnimDialogLight\"")
+                    && xml.contains("android:windowAnimationStyle\">@style/NoWindowAnim</item>"),
+                stylePath + " defines NoAnimDialogDark & NoAnimDialogLight with NoWindowAnim");
+        }
+
+        check(ThemeDialogHelper.resolveNoAnimDialogTheme(null, true) == NativeTheme.resolveAlertDialogTheme(true),
+            "ThemeDialogHelper.resolveNoAnimDialogTheme(null, true) falls back to dark alert theme");
+        check(ThemeDialogHelper.resolveNoAnimDialogTheme(null, false) == NativeTheme.resolveAlertDialogTheme(false),
+            "ThemeDialogHelper.resolveNoAnimDialogTheme(null, false) falls back to light alert theme");
+
+        for (String iconName : new String[] { "ic_arrow_down", "ic_share", "ic_resend" }) {
+            String iconXml = readRepoFile("android/res/drawable/" + iconName + ".xml");
+            check(iconXml.contains("<vector") && iconXml.contains("<path"),
+                "android/res/drawable/" + iconName + ".xml is a valid vector drawable");
+            int id = NativeHostBridge.drawableId(null, iconName);
+            check(id != 0, "NativeHostBridge.drawableId maps " + iconName + " to non-zero R.drawable");
+        }
+        int idDown = NativeHostBridge.drawableId(null, "ic_arrow_down");
+        int idShare = NativeHostBridge.drawableId(null, "ic_share");
+        int idResend = NativeHostBridge.drawableId(null, "ic_resend");
+        check(idDown != idShare && idDown != idResend && idShare != idResend,
+            "ic_arrow_down, ic_share, ic_resend map to distinct drawable IDs");
+    }
+
+    private static void testGate2SizeAdjustReadingColAndLightboxGuards() throws IOException {
+        // 1. MsgProseBinder uses theme.readSp(theme.bodySp) and all 7 UI files route setTextSize through uiSp/readSp
+        String proseSrc = readRepoFile("android/java/ha/chi/mia/ui/chat/blocks/MsgProseBinder.java");
+        check(proseSrc.contains("theme.readSp(theme.bodySp)"),
+            "MsgProseBinder uses theme.readSp(theme.bodySp)");
+        check(!proseSrc.matches("(?s).*setTextSize\\s*\\(\\s*TypedValue\\.COMPLEX_UNIT_SP\\s*,\\s*theme\\.bodySp\\s*\\).*"),
+            "MsgProseBinder must not pass raw unadjusted theme.bodySp to setTextSize");
+
+        Pattern spCallPattern = Pattern.compile("setTextSize\\s*\\(\\s*TypedValue\\.COMPLEX_UNIT_SP\\s*,([^;]+)\\)\\s*;");
+        for (String relPath : new String[] {
+            "android/java/ha/chi/mia/ui/chat/blocks/MsgProseBinder.java",
+            "android/java/ha/chi/mia/ui/chat/blocks/NoteBinder.java",
+            "android/java/ha/chi/mia/ui/widgets/PermAskFormView.java",
+            "android/java/ha/chi/mia/ui/widgets/BlockShellFrame.java",
+            "android/java/ha/chi/mia/ui/chat/core/ChatSelectionOverlay.java",
+            "android/java/ha/chi/mia/ui/chat/core/ChatLightboxDialog.java",
+            "android/java/ha/chi/mia/ui/web/MathPreviewDialog.java"
+        }) {
+            String src = readRepoFile(relPath);
+            Matcher m = spCallPattern.matcher(src);
+            int count = 0;
+            while (m.find()) {
+                count++;
+                String arg = m.group(1);
+                check(arg.contains("uiSp(") || arg.contains("readSp("),
+                    relPath + " setTextSize call #" + count + " uses uiSp/readSp: " + arg.trim());
+            }
+            check(count > 0, relPath + " has at least one SP setTextSize call");
+        }
+
+        // 2. ComposerView reading column cap matches NativeChatView & Web --col (860dp)
+        String composerSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerView.java");
+        String chatViewSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeChatView.java");
+        check(composerSrc.contains("theme.dp(860)"),
+            "ComposerView caps reading column at theme.dp(860) matching Web --col");
+        check(chatViewSrc.contains("theme.dp(860)"),
+            "NativeChatView caps reading column at theme.dp(860) matching Web --col");
+
+        // 3. ChatLightboxDialog uses ThemeDialogHelper zero-anim dialog theme & showZeroAnim
+        String lightboxSrc = readRepoFile("android/java/ha/chi/mia/ui/chat/core/ChatLightboxDialog.java");
+        check(lightboxSrc.contains("ThemeDialogHelper.resolveNoAnimDialogTheme("),
+            "ChatLightboxDialog uses ThemeDialogHelper.resolveNoAnimDialogTheme");
+        check(!lightboxSrc.contains("Theme_NoTitleBar"),
+            "ChatLightboxDialog must not use animated android.R.style.Theme_NoTitleBar");
+        check(lightboxSrc.contains("ThemeDialogHelper.showZeroAnim("),
+            "ChatLightboxDialog uses ThemeDialogHelper.showZeroAnim");
     }
 }

@@ -6,30 +6,13 @@ import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.AdapterListUpdateCallback;
-import androidx.recyclerview.widget.AsyncDifferConfig;
 import androidx.recyclerview.widget.AsyncListDiffer;
-import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 
-import ha.chi.mia.ui.chat.blocks.CodeBinder;
-import ha.chi.mia.ui.chat.blocks.DividerBinder;
-import ha.chi.mia.ui.chat.blocks.ImageBinder;
-import ha.chi.mia.ui.chat.blocks.MathBinder;
-import ha.chi.mia.ui.chat.blocks.MsgFooterBinder;
-import ha.chi.mia.ui.chat.blocks.MsgHeaderBinder;
-import ha.chi.mia.ui.chat.blocks.MsgProseBinder;
-import ha.chi.mia.ui.chat.blocks.NoteBinder;
-import ha.chi.mia.ui.chat.blocks.ParagraphBinder;
-import ha.chi.mia.ui.chat.blocks.PermCardBinder;
-import ha.chi.mia.ui.chat.blocks.TableBinder;
-import ha.chi.mia.ui.chat.blocks.ToolGroupBinder;
 import ha.chi.mia.ui.chat.contract.BlockActionSink;
-import ha.chi.mia.ui.chat.contract.BlockBindContext;
-import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.chat.contract.ImageFetcher;
 import ha.chi.mia.ui.model.ChatState;
-import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -72,18 +55,11 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     public static final int VT_PARA_LIST    = ChatViewTypes.VT_PARA_LIST;
     public static final int VT_PARA_QUOTE   = ChatViewTypes.VT_PARA_QUOTE;
     public static final int VT_LIVE_FOOTER  = ChatViewTypes.VT_LIVE_FOOTER;
+    public static final int VT_USER_BUBBLE_CLUSTER = ChatViewTypes.VT_USER_BUBBLE_CLUSTER;
+    public static final int VT_USER_IMAGE_GRID     = ChatViewTypes.VT_USER_IMAGE_GRID;
+    public static final int VT_AG_MARK             = ChatViewTypes.VT_AG_MARK;
 
     public static final long CLEAR_GRACE_MS = 64L;
-
-    private static final String PAYLOAD_UPDATE = "update";
-    private static final String PAYLOAD_THEME  = "theme";
-    private static final String PAYLOAD_SEL    = "sel";
-
-    private static final DiffUtil.ItemCallback<UiBlock> DIFF = new DiffUtil.ItemCallback<>() {
-        @Override public boolean areItemsTheSame(@NonNull UiBlock a, @NonNull UiBlock b) { return a.blockId().equals(b.blockId()); }
-        @Override public boolean areContentsTheSame(@NonNull UiBlock a, @NonNull UiBlock b) { return a.equals(b); }
-        @Override public Object getChangePayload(@NonNull UiBlock oldItem, @NonNull UiBlock newItem) { return PAYLOAD_UPDATE; }
-    };
 
     private final AsyncListDiffer<UiBlock> differ;
     private final BlockHostCallbacks callbacks;
@@ -92,18 +68,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     private final boolean devMode;
 
     private NativeTheme theme;
-    private final MsgHeaderBinder msgHeaderBinder;
-    private final ParagraphBinder paragraphBinder;
-    private final MsgProseBinder msgProseBinder;
-    private final CodeBinder codeBinder;
-    private final TableBinder tableBinder;
-    private final MathBinder mathBinder;
-    private final ImageBinder imageBinder;
-    private final ToolGroupBinder toolGroupBinder;
-    private final PermCardBinder permCardBinder;
-    private final NoteBinder noteBinder;
-    private final DividerBinder dividerBinder;
-    private final MsgFooterBinder msgFooterBinder;
+    private final ChatAdapterDiffHelper.BinderSet binders;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private long activeViewGen;
@@ -112,6 +77,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     private long lastPrependSeq = -1L;
     private boolean lastLoadingInitial;
     private String lastError = "";
+    private String activeCwd = "";
     private Runnable pendingClearTask;
     private Runnable storeUnsubscribe;
     private OnListCommittedListener onListCommitted;
@@ -123,7 +89,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     );
     private final Map<String, int[]> selectionRanges = new HashMap<>();
     private List<UiBlock> committedList = List.of();
-    private final IntConsumer userBubbleChangedNotifier = idx -> notifyItemChanged(idx, PAYLOAD_UPDATE);
+    private final IntConsumer userBubbleChangedNotifier = idx -> notifyItemChanged(idx, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
     private ChatLiveFooterHelper.FooterState liveFooter = ChatLiveFooterHelper.HIDDEN;
 
     public static void configurePool(RecyclerView.RecycledViewPool pool) {
@@ -132,31 +98,16 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
     /** 纯 JVM 可测 Differ 归一化：空/null 列表统一转为 null，恢复 AsyncListDiffer 同步快路径。 */
     public static List<UiBlock> normalizeForDiffer(List<UiBlock> blocks) {
-        return (blocks == null || blocks.isEmpty()) ? null : blocks;
+        return ChatAdapterDiffHelper.normalizeForDiffer(blocks);
     }
 
     /** 纯 JVM 可测切会话延迟清屏守卫：仅当正在加载新会话首屏、块为空且当前有旧项时启用 64ms 宽限窗。 */
     public static boolean shouldDeferInitialClear(boolean loadingInitial, boolean blocksEmpty, boolean hasExistingItems) {
-        return loadingInitial && blocksEmpty && hasExistingItems;
+        return ChatAdapterDiffHelper.shouldDeferInitialClear(loadingInitial, blocksEmpty, hasExistingItems);
     }
 
     public static int computeUserBubbleGroupFlags(List<UiBlock> list, int position) {
-        if (list == null || position < 0 || position >= list.size()) return BlockBindContext.GROUP_NONE;
-        UiBlock cur = list.get(position);
-        if (!isUserBubbleParagraph(cur)) return BlockBindContext.GROUP_NONE;
-        String msgId = cur.msgId();
-        int flags = BlockBindContext.GROUP_NONE;
-        if (position > 0 && isUserBubbleParagraph(list.get(position - 1)) && msgId.equals(list.get(position - 1).msgId())) {
-            flags |= BlockBindContext.GROUP_JOIN_PREV;
-        }
-        if (position + 1 < list.size() && isUserBubbleParagraph(list.get(position + 1)) && msgId.equals(list.get(position + 1).msgId())) {
-            flags |= BlockBindContext.GROUP_JOIN_NEXT;
-        }
-        return flags;
-    }
-
-    private static boolean isUserBubbleParagraph(UiBlock block) {
-        return block instanceof ParagraphBlock pb && "user".equals(pb.role()) && !"quote".equals(pb.variant()) && !pb.msgId().isEmpty();
+        return ChatViewTypes.computeUserBubbleGroupFlags(list, position);
     }
 
     public ChatAdapter(NativeTheme theme, BlockHostCallbacks callbacks, ImageFetcher imageFetcher, BlockActionSink actionSink, boolean devMode) {
@@ -165,21 +116,8 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         this.imageFetcher = imageFetcher;
         this.actionSink = actionSink;
         this.devMode = devMode;
-
-        this.msgHeaderBinder = new MsgHeaderBinder(theme);
-        this.paragraphBinder = new ParagraphBinder(theme);
-        this.msgProseBinder = new MsgProseBinder(theme);
-        this.codeBinder = new CodeBinder(theme);
-        this.tableBinder = new TableBinder(theme);
-        this.mathBinder = new MathBinder(theme);
-        this.imageBinder = new ImageBinder(theme);
-        this.toolGroupBinder = new ToolGroupBinder(theme);
-        this.permCardBinder = new PermCardBinder(theme);
-        this.noteBinder = new NoteBinder(theme);
-        this.dividerBinder = new DividerBinder(theme);
-        this.msgFooterBinder = new MsgFooterBinder(theme);
-
-        this.differ = new AsyncListDiffer<>(updateCallback, new AsyncDifferConfig.Builder<>(DIFF).build());
+        this.binders = new ChatAdapterDiffHelper.BinderSet(theme);
+        this.differ = ChatAdapterDiffHelper.createDiffer(updateCallback);
     }
 
     public void setOnListCommitted(OnListCommittedListener cb) { this.onListCommitted = cb; }
@@ -197,6 +135,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             lastPrependSeq = init.prependSeq();
             lastLoadingInitial = init.loadingInitial();
             lastError = init.error();
+            activeCwd = init.cwd();
         }
         storeUnsubscribe = store.subscribe(this::onState);
     }
@@ -223,6 +162,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         lastPrependSeq = state.prependSeq();
         lastLoadingInitial = state.loadingInitial();
         lastError = state.error();
+        activeCwd = state.cwd();
     }
 
     private void onState(ChatState state) { applyState(state); }
@@ -233,8 +173,16 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     private void applyState(ChatState state) {
         if (state == null || state.viewGen() < activeViewGen) return;
         boolean genChanged = state.viewGen() > activeViewGen;
-        if (!genChanged && state.blocksSeq() == lastBlocksSeq && state.prependSeq() == lastPrependSeq
+        boolean cwdChanged = !Objects.equals(state.cwd(), activeCwd);
+        if (!genChanged && !cwdChanged && state.blocksSeq() == lastBlocksSeq && state.prependSeq() == lastPrependSeq
             && state.loadingInitial() == lastLoadingInitial && Objects.equals(state.error(), lastError)) {
+            return;
+        }
+        if (!genChanged && cwdChanged && state.blocksSeq() == lastBlocksSeq && state.prependSeq() == lastPrependSeq
+            && state.loadingInitial() == lastLoadingInitial && Objects.equals(state.error(), lastError)) {
+            activeCwd = state.cwd();
+            int count = getBlockCount();
+            if (count > 0) notifyItemRangeChanged(0, count, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
             return;
         }
         if (genChanged && shouldDeferInitialClear(state.loadingInitial(), state.blocks().isEmpty(), getBlockCount() > 0)) {
@@ -270,20 +218,15 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         if (viewGen < activeViewGen) return;
         cancelPendingClear();
         activeViewGen = viewGen;
-        List<UiBlock> list = normalizeForDiffer(blocks);
+        List<UiBlock> list = ChatAdapterDiffHelper.prepareListForSubmit(blocks);
         final long commitGen = viewGen;
         updateCallback.reset();
         differ.submitList(list, () -> {
-            boolean singlePureInsert = updateCallback.isSinglePureInsert();
-            int insertPos = updateCallback.lastInsertPos();
-            int insertCount = updateCallback.lastInsertCount();
             boolean pureTopPrepend = updateCallback.consumePureTopPrepend();
             if (commitGen != activeViewGen) return;
-            List<UiBlock> cur = differ.getCurrentList();
-            ChatViewTypes.collectChangedUserBubbleIndices(
-                committedList, cur, singlePureInsert, insertPos, insertCount, userBubbleChangedNotifier
+            committedList = ChatAdapterDiffHelper.commitUserBubbleChanges(
+                committedList, differ.getCurrentList(), updateCallback, userBubbleChangedNotifier
             );
-            committedList = cur.isEmpty() ? List.of() : cur;
             if (afterCommit != null) afterCommit.onListCommitted(pureTopPrepend);
         });
     }
@@ -291,50 +234,31 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     public void updateTheme(NativeTheme nextTheme) {
         if (nextTheme == null || nextTheme == this.theme) return;
         this.theme = nextTheme;
-        msgHeaderBinder.setTheme(nextTheme);
-        paragraphBinder.setTheme(nextTheme);
-        msgProseBinder.setTheme(nextTheme);
-        codeBinder.setTheme(nextTheme);
-        tableBinder.setTheme(nextTheme);
-        mathBinder.setTheme(nextTheme);
-        imageBinder.setTheme(nextTheme);
-        toolGroupBinder.setTheme(nextTheme);
-        permCardBinder.setTheme(nextTheme);
-        noteBinder.setTheme(nextTheme);
-        dividerBinder.setTheme(nextTheme);
-        msgFooterBinder.setTheme(nextTheme);
+        binders.setTheme(nextTheme);
         int count = getItemCount();
-        if (count > 0) notifyItemRangeChanged(0, count, PAYLOAD_THEME);
+        if (count > 0) notifyItemRangeChanged(0, count, ChatAdapterDiffHelper.PAYLOAD_THEME);
     }
 
     public void notifyBlockUpdated(String blockId) {
-        if (blockId == null || blockId.isEmpty()) return;
-        List<UiBlock> cur = differ.getCurrentList();
-        for (int i = 0; i < cur.size(); i++) {
-            if (blockId.equals(cur.get(i).blockId())) {
-                notifyItemChanged(i, PAYLOAD_UPDATE);
-                return;
-            }
-        }
+        int pos = ChatAdapterDiffHelper.findBlockPosition(differ.getCurrentList(), blockId);
+        if (pos >= 0) notifyItemChanged(pos, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
     }
 
     public void setSelectionRanges(Map<String, int[]> nextRanges) {
         Map<String, int[]> prev = new HashMap<>(selectionRanges);
         selectionRanges.clear();
         if (nextRanges != null) selectionRanges.putAll(nextRanges);
-        List<UiBlock> cur = differ.getCurrentList();
-        for (int i = 0; i < cur.size(); i++) {
-            String bid = cur.get(i).blockId();
-            int[] oldR = prev.get(bid);
-            int[] newR = selectionRanges.get(bid);
-            if (!sameRange(oldR, newR)) {
-                notifyItemChanged(i, PAYLOAD_SEL);
-            }
-        }
+        ChatAdapterDiffHelper.dispatchSelectionDiff(
+            differ.getCurrentList(), prev, selectionRanges, idx -> notifyItemChanged(idx, ChatAdapterDiffHelper.PAYLOAD_SEL)
+        );
     }
 
     public List<UiBlock> currentBlocks() { return Collections.unmodifiableList(differ.getCurrentList()); }
     public int getBlockCount() { return differ.getCurrentList().size(); }
+
+    public int adapterPositionForBlock(int blockIndex) {
+        return ChatLiveFooterHelper.adapterPositionForBlock(blockIndex, getBlockCount());
+    }
 
     public UiBlock getBlock(int position) {
         List<UiBlock> list = differ.getCurrentList();
@@ -342,12 +266,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     }
 
     public int findBlockPosition(String blockId) {
-        if (blockId == null || blockId.isEmpty()) return -1;
-        List<UiBlock> list = differ.getCurrentList();
-        for (int i = 0; i < list.size(); i++) {
-            if (blockId.equals(list.get(i).blockId())) return i;
-        }
-        return -1;
+        return ChatAdapterDiffHelper.findBlockPosition(differ.getCurrentList(), blockId);
     }
 
     public void setLiveFooter(ChatLiveFooterHelper.FooterState next) {
@@ -373,7 +292,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         if (viewType == ChatViewTypes.VT_LIVE_FOOTER) {
             return ChatLiveFooterHelper.createHolder(parent.getContext(), theme);
         }
-        return SafeBlockBinder.createHolder(parent.getContext(), binderForType(viewType), theme, ChatViewTypes.typeLabel(viewType));
+        return SafeBlockBinder.createHolder(parent.getContext(), binders.forType(viewType), theme, ChatViewTypes.typeLabel(viewType));
     }
 
     @Override
@@ -398,7 +317,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
     private void bindLiveFooter(RecyclerView.ViewHolder holder) {
         if (holder instanceof ChatLiveFooterHelper.FooterViewHolder fh) {
-            ChatLiveFooterHelper.bindHolder(fh, liveFooter.mode(), liveFooter.label(), theme);
+            ChatLiveFooterHelper.bindHolder(fh, liveFooter.mode(), liveFooter.label(), theme, liveFooter.slow());
         }
     }
 
@@ -410,32 +329,8 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         int selS = sel != null && sel.length >= 2 ? sel[0] : -1;
         int selE = sel != null && sel.length >= 2 ? sel[1] : -1;
         SafeBlockBinder.bindHolder(
-            holder, binderForType(holder.getItemViewType()), block, payloads, theme,
-            callbacks, imageFetcher, actionSink, devMode, activeSchemaEpoch, selS, selE, groupFlags
+            holder, binders.forType(holder.getItemViewType()), block, payloads, theme,
+            callbacks, imageFetcher, actionSink, devMode, activeSchemaEpoch, selS, selE, groupFlags, activeCwd
         );
-    }
-
-    private BlockBinder<?, ?> binderForType(int viewType) {
-        return switch (viewType) {
-            case VT_MSG_HEADER -> msgHeaderBinder;
-            case VT_PARAGRAPH, VT_PARA_USER, VT_PARA_HEADING, VT_PARA_LIST, VT_PARA_QUOTE -> paragraphBinder;
-            case VT_MSG_PROSE  -> msgProseBinder;
-            case VT_CODE       -> codeBinder;
-            case VT_TABLE      -> tableBinder;
-            case VT_MATH       -> mathBinder;
-            case VT_IMAGE      -> imageBinder;
-            case VT_TOOL_GROUP -> toolGroupBinder;
-            case VT_PERM_CARD  -> permCardBinder;
-            case VT_NOTE       -> noteBinder;
-            case VT_DIVIDER    -> dividerBinder;
-            case VT_MSG_FOOTER -> msgFooterBinder;
-            default            -> null;
-        };
-    }
-
-    private static boolean sameRange(int[] a, int[] b) {
-        if (a == b) return true;
-        if (a == null || b == null || a.length < 2 || b.length < 2) return false;
-        return a[0] == b[0] && a[1] == b[1];
     }
 }

@@ -1,0 +1,131 @@
+// 双端一致门禁：同一批全要素工具载荷同时喂给 Web (02b-tool-render.js) 与网关 (ui-blocks.js)，
+// 断言 summarizeTool / displayToolName / replay 摘要 100% 对齐，杜绝 update_steps (steps vs Steps) 等漏网分歧。
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const uiBlocks = require(path.join(ROOT, "gateway/gw/ui-blocks.js"));
+
+function loadWebToolRender() {
+  const src = fs.readFileSync(path.join(ROOT, "gateway/web/app/02b-tool-render.js"), "utf8");
+  const wrapped = `(function() {\n  const t = (s) => s;\n  const esc = (s) => String(s ?? "");\n  const state = { cwd: "" };\n  const view = { cwd: "" };\n  const hljs = null;\n${src}\n  return { summarizeTool, displayToolName, baseToolName, stepsCard, editPairs };\n})()`;
+  return vm.runInNewContext(wrapped, { URL, RegExp, JSON, Math, String, Array, Object, Number, Set, Map });
+}
+
+const web = loadWebToolRender();
+
+const CASES = [
+  {
+    label: "update_steps 小写 steps",
+    name: "update_steps",
+    input: {
+      steps: [
+        { status: "done", title: "定位阴影与剩余细节源码位置" },
+        { status: "done", title: "移除柔影皮肤脏阴影改干净细边" },
+        { status: "in_progress", title: "修复左栏浮卡模型弹窗与工具卡细节" },
+        { status: "pending", title: "同步单测并跑通全量 6 项门禁" },
+        { status: "skipped", title: "跳过无关实验项" },
+      ],
+    },
+    expectSummary: "2/5",
+  },
+  {
+    label: "update_steps 全部完成",
+    name: "update_steps",
+    input: {
+      steps: [
+        { status: "done", title: "一" },
+        { status: "completed", title: "二" },
+      ],
+    },
+    expectSummary: "2/2",
+  },
+  {
+    label: "send_message 收件人箭头与消息",
+    name: "send_message",
+    input: { Recipient: "288adccc-960f-47ab-8a18-7df3b1623015", Message: "请开始第一阶段扫描" },
+    expectSummary: "→ 288adccc-960 · 请开始第一阶段扫描",
+  },
+  {
+    label: "invoke_subagent 角色与任务",
+    name: "invoke_subagent",
+    input: { TypeName: "research", Role: "UI Auditor", Prompt: "检查全部组件边界" },
+    expectSummary: "UI Auditor · 检查全部组件边界",
+  },
+  {
+    label: "ask_question 首个问题",
+    name: "ask_question",
+    input: { questions: [{ question: "倾向方案 A 还是方案 B？", options: ["A", "B"] }] },
+    expectSummary: "倾向方案 A 还是方案 B？",
+  },
+  {
+    label: "schedule 定时任务",
+    name: "schedule",
+    input: { DurationSeconds: 60, Prompt: "检查构建状态" },
+    expectSummary: "60s · 检查构建状态",
+  },
+  {
+    label: "run_command 带 toolSummary",
+    name: "run_command",
+    input: { CommandLine: "node scripts/test.mjs", toolSummary: "运行全量单元测试" },
+    expectSummary: "运行全量单元测试",
+  },
+  {
+    label: "Bash 带 description",
+    name: "Bash",
+    input: { command: "git status", description: "检查 git 工作区状态" },
+    expectSummary: "检查 git 工作区状态",
+  },
+  {
+    label: "read_file 带行号区间",
+    name: "read_file",
+    input: { Path: "/tmp/demo.java", StartLine: 10, EndLine: 40 },
+    expectSummary: "/tmp/demo.java:10-40",
+  },
+  {
+    label: "manage_task 列表",
+    name: "manage_task",
+    input: { Action: "status", TaskId: "task-7" },
+    expectSummary: "status task-7",
+  },
+];
+
+test("ui-blocks summarizeToolInput 与 Web 02b-tool-render summarizeTool 逐项一致", () => {
+  for (const c of CASES) {
+    const webSum = web.summarizeTool(c.name, c.input);
+    const gwSum = uiBlocks.summarizeToolInput(c.name, c.input, "");
+    assert.equal(gwSum, c.expectSummary, `${c.label}: gateway 期望 ${c.expectSummary} 实得 ${gwSum}`);
+    assert.equal(webSum, gwSum, `${c.label}: web(${webSum}) !== gateway(${gwSum})`);
+  }
+});
+
+test("ui-blocks summarizeToolInput 兼容 default_api 前缀与大写 Steps / todos", () => {
+  assert.equal(uiBlocks.summarizeToolInput("default_api:update_steps", { steps: [{ status: "done", title: "a" }] }, ""), "1/1");
+  assert.equal(uiBlocks.summarizeToolInput("update_steps", { Steps: [{ Status: "done", Title: "a" }, { Status: "pending", Title: "b" }] }, ""), "1/2");
+  assert.equal(uiBlocks.summarizeToolInput("TodoWrite", { todos: [{ status: "completed", content: "x" }] }, ""), "1/1");
+});
+
+test("update_steps 与 edit_file 在 replay 和流式状态里保留完整可解析 JSON 预览", () => {
+  const bigSteps = Array.from({ length: 12 }, (_, i) => ({
+    status: i < 8 ? "done" : "pending",
+    title: `第 ${i + 1} 项完整步骤说明，用于确认不会在 1200 字符处把 JSON 截断成无法解析的残串`,
+  }));
+  const res = uiBlocks.itemsToBlocks([
+    { role: "user", text: "测试", uuid: "u1" },
+    { role: "tool_use", id: "t1", name: "update_steps", input: { steps: bigSteps }, uuid: "a1" },
+    { role: "tool_result", id: "t1", ok: true, text: "OK", uuid: "a1" },
+  ], { sessionId: "s1", cwd: "" });
+  const blocks = Array.isArray(res) ? res : res.blocks;
+  const tg = blocks.find((b) => b.type === "tool_group");
+  assert.ok(tg, "应生成 tool_group");
+  const entry = tg.items[0];
+  assert.equal(entry.summary, "8/12");
+  const parsed = JSON.parse(entry.inputPreview);
+  assert.equal(parsed.steps.length, 12);
+});

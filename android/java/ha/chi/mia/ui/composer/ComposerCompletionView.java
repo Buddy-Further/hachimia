@@ -16,10 +16,13 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
+import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.ThemePrefs;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -31,8 +34,10 @@ final class ComposerCompletionView extends LinearLayout {
     private final Context ctx;
     private NativeTheme theme;
     private NativeTheme lastAppliedTheme;
-    private final GradientDrawable rootBg = new GradientDrawable();
+    private final ComposerShadowDrawable rootBg = new ComposerShadowDrawable();
     private final TextView headView;
+    private final TextView headCountView;
+    private final View headDivider;
     private final LinearLayout rowsBox;
     private final ScrollView scroll;
 
@@ -42,20 +47,37 @@ final class ComposerCompletionView extends LinearLayout {
         this.theme = theme;
         setOrientation(VERTICAL);
         setVisibility(GONE);
-        setElevation(theme.dpF(4));
         setBackground(rootBg);
 
+        LinearLayout headRow = new LinearLayout(ctx);
+        headRow.setOrientation(HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        headRow.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
+
         headView = new TextView(ctx);
-        headView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        headView.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(4));
+        headView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+        headView.setIncludeFontPadding(false);
         headView.setMaxLines(1);
         headView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        addView(headView);
+        headRow.addView(headView, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        headCountView = new TextView(ctx);
+        headCountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+        headCountView.setIncludeFontPadding(false);
+        headCountView.setSingleLine(true);
+        headCountView.setFontFeatureSettings("tnum");
+        LayoutParams hclp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hclp.leftMargin = theme.dp(8);
+        headRow.addView(headCountView, hclp);
+        addView(headRow);
+
+        headDivider = new View(ctx);
+        addView(headDivider, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.borderPx(1f)));
 
         scroll = new ScrollView(ctx);
         rowsBox = new LinearLayout(ctx);
         rowsBox.setOrientation(VERTICAL);
-        rowsBox.setPadding(theme.dp(6), theme.dp(2), theme.dp(6), theme.dp(6));
+        rowsBox.setPadding(theme.dp(5), theme.dp(5), theme.dp(5), theme.dp(5));
         scroll.addView(rowsBox);
         addView(scroll, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -70,20 +92,26 @@ final class ComposerCompletionView extends LinearLayout {
         this.theme = next;
         this.lastAppliedTheme = next;
 
-        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-        rootBg.setColor(theme.tokens.bg2);
-        rootBg.setCornerRadius(goucheng ? 0f : theme.dpF(16f));
-        if (goucheng) {
-            rootBg.setStroke(Math.max(1, theme.dp(1.5f)), theme.fg);
-        } else if (theme.tokens.borderCardDp > 0f) {
-            int strokePx = Math.max(1, Math.round(theme.dpF(theme.tokens.borderCardDp)));
-            rootBg.setStroke(strokePx, theme.tokens.borderSubtle);
-        } else {
-            rootBg.setStroke(0, Color.TRANSPARENT);
-        }
-        setElevation(theme.dpF(4));
-        headView.setTextColor(theme.fgMuted);
-        headView.setTypeface(theme.bodyBoldTypeface);
+        SkinRules rules = theme.tokens.rules;
+        float cornerPx = theme.dpF(rules.cornerOrZeroDp(14f));
+        float strokePx = theme.borderPx(rules.cardStrokeDp(1f));
+        int strokeCol = rules.isHardEdge() ? theme.fg : theme.tokens.border;
+        boolean hardShadow = rules.useHardShadow();
+        int shadowCol = hardShadow ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : 0;
+        float shadowPx = hardShadow ? theme.dpF(4f) : 0f;
+
+        rootBg.configure(theme.tokens.bg2, strokeCol, 0, false, strokePx, cornerPx, shadowCol, shadowPx, shadowPx);
+        rootBg.applyPaddingTo(this, 0, 0, 0, 0);
+        ThemeDialogHelper.applyLightShadow(
+            this, hardShadow ? 0f : theme.dpF(4f), rules.cardShadowColor(theme.dark));
+
+        headView.setTextColor(theme.tokens.fg3Decor);
+        headView.setTypeface(theme.uiTypeface);
+        headView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+        headCountView.setTextColor(theme.tokens.fg3Decor);
+        headCountView.setTypeface(theme.uiTypeface);
+        headCountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+        headDivider.setBackgroundColor(theme.tokens.border);
     }
 
     void hide() {
@@ -100,27 +128,68 @@ final class ComposerCompletionView extends LinearLayout {
         List<ComposerModels.SlashCommandItem> all,
         Consumer<ComposerModels.SlashCommandItem> onPick
     ) {
+        showSlashCommands(query, all, onPick, null);
+    }
+
+    void showSlashCommands(
+        String query,
+        List<ComposerModels.SlashCommandItem> all,
+        Consumer<ComposerModels.SlashCommandItem> onPick,
+        Runnable onManageCommands
+    ) {
         rowsBox.removeAllViews();
         String q = query == null ? "" : query.toLowerCase(Locale.ROOT);
-        int count = 0;
+        List<ComposerModels.SlashCommandItem> custom = new ArrayList<>();
+        List<ComposerModels.SlashCommandItem> builtin = new ArrayList<>();
         for (ComposerModels.SlashCommandItem c : all) {
             if (!q.isEmpty()
                 && !c.name().toLowerCase(Locale.ROOT).contains(q)
                 && !c.desc().toLowerCase(Locale.ROOT).contains(q)) {
                 continue;
             }
-            if (++count > 24) break;
-            String desc = c.desc().isEmpty() ? c.hint() : c.desc();
-            addRow("/" + c.name(), c.cat(), desc, true, false, count == 1, () -> onPick.accept(c));
+            if (c.custom()) custom.add(c);
+            else builtin.add(c);
         }
-        if (count == 0) {
-            hide();
-            return;
+        List<ComposerModels.SlashCommandItem> matched = new ArrayList<>(custom.size() + builtin.size());
+        matched.addAll(custom);
+        matched.addAll(builtin);
+
+        int count = 0;
+        String lastCat = "";
+        if (q.isEmpty()) {
+            String cat = NativeTheme.t("常用指令");
+            if (!cat.equals(lastCat)) {
+                addGroupHeader(cat);
+                lastCat = cat;
+            }
+            count++;
+            addRow(NativeTheme.t("管理常用指令…"), "", NativeTheme.t("把常发的长提示存成 /指令"),
+                false, true, false, false, count == 1, () -> {
+                    if (onManageCommands != null) onManageCommands.run();
+                });
         }
+        for (ComposerModels.SlashCommandItem c : matched) {
+            if (count >= 24) break;
+            count++;
+            String cat = c.cat().isEmpty() ? "" : NativeTheme.t(c.cat());
+            if (!cat.isEmpty() && !cat.equals(lastCat)) {
+                addGroupHeader(cat);
+                lastCat = cat;
+            }
+            String desc = c.desc().isEmpty() ? c.hint() : NativeTheme.t(c.desc());
+            addRow("/" + c.name(), "", desc, true, true, false, false, count == 1, () -> onPick.accept(c));
+        }
+
         headView.setText(q.isEmpty()
-            ? NativeTheme.f("斜杠命令 · {0} 项", count)
+            ? NativeTheme.t("斜杠命令")
             : NativeTheme.f("斜杠命令 · 匹配 \"{0}\"", query));
-        constrainHeight(count);
+        headCountView.setText(NativeTheme.f("{0} 项", count));
+        if (count == 0) {
+            addEmptyRow();
+            constrainHeight(1);
+        } else {
+            constrainHeight(count);
+        }
         setVisibility(VISIBLE);
     }
 
@@ -139,27 +208,30 @@ final class ComposerCompletionView extends LinearLayout {
         boolean hasQuery = query != null && !query.isEmpty();
         if (!hasQuery && !page.parent().isEmpty() && !page.parent().equals(page.path())) {
             count++;
-            addRow("..", NativeTheme.t("上级目录"), page.parent(), false, true, count == 1,
+            addRow("..", NativeTheme.t("目录"), page.parent(), true, false, true, true, count == 1,
                 () -> onEnterDir.accept(page.parent()));
         }
         String base = page.path().endsWith("/") ? page.path().substring(0, page.path().length() - 1) : page.path();
         for (ComposerModels.FileEntryItem e : page.entries()) {
-            if (++count > 30) break;
+            if (count >= 30) break;
+            count++;
             String full = base + "/" + e.name();
             if (e.dir()) {
-                addRow(e.name() + "/", NativeTheme.t("目录"), "", false, true, count == 1,
+                addRow(e.name() + "/", NativeTheme.t("目录"), "", true, false, true, true, count == 1,
                     () -> onEnterDir.accept(full));
             } else {
-                addRow(e.name(), NativeTheme.t("文件"), "", false, false, count == 1,
+                addRow(e.name(), NativeTheme.t("文件"), "", true, false, false, true, count == 1,
                     () -> onPickFile.accept(full));
             }
         }
-        if (count == 0) {
-            hide();
-            return;
-        }
         headView.setText(NativeTheme.f("引用文件 · {0}", page.path()));
-        constrainHeight(count);
+        headCountView.setText(NativeTheme.f("{0} 项", count));
+        if (count == 0) {
+            addEmptyRow();
+            constrainHeight(1);
+        } else {
+            constrainHeight(count);
+        }
         setVisibility(VISIBLE);
     }
 
@@ -170,22 +242,48 @@ final class ComposerCompletionView extends LinearLayout {
         scroll.setLayoutParams(lp);
     }
 
+    private void addGroupHeader(String cat) {
+        TextView g = new TextView(ctx);
+        g.setText(cat);
+        g.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
+        g.setTextColor(theme.tokens.fg3Decor);
+        g.setTypeface(theme.uiTypeface);
+        g.setIncludeFontPadding(false);
+        g.setSingleLine(true);
+        g.setEllipsize(TextUtils.TruncateAt.END);
+        g.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(3));
+        rowsBox.addView(g);
+    }
+
+    private void addEmptyRow() {
+        TextView empty = new TextView(ctx);
+        empty.setText(NativeTheme.t("没有匹配项"));
+        empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13.5f));
+        empty.setTextColor(theme.tokens.fg3Decor);
+        empty.setTypeface(theme.uiTypeface);
+        empty.setIncludeFontPadding(false);
+        empty.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+        rowsBox.addView(empty);
+    }
+
     private void addRow(
         String primary,
         String tag,
         String desc,
         boolean mono,
+        boolean isCmd,
         boolean dir,
+        boolean isFileMode,
         boolean active,
         Runnable onClick
     ) {
-        boolean goucheng = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-        float rowRadius = goucheng ? 0f : theme.dpF(10f);
+        SkinRules rules = theme.tokens.rules;
+        float rowRadius = theme.dpF(rules.cornerOrZeroDp(9f));
 
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
+        row.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
         row.setClickable(true);
         row.setFocusable(true);
         row.setStateListAnimator(null);
@@ -193,12 +291,12 @@ final class ComposerCompletionView extends LinearLayout {
 
         if (active) {
             GradientDrawable actBg = new GradientDrawable();
-            actBg.setColor(theme.tokens.navActiveBg);
+            actBg.setColor(theme.tokens.bg4);
             actBg.setCornerRadius(rowRadius);
             row.setBackground(actBg);
         } else {
             GradientDrawable pressedBg = new GradientDrawable();
-            pressedBg.setColor(theme.tokens.navActiveBg);
+            pressedBg.setColor(theme.tokens.bg4);
             pressedBg.setCornerRadius(rowRadius);
             GradientDrawable idleBg = new GradientDrawable();
             idleBg.setColor(Color.TRANSPARENT);
@@ -210,50 +308,64 @@ final class ComposerCompletionView extends LinearLayout {
             row.setBackground(sld);
         }
 
-        int primaryCol = active ? theme.tokens.navActiveFg : (mono ? theme.accent : theme.fg);
-        int secondaryCol = active ? theme.tokens.navActiveFg : theme.fgSub;
-        int mutedCol = active ? theme.tokens.navActiveFg : theme.fgMuted;
+        int primaryCol = isCmd ? rules.purpleColor(theme.tokens, theme.dark) : theme.fg;
+        if (!isCmd && !mono) primaryCol = theme.fg;
 
         if (dir) {
             ImageView iv = new ImageView(ctx);
             iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            ThemeIcons.applyTo(iv, "ic_folder", active ? theme.tokens.navActiveFg : theme.fgSub);
-            LayoutParams ilp = new LayoutParams(theme.dp(16), theme.dp(16));
+            ThemeIcons.applyTo(iv, "ic_folder", theme.fgSub);
+            LayoutParams ilp = new LayoutParams(theme.dp(15), theme.dp(15));
             ilp.rightMargin = theme.dp(8);
             row.addView(iv, ilp);
         }
 
         TextView p = new TextView(ctx);
         p.setText(primary);
-        p.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        p.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(mono ? 12.5f : 13.5f));
         p.setTextColor(primaryCol);
-        p.setTypeface(mono ? theme.monoTypeface : theme.bodyBoldTypeface);
+        p.setTypeface(mono ? theme.monoTypeface : theme.uiTypeface);
+        p.setIncludeFontPadding(false);
         p.setMaxLines(1);
         p.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(p);
 
+        if (isFileMode && tag != null && !tag.isEmpty()) {
+            TextView t = new TextView(ctx);
+            t.setText(tag);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+            t.setTextColor(theme.tokens.fg3Decor);
+            t.setTypeface(theme.uiTypeface);
+            t.setIncludeFontPadding(false);
+            t.setSingleLine(true);
+            t.setPadding(theme.dp(5), theme.dp(1), theme.dp(5), theme.dp(1));
+            GradientDrawable tagBg = new GradientDrawable();
+            tagBg.setColor(Color.TRANSPARENT);
+            tagBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(5f)));
+            tagBg.setStroke(theme.borderPx(1f), theme.tokens.border);
+            t.setBackground(tagBg);
+            LayoutParams tlp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.leftMargin = theme.dp(8);
+            row.addView(t, tlp);
+        }
+
         if (desc != null && !desc.isEmpty()) {
             TextView d = new TextView(ctx);
-            d.setText("  " + desc);
-            d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-            d.setTextColor(secondaryCol);
-            d.setTypeface(theme.bodyTypeface);
+            d.setText(desc);
+            d.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+            d.setTextColor(theme.tokens.fg3Decor);
+            d.setTypeface(theme.uiTypeface);
+            d.setIncludeFontPadding(false);
+            d.setGravity(Gravity.END);
             d.setMaxLines(1);
             d.setEllipsize(TextUtils.TruncateAt.END);
-            row.addView(d, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            LayoutParams dlp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            dlp.leftMargin = theme.dp(9);
+            row.addView(d, dlp);
         } else {
             row.addView(new View(ctx), new LayoutParams(0, 1, 1f));
         }
 
-        if (tag != null && !tag.isEmpty()) {
-            TextView t = new TextView(ctx);
-            t.setText(tag);
-            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-            t.setTextColor(mutedCol);
-            t.setTypeface(theme.bodyTypeface);
-            t.setPadding(theme.dp(6), 0, 0, 0);
-            row.addView(t);
-        }
         rowsBox.addView(row);
     }
 }

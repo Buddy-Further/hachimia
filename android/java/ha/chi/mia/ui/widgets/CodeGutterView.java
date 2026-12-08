@@ -13,33 +13,49 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import java.util.Arrays;
 
 /**
- * 1:1 跟随 codeView.getLayout() 基线的零 GC 行号槽。
+ * 1:1 跟随 codeView.getLayout() 基线的零 GC 粘滞行号槽（含 1dp 右竖线边框）。
  */
 final class CodeGutterView extends View {
     private final TextView codeView;
+    private final View scrollContainer;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint borderPaint = new Paint();
     private final Rect clipRect = new Rect();
     private int[] lineStarts = new int[0];
     private String[] lineLabels = new String[0];
     private int lineCount;
+    private int leftPadPx;
     private int rightPadPx;
+    private int borderPx;
     private int desiredWidthPx;
 
     CodeGutterView(Context ctx, TextView codeView, NativeTheme theme) {
+        this(ctx, codeView, null, theme);
+    }
+
+    CodeGutterView(Context ctx, TextView codeView, View scrollContainer, NativeTheme theme) {
         super(ctx);
         this.codeView = codeView;
+        this.scrollContainer = scrollContainer;
         paint.setTypeface(theme.monoTypeface);
         paint.setTextSize(codeView.getTextSize());
         paint.setTextAlign(Paint.Align.RIGHT);
         paint.setColor(theme.codeLineNo);
-        rightPadPx = theme.dp(12);
+        borderPaint.setStyle(Paint.Style.FILL);
+        borderPaint.setColor(theme.tokens.border);
+        leftPadPx = theme.dp(12);
+        rightPadPx = theme.dp(8);
+        borderPx = theme.borderPx(1f);
     }
 
     void applyTheme(NativeTheme theme, float textSizePx) {
         paint.setTypeface(theme.monoTypeface);
         paint.setTextSize(textSizePx);
         paint.setColor(theme.codeLineNo);
-        rightPadPx = theme.dp(12);
+        borderPaint.setColor(theme.tokens.border);
+        leftPadPx = theme.dp(12);
+        rightPadPx = theme.dp(8);
+        borderPx = theme.borderPx(1f);
         recomputeWidth();
         invalidate();
     }
@@ -59,9 +75,10 @@ final class CodeGutterView extends View {
     }
 
     private void recomputeWidth() {
-        int nextW = lineCount > 0
-            ? (int) Math.ceil(paint.measureText(lineLabels[lineCount - 1])) + rightPadPx
-            : rightPadPx;
+        int labelW = lineCount > 0
+            ? (int) Math.ceil(paint.measureText(lineLabels[lineCount - 1]))
+            : 0;
+        int nextW = leftPadPx + labelW + rightPadPx + borderPx;
         if (nextW != desiredWidthPx) {
             desiredWidthPx = nextW;
             requestLayout();
@@ -73,7 +90,11 @@ final class CodeGutterView extends View {
         int w = resolveSize(desiredWidthPx, widthMeasureSpec);
         int hMode = MeasureSpec.getMode(heightMeasureSpec);
         int hSize = MeasureSpec.getSize(heightMeasureSpec);
-        int h = hMode == MeasureSpec.EXACTLY ? hSize : Math.max(codeView.getMeasuredHeight(), getSuggestedMinimumHeight());
+        int codeH = codeView.getMeasuredHeight();
+        if (scrollContainer != null) {
+            codeH = Math.max(codeH, scrollContainer.getMeasuredHeight());
+        }
+        int h = hMode == MeasureSpec.EXACTLY ? hSize : Math.max(codeH, getSuggestedMinimumHeight());
         setMeasuredDimension(w, h);
     }
 
@@ -84,11 +105,13 @@ final class CodeGutterView extends View {
         boolean hasClip = canvas.getClipBounds(clipRect);
         int clipTop = hasClip ? clipRect.top : Integer.MIN_VALUE;
         int clipBot = hasClip ? clipRect.bottom : Integer.MAX_VALUE;
-        int yOffset = (codeView.getTop() - getTop()) + codeView.getTotalPaddingTop();
+        int containerTop = (scrollContainer != null && scrollContainer.getParent() == getParent())
+            ? scrollContainer.getTop() : 0;
+        int yOffset = (containerTop + codeView.getTop() - getTop()) + codeView.getTotalPaddingTop();
         int layoutLineCount = layout.getLineCount();
         CharSequence txt = layout.getText();
         int textLen = txt == null ? 0 : txt.length();
-        float x = getWidth() - rightPadPx;
+        float x = getWidth() - rightPadPx - borderPx;
         for (int i = 0; i < lineCount; i++) {
             int start = lineStarts[i];
             if (start > textLen) start = textLen;
@@ -100,6 +123,11 @@ final class CodeGutterView extends View {
             if (lineTop > clipBot) break;
             float baselineY = yOffset + layout.getLineBaseline(visLine);
             canvas.drawText(lineLabels[i], x, baselineY, paint);
+        }
+        int w = getWidth();
+        int h = getHeight();
+        if (w > borderPx && h > 0) {
+            canvas.drawRect(w - borderPx, 0f, w, h, borderPaint);
         }
     }
 }

@@ -7,16 +7,13 @@ import android.os.Looper;
 import ha.chi.mia.ui.model.BlockReducer;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.ContextUsageState;
-import ha.chi.mia.ui.model.DrawerLogic;
 import ha.chi.mia.ui.model.DrawerModels;
+import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.NativeSessionPage;
 import ha.chi.mia.ui.model.NativeStreamEvent;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.model.UiBlock;
-import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeChatClient;
-import ha.chi.mia.ui.net.NativeDrawerClient;
-import ha.chi.mia.ui.net.NativeSseClient;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
@@ -54,10 +51,10 @@ final class NativeChatController {
     private final SessionPageCache pageCache = new SessionPageCache();
     private final ChatLivenessTracker liveness = new ChatLivenessTracker();
     private final ChatFrameBatcher batcher;
-    private final Object sseLock = new Object();
+    private NativeChatStreamHelper streamHelper;
 
     private GlobalListener globalListener;
-    private NativeSseClient sseClient;
+    private Runnable onLivenessChanged;
     private volatile long viewGenCounter;
     private volatile NativeTheme theme;
     private volatile boolean destroyed;
@@ -74,45 +71,65 @@ final class NativeChatController {
                 fetchInitialPage(gen, next.sessionId(), false, null, null, true);
             }
             if (needsAgents && !next.sessionId().isEmpty()) {
-                fetchSessionAgentsAsync(gen, next.sessionId());
+                streamHelper.fetchSessionAgentsAsync(gen, next.sessionId());
             }
         });
+        this.streamHelper = new NativeChatStreamHelper(
+            this.appCtx, this.ui, this.io, this.store, this.aux, this.pageCache, this.liveness, this.batcher,
+            createStreamHost(), PAGE_BLOCK_BUDGET, MAX_JUMP_PAGES);
     }
 
     public void setTheme(NativeTheme theme) { this.theme = theme; }
 
     void setGlobalListener(GlobalListener listener) { this.globalListener = listener; }
+    void setOnLivenessChanged(Runnable listener) { this.onLivenessChanged = listener; }
     Store<ChatState> store() { return store; }
     String trackedRunId() { return liveness.trackedRunId(); }
     ChatLivenessTracker liveness() { return liveness; }
 
-    void beginPendingNewSend() { liveness.beginPendingNewSend(); }
+    void beginPendingNewSend() {
+        liveness.beginPendingNewSend();
+        notifyLivenessChanged();
+    }
 
-    void cancelPendingNewSend() { liveness.cancelPendingNewSend(); }
+    void cancelPendingNewSend() {
+        liveness.cancelPendingNewSend();
+        notifyLivenessChanged();
+    }
+
+    void updateLiveRunBg(LiveStatusModels.ActiveRunInfo run, List<LiveStatusModels.BgTaskInfo> bgTasks) {
+        if (liveness.updateBgTasks(run, bgTasks)) notifyLivenessChanged();
+    }
 
     void setTrackedRunId(String runId) {
         List<NativeStreamEvent> replay = liveness.setTrackedRunId(runId);
         if (!replay.isEmpty()) {
             final long gen = viewGenCounter;
-            for (NativeStreamEvent ev : replay) handleStreamEvent(gen, ev);
+            for (NativeStreamEvent ev : replay) streamHelper.handleStreamEvent(gen, ev);
         }
+        notifyLivenessChanged();
+    }
+
+    private void notifyLivenessChanged() {
+        Runnable cb = onLivenessChanged;
+        if (cb != null && !destroyed) ui.post(cb);
     }
 
     void adoptSessionFromSnapshot(String sid) {
         if (sid == null || sid.isEmpty()) return;
-        adoptSessionIfBlank(viewGenCounter, sid);
+        streamHelper.adoptSessionIfBlank(viewGenCounter, sid);
     }
 
     void openNewConversation() {
         saveCurrentToCache();
-        closeSseOnly();
+        streamHelper.closeSseOnly();
         liveness.reset();
         aux.clear();
         long gen = ++viewGenCounter;
         batcher.reset(gen);
         store.setState(ChatState.initial(gen, "", "新对话").withInitialPage(
             new NativeSessionPage("", "新对话", "", 1, List.of(), "0:0", false, 0L, "", Map.of())));
-        startSse(gen, "", "", "");
+        streamHelper.startSse(gen, "", "", "");
     }
 
     void openSession(SessionSummary summary) { openSessionInternal(summary, null, null); }
@@ -122,7 +139,7 @@ final class NativeChatController {
     private void openSessionInternal(SessionSummary summary, String searchQuery, DrawerModels.BookmarkItem bm) {
         if (summary == null) return;
         saveCurrentToCache();
-        closeSseOnly();
+        streamHelper.closeSseOnly();
         liveness.reset();
         aux.clear();
         long gen = ++viewGenCounter;
@@ -145,12 +162,13 @@ final class NativeChatController {
         ChatState cur = store.getState();
         if (cur.sessionId().isEmpty()) { openNewConversation(); return; }
         pageCache.invalidate(cur.sessionId());
-        closeSseOnly();
+        streamHelper.closeSseOnly();
         long gen = ++viewGenCounter;
         batcher.reset(gen);
-        ContextUsageState preservedLimits = ContextUsageState.EMPTY.withModelLimits(
-            cur.contextUsage().contextWindow(), cur.contextUsage().compactLine());
-        store.setState(ChatState.initial(gen, cur.sessionId(), cur.title()).withContextUsage(preservedLimits));
+        ContextUsageState preservedCtx = cur.contextUsage().withCompacting(false);
+        store.setState(ChatState.initial(gen, cur.sessionId(), cur.title())
+            .withContextUsage(preservedCtx)
+            .withTurnStats(cur.lastRunDurationMs(), cur.lastRunOutputTokens()));
         fetchInitialPage(gen, cur.sessionId(), triggerHotReload, null, null, false);
         fetchSessionAuxAsync(gen, cur.sessionId());
     }
@@ -159,13 +177,14 @@ final class NativeChatController {
         ChatState cur = store.getState();
         if (cur.sessionId().isEmpty()) return;
         pageCache.invalidate(cur.sessionId());
-        closeSseOnly();
+        streamHelper.closeSseOnly();
         long gen = ++viewGenCounter;
         batcher.reset(gen);
         if (onBeforeResetUi != null) onBeforeResetUi.run();
-        ContextUsageState preservedLimits = ContextUsageState.EMPTY.withModelLimits(
-            cur.contextUsage().contextWindow(), cur.contextUsage().compactLine());
-        store.setState(ChatState.initial(gen, cur.sessionId(), cur.title()).withContextUsage(preservedLimits));
+        ContextUsageState preservedCtx = cur.contextUsage().withCompacting(false);
+        store.setState(ChatState.initial(gen, cur.sessionId(), cur.title())
+            .withContextUsage(preservedCtx)
+            .withTurnStats(cur.lastRunDurationMs(), cur.lastRunOutputTokens()));
         fetchInitialPage(gen, cur.sessionId(), false, null, null, false);
     }
 
@@ -202,12 +221,38 @@ final class NativeChatController {
 
     void refreshSessionBookmarks() {
         ChatState cur = store.getState();
-        if (!cur.sessionId().isEmpty()) fetchSessionBookmarksAsync(cur.viewGen(), cur.sessionId());
+        if (!cur.sessionId().isEmpty()) streamHelper.fetchSessionBookmarksAsync(cur.viewGen(), cur.sessionId());
+    }
+
+    void applyRunTokens(NativeStreamEvent.RunTokens rt) {
+        if (destroyed || rt == null) return;
+        ChatState cur = store.getState();
+        if (!liveness.matchesCurrentView(cur.sessionId(), rt.sessionId(), rt.runId())) return;
+        batcher.enqueue(cur.viewGen(), rt);
+    }
+
+    void applyAgEvent(NativeStreamEvent.AgEvent ag) {
+        if (destroyed || ag == null) return;
+        ChatState cur = store.getState();
+        if (cur.sessionId().isEmpty()) return;
+        if (!ag.sessionId().isEmpty() && !cur.sessionId().equals(ag.sessionId())) return;
+        if ("done".equals(ag.k())) {
+            batcher.enqueue(cur.viewGen(), ag);
+        } else {
+            streamHelper.fetchSessionAgentsAsync(cur.viewGen(), cur.sessionId());
+        }
+    }
+
+    void applySubDoneEvent(NativeStreamEvent.SubDoneEvent sub) {
+        if (destroyed || sub == null) return;
+        ChatState cur = store.getState();
+        if (!sub.sessionId().isEmpty() && !cur.sessionId().equals(sub.sessionId())) return;
+        batcher.enqueue(cur.viewGen(), sub);
     }
 
     public ChatState closeSession() {
         saveCurrentToCache();
-        closeSseOnly();
+        streamHelper.closeSseOnly();
         liveness.reset();
         aux.clear();
         long gen = ++viewGenCounter;
@@ -224,7 +269,7 @@ final class NativeChatController {
     void destroy() {
         destroyed = true;
         batcher.reset(-1L);
-        closeSseOnly();
+        streamHelper.closeSseOnly();
         store.clearListeners();
         ui.removeCallbacksAndMessages(null);
         io.shutdownNow();
@@ -243,7 +288,8 @@ final class NativeChatController {
         pageCache.put(cur.sessionId(), new NativeSessionPage(
             cur.sessionId(), cur.title(), cur.cwd(), cur.schemaEpoch(), tailBlocks, tail.pageCursor(),
             pages.size() > 1 || cur.hasMoreOlder(), 0L, cur.liveStreaming() ? liveness.trackedRunId() : "",
-            cur.toolResults(), "", 0L, cur.contextUsage().contextTokens()));
+            cur.toolResults(), "", 0L, cur.contextUsage().contextTokens(),
+            cur.lastRunDurationMs(), cur.lastRunOutputTokens()));
     }
 
     private void fetchInitialPage(long gen, String sid, boolean hotReload, String searchQuery,
@@ -257,7 +303,7 @@ final class NativeChatController {
             if (destroyed || gen != viewGenCounter) return;
             if (!res.ok() || res.page() == null) {
                 if (!silentRefresh) store.dispatch(s -> s.viewGen() == gen ? s.withError(res.error()) : s);
-                startSse(gen, sid, "", "");
+                streamHelper.startSse(gen, sid, "", "");
                 return;
             }
             NativeSessionPage page = res.page();
@@ -268,147 +314,26 @@ final class NativeChatController {
                 : (silentRefresh ? s.withRefreshedInitialPage(page) : s.withInitialPage(page)));
             if (next.viewGen() == gen) liveness.syncFromState(next);
             String since = (!page.busBoot().isEmpty() && page.busSeq() > 0L) ? (page.busBoot() + "." + page.busSeq()) : "";
-            startSse(gen, sid, since, page.liveRunId());
-            if (bm != null) locateAndJumpAsync(gen, sid, next, null, bm);
-            else if (searchQuery != null && !searchQuery.trim().isEmpty()) locateAndJumpAsync(gen, sid, next, searchQuery.trim(), null);
-        });
-    }
-
-    private void locateAndJumpAsync(long gen, String sid, ChatState cur, String query, DrawerModels.BookmarkItem bm) {
-        ChatState st = cur;
-        for (int step = 0; step < MAX_JUMP_PAGES; step++) {
-            if (destroyed || gen != viewGenCounter) return;
-            int idx = bm != null
-                ? DrawerLogic.findBookmarkBlockIndex(st.blocks(), bm.uuid(), bm.para(), bm.excerpt())
-                : DrawerLogic.findSearchHitBlockIndex(st.blocks(), query);
-            if (idx >= 0) {
-                final int hitIdx = idx;
-                String msg = bm != null ? "已定位到书签位置" : ("已定位到「" + query + "」");
-                ui.post(() -> {
-                    if (!destroyed && gen == viewGenCounter && globalListener != null) globalListener.onJumpLanded(hitIdx, msg);
-                });
-                return;
+            streamHelper.startSse(gen, sid, since, page.liveRunId());
+            if (bm != null) streamHelper.locateAndJumpAsync(gen, sid, next, null, bm);
+            else if (searchQuery != null && !searchQuery.trim().isEmpty()) {
+                streamHelper.locateAndJumpAsync(gen, sid, next, searchQuery.trim(), null);
             }
-            if (!st.hasMoreOlder()) break;
-            NativeChatClient.PageResult older = NativeChatClient.fetchSessionPage(appCtx, sid, st.oldestCursor(), PAGE_BLOCK_BUDGET);
-            if (destroyed || gen != viewGenCounter || !older.ok() || older.page() == null) break;
-            NativeTheme t = this.theme;
-            if (t != null) RichTextFormatter.prewarmBlocks(older.page().blocks(), t);
-            st = store.dispatch(s -> s.viewGen() == gen ? s.withOlderPage(older.page()) : s);
-        }
-        String miss = bm != null ? "未在当前历史中找到书签位置" : ("未在最近历史中找到「" + query + "」");
-        ui.post(() -> {
-            if (!destroyed && gen == viewGenCounter && globalListener != null) globalListener.onJumpLanded(-1, miss);
         });
     }
 
     private void fetchSessionAuxAsync(long gen, String sid) {
-        fetchSessionAgentsAsync(gen, sid);
-        fetchSessionBookmarksAsync(gen, sid);
+        streamHelper.fetchSessionAgentsAsync(gen, sid);
+        streamHelper.fetchSessionBookmarksAsync(gen, sid);
     }
 
-    private void fetchSessionAgentsAsync(long gen, String sid) {
-        io.execute(() -> {
-            NativeActionClient.AgentsResult r = NativeActionClient.fetchAgentsLedger(appCtx, sid);
-            if (destroyed || gen != viewGenCounter || !r.ok()) return;
-            ui.post(() -> {
-                if (destroyed || gen != viewGenCounter) return;
-                aux.replaceAgents(r.agents());
-                if (globalListener != null) globalListener.onAgentsUpdated();
-            });
-        });
-    }
-
-    private void fetchSessionBookmarksAsync(long gen, String sid) {
-        io.execute(() -> {
-            NativeDrawerClient.BookmarksResult r = NativeDrawerClient.fetchBookmarks(appCtx, sid);
-            if (destroyed || gen != viewGenCounter || !r.ok()) return;
-            ui.post(() -> {
-                if (destroyed || gen != viewGenCounter) return;
-                aux.replaceBookmarks(r.items());
-                if (globalListener != null) globalListener.onBookmarksUpdated();
-            });
-        });
-    }
-
-    private void startSse(long gen, String sid, String initialSince, String skipRunId) {
-        NativeSseClient toClose;
-        NativeSseClient client;
-        synchronized (sseLock) {
-            if (destroyed || gen != viewGenCounter) return;
-            toClose = sseClient;
-            client = new NativeSseClient(appCtx, sid, initialSince, skipRunId, new NativeSseClient.Listener() {
-                @Override public void onConnected(boolean resumed) {
-                    store.dispatch(s -> s.viewGen() == gen ? s.withConnection(true) : s);
-                }
-                @Override public void onDisconnected(String reason) {
-                    store.dispatch(s -> s.viewGen() == gen ? s.withConnection(false) : s);
-                }
-                @Override public void onEvent(NativeStreamEvent ev) { handleStreamEvent(gen, ev); }
-            });
-            sseClient = client;
-        }
-        if (toClose != null) toClose.close();
-        client.start();
-    }
-
-    private void handleStreamEvent(long gen, NativeStreamEvent ev) {
-        if (destroyed || gen != viewGenCounter || ev == null) return;
-        if (globalListener != null) {
-            ui.post(() -> {
-                if (!destroyed && gen == viewGenCounter && globalListener != null) globalListener.onGlobalStreamEvent(ev);
-            });
-        }
-        String sid = store.getState().sessionId();
-        if (liveness.bufferIfAwaitingRun(sid, ev)) return;
-
-        if (ev instanceof NativeStreamEvent.ResetLive) {
-            batcher.enqueue(gen, ev);
-        } else if (ev instanceof NativeStreamEvent.PatchBlocks pb && liveness.matchesCurrentView(sid, pb.sessionId(), pb.runId())) {
-            liveness.onAcceptedEvent(pb);
-            batcher.enqueue(gen, pb);
-        } else if (ev instanceof NativeStreamEvent.UpdateBlock ub && liveness.matchesCurrentView(sid, ub.sessionId(), ub.runId())) {
-            liveness.onAcceptedEvent(ub);
-            batcher.enqueue(gen, ub);
-        } else if (ev instanceof NativeStreamEvent.ResetMsg rm && liveness.matchesCurrentView(sid, rm.sessionId(), rm.runId())) {
-            liveness.onAcceptedEvent(rm);
-            batcher.enqueue(gen, rm);
-        } else if (ev instanceof NativeStreamEvent.RunLifecycle rl && liveness.matchesCurrentView(sid, rl.sessionId(), rl.runId())) {
-            liveness.onAcceptedEvent(rl);
-            batcher.enqueue(gen, rl);
-        } else if (ev instanceof NativeStreamEvent.Usage u && liveness.matchesCurrentView(sid, u.sessionId(), u.runId())) {
-            liveness.onAcceptedEvent(u);
-            batcher.enqueue(gen, u);
-        } else if (ev instanceof NativeStreamEvent.Compacted c && liveness.matchesCurrentView(sid, c.sessionId(), c.runId())) {
-            liveness.onAcceptedEvent(c);
-            batcher.enqueue(gen, c);
-        } else if (ev instanceof NativeStreamEvent.Compacting cp && liveness.matchesCurrentView(sid, cp.sessionId(), cp.runId())) {
-            liveness.onAcceptedEvent(cp);
-            batcher.enqueue(gen, cp);
-        } else if (ev instanceof NativeStreamEvent.SessionMeta sm && !sid.isEmpty() && sid.equals(sm.sessionId()) && !sm.title().isEmpty()) {
-            batcher.enqueue(gen, sm);
-        } else if (ev instanceof NativeStreamEvent.BookmarksChanged bc && !sid.isEmpty() && (bc.sessionId().isEmpty() || sid.equals(bc.sessionId()))) {
-            fetchSessionBookmarksAsync(gen, sid);
-        } else if (ev instanceof NativeStreamEvent.SessionGone sg && !sid.isEmpty() && sid.equals(sg.sessionId())) {
-            pageCache.invalidate(sg.sessionId());
-            batcher.enqueue(gen, sg);
-        }
-    }
-
-    private void adoptSessionIfBlank(long gen, String evSid) {
-        if (evSid == null || evSid.isEmpty() || !store.getState().sessionId().isEmpty()) return;
-        store.dispatch(s -> s.viewGen() == gen && s.sessionId().isEmpty() ? ChatFrameBatcher.adoptSessionId(s, evSid) : s);
-        ui.post(() -> {
-            if (!destroyed && gen == viewGenCounter && globalListener != null) globalListener.onSessionAdopted(evSid);
-        });
-    }
-
-    private void closeSseOnly() {
-        NativeSseClient c;
-        synchronized (sseLock) {
-            c = sseClient;
-            sseClient = null;
-        }
-        if (c != null) c.close();
+    private NativeChatStreamHelper.Host createStreamHost() {
+        return new NativeChatStreamHelper.Host() {
+            @Override public long viewGenCounter() { return viewGenCounter; }
+            @Override public boolean isDestroyed() { return destroyed; }
+            @Override public NativeTheme theme() { return theme; }
+            @Override public GlobalListener globalListener() { return globalListener; }
+            @Override public void notifyLivenessChanged() { NativeChatController.this.notifyLivenessChanged(); }
+        };
     }
 }

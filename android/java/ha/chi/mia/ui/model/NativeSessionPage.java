@@ -19,8 +19,28 @@ public record NativeSessionPage(
     Map<String, ToolResultPatch> toolResults,
     String busBoot,
     long busSeq,
-    int contextTokens
+    int contextTokens,
+    long lastRunDurationMs,
+    int lastRunOutputTokens
 ) {
+    public NativeSessionPage(
+        String id,
+        String title,
+        String cwd,
+        int schemaEpoch,
+        List<UiBlock> blocks,
+        String cursor,
+        boolean hasMore,
+        long size,
+        String liveRunId,
+        Map<String, ToolResultPatch> toolResults,
+        String busBoot,
+        long busSeq,
+        int contextTokens
+    ) {
+        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, busBoot, busSeq, contextTokens, 0L, 0);
+    }
+
     public NativeSessionPage(
         String id,
         String title,
@@ -35,7 +55,7 @@ public record NativeSessionPage(
         String busBoot,
         long busSeq
     ) {
-        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, busBoot, busSeq, -1);
+        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, busBoot, busSeq, -1, 0L, 0);
     }
 
     public NativeSessionPage(
@@ -50,7 +70,7 @@ public record NativeSessionPage(
         String liveRunId,
         Map<String, ToolResultPatch> toolResults
     ) {
-        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, "", 0L, -1);
+        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, "", 0L, -1, 0L, 0);
     }
 
     public NativeSessionPage {
@@ -67,5 +87,7 @@ public record NativeSessionPage(
         busBoot = UiBlock.safe(busBoot);
         busSeq = Math.max(0L, busSeq);
         contextTokens = contextTokens < 0 ? -1 : contextTokens;
+        lastRunDurationMs = Math.max(0L, lastRunDurationMs);
+        lastRunOutputTokens = Math.max(0, lastRunOutputTokens);
     }
 }

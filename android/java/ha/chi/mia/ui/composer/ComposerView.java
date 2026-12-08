@@ -3,21 +3,16 @@ package ha.chi.mia.ui.composer;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.Editable;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import ha.chi.mia.ui.model.ComposerModels;
-import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemePrefs;
 
 import java.util.List;
-import java.util.UUID;
 
 /**
  * P2 纯安卓原生打字输入区（0 WebView，讯飞/搜狗/外接键盘全原生零断触）：
@@ -47,6 +42,10 @@ public final class ComposerView extends LinearLayout {
     private String currentSessionId = "";
     private boolean busy;
     private long lastSendAt;
+    private long lastRunStartedAtMs;
+    private long lastTurnDurationMs;
+    private int lastTurnOutputTokens;
+    private boolean initialFocusCleared;
     private String lastNonEmptyTyped = "";
     private int insetL, insetR, insetB;
     private ComposerModels.SessionModelInfo lastModelInfo = ComposerModels.SessionModelInfo.EMPTY;
@@ -61,13 +60,20 @@ public final class ComposerView extends LinearLayout {
         this.callbacks = callbacks;
         this.draftStore = new DraftStore(ctx);
         setOrientation(VERTICAL);
+        setClipToPadding(false);
+        setClipChildren(false);
 
         topDivider = new View(ctx);
-        addView(topDivider, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, theme.dp(1))));
+        addView(topDivider, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.borderPx(1f)));
 
         innerColumn = new LinearLayout(ctx);
         innerColumn.setOrientation(VERTICAL);
-        innerColumn.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(10));
+        innerColumn.setClipToPadding(false);
+        innerColumn.setClipChildren(false);
+        innerColumn.setFocusable(true);
+        innerColumn.setFocusableInTouchMode(true);
+        innerColumn.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        innerColumn.setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(8));
         addView(innerColumn, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         stripsView = new ComposerStripsView(ctx, theme, callbacks);
@@ -81,14 +87,20 @@ public final class ComposerView extends LinearLayout {
             @Override public void onRestoreRecovery(String text, List<ComposerModels.AttachmentItem> atts) {
                 restoreRecoveryContent(text, atts);
             }
+            @Override public void onPreviewAttachment(ComposerModels.AttachmentItem att) {
+                if (callbacks != null) callbacks.onPreviewAttachment(att);
+            }
+            @Override public void onRecoveryChanged(String label, boolean visible) {
+                metaBar.setRecoveryLink(label, visible, () -> attachmentBar.triggerRecovery());
+            }
         });
         innerColumn.addView(attachmentBar);
 
         pillBar = new ComposerPillBar(ctx, theme, new ComposerPillBar.Listener() {
             @Override public void onPlusClicked() {
                 ComposerPopups.showAttachMenu(
-                    ctx, ComposerView.this.theme, callbacks, lastModelInfo, lastQuotaBrief,
-                    ComposerView.this::insertAtTrigger);
+                    ctx, ComposerView.this.theme, pillBar.plusBtn(), callbacks, lastModelInfo, lastQuotaBrief,
+                    ComposerView.this::insertAtTrigger, ComposerView.this::insertSlashCommand);
             }
             @Override public void onInterjectClicked() { triggerSend("inject"); }
             @Override public void onSendOrStopClicked() { ComposerView.this.onSendOrStopClicked(); }
@@ -104,32 +116,53 @@ public final class ComposerView extends LinearLayout {
         });
 
         metaBar = new ComposerMetaBar(ctx, theme, callbacks);
-        innerColumn.addView(metaBar, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LayoutParams mlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = theme.dp(5);
+        innerColumn.addView(metaBar, mlp);
 
         applyTheme(theme);
         loadDraftForSession("");
+        clearIdleFocus();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (!initialFocusCleared) {
+            initialFocusCleared = true;
+            clearIdleFocus();
+        }
+    }
+
+    private void clearIdleFocus() {
+        pillBar.clearInputFocus();
+        innerColumn.requestFocus();
     }
 
     public void applySystemInsets(int left, int right, int bottom) {
         int nl = Math.max(0, left), nr = Math.max(0, right), nb = Math.max(0, bottom);
         if (nl == insetL && nr == insetR && nb == insetB) return;
-        insetL = nl;
-        insetR = nr;
-        insetB = nb;
+        insetL = nl; insetR = nr; insetB = nb;
         updateInnerPadding();
     }
 
     @Override
-    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-        super.onSizeChanged(w, h, oldw, oldh);
-        if (w > 0 && w != oldw) updateInnerPadding();
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+            int w = MeasureSpec.getSize(widthMeasureSpec);
+            if (w > 0) applyReadingPaddingForWidth(w);
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
     }
 
     private void updateInnerPadding() {
-        int usableW = Math.max(0, getWidth() - insetL - insetR);
-        int maxReadW = theme.dp(860);
-        int readPad = usableW > maxReadW ? (usableW - maxReadW) / 2 : 0;
-        innerColumn.setPadding(insetL + readPad + theme.dp(12), theme.dp(8), insetR + readPad + theme.dp(12), theme.dp(10) + insetB);
+        int w = getWidth() > 0 ? getWidth() : getMeasuredWidth();
+        applyReadingPaddingForWidth(Math.max(0, w));
+    }
+
+    private void applyReadingPaddingForWidth(int widthPx) {
+        ComposerLayoutHelper.applyReadingPadding(
+            innerColumn, theme, widthPx, theme.dp(860), insetL, insetR, insetB);
     }
 
     public DraftStore draftStore() { return draftStore; }
@@ -145,10 +178,17 @@ public final class ComposerView extends LinearLayout {
         if (next.equals(currentSessionId)) return;
         persistDraftNow();
         currentSessionId = next;
+        lastRunStartedAtMs = 0L;
+        lastTurnDurationMs = 0L;
+        lastTurnOutputTokens = 0;
         completionCtrl.hide();
         stripsView.resetForSession();
         metaBar.updateWorkspaceDir("");
+        metaBar.setChatSessionActive(!next.isEmpty());
+        metaBar.setTurnStats(0L, 0);
+        metaBar.updateRunTimer(false, 0L);
         loadDraftForSession(next);
+        clearIdleFocus();
     }
 
     public void adoptNewSessionId(String realSessionId) {
@@ -156,27 +196,12 @@ public final class ComposerView extends LinearLayout {
         if (currentSessionId.isEmpty()) {
             draftStore.adoptNewSession(realSessionId);
             currentSessionId = realSessionId;
+            metaBar.setChatSessionActive(true);
         }
     }
 
     public void insertAtTrigger() {
-        EditText edit = pillBar.inputEdit();
-        Editable ed = edit.getText();
-        String cur = ed == null ? "" : ed.toString();
-        int rawStart = edit.getSelectionStart();
-        int rawEnd = edit.getSelectionEnd();
-        int start = rawStart < 0 ? cur.length() : Math.min(rawStart, cur.length());
-        int end = rawEnd < 0 ? start : Math.min(rawEnd, cur.length());
-        if (start > end) {
-            int tmp = start;
-            start = end;
-            end = tmp;
-        }
-        boolean needSpace = start > 0 && !Character.isWhitespace(cur.charAt(start - 1));
-        String ins = needSpace ? " @" : "@";
-        String next = cur.substring(0, start) + ins + cur.substring(end);
-        pillBar.setInputTextAtCaret(next, start + ins.length());
-        edit.requestFocus();
+        ComposerLayoutHelper.insertAtTrigger(pillBar);
         syncSendButtons();
         scheduleDraftSave();
         completionCtrl.evaluate();
@@ -188,6 +213,13 @@ public final class ComposerView extends LinearLayout {
         persistDraftNow();
     }
 
+    public void insertSlashCommand(String cmd) {
+        if (cmd == null || cmd.isEmpty()) return;
+        pillBar.setInputText(ComposerLayoutHelper.buildSlashCommandText(pillBar.getInputText(), cmd), true, true);
+        syncSendButtons();
+        scheduleDraftSave();
+    }
+
     public void addAttachment(String ownerSessionId, ComposerModels.AttachmentItem item) {
         if (item == null || item.path().isEmpty()) return;
         String owner = ownerSessionId == null ? "" : ownerSessionId;
@@ -196,45 +228,65 @@ public final class ComposerView extends LinearLayout {
             Toast.makeText(ctx, NativeTheme.t("附件已放入原会话草稿"), Toast.LENGTH_SHORT).show();
             return;
         }
-        if (attachmentBar.addItem(item)) {
-            syncSendButtons();
-            scheduleDraftSave();
-        }
+        if (attachmentBar.addItem(item)) { syncSendButtons(); scheduleDraftSave(); }
     }
 
     public void setUploadingCount(int count) { attachmentBar.setUploadingCount(count); }
 
     public void restoreFailedSend(String ownerSessionId, String typed, List<ComposerModels.AttachmentItem> atts, boolean unconfirmed) {
-        String owner = ownerSessionId == null ? "" : ownerSessionId;
-        if (!owner.equals(currentSessionId)) {
-            draftStore.putAway(owner, typed, atts);
-            return;
-        }
-        if (pillBar.getInputText().trim().isEmpty() && attachmentBar.isEmpty()) {
-            pillBar.setInputText(typed, true, false);
-            if (atts != null) {
-                for (ComposerModels.AttachmentItem a : atts) attachmentBar.addItem(a);
-            }
-            syncSendButtons();
-            persistDraftNow();
-        } else {
-            attachmentBar.offerRecovery(
-                NativeTheme.t(unconfirmed ? "找回未确认消息" : "找回刚才的草稿"), typed, atts);
+        if (ComposerLayoutHelper.restoreFailedSend(
+                draftStore, pillBar, attachmentBar, currentSessionId, ownerSessionId, typed, atts, unconfirmed)) {
+            syncSendButtons(); persistDraftNow();
         }
     }
 
     public void updateLiveStatus(
-        boolean isBusy,
-        boolean sealed,
-        List<LiveStatusModels.PendingPermInfo> perms,
-        List<LiveStatusModels.TaskItem> tasks,
-        List<LiveStatusModels.BgTaskInfo> bgList,
-        List<LiveStatusModels.QueueEntry> queue,
-        LiveStatusModels.InterruptedRun intr
+        boolean isBusy, boolean sealed, List<LiveStatusModels.PendingPermInfo> perms,
+        List<LiveStatusModels.TaskItem> tasks, List<LiveStatusModels.BgTaskInfo> bgList,
+        List<LiveStatusModels.QueueEntry> queue, LiveStatusModels.InterruptedRun intr
     ) {
+        updateLiveStatus(isBusy, sealed, perms, tasks, bgList, queue, intr, 0L);
+    }
+
+    public void updateLiveStatus(
+        boolean isBusy, boolean sealed, List<LiveStatusModels.PendingPermInfo> perms,
+        List<LiveStatusModels.TaskItem> tasks, List<LiveStatusModels.BgTaskInfo> bgList,
+        List<LiveStatusModels.QueueEntry> queue, LiveStatusModels.InterruptedRun intr, long runStartedAtMs
+    ) {
+        boolean wasBusy = this.busy;
         this.busy = isBusy;
+        if (isBusy) {
+            if (!wasBusy) {
+                lastTurnDurationMs = 0L;
+                lastTurnOutputTokens = 0;
+                metaBar.setTurnStats(0L, 0);
+            }
+            if (runStartedAtMs > 0L) lastRunStartedAtMs = runStartedAtMs;
+            else if (lastRunStartedAtMs <= 0L) lastRunStartedAtMs = System.currentTimeMillis();
+        } else {
+            if (wasBusy && lastTurnDurationMs <= 0L && lastRunStartedAtMs > 0L) {
+                lastTurnDurationMs = Math.max(0L, System.currentTimeMillis() - lastRunStartedAtMs);
+                metaBar.setTurnStats(lastTurnDurationMs, lastTurnOutputTokens);
+            }
+            lastRunStartedAtMs = 0L;
+        }
         syncSendButtons();
         stripsView.updateState(perms, tasks, bgList, queue, intr, isBusy, sealed);
+        metaBar.setChatSessionActive(!currentSessionId.isEmpty() || isBusy);
+        metaBar.updateRunTimer(isBusy, lastRunStartedAtMs);
+    }
+
+    public void setTurnStats(long durationMs, int outputTokens) {
+        long dur = Math.max(0L, durationMs);
+        int out = Math.max(0, outputTokens);
+        if (dur > 0L || !busy) this.lastTurnDurationMs = dur;
+        this.lastTurnOutputTokens = out;
+        metaBar.setTurnStats(this.lastTurnDurationMs, this.lastTurnOutputTokens);
+    }
+
+    public void setRunStartedAt(long runStartedAtMs) {
+        this.lastRunStartedAtMs = runStartedAtMs > 0L ? runStartedAtMs : 0L;
+        metaBar.updateRunTimer(busy, this.lastRunStartedAtMs);
     }
 
     public void updateModelAndQuota(ComposerModels.SessionModelInfo info, ComposerModels.QuotaBrief quota) {
@@ -243,30 +295,16 @@ public final class ComposerView extends LinearLayout {
         metaBar.updateModelAndQuota(info, quota);
     }
 
-    public void updatePermMode(String mode) {
-        metaBar.updatePermMode(mode);
-    }
-
+    public void updatePermMode(String mode) { metaBar.updatePermMode(mode); }
     public boolean dismissOverlaysIfOpen() { return completionCtrl.dismissIfOpen(); }
 
     public void applyTheme(NativeTheme nextTheme) {
         if (nextTheme == null || nextTheme == lastTheme) return;
-        this.theme = nextTheme;
-        this.lastTheme = nextTheme;
+        this.theme = nextTheme; this.lastTheme = nextTheme;
         setBackgroundColor(theme.bg);
-        if (!theme.tokens.hasHairline) {
-            topDivider.setVisibility(GONE);
-        } else {
-            topDivider.setVisibility(VISIBLE);
-            boolean gc = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-            int lineH = gc ? theme.dp(2) : Math.max(1, Math.round(theme.dpF(0.5f)));
-            ViewGroup.LayoutParams dlp = topDivider.getLayoutParams();
-            if (dlp != null && dlp.height != lineH) {
-                dlp.height = lineH;
-                topDivider.setLayoutParams(dlp);
-            }
-            topDivider.setBackgroundColor(gc ? theme.fg : theme.tokens.borderSubtle);
-        }
+        boolean showTopBorder = theme.tokens.rules.showComposerTopBorder();
+        ComposerLayoutHelper.applyTopDivider(topDivider, theme, showTopBorder);
+        if (getWidth() > 0) updateInnerPadding();
         stripsView.setTheme(theme);
         completionView.applyTheme(theme);
         attachmentBar.applyTheme(theme);
@@ -278,17 +316,12 @@ public final class ComposerView extends LinearLayout {
     public void destroy() {
         persistDraftNow();
         attachmentBar.destroy();
+        metaBar.destroy();
         ui.removeCallbacksAndMessages(null);
     }
 
     private void handleUserTextEdited(String v) {
-        if (!v.isEmpty()) {
-            if (v.length() >= lastNonEmptyTyped.length() || !lastNonEmptyTyped.startsWith(v)) lastNonEmptyTyped = v;
-            if (!v.trim().isEmpty()) attachmentBar.hideRecovery();
-        } else if (lastNonEmptyTyped.trim().length() >= 8) {
-            attachmentBar.offerRecovery(NativeTheme.t("恢复刚才删掉的内容"), lastNonEmptyTyped, List.of());
-            lastNonEmptyTyped = "";
-        }
+        lastNonEmptyTyped = ComposerLayoutHelper.trackUserEdit(attachmentBar, v, lastNonEmptyTyped);
         syncSendButtons();
         scheduleDraftSave();
         completionCtrl.evaluate();
@@ -301,24 +334,14 @@ public final class ComposerView extends LinearLayout {
     }
 
     private void triggerSend(String mode) {
-        if (attachmentBar.uploadingCount() > 0) {
-            Toast.makeText(ctx, NativeTheme.f("还有 {0} 个附件正在上传，请稍候…", attachmentBar.uploadingCount()), Toast.LENGTH_SHORT).show();
-            return;
-        }
         String typed = pillBar.getInputText().trim();
         List<ComposerModels.AttachmentItem> sentAtts = attachmentBar.snapshot();
-        String full = ComposerTextUtil.composeSendText(typed, sentAtts);
-        if (full.isEmpty()) return;
+        String idem = ComposerLayoutHelper.prepareSendIdem(
+            ctx, draftStore, pillBar, attachmentBar, completionCtrl, currentSessionId);
+        if (idem == null) return;
 
         lastSendAt = System.currentTimeMillis();
         lastNonEmptyTyped = "";
-        attachmentBar.hideRecovery();
-        completionCtrl.hide();
-
-        String idem = draftStore.reuseIdemIfSame(currentSessionId, full);
-        if (idem == null || idem.isEmpty()) idem = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-        draftStore.keepSent(currentSessionId, typed, sentAtts, idem);
-
         pillBar.setInputText("", false, false);
         attachmentBar.clearItems();
         syncSendButtons();
@@ -327,39 +350,20 @@ public final class ComposerView extends LinearLayout {
     }
 
     private void loadDraftForSession(String sid) {
-        ComposerModels.DraftSlot d = draftStore.get(sid);
-        pillBar.setInputText(d == null ? "" : d.text(), true, false);
-        attachmentBar.setItems(d == null ? List.of() : d.attachments());
-        lastNonEmptyTyped = pillBar.getInputText();
+        lastNonEmptyTyped = ComposerLayoutHelper.loadDraftForSession(draftStore, pillBar, attachmentBar, sid);
         syncSendButtons();
-        attachmentBar.hideRecovery();
-        ComposerModels.LostSlot lost = draftStore.getAliveLost(sid);
-        if (lost != null && pillBar.getInputText().trim().isEmpty() && attachmentBar.isEmpty()) {
-            attachmentBar.offerRecovery(NativeTheme.t("找回上次未确认消息"), lost.text(), lost.attachments());
-        }
     }
 
     private void restoreRecoveryContent(String text, List<ComposerModels.AttachmentItem> atts) {
-        String cur = pillBar.getInputText();
-        String merged = cur.trim().isEmpty() ? text : (cur + "\n\n" + text);
-        pillBar.setInputText(merged, true, false);
-        for (ComposerModels.AttachmentItem a : atts) attachmentBar.addItem(a);
+        ComposerLayoutHelper.restoreRecoveryContent(pillBar, attachmentBar, text, atts);
         syncSendButtons();
         persistDraftNow();
     }
 
-    private void syncSendButtons() {
-        pillBar.syncSendButtons(busy, hasDraft());
-    }
+    private void syncSendButtons() { pillBar.syncSendButtons(busy, hasDraft()); }
+    private boolean hasDraft() { return pillBar.hasDraft(!attachmentBar.isEmpty()); }
 
-    private boolean hasDraft() {
-        return pillBar.hasDraft(!attachmentBar.isEmpty());
-    }
-
-    private void scheduleDraftSave() {
-        ui.removeCallbacks(debouncedSave);
-        ui.postDelayed(debouncedSave, 400L);
-    }
+    private void scheduleDraftSave() { ui.removeCallbacks(debouncedSave); ui.postDelayed(debouncedSave, 400L); }
 
     private void persistDraftNow() {
         ui.removeCallbacks(debouncedSave);

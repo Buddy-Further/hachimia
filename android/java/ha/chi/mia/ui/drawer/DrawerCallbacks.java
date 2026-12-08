@@ -26,4 +26,86 @@ public interface DrawerCallbacks {
     void onLoadBookmarks();
     void onOpenBookmark(DrawerModels.BookmarkItem bm);
     void onDeleteBookmark(String bookmarkId);
+    default void onOpenProjects() {}
+    default void onOpenScheduledTasks() {}
+    default void onOpenExtensions() {}
+    default void onOpenCapabilities() {}
+    default void onOpenUsage() {}
+    default void onOpenHelp() {}
+    default void onOpenChangelog() {}
+    default void onCustomizePins() {}
+    default void onToggleBookmarks() {}
+    default void onToggleTrash() {}
+    default void onToggleSearch() {}
+    default void onMoveSessionToProject(SessionSummary summary) {}
+    default void onExportSession(SessionSummary summary) {}
+
+    static DrawerCallbacks withNavHandlers(
+        DrawerCallbacks base,
+        Runnable onProjects,
+        Runnable onScheduledTasks,
+        Runnable onExtensions
+    ) {
+        return withNavHandlers(base, onProjects, onScheduledTasks, onExtensions, null, null, null, null, null);
+    }
+
+    static DrawerCallbacks withNavHandlers(
+        DrawerCallbacks base,
+        Runnable onProjects,
+        Runnable onScheduledTasks,
+        Runnable onExtensions,
+        Runnable onCapabilities,
+        Runnable onUsage,
+        Runnable onHelp,
+        Runnable onChangelog,
+        Runnable onCustomizePins
+    ) {
+        return new DrawerCallbacks() {
+            @Override public void onNewChat() { if (base != null) base.onNewChat(); }
+            @Override public void onSelectSession(SessionSummary s, String q) { if (base != null) base.onSelectSession(s, q); }
+            @Override public void onRefreshSessions() { if (base != null) base.onRefreshSessions(); }
+            @Override public void onLoadMoreSessions() { if (base != null) base.onLoadMoreSessions(); }
+            @Override public void onSearchSessions(String q) { if (base != null) base.onSearchSessions(q); }
+            @Override public void onPinSession(SessionSummary s, boolean p) { if (base != null) base.onPinSession(s, p); }
+            @Override public void onRenameSession(SessionSummary s, String n) { if (base != null) base.onRenameSession(s, n); }
+            @Override public void onSetMiscSession(SessionSummary s, boolean m) { if (base != null) base.onSetMiscSession(s, m); }
+            @Override public void onTrashSession(SessionSummary s) { if (base != null) base.onTrashSession(s); }
+            @Override public void onClearMiscSessions(List<String> ids) { if (base != null) base.onClearMiscSessions(ids); }
+            @Override public void onLoadTrash() { if (base != null) base.onLoadTrash(); }
+            @Override public void onRestoreTrash(String id) { if (base != null) base.onRestoreTrash(id); }
+            @Override public void onPurgeTrash(String id) { if (base != null) base.onPurgeTrash(id); }
+            @Override public void onEmptyTrash() { if (base != null) base.onEmptyTrash(); }
+            @Override public void onLoadBookmarks() { if (base != null) base.onLoadBookmarks(); }
+            @Override public void onOpenBookmark(DrawerModels.BookmarkItem b) { if (base != null) base.onOpenBookmark(b); }
+            @Override public void onDeleteBookmark(String id) { if (base != null) base.onDeleteBookmark(id); }
+            @Override public void onOpenProjects() { if (onProjects != null) onProjects.run(); }
+            @Override public void onOpenScheduledTasks() { if (onScheduledTasks != null) onScheduledTasks.run(); }
+            @Override public void onOpenExtensions() { if (onExtensions != null) onExtensions.run(); }
+            @Override public void onOpenCapabilities() {
+                if (onCapabilities != null) onCapabilities.run();
+                else if (base != null) base.onOpenCapabilities();
+            }
+            @Override public void onOpenUsage() {
+                if (onUsage != null) onUsage.run();
+                else if (base != null) base.onOpenUsage();
+            }
+            @Override public void onOpenHelp() {
+                if (onHelp != null) onHelp.run();
+                else if (base != null) base.onOpenHelp();
+            }
+            @Override public void onOpenChangelog() {
+                if (onChangelog != null) onChangelog.run();
+                else if (base != null) base.onOpenChangelog();
+            }
+            @Override public void onCustomizePins() {
+                if (onCustomizePins != null) onCustomizePins.run();
+                else if (base != null) base.onCustomizePins();
+            }
+            @Override public void onToggleBookmarks() { if (base != null) base.onToggleBookmarks(); }
+            @Override public void onToggleTrash() { if (base != null) base.onToggleTrash(); }
+            @Override public void onToggleSearch() { if (base != null) base.onToggleSearch(); }
+            @Override public void onMoveSessionToProject(SessionSummary s) { if (base != null) base.onMoveSessionToProject(s); }
+            @Override public void onExportSession(SessionSummary s) { if (base != null) base.onExportSession(s); }
+        };
+    }
 }

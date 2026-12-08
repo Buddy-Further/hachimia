@@ -1,14 +1,23 @@
 package ha.chi.mia.ui.composer;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Outline;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -16,36 +25,44 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.theme.SkinRules;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * 附件横向预览条与 20 秒草稿/lost 找回胶囊（矢量图标 + 无框 tonal 胶囊 + StyleState 复用）。
+ * 附件横向 66dp 预览卡条与 20 秒草稿/lost 找回状态管理（恢复链接渲染于 #hint-row）。
  */
 final class ComposerAttachmentBar extends LinearLayout {
     interface Listener {
         void onAttachmentsChanged();
         void onRestoreRecovery(String text, List<ComposerModels.AttachmentItem> atts);
+        void onPreviewAttachment(ComposerModels.AttachmentItem att);
+        void onRecoveryChanged(String label, boolean visible);
     }
 
     private final Context ctx;
     private final Listener listener;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final LruCache<String, Bitmap> thumbCache = new LruCache<>(24);
+    private final ExecutorService thumbExec = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "att-thumb");
+        t.setDaemon(true);
+        return t;
+    });
     private NativeTheme theme;
     private NativeTheme lastTheme;
 
-    private final LinearLayout recoveryChip;
-    private final ImageView recoveryIcon;
-    private final TextView recoveryLabel;
-    private final GradientDrawable recoveryBg = new GradientDrawable();
     private final HorizontalScrollView attachScroll;
     private final LinearLayout attachRow;
 
     private final List<ComposerModels.AttachmentItem> items = new ArrayList<>();
     private int uploadingCount;
+    private String recoveryLabelText = "";
     private String recoveryText = "";
     private List<ComposerModels.AttachmentItem> recoveryAtts = List.of();
     private final Runnable hideRecoveryTask = this::hideRecovery;
@@ -56,47 +73,23 @@ final class ComposerAttachmentBar extends LinearLayout {
         this.theme = theme;
         this.listener = listener;
         setOrientation(VERTICAL);
-
-        recoveryChip = new LinearLayout(ctx);
-        recoveryChip.setOrientation(HORIZONTAL);
-        recoveryChip.setGravity(Gravity.CENTER_VERTICAL);
-        recoveryChip.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
-        recoveryChip.setClickable(true);
-        recoveryChip.setFocusable(true);
-        recoveryChip.setStateListAnimator(null);
-        recoveryChip.setBackground(recoveryBg);
-        recoveryChip.setVisibility(GONE);
-        recoveryChip.setOnClickListener(v -> {
-            if (recoveryText.isEmpty()) return;
-            String t = recoveryText;
-            List<ComposerModels.AttachmentItem> a = recoveryAtts;
-            hideRecovery();
-            if (this.listener != null) this.listener.onRestoreRecovery(t, a);
-        });
-
-        recoveryIcon = new ImageView(ctx);
-        recoveryIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        LayoutParams rilp = new LayoutParams(theme.dp(14), theme.dp(14));
-        rilp.rightMargin = theme.dp(6);
-        recoveryChip.addView(recoveryIcon, rilp);
-
-        recoveryLabel = new TextView(ctx);
-        recoveryLabel.setText(NativeTheme.t("恢复刚才的内容"));
-        recoveryLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        recoveryLabel.setSingleLine(true);
-        recoveryChip.addView(recoveryLabel);
-
-        LayoutParams rclp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rclp.bottomMargin = theme.dp(6);
-        addView(recoveryChip, rclp);
+        setClipChildren(false);
+        setClipToPadding(false);
 
         attachScroll = new HorizontalScrollView(ctx);
         attachScroll.setHorizontalScrollBarEnabled(false);
+        attachScroll.setClipChildren(false);
+        attachScroll.setClipToPadding(false);
         attachScroll.setVisibility(GONE);
+
         attachRow = new LinearLayout(ctx);
         attachRow.setOrientation(HORIZONTAL);
         attachRow.setGravity(Gravity.CENTER_VERTICAL);
+        attachRow.setClipChildren(false);
+        attachRow.setClipToPadding(false);
+        attachRow.setPadding(theme.dp(1), theme.dp(2), theme.dp(6), theme.dp(2));
         attachScroll.addView(attachRow);
+
         LayoutParams aslp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         aslp.bottomMargin = theme.dp(6);
         addView(attachScroll, aslp);
@@ -117,10 +110,7 @@ final class ComposerAttachmentBar extends LinearLayout {
     }
 
     void setUploadingCount(int count) {
-        int next = Math.max(0, count);
-        if (next == uploadingCount) return;
-        uploadingCount = next;
-        rebuild();
+        uploadingCount = Math.max(0, count);
     }
 
     void setItems(List<ComposerModels.AttachmentItem> next) {
@@ -149,182 +139,257 @@ final class ComposerAttachmentBar extends LinearLayout {
         if (text == null || text.trim().isEmpty()) return;
         recoveryText = text;
         recoveryAtts = atts == null ? List.of() : List.copyOf(atts);
-        String clean = label == null ? "" : label;
-        if (clean.startsWith("↺ ")) clean = clean.substring(2);
-        recoveryLabel.setText(clean);
-        recoveryChip.setVisibility(VISIBLE);
+        recoveryLabelText = (label == null || label.isEmpty()) ? NativeTheme.t("↩ 恢复刚清空的草稿") : label;
         ui.removeCallbacks(hideRecoveryTask);
         ui.postDelayed(hideRecoveryTask, 20000L);
+        if (listener != null) listener.onRecoveryChanged(recoveryLabelText, true);
+    }
+
+    void triggerRecovery() {
+        if (recoveryText.isEmpty()) return;
+        String t = recoveryText;
+        List<ComposerModels.AttachmentItem> a = recoveryAtts;
+        hideRecovery();
+        if (listener != null) listener.onRestoreRecovery(t, a);
     }
 
     void hideRecovery() {
         ui.removeCallbacks(hideRecoveryTask);
-        if (recoveryChip.getVisibility() != GONE) recoveryChip.setVisibility(GONE);
+        boolean wasVisible = !recoveryText.isEmpty();
+        recoveryLabelText = "";
         recoveryText = "";
         recoveryAtts = List.of();
+        if (wasVisible && listener != null) listener.onRecoveryChanged("", false);
     }
 
     void applyTheme(NativeTheme nextTheme) {
         if (nextTheme == null || nextTheme == lastTheme) return;
         this.theme = nextTheme;
         this.lastTheme = nextTheme;
-
-        styleAccentPill(recoveryBg);
-        ThemeIcons.applyTo(recoveryIcon, "ic_refresh", theme.accent);
-        recoveryLabel.setTextColor(theme.accent);
-        recoveryLabel.setTypeface(theme.bodyTypeface);
-
         restyleAttachChildren();
     }
 
     void destroy() {
         ui.removeCallbacksAndMessages(null);
+        thumbExec.shutdownNow();
+        thumbCache.evictAll();
     }
 
     private void rebuild() {
         attachRow.removeAllViews();
-        if (items.isEmpty() && uploadingCount <= 0) {
+        if (items.isEmpty()) {
             attachScroll.setVisibility(GONE);
             return;
         }
         attachScroll.setVisibility(VISIBLE);
-        if (uploadingCount > 0) {
-            attachRow.addView(buildUploadingChip(), chipMargin());
-        }
         for (ComposerModels.AttachmentItem a : items) {
-            attachRow.addView(buildItemChip(a), chipMargin());
+            attachRow.addView(buildItemCard(a), cardMargin());
         }
     }
 
-    private LinearLayout buildUploadingChip() {
-        LinearLayout chip = new LinearLayout(ctx);
-        chip.setOrientation(HORIZONTAL);
-        chip.setGravity(Gravity.CENTER_VERTICAL);
-        chip.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
-        GradientDrawable bg = new GradientDrawable();
-        chip.setBackground(bg);
+    private FrameLayout buildItemCard(ComposerModels.AttachmentItem a) {
+        FrameLayout wrapper = new FrameLayout(ctx);
+        wrapper.setClipChildren(false);
+        wrapper.setClipToPadding(false);
 
-        ImageView icon = new ImageView(ctx);
-        icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        LayoutParams ilp = new LayoutParams(theme.dp(14), theme.dp(14));
-        ilp.rightMargin = theme.dp(6);
-        chip.addView(icon, ilp);
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(theme.dp(5), theme.dp(5), theme.dp(5), theme.dp(4));
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setStateListAnimator(null);
+        card.setOnClickListener(v -> {
+            if (listener != null) listener.onPreviewAttachment(a);
+        });
+        GradientDrawable cardBg = new GradientDrawable();
+        card.setBackground(cardBg);
 
-        TextView tv = new TextView(ctx);
-        tv.setText(NativeTheme.f("正在上传 {0} 个文件…", uploadingCount));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        tv.setSingleLine(true);
-        chip.addView(tv);
-
-        chip.setTag(new ChipTag(true, false, bg, icon, tv, null));
-        styleChipTag((ChipTag) chip.getTag());
-        return chip;
-    }
-
-    private LinearLayout buildItemChip(ComposerModels.AttachmentItem a) {
-        LinearLayout chip = new LinearLayout(ctx);
-        chip.setOrientation(HORIZONTAL);
-        chip.setGravity(Gravity.CENTER_VERTICAL);
-        chip.setPadding(theme.dp(9), theme.dp(3), theme.dp(4), theme.dp(3));
-        GradientDrawable bg = new GradientDrawable();
-        chip.setBackground(bg);
-
-        ImageView leadIcon = new ImageView(ctx);
-        leadIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        LayoutParams lilp = new LayoutParams(theme.dp(14), theme.dp(14));
-        lilp.rightMargin = theme.dp(5);
-        chip.addView(leadIcon, lilp);
+        int boxPx = theme.dp(54);
+        ImageView thumb = null;
+        TextView extBadge = null;
+        GradientDrawable extBg = null;
+        if (a.isImage()) {
+            thumb = new ImageView(ctx);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setBackgroundColor(Color.BLACK);
+            final float rPx = theme.dpF(theme.tokens.rules.cornerOrZeroDp(7f));
+            thumb.setClipToOutline(true);
+            thumb.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), rPx);
+                }
+            });
+            card.addView(thumb, new LayoutParams(boxPx, boxPx));
+            loadThumbnail(thumb, a.path());
+        } else {
+            extBadge = new TextView(ctx);
+            extBadge.setGravity(Gravity.CENTER);
+            extBadge.setText(extractExt(a.name()));
+            extBadge.setSingleLine(true);
+            extBadge.setIncludeFontPadding(false);
+            extBg = new GradientDrawable();
+            extBadge.setBackground(extBg);
+            card.addView(extBadge, new LayoutParams(boxPx, boxPx));
+        }
 
         TextView nameView = new TextView(ctx);
         String prefix = a.isBig() ? (NativeTheme.t("[大文件]") + " ") : "";
         nameView.setText(prefix + a.name());
-        nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        nameView.setMaxLines(1);
+        nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(9.5f));
+        nameView.setSingleLine(true);
         nameView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        nameView.setMaxWidth(theme.dp(180));
-        chip.addView(nameView);
+        nameView.setIncludeFontPadding(false);
+        nameView.setMaxWidth(theme.dp(58));
+        LayoutParams nlp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = theme.dp(3);
+        card.addView(nameView, nlp);
 
-        ImageView closeBtn = new ImageView(ctx);
-        closeBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        int pad = theme.dp(6);
-        closeBtn.setPadding(pad, pad, pad, pad);
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(theme.dp(66), ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = theme.dp(5);
+        clp.rightMargin = theme.dp(5);
+        wrapper.addView(card, clp);
+
+        TextView closeBtn = new TextView(ctx);
+        closeBtn.setText("×");
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+        closeBtn.setIncludeFontPadding(false);
         closeBtn.setContentDescription(NativeTheme.t("移除附件"));
         closeBtn.setClickable(true);
         closeBtn.setFocusable(true);
         closeBtn.setStateListAnimator(null);
+        GradientDrawable closeBg = new GradientDrawable();
+        closeBtn.setBackground(closeBg);
         closeBtn.setOnClickListener(v -> {
             items.remove(a);
             rebuild();
             if (listener != null) listener.onAttachmentsChanged();
         });
-        LayoutParams clp = new LayoutParams(theme.dp(26), theme.dp(26));
-        clp.leftMargin = theme.dp(2);
-        chip.addView(closeBtn, clp);
+        int xSz = theme.dp(18);
+        FrameLayout.LayoutParams xlp = new FrameLayout.LayoutParams(xSz, xSz, Gravity.TOP | Gravity.END);
+        wrapper.addView(closeBtn, xlp);
+        wrapper.post(() -> {
+            Rect r = new Rect();
+            closeBtn.getHitRect(r);
+            int extra = theme.dp(8);
+            r.inset(-extra, -extra);
+            wrapper.setTouchDelegate(new TouchDelegate(r, closeBtn));
+        });
 
-        ChipTag tag = new ChipTag(false, a.isImage(), bg, leadIcon, nameView, closeBtn);
-        chip.setTag(tag);
-        styleChipTag(tag);
-        return chip;
+        CardTag tag = new CardTag(cardBg, extBg, extBadge, nameView, closeBg, closeBtn);
+        wrapper.setTag(tag);
+        styleCardTag(tag);
+        return wrapper;
+    }
+
+    private void loadThumbnail(ImageView iv, String path) {
+        if (path == null || path.isEmpty()) return;
+        iv.setTag(path);
+        Bitmap cached = thumbCache.get(path);
+        if (cached != null && !cached.isRecycled()) {
+            iv.setImageBitmap(cached);
+            return;
+        }
+        final int targetPx = Math.max(48, theme.dp(54));
+        try {
+            thumbExec.execute(() -> {
+                Bitmap bmp = decodeThumb(path, targetPx);
+                if (bmp != null) {
+                    thumbCache.put(path, bmp);
+                    ui.post(() -> {
+                        if (path.equals(iv.getTag())) iv.setImageBitmap(bmp);
+                    });
+                }
+            });
+        } catch (Exception ignored) { /* 视图销毁后线程池关闭 */ }
+    }
+
+    private static Bitmap decodeThumb(String path, int targetPx) {
+        try {
+            File f = new File(path);
+            if (!f.isFile()) return null;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, opts);
+            int maxDim = Math.max(opts.outWidth, opts.outHeight);
+            int sample = 1;
+            while (maxDim / (sample * 2) >= targetPx) sample *= 2;
+            BitmapFactory.Options dec = new BitmapFactory.Options();
+            dec.inSampleSize = sample;
+            return BitmapFactory.decodeFile(path, dec);
+        } catch (Exception ignored) { /* 本地解码失败时保持纯黑占位 */
+            return null;
+        }
+    }
+
+    private static String extractExt(String name) {
+        if (name == null) return "FILE";
+        int dot = name.lastIndexOf('.');
+        if (dot >= 0 && dot + 1 < name.length()) {
+            String ext = name.substring(dot + 1).trim().toUpperCase(Locale.ROOT);
+            if (!ext.isEmpty()) return ext.length() > 5 ? ext.substring(0, 5) : ext;
+        }
+        return "FILE";
     }
 
     private void restyleAttachChildren() {
         int count = attachRow.getChildCount();
         for (int i = 0; i < count; i++) {
             View child = attachRow.getChildAt(i);
-            if (child.getTag() instanceof ChipTag tag) {
-                styleChipTag(tag);
-            }
+            if (child.getTag() instanceof CardTag tag) styleCardTag(tag);
         }
     }
 
-    private void styleChipTag(ChipTag tag) {
-        if (tag.uploading) {
-            styleAccentPill(tag.bg);
-            ThemeIcons.applyTo(tag.leadIcon, "ic_refresh", theme.accent);
-            tag.label.setTextColor(theme.accent);
-            tag.label.setTypeface(theme.bodyTypeface);
-            return;
+    private void styleCardTag(CardTag tag) {
+        SkinRules rules = theme.tokens.rules;
+        int strokeCol = rules.strokeColor(theme.tokens.border, theme.tokens);
+        int strokeW = theme.borderPx(rules.cardStrokeDp(1f));
+        tag.cardBg.setColor(theme.tokens.bg2);
+        tag.cardBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(10f)));
+        tag.cardBg.setStroke(strokeW, strokeCol);
+
+        if (tag.extBg != null && tag.extBadge != null) {
+            tag.extBg.setColor(theme.tokens.bg4);
+            tag.extBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(7f)));
+            tag.extBadge.setTextColor(theme.tokens.fg3Decor);
+            tag.extBadge.setTypeface(theme.monoTypeface);
+            tag.extBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
         }
-        boolean gc = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-        tag.bg.setColor(theme.tokens.bg3);
-        tag.bg.setCornerRadius(gc ? 0f : theme.dpF(theme.tokens.cornerChipDp));
-        tag.bg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1.5f))) : 0, theme.fg);
-        ThemeIcons.applyTo(tag.leadIcon, tag.isImage ? "ic_tool_img" : "ic_paperclip", theme.fgSub);
-        tag.label.setTextColor(theme.fg);
-        tag.label.setTypeface(theme.bodyTypeface);
-        if (tag.closeBtn != null) {
-            ThemeIcons.applyTo(tag.closeBtn, "ic_close", theme.fgMuted);
-        }
+
+        tag.nameView.setTextColor(theme.tokens.fg3Decor);
+        tag.nameView.setTypeface(theme.uiTypeface);
+        tag.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(9.5f));
+
+        tag.closeBg.setColor(theme.tokens.bg4);
+        tag.closeBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(999f)));
+        tag.closeBg.setStroke(theme.borderPx(1f), strokeCol);
+        tag.closeBtn.setTextColor(theme.fgSub);
+        tag.closeBtn.setTypeface(theme.uiTypeface);
+        tag.closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
     }
 
-    private void styleAccentPill(GradientDrawable d) {
-        boolean gc = ThemePrefs.SKIN_GOUCHENG.equals(theme.skin);
-        d.setColor(theme.tokens.accentSoft);
-        d.setCornerRadius(gc ? 0f : theme.dpF(theme.tokens.cornerChipDp));
-        d.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1.5f))) : 0, theme.accent);
-    }
-
-    private LayoutParams chipMargin() {
+    private LayoutParams cardMargin() {
         LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = theme.dp(6);
+        lp.rightMargin = theme.dp(2);
         return lp;
     }
 
-    private static final class ChipTag {
-        final boolean uploading;
-        final boolean isImage;
-        final GradientDrawable bg;
-        final ImageView leadIcon;
-        final TextView label;
-        final ImageView closeBtn;
+    private static final class CardTag {
+        final GradientDrawable cardBg;
+        final GradientDrawable extBg;
+        final TextView extBadge;
+        final TextView nameView;
+        final GradientDrawable closeBg;
+        final TextView closeBtn;
 
-        ChipTag(boolean uploading, boolean isImage, GradientDrawable bg,
-                ImageView leadIcon, TextView label, ImageView closeBtn) {
-            this.uploading = uploading;
-            this.isImage = isImage;
-            this.bg = bg;
-            this.leadIcon = leadIcon;
-            this.label = label;
+        CardTag(GradientDrawable cardBg, GradientDrawable extBg, TextView extBadge,
+                TextView nameView, GradientDrawable closeBg, TextView closeBtn) {
+            this.cardBg = cardBg;
+            this.extBg = extBg;
+            this.extBadge = extBadge;
+            this.nameView = nameView;
+            this.closeBg = closeBg;
             this.closeBtn = closeBtn;
         }
     }

@@ -41,4 +41,18 @@ public interface BlockHostCallbacks {
 
     /** M2：持久化长代码块展开/收起状态。 */
     default void setCodeExpanded(String blockId, boolean expanded) {}
+
+    /** M1/M3：查询或持久化工具步骤条目展开状态（避免 RecyclerView 复用丢失）。 */
+    default boolean isToolStepExpanded(String entryId) {
+        return false;
+    }
+
+    default void setToolStepExpanded(String entryId, boolean expanded) {}
+
+    /** M1/M3：查询或持久化子代理条展开状态。 */
+    default boolean isAgentsStripExpanded(String blockId) {
+        return false;
+    }
+
+    default void setAgentsStripExpanded(String blockId, boolean expanded) {}
 }

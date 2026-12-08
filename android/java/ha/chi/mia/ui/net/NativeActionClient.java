@@ -341,6 +341,40 @@ public final class NativeActionClient {
         }
     }
 
+    public static SimpleResult deleteMessage(
+        Context ctx,
+        String sessionId,
+        String userText,
+        int after,
+        String which,
+        String uuid,
+        String replyUuid,
+        List<Long> offs
+    ) {
+        if (sessionId == null || sessionId.isEmpty()) {
+            return new SimpleResult(false, 400, "会话为空", "");
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("userText", userText == null ? "" : userText);
+        body.put("after", Math.max(0, after));
+        body.put("which", "user".equals(which) ? "user" : "bot");
+        body.put("uuid", uuid == null ? "" : uuid);
+        body.put("replyUuid", replyUuid == null ? "" : replyUuid);
+        body.put("offs", offs == null ? List.of() : offs);
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/session/" + Uri.encode(sessionId) + "/delmsg", body, 15000);
+        if (res.ok()) {
+            return new SimpleResult(true, res.statusCode(), "", res.body());
+        }
+        String msg = res.error() == null ? "" : res.error();
+        try {
+            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(res.body()));
+            String serverMsg = MiniJson.str(m, "message", "");
+            if (!serverMsg.isEmpty()) msg = serverMsg;
+        } catch (Exception ignored) { /* 非 JSON 错误体沿用原生 error */ }
+        return new SimpleResult(false, res.statusCode(), msg.isEmpty() ? "操作失败" : msg, res.body());
+    }
+
     private static SimpleResult toSimple(DevBridgeClient.FetchResult r) {
         return new SimpleResult(r.ok(), r.statusCode(), r.ok() ? "" : (r.error() == null ? "操作失败" : r.error()), r.body());
     }

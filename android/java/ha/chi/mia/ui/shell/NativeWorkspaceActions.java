@@ -9,24 +9,21 @@ import android.widget.Toast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.composer.ComposerView;
-import ha.chi.mia.ui.model.ComposerModels;
-import ha.chi.mia.ui.model.DrawerLogic;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.net.NativeActionClient;
-import ha.chi.mia.ui.net.NativeDrawerClient;
+import ha.chi.mia.ui.theme.NativeTheme;
 
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 封装附件选择/拍照/截屏上传与聊天块交互动作（权限决议、步骤详情、子代理过程懒拉取、书签切换）。
+ * 封装附件选择/拍照/截屏上传与聊天块交互动作（权限决议、步骤详情、子代理过程懒拉取），消息操作委托 NativeWorkspaceSessionOps。
  */
 final class NativeWorkspaceActions {
     static final int REQ_NATIVE_PICK = 21;
@@ -37,7 +34,7 @@ final class NativeWorkspaceActions {
     private final ExecutorService io;
     private final NativeChatView chatView;
     private final ComposerView composer;
-    private final Runnable onBookmarksMutated;
+    private final NativeWorkspaceSessionOps sessionOps;
 
     private final AtomicInteger uploading = new AtomicInteger();
     private File pendingCamFile;
@@ -56,7 +53,7 @@ final class NativeWorkspaceActions {
         this.io = io;
         this.chatView = chatView;
         this.composer = composer;
-        this.onBookmarksMutated = onBookmarksMutated;
+        this.sessionOps = new NativeWorkspaceSessionOps(act, ui, io, chatView, composer, onBookmarksMutated);
     }
 
     void pickFiles(String sessionId) {
@@ -80,17 +77,23 @@ final class NativeWorkspaceActions {
     }
 
     void takeScreenshot(String sessionId) {
+        takeScreenshot(sessionId, 0);
+    }
+
+    void takeScreenshot(String sessionId, int delaySec) {
         final String ownerSid = sessionId == null ? "" : sessionId;
-        String shotToken = NativeHostBridge.armPrivShot(0);
+        final int delay = Math.max(0, Math.min(30, delaySec));
+        String shotToken = NativeHostBridge.armPrivShot(delay);
         if (shotToken != null && !shotToken.isEmpty() && !NativeHostBridge.bridgeOnly()) {
+            if (delay > 0) toast(NativeTheme.f("延迟 {0} 秒", delay));
             bumpUpload(1);
             io.execute(() -> {
-                NativeActionClient.UploadResult r = NativeActionClient.requestPrivScreenshot(act, 0, shotToken);
+                NativeActionClient.UploadResult r = NativeActionClient.requestPrivScreenshot(act, delay, shotToken);
                 ui.post(() -> {
                     bumpUpload(-1);
                     if (r.ok() && r.item() != null) {
                         composer.addAttachment(ownerSid, r.item());
-                        toast("截屏已附加");
+                        toast(NativeTheme.t("截屏已附加"));
                     } else {
                         captureWindowFallback(ownerSid);
                     }
@@ -98,7 +101,12 @@ final class NativeWorkspaceActions {
             });
             return;
         }
-        captureWindowFallback(ownerSid);
+        if (delay > 0) {
+            toast(NativeTheme.f("延迟 {0} 秒", delay));
+            ui.postDelayed(() -> captureWindowFallback(ownerSid), delay * 1000L);
+        } else {
+            captureWindowFallback(ownerSid);
+        }
     }
 
     private void captureWindowFallback(String ownerSid) {
@@ -184,7 +192,13 @@ final class NativeWorkspaceActions {
         } else if ("agent_open".equals(action)) {
             handleOpenAgent(curSessionId, payload);
         } else if ("toggle_bookmark".equals(action)) {
-            handleToggleBookmark(curSessionId, payload);
+            sessionOps.handleToggleBookmark(curSessionId, payload);
+        } else if ("share_msg".equals(action)) {
+            sessionOps.handleShareMsg(payload);
+        } else if ("resend_msg".equals(action)) {
+            sessionOps.handleResendMsg(payload);
+        } else if ("delete_msg".equals(action)) {
+            sessionOps.handleDeleteMsg(curSessionId, blockId, payload);
         }
     }
 
@@ -239,56 +253,6 @@ final class NativeWorkspaceActions {
                     r.ok() ? "" : r.error(), chatView::onCopyText);
             });
         });
-    }
-
-    private void handleToggleBookmark(String sessionId, String payload) {
-        if (sessionId == null || sessionId.isEmpty()) {
-            toast("请等待首轮回复保存后再添加书签");
-            return;
-        }
-        try {
-            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(payload));
-            String msgId = MiniJson.str(m, "msgId", "");
-            String role = MiniJson.str(m, "role", "assistant");
-            String copyText = MiniJson.str(m, "copyText", "");
-            List<String> existing = chatView.controller().bookmarkIdsForMsg(msgId);
-            if (!existing.isEmpty()) {
-                io.execute(() -> {
-                    NativeDrawerClient.OpResult r = NativeDrawerClient.deleteBookmarks(act, existing);
-                    ui.post(() -> {
-                        if (r.ok()) {
-                            toast("已取消书签");
-                            chatView.controller().refreshSessionBookmarks();
-                            if (onBookmarksMutated != null) onBookmarksMutated.run();
-                        } else {
-                            toast("取消书签失败：" + r.error());
-                        }
-                    });
-                });
-                return;
-            }
-            String uuid = DrawerLogic.extractUuidFromMsgId(msgId);
-            String head = copyText.trim();
-            if (head.length() > 200) head = head.substring(0, 200);
-            String excerpt = head.replaceAll("\\s+", " ");
-            if (excerpt.length() > 120) excerpt = excerpt.substring(0, 120);
-            final String fHead = head, fExcerpt = excerpt;
-            io.execute(() -> {
-                NativeDrawerClient.AddBookmarkResult r = NativeDrawerClient.addBookmark(
-                    act, sessionId, uuid, fHead, role, 0, fExcerpt);
-                ui.post(() -> {
-                    if (r.ok()) {
-                        toast("已添加书签");
-                        chatView.controller().refreshSessionBookmarks();
-                        if (onBookmarksMutated != null) onBookmarksMutated.run();
-                    } else {
-                        toast(r.statusCode() == 409 ? "该会话书签数量已达上限" : ("添加书签失败：" + r.error()));
-                    }
-                });
-            });
-        } catch (Exception e) {
-            toast("书签操作失败：" + e.getMessage());
-        }
     }
 
     private void uploadUriAsync(String ownerSid, Uri uri) {

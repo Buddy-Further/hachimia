@@ -11,8 +11,11 @@ import ha.chi.mia.ui.model.ContextUsageState;
 import ha.chi.mia.ui.model.DividerBlock;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.InlineSpan;
+import ha.chi.mia.ui.model.LiveStatusCodec;
+import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.MathBlock;
 import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.model.MsgFooterBlock;
 import ha.chi.mia.ui.model.MsgProseBlock;
 import ha.chi.mia.ui.model.NativeSessionPage;
 import ha.chi.mia.ui.model.NativeStreamEvent;
@@ -322,8 +325,105 @@ public final class NativeBlockCodecTest {
             && "新首屏".equals(refPaged.title()), "withRefreshedInitialPage preserves paged history when pages > 1");
 
         verifyWave0ContextUsageModels();
+        verifyM6ProtocolAndSubagentLifecycle();
 
         System.out.println("PASS NativeBlockCodecTest (" + passed + " assertions, 13 golden fixtures)");
+    }
+
+    private static void verifyM6ProtocolAndSubagentLifecycle() {
+        // 1. Empty interrupted turn: note(kind="incomplete", text="已中断") + msg_footer(meta="")
+        List<UiBlock> intrBlocks = BlockCodec.decodeBlockList(MiniJson.asArr(MiniJson.parse(
+            "[{\"type\":\"msg_header\",\"blockId\":\"a1:head\",\"msgId\":\"a1\",\"role\":\"assistant\",\"label\":\"Antigravity\",\"badge\":\"\"},"
+                + "{\"type\":\"note\",\"blockId\":\"a1:intr\",\"msgId\":\"a1\",\"role\":\"assistant\",\"noteKey\":\"incomplete\",\"kind\":\"incomplete\",\"text\":\"已中断\"},"
+                + "{\"type\":\"msg_footer\",\"blockId\":\"a1:foot\",\"msgId\":\"a1\",\"role\":\"assistant\",\"meta\":\"\",\"copyText\":\"\",\"streaming\":false}]"
+        )));
+        check(intrBlocks.size() == 3
+                && intrBlocks.get(1) instanceof NoteBlock nbIntr
+                && "incomplete".equals(nbIntr.kind()) && "已中断".equals(nbIntr.text())
+                && intrBlocks.get(2) instanceof MsgFooterBlock mfIntr
+                && mfIntr.meta().isEmpty() && !mfIntr.streaming(),
+            "empty interrupted turn decodes note(kind=incomplete, 已中断) + msg_footer(meta='')");
+
+        // 2. Compacted NoteBlock (kind="compact")
+        UiBlock cmpBlk = BlockCodec.decodeBlock(MiniJson.asObj(MiniJson.parse(
+            "{\"type\":\"note\",\"blockId\":\"n:cmp\",\"msgId\":\"m1\",\"role\":\"assistant\",\"noteKey\":\"compact-1\",\"kind\":\"compact\",\"text\":\"上下文已压缩：~12,000 → ~4,200\"}"
+        )));
+        check(cmpBlk instanceof NoteBlock nbCmp
+                && "compact".equals(nbCmp.kind())
+                && "compact-1".equals(nbCmp.noteKey())
+                && nbCmp.text().contains("~12,000"),
+            "compacted NoteBlock decodes kind='compact' cleanly");
+
+        // 3. ToolEntry background / unknown / interrupted decoding & category()
+        List<ToolEntry> stEntries = BlockCodec.decodeToolEntries(MiniJson.asArr(MiniJson.parse(
+            "[{\"id\":\"t_bg\",\"kind\":\"tool\",\"name\":\"invoke_subagent\",\"summary\":\"Researcher\",\"status\":\"background\"},"
+                + "{\"id\":\"t_unk\",\"kind\":\"tool\",\"name\":\"read_url_content\",\"summary\":\"https://example.com\",\"status\":\"unknown\"},"
+                + "{\"id\":\"t_intr\",\"kind\":\"tool\",\"name\":\"send_message\",\"summary\":\"→ peer\",\"status\":\"interrupted\"},"
+                + "{\"id\":\"t_done\",\"kind\":\"tool\",\"name\":\"read_file\",\"summary\":\"a.txt\",\"status\":\"done\"}]"
+        )));
+        check(stEntries.get(0).isBackground() && "other".equals(stEntries.get(0).category()),
+            "ToolEntry background & invoke_subagent -> other");
+        check(stEntries.get(1).isUnknown() && "search".equals(stEntries.get(1).category()),
+            "ToolEntry unknown & read_url_content -> search");
+        check(stEntries.get(2).isInterrupted() && "other".equals(stEntries.get(2).category()),
+            "ToolEntry interrupted & send_message -> other");
+
+        // 4. ToolGroupBlock.computeGroupStatus ("background" vs "running")
+        check("background".equals(ToolGroupBlock.computeGroupStatus(List.of(stEntries.get(0), stEntries.get(3)))),
+            "computeGroupStatus returns 'background' when background+done");
+        ToolEntry runningEntry = new ToolEntry("t_run", "tool", "run_command", "ls", "ls", "", "running");
+        check("running".equals(ToolGroupBlock.computeGroupStatus(List.of(stEntries.get(0), runningEntry))),
+            "computeGroupStatus prefers 'running' over 'background'");
+
+        // 5. Post-run_end AgEvent(k="done") & SubDoneEvent transitioning "background" -> "done"/"error" in BlockReducer
+        ToolGroupBlock bgGroup = new ToolGroupBlock(
+            "tg_bg", "m_bg", "assistant", "1 个步骤", "委派 · Researcher", "background", false,
+            List.of(stEntries.get(0))
+        );
+        BlockReducer.Document docBg = new BlockReducer.Document(1, List.of(bgGroup), Map.of());
+
+        NativeStreamEvent agDone = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"ag\",\"k\":\"done\",\"sessionId\":\"s1\",\"id\":\"t_bg\",\"name\":\"Researcher\",\"by\":\"main\",\"status\":\"done\",\"why\":\"ok\"}"
+        );
+        BlockReducer.Document afterAg = BlockReducer.applyEvent(docBg, agDone);
+        ToolGroupBlock tgAfterAg = (ToolGroupBlock) afterAg.blocks().get(0);
+        check("done".equals(tgAfterAg.status()) && tgAfterAg.items().get(0).isDone(),
+            "post-run_end AgEvent(k=done) transitions background ToolEntry & ToolGroupBlock to done");
+        check(afterAg.blocks().stream().anyMatch(b -> b instanceof ha.chi.mia.ui.model.AgMarkBlock am && "done".equals(am.status())),
+            "AgEvent(k=done) emits AgMarkBlock");
+
+        NativeStreamEvent subDoneEv = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"sub_done\",\"sessionId\":\"s1\",\"id\":\"ag_2\",\"parent\":\"t_bg\",\"status\":\"completed\",\"summary\":\"finished\"}"
+        );
+        check(subDoneEv instanceof NativeStreamEvent.SubDoneEvent sd
+                && "t_bg".equals(sd.toolId()) && "done".equals(sd.status()) && sd.ok(),
+            "StreamEventCodec decodes sub_done with parent->toolId fallback and completed->done normalization");
+        BlockReducer.Document afterSub = BlockReducer.applyEvent(docBg, subDoneEv);
+        ToolGroupBlock tgAfterSub = (ToolGroupBlock) afterSub.blocks().get(0);
+        check("done".equals(tgAfterSub.status()) && tgAfterSub.items().get(0).isDone()
+                && "finished".equals(tgAfterSub.items().get(0).outputPreview()),
+            "SubDoneEvent transitions background ToolEntry & ToolGroupBlock to done with summary fallback");
+
+        NativeStreamEvent bgErrEv = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"bg_done\",\"sessionId\":\"s1\",\"id\":\"t_bg\",\"status\":\"failed\",\"error\":\"boom\"}"
+        );
+        BlockReducer.Document afterBgErr = BlockReducer.applyEvent(docBg, bgErrEv);
+        ToolGroupBlock tgAfterErr = (ToolGroupBlock) afterBgErr.blocks().get(0);
+        check("error".equals(tgAfterErr.status()) && tgAfterErr.items().get(0).isError()
+                && "boom".equals(tgAfterErr.items().get(0).outputPreview()),
+            "bg_done failed transitions background ToolEntry & ToolGroupBlock to error");
+
+        // 6. LiveStatusCodec BgTaskInfo.observable decoding
+        LiveStatusModels.LiveSnapshot obsSnap = LiveStatusCodec.decodeSnapshotObj(MiniJson.asObj(MiniJson.parse(
+            "{\"runs\":[{\"id\":\"r1\",\"sessionId\":\"s1\",\"bgList\":["
+                + "{\"id\":\"b1\",\"type\":\"agent\",\"desc\":\"d1\",\"bytes\":512},"
+                + "{\"id\":\"b2\",\"type\":\"shell\",\"desc\":\"d2\",\"bytes\":0,\"logPath\":\"/tmp/b2.log\"},"
+                + "{\"id\":\"b3\",\"type\":\"shell\",\"desc\":\"d3\",\"bytes\":100,\"observable\":false}"
+                + "]}]}"
+        )));
+        List<LiveStatusModels.BgTaskInfo> obsList = obsSnap.runs().get(0).bgList();
+        check(obsList.size() == 3 && obsList.get(0).observable() && obsList.get(1).observable() && !obsList.get(2).observable(),
+            "LiveStatusCodec decodes BgTaskInfo.observable from bytes/logPath/explicit false");
     }
 
     private static void verifyWave0ContextUsageModels() {

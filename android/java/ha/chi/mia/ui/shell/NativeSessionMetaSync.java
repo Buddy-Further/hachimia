@@ -6,9 +6,12 @@ import android.widget.Toast;
 
 import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
+import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.store.Store;
+import ha.chi.mia.ui.theme.NativeTheme;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -34,9 +37,21 @@ final class NativeSessionMetaSync {
     private final ComposerView composer;
     private final Host host;
 
+    private static final long[] QUOTA_RETRY_DELAYS_MS = { 4500L, 10000L };
+    private static final long RESUME_QUOTA_THROTTLE_MS = 5000L;
+    private static final long SSE_QUOTA_DEBOUNCE_MS = 800L;
+
     private ComposerModels.SessionModelInfo modelInfo = ComposerModels.SessionModelInfo.EMPTY;
     private ComposerModels.QuotaBrief quotaBrief = ComposerModels.QuotaBrief.EMPTY;
     private Map<String, Object> pendingNewPin;
+    private String lastModelSyncSid;
+    private long lastModelSyncGen = -1L;
+    private String lastModel = "";
+    private String lastLoginBody = "";
+    private int quotaRetryAttempt;
+    private long lastQuotaFetchAtMs;
+    private final Runnable quotaRetryTask;
+    private final Runnable quotaDebounceTask;
 
     NativeSessionMetaSync(
         Activity act,
@@ -52,10 +67,40 @@ final class NativeSessionMetaSync {
         this.chatView = chatView;
         this.composer = composer;
         this.host = host;
+        this.quotaRetryTask = () -> {
+            if (!this.host.isDestroyed()) fetchQuotaAsync(true, false);
+        };
+        this.quotaDebounceTask = () -> {
+            if (!this.host.isDestroyed()) fetchQuotaAsync(true, false);
+        };
     }
 
     ComposerModels.SessionModelInfo modelInfo() { return modelInfo; }
     ComposerModels.QuotaBrief quotaBrief() { return quotaBrief; }
+
+    void setLastModel(String model) {
+        String next = model == null ? "" : model;
+        if (next.equals(lastModel)) return;
+        lastModel = next;
+        reparseQuotaForCurrentModel();
+    }
+
+    void destroy() {
+        ui.removeCallbacks(quotaRetryTask);
+        ui.removeCallbacks(quotaDebounceTask);
+    }
+
+    private void reparseQuotaForCurrentModel() {
+        if (lastLoginBody.isEmpty()) return;
+        try {
+            ComposerModels.QuotaBrief qb = ComposerCodec.parseLoginQuota(lastLoginBody, lastModel);
+            if (qb.hasData()) {
+                quotaBrief = qb;
+                composer.updateModelAndQuota(modelInfo, quotaBrief);
+                chatView.refreshContextBar();
+            }
+        } catch (Exception ignored) { /* 保留已有额度 */ }
+    }
 
     void clearPendingNewPin() { pendingNewPin = null; }
 
@@ -65,10 +110,19 @@ final class NativeSessionMetaSync {
     }
 
     void refreshSessionModel() {
+        refreshSessionModel(false);
+    }
+
+    void refreshSessionModel(boolean force) {
         Store<ChatState> store = chatView.controller().store();
         ChatState snap = store.getState();
         final String sid = snap.sessionId();
         final long capturedGen = snap.viewGen();
+        if (!force && capturedGen == lastModelSyncGen && sid.equals(lastModelSyncSid)) {
+            return;
+        }
+        lastModelSyncSid = sid;
+        lastModelSyncGen = capturedGen;
         final Map<String, Object> pin = pendingNewPin;
         final String pProv = pin != null && pin.get("provider") instanceof String s ? s : null;
         final String pMod = pin != null && pin.get("model") instanceof String s ? s : null;
@@ -79,6 +133,8 @@ final class NativeSessionMetaSync {
             ui.post(() -> {
                 if (host.isDestroyed() || !sid.equals(host.currentSessionId())) return;
                 modelInfo = info;
+                lastModel = info.model();
+                reparseQuotaForCurrentModel();
                 composer.updateModelAndQuota(modelInfo, quotaBrief);
                 if (cat != null) {
                     store.dispatch(s -> s.viewGen() == capturedGen && sid.equals(s.sessionId())
@@ -90,15 +146,67 @@ final class NativeSessionMetaSync {
     }
 
     void refreshPermModeAndQuota() {
+        refreshPermModeAndQuota(false);
+    }
+
+    void refreshPermModeAndQuota(boolean forceRefresh) {
+        ui.removeCallbacks(quotaRetryTask);
+        ui.removeCallbacks(quotaDebounceTask);
+        quotaRetryAttempt = 0;
+        fetchQuotaAsync(false, forceRefresh);
+    }
+
+    void refreshQuotaOnResume() {
+        long now = System.currentTimeMillis();
+        if (quotaBrief.hasData() && now - lastQuotaFetchAtMs < RESUME_QUOTA_THROTTLE_MS) return;
+        refreshPermModeAndQuota(false);
+    }
+
+    void scheduleQuotaRefresh() {
+        ui.removeCallbacks(quotaDebounceTask);
+        ui.postDelayed(quotaDebounceTask, SSE_QUOTA_DEBOUNCE_MS);
+    }
+
+    private void fetchQuotaAsync(boolean quotaOnly, boolean forceRefresh) {
         final String provId = modelInfo.provider();
+        final String curModel = !lastModel.isEmpty() ? lastModel : modelInfo.model();
+        final String loginPath = forceRefresh ? "/api/login/status?refresh=1" : "/api/login/status";
         io.execute(() -> {
-            String pm = NativeActionClient.fetchCurrentPermissionMode(act);
-            ComposerModels.QuotaBrief qb = NativeActionClient.fetchQuotaBrief(act, provId);
+            String pm = quotaOnly ? "" : NativeActionClient.fetchCurrentPermissionMode(act);
+            String loginBody = "";
+            ComposerModels.QuotaBrief qb = ComposerModels.QuotaBrief.EMPTY;
+            DevBridgeClient.FetchResult loginRes = DevBridgeClient.getJsonWithAutoRefresh(act, loginPath);
+            if (loginRes.ok()) {
+                loginBody = loginRes.body() == null ? "" : loginRes.body();
+                try {
+                    qb = ComposerCodec.parseLoginQuota(loginBody, curModel);
+                } catch (Exception ignored) { /* 降级拉账本 */ }
+            }
+            if (!qb.hasData()) qb = NativeActionClient.fetchQuotaBrief(act, provId);
+            final String fPm = pm, fLogin = loginBody;
+            final boolean fOk = loginRes.ok();
+            final ComposerModels.QuotaBrief fQb = qb;
             ui.post(() -> {
                 if (host.isDestroyed()) return;
-                if (!pm.isEmpty()) composer.updatePermMode(pm);
-                quotaBrief = qb;
+                lastQuotaFetchAtMs = System.currentTimeMillis();
+                if (!fPm.isEmpty()) composer.updatePermMode(fPm);
+                if (!fOk && !fQb.hasData() && quotaBrief.hasData()) {
+                    if (forceRefresh) toast(NativeTheme.t("刷新") + " " + NativeTheme.t("失败"));
+                    NativeDetailDialogs.updateOpenQuotaPopover(
+                        chatView.currentTheme(), chatView.controller().store().getState().contextUsage(), quotaBrief);
+                    return;
+                }
+                if (!fLogin.isEmpty()) lastLoginBody = fLogin;
+                quotaBrief = fQb;
+                String latestModel = !lastModel.isEmpty() ? lastModel : modelInfo.model();
+                if (!fLogin.isEmpty() && !latestModel.equals(curModel)) reparseQuotaForCurrentModel();
                 composer.updateModelAndQuota(modelInfo, quotaBrief);
+                chatView.refreshContextBar();
+                if (!quotaBrief.hasData() && quotaRetryAttempt < QUOTA_RETRY_DELAYS_MS.length) {
+                    long delayMs = QUOTA_RETRY_DELAYS_MS[quotaRetryAttempt++];
+                    ui.removeCallbacks(quotaRetryTask);
+                    ui.postDelayed(quotaRetryTask, delayMs);
+                }
             });
         });
     }
@@ -139,10 +247,12 @@ final class NativeSessionMetaSync {
                 if (updated != null) {
                     if (sid.equals(host.currentSessionId())) {
                         modelInfo = updated;
+                        lastModel = updated.model();
+                        reparseQuotaForCurrentModel();
                         composer.updateModelAndQuota(modelInfo, quotaBrief);
                     }
                     toast("已更新模型配置");
-                    refreshSessionModel();
+                    refreshSessionModel(true);
                 } else {
                     toast("切换模型失败");
                 }
@@ -151,7 +261,23 @@ final class NativeSessionMetaSync {
     }
 
     void onOpenQuotaHint() {
-        NativeDetailDialogs.showQuotaDialog(act, chatView.currentTheme(), quotaBrief);
+        NativeDetailDialogs.showContextUsagePopover(
+            chatView.quotaPopoverAnchor(),
+            chatView.currentTheme(),
+            chatView.controller().store().getState().contextUsage(),
+            quotaBrief,
+            () -> refreshPermModeAndQuota(true),
+            this::onOpenUsageDetail
+        );
+    }
+
+    void onOpenUsageDetail() {
+        NativeDetailDialogs.showContextUsageDialog(
+            act,
+            chatView.currentTheme(),
+            chatView.controller().store().getState().contextUsage(),
+            quotaBrief
+        );
     }
 
     private void toast(String msg) {

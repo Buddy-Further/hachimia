@@ -1,6 +1,5 @@
 package ha.chi.mia.ui.model;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -84,8 +83,23 @@ public final class LiveStatusModels {
         long startedAt,
         long lastActiveAt,
         long expiresAt,
-        boolean oneShot
+        boolean oneShot,
+        boolean observable
     ) {
+        public BgTaskInfo(
+            String id,
+            String type,
+            String desc,
+            String progress,
+            long bytes,
+            long startedAt,
+            long lastActiveAt,
+            long expiresAt,
+            boolean oneShot
+        ) {
+            this(id, type, desc, progress, bytes, startedAt, lastActiveAt, expiresAt, oneShot, bytes > 0L);
+        }
+
         public BgTaskInfo {
             id = UiBlock.safe(id);
             type = UiBlock.safe(type);
@@ -219,75 +233,13 @@ public final class LiveStatusModels {
             lastSessionId = UiBlock.safe(lastSessionId);
         }
 
-        /** 按当前会话提取运行中轮次（最近开始者优先）。 */
-        public ActiveRunInfo runForSession(String sessionId, String trackedRunId) {
-            ActiveRunInfo best = null;
-            for (ActiveRunInfo r : runs) {
-                boolean match = (!sessionId.isEmpty() && sessionId.equals(r.sessionId()))
-                    || (!trackedRunId.isEmpty() && (trackedRunId.equals(r.id()) || trackedRunId.equals(r.follow())));
-                if (match && (best == null || r.startedAt() >= best.startedAt())) {
-                    best = r;
-                }
-            }
-            return best;
-        }
-
-        public List<QueueEntry> queueForSession(String sessionId, String trackedRunId) {
-            List<QueueEntry> out = new ArrayList<>();
-            for (QueueEntry q : queue) {
-                if (!sessionId.isEmpty()) {
-                    if (sessionId.equals(q.sessionId())) out.add(q);
-                } else {
-                    if (q.sessionId().isEmpty()
-                        && (trackedRunId.isEmpty() || trackedRunId.equals(q.id()) || trackedRunId.equals(q.follow()) || q.intr())) {
-                        out.add(q);
-                    }
-                }
-            }
-            return Collections.unmodifiableList(out);
-        }
-
-        public List<PendingPermInfo> pendingPermsForSession(String sessionId, String trackedRunId) {
-            ActiveRunInfo r = runForSession(sessionId, trackedRunId);
-            return r == null ? List.of() : r.perms();
-        }
-
-        public InterruptedRun interruptedForSession(String sessionId) {
-            for (InterruptedRun it : interrupted) {
-                if (sessionId.isEmpty() ? it.sessionId().isEmpty() : sessionId.equals(it.sessionId())) {
-                    return it;
-                }
-            }
-            return null;
-        }
-
-        public List<BgTaskInfo> bgTasksForSession(String sessionId, String trackedRunId) {
-            ActiveRunInfo r = runForSession(sessionId, trackedRunId);
-            if (r != null && !r.bgList().isEmpty()) return r.bgList();
-            if (!sessionId.isEmpty()) {
-                List<BgTaskInfo> pool = acpBg.get(sessionId);
-                if (pool != null && !pool.isEmpty()) return pool;
-            }
-            return List.of();
-        }
+        public ActiveRunInfo runForSession(String sessionId, String trackedRunId) { return LiveStatusQueries.runForSession(this, sessionId, trackedRunId); }
+        public List<QueueEntry> queueForSession(String sessionId, String trackedRunId) { return LiveStatusQueries.queueForSession(this, sessionId, trackedRunId); }
+        public List<PendingPermInfo> pendingPermsForSession(String sessionId, String trackedRunId) { return LiveStatusQueries.pendingPermsForSession(this, sessionId, trackedRunId); }
+        public InterruptedRun interruptedForSession(String sessionId) { return LiveStatusQueries.interruptedForSession(this, sessionId); }
+        public List<BgTaskInfo> bgTasksForSession(String sessionId, String trackedRunId) { return LiveStatusQueries.bgTasksForSession(this, sessionId, trackedRunId); }
     }
 
-    public static String permissionModeLabel(String mode) {
-        return switch (UiBlock.safe(mode)) {
-            case "acceptEdits" -> "自动接受编辑";
-            case "plan" -> "只做计划";
-            case "auto" -> "自动判断";
-            case "dontAsk" -> "不询问";
-            case "bypassPermissions" -> "全部放行";
-            default -> "逐项确认";
-        };
-    }
-
-    public static boolean allSimpleBatchAllowable(List<PendingPermInfo> list) {
-        if (list == null || list.isEmpty()) return false;
-        for (PendingPermInfo p : list) {
-            if (p == null || !p.isSimpleBatchAllowable()) return false;
-        }
-        return true;
-    }
+    public static String permissionModeLabel(String mode) { return LiveStatusQueries.permissionModeLabel(mode); }
+    public static boolean allSimpleBatchAllowable(List<PendingPermInfo> list) { return LiveStatusQueries.allSimpleBatchAllowable(list); }
 }

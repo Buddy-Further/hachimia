@@ -2,9 +2,11 @@ package ha.chi.mia.ui.composer;
 
 import android.text.Editable;
 import android.widget.EditText;
+import android.widget.Toast;
 
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ComposerTextUtil;
+import ha.chi.mia.ui.theme.NativeTheme;
 
 import java.util.List;
 
@@ -70,12 +72,12 @@ final class ComposerCompletionController {
         }
         if ("cmd".equals(m.mode())) {
             if (!cachedSlashCmds.isEmpty()) {
-                view.showSlashCommands(m.query(), cachedSlashCmds, this::pickSlash);
+                view.showSlashCommands(m.query(), cachedSlashCmds, this::pickSlash, this::openManageCommands);
             } else if (callbacks != null) {
                 callbacks.onQuerySlashCommands(list -> {
                     cachedSlashCmds = list == null ? List.of() : list;
                     if (activeMatch != null && "cmd".equals(activeMatch.mode())) {
-                        view.showSlashCommands(activeMatch.query(), cachedSlashCmds, this::pickSlash);
+                        view.showSlashCommands(activeMatch.query(), cachedSlashCmds, this::pickSlash, this::openManageCommands);
                     }
                 });
             }
@@ -86,6 +88,7 @@ final class ComposerCompletionController {
             callbacks.onQueryFiles(browseDir, m.query(), page -> {
                 if (seq != fileQuerySeq || activeMatch == null || !"file".equals(activeMatch.mode())) return;
                 if (page == null) {
+                    Toast.makeText(edit.getContext(), NativeTheme.t("文件列表加载失败"), Toast.LENGTH_SHORT).show();
                     view.hide();
                     return;
                 }
@@ -93,6 +96,11 @@ final class ComposerCompletionController {
                 view.showFiles(page, activeMatch.query(), this::enterDir, this::pickFile);
             });
         }
+    }
+
+    private void openManageCommands() {
+        hide();
+        if (callbacks != null) callbacks.onOpenCapabilities();
     }
 
     private void pickSlash(ComposerModels.SlashCommandItem item) {
