@@ -867,7 +867,6 @@ public final class P2UiIntegrationR2Test {
             "android/java/ha/chi/mia/ui/chat/blocks/NoteBinder.java",
             "android/java/ha/chi/mia/ui/widgets/PermAskFormView.java",
             "android/java/ha/chi/mia/ui/widgets/BlockShellFrame.java",
-            "android/java/ha/chi/mia/ui/chat/core/ChatSelectionOverlay.java",
             "android/java/ha/chi/mia/ui/chat/core/ChatLightboxDialog.java",
             "android/java/ha/chi/mia/ui/web/MathPreviewDialog.java"
         }) {

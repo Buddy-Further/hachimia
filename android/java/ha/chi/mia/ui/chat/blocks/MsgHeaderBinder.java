@@ -138,7 +138,8 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
             row.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(4));
         }
 
-        int dotColor = theme.accent;
+        boolean isSystem = "system".equals(block.role());
+        int dotColor = isSystem ? theme.tokens.rules.purpleColor(theme.tokens, theme.dark) : theme.accent;
 
         if (themeChanged || state.dotColor != dotColor) {
             state.dotBg.setColor(dotColor);
@@ -161,7 +162,7 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
         }
 
         String badgeStr = block.badge();
-        boolean plainDuration = "assistant".equals(block.role());
+        boolean plainDuration = "assistant".equals(block.role()) || isSystem;
         if (badgeStr.isEmpty()) {
             if (state.badgeVisible) {
                 state.badgeVisible = false;

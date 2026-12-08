@@ -47,9 +47,11 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
         MsgFooterBlock block;
         ImageView copyBtn;
         boolean isUser = false;
+        boolean collapsed;
         boolean initialized;
         String lastMeta = "";
         boolean hasCopy;
+        boolean canBookmark;
         boolean canDelete;
         boolean bookmarked;
         boolean copyFeedbackActive;
@@ -186,13 +188,42 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
         }
 
         boolean isUser = "user".equals(block.role());
+        boolean isSystem = "system".equals(block.role());
+        boolean hasCopy = !block.copyText().isEmpty();
+        boolean canDelete = !block.streaming() && !isSystem;
+        boolean canBookmark = hasCopy && !isSystem;
+        String nextMeta = block.meta();
+        if (!hasCopy && !canDelete && nextMeta.isEmpty()) {
+            row.setVisibility(View.GONE);
+            if (!state.collapsed) {
+                ViewGroup.LayoutParams lp = row.getLayoutParams();
+                if (lp != null) {
+                    lp.height = 0;
+                    row.setLayoutParams(lp);
+                }
+                row.setPadding(0, 0, 0, 0);
+                state.collapsed = true;
+            }
+            return;
+        }
+        if (row.getVisibility() != View.VISIBLE) row.setVisibility(View.VISIBLE);
+        boolean uncollapsed = state.collapsed;
+        if (uncollapsed) {
+            ViewGroup.LayoutParams lp = row.getLayoutParams();
+            if (lp != null) {
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                row.setLayoutParams(lp);
+            }
+            state.collapsed = false;
+        }
+
         boolean marked = ctx.callbacks() != null && ctx.callbacks().isMessageBookmarked(block.msgId());
         boolean themeChanged = state.theme != theme
             || Float.compare(state.fontScale, theme.fontScale) != 0
             || state.useSerif != theme.useSerif
             || !Objects.equals(state.skin, theme.skin);
         boolean colorChanged = state.fgDecor != theme.tokens.fg3Decor || state.accent != theme.tokens.accent;
-        boolean roleChanged = !state.initialized || state.isUser != isUser;
+        boolean roleChanged = !state.initialized || state.isUser != isUser || uncollapsed;
 
         if (roleChanged || themeChanged) {
             int padH = theme.dp(isUser ? 14 : 16);
@@ -237,21 +268,21 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
             state.accent = theme.tokens.accent;
         }
 
-        String nextMeta = block.meta();
         if (!nextMeta.equals(state.lastMeta)) {
             state.lastMeta = nextMeta;
             meta.setText(nextMeta);
             meta.setVisibility(nextMeta.isEmpty() ? View.GONE : View.VISIBLE);
         }
 
-        boolean hasCopy = !block.copyText().isEmpty();
-        boolean canDelete = !block.streaming();
         if (!state.initialized || state.hasCopy != hasCopy) {
             state.hasCopy = hasCopy;
             int vis = hasCopy ? View.VISIBLE : View.GONE;
             copyBtn.setVisibility(vis);
             secBtn.setVisibility(vis);
-            markBtn.setVisibility(vis);
+        }
+        if (!state.initialized || state.canBookmark != canBookmark) {
+            state.canBookmark = canBookmark;
+            markBtn.setVisibility(canBookmark ? View.VISIBLE : View.GONE);
         }
         if (!state.initialized || state.canDelete != canDelete) {
             state.canDelete = canDelete;
@@ -262,7 +293,12 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
 
     @Override
     public void bindPayload(LinearLayout row, MsgFooterBlock block, List<Object> payloads, BlockBindContext ctx) {
-        if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
+        if (BlockBindContext.isSelectionOnlyPayload(payloads)) {
+            if (row.getTag() instanceof StyleState s && s.collapsed) {
+                row.setVisibility(View.GONE);
+            }
+            return;
+        }
         bind(row, block, ctx);
     }
 

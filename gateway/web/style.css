@@ -271,17 +271,17 @@ th{background:var(--bg3);color:var(--fg);font-weight:600}
 td{color:var(--fg2)}
 
 /* 思考块 */
-.think{border:0;border-inline-start:2px solid var(--line);border-radius:0;margin:8px 0;background:none}
-.think summary{cursor:pointer;padding:6px 11px;font-size:12px;color:var(--fg3);list-style:none;display:flex;gap:6px;align-items:center;user-select:none}
+.think{border:0;border-radius:0;margin:8px 0;background:none}
+.think summary{cursor:pointer;padding:6px 0;font-size:12px;color:var(--fg3);list-style:none;display:flex;gap:6px;align-items:center;user-select:none}
 .think summary::-webkit-details-marker{display:none}
 .think summary::before{content:"▸";transition:transform .15s}
 .think[open] summary::before{transform:rotate(90deg)}
-.think .think-body{padding:0 12px 10px;font-size:12.6px;color:var(--fg2);white-space:pre-wrap;
+.think .think-body{padding:0 0 10px;font-size:12.6px;color:var(--fg2);white-space:pre-wrap;
   overflow-wrap:anywhere}                     /* 超长无空格串别把排版撑爆 */
 /* 2026-10-16：去掉了这里的 content-visibility:auto（排查滚动冻结时拆的，实测不是它的锅）。
    思考正文本来就只在展开时才进 DOM，用不着它省排版 */
 .think summary .think-size{color:var(--fg3);opacity:.7;font-size:11px;font-weight:400}
-.think .think-more{margin:0 12px 10px;background:var(--more-bg);border:1px solid var(--more-line);color:var(--fg2);
+.think .think-more{margin:0 0 10px;background:var(--more-bg);border:1px solid var(--more-line);color:var(--fg2);
   border-radius:8px;padding:5px 10px;font-size:12px}
 .txt{min-width:0}
 
@@ -308,6 +308,7 @@ td{color:var(--fg2)}
 .tgroup.shut:not(.has-perm) > .tg-head .tool-arg{display:block}
 .tgroup.shut:not(.has-perm) > .tg-head .tg-sum{display:none}
 .tg-body>.think,.tg-entry>.think{margin:6px 0}
+.tg-body>.think summary,.tg-entry>.think summary,.tg-body>.think .think-body,.tg-entry>.think .think-body{padding-inline:10px}
 .tg-page[hidden]{display:none}
 .tg-page{display:block;width:100%;text-align:start}
 .tgroup:not(.single) .tg-body{margin-inline-start:12px;padding-inline-start:8px;border-inline-start:1px solid var(--tool-line)}

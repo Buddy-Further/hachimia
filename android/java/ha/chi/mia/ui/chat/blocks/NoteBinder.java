@@ -31,7 +31,7 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
         NativeTheme theme;
         boolean isErr;
         boolean isUserFile;
-        boolean isIncomplete;
+        boolean isInlineRunNote;
         boolean initialized;
         BlockHostCallbacks callbacks;
         String msgId = "";
@@ -51,6 +51,13 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
     /** 纯 JVM 可测用户文件胶囊判断（user 角色且以 "📎 " 开头）。 */
     public static boolean isUserFileNote(NoteBlock block) {
         return block != null && "user".equals(block.role()) && block.text().startsWith("📎 ");
+    }
+
+    /** 纯 JVM 可测消息内 run-note 判断（对齐 Web .run-note 左对齐 vs 独立历史分隔 .note 居中）。 */
+    public static boolean isInlineRunNote(NoteBlock block) {
+        if (block == null || isUserFileNote(block) || "error".equals(block.kind())) return false;
+        if ("incomplete".equals(block.kind())) return true;
+        return !block.msgId().isEmpty() && !block.msgId().equals(block.blockId());
     }
 
     /** 纯 JVM 可测用户文件胶囊标题：剥离 "📎 " 与绝对路径，仅保留文件名。 */
@@ -106,15 +113,15 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
 
         boolean isUserFile = isUserFileNote(block);
         boolean isErr = !isUserFile && "error".equals(block.kind());
-        boolean isIncomplete = !isUserFile && !isErr && "incomplete".equals(block.kind());
+        boolean isInlineRunNote = isInlineRunNote(block);
 
         if (!state.initialized || state.theme != theme || state.isErr != isErr
-            || state.isUserFile != isUserFile || state.isIncomplete != isIncomplete) {
+            || state.isUserFile != isUserFile || state.isInlineRunNote != isInlineRunNote) {
             SkinRules rules = theme.tokens.rules;
             boolean goucheng = rules.isHardEdge();
             FrameLayout.LayoutParams plp = (FrameLayout.LayoutParams) pill.getLayoutParams();
             plp.width = isErr ? FrameLayout.LayoutParams.MATCH_PARENT : FrameLayout.LayoutParams.WRAP_CONTENT;
-            plp.gravity = isUserFile ? Gravity.END : (isIncomplete ? Gravity.START : Gravity.CENTER_HORIZONTAL);
+            plp.gravity = isUserFile ? Gravity.END : (isInlineRunNote ? Gravity.START : Gravity.CENTER_HORIZONTAL);
             pill.setLayoutParams(plp);
             tv.setIncludeFontPadding(false);
 
@@ -168,7 +175,7 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
                 tv.setMaxLines(Integer.MAX_VALUE);
                 tv.setEllipsize(null);
                 tv.setMaxWidth(Integer.MAX_VALUE);
-                tv.setGravity(isIncomplete ? Gravity.START : Gravity.CENTER);
+                tv.setGravity(isInlineRunNote ? Gravity.START : Gravity.CENTER);
                 tv.setLineSpacing(theme.dpF(2f), 1.15f);
                 tv.setTextColor(theme.tokens.fg3Decor);
                 tv.setTypeface(theme.uiTypeface);
@@ -176,7 +183,7 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
             }
             state.isErr = isErr;
             state.isUserFile = isUserFile;
-            state.isIncomplete = isIncomplete;
+            state.isInlineRunNote = isInlineRunNote;
         }
         state.theme = theme;
         state.initialized = true;

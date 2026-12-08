@@ -13,10 +13,12 @@ import android.view.View;
 
 /**
  * 零 GC 轻量旋转圆环（对齐 Web style.css:1643-1648 .tool-state.run::before + qs-spin）：
- * 9dp 圆环、1.6dp 线宽、25% 轨道底圈 + 100% 主色弧线，1.5s/圈线性旋转；
+ * Web content-box 9px + 1.6px*2 边框 = 12.2px 外径，原生取 12.5dp 外径、1.65dp 线宽、25% 轨道底圈 + 100% 主色弧线，1.5s/圈线性旋转；
  * 仅在可见且系统动效开启时自调度刷新，离屏或关闭动效时渲染静态环且 0 回调。
  */
 public final class SpinRingDrawable extends Drawable implements Animatable, Runnable {
+    public static final float RING_OUTER_DP = 12.5f;
+    public static final float RING_STROKE_DP = 1.65f;
     private static final long PERIOD_MS = 1500L;
     private static final long FRAME_MS = 33L;
     private static volatile boolean overlayPaused;
@@ -35,8 +37,8 @@ public final class SpinRingDrawable extends Drawable implements Animatable, Runn
 
     public SpinRingDrawable(NativeTheme theme, int color) {
         float d = theme != null ? Math.max(1f, theme.density) : 1f;
-        this.sizePx = Math.max(8, Math.round(9.5f * d));
-        this.strokePx = Math.max(1.2f, 1.55f * d);
+        this.sizePx = Math.max(11, Math.round(RING_OUTER_DP * d));
+        this.strokePx = Math.max(1.4f, RING_STROKE_DP * d);
         trackPaint.setStyle(Paint.Style.STROKE);
         trackPaint.setStrokeWidth(strokePx);
         arcPaint.setStyle(Paint.Style.STROKE);
@@ -61,7 +63,7 @@ public final class SpinRingDrawable extends Drawable implements Animatable, Runn
     public void draw(Canvas canvas) {
         Rect b = getBounds();
         if (b.width() <= 0 || b.height() <= 0) return;
-        float pad = strokePx * 0.5f + 0.5f;
+        float pad = strokePx * 0.5f;
         arcRect.set(b.left + pad, b.top + pad, b.right - pad, b.bottom - pad);
         float cx = arcRect.centerX();
         float cy = arcRect.centerY();

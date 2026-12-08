@@ -1592,6 +1592,7 @@ function createLiveTurnState(runId, sessionId, schemaEpoch, opts) {
     lastBgToolId: "",
     thinkCharCounts: {},
     noteKeys: {},
+    cmpGen: 0,
     openPerms: {},
     lastAgMark: null,
     hasAnyContent: false,
@@ -1624,6 +1625,8 @@ function reduceLiveEvent(st, ev) {
     st.activeToolGroupId = "";
     st.activeToolGroupEntries = [];
     st.thinkCharCounts = {};
+    st.noteKeys = {};
+    st.cmpGen = 0;
     st.openPerms = {};
     st.lastAgMark = null;
     st.hasAnyContent = false;
@@ -1906,7 +1909,7 @@ function reduceLiveEvent(st, ev) {
         }));
       } else if (ev.auto === "autocompact") {
         out.push.apply(out, reduceLiveEvent(st, {
-          type: "note", sessionId: sid, key: "auto-compact-" + st.runId, kind: "compact",
+          type: "note", sessionId: sid, key: "cmp" + st.cmpGen, kind: "compact",
           text: String(ev.text || "上下文接近上限，正在自动压缩…")
         }));
       } else if (ev.auto !== "idle" && ev.text) {
@@ -2169,7 +2172,7 @@ function reduceLiveEvent(st, ev) {
     }
     case "compacting": {
       out.push.apply(out, reduceLiveEvent(st, {
-        type: "note", sessionId: sid, key: "compact-ing-" + st.totalMsgBlocks, kind: "compact", text: "正在压缩上下文…"
+        type: "note", sessionId: sid, key: "cmp" + st.cmpGen, kind: "compact", text: "正在压缩上下文…"
       }));
       break;
     }
@@ -2178,7 +2181,7 @@ function reduceLiveEvent(st, ev) {
         ? ("上下文已压缩：" + fmtComma(ev.pre) + " → " + ((ev.estimated || ev.approx) ? "~" : "") + fmtComma(ev.post) + " tokens")
         : (ev.summaryLen != null ? ("上下文已压缩（摘要约 " + fmtComma(ev.summaryLen) + " 字）") : "上下文已压缩");
       out.push.apply(out, reduceLiveEvent(st, {
-        type: "note", sessionId: sid, key: "compact-" + st.totalMsgBlocks, kind: "compact", text: cmpText
+        type: "note", sessionId: sid, key: "cmp" + (st.cmpGen++), kind: "compact", text: cmpText
       }));
       break;
     }

@@ -328,14 +328,17 @@ test("M1 回归：isAsyncAgentResult 空结果、isBgLaunch、!subEnded、compac
   const tgEarly = subEndedDoc.blocks.find((b) => b.type === "tool_group");
   assert.equal(tgEarly.items[0].status, "done", "sub_done 已结束时后续 tool_result 不得把状态改回 background");
 
-  // 3. compacted ev.estimated: true 必须带 "~"
+  // 3. compacting + compacted 原地替换（同一次压缩只保留 1 条 note，且 ev.estimated: true 必须带 "~"）
   const { doc: cmpDoc } = runLive(mod, [
-    { type: "run_start", runId: "r_reg_3", sessionId: "s_m1" },
+    { type: "run_start", runId: "r_reg_3", sessionId: "s_m1", text: "/compact" },
+    { type: "compacting" },
+    { type: "compacting" },
     { type: "compacted", pre: 180000, post: 22000, estimated: true },
     { type: "run_end", aborted: false },
   ]);
-  const cmpNote = cmpDoc.blocks.find((b) => b.type === "note" && b.kind === "compact");
-  assert.equal(cmpNote?.text, "上下文已压缩：180,000 → ~22,000 tokens");
+  const cmpNotes = cmpDoc.blocks.filter((b) => b.type === "note" && b.kind === "compact");
+  assert.equal(cmpNotes.length, 1, "compacting -> compacted 必须原地覆写，不得堆出两条压缩提示");
+  assert.equal(cmpNotes[0]?.text, "上下文已压缩：180,000 → ~22,000 tokens");
 
   // 4. applyExtraToolResultsInPlace lookahead 保留 background，且受 agents ledger 约束
   const lookBlocks1 = mod.itemsToBlocks([

@@ -18,6 +18,7 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SpinRingDrawable;
 import ha.chi.mia.ui.theme.ThemeTokens;
+import ha.chi.mia.ui.theme.ToggleTriangleDrawable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -176,23 +177,18 @@ public final class ToolGroupHeadHelper {
 
     public static void applyHeadTheme(
         LinearLayout headCard,
-        TextView chevron,
+        ToggleTriangleDrawable chevronBg,
         TextView title,
         TextView summary,
         TextView statusView,
         TextView thinkBody,
         GradientDrawable headBg,
         LeftLineDrawable bodyLineBg,
-        LeftLineDrawable thinkLineBg,
         NativeTheme theme,
         boolean isThinkOnly
     ) {
         SkinRules rules = theme.tokens.rules;
         bodyLineBg.configure(rules.toolCardBorderColor(theme.tokens, theme.dark), theme.borderPx(1f));
-        thinkLineBg.configure(theme.tokens.border, theme.borderPx(2f));
-        chevron.setTypeface(theme.uiTypeface);
-        chevron.setIncludeFontPadding(false);
-        chevron.setGravity(Gravity.CENTER_VERTICAL);
         title.setIncludeFontPadding(false);
         summary.setTypeface(theme.uiTypeface);
         summary.setIncludeFontPadding(false);
@@ -207,9 +203,9 @@ public final class ToolGroupHeadHelper {
         headCard.setMinimumHeight(0);
         if (isThinkOnly) {
             int thinkInk = rules.standaloneThinkTitleInk(theme.tokens, theme.dark);
-            chevron.setTextColor(thinkInk);
-            chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
-            headCard.setPadding(theme.dp(11), theme.dp(6), theme.dp(11), theme.dp(6));
+            chevronBg.configure(thinkInk, theme.dpF(ToggleTriangleDrawable.sideDp(true)));
+            headCard.setPadding(0, theme.dp(6), 0, theme.dp(6));
+            thinkBody.setPadding(0, theme.dp(2), 0, theme.dp(8));
             title.setTextColor(thinkInk);
             title.setTypeface(theme.uiTypeface);
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
@@ -217,8 +213,7 @@ public final class ToolGroupHeadHelper {
             summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
             statusView.setVisibility(View.GONE);
         } else {
-            chevron.setTextColor(theme.tokens.fg3Decor);
-            chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
+            chevronBg.configure(theme.tokens.fg3Decor, theme.dpF(ToggleTriangleDrawable.sideDp(false)));
             headCard.setMinimumHeight(theme.dp(38));
             headCard.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
             headBg.setColor(theme.tokens.bg2);

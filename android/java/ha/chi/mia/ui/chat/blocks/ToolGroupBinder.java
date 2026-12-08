@@ -19,7 +19,7 @@ import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.ToggleTriangleDrawable;
 import ha.chi.mia.ui.widgets.AgentsMiniStripView;
 import ha.chi.mia.ui.widgets.ToolGroupHeadHelper;
 import ha.chi.mia.ui.widgets.ToolStepViewHelper;
@@ -35,7 +35,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
     private static final class StyleState {
         final GradientDrawable headBg = new GradientDrawable();
         final ToolGroupHeadHelper.LeftLineDrawable bodyLineBg = new ToolGroupHeadHelper.LeftLineDrawable();
-        final ToolGroupHeadHelper.LeftLineDrawable thinkLineBg = new ToolGroupHeadHelper.LeftLineDrawable();
+        final ToggleTriangleDrawable chevronBg = new ToggleTriangleDrawable();
         final ToolStepViewHelper.StepPoolState stepPool = new ToolStepViewHelper.StepPoolState();
         NativeTheme headerTheme;
         String lastStatus;
@@ -114,14 +114,9 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         outer.addView(headCard, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        TextView chevron = new TextView(ctx);
-        chevron.setText(SkinRules.toggleTriGlyph(false));
-        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
-        chevron.setTypeface(theme.uiTypeface);
-        chevron.setIncludeFontPadding(false);
-        chevron.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        View chevron = new View(ctx);
+        int chevSz = theme.dp(ToggleTriangleDrawable.BOX_DP);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(chevSz, chevSz);
         clp.setMarginEnd(theme.dp(8));
         headCard.addView(chevron, clp);
 
@@ -161,12 +156,12 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         thinkBody.setIncludeFontPadding(false);
         thinkBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
         thinkBody.setTypeface(theme.uiTypeface);
-        thinkBody.setPadding(theme.dp(11), theme.dp(2), theme.dp(11), theme.dp(8));
+        thinkBody.setPadding(0, theme.dp(2), 0, theme.dp(8));
         thinkBody.setVisibility(View.GONE);
         outer.addView(thinkBody, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        getOrInitState(outer, headCard, bodyBox, thinkBody);
+        getOrInitState(outer, headCard, chevron, bodyBox, thinkBody);
         return outer;
     }
 
@@ -184,13 +179,13 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
     @Override
     public void bind(LinearLayout outer, ToolGroupBlock block, BlockBindContext ctx) {
         LinearLayout headCard = (LinearLayout) outer.getChildAt(0);
-        TextView chevron = (TextView) headCard.getChildAt(0);
+        View chevron = headCard.getChildAt(0);
         TextView title = (TextView) headCard.getChildAt(1);
         TextView summary = (TextView) headCard.getChildAt(2);
         TextView statusView = (TextView) headCard.getChildAt(3);
         LinearLayout bodyBox = (LinearLayout) outer.getChildAt(1);
         TextView thinkBody = (TextView) outer.getChildAt(2);
-        StyleState state = getOrInitState(outer, headCard, bodyBox, thinkBody);
+        StyleState state = getOrInitState(outer, headCard, chevron, bodyBox, thinkBody);
 
         state.callbacks = ctx.callbacks();
         state.actionSink = ctx.actionSink();
@@ -214,16 +209,18 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
                 }
             }
             ToolGroupHeadHelper.applyHeadTheme(
-                headCard, chevron, title, summary, statusView, thinkBody,
-                state.headBg, state.bodyLineBg, state.thinkLineBg, theme, isThinkOnly
+                headCard, state.chevronBg, title, summary, statusView, thinkBody,
+                state.headBg, state.bodyLineBg, theme, isThinkOnly
             );
-            if (isThinkOnly) {
-                outer.setBackground(state.thinkLineBg);
-                headCard.setBackground(null);
-            } else {
-                outer.setBackground(null);
-                headCard.setBackground(state.headBg);
+            if (chevron.getLayoutParams() instanceof LinearLayout.LayoutParams clp) {
+                int me = theme.dp(isThinkOnly ? 6 : 8);
+                if (clp.getMarginEnd() != me) {
+                    clp.setMarginEnd(me);
+                    chevron.setLayoutParams(clp);
+                }
             }
+            outer.setBackground(null);
+            headCard.setBackground(isThinkOnly ? null : state.headBg);
         }
         state.headerTheme = theme;
 
@@ -242,9 +239,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
             state.expandedInit = false;
             state.lastExpanded = false;
             state.lastBoundBlockId = block.blockId();
-            chevron.animate().cancel();
-            chevron.setRotation(0f);
-            chevron.setText(open ? "\u25BE" : "\u25B8");
+            state.chevronBg.setExpanded(open);
             bodyBox.setVisibility(View.GONE);
             String txt = !te.outputPreview().isEmpty() ? te.outputPreview() : te.summary();
             thinkBody.setText(txt);
@@ -252,8 +247,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
             headCard.setOnClickListener(v -> {
                 boolean next = thinkBody.getVisibility() != View.VISIBLE;
                 if (state.callbacks != null) state.callbacks.setToolStepExpanded(entryKey, next);
-                chevron.setRotation(0f);
-                chevron.setText(next ? "\u25BE" : "\u25B8");
+                state.chevronBg.setExpanded(next);
                 thinkBody.setVisibility(next && !txt.isEmpty() ? View.VISIBLE : View.GONE);
             });
             if (state.agentsStrip != null) state.agentsStrip.setVisibility(View.GONE);
@@ -293,9 +287,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
                 state.expandedInit = true;
                 state.lastExpanded = expanded;
                 state.lastBoundBlockId = block.blockId();
-                chevron.animate().cancel();
-                chevron.setRotation(0f);
-                chevron.setText(SkinRules.toggleTriGlyph(expanded));
+                state.chevronBg.setExpanded(expanded);
                 bodyBox.setVisibility(expanded && !virtExpanded ? View.VISIBLE : View.GONE);
             }
             if (outer.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
@@ -399,10 +391,11 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         bind(outer, block, ctx);
     }
 
-    private static StyleState getOrInitState(LinearLayout outer, LinearLayout headCard, LinearLayout bodyBox, TextView thinkBody) {
+    private static StyleState getOrInitState(LinearLayout outer, LinearLayout headCard, View chevron, LinearLayout bodyBox, TextView thinkBody) {
         Object tag = outer.getTag();
         if (tag instanceof StyleState s) return s;
         StyleState s = new StyleState();
+        chevron.setBackground(s.chevronBg);
         bodyBox.setBackground(s.bodyLineBg);
         View.OnLongClickListener lc = v -> {
             if (s.callbacks != null) s.callbacks.onLongPressMessage(s.msgId);

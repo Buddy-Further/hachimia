@@ -21,6 +21,7 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
+import ha.chi.mia.ui.theme.ToggleTriangleDrawable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -38,7 +39,8 @@ public final class ToolStepViewHelper {
     public static final class RowViews {
         public final LinearLayout box;
         public final LinearLayout headRow;
-        public final TextView chev;
+        public final View chev;
+        public final ToggleTriangleDrawable chevBg = new ToggleTriangleDrawable();
         public final ImageView icon;
         public final TextView head;
         public TextView jumpBtn;
@@ -55,7 +57,6 @@ public final class ToolStepViewHelper {
         public LinearLayout subBox;
         public final GradientDrawable bg = new GradientDrawable();
         public final GradientDrawable bodyBg = new GradientDrawable();
-        public final ToolGroupHeadHelper.LeftLineDrawable thinkLineBg = new ToolGroupHeadHelper.LeftLineDrawable();
         public NativeTheme theme;
         public NativeTheme bodyTheme;
         public String kind;
@@ -82,10 +83,10 @@ public final class ToolStepViewHelper {
             headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
             box.addView(headRow, matchWrapLp());
 
-            chev = makeTv(ctx, theme, 8.5f, false);
-            chev.setText(SkinRules.toggleTriGlyph(false));
-            chev.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams clp = wrapLp();
+            chev = new View(ctx);
+            chev.setBackground(chevBg);
+            int chevSz = theme.dp(ToggleTriangleDrawable.BOX_DP);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(chevSz, chevSz);
             clp.setMarginEnd(theme.dp(8));
             headRow.addView(chev, clp);
 
@@ -179,7 +180,7 @@ public final class ToolStepViewHelper {
             if (bodyThinkMode != isThink) {
                 bodyThinkMode = isThink;
                 bodyBox.setBackground(isThink ? null : bodyBg);
-                bodyBox.setPadding(t.dp(isThink ? 11 : 10), t.dp(isThink ? 2 : 8), t.dp(isThink ? 11 : 10), t.dp(8));
+                bodyBox.setPadding(t.dp(10), t.dp(isThink ? 2 : 8), t.dp(10), t.dp(8));
             }
         }
 
@@ -305,8 +306,7 @@ public final class ToolStepViewHelper {
                 ToolStepContentFormatter.bindExpandedBody(rv, step, theme, step.isThinking(), false);
                 rv.bodyBound = true;
             }
-            if (rv.chev.getRotation() != 0f) rv.chev.setRotation(0f);
-            rv.chev.setText(step.isThinking() ? (next ? "\u25BE" : "\u25B8") : SkinRules.toggleTriGlyph(next));
+            rv.chevBg.setExpanded(next);
             boolean hasBody = rv.richVisible || rv.outVisible || rv.inpVisible;
             if (rv.bodyBox != null) rv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
             if (rv.bodyTopDivider != null) rv.bodyTopDivider.setVisibility(next && hasBody && !step.isThinking() ? View.VISIBLE : View.GONE);
@@ -351,12 +351,10 @@ public final class ToolStepViewHelper {
         SkinRules rules = theme.tokens.rules;
 
         if (themeChanged) {
-            rv.chev.setTypeface(theme.uiTypeface);
             rv.head.setTypeface(theme.uiTypeface);
             rv.head.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
             if (rv.jumpBtn != null) { rv.jumpBtn.setTypeface(theme.uiTypeface); rv.jumpBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f)); }
             if (rv.status != null) { rv.status.setTypeface(theme.uiTypeface); rv.status.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f)); }
-            rv.thinkLineBg.configure(theme.tokens.border, theme.borderPx(2f));
         }
 
         if (rv.subBox != null && rv.subBox.getVisibility() != View.GONE) rv.subBox.setVisibility(View.GONE);
@@ -364,14 +362,14 @@ public final class ToolStepViewHelper {
 
         boolean modeChanged = themeChanged || !rv.lastIsThinkInit || rv.lastIsThink != isThink;
         if (isThink) {
-            if (modeChanged || rv.box.getBackground() != rv.thinkLineBg) {
-                rv.chev.setTextColor(rules.standaloneThinkTitleInk(theme.tokens, theme.dark));
-                rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
+            if (modeChanged || rv.box.getBackground() != null) {
+                rv.chevBg.configure(rules.standaloneThinkTitleInk(theme.tokens, theme.dark),
+                    theme.dpF(ToggleTriangleDrawable.sideDp(true)));
                 setMarginEndIfChanged(rv.chev, theme.dp(6));
                 rv.box.setMinimumHeight(0);
                 rv.headRow.setMinimumHeight(0);
-                rv.headRow.setPadding(theme.dp(11), theme.dp(6), theme.dp(11), theme.dp(6));
-                rv.box.setBackground(rv.thinkLineBg);
+                rv.headRow.setPadding(theme.dp(10), theme.dp(6), theme.dp(10), theme.dp(6));
+                rv.box.setBackground(null);
                 rv.head.setEllipsize(TextUtils.TruncateAt.END);
             }
             if (rv.icon.getVisibility() != View.GONE) rv.icon.setVisibility(View.GONE);
@@ -390,8 +388,7 @@ public final class ToolStepViewHelper {
             rv.lastError = false;
         } else {
             if (modeChanged) {
-                rv.chev.setTextColor(theme.tokens.fg3Decor);
-                rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
+                rv.chevBg.configure(theme.tokens.fg3Decor, theme.dpF(ToggleTriangleDrawable.sideDp(false)));
                 setMarginEndIfChanged(rv.chev, theme.dp(8));
                 rv.box.setMinimumHeight(0);
                 rv.headRow.setMinimumHeight(theme.dp(35));
@@ -480,9 +477,7 @@ public final class ToolStepViewHelper {
         }
 
         rv.stepExpanded = expanded;
-        if (rv.chev.getRotation() != 0f) rv.chev.setRotation(0f);
-        String nextTri = isThink ? (expanded ? "\u25BE" : "\u25B8") : SkinRules.toggleTriGlyph(expanded);
-        if (!nextTri.equals(rv.chev.getText().toString())) rv.chev.setText(nextTri);
+        rv.chevBg.setExpanded(expanded);
         boolean showBody = expanded && (rv.richVisible || rv.outVisible || rv.inpVisible);
         if (rv.bodyBox != null && rv.bodyBox.getVisibility() != (showBody ? View.VISIBLE : View.GONE)) {
             rv.bodyBox.setVisibility(showBody ? View.VISIBLE : View.GONE);

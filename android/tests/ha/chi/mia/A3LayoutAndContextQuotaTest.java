@@ -279,8 +279,8 @@ public final class A3LayoutAndContextQuotaTest {
         check(compactOnly.hasDisplayData(), "compactLine > 0 returns hasDisplayData() == true even when contextTokens == -1");
         check(!compactOnly.hasBarData(), "compactLine-only keeps hasBarData() == false");
         String compactOnlyTxt = NativeContextBarView.formatCombinedBarText(compactOnly, quota);
-        check(compactOnlyTxt.contains("压缩线 400k") && compactOnlyTxt.contains("5 小时 28%"),
-            "compactLine-only combined #ctxbar text shows compact line + quota: " + compactOnlyTxt);
+        check("上下文 0 / 压缩线 400k · 0% · 5 小时 28% · 每周 40%".equals(compactOnlyTxt),
+            "compactLine-only combined #ctxbar text matches Web 0 / 压缩线 400k · 0% + quota: " + compactOnlyTxt);
         ContextUsageState zeroZero = new ContextUsageState(0, 0, 0, false);
         check(!zeroZero.hasDisplayData() && !ContextUsageState.EMPTY.hasDisplayData(),
             "zeroZero and EMPTY stay hasDisplayData() == false");

@@ -1,49 +1,24 @@
 package ha.chi.mia.ui.chat.core;
 
-import android.app.Dialog;
-import android.content.Context;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.view.WindowInsets;
-import android.view.WindowManager;
-import android.widget.EditText;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
-import ha.chi.mia.ui.model.MsgFooterBlock;
-import ha.chi.mia.ui.model.MsgHeaderBlock;
 import ha.chi.mia.ui.model.UiBlock;
-import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemeDialogHelper;
-import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.widgets.ParagraphTextView;
 
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
 /**
- * 144Hz 零冲突双模选字控制器（规格 §2.4.2）：
- * 1. 触控长按：弹出整条消息级半屏原位自由选字浮层（只读无键盘 EditText 原生拖柄选字，严禁在列表调 setTextIsSelectable）；
- * 2. 鼠标 / 触控板 / 手写笔：由 RecyclerView.OnItemTouchListener 驱动跨块选字高亮与一键复制。
+ * 鼠标 / 触控板 / 手写笔跨块拖选控制器（由 RecyclerView.OnItemTouchListener 驱动，严禁在列表调 setTextIsSelectable）。
  */
 public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListener {
     private final RecyclerView recyclerView;
@@ -106,158 +81,6 @@ public final class ChatSelectionOverlay implements RecyclerView.OnItemTouchListe
         selectedTextCache = "";
         adapter.setSelectionRanges(Collections.emptyMap());
         if (onSelectionStateChanged != null) onSelectionStateChanged.run();
-    }
-
-    /** 纯 JVM 可测半屏选字浮层限宽计算：min(screenWidthPx - marginPx, maxWidthPx)。 */
-    public static int computeSheetWidthPx(int screenWidthPx, int marginPx, int maxWidthPx) {
-        return Math.max(1, Math.min(screenWidthPx - marginPx, maxWidthPx));
-    }
-
-    /** 触控长按弹窗：聚合同一 msgId 下全部文本块，提供原位半屏自由拖拽选字与整条复制。 */
-    public void showMessageSelectionSheet(Context ctx, String msgId) {
-        if (ctx == null || msgId == null || msgId.isEmpty()) return;
-        String fullText = collectMessageText(msgId);
-        if (fullText.isEmpty()) return;
-
-        Dialog dialog = new Dialog(ctx, ThemeDialogHelper.resolveNoAnimDialogTheme(ctx, theme.dark));
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-
-        boolean gc = theme.tokens.rules.isHardEdge();
-        LinearLayout sheet = new LinearLayout(ctx);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable sbg = new GradientDrawable();
-        sbg.setColor(theme.tokens.bg2);
-        float r = gc ? 0f : theme.dpF(22f);
-        sbg.setCornerRadii(new float[] { r, r, r, r, 0f, 0f, 0f, 0f });
-        int strokeW = gc ? Math.max(1, Math.round(theme.dpF(1.5f)))
-            : (theme.tokens.hasHairline ? Math.max(1, Math.round(theme.dpF(0.5f))) : 0);
-        sbg.setStroke(strokeW, gc ? theme.fg : theme.tokens.borderSubtle);
-        sheet.setBackground(sbg);
-
-        LinearLayout bar = new LinearLayout(ctx);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(theme.dp(18), theme.dp(14), theme.dp(14), theme.dp(10));
-        sheet.addView(bar, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView title = new TextView(ctx);
-        title.setIncludeFontPadding(false);
-        title.setText(NativeTheme.t("自由选字（长按或拖动选区）"));
-        title.setTextColor(theme.fg);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f * theme.fontScale));
-        title.setTypeface(theme.uiBoldTypeface);
-        bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        boolean isUserMsg = isUserMessage(msgId);
-        // 只读无软键盘 EditText：完整保留系统原位自由选字手柄与复制菜单，绝不触碰 setTextIsSelectable
-        EditText reader = new EditText(ctx);
-        reader.setKeyListener(null);
-        reader.setShowSoftInputOnFocus(false);
-        reader.setCursorVisible(false);
-        reader.setBackground(null);
-        reader.setText(fullText);
-        reader.setTextColor(theme.fg);
-        reader.setTypeface(isUserMsg ? theme.uiTypeface : theme.readTypeface);
-        reader.setTextSize(TypedValue.COMPLEX_UNIT_SP,
-            isUserMsg ? theme.uiSp(theme.bodySp) : theme.readSp(theme.bodySp));
-        reader.setLineSpacing(0f,
-            isUserMsg ? theme.lineSpacingMultiplier : NativeFontLoader.readLineSpacingMultiplier(theme.useSerif));
-        reader.setHighlightColor(theme.selectionBg);
-
-        ImageView selectAllBtn = makeIconPillBtn(ctx, "ic_select", NativeTheme.t("全选"), theme.fgSub, gc);
-        selectAllBtn.setOnClickListener(v -> {
-            reader.requestFocus();
-            reader.selectAll();
-        });
-        bar.addView(selectAllBtn);
-
-        ImageView copyAllBtn = makeIconPillBtn(ctx, "ic_copy", NativeTheme.t("复制全文"), theme.accent, gc);
-        LinearLayout.LayoutParams copyLp = (LinearLayout.LayoutParams) copyAllBtn.getLayoutParams();
-        copyLp.leftMargin = theme.dp(6);
-        copyAllBtn.setOnClickListener(v -> {
-            if (onCopy != null) onCopy.accept(fullText, NativeTheme.t("整条消息"));
-            dialog.dismiss();
-        });
-        bar.addView(copyAllBtn, copyLp);
-
-        ImageView closeBtn = makeIconPillBtn(ctx, "ic_close", NativeTheme.t("关闭"), theme.fgSub, gc);
-        LinearLayout.LayoutParams clp = (LinearLayout.LayoutParams) closeBtn.getLayoutParams();
-        clp.leftMargin = theme.dp(6);
-        closeBtn.setOnClickListener(v -> dialog.dismiss());
-        bar.addView(closeBtn, clp);
-
-        if (theme.tokens.hasHairline) {
-            View sep = new View(ctx);
-            sep.setBackgroundColor(gc ? theme.fg : theme.tokens.borderSubtle);
-            int sepH = gc ? Math.max(1, Math.round(theme.dpF(1.5f))) : Math.max(1, Math.round(theme.dpF(0.5f)));
-            sheet.addView(sep, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, sepH));
-        }
-
-        final int baseH = theme.dp(20);
-        final int baseTop = 0;
-        final int baseBot = theme.dp(16);
-        ScrollView scroll = new ScrollView(ctx);
-        scroll.setClipToPadding(false);
-        scroll.setPadding(baseH, baseTop, baseH, baseBot);
-
-        scroll.addView(reader, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        int halfH = Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.56f);
-        sheet.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, halfH));
-
-        dialog.setContentView(sheet);
-        ThemeDialogHelper.prepareBottomSheetDialog(dialog);
-        ThemeDialogHelper.applyBottomSheetInsets(sheet);
-        ThemeDialogHelper.showZeroAnim(dialog);
-    }
-
-    private boolean isUserMessage(String msgId) {
-        for (UiBlock b : adapter.currentBlocks()) {
-            if (msgId.equals(b.msgId())) return "user".equals(b.role());
-        }
-        return false;
-    }
-
-    private String collectMessageText(String msgId) {
-        List<UiBlock> blocks = adapter.currentBlocks();
-        StringBuilder sb = new StringBuilder();
-        for (UiBlock b : blocks) {
-            if (!msgId.equals(b.msgId())) continue;
-            if (b instanceof MsgHeaderBlock || b instanceof MsgFooterBlock) continue;
-            String piece = SafeBlockBinder.safeFallbackText(b);
-            if (!piece.isEmpty()) {
-                if (sb.length() > 0) sb.append("\n\n");
-                sb.append(piece);
-            }
-        }
-        return sb.toString();
-    }
-
-    private ImageView makeIconPillBtn(Context ctx, String iconName, String desc, int tintColor, boolean gc) {
-        ImageView btn = new ImageView(ctx);
-        int w = theme.dp(40);
-        int h = theme.dp(34);
-        int padH = theme.dp(11);
-        int padV = theme.dp(8);
-        btn.setLayoutParams(new LinearLayout.LayoutParams(w, h));
-        btn.setPadding(padH, padV, padH, padV);
-        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        btn.setContentDescription(desc);
-        btn.setClickable(true);
-        btn.setFocusable(true);
-        btn.setStateListAnimator(null);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(theme.tokens.bg3);
-        bg.setCornerRadius(gc ? 0f : theme.dpF(22f));
-        if (gc) {
-            bg.setStroke(Math.max(1, Math.round(theme.dpF(1.5f))), theme.fg);
-        }
-        btn.setBackground(bg);
-        ThemeIcons.applyTo(btn, iconName, tintColor);
-        return btn;
     }
 
     // ── 鼠标 / 触控板 / 手写笔跨块拖选 ──────────────────────────────────

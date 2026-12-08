@@ -346,11 +346,16 @@ public final class QiusuoChatBlocksTest {
         check("notes.md".equals(NoteBinder.formatUserFilePillLabel("📎 notes.md")),
             "formatUserFilePillLabel preserves plain filename");
 
+        NoteBlock liveCmp = new NoteBlock("live:r1:a1:note:cmp0", "live:r1:a1", "note", "cmp0", "compact", "上下文已压缩：287,901 → ~5,281 tokens");
+        NoteBlock histCmp = new NoteBlock("p0:n3", "p0:n3", "note", "compact", "compact", "上下文已压缩：287,901 → ~5,281 tokens");
+        check(NoteBinder.isInlineRunNote(liveCmp), "live in-message compact note is left-aligned run-note");
+        check(!NoteBinder.isInlineRunNote(histCmp), "standalone history compact note stays centered .note");
+
         String nbSrc = readRepoFile("android/java/ha/chi/mia/ui/chat/blocks/NoteBinder.java");
         check(nbSrc.contains("ComposerTextUtil.basename("), "NoteBinder delegates filename extraction to ComposerTextUtil.basename");
         check(nbSrc.contains("ThemeIcons.applyTo(icon, \"ic_file\""), "NoteBinder applies ic_file icon on user file pill");
-        check(nbSrc.contains("plp.gravity = isUserFile ? Gravity.END : (isIncomplete ? Gravity.START : Gravity.CENTER_HORIZONTAL);"),
-            "NoteBinder switches Gravity between END, START (incomplete), and CENTER_HORIZONTAL on reuse");
+        check(nbSrc.contains("plp.gravity = isUserFile ? Gravity.END : (isInlineRunNote ? Gravity.START : Gravity.CENTER_HORIZONTAL);"),
+            "NoteBinder switches Gravity between END, START (inline run-note/incomplete), and CENTER_HORIZONTAL on reuse");
         check(nbSrc.contains("icon.setVisibility(View.VISIBLE);") && nbSrc.contains("icon.setVisibility(View.GONE);"),
             "NoteBinder resets icon visibility between user file pill and system note");
         check(nbSrc.contains("tv.setSingleLine(true);") && nbSrc.contains("tv.setSingleLine(false);"),
@@ -447,14 +452,14 @@ public final class QiusuoChatBlocksTest {
     private static void testMsgHeaderPermCardLivenessSyncCodeBlockGuards() throws IOException {
         // C1 MsgHeaderBinder
         String mhSrc = readRepoFile("android/java/ha/chi/mia/ui/chat/blocks/MsgHeaderBinder.java");
-        check(mhSrc.contains("int dotColor = theme.accent;"),
-            "MsgHeaderBinder keeps assistant dot permanently theme.accent");
+        check(mhSrc.contains("int dotColor = isSystem ? theme.tokens.rules.purpleColor(theme.tokens, theme.dark) : theme.accent;"),
+            "MsgHeaderBinder uses purple for system dot and keeps assistant dot permanently theme.accent");
         check(!mhSrc.contains("生成中…"),
             "MsgHeaderBinder removes '生成中…' badge text");
-        check(mhSrc.contains("boolean plainDuration = \"assistant\".equals(block.role());")
+        check(mhSrc.contains("boolean plainDuration = \"assistant\".equals(block.role()) || isSystem;")
                 && mhSrc.contains("badge.setBackground(null);")
                 && mhSrc.contains("badge.setText(badgeStr);"),
-            "MsgHeaderBinder displays assistant duration badge as plain right-aligned text");
+            "MsgHeaderBinder displays assistant/system duration badge as plain right-aligned text");
         check(mhSrc.contains("theme.uiBoldTypeface") && mhSrc.contains("theme.uiTypeface"),
             "MsgHeaderBinder uses uiBoldTypeface / uiTypeface");
 
@@ -729,10 +734,27 @@ public final class QiusuoChatBlocksTest {
         check(ha.chi.mia.ui.shell.NativeContextBarView.resolveQuotaWarnLevel(
                 new ha.chi.mia.ui.model.ComposerModels.QuotaBrief("5h 2%", "", 50.0, false, 2.0, 50.0)) == 0
             && ha.chi.mia.ui.shell.NativeContextBarView.resolveQuotaWarnLevel(
-                new ha.chi.mia.ui.model.ComposerModels.QuotaBrief("5h 2%", "", 82.0, true, 2.0, 82.0)) == 1
+                new ha.chi.mia.ui.model.ComposerModels.QuotaBrief("5h 2%", "", 72.0, true, 2.0, 72.0)) == 1
             && ha.chi.mia.ui.shell.NativeContextBarView.resolveQuotaWarnLevel(
-                new ha.chi.mia.ui.model.ComposerModels.QuotaBrief("5h 96%", "", 96.0, true, 96.0, 10.0)) == 2,
-            "NativeContextBarView.resolveQuotaWarnLevel classifies <80 / 80..94 / >=95");
+                new ha.chi.mia.ui.model.ComposerModels.QuotaBrief("5h 3%", "", 93.0, true, 3.0, 93.0)) == 2,
+            "NativeContextBarView.resolveQuotaWarnLevel classifies <70 / 70..89 / >=90 matching Web");
+
+        // Regression: thinking left bar removed, free-selection sheet removed, vector chevron & Web-sized spin ring, system footer hidden
+        String tgHeadSrc = readRepoFile("android/java/ha/chi/mia/ui/widgets/ToolGroupHeadHelper.java");
+        String tgBinderSrc = readRepoFile("android/java/ha/chi/mia/ui/chat/blocks/ToolGroupBinder.java");
+        String selSrc = readRepoFile("android/java/ha/chi/mia/ui/chat/core/ChatSelectionOverlay.java");
+        String footSrc = readRepoFile("android/java/ha/chi/mia/ui/chat/blocks/MsgFooterBinder.java");
+        check(!stepHelperSrc.contains("thinkLineBg") && !tgHeadSrc.contains("thinkLineBg") && !tgBinderSrc.contains("thinkLineBg"),
+            "thinking left vertical bar (thinkLineBg) completely removed");
+        check(!selSrc.contains("showMessageSelectionSheet") && !selSrc.contains("自由选字"),
+            "free-selection bottom sheet removed from ChatSelectionOverlay");
+        check(ha.chi.mia.ui.theme.SpinRingDrawable.RING_OUTER_DP >= 12f,
+            "SpinRingDrawable outer diameter matches Web content-box 9px + 1.6px*2");
+        check(ha.chi.mia.ui.theme.ToggleTriangleDrawable.sideDp(false) > ha.chi.mia.ui.theme.ToggleTriangleDrawable.sideDp(true),
+            "ToggleTriangleDrawable provides consistent vector sizes for tool vs thinking");
+        check(footSrc.contains("boolean isSystem = \"system\".equals(block.role());")
+                && footSrc.contains("boolean canDelete = !block.streaming() && !isSystem;"),
+            "MsgFooterBinder hides delete/bookmark buttons and collapses empty system message footers");
 
         // Regression: CSS fixed line-height, inline-code size compensation, list indent & subtle 1px error card border
         check(Math.abs(RichTextFormatter.inlineCodeRelativeSize(true) - (0.86f / 0.96f)) < 1e-4f

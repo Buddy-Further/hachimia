@@ -14,6 +14,7 @@ import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.ToggleTriangleDrawable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -267,10 +268,7 @@ public final class ToolStepBatchHelper {
             if (rv.box.getBackground() != null) rv.box.setBackground(null);
             rv.headRow.setBackground(rv.bg);
             rv.headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
-            rv.chev.setTextColor(theme.tokens.fg3Decor);
-            rv.chev.setTypeface(theme.uiTypeface);
-            rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
-            rv.chev.setIncludeFontPadding(false);
+            rv.chevBg.configure(theme.tokens.fg3Decor, theme.dpF(ToggleTriangleDrawable.sideDp(false)));
             ToolStepViewHelper.setMarginEndIfChanged(rv.chev, theme.dp(8));
             rv.head.setTypeface(theme.uiTypeface);
             rv.head.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
@@ -278,9 +276,7 @@ public final class ToolStepBatchHelper {
             rv.head.setEllipsize(TextUtils.TruncateAt.END);
         }
         rv.lastIsThinkInit = false;
-        if (rv.chev.getRotation() != 0f) rv.chev.setRotation(0f);
-        String nextTri = SkinRules.toggleTriGlyph(expanded);
-        if (!nextTri.equals(rv.chev.getText().toString())) rv.chev.setText(nextTri);
+        rv.chevBg.setExpanded(expanded);
 
         if (rv.icon.getVisibility() != View.VISIBLE) rv.icon.setVisibility(View.VISIBLE);
         String iconName = batchIconName(batch);
@@ -319,8 +315,7 @@ public final class ToolStepBatchHelper {
             boolean next = !rv.stepExpanded;
             rv.stepExpanded = next;
             if (expandState != null) expandState.setExpanded(batch.key(), next);
-            if (rv.chev.getRotation() != 0f) rv.chev.setRotation(0f);
-            rv.chev.setText(SkinRules.toggleTriGlyph(next));
+            rv.chevBg.setExpanded(next);
             bindBatchChildren(ctx, rv, batch, theme, cwd, next, expandState, onStepLongClick, onLinkClick);
         });
         rv.headRow.setOnLongClickListener(null);
@@ -390,8 +385,7 @@ public final class ToolStepBatchHelper {
                     ToolStepContentFormatter.bindExpandedBody(crv, step, theme, step.isThinking(), false);
                     crv.bodyBound = true;
                 }
-                crv.chev.setRotation(0f);
-                crv.chev.setText(SkinRules.toggleTriGlyph(next));
+                crv.chevBg.setExpanded(next);
                 boolean hasBody = crv.richVisible || crv.outVisible || crv.inpVisible;
                 if (crv.bodyBox != null) crv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
                 if (crv.bodyTopDivider != null) {

@@ -28,7 +28,7 @@ import java.util.function.Supplier;
  */
 public final class NativeContextBarView extends View {
     private static final double MIN_TEXT_CONTRAST = 4.5;
-    private static final float TRACK_DP = 2.5f;
+    private static final float TRACK_DP = 2f;
 
     private NativeTheme theme;
     private ContextUsageState lastUsage = ContextUsageState.EMPTY;
@@ -51,6 +51,7 @@ public final class NativeContextBarView extends View {
     private int cachedQuotaStart = -1;
     private String quotaSuffixText = "";
     private int quotaWarnLevel;
+    private int cachedWarnLevel = -1;
     private ContextUsageState.Level lastLevel = ContextUsageState.Level.NORMAL;
     private boolean lastLiveStreaming;
     private String lastSkin = "";
@@ -228,7 +229,7 @@ public final class NativeContextBarView extends View {
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int w = MeasureSpec.getSize(widthMeasureSpec);
-        int h = getVisibility() == GONE ? 0 : theme.dp(16);
+        int h = getVisibility() == GONE ? 0 : theme.dp(18);
         setMeasuredDimension(resolveSize(w, widthMeasureSpec), resolveSize(h, heightMeasureSpec));
     }
 
@@ -278,17 +279,24 @@ public final class NativeContextBarView extends View {
         if (!combinedText.isEmpty() && trackTop > 0) {
             int padH = theme.dp(12);
             float availW = Math.max(0f, w - insetLeft - insetRight - padH * 2f);
-            if (availW != cachedEllipAvailW || !combinedText.equals(cachedEllipSrc)) {
+            boolean hotBold = lastLevel == ContextUsageState.Level.NORMAL && quotaWarnLevel >= 2;
+            int measureKey = hotBold ? 2 : (quotaWarnLevel > 0 ? 1 : 0);
+            if (availW != cachedEllipAvailW || !combinedText.equals(cachedEllipSrc) || cachedWarnLevel != measureKey) {
                 cachedEllipAvailW = availW;
                 cachedEllipSrc = combinedText;
+                cachedWarnLevel = measureKey;
+                textPaint.setTypeface(theme.uiTypeface);
                 cachedDrawStr = availW > 0f
                     ? TextUtils.ellipsize(combinedText, textPaint, availW, TextUtils.TruncateAt.END).toString()
                     : "";
                 cachedQuotaStart = (!quotaSuffixText.isEmpty() && cachedDrawStr.endsWith(quotaSuffixText))
                     ? (cachedDrawStr.length() - quotaSuffixText.length()) : -1;
                 if (cachedQuotaStart >= 0) {
-                    cachedDrawFullW = textPaint.measureText(cachedDrawStr);
                     cachedDrawPrefixW = cachedQuotaStart > 0 ? textPaint.measureText(cachedDrawStr, 0, cachedQuotaStart) : 0f;
+                    if (hotBold) textPaint.setTypeface(theme.uiBoldTypeface);
+                    float suffixW = textPaint.measureText(cachedDrawStr, cachedQuotaStart, cachedDrawStr.length());
+                    if (hotBold) textPaint.setTypeface(theme.uiTypeface);
+                    cachedDrawFullW = cachedDrawPrefixW + suffixW;
                 }
             }
             if (!cachedDrawStr.isEmpty()) {
@@ -304,10 +312,10 @@ public final class NativeContextBarView extends View {
                         canvas.drawText(cachedDrawStr, 0, cachedQuotaStart, leftX, baselineY, textPaint);
                     }
                     textPaint.setColor(quotaWarnInk(theme.tokens, theme.fg, quotaWarnLevel));
-                    if (quotaWarnLevel >= 2) textPaint.setFakeBoldText(true);
+                    if (hotBold) textPaint.setTypeface(theme.uiBoldTypeface);
                     canvas.drawText(cachedDrawStr, cachedQuotaStart, cachedDrawStr.length(),
                         leftX + cachedDrawPrefixW, baselineY, textPaint);
-                    textPaint.setFakeBoldText(false);
+                    if (hotBold) textPaint.setTypeface(theme.uiTypeface);
                     textPaint.setTextAlign(Paint.Align.CENTER);
                 } else {
                     canvas.drawText(cachedDrawStr, 0, cachedDrawStr.length(), cx, baselineY, textPaint);
@@ -346,9 +354,9 @@ public final class NativeContextBarView extends View {
             } else if (u.hasDisplayData()) {
                 int line = u.effectiveCompactLine();
                 if (line > 0) {
-                    ctxPart = NativeTheme.f("上下文 {0} · 压缩线 {1}", "—", formatCompactTokens(line));
+                    ctxPart = NativeTheme.f("上下文 {0} / 压缩线 {1} · {2}%", "0", formatCompactTokens(line), 0);
                 } else if (u.contextWindow() > 0) {
-                    ctxPart = NativeTheme.t("上下文") + " — / " + formatCompactTokens(u.contextWindow());
+                    ctxPart = NativeTheme.t("上下文") + " 0 / " + formatCompactTokens(u.contextWindow()) + " · 0%";
                 }
             }
         }
@@ -378,8 +386,8 @@ public final class NativeContextBarView extends View {
     public static int resolveQuotaWarnLevel(ComposerModels.QuotaBrief quota) {
         if (quota == null || !quota.hasData()) return 0;
         double mx = Math.max(quota.fiveHourPct(), quota.sevenDayPct());
-        if (mx >= 95.0) return 2;
-        if (mx >= 80.0) return 1;
+        if (mx >= 90.0) return 2;
+        if (mx >= 70.0) return 1;
         return 0;
     }
 

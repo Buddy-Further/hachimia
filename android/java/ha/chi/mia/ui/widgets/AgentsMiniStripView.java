@@ -15,6 +15,7 @@ import android.widget.TextView;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.ToggleTriangleDrawable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -32,8 +33,9 @@ public final class AgentsMiniStripView extends LinearLayout {
     private final Context ctx;
     private NativeTheme theme;
     private final GradientDrawable bg = new GradientDrawable();
+    private final ToggleTriangleDrawable chevBg = new ToggleTriangleDrawable();
     private final LinearLayout headRow;
-    private final TextView chevView;
+    private final View chevView;
     private final TextView headView;
     private final LinearLayout statusBox;
     private final View divider;
@@ -78,13 +80,10 @@ public final class AgentsMiniStripView extends LinearLayout {
         headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
         addView(headRow, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        chevView = new TextView(ctx);
-        chevView.setText(SkinRules.toggleTriGlyph(false));
-        chevView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
-        chevView.setTypeface(theme.uiTypeface);
-        chevView.setIncludeFontPadding(false);
-        chevView.setGravity(Gravity.CENTER_VERTICAL);
-        LayoutParams clp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chevView = new View(ctx);
+        chevView.setBackground(chevBg);
+        int chevSz = theme.dp(ToggleTriangleDrawable.BOX_DP);
+        LayoutParams clp = new LayoutParams(chevSz, chevSz);
         clp.setMarginEnd(theme.dp(8));
         headRow.addView(chevView, clp);
 
@@ -200,9 +199,7 @@ public final class AgentsMiniStripView extends LinearLayout {
 
         headRow.setMinimumHeight(theme.dp(35));
         headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
-        chevView.setTextColor(theme.tokens.fg3Decor);
-        chevView.setTypeface(theme.uiTypeface);
-        chevView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+        chevBg.configure(theme.tokens.fg3Decor, theme.dpF(ToggleTriangleDrawable.sideDp(false)));
         headView.setTextColor(theme.fg);
         headView.setTypeface(theme.uiBoldTypeface);
         headView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
@@ -291,8 +288,7 @@ public final class AgentsMiniStripView extends LinearLayout {
 
     private void setExpanded(boolean nextExpanded) {
         this.expanded = nextExpanded;
-        chevView.setRotation(0f);
-        chevView.setText(SkinRules.toggleTriGlyph(nextExpanded));
+        chevBg.setExpanded(nextExpanded);
         int vis = nextExpanded ? VISIBLE : GONE;
         if (divider.getVisibility() != vis) divider.setVisibility(vis);
         if (bodyBox.getVisibility() != vis) bodyBox.setVisibility(vis);

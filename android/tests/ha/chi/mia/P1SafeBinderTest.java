@@ -4,7 +4,6 @@ import ha.chi.mia.ui.chat.blocks.ParagraphBinder;
 import ha.chi.mia.ui.chat.core.ChatAdapter;
 import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
 import ha.chi.mia.ui.chat.core.ChatPaginationController;
-import ha.chi.mia.ui.chat.core.ChatSelectionOverlay;
 import ha.chi.mia.ui.chat.core.SafeBlockBinder;
 import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.UnknownBlock;
@@ -93,10 +92,7 @@ public final class P1SafeBinderTest {
         int[] lbZero = ChatLightboxDialog.computeLightboxTopBarPadding(48, 48, 36, -5, -10, 0);
         check(lbZero[0] == 48 && lbZero[1] == 48 && lbZero[2] == 48 && lbZero[3] == 36, "lightbox negative insets clamped");
 
-        // 10. M2 纯静态契约：ChatSelectionOverlay 横屏限宽
-        check(ChatSelectionOverlay.computeSheetWidthPx(3408, 96, 2160) == 2160, "tablet 3408px capped at 720dp");
-        check(ChatSelectionOverlay.computeSheetWidthPx(1080, 96, 2160) == 984, "phone 1080px minus 32dp margin");
-        check(ChatSelectionOverlay.computeSheetWidthPx(50, 96, 2160) == 1, "tiny width clamped to 1");
+        // 10. 自由选字长按浮层已移除，ChatSelectionOverlay 仅保留鼠/笔跨块拖选
 
         // 11. M2 纯静态契约：ChatAdapter 64ms 延迟清屏条件
         check(ChatAdapter.shouldDeferInitialClear(true, true, true), "defer only when loadingInitial+empty+hasExisting");

@@ -378,8 +378,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     }
 
     @Override public void onLongPressMessage(String msgId) {
-        if (controller.store().getState().loadingInitial()) return;
-        layoutHelper.showMessageSelectionSheet(act, msgId);
+        // 长按自由选字浮层已移除，后续重新设计交互
     }
     @Override public boolean isToolGroupExpanded(String blockId) { return controller.isToolExpanded(blockId); }
     @Override public boolean isCodeExpanded(String blockId) { return foldState.isCodeExpanded(blockId); }
