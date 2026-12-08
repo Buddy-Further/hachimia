@@ -11,6 +11,7 @@ import ha.chi.mia.ui.model.ToolDocument;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.web.BrowserToolPanel;
 import ha.chi.mia.ui.web.DocumentToolPanel;
+import ha.chi.mia.ui.web.NativeReferencePane;
 import ha.chi.mia.ui.web.PdfToolboxPanel;
 import ha.chi.mia.ui.web.ToolAdminPanel;
 import ha.chi.mia.ui.web.ToolPanel;
@@ -93,6 +94,8 @@ final class NativeWorkspaceTools {
         show(() -> new BrowserToolPanel(act, theme, null, this::close, null, append, url));
     }
 
+    void reference(boolean changelog) { show(() -> new NativeReferencePane(act, theme, changelog, this::close)); }
+
     void admin(ToolAdminPanel.Section section) {
         var append = draft();
         String workspace = state.get().cwd();
@@ -123,7 +126,9 @@ final class NativeWorkspaceTools {
         option(options, actions, "登录与密钥", () -> admin(ToolAdminPanel.Section.ACCOUNTS));
         option(options, actions, "压缩包", () -> admin(ToolAdminPanel.Section.ARCHIVES));
         option(options, actions, "编辑代码", () -> admin(ToolAdminPanel.Section.CODE));
-        option(options, actions, "帮助", () -> admin(ToolAdminPanel.Section.HELP));
+        option(options, actions, "帮助", () -> reference(false));
+        option(options, actions, "更新日志", () -> reference(true));
+        option(options, actions, "帮助与诊断", () -> admin(ToolAdminPanel.Section.HELP));
         new android.app.AlertDialog.Builder(act).setTitle(NativeTheme.t("工具"))
             .setItems(options.toArray(new String[0]), (dialog, which) -> actions.get(which).run()).show();
     }

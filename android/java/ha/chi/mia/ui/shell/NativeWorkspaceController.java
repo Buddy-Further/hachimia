@@ -17,13 +17,16 @@ import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.LiveStatusModels;
+import ha.chi.mia.ui.model.NativeProviderSettingsValues.Providers;
 import ha.chi.mia.ui.model.NativeStreamEvent;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.net.NativeActionClient;
+import ha.chi.mia.ui.net.NativeProviderSettingsClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.web.ToolAdminPanel.Section;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
@@ -50,11 +53,14 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     private final NativeWorkspaceActions actions;
     private final NativeSessionMetaSync metaSync;
     private final NativeWorkspaceComposerRouter composerRouter;
+    private final NativeProviderSettingsClient accountClient;
+    private final NativeSettingsWrites settingsWrites;
 
     private volatile boolean destroyed;
     private LiveStatusModels.LiveSnapshot snapshot = LiveStatusModels.LiveSnapshot.EMPTY;
     private List<LiveStatusModels.TaskItem> currentTasks = List.of();
-    private List<ComposerModels.ProviderBrief> cachedProviders = List.of();
+    private Providers accountProviders;
+    private long accountRead;
     private long lastObservedGen = -1L;
     private long lastObservedDurMs = -1L;
     private int lastObservedOutTok = -1;
@@ -66,7 +72,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         NativeChatView chatView,
         ComposerView composer,
         Runnable onCloseDrawerIfOverlay,
-        Consumer<Section> tools
+        NativeWorkspaceTools tools
     ) {
         this.act = act;
         this.drawer = drawer;
@@ -75,17 +81,20 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         this.onCloseDrawerIfOverlay = onCloseDrawerIfOverlay;
         this.drawerCtrl = new NativeDrawerController(act, ui, io, drawer, chatView, this);
         this.metaSync = new NativeSessionMetaSync(act, ui, io, chatView, composer, this);
+        this.accountClient = tools == null ? null : new NativeProviderSettingsClient(act);
+        this.settingsWrites = new NativeSettingsWrites(io, ui::post, this::onSharedSettingsChanged);
+        Runnable openUsage = tools == null ? metaSync::onOpenUsageDetail : () -> tools.admin(Section.USAGE);
         this.drawerProxy = DrawerCallbacks.withNavHandlers(drawerCtrl,
-            tools == null ? () -> toast(NativeTheme.t("项目") + " · 请在网页视图或工作区查看") : () -> tools.accept(Section.PROJECTS),
-            tools == null ? () -> toast(NativeTheme.t("定时任务") + " · 请在网页视图管理") : () -> tools.accept(Section.SCHEDULE),
-            tools == null ? () -> toast(NativeTheme.t("扩展") + " · 请在网页视图管理") : () -> tools.accept(Section.EXTENSIONS),
+            tools == null ? () -> toast(NativeTheme.t("项目") + " · 请在网页视图或工作区查看") : () -> tools.admin(Section.PROJECTS),
+            tools == null ? () -> toast(NativeTheme.t("定时任务") + " · 请在网页视图管理") : () -> tools.admin(Section.SCHEDULE),
+            tools == null ? () -> toast(NativeTheme.t("扩展") + " · 请在网页视图管理") : () -> tools.admin(Section.EXTENSIONS),
             this::onOpenCapabilities,
-            tools == null ? metaSync::onOpenQuotaHint : () -> tools.accept(Section.USAGE),
-            tools == null ? () -> toast(NativeTheme.t("帮助") + " · 请在网页视图查看") : () -> tools.accept(Section.HELP),
-            tools == null ? () -> toast(NativeTheme.t("更新日志") + " · 请在网页视图查看") : () -> tools.accept(Section.HELP),
+            tools == null ? metaSync::onOpenQuotaHint : openUsage,
+            tools == null ? () -> toast(NativeTheme.t("帮助") + " · 请在网页视图查看") : () -> tools.reference(false),
+            tools == null ? () -> toast(NativeTheme.t("更新日志") + " · 请在网页视图查看") : () -> tools.reference(true),
             () -> toast(NativeTheme.t("自定常驻项…") + " · 请在网页视图管理"));
         this.actions = new NativeWorkspaceActions(act, ui, io, chatView, composer, drawerCtrl::onLoadBookmarks);
-        chatView.setQuotaCallbacks(() -> metaSync.refreshPermModeAndQuota(true), metaSync::onOpenUsageDetail);
+        chatView.setQuotaCallbacks(() -> metaSync.refreshQuota(true), openUsage);
         this.composerRouter = new NativeWorkspaceComposerRouter(
             act, ui, io, chatView, composer, drawerCtrl, metaSync, createRouterHost());
         chatView.controller().setGlobalListener(this);
@@ -106,8 +115,25 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
 
     DrawerCallbacks drawerCallbacks() { return drawerProxy; }
     ComposerModels.QuotaBrief quotaBrief() { return metaSync.quotaBrief(); }
-    void boot() { drawerCtrl.onRefreshSessions(); metaSync.refreshPermModeAndQuota(); metaSync.refreshSessionModel(); refreshAccountProviders(); }
-    void onHostResume() { if (!destroyed) { drawerCtrl.onRefreshSessions(); metaSync.refreshQuotaOnResume(); } }
+    NativeSettingsWrites settingsWrites() { return settingsWrites; }
+    void boot() {
+        drawerCtrl.onRefreshSessions();
+        metaSync.refreshPermModeAndQuota();
+        metaSync.refreshSessionModel();
+        refreshAccountProviders();
+    }
+    void onHostResume() {
+        if (destroyed) return;
+        drawerCtrl.onRefreshSessions();
+        metaSync.refreshQuotaOnResume();
+        refreshAccountProviders();
+    }
+    private void onSharedSettingsChanged(NativeSettingsWrites.Scope scope) {
+        if (destroyed) return;
+        // Settings do not change permissions. Refresh models and any relevant quota, not the global mode chip.
+        if (scope == NativeSettingsWrites.Scope.PROVIDER) refreshAccountProviders();
+        metaSync.refreshSessionModel(true);
+    }
     boolean onActivityResult(int req, int res, Intent data) { return actions.onActivityResult(req, res, data); }
 
     void onBlockActionFromShell(String action, String blockId, String payload) {
@@ -127,6 +153,8 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
 
     void destroy() {
         destroyed = true;
+        settingsWrites.close();
+        if (accountClient != null) accountClient.close();
         metaSync.destroy();
         NativeDetailDialogs.dismissQuotaPopover();
         ui.removeCallbacksAndMessages(null);
@@ -135,6 +163,10 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
 
     @Override public String currentSessionId() { return chatView.controller().store().getState().sessionId(); }
     @Override public boolean isDestroyed() { return destroyed; }
+    @Override public void applyGlobalPermissionMode(String mode) {
+        var run = activeRunForCurrent();
+        if (run == null || run.permMode().isEmpty()) composer.updatePermMode(mode);
+    }
     @Override public void onWorkspaceDirDetected(String ws) { composer.setWorkspaceDir(ws); }
     @Override public boolean isSessionRunning(String sessionId) {
         if (sessionId == null || sessionId.isEmpty()) return false;
@@ -205,7 +237,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         );
         chatView.controller().updateLiveRunBg(run, bgTasks);
         drawer.setLiveSnapshot(snapshot);
-        syncDrawerAccountInfo();
+        if (accountProviders == null) syncDrawerAccountInfo();
         if (run != null && !run.permMode().isEmpty()) composer.updatePermMode(run.permMode());
     }
 
@@ -214,12 +246,14 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         if (destroyed || ev == null) return;
         if (ev instanceof NativeStreamEvent.Hello h) {
             snapshot = h.snapshot();
+            refreshAccountProviders();
             tryAdoptFromSnapshot();
             syncStripsAndDrawer();
             chatView.refreshInteractiveBlocks();
         } else if (ev instanceof NativeStreamEvent.StateSnapshot ss) {
             LiveStatusModels.LiveSnapshot prev = snapshot;
             snapshot = ss.snapshot();
+            if (!prev.provider().equals(snapshot.provider())) refreshAccountProviders();
             tryAdoptFromSnapshot();
             String sid = currentSessionId();
             String tracked = chatView.controller().trackedRunId();
@@ -239,10 +273,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         } else if (ev instanceof NativeStreamEvent.PermModeChanged pm) {
             composer.updatePermMode(pm.mode());
         } else if (ev instanceof NativeStreamEvent.SessionModelChanged sm) {
-            if (sm.sessionId().equals(currentSessionId())) {
-                metaSync.refreshSessionModel();
-                refreshAccountProviders();
-            }
+            if (sm.sessionId().equals(currentSessionId())) metaSync.refreshSessionModel(true);
         } else if (ev instanceof NativeStreamEvent.SessionMeta || ev instanceof NativeStreamEvent.SessionsChanged) {
             drawerCtrl.onRefreshSessions();
         } else if (ev instanceof NativeStreamEvent.QuotaSignal || ev instanceof NativeStreamEvent.BillingSignal) {
@@ -297,7 +328,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     @Override public void onInterruptedDismiss(String id) { io.execute(() -> NativeActionClient.dismissInterrupted(act, id)); }
     @Override public void onChangePermMode(String mode) { composerRouter.onChangePermMode(mode); }
     @Override public void onLoadModelsCatalog(String browseProvider, Consumer<ComposerModels.ModelsCatalog> onLoaded) { composerRouter.onLoadModelsCatalog(browseProvider, onLoaded); }
-    @Override public void onSelectSessionModel(String provider, String model, String effort, boolean reset) { metaSync.onSelectSessionModel(provider, model, effort, reset); ui.postDelayed(this::syncDrawerAccountInfo, 300L); }
+    @Override public void onSelectSessionModel(String provider, String model, String effort, boolean reset) { metaSync.onSelectSessionModel(provider, model, effort, reset); }
     @Override public void onQuerySlashCommands(Consumer<List<ComposerModels.SlashCommandItem>> onLoaded) { composerRouter.onQuerySlashCommands(onLoaded); }
     @Override public void onQueryFiles(String dir, String query, Consumer<ComposerCodec.FilesPage> onLoaded) { composerRouter.onQueryFiles(dir, query, onLoaded); }
     @Override public void onOpenQuotaHint() { metaSync.onOpenQuotaHint(); }
@@ -328,37 +359,33 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
             @Override public void onSwitchToNewChat() { NativeWorkspaceController.this.onSwitchToNewChat(); }
             @Override public void tryAdoptFromSnapshot() { NativeWorkspaceController.this.tryAdoptFromSnapshot(); }
             @Override public void syncStripsAndDrawer() { NativeWorkspaceController.this.syncStripsAndDrawer(); }
-            @Override public void onProvidersLoaded(List<ComposerModels.ProviderBrief> p) { cachedProviders = p; }
-            @Override public void syncDrawerAccountInfo() { NativeWorkspaceController.this.syncDrawerAccountInfo(); }
             @Override public void toast(String msg) { NativeWorkspaceController.this.toast(msg); }
         };
     }
 
     private void refreshAccountProviders() {
-        final String sid = currentSessionId();
+        if (accountClient == null) return;
+        long ticket = ++accountRead;
         io.execute(() -> {
-            ComposerModels.ModelsCatalog cat = NativeActionClient.fetchModelsCatalog(act, sid, null);
-            if (destroyed || cat == null || cat.providers().isEmpty()) return;
+            Providers loaded;
+            try { loaded = accountClient.readProviders(); }
+            catch (IOException unavailable) { return; }
             ui.post(() -> {
-                if (destroyed) return;
-                cachedProviders = cat.providers();
+                if (destroyed || ticket != accountRead) return;
+                accountProviders = loaded;
                 syncDrawerAccountInfo();
             });
         });
     }
 
     private void syncDrawerAccountInfo() {
-        String pid = metaSync.modelInfo().provider();
-        if (pid.isEmpty()) pid = snapshot.provider();
-        if (pid.isEmpty()) return;
-        boolean zh = NativeHostBridge.lang().startsWith("zh");
-        String label = pid;
-        for (ComposerModels.ProviderBrief p : cachedProviders) {
-            if (pid.equals(p.id())) {
-                String picked = (!zh && !p.labelEn().isEmpty()) ? p.labelEn() : p.label();
-                if (!picked.isEmpty()) label = picked;
-                break;
-            }
+        // The drawer shows the gateway account, not a model pinned only to the open session.
+        String id = accountProviders == null ? snapshot.provider() : accountProviders.active();
+        if (id.isEmpty()) return;
+        var provider = accountProviders == null ? null : accountProviders.find(id);
+        String label = provider == null ? id : provider.label();
+        if (provider != null && !NativeHostBridge.lang().startsWith("zh") && !provider.labelEn().isEmpty()) {
+            label = provider.labelEn();
         }
         drawer.setAccountInfo(label);
     }

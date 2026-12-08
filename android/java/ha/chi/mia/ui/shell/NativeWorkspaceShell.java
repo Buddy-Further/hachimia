@@ -47,6 +47,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private final SessionDrawerView drawerView;
     private final WorkspaceFilesController files;
     private final NativeWorkspaceTools tools;
+    private final NativeSettingsEntry settings;
     private final NativeWorkspaceController controller;
     private final Runnable unsubscribeFolder;
 
@@ -108,8 +109,9 @@ public final class NativeWorkspaceShell extends FrameLayout {
             chatView.setToolMenuAction(tools::menu);
         } else tools = null;
 
-        controller = new NativeWorkspaceController(act, drawerView, chatView, composerView, this::closeOverlayDrawer,
-            tools == null ? null : tools::admin);
+        controller = new NativeWorkspaceController(act, drawerView, chatView, composerView, this::closeOverlayDrawer, tools);
+        settings = tools == null ? null : new NativeSettingsEntry(act, chatView, controller, tools, this::prepareSettings);
+        if (settings != null) drawerView.setAccountActions(settings.actions());
         ctrlRef[0] = controller;
 
         applyShellTheme(theme);
@@ -276,6 +278,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
 
     public void destroy() {
         destroyed = true;
+        if (settings != null) settings.destroy();
         removeCallbacks(deferredOverlayBlur);
         unsubscribeFolder.run();
         if (terminal != null) terminal.destroy();
@@ -292,6 +295,12 @@ public final class NativeWorkspaceShell extends FrameLayout {
 
     private boolean terminalOpen() { return terminal != null && terminal.isOpen(); }
     private boolean toolOpen() { return tools != null && tools.current() != null; }
+
+    private void prepareSettings() {
+        NativeDetailDialogs.dismissQuotaPopover();
+        composerView.dismissOverlaysIfOpen();
+        hideKeyboard();
+    }
 
     private void prepareTool() {
         if (terminalOpen()) terminal.hide(false);
@@ -358,6 +367,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
 
     private void closeOverlayDrawer() {
         if (!overlayDrawerOpen) return;
+        drawerView.dismissAccountActions();
         overlayDrawerOpen = false;
         syncDrawerPlacement();
     }

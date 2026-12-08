@@ -30,8 +30,6 @@ final class NativeWorkspaceComposerRouter {
         void onSwitchToNewChat();
         void tryAdoptFromSnapshot();
         void syncStripsAndDrawer();
-        void onProvidersLoaded(List<ComposerModels.ProviderBrief> providers);
-        void syncDrawerAccountInfo();
         void toast(String msg);
     }
 
@@ -147,10 +145,7 @@ final class NativeWorkspaceComposerRouter {
     }
 
     void onLoadModelsCatalog(String browseProvider, Consumer<ComposerModels.ModelsCatalog> onLoaded) {
-        metaSync.onLoadModelsCatalog(browseProvider, cat -> {
-            if (cat != null && !cat.providers().isEmpty()) { host.onProvidersLoaded(cat.providers()); host.syncDrawerAccountInfo(); }
-            if (onLoaded != null) onLoaded.accept(cat);
-        });
+        metaSync.onLoadModelsCatalog(browseProvider, onLoaded);
     }
 
     void onQuerySlashCommands(Consumer<List<ComposerModels.SlashCommandItem>> onLoaded) {

@@ -50,6 +50,8 @@ final class NativeWorkspaceDrawerHost {
     }
 
     void syncDrawerPlacement(SessionDrawerView drawer, boolean docked, boolean overlay) {
+        // GONE does not detach the view; a separate popup window would otherwise outlive its anchor.
+        if ((!docked && !overlay) || !drawer.isShown()) drawer.dismissAccountActions();
         if (docked) syncParent(drawer, dockedDrawerSlot);
         else if (overlay) syncParent(drawer, overlayDrawerSlot);
         if (overlayShown == overlay) return;

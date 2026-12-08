@@ -362,7 +362,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     private void onOpenSessionInfo() { NativeDetailDialogs.showSessionInfoDialog(act, theme, controller.store().getState()); }
     public void openThemeDialog() { NativeThemeDialog.show(act, theme, this::applySelectedTheme); }
 
-    private void applySelectedTheme(NativeTheme next) {
+    void applySelectedTheme(NativeTheme next) {
         if (next == null) return;
         theme = next;
         RichTextFormatter.warmMetricsFromTheme(act, theme);

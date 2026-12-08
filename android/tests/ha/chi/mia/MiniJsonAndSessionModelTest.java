@@ -1,6 +1,7 @@
 package ha.chi.mia;
 
 import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.model.NativeSettingsStatus;
 import ha.chi.mia.ui.model.SessionSummary;
 
 import java.util.List;
@@ -77,7 +78,35 @@ public final class MiniJsonAndSessionModelTest {
         String repoRoot = System.getProperty("repo.root", "");
         check("repo.root property passed", !repoRoot.isEmpty());
 
+        settingsSummaries();
         if (fail > 0) System.exit(1);
         System.out.println("PASS MiniJsonAndSessionModelTest");
+    }
+
+    private static void settingsSummaries() {
+        eq("unavailable privilege is not permission denied", NativeSettingsStatus.privilege(Map.of()).get(0).subtitle(), "状态未知");
+        eq("known privilege state", NativeSettingsStatus.privilege(Map.of("state", "no_permission")).get(0).subtitle(), "未授权");
+        eq("system suppresses preferred notification", NativeSettingsStatus.notifications(Map.of(
+            "ok", true, "system", false, "done", true)).get(1).subtitle(), "系统已关闭");
+        eq("unsupported device does not imply off", NativeSettingsStatus.device(Map.of("ok", false)).get(0).subtitle(), "状态未知");
+        eq("no fresh facts is not 0 passed / 0 failed", NativeSettingsStatus.diagnostics(Map.of("supported", true)).size(), 1);
+        eq("diagnostics use only aggregate counts", NativeSettingsStatus.diagnostics(Map.of(
+            "supported", true, "at", 42L, "pass", 7L, "fail", List.of("sensitive from diagnostic log"))).get(1).value(), "7 / 1");
+        var energy = NativeSettingsStatus.energy(Map.of("ok", true, "view", "day", "native", true,
+            "bars", List.of(Map.of("c", 1000), Map.of("c", 0, "s", 42)), "battery", Map.of("level", 80)));
+        // Today only, using true zero for a measured zero; a missing sample does not become zero.
+        eq("latest day, not total", energy.get(0).value(), java.text.NumberFormat.getNumberInstance().format(0) + " s");
+        eq("missing energy field not fabricated", energy.stream().noneMatch(row -> "整机掉电".equals(row.title())), true);
+        eq("current battery sample", energy.get(2).value(), java.text.NumberFormat.getNumberInstance().format(80) + "%");
+        var updates = NativeSettingsStatus.updates(Map.of("ok", true, "items", List.of(
+            Map.of("id", "fake", "state", "ready"),
+            Map.of("id", "app", "state", "available", "current", "v0.2.14", "latest", "0.2.15", "message", "ignore upstream message"),
+            Map.of("id", "claude", "state", "unknown", "current", "https://example.invalid/untrusted"))));
+        eq("only known update ids", updates.size(), 2);
+        eq("current and latest versions", updates.get(0).value(), "v0.2.14 → 0.2.15");
+        eq("non-version text cannot leak", updates.get(1).value(), "");
+        var upToDate = NativeSettingsStatus.updates(Map.of("ok", true, "items", List.of(
+            Map.of("id", "app", "state", "uptodate", "current", "0.2.15", "latest", "0.2.14"))));
+        eq("up-to-date package does not suggest a downgrade", upToDate.get(0).value(), "0.2.15");
     }
 }

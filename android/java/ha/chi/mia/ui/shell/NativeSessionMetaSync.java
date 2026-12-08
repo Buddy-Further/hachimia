@@ -28,6 +28,7 @@ final class NativeSessionMetaSync {
     interface Host {
         boolean isDestroyed();
         String currentSessionId();
+        void applyGlobalPermissionMode(String mode);
     }
 
     private final Activity act;
@@ -45,7 +46,7 @@ final class NativeSessionMetaSync {
     private ComposerModels.QuotaBrief quotaBrief = ComposerModels.QuotaBrief.EMPTY;
     private Map<String, Object> pendingNewPin;
     private String lastModelSyncSid;
-    private long lastModelSyncGen = -1L;
+    private long lastModelSyncGen = -1L, modelRead, quotaRead;
     private String lastModel = "";
     private String lastLoginBody = "";
     private int quotaRetryAttempt;
@@ -68,10 +69,10 @@ final class NativeSessionMetaSync {
         this.composer = composer;
         this.host = host;
         this.quotaRetryTask = () -> {
-            if (!this.host.isDestroyed()) fetchQuotaAsync(true, false);
+            if (!this.host.isDestroyed()) fetchQuotaAsync(false);
         };
         this.quotaDebounceTask = () -> {
-            if (!this.host.isDestroyed()) fetchQuotaAsync(true, false);
+            if (!this.host.isDestroyed()) fetchQuotaAsync(false);
         };
     }
 
@@ -123,7 +124,8 @@ final class NativeSessionMetaSync {
         }
         lastModelSyncSid = sid;
         lastModelSyncGen = capturedGen;
-        final Map<String, Object> pin = pendingNewPin;
+        final long ticket = ++modelRead;
+        final Map<String, Object> pin = sid.isEmpty() ? pendingNewPin : null;
         final String pProv = pin != null && pin.get("provider") instanceof String s ? s : null;
         final String pMod = pin != null && pin.get("model") instanceof String s ? s : null;
         final String pEff = pin != null && pin.get("effort") instanceof String s ? s : null;
@@ -131,12 +133,15 @@ final class NativeSessionMetaSync {
             ComposerModels.SessionModelInfo info = NativeActionClient.fetchSessionModel(act, sid, pProv, pMod, pEff);
             ComposerModels.ModelsCatalog cat = NativeActionClient.fetchModelsCatalog(act, sid, null);
             ui.post(() -> {
-                if (host.isDestroyed() || !sid.equals(host.currentSessionId())) return;
-                modelInfo = info;
-                lastModel = info.model();
-                reparseQuotaForCurrentModel();
-                composer.updateModelAndQuota(modelInfo, quotaBrief);
-                if (cat != null) {
+                ChatState current = store.getState();
+                if (host.isDestroyed() || ticket != modelRead || current.viewGen() != capturedGen
+                        || !sid.equals(current.sessionId())) return;
+                if (info.provider().isEmpty()) {
+                    lastModelSyncGen = -1L; // Keep the last result; a failed read is not a model change.
+                    return;
+                }
+                acceptModel(info);
+                if (cat != null && cat.provider().equals(info.provider())) {
                     store.dispatch(s -> s.viewGen() == capturedGen && sid.equals(s.sessionId())
                         ? s.withContextUsage(s.contextUsage().withModelLimits(cat.contextWindow(), cat.compactLine()))
                         : s);
@@ -145,21 +150,38 @@ final class NativeSessionMetaSync {
         });
     }
 
-    void refreshPermModeAndQuota() {
-        refreshPermModeAndQuota(false);
+    private void acceptModel(ComposerModels.SessionModelInfo info) {
+        boolean providerChanged = !info.provider().equals(modelInfo.provider());
+        modelInfo = info;
+        lastModel = info.model();
+        if (providerChanged) {
+            lastLoginBody = "";
+            quotaBrief = ComposerModels.QuotaBrief.EMPTY;
+            refreshQuota(false);
+        } else reparseQuotaForCurrentModel();
+        composer.updateModelAndQuota(modelInfo, quotaBrief);
+        if (providerChanged) chatView.refreshContextBar();
     }
 
-    void refreshPermModeAndQuota(boolean forceRefresh) {
+    void refreshPermModeAndQuota() {
+        io.execute(() -> {
+            String mode = NativeActionClient.fetchCurrentPermissionMode(act);
+            ui.post(() -> { if (!host.isDestroyed() && !mode.isEmpty()) host.applyGlobalPermissionMode(mode); });
+        });
+        refreshQuota(false);
+    }
+
+    void refreshQuota(boolean forceRefresh) {
         ui.removeCallbacks(quotaRetryTask);
         ui.removeCallbacks(quotaDebounceTask);
         quotaRetryAttempt = 0;
-        fetchQuotaAsync(false, forceRefresh);
+        fetchQuotaAsync(forceRefresh);
     }
 
     void refreshQuotaOnResume() {
         long now = System.currentTimeMillis();
         if (quotaBrief.hasData() && now - lastQuotaFetchAtMs < RESUME_QUOTA_THROTTLE_MS) return;
-        refreshPermModeAndQuota(false);
+        refreshQuota(false);
     }
 
     void scheduleQuotaRefresh() {
@@ -167,12 +189,12 @@ final class NativeSessionMetaSync {
         ui.postDelayed(quotaDebounceTask, SSE_QUOTA_DEBOUNCE_MS);
     }
 
-    private void fetchQuotaAsync(boolean quotaOnly, boolean forceRefresh) {
+    private void fetchQuotaAsync(boolean forceRefresh) {
+        final long ticket = ++quotaRead;
         final String provId = modelInfo.provider();
         final String curModel = !lastModel.isEmpty() ? lastModel : modelInfo.model();
         final String loginPath = forceRefresh ? "/api/login/status?refresh=1" : "/api/login/status";
         io.execute(() -> {
-            String pm = quotaOnly ? "" : NativeActionClient.fetchCurrentPermissionMode(act);
             String loginBody = "";
             ComposerModels.QuotaBrief qb = ComposerModels.QuotaBrief.EMPTY;
             DevBridgeClient.FetchResult loginRes = DevBridgeClient.getJsonWithAutoRefresh(act, loginPath);
@@ -183,13 +205,12 @@ final class NativeSessionMetaSync {
                 } catch (Exception ignored) { /* 降级拉账本 */ }
             }
             if (!qb.hasData()) qb = NativeActionClient.fetchQuotaBrief(act, provId);
-            final String fPm = pm, fLogin = loginBody;
+            final String fLogin = loginBody;
             final boolean fOk = loginRes.ok();
             final ComposerModels.QuotaBrief fQb = qb;
             ui.post(() -> {
-                if (host.isDestroyed()) return;
+                if (host.isDestroyed() || ticket != quotaRead || !provId.equals(modelInfo.provider())) return;
                 lastQuotaFetchAtMs = System.currentTimeMillis();
-                if (!fPm.isEmpty()) composer.updatePermMode(fPm);
                 if (!fOk && !fQb.hasData() && quotaBrief.hasData()) {
                     if (forceRefresh) toast(NativeTheme.t("刷新") + " " + NativeTheme.t("失败"));
                     NativeDetailDialogs.updateOpenQuotaPopover(
@@ -233,9 +254,10 @@ final class NativeSessionMetaSync {
                 if (effort != null) next.put("effort", effort);
                 pendingNewPin = next;
             }
-            refreshSessionModel();
+            refreshSessionModel(true);
             return;
         }
+        long capturedGen = chatView.controller().store().getState().viewGen();
         Map<String, Object> patch = new LinkedHashMap<>();
         if (provider != null && !provider.isEmpty()) patch.put("provider", provider);
         if (model != null) patch.put("model", model);
@@ -245,11 +267,9 @@ final class NativeSessionMetaSync {
             ui.post(() -> {
                 if (host.isDestroyed()) return;
                 if (updated != null) {
-                    if (sid.equals(host.currentSessionId())) {
-                        modelInfo = updated;
-                        lastModel = updated.model();
-                        reparseQuotaForCurrentModel();
-                        composer.updateModelAndQuota(modelInfo, quotaBrief);
+                    if (sid.equals(host.currentSessionId()) && capturedGen == chatView.controller().store().getState().viewGen()
+                            && !updated.provider().isEmpty()) {
+                        acceptModel(updated);
                     }
                     toast("已更新模型配置");
                     refreshSessionModel(true);
@@ -266,7 +286,7 @@ final class NativeSessionMetaSync {
             chatView.currentTheme(),
             chatView.controller().store().getState().contextUsage(),
             quotaBrief,
-            () -> refreshPermModeAndQuota(true),
+            () -> refreshQuota(true),
             this::onOpenUsageDetail
         );
     }

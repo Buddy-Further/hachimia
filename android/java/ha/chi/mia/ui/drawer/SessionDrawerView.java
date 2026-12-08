@@ -198,6 +198,9 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
         navViews.setAccountInfo(subtitle);
     }
 
+    public void setAccountActions(List<DrawerAccountPopover.Action> actions) { navViews.setAccountActions(actions); }
+    public void dismissAccountActions() { navViews.dismissAccountActions(); }
+
     public boolean isSearchFilterExpanded() {
         return chrome != null && chrome.isSearchFilterExpanded();
     }
@@ -323,7 +326,10 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
         scrollTopDivider.setBackgroundColor(sideScrolled ? theme.tokens.border : Color.TRANSPARENT);
     }
 
-    public void destroy() { ui.removeCallbacksAndMessages(null); }
+    public void destroy() {
+        navViews.dismissAccountActions();
+        ui.removeCallbacksAndMessages(null);
+    }
 
     private void switchMode(Mode next) {
         if (mode == next) return;

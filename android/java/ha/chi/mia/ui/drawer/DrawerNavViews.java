@@ -16,6 +16,7 @@ import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiMotion;
 
+import java.util.List;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -82,6 +83,8 @@ final class DrawerNavViews {
     private final TextView acctTitle;
     private final TextView acctSub;
     private final ImageView acctChev;
+    private final DrawerAccountPopover accountPopover = new DrawerAccountPopover();
+    private List<DrawerAccountPopover.Action> accountActions = List.of();
     private String accountSubtitle = "";
 
     DrawerNavViews(
@@ -183,7 +186,10 @@ final class DrawerNavViews {
         acctBar.setClickable(true);
         acctBar.setFocusable(true);
         acctBar.setStateListAnimator(null);
-        acctBar.setOnClickListener(v -> { if (onOpenAppearance != null) onOpenAppearance.run(); });
+        acctBar.setOnClickListener(v -> {
+            if (!accountActions.isEmpty()) accountPopover.show(acctBar, this.theme, accountActions);
+            else if (onOpenAppearance != null) onOpenAppearance.run();
+        });
         acctSection.addView(acctBar, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -223,6 +229,11 @@ final class DrawerNavViews {
 
     View navView() { return navSection; }
     View accountView() { return acctSection; }
+    void dismissAccountActions() { accountPopover.dismiss(); }
+    void setAccountActions(List<DrawerAccountPopover.Action> actions) {
+        accountActions = List.copyOf(actions);
+        acctBar.setContentDescription(accountActions.isEmpty() ? null : NativeTheme.t("账户菜单"));
+    }
 
     void toggleSearchFilter() {
         if (navListener != null) navListener.onToggleSearchFilter();
@@ -247,6 +258,7 @@ final class DrawerNavViews {
 
     void applyTheme(NativeTheme nextTheme, SessionDrawerView.Mode activeMode) {
         if (nextTheme == null) return;
+        accountPopover.dismiss();
         this.theme = nextTheme;
         int divCol = theme.tokens.rules.navDividerColor(theme.tokens);
         navDivider.setVisibility(View.GONE);
