@@ -22,12 +22,13 @@ final class WorkspaceColumns extends FrameLayout {
     private static final int FILES_MAX_DP = 680;
     private static final int SPLIT_HIT_DP = 10;
     private static final String KEY_FILES_WIDTH = "native_files_w";
+    private static final String KEY_TERMINAL_WIDTH = "native_terminal_w";
     private static final String KEY_PREFER_FILES = "native_split_end";
     private static final WorkspaceGeometry.Span EMPTY = new WorkspaceGeometry.Span(0, 0);
 
     private final Activity act;
-    private final View drawer, chat, files, drawerOverlay, drawerLine, filesLine;
-    private View toolOverlay;
+    private final View drawer, chat, files, drawerOverlay, drawerLine, endLine;
+    private View terminal;
     private record FocusState(int accessibility, int descendants, int focusable, boolean inTouchMode) {
         FocusState(View v) {
             this(v.getImportantForAccessibility(), v instanceof ViewGroup group ? group.getDescendantFocusability() : 0,
@@ -44,8 +45,8 @@ final class WorkspaceColumns extends FrameLayout {
         }
     }
     private final FocusState chatFocus, drawerFocus, filesFocus, leftFocus, rightFocus;
-    private WorkspaceGeometry.Span toolBounds = EMPTY;
-    private boolean toolCoversWorkspace;
+    private boolean terminalOpen, terminalModal;
+    private boolean chatOccluded;
     private final WorkspaceSplitter leftSplitter, rightSplitter;
     interface PlacementListener { void onMeasure(WorkspaceGeometry.Plan plan, boolean geometryChanged); }
     private final PlacementListener placementChanged;
@@ -58,10 +59,10 @@ final class WorkspaceColumns extends FrameLayout {
     private WorkspaceGeometry.Span readingHeight = EMPTY;
     private WorkspaceGeometry.Plan plan;
     private int measuredW, measuredH, foldX, foldY, keyboardLift;
-    private int drawerDp, filesDp, dragDp;
+    private int drawerDp, filesDp, terminalDp, dragDp;
     private boolean foldsDirty = true, rtl, drawerOpen = true, destroyed, preferFiles;
     private Boolean showFiles;
-    private boolean dragActive, draggingFiles;
+    private boolean dragActive, draggingEnd;
 
     WorkspaceColumns(Activity act, NativeTheme theme, View drawer, View chat, View files,
                      View drawerOverlay, PlacementListener placementChanged) {
@@ -77,22 +78,19 @@ final class WorkspaceColumns extends FrameLayout {
         this.placementChanged = placementChanged;
         drawerDp = ShellLayoutHelper.resolveInitialDrawerWidthDp(act, theme);
         var prefs = NativeHostBridge.readUiPrefs(act);
-        int savedFiles = FILES_DEFAULT_DP;
-        try {
-            savedFiles = Integer.parseInt(prefs.get(KEY_FILES_WIDTH));
-        } catch (NumberFormatException ignored) { /* Missing or obsolete size: keep the default. */ }
-        filesDp = Math.max(FILES_MIN_DP, Math.min(FILES_MAX_DP, savedFiles));
+        filesDp = Math.max(FILES_MIN_DP, Math.min(FILES_MAX_DP, savedDp(prefs.get(KEY_FILES_WIDTH), FILES_DEFAULT_DP)));
+        terminalDp = Math.max(0, savedDp(prefs.get(KEY_TERMINAL_WIDTH), 0));
         preferFiles = "1".equals(prefs.get(KEY_PREFER_FILES));
         addView(drawer);
         addView(chat);
         addView(files);
         drawerLine = new View(act);
-        filesLine = new View(act);
+        endLine = new View(act);
         addView(drawerLine);
-        addView(filesLine);
+        addView(endLine);
         leftSplitter = new WorkspaceSplitter(act, false, () -> plan.drawer().width(),
             px -> dragWidth(false, px), () -> commitWidth(false), () -> resetWidth(false));
-        rightSplitter = new WorkspaceSplitter(act, true, () -> plan.files().width(),
+        rightSplitter = new WorkspaceSplitter(act, true, () -> plan.end().width(),
             px -> dragWidth(true, px), () -> commitWidth(true), () -> resetWidth(true));
         leftSplitter.setContentDescription(NativeTheme.t("调整会话栏宽度"));
         rightSplitter.setContentDescription(NativeTheme.t("调整文件栏宽度"));
@@ -120,7 +118,7 @@ final class WorkspaceColumns extends FrameLayout {
         leftSplitter.applyTheme(theme);
         rightSplitter.applyTheme(theme);
         drawerLine.setBackgroundColor(theme.tokens.rules.hideDockedDrawerDivider() ? 0 : theme.divider);
-        filesLine.setBackgroundColor(theme.divider);
+        endLine.setBackgroundColor(theme.divider);
         foldsDirty = true;
         requestLayout();
     }
@@ -130,17 +128,24 @@ final class WorkspaceColumns extends FrameLayout {
     int windowWidth() { return measuredW; }
     int windowHeight() { return measuredH; }
     int drawerWidthDp() { return drawerDp; }
-    WorkspaceGeometry.Span toolSpan() { return toolBounds; }
-
-    void attachToolOverlay(View overlay) {
-        toolOverlay = overlay;
-        addView(overlay);
-        toolBounds = WorkspaceGeometry.tallestSegment(measuredW, verticalFolds);
+    void attachTerminal(View pane) {
+        terminal = pane;
+        // Divider hit targets sit above the docked terminal. The modal version has no shadow.
+        pane.setOutlineProvider(null);
+        addView(pane, indexOfChild(files) + 1);
     }
 
-    void setToolModal(boolean covered) {
-        if (toolCoversWorkspace == covered) return;
-        toolCoversWorkspace = covered;
+    void setTerminalOpen(boolean open) {
+        if (terminalOpen == open) return;
+        terminalOpen = open;
+        cancelDrag();
+        rightSplitter.setContentDescription(open ? NativeTheme.t("调整终端宽度") : NativeTheme.t("调整文件栏宽度"));
+        requestLayout();
+    }
+
+    void setTerminalModal(boolean covered) {
+        if (terminalModal == covered) return;
+        terminalModal = covered;
         drawerFocus.apply(drawer, covered);
         filesFocus.apply(files, covered);
         leftFocus.apply(leftSplitter, covered);
@@ -150,26 +155,23 @@ final class WorkspaceColumns extends FrameLayout {
     }
 
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
-        // A folded overlay can be narrower than the workspace; the uncovered segment is not interactive.
-        if (toolCoversWorkspace && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-            return outsideTool(event);
-        }
+        // On a fold, a modal terminal can leave the other leaf visible but not interactive.
+        if (terminalModal && event.getActionMasked() == MotionEvent.ACTION_DOWN) return outsideTerminal(event);
         return super.onInterceptTouchEvent(event);
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        if (toolCoversWorkspace && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)
-                && outsideTool(event)) return true;
+        if (terminalModal && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && outsideTerminal(event)) return true;
         return super.dispatchGenericMotionEvent(event);
     }
 
-    private boolean outsideTool(MotionEvent event) {
-        return event.getX() < toolOverlay.getLeft() || event.getX() >= toolOverlay.getRight()
-            || event.getY() < toolOverlay.getTop() || event.getY() >= toolOverlay.getBottom();
+    private boolean outsideTerminal(MotionEvent event) {
+        return event.getX() < terminal.getLeft() || event.getX() >= terminal.getRight()
+            || event.getY() < terminal.getTop() || event.getY() >= terminal.getBottom();
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
-        return toolCoversWorkspace || super.onTouchEvent(event);
+        return terminalModal || super.onTouchEvent(event);
     }
 
     void setDrawerOpen(boolean open) {
@@ -186,17 +188,18 @@ final class WorkspaceColumns extends FrameLayout {
             theme.dp(drawerDp), theme.dp(filesDp), preferFiles).filesOverlay();
     }
 
+    boolean willOverlayTerminal() {
+        return !WorkspaceGeometry.withTerminal(measuredW, verticalFolds, limits, drawerOpen, showFiles,
+            theme.dp(drawerDp), theme.dp(filesDp), preferFiles, theme.dp(terminalDp)).terminalDocked();
+    }
+
     void setChatOccluded(boolean covered) {
-        int mode = covered ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : IMPORTANT_FOR_ACCESSIBILITY_AUTO;
-        if (chat.getImportantForAccessibility() == mode) {
-            if (covered && !toolCoversWorkspace && !hasFocus()) files.requestFocus();
-            return;
+        if (chatOccluded != covered) {
+            chatOccluded = covered;
+            chatFocus.apply(chat, covered);
+            if (covered) chat.clearFocus();
         }
-        chatFocus.apply(chat, covered);
-        if (covered) {
-            chat.clearFocus();
-            if (!toolCoversWorkspace) files.requestFocus();
-        }
+        if (covered && !terminalModal && !hasFocus()) files.requestFocus();
     }
 
     void setFilesOpen(boolean open) {
@@ -207,30 +210,34 @@ final class WorkspaceColumns extends FrameLayout {
     }
 
     private void dragWidth(boolean end, int px) {
-        if (plan == null || (end ? !plan.dragFiles() : !plan.dragDrawer())) return;
+        if (plan == null || (end ? !plan.dragEnd() : !plan.dragDrawer())) return;
         dragActive = true;
-        draggingFiles = end;
-        dragDp = Math.round(px / theme.density);
+        draggingEnd = end;
+        dragDp = Math.max(1, Math.round(px / theme.density));
         requestLayout();
     }
 
     private void commitWidth(boolean end) {
-        if (!dragActive || draggingFiles != end) return;
+        if (!dragActive || draggingEnd != end) return;
         WorkspaceGeometry.Plan committed = computePlan(measuredW);
         dragActive = false;
-        int width = end ? committed.files().width() : committed.drawer().width();
+        int width = end ? committed.end().width() : committed.drawer().width();
         if (width > 0) saveWidth(end, Math.round(width / theme.density));
         requestLayout();
     }
 
     private void resetWidth(boolean end) {
         cancelDrag();
-        saveWidth(end, end ? FILES_DEFAULT_DP : ThemePrefs.DEFAULT_DRAWER_W_DP);
+        saveWidth(end, end ? (terminalOpen ? 0 : FILES_DEFAULT_DP) : ThemePrefs.DEFAULT_DRAWER_W_DP);
         requestLayout();
     }
 
     private void saveWidth(boolean end, int dp) {
-        preferFiles = end;
+        if (end && terminalOpen) {
+            terminalDp = dp;
+            NativeHostBridge.writeUiPref(act, KEY_TERMINAL_WIDTH, dp == 0 ? null : String.valueOf(dp));
+            return;
+        }
         if (end) {
             filesDp = Math.max(FILES_MIN_DP, Math.min(FILES_MAX_DP, dp));
             NativeHostBridge.writeUiPref(act, KEY_FILES_WIDTH, String.valueOf(filesDp));
@@ -238,13 +245,25 @@ final class WorkspaceColumns extends FrameLayout {
             drawerDp = ThemePrefs.clampDrawerWidthDp(dp);
             ThemePrefs.saveDrawerWidthDp(act, drawerDp);
         }
-        NativeHostBridge.writeUiPref(act, KEY_PREFER_FILES, end ? "1" : "0");
+        if (!terminalOpen) {
+            preferFiles = end;
+            NativeHostBridge.writeUiPref(act, KEY_PREFER_FILES, end ? "1" : "0");
+        }
+    }
+
+    private static int savedDp(String raw, int fallback) {
+        try { return Integer.parseInt(raw); }
+        catch (NumberFormatException ignored) { return fallback; }
     }
 
     private WorkspaceGeometry.Plan computePlan(int width) {
+        int lead = theme.dp(dragActive && !draggingEnd ? dragDp : drawerDp);
+        if (terminalOpen) {
+            return WorkspaceGeometry.withTerminal(width, verticalFolds, limits, drawerOpen, showFiles,
+                lead, theme.dp(filesDp), preferFiles, theme.dp(dragActive && draggingEnd ? dragDp : terminalDp));
+        }
         return WorkspaceGeometry.plan(width, verticalFolds, limits, drawerOpen, showFiles,
-            theme.dp(dragActive && !draggingFiles ? dragDp : drawerDp),
-            theme.dp(dragActive && draggingFiles ? dragDp : filesDp), dragActive ? draggingFiles : preferFiles);
+            lead, theme.dp(dragActive && draggingEnd ? dragDp : filesDp), dragActive ? draggingEnd : preferFiles);
     }
 
     private void cancelDrag() {
@@ -304,34 +323,39 @@ final class WorkspaceColumns extends FrameLayout {
         boolean nextRtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
         boolean changed = w != measuredW || rtl != nextRtl;
         updateFolds(w, h, nextRtl);
+        WorkspaceGeometry.Plan previous = plan;
         plan = computePlan(w);
-        if (toolOverlay != null) {
-            WorkspaceGeometry.Span next = WorkspaceGeometry.tallestSegment(w, verticalFolds);
-            changed |= !toolBounds.equals(next);
-            toolBounds = next;
-        }
-        if (dragActive && (draggingFiles ? !plan.dragFiles() : !plan.dragDrawer())) cancelDrag();
-        placementChanged.onMeasure(plan, changed || priorHeight.start() != readingHeight.start()
-            || priorBottomGap != h - readingHeight.end());
+        if (terminal != null) terminal.setTranslationZ(plan.terminalOverlay() ? 1f : 0f);
+        if (dragActive && (draggingEnd ? !plan.dragEnd() : !plan.dragDrawer())) cancelDrag();
+        placementChanged.onMeasure(plan, changed || terminalEdgeChanged(previous, w)
+            || priorHeight.start() != readingHeight.start() || priorBottomGap != h - readingHeight.end());
         measure(drawer, plan.drawer().width());
         measure(chat, plan.chat().width());
         measure(files, plan.files().width());
         measure(drawerLine, plan.dragDrawer() ? limits.divider() : 0);
-        measure(filesLine, plan.dragFiles() ? limits.divider() : 0);
+        measure(endLine, plan.dragEnd() ? limits.divider() : 0);
         measure(leftSplitter, plan.dragDrawer() ? theme.dp(SPLIT_HIT_DP) : 0);
-        measure(rightSplitter, plan.dragFiles() ? theme.dp(SPLIT_HIT_DP) : 0);
+        measure(rightSplitter, plan.dragEnd() ? theme.dp(SPLIT_HIT_DP) : 0);
         if (drawerOverlay.getVisibility() != GONE) measure(drawerOverlay, plan.chat().width());
-        if (toolOverlay != null && toolOverlay.getVisibility() != GONE) {
-            toolOverlay.measure(MeasureSpec.makeMeasureSpec(toolSpan().width(), MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(readingHeight.width(), MeasureSpec.EXACTLY));
-        }
+        // TerminalPane owns its own visibility and lifecycle; measure it without changing them.
+        if (terminal != null && terminal.getVisibility() != GONE) measureExact(terminal, plan.terminal().width());
+    }
+
+    private boolean terminalEdgeChanged(WorkspaceGeometry.Plan previous, int width) {
+        if (previous == null) return false;
+        if (previous.terminalOverlay() || plan.terminalOverlay()) return !previous.terminal().equals(plan.terminal());
+        return (previous.terminal().end() == width) != (plan.terminal().end() == width);
     }
 
     // The layout always reserves the physical hinge, including when IME reduces the available height.
     private void measure(View child, int width) {
         int next = width > 0 && readingHeight.width() > 0 ? VISIBLE : GONE;
         if (child.getVisibility() != next) child.setVisibility(next);
-        if (next == VISIBLE) child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+        if (next == VISIBLE) measureExact(child, width);
+    }
+
+    private void measureExact(View child, int width) {
+        child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(readingHeight.width(), MeasureSpec.EXACTLY));
     }
 
@@ -346,12 +370,12 @@ final class WorkspaceColumns extends FrameLayout {
         place(drawer, plan.drawer().start());
         place(chat, plan.chat().start());
         place(files, plan.files().start());
+        if (terminal != null) place(terminal, plan.terminal().start());
         place(drawerLine, plan.drawer().end());
-        place(filesLine, plan.files().start() - limits.divider());
+        place(endLine, plan.end().start() - limits.divider());
         place(leftSplitter, plan.drawer().end() + limits.divider() / 2 - leftSplitter.getMeasuredWidth() / 2);
-        place(rightSplitter, plan.files().start() - limits.divider() / 2 - rightSplitter.getMeasuredWidth() / 2);
+        place(rightSplitter, plan.end().start() - limits.divider() / 2 - rightSplitter.getMeasuredWidth() / 2);
         place(drawerOverlay, plan.chat().start());
-        if (toolOverlay != null) place(toolOverlay, toolSpan().start());
     }
 
     private void place(View child, int start) {

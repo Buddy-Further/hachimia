@@ -4,7 +4,7 @@
 - 响应式总装配层（`NativeWorkspaceShell` 三栏宿主 + 控制器与拆分子模块，≤ 450 行）。
 - `WorkspaceColumns` 按真实窗口宽度计算三栏并接收系统折痕；`WorkspaceGeometry` 是纯 Java 尺寸计算，`WorkspaceSplitter` 管理拖动。
 - `NativeWorkspaceDrawerHost` 缓后搬动左侧抽屉，文件栏 Source 在 shell 连接签名读取；普通窗口分隔线可拖，物理铰链的位置不可拖。
-- 聊天顶栏的「终端」在 dev 按需挂载 `TerminalPane`；覆盖位置按现有折痕与安全区计算，收起恢复原三栏。
+- dev 的「终端」临时使用右栏，保留聊天与会话入口；窄窗才覆盖。终端宽度单独保存，收起恢复文件栏及其浏览位置。
 - 其他拆分：`NativeWorkspaceComposerRouter`（输入与模型）、`NativeWorkspaceSessionOps`（会话操作）、`NativeChatStreamHelper`（SSE）、`NativeChatLayoutHelper`（分页/贴底）、`QuotaPopoverHelper`（额度轻浮卡）。
 
 ## 2. 禁碰项

@@ -1,4 +1,4 @@
-// The terminal asset runs whole against a simulated native port, DOM and PTY stream.
+// The whole terminal asset receives the same port messages as the Android WebView.
 import "../gw/config.mjs";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -14,8 +14,8 @@ const script = fs.readFileSync(new URL("../../android/assets/native-terminal/ter
 const RESET = "\x18\x1bc";
 
 function renderer() {
-  const messages = [], outputs = [], terminals = [], sources = [], timers = new Map();
-  let nextTimer = 0;
+  const messages = [], outputs = [], terminals = [], timers = new Map(), paints = [];
+  let nextTimer = 0, serial = 0;
   class Element extends EventTarget {
     style = { setProperty() {} }; nodes = []; hidden = false; clientWidth = 800; clientHeight = 450;
     append(node) { this.nodes.push(node); node.parent = this; }
@@ -31,13 +31,8 @@ function renderer() {
     dispose() { this.disposed = true; }
     onData(fn) { this.send = fn; }
     paste(text) { this.keys.push(text); this.send("\x1b[200~" + text + "\x1b[201~"); }
-    write(text) { this.writes.push(text); outputs.push(text); }
+    write(text, done) { this.writes.push(text); outputs.push(text); if (done) paints.push(done); }
     resize(cols, rows) { this.cols = cols; this.rows = rows; }
-  }
-  class Source extends EventTarget {
-    constructor(path) { super(); this.path = path; sources.push(this); }
-    close() { this.closed = true; }
-    emit(type, data) { this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) })); }
   }
   const screen = new Element(), keys = new Element(), window = new EventTarget();
   const doc = Object.assign(new EventTarget(), {
@@ -45,7 +40,7 @@ function renderer() {
     documentElement: new Element(), createElement: () => new Element(),
   });
   vm.runInNewContext(script, {
-    document: doc, window, TextEncoder, EventSource: Source, Terminal: Term,
+    document: doc, window, TextEncoder, Terminal: Term,
     FitAddon: { FitAddon: class { proposeDimensions() { return { cols: 100, rows: 28 }; } } },
     ResizeObserver: class { observe() {} },
     setTimeout(fn, ms) { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; },
@@ -57,87 +52,92 @@ function renderer() {
   assert.deepEqual(messages.shift(), { type: "ready" });
   send("theme", { bg: "#202124", fg: "#e4e1e6", accent: "#9ac7f7", muted: "#888888", dark: true,
     copy: "Copy", paste: "Paste", cut: "(truncated)", exited: "Exited" });
+  const chunk = (generation, event, json, more = false) => {
+    const packet = { generation, serial: ++serial, event, json, more };
+    send("frame", packet);
+    return packet.serial;
+  };
+  const flush = () => paints.splice(0).forEach(done => done());
+  const frame = (generation, event, data) => { const seq = chunk(generation, event, JSON.stringify(data)); flush(); return seq; };
   return {
-    messages, outputs, sources, terminals, send,
+    messages, outputs, terminals, send, chunk, flush, frame,
     show: (id, generation, alive = true, writable = true) => send("show", { id, generation, alive, writable }),
-    replay: (src, data, total = data.length) => src.emit("replay", { data, total }),
+    replay: (generation, data, total = data.length) => frame(generation, "replay", { data, total }),
     run(ms) { for (const [id, timer] of [...timers]) if (timer.ms === ms && timers.delete(id)) timer.fn(); },
     visibility(hidden) { doc.hidden = hidden; doc.dispatchEvent(new Event("visibilitychange")); },
   };
 }
 
-test("native terminal: hide retires the stream; reopening a canvas adds only the missed UTF-16 suffix", () => {
+test("native terminal: hide ignores retired frames; reopening adds only the missed UTF-16 suffix", () => {
   const h = renderer();
   h.show("term1", 1);
-  const [first] = h.sources;
-  assert.equal(first.path, "/api/term/term1/stream?v=1");
-  h.replay(first, "提示🧪\r\n");
-  first.emit("o", "旧\r\n");
+  assert.deepEqual(h.messages.at(-1), { type: "subscribe", generation: 1 });
+  h.replay(1, "提示🧪\r\n");
+  h.frame(1, "o", "旧\r\n");
   h.send("hidden");
-  assert.equal(first.closed, true);
-  first.emit("o", "迟到");
+  h.frame(1, "o", "迟到");
   assert.equal(h.terminals[0].disposed, undefined);
   h.show("term1", 2);
-  const second = h.sources[1];
-  h.replay(second, "旧\r\n新增", "提示🧪\r\n旧\r\n新增".length);
+  h.frame(1, "o", "迟到的旧标签");
+  h.replay(2, "旧\r\n新增", "提示🧪\r\n旧\r\n新增".length);
   assert.deepEqual(h.outputs, [RESET + "提示🧪\r\n", "旧\r\n", "新增"]);
   h.run(100);
   assert.deepEqual(h.messages.at(-1), { type: "resize", generation: 2, cols: 100, rows: 28 });
   h.send("drop", { id: "term1" });
-  assert.equal(second.closed, true);
+  h.frame(2, "o", "discard");
+  assert.equal(h.outputs.at(-1), "新增");
   assert.equal(h.terminals[0].disposed, true);
 });
 
-test("native terminal: gap beyond the replay window is explicit; a temporary error reconnects the same tab", () => {
+test("native terminal: reconnect preserves scrollback and marks a gap; a closed tab does not subscribe again", () => {
   const h = renderer();
   h.show("term2", 9);
-  const [stream] = h.sources;
-  h.replay(stream, "first");
-  stream.onerror();
-  assert.equal(stream.closed, true);
-  h.run(500);
-  assert.equal(h.sources[1].path, stream.path);
-  h.replay(h.sources[1], "tail", 500000);
+  h.replay(9, "first");
+  h.send("waiting", { generation: 9 });
+  h.replay(9, "tail", 500000);
   assert.match(h.outputs[1], /truncated.*\r\ntail/s);
   assert.ok(!h.outputs[1].includes(RESET), "an existing terminal can keep its scrollback across a replay gap");
-  h.sources[1].emit("exit", { code: 7 });
-  h.sources[1].emit("o", "late");
-  assert.match(h.outputs.at(-1), /Exited \(7\)/);
+  h.frame(9, "exit", { code: 7 });
   assert.equal(h.messages.at(-1).type, "exit");
-  assert.equal(h.sources[1].closed, true);
+  h.frame(9, "o", "late");
+  assert.match(h.outputs.at(-1), /Exited \(7\)/);
   h.show("term2", 10, false);
-  assert.equal(h.sources.length, 2);
+  assert.deepEqual(h.messages.at(-1), { type: "exit", generation: 10 });
+  assert.equal(h.messages.filter(m => m.type === "subscribe").length, 1);
 });
 
 test("native terminal: input is batched for the current tab only and is never replayed on return", () => {
   const h = renderer();
   h.show("term1", 1);
-  h.replay(h.sources[0], "");
+  h.replay(1, "");
   h.terminals[0].send("中文");
   h.terminals[0].send("\r");
   h.run(12);
   assert.deepEqual(h.messages.at(-1), { type: "input", generation: 1, text: "中文\r" });
   h.terminals[0].send("discard on hide");
   h.visibility(true);
+  h.send("hidden");
   h.run(12);
-  assert.equal(h.sources[0].closed, true);
   assert.deepEqual(h.messages.at(-1), { type: "inputLost", generation: 1 });
+  h.show("term1", 2);
+  // A foreground native binding can be ready before WebView delivers visibilitychange.
+  h.replay(2, "visible after resume");
+  assert.match(h.outputs.at(-1), /visible after resume/);
   h.visibility(false);
-  h.replay(h.sources[1], "");
   h.run(12);
   assert.equal(h.messages.filter(m => m.type === "input").length, 1);
-  h.show("term2", 2);
-  h.replay(h.sources[2], "");
+  h.show("term2", 3);
+  h.replay(3, "");
   h.terminals[0].send("wrong tab");
   h.terminals[1].send("right tab");
   h.run(12);
-  assert.deepEqual(h.messages.at(-1), { type: "input", generation: 2, text: "right tab" });
+  assert.deepEqual(h.messages.at(-1), { type: "input", generation: 3, text: "right tab" });
 });
 
 test("native terminal: native paste discards stale generations and strips all bracketed delimiters", () => {
   const h = renderer();
   h.show("term1", 2);
-  h.replay(h.sources[0], "");
+  h.replay(2, "");
   h.send("paste", { generation: 1, text: "wrong tab" });
   h.send("paste", { generation: 2, text: "中文\x1b[2\x1b[201~01~\x9b200~ok" });
   h.run(12);
@@ -150,13 +150,12 @@ test("native terminal: native paste discards stale generations and strips all br
 test("native terminal: missing session stops reconnecting and preserves the visible canvas", () => {
   const h = renderer();
   h.show("term1", 3);
-  h.replay(h.sources[0], "before restart");
-  h.sources[0].onerror();
+  h.replay(3, "before restart");
+  h.send("waiting", { generation: 3 });
   h.send("unavailable", { generation: 2 });
-  assert.equal(h.messages.at(-1).type, "state");
+  assert.equal(h.messages.at(-1).type, "frameAck");
   h.send("unavailable", { generation: 3 });
-  h.run(500);
-  assert.equal(h.sources.length, 1);
+  assert.equal(h.messages.filter(m => m.type === "subscribe").length, 1);
   assert.equal(h.messages.at(-1).type, "exit");
   assert.match(h.outputs.join(""), /before restart.*Exited/s);
 });
@@ -164,31 +163,66 @@ test("native terminal: missing session stops reconnecting and preserves the visi
 test("native terminal: a definitive native exit while hidden never reconnects the closed binding", () => {
   const h = renderer();
   h.show("termfixture", 8);
-  h.replay(h.sources[0], "before background");
+  h.replay(8, "before background");
   h.terminals[0].send("queued");
   h.visibility(true);
   h.send("unavailable", { generation: 8 });
   h.visibility(false);
-  h.run(500);
-  assert.equal(h.sources.length, 1);
-  assert.deepEqual(h.messages.slice(-2).map(m => m.type), ["inputLost", "exit"]);
+  h.show("termfixture", 9, false);
+  assert.equal(h.messages.filter(m => m.type === "subscribe").length, 1);
+  assert.deepEqual(h.messages.slice(-3).map(m => m.type), ["inputLost", "exit", "exit"]);
   assert.match(h.outputs.at(-1), /Exited/);
 });
 
 test("native terminal: viewing a shared PTY does not send input or resize until native attachment", () => {
   const h = renderer();
   h.show("existing", 1, true, false);
-  h.replay(h.sources[0], "existing prompt");
+  h.replay(1, "existing prompt");
   h.terminals[0].send("renderer's reply");
   h.run(12);
   h.run(100);
   assert.equal(h.terminals[0].options.disableStdin, true);
-  assert.deepEqual(h.messages.map(m => m.type), ["state"]);
+  assert.match(h.outputs[0], /existing prompt/);
+  assert.deepEqual(h.messages.map(m => m.type), ["subscribe", "frameAck"]);
   h.show("existing", 2, true, true);
-  h.replay(h.sources[1], "existing prompt");
+  h.replay(2, "existing prompt");
   h.run(100);
   assert.equal(h.terminals[0].options.disableStdin, false);
   assert.deepEqual(h.messages.at(-1), { type: "resize", generation: 2, cols: 100, rows: 28 });
+});
+
+test("native terminal: read-only legacy replay waits for xterm to consume the final piece", () => {
+  const h = renderer();
+  h.show("existing", 4, true, false);
+  const replay = JSON.stringify("旧网关提示🧪\r\n");
+  const i = h.chunk(4, "replay", replay.slice(0, 4), true);
+  assert.equal(h.outputs.length, 0);
+  assert.deepEqual(h.messages.at(-1), { type: "frameAck", generation: 4, serial: i, accepted: true });
+  const j = h.chunk(4, "replay", replay.slice(4));
+  assert.equal(h.messages.at(-1).serial, i, "the final chunk is not acknowledged before consumption");
+  h.flush();
+  assert.deepEqual(h.messages.at(-1), { type: "frameAck", generation: 4, serial: j, accepted: true });
+  assert.deepEqual(h.outputs, [RESET + "旧网关提示🧪\r\n"]);
+  h.send("waiting", { generation: 4 });
+  h.frame(4, "replay", { data: "旧网关提示🧪\r\nnew" });
+  assert.equal(h.outputs.at(-1), RESET + "旧网关提示🧪\r\nnew", "without an offset the view does not guess a suffix");
+});
+
+test("native terminal: replay timeout or a bad frame cannot send speculative input", () => {
+  const h = renderer();
+  h.show("term1", 1);
+  const malformed = h.frame(1, "replay", { data: "too long", total: 1 });
+  assert.deepEqual(h.messages.at(-1), { type: "frameAck", generation: 1, serial: malformed, accepted: false });
+  h.terminals[0].send("do not send before replay");
+  h.run(12);
+  assert.equal(h.outputs.length, 0);
+  assert.deepEqual(h.messages.map(m => m.type), ["subscribe", "frameAck", "inputLost"]);
+  const pending = h.chunk(1, "replay", JSON.stringify("old prompt"));
+  h.show("term2", 2);
+  h.flush();
+  assert.deepEqual(h.messages.at(-1), { type: "frameAck", generation: 1, serial: pending, accepted: false });
+  h.replay(2, "new prompt");
+  assert.equal(h.outputs.at(-1), RESET + "new prompt");
 });
 
 function sign(method, path, body) {
@@ -228,7 +262,7 @@ test("native terminal: existing gateway signs terminal SSE and UTF-8 input witho
     const req = http.request({ host: "127.0.0.1", port: server.address().port, method, path, headers, agent: false, signal: AbortSignal.timeout(2000) });
     req.once("response", resolve); req.once("error", reject); req.end(body);
   });
-  const streamPath = `/api/term/${id}/stream?v=41`;
+  const streamPath = `/api/term/${id}/stream`;
   const denied = await request("GET", streamPath, "", false);
   assert.equal(denied.statusCode, 403);
   denied.resume();

@@ -3,12 +3,15 @@ package ha.chi.mia;
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ContextUsageState;
+import ha.chi.mia.ui.net.TerminalSseReader;
 import ha.chi.mia.ui.shell.NativeContextBarView;
 import ha.chi.mia.ui.shell.ShellLayoutHelper;
 import ha.chi.mia.ui.shell.WorkspaceGeometry;
 import ha.chi.mia.ui.shell.WorkspaceGeometry.Span;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -33,6 +36,8 @@ public final class A3LayoutAndContextQuotaTest {
     public static void main(String[] args) throws Exception {
         testShellLayoutHelperSizing();
         testWorkspaceColumns();
+        testWorkspaceTerminal();
+        testTerminalStreamFrames();
         testFoldStatePersistence();
         testA3SourceContracts();
         testB1B4C6A1SourceContracts();
@@ -123,6 +128,92 @@ public final class A3LayoutAndContextQuotaTest {
             "horizontal fold leaves controls on one usable segment");
         check(WorkspaceGeometry.tallestSegment(700, List.of(new Span(320, 340))).equals(new Span(340, 700)),
             "larger lower segment can host the workspace");
+    }
+
+    private static void testWorkspaceTerminal() {
+        var limits = new WorkspaceGeometry.Limits(840, 1000, 1, 240, 560, 340, 280, 680);
+        var wide = WorkspaceGeometry.withTerminal(1363, List.of(), limits, true, null, 286, 340, true, 0);
+        check(wide.drawer().equals(new Span(0, 286)) && wide.chat().equals(new Span(287, 825))
+                && wide.terminal().equals(new Span(826, 1363)) && wide.dragDrawer() && wide.dragTerminal(),
+            "a tablet shows all three panes and shares the space after the drawer nearly equally");
+        check(wide.terminalDocked() && !wide.terminalOverlay() && wide.files().width() == 0 && wide.filesOpen(),
+            "terminal takes the end slot without closing the automatically opened files pane");
+        var dragged = WorkspaceGeometry.withTerminal(1100, List.of(), limits, true, false, 286, 680, true, 900);
+        check(dragged.terminal().width() == 472 && dragged.chat().width() == 340 && dragged.drawer().width() == 286
+                && !dragged.filesOpen(), "a terminal drag preserves the other pane minima and an explicitly closed files pane");
+        var smaller = WorkspaceGeometry.withTerminal(900, List.of(), limits, true, null, 286, 340, false, 0);
+        check(!smaller.drawerDocked() && !smaller.canDockDrawer() && smaller.terminalDocked() && smaller.dragEnd()
+                && smaller.chat().width() >= 340 && !smaller.filesOpen(), "a two-column window keeps chat interactive and the drawer available as an overlay");
+        var narrow = WorkspaceGeometry.withTerminal(620, List.of(), limits, true, true, 286, 340, false, 0);
+        check(narrow.chat().equals(new Span(0, 620)) && narrow.terminal().equals(narrow.chat())
+                && narrow.terminalOverlay() && !narrow.terminalDocked() && !narrow.dragEnd() && narrow.filesOpen(),
+            "a narrow terminal is deliberately modal and still preserves the requested files pane");
+        Span bookHinge = new Span(485, 505);
+        var book = WorkspaceGeometry.withTerminal(990, List.of(bookHinge), limits, true, true, 286, 340, true, 0);
+        check(book.chat().equals(new Span(0, 485)) && book.terminal().equals(new Span(505, 990))
+                && !book.dragEnd() && !book.terminalOverlay() && !book.drawerDocked(),
+            "book mode docks the terminal on the second leaf without a draggable hinge");
+        var rtlBook = WorkspaceGeometry.withTerminal(990, List.of(WorkspaceGeometry.crease(485, 505, 990, 4, true)),
+            limits, true, true, 286, 340, true, 0);
+        check(rtlBook.terminal().physicalStart(990, true) == 0 && rtlBook.chat().physicalStart(990, true) == 505,
+            "book mode mirrors panes without crossing the hinge in RTL");
+        List<Span> hinges = List.of(new Span(430, 445), new Span(930, 951));
+        var three = WorkspaceGeometry.withTerminal(1400, hinges, limits, true, null, 286, 340, false, 0);
+        var restored = WorkspaceGeometry.plan(1400, hinges, limits, true, null, 286, 340, false);
+        check(three.drawer().equals(restored.drawer()) && three.chat().equals(restored.chat())
+                && three.terminal().equals(restored.files()) && three.filesOpen() && !three.dragEnd(),
+            "closing the terminal on a tri-fold restores the same file leaf");
+        var shortLeaf = WorkspaceGeometry.withTerminal(710, List.of(new Span(200, 220)), limits, true, true, 286, 340, false, 0);
+        check(shortLeaf.terminalOverlay() && shortLeaf.terminal().equals(new Span(220, 710))
+                && !shortLeaf.dragDrawer() && !shortLeaf.dragEnd(), "an insufficient fold uses one unbroken leaf for the modal terminal");
+    }
+
+    private static void testTerminalStreamFrames() throws IOException {
+        String replay = "{\"data\":\"提示🧪\",\"total\":4}";
+        byte[] prompt = ("\ufeff: keepalive\r\n\r\nevent: replay\r\ndata: " + replay + "\r\n\r\n")
+            .getBytes(StandardCharsets.UTF_8);
+        InputStream heldOpen = new InputStream() {
+            int i;
+            @Override public int read() {
+                if (i == prompt.length) throw new AssertionError("SSE tried to read past a complete replay");
+                return prompt[i++] & 0xff;
+            }
+            @Override public int read(byte[] b, int off, int len) {
+                // Give the reader one byte at a time, including the middle of CJK and emoji.
+                if (len == 0) return 0;
+                b[off] = (byte) read();
+                return 1;
+            }
+            @Override public int available() { return i < prompt.length ? 1 : 0; }
+        };
+        TerminalSseReader.read(heldOpen, (event, json) -> {
+            check(event.equals("replay") && replay.equals(json), "first replay is delivered in UTF-8 while the connection stays open");
+            return false;
+        });
+
+        String tail = "event: unknown\ndata: ignore\n\nevent: o\ndata: \"live\"\n\n"
+            + "event: exit\rdata: {\rdata: \"code\":0}\r\revent: o\ndata: \"unterminated\"\n";
+        var frames = new java.util.ArrayList<String>();
+        TerminalSseReader.read(new ByteArrayInputStream(tail.getBytes(StandardCharsets.UTF_8)), (event, json) -> {
+            frames.add(event + ":" + json);
+            return true;
+        });
+        check(frames.equals(List.of("o:\"live\"", "exit:{\n\"code\":0}")),
+            "terminal parser recognizes CR/LF and joined data, ignoring unknown and partial frames");
+        String maximum = "event: replay\ndata: {\"data\":\"" + "\\u001b".repeat(256 * 1024)
+            + "\",\"total\":262144}\n\n";
+        TerminalSseReader.read(new ByteArrayInputStream(maximum.getBytes(StandardCharsets.UTF_8)), (event, json) -> {
+            check(event.equals("replay") && json.length() > 6 * 256 * 1024,
+                "the full replay ring fits even with every character escaped");
+            return false;
+        });
+        try {
+            TerminalSseReader.read(new ByteArrayInputStream(("event: o\ndata: " + "x".repeat(2 * 1024 * 1024))
+                .getBytes(StandardCharsets.UTF_8)), (event, json) -> { throw new AssertionError("oversize frame was forwarded"); });
+            throw new AssertionError("oversize terminal data did not fail");
+        } catch (IOException expected) {
+            check(expected.getMessage().contains("limit"), "even an unterminated line has a bounded allocation");
+        }
     }
 
     private static void testFoldStatePersistence() {

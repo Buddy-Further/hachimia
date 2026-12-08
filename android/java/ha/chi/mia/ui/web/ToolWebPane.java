@@ -30,8 +30,7 @@ final class ToolWebPane extends FrameLayout {
     private final String host = UUID.randomUUID() + ".tools.hachimia.invalid";
     private final String origin = "https://" + host;
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';"
-        + " connect-src 'self'; worker-src 'none'; frame-src 'none'; frame-ancestors 'none';"
-        + " form-action 'none'; base-uri 'none'";
+        + " worker-src 'none'; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none';";
     // Allow the full 64 KiB stdin budget even when each control byte is a 6-character JSON escape.
     private static final int MAX_MESSAGE = 6 * 64 * 1024 + 1024;
 
@@ -42,6 +41,7 @@ final class ToolWebPane extends FrameLayout {
     private final Map<String, BundledAsset> bundled;
     private final Set<String> verified;
     private final ReadApi api;
+    private final Map<String, String> assetHeaders;
     private final Runnable failed;
     private final Consumer<String> inbound;
     private volatile WebView web;
@@ -55,6 +55,8 @@ final class ToolWebPane extends FrameLayout {
         this.bundled = Map.copyOf(bundled);
         this.verified = Set.copyOf(verified);
         this.api = api;
+        assetHeaders = Map.of("Content-Security-Policy", CSP + (api == null ? " connect-src 'none'" : " connect-src 'self'"),
+            "X-Content-Type-Options", "nosniff", "Cache-Control", "no-store", "Referrer-Policy", "no-referrer");
         this.inbound = inbound;
         this.failed = failed;
     }
@@ -139,9 +141,7 @@ final class ToolWebPane extends FrameLayout {
             if (asset != null) {
                 try {
                     // The thin host belongs to the signed dev APK; older gateways need not serve it.
-                    return new WebResourceResponse(asset.mime(), "UTF-8", 200, "OK",
-                        Map.of("Content-Security-Policy", CSP, "X-Content-Type-Options", "nosniff",
-                            "Cache-Control", "no-store", "Referrer-Policy", "no-referrer"),
+                    return new WebResourceResponse(asset.mime(), "UTF-8", 200, "OK", assetHeaders,
                         getContext().getAssets().open(asset.name()));
                 } catch (IOException missing) {
                     return response(500, "Tool asset unavailable");

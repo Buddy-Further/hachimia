@@ -5,8 +5,8 @@
   const keys = document.getElementById('keys');
   const state = {
     port: null, current: null, surfaces: new Map(), fontSize: 14,
-    ctrl: false, alt: false, online: false,
-    text: {}, theme: {}, fitTimer: 0, retryTimer: 0,
+    ctrl: false, alt: false,
+    text: {}, theme: {}, fitTimer: 0,
   };
   const RETAINED = 8;
   const INPUT_LIMIT = 64 * 1024;
@@ -24,11 +24,11 @@
     const surface = surfaceFor(id);
     surface.node.hidden = false;
     keys.hidden = false;
-    state.current = { surface, generation, writable: alive && writable === true, source: null, delay: 500, sentSize: '', fitted: false, connected: false };
+    state.current = { surface, generation, writable: alive && writable === true, sentSize: '', fitted: false,
+      connected: false, frame: null };
     setWritable(state.current.writable);
     scheduleFit();
-    if (!surface.ended) attach(state.current);
-    else post('exit');
+    post(surface.ended ? 'exit' : 'subscribe');
   }
 
   function surfaceFor(id) {
@@ -80,14 +80,11 @@
     const binding = state.current;
     if (binding) cancelInput(binding);
     state.current = null;
-    state.online = false;
-    clearTimeout(state.retryTimer);
     clearTimeout(state.fitTimer);
     state.fitTimer = 0;
     keys.hidden = true;
     resetModifiers();
     if (!binding) return;
-    binding.source?.close();
     binding.surface.xt.blur();
     binding.surface.node.hidden = true;
   }
@@ -102,78 +99,79 @@
     }
   }
 
-  function attach(binding) {
-    if (!current(binding) || binding.source || binding.surface.ended) return;
-    const { surface, generation } = binding;
-    // The WebView intercepts this virtual, same-origin GET, signs the real request and strips response headers.
-    const source = new EventSource(`/api/term/${surface.id}/stream?v=${generation}`);
-    binding.source = source;
-    const valid = () => current(binding) && source === binding.source;
-    source.addEventListener('replay', event => {
-      if (!valid()) return;
-      const replay = decode(event.data);
-      if (!replay || typeof replay.data !== 'string' || !Number.isSafeInteger(replay.total) || replay.total < 0) return;
-      replayOutput(surface, replay);
-      binding.connected = true;
-      binding.delay = 500;
-      binding.sentSize = '';
-      state.online = true;
-      post('state', { state: 'connected' });
-      scheduleFit();
-    });
-    source.addEventListener('o', event => {
-      if (!valid()) return;
-      const data = decode(event.data);
-      if (typeof data !== 'string') return;
-      surface.xt.write(data);
-      if (typeof surface.seen === 'number') surface.seen += data.length;
-    });
-    source.addEventListener('exit', event => {
-      if (!valid()) return;
-      const result = decode(event.data);
-      const code = Number.isInteger(result?.code) ? result.code : null;
-      end(binding, code);
-    });
-    source.onerror = () => {
-      if (!valid()) return;
-      source.close();
-      binding.source = null;
-      binding.connected = false;
-      state.online = false;
-      cancelInput(binding);
-      post('state', { state: 'waiting' });
-      // The native interceptor handles a definitive 404; transient failures back off without discarding the canvas.
-      state.retryTimer = setTimeout(() => attach(binding), binding.delay);
-      binding.delay = Math.min(5000, binding.delay * 2);
-    };
+  function waiting(binding) {
+    binding.connected = false;
+    cancelInput(binding);
+    binding.frame = null;
   }
 
-  function replayOutput(surface, { data, total }) {
+  function receiveFrame(binding, message) {
+    const { serial, event, json, more } = message;
+    const ack = accepted => post('frameAck', { generation: binding.generation, serial, accepted });
+    // Native visibility owns this subscription. Chromium can still report hidden on the first frame after resume.
+    if (state.current !== binding || binding.surface.ended || !Number.isSafeInteger(serial)
+        || !['replay', 'o', 'exit'].includes(event) || typeof json !== 'string') { ack(false); return; }
+    const frame = binding.frame ||= { event, size: 0, chunks: [] };
+    frame.size += json.length;
+    if (frame.event !== event || frame.size > 6 * 256 * 1024 + 1024) {
+      binding.frame = null;
+      ack(false);
+      return;
+    }
+    frame.chunks.push(json);
+    if (more) { ack(true); return; }
+    binding.frame = null;
+    const value = decode(frame.chunks.join(''));
+    const { surface } = binding;
+    if (event === 'replay') {
+      const data = typeof value === 'string' ? value : value?.data;
+      const total = value?.total;
+      if (typeof data !== 'string' || (total !== undefined && (!Number.isSafeInteger(total) || total < data.length))) {
+        ack(false);
+        return;
+      }
+      replayOutput(surface, { data, total }, () => {
+        if (state.current !== binding) { ack(false); return; }
+        binding.connected = true;
+        binding.sentSize = '';
+        ack(true);
+        scheduleFit();
+      });
+    } else if (event === 'o' && binding.connected && typeof value === 'string') {
+      if (typeof surface.seen === 'number') surface.seen += value.length;
+      surface.xt.write(value, () => ack(true));
+    } else if (event === 'exit' && binding.connected) {
+      ack(true);
+      end(binding, Number.isInteger(value?.code) ? value.code : null);
+    } else ack(false);
+  }
+
+  function replayOutput(surface, { data, total }, done) {
     const seen = surface.seen;
+    surface.seen = total;
     if (typeof seen === 'number' && total >= seen && total - seen <= data.length) {
-      if (total > seen) surface.xt.write(data.slice(-(total - seen)));
+      if (total > seen) surface.xt.write(data.slice(-(total - seen)), done);
+      else done();
     } else {
       const lost = typeof seen === 'number' ? total > seen : total > data.length;
-      // After a gap leave alt screen, reset modes and attributes, and scroll past the stale display.
-      // RIS would also erase scrollback already read by the user.
-      const reset = seen === undefined ? '\x18\x1bc' : `\x18\x1b[?1049l\x1b[?1047l\x1b[?47l\x1b[!p\x1b[0m\x1b[r\x1b[${surface.xt.rows};1H`;
-      surface.xt.write(reset + (seen === undefined ? '' : '\r\n'.repeat(surface.xt.rows))
-        + (lost ? `\x1b[2m${state.text.cut || ''}\x1b[0m\r\n` : '') + data);
+      // An old gateway without offsets needs a full replay rather than appending a guessed suffix.
+      // With offsets on both sides, keep the scrollback while resetting stale screen modes after a gap.
+      const fresh = seen === undefined || total === undefined;
+      const reset = fresh ? '\x18\x1bc' : `\x18\x1b[?1049l\x1b[?1047l\x1b[?47l\x1b[!p\x1b[0m\x1b[r\x1b[${surface.xt.rows};1H`;
+      surface.xt.write(reset + (fresh ? '' : '\r\n'.repeat(surface.xt.rows))
+        + (lost ? `\x1b[2m${state.text.cut || ''}\x1b[0m\r\n` : '') + data, done);
     }
-    surface.seen = total;
   }
 
   function end(binding, code = null) {
     if (state.current !== binding || binding.surface.ended) return;
     const { surface } = binding;
     cancelInput(binding);
-    binding.source?.close();
-    binding.source = null;
+    binding.connected = false;
+    binding.frame = null;
     surface.ended = true;
     binding.writable = false;
     setWritable(false);
-    state.online = false;
-    clearTimeout(state.retryTimer);
     if (state.text.exited) surface.xt.write(`\r\n\x1b[2m[${state.text.exited}${code === null ? '' : ` (${code})`}]\x1b[0m\r\n`);
     post('exit');
   }
@@ -185,7 +183,7 @@
 
   function input(binding, text) {
     if (!text || !current(binding) || !binding.writable || binding.surface.ended) return;
-    if (!state.online) { post('inputLost'); return; }
+    if (!binding.connected) { post('inputLost'); return; }
     const surface = binding.surface;
     if (surface.pending.length + text.length > INPUT_LIMIT) { post('inputLost'); return; }
     surface.pending += text;
@@ -193,7 +191,7 @@
       surface.timer = 0;
       const pending = surface.pending;
       surface.pending = '';
-      if (!pending || !current(binding) || !state.online) return;
+      if (!pending || !current(binding) || !binding.connected) return;
       if (encoder.encode(pending).length <= INPUT_LIMIT) post('input', { text: pending });
       else post('inputLost');
     }, 12);
@@ -357,13 +355,16 @@
   function message(event) {
     const data = decode(event.data);
     if (!data) return;
+    const binding = state.current?.generation === data.generation ? state.current : null;
     switch (data.type) {
       case 'theme': applyTheme(data); break;
       case 'show': activate(data); break;
       case 'hidden': detach(); break;
       case 'drop': drop(data.id); break;
-      case 'unavailable': if (state.current?.generation === data.generation) end(state.current); break;
-      case 'paste': if (state.current?.generation === data.generation) paste(state.current, data.text); break;
+      case 'frame': if (binding) receiveFrame(binding, data); break;
+      case 'waiting': if (binding) waiting(binding); break;
+      case 'unavailable': if (binding) end(binding); break;
+      case 'paste': if (binding?.writable) paste(binding, data.text); break;
     }
   }
 
@@ -377,14 +378,8 @@
   document.addEventListener('visibilitychange', () => {
     const binding = state.current;
     if (!binding) return;
-    if (document.hidden) {
-      binding.source?.close();
-      binding.source = null;
-      binding.connected = false;
-      state.online = false;
-      clearTimeout(state.retryTimer);
-      cancelInput(binding);
-    } else { attach(binding); scheduleFit(); }
+    if (document.hidden) cancelInput(binding);
+    else scheduleFit();
   });
   syncModifiers();
 })();

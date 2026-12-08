@@ -174,7 +174,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         files.setInsets(edgeInset(plan.files(), total, rtl, true), top,
             edgeInset(plan.files(), total, rtl, false), bottom);
         if (terminalOpen()) {
-            WorkspaceGeometry.Span tool = columns.toolSpan();
+            WorkspaceGeometry.Span tool = plan.terminal();
             int l = edgeInset(tool, total, rtl, true), r = edgeInset(tool, total, rtl, false);
             if (terminal.getPaddingLeft() != l || terminal.getPaddingTop() != top
                     || terminal.getPaddingRight() != r || terminal.getPaddingBottom() != bottom) {
@@ -208,7 +208,8 @@ public final class NativeWorkspaceShell extends FrameLayout {
         // Only geometry is updated here. Loading and reparenting happen after measure/layout.
         boolean layoutChanged = previous == null || !samePlacement(previous, plan) || geometryChanged;
         if (layoutChanged && previous != null) post(files::onGeometryChanged);
-        if (layoutChanged || drawerHost.needsDrawerReparent(drawerView, docked, overlayDrawerOpen)) {
+        if (layoutChanged || previous.filesOpen() != plan.filesOpen()
+                || drawerHost.needsDrawerReparent(drawerView, docked, overlayDrawerOpen)) {
             syncTopAndChatInsets();
             schedulePlacementSync();
         }
@@ -226,6 +227,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private static boolean samePlacement(WorkspaceGeometry.Plan a, WorkspaceGeometry.Plan b) {
         return a.drawerDocked() == b.drawerDocked() && a.canDockDrawer() == b.canDockDrawer()
             && (a.files().width() > 0) == (b.files().width() > 0) && a.filesOverlay() == b.filesOverlay()
+            && a.terminalDocked() == b.terminalDocked() && a.terminalOverlay() == b.terminalOverlay()
             && (a.chat().start() == 0) == (b.chat().start() == 0)
             && (a.files().start() == 0) == (b.files().start() == 0);
     }
@@ -256,9 +258,9 @@ public final class NativeWorkspaceShell extends FrameLayout {
     public boolean onActivityResult(int req, int res, Intent data) { return controller.onActivityResult(req, res, data); }
 
     public boolean onBackPressed() {
-        if (terminalOpen()) { terminal.hide(false); return true; }
         if (composerView.dismissOverlaysIfOpen()) return true;
         if (overlayDrawerOpen) { closeOverlayDrawer(); return true; }
+        if (terminalOpen()) { terminal.hide(false); return true; }
         if (observedPlan != null && observedPlan.files().width() > 0 && files.back()) return true;
         if (columns.hasFileOverlay()) { setFilesOpen(false); return true; }
         return false;
@@ -285,27 +287,32 @@ public final class NativeWorkspaceShell extends FrameLayout {
         if (destroyed || terminalOpen()) return;
         composerView.dismissOverlaysIfOpen();
         closeOverlayDrawer();
-        InputMethodManager ime = act.getSystemService(InputMethodManager.class);
-        if (ime != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
+        boolean modal = columns.willOverlayTerminal();
+        if (modal) hideKeyboard();
         if (terminal == null) {
-            terminal = new TerminalPane(act, theme, this::syncDrawerPlacement);
-            columns.attachToolOverlay(terminal);
+            terminal = new TerminalPane(act, theme, () -> columns.setTerminalOpen(terminalOpen()));
+            columns.attachTerminal(terminal);
         }
-        terminal.show();
+        terminal.show(modal);
     }
 
     private void toggleFiles() {
-        setFilesOpen(observedPlan == null || observedPlan.files().width() == 0);
+        if (terminalOpen()) {
+            if (observedPlan == null || !observedPlan.filesOpen()) setFilesOpen(true);
+            terminal.hide(false);
+        } else setFilesOpen(observedPlan == null || !observedPlan.filesOpen());
     }
 
     private void setFilesOpen(boolean open) {
         composerView.dismissOverlaysIfOpen();
         closeOverlayDrawer();
-        if (open && columns.willOverlayFiles()) {
-            InputMethodManager ime = act.getSystemService(InputMethodManager.class);
-            if (ime != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
-        }
+        if (open && columns.willOverlayFiles()) hideKeyboard();
         columns.setFilesOpen(open);
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager ime = act.getSystemService(InputMethodManager.class);
+        if (ime != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
     }
 
     private void toggleDrawer() {
@@ -344,7 +351,8 @@ public final class NativeWorkspaceShell extends FrameLayout {
         WorkspaceGeometry.Plan plan = observedPlan;
         if (plan == null) return;
         boolean docked = plan.drawerDocked();
-        if (docked) overlayDrawerOpen = false;
+        boolean terminalModal = terminalOpen() && plan.terminalOverlay();
+        if (docked || terminalModal) overlayDrawerOpen = false;
         int totalPx = plan.chat().width(), drawerWidthDp = columns.drawerWidthDp();
         drawerHost.setOverlayWidth(ShellLayoutHelper.drawerWidthPx(totalPx, theme.density, theme.dp(drawerWidthDp)));
         drawerHost.syncDrawerPlacement(drawerView, docked, overlayDrawerOpen);
@@ -352,11 +360,12 @@ public final class NativeWorkspaceShell extends FrameLayout {
             removeCallbacks(deferredOverlayBlur);
             ShellLayoutHelper.applyDrawerBlur(columns.chatBackdrop(), false, 0f);
         }
-        chatView.setOverlayCovered(terminalOpen() || overlayDrawerOpen || plan.filesOverlay());
-        columns.setToolModal(terminalOpen());
-        columns.setChatOccluded(terminalOpen() || plan.filesOverlay());
+        chatView.setOverlayCovered(terminalModal || overlayDrawerOpen || plan.filesOverlay());
+        columns.setTerminalModal(terminalModal);
+        columns.setChatOccluded(terminalModal || plan.filesOverlay());
+        if (terminalModal) terminal.focusHeader();
         dispatchSplitInsets();
-        files.setVisible(plan.files().width() > 0);
+        files.setVisible(plan.filesOpen());
     }
 
     private void applyShellTheme(NativeTheme nextTheme) {

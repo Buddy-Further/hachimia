@@ -150,6 +150,8 @@ public final class TerminalGatewayClient {
         if (!scope.isOpen()) throw new Failure(410);
         HttpURLConnection connection = open("GET", path, null, 35000); // 25 s gateway keepalive
         connection.setRequestProperty("Accept", "text/event-stream");
+        // Ask for identity explicitly: no transparent compression buffering on a long-lived feed.
+        connection.setRequestProperty("Accept-Encoding", "identity");
         if (!scope.attach(connection)) {
             connection.disconnect();
             throw new Failure(410);

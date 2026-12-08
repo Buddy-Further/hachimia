@@ -61,13 +61,14 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
     }
 
     public boolean isOpen() { return visible; }
+    public void focusHeader() { if (!hasFocus()) chrome.requestBarFocus(); }
 
-    public void show() {
+    public void show(boolean modal) {
         if (visible || destroyed) return;
         visible = true;
         setVisibility(VISIBLE);
         onVisibilityChanged.run();
-        chrome.requestBarFocus();
+        if (modal) focusHeader();
         if (canvas == null) mount();
         resumeCanvas();
     }
@@ -102,9 +103,11 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
         visibilityGeneration++;
         ui.removeCallbacks(loadingTimeout);
         dismissConfirm();
+        if (hasFocus()) {
+            InputMethodManager ime = getContext().getSystemService(InputMethodManager.class);
+            if (ime != null && getWindowToken() != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
+        }
         if (canvas != null) canvas.setActive(false);
-        InputMethodManager ime = getContext().getSystemService(InputMethodManager.class);
-        if (ime != null && getWindowToken() != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
         setVisibility(GONE);
         disposedOnHide = releaseView;
         if (releaseView) unmount();
@@ -278,11 +281,20 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
 
     private void showSelection() {
         updateControls();
-        chrome.status(selected.isEmpty() ? NativeTheme.t("没有打开的终端") : "", false);
+        chrome.status(selected.isEmpty() ? NativeTheme.t("没有打开的终端") : NativeTheme.t("加载中…"), false);
         if (readyNow()) canvas.show(sessions.get(selected), attached.contains(selected));
     }
 
-    @Override public void missing(TerminalCanvas.Binding binding) { markExited(binding.id()); }
+    @Override public void exited(TerminalCanvas.Binding binding) { markExited(binding.id()); }
+    @Override public void outputState(TerminalOutput.State state) {
+        if (busy || !inForeground()) return;
+        switch (state) {
+            case CONNECTED -> chrome.streamStatus("");
+            case WAITING -> chrome.streamStatus(NativeTheme.t("终端正在重连…"));
+            case FAILED -> showProblem("终端输出未能加载");
+            case MISSING -> { /* The canvas reports a definitive exit separately. */ }
+        }
+    }
     @Override public void inputLost() { if (!destroyed) warnInput(); }
     @Override public void message(TerminalCanvas.Binding binding, String type, Map<String, Object> data) {
         if (destroyed) return;
@@ -295,10 +307,6 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
             case "inputLost" -> warnInput();
             case "resize" -> {
                 if (binding.writable()) resize(binding, MiniJson.numInt(data, "cols", 0), MiniJson.numInt(data, "rows", 0));
-            }
-            case "exit" -> markExited(binding.id());
-            case "state" -> {
-                if (!busy) chrome.streamStatus("connected".equals(data.get("state")) ? "" : NativeTheme.t("终端正在重连…"));
             }
             case "copy" -> canvas.copy(MiniJson.str(data, "text", ""));
             case "paste" -> { if (binding.writable() && binding.scope().isOpen()) canvas.paste(binding); }
@@ -360,8 +368,10 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
         Session session = sessions.get(selected);
         if (session == null) return;
         // An exited shell can still have detached descendants. The gateway kill route ends those too.
-        InputMethodManager ime = getContext().getSystemService(InputMethodManager.class);
-        if (ime != null && getWindowToken() != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
+        if (hasFocus()) {
+            InputMethodManager ime = getContext().getSystemService(InputMethodManager.class);
+            if (ime != null && getWindowToken() != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
+        }
         AlertDialog dialog = ThemeDialogHelper.alertBuilder(getContext(), theme)
             .setTitle(NativeTheme.t("结束终端"))
             .setMessage(NativeTheme.t("结束后，里面正在运行的程序也会停止。仅想返回聊天，请选收起。"))

@@ -4,7 +4,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.os.Handler;
-import android.webkit.WebResourceResponse;
 import android.widget.Toast;
 
 import ha.chi.mia.ui.model.JsonWriter;
@@ -14,8 +13,6 @@ import ha.chi.mia.ui.net.TerminalGatewayClient.Session;
 import ha.chi.mia.ui.net.TerminalGatewayClient.StreamScope;
 import ha.chi.mia.ui.theme.NativeTheme;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -29,30 +26,27 @@ final class TerminalCanvas {
         "/terminal.js", asset("terminal.js", "text/javascript"));
     private static final Set<String> XTERM = Set.of("/xterm.js", "/xterm.css", "/xterm-addon-fit.js");
 
-    record Binding(String id, long generation, StreamScope scope, boolean writable) {
-        String path() { return "/api/term/" + id + "/stream?v=" + generation; }
-    }
+    record Binding(String id, long generation, StreamScope scope, boolean writable) {}
     interface Listener {
         void ready();
         void failed();
         void inputLost();
-        void missing(Binding binding);
+        void exited(Binding binding);
+        void outputState(TerminalOutput.State state);
         void message(Binding binding, String type, Map<String, Object> data);
     }
 
-    private final TerminalGatewayClient gateway;
-    private final Handler ui;
     private final Listener listener;
     private final ToolWebPane web;
-    private volatile Binding binding;
+    private final TerminalOutput output;
+    private Binding binding;
     private long sequence;
     private boolean ready;
 
     TerminalCanvas(Context context, TerminalGatewayClient gateway, Handler ui, Listener listener) {
-        this.gateway = gateway;
-        this.ui = ui;
         this.listener = listener;
-        web = new ToolWebPane(context, ENTRY, BUNDLED, XTERM, this::readApi, this::receive, listener::failed);
+        web = new ToolWebPane(context, ENTRY, BUNDLED, XTERM, null, this::receive, listener::failed);
+        output = new TerminalOutput(ui, gateway, web::postMessage, this::outputState);
     }
 
     ToolWebPane view() { return web; }
@@ -70,6 +64,7 @@ final class TerminalCanvas {
         else {
             Binding next = new Binding(session.id(), ++sequence, new StreamScope(), writable && session.alive());
             binding = next;
+            output.bind(next.id(), next.generation(), next.scope());
             post(Map.of("type", "show", "id", next.id(), "generation", next.generation(), "alive", session.alive(), "writable", next.writable()));
         }
     }
@@ -79,35 +74,36 @@ final class TerminalCanvas {
     private void release() {
         Binding previous = binding;
         binding = null;
+        output.clear();
         if (previous != null) previous.scope().close();
     }
 
     void destroy() {
         release();
         ready = false;
+        output.destroy();
         web.destroy();
     }
 
-    private WebResourceResponse readApi(String path) {
+    private void outputState(long generation, TerminalOutput.State state) {
         Binding current = binding;
-        if (current == null || !current.path().equals(path)) return ToolWebPane.response(403, "Forbidden");
-        try {
-            InputStream stream = gateway.stream(current.id(), current.scope());
-            return new WebResourceResponse("text/event-stream", "UTF-8", 200, "OK", Map.of("Cache-Control", "no-store"), stream);
-        } catch (TerminalGatewayClient.Failure error) {
-            if (error.status == 404) {
-                ui.post(() -> unavailable(current));
-                return ToolWebPane.response(404, "Terminal stream unavailable");
+        if (current == null || current.generation() != generation) return;
+        switch (state) {
+            case MISSING -> unavailable(current);
+            case WAITING, FAILED -> {
+                post(Map.of("type", "waiting", "generation", generation));
+                listener.outputState(state);
             }
-        } catch (IOException error) { /* EventSource gets an error and backs off; never forwards upstream headers. */ }
-        return ToolWebPane.response(503, "Terminal stream unavailable");
+            case CONNECTED -> listener.outputState(state);
+        }
     }
 
     void unavailable(Binding current) {
         if (binding != current) return;
+        output.clear();
         current.scope().close();
         post(Map.of("type", "unavailable", "generation", current.generation()));
-        listener.missing(current);
+        listener.exited(current);
     }
 
     private void receive(String message) {
@@ -125,8 +121,17 @@ final class TerminalCanvas {
             if ("inputLost".equals(type) || "input".equals(type)) listener.inputLost();
             return;
         }
-        if ("exit".equals(type)) current.scope().close();
-        listener.message(current, type, data);
+        switch (type) {
+            case "subscribe" -> output.subscribe(current.generation());
+            case "frameAck" -> output.acknowledge(current.generation(), MiniJson.numLong(data, "serial", -1),
+                MiniJson.bool(data, "accepted", false));
+            case "exit" -> {
+                output.clear();
+                current.scope().close();
+                listener.exited(current);
+            }
+            default -> listener.message(current, type, data);
+        }
     }
 
     void theme(NativeTheme theme) {

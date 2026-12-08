@@ -15,9 +15,19 @@ public final class WorkspaceGeometry {
                          int minChat, int minFiles, int maxFiles) {}
 
     public record Plan(Span drawer, Span chat, Span files, boolean canDockDrawer,
-                       boolean dragDrawer, boolean dragFiles, boolean filesOverlay) {
+                       boolean dragDrawer, boolean dragFiles, boolean filesOverlay,
+                       Span terminal, boolean dragTerminal, boolean terminalOverlay, boolean filesOpen) {
+        private Plan(Span drawer, Span chat, Span files, boolean canDockDrawer,
+                     boolean dragDrawer, boolean dragFiles, boolean filesOverlay) {
+            this(drawer, chat, files, canDockDrawer, dragDrawer, dragFiles, filesOverlay,
+                EMPTY, false, false, files.width() > 0);
+        }
+
         public boolean drawerDocked() { return drawer.width() > 0; }
         public boolean filesDocked() { return files.width() > 0 && !filesOverlay; }
+        public boolean terminalDocked() { return terminal.width() > 0 && !terminalOverlay; }
+        public boolean dragEnd() { return dragFiles || dragTerminal; }
+        public Span end() { return terminalDocked() ? terminal : files; }
     }
 
     private static final Span EMPTY = new Span(0, 0);
@@ -54,10 +64,29 @@ public final class WorkspaceGeometry {
     /** null 表示自动：普通宽屏能容纳三栏或三折叠三扇足够宽时才默认露出文件栏。 */
     public static Plan plan(int width, List<Span> verticalFolds, Limits l, boolean wantDrawer,
                             Boolean wantFiles, int drawerWidth, int filesWidth, boolean preferFilesWidth) {
-        List<Span> segments = segments(width, verticalFolds);
-        if (segments.size() != 1 || segments.get(0).width() != width) {
-            return folded(segments, l, wantDrawer, wantFiles);
+        return endPlan(width, segments(width, verticalFolds), l, wantDrawer, wantFiles,
+            drawerWidth, filesWidth, preferFilesWidth, l.maxFiles());
+    }
+
+    /** The terminal temporarily owns the end pane. File navigation and width preferences stay intact. */
+    public static Plan withTerminal(int width, List<Span> verticalFolds, Limits l, boolean wantDrawer,
+                                    Boolean wantFiles, int drawerWidth, int filesWidth,
+                                    boolean preferFilesWidth, int terminalWidth) {
+        List<Span> parts = segments(width, verticalFolds);
+        Plan behind = endPlan(width, parts, l, wantDrawer, wantFiles,
+            drawerWidth, filesWidth, preferFilesWidth, l.maxFiles());
+        Plan docked = endPlan(width, parts, l, wantDrawer, true, drawerWidth, terminalWidth, false, width);
+        if (docked.filesDocked()) {
+            return new Plan(docked.drawer(), docked.chat(), EMPTY, docked.canDockDrawer(), docked.dragDrawer(),
+                false, false, docked.files(), docked.dragFiles(), false, behind.filesOpen());
         }
+        return new Plan(behind.drawer(), behind.chat(), EMPTY, behind.canDockDrawer(), false, false, false,
+            widest(parts), false, true, behind.filesOpen());
+    }
+
+    private static Plan endPlan(int width, List<Span> parts, Limits l, boolean wantDrawer, Boolean wantFiles,
+                                int drawerWidth, int filesWidth, boolean preferFilesWidth, int maxEnd) {
+        if (parts.size() != 1 || parts.get(0).width() != width) return folded(parts, l, wantDrawer, wantFiles);
         boolean three = width >= l.tripleAt() && width >= l.minDrawer() + l.minChat() + l.minFiles() + 2 * l.divider();
         boolean show = wantFiles == null ? three : wantFiles;
         boolean dockFiles = show && width >= l.dockAt() && width >= l.minChat() + l.minFiles() + l.divider();
@@ -68,11 +97,13 @@ public final class WorkspaceGeometry {
         int leftFloor = dockDrawer ? l.minDrawer() : 0, rightFloor = dockFiles ? l.minFiles() : 0;
         int left = 0, right = 0;
         if (preferFilesWidth) {
-            if (dockFiles) right = clamp(filesWidth, rightFloor, Math.min(l.maxFiles(), free - leftFloor));
+            if (dockFiles) right = clamp(filesWidth, rightFloor, Math.min(maxEnd, free - leftFloor));
             if (dockDrawer) left = clamp(drawerWidth, leftFloor, Math.min(l.maxDrawer(), free - right));
         } else {
             if (dockDrawer) left = clamp(drawerWidth, leftFloor, Math.min(l.maxDrawer(), free - rightFloor));
-            if (dockFiles) right = clamp(filesWidth, rightFloor, Math.min(l.maxFiles(), free - left));
+            int available = free - left;
+            int desired = filesWidth > 0 ? filesWidth : (available + l.minChat()) / 2;
+            if (dockFiles) right = clamp(desired, rightFloor, Math.min(maxEnd, available));
         }
         Span chat = new Span(left + (dockDrawer ? l.divider() : 0), width - right - (dockFiles ? l.divider() : 0));
         return new Plan(dockDrawer ? new Span(0, left) : EMPTY, chat,
