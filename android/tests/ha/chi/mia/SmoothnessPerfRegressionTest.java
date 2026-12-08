@@ -374,5 +374,78 @@ public final class SmoothnessPerfRegressionTest {
             "CodeBlockView.clampForDisplay safely clamps 300k single-line poison against ANR");
         check(edgeFade.contains("LinearLayoutManager") && richFmt.contains("lastWarmedMetricsKey"),
             "EdgeFadeOverlay uses O(1) LinearLayoutManager check and RichTextFormatter caches warmMetricsFromTheme");
+
+        // 11. Round 5 huge code folding, single-buffer avalanche batching, single-line table fast-path & trimUiCaches
+        StringBuilder hugeDiff = new StringBuilder(660_000);
+        List<ha.chi.mia.ui.model.CodeToken> diffToks = new ArrayList<>(1500);
+        for (int i = 0; i < 12_000; i++) {
+            int st = hugeDiff.length();
+            hugeDiff.append("+ final int row_").append(i).append(" = ").append(i * 7).append("; // diff line ").append(i).append('\n');
+            if (diffToks.size() < 1500) diffToks.add(new ha.chi.mia.ui.model.CodeToken(st, st + 2, "str"));
+        }
+        ha.chi.mia.ui.widgets.CodeBlockSlicer.DisplaySlice collapsedDiff =
+            ha.chi.mia.ui.widgets.CodeBlockSlicer.sliceForDisplay(hugeDiff.toString(), diffToks, 12_000, false);
+        check(collapsedDiff.truncated() && collapsedDiff.collapsible()
+                && collapsedDiff.displayCode().length() <= ha.chi.mia.ui.widgets.CodeBlockSlicer.MAX_COLLAPSED_CHARS
+                && collapsedDiff.totalLines() == 12_000 && !collapsedDiff.displayTokens().isEmpty(),
+            "CodeBlockSlicer collapses 12,000-line diff into O(output) <=5KB preview with clipped tokens");
+        ha.chi.mia.ui.widgets.CodeBlockSlicer.DisplaySlice expandedDiff =
+            ha.chi.mia.ui.widgets.CodeBlockSlicer.sliceForDisplay(hugeDiff.toString(), diffToks, 12_000, true);
+        check(expandedDiff.collapsible()
+                && expandedDiff.displayCode().length() > collapsedDiff.displayCode().length()
+                && expandedDiff.displayCode().length() <= ha.chi.mia.ui.widgets.CodeBlockSlicer.MAX_EXPANDED_CHARS,
+            "CodeBlockSlicer expanded mode expands safely under MAX_EXPANDED_CHARS");
+        ha.chi.mia.ui.widgets.CodeBlockSlicer.DisplaySlice shortSlice =
+            ha.chi.mia.ui.widgets.CodeBlockSlicer.sliceForDisplay(normalCode, List.of(), 2, false);
+        check(!shortSlice.truncated() && !shortSlice.collapsible() && shortSlice.displayCode() == normalCode,
+            "CodeBlockSlicer keeps normal short code zero-copy and non-collapsible");
+
+        // L10 5,000-event avalanche batching parity & speed check
+        List<ha.chi.mia.ui.model.UiBlock> base140 = new ArrayList<>(140);
+        for (int i = 0; i < 140; i++) {
+            base140.add(new ha.chi.mia.ui.model.DividerBlock("d-" + i, "m-" + (i / 5), "assistant"));
+        }
+        ha.chi.mia.ui.model.BlockReducer.Document initDoc =
+            new ha.chi.mia.ui.model.BlockReducer.Document(1, base140, java.util.Map.of());
+        List<ha.chi.mia.ui.model.NativeStreamEvent> avalanche = new ArrayList<>(5000);
+        for (int i = 0; i < 5000; i++) {
+            ha.chi.mia.ui.model.ParagraphBlock tail = new ha.chi.mia.ui.model.ParagraphBlock(
+                "l10-t", "m-l10", "assistant", "body", 0, 0, "", false, "seq=" + i, List.of());
+            avalanche.add(new ha.chi.mia.ui.model.NativeStreamEvent.PatchBlocks("s", "r", "m-l10", 1, 0, 1, List.of(tail)));
+        }
+        long batchT0 = System.nanoTime();
+        ha.chi.mia.ui.model.BlockReducer.Document batchRes = ha.chi.mia.ui.model.BlockReducer.applyBatch(initDoc, avalanche, 0);
+        double batchMs = (System.nanoTime() - batchT0) / 1_000_000.0;
+        check(batchRes.blocks().size() == 141
+                && batchRes.blocks().get(140) instanceof ha.chi.mia.ui.model.ParagraphBlock pb5k
+                && "seq=4999".equals(pb5k.text()) && batchMs < 100.0,
+            "BlockReducer.applyBatch reduces 5,000 patches in single buffer (<100ms, exact 141 blocks, actual=" + String.format(java.util.Locale.ROOT, "%.2fms", batchMs) + ")");
+
+        // Mixed batch parity vs sequential applyEvent
+        List<ha.chi.mia.ui.model.NativeStreamEvent> mixed = List.of(
+            new ha.chi.mia.ui.model.NativeStreamEvent.PatchBlocks("s", "r", "m-x", 1, 0, 0,
+                List.of(new ha.chi.mia.ui.model.ParagraphBlock("x0", "m-x", "assistant", "body", 0, 0, "", false, "a", List.of()))),
+            new ha.chi.mia.ui.model.NativeStreamEvent.PatchBlocks("s", "r", "m-x", 1, 1, 0,
+                List.of(new ha.chi.mia.ui.model.ParagraphBlock("x1", "m-x", "assistant", "body", 0, 0, "", false, "b", List.of()))),
+            new ha.chi.mia.ui.model.NativeStreamEvent.PatchBlocks("s", "r", "m-x", 1, 0, 1,
+                List.of(new ha.chi.mia.ui.model.ParagraphBlock("x0", "m-x", "assistant", "body", 0, 0, "", false, "a2", List.of()))),
+            new ha.chi.mia.ui.model.NativeStreamEvent.ResetMsg("s", "r", "m-x", 2,
+                List.of(new ha.chi.mia.ui.model.ParagraphBlock("x9", "m-x", "assistant", "body", 0, 0, "", false, "final", List.of())))
+        );
+        ha.chi.mia.ui.model.BlockReducer.Document seqDoc = initDoc;
+        for (ha.chi.mia.ui.model.NativeStreamEvent ev : mixed) seqDoc = ha.chi.mia.ui.model.BlockReducer.applyEvent(seqDoc, ev, 0);
+        ha.chi.mia.ui.model.BlockReducer.Document fastDoc = ha.chi.mia.ui.model.BlockReducer.applyBatch(initDoc, mixed, 0);
+        check(seqDoc.equals(fastDoc), "BlockReducer.applyBatch matches sequential applyEvent 100%");
+
+        String mainActSrc = readSrc("android/java/ha/chi/mia/MainActivity.java");
+        String shellSrc = readSrc("android/java/ha/chi/mia/ui/shell/NativeWorkspaceShell.java");
+        check(mainActSrc.contains("onTrimMemory(") && shellSrc.contains("trimUiCaches()"),
+            "MainActivity.onTrimMemory triggers NativeWorkspaceShell.trimUiCaches");
+        check(tableViewSrc.contains("fastTexts") && tableViewSrc.contains("clearCache()") && codeViewSrc.contains("clearCache()"),
+            "TableBlockView uses single-line fast-path drawing and CodeBlockView/TableBlockView expose clearCache");
+        check(stepHelper.contains("ensureJumpBtn(") && stepHelper.contains("ensureStatus("),
+            "ToolStepViewHelper.RowViews lazily instantiates jumpBtn and status");
+        check(blackboxSrc.contains("lastUiBeatMs.get() < 14L"),
+            "ChaosBlackbox flameLoop only samples main thread stack on >=14ms real stalls");
     }
 }

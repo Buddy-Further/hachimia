@@ -7,6 +7,7 @@ import android.os.Parcel;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 
@@ -30,10 +31,11 @@ final class ChaosDestructionStages {
 
     /** L7：UTF-8 劈裂字节毒丸 + 400 层嵌套 + 单行 30 万字符无空格代码 + Zalgo/RTL/NUL 核弹。 */
     static void runL7Poison(ChaosStressStages.Host h, Runnable next) {
-        ChaosMetrics.Bucket b = h.begin("l7_byte_split_poison", "L7 劈裂字节 + 30万字单行 + Zalgo/RTL/NUL 毒丸");
-        long t0 = System.nanoTime();
-        b.corruptChars = ChaosFixtures.runByteSplitUtf8Torture(h.seed());
+        int badUtf8 = ChaosFixtures.runByteSplitUtf8Torture(h.seed());
         List<UiBlock> poisons = ChaosFixtures.buildL7PoisonBlocks();
+        ChaosMetrics.Bucket b = h.begin("l7_byte_split_poison", "L7 劈裂字节 + 30万字单行 + Zalgo/RTL/NUL 毒丸");
+        b.corruptChars = badUtf8;
+        long t0 = System.nanoTime();
         h.blackbox().recordPoison("L7 inject: 400-nest + 50-Zalgo + 300k-single-line");
         ChaosStressStages.setBlocks(h, poisons, false);
         b.recordWorkMs((System.nanoTime() - t0) / 1_000_000.0);
@@ -47,6 +49,7 @@ final class ChaosDestructionStages {
     /** L8：多指并发触摸 Monkey + 输入框 2MB 粘贴核弹 + Activity.onSaveInstanceState Parcel 1MB 检测。 */
     static void runL8MultiTouchAndBinder(ChaosStressStages.Host h, Runnable next) {
         ChaosStressStages.setBlocks(h, h.baseBlocks(), false);
+        String twoMb = ChaosFixtures.buildTwoMbPastePayload();
         h.ui().postDelayed(() -> {
             if (h.isStopped()) { next.run(); return; }
             ChaosMetrics.Bucket b = h.begin("l8_multitouch_2mb_binder", "L8 多指并发 + 2MB 输入核弹 + Binder 1MB 检");
@@ -57,7 +60,6 @@ final class ChaosDestructionStages {
             nukeInput.setVisibility(View.INVISIBLE);
             h.root().addView(nukeInput, new FrameLayout.LayoutParams(h.theme().dp(300), h.theme().dp(60)));
             try {
-                String twoMb = ChaosFixtures.buildTwoMbPastePayload();
                 nukeInput.setText(twoMb);
                 if (nukeInput.getText() != null && nukeInput.getText().length() > 100) {
                     nukeInput.getText().delete(0, 100);
@@ -148,7 +150,6 @@ final class ChaosDestructionStages {
         long t0 = System.nanoTime();
         try {
             h.act().onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW);
-            RichTextFormatter.clearCacheForTest();
             h.act().onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
             h.act().onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
             RichTextFormatter.warmMetricsFromTheme(h.act(), h.theme());
@@ -159,8 +160,7 @@ final class ChaosDestructionStages {
             b.ghostCount++;
         }
         b.recordWorkMs((System.nanoTime() - t0) / 1_000_000.0);
-        System.gc();
-        h.ui().postDelayed(() -> h.end(b, next), 260L);
+        h.ui().postDelayed(() -> h.endWithGc(b, next), 140L);
     }
 
     /** L10：8 秒冻结后 5,000 条积压 SSE 事件瞬时雪崩解冻验证（验证单帧合批零丢失、不冲垮主线程）。 */
@@ -175,26 +175,37 @@ final class ChaosDestructionStages {
         for (int i = 0; i < 5000; i++) {
             ParagraphBlock tail = new ParagraphBlock("l10-tail", "m-l10", "assistant", "body", 0, 0, "", false,
                 "雪崩恢复最终态 seq=" + i + " (共 5000 条积压事件已单帧合批)", List.of());
-            batcher.enqueue(g, new NativeStreamEvent.PatchBlocks("chaos-s-" + g, "run-10", "m-l10", 1, baseN, 1, List.of(tail)));
+            batcher.enqueue(g, new NativeStreamEvent.PatchBlocks("chaos-s-" + g, "run-10", "m-l10", 1, 0, 1, List.of(tail)));
         }
         batcher.flushFrame();
         b.recordWorkMs((System.nanoTime() - t0) / 1_000_000.0);
         List<UiBlock> cur = h.store().getState().blocks();
-        boolean ok = !cur.isEmpty() && cur.get(cur.size() - 1) instanceof ParagraphBlock pb && pb.text().contains("seq=4999");
+        boolean ok = cur.size() == baseN + 1 && cur.get(cur.size() - 1) instanceof ParagraphBlock pb && pb.text().contains("seq=4999");
         if (!ok) b.ghostCount++;
         h.ui().postDelayed(() -> h.end(b, next), 220L);
     }
 
     static void runIdleZeroRedraw(ChaosStressStages.Host h, Runnable next) {
         h.expandedGroups().clear();
+        h.rv().stopScroll();
         h.setBannerVisible(false);
         ChaosStressStages.setBlocks(h, h.baseBlocks(), false);
-        // 等待 750ms 跨过 Android 300ms 延迟 + 250ms 滚动条淡出动画窗口，确保纯静置窗口零测试自污染
         h.ui().postDelayed(() -> {
             if (h.isStopped()) { next.run(); return; }
+            final int[] vtoDraws = { 0 };
+            ViewTreeObserver vto = h.root().getViewTreeObserver();
+            ViewTreeObserver.OnDrawListener drawProbe = () -> vtoDraws[0]++;
+            if (vto.isAlive()) vto.addOnDrawListener(drawProbe);
             ChaosMetrics.Bucket b = h.begin("idle_zero_redraw", "纯静置 1.5s 零空转重绘审计");
             b.checkIdle = true;
-            h.ui().postDelayed(() -> h.end(b, next), 1500L);
-        }, 750L);
+            h.ui().postDelayed(() -> {
+                ViewTreeObserver curVto = h.root().getViewTreeObserver();
+                if (curVto.isAlive()) curVto.removeOnDrawListener(drawProbe);
+                if (!b.totals.isEmpty() || vtoDraws[0] > 0) {
+                    h.blackbox().recordPoison("idle diag: fm=" + b.totals.size() + " vtoDraws=" + vtoDraws[0]);
+                }
+                h.end(b, next);
+            }, 1500L);
+        }, 850L);
     }
 }

@@ -118,15 +118,13 @@ public final class RichTextFormatter {
     private record AltFormatKey(FormatKey base, int lineHeightPx, boolean useSerif) {}
 
     private static final Object CACHE_LOCK = new Object();
-    private static final LruCacheMap<FormatKey, Built> CACHE = new LruCacheMap<>(MAX_CACHE_ENTRIES);
+    private static final LruCacheMap<AltFormatKey, Built> CACHE = new LruCacheMap<>(MAX_CACHE_ENTRIES);
     private static final LruCacheMap<PlainLhKey, Built> PLAIN_LH_CACHE = new LruCacheMap<>(512);
-    private static final LruCacheMap<AltFormatKey, Built> ALT_SPAN_CACHE = new LruCacheMap<>(256);
-    private static boolean lastCacheUseSerif;
-    private static int lastCacheLineHeightPx;
     private static final Object PRECOMPUTED_LOCK = new Object();
     private static final LruCacheMap<PrecomputedKey, Object> PRECOMPUTED_CACHE =
         new LruCacheMap<>(MAX_PRECOMPUTED_ENTRIES);
     private static final AtomicReferenceArray<Object> METRICS_PARAMS = new AtomicReferenceArray<>(STYLE_COUNT);
+    private static final LruCacheMap<String, Object[]> METRICS_SNAPSHOT_CACHE = new LruCacheMap<>(8);
     private static volatile String lastWarmedMetricsKey = "";
 
     private static final class CustomTypefaceSpan extends MetricAffectingSpan {
@@ -259,7 +257,6 @@ public final class RichTextFormatter {
         synchronized (CACHE_LOCK) {
             CACHE.clear();
             PLAIN_LH_CACHE.clear();
-            ALT_SPAN_CACHE.clear();
         }
         synchronized (PRECOMPUTED_LOCK) {
             PRECOMPUTED_CACHE.clear();
@@ -296,31 +293,13 @@ public final class RichTextFormatter {
                 if (hit != null) return hit;
             }
         }
-        int bodyLhPx = theme != null
-            ? computeLineHeightPx(theme, theme.bodySp, cssLineHeightRatio(theme.useSerif))
-            : 0;
         boolean baseCacheable = shouldCache(s, spans) && theme != null;
-        boolean cacheable = baseCacheable && lineHeightPx == bodyLhPx && useSerif == theme.useSerif;
-        FormatKey key = cacheable
-            ? new FormatKey(s, spans, theme.inlineCodeFg, theme.tokens.toolColor, theme.fg)
-            : null;
-        AltFormatKey altKey = (baseCacheable && !cacheable)
+        AltFormatKey cacheKey = baseCacheable
             ? new AltFormatKey(new FormatKey(s, spans, theme.inlineCodeFg, theme.tokens.toolColor, theme.fg), lineHeightPx, useSerif)
             : null;
-        if (key != null) {
+        if (cacheKey != null) {
             synchronized (CACHE_LOCK) {
-                if (lastCacheUseSerif != useSerif || lastCacheLineHeightPx != lineHeightPx) {
-                    CACHE.clear();
-                    lastCacheUseSerif = useSerif;
-                    lastCacheLineHeightPx = lineHeightPx;
-                } else {
-                    Built hit = CACHE.get(key);
-                    if (hit != null) return hit;
-                }
-            }
-        } else if (altKey != null) {
-            synchronized (CACHE_LOCK) {
-                Built hit = ALT_SPAN_CACHE.get(altKey);
+                Built hit = CACHE.get(cacheKey);
                 if (hit != null) return hit;
             }
         }
@@ -410,13 +389,9 @@ public final class RichTextFormatter {
         }
         List<InlineSpan> immutableLinks = links == null ? List.of() : List.copyOf(links);
         Built built = new Built(new SpannedString(sb), ranges, immutableLinks);
-        if (key != null) {
+        if (cacheKey != null) {
             synchronized (CACHE_LOCK) {
-                CACHE.put(key, built);
-            }
-        } else if (altKey != null) {
-            synchronized (CACHE_LOCK) {
-                ALT_SPAN_CACHE.put(altKey, built);
+                CACHE.put(cacheKey, built);
             }
         } else if (plainKey != null) {
             synchronized (CACHE_LOCK) {
@@ -441,7 +416,15 @@ public final class RichTextFormatter {
         if (ctx == null || theme == null || Build.VERSION.SDK_INT < 28) return;
         String mKey = theme.useSerif + "|" + theme.bodySp + "|" + theme.fontScale + "|" + theme.density + "|" + theme.scaledDensity;
         if (mKey.equals(lastWarmedMetricsKey) && METRICS_PARAMS.get(STYLE_BODY) != null) return;
+        Object[] cached;
+        synchronized (METRICS_SNAPSHOT_CACHE) { cached = METRICS_SNAPSHOT_CACHE.get(mKey); }
+        if (cached != null && cached.length == STYLE_COUNT) {
+            for (int i = 0; i < STYLE_COUNT; i++) registerMetricsParams(i, cached[i]);
+            lastWarmedMetricsKey = mKey;
+            return;
+        }
         try {
+            Object[] snap = new Object[STYLE_COUNT];
             ParagraphTextView probe = new ParagraphTextView(ctx);
             probe.setIncludeFontPadding(false);
             ParagraphBindHelper.applyCssLineBase(probe);
@@ -449,18 +432,20 @@ public final class RichTextFormatter {
             probe.setTypeface(theme.readTypeface, Typeface.NORMAL);
             probe.setLetterSpacing(readLs);
             probe.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(theme.bodySp));
-            registerMetricsParams(STYLE_BODY, probe.getTextMetricsParams());
+            snap[STYLE_BODY] = probe.getTextMetricsParams();
             probe.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(UserBubbleHelper.textSizeSpForParagraph(theme, "quote", 0)));
-            registerMetricsParams(STYLE_QUOTE, probe.getTextMetricsParams());
+            snap[STYLE_QUOTE] = probe.getTextMetricsParams();
             probe.setTypeface(theme.readBoldTypeface, Typeface.NORMAL);
             for (int lv = 1; lv <= 4; lv++) {
                 probe.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(UserBubbleHelper.textSizeSpForParagraph(theme, "heading", lv)));
-                registerMetricsParams(metricsStyleKeyForParagraph("assistant", "heading", lv), probe.getTextMetricsParams());
+                snap[metricsStyleKeyForParagraph("assistant", "heading", lv)] = probe.getTextMetricsParams();
             }
             probe.setTypeface(theme.uiTypeface, Typeface.NORMAL);
             probe.setLetterSpacing(0f);
             probe.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(theme.bodySp));
-            registerMetricsParams(STYLE_USER_BODY, probe.getTextMetricsParams());
+            snap[STYLE_USER_BODY] = probe.getTextMetricsParams();
+            for (int i = 0; i < STYLE_COUNT; i++) registerMetricsParams(i, snap[i]);
+            synchronized (METRICS_SNAPSHOT_CACHE) { METRICS_SNAPSHOT_CACHE.put(mKey, snap); }
             lastWarmedMetricsKey = mKey;
         } catch (Throwable ignored) {
             // 非 UI 环境或定制 ROM 构造探针异常时保持原有懒登记路径
@@ -527,6 +512,20 @@ public final class RichTextFormatter {
 
     /** 单次直绑富文本（复用调用方缓存的 TextMetricsParams 命中 PrecomputedText 缓存）。 */
     public static void bindToView(ParagraphTextView tv, Built built, Object metricsParams, Runnable onCrash) {
+        bindToView(tv, built, metricsParams, onCrash, null, false);
+    }
+
+    /** 单次直绑富文本并同步写入链接表（零二次几何重建）。 */
+    public static void bindToView(
+        ParagraphTextView tv, Built built, Object metricsParams, Runnable onCrash, java.util.function.Consumer<String> onLinkClick
+    ) {
+        bindToView(tv, built, metricsParams, onCrash, onLinkClick, true);
+    }
+
+    private static void bindToView(
+        ParagraphTextView tv, Built built, Object metricsParams, Runnable onCrash,
+        java.util.function.Consumer<String> onLinkClick, boolean withLinks
+    ) {
         tv.nextBindGen();
         Object precomputed = null;
         if (Build.VERSION.SDK_INT >= 28 && metricsParams != null && shouldPrecompute(built.text())) {
@@ -535,6 +534,10 @@ public final class RichTextFormatter {
                 precomputed = PRECOMPUTED_CACHE.get(key);
             }
         }
-        tv.setRichContent(built.text(), built.codeRanges(), precomputed);
+        if (withLinks) {
+            tv.setRichContent(built.text(), built.codeRanges(), precomputed, built.linkSpans(), onLinkClick);
+        } else {
+            tv.setRichContent(built.text(), built.codeRanges(), precomputed);
+        }
     }
 }

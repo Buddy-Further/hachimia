@@ -198,6 +198,27 @@ public final class ParagraphTextView extends TextView {
 
     /** 严守 SDK>=28 与 TextMetricsParams 一致性后再落 PrecomputedText，避免主线程抛 IllegalArgumentException。 */
     public void setRichContent(CharSequence text, int[] ranges, Object precomputed) {
+        setRichContent(text, ranges, precomputed, null, null, false);
+    }
+
+    /** 合并写入富文本、胶囊区间与链接表，避免同次绑定触发二次 rebuildGeometry。 */
+    public void setRichContent(
+        CharSequence text, int[] ranges, Object precomputed, List<InlineSpan> links, Consumer<String> onClick
+    ) {
+        setRichContent(text, ranges, precomputed, links, onClick, true);
+    }
+
+    private void setRichContent(
+        CharSequence text, int[] ranges, Object precomputed, List<InlineSpan> links, Consumer<String> onClick, boolean updateLinks
+    ) {
+        if (updateLinks) {
+            this.onLinkClick = onClick;
+            List<InlineSpan> nextLinks = links == null ? List.of() : links;
+            if (!this.linkSpans.equals(nextLinks)) {
+                this.linkSpans = nextLinks;
+                this.geometryDirty = true;
+            }
+        }
         int[] nextRanges = ranges == null ? EMPTY_RANGES : ranges;
         boolean samePrecomputed = precomputed != null && lastBoundSource == precomputed
             && getText() != null && Arrays.equals(this.codeRanges, nextRanges);
@@ -206,7 +227,10 @@ public final class ParagraphTextView extends TextView {
                 || (text instanceof String str && lastBoundSource instanceof String prevStr && str.equals(prevStr))
                 || isSameLineHeightOnlySpanned(lastBoundSource, text))
             && Arrays.equals(this.codeRanges, nextRanges);
-        if (samePrecomputed || samePlain) return;
+        if (samePrecomputed || samePlain) {
+            if (geometryDirty && getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(true);
+            return;
+        }
 
         this.codeRanges = nextRanges;
         syncCodeVerticalPadding();

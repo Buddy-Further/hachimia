@@ -70,7 +70,7 @@ final class ChaosBlackbox {
         @Override public void run() {
             if (!running.get()) return;
             lastUiBeatMs.set(SystemClock.uptimeMillis());
-            ui.postDelayed(this, 100L);
+            ui.postDelayed(this, samplingFlame.get() ? 10L : 100L);
         }
     };
 
@@ -155,6 +155,11 @@ final class ChaosBlackbox {
 
     void setFlameEnabled(boolean on) {
         samplingFlame.set(on);
+        if (on) {
+            lastUiBeatMs.set(SystemClock.uptimeMillis());
+            ui.removeCallbacks(uiHeartBeat);
+            ui.post(uiHeartBeat);
+        }
     }
 
     void resetFlameWindow() {
@@ -301,8 +306,10 @@ final class ChaosBlackbox {
 
     private void flameLoop() {
         while (running.get()) {
-            try { Thread.sleep(12L); } catch (InterruptedException e) { break; }
+            try { Thread.sleep(10L); } catch (InterruptedException e) { break; }
             if (!running.get() || !samplingFlame.get()) continue;
+            // 仅主线程实际停滞 >=14ms（真实卡顿帧）时触发堆栈采样，避免流畅 120/144Hz 帧被 ART SuspendThread 自污染
+            if (SystemClock.uptimeMillis() - lastUiBeatMs.get() < 14L) continue;
             StackTraceElement[] st = mainThread.getStackTrace();
             if (st == null || st.length == 0) continue;
             String top = pickHotFrame(st);

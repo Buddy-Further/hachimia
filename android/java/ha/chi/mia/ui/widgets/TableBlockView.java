@@ -36,6 +36,13 @@ public final class TableBlockView extends HorizontalScrollView {
     private final int touchSlop;
     private float downX;
     private float downY;
+    private Runnable onLongPressAction;
+    private final OnLongClickListener longPressListener = v -> {
+        if (onLongPressAction != null) onLongPressAction.run();
+        return true;
+    };
+
+    public static void clearCache() { TableCanvasView.clearCache(); }
 
     public TableBlockView(Context ctx, NativeTheme theme) {
         super(ctx);
@@ -60,6 +67,8 @@ public final class TableBlockView extends HorizontalScrollView {
         canvasView = new TableCanvasView(ctx, theme);
         addView(canvasView, new LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setOnLongClickListener(longPressListener);
+        canvasView.setOnLongClickListener(longPressListener);
     }
 
     /** 纯 JVM 可测视口宽度解析：优先采用父容器 MeasureSpec 赋予宽度（减去自身水平 padding），UNSPECIFIED 时回退。 */
@@ -120,24 +129,21 @@ public final class TableBlockView extends HorizontalScrollView {
     }
 
     public void bind(TableBlock block, NativeTheme theme, Runnable onRenderCrash, Runnable onLongPress) {
+        this.onLongPressAction = onLongPress;
         if (theme != null && this.theme != theme) {
             this.theme = theme;
             invalidateOutline();
         }
         canvasView.bind(block, theme, onRenderCrash);
-        OnLongClickListener ll = v -> {
-            if (onLongPress != null) onLongPress.run();
-            return true;
-        };
-        setOnLongClickListener(ll);
-        canvasView.setOnLongClickListener(ll);
     }
 
     private static final class TableCanvasView extends View {
         private record LayoutCacheKey(TableBlock block, int availWidth, float bodySp, float fontScale, float density) {}
         private record CachedTableLayout(
             int colCount, int rowCount, int[] colWidths, int[] colLefts,
-            int[] rowHeights, int[] rowTops, StaticLayout[] layouts, int totalWidth, int totalHeight
+            int[] rowHeights, int[] rowTops, StaticLayout[] layouts,
+            String[] fastTexts, float[] fastWidths, byte[] colAligns,
+            float headerBaseOff, float cellBaseOff, int totalWidth, int totalHeight
         ) {}
         private static final int LAYOUT_CACHE_MAX = 24;
         private static final Map<LayoutCacheKey, CachedTableLayout> LAYOUT_CACHE = new LinkedHashMap<>(32, 0.75f, true) {
@@ -145,6 +151,10 @@ public final class TableBlockView extends HorizontalScrollView {
                 return size() > LAYOUT_CACHE_MAX;
             }
         };
+
+        static void clearCache() {
+            synchronized (LAYOUT_CACHE) { LAYOUT_CACHE.clear(); }
+        }
 
         private final TextPaint headerPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint cellPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -163,7 +173,11 @@ public final class TableBlockView extends HorizontalScrollView {
         private int[] colLefts = new int[0];
         private int[] rowHeights = new int[0];
         private int[] rowTops = new int[0];
-        private StaticLayout[] layouts = new StaticLayout[0]; // row * colCount + col
+        private StaticLayout[] layouts = new StaticLayout[0]; // 仅多行折行单元格使用 StaticLayout
+        private String[] fastTexts = new String[0];
+        private float[] fastWidths = new float[0];
+        private byte[] colAligns = new byte[0];
+        private float headerBaseOff, cellBaseOff;
         private int totalWidth;
         private int totalHeight;
         private int viewportWidth;
@@ -257,7 +271,10 @@ public final class TableBlockView extends HorizontalScrollView {
                 colCount = hit.colCount; rowCount = hit.rowCount;
                 colWidths = hit.colWidths; colLefts = hit.colLefts;
                 rowHeights = hit.rowHeights; rowTops = hit.rowTops;
-                layouts = hit.layouts; totalWidth = hit.totalWidth; totalHeight = hit.totalHeight;
+                layouts = hit.layouts; fastTexts = hit.fastTexts;
+                fastWidths = hit.fastWidths; colAligns = hit.colAligns;
+                headerBaseOff = hit.headerBaseOff; cellBaseOff = hit.cellBaseOff;
+                totalWidth = hit.totalWidth; totalHeight = hit.totalHeight;
                 return;
             }
             List<String> headers = block.headers();
@@ -272,15 +289,24 @@ public final class TableBlockView extends HorizontalScrollView {
             int padH = theme.dp(9);
             int padV = theme.dp(5);
             int minCol = theme.dp(36);
+            int totalCells = rowCount * colCount;
+            String[] cellStrs = new String[totalCells];
+            float[] cellW = new float[totalCells];
 
             colWidths = new int[colCount];
             for (int c = 0; c < colCount; c++) {
-                float w = c < headers.size() ? headerPaint.measureText(headers.get(c)) : 0f;
-                for (List<String> r : rows) {
-                    if (c < r.size()) {
-                        float cw = cellPaint.measureText(r.get(c));
-                        if (cw > w) w = cw;
-                    }
+                String hTxt = c < headers.size() ? headers.get(c) : "";
+                cellStrs[c] = hTxt;
+                float w = hTxt.isEmpty() ? 0f : headerPaint.measureText(hTxt);
+                cellW[c] = w;
+                for (int r = 0; r < rows.size(); r++) {
+                    List<String> row = rows.get(r);
+                    String txt = c < row.size() ? row.get(c) : "";
+                    int idx = (r + 1) * colCount + c;
+                    cellStrs[idx] = txt;
+                    float cw = txt.isEmpty() ? 0f : cellPaint.measureText(txt);
+                    cellW[idx] = cw;
+                    if (cw > w) w = cw;
                 }
                 int colW = (int) Math.ceil(w) + padH * 2 + theme.dp(2);
                 colWidths[c] = Math.max(minCol, colW);
@@ -289,48 +315,65 @@ public final class TableBlockView extends HorizontalScrollView {
             int sumW = computeColumnWidthsAndTotal(colWidths, availWidth);
 
             colLefts = new int[colCount];
+            colAligns = new byte[colCount];
+            List<String> aligns = block.alignments();
             int x = 0;
             for (int c = 0; c < colCount; c++) {
                 colLefts[c] = x;
                 x += colWidths[c];
+                String a = c < aligns.size() ? aligns.get(c) : "left";
+                colAligns[c] = "center".equals(a) ? (byte) 1 : ("right".equals(a) ? (byte) 2 : (byte) 0);
             }
             totalWidth = sumW;
 
-            layouts = new StaticLayout[rowCount * colCount];
+            Paint.FontMetricsInt hFm = headerPaint.getFontMetricsInt();
+            Paint.FontMetricsInt cFm = cellPaint.getFontMetricsInt();
+            int hSingleH = Math.max(1, hFm.descent - hFm.ascent);
+            int cSingleH = Math.max(1, cFm.descent - cFm.ascent);
+            headerBaseOff = -hFm.ascent;
+            cellBaseOff = -cFm.ascent;
+
+            layouts = new StaticLayout[totalCells];
+            fastTexts = new String[totalCells];
+            fastWidths = cellW;
             rowHeights = new int[rowCount];
             rowTops = new int[rowCount];
-            List<String> aligns = block.alignments();
 
             int y = 0;
             for (int r = 0; r < rowCount; r++) {
                 rowTops[r] = y;
                 int maxH = theme.dp(26);
                 TextPaint tp = r == 0 ? headerPaint : cellPaint;
+                int singleH = r == 0 ? hSingleH : cSingleH;
+                int base = r * colCount;
                 for (int c = 0; c < colCount; c++) {
-                    String txt;
-                    if (r == 0) txt = c < headers.size() ? headers.get(c) : "";
-                    else {
-                        List<String> row = rows.get(r - 1);
-                        txt = c < row.size() ? row.get(c) : "";
-                    }
+                    int idx = base + c;
+                    String txt = cellStrs[idx];
                     int innerW = Math.max(1, colWidths[c] - padH * 2);
-                    Layout.Alignment align = alignmentFor(c < aligns.size() ? aligns.get(c) : "left");
-                    StaticLayout sl = StaticLayout.Builder.obtain(txt, 0, txt.length(), tp, innerW)
-                        .setAlignment(align)
-                        .setIncludePad(false)
-                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-                        .build();
-                    layouts[r * colCount + c] = sl;
-                    int cellH = sl.getHeight() + padV * 2;
-                    if (cellH > maxH) maxH = cellH;
+                    if (txt.isEmpty() || (txt.indexOf('\n') < 0 && cellW[idx] <= innerW + 0.5f)) {
+                        fastTexts[idx] = txt;
+                        int cellH = singleH + padV * 2;
+                        if (cellH > maxH) maxH = cellH;
+                    } else {
+                        Layout.Alignment align = alignmentFor(c < aligns.size() ? aligns.get(c) : "left");
+                        StaticLayout sl = StaticLayout.Builder.obtain(txt, 0, txt.length(), tp, innerW)
+                            .setAlignment(align)
+                            .setIncludePad(false)
+                            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                            .build();
+                        layouts[idx] = sl;
+                        int cellH = sl.getHeight() + padV * 2;
+                        if (cellH > maxH) maxH = cellH;
+                    }
                 }
                 rowHeights[r] = maxH;
                 y += maxH;
             }
             totalHeight = y;
             CachedTableLayout built = new CachedTableLayout(
-                colCount, rowCount, colWidths, colLefts, rowHeights, rowTops, layouts, totalWidth, totalHeight);
+                colCount, rowCount, colWidths, colLefts, rowHeights, rowTops, layouts,
+                fastTexts, fastWidths, colAligns, headerBaseOff, cellBaseOff, totalWidth, totalHeight);
             synchronized (LAYOUT_CACHE) { LAYOUT_CACHE.put(ck, built); }
         }
 
@@ -385,21 +428,33 @@ public final class TableBlockView extends HorizontalScrollView {
                     canvas.drawLine(lx, clipT, lx, clipB, borderPaint);
                 }
 
-                // 绘制可见区内的预建 StaticLayout（0 对象分配 + 视口裁剪）
+                // 绘制可见区内的单元格（单行零 save/restore 直绘 + 多行 StaticLayout 回退）
                 for (int row = 0; row < rowCount; row++) {
                     int rt = rowTops[row], rb = rt + rowHeights[row];
                     if (rb < clipT || rt > clipB) continue;
                     int top = rt + padV;
                     int base = row * colCount;
+                    TextPaint tp = row == 0 ? headerPaint : cellPaint;
+                    float baseY = top + (row == 0 ? headerBaseOff : cellBaseOff);
                     for (int col = 0; col < colCount; col++) {
                         int cl = colLefts[col], cr = cl + colWidths[col];
                         if (cr < clipL || cl > clipR) continue;
-                        StaticLayout sl = layouts[base + col];
-                        if (sl == null) continue;
-                        canvas.save();
-                        canvas.translate(cl + padH, top);
-                        sl.draw(canvas);
-                        canvas.restore();
+                        int idx = base + col;
+                        StaticLayout sl = layouts[idx];
+                        if (sl != null) {
+                            canvas.save();
+                            canvas.translate(cl + padH, top);
+                            sl.draw(canvas);
+                            canvas.restore();
+                        } else {
+                            String txt = fastTexts[idx];
+                            if (txt == null || txt.isEmpty()) continue;
+                            float innerW = Math.max(0f, colWidths[col] - padH * 2f);
+                            byte al = colAligns[col];
+                            float dx = al == 1 ? Math.max(0f, (innerW - fastWidths[idx]) * 0.5f)
+                                : (al == 2 ? Math.max(0f, innerW - fastWidths[idx]) : 0f);
+                            canvas.drawText(txt, cl + padH + dx, baseY, tp);
+                        }
                     }
                 }
 

@@ -297,7 +297,7 @@ public final class ToolStepBatchHelper {
         }
 
         // 折叠批量摘要行右侧不显示「完成」标签
-        if (rv.status.getVisibility() != View.GONE || rv.status.getTag() != null) {
+        if (rv.status != null && (rv.status.getVisibility() != View.GONE || rv.status.getTag() != null)) {
             ToolGroupHeadHelper.applySpinningIcon(rv.status, false, theme.fgMuted, theme);
             rv.status.setVisibility(View.GONE);
         }
@@ -332,7 +332,7 @@ public final class ToolStepBatchHelper {
         if (rv == null || rv.subBox == null || !(rv.subBox.getTag() instanceof List<?> l)) return;
         List<ToolStepViewHelper.RowViews> childPool = (List<ToolStepViewHelper.RowViews>) l;
         for (int i = 0; i < childPool.size(); i++) {
-            ToolGroupHeadHelper.applySpinningIcon(childPool.get(i).status, false, 0, null);
+            if (childPool.get(i).status != null) ToolGroupHeadHelper.applySpinningIcon(childPool.get(i).status, false, 0, null);
         }
     }
 
@@ -407,7 +407,7 @@ public final class ToolStepBatchHelper {
         }
         for (int i = items.size(); i < childPool.size(); i++) {
             ToolStepViewHelper.RowViews extra = childPool.get(i);
-            ToolGroupHeadHelper.applySpinningIcon(extra.status, false, theme.fgMuted, theme);
+            if (extra.status != null) ToolGroupHeadHelper.applySpinningIcon(extra.status, false, theme.fgMuted, theme);
             if (extra.richVisible || !extra.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(extra);
             if (extra.box.getVisibility() != View.GONE) extra.box.setVisibility(View.GONE);
         }
@@ -421,7 +421,7 @@ public final class ToolStepBatchHelper {
         if (cur <= keepMax) return;
         for (int i = cur - 1; i >= keepMax; i--) {
             ToolStepViewHelper.RowViews removed = childPool.remove(i);
-            ToolGroupHeadHelper.applySpinningIcon(removed.status, false, 0, null);
+            if (removed.status != null) ToolGroupHeadHelper.applySpinningIcon(removed.status, false, 0, null);
             if (removed.richVisible || !removed.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(removed);
         }
         int childCount = subBox.getChildCount();

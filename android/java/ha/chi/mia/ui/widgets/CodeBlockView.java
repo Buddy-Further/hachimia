@@ -48,11 +48,13 @@ import java.util.function.IntConsumer;
  */
 public final class CodeBlockView extends FrameLayout {
     private static final int HL_CACHE_MAX = 128;
-    private static final int MAX_DISPLAY_CHARS = 64_000;
-    private static final int MAX_SINGLE_LINE_CHARS = 8_192;
     private static final Map<String, CharSequence> HL_CACHE = new LinkedHashMap<>(64, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, CharSequence> e) { return size() > HL_CACHE_MAX; }
     };
+
+    public static void clearCache() {
+        synchronized (HL_CACHE) { HL_CACHE.clear(); }
+    }
 
     private final LinearLayout cardCol;
     private final LinearLayout headerBar;
@@ -78,10 +80,12 @@ public final class CodeBlockView extends FrameLayout {
     private CodeBlock boundBlock;
     private Runnable onCopyAction, onLongPressAction;
     private IntConsumer onScrollXChanged;
-    private boolean restoringScroll, hasLangHeader, copyShowingCheck, copyFailed;
+    private Consumer<Boolean> onExpandedChanged;
+    private boolean restoringScroll, hasLangHeader, copyShowingCheck, copyFailed, codeExpanded;
     private int lastSavedScrollX, pendingRestoreX = -1;
     private long bindGen, pendingRestoreGen;
     private final OnClickListener copyClickListener = v -> handleCopyClick(boundBlock, onCopyAction);
+    private final OnClickListener expandClickListener = v -> toggleCodeExpanded();
     private final OnLongClickListener longPressListener = v -> { if (onLongPressAction != null) onLongPressAction.run(); return true; };
 
     private final Runnable resetCopyIcon = () -> {
@@ -141,8 +145,7 @@ public final class CodeBlockView extends FrameLayout {
 
         bodyRow = new LinearLayout(ctx);
         bodyRow.setOrientation(LinearLayout.HORIZONTAL);
-        cardCol.addView(bodyRow, new LinearLayout.LayoutParams(
-            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        cardCol.addView(bodyRow, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         hScroll = new TrackScrollView(ctx);
         hScroll.setHorizontalScrollBarEnabled(true);
@@ -163,14 +166,11 @@ public final class CodeBlockView extends FrameLayout {
             codeView.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
             codeView.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
         }
-        hScroll.addView(codeView, new HorizontalScrollView.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        hScroll.addView(codeView, new HorizontalScrollView.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
         gutterView = new CodeGutterView(ctx, codeView, hScroll, theme);
-        bodyRow.addView(gutterView, new LinearLayout.LayoutParams(
-            LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
-        bodyRow.addView(hScroll, new LinearLayout.LayoutParams(
-            0, LayoutParams.WRAP_CONTENT, 1f));
+        bodyRow.addView(gutterView, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+        bodyRow.addView(hScroll, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
         expandBtn = new TextView(ctx);
         expandBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
@@ -180,34 +180,25 @@ public final class CodeBlockView extends FrameLayout {
         expandBtn.setPadding(theme.dp(14), theme.dp(6), theme.dp(14), theme.dp(6));
         expandBtn.setBackground(expandBtnBg);
         expandBtn.setStateListAnimator(null);
+        expandBtn.setClickable(true); expandBtn.setFocusable(true);
+        expandBtn.setOnClickListener(expandClickListener);
         expandBtn.setVisibility(View.GONE);
-        LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(
-            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        expLp.gravity = Gravity.CENTER_HORIZONTAL;
-        expLp.topMargin = theme.dp(2);
-        expLp.bottomMargin = theme.dp(10);
+        LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        expLp.gravity = Gravity.CENTER_HORIZONTAL; expLp.topMargin = theme.dp(2); expLp.bottomMargin = theme.dp(10);
         cardCol.addView(expandBtn, expLp);
 
         copyBtn = new TextView(ctx);
         copyBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
-        copyBtn.setTypeface(theme.uiTypeface);
-        copyBtn.setIncludeFontPadding(false);
+        copyBtn.setTypeface(theme.uiTypeface); copyBtn.setIncludeFontPadding(false);
         copyBtn.setGravity(Gravity.CENTER);
         copyBtn.setPadding(theme.dp(8), theme.dp(3), theme.dp(8), theme.dp(3));
-        copyBtn.setBackground(copyBtnBg);
-        copyBtn.setAlpha(0.85f);
-        copyBtn.setText(NativeTheme.t("复制"));
-        copyBtn.setContentDescription(NativeTheme.t("复制"));
-        copyBtn.setClickable(true);
-        copyBtn.setFocusable(true);
-        copyBtn.setStateListAnimator(null);
+        copyBtn.setBackground(copyBtnBg); copyBtn.setAlpha(0.85f);
+        copyBtn.setText(NativeTheme.t("复制")); copyBtn.setContentDescription(NativeTheme.t("复制"));
+        copyBtn.setClickable(true); copyBtn.setFocusable(true); copyBtn.setStateListAnimator(null);
         copyBtn.setOnClickListener(copyClickListener);
-        setOnLongClickListener(longPressListener);
-        codeView.setOnLongClickListener(longPressListener);
+        setOnLongClickListener(longPressListener); codeView.setOnLongClickListener(longPressListener);
         LayoutParams copyLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        copyLp.gravity = Gravity.TOP | Gravity.END;
-        copyLp.topMargin = theme.dp(6);
-        copyLp.setMarginEnd(theme.dp(6));
+        copyLp.gravity = Gravity.TOP | Gravity.END; copyLp.topMargin = theme.dp(6); copyLp.setMarginEnd(theme.dp(6));
         addView(copyBtn, copyLp);
 
         applyTheme(theme);
@@ -215,14 +206,22 @@ public final class CodeBlockView extends FrameLayout {
 
     public void applyTheme(NativeTheme theme) {
         if (theme == null || boundTheme == theme) return;
+        NativeTheme prev = boundTheme;
         boundTheme = theme;
+        boolean typoChanged = prev == null || prev.monoTypeface != theme.monoTypeface
+            || Float.compare(prev.bodySp, theme.bodySp) != 0
+            || Float.compare(prev.fontScale, theme.fontScale) != 0
+            || Float.compare(prev.density, theme.density) != 0;
+        boolean hlChanged = prev == null || prev.fg != theme.fg
+            || prev.hlKeyword != theme.hlKeyword || prev.hlString != theme.hlString
+            || prev.hlComment != theme.hlComment || prev.hlNumber != theme.hlNumber || prev.hlType != theme.hlType;
 
         SkinRules rules = theme.tokens.rules;
         float r = theme.dpF(rules.codeBlockCornerDp());
         int strokeW = theme.borderPx(rules.isHardEdge() ? 1.5f : 1f);
         int strokeColor = rules.codeCardOutlineColor(theme.tokens);
 
-        setPadding(strokeW, strokeW, strokeW, strokeW);
+        if (getPaddingLeft() != strokeW || getPaddingTop() != strokeW) setPadding(strokeW, strokeW, strokeW, strokeW);
         cardBg.setColor(theme.codeBg);
         cardBg.setCornerRadius(r);
         cardBg.setStroke(strokeW, strokeColor);
@@ -235,25 +234,25 @@ public final class CodeBlockView extends FrameLayout {
         headerDivider.configure(rules.strokeColor(strokeColor, theme.tokens), theme.dpF(3f), theme.dpF(3f));
 
         langText.setTextColor(theme.tokens.fg3Decor);
-        langText.setTypeface(theme.monoTypeface, Typeface.NORMAL);
-        langText.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
         metaText.setTextColor(theme.fgMuted);
-        metaText.setTypeface(theme.uiTypeface);
-        metaText.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
-
         styleBtn(expandBtn, expandBtnBg, theme, 16f, true);
-        expandBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
+        if (typoChanged) {
+            langText.setTypeface(theme.monoTypeface, Typeface.NORMAL);
+            langText.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+            metaText.setTypeface(theme.uiTypeface);
+            metaText.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
+            expandBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
+            codeView.setTypeface(theme.monoTypeface);
+            codeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(theme.bodySp * 0.862f));
+            codeView.setFontFeatureSettings(NativeFontLoader.MONO_FONT_FEATURE_SETTINGS);
+            codeView.setLineSpacing(0f, 1.6f);
+        }
         applyCopyIcon();
-
         hScroll.applyEdgeFade(theme.codeBg, theme.dp(18));
-        codeView.setTypeface(theme.monoTypeface);
-        codeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(theme.bodySp * 0.862f));
-        codeView.setFontFeatureSettings(NativeFontLoader.MONO_FONT_FEATURE_SETTINGS);
-        codeView.setLineSpacing(0f, 1.6f);
         codeView.setTextColor(theme.fg);
         gutterView.applyTheme(theme, codeView.getTextSize());
         updateLayoutChrome();
-        boundKey = "";
+        if (typoChanged || hlChanged) boundKey = "";
     }
 
     private static void styleBtn(TextView b, GradientDrawable bg, NativeTheme t, float radiusDp, boolean accentText) {
@@ -288,19 +287,21 @@ public final class CodeBlockView extends FrameLayout {
     @Override protected void onDetachedFromWindow() { clearCopiedIcon(); super.onDetachedFromWindow(); }
 
     public void bind(CodeBlock block, NativeTheme theme, int savedScrollX, IntConsumer onScrollX, Runnable onCopy, Runnable onLongPress) {
-        bindInternal(block, theme, savedScrollX, onScrollX, onCopy, onLongPress);
+        bindInternal(block, theme, savedScrollX, false, onScrollX, null, onCopy, onLongPress);
     }
 
     public void bind(CodeBlock block, NativeTheme theme, int savedScrollX, boolean expanded,
             IntConsumer onScrollX, Consumer<Boolean> onExpandedChanged, Runnable onCopy, Runnable onLongPress) {
-        bindInternal(block, theme, savedScrollX, onScrollX, onCopy, onLongPress);
+        bindInternal(block, theme, savedScrollX, expanded, onScrollX, onExpandedChanged, onCopy, onLongPress);
     }
 
-    private void bindInternal(CodeBlock block, NativeTheme theme, int savedScrollX,
-            IntConsumer onScrollX, Runnable onCopy, Runnable onLongPress) {
+    private void bindInternal(CodeBlock block, NativeTheme theme, int savedScrollX, boolean expanded,
+            IntConsumer onScrollX, Consumer<Boolean> onExpandedChanged, Runnable onCopy, Runnable onLongPress) {
         applyTheme(theme);
         this.boundBlock = block;
+        this.codeExpanded = expanded;
         this.onScrollXChanged = onScrollX;
+        this.onExpandedChanged = onExpandedChanged;
         this.onCopyAction = onCopy;
         this.onLongPressAction = onLongPress;
 
@@ -384,46 +385,57 @@ public final class CodeBlockView extends FrameLayout {
         restoringScroll = false;
     }
 
+    private void toggleCodeExpanded() {
+        if (boundBlock == null || boundTheme == null) return;
+        codeExpanded = !codeExpanded;
+        if (onExpandedChanged != null) onExpandedChanged.accept(codeExpanded);
+        renderCodeContent(boundBlock, boundTheme);
+        updateLayoutChrome();
+    }
+
     private boolean renderCodeContent(CodeBlock block, NativeTheme theme) {
-        String nextKey = block.blockId() + ":" + block.code().hashCode()
-            + ":" + block.tokens().size() + ":" + block.closed();
+        String rawCode = block.code();
+        String nextKey = block.blockId() + ":" + rawCode.length() + ":" + rawCode.hashCode()
+            + ":" + block.tokens().size() + ":" + block.closed() + ":" + codeExpanded;
         if (nextKey.equals(boundKey)) return true;
         boundKey = nextKey;
 
-        expandBtn.setVisibility(View.GONE);
-        String rawCode = block.code();
-        String displayCode = clampForDisplay(rawCode);
-        List<CodeToken> displayTokens = displayCode == rawCode ? block.tokens() : List.of();
-        boolean cacheable = block.closed() && displayCode == rawCode;
+        CodeBlockSlicer.DisplaySlice slice = CodeBlockSlicer.sliceForDisplay(
+            rawCode, block.tokens(), block.lineCount(), codeExpanded);
+        if (slice.collapsible()) {
+            String btnText = (!codeExpanded && slice.truncated())
+                ? (NativeTheme.t("查看") + " " + NativeTheme.t("全部") + " (" + slice.totalLines() + ")")
+                : NativeTheme.t("收起");
+            expandBtn.setText(btnText);
+            if (expandBtn.getVisibility() != View.VISIBLE) expandBtn.setVisibility(View.VISIBLE);
+        } else if (expandBtn.getVisibility() != View.GONE) {
+            expandBtn.setVisibility(View.GONE);
+        }
 
+        String displayCode = slice.displayCode();
         int[] starts = computeLogicalLineStarts(displayCode);
         if (starts.length > 1) {
-            gutterView.setVisibility(View.VISIBLE);
+            if (gutterView.getVisibility() != View.VISIBLE) gutterView.setVisibility(View.VISIBLE);
             gutterView.setLines(starts);
-        } else {
+        } else if (gutterView.getVisibility() != View.GONE) {
             gutterView.setVisibility(View.GONE);
         }
-        codeView.setText(buildHighlighted(block.blockId(), displayCode, displayTokens, theme, cacheable));
+        codeView.setText(buildHighlighted(
+            block.blockId() + (codeExpanded ? ":e" : ":c"), displayCode, slice.displayTokens(), theme, block.closed()));
         return false;
     }
 
     /** 极端单行超长压缩代码（如 30 万字毒丸）防 ANR 展示截断，复制按钮仍保留完整原文。 */
     public static String clampForDisplay(String code) {
-        if (code == null || code.isEmpty()) return "";
-        int len = code.length();
-        boolean clipped = len > MAX_DISPLAY_CHARS;
-        String src = clipped ? code.substring(0, MAX_DISPLAY_CHARS) : code;
-        int nl = src.indexOf('\n');
-        if (nl < 0 && src.length() > MAX_SINGLE_LINE_CHARS) {
-            return src.substring(0, MAX_SINGLE_LINE_CHARS) + "\n… [超长单行已安全截断，共 " + len + " 字符，可点右上角复制全文]";
-        }
-        return clipped ? (src + "\n… [超长代码块已安全折叠，共 " + len + " 字符，可点右上角复制全文]") : code;
+        return CodeBlockSlicer.clampForDisplay(code);
     }
 
-    /** 后台预热代码块高亮 Span 缓存（线程安全，缩短冷滚动首绑耗时）。 */
+    /** 后台预热代码块高亮 Span 缓存（线程安全，按默认折叠态精确切片预热）。 */
     public static void prewarmBlock(CodeBlock block, NativeTheme theme) {
         if (block == null || theme == null) return;
-        buildHighlighted(block.blockId(), block.code(), block.tokens(), theme, block.closed());
+        CodeBlockSlicer.DisplaySlice slice = CodeBlockSlicer.sliceForDisplay(
+            block.code(), block.tokens(), block.lineCount(), false);
+        buildHighlighted(block.blockId() + ":c", slice.displayCode(), slice.displayTokens(), theme, block.closed());
     }
 
     private static CharSequence buildHighlighted(String blockId, String code, List<CodeToken> tokens, NativeTheme theme, boolean cacheable) {
@@ -469,10 +481,8 @@ public final class CodeBlockView extends FrameLayout {
 
     private final class CodeTextView extends TextView {
         CodeTextView(Context ctx) { super(ctx); }
-
-        @Override
-        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-            super.onLayout(changed, left, top, right, bottom);
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
             if (gutterView.getVisibility() == View.VISIBLE) gutterView.invalidate();
         }
     }
@@ -488,8 +498,7 @@ public final class CodeBlockView extends FrameLayout {
         void applyEdgeFade(int bgColor, int widthPx) {
             this.fadeW = Math.max(0, widthPx);
             int tr = bgColor & 0x00FFFFFF;
-            leftFade.setColors(new int[] { bgColor, tr });
-            rightFade.setColors(new int[] { bgColor, tr });
+            leftFade.setColors(new int[] { bgColor, tr }); rightFade.setColors(new int[] { bgColor, tr });
             invalidate();
         }
 
@@ -503,8 +512,7 @@ public final class CodeBlockView extends FrameLayout {
             if (sx + w < contentW) { rightFade.setBounds(sx + w - fw, 0, sx + w, h); rightFade.draw(canvas); }
         }
 
-        @Override
-        public boolean onInterceptTouchEvent(MotionEvent ev) {
+        @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
             int act = ev.getActionMasked();
             if (act == MotionEvent.ACTION_DOWN) { downX = ev.getX(); downY = ev.getY(); return super.onInterceptTouchEvent(ev); }
             if (act == MotionEvent.ACTION_MOVE) {
@@ -517,25 +525,17 @@ public final class CodeBlockView extends FrameLayout {
             return super.onInterceptTouchEvent(ev);
         }
 
-        @Override
-        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
             super.onLayout(changed, l, t, r, b);
             if (pendingRestoreX >= 0 && pendingRestoreGen == bindGen) {
-                int tx = pendingRestoreX;
-                pendingRestoreX = -1;
-                restoringScroll = true;
-                scrollTo(tx, 0);
-                restoringScroll = false;
+                int tx = pendingRestoreX; pendingRestoreX = -1;
+                restoringScroll = true; scrollTo(tx, 0); restoringScroll = false;
             }
         }
 
-        @Override
-        protected void onScrollChanged(int l, int t, int oldl, int oldt) {
+        @Override protected void onScrollChanged(int l, int t, int oldl, int oldt) {
             super.onScrollChanged(l, t, oldl, oldt);
-            if (!restoringScroll && onScrollXChanged != null) {
-                lastSavedScrollX = l;
-                onScrollXChanged.accept(l);
-            }
+            if (!restoringScroll && onScrollXChanged != null) { lastSavedScrollX = l; onScrollXChanged.accept(l); }
         }
     }
 }

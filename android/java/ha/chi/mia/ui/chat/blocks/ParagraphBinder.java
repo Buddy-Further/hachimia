@@ -165,7 +165,12 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             || !Objects.equals(state.skin, theme.skin);
         if (themeChanged) {
             tv.applyTheme(theme);
-            state.markerState.styled = false;
+            if (state.theme == null
+                || Float.compare(state.fontScale, theme.fontScale) != 0
+                || state.useSerif != theme.useSerif
+                || Float.compare(state.theme.bodySp, theme.bodySp) != 0) {
+                state.markerState.styled = false;
+            }
         }
         if (state.onRenderCrash != ctx.onRenderCrash()) {
             state.onRenderCrash = ctx.onRenderCrash();

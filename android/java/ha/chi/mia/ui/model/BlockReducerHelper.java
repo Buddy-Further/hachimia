@@ -10,6 +10,108 @@ import java.util.Map;
 public final class BlockReducerHelper {
     private BlockReducerHelper() {}
 
+    /** 单缓冲批量归约（O(1) 复用最后 msgId 区间与单次 List.copyOf，与逐条 applyEvent 100% 等价）。 */
+    static BlockReducer.Document applyBatch(
+        BlockReducer.Document doc, List<NativeStreamEvent> events, int droppedFromBottom
+    ) {
+        if (doc == null) doc = BlockReducer.Document.empty(1);
+        if (events == null || events.isEmpty()) return doc;
+        if (events.size() == 1) return BlockReducer.applyEvent(doc, events.get(0), droppedFromBottom);
+
+        int epoch = doc.schemaEpoch();
+        Map<String, ToolResultPatch> results = doc.toolResults();
+        List<UiBlock> buf = null;
+        boolean mutated = false;
+        String cachedMsgId = null;
+        int cachedFirst = -1, cachedCount = 0;
+
+        for (int idx = 0, n = events.size(); idx < n; idx++) {
+            NativeStreamEvent ev = events.get(idx);
+            if (ev == null) continue;
+            if (ev instanceof NativeStreamEvent.PatchBlocks pb) {
+                if (pb.schemaEpoch() < epoch) continue;
+                List<UiBlock> cur = buf != null ? buf : doc.blocks();
+                int first = -1, count = 0;
+                if (pb.msgId().equals(cachedMsgId)) { first = cachedFirst; count = cachedCount; }
+                else {
+                    for (int i = 0, m = cur.size(); i < m; i++) {
+                        if (pb.msgId().equals(cur.get(i).msgId())) { if (first < 0) first = i; count++; }
+                    }
+                }
+                if (first < 0 && droppedFromBottom > 0 && pb.msgId().startsWith("live:")) continue;
+                if (pb.schemaEpoch() > epoch) { epoch = pb.schemaEpoch(); mutated = true; }
+                if (buf == null) { buf = new ArrayList<>(cur.size() + Math.max(16, pb.blocks().size())); buf.addAll(cur); }
+                List<UiBlock> incoming = BlockReducer.correlateList(pb.blocks(), results);
+                int nextFirst, nextCount;
+                if (first < 0) {
+                    nextFirst = buf.size(); buf.addAll(incoming); nextCount = incoming.size();
+                } else if (pb.fromIndex() == 0 && pb.deleteCount() == 0
+                    && !incoming.isEmpty() && incoming.get(0).blockId().equals(buf.get(first).blockId())) {
+                    replaceSpan(buf, first, count, incoming);
+                    nextFirst = first; nextCount = incoming.size();
+                } else {
+                    int from = Math.max(0, Math.min(count, pb.fromIndex()));
+                    int del = Math.max(0, Math.min(count - from, pb.deleteCount()));
+                    replaceSpan(buf, first + from, del, incoming);
+                    nextFirst = first; nextCount = count - del + incoming.size();
+                }
+                cachedMsgId = pb.msgId(); cachedFirst = nextFirst; cachedCount = nextCount; mutated = true;
+            } else if (ev instanceof NativeStreamEvent.ResetMsg rm) {
+                if (rm.schemaEpoch() < epoch) continue;
+                List<UiBlock> cur = buf != null ? buf : doc.blocks();
+                int first = -1, count = 0;
+                if (rm.msgId().equals(cachedMsgId)) { first = cachedFirst; count = cachedCount; }
+                else {
+                    for (int i = 0, m = cur.size(); i < m; i++) {
+                        if (rm.msgId().equals(cur.get(i).msgId())) { if (first < 0) first = i; count++; }
+                    }
+                }
+                if (first < 0 && droppedFromBottom > 0 && rm.msgId().startsWith("live:")) continue;
+                if (rm.schemaEpoch() > epoch) { epoch = rm.schemaEpoch(); mutated = true; }
+                if (buf == null) { buf = new ArrayList<>(cur.size() + rm.blocks().size()); buf.addAll(cur); }
+                List<UiBlock> rep = BlockReducer.correlateList(rm.blocks(), results);
+                if (first < 0) { cachedFirst = buf.size(); buf.addAll(rep); }
+                else { replaceSpan(buf, first, count, rep); cachedFirst = first; }
+                cachedMsgId = rm.msgId(); cachedCount = rep.size(); mutated = true;
+            } else if (ev instanceof NativeStreamEvent.UpdateBlock ub) {
+                if (ub.schemaEpoch() < epoch) continue;
+                List<UiBlock> cur = buf != null ? buf : doc.blocks();
+                int hitIdx = -1;
+                for (int i = cur.size() - 1; i >= 0; i--) {
+                    if (ub.blockId().equals(cur.get(i).blockId())) { hitIdx = i; break; }
+                }
+                if (ub.schemaEpoch() > epoch) { epoch = ub.schemaEpoch(); mutated = true; }
+                if (hitIdx >= 0) {
+                    UiBlock prev = cur.get(hitIdx);
+                    UiBlock patched = patchBlock(prev, ub.patch());
+                    if (!patched.equals(prev)) {
+                        if (buf == null) buf = new ArrayList<>(cur);
+                        buf.set(hitIdx, patched);
+                        mutated = true;
+                    }
+                }
+            } else {
+                if (mutated) {
+                    doc = new BlockReducer.Document(epoch, buf != null ? buf : doc.blocks(), results);
+                    buf = null; mutated = false; cachedMsgId = null;
+                }
+                BlockReducer.Document nd = BlockReducer.applyEvent(doc, ev, droppedFromBottom);
+                if (nd != doc) { doc = nd; epoch = doc.schemaEpoch(); results = doc.toolResults(); }
+            }
+        }
+        return mutated ? new BlockReducer.Document(epoch, buf != null ? buf : doc.blocks(), results) : doc;
+    }
+
+    private static void replaceSpan(List<UiBlock> buf, int start, int del, List<UiBlock> incoming) {
+        int inSz = incoming.size();
+        if (del == inSz) {
+            for (int i = 0; i < inSz; i++) buf.set(start + i, incoming.get(i));
+            return;
+        }
+        if (del > 0) buf.subList(start, start + del).clear();
+        if (inSz > 0) buf.addAll(start, incoming);
+    }
+
     public static List<UiBlock> applySubDoneToToolGroups(
         List<UiBlock> blocks,
         String targetId,

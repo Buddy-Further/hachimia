@@ -11,8 +11,12 @@ import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.UiMotion;
+import ha.chi.mia.ui.widgets.CodeBlockView;
+import ha.chi.mia.ui.widgets.RichTextFormatter;
+import ha.chi.mia.ui.widgets.TableBlockView;
 
 /**
  * P2 响应式双栏纯原生工作台宿主（0 WebView，≤ 330 行；容器/分隔条/遮罩接线拆入 NativeWorkspaceDrawerHost）：
@@ -23,6 +27,14 @@ import ha.chi.mia.ui.theme.UiMotion;
 public final class NativeWorkspaceShell extends FrameLayout {
     private static final int WIDE_BREAKPOINT_DP = 840;
     private static final int MIN_CHAT_DP = 340;
+
+    /** 系统 TRIM_MEMORY_RUNNING_CRITICAL / COMPLETE 时主动释放静态富文本、高亮、表格与图标缓存。 */
+    public static void trimUiCaches() {
+        RichTextFormatter.clearCacheForTest();
+        CodeBlockView.clearCache();
+        TableBlockView.clearCache();
+        ThemeIcons.clearCache();
+    }
 
     private final Activity act;
     private NativeTheme theme;

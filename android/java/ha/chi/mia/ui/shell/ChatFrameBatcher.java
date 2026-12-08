@@ -82,6 +82,7 @@ public final class ChatFrameBatcher {
             }
         }
         if (batch.isEmpty()) return;
+        final List<NativeStreamEvent> coalesced = coalesceBatch(batch);
 
         final String[] adoptedSid = { null };
         final boolean[] flags = new boolean[2]; // [0]=needsRefresh, [1]=needsAgents
@@ -94,75 +95,85 @@ public final class ChatFrameBatcher {
             BlockReducer.Document doc = s.toDocument();
             boolean docChanged = false;
             boolean live = s.liveStreaming();
-            for (NativeStreamEvent ev : batch) {
-                if (ev instanceof NativeStreamEvent.ResetLive rl) {
-                    BlockReducer.Document nd = BlockReducer.applyEvent(doc, rl);
-                    if (nd != doc) { doc = nd; docChanged = true; }
-                    if (!cur.sessionId().isEmpty()) flags[0] = true;
-                } else if (ev instanceof NativeStreamEvent.PatchBlocks pb) {
+            List<NativeStreamEvent> pendingDocEvents = null;
+            for (int i = 0, n = coalesced.size(); i < n; i++) {
+                NativeStreamEvent ev = coalesced.get(i);
+                if (ev instanceof NativeStreamEvent.PatchBlocks pb) {
                     if (cur.sessionId().isEmpty() && !pb.sessionId().isEmpty()) {
                         cur = adoptSessionId(cur, pb.sessionId());
                         adoptedSid[0] = pb.sessionId();
                     }
-                    BlockReducer.Document nd = BlockReducer.applyEvent(doc, pb, cur.droppedFromBottom());
-                    if (nd != doc) { doc = nd; docChanged = true; }
+                    if (pendingDocEvents == null) pendingDocEvents = new ArrayList<>(Math.min(n - i, 64));
+                    pendingDocEvents.add(pb);
                     live = true;
-                } else if (ev instanceof NativeStreamEvent.UpdateBlock ub) {
-                    BlockReducer.Document nd = BlockReducer.applyEvent(doc, ub);
-                    if (nd != doc) { doc = nd; docChanged = true; }
-                } else if (ev instanceof NativeStreamEvent.ResetMsg rm) {
-                    BlockReducer.Document nd = BlockReducer.applyEvent(doc, rm, cur.droppedFromBottom());
-                    if (nd != doc) { doc = nd; docChanged = true; }
-                } else if (ev instanceof NativeStreamEvent.RunLifecycle rl) {
-                    if (cur.sessionId().isEmpty() && !rl.sessionId().isEmpty()) {
-                        cur = adoptSessionId(cur, rl.sessionId());
-                        adoptedSid[0] = rl.sessionId();
+                } else if (ev instanceof NativeStreamEvent.UpdateBlock || ev instanceof NativeStreamEvent.ResetMsg) {
+                    if (pendingDocEvents == null) pendingDocEvents = new ArrayList<>(Math.min(n - i, 16));
+                    pendingDocEvents.add(ev);
+                } else {
+                    if (pendingDocEvents != null && !pendingDocEvents.isEmpty()) {
+                        BlockReducer.Document nd = BlockReducer.applyBatch(doc, pendingDocEvents, cur.droppedFromBottom());
+                        if (nd != doc) { doc = nd; docChanged = true; }
+                        pendingDocEvents.clear();
                     }
-                    live = "run_start".equals(rl.kind());
-                    if (live) {
-                        cur = cur.withTurnStats(0L, 0);
-                    } else {
-                        if (rl.contextTokens() > 0 || rl.contextWindow() > 0) {
-                            cur = cur.withContextUsage(cur.contextUsage().withUsageEvent(rl.contextTokens(), rl.contextWindow()));
-                        } else if (cur.contextUsage().compacting()) {
-                            cur = cur.withContextUsage(cur.contextUsage().withCompacting(false));
+                    if (ev instanceof NativeStreamEvent.ResetLive rl) {
+                        BlockReducer.Document nd = BlockReducer.applyEvent(doc, rl);
+                        if (nd != doc) { doc = nd; docChanged = true; }
+                        if (!cur.sessionId().isEmpty()) flags[0] = true;
+                    } else if (ev instanceof NativeStreamEvent.RunLifecycle rl) {
+                        if (cur.sessionId().isEmpty() && !rl.sessionId().isEmpty()) {
+                            cur = adoptSessionId(cur, rl.sessionId());
+                            adoptedSid[0] = rl.sessionId();
                         }
-                        if (rl.durationMs() > 0L || rl.outputTokens() > 0) {
-                            cur = cur.withTurnStats(
-                                rl.durationMs() > 0L ? rl.durationMs() : -1L,
-                                rl.outputTokens() > 0 ? rl.outputTokens() : -1);
+                        live = "run_start".equals(rl.kind());
+                        if (live) {
+                            cur = cur.withTurnStats(0L, 0);
+                        } else {
+                            if (rl.contextTokens() > 0 || rl.contextWindow() > 0) {
+                                cur = cur.withContextUsage(cur.contextUsage().withUsageEvent(rl.contextTokens(), rl.contextWindow()));
+                            } else if (cur.contextUsage().compacting()) {
+                                cur = cur.withContextUsage(cur.contextUsage().withCompacting(false));
+                            }
+                            if (rl.durationMs() > 0L || rl.outputTokens() > 0) {
+                                cur = cur.withTurnStats(
+                                    rl.durationMs() > 0L ? rl.durationMs() : -1L,
+                                    rl.outputTokens() > 0 ? rl.outputTokens() : -1);
+                            }
+                            if (!cur.sessionId().isEmpty()) flags[1] = true;
+                        }
+                    } else if (ev instanceof NativeStreamEvent.RunTokens rt) {
+                        if (rt.out() > 0) {
+                            cur = cur.withTurnStats(-1L, rt.out());
+                        }
+                    } else if (ev instanceof NativeStreamEvent.AgEvent ag) {
+                        if ("done".equals(ag.k())) {
+                            BlockReducer.Document nd = BlockReducer.applyEvent(doc, ag, cur.droppedFromBottom());
+                            if (nd != doc) { doc = nd; docChanged = true; }
                         }
                         if (!cur.sessionId().isEmpty()) flags[1] = true;
-                    }
-                } else if (ev instanceof NativeStreamEvent.RunTokens rt) {
-                    if (rt.out() > 0) {
-                        cur = cur.withTurnStats(-1L, rt.out());
-                    }
-                } else if (ev instanceof NativeStreamEvent.AgEvent ag) {
-                    if ("done".equals(ag.k())) {
-                        BlockReducer.Document nd = BlockReducer.applyEvent(doc, ag, cur.droppedFromBottom());
+                    } else if (ev instanceof NativeStreamEvent.SubDoneEvent sub) {
+                        BlockReducer.Document nd = BlockReducer.applyEvent(doc, sub, cur.droppedFromBottom());
                         if (nd != doc) { doc = nd; docChanged = true; }
-                    }
-                    if (!cur.sessionId().isEmpty()) flags[1] = true;
-                } else if (ev instanceof NativeStreamEvent.SubDoneEvent sub) {
-                    BlockReducer.Document nd = BlockReducer.applyEvent(doc, sub, cur.droppedFromBottom());
-                    if (nd != doc) { doc = nd; docChanged = true; }
-                    if (!cur.sessionId().isEmpty()) flags[1] = true;
-                } else if (ev instanceof NativeStreamEvent.Usage u) {
-                    cur = cur.withContextUsage(cur.contextUsage().withUsageEvent(u.contextTokens(), u.contextWindow()));
-                } else if (ev instanceof NativeStreamEvent.Compacted c) {
-                    cur = cur.withContextUsage(cur.contextUsage().withCompacted(c.postTokens()));
-                } else if (ev instanceof NativeStreamEvent.Compacting) {
-                    cur = cur.withContextUsage(cur.contextUsage().withCompacting(true));
-                } else if (ev instanceof NativeStreamEvent.SessionMeta sm) {
-                    if (!cur.sessionId().isEmpty() && cur.sessionId().equals(sm.sessionId()) && !sm.title().isEmpty()) {
-                        cur = cur.withTitle(sm.title());
-                    }
-                } else if (ev instanceof NativeStreamEvent.SessionGone sg) {
-                    if (!cur.sessionId().isEmpty() && cur.sessionId().equals(sg.sessionId())) {
-                        cur = cur.withError("该会话已被移入回收站");
+                        if (!cur.sessionId().isEmpty()) flags[1] = true;
+                    } else if (ev instanceof NativeStreamEvent.Usage u) {
+                        cur = cur.withContextUsage(cur.contextUsage().withUsageEvent(u.contextTokens(), u.contextWindow()));
+                    } else if (ev instanceof NativeStreamEvent.Compacted c) {
+                        cur = cur.withContextUsage(cur.contextUsage().withCompacted(c.postTokens()));
+                    } else if (ev instanceof NativeStreamEvent.Compacting) {
+                        cur = cur.withContextUsage(cur.contextUsage().withCompacting(true));
+                    } else if (ev instanceof NativeStreamEvent.SessionMeta sm) {
+                        if (!cur.sessionId().isEmpty() && cur.sessionId().equals(sm.sessionId()) && !sm.title().isEmpty()) {
+                            cur = cur.withTitle(sm.title());
+                        }
+                    } else if (ev instanceof NativeStreamEvent.SessionGone sg) {
+                        if (!cur.sessionId().isEmpty() && cur.sessionId().equals(sg.sessionId())) {
+                            cur = cur.withError("该会话已被移入回收站");
+                        }
                     }
                 }
+            }
+            if (pendingDocEvents != null && !pendingDocEvents.isEmpty()) {
+                BlockReducer.Document nd = BlockReducer.applyBatch(doc, pendingDocEvents, cur.droppedFromBottom());
+                if (nd != doc) { doc = nd; docChanged = true; }
             }
             if (docChanged || live != cur.liveStreaming()) {
                 cur = cur.withDocument(doc, live);
@@ -172,6 +183,29 @@ public final class ChatFrameBatcher {
         if (listener != null && next.viewGen() == gen) {
             listener.onBatchApplied(gen, next, adoptedSid[0], flags[0], flags[1]);
         }
+    }
+
+    /** 合并同帧相邻且完全覆写同一槽位的 PatchBlocks（语义 100% 等价，避免 5,000 条雪崩冗余归约）。 */
+    private static List<NativeStreamEvent> coalesceBatch(List<NativeStreamEvent> raw) {
+        int n = raw.size();
+        if (n < 2) return raw;
+        List<NativeStreamEvent> out = new ArrayList<>(Math.min(n, 64));
+        for (int i = 0; i < n; i++) {
+            NativeStreamEvent ev = raw.get(i);
+            if (!out.isEmpty() && ev instanceof NativeStreamEvent.PatchBlocks cur
+                && out.get(out.size() - 1) instanceof NativeStreamEvent.PatchBlocks prev
+                && cur.schemaEpoch() >= prev.schemaEpoch()
+                && prev.msgId().equals(cur.msgId())
+                && prev.fromIndex() == 0 && cur.fromIndex() == 0
+                && prev.deleteCount() > 0 && prev.deleteCount() == cur.deleteCount()
+                && prev.blocks().size() == prev.deleteCount()
+                && cur.blocks().size() == cur.deleteCount()) {
+                out.set(out.size() - 1, cur);
+            } else {
+                out.add(ev);
+            }
+        }
+        return out;
     }
 
     static ChatState adoptSessionId(ChatState s, String sid) {

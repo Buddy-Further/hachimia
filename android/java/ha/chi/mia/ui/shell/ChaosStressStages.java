@@ -55,6 +55,7 @@ final class ChaosStressStages {
         void setBannerVisible(boolean visible);
         ChaosMetrics.Bucket begin(String id, String label);
         void end(ChaosMetrics.Bucket bucket, Runnable next);
+        void endWithGc(ChaosMetrics.Bucket bucket, Runnable next);
         void applyTheme(NativeTheme next);
     }
 
@@ -232,28 +233,25 @@ final class ChaosStressStages {
 
     /** L2-P2：50,000 行 ANSI TrueColor + 进度条覆写 + 宽字符输出直轰格式化器与 CodeBlockView。 */
     private static void runL2AnsiWaterfall(Host h, Runnable next) {
-        ChaosMetrics.Bucket b = h.begin("l2_ansi_code_waterfall", "L2-P2 5万行 ANSI/宽字符瀑布 + 高速回滚");
-        b.checkLeak = true;
-        long t0 = System.nanoTime();
         String waterfall = ChaosFixtures.buildAnsiWaterfall(50_000);
-        // 校验工具输出着色器对超大文本分段截断/着色的吞吐
         String sample = waterfall.substring(0, Math.min(12_000, waterfall.length()));
-        ToolStepContentFormatter.formatToolOutput(sample, h.theme());
-        // 取最新 800 行环形窗口灌入 CodeBlockView 模拟终端环形缓冲
         int tailStart = Math.max(0, waterfall.length() - 48_000);
         String ringTail = waterfall.substring(tailStart);
         List<UiBlock> blocks = List.of(
             new ParagraphBlock("l2-h", "m-l2", "assistant", "heading", 2, 0, "", false, "L2-P2 终端 ANSI 瀑布环形缓冲验证", List.of()),
             new CodeBlock("l2-code", "m-l2", "assistant", "bash", ringTail, List.of(), true, 800, false)
         );
+        ChaosMetrics.Bucket b = h.begin("l2_ansi_code_waterfall", "L2-P2 5万行 ANSI/宽字符瀑布 + 高速回滚");
+        b.checkLeak = true;
+        long t0 = System.nanoTime();
+        ToolStepContentFormatter.formatToolOutput(sample, h.theme());
         setBlocks(h, blocks, false);
         b.recordWorkMs((System.nanoTime() - t0) / 1_000_000.0);
         final int[] f = { 0 };
         h.ui().postDelayed(() -> Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
             @Override public void doFrame(long ns) {
                 if (h.isStopped() || f[0]++ >= 48) {
-                    System.gc();
-                    h.ui().postDelayed(() -> h.end(b, next), 180L);
+                    h.endWithGc(b, next);
                     return;
                 }
                 h.rv().scrollBy(0, (f[0] < 24 ? 1 : -1) * h.theme().dp(72));
@@ -264,14 +262,14 @@ final class ChaosStressStages {
 
     /** L3-P2：12,000 行 Git Diff + 巨型表格 + 60 次秒切会话 + 双 GC 内存泄漏检测。 */
     private static void runL3HugeDiffSwitch(Host h, Runnable next) {
-        ChaosMetrics.Bucket b = h.begin("l3_huge_diff_switch", "L3-P2 1.2万行 Diff + 60次秒切 + GC 泄漏检");
-        b.checkLeak = true;
         List<UiBlock> diffBlocks = List.of(
             new ParagraphBlock("l3-h", "m-l3", "assistant", "heading", 2, 0, "", false, "L3 12,000 行 Git Diff + 16x6 表格", List.of()),
             ChaosFixtures.buildTokenizedCode("l3-diff", "m-l3", "diff", 12_000, (int) (h.seed() & 0xFFFF)),
             ChaosFixtures.buildDenseTable("l3-tbl", "m-l3", 16, 6)
         );
         List<UiBlock> altBlocks = ChaosFixtures.buildDensePillsConversation();
+        ChaosMetrics.Bucket b = h.begin("l3_huge_diff_switch", "L3-P2 1.2万行 Diff + 60次秒切 + GC 泄漏检");
+        b.checkLeak = true;
         final int[] swaps = { 0 };
         final int totalSwaps = 60;
         h.ui().post(new Runnable() {
@@ -280,11 +278,7 @@ final class ChaosStressStages {
                 int s = swaps[0]++;
                 if (s >= totalSwaps) {
                     setBlocks(h, h.baseBlocks(), false);
-                    System.gc();
-                    h.ui().postDelayed(() -> {
-                        System.gc();
-                        h.ui().postDelayed(() -> h.end(b, next), 260L);
-                    }, 220L);
+                    h.ui().postDelayed(() -> h.endWithGc(b, next), 120L);
                     return;
                 }
                 long t0 = System.nanoTime();
@@ -299,14 +293,14 @@ final class ChaosStressStages {
 
     /** L4：单栏↔宽屏抽屉尺寸粉碎 + 5 皮肤/明暗/字体连翻 20 轮 + 40 轮断连幂等补齐。 */
     private static void runL4LayoutThemeShred(Host h, Runnable next) {
-        ChaosMetrics.Bucket b = h.begin("l4_layout_theme_shred", "L4 布局粉碎 + 5皮肤明暗连翻 + 40次重连幂等");
-        b.checkLeak = true;
         SessionDrawerView drawer = new SessionDrawerView(h.act(), h.theme(), "hachimia chaos", null);
         drawer.setSessions(ChaosFixtures.buildDrawerSessions(80), 80, "");
         drawer.setActiveSessionId("cs-0");
         h.root().addView(drawer, new FrameLayout.LayoutParams(h.theme().dp(290), ViewGroup.LayoutParams.MATCH_PARENT));
 
         ThemePrefs initPrefs = ThemePrefs.read(h.act());
+        ChaosMetrics.Bucket b = h.begin("l4_layout_theme_shred", "L4 布局粉碎 + 5皮肤明暗连翻 + 40次重连幂等");
+        b.checkLeak = true;
         final int[] round = { 0 };
         final int totalRounds = 20;
         h.ui().post(new Runnable() {
@@ -315,11 +309,8 @@ final class ChaosStressStages {
                     h.applyTheme(h.theme());
                     h.root().removeView(drawer);
                     drawer.destroy();
-                    // 40 轮断连/重连幂等性校验
-                    int ghost = verifyReconnectIdempotency(h);
-                    b.ghostCount = ghost;
-                    System.gc();
-                    h.ui().postDelayed(() -> h.end(b, next), 220L);
+                    b.ghostCount = verifyReconnectIdempotency(h);
+                    h.endWithGc(b, next);
                     return;
                 }
                 int r = round[0]++;

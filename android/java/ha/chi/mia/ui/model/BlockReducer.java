@@ -47,6 +47,11 @@ public final class BlockReducer {
         return applyEvent(doc, ev, 0);
     }
 
+    /** 单缓冲批量归约（消除 5,000 事件雪崩下 O(N*M) 重复拷贝，与逐条 applyEvent 100% 等价）。 */
+    public static Document applyBatch(Document doc, List<NativeStreamEvent> events, int droppedFromBottom) {
+        return BlockReducerHelper.applyBatch(doc, events, droppedFromBottom);
+    }
+
     public static Document applyEvent(Document doc, NativeStreamEvent ev, int droppedFromBottom) {
         if (doc == null) doc = Document.empty(1);
         if (ev == null) return doc;
@@ -186,7 +191,7 @@ public final class BlockReducer {
         return PageWindowReducer.trimPagesFromBottom(blocks, pages, oldestCursor, hasMoreOlder, maxPages);
     }
 
-    private static List<UiBlock> correlateList(List<UiBlock> list, Map<String, ToolResultPatch> results) {
+    static List<UiBlock> correlateList(List<UiBlock> list, Map<String, ToolResultPatch> results) {
         if (results == null || results.isEmpty() || list.isEmpty()) return list;
         List<UiBlock> out = new ArrayList<>(list.size());
         for (UiBlock b : list) out.add(correlateSingle(b, results));

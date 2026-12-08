@@ -3035,5 +3035,10 @@ public class MainActivity extends Activity {
         });
     }
 
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_CRITICAL) ha.chi.mia.ui.shell.NativeWorkspaceShell.trimUiCaches();
+    }
+
     private int dp(int v) { return Math.round(getResources().getDisplayMetrics().density * v); }
 }

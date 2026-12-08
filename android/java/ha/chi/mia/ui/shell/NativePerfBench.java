@@ -24,8 +24,10 @@ import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.SpinRingDrawable;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.widgets.EdgeFadeOverlay;
+import ha.chi.mia.ui.widgets.LivenessDotsView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 
 import java.nio.charset.StandardCharsets;
@@ -141,6 +143,8 @@ final class NativePerfBench {
 
         void start() {
             try {
+                LivenessDotsView.setOverlayPaused(true);
+                SpinRingDrawable.setOverlayPaused(true);
                 blackbox = new ChaosBlackbox(act, seed, reason -> {
                     if (!finished) {
                         if (activeBucket != null) finishBucket(activeBucket, reason);
@@ -280,6 +284,28 @@ final class NativePerfBench {
             if (!finished) next.run();
         }
 
+        @Override
+        public void endWithGc(ChaosMetrics.Bucket b, Runnable next) {
+            if (activeBucket != b) { if (!finished) next.run(); return; }
+            activeBucket = null;
+            blackbox.setFlameEnabled(false);
+            b.viewsAfter = NativePerfBenchFixtures.countViews(root);
+            b.fallbacks = NativePerfBenchFixtures.countTrippedFallbacks(root);
+            b.topHotspots = blackbox.topHotspots(3);
+            System.gc();
+            ui.postDelayed(() -> {
+                if (finished) return;
+                double curPss = blackbox.latestPssMb();
+                b.pssAfterMb = curPss;
+                b.pssPeakMb = Math.max(b.pssPeakMb, Math.max(curPss, blackbox.peakPssMb()));
+                b.heapAfterMb = ChaosBlackbox.readHeapUsedMb();
+                b.poisons = blackbox.snapshotPoisons();
+                b.evaluate(refreshHz, blackbox.tripReason());
+                results.add(b);
+                next.run();
+            }, 240L);
+        }
+
         private void finishBucket(ChaosMetrics.Bucket b, String trip) {
             activeBucket = null;
             blackbox.setFlameEnabled(false);
@@ -378,6 +404,8 @@ final class NativePerfBench {
 
         private void dismissBenchWindow() {
             running = false;
+            LivenessDotsView.setOverlayPaused(false);
+            SpinRingDrawable.setOverlayPaused(false);
             try {
                 Window w = dialog != null ? dialog.getWindow() : null;
                 if (w != null && metricsListener != null && Build.VERSION.SDK_INT >= 24) {
