@@ -479,11 +479,11 @@ public final class SmoothnessPerfRegressionTest {
                 && "seq=4999".equals(pLast.text()),
             "ChatFrameBatcher enqueue-coalesced flush delivers exact final seq=4999 block");
 
-        String paraCacheSrc = readSrc("android/java/ha/chi/mia/ui/widgets/ParagraphRenderCache.java");
         String paraGeoSrc = readSrc("android/java/ha/chi/mia/ui/widgets/ParagraphGeometry.java");
-        check(paraCacheSrc.contains("RenderNode") && paraCacheSrc.contains("discardDisplayList")
-                && paraTv.contains("ParagraphRenderCache.getOrBuild"),
-            "ParagraphTextView uses bounded StaticLayout + RenderNode display-list cache");
+        check(!Files.exists(Paths.get(System.getProperty("repo.root", "."), "android/java/ha/chi/mia/ui/widgets/ParagraphRenderCache.java"))
+                && !paraTv.contains("ParagraphRenderCache") && !paraTv.contains("fastDisplayMode")
+                && !paraTv.contains("RenderNode") && paraTv.contains("setText("),
+            "ParagraphTextView renders through native TextView layout (no shared StaticLayout/RenderNode self-draw cache)");
         check(paraGeoSrc.contains("isLineUniformLtr") && richFmt.contains("InlineCodeSpan"),
             "ParagraphGeometry uses O(1) uniform LTR fast-path and RichTextFormatter consolidates InlineCodeSpan");
         check(!stepHelper.contains("rv.chev.animate().cancel()") && metricsSrc.contains("VSYNC_TIMESTAMP"),
@@ -500,8 +500,9 @@ public final class SmoothnessPerfRegressionTest {
                 && msgHeaderSrc.contains("row.setBaselineAligned(false)")
                 && drawerStyleSrc.contains("box.setBaselineAligned(false)"),
             "Weighted horizontal LinearLayouts disable baselineAligned to prevent Pass-1 UNSPECIFIED double measurement");
-        check(paraTv.contains("Layout.getDesiredWidth(activeText, getPaint())") && paraTv.contains("getBaseline()"),
-            "ParagraphTextView keeps fastDisplayMode alive across UNSPECIFIED measure passes and reports accurate baseline");
+        check(!paraTv.contains("getDesiredWidth(") && !paraTv.contains("getBaseline()")
+                && !paraTv.contains("public CharSequence getText()"),
+            "ParagraphTextView keeps TextView measure/baseline/getText semantics intact (no self-draw state desync)");
         check(codeViewSrc.contains("suppressInitialAwaken") && codeViewSrc.contains("awakenScrollBars(")
                 && tableViewSrc.contains("suppressInitialAwaken") && tableViewSrc.contains("awakenScrollBars("),
             "CodeBlockView.TrackScrollView and TableBlockView suppress unsolicited attach-time scrollbar fade wakeups");

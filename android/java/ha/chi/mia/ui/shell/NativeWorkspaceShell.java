@@ -15,7 +15,6 @@ import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.widgets.CodeBlockView;
-import ha.chi.mia.ui.widgets.ParagraphTextView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 import ha.chi.mia.ui.widgets.TableBlockView;
 import ha.chi.mia.ui.widgets.ToolStepContentFormatter;
@@ -33,7 +32,6 @@ public final class NativeWorkspaceShell extends FrameLayout {
     /** 系统 TRIM_MEMORY_RUNNING_CRITICAL / COMPLETE 时主动释放静态富文本、高亮、表格与图标缓存。 */
     public static void trimUiCaches() {
         RichTextFormatter.clearCacheForTest();
-        ParagraphTextView.clearRenderCache();
         CodeBlockView.clearCache();
         TableBlockView.clearCache();
         ToolStepContentFormatter.clearCache();

@@ -122,6 +122,13 @@ public final class ThemeContrastTest {
                             tag + " zhuyue fg/mix(accent,bg4,0.30)");
                     }
 
+                    checkAa(NativeContextBarView.resolveLegibleInk(t.fgSub, t.fg, t.bg2, 4.5), t.bg2,
+                        tag + " ctxbar label/bg2");
+                    for (int lv = 1; lv <= 2; lv++) {
+                        checkAa(NativeContextBarView.quotaWarnInk(t, t.fg, lv), t.bg2,
+                            tag + " ctxbar quotaInk L" + lv + "/bg2");
+                    }
+
                     assertGeometryInvariants(skin, dark, t, tag);
                 }
             }

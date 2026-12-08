@@ -15,16 +15,20 @@ import android.view.animation.DecelerateInterpolator;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ContextUsageState;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeTokens;
 import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.Locale;
 import java.util.function.Supplier;
 
 /**
- * 原生会话上下文用量条（16dp 单行居中 Canvas split-clip 精确对齐 Web #ctxbar，支持额度联合展示）。
+ * 原生会话上下文用量条（16dp 单行居中，支持额度联合展示）。
+ * 文字统一单色画在中性底上，用量进度画成底部细轨，杜绝彩色填充上叠印小字的撞色与左右割裂；
+ * 所有文字墨色都经 WCAG 对比度校验（≥ 4.5:1）。
  */
 public final class NativeContextBarView extends View {
-    private static final int WARN_DANGER_TEXT = 0xFF111111;
+    private static final double MIN_TEXT_CONTRAST = 4.5;
+    private static final float TRACK_DP = 2.5f;
 
     private NativeTheme theme;
     private ContextUsageState lastUsage = ContextUsageState.EMPTY;
@@ -50,7 +54,7 @@ public final class NativeContextBarView extends View {
     private ContextUsageState.Level lastLevel = ContextUsageState.Level.NORMAL;
     private boolean lastLiveStreaming;
     private String lastSkin = "";
-    private int fillC0, fillC1, onFillColor, offFillColor;
+    private int fillC0, fillC1, labelColor;
     private int insetLeft, insetRight;
     private int lastFillW = -1, lastFillH = -1;
     private LinearGradient fillGradient;
@@ -185,22 +189,16 @@ public final class NativeContextBarView extends View {
     }
 
     private void applyLevelColors(ContextUsageState.Level level) {
-        int c0, c1, onFill, offFill;
+        int c0, c1;
         if (level == ContextUsageState.Level.DANGER) {
             c0 = theme.tokens.ctxWarn;
             c1 = theme.tokens.ctxErr;
-            onFill = WARN_DANGER_TEXT;
-            offFill = theme.fg;
         } else if (level == ContextUsageState.Level.WARN) {
             c0 = theme.tokens.ctxWarn;
             c1 = theme.tokens.ctxWarn;
-            onFill = WARN_DANGER_TEXT;
-            offFill = theme.fg;
         } else {
             c0 = theme.tokens.rules.contextBarFillStart(theme.tokens);
             c1 = theme.tokens.rules.contextBarFillEnd(theme.tokens);
-            onFill = theme.tokens.rules.contextBarOnFill(theme.tokens);
-            offFill = theme.fgSub;
         }
         if (c0 != fillC0 || c1 != fillC1 || !theme.skin.equals(lastSkin)) {
             fillC0 = c0;
@@ -208,8 +206,23 @@ public final class NativeContextBarView extends View {
             lastSkin = theme.skin;
             fillGradient = null;
         }
-        onFillColor = onFill;
-        offFillColor = offFill;
+        int ink = level == ContextUsageState.Level.NORMAL ? theme.fgSub : theme.fg;
+        labelColor = resolveLegibleInk(ink, theme.fg, theme.tokens.bg2, MIN_TEXT_CONTRAST);
+    }
+
+    /** 纯 JVM 可测：把 ink 逐步向 towards 混色，直到对 bg 的对比度 ≥ minRatio（towards 本身不达标时返回 towards）。 */
+    public static int resolveLegibleInk(int ink, int towards, int bg, double minRatio) {
+        int out = ink;
+        for (int i = 0; i < 20 && ThemeTokens.contrastRatio(out, bg) < minRatio; i++) {
+            out = mixColors(towards, ink, Math.min(1f, (i + 1) * 0.05f));
+        }
+        return ThemeTokens.contrastRatio(out, bg) >= minRatio ? out : towards;
+    }
+
+    /** 纯 JVM 可测：额度预警段墨色（警告/危险色向正文色混合后再做对比度兜底）。 */
+    public static int quotaWarnInk(ThemeTokens t, int fg, int warnLevel) {
+        int base = warnLevel >= 2 ? mixColors(t.ctxErr, fg, 0.75f) : mixColors(t.ctxWarn, fg, 0.70f);
+        return resolveLegibleInk(base, fg, t.bg2, MIN_TEXT_CONTRAST);
     }
 
     @Override
@@ -238,12 +251,14 @@ public final class NativeContextBarView extends View {
         boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
         int fillLeft = rtl ? (w - fillW) : 0;
         int fillRight = rtl ? w : fillW;
+        int trackH = Math.min(barH, Math.max(2, theme.dp(TRACK_DP)));
+        int trackTop = barH - trackH;
 
-        if (fillW > 0 && barH > 0) {
+        if (fillW > 0 && trackH > 0) {
             if (fillC0 != fillC1) {
-                if (fillGradient == null || lastFillW != fillW || lastFillH != barH) {
+                if (fillGradient == null || lastFillW != fillW || lastFillH != trackH) {
                     lastFillW = fillW;
-                    lastFillH = barH;
+                    lastFillH = trackH;
                     fillGradient = new LinearGradient(
                         fillLeft, 0f, fillRight, 0f,
                         fillC0, fillC1, Shader.TileMode.CLAMP);
@@ -253,14 +268,14 @@ public final class NativeContextBarView extends View {
                 fillPaint.setShader(null);
                 fillPaint.setColor(fillC0);
             }
-            canvas.drawRect(fillLeft, 0f, fillRight, barH, fillPaint);
+            canvas.drawRect(fillLeft, trackTop, fillRight, barH, fillPaint);
         }
 
         if (divH > 0) {
             canvas.drawRect(0f, barH, w, h, divPaint);
         }
 
-        if (!combinedText.isEmpty() && barH > 0) {
+        if (!combinedText.isEmpty() && trackTop > 0) {
             int padH = theme.dp(12);
             float availW = Math.max(0f, w - insetLeft - insetRight - padH * 2f);
             if (availW != cachedEllipAvailW || !combinedText.equals(cachedEllipSrc)) {
@@ -278,43 +293,24 @@ public final class NativeContextBarView extends View {
             }
             if (!cachedDrawStr.isEmpty()) {
                 float cx = insetLeft + Math.max(0, w - insetLeft - insetRight) * 0.5f;
-                float baselineY = barH * 0.5f - (textFm.ascent + textFm.descent) * 0.5f - theme.dpF(0.6f);
-
-                if (fillW > 0) {
-                    canvas.save();
-                    canvas.clipRect(fillLeft, 0, fillRight, barH);
-                    textPaint.setColor(onFillColor);
-                    canvas.drawText(cachedDrawStr, 0, cachedDrawStr.length(), cx, baselineY, textPaint);
-                    canvas.restore();
-                }
-                if (fillW < w) {
-                    int offLeft = rtl ? 0 : fillW;
-                    int offRight = rtl ? (w - fillW) : w;
-                    canvas.save();
-                    canvas.clipRect(offLeft, 0, offRight, barH);
-                    boolean tintQuota = lastLevel == ContextUsageState.Level.NORMAL
-                        && quotaWarnLevel > 0 && cachedQuotaStart >= 0;
-                    if (tintQuota) {
-                        float leftX = cx - cachedDrawFullW * 0.5f;
-                        textPaint.setTextAlign(Paint.Align.LEFT);
-                        if (cachedQuotaStart > 0) {
-                            textPaint.setColor(offFillColor);
-                            canvas.drawText(cachedDrawStr, 0, cachedQuotaStart, leftX, baselineY, textPaint);
-                        }
-                        float qX = leftX + cachedDrawPrefixW;
-                        int qCol = quotaWarnLevel >= 2
-                            ? mixColors(theme.tokens.ctxErr, theme.fg, 0.75f)
-                            : mixColors(theme.tokens.ctxWarn, theme.fg, 0.70f);
-                        textPaint.setColor(qCol);
-                        if (quotaWarnLevel >= 2) textPaint.setFakeBoldText(true);
-                        canvas.drawText(cachedDrawStr, cachedQuotaStart, cachedDrawStr.length(), qX, baselineY, textPaint);
-                        textPaint.setFakeBoldText(false);
-                        textPaint.setTextAlign(Paint.Align.CENTER);
-                    } else {
-                        textPaint.setColor(offFillColor);
-                        canvas.drawText(cachedDrawStr, 0, cachedDrawStr.length(), cx, baselineY, textPaint);
+                float baselineY = trackTop * 0.5f - (textFm.ascent + textFm.descent) * 0.5f;
+                boolean tintQuota = lastLevel == ContextUsageState.Level.NORMAL
+                    && quotaWarnLevel > 0 && cachedQuotaStart >= 0;
+                textPaint.setColor(labelColor);
+                if (tintQuota) {
+                    float leftX = cx - cachedDrawFullW * 0.5f;
+                    textPaint.setTextAlign(Paint.Align.LEFT);
+                    if (cachedQuotaStart > 0) {
+                        canvas.drawText(cachedDrawStr, 0, cachedQuotaStart, leftX, baselineY, textPaint);
                     }
-                    canvas.restore();
+                    textPaint.setColor(quotaWarnInk(theme.tokens, theme.fg, quotaWarnLevel));
+                    if (quotaWarnLevel >= 2) textPaint.setFakeBoldText(true);
+                    canvas.drawText(cachedDrawStr, cachedQuotaStart, cachedDrawStr.length(),
+                        leftX + cachedDrawPrefixW, baselineY, textPaint);
+                    textPaint.setFakeBoldText(false);
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                } else {
+                    canvas.drawText(cachedDrawStr, 0, cachedDrawStr.length(), cx, baselineY, textPaint);
                 }
             }
         }
