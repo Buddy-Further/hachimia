@@ -48,6 +48,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         LiveStatusModels.PendingPermInfo getPendingPerm(String permId);
         void onNewChat();
         ComposerModels.QuotaBrief getQuotaBrief();
+        default boolean onOpenToolLink(LinkAction link) { return false; }
     }
 
     private final Activity act;
@@ -133,6 +134,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     void setHostDelegate(HostDelegate delegate) { this.hostDelegate = delegate; }
     void setFilesAction(Runnable action) { chrome.setFilesAction(action); }
     void setTerminalAction(Runnable action) { chrome.setTerminalAction(action); }
+    void setToolMenuAction(Runnable action) { chrome.setToolMenuAction(action); }
     void setFilesOpen(boolean open) { chrome.setFilesOpen(open); }
     void setQuotaCallbacks(Runnable onRefreshQuota, Runnable onOpenUsage) {
         this.onRefreshQuota = onRefreshQuota;
@@ -372,7 +374,9 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
 
     public static LinkAction classifyLinkTarget(String url) { return LinkClassifier.classify(url); }
     @Override public void onCopyText(String text, String label) { ChatLivenessSync.copyText(act, text, label); }
-    @Override public void onLinkClick(String url) { ChatLivenessSync.openLink(act, url, imageLoader, theme); }
+    @Override public void onLinkClick(String url) {
+        if (hostDelegate == null || !hostDelegate.onOpenToolLink(classifyLinkTarget(url))) ChatLivenessSync.openLink(act, url, imageLoader, theme);
+    }
     @Override public void onImageClick(ImageBlock block) { ChatLightboxDialog.show(act, block, imageLoader, theme); }
     @Override public void onMathCardClick(MathBlock block) { MathPreviewDialog.show(act, block, theme, () -> onCopyText(block.tex(), "公式 TeX")); }
     @Override public void onToggleToolGroup(String blockId) {

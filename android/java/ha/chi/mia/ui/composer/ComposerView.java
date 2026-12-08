@@ -213,6 +213,16 @@ public final class ComposerView extends LinearLayout {
         persistDraftNow();
     }
 
+    /** For local tools: preserve the current draft and attachments; never initiate a send or change focus. */
+    public boolean appendToolDraft(String owner, String text) {
+        if (!currentSessionId.equals(owner) || text == null || text.trim().isEmpty() || text.length() > 16000) return false;
+        String old = pillBar.getInputText();
+        String next = old.isEmpty() ? text : old + "\n\n" + text;
+        if (next.length() > 100000) return false;
+        setInputText(next, false);
+        return true;
+    }
+
     public void insertSlashCommand(String cmd) {
         if (cmd == null || cmd.isEmpty()) return;
         pillBar.setInputText(ComposerLayoutHelper.buildSlashCommandText(pillBar.getInputText(), cmd), true, true);

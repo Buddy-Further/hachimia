@@ -47,8 +47,9 @@ public final class WorkspaceFiles {
         return "/".equals(parent) ? parent + entry.name() : requireAbsolute(parent) + "/" + entry.name();
     }
 
-    public static Directory parseDirectory(String json) {
-        Map<String, Object> obj = parseObject(json);
+    public static Directory parseDirectory(String json) { return parseDirectory(parseObject(json)); }
+
+    public static Directory parseDirectory(Map<String, Object> obj) {
         String path = requireAbsolute(MiniJson.str(obj, "path", ""));
         String up = requireAbsolute(MiniJson.str(obj, "parent", ""));
         if (!(obj.get("entries") instanceof List<?> rows)) throw new IllegalArgumentException("Missing directory entries");

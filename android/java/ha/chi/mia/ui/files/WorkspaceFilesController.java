@@ -18,6 +18,7 @@ import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** Owns navigation and request lifetimes; the shell supplies the authenticated read-only API. */
 public final class WorkspaceFilesController {
@@ -31,6 +32,7 @@ public final class WorkspaceFilesController {
     private final Context context;
     private final Source source;
     private final Runnable onClose;
+    private Predicate<String> tool = path -> false;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor io = new ThreadPoolExecutor(2, 2, 15, TimeUnit.SECONDS,
         new LinkedBlockingDeque<>(), r -> new Thread(r, "hachimia-files"));
@@ -53,6 +55,24 @@ public final class WorkspaceFilesController {
         this.source = source;
         this.onClose = onClose;
         io.allowCoreThreadTimeOut(true);
+    }
+
+    public void setToolOpener(Predicate<String> opener) { tool = opener; }
+
+    public String folder() { return currentFolder.isEmpty() ? workingDir : currentFolder; }
+
+    public void browseFolder(String path) {
+        if (!visible || destroyed) return;
+        followWorkingDir = false;
+        navigate(path);
+    }
+
+    public void showSource(String path) {
+        if (!visible || destroyed) return;
+        showTree();
+        file = path;
+        textCandidate = true;
+        selectMode(false, true);
     }
 
     public View view() {
@@ -177,6 +197,7 @@ public final class WorkspaceFilesController {
     private void activateRow(WorkspaceFileTree.Row row) {
         if (!visible || !file.isEmpty() || !tree.hasVisiblePath(row.path())) return;
         if (!row.entry().directory()) {
+            if (tool.test(row.path())) return;
             file = row.path();
             textCandidate = row.entry().textCandidate();
             selectMode(false, true);

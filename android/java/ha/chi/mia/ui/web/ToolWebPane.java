@@ -5,6 +5,8 @@ import android.net.Uri;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebResourceRequest;
@@ -21,26 +23,38 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** An isolated surface for a trusted tool. No navigation, gateway origin, cookies or CCApp. */
 final class ToolWebPane extends FrameLayout {
     // A fresh, unresolvable origin cannot inherit a worker or storage from any previous pane.
     private final String host = UUID.randomUUID() + ".tools.hachimia.invalid";
     private final String origin = "https://" + host;
-    private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';"
-        + " worker-src 'none'; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none';";
+    private static final String CSP = "default-src 'none'; style-src 'self' 'unsafe-inline';"
+        + " frame-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none';";
     // Allow the full 64 KiB stdin budget even when each control byte is a 6-character JSON escape.
     private static final int MAX_MESSAGE = 6 * 64 * 1024 + 1024;
+    private static final Map<String, ToolWebPane> DOCUMENT_WORKERS = new ConcurrentHashMap<>();
 
     record BundledAsset(String name, String mime) {}
-    interface ReadApi { WebResourceResponse read(String pathAndQuery); }
+    interface ReadApi { WebResourceResponse read(String pathAndQuery, String range); }
+    enum Policy {
+        TERMINAL(" script-src 'self'; worker-src 'none'; img-src 'none'; font-src 'none';"),
+        DOCUMENT(" script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; img-src data: blob:; font-src 'self' data: blob:;"),
+        ADMIN(" script-src 'self'; worker-src 'none'; img-src data:; font-src 'none';"),
+        READER(" script-src 'self'; worker-src 'none'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; object-src 'none';");
+        final String directives;
+        Policy(String directives) { this.directives = directives; }
+    }
 
     private final String entry;
     private final Map<String, BundledAsset> bundled;
-    private final Set<String> verified;
+    private final Predicate<String> verified;
     private final ReadApi api;
+    private final Policy policy;
     private final Map<String, String> assetHeaders;
     private final Runnable failed;
     private final Consumer<String> inbound;
@@ -50,21 +64,66 @@ final class ToolWebPane extends FrameLayout {
 
     ToolWebPane(Context context, String entry, Map<String, BundledAsset> bundled, Set<String> verified,
                 ReadApi api, Consumer<String> inbound, Runnable failed) {
+        this(context, entry, bundled, verified, api, inbound, failed, Policy.TERMINAL);
+    }
+
+    ToolWebPane(Context context, String entry, Map<String, BundledAsset> bundled, Set<String> verified,
+                ReadApi api, Consumer<String> inbound, Runnable failed, Policy policy) {
+        this(context, entry, bundled, Set.copyOf(verified)::contains, api, inbound, failed, policy);
+    }
+
+    ToolWebPane(Context context, String entry, Map<String, BundledAsset> bundled, Predicate<String> verified,
+                ReadApi api, Consumer<String> inbound, Runnable failed, Policy policy) {
         super(context);
         this.entry = entry;
         this.bundled = Map.copyOf(bundled);
-        this.verified = Set.copyOf(verified);
+        this.verified = verified;
         this.api = api;
-        assetHeaders = Map.of("Content-Security-Policy", CSP + (api == null ? " connect-src 'none'" : " connect-src 'self'"),
-            "X-Content-Type-Options", "nosniff", "Cache-Control", "no-store", "Referrer-Policy", "no-referrer");
+        this.policy = policy;
+        assetHeaders = Map.of("Content-Security-Policy", CSP + policy.directives + (api == null ? " connect-src 'none'" : " connect-src 'self'"),
+            "X-Content-Type-Options", "nosniff", "Cache-Control", "no-store", "Referrer-Policy", "no-referrer",
+            "X-DNS-Prefetch-Control", "off");
         this.inbound = inbound;
         this.failed = failed;
     }
 
+    static void initializeDevProcess() {
+        if (!NativeHostBridge.bridgeOnly()) return;
+        // No gateway cookie is created in dev. If a WebView provider is unavailable, leave the native chat usable.
+        try {
+            CookieManager cookies = CookieManager.getInstance();
+            cookies.setAcceptCookie(false);
+            if (cookies.hasCookies()) cookies.removeAllCookies(null); // No cookie-using surfaces in the separate dev UID.
+            installDevWorkerGuard();
+        } catch (RuntimeException unavailable) { /* Optional tool creation can fail separately from startup. */ }
+    }
+
+    private static void installDevWorkerGuard() {
+        ServiceWorkerController controller = ServiceWorkerController.getInstance();
+        var settings = controller.getServiceWorkerWebSettings();
+        settings.setBlockNetworkLoads(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        controller.setServiceWorkerClient(new ServiceWorkerClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+                // Android also routes dedicated worker imports through this client. Only a live,
+                // unresolvable document origin may use the exact signed static allowlist; never serve an API.
+                String authority = request.getUrl().getEncodedAuthority();
+                ToolWebPane pane = authority == null ? null : DOCUMENT_WORKERS.get(authority);
+                if (pane == null || pane.web == null || header(request, "Service-Worker") != null) return blocked();
+                String path = pane.readPath(request);
+                return path != null && pane.verified.test(path) ? pane.readVerified(path) : blocked();
+            }
+        });
+    }
+
     void start(int background) {
         if (web != null) return;
-        WebView view = new WebView(getContext());
+        WebView view;
+        try { view = new WebView(getContext()); }
+        catch (RuntimeException unavailable) { post(failed); return; }
         web = view;
+        if (policy == Policy.DOCUMENT && NativeHostBridge.bridgeOnly()) DOCUMENT_WORKERS.put(host, this);
         view.setBackgroundColor(background);
         view.setFocusable(true);
         WebSettings settings = view.getSettings();
@@ -78,6 +137,7 @@ final class ToolWebPane extends FrameLayout {
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        if (policy != Policy.TERMINAL) settings.setBlockNetworkLoads(true);
         CookieManager cookies = CookieManager.getInstance();
         // This is the separate native dev process. Never change the main Web UI's Cookie policy.
         if (NativeHostBridge.bridgeOnly()) cookies.setAcceptCookie(false);
@@ -109,6 +169,7 @@ final class ToolWebPane extends FrameLayout {
         if (view == null) return;
         web = null;
         active = false;
+        DOCUMENT_WORKERS.remove(host, this);
         closePort();
         if (view.getParent() instanceof ViewGroup parent) parent.removeView(view);
         view.destroy();
@@ -129,6 +190,25 @@ final class ToolWebPane extends FrameLayout {
         return path == null || url.getEncodedQuery() == null ? path : path + "?" + url.getEncodedQuery();
     }
 
+    private WebResourceResponse readVerified(String path) {
+        if (web == null) return blocked();
+        WebResourceResponse result = NativeHostBridge.fetchStatic(path);
+        if ((result == null || result.getStatusCode() != 200) && web != null && NativeHostBridge.bridgeOnly()
+                && DevBridgeClient.refreshAndProve(getContext()) == null) result = NativeHostBridge.fetchStatic(path);
+        if (web == null) return blocked();
+        if (result == null) return response(503, "Tool asset unavailable");
+        if (policy == Policy.DOCUMENT && result.getStatusCode() == 200) {
+            // Workers need their own CSP. Their code and all imports remain on the signed asset allowlist.
+            result.setResponseHeaders(assetHeaders);
+        }
+        return result;
+    }
+
+    private static String header(WebResourceRequest request, String key) {
+        for (var h : request.getRequestHeaders().entrySet()) if (key.equalsIgnoreCase(h.getKey())) return h.getValue();
+        return null;
+    }
+
     private final class Client extends WebViewClient {
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return true; }
         @Override public boolean shouldOverrideUrlLoading(WebView view, String url) { return true; }
@@ -147,16 +227,10 @@ final class ToolWebPane extends FrameLayout {
                     return response(500, "Tool asset unavailable");
                 }
             }
-            if (verified.contains(path)) {
-                WebResourceResponse result = NativeHostBridge.fetchStatic(path);
-                if ((result == null || result.getStatusCode() != 200) && NativeHostBridge.bridgeOnly()
-                        && DevBridgeClient.refreshAndProve(getContext()) == null) {
-                    result = NativeHostBridge.fetchStatic(path);
-                }
-                return result == null ? response(503, "Tool asset unavailable") : result;
-            }
-            // WebResourceRequest has no POST body. Terminal writes are typed messages, not a generic HTTP bridge.
-            return active && api != null && path.startsWith("/api/") ? api.read(path) : blocked();
+            if (verified.test(path)) return readVerified(path);
+            // WebResourceRequest has no POST body. Writes, if needed, use typed messages on the private port.
+            return api != null && (active || policy == Policy.DOCUMENT) && path.startsWith("/api/")
+                ? api.read(path, header(request, "Range")) : blocked();
         }
 
         @Override public void onPageFinished(WebView view, String url) {

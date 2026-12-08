@@ -22,6 +22,7 @@ import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
+import ha.chi.mia.ui.web.ToolAdminPanel.Section;
 
 import java.util.List;
 import java.util.Objects;
@@ -64,7 +65,8 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         SessionDrawerView drawer,
         NativeChatView chatView,
         ComposerView composer,
-        Runnable onCloseDrawerIfOverlay
+        Runnable onCloseDrawerIfOverlay,
+        Consumer<Section> tools
     ) {
         this.act = act;
         this.drawer = drawer;
@@ -74,13 +76,13 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         this.drawerCtrl = new NativeDrawerController(act, ui, io, drawer, chatView, this);
         this.metaSync = new NativeSessionMetaSync(act, ui, io, chatView, composer, this);
         this.drawerProxy = DrawerCallbacks.withNavHandlers(drawerCtrl,
-            () -> toast(NativeTheme.t("项目") + " · 请在网页视图或工作区查看"),
-            () -> toast(NativeTheme.t("定时任务") + " · 请在网页视图管理"),
-            () -> toast(NativeTheme.t("扩展") + " · 请在网页视图管理"),
+            tools == null ? () -> toast(NativeTheme.t("项目") + " · 请在网页视图或工作区查看") : () -> tools.accept(Section.PROJECTS),
+            tools == null ? () -> toast(NativeTheme.t("定时任务") + " · 请在网页视图管理") : () -> tools.accept(Section.SCHEDULE),
+            tools == null ? () -> toast(NativeTheme.t("扩展") + " · 请在网页视图管理") : () -> tools.accept(Section.EXTENSIONS),
             this::onOpenCapabilities,
-            metaSync::onOpenQuotaHint,
-            () -> toast(NativeTheme.t("帮助") + " · 请在网页视图查看"),
-            () -> toast(NativeTheme.t("更新日志") + " · 请在网页视图查看"),
+            tools == null ? metaSync::onOpenQuotaHint : () -> tools.accept(Section.USAGE),
+            tools == null ? () -> toast(NativeTheme.t("帮助") + " · 请在网页视图查看") : () -> tools.accept(Section.HELP),
+            tools == null ? () -> toast(NativeTheme.t("更新日志") + " · 请在网页视图查看") : () -> tools.accept(Section.HELP),
             () -> toast(NativeTheme.t("自定常驻项…") + " · 请在网页视图管理"));
         this.actions = new NativeWorkspaceActions(act, ui, io, chatView, composer, drawerCtrl::onLoadBookmarks);
         chatView.setQuotaCallbacks(() -> metaSync.refreshPermModeAndQuota(true), metaSync::onOpenUsageDetail);
