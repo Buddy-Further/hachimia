@@ -19,6 +19,7 @@ import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiMotion;
+import ha.chi.mia.ui.web.TerminalPane;
 import ha.chi.mia.ui.widgets.CodeBlockView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 import ha.chi.mia.ui.widgets.TableBlockView;
@@ -48,6 +49,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private final NativeWorkspaceController controller;
     private final Runnable unsubscribeFolder;
 
+    private TerminalPane terminal;
     private boolean dockedDrawerOpen = true;
     private boolean overlayDrawerOpen, inMeasure, destroyed;
     private int sysL, sysT, sysR, sysB;
@@ -98,6 +100,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         addView(columns, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         unsubscribeFolder = chatView.controller().store().select(ChatState::cwd, files::setWorkingDirectory);
         chatView.setFilesAction(this::toggleFiles);
+        if (NativeHostBridge.bridgeOnly()) chatView.setTerminalAction(this::showTerminal);
 
         controller = new NativeWorkspaceController(act, drawerView, chatView, composerView, this::closeOverlayDrawer);
         ctrlRef[0] = controller;
@@ -170,6 +173,14 @@ public final class NativeWorkspaceShell extends FrameLayout {
         composerView.applySystemInsets(chatLeft, chatRight, bottom);
         files.setInsets(edgeInset(plan.files(), total, rtl, true), top,
             edgeInset(plan.files(), total, rtl, false), bottom);
+        if (terminalOpen()) {
+            WorkspaceGeometry.Span tool = columns.toolSpan();
+            int l = edgeInset(tool, total, rtl, true), r = edgeInset(tool, total, rtl, false);
+            if (terminal.getPaddingLeft() != l || terminal.getPaddingTop() != top
+                    || terminal.getPaddingRight() != r || terminal.getPaddingBottom() != bottom) {
+                terminal.setPadding(l, top, r, bottom);
+            }
+        }
     }
 
     private int edgeInset(WorkspaceGeometry.Span span, int total, boolean rtl, boolean left) {
@@ -245,6 +256,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
     public boolean onActivityResult(int req, int res, Intent data) { return controller.onActivityResult(req, res, data); }
 
     public boolean onBackPressed() {
+        if (terminalOpen()) { terminal.hide(false); return true; }
         if (composerView.dismissOverlaysIfOpen()) return true;
         if (overlayDrawerOpen) { closeOverlayDrawer(); return true; }
         if (observedPlan != null && observedPlan.files().width() > 0 && files.back()) return true;
@@ -256,6 +268,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         destroyed = true;
         removeCallbacks(deferredOverlayBlur);
         unsubscribeFolder.run();
+        if (terminal != null) terminal.destroy();
         columns.destroy();
         files.destroy();
         chatView.setOverlayCovered(false);
@@ -264,6 +277,21 @@ public final class NativeWorkspaceShell extends FrameLayout {
         composerView.destroy();
         drawerView.destroy();
         chatView.destroy();
+    }
+
+    private boolean terminalOpen() { return terminal != null && terminal.isOpen(); }
+
+    private void showTerminal() {
+        if (destroyed || terminalOpen()) return;
+        composerView.dismissOverlaysIfOpen();
+        closeOverlayDrawer();
+        InputMethodManager ime = act.getSystemService(InputMethodManager.class);
+        if (ime != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
+        if (terminal == null) {
+            terminal = new TerminalPane(act, theme, this::syncDrawerPlacement);
+            columns.attachToolOverlay(terminal);
+        }
+        terminal.show();
     }
 
     private void toggleFiles() {
@@ -324,8 +352,9 @@ public final class NativeWorkspaceShell extends FrameLayout {
             removeCallbacks(deferredOverlayBlur);
             ShellLayoutHelper.applyDrawerBlur(columns.chatBackdrop(), false, 0f);
         }
-        chatView.setOverlayCovered(overlayDrawerOpen || plan.filesOverlay());
-        columns.setChatOccluded(plan.filesOverlay());
+        chatView.setOverlayCovered(terminalOpen() || overlayDrawerOpen || plan.filesOverlay());
+        columns.setToolModal(terminalOpen());
+        columns.setChatOccluded(terminalOpen() || plan.filesOverlay());
         dispatchSplitInsets();
         files.setVisible(plan.files().width() > 0);
     }
@@ -335,6 +364,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         setBackgroundColor(theme.bg);
         drawerHost.applyTheme(theme);
         files.applyTheme(theme);
+        if (terminal != null) terminal.applyTheme(theme);
         columns.applyTheme(theme);
         schedulePlacementSync();
     }

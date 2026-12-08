@@ -376,6 +376,7 @@ public final class NativeChatChrome {
     }
 
     void setFilesAction(Runnable action) { topbarMenu.setFileAction(action); }
+    void setTerminalAction(Runnable action) { topbarMenu.setTerminalAction(action); }
     void setFilesOpen(boolean open) { topbarMenu.setFilesOpen(open); }
     LinearLayout topBar() { return topBar; }
     NativeContextBarView contextBarView() { return contextBarView; }

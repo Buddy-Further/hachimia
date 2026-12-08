@@ -35,8 +35,9 @@ final class ChatTopbarMenu {
     private final ImageView infoBtn;
     private final ImageView reloadBtn;
     private final ImageView filesBtn;
+    private final ImageView terminalBtn;
     private final ImageView moreBtn;
-    private Runnable fileAction;
+    private Runnable fileAction, terminalAction;
     private boolean filesOpen;
 
     private NativeTheme theme;
@@ -78,6 +79,12 @@ final class ChatTopbarMenu {
         });
         filesBtn.setVisibility(View.GONE);
         toolsStrip.addView(filesBtn);
+        terminalBtn = makeIconBtn(ctx, theme, "ic_tool_shell", NativeTheme.t("终端"), 34, 34, 7, () -> {
+            setExpanded(false);
+            if (terminalAction != null) terminalAction.run();
+        });
+        terminalBtn.setVisibility(View.GONE);
+        toolsStrip.addView(terminalBtn);
 
         moreBtn = makeIconBtn(ctx, theme, "ic_more_horiz", NativeTheme.t("展开工具"), 36, 34, 7, () -> setExpanded(!expanded));
         topBar.addView(moreBtn);
@@ -99,6 +106,7 @@ final class ChatTopbarMenu {
         setStartMargin(infoBtn, gapPx);
         setStartMargin(reloadBtn, gapPx);
         setStartMargin(filesBtn, gapPx);
+        setStartMargin(terminalBtn, gapPx);
         setStartMargin(moreBtn, gapPx);
     }
 
@@ -113,6 +121,11 @@ final class ChatTopbarMenu {
     void setFileAction(Runnable action) {
         fileAction = action;
         filesBtn.setVisibility(action != null ? View.VISIBLE : View.GONE);
+    }
+
+    void setTerminalAction(Runnable action) {
+        terminalAction = action;
+        terminalBtn.setVisibility(action != null ? View.VISIBLE : View.GONE);
     }
 
     void setFilesOpen(boolean open) {
@@ -130,10 +143,15 @@ final class ChatTopbarMenu {
         toolsStrip.setVisibility(open ? View.VISIBLE : View.GONE);
         if (open) {
             boolean rtl = toolsStrip.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-            UiMotion.staggerRevealRow(
-                fileAction == null ? new View[] { newBtn, themeBtn, usageBtn, infoBtn, reloadBtn }
-                    : new View[] { newBtn, themeBtn, usageBtn, infoBtn, reloadBtn, filesBtn },
-                theme != null ? theme.dpF(12f) : 24f, rtl);
+            View[] actions = new View[5 + (fileAction == null ? 0 : 1) + (terminalAction == null ? 0 : 1)];
+            actions[0] = newBtn;
+            actions[1] = themeBtn;
+            actions[2] = usageBtn;
+            actions[3] = infoBtn;
+            actions[4] = reloadBtn;
+            if (fileAction != null) actions[5] = filesBtn;
+            if (terminalAction != null) actions[actions.length - 1] = terminalBtn;
+            UiMotion.staggerRevealRow(actions, theme != null ? theme.dpF(12f) : 24f, rtl);
         }
         syncMoreButtonVisual();
     }
@@ -147,6 +165,7 @@ final class ChatTopbarMenu {
         ThemeIcons.applyTo(infoBtn, "ic_tool_read", theme.fgSub);
         ThemeIcons.applyTo(reloadBtn, "ic_refresh", theme.fgSub);
         ThemeIcons.applyTo(filesBtn, "ic_folder", filesOpen ? theme.accent : theme.fgSub);
+        ThemeIcons.applyTo(terminalBtn, "ic_tool_shell", theme.fgSub);
         syncMoreButtonVisual();
     }
 

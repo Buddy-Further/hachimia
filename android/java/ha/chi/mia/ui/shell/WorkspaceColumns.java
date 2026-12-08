@@ -2,6 +2,7 @@ package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
 import android.graphics.Rect;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -25,7 +26,10 @@ final class WorkspaceColumns extends FrameLayout {
 
     private final Activity act;
     private final View drawer, chat, files, drawerOverlay, drawerLine, filesLine;
-    private final int chatFocusability;
+    private View toolOverlay;
+    private final int chatFocusability, drawerFocusability, filesFocusability, drawerAccess, filesAccess;
+    private WorkspaceGeometry.Span toolBounds = EMPTY;
+    private boolean toolCoversWorkspace;
     private final WorkspaceSplitter leftSplitter, rightSplitter;
     interface PlacementListener { void onMeasure(WorkspaceGeometry.Plan plan, boolean geometryChanged); }
     private final PlacementListener placementChanged;
@@ -49,9 +53,13 @@ final class WorkspaceColumns extends FrameLayout {
         this.act = act;
         this.drawer = drawer;
         this.chat = chat;
-        this.chatFocusability = chat instanceof ViewGroup group ? group.getDescendantFocusability() : 0;
+        this.chatFocusability = focusability(chat);
         this.files = files;
         this.drawerOverlay = drawerOverlay;
+        drawerFocusability = focusability(drawer);
+        filesFocusability = focusability(files);
+        drawerAccess = drawer.getImportantForAccessibility();
+        filesAccess = files.getImportantForAccessibility();
         this.placementChanged = placementChanged;
         drawerDp = ShellLayoutHelper.resolveInitialDrawerWidthDp(act, theme);
         var prefs = NativeHostBridge.readUiPrefs(act);
@@ -106,6 +114,44 @@ final class WorkspaceColumns extends FrameLayout {
     int windowWidth() { return measuredW; }
     int windowHeight() { return measuredH; }
     int drawerWidthDp() { return drawerDp; }
+    WorkspaceGeometry.Span toolSpan() { return toolBounds; }
+
+    void attachToolOverlay(View overlay) {
+        toolOverlay = overlay;
+        addView(overlay);
+        toolBounds = WorkspaceGeometry.tallestSegment(measuredW, verticalFolds);
+    }
+
+    void setToolModal(boolean covered) {
+        if (toolCoversWorkspace == covered) return;
+        toolCoversWorkspace = covered;
+        setCovered(drawer, covered, drawerAccess, drawerFocusability);
+        setCovered(files, covered, filesAccess, filesFocusability);
+        leftSplitter.setFocusable(!covered);
+        rightSplitter.setFocusable(!covered);
+    }
+
+    private static int focusability(View view) {
+        return view instanceof ViewGroup group ? group.getDescendantFocusability() : 0;
+    }
+
+    private static void setCovered(View view, boolean covered, int accessible, int focusability) {
+        view.setImportantForAccessibility(covered ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : accessible);
+        if (view instanceof ViewGroup group) group.setDescendantFocusability(covered ? FOCUS_BLOCK_DESCENDANTS : focusability);
+    }
+
+    @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+        // A folded overlay can be narrower than the workspace; the uncovered segment is not interactive.
+        if (toolCoversWorkspace && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            return event.getX() < toolOverlay.getLeft() || event.getX() >= toolOverlay.getRight()
+                || event.getY() < toolOverlay.getTop() || event.getY() >= toolOverlay.getBottom();
+        }
+        return super.onInterceptTouchEvent(event);
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        return toolCoversWorkspace || super.onTouchEvent(event);
+    }
 
     void setDrawerOpen(boolean open) {
         if (drawerOpen == open) return;
@@ -123,14 +169,17 @@ final class WorkspaceColumns extends FrameLayout {
 
     void setChatOccluded(boolean covered) {
         int mode = covered ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : IMPORTANT_FOR_ACCESSIBILITY_AUTO;
-        if (chat.getImportantForAccessibility() == mode) return;
+        if (chat.getImportantForAccessibility() == mode) {
+            if (covered && !toolCoversWorkspace && !hasFocus()) files.requestFocus();
+            return;
+        }
         chat.setImportantForAccessibility(mode);
         if (chat instanceof ViewGroup group) {
             group.setDescendantFocusability(covered ? FOCUS_BLOCK_DESCENDANTS : chatFocusability);
         }
         if (covered) {
             chat.clearFocus();
-            files.requestFocus();
+            if (!toolCoversWorkspace) files.requestFocus();
         }
     }
 
@@ -240,6 +289,11 @@ final class WorkspaceColumns extends FrameLayout {
         boolean changed = w != measuredW || rtl != nextRtl;
         updateFolds(w, h, nextRtl);
         plan = computePlan(w);
+        if (toolOverlay != null) {
+            WorkspaceGeometry.Span next = WorkspaceGeometry.tallestSegment(w, verticalFolds);
+            changed |= !toolBounds.equals(next);
+            toolBounds = next;
+        }
         if (dragActive && (draggingFiles ? !plan.dragFiles() : !plan.dragDrawer())) cancelDrag();
         placementChanged.onMeasure(plan, changed || priorHeight.start() != readingHeight.start()
             || priorBottomGap != h - readingHeight.end());
@@ -251,6 +305,10 @@ final class WorkspaceColumns extends FrameLayout {
         measure(leftSplitter, plan.dragDrawer() ? theme.dp(SPLIT_HIT_DP) : 0);
         measure(rightSplitter, plan.dragFiles() ? theme.dp(SPLIT_HIT_DP) : 0);
         if (drawerOverlay.getVisibility() != GONE) measure(drawerOverlay, plan.chat().width());
+        if (toolOverlay != null && toolOverlay.getVisibility() != GONE) {
+            toolOverlay.measure(MeasureSpec.makeMeasureSpec(toolSpan().width(), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(readingHeight.width(), MeasureSpec.EXACTLY));
+        }
     }
 
     // The layout always reserves the physical hinge, including when IME reduces the available height.
@@ -277,6 +335,7 @@ final class WorkspaceColumns extends FrameLayout {
         place(leftSplitter, plan.drawer().end() + limits.divider() / 2 - leftSplitter.getMeasuredWidth() / 2);
         place(rightSplitter, plan.files().start() - limits.divider() / 2 - rightSplitter.getMeasuredWidth() / 2);
         place(drawerOverlay, plan.chat().start());
+        if (toolOverlay != null) place(toolOverlay, toolSpan().start());
     }
 
     private void place(View child, int start) {
