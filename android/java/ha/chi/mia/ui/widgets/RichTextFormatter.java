@@ -127,6 +127,7 @@ public final class RichTextFormatter {
     private static final LruCacheMap<PrecomputedKey, Object> PRECOMPUTED_CACHE =
         new LruCacheMap<>(MAX_PRECOMPUTED_ENTRIES);
     private static final AtomicReferenceArray<Object> METRICS_PARAMS = new AtomicReferenceArray<>(STYLE_COUNT);
+    private static volatile String lastWarmedMetricsKey = "";
 
     private static final class CustomTypefaceSpan extends MetricAffectingSpan {
         private final Typeface tf;
@@ -435,9 +436,11 @@ public final class RichTextFormatter {
         }
     }
 
-    /** 主动从主题预登记全部 7 组 TextMetricsParams，避免首屏加载或切主题后 PrecomputedText 命中率为 0。 */
+    /** 主动从主题预登记全部 7 组 TextMetricsParams（按排版指纹去重，纯换色/深浅切换 0 开销跳过）。 */
     public static void warmMetricsFromTheme(Context ctx, NativeTheme theme) {
         if (ctx == null || theme == null || Build.VERSION.SDK_INT < 28) return;
+        String mKey = theme.useSerif + "|" + theme.bodySp + "|" + theme.fontScale + "|" + theme.density + "|" + theme.scaledDensity;
+        if (mKey.equals(lastWarmedMetricsKey) && METRICS_PARAMS.get(STYLE_BODY) != null) return;
         try {
             ParagraphTextView probe = new ParagraphTextView(ctx);
             probe.setIncludeFontPadding(false);
@@ -458,6 +461,7 @@ public final class RichTextFormatter {
             probe.setLetterSpacing(0f);
             probe.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(theme.bodySp));
             registerMetricsParams(STYLE_USER_BODY, probe.getTextMetricsParams());
+            lastWarmedMetricsKey = mKey;
         } catch (Throwable ignored) {
             // 非 UI 环境或定制 ROM 构造探针异常时保持原有懒登记路径
         }

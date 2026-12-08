@@ -187,12 +187,14 @@ final class ChaosDestructionStages {
 
     static void runIdleZeroRedraw(ChaosStressStages.Host h, Runnable next) {
         h.expandedGroups().clear();
+        h.setBannerVisible(false);
         ChaosStressStages.setBlocks(h, h.baseBlocks(), false);
+        // 等待 750ms 跨过 Android 300ms 延迟 + 250ms 滚动条淡出动画窗口，确保纯静置窗口零测试自污染
         h.ui().postDelayed(() -> {
             if (h.isStopped()) { next.run(); return; }
             ChaosMetrics.Bucket b = h.begin("idle_zero_redraw", "纯静置 1.5s 零空转重绘审计");
             b.checkIdle = true;
             h.ui().postDelayed(() -> h.end(b, next), 1500L);
-        }, 280L);
+        }, 750L);
     }
 }

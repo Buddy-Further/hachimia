@@ -8,6 +8,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -98,6 +99,24 @@ public final class EdgeFadeOverlay {
     public void syncFor(View scrollable) {
         if (scrollable == null) {
             updateVisibility(false, false);
+            return;
+        }
+        if (scrollable instanceof RecyclerView rv && rv.getLayoutManager() instanceof LinearLayoutManager lm) {
+            int childCount = rv.getChildCount();
+            RecyclerView.Adapter<?> ad = rv.getAdapter();
+            int itemCount = ad == null ? 0 : ad.getItemCount();
+            if (childCount == 0 || itemCount == 0) {
+                updateVisibility(false, false);
+                return;
+            }
+            View first = rv.getChildAt(0);
+            View last = rv.getChildAt(childCount - 1);
+            int firstPos = rv.getChildAdapterPosition(first);
+            int lastPos = rv.getChildAdapterPosition(last);
+            boolean canUp = firstPos > 0 || (first != null && first.getTop() < rv.getPaddingTop());
+            boolean canDown = (lastPos >= 0 && lastPos < itemCount - 1)
+                || (last != null && last.getBottom() > rv.getHeight() - rv.getPaddingBottom());
+            updateVisibility(canUp, canDown);
             return;
         }
         updateVisibility(scrollable.canScrollVertically(-1), scrollable.canScrollVertically(1));

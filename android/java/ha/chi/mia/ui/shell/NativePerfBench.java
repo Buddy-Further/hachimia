@@ -148,7 +148,6 @@ final class NativePerfBench {
                     }
                 });
                 blackbox.start();
-                basePssMb = ChaosBlackbox.readPssMb();
                 if (act.getWindowManager() != null && act.getWindowManager().getDefaultDisplay() != null) {
                     refreshHz = act.getWindowManager().getDefaultDisplay().getRefreshRate();
                 }
@@ -197,7 +196,10 @@ final class NativePerfBench {
                 }
                 ThemeDialogHelper.showZeroAnim(dialog, null);
                 attachFrameMetrics();
-                ui.postDelayed(this::runNextStage, 320L);
+                ui.postDelayed(() -> {
+                    basePssMb = blackbox.latestPssMb();
+                    runNextStage();
+                }, 420L);
             } catch (Throwable t) {
                 cleanupOnly("压测启动失败: " + t.getMessage());
             }
@@ -248,16 +250,23 @@ final class NativePerfBench {
         }
 
         @Override
+        public void setBannerVisible(boolean visible) {
+            int vis = visible ? View.VISIBLE : View.GONE;
+            if (banner != null && banner.getVisibility() != vis) banner.setVisibility(vis);
+        }
+
+        @Override
         public ChaosMetrics.Bucket begin(String id, String label) {
             boolean isIdle = "idle_zero_redraw".equals(id);
-            banner.setVisibility(isIdle ? View.GONE : View.VISIBLE);
             if (!isIdle) {
+                setBannerVisible(true);
                 banner.setText(String.format(Locale.ROOT, "[%d/%d] %s (Seed %d)", stageIdx, stages.size(), label, seed));
             }
             ChaosMetrics.Bucket b = new ChaosMetrics.Bucket(id, label);
             b.viewsBefore = NativePerfBenchFixtures.countViews(root);
-            b.pssBeforeMb = ChaosBlackbox.readPssMb();
-            b.pssPeakMb = b.pssBeforeMb;
+            double curPss = blackbox.latestPssMb();
+            b.pssBeforeMb = curPss;
+            b.pssPeakMb = curPss;
             b.heapBeforeMb = ChaosBlackbox.readHeapUsedMb();
             blackbox.setStage(id);
             blackbox.setFlameEnabled(!isIdle);
@@ -275,8 +284,9 @@ final class NativePerfBench {
             activeBucket = null;
             blackbox.setFlameEnabled(false);
             b.viewsAfter = NativePerfBenchFixtures.countViews(root);
-            b.pssAfterMb = ChaosBlackbox.readPssMb();
-            b.pssPeakMb = Math.max(b.pssPeakMb, Math.max(b.pssAfterMb, blackbox.peakPssMb()));
+            double curPss = blackbox.latestPssMb();
+            b.pssAfterMb = curPss;
+            b.pssPeakMb = Math.max(b.pssPeakMb, Math.max(curPss, blackbox.peakPssMb()));
             b.heapAfterMb = ChaosBlackbox.readHeapUsedMb();
             b.fallbacks = NativePerfBenchFixtures.countTrippedFallbacks(root);
             b.topHotspots = blackbox.topHotspots(3);
@@ -289,7 +299,8 @@ final class NativePerfBench {
             if (finished) return;
             finished = true;
             activeBucket = null;
-            double endPssMb = ChaosBlackbox.readPssMb();
+            double endPssMb = blackbox.latestPssMb();
+            if (basePssMb <= 0.0) basePssMb = endPssMb;
             double peakPssMb = Math.max(blackbox.peakPssMb(), endPssMb);
             float peakTempC = blackbox.peakTempC();
             String trip = blackbox.tripReason();

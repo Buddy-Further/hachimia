@@ -48,6 +48,8 @@ import java.util.function.IntConsumer;
  */
 public final class CodeBlockView extends FrameLayout {
     private static final int HL_CACHE_MAX = 128;
+    private static final int MAX_DISPLAY_CHARS = 64_000;
+    private static final int MAX_SINGLE_LINE_CHARS = 8_192;
     private static final Map<String, CharSequence> HL_CACHE = new LinkedHashMap<>(64, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, CharSequence> e) { return size() > HL_CACHE_MAX; }
     };
@@ -276,29 +278,16 @@ public final class CodeBlockView extends FrameLayout {
         if (copyFailed) copyBtn.setTextColor(boundTheme.errColor);
     }
 
-    private void showCopiedIcon() {
-        copyShowingCheck = true; copyFailed = false;
-        handler.removeCallbacks(resetCopyIcon); applyCopyIcon(); handler.postDelayed(resetCopyIcon, 1400L);
-    }
-
-    private void showCopyFailed() {
-        copyShowingCheck = false; copyFailed = true;
-        handler.removeCallbacks(resetCopyIcon); applyCopyIcon(); handler.postDelayed(resetCopyIcon, 1400L);
-    }
-
+    private void showCopiedIcon() { copyShowingCheck = true; copyFailed = false; handler.removeCallbacks(resetCopyIcon); applyCopyIcon(); handler.postDelayed(resetCopyIcon, 1400L); }
+    private void showCopyFailed() { copyShowingCheck = false; copyFailed = true; handler.removeCallbacks(resetCopyIcon); applyCopyIcon(); handler.postDelayed(resetCopyIcon, 1400L); }
     private void clearCopiedIcon() {
         handler.removeCallbacks(resetCopyIcon);
         if (copyShowingCheck || copyFailed) { copyShowingCheck = false; copyFailed = false; applyCopyIcon(); }
     }
 
-    @Override
-    protected void onDetachedFromWindow() {
-        clearCopiedIcon();
-        super.onDetachedFromWindow();
-    }
+    @Override protected void onDetachedFromWindow() { clearCopiedIcon(); super.onDetachedFromWindow(); }
 
-    public void bind(CodeBlock block, NativeTheme theme, int savedScrollX,
-            IntConsumer onScrollX, Runnable onCopy, Runnable onLongPress) {
+    public void bind(CodeBlock block, NativeTheme theme, int savedScrollX, IntConsumer onScrollX, Runnable onCopy, Runnable onLongPress) {
         bindInternal(block, theme, savedScrollX, onScrollX, onCopy, onLongPress);
     }
 
@@ -402,8 +391,10 @@ public final class CodeBlockView extends FrameLayout {
         boundKey = nextKey;
 
         expandBtn.setVisibility(View.GONE);
-        String displayCode = block.code();
-        List<CodeToken> displayTokens = block.tokens();
+        String rawCode = block.code();
+        String displayCode = clampForDisplay(rawCode);
+        List<CodeToken> displayTokens = displayCode == rawCode ? block.tokens() : List.of();
+        boolean cacheable = block.closed() && displayCode == rawCode;
 
         int[] starts = computeLogicalLineStarts(displayCode);
         if (starts.length > 1) {
@@ -412,8 +403,21 @@ public final class CodeBlockView extends FrameLayout {
         } else {
             gutterView.setVisibility(View.GONE);
         }
-        codeView.setText(buildHighlighted(block.blockId(), displayCode, displayTokens, theme, block.closed()));
+        codeView.setText(buildHighlighted(block.blockId(), displayCode, displayTokens, theme, cacheable));
         return false;
+    }
+
+    /** 极端单行超长压缩代码（如 30 万字毒丸）防 ANR 展示截断，复制按钮仍保留完整原文。 */
+    public static String clampForDisplay(String code) {
+        if (code == null || code.isEmpty()) return "";
+        int len = code.length();
+        boolean clipped = len > MAX_DISPLAY_CHARS;
+        String src = clipped ? code.substring(0, MAX_DISPLAY_CHARS) : code;
+        int nl = src.indexOf('\n');
+        if (nl < 0 && src.length() > MAX_SINGLE_LINE_CHARS) {
+            return src.substring(0, MAX_SINGLE_LINE_CHARS) + "\n… [超长单行已安全截断，共 " + len + " 字符，可点右上角复制全文]";
+        }
+        return clipped ? (src + "\n… [超长代码块已安全折叠，共 " + len + " 字符，可点右上角复制全文]") : code;
     }
 
     /** 后台预热代码块高亮 Span 缓存（线程安全，缩短冷滚动首绑耗时）。 */

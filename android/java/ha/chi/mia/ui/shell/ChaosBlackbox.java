@@ -54,6 +54,7 @@ final class ChaosBlackbox {
 
     private volatile String currentStage = "init";
     private volatile long currentSeed;
+    private volatile double latestPssMb;
     private volatile double peakPssMb;
     private volatile float peakTempC;
     private volatile int totalFlameSamples;
@@ -129,7 +130,8 @@ final class ChaosBlackbox {
     void start() {
         if (!running.compareAndSet(false, true)) return;
         tripReason = "";
-        peakPssMb = readPssMb();
+        latestPssMb = 0.0;
+        peakPssMb = 0.0;
         peakTempC = readBatteryTempC(appCtx);
         lastUiBeatMs.set(SystemClock.uptimeMillis());
         openWal();
@@ -191,6 +193,7 @@ final class ChaosBlackbox {
         }
     }
 
+    double latestPssMb() { return latestPssMb; }
     double peakPssMb() { return peakPssMb; }
     float peakTempC() { return peakTempC; }
     String tripReason() { return tripReason; }
@@ -274,6 +277,7 @@ final class ChaosBlackbox {
             }
             if (ticks % 2 == 0) {
                 double pss = readPssMb();
+                latestPssMb = pss;
                 if (pss > peakPssMb) peakPssMb = pss;
                 double heapR = readHeapRatio();
                 float temp = readBatteryTempC(appCtx);

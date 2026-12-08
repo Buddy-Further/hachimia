@@ -363,5 +363,16 @@ public final class SmoothnessPerfRegressionTest {
         check(stagesSrc.contains("l1_stream_chaos") && destructSrc.contains("l7_byte_split_poison")
                 && destructSrc.contains("l8_multitouch_2mb_binder") && destructSrc.contains("l10_freeze_avalanche"),
             "ChaosStressStages & ChaosDestructionStages cover L1-L4 and L7-L10 chaos scenarios");
+
+        // 10. Round 4 L7 300k single-line ANR guard + O(1) EdgeFade + color-only theme fast-path
+        String normalCode = "int a = 1;\nint b = 2;";
+        check(normalCode.equals(ha.chi.mia.ui.widgets.CodeBlockView.clampForDisplay(normalCode)),
+            "CodeBlockView.clampForDisplay preserves normal code verbatim");
+        String single300k = "x".repeat(300_000);
+        String clamped = ha.chi.mia.ui.widgets.CodeBlockView.clampForDisplay(single300k);
+        check(clamped.length() < 9000 && clamped.contains("300000"),
+            "CodeBlockView.clampForDisplay safely clamps 300k single-line poison against ANR");
+        check(edgeFade.contains("LinearLayoutManager") && richFmt.contains("lastWarmedMetricsKey"),
+            "EdgeFadeOverlay uses O(1) LinearLayoutManager check and RichTextFormatter caches warmMetricsFromTheme");
     }
 }

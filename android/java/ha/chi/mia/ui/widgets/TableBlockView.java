@@ -134,7 +134,7 @@ public final class TableBlockView extends HorizontalScrollView {
     }
 
     private static final class TableCanvasView extends View {
-        private record LayoutCacheKey(TableBlock block, int availWidth, int fg, float bodySp, float fontScale, float density) {}
+        private record LayoutCacheKey(TableBlock block, int availWidth, float bodySp, float fontScale, float density) {}
         private record CachedTableLayout(
             int colCount, int rowCount, int[] colWidths, int[] colLefts,
             int[] rowHeights, int[] rowTops, StaticLayout[] layouts, int totalWidth, int totalHeight
@@ -181,6 +181,11 @@ public final class TableBlockView extends HorizontalScrollView {
 
         void applyTheme(NativeTheme t) {
             if (t == null || this.theme == t) return;
+            NativeTheme prev = this.theme;
+            boolean typoChanged = prev == null
+                || Float.compare(prev.bodySp, t.bodySp) != 0
+                || Float.compare(prev.fontScale, t.fontScale) != 0
+                || Float.compare(prev.density, t.density) != 0;
             this.theme = t;
             float textPx = TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP, t.uiSp(t.bodySp * 0.862f), getResources().getDisplayMetrics());
@@ -203,8 +208,10 @@ public final class TableBlockView extends HorizontalScrollView {
             outerBorderPaint.setStrokeWidth(t.borderPx(gc ? 1.5f : 1f));
 
             invalidateOutline();
-            dirty = true;
-            requestLayout();
+            if (typoChanged) {
+                dirty = true;
+                requestLayout();
+            }
             invalidate();
         }
 
@@ -243,7 +250,7 @@ public final class TableBlockView extends HorizontalScrollView {
                 colCount = 0; rowCount = 0; totalWidth = 0; totalHeight = 0;
                 return;
             }
-            LayoutCacheKey ck = new LayoutCacheKey(block, availWidth, theme.fg, theme.bodySp, theme.fontScale, theme.density);
+            LayoutCacheKey ck = new LayoutCacheKey(block, availWidth, theme.bodySp, theme.fontScale, theme.density);
             CachedTableLayout hit;
             synchronized (LAYOUT_CACHE) { hit = LAYOUT_CACHE.get(ck); }
             if (hit != null) {

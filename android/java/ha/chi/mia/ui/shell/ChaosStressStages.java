@@ -52,6 +52,7 @@ final class ChaosStressStages {
         long nextViewGen();
         long currentViewGen();
         ChaosBlackbox blackbox();
+        void setBannerVisible(boolean visible);
         ChaosMetrics.Bucket begin(String id, String label);
         void end(ChaosMetrics.Bucket bucket, Runnable next);
         void applyTheme(NativeTheme next);

@@ -274,17 +274,21 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             }
             boolean useRead = !isUser || "quote".equals(variant);
             boolean tfRoleChanged = useRead != (!state.isUser || "quote".equals(state.variant));
-            boolean tvFontChanged = themeChanged || state.tvTextSizeSp != nTextSizeSp || state.tvStyle != nStyle || tfRoleChanged;
+            boolean typoChanged = state.theme == null
+                || Float.compare(state.fontScale, theme.fontScale) != 0
+                || state.useSerif != theme.useSerif
+                || Float.compare(state.theme.bodySp, theme.bodySp) != 0;
+            boolean tvFontChanged = typoChanged || state.tvTextSizeSp != nTextSizeSp || state.tvStyle != nStyle || tfRoleChanged;
             if (state.tvTextSizeSp != nTextSizeSp) {
                 state.tvTextSizeSp = nTextSizeSp;
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, nTextSizeSp);
             }
-            if (state.tvStyle != nStyle || themeChanged || tfRoleChanged) {
+            if (state.tvStyle != nStyle || typoChanged || tfRoleChanged) {
                 state.tvStyle = nStyle;
                 if (nStyle == 1) tv.setTypeface((!isUser || "quote".equals(variant)) ? theme.readBoldTypeface : theme.uiBoldTypeface);
                 else tv.setTypeface((!isUser || "quote".equals(variant)) ? theme.readTypeface : theme.uiTypeface, Typeface.NORMAL);
             }
-            if (themeChanged || tfRoleChanged) {
+            if ((typoChanged || tfRoleChanged) && (themeChanged || tfRoleChanged)) {
                 ParagraphBindHelper.applyCssLineBase(tv);
                 tv.setLetterSpacing(NativeFontLoader.readLetterSpacing(useRead && theme.useSerif));
             }

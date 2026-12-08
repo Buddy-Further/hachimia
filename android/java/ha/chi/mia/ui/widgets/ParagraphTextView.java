@@ -84,14 +84,25 @@ public final class ParagraphTextView extends TextView {
 
     public void applyTheme(NativeTheme theme) {
         if (theme == null || boundTheme == theme) return;
+        NativeTheme prev = boundTheme;
         boundTheme = theme;
-        lastBoundSource = null;
+        boolean sameGeo = prev != null
+            && prev.useSerif == theme.useSerif
+            && Float.compare(prev.bodySp, theme.bodySp) == 0
+            && Float.compare(prev.fontScale, theme.fontScale) == 0
+            && Float.compare(prev.density, theme.density) == 0
+            && Float.compare(prev.tokens.rules.inlineCodeCornerDp(), theme.tokens.rules.inlineCodeCornerDp()) == 0;
         pillPadVPx = theme.dpF(ParagraphGeometry.inlineCodePadVDp());
         float linkStrokePx = canvasHelper.applyTheme(theme);
         linkUnderlinePaint.setColor(theme.tokens.toolColor);
         linkUnderlinePaint.setStrokeWidth(linkStrokePx);
-        syncCodeVerticalPadding();
-        geometryDirty = true;
+        if (!sameGeo) {
+            lastBoundSource = null;
+            syncCodeVerticalPadding();
+            geometryDirty = true;
+        } else {
+            invalidate();
+        }
     }
 
     public void setInUserBubble(boolean inUserBubble) {
