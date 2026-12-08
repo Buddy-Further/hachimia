@@ -694,6 +694,51 @@ public final class QiusuoChatBlocksTest {
         check(diffSrc.contains("VT_AG_MARK -> agMark") && adapterSrc.contains("activeCwd")
                 && adapterSrc.contains("ChatLiveFooterHelper.bindHolder(fh, liveFooter.mode(), liveFooter.label(), theme, liveFooter.slow());"),
             "ChatAdapterDiffHelper wires VT_AG_MARK and ChatAdapter wires activeCwd + 5-arg bindHolder slow");
+
+        // Regression: batch card unnested + real filename peek + thinking phase label + quota warn level + custom accent
+        check(batchSrc.contains("rv.box.setBackground(null);") && batchSrc.contains("rv.headRow.setBackground(rv.bg);"),
+            "ToolStepBatchHelper avoids double-boxed outer container around expanded children");
+        ToolStepBatchHelper.FoldedStep readBatch = new ToolStepBatchHelper.FoldedStep(
+            true, "read", false, "k1",
+            List.of(
+                new ToolEntry("r1", "tool", "read_file", "3e42f4e0-23ff-4fac-ac0e-0...",
+                    "{\"Path\":\"/data/user/0/ha.chi.mia/scratch/user_shot/left_web.png\"}", "ok", "done"),
+                new ToolEntry("r2", "tool", "read_file", "QiusuoChatBlocksTest.java:605-665",
+                    "{\"Path\":\"/ws/QiusuoChatBlocksTest.java:605-665\"}", "ok", "done")
+            ), 0);
+        check("left_web.png".equals(ToolStepBatchHelper.extractBatchPeek(readBatch, "/ws")),
+            "extractBatchPeek extracts basename from inputPreview Path instead of truncated UUID summary");
+        ToolStepBatchHelper.FoldedStep lineRangeBatch = new ToolStepBatchHelper.FoldedStep(
+            true, "read", false, "k2",
+            List.of(new ToolEntry("r3", "tool", "read_file", "QiusuoChatBlocksTest.java:605-665", "", "ok", "done")), 0);
+        check("QiusuoChatBlocksTest.java".equals(ToolStepBatchHelper.extractBatchPeek(lineRangeBatch, "/ws")),
+            "extractBatchPeek strips :start-end line range suffix");
+
+        ChatState liveThinking = ChatState.initial(1L, "s1", "T").withDocument(
+            new ha.chi.mia.ui.model.BlockReducer.Document(1, List.of(
+                new ToolGroupBlock("tg1", "a1", "assistant", "", "", "running", true,
+                    List.of(new ToolEntry("th1", "thinking", "思考过程", "100 字", "", "abc", "running")))
+            ), Map.of()), true);
+        ChatLiveFooterHelper.FooterState fsTh0 = ChatLiveFooterHelper.resolveState(
+            liveThinking, ChatLiveFooterHelper.Phase.THINKING, 1L, List.of(), 1000L);
+        ChatLiveFooterHelper.FooterState fsTh11 = ChatLiveFooterHelper.resolveState(
+            liveThinking, ChatLiveFooterHelper.Phase.THINKING, 11L, List.of(), 11_000L);
+        check("思考中".equals(fsTh0.label()) && "思考中 · 11s".equals(fsTh11.label()),
+            "Phase.THINKING renders 思考中 (<3s) and 思考中 · 11s (>=3s): " + fsTh0.label() + " / " + fsTh11.label());
+
+        check(ha.chi.mia.ui.shell.NativeContextBarView.resolveQuotaWarnLevel(
+                new ha.chi.mia.ui.model.ComposerModels.QuotaBrief("5h 2%", "", 50.0, false, 2.0, 50.0)) == 0
+            && ha.chi.mia.ui.shell.NativeContextBarView.resolveQuotaWarnLevel(
+                new ha.chi.mia.ui.model.ComposerModels.QuotaBrief("5h 2%", "", 82.0, true, 2.0, 82.0)) == 1
+            && ha.chi.mia.ui.shell.NativeContextBarView.resolveQuotaWarnLevel(
+                new ha.chi.mia.ui.model.ComposerModels.QuotaBrief("5h 96%", "", 96.0, true, 96.0, 10.0)) == 2,
+            "NativeContextBarView.resolveQuotaWarnLevel classifies <80 / 80..94 / >=95");
+
+        ha.chi.mia.ui.theme.ThemeTokens qsLight = ha.chi.mia.ui.theme.ThemePalettes.forWebSkin("qiusuo", "", false, 1.0f, false);
+        ha.chi.mia.ui.theme.ThemeTokens agyAccent = ha.chi.mia.ui.theme.AccentAdjuster.applyCustomAccent(
+            qsLight, "qiusuo", false, "#4285f4");
+        check(agyAccent.accent == 0xFF1E6EF2 && agyAccent.accentBtn == 0xFF1E6EF2 && agyAccent.toolColor == qsLight.toolColor,
+            "AccentAdjuster AGY blue (#4285f4) maps to #1e6ef2 and preserves toolColor");
     }
 
     private static String readRepoFile(String relPath) throws IOException {

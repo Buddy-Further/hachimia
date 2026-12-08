@@ -127,7 +127,7 @@ public record ChatState(
             false, false, streaming, sseConnected, "", expandedToolIds,
             blocksSeq + 1L, prependSeq, 0,
             contextUsage.withPageTokens(page.contextTokens()),
-            page.lastRunDurationMs(), page.lastRunOutputTokens()
+            page.lastRunDurationMs(), streaming ? 0 : page.lastRunOutputTokens()
         );
     }
 

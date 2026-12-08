@@ -83,6 +83,7 @@ public final class AccentAdjuster {
             .status(base.okColor, base.warnColor, base.errColor, base.ctxWarn, base.ctxErr,
                 base.dotLive, base.dotWarn, base.dotIdle)
             .zyBlue(adj)
+            .toolColor(base.toolColor)
             .syntax(base.hlKeyword, base.hlString, base.hlNumber, base.hlComment, base.hlTitle,
                 base.hlType, base.hlAttr, base.hlMeta, base.hlAdd, base.hlDel)
             .geometry(base.fontScale, base.useSerif, base.cornerCardDp, base.cornerBubbleDp,

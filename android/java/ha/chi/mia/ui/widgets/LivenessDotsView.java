@@ -233,8 +233,10 @@ public final class LivenessDotsView extends View {
                 paint.setAlpha((phase % 2 == 0) ? 230 : 140);
             }
             canvas.drawCircle(startX + r, centerY, r, paint);
-            drawLabel(canvas, startX + 2f * r + theme.dpF(8), centerY,
-                slow ? theme.tokens.warnColor : theme.tokens.fg3Decor);
+            int tailColor = theme.tokens.rules.isMinimal()
+                ? (slow ? theme.tokens.warnColor : theme.tokens.rules.standaloneThinkTitleInk(theme.tokens, theme.dark))
+                : (slow ? theme.tokens.warnColor : theme.tokens.fg3Decor);
+            drawLabel(canvas, startX + 2f * r + theme.dpF(8), centerY, tailColor);
         } else {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(theme.tokens.accent);

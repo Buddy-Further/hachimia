@@ -1,23 +1,26 @@
 package ha.chi.mia.ui.widgets;
 
 import android.content.Context;
+import android.graphics.Typeface;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.TextView;
 
+import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -143,27 +146,64 @@ public final class ToolStepBatchHelper {
         };
     }
 
+    public static String extractBatchPeek(FoldedStep batch, String cwd) {
+        if (batch == null || batch.entries().isEmpty()) return "";
+        ToolEntry first = batch.entries().get(0);
+        if ("read".equals(batch.category()) || "edit".equals(batch.category())) {
+            String path = extractPathFromInput(first.inputPreview());
+            if (path.isEmpty()) path = first.targetPath();
+            path = stripLineRangeSuffix(path);
+            int sl = path.lastIndexOf('/');
+            if (sl >= 0 && sl + 1 < path.length()) path = path.substring(sl + 1);
+            return path.trim();
+        }
+        String peek = first.targetPath();
+        return peek.isEmpty() ? "" : ToolStepContentFormatter.shortToolArg(peek, cwd);
+    }
+
+    private static String extractPathFromInput(String inputPreview) {
+        if (inputPreview == null || inputPreview.isEmpty()) return "";
+        Object parsed = MiniJson.parse(inputPreview);
+        if (!(parsed instanceof Map<?, ?>)) return "";
+        Map<String, Object> obj = MiniJson.asObj(parsed);
+        for (String key : new String[] { "Path", "file_path", "path", "TargetFile", "AbsolutePath" }) {
+            String v = MiniJson.str(obj, key, "").trim();
+            if (!v.isEmpty()) return v;
+        }
+        return "";
+    }
+
+    private static String stripLineRangeSuffix(String path) {
+        if (path == null || path.isEmpty()) return "";
+        int colon = path.lastIndexOf(':');
+        if (colon > 0 && path.substring(colon + 1).matches("\\d+(?:-\\d*)?")) {
+            return path.substring(0, colon);
+        }
+        return path;
+    }
+
     public static CharSequence formatBatchHead(FoldedStep batch, NativeTheme theme, String cwd) {
         String label = batchSummaryLabel(batch);
-        SpannableStringBuilder sb = new SpannableStringBuilder(label);
+        SpannableStringBuilder sb = new SpannableStringBuilder();
         int sp = label.indexOf(' ');
-        int verbEnd = sp > 0 ? sp : label.length();
-        sb.setSpan(new ForegroundColorSpan(theme.tokens.toolColor), 0, verbEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        if (verbEnd < label.length()) {
-            sb.setSpan(new ForegroundColorSpan(theme.fg), verbEnd, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (sp > 0) {
+            sb.append(label, 0, sp);
+            sb.setSpan(new ForegroundColorSpan(theme.tokens.toolColor), 0, sp, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new StyleSpan(Typeface.BOLD), 0, sp, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            int restStart = sb.length();
+            sb.append("  ").append(label.substring(sp + 1));
+            sb.setSpan(new ForegroundColorSpan(theme.fgSub), restStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        } else {
+            sb.append(label);
+            sb.setSpan(new ForegroundColorSpan(theme.tokens.toolColor), 0, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new StyleSpan(Typeface.BOLD), 0, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        ToolEntry first = batch.entries().get(0);
-        String peek = first.targetPath();
+        String peek = extractBatchPeek(batch, cwd);
         if (!peek.isEmpty()) {
-            if ("read".equals(batch.category()) || "edit".equals(batch.category())) {
-                int sl = peek.lastIndexOf('/');
-                if (sl >= 0 && sl + 1 < peek.length()) peek = peek.substring(sl + 1);
-            } else {
-                peek = ToolStepContentFormatter.shortToolArg(peek, cwd);
-            }
             int s = sb.length();
-            sb.append("  ").append(peek);
+            sb.append("  ").append(NativeTheme.f("{0} 等", peek));
             sb.setSpan(new ForegroundColorSpan(theme.tokens.fg3Decor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new RelativeSizeSpan(11.5f / 12.5f), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return sb;
     }
@@ -185,7 +225,8 @@ public final class ToolStepBatchHelper {
         rv.bg.setColor(theme.tokens.bg2);
         rv.bg.setCornerRadius(theme.dpF(rules.toolCardCornerDp()));
         rv.bg.setStroke(theme.borderPx(1f), rules.toolCardBorderColor(theme.tokens, theme.dark));
-        rv.box.setBackground(rv.bg);
+        rv.box.setBackground(null);
+        rv.headRow.setBackground(rv.bg);
 
         rv.headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
         rv.chev.setTextColor(theme.tokens.fg3Decor);
@@ -193,8 +234,8 @@ public final class ToolStepBatchHelper {
         rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
         rv.chev.setIncludeFontPadding(false);
         rv.chev.animate().cancel();
-        rv.chev.setText(SkinRules.toggleTriGlyph(false));
-        rv.chev.setRotation(expanded ? 90f : 0f);
+        rv.chev.setRotation(0f);
+        rv.chev.setText(SkinRules.toggleTriGlyph(expanded));
 
         rv.icon.setVisibility(View.VISIBLE);
         String iconName = batchIconName(batch);
@@ -217,6 +258,7 @@ public final class ToolStepBatchHelper {
         rv.lastStatus = "";
         rv.lastError = false;
         if (rv.jumpBtn != null) rv.jumpBtn.setVisibility(View.GONE);
+        rv.bodyTopDivider.setVisibility(View.GONE);
         rv.bodyBox.setVisibility(View.GONE);
         rv.outVisible = false;
         rv.inpVisible = false;
@@ -229,7 +271,8 @@ public final class ToolStepBatchHelper {
             boolean next = !rv.stepExpanded;
             rv.stepExpanded = next;
             if (expandState != null) expandState.setExpanded(batch.key(), next);
-            UiMotion.rotateTo(rv.chev, next ? 90f : 0f, 150L);
+            rv.chev.setRotation(0f);
+            rv.chev.setText(SkinRules.toggleTriGlyph(next));
             bindBatchChildren(ctx, rv, batch, theme, cwd, next, expandState, onStepLongClick, onLinkClick);
         });
         rv.headRow.setOnLongClickListener(null);
@@ -253,6 +296,7 @@ public final class ToolStepBatchHelper {
             rv.subBox.setVisibility(View.GONE);
             return;
         }
+        rv.subBox.setPadding(0, 0, 0, 0);
         rv.subBox.setVisibility(View.VISIBLE);
         List<ToolEntry> items = batch.entries();
         List<ToolStepViewHelper.RowViews> childPool = rv.subBox.getTag() instanceof List<?> l
@@ -268,7 +312,7 @@ public final class ToolStepBatchHelper {
                 crv = new ToolStepViewHelper.RowViews(ctx, theme);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                lp.topMargin = theme.dp(4);
+                lp.topMargin = theme.dp(6);
                 rv.subBox.addView(crv.box, lp);
                 childPool.add(crv);
             }
@@ -281,8 +325,11 @@ public final class ToolStepBatchHelper {
                 boolean next = !crv.stepExpanded;
                 crv.stepExpanded = next;
                 if (expandState != null) expandState.setExpanded(stepKey, next);
+                crv.chev.setRotation(0f);
                 crv.chev.setText(SkinRules.toggleTriGlyph(next));
-                crv.bodyBox.setVisibility(next && (crv.outVisible || crv.inpVisible) ? View.VISIBLE : View.GONE);
+                boolean hasBody = crv.richVisible || crv.outVisible || crv.inpVisible;
+                crv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
+                crv.bodyTopDivider.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
             });
             View.OnLongClickListener lc = v -> {
                 if (onStepLongClick != null) onStepLongClick.accept(step);

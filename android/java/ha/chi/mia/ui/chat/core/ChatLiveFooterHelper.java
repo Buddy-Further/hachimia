@@ -85,6 +85,9 @@ public final class ChatLiveFooterHelper {
         String label = "";
         if (compacting) {
             label = NativeTheme.t("正在压缩上下文…");
+        } else if (phase == Phase.THINKING) {
+            String sec = elapsedSec >= 3L ? (" · " + formatDur(elapsedSec * 1000L)) : "";
+            label = NativeTheme.t("思考中") + sec;
         } else if (mode == LivenessDotsView.Mode.DOTS && elapsedSec > 0L) {
             label = NativeTheme.f("等待回复 · {0} 秒", elapsedSec);
         }

@@ -145,6 +145,13 @@ public final class QiusuoFontTokensTest {
             "NativeFontLoader.readLetterSpacing(true) == 0.01f");
         check(Math.abs(NativeFontLoader.readLetterSpacing(false)) < 1e-4f,
             "NativeFontLoader.readLetterSpacing(false) == 0f");
+
+        String fontSrc = readRepoFile("android/java/ha/chi/mia/ui/theme/NativeFontLoader.java");
+        check(fontSrc.contains("CustomFallbackBuilder")
+                && fontSrc.contains("inter-400.otf") && fontSrc.contains("hei-400.otf")
+                && fontSrc.contains("spectral-400.otf") && fontSrc.contains("song-400.otf")
+                && fontSrc.contains("ccmono.ttf"),
+            "NativeFontLoader wires bundled CC Inter+Hei, CC Spectral+Song, and CC Mono fallback chains");
     }
 
     private static void testBlockBindContextCompactUserImages() {

@@ -27,6 +27,8 @@ final class ChatLivenessTracker {
     private volatile boolean awaitingNewRunId;
     private volatile TurnPhase phase = TurnPhase.IDLE;
     private volatile long liveTurnStartedAtMs;
+    private volatile ChatLiveFooterHelper.Phase lastFooterPhase = ChatLiveFooterHelper.Phase.IDLE;
+    private volatile long phaseStartedAtMs;
     private volatile List<LiveStatusModels.BgTaskInfo> activeBgTasks = List.of();
     private final List<NativeStreamEvent> pendingNewEvents = new ArrayList<>();
 
@@ -45,7 +47,23 @@ final class ChatLivenessTracker {
     }
 
     ChatLiveFooterHelper.FooterState resolveFooterState(ChatState state, long nowMs) {
-        return ChatLiveFooterHelper.resolveState(state, footerPhase(state), elapsedSec(nowMs), activeBgTasks, nowMs);
+        ChatLiveFooterHelper.Phase fp = footerPhase(state);
+        long sec;
+        if (fp == ChatLiveFooterHelper.Phase.IDLE) {
+            lastFooterPhase = ChatLiveFooterHelper.Phase.IDLE;
+            phaseStartedAtMs = 0L;
+            sec = 0L;
+        } else {
+            if (fp != lastFooterPhase || phaseStartedAtMs == 0L) {
+                lastFooterPhase = fp;
+                phaseStartedAtMs = (fp == ChatLiveFooterHelper.Phase.WAITING && liveTurnStartedAtMs > 0L)
+                    ? liveTurnStartedAtMs : nowMs;
+            }
+            sec = fp == ChatLiveFooterHelper.Phase.THINKING
+                ? Math.max(0L, (nowMs - phaseStartedAtMs) / 1000L)
+                : elapsedSec(nowMs);
+        }
+        return ChatLiveFooterHelper.resolveState(state, fp, sec, activeBgTasks, nowMs);
     }
 
     boolean updateBgTasks(LiveStatusModels.ActiveRunInfo run, List<LiveStatusModels.BgTaskInfo> bgTasks) {
@@ -110,6 +128,8 @@ final class ChatLivenessTracker {
         }
         phase = TurnPhase.IDLE;
         liveTurnStartedAtMs = 0L;
+        lastFooterPhase = ChatLiveFooterHelper.Phase.IDLE;
+        phaseStartedAtMs = 0L;
         activeBgTasks = List.of();
     }
 

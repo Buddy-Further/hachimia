@@ -129,3 +129,35 @@ test("update_steps 与 edit_file 在 replay 和流式状态里保留完整可解
   const parsed = JSON.parse(entry.inputPreview);
   assert.equal(parsed.steps.length, 12);
 });
+
+test("同一工具组内多段交替思考块在 compactToolPatches 流式归约下生成唯一 ID 且不互相覆写", () => {
+  const st = uiBlocks.createLiveTurnState("r_think", "s1", 1, { compactToolPatches: true, mergeProse: true });
+  let doc = { schemaEpoch: 1, blocks: [], toolResults: {} };
+  const feed = (ev) => {
+    for (const p of uiBlocks.reduceLiveEvent(st, ev)) {
+      doc = uiBlocks.applyNativePatch(doc, p);
+    }
+  };
+  feed({ type: "thinking", text: "第一段思考" });
+  feed({ type: "tool_use", id: "t1", name: "read_file", input: { Path: "/a/one.js" } });
+  feed({ type: "tool_result", id: "t1", ok: true, text: "ok1" });
+  feed({ type: "thinking", text: "第二段思考更长一些" });
+  feed({ type: "tool_use", id: "t2", name: "read_file", input: { Path: "/a/two.js" } });
+  feed({ type: "tool_result", id: "t2", ok: true, text: "ok2" });
+  feed({ type: "thinking", text: "第三段思考" });
+
+  const tg = doc.blocks.find((b) => b.type === "tool_group");
+  assert.ok(tg, "应生成 tool_group");
+  assert.equal(tg.items.length, 5, "3 段思考 + 2 次工具应完整保留为 5 个条目");
+  const thinks = tg.items.filter((e) => e.kind === "thinking");
+  assert.equal(thinks.length, 3);
+  assert.equal(new Set(thinks.map((e) => e.id)).size, 3, "每段思考必须有唯一 id");
+  assert.deepEqual(
+    thinks.map((e) => e.outputPreview),
+    ["第一段思考", "第二段思考更长一些", "第三段思考"]
+  );
+  assert.deepEqual(
+    tg.items.map((e) => e.kind),
+    ["thinking", "tool", "thinking", "tool", "thinking"]
+  );
+});

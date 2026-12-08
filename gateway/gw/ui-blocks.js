@@ -1581,6 +1581,7 @@ function createLiveTurnState(runId, sessionId, schemaEpoch, opts) {
     segTailCount: 0,
     segBaseIndex: 0,
     totalMsgBlocks: 0,
+    entrySeq: 0,
     // 工具组 / 权限卡 / noteK / 异步子代理索引
     activeToolGroupId: "",
     activeToolGroupEntries: [],
@@ -1990,7 +1991,10 @@ function reduceLiveEvent(st, ev) {
           patch: makeToolUpdatePatch(metaTh, [{ id: existing.id, summary: existing.summary, outputPreview: existing.outputPreview }], st.activeToolGroupEntries)
         });
       } else {
-        var newThId = "think_" + st.totalMsgBlocks;
+        var baseThId = "think_" + st.totalMsgBlocks;
+        var newThId = (st.thinkCharCounts[baseThId] == null && !st.toolToGroup[baseThId])
+          ? baseThId
+          : (baseThId + "_" + (st.entrySeq = (st.entrySeq || 0) + 1));
         st.thinkCharCounts[newThId] = tChunk.length;
         appendToolEntry({
           id: newThId,
@@ -2014,7 +2018,9 @@ function reduceLiveEvent(st, ev) {
           closedThinks.push({ id: st.activeToolGroupEntries[ti].id, status: "done" });
         }
       }
-      var tuId = String(ev.id || ("t_" + st.totalMsgBlocks));
+      var tuBase = "t_" + st.totalMsgBlocks;
+      var tuId = ev.id ? String(ev.id)
+        : (!st.toolToGroup[tuBase] ? tuBase : (tuBase + "_" + (st.entrySeq = (st.entrySeq || 0) + 1)));
       var tuDisp = displayToolName(ev.name, ev.input);
       st.toolMeta[tuId] = { name: tuDisp, rawName: String(ev.name || ""), input: ev.input || null, bg: false };
       appendToolEntry({

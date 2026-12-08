@@ -109,6 +109,9 @@ cp "$SRC/boot.mjs" "$A/assets/app/"      # 网关引导：应用从安装包里�
 mkdir -p "$A/assets/app/gw"; cp "$SRC/gw/"*.mjs "$SRC/gw/"*.js "$A/assets/app/gw/"     # 网关的各功能模块（含 ui-blocks.js 经典脚本）
 mkdir -p "$A/assets/app/guard"; cp "$SRC/guard/"* "$A/assets/app/guard/"       # 敏感操作再确认的钩子（见 gw/claude.mjs guardHooks）
 for f in "$SRC/web/"*; do case "$f" in *.bak*) ;; *) cp -R "$f" "$A/assets/app/web/";; esac; done
+rm -rf "$A/assets/native-fonts"
+node "$ROOT/scripts/extract-native-fonts.mjs" "$SRC/web/fonts" "$A/assets/native-fonts" || exit 1
+[ -f "$A/assets/native-fonts/hei-400.otf" ] && [ -f "$A/assets/native-fonts/song-400.otf" ] && [ -f "$A/assets/native-fonts/ccmono.ttf" ] || { echo "✗ 缺少解码后的原生字体"; exit 1; }
 cp "$A/assets/scripts/"* "$A/assets/app/scripts/"
 cp "$A/assets/bin/"* "$A/assets/app/bin/"
 cp "$ROOT/devkit/pgp.mjs" "$A/assets/app/bin/"     # OpenPGP 验签：pkg.mjs 与 devkit 构建共用这一份
@@ -283,7 +286,7 @@ if [ "$APP_PKG" != "ha.chi.mia" ]; then
   EXTRA_PKGS="ha.chi.mia:$EXTRA_PKGS"
 fi
 $AAPT2 link -o "$A/build/unsigned.apk" -I "$AJAR" \
-  --manifest "$MANIFEST" -A "$A/assets" \
+  --manifest "$MANIFEST" -A "$A/assets" -0 otf -0 ttf \
   --auto-add-overlay --java "$A/build/gen" --extra-packages "$EXTRA_PKGS" \
   "$A/build/res-compiled/androidx-"*.zip "$A/build/res-compiled/zz-app.zip"
 # FILES 里的每个文件都得真进了包（aapt2 会丢点开头的、_ 开头目录这类）：少一个，装好后 AppFiles 每次启动都判「被改过」、整个重铺

@@ -19,7 +19,6 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
-import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -200,7 +199,7 @@ public final class ToolStepViewHelper {
 
             subBox = new LinearLayout(ctx);
             subBox.setOrientation(LinearLayout.VERTICAL);
-            subBox.setPadding(theme.dp(8), 0, theme.dp(8), theme.dp(8));
+            subBox.setPadding(0, 0, 0, 0);
             subBox.setVisibility(View.GONE);
             box.addView(subBox, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -288,7 +287,8 @@ public final class ToolStepViewHelper {
                     boolean next = !rv.stepExpanded;
                     rv.stepExpanded = next;
                     if (expandState != null) expandState.setExpanded(entryKey, next);
-                    UiMotion.rotateTo(rv.chev, next ? 90f : 0f, 150L);
+                    rv.chev.setRotation(0f);
+                    rv.chev.setText(step.isThinking() ? (next ? "\u25BE" : "\u25B8") : SkinRules.toggleTriGlyph(next));
                     boolean hasBody = rv.richVisible || rv.outVisible || rv.inpVisible;
                     rv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
                     rv.bodyTopDivider.setVisibility(next && hasBody && !step.isThinking() ? View.VISIBLE : View.GONE);
@@ -358,10 +358,13 @@ public final class ToolStepViewHelper {
         if (rv.subBox != null && rv.subBox.getVisibility() != View.GONE) {
             rv.subBox.setVisibility(View.GONE);
         }
+        if (rv.headRow.getBackground() != null) {
+            rv.headRow.setBackground(null);
+        }
 
         if (isThink) {
             rv.chev.setTextColor(rules.standaloneThinkTitleInk(theme.tokens, theme.dark));
-            rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+            rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
             rv.box.setMinimumHeight(0);
             rv.headRow.setMinimumHeight(0);
             rv.headRow.setPadding(theme.dp(11), theme.dp(6), theme.dp(11), theme.dp(6));
@@ -458,8 +461,8 @@ public final class ToolStepViewHelper {
 
         rv.stepExpanded = expanded;
         rv.chev.animate().cancel();
-        rv.chev.setText(isThink ? "\u25B8" : SkinRules.toggleTriGlyph(false));
-        rv.chev.setRotation(expanded ? 90f : 0f);
+        rv.chev.setRotation(0f);
+        rv.chev.setText(isThink ? (expanded ? "\u25BE" : "\u25B8") : SkinRules.toggleTriGlyph(expanded));
         boolean showBody = expanded && (rv.richVisible || rv.outVisible || rv.inpVisible);
         rv.bodyBox.setVisibility(showBody ? View.VISIBLE : View.GONE);
         rv.bodyTopDivider.setVisibility(showBody && !isThink ? View.VISIBLE : View.GONE);

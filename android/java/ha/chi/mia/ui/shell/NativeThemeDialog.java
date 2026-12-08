@@ -118,6 +118,7 @@ public final class NativeThemeDialog {
         final List<TextView> sectionTitles = new ArrayList<>();
         final List<SkinRow> skinRows = new ArrayList<>();
         final List<NativeThemeSegHelper.SegmentGroup> segmentGroups = new ArrayList<>();
+        final List<NativeThemeSegHelper.AccentDot> accentDots = new ArrayList<>();
         final Dialog dialog = new Dialog(act, ThemeDialogHelper.resolveNoAnimDialogTheme(act, init.dark));
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         closeBtn.setOnClickListener(v -> dialog.dismiss());
@@ -175,6 +176,7 @@ public final class NativeThemeDialog {
             }
 
             NativeThemeSegHelper.styleSegmentGroups(act, t, p, segmentGroups);
+            NativeThemeSegHelper.styleAccentRow(act, t, p, wallHex, accentDots);
 
             previewBg.setColor(t.tokens.bg2);
             previewBg.setCornerRadius(cardRadius);
@@ -221,6 +223,12 @@ public final class NativeThemeDialog {
         segmentGroups.add(NativeThemeSegHelper.buildSegmentGroup(act, init, body, MODE_OPTIONS, false, p -> p.mode, key -> {
             ThemePrefs.saveMode(act, key);
             applyPrefs.accept(prefsRef[0].withMode(key));
+        }));
+
+        sectionTitles.add(NativeThemeSegHelper.addSectionTitle(act, init, body, NativeHostBridge.t("强调色"), true));
+        accentDots.addAll(NativeThemeSegHelper.buildAccentRow(act, init, body, hex -> {
+            ThemePrefs.saveAccent(act, hex);
+            applyPrefs.accept(prefsRef[0]);
         }));
 
         sectionTitles.add(NativeThemeSegHelper.addSectionTitle(act, init, body, NativeHostBridge.t("字体"), true));

@@ -1,6 +1,7 @@
 /dist/
 android/build/
 android/assets/app/
+android/assets/native-fonts/
 *.apk
 android/assets/devkit-sources.txt
 devkit/out/

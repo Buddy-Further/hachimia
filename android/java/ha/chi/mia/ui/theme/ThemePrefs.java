@@ -130,6 +130,14 @@ public final class ThemePrefs {
         NativeHostBridge.writeUiPref(ctx, KEY_FS, normalizeFs(fs));
     }
 
+    public static void saveAccent(Context ctx, String hex) {
+        if (ctx == null) return;
+        String norm = AccentAdjuster.normalizeHex6(hex);
+        NativeHostBridge.writeUiPref(ctx, KEY_ACCENT_LIGHT, "");
+        NativeHostBridge.writeUiPref(ctx, KEY_ACCENT_DARK, "");
+        NativeHostBridge.writeUiPref(ctx, KEY_ACCENT, norm);
+    }
+
     public static void syncShisePalettes(Context ctx, String light8, String dark8) {
         if (isPal8(light8)) NativeHostBridge.writeUiPref(ctx, KEY_PAL_LIGHT, light8);
         if (isPal8(dark8)) NativeHostBridge.writeUiPref(ctx, KEY_PAL_DARK, dark8);

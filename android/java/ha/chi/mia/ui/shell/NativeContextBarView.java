@@ -38,6 +38,8 @@ public final class NativeContextBarView extends View {
     private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
 
     private String combinedText = "";
+    private String quotaSuffixText = "";
+    private int quotaWarnLevel;
     private ContextUsageState.Level lastLevel = ContextUsageState.Level.NORMAL;
     private boolean lastLiveStreaming;
     private String lastSkin = "";
@@ -100,6 +102,8 @@ public final class NativeContextBarView extends View {
             String nextText = formatCombinedBarText(safe, quota, liveStreaming);
             boolean textChanged = !nextText.equals(combinedText);
             combinedText = nextText;
+            quotaSuffixText = formatQuotaPart(quota);
+            quotaWarnLevel = resolveQuotaWarnLevel(quota);
             if (safe.level() != lastLevel) {
                 lastLevel = safe.level();
                 applyLevelColors(lastLevel);
@@ -268,8 +272,32 @@ public final class NativeContextBarView extends View {
                     int offRight = rtl ? (w - fillW) : w;
                     canvas.save();
                     canvas.clipRect(offLeft, 0, offRight, barH);
-                    textPaint.setColor(offFillColor);
-                    canvas.drawText(drawTxt, 0, drawTxt.length(), cx, baselineY, textPaint);
+                    String drawStr = drawTxt.toString();
+                    boolean tintQuota = lastLevel == ContextUsageState.Level.NORMAL
+                        && quotaWarnLevel > 0 && !quotaSuffixText.isEmpty()
+                        && drawStr.endsWith(quotaSuffixText);
+                    if (tintQuota) {
+                        int qStart = drawStr.length() - quotaSuffixText.length();
+                        float fullW = textPaint.measureText(drawStr);
+                        float leftX = cx - fullW * 0.5f;
+                        textPaint.setTextAlign(Paint.Align.LEFT);
+                        if (qStart > 0) {
+                            textPaint.setColor(offFillColor);
+                            canvas.drawText(drawStr, 0, qStart, leftX, baselineY, textPaint);
+                        }
+                        float qX = leftX + (qStart > 0 ? textPaint.measureText(drawStr, 0, qStart) : 0f);
+                        int qCol = quotaWarnLevel >= 2
+                            ? mixColors(theme.tokens.ctxErr, theme.fg, 0.75f)
+                            : mixColors(theme.tokens.ctxWarn, theme.fg, 0.70f);
+                        textPaint.setColor(qCol);
+                        if (quotaWarnLevel >= 2) textPaint.setFakeBoldText(true);
+                        canvas.drawText(drawStr, qStart, drawStr.length(), qX, baselineY, textPaint);
+                        textPaint.setFakeBoldText(false);
+                        textPaint.setTextAlign(Paint.Align.CENTER);
+                    } else {
+                        textPaint.setColor(offFillColor);
+                        canvas.drawText(drawTxt, 0, drawTxt.length(), cx, baselineY, textPaint);
+                    }
                     canvas.restore();
                 }
             }
@@ -313,25 +341,34 @@ public final class NativeContextBarView extends View {
             }
         }
 
-        String qPart = "";
-        if (quota != null && quota.hasData()) {
-            if (quota.fiveHourPct() >= 0.0 || quota.sevenDayPct() >= 0.0) {
-                StringBuilder qsb = new StringBuilder();
-                if (quota.fiveHourPct() >= 0.0) {
-                    qsb.append(NativeTheme.t("5 小时")).append(' ').append(Math.round(quota.fiveHourPct())).append('%');
-                }
-                if (quota.sevenDayPct() >= 0.0) {
-                    if (qsb.length() > 0) qsb.append(" · ");
-                    qsb.append(NativeTheme.t("每周")).append(' ').append(Math.round(quota.sevenDayPct())).append('%');
-                }
-                qPart = qsb.toString();
-            } else if (!quota.shortLabel().isEmpty()) {
-                qPart = quota.shortLabel();
-            }
-        }
+        String qPart = formatQuotaPart(quota);
 
         if (!ctxPart.isEmpty() && !qPart.isEmpty()) return ctxPart + " · " + qPart;
         return !ctxPart.isEmpty() ? ctxPart : qPart;
+    }
+
+    private static String formatQuotaPart(ComposerModels.QuotaBrief quota) {
+        if (quota == null || !quota.hasData()) return "";
+        if (quota.fiveHourPct() >= 0.0 || quota.sevenDayPct() >= 0.0) {
+            StringBuilder qsb = new StringBuilder();
+            if (quota.fiveHourPct() >= 0.0) {
+                qsb.append(NativeTheme.t("5 小时")).append(' ').append(Math.round(quota.fiveHourPct())).append('%');
+            }
+            if (quota.sevenDayPct() >= 0.0) {
+                if (qsb.length() > 0) qsb.append(" · ");
+                qsb.append(NativeTheme.t("每周")).append(' ').append(Math.round(quota.sevenDayPct())).append('%');
+            }
+            return qsb.toString();
+        }
+        return quota.shortLabel();
+    }
+
+    public static int resolveQuotaWarnLevel(ComposerModels.QuotaBrief quota) {
+        if (quota == null || !quota.hasData()) return 0;
+        double mx = Math.max(quota.fiveHourPct(), quota.sevenDayPct());
+        if (mx >= 95.0) return 2;
+        if (mx >= 80.0) return 1;
+        return 0;
     }
 
     public static int mixColors(int c1, int c2, float w1) {

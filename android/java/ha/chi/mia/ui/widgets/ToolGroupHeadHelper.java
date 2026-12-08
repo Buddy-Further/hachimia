@@ -208,7 +208,7 @@ public final class ToolGroupHeadHelper {
         if (isThinkOnly) {
             int thinkInk = rules.standaloneThinkTitleInk(theme.tokens, theme.dark);
             chevron.setTextColor(thinkInk);
-            chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+            chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
             headCard.setPadding(theme.dp(11), theme.dp(6), theme.dp(11), theme.dp(6));
             title.setTextColor(thinkInk);
             title.setTypeface(theme.uiTypeface);

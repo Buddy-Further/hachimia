@@ -14,12 +14,18 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import ha.chi.mia.NativeHostBridge;
+import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SkinVisuals;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
+import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.ThemePalettes;
 import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.theme.ThemeTokens;
+
+import android.widget.ImageView;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -154,6 +160,73 @@ final class NativeThemeSegHelper {
                     ? ("serif".equals(item.key()) ? NativeFontLoader.serifTypeface(act) : t.uiTypeface)
                     : t.uiTypeface;
                 item.btn().setTypeface(active ? mediumOrBold(base, rules.isHardEdge()) : base);
+            }
+        }
+    }
+
+    static final String[] ACCENT_PRESETS = {
+        "", "#4285f4", "#0f8b8d", "#2f8a4c", "#b7791f", "#d9622b", "#d23a2f", "#c2408a", "#7a4fd0"
+    };
+
+    record AccentDot(String hex, ImageView view, GradientDrawable bg) {}
+
+    static List<AccentDot> buildAccentRow(
+        Activity act, NativeTheme t, LinearLayout parent, Consumer<String> onPick
+    ) {
+        HorizontalScrollView scroll = new HorizontalScrollView(act);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(t.dp(2), t.dp(2), t.dp(2), t.dp(2));
+        List<AccentDot> dots = new ArrayList<>(ACCENT_PRESETS.length);
+        int sz = t.dp(28);
+        int pad = t.dp(6);
+        for (int i = 0; i < ACCENT_PRESETS.length; i++) {
+            String hex = ACCENT_PRESETS[i];
+            ImageView iv = new ImageView(act);
+            iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            iv.setPadding(pad, pad, pad, pad);
+            iv.setClickable(true);
+            iv.setFocusable(true);
+            iv.setStateListAnimator(null);
+            iv.setContentDescription(hex.isEmpty() ? NativeHostBridge.t("默认") : hex);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.OVAL);
+            iv.setBackground(bg);
+            iv.setOnClickListener(v -> onPick.accept(hex));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
+            if (i > 0) lp.setMarginStart(t.dp(8));
+            row.addView(iv, lp);
+            dots.add(new AccentDot(hex, iv, bg));
+        }
+        scroll.addView(row, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        parent.addView(scroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return dots;
+    }
+
+    static void styleAccentRow(Activity act, NativeTheme t, ThemePrefs p, String wallHex, List<AccentDot> dots) {
+        boolean dark = ThemePrefs.isModeDark(act, p.mode);
+        String cur = ThemePrefs.readAccentOverride(act, dark);
+        ThemeTokens base = ThemePalettes.forWebSkin(p.skin, wallHex, dark, 1.0f, false);
+        int strokeNormal = Math.max(1, t.dp(1f));
+        int strokeActive = t.borderPx(2f);
+        int normalRing = ThemeTokens.withAlpha(t.fg, 0x33);
+        for (AccentDot d : dots) {
+            boolean active = d.hex().equals(cur);
+            int fill = d.hex().isEmpty()
+                ? base.accent
+                : AccentAdjuster.readableColor(ThemeTokens.parseHex(d.hex()), base.bg, 4.5);
+            d.bg().setColor(fill);
+            d.bg().setStroke(active ? strokeActive : strokeNormal, active ? t.fg : normalRing);
+            if (active) {
+                int chkColor = ThemeTokens.contrastRatio(0xFFFFFFFF, fill) >= ThemeTokens.contrastRatio(0xFF141414, fill)
+                    ? 0xFFFFFFFF : 0xFF141414;
+                d.view().setImageDrawable(ThemeIcons.get(act, "ic_check", chkColor));
+            } else {
+                d.view().setImageDrawable(null);
             }
         }
     }

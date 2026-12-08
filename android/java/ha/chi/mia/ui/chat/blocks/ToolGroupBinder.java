@@ -20,7 +20,6 @@ import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
-import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.widgets.AgentsMiniStripView;
 import ha.chi.mia.ui.widgets.ToolGroupHeadHelper;
 import ha.chi.mia.ui.widgets.ToolStepViewHelper;
@@ -234,8 +233,8 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
             state.lastExpanded = false;
             state.lastBoundBlockId = block.blockId();
             chevron.animate().cancel();
-            chevron.setText("\u25B8");
-            chevron.setRotation(open ? 90f : 0f);
+            chevron.setRotation(0f);
+            chevron.setText(open ? "\u25BE" : "\u25B8");
             bodyBox.setVisibility(View.GONE);
             String txt = !te.outputPreview().isEmpty() ? te.outputPreview() : te.summary();
             thinkBody.setText(txt);
@@ -243,7 +242,8 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
             headCard.setOnClickListener(v -> {
                 boolean next = thinkBody.getVisibility() != View.VISIBLE;
                 if (state.callbacks != null) state.callbacks.setToolStepExpanded(entryKey, next);
-                UiMotion.rotateTo(chevron, next ? 90f : 0f, 150L);
+                chevron.setRotation(0f);
+                chevron.setText(next ? "\u25BE" : "\u25B8");
                 thinkBody.setVisibility(next && !txt.isEmpty() ? View.VISIBLE : View.GONE);
             });
             if (state.agentsStrip != null) state.agentsStrip.setVisibility(View.GONE);
@@ -277,16 +277,12 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
             if (!nextSummary.equals(state.lastSummary)) { state.lastSummary = nextSummary; summary.setText(nextSummary); }
             boolean sameBlock = block.blockId().equals(state.lastBoundBlockId);
             if (!state.expandedInit || !sameBlock || state.lastExpanded != expanded) {
-                boolean animate = state.expandedInit && sameBlock && state.lastExpanded != expanded;
                 state.expandedInit = true;
                 state.lastExpanded = expanded;
                 state.lastBoundBlockId = block.blockId();
-                chevron.setText(SkinRules.toggleTriGlyph(false));
-                if (animate) UiMotion.rotateTo(chevron, expanded ? 90f : 0f, 150L);
-                else {
-                    chevron.animate().cancel();
-                    chevron.setRotation(expanded ? 90f : 0f);
-                }
+                chevron.animate().cancel();
+                chevron.setRotation(0f);
+                chevron.setText(SkinRules.toggleTriGlyph(expanded));
                 bodyBox.setVisibility(expanded ? View.VISIBLE : View.GONE);
             }
         }
