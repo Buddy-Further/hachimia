@@ -27,9 +27,20 @@ public record ToolGroupBlock(
 
     @Override public String blockType() { return "tool_group"; }
 
+    public List<String> toolIds() {
+        if (items.isEmpty()) return List.of();
+        List<String> ids = new ArrayList<>(items.size());
+        for (ToolEntry entry : items) if (!entry.id().isEmpty()) ids.add(entry.id());
+        return List.copyOf(ids);
+    }
+
     @Override
     public String fallbackPlainText() {
         return summary.isEmpty() ? title : (title + "：" + summary);
+    }
+
+    public ToolGroupBlock withExpanded(boolean next) {
+        return next == expanded ? this : new ToolGroupBlock(blockId, msgId, role, title, summary, status, next, items);
     }
 
     public ToolGroupBlock withPatch(String nextTitle, String nextSummary, String nextStatus, List<ToolEntry> nextItems) {

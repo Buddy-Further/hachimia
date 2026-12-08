@@ -39,6 +39,7 @@ final class DrawerChromeViews {
     private final LinearLayout header;
     private final TextView titleView;
     private final ImageView closeBtn;
+    private final ImageView searchBtn;
     private final LinearLayout newChatBtn;
     private final ImageView newChatIcon;
     private final TextView newChatLabel;
@@ -83,6 +84,10 @@ final class DrawerChromeViews {
         titleView.setIncludeFontPadding(false);
         titleView.setPadding(theme.dp(6), 0, 0, 0);
         header.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        searchBtn = makeIconBtn(ctx, theme, NativeTheme.t("搜索"), 38, 34, 7);
+        searchBtn.setOnClickListener(v -> navViews.toggleSearchFilter());
+        header.addView(searchBtn);
 
         closeBtn = makeIconBtn(ctx, theme, NativeTheme.t("关闭"), 38, 34, 7);
         closeBtn.setOnClickListener(v -> { if (this.listener != null) this.listener.onCloseDrawer(); });
@@ -180,6 +185,7 @@ final class DrawerChromeViews {
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
         titleView.setTypeface(theme.uiBoldTypeface);
         ThemeIcons.applyTo(closeBtn, "ic_sidebar_close", theme.fgSub);
+        updateSearchIcon();
 
         int ncShadow = theme.dp(ds.newChatShadowDp());
         int ncPadH = theme.dp(ds.newChatPadHDp());
@@ -227,9 +233,16 @@ final class DrawerChromeViews {
         if (this.searchFilterExpanded == expanded) return;
         this.searchFilterExpanded = expanded;
         if (!expanded) searchFilterBar.clearText();
+        updateSearchIcon();
         updateModeVisibility(mode, searchFilterBar.hasQuery());
         navViews.syncActiveMode(mode);
         if (expanded && mode == SessionDrawerView.Mode.SESSIONS) searchFilterBar.focusSearch();
+    }
+
+    private void updateSearchIcon() {
+        boolean open = navViews.searchExpanded();
+        searchBtn.setSelected(open);
+        ThemeIcons.applyTo(searchBtn, "ic_search", open ? theme.accent : theme.fgSub);
     }
 
     void updateModeVisibility(SessionDrawerView.Mode mode, boolean searching) {

@@ -34,7 +34,10 @@ final class ChatTopbarMenu {
     private final ImageView usageBtn;
     private final ImageView infoBtn;
     private final ImageView reloadBtn;
+    private final ImageView filesBtn;
     private final ImageView moreBtn;
+    private Runnable fileAction;
+    private boolean filesOpen;
 
     private NativeTheme theme;
     private boolean expanded;
@@ -69,6 +72,12 @@ final class ChatTopbarMenu {
         toolsStrip.addView(usageBtn);
         toolsStrip.addView(infoBtn);
         toolsStrip.addView(reloadBtn);
+        filesBtn = makeIconBtn(ctx, theme, "ic_folder", NativeTheme.t("浏览文件"), 34, 34, 7, () -> {
+            setExpanded(false);
+            if (fileAction != null) fileAction.run();
+        });
+        filesBtn.setVisibility(View.GONE);
+        toolsStrip.addView(filesBtn);
 
         moreBtn = makeIconBtn(ctx, theme, "ic_more_horiz", NativeTheme.t("展开工具"), 36, 34, 7, () -> setExpanded(!expanded));
         topBar.addView(moreBtn);
@@ -89,6 +98,7 @@ final class ChatTopbarMenu {
         setStartMargin(usageBtn, gapPx);
         setStartMargin(infoBtn, gapPx);
         setStartMargin(reloadBtn, gapPx);
+        setStartMargin(filesBtn, gapPx);
         setStartMargin(moreBtn, gapPx);
     }
 
@@ -100,6 +110,18 @@ final class ChatTopbarMenu {
         }
     }
 
+    void setFileAction(Runnable action) {
+        fileAction = action;
+        filesBtn.setVisibility(action != null ? View.VISIBLE : View.GONE);
+    }
+
+    void setFilesOpen(boolean open) {
+        if (filesOpen == open) return;
+        filesOpen = open;
+        filesBtn.setSelected(open);
+        ThemeIcons.applyTo(filesBtn, "ic_folder", open ? theme.accent : theme.fgSub);
+    }
+
     boolean isExpanded() { return expanded; }
 
     void setExpanded(boolean open) {
@@ -109,7 +131,8 @@ final class ChatTopbarMenu {
         if (open) {
             boolean rtl = toolsStrip.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
             UiMotion.staggerRevealRow(
-                new View[] { newBtn, themeBtn, usageBtn, infoBtn, reloadBtn },
+                fileAction == null ? new View[] { newBtn, themeBtn, usageBtn, infoBtn, reloadBtn }
+                    : new View[] { newBtn, themeBtn, usageBtn, infoBtn, reloadBtn, filesBtn },
                 theme != null ? theme.dpF(12f) : 24f, rtl);
         }
         syncMoreButtonVisual();
@@ -123,6 +146,7 @@ final class ChatTopbarMenu {
         ThemeIcons.applyTo(usageBtn, "ic_tool_list", theme.fgSub);
         ThemeIcons.applyTo(infoBtn, "ic_tool_read", theme.fgSub);
         ThemeIcons.applyTo(reloadBtn, "ic_refresh", theme.fgSub);
+        ThemeIcons.applyTo(filesBtn, "ic_folder", filesOpen ? theme.accent : theme.fgSub);
         syncMoreButtonVisual();
     }
 
@@ -277,8 +301,9 @@ final class ChatTopbarMenu {
             boolean hasError = !s.error().isEmpty();
             String errorText = hasError ? ("加载失败：" + s.error() + "（点此重试）") : "";
             boolean closed = s.sessionId().isEmpty() && s.title().isEmpty();
+            boolean welcome = theme.tokens.rules.isMinimal() && !theme.dark && s.isBlankNewConversation();
             int rawMode = NativeChatChrome.resolveRawBannerMode(
-                hasError, s.loadingOlder(), s.loadingInitial(), s.blocks().isEmpty(), closed);
+                hasError, s.loadingOlder(), s.loadingInitial(), s.blocks().isEmpty(), closed || welcome);
 
             BannerDebounce.Decision decision = debounce.update(rawMode, SystemClock.uptimeMillis());
             int visibleMode = decision.visibleMode();

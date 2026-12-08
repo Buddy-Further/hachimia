@@ -336,7 +336,7 @@ public final class SmoothnessPerfRegressionTest {
 
         ha.chi.mia.ui.model.ToolStepRowBlock rowBlock = new ha.chi.mia.ui.model.ToolStepRowBlock(
             "tg1#step:s0", "m1", "assistant", "tg1", "s0", false, "", false,
-            List.of(new ToolEntry("s0", "tool", "read_file", "read a.java", "", "ok", "done")), 0, true, true);
+            List.of(new ToolEntry("s0", "tool", "read_file", "read a.java", "", "ok", "done")), 0, true, true, List.of());
         check(ha.chi.mia.ui.chat.core.ChatViewTypes.viewTypeFor(rowBlock) == ha.chi.mia.ui.chat.core.ChatViewTypes.VT_TOOL_STEP_ROW,
             "ToolStepRowBlock maps to VT_TOOL_STEP_ROW for viewport-level RecyclerView virtualization");
         check(groupBinder.contains("setVirtualizeExpandedSteps") && stepHelper.contains("removeViews("),

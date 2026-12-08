@@ -8,6 +8,7 @@
 
 ## 3. 新增积木注册入口
 - 新增网关接口调用须统一走签名请求并兼容桥接 401/403 自动重刷。
+- `WorkspaceFileClient` 只读 `/api/files`、`/api/file`、`/api/git/diff`；按字节限流/限量并沿用宿主鉴权，不使用 Cookie。
 
 ## 4. 改完必跑命令
 ```sh

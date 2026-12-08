@@ -24,6 +24,7 @@ import ha.chi.mia.ui.model.MathBlock;
 import ha.chi.mia.ui.model.PermCardBlock;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.model.ToolGroupBlock;
+import ha.chi.mia.ui.model.ToolStepRowBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.web.MathPreviewDialog;
@@ -130,6 +131,8 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     }
 
     void setHostDelegate(HostDelegate delegate) { this.hostDelegate = delegate; }
+    void setFilesAction(Runnable action) { chrome.setFilesAction(action); }
+    void setFilesOpen(boolean open) { chrome.setFilesOpen(open); }
     void setQuotaCallbacks(Runnable onRefreshQuota, Runnable onOpenUsage) {
         this.onRefreshQuota = onRefreshQuota;
         this.onOpenUsage = onOpenUsage;
@@ -225,7 +228,8 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         boolean touched = false;
         for (int i = 0, n = blocks.size(); i < n; i++) {
             UiBlock b = blocks.get(i);
-            if (b instanceof PermCardBlock) {
+            if (b instanceof PermCardBlock || (includeCompletedToolGroups
+                    && b instanceof ToolStepRowBlock step && !step.trailingAgentToolIds().isEmpty())) {
                 adapter.notifyBlockPositionUpdated(i);
                 touched = true;
             } else if (b instanceof ToolGroupBlock tg) {
@@ -388,7 +392,9 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
 
     @Override public boolean isToolStepExpanded(String entryId) { return foldState.isToolStepExpanded(entryId); }
     @Override public void setToolStepExpanded(String entryId, boolean expanded) { foldState.setToolStepExpanded(entryId, expanded); }
-    @Override public boolean isAgentsStripExpanded(String blockId) { return foldState.isAgentsStripExpanded(blockId); }
+    @Override public boolean isAgentsStripExpanded(String blockId) {
+        return foldState.isAgentsStripExpanded(blockId, !(theme.tokens.rules.isMinimal() && !theme.dark));
+    }
     @Override public void setAgentsStripExpanded(String blockId, boolean expanded) { foldState.setAgentsStripExpanded(blockId, expanded); }
 
     @Override public LiveStatusModels.PendingPermInfo getPendingPerm(String permId) { return hostDelegate != null ? hostDelegate.getPendingPerm(permId) : null; }

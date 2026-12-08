@@ -24,7 +24,6 @@ import ha.chi.mia.ui.widgets.AgentsMiniStripView;
 import ha.chi.mia.ui.widgets.ToolGroupHeadHelper;
 import ha.chi.mia.ui.widgets.ToolStepViewHelper;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -275,8 +274,9 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
                 state.lastStatus = status;
                 ToolGroupHeadHelper.bindStatusView(statusView, status, theme);
             }
-            boolean expanded = ctx.callbacks() != null
-                ? ctx.callbacks().isToolGroupExpanded(block.blockId()) : block.expanded();
+            // 虚拟行和组头来自同一份已提交的差分，避免卡片一时消失或重复出现。
+            boolean expanded = virtualizeExpandedSteps || ctx.callbacks() == null
+                ? block.expanded() : ctx.callbacks().isToolGroupExpanded(block.blockId());
             String nextTitle = formatGroupTitle(block);
             if (!nextTitle.equals(state.lastTitle)) { state.lastTitle = nextTitle; title.setText(nextTitle); }
             String nextSummary = formatGroupSummary(block, expanded, ctx.cwd());
@@ -299,12 +299,10 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
             }
         }
 
-        List<DrawerModels.AgentRecord> matchedAgents = List.of();
-        if (ctx.callbacks() != null && !block.items().isEmpty()) {
-            List<String> tids = new ArrayList<>(block.items().size());
-            for (ToolEntry te : block.items()) if (!te.id().isEmpty()) tids.add(te.id());
-            matchedAgents = ctx.callbacks().getAgentsForToolIds(tids);
-        }
+        // 展开时由最后一个虚拟行承载子代理卡；收起或单步解包时跟随组头。
+        boolean agentsAfterSteps = virtualizeExpandedSteps && state.lastExpanded && !isSingleUnwrap && !block.items().isEmpty();
+        List<DrawerModels.AgentRecord> matchedAgents = !agentsAfterSteps && ctx.callbacks() != null && !block.items().isEmpty()
+            ? ctx.callbacks().getAgentsForToolIds(block.toolIds()) : List.of();
         if (!matchedAgents.isEmpty() || state.agentsStrip != null) {
             AgentsMiniStripView strip = !matchedAgents.isEmpty() ? ensureAgentsStrip(outer, state) : state.agentsStrip;
             boolean agExpanded = ctx.callbacks() != null && ctx.callbacks().isAgentsStripExpanded(block.blockId());

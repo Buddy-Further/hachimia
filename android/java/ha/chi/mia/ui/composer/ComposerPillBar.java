@@ -20,6 +20,7 @@ import android.widget.LinearLayout;
 import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 
 /**
@@ -175,7 +176,7 @@ final class ComposerPillBar extends LinearLayout {
         int padV = theme.dp(style.containerPadVDp()) + borderInset;
         containerBg.applyPaddingTo(this, theme.dp(8) + borderInset, padV, theme.dp(6) + borderInset, padV);
         setMinimumHeight(theme.dp(style.minHeightDp()) + containerBg.shadowInsetBottomPx());
-        setElevation(0f);
+        ThemeDialogHelper.applyLowElevation(this, theme.dpF(style.elevationDp()), style.shadowColor());
         inputEdit.setMinWidth(theme.dp(48));
 
         if (plusBtn.getLayoutParams() instanceof LayoutParams plp) {

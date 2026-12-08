@@ -82,19 +82,21 @@ public final class ComposerPopups {
     ) {
         if (ctx == null || theme == null) return;
         int availW = availWidthPx(ctx, anchor);
-        int popW = Math.max(theme.dp(240), Math.min(theme.dp(340), availW - theme.dp(16)));
+        int popW = Math.max(1, Math.min(theme.dp(340), availW - theme.dp(16)));
         int availH = availHeightPx(ctx, anchor);
-        int maxH = Math.round(availH * 0.72f);
-        if (anchor != null) {
+        int maxH = Math.max(1, Math.round(availH * 0.72f));
+        boolean useSheet = anchor == null || !anchor.isAttachedToWindow();
+        if (!useSheet) {
             int[] loc = new int[2];
             anchor.getLocationInWindow(loc);
-            if (loc[1] > theme.dp(140)) {
-                maxH = Math.min(maxH, loc[1] - theme.dp(14));
-            }
+            android.view.WindowInsets insets = anchor.getRootWindowInsets();
+            int safeTop = insets != null ? insets.getSystemWindowInsetTop() : 0;
+            int above = loc[1] - safeTop - theme.dp(14);
+            useSheet = above < theme.dp(96);
+            if (!useSheet) maxH = Math.min(maxH, above);
         }
 
-        LinearLayout panel = new LinearLayout(ctx);
-        panel.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout panel = makeCappedPanel(ctx, maxH);
         panel.setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6));
         Drawable bg = popoverPanelBg(theme, panelColor(theme), 14f);
         panel.setBackground(bg);
@@ -108,7 +110,8 @@ public final class ComposerPopups {
         panel.addView(scroll, new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        PopupWindow pop = new PopupWindow(panel, popW, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        PopupWindow pop = useSheet ? null : new PopupWindow(panel, popW, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        Dialog[] sheet = new Dialog[1];
         for (String m : PERM_MODES) {
             boolean active = m.equals(currentMode);
             boolean danger = "bypassPermissions".equals(m);
@@ -116,7 +119,8 @@ public final class ComposerPopups {
                 NativeTheme.t(LiveStatusModels.permissionModeLabel(m)),
                 NativeTheme.t(modeDesc(m)),
                 active, danger, () -> {
-                    pop.dismiss();
+                    if (pop != null) pop.dismiss();
+                    else if (sheet[0] != null) sheet[0].dismiss();
                     if (cb == null) return;
                     if (danger && !"bypassPermissions".equals(currentMode)) {
                         AlertDialog confirm = ThemeDialogHelper.alertBuilder(ctx, theme)
@@ -132,7 +136,8 @@ public final class ComposerPopups {
                 }));
         }
 
-        showAnchoredPopup(pop, panel, ctx, theme, anchor, popW, maxH, 6, bg);
+        if (pop != null) showAnchoredPopup(pop, panel, ctx, theme, anchor, popW, maxH, 6, bg);
+        else sheet[0] = showBottomSheetDialog(ctx, theme, panel);
     }
 
     static void showModelPicker(

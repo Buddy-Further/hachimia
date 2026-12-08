@@ -135,6 +135,23 @@ public final class ThemeDialogHelper {
         v.setElevation(0f);
     }
 
+    /** Opt in only where a stationary component needs a small, tinted shadow. */
+    public static void applyLowElevation(View v, float elevationPx, int shadowColor) {
+        v.setElevation(Build.VERSION.SDK_INT >= 28 ? Math.max(0f, elevationPx) : 0f);
+        if (Build.VERSION.SDK_INT >= 28 && elevationPx > 0f) {
+            v.setOutlineAmbientShadowColor(shadowColor);
+            v.setOutlineSpotShadowColor(shadowColor);
+        }
+    }
+
+    /** Read-only details and appearance controls should not black out the workspace. */
+    public static void softenDetailDialog(Dialog dlg, NativeTheme theme) {
+        Window window = dlg.getWindow();
+        if (window != null && theme != null && theme.tokens.rules.isMinimal() && !theme.dark) {
+            window.setDimAmount(0.18f);
+        }
+    }
+
     public static void prepareBottomSheetDialog(Dialog dlg) {
         prepareBottomSheetDialog(dlg, 0.24f);
     }

@@ -31,6 +31,22 @@ public record ImageBlock(
         return "[图片] " + label;
     }
 
+    /** Display only the name; do not expose local storage paths or URL query strings. */
+    public String missingDisplayName() {
+        if (!path.isEmpty()) return ComposerTextUtil.basename(path);
+        if (!url.isEmpty()) {
+            try {
+                String location = new java.net.URI(url).getPath();
+                if (location != null && !location.isEmpty() && !location.endsWith("/")) {
+                    return ComposerTextUtil.basename(location);
+                }
+            } catch (java.net.URISyntaxException invalid) {
+                // Invalid URLs have no safe path to display; fall back to the supplied alt text.
+            }
+        }
+        return alt;
+    }
+
     public String sourceKey() {
         return !path.isEmpty() ? path : url;
     }

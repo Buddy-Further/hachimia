@@ -160,7 +160,8 @@ final class ComposerModelRowFactory {
         TextView tv = ComposerPopups.makeUiText(ctx, theme, title, 13.5f, active ? theme.accent : theme.fg, false);
         tv.setSingleLine(true); tv.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        if (active) {
+        row.setSelected(active);
+        if (active && (!theme.tokens.rules.isMinimal() || theme.dark)) {
             View dot = new View(ctx);
             GradientDrawable dotBg = new GradientDrawable();
             dotBg.setShape(GradientDrawable.OVAL);

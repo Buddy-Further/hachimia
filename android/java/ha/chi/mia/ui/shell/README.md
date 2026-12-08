@@ -2,7 +2,9 @@
 
 ## 1. 职责
 - 响应式总装配层（`NativeWorkspaceShell` 三栏宿主 + 控制器与拆分子模块，≤ 450 行）。
-- 拆分辅助：`NativeWorkspaceDrawerHost`（抽屉停靠/浮层/手势）、`NativeWorkspaceComposerRouter`（输入与模型回调路由）、`NativeWorkspaceSessionOps`（书签/转发/重发/删消息）、`NativeChatStreamHelper`（SSE 与流增量派发）、`NativeChatLayoutHelper`（列表分页/贴底/浮层接线）、`QuotaPopoverHelper`（顶部锚定额度轻浮卡）。
+- `WorkspaceColumns` 按真实窗口宽度计算三栏并接收系统折痕；`WorkspaceGeometry` 是纯 Java 尺寸计算，`WorkspaceSplitter` 管理拖动。
+- `NativeWorkspaceDrawerHost` 缓后搬动左侧抽屉，文件栏 Source 在 shell 连接签名读取；普通窗口分隔线可拖，物理铰链的位置不可拖。
+- 其他拆分：`NativeWorkspaceComposerRouter`（输入与模型）、`NativeWorkspaceSessionOps`（会话操作）、`NativeChatStreamHelper`（SSE）、`NativeChatLayoutHelper`（分页/贴底）、`QuotaPopoverHelper`（额度轻浮卡）。
 
 ## 2. 禁碰项
 - 仅做装配与回调接线，禁止把大段业务/排版逻辑堆进宿主或回写 MainActivity.java。

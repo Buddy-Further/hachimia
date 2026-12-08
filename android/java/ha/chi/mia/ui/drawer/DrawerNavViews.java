@@ -224,6 +224,12 @@ final class DrawerNavViews {
     View navView() { return navSection; }
     View accountView() { return acctSection; }
 
+    void toggleSearchFilter() {
+        if (navListener != null) navListener.onToggleSearchFilter();
+    }
+
+    boolean searchExpanded() { return isSearchExpanded.getAsBoolean(); }
+
     void setAccountInfo(String subtitle) {
         accountSubtitle = subtitle == null ? "" : subtitle.trim();
         acctSub.setText(accountSubtitle.isEmpty() ? theme.presetLabel() : accountSubtitle);

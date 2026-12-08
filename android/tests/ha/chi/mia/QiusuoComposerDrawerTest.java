@@ -354,11 +354,13 @@ public final class QiusuoComposerDrawerTest {
         check(popSrc.contains("getLocationInWindow(") && !popSrc.contains("getLocationOnScreen"),
             "E3: ComposerPopups uses getLocationInWindow and zero getLocationOnScreen");
         check(popSrc.contains("showPermModeDialog(")
-                && popSrc.contains("theme.dp(240)") && popSrc.contains("theme.dp(340)")
-                && popSrc.contains("showAnchoredPopup(")
+                && popSrc.contains("Math.max(1, Math.min(theme.dp(340), availW - theme.dp(16)))")
+                && popSrc.contains("makeCappedPanel(ctx, maxH)")
+                && popSrc.contains("if (pop != null) showAnchoredPopup(")
+                && popSrc.contains("else sheet[0] = showBottomSheetDialog(")
                 && popSrc.contains("danger ? theme.tokens.errColor : theme.fg")
                 && popSrc.contains("theme.uiBoldTypeface"),
-            "E3: showPermModeDialog uses 240-340dp anchored PopupWindow and bold errColor for 全部放行");
+            "E3: permission popup respects available width and height, falls back to a sheet and highlights 全部放行");
         check(popSrc.contains("ThemeDialogHelper.preparePopupWindow(")
                 && popSrc.contains("ThemeDialogHelper.prepareBottomSheetDialog(")
                 && popSrc.contains("ThemeDialogHelper.showZeroAnim("),

@@ -28,6 +28,7 @@ import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.model.UnknownBlock;
+import ha.chi.mia.ui.model.WorkspaceFiles;
 import ha.chi.mia.ui.store.Store;
 
 import java.nio.charset.StandardCharsets;
@@ -68,7 +69,65 @@ public final class NativeBlockCodecTest {
         }
     }
 
+    private static void testReadOnlyWorkspaceFiles() throws Exception {
+        var directory = WorkspaceFiles.parseDirectory("""
+            {"path":"/workspace/项目","parent":"/workspace","roots":["/workspace", "/workspace", "relative"],
+             "entries":[{"name":"src","dir":true,"kind":"dir"},{"name":"hello +?.txt","kind":"text"},
+             {"name":".."},{"name":"unsafe/name"}],"truncated":true}
+            """);
+        check(directory.entries().size() == 2 && directory.truncated(), "file list keeps truncation and rejects non-segment names");
+        check(directory.entries().get(0).directory() && directory.roots().equals(List.of("/workspace")),
+            "file list preserves directory type and deduplicates absolute shortcuts");
+        String file = WorkspaceFiles.child(directory.path(), directory.entries().get(1));
+        check(file.equals("/workspace/项目/hello +?.txt"), "tree path preserves special filename characters");
+        check(WorkspaceFiles.fileRequest(file).equals("/api/file?path=%2Fworkspace%2F%E9%A1%B9%E7%9B%AE%2Fhello%20%2B%3F.txt"),
+            "filename encodes exactly once and cannot become extra query fields");
+        check(WorkspaceFiles.listRequest("").equals("/api/files?path="), "blank directory selects workspace by existing contract");
+        check(WorkspaceFiles.diffRequest("/workspace/项目/a+b.md").equals(
+            "/api/git/diff?dir=%2Fworkspace%2F%E9%A1%B9%E7%9B%AE&file=%2Fworkspace%2F%E9%A1%B9%E7%9B%AE%2Fa%2Bb.md"),
+            "Diff requests only the selected absolute path under its parent");
+        try {
+            WorkspaceFiles.diffRequest(file);
+            throw new AssertionError("ambiguous filenames must not be used as Git pathspecs");
+        } catch (IllegalArgumentException accepted) { check(true, "glob-like file has no ambiguous Git action"); }
+        try {
+            WorkspaceFiles.parseDirectory("{\"path\":\"/x\",\"entries\":[],\"error\":\"denied\"}");
+            throw new AssertionError("HTTP 200 with an error cannot look like an empty directory");
+        } catch (IllegalArgumentException failure) { check("denied".equals(failure.getMessage()), "directory error surfaced"); }
+
+        byte[] utf8Bom = "﻿甲\r\nβ\r第三行\n".getBytes(StandardCharsets.UTF_8);
+        var utf8 = WorkspaceFiles.decodeFile(file, utf8Bom, false);
+        check(utf8.block().code().equals("甲\nβ\n第三行\n") && utf8.block().lineCount() == 4 && !utf8.partial(),
+            "UTF-8 with BOM and mixed line endings retains content and line numbers");
+        var syntax = WorkspaceFiles.decodeFile("/workspace/main.java", "class X { int n = 42; /* note */ String s = \"hi\"; }"
+            .getBytes(StandardCharsets.UTF_8), false).block();
+        check(syntax.tokens().stream().map(CodeToken::cls).toList().equals(List.of("keyword", "number", "comment", "string")),
+            "native file preview supplies basic code colors without invoking a WebView");
+        byte[] split = { 'a', (byte) 0xe4, (byte) 0xbd };
+        var sample = WorkspaceFiles.decodeFile(file, split, true);
+        check(sample.block().code().equals("a") && sample.partial(), "truncated UTF-8 sample drops only the incomplete tail");
+        for (byte[] invalid : List.of(split, new byte[] { 0, 1, 2 })) {
+            try {
+                WorkspaceFiles.decodeFile(file, invalid, false);
+                throw new AssertionError("invalid UTF-8 or binary content cannot be rendered as code");
+            } catch (java.nio.charset.CharacterCodingException accepted) { check(true, "binary/invalid text rejected"); }
+        }
+        var large = WorkspaceFiles.decodeFile(file, "行\n".repeat(36_000).getBytes(StandardCharsets.UTF_8), false);
+        check(large.partial() && large.block().code().length() <= WorkspaceFiles.MAX_PREVIEW_CHARS
+            && large.block().code().endsWith("\n"), "large previews clip at a nearby line boundary and mark partial content");
+        var git = WorkspaceFiles.parseDiff(file, """
+            {"diff":"diff --git a/a b/a\\n--- a/a\\n+++ b/a\\n@@ -1,2 +1,2 @@\\n-之前\\n+以后\\n+++content\\n same\\n","truncated":true}
+            """);
+        check(git.partial() && git.block().lang().equals("diff"), "Diff honors truncation and uses the code widget's diff theme");
+        check(git.block().tokens().stream().map(CodeToken::cls).toList().equals(
+            List.of("meta", "meta", "meta", "meta", "deletion", "addition", "addition")),
+            "Diff distinguishes headers from colored additions/deletions, including content starting with +++");
+        check(WorkspaceFiles.parseDiff(file, "{\"diff\":\"\",\"truncated\":false}").block().code().isEmpty(),
+            "unchanged files have an explicit empty Diff");
+    }
+
     public static void main(String[] args) throws Exception {
+        testReadOnlyWorkspaceFiles();
         String repoRoot = System.getProperty("repo.root", ".");
         Path fixDir = Path.of(repoRoot, "gateway", "tests", "fixtures", "native-blocks");
         check(Files.isDirectory(fixDir), "fixtures dir exists: " + fixDir);
@@ -138,6 +197,11 @@ public final class NativeBlockCodecTest {
         assertAllBlocksValid(b07, "07");
         check(b07.stream().anyMatch(x -> x instanceof ImageBlock ib && ib.width() == 1280 && ib.height() == 720 && !ib.missing()), "07 image dims");
         check(b07.stream().anyMatch(x -> x instanceof ImageBlock ib && ib.missing()), "07 missing image flag");
+        check(b07.stream().anyMatch(x -> x instanceof ImageBlock ib && ib.missing()
+            && "missing.png".equals(ib.missingDisplayName()) && ib.sourceKey().equals("/remote/only/missing.png")),
+            "07 missing image shows only its name without changing the fetch path");
+        ImageBlock link = new ImageBlock("i", "m", "user", "", "https://example.invalid/p/my%20photo.png?token=hidden", "alt", 0, 0, true);
+        check("my photo.png".equals(link.missingDisplayName()), "missing image URL label omits the query");
 
         // 08: Interleaved tools, perms, noteK
         List<UiBlock> b08 = verifyStreamEquivalence(fixDir, "08-tools-and-perms-interleaved.json");

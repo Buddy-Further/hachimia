@@ -2,16 +2,19 @@ package ha.chi.mia.ui.chat.blocks;
 
 import android.content.Context;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
 import ha.chi.mia.ui.chat.contract.BlockActionSink;
 import ha.chi.mia.ui.chat.contract.BlockBindContext;
 import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
+import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolStepRowBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.widgets.AgentsMiniStripView;
 import ha.chi.mia.ui.widgets.ToolGroupHeadHelper;
 import ha.chi.mia.ui.widgets.ToolStepBatchHelper;
 import ha.chi.mia.ui.widgets.ToolStepViewHelper;
@@ -30,6 +33,8 @@ public final class ToolStepRowBinder implements BlockBinder<ToolStepRowBlock, Li
     private static final class RowState {
         final ToolGroupHeadHelper.LeftLineDrawable guideLineBg = new ToolGroupHeadHelper.LeftLineDrawable();
         final ToolStepViewHelper.RowViews rv;
+        final FrameLayout guidedStep;
+        AgentsMiniStripView agentsStrip;
         NativeTheme theme;
         BlockHostCallbacks callbacks;
         BlockActionSink actionSink;
@@ -60,8 +65,16 @@ public final class ToolStepRowBinder implements BlockBinder<ToolStepRowBlock, Li
             if (callbacks != null && url != null && !url.isEmpty()) callbacks.onLinkClick(url);
         };
 
-        RowState(ToolStepViewHelper.RowViews rv) {
+        final Consumer<Boolean> onAgentsToggle = next -> {
+            if (callbacks != null) callbacks.setAgentsStripExpanded(groupBlockId, next);
+        };
+        final AgentsMiniStripView.OnAgentClick onAgentClick = (toolId, name) -> {
+            if (actionSink != null) actionSink.onBlockAction("agent_open", groupBlockId, toolId + "|" + name);
+        };
+
+        RowState(ToolStepViewHelper.RowViews rv, FrameLayout guidedStep) {
             this.rv = rv;
+            this.guidedStep = guidedStep;
         }
     }
 
@@ -81,17 +94,20 @@ public final class ToolStepRowBinder implements BlockBinder<ToolStepRowBlock, Li
         wrap.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMarginStart(theme.dp(26));
-        lp.setMarginEnd(theme.dp(14));
         wrap.setLayoutParams(lp);
-        wrap.setPaddingRelative(theme.dp(8), 0, 0, 0);
+        wrap.setPaddingRelative(theme.dp(14), 0, theme.dp(14), 0);
 
+        FrameLayout guidedStep = new FrameLayout(ctx);
+        LinearLayout.LayoutParams stepLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stepLp.setMarginStart(theme.dp(12));
+        wrap.addView(guidedStep, stepLp);
         ToolStepViewHelper.RowViews rv = new ToolStepViewHelper.RowViews(ctx, theme);
-        wrap.addView(rv.box, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        guidedStep.addView(rv.box, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        RowState state = new RowState(rv);
-        wrap.setBackground(state.guideLineBg);
+        RowState state = new RowState(rv, guidedStep);
+        guidedStep.setBackground(state.guideLineBg);
         wrap.setTag(state);
         return wrap;
     }
@@ -118,22 +134,9 @@ public final class ToolStepRowBinder implements BlockBinder<ToolStepRowBlock, Li
             state.hasSpacing = true;
             state.lastFirst = first;
             state.lastLast = last;
-            int padTop = first ? 0 : theme.dp(6);
-            wrap.setPaddingRelative(theme.dp(8), padTop, 0, 0);
-            if (wrap.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
-                int ms = theme.dp(26);
-                int me = theme.dp(14);
-                int mt = first ? theme.dp(6) : 0;
-                int mb = last ? theme.dp(5) : 0;
-                if (mlp.getMarginStart() != ms || mlp.getMarginEnd() != me
-                    || mlp.topMargin != mt || mlp.bottomMargin != mb) {
-                    mlp.setMarginStart(ms);
-                    mlp.setMarginEnd(me);
-                    mlp.topMargin = mt;
-                    mlp.bottomMargin = mb;
-                    wrap.setLayoutParams(mlp);
-                }
-            }
+            wrap.setPaddingRelative(theme.dp(14), first ? theme.dp(6) : 0,
+                theme.dp(14), last ? theme.dp(5) : 0);
+            state.guidedStep.setPaddingRelative(theme.dp(8), first ? 0 : theme.dp(6), 0, 0);
         }
 
         String cwd = ctx.cwd();
@@ -151,6 +154,37 @@ public final class ToolStepRowBinder implements BlockBinder<ToolStepRowBlock, Li
                 state.rv, step, block.stepKey(), theme, expanded, cwd,
                 state.expandState, state.onStepLongClick, state.onLinkClick);
         }
+        bindAgents(wrap, state, block.trailingAgentToolIds());
+    }
+
+    private void bindAgents(LinearLayout wrap, RowState state, List<String> toolIds) {
+        List<DrawerModels.AgentRecord> agents = state.callbacks != null && !toolIds.isEmpty()
+            ? state.callbacks.getAgentsForToolIds(toolIds) : List.of();
+        if (agents.isEmpty()) {
+            clearAgents(state);
+            return;
+        }
+        if (state.agentsStrip == null) {
+            state.agentsStrip = new AgentsMiniStripView(wrap.getContext(), theme);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = theme.dp(6);
+            wrap.addView(state.agentsStrip, lp);
+        }
+        state.agentsStrip.bind(agents, theme, state.callbacks.isAgentsStripExpanded(state.groupBlockId),
+            state.onAgentsToggle, state.onAgentClick, state.onLinkClick);
+    }
+
+    private void clearAgents(RowState state) {
+        if (state.agentsStrip != null) state.agentsStrip.bind(List.of(), theme, null);
+    }
+
+    @Override
+    public void unbind(LinearLayout wrap) {
+        RowState state = (RowState) wrap.getTag();
+        clearAgents(state);
+        state.callbacks = null;
+        state.actionSink = null;
     }
 
     @Override

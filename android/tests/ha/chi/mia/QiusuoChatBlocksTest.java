@@ -5,6 +5,7 @@ import ha.chi.mia.ui.chat.blocks.NoteBinder;
 import ha.chi.mia.ui.chat.blocks.ToolGroupBinder;
 import ha.chi.mia.ui.chat.blocks.UserClusterHelper;
 import ha.chi.mia.ui.chat.contract.BlockBindContext;
+import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.chat.core.ChatLiveFooterHelper;
 import ha.chi.mia.ui.chat.core.ChatViewTypes;
 import ha.chi.mia.ui.model.AgMarkBlock;
@@ -18,10 +19,12 @@ import ha.chi.mia.ui.model.InlineSpan;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.MsgFooterBlock;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
+import ha.chi.mia.ui.model.NativeSessionPage;
 import ha.chi.mia.ui.model.NoteBlock;
 import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
+import ha.chi.mia.ui.model.ToolStepRowBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.model.UserBubbleClusterBlock;
 import ha.chi.mia.ui.model.UserImageGridBlock;
@@ -83,10 +86,56 @@ public final class QiusuoChatBlocksTest {
         testNoteBinderPureHelpersAndRecycleReset();
         testImageBlockViewThumbSizingAndBinderGuards();
         testToolGroupDecouplingAndFoldPersistence();
+        testVirtualizedAgentCardPlacement();
+        testWelcomeOnlyForNewConversation();
         testMsgHeaderPermCardLivenessSyncCodeBlockGuards();
         testQiusuoParityBlocksAndToolFolding();
 
         System.out.println("PASS QiusuoChatBlocksTest (" + passed + " assertions)");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void testVirtualizedAgentCardPlacement() throws Exception {
+        var projection = Class.forName("ha.chi.mia.ui.chat.core.ChatAdapterDiffHelper")
+            .getDeclaredMethod("expandVirtualizedToolGroups", List.class, BlockHostCallbacks.class);
+        projection.setAccessible(true);
+        ToolEntry agent = new ToolEntry("agent", "tool", "invoke_subagent", "", "", "", "running");
+        ToolEntry read = new ToolEntry("read", "tool", "read_file", "", "", "", "done");
+        ToolEntry noId = new ToolEntry("", "thinking", "", "", "", "", "done");
+        ToolGroupBlock group = new ToolGroupBlock("g", "m", "assistant", "", "", "running", false,
+            List.of(agent, noId, read));
+        UiBlock next = asstPara("m:p", "m", "Next message content");
+        List<UiBlock> collapsed = List.of(group, next);
+        check(projection.invoke(null, collapsed, null) == collapsed,
+            "collapsed group retains its head and does not allocate any virtual rows");
+        List<UiBlock> expanded = (List<UiBlock>) projection.invoke(null, List.of(group.withExpanded(true), next), null);
+        check(expanded.size() == 5 && expanded.get(0).equals(group.withExpanded(true)) && expanded.get(4) == next,
+            "expanded group commits its head and all step rows before the next block");
+        check(expanded.subList(1, 3).stream().map(ToolStepRowBlock.class::cast)
+                .allMatch(row -> row.trailingAgentToolIds().isEmpty())
+                && expanded.get(3) instanceof ToolStepRowBlock last
+                && last.last() && last.trailingAgentToolIds().equals(List.of("agent", "read")),
+            "only the tail receives all tool IDs, even when the agent's tool was the first step");
+        var single = new ToolGroupBlock("single", "m", "assistant", "", "", "done", true, List.of(agent));
+        List<UiBlock> unwrapped = (List<UiBlock>) projection.invoke(null, List.of(single), null);
+        check(unwrapped.size() == 1 && unwrapped.get(0).equals(single.withExpanded(false)),
+            "single-tool unwrap leaves its agent card on the group instead of adding a virtual row");
+        String viewSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeChatView.java");
+        check(viewSrc.contains("step && !step.trailingAgentToolIds().isEmpty()"),
+            "interactive refresh also invalidates the tail that owns the asynchronously updated agent card");
+    }
+
+    private static void testWelcomeOnlyForNewConversation() {
+        ChatState blank = ChatState.initial(14, "", "新对话");
+        NativeSessionPage empty = new NativeSessionPage("", "新对话", "", 1,
+            List.of(), "0:0", false, 0L, "", Map.of());
+        check(!blank.isBlankNewConversation(), "welcome waits for a ready, non-loading view");
+        check(blank.withInitialPage(empty).isBlankNewConversation(), "ready new conversation shows welcome");
+        check(!ChatState.initial(13, "history", "旧记录").withInitialPage(empty).isBlankNewConversation(),
+            "an existing empty session keeps its ordinary empty-history message");
+        NativeSessionPage first = new NativeSessionPage("", "新对话", "", 1,
+            List.of(userPara("first", "m1", "hello")), "0:0", false, 0L, "", Map.of());
+        check(!blank.withInitialPage(first).isBlankNewConversation(), "the first message dismisses the welcome view");
     }
 
     private static void testReorderUserAttachmentsBeforeText() {
@@ -456,6 +505,12 @@ public final class QiusuoChatBlocksTest {
             "MsgHeaderBinder uses purple for system dot and keeps assistant dot permanently theme.accent");
         check(!mhSrc.contains("生成中…"),
             "MsgHeaderBinder removes '生成中…' badge text");
+        MsgHeaderBlock idle = new MsgHeaderBlock("m:h", "m", "assistant", "Antigravity", "等待中", true);
+        check(idle.displayBadge(true).isEmpty() && "等待中".equals(idle.displayBadge(false)),
+            "qiusuo light assistant header leaves waiting status to the live footer");
+        check(idle.withStreaming(true, "").displayBadge(true).isEmpty()
+                && "9.4s".equals(idle.withStreaming(false, "9.4s").displayBadge(true)),
+            "assistant header keeps the completed duration after waiting and streaming");
         check(mhSrc.contains("boolean plainDuration = \"assistant\".equals(block.role()) || isSystem;")
                 && mhSrc.contains("badge.setBackground(null);")
                 && mhSrc.contains("badge.setText(badgeStr);"),

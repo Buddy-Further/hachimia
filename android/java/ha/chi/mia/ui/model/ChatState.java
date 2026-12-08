@@ -92,6 +92,11 @@ public record ChatState(
         );
     }
 
+    public boolean isBlankNewConversation() {
+        return sessionId.isEmpty() && !title.isEmpty() && error.isEmpty() && blocks.isEmpty()
+            && !loadingInitial && !loadingOlder && !liveStreaming;
+    }
+
     public BlockReducer.Document toDocument() {
         return new BlockReducer.Document(schemaEpoch, blocks, toolResults);
     }

@@ -259,8 +259,8 @@ public final class ImageBlockView extends FrameLayout {
                 setVisibilityIfChanged(imageView, View.GONE);
                 setVisibilityIfChanged(statusBox, View.VISIBLE);
                 setVisibilityIfChanged(statusIcon, userThumbMode ? View.VISIBLE : View.GONE);
-                String label = block.path().isEmpty() ? block.url() : block.path();
-                String shown = label.isEmpty() ? block.alt() : label;
+                String name = block.missingDisplayName();
+                String shown = name.isEmpty() ? NativeTheme.t("文件") : name;
                 missingToastText = NativeTheme.f("本机读不到图片：{0}", shown);
                 if (userThumbMode) setStatusIconIfChanged("ic_warn", t.warnColor);
                 setStatusTextIfChanged(userThumbMode ? missingToastText : shown);

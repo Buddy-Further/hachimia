@@ -5,12 +5,15 @@ import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ContextUsageState;
 import ha.chi.mia.ui.shell.NativeContextBarView;
 import ha.chi.mia.ui.shell.ShellLayoutHelper;
+import ha.chi.mia.ui.shell.WorkspaceGeometry;
+import ha.chi.mia.ui.shell.WorkspaceGeometry.Span;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -29,6 +32,7 @@ public final class A3LayoutAndContextQuotaTest {
 
     public static void main(String[] args) throws Exception {
         testShellLayoutHelperSizing();
+        testWorkspaceColumns();
         testFoldStatePersistence();
         testA3SourceContracts();
         testB1B4C6A1SourceContracts();
@@ -73,6 +77,54 @@ public final class A3LayoutAndContextQuotaTest {
         check(ShellLayoutHelper.clampInputMinWidthPx(w419, minEdit) == minEdit, "419dp pill uses 48dp minEdit");
     }
 
+    private static void testWorkspaceColumns() {
+        var limits = new WorkspaceGeometry.Limits(840, 1000, 1, 240, 560, 340, 280, 680);
+        var wide = WorkspaceGeometry.plan(1363, List.of(), limits, true, null, 286, 340, false);
+        check(wide.drawer().width() == 286 && wide.files().width() == 340
+            && wide.chat().width() == 735 && wide.dragDrawer() && wide.dragFiles(), "wide tablet starts in three draggable columns");
+        var left = WorkspaceGeometry.plan(1100, List.of(), limits, true, null, 560, 500, false);
+        var right = WorkspaceGeometry.plan(1100, List.of(), limits, true, null, 400, 680, true);
+        check(left.drawer().width() == 478 && left.files().width() == 280 && left.chat().width() == 340,
+            "start splitter reserves both other pane minima");
+        check(right.files().width() == 518 && right.drawer().width() == 240 && right.chat().width() == 340,
+            "end splitter can take width back from the start pane, without crushing chat");
+        var portrait = WorkspaceGeometry.plan(908, List.of(), limits, true, null, 286, 340, false);
+        check(portrait.drawerDocked() && !portrait.filesDocked(), "portrait returns to the ordinary two columns by default");
+        var narrow = WorkspaceGeometry.plan(390, List.of(), limits, true, true, 286, 340, false);
+        check(!narrow.canDockDrawer() && narrow.filesOverlay() && narrow.files().equals(narrow.chat()),
+            "narrow files cover exactly the chat without reducing its measured width");
+        var empty = WorkspaceGeometry.plan(0, List.of(), limits, true, null, 286, 340, false);
+        check(empty.chat().width() == 0 && !empty.drawerDocked() && !empty.filesDocked(), "zero-width phase cannot produce visible panes");
+        var mid = WorkspaceGeometry.plan(900, List.of(), limits, true, true, 286, 340, false);
+        check(!mid.canDockDrawer() && mid.filesDocked() && mid.dragFiles() && mid.chat().width() >= 340,
+            "mid-sized window keeps chat usable and temporarily undocks the drawer");
+        Span crease = WorkspaceGeometry.crease(485, 505, 990, 4, false);
+        var book = WorkspaceGeometry.plan(990, List.of(crease), limits, true, true, 286, 340, false);
+        check(book.chat().equals(new Span(0, 485)) && book.files().equals(new Span(505, 990))
+            && !book.drawerDocked() && !book.dragFiles(), "single hinge is kept out of content and touch targets");
+        var before = WorkspaceGeometry.plan(990, List.of(crease), limits, true, null, 286, 340, false);
+        check(before.drawer().end() == 485 && before.chat().start() == 505 && !before.filesDocked(),
+            "closing files restores the drawer on the other leaf");
+        List<Span> hinges = List.of(new Span(430, 445), new Span(930, 951));
+        var triFold = WorkspaceGeometry.plan(1400, hinges, limits, true, null, 286, 340, true);
+        check(triFold.drawer().end() == 430 && triFold.chat().equals(new Span(445, 930)) && triFold.files().start() == 951
+            && !triFold.dragDrawer() && !triFold.dragFiles(), "tri-fold leaves place all panes without floating splitters on hinges");
+        var closedFiles = WorkspaceGeometry.plan(1400, hinges, limits, true, false, 286, 340, true);
+        check(!closedFiles.filesDocked() && closedFiles.chat().equals(triFold.chat()),
+            "closing files on a tri-fold keeps the chat on the middle leaf");
+        Span reverse = WorkspaceGeometry.crease(400, 412, 940, 4, true);
+        check(reverse.equals(new Span(528, 540)) && reverse.physicalStart(940, true) == 400,
+            "RTL maps real fold coordinates without double-mirroring");
+        check(WorkspaceGeometry.crease(450, 450, 900, 4, false).equals(new Span(448, 452)),
+            "zero-width crease still receives an inert gap");
+        check(WorkspaceGeometry.crease(-8, 10, 900, 4, false).equals(new Span(0, 10)),
+            "window crossing only the edge of a hinge still reserves it");
+        check(WorkspaceGeometry.tallestSegment(700, List.of(new Span(400, 420))).equals(new Span(0, 400)),
+            "horizontal fold leaves controls on one usable segment");
+        check(WorkspaceGeometry.tallestSegment(700, List.of(new Span(320, 340))).equals(new Span(340, 700)),
+            "larger lower segment can host the workspace");
+    }
+
     private static void testFoldStatePersistence() {
         ShellLayoutHelper.FoldState fs = new ShellLayoutHelper.FoldState();
         check(!fs.isToolStepExpanded("step1"), "tool step initially collapsed");
@@ -83,6 +135,9 @@ public final class A3LayoutAndContextQuotaTest {
 
         fs.setToolStepExpanded("step2", true);
         check(fs.isAgentsStripExpanded("tg1"), "agents strip defaults to expanded (true)");
+        check(!fs.isAgentsStripExpanded("tg1", false), "qiusuo light can default to collapsed");
+        fs.setAgentsStripExpanded("tg1", true);
+        check(fs.isAgentsStripExpanded("tg1", false), "the explicit toggle overrides the skin default");
         fs.setAgentsStripExpanded("tg1", false);
         fs.setCodeExpanded("code1", true);
         fs.saveCodeScrollX("code1", 240);
@@ -97,9 +152,10 @@ public final class A3LayoutAndContextQuotaTest {
 
     private static void testA3SourceContracts() throws IOException {
         String shellSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceShell.java");
-        check(shellSrc.contains("protected void onMeasure(")
-                && shellSrc.contains("MeasureSpec.UNSPECIFIED"),
-            "NativeWorkspaceShell overrides onMeasure with UNSPECIFIED/size>0 guard");
+        String columnsSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/WorkspaceColumns.java");
+        check(shellSrc.contains("protected void onMeasure(") && columnsSrc.contains("protected void onMeasure(")
+                && columnsSrc.contains("MeasureSpec.UNSPECIFIED"),
+            "NativeWorkspaceShell delegates exact pane sizing to WorkspaceColumns, which handles unspecified size");
         check(shellSrc.contains("onConfigurationChanged(")
                 && shellSrc.contains("onHostResume()")
                 && shellSrc.contains("onHostConfigChanged()"),
@@ -121,8 +177,9 @@ public final class A3LayoutAndContextQuotaTest {
         int psIdx = shellSrc.indexOf("protected void onSizeChanged(");
         check(omIdx > 0 && psIdx > omIdx, "NativeWorkspaceShell defines onMeasure before onSizeChanged");
         String omSection = shellSrc.substring(omIdx, psIdx);
-        check(!omSection.contains("syncDrawerPlacement") && !omSection.contains("dispatchSplitInsets("),
-            "NativeWorkspaceShell.onMeasure/preMeasureForWidth never calls syncDrawerPlacement or dispatchSplitInsets");
+        check(!omSection.contains("syncDrawerPlacement") && !omSection.contains("dispatchSplitInsets(")
+                && !omSection.contains(".setVisible(") && !omSection.contains(".addView(") && !omSection.contains(".removeView("),
+            "pane measurement does not reparent the drawer or start file loads synchronously");
         check(shellSrc.contains("theme.dpF(2.5f)") && !shellSrc.contains("theme.dpF(8f)"),
             "NativeWorkspaceShell drawer blur uses subtle 2.5dp radius");
         check(shellSrc.contains("ShellLayoutHelper.drawerWidthPx(totalPx, theme.density, theme.dp(drawerWidthDp))"),

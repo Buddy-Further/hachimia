@@ -51,6 +51,7 @@ public final class NativeChatChrome {
     private final View subDot;
     private final GradientDrawable subDotBg = new GradientDrawable();
     private final IsolatedTextView subtitleView;
+    private IsolatedTextView welcomeView;
     private final LinearLayout selectionBar;
     private final ImageView selCopyBtn;
     private final ImageView selClearBtn;
@@ -219,6 +220,12 @@ public final class NativeChatChrome {
     }
 
     void attachOverlays(FrameLayout listHost) {
+        welcomeView = new IsolatedTextView(act);
+        welcomeView.setGravity(Gravity.CENTER);
+        welcomeView.setIncludeFontPadding(false);
+        welcomeView.setVisibility(View.GONE);
+        listHost.addView(welcomeView, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         banner.attachTo(listHost, theme);
         jumpBottom.attachTo(listHost, theme);
 
@@ -248,6 +255,12 @@ public final class NativeChatChrome {
         lastRightInset = nr;
         syncTopbarGeometry();
         contextBarView.applyHorizontalInsets(nl, nr);
+        if (welcomeView != null) {
+            int left = nl + sidePad + theme.dp(20), right = nr + sidePad + theme.dp(20);
+            if (welcomeView.getPaddingLeft() != left || welcomeView.getPaddingRight() != right) {
+                welcomeView.setPadding(left, 0, right, 0);
+            }
+        }
         int rm = computeJumpBottomRightMarginPx(nr, 0, theme.dp(ChatTopbarMenu.JUMP_END_GAP_DP));
         jumpBottom.applyMargins(rm, theme.dp(ChatTopbarMenu.JUMP_BOTTOM_MARGIN_DP) + nb, inMeasure);
         if (selectionBar.getLayoutParams() instanceof FrameLayout.LayoutParams slp) {
@@ -346,7 +359,13 @@ public final class NativeChatChrome {
     }
 
     private void applyBannerMode(ChatState s) {
-        if (!destroyed && s != null) banner.update(s, theme);
+        if (destroyed || s == null) return;
+        banner.update(s, theme);
+        if (welcomeView != null) {
+            int visible = theme.tokens.rules.isMinimal() && !theme.dark && s.isBlankNewConversation()
+                ? View.VISIBLE : View.GONE;
+            if (welcomeView.getVisibility() != visible) welcomeView.setVisibility(visible);
+        }
     }
 
     void setJumpBottomVisible(boolean visible) { jumpBottom.setVisible(visible); }
@@ -356,6 +375,8 @@ public final class NativeChatChrome {
         if (selectionBar.getVisibility() != next) selectionBar.setVisibility(next);
     }
 
+    void setFilesAction(Runnable action) { topbarMenu.setFileAction(action); }
+    void setFilesOpen(boolean open) { topbarMenu.setFilesOpen(open); }
     LinearLayout topBar() { return topBar; }
     NativeContextBarView contextBarView() { return contextBarView; }
     View jumpBottomBtn() { return jumpBottom.button; }
@@ -387,6 +408,13 @@ public final class NativeChatChrome {
             ? theme.borderPx(rules.cardStrokeDp(theme.tokens.borderCardDp)) : 0;
         int strokeColor = rules.strokeColor(theme.tokens.borderSubtle, theme.tokens);
         banner.applyTheme(nextTheme, cardStroke, strokeColor);
+        if (welcomeView != null) {
+            welcomeView.setText(NativeTheme.t("有什么可以帮你？"));
+            welcomeView.setTextColor(nextTheme.fg);
+            welcomeView.setTypeface(nextTheme.uiBoldTypeface);
+            welcomeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, nextTheme.uiSp(22f));
+        }
+        applyBannerMode(lastChromeState);
 
         selectionBar.setElevation(0f);
         selBg.setColor(rules.isHardEdge() ? theme.tokens.bg2 : theme.tokens.bg3);

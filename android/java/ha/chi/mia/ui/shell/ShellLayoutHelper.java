@@ -75,7 +75,7 @@ public final class ShellLayoutHelper {
 
     public static final class FoldState {
         private final Set<String> expandedToolSteps = new HashSet<>();
-        private final Set<String> collapsedAgentsStrips = new HashSet<>();
+        private final Map<String, Boolean> agentStripExpansion = new HashMap<>();
         private final Set<String> expandedCodeIds = new HashSet<>();
         private final Map<String, Integer> codeScrollX = new HashMap<>();
 
@@ -90,13 +90,15 @@ public final class ShellLayoutHelper {
         }
 
         public boolean isAgentsStripExpanded(String blockId) {
-            return blockId != null && !blockId.isEmpty() && !collapsedAgentsStrips.contains(blockId);
+            return isAgentsStripExpanded(blockId, true);
+        }
+
+        public boolean isAgentsStripExpanded(String blockId, boolean defaultExpanded) {
+            return blockId != null && !blockId.isEmpty() && agentStripExpansion.getOrDefault(blockId, defaultExpanded);
         }
 
         public void setAgentsStripExpanded(String blockId, boolean expanded) {
-            if (blockId == null || blockId.isEmpty()) return;
-            if (expanded) collapsedAgentsStrips.remove(blockId);
-            else collapsedAgentsStrips.add(blockId);
+            if (blockId != null && !blockId.isEmpty()) agentStripExpansion.put(blockId, expanded);
         }
 
         public boolean isCodeExpanded(String blockId) {
@@ -120,7 +122,7 @@ public final class ShellLayoutHelper {
 
         public void clear() {
             expandedToolSteps.clear();
-            collapsedAgentsStrips.clear();
+            agentStripExpansion.clear();
             expandedCodeIds.clear();
             codeScrollX.clear();
         }

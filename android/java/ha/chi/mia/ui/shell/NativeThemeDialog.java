@@ -317,6 +317,7 @@ public final class NativeThemeDialog {
             root.setScaleX(0.97f);
             root.setScaleY(0.97f);
         }
+        ThemeDialogHelper.softenDetailDialog(dialog, init);
         ThemeDialogHelper.showZeroAnim(dialog, d -> UiMotion.dialogFadeScaleIn(root));
     }
 

@@ -171,11 +171,11 @@ public final class SkinRules {
         int fill = shise ? t.bg4 : (gc ? t.bg2 : (dark ? t.bg2 : 0xFFFFFFFF));
         float cornerDp = gc ? 0f : ((shise || zhuyue) ? 28f : (qiusuo ? 24f : 18f));
         float strokeDp = gc ? 2f : (shise ? 0f : 1f);
-        int strokeCol = gc ? t.fg : (shise ? 0 : (qiusuoLight ? 0xFFE5E7EB : t.border));
+        int strokeCol = gc ? t.fg : (shise ? 0 : (qiusuoLight ? ThemeTokens.withAlpha(t.fg, 0x0F) : t.border));
         int focusCol = gc ? t.accent : strokeCol;
         int minH = shise ? 52 : (gc ? 50 : 48);
-        float elev = 0f;
-        int shadowCol = 0;
+        float elev = qiusuoLight ? 2f : 0f;
+        int shadowCol = qiusuoLight ? SkinVisuals.cardShadowColor(this, false) : 0;
         return new ComposerPillStyle(
             fill, strokeCol, focusCol, strokeDp, cornerDp, minH,
             6,

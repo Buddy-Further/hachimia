@@ -216,7 +216,9 @@ public final class CodeBlockView extends FrameLayout {
             || Float.compare(prev.density, theme.density) != 0;
         boolean hlChanged = prev == null || prev.fg != theme.fg
             || prev.hlKeyword != theme.hlKeyword || prev.hlString != theme.hlString
-            || prev.hlComment != theme.hlComment || prev.hlNumber != theme.hlNumber || prev.hlType != theme.hlType;
+            || prev.hlComment != theme.hlComment || prev.hlNumber != theme.hlNumber || prev.hlType != theme.hlType
+            || prev.hlTitle != theme.hlTitle || prev.hlAttr != theme.hlAttr || prev.hlMeta != theme.hlMeta
+            || prev.hlAdd != theme.hlAdd || prev.hlDel != theme.hlDel;
 
         SkinRules rules = theme.tokens.rules;
         float r = theme.dpF(rules.codeBlockCornerDp());
@@ -444,7 +446,9 @@ public final class CodeBlockView extends FrameLayout {
         if (tokens == null || tokens.isEmpty() || code.isEmpty()) return code;
         String key = (cacheable && code.length() <= 32768)
             ? (blockId + ":" + code.length() + ":" + code.hashCode() + ":" + tokens.size()
-                + ":" + theme.fg + ":" + theme.hlKeyword + ":" + theme.hlString) : null;
+                + ":" + theme.fg + ":" + theme.hlKeyword + ":" + theme.hlString
+                + ":" + theme.hlComment + ":" + theme.hlNumber + ":" + theme.hlType + ":" + theme.hlTitle
+                + ":" + theme.hlAttr + ":" + theme.hlMeta + ":" + theme.hlAdd + ":" + theme.hlDel) : null;
         if (key != null) {
             synchronized (HL_CACHE) {
                 CharSequence hit = HL_CACHE.get(key);

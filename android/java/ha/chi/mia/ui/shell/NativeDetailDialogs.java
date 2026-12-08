@@ -277,6 +277,7 @@ final class NativeDetailDialogs {
             if (strokePx > 0) bg.setStroke(strokePx, borderStrokeColor(theme));
             w.setBackgroundDrawable(bg);
         }
+        ThemeDialogHelper.softenDetailDialog(dlg, theme);
         ThemeDialogHelper.showZeroAnim(dlg, d -> {
             if (theme != null) {
                 TextView msgTv = dlg.findViewById(android.R.id.message);

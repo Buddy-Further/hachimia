@@ -146,23 +146,24 @@ final class ChatAdapterDiffHelper {
 
     /**
      * 将展开态多步工具组投影为「组头 + N 条独立 ToolStepRowBlock」，交由 RecyclerView 视口级虚拟化回收。
-     * 无任何展开态多步工具组时 O(N) 零分配直接返回原列表。
+     * 组头展开态与虚拟行一同提交，未发生投影变化时零分配返回原列表。
      */
     static List<UiBlock> expandVirtualizedToolGroups(List<UiBlock> clustered, BlockHostCallbacks callbacks) {
         if (clustered == null || clustered.isEmpty()) return clustered;
-        boolean anyExpanded = false;
-        for (int i = 0, n = clustered.size(); i < n; i++) {
-            if (clustered.get(i) instanceof ToolGroupBlock tg && isVirtualizableExpandedGroup(tg, callbacks)) {
-                anyExpanded = true;
-                break;
-            }
-        }
-        if (!anyExpanded) return clustered;
-        List<UiBlock> out = new ArrayList<>(clustered.size() + 16);
+        List<UiBlock> out = null;
         for (int i = 0, n = clustered.size(); i < n; i++) {
             UiBlock b = clustered.get(i);
-            out.add(b);
-            if (b instanceof ToolGroupBlock tg && isVirtualizableExpandedGroup(tg, callbacks)) {
+            if (!(b instanceof ToolGroupBlock tg)) {
+                if (out != null) out.add(b);
+                continue;
+            }
+            boolean expanded = isVirtualizableExpandedGroup(tg, callbacks);
+            if (out == null && (expanded || tg.expanded())) {
+                out = new ArrayList<>(n + 16);
+                for (int j = 0; j < i; j++) out.add(clustered.get(j));
+            }
+            if (out != null) out.add(tg.withExpanded(expanded));
+            if (expanded) {
                 List<ToolStepBatchHelper.FoldedStep> folded = ToolStepBatchHelper.foldRuns(tg.items(), tg.blockId());
                 int total = folded.size();
                 for (int s = 0; s < total; s++) {
@@ -179,12 +180,13 @@ final class ChatAdapterDiffHelper {
                         fs.entries(),
                         fs.startIndex(),
                         s == 0,
-                        s == total - 1
+                        s == total - 1,
+                        s == total - 1 ? tg.toolIds() : List.of()
                     ));
                 }
             }
         }
-        return Collections.unmodifiableList(out);
+        return out == null ? clustered : Collections.unmodifiableList(out);
     }
 
     static boolean isVirtualizableExpandedGroup(ToolGroupBlock tg, BlockHostCallbacks callbacks) {

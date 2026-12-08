@@ -128,10 +128,10 @@ public final class SkinRulesRegressionTest {
         SkinRules.ComposerPillStyle lightPill = qLight.rules.composerPillStyle(qLight, false);
         check(lightPill.bgColor() == 0xFFFFFFFF, "qiusuo light pill bgColor == 0xFFFFFFFF");
         checkClose(lightPill.strokeDp(), 1.0f, "qiusuo light pill strokeDp == 1.0f");
-        check(lightPill.strokeColor() == 0xFFE5E7EB, "qiusuo light pill strokeColor == 0xFFE5E7EB");
+        check(lightPill.strokeColor() == ThemeTokens.withAlpha(qLight.fg, 0x0F), "qiusuo light pill uses a faint semantic outline");
         checkClose(lightPill.cornerDp(), 24f, "qiusuo light pill cornerDp == 24f");
-        checkClose(lightPill.elevationDp(), 0f, "qiusuo light pill elevationDp == 0f");
-        check(lightPill.shadowColor() == 0, "qiusuo light pill shadowColor == 0");
+        checkClose(lightPill.elevationDp(), 2f, "qiusuo light pill uses a low elevation");
+        check(lightPill.shadowColor() == qLight.rules.cardShadowColor(false), "qiusuo light pill uses the tinted card shadow");
         check(lightPill.sendBtnSizeDp() == 34, "qiusuo light pill sendBtnSizeDp == 34");
         check(lightPill.minHeightDp() == 48, "qiusuo light pill minHeightDp == 48");
         check(!lightPill.useHardShadow(), "qiusuo light pill does not use hard shadow");

@@ -161,7 +161,7 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
             label.setText(text);
         }
 
-        String badgeStr = block.badge();
+        String badgeStr = block.displayBadge(theme.tokens.rules.isMinimal() && !theme.dark);
         boolean plainDuration = "assistant".equals(block.role()) || isSystem;
         if (badgeStr.isEmpty()) {
             if (state.badgeVisible) {

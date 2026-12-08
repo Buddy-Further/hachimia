@@ -249,8 +249,6 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     public void notifyBlockUpdated(String blockId) {
         if (blockId == null || blockId.isEmpty()) return;
         if (ChatAdapterDiffHelper.containsToolGroup(lastClusteredBlocks, blockId)) {
-            int pos = ChatAdapterDiffHelper.findBlockPosition(differ.getCurrentList(), blockId);
-            if (pos >= 0) notifyItemChanged(pos, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
             List<UiBlock> projected = ChatAdapterDiffHelper.expandVirtualizedToolGroups(lastClusteredBlocks, callbacks);
             submitProjectedList(activeViewGen, projected, onListCommitted);
             return;

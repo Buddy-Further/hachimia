@@ -24,6 +24,10 @@ public record MsgHeaderBlock(
         return label.isEmpty() ? role : label;
     }
 
+    public String displayBadge(boolean minimalLight) {
+        return minimalLight && "assistant".equals(role) && "等待中".equals(badge) ? "" : badge;
+    }
+
     public MsgHeaderBlock withStreaming(boolean nextStreaming, String nextBadge) {
         return new MsgHeaderBlock(blockId, msgId, role, label, nextBadge != null ? nextBadge : badge, nextStreaming);
     }

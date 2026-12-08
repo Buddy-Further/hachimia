@@ -19,7 +19,8 @@ public record ToolStepRowBlock(
     List<ToolEntry> entries,
     int startIndex,
     boolean first,
-    boolean last
+    boolean last,
+    List<String> trailingAgentToolIds
 ) implements UiBlock {
     public ToolStepRowBlock {
         blockId = UiBlock.safe(blockId);
@@ -29,6 +30,7 @@ public record ToolStepRowBlock(
         stepKey = UiBlock.safe(stepKey);
         category = UiBlock.safe(category);
         entries = entries == null ? List.of() : List.copyOf(entries);
+        trailingAgentToolIds = last && trailingAgentToolIds != null ? List.copyOf(trailingAgentToolIds) : List.of();
     }
 
     @Override public String blockType() { return "tool_step_row"; }
