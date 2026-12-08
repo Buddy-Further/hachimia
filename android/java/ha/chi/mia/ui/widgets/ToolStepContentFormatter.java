@@ -2,6 +2,7 @@ package ha.chi.mia.ui.widgets;
 
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.SpannedString;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.UnderlineSpan;
@@ -12,8 +13,10 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeTokens;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * ToolStepViewHelper 步骤内容、路径缩短、状态文案、动词与图标映射辅助类。
@@ -21,6 +24,12 @@ import java.util.Locale;
 public final class ToolStepContentFormatter {
     private static final int JSON_HL_MAX_CHARS = 12000;
     private static final int JSON_HL_MAX_TOKENS = 500;
+    private static final int HEAD_CACHE_MAX = 128;
+    private static final Map<String, CharSequence> HEAD_CACHE = new LinkedHashMap<>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, CharSequence> e) { return size() > HEAD_CACHE_MAX; }
+    };
+
+    public static void clearCache() { synchronized (HEAD_CACHE) { HEAD_CACHE.clear(); } }
 
     private ToolStepContentFormatter() {}
 
@@ -368,21 +377,25 @@ public final class ToolStepContentFormatter {
     }
 
     public static CharSequence formatStepHead(ToolEntry entry, NativeTheme theme, String cwd) {
+        String ck = entry.isThinking() + "|" + entry.name() + "|" + entry.summary() + "|" + cwd
+            + "|" + theme.tokens.toolColor + "|" + theme.tokens.fg3Decor + "|" + theme.dark;
+        if (!entry.summary().isEmpty()) {
+            synchronized (HEAD_CACHE) { CharSequence hit = HEAD_CACHE.get(ck); if (hit != null) return hit; }
+        }
         SpannableStringBuilder sb = new SpannableStringBuilder();
         if (entry.isThinking()) {
             String title = NativeTheme.t("思考过程");
             sb.append(title);
-            int thinkInk = theme.tokens.rules.standaloneThinkTitleInk(theme.tokens, theme.dark);
-            sb.setSpan(new ForegroundColorSpan(thinkInk), 0, title.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new ForegroundColorSpan(theme.tokens.rules.standaloneThinkTitleInk(theme.tokens, theme.dark)), 0, title.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (!entry.summary().isEmpty()) {
                 int s = sb.length();
                 sb.append(" ").append(entry.summary());
-                sb.setSpan(new ForegroundColorSpan(ThemeTokens.withAlpha(theme.tokens.fg3Decor, 179)),
-                    s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.setSpan(new RelativeSizeSpan(11f / 12f),
-                    s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpan(ThemeTokens.withAlpha(theme.tokens.fg3Decor, 179)), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new RelativeSizeSpan(11f / 12f), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
-            return sb;
+            CharSequence res = new SpannedString(sb);
+            if (!entry.summary().isEmpty()) synchronized (HEAD_CACHE) { HEAD_CACHE.put(ck, res); }
+            return res;
         }
         String verb = toolVerb(entry.name());
         sb.append(verb);
@@ -392,21 +405,19 @@ public final class ToolStepContentFormatter {
         rawArg = ToolStepRichBodyHelper.summarizeStepsFallback(entry.name(), rawArg, entry.inputPreview());
         String arg = shortToolArg(rawArg, cwd);
         boolean pathLike = isPathLikeArg(entry);
-        if (pathLike && arg.length() > 72) {
-            arg = middleTruncatePath(arg, 72);
-        }
+        if (pathLike && arg.length() > 72) arg = middleTruncatePath(arg, 72);
         if (!arg.isEmpty()) {
             int s = sb.length();
             sb.append("  ").append(arg);
             sb.setSpan(new ForegroundColorSpan(theme.tokens.fg3Decor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (pathLike) {
-                if (theme.monoTypeface != null) {
-                    sb.setSpan(RichTextFormatter.typefaceSpan(theme.monoTypeface), s + 2, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                }
+                if (theme.monoTypeface != null) sb.setSpan(RichTextFormatter.typefaceSpan(theme.monoTypeface), s + 2, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 sb.setSpan(new RelativeSizeSpan(11.5f / 12.5f), s + 2, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
-        return sb;
+        CharSequence res = new SpannedString(sb);
+        if (!entry.summary().isEmpty()) synchronized (HEAD_CACHE) { HEAD_CACHE.put(ck, res); }
+        return res;
     }
 
     private static String firstLine(String raw) {

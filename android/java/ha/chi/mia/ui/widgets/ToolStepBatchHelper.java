@@ -278,9 +278,9 @@ public final class ToolStepBatchHelper {
             rv.head.setEllipsize(TextUtils.TruncateAt.END);
         }
         rv.lastIsThinkInit = false;
-        rv.chev.animate().cancel();
-        rv.chev.setRotation(0f);
-        rv.chev.setText(SkinRules.toggleTriGlyph(expanded));
+        if (rv.chev.getRotation() != 0f) rv.chev.setRotation(0f);
+        String nextTri = SkinRules.toggleTriGlyph(expanded);
+        if (!nextTri.equals(rv.chev.getText().toString())) rv.chev.setText(nextTri);
 
         if (rv.icon.getVisibility() != View.VISIBLE) rv.icon.setVisibility(View.VISIBLE);
         String iconName = batchIconName(batch);
@@ -319,7 +319,7 @@ public final class ToolStepBatchHelper {
             boolean next = !rv.stepExpanded;
             rv.stepExpanded = next;
             if (expandState != null) expandState.setExpanded(batch.key(), next);
-            rv.chev.setRotation(0f);
+            if (rv.chev.getRotation() != 0f) rv.chev.setRotation(0f);
             rv.chev.setText(SkinRules.toggleTriGlyph(next));
             bindBatchChildren(ctx, rv, batch, theme, cwd, next, expandState, onStepLongClick, onLinkClick);
         });

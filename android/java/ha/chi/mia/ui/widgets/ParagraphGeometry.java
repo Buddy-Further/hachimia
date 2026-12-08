@@ -29,6 +29,7 @@ public final class ParagraphGeometry {
         float getSecondaryHorizontal(int offset);
         boolean isLowSurrogateAt(int offset);
         float measureText(int start, int end);
+        default boolean isLineUniformLtr(int line) { return false; }
     }
 
     /** 零 GC 几何输出接收器：每次 emit 仅传递原始 float/int 参数，绝不分配矩形对象。 */
@@ -63,11 +64,14 @@ public final class ParagraphGeometry {
 
             int paraDir = layout.getParagraphDirection(line);
             boolean paraRtl = paraDir == -1;
-            boolean lineUniformDir = true;
-            for (int k = lineStart; k < lineVisEnd; k++) {
-                if (layout.isRtlCharAt(k) != paraRtl) {
-                    lineUniformDir = false;
-                    break;
+            boolean lineUniformDir = layout.isLineUniformLtr(line);
+            if (!lineUniformDir) {
+                lineUniformDir = true;
+                for (int k = lineStart; k < lineVisEnd; k++) {
+                    if (layout.isRtlCharAt(k) != paraRtl) {
+                        lineUniformDir = false;
+                        break;
+                    }
                 }
             }
 
@@ -153,5 +157,42 @@ public final class ParagraphGeometry {
     /** 纯 JVM 可测行内 code 垂直内边距（对齐 Web padding: 1.5px 5px）。 */
     public static float inlineCodePadVDp() {
         return 1.5f;
+    }
+
+    /** 纯 JVM 可测 Zalgo 极端组合音标 DoS 防护：单基字符最多保留 6 枚连续组合音标，正常文本零拷贝直通。 */
+    public static String sanitizeCombiningFlood(String s) {
+        if (s == null || s.length() < 8) return s;
+        int n = s.length();
+        int run = 0;
+        int firstOverflow = -1;
+        for (int i = 0; i < n; i++) {
+            char ch = s.charAt(i);
+            if (ch >= 0x0300 && isCombiningMark(ch)) {
+                if (++run > 6) { firstOverflow = i; break; }
+            } else {
+                run = 0;
+            }
+        }
+        if (firstOverflow < 0) return s;
+        StringBuilder sb = new StringBuilder(n);
+        sb.append(s, 0, firstOverflow);
+        run = 7;
+        for (int i = firstOverflow + 1; i < n; i++) {
+            char ch = s.charAt(i);
+            if (ch >= 0x0300 && isCombiningMark(ch)) {
+                if (++run <= 6) sb.append(ch);
+            } else {
+                run = 0;
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static boolean isCombiningMark(char ch) {
+        int type = Character.getType(ch);
+        return type == Character.NON_SPACING_MARK
+            || type == Character.COMBINING_SPACING_MARK
+            || type == Character.ENCLOSING_MARK;
     }
 }

@@ -301,7 +301,7 @@ public final class ToolStepViewHelper {
                 ToolStepContentFormatter.bindExpandedBody(rv, step, theme, step.isThinking(), false);
                 rv.bodyBound = true;
             }
-            rv.chev.setRotation(0f);
+            if (rv.chev.getRotation() != 0f) rv.chev.setRotation(0f);
             rv.chev.setText(step.isThinking() ? (next ? "\u25BE" : "\u25B8") : SkinRules.toggleTriGlyph(next));
             boolean hasBody = rv.richVisible || rv.outVisible || rv.inpVisible;
             if (rv.bodyBox != null) rv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
@@ -480,9 +480,9 @@ public final class ToolStepViewHelper {
         }
 
         rv.stepExpanded = expanded;
-        rv.chev.animate().cancel();
-        rv.chev.setRotation(0f);
-        rv.chev.setText(isThink ? (expanded ? "\u25BE" : "\u25B8") : SkinRules.toggleTriGlyph(expanded));
+        if (rv.chev.getRotation() != 0f) rv.chev.setRotation(0f);
+        String nextTri = isThink ? (expanded ? "\u25BE" : "\u25B8") : SkinRules.toggleTriGlyph(expanded);
+        if (!nextTri.equals(rv.chev.getText().toString())) rv.chev.setText(nextTri);
         boolean showBody = expanded && (rv.richVisible || rv.outVisible || rv.inpVisible);
         if (rv.bodyBox != null && rv.bodyBox.getVisibility() != (showBody ? View.VISIBLE : View.GONE)) {
             rv.bodyBox.setVisibility(showBody ? View.VISIBLE : View.GONE);

@@ -10,6 +10,7 @@ import android.text.PrecomputedText;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.LineHeightSpan;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.widget.TextView;
@@ -45,6 +46,14 @@ public final class ParagraphTextView extends TextView {
     private long bindGen;
     private NativeTheme boundTheme;
     private CharSequence lastBoundSource;
+    private CharSequence activeText;
+    private boolean fastDisplayMode;
+    private ParagraphRenderCache.RenderEntry activeEntry;
+    private int lastFastAvailW = -1;
+    private int lastFastWidthMode;
+    private boolean selectionDirty;
+
+    public static void clearRenderCache() { ParagraphRenderCache.clear(); }
 
     private List<InlineSpan> linkSpans = List.of();
     private Consumer<String> onLinkClick;
@@ -98,17 +107,32 @@ public final class ParagraphTextView extends TextView {
         linkUnderlinePaint.setStrokeWidth(linkStrokePx);
         if (!sameGeo) {
             lastBoundSource = null;
+            activeEntry = null;
             syncCodeVerticalPadding();
             geometryDirty = true;
         } else {
+            activeEntry = null;
             invalidate();
         }
     }
 
     public void setInUserBubble(boolean inUserBubble) {
         if (canvasHelper.setInUserBubble(inUserBubble)) {
+            activeEntry = null;
             invalidate();
         }
+    }
+
+    @Override
+    public void setTextColor(int color) {
+        int prev = getCurrentTextColor();
+        super.setTextColor(color);
+        if (getCurrentTextColor() != prev) activeEntry = null;
+    }
+
+    @Override
+    public CharSequence getText() {
+        return fastDisplayMode && activeText != null ? activeText : super.getText();
     }
 
     @Override
@@ -139,6 +163,7 @@ public final class ParagraphTextView extends TextView {
         if (getTextSize() != prev) {
             geometryDirty = true;
             lastBoundSource = null;
+            activeEntry = null;
         }
     }
 
@@ -149,6 +174,7 @@ public final class ParagraphTextView extends TextView {
         if (!Objects.equals(getTypeface(), prev)) {
             geometryDirty = true;
             lastBoundSource = null;
+            activeEntry = null;
         }
     }
 
@@ -159,6 +185,7 @@ public final class ParagraphTextView extends TextView {
         if (!Objects.equals(getTypeface(), prev)) {
             geometryDirty = true;
             lastBoundSource = null;
+            activeEntry = null;
         }
     }
 
@@ -192,6 +219,11 @@ public final class ParagraphTextView extends TextView {
         if (ns == selStart && ne == selEnd) return;
         selStart = ns;
         selEnd = ne;
+        if (fastDisplayMode) {
+            selectionDirty = true;
+            invalidate();
+            return;
+        }
         geometryDirty = true;
         if (getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(true);
     }
@@ -228,23 +260,105 @@ public final class ParagraphTextView extends TextView {
                 || isSameLineHeightOnlySpanned(lastBoundSource, text))
             && Arrays.equals(this.codeRanges, nextRanges);
         if (samePrecomputed || samePlain) {
-            if (geometryDirty && getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(true);
+            if (fastDisplayMode && geometryDirty) {
+                activeEntry = null;
+                geometryDirty = false;
+                invalidate();
+            } else if (!fastDisplayMode && geometryDirty && getLayout() != null && !isLayoutRequested()) {
+                safeRebuildGeometry(true);
+            }
             return;
         }
 
         this.codeRanges = nextRanges;
         syncCodeVerticalPadding();
         this.geometryDirty = true;
+        this.selectionDirty = selStart >= 0 && selEnd > selStart;
         this.canvasHelper.clearCounts();
+        CharSequence chosen;
         if (Build.VERSION.SDK_INT >= 28 && precomputed instanceof PrecomputedText pt
                 && pt.getParams().equals(getTextMetricsParams())) {
-            setText(pt);
-            this.lastBoundSource = pt;
+            chosen = pt;
         } else {
-            setText(text);
-            this.lastBoundSource = text;
+            chosen = text == null ? "" : text;
         }
+        this.lastBoundSource = chosen;
+        if (canUseFastDisplay(chosen)) {
+            this.fastDisplayMode = true;
+            this.activeText = chosen;
+            this.activeEntry = null;
+            if (getWidth() > 0 && lastFastAvailW > 0 && lastFastWidthMode != 0) {
+                ParagraphRenderCache.RenderKey probeKey = buildRenderKey(chosen, lastFastAvailW, lastFastWidthMode);
+                ParagraphRenderCache.RenderEntry hit = ParagraphRenderCache.get(probeKey);
+                if (hit != null && hit.measuredW == getWidth() && hit.measuredH == getHeight()) {
+                    this.activeEntry = hit;
+                    this.geometryDirty = false;
+                    invalidate();
+                    return;
+                }
+            }
+            requestLayout();
+            invalidate();
+            return;
+        }
+        this.fastDisplayMode = false;
+        this.activeText = null;
+        this.activeEntry = null;
+        setText(chosen);
         if (getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(false);
+    }
+
+    private boolean canUseFastDisplay(CharSequence txt) {
+        if (txt == null || txt.length() == 0) return false;
+        if (getLineSpacingExtra() != 0f || getLineSpacingMultiplier() != 1f) return false;
+        int hGrav = getGravity() & Gravity.HORIZONTAL_GRAVITY_MASK;
+        return hGrav != Gravity.CENTER_HORIZONTAL && hGrav != Gravity.RIGHT && hGrav != Gravity.END;
+    }
+
+    private ParagraphRenderCache.RenderKey buildRenderKey(CharSequence txt, int availW, int widthMode) {
+        return new ParagraphRenderCache.RenderKey(
+            txt, availW, widthMode, getPaint(), getCurrentTextColor(),
+            canvasHelper.pillFillColor(), canvasHelper.pillStrokeColor(), canvasHelper.pillRadiusPx(),
+            linkUnderlinePaint.getColor(),
+            getTotalPaddingLeft(), getTotalPaddingTop(), getTotalPaddingRight(), getTotalPaddingBottom(),
+            codeRanges, linkSpans.size()
+        );
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (fastDisplayMode && activeText != null) {
+            int wMode = MeasureSpec.getMode(widthMeasureSpec);
+            if (wMode == MeasureSpec.EXACTLY || wMode == MeasureSpec.AT_MOST) {
+                try {
+                    int specW = MeasureSpec.getSize(widthMeasureSpec);
+                    int maxW = getMaxWidth();
+                    int boundW = maxW > 0 && maxW < Integer.MAX_VALUE ? Math.min(specW, maxW) : specW;
+                    int availW = Math.max(1, boundW - getTotalPaddingLeft() - getTotalPaddingRight());
+                    lastFastAvailW = availW;
+                    lastFastWidthMode = wMode;
+                    ParagraphRenderCache.RenderKey key = buildRenderKey(activeText, availW, wMode);
+                    activeEntry = ParagraphRenderCache.getOrBuild(
+                        key, getPaint(), getCurrentTextColor(), canvasHelper, codeRanges, linkSpans,
+                        getSuggestedMinimumWidth(), getSuggestedMinimumHeight());
+                    geometryDirty = false;
+                    setMeasuredDimension(
+                        resolveSize(activeEntry.measuredW, widthMeasureSpec),
+                        resolveSize(activeEntry.measuredH, heightMeasureSpec));
+                    return;
+                } catch (Throwable t) {
+                    fastDisplayMode = false;
+                    activeEntry = null;
+                    setText(activeText);
+                    if (onRenderCrash != null) onRenderCrash.run();
+                }
+            } else {
+                fastDisplayMode = false;
+                activeEntry = null;
+                setText(activeText);
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
     }
 
     private static boolean isSameLineHeightOnlySpanned(CharSequence prev, CharSequence next) {
@@ -258,8 +372,9 @@ public final class ParagraphTextView extends TextView {
 
     /** 根据屏幕局部坐标换算 UTF-16 字符偏移（供跨块鼠/笔选字控制器使用）。 */
     public int charOffsetAt(float viewX, float viewY) {
-        Layout layout = getLayout();
-        if (layout == null || getText().length() == 0) return -1;
+        Layout layout = activeEntry != null ? activeEntry.layout : getLayout();
+        CharSequence txt = getText();
+        if (layout == null || txt == null || txt.length() == 0) return -1;
         float x = Math.max(0f, viewX - getTotalPaddingLeft() + getScrollX());
         float y = Math.max(0f, viewY - getTotalPaddingTop() + getScrollY());
         int line = layout.getLineForVertical(Math.round(y));
@@ -271,6 +386,11 @@ public final class ParagraphTextView extends TextView {
         super.onLayout(changed, left, top, right, bottom);
         int w = right - left;
         int h = bottom - top;
+        if (fastDisplayMode) {
+            lastLayoutWidth = w;
+            lastLayoutHeight = h;
+            return;
+        }
         if (changed || geometryDirty || w != lastLayoutWidth || h != lastLayoutHeight) {
             lastLayoutWidth = w;
             lastLayoutHeight = h;
@@ -347,6 +467,26 @@ public final class ParagraphTextView extends TextView {
     @Override
     protected void onDraw(Canvas canvas) {
         try {
+            if (fastDisplayMode && activeText != null) {
+                if (activeEntry == null && lastFastAvailW > 0 && lastFastWidthMode != 0) {
+                    ParagraphRenderCache.RenderKey key = buildRenderKey(activeText, lastFastAvailW, lastFastWidthMode);
+                    activeEntry = ParagraphRenderCache.getOrBuild(
+                        key, getPaint(), getCurrentTextColor(), canvasHelper, codeRanges, linkSpans,
+                        getSuggestedMinimumWidth(), getSuggestedMinimumHeight());
+                }
+                if (activeEntry != null) {
+                    if (selStart >= 0 && selEnd > selStart) {
+                        if (selectionDirty) {
+                            selectionDirty = false;
+                            canvasHelper.rebuildSelectionOnly(activeEntry.layout, activeText, getPaint(),
+                                getTotalPaddingLeft(), getTotalPaddingTop(), selStart, selEnd);
+                        }
+                        canvasHelper.drawSelectionOnly(canvas);
+                    }
+                    activeEntry.draw(canvas, canvasHelper, linkUnderlinePaint);
+                    return;
+                }
+            }
             canvasHelper.draw(canvas, linkUnderlinePaint);
             super.onDraw(canvas);
         } catch (Throwable t) {
@@ -386,7 +526,7 @@ public final class ParagraphTextView extends TextView {
     }
 
     private String findLinkAt(float x, float y) {
-        Layout layout = getLayout();
+        Layout layout = activeEntry != null ? activeEntry.layout : getLayout();
         CharSequence txt = getText();
         if (layout == null || txt == null || txt.length() == 0) return null;
         float lx = x - getTotalPaddingLeft() + getScrollX();

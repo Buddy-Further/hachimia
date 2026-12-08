@@ -325,12 +325,14 @@ final class ChaosBlackbox {
     private static String pickHotFrame(StackTraceElement[] st) {
         String first = st[0].getClassName() + "." + st[0].getMethodName();
         if (first.contains("MessageQueue.nativePollOnce") || first.contains("Object.wait")) return null;
+        String leaf = st[0].getClassName().substring(st[0].getClassName().lastIndexOf('.') + 1) + "." + st[0].getMethodName();
         String fallback = null;
         for (StackTraceElement e : st) {
             String cn = e.getClassName();
             if (cn.startsWith("ha.chi.mia.")) {
                 if (cn.contains("ChaosBlackbox") || cn.contains("NativePerfBench")) continue;
-                return cn + "." + e.getMethodName() + "(" + e.getFileName() + ":" + e.getLineNumber() + ")";
+                String app = cn + "." + e.getMethodName() + "(" + e.getFileName() + ":" + e.getLineNumber() + ")";
+                return e == st[0] ? app : (leaf + " <- " + app);
             }
             if (fallback == null && (cn.startsWith("android.text.") || cn.startsWith("androidx.recyclerview.")
                     || cn.startsWith("android.view.") || cn.startsWith("android.widget."))) {

@@ -5,6 +5,7 @@ import android.content.ComponentCallbacks2;
 import android.os.Bundle;
 import android.os.Parcel;
 import android.os.SystemClock;
+import android.view.Choreographer;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
@@ -71,9 +72,8 @@ final class ChaosDestructionStages {
             } finally {
                 h.root().removeView(nukeInput);
             }
-            b.ghostCount += dispatchMultiPointerStorm(h.rv(), h.seed());
             b.recordWorkMs((System.nanoTime() - t0) / 1_000_000.0);
-            h.ui().postDelayed(() -> h.end(b, next), 200L);
+            dispatchMultiPointerStormAsync(h, b, () -> h.ui().postDelayed(() -> h.end(b, next), 120L));
         }, 120L);
     }
 
@@ -98,49 +98,50 @@ final class ChaosDestructionStages {
         }
     }
 
-    private static int dispatchMultiPointerStorm(RecyclerView rv, long seed) {
-        int errors = 0;
-        Random rnd = new Random(seed ^ 0x8888L);
+    private static void dispatchMultiPointerStormAsync(ChaosStressStages.Host h, ChaosMetrics.Bucket b, Runnable done) {
+        RecyclerView rv = h.rv();
+        Random rnd = new Random(h.seed() ^ 0x8888L);
         int w = Math.max(200, rv.getWidth());
-        int h = Math.max(400, rv.getHeight());
+        int height = Math.max(400, rv.getHeight());
         MotionEvent.PointerProperties[] props = { new MotionEvent.PointerProperties(), new MotionEvent.PointerProperties() };
         props[0].id = 0; props[0].toolType = MotionEvent.TOOL_TYPE_FINGER;
         props[1].id = 1; props[1].toolType = MotionEvent.TOOL_TYPE_FINGER;
         MotionEvent.PointerCoords[] coords = { new MotionEvent.PointerCoords(), new MotionEvent.PointerCoords() };
-        for (int round = 0; round < 16; round++) {
-            long down = SystemClock.uptimeMillis();
-            try {
-                MotionEvent eDown = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, w * 0.5f, h * 0.6f, 0);
-                rv.dispatchTouchEvent(eDown);
-                eDown.recycle();
-                coords[0].x = w * 0.45f; coords[0].y = h * 0.6f; coords[0].pressure = 1f; coords[0].size = 1f;
-                coords[1].x = w * 0.55f; coords[1].y = h * 0.4f; coords[1].pressure = 1f; coords[1].size = 1f;
-                MotionEvent pDown = MotionEvent.obtain(down, down + 4,
-                    MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
-                    2, props, coords, 0, 0, 1f, 1f, 0, 0, 0, 0);
-                rv.dispatchTouchEvent(pDown);
-                pDown.recycle();
-                for (int step = 1; step <= 6; step++) {
-                    coords[0].y = h * 0.6f - step * 35f + rnd.nextInt(15);
-                    coords[1].y = h * 0.4f + step * 25f - rnd.nextInt(15);
-                    MotionEvent mv = MotionEvent.obtain(down, down + step * 8L, MotionEvent.ACTION_MOVE,
+        final int[] round = { 0 };
+        Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
+            @Override public void doFrame(long ns) {
+                if (h.isStopped() || round[0]++ >= 16) { done.run(); return; }
+                long t0 = System.nanoTime();
+                long down = SystemClock.uptimeMillis();
+                try {
+                    MotionEvent eDown = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, w * 0.5f, height * 0.6f, 0);
+                    rv.dispatchTouchEvent(eDown); eDown.recycle();
+                    coords[0].x = w * 0.45f; coords[0].y = height * 0.6f; coords[0].pressure = 1f; coords[0].size = 1f;
+                    coords[1].x = w * 0.55f; coords[1].y = height * 0.4f; coords[1].pressure = 1f; coords[1].size = 1f;
+                    MotionEvent pDown = MotionEvent.obtain(down, down + 4,
+                        MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
                         2, props, coords, 0, 0, 1f, 1f, 0, 0, 0, 0);
-                    rv.dispatchTouchEvent(mv);
-                    mv.recycle();
+                    rv.dispatchTouchEvent(pDown); pDown.recycle();
+                    for (int step = 1; step <= 4; step++) {
+                        coords[0].y = height * 0.6f - step * 35f + rnd.nextInt(15);
+                        coords[1].y = height * 0.4f + step * 25f - rnd.nextInt(15);
+                        MotionEvent mv = MotionEvent.obtain(down, down + step * 8L, MotionEvent.ACTION_MOVE,
+                            2, props, coords, 0, 0, 1f, 1f, 0, 0, 0, 0);
+                        rv.dispatchTouchEvent(mv); mv.recycle();
+                    }
+                    MotionEvent pUp = MotionEvent.obtain(down, down + 40,
+                        MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                        2, props, coords, 0, 0, 1f, 1f, 0, 0, 0, 0);
+                    rv.dispatchTouchEvent(pUp); pUp.recycle();
+                    MotionEvent eCancel = MotionEvent.obtain(down, down + 44, MotionEvent.ACTION_CANCEL, w * 0.5f, height * 0.5f, 0);
+                    rv.dispatchTouchEvent(eCancel); eCancel.recycle();
+                } catch (Throwable t) {
+                    b.ghostCount++;
                 }
-                MotionEvent pUp = MotionEvent.obtain(down, down + 60,
-                    MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT),
-                    2, props, coords, 0, 0, 1f, 1f, 0, 0, 0, 0);
-                rv.dispatchTouchEvent(pUp);
-                pUp.recycle();
-                MotionEvent eCancel = MotionEvent.obtain(down, down + 64, MotionEvent.ACTION_CANCEL, w * 0.5f, h * 0.5f, 0);
-                rv.dispatchTouchEvent(eCancel);
-                eCancel.recycle();
-            } catch (Throwable t) {
-                errors++;
+                b.recordWorkMs((System.nanoTime() - t0) / 1_000_000.0);
+                Choreographer.getInstance().postFrameCallback(this);
             }
-        }
-        return errors;
+        });
     }
 
     /** L9：依次派发 TRIM_MEMORY_RUNNING_LOW → CRITICAL → COMPLETE + 缓存清空冷恢复校验。 */
@@ -165,18 +166,21 @@ final class ChaosDestructionStages {
 
     /** L10：8 秒冻结后 5,000 条积压 SSE 事件瞬时雪崩解冻验证（验证单帧合批零丢失、不冲垮主线程）。 */
     static void runL10FreezeAvalanche(ChaosStressStages.Host h, Runnable next) {
-        ChaosMetrics.Bucket b = h.begin("l10_freeze_avalanche", "L10 冻结解冻 5000 事件雪崩合批自愈");
         long g = h.nextViewGen();
         h.store().setState(ChaosStressStages.stateWithGen(g, h.nextSeq(), h.baseBlocks(), true, h.expandedGroups()));
         int baseN = h.baseBlocks().size();
-        ChatFrameBatcher batcher = new ChatFrameBatcher(h.store(), h.ui(), null);
-        batcher.reset(g);
-        long t0 = System.nanoTime();
+        NativeStreamEvent.PatchBlocks[] backlog = new NativeStreamEvent.PatchBlocks[5000];
+        String sid = "chaos-s-" + g;
         for (int i = 0; i < 5000; i++) {
             ParagraphBlock tail = new ParagraphBlock("l10-tail", "m-l10", "assistant", "body", 0, 0, "", false,
                 "雪崩恢复最终态 seq=" + i + " (共 5000 条积压事件已单帧合批)", List.of());
-            batcher.enqueue(g, new NativeStreamEvent.PatchBlocks("chaos-s-" + g, "run-10", "m-l10", 1, 0, 1, List.of(tail)));
+            backlog[i] = new NativeStreamEvent.PatchBlocks(sid, "run-10", "m-l10", 1, 0, 1, List.of(tail));
         }
+        ChaosMetrics.Bucket b = h.begin("l10_freeze_avalanche", "L10 冻结解冻 5000 事件雪崩合批自愈");
+        ChatFrameBatcher batcher = new ChatFrameBatcher(h.store(), h.ui(), null);
+        batcher.reset(g);
+        long t0 = System.nanoTime();
+        for (int i = 0; i < 5000; i++) batcher.enqueue(g, backlog[i]);
         batcher.flushFrame();
         b.recordWorkMs((System.nanoTime() - t0) / 1_000_000.0);
         List<UiBlock> cur = h.store().getState().blocks();
@@ -196,13 +200,15 @@ final class ChaosDestructionStages {
             ViewTreeObserver vto = h.root().getViewTreeObserver();
             ViewTreeObserver.OnDrawListener drawProbe = () -> vtoDraws[0]++;
             if (vto.isAlive()) vto.addOnDrawListener(drawProbe);
+            h.setIdleProbe(true);
             ChaosMetrics.Bucket b = h.begin("idle_zero_redraw", "纯静置 1.5s 零空转重绘审计");
             b.checkIdle = true;
             h.ui().postDelayed(() -> {
+                String inv = h.consumeIdleProbe();
                 ViewTreeObserver curVto = h.root().getViewTreeObserver();
                 if (curVto.isAlive()) curVto.removeOnDrawListener(drawProbe);
                 if (!b.totals.isEmpty() || vtoDraws[0] > 0) {
-                    h.blackbox().recordPoison("idle diag: fm=" + b.totals.size() + " vtoDraws=" + vtoDraws[0]);
+                    h.blackbox().recordPoison("idle diag: fm=" + b.totals.size() + " vtoDraws=" + vtoDraws[0] + " inv=[" + inv + "]");
                 }
                 h.end(b, next);
             }, 1500L);

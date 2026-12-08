@@ -129,63 +129,44 @@ public final class RichTextFormatter {
 
     private static final class CustomTypefaceSpan extends MetricAffectingSpan {
         private final Typeface tf;
+        CustomTypefaceSpan(Typeface tf) { this.tf = tf; }
+        @Override public void updateDrawState(TextPaint ds) { if (tf != null) ds.setTypeface(tf); }
+        @Override public void updateMeasureState(TextPaint ds) { if (tf != null) ds.setTypeface(tf); }
+    }
 
-        CustomTypefaceSpan(Typeface tf) {
-            this.tf = tf;
-        }
+    /** 合并行内代码字体、相对字号与前景色为单枚 Span（减少 3x TextLine/StaticLayout 样式切换）。 */
+    private static final class InlineCodeSpan extends MetricAffectingSpan {
+        private final Typeface tf;
+        private final float relSize;
+        private final int color;
+        private final boolean hasColor;
 
-        @Override
-        public void updateDrawState(TextPaint ds) {
-            if (tf != null) ds.setTypeface(tf);
+        private InlineCodeSpan(Typeface tf, float relSize, int color, boolean hasColor) {
+            this.tf = tf; this.relSize = relSize; this.color = color; this.hasColor = hasColor;
         }
-
-        @Override
-        public void updateMeasureState(TextPaint ds) {
-            if (tf != null) ds.setTypeface(tf);
-        }
+        @Override public void updateMeasureState(TextPaint ds) { if (tf != null) ds.setTypeface(tf); ds.setTextSize(ds.getTextSize() * relSize); }
+        @Override public void updateDrawState(TextPaint ds) { updateMeasureState(ds); if (hasColor) ds.setColor(color); }
     }
 
     /** 固定 CSS 行盒高度（半行距上下均分，消除中文 CC Song 与纯等宽 CC Mono 行距忽大忽小）。 */
     private static final class FixedLineHeightSpan implements LineHeightSpan {
-        private final int targetPx;
-        private final int paraGapPx;
+        private final int targetPx, paraGapPx;
+        FixedLineHeightSpan(int targetPx, int paraGapPx) { this.targetPx = targetPx; this.paraGapPx = paraGapPx; }
 
-        FixedLineHeightSpan(int targetPx, int paraGapPx) {
-            this.targetPx = targetPx;
-            this.paraGapPx = paraGapPx;
-        }
-
-        @Override
-        public void chooseHeight(CharSequence text, int start, int end, int spanstartv, int v, Paint.FontMetricsInt fm) {
+        @Override public void chooseHeight(CharSequence text, int start, int end, int spanstartv, int v, Paint.FontMetricsInt fm) {
             if (paraGapPx > 0 && end - start == 1 && start >= 0 && start < text.length() && text.charAt(start) == '\n') {
-                fm.ascent = -paraGapPx;
-                fm.descent = 0;
-                fm.top = -paraGapPx;
-                fm.bottom = 0;
-                return;
+                fm.ascent = -paraGapPx; fm.descent = 0; fm.top = -paraGapPx; fm.bottom = 0; return;
             }
             if (targetPx <= 0) return;
             int curH = fm.descent - fm.ascent;
             if (curH <= 0 || curH >= targetPx) return;
-            int diff = targetPx - curH;
-            int addTop = diff / 2;
-            int addBot = diff - addTop;
-            fm.ascent -= addTop;
-            fm.descent += addBot;
-            fm.top = Math.min(fm.top, fm.ascent);
-            fm.bottom = Math.max(fm.bottom, fm.descent);
+            int diff = targetPx - curH, addTop = diff / 2, addBot = diff - addTop;
+            fm.ascent -= addTop; fm.descent += addBot;
+            fm.top = Math.min(fm.top, fm.ascent); fm.bottom = Math.max(fm.bottom, fm.descent);
         }
 
-        @Override
-        public boolean equals(Object o) {
-            return o instanceof FixedLineHeightSpan other
-                && targetPx == other.targetPx && paraGapPx == other.paraGapPx;
-        }
-
-        @Override
-        public int hashCode() {
-            return 31 * targetPx + paraGapPx;
-        }
+        @Override public boolean equals(Object o) { return o instanceof FixedLineHeightSpan other && targetPx == other.targetPx && paraGapPx == other.paraGapPx; }
+        @Override public int hashCode() { return 31 * targetPx + paraGapPx; }
     }
 
     private RichTextFormatter() {}
@@ -277,7 +258,7 @@ public final class RichTextFormatter {
     }
 
     public static Built format(String raw, List<InlineSpan> spans, NativeTheme theme, int lineHeightPx, boolean useSerif) {
-        String s = raw == null ? "" : raw;
+        String s = raw == null ? "" : ParagraphGeometry.sanitizeCombiningFlood(raw);
         boolean hasSpans = spans != null && !spans.isEmpty();
         boolean hasParaBreak = !s.isEmpty() && s.indexOf("\n\n") >= 0;
         if (s.isEmpty() || (!hasSpans && lineHeightPx <= 0 && !hasParaBreak)) {
@@ -325,20 +306,20 @@ public final class RichTextFormatter {
                 case "bold_italic" -> sb.setSpan(new StyleSpan(Typeface.BOLD_ITALIC), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 case "strike" -> sb.setSpan(new StrikethroughSpan(), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 case "code" -> {
-                    sb.setSpan(
-                        theme != null && theme.monoTypeface != null
-                            ? new CustomTypefaceSpan(theme.monoTypeface)
-                            : new TypefaceSpan("monospace"),
-                        st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-                    );
-                    sb.setSpan(new RelativeSizeSpan(codeRel), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                     String codeText = s.substring(st, en);
-                    if (theme != null && isLocalPathCode(codeText)) {
-                        sb.setSpan(new ForegroundColorSpan(theme.accent), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    boolean localPath = theme != null && isLocalPathCode(codeText);
+                    int fgCol = localPath ? theme.accent : (theme != null ? theme.inlineCodeFg : 0);
+                    if (theme != null && theme.monoTypeface != null) {
+                        sb.setSpan(new InlineCodeSpan(theme.monoTypeface, codeRel, fgCol, theme != null),
+                            st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    } else {
+                        sb.setSpan(new TypefaceSpan("monospace"), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        sb.setSpan(new RelativeSizeSpan(codeRel), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        if (theme != null) sb.setSpan(new ForegroundColorSpan(fgCol), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    if (localPath) {
                         if (links == null) links = new ArrayList<>(4);
                         links.add(new InlineSpan(st, en, "link", codeText));
-                    } else if (theme != null) {
-                        sb.setSpan(new ForegroundColorSpan(theme.inlineCodeFg), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                     }
                     // 拓宽行内代码紧邻空格，为 5dp 胶囊水平内边距留出真实占位（零偏移改动，不破坏选区）
                     if (st > 0 && s.charAt(st - 1) == ' ') widenAdjacentSpace(sb, st - 1);

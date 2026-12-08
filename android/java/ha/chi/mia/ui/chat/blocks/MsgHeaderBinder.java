@@ -120,6 +120,10 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
             || Float.compare(state.fontScale, theme.fontScale) != 0
             || state.useSerif != theme.useSerif
             || !Objects.equals(state.skin, theme.skin);
+        boolean typoChanged = state.theme == null
+            || Float.compare(state.fontScale, theme.fontScale) != 0
+            || Float.compare(state.theme.bodySp, theme.bodySp) != 0
+            || Float.compare(state.theme.density, theme.density) != 0;
 
         if (state.collapsed) {
             ViewGroup.LayoutParams lp = row.getLayoutParams();
@@ -129,7 +133,7 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
             }
             row.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(4));
             state.collapsed = false;
-        } else if (themeChanged) {
+        } else if (typoChanged) {
             row.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(4));
         }
 
@@ -141,9 +145,11 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
         }
         if (themeChanged) {
             label.setTextColor(theme.tokens.fg3Decor);
-            label.setTypeface(theme.uiBoldTypeface);
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
-            badge.setTypeface(theme.uiTypeface);
+            if (typoChanged) {
+                label.setTypeface(theme.uiBoldTypeface);
+                label.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+                badge.setTypeface(theme.uiTypeface);
+            }
             state.badgeStyled = false;
         }
 
@@ -171,9 +177,9 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
             }
             if (themeChanged || !state.badgeStyled || state.badgePlain != plainDuration) {
                 if (plainDuration) {
-                    badge.setBackground(null);
-                    badge.setPadding(0, 0, 0, 0);
-                    badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
+                    if (badge.getBackground() != null) badge.setBackground(null);
+                    if (badge.getPaddingLeft() != 0 || badge.getPaddingTop() != 0) badge.setPadding(0, 0, 0, 0);
+                    if (typoChanged || !state.badgePlain) badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
                     badge.setTextColor(theme.tokens.fg3Decor);
                 } else {
                     SkinRules rules = theme.tokens.rules;

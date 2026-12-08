@@ -53,6 +53,8 @@ final class ChaosStressStages {
         long currentViewGen();
         ChaosBlackbox blackbox();
         void setBannerVisible(boolean visible);
+        void setIdleProbe(boolean on);
+        String consumeIdleProbe();
         ChaosMetrics.Bucket begin(String id, String label);
         void end(ChaosMetrics.Bucket bucket, Runnable next);
         void endWithGc(ChaosMetrics.Bucket bucket, Runnable next);

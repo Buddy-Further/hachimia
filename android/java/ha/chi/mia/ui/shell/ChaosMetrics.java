@@ -33,6 +33,7 @@ final class ChaosMetrics {
         int viewsBefore, viewsAfter;
         double pssBeforeMb, pssPeakMb, pssAfterMb, heapBeforeMb, heapAfterMb;
         int fallbacks, corruptChars, ghostCount, parcelBytes;
+        long lastVsyncNs = -1L;
         boolean checkLeak;
         boolean checkIdle;
         boolean checkParcel;
@@ -48,6 +49,11 @@ final class ChaosMetrics {
         }
 
         void recordFrame(FrameMetrics fm) {
+            if (Build.VERSION.SDK_INT >= 26) {
+                long vsync = fm.getMetric(FrameMetrics.VSYNC_TIMESTAMP);
+                if (vsync > 0L && vsync == lastVsyncNs) return;
+                lastVsyncNs = vsync;
+            }
             double tot = fm.getMetric(FrameMetrics.TOTAL_DURATION) / 1_000_000.0;
             if (tot <= 0.0 || tot > 10_000.0) return;
             totals.add(tot);

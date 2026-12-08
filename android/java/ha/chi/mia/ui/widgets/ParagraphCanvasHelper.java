@@ -4,7 +4,9 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.Layout;
+import android.text.Spanned;
 import android.text.TextPaint;
+import android.text.style.ScaleXSpan;
 
 import ha.chi.mia.ui.model.InlineSpan;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -20,11 +22,12 @@ final class ParagraphCanvasHelper {
         Layout layout;
         CharSequence text;
         TextPaint paint;
+        boolean textAllLtr;
 
-        void bind(Layout layout, CharSequence text, TextPaint paint) {
-            this.layout = layout; this.text = text; this.paint = paint;
+        void bind(Layout layout, CharSequence text, TextPaint paint, boolean textAllLtr) {
+            this.layout = layout; this.text = text; this.paint = paint; this.textAllLtr = textAllLtr;
         }
-        void clear() { this.layout = null; this.text = null; this.paint = null; }
+        void clear() { this.layout = null; this.text = null; this.paint = null; this.textAllLtr = false; }
 
         @Override public int getLineCount() { return layout.getLineCount(); }
         @Override public int getLineForOffset(int offset) { return layout.getLineForOffset(offset); }
@@ -42,6 +45,21 @@ final class ParagraphCanvasHelper {
         @Override public float getSecondaryHorizontal(int offset) { return layout.getSecondaryHorizontal(offset); }
         @Override public boolean isLowSurrogateAt(int offset) { return Character.isLowSurrogate(text.charAt(offset)); }
         @Override public float measureText(int start, int end) { return Layout.getDesiredWidth(text, start, end, paint); }
+        @Override public boolean isLineUniformLtr(int line) {
+            return textAllLtr && layout.getParagraphDirection(line) == Layout.DIR_LEFT_TO_RIGHT;
+        }
+    }
+
+    private static boolean scanAllLtr(CharSequence txt) {
+        if (txt == null) return true;
+        for (int i = 0, n = txt.length(); i < n; i++) {
+            char ch = txt.charAt(i);
+            if ((ch >= 0x0590 && ch <= 0x08FF) || (ch >= 0x200E && ch <= 0x2069)
+                || (ch >= 0xD800 && ch <= 0xDFFF) || (ch >= 0xFB1D && ch <= 0xFEFC)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private final Paint pillFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -60,6 +78,7 @@ final class ParagraphCanvasHelper {
     private int curViewHeight;
     private int curCodeStart;
     private int curCodeEnd;
+    private float curSpaceWidthPx;
     private float[] pillRects = new float[32];
     private int pillFloatCount;
     private float[] selRects = new float[16];
@@ -163,7 +182,56 @@ final class ParagraphCanvasHelper {
         return true;
     }
 
+    int pillFillColor() { return pillFillPaint.getColor(); }
+    int pillStrokeColor() { return pillStrokePaint.getStrokeWidth() > 0f ? pillStrokePaint.getColor() : 0; }
+    float pillRadiusPx() { return pillRadiusPx; }
+    int pillFloatCount() { return pillFloatCount; }
+    int linkUnderlineCount() { return linkUnderlineCount; }
+    float[] copyPills() { return pillFloatCount > 0 ? Arrays.copyOf(pillRects, pillFloatCount) : null; }
+    float[] copyLinks() { return linkUnderlineCount > 0 ? Arrays.copyOf(linkUnderlines, linkUnderlineCount) : null; }
+
     void clearCounts() { pillFloatCount = 0; selFloatCount = 0; linkUnderlineCount = 0; }
+
+    void rebuildSelectionOnly(Layout layout, CharSequence txt, TextPaint paint, float padL, float padT, int selStart, int selEnd) {
+        selFloatCount = 0;
+        if (layout == null || txt == null || selStart < 0 || selEnd <= selStart) return;
+        curPadL = padL; curPadT = padT;
+        layoutAdapter.bind(layout, txt, paint, scanAllLtr(txt));
+        try {
+            ParagraphGeometry.emitRangeBoxes(layoutAdapter, txt.length(), selStart, selEnd, selSink);
+        } finally {
+            layoutAdapter.clear();
+        }
+    }
+
+    void drawSelectionOnly(Canvas canvas) {
+        for (int i = 0; i < selFloatCount; i += 4) {
+            canvas.drawRect(selRects[i], selRects[i + 1], selRects[i + 2], selRects[i + 3], selPaint);
+        }
+    }
+
+    void drawCachedGeometry(
+        Canvas canvas, float[] pills, int pCount, float[] links, int lCount, Paint linkUnderlinePaint
+    ) {
+        boolean drawPillStroke = pillStrokePaint.getStrokeWidth() > 0f && (pillStrokePaint.getColor() >>> 24) != 0;
+        if (pills != null && pCount >= 4) {
+            for (int i = 0; i < pCount; i += 4) {
+                float l = pills[i], t = pills[i + 1], r = pills[i + 2], b = pills[i + 3];
+                if (pillRadiusPx > 0f) {
+                    canvas.drawRoundRect(l, t, r, b, pillRadiusPx, pillRadiusPx, pillFillPaint);
+                    if (drawPillStroke) canvas.drawRoundRect(l, t, r, b, pillRadiusPx, pillRadiusPx, pillStrokePaint);
+                } else {
+                    canvas.drawRect(l, t, r, b, pillFillPaint);
+                    if (drawPillStroke) canvas.drawRect(l, t, r, b, pillStrokePaint);
+                }
+            }
+        }
+        if (links != null && lCount >= 3) {
+            for (int i = 0; i < lCount; i += 3) {
+                canvas.drawLine(links[i], links[i + 1], links[i + 2], links[i + 1], linkUnderlinePaint);
+            }
+        }
+    }
 
     void rebuild(
         Layout layout, CharSequence txt, TextPaint paint, float padL, float padT, int viewHeight,
@@ -179,15 +247,17 @@ final class ParagraphCanvasHelper {
         curPadT = padT;
         curViewHeight = viewHeight;
         paint.getFontMetricsInt(tmpFm);
+        curSpaceWidthPx = paint.measureText(" ");
         monoCodePaint.set(paint);
         if (monoTypeface != null) monoCodePaint.setTypeface(monoTypeface);
         boolean serifCtx = !inUserBubble && boundTheme != null && boundTheme.useSerif;
         monoCodePaint.setTextSize(paint.getTextSize() * RichTextFormatter.inlineCodeRelativeSize(serifCtx));
         monoCodePaint.getFontMetricsInt(monoFm);
 
+        boolean allLtr = scanAllLtr(txt);
         try {
             if (codeRanges != null && codeRanges.length >= 2) {
-                layoutAdapter.bind(layout, txt, monoCodePaint);
+                layoutAdapter.bind(layout, txt, monoCodePaint, allLtr);
                 for (int i = 0; i + 1 < codeRanges.length; i += 2) {
                     curCodeStart = Math.max(0, Math.min(textLen, codeRanges[i]));
                     curCodeEnd = Math.max(curCodeStart, Math.min(textLen, codeRanges[i + 1]));
@@ -197,7 +267,7 @@ final class ParagraphCanvasHelper {
                 }
                 ParagraphTextView.resolvePillOverlaps(pillRects, pillFloatCount, pillMinGapPx);
             }
-            layoutAdapter.bind(layout, txt, paint);
+            layoutAdapter.bind(layout, txt, paint, allLtr);
             if (selEnd > selStart && selStart >= 0) {
                 ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, selStart, selEnd, selSink);
             }
@@ -218,10 +288,7 @@ final class ParagraphCanvasHelper {
         if (segS > curCodeStart || segS <= lineStart) return pillPadHPx;
         char prevCh = txt.charAt(segS - 1);
         if (!Character.isWhitespace(prevCh)) return pillTightPadHPx;
-        float prevX = (segS - 1 <= lineStart)
-            ? (rtlEdge ? layout.getLineRight(line) : layout.getLineLeft(line))
-            : layout.getPrimaryHorizontal(segS - 1);
-        float gapW = rtlEdge ? (prevX - edgeX) : (edgeX - prevX);
+        float gapW = measureSpaceWidthAt(txt, segS - 1, prevCh);
         return gapW > 0f ? Math.min(pillPadHPx, Math.max(pillTightPadHPx, gapW - spaceMarginPx)) : pillTightPadHPx;
     }
 
@@ -231,11 +298,19 @@ final class ParagraphCanvasHelper {
         if (segE < curCodeEnd || segE >= lineVisEnd) return pillPadHPx;
         char nextCh = txt.charAt(segE);
         if (!Character.isWhitespace(nextCh)) return pillTightPadHPx;
-        float nextX = (segE + 1 >= lineEnd)
-            ? (rtlEdge ? layout.getLineLeft(line) : layout.getLineRight(line))
-            : layout.getPrimaryHorizontal(segE + 1);
-        float gapW = rtlEdge ? (edgeX - nextX) : (nextX - edgeX);
+        float gapW = measureSpaceWidthAt(txt, segE, nextCh);
         return gapW > 0f ? Math.min(pillPadHPx, Math.max(pillTightPadHPx, gapW - spaceMarginPx)) : pillTightPadHPx;
+    }
+
+    private float measureSpaceWidthAt(CharSequence txt, int idx, char ch) {
+        float w = ch == ' ' ? curSpaceWidthPx : layoutAdapter.measureText(idx, idx + 1);
+        if (ch == ' ' && txt instanceof Spanned sp) {
+            ScaleXSpan[] sx = sp.getSpans(idx, idx + 1, ScaleXSpan.class);
+            if (sx != null && sx.length > 0) {
+                for (int i = 0; i < sx.length; i++) w *= sx[i].getScaleX();
+            }
+        }
+        return w;
     }
 
     void draw(Canvas canvas, Paint linkUnderlinePaint) {

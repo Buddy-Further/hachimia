@@ -447,5 +447,46 @@ public final class SmoothnessPerfRegressionTest {
             "ToolStepViewHelper.RowViews lazily instantiates jumpBtn and status");
         check(blackboxSrc.contains("lastUiBeatMs.get() < 14L"),
             "ChaosBlackbox flameLoop only samples main thread stack on >=14ms real stalls");
+
+        // 12. Round 6 ParagraphRenderCache, Zalgo DoS guard, InlineCodeSpan, enqueue coalescing & VSYNC dedup
+        String normalZalgo = "正常中文 + English + Việt Nam + café";
+        check(ha.chi.mia.ui.widgets.ParagraphGeometry.sanitizeCombiningFlood(normalZalgo) == normalZalgo,
+            "ParagraphGeometry.sanitizeCombiningFlood is zero-copy on normal multilingual text");
+        StringBuilder zalgo50 = new StringBuilder("A");
+        for (int i = 0; i < 50; i++) zalgo50.append((char) (0x0300 + (i % 48)));
+        String cleanZalgo = ha.chi.mia.ui.widgets.ParagraphGeometry.sanitizeCombiningFlood(zalgo50.toString());
+        check(cleanZalgo.length() == 7, "ParagraphGeometry.sanitizeCombiningFlood clamps 50-layer Zalgo to 6 combining marks");
+
+        ha.chi.mia.ui.store.Store<ha.chi.mia.ui.model.ChatState> enqStore = new ha.chi.mia.ui.store.Store<>(
+            new ha.chi.mia.ui.model.ChatState(1L, "s1", "t", "", 1, base140, List.of(), java.util.Map.of(),
+                "0:0", false, false, false, true, true, "", java.util.Set.of(), 1L, 0L, 0),
+            Runnable::run);
+        ha.chi.mia.ui.shell.ChatFrameBatcher enqBatcher = new ha.chi.mia.ui.shell.ChatFrameBatcher(enqStore,
+            new ha.chi.mia.ui.shell.ChatFrameBatcher.FrameScheduler() {
+                @Override public void schedule(Runnable r) {}
+                @Override public void cancel() {}
+            });
+        enqBatcher.reset(1L);
+        for (int i = 0; i < 5000; i++) {
+            ha.chi.mia.ui.model.ParagraphBlock tail = new ha.chi.mia.ui.model.ParagraphBlock(
+                "t", "m-l10", "assistant", "body", 0, 0, "", false, "seq=" + i, List.of());
+            enqBatcher.enqueue(1L, new ha.chi.mia.ui.model.NativeStreamEvent.PatchBlocks("s1", "r", "m-l10", 1, 0, 1, List.of(tail)));
+        }
+        check(enqBatcher.pendingCount() == 1, "ChatFrameBatcher.enqueue coalesces 5,000 same-slot patches to pendingCount == 1");
+        enqBatcher.flushFrame();
+        check(enqStore.getState().blocks().size() == 141
+                && enqStore.getState().blocks().get(140) instanceof ha.chi.mia.ui.model.ParagraphBlock pLast
+                && "seq=4999".equals(pLast.text()),
+            "ChatFrameBatcher enqueue-coalesced flush delivers exact final seq=4999 block");
+
+        String paraCacheSrc = readSrc("android/java/ha/chi/mia/ui/widgets/ParagraphRenderCache.java");
+        String paraGeoSrc = readSrc("android/java/ha/chi/mia/ui/widgets/ParagraphGeometry.java");
+        check(paraCacheSrc.contains("RenderNode") && paraCacheSrc.contains("discardDisplayList")
+                && paraTv.contains("ParagraphRenderCache.getOrBuild"),
+            "ParagraphTextView uses bounded StaticLayout + RenderNode display-list cache");
+        check(paraGeoSrc.contains("isLineUniformLtr") && richFmt.contains("InlineCodeSpan"),
+            "ParagraphGeometry uses O(1) uniform LTR fast-path and RichTextFormatter consolidates InlineCodeSpan");
+        check(!stepHelper.contains("rv.chev.animate().cancel()") && metricsSrc.contains("VSYNC_TIMESTAMP"),
+            "ToolStepViewHelper avoids ViewPropertyAnimator allocation and ChaosMetrics deduplicates FrameMetrics by VSYNC_TIMESTAMP");
     }
 }

@@ -60,6 +60,10 @@ public final class ChatFrameBatcher {
         boolean needSchedule = false;
         synchronized (queue) {
             if (viewGen != activeViewGen) return;
+            QueuedEvent last = queue.peekLast();
+            if (last != null && last.viewGen() == viewGen && canCoalescePatch(last.event(), event)) {
+                queue.pollLast();
+            }
             queue.addLast(new QueuedEvent(viewGen, event));
             needSchedule = scheduled.compareAndSet(false, true);
         }
@@ -185,6 +189,17 @@ public final class ChatFrameBatcher {
         }
     }
 
+    private static boolean canCoalescePatch(NativeStreamEvent prevEv, NativeStreamEvent curEv) {
+        return prevEv instanceof NativeStreamEvent.PatchBlocks prev
+            && curEv instanceof NativeStreamEvent.PatchBlocks cur
+            && cur.schemaEpoch() >= prev.schemaEpoch()
+            && prev.msgId().equals(cur.msgId())
+            && prev.fromIndex() == 0 && cur.fromIndex() == 0
+            && prev.deleteCount() > 0 && prev.deleteCount() == cur.deleteCount()
+            && prev.blocks().size() == prev.deleteCount()
+            && cur.blocks().size() == cur.deleteCount();
+    }
+
     /** 合并同帧相邻且完全覆写同一槽位的 PatchBlocks（语义 100% 等价，避免 5,000 条雪崩冗余归约）。 */
     private static List<NativeStreamEvent> coalesceBatch(List<NativeStreamEvent> raw) {
         int n = raw.size();
@@ -192,15 +207,8 @@ public final class ChatFrameBatcher {
         List<NativeStreamEvent> out = new ArrayList<>(Math.min(n, 64));
         for (int i = 0; i < n; i++) {
             NativeStreamEvent ev = raw.get(i);
-            if (!out.isEmpty() && ev instanceof NativeStreamEvent.PatchBlocks cur
-                && out.get(out.size() - 1) instanceof NativeStreamEvent.PatchBlocks prev
-                && cur.schemaEpoch() >= prev.schemaEpoch()
-                && prev.msgId().equals(cur.msgId())
-                && prev.fromIndex() == 0 && cur.fromIndex() == 0
-                && prev.deleteCount() > 0 && prev.deleteCount() == cur.deleteCount()
-                && prev.blocks().size() == prev.deleteCount()
-                && cur.blocks().size() == cur.deleteCount()) {
-                out.set(out.size() - 1, cur);
+            if (!out.isEmpty() && canCoalescePatch(out.get(out.size() - 1), ev)) {
+                out.set(out.size() - 1, ev);
             } else {
                 out.add(ev);
             }

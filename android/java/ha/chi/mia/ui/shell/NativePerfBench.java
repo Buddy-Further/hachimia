@@ -125,6 +125,8 @@ final class NativePerfBench {
         private ChaosBlackbox blackbox;
         private Window.OnFrameMetricsAvailableListener metricsListener;
         private volatile ChaosMetrics.Bucket activeBucket;
+        private volatile boolean idleProbeOn;
+        private final StringBuilder idleInvLog = new StringBuilder(160);
 
         private long seq = 1L;
         private long viewGen = 1L;
@@ -158,7 +160,15 @@ final class NativePerfBench {
 
                 dialog = new Dialog(act, android.R.style.Theme_DeviceDefault_NoActionBar);
                 dialog.setCancelable(false);
-                root = new FrameLayout(act);
+                root = new FrameLayout(act) {
+                    @Override public void onDescendantInvalidated(View child, View target) {
+                        super.onDescendantInvalidated(child, target);
+                        if (idleProbeOn && idleInvLog.length() < 150) {
+                            if (idleInvLog.length() > 0) idleInvLog.append(',');
+                            idleInvLog.append(target != null ? target.getClass().getSimpleName() : "null");
+                        }
+                    }
+                };
                 root.setBackgroundColor(initTheme.bg);
 
                 rv = new RecyclerView(act);
@@ -258,6 +268,9 @@ final class NativePerfBench {
             int vis = visible ? View.VISIBLE : View.GONE;
             if (banner != null && banner.getVisibility() != vis) banner.setVisibility(vis);
         }
+
+        @Override public void setIdleProbe(boolean on) { if (on) idleInvLog.setLength(0); idleProbeOn = on; }
+        @Override public String consumeIdleProbe() { idleProbeOn = false; return idleInvLog.toString(); }
 
         @Override
         public ChaosMetrics.Bucket begin(String id, String label) {
