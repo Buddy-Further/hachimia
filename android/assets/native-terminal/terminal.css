@@ -20,7 +20,7 @@ body { display: flex; flex-direction: column; color: var(--foreground); backgrou
   font: 12px system-ui, sans-serif;
   scrollbar-width: none;
 }
-#keys[hidden], .term[hidden] { display: none; }
+#keys[hidden], #keys button[hidden], .term[hidden] { display: none; }
 #keys button {
   min-width: 38px;
   min-height: 40px;

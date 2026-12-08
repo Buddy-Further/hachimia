@@ -23,7 +23,7 @@ final class TerminalPaneChrome extends LinearLayout {
     private final LinearLayout bar, tabRow, statusRow;
     private final HorizontalScrollView tabRail;
     private final FrameLayout body;
-    private final TextView title, add, finish, hide, release, status, retry;
+    private final TextView title, add, finish, hide, release, status, retry, attach;
     private final Consumer<String> onSelect;
     private NativeTheme theme;
     private List<Session> sessions = List.of();
@@ -31,7 +31,7 @@ final class TerminalPaneChrome extends LinearLayout {
     private boolean ready;
 
     TerminalPaneChrome(Context ctx, Runnable onHide, Runnable onRelease, Runnable onRetry,
-                       Runnable onAdd, Runnable onFinish, Consumer<String> onSelect) {
+                       Runnable onAdd, Runnable onFinish, Consumer<String> onSelect, Runnable onAttach) {
         super(ctx);
         this.onSelect = onSelect;
         setOrientation(VERTICAL);
@@ -70,6 +70,9 @@ final class TerminalPaneChrome extends LinearLayout {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         statusRow.addView(status, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         retry = button(NativeTheme.t("重试"), NativeTheme.t("重试"), onRetry);
+        attach = button(NativeTheme.t("接入终端"), NativeTheme.t("接入终端"), onAttach);
+        attach.setVisibility(GONE);
+        statusRow.addView(attach);
         statusRow.addView(retry);
         addView(statusRow, fill());
         statusRow.setVisibility(GONE);
@@ -95,19 +98,21 @@ final class TerminalPaneChrome extends LinearLayout {
         styleButton(hide, theme.fg);
         styleButton(release, theme.fgSub);
         styleButton(retry, theme.accent);
+        styleButton(attach, theme.accent);
         renderTabs();
     }
 
     void status(String text, boolean allowRetry) {
-        status.setText(text);
+        status.setText(text.isEmpty() && attach.getVisibility() == VISIBLE ? NativeTheme.t("正在只读查看现有终端") : text);
         retry.setVisibility(allowRetry ? VISIBLE : GONE);
-        statusRow.setVisibility(allowRetry || !text.isEmpty() ? VISIBLE : GONE);
+        statusRow.setVisibility(allowRetry || !text.isEmpty() || attach.getVisibility() == VISIBLE ? VISIBLE : GONE);
     }
 
     void streamStatus(String text) { if (retry.getVisibility() != VISIBLE) status(text, false); }
     void toast(String text) { Toast.makeText(getContext(), text, Toast.LENGTH_SHORT).show(); }
 
-    void sessions(List<Session> next, String selectedId, boolean enabled) {
+    void sessions(List<Session> next, String selectedId, boolean enabled, boolean canAttach) {
+        attach.setVisibility(enabled && canAttach ? VISIBLE : GONE);
         if (sessions.equals(next) && selected.equals(selectedId) && ready == enabled) return;
         sessions = next;
         selected = selectedId;

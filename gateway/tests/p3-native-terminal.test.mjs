@@ -59,7 +59,7 @@ function renderer() {
     copy: "Copy", paste: "Paste", cut: "(truncated)", exited: "Exited" });
   return {
     messages, outputs, sources, terminals, send,
-    show: (id, generation, alive = true) => send("show", { id, generation, alive }),
+    show: (id, generation, alive = true, writable = true) => send("show", { id, generation, alive, writable }),
     replay: (src, data, total = data.length) => src.emit("replay", { data, total }),
     run(ms) { for (const [id, timer] of [...timers]) if (timer.ms === ms && timers.delete(id)) timer.fn(); },
     visibility(hidden) { doc.hidden = hidden; doc.dispatchEvent(new Event("visibilitychange")); },
@@ -99,6 +99,7 @@ test("native terminal: gap beyond the replay window is explicit; a temporary err
   assert.equal(h.sources[1].path, stream.path);
   h.replay(h.sources[1], "tail", 500000);
   assert.match(h.outputs[1], /truncated.*\r\ntail/s);
+  assert.ok(!h.outputs[1].includes(RESET), "an existing terminal can keep its scrollback across a replay gap");
   h.sources[1].emit("exit", { code: 7 });
   h.sources[1].emit("o", "late");
   assert.match(h.outputs.at(-1), /Exited \(7\)/);
@@ -120,6 +121,7 @@ test("native terminal: input is batched for the current tab only and is never re
   h.visibility(true);
   h.run(12);
   assert.equal(h.sources[0].closed, true);
+  assert.deepEqual(h.messages.at(-1), { type: "inputLost", generation: 1 });
   h.visibility(false);
   h.replay(h.sources[1], "");
   h.run(12);
@@ -159,11 +161,41 @@ test("native terminal: missing session stops reconnecting and preserves the visi
   assert.match(h.outputs.join(""), /before restart.*Exited/s);
 });
 
+test("native terminal: a definitive native exit while hidden never reconnects the closed binding", () => {
+  const h = renderer();
+  h.show("termfixture", 8);
+  h.replay(h.sources[0], "before background");
+  h.terminals[0].send("queued");
+  h.visibility(true);
+  h.send("unavailable", { generation: 8 });
+  h.visibility(false);
+  h.run(500);
+  assert.equal(h.sources.length, 1);
+  assert.deepEqual(h.messages.slice(-2).map(m => m.type), ["inputLost", "exit"]);
+  assert.match(h.outputs.at(-1), /Exited/);
+});
+
+test("native terminal: viewing a shared PTY does not send input or resize until native attachment", () => {
+  const h = renderer();
+  h.show("existing", 1, true, false);
+  h.replay(h.sources[0], "existing prompt");
+  h.terminals[0].send("renderer's reply");
+  h.run(12);
+  h.run(100);
+  assert.equal(h.terminals[0].options.disableStdin, true);
+  assert.deepEqual(h.messages.map(m => m.type), ["state"]);
+  h.show("existing", 2, true, true);
+  h.replay(h.sources[1], "existing prompt");
+  h.run(100);
+  assert.equal(h.terminals[0].options.disableStdin, false);
+  assert.deepEqual(h.messages.at(-1), { type: "resize", generation: 2, cols: 100, rows: 28 });
+});
+
 function sign(method, path, body) {
   const ts = Date.now(), nonce = crypto.randomBytes(16).toString("hex");
   const digest = crypto.createHash("sha256").update(body).digest("hex");
   const mac = crypto.createHmac("sha256", TOKEN).update(`sig2:${BOOT}:127.0.0.1:${method}:${ts}:${nonce}:${digest}:${path}`).digest("hex");
-  return { "X-CC-Sig": `${ts}.${nonce}.${mac}`, "X-CC-Body": digest, "X-CC-Lang": "en" };
+  return { "X-CC-Sig": `${ts}.${nonce}.${mac}`, "X-CC-Body": digest };
 }
 
 test("native terminal: existing gateway signs terminal SSE and UTF-8 input without any Cookie", { timeout: 5000 }, async t => {

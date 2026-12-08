@@ -853,6 +853,8 @@
   "结束终端": "End terminal",
   "结束后，里面正在运行的程序也会停止。仅想返回聊天，请选收起。": "Ending the terminal also stops its running programs. To return to chat without stopping them, choose Collapse.",
   "新建终端": "New terminal",
+  "接入终端": "Attach terminal",
+  "正在只读查看现有终端": "Viewing an existing terminal read-only",
   "收起终端并继续运行": "Collapse terminal and keep it running",
   "关闭终端界面并继续运行": "Close terminal view and keep it running",
   "终端组件未能加载": "Terminal component failed to load",

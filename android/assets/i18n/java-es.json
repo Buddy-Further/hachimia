@@ -853,6 +853,8 @@
   "结束终端": "Finalizar terminal",
   "结束后，里面正在运行的程序也会停止。仅想返回聊天，请选收起。": "Esto también detiene los programas en ejecución. Para volver al chat sin detenerlos, elige Contraer.",
   "新建终端": "Nuevo terminal",
+  "接入终端": "Conectar al terminal",
+  "正在只读查看现有终端": "Terminal existente en modo de solo lectura",
   "收起终端并继续运行": "Contraer el terminal y mantenerlo en ejecución",
   "关闭终端界面并继续运行": "Cerrar la vista del terminal y mantenerlo en ejecución",
   "终端组件未能加载": "No se pudo cargar el componente del terminal",

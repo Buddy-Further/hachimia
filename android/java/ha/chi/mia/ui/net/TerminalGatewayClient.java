@@ -184,7 +184,7 @@ public final class TerminalGatewayClient {
         connection.setConnectTimeout(2500);
         connection.setReadTimeout(readTimeout);
         connection.setUseCaches(false);
-        connection.setRequestProperty("X-CC-Lang", NativeHostBridge.lang());
+        // Errors are translated in the dev UI. Do not change the shared gateway's last UI language.
         return connection;
     }
 

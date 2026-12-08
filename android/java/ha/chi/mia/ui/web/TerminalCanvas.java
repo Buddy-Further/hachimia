@@ -1,8 +1,11 @@
 package ha.chi.mia.ui.web;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.os.Handler;
 import android.webkit.WebResourceResponse;
+import android.widget.Toast;
 
 import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MiniJson;
@@ -26,12 +29,13 @@ final class TerminalCanvas {
         "/terminal.js", asset("terminal.js", "text/javascript"));
     private static final Set<String> XTERM = Set.of("/xterm.js", "/xterm.css", "/xterm-addon-fit.js");
 
-    record Binding(String id, long generation, StreamScope scope) {
+    record Binding(String id, long generation, StreamScope scope, boolean writable) {
         String path() { return "/api/term/" + id + "/stream?v=" + generation; }
     }
     interface Listener {
         void ready();
         void failed();
+        void inputLost();
         void missing(Binding binding);
         void message(Binding binding, String type, Map<String, Object> data);
     }
@@ -56,17 +60,17 @@ final class TerminalCanvas {
     void start(int background) { web.start(background); }
 
     void setActive(boolean active) {
-        if (!active) show(null);
+        if (!active) show(null, false);
         web.setActive(active);
     }
 
-    void show(Session session) {
+    void show(Session session, boolean writable) {
         release();
         if (session == null) post(Map.of("type", "hidden"));
         else {
-            Binding next = new Binding(session.id(), ++sequence, new StreamScope());
+            Binding next = new Binding(session.id(), ++sequence, new StreamScope(), writable && session.alive());
             binding = next;
-            post(Map.of("type", "show", "id", next.id(), "generation", next.generation(), "alive", session.alive()));
+            post(Map.of("type", "show", "id", next.id(), "generation", next.generation(), "alive", session.alive(), "writable", next.writable()));
         }
     }
 
@@ -117,7 +121,10 @@ final class TerminalCanvas {
             return;
         }
         Binding current = binding;
-        if (current == null || MiniJson.numLong(data, "generation", -1) != current.generation()) return;
+        if (current == null || MiniJson.numLong(data, "generation", -1) != current.generation()) {
+            if ("inputLost".equals(type) || "input".equals(type)) listener.inputLost();
+            return;
+        }
         if ("exit".equals(type)) current.scope().close();
         listener.message(current, type, data);
     }
@@ -131,8 +138,23 @@ final class TerminalCanvas {
             "exited", NativeTheme.t("终端进程已退出")));
     }
 
-    void paste(Binding current, String text) {
-        if (current == binding) post(Map.of("type", "paste", "text", text, "generation", current.generation()));
+    void copy(String text) {
+        if (text.isEmpty() || text.length() > 12000) return;
+        ClipboardManager clipboard = web.getContext().getSystemService(ClipboardManager.class);
+        if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText(NativeTheme.t("终端"), text));
+    }
+
+    void paste(Binding current) {
+        if (current != binding) return;
+        Context context = web.getContext();
+        ClipboardManager clipboard = context.getSystemService(ClipboardManager.class);
+        ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+        // Use the actual text only, not a content URI or Intent carried in the clipboard.
+        CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+        if (text == null) return;
+        if (text.length() <= TerminalGatewayClient.MAX_INPUT) {
+            post(Map.of("type", "paste", "text", text.toString(), "generation", current.generation()));
+        } else Toast.makeText(context, NativeTheme.t("终端粘贴内容过长"), Toast.LENGTH_SHORT).show();
     }
 
     private void post(Map<String, ?> message) { web.postMessage(JsonWriter.stringify(message)); }

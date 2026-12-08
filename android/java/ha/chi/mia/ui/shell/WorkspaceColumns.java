@@ -2,6 +2,7 @@ package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
 import android.graphics.Rect;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -27,7 +28,22 @@ final class WorkspaceColumns extends FrameLayout {
     private final Activity act;
     private final View drawer, chat, files, drawerOverlay, drawerLine, filesLine;
     private View toolOverlay;
-    private final int chatFocusability, drawerFocusability, filesFocusability, drawerAccess, filesAccess;
+    private record FocusState(int accessibility, int descendants, int focusable, boolean inTouchMode) {
+        FocusState(View v) {
+            this(v.getImportantForAccessibility(), v instanceof ViewGroup group ? group.getDescendantFocusability() : 0,
+                v.getFocusable(), v.isFocusableInTouchMode());
+        }
+        void apply(View v, boolean covered) {
+            v.setImportantForAccessibility(covered ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : accessibility);
+            if (covered) {
+                v.setFocusableInTouchMode(false);
+                v.setFocusable(NOT_FOCUSABLE);
+            } else if (inTouchMode) v.setFocusableInTouchMode(true);
+            else v.setFocusable(focusable);
+            if (v instanceof ViewGroup group) group.setDescendantFocusability(covered ? FOCUS_BLOCK_DESCENDANTS : descendants);
+        }
+    }
+    private final FocusState chatFocus, drawerFocus, filesFocus, leftFocus, rightFocus;
     private WorkspaceGeometry.Span toolBounds = EMPTY;
     private boolean toolCoversWorkspace;
     private final WorkspaceSplitter leftSplitter, rightSplitter;
@@ -53,13 +69,11 @@ final class WorkspaceColumns extends FrameLayout {
         this.act = act;
         this.drawer = drawer;
         this.chat = chat;
-        this.chatFocusability = focusability(chat);
         this.files = files;
         this.drawerOverlay = drawerOverlay;
-        drawerFocusability = focusability(drawer);
-        filesFocusability = focusability(files);
-        drawerAccess = drawer.getImportantForAccessibility();
-        filesAccess = files.getImportantForAccessibility();
+        chatFocus = new FocusState(chat);
+        drawerFocus = new FocusState(drawer);
+        filesFocus = new FocusState(files);
         this.placementChanged = placementChanged;
         drawerDp = ShellLayoutHelper.resolveInitialDrawerWidthDp(act, theme);
         var prefs = NativeHostBridge.readUiPrefs(act);
@@ -82,6 +96,8 @@ final class WorkspaceColumns extends FrameLayout {
             px -> dragWidth(true, px), () -> commitWidth(true), () -> resetWidth(true));
         leftSplitter.setContentDescription(NativeTheme.t("调整会话栏宽度"));
         rightSplitter.setContentDescription(NativeTheme.t("调整文件栏宽度"));
+        leftFocus = new FocusState(leftSplitter);
+        rightFocus = new FocusState(rightSplitter);
         addView(leftSplitter);
         addView(rightSplitter);
         addView(drawerOverlay);
@@ -125,28 +141,31 @@ final class WorkspaceColumns extends FrameLayout {
     void setToolModal(boolean covered) {
         if (toolCoversWorkspace == covered) return;
         toolCoversWorkspace = covered;
-        setCovered(drawer, covered, drawerAccess, drawerFocusability);
-        setCovered(files, covered, filesAccess, filesFocusability);
-        leftSplitter.setFocusable(!covered);
-        rightSplitter.setFocusable(!covered);
-    }
-
-    private static int focusability(View view) {
-        return view instanceof ViewGroup group ? group.getDescendantFocusability() : 0;
-    }
-
-    private static void setCovered(View view, boolean covered, int accessible, int focusability) {
-        view.setImportantForAccessibility(covered ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : accessible);
-        if (view instanceof ViewGroup group) group.setDescendantFocusability(covered ? FOCUS_BLOCK_DESCENDANTS : focusability);
+        drawerFocus.apply(drawer, covered);
+        filesFocus.apply(files, covered);
+        leftFocus.apply(leftSplitter, covered);
+        rightFocus.apply(rightSplitter, covered);
+        if (covered) cancelDrag();
+        setMotionEventSplittingEnabled(!covered);
     }
 
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
         // A folded overlay can be narrower than the workspace; the uncovered segment is not interactive.
         if (toolCoversWorkspace && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-            return event.getX() < toolOverlay.getLeft() || event.getX() >= toolOverlay.getRight()
-                || event.getY() < toolOverlay.getTop() || event.getY() >= toolOverlay.getBottom();
+            return outsideTool(event);
         }
         return super.onInterceptTouchEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (toolCoversWorkspace && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)
+                && outsideTool(event)) return true;
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    private boolean outsideTool(MotionEvent event) {
+        return event.getX() < toolOverlay.getLeft() || event.getX() >= toolOverlay.getRight()
+            || event.getY() < toolOverlay.getTop() || event.getY() >= toolOverlay.getBottom();
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
@@ -173,10 +192,7 @@ final class WorkspaceColumns extends FrameLayout {
             if (covered && !toolCoversWorkspace && !hasFocus()) files.requestFocus();
             return;
         }
-        chat.setImportantForAccessibility(mode);
-        if (chat instanceof ViewGroup group) {
-            group.setDescendantFocusability(covered ? FOCUS_BLOCK_DESCENDANTS : chatFocusability);
-        }
+        chatFocus.apply(chat, covered);
         if (covered) {
             chat.clearFocus();
             if (!toolCoversWorkspace) files.requestFocus();

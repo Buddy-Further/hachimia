@@ -32,7 +32,8 @@ final class ToolWebPane extends FrameLayout {
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';"
         + " connect-src 'self'; worker-src 'none'; frame-src 'none'; frame-ancestors 'none';"
         + " form-action 'none'; base-uri 'none'";
-    private static final int MAX_MESSAGE = 96 * 1024;
+    // Allow the full 64 KiB stdin budget even when each control byte is a 6-character JSON escape.
+    private static final int MAX_MESSAGE = 6 * 64 * 1024 + 1024;
 
     record BundledAsset(String name, String mime) {}
     interface ReadApi { WebResourceResponse read(String pathAndQuery); }

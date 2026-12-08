@@ -853,6 +853,8 @@
   "结束终端": "Akhiri terminal",
   "结束后，里面正在运行的程序也会停止。仅想返回聊天，请选收起。": "Tindakan ini juga menghentikan program yang sedang berjalan. Pilih Ciutkan jika hanya ingin kembali ke obrolan.",
   "新建终端": "Terminal baru",
+  "接入终端": "Hubungkan ke terminal",
+  "正在只读查看现有终端": "Melihat terminal yang ada dalam mode baca saja",
   "收起终端并继续运行": "Ciutkan terminal dan biarkan tetap berjalan",
   "关闭终端界面并继续运行": "Tutup tampilan terminal dan biarkan tetap berjalan",
   "终端组件未能加载": "Komponen terminal gagal dimuat",
