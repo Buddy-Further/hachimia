@@ -121,9 +121,9 @@ final class ParagraphCanvasHelper {
     };
 
     ParagraphCanvasHelper(float density) {
-        this.pillTightPadHPx = 1.5f * density;
-        this.spaceMarginPx = 0.5f * density;
-        this.pillMinGapPx = 1.5f * density;
+        this.pillTightPadHPx = 2.4f * density;
+        this.spaceMarginPx = 1.6f * density;
+        this.pillMinGapPx = 2.0f * density;
         this.linkUnderlineStrokePx = Math.max(1f, 1.1f * density);
         this.linkUnderlineOffsetPx = 2.0f * density;
         pillFillPaint.setStyle(Paint.Style.FILL);
@@ -145,10 +145,10 @@ final class ParagraphCanvasHelper {
         selPaint.setColor(theme.selectionBg);
         pillRadiusPx = theme.dpF(theme.tokens.rules.inlineCodeCornerDp());
         pillPadHPx = theme.dpF(ParagraphGeometry.inlineCodePadHDp());
-        pillTightPadHPx = theme.dpF(1.5f);
-        spaceMarginPx = theme.dpF(0.5f);
+        pillTightPadHPx = theme.dpF(2.4f);
+        spaceMarginPx = theme.dpF(1.6f);
         pillPadVPx = theme.dpF(ParagraphGeometry.inlineCodePadVDp());
-        pillMinGapPx = theme.dpF(1.5f);
+        pillMinGapPx = theme.dpF(2.0f);
         linkUnderlineStrokePx = Math.max(1f, theme.dpF(1.1f));
         linkUnderlineOffsetPx = theme.dpF(2.0f);
         return linkUnderlineStrokePx;
@@ -181,7 +181,8 @@ final class ParagraphCanvasHelper {
         paint.getFontMetricsInt(tmpFm);
         monoCodePaint.set(paint);
         if (monoTypeface != null) monoCodePaint.setTypeface(monoTypeface);
-        monoCodePaint.setTextSize(paint.getTextSize() * 0.86f);
+        boolean serifCtx = !inUserBubble && boundTheme != null && boundTheme.useSerif;
+        monoCodePaint.setTextSize(paint.getTextSize() * RichTextFormatter.inlineCodeRelativeSize(serifCtx));
         monoCodePaint.getFontMetricsInt(monoFm);
 
         try {

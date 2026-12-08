@@ -47,6 +47,8 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         boolean joinNext;
         int indent;
         int level;
+        boolean dotMarker;
+        int lineHeightPx;
         int bgMode; // 0=none, 1=quote, 2=user
         boolean quoteBarVisible;
         int quoteBarColor;
@@ -86,8 +88,8 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.START);
         int padH = theme.dp(16);
-        int padT = theme.dp(3);
-        int padB = theme.dp(4);
+        int padT = theme.dp(4);
+        int padB = theme.dp(6);
         box.setPadding(padH, padT, padH, padB);
         box.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -102,15 +104,14 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         markerView.setVisibility(View.GONE);
         markerView.setIncludeFontPadding(false);
         float bodyReadSp = theme.readSp(theme.bodySp);
-        float readLineMult = NativeFontLoader.readLineSpacingMultiplier(theme.useSerif);
         float readLetterSp = NativeFontLoader.readLetterSpacing(theme.useSerif);
         markerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodyReadSp);
-        markerView.setLineSpacing(0f, readLineMult);
+        ParagraphBindHelper.applyCssLineBase(markerView);
         markerView.setLetterSpacing(readLetterSp);
         markerView.setTypeface(theme.readTypeface, Typeface.NORMAL);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        mlp.setMarginEnd(theme.dp(7));
+        mlp.setMarginEnd(theme.dp(9));
         box.addView(markerView, mlp);
 
         LinearLayout bubble = new LinearLayout(ctx);
@@ -123,7 +124,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         tv.setTextColor(theme.fg);
         tv.setTypeface(theme.readTypeface, Typeface.NORMAL);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodyReadSp);
-        tv.setLineSpacing(0f, readLineMult);
+        ParagraphBindHelper.applyCssLineBase(tv);
         tv.setLetterSpacing(readLetterSp);
         tv.setMaxWidth(Integer.MAX_VALUE);
         bubble.addView(tv, new LinearLayout.LayoutParams(
@@ -137,6 +138,8 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         s.variant = "body"; s.isUser = false; s.bgMode = 0;
         s.lastBoxPad[0] = padH; s.lastBoxPad[1] = padT; s.lastBoxPad[2] = padH; s.lastBoxPad[3] = padB;
         s.tvTextColor = theme.fg; s.tvTextSizeSp = bodyReadSp; s.tvStyle = 0;
+        s.lineHeightPx = RichTextFormatter.computeLineHeightPx(
+            theme, theme.bodySp, RichTextFormatter.cssLineHeightRatio(theme.useSerif));
         if (Build.VERSION.SDK_INT >= 28) {
             s.cachedMetricsParams = tv.getTextMetricsParams();
             RichTextFormatter.registerMetricsParams(RichTextFormatter.STYLE_BODY, s.cachedMetricsParams);
@@ -175,6 +178,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         boolean joinNext = isUser && !"quote".equals(variant) && ctx.joinNext();
         int indent = block.indent();
         int level = block.level();
+        boolean dotMarker = "•".equals(block.marker());
 
         boolean styleChanged = themeChanged
             || state.rtl != rtl
@@ -183,6 +187,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             || state.joinNext != joinNext
             || state.indent != indent
             || state.level != level
+            || state.dotMarker != dotMarker
             || !Objects.equals(state.variant, variant);
 
         if (styleChanged) {
@@ -237,9 +242,9 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
                 ParagraphBindHelper.applyMargins(box, state.lastMargins, 0, 0, 0, 0);
                 int padH = theme.dp(16);
                 boolean isList = "list".equals(variant) || "task".equals(variant);
-                int padTop = isList ? ParagraphBindHelper.listItemPadTop(theme) : theme.dp(3);
-                int padBot = isList ? ParagraphBindHelper.listItemPadBottom(theme) : theme.dp(4);
-                int extraLeft = isList ? theme.dp(indent * 16 + 21) : 0;
+                int padTop = isList ? ParagraphBindHelper.listItemPadTop(theme) : theme.dp(4);
+                int padBot = isList ? ParagraphBindHelper.listItemPadBottom(theme) : theme.dp(6);
+                int extraLeft = isList ? theme.dp(ParagraphBindHelper.listExtraLeftDp(indent, block.marker())) : 0;
 
                 nTextSizeSp = theme.readSp(UserBubbleHelper.textSizeSpForParagraph(theme, variant, level));
                 boolean isHeading = "heading".equals(variant);
@@ -280,9 +285,16 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
                 else tv.setTypeface((!isUser || "quote".equals(variant)) ? theme.readTypeface : theme.uiTypeface, Typeface.NORMAL);
             }
             if (themeChanged || tfRoleChanged) {
-                tv.setLineSpacing(0f, NativeFontLoader.readLineSpacingMultiplier(useRead && theme.useSerif));
+                ParagraphBindHelper.applyCssLineBase(tv);
                 tv.setLetterSpacing(NativeFontLoader.readLetterSpacing(useRead && theme.useSerif));
             }
+            float cssSp = (isUser && !"quote".equals(variant))
+                ? theme.bodySp
+                : UserBubbleHelper.textSizeSpForParagraph(theme, variant, level);
+            float lhRatio = "heading".equals(variant)
+                ? 1.35f
+                : RichTextFormatter.cssLineHeightRatio(useRead && theme.useSerif);
+            state.lineHeightPx = RichTextFormatter.computeLineHeightPx(theme, cssSp, lhRatio);
             if (Build.VERSION.SDK_INT >= 28 && (tvFontChanged || state.cachedMetricsParams == null)) {
                 state.cachedMetricsParams = tv.getTextMetricsParams();
                 int sk = RichTextFormatter.styleKeyForParagraph(block.role(), variant, level);
@@ -292,7 +304,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             state.theme = theme; state.fontScale = theme.fontScale; state.useSerif = theme.useSerif;
             state.skin = theme.skin; state.rtl = rtl; state.variant = variant;
             state.isUser = isUser; state.joinPrev = joinPrev; state.joinNext = joinNext;
-            state.indent = indent; state.level = level;
+            state.indent = indent; state.level = level; state.dotMarker = dotMarker;
         }
         int nextMaxW = (isUser && !"quote".equals(variant)) ? UserBubbleHelper.computeMaxWidthPx(box, theme) : Integer.MAX_VALUE;
         if (state.lastMaxWidthPx != nextMaxW) {
@@ -301,8 +313,10 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         }
 
         ParagraphBindHelper.bindMarker(markerView, state.markerState, theme, variant, isUser, block.marker(), block.checked());
+        boolean serifMode = (!isUser || "quote".equals(variant)) && theme.useSerif;
         ParagraphBindHelper.bindRichTextAndSelection(tv, block.text(), block.spans(), theme, state.cachedMetricsParams,
-            ctx.onRenderCrash(), ctx.selectionStart(), ctx.selectionEnd(), state.linkHandler);
+            ctx.onRenderCrash(), ctx.selectionStart(), ctx.selectionEnd(), state.linkHandler,
+            state.lineHeightPx, serifMode);
     }
 
     @Override

@@ -734,6 +734,29 @@ public final class QiusuoChatBlocksTest {
                 new ha.chi.mia.ui.model.ComposerModels.QuotaBrief("5h 96%", "", 96.0, true, 96.0, 10.0)) == 2,
             "NativeContextBarView.resolveQuotaWarnLevel classifies <80 / 80..94 / >=95");
 
+        // Regression: CSS fixed line-height, inline-code size compensation, list indent & subtle 1px error card border
+        check(Math.abs(RichTextFormatter.inlineCodeRelativeSize(true) - (0.86f / 0.96f)) < 1e-4f
+                && Math.abs(RichTextFormatter.inlineCodeRelativeSize(false) - (0.86f / 0.93f)) < 1e-4f,
+            "RichTextFormatter.inlineCodeRelativeSize compensates 0.96/0.93 size-adjust for CC Mono");
+        check(Math.abs(RichTextFormatter.cssLineHeightRatio(true) - 1.78f) < 1e-4f
+                && Math.abs(RichTextFormatter.cssLineHeightRatio(false) - 1.70f) < 1e-4f,
+            "RichTextFormatter.cssLineHeightRatio matches Web 1.78 (serif) / 1.70 (sans)");
+        check(ha.chi.mia.ui.widgets.ParagraphBindHelper.listExtraLeftDp(0, "•") == 7
+                && ha.chi.mia.ui.widgets.ParagraphBindHelper.listExtraLeftDp(1, "•") == 23
+                && ha.chi.mia.ui.widgets.ParagraphBindHelper.listExtraLeftDp(0, "1.") == 4,
+            "ParagraphBindHelper.listExtraLeftDp aligns list text to Web 21dp instead of 34dp");
+        check(RichTextFormatter.isLocalPathCode("/data/user/0/ha.chi.mia/a.txt")
+                && !RichTextFormatter.isLocalPathCode("feat/native-p0"),
+            "RichTextFormatter.isLocalPathCode detects device absolute paths only");
+        String stepFmtSrc = readRepoFile("android/java/ha/chi/mia/ui/widgets/ToolStepContentFormatter.java");
+        check(stepHelperSrc.contains("int strokeW = theme.borderPx(1f);")
+                && stepHelperSrc.contains("rules.errLineColor(theme.tokens, theme.dark)")
+                && stepHelperSrc.contains("int iconTint = theme.tokens.fg3Decor;")
+                && !stepFmtSrc.contains("entry.isError() ? theme.errColor")
+                && stepFmtSrc.contains("RichTextFormatter.typefaceSpan(theme.uiBoldTypeface)")
+                && batchSrc.contains("RichTextFormatter.typefaceSpan(theme.uiBoldTypeface)"),
+            "ToolStep error cards use 1px errLineColor border, fg3Decor icon tint, and medium weight-600 tool verbs");
+
         ha.chi.mia.ui.theme.ThemeTokens qsLight = ha.chi.mia.ui.theme.ThemePalettes.forWebSkin("qiusuo", "", false, 1.0f, false);
         ha.chi.mia.ui.theme.ThemeTokens agyAccent = ha.chi.mia.ui.theme.AccentAdjuster.applyCustomAccent(
             qsLight, "qiusuo", false, "#4285f4");

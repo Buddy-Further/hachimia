@@ -84,19 +84,19 @@ public final class ToolStepViewHelper {
 
             chev = new TextView(ctx);
             chev.setText(SkinRules.toggleTriGlyph(false));
-            chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+            chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
             chev.setTypeface(theme.uiTypeface);
             chev.setIncludeFontPadding(false);
             chev.setGravity(Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            clp.setMarginEnd(theme.dp(6));
+            clp.setMarginEnd(theme.dp(8));
             headRow.addView(chev, clp);
 
             icon = new ImageView(ctx);
             icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(theme.dp(15), theme.dp(15));
-            ilp.setMarginEnd(theme.dp(6));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(theme.dp(14), theme.dp(14));
+            ilp.setMarginEnd(theme.dp(8));
             headRow.addView(icon, ilp);
 
             head = new TextView(ctx);
@@ -346,7 +346,7 @@ public final class ToolStepViewHelper {
             rv.outLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
             rv.out.setTextColor(theme.fgSub);
             rv.out.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
-            rv.thinkLineBg.configure(theme.tokens.border, Math.max(1f, theme.dpF(2f)));
+            rv.thinkLineBg.configure(theme.tokens.border, theme.borderPx(2f));
             rv.bodyTopDivider.setBackgroundColor(theme.tokens.bg3);
             rv.richDivider.setBackgroundColor(ThemeTokens.withAlpha(theme.fg, 20));
             rv.outTopDivider.setBackgroundColor(ThemeTokens.withAlpha(theme.fg, 20));
@@ -365,6 +365,7 @@ public final class ToolStepViewHelper {
         if (isThink) {
             rv.chev.setTextColor(rules.standaloneThinkTitleInk(theme.tokens, theme.dark));
             rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
+            setMarginEndIfChanged(rv.chev, theme.dp(6));
             rv.box.setMinimumHeight(0);
             rv.headRow.setMinimumHeight(0);
             rv.headRow.setPadding(theme.dp(11), theme.dp(6), theme.dp(11), theme.dp(6));
@@ -386,7 +387,8 @@ public final class ToolStepViewHelper {
             rv.lastError = false;
         } else {
             rv.chev.setTextColor(theme.tokens.fg3Decor);
-            rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+            rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
+            setMarginEndIfChanged(rv.chev, theme.dp(8));
             rv.box.setMinimumHeight(0);
             rv.headRow.setMinimumHeight(theme.dp(35));
             rv.headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
@@ -396,15 +398,17 @@ public final class ToolStepViewHelper {
             if (themeChanged || errorChanged || rv.box.getBackground() != rv.bg) {
                 rv.bg.setColor(theme.tokens.bg2);
                 rv.bg.setCornerRadius(theme.dpF(rules.toolCardCornerDp()));
-                int strokeW = theme.borderPx(isErr ? 1.5f : 1f);
-                int strokeCol = isErr ? theme.errColor : rules.toolCardBorderColor(theme.tokens, theme.dark);
+                int strokeW = theme.borderPx(1f);
+                int strokeCol = isErr
+                    ? rules.errLineColor(theme.tokens, theme.dark)
+                    : rules.toolCardBorderColor(theme.tokens, theme.dark);
                 rv.bg.setStroke(strokeW, strokeCol);
                 rv.box.setBackground(rv.bg);
                 rv.lastError = isErr;
             }
             if (rv.icon.getVisibility() != View.VISIBLE) rv.icon.setVisibility(View.VISIBLE);
             String iconName = toolIconName(entry.name(), entry.inputPreview());
-            int iconTint = isErr ? theme.errColor : theme.fgSub;
+            int iconTint = theme.tokens.fg3Decor;
             if (themeChanged || !iconName.equals(rv.lastIconName) || errorChanged) {
                 rv.lastIconName = iconName;
                 ThemeIcons.applyTo(rv.icon, iconName, iconTint);
@@ -467,6 +471,13 @@ public final class ToolStepViewHelper {
         rv.bodyBox.setVisibility(showBody ? View.VISIBLE : View.GONE);
         rv.bodyTopDivider.setVisibility(showBody && !isThink ? View.VISIBLE : View.GONE);
         rv.theme = theme;
+    }
+
+    static void setMarginEndIfChanged(View v, int me) {
+        if (v.getLayoutParams() instanceof LinearLayout.LayoutParams lp && lp.getMarginEnd() != me) {
+            lp.setMarginEnd(me);
+            v.setLayoutParams(lp);
+        }
     }
 
     /** 工具动作动词本地化映射（对齐 Web TOOL_VERB，经 NativeTheme.t 本地化）。 */

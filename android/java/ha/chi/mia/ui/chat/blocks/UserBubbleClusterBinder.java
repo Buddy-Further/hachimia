@@ -15,7 +15,6 @@ import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.UserBubbleClusterBlock;
-import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.widgets.ParagraphBindHelper;
 import ha.chi.mia.ui.widgets.ParagraphTextView;
@@ -208,7 +207,7 @@ public final class UserBubbleClusterBinder implements BlockBinder<UserBubbleClus
                 rv.bold = isHeading;
                 rv.tv.setTypeface(isHeading ? theme.uiBoldTypeface : theme.uiTypeface,
                     isHeading ? Typeface.BOLD : Typeface.NORMAL);
-                rv.tv.setLineSpacing(0f, NativeFontLoader.LINE_SPACING_MULTIPLIER);
+                ParagraphBindHelper.applyCssLineBase(rv.tv);
                 rv.tv.setLetterSpacing(0f);
                 rv.theme = theme;
                 if (Build.VERSION.SDK_INT >= 28) {
@@ -226,9 +225,12 @@ public final class UserBubbleClusterBinder implements BlockBinder<UserBubbleClus
 
             ParagraphBindHelper.bindUserClusterMarker(rv.markerView, rv.markerState, theme, variant, item.marker());
             int[] sel = UserBubbleHelper.sliceClusterSelection(items, i, ctx.selectionStart(), ctx.selectionEnd());
+            float cssSp = UserBubbleHelper.textSizeSpForParagraph(theme, variant, item.level());
+            int lhPx = RichTextFormatter.computeLineHeightPx(
+                theme, cssSp, isHeading ? 1.35f : RichTextFormatter.cssLineHeightRatio(false));
             ParagraphBindHelper.bindRichTextAndSelection(
                 rv.tv, item.text(), item.spans(), theme, rv.cachedMetricsParams,
-                ctx.onRenderCrash(), sel[0], sel[1], state.linkHandler
+                ctx.onRenderCrash(), sel[0], sel[1], state.linkHandler, lhPx, false
             );
         }
 
@@ -265,7 +267,7 @@ public final class UserBubbleClusterBinder implements BlockBinder<UserBubbleClus
             markerView.setVisibility(View.GONE);
             markerView.setIncludeFontPadding(false);
             markerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(theme.bodySp));
-            markerView.setLineSpacing(0f, NativeFontLoader.LINE_SPACING_MULTIPLIER);
+            ParagraphBindHelper.applyCssLineBase(markerView);
             markerView.setTypeface(theme.uiTypeface, Typeface.NORMAL);
             LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -277,7 +279,7 @@ public final class UserBubbleClusterBinder implements BlockBinder<UserBubbleClus
             tv.setTextColor(UserBubbleHelper.userTextColor(theme));
             tv.setTypeface(theme.uiTypeface, Typeface.NORMAL);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(theme.bodySp));
-            tv.setLineSpacing(0f, NativeFontLoader.LINE_SPACING_MULTIPLIER);
+            ParagraphBindHelper.applyCssLineBase(tv);
             tv.setOnLongClickListener(state.longPress);
             row.addView(tv, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));

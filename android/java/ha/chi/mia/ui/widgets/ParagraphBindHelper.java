@@ -2,7 +2,9 @@ package ha.chi.mia.ui.widgets;
 
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -25,6 +27,8 @@ public final class ParagraphBindHelper {
         public boolean styled;
         public String lastText = "";
         public int lastColor;
+        public boolean lastDotMode;
+        public final GradientDrawable bulletDot = new GradientDrawable();
     }
 
     private ParagraphBindHelper() {}
@@ -69,12 +73,25 @@ public final class ParagraphBindHelper {
         if (nextUserBubble) bubble.invalidate();
     }
 
+    /** 统一关闭回退字体行距膨胀并重置倍数为 1x，由 FixedLineHeightSpan 精确锁定 Web CSS 行盒高度。 */
+    public static void applyCssLineBase(TextView tv) {
+        if (tv == null) return;
+        if (Build.VERSION.SDK_INT >= 28) tv.setFallbackLineSpacing(false);
+        tv.setLineSpacing(0f, 1f);
+    }
+
+    /** 列表项左缩进（对齐 Web ul/ol padding-inline-start: 21px，圆点落在左侧留白内而非文字前叠 21dp）。 */
+    public static int listExtraLeftDp(int indent, String marker) {
+        int base = "•".equals(marker) ? 7 : 4;
+        return Math.max(0, indent) * 16 + base;
+    }
+
     public static int listItemPadTop(NativeTheme theme) {
-        return theme.dp(1.5f);
+        return theme.dp(2.5f);
     }
 
     public static int listItemPadBottom(NativeTheme theme) {
-        return theme.dp(1.5f);
+        return theme.dp(2.5f);
     }
 
     public static int blockquotePadV(NativeTheme theme) {
@@ -96,23 +113,54 @@ public final class ParagraphBindHelper {
                 state.visible = true;
                 markerView.setVisibility(View.VISIBLE);
             }
-            if (!state.styled || state.theme != theme) {
+            boolean dotMode = "•".equals(marker);
+            int mColor = UserBubbleHelper.markerColor(theme, variant, marker, checked);
+            if (!state.styled || state.theme != theme || state.lastDotMode != dotMode) {
                 markerView.setIncludeFontPadding(false);
+                markerView.setGravity(Gravity.CENTER_VERTICAL);
                 markerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(theme.bodySp));
                 markerView.setTypeface(theme.readTypeface, Typeface.NORMAL);
-                markerView.setLineSpacing(0f, NativeFontLoader.readLineSpacingMultiplier(theme.useSerif));
+                applyCssLineBase(markerView);
+                int lhPx = RichTextFormatter.computeLineHeightPx(
+                    theme, theme.bodySp, RichTextFormatter.cssLineHeightRatio(theme.useSerif));
+                markerView.setMinimumHeight(lhPx);
                 markerView.setLetterSpacing(NativeFontLoader.readLetterSpacing(theme.useSerif));
+                if (markerView.getLayoutParams() instanceof LinearLayout.LayoutParams mlp) {
+                    int me = theme.dp(dotMode ? 9 : 6);
+                    if (mlp.getMarginEnd() != me) {
+                        mlp.setMarginEnd(me);
+                        markerView.setLayoutParams(mlp);
+                    }
+                }
                 state.styled = true;
                 state.theme = theme;
+                state.lastDotMode = dotMode;
+                state.lastColor = 0;
+                state.lastText = "\uFFFF";
             }
-            if (!marker.equals(state.lastText)) {
-                state.lastText = marker;
-                markerView.setText(marker);
-            }
-            int mColor = UserBubbleHelper.markerColor(theme, variant, marker, checked);
-            if (state.lastColor != mColor) {
-                state.lastColor = mColor;
-                markerView.setTextColor(mColor);
+            if (dotMode) {
+                if (state.lastColor != mColor || !"\u200B".equals(state.lastText)) {
+                    state.lastColor = mColor;
+                    state.lastText = "\u200B";
+                    int d = Math.max(4, theme.dp(5f));
+                    state.bulletDot.setShape(GradientDrawable.OVAL);
+                    state.bulletDot.setColor(mColor);
+                    state.bulletDot.setBounds(0, 0, d, d);
+                    markerView.setText("\u200B");
+                    markerView.setCompoundDrawablesRelative(state.bulletDot, null, null, null);
+                }
+            } else {
+                if (markerView.getCompoundDrawablesRelative()[0] != null) {
+                    markerView.setCompoundDrawablesRelative(null, null, null, null);
+                }
+                if (!marker.equals(state.lastText)) {
+                    state.lastText = marker;
+                    markerView.setText(marker);
+                }
+                if (state.lastColor != mColor) {
+                    state.lastColor = mColor;
+                    markerView.setTextColor(mColor);
+                }
             }
         } else if (state.visible) {
             state.visible = false;
@@ -136,7 +184,10 @@ public final class ParagraphBindHelper {
             if (!state.styled || state.theme != theme) {
                 markerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(theme.bodySp));
                 markerView.setTypeface(theme.uiTypeface, Typeface.NORMAL);
-                markerView.setLineSpacing(0f, NativeFontLoader.LINE_SPACING_MULTIPLIER);
+                applyCssLineBase(markerView);
+                int lhPx = RichTextFormatter.computeLineHeightPx(
+                    theme, theme.bodySp, RichTextFormatter.cssLineHeightRatio(false));
+                markerView.setMinimumHeight(lhPx);
                 markerView.setLetterSpacing(0f);
                 state.styled = true;
                 state.theme = theme;
@@ -167,7 +218,27 @@ public final class ParagraphBindHelper {
         int selEnd,
         Consumer<String> linkHandler
     ) {
-        RichTextFormatter.Built built = RichTextFormatter.format(text, spans, theme);
+        bindRichTextAndSelection(tv, text, spans, theme, cachedMetricsParams, onRenderCrash,
+            selStart, selEnd, linkHandler, -1, theme != null && theme.useSerif);
+    }
+
+    public static void bindRichTextAndSelection(
+        ParagraphTextView tv,
+        String text,
+        List<InlineSpan> spans,
+        NativeTheme theme,
+        Object cachedMetricsParams,
+        Runnable onRenderCrash,
+        int selStart,
+        int selEnd,
+        Consumer<String> linkHandler,
+        int lineHeightPx,
+        boolean useSerif
+    ) {
+        int lhPx = lineHeightPx >= 0 ? lineHeightPx : (theme != null
+            ? RichTextFormatter.computeLineHeightPx(theme, theme.bodySp, RichTextFormatter.cssLineHeightRatio(useSerif))
+            : 0);
+        RichTextFormatter.Built built = RichTextFormatter.format(text, spans, theme, lhPx, useSerif);
         RichTextFormatter.bindToView(tv, built, cachedMetricsParams, onRenderCrash);
         tv.setSelectionRange(selStart, selEnd);
         tv.setLinkHandler(built.linkSpans(), linkHandler);

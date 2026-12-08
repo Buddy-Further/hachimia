@@ -1,11 +1,9 @@
 package ha.chi.mia.ui.widgets;
 
-import android.graphics.Typeface;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
-import android.text.style.StyleSpan;
 import android.text.style.UnderlineSpan;
 import android.view.View;
 
@@ -388,19 +386,25 @@ public final class ToolStepContentFormatter {
         }
         String verb = toolVerb(entry.name());
         sb.append(verb);
-        int verbColor = entry.isError() ? theme.errColor : theme.tokens.toolColor;
-        sb.setSpan(new ForegroundColorSpan(verbColor), 0, verb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        sb.setSpan(new StyleSpan(Typeface.BOLD), 0, verb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(new ForegroundColorSpan(theme.tokens.toolColor), 0, verb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(RichTextFormatter.typefaceSpan(theme.uiBoldTypeface), 0, verb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         String rawArg = !entry.summary().isEmpty() ? entry.summary() : firstLine(entry.inputPreview());
         rawArg = ToolStepRichBodyHelper.summarizeStepsFallback(entry.name(), rawArg, entry.inputPreview());
         String arg = shortToolArg(rawArg, cwd);
-        if (isPathLikeArg(entry) && arg.length() > 72) {
+        boolean pathLike = isPathLikeArg(entry);
+        if (pathLike && arg.length() > 72) {
             arg = middleTruncatePath(arg, 72);
         }
         if (!arg.isEmpty()) {
             int s = sb.length();
-            sb.append(" ").append(arg);
+            sb.append("  ").append(arg);
             sb.setSpan(new ForegroundColorSpan(theme.tokens.fg3Decor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (pathLike) {
+                if (theme.monoTypeface != null) {
+                    sb.setSpan(RichTextFormatter.typefaceSpan(theme.monoTypeface), s + 2, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                sb.setSpan(new RelativeSizeSpan(11.5f / 12.5f), s + 2, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
         }
         return sb;
     }

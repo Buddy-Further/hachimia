@@ -1,5 +1,6 @@
 package ha.chi.mia.ui.widgets;
 
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.text.PrecomputedText;
@@ -8,8 +9,10 @@ import android.text.SpannableStringBuilder;
 import android.text.SpannedString;
 import android.text.TextPaint;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.LineHeightSpan;
 import android.text.style.MetricAffectingSpan;
 import android.text.style.RelativeSizeSpan;
+import android.text.style.ScaleXSpan;
 import android.text.style.StrikethroughSpan;
 import android.text.style.StyleSpan;
 import android.text.style.SubscriptSpan;
@@ -106,15 +109,17 @@ public final class RichTextFormatter {
 
     private static final Object CACHE_LOCK = new Object();
     private static final LruCacheMap<FormatKey, Built> CACHE = new LruCacheMap<>(MAX_CACHE_ENTRIES);
+    private static boolean lastCacheUseSerif;
+    private static int lastCacheLineHeightPx;
     private static final Object PRECOMPUTED_LOCK = new Object();
     private static final LruCacheMap<PrecomputedKey, Object> PRECOMPUTED_CACHE =
         new LruCacheMap<>(MAX_PRECOMPUTED_ENTRIES);
     private static final AtomicReferenceArray<Object> METRICS_PARAMS = new AtomicReferenceArray<>(STYLE_COUNT);
 
-    private static final class MonoTypefaceSpan extends MetricAffectingSpan {
+    private static final class CustomTypefaceSpan extends MetricAffectingSpan {
         private final Typeface tf;
 
-        MonoTypefaceSpan(Typeface tf) {
+        CustomTypefaceSpan(Typeface tf) {
             this.tf = tf;
         }
 
@@ -129,7 +134,79 @@ public final class RichTextFormatter {
         }
     }
 
+    /** 固定 CSS 行盒高度（半行距上下均分，消除中文 CC Song 与纯等宽 CC Mono 行距忽大忽小）。 */
+    private static final class FixedLineHeightSpan implements LineHeightSpan {
+        private final int targetPx;
+        private final int paraGapPx;
+
+        FixedLineHeightSpan(int targetPx, int paraGapPx) {
+            this.targetPx = targetPx;
+            this.paraGapPx = paraGapPx;
+        }
+
+        @Override
+        public void chooseHeight(CharSequence text, int start, int end, int spanstartv, int v, Paint.FontMetricsInt fm) {
+            if (paraGapPx > 0 && end - start == 1 && start >= 0 && start < text.length() && text.charAt(start) == '\n') {
+                fm.ascent = -paraGapPx;
+                fm.descent = 0;
+                fm.top = -paraGapPx;
+                fm.bottom = 0;
+                return;
+            }
+            if (targetPx <= 0) return;
+            int curH = fm.descent - fm.ascent;
+            if (curH <= 0 || curH >= targetPx) return;
+            int diff = targetPx - curH;
+            int addTop = diff / 2;
+            int addBot = diff - addTop;
+            fm.ascent -= addTop;
+            fm.descent += addBot;
+            fm.top = Math.min(fm.top, fm.ascent);
+            fm.bottom = Math.max(fm.bottom, fm.descent);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof FixedLineHeightSpan other
+                && targetPx == other.targetPx && paraGapPx == other.paraGapPx;
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * targetPx + paraGapPx;
+        }
+    }
+
     private RichTextFormatter() {}
+
+    /** Web code { font-size: .86em } 与 CC Mono 无 size-adjust 对齐：补偿正文 0.96 / 0.93 系数。 */
+    public static float inlineCodeRelativeSize(boolean useSerif) {
+        return 0.86f / (useSerif ? NativeTheme.SERIF_SIZE_ADJUST : NativeTheme.UI_SIZE_ADJUST);
+    }
+
+    /** Web 正文 CSS line-height：衬线 1.78、无衬线 1.70。 */
+    public static float cssLineHeightRatio(boolean useSerif) {
+        return useSerif ? 1.78f : 1.70f;
+    }
+
+    /** 按 CSS px × ratio 换算固定行盒像素（兼容 scaledDensity）。 */
+    public static int computeLineHeightPx(NativeTheme theme, float cssSp, float ratio) {
+        if (theme == null || cssSp <= 0f || ratio <= 0f) return 0;
+        float sd = theme.scaledDensity > 0f ? theme.scaledDensity : Math.max(1f, theme.density);
+        return Math.max(1, Math.round(cssSp * ratio * sd));
+    }
+
+    /** 构造自定义字重/字体 Span（供工具步骤动词对齐 Web 600 = hei-500，避免 StyleSpan.BOLD 过粗）。 */
+    public static MetricAffectingSpan typefaceSpan(Typeface tf) {
+        return new CustomTypefaceSpan(tf);
+    }
+
+    /** 识别 Web 01-core.js 风格本机绝对路径（行内代码自动标为可点击路径链接）。 */
+    public static boolean isLocalPathCode(String s) {
+        if (s == null || s.length() < 6 || s.indexOf('\n') >= 0) return false;
+        return s.startsWith("/storage/") || s.startsWith("/sdcard/")
+            || s.startsWith("/data/") || s.startsWith("/mnt/");
+    }
 
     public static boolean shouldCache(String raw, List<InlineSpan> spans) {
         return raw != null && !raw.isEmpty() && raw.length() <= MAX_CACHEABLE_TEXT_LEN
@@ -176,20 +253,37 @@ public final class RichTextFormatter {
     }
 
     public static Built format(String raw, List<InlineSpan> spans, NativeTheme theme) {
+        int lhPx = theme != null
+            ? computeLineHeightPx(theme, theme.bodySp, cssLineHeightRatio(theme.useSerif))
+            : 0;
+        return format(raw, spans, theme, lhPx, theme != null && theme.useSerif);
+    }
+
+    public static Built format(String raw, List<InlineSpan> spans, NativeTheme theme, int lineHeightPx, boolean useSerif) {
         String s = raw == null ? "" : raw;
         boolean hasSpans = spans != null && !spans.isEmpty();
         boolean hasParaBreak = !s.isEmpty() && s.indexOf("\n\n") >= 0;
-        if (s.isEmpty() || (!hasSpans && !hasParaBreak)) {
+        if (s.isEmpty()) {
             return new Built(s, EMPTY_RANGES, List.of());
         }
-        boolean cacheable = shouldCache(s, spans);
+        int bodyLhPx = theme != null
+            ? computeLineHeightPx(theme, theme.bodySp, cssLineHeightRatio(theme.useSerif))
+            : 0;
+        boolean cacheable = shouldCache(s, spans) && theme != null
+            && lineHeightPx == bodyLhPx && useSerif == theme.useSerif;
         FormatKey key = cacheable
             ? new FormatKey(s, spans, theme.inlineCodeFg, theme.tokens.toolColor, theme.fg)
             : null;
         if (key != null) {
             synchronized (CACHE_LOCK) {
-                Built hit = CACHE.get(key);
-                if (hit != null) return hit;
+                if (lastCacheUseSerif != useSerif || lastCacheLineHeightPx != lineHeightPx) {
+                    CACHE.clear();
+                    lastCacheUseSerif = useSerif;
+                    lastCacheLineHeightPx = lineHeightPx;
+                } else {
+                    Built hit = CACHE.get(key);
+                    if (hit != null) return hit;
+                }
             }
         }
 
@@ -197,35 +291,57 @@ public final class RichTextFormatter {
         int len = s.length();
         List<Integer> codeList = null;
         List<InlineSpan> links = null;
+        float codeRel = inlineCodeRelativeSize(useSerif);
 
         if (hasSpans) for (InlineSpan sp : spans) {
             int st = Math.max(0, Math.min(len, sp.start()));
             int en = Math.max(st, Math.min(len, sp.end()));
             if (en <= st) continue;
             switch (sp.kind()) {
-                case "bold" -> sb.setSpan(new StyleSpan(Typeface.BOLD), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                case "bold" -> {
+                    Typeface boldTf = theme != null ? (useSerif ? theme.readBoldTypeface : theme.uiBoldTypeface) : null;
+                    sb.setSpan(
+                        boldTf != null ? new CustomTypefaceSpan(boldTf) : new StyleSpan(Typeface.BOLD),
+                        st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
                 case "italic" -> sb.setSpan(new StyleSpan(Typeface.ITALIC), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 case "bold_italic" -> sb.setSpan(new StyleSpan(Typeface.BOLD_ITALIC), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 case "strike" -> sb.setSpan(new StrikethroughSpan(), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 case "code" -> {
                     sb.setSpan(
-                        theme.monoTypeface != null ? new MonoTypefaceSpan(theme.monoTypeface) : new TypefaceSpan("monospace"),
+                        theme != null && theme.monoTypeface != null
+                            ? new CustomTypefaceSpan(theme.monoTypeface)
+                            : new TypefaceSpan("monospace"),
                         st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     );
-                    sb.setSpan(new RelativeSizeSpan(0.86f), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    sb.setSpan(new ForegroundColorSpan(theme.inlineCodeFg), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    sb.setSpan(new RelativeSizeSpan(codeRel), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    String codeText = s.substring(st, en);
+                    if (theme != null && isLocalPathCode(codeText)) {
+                        sb.setSpan(new ForegroundColorSpan(theme.accent), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        if (links == null) links = new ArrayList<>(4);
+                        links.add(new InlineSpan(st, en, "link", codeText));
+                    } else if (theme != null) {
+                        sb.setSpan(new ForegroundColorSpan(theme.inlineCodeFg), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    // 拓宽行内代码紧邻空格，为 5dp 胶囊水平内边距留出真实占位（零偏移改动，不破坏选区）
+                    if (st > 0 && s.charAt(st - 1) == ' ') widenAdjacentSpace(sb, st - 1);
+                    if (en < len && s.charAt(en) == ' ') widenAdjacentSpace(sb, en);
                     if (codeList == null) codeList = new ArrayList<>(8);
                     codeList.add(st);
                     codeList.add(en);
                 }
                 case "link" -> {
-                    sb.setSpan(new ForegroundColorSpan(theme.tokens.toolColor), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    if (theme != null) {
+                        sb.setSpan(new ForegroundColorSpan(theme.tokens.toolColor), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
                     if (links == null) links = new ArrayList<>(4);
                     links.add(new InlineSpan(st, en, "link", sp.arg()));
                 }
                 case "math" -> {
                     sb.setSpan(new TypefaceSpan("serif"), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    sb.setSpan(new ForegroundColorSpan(theme.fg), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    if (theme != null) {
+                        sb.setSpan(new ForegroundColorSpan(theme.fg), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
                 }
                 case "sup" -> {
                     sb.setSpan(new SuperscriptSpan(), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -239,8 +355,10 @@ public final class RichTextFormatter {
             }
         }
 
-        if (hasParaBreak) {
-            // 压缩 MsgProseBlock 段落间空行至 Web p { margin-bottom: 10px } 视觉高度，不改动文本偏移与选区索引
+        if (lineHeightPx > 0) {
+            int paraGapPx = hasParaBreak && theme != null ? theme.dp(10) : 0;
+            sb.setSpan(new FixedLineHeightSpan(lineHeightPx, paraGapPx), 0, len, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        } else if (hasParaBreak) {
             for (int pos = s.indexOf("\n\n"); pos >= 0 && pos + 2 <= len; pos = s.indexOf("\n\n", pos + 2)) {
                 sb.setSpan(new RelativeSizeSpan(0.38f), pos + 1, pos + 2, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
@@ -261,6 +379,16 @@ public final class RichTextFormatter {
             }
         }
         return built;
+    }
+
+    private static void widenAdjacentSpace(SpannableStringBuilder sb, int idx) {
+        ScaleXSpan[] existing = sb.getSpans(idx, idx + 1, ScaleXSpan.class);
+        if (existing != null && existing.length > 0) {
+            for (ScaleXSpan ex : existing) sb.removeSpan(ex);
+            sb.setSpan(new ScaleXSpan(2.8f), idx, idx + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        } else {
+            sb.setSpan(new ScaleXSpan(2.15f), idx, idx + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
     }
 
     /** 后台线程预热富文本 Span 缓存与 PrecomputedText（锁外执行 PrecomputedText.create）。 */

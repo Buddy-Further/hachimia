@@ -13,6 +13,7 @@ import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.model.MsgProseBlock;
 import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.widgets.ParagraphBindHelper;
 import ha.chi.mia.ui.widgets.ParagraphTextView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 
@@ -59,7 +60,7 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
         tv.setTextColor(theme.fg);
         tv.setTypeface(theme.readTypeface, Typeface.NORMAL);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(theme.bodySp));
-        tv.setLineSpacing(0f, NativeFontLoader.readLineSpacingMultiplier(theme.useSerif));
+        ParagraphBindHelper.applyCssLineBase(tv);
         tv.setLetterSpacing(NativeFontLoader.readLetterSpacing(theme.useSerif));
         tv.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(6));
         tv.setLayoutParams(new ViewGroup.LayoutParams(
@@ -93,7 +94,7 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
             tv.applyTheme(theme);
             tv.setTypeface(theme.readTypeface, Typeface.NORMAL);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(theme.bodySp));
-            tv.setLineSpacing(0f, NativeFontLoader.readLineSpacingMultiplier(theme.useSerif));
+            ParagraphBindHelper.applyCssLineBase(tv);
             tv.setLetterSpacing(NativeFontLoader.readLetterSpacing(theme.useSerif));
             state.theme = theme;
             state.fontScale = theme.fontScale;

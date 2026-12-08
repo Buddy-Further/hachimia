@@ -113,7 +113,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
 
         TextView chevron = new TextView(ctx);
         chevron.setText(SkinRules.toggleTriGlyph(false));
-        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
         chevron.setTypeface(theme.uiTypeface);
         chevron.setIncludeFontPadding(false);
         chevron.setGravity(Gravity.CENTER_VERTICAL);

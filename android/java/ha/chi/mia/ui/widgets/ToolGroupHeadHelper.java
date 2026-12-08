@@ -218,7 +218,7 @@ public final class ToolGroupHeadHelper {
             statusView.setVisibility(View.GONE);
         } else {
             chevron.setTextColor(theme.tokens.fg3Decor);
-            chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+            chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
             headCard.setMinimumHeight(theme.dp(38));
             headCard.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
             headBg.setColor(theme.tokens.bg2);

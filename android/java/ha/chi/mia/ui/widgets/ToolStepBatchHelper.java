@@ -1,13 +1,11 @@
 package ha.chi.mia.ui.widgets;
 
 import android.content.Context;
-import android.graphics.Typeface;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
-import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -189,14 +187,14 @@ public final class ToolStepBatchHelper {
         if (sp > 0) {
             sb.append(label, 0, sp);
             sb.setSpan(new ForegroundColorSpan(theme.tokens.toolColor), 0, sp, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            sb.setSpan(new StyleSpan(Typeface.BOLD), 0, sp, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(RichTextFormatter.typefaceSpan(theme.uiBoldTypeface), 0, sp, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             int restStart = sb.length();
             sb.append("  ").append(label.substring(sp + 1));
             sb.setSpan(new ForegroundColorSpan(theme.fgSub), restStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         } else {
             sb.append(label);
             sb.setSpan(new ForegroundColorSpan(theme.tokens.toolColor), 0, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            sb.setSpan(new StyleSpan(Typeface.BOLD), 0, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(RichTextFormatter.typefaceSpan(theme.uiBoldTypeface), 0, label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         String peek = extractBatchPeek(batch, cwd);
         if (!peek.isEmpty()) {
@@ -231,8 +229,9 @@ public final class ToolStepBatchHelper {
         rv.headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
         rv.chev.setTextColor(theme.tokens.fg3Decor);
         rv.chev.setTypeface(theme.uiTypeface);
-        rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+        rv.chev.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(8.5f));
         rv.chev.setIncludeFontPadding(false);
+        ToolStepViewHelper.setMarginEndIfChanged(rv.chev, theme.dp(8));
         rv.chev.animate().cancel();
         rv.chev.setRotation(0f);
         rv.chev.setText(SkinRules.toggleTriGlyph(expanded));
@@ -241,7 +240,7 @@ public final class ToolStepBatchHelper {
         String iconName = batchIconName(batch);
         if (rv.theme != theme || !iconName.equals(rv.lastIconName)) {
             rv.lastIconName = iconName;
-            ThemeIcons.applyTo(rv.icon, iconName, theme.fgSub);
+            ThemeIcons.applyTo(rv.icon, iconName, theme.tokens.fg3Decor);
         }
 
         rv.head.setTypeface(theme.uiTypeface);

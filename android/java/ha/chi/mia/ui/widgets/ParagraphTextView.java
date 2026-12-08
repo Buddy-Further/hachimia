@@ -7,6 +7,9 @@ import android.graphics.Typeface;
 import android.os.Build;
 import android.text.Layout;
 import android.text.PrecomputedText;
+import android.text.Spanned;
+import android.text.TextUtils;
+import android.text.style.LineHeightSpan;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import android.widget.TextView;
@@ -185,7 +188,8 @@ public final class ParagraphTextView extends TextView {
             && getText() != null && Arrays.equals(this.codeRanges, nextRanges);
         boolean samePlain = precomputed == null && text != null && getText() != null
             && (lastBoundSource == text
-                || (text instanceof String str && lastBoundSource instanceof String prevStr && str.equals(prevStr)))
+                || (text instanceof String str && lastBoundSource instanceof String prevStr && str.equals(prevStr))
+                || isSameLineHeightOnlySpanned(lastBoundSource, text))
             && Arrays.equals(this.codeRanges, nextRanges);
         if (samePrecomputed || samePlain) return;
 
@@ -202,6 +206,15 @@ public final class ParagraphTextView extends TextView {
             this.lastBoundSource = text;
         }
         if (getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(false);
+    }
+
+    private static boolean isSameLineHeightOnlySpanned(CharSequence prev, CharSequence next) {
+        if (!(prev instanceof Spanned sp) || !(next instanceof Spanned sn)) return false;
+        if (sp.length() != sn.length() || !TextUtils.equals(sp, sn)) return false;
+        Object[] pSpans = sp.getSpans(0, sp.length(), Object.class);
+        Object[] nSpans = sn.getSpans(0, sn.length(), Object.class);
+        return pSpans != null && nSpans != null && pSpans.length == 1 && nSpans.length == 1
+            && pSpans[0] instanceof LineHeightSpan && pSpans[0].equals(nSpans[0]);
     }
 
     /** 根据屏幕局部坐标换算 UTF-16 字符偏移（供跨块鼠/笔选字控制器使用）。 */
