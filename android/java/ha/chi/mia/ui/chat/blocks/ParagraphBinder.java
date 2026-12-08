@@ -86,6 +86,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
     public LinearLayout createContentView(Context ctx) {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setBaselineAligned(false);
         box.setGravity(Gravity.START);
         int padH = theme.dp(16);
         int padT = theme.dp(4);

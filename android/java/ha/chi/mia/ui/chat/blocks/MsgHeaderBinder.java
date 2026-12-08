@@ -55,6 +55,7 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
     public LinearLayout createContentView(Context ctx) {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBaselineAligned(false);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(4));
         row.setLayoutParams(new ViewGroup.LayoutParams(

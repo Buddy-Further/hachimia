@@ -488,5 +488,22 @@ public final class SmoothnessPerfRegressionTest {
             "ParagraphGeometry uses O(1) uniform LTR fast-path and RichTextFormatter consolidates InlineCodeSpan");
         check(!stepHelper.contains("rv.chev.animate().cancel()") && metricsSrc.contains("VSYNC_TIMESTAMP"),
             "ToolStepViewHelper avoids ViewPropertyAnimator allocation and ChaosMetrics deduplicates FrameMetrics by VSYNC_TIMESTAMP");
+
+        // 13. Round 7 LinearLayout baselineAligned double-measure fix, UNSPECIFIED fastDisplayMode retention & idle scrollbar suppression
+        String paraBinderSrc = readSrc("android/java/ha/chi/mia/ui/chat/blocks/ParagraphBinder.java");
+        String msgHeaderSrc = readSrc("android/java/ha/chi/mia/ui/chat/blocks/MsgHeaderBinder.java");
+        String drawerStyleSrc = readSrc("android/java/ha/chi/mia/ui/drawer/DrawerRowStyleHelper.java");
+        check(paraBinderSrc.contains("box.setBaselineAligned(false)")
+                && codeViewSrc.contains("bodyRow.setBaselineAligned(false)")
+                && stepHelper.contains("headRow.setBaselineAligned(false)")
+                && groupBinder.contains("headCard.setBaselineAligned(false)")
+                && msgHeaderSrc.contains("row.setBaselineAligned(false)")
+                && drawerStyleSrc.contains("box.setBaselineAligned(false)"),
+            "Weighted horizontal LinearLayouts disable baselineAligned to prevent Pass-1 UNSPECIFIED double measurement");
+        check(paraTv.contains("Layout.getDesiredWidth(activeText, getPaint())") && paraTv.contains("getBaseline()"),
+            "ParagraphTextView keeps fastDisplayMode alive across UNSPECIFIED measure passes and reports accurate baseline");
+        check(codeViewSrc.contains("suppressInitialAwaken") && codeViewSrc.contains("awakenScrollBars(")
+                && tableViewSrc.contains("suppressInitialAwaken") && tableViewSrc.contains("awakenScrollBars("),
+            "CodeBlockView.TrackScrollView and TableBlockView suppress unsolicited attach-time scrollbar fade wakeups");
     }
 }

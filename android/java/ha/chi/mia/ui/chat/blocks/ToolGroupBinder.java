@@ -107,6 +107,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
 
         LinearLayout headCard = new LinearLayout(ctx);
         headCard.setOrientation(LinearLayout.HORIZONTAL);
+        headCard.setBaselineAligned(false);
         headCard.setGravity(Gravity.CENTER_VERTICAL);
         headCard.setMinimumHeight(0);
         headCard.setPadding(theme.dp(10), theme.dp(6), theme.dp(10), theme.dp(6));

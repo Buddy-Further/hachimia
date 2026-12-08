@@ -36,6 +36,7 @@ public final class TableBlockView extends HorizontalScrollView {
     private final int touchSlop;
     private float downX;
     private float downY;
+    private boolean suppressInitialAwaken;
     private Runnable onLongPressAction;
     private final OnLongClickListener longPressListener = v -> {
         if (onLongPressAction != null) onLongPressAction.run();
@@ -94,6 +95,21 @@ public final class TableBlockView extends HorizontalScrollView {
             return availWidth;
         }
         return sumW;
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        suppressInitialAwaken = true;
+        try {
+            super.onAttachedToWindow();
+        } finally {
+            suppressInitialAwaken = false;
+        }
+    }
+
+    @Override
+    protected boolean awakenScrollBars(int startDelay, boolean invalidate) {
+        return !suppressInitialAwaken && super.awakenScrollBars(startDelay, invalidate);
     }
 
     @Override

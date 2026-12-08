@@ -25,7 +25,7 @@ import ha.chi.mia.ui.model.InlineSpan;
  * - 淘汰与 onTrimMemory 时主动调用 RenderNode.discardDisplayList()，内存严格有界。
  */
 final class ParagraphRenderCache {
-    private static final int MAX_ENTRIES = 160;
+    private static final int MAX_ENTRIES = 256;
     private static final int MAX_CACHEABLE_LEN = 4096;
 
     static final class RenderKey {

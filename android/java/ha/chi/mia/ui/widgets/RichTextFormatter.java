@@ -130,8 +130,8 @@ public final class RichTextFormatter {
     private static final class CustomTypefaceSpan extends MetricAffectingSpan {
         private final Typeface tf;
         CustomTypefaceSpan(Typeface tf) { this.tf = tf; }
-        @Override public void updateDrawState(TextPaint ds) { if (tf != null) ds.setTypeface(tf); }
-        @Override public void updateMeasureState(TextPaint ds) { if (tf != null) ds.setTypeface(tf); }
+        @Override public void updateDrawState(TextPaint ds) { if (tf != null && ds.getTypeface() != tf) ds.setTypeface(tf); }
+        @Override public void updateMeasureState(TextPaint ds) { if (tf != null && ds.getTypeface() != tf) ds.setTypeface(tf); }
     }
 
     /** 合并行内代码字体、相对字号与前景色为单枚 Span（减少 3x TextLine/StaticLayout 样式切换）。 */
@@ -144,7 +144,7 @@ public final class RichTextFormatter {
         private InlineCodeSpan(Typeface tf, float relSize, int color, boolean hasColor) {
             this.tf = tf; this.relSize = relSize; this.color = color; this.hasColor = hasColor;
         }
-        @Override public void updateMeasureState(TextPaint ds) { if (tf != null) ds.setTypeface(tf); ds.setTextSize(ds.getTextSize() * relSize); }
+        @Override public void updateMeasureState(TextPaint ds) { if (tf != null && ds.getTypeface() != tf) ds.setTypeface(tf); ds.setTextSize(ds.getTextSize() * relSize); }
         @Override public void updateDrawState(TextPaint ds) { updateMeasureState(ds); if (hasColor) ds.setColor(color); }
     }
 

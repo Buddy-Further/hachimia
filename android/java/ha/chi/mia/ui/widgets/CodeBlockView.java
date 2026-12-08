@@ -119,6 +119,7 @@ public final class CodeBlockView extends FrameLayout {
 
         headerBar = new LinearLayout(ctx);
         headerBar.setOrientation(LinearLayout.HORIZONTAL);
+        headerBar.setBaselineAligned(false);
         headerBar.setGravity(Gravity.CENTER_VERTICAL);
         headerBar.setMinimumHeight(theme.dp(25));
         headerBar.setPadding(theme.dp(12), theme.dp(4), theme.dp(56), theme.dp(4));
@@ -145,6 +146,7 @@ public final class CodeBlockView extends FrameLayout {
 
         bodyRow = new LinearLayout(ctx);
         bodyRow.setOrientation(LinearLayout.HORIZONTAL);
+        bodyRow.setBaselineAligned(false);
         cardCol.addView(bodyRow, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         hScroll = new TrackScrollView(ctx);
@@ -491,15 +493,13 @@ public final class CodeBlockView extends FrameLayout {
         private final int touchSlop;
         private final GradientDrawable leftFade = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] { 0, 0 });
         private final GradientDrawable rightFade = new GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT, new int[] { 0, 0 });
-        private int fadeW;
-        private float downX, downY;
+        private int fadeW; private float downX, downY; private boolean suppressInitialAwaken;
         TrackScrollView(Context ctx) { super(ctx); this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop(); }
-
+        @Override protected void onAttachedToWindow() { suppressInitialAwaken = true; try { super.onAttachedToWindow(); } finally { suppressInitialAwaken = false; } }
+        @Override protected boolean awakenScrollBars(int d, boolean inv) { return !(suppressInitialAwaken || restoringScroll) && super.awakenScrollBars(d, inv); }
         void applyEdgeFade(int bgColor, int widthPx) {
-            this.fadeW = Math.max(0, widthPx);
-            int tr = bgColor & 0x00FFFFFF;
-            leftFade.setColors(new int[] { bgColor, tr }); rightFade.setColors(new int[] { bgColor, tr });
-            invalidate();
+            this.fadeW = Math.max(0, widthPx); int tr = bgColor & 0x00FFFFFF;
+            leftFade.setColors(new int[] { bgColor, tr }); rightFade.setColors(new int[] { bgColor, tr }); invalidate();
         }
 
         @Override protected void dispatchDraw(Canvas canvas) {

@@ -2,6 +2,8 @@ package ha.chi.mia.ui.widgets;
 
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -74,6 +76,7 @@ public final class ToolStepViewHelper {
 
             headRow = new LinearLayout(ctx);
             headRow.setOrientation(LinearLayout.HORIZONTAL);
+            headRow.setBaselineAligned(false);
             headRow.setGravity(Gravity.CENTER_VERTICAL);
             headRow.setMinimumHeight(0);
             headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
@@ -95,6 +98,10 @@ public final class ToolStepViewHelper {
             head = makeTv(ctx, theme, 12.5f, false);
             head.setMaxLines(1);
             head.setEllipsize(TextUtils.TruncateAt.END);
+            if (Build.VERSION.SDK_INT >= 23) {
+                head.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
+                head.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+            }
             headRow.addView(head, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         }
 
@@ -210,13 +217,10 @@ public final class ToolStepViewHelper {
         }
 
         private static LinearLayout.LayoutParams wrapLp() {
-            return new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         }
-
         private static LinearLayout.LayoutParams matchWrapLp() {
-            return new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         }
     }
 
@@ -355,12 +359,8 @@ public final class ToolStepViewHelper {
             rv.thinkLineBg.configure(theme.tokens.border, theme.borderPx(2f));
         }
 
-        if (rv.subBox != null && rv.subBox.getVisibility() != View.GONE) {
-            rv.subBox.setVisibility(View.GONE);
-        }
-        if (rv.headRow.getBackground() != null) {
-            rv.headRow.setBackground(null);
-        }
+        if (rv.subBox != null && rv.subBox.getVisibility() != View.GONE) rv.subBox.setVisibility(View.GONE);
+        if (rv.headRow.getBackground() != null) rv.headRow.setBackground(null);
 
         boolean modeChanged = themeChanged || !rv.lastIsThinkInit || rv.lastIsThink != isThink;
         if (isThink) {
@@ -488,9 +488,7 @@ public final class ToolStepViewHelper {
             rv.bodyBox.setVisibility(showBody ? View.VISIBLE : View.GONE);
         }
         int divVis = (showBody && !isThink) ? View.VISIBLE : View.GONE;
-        if (rv.bodyTopDivider != null && rv.bodyTopDivider.getVisibility() != divVis) {
-            rv.bodyTopDivider.setVisibility(divVis);
-        }
+        if (rv.bodyTopDivider != null && rv.bodyTopDivider.getVisibility() != divVis) rv.bodyTopDivider.setVisibility(divVis);
         rv.theme = theme;
     }
 

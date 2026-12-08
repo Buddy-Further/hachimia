@@ -30,7 +30,7 @@ final class DrawerRowStyleHelper {
 
     static void styleTv(TextView tv, int color, Typeface tf) {
         tv.setTextColor(color);
-        tv.setTypeface(tf);
+        if (tv.getTypeface() != tf) tv.setTypeface(tf);
     }
 
     static void applyPill(GradientDrawable bg, NativeTheme theme, int fill, int strokeCol, float cornerDp) {
@@ -89,6 +89,7 @@ final class DrawerRowStyleHelper {
     static LinearLayout rowBox(Context c, NativeTheme theme, int orientation, int l, int t, int r, int b) {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(orientation);
+        if (orientation == LinearLayout.HORIZONTAL) box.setBaselineAligned(false);
         box.setPadding(theme.dp(l), theme.dp(t), theme.dp(r), theme.dp(b));
         return box;
     }

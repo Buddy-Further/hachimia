@@ -83,13 +83,8 @@ public final class ParagraphTextView extends TextView {
         }
     }
 
-    public long nextBindGen() {
-        return ++bindGen;
-    }
-
-    public long currentBindGen() {
-        return bindGen;
-    }
+    public long nextBindGen() { return ++bindGen; }
+    public long currentBindGen() { return bindGen; }
 
     public void applyTheme(NativeTheme theme) {
         if (theme == null || boundTheme == theme) return;
@@ -160,38 +155,27 @@ public final class ParagraphTextView extends TextView {
     public void setTextSize(int unit, float size) {
         float prev = getTextSize();
         super.setTextSize(unit, size);
-        if (getTextSize() != prev) {
-            geometryDirty = true;
-            lastBoundSource = null;
-            activeEntry = null;
-        }
+        if (getTextSize() != prev) { geometryDirty = true; lastBoundSource = null; activeEntry = null; }
     }
 
     @Override
     public void setTypeface(Typeface tf) {
         Typeface prev = getTypeface();
         super.setTypeface(tf);
-        if (!Objects.equals(getTypeface(), prev)) {
-            geometryDirty = true;
-            lastBoundSource = null;
-            activeEntry = null;
-        }
+        if (!Objects.equals(getTypeface(), prev)) { geometryDirty = true; lastBoundSource = null; activeEntry = null; }
     }
 
     @Override
     public void setTypeface(Typeface tf, int style) {
         Typeface prev = getTypeface();
-        super.setTypeface(tf, style);
-        if (!Objects.equals(getTypeface(), prev)) {
-            geometryDirty = true;
-            lastBoundSource = null;
-            activeEntry = null;
+        if (tf != null && tf == prev && style == Typeface.NORMAL && !getPaint().isFakeBoldText() && getPaint().getTextSkewX() == 0f) {
+            return;
         }
+        super.setTypeface(tf, style);
+        if (!Objects.equals(getTypeface(), prev)) { geometryDirty = true; lastBoundSource = null; activeEntry = null; }
     }
 
-    public void setOnRenderCrash(Runnable r) {
-        this.onRenderCrash = r;
-    }
+    public void setOnRenderCrash(Runnable r) { this.onRenderCrash = r; }
 
     public void setLinkHandler(List<InlineSpan> links, Consumer<String> onClick) {
         this.onLinkClick = onClick;
@@ -326,36 +310,48 @@ public final class ParagraphTextView extends TextView {
     }
 
     @Override
+    public int getBaseline() {
+        if (fastDisplayMode && activeEntry != null && activeEntry.layout.getLineCount() > 0) {
+            return getTotalPaddingTop() + activeEntry.layout.getLineBaseline(0);
+        }
+        return super.getBaseline();
+    }
+
+    @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         if (fastDisplayMode && activeText != null) {
             int wMode = MeasureSpec.getMode(widthMeasureSpec);
-            if (wMode == MeasureSpec.EXACTLY || wMode == MeasureSpec.AT_MOST) {
-                try {
+            try {
+                int availW;
+                int effMode = wMode;
+                if (wMode == MeasureSpec.EXACTLY || wMode == MeasureSpec.AT_MOST) {
                     int specW = MeasureSpec.getSize(widthMeasureSpec);
                     int maxW = getMaxWidth();
                     int boundW = maxW > 0 && maxW < Integer.MAX_VALUE ? Math.min(specW, maxW) : specW;
-                    int availW = Math.max(1, boundW - getTotalPaddingLeft() - getTotalPaddingRight());
+                    availW = Math.max(1, boundW - getTotalPaddingLeft() - getTotalPaddingRight());
                     lastFastAvailW = availW;
                     lastFastWidthMode = wMode;
-                    ParagraphRenderCache.RenderKey key = buildRenderKey(activeText, availW, wMode);
-                    activeEntry = ParagraphRenderCache.getOrBuild(
-                        key, getPaint(), getCurrentTextColor(), canvasHelper, codeRanges, linkSpans,
-                        getSuggestedMinimumWidth(), getSuggestedMinimumHeight());
-                    geometryDirty = false;
-                    setMeasuredDimension(
-                        resolveSize(activeEntry.measuredW, widthMeasureSpec),
-                        resolveSize(activeEntry.measuredH, heightMeasureSpec));
-                    return;
-                } catch (Throwable t) {
-                    fastDisplayMode = false;
-                    activeEntry = null;
-                    setText(activeText);
-                    if (onRenderCrash != null) onRenderCrash.run();
+                } else {
+                    float desired = Layout.getDesiredWidth(activeText, getPaint());
+                    int maxW = getMaxWidth();
+                    int cap = maxW > 0 && maxW < Integer.MAX_VALUE ? maxW : getResources().getDisplayMetrics().widthPixels;
+                    availW = Math.max(1, Math.min(cap, (int) Math.ceil(desired)));
+                    effMode = MeasureSpec.AT_MOST;
                 }
-            } else {
+                ParagraphRenderCache.RenderKey key = buildRenderKey(activeText, availW, effMode);
+                activeEntry = ParagraphRenderCache.getOrBuild(
+                    key, getPaint(), getCurrentTextColor(), canvasHelper, codeRanges, linkSpans,
+                    getSuggestedMinimumWidth(), getSuggestedMinimumHeight());
+                geometryDirty = false;
+                setMeasuredDimension(
+                    resolveSize(activeEntry.measuredW, widthMeasureSpec),
+                    resolveSize(activeEntry.measuredH, heightMeasureSpec));
+                return;
+            } catch (Throwable t) {
                 fastDisplayMode = false;
                 activeEntry = null;
                 setText(activeText);
+                if (onRenderCrash != null) onRenderCrash.run();
             }
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
