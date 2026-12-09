@@ -40,6 +40,8 @@ public final class ParagraphTextView extends TextView {
     private int selStart = -1;
     private int selEnd = -1;
     private boolean geometryDirty = true;
+    private int bindBatchDepth;
+    private boolean pendingBatchInvalidate;
     private int lastLayoutWidth = -1;
     private int lastLayoutHeight = -1;
     private long bindGen;
@@ -150,13 +152,40 @@ public final class ParagraphTextView extends TextView {
         this.onRenderCrash = r;
     }
 
+    /** 合并同次绑定的正文/链接/选区写入，延迟到 endBindBatch 时按最终状态仅重建一次几何。 */
+    public void beginBindBatch() {
+        bindBatchDepth++;
+    }
+
+    public void endBindBatch() {
+        if (bindBatchDepth <= 0) return;
+        bindBatchDepth--;
+        if (bindBatchDepth == 0) {
+            boolean inv = pendingBatchInvalidate;
+            pendingBatchInvalidate = false;
+            if (geometryDirty && getLayout() != null && !isLayoutRequested()) {
+                safeRebuildGeometry(inv);
+            }
+        }
+    }
+
+    private void maybeRebuildGeometry(boolean doInvalidate) {
+        if (bindBatchDepth > 0) {
+            if (doInvalidate) pendingBatchInvalidate = true;
+            return;
+        }
+        if (geometryDirty && getLayout() != null && !isLayoutRequested()) {
+            safeRebuildGeometry(doInvalidate);
+        }
+    }
+
     public void setLinkHandler(List<InlineSpan> links, Consumer<String> onClick) {
         this.onLinkClick = onClick;
         List<InlineSpan> nextLinks = links == null ? List.of() : links;
         if (!this.linkSpans.equals(nextLinks)) {
             this.linkSpans = nextLinks;
             geometryDirty = true;
-            if (getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(true);
+            maybeRebuildGeometry(true);
         }
     }
 
@@ -165,7 +194,7 @@ public final class ParagraphTextView extends TextView {
         if (!Arrays.equals(this.codeRanges, next)) {
             this.codeRanges = next;
             geometryDirty = true;
-            if (getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(true);
+            maybeRebuildGeometry(true);
         }
     }
 
@@ -176,7 +205,7 @@ public final class ParagraphTextView extends TextView {
         selStart = ns;
         selEnd = ne;
         geometryDirty = true;
-        if (getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(true);
+        maybeRebuildGeometry(true);
     }
 
     /** 严守 SDK>=28 与 TextMetricsParams 一致性后再落 PrecomputedText，避免主线程抛 IllegalArgumentException。 */
@@ -211,7 +240,7 @@ public final class ParagraphTextView extends TextView {
                 || isSameLineHeightOnlySpanned(lastBoundSource, text))
             && Arrays.equals(this.codeRanges, nextRanges);
         if (samePrecomputed || samePlain) {
-            if (geometryDirty && getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(true);
+            if (geometryDirty) maybeRebuildGeometry(true);
             return;
         }
 
@@ -226,7 +255,7 @@ public final class ParagraphTextView extends TextView {
             setText(text);
             this.lastBoundSource = text;
         }
-        if (getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(false);
+        maybeRebuildGeometry(false);
     }
 
     private static boolean isSameLineHeightOnlySpanned(CharSequence prev, CharSequence next) {

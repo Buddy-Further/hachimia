@@ -193,12 +193,22 @@ public final class ToolStepRichBodyHelper {
         NativeTheme theme,
         boolean themeChanged
     ) {
+        if (rawInput == null || rawInput.isEmpty()) {
+            clearRichSection(rv);
+            return new RichBindResult(false, rawInput == null ? "" : rawInput);
+        }
+        String rawKey = (toolName == null ? "" : toolName) + "\u0000" + rawInput;
+        if (!themeChanged && rv.richVisible && rawKey.equals(rv.lastRichKey)) {
+            if (rv.richBox.getVisibility() != View.VISIBLE) rv.richBox.setVisibility(View.VISIBLE);
+            return new RichBindResult(rv.lastRichHasSteps, rv.lastRichRestJson);
+        }
         ParsedSteps ps = parseSteps(toolName, rawInput);
         ParsedDiff pd = ps == null ? parseEditDiff(toolName, rawInput) : null;
         if (ps != null) {
-            String key = "steps:" + rawInput;
-            if (themeChanged || !key.equals(rv.lastRichKey) || !rv.richVisible) {
-                rv.lastRichKey = key;
+            if (themeChanged || !rawKey.equals(rv.lastRichKey) || !rv.richVisible) {
+                rv.lastRichKey = rawKey;
+                rv.lastRichHasSteps = true;
+                rv.lastRichRestJson = ps.restJson();
                 renderStepsChecklist(rv.richBox, ps, theme);
             }
             rv.richVisible = true;
@@ -206,9 +216,10 @@ public final class ToolStepRichBodyHelper {
             return new RichBindResult(true, ps.restJson());
         }
         if (pd != null) {
-            String key = "diff:" + rawInput;
-            if (themeChanged || !key.equals(rv.lastRichKey) || !rv.richVisible) {
-                rv.lastRichKey = key;
+            if (themeChanged || !rawKey.equals(rv.lastRichKey) || !rv.richVisible) {
+                rv.lastRichKey = rawKey;
+                rv.lastRichHasSteps = false;
+                rv.lastRichRestJson = pd.restJson();
                 renderEditDiff(rv.richBox, pd, theme);
             }
             rv.richVisible = true;
@@ -221,7 +232,7 @@ public final class ToolStepRichBodyHelper {
 
     public static void clearRichSection(ToolStepViewHelper.RowViews rv) {
         if (rv == null || rv.richBox == null) {
-            if (rv != null) { rv.richVisible = false; rv.lastRichKey = ""; }
+            if (rv != null) { rv.richVisible = false; rv.lastRichKey = ""; rv.lastRichHasSteps = false; rv.lastRichRestJson = ""; }
             return;
         }
         if (rv.richVisible) {
@@ -231,6 +242,8 @@ public final class ToolStepRichBodyHelper {
         if (rv.richDivider != null && rv.richDivider.getVisibility() != View.GONE) rv.richDivider.setVisibility(View.GONE);
         if (!rv.lastRichKey.isEmpty()) {
             rv.lastRichKey = "";
+            rv.lastRichHasSteps = false;
+            rv.lastRichRestJson = "";
             rv.richBox.removeAllViews();
         }
     }

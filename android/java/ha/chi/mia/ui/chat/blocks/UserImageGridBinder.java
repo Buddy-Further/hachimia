@@ -136,6 +136,11 @@ public final class UserImageGridBinder implements BlockBinder<UserImageGridBlock
         for (int i = 0; i < count; i++) {
             bindTile(state.tilePool.get(i), images.get(i), ctx);
         }
+        for (int i = count; i < state.tilePool.size(); i++) {
+            ImageBlockView extra = state.tilePool.get(i);
+            extra.unbind();
+            if (extra.getTag() instanceof TileTag tt) { tt.block = null; tt.ctx = null; }
+        }
     }
 
     private void bindTile(ImageBlockView view, ImageBlock img, BlockBindContext ctx) {
@@ -174,5 +179,17 @@ public final class UserImageGridBinder implements BlockBinder<UserImageGridBlock
             return;
         }
         bind(gridBox, block, ctx);
+    }
+
+    @Override
+    public void unbind(LinearLayout gridBox) {
+        if (!(gridBox.getTag() instanceof GridState state)) return;
+        state.ctx = null;
+        state.msgId = "";
+        for (int i = 0; i < state.tilePool.size(); i++) {
+            ImageBlockView tile = state.tilePool.get(i);
+            tile.unbind();
+            if (tile.getTag() instanceof TileTag tt) { tt.block = null; tt.ctx = null; }
+        }
     }
 }

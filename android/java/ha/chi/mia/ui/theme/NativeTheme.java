@@ -12,6 +12,8 @@ import ha.chi.mia.NativeHostBridge;
 public final class NativeTheme {
     public static final float UI_SIZE_ADJUST = 0.93f;
     public static final float SERIF_SIZE_ADJUST = 0.96f;
+    private static volatile String lastResolvedKey = "";
+    private static volatile NativeTheme lastResolvedTheme;
 
     public enum Preset { PAPER, MONET, MINIMAL }
 
@@ -30,53 +32,18 @@ public final class NativeTheme {
     public final float bodySp;
     private final boolean webSkin;
 
-    // 表面与层级
-    public final int bg;
-    public final int surface;
-    public final int surfaceAlt;
-    public final int userBubble;
-    public final int userBorder;
-    public final int border;
-    public final int divider;
-
-    // 文字与强调
-    public final int fg;
-    public final int fgSub;
-    public final int fgMuted;
-    public final int accent;
-    public final int accentSoft;
-    public final int selectionBg;
+    // 表面与层级 / 文字与强调
+    public final int bg, surface, surfaceAlt, userBubble, userBorder, border, divider;
+    public final int fg, fgSub, fgMuted, accent, accentSoft, selectionBg;
 
     // 行内代码 / 代码块 / 引用 / 表格
-    public final int inlineCodeBg;
-    public final int inlineCodeBorder;
-    public final int inlineCodeFg;
-    public final int codeBg;
-    public final int codeHeaderBg;
-    public final int codeBorder;
-    public final int codeLineNo;
-    public final int quoteBar;
-    public final int quoteBg;
-    public final int tableHeaderBg;
-    public final int tableStripeBg;
-    public final int tableBorder;
+    public final int inlineCodeBg, inlineCodeBorder, inlineCodeFg;
+    public final int codeBg, codeHeaderBg, codeBorder, codeLineNo;
+    public final int quoteBar, quoteBg, tableHeaderBg, tableStripeBg, tableBorder;
 
-    // 状态色
-    public final int okColor;
-    public final int warnColor;
-    public final int errColor;
-
-    // 语法高亮调色板（对齐 hljs token 类别）
-    public final int hlKeyword;
-    public final int hlString;
-    public final int hlNumber;
-    public final int hlComment;
-    public final int hlTitle;
-    public final int hlType;
-    public final int hlAttr;
-    public final int hlMeta;
-    public final int hlAdd;
-    public final int hlDel;
+    // 状态色与语法高亮调色板（对齐 hljs token 类别）
+    public final int okColor, warnColor, errColor;
+    public final int hlKeyword, hlString, hlNumber, hlComment, hlTitle, hlType, hlAttr, hlMeta, hlAdd, hlDel;
 
     public final Typeface uiTypeface;
     public final Typeface uiBoldTypeface;
@@ -174,16 +141,23 @@ public final class NativeTheme {
     }
 
     public static NativeTheme resolve(Context ctx, ThemePrefs prefs) {
-        ThemePrefs p = prefs == null ? ThemePrefs.read(ctx) : prefs;
+        java.util.Map<String, String> raw = NativeHostBridge.readUiPrefs(ctx);
+        ThemePrefs p = prefs == null ? ThemePrefs.readFrom(raw) : prefs;
         NativeFontLoader.setFontSlots(p.uifont, p.readfont);
         boolean dark = ThemePrefs.isModeDark(ctx, p.mode);
         String wallHex = NativeHostBridge.wallColor(ctx);
         float scale = ThemePrefs.fontScaleForKey(p.fs);
         boolean serif = ThemePrefs.useSerifForKey(p.readfont);
-        String userAccentLight = ThemePrefs.readAccentOverride(ctx, false);
-        String userAccentDark = ThemePrefs.readAccentOverride(ctx, true);
+        String userAccentLight = ThemePrefs.readAccentOverride(raw, false);
+        String userAccentDark = ThemePrefs.readAccentOverride(raw, true);
         String userAccent = dark ? userAccentDark : userAccentLight;
-        String gcPalLight = ThemePrefs.readGcPalLight(ctx);
+        String gcPalLight = ThemePrefs.readGcPalLight(raw);
+        DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        String cacheKey = p.skin + "|" + p.mode + "|" + dark + "|" + p.uifont + "|" + p.readfont + "|" + p.fs + "|"
+            + wallHex + "|" + userAccentLight + "|" + userAccentDark + "|" + gcPalLight + "|"
+            + dm.density + "|" + dm.scaledDensity + "|" + UserFontStore.generation();
+        NativeTheme cached = lastResolvedTheme;
+        if (cached != null && cacheKey.equals(lastResolvedKey)) return cached;
         ThemeTokens t;
         if (ThemePrefs.SKIN_SHISE.equals(p.skin)) {
             String lightSeed = !userAccentLight.isEmpty() ? userAccentLight : wallHex;
@@ -210,9 +184,11 @@ public final class NativeTheme {
             case ThemePrefs.SKIN_QIUSUO -> Preset.MINIMAL;
             default -> Preset.MONET;
         };
-        DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
-        return new NativeTheme(ctx, compat, dark, dm.density, dm.scaledDensity,
+        NativeTheme built = new NativeTheme(ctx, compat, dark, dm.density, dm.scaledDensity,
             t, p.skin, p.mode, p.readfont, p.fs, true);
+        lastResolvedKey = cacheKey;
+        lastResolvedTheme = built;
+        return built;
     }
 
     public static int resolveAlertDialogTheme(boolean dark) {

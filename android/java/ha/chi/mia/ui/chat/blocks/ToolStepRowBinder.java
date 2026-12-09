@@ -168,6 +168,7 @@ public final class ToolStepRowBinder implements BlockBinder<ToolStepRowBlock, Li
     @Override
     public void unbind(LinearLayout wrap) {
         RowState state = (RowState) wrap.getTag();
+        ToolStepViewHelper.releaseRowForRecycle(state.rv);
         clearAgents(state);
         state.callbacks = null;
         state.actionSink = null;

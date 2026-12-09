@@ -274,8 +274,13 @@ public final class ParagraphBindHelper {
             ? RichTextFormatter.computeLineHeightPx(theme, theme.bodySp, RichTextFormatter.cssLineHeightRatio(useSerif))
             : 0);
         RichTextFormatter.Built built = RichTextFormatter.format(text, spans, theme, lhPx, useSerif);
-        RichTextFormatter.bindToView(tv, built, cachedMetricsParams, onRenderCrash, linkHandler);
-        tv.setSelectionRange(selStart, selEnd);
+        tv.beginBindBatch();
+        try {
+            RichTextFormatter.bindToView(tv, built, cachedMetricsParams, onRenderCrash, linkHandler);
+            tv.setSelectionRange(selStart, selEnd);
+        } finally {
+            tv.endBindBatch();
+        }
     }
 
     public static void applyPadding(View v, int[] lastPad, int l, int t, int r, int b) {

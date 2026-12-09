@@ -54,10 +54,22 @@ public final class PrependAwareUpdateCallback implements ListUpdateCallback {
         return lastInsertCount;
     }
 
+    public record BatchSnapshot(boolean pureTopPrepend, boolean singlePureInsert, int insertPos, int insertCount) {}
+
     public boolean consumePureTopPrepend() {
-        boolean pure = insertedAtZero && !disruptedAtTop;
+        return consumeBatchSnapshot().pureTopPrepend();
+    }
+
+    /** 原子读取本批纯前插与单次纯插入边界信息并复位，避免先 reset 导致 O(1) 用户气泡快路径失效。 */
+    public BatchSnapshot consumeBatchSnapshot() {
+        BatchSnapshot snap = new BatchSnapshot(
+            insertedAtZero && !disruptedAtTop,
+            isSinglePureInsert(),
+            lastInsertPos,
+            lastInsertCount
+        );
         reset();
-        return pure;
+        return snap;
     }
 
     private void ensureBatchStarted() {

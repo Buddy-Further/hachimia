@@ -290,28 +290,31 @@ public final class CodeBlockView extends FrameLayout {
 
     @Override protected void onDetachedFromWindow() { clearCopiedIcon(); super.onDetachedFromWindow(); }
 
+    public void releaseForRecycle() {
+        clearCopiedIcon();
+        boundBlock = null; onScrollXChanged = null; onExpandedChanged = null;
+        onCopyAction = null; onLongPressAction = null; pendingRestoreX = -1;
+        hScroll.resetScrollbarInteraction();
+    }
+
     public void bind(CodeBlock block, NativeTheme theme, int savedScrollX, IntConsumer onScrollX, Runnable onCopy, Runnable onLongPress) {
         bindInternal(block, theme, savedScrollX, false, onScrollX, null, onCopy, onLongPress);
     }
-
     public void bind(CodeBlock block, NativeTheme theme, int savedScrollX, boolean expanded,
             IntConsumer onScrollX, Consumer<Boolean> onExpandedChanged, Runnable onCopy, Runnable onLongPress) {
         bindInternal(block, theme, savedScrollX, expanded, onScrollX, onExpandedChanged, onCopy, onLongPress);
     }
-
     private void bindInternal(CodeBlock block, NativeTheme theme, int savedScrollX, boolean expanded,
             IntConsumer onScrollX, Consumer<Boolean> onExpandedChanged, Runnable onCopy, Runnable onLongPress) {
         applyTheme(theme);
-        this.boundBlock = block;
-        this.codeExpanded = expanded;
-        this.onScrollXChanged = onScrollX;
-        this.onExpandedChanged = onExpandedChanged;
-        this.onCopyAction = onCopy;
-        this.onLongPressAction = onLongPress;
+        this.boundBlock = block; this.codeExpanded = expanded;
+        this.onScrollXChanged = onScrollX; this.onExpandedChanged = onExpandedChanged;
+        this.onCopyAction = onCopy; this.onLongPressAction = onLongPress;
 
         String nextBlockId = block.blockId();
         if (!nextBlockId.equals(boundBlockId)) {
             boundBlockId = nextBlockId;
+            hScroll.resetScrollbarInteraction();
             clearCopiedIcon();
         }
 
@@ -325,10 +328,7 @@ public final class CodeBlockView extends FrameLayout {
             if (headerDivider.getVisibility() != View.GONE) headerDivider.setVisibility(View.GONE);
         }
         String nextLang = hasLangHeader ? rawLang.toLowerCase(Locale.ROOT) : "";
-        if (!nextLang.equals(lastLang)) {
-            lastLang = nextLang;
-            langText.setText(nextLang);
-        }
+        if (!nextLang.equals(lastLang)) { lastLang = nextLang; langText.setText(nextLang); }
         if (metaText.getVisibility() != View.GONE) metaText.setVisibility(View.GONE);
 
         long gen = ++bindGen;
@@ -436,7 +436,7 @@ public final class CodeBlockView extends FrameLayout {
 
     /** 后台预热代码块高亮 Span 缓存（线程安全，按默认折叠态精确切片预热）。 */
     public static void prewarmBlock(CodeBlock block, NativeTheme theme) {
-        if (block == null || theme == null) return;
+        if (block == null || theme == null || !block.closed()) return;
         CodeBlockSlicer.DisplaySlice slice = CodeBlockSlicer.sliceForDisplay(
             block.code(), block.tokens(), block.lineCount(), false);
         buildHighlighted(block.blockId() + ":c", slice.displayCode(), slice.displayTokens(), theme, block.closed());
@@ -475,7 +475,9 @@ public final class CodeBlockView extends FrameLayout {
         private float dashPx = 6f, gapPx = 6f;
         DashedDividerView(Context ctx) { super(ctx); paint.setStyle(Paint.Style.FILL); }
         void configure(int color, float dashPx, float gapPx) {
-            paint.setColor(color); this.dashPx = Math.max(1f, dashPx); this.gapPx = Math.max(1f, gapPx); invalidate();
+            float nd = Math.max(1f, dashPx), ng = Math.max(1f, gapPx);
+            if (paint.getColor() == color && Float.compare(this.dashPx, nd) == 0 && Float.compare(this.gapPx, ng) == 0) return;
+            paint.setColor(color); this.dashPx = nd; this.gapPx = ng; invalidate();
         }
         @Override protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
@@ -497,15 +499,17 @@ public final class CodeBlockView extends FrameLayout {
         private final int touchSlop;
         private final GradientDrawable leftFade = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] { 0, 0 });
         private final GradientDrawable rightFade = new GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT, new int[] { 0, 0 });
-        private int fadeW; private float downX, downY; private boolean suppressInitialAwaken;
+        private int fadeW, fadeBgColor; private float downX, downY; private boolean suppressInitialAwaken, userTouchScroll, fadeInit;
         TrackScrollView(Context ctx) { super(ctx); this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop(); }
-        @Override protected void onAttachedToWindow() { suppressInitialAwaken = true; try { super.onAttachedToWindow(); } finally { suppressInitialAwaken = false; } }
-        @Override protected boolean awakenScrollBars(int d, boolean inv) { return !(suppressInitialAwaken || restoringScroll) && super.awakenScrollBars(d, inv); }
+        void resetScrollbarInteraction() { userTouchScroll = false; }
+        @Override protected void onAttachedToWindow() { userTouchScroll = false; suppressInitialAwaken = true; try { super.onAttachedToWindow(); } finally { suppressInitialAwaken = false; } }
+        @Override protected boolean awakenScrollBars(int d, boolean inv) { return userTouchScroll && !(suppressInitialAwaken || restoringScroll) && super.awakenScrollBars(d, inv); }
         void applyEdgeFade(int bgColor, int widthPx) {
-            this.fadeW = Math.max(0, widthPx); int tr = bgColor & 0x00FFFFFF;
+            int nw = Math.max(0, widthPx);
+            if (fadeInit && fadeBgColor == bgColor && fadeW == nw) return;
+            fadeInit = true; fadeBgColor = bgColor; fadeW = nw; int tr = bgColor & 0x00FFFFFF;
             leftFade.setColors(new int[] { bgColor, tr }); rightFade.setColors(new int[] { bgColor, tr }); invalidate();
         }
-
         @Override protected void dispatchDraw(Canvas canvas) {
             super.dispatchDraw(canvas);
             if (fadeW <= 0 || getChildCount() == 0) return;
@@ -515,20 +519,20 @@ public final class CodeBlockView extends FrameLayout {
             if (sx > 0) { leftFade.setBounds(sx, 0, sx + fw, h); leftFade.draw(canvas); }
             if (sx + w < contentW) { rightFade.setBounds(sx + w - fw, 0, sx + w, h); rightFade.draw(canvas); }
         }
-
         @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
             int act = ev.getActionMasked();
             if (act == MotionEvent.ACTION_DOWN) { downX = ev.getX(); downY = ev.getY(); return super.onInterceptTouchEvent(ev); }
             if (act == MotionEvent.ACTION_MOVE) {
                 float dx = ev.getX() - downX, dy = ev.getY() - downY;
                 if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) && canScrollHorizontally(dx < 0 ? 1 : -1)) {
-                    return super.onInterceptTouchEvent(ev);
+                    userTouchScroll = true; return super.onInterceptTouchEvent(ev);
                 }
                 return false;
             }
             return super.onInterceptTouchEvent(ev);
         }
-
+        @Override public boolean onTouchEvent(MotionEvent ev) { if (ev.getActionMasked() == MotionEvent.ACTION_MOVE) userTouchScroll = true; return super.onTouchEvent(ev); }
+        @Override public boolean onGenericMotionEvent(MotionEvent ev) { userTouchScroll = true; return super.onGenericMotionEvent(ev); }
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
             super.onLayout(changed, l, t, r, b);
             if (pendingRestoreX >= 0 && pendingRestoreGen == bindGen) {
@@ -536,7 +540,6 @@ public final class CodeBlockView extends FrameLayout {
                 restoringScroll = true; scrollTo(tx, 0); restoringScroll = false;
             }
         }
-
         @Override protected void onScrollChanged(int l, int t, int oldl, int oldt) {
             super.onScrollChanged(l, t, oldl, oldt);
             if (!restoringScroll && onScrollXChanged != null) { lastSavedScrollX = l; onScrollXChanged.accept(l); }

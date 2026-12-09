@@ -173,6 +173,23 @@ public final class SafeBlockBinder {
         }
     }
 
+    /** 回收 ViewHolder 入池时调用对应 BlockBinder.unbind() 释放大对象、位图与外部回调引用。 */
+    @SuppressWarnings("unchecked")
+    public static <B extends UiBlock, V extends View> void unbindHolder(
+        BlockViewHolder holder,
+        BlockBinder<B, V> binder
+    ) {
+        if (holder == null) return;
+        holder.boundBlockId = "";
+        holder.boundMsgId = "";
+        if (binder == null || holder.contentView == null) return;
+        try {
+            binder.unbind((V) holder.contentView);
+        } catch (Throwable t) {
+            Log.w(TAG, "unbind 异常: " + t.getMessage());
+        }
+    }
+
     /** 兜底纯文本提取：即使具体 UiBlock.fallbackPlainText() 抛异常或返回 null 也绝不崩溃。 */
     public static String safeFallbackText(UiBlock block) {
         if (block == null) return "[空块]";

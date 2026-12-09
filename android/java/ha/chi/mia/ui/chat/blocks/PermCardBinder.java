@@ -43,7 +43,7 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         final GradientDrawable guardBg = new GradientDrawable();
         NativeTheme theme;
         boolean initialized, lastResolved, lastGuard, submitting, denyOpen;
-        String lastIcon = "", lastRenderKey = "", blockId = "", permId = "", runId = "";
+        String lastIcon = "", lastRenderKey = "", lastPreviewKey = "", blockId = "", permId = "", runId = "";
         int lastIconAccent;
         BlockActionSink sink;
         List<LiveStatusModels.PermQuestion> lastAskQuestions = List.of();
@@ -157,10 +157,8 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
             ? ctx.callbacks().getPendingPerm(block.permId()) : null;
 
         if (!block.permId().equals(state.permId)) {
-            state.submitting = false;
-            state.denyOpen = false;
-            state.lastRenderKey = "";
-            state.lastAskQuestions = List.of();
+            state.submitting = false; state.denyOpen = false;
+            state.lastRenderKey = ""; state.lastPreviewKey = ""; state.lastAskQuestions = List.of();
         }
         state.sink = ctx.actionSink();
         state.blockId = block.blockId();
@@ -257,25 +255,22 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
 
         if (block.resolved()) {
             if (isAsk) {
-                detail.setVisibility(View.GONE);
-                if (askForm.getChildCount() == 0 && !state.lastAskQuestions.isEmpty()) {
-                    askForm.bindQuestions(state.lastAskQuestions, theme);
-                }
+                detail.setVisibility(View.GONE); state.lastPreviewKey = "";
+                if (askForm.getChildCount() == 0 && !state.lastAskQuestions.isEmpty()) askForm.bindQuestions(state.lastAskQuestions, theme);
                 askForm.setFormEnabled(false);
             } else if (isPlan) {
                 askForm.clearForm();
-                bindPreview(detail, block, live, true);
+                bindPreview(state, detail, block, live, true);
             } else {
-                askForm.clearForm();
-                detail.setVisibility(View.GONE);
+                askForm.clearForm(); detail.setVisibility(View.GONE); state.lastPreviewKey = "";
             }
             actionsBox.setVisibility(View.GONE);
             state.lastRenderKey = "resolved";
             return;
         }
 
-        if (isAsk) detail.setVisibility(View.GONE);
-        else bindPreview(detail, block, live, isPlan);
+        if (isAsk) { detail.setVisibility(View.GONE); state.lastPreviewKey = ""; }
+        else bindPreview(state, detail, block, live, isPlan);
 
         String renderKey = block.permId() + "|"
             + (live == null ? "basic" : (live.runId() + ":" + live.suggestions().size() + ":" + live.questions().size() + ":" + live.hasGuard()))
@@ -296,9 +291,12 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
             () -> { state.denyOpen = !state.denyOpen; state.lastRenderKey = ""; bind(card, block, ctx); });
     }
 
-    private void bindPreview(TextView detail, PermCardBlock block, LiveStatusModels.PendingPermInfo live, boolean isPlan) {
+    private void bindPreview(CardState state, TextView detail, PermCardBlock block, LiveStatusModels.PendingPermInfo live, boolean isPlan) {
         String sum = block.summary();
         String rawDetail = (live != null && !live.detail().isEmpty()) ? live.detail() : block.detail();
+        String pKey = isPlan + "|" + sum + "|" + rawDetail + "|" + (live != null ? live.blockedPath() + "|" + live.reason() : "") + "|" + System.identityHashCode(theme);
+        if (pKey.equals(state.lastPreviewKey)) return;
+        state.lastPreviewKey = pKey;
         CharSequence preview = formatPreview(sum, rawDetail, live, isPlan);
         if (preview.length() == 0) { detail.setVisibility(View.GONE); return; }
         detail.setVisibility(View.VISIBLE);
@@ -327,8 +325,7 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
             else if (!cmd.isEmpty()) body = cmd;
         }
         if (!path.isEmpty() && !path.equals(body)) {
-            int s = sb.length();
-            sb.append(path);
+            int s = sb.length(); sb.append(path);
             sb.setSpan(new TypefaceSpan("monospace"), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             sb.setSpan(new ForegroundColorSpan(theme.fgSub), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
@@ -337,14 +334,10 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
             String[] lines = body.split("\n", -1);
             for (int i = 0; i < Math.min(lines.length, 40); i++) {
                 if (i > 0) sb.append('\n');
-                String line = lines[i];
-                int s = sb.length();
-                sb.append(line);
-                if (line.startsWith("+") && !line.startsWith("+++")) {
-                    sb.setSpan(new ForegroundColorSpan(theme.okColor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                } else if (line.startsWith("-") && !line.startsWith("---")) {
-                    sb.setSpan(new ForegroundColorSpan(theme.errColor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                } else if (line.startsWith("+++ ") || line.startsWith("--- ") || ((line.startsWith("/") || line.startsWith("~/")) && !line.contains(" "))) {
+                String line = lines[i]; int s = sb.length(); sb.append(line);
+                if (line.startsWith("+") && !line.startsWith("+++")) sb.setSpan(new ForegroundColorSpan(theme.okColor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                else if (line.startsWith("-") && !line.startsWith("---")) sb.setSpan(new ForegroundColorSpan(theme.errColor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                else if (line.startsWith("+++ ") || line.startsWith("--- ") || ((line.startsWith("/") || line.startsWith("~/")) && !line.contains(" "))) {
                     sb.setSpan(new TypefaceSpan("monospace"), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     sb.setSpan(new ForegroundColorSpan(theme.fgSub), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
@@ -423,6 +416,11 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
     public void bindPayload(LinearLayout card, PermCardBlock block, List<Object> payloads, BlockBindContext ctx) {
         if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
         bind(card, block, ctx);
+    }
+
+    @Override
+    public void unbind(LinearLayout card) {
+        if (card.getTag() instanceof CardState s) { s.sink = null; s.lastAskQuestions = List.of(); s.lastPreviewKey = ""; s.lastRenderKey = ""; }
     }
 
     private void dispatchPermAction(CardState state, Map<String, Object> fields) {

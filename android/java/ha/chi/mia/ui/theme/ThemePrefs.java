@@ -130,7 +130,11 @@ public final class ThemePrefs {
     }
 
     public static ThemePrefs read(Context ctx) {
-        Map<String, String> m = NativeHostBridge.readUiPrefs(ctx);
+        return readFrom(NativeHostBridge.readUiPrefs(ctx));
+    }
+
+    static ThemePrefs readFrom(Map<String, String> m) {
+        if (m == null) m = Map.of();
         return new ThemePrefs(
             m.get(KEY_SKIN),
             m.get(KEY_THEME),
@@ -196,7 +200,11 @@ public final class ThemePrefs {
 
     public static String readAccentOverride(Context ctx, boolean dark) {
         if (ctx == null) return "";
-        Map<String, String> m = NativeHostBridge.readUiPrefs(ctx);
+        return readAccentOverride(NativeHostBridge.readUiPrefs(ctx), dark);
+    }
+
+    static String readAccentOverride(Map<String, String> m, boolean dark) {
+        if (m == null || m.isEmpty()) return "";
         String scoped = AccentAdjuster.normalizeHex6(m.get(dark ? KEY_ACCENT_DARK : KEY_ACCENT_LIGHT));
         if (!scoped.isEmpty()) return scoped;
         return AccentAdjuster.normalizeHex6(m.get(KEY_ACCENT));
@@ -204,7 +212,12 @@ public final class ThemePrefs {
 
     public static String readGcPalLight(Context ctx) {
         if (ctx == null) return "";
-        String v = NativeHostBridge.readUiPrefs(ctx).get(KEY_GC_PAL_LIGHT);
+        return readGcPalLight(NativeHostBridge.readUiPrefs(ctx));
+    }
+
+    static String readGcPalLight(Map<String, String> m) {
+        if (m == null || m.isEmpty()) return "";
+        String v = m.get(KEY_GC_PAL_LIGHT);
         return isPal8(v) ? v : "";
     }
 

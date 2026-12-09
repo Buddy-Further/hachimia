@@ -65,8 +65,8 @@ public final class ToolStepViewHelper {
         public String lastStatus = "";
         public String lastOut = "";
         public String lastInp = "";
-        public String lastRichKey = "";
-        public boolean lastError;
+        public String lastRichKey = "", lastRichRestJson = "";
+        public boolean lastError, lastRichHasSteps;
         public boolean richVisible, outVisible, inpVisible, stepExpanded, bodyBound, lastIsThink, lastIsThinkInit, bodyThinkMode;
 
         public RowViews(Context ctx, NativeTheme theme) {
@@ -216,13 +216,8 @@ public final class ToolStepViewHelper {
             tv.setIncludeFontPadding(false);
             return tv;
         }
-
-        private static LinearLayout.LayoutParams wrapLp() {
-            return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        }
-        private static LinearLayout.LayoutParams matchWrapLp() {
-            return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        }
+        private static LinearLayout.LayoutParams wrapLp() { return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT); }
+        private static LinearLayout.LayoutParams matchWrapLp() { return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); }
     }
 
     public static final class StepPoolState {
@@ -261,12 +256,9 @@ public final class ToolStepViewHelper {
                 pool.rows.add(rv);
             }
             if (rv.box.getLayoutParams() instanceof LinearLayout.LayoutParams ilp) {
-                int tm = i == 0 ? 0 : theme.dp(6);
-                if (ilp.topMargin != tm) {
-                    ilp.topMargin = tm;
-                    rv.box.setLayoutParams(ilp);
-                }
-            }
+            int tm = i == 0 ? 0 : theme.dp(6);
+            if (ilp.topMargin != tm) { ilp.topMargin = tm; rv.box.setLayoutParams(ilp); }
+        }
             rv.box.setVisibility(View.VISIBLE);
             ToolStepBatchHelper.FoldedStep fs = folded.get(i);
             if (fs.isBatch()) {
@@ -311,10 +303,8 @@ public final class ToolStepViewHelper {
             if (rv.bodyBox != null) rv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
             if (rv.bodyTopDivider != null) rv.bodyTopDivider.setVisibility(next && hasBody && !step.isThinking() ? View.VISIBLE : View.GONE);
         });
-        rv.headRow.setOnLongClickListener(null);
-        rv.headRow.setLongClickable(false);
-        rv.box.setOnLongClickListener(null);
-        rv.box.setLongClickable(false);
+        rv.headRow.setOnLongClickListener(null); rv.headRow.setLongClickable(false);
+        rv.box.setOnLongClickListener(null); rv.box.setLongClickable(false);
     }
 
     public static boolean trimPool(LinearLayout detailBox, StepPoolState pool, int keepMax) {
@@ -328,6 +318,17 @@ public final class ToolStepViewHelper {
         int childCount = detailBox.getChildCount();
         if (childCount > keepMax) detailBox.removeViews(keepMax, childCount - keepMax);
         return true;
+    }
+
+    /** 虚拟化单行回池清理：停转状态环、剪空批次子池并释放点击闭包。 */
+    public static void releaseRowForRecycle(RowViews rv) {
+        if (rv == null) return;
+        if (rv.status != null) ToolGroupHeadHelper.applySpinningIcon(rv.status, false, 0, null);
+        ToolStepBatchHelper.stopBatchSpinners(rv);
+        if (rv.subBox != null) { if (rv.subBox.getVisibility() != View.GONE) rv.subBox.setVisibility(View.GONE); ToolStepBatchHelper.trimBatchChildPool(rv.subBox, 0); }
+        if (rv.richVisible || !rv.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(rv);
+        rv.headRow.setOnClickListener(null);
+        if (rv.jumpBtn != null) rv.jumpBtn.setOnClickListener(null);
     }
 
     public static void stopSpinners(StepPoolState pool) {
@@ -355,7 +356,11 @@ public final class ToolStepViewHelper {
             if (rv.status != null) { rv.status.setTypeface(theme.uiTypeface); rv.status.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f)); }
         }
 
-        if (rv.subBox != null && rv.subBox.getVisibility() != View.GONE) rv.subBox.setVisibility(View.GONE);
+        if (rv.subBox != null) {
+            ToolStepBatchHelper.stopBatchSpinners(rv);
+            if (rv.subBox.getVisibility() != View.GONE) rv.subBox.setVisibility(View.GONE);
+            ToolStepBatchHelper.trimBatchChildPool(rv.subBox, 0);
+        }
         if (rv.headRow.getBackground() != null) rv.headRow.setBackground(null);
 
         boolean modeChanged = themeChanged || !rv.lastIsThinkInit || rv.lastIsThink != isThink;

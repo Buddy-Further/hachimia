@@ -415,6 +415,8 @@ public final class ToolStepBatchHelper {
             ToolStepViewHelper.RowViews removed = childPool.remove(i);
             if (removed.status != null) ToolGroupHeadHelper.applySpinningIcon(removed.status, false, 0, null);
             if (removed.richVisible || !removed.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(removed);
+            removed.headRow.setOnClickListener(null);
+            if (removed.jumpBtn != null) removed.jumpBtn.setOnClickListener(null);
         }
         int childCount = subBox.getChildCount();
         if (childCount > keepMax) subBox.removeViews(keepMax, childCount - keepMax);

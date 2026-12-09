@@ -89,6 +89,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     );
     private final Map<String, int[]> selectionRanges = new HashMap<>();
     private List<UiBlock> lastClusteredBlocks = List.of();
+    private Map<String, ChatAdapterDiffHelper.CachedGroupRows> groupRowsCache = Collections.emptyMap();
     private List<UiBlock> committedList = List.of();
     private final IntConsumer userBubbleChangedNotifier = idx -> notifyItemChanged(idx, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
     private ChatLiveFooterHelper.FooterState liveFooter = ChatLiveFooterHelper.HIDDEN;
@@ -221,7 +222,9 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         activeViewGen = viewGen;
         List<UiBlock> clustered = ChatAdapterDiffHelper.prepareListForSubmit(blocks);
         lastClusteredBlocks = clustered == null ? List.of() : clustered;
-        List<UiBlock> list = ChatAdapterDiffHelper.expandVirtualizedToolGroups(clustered, callbacks);
+        Map<String, ChatAdapterDiffHelper.CachedGroupRows> nextCache = new HashMap<>();
+        List<UiBlock> list = ChatAdapterDiffHelper.expandVirtualizedToolGroups(clustered, callbacks, groupRowsCache, nextCache);
+        groupRowsCache = nextCache.isEmpty() ? Collections.emptyMap() : nextCache;
         submitProjectedList(viewGen, list, afterCommit);
     }
 
@@ -229,12 +232,12 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         final long commitGen = viewGen;
         updateCallback.reset();
         differ.submitList(list, () -> {
-            boolean pureTopPrepend = updateCallback.consumePureTopPrepend();
+            PrependAwareUpdateCallback.BatchSnapshot snap = updateCallback.consumeBatchSnapshot();
             if (commitGen != activeViewGen) return;
             committedList = ChatAdapterDiffHelper.commitUserBubbleChanges(
-                committedList, differ.getCurrentList(), updateCallback, userBubbleChangedNotifier
+                committedList, differ.getCurrentList(), snap, userBubbleChangedNotifier
             );
-            if (afterCommit != null) afterCommit.onListCommitted(pureTopPrepend);
+            if (afterCommit != null) afterCommit.onListCommitted(snap.pureTopPrepend());
         });
     }
 
@@ -249,7 +252,9 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     public void notifyBlockUpdated(String blockId) {
         if (blockId == null || blockId.isEmpty()) return;
         if (ChatAdapterDiffHelper.containsToolGroup(lastClusteredBlocks, blockId)) {
-            List<UiBlock> projected = ChatAdapterDiffHelper.expandVirtualizedToolGroups(lastClusteredBlocks, callbacks);
+            Map<String, ChatAdapterDiffHelper.CachedGroupRows> nextCache = new HashMap<>();
+            List<UiBlock> projected = ChatAdapterDiffHelper.expandVirtualizedToolGroups(lastClusteredBlocks, callbacks, groupRowsCache, nextCache);
+            groupRowsCache = nextCache.isEmpty() ? Collections.emptyMap() : nextCache;
             submitProjectedList(activeViewGen, projected, onListCommitted);
             return;
         }
@@ -330,6 +335,14 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             return;
         }
         bindInternal((SafeBlockBinder.BlockViewHolder) holder, position, payloads);
+    }
+
+    @Override
+    public void onViewRecycled(@NonNull RecyclerView.ViewHolder holder) {
+        super.onViewRecycled(holder);
+        if (holder instanceof SafeBlockBinder.BlockViewHolder bh) {
+            SafeBlockBinder.unbindHolder(bh, binders.forType(bh.getItemViewType()));
+        }
     }
 
     private void bindLiveFooter(RecyclerView.ViewHolder holder) {

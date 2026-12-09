@@ -320,8 +320,8 @@ public final class ThemeContrastTest {
         String ntSrc = readRepoFile("android/java/ha/chi/mia/ui/theme/NativeTheme.java");
         check(!ntSrc.contains("syncAccentPrefs(ctx, \"\", \"\")"),
             "NativeTheme.resolve() must NOT wipe user accent_light/accent_dark");
-        check(ntSrc.contains("ThemePrefs.readAccentOverride(ctx, false)")
-                && ntSrc.contains("ThemePrefs.readAccentOverride(ctx, true)")
+        check((ntSrc.contains("ThemePrefs.readAccentOverride(raw, false)") || ntSrc.contains("ThemePrefs.readAccentOverride(ctx, false)"))
+                && (ntSrc.contains("ThemePrefs.readAccentOverride(raw, true)") || ntSrc.contains("ThemePrefs.readAccentOverride(ctx, true)"))
                 && ntSrc.contains("ThemePrefs.syncShiseAccentPrefs(")
                 && ntSrc.contains("AccentAdjuster.applyGcPalLight(")
                 && ntSrc.contains("AccentAdjuster.applyCustomAccent("),

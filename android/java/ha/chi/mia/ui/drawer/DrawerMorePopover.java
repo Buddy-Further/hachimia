@@ -38,6 +38,7 @@ final class DrawerMorePopover {
         private final Drawable defaultAppIcon;
         private boolean showingImage;
         private NativeTheme theme;
+        private String lastDisplayName, lastAvatarUrl;
 
         private final FrameLayout.LayoutParams match = new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -70,17 +71,23 @@ final class DrawerMorePopover {
         }
 
         void setProfile(String displayName, String avatarDataUrl) {
-            Bitmap bmp = decodeDataUrl(avatarDataUrl);
+            String dn = displayName == null ? "" : displayName;
+            String av = avatarDataUrl == null ? "" : avatarDataUrl;
+            if (dn.equals(lastDisplayName) && av.equals(lastAvatarUrl)) return;
+            lastDisplayName = dn;
+            lastAvatarUrl = av;
+            Bitmap bmp = decodeDataUrl(av);
             if (bmp != null) {
                 showingImage = true;
                 icon.setImageBitmap(bmp);
                 icon.setVisibility(View.VISIBLE);
                 text.setVisibility(View.GONE);
-            } else if (displayName != null && !displayName.trim().isEmpty()
-                && !"hachimia".equalsIgnoreCase(displayName.trim())
-                && !"hachimia dev".equalsIgnoreCase(displayName.trim())) {
+            } else if (!dn.trim().isEmpty()
+                && !"hachimia".equalsIgnoreCase(dn.trim())
+                && !"hachimia dev".equalsIgnoreCase(dn.trim())) {
                 showingImage = false;
-                text.setText(initialOf(displayName));
+                icon.setImageDrawable(null);
+                text.setText(initialOf(dn));
                 icon.setVisibility(View.GONE);
                 text.setVisibility(View.VISIBLE);
             } else if (defaultAppIcon != null) {
@@ -90,7 +97,8 @@ final class DrawerMorePopover {
                 text.setVisibility(View.GONE);
             } else {
                 showingImage = false;
-                text.setText(initialOf(displayName));
+                icon.setImageDrawable(null);
+                text.setText(initialOf(dn));
                 icon.setVisibility(View.GONE);
                 text.setVisibility(View.VISIBLE);
             }

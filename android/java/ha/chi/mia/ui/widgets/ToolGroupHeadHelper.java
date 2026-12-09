@@ -30,10 +30,14 @@ public final class ToolGroupHeadHelper {
     public static final class LeftLineDrawable extends Drawable {
         private final Paint paint = new Paint();
         private float widthPx = 1f;
+        private boolean configured;
 
         public void configure(int color, float widthPx) {
+            float nw = Math.max(1f, widthPx);
+            if (configured && this.paint.getColor() == color && Float.compare(this.widthPx, nw) == 0) return;
+            configured = true;
             this.paint.setColor(color);
-            this.widthPx = Math.max(1f, widthPx);
+            this.widthPx = nw;
             invalidateSelf();
         }
 
@@ -137,21 +141,15 @@ public final class ToolGroupHeadHelper {
                 default -> other++;
             }
         }
-        List<String> mainParts = new ArrayList<>(4);
-        if (read > 0) mainParts.add(NativeTheme.f("读取 {0} 个文件", read));
-        if (edit > 0) mainParts.add(NativeTheme.f("修改 {0} 个文件", edit));
-        if (shell > 0) mainParts.add(NativeTheme.f("运行 {0} 条命令", shell));
-        if (search > 0) mainParts.add(NativeTheme.f("搜索 {0} 次", search));
-        List<String> allParts = new ArrayList<>(mainParts);
-        if (other > 0) allParts.add(NativeTheme.f("其他 {0} 步", other));
-
-        if (expanded) {
+        if (expanded || (active == 0 && tools >= 2)) {
+            List<String> allParts = new ArrayList<>(5);
+            if (read > 0) allParts.add(NativeTheme.f("读取 {0} 个文件", read));
+            if (edit > 0) allParts.add(NativeTheme.f("修改 {0} 个文件", edit));
+            if (shell > 0) allParts.add(NativeTheme.f("运行 {0} 条命令", shell));
+            if (search > 0) allParts.add(NativeTheme.f("搜索 {0} 次", search));
+            if (other > 0) allParts.add(NativeTheme.f("其他 {0} 步", other));
             if (!allParts.isEmpty()) return String.join(" · ", allParts);
-            return items.isEmpty() ? "" : NativeTheme.f("其他 {0} 步", items.size());
-        }
-
-        if (active == 0 && tools >= 2 && !allParts.isEmpty()) {
-            return String.join(" · ", allParts);
+            if (expanded) return items.isEmpty() ? "" : NativeTheme.f("其他 {0} 步", items.size());
         }
 
         if (!items.isEmpty()) {
@@ -200,7 +198,8 @@ public final class ToolGroupHeadHelper {
         thinkBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
         thinkBody.setIncludeFontPadding(false);
 
-        headCard.setMinimumHeight(0);
+        int wantMinH = isThinkOnly ? 0 : theme.dp(38);
+        if (headCard.getMinimumHeight() != wantMinH) headCard.setMinimumHeight(wantMinH);
         if (isThinkOnly) {
             int thinkInk = rules.standaloneThinkTitleInk(theme.tokens, theme.dark);
             chevronBg.configure(thinkInk, theme.dpF(ToggleTriangleDrawable.sideDp(true)));
@@ -214,7 +213,6 @@ public final class ToolGroupHeadHelper {
             statusView.setVisibility(View.GONE);
         } else {
             chevronBg.configure(theme.tokens.fg3Decor, theme.dpF(ToggleTriangleDrawable.sideDp(false)));
-            headCard.setMinimumHeight(theme.dp(38));
             headCard.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
             headBg.setColor(theme.tokens.bg2);
             headBg.setCornerRadius(theme.dpF(rules.toolCardCornerDp()));
@@ -251,8 +249,9 @@ public final class ToolGroupHeadHelper {
             default -> { stText = NativeTheme.t("完成"); stColor = theme.okColor; }
         }
         applySpinningIcon(statusView, spinning, stColor, theme);
-        statusView.setText(stText);
-        statusView.setTextColor(stColor);
+        CharSequence curTxt = statusView.getText();
+        if (curTxt == null || !stText.contentEquals(curTxt)) statusView.setText(stText);
+        if (statusView.getCurrentTextColor() != stColor) statusView.setTextColor(stColor);
     }
 
     /** 为运行中 / 后台运行状态绑定 Web qs-spin 9dp 旋转圆环，其他状态即刻停转并清空。 */

@@ -65,19 +65,10 @@ final class RichTextSpans {
             this.bold = bold; this.leadPx = leadPx; this.trailPx = trailPx;
         }
         @Override public int getSize(Paint p, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
-            Typeface oTf = p.getTypeface(); float oSz = p.getTextSize(); boolean oB = p.isFakeBoldText();
-            p.setTypeface(tf != null ? tf : Typeface.MONOSPACE); p.setTextSize(oSz * relSize);
-            if (bold) p.setFakeBoldText(true);
-            float w = p.measureText(text, start, end);
-            p.setTypeface(oTf); p.setTextSize(oSz); p.setFakeBoldText(oB);
-            return Math.max(0, Math.round(leadPx + w + trailPx));
+            return CodeEdgeMetricsCache.measureEdgeWidth(p, text, start, end, tf, relSize, bold, leadPx, trailPx);
         }
         @Override public void draw(Canvas c, CharSequence text, int start, int end, float x, int top, int y, int bot, Paint p) {
-            Typeface oTf = p.getTypeface(); float oSz = p.getTextSize(); int oCol = p.getColor(); boolean oB = p.isFakeBoldText();
-            p.setTypeface(tf != null ? tf : Typeface.MONOSPACE); p.setTextSize(oSz * relSize); p.setColor(color);
-            if (bold) p.setFakeBoldText(true);
-            c.drawText(text, start, end, x + leadPx, y, p);
-            p.setTypeface(oTf); p.setTextSize(oSz); p.setColor(oCol); p.setFakeBoldText(oB);
+            CodeEdgeMetricsCache.drawEdgeText(c, text, start, end, x, y, p, tf, relSize, color, bold, leadPx);
         }
     }
 

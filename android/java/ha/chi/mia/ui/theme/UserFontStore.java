@@ -15,7 +15,7 @@ import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.DataFormatException;
@@ -29,15 +29,18 @@ import java.util.zip.Inflater;
  */
 public final class UserFontStore {
     private static final Object LOCK = new Object();
-    private static final Map<String, Typeface> CACHE = new HashMap<>();
+    private static final int MAX_CACHE_ENTRIES = 16;
+    private static final Map<String, Typeface> CACHE = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Typeface> e) { return size() > MAX_CACHE_ENTRIES; }
+    };
     private static final AtomicInteger GENERATION = new AtomicInteger(1);
     private static final int MAX_SFNT_BYTES = 64 * 1024 * 1024;
 
     private UserFontStore() {}
 
-    public static int generation() {
-        return GENERATION.get();
-    }
+    public static int generation() { return GENERATION.get(); }
+    public static boolean isCached(Context ctx, String id) { return resolveExistingFile(ctx, id) != null; }
+    public static String userFontId(String pref) { return isUserFontPref(pref) ? pref.substring(2) : ""; }
 
     public static boolean isValidId(String id) {
         if (id == null || id.length() != 12) return false;
@@ -50,12 +53,7 @@ public final class UserFontStore {
     }
 
     public static boolean isUserFontPref(String pref) {
-        return pref != null && pref.length() == 14 && pref.startsWith("u:")
-            && isValidId(pref.substring(2));
-    }
-
-    public static String userFontId(String pref) {
-        return isUserFontPref(pref) ? pref.substring(2) : "";
+        return pref != null && pref.length() == 14 && pref.startsWith("u:") && isValidId(pref.substring(2));
     }
 
     public static File cacheDir(Context ctx) {
@@ -87,10 +85,6 @@ public final class UserFontStore {
             }
         } catch (Throwable ignored) { /* 忽略无缓存目录环境 */ }
         return null;
-    }
-
-    public static boolean isCached(Context ctx, String id) {
-        return resolveExistingFile(ctx, id) != null;
     }
 
     public static void invalidate(String id) {
@@ -202,12 +196,14 @@ public final class UserFontStore {
         }
         File file = resolveExistingFile(ctx, id);
         if (file == null) return null;
+        int genBefore = GENERATION.get();
+        File usable = ensureUnpackedOnDisk(ctx, id, file);
+        Typeface built = usable != null ? buildChain(ctx, usable, serifFallback, bold) : null;
+        if (built == null) return null;
         synchronized (LOCK) {
             Typeface hit = CACHE.get(key);
             if (hit != null) return hit;
-            File usable = ensureUnpackedOnDisk(ctx, id, file);
-            Typeface built = usable != null ? buildChain(ctx, usable, serifFallback, bold) : null;
-            if (built != null) CACHE.put(key, built);
+            if (GENERATION.get() == genBefore) CACHE.put(key, built);
             return built;
         }
     }

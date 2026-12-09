@@ -235,9 +235,30 @@ public final class UserBubbleClusterBinder implements BlockBinder<UserBubbleClus
             );
         }
 
+        int keepMax = Math.max(n, 6);
+        if (state.rows.size() > keepMax) trimRowPool(bubble, state, keepMax);
         for (int i = n; i < state.rows.size(); i++) {
             RowViews rv = state.rows.get(i);
             if (rv.row.getVisibility() != View.GONE) rv.row.setVisibility(View.GONE);
+        }
+    }
+
+    @Override
+    public void unbind(LinearLayout box) {
+        if (!(box.getTag() instanceof ClusterState state)) return;
+        LinearLayout bubble = (LinearLayout) box.getChildAt(0);
+        trimRowPool(bubble, state, 6);
+        state.callbacks = null;
+        state.items = List.of();
+        state.msgId = "";
+    }
+
+    private static void trimRowPool(LinearLayout bubble, ClusterState state, int keepMax) {
+        while (state.rows.size() > keepMax) {
+            RowViews removed = state.rows.remove(state.rows.size() - 1);
+            removed.tv.setOnRenderCrash(null);
+            removed.onRenderCrash = null;
+            bubble.removeView(removed.row);
         }
     }
 

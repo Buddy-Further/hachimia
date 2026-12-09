@@ -113,4 +113,14 @@ public final class ImageBinder implements BlockBinder<ImageBlock, ImageBlockView
         }
         bind(view, block, ctx);
     }
+
+    @Override
+    public void unbind(ImageBlockView view) {
+        Object tag = view.getTag();
+        if (tag instanceof StyleState s) {
+            s.block = null;
+            s.ctx = null;
+        }
+        view.unbind();
+    }
 }

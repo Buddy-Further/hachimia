@@ -149,11 +149,22 @@ final class ChatAdapterDiffHelper {
         );
     }
 
+    record CachedGroupRows(ToolGroupBlock source, List<ToolStepRowBlock> rows) {}
+
     /**
      * 将展开态多步工具组投影为「组头 + N 条独立 ToolStepRowBlock」，交由 RecyclerView 视口级虚拟化回收。
-     * 组头展开态与虚拟行一同提交，未发生投影变化时零分配返回原列表。
+     * 组头展开态与虚拟行一同提交，未发生投影变化时零分配返回原列表；未变化的展开组按不可变源块复用投影行。
      */
     static List<UiBlock> expandVirtualizedToolGroups(List<UiBlock> clustered, BlockHostCallbacks callbacks) {
+        return expandVirtualizedToolGroups(clustered, callbacks, null, null);
+    }
+
+    static List<UiBlock> expandVirtualizedToolGroups(
+        List<UiBlock> clustered,
+        BlockHostCallbacks callbacks,
+        Map<String, CachedGroupRows> prevCache,
+        Map<String, CachedGroupRows> nextCache
+    ) {
         if (clustered == null || clustered.isEmpty()) return clustered;
         List<UiBlock> out = null;
         for (int i = 0, n = clustered.size(); i < n; i++) {
@@ -169,26 +180,36 @@ final class ChatAdapterDiffHelper {
             }
             if (out != null) out.add(tg.withExpanded(expanded));
             if (expanded) {
-                List<ToolStepBatchHelper.FoldedStep> folded = ToolStepBatchHelper.foldRuns(tg.items(), tg.blockId());
-                int total = folded.size();
-                for (int s = 0; s < total; s++) {
-                    ToolStepBatchHelper.FoldedStep fs = folded.get(s);
-                    out.add(new ToolStepRowBlock(
-                        tg.blockId() + "#step:" + fs.key(),
-                        tg.msgId(),
-                        tg.role(),
-                        tg.blockId(),
-                        fs.key(),
-                        fs.isBatch(),
-                        fs.category(),
-                        fs.allImages(),
-                        fs.entries(),
-                        fs.startIndex(),
-                        s == 0,
-                        s == total - 1,
-                        s == total - 1 ? tg.toolIds() : List.of()
-                    ));
+                CachedGroupRows hit = prevCache != null ? prevCache.get(tg.blockId()) : null;
+                List<ToolStepRowBlock> rows;
+                if (hit != null && (hit.source() == tg || hit.source().equals(tg))) {
+                    rows = hit.rows();
+                } else {
+                    List<ToolStepBatchHelper.FoldedStep> folded = ToolStepBatchHelper.foldRuns(tg.items(), tg.blockId());
+                    int total = folded.size();
+                    List<ToolStepRowBlock> built = new ArrayList<>(total);
+                    for (int s = 0; s < total; s++) {
+                        ToolStepBatchHelper.FoldedStep fs = folded.get(s);
+                        built.add(new ToolStepRowBlock(
+                            tg.blockId() + "#step:" + fs.key(),
+                            tg.msgId(),
+                            tg.role(),
+                            tg.blockId(),
+                            fs.key(),
+                            fs.isBatch(),
+                            fs.category(),
+                            fs.allImages(),
+                            fs.entries(),
+                            fs.startIndex(),
+                            s == 0,
+                            s == total - 1,
+                            s == total - 1 ? tg.toolIds() : List.of()
+                        ));
+                    }
+                    rows = Collections.unmodifiableList(built);
                 }
+                if (nextCache != null) nextCache.put(tg.blockId(), new CachedGroupRows(tg, rows));
+                out.addAll(rows);
             }
         }
         return out == null ? clustered : Collections.unmodifiableList(out);
@@ -210,11 +231,11 @@ final class ChatAdapterDiffHelper {
 
     static List<UiBlock> commitUserBubbleChanges(
         List<UiBlock> prevCommitted, List<UiBlock> currentList,
-        PrependAwareUpdateCallback updateCallback, IntConsumer userBubbleChangedNotifier
+        PrependAwareUpdateCallback.BatchSnapshot snap, IntConsumer userBubbleChangedNotifier
     ) {
         ChatViewTypes.collectChangedUserBubbleIndices(
-            prevCommitted, currentList, updateCallback.isSinglePureInsert(),
-            updateCallback.lastInsertPos(), updateCallback.lastInsertCount(), userBubbleChangedNotifier
+            prevCommitted, currentList, snap.singlePureInsert(),
+            snap.insertPos(), snap.insertCount(), userBubbleChangedNotifier
         );
         return currentList.isEmpty() ? List.of() : currentList;
     }

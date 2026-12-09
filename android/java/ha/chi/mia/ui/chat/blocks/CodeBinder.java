@@ -60,4 +60,9 @@ public final class CodeBinder implements BlockBinder<CodeBlock, CodeBlockView> {
         if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
         bind(view, block, ctx);
     }
+
+    @Override
+    public void unbind(CodeBlockView view) {
+        view.releaseForRecycle();
+    }
 }

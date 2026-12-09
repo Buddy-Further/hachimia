@@ -200,6 +200,8 @@ public final class RichTextFormatter {
         }
         synchronized (PRECOMPUTED_LOCK) {
             PRECOMPUTED_CACHE.clear();
+            METRICS_SNAPSHOT_CACHE.clear();
+            lastWarmedMetricsKey = "";
         }
     }
 

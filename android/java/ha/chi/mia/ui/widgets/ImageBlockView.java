@@ -354,6 +354,14 @@ public final class ImageBlockView extends FrameLayout {
         super.requestLayout();
     }
 
+    /** 回池解绑：推进代次作废在途异步回调并清空位图引用，零视觉影响。 */
+    public void unbind() {
+        bindGen++;
+        boundSourceKey = "";
+        hasLoadedBitmap = false;
+        clearImageDrawable();
+    }
+
     private void clearImageDrawable() {
         if (boundBitmap != null || imageView.getDrawable() != null) {
             boundBitmap = null;

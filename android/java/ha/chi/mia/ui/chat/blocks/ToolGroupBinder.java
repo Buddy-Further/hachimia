@@ -374,6 +374,22 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
         bind(outer, block, ctx);
     }
 
+    @Override
+    public void unbind(LinearLayout outer) {
+        if (!(outer.getTag() instanceof StyleState state)) return;
+        LinearLayout headCard = (LinearLayout) outer.getChildAt(0);
+        TextView statusView = (TextView) headCard.getChildAt(3);
+        LinearLayout bodyBox = (LinearLayout) outer.getChildAt(1);
+        ToolGroupHeadHelper.applySpinningIcon(statusView, false, 0, null);
+        ToolStepViewHelper.stopSpinners(state.stepPool);
+        ToolStepViewHelper.trimPool(bodyBox, state.stepPool, 4);
+        if (state.agentsStrip != null) state.agentsStrip.bind(List.of(), theme, null);
+        state.callbacks = null;
+        state.actionSink = null;
+        state.lastItems = null;
+        state.lastStatus = null;
+    }
+
     private static StyleState getOrInitState(LinearLayout outer, LinearLayout headCard, View chevron, LinearLayout bodyBox, TextView thinkBody) {
         Object tag = outer.getTag();
         if (tag instanceof StyleState s) return s;

@@ -38,6 +38,7 @@ public final class TableBlockView extends HorizontalScrollView {
     private float downX;
     private float downY;
     private boolean suppressInitialAwaken;
+    private boolean userTouchScroll;
     private Runnable onLongPressAction;
     private final OnLongClickListener longPressListener = v -> {
         if (onLongPressAction != null) onLongPressAction.run();
@@ -100,6 +101,7 @@ public final class TableBlockView extends HorizontalScrollView {
 
     @Override
     protected void onAttachedToWindow() {
+        userTouchScroll = false;
         suppressInitialAwaken = true;
         try {
             super.onAttachedToWindow();
@@ -110,7 +112,7 @@ public final class TableBlockView extends HorizontalScrollView {
 
     @Override
     protected boolean awakenScrollBars(int startDelay, boolean invalidate) {
-        return !suppressInitialAwaken && super.awakenScrollBars(startDelay, invalidate);
+        return userTouchScroll && !suppressInitialAwaken && super.awakenScrollBars(startDelay, invalidate);
     }
 
     @Override
@@ -138,6 +140,7 @@ public final class TableBlockView extends HorizontalScrollView {
             float adx = Math.abs(dx);
             float ady = Math.abs(dy);
             if (adx > touchSlop && adx > ady && canScrollHorizontally(dx < 0 ? 1 : -1)) {
+                userTouchScroll = true;
                 return super.onInterceptTouchEvent(ev);
             }
             return false;
@@ -145,7 +148,20 @@ public final class TableBlockView extends HorizontalScrollView {
         return super.onInterceptTouchEvent(ev);
     }
 
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        if (ev.getActionMasked() == MotionEvent.ACTION_MOVE) userTouchScroll = true;
+        return super.onTouchEvent(ev);
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent ev) {
+        userTouchScroll = true;
+        return super.onGenericMotionEvent(ev);
+    }
+
     public void bind(TableBlock block, NativeTheme theme, Runnable onRenderCrash, Runnable onLongPress) {
+        userTouchScroll = false;
         this.onLongPressAction = onLongPress;
         if (theme != null && this.theme != theme) {
             this.theme = theme;
@@ -164,7 +180,8 @@ public final class TableBlockView extends HorizontalScrollView {
             String[] fastTexts, float[] fastWidths, byte[] colAligns,
             float headerBaseOff, float cellBaseOff, int totalWidth, int totalHeight
         ) {}
-        private static final int LAYOUT_CACHE_MAX = 24;
+        private static final int LAYOUT_CACHE_MAX = 16;
+        private static final int LAYOUT_CACHE_MAX_CELLS = 400;
         private static final Map<LayoutCacheKey, CachedTableLayout> LAYOUT_CACHE = new LinkedHashMap<>(32, 0.75f, true) {
             @Override protected boolean removeEldestEntry(Map.Entry<LayoutCacheKey, CachedTableLayout> e) {
                 return size() > LAYOUT_CACHE_MAX;
@@ -394,10 +411,12 @@ public final class TableBlockView extends HorizontalScrollView {
                 y += maxH;
             }
             totalHeight = y;
-            CachedTableLayout built = new CachedTableLayout(
-                colCount, rowCount, colWidths, colLefts, rowHeights, rowTops, layouts,
-                fastTexts, fastWidths, colAligns, headerBaseOff, cellBaseOff, totalWidth, totalHeight);
-            synchronized (LAYOUT_CACHE) { LAYOUT_CACHE.put(ck, built); }
+            if (totalCells <= LAYOUT_CACHE_MAX_CELLS) {
+                CachedTableLayout built = new CachedTableLayout(
+                    colCount, rowCount, colWidths, colLefts, rowHeights, rowTops, layouts,
+                    fastTexts, fastWidths, colAligns, headerBaseOff, cellBaseOff, totalWidth, totalHeight);
+                synchronized (LAYOUT_CACHE) { LAYOUT_CACHE.put(ck, built); }
+            }
         }
 
         private static Layout.Alignment alignmentFor(String a) {
