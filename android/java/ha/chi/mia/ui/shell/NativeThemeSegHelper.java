@@ -75,6 +75,7 @@ final class NativeThemeSegHelper {
         Consumer<String> onPick
     ) {
         HorizontalScrollView scroll = new HorizontalScrollView(act);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.setClipChildren(false);
         scroll.setClipToPadding(false);
@@ -174,6 +175,7 @@ final class NativeThemeSegHelper {
         Activity act, NativeTheme t, LinearLayout parent, Consumer<String> onPick
     ) {
         HorizontalScrollView scroll = new HorizontalScrollView(act);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);

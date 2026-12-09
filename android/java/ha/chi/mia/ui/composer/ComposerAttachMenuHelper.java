@@ -171,6 +171,7 @@ final class ComposerAttachMenuHelper {
         trough.setBackground(bg);
         troughOut[0] = trough;
         HorizontalScrollView hs = new HorizontalScrollView(ctx);
+        hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
         hs.setHorizontalScrollBarEnabled(false);
         hs.setFillViewport(true);
         hs.setClipChildren(false);

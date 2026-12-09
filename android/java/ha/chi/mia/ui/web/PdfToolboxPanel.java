@@ -66,6 +66,7 @@ public final class PdfToolboxPanel extends ToolPanel {
         retry = action(NativeTheme.t("重试"), NativeTheme.t("重试"), () -> { if (running) poll(); else probe(); });
         retry.setVisibility(GONE);
         var scroll = new ScrollView(context);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         form = stack(); form.setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(14));
         scroll.addView(form); body.addView(scroll);
         form.addView(label(NativeTheme.t("文件只在本机处理，不会覆盖原文件。")));

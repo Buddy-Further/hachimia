@@ -13,8 +13,11 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.AbsListView;
 import android.widget.Button;
+import android.widget.HorizontalScrollView;
 import android.widget.PopupWindow;
+import android.widget.ScrollView;
 
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -69,6 +72,7 @@ public final class ThemeDialogHelper {
             if (dlg instanceof AlertDialog ad) {
                 disableDialogButtonAnimators(ad);
             }
+            disableDialogOverscroll(dlg);
             if (extraListener != null) {
                 extraListener.onShow(d);
             }
@@ -78,6 +82,7 @@ public final class ThemeDialogHelper {
         if (dlg instanceof AlertDialog ad) {
             disableDialogButtonAnimators(ad);
         }
+        disableDialogOverscroll(dlg);
     }
 
     public static void stripWindowAnimations(Dialog dlg) {
@@ -234,5 +239,28 @@ public final class ThemeDialogHelper {
         Button neg = dlg.getButton(DialogInterface.BUTTON_NEGATIVE);
         Button neu = dlg.getButton(DialogInterface.BUTTON_NEUTRAL);
         disableButtonEffects(pos, neg, neu);
+    }
+
+    public static void disableDialogOverscroll(Dialog dlg) {
+        if (dlg == null) return;
+        if (dlg instanceof AlertDialog ad && ad.getListView() != null) {
+            ad.getListView().setOverScrollMode(View.OVER_SCROLL_NEVER);
+        }
+        Window w = dlg.getWindow();
+        if (w != null && w.getDecorView() != null) {
+            disableTreeOverscroll(w.getDecorView());
+        }
+    }
+
+    private static void disableTreeOverscroll(View v) {
+        if (v == null) return;
+        if (v instanceof ScrollView || v instanceof HorizontalScrollView || v instanceof AbsListView) {
+            v.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        }
+        if (v instanceof ViewGroup vg) {
+            for (int i = 0, n = vg.getChildCount(); i < n; i++) {
+                disableTreeOverscroll(vg.getChildAt(i));
+            }
+        }
     }
 }

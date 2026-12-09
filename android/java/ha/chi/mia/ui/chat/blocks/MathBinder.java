@@ -59,6 +59,7 @@ public final class MathBinder implements BlockBinder<MathBlock, LinearLayout> {
         outer.setLayoutParams(lp);
 
         HorizontalScrollView scroll = new HorizontalScrollView(ctx);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.setFillViewport(true);
         outer.addView(scroll, new LinearLayout.LayoutParams(

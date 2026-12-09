@@ -8,7 +8,6 @@ import android.os.SystemClock;
 import android.view.Choreographer;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewTreeObserver;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 
@@ -190,25 +189,21 @@ final class ChaosDestructionStages {
     }
 
     static void runIdleZeroRedraw(ChaosStressStages.Host h, Runnable next) {
+        IdleFrameProbe probe = h.idleProbe();
+        probe.arm(h.root());
         h.expandedGroups().clear();
         h.rv().stopScroll();
         h.setBannerVisible(false);
         ChaosStressStages.setBlocks(h, h.baseBlocks(), false);
         h.ui().postDelayed(() -> {
             if (h.isStopped()) { next.run(); return; }
-            final int[] vtoDraws = { 0 };
-            ViewTreeObserver vto = h.root().getViewTreeObserver();
-            ViewTreeObserver.OnDrawListener drawProbe = () -> vtoDraws[0]++;
-            if (vto.isAlive()) vto.addOnDrawListener(drawProbe);
-            h.setIdleProbe(true);
+            probe.beginIdle();
             ChaosMetrics.Bucket b = h.begin("idle_zero_redraw", "纯静置 1.5s 零空转重绘审计");
             b.checkIdle = true;
             h.ui().postDelayed(() -> {
-                String inv = h.consumeIdleProbe();
-                ViewTreeObserver curVto = h.root().getViewTreeObserver();
-                if (curVto.isAlive()) curVto.removeOnDrawListener(drawProbe);
-                if (!b.totals.isEmpty() || vtoDraws[0] > 0) {
-                    h.blackbox().recordPoison("idle diag: fm=" + b.totals.size() + " vtoDraws=" + vtoDraws[0] + " inv=[" + inv + "]");
+                probe.stop(true);
+                if (!b.totals.isEmpty() || probe.idleDraws() > 0) {
+                    h.blackbox().recordPoison("idle diag: fm=" + b.totals.size() + " vtoDraws=" + probe.idleDraws() + "; see idleFrameTrace");
                 }
                 h.end(b, next);
             }, 1500L);

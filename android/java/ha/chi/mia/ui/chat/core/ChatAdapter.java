@@ -73,6 +73,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private long activeViewGen;
+    private long committedViewGen = -1L;
     private long projectedGen = -1L;
     private int activeSchemaEpoch = 1;
     private long lastBlocksSeq = -1L;
@@ -246,6 +247,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         differ.submitList(list, () -> {
             PrependAwareUpdateCallback.BatchSnapshot snap = updateCallback.consumeBatchSnapshot();
             if (commitGen != activeViewGen) return;
+            committedViewGen = commitGen;
             committedList = ChatAdapterDiffHelper.commitUserBubbleChanges(
                 committedList, differ.getCurrentList(), snap, userBubbleChangedNotifier
             );
@@ -288,6 +290,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     }
 
     public List<UiBlock> currentBlocks() { return Collections.unmodifiableList(differ.getCurrentList()); }
+    public long committedViewGen() { return committedViewGen; }
     public int getBlockCount() { return differ.getCurrentList().size(); }
 
     public int adapterPositionForBlock(int blockIndex) {

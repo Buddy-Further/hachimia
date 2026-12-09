@@ -74,6 +74,7 @@ final class NativeSettingsOverview extends LinearLayout {
         LinearLayout controls = new LinearLayout(act);
         controls.setGravity(Gravity.CENTER_VERTICAL);
         var actionScroll = new HorizontalScrollView(act);
+        actionScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         actionScroll.setHorizontalScrollBarEnabled(false);
         actionScroll.addView(controls, new HorizontalScrollView.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
         addView(actionScroll);

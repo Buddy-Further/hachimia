@@ -110,6 +110,7 @@ final class ComposerPlusSheet {
         Runnable[] dismissRef
     ) {
         ScrollView scroll = new ScrollView(ctx);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = new LinearLayout(ctx);
         body.setOrientation(LinearLayout.VERTICAL);

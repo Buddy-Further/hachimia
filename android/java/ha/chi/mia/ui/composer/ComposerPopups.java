@@ -24,7 +24,6 @@ import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
-import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.function.Consumer;
 
@@ -102,6 +101,7 @@ public final class ComposerPopups {
         panel.setBackground(bg);
 
         ScrollView scroll = new ScrollView(ctx);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout list = new LinearLayout(ctx);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -217,7 +217,6 @@ public final class ComposerPopups {
         ThemeDialogHelper.prepareBottomSheetDialog(dlg);
         ThemeDialogHelper.applyBottomSheetInsets(content);
         ThemeDialogHelper.showZeroAnim(dlg, d -> ThemeDialogHelper.prepareBottomSheetDialog(dlg));
-        UiMotion.sheetSlideIn(content, theme.density);
         return dlg;
     }
 
@@ -255,12 +254,9 @@ public final class ComposerPopups {
             int winH = root != null && root.getHeight() > 0 ? root.getHeight() : availHeightPx(ctx, anchor);
             int yFromBottom = Math.max(theme.dp(12), winH - loc[1] + theme.dp(gapDp));
             pop.showAtLocation(anchor, Gravity.BOTTOM | Gravity.START, x, yFromBottom);
-            float pivotX = widthPx > 0 ? Math.max(0.15f, Math.min(0.85f, (center - x) / (float) widthPx)) : 0.5f;
-            UiMotion.popIn(content, pivotX, 1f);
         } else if (ctx instanceof Activity act && act.getWindow() != null) {
             pop.showAtLocation(act.getWindow().getDecorView(),
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, theme.dp(64));
-            UiMotion.popIn(content, 0.5f, 1f);
         }
     }
 

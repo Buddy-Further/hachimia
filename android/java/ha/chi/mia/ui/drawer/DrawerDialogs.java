@@ -28,7 +28,6 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.List;
 
@@ -68,6 +67,7 @@ public final class DrawerDialogs {
         ThemeDialogHelper.applyLightShadow(card, elevPx, rules.cardShadowColor(theme.dark));
 
         ScrollView scroll = new ScrollView(ctx);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout list = new LinearLayout(ctx);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -117,10 +117,8 @@ public final class DrawerDialogs {
                 y = Math.max(theme.dp(8), loc[1] - popH - theme.dp(2));
             }
             pop.showAtLocation(anchor, Gravity.NO_GRAVITY, x, y);
-            UiMotion.popIn(card, 0.15f, y < loc[1] ? 1f : 0f);
         } else if (ctx instanceof Activity act && act.getWindow() != null) {
             pop.showAtLocation(act.getWindow().getDecorView(), Gravity.CENTER, 0, 0);
-            UiMotion.popIn(card, 0.5f, 0.5f);
         }
     }
 

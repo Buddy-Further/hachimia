@@ -139,6 +139,7 @@ final class WorkspaceFilesPane extends LinearLayout {
         addView(tabs, matchWrap());
 
         preview = new ScrollView(context);
+        preview.setOverScrollMode(View.OVER_SCROLL_NEVER);
         preview.setFillViewport(true);
         preview.setVerticalScrollBarEnabled(true);
         docBox = new LinearLayout(context);

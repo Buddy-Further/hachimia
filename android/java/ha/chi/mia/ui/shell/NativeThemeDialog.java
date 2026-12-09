@@ -24,7 +24,6 @@ import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemePalettes;
 import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.ThemeTokens;
-import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -112,6 +111,7 @@ public final class NativeThemeDialog {
             ViewGroup.LayoutParams.MATCH_PARENT, init.borderPx(1f)));
 
         ScrollView scroll = new ScrollView(act);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = new LinearLayout(act);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -312,13 +312,8 @@ public final class NativeThemeDialog {
         }
 
         restyle.run();
-        if (UiMotion.enabled()) {
-            root.setAlpha(0f);
-            root.setScaleX(0.97f);
-            root.setScaleY(0.97f);
-        }
         ThemeDialogHelper.softenDetailDialog(dialog, init);
-        ThemeDialogHelper.showZeroAnim(dialog, d -> UiMotion.dialogFadeScaleIn(root));
+        ThemeDialogHelper.showZeroAnim(dialog);
     }
 
     private static SkinRow buildSkinRow(Activity act, NativeTheme t, String key, String label) {

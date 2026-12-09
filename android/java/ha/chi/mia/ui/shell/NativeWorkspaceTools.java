@@ -12,6 +12,7 @@ import ha.chi.mia.ui.model.ToolBrowserPolicy;
 import ha.chi.mia.ui.model.ToolDocument;
 import ha.chi.mia.ui.model.WorkspaceFiles;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.web.BrowserToolPanel;
 import ha.chi.mia.ui.web.DocumentToolPanel;
 import ha.chi.mia.ui.web.NativeReferencePane;
@@ -155,8 +156,8 @@ final class NativeWorkspaceTools {
         option(options, actions, "帮助", () -> reference(false));
         option(options, actions, "更新日志", () -> reference(true));
         option(options, actions, "帮助与诊断", () -> admin(ToolAdminPanel.Section.HELP));
-        new android.app.AlertDialog.Builder(act).setTitle(NativeTheme.t("工具"))
-            .setItems(options.toArray(new String[0]), (dialog, which) -> actions.get(which).run()).show();
+        ThemeDialogHelper.showZeroAnim(new android.app.AlertDialog.Builder(act).setTitle(NativeTheme.t("工具"))
+            .setItems(options.toArray(new String[0]), (dialog, which) -> actions.get(which).run()).create());
     }
 
     private static void option(ArrayList<String> labels, ArrayList<Runnable> actions, String key, Runnable action) {

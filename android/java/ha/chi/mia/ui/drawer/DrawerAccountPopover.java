@@ -101,7 +101,7 @@ public final class DrawerAccountPopover {
         }
         ScrollView scroll = new ScrollView(context);
         scroll.setLayoutDirection(direction);
-        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setPadding(stroke, stroke, stroke, stroke);
         if (Build.VERSION.SDK_INT >= 28) scroll.setAccessibilityPaneTitle(anchor.getContentDescription());
         if (radius > 0f) {

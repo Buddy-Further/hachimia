@@ -20,7 +20,6 @@ import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SkinVisuals;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -107,7 +106,7 @@ final class ChatTopbarMenu {
         toolsStrip.setVisibility(expanded ? View.VISIBLE : View.GONE);
         lastWidthPx = ctx.getResources().getDisplayMetrics().widthPixels;
         relayoutTools();
-        syncMoreButtonVisual(false);
+        syncMoreButtonVisual();
     }
 
     void setFileAction(Runnable action) { fileAction = action; relayoutTools(); }
@@ -216,14 +215,8 @@ final class ChatTopbarMenu {
         this.expanded = open;
         NativeHostBridge.writeUiPref(ctx, PREF_TB_OPEN, open ? "1" : "0");
         toolsStrip.setVisibility(open && toolsStrip.getChildCount() > 0 ? View.VISIBLE : View.GONE);
-        if (open && toolsStrip.getChildCount() > 0) {
-            boolean rtl = toolsStrip.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-            View[] children = new View[toolsStrip.getChildCount()];
-            for (int i = 0; i < children.length; i++) children[i] = toolsStrip.getChildAt(i);
-            UiMotion.staggerRevealRow(children, theme != null ? theme.dpF(12f) : 24f, rtl);
-        }
         syncGap(lastWidthPx);
-        syncMoreButtonVisual(true);
+        syncMoreButtonVisual();
     }
 
     void applyTheme(NativeTheme nextTheme) {
@@ -234,20 +227,20 @@ final class ChatTopbarMenu {
         ThemeIcons.applyTo(webBtn, "ic_tool_web", theme.fgSub);
         ThemeIcons.applyTo(paletteBtn, "ic_palette", theme.fgSub);
         ThemeIcons.applyTo(newBtn, "ic_plus", theme.fgSub);
-        syncMoreButtonVisual(false);
+        syncMoreButtonVisual();
     }
 
-    private void syncMoreButtonVisual(boolean animate) {
+    private void syncMoreButtonVisual() {
         if (theme == null) return;
         if (expanded) {
             ThemeIcons.applyTo(moreBtn, "ic_chev_down", theme.fgSub);
             boolean rtl = moreBtn.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
             float deg = rtl ? 90f : -90f;
-            if (animate) UiMotion.rotateTo(moreBtn, deg, 180L); else moreBtn.setRotation(deg);
+            moreBtn.setRotation(deg);
             moreBtn.setContentDescription(NativeTheme.t("收起工具"));
         } else {
             ThemeIcons.applyTo(moreBtn, "ic_more_horiz", theme.fgSub);
-            if (animate) UiMotion.rotateTo(moreBtn, 0f, 160L); else moreBtn.setRotation(0f);
+            moreBtn.setRotation(0f);
             moreBtn.setContentDescription(NativeTheme.t("展开工具"));
         }
     }
@@ -310,7 +303,10 @@ final class ChatTopbarMenu {
             host.addView(button, jlp);
         }
 
-        void setVisible(boolean visible) { UiMotion.fadeScaleVisible(button, visible); }
+        void setVisible(boolean visible) {
+            int next = visible ? View.VISIBLE : View.GONE;
+            if (button.getVisibility() != next) button.setVisibility(next);
+        }
 
         void setLatestMode(boolean latestMode) {
             if (latestMode != lastLatest) {

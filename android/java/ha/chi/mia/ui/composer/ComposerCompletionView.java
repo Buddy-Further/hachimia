@@ -75,6 +75,7 @@ final class ComposerCompletionView extends LinearLayout {
         addView(headDivider, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.borderPx(1f)));
 
         scroll = new ScrollView(ctx);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         rowsBox = new LinearLayout(ctx);
         rowsBox.setOrientation(VERTICAL);
         rowsBox.setPadding(theme.dp(5), theme.dp(5), theme.dp(5), theme.dp(5));

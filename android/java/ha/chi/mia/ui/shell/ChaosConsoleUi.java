@@ -119,22 +119,16 @@ final class ChaosConsoleUi {
         body.addView(seedRow, sLp);
 
         addSectionTitle(act, t, body, "档位连跑（全自动 + 熔断保护 + 战报导出）");
-        addActionBtn(act, t, body, "▶ 标准全套流畅度压测（8 关 · 约 10s）", t.accent, () -> {
-            long seed = parseSeed(seedEdit); dlg.dismiss();
-            NativePerfBench.runPreset(act, t, NativePerfBench.PRESET_STANDARD, seed);
-        });
-        addActionBtn(act, t, body, "🔥 削峰档 L1~L4（极速流 / 5万行ANSI / 1.2万Diff / 布局粉碎）", t.accent, () -> {
-            long seed = parseSeed(seedEdit); dlg.dismiss();
-            NativePerfBench.runPreset(act, t, NativePerfBench.PRESET_PEAK, seed);
-        });
-        addActionBtn(act, t, body, "💣 毁灭档 L7~L10（劈裂毒丸 / 30万字 / 多指2MB / 低内存 / 雪崩）", t.warnColor, () -> {
-            long seed = parseSeed(seedEdit); dlg.dismiss();
-            NativePerfBench.runPreset(act, t, NativePerfBench.PRESET_CHAOS, seed);
-        });
-        addActionBtn(act, t, body, "☠️ 全开炼狱模式（全部 14 关连跑 · 约 35s）", t.errColor, () -> {
-            long seed = parseSeed(seedEdit); dlg.dismiss();
-            NativePerfBench.runPreset(act, t, NativePerfBench.PRESET_HELL, seed);
-        });
+        addPresetBtn(act, t, body, seedEdit, dlg, "▶ 标准全套流畅度压测（8 关 · 约 10s）", t.accent, NativePerfBench.PRESET_STANDARD);
+        addPresetBtn(act, t, body, seedEdit, dlg, L4WidthComparison.LABEL, t.accent, L4WidthComparison.PRESET);
+        addPresetBtn(act, t, body, seedEdit, dlg, L3SwitchDiag.LABEL, t.accent, L3SwitchDiag.PRESET);
+        addPresetBtn(act, t, body, seedEdit, dlg, GeoCacheComparison.LABEL, t.accent, GeoCacheComparison.PRESET);
+        addPresetBtn(act, t, body, seedEdit, dlg, EdgeWidthComparison.LABEL, t.accent, EdgeWidthComparison.PRESET);
+        addPresetBtn(act, t, body, seedEdit, dlg, CodeDiagComparison.LABEL, t.accent, CodeDiagComparison.PRESET);
+        addPresetBtn(act, t, body, seedEdit, dlg, CodeWidthComparison.LABEL, t.accent, CodeWidthComparison.PRESET);
+        addPresetBtn(act, t, body, seedEdit, dlg, "🔥 削峰档 L1~L4（极速流 / 5万行ANSI / 1.2万Diff / 布局粉碎）", t.accent, NativePerfBench.PRESET_PEAK);
+        addPresetBtn(act, t, body, seedEdit, dlg, "💣 毁灭档 L7~L10（劈裂毒丸 / 30万字 / 多指2MB / 低内存 / 雪崩）", t.warnColor, NativePerfBench.PRESET_CHAOS);
+        addPresetBtn(act, t, body, seedEdit, dlg, "☠️ 全开炼狱模式（全部 14 关连跑 · 约 35s）", t.errColor, NativePerfBench.PRESET_HELL);
 
         addSectionTitle(act, t, body, "单关独立处决");
         LinearLayout grid = new LinearLayout(act);
@@ -179,6 +173,7 @@ final class ChaosConsoleUi {
         }
 
         ScrollView sv = new ScrollView(act);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         sv.addView(body);
         dlg.setContentView(sv);
         sizeDialog(act, dlg, t);
@@ -248,6 +243,7 @@ final class ChaosConsoleUi {
         }
 
         ScrollView sv = new ScrollView(act);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         sv.addView(body);
         dlg.setContentView(sv);
         sizeDialog(act, dlg, t);
@@ -271,6 +267,7 @@ final class ChaosConsoleUi {
             Toast.makeText(act, "已复制崩溃遗言到剪贴板", Toast.LENGTH_SHORT).show();
         });
         ScrollView sv = new ScrollView(act);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         sv.addView(body);
         dlg.setContentView(sv);
         sizeDialog(act, dlg, t);
@@ -419,6 +416,13 @@ final class ChaosConsoleUi {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(12f));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = t.dp(12); parent.addView(tv, lp);
+    }
+
+    private static void addPresetBtn(Activity act, NativeTheme t, LinearLayout parent, EditText seedEdit, Dialog dlg, String txt, int color, String preset) {
+        addActionBtn(act, t, parent, txt, color, () -> {
+            long seed = parseSeed(seedEdit); dlg.dismiss();
+            NativePerfBench.runPreset(act, t, preset, seed);
+        });
     }
 
     private static void addActionBtn(Activity act, NativeTheme t, LinearLayout parent, String txt, int color, Runnable onClick) {

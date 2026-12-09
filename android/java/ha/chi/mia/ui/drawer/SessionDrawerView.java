@@ -158,7 +158,7 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
         rv.setItemViewCacheSize(8);
         rv.setItemAnimator(null);
         rv.setClipToPadding(false);
-        rv.setOverScrollMode(RecyclerView.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        rv.setOverScrollMode(RecyclerView.OVER_SCROLL_NEVER);
         rv.addItemDecoration(new RecyclerView.ItemDecoration() {
             @Override public void getItemOffsets(@NonNull Rect outRect, @NonNull View view,
                                                  @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {

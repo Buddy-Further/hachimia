@@ -40,6 +40,7 @@ final class WorkspaceFileListView extends RecyclerView {
         setLayoutManager(new LinearLayoutManager(context));
         setAdapter(rows);
         setItemAnimator(null);
+        setOverScrollMode(OVER_SCROLL_NEVER);
         setHasFixedSize(true);
         setVerticalScrollBarEnabled(true);
         setClipToPadding(false);

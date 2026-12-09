@@ -105,7 +105,7 @@ final class ChaosMetrics {
                 redReasons.add("触发防连坐熔断：" + circuitTrip);
             }
             if (checkIdle) {
-                if (totals.size() > 2) redReasons.add("静置窗口仍发生 " + totals.size() + " 帧空转重绘（标准 0 帧）");
+                if (totals.size() > 2) redReasons.add("静置窗口仍发生 " + totals.size() + " 帧绘制（原因见请求记录，非冗余判定）");
                 else if (totals.size() > 0) yellowReasons.add("静置窗口出现 " + totals.size() + " 帧残余刷新");
             } else if (!totals.isEmpty()) {
                 double greenLimit = hiHz ? 8.33 : 16.67;

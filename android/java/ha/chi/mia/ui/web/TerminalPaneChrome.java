@@ -55,6 +55,7 @@ final class TerminalPaneChrome extends LinearLayout {
         bar.addView(closeBtn);
 
         tabRail = new HorizontalScrollView(ctx);
+        tabRail.setOverScrollMode(View.OVER_SCROLL_NEVER);
         tabRail.setHorizontalScrollBarEnabled(false);
         tabRow = new LinearLayout(ctx);
         tabRow.setOrientation(HORIZONTAL);

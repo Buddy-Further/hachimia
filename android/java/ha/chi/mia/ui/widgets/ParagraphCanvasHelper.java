@@ -6,6 +6,7 @@ import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.Layout;
 import android.text.TextPaint;
+import android.widget.TextView;
 
 import ha.chi.mia.ui.model.InlineSpan;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -22,6 +23,10 @@ final class ParagraphCanvasHelper {
         CharSequence text;
         TextPaint paint;
         boolean textAllLtr;
+        final int[] diagSeenOffsets = new int[64];
+        int diagSeenCount;
+
+        void resetDiagOffsets() { diagSeenCount = 0; }
 
         void bind(Layout layout, CharSequence text, TextPaint paint, boolean textAllLtr) {
             this.layout = layout; this.text = text; this.paint = paint; this.textAllLtr = textAllLtr;
@@ -40,8 +45,21 @@ final class ParagraphCanvasHelper {
         @Override public float getLineRight(int line) { return layout.getLineRight(line); }
         @Override public int getParagraphDirection(int line) { return layout.getParagraphDirection(line); }
         @Override public boolean isRtlCharAt(int offset) { return layout.isRtlCharAt(offset); }
-        @Override public float getPrimaryHorizontal(int offset) { return layout.getPrimaryHorizontal(offset); }
-        @Override public float getSecondaryHorizontal(int offset) { return layout.getSecondaryHorizontal(offset); }
+        @Override public float getPrimaryHorizontal(int offset) {
+            if (L3DiagCounters.enabled) {
+                boolean dup = false;
+                for (int i = 0; i < diagSeenCount; i++) {
+                    if (diagSeenOffsets[i] == offset) { dup = true; break; }
+                }
+                if (!dup && diagSeenCount < diagSeenOffsets.length) diagSeenOffsets[diagSeenCount++] = offset;
+                L3DiagCounters.onPrimaryHorizontal(dup);
+            }
+            return layout.getPrimaryHorizontal(offset);
+        }
+        @Override public float getSecondaryHorizontal(int offset) {
+            if (L3DiagCounters.enabled) L3DiagCounters.onSecondaryHorizontal();
+            return layout.getSecondaryHorizontal(offset);
+        }
         @Override public boolean isLowSurrogateAt(int offset) { return Character.isLowSurrogate(text.charAt(offset)); }
         @Override public float measureText(int start, int end) { return Layout.getDesiredWidth(text, start, end, paint); }
         @Override public boolean isLineUniformLtr(int line) {
@@ -70,6 +88,7 @@ final class ParagraphCanvasHelper {
     private final TextPaint monoCodePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetricsInt monoFm = new Paint.FontMetricsInt();
     private final LayoutAdapter layoutAdapter = new LayoutAdapter();
+    private final ParagraphGeometryCache.Key lookupKey = new ParagraphGeometryCache.Key();
     private Typeface monoTypeface;
     private NativeTheme boundTheme;
     private boolean inUserBubble;
@@ -89,6 +108,16 @@ final class ParagraphCanvasHelper {
     private int selFloatCount;
     private float[] linkUnderlines = new float[16];
     private int linkUnderlineCount;
+    private float[] scratchRawPills = new float[32];
+    private byte[] scratchPillFlags = new byte[8];
+    private int scratchRawPillFloats;
+    private int scratchPillFlagCount;
+    private float[] scratchRawLinks = new float[16];
+    private int scratchRawLinkFloats;
+    private final ParagraphGeometryCache.ViewOutputSink cacheApplySink = new ParagraphGeometryCache.ViewOutputSink() {
+        @Override public void appendPill(float l, float t, float r, float b) { ParagraphCanvasHelper.this.appendPill(l, t, r, b); }
+        @Override public void appendLink(float x0, float y, float x1, int style) { ParagraphCanvasHelper.this.appendLinkUnderline(x0, y, x1, style); }
+    };
 
     private float pillRadiusPx;
     private float pillPadHPx;
@@ -149,6 +178,56 @@ final class ParagraphCanvasHelper {
         );
         appendLinkUnderline(curPadL + x0, curPadT + y, curPadL + x1, curLinkStyle);
     };
+    private final ParagraphGeometry.BoxSink rawPillSink = (left, right, line) -> {
+        Layout layout = layoutAdapter.layout;
+        CharSequence txt = layoutAdapter.text;
+        int baseline = layout.getLineBaseline(line);
+        int lineCount = layout.getLineCount();
+        float rawT = (line == 0)
+            ? (baseline + monoFm.ascent - pillPadVPx)
+            : Math.max(layout.getLineTop(line), baseline + monoFm.ascent - pillPadVPx);
+        float rawB = (line == lineCount - 1)
+            ? (baseline + monoFm.descent + pillPadVPx)
+            : Math.min(layout.getLineBottom(line), baseline + monoFm.descent + pillPadVPx);
+        if (line > 0 && line < lineCount - 1 && rawB <= rawT + 1f) return;
+
+        int lineStart = layout.getLineStart(line);
+        int lineVisEnd = layout.getLineVisibleEnd(line);
+        int segS = Math.max(curCodeStart, lineStart);
+        int segE = Math.min(curCodeEnd, lineVisEnd);
+        boolean segRtl = segS < txt.length() && layout.isRtlCharAt(segS);
+
+        float expandL;
+        float expandR;
+        if (edgePadActive) {
+            boolean startPad = !segRtl ? (segS > curCodeStart) : (segE < curCodeEnd);
+            boolean endPad = !segRtl ? (segE < curCodeEnd) : (segS > curCodeStart);
+            expandL = startPad ? pillPadHPx : 0f;
+            expandR = endPad ? pillPadHPx : 0f;
+        } else {
+            expandL = pillPadHPx;
+            expandR = pillPadHPx;
+        }
+        byte flags = (byte) ((line == 0 ? ParagraphGeometryCache.FLAG_FIRST_LINE : 0)
+            | (line == lineCount - 1 ? ParagraphGeometryCache.FLAG_LAST_LINE : 0));
+        appendScratchRawPill(left - expandL, rawT, right + expandR, rawB, flags);
+    };
+    private final ParagraphGeometry.BoxSink rawLinkSink = (left, right, line) -> {
+        Layout layout = layoutAdapter.layout;
+        float x0 = left, x1 = right;
+        if (curLinkStyle == 2 && edgePadActive) {
+            int segS = Math.max(curLinkStart, layout.getLineStart(line));
+            int segE = Math.min(curLinkEnd, layout.getLineVisibleEnd(line));
+            if (segS == curLinkStart) x0 += pillPadHPx;
+            if (segE == curLinkEnd) x1 -= pillPadHPx;
+            if (x1 <= x0) return;
+        }
+        float y = ParagraphGeometry.computeLinkUnderlineY(
+            layout.getLineBaseline(line), layout.getLineBottom(line),
+            tmpFm.descent, linkUnderlineOffsetPx, linkUnderlineStrokePx
+        );
+        appendScratchRawLink(x0, y, x1, curLinkStyle);
+    };
 
     ParagraphCanvasHelper(float density) {
         this.pillMinGapPx = 2.0f * density;
@@ -203,27 +282,123 @@ final class ParagraphCanvasHelper {
     void clearCounts() { pillFloatCount = 0; selFloatCount = 0; linkUnderlineCount = 0; }
 
     void rebuild(
-        Layout layout, CharSequence txt, TextPaint paint, float padL, float padT, int viewHeight,
+        TextView tv, Layout layout, CharSequence txt, CharSequence sourceText, boolean trustedSource,
+        TextPaint paint, float padL, float padT, int viewHeight,
         int[] codeRanges, int selStart, int selEnd, List<InlineSpan> linkSpans
     ) {
         clearCounts();
         if (!ParagraphTextView.needsGeometryPass(codeRanges, selStart, selEnd, linkSpans)) return;
         if (layout == null || txt == null || txt.length() == 0) return;
         int textLen = txt.length();
-        if (layout.getWidth() <= 0 || layout.getHeight() <= 0) return;
+        if (layout.getWidth() <= 0 || layout.getHeight() <= 0 || layout.getLineCount() <= 0) return;
 
         curPadL = padL;
         curPadT = padT;
         curViewHeight = viewHeight;
         edgePadActive = boundTheme != null && boundTheme.density > 0f;
+        boolean serifCtx = !inUserBubble && boundTheme != null && boundTheme.useSerif;
+        boolean hasStatic = hasStaticGeometry(codeRanges, linkSpans);
+        boolean hasSel = selEnd > selStart && selStart >= 0;
+        int cacheMode = ParagraphGeometryCache.mode();
+        Boolean cachedAllLtr = null;
+
+        if (hasStatic && cacheMode != ParagraphGeometryCache.MODE_OFF) {
+            boolean eligible = ParagraphGeometryKeyBuilder.populate(
+                lookupKey, tv, layout, txt, sourceText, trustedSource, paint, codeRanges, linkSpans,
+                edgePadActive, serifCtx, monoTypeface, pillPadHPx, pillPadVPx,
+                linkUnderlineOffsetPx, linkUnderlineStrokePx
+            );
+            if (!eligible) {
+                lookupKey.clearRefs();
+                ParagraphGeometryCache.recordBypassShared();
+                cachedAllLtr = computeStaticOriginal(layout, txt, paint, textLen, codeRanges, linkSpans, serifCtx);
+            } else {
+                try {
+                    ParagraphGeometryCache.Entry hit = ParagraphGeometryCache.getShared(lookupKey);
+                    if (hit != null) {
+                        applyCachedStatic(hit, padL, padT, viewHeight);
+                        if (cacheMode == ParagraphGeometryCache.MODE_VERIFY) {
+                            float[] cPills = Arrays.copyOf(pillRects, pillFloatCount);
+                            int cPillCnt = pillFloatCount;
+                            float[] cLinks = Arrays.copyOf(linkUnderlines, linkUnderlineCount);
+                            int cLinkCnt = linkUnderlineCount;
+                            pillFloatCount = 0;
+                            linkUnderlineCount = 0;
+                            cachedAllLtr = computeStaticOriginal(layout, txt, paint, textLen, codeRanges, linkSpans, serifCtx);
+                            String diff = ParagraphGeometryCache.compareOutputs(
+                                cPills, cPillCnt, pillRects, pillFloatCount,
+                                cLinks, cLinkCnt, linkUnderlines, linkUnderlineCount,
+                                ParagraphGeometryCache.VERIFY_EPS_PX
+                            );
+                            ParagraphGeometryCache.recordVerifyShared(diff == null, diff);
+                        }
+                    } else {
+                        int spanCount = ParagraphGeometryKeyBuilder.countAndVerifyImmutableSpans(sourceText);
+                        if (spanCount < 0) {
+                            ParagraphGeometryCache.recordBypassShared();
+                            cachedAllLtr = computeStaticOriginal(layout, txt, paint, textLen, codeRanges, linkSpans, serifCtx);
+                        } else {
+                            boolean allLtr = scanAllLtr(txt);
+                            cachedAllLtr = allLtr;
+                            ParagraphGeometryCache.Entry entry = computeStaticEntry(
+                                layout, txt, paint, textLen, codeRanges, linkSpans, serifCtx, allLtr
+                            );
+                            ParagraphGeometryCache.putShared(lookupKey.copyImmutable(spanCount), entry);
+                            applyCachedStatic(entry, padL, padT, viewHeight);
+                        }
+                    }
+                } finally {
+                    lookupKey.clearRefs();
+                }
+            }
+        } else if (hasStatic) {
+            cachedAllLtr = computeStaticOriginal(layout, txt, paint, textLen, codeRanges, linkSpans, serifCtx);
+        }
+
+        if (hasSel) {
+            boolean allLtr = cachedAllLtr != null ? cachedAllLtr : scanAllLtr(txt);
+            layoutAdapter.bind(layout, txt, paint, allLtr);
+            try {
+                ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, selStart, selEnd, selSink);
+            } finally {
+                layoutAdapter.clear();
+            }
+        }
+    }
+
+    private static boolean hasStaticGeometry(int[] codeRanges, List<InlineSpan> linkSpans) {
+        if (codeRanges != null && codeRanges.length >= 2) return true;
+        if (linkSpans != null) {
+            for (int i = 0, n = linkSpans.size(); i < n; i++) {
+                InlineSpan sp = linkSpans.get(i);
+                if (sp != null && "link".equals(sp.kind()) && sp.end() > sp.start()) return true;
+            }
+        }
+        return false;
+    }
+
+    private void applyCachedStatic(ParagraphGeometryCache.Entry entry, float padL, float padT, int viewHeight) {
+        ParagraphGeometryCache.applyEntryToView(entry, padL, padT, viewHeight, cacheApplySink);
+        if (pillFloatCount >= 8) {
+            ParagraphTextView.resolvePillOverlaps(pillRects, pillFloatCount, pillMinGapPx);
+        }
+    }
+
+    private void prepareMeasurePaints(TextPaint paint, boolean serifCtx) {
         paint.getFontMetricsInt(tmpFm);
         monoCodePaint.set(paint);
         if (monoTypeface != null) monoCodePaint.setTypeface(monoTypeface);
-        boolean serifCtx = !inUserBubble && boundTheme != null && boundTheme.useSerif;
         monoCodePaint.setTextSize(paint.getTextSize() * RichTextFormatter.inlineCodeRelativeSize(serifCtx));
         monoCodePaint.getFontMetricsInt(monoFm);
+    }
 
+    private boolean computeStaticOriginal(
+        Layout layout, CharSequence txt, TextPaint paint, int textLen,
+        int[] codeRanges, List<InlineSpan> linkSpans, boolean serifCtx
+    ) {
+        prepareMeasurePaints(paint, serifCtx);
         boolean allLtr = scanAllLtr(txt);
+        if (L3DiagCounters.enabled) layoutAdapter.resetDiagOffsets();
         try {
             if (codeRanges != null && codeRanges.length >= 2) {
                 layoutAdapter.bind(layout, txt, monoCodePaint, allLtr);
@@ -236,24 +411,71 @@ final class ParagraphCanvasHelper {
                 }
                 ParagraphTextView.resolvePillOverlaps(pillRects, pillFloatCount, pillMinGapPx);
             }
-            layoutAdapter.bind(layout, txt, paint, allLtr);
-            if (selEnd > selStart && selStart >= 0) {
-                ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, selStart, selEnd, selSink);
-            }
-            for (int i = 0, n = linkSpans.size(); i < n; i++) {
-                InlineSpan sp = linkSpans.get(i);
-                if (sp != null && "link".equals(sp.kind())) {
-                    curLinkStart = Math.max(0, Math.min(textLen, sp.start()));
-                    curLinkEnd = Math.max(curLinkStart, Math.min(textLen, sp.end()));
-                    boolean fpath = RichTextFormatter.isFilePathLink(sp.arg());
-                    curLinkStyle = !fpath ? 0 : (isExactCodeRange(codeRanges, curLinkStart, curLinkEnd) ? 2 : 1);
-                    ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, curLinkStart, curLinkEnd, linkSink);
+            if (linkSpans != null && !linkSpans.isEmpty()) {
+                layoutAdapter.bind(layout, txt, paint, allLtr);
+                for (int i = 0, n = linkSpans.size(); i < n; i++) {
+                    InlineSpan sp = linkSpans.get(i);
+                    if (sp != null && "link".equals(sp.kind())) {
+                        curLinkStart = Math.max(0, Math.min(textLen, sp.start()));
+                        curLinkEnd = Math.max(curLinkStart, Math.min(textLen, sp.end()));
+                        boolean fpath = RichTextFormatter.isFilePathLink(sp.arg());
+                        curLinkStyle = !fpath ? 0 : (isExactCodeRange(codeRanges, curLinkStart, curLinkEnd) ? 2 : 1);
+                        ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, curLinkStart, curLinkEnd, linkSink);
+                    }
                 }
             }
         } finally {
             layoutAdapter.clear();
         }
+        return allLtr;
     }
+
+    private ParagraphGeometryCache.Entry computeStaticEntry(
+        Layout layout, CharSequence txt, TextPaint paint, int textLen,
+        int[] codeRanges, List<InlineSpan> linkSpans, boolean serifCtx, boolean allLtr
+    ) {
+        prepareMeasurePaints(paint, serifCtx);
+        scratchRawPillFloats = 0;
+        scratchPillFlagCount = 0;
+        scratchRawLinkFloats = 0;
+        if (L3DiagCounters.enabled) layoutAdapter.resetDiagOffsets();
+        try {
+            if (codeRanges != null && codeRanges.length >= 2) {
+                layoutAdapter.bind(layout, txt, monoCodePaint, allLtr);
+                for (int i = 0; i + 1 < codeRanges.length; i += 2) {
+                    curCodeStart = Math.max(0, Math.min(textLen, codeRanges[i]));
+                    curCodeEnd = Math.max(curCodeStart, Math.min(textLen, codeRanges[i + 1]));
+                    if (curCodeEnd > curCodeStart) {
+                        ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, curCodeStart, curCodeEnd, rawPillSink);
+                    }
+                }
+            }
+            if (linkSpans != null && !linkSpans.isEmpty()) {
+                layoutAdapter.bind(layout, txt, paint, allLtr);
+                for (int i = 0, n = linkSpans.size(); i < n; i++) {
+                    InlineSpan sp = linkSpans.get(i);
+                    if (sp != null && "link".equals(sp.kind())) {
+                        curLinkStart = Math.max(0, Math.min(textLen, sp.start()));
+                        curLinkEnd = Math.max(curLinkStart, Math.min(textLen, sp.end()));
+                        boolean fpath = RichTextFormatter.isFilePathLink(sp.arg());
+                        curLinkStyle = !fpath ? 0 : (isExactCodeRange(codeRanges, curLinkStart, curLinkEnd) ? 2 : 1);
+                        ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, curLinkStart, curLinkEnd, rawLinkSink);
+                    }
+                }
+            }
+        } finally {
+            layoutAdapter.clear();
+        }
+        float[] pills = scratchRawPillFloats == 0 ? null : Arrays.copyOf(scratchRawPills, scratchRawPillFloats);
+        byte[] flags = scratchPillFlagCount == 0 ? null : Arrays.copyOf(scratchPillFlags, scratchPillFlagCount);
+        float[] links = scratchRawLinkFloats == 0 ? null : Arrays.copyOf(scratchRawLinks, scratchRawLinkFloats);
+        float lastLineBot = layout.getLineBottom(layout.getLineCount() - 1);
+        return new ParagraphGeometryCache.Entry(pills, flags, lastLineBot, links);
+    }
+
+    int diagPillCount() { return pillFloatCount / 4; }
+    int diagLinkCount() { return linkUnderlineCount / 4; }
+    int diagSelCount() { return selFloatCount / 4; }
 
     private static boolean isExactCodeRange(int[] codeRanges, int s, int e) {
         if (codeRanges == null) return false;
@@ -301,5 +523,23 @@ final class ParagraphCanvasHelper {
         if (linkUnderlineCount + 4 > linkUnderlines.length) linkUnderlines = Arrays.copyOf(linkUnderlines, linkUnderlines.length * 2);
         linkUnderlines[linkUnderlineCount++] = x0; linkUnderlines[linkUnderlineCount++] = y;
         linkUnderlines[linkUnderlineCount++] = x1; linkUnderlines[linkUnderlineCount++] = style;
+    }
+
+    private void appendScratchRawPill(float rawL, float rawT, float rawR, float rawB, byte flags) {
+        if (scratchRawPillFloats + 4 > scratchRawPills.length) scratchRawPills = Arrays.copyOf(scratchRawPills, scratchRawPills.length * 2);
+        if (scratchPillFlagCount + 1 > scratchPillFlags.length) scratchPillFlags = Arrays.copyOf(scratchPillFlags, scratchPillFlags.length * 2);
+        scratchRawPills[scratchRawPillFloats++] = rawL;
+        scratchRawPills[scratchRawPillFloats++] = rawT;
+        scratchRawPills[scratchRawPillFloats++] = rawR;
+        scratchRawPills[scratchRawPillFloats++] = rawB;
+        scratchPillFlags[scratchPillFlagCount++] = flags;
+    }
+
+    private void appendScratchRawLink(float x0, float y, float x1, int style) {
+        if (scratchRawLinkFloats + 4 > scratchRawLinks.length) scratchRawLinks = Arrays.copyOf(scratchRawLinks, scratchRawLinks.length * 2);
+        scratchRawLinks[scratchRawLinkFloats++] = x0;
+        scratchRawLinks[scratchRawLinkFloats++] = y;
+        scratchRawLinks[scratchRawLinkFloats++] = x1;
+        scratchRawLinks[scratchRawLinkFloats++] = style;
     }
 }

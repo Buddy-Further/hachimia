@@ -52,7 +52,7 @@ public final class TableBlockView extends HorizontalScrollView {
         this.theme = theme;
         this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
         setHorizontalScrollBarEnabled(true);
-        setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        setOverScrollMode(View.OVER_SCROLL_NEVER);
         setOutlineProvider(new ViewOutlineProvider() {
             @Override
             public void getOutline(View view, Outline outline) {
@@ -281,6 +281,7 @@ public final class TableBlockView extends HorizontalScrollView {
 
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            long diagT0 = L3DiagCounters.enabled ? System.nanoTime() : 0L;
             try {
                 int avail = viewportWidth > 0 ? viewportWidth : MeasureSpec.getSize(widthMeasureSpec);
                 if (avail <= 0) {
@@ -294,6 +295,8 @@ public final class TableBlockView extends HorizontalScrollView {
             } catch (Throwable t) {
                 setMeasuredDimension(1, 1);
                 if (onRenderCrash != null) onRenderCrash.run();
+            } finally {
+                if (diagT0 != 0L) L3DiagCounters.onTableMeasure(System.nanoTime() - diagT0);
             }
         }
 

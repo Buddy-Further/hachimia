@@ -63,6 +63,7 @@ final class PdfFileChooser {
             location = new TextView(act); location.setMaxLines(2); contents.addView(location);
             progress = new TextView(act); contents.addView(progress);
             rows = new ListView(act);
+            rows.setOverScrollMode(ListView.OVER_SCROLL_NEVER);
             rows.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
             contents.addView(rows, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
             dialog = new AlertDialog.Builder(act).setTitle(NativeTheme.t("选择 PDF…")).setView(contents)

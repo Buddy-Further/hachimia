@@ -115,7 +115,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
             sia.setSupportsChangeAnimations(false);
         }
         rv.setItemAnimator(null);
-        rv.setOverScrollMode(RecyclerView.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        rv.setOverScrollMode(RecyclerView.OVER_SCROLL_NEVER);
         rv.setClipToPadding(false);
         rv.setPadding(0, theme.dp(14), 0, theme.dp(24));
         listHost.addView(rv, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));

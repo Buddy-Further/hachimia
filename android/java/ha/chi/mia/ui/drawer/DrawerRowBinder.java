@@ -58,9 +58,7 @@ final class DrawerRowBinder {
         }
 
         if (!h.lastFoldInit || h.lastFolded != g.folded()) {
-            float targetDeg = g.folded() ? -90f : 0f;
-            if (h.lastFoldInit) UiMotion.rotateTo(h.chevIcon, targetDeg, 180L);
-            else h.chevIcon.setRotation(targetDeg);
+            h.chevIcon.setRotation(g.folded() ? -90f : 0f);
             h.lastFolded = g.folded();
             h.lastFoldInit = true;
         }

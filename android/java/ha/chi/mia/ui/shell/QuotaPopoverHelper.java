@@ -22,7 +22,6 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SkinVisuals;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
-import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -103,7 +102,6 @@ final class QuotaPopoverHelper {
         int xOff = Math.max(theme.dp(8), (availW - popW) / 2);
         try {
             pop.showAsDropDown(anchor, xOff, theme.dp(6), Gravity.START);
-            UiMotion.popIn(card, 0.5f, 0f);
         } catch (WindowManager.BadTokenException ignored) {
             /* Activity 已销毁或窗口未就绪时安全忽略 */
             dismiss();
@@ -166,6 +164,7 @@ final class QuotaPopoverHelper {
                 super.onMeasure(wSpec, MeasureSpec.makeMeasureSpec(capped, MeasureSpec.AT_MOST));
             }
         };
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(st.bodyBox, wrapParams());
         st.card.addView(scroll, wrapParams());

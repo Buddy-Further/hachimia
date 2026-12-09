@@ -172,6 +172,7 @@ final class WorkspaceFileDialogs {
         menu.setBackground(bg);
 
         ScrollView scroll = new ScrollView(ctx);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.addView(menu);
 
         List<String> labels = List.of(

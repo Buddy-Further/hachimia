@@ -164,6 +164,21 @@ EOF
   javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/ChatLivenessTrackerTest.java"
   java -Drepo.root="$ROOT" -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.shell.ChatLivenessTrackerTest
 
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/L4WidthComparisonTest.java"
+  java -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.shell.L4WidthComparisonTest
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/IdleFrameProbeTest.java"
+  java -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.shell.IdleFrameProbeTest
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/L3SwitchDiagTest.java"
+  java -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.shell.L3SwitchDiagTest
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/widgets/ParagraphGeometryCacheTest.java"
+  java -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.widgets.ParagraphGeometryCacheTest
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/widgets/CodeEdgeMetricsCacheTest.java"
+  java -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.widgets.CodeEdgeMetricsCacheTest
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/widgets/CodeMeasureDiagTest.java"
+  java -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.widgets.CodeMeasureDiagTest
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/widgets/CodeWidthCacheTest.java"
+  java -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.widgets.CodeWidthCacheTest
+
   for _qt in QiusuoFontTokensTest A3LayoutAndContextQuotaTest QiusuoChatBlocksTest QiusuoComposerDrawerTest SkinRulesRegressionTest SmoothnessPerfRegressionTest ReviewWave1RegressionTest ReviewWave2PerfRegressionTest ReviewWave3RegressionTest ReviewWave4HardeningTest; do
     if [ -f "$ROOT/android/tests/ha/chi/mia/$_qt.java" ]; then
       javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/$_qt.java"

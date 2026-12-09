@@ -19,7 +19,6 @@ import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MsgFooterBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -69,7 +68,6 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
                     UI_HANDLER.removeCallbacks(resetCopyIcon);
                     copyFeedbackActive = true;
                     ThemeIcons.applyTo(copyBtn, "ic_check", theme.tokens.accent);
-                    UiMotion.bounceTick(copyBtn);
                     UI_HANDLER.postDelayed(resetCopyIcon, COPY_RESET_DELAY_MS);
                 }
             }
@@ -81,7 +79,6 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
             }
         };
         final View.OnClickListener bookmarkClick = v -> {
-            UiMotion.bounceTick(v);
             if (actionSink != null && block != null) {
                 actionSink.onBlockAction("toggle_bookmark", block.blockId(), buildPayload(block));
             }

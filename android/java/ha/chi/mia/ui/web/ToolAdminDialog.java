@@ -13,6 +13,7 @@ import ha.chi.mia.ui.model.AdminRequest.Call;
 import ha.chi.mia.ui.model.AdminRequest.Op;
 import ha.chi.mia.ui.model.AdminReply;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
 import java.util.List;
 import java.util.Map;
@@ -74,7 +75,7 @@ final class ToolAdminDialog {
             if (!accepted[0]) answer.accept(null);
         });
         if (field != null && d.getWindow() != null) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        d.show();
+        ThemeDialogHelper.showZeroAnim(d);
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String secret = field == null ? "" : field.getText().toString();
             accepted[0] = true;

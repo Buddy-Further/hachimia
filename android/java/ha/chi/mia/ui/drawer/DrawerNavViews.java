@@ -16,7 +16,6 @@ import android.widget.TextView;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.UiMotion;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -398,18 +397,11 @@ final class DrawerNavViews {
             rebuildNavRows();
         }
         navSubRow.setVisibility(moreExpanded ? View.VISIBLE : View.GONE);
-        if (moreExpanded && UiMotion.enabled()) {
-            navSubRow.animate().cancel();
-            navSubRow.setAlpha(0f);
-            navSubRow.setTranslationY(-theme.dpF(6f));
-            navSubRow.animate().alpha(1f).translationY(0f).setDuration(160L).start();
-        } else {
-            navSubRow.setAlpha(1f);
-            navSubRow.setTranslationY(0f);
-        }
+        navSubRow.setAlpha(1f);
+        navSubRow.setTranslationY(0f);
         if (moreItem.caret != null) {
             ThemeIcons.applyTo(moreItem.caret, "ic_chev_down", theme.fgMuted);
-            UiMotion.rotateTo(moreItem.caret, moreExpanded ? 180f : 0f, 160L);
+            moreItem.caret.setRotation(moreExpanded ? 180f : 0f);
         }
     }
 }

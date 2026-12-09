@@ -43,6 +43,7 @@ final class ComposerModelRowFactory {
                 super.onMeasure(wSpec, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
             }
         };
+        listScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         listScroll.setNestedScrollingEnabled(true);
         listScroll.addView(listBox);
         return listScroll;

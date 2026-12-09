@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * M4 Tier-2 黑盒验收集成单测（纯 JVM 零 android.* Stub!，随 sh scripts/java-tests.sh 执行）。
@@ -117,6 +118,7 @@ public final class P2UiIntegrationR2Test {
         testChatPaginationSlackAndScrollStateIdle();
         testZeroAnimStylesAndDrawableResources();
         testGate2SizeAdjustReadingColAndLightboxGuards();
+        testAllUiScrollablesDisableOverscrollAndDialogsRouteZeroAnim();
 
         System.out.println("PASS P2UiIntegrationR2Test (" + passed + " assertions)");
     }
@@ -707,33 +709,99 @@ public final class P2UiIntegrationR2Test {
             "percent() clamped at 100% when contextTokens > effectiveScale");
     }
 
-    private static String readRepoFile(String relPath) throws IOException {
+    private static Path locateRepoPath(String relPath) throws IOException {
         String repoProp = System.getProperty("repo.root", "").trim();
         if (!repoProp.isEmpty()) {
             Path p = Paths.get(repoProp).resolve(relPath);
-            if (Files.exists(p)) return Files.readString(p, StandardCharsets.UTF_8);
+            if (Files.exists(p)) return p;
         }
         Path cur = Paths.get("").toAbsolutePath();
         while (cur != null) {
             Path candidate = cur.resolve(relPath);
-            if (Files.exists(candidate)) return Files.readString(candidate, StandardCharsets.UTF_8);
+            if (Files.exists(candidate)) return candidate;
             cur = cur.getParent();
         }
         throw new IOException("Cannot locate repo file: " + relPath);
+    }
+
+    private static String readRepoFile(String relPath) throws IOException {
+        return Files.readString(locateRepoPath(relPath), StandardCharsets.UTF_8);
+    }
+
+    private static String stripJavaCommentsAndStrings(String src) {
+        StringBuilder out = new StringBuilder(src.length());
+        int n = src.length();
+        int i = 0;
+        while (i < n) {
+            char c = src.charAt(i);
+            char next = i + 1 < n ? src.charAt(i + 1) : '\0';
+            if (c == '/' && next == '/') {
+                i += 2;
+                while (i < n && src.charAt(i) != '\n') i++;
+                out.append(' ');
+            } else if (c == '/' && next == '*') {
+                i += 2;
+                while (i + 1 < n && !(src.charAt(i) == '*' && src.charAt(i + 1) == '/')) {
+                    if (src.charAt(i) == '\n') out.append('\n');
+                    i++;
+                }
+                i = Math.min(n, i + 2);
+                out.append(' ');
+            } else if (c == '"' && next == '"' && i + 2 < n && src.charAt(i + 2) == '"') {
+                out.append("\"\"");
+                i += 3;
+                while (i < n) {
+                    if (src.charAt(i) == '\\') {
+                        i += 2;
+                    } else if (i + 2 < n && src.charAt(i) == '"' && src.charAt(i + 1) == '"' && src.charAt(i + 2) == '"') {
+                        i += 3;
+                        break;
+                    } else {
+                        i++;
+                    }
+                }
+            } else if (c == '"') {
+                out.append("\"\"");
+                i++;
+                while (i < n) {
+                    char ch = src.charAt(i++);
+                    if (ch == '\\' && i < n) {
+                        i++;
+                    } else if (ch == '"') {
+                        break;
+                    }
+                }
+            } else if (c == '\'') {
+                out.append("''");
+                i++;
+                while (i < n) {
+                    char ch = src.charAt(i++);
+                    if (ch == '\\' && i < n) {
+                        i++;
+                    } else if (ch == '\'') {
+                        break;
+                    }
+                }
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
     }
 
     private static void testRecyclerViewAntiFlickerAndOverscrollGuards() throws IOException {
         String chatSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeChatView.java");
         check(chatSrc.contains("setItemAnimator(null)"),
             "NativeChatView preserves setItemAnimator(null)");
-        check(!chatSrc.contains("OVER_SCROLL_NEVER"),
-            "NativeChatView must not contain OVER_SCROLL_NEVER");
+        check(chatSrc.contains("OVER_SCROLL_NEVER"),
+            "NativeChatView sets OVER_SCROLL_NEVER");
 
         String drawerSrc = readRepoFile("android/java/ha/chi/mia/ui/drawer/SessionDrawerView.java");
         check(drawerSrc.contains("setItemAnimator(null)"),
             "SessionDrawerView preserves setItemAnimator(null)");
-        check(!drawerSrc.contains("OVER_SCROLL_NEVER"),
-            "SessionDrawerView must not contain OVER_SCROLL_NEVER");
+        check(drawerSrc.contains("OVER_SCROLL_NEVER"),
+            "SessionDrawerView sets OVER_SCROLL_NEVER");
     }
 
     private static void testContextUsageHasDisplayDataAndFormatDisplayLabel() {
@@ -912,5 +980,79 @@ public final class P2UiIntegrationR2Test {
             "ChatLightboxDialog must not use animated android.R.style.Theme_NoTitleBar");
         check(lightboxSrc.contains("ThemeDialogHelper.showZeroAnim("),
             "ChatLightboxDialog uses ThemeDialogHelper.showZeroAnim");
+    }
+
+    private static void testAllUiScrollablesDisableOverscrollAndDialogsRouteZeroAnim() throws IOException {
+        Path uiRoot = locateRepoPath("android/java/ha/chi/mia/ui");
+        List<Path> uiFiles;
+        try (Stream<Path> walk = Files.walk(uiRoot)) {
+            uiFiles = walk.filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".java"))
+                .sorted()
+                .toList();
+        }
+        check(uiFiles.size() >= 50, "walked all Java files under android/java/ha/chi/mia/ui/");
+
+        Pattern scrollablePattern = Pattern.compile(
+            "\\b(?:new\\s+(ScrollView|HorizontalScrollView|NestedScrollView|RecyclerView|ListView|GridView)\\s*\\(|"
+            + "extends\\s+(ScrollView|HorizontalScrollView|NestedScrollView|RecyclerView|ListView|GridView)\\b(?!\\s*\\.))"
+        );
+        Pattern neverPattern = Pattern.compile("\\bOVER_SCROLL_NEVER\\b");
+
+        int matchedFiles = 0;
+        int totalScrollables = 0;
+        for (Path file : uiFiles) {
+            String rel = uiRoot.relativize(file).toString();
+            String stripped = stripJavaCommentsAndStrings(Files.readString(file, StandardCharsets.UTF_8));
+            check(!stripped.contains("OVER_SCROLL_IF_CONTENT_SCROLLS") && !stripped.contains("OVER_SCROLL_ALWAYS"),
+                rel + " must not use OVER_SCROLL_IF_CONTENT_SCROLLS or OVER_SCROLL_ALWAYS");
+
+            int scrollableCount = 0;
+            Matcher sm = scrollablePattern.matcher(stripped);
+            while (sm.find()) scrollableCount++;
+            if (scrollableCount > 0) {
+                matchedFiles++;
+                totalScrollables += scrollableCount;
+                int neverCount = 0;
+                Matcher nm = neverPattern.matcher(stripped);
+                while (nm.find()) neverCount++;
+                check(neverCount >= scrollableCount,
+                    rel + " has " + scrollableCount + " scrollable(s) but only " + neverCount + " OVER_SCROLL_NEVER");
+            }
+        }
+        check(matchedFiles >= 29 && totalScrollables >= 34,
+            "verified overscroll coverage across all UI scrollables (files=" + matchedFiles + ", instances=" + totalScrollables + ")");
+
+        // ThemeDialogHelper.showZeroAnim disables overscroll on dialog getListView() and tree ScrollView/HorizontalScrollView/AbsListView
+        String dialogHelperStripped = stripJavaCommentsAndStrings(
+            readRepoFile("android/java/ha/chi/mia/ui/theme/ThemeDialogHelper.java"));
+        int showZeroIdx = dialogHelperStripped.indexOf("void showZeroAnim(Dialog dlg, DialogInterface.OnShowListener");
+        int nextMethodIdx = showZeroIdx >= 0 ? dialogHelperStripped.indexOf("public static void stripWindowAnimations", showZeroIdx) : -1;
+        String showZeroBody = (showZeroIdx >= 0 && nextMethodIdx > showZeroIdx)
+            ? dialogHelperStripped.substring(showZeroIdx, nextMethodIdx)
+            : "";
+        check(showZeroBody.contains("disableDialogOverscroll(")
+                || (showZeroBody.contains("getListView()") && showZeroBody.contains("OVER_SCROLL_NEVER")),
+            "ThemeDialogHelper.showZeroAnim disables dialog overscroll");
+        check(dialogHelperStripped.contains("getListView()")
+                && dialogHelperStripped.contains("ScrollView")
+                && dialogHelperStripped.contains("HorizontalScrollView")
+                && dialogHelperStripped.contains("AbsListView")
+                && dialogHelperStripped.contains("OVER_SCROLL_NEVER"),
+            "ThemeDialogHelper covers dialog getListView() and tree ScrollView/HorizontalScrollView/AbsListView with OVER_SCROLL_NEVER");
+
+        // Remaining AlertDialog callers route through ThemeDialogHelper.showZeroAnim
+        String toolsStripped = stripJavaCommentsAndStrings(
+            readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceTools.java"));
+        check(toolsStripped.contains("ThemeDialogHelper.showZeroAnim("),
+            "NativeWorkspaceTools routes AlertDialog through ThemeDialogHelper.showZeroAnim");
+        check(!Pattern.compile("AlertDialog\\.Builder[^;]*?\\.show\\s*\\(").matcher(toolsStripped).find(),
+            "NativeWorkspaceTools does not call AlertDialog.Builder.show() directly");
+
+        String toolAdminStripped = stripJavaCommentsAndStrings(
+            readRepoFile("android/java/ha/chi/mia/ui/web/ToolAdminDialog.java"));
+        check(toolAdminStripped.contains("ThemeDialogHelper.showZeroAnim("),
+            "ToolAdminDialog routes AlertDialog through ThemeDialogHelper.showZeroAnim");
+        check(!Pattern.compile("\\bd\\.show\\s*\\(").matcher(toolAdminStripped).find(),
+            "ToolAdminDialog does not call d.show() directly");
     }
 }

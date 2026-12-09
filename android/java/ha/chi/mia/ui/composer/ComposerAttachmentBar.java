@@ -78,6 +78,7 @@ final class ComposerAttachmentBar extends LinearLayout {
         setClipToPadding(false);
 
         attachScroll = new HorizontalScrollView(ctx);
+        attachScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         attachScroll.setHorizontalScrollBarEnabled(false);
         attachScroll.setClipChildren(false);
         attachScroll.setClipToPadding(false);

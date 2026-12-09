@@ -1,5 +1,7 @@
 package ha.chi.mia;
 
+import android.view.View;
+
 import ha.chi.mia.ui.model.BlockReducer;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.ContextUsageState;
@@ -11,6 +13,7 @@ import ha.chi.mia.ui.model.ToolResultPatch;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.shell.ChatFrameBatcher;
 import ha.chi.mia.ui.store.Store;
+import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 import ha.chi.mia.ui.widgets.ToolStepBatchHelper;
@@ -216,12 +219,88 @@ public final class SmoothnessPerfRegressionTest {
         return Files.readString(p, StandardCharsets.UTF_8);
     }
 
+    private static String stripJavaCommentsAndStrings(String src) {
+        StringBuilder out = new StringBuilder(src.length());
+        int n = src.length();
+        int i = 0;
+        while (i < n) {
+            char c = src.charAt(i);
+            char next = i + 1 < n ? src.charAt(i + 1) : '\0';
+            if (c == '/' && next == '/') {
+                i += 2;
+                while (i < n && src.charAt(i) != '\n') i++;
+                out.append(' ');
+            } else if (c == '/' && next == '*') {
+                i += 2;
+                while (i + 1 < n && !(src.charAt(i) == '*' && src.charAt(i + 1) == '/')) {
+                    if (src.charAt(i) == '\n') out.append('\n');
+                    i++;
+                }
+                i = Math.min(n, i + 2);
+                out.append(' ');
+            } else if (c == '"' && next == '"' && i + 2 < n && src.charAt(i + 2) == '"') {
+                out.append("\"\"");
+                i += 3;
+                while (i < n) {
+                    if (src.charAt(i) == '\\') {
+                        i += 2;
+                    } else if (i + 2 < n && src.charAt(i) == '"' && src.charAt(i + 1) == '"' && src.charAt(i + 2) == '"') {
+                        i += 3;
+                        break;
+                    } else {
+                        i++;
+                    }
+                }
+            } else if (c == '"') {
+                out.append("\"\"");
+                i++;
+                while (i < n) {
+                    char ch = src.charAt(i++);
+                    if (ch == '\\' && i < n) {
+                        i++;
+                    } else if (ch == '"') {
+                        break;
+                    }
+                }
+            } else if (c == '\'') {
+                out.append("''");
+                i++;
+                while (i < n) {
+                    char ch = src.charAt(i++);
+                    if (ch == '\\' && i < n) {
+                        i++;
+                    } else if (ch == '\'') {
+                        break;
+                    }
+                }
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    private static boolean hasMethod(Class<?> cls, String name, Class<?>... params) {
+        try {
+            cls.getMethod(name, params);
+            return true;
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
+    }
+
     private static void testSmoothnessSourceInvariants() throws Exception {
         // 1. Zero infinite idle animators & visibility-aware pulse/spinner
         String uiMotion = readSrc("android/java/ha/chi/mia/ui/theme/UiMotion.java");
+        String uiMotionCode = stripJavaCommentsAndStrings(uiMotion);
         check(!uiMotion.contains("ValueAnimator.INFINITE") && !uiMotion.contains("ObjectAnimator.INFINITE"),
             "UiMotion has no infinite 120Hz ObjectAnimator/ValueAnimator");
-        check(uiMotion.contains("OnPreDrawListener"), "UiMotion.popIn uses OnPreDrawListener to avoid 1-frame flash");
+        check(!uiMotionCode.contains("popIn(") && !uiMotionCode.contains("sheetSlideIn(")
+                && !uiMotionCode.contains("dialogFadeScaleIn(") && !uiMotionCode.contains("rotateTo(")
+                && !uiMotionCode.contains("fadeScaleVisible(") && !uiMotionCode.contains("bounceTick(")
+                && !uiMotionCode.contains("staggerRevealRow("),
+            "UiMotion removed Tier 1 popup/sheet/stagger/rotate/fade/bounce animations");
         check(uiMotion.contains("isShown()"), "UiMotion PulseRunner gates on View.isShown()");
 
         String spin = readSrc("android/java/ha/chi/mia/ui/theme/SpinRingDrawable.java");
@@ -237,7 +316,9 @@ public final class SmoothnessPerfRegressionTest {
         // 3. Hardware-accelerated CodeBlockView & culled TableBlockView
         String codeView = readSrc("android/java/ha/chi/mia/ui/widgets/CodeBlockView.java");
         check(!codeView.contains("setLayerType("), "CodeBlockView never calls setLayerType(LAYER_TYPE_SOFTWARE)");
-        check(codeView.contains("setHorizontalFadingEdgeEnabled(false)") && codeView.contains("HL_CACHE"),
+        String viewport = readSrc("android/java/ha/chi/mia/ui/widgets/IdleScrollTrace.java");
+        check(codeView.contains("hScroll.configureCodeViewport()") && viewport.contains("setHorizontalFadingEdgeEnabled(false)")
+                && codeView.contains("HL_CACHE"),
             "CodeBlockView disables saveLayer FadingEdge and caches syntax highlight spans");
 
         String tableView = readSrc("android/java/ha/chi/mia/ui/widgets/TableBlockView.java");
@@ -506,5 +587,55 @@ public final class SmoothnessPerfRegressionTest {
         check(codeViewSrc.contains("suppressInitialAwaken") && codeViewSrc.contains("awakenScrollBars(")
                 && tableViewSrc.contains("suppressInitialAwaken") && tableViewSrc.contains("awakenScrollBars("),
             "CodeBlockView.TrackScrollView and TableBlockView suppress unsolicited attach-time scrollbar fade wakeups");
+
+        // 14. Tier 1 caller cleanup + Tier 2/3 motion preservation
+        String drawerNavCode = stripJavaCommentsAndStrings(readSrc("android/java/ha/chi/mia/ui/drawer/DrawerNavViews.java"));
+        check(!drawerNavCode.contains(".animate()"),
+            "DrawerNavViews removed Tier 1 navSubRow .animate() slide-in");
+
+        String[] removedCalls = {
+            "popIn(", "sheetSlideIn(", "dialogFadeScaleIn(",
+            "rotateTo(", "fadeScaleVisible(", "bounceTick(", "staggerRevealRow("
+        };
+        for (String rel : new String[] {
+            "android/java/ha/chi/mia/ui/drawer/DrawerNavViews.java",
+            "android/java/ha/chi/mia/ui/composer/ComposerPopups.java",
+            "android/java/ha/chi/mia/ui/drawer/DrawerDialogs.java",
+            "android/java/ha/chi/mia/ui/shell/QuotaPopoverHelper.java",
+            "android/java/ha/chi/mia/ui/shell/NativeThemeDialog.java",
+            "android/java/ha/chi/mia/ui/shell/ChatTopbarMenu.java",
+            "android/java/ha/chi/mia/ui/chat/blocks/MsgFooterBinder.java",
+            "android/java/ha/chi/mia/ui/drawer/DrawerRowBinder.java"
+        }) {
+            String code = stripJavaCommentsAndStrings(readSrc(rel));
+            for (String fn : removedCalls) {
+                check(!code.contains(fn), rel + " does not call removed UiMotion." + fn);
+            }
+        }
+
+        // Tier 2 & Tier 3 UiMotion reflection checks
+        check(hasMethod(UiMotion.class, "enabled"), "UiMotion.enabled() preserved");
+        check(hasMethod(UiMotion.class, "drawerSlideIn", View.class, View.class, boolean.class),
+            "UiMotion.drawerSlideIn(View, View, boolean) preserved");
+        check(hasMethod(UiMotion.class, "drawerSlideOut", View.class, View.class, boolean.class, Runnable.class),
+            "UiMotion.drawerSlideOut(View, View, boolean, Runnable) preserved");
+        check(hasMethod(UiMotion.class, "setPulseRunning", View.class, boolean.class),
+            "UiMotion.setPulseRunning(View, boolean) preserved");
+
+        // Tier 2 & Tier 3 non-UiMotion source preservation checks
+        String ctxBarSrc = readSrc("android/java/ha/chi/mia/ui/shell/NativeContextBarView.java");
+        check(ctxBarSrc.contains("pctAnimator") && ctxBarSrc.contains("ValueAnimator"),
+            "NativeContextBarView preserves pctAnimator (ValueAnimator)");
+
+        String markSrc = readSrc("android/java/ha/chi/mia/Mark.java");
+        check(markSrc.contains("postInvalidateOnAnimation") && markSrc.contains("drawArc"),
+            "Mark.java preserves cold-start three-arc logo animation");
+
+        check(kbHelper.contains("ImeAnimationDelegate") && kbHelper.contains("WindowInsetsAnimation"),
+            "NativeKeyboardHelper preserves ImeAnimationDelegate and WindowInsetsAnimation");
+        check(liveDotsSrc.contains("TICK_INTERVAL_MS") && liveDotsSrc.contains("Mode.DOTS") && liveDotsSrc.contains("invalidate()"),
+            "LivenessDotsView remains intact");
+        check(spinSrc.contains("drawArc(") && spinSrc.contains("start()") && spinSrc.contains("isShown()"),
+            "SpinRingDrawable remains intact");
     }
 }

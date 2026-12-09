@@ -203,6 +203,7 @@ public final class RichTextFormatter {
             METRICS_SNAPSHOT_CACHE.clear();
             lastWarmedMetricsKey = "";
         }
+        ParagraphGeometryCache.clear();
     }
 
     public static int cacheSizeForTest() {
@@ -232,7 +233,10 @@ public final class RichTextFormatter {
         if (plainKey != null) {
             synchronized (CACHE_LOCK) {
                 Built hit = PLAIN_LH_CACHE.get(plainKey);
-                if (hit != null) return hit;
+                if (hit != null) {
+                    if (L3DiagCounters.enabled) L3DiagCounters.onParaFormat(true);
+                    return hit;
+                }
             }
         }
         boolean baseCacheable = shouldCache(s, spans) && theme != null;
@@ -244,9 +248,13 @@ public final class RichTextFormatter {
         if (cacheKey != null) {
             synchronized (CACHE_LOCK) {
                 Built hit = CACHE.get(cacheKey);
-                if (hit != null) return hit;
+                if (hit != null) {
+                    if (L3DiagCounters.enabled) L3DiagCounters.onParaFormat(true);
+                    return hit;
+                }
             }
         }
+        if (L3DiagCounters.enabled) L3DiagCounters.onParaFormat(false);
 
         SpannableStringBuilder sb = new SpannableStringBuilder(s);
         int len = s.length();
@@ -489,11 +497,8 @@ public final class RichTextFormatter {
             synchronized (PRECOMPUTED_LOCK) {
                 precomputed = PRECOMPUTED_CACHE.get(key);
             }
+            if (L3DiagCounters.enabled) L3DiagCounters.onPrecomputedLookup(precomputed != null);
         }
-        if (withLinks) {
-            tv.setRichContent(built.text(), built.codeRanges(), precomputed, built.linkSpans(), onLinkClick);
-        } else {
-            tv.setRichContent(built.text(), built.codeRanges(), precomputed);
-        }
+        tv.setFormattedRichContent(built, precomputed, onLinkClick, withLinks);
     }
 }

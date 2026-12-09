@@ -147,12 +147,14 @@ public final class NativeSettingsDialog {
         body = new LinearLayout(ctx);
         panel.addView(body, new LinearLayout.LayoutParams(MATCH, 0, 1f));
         categories = new ScrollView(ctx);
+        categories.setOverScrollMode(View.OVER_SCROLL_NEVER);
         rail = NativeSettingsViews.column(ctx);
         categories.addView(rail, new FrameLayout.LayoutParams(MATCH, WRAP));
         body.addView(categories, new LinearLayout.LayoutParams(0, MATCH, .27f));
         railLine = new View(ctx);
         body.addView(railLine, new LinearLayout.LayoutParams(1, MATCH));
         content = new ScrollView(ctx);
+        content.setOverScrollMode(View.OVER_SCROLL_NEVER);
         detail = NativeSettingsViews.column(ctx);
         heading = NativeSettingsViews.label(ctx, "");
         detail.addView(heading, new LinearLayout.LayoutParams(MATCH, WRAP));

@@ -50,6 +50,7 @@ final class WorkspaceFilesChromeHelper {
         this.theme = theme;
 
         crumbsScroll = new HorizontalScrollView(ctx);
+        crumbsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         crumbsScroll.setHorizontalScrollBarEnabled(false);
         crumbsRow = new LinearLayout(ctx);
         crumbsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -138,6 +139,7 @@ final class WorkspaceFilesChromeHelper {
         row2.addView(pdfBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(30)));
 
         rootsScroll = new ScrollView(ctx);
+        rootsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         rootsScroll.setVerticalScrollBarEnabled(false);
         rootsScroll.setFocusable(false);
         rootsBox = new FlowWrapLayout(ctx);

@@ -66,6 +66,7 @@ final class ComposerModelSheet {
         final Runnable[] dismissRef = new Runnable[1];
 
         ScrollView outerScroll = new ScrollView(ctx);
+        outerScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         outerScroll.setVerticalScrollBarEnabled(false);
         LinearLayout root = ComposerModelRowFactory.vRow(ctx, LinearLayout.VERTICAL, Gravity.NO_GRAVITY);
         root.addView(ComposerModelRowFactory.buildHeader(

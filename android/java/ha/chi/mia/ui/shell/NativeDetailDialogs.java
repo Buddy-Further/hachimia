@@ -247,6 +247,7 @@ final class NativeDetailDialogs {
 
     private static ScrollView buildMonoScroll(Context ctx, NativeTheme theme, String content) {
         ScrollView sv = new ScrollView(ctx);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(12));

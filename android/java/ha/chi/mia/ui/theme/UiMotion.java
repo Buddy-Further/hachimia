@@ -5,7 +5,6 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.os.SystemClock;
 import android.view.View;
-import android.view.ViewTreeObserver;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
@@ -19,10 +18,7 @@ import android.view.animation.PathInterpolator;
 public final class UiMotion {
     private static final int TAG_PULSE = 0x7F0A1901;
     private static final int TAG_DRAWER_GEN = 0x7F0A1902;
-    private static final int TAG_FADE_GEN = 0x7F0A1903;
     private static final Interpolator EASE_OUT_SNAP = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
-    private static final Interpolator EASE_OUT_SHEET = new PathInterpolator(0.2f, 0.8f, 0.2f, 1f);
-    private static final Interpolator EASE_OUT_TB = new PathInterpolator(0.32f, 0.72f, 0f, 1f);
     private static final Interpolator EASE_IN_OUT = new DecelerateInterpolator();
     private static final Interpolator EASE_IN_EXIT = new AccelerateInterpolator();
 
@@ -34,69 +30,6 @@ public final class UiMotion {
         } catch (Throwable ignored) {
             return false;
         }
-    }
-
-    /** 锚定浮卡进场（对齐 Web mo-pop：从锚点轻缩放到位 + 淡入，首帧预绘制前落位零闪屏）。 */
-    public static void popIn(View panel, float pivotXFrac, float pivotYFrac) {
-        if (panel == null) return;
-        panel.animate().cancel();
-        if (!enabled()) { panel.setAlpha(1f); panel.setScaleX(1f); panel.setScaleY(1f); return; }
-        panel.setAlpha(0f); panel.setScaleX(0.94f); panel.setScaleY(0.94f);
-        Runnable startAnim = () -> {
-            if (panel.getWidth() > 0) panel.setPivotX(panel.getWidth() * pivotXFrac);
-            if (panel.getHeight() > 0) panel.setPivotY(panel.getHeight() * pivotYFrac);
-            panel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(175L).setInterpolator(EASE_OUT_SNAP).start();
-        };
-        if (panel.getWidth() > 0 && panel.getHeight() > 0) {
-            startAnim.run();
-        } else {
-            panel.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
-                @Override public boolean onPreDraw() {
-                    ViewTreeObserver cur = panel.getViewTreeObserver();
-                    if (cur.isAlive()) cur.removeOnPreDrawListener(this);
-                    startAnim.run();
-                    return true;
-                }
-            });
-        }
-    }
-
-    /** 底部 Sheet 进场（对齐 Web mo-sheet：轻量上浮 + 淡入）。 */
-    public static void sheetSlideIn(View panel, float density) {
-        if (panel == null) return;
-        panel.animate().cancel();
-        if (!enabled()) {
-            panel.setAlpha(1f);
-            panel.setTranslationY(0f);
-            return;
-        }
-        panel.setAlpha(0.5f);
-        panel.setTranslationY(42f * Math.max(1f, density));
-        panel.animate()
-            .alpha(1f).translationY(0f)
-            .setDuration(210L)
-            .setInterpolator(EASE_OUT_SNAP)
-            .start();
-    }
-
-    /** 宽屏弹窗进场（对齐 Web mo-sheet-in：0.97→1 轻量放大淡入，不上下漂移）。 */
-    public static void dialogFadeScaleIn(View panel) {
-        if (panel == null) return;
-        panel.animate().cancel();
-        if (!enabled()) {
-            panel.setAlpha(1f);
-            panel.setScaleX(1f);
-            panel.setScaleY(1f);
-            return;
-        }
-        panel.setAlpha(0f);
-        panel.setScaleX(0.97f);
-        panel.setScaleY(0.97f);
-        panel.animate()
-            .alpha(1f).scaleX(1f).scaleY(1f)
-            .setDuration(185L)
-            .setInterpolator(EASE_OUT_SHEET)
-            .start();
     }
 
     private static int nextGen(View v, int tag) {
@@ -142,85 +75,6 @@ public final class UiMotion {
                     if (onEnd != null) onEnd.run();
                 }
             }).start();
-    }
-
-    /** 旋转箭头（对齐 Web 0.15s / 0.18s transform 过渡）。 */
-    public static void rotateTo(View v, float targetDeg, long durationMs) {
-        if (v == null) return;
-        v.animate().cancel();
-        if (!enabled() || durationMs <= 0L) { v.setRotation(targetDeg); return; }
-        v.animate().rotation(targetDeg).setDuration(durationMs).setInterpolator(EASE_OUT_TB).start();
-    }
-
-    /** 回底钮等轻量浮钮显隐过渡（对齐 Web 淡入微缩放）。 */
-    public static void fadeScaleVisible(View v, boolean show) {
-        if (v == null) return;
-        final int gen = nextGen(v, TAG_FADE_GEN);
-        v.animate().setListener(null).cancel();
-        if (!enabled()) {
-            v.setAlpha(1f); v.setScaleX(1f); v.setScaleY(1f);
-            v.setVisibility(show ? View.VISIBLE : View.GONE);
-            return;
-        }
-        if (show) {
-            if (v.getVisibility() == View.VISIBLE && v.getAlpha() >= 0.99f) return;
-            v.setVisibility(View.VISIBLE); v.setAlpha(0f); v.setScaleX(0.86f); v.setScaleY(0.86f);
-            v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160L).setInterpolator(EASE_OUT_SNAP).setListener(null).start();
-        } else {
-            if (v.getVisibility() != View.VISIBLE) return;
-            v.animate().alpha(0f).scaleX(0.86f).scaleY(0.86f).setDuration(130L).setInterpolator(EASE_IN_EXIT)
-                .setListener(new AnimatorListenerAdapter() {
-                    private boolean cancelled;
-                    @Override public void onAnimationCancel(Animator animation) { cancelled = true; }
-                    @Override public void onAnimationEnd(Animator animation) {
-                        if (cancelled || !Integer.valueOf(gen).equals(v.getTag(TAG_FADE_GEN))) return;
-                        v.animate().setListener(null);
-                        v.setVisibility(View.GONE); v.setAlpha(1f); v.setScaleX(1f); v.setScaleY(1f);
-                    }
-                }).start();
-        }
-    }
-
-    /** 书签 / 复制反馈轻弹（对齐 Web mo-tick）。 */
-    public static void bounceTick(View v) {
-        if (v == null || !enabled()) return;
-        v.animate().cancel();
-        v.setScaleX(0.84f);
-        v.setScaleY(0.84f);
-        v.animate().scaleX(1.12f).scaleY(1.12f).setDuration(90L).setInterpolator(EASE_OUT_SNAP)
-            .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f).setDuration(110L).setInterpolator(EASE_OUT_SHEET).start())
-            .start();
-    }
-
-    /** 顶栏展开工具条错开滑入（对齐 Web #tb-tools 38ms 错峰入场）。 */
-    public static void staggerRevealRow(View[] items, float slidePx, boolean rtl) {
-        if (items == null) return;
-        boolean anim = enabled();
-        int n = items.length;
-        for (int i = 0; i < n; i++) {
-            View v = items[i];
-            if (v == null) continue;
-            v.animate().cancel();
-            if (!anim) {
-                v.setAlpha(1f);
-                v.setTranslationX(0f);
-                v.setScaleX(1f);
-                v.setScaleY(1f);
-                continue;
-            }
-            // 离「⋯」最近的按钮（末尾）最先出现，精确对齐 Web 19-boot.js 倒序 --i 节奏
-            long delay = (long) (n - 1 - i) * 32L;
-            v.setAlpha(0f);
-            v.setTranslationX(rtl ? -slidePx : slidePx);
-            v.setScaleX(0.9f);
-            v.setScaleY(0.9f);
-            v.animate()
-                .alpha(1f).translationX(0f).scaleX(1f).scaleY(1f)
-                .setStartDelay(delay)
-                .setDuration(240L)
-                .setInterpolator(EASE_OUT_TB)
-                .start();
-        }
     }
 
     private static final long PULSE_PERIOD_MS = 1400L;
