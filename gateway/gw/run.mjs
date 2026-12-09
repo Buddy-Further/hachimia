@@ -678,7 +678,7 @@ export async function startRun(item) {
   let openAiIngress = null;
   if (P.protocol === "openai") {
     try {
-      openAiIngress = await ensureOpenAiIngress(P);
+      openAiIngress = await ensureOpenAiIngress(P, effort);
       if (!openAiIngress) throw new Error("bridge closed");
     }
     catch (e) {
@@ -692,7 +692,7 @@ export async function startRun(item) {
   // C-05 + C-01：仅组环境（sync:false），冷启动时在 ACP 串行锁内同步 settings.json，同时透传特权会话口令
   const acLineEnv = acpAutoCompactLine(Number(currentModelInfo(model, P).context_window) || 0, P);
   const acpEnv = {
-    ...agyEnv({ model, provider: P, sync: false }),
+    ...agyEnv({ model, effort, provider: P, sync: false }),
     CCAPP_RUN_ID: String(run.id),
     CCAPP_GW_PORT: String(CFG.port),
     CCAPP_GW_PID: String(process.pid),
@@ -881,9 +881,11 @@ export async function startRun(item) {
     },
     sessionId: run.sessionId,
     model,
-    // OpenAI 兼容接口：界面显示用户配置的上游模型名，但发给 agy 的模型开关留空
-    // （agy 的 ACP 只认自带模型 ID，实际模型由本机转发层统一替换），且不采信 agy 报出的默认 Gemini 窗口。
+    // OpenAI 兼容接口：界面显示用户配置的上游模型名与思考强度，但发给 agy 的模型/思考开关留空
+    // （agy 的 ACP 只认自带模型 ID 与档位，实际模型与 reasoning_effort 由本机转发层按 per-effort 密钥替换注入），
+    // 且不采信 agy 报出的默认 Gemini 窗口。
     agentModel: P.protocol === "openai" ? "" : model,
+    agentEffort: P.protocol === "openai" ? "" : effort,
     ignoreAgentWindow: P.protocol === "openai",
     effort,
     permMode,

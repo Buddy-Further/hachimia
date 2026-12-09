@@ -19,6 +19,7 @@ const { CFG, PATHS } = await import("../gw/config.mjs");
 const { NEXT } = await import("../gw/http.mjs");
 const { SETTINGS } = await import("../gw/settings-store.mjs");
 const {
+  OPENAI_EFFORTS,
   OPENAI_MODEL_RE,
   chatUrl,
   closeOpenAiIngress,
@@ -52,7 +53,7 @@ const { extractAcpUsage } = await import("../gw/acp-events.mjs");
 const { routeNative } = await import("../gw/native.mjs");
 const { authStatus, routeLogin } = await import("../gw/login.mjs");
 const { onPublish } = await import("../gw/bus.mjs");
-const { closeAcpSession, closeAllAcpClients, runAcpTurn } = await import("../gw/acp.mjs");
+const { closeAcpSession, closeAllAcpClients, poolKey, runAcpTurn } = await import("../gw/acp.mjs");
 const { ACP_POOL } = await import("../gw/acp-pool.mjs");
 const { acpSessionFile } = await import("../gw/acp-store.mjs");
 const { clearSessModel, setSessModel } = await import("../gw/sessmodel.mjs");
@@ -986,7 +987,7 @@ test("SSE 与请求转译边界：1 字节拆分 UTF-8、CRLF、无空格 data:�
   }
 });
 
-test("窗口与思考档位隔离：WINDOWS 1M 不污染无窗口 openai（withWindows/cachedModels/routeModels/routeNative）且 effortLevelsOf 返回空", async () => {
+test("窗口与思考档位：WINDOWS 1M 不污染无窗口 openai（withWindows/cachedModels/routeModels/routeNative），effortLevels 返回标准 4 档且 effortDefault 为空", async () => {
   const sid = "openai-ctx-iso-" + Date.now();
   const prevProv = SETTINGS.provider;
   const up = await startUpstream((req, res) => {
@@ -1006,13 +1007,14 @@ test("窗口与思考档位隔离：WINDOWS 1M 不污染无窗口 openai（withW
 
     assert.equal(withWindows([{ id: "shared-win-model", context_window: 0 }], oai)[0].context_window, 0);
     assert.equal(cachedModels(oai).find((m) => m.id === "shared-win-model")?.context_window, 0);
-    assert.deepEqual(effortLevelsOf({ id: "gemini-3.8-flash" }, oai), []);
+    assert.deepEqual(effortLevelsOf({ id: "gemini-3.8-flash" }, oai), ["low", "medium", "high", "xhigh"]);
+    assert.deepEqual(effortLevelsOf({ id: "custom-r", effort: { supported_levels: ["low", "high"] } }, oai), ["low", "high"]);
 
-    // routeModels 不回填 1M，且 effortLevels=[] / effortDefault=null
+    // routeModels 不回填 1M，且 effortLevels=OPENAI_EFFORTS / effortDefault=null（默认不传 reasoning_effort）
     const rm = await callGw(routeModels, "GET", "/api/models?provider=openai");
     assert.equal(rm.status, 200);
     assert.equal(rm.json.contextWindow, 0);
-    assert.deepEqual(rm.json.effortLevels, []);
+    assert.deepEqual(rm.json.effortLevels, ["low", "medium", "high", "xhigh"]);
     assert.equal(rm.json.effortDefault, null);
 
     // routeNative GET /api/native/session/:id（覆盖私有 sessionContextMeta）同样返回 contextWindow=0
@@ -1207,5 +1209,222 @@ test("projects.mjs 与 sched.mjs 保留 200 字符模型名（不被 80 字符�
       const idx = PROJECTS.findIndex((x) => x.id === createdProjId);
       if (idx >= 0) PROJECTS.splice(idx, 1);
     }
+  }
+});
+
+test("思考强度 reasoning_effort：默认不传、显式档位按 per-effort 本地密钥透传，多档并发共用端口互不串台", async () => {
+  const seen = new Map();
+  const up = await startUpstream(async (req, res) => {
+    const body = JSON.parse(await readReqBody(req));
+    const tag = body.messages.at(-1)?.content || "";
+    seen.set(tag, body);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      choices: [{ index: 0, message: { role: "assistant", content: `ok:${tag}` }, finish_reason: "stop" }],
+    }));
+  });
+  try {
+    const p = { id: "openai", protocol: "openai", baseUrl: up.baseUrl, apiKey: "sk-effort-secret-12345678", defaultModel: "gpt-6.2-astra" };
+    const [ingDef, ingLow, ingMed, ingHigh, ingXhigh, ingBad] = await Promise.all([
+      ensureOpenAiIngress(p),
+      ensureOpenAiIngress(p, "low"),
+      ensureOpenAiIngress(p, "medium"),
+      ensureOpenAiIngress(p, "high"),
+      ensureOpenAiIngress(p, "xhigh"),
+      ensureOpenAiIngress(p, "max"),
+    ]);
+    assert.deepEqual(OPENAI_EFFORTS, ["low", "medium", "high", "xhigh"]);
+    // 所有档位共用同一回环端口（切换/并发不中断在途连接）
+    for (const ing of [ingLow, ingMed, ingHigh, ingXhigh, ingBad]) {
+      assert.equal(ing.port, ingDef.port);
+      assert.equal(ing.url, ingDef.url);
+    }
+    const distinctKeys = new Set([ingDef.key, ingLow.key, ingMed.key, ingHigh.key, ingXhigh.key]);
+    assert.equal(distinctKeys.size, 5, "默认与 4 档思考强度应各自持有独立本机一次性密钥");
+    assert.equal(ingBad.key, ingDef.key, "不支持的档位应回落默认（不传 reasoning_effort）");
+    assert.equal(ingBad.effort, "");
+
+    // openAiIngressFor 与 agyEnv 按 effort 返回对应本机密钥且不泄露上游 Key
+    assert.equal(openAiIngressFor(p, "xhigh")?.key, ingXhigh.key);
+    const envX = agyEnv({ provider: p, effort: "xhigh", sync: false });
+    assert.equal(envX.GEMINI_API_KEY, ingXhigh.key);
+    assert.equal(envX.GOOGLE_GEMINI_BASE_URL, ingXhigh.url);
+    assert.notEqual(envX.GEMINI_API_KEY, p.apiKey);
+
+    const fire = (ing, tag) => fetch(`${ing.url}/v1beta/models/gemini-2.5-flash:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({
+        generationConfig: { thinkingConfig: { thinkingLevel: "HIGH" } },
+        contents: [{ role: "user", parts: [{ text: tag }] }],
+      }),
+    });
+    const resps = await Promise.all([
+      fire(ingDef, "tag-def"),
+      fire(ingLow, "tag-low"),
+      fire(ingMed, "tag-med"),
+      fire(ingHigh, "tag-high"),
+      fire(ingXhigh, "tag-xhigh"),
+    ]);
+    for (const r of resps) assert.equal(r.status, 200);
+
+    assert.equal("reasoning_effort" in seen.get("tag-def"), false, "默认档即便 agy 带了 thinkingConfig 也不应透传 reasoning_effort");
+    assert.equal(seen.get("tag-low").reasoning_effort, "low");
+    assert.equal(seen.get("tag-med").reasoning_effort, "medium");
+    assert.equal(seen.get("tag-high").reasoning_effort, "high");
+    assert.equal(seen.get("tag-xhigh").reasoning_effort, "xhigh");
+  } finally {
+    closeOpenAiIngress();
+    await up.close();
+  }
+});
+
+test("400 兼容降级：推理模型拒绝 max_tokens / temperature / top_p 时无损重试成功；拒绝 reasoning_effort 时如实报 400", async () => {
+  const bodies1 = [];
+  const up1 = await startUpstream(async (req, res) => {
+    const body = JSON.parse(await readReqBody(req));
+    bodies1.push(body);
+    if ("max_tokens" in body) {
+      res.writeHead(400, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: { message: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead." } }));
+    }
+    if ("temperature" in body) {
+      res.writeHead(400, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: { message: "Unsupported value: 'temperature' does not support 0.7 with this model. Only the default (1) value is supported." } }));
+    }
+    if ("top_p" in body) {
+      res.writeHead(400, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: { message: "Unsupported parameter: 'top_p' is not supported with this model." } }));
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "ok-after-fallback" }, finish_reason: "stop" }] }));
+  });
+
+  let calls2 = 0;
+  const up2 = await startUpstream(async (req, res) => {
+    calls2++;
+    await readReqBody(req);
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "Invalid value: 'xhigh' for 'reasoning_effort'. Supported values are: 'low', 'medium', 'high'." } }));
+  });
+
+  try {
+    const p1 = { id: "openai", protocol: "openai", baseUrl: up1.baseUrl, apiKey: "sk-fb-12345678", defaultModel: "gpt-6.2-astra" };
+    const ing1 = await ensureOpenAiIngress(p1, "xhigh");
+    const r1 = await fetch(`${ing1.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing1.key, "content-type": "application/json" },
+      body: JSON.stringify({
+        generationConfig: { maxOutputTokens: 512, temperature: 0.7, topP: 0.9 },
+        contents: [{ role: "user", parts: [{ text: "review" }] }],
+      }),
+    });
+    assert.equal(r1.status, 200);
+    const out1 = await r1.json();
+    assert.equal(out1.candidates[0].content.parts[0].text, "ok-after-fallback");
+    assert.equal(bodies1.length, 4);
+    const finalBody = bodies1.at(-1);
+    assert.equal(finalBody.reasoning_effort, "xhigh", "兼容降级后必须保留用户指定的 reasoning_effort");
+    assert.equal(finalBody.max_completion_tokens, 512);
+    assert.equal("max_tokens" in finalBody, false);
+    assert.equal("temperature" in finalBody, false);
+    assert.equal("top_p" in finalBody, false);
+
+    // 上游明确拒绝 reasoning_effort 时，绝不静默降级去掉，直接如实返回 400 和错误摘要
+    const p2 = { id: "openai", protocol: "openai", baseUrl: up2.baseUrl, apiKey: "sk-fb-87654321", defaultModel: "o3-mini" };
+    const ing2 = await ensureOpenAiIngress(p2, "xhigh");
+    const r2 = await fetch(`${ing2.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing2.key, "content-type": "application/json" },
+      body: JSON.stringify({
+        generationConfig: { temperature: 0.7 },
+        contents: [{ role: "user", parts: [{ text: "hello" }] }],
+      }),
+    });
+    assert.equal(r2.status, 400);
+    assert.equal(calls2, 1, "reasoning_effort 报错不应静默去掉重发");
+    const out2 = await r2.json();
+    assert.match(out2.error.message, /reasoning_effort/);
+  } finally {
+    closeOpenAiIngress();
+    await up1.close();
+    await up2.close();
+  }
+});
+
+test("acp.mjs agentEffort='' 与 poolKey：OpenAI 跳过 agent thought_level 不发假告警，且切档位换密钥自动区分池键", { timeout: 15000 }, async () => {
+  const sid = "88888888-aaaa-4bbb-8ccc-111111111111";
+  const mockBin = path.join(tmpHome, "mock-agy-openai-effort.mjs");
+  const rpcLog = path.join(tmpHome, "mock-agy-effort-rpcs.json");
+  fs.writeFileSync(mockBin, `
+import fs from "node:fs";
+import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+const send = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+const seenSet = [];
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (msg.method === "session/new") return send({
+    jsonrpc: "2.0",
+    id: msg.id,
+    result: {
+      sessionId: ${JSON.stringify(sid)},
+      configOptions: [{ id: "thought_level", options: [{ value: "low" }, { value: "high" }] }],
+    },
+  });
+  if (msg.method === "session/set_config_option") {
+    seenSet.push(msg.params);
+    fs.writeFileSync(${JSON.stringify(rpcLog)}, JSON.stringify(seenSet));
+    return send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  }
+  if (msg.method === "session/prompt") {
+    fs.writeFileSync(${JSON.stringify(rpcLog)}, JSON.stringify(seenSet));
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: ${JSON.stringify(sid)}, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`, { mode: 0o755 });
+
+  const up = await startUpstream((req, res) => { res.writeHead(200).end("{}"); });
+  try {
+    const p = { id: "openai", protocol: "openai", baseUrl: up.baseUrl, apiKey: "sk-pool-12345678", defaultModel: "gpt-6.2-astra" };
+    const ingDef = await ensureOpenAiIngress(p, "");
+    const ingHigh = await ensureOpenAiIngress(p, "high");
+    const ingXhigh = await ensureOpenAiIngress(p, "xhigh");
+
+    // 切思考强度 -> per-effort apiKey 变化 -> poolKey 变化，确保常驻进程按新档位重建
+    const pkDef = poolKey({ bin: mockBin, args: ["acp"], cwd: CFG.workspace, authType: "gemini-api-key", apiKey: ingDef.key });
+    const pkHigh = poolKey({ bin: mockBin, args: ["acp"], cwd: CFG.workspace, authType: "gemini-api-key", apiKey: ingHigh.key });
+    const pkXhigh = poolKey({ bin: mockBin, args: ["acp"], cwd: CFG.workspace, authType: "gemini-api-key", apiKey: ingXhigh.key });
+    assert.notEqual(pkDef, pkHigh);
+    assert.notEqual(pkHigh, pkXhigh);
+
+    const events = [];
+    const res = await runAcpTurn({
+      bin: process.execPath,
+      args: [mockBin],
+      cwd: CFG.workspace,
+      env: { ...process.env },
+      prompt: "hi",
+      model: "gpt-6.2-astra",
+      agentModel: "",
+      agentEffort: "",
+      effort: "xhigh",
+      apiKey: ingXhigh.key,
+      ignoreAgentWindow: true,
+      keepAlive: false,
+      run: { id: "r-openai-eff", provider: "openai", bgList: [], bgTasks: 0 },
+      emit: (ev) => events.push(ev),
+    });
+    assert.equal(res.ok, true, res.error || "");
+    assert.equal(events.some((e) => e.type === "note" && /effort/.test(e.key || "")), false, "OpenAI 不应发虚假的 thought_level 不支持告警");
+    const sent = JSON.parse(fs.readFileSync(rpcLog, "utf8"));
+    assert.equal(sent.length, 0, "agentEffort='' 时不应向 agy 发送 thought_level 配置");
+  } finally {
+    closeOpenAiIngress();
+    closeAcpSession(sid, { immediate: true });
+    closeAllAcpClients();
+    await up.close();
   }
 });

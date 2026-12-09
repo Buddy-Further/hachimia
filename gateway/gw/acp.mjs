@@ -176,7 +176,7 @@ async function sendPromptWithMediaFallback({
  */
 export async function runAcpTurn({
   bin, args = ["acp"], cwd, env, prompt, displayPrompt = null, images = [], media = [], sessionId = null,
-  model = "", agentModel = null, ignoreAgentWindow = false, effort = "", permMode = "default", authType = "", apiKey = "", providerId = "", providerLogin = false,
+  model = "", agentModel = null, agentEffort = null, ignoreAgentWindow = false, effort = "", permMode = "default", authType = "", apiKey = "", providerId = "", providerLogin = false,
   mcpServers = [], addDirs = [], extraEnv = null, extraModels = null, syncSettings = null,
   disallowedTools = [], allowedTools = [], systemPromptAppend = "", prepareInject = null,
   run, emit, askPermission, onBgChange, onBgWake = null,
@@ -823,6 +823,8 @@ export async function runAcpTurn({
   const requestedSessionId = activeSessionId;
   let sessionSwitched = false;
   // MIG-6 + 7.2：agent 确认生效的 effort / model（池里只记确认生效的；不记未生效的请求值，否则下轮以为已生效不再重发）
+  // agentEffort：真正发给 agy 的思考强度；OpenAI 兼容接口传空（由本机转发层按 per-effort 密钥直注 reasoning_effort）。
+  const switchEffort = agentEffort == null ? effort : agentEffort;
   let effortApplied = null;
   let modelApplied = null;
   let activeModel = model || "antigravity";
@@ -1038,24 +1040,24 @@ export async function runAcpTurn({
     // MIG-6：thought_level 不在 agent 的 options 里时不得静默跳过——发 note 明示
     // “该模型不支持此档位，已按默认跑”，不发 set_config_option；被 agent 拒绝时同样发 note，
     // 绝不 .catch(()=>{}) 吞掉。两种情况 effortApplied 都留 null，池里不记为已生效，下轮重发。
-    if (effort && (!reused || poolEntry?.effort !== effort)) {
+    if (switchEffort && (!reused || poolEntry?.effort !== switchEffort)) {
       const effOpts = sessConfig?.find((c) => c.id === "thought_level")?.options;
-      if (Array.isArray(effOpts) && !effOpts.some((o) => o.value === effort)) {
-        emit({ type: "note", key: "acp-effort-unsupported", text: tz("该模型不支持思考强度「{effort}」，已按默认跑。", { effort }) });
+      if (Array.isArray(effOpts) && !effOpts.some((o) => o.value === switchEffort)) {
+        emit({ type: "note", key: "acp-effort-unsupported", text: tz("该模型不支持思考强度「{effort}」，已按默认跑。", { effort: switchEffort }) });
       } else {
         try {
           await client.request("session/set_config_option", {
             sessionId: activeSessionId,
             configId: "thought_level",
-            value: effort,
+            value: switchEffort,
           }, 10000);
-          effortApplied = effort;
+          effortApplied = switchEffort;
         } catch (e) {
-          emit({ type: "note", key: "acp-effort-rejected", text: tz("思考强度「{effort}」设置被 agent 拒绝（{msg}），已按默认跑。", { effort, msg: String(e?.message || e) }) });
+          emit({ type: "note", key: "acp-effort-rejected", text: tz("思考强度「{effort}」设置被 agent 拒绝（{msg}），已按默认跑。", { effort: switchEffort, msg: String(e?.message || e) }) });
         }
       }
-    } else if (effort && reused && poolEntry?.effort === effort) {
-      effortApplied = effort;   // 复用且池里记着已生效：本轮没重发，但仍是已生效的状态
+    } else if (switchEffort && reused && poolEntry?.effort === switchEffort) {
+      effortApplied = switchEffort;   // 复用且池里记着已生效：本轮没重发，但仍是已生效的状态
     }
     const wantServerMode = serverModeOf(permMode);
     if (wantServerMode && (!reused || effectivePermMode !== wantServerMode)) {
@@ -1835,7 +1837,7 @@ export async function runAcpTurn({
     if (canKeep && !clientDead && !prevOtherBusy) {
       parkAcpEntryInPool({
         poolEntry, client, activeSessionId, pKey, originRunId, originStart, onBgChange, onBgWake, cwd,
-        sessModels, sessModes, sessConfig, model, modelApplied, reused, effort, effortApplied,
+        sessModels, sessModes, sessConfig, model, modelApplied, reused, effort: switchEffort, effortApplied,
         permMode, effectivePermMode, useSkipPermsFlag, disallowedTools, allowedTools, restrictedRun,
         promptCapabilities, canClose, canLogout, authType, providerId, providerLogin, systemPromptAppend: appliedSysAppend,
         run, state, bgTasks, subagentScanCursor, turnNudgedBgTasks, retiredTaskIds, brainDir,

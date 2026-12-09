@@ -27,6 +27,12 @@ const MAX_TOOL_ARGS = 1024 * 1024;
 const MAX_ERR_BODY = 4096;
 const UPSTREAM_TIMEOUT_MS = 10 * 60 * 1000;
 export const OPENAI_MODEL_RE = /^(?!.*:\/\/)[A-Za-z0-9_][A-Za-z0-9_.:/@+-]{0,199}$/;
+export const OPENAI_EFFORTS = ["low", "medium", "high", "xhigh"];
+const EFFORT_SLOTS = ["", ...OPENAI_EFFORTS];
+function normalizeEffort(raw) {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return OPENAI_EFFORTS.includes(s) ? s : "";
+}
 const LOCAL_KEY = /^[0-9a-f]{48}$/;
 const ERRORS = {
   400: "INVALID_ARGUMENT", 401: "UNAUTHENTICATED", 402: "RESOURCE_EXHAUSTED", 403: "PERMISSION_DENIED",
@@ -217,7 +223,7 @@ function toMessages(request) {
   return messages;
 }
 
-function toOpenAI(request, model, stream) {
+function toOpenAI(request, model, stream, effort = "") {
   need(object(request), "Expected a Gemini request object.");
   const body = { model, messages: toMessages(request), stream };
   const g = field(request, "generationConfig", "generation_config") ?? {};
@@ -242,6 +248,9 @@ function toOpenAI(request, model, stream) {
   }
   // 不把 agy 默认给自带 Gemini 模型塞的 thinkingConfig 转发成 reasoning_effort：
   // gpt-4o / deepseek-chat / Ollama 等非推理模型及常见兼容代理收到该字段会直接 HTTP 400。
+  // 仅当用户在界面显式选了思考强度（经本机转发层对应的 per-effort 一次性密钥识别）时才透传 reasoning_effort。
+  const eff = normalizeEffort(effort);
+  if (eff) body.reasoning_effort = eff;
 
   const declarations = [];
   need(request.tools == null || Array.isArray(request.tools), "Invalid tools.");
@@ -412,10 +421,15 @@ function json(res, status, body) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
   res.end(JSON.stringify(body));
 }
-function authorized(req, url, key) {
+function authenticate(req, url, keys) {
   const token = req.headers["x-goog-api-key"];
-  if (url.searchParams.has("key") || typeof token !== "string" || !LOCAL_KEY.test(token)) return false;
-  return crypto.timingSafeEqual(Buffer.from(token, "ascii"), Buffer.from(key, "ascii"));
+  if (url.searchParams.has("key") || typeof token !== "string" || !LOCAL_KEY.test(token)) return null;
+  const buf = Buffer.from(token, "ascii");
+  let matched = null;
+  for (const slot of EFFORT_SLOTS) {
+    if (crypto.timingSafeEqual(buf, Buffer.from(keys[slot], "ascii"))) matched = slot;
+  }
+  return matched;
 }
 function readJson(req) {
   const declared = Number(req.headers["content-length"]);
@@ -527,7 +541,8 @@ async function readErrorSnippet(result, apiKey, signal) {
   return { detail, snippet: detail.slice(0, 240) };
 }
 
-/** 针对已知 400 参数差异做一次无损兼容降级（o1/o3/gpt-5 的 max_completion_tokens、旧代理的 stream_options） */
+/** 针对已知 400 参数差异做无损兼容降级（推理模型的 max_completion_tokens / temperature / top_p、旧代理的 stream_options）；
+ *  绝不静默丢弃用户显式请求的 reasoning_effort，免得以为在跑高思考实际已失效。 */
 function fallbackOpenAiBody(body, errSnippet) {
   const s = String(errSnippet || "").toLowerCase();
   let changed = false;
@@ -539,6 +554,14 @@ function fallbackOpenAiBody(body, errSnippet) {
   }
   if ("stream_options" in next && /stream_options/.test(s)) {
     delete next.stream_options;
+    changed = true;
+  }
+  if ("temperature" in next && /\btemperature\b/.test(s) && /(?:unsupported|not supported|does not support|only the default|cannot be|must be 1|disallowed|forbidden)/.test(s)) {
+    delete next.temperature;
+    changed = true;
+  }
+  if ("top_p" in next && /\btop_p\b/.test(s) && /(?:unsupported|not supported|does not support|only the default|cannot be|must be 1|disallowed|forbidden)/.test(s)) {
+    delete next.top_p;
     changed = true;
   }
   return changed ? next : null;
@@ -678,7 +701,7 @@ function parseResult(text) {
   try { return JSON.parse(text); } catch { throw new BadCompletion("Invalid completion JSON."); }
 }
 
-async function handle(req, res, conn, localKey) {
+async function handle(req, res, conn, keys) {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), UPSTREAM_TIMEOUT_MS);
   timer.unref?.();
@@ -691,7 +714,8 @@ async function handle(req, res, conn, localKey) {
       throw new HttpError(403, "Only local CLI requests are accepted.");
     }
     const url = new URL(req.url, `http://${expectedHost}`);
-    if (!authorized(req, url, localKey)) throw new HttpError(401, "Invalid local bridge key.");
+    const effort = authenticate(req, url, keys);
+    if (effort == null) throw new HttpError(401, "Invalid local bridge key.");
     const match = /^\/(?:v1beta|v1)\/models(?:\/(.+))?$/.exec(url.pathname);
     if (!match) throw new HttpError(404, "Unknown Gemini route.");
     let id;
@@ -711,20 +735,19 @@ async function handle(req, res, conn, localKey) {
       if (count > 8) throw new HttpError(429, "Too many requests to the local bridge.");
       const stream = operation[2] === "streamGenerateContent";
       const input = await readJson(req);
-      let reqBody = toOpenAI(input, conn.model, stream);
+      let reqBody = toOpenAI(input, conn.model, stream, effort);
       let result = await callUpstream(conn, reqBody, signal);
-      if (result.statusCode === 400) {
+      for (let attempt = 0; attempt < 4 && result.statusCode === 400; attempt++) {
         const { detail, snippet } = await readErrorSnippet(result, conn.apiKey, signal);
         const retryBody = !signal.aborted ? fallbackOpenAiBody(reqBody, detail) : null;
-        if (retryBody) {
-          reqBody = retryBody;
-          result = await callUpstream(conn, reqBody, signal);
-        } else {
+        if (!retryBody) {
           log(`[openai] 上游返回 HTTP 400${snippet ? `：${snippet}` : ""}`);
           throw new HttpError(400, snippet
             ? `Chat Completions request failed (HTTP 400): ${snippet}`
             : "Chat Completions request failed (HTTP 400). Check the local bridge and its configured upstream.");
         }
+        reqBody = retryBody;
+        result = await callUpstream(conn, reqBody, signal);
       }
       if (result.statusCode !== 200) {
         const status = result.statusCode;
@@ -768,9 +791,15 @@ function connectionOf(p) {
   if (!OPENAI_MODEL_RE.test(model)) throw new Error(tz("OpenAI 兼容接口还没填有效的模型名"));
   return { baseUrl, apiKey, model, sig: JSON.stringify([baseUrl, apiKey, model]) };
 }
-let CURRENT = null;      // { sig, key, port, url, server, conn }
+let CURRENT = null;      // { sig, key, keys, port, url, server, conn }
 let STARTING = null;
 let INGRESS_GEN = 0;
+
+function viewIngress(cur, effort) {
+  if (!cur) return null;
+  const eff = normalizeEffort(effort);
+  return { ...cur, key: cur.keys[eff], effort: eff };
+}
 
 function closeCurrent() {
   INGRESS_GEN++;
@@ -783,30 +812,32 @@ function closeCurrent() {
 export function closeOpenAiIngress() { closeCurrent(); }
 onShutdown("openai-ingress", closeOpenAiIngress);
 
-/** 同步取已经起好的入口（agyEnv 用）；配置不匹配或还没起好时返回 null */
-export function openAiIngressFor(p) {
+/** 同步取已经起好的入口（agyEnv 用）；配置不匹配或还没起好时返回 null。
+ *  按 effort 取对应的本机一次性密钥，不同会话并行使用不同思考强度互不串台。 */
+export function openAiIngressFor(p, effort = "") {
   let conn;
   try { conn = connectionOf(p); } catch { return null; }
-  return conn && CURRENT && CURRENT.sig === conn.sig ? CURRENT : null;
+  return conn && CURRENT && CURRENT.sig === conn.sig ? viewIngress(CURRENT, effort) : null;
 }
 
-/** 确保本机入口已按这家配置运行；返回 {key, url, port} */
-export async function ensureOpenAiIngress(p) {
+/** 确保本机入口已按这家配置运行；返回 {key, keys, effort, url, port} */
+export async function ensureOpenAiIngress(p, effort = "") {
   const conn = connectionOf(p);
   if (!conn) return null;
   while (STARTING) {
     const waitGen = INGRESS_GEN;
     await STARTING.catch(() => { /* 等待前一次启动收尾 */ });
     if (waitGen !== INGRESS_GEN) return null;
-    if (CURRENT && CURRENT.sig === conn.sig) return CURRENT;
+    if (CURRENT && CURRENT.sig === conn.sig) return viewIngress(CURRENT, effort);
   }
-  if (CURRENT && CURRENT.sig === conn.sig) return CURRENT;
+  if (CURRENT && CURRENT.sig === conn.sig) return viewIngress(CURRENT, effort);
   STARTING = (async () => {
     closeCurrent();
     const gen = INGRESS_GEN;
-    const key = crypto.randomBytes(24).toString("hex");
+    const keys = Object.create(null);
+    for (const slot of EFFORT_SLOTS) keys[slot] = crypto.randomBytes(24).toString("hex");
     const server = http.createServer((req, res) => {
-      handle(req, res, conn, key).catch(() => { try { res.destroy(); } catch { /* 销毁异常连接失败可忽略 */ } });
+      handle(req, res, conn, keys).catch(() => { try { res.destroy(); } catch { /* 销毁异常连接失败可忽略 */ } });
     });
     server.headersTimeout = 15_000;
     server.requestTimeout = 60_000;
@@ -824,9 +855,9 @@ export async function ensureOpenAiIngress(p) {
       return null;
     }
     const port = server.address().port;
-    CURRENT = { sig: conn.sig, key, port, url: `http://${HOST}:${port}`, server, conn };
+    CURRENT = { sig: conn.sig, key: keys[""], keys, port, url: `http://${HOST}:${port}`, server, conn };
     log(`[openai] 本机 Gemini→OpenAI 转发已就绪：127.0.0.1:${port} → ${new URL(conn.baseUrl).host}`);
     return CURRENT;
   })().finally(() => { STARTING = null; });
-  return STARTING;
+  return viewIngress(await STARTING, effort);
 }

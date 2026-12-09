@@ -113,15 +113,16 @@ const LOGIN_MODELS = [
 ].map(([id, name]) => ({ id, name, context_window: 0, max_output_tokens: 0, input_modalities: ["text", "image"] }));
 
 // claude --effort 认的全部档位（claude --help 原文：low, medium, high, xhigh, max）；
-// agy acp thought_level 认 low / medium / high / xhigh。
+// agy acp thought_level 与 OpenAI 兼容推理档位均认 low / medium / high / xhigh。
 const CLAUDE_EFFORT = ["low", "medium", "high", "xhigh", "max"];
 const AGY_EFFORT = ["low", "medium", "high", "xhigh"];
+const OPENAI_EFFORT = ["low", "medium", "high", "xhigh"];
 export function effortLevelsOf(model, p = PROVIDER) {
-  if (p && p.protocol === "openai") return [];
   // 清单可能来自用户可改的 ccapp-providers.json：supported_levels 不是数组时不能原样返回，
   // 否则调用方的 .includes/.join 会抛 TypeError（审查 11-05）
   const lv = model && model.effort && model.effort.supported_levels;
   if (Array.isArray(lv)) return lv;
+  if (p && p.protocol === "openai") return OPENAI_EFFORT;
   // 固定档位模型（effort 信息缺失时也按名字认，见 fixedEffortOf）：档位是写死的，
   // 不得回落到厂商全量档位，否则用户会调一个根本不存在的档位（C17）
   const fixed = model ? fixedEffortOf(model.id, model.name) : null;
