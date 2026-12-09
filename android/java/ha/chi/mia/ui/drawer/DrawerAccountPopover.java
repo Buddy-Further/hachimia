@@ -2,24 +2,37 @@ package ha.chi.mia.ui.drawer;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Outline;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
-import android.widget.ImageView;
+import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.ThemeTokens;
 
 import java.util.List;
 
@@ -38,106 +51,201 @@ public final class DrawerAccountPopover {
     void show(View anchor, NativeTheme theme, List<Action> actions) {
         if (active != null) { dismiss(); return; }
         if (!anchor.isShown() || !anchor.isAttachedToWindow() || actions.isEmpty()) return;
+        View parent = anchor;
+        while (!(parent instanceof SessionDrawerView) && parent.getParent() instanceof View next) parent = next;
+        if (!(parent instanceof SessionDrawerView drawer)) return;
+        int sideInset = theme.dp(8), footerGap = theme.dp(6);
+        CardSpace space = cardSpace(anchor, drawer, sideInset, footerGap);
+        if (space == null || !space.canShow(theme.dp(48))) return;
+
         Context context = anchor.getContext();
         SkinRules rules = theme.tokens.rules;
-        int gap = theme.dp(6);
-        Rect visible = new Rect(), drawerBounds = new Rect();
-        anchor.getWindowVisibleDisplayFrame(visible);
-        // Keep the card in the same reading segment as its anchor, above the footer.
-        View parent = anchor;
-        while (parent.getParent() instanceof View next && !(parent instanceof SessionDrawerView)) parent = next;
-        if (!(parent instanceof SessionDrawerView) || !parent.getLocalVisibleRect(drawerBounds)) return;
-        int[] origin = new int[2];
-        parent.getLocationOnScreen(origin);
-        drawerBounds.offset(origin[0], origin[1]);
-        if (!visible.intersect(drawerBounds)) return;
-        anchor.getLocationOnScreen(origin);
-        int width = Math.min(visible.width() - 2 * gap,
-            Math.max(theme.dp(208), Math.min(theme.dp(280), anchor.getWidth() - 2 * gap)));
-        int maxHeight = origin[1] - visible.top - 2 * gap;
-        if (width <= 0 || maxHeight < theme.dp(48)) return;
+        SkinRules.DrawerStyle style = rules.drawerStyle();
+        int direction = anchor.getLayoutDirection();
+        boolean rtl = direction == View.LAYOUT_DIRECTION_RTL;
+        int hardShadow = rules.useHardShadow() ? theme.dp(5) : 0;
+        float radius = theme.dpF(rules.isSoftTonal() ? style.morePopoverCornerDp() : rules.cornerOrZeroDp(14f));
+        int stroke = theme.borderPx(rules.dialogStrokeDp(style.morePopoverStrokeDp()));
+        GradientDrawable face = shape(rules.isSoftTonal() ? theme.tokens.bg3 : theme.tokens.bg, radius);
+        if (!rules.isSoftTonal()) face.setStroke(stroke, rules.strokeColor(theme.tokens.border, theme.tokens));
 
         LinearLayout rows = new LinearLayout(context);
         rows.setOrientation(LinearLayout.VERTICAL);
-        rows.setPadding(gap, gap, gap, gap);
-        ScrollView scroll = new ScrollView(context);
-        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        scroll.addView(rows, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT));
-        PopupWindow pop = new PopupWindow(scroll, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        int padding = theme.dp(6);
+        rows.setPadding(padding, padding, padding, padding);
         for (Action action : actions) {
-            if (action.separated()) {
+            if (action.separated() && rows.getChildCount() > 0) {
                 View separator = new View(context);
                 separator.setBackgroundColor(theme.tokens.border);
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, theme.borderPx(1f));
-                p.setMargins(gap, theme.dp(4), gap, theme.dp(4));
+                separator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    theme.borderPx(1f));
+                p.setMargins(theme.dp(4), theme.dp(5), theme.dp(4), theme.dp(5));
                 rows.addView(separator, p);
             }
-            rows.addView(row(context, theme, action, () -> { dismiss(); action.open().run(); }));
+            rows.addView(row(context, theme, action, () -> { dismiss(); action.open().run(); }),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(rules.panelBgColor(theme.tokens, theme.dark));
-        background.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(12f)));
-        background.setStroke(theme.borderPx(rules.dialogStrokeDp(1f)),
-            rules.strokeColor(theme.tokens.border, theme.tokens));
+        ScrollView scroll = new ScrollView(context);
+        scroll.setLayoutDirection(direction);
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroll.setPadding(stroke, stroke, stroke, stroke);
+        if (Build.VERSION.SDK_INT >= 28) scroll.setAccessibilityPaneTitle(anchor.getContentDescription());
+        if (radius > 0f) {
+            scroll.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
+                }
+            });
+            scroll.setClipToOutline(true);
+        }
+        scroll.addView(rows, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT));
+        scroll.measure(View.MeasureSpec.makeMeasureSpec(space.width(), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(space.height(), View.MeasureSpec.AT_MOST));
+        int cardHeight = scroll.getMeasuredHeight();
+
+        Drawable background = face;
+        View content = scroll;
+        if (hardShadow > 0) {
+            // Like the footer avatar, the hard-edged skin uses an offset layer rather than elevation.
+            background = hardShadowBackground(theme, face, rtl, hardShadow);
+            FrameLayout frame = new FrameLayout(context);
+            frame.setLayoutDirection(direction);
+            frame.addView(scroll, new FrameLayout.LayoutParams(space.width(), cardHeight, Gravity.TOP | Gravity.START));
+            content = frame;
+        }
+        PopupWindow pop = new PopupWindow(content, space.width() + hardShadow, cardHeight + hardShadow, true);
         ThemeDialogHelper.preparePopupWindow(pop, context, background);
+        // The helper suppresses default window effects; only this menu opts in to a soft shadow.
+        if (!rules.useHardShadow()) pop.setElevation(theme.dpF(rules.isSoftTonal() ? 4f : style.morePopoverElevationDp()));
         pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
-        scroll.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST));
-        pop.setHeight(Math.max(1, scroll.getMeasuredHeight()));
+        showAnchored(pop, anchor, drawer, rows.getChildAt(0), space, cardHeight, hardShadow, sideInset, footerGap);
+    }
+
+    private void showAnchored(PopupWindow pop, View anchor, View drawer, View firstRow, CardSpace space,
+                              int cardHeight, int hardShadow, int sideInset, int footerGap) {
+        int direction = anchor.getLayoutDirection();
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View v) {}
             @Override public void onViewDetachedFromWindow(View v) { if (active == pop) dismiss(); }
         };
-        View drawer = parent;
-        View.OnLayoutChangeListener layout = (v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
-            if (active == pop && (l != oldL || t != oldT || r != oldR || b != oldB)) dismiss();
+        ViewTreeObserver observer = anchor.getViewTreeObserver();
+        // An ancestor can move the drawer to another fold segment without changing the drawer's local frame.
+        ViewTreeObserver.OnGlobalLayoutListener layout = () -> {
+            if (active == pop && (direction != anchor.getLayoutDirection()
+                    || !space.equals(cardSpace(anchor, drawer, sideInset, footerGap)))) dismiss();
         };
         Runnable cleanup = () -> {
             anchor.removeOnAttachStateChangeListener(listener);
-            drawer.removeOnLayoutChangeListener(layout);
+            if (observer.isAlive()) observer.removeOnGlobalLayoutListener(layout);
             if (active == pop) active = null;
         };
         pop.setOnDismissListener(cleanup::run);
         active = pop;
         anchor.addOnAttachStateChangeListener(listener);
-        drawer.addOnLayoutChangeListener(layout);
-        boolean rtl = anchor.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-        int x = rtl ? origin[0] + anchor.getWidth() - width - gap : origin[0] + gap;
-        int offset = Math.max(visible.left + gap, Math.min(x, visible.right - width - gap)) - x;
+        observer.addOnGlobalLayoutListener(layout);
         try {
-            pop.showAsDropDown(anchor, (rtl ? -gap : gap) + offset, -anchor.getHeight() - pop.getHeight() - gap,
-                Gravity.START);
-        } catch (WindowManager.BadTokenException ended) {
-            cleanup.run();
+            // The clamp is in physical pixels. Set horizontal gravity once, regardless of row direction.
+            pop.showAsDropDown(anchor, space.xOffset(direction == View.LAYOUT_DIRECTION_RTL, hardShadow),
+                space.yOffset(cardHeight), Gravity.LEFT);
+            if (!anchor.isInTouchMode()) firstRow.requestFocus();
+        } catch (WindowManager.BadTokenException | WindowManager.InvalidDisplayException ended) {
+            // A failed add can still have registered PopupWindow's own anchor listeners.
+            try {
+                if (pop.isShowing()) pop.dismiss();
+            } finally {
+                cleanup.run();
+            }
         }
     }
 
+    @SuppressWarnings("deprecation") // PopupWindow uses drawable opacity for its window format.
+    private static Drawable hardShadowBackground(NativeTheme theme, GradientDrawable face, boolean rtl, int offset) {
+        LayerDrawable layers = new LayerDrawable(new Drawable[] {
+            new ColorDrawable(AccentAdjuster.gcHardColor(theme.tokens, theme.dark)), face
+        });
+        int left = rtl ? 0 : offset, right = rtl ? offset : 0;
+        layers.setLayerInset(0, left, offset, right, 0);
+        layers.setLayerInset(1, right, 0, left, offset);
+        layers.setOpacity(PixelFormat.TRANSLUCENT);
+        return layers;
+    }
+
+    private static CardSpace cardSpace(View anchor, View drawer, int sideInset, int footerGap) {
+        if (!anchor.isAttachedToWindow() || !anchor.isShown() || anchor.getHeight() <= 0) return null;
+        Rect visible = new Rect(), pane = new Rect();
+        if (!drawer.getLocalVisibleRect(pane)) return null;
+        int[] location = new int[2];
+        drawer.getLocationOnScreen(location);
+        pane.offset(location[0], location[1]);
+        anchor.getWindowVisibleDisplayFrame(visible);
+        if (!visible.intersect(pane)) return null;
+        anchor.getLocationOnScreen(location);
+        int footerBottom = location[1] + anchor.getHeight();
+        if (location[1] >= visible.bottom || footerBottom <= visible.top) return null;
+        return CardSpace.above(visible.left, visible.top, visible.right, location[0], location[1],
+            anchor.getWidth(), anchor.getHeight(), sideInset, footerGap);
+    }
+
+    // Screen-space face bounds, excluding the shadow. Width tracks the visible footer with no 280dp cap.
+    record CardSpace(int left, int top, int right, int bottom, int anchorLeft, int anchorBottom) {
+        static CardSpace above(int paneLeft, int paneTop, int paneRight, int footerLeft, int footerTop,
+                               int footerWidth, int footerHeight, int sideInset, int footerGap) {
+            return new CardSpace(Math.max(paneLeft, footerLeft) + sideInset, paneTop + sideInset,
+                Math.min(paneRight, footerLeft + footerWidth) - sideInset, footerTop - footerGap,
+                footerLeft, footerTop + footerHeight);
+        }
+
+        int width() { return right - left; }
+        int height() { return bottom - top; }
+        boolean canShow(int minHeight) { return width() > 0 && height() >= minHeight; }
+        int xOffset(boolean rtl, int hardShadow) { return left - anchorLeft - (rtl ? hardShadow : 0); }
+        int yOffset(int cardHeight) { return bottom - anchorBottom - cardHeight; }
+    }
+
     private static View row(Context ctx, NativeTheme theme, Action action, Runnable click) {
-        LinearLayout row = new LinearLayout(ctx);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPaddingRelative(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
-        row.setMinimumHeight(theme.dp(40));
+        SkinRules rules = theme.tokens.rules;
+        float radius = theme.dpF(rules.cornerOrZeroDp(rules.isSoftTonal() ? 8f : 9f));
+        int hover = rules.isSoftTonal() ? theme.tokens.bg4 : theme.tokens.bg2;
+        GradientDrawable focused = shape(hover, radius);
+        focused.setStroke(theme.borderPx(2f), theme.accent);
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] { android.R.attr.state_focused }, focused);
+        states.addState(new int[] { android.R.attr.state_hovered }, shape(hover, radius));
+        states.addState(new int[0], shape(Color.TRANSPARENT, radius));
+
+        TextView row = new TextView(ctx) {
+            @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
+        };
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(ThemeTokens.withAlpha(theme.fg, 0x1F)),
+            states, shape(Color.WHITE, radius)));
+        row.setDefaultFocusHighlightEnabled(false);
+        row.setPaddingRelative(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+        // The web's 14px label at 1.618 line-height plus 8px padding above and below.
+        row.setMinHeight(theme.dp(39));
+        row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        row.setText(NativeTheme.t(action.label()));
+        row.setTextColor(theme.fg);
+        row.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(14f));
+        row.setTypeface(theme.uiTypeface);
+        row.setIncludeFontPadding(false);
+        Drawable icon = ThemeIcons.get(ctx, action.icon(), theme.fgSub);
+        if (icon != null) {
+            int size = theme.dp(17);
+            icon.setBounds(0, 0, size, size);
+            row.setCompoundDrawablesRelative(icon, null, null, null);
+            row.setCompoundDrawablePadding(theme.dp(10));
+        }
         row.setFocusable(true);
         row.setOnClickListener(v -> click.run());
-        GradientDrawable mask = new GradientDrawable();
-        mask.setColor(0xffffffff);
-        mask.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(7f)));
-        row.setBackground(new RippleDrawable(ColorStateList.valueOf((theme.accent & 0x00ffffff) | 0x22000000), null, mask));
-        ImageView icon = new ImageView(ctx);
-        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        ThemeIcons.applyTo(icon, action.icon(), theme.fgSub);
-        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(theme.dp(17), theme.dp(17));
-        iconLp.setMarginEnd(theme.dp(11));
-        row.addView(icon, iconLp);
-        TextView label = new TextView(ctx);
-        label.setText(NativeTheme.t(action.label()));
-        label.setTextColor(theme.fg);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(14f));
-        label.setTypeface(theme.uiTypeface);
-        label.setIncludeFontPadding(false);
-        row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return row;
+    }
+
+    private static GradientDrawable shape(int color, float radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(radius);
+        return drawable;
     }
 }

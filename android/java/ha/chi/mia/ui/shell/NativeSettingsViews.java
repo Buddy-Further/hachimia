@@ -5,7 +5,9 @@ import android.content.ContextWrapper;
 import android.content.pm.ApplicationInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -14,11 +16,14 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
 
 final class NativeSettingsViews {
@@ -68,6 +73,58 @@ final class NativeSettingsViews {
         view.setIncludeFontPadding(false);
     }
 
+    static void medium(TextView view, NativeTheme theme, float size, int ink) {
+        text(view, theme, size, ink, false);
+        if (Build.VERSION.SDK_INT >= 28) view.setTypeface(Typeface.create(theme.uiTypeface, 500, false));
+    }
+
+    static ImageButton iconButton(Context context, String description, Runnable click) {
+        ImageButton view = new ImageButton(context);
+        view.setContentDescription(description);
+        view.setTooltipText(description);
+        view.setOnClickListener(v -> click.run());
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        view.setStateListAnimator(null);
+        return view;
+    }
+
+    static void styleIcon(ImageButton button, NativeTheme theme, String icon, float size, int rotation) {
+        int hit = theme.dp(44);
+        button.getLayoutParams().width = hit;
+        button.getLayoutParams().height = hit;
+        int padding = (hit - theme.dp(size)) / 2;
+        button.setPadding(padding, padding, padding, padding);
+        button.setImageDrawable(rotation == 0 ? ThemeIcons.get(button.getContext(), icon, theme.fgSub)
+            : chevron(button.getContext(), theme, rotation, size, theme.fgSub));
+        action(button, theme, 9f, Color.TRANSPARENT, 0, 0);
+    }
+
+    static Drawable chevron(Context context, NativeTheme theme, int degrees, float size, int tint) {
+        Drawable down = ThemeIcons.get(context, "ic_chev_down", tint);
+        if (down == null) return null;
+        int dimension = theme.dp(size);
+        if (degrees != 0) {
+            var rotated = new android.graphics.drawable.RotateDrawable();
+            rotated.setDrawable(down);
+            rotated.setFromDegrees(degrees);
+            rotated.setToDegrees(degrees);
+            down = rotated;
+        }
+        down.setBounds(0, 0, dimension, dimension);
+        return down;
+    }
+
+    static void control(TextView view, NativeTheme theme, boolean primary) {
+        text(view, theme, 14f, primary ? theme.tokens.onAccent : theme.fg, false);
+        view.setMinHeight(theme.dp(42));
+        view.setPaddingRelative(theme.dp(12), theme.dp(6), theme.dp(12), theme.dp(6));
+        var rules = theme.tokens.rules;
+        int fill = primary ? theme.tokens.accentBtn : fieldColor(theme);
+        int edge = rules.strokeColor(primary ? fill : theme.border, theme.tokens);
+        float radius = rules.isSoftTonal() ? 999f : 10f;
+        action(view, theme, radius, fill, edge, theme.borderPx(rules.dialogStrokeDp(1f)));
+    }
+
     static GradientDrawable shape(NativeTheme theme, float radius, int fill, int stroke, int strokePx) {
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(radius)));
@@ -77,7 +134,7 @@ final class NativeSettingsViews {
     }
 
     static void divider(View view, NativeTheme theme) {
-        view.setBackgroundColor(ThemeTokens.withAlpha(theme.fg, theme.dark ? 0x26 : 0x1a));
+        view.setBackgroundColor(theme.border);
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
@@ -97,7 +154,21 @@ final class NativeSettingsViews {
             new InsetDrawable(shape(theme, radius, Color.WHITE, 0, 0), inset));
     }
 
-    static int panelColor(NativeTheme theme) {
+    static void segment(TextView view, NativeTheme theme, boolean selected) {
+        int fill = selected ? fieldColor(theme) : Color.TRANSPARENT;
+        if (selected) medium(view, theme, 13f, theme.fg);
+        else text(view, theme, 13f, theme.fgSub, false);
+        view.setMinHeight(theme.dp(34));
+        view.setPaddingRelative(theme.dp(10), theme.dp(3), theme.dp(10), theme.dp(3));
+        view.setSelected(selected);
+        var rules = theme.tokens.rules;
+        int edge = rules.isHardEdge() && selected ? theme.fg : 0;
+        action(view, theme, 8f, fill, edge, edge == 0 ? 0 : theme.borderPx(1f));
+    }
+
+    static int panelColor(NativeTheme theme) { return theme.bg; }
+
+    static int fieldColor(NativeTheme theme) {
         return theme.tokens.rules.panelBgColor(theme.tokens, theme.dark);
     }
 }

@@ -4,8 +4,6 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.res.Configuration;
-import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.SpannableString;
@@ -21,6 +19,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -42,19 +41,11 @@ import java.util.function.Function;
 /** DEV-only native settings chrome. Supplied pages are created on entry, never cached. */
 public final class NativeSettingsDialog {
     public enum Section {
-        GENERAL("通用", "ic_customize"), PROVIDER("接口与型号", "ic_plug"),
-        BEHAVIOR("Antigravity 行为", "ic_bolt"), RUN("后台与并行", "ic_sessions"),
-        STORAGE("存储", "ic_folder"), DEVICE("设备与权限", "ic_shot"),
-        UPDATE("更新", "ic_refresh"), USAGE("用量与耗电", "ic_usage"),
-        TROUBLE("排障", "ic_help");
+        GENERAL("通用"), PROVIDER("接口与型号"), BEHAVIOR("Antigravity 行为"), RUN("后台与并行"),
+        STORAGE("存储"), DEVICE("设备与权限"), UPDATE("更新"), USAGE("用量与耗电"), TROUBLE("排障");
 
         private final String label;
-        private final String icon;
-
-        Section(String label, String icon) {
-            this.label = label;
-            this.icon = icon;
-        }
+        Section(String label) { this.label = label; }
     }
 
     /** Unattached, wrap-content native View; close (if non-null) runs on the UI thread. */
@@ -85,12 +76,12 @@ public final class NativeSettingsDialog {
     private final LinearLayout panel, header, body, rail, detail;
     private final ScrollView categories, content;
     private final TextView title, heading;
-    private final Button back, close;
+    private final ImageButton back, close;
     private final View headerLine, railLine;
     private NativeTheme theme;
     private Section section;
     private Page page;
-    private boolean rtl, wide, closed;
+    private boolean rtl, wide, full, closed;
 
     private NativeSettingsDialog(Activity act, NativeTheme theme, Consumer<NativeTheme> onThemeSelected,
                                  Map<Section, Function<NativeTheme, Page>> pages) {
@@ -132,22 +123,22 @@ public final class NativeSettingsDialog {
         viewport.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         panel = NativeSettingsViews.column(ctx);
         panel.setClipToOutline(true);
+        viewport.setClipChildren(false);
+        viewport.setClipToPadding(false);
         viewport.addView(panel, new FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER));
 
         header = new LinearLayout(ctx);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        back = NativeSettingsViews.button(ctx, "");
-        back.setContentDescription(NativeHostBridge.t("后退"));
-        back.setGravity(Gravity.CENTER);
-        back.setTextDirection(View.TEXT_DIRECTION_LTR);
-        back.setOnClickListener(v -> showCategories());
-        header.addView(back, new LinearLayout.LayoutParams(0, WRAP));
+        back = NativeSettingsViews.iconButton(ctx, NativeHostBridge.t("后退"), () -> {
+            if (!wide && section != null) showCategories();
+            else dialog.dismiss();
+        });
+        header.addView(back, new LinearLayout.LayoutParams(WRAP, WRAP));
         title = NativeSettingsViews.label(ctx, NativeHostBridge.t(SETTINGS));
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         header.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        close = NativeSettingsViews.button(ctx, NativeHostBridge.t("关闭"));
-        close.setOnClickListener(v -> dialog.dismiss());
+        close = NativeSettingsViews.iconButton(ctx, NativeHostBridge.t("关闭"), dialog::dismiss);
         header.addView(close, new LinearLayout.LayoutParams(WRAP, WRAP));
         panel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
         headerLine = new View(ctx);
@@ -214,21 +205,27 @@ public final class NativeSettingsDialog {
 
     private void measurePanel(int width, int height) {
         if (closed || width <= 0 || height <= 0) return;
-        boolean nextWide = NativeSettingsLayout.wide(width, theme.density);
+        var size = NativeSettingsLayout.measure(width, height, theme.density);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) panel.getLayoutParams();
-        lp.width = NativeSettingsLayout.panelWidth(width, theme.density, nextWide);
-        lp.height = NativeSettingsLayout.panelHeight(height, theme.density, nextWide);
-        if (wide == nextWide) return;
+        lp.width = size.width();
+        lp.height = size.height();
+        LinearLayout.LayoutParams cats = (LinearLayout.LayoutParams) categories.getLayoutParams();
+        cats.width = size.wide() ? size.rail() : MATCH;
+        cats.weight = 0f;
+        if (wide == size.wide() && full == size.full()) return;
         View previouslyFocused = dialog.getCurrentFocus();
-        wide = nextWide;
+        wide = size.wide();
+        full = size.full();
         renderLayoutState();
-        // Don't construct a page or call host-supplied code from onMeasure.
+        // The geometry is set during measurement; styling and page callbacks run after layout.
         viewport.post(() -> {
-            if (closed || wide != nextWide) return;
+            if (closed || wide != size.wide() || full != size.full()) return;
+            restyle();
+            renderNavigation();
             if (wide && section == null) select(Section.GENERAL);
             if (!closed && previouslyFocused != null && !previouslyFocused.isShown()) {
                 if (wide && section != null) rows.get(section).requestFocus();
-                else if (!content.requestFocus(View.FOCUS_FORWARD)) back.requestFocus();
+                else if (section == null || !content.requestFocus(View.FOCUS_FORWARD)) back.requestFocus();
             }
         });
     }
@@ -354,30 +351,26 @@ public final class NativeSettingsDialog {
         NativeTheme t = theme;
         SkinRules rules = t.tokens.rules;
         int panelColor = NativeSettingsViews.panelColor(t);
-        panel.setBackground(NativeSettingsViews.shape(t, 16f, panelColor,
-            rules.strokeColor(t.tokens.borderSubtle, t.tokens), t.borderPx(rules.dialogStrokeDp(1f))));
-        ThemeDialogHelper.applyLowElevation(panel, rules.isHardEdge() ? 0f : t.dpF(8),
-            rules.cardShadowColor(t.dark));
-        dialog.getWindow().setDimAmount(!t.dark && rules.isMinimal() ? .18f : .28f);
-        header.setPaddingRelative(t.dp(16), t.dp(5), t.dp(12), t.dp(5));
-        NativeSettingsViews.text(title, t, 19f, t.fg, true);
-        NativeSettingsViews.text(heading, t, 18f, t.fg, true);
-        heading.setPaddingRelative(0, 0, 0, t.dp(8));
-        close.setMinHeight(t.dp(48));
-        close.setMaxWidth(t.dp(132));
-        close.setPaddingRelative(t.dp(12), 0, t.dp(12), 0);
-        NativeSettingsViews.text(close, t, 14f, t.fgSub, true);
-        NativeSettingsViews.action(close, t, 8f, Color.TRANSPARENT, 0, 0);
-        back.setMinHeight(t.dp(48));
-        back.getLayoutParams().width = t.dp(48);
-        ((LinearLayout.LayoutParams) back.getLayoutParams()).setMarginEnd(t.dp(4));
-        NativeSettingsViews.text(back, t, 22f, t.fgSub, false);
-        back.setTypeface(Typeface.DEFAULT);
-        NativeSettingsViews.action(back, t, 8f, Color.TRANSPARENT, 0, 0);
+        panel.setBackground(NativeSettingsViews.shape(t, full ? 0f : 18f, panelColor, t.fg,
+            !full && rules.isHardEdge() ? t.borderPx(2f) : 0));
+        ThemeDialogHelper.applyLowElevation(panel, full || rules.isHardEdge() ? 0f : t.dpF(14), rules.cardShadowColor(t.dark));
+        dialog.getWindow().setDimAmount(full ? 0f : t.dark ? .50f : rules.isHardEdge() ? .35f : rules.isMinimal() ? .24f : .30f);
+        header.setPaddingRelative(t.dp(wide ? 12 : 6), t.dp(full ? 1 : 7), t.dp(6), t.dp(full ? 1 : 7));
+        NativeSettingsViews.text(title, t, 16f, t.fg, true);
+        NativeSettingsViews.text(heading, t, 17.5f, t.fg, true);
+        heading.setPaddingRelative(0, t.dp(full ? 8 : 21), 0, t.dp(8));
+        NativeSettingsViews.styleIcon(back, t, "ic_chev_down", 18f, rtl ? -90 : 90);
+        NativeSettingsViews.styleIcon(close, t, "ic_close", 18f, 0);
         NativeSettingsViews.divider(headerLine, t);
         NativeSettingsViews.divider(railLine, t);
-        detail.setPaddingRelative(t.dp(20), t.dp(14), t.dp(20), t.dp(20));
-        rail.setPaddingRelative(t.dp(8), t.dp(8), t.dp(8), t.dp(8));
+        headerLine.getLayoutParams().height = t.borderPx(1f);
+        railLine.getLayoutParams().width = t.borderPx(1f);
+        detail.setPaddingRelative(t.dp(wide ? 18 : 14), t.dp(wide ? 4 : 8), t.dp(wide ? 18 : 14), t.dp(24));
+        rail.setPaddingRelative(t.dp(8), t.dp(wide ? 8 : 2), t.dp(8), t.dp(wide ? 8 : 2));
+        FrameLayout.LayoutParams railParams = (FrameLayout.LayoutParams) rail.getLayoutParams();
+        railParams.setMargins(wide ? 0 : t.dp(14), wide ? 0 : t.dp(12), wide ? 0 : t.dp(14), 0);
+        rail.setBackground(wide ? null : NativeSettingsViews.shape(t, 12f, NativeSettingsViews.fieldColor(t),
+            rules.strokeColor(t.border, t.tokens), t.borderPx(rules.dialogStrokeDp(1f))));
     }
 
     private void renderLayoutState() {
@@ -385,8 +378,8 @@ public final class NativeSettingsDialog {
         categories.setVisibility(wide || list ? View.VISIBLE : View.GONE);
         railLine.setVisibility(wide ? View.VISIBLE : View.GONE);
         content.setVisibility(wide || !list ? View.VISIBLE : View.GONE);
-        back.setVisibility(!wide && !list ? View.VISIBLE : View.GONE);
-        back.setText(rtl ? "→" : "←");
+        back.setVisibility(!wide ? View.VISIBLE : View.GONE);
+        close.setVisibility(wide ? View.VISIBLE : View.GONE);
         title.setText(NativeHostBridge.t(wide || list ? SETTINGS : section.label));
         heading.setVisibility(wide && !list ? View.VISIBLE : View.GONE);
         if (!list) heading.setText(NativeHostBridge.t(section.label));
@@ -414,18 +407,18 @@ public final class NativeSettingsDialog {
             row.setEnabled(enabled);
             row.setFocusable(enabled);
             row.setSelected(selected);
-            row.setMinHeight(theme.dp(48));
-            row.setPaddingRelative(theme.dp(10), theme.dp(4), theme.dp(8), theme.dp(4));
-            int ink = selected ? selectedInk : theme.fgSub;
-            NativeSettingsViews.text(row, theme, 14f, ink, selected);
-            Drawable icon = ThemeIcons.get(rail.getContext(), s.icon, ink);
-            if (icon != null) icon.setBounds(0, 0, theme.dp(16), theme.dp(16));
-            row.setCompoundDrawablesRelative(icon, null, null, null);
+            row.setMinHeight(theme.dp(wide ? 39 : 48));
+            row.setPaddingRelative(theme.dp(wide ? 10 : 6), theme.dp(6), theme.dp(8), theme.dp(6));
+            int ink = selected ? selectedInk : wide ? theme.fgSub : theme.fg;
+            if (selected) NativeSettingsViews.medium(row, theme, 14f, ink);
+            else NativeSettingsViews.text(row, theme, wide ? 14f : 15f, ink, false);
+            Drawable arrow = wide ? null : NativeSettingsViews.chevron(rail.getContext(), theme, rtl ? 90 : -90, 18f, theme.fgSub);
+            row.setCompoundDrawablesRelative(null, null, arrow, null);
             row.setCompoundDrawablePadding(theme.dp(8));
-            int fill = selected ? selectedFill : Color.TRANSPARENT;
-            int stroke = selected && theme.tokens.rules.isHardEdge() ? theme.borderPx(1f) : 0;
+            int fill = selected ? selectedFill : 0;
+            int stroke = selected && rules.isHardEdge() ? theme.borderPx(1f) : 0;
             row.setDefaultFocusHighlightEnabled(false);
-            row.setBackground(NativeSettingsViews.interactive(theme, 8f, fill, ink, stroke, focusInk, 0));
+            row.setBackground(NativeSettingsViews.interactive(theme, 9f, fill, ink, stroke, focusInk, 0));
         }
     }
 }

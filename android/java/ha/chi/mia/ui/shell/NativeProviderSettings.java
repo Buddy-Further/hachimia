@@ -4,12 +4,14 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
-import android.text.InputFilter;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -49,9 +51,10 @@ public final class NativeProviderSettings extends LinearLayout {
         thread.setDaemon(true);
         return thread;
     });
-    private final TextView notice, active, providerNote, modelNote;
+    private final TextView notice, modelNote;
     private final Button accounts, refresh, preview, activate, model, effort, naming, compact;
     private final LinearLayout content;
+    private final NativeSettingsRow providerRow;
     private final boolean preferEnglish;
     private Snapshot snapshot;
     private Provider selection;
@@ -60,7 +63,7 @@ public final class NativeProviderSettings extends LinearLayout {
     private volatile boolean destroyed;
 
     NativeProviderSettings(Activity act, NativeTheme theme, Runnable onAccounts, NativeSettingsWrites writes) {
-        super(act);
+        super(NativeSettingsViews.rtlContext(act));
         this.act = act;
         this.theme = theme;
         this.onAccounts = onAccounts;
@@ -69,25 +72,33 @@ public final class NativeProviderSettings extends LinearLayout {
         preferEnglish = !NativeHostBridge.lang().startsWith("zh");
         setOrientation(VERTICAL);
 
-        notice = text(this, false);
+        notice = text(this);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        refresh = button(this, t("刷新"), () -> load(""));
-        accounts = button(this, t("登录与密钥"), () -> { if (alive() && !saving) onAccounts.run(); });
-        content = new LinearLayout(act);
-        content.setOrientation(VERTICAL);
-        addView(content, rowParams(12));
+        content = NativeSettingsViews.column(getContext());
+        addView(content, rowParams(0));
 
-        text(content, true).setText(t("接口"));
-        active = text(content, false);
-        preview = button(content, "", this::chooseProvider);
-        providerNote = text(content, false);
-        activate = button(content, t("使用这个接口"), this::confirmProvider);
-        text(content, true).setText(t("模型与思考强度"));
-        modelNote = text(content, false);
-        model = button(content, "", () -> chooseSetting(Field.MODEL));
-        effort = button(content, "", () -> chooseSetting(Field.EFFORT));
-        naming = button(content, "", () -> chooseSetting(Field.TITLE_MODEL));
-        compact = button(content, "", this::editCompact);
+        var providerControls = new NativeSettingsFlow(getContext(), true);
+        providerControls.setGap(theme.dp(6));
+        preview = button("", this::chooseProvider, false, true);
+        preview.setId(View.generateViewId());
+        activate = button(t("使用这个接口"), this::confirmProvider, true, false);
+        addControl(providerControls, preview);
+        addControl(providerControls, activate);
+        providerRow = row(Field.PROVIDER, providerControls);
+        providerRow.labelFor(preview.getId());
+        modelNote = text(content);
+        model = settingButton(Field.MODEL, () -> chooseSetting(Field.MODEL), true);
+        effort = settingButton(Field.EFFORT, () -> chooseSetting(Field.EFFORT), true);
+        naming = settingButton(Field.TITLE_MODEL, () -> chooseSetting(Field.TITLE_MODEL), true);
+        compact = settingButton(Field.COMPACT, this::editCompact, false);
+
+        var actions = new NativeSettingsFlow(getContext(), true);
+        actions.setGap(theme.dp(8));
+        refresh = button(t("刷新"), () -> load(""), false, false);
+        accounts = button(t("登录与密钥"), () -> { if (alive() && !saving) onAccounts.run(); }, false, false);
+        addControl(actions, refresh);
+        addControl(actions, accounts);
+        addView(actions, rowParams(12));
         load("");
     }
 
@@ -114,10 +125,9 @@ public final class NativeProviderSettings extends LinearLayout {
         var providers = snapshot.providers();
         String id = providers.active();
         Provider current = providers.find(id);
-        active.setText(f("当前接口：{0}", current == null ? id : name(current)));
-        preview.setText(selection == null ? t("选择预览接口") : f("预览接口：{0}", name(selection)));
-        enable(preview, !pending && !providers.entries().isEmpty());
         boolean other = selection != null && !id.equals(selection.id());
+        preview.setText(selection == null ? t("选择预览接口") : other ? f("预览接口：{0}", name(selection)) : name(selection));
+        enable(preview, !pending && !providers.entries().isEmpty());
         String providerHint = providers.entries().isEmpty() ? t("没有可预览的接口。") : "";
         if (other) {
             if (!selection.safeToActivate()) providerHint = t("此接口不能在此切换。");
@@ -125,18 +135,19 @@ public final class NativeProviderSettings extends LinearLayout {
             else if (!snapshot.readinessKnown(selection.id())) providerHint = t("无法核对接口是否可用，请刷新。");
             else if (!snapshot.ready(selection.id())) providerHint = t("此接口尚未就绪，请检查登录与密钥。");
         }
-        paragraph(providerNote, providerHint);
+        String activeLabel = f("当前接口：{0}", current == null ? id : name(current));
+        providerRow.setNote(providerHint.isEmpty() ? activeLabel : activeLabel + "\n" + providerHint);
         activate.setVisibility(other ? View.VISIBLE : View.GONE);
         enable(activate, !pending && other && snapshot.canSwitch(selection.id()));
 
         var catalog = snapshot.catalog();
-        String modelHint = t("这些模型设置属于当前接口，与预览无关。");
+        String modelHint = other ? t("这些模型设置属于当前接口，与预览无关。") : "";
         if (catalog == null) modelHint += "\n" + t("未能拉取模型清单，请检查网关连接。");
         else {
             if (catalog.models().isEmpty()) modelHint += "\n" + t("没有可选模型。");
             if (catalog.effortChoices().isEmpty()) modelHint += "\n" + t("当前没有可选的思考强度。");
         }
-        paragraph(modelNote, modelHint);
+        paragraph(modelNote, modelHint.strip());
         setting(model, Field.MODEL, (catalog != null && !catalog.models().isEmpty()) || snapshot.settings().model() != null);
         setting(effort, Field.EFFORT, (catalog != null && !catalog.effortChoices().isEmpty()) || snapshot.settings().effort() != null);
         setting(naming, Field.TITLE_MODEL, true);
@@ -363,7 +374,7 @@ public final class NativeProviderSettings extends LinearLayout {
     }
 
     private void setting(Button row, Field field, boolean available) {
-        row.setText(label(field) + " · " + display(field, field.current(snapshot)));
+        row.setText(display(field, field.current(snapshot)));
         enable(row, !pending && available);
     }
 
@@ -373,23 +384,44 @@ public final class NativeProviderSettings extends LinearLayout {
         view.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    private TextView text(LinearLayout parent, boolean heading) {
-        TextView view = new TextView(act);
-        NativeSettingsViews.text(view, theme, heading ? 16f : 14f, heading ? theme.fg : theme.fgSub, heading);
-        parent.addView(view, rowParams(heading ? 14 : 6));
+    private TextView text(LinearLayout parent) {
+        TextView view = NativeSettingsViews.label(getContext(), "");
+        NativeSettingsViews.text(view, theme, 13f, theme.fgSub, false);
+        parent.addView(view, rowParams(6));
         return view;
     }
 
-    private Button button(LinearLayout parent, String label, Runnable action) {
-        Button b = NativeSettingsViews.button(act, label);
-        NativeSettingsViews.text(b, theme, 14f, theme.fg, false);
-        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        b.setMinHeight(theme.dp(44));
-        NativeSettingsViews.action(b, theme, 7f, theme.surfaceAlt, theme.tokens.border, theme.borderPx(1f));
-        b.setPaddingRelative(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
+    private NativeSettingsRow row(Field field, View control) {
+        var row = new NativeSettingsRow(getContext(), theme, label(field), "", control, false);
+        content.addView(row, rowParams(0));
+        return row;
+    }
+
+    private Button settingButton(Field field, Runnable action, boolean select) {
+        Button button = button("", action, false, select);
+        button.setId(View.generateViewId());
+        row(field, button).labelFor(button.getId());
+        return button;
+    }
+
+    private Button button(String label, Runnable action, boolean primary, boolean select) {
+        Button b = NativeSettingsViews.button(getContext(), label);
+        NativeSettingsViews.control(b, theme, primary);
         b.setOnClickListener(v -> action.run());
-        parent.addView(b, rowParams(6));
+        if (select) {
+            b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            b.setSingleLine(true);
+            b.setEllipsize(TextUtils.TruncateAt.END);
+            b.setMinWidth(theme.dp(180));
+            b.setMaxWidth(theme.dp(260));
+            b.setCompoundDrawablesRelative(null, null, NativeSettingsViews.chevron(getContext(), theme, 0, 15f, theme.fgSub), null);
+            b.setCompoundDrawablePadding(theme.dp(8));
+        }
         return b;
+    }
+
+    private static void addControl(NativeSettingsFlow flow, View view) {
+        flow.addView(view, new ViewGroup.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
     }
 
     private static void enable(Button button, boolean enabled) {
