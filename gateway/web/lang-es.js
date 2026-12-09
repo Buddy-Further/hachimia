@@ -628,7 +628,6 @@ window.I18N_DICT["es"] = {
   "把 {f} 改回上次提交时的样子？这个文件没提交的改动会丢掉。": "¿Devolver {f} al último commit? Se perderán sus cambios sin commit.",
   "已撤销": "Deshecho",
   "请看一下 {root} 里这些文件的改动，写一句简洁的提交说明，然后只提交它们：{files}": "Revisa los cambios de estos archivos en {root}, escribe un mensaje de commit breve y haz commit solo de ellos: {files}",
-  "（全部改动）": "(todos los cambios)",
   "写一句提交说明": "Escribe un mensaje de commit",
   "已提交": "Commit hecho",
   "第一次提交要先告诉 git 你的名字和邮箱（写进提交记录，存在本机）。": "Antes del primer commit, dile a git tu nombre y correo (se guardan en el historial y en este dispositivo).",
@@ -2463,4 +2462,10 @@ window.I18N_DICT["es"] = {
   "本周已用 · 官方账户": "Usado esta semana · cuenta oficial",
   "本周已用 {p}%": "Usado esta semana {p}%",
   "刷新中…": "Actualizando…",
+  // ── Review Wave 3C 补齐 ──
+  "界面已更新，保存或离开项目指令后将自动刷新": "Interfaz actualizada; se recargará automáticamente al guardar o salir de las instrucciones del proyecto",
+  "上一条发送未确认，这条先没发，请重试": "El mensaje anterior no se confirmó; este no se envió, inténtalo de nuevo",
+  "5 小时已用 · {group}": "Usado en 5 h · {group}",
+  "5 小时已用 · 官方账户": "Usado en 5 h · Cuenta oficial",
+  "5 小时已用 {p}%": "Usado en 5 h {p}%",
 };

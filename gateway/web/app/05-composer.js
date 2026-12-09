@@ -790,9 +790,8 @@
     } else if (d) {
       delete all[k1];
     }
-    const keys = Object.keys(all).filter((k) => k !== k1).sort((x, y) => (all[y].at || 0) - (all[x].at || 0));
-    const cap = all[k1] ? 29 : 30;
-    for (const k of keys.slice(cap)) { shareDone(all[k].att, true); delete all[k]; }   // 挤出去的草稿就没了，它的分享文件一起删
+    const keys = Object.keys(all).sort((x, y) => (x === k1 ? -1 : y === k1 ? 1 : (all[y].at || 0) - (all[x].at || 0)));
+    for (const k of keys.slice(30)) { shareDone(all[k].att, true); delete all[k]; }   // 挤出去的草稿就没了，它的分享文件一起删
     draftsSave(all);
     inputEl.value = dText;
     state.attachments = dAtt;
@@ -809,24 +808,27 @@
     draftStash = ""; draftStashOpt = null; if (typeof draftChip !== "undefined") draftChip.classList.add("hidden");
     const hasCur = !!(inputEl.value.trim() || state.attachments.length);
     const d = all[""];
-    const losts = lostListOf(d);
+    const losts = typeof lostListOf === "function" ? lostListOf(d) : (lostLive(d) ? [lostLive(d)] : []);
+    const putLost = (obj) => {
+      if (typeof setLostFields === "function") setLostFields(obj, losts);
+      else if (losts.length) obj.lost = losts[losts.length - 1];
+    };
     if (!hasCur && d) {
-      const dText = typeof d.text === "string" ? d.text : "";
-      const dAtt = Array.isArray(d.att) ? normAtts(d.att) : [];
-      if (dText.trim() || dAtt.length || losts.length) {
-        const entry = { text: dText, att: dAtt, at: Date.now() };
-        setLostFields(entry, losts);
+      delete all[""];
+      if (losts.length) {
+        const entry = { text: "", att: [], at: d.at || Date.now() };
+        putLost(entry);
         all[""] = entry;
-      } else delete all[""];
-      inputEl.value = dText;
-      state.attachments = dAtt;
+      }
+      inputEl.value = typeof d.text === "string" ? d.text : "";
+      state.attachments = Array.isArray(d.att) ? normAtts(d.att) : [];
       renderAttachments(); autoGrow();
       draftLast = inputEl.value;
       draftOfferLost("", d);
     } else if (hasCur) {
       // 留在输入框里的字当场落到新对话槽：调用方随后才把 view.sessionId 清空，不能等 draftPersist（它按当前会话号写，会写回死键）
       const entry = { text: inputEl.value, att: normAtts(state.attachments), at: Date.now() };
-      setLostFields(entry, losts);
+      putLost(entry);
       all[""] = entry;
     }
     draftsSave(all);
@@ -925,7 +927,8 @@
           });
         } catch (err) {
           // 原因要照实给：507/413 以前只剩一个状态码，用户不知道是空间不够还是文件太大（0.6.9 审计 195-D.4 / 7A-09）
-          if (err && err.status && !(err.body && (err.body.message || err.body.error))) {
+          const j = err && err.body;
+          if (err && err.status && !(j && (j.message || j.error))) {
             throw new Error(err.status === 507 ? t("存储空间不够了") : err.status === 413 ? t("文件太大，服务器没有收") : t("服务器返回 {status}", { status: err.status }));
           }
           throw err;

@@ -628,7 +628,6 @@ window.I18N_DICT["id"] = {
   "把 {f} 改回上次提交时的样子？这个文件没提交的改动会丢掉。": "Kembalikan {f} ke kondisi commit terakhir? Perubahan yang belum di-commit pada file ini akan hilang.",
   "已撤销": "Diurungkan",
   "请看一下 {root} 里这些文件的改动，写一句简洁的提交说明，然后只提交它们：{files}": "Silakan lihat perubahan pada file berikut di {root}, tulis pesan commit singkat, lalu commit hanya file tersebut: {files}",
-  "（全部改动）": "(semua perubahan)",
   "写一句提交说明": "Tulis pesan commit",
   "已提交": "Sudah di-commit",
   "第一次提交要先告诉 git 你的名字和邮箱（写进提交记录，存在本机）。": "Sebelum commit pertama, beri tahu git nama dan email Anda (masuk ke catatan commit dan disimpan di perangkat ini).",
@@ -2463,4 +2462,10 @@ window.I18N_DICT["id"] = {
   "本周已用 · 官方账户": "Terpakai minggu ini · Akun resmi",
   "本周已用 {p}%": "Terpakai minggu ini {p}%",
   "刷新中…": "Memuat ulang…",
+  // ── Review Wave 3C 补齐 ──
+  "界面已更新，保存或离开项目指令后将自动刷新": "Antarmuka diperbarui; akan dimuat ulang otomatis setelah Anda menyimpan atau keluar dari instruksi proyek",
+  "上一条发送未确认，这条先没发，请重试": "Pesan sebelumnya belum terkonfirmasi, sehingga pesan ini belum dikirim. Silakan coba lagi",
+  "5 小时已用 · {group}": "Terpakai 5 jam · {group}",
+  "5 小时已用 · 官方账户": "Terpakai 5 jam · Akun resmi",
+  "5 小时已用 {p}%": "Terpakai 5 jam {p}%",
 };

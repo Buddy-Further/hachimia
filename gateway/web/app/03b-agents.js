@@ -200,17 +200,31 @@
       if (!rec) {
         const r = document.createElement("div");
         r.dataset.id = a.id;
-        r.innerHTML = `<div class="agr-1"><span class="agr-dot"></span><span class="agr-n"></span><span class="agr-c"></span></div>`;
-        const row1 = r.firstChild;
+        const row1 = document.createElement("div");
+        row1.className = "agr-1";
+        const dot = document.createElement("span");
+        dot.className = "agr-dot";
+        const nameEl = document.createElement("span");
+        nameEl.className = "agr-n";
+        const metaEl = document.createElement("span");
+        metaEl.className = "agr-c";
+        row1.appendChild(dot);
+        row1.appendChild(nameEl);
+        row1.appendChild(metaEl);
+        r.appendChild(row1);
         rec = {
-          el: r, nameEl: row1.children[1], metaEl: row1.children[2],
+          el: r, nameEl, metaEl,
           row2: null, msgEl: null, linksKey: "", status: "", depth: -1,
         };
         rowNodes.set(a.id, rec);
       }
       const depth = Math.min(4, (a.depth || 1) - 1);
       if (rec.status !== a.status) { rec.el.className = "agr " + a.status; rec.status = a.status; }
-      if (rec.depth !== depth) { rec.el.style.setProperty("--d", String(depth)); rec.depth = depth; }
+      if (rec.depth !== depth) {
+        if (rec.el.style && typeof rec.el.style.setProperty === "function") rec.el.style.setProperty("--d", String(depth));
+        else if (rec.el.style) rec.el.style["--d"] = String(depth);
+        rec.depth = depth;
+      }
       if (rec.nameEl.textContent !== a.name) rec.nameEl.textContent = a.name;
       const dur = a.endAt ? fmtDur(a.endAt - (a.runAt || a.at)) : a.status === "running" ? fmtDur(now - (a.runAt || a.at)) : "";
       const meta = [a.steps ? t("{n} 步", { n: a.steps }) : "", dur].filter(Boolean).join(" · ");
@@ -271,9 +285,9 @@
         keepIds.add(a.id);
         const rec = syncRow(a, now);
         if (rec.el !== cursor) rows.insertBefore(rec.el, cursor);
-        else cursor = cursor.nextSibling;
+        else cursor = cursor.nextSibling || cursor.nextElementSibling || null;
       }
-      while (cursor) { const nx = cursor.nextSibling; cursor.remove(); cursor = nx; }
+      while (cursor) { const nx = cursor.nextSibling || cursor.nextElementSibling || null; cursor.remove(); cursor = nx; }
       for (const id of [...rowNodes.keys()]) if (!keepIds.has(id)) rowNodes.delete(id);
       // 有在跑的：每秒直接更新缓存节点文本，不再重建整张卡或全树查询
       clearTimeout(card.tick);

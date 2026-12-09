@@ -654,7 +654,6 @@ window.I18N_DICT.en = {
   "把 {f} 改回上次提交时的样子？这个文件没提交的改动会丢掉。": "Restore {f} to the last commit? Its uncommitted changes will be lost.",
   "已撤销": "Undone",
   "请看一下 {root} 里这些文件的改动，写一句简洁的提交说明，然后只提交它们：{files}": "Please look at the changes to these files in {root}, write a concise commit message, and commit only them: {files}",
-  "（全部改动）": "(all changes)",
   "写一句提交说明": "Write a commit message",
   "已提交": "Committed",
   "第一次提交要先告诉 git 你的名字和邮箱（写进提交记录，存在本机）。": "Before your first commit, tell git your name and email (they go into the commit record and are stored on this device).",
@@ -2513,4 +2512,10 @@ window.I18N_DICT.en = {
   "本周已用 · 官方账户": "Weekly used · Official account",
   "本周已用 {p}%": "Weekly used {p}%",
   "刷新中…": "Refreshing…",
+  // ── Review Wave 3C 补齐 ──
+  "界面已更新，保存或离开项目指令后将自动刷新": "UI updated; it will reload automatically after you save or leave project instructions",
+  "上一条发送未确认，这条先没发，请重试": "The previous message was not confirmed, so this one was not sent. Please retry",
+  "5 小时已用 · {group}": "5h used · {group}",
+  "5 小时已用 · 官方账户": "5h used · Official account",
+  "5 小时已用 {p}%": "5h used {p}%",
 };

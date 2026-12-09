@@ -104,6 +104,7 @@
     while (o) { const nx = o.nextSibling; o.remove(); o = nx; }
   }
   /** 末尾是不是停在没收尾的代码块里（判据同 safeSplit / renderMdLines） */
+  function fenceOpen(s) { return fenceOpenState(s).open; }
   function fenceOpenState(s) {
     const scan = /^[ \t]*```[^\n]*$|^[ \t]*(\$\$|\\\[|\\\])[ \t]*$/gm;
     let open = null, openEnd = -1, m;
@@ -121,7 +122,6 @@
     }
     return { open: open === "code", bodyReady: open === "code" && openEnd >= 0 && openEnd < s.length && s[openEnd] === "\n" };
   }
-  function fenceOpen(s) { return fenceOpenState(s).open; }
   // ── 正在长的代码块原地更新（v0.2.9）────────────────────────────────
   // 以前代码块每多一个字，整个 .code-wrap（语言标签、行号、上百个高亮 span、复制键）就被拔掉重建：
   // 样式重算、排版和高亮 innerHTML 每 33ms 整块来一遍，代码块流式单 tick 比纯文本贵一倍。现在同一块原地改：
@@ -279,9 +279,9 @@
     if (tryAppendOpenCode(tail, src)) return;
     const tpl = document.createElement("template");
     tpl.innerHTML = renderMd(src);
-    const openSt = fenceOpenState(src);
-    syncKids(tail, tpl.content, 0, openSt.open);
-    quickEnhance(tail, openSt.open);
+    const openSt = fenceOpenState(src), open = openSt.open;
+    syncKids(tail, tpl.content, 0, open);
+    quickEnhance(tail, open);
     tail._liveBody = openSt.bodyReady && !!(tail.lastElementChild && tail.lastElementChild._live);
     tail._liveSrc = tail._liveBody ? src : "";
   }

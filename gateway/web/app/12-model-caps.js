@@ -619,40 +619,23 @@
     // MIG-3：ACP 下没有“按 200k 算”的兜底——窗口未知且没设线时没有默认压缩线，别拿 Claude 口径误导。
     box.classList.remove("hidden");
     if (unknown) {
-      $("ac-range").parentNode.classList.add("hidden");
-      box.querySelector(".ac-scale").classList.add("hidden");
-      $("ac-manual").classList.remove("hidden");
-      const num = $("ac-num");
-      if (acForce || document.activeElement !== num) num.value = acSet ? String(acSet) : "";
+      $("ac-range").parentNode.classList.add("hidden"); box.querySelector(".ac-scale").classList.add("hidden"); $("ac-manual").classList.remove("hidden");
+      const num = $("ac-num"); if (acForce || document.activeElement !== num) num.value = acSet ? String(acSet) : "";
       acForce = false;
-      $("ac-val").textContent = acSet
-        ? t("已设 {line}（模型窗口未知，按你设的生效）", { line: fmtTok(acSet) })
-        : t("未填（ACP 下无默认压缩线）");
-      $("ac-auto").classList.toggle("hidden", !acSet);
-      return;
+      $("ac-val").textContent = acSet ? t("已设 {line}（模型窗口未知，按你设的生效）", { line: fmtTok(acSet) }) : t("未填（ACP 下无默认压缩线）");
+      $("ac-auto").classList.toggle("hidden", !acSet); return;
     }
-    $("ac-range").parentNode.classList.remove("hidden");
-    box.querySelector(".ac-scale").classList.remove("hidden");
-    $("ac-manual").classList.add("hidden");
-    const rg = $("ac-range");
-    if (acForce || document.activeElement !== rg) rg.value = acSet ? acPos(acSet) : acDef ? acPos(acDef) : 100;
-    acForce = false;
-    $("ac-min").textContent = fmtTok(AC_MIN); $("ac-max").textContent = fmtTok(acCap());
-    acShow(acSet);
+    $("ac-range").parentNode.classList.remove("hidden"); box.querySelector(".ac-scale").classList.remove("hidden"); $("ac-manual").classList.add("hidden");
+    const rg = $("ac-range"); if (acForce || document.activeElement !== rg) rg.value = acSet ? acPos(acSet) : acDef ? acPos(acDef) : 100;
+    acForce = false; $("ac-min").textContent = fmtTok(AC_MIN); $("ac-max").textContent = fmtTok(acCap()); acShow(acSet);
   }
   /** 滑块和两个数字框共用同一套保存规则：空 / 0 / 乱填 = 交给 Antigravity；Antigravity 只认 100k–1M */
   function acSaveFrom(el) {
     const raw = el.value.trim();
     let n = raw ? Math.round(Number(raw)) : null;
     if (n == null || !Number.isFinite(n) || n <= 0) n = null;   // 空 / 0 / 乱填 = 交给 Antigravity
-    else if (n < AC_MIN) {
-      // 更小的它按 100k 处理：界面别让人设成 20k，免得上下文条按 20k 显示满格（195-O.2）
-      n = AC_MIN;
-      toast(t("压缩线最小 100k，已按 100k 存"));
-    } else if (n > AC_MAX) {
-      n = AC_MAX;
-      toast(t("压缩线最大 1M，已按 1M 存"));
-    }
+    else if (n < AC_MIN) { n = AC_MIN; toast(t("压缩线最小 100k，已按 100k 存")); }   // 更小的按 100k 处理（195-O.2）
+    else if (n > AC_MAX) { n = AC_MAX; toast(t("压缩线最大 1M，已按 1M 存")); }
     el.value = n == null ? "" : String(n);
     saveSettings({ autoCompactWindow: n }).then(() => { acForce = true; return loadModels(); });
   }

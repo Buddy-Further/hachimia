@@ -265,7 +265,7 @@ test("7A-10/11/13/14：开放围栏增量追加、TOOL_VERB null 原型、timeli
   // 7A-10：fenceOpenState 逻辑
   const fns = {};
   vm.runInNewContext(
-    take(src02a, "  function fenceOpenState(s)", "  // ── 正在长的代码块原地更新") +
+    take(src02a, "  function fenceOpen(s)", "  // ── 正在长的代码块原地更新") +
     "\nglobalThis.fenceOpenState = fenceOpenState; globalThis.fenceOpen = fenceOpen;",
     fns,
   );
