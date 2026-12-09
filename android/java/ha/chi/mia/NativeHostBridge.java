@@ -184,6 +184,14 @@ public final class NativeHostBridge {
             case "ic_share" -> R.drawable.ic_share;
             case "ic_resend" -> R.drawable.ic_resend;
             case "ic_arrow_down" -> R.drawable.ic_arrow_down;
+            case "ic_arrow_up" -> R.drawable.ic_arrow_up;
+            case "ic_file_plus" -> R.drawable.ic_file_plus;
+            case "ic_folder_plus" -> R.drawable.ic_folder_plus;
+            case "ic_git_branch" -> R.drawable.ic_git_branch;
+            case "ic_term_text" -> R.drawable.ic_term_text;
+            case "ic_archive" -> R.drawable.ic_archive;
+            case "ic_media_video" -> R.drawable.ic_media_video;
+            case "ic_media_audio" -> R.drawable.ic_media_audio;
             case "ic_bookmark" -> R.drawable.ic_bookmark;
             case "ic_bookmark_filled" -> R.drawable.ic_bookmark_filled;
             case "ic_select" -> R.drawable.ic_select;

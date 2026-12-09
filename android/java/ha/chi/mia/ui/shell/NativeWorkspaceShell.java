@@ -137,6 +137,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
             entryRef[0] = settings;
             drawerView.setAccountActions(settings.actions());
             controller.setSurfaceHooks(surfaces::openCenterPage, surfaces::closeCenterPage, this::revealFiles, uiSync::saveNavPins, surfaces::updateLiveSnapshot);
+            tools.setPickSystemFileAction(controller::onPickFiles);
         } else { uiSync = null; surfaces = null; settings = null; }
         drawerView.setChromeActions(this::toggleDrawer, () -> {
             if (surfaces != null) surfaces.openSettings("general", false, false); else chatView.openThemeDialog();

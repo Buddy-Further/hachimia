@@ -127,6 +127,16 @@ final class WorkspaceFileDialogs {
         ThemeDialogHelper.showZeroAnim(dlg);
     }
 
+    static void showBatchDeleteConfirm(Context ctx, NativeTheme theme, int count, Runnable onConfirm) {
+        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
+            .setTitle(NativeTheme.t("确认删除"))
+            .setMessage(NativeTheme.f("将永久删除选中的 {0} 项，无法恢复。", count))
+            .setNegativeButton(NativeTheme.t("取消"), null)
+            .setPositiveButton(NativeTheme.t("删除"), (d, w) -> onConfirm.run())
+            .create();
+        ThemeDialogHelper.showZeroAnim(dlg);
+    }
+
     static PopupWindow showToolsMenu(
         Context ctx, NativeTheme theme, View anchor, int maxWidthPx, boolean showHidden, ToolsMenuActions actions
     ) {

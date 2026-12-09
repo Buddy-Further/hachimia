@@ -39,6 +39,7 @@ final class NativeWorkspaceTools {
     };
     private ToolPanel current;
     private NativeTheme theme;
+    private Runnable pickSystemFileAction;
     private boolean disposed;
 
     NativeWorkspaceTools(Activity act, NativeTheme theme, WorkspaceColumns columns, WorkspaceFilesController files,
@@ -72,8 +73,11 @@ final class NativeWorkspaceTools {
                 try { draft().accept("@" + path); } catch (IllegalStateException ignored) { /* draft() already toasted */ }
             }
             @Override public void openTerminal(String dir) { if (!disposed && openTerminal != null) openTerminal.accept(dir); }
+            @Override public void pickSystemFile() { if (!disposed && pickSystemFileAction != null) pickSystemFileAction.run(); }
         });
     }
+
+    void setPickSystemFileAction(Runnable action) { pickSystemFileAction = action; }
 
     ToolPanel current() { return current; }
     void applyTheme(NativeTheme next) { theme = next; if (current != null) current.applyTheme(next); }

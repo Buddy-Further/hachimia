@@ -3,14 +3,20 @@
   'use strict';
   const screen = document.getElementById('screen');
   const keys = document.getElementById('keys');
+  const textview = document.getElementById('textview');
+  const tvHint = document.getElementById('tv-hint');
+  const tvCopy = document.getElementById('tv-copy');
+  const tvClose = document.getElementById('tv-close');
+  const tvPre = document.getElementById('tv-pre');
   const state = {
-    port: null, current: null, surfaces: new Map(), fontSize: 14,
-    ctrl: false, alt: false,
+    port: null, current: null, surfaces: new Map(), fontSize: 13,
+    ctrl: false, alt: false, tvCut: false,
     text: {}, theme: {}, fitTimer: 0,
   };
   const RETAINED = 8;
   const INPUT_LIMIT = 64 * 1024;
   const encoder = new TextEncoder();
+  const CLIP_SVG = '<svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/></svg>';
 
   function post(type, fields = {}) {
     if (state.port) state.port.postMessage(JSON.stringify({ type, generation: state.current?.generation, ...fields }));
@@ -28,7 +34,52 @@
       connected: false, frame: null };
     setWritable(state.current.writable);
     scheduleFit();
+    if (state.current.writable) {
+      requestAnimationFrame(() => { if (state.current?.surface === surface) surface.xt.focus(); });
+    }
     post(surface.ended ? 'exit' : 'subscribe');
+  }
+
+  function attachScrubber(surface) {
+    const bar = document.createElement('div');
+    bar.className = 'term-sb none';
+    bar.innerHTML = '<i></i>';
+    const th = bar.firstChild;
+    surface.node.append(bar);
+    let H = 0, h = 0, top = 0, drag = null, raf = 0;
+    const span = () => { const b = surface.xt.buffer.active; return { max: Math.max(0, b.length - surface.xt.rows), y: b.viewportY, len: b.length }; };
+    const place = t => { top = t; th.style.transform = `translateY(${t}px)`; };
+    const paint = measure => {
+      if (measure || !H) H = surface.node.clientHeight;
+      const { max, y, len } = span();
+      bar.classList.toggle('none', max <= 0 || !H);
+      if (max <= 0 || !H) return;
+      const nh = Math.max(44, Math.round(H * surface.xt.rows / len));
+      if (nh !== h) { h = nh; th.style.height = h + 'px'; }
+      if (!drag) place(Math.round((H - h) * y / max));
+    };
+    surface.sbPaint = measure => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; paint(measure); }); };
+    surface.xt.onScroll(() => surface.sbPaint());
+    surface.xt.onWriteParsed(() => surface.sbPaint());
+    const move = e => {
+      if (!drag) return;
+      const room = H - h, t = Math.min(room, Math.max(0, e.clientY - drag.y0 - drag.off));
+      place(t);
+      surface.xt.scrollToLine(Math.round(span().max * (room > 0 ? t / room : 0)));
+    };
+    bar.addEventListener('pointerdown', e => {
+      if (bar.classList.contains('none')) return;
+      e.preventDefault(); e.stopPropagation();
+      try { bar.setPointerCapture(e.pointerId); } catch {}
+      paint(true);
+      const y0 = bar.getBoundingClientRect().top, at = e.clientY - y0;
+      drag = { y0, off: at >= top && at <= top + h ? at - top : h / 2 };
+      bar.classList.add('drag');
+      move(e);
+    });
+    bar.addEventListener('pointermove', move);
+    const done = () => { if (!drag) return; drag = null; bar.classList.remove('drag'); paint(); };
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) bar.addEventListener(ev, done);
   }
 
   function surfaceFor(id) {
@@ -44,14 +95,16 @@
     screen.append(node);
     const xt = new Terminal({
       fontSize: state.fontSize,
-      fontFamily: 'ui-monospace, "Droid Sans Mono", "Noto Sans Mono", monospace',
-      theme: state.theme, scrollback: 5000, cursorBlink: false, allowProposedApi: false, disableStdin: true,
+      fontFamily: "'CC Mono', ui-monospace, 'Droid Sans Mono', 'Noto Sans Mono CJK SC', monospace",
+      theme: state.theme, scrollback: 5000, cursorBlink: true, allowProposedApi: false, disableStdin: true,
+      macOptionIsMeta: true, convertEol: false,
       linkHandler: { activate: () => {}, allowNonHttpProtocols: false },
     });
     const fit = new FitAddon.FitAddon();
     xt.loadAddon(fit);
     xt.open(node);
-    surface = { id, node, xt, fit, seen: undefined, ended: false, pending: '', timer: 0 };
+    surface = { id, node, xt, fit, seen: undefined, ended: false, pending: '', timer: 0, sbPaint: () => {} };
+    attachScrubber(surface);
     state.surfaces.set(id, surface);
     xt.onData(data => {
       const binding = state.current;
@@ -83,6 +136,8 @@
     clearTimeout(state.fitTimer);
     state.fitTimer = 0;
     keys.hidden = true;
+    textview.hidden = true;
+    tkStop();
     resetModifiers();
     if (!binding) return;
     binding.surface.xt.blur();
@@ -108,7 +163,6 @@
   function receiveFrame(binding, message) {
     const { serial, event, json, more } = message;
     const ack = accepted => post('frameAck', { generation: binding.generation, serial, accepted });
-    // Native visibility owns this subscription. Chromium can still report hidden on the first frame after resume.
     if (state.current !== binding || binding.surface.ended || !Number.isSafeInteger(serial)
         || !['replay', 'o', 'exit'].includes(event) || typeof json !== 'string') { ack(false); return; }
     const frame = binding.frame ||= { event, size: 0, chunks: [] };
@@ -154,8 +208,6 @@
       else done();
     } else {
       const lost = typeof seen === 'number' ? total > seen : total > data.length;
-      // An old gateway without offsets needs a full replay rather than appending a guessed suffix.
-      // With offsets on both sides, keep the scrollback while resetting stale screen modes after a gap.
       const fresh = seen === undefined || total === undefined;
       const reset = fresh ? '\x18\x1bc' : `\x18\x1b[?1049l\x1b[?1047l\x1b[?47l\x1b[!p\x1b[0m\x1b[r\x1b[${surface.xt.rows};1H`;
       surface.xt.write(reset + (fresh ? '' : '\r\n'.repeat(surface.xt.rows))
@@ -198,7 +250,6 @@
   }
 
   function cleanPaste(text) {
-    // One linear stack pass removes nested bracketed paste delimiters, including C1 CSI.
     const out = [];
     for (const ch of text) {
       out.push(ch);
@@ -227,11 +278,11 @@
       const size = fit.proposeDimensions();
       if (!size || !Number.isFinite(size.cols) || !Number.isFinite(size.rows)) return;
       const cols = Math.min(500, size.cols), rows = Math.min(300, size.rows);
-      // Do not repeatedly resize in response to the native warning taking up the very rows we need.
       if (cols < 20 || rows < 5) return;
       if (!binding.fitted || cols !== xt.cols || rows !== xt.rows) {
         binding.fitted = true;
         xt.resize(cols, rows);
+        binding.surface.sbPaint(true);
       }
       const key = `${cols}x${rows}`;
       if (!binding.connected || !binding.writable || binding.sentSize === key) return;
@@ -241,28 +292,44 @@
   }
 
   const buttons = [
-    ['Esc', '\x1b'], ['Tab', '\t'], ['Ctrl', 'ctrl'], ['Alt', 'alt'],
-    ['←', '\x1b[D'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['→', '\x1b[C'],
-    ['↵', '\r'], ['⌫', '\x7f'], ['Del', '\x1b[3~'], ['Home', '\x1b[H'], ['End', '\x1b[F'],
-    ['PgUp', '\x1b[5~'], ['PgDn', '\x1b[6~'], ['|', '|'], ['~', '~'], ['/', '/'], ['-', '-'],
-    ['', 'paste'], ['', 'copy'], ['A−', 'smaller'], ['A+', 'larger'],
+    ['Esc', '\x1b'], ['Tab', '\t'], ['⌫', '\x7f'], ['Del', '\x1b[3~'], ['Ctrl', 'ctrl'], ['Alt', 'alt'],
+    ['←', '\x1b[D'], ['↓', '\x1b[B'], ['↑', '\x1b[A'], ['→', '\x1b[C'],
+    ['Home', '\x1b[H'], ['End', '\x1b[F'], ['PgUp', '\x1b[5~'], ['PgDn', '\x1b[6~'],
+    ['|', '|'], ['~', '~'], ['/', '/'], ['-', '-'],
+    ['clip', 'paste'], ['A−', 'smaller'], ['A+', 'larger'],
   ];
+  const REPEAT_KEYS = new Set(['\x7f', '\x1b[3~', '\x1b[D', '\x1b[B', '\x1b[A', '\x1b[C']);
+  let tkHold = null;
+  function tkStop() { if (tkHold) { clearTimeout(tkHold.t); clearInterval(tkHold.iv); tkHold = null; } }
+
   const controlButtons = new Map();
   for (const [label, key] of buttons) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = label;
-    button.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') e.preventDefault(); });
+    if (label === 'clip') button.innerHTML = CLIP_SVG;
+    else button.textContent = label;
+    button.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      tkStop();
+      if (!REPEAT_KEYS.has(key)) return;
+      const h = tkHold = { fired: false, iv: 0 };
+      h.t = setTimeout(() => { h.fired = true; h.iv = setInterval(() => press(key), 60); press(key); }, 400);
+    });
     button.addEventListener('mousedown', e => e.preventDefault());
-    button.addEventListener('click', e => { if (e.isTrusted) press(key); });
+    button.addEventListener('click', e => {
+      if (e.isTrusted && tkHold && tkHold.fired) { tkStop(); return; }
+      if (e.isTrusted) press(key);
+    });
     keys.append(button);
     controlButtons.set(key, button);
   }
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) keys.addEventListener(ev, tkStop);
+  keys.addEventListener('contextmenu', e => e.preventDefault());
 
   function setWritable(writable) {
     state.current.surface.xt.options.disableStdin = !writable;
     for (const [key, button] of controlButtons) {
-      button.hidden = !writable && key !== 'copy' && key !== 'smaller' && key !== 'larger';
+      button.hidden = !writable && key !== 'smaller' && key !== 'larger';
     }
   }
 
@@ -309,47 +376,76 @@
       scheduleFit();
       return;
     }
-    if (key === 'copy') {
-      const selection = xt.getSelection();
-      const text = selection || recentText(xt);
-      if (text) post('copy', { text: text.slice(-12000) });
-      return;
-    }
     if (key === 'paste') { post('paste'); xt.focus(); return; }
     if (xt.modes.applicationCursorKeysMode && /^\x1b\[[ABCDHF]$/.test(key)) key = '\x1bO' + key[2];
     input(binding, modifiers(key));
     xt.focus();
   }
 
-  function recentText(xt) {
+  function dumpBufferText(xt, maxLines) {
     const buffer = xt.buffer.active;
+    state.tvCut = buffer.length > maxLines;
     const lines = [];
-    for (let i = Math.max(0, buffer.length - 250); i < buffer.length; ++i) {
+    for (let i = Math.max(0, buffer.length - maxLines); i < buffer.length; ++i) {
       const line = buffer.getLine(i);
       if (!line) continue;
-      const text = line.translateToString(!buffer.getLine(i + 1)?.isWrapped);
+      const nextWrapped = !!buffer.getLine(i + 1)?.isWrapped;
+      const text = line.translateToString(!nextWrapped);
       if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
       else lines.push(text);
     }
-    return lines.join('\n').trimEnd();
+    while (lines.length && !lines[lines.length - 1]) lines.pop();
+    return lines.join('\n');
   }
+
+  function openTextView() {
+    const binding = state.current;
+    if (!binding) return;
+    tvPre.textContent = dumpBufferText(binding.surface.xt, 3000);
+    textview.hidden = false;
+    tvPre.scrollTop = tvPre.scrollHeight;
+  }
+
+  tvCopy.addEventListener('click', () => {
+    const sel = String(getSelection() || '');
+    const text = sel || tvPre.textContent || '';
+    if (text) post('copy', { text: text.slice(-12000), selected: !!sel, cut: !sel && state.tvCut });
+  });
+  tvClose.addEventListener('click', () => { textview.hidden = true; });
 
   function applyTheme(message) {
     const root = document.documentElement.style;
-    root.setProperty('--panel', message.bg);
+    root.setProperty('--bg', message.bg || message.codeBg);
+    root.setProperty('--code-bg', message.codeBg || message.bg);
+    root.setProperty('--bg2', message.bg2 || message.bg);
+    root.setProperty('--bg4', message.bg4 || message.bg2 || message.bg);
+    root.setProperty('--border', message.border || 'rgba(128,128,128,.22)');
     root.setProperty('--foreground', message.fg);
     root.setProperty('--accent', message.accent);
+    root.setProperty('--on-accent', message.onAccent || '#ffffff');
     root.setProperty('--muted', message.muted);
+    root.setProperty('--radius', (message.radius ?? 9) + 'px');
+    root.setProperty('--btn-radius', (message.btnRadius ?? 7) + 'px');
     root.colorScheme = message.dark ? 'dark' : 'light';
     state.text = message;
-    state.theme = { background: message.bg, foreground: message.fg, cursor: message.accent };
+    state.theme = {
+      background: message.codeBg || message.bg,
+      foreground: message.fg,
+      cursor: message.accent,
+      cursorAccent: message.codeBg || message.bg,
+      selectionBackground: message.dark ? 'rgba(217,119,87,.35)' : 'rgba(201,100,66,.25)',
+    };
     if (!message.dark) Object.assign(state.theme, {
       black: '#24292f', red: '#cf222e', green: '#116329', yellow: '#7d4e00', blue: '#0550ae', magenta: '#8250df', cyan: '#1b7c83', white: '#6e7781',
       brightBlack: '#57606a', brightRed: '#a40e26', brightGreen: '#1a7f37', brightYellow: '#633c01',
-      brightBlue: '#0969da', brightMagenta: '#8250df', brightCyan: '#1b7c83', brightWhite: '#6e7781',
+      brightBlue: '#0969da', brightMagenta: '#a475f9', brightCyan: '#3192aa', brightWhite: '#8c959f',
     });
     for (const surface of state.surfaces.values()) surface.xt.options.theme = state.theme;
-    for (const key of ['copy', 'paste']) controlButtons.get(key).textContent = message[key];
+    tvHint.textContent = message.selectHint || '';
+    tvCopy.textContent = message.copy || '';
+    tvClose.textContent = message.close || '';
+    const pasteBtn = controlButtons.get('paste');
+    if (pasteBtn) pasteBtn.setAttribute('aria-label', message.paste || '');
   }
 
   function message(event) {
@@ -365,6 +461,7 @@
       case 'waiting': if (binding) waiting(binding); break;
       case 'unavailable': if (binding) end(binding); break;
       case 'paste': if (binding?.writable) paste(binding, data.text); break;
+      case 'openTextView': openTextView(); break;
     }
   }
 

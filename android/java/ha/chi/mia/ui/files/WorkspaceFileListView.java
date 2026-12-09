@@ -1,12 +1,12 @@
 package ha.chi.mia.ui.files;
 
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.Paint;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -18,31 +18,35 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.ListAdapter;
 import androidx.recyclerview.widget.RecyclerView;
 
+import ha.chi.mia.ui.model.WorkspaceFiles;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.ThemeTokens;
 
 import java.util.List;
 import java.util.function.Consumer;
 
-/** 一行对应一个节点，目录展开和主题更新都保持可见项复用。 */
+/** 1:1 对齐主力 .fs-item 卡片式文件列表（144Hz RecyclerView + DiffUtil，支持单选高亮与多选复选框）。 */
 final class WorkspaceFileListView extends RecyclerView {
+    record RowItem(WorkspaceFileTree.Row row, boolean selected, boolean multiMode, boolean picked) {}
+
     private final Rows rows;
     private boolean pendingTop;
 
     WorkspaceFileListView(Context context, NativeTheme theme, Consumer<WorkspaceFileTree.Row> onRow,
-                 Consumer<WorkspaceFileTree.Row> onFolder) {
+                          Consumer<WorkspaceFileTree.Row> onLongPress) {
         super(context);
-        rows = new Rows(theme, onRow, onFolder);
+        rows = new Rows(theme, onRow, onLongPress);
         setLayoutManager(new LinearLayoutManager(context));
         setAdapter(rows);
         setItemAnimator(null);
         setHasFixedSize(true);
         setVerticalScrollBarEnabled(true);
         setClipToPadding(false);
-        setPadding(0, theme.dp(2), 0, theme.dp(10));
+        setPadding(theme.dp(10), theme.dp(2), theme.dp(10), theme.dp(8));
     }
 
-    void submit(List<WorkspaceFileTree.Row> items) {
+    void submit(List<RowItem> items) {
         rows.submitList(items, () -> { if (pendingTop) { pendingTop = false; scrollToPosition(0); } });
     }
 
@@ -51,26 +55,27 @@ final class WorkspaceFileListView extends RecyclerView {
     void applyTheme(NativeTheme theme) {
         if (rows.theme == theme) return;
         rows.theme = theme;
+        setPadding(theme.dp(10), theme.dp(2), theme.dp(10), theme.dp(8));
         if (rows.getItemCount() > 0) rows.notifyItemRangeChanged(0, rows.getItemCount(), "theme");
     }
 
-    private static final class Rows extends ListAdapter<WorkspaceFileTree.Row, NodeHolder> {
-        private static final DiffUtil.ItemCallback<WorkspaceFileTree.Row> DIFF = new DiffUtil.ItemCallback<>() {
-            @Override public boolean areItemsTheSame(@NonNull WorkspaceFileTree.Row a, @NonNull WorkspaceFileTree.Row b) {
-                return a.path().equals(b.path());
+    private static final class Rows extends ListAdapter<RowItem, NodeHolder> {
+        private static final DiffUtil.ItemCallback<RowItem> DIFF = new DiffUtil.ItemCallback<>() {
+            @Override public boolean areItemsTheSame(@NonNull RowItem a, @NonNull RowItem b) {
+                return a.row().path().equals(b.row().path());
             }
-            @Override public boolean areContentsTheSame(@NonNull WorkspaceFileTree.Row a, @NonNull WorkspaceFileTree.Row b) {
+            @Override public boolean areContentsTheSame(@NonNull RowItem a, @NonNull RowItem b) {
                 return a.equals(b);
             }
         };
-        private final Consumer<WorkspaceFileTree.Row> onRow, onFolder;
+        private final Consumer<WorkspaceFileTree.Row> onRow, onLongPress;
         NativeTheme theme;
 
-        Rows(NativeTheme theme, Consumer<WorkspaceFileTree.Row> onRow, Consumer<WorkspaceFileTree.Row> onFolder) {
+        Rows(NativeTheme theme, Consumer<WorkspaceFileTree.Row> onRow, Consumer<WorkspaceFileTree.Row> onLongPress) {
             super(DIFF);
             this.theme = theme;
             this.onRow = onRow;
-            this.onFolder = onFolder;
+            this.onLongPress = onLongPress;
         }
 
         @NonNull @Override public NodeHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -78,12 +83,12 @@ final class WorkspaceFileListView extends RecyclerView {
             NodeHolder holder = new NodeHolder(v);
             v.setOnClickListener(view -> {
                 int i = holder.getBindingAdapterPosition();
-                if (i != NO_POSITION) onRow.accept(getItem(i));
+                if (i != NO_POSITION) onRow.accept(getItem(i).row());
             });
             v.setOnLongClickListener(view -> {
                 int i = holder.getBindingAdapterPosition();
                 if (i == NO_POSITION) return false;
-                onFolder.accept(getItem(i));
+                onLongPress.accept(getItem(i).row());
                 return true;
             });
             return holder;
@@ -100,37 +105,48 @@ final class WorkspaceFileListView extends RecyclerView {
     }
 
     private static final class NodeView extends LinearLayout {
-        private final View marker;
+        private final TextView checkMark;
         private final ImageView icon;
-        private final TextView name, state;
-        private final Paint guide = new Paint();
+        private final TextView name, meta;
+        private final GradientDrawable cardFill = new GradientDrawable();
+        private final GradientDrawable cardMask = new GradientDrawable();
+        private final GradientDrawable chkBg = new GradientDrawable();
         private NativeTheme theme;
-        private int depth, step, inset;
 
         NodeView(Context ctx, NativeTheme theme) {
             super(ctx);
+            setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
             setMinimumHeight(theme.dp(42));
             setFocusable(true);
-            setWillNotDraw(false);
-            setLayoutParams(new RecyclerView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-            marker = new ImageView(ctx);
-            marker.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            addView(marker, new LayoutParams(theme.dp(12), theme.dp(12)));
+            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = theme.dp(6);
+            setLayoutParams(lp);
+            setPaddingRelative(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+
+            checkMark = new TextView(ctx);
+            checkMark.setGravity(Gravity.CENTER);
+            checkMark.setIncludeFontPadding(false);
+            checkMark.setBackground(chkBg);
+            checkMark.setVisibility(GONE);
+            LayoutParams clp = new LayoutParams(theme.dp(18), theme.dp(18));
+            clp.setMarginEnd(theme.dp(9));
+            addView(checkMark, clp);
+
             icon = new ImageView(ctx);
             icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            LayoutParams iconParams = new LayoutParams(theme.dp(17), theme.dp(17));
-            iconParams.setMarginStart(theme.dp(4));
-            iconParams.setMarginEnd(theme.dp(8));
-            addView(icon, iconParams);
+            icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            LayoutParams ilp = new LayoutParams(theme.dp(18), theme.dp(18));
+            ilp.setMarginEnd(theme.dp(9));
+            addView(icon, ilp);
+
             name = text(ctx);
             addView(name, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-            state = text(ctx);
-            LayoutParams stateParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-            stateParams.setMarginStart(theme.dp(5));
-            addView(state, stateParams);
-            state.setMaxWidth(theme.dp(104));
-            state.setVisibility(GONE);
+
+            meta = text(ctx);
+            LayoutParams mlp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            mlp.setMarginStart(theme.dp(8));
+            addView(meta, mlp);
         }
 
         private static TextView text(Context ctx) {
@@ -141,47 +157,57 @@ final class WorkspaceFileListView extends RecyclerView {
             return tv;
         }
 
-        void bind(WorkspaceFileTree.Row row, NativeTheme next) {
+        void bind(RowItem item, NativeTheme next) {
+            WorkspaceFileTree.Row row = item.row();
+            WorkspaceFiles.Entry entry = row.entry();
+            boolean active = item.selected() || item.picked();
             if (theme != next) {
                 theme = next;
-                guide.setColor(theme.divider);
-                step = theme.dp(12);
-                inset = theme.dp(10);
-                setBackground(WorkspaceFilesPane.ripple(theme, 8, 0));
+                float r = theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f));
+                cardFill.setCornerRadius(r);
+                cardMask.setColor(0xffffffff);
+                cardMask.setCornerRadius(r);
+                setBackground(new RippleDrawable(ColorStateList.valueOf(ThemeTokens.withAlpha(theme.fg, 18)), cardFill, cardMask));
+                chkBg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(5f)));
+                checkMark.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+                checkMark.setTypeface(theme.uiBoldTypeface);
                 name.setTextColor(theme.fg);
                 name.setTypeface(theme.uiTypeface);
-                name.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13f));
-                state.setTypeface(theme.uiTypeface);
-                state.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
-                ThemeIcons.applyTo((ImageView) marker, "ic_chev_down", theme.fgMuted);
+                name.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13.5f));
+                meta.setTextColor(theme.fgMuted);
+                meta.setTypeface(theme.uiTypeface);
+                meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
             }
-            depth = Math.min(row.depth(), 6);
-            setPaddingRelative(inset + depth * step, theme.dp(3), inset, theme.dp(3));
-            boolean directory = row.entry().directory();
-            marker.setVisibility(directory ? VISIBLE : INVISIBLE);
-            marker.setRotation(row.expanded() ? 0f : getLayoutDirection() == LAYOUT_DIRECTION_RTL ? 90f : -90f);
-            ThemeIcons.applyTo(icon, directory ? "ic_folder" : "ic_file", directory ? theme.accent : theme.fgSub);
-            name.setText(row.entry().name());
-            String status = row.loading() ? NativeTheme.t("加载中…")
-                : row.error().isEmpty() ? "" : NativeTheme.t("重试");
-            state.setText(status);
-            state.setTextColor(row.error().isEmpty() ? theme.fgMuted : theme.errColor);
-            state.setVisibility(status.isEmpty() ? GONE : VISIBLE);
-            setContentDescription(row.error().isEmpty() ? row.entry().name() : row.entry().name() + " · " + row.error());
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
-                setStateDescription(directory ? NativeTheme.t(row.expanded() ? "已展开" : "已收起") : null);
+            cardFill.setColor(active ? theme.tokens.accentSoft : theme.bg);
+            cardFill.setStroke(theme.borderPx(1f), active ? theme.accent : theme.tokens.border);
+
+            checkMark.setVisibility(item.multiMode() ? VISIBLE : GONE);
+            if (item.multiMode()) {
+                checkMark.setText(item.picked() ? "✓" : "");
+                checkMark.setTextColor(theme.tokens.onAccent);
+                chkBg.setColor(item.picked() ? theme.accent : 0);
+                chkBg.setStroke(theme.borderPx(1.5f), item.picked() ? theme.accent : theme.fgMuted);
             }
-            invalidate();
+
+            boolean dir = entry.directory();
+            String glyph = dir ? "ic_folder" : iconForEntry(entry);
+            ThemeIcons.applyTo(icon, glyph, dir ? theme.accent : theme.fgSub);
+            name.setText(dir ? (entry.name() + "/") : entry.name());
+            String sizeText = dir ? "" : WorkspaceFiles.formatSize(entry.size());
+            meta.setText(sizeText);
+            meta.setVisibility(sizeText.isEmpty() ? GONE : VISIBLE);
+            setContentDescription(dir ? (entry.name() + "/") : entry.name());
+            setSelected(active);
         }
 
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-            for (int i = 0; i < depth; i++) {
-                int x = inset + i * step + step / 2;
-                if (rtl) x = getWidth() - x;
-                canvas.drawRect(x, 0, x + 1, getHeight(), guide);
-            }
+        private static String iconForEntry(WorkspaceFiles.Entry e) {
+            if (e.isImage()) return "ic_tool_img";
+            if (e.isArchive()) return "ic_archive";
+            return switch (e.kind()) {
+                case "video" -> "ic_media_video";
+                case "audio" -> "ic_media_audio";
+                default -> "ic_file";
+            };
         }
     }
 }

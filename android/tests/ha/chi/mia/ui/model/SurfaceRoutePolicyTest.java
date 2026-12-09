@@ -177,6 +177,23 @@ public final class SurfaceRoutePolicyTest {
         check("gemini-4-neon".equals(ComposerModels.prettyModelName("gemini-4-neon")),
             "prettyModelName preserves non-claude model IDs");
 
+        // 9. WorkspaceFiles crumbs, root display, size formatting & JSON size parsing
+        var crumbs = WorkspaceFiles.pathSegments("/data/user/0/workspace");
+        check(crumbs.size() == 5 && "/".equals(crumbs.get(0).label()) && "/".equals(crumbs.get(0).path()) && !crumbs.get(0).current(),
+            "root crumb is / and non-current");
+        check("workspace".equals(crumbs.get(4).label()) && "/data/user/0/workspace".equals(crumbs.get(4).path()) && crumbs.get(4).current(),
+            "last crumb is current workspace segment");
+        var rootOnly = WorkspaceFiles.pathSegments("/");
+        check(rootOnly.size() == 1 && rootOnly.get(0).current(), "single root crumb is current");
+        check("~".equals(WorkspaceFiles.displayRoot("/sdcard")), "displayRoot shortens /sdcard");
+        check("~/Download".equals(WorkspaceFiles.displayRoot("/sdcard/Download")), "displayRoot shortens /sdcard/ subpaths");
+        check("/data/work".equals(WorkspaceFiles.displayRoot("/data/work")), "displayRoot preserves non-sdcard paths");
+        check("512 B".equals(WorkspaceFiles.formatSize(512)), "formatSize bytes");
+        check("2.5 KB".equals(WorkspaceFiles.formatSize(2560)), "formatSize KB");
+        check("1.5 MB".equals(WorkspaceFiles.formatSize(1572864)), "formatSize MB");
+        var parsedDir = WorkspaceFiles.parseDirectory("{\"path\":\"/w\",\"parent\":\"/\",\"entries\":[{\"name\":\"a.md\",\"dir\":false,\"kind\":\"text\",\"size\":2048}]}");
+        check(parsedDir.entries().get(0).size() == 2048L, "parseDirectory parses entry size");
+
         System.out.println("PASS SurfaceRoutePolicyTest (" + passed + " assertions)");
     }
 }

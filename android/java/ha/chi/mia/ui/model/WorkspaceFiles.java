@@ -15,7 +15,8 @@ public final class WorkspaceFiles {
     public static final int MAX_PREVIEW_CHARS = 48_000;
     private static final int MAX_ENTRIES = 1000;
 
-    public record Entry(String name, boolean directory, String kind) {
+    public record Entry(String name, boolean directory, String kind, long size) {
+        public Entry(String name, boolean directory, String kind) { this(name, directory, kind, 0L); }
         public boolean textCandidate() { return "text".equals(kind) || "other".equals(kind); }
         public boolean isImage() {
             if ("image".equals(kind)) return true;
@@ -30,6 +31,7 @@ public final class WorkspaceFiles {
                 || "7z".equals(ext) || "rar".equals(ext) || "bz2".equals(ext) || "xz".equals(ext);
         }
     }
+    public record Crumb(String label, String path, boolean current) {}
     public record Directory(String path, String parent, List<Entry> entries, List<String> roots, boolean truncated) {
         public Directory { entries = List.copyOf(entries); roots = List.copyOf(roots); }
     }
@@ -68,6 +70,37 @@ public final class WorkspaceFiles {
         return "/".equals(parent) ? parent + entry.name() : requireAbsolute(parent) + "/" + entry.name();
     }
 
+    public static List<Crumb> pathSegments(String path) {
+        if (path == null || path.isEmpty()) return List.of();
+        String[] raw = path.split("/");
+        List<String> parts = new ArrayList<>();
+        for (String seg : raw) if (!seg.isEmpty()) parts.add(seg);
+        List<Crumb> out = new ArrayList<>(parts.size() + 1);
+        out.add(new Crumb("/", "/", parts.isEmpty()));
+        StringBuilder acc = new StringBuilder();
+        for (int i = 0; i < parts.size(); i++) {
+            String seg = parts.get(i);
+            acc.append('/').append(seg);
+            out.add(new Crumb(seg, acc.toString(), i == parts.size() - 1));
+        }
+        return out;
+    }
+
+    public static String displayRoot(String root) {
+        if (root == null) return "";
+        if ("/sdcard".equals(root)) return "~";
+        if (root.startsWith("/sdcard/")) return "~" + root.substring(7);
+        return root;
+    }
+
+    public static String formatSize(long bytes) {
+        if (bytes < 0L) return "";
+        if (bytes < 1024L) return bytes + " B";
+        if (bytes < 1024L * 1024L) return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0);
+        if (bytes < 1024L * 1024L * 1024L) return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
+        return String.format(Locale.ROOT, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0));
+    }
+
     public static Directory parseDirectory(String json) { return parseDirectory(parseObject(json)); }
 
     public static Directory parseDirectory(Map<String, Object> obj) {
@@ -79,7 +112,8 @@ public final class WorkspaceFiles {
             Map<String, Object> row = MiniJson.asObj(rows.get(i));
             String name = MiniJson.str(row, "name", "");
             if (!validName(name)) continue;
-            entries.add(new Entry(name, MiniJson.bool(row, "dir", false), MiniJson.str(row, "kind", "other")));
+            entries.add(new Entry(name, MiniJson.bool(row, "dir", false),
+                MiniJson.str(row, "kind", "other"), Math.max(0L, MiniJson.numLong(row, "size", 0L))));
         }
         List<String> roots = new ArrayList<>();
         for (Object raw : MiniJson.asArr(obj.get("roots"))) {

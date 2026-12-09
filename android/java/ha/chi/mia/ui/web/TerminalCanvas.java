@@ -13,6 +13,7 @@ import ha.chi.mia.ui.net.TerminalGatewayClient.Session;
 import ha.chi.mia.ui.net.TerminalGatewayClient.StreamScope;
 import ha.chi.mia.ui.theme.NativeTheme;
 
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -70,6 +71,7 @@ final class TerminalCanvas {
     }
 
     void dismiss(String id) { post(Map.of("type", "drop", "id", id)); }
+    void openTextView() { if (ready && binding != null) post(Map.of("type", "openTextView")); }
 
     private void release() {
         Binding previous = binding;
@@ -135,18 +137,41 @@ final class TerminalCanvas {
     }
 
     void theme(NativeTheme theme) {
-        web.setToolBackground(theme.codeBg);
+        web.setToolBackground(theme.bg);
         if (!ready) return;
-        post(Map.of("type", "theme", "bg", hex(theme.codeBg), "fg", hex(theme.fg), "accent", hex(theme.accent),
-            "muted", hex(theme.fgSub), "dark", theme.dark, "copy", NativeTheme.t("复制"),
-            "paste", NativeTheme.t("粘贴"), "cut", NativeTheme.t("…（已截断）"),
-            "exited", NativeTheme.t("终端进程已退出")));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("type", "theme");
+        payload.put("bg", hex(theme.bg));
+        payload.put("codeBg", hex(theme.codeBg));
+        payload.put("bg2", hex(theme.tokens.bg2));
+        payload.put("bg4", hex(theme.tokens.bg3));
+        payload.put("border", hexAlpha(theme.tokens.border));
+        payload.put("fg", hex(theme.fg));
+        payload.put("accent", hex(theme.accent));
+        payload.put("onAccent", hex(theme.tokens.onAccent));
+        payload.put("muted", hex(theme.fgSub));
+        payload.put("dark", theme.dark);
+        payload.put("radius", Math.round(theme.tokens.rules.cornerOrZeroDp(9f)));
+        payload.put("btnRadius", Math.round(theme.tokens.rules.cornerOrZeroDp(7f)));
+        payload.put("copy", NativeTheme.t("复制"));
+        payload.put("paste", NativeTheme.t("粘贴"));
+        payload.put("close", NativeTheme.t("关闭"));
+        payload.put("selectHint", NativeTheme.t("长按选择文字"));
+        payload.put("cut", NativeTheme.t("…（已截断）"));
+        payload.put("exited", NativeTheme.t("终端进程已退出"));
+        post(payload);
     }
 
-    void copy(String text) {
+    void copy(String text, boolean selected, boolean cut) {
         if (text.isEmpty() || text.length() > 12000) return;
-        ClipboardManager clipboard = web.getContext().getSystemService(ClipboardManager.class);
-        if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText(NativeTheme.t("终端"), text));
+        Context context = web.getContext();
+        ClipboardManager clipboard = context.getSystemService(ClipboardManager.class);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText(NativeTheme.t("终端"), text));
+            String msg = selected ? NativeTheme.t("已复制选中内容")
+                : cut ? NativeTheme.t("已复制最后 3000 行") : NativeTheme.t("已复制全部");
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show();
+        }
     }
 
     void paste(Binding current) {
@@ -164,6 +189,11 @@ final class TerminalCanvas {
 
     private void post(Map<String, ?> message) { web.postMessage(JsonWriter.stringify(message)); }
     private static String hex(int color) { return String.format(Locale.ROOT, "#%06x", color & 0xffffff); }
+    private static String hexAlpha(int color) {
+        int a = (color >>> 24) & 0xff;
+        if (a == 255) return hex(color);
+        return String.format(Locale.ROOT, "rgba(%d,%d,%d,%.3f)", (color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff, a / 255f);
+    }
     private static ToolWebPane.BundledAsset asset(String name, String mime) {
         return new ToolWebPane.BundledAsset("native-terminal/" + name, mime);
     }

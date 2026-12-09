@@ -15,7 +15,6 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
 import java.io.IOException;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,7 +35,6 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(12), r -> new Thread(r, "native-terminal-requests"));
     private final Map<String, Session> sessions = new LinkedHashMap<>();
-    private final HashSet<String> attached = new HashSet<>();
     private final Runnable onVisibilityChanged;
     private final Runnable loadingTimeout = this::onLoadTimeout;
     private NativeTheme theme;
@@ -51,8 +49,8 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
         this.theme = theme;
         this.onVisibilityChanged = onVisibilityChanged;
         gateway = new TerminalGatewayClient(context);
-        chrome = new TerminalPaneChrome(context, () -> hide(false), () -> hide(true), this::retry,
-            this::create, this::confirmFinish, this::select, this::attachSelected);
+        chrome = new TerminalPaneChrome(context, () -> hide(false), this::retry,
+            this::openTextView, this::create, this::select, this::confirmFinish);
         addView(chrome, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         setClickable(true);
         setVisibility(GONE);
@@ -129,7 +127,7 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
 
     public void applyTheme(NativeTheme next) {
         theme = next;
-        setBackgroundColor(theme.codeBg);
+        setBackgroundColor(theme.bg);
         chrome.applyTheme(theme);
         if (canvas != null) canvas.theme(theme);
     }
@@ -139,7 +137,7 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
     private void mount() {
         canvas = new TerminalCanvas(getContext(), gateway, ui, this);
         chrome.body().addView(canvas.view(), new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        canvas.start(theme.codeBg);
+        canvas.start(theme.bg);
     }
 
     private void unmount() {
@@ -165,6 +163,10 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
         resumeCanvas();
     }
 
+    private void openTextView() {
+        if (inForeground() && readyNow() && !selected.isEmpty()) canvas.openTextView();
+    }
+
     private void refresh(boolean allowCreate) {
         if (!inForeground() || !readyNow() || busy) return;
         refreshOnReturn = false;
@@ -178,8 +180,9 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
                 reconcile(result.sessions());
                 if (!inForeground() || !readyNow()) return;
                 if (generation != visibilityGeneration) { refresh(allowCreate); return; }
+                boolean hasLive = sessions.values().stream().anyMatch(Session::alive);
                 if (!result.available() && sessions.isEmpty()) showProblem("网关没有可用的终端程序");
-                else if (!pendingCwd.isEmpty() || (selected.isEmpty() && allowCreate && !initialized)) create();
+                else if (!pendingCwd.isEmpty() || (!hasLive && allowCreate && !initialized)) create();
                 else { initialized = true; showSelection(); }
             });
         }, "终端连接失败");
@@ -200,7 +203,6 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
         if (canvas != null) for (String id : sessions.keySet()) if (!next.containsKey(id)) canvas.dismiss(id);
         sessions.clear();
         sessions.putAll(next);
-        attached.retainAll(sessions.keySet());
         chooseSelection();
     }
 
@@ -230,7 +232,6 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
                 if (destroyed) return;
                 busy = false;
                 sessions.put(created.id(), created);
-                attached.add(created.id());
                 selected = created.id();
                 trimTabs();
                 completeSelection();
@@ -245,7 +246,6 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
             Session session = iterator.next();
             if (!session.alive() && !session.id().equals(selected)) {
                 iterator.remove();
-                attached.remove(session.id());
                 if (canvas != null) canvas.dismiss(session.id());
             }
         }
@@ -257,17 +257,6 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
         showSelection();
     }
 
-    private void attachSelected() {
-        if (!inForeground() || busy || !canAttach()) return;
-        attached.add(selected);
-        showSelection();
-    }
-
-    private boolean canAttach() {
-        Session session = sessions.get(selected);
-        return session != null && session.alive() && !attached.contains(selected);
-    }
-
     private void completeSelection() {
         if (!inForeground() || !readyNow()) return;
         if (refreshOnReturn) refresh(false);
@@ -277,7 +266,8 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
     private void showSelection() {
         updateControls();
         chrome.status(selected.isEmpty() ? NativeTheme.t("没有打开的终端") : NativeTheme.t("加载中…"), false);
-        if (readyNow()) canvas.show(sessions.get(selected), attached.contains(selected));
+        Session cur = sessions.get(selected);
+        if (readyNow()) canvas.show(cur, cur != null && cur.alive());
     }
 
     @Override public void exited(TerminalCanvas.Binding binding) { markExited(binding.id()); }
@@ -303,7 +293,8 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
             case "resize" -> {
                 if (binding.writable()) resize(binding, MiniJson.numInt(data, "cols", 0), MiniJson.numInt(data, "rows", 0));
             }
-            case "copy" -> canvas.copy(MiniJson.str(data, "text", ""));
+            case "copy" -> canvas.copy(MiniJson.str(data, "text", ""),
+                MiniJson.bool(data, "selected", false), MiniJson.bool(data, "cut", false));
             case "paste" -> { if (binding.writable() && binding.scope().isOpen()) canvas.paste(binding); }
             case "pasteTooLong" -> chrome.toast(NativeTheme.t("终端粘贴内容过长"));
             default -> { /* A tool cannot choose a destination, send HTTP headers or invoke other host capabilities. */ }
@@ -316,12 +307,10 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
         if (session == null || !session.alive() || !binding.scope().isOpen()) { warnInput(); return; }
         try {
             worker.execute(() -> {
-                // Once accepted, keep the input in order for its original PTY even if its view is hidden.
                 try { gateway.send(binding.id(), input); }
                 catch (IOException error) {
                     ui.post(() -> {
                         if (destroyed) return;
-                        // A missing process is final; 409 still has a last replay and exit event to receive.
                         if (error instanceof TerminalGatewayClient.Failure rejected && rejected.status == 404) {
                             if (canvas != null) canvas.unavailable(binding);
                         }
@@ -358,18 +347,18 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
         if (visible) updateControls();
     }
 
-    private void confirmFinish() {
-        if (!visible || busy || selected.isEmpty() || confirm != null) return;
-        Session session = sessions.get(selected);
+    private void confirmFinish(String id) {
+        if (!visible || busy || id == null || id.isEmpty() || confirm != null) return;
+        Session session = sessions.get(id);
         if (session == null) return;
-        // An exited shell can still have detached descendants. The gateway kill route ends those too.
+        if (!session.alive()) { finish(session.id()); return; }
         if (hasFocus()) {
             InputMethodManager ime = getContext().getSystemService(InputMethodManager.class);
             if (ime != null && getWindowToken() != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
         }
         AlertDialog dialog = ThemeDialogHelper.alertBuilder(getContext(), theme)
             .setTitle(NativeTheme.t("结束终端"))
-            .setMessage(NativeTheme.t("结束后，里面正在运行的程序也会停止。仅想返回聊天，请选收起。"))
+            .setMessage(NativeTheme.t("关闭这个终端？里面正在跑的程序会被结束。"))
             .setNegativeButton(NativeTheme.t("取消"), null)
             .setPositiveButton(NativeTheme.t("结束终端"), (d, w) -> finish(session.id())).create();
         confirm = dialog;
@@ -382,8 +371,8 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
     }
 
     private void finish(String id) {
-        if (!visible || busy || !id.equals(selected)) return;
-        if (canvas != null) canvas.show(null, false);
+        if (!visible || busy || !sessions.containsKey(id)) return;
+        if (id.equals(selected) && canvas != null) canvas.show(null, false);
         beginWork();
         submit(() -> {
             try { gateway.finish(id); }
@@ -392,10 +381,11 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
                 if (destroyed) return;
                 busy = false;
                 sessions.remove(id);
-                attached.remove(id);
                 if (canvas != null) canvas.dismiss(id);
+                if (id.equals(selected)) selected = "";
                 chooseSelection();
-                completeSelection();
+                if (selected.isEmpty()) hide(false);
+                else completeSelection();
             });
         }, "结束终端失败");
     }
@@ -433,6 +423,6 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
     }
 
     private void updateControls() {
-        chrome.sessions(List.copyOf(sessions.values()), selected, readyNow() && !busy, canAttach());
+        chrome.sessions(List.copyOf(sessions.values()), selected, readyNow() && !busy);
     }
 }
