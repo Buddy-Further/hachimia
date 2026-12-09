@@ -1,6 +1,7 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -13,6 +14,7 @@ import androidx.recyclerview.widget.SimpleItemAnimator;
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.chat.contract.BlockActionSink;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
+import ha.chi.mia.ui.chat.contract.ImageFetcher;
 import ha.chi.mia.ui.chat.core.ChatAdapter;
 import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
 import ha.chi.mia.ui.model.ChatState;
@@ -31,6 +33,7 @@ import ha.chi.mia.ui.web.MathPreviewDialog;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * P1/P2 纯安卓原生 144Hz 聊天页面视图层（常驻 0 WebView）：
@@ -151,6 +154,14 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     }
     NativeChatController controller() { return controller; }
     NativeImageLoader imageLoader() { return imageLoader; }
+    boolean loadThumb(String path, int reqPx, Consumer<Bitmap> onLoaded) {
+        if (path == null || path.isEmpty() || onLoaded == null) return false;
+        imageLoader.loadImage(path, "", reqPx, reqPx, new ImageFetcher.Callback() {
+            @Override public void onLoaded(Bitmap bitmap) { onLoaded.accept(bitmap); }
+            @Override public void onError(String message) {}
+        });
+        return true;
+    }
     NativeTheme currentTheme() { return theme; }
     View quotaPopoverAnchor() {
         View bar = chrome.contextBarView();

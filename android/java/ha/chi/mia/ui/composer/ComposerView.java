@@ -1,6 +1,7 @@
 package ha.chi.mia.ui.composer;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
@@ -13,6 +14,7 @@ import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * P2 纯安卓原生打字输入区（0 WebView，讯飞/搜狗/外接键盘全原生零断触）：
@@ -89,6 +91,9 @@ public final class ComposerView extends LinearLayout {
             }
             @Override public void onPreviewAttachment(ComposerModels.AttachmentItem att) {
                 if (callbacks != null) callbacks.onPreviewAttachment(att);
+            }
+            @Override public boolean onLoadThumbnail(String path, int reqPx, Consumer<Bitmap> onLoaded) {
+                return callbacks != null && callbacks.onLoadAttachmentThumb(path, reqPx, onLoaded);
             }
             @Override public void onRecoveryChanged(String label, boolean visible) {
                 metaBar.setRecoveryLink(label, visible, () -> attachmentBar.triggerRecovery());

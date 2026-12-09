@@ -3,9 +3,12 @@ package ha.chi.mia.ui.web;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -25,14 +28,15 @@ public abstract class ToolPanel extends LinearLayout {
 
     // Match the web toolbar's compact actions and 20dp icon without shrinking the 44dp close hit area.
     private static final int HEADER_DP = 44;
-    private static final int ACTION_DP = 38;
-    private static final int ICON_DP = 20;
+    private static final int ACTION_DP = 36;
+    private static final int ICON_DP = 19;
     protected final FrameLayout body;
     protected final LinearLayout header;
     protected NativeTheme theme;
     private final TextView title, status;
     private final ImageButton close;
     private final View headerLine;
+    private boolean statusError;
 
     ToolPanel(Context context, NativeTheme theme, String caption, Runnable onClose) {
         super(context);
@@ -60,7 +64,7 @@ public abstract class ToolPanel extends LinearLayout {
         headerLine = new View(context);
         addView(headerLine, new LayoutParams(LayoutParams.MATCH_PARENT, theme.borderPx(1)));
         status = label("");
-        status.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(6));
+        status.setPadding(theme.dp(12), theme.dp(6), theme.dp(12), theme.dp(6));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         addView(status);
         status.setVisibility(GONE);
@@ -70,8 +74,12 @@ public abstract class ToolPanel extends LinearLayout {
     }
 
     protected void title(String text) { title.setText(text); }
-    protected void status(String text) {
+    protected void addBelowHeader(View view) { addView(view, indexOfChild(headerLine) + 1); }
+    protected void status(String text) { status(text, false); }
+    protected void status(String text, boolean isError) {
+        statusError = isError;
         status.setText(text);
+        styleStatus();
         status.setVisibility(text.isEmpty() ? GONE : VISIBLE);
     }
 
@@ -79,6 +87,23 @@ public abstract class ToolPanel extends LinearLayout {
         TextView view = button(text, desc, click);
         header.addView(view, header.getChildCount() - 1);
         return view;
+    }
+
+    protected ImageButton iconAction(String iconName, String desc, Runnable click) {
+        ImageButton btn = new ImageButton(getContext());
+        int padH = theme.dp((ACTION_DP - ICON_DP) / 2f);
+        int padV = theme.dp((HEADER_DP - ICON_DP) / 2f);
+        btn.setPadding(padH, padV, padH, padV);
+        btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        btn.setTag(iconName);
+        clickTarget(btn, desc, click);
+        styleIconAction(btn);
+        header.addView(btn, header.getChildCount() - 1, new LayoutParams(theme.dp(ACTION_DP), theme.dp(HEADER_DP)));
+        return btn;
+    }
+
+    protected void refreshIconAction(ImageButton btn) {
+        if (btn != null) styleIconAction(btn);
     }
 
     protected TextView label(String text) {
@@ -118,6 +143,41 @@ public abstract class ToolPanel extends LinearLayout {
             new int[] { theme.tokens.fg3Decor, theme.accent, theme.fgSub }));
     }
 
+    private void styleIconAction(ImageButton btn) {
+        String iconName = btn.getTag() instanceof String s ? s : "";
+        boolean sel = btn.isSelected();
+        boolean en = btn.isEnabled();
+        int tint = sel ? theme.accent : (en ? theme.fgSub : theme.tokens.fg3Decor);
+        if (!iconName.isEmpty()) ThemeIcons.applyTo(btn, iconName, tint);
+        btn.setAlpha(en ? 1f : 0.35f);
+        btn.setBackground(sel ? selectedActionBackground() : actionBackground());
+    }
+
+    private Drawable selectedActionBackground() {
+        GradientDrawable fill = new GradientDrawable();
+        fill.setColor(theme.tokens.accentSoft);
+        fill.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f)));
+        InsetDrawable inset = new InsetDrawable(fill, theme.dp(2), theme.dp(5), theme.dp(2), theme.dp(5));
+        var feedback = new ColorStateList(
+            new int[][] { { android.R.attr.state_pressed }, { android.R.attr.state_focused }, { android.R.attr.state_hovered }, {} },
+            new int[] { ThemeTokens.withAlpha(theme.accent, 38), ThemeTokens.withAlpha(theme.accent, 58),
+                        ThemeTokens.withAlpha(theme.accent, 24), Color.TRANSPARENT });
+        return new RippleDrawable(feedback, inset, inset);
+    }
+
+    private void styleStatus() {
+        var rules = theme.tokens.rules;
+        if (statusError) {
+            status.setBackgroundColor(rules.errBgColor(theme.tokens, theme.dark));
+            status.setTextColor(rules.errFgColor(theme.tokens, theme.dark));
+        } else {
+            status.setBackgroundColor(theme.tokens.bg2);
+            status.setTextColor(theme.fgSub);
+        }
+        status.setTypeface(theme.uiTypeface);
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
+    }
+
     private RippleDrawable actionBackground() {
         var mask = new GradientDrawable();
         var tokens = theme.tokens;
@@ -139,9 +199,12 @@ public abstract class ToolPanel extends LinearLayout {
         title.setTypeface(theme.uiBoldTypeface);
         title.setTextSize(theme.uiSp(15));
         for (int i = 1; i < header.getChildCount() - 1; i++) {
-            if (header.getChildAt(i) instanceof TextView text) {
+            View child = header.getChildAt(i);
+            if (child instanceof TextView text) {
                 styleAction(text);
                 text.setBackground(actionBackground());
+            } else if (child instanceof ImageButton ib) {
+                styleIconAction(ib);
             }
         }
         close.setContentDescription(NativeTheme.t("关闭"));
@@ -149,9 +212,7 @@ public abstract class ToolPanel extends LinearLayout {
         ThemeIcons.applyTo(close, "ic_close", theme.fgSub);
         // Clear the platform ImageButton's default background in favor of the pane's own feedback.
         close.setBackground(actionBackground());
-        status.setTextColor(theme.fgSub);
-        status.setTypeface(theme.uiTypeface);
-        status.setTextSize(theme.uiSp(12.5f));
+        styleStatus();
     }
 
     public void focusHeader() { if (!hasFocus()) title.requestFocus(); }

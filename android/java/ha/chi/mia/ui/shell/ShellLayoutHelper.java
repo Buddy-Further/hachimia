@@ -259,6 +259,7 @@ public final class ShellLayoutHelper {
         @Override public void onNewSession() { if (c() != null) c().onNewSession(); }
         @Override public void onOpenCapabilities() { if (c() != null) c().onOpenCapabilities(); }
         @Override public void onPreviewAttachment(ha.chi.mia.ui.model.ComposerModels.AttachmentItem att) { if (c() != null) c().onPreviewAttachment(att); }
+        @Override public boolean onLoadAttachmentThumb(String p, int px, java.util.function.Consumer<android.graphics.Bitmap> cb) { return c() != null && c().onLoadAttachmentThumb(p, px, cb); }
         @Override public void onTakeScreenshotDelayed(int delaySec) { if (c() != null) c().onTakeScreenshotDelayed(delaySec); }
     }
 

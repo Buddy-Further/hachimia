@@ -3,13 +3,8 @@ package ha.chi.mia.ui.web;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputFilter;
-import android.text.InputType;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
-import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.TextView;
+import android.view.View;
+import android.widget.ImageButton;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.JsonWriter;
@@ -19,6 +14,7 @@ import ha.chi.mia.ui.model.ToolDocument;
 import ha.chi.mia.ui.net.BrowserResourceClient;
 import ha.chi.mia.ui.net.ToolGatewayClient;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeTokens;
 
 import java.io.IOException;
@@ -42,8 +38,8 @@ public final class BrowserToolPanel extends ToolPanel {
     private final Runnable timeout = this::failed;
     private final ToolDocument file;
     private final Consumer<String> picked;
-    private final EditText address;
-    private final TextView picker, previous, next;
+    private final BrowserPaneChrome chrome;
+    private final ImageButton picker, previous, next, externalBtn;
     private final ArrayList<URI> history = new ArrayList<>();
     private ToolGatewayClient gateway;
     private BrowserResourceClient client;
@@ -64,54 +60,48 @@ public final class BrowserToolPanel extends ToolPanel {
         super(context, theme, file == null ? NativeTheme.t("浏览器") : file.name(), close);
         this.file = file;
         this.picked = picked;
-        previous = file != null ? null : action("‹", NativeTheme.t("后退"), this::back);
-        next = file != null ? null : action("›", NativeTheme.t("前进"), () -> history(index + 1));
-        action("⟳", NativeTheme.t("刷新"), this::reload);
-        picker = action("⌖", NativeTheme.t("选取元素"), this::pick);
+        previous = file != null ? null : iconAction("ic_chev_left", NativeTheme.t("后退"), this::back);
+        next = file != null ? null : iconAction("ic_chev_right", NativeTheme.t("前进"), () -> history(index + 1));
+        iconAction("ic_refresh", NativeTheme.t("刷新"), this::reload);
+        picker = iconAction("ic_crosshair", NativeTheme.t("选取元素"), this::pick);
         picker.setEnabled(false);
-        if (file == null) action("↗", NativeTheme.t("用系统浏览器打开"), this::systemBrowser);
+        refreshIconAction(picker);
+        externalBtn = file != null ? null : iconAction("ic_open_in_new", NativeTheme.t("用系统浏览器打开"), this::systemBrowser);
         if (code != null) action("</>", NativeTheme.t("代码"), code);
         if (file == null) {
-            LinearLayout bar = new LinearLayout(context);
-            bar.setPadding(theme.dp(8), 0, theme.dp(4), 0);
-            address = new EditText(context);
-            address.setSingleLine(true);
-            address.setHint(NativeTheme.t("网址，或 127.0.0.1:端口"));
-            address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-            address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-            address.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8192)});
-            address.setOnEditorActionListener((v, id, event) -> { openAddress(); return true; });
-            bar.addView(address, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
-            var go = label(NativeTheme.t("打开"));
-            go.setPadding(theme.dp(10), 0, theme.dp(10), 0);
-            go.setMinHeight(theme.dp(44)); go.setFocusable(true);
-            go.setOnClickListener(v -> openAddress()); bar.addView(go);
-            body.setId(android.view.View.generateViewId());
-            addView(bar, indexOfChild(body));
-        } else address = null;
+            chrome = new BrowserPaneChrome(context, theme, this::openAddress, this::updateExternalState);
+            addBelowHeader(chrome.barWrap);
+            chrome.attachEmptyTo(body);
+            body.setId(View.generateViewId());
+        } else {
+            chrome = null;
+        }
         applyTheme(theme);
         updateHistory();
-        status(idleStatus());
+        updateExternalState(false);
+        status("");
         if (file != null) load(null, -1);
         else if (!initialUrl.isEmpty()) {
-            address.setText(initialUrl);
+            chrome.address.setText(initialUrl);
             openAddress();
         }
     }
 
     private void openAddress() {
-        URI u = ToolBrowserPolicy.address(address.getText().toString());
-        if (!allowed(u)) { status(NativeTheme.t("这个地址不能在内置浏览器里打开")); return; }
-        var keyboard = getContext().getSystemService(InputMethodManager.class);
-        if (keyboard != null) keyboard.hideSoftInputFromWindow(address.getWindowToken(), 0);
-        address.clearFocus();
+        if (chrome == null) return;
+        String raw = chrome.trimmedAddress();
+        if (raw.isEmpty()) { chrome.focusAddress(); return; }
+        URI u = ToolBrowserPolicy.address(raw);
+        if (!allowed(u)) { status(NativeTheme.t("这个地址不能在内置浏览器里打开"), true); return; }
+        chrome.hideKeyboard();
         load(u, -1);
     }
 
     private void systemBrowser() {
-        URI url = address == null ? null : ToolBrowserPolicy.address(address.getText().toString());
+        String typed = chrome == null ? "" : chrome.trimmedAddress();
+        URI url = !typed.isEmpty() ? ToolBrowserPolicy.address(typed) : current;
         if (!allowed(url) || file != null) return;
-        new android.app.AlertDialog.Builder(getContext())
+        ThemeDialogHelper.showZeroAnim(ThemeDialogHelper.alertBuilder(getContext(), theme)
             .setTitle(NativeTheme.t("用系统浏览器打开"))
             .setMessage(NativeTheme.t("确认后会用系统浏览器打开这个地址。不认识就拒绝。") + "\n\n" + url.getHost())
             .setNegativeButton(NativeTheme.t("取消"), null)
@@ -119,13 +109,13 @@ public final class BrowserToolPanel extends ToolPanel {
                 if (disposed || !allowed(url)) return;
                 var intent = new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url.toASCIIString()));
                 try { getContext().startActivity(intent.addCategory(android.content.Intent.CATEGORY_BROWSABLE)); }
-                catch (android.content.ActivityNotFoundException e) { status(NativeTheme.t("网页未能打开")); }
-            }).show();
+                catch (android.content.ActivityNotFoundException e) { status(NativeTheme.t("网页未能打开"), true); }
+            }).create());
     }
 
     private void reload() {
         if (file != null || current != null) load(current, index);
-        else if (address != null) openAddress();
+        else if (chrome != null) openAddress();
     }
 
     private void load(URI target, int historyIndex) {
@@ -165,7 +155,8 @@ public final class BrowserToolPanel extends ToolPanel {
         content = loaded;
         mtime = stamp;
         if (file == null) {
-            current = loaded.url(); address.setText(current.toASCIIString());
+            current = loaded.url();
+            if (chrome != null) chrome.address.setText(current.toASCIIString());
             if (historyIndex < 0) {
                 while (history.size() > index + 1) history.remove(history.size() - 1);
                 history.add(current);
@@ -173,11 +164,13 @@ public final class BrowserToolPanel extends ToolPanel {
                 index = history.size() - 1;
             } else { index = historyIndex; history.set(index, current); }
         }
+        if (chrome != null) chrome.setEmptyVisible(false);
         view = new ToolWebPane(getContext(), ENTRY, ASSETS, Set.of("/vendor/cc-pick.js"), loaded::read,
             raw -> received(raw, ticket), () -> { if (ticket == generation) failed(); }, ToolWebPane.Policy.READER);
         body.addView(view);
         view.setActive(true);
         view.start(theme.bg);
+        updateExternalState(true);
         ui.postDelayed(timeout, 20000);
     }
 
@@ -197,9 +190,10 @@ public final class BrowserToolPanel extends ToolPanel {
                 if (!ready) return;
                 loading = false;
                 picker.setEnabled(true);
+                refreshIconAction(picker);
                 ui.removeCallbacks(timeout);
                 updateHistory();
-                status(selecting ? NativeTheme.t("点一下网页里的某一块，它就会放进输入框") : idleStatus());
+                status(selecting ? NativeTheme.t("点一下网页里的某一块，它就会放进输入框") : "");
                 schedulePoll();
             }
             case "failed" -> failed();
@@ -207,7 +201,7 @@ public final class BrowserToolPanel extends ToolPanel {
                 if (loading || selecting || content == null) return;
                 var url = content.navigation(MiniJson.str(message, "target", ""));
                 if (allowed(url)) load(url, -1);
-                else status(NativeTheme.t("这个地址不能在内置浏览器里打开"));
+                else status(NativeTheme.t("这个地址不能在内置浏览器里打开"), true);
             }
             case "pickoff" -> { if (selecting) stopPick(); }
             case "picked" -> {
@@ -231,6 +225,7 @@ public final class BrowserToolPanel extends ToolPanel {
         if (selecting) { stopPick(); return; }
         selecting = true;
         picker.setSelected(true);
+        refreshIconAction(picker);
         status(NativeTheme.t("点一下网页里的某一块，它就会放进输入框"));
         view.postMessage("{\"type\":\"pick\",\"on\":true}");
     }
@@ -238,11 +233,10 @@ public final class BrowserToolPanel extends ToolPanel {
     private void stopPick() {
         selecting = false;
         picker.setSelected(false);
+        refreshIconAction(picker);
         if (ready && view != null) view.postMessage("{\"type\":\"pick\",\"on\":false}");
-        status(idleStatus());
+        status("");
     }
-
-    private static String idleStatus() { return NativeTheme.t("网页以只读方式打开，不运行站点脚本。"); }
 
     private void pollFile() {
         if (disposed || !visible || loading || gateway == null) return;
@@ -277,6 +271,14 @@ public final class BrowserToolPanel extends ToolPanel {
         if (previous == null) return;
         previous.setEnabled(!loading && index > 0);
         next.setEnabled(!loading && index + 1 < history.size());
+        refreshIconAction(previous);
+        refreshIconAction(next);
+    }
+
+    private void updateExternalState(boolean hasAddress) {
+        if (externalBtn == null) return;
+        externalBtn.setEnabled(hasAddress || current != null);
+        refreshIconAction(externalBtn);
     }
 
     @Override public boolean back() {
@@ -287,7 +289,7 @@ public final class BrowserToolPanel extends ToolPanel {
 
     @Override public void applyTheme(NativeTheme next) {
         super.applyTheme(next);
-        if (address != null) { address.setTextColor(theme.fg); address.setHintTextColor(theme.fgSub); }
+        if (chrome != null) chrome.applyTheme(theme);
         sendTheme();
     }
     private void sendTheme() {
@@ -304,7 +306,7 @@ public final class BrowserToolPanel extends ToolPanel {
 
     private void failed() {
         retire();
-        status(NativeTheme.t("网页未能打开"));
+        status(NativeTheme.t("网页未能打开"), true);
         updateHistory();
     }
 
@@ -313,9 +315,11 @@ public final class BrowserToolPanel extends ToolPanel {
         ui.removeCallbacks(poll); ui.removeCallbacks(timeout);
         ready = loading = selecting = false;
         picker.setSelected(false); picker.setEnabled(false);
+        refreshIconAction(picker);
         if (client != null) { client.close(); client = null; }
         if (gateway != null) { gateway.close(); gateway = null; }
         if (view != null) { view.destroy(); body.removeView(view); view = null; }
+        if (chrome != null) chrome.setEmptyVisible(true);
         content = null;
     }
 

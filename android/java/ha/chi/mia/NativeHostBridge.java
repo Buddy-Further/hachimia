@@ -156,6 +156,9 @@ public final class NativeHostBridge {
             case "ic_search" -> R.drawable.ic_search;
             case "ic_chev_down" -> R.drawable.ic_chev_down;
             case "ic_chev_up" -> R.drawable.ic_chev_up;
+            case "ic_chev_left" -> R.drawable.ic_chev_left;
+            case "ic_chev_right" -> R.drawable.ic_chev_right;
+            case "ic_crosshair" -> R.drawable.ic_crosshair;
             case "ic_pin" -> R.drawable.ic_pin;
             case "ic_bolt" -> R.drawable.ic_bolt;
             case "ic_bolt_solid" -> R.drawable.ic_bolt_solid;

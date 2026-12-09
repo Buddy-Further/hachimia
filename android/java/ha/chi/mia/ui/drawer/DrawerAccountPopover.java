@@ -71,7 +71,7 @@ public final class DrawerAccountPopover {
         float radius = theme.dpF(rules.isSoftTonal() ? style.morePopoverCornerDp() : rules.cornerOrZeroDp(14f));
         int stroke = theme.borderPx(rules.dialogStrokeDp(style.morePopoverStrokeDp()));
         GradientDrawable face = shape(rules.isSoftTonal() ? theme.tokens.bg3 : theme.tokens.bg, radius);
-        if (!rules.isSoftTonal()) face.setStroke(stroke, rules.strokeColor(theme.tokens.border, theme.tokens));
+        face.setStroke(stroke, rules.isSoftTonal() ? theme.tokens.borderSubtle : rules.strokeColor(theme.tokens.border, theme.tokens));
 
         LinearLayout rows = new LinearLayout(context);
         rows.setOrientation(LinearLayout.VERTICAL);
@@ -121,8 +121,6 @@ public final class DrawerAccountPopover {
         }
         PopupWindow pop = new PopupWindow(content, space.width() + hardShadow, cardHeight + hardShadow, true);
         ThemeDialogHelper.preparePopupWindow(pop, context, background);
-        // The helper suppresses default window effects; only this menu opts in to a soft shadow.
-        if (!rules.useHardShadow()) pop.setElevation(theme.dpF(rules.isSoftTonal() ? 4f : style.morePopoverElevationDp()));
         pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
         showAnchored(pop, anchor, drawer, rows.getChildAt(0), space, cardHeight, hardShadow, sideInset, footerGap);
     }

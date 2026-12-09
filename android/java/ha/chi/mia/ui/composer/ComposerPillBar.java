@@ -175,11 +175,6 @@ final class ComposerPillBar extends LinearLayout {
             inputEdit.hasFocus(), borderInset, theme.dpF(style.cornerDp()),
             gcHard, shadowPx, shadowPx);
         containerBg.setSoftHalo(0, 0f);
-        if (!style.useHardShadow() && style.elevationDp() > 0f && style.shadowColor() != 0) {
-            containerBg.setSoftDropShadow(style.shadowColor(), theme.dpF(2f), theme.dpF(8.5f));
-        } else {
-            containerBg.setSoftDropShadow(0, 0f, 0f);
-        }
         int padV = theme.dp(style.containerPadVDp()) + borderInset;
         containerBg.applyPaddingTo(this, theme.dp(8) + borderInset, padV, theme.dp(6) + borderInset, padV);
         setMinimumHeight(theme.dp(style.minHeightDp()) + containerBg.shadowInsetBottomPx());

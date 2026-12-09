@@ -3,7 +3,6 @@ package ha.chi.mia.ui.composer;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
@@ -33,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /**
  * 附件横向 66dp 预览卡条与 20 秒草稿/lost 找回状态管理（恢复链接渲染于 #hint-row）。
@@ -42,6 +42,7 @@ final class ComposerAttachmentBar extends LinearLayout {
         void onAttachmentsChanged();
         void onRestoreRecovery(String text, List<ComposerModels.AttachmentItem> atts);
         void onPreviewAttachment(ComposerModels.AttachmentItem att);
+        boolean onLoadThumbnail(String path, int reqPx, Consumer<Bitmap> onLoaded);
         void onRecoveryChanged(String label, boolean visible);
     }
 
@@ -212,7 +213,7 @@ final class ComposerAttachmentBar extends LinearLayout {
         if (a.isImage()) {
             thumb = new ImageView(ctx);
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            thumb.setBackgroundColor(Color.BLACK);
+            thumb.setBackgroundColor(theme.tokens.bg4);
             final float rPx = theme.dpF(theme.tokens.rules.cornerOrZeroDp(7f));
             thumb.setClipToOutline(true);
             thumb.setOutlineProvider(new ViewOutlineProvider() {
@@ -277,7 +278,7 @@ final class ComposerAttachmentBar extends LinearLayout {
             wrapper.setTouchDelegate(new TouchDelegate(r, closeBtn));
         });
 
-        CardTag tag = new CardTag(cardBg, extBg, extBadge, nameView, closeBg, closeBtn);
+        CardTag tag = new CardTag(cardBg, thumb, extBg, extBadge, nameView, closeBg, closeBtn);
         wrapper.setTag(tag);
         styleCardTag(tag);
         return wrapper;
@@ -291,7 +292,18 @@ final class ComposerAttachmentBar extends LinearLayout {
             iv.setImageBitmap(cached);
             return;
         }
-        final int targetPx = Math.max(48, theme.dp(54));
+        final int targetPx = Math.max(120, theme.dp(54));
+        if (listener != null && listener.onLoadThumbnail(path, targetPx, bmp -> {
+            if (bmp == null || bmp.isRecycled()) return;
+            thumbCache.put(path, bmp);
+            Runnable apply = () -> {
+                if (path.equals(iv.getTag()) && !bmp.isRecycled()) iv.setImageBitmap(bmp);
+            };
+            if (Looper.myLooper() == Looper.getMainLooper()) apply.run();
+            else ui.post(apply);
+        })) {
+            return;
+        }
         try {
             thumbExec.execute(() -> {
                 Bitmap bmp = decodeThumb(path, targetPx);
@@ -348,6 +360,7 @@ final class ComposerAttachmentBar extends LinearLayout {
         tag.cardBg.setColor(theme.tokens.bg2);
         tag.cardBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(10f)));
         tag.cardBg.setStroke(strokeW, strokeCol);
+        if (tag.thumb != null) tag.thumb.setBackgroundColor(theme.tokens.bg4);
 
         if (tag.extBg != null && tag.extBadge != null) {
             tag.extBg.setColor(theme.tokens.bg4);
@@ -377,15 +390,17 @@ final class ComposerAttachmentBar extends LinearLayout {
 
     private static final class CardTag {
         final GradientDrawable cardBg;
+        final ImageView thumb;
         final GradientDrawable extBg;
         final TextView extBadge;
         final TextView nameView;
         final GradientDrawable closeBg;
         final TextView closeBtn;
 
-        CardTag(GradientDrawable cardBg, GradientDrawable extBg, TextView extBadge,
+        CardTag(GradientDrawable cardBg, ImageView thumb, GradientDrawable extBg, TextView extBadge,
                 TextView nameView, GradientDrawable closeBg, TextView closeBtn) {
             this.cardBg = cardBg;
+            this.thumb = thumb;
             this.extBg = extBg;
             this.extBadge = extBadge;
             this.nameView = nameView;

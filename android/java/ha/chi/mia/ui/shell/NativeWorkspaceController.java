@@ -387,6 +387,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         ImageBlock blk = new ImageBlock("att:" + att.path(), "", "user", att.path(), "", att.name(), 0, 0, false);
         ChatLightboxDialog.show(act, blk, chatView.imageLoader(), chatView.currentTheme());
     }
+    @Override public boolean onLoadAttachmentThumb(String path, int reqPx, Consumer<android.graphics.Bitmap> onLoaded) { return chatView.loadThumb(path, reqPx, onLoaded); }
     @Override public void onTakeScreenshotDelayed(int delaySec) { actions.takeScreenshot(currentSessionId(), delaySec); }
     @Override public void onOpenCapabilities() {
         if (openCenterPage != null) { openCenterPage.accept("caps", ""); return; }

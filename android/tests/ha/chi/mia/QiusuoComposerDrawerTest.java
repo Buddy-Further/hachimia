@@ -524,8 +524,24 @@ public final class QiusuoComposerDrawerTest {
 
         String proxySrc = readRepoFile("android/java/ha/chi/mia/ui/shell/ShellLayoutHelper.java");
         check(proxySrc.contains("onOpenCapabilities()") && proxySrc.contains("onOpenUsage()")
-                && proxySrc.contains("onOpenHelp()") && proxySrc.contains("onCustomizePins()"),
-            "ShellLayoutHelper.DrawerDelegateProxy forwards new DrawerCallbacks");
+                && proxySrc.contains("onOpenHelp()") && proxySrc.contains("onCustomizePins()")
+                && proxySrc.contains("onLoadAttachmentThumb("),
+            "ShellLayoutHelper forwards DrawerCallbacks and attachment thumbnail loading");
+
+        // 6. Shadow hygiene, bridge-safe attachment thumbnails, and browser pane vector chrome
+        String acctPopSrc = readRepoFile("android/java/ha/chi/mia/ui/drawer/DrawerAccountPopover.java");
+        check(!acctPopSrc.contains("pop.setElevation("),
+            "DrawerAccountPopover keeps 0f elevation from ThemeDialogHelper without dark Material shadow ring");
+        check(!pillBarSrc.contains("setSoftDropShadow("),
+            "ComposerPillBar omits stacked soft drop shadow halo");
+        String attBarSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerAttachmentBar.java");
+        check(attBarSrc.contains("listener.onLoadThumbnail(") && !attBarSrc.contains("Color.BLACK"),
+            "ComposerAttachmentBar loads thumbnails via bridge-safe host callback with neutral bg4 placeholder");
+        String browserSrc = readRepoFile("android/java/ha/chi/mia/ui/web/BrowserToolPanel.java");
+        check(browserSrc.contains("iconAction(\"ic_chev_left\"") && browserSrc.contains("iconAction(\"ic_chev_right\"")
+                && browserSrc.contains("iconAction(\"ic_refresh\"") && browserSrc.contains("iconAction(\"ic_crosshair\"")
+                && browserSrc.contains("iconAction(\"ic_open_in_new\"") && browserSrc.contains("new BrowserPaneChrome("),
+            "BrowserToolPanel uses matched vector header iconActions and BrowserPaneChrome");
     }
 
     private static String readRepoFile(String relPath) throws IOException {

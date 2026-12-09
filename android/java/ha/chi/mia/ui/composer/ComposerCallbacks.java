@@ -1,5 +1,7 @@
 package ha.chi.mia.ui.composer;
 
+import android.graphics.Bitmap;
+
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
@@ -37,5 +39,6 @@ public interface ComposerCallbacks {
     default void onOpenUsagePage() { onOpenQuotaHint(); }
     default boolean onBrowseFiles() { return false; }
     default void onPreviewAttachment(ComposerModels.AttachmentItem att) {}
+    default boolean onLoadAttachmentThumb(String path, int reqPx, Consumer<Bitmap> onLoaded) { return false; }
     default void onTakeScreenshotDelayed(int delaySec) {}
 }
