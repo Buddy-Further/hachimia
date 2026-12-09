@@ -2462,7 +2462,6 @@ window.I18N_DICT["es"] = {
   "本周已用 · 官方账户": "Usado esta semana · cuenta oficial",
   "本周已用 {p}%": "Usado esta semana {p}%",
   "刷新中…": "Actualizando…",
-  // ── Review Wave 3C 补齐 ──
   "界面已更新，保存或离开项目指令后将自动刷新": "Interfaz actualizada; se recargará automáticamente al guardar o salir de las instrucciones del proyecto",
   "上一条发送未确认，这条先没发，请重试": "El mensaje anterior no se confirmó; este no se envió, inténtalo de nuevo",
   "5 小时已用 · {group}": "Usado en 5 h · {group}",

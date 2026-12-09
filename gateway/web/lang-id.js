@@ -2462,7 +2462,6 @@ window.I18N_DICT["id"] = {
   "本周已用 · 官方账户": "Terpakai minggu ini · Akun resmi",
   "本周已用 {p}%": "Terpakai minggu ini {p}%",
   "刷新中…": "Memuat ulang…",
-  // ── Review Wave 3C 补齐 ──
   "界面已更新，保存或离开项目指令后将自动刷新": "Antarmuka diperbarui; akan dimuat ulang otomatis setelah Anda menyimpan atau keluar dari instruksi proyek",
   "上一条发送未确认，这条先没发，请重试": "Pesan sebelumnya belum terkonfirmasi, sehingga pesan ini belum dikirim. Silakan coba lagi",
   "5 小时已用 · {group}": "Terpakai 5 jam · {group}",
