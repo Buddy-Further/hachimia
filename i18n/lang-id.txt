@@ -2464,3 +2464,19 @@
 2464	Terpakai 5 jam · {group}
 2465	Terpakai 5 jam · Akun resmi
 2466	Terpakai 5 jam {p}%
+2467	URL endpoint kompatibel OpenAI, mis. https://api.openai.com/v1, atau jembatan lokal seperti http://127.0.0.1:8787/v1
+2468	Nama model (wajib, mis. gpt-4o; tulis model upstream yang dikonfigurasi di jembatan)
+2469	Menghubungkan endpoint kompatibel OpenAI Chat Completions melalui adaptor Gemini→OpenAI bawaan gateway. agy hanya menerima kunci lokal sekali pakai; kunci upstream tidak pernah keluar dari gateway.
+2470	Endpoint kompatibel OpenAI belum siap: {msg}
+2471	Alamat endpoint tidak benar: {msg}
+2472	Isi dulu alamat endpoint kompatibel OpenAI, mis. https://api.openai.com/v1
+2473	Isi dulu nama model, mis. gpt-4o
+2474	Alamat endpoint belum diisi
+2475	Nama model belum diisi
+2476	Endpoint membalas {s}: {msg}
+2477	Endpoint membalas {s}, tetapi kunci tidak dapat dipastikan valid: {msg}
+2478	Alamat endpoint harus diawali http:// atau https://
+2479	Alamat endpoint tidak boleh memuat nama pengguna atau kata sandi
+2480	API Key untuk endpoint kompatibel OpenAI belum diisi
+2481	Nama model yang valid untuk endpoint kompatibel OpenAI belum diisi
+2482	Endpoint kompatibel OpenAI belum dikonfigurasi; isi alamat endpoint, nama model, dan API Key pada kartu pengaturan di bawah ini.
