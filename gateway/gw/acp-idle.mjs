@@ -26,7 +26,7 @@ import {
 import { discoverSubagentBindings, reconcileFinishedSubagents, statBgTaskLogs } from "./acp-subagents.mjs";
 import { PROVIDER, flushBill, noteTokenDelta } from "./providers.mjs";
 import { flushUsage, usageAdd } from "./usage.mjs";
-import { flushAgyUsageState, hasBrainTranscript, normAgyModel, registerBrainParent, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
+import { flushAgyUsageState, hasBrainTranscript, normAgyModel, recordRpcFallbackUsage, registerBrainParent, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
 import { refreshAgyQuotaSoon } from "./login.mjs";
 
 export function parkAcpEntryInPool({
@@ -401,12 +401,16 @@ export function parkAcpEntryInPool({
         scanAgyBrain({ focusConvs, activeProviderMap, ...(brainDir ? { brainDir } : {}) }).catch(() => {});
         scheduleAgyBrainFollowup(focusConvs, { activeProviderMap, ...(brainDir ? { brainDir } : {}) });
       } else if (iTok > 0 || oTok > 0 || cTok > 0) {
-        const d = {};
-        if (iTok > 0) d.i = iTok;
-        if (oTok > 0) d.o = oTok;
-        if (cTok > 0) d.c = cTok;
-        usageAdd(d, activeSessionId, normAgyModel(entry.model || "antigravity"));
-        noteTokenDelta(provId, { i: iTok, o: oTok, c: cTok });
+        recordRpcFallbackUsage({
+          convId: activeSessionId,
+          rootSid: activeSessionId,
+          turnId: `idle:${activeSessionId || "none"}:${Date.now()}`,
+          providerId: provId,
+          model: normAgyModel(entry.model || "antigravity"),
+          iTok,
+          oTok,
+          cTok,
+        });
       }
       flushUsage(true);
       flushBill(true);

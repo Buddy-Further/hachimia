@@ -89,6 +89,9 @@ public final class MathPreviewDialog {
         ws.setAllowFileAccessFromFileURLs(false);
         ws.setAllowUniversalAccessFromFileURLs(false);
         ws.setBlockNetworkLoads(false);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        ws.setJavaScriptCanOpenWindowsAutomatically(false);
+        ws.setSupportMultipleWindows(false);
         ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
         web.setWebViewClient(new WebViewClient() {
@@ -99,14 +102,17 @@ public final class MathPreviewDialog {
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                Uri u = request == null ? null : request.getUrl();
-                if (u == null) return emptyBlocked();
-                String path = u.getPath() == null ? "" : u.getPath();
-                if ("katex.local".equals(u.getHost()) && path.startsWith("/vendor/katex/")) {
-                    WebResourceResponse r = NativeHostBridge.fetchStatic(path);
-                    return r != null ? r : emptyBlocked();
+                if (request == null || !"GET".equals(request.getMethod())) return emptyBlocked();
+                Uri u = request.getUrl();
+                if (u == null || !"https".equals(u.getScheme())
+                    || !"katex.local".equals(u.getEncodedAuthority())
+                    || u.getEncodedQuery() != null || u.getFragment() != null) {
+                    return emptyBlocked();
                 }
-                return emptyBlocked();
+                String path = u.getEncodedPath();
+                if (!isAllowedKatexAssetPath(path)) return emptyBlocked();
+                WebResourceResponse r = NativeHostBridge.fetchStatic(path);
+                return r != null ? r : emptyBlocked();
             }
         });
 
@@ -117,14 +123,16 @@ public final class MathPreviewDialog {
         web.loadDataWithBaseURL(VIRTUAL_ORIGIN + "/", html, "text/html", "UTF-8", null);
 
         dialog.setOnDismissListener(d -> {
+            // 先脱离父容器、再停载并无条件销毁 WebView，避免前步抛错跳过 destroy()（B5-18）
+            try {
+                if (web.getParent() instanceof ViewGroup p) p.removeView(web);
+            } catch (Throwable ignored) { /* 脱离父容器 */ }
             try {
                 web.stopLoading();
-                web.loadUrl("about:blank");
-                web.removeAllViews();
+            } catch (Throwable ignored) { /* 停止加载 */ }
+            try {
                 web.destroy();
-            } catch (Throwable ignored) {
-                /* 弹窗销毁清理 WebView */
-            }
+            } catch (Throwable ignored) { /* 弹窗销毁清理 WebView */ }
         });
 
         dialog.setContentView(sheet);
@@ -153,6 +161,20 @@ public final class MathPreviewDialog {
         bg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1.5f))) : 0, gc ? theme.fg : 0);
         b.setBackground(bg);
         return b;
+    }
+
+    /** 严格校验离线 KaTeX 资源白名单（仅允许固定 CSS/JS 与字体文件，拒绝遍历/编码绕过，B5-18）。 */
+    public static boolean isAllowedKatexAssetPath(String encodedPath) {
+        if (encodedPath == null || encodedPath.isEmpty()) return false;
+        if ("/vendor/katex/katex.min.css".equals(encodedPath)
+            || "/vendor/katex/katex.min.js".equals(encodedPath)) {
+            return true;
+        }
+        String prefix = "/vendor/katex/fonts/";
+        if (!encodedPath.startsWith(prefix)) return false;
+        String file = encodedPath.substring(prefix.length());
+        if (file.isEmpty() || file.contains("/") || file.contains("..") || file.contains("%")) return false;
+        return file.matches("[A-Za-z0-9._-]+\\.(?:woff2?|ttf)");
     }
 
     private static WebResourceResponse emptyBlocked() {

@@ -168,10 +168,13 @@ public record ChatState(
         BlockReducer.PagedWindow trimmed = BlockReducer.trimPagesFromBottom(
             merged.blocks(), nextPages, older.cursor(), older.hasMore(), UI_MAX_CACHED_PAGES
         );
+        Map<String, ToolResultPatch> nextResults = BlockReducer.pruneToolResults(
+            merged.blocks(), trimmed.blocks(), merged.toolResults(), BlockReducer.MAX_UNMATCHED_TOOL_RESULTS
+        );
         int nextDropped = droppedFromBottom + trimmed.droppedFromBottom();
         return new ChatState(
             viewGen, sessionId, title, cwd, merged.schemaEpoch(),
-            trimmed.blocks(), trimmed.pages(), merged.toolResults(),
+            trimmed.blocks(), trimmed.pages(), nextResults,
             trimmed.oldestCursor(), trimmed.hasMoreOlder(),
             false, false, liveStreaming, sseConnected, "", expandedToolIds,
             blocksSeq + 1L, prependSeq + 1L, nextDropped, contextUsage,

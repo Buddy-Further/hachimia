@@ -8,11 +8,8 @@ import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.BlockCodec;
 import ha.chi.mia.ui.model.NativeStreamEvent;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
-import java.nio.charset.StandardCharsets;
 
 /**
  * 原生增量 SSE 客户端（订阅 /api/native/events）：
@@ -32,8 +29,9 @@ public final class NativeSseClient {
     private final Context appCtx;
     private final String focusSessionId;
     private final Listener listener;
+    private final Object connLock = new Object();
     private volatile boolean stopped;
-    private volatile HttpURLConnection activeConn;
+    private HttpURLConnection activeConn;
     private volatile String initialSince;
     private volatile String skipRunId;
     private volatile String lastEventId = "";
@@ -51,28 +49,37 @@ public final class NativeSseClient {
         this.listener = listener;
     }
 
-    public synchronized void start() {
-        if (worker != null || stopped) return;
-        worker = new Thread(this::runLoop, "native-sse-" + shortId(focusSessionId));
-        worker.setDaemon(true);
-        worker.start();
+    public void start() {
+        synchronized (connLock) {
+            if (worker != null || stopped) return;
+            worker = new Thread(this::runLoop, "native-sse-" + shortId(focusSessionId));
+            worker.setDaemon(true);
+            worker.start();
+        }
     }
 
     public void close() {
-        stopped = true;
-        HttpURLConnection conn = activeConn;
-        activeConn = null;
-        if (conn != null) {
-            try { conn.disconnect(); } catch (Exception ignored) { /* 关闭连接清理 */ }
+        HttpURLConnection conn;
+        Thread t;
+        synchronized (connLock) {
+            stopped = true;
+            conn = activeConn;
+            activeConn = null;
+            t = worker;
         }
-        Thread t = worker;
         if (t != null) t.interrupt();
+        if (conn != null) {
+            // 不在调用者/主线程同步阻塞于 HttpURLConnection.disconnect()（B3-09）
+            Thread closer = new Thread(() -> disconnectQuietly(conn), "native-sse-close");
+            closer.setDaemon(true);
+            closer.start();
+        }
     }
 
     private void runLoop() {
         long backoffMs = 500L;
         while (!stopped) {
-            if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasGatewayCredentials()) {
+            if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasProvedGatewayCredentials()) {
                 String err = DevBridgeClient.refreshAndProve(appCtx);
                 if (err != null) {
                     notifyDisconnected(err);
@@ -99,7 +106,14 @@ public final class NativeSseClient {
                     path.append(sep).append("skipRunId=").append(Uri.encode(skipToken));
                 }
                 conn = NativeHostBridge.openGateway("GET", path.toString(), null);
-                activeConn = conn;
+                synchronized (connLock) {
+                    if (stopped) {
+                        disconnectQuietly(conn);
+                        conn = null;
+                        return;
+                    }
+                    activeConn = conn;
+                }
                 conn.setConnectTimeout(3000);
                 conn.setReadTimeout(35000); // 网关每 10s 发一次 hb
                 conn.setRequestProperty("Accept", "text/event-stream");
@@ -108,6 +122,7 @@ public final class NativeSseClient {
                 }
 
                 int code = conn.getResponseCode();
+                if (stopped) return;
                 if (code == 401 || code == 403) {
                     notifyDisconnected("凭据失效，正在刷新…");
                     DevBridgeClient.refreshAndProve(appCtx);
@@ -122,9 +137,18 @@ public final class NativeSseClient {
                     continue;
                 }
 
-                backoffMs = 500L;
-                readStream(conn);
-                if (!stopped) notifyDisconnected("事件流已断开，重连中…");
+                long openedAt = System.currentTimeMillis();
+                boolean[] gotHealthyFrame = { false };
+                readStream(conn, gotHealthyFrame);
+                if (gotHealthyFrame[0] && System.currentTimeMillis() - openedAt >= 5000L) {
+                    backoffMs = 500L;
+                }
+                if (!stopped) {
+                    notifyDisconnected("事件流已断开，重连中…");
+                    // HTTP 200 立即 EOF 时同样执行退避，防止空转死循环（B3-08）
+                    sleepQuietly(backoffMs);
+                    backoffMs = Math.min(4000L, backoffMs * 2);
+                }
             } catch (IOException e) {
                 if (!stopped) {
                     Log.i(TAG, "SSE 断线重连: " + e.getMessage());
@@ -136,52 +160,70 @@ public final class NativeSseClient {
                     backoffMs = Math.min(4000L, backoffMs * 2);
                 }
             } finally {
-                if (activeConn == conn) activeConn = null;
-                if (conn != null) {
-                    try { conn.disconnect(); } catch (Exception ignored) { /* 释放连接 */ }
+                synchronized (connLock) {
+                    if (activeConn == conn) activeConn = null;
                 }
+                disconnectQuietly(conn);
             }
         }
     }
 
-    private void readStream(HttpURLConnection conn) throws IOException {
-        try (BufferedReader br = new BufferedReader(
-            new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8), 8192)) {
-            String curId = null;
-            StringBuilder dataBuf = new StringBuilder();
-            String line;
-            while (!stopped && (line = br.readLine()) != null) {
-                if (line.isEmpty()) {
-                    if (dataBuf.length() > 0) {
-                        dispatchFrame(curId, dataBuf.toString());
-                        dataBuf.setLength(0);
-                    }
-                    curId = null;
-                    continue;
-                }
-                if (line.startsWith("id:")) {
-                    curId = line.substring(3).trim();
-                } else if (line.startsWith("data:")) {
-                    if (dataBuf.length() > 0) dataBuf.append('\n');
-                    dataBuf.append(line.substring(5).trim());
-                }
-            }
+    private void readStream(HttpURLConnection conn, boolean[] gotHealthyFrame) throws IOException {
+        try (java.io.InputStream in = conn.getInputStream()) {
+            NativeSseFrameReader.read(
+                in,
+                NativeSseFrameReader.DEFAULT_MAX_FRAME_CHARS,
+                () -> stopped,
+                (id, json) -> dispatchFrame(id, json, gotHealthyFrame)
+            );
         }
     }
 
-    private void dispatchFrame(String id, String json) {
-        if (id != null && !id.isEmpty()) lastEventId = id;
+    private boolean dispatchFrame(String id, String json, boolean[] gotHealthyFrame) {
+        if (stopped) return false;
+        final NativeStreamEvent ev;
         try {
-            NativeStreamEvent ev = BlockCodec.decodeStreamEvent(json);
+            ev = BlockCodec.decodeStreamEvent(json);
+        } catch (Exception e) {
+            // 解码失败不推进游标，清游标中止本条流触发快照重同步（B3-07）
+            Log.w(TAG, "SSE 帧解码失败，重置游标并重连: " + e.getMessage());
+            lastEventId = "";
+            initialSince = "";
+            skipRunId = "";
+            return false;
+        }
+        try {
+            if (stopped) return false;
             if (ev instanceof NativeStreamEvent.Hello h) {
-                initialSince = "";
-                skipRunId = "";
                 if (listener != null) listener.onConnected(h.resume());
+                // 非续传 hello 或已带替代游标时才清初始续传参数，防止无 ID hello 后断线丢失 initialSince（B3-07）
+                if (!h.resume() || (id != null && !id.isEmpty())) {
+                    initialSince = "";
+                    skipRunId = "";
+                }
             }
+            if (stopped) return false;
             if (listener != null) listener.onEvent(ev);
         } catch (Exception e) {
-            Log.w(TAG, "忽略损坏的 SSE 帧: " + e.getMessage());
+            Log.w(TAG, "SSE 帧投递异常，重置游标并重连: " + e.getMessage());
+            lastEventId = "";
+            initialSince = "";
+            skipRunId = "";
+            return false;
         }
+        if (stopped) return false;
+        if (id != null && !id.isEmpty()) {
+            lastEventId = id;
+            initialSince = "";
+            skipRunId = "";
+        }
+        if (gotHealthyFrame != null && gotHealthyFrame.length > 0) gotHealthyFrame[0] = true;
+        return true;
+    }
+
+    private static void disconnectQuietly(HttpURLConnection conn) {
+        if (conn == null) return;
+        try { conn.disconnect(); } catch (Exception ignored) { /* 关闭连接清理 */ }
     }
 
     private void notifyDisconnected(String reason) {

@@ -82,9 +82,22 @@ function isComplexMath(tex) {
   return false;
 }
 
-/** 将常用 LaTeX 数学表达式转为可读 Unicode + 上下标 span（不经 HTML） */
-function texToUnicodeSpans(tex) {
+var MAX_TEX_DEPTH = 16;
+var MAX_TEX_CHARS = 8000;
+var MAX_INLINE_DEPTH = 12;
+var MAX_INLINE_LEN = 32768;
+var MAX_TABLE_COLS = 64;
+var MAX_TABLE_CELLS = 4000;
+var MAX_COPY_CHARS = 60000;
+
+/** 将常用 LaTeX 数学表达式转为可读 Unicode + 上下标 span（不经 HTML，带递归深度与长度预算 B5-02） */
+function texToUnicodeSpans(tex, depth) {
+  var d = depth || 0;
   var src = String(tex || "").trim();
+  if (!src) return { text: "", spans: [] };
+  if (d > MAX_TEX_DEPTH || src.length > MAX_TEX_CHARS) {
+    return { text: src.slice(0, MAX_TEX_CHARS), spans: [] };
+  }
   var text = "";
   var spans = [];
   var i = 0;
@@ -100,8 +113,8 @@ function texToUnicodeSpans(tex) {
           while (k < src.length && src[k] === " ") k++;
           var den = readBraced(src, k);
           if (den) {
-            var numRes = texToUnicodeSpans(num.inner);
-            var denRes = texToUnicodeSpans(den.inner);
+            var numRes = texToUnicodeSpans(num.inner, d + 1);
+            var denRes = texToUnicodeSpans(den.inner, d + 1);
             var wrapN = numRes.text.length > 1 && /[+\-\s]/.test(numRes.text);
             var wrapD = denRes.text.length > 1 && /[+\-\s]/.test(denRes.text);
             if (wrapN) text += "(";
@@ -129,7 +142,7 @@ function texToUnicodeSpans(tex) {
         while (sj < src.length && src[sj] === " ") sj++;
         var rad = readBraced(src, sj);
         if (rad) {
-          var radRes = texToUnicodeSpans(rad.inner);
+          var radRes = texToUnicodeSpans(rad.inner, d + 1);
           text += "√(";
           var baseR = text.length;
           text += radRes.text;
@@ -173,7 +186,7 @@ function texToUnicodeSpans(tex) {
         if (uni) {
           text += uni;
         } else {
-          var subRes = texToUnicodeSpans(inner);
+          var subRes = texToUnicodeSpans(inner, d + 1);
           var st = text.length;
           text += subRes.text;
           if (text.length > st) spans.push({ s: st, e: text.length, k: kind, a: "" });
@@ -189,16 +202,22 @@ function texToUnicodeSpans(tex) {
   return { text: text.replace(/\s{2,}/g, " ").trim(), spans: spans };
 }
 
-/** 单遍线性解析行内 Markdown（粗体/斜体/删除线/行内代码/链接/行内公式），零回溯 ReDoS */
-function parseInline(raw) {
+/** 单遍线性解析行内 Markdown（粗体/斜体/删除线/行内代码/链接/行内公式），未闭合分隔符缓存负结果防 O(N²)（B5-02） */
+function parseInline(raw, depth) {
   var s = String(raw == null ? "" : raw);
+  var d = depth || 0;
+  if (d > MAX_INLINE_DEPTH || s.length > MAX_INLINE_LEN) {
+    return { text: s, spans: [] };
+  }
   var out = "";
   var spans = [];
   var i = 0, n = s.length;
+  var noMore = { lp: false, br: false, bi: false, b: false };
+  var noTickLen = {};
 
   function appendParsed(inner, kind, arg) {
     var start = out.length;
-    var sub = parseInline(inner);
+    var sub = parseInline(inner, d + 1);
     out += sub.text;
     var end = out.length;
     if (end > start) {
@@ -216,11 +235,12 @@ function parseInline(raw) {
     // 转义字符
     if (c === "\\" && i + 1 < n) {
       var nx = s[i + 1];
-      if (nx === "(") {
+      if (nx === "(" && !noMore.lp) {
         var closeParen = s.indexOf("\\)", i + 2);
-        if (closeParen > i + 2) {
+        if (closeParen < 0) noMore.lp = true;
+        else if (closeParen > i + 2) {
           var texP = s.slice(i + 2, closeParen);
-          var uniP = texToUnicodeSpans(texP);
+          var uniP = texToUnicodeSpans(texP, 0);
           var stP = out.length;
           out += uniP.text || texP;
           if (out.length > stP) {
@@ -244,18 +264,21 @@ function parseInline(raw) {
     if (c === "`") {
       var ticks = 1;
       while (i + ticks < n && s[i + ticks] === "`") ticks++;
-      var delim = s.slice(i, i + ticks);
-      var closeTick = s.indexOf(delim, i + ticks);
-      if (closeTick > i + ticks) {
-        var codeContent = s.slice(i + ticks, closeTick);
-        if (ticks > 1 && codeContent.length >= 2 && codeContent[0] === " " && codeContent[codeContent.length - 1] === " ") {
-          codeContent = codeContent.slice(1, -1);
+      if (!noTickLen[ticks]) {
+        var delim = s.slice(i, i + ticks);
+        var closeTick = s.indexOf(delim, i + ticks);
+        if (closeTick < 0) noTickLen[ticks] = true;
+        else if (closeTick > i + ticks) {
+          var codeContent = s.slice(i + ticks, closeTick);
+          if (ticks > 1 && codeContent.length >= 2 && codeContent[0] === " " && codeContent[codeContent.length - 1] === " ") {
+            codeContent = codeContent.slice(1, -1);
+          }
+          var stC = out.length;
+          out += codeContent;
+          if (out.length > stC) spans.push({ s: stC, e: out.length, k: "code", a: "" });
+          i = closeTick + ticks;
+          continue;
         }
-        var stC = out.length;
-        out += codeContent;
-        if (out.length > stC) spans.push({ s: stC, e: out.length, k: "code", a: "" });
-        i = closeTick + ticks;
-        continue;
       }
     }
 
@@ -274,7 +297,7 @@ function parseInline(raw) {
         var tex = s.slice(i + 1, closeDollar);
         // 避免把 "$10 和 $20" 误认成公式
         if (!/^\d+(?:\.\d+)?(?:\s|$)/.test(tex)) {
-          var uni = texToUnicodeSpans(tex);
+          var uni = texToUnicodeSpans(tex, 0);
           var stM = out.length;
           out += uni.text || tex;
           if (out.length > stM) {
@@ -290,9 +313,10 @@ function parseInline(raw) {
     }
 
     // 链接 [label](url)
-    if (c === "[") {
+    if (c === "[" && !noMore.br) {
       var rb = s.indexOf("]", i + 1);
-      if (rb > i + 1 && s[rb + 1] === "(") {
+      if (rb < 0) noMore.br = true;
+      else if (rb > i + 1 && s[rb + 1] === "(") {
         var rp = s.indexOf(")", rb + 2);
         if (rp > rb + 2) {
           var url = s.slice(rb + 2, rp).trim();
@@ -307,9 +331,10 @@ function parseInline(raw) {
     }
 
     // 粗斜体 ***...***
-    if (c === "*" && s[i + 1] === "*" && s[i + 2] === "*" && s[i + 3] !== " ") {
+    if (c === "*" && s[i + 1] === "*" && s[i + 2] === "*" && s[i + 3] !== " " && !noMore.bi) {
       var closeBI = s.indexOf("***", i + 3);
-      if (closeBI > i + 3 && s.indexOf("\n", i + 3) < 0 || (closeBI > i + 3 && s.indexOf("\n", i + 3) > closeBI)) {
+      if (closeBI < 0) noMore.bi = true;
+      else if (closeBI > i + 3 && s.indexOf("\n", i + 3) < 0 || (closeBI > i + 3 && s.indexOf("\n", i + 3) > closeBI)) {
         appendParsed(s.slice(i + 3, closeBI), "bold_italic", "");
         i = closeBI + 3;
         continue;
@@ -317,9 +342,10 @@ function parseInline(raw) {
     }
 
     // 粗体 **...**
-    if (c === "*" && s[i + 1] === "*" && s[i + 2] !== " " && s[i + 2] !== "*") {
+    if (c === "*" && s[i + 1] === "*" && s[i + 2] !== " " && s[i + 2] !== "*" && !noMore.b) {
       var closeB = s.indexOf("**", i + 2);
-      if (closeB > i + 2) {
+      if (closeB < 0) noMore.b = true;
+      else if (closeB > i + 2) {
         var nlB = s.indexOf("\n", i + 2);
         if (nlB < 0 || nlB > closeB) {
           appendParsed(s.slice(i + 2, closeB), "bold", "");
@@ -691,20 +717,34 @@ function parseMarkdownBlocks(text, opts) {
       flushPara();
       return;
     }
-    var headers = splitTableRow(rowsRaw[0]).map(function (c) { return parseInline(c).text; });
+    var rawHeaders = splitTableRow(rowsRaw[0]);
     var alignments = [];
     var startRow = 1;
     if (rowsRaw.length >= 2 && /^[\s:|.\-]+$/.test(rowsRaw[1].replace(/\|/g, " ")) && rowsRaw[1].indexOf("-") >= 0) {
       alignments = parseTableAlign(rowsRaw[1]);
       startRow = 2;
     }
-    var rows = [];
+    var rawRows = [];
+    var colCount = rawHeaders.length;
     for (var r = startRow; r < rowsRaw.length; r++) {
-      var cells = splitTableRow(rowsRaw[r]).map(function (c) { return parseInline(c).text; });
-      rows.push(cells);
+      var splitCells = splitTableRow(rowsRaw[r]);
+      if (splitCells.length > colCount) colCount = splitCells.length;
+      rawRows.push(splitCells);
     }
-    var colCount = headers.length;
-    for (var ri = 0; ri < rows.length; ri++) if (rows[ri].length > colCount) colCount = rows[ri].length;
+    // 补齐前先检查总单元格数与列数预算，避免稀疏巨表按 rows * maxCols 爆炸（B5-02）
+    if (colCount > MAX_TABLE_COLS || (rawRows.length + 1) * colCount > MAX_TABLE_CELLS) {
+      blocks.push({
+        blockId: nextId(), msgId: msgId, role: role, type: "paragraph",
+        variant: "body", level: 0, indent: 0, marker: "", checked: false,
+        text: rowsRaw.join("\n"), spans: []
+      });
+      return;
+    }
+    var headers = rawHeaders.map(function (c) { return parseInline(c).text; });
+    var rows = [];
+    for (var ri = 0; ri < rawRows.length; ri++) {
+      rows.push(rawRows[ri].map(function (c) { return parseInline(c).text; }));
+    }
     while (headers.length < colCount) headers.push("");
     while (alignments.length < colCount) alignments.push("left");
     for (var rj = 0; rj < rows.length; rj++) while (rows[rj].length < colCount) rows[rj].push("");
@@ -732,8 +772,8 @@ function parseMarkdownBlocks(text, opts) {
 
   function pushMath(texStr) {
     var clean = String(texStr || "").trim();
-    var complex = isComplexMath(clean);
-    var uni = texToUnicodeSpans(clean);
+    var complex = clean.length > MAX_TEX_CHARS || isComplexMath(clean);
+    var uni = clean.length > MAX_TEX_CHARS ? { text: clean.slice(0, MAX_TEX_CHARS), spans: [] } : texToUnicodeSpans(clean, 0);
     blocks.push({
       blockId: nextId(), msgId: msgId, role: role, type: "math",
       tex: clean, unicode: uni.text || clean, spans: uni.spans, complex: complex
@@ -1597,6 +1637,7 @@ function createLiveTurnState(runId, sessionId, schemaEpoch, opts) {
     lastAgMark: null,
     hasAnyContent: false,
     copyParts: [],
+    copyChars: 0,
     ended: false
   };
 }
@@ -1631,6 +1672,7 @@ function reduceLiveEvent(st, ev) {
     st.lastAgMark = null;
     st.hasAnyContent = false;
     st.copyParts = [];
+    st.copyChars = 0;
     out.push({
       type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId, schemaEpoch: epoch,
       fromIndex: 0, deleteCount: 0,
@@ -1670,7 +1712,16 @@ function reduceLiveEvent(st, ev) {
       fromIndex: fromIdx, deleteCount: delCnt, blocks: finalBlocks
     });
     st.totalMsgBlocks = fromIdx + finalBlocks.length;
-    st.copyParts.push(st.segText);
+    // 复制文本实时按 60,000 字符上限封顶，不在长轮次末尾才裁剪（B5-04）
+    if (st.copyChars < MAX_COPY_CHARS && st.segText) {
+      var sepLen = st.copyParts.length ? 2 : 0;
+      var rem = MAX_COPY_CHARS - st.copyChars - sepLen;
+      if (rem > 0) {
+        var piece = st.segText.length > rem ? st.segText.slice(0, rem) : st.segText;
+        st.copyParts.push(piece);
+        st.copyChars += sepLen + piece.length;
+      }
+    }
     st.segSeq++;
     st.segText = "";
     st.segFrozenChar = 0;
@@ -2201,6 +2252,7 @@ function reduceLiveEvent(st, ev) {
       var resStatus = resCancelled ? "cancelled" : (!resOk ? "error" : (isBg ? "background" : "done"));
       tMeta.done = !isBg;
       tMeta.resolvedStatus = resStatus;
+      if (tMeta.done) tMeta.input = null; // 工具已完成，释放完整入参对象防长轮次累积内存（B5-04）
       st.toolMeta[ev.id] = tMeta;
       if (isBg) {
         tMeta.bg = true;

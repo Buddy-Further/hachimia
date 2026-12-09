@@ -13,8 +13,12 @@
   const outbox = [];
   const pending = new Map();
 
+  const MAX_PORT_PAYLOAD = 12 * 1024 * 1024;
   function sendRaw(obj) {
     const payload = JSON.stringify(obj);
+    if (payload.length > MAX_PORT_PAYLOAD) {
+      throw new Error("Surface bridge message exceeds limit");
+    }
     if (port) port.postMessage(payload);
     else outbox.push(payload);
   }
@@ -167,15 +171,27 @@
     } catch {}
     if (!pathAndQuery) return nativeFetch(input, init);
 
-    const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
-    const signal = (init && init.signal) || null;
+    const isReq = typeof Request !== "undefined" && input instanceof Request;
+    const method = String((init && init.method) || (isReq ? input.method : "") || "GET").toUpperCase();
+    const signal = (init && init.signal) || (isReq ? input.signal : null) || null;
     if (signal && signal.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
-    const headers = (init && init.headers) || (input && input.headers) || null;
+    const headers = (init && init.headers) || (isReq ? input.headers : null) || null;
     let ct = headerValue(headers, "content-type");
     const lang = headerValue(headers, "x-cc-lang");
-    const rawBody = init ? init.body : null;
+    let rawBody;
+    if (init && "body" in init) {
+      rawBody = init.body;
+    } else if (isReq && method !== "GET" && method !== "HEAD" && input.body != null) {
+      rawBody = await input.clone().arrayBuffer();
+    } else {
+      rawBody = null;
+    }
+    if (typeof rawBody === "string" && rawBody.length > CHUNK_THRESHOLD && typeof TextEncoder !== "undefined") {
+      rawBody = new TextEncoder().encode(rawBody);
+      if (!ct) ct = "text/plain;charset=UTF-8";
+    }
     const bin = binaryUploadInfo(rawBody);
 
     if (bin && bin.size > CHUNK_THRESHOLD) {
@@ -232,7 +248,14 @@
       const msg = { t: "api", id, method, path: pathAndQuery, ct, lang };
       if (enc.body != null) msg.body = enc.body;
       else if (enc.bodyB64 != null) msg.bodyB64 = enc.bodyB64;
-      sendRaw(msg);
+      try {
+        sendRaw(msg);
+      } catch (err) {
+        if (pending.delete(id)) {
+          if (signal) signal.removeEventListener("abort", onAbort);
+          reject(err instanceof Error ? err : new Error(String(err || "Request exceeds bridge limit")));
+        }
+      }
     });
   };
 
@@ -285,13 +308,17 @@
         entry.reject(new Error(msg.err));
         return;
       }
-      const bytes = b64ToBytes(msg.bodyB64 || "");
-      const hdrs = new Headers();
-      if (msg.ct) hdrs.set("content-type", msg.ct);
-      if (msg.disp) hdrs.set("content-disposition", msg.disp);
-      const st = Number(msg.status) || 200;
-      const bodyInit = (st === 204 || st === 304) ? null : bytes;
-      entry.resolve(new Response(bodyInit, { status: st, headers: hdrs }));
+      try {
+        const bytes = b64ToBytes(msg.bodyB64 || "");
+        const hdrs = new Headers();
+        if (msg.ct) hdrs.set("content-type", msg.ct);
+        if (msg.disp) hdrs.set("content-disposition", msg.disp);
+        const st = Number(msg.status) || 200;
+        const bodyInit = (st === 204 || st === 205 || st === 304) ? null : bytes;
+        entry.resolve(new Response(bodyInit, { status: st, headers: hdrs }));
+      } catch (err) {
+        entry.reject(err instanceof Error ? err : new Error(String(err || "Malformed bridge response")));
+      }
       return;
     }
     if (msg.t === "insets") {

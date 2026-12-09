@@ -1,5 +1,6 @@
 package ha.chi.mia.ui.model;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -18,37 +19,51 @@ public final class StreamEventCodec {
             case "hello" -> new NativeStreamEvent.Hello(
                 MiniJson.str(m, "boot", ""),
                 MiniJson.str(m, "cid", ""),
-                MiniJson.numLong(m, "busSeq", 0L),
-                MiniJson.numInt(m, "schemaEpoch", 1),
+                reqOptLong(m, "busSeq", 0L, 0L),
+                reqOptInt(m, "schemaEpoch", 1, 1),
                 MiniJson.bool(m, "resume", false),
                 LiveStatusCodec.decodeSnapshotObj(m)
             );
-            case "sync" -> new NativeStreamEvent.Sync(MiniJson.numInt(m, "schemaEpoch", 1));
-            case "patch_blocks" -> new NativeStreamEvent.PatchBlocks(
-                MiniJson.str(m, "sessionId", ""),
-                MiniJson.str(m, "runId", ""),
-                MiniJson.str(m, "msgId", ""),
-                MiniJson.numInt(m, "schemaEpoch", 1),
-                MiniJson.numInt(m, "fromIndex", 0),
-                MiniJson.numInt(m, "deleteCount", 0),
-                BlockCodec.decodeBlockList(MiniJson.asArr(m.get("blocks")))
-            );
-            case "update_block" -> new NativeStreamEvent.UpdateBlock(
-                MiniJson.str(m, "sessionId", ""),
-                MiniJson.str(m, "runId", ""),
-                MiniJson.str(m, "msgId", ""),
-                MiniJson.numInt(m, "schemaEpoch", 1),
-                MiniJson.str(m, "blockId", ""),
-                MiniJson.asObj(m.get("patch"))
-            );
-            case "reset_msg" -> new NativeStreamEvent.ResetMsg(
-                MiniJson.str(m, "sessionId", ""),
-                MiniJson.str(m, "runId", ""),
-                MiniJson.str(m, "msgId", ""),
-                MiniJson.numInt(m, "schemaEpoch", 1),
-                BlockCodec.decodeBlockList(MiniJson.asArr(m.get("blocks")))
-            );
-            case "reset_live" -> new NativeStreamEvent.ResetLive(MiniJson.numInt(m, "schemaEpoch", 1));
+            case "sync" -> new NativeStreamEvent.Sync(reqOptInt(m, "schemaEpoch", 1, 1));
+            case "patch_blocks" -> {
+                String msgId = MiniJson.str(m, "msgId", "");
+                if (msgId.isEmpty()) throw new IllegalArgumentException("patch_blocks missing msgId");
+                yield new NativeStreamEvent.PatchBlocks(
+                    MiniJson.str(m, "sessionId", ""),
+                    MiniJson.str(m, "runId", ""),
+                    msgId,
+                    reqOptInt(m, "schemaEpoch", 1, 1),
+                    reqOptInt(m, "fromIndex", 0, 0),
+                    reqOptInt(m, "deleteCount", 0, 0),
+                    decodeStrictBlocks(m.get("blocks"), msgId, "patch_blocks")
+                );
+            }
+            case "update_block" -> {
+                String blockId = MiniJson.str(m, "blockId", "");
+                if (blockId.isEmpty() || !(m.get("patch") instanceof Map<?, ?>)) {
+                    throw new IllegalArgumentException("Malformed update_block");
+                }
+                yield new NativeStreamEvent.UpdateBlock(
+                    MiniJson.str(m, "sessionId", ""),
+                    MiniJson.str(m, "runId", ""),
+                    MiniJson.str(m, "msgId", ""),
+                    reqOptInt(m, "schemaEpoch", 1, 1),
+                    blockId,
+                    MiniJson.asObj(m.get("patch"))
+                );
+            }
+            case "reset_msg" -> {
+                String msgId = MiniJson.str(m, "msgId", "");
+                if (msgId.isEmpty()) throw new IllegalArgumentException("reset_msg missing msgId");
+                yield new NativeStreamEvent.ResetMsg(
+                    MiniJson.str(m, "sessionId", ""),
+                    MiniJson.str(m, "runId", ""),
+                    msgId,
+                    reqOptInt(m, "schemaEpoch", 1, 1),
+                    decodeStrictBlocks(m.get("blocks"), msgId, "reset_msg")
+                );
+            }
+            case "reset_live" -> new NativeStreamEvent.ResetLive(reqOptInt(m, "schemaEpoch", 1, 1));
             case "session_meta" -> new NativeStreamEvent.SessionMeta(
                 MiniJson.str(m, "sessionId", ""),
                 MiniJson.str(m, "op", ""),
@@ -154,5 +169,37 @@ public final class StreamEventCodec {
             }
             default -> new NativeStreamEvent.Heartbeat(type);
         };
+    }
+
+    private static int reqOptInt(Map<String, Object> m, String key, int def, int minVal) {
+        if (m == null || !m.containsKey(key) || m.get(key) == null) return def;
+        Integer v = MiniJson.exactInt(m, key);
+        if (v == null || v < minVal) throw new IllegalArgumentException("Invalid integer field " + key);
+        return v;
+    }
+
+    private static long reqOptLong(Map<String, Object> m, String key, long def, long minVal) {
+        if (m == null || !m.containsKey(key) || m.get(key) == null) return def;
+        Long v = MiniJson.exactLong(m, key);
+        if (v == null || v < minVal) throw new IllegalArgumentException("Invalid long field " + key);
+        return v;
+    }
+
+    /** 破坏性补丁事件严格校验 blocks 数组类型、元素形状及 msgId 归属（B6-15 / B6-16）。 */
+    @SuppressWarnings("unchecked")
+    private static List<UiBlock> decodeStrictBlocks(Object raw, String targetMsgId, String evType) {
+        if (!(raw instanceof List<?> arr)) {
+            throw new IllegalArgumentException(evType + " missing or non-array blocks");
+        }
+        for (Object item : arr) {
+            if (!(item instanceof Map<?, ?>)) {
+                throw new IllegalArgumentException(evType + " contains non-object block");
+            }
+            String bm = MiniJson.str((Map<String, Object>) item, "msgId", "");
+            if (!bm.isEmpty() && !bm.equals(targetMsgId)) {
+                throw new IllegalArgumentException(evType + " block msgId mismatch: " + bm);
+            }
+        }
+        return BlockCodec.decodeBlockList((List<Object>) arr);
     }
 }

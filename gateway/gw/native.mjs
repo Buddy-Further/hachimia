@@ -31,6 +31,8 @@ import { getAcpPoolBg } from "./acp.mjs";
 const WITH_DEV_BRIDGE = process.env.CCAPP_WITH_DEV_BRIDGE === "1";
 const HOT_CHECK_INTERVAL_MS = 500;
 const SANDBOX_TIMEOUT_MS = 50;
+const MAX_UIBLOCKS_BYTES = 2 * 1024 * 1024;
+let lastManualReloadAt = 0;
 
 // ── 1. 复用 vendor/hljs/highlight.min.js（无权限 vm 沙箱 + 400 KB LRU 缓存） ──
 const HL_STREAM_MAX_CHARS = 2048;
@@ -249,6 +251,31 @@ function ensureUiBlocksLoaded() {
   return uiBlocksMod;
 }
 
+/** 原子捕获 { mod, epoch } 对，确保跨 await 后返回与构造块使用同一代版本号（B5-08） */
+function captureUiBlocks() {
+  return { mod: ensureUiBlocksLoaded(), epoch: schemaEpoch };
+}
+
+function readRegularFileBounded(filePath, maxBytes) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(filePath, flags);
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return null;
+    if (st.size > maxBytes) throw new Error(`ui-blocks.js exceeds ${maxBytes} bytes`);
+    const buf = Buffer.allocUnsafe(st.size);
+    let off = 0;
+    while (off < st.size) {
+      const n = fs.readSync(fd, buf, off, st.size - off, off);
+      if (n <= 0) break;
+      off += n;
+    }
+    return { st, src: buf.subarray(0, off).toString("utf8") };
+  } finally {
+    try { fs.closeSync(fd); } catch { /* 忽略关闭异常 */ }
+  }
+}
+
 const nativeStreams = new Set(); // 已连接的 /api/native/events 订阅上下文
 
 function broadcastResetLive(epoch) {
@@ -270,20 +297,21 @@ export function maybeHotReload(opts = {}) {
   }
   lastHotCheckAt = now;
   const wsFile = path.join(opts.workspace || CFG.workspace, "ui-blocks.js");
-  let st = null;
-  try { st = fs.lstatSync(wsFile); } catch { return { reloaded: false, allowed: true, schemaEpoch }; }
-  if (!st.isFile() || st.isSymbolicLink()) return { reloaded: false, allowed: true, schemaEpoch };
-  if (st.mtimeMs === loadedHotMtime && uiBlocksMod) return { reloaded: false, allowed: true, schemaEpoch };
   try {
-    const src = fs.readFileSync(wsFile, "utf8");
-    const nextMod = loadUiBlocksSandbox(src);
+    const st0 = fs.lstatSync(wsFile);
+    if (!st0.isFile() || st0.isSymbolicLink()) return { reloaded: false, allowed: true, schemaEpoch };
+    if (st0.mtimeMs === loadedHotMtime && uiBlocksMod) return { reloaded: false, allowed: true, schemaEpoch };
+    const opened = readRegularFileBounded(wsFile, MAX_UIBLOCKS_BYTES);
+    if (!opened) return { reloaded: false, allowed: true, schemaEpoch };
+    const nextMod = loadUiBlocksSandbox(opened.src);
     uiBlocksMod = nextMod;
-    loadedHotMtime = st.mtimeMs;
+    loadedHotMtime = opened.st.mtimeMs;
     schemaEpoch++;
     log(`[native] 已热重载工作区 ui-blocks.js（schemaEpoch=${schemaEpoch}）`);
     broadcastResetLive(schemaEpoch);
     return { reloaded: true, allowed: true, schemaEpoch };
   } catch (e) {
+    if (e && e.code === "ENOENT") return { reloaded: false, allowed: true, schemaEpoch };
     log(`[native] 工作区 ui-blocks.js 热重载失败，保留旧版：${e?.message || e}`);
     return { reloaded: false, allowed: true, error: String(e?.message || e), schemaEpoch };
   }
@@ -602,7 +630,7 @@ export async function buildNativeSessionPage(file, {
   liveLogSnapshot = null,
 } = {}) {
   maybeHotReload();
-  const mod = ensureUiBlocksLoaded();
+  const { mod, epoch } = captureUiBlocks();
   const budget = Math.max(20, Math.min(400, Math.floor(Number(blockBudget) || 120)));
   const itemLimit = Math.max(12, Math.min(40, Math.ceil(budget / 3)));
   const cur = parseCompoundCursor(before);
@@ -697,8 +725,8 @@ export async function buildNativeSessionPage(file, {
     const logEnd = liveRunLogLen != null && !Array.isArray(liveLogSnapshot)
       ? Math.max(0, Math.min(snapLog.length, Number(liveRunLogLen)))
       : snapLog.length;
-    const st = mod.createLiveTurnState(liveRun.id, id, schemaEpoch, { mergeProse, compactToolPatches: true, cwd });
-    let doc = { schemaEpoch, blocks: [] };
+    const st = mod.createLiveTurnState(liveRun.id, id, epoch, { mergeProse, compactToolPatches: true, cwd });
+    let doc = { schemaEpoch: epoch, blocks: [] };
     for (let i = 0; i < logEnd; i++) {
       const patches = mod.reduceLiveEvent(st, snapLog[i]);
       for (const p of patches) doc = mod.applyNativePatch(doc, p);
@@ -724,7 +752,7 @@ export async function buildNativeSessionPage(file, {
     id,
     title,
     cwd,
-    schemaEpoch,
+    schemaEpoch: epoch,
     blocks,
     cursor: cursorOut,
     hasMore,
@@ -739,40 +767,39 @@ export async function buildNativeSessionPage(file, {
 // ── 5. 旁路 /api/native/events（bus 完整重放链 + LRU 活轮次翻译器 + 60ms 节流） ──
 const MAX_LIVE_RUNS = 32;
 const MAX_LIVE_BYTES = 16 << 20;
+const MAX_SINGLE_RUN_BYTES = 8 << 20;
 const STREAM_FLUSH_MS = 60;
 const SESSION_SNAP_MAX = 128;
 const SESSION_SNAP_MAX_BYTES = 16 << 20;
 const sessionSnapLru = new Map();
 let sessionSnapBytes = 0;
 
-function estimateLogSnapBytes(logSnap) {
-  if (!Array.isArray(logSnap) || !logSnap.length) return 64;
-  let bytes = 64 + logSnap.length * 48;
-  for (let i = 0; i < logSnap.length; i++) {
-    const e = logSnap[i];
-    if (!e || typeof e !== "object") { bytes += 16; continue; }
-    try { bytes += JSON.stringify(e).length * 2; } catch { /* 序列化失败按兜底估算 */ bytes += 256; }
-  }
-  return bytes;
-}
-
-function cloneLogEntries(log) {
-  if (!Array.isArray(log) || !log.length) return [];
-  const out = new Array(log.length);
+/** 边深拷贝边计费，超限立刻中止返回 null，避免先整份深拷贝再因超预算丢弃（B5-04） */
+function cloneLogEntriesBounded(log, maxBytes = SESSION_SNAP_MAX_BYTES) {
+  if (!Array.isArray(log) || !log.length) return { logSnap: [], bytes: 64 };
+  const out = [];
+  let bytes = 64 + log.length * 48;
+  if (bytes > maxBytes) return null;
   for (let i = 0; i < log.length; i++) {
     const e = log[i];
-    if (!e || typeof e !== "object") { out[i] = e; continue; }
-    if (typeof structuredClone === "function") {
-      try { out[i] = structuredClone(e); continue; } catch { /* 退回 JSON 深拷贝 */ }
+    if (!e || typeof e !== "object") {
+      bytes += 16;
+      if (bytes > maxBytes) return null;
+      out.push(e);
+      continue;
     }
-    out[i] = JSON.parse(JSON.stringify(e));
+    let json = "";
+    try { json = JSON.stringify(e); } catch { return null; }
+    bytes += json.length * 2;
+    if (bytes > maxBytes) return null;
+    out.push(JSON.parse(json));
   }
-  return out;
+  return { logSnap: out, bytes };
 }
 
-function putSessionSnap(liveRunId, busBoot, busSeq, logSnap, sessionId) {
-  if (!liveRunId) return;
-  const bytes = estimateLogSnapBytes(logSnap);
+function putSessionSnap(liveRunId, busBoot, busSeq, logSnap, sessionId, preBytes) {
+  if (!liveRunId || !Array.isArray(logSnap)) return;
+  const bytes = typeof preBytes === "number" ? preBytes : (64 + logSnap.length * 64);
   if (bytes > SESSION_SNAP_MAX_BYTES) return;
   const key = `${liveRunId}:${busBoot}.${busSeq}`;
   const existing = sessionSnapLru.get(key);
@@ -809,38 +836,44 @@ const PASSTHROUGH_TYPES = new Set([
   "quota", "billing", "run_tokens",
 ]);
 const GATED_LIVE_TYPES = new Set(["ag", "sub_done", "bg_done", "sub_progress", "sub_text", "sub_resume"]);
+const BLOCK_BASELINE_TYPES = new Set([
+  "delta", "text_delta", "thinking_delta", "thinking", "assistant_text",
+  "tool_use", "tool_update", "tool_result", "perm_request", "perm_resolved",
+  "inject", "discard_partial", "run_end", "error", "note", "hook_ctx",
+  "compacting", "compacted", "run_idle", "run_busy",
+]);
 
 function trimLiveMap(ctx) {
   while ((ctx.liveRuns.size > MAX_LIVE_RUNS || ctx.liveBytes > MAX_LIVE_BYTES) && ctx.liveRuns.size > 1) {
     const oldestKey = ctx.liveRuns.keys().next().value;
     const old = ctx.liveRuns.get(oldestKey);
     ctx.liveRuns.delete(oldestKey);
-    ctx.liveBytes -= old?.bytes || 0;
+    ctx.liveBytes = Math.max(0, ctx.liveBytes - (old?.bytes || 0));
   }
 }
 
-function getOrCreateRunState(ctx, mod, runId, sessionId, cwd = "") {
+function getOrCreateRunState(ctx, mod, epoch, runId, sessionId, cwd = "") {
   let entry = ctx.liveRuns.get(runId);
   if (entry) {
     ctx.liveRuns.delete(runId);
     ctx.liveRuns.set(runId, entry);
     return entry;
   }
-  entry = { state: mod.createLiveTurnState(runId, sessionId, schemaEpoch, { mergeProse: true, compactToolPatches: true, cwd }), bytes: 256 };
+  entry = { state: mod.createLiveTurnState(runId, sessionId, epoch, { mergeProse: true, compactToolPatches: true, cwd }), bytes: 256 };
   ctx.liveRuns.set(runId, entry);
   ctx.liveBytes += entry.bytes;
   trimLiveMap(ctx);
   return entry;
 }
 
-function translateBusEvent(ctx, mod, ev) {
+function translateBusEvent(ctx, mod, ev, epoch = schemaEpoch) {
   if (!ev || typeof ev !== "object") return [];
   const out = [];
 
   if (ev.type === "session_gone" && ev.id) {
     for (const [rid, entry] of ctx.liveRuns) {
       if (entry.state.sessionId === ev.id) {
-        ctx.liveBytes -= entry.bytes;
+        ctx.liveBytes = Math.max(0, ctx.liveBytes - entry.bytes);
         ctx.liveRuns.delete(rid);
       }
     }
@@ -848,23 +881,35 @@ function translateBusEvent(ctx, mod, ev) {
     return out;
   }
 
-  if (ctx.focus && ev.sessionId && ev.sessionId !== ctx.focus && !PASSTHROUGH_TYPES.has(ev.type)) {
+  // 分离焦点外透传与块翻译：非焦点会话只透传全局状态通知，绝不进入 reduceLiveEvent 或污染 liveRuns（B5-07）
+  if (ctx.focus && ev.sessionId && ev.sessionId !== ctx.focus) {
+    if (PASSTHROUGH_TYPES.has(ev.type)) out.push(ev);
     return out;
   }
 
   if (ev.runId && (!GATED_LIVE_TYPES.has(ev.type) || ctx.liveRuns.has(ev.runId))) {
     const runCwd = ev.cwd || (ev.sessionId ? runOfSession(ev.sessionId)?.cwd : "") || "";
-    const entry = getOrCreateRunState(ctx, mod, ev.runId, ev.sessionId || "", runCwd);
+    const entry = getOrCreateRunState(ctx, mod, epoch, ev.runId, ev.sessionId || "", runCwd);
     const beforeLen = entry.state.segText ? entry.state.segText.length : 0;
     const patches = mod.reduceLiveEvent(entry.state, ev);
     const afterLen = entry.state.segText ? entry.state.segText.length : 0;
-    const deltaBytes = Math.max(0, afterLen - beforeLen) * 2;
+    let deltaBytes = Math.max(0, afterLen - beforeLen) * 2;
+    if (ev.type === "tool_use" || ev.type === "tool_update" || ev.type === "tool_result") {
+      deltaBytes += 512;
+    }
     entry.bytes += deltaBytes;
     ctx.liveBytes += deltaBytes;
     trimLiveMap(ctx);
+    // 单轮或单连接超硬预算：清掉膨胀状态并请求客户端重取一致快照，绝不继续静默增长（B5-04）
+    if (entry.bytes > MAX_SINGLE_RUN_BYTES || ctx.liveBytes > MAX_LIVE_BYTES) {
+      ctx.liveRuns.clear();
+      ctx.liveBytes = 0;
+      ctx.budgetExceeded = true;
+      return out;
+    }
     for (const p of patches) out.push(p);
     if (ev.type === "run_end") {
-      ctx.liveBytes -= entry.bytes;
+      ctx.liveBytes = Math.max(0, ctx.liveBytes - entry.bytes);
       ctx.liveRuns.delete(ev.runId);
     }
   }
@@ -880,6 +925,13 @@ function writeSseEv(res, ev, seq) {
   writeNativeClient(res, `${idPart}data: ${JSON.stringify(ev)}\n\n`);
 }
 
+/** 同一 bus 事件的多帧只在尾帧提交 id: BOOT.seq，防止中段断线越过同组余帧（B5-05） */
+function writeSseBatch(res, list, seq) {
+  for (let i = 0; i < list.length; i++) {
+    writeSseEv(res, list[i], i === list.length - 1 ? seq : null);
+  }
+}
+
 // 周期检查工作区热重载（仅存在活跃原生流且允许热重载时）
 if (LIVE) {
   setInterval(() => {
@@ -890,9 +942,14 @@ if (LIVE) {
 export async function routeNative(req, res, u, p) {
   if (!p.startsWith("/api/native/")) return NEXT;
 
-  // 开发期工作区 ui-blocks.js 手动触发重载（严格受 WITH_DEV_BRIDGE 门控）
+  // 开发期工作区 ui-blocks.js 手动触发重载（严格受 WITH_DEV_BRIDGE 门控 + 500ms 限频 B5-01）
   if (req.method === "POST" && p === "/api/native/reload") {
     if (!canHotReloadWorkspace()) return sendJson(res, 403, { ok: false, error: "forbidden" });
+    const now = Date.now();
+    if (now - lastManualReloadAt < HOT_CHECK_INTERVAL_MS) {
+      return sendJson(res, 429, { ok: false, throttled: true, schemaEpoch });
+    }
+    lastManualReloadAt = now;
     const r = maybeHotReload({ force: true });
     return sendJson(res, 200, { ok: !r.error, ...r });
   }
@@ -913,16 +970,17 @@ export async function routeNative(req, res, u, p) {
     const live = runOfSession(sid);
     const liveRunId = live ? live.id : null;
     const liveSessionId = live ? (live.sessionId || sid) : sid;
-    const liveLogSnap = (live && needLiveSnap) ? cloneLogEntries(live.log) : null;
-    if (liveRunId && needLiveSnap) putSessionSnap(liveRunId, busBoot, busSeq, liveLogSnap, liveSessionId);
+    const clonedLive = (live && needLiveSnap) ? cloneLogEntriesBounded(live.log) : null;
+    const liveLogSnap = clonedLive ? clonedLive.logSnap : null;
+    if (liveRunId && needLiveSnap && clonedLive) putSessionSnap(liveRunId, busBoot, busSeq, liveLogSnap, liveSessionId, clonedLive.bytes);
 
     if (!found) {
       if (live && !live.ended) {
         maybeHotReload();
-        const mod = ensureUiBlocksLoaded();
+        const { mod, epoch } = captureUiBlocks();
         const liveCwd = live.cwd || CFG.workspace;
-        const st = mod.createLiveTurnState(live.id, sid, schemaEpoch, { mergeProse: true, compactToolPatches: true, cwd: liveCwd });
-        let doc = { schemaEpoch, blocks: [] };
+        const st = mod.createLiveTurnState(live.id, sid, epoch, { mergeProse: true, compactToolPatches: true, cwd: liveCwd });
+        let doc = { schemaEpoch: epoch, blocks: [] };
         for (const ev of liveLogSnap || []) {
           for (const patch of mod.reduceLiveEvent(st, ev)) doc = mod.applyNativePatch(doc, patch);
         }
@@ -940,7 +998,7 @@ export async function routeNative(req, res, u, p) {
           id: sid,
           title: NAMES[sid] || fallbackTitle,
           cwd: liveCwd,
-          schemaEpoch,
+          schemaEpoch: epoch,
           blocks: doc.blocks,
           cursor: "0:0",
           hasMore: false,
@@ -980,7 +1038,7 @@ export async function routeNative(req, res, u, p) {
       }
       if (fwd >= 0) {
         maybeHotReload();
-        const mod = ensureUiBlocksLoaded();
+        const { mod, epoch } = captureUiBlocks();
         const budget = Math.max(20, Math.min(400, Math.floor(limit || 120)));
         const itemLimit = Math.max(12, Math.min(40, Math.ceil(budget / 3)));
         const sessCwd = meta.cwd || CFG.workspace;
@@ -999,7 +1057,7 @@ export async function routeNative(req, res, u, p) {
           id: sid,
           title,
           cwd: sessCwd,
-          schemaEpoch,
+          schemaEpoch: epoch,
           blocks: conv.blocks,
           cursor: `${fwdPage.from}:0`,
           hasMore: fwdPage.from > 0,
@@ -1035,7 +1093,7 @@ export async function routeNative(req, res, u, p) {
   // 原生增量事件流：GET /api/native/events
   if (req.method === "GET" && p === "/api/native/events") {
     maybeHotReload();
-    const mod = ensureUiBlocksLoaded();
+    const { mod, epoch } = captureUiBlocks();
     res.writeHead(200, {
       "content-type": "text/event-stream; charset=utf-8",
       "cache-control": "no-cache, no-transform",
@@ -1047,7 +1105,7 @@ export async function routeNative(req, res, u, p) {
     const lastId = String(req.headers["last-event-id"] || u.searchParams.get("since") || "");
     const focus = String(u.searchParams.get("focus") || "");
     const skipRunId = String(u.searchParams.get("skipRunId") || "");
-    const replay = getBusReplay(lastId);
+    let replay = getBusReplay(lastId);
     const cid = registerNativeClient(res);
 
     const ctx = {
@@ -1058,6 +1116,7 @@ export async function routeNative(req, res, u, p) {
       liveBytes: 0,
       pendDelta: null,
       pendTimer: null,
+      budgetExceeded: false,
       closed: false,
     };
 
@@ -1066,9 +1125,10 @@ export async function routeNative(req, res, u, p) {
       const pEv = ctx.pendDelta;
       ctx.pendDelta = null;
       if (!pEv || ctx.closed) return;
-      const activeMod = ensureUiBlocksLoaded();
-      const translated = translateBusEvent(ctx, activeMod, pEv.ev);
-      for (const tev of translated) writeSseEv(res, tev, pEv.seq);
+      const snap = captureUiBlocks();
+      const translated = translateBusEvent(ctx, snap.mod, pEv.ev, snap.epoch);
+      if (ctx.budgetExceeded) { try { res.end(); } catch { /* 忽略关闭异常 */ } return; }
+      writeSseBatch(res, translated, pEv.seq);
     };
 
     const enqueueLive = (ev, seq) => {
@@ -1088,9 +1148,10 @@ export async function routeNative(req, res, u, p) {
         return;
       }
       flushPending();
-      const activeMod = ensureUiBlocksLoaded();
-      const translated = translateBusEvent(ctx, activeMod, ev);
-      for (const tev of translated) writeSseEv(res, tev, seq);
+      const snap = captureUiBlocks();
+      const translated = translateBusEvent(ctx, snap.mod, ev, snap.epoch);
+      if (ctx.budgetExceeded) { try { res.end(); } catch { /* 忽略关闭异常 */ } return; }
+      writeSseBatch(res, translated, seq);
     };
 
     const offPub = onPublish(enqueueLive);
@@ -1112,6 +1173,45 @@ export async function routeNative(req, res, u, p) {
     onOnce(res, "close", cleanup);
     onOnce(res, "error", cleanup);
 
+    // 2a) 续传前先核验译码基线：若缺少必需的 run 状态（快照淘汰或中途直连续传），退回完整重放防止覆盖前半段正文（B5-06）
+    let effectiveResume = !!replay.resume;
+    if (effectiveResume) {
+      const focusLive = focus ? runOfSession(focus) : null;
+      const snapRunId = skipRunId || (focusLive && !focusLive.ended ? focusLive.id : "");
+      const snap = snapRunId ? takeSessionSnap(snapRunId, lastId) : null;
+      if (snap && Array.isArray(snap.logSnap) && snap.logSnap.length) {
+        const warmSid = snap.sessionId || focus || "";
+        for (const rawEv of snap.logSnap) {
+          if (!rawEv || typeof rawEv !== "object") continue;
+          const ev = (!rawEv.runId || (!rawEv.sessionId && warmSid))
+            ? { ...rawEv, runId: rawEv.runId || snapRunId, sessionId: rawEv.sessionId || warmSid }
+            : rawEv;
+          translateBusEvent(ctx, mod, ev, epoch);
+        }
+      }
+      const hasBaseline = new Set(ctx.liveRuns.keys());
+      for (const item of replay.catchupEvents || []) {
+        const ev = item && item.ev;
+        if (!ev || typeof ev !== "object") continue;
+        if (focus && ev.sessionId && ev.sessionId !== focus) continue;
+        if (!ev.runId) continue;
+        if (ev.type === "run_start") { hasBaseline.add(ev.runId); continue; }
+        if (BLOCK_BASELINE_TYPES.has(ev.type) && !hasBaseline.has(ev.runId)) {
+          effectiveResume = false;
+          break;
+        }
+      }
+      const focusLiveHasLog = !!(focusLive && !focusLive.ended && Array.isArray(focusLive.log) && focusLive.log.length > 0);
+      if (effectiveResume && focusLiveHasLog && !hasBaseline.has(focusLive.id)) {
+        effectiveResume = false;
+      }
+      if (!effectiveResume) {
+        ctx.liveRuns.clear();
+        ctx.liveBytes = 0;
+        replay = getBusReplay("");
+      }
+    }
+
     // 1) hello
     writeNativeClient(res, "retry: 1500\n\n");
     writeSseEv(res, {
@@ -1119,27 +1219,17 @@ export async function routeNative(req, res, u, p) {
       boot: replay.boot,
       cid,
       busSeq: replay.seq,
-      schemaEpoch,
-      resume: replay.resume,
+      schemaEpoch: epoch,
+      resume: effectiveResume,
       ...replay.snapshot,
     }, null);
 
-    // 2) 重放（续传走 BUS.ring，断久走 replayableRuns()，全部经同一套 ui-blocks.js 产出确定性 blockId）
-    if (replay.resume) {
-      const snap = skipRunId ? takeSessionSnap(skipRunId, lastId) : null;
-      if (snap && Array.isArray(snap.logSnap) && snap.logSnap.length) {
-        const warmSid = snap.sessionId || focus || "";
-        for (const rawEv of snap.logSnap) {
-          if (!rawEv || typeof rawEv !== "object") continue;
-          const ev = (!rawEv.runId || (!rawEv.sessionId && warmSid))
-            ? { ...rawEv, runId: rawEv.runId || skipRunId, sessionId: rawEv.sessionId || warmSid }
-            : rawEv;
-          translateBusEvent(ctx, mod, ev);
-        }
-      }
+    // 2b) 重放（续传走 BUS.ring，断久或缺少译码基线走 replayableRuns()，全部经同一套 ui-blocks.js 产出确定性 blockId）
+    if (effectiveResume) {
       for (const item of replay.catchupEvents) {
-        const translated = translateBusEvent(ctx, mod, item.ev);
-        for (const tev of translated) writeSseEv(res, tev, item.seq);
+        const translated = translateBusEvent(ctx, mod, item.ev, epoch);
+        if (ctx.budgetExceeded) { try { res.end(); } catch { /* 忽略关闭异常 */ } return; }
+        writeSseBatch(res, translated, item.seq);
       }
     } else {
       const sorted = replay.runs.slice().sort((a, b) => {
@@ -1150,14 +1240,15 @@ export async function routeNative(req, res, u, p) {
       for (const run of sorted) {
         if (!Array.isArray(run.log)) continue;
         for (const ev of run.log) {
-          const translated = translateBusEvent(ctx, mod, ev);
-          for (const tev of translated) writeSseEv(res, tev, null);
+          const translated = translateBusEvent(ctx, mod, ev, epoch);
+          if (ctx.budgetExceeded) { try { res.end(); } catch { /* 忽略关闭异常 */ } return; }
+          writeSseBatch(res, translated, null);
         }
       }
     }
 
     // 3) sync 尾帧
-    writeSseEv(res, { type: "sync", schemaEpoch }, replay.seq);
+    writeSseEv(res, { type: "sync", schemaEpoch: epoch }, replay.seq);
     return;
   }
 
@@ -1173,5 +1264,6 @@ export function _resetNativeForTest() {
   uiBlocksMod = null;
   loadedHotMtime = -1;
   lastHotCheckAt = 0;
+  lastManualReloadAt = 0;
   schemaEpoch = 1;
 }

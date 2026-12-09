@@ -28,6 +28,13 @@ public final class DevBridgeClient {
     private static final String TAG = "hachimia-dev-net";
     private static final String METHOD_GET_CREDENTIALS = "getCredentials";
     private static final String JSON_CT = "application/json; charset=utf-8";
+    public static final int MAX_LARGE_RESPONSE_BYTES = 16 << 20;
+    public static final int MAX_DEFAULT_RESPONSE_BYTES = 8 << 20;
+    public static final int MAX_ERROR_RESPONSE_BYTES = 256 << 10;
+
+    public static final class ResponseTooLargeException extends IOException {
+        public ResponseTooLargeException(String msg) { super(msg); }
+    }
 
     public record FetchResult(boolean ok, int statusCode, String body, String endpoint, String error) {}
 
@@ -68,12 +75,23 @@ public final class DevBridgeClient {
         }
         NativeHostBridge.applyBridge(host, port, token, spawnKey, ws);
         if (!NativeHostBridge.proveGateway(true)) {
+            NativeHostBridge.clearBridge();
             return "已拿到主力凭据，但网关身份校验（/__proof）未通过，请稍后重试";
         }
         return null;
     }
 
-    private record Attempt(FetchResult result, boolean readTimeout, boolean uncertainOutcome) {}
+    private record Attempt(FetchResult result, boolean readTimeout, boolean uncertainOutcome, boolean nonRetryable) {}
+
+    public static int maxResponseBytesForPath(String path) {
+        if (path != null && (path.startsWith("/api/native/session/")
+                || path.startsWith("/api/session/")
+                || path.startsWith("/api/file")
+                || path.startsWith("/api/git/"))) {
+            return MAX_LARGE_RESPONSE_BYTES;
+        }
+        return MAX_DEFAULT_RESPONSE_BYTES;
+    }
 
     /** 纯 JVM 可测只读 HTTP 方法判定：仅 GET/HEAD 允许断连/401/403 自动重发。 */
     public static boolean isReadOnlyMethod(String method) {
@@ -118,7 +136,7 @@ public final class DevBridgeClient {
     ) {
         boolean readOnly = isReadOnlyMethod(method);
         if (NativeHostBridge.bridgeOnly()) {
-            if (!NativeHostBridge.hasGatewayCredentials()
+            if (!NativeHostBridge.hasProvedGatewayCredentials()
                     || (!readOnly && !NativeHostBridge.proveGateway(true))) {
                 String err = refreshAndProve(ctx);
                 if (err != null) return new FetchResult(false, 0, "", endpoint(), err);
@@ -127,8 +145,9 @@ public final class DevBridgeClient {
         Attempt firstAttempt = doRequest(method, path, body, contentType, readTimeoutMs);
         FetchResult first = firstAttempt.result();
         if (first.ok()) return first;
-        // 读超时说明网关可达只是子命令较慢，不重复刷桥接凭据再盲等一轮超时；写请求绝不自动重发
-        boolean shouldRetry = shouldAutoRetry(NativeHostBridge.bridgeOnly(), method, first.statusCode(), firstAttempt.readTimeout())
+        // 读超时/超限边界错误不重试；写请求绝不自动重发（B3-01 / B3-04）
+        boolean shouldRetry = !firstAttempt.nonRetryable()
+            && shouldAutoRetry(NativeHostBridge.bridgeOnly(), method, first.statusCode(), firstAttempt.readTimeout())
             && !firstAttempt.readTimeout();
         if (!shouldRetry) {
             if (!readOnly && firstAttempt.uncertainOutcome()) {
@@ -180,17 +199,21 @@ public final class DevBridgeClient {
             }
             dispatched = true;
             int code = conn.getResponseCode();
-            InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
-            String resp = readUtf8(stream);
-            if (code >= 200 && code < 300) {
-                return new Attempt(new FetchResult(true, code, resp, endpoint(), null), false, false);
+            boolean okCode = code >= 200 && code < 300;
+            InputStream stream = okCode ? conn.getInputStream() : conn.getErrorStream();
+            int limit = okCode ? maxResponseBytesForPath(path) : MAX_ERROR_RESPONSE_BYTES;
+            String resp = readUtf8Bounded(stream, limit);
+            if (okCode) {
+                return new Attempt(new FetchResult(true, code, resp, endpoint(), null), false, false, false);
             }
             String errMsg = extractErrorMessage(resp, code);
-            return new Attempt(new FetchResult(false, code, resp, endpoint(), errMsg), false, false);
+            return new Attempt(new FetchResult(false, code, resp, endpoint(), errMsg), false, false, false);
+        } catch (ResponseTooLargeException e) {
+            return new Attempt(new FetchResult(false, 0, "", endpoint(), e.getMessage()), false, false, true);
         } catch (SocketTimeoutException e) {
-            return new Attempt(new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关超时" : e.getMessage()), true, false);
+            return new Attempt(new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关超时" : e.getMessage()), true, false, false);
         } catch (IOException e) {
-            return new Attempt(new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关失败" : e.getMessage()), false, dispatched);
+            return new Attempt(new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关失败" : e.getMessage()), false, dispatched, false);
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -209,12 +232,20 @@ public final class DevBridgeClient {
         return "网关返回 HTTP " + code;
     }
 
-    private static String readUtf8(InputStream in) throws IOException {
+    public static String readUtf8Bounded(InputStream in, int maxBytes) throws IOException {
         if (in == null) return "";
+        int cap = maxBytes > 0 ? maxBytes : MAX_DEFAULT_RESPONSE_BYTES;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
+        int total = 0;
         try (InputStream s = in) {
-            for (int n; (n = s.read(buf)) > 0; ) out.write(buf, 0, n);
+            for (int n; (n = s.read(buf)) > 0; ) {
+                total += n;
+                if (total > cap) {
+                    throw new ResponseTooLargeException("网关响应体超过大小上限（" + cap + " 字节）");
+                }
+                out.write(buf, 0, n);
+            }
         }
         return out.toString(StandardCharsets.UTF_8.name());
     }

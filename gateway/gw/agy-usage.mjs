@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { CFG, LIVE, PATHS, SID_RE, log } from "./config.mjs";
@@ -5,11 +6,18 @@ import { isObj, loadState, writeAtomic } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
 import { RUNS } from "./runs.mjs";
 import { ACP_LIVE_CLIENTS, ACP_POOL } from "./acp-pool.mjs";
-import { BILL, PROVIDER, flushBill, noteTokenDelta } from "./providers.mjs";
+import {
+  BILL, PROVIDER, flushBill, getBillLastBrainBatchId, noteTokenDelta, setBillLastBrainBatchId,
+} from "./providers.mjs";
 import { sessModel } from "./sessmodel.mjs";
 import { USAGE, flushUsage, usageAdd } from "./usage.mjs";
+import {
+  clearPendingBrainJournal, executeBrainCommitBatch, makeBrainBatchId, readPendingBrainJournal,
+} from "./agy-journal.mjs";
 
 const AGY_STATE_FILE = path.join(CFG.home, ".cache", "ccapp-agy-usage-state.json");
+const AGY_JOURNAL_FILE = path.join(CFG.home, ".cache", "ccapp-agy-usage-journal.json");
+const AGY_SHARD_DIR = path.join(CFG.home, ".cache", "ccapp-agy-usage-shards");
 const BACKFILL_STATE_FILE = path.join(CFG.home, ".cache", "ccapp-backfill-applied.json");
 const MODEL_SUFFIX_RE = /-(?:tiered-)?(?:xhigh|high|medium|low)$/;
 const UUID_GLOBAL_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -19,6 +27,13 @@ const READ_CHUNK = 512 * 1024;
 const MAX_SINGLE_LINE = 16 << 20;
 const FOLLOWUP_DELAY_MS = 350;
 const PERIODIC_SCAN_MS = 20_000;
+const INLINE_EXTRA_KEY_CAP = 5000;
+const INLINE_CLAUDE_TURN_CAP = 50000;
+const MAX_SHARD_KEYS = 500_000;
+const MAX_STATE_BYTES = 16 << 20;
+const MAX_RECEIPTS_PER_CONV = 200;
+const RECEIPT_TTL_MS = 7 * 86400e3;
+const ASYNC_YIELD_BYTES = 1 << 20;
 
 export function normAgyModel(model) {
   const s = String(model || "").trim();
@@ -32,6 +47,25 @@ function defaultBrainDir() {
 
 function getBrainDir(brainDirOverride) {
   return brainDirOverride || defaultBrainDir();
+}
+
+function shardFileFor(kind, id) {
+  const h = crypto.createHash("sha256").update(String(id)).digest("hex").slice(0, 24);
+  return path.join(AGY_SHARD_DIR, `${kind}-${h}.json`);
+}
+
+function readShardJson(file) {
+  try {
+    const st = fs.lstatSync(file);
+    if (st.isSymbolicLink() || !st.isFile() || st.size <= 0 || st.size > MAX_STATE_BYTES) return null;
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function removeShardFile(file) {
+  try { fs.rmSync(file, { force: true }); } catch {}
 }
 
 function defaultConvState() {
@@ -61,8 +95,17 @@ function cleanIntSteps(arr) {
   const out = [];
   const seen = new Set();
   for (const x of arr) {
+    if (Array.isArray(x) && x.length === 2) {
+      const a = Number(x[0]), b = Number(x[1]);
+      if (Number.isInteger(a) && Number.isInteger(b) && a >= 0 && b >= a && (b - a) <= MAX_SHARD_KEYS) {
+        for (let v = a; v <= b && out.length < MAX_SHARD_KEYS; v++) {
+          if (!seen.has(v)) { seen.add(v); out.push(v); }
+        }
+      }
+      continue;
+    }
     const n = Number(x);
-    if (Number.isInteger(n) && n >= 0 && !seen.has(n)) {
+    if (Number.isInteger(n) && n >= 0 && !seen.has(n) && out.length < MAX_SHARD_KEYS) {
       seen.add(n);
       out.push(n);
     }
@@ -71,7 +114,23 @@ function cleanIntSteps(arr) {
   return out;
 }
 
-function cleanStrKeys(arr, cap = 5000) {
+function compressIntSteps(arr) {
+  if (!Array.isArray(arr) || arr.length < 3) return Array.isArray(arr) ? arr : [];
+  const out = [];
+  let i = 0;
+  while (i < arr.length) {
+    let j = i;
+    while (j + 1 < arr.length && arr[j + 1] === arr[j] + 1) j++;
+    if (j - i >= 2) out.push([arr[i], arr[j]]);
+    else {
+      for (let k = i; k <= j; k++) out.push(arr[k]);
+    }
+    i = j + 1;
+  }
+  return out;
+}
+
+function cleanStrKeys(arr, cap = MAX_SHARD_KEYS) {
   if (!Array.isArray(arr)) return [];
   const out = [];
   const seen = new Set();
@@ -84,7 +143,38 @@ function cleanStrKeys(arr, cap = 5000) {
   return out;
 }
 
-function cleanConvState(raw) {
+function mergeStrKeys(base, extra, cap = MAX_SHARD_KEYS) {
+  if (!Array.isArray(extra) || !extra.length) return base;
+  const seen = new Set(base);
+  for (const x of extra) {
+    if (typeof x !== "string" || !x || seen.has(x)) continue;
+    if (base.length >= cap) break;
+    seen.add(x);
+    base.push(x);
+  }
+  return base;
+}
+
+function cleanReceiptsList(arr) {
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  const seen = new Set();
+  const minTs = Date.now() - RECEIPT_TTL_MS;
+  for (const r of arr) {
+    if (!isObj(r) || typeof r.id !== "string" || !r.id || seen.has(r.id)) continue;
+    const tsMs = Number.isFinite(+r.tsMs) && +r.tsMs > 0 ? Math.floor(+r.tsMs) : 0;
+    if (tsMs > 0 && tsMs < minTs) continue;
+    const inT = Math.max(0, Math.floor(Number(r.in) || 0));
+    const cacheT = Math.max(0, Math.floor(Number(r.cache) || 0));
+    const outT = Math.max(0, Math.floor(Number(r.out) || 0));
+    if (inT + cacheT + outT <= 0) continue;
+    seen.add(r.id);
+    out.push({ id: r.id, tsMs, in: inT, cache: cacheT, out: outT });
+  }
+  return out.slice(-MAX_RECEIPTS_PER_CONV);
+}
+
+function cleanConvState(raw, cid = null) {
   if (!isObj(raw)) return null;
   const c = defaultConvState();
   c.offset = Number.isFinite(+raw.offset) && +raw.offset >= 0 ? Math.floor(+raw.offset) : 0;
@@ -100,10 +190,17 @@ function cleanConvState(raw) {
   c.lastModel = typeof raw.lastModel === "string" ? raw.lastModel : "";
   c.maxStep = Number.isInteger(raw.maxStep) && raw.maxStep >= -1 ? raw.maxStep : -1;
   c.extraSteps = cleanIntSteps(raw.extraSteps);
-  c.extraStepKeys = cleanStrKeys(raw.extraStepKeys);
+  c.extraStepKeys = cleanStrKeys(raw.extraStepKeys, MAX_SHARD_KEYS);
   c.maxBillStep = Number.isInteger(raw.maxBillStep) && raw.maxBillStep >= -1 ? raw.maxBillStep : -1;
   c.extraBillSteps = cleanIntSteps(raw.extraBillSteps);
-  c.extraBillKeys = cleanStrKeys(raw.extraBillKeys);
+  c.extraBillKeys = cleanStrKeys(raw.extraBillKeys, MAX_SHARD_KEYS);
+  if (cid && raw.keyShard) {
+    const sh = readShardJson(shardFileFor("conv", cid));
+    if (isObj(sh)) {
+      mergeStrKeys(c.extraStepKeys, sh.u, MAX_SHARD_KEYS);
+      mergeStrKeys(c.extraBillKeys, sh.b, MAX_SHARD_KEYS);
+    }
+  }
   return c;
 }
 
@@ -114,6 +211,7 @@ const agyStateDefault = () => ({
   clearIsolated: false,
   convs: Object.create(null),
   claudeTurns: Object.create(null),
+  fallbackReceipts: Object.create(null),
 });
 
 function agyStateShape(j) {
@@ -126,26 +224,39 @@ function agyStateShape(j) {
   if (isObj(j.convs)) {
     for (const [cid, raw] of Object.entries(j.convs)) {
       if (!cid || cid === "__proto__" || cid === "constructor" || cid === "prototype") continue;
-      const clean = cleanConvState(raw);
+      const clean = cleanConvState(raw, cid);
       if (clean) out.convs[cid] = clean;
     }
   }
+  const ctShards = isObj(j.claudeTurnShards) ? j.claudeTurnShards : null;
   if (isObj(j.claudeTurns)) {
     for (const [sid, arr] of Object.entries(j.claudeTurns)) {
       if (!sid || sid === "__proto__" || sid === "constructor" || sid === "prototype") continue;
-      const keys = cleanStrKeys(arr, 50000);
+      const keys = cleanStrKeys(arr, MAX_SHARD_KEYS);
+      if (ctShards && ctShards[sid]) {
+        const sh = readShardJson(shardFileFor("ct", sid));
+        if (Array.isArray(sh)) mergeStrKeys(keys, sh, MAX_SHARD_KEYS);
+      }
       if (keys.length) out.claudeTurns[sid] = keys;
+    }
+  }
+  if (isObj(j.fallbackReceipts)) {
+    for (const [cid, arr] of Object.entries(j.fallbackReceipts)) {
+      if (!cid || cid === "__proto__" || cid === "constructor" || cid === "prototype") continue;
+      const list = cleanReceiptsList(arr);
+      if (list.length) out.fallbackReceipts[cid] = list;
     }
   }
   return out;
 }
 
 const STATE = (() => {
-  const loaded = loadState(AGY_STATE_FILE, { shape: agyStateShape, fallback: agyStateDefault, max: 16 << 20 });
+  const loaded = loadState(AGY_STATE_FILE, { shape: agyStateShape, fallback: agyStateDefault, max: MAX_STATE_BYTES });
   return loaded.data;
 })();
 
 let stateDirty = false;
+let stateCapacityBlocked = false;
 let agyGen = 0;
 let bootstrapPromise = null;
 let followupTimer = null;
@@ -153,6 +264,16 @@ const pendingFollowupConvs = new Set();
 let pendingFollowupProviders = null;
 let pendingFollowupBrainDir = null;
 let quotaRefreshHook = null;
+const strKeySetCache = new WeakMap();
+
+function getStrKeySet(arr) {
+  let set = strKeySetCache.get(arr);
+  if (!set) {
+    set = new Set(arr);
+    strKeySetCache.set(arr, set);
+  }
+  return set;
+}
 
 function markStateDirty() {
   stateDirty = true;
@@ -211,14 +332,23 @@ function addIntStep(conv, maxField, extraField, sidx) {
 
 function hasStepKey(conv, maxField, extraField, keyField, key) {
   if (typeof key === "number") return hasStep(conv[maxField], conv[extraField], key);
-  return Array.isArray(conv[keyField]) && conv[keyField].includes(key);
+  const arr = conv[keyField];
+  if (!Array.isArray(arr) || !arr.length) return false;
+  return getStrKeySet(arr).has(String(key));
 }
 
 function addStepKey(conv, maxField, extraField, keyField, key) {
   if (typeof key === "number") return addIntStep(conv, maxField, extraField, key);
   const s = String(key);
   const arr = Array.isArray(conv[keyField]) ? conv[keyField] : (conv[keyField] = []);
-  if (arr.includes(s)) return false;
+  const set = getStrKeySet(arr);
+  if (set.has(s)) return false;
+  if (arr.length >= MAX_SHARD_KEYS) {
+    stateCapacityBlocked = true;
+    log(`[agy-usage] 去重键容量触达硬上限（${MAX_SHARD_KEYS}），停止提交以防静默截断`);
+    return false;
+  }
+  set.add(s);
   arr.push(s);
   return true;
 }
@@ -227,6 +357,195 @@ const hasUsageStep = (conv, key) => hasStepKey(conv, "maxStep", "extraSteps", "e
 const addUsageStep = (conv, key) => addStepKey(conv, "maxStep", "extraSteps", "extraStepKeys", key);
 const hasBillStep = (conv, key) => hasStepKey(conv, "maxBillStep", "extraBillSteps", "extraBillKeys", key);
 const addBillStep = (conv, key) => addStepKey(conv, "maxBillStep", "extraBillSteps", "extraBillKeys", key);
+
+function addFallbackReceipt(convId, receipt) {
+  if (!convId || !receipt || !receipt.id) return false;
+  if (!Object.hasOwn(STATE.fallbackReceipts, convId)) STATE.fallbackReceipts[convId] = [];
+  const list = STATE.fallbackReceipts[convId];
+  if (list.some((r) => r.id === receipt.id)) return false;
+  list.push(receipt);
+  if (list.length > MAX_RECEIPTS_PER_CONV) list.splice(0, list.length - MAX_RECEIPTS_PER_CONV);
+  markStateDirty();
+  return true;
+}
+
+function consumeFallbackReceipt(convId, receiptId) {
+  if (!convId || !receiptId || !Object.hasOwn(STATE.fallbackReceipts, convId)) return false;
+  const list = STATE.fallbackReceipts[convId];
+  const idx = list.findIndex((r) => r.id === receiptId);
+  if (idx < 0) return false;
+  list.splice(idx, 1);
+  if (!list.length) delete STATE.fallbackReceipts[convId];
+  markStateDirty();
+  return true;
+}
+
+function flushStateOnly(force = false) {
+  if (!force && !stateDirty) return true;
+  if (stateCapacityBlocked) return false;
+  const convOut = Object.create(null);
+  const shardWrites = [];
+  const shardRemovals = [];
+  for (const [cid, conv] of Object.entries(STATE.convs)) {
+    const uKeys = Array.isArray(conv.extraStepKeys) ? conv.extraStepKeys : [];
+    const bKeys = Array.isArray(conv.extraBillKeys) ? conv.extraBillKeys : [];
+    if (uKeys.length > MAX_SHARD_KEYS || bKeys.length > MAX_SHARD_KEYS) {
+      stateCapacityBlocked = true;
+      log(`[agy-usage] 会话 ${cid} 去重键超硬上限，停止写盘`);
+      return false;
+    }
+    const needShard = uKeys.length > INLINE_EXTRA_KEY_CAP || bKeys.length > INLINE_EXTRA_KEY_CAP;
+    const diskConv = {
+      ...conv,
+      extraSteps: compressIntSteps(conv.extraSteps),
+      extraBillSteps: compressIntSteps(conv.extraBillSteps),
+      extraStepKeys: needShard ? uKeys.slice(0, INLINE_EXTRA_KEY_CAP) : uKeys,
+      extraBillKeys: needShard ? bKeys.slice(0, INLINE_EXTRA_KEY_CAP) : bKeys,
+      ...(needShard ? { keyShard: true } : {}),
+    };
+    const sf = shardFileFor("conv", cid);
+    if (needShard) {
+      const sp = JSON.stringify({
+        u: uKeys.slice(INLINE_EXTRA_KEY_CAP),
+        b: bKeys.slice(INLINE_EXTRA_KEY_CAP),
+      });
+      if (Buffer.byteLength(sp, "utf8") > MAX_STATE_BYTES) {
+        stateCapacityBlocked = true;
+        log(`[agy-usage] 会话 ${cid} 分片超 16MiB 上限，停止写盘`);
+        return false;
+      }
+      shardWrites.push([sf, sp]);
+    } else {
+      shardRemovals.push(sf);
+    }
+    convOut[cid] = diskConv;
+  }
+
+  const ctOut = Object.create(null);
+  const ctShards = Object.create(null);
+  let hasCtShard = false;
+  for (const [sid, arr] of Object.entries(STATE.claudeTurns)) {
+    const keys = Array.isArray(arr) ? arr : [];
+    if (keys.length > MAX_SHARD_KEYS) {
+      stateCapacityBlocked = true;
+      log(`[agy-usage] 会话 ${sid} claudeTurns 超硬上限，停止写盘`);
+      return false;
+    }
+    const sf = shardFileFor("ct", sid);
+    if (keys.length > INLINE_CLAUDE_TURN_CAP) {
+      const sp = JSON.stringify(keys.slice(INLINE_CLAUDE_TURN_CAP));
+      if (Buffer.byteLength(sp, "utf8") > MAX_STATE_BYTES) {
+        stateCapacityBlocked = true;
+        log(`[agy-usage] 会话 ${sid} claudeTurns 分片超 16MiB 上限，停止写盘`);
+        return false;
+      }
+      shardWrites.push([sf, sp]);
+      ctOut[sid] = keys.slice(0, INLINE_CLAUDE_TURN_CAP);
+      ctShards[sid] = true;
+      hasCtShard = true;
+    } else {
+      ctOut[sid] = keys;
+      shardRemovals.push(sf);
+    }
+  }
+
+  const diskState = {
+    v: STATE.v || 1,
+    bootstrapped: !!STATE.bootstrapped,
+    clearedAt: STATE.clearedAt || 0,
+    clearIsolated: !!STATE.clearIsolated,
+    convs: convOut,
+    claudeTurns: ctOut,
+    ...(hasCtShard ? { claudeTurnShards: ctShards } : {}),
+    ...(Object.keys(STATE.fallbackReceipts || {}).length ? { fallbackReceipts: STATE.fallbackReceipts } : {}),
+  };
+  const json = JSON.stringify(diskState);
+  if (Buffer.byteLength(json, "utf8") > MAX_STATE_BYTES) {
+    stateCapacityBlocked = true;
+    log("[agy-usage] 状态文件超 16MiB 上限，停止写盘以防重启损坏");
+    return false;
+  }
+  for (const [sf, sp] of shardWrites) {
+    if (!writeAtomic(sf, sp, { mode: 0o600 })) return false;
+  }
+  const ok = writeAtomic(AGY_STATE_FILE, json, { mode: 0o600 });
+  if (ok) {
+    stateDirty = false;
+    for (const sf of shardRemovals) removeShardFile(sf);
+  }
+  return ok;
+}
+
+function applyStateMarks(marks) {
+  if (!isObj(marks)) return;
+  if (marks.bootstrapped) STATE.bootstrapped = true;
+  if (Array.isArray(marks.convMeta)) {
+    for (const m of marks.convMeta) {
+      if (!m || !m.cid) continue;
+      const conv = ensureConv(m.cid);
+      if (!conv.firstTs && m.firstTs) conv.firstTs = m.firstTs;
+      if (!conv.firstType && m.firstType) conv.firstType = m.firstType;
+      if (m.hasUser) conv.hasUser = true;
+      if (m.parentConv && !conv.parentConv) conv.parentConv = m.parentConv;
+      if (m.envelopeParent && !conv.envelopeParent) conv.envelopeParent = m.envelopeParent;
+      if (m.lastModel) conv.lastModel = m.lastModel;
+      if (Array.isArray(m.refs)) {
+        for (const r of m.refs) if (conv.refs.length < 300 && !conv.refs.includes(r)) conv.refs.push(r);
+      }
+      if (Number.isInteger(m.offset) && m.offset >= 0) conv.offset = m.offset;
+      if (Number.isInteger(m.size) && m.size >= 0) conv.size = m.size;
+      if (Number.isFinite(m.mtimeMs) && m.mtimeMs >= 0) conv.mtimeMs = m.mtimeMs;
+    }
+  }
+  if (Array.isArray(marks.usageKeys)) {
+    for (const [cid, k] of marks.usageKeys) addUsageStep(ensureConv(cid), k);
+  }
+  if (Array.isArray(marks.billKeys)) {
+    for (const [cid, k] of marks.billKeys) addBillStep(ensureConv(cid), k);
+  }
+  if (Array.isArray(marks.addReceipts)) {
+    for (const [cid, receipt] of marks.addReceipts) addFallbackReceipt(cid, receipt);
+  }
+  if (Array.isArray(marks.consumeReceipts)) {
+    for (const [cid, rid] of marks.consumeReceipts) consumeFallbackReceipt(cid, rid);
+  }
+  markStateDirty();
+}
+
+function getCommitHooks() {
+  return {
+    getUsageBatchId: () => USAGE.lastBrainBatchId || "",
+    setUsageBatchId: (id) => { USAGE.lastBrainBatchId = id; },
+    applyUsageOp: (op) => { usageAdd(op.d, op.sid, op.model, op.ts); },
+    flushUsage: () => flushUsage(false),
+    getBillBatchId: () => getBillLastBrainBatchId(),
+    setBillBatchId: (id) => setBillLastBrainBatchId(id),
+    applyBillOp: (op) => { noteTokenDelta(op.pid, op.d, op.ts); },
+    flushBill: () => flushBill(true),
+    applyStateMarks,
+    flushState: () => flushStateOnly(true),
+  };
+}
+
+let journalRecovered = false;
+
+export function recoverPendingBrainJournal() {
+  if (journalRecovered) return false;
+  journalRecovered = true;
+  const pending = readPendingBrainJournal(AGY_JOURNAL_FILE);
+  if (!pending) return false;
+  const res = executeBrainCommitBatch(AGY_JOURNAL_FILE, pending, getCommitHooks(), { skipJournalWrite: true });
+  if (!res.ok) {
+    journalRecovered = false;
+    log(`[agy-usage] 启动恢复未完成记账批次 ${pending.batchId} 失败（phase=${res.phase}）`);
+  }
+  return res.ok;
+}
+
+// 在 ESM 循环模块图全部初始化完成后立即于微任务恢复未完成记账批次，避免顶层 TDZ（B6-03）
+queueMicrotask(() => {
+  try { recoverPendingBrainJournal(); } catch {}
+});
 
 function lstatNonSymlinkDir(dirPath) {
   try {
@@ -331,7 +650,7 @@ function parseBrainLine(lineStr, lineStartOffset, convId, conv, st) {
   };
 }
 
-function readTranscriptRange(tpath, st, startOffset, onLine) {
+function readLinesChunkedSync(tpath, st, startOffset, onLine, { includeTrailingEof = false } = {}) {
   let fd = null;
   let pos = startOffset;
   try {
@@ -349,15 +668,20 @@ function readTranscriptRange(tpath, st, startOffset, onLine) {
           if (nl < 0 || nl > lastNl) break;
           const lineEnd = nl > lineStart && buf[nl - 1] === 0x0d ? nl - 1 : nl;
           if (lineEnd > lineStart) {
-            onLine(buf.subarray(lineStart, lineEnd).toString("utf8"), pos + lineStart);
+            onLine(buf.subarray(lineStart, lineEnd).toString("utf8"), pos + lineStart, false);
           }
           lineStart = nl + 1;
         }
         pos += lastNl + 1;
         continue;
       }
-      // No newline in chunk: either partial trailing line at EOF, or a single line > READ_CHUNK
+      // 无换行：可能是文件末尾未换行末行，或单行超 READ_CHUNK
       if (pos + n >= st.size && n < READ_CHUNK) {
+        if (includeTrailingEof) {
+          const lineEnd = n > 0 && buf[n - 1] === 0x0d ? n - 1 : n;
+          if (lineEnd > 0) onLine(buf.subarray(0, lineEnd).toString("utf8"), pos, false);
+          pos += n;
+        }
         break;
       }
       const lineStartOffset = pos;
@@ -377,7 +701,9 @@ function readTranscriptRange(tpath, st, startOffset, onLine) {
             parts.push(nb.subarray(0, nl));
             let lineStr = Buffer.concat(parts).toString("utf8");
             if (lineStr.endsWith("\r")) lineStr = lineStr.slice(0, -1);
-            if (lineStr) onLine(lineStr, lineStartOffset);
+            if (lineStr) onLine(lineStr, lineStartOffset, false);
+          } else {
+            onLine(null, lineStartOffset, true);
           }
           pos = cursor + nl + 1;
           foundNl = true;
@@ -385,11 +711,20 @@ function readTranscriptRange(tpath, st, startOffset, onLine) {
         }
         total += nn;
         cursor += nn;
-        if (total <= MAX_SINGLE_LINE) parts.push(nb.subarray(0, nn));
-        else tooBig = true;
+        if (!tooBig && total <= MAX_SINGLE_LINE) parts.push(nb.subarray(0, nn));
+        else { tooBig = true; parts.length = 0; }
       }
       if (!foundNl) {
-        // Reached EOF without finding newline -> incomplete trailing line
+        if (includeTrailingEof) {
+          if (!tooBig && total <= MAX_SINGLE_LINE) {
+            let lineStr = Buffer.concat(parts).toString("utf8");
+            if (lineStr.endsWith("\r")) lineStr = lineStr.slice(0, -1);
+            if (lineStr) onLine(lineStr, lineStartOffset, false);
+          } else {
+            onLine(null, lineStartOffset, true);
+          }
+          pos = cursor;
+        }
         break;
       }
     }
@@ -397,6 +732,117 @@ function readTranscriptRange(tpath, st, startOffset, onLine) {
     if (fd !== null) try { fs.closeSync(fd); } catch {}
   }
   return pos;
+}
+
+async function readLinesChunkedAsync(tpath, st, startOffset, onLine, {
+  includeTrailingEof = false, isAborted = null, yieldEveryBytes = ASYNC_YIELD_BYTES,
+} = {}) {
+  let fh = null;
+  let pos = startOffset;
+  let sinceYield = 0;
+  const maybeYield = async (bytes) => {
+    sinceYield += bytes;
+    if (sinceYield >= yieldEveryBytes) {
+      sinceYield = 0;
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+  try {
+    fh = await fs.promises.open(tpath, "r");
+    while (pos < st.size) {
+      if (isAborted?.()) return pos;
+      const len = Math.min(READ_CHUNK, st.size - pos);
+      const buf = Buffer.allocUnsafe(len);
+      const { bytesRead: n } = await fh.read(buf, 0, len, pos);
+      if (n <= 0) break;
+      const lastNl = buf.lastIndexOf(0x0a, n - 1);
+      if (lastNl >= 0) {
+        let lineStart = 0;
+        while (lineStart <= lastNl) {
+          const nl = buf.indexOf(0x0a, lineStart);
+          if (nl < 0 || nl > lastNl) break;
+          const lineEnd = nl > lineStart && buf[nl - 1] === 0x0d ? nl - 1 : nl;
+          if (lineEnd > lineStart) {
+            onLine(buf.subarray(lineStart, lineEnd).toString("utf8"), pos + lineStart, false);
+          }
+          lineStart = nl + 1;
+        }
+        pos += lastNl + 1;
+        await maybeYield(n);
+        continue;
+      }
+      if (pos + n >= st.size && n < READ_CHUNK) {
+        if (includeTrailingEof) {
+          const lineEnd = n > 0 && buf[n - 1] === 0x0d ? n - 1 : n;
+          if (lineEnd > 0) onLine(buf.subarray(0, lineEnd).toString("utf8"), pos, false);
+          pos += n;
+        }
+        break;
+      }
+      const lineStartOffset = pos;
+      const parts = [buf.subarray(0, n)];
+      let total = n;
+      let cursor = pos + n;
+      let foundNl = false;
+      let tooBig = false;
+      await maybeYield(n);
+      while (cursor < st.size) {
+        if (isAborted?.()) return pos;
+        const nextLen = Math.min(READ_CHUNK, st.size - cursor);
+        const nb = Buffer.allocUnsafe(nextLen);
+        const { bytesRead: nn } = await fh.read(nb, 0, nextLen, cursor);
+        if (nn <= 0) break;
+        const nl = nb.indexOf(0x0a, 0);
+        if (nl >= 0 && nl < nn) {
+          if (!tooBig && total + nl <= MAX_SINGLE_LINE) {
+            parts.push(nb.subarray(0, nl));
+            let lineStr = Buffer.concat(parts).toString("utf8");
+            if (lineStr.endsWith("\r")) lineStr = lineStr.slice(0, -1);
+            if (lineStr) onLine(lineStr, lineStartOffset, false);
+          } else {
+            onLine(null, lineStartOffset, true);
+          }
+          pos = cursor + nl + 1;
+          foundNl = true;
+          await maybeYield(nn);
+          break;
+        }
+        total += nn;
+        cursor += nn;
+        if (!tooBig && total <= MAX_SINGLE_LINE) parts.push(nb.subarray(0, nn));
+        else { tooBig = true; parts.length = 0; }
+        await maybeYield(nn);
+      }
+      if (!foundNl) {
+        if (includeTrailingEof) {
+          if (!tooBig && total <= MAX_SINGLE_LINE) {
+            let lineStr = Buffer.concat(parts).toString("utf8");
+            if (lineStr.endsWith("\r")) lineStr = lineStr.slice(0, -1);
+            if (lineStr) onLine(lineStr, lineStartOffset, false);
+          } else {
+            onLine(null, lineStartOffset, true);
+          }
+          pos = cursor;
+        }
+        break;
+      }
+    }
+  } finally {
+    if (fh !== null) try { await fh.close(); } catch {}
+  }
+  return pos;
+}
+
+function readTranscriptRange(tpath, st, startOffset, onLine) {
+  return readLinesChunkedSync(tpath, st, startOffset, (line, off) => {
+    if (line !== null) onLine(line, off);
+  }, { includeTrailingEof: false });
+}
+
+function readTranscriptRangeAsync(tpath, st, startOffset, onLine, opts = {}) {
+  return readLinesChunkedAsync(tpath, st, startOffset, (line, off) => {
+    if (line !== null) onLine(line, off);
+  }, { ...opts, includeTrailingEof: false });
 }
 
 function listClaudeProjectFiles() {
@@ -574,31 +1020,43 @@ function resolveProviderId(convId, attrSid, activeProviderMap) {
   return (PROVIDER?.login ? PROVIDER.id : null) || "antigravity";
 }
 
+/** 滑窗查找最早精确匹配区间 [start, end]，保留原 O(turns × steps²) 语义但降为 O(turns × steps)（B6-10） */
+function findEarliestStepWindow(brainSteps, cursor, ti, tc, to) {
+  const n = brainSteps.length;
+  const targetTot = ti + tc + to;
+  let end = cursor;
+  let si = 0, sc = 0, so = 0;
+  for (let start = cursor; start < n; start++) {
+    if (end < start) { end = start; si = 0; sc = 0; so = 0; }
+    while (end < n && (si + sc + so) < targetTot) {
+      const st = brainSteps[end];
+      si += Math.max(0, st.in || 0);
+      sc += Math.max(0, st.cache || 0);
+      so += Math.max(0, st.out || 0);
+      end++;
+    }
+    if (end > start && si === ti && sc === tc && so === to) {
+      return [start, end - 1];
+    }
+    if (end > start) {
+      const st0 = brainSteps[start];
+      si -= Math.max(0, st0.in || 0);
+      sc -= Math.max(0, st0.cache || 0);
+      so -= Math.max(0, st0.out || 0);
+    }
+  }
+  return null;
+}
+
 export function matchRecordedSteps(brainSteps, jsonlTurns) {
   const matched = new Set();
   const unmatchedTurns = [];
   const matches = [];
-  const n = brainSteps.length;
   let cursor = 0;
   for (const turn of jsonlTurns || []) {
-    const ti = turn.in || 0, tc = turn.cache || 0, to = turn.out || 0;
+    const ti = Math.max(0, turn.in || 0), tc = Math.max(0, turn.cache || 0), to = Math.max(0, turn.out || 0);
     if (ti === 0 && tc === 0 && to === 0) continue;
-    let found = null;
-    for (let start = cursor; start < n; start++) {
-      let si = 0, sc = 0, so = 0;
-      for (let end = start; end < n; end++) {
-        const st = brainSteps[end];
-        si += st.in;
-        sc += st.cache;
-        so += st.out;
-        if (si === ti && sc === tc && so === to) {
-          found = [start, end];
-          break;
-        }
-        if (si > ti || sc > tc || so > to) break;
-      }
-      if (found) break;
-    }
+    const found = findEarliestStepWindow(brainSteps, cursor, ti, tc, to);
     if (found) {
       const [s0, s1] = found;
       const stepKeys = [];
@@ -615,75 +1073,144 @@ export function matchRecordedSteps(brainSteps, jsonlTurns) {
   return { matched, unmatchedTurns, matches };
 }
 
-function readClaudeJsonlSync(filePath, { cutoff = 0, collectOldKeys = false } = {}) {
+async function matchRecordedStepsAsync(brainSteps, jsonlTurns, { isAborted = null, yieldEveryOps = 40000 } = {}) {
+  const matched = new Set();
+  const unmatchedTurns = [];
+  const matches = [];
+  const n = brainSteps.length;
+  let cursor = 0;
+  let work = 0;
+  for (const turn of jsonlTurns || []) {
+    if (isAborted?.()) return { matched, unmatchedTurns, matches, aborted: true };
+    const ti = Math.max(0, turn.in || 0), tc = Math.max(0, turn.cache || 0), to = Math.max(0, turn.out || 0);
+    if (ti === 0 && tc === 0 && to === 0) continue;
+    const found = findEarliestStepWindow(brainSteps, cursor, ti, tc, to);
+    work += Math.max(1, n - cursor);
+    if (found) {
+      const [s0, s1] = found;
+      const stepKeys = [];
+      for (let idx = s0; idx <= s1; idx++) {
+        matched.add(brainSteps[idx].stepKey);
+        stepKeys.push(brainSteps[idx].stepKey);
+      }
+      matches.push({ turn, stepKeys });
+      cursor = s1 + 1;
+    } else {
+      unmatchedTurns.push(turn);
+    }
+    if (work >= yieldEveryOps) {
+      work = 0;
+      await new Promise((r) => setImmediate(r));
+    }
+  }
+  return { matched, unmatchedTurns, matches, aborted: false };
+}
+
+/** 对账延迟到达的 brain transcript 与此前 RPC 兜底记账收据：命中的步骤仅补去重键、不再重复加数（B6-06） */
+function reconcileFallbackReceipts(cid, steps, conv) {
+  const receipts = cid && Object.hasOwn(STATE.fallbackReceipts, cid) ? STATE.fallbackReceipts[cid] : null;
+  if (!Array.isArray(receipts) || !receipts.length || !Array.isArray(steps) || !steps.length) {
+    return { matchedKeys: new Set(), consumedIds: [] };
+  }
+  const unrecorded = steps.filter((st) => !hasUsageStep(conv, st.stepKey) || !hasBillStep(conv, st.stepKey));
+  if (!unrecorded.length) return { matchedKeys: new Set(), consumedIds: [] };
+  const matchedKeys = new Set();
+  const consumedIds = [];
+  const { matches, unmatchedTurns } = matchRecordedSteps(unrecorded, receipts);
+  for (const { turn, stepKeys } of matches) {
+    consumedIds.push(turn.id);
+    for (const k of stepKeys) matchedKeys.add(k);
+  }
+  // 兜底：若 RPC 将缓存折入 input_tokens 导致 (in, cache) 拆分不同但 (in+cache, out) 一致且时间相近（±10 分钟），仍精准对账
+  if (unmatchedTurns.length) {
+    const remaining = unrecorded.filter((st) => !matchedKeys.has(st.stepKey));
+    const foldedSteps = remaining.map((st) => ({ ...st, in: st.in + st.cache, cache: 0 }));
+    const foldedReceipts = unmatchedTurns.map((r) => ({ ...r, in: r.in + r.cache, cache: 0 }));
+    const folded = matchRecordedSteps(foldedSteps, foldedReceipts);
+    const stepByKey = new Map(remaining.map((st) => [st.stepKey, st]));
+    for (const { turn, stepKeys } of folded.matches) {
+      const tsOk = !turn.tsMs || stepKeys.every((k) => {
+        const st = stepByKey.get(k);
+        return !st?.tsMs || Math.abs(st.tsMs - turn.tsMs) <= 600_000;
+      });
+      if (!tsOk) continue;
+      consumedIds.push(turn.id);
+      for (const k of stepKeys) matchedKeys.add(k);
+    }
+  }
+  return { matchedKeys, consumedIds };
+}
+
+function makeClaudeJsonlCollector({ cutoff = 0, collectOldKeys = false } = {}) {
   const seen = new Map();
   const order = [];
   const oldKeys = collectOldKeys ? [] : null;
-  let fd = null;
-  let st = null;
-  try {
-    st = fs.lstatSync(filePath);
-    if (st.isSymbolicLink() || !st.isFile() || st.size <= 0) return { turns: [], oldKeys: [] };
-    fd = fs.openSync(filePath, "r");
-    let pos = 0;
-    let lineNo = 0;
-    while (pos < st.size) {
-      const len = Math.min(READ_CHUNK, st.size - pos);
-      const buf = Buffer.allocUnsafe(len);
-      const n = fs.readSync(fd, buf, 0, len, pos);
-      if (n <= 0) break;
-      const lastNl = buf.lastIndexOf(0x0a, n - 1);
-      const limit = lastNl >= 0 ? lastNl : (pos + n >= st.size ? n - 1 : -1);
-      if (limit < 0) break;
-      let start = 0;
-      while (start <= limit) {
-        let nl = buf.indexOf(0x0a, start);
-        if (nl < 0 || nl > limit) nl = limit + 1;
-        const end = nl > start && buf[nl - 1] === 0x0d ? nl - 1 : nl;
-        if (end > start) {
-          const line = buf.subarray(start, end).toString("utf8");
-          lineNo++;
-          if (line.length >= 20 && /"type"\s*:\s*"(user|assistant)"/.test(line)) {
-            let e;
-            try { e = JSON.parse(line); } catch { e = null; }
-            if (e && !e.isSidechain && e.timestamp) {
-              const ts = Date.parse(e.timestamp);
-              if (Number.isFinite(ts)) {
-                const m = e.message || {};
-                if (e.type === "assistant" && m.usage && m.model !== "<synthetic>") {
-                  const mid = m.id || e.uuid;
-                  if (mid) {
-                    if (!seen.has(mid)) order.push(mid);
-                    seen.set(mid, {
-                      id: mid,
-                      tsMs: ts,
-                      model: normAgyModel(m.model || ""),
-                      in: (Number(m.usage.input_tokens) || 0) + (Number(m.usage.cache_creation_input_tokens) || 0),
-                      cache: Number(m.usage.cache_read_input_tokens) || 0,
-                      out: Number(m.usage.output_tokens) || 0,
-                    });
-                    if (oldKeys && ts < cutoff) oldKeys.push("a:" + mid);
-                  }
-                  if (oldKeys && ts < cutoff && Array.isArray(m.content)) {
-                    for (const c of m.content) if (c && c.type === "tool_use" && c.id) oldKeys.push("tl:" + c.id);
-                  }
-                } else if (oldKeys && ts < cutoff && e.type === "user" && m.role === "user" && !e.isMeta && !e.isCompactSummary) {
-                  oldKeys.push("u:" + (e.uuid || `${ts}:${lineNo}`));
-                }
-              }
+  let lineNo = 0;
+  const onLine = (line, _off, skipped) => {
+    lineNo++;
+    if (skipped || !line) return;
+    if (line.length >= 20 && /"type"\s*:\s*"(user|assistant)"/.test(line)) {
+      let e;
+      try { e = JSON.parse(line); } catch { e = null; }
+      if (e && !e.isSidechain && e.timestamp) {
+        const ts = Date.parse(e.timestamp);
+        if (Number.isFinite(ts)) {
+          const m = e.message || {};
+          if (e.type === "assistant" && m.usage && m.model !== "<synthetic>") {
+            const mid = m.id || e.uuid;
+            if (mid) {
+              if (!seen.has(mid)) order.push(mid);
+              seen.set(mid, {
+                id: mid,
+                tsMs: ts,
+                model: normAgyModel(m.model || ""),
+                in: (Number(m.usage.input_tokens) || 0) + (Number(m.usage.cache_creation_input_tokens) || 0),
+                cache: Number(m.usage.cache_read_input_tokens) || 0,
+                out: Number(m.usage.output_tokens) || 0,
+              });
+              if (oldKeys && ts < cutoff) oldKeys.push("a:" + mid);
             }
+            if (oldKeys && ts < cutoff && Array.isArray(m.content)) {
+              for (const c of m.content) if (c && c.type === "tool_use" && c.id) oldKeys.push("tl:" + c.id);
+            }
+          } else if (oldKeys && ts < cutoff && e.type === "user" && m.role === "user" && !e.isMeta && !e.isCompactSummary) {
+            oldKeys.push("u:" + (e.uuid || `${ts}:${lineNo}`));
           }
         }
-        start = nl + 1;
       }
-      pos += lastNl >= 0 ? lastNl + 1 : n;
     }
+  };
+  return {
+    onLine,
+    result: () => ({ turns: order.map((k) => seen.get(k)), oldKeys: oldKeys || [] }),
+  };
+}
+
+export function readClaudeJsonlSync(filePath, opts = {}) {
+  try {
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size <= 0) return { turns: [], oldKeys: [] };
+    const col = makeClaudeJsonlCollector(opts);
+    readLinesChunkedSync(filePath, st, 0, col.onLine, { includeTrailingEof: true });
+    return col.result();
   } catch {
     return { turns: [], oldKeys: [] };
-  } finally {
-    if (fd !== null) try { fs.closeSync(fd); } catch {}
   }
-  return { turns: order.map((k) => seen.get(k)), oldKeys: oldKeys || [] };
+}
+
+async function readClaudeJsonlAsync(filePath, opts = {}) {
+  try {
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size <= 0) return { turns: [], oldKeys: [] };
+    const col = makeClaudeJsonlCollector(opts);
+    await readLinesChunkedAsync(filePath, st, 0, col.onLine, {
+      includeTrailingEof: true,
+      isAborted: opts.isAborted || null,
+    });
+    return col.result();
+  } catch {
+    return { turns: [], oldKeys: [] };
+  }
 }
 
 function hasExistingLedger() {
@@ -751,6 +1278,7 @@ function ensureBootstrappedQuickIfEmpty() {
 }
 
 export function ensureBootstrapped(opts = {}) {
+  recoverPendingBrainJournal();
   if (STATE.bootstrapped) return Promise.resolve(true);
   if (ensureBootstrappedQuickIfEmpty()) return Promise.resolve(true);
   if (bootstrapPromise) return bootstrapPromise;
@@ -768,7 +1296,11 @@ export function ensureBootstrapped(opts = {}) {
     for (const [, info] of claudeFiles) {
       if (gen !== agyGen) return false;
       const shouldMarkOld = collectPreImported && allUsageSids.has(info.sid);
-      const parsed = readClaudeJsonlSync(info.filePath, { cutoff: USAGE.since, collectOldKeys: shouldMarkOld });
+      const parsed = await readClaudeJsonlAsync(info.filePath, {
+        cutoff: USAGE.since,
+        collectOldKeys: shouldMarkOld,
+        isAborted: () => gen !== agyGen,
+      });
       if (parsed.turns.length) claudeTurnsBySid.set(info.sid, parsed.turns);
       if (shouldMarkOld && parsed.oldKeys.length) {
         recordAgyClaudeTurns(new Map([[info.sid, parsed.oldKeys]]));
@@ -790,10 +1322,10 @@ export function ensureBootstrapped(opts = {}) {
       if (!hit) continue;
       const tmp = cleanConvState(STATE.convs[cid]) || defaultConvState();
       const steps = [];
-      const completeOffset = readTranscriptRange(hit.tpath, hit.st, 0, (line, off) => {
+      const completeOffset = await readTranscriptRangeAsync(hit.tpath, hit.st, 0, (line, off) => {
         const st = parseBrainLine(line, off, cid, tmp, hit.st);
         if (st) steps.push(st);
-      });
+      }, { isAborted: () => gen !== agyGen });
       if (!tmp.firstTs) tmp.firstTs = Math.floor(hit.st.birthtimeMs || hit.st.mtimeMs || Date.now());
       brainData.set(cid, { conv: tmp, steps, completeOffset, st: hit.st });
       await new Promise((r) => setImmediate(r));
@@ -821,18 +1353,47 @@ export function ensureBootstrapped(opts = {}) {
     const nowMs = Date.now();
     const usageSince = Number(USAGE.since) || 0;
     const isPreSinceImported = !!USAGE.imported;
-    let addedUsage = 0, addedBill = 0;
+    const usageOps = [];
+    const billOps = [];
+    const usageKeys = [];
+    const billKeys = [];
+    const convMeta = [];
+    const consumeReceipts = [];
+    const seenBatchUsage = new Set();
+    const seenBatchBill = new Set();
+    const bKey = (cid, key) => `${cid}\0${typeof key}:${key}`;
+    const stageUsage = (cid, conv, key, d, sid, model, ts) => {
+      const bk = bKey(cid, key);
+      if (seenBatchUsage.has(bk) || hasUsageStep(conv, key)) return;
+      seenBatchUsage.add(bk);
+      usageOps.push({ d, sid, model, ts });
+      usageKeys.push([cid, key]);
+    };
+    const stageBill = (cid, conv, key, pid, d, ts) => {
+      const bk = bKey(cid, key);
+      if (seenBatchBill.has(bk) || hasBillStep(conv, key)) return;
+      seenBatchBill.add(bk);
+      billOps.push({ pid, d, ts });
+      billKeys.push([cid, key]);
+    };
+
     for (const [cid, data] of brainData) {
-      const conv = ensureConv(cid);
-      const liveParentConv = conv.parentConv;
-      Object.assign(conv, data.conv);
-      if (liveParentConv) conv.parentConv = liveParentConv;
+      if (gen !== agyGen) return false;
+      const liveConv = Object.hasOwn(STATE.convs, cid) ? STATE.convs[cid] : null;
+      const conv = data.conv;
+      if (liveConv?.parentConv) conv.parentConv = liveConv.parentConv;
       const convHadPriorBrainSteps = conv.maxStep >= 0 || conv.extraSteps.length > 0
         || conv.extraStepKeys.some((k) => !k.startsWith("jsonl-debounce:"));
       const steps = data.steps;
       const cidLower = cid.toLowerCase();
       const hasClaude = claudeFiles.has(cidLower);
       let skippedActiveOffset = Infinity;
+      const fb = reconcileFallbackReceipts(cid, steps, conv);
+      for (const rid of fb.consumedIds) consumeReceipts.push([cid, rid]);
+      for (const k of fb.matchedKeys) {
+        usageKeys.push([cid, k]);
+        billKeys.push([cid, k]);
+      }
 
       if (hasClaude) {
         const canonicalSid = claudeFiles.get(cidLower)?.sid || cid;
@@ -841,7 +1402,8 @@ export function ensureBootstrapped(opts = {}) {
         const jPreTotal = jTurns.reduce((acc, t) => acc + (usageSince > 0 && t.tsMs < usageSince ? t.in + t.cache + t.out : 0), 0);
         const jPostTotal = jTurns.reduce((acc, t) => acc + (!(usageSince > 0 && t.tsMs < usageSince) ? t.in + t.cache + t.out : 0), 0);
         const preRecordedInUsage = uTotal > 0 && (isPreSinceImported || uTotal >= jPreTotal + jPostTotal);
-        const { matches } = matchRecordedSteps(steps, jTurns);
+        const { matches, aborted } = await matchRecordedStepsAsync(steps, jTurns, { isAborted: () => gen !== agyGen });
+        if (aborted) return false;
         const recordedMatched = new Set();
         const unimportedMatched = new Set();
         const recordedTurns = [];
@@ -851,8 +1413,8 @@ export function ensureBootstrapped(opts = {}) {
             recordedTurns.push(turn);
             for (const k of stepKeys) {
               recordedMatched.add(k);
-              addUsageStep(conv, k);
-              addBillStep(conv, k);
+              usageKeys.push([cid, k]);
+              billKeys.push([cid, k]);
             }
           } else {
             for (const k of stepKeys) unimportedMatched.add(k);
@@ -866,23 +1428,18 @@ export function ensureBootstrapped(opts = {}) {
             const foundTurn = recordedTurns.find((t) => (t.in + t.cache + t.out) === missing);
             if (foundTurn && nowMs - foundTurn.tsMs > 30_000 && foundTurn.tsMs >= (STATE.clearedAt || 0)) {
               const synKey = `jsonl-debounce:${foundTurn.id}`;
-              if (!hasUsageStep(conv, synKey)) {
-                usageAdd(
-                  { i: foundTurn.in + foundTurn.cache, o: foundTurn.out, ...(foundTurn.cache > 0 ? { c: foundTurn.cache } : {}) },
-                  canonicalSid,
-                  normAgyModel(foundTurn.model),
-                  foundTurn.tsMs,
-                );
-                addUsageStep(conv, synKey);
-                addedUsage++;
-              }
+              stageUsage(
+                cid, conv, synKey,
+                { i: foundTurn.in + foundTurn.cache, o: foundTurn.out, ...(foundTurn.cache > 0 ? { c: foundTurn.cache } : {}) },
+                canonicalSid, normAgyModel(foundTurn.model), foundTurn.tsMs,
+              );
             }
           }
         }
         const activeSince = activeRuns.get(canonicalSid) || activeRuns.get(cid);
         const isUnimportedHistoricalPreSince = usageSince > 0 && !preRecordedInUsage && jPreTotal > 0 && jPostTotal === 0 && !activeSince;
         for (const st of steps) {
-          if (recordedMatched.has(st.stepKey) || unimportedMatched.has(st.stepKey)) continue;
+          if (recordedMatched.has(st.stepKey) || unimportedMatched.has(st.stepKey) || fb.matchedKeys.has(st.stepKey)) continue;
           // 仅对纯历史未补算会话（全部 jsonl 轮次均早于 since）留待 /api/usage/import；不得误伤当前/跨 since 回合
           if (isUnimportedHistoricalPreSince && st.tsMs < usageSince) continue;
           if (activeSince && st.tsMs >= activeSince - 5000) {
@@ -891,60 +1448,62 @@ export function ensureBootstrapped(opts = {}) {
           }
           if (st.tsMs < (STATE.clearedAt || 0)) continue;
           const iTok = st.in + st.cache;
-          if (!hasUsageStep(conv, st.stepKey)) {
-            usageAdd({ i: iTok, o: st.out, ...(st.cache > 0 ? { c: st.cache } : {}) }, canonicalSid, st.model, st.tsMs);
-            addUsageStep(conv, st.stepKey);
-            addedUsage++;
-          }
-          if (!hasBillStep(conv, st.stepKey)) {
-            const pid = resolveProviderId(cid, canonicalSid);
-            noteTokenDelta(pid, { i: iTok, o: st.out, c: st.cache }, st.tsMs);
-            addBillStep(conv, st.stepKey);
-            addedBill++;
-          }
+          stageUsage(cid, conv, st.stepKey, { i: iTok, o: st.out, ...(st.cache > 0 ? { c: st.cache } : {}) }, canonicalSid, st.model, st.tsMs);
+          stageBill(cid, conv, st.stepKey, resolveProviderId(cid, canonicalSid), { i: iTok, o: st.out, c: st.cache }, st.tsMs);
         }
       } else if (isDeletedMainSession(cid, conv, allUsageSids, usageStBySid)) {
         for (const st of steps) {
-          addUsageStep(conv, st.stepKey);
-          addBillStep(conv, st.stepKey);
+          usageKeys.push([cid, st.stepKey]);
+          billKeys.push([cid, st.stepKey]);
         }
       } else {
         const rootSid = resolver.resolveOrSelf(cid);
         const activeSince = activeRuns.get(rootSid) || activeRuns.get(cid);
         for (const st of steps) {
+          if (fb.matchedKeys.has(st.stepKey)) continue;
           if (activeSince && st.tsMs >= activeSince - 5000) {
             if (st.lineStartOffset < skippedActiveOffset) skippedActiveOffset = st.lineStartOffset;
             continue;
           }
           if (st.tsMs < (STATE.clearedAt || 0)) continue;
           const iTok = st.in + st.cache;
-          if (!hasUsageStep(conv, st.stepKey)) {
-            usageAdd({ i: iTok, o: st.out, ...(st.cache > 0 ? { c: st.cache } : {}) }, rootSid, st.model, st.tsMs);
-            addUsageStep(conv, st.stepKey);
-            addedUsage++;
-          }
-          if (!hasBillStep(conv, st.stepKey)) {
-            const pid = resolveProviderId(cid, rootSid);
-            noteTokenDelta(pid, { i: iTok, o: st.out, c: st.cache }, st.tsMs);
-            addBillStep(conv, st.stepKey);
-            addedBill++;
-          }
+          stageUsage(cid, conv, st.stepKey, { i: iTok, o: st.out, ...(st.cache > 0 ? { c: st.cache } : {}) }, rootSid, st.model, st.tsMs);
+          stageBill(cid, conv, st.stepKey, resolveProviderId(cid, rootSid), { i: iTok, o: st.out, c: st.cache }, st.tsMs);
         }
       }
-      conv.offset = skippedActiveOffset < data.completeOffset ? skippedActiveOffset : data.completeOffset;
-      conv.size = skippedActiveOffset < data.completeOffset ? conv.offset : data.st.size;
-      conv.mtimeMs = skippedActiveOffset < data.completeOffset ? 0 : data.st.mtimeMs;
+      const nextOffset = skippedActiveOffset < data.completeOffset ? skippedActiveOffset : data.completeOffset;
+      const nextSize = skippedActiveOffset < data.completeOffset ? nextOffset : data.st.size;
+      const nextMtimeMs = skippedActiveOffset < data.completeOffset ? 0 : data.st.mtimeMs;
+      convMeta.push({
+        cid,
+        firstTs: conv.firstTs,
+        firstType: conv.firstType,
+        hasUser: conv.hasUser,
+        parentConv: conv.parentConv,
+        envelopeParent: conv.envelopeParent,
+        lastModel: conv.lastModel,
+        refs: conv.refs,
+        offset: nextOffset,
+        size: nextSize,
+        mtimeMs: nextMtimeMs,
+      });
+      data.steps = null;
     }
 
     if (gen !== agyGen) return false;
-    STATE.bootstrapped = true;
-    markStateDirty();
-    if (addedUsage > 0 || addedBill > 0) {
-      log(`[agy-usage] 冷启引导完成：补入 usage ${addedUsage} 步，billing ${addedBill} 步`);
+    if (stateCapacityBlocked) return false;
+    const stateMarks = { bootstrapped: true, convMeta, usageKeys, billKeys, consumeReceipts };
+    if (usageOps.length > 0 || billOps.length > 0) {
+      const batch = { v: 1, batchId: makeBrainBatchId(), usageOps, billOps, stateMarks };
+      const res = executeBrainCommitBatch(AGY_JOURNAL_FILE, batch, getCommitHooks(), { crashAfter: opts.crashAfter });
+      if (!res.ok) return false;
+      log(`[agy-usage] 冷启引导完成：补入 usage ${usageOps.length} 步，billing ${billOps.length} 步`);
+    } else {
+      applyStateMarks(stateMarks);
+      flushUsage();
+      flushBill(true);
+      flushStateOnly(true);
     }
-    flushUsage();
-    flushBill(true);
-    flushAgyUsageState(true);
     return true;
   })().finally(() => {
     bootstrapPromise = null;
@@ -954,6 +1513,8 @@ export function ensureBootstrapped(opts = {}) {
 }
 
 function scanAgyBrainSync(opts = {}) {
+  recoverPendingBrainJournal();
+  if (stateCapacityBlocked) return { scanned: 0, addedUsageSteps: 0, addedBillSteps: 0, capacityBlocked: true };
   const bdir = getBrainDir(opts.brainDir);
   if (!lstatNonSymlinkDir(bdir)) return { scanned: 0, addedUsageSteps: 0, addedBillSteps: 0 };
 
@@ -984,7 +1545,7 @@ function scanAgyBrainSync(opts = {}) {
     if (st.size === conv.size && st.mtimeMs === conv.mtimeMs) continue;
     const startOffset = st.size < conv.offset ? 0 : conv.offset;
     if (startOffset >= st.size && st.size === conv.size) {
-      stagedMeta.push({ conv, nextOffset: startOffset, nextSize: st.size, nextMtimeMs: st.mtimeMs, tmp: null });
+      stagedMeta.push({ cid, conv, nextOffset: startOffset, nextSize: st.size, nextMtimeMs: st.mtimeMs, tmp: null });
       continue;
     }
     const tmp = cleanConvState(conv);
@@ -1002,76 +1563,169 @@ function scanAgyBrainSync(opts = {}) {
     }
     if (!tmp.firstTs) tmp.firstTs = Math.floor(st.birthtimeMs || st.mtimeMs || Date.now());
     extraConvs.set(cid, tmp);
-    const entry = { conv, tmp, steps: newSteps, nextOffset, nextSize: st.size, nextMtimeMs: st.mtimeMs };
+    const entry = { cid, conv, tmp, steps: newSteps, nextOffset, nextSize: st.size, nextMtimeMs: st.mtimeMs };
     if (newSteps.length) parsedByConv.set(cid, entry);
     else stagedMeta.push(entry);
   }
 
-  let metaChanged = false;
-  const commitConvMeta = (entry) => {
-    const { conv, tmp, nextOffset, nextSize, nextMtimeMs } = entry;
-    if (tmp) {
-      if (!conv.firstTs && tmp.firstTs) conv.firstTs = tmp.firstTs;
-      if (!conv.firstType && tmp.firstType) conv.firstType = tmp.firstType;
-      if (tmp.hasUser) conv.hasUser = true;
-      if (tmp.envelopeParent && !conv.envelopeParent) conv.envelopeParent = tmp.envelopeParent;
-      if (tmp.lastModel) conv.lastModel = tmp.lastModel;
-      for (const r of tmp.refs) {
-        if (conv.refs.length < 300 && !conv.refs.includes(r)) conv.refs.push(r);
-      }
-    }
-    if (nextOffset !== conv.offset || nextSize !== conv.size || nextMtimeMs !== conv.mtimeMs) {
-      conv.offset = nextOffset;
-      conv.size = nextSize;
-      conv.mtimeMs = nextMtimeMs;
-      metaChanged = true;
-    }
-  };
+  const entryToMeta = (entry) => ({
+    cid: entry.cid,
+    firstTs: entry.tmp?.firstTs || 0,
+    firstType: entry.tmp?.firstType || null,
+    hasUser: !!entry.tmp?.hasUser,
+    envelopeParent: entry.tmp?.envelopeParent || null,
+    lastModel: entry.tmp?.lastModel || "",
+    refs: entry.tmp?.refs || [],
+    offset: entry.nextOffset,
+    size: entry.nextSize,
+    mtimeMs: entry.nextMtimeMs,
+  });
 
   if (!parsedByConv.size) {
-    for (const entry of stagedMeta) commitConvMeta(entry);
-    if (metaChanged) markStateDirty();
+    if (stagedMeta.length) applyStateMarks({ convMeta: stagedMeta.map(entryToMeta) });
     return { scanned: targetIds.length, addedUsageSteps: 0, addedBillSteps: 0 };
   }
 
   const resolver = createRootResolver({ brainDir: bdir, extraConvs });
   const clearedAt = STATE.clearedAt || 0;
-  let addedUsageSteps = 0;
-  let addedBillSteps = 0;
+  const usageOps = [];
+  const billOps = [];
+  const usageKeys = [];
+  const billKeys = [];
+  const convMeta = [];
+  const consumeReceipts = [];
+  const seenBatchUsage = new Set();
+  const seenBatchBill = new Set();
+  const bKey = (cid, key) => `${cid}\0${typeof key}:${key}`;
 
   for (const [cid, entry] of parsedByConv) {
     const { conv, steps } = entry;
     const attrSid = resolver.resolveOrSelf(cid);
     const pid = resolveProviderId(cid, attrSid, opts.activeProviderMap);
     const clearedOff = conv.clearedOffset || 0;
+    const fb = reconcileFallbackReceipts(cid, steps, conv);
+    for (const rid of fb.consumedIds) consumeReceipts.push([cid, rid]);
+    for (const k of fb.matchedKeys) {
+      usageKeys.push([cid, k]);
+      billKeys.push([cid, k]);
+    }
     for (const st of steps) {
+      if (fb.matchedKeys.has(st.stepKey)) continue;
       if (clearedAt > 0 && (st.tsMs < clearedAt || st.lineStartOffset < clearedOff)) {
         // 清空边界前的旧步骤绝不混入实时 usage 去重键，留待手动历史补算准确恢复
         continue;
       }
       const iTok = st.in + st.cache;
-      if (!hasUsageStep(conv, st.stepKey)) {
-        usageAdd({ i: iTok, o: st.out, ...(st.cache > 0 ? { c: st.cache } : {}) }, attrSid, st.model, st.tsMs);
-        addUsageStep(conv, st.stepKey);
-        addedUsageSteps++;
+      const bk = bKey(cid, st.stepKey);
+      if (!seenBatchUsage.has(bk) && !hasUsageStep(conv, st.stepKey)) {
+        seenBatchUsage.add(bk);
+        usageOps.push({
+          d: { i: iTok, o: st.out, ...(st.cache > 0 ? { c: st.cache } : {}) },
+          sid: attrSid,
+          model: st.model,
+          ts: st.tsMs,
+        });
+        usageKeys.push([cid, st.stepKey]);
       }
-      if (!hasBillStep(conv, st.stepKey)) {
-        noteTokenDelta(pid, { i: iTok, o: st.out, c: st.cache }, st.tsMs);
-        addBillStep(conv, st.stepKey);
-        addedBillSteps++;
+      if (!seenBatchBill.has(bk) && !hasBillStep(conv, st.stepKey)) {
+        seenBatchBill.add(bk);
+        billOps.push({ pid, d: { i: iTok, o: st.out, c: st.cache }, ts: st.tsMs });
+        billKeys.push([cid, st.stepKey]);
       }
     }
-    commitConvMeta(entry);
+    convMeta.push(entryToMeta(entry));
   }
-  for (const entry of stagedMeta) commitConvMeta(entry);
+  for (const entry of stagedMeta) convMeta.push(entryToMeta(entry));
 
-  markStateDirty();
-  if (!opts.noFlush && (addedUsageSteps > 0 || addedBillSteps > 0)) {
-    flushUsage();
-    flushBill(true);
-    flushAgyUsageState(true);
+  const stateMarks = { convMeta, usageKeys, billKeys, consumeReceipts };
+  if (!opts.noFlush && (usageOps.length > 0 || billOps.length > 0)) {
+    const batch = { v: 1, batchId: makeBrainBatchId(), usageOps, billOps, stateMarks };
+    const commitRes = executeBrainCommitBatch(AGY_JOURNAL_FILE, batch, getCommitHooks(), { crashAfter: opts.crashAfter });
+    if (!commitRes.ok) {
+      return {
+        scanned: targetIds.length,
+        addedUsageSteps: 0,
+        addedBillSteps: 0,
+        commitFailed: true,
+        ...(commitRes.crashedAt ? { crashedAt: commitRes.crashedAt } : {}),
+      };
+    }
+  } else {
+    for (const op of usageOps) usageAdd(op.d, op.sid, op.model, op.ts);
+    for (const op of billOps) noteTokenDelta(op.pid, op.d, op.ts);
+    applyStateMarks(stateMarks);
+    if (!opts.noFlush && (usageKeys.length > 0 || billKeys.length > 0 || consumeReceipts.length > 0)) {
+      flushStateOnly(true);
+    }
   }
-  return { scanned: targetIds.length, addedUsageSteps, addedBillSteps };
+  return { scanned: targetIds.length, addedUsageSteps: usageOps.length, addedBillSteps: billOps.length };
+}
+
+/** 主回合、idle burst、自动标题共用的 RPC 兜底记账与持久化收据入口（B6-06） */
+export function recordRpcFallbackUsage({
+  convId = null,
+  rootSid = null,
+  turnId = null,
+  providerId = "antigravity",
+  model = "antigravity",
+  iTok = 0,
+  oTok = 0,
+  cTok = 0,
+  extraUsage = null,
+  tsMs = Date.now(),
+  crashAfter = null,
+} = {}) {
+  recoverPendingBrainJournal();
+  const effTs = Number.isFinite(Number(tsMs)) && Number(tsMs) > 0 ? Math.floor(Number(tsMs)) : Date.now();
+  const inTotal = Math.max(0, Math.floor(Number(iTok) || 0));
+  const outTotal = Math.max(0, Math.floor(Number(oTok) || 0));
+  const cacheTotal = Math.max(0, Math.floor(Number(cTok) || 0));
+  const hasTokens = inTotal > 0 || outTotal > 0 || cacheTotal > 0;
+  const cid = convId && SID_RE.test(String(convId)) ? String(convId) : null;
+  const attrSid = rootSid || cid || null;
+  const normM = normAgyModel(model || "antigravity");
+  const rid = String(turnId || makeBrainBatchId());
+
+  const existing = cid && Object.hasOwn(STATE.fallbackReceipts, cid)
+    ? STATE.fallbackReceipts[cid].some((r) => r.id === rid)
+    : false;
+  const d = {};
+  if (extraUsage && typeof extraUsage === "object") {
+    for (const k of ["m", "t", "tl"]) if (extraUsage[k]) d[k] = extraUsage[k];
+  }
+  if (hasTokens && !existing) {
+    if (inTotal > 0) d.i = inTotal;
+    if (outTotal > 0) d.o = outTotal;
+    if (cacheTotal > 0) d.c = cacheTotal;
+  }
+
+  const usageOps = Object.keys(d).length ? [{ d, sid: attrSid, model: normM, ts: effTs }] : [];
+  const billOps = (hasTokens && !existing)
+    ? [{ pid: providerId || "antigravity", d: { i: inTotal, o: outTotal, c: cacheTotal }, ts: effTs }]
+    : [];
+  const addReceipts = (cid && hasTokens && !existing)
+    ? [[cid, { id: rid, tsMs: effTs, in: Math.max(0, inTotal - cacheTotal), cache: cacheTotal, out: outTotal }]]
+    : [];
+
+  if (!usageOps.length && !billOps.length && !addReceipts.length) {
+    return { ok: true, recorded: false, duplicate: existing };
+  }
+  if (stateCapacityBlocked) return { ok: false, recorded: false, capacityBlocked: true };
+
+  if (addReceipts.length || (usageOps.length && billOps.length)) {
+    const batch = {
+      v: 1,
+      batchId: makeBrainBatchId(),
+      usageOps,
+      billOps,
+      stateMarks: { addReceipts },
+    };
+    const res = executeBrainCommitBatch(AGY_JOURNAL_FILE, batch, getCommitHooks(), { crashAfter });
+    return { ok: res.ok, recorded: res.ok, receiptId: rid, ...(res.crashedAt ? { crashedAt: res.crashedAt } : {}) };
+  }
+  for (const op of usageOps) usageAdd(op.d, op.sid, op.model, op.ts);
+  flushUsage(false);
+  return { ok: true, recorded: true, receiptId: rid };
 }
 
 export async function scanAgyBrain(opts = {}) {
@@ -1161,7 +1815,10 @@ function populateBillingBaselineSync(bdir, prevUsage = null) {
 }
 
 export function advanceAgyBrainToEof({ clearedAt = Date.now(), brainDir = null, prevUsage = null } = {}) {
+  recoverPendingBrainJournal();
   agyGen++;
+  clearPendingBrainJournal(AGY_JOURNAL_FILE);
+  stateCapacityBlocked = false;
   const bdir = getBrainDir(brainDir);
   if (!STATE.bootstrapped && (hasExistingLedger() || prevUsage)) {
     populateBillingBaselineSync(bdir, prevUsage);
@@ -1169,7 +1826,9 @@ export function advanceAgyBrainToEof({ clearedAt = Date.now(), brainDir = null, 
   STATE.bootstrapped = true;
   STATE.clearedAt = Number.isFinite(Number(clearedAt)) ? Math.floor(Number(clearedAt)) : Date.now();
   STATE.clearIsolated = true;
+  for (const sid of Object.keys(STATE.claudeTurns || {})) removeShardFile(shardFileFor("ct", sid));
   STATE.claudeTurns = Object.create(null);
+  STATE.fallbackReceipts = Object.create(null);
 
   // 用量已清空：在清空时刻把各会话已提交 usage 去重键归零，此后仅记录清空后新产生的实时步骤，
   // 手动历史补算时无需再全表清空，避免把清空后的新回合重复计两次（bill 去重键严格保留）。
@@ -1212,9 +1871,14 @@ export function recordAgyClaudeTurns(newKeysMap) {
     if (!sid || !keys || !keys.length) continue;
     if (!Object.hasOwn(STATE.claudeTurns, sid)) STATE.claudeTurns[sid] = [];
     const arr = STATE.claudeTurns[sid];
-    const seen = new Set(arr);
+    const seen = getStrKeySet(arr);
     for (const k of keys) {
       if (typeof k === "string" && k && !seen.has(k)) {
+        if (arr.length >= MAX_SHARD_KEYS) {
+          stateCapacityBlocked = true;
+          log(`[agy-usage] claudeTurns 容量触达硬上限（${MAX_SHARD_KEYS}），停止写入`);
+          return;
+        }
         seen.add(k);
         arr.push(k);
       }
@@ -1231,6 +1895,7 @@ export async function prepareBrainImport(opts = {}) {
     const legacyMixed = !STATE.clearIsolated;
     STATE.clearIsolated = false;
     if (legacyMixed) {
+      for (const sid of Object.keys(STATE.claudeTurns || {})) removeShardFile(shardFileFor("ct", sid));
       STATE.claudeTurns = Object.create(null);
       for (const conv of Object.values(STATE.convs)) {
         conv.maxStep = -1;
@@ -1257,9 +1922,11 @@ export async function importBrainHistory({
   wasCleared = false,
   isAborted = null,
   brainDir = null,
+  crashAfter = null,
 } = {}) {
   await ensureBootstrapped({ brainDir });
   if (isAborted?.()) return { aborted: true };
+  if (stateCapacityBlocked) return { convs: 0, addedUsageSteps: 0, addedBillSteps: 0, capacityBlocked: true };
 
   const bdir = getBrainDir(brainDir);
   const cids = listBrainConvIds(bdir);
@@ -1286,13 +1953,15 @@ export async function importBrainHistory({
     const prevConv = Object.hasOwn(STATE.convs, cid) ? STATE.convs[cid] : null;
     const tmp = prevConv ? cleanConvState(prevConv) : defaultConvState();
     const steps = [];
-    const completeOffset = readTranscriptRange(hit.tpath, hit.st, 0, (line, off) => {
+    const completeOffset = await readTranscriptRangeAsync(hit.tpath, hit.st, 0, (line, off) => {
       const step = parseBrainLine(line, off, cid, tmp, hit.st);
       if (step) steps.push(step);
-    });
+    }, { isAborted });
+    if (isAborted?.()) return { aborted: true };
     if (!tmp.firstTs) tmp.firstTs = Math.floor(hit.st.birthtimeMs || hit.st.mtimeMs || Date.now());
     brainData.set(cid, { conv: tmp, steps, completeOffset, st: hit.st });
     extraConvs.set(cid, tmp);
+    await new Promise((r) => setImmediate(r));
   }
 
   const resolver = createRootResolver({ brainDir: bdir, claudeFiles: claudeFileSet, mainUsageSids, extraConvs });
@@ -1311,8 +1980,11 @@ export async function importBrainHistory({
     if (!r.ended && r.sessionId) activeRuns.set(r.sessionId, r.startedAt || 0);
   }
 
-  const toAddUsage = [];
-  const toAddBill = [];
+  const usageOps = [];
+  const billOps = [];
+  const usageKeys = [];
+  const billKeys = [];
+  const consumeReceipts = [];
   const seenUsage = new Set();
   const seenBill = new Set();
   const batchKey = (cid, key) => `${cid}\0${typeof key}:${key}`;
@@ -1320,34 +1992,52 @@ export async function importBrainHistory({
     const bk = batchKey(cid, key);
     if (seenUsage.has(bk) || hasUsageStep(conv, key)) return;
     seenUsage.add(bk);
-    toAddUsage.push([cid, key, tsMs, inRaw, cacheR, outT, model, attrSid]);
+    usageOps.push({
+      d: { i: inRaw + cacheR, o: outT, ...(cacheR > 0 ? { c: cacheR } : {}) },
+      sid: attrSid,
+      model,
+      ts: tsMs,
+    });
+    usageKeys.push([cid, key]);
   };
   const enqueueBill = (cid, conv, key, tsMs, inRaw, cacheR, outT, attrSid) => {
     const bk = batchKey(cid, key);
     if (seenBill.has(bk) || hasBillStep(conv, key)) return;
     seenBill.add(bk);
-    toAddBill.push([cid, key, tsMs, inRaw, cacheR, outT, attrSid]);
+    billOps.push({
+      pid: resolveProviderId(cid, attrSid),
+      d: { i: inRaw + cacheR, o: outT, c: cacheR },
+      ts: tsMs,
+    });
+    billKeys.push([cid, key]);
   };
-  const markUsageKeys = []; // [cid, stepKey]
-  const markBillKeys = [];  // [cid, stepKey]
   const skippedOffsets = new Map(); // cid -> min lineStartOffset skipped
 
   const nowMs = Date.now();
   for (const [cid, data] of brainData) {
+    if (isAborted?.()) return { aborted: true };
     const { conv, steps } = data;
     const cidLower = cid.toLowerCase();
     const hasClaude = claudeLowerMap.has(cidLower);
     const convHadPriorBrainSteps = conv.maxStep >= 0 || conv.extraSteps.length > 0
       || conv.extraStepKeys.some((k) => !k.startsWith("jsonl-debounce:"));
+    const fb = reconcileFallbackReceipts(cid, steps, conv);
+    for (const rid of fb.consumedIds) consumeReceipts.push([cid, rid]);
+    for (const k of fb.matchedKeys) {
+      usageKeys.push([cid, k]);
+      billKeys.push([cid, k]);
+    }
 
     if (hasClaude) {
       const canonicalSid = claudeLowerMap.get(cidLower);
       const jTurns = claudeTurnsBySid.get(canonicalSid) || claudeTurnsBySid.get(cid) || [];
-      const { matched, unmatchedTurns, matches } = matchRecordedSteps(steps, jTurns);
+      const { unmatchedTurns, matches, aborted } = await matchRecordedStepsAsync(steps, jTurns, { isAborted });
+      if (aborted) return { aborted: true };
 
       if (wasCleared) {
         const activeSince = activeRuns.get(canonicalSid) || activeRuns.get(cid);
         for (const st of steps) {
+          if (fb.matchedKeys.has(st.stepKey)) continue;
           if (activeSince && st.tsMs >= activeSince - 5000) {
             const prev = skippedOffsets.get(cid) ?? Infinity;
             if (st.lineStartOffset < prev) skippedOffsets.set(cid, st.lineStartOffset);
@@ -1376,8 +2066,8 @@ export async function importBrainHistory({
           if (!isPre || preRecordedInUsage) {
             for (const k of stepKeys) {
               recordedMatched.add(k);
-              markUsageKeys.push([cid, k]);
-              markBillKeys.push([cid, k]);
+              usageKeys.push([cid, k]);
+              billKeys.push([cid, k]);
             }
           }
         }
@@ -1404,7 +2094,7 @@ export async function importBrainHistory({
 
         const activeSince = activeRuns.get(canonicalSid) || activeRuns.get(cid);
         for (const st of steps) {
-          if (recordedMatched.has(st.stepKey)) continue;
+          if (recordedMatched.has(st.stepKey) || fb.matchedKeys.has(st.stepKey)) continue;
           if (activeSince && st.tsMs >= activeSince - 5000) {
             const prev = skippedOffsets.get(cid) ?? Infinity;
             if (st.lineStartOffset < prev) skippedOffsets.set(cid, st.lineStartOffset);
@@ -1424,19 +2114,21 @@ export async function importBrainHistory({
     } else if (isDeletedMainSession(cid, conv, allUsageSids)) {
       if (wasCleared) {
         for (const st of steps) {
+          if (fb.matchedKeys.has(st.stepKey)) continue;
           enqueueUsage(cid, conv, st.stepKey, st.tsMs, st.in, st.cache, st.out, st.model, cid);
           enqueueBill(cid, conv, st.stepKey, st.tsMs, st.in, st.cache, st.out, cid);
         }
       } else {
         for (const st of steps) {
-          markUsageKeys.push([cid, st.stepKey]);
-          markBillKeys.push([cid, st.stepKey]);
+          usageKeys.push([cid, st.stepKey]);
+          billKeys.push([cid, st.stepKey]);
         }
       }
     } else {
       const rootSid = resolver.resolveOrSelf(cid);
       const activeSince = activeRuns.get(rootSid) || activeRuns.get(cid);
       for (const st of steps) {
+        if (fb.matchedKeys.has(st.stepKey)) continue;
         if (activeSince && st.tsMs >= activeSince - 5000) {
           const prev = skippedOffsets.get(cid) ?? Infinity;
           if (st.lineStartOffset < prev) skippedOffsets.set(cid, st.lineStartOffset);
@@ -1446,57 +2138,51 @@ export async function importBrainHistory({
         enqueueBill(cid, conv, st.stepKey, st.tsMs, st.in, st.cache, st.out, rootSid);
       }
     }
+    data.steps = null;
+    await new Promise((r) => setImmediate(r));
   }
 
   if (isAborted?.()) return { aborted: true };
 
-  // Apply synchronously after abort check
+  const convMeta = [];
   for (const [cid, data] of brainData) {
-    const conv = ensureConv(cid);
-    conv.firstTs = data.conv.firstTs;
-    conv.firstType = data.conv.firstType;
-    conv.hasUser = data.conv.hasUser;
-    if (data.conv.envelopeParent && !conv.envelopeParent) conv.envelopeParent = data.conv.envelopeParent;
-    if (data.conv.lastModel) conv.lastModel = data.conv.lastModel;
-    for (const r of data.conv.refs) {
-      if (conv.refs.length < 300 && !conv.refs.includes(r)) conv.refs.push(r);
-    }
     const skipOff = skippedOffsets.get(cid);
-    if (skipOff !== undefined && skipOff < data.completeOffset) {
-      conv.offset = skipOff;
-      conv.size = skipOff;
-      conv.mtimeMs = 0;
-    } else {
-      conv.offset = data.completeOffset;
-      conv.size = data.st.size;
-      conv.mtimeMs = data.st.mtimeMs;
+    const hasSkip = skipOff !== undefined && skipOff < data.completeOffset;
+    convMeta.push({
+      cid,
+      firstTs: data.conv.firstTs,
+      firstType: data.conv.firstType,
+      hasUser: data.conv.hasUser,
+      envelopeParent: data.conv.envelopeParent,
+      lastModel: data.conv.lastModel,
+      refs: data.conv.refs,
+      offset: hasSkip ? skipOff : data.completeOffset,
+      size: hasSkip ? skipOff : data.st.size,
+      mtimeMs: hasSkip ? 0 : data.st.mtimeMs,
+    });
+  }
+
+  const stateMarks = { convMeta, usageKeys, billKeys, consumeReceipts };
+  if (usageOps.length > 0 || billOps.length > 0) {
+    const batch = { v: 1, batchId: makeBrainBatchId(), usageOps, billOps, stateMarks };
+    const commitRes = executeBrainCommitBatch(AGY_JOURNAL_FILE, batch, getCommitHooks(), { crashAfter });
+    if (!commitRes.ok) {
+      return {
+        convs: brainData.size,
+        addedUsageSteps: 0,
+        addedBillSteps: 0,
+        commitFailed: true,
+        ...(commitRes.crashedAt ? { crashedAt: commitRes.crashedAt } : {}),
+      };
     }
+  } else {
+    applyStateMarks(stateMarks);
   }
 
-  for (const [cid, key] of markUsageKeys) addUsageStep(ensureConv(cid), key);
-  for (const [cid, key] of markBillKeys) addBillStep(ensureConv(cid), key);
-
-  let addedUsageSteps = 0;
-  for (const [cid, key, tsMs, inRaw, cacheR, outT, model, attrSid] of toAddUsage) {
-    if (!addUsageStep(ensureConv(cid), key)) continue;
-    const iTok = inRaw + cacheR;
-    usageAdd({ i: iTok, o: outT, ...(cacheR > 0 ? { c: cacheR } : {}) }, attrSid, model, tsMs);
-    addedUsageSteps++;
-  }
-  let addedBillSteps = 0;
-  for (const [cid, key, tsMs, inRaw, cacheR, outT, attrSid] of toAddBill) {
-    if (!addBillStep(ensureConv(cid), key)) continue;
-    const iTok = inRaw + cacheR;
-    const pid = resolveProviderId(cid, attrSid);
-    noteTokenDelta(pid, { i: iTok, o: outT, c: cacheR }, tsMs);
-    addedBillSteps++;
-  }
-
-  markStateDirty();
   return {
     convs: brainData.size,
-    addedUsageSteps,
-    addedBillSteps,
+    addedUsageSteps: usageOps.length,
+    addedBillSteps: billOps.length,
   };
 }
 
@@ -1504,9 +2190,7 @@ export function flushAgyUsageState(force = false) {
   if (!force && !stateDirty) return true;
   if (!flushUsage()) return false;
   if (!flushBill(true)) return false;
-  const ok = writeAtomic(AGY_STATE_FILE, JSON.stringify(STATE), { mode: 0o600 });
-  if (ok) stateDirty = false;
-  return ok;
+  return flushStateOnly(force);
 }
 
 export function hasActiveAcpWork() {
@@ -1526,6 +2210,7 @@ export function setQuotaRefreshHook(fn) {
 }
 
 export function getAgyUsageState() {
+  recoverPendingBrainJournal();
   return STATE;
 }
 

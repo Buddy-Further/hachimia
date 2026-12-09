@@ -1592,7 +1592,8 @@
     srv.intr = intrList(s.interrupted);
     srv.queueAll = s.queue || [];
     srv.acpBg = s.acpBg && typeof s.acpBg === "object" ? s.acpBg : {};
-    if (s.maxParallel) srv.max = s.maxParallel;
+    const mp = Number(s.maxParallel);
+    if (Number.isFinite(mp) && mp >= 1) srv.max = Math.min(64, Math.floor(mp));
     pickViewRun();
     if (typeof setPermChip === "function") {
       const wantMode = srv.run?.permMode || ((state?.safeMode || state?.settings?.safeMode) ? "default" : state?.settings?.permissionMode);
@@ -1766,7 +1767,7 @@
     const busy = isBusy();
     queueStrip.innerHTML = q.length ? `
       <div class="q-head">
-        <span>${held.length
+        <span>${esc(held.length
           ? held.some((it) => it.storageHold)
             ? `${t("已暂停")} · ${t("读取历史失败：{msg}", { msg: "I/O" })}`
             : held.some((it) => it.intr)
@@ -1777,7 +1778,7 @@
           : atCap() ? t("同时在跑的会话已到上限（{max} 个），有空位就依次发出 · 待发 {n} 条", { max: srv.max, n: q.length })
           // 答完了、只剩后台任务（比如一条一直开着的隧道），输入又已经关了：不点立即发送就要等到它自己结束
           : srv.run?.sealed ? t("待发 {n} 条 · 后台任务还在跑，这一轮收不进新消息了，要等它结束 · 点「立即发送」会停掉后台任务再发", { n: q.length })
-          : t("待发 {n} 条 · 这个会话的上一轮还没完全结束（后台任务在跑或正在收尾），结束后依次发出", { n: q.length })}</span>
+          : t("待发 {n} 条 · 这个会话的上一轮还没完全结束（后台任务在跑或正在收尾），结束后依次发出", { n: q.length }))}</span>
         <button class="q-clear">${t("全部清除")}</button>
       </div>
       ${q.map((it) => `

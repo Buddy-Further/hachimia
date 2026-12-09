@@ -151,7 +151,8 @@ final class SurfaceAssetLoader {
         Map<String, String> out = new LinkedHashMap<>();
         SharedPreferences sp = surfacePrefs(ctx);
         for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
-            if (e.getKey() != null && e.getValue() instanceof String s) {
+            if (e.getKey() != null && e.getValue() instanceof String s
+                && SurfaceRoutePolicy.isAllowedSurfacePref(e.getKey(), s)) {
                 out.put(e.getKey(), s);
             }
         }

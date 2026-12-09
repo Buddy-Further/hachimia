@@ -45,18 +45,59 @@ public final class NativeHostBridge {
 
     // ── 网关与桥接（Env） ──
 
+    private static final Object BRIDGE_PROOF_LOCK = new Object();
+    private static volatile long bridgeCredGen = 0L;
+    private static volatile long bridgeProvedGen = -1L;
+    public static final int MAX_GATEWAY_UPLOAD_BYTES = 32 << 20;
+    public static final int MAX_UPLOAD_RESPONSE_BYTES = 256 << 10;
+
     public static String gatewayHost() { return Env.host(); }
     public static int gatewayPort() { return Env.port(); }
     public static boolean hasGatewayCredentials() { return !Env.token().isEmpty() && !Env.spawnKey().isEmpty(); }
+    public static boolean hasProvedGatewayCredentials() {
+        if (!AppConfig.BRIDGE_ONLY) return hasGatewayCredentials();
+        synchronized (BRIDGE_PROOF_LOCK) {
+            return hasGatewayCredentials() && bridgeCredGen > 0L && bridgeProvedGen == bridgeCredGen;
+        }
+    }
     public static String bridgeWorkspaceDir() { return Env.bridgeWorkspaceDir(); }
 
     public static void applyBridge(String host, int port, String token, String spawnKey, String workspaceDir) {
-        Env.applyBridge(host, port, token, spawnKey, workspaceDir);
+        synchronized (BRIDGE_PROOF_LOCK) {
+            bridgeProvedGen = -1L;
+            bridgeCredGen++;
+            Env.applyBridge(host, port, token, spawnKey, workspaceDir);
+        }
     }
 
-    public static void clearBridge() { Env.clearBridge(); }
-    public static void resetGatewayBoot() { Env.resetBoot(); }
-    public static boolean proveGateway(boolean force) { return Env.proveGateway(force); }
+    public static void clearBridge() {
+        synchronized (BRIDGE_PROOF_LOCK) {
+            bridgeProvedGen = -1L;
+            bridgeCredGen++;
+            Env.clearBridge();
+        }
+    }
+
+    public static void resetGatewayBoot() {
+        synchronized (BRIDGE_PROOF_LOCK) {
+            bridgeProvedGen = -1L;
+        }
+        Env.resetBoot();
+    }
+
+    public static boolean proveGateway(boolean force) {
+        final long gen;
+        synchronized (BRIDGE_PROOF_LOCK) {
+            gen = bridgeCredGen;
+        }
+        boolean ok = Env.proveGateway(force);
+        synchronized (BRIDGE_PROOF_LOCK) {
+            if (gen == bridgeCredGen) {
+                bridgeProvedGen = ok ? gen : -1L;
+            }
+        }
+        return ok;
+    }
 
     public static HttpURLConnection openGateway(String method, String path, byte[] body) throws IOException {
         return Env.gateway(method, path, body);
@@ -341,10 +382,13 @@ public final class NativeHostBridge {
         MainActivity.guardServiceWorkers();
     }
 
-    /** 桥接模式下不直写 0700 workspace，改经 POST /api/upload 上传到主力网关 */
+    /** 桥接模式下不直写 0700 workspace，改经 POST /api/upload 上传到主力网关（文件与回执均做硬字节上限防护，B3-06） */
     public static String uploadFileViaGateway(File file) throws IOException {
         if (file == null || !file.isFile()) return null;
-        byte[] body = java.nio.file.Files.readAllBytes(file.toPath());
+        if (file.length() > MAX_GATEWAY_UPLOAD_BYTES) {
+            throw new IOException("文件超过桥接直传上限（" + (MAX_GATEWAY_UPLOAD_BYTES >> 20) + " MB）");
+        }
+        byte[] body = readFileBytesBounded(file, MAX_GATEWAY_UPLOAD_BYTES);
         String encoded = Uri.encode(file.getName());
         HttpURLConnection conn = Env.gateway("POST", "/api/upload?name=" + encoded, body);
         conn.setConnectTimeout(3000);
@@ -357,12 +401,8 @@ public final class NativeHostBridge {
                 out.write(body);
             }
             if (conn.getResponseCode() != 200) return null;
-            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-            try (java.io.InputStream in = conn.getInputStream()) {
-                byte[] buf = new byte[8192];
-                for (int n; (n = in.read(buf)) > 0; ) bo.write(buf, 0, n);
-            }
-            org.json.JSONObject jo = new org.json.JSONObject(bo.toString("UTF-8"));
+            byte[] respBytes = readStreamBounded(conn.getInputStream(), MAX_UPLOAD_RESPONSE_BYTES, "上传回执超过大小上限");
+            org.json.JSONObject jo = new org.json.JSONObject(new String(respBytes, java.nio.charset.StandardCharsets.UTF_8));
             String p = jo.optString("path", "");
             return p.isEmpty() ? null : p;
         } catch (org.json.JSONException e) {
@@ -370,5 +410,31 @@ public final class NativeHostBridge {
         } finally {
             conn.disconnect();
         }
+    }
+
+    public static byte[] readFileBytesBounded(File file, int maxBytes) throws IOException {
+        int cap = maxBytes > 0 ? maxBytes : MAX_GATEWAY_UPLOAD_BYTES;
+        if (file == null || !file.isFile()) throw new IOException("empty file");
+        if (file.length() > cap) {
+            throw new IOException("文件超过上传上限（" + cap + " 字节）");
+        }
+        try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+            return readStreamBounded(in, cap, "文件超过上传上限（" + cap + " 字节）");
+        }
+    }
+
+    private static byte[] readStreamBounded(java.io.InputStream in, int maxBytes, String errMsg) throws IOException {
+        if (in == null) return new byte[0];
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int total = 0;
+        try (java.io.InputStream s = in) {
+            for (int n; (n = s.read(buf)) > 0; ) {
+                total += n;
+                if (total > maxBytes) throw new IOException(errMsg);
+                bo.write(buf, 0, n);
+            }
+        }
+        return bo.toByteArray();
     }
 }

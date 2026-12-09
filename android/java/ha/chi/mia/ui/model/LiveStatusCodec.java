@@ -152,9 +152,16 @@ public final class LiveStatusCodec {
             }
         }
 
-        Map<String, Object> guard = MiniJson.asObj(m.get("guard"));
+        Object rawGuard = m.get("guard");
+        boolean guardPresent = rawGuard != null && !Boolean.FALSE.equals(rawGuard);
+        Map<String, Object> guard = MiniJson.asObj(rawGuard);
         String guardCat = MiniJson.str(guard, "cat", "");
         String guardWhat = MiniJson.str(guard, "what", "");
+        if (guardPresent && guardCat.isEmpty()) {
+            // 上游携带了 guard 字段但形态不完整/不可识别：保守降级为不可批量/不可快捷放行（B6-18）
+            guardCat = "unknown";
+            if (guardWhat.isEmpty() && rawGuard instanceof String s) guardWhat = s;
+        }
 
         List<LiveStatusModels.PermQuestion> questions = isAsk
             ? decodeQuestions(MiniJson.asArr(input.get("questions")))
@@ -256,8 +263,7 @@ public final class LiveStatusCodec {
         if ("Bash".equals(baseTool) || "run_command".equals(baseTool) || "run_shell".equals(baseTool)) {
             return firstNonEmpty(i, "CommandLine", "command");
         }
-        String raw = JsonWriter.stringify(i);
-        return raw.length() > 1600 ? raw.substring(0, 1600) + "…" : raw;
+        return JsonWriter.stringifyBounded(i, 1600);
     }
 
     private static String firstNonEmpty(Map<String, Object> m, String... keys) {

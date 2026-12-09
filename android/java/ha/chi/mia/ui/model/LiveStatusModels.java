@@ -70,7 +70,7 @@ public final class LiveStatusModels {
         public boolean isQuickAllowable() {
             if (isAsk || isPlan) return false;
             if (!hasGuard()) return true;
-            return !"userconf".equals(guardCat) && !"project".equals(guardCat);
+            return !"userconf".equals(guardCat) && !"project".equals(guardCat) && !"unknown".equals(guardCat);
         }
     }
 

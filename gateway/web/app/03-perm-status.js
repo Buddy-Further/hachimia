@@ -102,8 +102,12 @@
         const kindL = (k) => ({ added: t("新增"), changed: t("改动"), removed: t("删除"), transient: t("改过又改回") }[k] || "");
         const changes = (Array.isArray(i.changes) ? i.changes : []).filter((c) => c && typeof c === "object");
         const procs = (Array.isArray(i.procs) ? i.procs : []).filter((x) => x && typeof x === "object");
-        h = (i.first ? `<div class="perm-sub">${t("首次检查：以下全局配置每轮都会生效，请确认是否由你本人添加（撤销会移入 ~/.ccapp-userconf/quarantine 备份）。")}</div>` : "")
-          + changes.map((c) => c.kind === "more" ? `<div class="perm-path">${esc(c.rel)}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}` : `<div class="perm-path">${esc(kindL(c.kind))} ~/${esc(c.rel)}${c.during ? " · " + t("在一轮对话运行期间改的") : ""}${c.again ? " · " + t("撤销后又被改回来（第 {n} 次）", { n: c.again + 1 }) : ""}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}`).join("")
+        h = (i.first ? `<div class="perm-sub">${esc(t("首次检查：以下全局配置每轮都会生效，请确认是否由你本人添加（撤销会移入 ~/.ccapp-userconf/quarantine 备份）。"))}</div>` : "")
+          + changes.map((c) => {
+            if (c.kind === "more") return `<div class="perm-path">${esc(c.rel)}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}`;
+            const againN = Number.isFinite(Number(c.again)) ? Math.max(0, Math.floor(Number(c.again))) : 0;
+            return `<div class="perm-path">${esc(kindL(c.kind))} ~/${esc(c.rel)}${c.during ? " · " + esc(t("在一轮对话运行期间改的")) : ""}${againN > 0 ? " · " + esc(t("撤销后又被改回来（第 {n} 次）", { n: againN + 1 })) : ""}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}`;
+          }).join("")
           + (procs.length ? `<div class="perm-sub">${t("之前的对话留下、还在后台运行的程序：")}</div><pre class="perm-cmd">${esc(procs.map((x) => `${x.pid}  ${x.kind === "unknown" ? "[" + t("来源不明") + "] " : ""}${x.cmd}`).join("\n"))}</pre>` : "");
         break;
       }

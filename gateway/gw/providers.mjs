@@ -542,8 +542,14 @@ export async function testProvider(id) {
 const BILL_FILE = path.join(CFG.home, "ccapp-billing.json");
 // 账本缺字段时 noteTokens 会抛异常，而 server.mjs 不接 uncaughtException（整条 result 会带崩网关）。
 // 读进来先补成完整形状；整体不是对象就按空账本处理。
-function billShape(j) {
+function billShape(j, metaOut = null) {
   if (!j || typeof j !== "object" || Array.isArray(j)) return {};
+  if (j.__meta && typeof j.__meta === "object" && !Array.isArray(j.__meta)) {
+    if (metaOut && typeof j.__meta.lastBrainBatchId === "string" && j.__meta.lastBrainBatchId) {
+      metaOut.lastBrainBatchId = j.__meta.lastBrainBatchId;
+    }
+    delete j.__meta;
+  }
   for (const [id, b] of Object.entries(j)) {
     if (!b || typeof b !== "object" || Array.isArray(b)) { delete j[id]; continue; }
     // 数组元素也要校验：noteTokens/noteBalance 直接按下标读，null/字符串会抛 TypeError 带崩网关
@@ -560,16 +566,32 @@ function billShape(j) {
 }
 // 账本用无原型对象：provider id 为 __proto__ 时不能把 since/spends/tok 写到 Object.prototype
 // 语法坏了 / 太大：原文件留底成 .bad-*，不再当空账本、500ms 后整份写回把消费历史清零（0.6.9 审计 195-Z.5）
-export const BILL = (() => { const out = Object.create(null); Object.assign(out, loadState(BILL_FILE, { shape: (j) => (isObj(j) ? billShape(j) : undefined) }).data); return out; })();
+let billLastBrainBatchId = "";
+export const BILL = (() => {
+  const out = Object.create(null);
+  const meta = { lastBrainBatchId: "" };
+  Object.assign(out, loadState(BILL_FILE, { shape: (j) => (isObj(j) ? billShape(j, meta) : undefined) }).data);
+  if (meta.lastBrainBatchId) billLastBrainBatchId = meta.lastBrainBatchId;
+  return out;
+})();
 let billSaveT = null;
 let billDirty = false;
+export function getBillLastBrainBatchId() { return billLastBrainBatchId; }
+export function setBillLastBrainBatchId(id) {
+  const next = typeof id === "string" ? id : "";
+  if (billLastBrainBatchId !== next) {
+    billLastBrainBatchId = next;
+    billDirty = true;
+  }
+}
 // 直接写目标文件会先截断：写一半被杀/满盘就把整个账本毁了，下次启动只能当空账本。临时文件 + fsync + 换名
 export function flushBill(force = false) {
   if (!force && !billSaveT && !billDirty) return true;
   clearTimeout(billSaveT);
   billSaveT = null;
   if (!force && !billDirty) return true;
-  const ok = saveState(BILL_FILE, BILL, { pretty: false });
+  const payload = billLastBrainBatchId ? { ...BILL, __meta: { lastBrainBatchId: billLastBrainBatchId } } : BILL;
+  const ok = saveState(BILL_FILE, payload, { pretty: false });
   if (ok) billDirty = false;
   return ok;
 }

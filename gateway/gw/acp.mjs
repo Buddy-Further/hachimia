@@ -54,6 +54,7 @@ import {
 } from "./acp-subagents.mjs";
 import { parkAcpEntryInPool } from "./acp-idle.mjs";
 import { registerBrainParent } from "./agy-usage.mjs";
+import { resolveMediaEntries } from "./inlinemedia.mjs";
 
 export {
   ACP_PROTOCOL_VERSION, ACP_BG_POLL_MS, ACP_BG_GRACE_MS, ACP_DEFAULT_PROMPT_TIMEOUT_MS, ACP_MAX_PROMPT_TIMEOUT_MS, ACP_KILL_GRACE_MS,
@@ -133,16 +134,38 @@ function buildPromptBlocks(text, images, media, promptCaps) {
   return { blocks, hasMediaBlocks };
 }
 
-async function sendPromptWithMediaFallback({ client, sessionId, text, images, media, promptCaps, promptTimeoutCfg }) {
-  const { blocks, hasMediaBlocks } = buildPromptBlocks(text, images, media, promptCaps);
+async function sendPromptWithMediaFallback({
+  client, sessionId, text, images, media, promptCaps, promptTimeoutCfg,
+  beforeSend = null, onDispatched = null, isClosed = null,
+}) {
   try {
-    return await client.request("session/prompt", { sessionId, prompt: blocks }, promptTimeoutCfg);
-  } catch (err) {
-    if (err?.code === -32602 && hasMediaBlocks) {
-      log(`[agy-acp] session/prompt 媒体块被拒绝 (-32602)，剥离媒体后重试: ${err?.message || err}`);
-      const fallback = buildPromptBlocks(text, images, [], promptCaps);
-      return await client.request("session/prompt", { sessionId, prompt: fallback.blocks }, promptTimeoutCfg);
+    if (beforeSend) await beforeSend();
+    if (isClosed?.() || !client || client.closed) {
+      onDispatched?.();
+      throw new Error("turn closed before prompt dispatch");
     }
+    const resolvedMedia = Array.isArray(media) && media.some((m) => m?.lazy)
+      ? await resolveMediaEntries(media, promptCaps)
+      : media;
+    if (isClosed?.() || !client || client.closed) {
+      onDispatched?.();
+      throw new Error("turn closed before prompt dispatch");
+    }
+    const { blocks, hasMediaBlocks } = buildPromptBlocks(text, images, resolvedMedia, promptCaps);
+    const reqP = client.request("session/prompt", { sessionId, prompt: blocks }, promptTimeoutCfg);
+    onDispatched?.();
+    try {
+      return await reqP;
+    } catch (err) {
+      if (err?.code === -32602 && hasMediaBlocks) {
+        log(`[agy-acp] session/prompt 媒体块被拒绝 (-32602)，剥离媒体后重试: ${err?.message || err}`);
+        const fallback = buildPromptBlocks(text, images, [], promptCaps);
+        return await client.request("session/prompt", { sessionId, prompt: fallback.blocks }, promptTimeoutCfg);
+      }
+      throw err;
+    }
+  } catch (err) {
+    onDispatched?.();
     throw err;
   }
 }
@@ -161,11 +184,13 @@ export async function runAcpTurn({
   activeBgPollMs = 2000, inflightStallWarnMs = 15000,
   isPidAlive = isPidAliveFallback,
   brainDir = path.join(CFG.home, ".gemini", "antigravity-cli", "brain"),
-  onSessionFileReady = null, timeoutMs = 0, idleTimeoutMs = 0,
+  onSessionFileReady = null, timeoutMs = 0, idleTimeoutMs = 0, injectDrainTimeoutMs = 1500,
   keepAlive = LIVE && process.env.CCAPP_ACP_KEEPALIVE !== "0",
 }) {
   const t0 = Date.now();
   const turnScope = `turn:${run?.id || crypto.randomBytes(4).toString("hex")}`;
+  let cancelSent = false;
+  const injectOutcomes = new Map();
   let bgTasks = new Map();
   let subagentScanCursor = { offset: 0, discovered: new Map() };
   let turnNudgedBgTasks = new Set();
@@ -1430,8 +1455,16 @@ export async function runAcpTurn({
     activeBgTimer.unref?.();
 
     const inFlightPrompts = new Set();
+    const pendingInjectCids = new Set();
+    let promptClosing = false;
+    let promptSendChain = Promise.resolve();
     let latestPromptRes = null;
     let firstPromptErr = null;
+    const sendCancelOnce = () => {
+      if (cancelSent || !activeSessionId || !client || client.closed) return;
+      cancelSent = true;
+      try { client.notify("session/cancel", { sessionId: activeSessionId }); } catch {}
+    };
     const recordPromptRes = (r) => {
       if (!r || typeof r !== "object") return r;
       const stopReason = r.stopReason || latestPromptRes?.stopReason;
@@ -1444,17 +1477,44 @@ export async function runAcpTurn({
       };
       return r;
     };
-    const trackPrompt = (promise) => {
-      const p = promise.then(recordPromptRes).finally(() => inFlightPrompts.delete(p));
+    const enqueueOrderedPrompt = (params) => {
+      const prev = promptSendChain;
+      let released = false;
+      let releaseFn = null;
+      promptSendChain = new Promise((resolve) => { releaseFn = resolve; });
+      const release = () => {
+        if (released) return;
+        released = true;
+        releaseFn?.();
+      };
+      return sendPromptWithMediaFallback({
+        ...params,
+        beforeSend: () => prev,
+        onDispatched: release,
+        isClosed: () => promptClosing,
+      });
+    };
+    const trackPrompt = (promise, cid = null) => {
+      if (cid) pendingInjectCids.add(cid);
+      const p = promise.then((r) => {
+        if (cid && !injectOutcomes.has(cid)) injectOutcomes.set(cid, "delivered");
+        return recordPromptRes(r);
+      }).finally(() => inFlightPrompts.delete(p));
       p.catch((err) => {
         if (!firstPromptErr) firstPromptErr = err;
+        if (!promptClosing) {
+          promptClosing = true;
+          if (run) run.inject = null;
+          sendCancelOnce();
+        }
+        if (cid && !injectOutcomes.has(cid)) injectOutcomes.set(cid, "rejected");
       });
       inFlightPrompts.add(p);
       return p;
     };
     if (run) {
       run.inject = (item) => {
-        if (!state.promptSent || !activeSessionId || !client || client.closed || run.aborted || state.isCompact || pendingPermCount > 0 || (run.perms?.size > 0)) {
+        if (promptClosing || !state.promptSent || !activeSessionId || !client || client.closed || run.aborted || state.isCompact || pendingPermCount > 0 || (run.perms?.size > 0)) {
           return false;
         }
         const prep = typeof prepareInject === "function"
@@ -1472,7 +1532,7 @@ export async function runAcpTurn({
           timestamp: new Date().toISOString(),
         });
         emit({ type: "inject", text: prep.displayText, ...(item?.cid ? { cid: item.cid } : {}) });
-        trackPrompt(sendPromptWithMediaFallback({
+        trackPrompt(enqueueOrderedPrompt({
           client,
           sessionId: activeSessionId,
           text: prep.promptText,
@@ -1480,7 +1540,7 @@ export async function runAcpTurn({
           media: prep.media,
           promptCaps: promptCapabilities,
           promptTimeoutCfg,
-        }));
+        }), item?.cid || null);
         return true;
       };
     }
@@ -1488,7 +1548,7 @@ export async function runAcpTurn({
     const sysAppendText = typeof systemPromptAppend === "string" ? systemPromptAppend : "";
     const needSysPrepend = Boolean(sysAppendText && (!reused ? !supportsSysPromptAppend : appliedSysAppend !== sysAppendText));
     const effectivePrompt = needSysPrepend ? `${sysAppendText}\n\n${prompt}` : prompt;
-    trackPrompt(sendPromptWithMediaFallback({
+    trackPrompt(enqueueOrderedPrompt({
       client,
       sessionId: activeSessionId,
       text: effectivePrompt,
@@ -1496,14 +1556,43 @@ export async function runAcpTurn({
       media,
       promptCaps: promptCapabilities,
       promptTimeoutCfg,
-    }));
+    }), null);
     try {
-      while (inFlightPrompts.size > 0) {
+      while (inFlightPrompts.size > 0 && !firstPromptErr) {
         await Promise.all([...inFlightPrompts]);
       }
       if (firstPromptErr) throw firstPromptErr;
-    } finally {
+    } catch (err) {
+      promptClosing = true;
       if (run) run.inject = null;
+      sendCancelOnce();
+      // 首个 prompt 拒绝后立即停收新插话、取消并有限时排空其余在途请求，确保每个 cid 有唯一终态且不泄漏至下轮（B6-12）
+      if (inFlightPrompts.size > 0) {
+        const drainMs = Math.max(50, Math.min(5000, Number(injectDrainTimeoutMs) || 1500));
+        let drainTimer = null;
+        try {
+          await Promise.race([
+            Promise.allSettled([...inFlightPrompts]),
+            new Promise((resolve) => {
+              drainTimer = setTimeout(resolve, drainMs);
+              drainTimer.unref?.();
+            }),
+          ]);
+        } finally {
+          if (drainTimer) clearTimeout(drainTimer);
+        }
+      }
+      for (const cid of pendingInjectCids) {
+        if (!injectOutcomes.has(cid)) injectOutcomes.set(cid, "unknown");
+      }
+      if (inFlightPrompts.size > 0 && poolEntry) poolEntry.forceCloseOnRelease = true;
+      throw firstPromptErr || err;
+    } finally {
+      promptClosing = true;
+      if (run) {
+        run.inject = null;
+        if (injectOutcomes.size) run.injectOutcomes = Object.fromEntries(injectOutcomes);
+      }
       for (const p of inFlightPrompts) p.catch(() => { /* 回合已收尾，忽略残留并发 prompt 拒绝 */ });
     }
     const promptRes = latestPromptRes;
@@ -1690,13 +1779,15 @@ export async function runAcpTurn({
       reused,
       sawCompacted: !!state.sawCompacted,
       subagentConvIds: collectSubagentConvs(),
+      ...(injectOutcomes.size ? { injectOutcomes: Object.fromEntries(injectOutcomes) } : {}),
     };
   } catch (err) {
     const msg = String(err?.message || err);
     const detail = client?.stderr ? `\n${client.stderr.slice(-800)}` : "";
     const timedOut = !!(run?.timedOut || err?.code === "ETIMEDOUT" || (timeoutMs > 0 && /timeout|timed out/i.test(msg)));
     if (timedOut && run) run.timedOut = true;
-    if (activeSessionId && state.promptSent && client && !client.closed && !run?.aborted) {
+    if (!cancelSent && activeSessionId && state.promptSent && client && !client.closed && !run?.aborted) {
+      cancelSent = true;
       try { client.notify("session/cancel", { sessionId: activeSessionId }); } catch {}
     }
     // 回合中途失败/被取消：提问、已完成工具、思考与已流出的正文都要落盘，别让整轮凭空消失（B5）。
@@ -1720,6 +1811,7 @@ export async function runAcpTurn({
       durationMs: Date.now() - t0,
       sawCompacted: !!state.sawCompacted,
       subagentConvIds: collectSubagentConvs(),
+      ...(injectOutcomes.size ? { injectOutcomes: Object.fromEntries(injectOutcomes) } : {}),
     };
   } finally {
     clearActiveBgWatch();

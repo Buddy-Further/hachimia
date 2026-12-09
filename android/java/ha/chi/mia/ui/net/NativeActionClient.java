@@ -89,11 +89,23 @@ public final class NativeActionClient {
         return toSimple(DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/abort", body, 10000));
     }
 
-    public static SimpleResult answerPerm(Context ctx, String runId, String permId, Map<String, Object> fields) {
+    public static Map<String, Object> buildPermAnswerBody(String runId, String permId, Map<String, Object> fields) {
         Map<String, Object> body = new LinkedHashMap<>();
+        if (fields != null) {
+            for (Map.Entry<String, Object> e : fields.entrySet()) {
+                String k = e.getKey();
+                if (k == null || "runId".equals(k) || "id".equals(k)) continue;
+                body.put(k, e.getValue());
+            }
+        }
+        // 权威目标键永远由显式参数写入，禁止扩展字段覆盖重定向（B3-11）
         body.put("runId", runId == null ? "" : runId);
         body.put("id", permId == null ? "" : permId);
-        if (fields != null) body.putAll(fields);
+        return body;
+    }
+
+    public static SimpleResult answerPerm(Context ctx, String runId, String permId, Map<String, Object> fields) {
+        Map<String, Object> body = buildPermAnswerBody(runId, permId, fields);
         return toSimple(DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/perm/answer", body, 12000));
     }
 
@@ -177,19 +189,29 @@ public final class NativeActionClient {
         }
     }
 
+    public static Map<String, Object> buildSessionModelBody(String sessionId, Map<String, Object> patch, boolean reset) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (reset) {
+            body.put("reset", true);
+        } else if (patch != null) {
+            for (Map.Entry<String, Object> e : patch.entrySet()) {
+                String k = e.getKey();
+                if (k == null || "id".equals(k) || "reset".equals(k)) continue;
+                body.put(k, e.getValue());
+            }
+        }
+        // 权威会话目标由显式参数绑定（B3-11）
+        body.put("id", sessionId == null ? "" : sessionId);
+        return body;
+    }
+
     public static ComposerModels.SessionModelInfo setSessionModel(
         Context ctx,
         String sessionId,
         Map<String, Object> patch,
         boolean reset
     ) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("id", sessionId == null ? "" : sessionId);
-        if (reset) {
-            body.put("reset", true);
-        } else if (patch != null) {
-            body.putAll(patch);
-        }
+        Map<String, Object> body = buildSessionModelBody(sessionId, patch, reset);
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/session-model", body, 10000);
         if (!res.ok()) return null;
         try {

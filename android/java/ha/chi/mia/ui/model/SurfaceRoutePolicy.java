@@ -22,6 +22,22 @@ public final class SurfaceRoutePolicy {
         "storage", "device", "update", "usage", "trouble"
     );
 
+    public static final int MAX_SURFACE_PREF_VALUE_CHARS = 64 * 1024;
+
+    /** 原生侧持久化键白名单（与 surface-shim.js SYNC_KEYS 严格一致，B5-12）。 */
+    public static final Set<String> ALLOWED_SURFACE_PREF_KEYS = Set.of(
+        "ccapp.theme", "cc.ui", "ccapp.lang", "cc.profile", "cc.navPins", "cc.navPinsV2",
+        "ccapp.uifont", "ccapp.readfont", "ccapp.ufonts", "ccapp.fs", "cc.font", "cc.fontSize", "cc.uiFont",
+        "cc.motion", "cc.enterKey", "cc.tbOpen", "cc.navMore", "cc.sessFold", "cc.sideFold",
+        "cc.qbWarn", "cc.qbLast", "cc.qbWarned", "cc.cmdScope", "cc.bootAck", "cc.lastRead",
+        "cc_lay_fold"
+    );
+
+    public static boolean isAllowedSurfacePref(String key, String value) {
+        if (key == null || !ALLOWED_SURFACE_PREF_KEYS.contains(key)) return false;
+        return value == null || value.length() <= MAX_SURFACE_PREF_VALUE_CHARS;
+    }
+
     private static final Set<String> ALLOWED_METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD");
 
     /** Routes explicitly forbidden to isolated management pages (belong solely to native chat/terminal). */

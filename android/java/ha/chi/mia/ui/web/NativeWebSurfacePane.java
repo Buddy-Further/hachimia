@@ -217,6 +217,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
         destroyed = true;
         ready = false;
         ui.removeCallbacksAndMessages(null);
+        router.clear();
         chrome.destroy();
         gateway.close();
         io.shutdownNow();
@@ -351,6 +352,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
 
         @Override public void onPageFinished(WebView view, String url) {
             if (view != web || destroyed || !(origin + ENTRY_PATH).equals(url)) return;
+            router.clear();
             closePort();
             WebMessagePort[] ch = view.createWebMessageChannel();
             port = ch[0];

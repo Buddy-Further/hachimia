@@ -16,6 +16,9 @@ import java.util.Set;
  */
 public final class BlockReducer {
     public static final int MAX_CACHED_PAGES = 8;
+    public static final int MAX_UNMATCHED_TOOL_RESULTS = 512;
+    static final long SPAN_NOT_FOUND = -1L;
+    static final long SPAN_NON_CONTIGUOUS = Long.MIN_VALUE;
 
     public record Document(int schemaEpoch, List<UiBlock> blocks, Map<String, ToolResultPatch> toolResults) {
         public Document {
@@ -67,15 +70,13 @@ public final class BlockReducer {
 
         if (ev instanceof NativeStreamEvent.PatchBlocks pb) {
             if (pb.schemaEpoch() < doc.schemaEpoch()) return doc;
+            if (!allBlocksMatchMsgId(pb.blocks(), pb.msgId())) return doc;
             int nextEpoch = Math.max(doc.schemaEpoch(), pb.schemaEpoch());
             List<UiBlock> curBlocks = doc.blocks();
-            int first = -1, count = 0;
-            for (int i = 0, n = curBlocks.size(); i < n; i++) {
-                if (pb.msgId().equals(curBlocks.get(i).msgId())) {
-                    if (first < 0) first = i;
-                    count++;
-                }
-            }
+            long span = findContiguousSpan(curBlocks, pb.msgId());
+            if (span == SPAN_NON_CONTIGUOUS) return doc;
+            int first = span == SPAN_NOT_FOUND ? -1 : spanFirst(span);
+            int count = span == SPAN_NOT_FOUND ? 0 : spanCount(span);
             // 断层保护：底部最新页已裁剪出内存窗口时，禁止将未出现的 live:* 块直接追加到历史窗口末尾
             if (first < 0 && droppedFromBottom > 0 && pb.msgId().startsWith("live:")) {
                 return doc;
@@ -124,15 +125,13 @@ public final class BlockReducer {
 
         if (ev instanceof NativeStreamEvent.ResetMsg rm) {
             if (rm.schemaEpoch() < doc.schemaEpoch()) return doc;
+            if (!allBlocksMatchMsgId(rm.blocks(), rm.msgId())) return doc;
             int nextEpoch = Math.max(doc.schemaEpoch(), rm.schemaEpoch());
             List<UiBlock> curBlocks = doc.blocks();
-            int first = -1, count = 0;
-            for (int i = 0, n = curBlocks.size(); i < n; i++) {
-                if (rm.msgId().equals(curBlocks.get(i).msgId())) {
-                    if (first < 0) first = i;
-                    count++;
-                }
-            }
+            long span = findContiguousSpan(curBlocks, rm.msgId());
+            if (span == SPAN_NON_CONTIGUOUS) return doc;
+            int first = span == SPAN_NOT_FOUND ? -1 : spanFirst(span);
+            int count = span == SPAN_NOT_FOUND ? 0 : spanCount(span);
             if (first < 0 && droppedFromBottom > 0 && rm.msgId().startsWith("live:")) {
                 return doc;
             }
@@ -189,6 +188,80 @@ public final class BlockReducer {
         int maxPages
     ) {
         return PageWindowReducer.trimPagesFromBottom(blocks, pages, oldestCursor, hasMoreOlder, maxPages);
+    }
+
+    /** 查找 msgId 的连续区间；若同一 msgId 被其他消息隔断（如 A,B,A），返回 SPAN_NON_CONTIGUOUS 拒绝局部替换（B6-16）。 */
+    static long findContiguousSpan(List<UiBlock> blocks, String msgId) {
+        if (blocks == null || msgId == null || msgId.isEmpty()) return SPAN_NOT_FOUND;
+        int first = -1, count = 0;
+        boolean ended = false;
+        for (int i = 0, n = blocks.size(); i < n; i++) {
+            if (msgId.equals(blocks.get(i).msgId())) {
+                if (ended) return SPAN_NON_CONTIGUOUS;
+                if (first < 0) first = i;
+                count++;
+            } else if (first >= 0) {
+                ended = true;
+            }
+        }
+        return first < 0 ? SPAN_NOT_FOUND : ((((long) first) << 32) | (count & 0xffffffffL));
+    }
+
+    static int spanFirst(long span) { return (int) (span >>> 32); }
+    static int spanCount(long span) { return (int) span; }
+
+    static boolean allBlocksMatchMsgId(List<UiBlock> incoming, String targetMsgId) {
+        if (incoming == null || incoming.isEmpty()) return true;
+        for (UiBlock b : incoming) {
+            if (b != null && !b.msgId().isEmpty() && !b.msgId().equals(targetMsgId)) return false;
+        }
+        return true;
+    }
+
+    /** 32 页裁剪时回收已离窗且已关联的工具结果，仅保留窗内引用项与有界未匹配跨页缓存（B6-17）。 */
+    public static Map<String, ToolResultPatch> pruneToolResults(
+        List<UiBlock> allMergedBlocks,
+        List<UiBlock> keptBlocks,
+        Map<String, ToolResultPatch> allResults,
+        int maxUnmatched
+    ) {
+        if (allResults == null || allResults.isEmpty()) return Collections.emptyMap();
+        Set<String> keptIds = collectToolIds(keptBlocks);
+        Set<String> droppedIds = new HashSet<>();
+        if (allMergedBlocks != null && allMergedBlocks.size() > keptBlocks.size()) {
+            for (int i = keptBlocks.size(), n = allMergedBlocks.size(); i < n; i++) {
+                collectToolIdsFromBlock(allMergedBlocks.get(i), droppedIds);
+            }
+        }
+        int cap = maxUnmatched > 0 ? maxUnmatched : MAX_UNMATCHED_TOOL_RESULTS;
+        Map<String, ToolResultPatch> keptMap = new LinkedHashMap<>();
+        List<Map.Entry<String, ToolResultPatch>> unmatched = new ArrayList<>();
+        for (Map.Entry<String, ToolResultPatch> e : allResults.entrySet()) {
+            String k = e.getKey();
+            if (keptIds.contains(k)) keptMap.put(k, e.getValue());
+            else if (!droppedIds.contains(k)) unmatched.add(e);
+        }
+        int start = Math.max(0, unmatched.size() - cap);
+        for (int i = start; i < unmatched.size(); i++) {
+            Map.Entry<String, ToolResultPatch> e = unmatched.get(i);
+            keptMap.put(e.getKey(), e.getValue());
+        }
+        return keptMap.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(keptMap);
+    }
+
+    private static Set<String> collectToolIds(List<UiBlock> blocks) {
+        if (blocks == null || blocks.isEmpty()) return Collections.emptySet();
+        Set<String> ids = new HashSet<>();
+        for (UiBlock b : blocks) collectToolIdsFromBlock(b, ids);
+        return ids;
+    }
+
+    private static void collectToolIdsFromBlock(UiBlock b, Set<String> out) {
+        if (b instanceof ToolGroupBlock tg) {
+            for (ToolEntry e : tg.items()) {
+                if (!e.id().isEmpty()) out.add(e.id());
+            }
+        }
     }
 
     static List<UiBlock> correlateList(List<UiBlock> list, Map<String, ToolResultPatch> results) {

@@ -7,7 +7,7 @@ import { compactLineOf, defaultAcpCompactLine, effectiveAutoCompact, effortLevel
 import { agyEnv, currentModelInfo, safeMode, safeModePerm, syncAgySettings, syncAgyToolSummary } from "./claude.mjs";
 import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpToolAllowed, isAcpToolDisallowed, runAcpTurn, stopAcpBgTask } from "./acp.mjs";
 import { ACP_POOL } from "./acp-pool.mjs";
-import { flushAgyUsageState, hasBrainTranscript, normAgyModel, registerBrainParent, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
+import { flushAgyUsageState, hasBrainTranscript, normAgyModel, recordRpcFallbackUsage, registerBrainParent, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
 import { refreshAgyQuotaSoon } from "./login.mjs";
 import { expandCustomCommand } from "./commands.mjs";
 import { RUNS, SESSIONS, rememberSession, runFlag, runList, runOfSession } from "./runs.mjs";
@@ -24,7 +24,7 @@ import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
 import { sessLostProvider, sessModel, sessProvider, setSessModel } from "./sessmodel.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
 import { inlineImages, inlineImagesSync, wantsInline } from "./inlineimg.mjs";
-import { inlineMedia, inlineMediaSync } from "./inlinemedia.mjs";
+import { prepareMediaRefs } from "./inlinemedia.mjs";
 import { pathWatch, putPathNote, settlePathNote, takePathNote } from "./pathnote.mjs";
 import { claudeSeal, sealStillValid } from "./claudeseal.mjs";
 import { gwRuntimeBlocked } from "./gwpin.mjs";
@@ -439,16 +439,15 @@ export function prepareAcpTurnInput(rawMessage, {
   if (syncOnly) {
     const images = !isSlashCmd && wantsInline(P) ? inlineImagesSync(acpPrompt, P) : [];
     let media = [];
-    if (!isSlashCmd) { try { media = inlineMediaSync(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
+    if (!isSlashCmd) { try { media = prepareMediaRefs(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
     return finalize(images, media);
   }
   const imgP = !isSlashCmd && wantsInline(P)
     ? inlineImages(acpPrompt, P, { tmpDir, env }).catch(() => [])
     : Promise.resolve([]);
-  const mediaP = !isSlashCmd
-    ? Promise.resolve().then(() => inlineMedia(acpPrompt)).catch(() => [])
-    : Promise.resolve([]);
-  return Promise.all([imgP, mediaP]).then(([images, media]) => finalize(images, media));
+  let media = [];
+  if (!isSlashCmd) { try { media = prepareMediaRefs(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
+  return imgP.then((images) => finalize(images, media));
 }
 
 export async function startRun(item) {
@@ -804,13 +803,17 @@ export async function startRun(item) {
       await scanAgyBrain({ focusConvs, activeProviderMap });
       scheduleAgyBrainFollowup(focusConvs, { activeProviderMap });
     } else {
-      if (iTok > 0) d.i = iTok;
-      if (oTok > 0) d.o = oTok;
-      if (cTok > 0) d.c = cTok;
-      if (Object.keys(d).length) {
-        usageAdd(d, sid, normModel);
-        if (iTok > 0 || oTok > 0 || cTok > 0) noteTokenDelta(P.id, { i: iTok, o: oTok, c: cTok });
-      }
+      recordRpcFallbackUsage({
+        convId: sid,
+        rootSid: sid,
+        turnId: `run:${run.id || Date.now()}`,
+        providerId: P.id,
+        model: normModel,
+        iTok,
+        oTok,
+        cTok,
+        extraUsage: d,
+      });
     }
 
     flushUsage(true);

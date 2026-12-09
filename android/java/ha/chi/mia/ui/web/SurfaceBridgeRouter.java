@@ -31,7 +31,7 @@ import java.util.function.Consumer;
 
 /** Handles WebMessagePort traffic between the isolated surface JS shim and native host callbacks. */
 final class SurfaceBridgeRouter {
-    private static final int MAX_UPLOAD_BYTES = 42 * 1024 * 1024;
+    private static final int INITIAL_UPLOAD_BUF = 64 * 1024;
 
     private static final class ExactBuffer extends ByteArrayOutputStream {
         ExactBuffer(int initialCap) { super(initialCap); }
@@ -66,6 +66,7 @@ final class SurfaceBridgeRouter {
     private final Runnable markReady;
     private final Consumer<String> updateCurrentPage;
     private final Map<Integer, PendingUpload> pendingUploads = new HashMap<>();
+    private final SurfaceUploadBudget budget = new SurfaceUploadBudget();
     private NativeTheme theme;
     private String lastSyncedSkin = "", lastSyncedMode = "", lastSyncedAccent = "";
     private String lastSyncedAccentPair = "", lastSyncedSkinPal = "", lastSyncedGcPal = "";
@@ -111,6 +112,12 @@ final class SurfaceBridgeRouter {
         if (next != null) this.theme = next;
     }
 
+    /** 销毁或更换 WebMessagePort 时清空在途上传缓冲与配额（B5-03）。 */
+    void clear() {
+        pendingUploads.clear();
+        budget.clearAll();
+    }
+
     void dispatch(String raw) {
         if (isDestroyed.getAsBoolean() || raw == null || raw.isEmpty()) return;
         Object parsed;
@@ -123,7 +130,11 @@ final class SurfaceBridgeRouter {
             case "api_start" -> handleApiStart(msg);
             case "api_chunk" -> handleApiChunk(msg);
             case "api_end" -> handleApiEnd(msg);
-            case "api_abort" -> pendingUploads.remove(MiniJson.numInt(msg, "id", 0));
+            case "api_abort" -> {
+                int abortId = MiniJson.numInt(msg, "id", 0);
+                pendingUploads.remove(abortId);
+                budget.abort(abortId);
+            }
             case "pref_set" -> handlePrefChange(MiniJson.str(msg, "k", ""), MiniJson.str(msg, "v", ""), false);
             case "pref_del" -> handlePrefChange(MiniJson.str(msg, "k", ""), null, true);
             case "theme_sync" -> handleThemeSync(msg);
@@ -154,12 +165,22 @@ final class SurfaceBridgeRouter {
         String path = MiniJson.str(msg, "path", "");
         String ct = MiniJson.str(msg, "ct", "");
         String lang = MiniJson.str(msg, "lang", "");
+        // 普通 API 与分片 API 共享前置门禁，拦截前不做 Base64 解码或分配（B5-12）
+        if (!SurfaceRoutePolicy.isAllowedApi(method, path)) {
+            postApiError(id, "Blocked surface API route: " + method + " " + path);
+            return;
+        }
         byte[] body = null;
         if (msg.containsKey("bodyB64") && msg.get("bodyB64") instanceof String b64) {
             try { body = Base64.decode(b64, Base64.DEFAULT); }
             catch (IllegalArgumentException ignored) { body = new byte[0]; }
         } else if (msg.containsKey("body") && msg.get("body") instanceof String s) {
             body = s.getBytes(StandardCharsets.UTF_8);
+        }
+        String quotaErr = budget.reserveTask(id, body == null ? 0 : body.length);
+        if (quotaErr != null) {
+            postApiError(id, quotaErr);
+            return;
         }
         executeApiRequest(id, method, path, body, ct, lang, 30_000);
     }
@@ -175,11 +196,13 @@ final class SurfaceBridgeRouter {
             postApiError(id, "Blocked surface API route: " + method + " " + path);
             return;
         }
-        if (total < 0 || total > MAX_UPLOAD_BYTES) {
-            postApiError(id, "Upload body exceeds 42 MB limit");
+        String quotaErr = budget.beginUpload(id, total);
+        if (quotaErr != null) {
+            postApiError(id, quotaErr);
             return;
         }
-        int initCap = total > 0 ? total : 4096;
+        // 按需增长，不在 api_start 时一次性预分配 42 MiB 整块缓冲（B5-03）
+        int initCap = total > 0 ? Math.min(total, INITIAL_UPLOAD_BUF) : 4096;
         pendingUploads.put(id, new PendingUpload(id, method, path, ct, lang, initCap));
     }
 
@@ -193,12 +216,14 @@ final class SurfaceBridgeRouter {
         try { chunk = Base64.decode(b64, Base64.DEFAULT); }
         catch (IllegalArgumentException bad) {
             pendingUploads.remove(id);
+            budget.abort(id);
             postApiError(id, "Invalid upload chunk");
             return;
         }
-        if (up.buf.size() + chunk.length > MAX_UPLOAD_BYTES) {
+        String chunkErr = budget.acceptChunk(id, chunk.length);
+        if (chunkErr != null) {
             pendingUploads.remove(id);
-            postApiError(id, "Upload body exceeds 42 MB limit");
+            postApiError(id, chunkErr);
             return;
         }
         up.buf.write(chunk, 0, chunk.length);
@@ -208,6 +233,11 @@ final class SurfaceBridgeRouter {
         int id = MiniJson.numInt(msg, "id", 0);
         PendingUpload up = pendingUploads.remove(id);
         if (up == null) return;
+        String finErr = budget.finishUploadToTask(id);
+        if (finErr != null) {
+            postApiError(id, finErr);
+            return;
+        }
         byte[] body = up.buf.detachBytes();
         executeApiRequest(up.id, up.method, up.path, body, up.ct, up.lang, 60_000);
     }
@@ -221,33 +251,43 @@ final class SurfaceBridgeRouter {
     }
 
     private void executeApiRequest(int id, String method, String path, byte[] reqBody, String ct, String lang, int timeoutMs) {
-        io.execute(() -> {
-            if (isDestroyed.getAsBoolean()) return;
-            Map<String, Object> reply = new LinkedHashMap<>();
-            reply.put("t", "api_res");
-            reply.put("id", id);
-            try {
-                SurfaceGatewayClient.RawReply r = gateway.request(method, path, reqBody, ct, lang, timeoutMs);
-                reply.put("status", r.status());
-                reply.put("ct", r.contentType());
-                reply.put("disp", r.contentDisposition());
-                reply.put("bodyB64", Base64.encodeToString(r.body(), Base64.NO_WRAP));
-                boolean mutated = !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)
-                    && r.status() >= 200 && r.status() < 300;
-                ui.post(() -> {
-                    if (isDestroyed.getAsBoolean()) return;
-                    postJson.accept(reply);
-                    if (mutated) host.onDataMutated(path);
-                });
-            } catch (IOException e) {
-                reply.put("err", e.getMessage() == null ? "Gateway error" : e.getMessage());
-                ui.post(() -> { if (!isDestroyed.getAsBoolean()) postJson.accept(reply); });
-            }
-        });
+        try {
+            io.execute(() -> {
+                try {
+                    if (isDestroyed.getAsBoolean() || budget.isAborted(id)) return;
+                    Map<String, Object> reply = new LinkedHashMap<>();
+                    reply.put("t", "api_res");
+                    reply.put("id", id);
+                    try {
+                        SurfaceGatewayClient.RawReply r = gateway.request(method, path, reqBody, ct, lang, timeoutMs);
+                        if (isDestroyed.getAsBoolean() || budget.isAborted(id)) return;
+                        reply.put("status", r.status());
+                        reply.put("ct", r.contentType());
+                        reply.put("disp", r.contentDisposition());
+                        reply.put("bodyB64", Base64.encodeToString(r.body(), Base64.NO_WRAP));
+                        boolean mutated = !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)
+                            && r.status() >= 200 && r.status() < 300;
+                        ui.post(() -> {
+                            if (isDestroyed.getAsBoolean()) return;
+                            postJson.accept(reply);
+                            if (mutated) host.onDataMutated(path);
+                        });
+                    } catch (IOException e) {
+                        reply.put("err", e.getMessage() == null ? "Gateway error" : e.getMessage());
+                        ui.post(() -> { if (!isDestroyed.getAsBoolean()) postJson.accept(reply); });
+                    }
+                } finally {
+                    budget.releaseTask(id);
+                }
+            });
+        } catch (RuntimeException rejected) {
+            budget.releaseTask(id);
+            if (!isDestroyed.getAsBoolean()) postApiError(id, "Surface executor closed");
+        }
     }
 
     private void handlePrefChange(String key, String value, boolean remove) {
-        if (key == null || key.isEmpty()) return;
+        if (!SurfaceRoutePolicy.isAllowedSurfacePref(key, remove ? null : value)) return;
         SharedPreferences.Editor ed = SurfaceAssetLoader.surfacePrefs(act).edit();
         if (remove || value == null) ed.remove(key);
         else ed.putString(key, value);

@@ -29,14 +29,14 @@ public final class BlockReducerHelper {
             NativeStreamEvent ev = events.get(idx);
             if (ev == null) continue;
             if (ev instanceof NativeStreamEvent.PatchBlocks pb) {
-                if (pb.schemaEpoch() < epoch) continue;
+                if (pb.schemaEpoch() < epoch || !BlockReducer.allBlocksMatchMsgId(pb.blocks(), pb.msgId())) continue;
                 List<UiBlock> cur = buf != null ? buf : doc.blocks();
                 int first = -1, count = 0;
                 if (pb.msgId().equals(cachedMsgId)) { first = cachedFirst; count = cachedCount; }
                 else {
-                    for (int i = 0, m = cur.size(); i < m; i++) {
-                        if (pb.msgId().equals(cur.get(i).msgId())) { if (first < 0) first = i; count++; }
-                    }
+                    long span = BlockReducer.findContiguousSpan(cur, pb.msgId());
+                    if (span == BlockReducer.SPAN_NON_CONTIGUOUS) continue;
+                    if (span != BlockReducer.SPAN_NOT_FOUND) { first = BlockReducer.spanFirst(span); count = BlockReducer.spanCount(span); }
                 }
                 if (first < 0 && droppedFromBottom > 0 && pb.msgId().startsWith("live:")) continue;
                 if (pb.schemaEpoch() > epoch) { epoch = pb.schemaEpoch(); mutated = true; }
@@ -57,14 +57,14 @@ public final class BlockReducerHelper {
                 }
                 cachedMsgId = pb.msgId(); cachedFirst = nextCount > 0 ? nextFirst : -1; cachedCount = nextCount; mutated = true;
             } else if (ev instanceof NativeStreamEvent.ResetMsg rm) {
-                if (rm.schemaEpoch() < epoch) continue;
+                if (rm.schemaEpoch() < epoch || !BlockReducer.allBlocksMatchMsgId(rm.blocks(), rm.msgId())) continue;
                 List<UiBlock> cur = buf != null ? buf : doc.blocks();
                 int first = -1, count = 0;
                 if (rm.msgId().equals(cachedMsgId)) { first = cachedFirst; count = cachedCount; }
                 else {
-                    for (int i = 0, m = cur.size(); i < m; i++) {
-                        if (rm.msgId().equals(cur.get(i).msgId())) { if (first < 0) first = i; count++; }
-                    }
+                    long span = BlockReducer.findContiguousSpan(cur, rm.msgId());
+                    if (span == BlockReducer.SPAN_NON_CONTIGUOUS) continue;
+                    if (span != BlockReducer.SPAN_NOT_FOUND) { first = BlockReducer.spanFirst(span); count = BlockReducer.spanCount(span); }
                 }
                 if (first < 0 && droppedFromBottom > 0 && rm.msgId().startsWith("live:")) continue;
                 if (rm.schemaEpoch() > epoch) { epoch = rm.schemaEpoch(); mutated = true; }

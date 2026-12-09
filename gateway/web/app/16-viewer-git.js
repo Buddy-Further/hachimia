@@ -501,17 +501,19 @@
     if (!s || s.notRepo || s.error) return;
     const rel = dir.replace(/\/$/, "").replace(/^\/sdcard(?=\/|$)/, "/storage/emulated/0");
     const inDir = path => { const full = s.root + "/" + path; return full.startsWith(rel + "/") ? full.slice(rel.length + 1) : null; };
+    const allowedKinds = typeof GS === "object" && GS ? GS : { modified: 1, added: 1, new: 1, deleted: 1, renamed: 1, conflict: 1 };
     const mark = new Map();
     for (const f of s.files) {
       const r = inDir(f.path); if (r == null) continue;
       const top = r.split("/")[0];
-      if (!mark.has(top)) mark.set(top, r.includes("/") ? "modified" : f.kind);
+      const kind = r.includes("/") ? "modified" : (typeof f.kind === "string" && Object.hasOwn(allowedKinds, f.kind) ? f.kind : null);
+      if (kind && !mark.has(top)) mark.set(top, kind);
     }
     const visible = fsVisible();
     $("fs-list").querySelectorAll(".fs-item").forEach((el) => {
       const e = visible[Number(el.dataset.i)];
       const k = e && mark.get(e.name);
-      if (k && !el.querySelector(".fs-git-dot")) el.querySelector(".it-title").insertAdjacentHTML("afterend", `<span class="fs-git-dot ${k}" title="${esc(gsTitle(k))}"></span>`);
+      if (k && Object.hasOwn(allowedKinds, k) && !el.querySelector(".fs-git-dot")) el.querySelector(".it-title").insertAdjacentHTML("afterend", `<span class="fs-git-dot ${k}" title="${esc(gsTitle(k))}"></span>`);
     });
   }
 

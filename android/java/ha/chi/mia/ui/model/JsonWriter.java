@@ -11,21 +11,34 @@ public final class JsonWriter {
 
     public static String stringify(Object value) {
         StringBuilder sb = new StringBuilder(128);
-        writeValue(sb, value);
+        writeValue(sb, value, Integer.MAX_VALUE);
+        return sb.toString();
+    }
+
+    /** 有输出预算的 JSON 序列化：超过 maxChars 立即停止遍历并追加省略号，避免巨型对象先整串分配再截断（B6-14）。 */
+    public static String stringifyBounded(Object value, int maxChars) {
+        int cap = Math.max(16, maxChars);
+        StringBuilder sb = new StringBuilder(Math.min(cap + 8, 512));
+        boolean truncated = !writeValue(sb, value, cap);
+        if (truncated) {
+            if (sb.length() > cap) sb.setLength(cap);
+            sb.append('…');
+        }
         return sb.toString();
     }
 
     public static String quote(String s) {
         StringBuilder sb = new StringBuilder(s == null ? 4 : s.length() + 8);
-        writeString(sb, s == null ? "" : s);
+        writeString(sb, s == null ? "" : s, Integer.MAX_VALUE);
         return sb.toString();
     }
 
-    private static void writeValue(StringBuilder sb, Object value) {
+    private static boolean writeValue(StringBuilder sb, Object value, int maxChars) {
+        if (sb.length() >= maxChars) return false;
         if (value == null) {
             sb.append("null");
         } else if (value instanceof String s) {
-            writeString(sb, s);
+            return writeString(sb, s, maxChars);
         } else if (value instanceof Boolean b) {
             sb.append(b ? "true" : "false");
         } else if (value instanceof Number n) {
@@ -37,50 +50,57 @@ public final class JsonWriter {
                 sb.append(n);
             }
         } else if (value instanceof Map<?, ?> map) {
-            writeObject(sb, map);
+            return writeObject(sb, map, maxChars);
         } else if (value instanceof Collection<?> col) {
-            writeArray(sb, col);
+            return writeArray(sb, col, maxChars);
         } else if (value instanceof Object[] arr) {
             sb.append('[');
             for (int i = 0; i < arr.length; i++) {
+                if (sb.length() >= maxChars) return false;
                 if (i > 0) sb.append(',');
-                writeValue(sb, arr[i]);
+                if (!writeValue(sb, arr[i], maxChars)) return false;
             }
             sb.append(']');
         } else {
-            writeString(sb, String.valueOf(value));
+            return writeString(sb, String.valueOf(value), maxChars);
         }
+        return sb.length() <= maxChars;
     }
 
-    private static void writeObject(StringBuilder sb, Map<?, ?> map) {
+    private static boolean writeObject(StringBuilder sb, Map<?, ?> map, int maxChars) {
         sb.append('{');
         boolean first = true;
         for (Map.Entry<?, ?> e : map.entrySet()) {
+            if (sb.length() >= maxChars) return false;
             if (e.getKey() == null) continue;
             if (!first) sb.append(',');
             first = false;
-            writeString(sb, String.valueOf(e.getKey()));
+            if (!writeString(sb, String.valueOf(e.getKey()), maxChars)) return false;
             sb.append(':');
-            writeValue(sb, e.getValue());
+            if (!writeValue(sb, e.getValue(), maxChars)) return false;
         }
         sb.append('}');
+        return sb.length() <= maxChars;
     }
 
-    private static void writeArray(StringBuilder sb, Collection<?> col) {
+    private static boolean writeArray(StringBuilder sb, Collection<?> col, int maxChars) {
         sb.append('[');
         boolean first = true;
         for (Object item : col) {
+            if (sb.length() >= maxChars) return false;
             if (!first) sb.append(',');
             first = false;
-            writeValue(sb, item);
+            if (!writeValue(sb, item, maxChars)) return false;
         }
         sb.append(']');
+        return sb.length() <= maxChars;
     }
 
-    private static void writeString(StringBuilder sb, String s) {
+    private static boolean writeString(StringBuilder sb, String s, int maxChars) {
         sb.append('"');
         int len = s.length();
         for (int i = 0; i < len; i++) {
+            if (sb.length() >= maxChars) return false;
             char c = s.charAt(i);
             switch (c) {
                 case '"' -> sb.append("\\\"");
@@ -100,5 +120,6 @@ public final class JsonWriter {
             }
         }
         sb.append('"');
+        return sb.length() <= maxChars;
     }
 }

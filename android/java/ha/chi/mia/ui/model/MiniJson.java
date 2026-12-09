@@ -13,19 +13,37 @@ import java.util.Map;
  */
 public final class MiniJson {
     private static final int MAX_DEPTH = 128;
+    public static final int DEFAULT_MAX_INPUT_CHARS = 16 * 1024 * 1024;
+    public static final int DEFAULT_MAX_NODES = 250_000;
+    public static final int DEFAULT_MAX_STRING_CHARS = 8 * 1024 * 1024;
+    private static final double MAX_EXACT_DOUBLE_INT = 9007199254740991.0; // 2^53 - 1
 
     private final String src;
     private final int len;
+    private final int maxNodes;
+    private final int maxStringChars;
     private int pos;
+    private int nodeCount;
+    private int stringChars;
 
-    private MiniJson(String src) {
+    private MiniJson(String src, int maxNodes, int maxStringChars) {
         this.src = src;
         this.len = src.length();
+        this.maxNodes = maxNodes > 0 ? maxNodes : DEFAULT_MAX_NODES;
+        this.maxStringChars = maxStringChars > 0 ? maxStringChars : DEFAULT_MAX_STRING_CHARS;
     }
 
     public static Object parse(String json) {
+        return parse(json, DEFAULT_MAX_INPUT_CHARS, DEFAULT_MAX_NODES, DEFAULT_MAX_STRING_CHARS);
+    }
+
+    public static Object parse(String json, int maxInputChars, int maxNodes, int maxStringChars) {
         if (json == null) throw new IllegalArgumentException("JSON input is null");
-        MiniJson p = new MiniJson(json);
+        int inputCap = maxInputChars > 0 ? maxInputChars : DEFAULT_MAX_INPUT_CHARS;
+        if (json.length() > inputCap) {
+            throw new IllegalArgumentException("JSON input exceeds budget (" + inputCap + " chars)");
+        }
+        MiniJson p = new MiniJson(json, maxNodes, maxStringChars);
         p.skipWs();
         Object v = p.readValue(0);
         p.skipWs();
@@ -50,14 +68,36 @@ public final class MiniJson {
         return v instanceof String ? (String) v : def;
     }
 
-    public static long numLong(Map<String, Object> m, String key, long def) {
+    /** 严格精确整数读取：拒绝非有限、带小数、超 64 位或失去整数精度的数值（B6-13）。 */
+    public static Long exactLong(Map<String, Object> m, String key) {
         Object v = m == null ? null : m.get(key);
-        return v instanceof Number ? ((Number) v).longValue() : def;
+        if (v instanceof Long l) return l;
+        if (v instanceof Integer i) return i.longValue();
+        if (v instanceof Short s) return s.longValue();
+        if (v instanceof Byte b) return b.longValue();
+        if (v instanceof Double d) {
+            if (!Double.isFinite(d) || Math.rint(d) != d) return null;
+            if (d < -MAX_EXACT_DOUBLE_INT || d > MAX_EXACT_DOUBLE_INT) return null;
+            return (long) d.doubleValue();
+        }
+        return null;
+    }
+
+    /** 严格 32 位精确整数读取：拒绝回绕溢出与截断（B6-13）。 */
+    public static Integer exactInt(Map<String, Object> m, String key) {
+        Long l = exactLong(m, key);
+        if (l == null || l < Integer.MIN_VALUE || l > Integer.MAX_VALUE) return null;
+        return l.intValue();
+    }
+
+    public static long numLong(Map<String, Object> m, String key, long def) {
+        Long l = exactLong(m, key);
+        return l != null ? l : def;
     }
 
     public static int numInt(Map<String, Object> m, String key, int def) {
-        Object v = m == null ? null : m.get(key);
-        return v instanceof Number ? ((Number) v).intValue() : def;
+        Integer i = exactInt(m, key);
+        return i != null ? i : def;
     }
 
     public static boolean bool(Map<String, Object> m, String key, boolean def) {
@@ -67,6 +107,7 @@ public final class MiniJson {
 
     private Object readValue(int depth) {
         if (depth > MAX_DEPTH) throw new IllegalArgumentException("JSON nesting exceeds " + MAX_DEPTH);
+        if (++nodeCount > maxNodes) throw new IllegalArgumentException("JSON node budget exceeds " + maxNodes);
         skipWs();
         if (pos >= len) throw new IllegalArgumentException("Unexpected end of JSON");
         char c = src.charAt(pos);
@@ -137,6 +178,9 @@ public final class MiniJson {
             char c = src.charAt(pos++);
             if (c == '"') return sb.toString();
             if (c < 0x20) throw new IllegalArgumentException("Unescaped control char at offset " + (pos - 1));
+            if (++stringChars > maxStringChars) {
+                throw new IllegalArgumentException("JSON string budget exceeds " + maxStringChars);
+            }
             if (c != '\\') {
                 sb.append(c);
                 continue;

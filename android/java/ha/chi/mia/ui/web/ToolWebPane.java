@@ -194,14 +194,28 @@ final class ToolWebPane extends FrameLayout {
         if (web == null) return blocked();
         WebResourceResponse result = NativeHostBridge.fetchStatic(path);
         if ((result == null || result.getStatusCode() != 200) && web != null && NativeHostBridge.bridgeOnly()
-                && DevBridgeClient.refreshAndProve(getContext()) == null) result = NativeHostBridge.fetchStatic(path);
-        if (web == null) return blocked();
+                && DevBridgeClient.refreshAndProve(getContext()) == null) {
+            closeQuietly(result);
+            result = NativeHostBridge.fetchStatic(path);
+        }
+        if (web == null) {
+            closeQuietly(result);
+            return blocked();
+        }
         if (result == null) return response(503, "Tool asset unavailable");
         if (policy == Policy.DOCUMENT && result.getStatusCode() == 200) {
             // Workers need their own CSP. Their code and all imports remain on the signed asset allowlist.
             result.setResponseHeaders(assetHeaders);
         }
         return result;
+    }
+
+    private static void closeQuietly(WebResourceResponse resp) {
+        if (resp == null) return;
+        java.io.InputStream data = resp.getData();
+        if (data != null) {
+            try { data.close(); } catch (IOException ignored) { /* 丢弃未交付响应流 */ }
+        }
     }
 
     private static String header(WebResourceRequest request, String key) {
