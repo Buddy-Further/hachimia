@@ -78,14 +78,18 @@ public final class NativeProviderSettingsClientTest {
     private static Reply reply(int status, String json) { return new Reply(status, MiniJson.parse(json)); }
 
     private static Reply catalog(String provider, String model, String defaultModel, String entries) {
+        return catalog(provider, model, defaultModel, entries, true);
+    }
+
+    private static Reply catalog(String provider, String model, String defaultModel, String entries, boolean nativeModels) {
         return reply(200, """
             {"globalProvider":%s,"provider":%s,"listProvider":%s,"current":%s,"defaultModel":%s,
-             "nativeModels":true,"effortLevels":["low","low","high","nonsense"],"models":%s,
+             "nativeModels":%s,"effortLevels":["low","low","high","nonsense"],"models":%s,
              "providers":[{"id":"antigravity-enterprise","usable":true,"keyMode":"login","noAcpKeyChannel":false},
                           {"id":"gemini-key","usable":true,"keyMode":"key","noAcpKeyChannel":false},
                           {"id":"gemini-custom","usable":true,"keyMode":"key","noAcpKeyChannel":false}]}
             """.formatted(JsonWriter.stringify(provider), JsonWriter.stringify(provider), JsonWriter.stringify(provider),
-                JsonWriter.stringify(model), JsonWriter.stringify(defaultModel), entries));
+                JsonWriter.stringify(model), JsonWriter.stringify(defaultModel), nativeModels, entries));
     }
 
     private static String settings(String provider, String model, String effort, String title, Integer compact) {
@@ -138,6 +142,15 @@ public final class NativeProviderSettingsClientTest {
             check(client.load().catalog() == null, "catalog from another provider is discarded");
             wire.modelsOverride = catalog(PERSONAL, "gemini-pro", null, MODEL_ROWS);
             check(client.load().catalog() == null, "catalog from another default model is discarded");
+            wire.modelsOverride = catalog(PERSONAL, "gemini-fast", null,
+                "[{\"id\":\"_custom/model@v1+fast\"},{\"id\":\"bad://model\"},{\"id\":\"gemini-fast\"}]", false);
+            var nonNative = client.load();
+            check(nonNative.catalog().models().equals(List.of("_custom/model@v1+fast", "gemini-fast")),
+                "non-native catalog accepts _/@/+ model IDs and rejects scheme-like ://");
+            check(new Change(nonNative, Field.MODEL, "_custom/model@v1+fast").payload().equals(Map.of("model", "_custom/model@v1+fast")),
+                "non-native model change accepts _/@/+ ID");
+            invalid(() -> new Change(nonNative, Field.MODEL, "bad://model"), "scheme-like model ID rejected");
+            wire.modelsOverride = null;
             wire.providersFail = true;
             try { client.load(); throw new AssertionError("failed providers should fail page load"); }
             catch (IOException expected) { check(!expected.toString().contains(PRIVATE) && expected.getCause() == null, "sanitized read error"); }

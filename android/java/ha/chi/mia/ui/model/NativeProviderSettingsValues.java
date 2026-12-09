@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 public final class NativeProviderSettingsValues {
     public static final int COMPACT_MIN = 100_000, COMPACT_MAX = 1_000_000;
     private static final Set<String> EFFORTS = Set.of("low", "medium", "high", "xhigh", "max");
-    private static final Pattern MODEL_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}");
+    private static final Pattern MODEL_ID = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.:/@+-]{0,199}");
     // run.mjs ignores IDs outside these prefixes for native providers, even if the catalog lists one.
     private static final Pattern NATIVE_MODEL = Pattern.compile("^(gemini-|claude-|gpt-|opus|sonnet|haiku|fable|auto|default|best)", Pattern.CASE_INSENSITIVE);
 

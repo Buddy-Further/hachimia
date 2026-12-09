@@ -10,6 +10,7 @@ import { sealEnv, sealed } from "./edition.mjs";
 import { claudeSeal } from "./claudeseal.mjs";
 import { gwRuntimeBlocked } from "./gwpin.mjs";
 import { ucAppBegin, ucAppWrote } from "./userconf.mjs";
+import { openAiIngressFor } from "./openaicompat.mjs";
 import { writeAtomic } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 
@@ -368,6 +369,9 @@ export async function routeClaude(req, res, u, p) {
 /** 厂商是否按 Gemini API Key 模式驱动 agy：authStyle/authType 已声明
  *  gemini-api-key，或明确声明 protocol:"gemini"；登录类厂商永远不算。 */
 export function isGeminiApiKey(p, key) {
+  // OpenAI 兼容接口虽然也用 authType=gemini-api-key 过 agy 的 authenticate，但它的 Key 是上游的，
+  // 绝不能当 GEMINI_API_KEY 注入 agy 或写进终端密钥文件（会直接发给 Google）。
+  if (p?.protocol === "openai") return false;
   return !!(p && !p.login && (p.authStyle === "gemini-api-key" || p.authType === "gemini-api-key" || p.protocol === "gemini") && key);
 }
 export function syncAgySettings(p = PROVIDER, key = keyOf(p)) {
@@ -375,7 +379,8 @@ export function syncAgySettings(p = PROVIDER, key = keyOf(p)) {
   const file = path.join(dir, "settings.json");
   // 只有 Gemini 协议才算 API Key 模式：group/custom 不能当依据，否则自定义 Bearer 端点
   // 也会被写成 modelProvider=gemini（C3）。protocol:"gemini" 是厂商的明确声明，算数（rem-C2）。
-  const isApiKey = isGeminiApiKey(p, key);
+  // OpenAI 兼容接口也走 agy 的 Gemini API Key 模式，但密钥由网关内置的本地转发层代管。
+  const isApiKey = isGeminiApiKey(p, key) || p?.protocol === "openai";
   // A14：解析失败时不得静默重置成 {} 再写回——那会丢掉用户原有配置。
   // 原文件保留不动，只记日志并返回 error；调用方（agyEnv）按旧配置继续跑。
   let obj;
@@ -395,32 +400,39 @@ export function syncAgySettings(p = PROVIDER, key = keyOf(p)) {
   let changed = false;
   if (isApiKey) {
     if (obj.modelProvider !== "gemini") { obj.modelProvider = "gemini"; changed = true; }
-    // 自定义端点声明的模型写入官方 customModelsConfig，供 agy 识别非默认模型名
-    const baseClean = String(p.baseUrl || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-    // 只比 hostname：官方地址带路径（如 /v1beta）时整串比较会误判为自定义端点（C4）
-    let baseHost = "";
-    try { baseHost = new URL(String(p.baseUrl || "").trim()).hostname; } catch { baseHost = baseClean.split("/")[0] || ""; }
-    const isCustomEp = !!baseClean && !/^generativelanguage\.googleapis\.com$/i.test(baseHost);
-    const modelIds = [...new Set([
-      p.defaultModel,
-      p.fastModel,
-      ...((Array.isArray(p.extraModels) ? p.extraModels : []).map((m) => (typeof m === "string" ? m : m?.id))),
-    ].filter((x) => typeof x === "string" && x.trim()))];
-    if (isCustomEp && modelIds.length) {
-      // MIG-13：modelName 格式已按官方文档核对一半——官方文档（antigravity.google/docs/settings，
-      // CLI 设置页“customModelsConfig and gcp”一节）写明 modelName 形如
-      // `gemini-api://<base_url>/models/<model>`，与下面 host-only 端点的写法一致。
-      // 但文档没写 <base_url> 带路径段（如 https://proxy.example.com/v1beta）时怎么写，
-      // 本机无 agy、无真机，带路径的写法未验证——核对前不要改格式。真机验证方法：
-      // 配一个带路径的自定义 Gemini 端点，跑 `agy models` 看自定义模型是否出现。
-      const nextCustom = {
-        customModels: modelIds.map((id) => ({
-          modelName: `gemini-api://${baseClean}/models/${id}`,
-          label: id,
-        })),
-      };
-      if (JSON.stringify(obj.customModelsConfig) !== JSON.stringify(nextCustom)) {
-        obj.customModelsConfig = nextCustom;
+    // 自定义 Gemini 端点声明的模型写入官方 customModelsConfig，供 agy 识别非默认模型名。
+    // OpenAI 兼容接口不写：模型名由网关本地转发层统一替换，agy 仍用自带模型清单，
+    // 写进去反而会让 agy 去认一个上游模型名。
+    if (isGeminiApiKey(p, key)) {
+      const baseClean = String(p.baseUrl || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+      // 只比 hostname：官方地址带路径（如 /v1beta）时整串比较会误判为自定义端点（C4）
+      let baseHost = "";
+      try { baseHost = new URL(String(p.baseUrl || "").trim()).hostname; } catch { baseHost = baseClean.split("/")[0] || ""; }
+      const isCustomEp = !!baseClean && !/^generativelanguage\.googleapis\.com$/i.test(baseHost);
+      const modelIds = [...new Set([
+        p.defaultModel,
+        p.fastModel,
+        ...((Array.isArray(p.extraModels) ? p.extraModels : []).map((m) => (typeof m === "string" ? m : m?.id))),
+      ].filter((x) => typeof x === "string" && x.trim()))];
+      if (isCustomEp && modelIds.length) {
+        // MIG-13：modelName 格式已按官方文档核对一半——官方文档（antigravity.google/docs/settings，
+        // CLI 设置页“customModelsConfig and gcp”一节）写明 modelName 形如
+        // `gemini-api://<base_url>/models/<model>`，与下面 host-only 端点的写法一致。
+        // 但文档没写 <base_url> 带路径段（如 https://proxy.example.com/v1beta）时怎么写，
+        // 本机无 agy、无真机，带路径的写法未验证——核对前不要改格式。真机验证方法：
+        // 配一个带路径的自定义 Gemini 端点，跑 `agy models` 看自定义模型是否出现。
+        const nextCustom = {
+          customModels: modelIds.map((id) => ({
+            modelName: `gemini-api://${baseClean}/models/${id}`,
+            label: id,
+          })),
+        };
+        if (JSON.stringify(obj.customModelsConfig) !== JSON.stringify(nextCustom)) {
+          obj.customModelsConfig = nextCustom;
+          changed = true;
+        }
+      } else if ("customModelsConfig" in obj) {
+        delete obj.customModelsConfig;
         changed = true;
       }
     } else if ("customModelsConfig" in obj) {
@@ -719,7 +731,15 @@ export function agyEnv(o = {}) {
   delete env.GOOGLE_GEMINI_BASE_URL;
   delete env.AGY_ADC_AUTH;
   delete env.AGY_CLI_AUTO_COMPACT_OVERRIDE;
-  if (isGeminiApiKey(p, key)) {
+  if (p?.protocol === "openai") {
+    // OpenAI 兼容接口：agy 只拿到本机转发层的一次性密钥和回环地址，上游 Key 不进 agy 环境。
+    // 按 effort 取对应的本机密钥；入口没起好时什么都不注入（调用方负责先 ensure），agy 会按未配置处理。
+    const ing = openAiIngressFor(p, o.effort || "");
+    if (ing) {
+      env.GEMINI_API_KEY = ing.key;
+      env.GOOGLE_GEMINI_BASE_URL = ing.url;
+    }
+  } else if (isGeminiApiKey(p, key)) {
     // 只有 Gemini 协议才注入 GEMINI_API_KEY：明确声明 protocol:"gemini" 或
     // authStyle/authType 为 gemini-api-key 时按 Gemini 方式受控注入。
     env.GEMINI_API_KEY = key;

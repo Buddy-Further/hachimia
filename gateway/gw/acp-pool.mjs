@@ -4,6 +4,7 @@
 import path from "node:path";
 import { log } from "./config.mjs";
 import { onShutdown } from "./crashguard.mjs";
+import { registerAcpIdleBurstForProvider } from "./runs.mjs";
 import { publish } from "./bus.mjs";
 import { acpAgentDone } from "./agents.mjs";
 import { emitShellSubDone, killBgChildTree } from "./acp-proc.mjs";
@@ -395,6 +396,17 @@ export function hasAcpIdleBurst(sessionId) {
   const e = ACP_POOL.get(sessionId);
   return Boolean(e && (e.idleBurstActive || e.idleRun));
 }
+
+registerAcpIdleBurstForProvider((providerId) => {
+  if (!providerId) return false;
+  for (const e of ACP_POOL.values()) {
+    if (!e || (!e.idleBurstActive && !e.idleRun)) continue;
+    if (e.provider ? e.provider === providerId : (providerId === "openai" ? !!e.ignoreAgentWindow : true)) {
+      return true;
+    }
+  }
+  return false;
+});
 
 /** 显式停止正在进行中的 ACP 空闲冲刷（按 idleRun.id 或 sessionId；不传参则停掉全部） */
 export function abortAcpIdleBurst(idOrSid = null) {

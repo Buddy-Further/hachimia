@@ -371,6 +371,8 @@
         $("model-info").innerHTML =
                     t("没指定模型 → <b>由 Antigravity 自己决定</b>（官方账户当前默认 <code>{model}</code>）。", { model: esc(r.defaultModel || t("Antigravity 内置默认")) }) +
           t("<br>上面的清单就是账户里能用的全部型号，挑一个即锁定。");
+      } else if (r.provider === "openai" && !MODELS.length) {
+        $("model-info").textContent = t("OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。");
       } else if (!MODELS.length) {
         $("model-info").innerHTML =
                     t("该厂商由 Antigravity 自己决定模型，没有可切换的清单。要指定就改 <code>ccapp-providers.json</code> 的 <code>defaultModel</code>。");

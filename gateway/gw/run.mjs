@@ -5,6 +5,7 @@ import { SETTINGS, capList, settingsDiskCheck } from "./settings-store.mjs";
 import { PERM_MODES, PROVIDER, acpAuthType, flushBill, hasAcpKeyChannel, isLegacyRetiredProvider, keyOf, noteTokenDelta, providerById, providersDiskCheck } from "./providers.mjs";
 import { compactLineOf, defaultAcpCompactLine, effectiveAutoCompact, effortLevelsOf, fetchModels, learnWindow, modelsCached, normEffort } from "./models.mjs";
 import { agyEnv, currentModelInfo, safeMode, safeModePerm, syncAgySettings, syncAgyToolSummary } from "./claude.mjs";
+import { ensureOpenAiIngress } from "./openaicompat.mjs";
 import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpToolAllowed, isAcpToolDisallowed, runAcpTurn, stopAcpBgTask } from "./acp.mjs";
 import { ACP_POOL } from "./acp-pool.mjs";
 import { flushAgyUsageState, hasBrainTranscript, normAgyModel, recordRpcFallbackUsage, registerBrainParent, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
@@ -674,10 +675,26 @@ export async function startRun(item) {
     return ok;
   };
   emit({ type: "phase", phase: "boot" });
+  // OpenAI 兼容接口：起本机 Gemini→OpenAI 转发层，agy 只连回环地址。
+  // 转发层起不来（地址/Key 缺失）时这一轮直接失败，不让 agy 退回登录态乱发。
+  let openAiIngress = null;
+  if (P.protocol === "openai") {
+    try {
+      openAiIngress = await ensureOpenAiIngress(P, effort);
+      if (!openAiIngress) throw new Error("bridge closed");
+    }
+    catch (e) {
+      const msg = tr(LAST_LANG, tz("OpenAI 兼容接口还没准备好：{msg}", { msg: String(e?.message || e) }));
+      log(`${runTag(run)} ⛔ ${msg}`);
+      emit({ type: "error", message: msg });
+      return endRun(run, { failed: true, finalText: msg });
+    }
+    if (run.aborted) { log("⏹ 起本机转发时停止"); return endRun(run, { durationMs: 0 }); }
+  }
   // C-05 + C-01：仅组环境（sync:false），冷启动时在 ACP 串行锁内同步 settings.json，同时透传特权会话口令
   const acLineEnv = acpAutoCompactLine(Number(currentModelInfo(model, P).context_window) || 0, P);
   const acpEnv = {
-    ...agyEnv({ model, provider: P, sync: false }),
+    ...agyEnv({ model, effort, provider: P, sync: false }),
     CCAPP_RUN_ID: String(run.id),
     CCAPP_GW_PORT: String(CFG.port),
     CCAPP_GW_PID: String(process.pid),
@@ -866,10 +883,16 @@ export async function startRun(item) {
     },
     sessionId: run.sessionId,
     model,
+    // OpenAI 兼容接口：界面显示用户配置的上游模型名与思考强度，但发给 agy 的模型/思考开关留空
+    // （agy 的 ACP 只认自带模型 ID 与档位，实际模型与 reasoning_effort 由本机转发层按 per-effort 密钥替换注入），
+    // 且不采信 agy 报出的默认 Gemini 窗口。
+    agentModel: P.protocol === "openai" ? "" : model,
+    agentEffort: P.protocol === "openai" ? "" : effort,
+    ignoreAgentWindow: P.protocol === "openai",
     effort,
     permMode,
     authType: acpAuthType(P),
-    apiKey: KEY || "",
+    apiKey: openAiIngress ? openAiIngress.key : (KEY || ""),
     mcpServers: acpMcpServers,
     addDirs: addDirsList,
     extraEnv: P.extraEnv || null,
@@ -1037,12 +1060,17 @@ export async function startRun(item) {
     }
   }
   clearAcpTurnMarkers(run, acpRes);   // ACP 回合走到结果：清「未完成」标记与中断卡（B7）
-  const ctxWin = Number(acpRes.usage?.context_window) || Number(currentModelInfo(model, P).context_window) || 0;
-  // C5-2：把本轮 usage_update.size 学到的窗口喂给 learnWindow（纯 agy 模式唯一的学习来源）
-  if (ctxWin > 0) feedAcpWindow({ model: acpRes.model || model, contextWindow: ctxWin, provider: P });
-  const usageOut = acpRes.usage
-    ? { ...acpRes.usage, ...(ctxWin > 0 ? { context_window: ctxWin } : {}) }
-    : undefined;
+  const cfgWin = Number(currentModelInfo(model, P).context_window) || 0;
+  const ctxWin = P.protocol === "openai"
+    ? cfgWin
+    : (Number(acpRes.usage?.context_window) || cfgWin || 0);
+  // C5-2：把本轮 usage_update.size 学到的窗口喂给 learnWindow（纯 agy 模式唯一的学习来源；OpenAI 兼容接口跳过，避免把 agy 默认 Gemini 1M 窗口记到上游模型头上）
+  if (ctxWin > 0 && P.protocol !== "openai") feedAcpWindow({ model: acpRes.model || model, contextWindow: ctxWin, provider: P });
+  let usageOut = acpRes.usage ? { ...acpRes.usage } : undefined;
+  if (usageOut) {
+    if (ctxWin > 0) usageOut.context_window = ctxWin;
+    else if (P.protocol === "openai") delete usageOut.context_window;
+  }
   // C-01 + W3-F4：首轮正常答完后在后台自动起标题（含展开后的自定义常用指令）
   if (!isSlashCmd && !run.auto && !run.sched && acpRes.ok && !run.aborted && run.sessionId) {
     autoTitle(run.sessionId, P, model);

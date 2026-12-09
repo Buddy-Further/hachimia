@@ -1,0 +1,863 @@
+// ─────────────────────────────────────────────────────────────────────
+//  openaicompat.mjs —— 本机 Gemini → OpenAI 兼容转发层
+//
+//  Antigravity CLI（agy）只会讲 Gemini 协议，也只肯把密钥交给
+//  GOOGLE_GEMINI_BASE_URL 指向的端点。用户要用 OpenAI 协议的接口时，
+//  网关在本进程里起一个只绑 127.0.0.1 的小 HTTP 服务：
+//
+//      agy ──Gemini──▶ 本模块（随机一次性本地密钥）──OpenAI Chat Completions──▶ 用户配置的接口
+//
+//  · 本地密钥每个网关进程随机生成，只在环境变量里交给 agy，不写盘、不进日志。
+//  · 上游地址、上游密钥只在本进程内存里，不下发给 agy。
+//  · 只接受回环连接、精确 Host、x-goog-api-key；不接受 ?key= 查询串。
+//  · 只转发 /v1beta|v1/models/<id>:(stream)generateContent；模型名一律换成用户配置的那个。
+// ─────────────────────────────────────────────────────────────────────
+import crypto from "node:crypto";
+import http from "node:http";
+import https from "node:https";
+import zlib from "node:zlib";
+import { log, tz } from "./config.mjs";
+import { onShutdown } from "./crashguard.mjs";
+
+const HOST = "127.0.0.1";
+const MAX_BODY = 32 * 1024 * 1024;      // agy 一轮的上下文 + 工具结果
+const MAX_RESULT = 8 * 1024 * 1024;     // 非流式上游回复上限
+const MAX_FRAME = 2 * 1024 * 1024;      // 单条 SSE 事件上限
+const MAX_TOOL_ARGS = 1024 * 1024;
+const MAX_ERR_BODY = 4096;
+const UPSTREAM_TIMEOUT_MS = 10 * 60 * 1000;
+export const OPENAI_MODEL_RE = /^(?!.*:\/\/)[A-Za-z0-9_][A-Za-z0-9_.:/@+-]{0,199}$/;
+export const OPENAI_EFFORTS = ["low", "medium", "high", "xhigh"];
+const EFFORT_SLOTS = ["", ...OPENAI_EFFORTS];
+function normalizeEffort(raw) {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return OPENAI_EFFORTS.includes(s) ? s : "";
+}
+const LOCAL_KEY = /^[0-9a-f]{48}$/;
+const ERRORS = {
+  400: "INVALID_ARGUMENT", 401: "UNAUTHENTICATED", 402: "RESOURCE_EXHAUSTED", 403: "PERMISSION_DENIED",
+  404: "NOT_FOUND", 413: "RESOURCE_EXHAUSTED", 429: "RESOURCE_EXHAUSTED",
+  502: "UNAVAILABLE", 503: "UNAVAILABLE", 504: "DEADLINE_EXCEEDED",
+};
+const FINISH_REASON_MAP = {
+  stop: "STOP",
+  length: "MAX_TOKENS",
+  tool_calls: "STOP",
+  function_call: "STOP",
+  end_turn: "STOP",
+  stop_sequence: "STOP",
+  content_filter: "SAFETY",
+};
+class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
+class BadRequest extends Error {}
+class BadCompletion extends Error {}
+
+const object = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+const field = (o, camel, snake) => o?.[camel] ?? o?.[snake];
+const own = (o, k) => Object.hasOwn(o, k);
+const need = (ok, message) => { if (!ok) throw new BadRequest(message); };
+const upstreamOk = (ok) => { if (!ok) throw new BadCompletion("Invalid Chat Completions response."); };
+
+export function redactKey(text, key) {
+  let s = String(text == null ? "" : text);
+  const k = key == null ? "" : String(key);
+  if (k.length >= 8) {
+    s = s.split(k).join("…");
+    const enc = encodeURIComponent(k);
+    if (enc !== k) s = s.split(enc).join("…");
+    const encLower = enc.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase());
+    if (encLower !== enc && encLower !== k) s = s.split(encLower).join("…");
+  }
+  s = s.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer …");
+  s = s.replace(/\bsk-[A-Za-z0-9_-]{8,}/g, "…");
+  return s;
+}
+
+/** 用户填的 OpenAI 接口地址：必须是 http(s)、不带账号口令；只写主机时补 /v1（OpenAI 生态惯例） */
+export function normalizeBase(raw) {
+  let u;
+  try { u = new URL(String(raw || "").trim()); } catch { throw new Error(tz("接口地址要以 http:// 或 https:// 开头")); }
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error(tz("接口地址要以 http:// 或 https:// 开头"));
+  if (u.username || u.password) throw new Error(tz("接口地址里不能带账号口令"));
+  u.search = "";
+  u.hash = "";
+  let p = u.pathname.replace(/\/+$/, "");
+  if (!p) p = "/v1";
+  return u.origin + p;
+}
+export function chatUrl(raw) {
+  const b = normalizeBase(raw);
+  return /\/chat\/completions$/.test(b) ? b : b + "/chat/completions";
+}
+export function modelsUrlOf(raw) {
+  const b = normalizeBase(raw);
+  return /\/chat\/completions$/.test(b) ? b.replace(/\/chat\/completions$/, "/models") : b + "/models";
+}
+
+// ── Gemini 请求 → OpenAI Chat Completions 请求 ─────────────────────────
+function schema(value, depth = 0) {
+  need(object(value) && depth < 40, "Invalid or overly nested schema.");
+  const out = Object.create(null);
+  for (const [k, v] of Object.entries(value)) {
+    if (k === "properties" || k === "$defs") {
+      need(object(v), "Invalid schema properties.");
+      out[k] = Object.fromEntries(Object.entries(v).map(([n, s]) => [n, schema(s, depth + 1)]));
+    } else if (k === "items" || (k === "additionalProperties" && object(v))) {
+      out[k] = schema(v, depth + 1);
+    } else if (["anyOf", "oneOf", "allOf", "prefixItems"].includes(k)) {
+      need(Array.isArray(v), "Invalid schema alternatives.");
+      out[k] = v.map((s) => schema(s, depth + 1));
+    } else if (k === "type") {
+      const types = ["object", "array", "string", "boolean", "null", "number", "integer"];
+      const converted = (Array.isArray(v) ? v : [v]).map((t) => String(t).toLowerCase());
+      need(converted.length > 0 && converted.every((t) => types.includes(t)), "Unsupported schema type.");
+      out.type = Array.isArray(v) ? converted : converted[0];
+    } else if (k === "$ref") {
+      need(typeof v === "string" && v.startsWith("#/"), "Only local schema references are supported.");
+      out[k] = v;
+    } else if (["title", "description", "required", "format", "pattern", "default", "const", "enum",
+      "minItems", "maxItems", "minimum", "maximum", "minLength", "maxLength", "minProperties",
+      "maxProperties", "additionalProperties", "examples"].includes(k)) {
+      out[k] = v;
+    }
+  }
+  if (value.nullable === true && out.type) out.type = [...new Set([].concat(out.type, "null"))];
+  return out;
+}
+
+function media(part) {
+  const inline = field(part, "inlineData", "inline_data");
+  need(inline && /^image\/(png|jpeg|webp|gif)$/.test(field(inline, "mimeType", "mime_type") || "") &&
+    typeof inline.data === "string" && /^(?:[A-Za-z0-9+/]+={0,2})$/.test(inline.data), "Only inline PNG, JPEG, WebP or GIF images are supported.");
+  return { type: "image_url", image_url: { url: `data:${field(inline, "mimeType", "mime_type")};base64,${inline.data}` } };
+}
+
+function packParts(parts) {
+  return parts.every((p) => p.type === "text") ? parts.map((p) => p.text).join("") : parts;
+}
+
+function toMessages(request) {
+  const messages = [];
+  const system = field(request, "systemInstruction", "system_instruction");
+  if (system != null) {
+    need(Array.isArray(system.parts) && system.parts.every((p) => typeof p?.text === "string"), "Invalid system instruction.");
+    const text = system.parts.map((p) => p.text).join("\n");
+    if (text) messages.push({ role: "system", content: text });
+  }
+  need(Array.isArray(request.contents) && request.contents.length > 0, "Missing contents.");
+  let pending = [];
+  let deferredToolParts = [];
+  let seq = 0;
+  const ids = new Set();
+  for (const content of request.contents) {
+    const role = content?.role ?? "user";
+    need(["user", "model", "function"].includes(role) && Array.isArray(content?.parts), "Invalid content role or parts.");
+    const parts = [], toolExtraParts = [], calls = [], resultMessages = [];
+    // agy 真机把工具结果写成 role:"model" + 纯 functionResponse：只有这种形状才当工具结果，
+    // 带正文/调用的一律仍按 assistant 处理（否则会误报“上一轮工具调用缺结果”）。
+    const resultOnly = content.parts.length > 0 && content.parts.every((p) => field(p, "functionResponse", "function_response") != null);
+    const assistant = role === "model" && !resultOnly;
+    if (assistant) {
+      need(!pending.length, "Previous tool calls are missing results.");
+      if (deferredToolParts.length) {
+        messages.push({ role: "user", content: packParts(deferredToolParts) });
+        deferredToolParts = [];
+      }
+    }
+    for (const p of content.parts) {
+      need(object(p), "Invalid content part.");
+      const call = field(p, "functionCall", "function_call");
+      const result = field(p, "functionResponse", "function_response");
+      if (call != null) {
+        need(role === "model" && typeof call?.name === "string" && call.name && (call.args == null || object(call.args)), "Invalid function call.");
+        const id = call.id ?? `gemini_history_${++seq}`;
+        need(typeof id === "string" && id.length > 0 && id.length <= 256 && !ids.has(id), "Invalid or duplicate function call ID.");
+        ids.add(id);
+        // OpenAI Chat Completions 严格校验 schema 时不接受 Gemini 专有 extra_content 字段，此处仅保留标准结构
+        calls.push({ id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) } });
+        pending.push({ id, name: call.name });
+      } else if (result != null) {
+        need(!assistant && typeof result?.name === "string" && own(result, "response"), "Invalid function response.");
+        const at = pending.findIndex((c) => c.name === result.name && (result.id == null || c.id === result.id));
+        need(at >= 0, "Function result does not match a pending call.");
+        const [{ id }] = pending.splice(at, 1);
+        resultMessages.push({ role: "tool", tool_call_id: id, content: JSON.stringify(result.response) });
+        for (const part of result.parts ?? []) {
+          need(object(part), "Invalid function response part.");
+          if (typeof part.text === "string") {
+            if (part.text) toolExtraParts.push({ type: "text", text: part.text });
+          } else {
+            toolExtraParts.push(media(part));
+          }
+        }
+      } else if (p.thought === true) {
+        // 历史思考内容不是用户正文
+      } else if (typeof p.text === "string") {
+        if (p.text) parts.push({ type: "text", text: p.text });
+      } else if (field(p, "inlineData", "inline_data") != null && role !== "model") {
+        parts.push(media(p));
+      } else {
+        need(false, "Unsupported Gemini content part.");
+      }
+    }
+    if (assistant) {
+      const text = packParts(parts);
+      if (text || calls.length) messages.push({ role: "assistant", content: text || null, ...(calls.length && { tool_calls: calls }) });
+    } else {
+      messages.push(...resultMessages);
+      if (toolExtraParts.length) deferredToolParts.push(...toolExtraParts);
+      if (parts.length) {
+        need(!pending.length, "Tool results must precede the next user message.");
+        const combined = deferredToolParts.length ? [...deferredToolParts, ...parts] : parts;
+        deferredToolParts = [];
+        messages.push({ role: "user", content: packParts(combined) });
+      } else if (!pending.length && deferredToolParts.length) {
+        messages.push({ role: "user", content: packParts(deferredToolParts) });
+        deferredToolParts = [];
+      }
+    }
+  }
+  need(!pending.length, "No usable messages or missing tool results.");
+  if (deferredToolParts.length) messages.push({ role: "user", content: packParts(deferredToolParts) });
+  need(messages.length > 0, "No usable messages or missing tool results.");
+  return messages;
+}
+
+function toOpenAI(request, model, stream, effort = "") {
+  need(object(request), "Expected a Gemini request object.");
+  const body = { model, messages: toMessages(request), stream };
+  const g = field(request, "generationConfig", "generation_config") ?? {};
+  need(object(g), "Invalid generation configuration.");
+  const count = field(g, "candidateCount", "candidate_count");
+  need(count == null || count === 1 || count === 0, "Only one candidate is supported.");
+  const max = field(g, "maxOutputTokens", "max_output_tokens");
+  if (Number.isInteger(max) && max > 0) body.max_tokens = max;
+  if (Number.isFinite(g.temperature)) body.temperature = g.temperature;
+  const topP = field(g, "topP", "top_p");
+  if (Number.isFinite(topP)) body.top_p = topP;
+  const stop = field(g, "stopSequences", "stop_sequences");
+  if (Array.isArray(stop) && stop.length) {
+    need(stop.length <= 4 && stop.every((s) => typeof s === "string" && s), "Chat Completions supports at most four nonempty stop sequences.");
+    body.stop = stop;
+  }
+  const mime = field(g, "responseMimeType", "response_mime_type");
+  if (mime === "application/json") {
+    const spec = field(g, "responseJsonSchema", "response_json_schema") ?? field(g, "responseSchema", "response_schema");
+    body.response_format = spec == null ? { type: "json_object" } :
+      { type: "json_schema", json_schema: { name: "gemini_response", schema: schema(spec) } };
+  }
+  // 不把 agy 默认给自带 Gemini 模型塞的 thinkingConfig 转发成 reasoning_effort：
+  // gpt-4o / deepseek-chat / Ollama 等非推理模型及常见兼容代理收到该字段会直接 HTTP 400。
+  // 仅当用户在界面显式选了思考强度（经本机转发层对应的 per-effort 一次性密钥识别）时才透传 reasoning_effort。
+  const eff = normalizeEffort(effort);
+  if (eff) body.reasoning_effort = eff;
+
+  const declarations = [];
+  need(request.tools == null || Array.isArray(request.tools), "Invalid tools.");
+  for (const group of request.tools ?? []) {
+    need(object(group), "Invalid tools.");
+    const fs = field(group, "functionDeclarations", "function_declarations");
+    if (fs == null) {
+      // 忽略 Gemini 内置工具（如 googleSearch / urlContext），避免把整轮普通对话直接 400 拦死
+      continue;
+    }
+    need(Array.isArray(fs), "Invalid function declarations.");
+    declarations.push(...fs);
+  }
+  if (declarations.length) {
+    const names = new Set();
+    body.tools = declarations.map((f) => {
+      need(typeof f?.name === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(f.name) && !names.has(f.name), "Invalid or duplicate tool name.");
+      names.add(f.name);
+      const p = field(f, "parametersJsonSchema", "parameters_json_schema") ?? f.parameters;
+      return { type: "function", function: { name: f.name, ...(typeof f.description === "string" && { description: f.description }),
+        parameters: p == null ? { type: "object", properties: {} } : schema(p) } };
+    });
+    const tc = field(request, "toolConfig", "tool_config");
+    const fc = field(tc, "functionCallingConfig", "function_calling_config") ?? {};
+    const mode = fc.mode ?? "AUTO";
+    need(["AUTO", "ANY", "NONE", "MODE_UNSPECIFIED"].includes(mode), "Unsupported function calling mode.");
+    const allow = field(fc, "allowedFunctionNames", "allowed_function_names");
+    if (allow != null) {
+      need(Array.isArray(allow) && allow.every((n) => names.has(n)), "Invalid allowed function names.");
+      if (allow.length && mode !== "NONE") body.tools = body.tools.filter((t) => allow.includes(t.function.name));
+    }
+    if (mode === "NONE") body.tool_choice = "none";
+    if (mode === "ANY") body.tool_choice = body.tools.length === 1 ?
+      { type: "function", function: { name: body.tools[0].function.name } } : "required";
+  }
+  if (stream) body.stream_options = { include_usage: true };
+  return body;
+}
+
+// ── OpenAI 回复 → Gemini 回复 ─────────────────────────────────────────
+function usageOf(u) {
+  if (!object(u)) return undefined;
+  const out = {};
+  for (const [key, n] of Object.entries({ promptTokenCount: u.prompt_tokens, candidatesTokenCount: u.completion_tokens,
+    totalTokenCount: u.total_tokens, cachedContentTokenCount: u.prompt_tokens_details?.cached_tokens,
+    thoughtsTokenCount: u.completion_tokens_details?.reasoning_tokens })) {
+    if (Number.isSafeInteger(n) && n >= 0) out[key] = n;
+  }
+  if (out.thoughtsTokenCount && out.candidatesTokenCount >= out.thoughtsTokenCount) out.candidatesTokenCount -= out.thoughtsTokenCount;
+  if (out.totalTokenCount == null && out.promptTokenCount != null && out.candidatesTokenCount != null) {
+    out.totalTokenCount = out.promptTokenCount + out.candidatesTokenCount + (out.thoughtsTokenCount ?? 0);
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function candidate(parts, finishReason, usage) {
+  return {
+    candidates: [{ index: 0, ...(parts.length ? { content: { role: "model", parts } } : {}), ...(finishReason && { finishReason }) }],
+    ...(usage && { usageMetadata: usage }),
+  };
+}
+
+function extractDeltaContent(raw) {
+  if (raw == null) return "";
+  if (typeof raw === "string") return raw;
+  if (Array.isArray(raw)) {
+    let text = "";
+    for (const item of raw) {
+      if (typeof item === "string") text += item;
+      else if (object(item) && typeof item.text === "string") text += item.text;
+    }
+    return text;
+  }
+  throw new BadCompletion("Invalid Chat Completions response.");
+}
+
+function collect(apiKey = "") {
+  const tools = new Map();
+  let reason, usage, sawContent = false;
+  return {
+    push(value, streaming) {
+      upstreamOk(object(value));
+      if (value.error != null) {
+        const rawMsg = typeof value.error === "string"
+          ? value.error
+          : (value.error?.message || value.error?.code || "Upstream returned an error.");
+        const clean = redactKey(rawMsg, apiKey).replace(/\s+/g, " ").trim().slice(0, 240) || "Upstream returned an error.";
+        throw new BadCompletion(`Upstream error: ${clean}`);
+      }
+      upstreamOk(Array.isArray(value.choices) && value.choices.length <= 1);
+      usage = usageOf(value.usage) ?? usage;
+      const c = value.choices[0];
+      if (c == null && !value.choices.length) {
+        // Azure OpenAI / OpenRouter / NewAPI 会在 SSE 开头或末尾发空 choices 帧（可能不带 usage）
+        upstreamOk(streaming);
+        return [];
+      }
+      upstreamOk(object(c) && (c.index == null || c.index === 0));
+      const d = streaming ? c.delta : c.message;
+      upstreamOk(object(d));
+      const parts = [];
+      const thought = d.reasoning_content ?? d.reasoning ?? d.thinking?.content;
+      if (typeof thought === "string" && thought) { sawContent = true; parts.push({ text: thought, thought: true }); }
+      const content = extractDeltaContent(d.content);
+      if (content) { sawContent = true; parts.push({ text: content }); }
+      if (d.tool_calls != null) {
+        upstreamOk(Array.isArray(d.tool_calls));
+        for (const [i, t] of d.tool_calls.entries()) {
+          const slot = t?.index ?? i;
+          upstreamOk(object(t) && Number.isInteger(slot) && slot >= 0 && slot < 256);
+          const f = t.function ?? {};
+          upstreamOk(object(f));
+          const tool = tools.get(slot) ?? { args: "" };
+          if (t.id != null) {
+            upstreamOk(typeof t.id === "string" && t.id.length <= 256);
+            if (t.id) {
+              upstreamOk(!tool.id || t.id === tool.id);
+              tool.id = t.id;
+            }
+          }
+          upstreamOk(f.name == null || typeof f.name === "string");
+          upstreamOk(f.arguments == null || typeof f.arguments === "string");
+          if (f.name) tool.name = (tool.name ?? "") + f.name;
+          if (f.arguments) tool.args += f.arguments;
+          upstreamOk((tool.name?.length ?? 0) <= 64 && tool.args.length <= MAX_TOOL_ARGS);
+          tools.set(slot, tool);
+        }
+      }
+      if (c.finish_reason != null && c.finish_reason !== "") {
+        upstreamOk(typeof c.finish_reason === "string");
+        reason = own(FINISH_REASON_MAP, c.finish_reason) ? FINISH_REASON_MAP[c.finish_reason] : "OTHER";
+      }
+      return parts;
+    },
+    finish(seenChunk = false) {
+      if (!reason) {
+        // 少数代理/本地模型流末尾只发 [DONE] 漏发 finish_reason：只要已收到有效数据就回落 STOP
+        upstreamOk(seenChunk || sawContent || tools.size > 0 || usage != null);
+        reason = "STOP";
+      }
+      const entries = [...tools.entries()].sort(([a], [b]) => a - b);
+      const seen = new Set();
+      for (const [, f] of entries) {
+        if (f.id) {
+          upstreamOk(!seen.has(f.id));
+          seen.add(f.id);
+        }
+      }
+      let synthSeq = 0;
+      const parts = entries.map(([slot, f]) => {
+        let args;
+        try { args = JSON.parse(f.args || "{}"); } catch { throw new BadCompletion("Invalid tool arguments JSON."); }
+        let id = f.id;
+        if (!id) {
+          do { id = `call_${slot}_${++synthSeq}`; } while (seen.has(id));
+          seen.add(id);
+        }
+        upstreamOk(f.name && object(args) && /^[A-Za-z0-9_-]{1,64}$/.test(f.name));
+        return { functionCall: { id, name: f.name, args } };
+      });
+      return { parts, reason, usage };
+    },
+  };
+}
+
+// ── 本机 HTTP 入口 ────────────────────────────────────────────────────
+function json(res, status, body) {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+  res.end(JSON.stringify(body));
+}
+function authenticate(req, url, keys) {
+  const token = req.headers["x-goog-api-key"];
+  if (url.searchParams.has("key") || typeof token !== "string" || !LOCAL_KEY.test(token)) return null;
+  const buf = Buffer.from(token, "ascii");
+  let matched = null;
+  for (const slot of EFFORT_SLOTS) {
+    if (crypto.timingSafeEqual(buf, Buffer.from(keys[slot], "ascii"))) matched = slot;
+  }
+  return matched;
+}
+function readJson(req) {
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > MAX_BODY) throw new HttpError(413, "Request is too large.");
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0, failed = false;
+    req.on("data", (chunk) => {
+      if (failed) return;
+      size += chunk.length;
+      if (size > MAX_BODY) { failed = true; chunks.length = 0; reject(new HttpError(413, "Request is too large.")); return; }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (failed) return;
+      try {
+        resolve(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size))));
+      } catch { reject(new BadRequest("Invalid JSON.")); }
+    });
+    req.on("error", reject);
+  });
+}
+
+function makeDecompressor(headers) {
+  const raw = String(headers?.["content-encoding"] || "");
+  const tokens = raw.split(",").map((s) => s.trim().toLowerCase()).filter((s) => s && s !== "identity");
+  if (!tokens.length) return null;
+  const decs = [];
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const enc = tokens[i];
+    if (enc === "gzip" || enc === "x-gzip") decs.push(zlib.createGunzip());
+    else if (enc === "deflate") decs.push(zlib.createInflate());
+    else if (enc === "br") decs.push(zlib.createBrotliDecompress());
+    else {
+      for (const d of decs) if (!d.destroyed) d.destroy();
+      throw new BadCompletion("Unsupported Content-Encoding.");
+    }
+  }
+  return decs;
+}
+
+/** 包装上游响应流，确保 abort / 上游 RST / 提前退出时解压流同步销毁，不挂死 for-await 也不泄露 ACTIVE */
+function wrapUpstreamBody(result, signal) {
+  let decs;
+  try {
+    decs = makeDecompressor(result.headers);
+  } catch (err) {
+    if (!result.destroyed) result.destroy();
+    throw err;
+  }
+  const onAbort = () => {
+    if (!result.destroyed) result.destroy();
+    if (decs) for (const d of decs) if (!d.destroyed) d.destroy(new Error("aborted"));
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  result.on("error", (err) => {
+    if (decs) for (const d of decs) if (!d.destroyed) d.destroy(err);
+  });
+  let body = result;
+  if (decs) {
+    result.on("close", () => {
+      if (!result.complete) {
+        for (const d of decs) if (!d.destroyed) d.destroy(new Error("Upstream connection closed prematurely."));
+      }
+    });
+    let prev = result;
+    for (const d of decs) {
+      d.on("error", (err) => {
+        if (!result.destroyed) result.destroy();
+        for (const other of decs) if (other !== d && !other.destroyed) other.destroy(err);
+      });
+      prev = prev.pipe(d);
+    }
+    body = decs[decs.length - 1];
+  }
+  if (signal.aborted) onAbort();
+  const cleanup = () => {
+    signal.removeEventListener("abort", onAbort);
+    if (decs) for (const d of decs) if (!d.destroyed) d.destroy();
+    if (!result.destroyed) result.destroy();
+  };
+  return { body, cleanup };
+}
+
+/** 读取一小段上游非 200 错误体并脱敏（用于日志、提示与 400 参数降级识别） */
+async function readErrorSnippet(result, apiKey, signal) {
+  const chunks = [];
+  let size = 0;
+  let cleanup = () => { if (!result.destroyed) result.destroy(); };
+  try {
+    const wrapped = wrapUpstreamBody(result, signal);
+    cleanup = wrapped.cleanup;
+    for await (const chunk of wrapped.body) {
+      const needBytes = MAX_ERR_BODY - size;
+      if (needBytes <= 0) break;
+      chunks.push(chunk.length > needBytes ? chunk.subarray(0, needBytes) : chunk);
+      size += Math.min(chunk.length, needBytes);
+      if (size >= MAX_ERR_BODY) break;
+    }
+  } catch { /* 读取上游错误体失败时按空处理，不覆盖原状态码 */ }
+  finally { cleanup(); }
+  const raw = Buffer.concat(chunks, size).toString("utf8").trim();
+  let msg = raw;
+  try {
+    const parsed = JSON.parse(raw);
+    msg = parsed?.error?.message || parsed?.message || parsed?.msg || (typeof parsed?.error === "string" ? parsed.error : raw);
+  } catch { /* 非 JSON 错误体直接取纯文本 */ }
+  const detail = redactKey(String(msg || ""), apiKey).replace(/\s+/g, " ").trim();
+  return { detail, snippet: detail.slice(0, 240) };
+}
+
+/** 针对已知 400 参数差异做无损兼容降级（推理模型的 max_completion_tokens / temperature / top_p、旧代理的 stream_options）；
+ *  绝不静默丢弃用户显式请求的 reasoning_effort，免得以为在跑高思考实际已失效。 */
+function fallbackOpenAiBody(body, errSnippet) {
+  const s = String(errSnippet || "").toLowerCase();
+  let changed = false;
+  const next = { ...body };
+  if ("max_tokens" in next && /max_completion_tokens/.test(s)) {
+    next.max_completion_tokens = next.max_tokens;
+    delete next.max_tokens;
+    changed = true;
+  }
+  if ("stream_options" in next && /stream_options/.test(s)) {
+    delete next.stream_options;
+    changed = true;
+  }
+  if ("temperature" in next && /\btemperature\b/.test(s) && /(?:unsupported|not supported|does not support|only the default|cannot be|must be 1|disallowed|forbidden)/.test(s)) {
+    delete next.temperature;
+    changed = true;
+  }
+  if ("top_p" in next && /\btop_p\b/.test(s) && /(?:unsupported|not supported|does not support|only the default|cannot be|must be 1|disallowed|forbidden)/.test(s)) {
+    delete next.top_p;
+    changed = true;
+  }
+  return changed ? next : null;
+}
+
+// 只连用户填的那个地址：忽略代理环境变量、不跟随重定向、不把本地密钥带去别处。
+function callUpstream(conn, body, signal) {
+  const url = new URL(chatUrl(conn.baseUrl));
+  const data = JSON.stringify(body);
+  const client = url.protocol === "https:" ? https : http;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const req = client.request({
+      hostname: url.hostname.replace(/^\[|\]$/g, ""),
+      port: url.port || (url.protocol === "https:" ? 443 : 80),
+      path: url.pathname + url.search,
+      method: "POST",
+      agent: false,
+      signal,
+      headers: {
+        authorization: `Bearer ${conn.apiKey}`,
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(data),
+        accept: "application/json, text/event-stream",
+        "accept-encoding": "identity",
+      },
+    }, (res) => {
+      settled = true;
+      resolve(res);
+    });
+    req.on("error", (err) => {
+      if (!settled) { settled = true; reject(err); }
+      // 响应头到达后的网络错误由响应流接管，避免未捕获 error 事件
+    });
+    req.end(data);
+  });
+}
+
+async function writeFrame(res, signal, parts, reason, usage) {
+  if (signal.aborted || res.destroyed || res.writableEnded) throw new Error("aborted");
+  if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+  const buf = Buffer.from(`data: ${JSON.stringify(candidate(parts, reason, usage))}\n\n`);
+  if (!res.write(buf)) {
+    if (signal.aborted || res.destroyed || res.writableEnded) throw new Error("aborted");
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        clearInterval(t);
+        res.off("drain", done);
+        res.off("close", aborted);
+        res.off("error", aborted);
+        signal.removeEventListener("abort", aborted);
+      };
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      const aborted = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error("aborted"));
+      };
+      const t = setInterval(() => {
+        if (signal.aborted || res.destroyed || res.writableEnded) aborted();
+        else if (res.writableLength === 0) done();
+      }, 200);
+      t.unref?.();
+      res.once("drain", done);
+      res.once("close", aborted);
+      res.once("error", aborted);
+      signal.addEventListener("abort", aborted, { once: true });
+    });
+  }
+}
+
+async function translate(response, res, stream, signal, apiKey) {
+  const state = collect(apiKey);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let buffer = "", kind, done = false, seen = false;
+  const all = [];
+  const write = async (parts) => {
+    if (!parts.length) return;
+    if (stream) await writeFrame(res, signal, parts);
+    else all.push(...parts);
+  };
+  async function consumeSse() {
+    for (;;) {
+      const end = /\r?\n\r?\n/.exec(buffer);
+      if (!end) break;
+      if (end.index > MAX_FRAME) throw new BadCompletion("Oversized completion event.");
+      const frame = buffer.slice(0, end.index);
+      buffer = buffer.slice(end.index + end[0].length);
+      const data = frame.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).replace(/^ /, "")).join("\n");
+      if (!data) continue;
+      if (data === "[DONE]") { done = true; break; }
+      seen = true;
+      await write(state.push(parseResult(data), true));
+    }
+    if (buffer.length > MAX_FRAME) throw new BadCompletion("Oversized completion event.");
+  }
+  let total = 0;
+  for await (const chunk of response) {
+    total += chunk.length;
+    if ((!stream || kind === "json") && total > MAX_RESULT) throw new BadCompletion("Oversized completion.");
+    buffer += decoder.decode(chunk, { stream: true });
+    if (!kind) {
+      buffer = buffer.trimStart();
+      if (buffer.startsWith("{")) kind = "json";
+      else if (/^(?:data:|event:|id:|retry:|:)/.test(buffer)) kind = "sse";
+      else if (total > 1024) throw new BadCompletion("Unexpected completion body.");
+    }
+    if (kind === "sse") await consumeSse();
+    if (done) break;
+  }
+  if (kind === "json") {
+    seen = true;
+    await write(state.push(parseResult(buffer + decoder.decode()), false));
+  } else if (!done) {
+    buffer += decoder.decode();
+    // 兼容尾帧后缺少空行（如直接 `data: [DONE]\n` 结束连接）的上游
+    if (buffer.trim()) {
+      buffer += "\n\n";
+      await consumeSse();
+    }
+    if (!seen || buffer.trim()) throw new BadCompletion("Incomplete completion stream.");
+  }
+  const final = state.finish(seen);
+  if (stream) {
+    await writeFrame(res, signal, final.parts, final.reason, final.usage);
+    res.end();
+  } else json(res, 200, candidate([...all, ...final.parts], final.reason, final.usage));
+}
+function parseResult(text) {
+  try { return JSON.parse(text); } catch { throw new BadCompletion("Invalid completion JSON."); }
+}
+
+async function handle(req, res, conn, keys) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), UPSTREAM_TIMEOUT_MS);
+  timer.unref?.();
+  const signal = stop.signal;
+  res.once("close", () => { if (!res.writableFinished) stop.abort(); });
+  let active = false;
+  try {
+    const expectedHost = `${HOST}:${req.socket.localPort}`;
+    if (req.socket.remoteAddress !== HOST || req.headers.host !== expectedHost || req.headers.origin || !req.url?.startsWith("/") || req.url.startsWith("//")) {
+      throw new HttpError(403, "Only local CLI requests are accepted.");
+    }
+    const url = new URL(req.url, `http://${expectedHost}`);
+    const effort = authenticate(req, url, keys);
+    if (effort == null) throw new HttpError(401, "Invalid local bridge key.");
+    const match = /^\/(?:v1beta|v1)\/models(?:\/(.+))?$/.exec(url.pathname);
+    if (!match) throw new HttpError(404, "Unknown Gemini route.");
+    let id;
+    try { id = match[1] == null ? null : decodeURIComponent(match[1]); } catch { throw new BadRequest("Invalid Gemini model path."); }
+    const info = { name: `models/${conn.model}`, displayName: conn.model, supportedGenerationMethods: ["generateContent", "streamGenerateContent"] };
+    if (req.method === "GET") {
+      if (id == null) return json(res, 200, { models: [info] });
+      if (id !== conn.model) throw new HttpError(404, "This model is not configured in the local bridge.");
+      return json(res, 200, info);
+    }
+    const operation = /^(.*):(generateContent|streamGenerateContent)$/.exec(id ?? "");
+    if (req.method !== "POST" || !operation) throw new HttpError(404, "Unknown Gemini route.");
+    if (!operation[1] || operation[1].length > 200) throw new BadRequest("Invalid Gemini model path.");
+    const count = ++ACTIVE;
+    active = true;
+    try {
+      if (count > 8) throw new HttpError(429, "Too many requests to the local bridge.");
+      const stream = operation[2] === "streamGenerateContent";
+      const input = await readJson(req);
+      let reqBody = toOpenAI(input, conn.model, stream, effort);
+      let result = await callUpstream(conn, reqBody, signal);
+      for (let attempt = 0; attempt < 4 && result.statusCode === 400; attempt++) {
+        const { detail, snippet } = await readErrorSnippet(result, conn.apiKey, signal);
+        const retryBody = !signal.aborted ? fallbackOpenAiBody(reqBody, detail) : null;
+        if (!retryBody) {
+          log(`[openai] 上游返回 HTTP 400${snippet ? `：${snippet}` : ""}`);
+          throw new HttpError(400, snippet
+            ? `Chat Completions request failed (HTTP 400): ${snippet}`
+            : "Chat Completions request failed (HTTP 400). Check the local bridge and its configured upstream.");
+        }
+        reqBody = retryBody;
+        result = await callUpstream(conn, reqBody, signal);
+      }
+      if (result.statusCode !== 200) {
+        const status = result.statusCode;
+        const { snippet } = await readErrorSnippet(result, conn.apiKey, signal);
+        log(`[openai] 上游返回 HTTP ${status}${snippet ? `：${snippet}` : ""}`);
+        const mapped = [400, 401, 402, 403, 404, 413, 429, 503, 504].includes(status) ? status : 502;
+        throw new HttpError(mapped, snippet
+          ? `Chat Completions request failed (HTTP ${status}): ${snippet}`
+          : `Chat Completions request failed (HTTP ${status}). Check the local bridge and its configured upstream.`);
+      }
+      // 少数网关/CDN 不认 accept-encoding: identity，照样压缩；用可控包装解开并保证中断/退出不挂死
+      const { body, cleanup } = wrapUpstreamBody(result, signal);
+      try {
+        await translate(body, res, stream, signal, conn.apiKey);
+      } finally {
+        cleanup();
+      }
+    } finally { if (active) ACTIVE--; }
+  } catch (err) {
+    if (res.destroyed || signal.aborted) return;
+    if (res.headersSent) { res.destroy(); return; }
+    res.setHeader("connection", "close");
+    req.resume();
+    const status = err instanceof HttpError ? err.status : err instanceof BadRequest ? 400 : err instanceof BadCompletion ? 502 : 502;
+    const message = err instanceof HttpError || err instanceof BadRequest || err instanceof BadCompletion ? err.message :
+      "The local bridge connection failed.";
+    json(res, status, { error: { code: status, status: ERRORS[status], message } });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+let ACTIVE = 0;
+
+// ── 生命周期：同一时刻只保留一份，配置一变就换新的 ────────────────────
+function connectionOf(p) {
+  if (!p || p.protocol !== "openai") return null;
+  const baseUrl = normalizeBase(p.baseUrl);
+  const apiKey = String(p.apiKey || "").trim();
+  const model = String(p.defaultModel || "").trim();
+  if (!apiKey) throw new Error(tz("OpenAI 兼容接口还没填 API Key"));
+  if (!OPENAI_MODEL_RE.test(model)) throw new Error(tz("OpenAI 兼容接口还没填有效的模型名"));
+  return { baseUrl, apiKey, model, sig: JSON.stringify([baseUrl, apiKey, model]) };
+}
+let CURRENT = null;      // { sig, key, keys, port, url, server, conn }
+let STARTING = null;
+let INGRESS_GEN = 0;
+
+function viewIngress(cur, effort) {
+  if (!cur) return null;
+  const eff = normalizeEffort(effort);
+  return { ...cur, key: cur.keys[eff], effort: eff };
+}
+
+function closeCurrent() {
+  INGRESS_GEN++;
+  const cur = CURRENT;
+  CURRENT = null;
+  if (!cur) return;
+  try { cur.server.close(); } catch { /* 关闭旧监听失败可忽略 */ }
+  try { cur.server.closeAllConnections?.(); } catch { /* 清理旧连接失败可忽略 */ }
+}
+export function closeOpenAiIngress() { closeCurrent(); }
+onShutdown("openai-ingress", closeOpenAiIngress);
+
+/** 同步取已经起好的入口（agyEnv 用）；配置不匹配或还没起好时返回 null。
+ *  按 effort 取对应的本机一次性密钥，不同会话并行使用不同思考强度互不串台。 */
+export function openAiIngressFor(p, effort = "") {
+  let conn;
+  try { conn = connectionOf(p); } catch { return null; }
+  return conn && CURRENT && CURRENT.sig === conn.sig ? viewIngress(CURRENT, effort) : null;
+}
+
+/** 确保本机入口已按这家配置运行；返回 {key, keys, effort, url, port} */
+export async function ensureOpenAiIngress(p, effort = "") {
+  const conn = connectionOf(p);
+  if (!conn) return null;
+  while (STARTING) {
+    const waitGen = INGRESS_GEN;
+    await STARTING.catch(() => { /* 等待前一次启动收尾 */ });
+    if (waitGen !== INGRESS_GEN) return null;
+    if (CURRENT && CURRENT.sig === conn.sig) return viewIngress(CURRENT, effort);
+  }
+  if (CURRENT && CURRENT.sig === conn.sig) return viewIngress(CURRENT, effort);
+  STARTING = (async () => {
+    closeCurrent();
+    const gen = INGRESS_GEN;
+    const keys = Object.create(null);
+    for (const slot of EFFORT_SLOTS) keys[slot] = crypto.randomBytes(24).toString("hex");
+    const server = http.createServer((req, res) => {
+      handle(req, res, conn, keys).catch(() => { try { res.destroy(); } catch { /* 销毁异常连接失败可忽略 */ } });
+    });
+    server.headersTimeout = 15_000;
+    server.requestTimeout = 60_000;
+    server.keepAliveTimeout = 1_000;
+    await new Promise((resolve, reject) => {
+      const fail = (e) => { server.off("listening", ok); reject(e); };
+      const ok = () => { server.off("error", fail); resolve(); };
+      server.once("error", fail);
+      server.once("listening", ok);
+      server.listen(0, HOST);
+    });
+    if (gen !== INGRESS_GEN) {
+      try { server.close(); } catch { /* 启动期间已关闭或被取代，关闭监听可忽略 */ }
+      try { server.closeAllConnections?.(); } catch { /* 启动期间已关闭或被取代，清理连接可忽略 */ }
+      return null;
+    }
+    const port = server.address().port;
+    CURRENT = { sig: conn.sig, key: keys[""], keys, port, url: `http://${HOST}:${port}`, server, conn };
+    log(`[openai] 本机 Gemini→OpenAI 转发已就绪：127.0.0.1:${port} → ${new URL(conn.baseUrl).host}`);
+    return CURRENT;
+  })().finally(() => { STARTING = null; });
+  return viewIngress(await STARTING, effort);
+}

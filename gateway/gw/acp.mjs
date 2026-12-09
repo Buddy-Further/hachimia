@@ -176,7 +176,7 @@ async function sendPromptWithMediaFallback({
  */
 export async function runAcpTurn({
   bin, args = ["acp"], cwd, env, prompt, displayPrompt = null, images = [], media = [], sessionId = null,
-  model = "", effort = "", permMode = "default", authType = "", apiKey = "", providerId = "", providerLogin = false,
+  model = "", agentModel = null, agentEffort = null, ignoreAgentWindow = false, effort = "", permMode = "default", authType = "", apiKey = "", providerId = "", providerLogin = false,
   mcpServers = [], addDirs = [], extraEnv = null, extraModels = null, syncSettings = null,
   disallowedTools = [], allowedTools = [], systemPromptAppend = "", prepareInject = null,
   run, emit, askPermission, onBgChange, onBgWake = null,
@@ -240,6 +240,7 @@ export async function runAcpTurn({
     segments: [],
     knownToolIds: sessionId ? readKnownToolIds(cwd, sessionId) : new Set(),
     usage: null,
+    ignoreAgentWindow: !!ignoreAgentWindow,
     promptSent: false,
     replaySeenAt: 0,
     permMode,
@@ -822,6 +823,8 @@ export async function runAcpTurn({
   const requestedSessionId = activeSessionId;
   let sessionSwitched = false;
   // MIG-6 + 7.2：agent 确认生效的 effort / model（池里只记确认生效的；不记未生效的请求值，否则下轮以为已生效不再重发）
+  // agentEffort：真正发给 agy 的思考强度；OpenAI 兼容接口传空（由本机转发层按 per-effort 密钥直注 reasoning_effort）。
+  const switchEffort = agentEffort == null ? effort : agentEffort;
   let effortApplied = null;
   let modelApplied = null;
   let activeModel = model || "antigravity";
@@ -981,20 +984,23 @@ export async function runAcpTurn({
     // C6：agent 明确列出可用模型、所选模型不在其中时，不得静默跳过 set_config_option、
     // 又在下面的 init 里宣称已切到新模型——在 init 发出前就失败，让调用方知道没切过去。
     // agent 没列清单（两处都不是数组）时沿用旧行为：直接发 set_config_option，由 agent 决定。
+    // agentModel：真正发给 agy 的模型名。OpenAI 兼容接口传空（模型由本机转发层替换），
+    // 其余厂商不传 = 与界面显示的 model 相同。
+    const switchModel = agentModel == null ? model : agentModel;
     const cfgModelOpts = sessConfig?.find((c) => c.id === "model")?.options;
     const availModels = sessModels?.availableModels;
     const modelListsDeclared = (Array.isArray(cfgModelOpts) && cfgModelOpts.length > 0)
       || (Array.isArray(availModels) && availModels.length > 0);
     const modelOffered = !modelListsDeclared
-      || (Array.isArray(cfgModelOpts) && cfgModelOpts.some((o) => o.value === model || o.id === model))
-      || (Array.isArray(availModels) && availModels.some((m) => m.modelId === model || m.id === model));
-    const modelSwitchNeeded = !!(model && (!reused || poolEntry?.model !== model));
+      || (Array.isArray(cfgModelOpts) && cfgModelOpts.some((o) => o.value === switchModel || o.id === switchModel))
+      || (Array.isArray(availModels) && availModels.some((m) => m.modelId === switchModel || m.id === switchModel));
+    const modelSwitchNeeded = !!(switchModel && (!reused || poolEntry?.model !== model));
     if (modelSwitchNeeded && !modelOffered) {
       const offered = [
         ...(Array.isArray(availModels) ? availModels.map((m) => m.modelId || m.id).filter(Boolean) : []),
         ...(Array.isArray(cfgModelOpts) ? cfgModelOpts.map((o) => o.value || o.id).filter(Boolean) : []),
       ];
-      throw new Error(`[agy-acp] agent 不提供模型 ${model}（可用：${[...new Set(offered)].join(", ") || "(无)"}），无法切换`);
+      throw new Error(`[agy-acp] agent 不提供模型 ${switchModel}（可用：${[...new Set(offered)].join(", ") || "(无)"}），无法切换`);
     }
     activeModel = model || sessModels?.currentModelId || "antigravity";
     const capsNow = buildCapabilities();
@@ -1022,36 +1028,36 @@ export async function runAcpTurn({
         await client.request("session/set_config_option", {
           sessionId: activeSessionId,
           configId: "model",
-          value: model,
+          value: switchModel,
         }, 10000);
-        modelApplied = model;
+        modelApplied = switchModel;
       } catch (e) {
-        emit({ type: "note", key: "acp-model-rejected", text: tz("模型「{model}」设置被 agent 拒绝（{msg}），已按默认跑。", { model, msg: String(e?.message || e) }) });
+        emit({ type: "note", key: "acp-model-rejected", text: tz("模型「{model}」设置被 agent 拒绝（{msg}），已按默认跑。", { model: switchModel, msg: String(e?.message || e) }) });
       }
-    } else if (model && reused && poolEntry?.model === model) {
-      modelApplied = model;
+    } else if (switchModel && reused && poolEntry?.model === model) {
+      modelApplied = switchModel;
     }
     // MIG-6：thought_level 不在 agent 的 options 里时不得静默跳过——发 note 明示
     // “该模型不支持此档位，已按默认跑”，不发 set_config_option；被 agent 拒绝时同样发 note，
     // 绝不 .catch(()=>{}) 吞掉。两种情况 effortApplied 都留 null，池里不记为已生效，下轮重发。
-    if (effort && (!reused || poolEntry?.effort !== effort)) {
+    if (switchEffort && (!reused || poolEntry?.effort !== switchEffort)) {
       const effOpts = sessConfig?.find((c) => c.id === "thought_level")?.options;
-      if (Array.isArray(effOpts) && !effOpts.some((o) => o.value === effort)) {
-        emit({ type: "note", key: "acp-effort-unsupported", text: tz("该模型不支持思考强度「{effort}」，已按默认跑。", { effort }) });
+      if (Array.isArray(effOpts) && !effOpts.some((o) => o.value === switchEffort)) {
+        emit({ type: "note", key: "acp-effort-unsupported", text: tz("该模型不支持思考强度「{effort}」，已按默认跑。", { effort: switchEffort }) });
       } else {
         try {
           await client.request("session/set_config_option", {
             sessionId: activeSessionId,
             configId: "thought_level",
-            value: effort,
+            value: switchEffort,
           }, 10000);
-          effortApplied = effort;
+          effortApplied = switchEffort;
         } catch (e) {
-          emit({ type: "note", key: "acp-effort-rejected", text: tz("思考强度「{effort}」设置被 agent 拒绝（{msg}），已按默认跑。", { effort, msg: String(e?.message || e) }) });
+          emit({ type: "note", key: "acp-effort-rejected", text: tz("思考强度「{effort}」设置被 agent 拒绝（{msg}），已按默认跑。", { effort: switchEffort, msg: String(e?.message || e) }) });
         }
       }
-    } else if (effort && reused && poolEntry?.effort === effort) {
-      effortApplied = effort;   // 复用且池里记着已生效：本轮没重发，但仍是已生效的状态
+    } else if (switchEffort && reused && poolEntry?.effort === switchEffort) {
+      effortApplied = switchEffort;   // 复用且池里记着已生效：本轮没重发，但仍是已生效的状态
     }
     const wantServerMode = serverModeOf(permMode);
     if (wantServerMode && (!reused || effectivePermMode !== wantServerMode)) {
@@ -1601,7 +1607,7 @@ export async function runAcpTurn({
     // 补采 promptRes.usage（整轮累计统计：保留单步 usage_update 的真实 context_tokens，不拿多步累加值冲爆上下文条）
     if (promptRes?.usage) {
       const hadCtx = Number(state.usage?.context_tokens) > 0;
-      const mergedUsage = extractAcpUsage(promptRes.usage, state.usage, { isTurnTotal: true });
+      const mergedUsage = extractAcpUsage(promptRes.usage, state.usage, { isTurnTotal: true, ignoreWindow: !!state.ignoreAgentWindow });
       if (mergedUsage) {
         state.usage = mergedUsage;
         if (!hadCtx && (!isCompactCmd || state.sawCompacted) && state.usage.context_tokens > 0) {
@@ -1831,12 +1837,13 @@ export async function runAcpTurn({
     if (canKeep && !clientDead && !prevOtherBusy) {
       parkAcpEntryInPool({
         poolEntry, client, activeSessionId, pKey, originRunId, originStart, onBgChange, onBgWake, cwd,
-        sessModels, sessModes, sessConfig, model, modelApplied, reused, effort, effortApplied,
+        sessModels, sessModes, sessConfig, model, modelApplied, reused, effort: switchEffort, effortApplied,
         permMode, effectivePermMode, useSkipPermsFlag, disallowedTools, allowedTools, restrictedRun,
         promptCapabilities, canClose, canLogout, authType, providerId, providerLogin, systemPromptAppend: appliedSysAppend,
         run, state, bgTasks, subagentScanCursor, turnNudgedBgTasks, retiredTaskIds, brainDir,
         knownChildKeys, daemonChildKeys, bgPollMs, bgGraceMs, activeBgPollMs, probeBgShell, isPidAlive,
         attributeBgTaskChild, isBenignStderr, prevBeforePool,
+        ignoreAgentWindow: !!ignoreAgentWindow, provider: run?.provider || null,
       });
     } else {
       if (prevOtherBusy) log(`[agy-acp] 会话 ${activeSessionId.slice(0, 8)} 旧轮仍在跑，本轮进程不进池、直接销毁`);

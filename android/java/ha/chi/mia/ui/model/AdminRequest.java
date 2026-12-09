@@ -196,7 +196,7 @@ public final class AdminRequest {
             case KEY_SET, KEY_CLEAR -> {
                 AdminValues.fields(a, "id");
                 String id = op == Op.KEY_SET ? AdminValues.oneOf(a.get("id"), "gemini-key")
-                    : AdminValues.oneOf(a.get("id"), "gemini-key", "gemini-custom");
+                    : AdminValues.oneOf(a.get("id"), "gemini-key", "gemini-custom", "openai");
                 yield post(op, "/api/providers/save", Map.of("id", id));
             }
             case LOGIN_STATUS -> read(op, a, "/api/login/status");
@@ -234,7 +234,7 @@ public final class AdminRequest {
             case "name" -> AdminValues.trimmed(e.getValue(), 60, false);
             case "color" -> AdminValues.match(e.getValue(), 7, "#[0-9a-fA-F]{6}");
             case "provider" -> provider(e.getValue());
-            case "model" -> AdminValues.trimmed(e.getValue(), 80, true);
+            case "model" -> AdminValues.trimmed(e.getValue(), 200, true);
             case "effort" -> AdminValues.oneOf(e.getValue(), "", "low", "medium", "high", "xhigh", "max");
             default -> throw AdminValues.invalid();
         });
@@ -268,7 +268,7 @@ public final class AdminRequest {
             default -> throw AdminValues.invalid();
         };
     }
-    private static String provider(Object val) { return AdminValues.oneOf(val, "", "antigravity", "antigravity-enterprise", "gemini-key", "gemini-custom"); }
+    private static String provider(Object val) { return AdminValues.oneOf(val, "", "antigravity", "antigravity-enterprise", "gemini-key", "gemini-custom", "openai"); }
     private static String month(Object val) { return AdminValues.match(val, 7, "[0-9]{4}-(?:0[1-9]|1[0-2])"); }
     private static String resource(Map<String, Object> a, String prefix) { AdminValues.fields(a, "id"); return prefix + AdminValues.id(a.get("id")); }
     private static String mcpName(Map<String, Object> a) { AdminValues.fields(a, "name"); return AdminValues.mcpName(a.get("name")); }

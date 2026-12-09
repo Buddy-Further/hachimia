@@ -2464,3 +2464,19 @@
 2464	Utilisé (5 h) · {group}
 2465	Utilisé (5 h) · Compte officiel
 2466	Utilisé (5 h) {p}%
+2467	URL de l’endpoint compatible OpenAI, par ex. https://api.openai.com/v1, ou un relais local comme http://127.0.0.1:8787/v1
+2468	Nom du modèle (obligatoire, par ex. gpt-4o ; indiquez le modèle amont configuré dans votre relais)
+2469	Connecte un endpoint compatible OpenAI Chat Completions via l’adaptateur Gemini→OpenAI intégré à la passerelle. agy ne reçoit qu’une clé locale à usage unique ; la clé amont ne quitte jamais la passerelle.
+2470	L’endpoint compatible OpenAI n’est pas prêt : {msg}
+2471	URL d’endpoint incorrecte : {msg}
+2472	Saisissez d’abord l’URL de l’endpoint compatible OpenAI, par ex. https://api.openai.com/v1
+2473	Saisissez d’abord un nom de modèle, par ex. gpt-4o
+2474	Aucune URL d’endpoint saisie
+2475	Aucun nom de modèle saisi
+2476	L’endpoint a répondu {s} : {msg}
+2477	L’endpoint a répondu {s}, mais impossible de vérifier la clé : {msg}
+2478	L’URL du point de terminaison doit commencer par http:// ou https://
+2479	L’URL du point de terminaison ne doit pas contenir d’identifiant ni de mot de passe
+2480	Aucune clé API n’est renseignée pour le point de terminaison compatible OpenAI
+2481	Aucun nom de modèle valide n’est renseigné pour le point de terminaison compatible OpenAI
+2482	L’endpoint compatible OpenAI n’est pas encore configuré : renseignez l’URL de l’endpoint, le nom du modèle et la clé API dans la fiche de configuration ci-dessous.
