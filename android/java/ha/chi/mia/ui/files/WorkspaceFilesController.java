@@ -84,8 +84,7 @@ public final class WorkspaceFilesController {
 
     public void browseFolder(String path) {
         if (!visible || destroyed) return;
-        followWorkingDir = false;
-        navigate(path);
+        navigate(path, false);
     }
 
     public void showSource(String path) {
@@ -105,7 +104,7 @@ public final class WorkspaceFilesController {
                 @Override public void up() { goUp(); }
                 @Override public void code() { selectMode(false, false); }
                 @Override public void diff() { selectMode(true, false); }
-                @Override public void root(String path) { followWorkingDir = path.equals(workingDir); navigate(path); }
+                @Override public void root(String path) { navigate(path, path.equals(workingDir)); }
                 @Override public void filter(String query) {
                     filterQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
                     renderTree();
@@ -113,12 +112,7 @@ public final class WorkspaceFilesController {
                 @Override public void insertCurrentPath() { if (!file.isEmpty()) hostActions.insertPath(file); }
                 @Override public void editCurrentFile() { if (!file.isEmpty()) hostActions.openCodeEditor(file); }
                 @Override public void toggleHidden() { showHidden = !showHidden; pane.setShowHidden(showHidden); reloadVisible(); }
-                @Override public void toggleMulti() {
-                    multiMode = !multiMode;
-                    pickedPaths.clear();
-                    if (multiMode) selectedPath = "";
-                    renderTree();
-                }
+                @Override public void toggleMulti() { multiMode = !multiMode; pickedPaths.clear(); if (multiMode) selectedPath = ""; renderTree(); }
                 @Override public void pickSystemFile() { hostActions.pickSystemFile(); }
                 @Override public void newFile() { promptCreate(false); }
                 @Override public void newFolder() { promptCreate(true); }
@@ -127,9 +121,7 @@ public final class WorkspaceFilesController {
                 @Override public void openSelected() { WorkspaceFileTree.Row r = findRow(selectedPath); if (r != null) openFileRow(r); }
                 @Override public void renameSelected() {
                     WorkspaceFileTree.Row r = findRow(selectedPath);
-                    if (r == null) return;
-                    WorkspaceFileDialogs.showNamePrompt(context, theme, "重命名", r.entry().name(), next ->
-                        runMutation(() -> { source.rename(r.path(), next); return null; }, "已重命名"));
+                    if (r != null) promptRename(r.path(), r.entry().name());
                 }
                 @Override public void clearSelection() { selectedPath = ""; renderTree(); }
                 @Override public void insertSelected() { onInsertFooter(); }
@@ -140,7 +132,10 @@ public final class WorkspaceFilesController {
         return pane;
     }
 
-    public void applyTheme(NativeTheme next) { theme = next; if (pane != null) pane.applyTheme(next); }
+    public void applyTheme(NativeTheme next) {
+        theme = next;
+        if (pane != null) { pane.applyTheme(next); if (visible && file.isEmpty()) renderTree(); }
+    }
     public void onGeometryChanged() { if (pane != null) pane.dismissLocations(); }
 
     public void setInsets(int left, int top, int right, int bottom) {
@@ -152,7 +147,7 @@ public final class WorkspaceFilesController {
         String next = path != null && path.startsWith("/") ? path : "";
         if (workingDir.equals(next)) return;
         workingDir = next;
-        if (visible && followWorkingDir && !requestedFolder.equals(workingDir)) navigate(workingDir);
+        if (visible && followWorkingDir && !requestedFolder.equals(workingDir)) navigate(workingDir, true);
         else if (visible) renderTree();
     }
 
@@ -161,17 +156,11 @@ public final class WorkspaceFilesController {
         visible = next;
         if (next) {
             view();
-            if (tree.root() == null || (followWorkingDir && !requestedFolder.equals(workingDir))) {
-                navigate(followWorkingDir ? workingDir : requestedFolder);
-            } else {
-                pane.showTree(currentFolder);
-                renderTree();
-            }
+            if (tree.root() == null) navigate(workingDir, true);
+            else if (followWorkingDir && !requestedFolder.equals(workingDir)) navigate(workingDir, true);
+            else { pane.showTree(currentFolder); renderTree(); }
         } else {
-            cancelFolderRequests();
-            rootLoading = false;
-            tree.cancelLoads();
-            showTree();
+            cancelFolderRequests(); rootLoading = false; tree.cancelLoads(); showTree();
         }
     }
 
@@ -182,52 +171,54 @@ public final class WorkspaceFilesController {
         return false;
     }
 
-    private void navigate(String path) {
+    private void resetSelectionAndFilter() {
+        filterQuery = ""; selectedPath = ""; pickedPaths.clear();
+        pane.clearFilter(); pane.scrollTreeToTop();
+    }
+
+    private void navigate(String path) { navigate(path, followWorkingDir); }
+
+    private void navigate(String path, boolean nextFollow) {
         if (!visible || destroyed) return;
         cancelFolderRequests();
         showTree();
+        boolean hadLoaded = tree.root() != null;
         rootLoading = true;
-        requestedFolder = path;
-        currentFolder = path;
         directoryError = "";
-        filterQuery = "";
-        selectedPath = "";
-        pickedPaths.clear();
-        pane.clearFilter();
-        tree.reset(null);
-        pane.scrollTreeToTop();
-        renderTree();
+        if (!hadLoaded) { requestedFolder = path; currentFolder = path; resetSelectionAndFilter(); renderTree(); }
         long gen = directoryGen;
         boolean hidden = showHidden;
         directoryWork = request(() -> source.list(path, hidden), result -> {
             if (!visible || gen != directoryGen) return;
             directoryWork = null;
             rootLoading = false;
-            directoryError = result.error();
             WorkspaceFiles.Directory data = result.value();
             if (data != null) {
+                followWorkingDir = nextFollow;
+                requestedFolder = path;
                 currentFolder = data.path();
                 roots = data.roots();
+                directoryError = "";
+                resetSelectionAndFilter();
                 tree.reset(data);
+                renderTree();
+                return;
             }
+            String err = result.error();
+            if (hadLoaded && tree.root() != null) {
+                Toast.makeText(context, NativeTheme.f("打开目录失败：{0}", err), Toast.LENGTH_SHORT).show();
+            } else directoryError = err;
             renderTree();
         });
     }
 
-    private void cancelFolderRequests() {
-        directoryGen++;
-        cancel(directoryWork);
-        directoryWork = null;
-    }
+    private void cancelFolderRequests() { directoryGen++; cancel(directoryWork); directoryWork = null; }
 
     private void goUp() {
         if (!visible || rootLoading || currentFolder.isEmpty() || "/".equals(currentFolder)) return;
         var root = tree.root();
         String parent = root != null ? root.parent() : WorkspaceFiles.parent(currentFolder);
-        if (!parent.equals(currentFolder)) {
-            followWorkingDir = false;
-            navigate(parent);
-        }
+        if (!parent.equals(currentFolder)) navigate(parent, false);
     }
 
     private void activateRow(WorkspaceFileTree.Row row) {
@@ -237,11 +228,7 @@ public final class WorkspaceFilesController {
             renderTree();
             return;
         }
-        if (row.entry().directory()) {
-            followWorkingDir = false;
-            navigate(row.path());
-            return;
-        }
+        if (row.entry().directory()) { navigate(row.path(), false); return; }
         if (selectedPath.equals(row.path())) {
             openFileRow(row);
             return;
@@ -289,17 +276,19 @@ public final class WorkspaceFilesController {
             }, "已删除"));
     }
 
+    private void promptRename(String path, String currentName) {
+        WorkspaceFileDialogs.showNamePrompt(context, theme, "重命名", currentName, next ->
+            runMutation(() -> { source.rename(path, next); return null; }, "已重命名"));
+    }
+
     private void onLongPressRow(WorkspaceFileTree.Row row) {
         if (!visible || !file.isEmpty()) return;
         WorkspaceFileDialogs.showRowMenu(context, theme, row, new WorkspaceFileDialogs.RowMenuActions() {
-            @Override public void openFolder(String path) { followWorkingDir = false; navigate(path); }
+            @Override public void openFolder(String path) { navigate(path, false); }
             @Override public void insertPath(String path) { hostActions.insertPath(path); }
             @Override public void openCodeEditor(String path) { hostActions.openCodeEditor(path); }
             @Override public void openTerminal(String dir) { hostActions.openTerminal(dir); }
-            @Override public void rename(String path, String currentName) {
-                WorkspaceFileDialogs.showNamePrompt(context, theme, "重命名", currentName, next ->
-                    runMutation(() -> { source.rename(path, next); return null; }, "已重命名"));
-            }
+            @Override public void rename(String path, String currentName) { promptRename(path, currentName); }
             @Override public void delete(String path, boolean dir) {
                 WorkspaceFileDialogs.showDeleteConfirm(context, theme, path, dir, () ->
                     runMutation(() -> { source.delete(path); return null; }, "已删除"));
@@ -378,7 +367,7 @@ public final class WorkspaceFilesController {
 
     private void reloadVisible() {
         if (!visible) return;
-        if (file.isEmpty()) navigate(requestedFolder);
+        if (file.isEmpty()) navigate(currentFolder.isEmpty() ? workingDir : currentFolder, followWorkingDir);
         else selectMode(showingDiff, true);
     }
 

@@ -1299,5 +1299,6 @@
   "确认删除": "Confirmar eliminación",
   "将永久删除文件「{0}」，无法恢复。": "¿Eliminar permanentemente el archivo \"{0}\"? No se puede deshacer.",
   "将永久删除文件夹「{0}」及其全部内容，无法恢复。": "¿Eliminar permanentemente la carpeta \"{0}\" y todo su contenido? No se puede deshacer.",
-  "将永久删除选中的 {0} 项，无法恢复。": "¿Eliminar permanentemente los {0} elementos seleccionados? No se puede deshacer."
+  "将永久删除选中的 {0} 项，无法恢复。": "¿Eliminar permanentemente los {0} elementos seleccionados? No se puede deshacer.",
+  "打开目录失败：{0}": "No se pudo abrir la carpeta: {0}"
 }

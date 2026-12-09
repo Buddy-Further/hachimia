@@ -77,7 +77,7 @@ final class WorkspaceFilesPane extends LinearLayout {
         toolbar = new LinearLayout(context);
         toolbar.setOrientation(HORIZONTAL);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(theme.dp(8), theme.dp(4), theme.dp(8), theme.dp(6));
+        toolbar.setPadding(theme.dp(10), theme.dp(4), theme.dp(10), theme.dp(6));
         toolbar.setMinimumHeight(theme.dp(44));
         addView(toolbar, matchWrap());
 

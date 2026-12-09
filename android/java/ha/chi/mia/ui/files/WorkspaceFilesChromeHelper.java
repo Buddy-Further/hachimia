@@ -29,7 +29,8 @@ import java.util.function.Consumer;
 /** 文件栏头部面包屑、过滤控制行、快捷目录 chips、内联选中预览条与底部状态/插入栏（1:1 对齐主力 #files）。 */
 final class WorkspaceFilesChromeHelper {
     final HorizontalScrollView crumbsScroll;
-    final LinearLayout crumbsRow, toolsWrap, rootsBox, previewCard, footer;
+    final LinearLayout crumbsRow, toolsWrap, previewCard, footer;
+    final FlowWrapLayout rootsBox;
     final ScrollView rootsScroll;
     final LinearLayout searchBox;
     final ImageView searchIcon, searchClear;
@@ -41,6 +42,8 @@ final class WorkspaceFilesChromeHelper {
     private final Context ctx;
     private NativeTheme theme;
     private boolean suppressFilter, hiddenChecked, multiActive;
+    private String lastCrumbFolder;
+    private List<String> lastRoots;
 
     WorkspaceFilesChromeHelper(Context ctx, NativeTheme theme, WorkspaceFilesPane.Actions actions) {
         this.ctx = ctx;
@@ -136,8 +139,8 @@ final class WorkspaceFilesChromeHelper {
 
         rootsScroll = new ScrollView(ctx);
         rootsScroll.setVerticalScrollBarEnabled(false);
-        rootsBox = new LinearLayout(ctx);
-        rootsBox.setOrientation(LinearLayout.VERTICAL);
+        rootsScroll.setFocusable(false);
+        rootsBox = new FlowWrapLayout(ctx);
         rootsScroll.addView(rootsBox, matchWrap());
         rootsScroll.setVisibility(View.GONE);
 
@@ -220,11 +223,17 @@ final class WorkspaceFilesChromeHelper {
         countLabel.setTypeface(theme.uiTypeface);
         styleAccentPill(deleteBtn, theme.errColor, theme.tokens.onAccent, deleteBtn.isEnabled());
         styleAccentPill(insertBtn, theme.accent, theme.tokens.onAccent, insertBtn.isEnabled());
+        rootsBox.setGap(theme.dp(5));
+        lastCrumbFolder = null;
+        lastRoots = null;
     }
 
     void renderCrumbs(String folder, Consumer<String> onNavigate) {
+        String safe = folder == null ? "" : folder;
+        if (safe.equals(lastCrumbFolder)) return;
+        lastCrumbFolder = safe;
         crumbsRow.removeAllViews();
-        List<WorkspaceFiles.Crumb> list = WorkspaceFiles.pathSegments(folder);
+        List<WorkspaceFiles.Crumb> list = WorkspaceFiles.pathSegments(safe);
         for (int i = 0; i < list.size(); i++) {
             if (i > 0) {
                 TextView sep = label(12f);
@@ -243,38 +252,45 @@ final class WorkspaceFilesChromeHelper {
             tv.setOnClickListener(v -> onNavigate.accept(c.path()));
             crumbsRow.addView(tv);
         }
-        crumbsScroll.post(() -> crumbsScroll.fullScroll(View.FOCUS_RIGHT));
+        crumbsScroll.scrollTo(0, 0);
     }
 
     void renderRoots(List<String> roots, Consumer<String> onNavigate) {
+        List<String> safe = roots == null ? List.of() : roots;
+        if (safe.equals(lastRoots)) return;
+        lastRoots = List.copyOf(safe);
         rootsBox.removeAllViews();
-        if (roots == null || roots.isEmpty()) {
+        if (safe.isEmpty()) {
             rootsScroll.setVisibility(View.GONE);
             return;
         }
-        float r = theme.dpF(theme.tokens.rules.cornerOrZeroDp(12f));
-        for (int i = 0; i < roots.size(); i++) {
-            String dir = roots.get(i);
+        float r = theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f));
+        rootsBox.setGap(theme.dp(5));
+        rootsBox.setPadding(theme.dp(10), 0, theme.dp(10), 0);
+        for (String dir : safe) {
             TextView chip = label(11.5f);
             chip.setText(WorkspaceFiles.displayRoot(dir));
             chip.setSingleLine();
             chip.setEllipsize(TextUtils.TruncateAt.END);
             chip.setTextColor(theme.fgSub);
-            chip.setTypeface(theme.uiTypeface);
-            chip.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
-            chip.setBackground(pillRipple(theme.tokens.bg2, theme.tokens.border, r));
+            chip.setTypeface(theme.monoTypeface);
+            chip.setPadding(theme.dp(9), theme.dp(4), theme.dp(9), theme.dp(4));
+            chip.setBackground(pillRipple(theme.bg, theme.tokens.border, r));
             chip.setOnClickListener(v -> onNavigate.accept(dir));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) lp.topMargin = theme.dp(5);
-            rootsBox.addView(chip, lp);
+            rootsBox.addView(chip, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
-        rootsScroll.setPadding(theme.dp(10), 0, theme.dp(10), theme.dp(8));
         ViewGroup.LayoutParams rlp = rootsScroll.getLayoutParams();
-        if (rlp != null) {
-            int wantedH = roots.size() > 2 ? theme.dp(76) : ViewGroup.LayoutParams.WRAP_CONTENT;
-            if (rlp.height != wantedH) { rlp.height = wantedH; rootsScroll.setLayoutParams(rlp); }
+        if (rlp instanceof LinearLayout.LayoutParams llp) {
+            int wantedH = safe.size() > 2 ? theme.dp(56) : ViewGroup.LayoutParams.WRAP_CONTENT;
+            int bm = theme.dp(8);
+            if (llp.height != wantedH || llp.bottomMargin != bm) {
+                llp.height = wantedH;
+                llp.bottomMargin = bm;
+                rootsScroll.setLayoutParams(llp);
+            }
         }
         rootsScroll.setVisibility(View.VISIBLE);
+        rootsScroll.scrollTo(0, 0);
     }
 
     void setHiddenChecked(boolean checked) {
@@ -382,5 +398,46 @@ final class WorkspaceFilesChromeHelper {
 
     private static LinearLayout.LayoutParams matchWrap() {
         return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    /** Flex-wrap chip container matching CSS `.chips { display: flex; flex-wrap: wrap; gap: 5px }`. */
+    static final class FlowWrapLayout extends ViewGroup {
+        private int gapPx;
+        FlowWrapLayout(Context ctx) { super(ctx); }
+        void setGap(int px) { gapPx = Math.max(0, px); }
+
+        @Override protected void onMeasure(int wSpec, int hSpec) {
+            int maxW = MeasureSpec.getMode(wSpec) == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : MeasureSpec.getSize(wSpec);
+            int padL = getPaddingLeft(), padR = getPaddingRight(), padT = getPaddingTop(), padB = getPaddingBottom();
+            int avail = Math.max(0, maxW - padL - padR);
+            int x = 0, y = padT, rowH = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View c = getChildAt(i);
+                if (c.getVisibility() == GONE) continue;
+                c.measure(MeasureSpec.makeMeasureSpec(avail, MeasureSpec.AT_MOST),
+                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                int cw = c.getMeasuredWidth(), ch = c.getMeasuredHeight();
+                if (x > 0 && x + gapPx + cw > avail) { y += rowH + gapPx; x = 0; rowH = 0; }
+                x = x == 0 ? cw : (x + gapPx + cw);
+                rowH = Math.max(rowH, ch);
+            }
+            int totalH = y + rowH + padB;
+            setMeasuredDimension(resolveSize(maxW, wSpec), resolveSize(totalH, hSpec));
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int padL = getPaddingLeft(), padR = getPaddingRight(), avail = Math.max(0, (r - l) - padL - padR);
+            int x = 0, y = getPaddingTop(), rowH = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View c = getChildAt(i);
+                if (c.getVisibility() == GONE) continue;
+                int cw = c.getMeasuredWidth(), ch = c.getMeasuredHeight();
+                if (x > 0 && x + gapPx + cw > avail) { y += rowH + gapPx; x = 0; rowH = 0; }
+                int left = padL + (x == 0 ? 0 : x + gapPx);
+                c.layout(left, y, left + cw, y + ch);
+                x = left - padL + cw;
+                rowH = Math.max(rowH, ch);
+            }
+        }
     }
 }
