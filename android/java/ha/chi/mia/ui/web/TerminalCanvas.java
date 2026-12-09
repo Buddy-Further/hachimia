@@ -6,6 +6,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.widget.Toast;
 
+import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.net.TerminalGatewayClient;
@@ -17,9 +18,14 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntConsumer;
 
 /** The terminal renderer has exactly one active binding. It cannot select a gateway route. */
 final class TerminalCanvas {
+    static final String FONT_SIZE_PREF_KEY = "cc.termFontSize";
+    static final int MIN_FONT_SIZE = 8;
+    static final int MAX_FONT_SIZE = 28;
+    static final int DEFAULT_FONT_SIZE = 13;
     private static final String ENTRY = "/terminal.html";
     private static final Map<String, ToolWebPane.BundledAsset> BUNDLED = Map.of(
         ENTRY, asset("terminal.html", "text/html"),
@@ -43,15 +49,27 @@ final class TerminalCanvas {
     private Binding binding;
     private long sequence;
     private boolean ready;
+    private int fontSize;
+    private IntConsumer onFontSizeChange;
 
     TerminalCanvas(Context context, TerminalGatewayClient gateway, Handler ui, Listener listener) {
         this.listener = listener;
+        this.fontSize = readPersistedFontSize(context);
         web = new ToolWebPane(context, ENTRY, BUNDLED, XTERM, null, this::receive, listener::failed);
         output = new TerminalOutput(ui, gateway, web::postMessage, this::outputState);
     }
 
     ToolWebPane view() { return web; }
     boolean isReady() { return ready; }
+    int fontSize() { return fontSize; }
+    void setOnFontSizeChange(IntConsumer listener) { this.onFontSizeChange = listener; }
+    void setFontSize(int size) {
+        int clamped = persistFontSize(web.getContext(), size);
+        boolean changed = clamped != fontSize;
+        fontSize = clamped;
+        if (ready) post(Map.of("type", "fontSize", "size", fontSize));
+        if (changed && onFontSizeChange != null) onFontSizeChange.accept(fontSize);
+    }
     void start(int background) { web.start(background); }
 
     void setActive(boolean active) {
@@ -114,8 +132,20 @@ final class TerminalCanvas {
         catch (IllegalArgumentException invalid) { return; }
         String type = MiniJson.str(data, "type", "");
         if (!ready) {
-            if ("ready".equals(type)) { ready = true; listener.ready(); }
-            else if ("loadFailed".equals(type)) listener.failed();
+            if ("ready".equals(type)) {
+                ready = true;
+                post(Map.of("type", "fontSize", "size", fontSize));
+                listener.ready();
+            } else if ("loadFailed".equals(type)) listener.failed();
+            return;
+        }
+        if ("fontSize".equals(type)) {
+            Integer requested = parseInboundFontSize(data);
+            if (requested != null) {
+                int clamped = persistFontSize(web.getContext(), requested);
+                fontSize = clamped;
+                if (onFontSizeChange != null) onFontSizeChange.accept(clamped);
+            }
             return;
         }
         Binding current = binding;
@@ -159,6 +189,7 @@ final class TerminalCanvas {
         payload.put("selectHint", NativeTheme.t("长按选择文字"));
         payload.put("cut", NativeTheme.t("…（已截断）"));
         payload.put("exited", NativeTheme.t("终端进程已退出"));
+        payload.put("fontSize", fontSize);
         post(payload);
     }
 
@@ -185,6 +216,45 @@ final class TerminalCanvas {
         if (text.length() <= TerminalGatewayClient.MAX_INPUT) {
             post(Map.of("type", "paste", "text", text.toString(), "generation", current.generation()));
         } else Toast.makeText(context, NativeTheme.t("终端粘贴内容过长"), Toast.LENGTH_SHORT).show();
+    }
+
+    static int clampFontSize(int size) {
+        return Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, size));
+    }
+
+    static int parseFontSize(String raw) {
+        if (raw == null) return DEFAULT_FONT_SIZE;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return DEFAULT_FONT_SIZE;
+        try {
+            double parsed = Double.parseDouble(trimmed);
+            if (!Double.isFinite(parsed)) return DEFAULT_FONT_SIZE;
+            return clampFontSize((int) Math.round(parsed));
+        } catch (NumberFormatException ignored) { /* 非法字号字符串回退默认值 */
+            return DEFAULT_FONT_SIZE;
+        }
+    }
+
+    static int readPersistedFontSize(Context context) {
+        if (context == null) return DEFAULT_FONT_SIZE;
+        return parseFontSize(NativeHostBridge.readUiPrefs(context).get(FONT_SIZE_PREF_KEY));
+    }
+
+    static int persistFontSize(Context context, int size) {
+        int clamped = clampFontSize(size);
+        if (context != null) NativeHostBridge.writeUiPref(context, FONT_SIZE_PREF_KEY, String.valueOf(clamped));
+        return clamped;
+    }
+
+    private static Integer parseInboundFontSize(Map<String, Object> data) {
+        Integer exact = MiniJson.exactInt(data, "size");
+        if (exact != null) return exact;
+        Object raw = data == null ? null : data.get("size");
+        if (raw instanceof Number n) {
+            double d = n.doubleValue();
+            if (Double.isFinite(d)) return (int) Math.round(d);
+        }
+        return null;
     }
 
     private void post(Map<String, ?> message) { web.postMessage(JsonWriter.stringify(message)); }

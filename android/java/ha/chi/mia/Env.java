@@ -135,20 +135,33 @@ final class Env {
 
     /** 同上，指定方法；body 是之后要写出去的请求体（没有给 null），签名里带它的 sha256，调用方照旧自己 setDoOutput 再写 */
     static java.net.HttpURLConnection gateway(String method, String path, byte[] body) throws java.io.IOException {
+        try {
+            String bh = hex(java.security.MessageDigest.getInstance("SHA-256").digest(body == null ? new byte[0] : body));
+            return gatewayWithBodySha(method, path, bh);
+        } catch (java.io.IOException ioe) {
+            throw ioe;
+        } catch (Exception e) {
+            throw new java.io.IOException(e);
+        }
+    }
+
+    /** 同上，但由调用方预先算好请求体的 SHA-256（64 位小写十六进制），用于大文件两遍流式上传（避免整包读入 byte[]）。 */
+    static java.net.HttpURLConnection gatewayWithBodySha(String method, String path, String bodySha256Hex) throws java.io.IOException {
         String b = proveBoot(false);
         String h = host();
         int p = port();
         if (b == null || b.isEmpty()) throw new java.io.IOException(h + ":" + p + " 上不是 hachimia 的网关（还没起来，或被别的应用占了）");
+        String bh = (bodySha256Hex == null || bodySha256Hex.isEmpty())
+            ? "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            : bodySha256Hex.toLowerCase(java.util.Locale.ROOT);
+        if (!bh.matches("[0-9a-f]{64}")) throw new java.io.IOException("invalid body sha256");
         java.net.HttpURLConnection c = openLoopback("http://" + h + ":" + p + path);
         c.setInstanceFollowRedirects(false);     // 自定义头会跟着重定向转发出去（审查 10-29 第六份 低5）
         c.setRequestMethod(method);
-        // 不发令牌原文，按次签名（GHSA-hwmm 附录 B）：核身份到真正发请求之间网关要是换了人，对方拿到的签名只对这一个请求有效、只能用一次。
-        // 签进去的还有核到的启动号、监听地址、方法、请求体哈希：截走的签名到了重启后的网关不认，转发时改方法改体也不认（协议见 gateway/gw/access.mjs 的 sigOk）
         try {
             byte[] nb = new byte[16];
             new java.security.SecureRandom().nextBytes(nb);
             String ts = String.valueOf(System.currentTimeMillis()), n = hex(nb);
-            String bh = hex(java.security.MessageDigest.getInstance("SHA-256").digest(body == null ? new byte[0] : body));
             c.setRequestProperty("X-CC-Body", bh);
             c.setRequestProperty("X-CC-Sig", ts + "." + n + "." + hmac(token(), "sig2:" + b + ":" + h + ":" + method + ":" + ts + ":" + n + ":" + bh + ":" + path));
         } catch (Exception e) { throw new java.io.IOException(e); }

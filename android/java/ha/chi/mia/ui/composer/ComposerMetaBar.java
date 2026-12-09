@@ -52,6 +52,8 @@ final class ComposerMetaBar extends ViewGroup {
     private ComposerModels.QuotaBrief quotaBrief = ComposerModels.QuotaBrief.EMPTY;
     private String permMode = "default";
     private String projectName = "";
+    private String boundProjectName = "";
+    private boolean hasProjectsAvailable;
     private boolean chatSessionActive;
     private boolean runActive;
     private long runStartedAtMs;
@@ -82,6 +84,12 @@ final class ComposerMetaBar extends ViewGroup {
         projectPill = new LinearLayout(ctx);
         projectLabel = ComposerMetaPillHelper.makeText(ctx, theme, "", 12f);
         projectIcon = ComposerMetaPillHelper.initProjectPillViews(ctx, theme, projectPill, projectLabel);
+        projectPill.setClickable(true);
+        projectPill.setFocusable(true);
+        projectPill.setStateListAnimator(null);
+        projectPill.setOnClickListener(v -> {
+            if (callbacks != null) callbacks.onProjectClick();
+        });
         addView(projectPill);
 
         sep1 = ComposerMetaPillHelper.makeSep(ctx, theme);
@@ -162,9 +170,25 @@ final class ComposerMetaBar extends ViewGroup {
         syncProjectVisibility();
     }
 
+    void setBoundProject(String boundName, boolean hasProjects) {
+        String safe = boundName == null ? "" : boundName.trim();
+        if (safe.equals(this.boundProjectName) && this.hasProjectsAvailable == hasProjects) return;
+        this.boundProjectName = safe;
+        this.hasProjectsAvailable = hasProjects;
+        syncProjectVisibility();
+    }
+
     private void syncProjectVisibility() {
         boolean show = !chatSessionActive && !projectName.isEmpty();
-        if (show) projectLabel.setText(projectName);
+        String shown = projectName;
+        if (!boundProjectName.isEmpty()) {
+            shown = boundProjectName;
+            show = true;
+        } else if (!show && hasProjectsAvailable) {
+            shown = NativeTheme.t("+ 项目");
+            show = true;
+        }
+        if (show) projectLabel.setText(shown);
         int vis = show ? VISIBLE : GONE;
         ComposerMetaPillHelper.setVis(projectPill, vis);
         ComposerMetaPillHelper.setVis(sep1, vis);
@@ -278,6 +302,7 @@ final class ComposerMetaBar extends ViewGroup {
         draftRecoveryLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * NativeFontLoader.uiFontSizeAdjust());
         permStyleInit = false;
         syncPermStyle();
+        syncProjectVisibility();
     }
 
     @Override

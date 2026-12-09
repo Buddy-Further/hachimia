@@ -44,6 +44,112 @@ var MD_IMG_LINE_RE = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/;
 var SAFE_URL_RE = /^(?:https?:\/\/|mailto:|file:\/\/|\/)/i;
 var BIG_HEAD = "[附件：/";
 var BIG_TAIL = "，文件较大没有直接读入，需要时按路径读取]";
+var PCH = "\\w.\\-+@%~=#?&" + String.fromCharCode(0x4e00) + "-" + String.fromCharCode(0x9fff)
+  + String.fromCodePoint(0x1f300) + "-" + String.fromCodePoint(0x1faff)
+  + String.fromCodePoint(0x200d) + String.fromCodePoint(0xfe0f)
+  + String.fromCodePoint(0x1f3fb) + "-" + String.fromCodePoint(0x1f3ff);
+var PCHS = PCH + " ";
+var PATH_RE = new RegExp("(^|[\\s(（【「《\\[:：,，、;'\"`“‘])((?:\\/storage|\\/sdcard|\\/data|\\/mnt)(?:\\/[" + PCH + "]+)+\\/?)(:\\d+(?::\\d+)?)?", "gu");
+var PATH_SPACE_RE = new RegExp("(^|[\\s(（【「《\\[:：,，、;'\"`“‘])((?:\\/storage|\\/sdcard|\\/data|\\/mnt)(?:\\/[" + PCHS + "]+(?<! ))*\\/[" + PCHS + "]+?\\.[A-Za-z0-9]{1,8})(:\\d+(?::\\d+)?)?(?=$|[\\s)）】」》\\]:：,，、;'\"*”’。！？!?&]|\\.(?=$|[\\s)）】」》\\]'\"”’]))", "gu");
+var FILE_URL_RE = /(^|[\s(（【「《\[:：,，、;'"`“‘*])file:\/\/(?:localhost)?(\/[^\s<>"'`）)】」》\]}”’！？，。；、\u0000]+)/g;
+var WROTE_RE = /(^|[\s(（【「《\[:：,，、;'"*“‘])((?:\.\/)?[\w.\-\u4e00-\u9fff]+(?:\/[\w.\-\u4e00-\u9fff]+)*\.[A-Za-z0-9]{1,8})(:\d+(?::\d+)?)?(?=$|[\s)）】」》\]:：,，、;'"*”’。！？!?&]|\.(?:$|\s))/g;
+var WROTE_TOOL_RE = /^(Write|Edit|MultiEdit|NotebookEdit|write_file|edit_file|replace_file_content|multi_replace_file_content|write file|edit file|replace file)$/i;
+var CODE_PATH_RE = /^((?:\/storage|\/sdcard|\/data|\/mnt)\/[^\n\r]+)$/;
+var CODE_PATH_REJECT_RE = /(?:[\u0000-\u001f|;<>$`"]|&&|\|\||\s(?:--?[A-Za-z0-9]|--(?:\s|$)|\/|&(?:\s|$)|'|[^\s/]*=))/;
+var CODE_FILE_URL_RE = /^file:\/\/(?:localhost)?(\/[^\s<>"'\n]+)$/;
+var CODE_WROTE_RE = /^((?:\.\/)?[\w.\-\u4e00-\u9fff]+(?:\/[\w.\-\u4e00-\u9fff]+)*\.[A-Za-z0-9]{1,8})(:\d+(?::\d+)?)?$/;
+
+function decodeFileUrlTarget(raw) {
+  if (!raw || String(raw).indexOf("\u0000") >= 0) return null;
+  var p;
+  try { p = decodeURIComponent(String(raw)); } catch (_e) { return null; }
+  if (!/^\/[^/]/.test(p) || /["'<>&`\u0000-\u001f]/.test(p)) return null;
+  return p;
+}
+
+function noteWrote(wroteMap, name, input) {
+  if (!wroteMap || !input || typeof input !== "object") return;
+  var raw = displayToolName(name, input);
+  var norm = String(raw || "").trim().replace(/^run\s+/i, "").replace(/\s*\([^)]+\)$/, "").trim();
+  var p = input.file_path || input.notebook_path || input.Path || input.TargetFile || input.AbsolutePath || input.path;
+  if (!WROTE_TOOL_RE.test(norm) || typeof p !== "string" || p.charAt(0) !== "/" || /["'<>&`\u0000-\u001f]/.test(p)) return;
+  var parts = p.split("/").filter(Boolean);
+  for (var i = parts.length - 1; i >= Math.max(1, parts.length - 4); i--) {
+    var k = parts.slice(i).join("/");
+    wroteMap[k] = (Object.prototype.hasOwnProperty.call(wroteMap, k) && wroteMap[k] !== p) ? null : p;
+  }
+}
+
+function wroteOf(wroteMap, key) {
+  if (!wroteMap) return null;
+  var k = String(key || "").replace(/^\.\//, "");
+  if (!k || !Object.prototype.hasOwnProperty.call(wroteMap, k)) return null;
+  var v = wroteMap[k];
+  return typeof v === "string" && v ? v : null;
+}
+
+function scanPlainPathLinks(seg, wroteMap) {
+  if (!seg || seg.length > MAX_INLINE_LEN) return [];
+  var hasRoot = seg.indexOf("/storage/") >= 0 || seg.indexOf("/sdcard/") >= 0
+    || seg.indexOf("/data/") >= 0 || seg.indexOf("/mnt/") >= 0;
+  var hasFile = seg.indexOf("file://") >= 0;
+  var hasWrote = !!(wroteMap && seg.indexOf(".") >= 0);
+  if (!hasRoot && !hasFile && !hasWrote) return [];
+
+  var hits = [];
+  function overlaps(a, b) {
+    for (var hi = 0; hi < hits.length; hi++) {
+      if (a < hits[hi].e && b > hits[hi].s) return true;
+    }
+    return false;
+  }
+  function addHit(s, e, a) {
+    if (e > s && a && !overlaps(s, e)) hits.push({ s: s, e: e, a: a });
+  }
+
+  var m;
+  if (hasFile) {
+    FILE_URL_RE.lastIndex = 0;
+    while ((m = FILE_URL_RE.exec(seg)) !== null) {
+      var rawU = m[2];
+      var tailF = (rawU.match(/[.,;:*]+$/) || [""])[0];
+      var body = rawU.slice(0, rawU.length - tailF.length);
+      var dec = decodeFileUrlTarget(body);
+      if (dec) {
+        addHit(m.index + m[1].length, m.index + m[0].length - tailF.length, dec);
+      }
+    }
+  }
+  if (hasRoot && seg.indexOf(" ") >= 0 && seg.indexOf(".") >= 0) {
+    PATH_SPACE_RE.lastIndex = 0;
+    while ((m = PATH_SPACE_RE.exec(seg)) !== null) {
+      var ps = m[2], ls = m[3] || "";
+      var tailS = ls ? "" : (ps.match(/[.]+$/) || [""])[0];
+      var cleanS = ps.slice(0, ps.length - tailS.length);
+      addHit(m.index + m[1].length, m.index + m[0].length - tailS.length, cleanS + ls);
+    }
+  }
+  if (hasRoot) {
+    PATH_RE.lastIndex = 0;
+    while ((m = PATH_RE.exec(seg)) !== null) {
+      var pr = m[2], lr = m[3] || "";
+      var tailR = lr ? "" : (pr.match(/[.]+$/) || [""])[0];
+      var cleanR = pr.slice(0, pr.length - tailR.length);
+      addHit(m.index + m[1].length, m.index + m[0].length - tailR.length, cleanR + lr);
+    }
+  }
+  if (hasWrote) {
+    WROTE_RE.lastIndex = 0;
+    while ((m = WROTE_RE.exec(seg)) !== null) {
+      var fullW = wroteOf(wroteMap, m[2]);
+      if (fullW) {
+        addHit(m.index + m[1].length, m.index + m[0].length, fullW + (m[3] || ""));
+      }
+    }
+  }
+  if (hits.length > 1) hits.sort(function (a, b) { return a.s - b.s; });
+  return hits;
+}
 
 function readBraced(s, pos) {
   if (s[pos] !== "{") return null;
@@ -203,7 +309,7 @@ function texToUnicodeSpans(tex, depth) {
 }
 
 /** 单遍线性解析行内 Markdown（粗体/斜体/删除线/行内代码/链接/行内公式），未闭合分隔符缓存负结果防 O(N²)（B5-02） */
-function parseInline(raw, depth) {
+function parseInline(raw, depth, wroteMap, inLink) {
   var s = String(raw == null ? "" : raw);
   var d = depth || 0;
   if (d > MAX_INLINE_DEPTH || s.length > MAX_INLINE_LEN) {
@@ -211,13 +317,29 @@ function parseInline(raw, depth) {
   }
   var out = "";
   var spans = [];
+  var plainBuf = "";
   var i = 0, n = s.length;
   var noMore = { lp: false, br: false, bi: false, b: false };
   var noTickLen = {};
+  var badLinkRb = {};
+
+  function flushPlain() {
+    if (!plainBuf) return;
+    var base = out.length;
+    out += plainBuf;
+    if (!inLink) {
+      var hits = scanPlainPathLinks(plainBuf, wroteMap);
+      for (var hi = 0; hi < hits.length; hi++) {
+        spans.push({ s: base + hits[hi].s, e: base + hits[hi].e, k: "link", a: hits[hi].a });
+      }
+    }
+    plainBuf = "";
+  }
 
   function appendParsed(inner, kind, arg) {
+    flushPlain();
     var start = out.length;
-    var sub = parseInline(inner, d + 1);
+    var sub = parseInline(inner, d + 1, wroteMap, inLink || kind === "link");
     out += sub.text;
     var end = out.length;
     if (end > start) {
@@ -239,6 +361,7 @@ function parseInline(raw, depth) {
         var closeParen = s.indexOf("\\)", i + 2);
         if (closeParen < 0) noMore.lp = true;
         else if (closeParen > i + 2) {
+          flushPlain();
           var texP = s.slice(i + 2, closeParen);
           var uniP = texToUnicodeSpans(texP, 0);
           var stP = out.length;
@@ -254,7 +377,7 @@ function parseInline(raw, depth) {
         }
       }
       if ("\\`*_{}[]()#+-.!~$|".indexOf(nx) >= 0) {
-        out += nx;
+        plainBuf += nx;
         i += 2;
         continue;
       }
@@ -269,17 +392,40 @@ function parseInline(raw, depth) {
         var closeTick = s.indexOf(delim, i + ticks);
         if (closeTick < 0) noTickLen[ticks] = true;
         else if (closeTick > i + ticks) {
+          flushPlain();
           var codeContent = s.slice(i + ticks, closeTick);
           if (ticks > 1 && codeContent.length >= 2 && codeContent[0] === " " && codeContent[codeContent.length - 1] === " ") {
             codeContent = codeContent.slice(1, -1);
           }
           var stC = out.length;
           out += codeContent;
-          if (out.length > stC) spans.push({ s: stC, e: out.length, k: "code", a: "" });
+          if (out.length > stC) {
+            if (!inLink) {
+              var trimmedCode = codeContent.trim();
+              var codeLink = null;
+              var mfCode = CODE_FILE_URL_RE.exec(trimmedCode);
+              if (mfCode) {
+                codeLink = decodeFileUrlTarget(mfCode[1]);
+              } else if (CODE_PATH_RE.test(trimmedCode) && !CODE_PATH_REJECT_RE.test(trimmedCode)) {
+                codeLink = trimmedCode;
+              } else if (wroteMap) {
+                var mwCode = CODE_WROTE_RE.exec(trimmedCode);
+                if (mwCode) {
+                  var fwCode = wroteOf(wroteMap, mwCode[1]);
+                  if (fwCode) codeLink = fwCode + (mwCode[2] || "");
+                }
+              }
+              if (codeLink) spans.push({ s: stC, e: out.length, k: "link", a: codeLink });
+            }
+            spans.push({ s: stC, e: out.length, k: "code", a: "" });
+          }
           i = closeTick + ticks;
           continue;
         }
       }
+      plainBuf += s.slice(i, i + ticks);
+      i += ticks;
+      continue;
     }
 
     // 行内公式 $...$（避开货币 $5 或 $$）
@@ -297,6 +443,7 @@ function parseInline(raw, depth) {
         var tex = s.slice(i + 1, closeDollar);
         // 避免把 "$10 和 $20" 误认成公式
         if (!/^\d+(?:\.\d+)?(?:\s|$)/.test(tex)) {
+          flushPlain();
           var uni = texToUnicodeSpans(tex, 0);
           var stM = out.length;
           out += uni.text || tex;
@@ -312,14 +459,34 @@ function parseInline(raw, depth) {
       }
     }
 
-    // 链接 [label](url)
+    // 链接 [label](url)（支持 URL 内单层配平圆括号及 <...> 包裹）
     if (c === "[" && !noMore.br) {
       var rb = s.indexOf("]", i + 1);
       if (rb < 0) noMore.br = true;
-      else if (rb > i + 1 && s[rb + 1] === "(") {
-        var rp = s.indexOf(")", rb + 2);
-        if (rp > rb + 2) {
-          var url = s.slice(rb + 2, rp).trim();
+      else if (rb > i + 1 && s[rb + 1] === "(" && !badLinkRb[rb]) {
+        var rp = -1;
+        var url = "";
+        if (s[rb + 2] === "<") {
+          var gt = rb + 3;
+          while (gt < n && s[gt] !== ">" && s[gt] !== "\n" && s[gt] !== "\r" && s[gt] !== "\u0000") gt++;
+          if (gt > rb + 3 && s[gt] === ">" && s[gt + 1] === ")") {
+            rp = gt + 1;
+            url = s.slice(rb + 3, gt).trim();
+          }
+        } else {
+          var lj = rb + 2, pDepth = 1;
+          while (lj < n) {
+            var lc = s[lj];
+            if (lc === "\n" || lc === "\r" || lc === "\u0000" || lc === " " || lc === "\t") break;
+            if (lc === "(") { pDepth++; if (pDepth > 2) break; }
+            else if (lc === ")") { pDepth--; if (pDepth === 0) { rp = lj; break; } }
+            lj++;
+          }
+          if (rp > rb + 2) url = s.slice(rb + 2, rp).trim();
+        }
+        if (rp < 0) {
+          badLinkRb[rb] = true;
+        } else if (url) {
           var label = s.slice(i + 1, rb);
           if (SAFE_URL_RE.test(url)) {
             appendParsed(label, "link", url);
@@ -388,9 +555,10 @@ function parseInline(raw, depth) {
       }
     }
 
-    out += c;
+    plainBuf += c;
     i++;
   }
+  flushPlain();
   return { text: out, spans: spans };
 }
 
@@ -641,6 +809,7 @@ function parseMarkdownBlocks(text, opts) {
   var mergeProse = !!o.mergeProse;
   var seq = Number(o.blockIndexOffset || 0) || 0;
   var idPrefix = o.idPrefix || (msgId + ":b");
+  var wroteMap = o.wroteMap || null;
   var hl = typeof highlightCode === "function" ? highlightCode : null;
 
   var blocks = [];
@@ -687,7 +856,7 @@ function parseMarkdownBlocks(text, opts) {
       });
       return;
     }
-    var parsed = parseInline(joined);
+    var parsed = parseInline(joined, 0, wroteMap, false);
     blocks.push({
       blockId: nextId(), msgId: msgId, role: role, type: "paragraph",
       variant: "body", level: 0, indent: 0, marker: "", checked: false,
@@ -700,7 +869,7 @@ function parseMarkdownBlocks(text, opts) {
     var joined = bqBuf.join("\n").trim();
     bqBuf = [];
     if (!joined) return;
-    var parsed = parseInline(joined);
+    var parsed = parseInline(joined, 0, wroteMap, false);
     blocks.push({
       blockId: nextId(), msgId: msgId, role: role, type: "paragraph",
       variant: "quote", level: 1, indent: 0, marker: "", checked: false,
@@ -825,7 +994,7 @@ function parseMarkdownBlocks(text, opts) {
       if (setextLv > 0) {
         var headText = paraBuf.join(" ").trim();
         paraBuf = [];
-        var parsedH = parseInline(headText);
+        var parsedH = parseInline(headText, 0, wroteMap, false);
         blocks.push({
           blockId: nextId(), msgId: msgId, role: role, type: "paragraph",
           variant: "heading", level: setextLv, indent: 0, marker: "", checked: false,
@@ -856,7 +1025,7 @@ function parseMarkdownBlocks(text, opts) {
     var ah = /^(#{1,4})\s+(.*)$/.exec(raw);
     if (ah) {
       flushPara();
-      var parsedAh = parseInline(ah[2].trim());
+      var parsedAh = parseInline(ah[2].trim(), 0, wroteMap, false);
       blocks.push({
         blockId: nextId(), msgId: msgId, role: role, type: "paragraph",
         variant: "heading", level: ah[1].length, indent: 0, marker: "", checked: false,
@@ -880,14 +1049,14 @@ function parseMarkdownBlocks(text, opts) {
       var task = /^\[([ xX])\]\s+(.*)$/.exec(ul[1]);
       if (task) {
         var checked = task[1] !== " ";
-        var parsedT = parseInline(task[2]);
+        var parsedT = parseInline(task[2], 0, wroteMap, false);
         blocks.push({
           blockId: nextId(), msgId: msgId, role: role, type: "paragraph",
           variant: "task", level: 0, indent: indU, marker: checked ? "☑" : "☐", checked: checked,
           text: parsedT.text, spans: parsedT.spans
         });
       } else {
-        var parsedU = parseInline(ul[1]);
+        var parsedU = parseInline(ul[1], 0, wroteMap, false);
         blocks.push({
           blockId: nextId(), msgId: msgId, role: role, type: "paragraph",
           variant: "list", level: 0, indent: indU, marker: "•", checked: false,
@@ -902,7 +1071,7 @@ function parseMarkdownBlocks(text, opts) {
     if (ol) {
       flushPara();
       var indO = Math.min(6, Math.floor(indentOf(raw) / 2));
-      var parsedO = parseInline(ol[2]);
+      var parsedO = parseInline(ol[2], 0, wroteMap, false);
       blocks.push({
         blockId: nextId(), msgId: msgId, role: role, type: "paragraph",
         variant: "list", level: 0, indent: indO, marker: ol[1] + ".", checked: false,
@@ -1335,6 +1504,7 @@ function itemsToBlocks(items, opts) {
   var curMsgInterrupted = false;
   var pendingTools = [];
   var toolGroupSeq = 0;
+  var wroteMap = Object.create(null);
 
   function applyItemDuration(it) {
     if (curHeaderBlock && curHeaderBlock.role === "assistant" && typeof it.durationMs === "number" && Number.isFinite(it.durationMs) && it.durationMs > 0) {
@@ -1489,6 +1659,7 @@ function itemsToBlocks(items, opts) {
     }
 
     if (item.role === "tool_use") {
+      noteWrote(wroteMap, item.name, item.input);
       openMessage("assistant", item.uuid || null);
       applyItemDuration(item);
       applyItemInterrupted(item);
@@ -1573,7 +1744,7 @@ function itemsToBlocks(items, opts) {
       if (aText) {
         curCopyParts.push(aText);
         var aBlocks = parseMarkdownBlocks(aText, {
-          msgId: curMsgId, role: "assistant", streaming: false, blockIndexOffset: curBodyIdx
+          msgId: curMsgId, role: "assistant", streaming: false, blockIndexOffset: curBodyIdx, wroteMap: wroteMap
         });
         curBodyIdx += aBlocks.length;
         for (var ab = 0; ab < aBlocks.length; ab++) blocks.push(aBlocks[ab]);
@@ -1638,6 +1809,7 @@ function createLiveTurnState(runId, sessionId, schemaEpoch, opts) {
     hasAnyContent: false,
     copyParts: [],
     copyChars: 0,
+    wroteMap: Object.create(null),
     ended: false
   };
 }
@@ -1694,7 +1866,7 @@ function reduceLiveEvent(st, ev) {
     var prefix = st.msgId + ":s" + st.segSeq + "b";
     var rawFinal = parseMarkdownBlocks(tailSrc, {
       msgId: st.msgId, role: "assistant", streaming: false,
-      blockIndexOffset: st.mergeProse ? st.segFrozenRawCount : st.segFrozenBlocks, idPrefix: prefix
+      blockIndexOffset: st.mergeProse ? st.segFrozenRawCount : st.segFrozenBlocks, idPrefix: prefix, wroteMap: st.wroteMap
     });
     var finalBlocks = rawFinal;
     var fromIdx = st.segBaseIndex + st.segFrozenBlocks;
@@ -1773,7 +1945,7 @@ function reduceLiveEvent(st, ev) {
       st.segTailCount = 0;
       var fullBlocks = parseMarkdownBlocks(st.segText, {
         msgId: st.msgId, role: "assistant", streaming: true,
-        blockIndexOffset: 0, idPrefix: st.msgId + ":s" + st.segSeq + "b", mergeProse: st.mergeProse
+        blockIndexOffset: 0, idPrefix: st.msgId + ":s" + st.segSeq + "b", mergeProse: st.mergeProse, wroteMap: st.wroteMap
       });
       out.push({
         type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId, schemaEpoch: epoch,
@@ -1794,7 +1966,7 @@ function reduceLiveEvent(st, ev) {
       var frozenSlice = st.segText.slice(st.segFrozenChar, splitAt);
       var rawFrozen = parseMarkdownBlocks(frozenSlice, {
         msgId: st.msgId, role: "assistant", streaming: false,
-        blockIndexOffset: st.mergeProse ? st.segFrozenRawCount : st.segFrozenBlocks, idPrefix: prefix
+        blockIndexOffset: st.mergeProse ? st.segFrozenRawCount : st.segFrozenBlocks, idPrefix: prefix, wroteMap: st.wroteMap
       });
       st.segFrozenChar = splitAt;
       if (st.mergeProse) {
@@ -1813,7 +1985,7 @@ function reduceLiveEvent(st, ev) {
     var tailBlocks = tailSlice ? parseMarkdownBlocks(tailSlice, {
       msgId: st.msgId, role: "assistant", streaming: true,
       blockIndexOffset: st.mergeProse ? st.segFrozenRawCount : st.segFrozenBlocks,
-      idPrefix: prefix, mergeProse: st.mergeProse
+      idPrefix: prefix, mergeProse: st.mergeProse, wroteMap: st.wroteMap
     }) : [];
     var combined = newlyFrozen.length ? newlyFrozen.concat(tailBlocks) : tailBlocks;
     var fromIdx = st.segBaseIndex + prevFrozenBlocks - (replacePrev ? 1 : 0);
@@ -2064,6 +2236,7 @@ function reduceLiveEvent(st, ev) {
     }
     case "tool_use": {
       if (ev.parent) break;
+      noteWrote(st.wroteMap, ev.name, ev.input);
       // 结束前置思考态
       var closedThinks = [];
       for (var ti = 0; ti < st.activeToolGroupEntries.length; ti++) {
@@ -2184,7 +2357,7 @@ function reduceLiveEvent(st, ev) {
           st.segTailCount = 0;
           var reBlocks = st.segText ? parseMarkdownBlocks(st.segText, {
             msgId: st.msgId, role: "assistant", streaming: true,
-            blockIndexOffset: 0, idPrefix: st.msgId + ":s" + st.segSeq + "b", mergeProse: st.mergeProse
+            blockIndexOffset: 0, idPrefix: st.msgId + ":s" + st.segSeq + "b", mergeProse: st.mergeProse, wroteMap: st.wroteMap
           }) : [];
           out.push({
             type: "patch_blocks", sessionId: sid, runId: st.runId, msgId: st.msgId,

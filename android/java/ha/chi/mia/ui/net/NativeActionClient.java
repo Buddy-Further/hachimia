@@ -4,6 +4,8 @@ import android.content.Context;
 import android.net.Uri;
 import android.util.Log;
 
+import ha.chi.mia.NativeHostBridge;
+
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.DrawerCodec;
@@ -21,15 +23,7 @@ import java.util.Map;
 public final class NativeActionClient {
     private static final String TAG = "hachimia-native-act";
 
-    public record SendResult(
-        boolean ok,
-        String runId,
-        boolean started,
-        boolean injected,
-        boolean duplicate,
-        int statusCode,
-        String error
-    ) {}
+    public record SendResult(boolean ok, String runId, boolean started, boolean injected, boolean duplicate, int statusCode, String error) {}
 
     public record SimpleResult(boolean ok, int statusCode, String message, String rawBody) {}
 
@@ -41,24 +35,27 @@ public final class NativeActionClient {
 
     public record AgentStepsResult(boolean ok, List<DrawerModels.AgentStepItem> steps, boolean more, String error) {}
 
+    public record LoginStartResult(boolean ok, boolean alreadyLoggedIn, String url, String method, String hint, String message) {}
+
     private NativeActionClient() {}
 
     public static SendResult sendChat(
-        Context ctx,
-        String message,
-        String idem,
-        String sessionId,
-        String followRunId,
-        Map<String, Object> pendingPin,
-        String cid,
-        String mode
+        Context ctx, String message, String idem, String sessionId,
+        String followRunId, Map<String, Object> pendingPin, String cid, String mode
+    ) {
+        return sendChat(ctx, message, idem, sessionId, followRunId, pendingPin, cid, mode, null);
+    }
+
+    public static SendResult sendChat(
+        Context ctx, String message, String idem, String sessionId,
+        String followRunId, Map<String, Object> pendingPin, String cid, String mode, String projectId
     ) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("message", message == null ? "" : message);
         body.put("idem", idem == null ? "" : idem);
         body.put("sessionId", sessionId == null || sessionId.isEmpty() ? null : sessionId);
         body.put("follow", (sessionId == null || sessionId.isEmpty()) && followRunId != null && !followRunId.isEmpty() ? followRunId : null);
-        body.put("projectId", null);
+        body.put("projectId", (sessionId == null || sessionId.isEmpty()) && projectId != null && !projectId.isEmpty() ? projectId : null);
         body.put("pin", (sessionId == null || sessionId.isEmpty()) ? pendingPin : null);
         body.put("cid", cid == null ? "" : cid);
         body.put("mode", mode == null || mode.isEmpty() ? "auto" : mode);
@@ -69,24 +66,15 @@ public final class NativeActionClient {
         }
         try {
             Map<String, Object> m = MiniJson.asObj(MiniJson.parse(res.body()));
-            return new SendResult(
-                true,
-                MiniJson.str(m, "id", ""),
-                MiniJson.bool(m, "started", false),
-                MiniJson.bool(m, "injected", false),
-                MiniJson.bool(m, "duplicate", false),
-                res.statusCode(),
-                ""
-            );
+            return new SendResult(true, MiniJson.str(m, "id", ""), MiniJson.bool(m, "started", false),
+                MiniJson.bool(m, "injected", false), MiniJson.bool(m, "duplicate", false), res.statusCode(), "");
         } catch (Exception e) {
             return new SendResult(false, "", false, false, false, res.statusCode(), "解析发送回执失败：" + e.getMessage());
         }
     }
 
     public static SimpleResult abortRun(Context ctx, String runId) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("id", runId == null ? "" : runId);
-        return toSimple(DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/abort", body, 10000));
+        return toSimple(DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/abort", Map.of("id", runId == null ? "" : runId), 10000));
     }
 
     public static Map<String, Object> buildPermAnswerBody(String runId, String permId, Map<String, Object> fields) {
@@ -105,8 +93,7 @@ public final class NativeActionClient {
     }
 
     public static SimpleResult answerPerm(Context ctx, String runId, String permId, Map<String, Object> fields) {
-        Map<String, Object> body = buildPermAnswerBody(runId, permId, fields);
-        return toSimple(DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/perm/answer", body, 12000));
+        return toSimple(DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/perm/answer", buildPermAnswerBody(runId, permId, fields), 12000));
     }
 
     public static PermModeResult setPermMode(Context ctx, String mode) {
@@ -117,15 +104,8 @@ public final class NativeActionClient {
         try {
             Map<String, Object> m = MiniJson.asObj(MiniJson.parse(res.body()));
             String eff = MiniJson.str(m, "mode", mode);
-            String wanted = MiniJson.str(m, "wanted", eff);
-            return new PermModeResult(
-                true,
-                eff,
-                wanted,
-                MiniJson.bool(m, "live", false),
-                MiniJson.bool(m, "saved", true),
-                ""
-            );
+            return new PermModeResult(true, eff, MiniJson.str(m, "wanted", eff),
+                MiniJson.bool(m, "live", false), MiniJson.bool(m, "saved", true), "");
         } catch (Exception e) {
             return new PermModeResult(false, "", mode, false, false, e.getMessage());
         }
@@ -317,6 +297,44 @@ public final class NativeActionClient {
         }
     }
 
+    /** R2.3 大附件两遍 SHA-256 固定长度流式上传（解除 36MB 内存硬拒）。 */
+    public static UploadResult uploadUriStream(Context ctx, Uri uri) {
+        return uploadUriStream(ctx, uri, NativeHostBridge.readContentDisplayName(ctx, uri));
+    }
+
+    public static UploadResult uploadUriStream(Context ctx, Uri uri, String fileName) {
+        String safeName = (fileName == null || fileName.trim().isEmpty()) ? "upload.bin" : fileName.trim();
+        if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasProvedGatewayCredentials()) {
+            String err = DevBridgeClient.refreshAndProve(ctx);
+            if (err != null) return new UploadResult(false, null, err);
+        }
+        try {
+            NativeHostBridge.UploadedGatewayFile up = NativeHostBridge.uploadContentStreamViaGateway(
+                ctx, uri, safeName, () -> NativeHostBridge.bridgeOnly() && DevBridgeClient.refreshAndProve(ctx) == null);
+            return new UploadResult(true, new ComposerModels.AttachmentItem(
+                up.path(), up.name(), up.kind(), up.size(), up.size() > ComposerModels.BIG_ATTACH_BYTES), "");
+        } catch (Exception e) {
+            return new UploadResult(false, null, e.getMessage() == null ? "上传失败" : e.getMessage());
+        }
+    }
+
+    public static LoginStartResult startLogin(Context ctx, String method) {
+        String norm = ("enterprise".equals(method) || "console".equals(method) || "business".equals(method))
+            ? "enterprise" : "personal";
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/login/start", Map.of("method", norm), 25000);
+        if (!res.ok()) return new LoginStartResult(false, false, "", norm, "", res.error());
+        try {
+            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(res.body()));
+            return new LoginStartResult(
+                MiniJson.bool(m, "ok", false), MiniJson.bool(m, "alreadyLoggedIn", false),
+                MiniJson.str(m, "url", ""), MiniJson.str(m, "method", norm),
+                MiniJson.str(m, "hint", ""), MiniJson.str(m, "message", ""));
+        } catch (Exception e) {
+            return new LoginStartResult(false, false, "", norm, "", "解析登录响应失败：" + e.getMessage());
+        }
+    }
+
     public static UploadResult requestPrivScreenshot(Context ctx, int delaySec, String shotToken) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("delay", Math.max(0, Math.min(30, delaySec)));
@@ -385,13 +403,23 @@ public final class NativeActionClient {
         body.put("offs", offs == null ? List.of() : offs);
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
             ctx, "/api/session/" + Uri.encode(sessionId) + "/delmsg", body, 15000);
-        if (res.ok()) {
-            return new SimpleResult(true, res.statusCode(), "", res.body());
+        return toSimpleWithMessage(res);
+    }
+
+    public static SimpleResult undoDelete(Context ctx, String sessionId, String undoToken) {
+        if (sessionId == null || sessionId.isEmpty() || undoToken == null || undoToken.isEmpty()) {
+            return new SimpleResult(false, 400, "参数为空", "");
         }
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/session/" + Uri.encode(sessionId) + "/undodel", Map.of("undo", undoToken), 15000);
+        return toSimpleWithMessage(res);
+    }
+
+    private static SimpleResult toSimpleWithMessage(DevBridgeClient.FetchResult res) {
+        if (res.ok()) return new SimpleResult(true, res.statusCode(), "", res.body());
         String msg = res.error() == null ? "" : res.error();
         try {
-            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(res.body()));
-            String serverMsg = MiniJson.str(m, "message", "");
+            String serverMsg = MiniJson.str(MiniJson.asObj(MiniJson.parse(res.body())), "message", "");
             if (!serverMsg.isEmpty()) msg = serverMsg;
         } catch (Exception ignored) { /* 非 JSON 错误体沿用原生 error */ }
         return new SimpleResult(false, res.statusCode(), msg.isEmpty() ? "操作失败" : msg, res.body());

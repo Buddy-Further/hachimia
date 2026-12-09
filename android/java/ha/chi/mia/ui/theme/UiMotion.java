@@ -18,15 +18,26 @@ import android.view.animation.PathInterpolator;
 public final class UiMotion {
     private static final int TAG_PULSE = 0x7F0A1901;
     private static final int TAG_DRAWER_GEN = 0x7F0A1902;
-    private static final Interpolator EASE_OUT_SNAP = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
-    private static final Interpolator EASE_IN_OUT = new DecelerateInterpolator();
-    private static final Interpolator EASE_IN_EXIT = new AccelerateInterpolator();
+    private static final class Interp {
+        static final Interpolator EASE_OUT_SNAP = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
+        static final Interpolator EASE_IN_OUT = new DecelerateInterpolator();
+        static final Interpolator EASE_IN_EXIT = new AccelerateInterpolator();
+    }
+
+    private static volatile boolean motionEnabled = true;
 
     private UiMotion() {}
 
+    public static void setEnabled(boolean enabled) {
+        motionEnabled = enabled;
+    }
+
     public static boolean enabled() {
+        if (!motionEnabled) return false;
         try {
             return ValueAnimator.areAnimatorsEnabled();
+        } catch (RuntimeException e) {
+            return "Stub!".equals(e.getMessage()) && motionEnabled;
         } catch (Throwable ignored) {
             return false;
         }
@@ -47,11 +58,11 @@ public final class UiMotion {
         if (!enabled()) { panel.setTranslationX(0f); if (scrim != null) scrim.setAlpha(1f); return; }
         if (scrim != null) {
             scrim.setAlpha(0f);
-            scrim.animate().alpha(1f).setDuration(180L).setInterpolator(EASE_IN_OUT).start();
+            scrim.animate().alpha(1f).setDuration(180L).setInterpolator(Interp.EASE_IN_OUT).start();
         }
         float w = panel.getWidth() > 0 ? panel.getWidth() : panel.getResources().getDisplayMetrics().density * 300f;
         panel.setTranslationX(rtl ? w : -w);
-        panel.animate().translationX(0f).setDuration(220L).setInterpolator(EASE_OUT_SNAP).start();
+        panel.animate().translationX(0f).setDuration(220L).setInterpolator(Interp.EASE_OUT_SNAP).start();
     }
 
     /** 浮层抽屉滑出（对齐 Web mo-slide-out）。 */
@@ -61,9 +72,9 @@ public final class UiMotion {
         panel.animate().setListener(null).cancel();
         if (scrim != null) scrim.animate().setListener(null).cancel();
         if (!enabled()) { panel.setTranslationX(0f); if (scrim != null) scrim.setAlpha(1f); if (onEnd != null) onEnd.run(); return; }
-        if (scrim != null) scrim.animate().alpha(0f).setDuration(160L).setInterpolator(EASE_IN_EXIT).start();
+        if (scrim != null) scrim.animate().alpha(0f).setDuration(160L).setInterpolator(Interp.EASE_IN_EXIT).start();
         float w = panel.getWidth() > 0 ? panel.getWidth() : panel.getResources().getDisplayMetrics().density * 300f;
-        panel.animate().translationX(rtl ? w : -w).setDuration(170L).setInterpolator(EASE_IN_EXIT)
+        panel.animate().translationX(rtl ? w : -w).setDuration(170L).setInterpolator(Interp.EASE_IN_EXIT)
             .setListener(new AnimatorListenerAdapter() {
                 private boolean cancelled;
                 @Override public void onAnimationCancel(Animator animation) { cancelled = true; }

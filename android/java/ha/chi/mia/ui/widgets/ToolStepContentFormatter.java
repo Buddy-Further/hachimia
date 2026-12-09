@@ -58,6 +58,7 @@ public final class ToolStepContentFormatter {
                     rv.lastOut = outStr;
                     rv.out.setText(outStr);
                 }
+                ToolOutputPathSpanHelper.clear(rv.out);
                 if (styleDirty || !entry.kind().equals(rv.kind)) {
                     rv.out.setTypeface(theme.uiTypeface);
                     rv.kind = entry.kind();
@@ -106,6 +107,7 @@ public final class ToolStepContentFormatter {
                 rv.lastOut = outStr;
                 rv.out.setText(formatToolOutput(outStr, theme));
             }
+            ToolOutputPathSpanHelper.attach(rv.out, outStr, rv.onLinkClick);
             if (styleDirty || !entry.kind().equals(rv.kind)) {
                 rv.out.setTypeface(theme.monoTypeface);
                 rv.kind = entry.kind();
@@ -137,23 +139,13 @@ public final class ToolStepContentFormatter {
             String t = line.trim();
             if (t.startsWith("Command exited with code 0")) {
                 sb.setSpan(new ForegroundColorSpan(theme.okColor), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            } else if (t.startsWith("Command exited with code ") || t.startsWith("Error:") || t.startsWith("error:")) {
+            } else if (t.startsWith("Command exited with code ")) {
                 sb.setSpan(new ForegroundColorSpan(theme.errColor), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else {
-                int i = lineStart;
-                while (i < lineEnd) {
-                    if (raw.charAt(i) == '/' && (i == lineStart || Character.isWhitespace(raw.charAt(i - 1)))) {
-                        int j = i + 1;
-                        while (j < lineEnd && !Character.isWhitespace(raw.charAt(j))) j++;
-                        if (j - i >= 4 && raw.indexOf('/', i + 1) > i && raw.indexOf('/', i + 1) < j) {
-                            sb.setSpan(new ForegroundColorSpan(theme.tokens.toolColor), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                            sb.setSpan(new UnderlineSpan(), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        }
-                        i = j;
-                    } else {
-                        i++;
-                    }
+                if (t.startsWith("Error:") || t.startsWith("error:")) {
+                    sb.setSpan(new ForegroundColorSpan(theme.errColor), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
+                ToolOutputPathSpanHelper.applySpans(sb, lineStart, lineEnd, raw, theme.tokens.toolColor);
             }
             lineStart = lineEnd + 1;
         }
@@ -170,6 +162,7 @@ public final class ToolStepContentFormatter {
             rv.lastOut = "";
             rv.out.setText("");
         }
+        ToolOutputPathSpanHelper.clear(rv.out);
     }
 
     private static void clearInput(ToolStepViewHelper.RowViews rv) {
@@ -355,25 +348,26 @@ public final class ToolStepContentFormatter {
         if (!"read".equals(cat) && !"edit".equals(cat)) return "";
         String candidate = entry.targetPath();
         if (candidate.isEmpty()) return "";
-        // 剥离末尾行号后缀 :10-20（零正则快速扫描）
+        String lineSuf = "";
         int colon = candidate.lastIndexOf(':');
         if (colon > 0 && ToolStepBatchHelper.isLineRangeSuffix(candidate, colon + 1)) {
+            lineSuf = ToolOutputPathSpanHelper.extractStartLineSuffix(candidate, colon);
             candidate = candidate.substring(0, colon);
         }
         if (candidate.isEmpty() || candidate.contains(" → ") || candidate.endsWith("…")) return "";
-        if (candidate.startsWith("/")) return candidate;
+        if (candidate.startsWith("/")) return candidate + lineSuf;
         if (candidate.startsWith("~/")) {
             String cleanCwd = trimTrailingSlashes(cwd);
             if (cleanCwd.endsWith("/workspace")) {
                 String home = cleanCwd.substring(0, cleanCwd.length() - "/workspace".length());
-                return home + "/" + candidate.substring(2);
+                return home + "/" + candidate.substring(2) + lineSuf;
             }
             return "";
         }
         if (!candidate.contains("/") && !candidate.contains(".")) return "";
         if (candidate.contains(" ")) return "";
         String cleanCwd = trimTrailingSlashes(cwd);
-        return cleanCwd.isEmpty() ? "" : (cleanCwd + "/" + candidate);
+        return cleanCwd.isEmpty() ? "" : (cleanCwd + "/" + candidate + lineSuf);
     }
 
     public static CharSequence formatStepHead(ToolEntry entry, NativeTheme theme, String cwd) {

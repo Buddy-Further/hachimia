@@ -13,6 +13,8 @@ import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 
+import ha.chi.mia.ui.theme.UiMotion;
+
 import java.util.List;
 
 /**
@@ -40,13 +42,250 @@ public final class NativeKeyboardHelper {
         return Math.max(0, imeBottom - Math.max(0, sysBottom));
     }
 
-    public static void attach(Activity act, View root) {
-        attach(act, root, null, null);
+    /** 纯 JVM 可测列表跟随抬升计算（兼容 8 参旧签名，默认 remainingBelowPx=0）。 */
+    public static int computeImeListLiftPx(
+        int startLift, int endLift, boolean stickingToBottom, int childCount,
+        boolean canScrollUp, int scrollOffsetPx, int lastBottomPx, int rvHeightPx
+    ) {
+        return computeImeListLiftPx(
+            startLift, endLift, stickingToBottom, childCount,
+            canScrollUp, scrollOffsetPx, 0, lastBottomPx, rvHeightPx
+        );
     }
 
-    public static void attach(Activity act, View root, InsetsListener listener) {
-        attach(act, root, listener, null);
+    /** 纯 JVM 可测列表跟随抬升计算：区分打开/关闭方向，收起时扣除 remainingBelowPx 避免 320dp 贴底容差内倒跳。 */
+    public static int computeImeListLiftPx(
+        int startLift, int endLift, boolean stickingToBottom, int childCount,
+        boolean canScrollUp, int scrollOffsetPx, int remainingBelowPx, int lastBottomPx, int rvHeightPx
+    ) {
+        int span = Math.abs(endLift - startLift);
+        if (span == 0 || !stickingToBottom || childCount <= 0) return 0;
+        if (endLift < startLift) {
+            if (!canScrollUp) return 0;
+            int gapAfterBelow = Math.max(0, span - Math.max(0, remainingBelowPx));
+            return Math.min(gapAfterBelow, Math.max(0, scrollOffsetPx));
+        }
+        if (canScrollUp) return span;
+        return Math.max(0, Math.min(span, lastBottomPx - (rvHeightPx - span)));
     }
+
+    /** 折叠屏底部留白场景下，按有效压缩跨度反推等效列表抬升量，避免在 onImeTranslation 二次缩小时失真。 */
+    public static int scaleListLiftForProtectedSpace(int startLift, int endLift, int protectedSpace, int effLift) {
+        if (effLift <= 0) return 0;
+        int effSpan = Math.abs(Math.max(0, endLift - protectedSpace) - Math.max(0, startLift - protectedSpace));
+        if (effSpan <= 0) return 0;
+        return Math.round(effLift * (Math.abs(endLift - startLift) / (float) effSpan));
+    }
+
+    /** 纯 JVM 可测 API 30+ 软键盘 120Hz 平移动画状态机（每帧零堆分配）。 */
+    public static final class ImeAnimController {
+        public static final long PRE_ANIM_SETTLE_DELAY_MS = 80L;
+
+        public interface Host {
+            int getPaddingBottom();
+            boolean isLaidOut();
+            boolean isMotionEnabled();
+            void applyPaddingBottom(int bottom);
+            void scheduleSettle(Runnable task, long delayMs);
+            void cancelSettle(Runnable task);
+            int computeListLiftPx(int startLift, int endLift);
+            void onImeTranslation(float composerTy, float listTy);
+        }
+
+        private final Host host;
+        private final boolean hasDelegate;
+        private final Runnable settleTask;
+
+        private boolean imeAnimating, opening, phaseConfigured, targetConfirmed, layoutAppliedInAnim, progressStarted, hasPreAnimTarget;
+        private int preAnimTargetLift, basePad, endLift, lastCurLift, interruptedCurLift, lastSysBottom;
+        private float listRatio, interruptedListRatio;
+        private Object activeAnim;
+
+        public ImeAnimController(Host host) { this(host, true); }
+
+        public ImeAnimController(Host host, boolean hasDelegate) {
+            this.host = host;
+            this.hasDelegate = hasDelegate;
+            this.settleTask = () -> {
+                if (!imeAnimating && hasPreAnimTarget) {
+                    hasPreAnimTarget = false;
+                    applyPad(preAnimTargetLift);
+                    if (hasDelegate) host.onImeTranslation(0f, 0f);
+                }
+            };
+        }
+
+        public boolean isImeAnimating() { return imeAnimating; }
+        public void cancelPendingSettle() { host.cancelSettle(settleTask); hasPreAnimTarget = false; }
+
+        public void onApplyInsets(int sysBottom, int lift) {
+            if (sysBottom >= 0) lastSysBottom = sysBottom;
+            if (!imeAnimating) {
+                int curPad = host.getPaddingBottom();
+                basePad = curPad;
+                if (!hasDelegate || lift == curPad || !host.isLaidOut() || !host.isMotionEnabled()) {
+                    host.cancelSettle(settleTask);
+                    hasPreAnimTarget = false;
+                    applyPad(lift);
+                    if (hasDelegate) host.onImeTranslation(0f, 0f);
+                    return;
+                }
+                preAnimTargetLift = lift;
+                hasPreAnimTarget = true;
+                host.scheduleSettle(settleTask, PRE_ANIM_SETTLE_DELAY_MS);
+                return;
+            }
+            host.cancelSettle(settleTask);
+            hasPreAnimTarget = false;
+            int pad = host.getPaddingBottom();
+            basePad = pad;
+            if (layoutAppliedInAnim && lift >= pad) {
+                endLift = lift;
+                opening = lift > pad;
+                targetConfirmed = true;
+                if (progressStarted) emitTranslation(lastCurLift);
+                return;
+            }
+            if ((phaseConfigured && (!targetConfirmed || endLift != lift))
+                || (!phaseConfigured && (lift != pad || interruptedListRatio > 0f))) {
+                configurePhase(lift, true);
+            }
+        }
+
+        public void onPrepare(Object animToken) { onPrepare(animToken, -1); }
+
+        public void onPrepare(Object animToken, int sysBottom) {
+            if (sysBottom >= 0) lastSysBottom = sysBottom;
+            if (!hasDelegate) return;
+            host.cancelSettle(settleTask);
+            boolean interrupted = imeAnimating && progressStarted;
+            interruptedListRatio = (interrupted && listRatio > 0f) ? listRatio : 0f;
+            interruptedCurLift = interrupted ? lastCurLift : 0;
+            activeAnim = animToken;
+            imeAnimating = true;
+            layoutAppliedInAnim = opening = phaseConfigured = targetConfirmed = progressStarted = false;
+            basePad = host.getPaddingBottom();
+            endLift = hasPreAnimTarget ? preAnimTargetLift : basePad;
+            lastCurLift = basePad;
+            listRatio = 0f;
+        }
+
+        public void onStart(Object animToken, int boundsLowerBottom, int boundsUpperBottom) {
+            onStart(animToken, boundsLowerBottom, boundsUpperBottom, -1);
+        }
+
+        public void onStart(Object animToken, int boundsLowerBottom, int boundsUpperBottom, int sysBottom) {
+            if (sysBottom >= 0) lastSysBottom = sysBottom;
+            if (!imeAnimating || !hasDelegate) return;
+            if (activeAnim != null && animToken != null && activeAnim != animToken) return;
+            if (phaseConfigured && targetConfirmed) {
+                hasPreAnimTarget = false;
+                return;
+            }
+            int pad = host.getPaddingBottom();
+            basePad = pad;
+            boolean hasBounds = boundsLowerBottom > 0 || boundsUpperBottom > 0;
+            int lowerLift = hasBounds ? computeImeLiftBottom(lastSysBottom, boundsLowerBottom) : 0;
+            int upperLift = hasBounds ? computeImeLiftBottom(lastSysBottom, boundsUpperBottom) : 0;
+            if (hasPreAnimTarget) {
+                int target = preAnimTargetLift;
+                hasPreAnimTarget = false;
+                if (!hasBounds || target == lowerLift || target == upperLift) {
+                    if (target != pad || interruptedListRatio > 0f) configurePhase(target, true);
+                    return;
+                }
+            }
+            if (!hasBounds) return;
+            int target = (Math.abs(upperLift - pad) >= Math.abs(pad - lowerLift)) ? upperLift : lowerLift;
+            if (target != pad) configurePhase(target, true);
+        }
+
+        public boolean onProgress(int sysBottom, int curLift, boolean hasImeAnimation) {
+            if (sysBottom >= 0) lastSysBottom = sysBottom;
+            if (!hasDelegate || !imeAnimating || !hasImeAnimation) {
+                if (!imeAnimating) {
+                    host.cancelSettle(settleTask);
+                    hasPreAnimTarget = false;
+                    applyPad(curLift);
+                }
+                return false;
+            }
+            progressStarted = true;
+            lastCurLift = curLift;
+            int pad = host.getPaddingBottom();
+            basePad = pad;
+            if (curLift < pad) {
+                int target = (targetConfirmed && endLift <= curLift) ? endLift : 0;
+                configurePhase(target, targetConfirmed && target == endLift);
+            } else if (!targetConfirmed) {
+                if (!phaseConfigured && curLift > pad) {
+                    if (interruptedListRatio > 0f && curLift <= interruptedCurLift) {
+                        listRatio = interruptedListRatio;
+                        opening = false;
+                        endLift = pad;
+                        phaseConfigured = true;
+                    } else {
+                        configurePhase(curLift, false);
+                    }
+                } else if (phaseConfigured && opening && !layoutAppliedInAnim && curLift > endLift) {
+                    configurePhase(curLift, false);
+                }
+            }
+            emitTranslation(curLift);
+            return true;
+        }
+
+        public void onEnd(Object animToken, int latestLift) {
+            if (activeAnim != null && animToken != null && activeAnim != animToken) return;
+            host.cancelSettle(settleTask);
+            int fallbackLift = hasPreAnimTarget ? preAnimTargetLift : endLift;
+            imeAnimating = opening = phaseConfigured = targetConfirmed = layoutAppliedInAnim = progressStarted = hasPreAnimTarget = false;
+            lastCurLift = interruptedCurLift = 0;
+            listRatio = interruptedListRatio = 0f;
+            activeAnim = null;
+            int finalLift = latestLift >= 0 ? latestLift : fallbackLift;
+            if (hasDelegate) host.onImeTranslation(0f, 0f);
+            applyPad(finalLift);
+        }
+
+        private void configurePhase(int targetLift, boolean confirmed) {
+            int pad = host.getPaddingBottom();
+            basePad = pad;
+            int span = Math.abs(targetLift - pad);
+            if (span == 0 && opening && progressStarted && listRatio > 0f) {
+                interruptedListRatio = listRatio;
+            }
+            endLift = targetLift;
+            opening = targetLift > pad;
+            targetConfirmed = confirmed;
+            if (span > 0) {
+                int listLift = host.computeListLiftPx(pad, targetLift);
+                listRatio = Math.max(0f, Math.min(1f, listLift / (float) span));
+                if (confirmed) interruptedListRatio = 0f;
+            } else {
+                listRatio = interruptedListRatio;
+            }
+            phaseConfigured = true;
+            if (targetLift < pad) {
+                applyPad(targetLift);
+                layoutAppliedInAnim = true;
+                float delta = progressStarted ? Math.max(0f, lastCurLift - targetLift) : span;
+                host.onImeTranslation(-delta, -delta * listRatio);
+            } else if (progressStarted) {
+                emitTranslation(lastCurLift);
+            }
+        }
+
+        private void applyPad(int bottom) { basePad = bottom; host.applyPaddingBottom(bottom); }
+
+        private void emitTranslation(int curLift) {
+            float delta = Math.max(0f, curLift - basePad);
+            host.onImeTranslation(-delta, -delta * listRatio);
+        }
+    }
+
+    public static void attach(Activity act, View root) { attach(act, root, null, null); }
+    public static void attach(Activity act, View root, InsetsListener listener) { attach(act, root, listener, null); }
 
     public static void attach(Activity act, View root, InsetsListener listener, ImeAnimationDelegate imeDelegate) {
         if (act == null || root == null) return;
@@ -56,9 +295,7 @@ public final class NativeKeyboardHelper {
         if (Build.VERSION.SDK_INT >= 30) {
             act.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
             attachApi30(act, root, listener, imeDelegate);
-        } else {
-            attachLegacy(root, listener);
-        }
+        } else attachLegacy(root, listener);
         root.requestApplyInsets();
     }
 
@@ -79,46 +316,44 @@ public final class NativeKeyboardHelper {
         if (Build.VERSION.SDK_INT < 30) return;
         act.getWindow().setDecorFitsSystemWindows(false);
 
-        final boolean[] imeAnimating = { false };
-        final boolean[] opening = { false };
-        final int[] startLift = { 0 };
-        final int[] endLift = { 0 };
-        final float[] listRatio = { 0f };
+        final ImeAnimController controller = new ImeAnimController(new ImeAnimController.Host() {
+            @Override public int getPaddingBottom() { return root.getPaddingBottom(); }
+            @Override public boolean isLaidOut() { return root.getHeight() > 0; }
+            @Override public boolean isMotionEnabled() { return UiMotion.enabled(); }
+            @Override public void applyPaddingBottom(int bottom) { applyPaddingIfChanged(root, 0, 0, 0, bottom); }
+            @Override public void scheduleSettle(Runnable task, long delayMs) { root.removeCallbacks(task); root.postDelayed(task, delayMs); }
+            @Override public void cancelSettle(Runnable task) { root.removeCallbacks(task); }
+            @Override public int computeListLiftPx(int startLift, int endLift) { return imeDelegate != null ? imeDelegate.computeListLiftPx(startLift, endLift) : 0; }
+            @Override public void onImeTranslation(float composerTy, float listTy) { if (imeDelegate != null) imeDelegate.onImeTranslation(composerTy, listTy); }
+        }, imeDelegate != null);
+
+        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(@NonNull View v) {}
+            @Override public void onViewDetachedFromWindow(@NonNull View v) { controller.cancelPendingSettle(); }
+        });
 
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             Insets sys = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             Insets ime = insets.getInsets(WindowInsets.Type.ime());
             int lift = computeImeLiftBottom(sys.bottom, ime.bottom);
             if (listener != null) listener.onSystemInsets(sys.left, sys.top, sys.right, sys.bottom);
-            if (imeDelegate == null || !imeAnimating[0]) {
-                applyPaddingIfChanged(v, 0, 0, 0, lift);
-                if (imeDelegate != null) imeDelegate.onImeTranslation(0f, 0f);
-            } else {
-                endLift[0] = lift;
-                opening[0] = lift > startLift[0];
-                int span = Math.abs(lift - startLift[0]);
-                if (opening[0]) {
-                    int listLift = imeDelegate.computeListLiftPx(startLift[0], lift);
-                    listRatio[0] = span > 0 ? Math.max(0f, Math.min(1f, listLift / (float) span)) : 0f;
-                } else {
-                    int listLift = imeDelegate.computeListLiftPx(lift, startLift[0]);
-                    listRatio[0] = span > 0 ? Math.max(0f, Math.min(1f, listLift / (float) span)) : 0f;
-                    applyPaddingIfChanged(v, 0, 0, 0, lift);
-                    imeDelegate.onImeTranslation(-span, -span * listRatio[0]);
-                }
-            }
+            controller.onApplyInsets(sys.bottom, lift);
             return WindowInsets.CONSUMED;
         });
 
         root.setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(
             WindowInsetsAnimation.Callback.DISPATCH_MODE_STOP) {
-            @Override
-            public void onPrepare(@NonNull WindowInsetsAnimation animation) {
+            @Override public void onPrepare(@NonNull WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) controller.onPrepare(animation, rootSysBottom(root));
+            }
+
+            @NonNull @Override public WindowInsetsAnimation.Bounds onStart(
+                @NonNull WindowInsetsAnimation animation, @NonNull WindowInsetsAnimation.Bounds bounds
+            ) {
                 if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
-                    imeAnimating[0] = true;
-                    startLift[0] = root.getPaddingBottom();
-                    endLift[0] = startLift[0];
+                    controller.onStart(animation, bounds.getLowerBound().bottom, bounds.getUpperBound().bottom, rootSysBottom(root));
                 }
+                return bounds;
             }
 
             @NonNull
@@ -128,21 +363,13 @@ public final class NativeKeyboardHelper {
                 @NonNull List<WindowInsetsAnimation> runningAnimations
             ) {
                 boolean hasIme = false;
-                for (int i = 0; i < runningAnimations.size(); i++) {
-                    if ((runningAnimations.get(i).getTypeMask() & WindowInsets.Type.ime()) != 0) {
-                        hasIme = true;
-                        break;
-                    }
+                for (int i = 0, n = runningAnimations.size(); i < n; i++) {
+                    if ((runningAnimations.get(i).getTypeMask() & WindowInsets.Type.ime()) != 0) { hasIme = true; break; }
                 }
                 Insets sys = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 Insets ime = insets.getInsets(WindowInsets.Type.ime());
                 int curLift = computeImeLiftBottom(sys.bottom, ime.bottom);
-                if (imeDelegate != null && imeAnimating[0] && hasIme) {
-                    float base = opening[0] ? startLift[0] : endLift[0];
-                    float delta = Math.max(0f, curLift - base);
-                    imeDelegate.onImeTranslation(-delta, -delta * listRatio[0]);
-                } else {
-                    applyPaddingIfChanged(root, 0, 0, 0, curLift);
+                if (!controller.onProgress(sys.bottom, curLift, hasIme) && !controller.isImeAnimating()) {
                     if (listener != null) listener.onSystemInsets(sys.left, sys.top, sys.right, sys.bottom);
                 }
                 return insets;
@@ -151,18 +378,23 @@ public final class NativeKeyboardHelper {
             @Override
             public void onEnd(@NonNull WindowInsetsAnimation animation) {
                 if ((animation.getTypeMask() & WindowInsets.Type.ime()) == 0) return;
-                imeAnimating[0] = false;
-                int finalLift = endLift[0];
+                int latestLift = -1;
                 WindowInsets latest = root.getRootWindowInsets();
                 if (latest != null) {
                     Insets sys = latest.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                     Insets ime = latest.getInsets(WindowInsets.Type.ime());
-                    finalLift = computeImeLiftBottom(sys.bottom, ime.bottom);
+                    latestLift = computeImeLiftBottom(sys.bottom, ime.bottom);
                 }
-                if (imeDelegate != null) imeDelegate.onImeTranslation(0f, 0f);
-                applyPaddingIfChanged(root, 0, 0, 0, finalLift);
+                controller.onEnd(animation, latestLift);
             }
         });
+    }
+
+    private static int rootSysBottom(View root) {
+        if (Build.VERSION.SDK_INT < 30 || root == null) return -1;
+        WindowInsets wi = root.getRootWindowInsets();
+        if (wi == null) return -1;
+        return wi.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()).bottom;
     }
 
     @SuppressWarnings("deprecation")

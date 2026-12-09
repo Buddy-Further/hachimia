@@ -69,9 +69,10 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
 
     private final ShellLayoutHelper.FoldState foldState = new ShellLayoutHelper.FoldState();
     private int insetL, insetT, insetR, insetB;
-    private int lastPadL = -1, lastPadR = -1;
+    private int lastPadL = -1, lastPadR = -1, userMsgActsHideMask, botMsgActsHideMask;
     private volatile boolean destroyed;
     private boolean inMeasure;
+    private Runnable cancelJumpHighlight;
 
     public NativeChatView(Activity act, Runnable onBackOrDrawer) {
         this(act, NativeTheme.defaultTheme(act), onBackOrDrawer);
@@ -145,6 +146,8 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     void setToolMenuAction(Runnable action) { chrome.setToolMenuAction(action); }
     void setFilesOpen(boolean open) { chrome.setFilesOpen(open); }
     void applyTopbarConfig(List<String> order, List<String> pin, List<String> off) { chrome.applyTopbarConfig(order, pin, off); }
+    void configureWelcome(Runnable onSetup, Consumer<String> onUrl) { chrome.configureWelcome(onSetup, onUrl); }
+    void refreshWelcomeAndNotices() { chrome.refreshWelcomeAndNotices(); }
     void setPageHeader(String pageId, String title, String sub, Runnable onClose) { chrome.setPageHeader(pageId, title, sub, onClose); }
     View topBarView() { return chrome.topBar(); }
     void setQuotaCallbacks(Runnable onRefreshQuota, Runnable onOpenUsage) {
@@ -172,13 +175,19 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     void setOverlayCovered(boolean covered) { chrome.setOverlayCovered(covered); }
 
     int computeImeListLiftPx(int startLift, int endLift) {
-        if (!layoutHelper.isStickingToBottom() || recyclerView.getChildCount() == 0) return 0;
-        int span = Math.abs(endLift - startLift);
-        if (recyclerView.canScrollVertically(-1)) return span;
-        View last = recyclerView.getChildAt(recyclerView.getChildCount() - 1);
-        int lastBottom = last.getBottom() + recyclerView.getPaddingBottom();
-        int targetH = recyclerView.getHeight() - Math.max(0, endLift - startLift);
-        return Math.max(0, Math.min(span, lastBottom - targetH));
+        int cc = recyclerView.getChildCount();
+        if (cc <= 0) return 0;
+        View first = recyclerView.getChildAt(0), last = recyclerView.getChildAt(cc - 1);
+        RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();
+        int firstPos = recyclerView.getChildAdapterPosition(first), lastPos = recyclerView.getChildAdapterPosition(last);
+        int scrollOff = (firstPos == 0 && lm != null)
+            ? Math.max(0, recyclerView.getPaddingTop() - lm.getDecoratedTop(first)) : recyclerView.computeVerticalScrollOffset();
+        int lastBot = (lm != null ? lm.getDecoratedBottom(last) : last.getBottom()) + recyclerView.getPaddingBottom();
+        int remainBelow = !recyclerView.canScrollVertically(1) ? 0
+            : (lastPos == adapter.getItemCount() - 1 ? Math.max(0, lastBot - recyclerView.getHeight())
+                : Math.max(0, recyclerView.computeVerticalScrollRange() - recyclerView.computeVerticalScrollExtent() - recyclerView.computeVerticalScrollOffset()));
+        return NativeKeyboardHelper.computeImeListLiftPx(startLift, endLift, layoutHelper.isStickingToBottom(),
+            cc, recyclerView.canScrollVertically(-1), scrollOff, remainBelow, lastBot, recyclerView.getHeight());
     }
 
     void setImeTranslationY(float overlayTy, float listTy) {
@@ -231,6 +240,10 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     }
 
     public void scrollToBlockPosition(int index) { layoutHelper.scrollToBlockPosition(index); }
+    public void scrollToBlockAndHighlight(int index) {
+        cancelJumpHighlight = NativeChatStreamHelper.scrollAndHighlightBlock(
+            recyclerView, adapter, theme, index, layoutHelper::scrollToBlockPosition, () -> destroyed, cancelJumpHighlight);
+    }
     public boolean scrollToPermId(String permId) { return layoutHelper.scrollToPermId(permId); }
 
     public ToolGroupBlock findToolGroup(String blockId) {
@@ -242,9 +255,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     }
 
     /** 局部刷新权限卡/工具组/书签按钮，绝不调用 notifyDataSetChanged（单遍 O(N) 按位派发）。 */
-    public void refreshInteractiveBlocks() {
-        refreshInteractiveBlocks(true);
-    }
+    public void refreshInteractiveBlocks() { refreshInteractiveBlocks(true); }
 
     public void refreshInteractiveBlocks(boolean includeCompletedToolGroups) {
         List<UiBlock> blocks = adapter.currentBlocks();
@@ -253,13 +264,10 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
             UiBlock b = blocks.get(i);
             if (b instanceof PermCardBlock || (includeCompletedToolGroups
                     && b instanceof ToolStepRowBlock step && !step.trailingAgentToolIds().isEmpty())) {
-                adapter.notifyBlockPositionUpdated(i);
-                touched = true;
-            } else if (b instanceof ToolGroupBlock tg) {
-                if (includeCompletedToolGroups || "running".equals(tg.status()) || "background".equals(tg.status())) {
-                    adapter.notifyBlockPositionUpdated(i);
-                    touched = true;
-                }
+                adapter.notifyBlockPositionUpdated(i); touched = true;
+            } else if (b instanceof ToolGroupBlock tg
+                    && (includeCompletedToolGroups || "running".equals(tg.status()) || "background".equals(tg.status()))) {
+                adapter.notifyBlockPositionUpdated(i); touched = true;
             }
         }
         if (touched) layoutHelper.postUpdateStickState();
@@ -271,6 +279,20 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
             if ("msg_footer".equals(blocks.get(i).blockType())) adapter.notifyBlockPositionUpdated(i);
         }
     }
+
+    public static int parseMsgActsHideMask(String rawJson, boolean isUser) {
+        return NativeChatStreamHelper.parseMsgActsMask(rawJson, isUser);
+    }
+
+    void applyMsgActs(Object val) {
+        int nu = NativeChatStreamHelper.parseMsgActsMask(val, true);
+        int nb = NativeChatStreamHelper.parseMsgActsMask(val, false);
+        if (nu == userMsgActsHideMask && nb == botMsgActsHideMask) return;
+        userMsgActsHideMask = nu; botMsgActsHideMask = nb;
+        refreshFootersForBookmarks();
+    }
+
+    void refreshExternalImages() { NativeChatStreamHelper.notifyExternalImages(adapter, null); }
 
     public void refreshBlockById(String blockId) {
         if (blockId != null && !blockId.isEmpty()) {
@@ -290,6 +312,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
 
     public void destroy() {
         destroyed = true;
+        if (cancelJumpHighlight != null) { cancelJumpHighlight.run(); cancelJumpHighlight = null; }
         NativeDetailDialogs.dismissQuotaPopover();
         layoutHelper.destroy();
         controller.destroy();
@@ -300,17 +323,12 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         return stickingToBottom && itemCount > 0 && oldH > 0 && newH >= 0 && newH < oldH;
     }
 
-    public void applySystemInsets(int l, int t, int r, int b) {
-        applySystemInsets(l, t, r, b, false);
-    }
+    public void applySystemInsets(int l, int t, int r, int b) { applySystemInsets(l, t, r, b, false); }
 
     void applySystemInsets(int l, int t, int r, int b, boolean fromMeasure) {
         int nl = Math.max(0, l), nt = Math.max(0, t), nr = Math.max(0, r), nb = Math.max(0, b);
         if (nl == insetL && nt == insetT && nr == insetR && nb == insetB) return;
-        insetL = nl;
-        insetT = nt;
-        insetR = nr;
-        insetB = nb;
+        insetL = nl; insetT = nt; insetR = nr; insetB = nb;
         if (fromMeasure || inMeasure || getWidth() <= 0) return;
         applyReadingInsetsForWidth(getWidth(), false);
     }
@@ -406,8 +424,12 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         layoutHelper.postUpdateStickState();
     }
 
-    @Override public void onLongPressMessage(String msgId) {
-        // 长按自由选字浮层已移除，后续重新设计交互
+    @Override public void onLongPressMessage(String msgId) { /* 长按自由选字浮层已移除，后续重新设计交互 */ }
+    @Override public int getMsgActsHideMask(boolean isUser) { return isUser ? userMsgActsHideMask : botMsgActsHideMask; }
+    @Override public void onAllowExternalImage(String url) {
+        if (url == null || url.isEmpty()) return;
+        imageLoader.allowExternalUrl(url);
+        NativeChatStreamHelper.notifyExternalImages(adapter, url);
     }
     @Override public boolean isToolGroupExpanded(String blockId) { return controller.isToolExpanded(blockId); }
     @Override public boolean isCodeExpanded(String blockId) { return foldState.isCodeExpanded(blockId); }

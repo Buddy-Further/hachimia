@@ -57,14 +57,19 @@ public final class TerminalGatewayClient {
     }
 
     public Session create(int cols, int rows) throws IOException {
-        return create(cols, rows, "");
+        return create(cols, rows, "", "");
     }
 
     public Session create(int cols, int rows, String cwd) throws IOException {
+        return create(cols, rows, cwd, "");
+    }
+
+    public Session create(int cols, int rows, String cwd, String login) throws IOException {
         Map<String, Object> body = new java.util.LinkedHashMap<>();
         body.put("cols", Math.min(500, Math.max(20, cols)));
         body.put("rows", Math.min(300, Math.max(5, rows)));
         if (cwd != null && cwd.startsWith("/")) body.put("cwd", cwd);
+        if (login != null && !login.trim().isEmpty()) body.put("login", login.trim());
         return session(json("POST", PREFIX + "new", body).get("term"));
     }
 

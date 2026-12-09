@@ -11,12 +11,13 @@ import android.widget.FrameLayout;
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.web.NativeWebSurfacePane;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /** Positions the native workspace panels; window geometry stays out of the content controllers. */
-final class WorkspaceColumns extends FrameLayout {
+public final class WorkspaceColumns extends FrameLayout {
     private static final int FILES_DEFAULT_DP = 340;
     private static final int FILES_MIN_DP = 280;
     private static final int FILES_MAX_DP = 680;
@@ -37,17 +38,14 @@ final class WorkspaceColumns extends FrameLayout {
         }
         void apply(View v, boolean covered) {
             v.setImportantForAccessibility(covered ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : accessibility);
-            if (covered) {
-                v.setFocusableInTouchMode(false);
-                v.setFocusable(NOT_FOCUSABLE);
-            } else if (inTouchMode) v.setFocusableInTouchMode(true);
+            if (covered) { v.setFocusableInTouchMode(false); v.setFocusable(NOT_FOCUSABLE); }
+            else if (inTouchMode) v.setFocusableInTouchMode(true);
             else v.setFocusable(focusable);
             if (v instanceof ViewGroup group) group.setDescendantFocusability(covered ? FOCUS_BLOCK_DESCENDANTS : descendants);
         }
     }
     private final FocusState chatFocus, drawerFocus, filesFocus, leftFocus, rightFocus;
-    private boolean terminalOpen, terminalModal;
-    private boolean chatOccluded;
+    private boolean terminalOpen, terminalModal, chatOccluded;
     private final WorkspaceSplitter leftSplitter, rightSplitter;
     interface PlacementListener { void onMeasure(WorkspaceGeometry.Plan plan, boolean geometryChanged); }
     private final PlacementListener placementChanged;
@@ -61,6 +59,7 @@ final class WorkspaceColumns extends FrameLayout {
     private WorkspaceGeometry.Plan plan;
     private int measuredW, measuredH, foldX, foldY, keyboardLift;
     private int drawerDp, filesDp, terminalDp, toolDp, dragDp;
+    private String foldPref = "1";
     private boolean foldsDirty = true, rtl, drawerOpen = true, destroyed, preferFiles;
     private Boolean showFiles;
     private boolean dragActive, draggingEnd;
@@ -83,6 +82,8 @@ final class WorkspaceColumns extends FrameLayout {
         terminalDp = Math.max(0, savedDp(prefs.get(KEY_TERMINAL_WIDTH), 0));
         toolDp = Math.max(0, savedDp(prefs.get(KEY_TOOL_WIDTH), 0));
         preferFiles = "1".equals(prefs.get(KEY_PREFER_FILES));
+        String spFold = NativeWebSurfacePane.readSurfacePref(act, "cc_lay_fold");
+        foldPref = (spFold != null && !spFold.isEmpty()) ? spFold : prefs.getOrDefault("cc_lay_fold", "1");
         addView(drawer);
         addView(chat);
         addView(files);
@@ -104,6 +105,7 @@ final class WorkspaceColumns extends FrameLayout {
         applyTheme(theme);
         fold = NativeHostBridge.attachFold(act, next -> {
             if (destroyed || folds.equals(next)) return;
+            if (next != null && !next.isEmpty()) NativeHostBridge.writeUiPref(act, "cc_lay_fold_seen", "1");
             cancelDrag();
             folds = next;
             foldsDirty = true;
@@ -300,10 +302,21 @@ final class WorkspaceColumns extends FrameLayout {
         dragActive = false;
     }
 
+    public static boolean isFoldLayoutEnabled(String foldPref) { return !"0".equals(foldPref); }
+    public static <T> List<T> effectiveFolds(List<T> rawFolds, String foldPref) {
+        return (!isFoldLayoutEnabled(foldPref) || rawFolds == null || rawFolds.isEmpty()) ? List.of() : rawFolds;
+    }
+    void setFoldPref(String pref) {
+        String next = (pref == null || pref.isEmpty()) ? "1" : pref;
+        if (next.equals(foldPref)) return;
+        foldPref = next; foldsDirty = true; cancelDrag(); requestLayout();
+    }
+
     private void updateFolds(int w, int h, boolean nextRtl) {
         // The parent uses bottom padding for IME, but fold bounds are in the full window.
+        List<Rect> activeFolds = effectiveFolds(folds, foldPref);
         int lift = getParent() instanceof View parent ? parent.getPaddingBottom() : 0;
-        if (folds.isEmpty()) { origin[0] = 0; origin[1] = 0; }
+        if (activeFolds.isEmpty()) { origin[0] = 0; origin[1] = 0; }
         else if (getParent() instanceof View parent) {
             // FrameLayout uses top/start with no child margins; derive the next origin, not our old frame.
             parent.getLocationInWindow(origin);
@@ -320,13 +333,13 @@ final class WorkspaceColumns extends FrameLayout {
         rtl = nextRtl;
         foldX = origin[0];
         foldY = origin[1];
-        if (folds.isEmpty()) {
+        if (activeFolds.isEmpty()) {
             verticalFolds = List.of();
             readingHeight = new WorkspaceGeometry.Span(0, h);
             return;
         }
         List<WorkspaceGeometry.Span> across = new ArrayList<>(), down = new ArrayList<>();
-        for (Rect rect : folds) {
+        for (Rect rect : activeFolds) {
             int gap = theme.dp(4);
             if (rect.height() >= rect.width() && rect.height() >= (h + lift) / 2) {
                 across.add(WorkspaceGeometry.crease(rect.left - foldX, rect.right - foldX, w, gap, rtl));
@@ -389,7 +402,7 @@ final class WorkspaceColumns extends FrameLayout {
     }
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-        if (!folds.isEmpty()) {
+        if (!effectiveFolds(folds, foldPref).isEmpty()) {
             getLocationInWindow(origin);
             if (origin[0] != foldX || origin[1] != foldY) {
                 foldsDirty = true;

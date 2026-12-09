@@ -155,6 +155,22 @@
       return tabs.get(id)();
     }, first);
   }
+  let pendingTarget = null;
+  function setTarget(section, path, line) {
+    if (typeof section !== 'string' || !tabs.has(section) || typeof path !== 'string' || !path.trim()) return;
+    pendingTarget = { section, path: path.trim(), line: Number.isFinite(Number(line)) ? Math.max(0, Math.trunc(Number(line))) : 0 };
+  }
+  function openTarget(section, path, line = 0) {
+    if (!tabs.has(section)) return;
+    setTarget(section, path, line);
+    if (opened) show(section, false);
+  }
+  function consumeTarget(section) {
+    if (!pendingTarget || pendingTarget.section !== section) return null;
+    const hit = pendingTarget; pendingTarget = null;
+    return hit;
+  }
+  window.CCAdminOpenTarget = openTarget;
   function receive(event) {
     let m;
     try { m = JSON.parse(event.data); } catch (_) { return; }
@@ -171,7 +187,10 @@
       document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
     } else if (m.type === 'init' && !opened && tabs.has(m.section)) {
       opened = true; config.workspace = m.workspace === true; config.composer = m.composer === true;
+      if (m.target && typeof m.target === 'object') setTarget(m.section, m.target.path, m.target.line);
       busy(false); show(m.section, true);
+    } else if (m.type === 'target' && opened && tabs.has(m.section)) {
+      openTarget(m.section, m.path, m.line);
     }
   }
   function bind(event) {
@@ -187,7 +206,7 @@
   }, { once: true });
   window.Admin = Object.freeze({ page, t, time, num, arr, config, api, post, toast, failure,
     el, controls, card, hint, fields, row, field, select, heading, empty, button, refresh, back, render,
-    guard(fn) { dirty = fn; }, register(id, fn) { tabs.set(id, fn); },
+    guard(fn) { dirty = fn; }, register(id, fn) { tabs.set(id, fn); }, consumeTarget,
     available() { if (config.workspace) return true; hint(page, t('Open a session with an active workspace to use this tool.', '打开一个有工作目录的会话后才能使用此工具。')); return false; }
   });
 })();

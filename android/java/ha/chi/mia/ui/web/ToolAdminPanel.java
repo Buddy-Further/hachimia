@@ -40,8 +40,10 @@ public final class ToolAdminPanel extends ToolPanel {
         "/admin-git.js", asset("admin-git.js", "text/javascript"),
         "/admin-usage.js", asset("admin-usage.js", "text/javascript"),
         "/admin-extras.js", asset("admin-extras.js", "text/javascript"));
-    private final Section section;
+    private Section section;
     private final String workspace;
+    private String targetPath;
+    private int targetLine;
     private final CCNativeAdmin composer;
     private final ToolAdminDialog dialog;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -57,12 +59,19 @@ public final class ToolAdminPanel extends ToolPanel {
 
     public ToolAdminPanel(Context context, NativeTheme theme, Section section, String workspace,
                           Consumer<String> insertComposer, Runnable onClose) {
+        this(context, theme, section, workspace, "", 0, insertComposer, onClose);
+    }
+
+    public ToolAdminPanel(Context context, NativeTheme theme, Section section, String workspace,
+                          String targetPath, int targetLine, Consumer<String> insertComposer, Runnable onClose) {
         super(context, theme, NativeTheme.t("工具管理"), onClose);
         this.section = section == null ? Section.PROJECTS : section;
         String pinned = "";
         try { pinned = AdminValues.workspace(workspace); }
         catch (IllegalArgumentException invalid) { /* Disable workspace-scoped tools instead of guessing a directory. */ }
         this.workspace = pinned;
+        this.targetPath = targetPath == null ? "" : targetPath.trim();
+        this.targetLine = Math.max(0, targetLine);
         composer = new CCNativeAdmin(insertComposer);
         dialog = new ToolAdminDialog(context);
         retry = action(NativeTheme.t("重试"), NativeTheme.t("重试"), this::open);
@@ -103,7 +112,13 @@ public final class ToolAdminPanel extends ToolPanel {
             ui.removeCallbacks(timeout);
             status("");
             sendTheme();
-            send(Map.of("type", "init", "section", section.name(), "workspace", !workspace.isEmpty(), "composer", composer.available()));
+            if (!targetPath.isEmpty()) {
+                send(Map.of("type", "init", "section", section.name(), "workspace", !workspace.isEmpty(),
+                    "composer", composer.available(), "target", Map.of("path", targetPath, "line", targetLine)));
+            } else {
+                send(Map.of("type", "init", "section", section.name(), "workspace", !workspace.isEmpty(),
+                    "composer", composer.available()));
+            }
             return;
         }
         Object idValue = m.get("id");
@@ -245,6 +260,18 @@ public final class ToolAdminPanel extends ToolPanel {
         stopPage();
         composer.close();
     }
+    public void openTarget(Section nextSection, String nextTarget, int nextLine) {
+        Section targetSection = nextSection == null ? section : nextSection;
+        String cleanTarget = nextTarget == null ? "" : nextTarget.trim();
+        int cleanLine = Math.max(0, nextLine);
+        this.section = targetSection;
+        this.targetPath = cleanTarget;
+        this.targetLine = cleanLine;
+        if (ready && page != null) {
+            send(Map.of("type", "target", "section", targetSection.name(), "path", cleanTarget, "line", cleanLine));
+        }
+    }
+
     private static ToolWebPane.BundledAsset asset(String name, String mime) {
         return new ToolWebPane.BundledAsset("native-admin/" + name, mime);
     }

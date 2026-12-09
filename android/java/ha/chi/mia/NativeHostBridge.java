@@ -10,14 +10,23 @@ import android.os.Bundle;
 import android.webkit.WebResourceResponse;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
 
 /**
  * 根包薄门面（护栏 1）：向 ha.chi.mia.ui.* 子包暴露最小、稳定的宿主能力，
@@ -48,8 +57,59 @@ public final class NativeHostBridge {
     private static final Object BRIDGE_PROOF_LOCK = new Object();
     private static volatile long bridgeCredGen = 0L;
     private static volatile long bridgeProvedGen = -1L;
+    private static final List<Runnable> BRIDGE_READY_LISTENERS = new CopyOnWriteArrayList<>();
+    private static volatile BridgeShellReceiver bridgeShellReceiver;
     public static final int MAX_GATEWAY_UPLOAD_BYTES = 32 << 20;
+    public static final long MAX_STREAM_UPLOAD_BYTES = 4L << 30;
     public static final int MAX_UPLOAD_RESPONSE_BYTES = 256 << 10;
+    private static final int STREAM_BUF_BYTES = 64 * 1024;
+
+    public record UploadedGatewayFile(String path, String name, String kind, long size) {}
+
+    public static final class GatewayHttpException extends IOException {
+        public final int statusCode;
+        public GatewayHttpException(int statusCode, String message) {
+            super(message);
+            this.statusCode = statusCode;
+        }
+    }
+
+    public interface BridgeShellReceiver {
+        void openSessionFromNotification(String sessionId);
+        void insertDraftText(String text);
+        void attachSharedPaths(List<String> paths);
+        default void attachSharedItems(List<UploadedGatewayFile> items) {
+            List<String> paths = new ArrayList<>(items == null ? 0 : items.size());
+            if (items != null) {
+                for (UploadedGatewayFile it : items) {
+                    if (it != null && it.path() != null && !it.path().isEmpty()) paths.add(it.path());
+                }
+            }
+            attachSharedPaths(paths);
+        }
+    }
+
+    public static void addBridgeReadyListener(Runnable listener) {
+        if (listener != null && !BRIDGE_READY_LISTENERS.contains(listener)) {
+            BRIDGE_READY_LISTENERS.add(listener);
+        }
+    }
+
+    public static void removeBridgeReadyListener(Runnable listener) {
+        if (listener != null) BRIDGE_READY_LISTENERS.remove(listener);
+    }
+
+    public static void registerBridgeShellReceiver(BridgeShellReceiver receiver) {
+        bridgeShellReceiver = receiver;
+    }
+
+    public static void unregisterBridgeShellReceiver(BridgeShellReceiver receiver) {
+        if (bridgeShellReceiver == receiver) bridgeShellReceiver = null;
+    }
+
+    public static BridgeShellReceiver bridgeShellReceiver() {
+        return bridgeShellReceiver;
+    }
 
     public static String gatewayHost() { return Env.host(); }
     public static int gatewayPort() { return Env.port(); }
@@ -96,11 +156,21 @@ public final class NativeHostBridge {
                 bridgeProvedGen = ok ? gen : -1L;
             }
         }
+        if (ok && AppConfig.BRIDGE_ONLY) {
+            for (Runnable r : BRIDGE_READY_LISTENERS) {
+                try { r.run(); }
+                catch (Throwable t) { android.util.Log.w("hachimia", "bridgeReady listener error", t); }
+            }
+        }
         return ok;
     }
 
     public static HttpURLConnection openGateway(String method, String path, byte[] body) throws IOException {
         return Env.gateway(method, path, body);
+    }
+
+    public static HttpURLConnection openGatewayWithBodySha(String method, String path, String bodySha256Hex) throws IOException {
+        return Env.gatewayWithBodySha(method, path, bodySha256Hex);
     }
 
     public static WebResourceResponse fetchStatic(String pathAndQuery) {
@@ -380,6 +450,208 @@ public final class NativeHostBridge {
 
     public static void guardServiceWorkers() {
         MainActivity.guardServiceWorkers();
+    }
+
+    /** 流式上传本地 File 到主力网关（两遍 SHA-256 + 固定长度直传，解除 32/36MB 内存上限）。 */
+    public static UploadedGatewayFile uploadFileStreamViaGateway(File file, String displayName) throws IOException {
+        return uploadFileStreamViaGateway(file, displayName, null);
+    }
+
+    public static UploadedGatewayFile uploadFileStreamViaGateway(File file, String displayName, BooleanSupplier refreshAuthOn401) throws IOException {
+        if (file == null || !file.isFile()) throw new IOException("empty file");
+        long declared = file.length();
+        if (declared > MAX_STREAM_UPLOAD_BYTES) throw new IOException(Tr.t("文件超过 4 GB，没收"));
+        String safeName = (displayName == null || displayName.trim().isEmpty()) ? file.getName() : displayName.trim();
+        MessageDigest md;
+        try { md = MessageDigest.getInstance("SHA-256"); }
+        catch (Exception e) { throw new IOException("SHA-256 unavailable", e); }
+        long total = 0;
+        byte[] buf = new byte[STREAM_BUF_BYTES];
+        try (InputStream in = new FileInputStream(file)) {
+            for (int n; (n = in.read(buf)) > 0; ) {
+                total += n;
+                if (total > MAX_STREAM_UPLOAD_BYTES) throw new IOException(Tr.t("文件超过 4 GB，没收"));
+                md.update(buf, 0, n);
+            }
+        }
+        String shaHex = hexBytes(md.digest());
+        return uploadPreparedFileWithRetry(file, safeName, shaHex, total, refreshAuthOn401);
+    }
+
+    /** 流式上传 Content Uri 到主力网关：Pass 1 边算 SHA-256 边落受限 cacheDir/upload_tmp/*.part，Pass 2 固定长度直传。 */
+    public static UploadedGatewayFile uploadContentStreamViaGateway(Context ctx, Uri uri, String displayName) throws IOException {
+        return uploadContentStreamViaGateway(ctx, uri, displayName, null);
+    }
+
+    public static UploadedGatewayFile uploadContentStreamViaGateway(
+        Context ctx, Uri uri, String displayName, BooleanSupplier refreshAuthOn401
+    ) throws IOException {
+        if (ctx == null || uri == null) throw new IOException("empty uri");
+        checkNotOwnPrivateUri(ctx, uri);
+        String safeName = (displayName == null || displayName.trim().isEmpty()) ? readContentDisplayName(ctx, uri) : displayName.trim();
+        File spoolDir = new File(ctx.getCacheDir(), "upload_tmp");
+        cleanStaleUploadParts(spoolDir);
+        if (!spoolDir.isDirectory() && !spoolDir.mkdirs()) {
+            throw new IOException(Tr.t("建不了暂存目录"));
+        }
+        long knownSize = queryContentSize(ctx, uri);
+        if (knownSize > MAX_STREAM_UPLOAD_BYTES) throw new IOException(Tr.t("文件超过 4 GB，没收"));
+        if (knownSize > 0 && spoolDir.getUsableSpace() < knownSize + (128L << 20)) {
+            throw new IOException(Tr.t("存储空间不够了"));
+        }
+        File part = new File(spoolDir, UUID.randomUUID().toString() + ".part");
+        MessageDigest md;
+        try { md = MessageDigest.getInstance("SHA-256"); }
+        catch (Exception e) { throw new IOException("SHA-256 unavailable", e); }
+        long total = 0;
+        long nextSpaceCheck = 64L << 20;
+        try {
+            try (InputStream in = ctx.getContentResolver().openInputStream(uri);
+                 OutputStream out = new FileOutputStream(part)) {
+                if (in == null) throw new IOException("无法读取所选文件");
+                byte[] buf = new byte[STREAM_BUF_BYTES];
+                for (int n; (n = in.read(buf)) > 0; ) {
+                    total += n;
+                    if (total > MAX_STREAM_UPLOAD_BYTES) throw new IOException(Tr.t("文件超过 4 GB，没收"));
+                    md.update(buf, 0, n);
+                    out.write(buf, 0, n);
+                    if (total >= nextSpaceCheck) {
+                        nextSpaceCheck = total + (64L << 20);
+                        if (spoolDir.getUsableSpace() < (128L << 20)) throw new IOException(Tr.t("存储空间不够了"));
+                    }
+                }
+            }
+            String shaHex = hexBytes(md.digest());
+            return uploadPreparedFileWithRetry(part, safeName, shaHex, total, refreshAuthOn401);
+        } finally {
+            if (part.exists() && !part.delete()) { /* 清理流式上传临时分片文件 */ }
+        }
+    }
+
+    private static UploadedGatewayFile uploadPreparedFileWithRetry(
+        File file, String displayName, String shaHex, long totalBytes, BooleanSupplier refreshAuthOn401
+    ) throws IOException {
+        try {
+            return uploadPreparedFileOnce(file, displayName, shaHex, totalBytes);
+        } catch (GatewayHttpException ghe) {
+            if ((ghe.statusCode == 401 || ghe.statusCode == 403) && refreshAuthOn401 != null && refreshAuthOn401.getAsBoolean()) {
+                return uploadPreparedFileOnce(file, displayName, shaHex, totalBytes);
+            }
+            throw ghe;
+        }
+    }
+
+    private static UploadedGatewayFile uploadPreparedFileOnce(
+        File file, String displayName, String shaHex, long totalBytes
+    ) throws IOException {
+        String encoded = Uri.encode(displayName);
+        HttpURLConnection conn = Env.gatewayWithBodySha("POST", "/api/upload?name=" + encoded, shaHex);
+        conn.setConnectTimeout(5000);
+        conn.setReadTimeout(120_000);
+        conn.setUseCaches(false);
+        conn.setDoOutput(true);
+        conn.setFixedLengthStreamingMode(totalBytes);
+        conn.setRequestProperty("Content-Type", "application/octet-stream");
+        try {
+            byte[] buf = new byte[STREAM_BUF_BYTES];
+            long sent = 0;
+            try (InputStream in = new FileInputStream(file); OutputStream out = conn.getOutputStream()) {
+                for (int n; (n = in.read(buf)) > 0; ) {
+                    long next = sent + n;
+                    if (next > totalBytes) throw new IOException("upload source changed during transfer");
+                    out.write(buf, 0, n);
+                    sent = next;
+                }
+            }
+            if (sent != totalBytes) throw new IOException("upload source truncated during transfer");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                String err = extractUploadError(conn.getErrorStream(), code);
+                throw new GatewayHttpException(code, err);
+            }
+            byte[] respBytes = readStreamBounded(conn.getInputStream(), MAX_UPLOAD_RESPONSE_BYTES, "上传回执超过大小上限");
+            org.json.JSONObject jo = new org.json.JSONObject(new String(respBytes, StandardCharsets.UTF_8));
+            String p = jo.optString("path", "");
+            if (p.isEmpty()) throw new IOException("网关未返回文件路径");
+            return new UploadedGatewayFile(p, jo.optString("name", displayName), jo.optString("kind", ""), jo.optLong("size", totalBytes));
+        } catch (org.json.JSONException e) {
+            throw new IOException("upload response parse failed", e);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static String extractUploadError(InputStream errStream, int code) {
+        if (errStream == null) return "HTTP " + code;
+        try {
+            byte[] b = readStreamBounded(errStream, 64 << 10, "error too large");
+            String body = new String(b, StandardCharsets.UTF_8);
+            org.json.JSONObject jo = new org.json.JSONObject(body);
+            String msg = jo.optString("message", "");
+            if (!msg.isEmpty()) return msg;
+            String err = jo.optString("error", "");
+            if (!err.isEmpty()) return err;
+        } catch (Exception ignored) { /* 非 JSON 错误体退回状态码 */ }
+        return "HTTP " + code;
+    }
+
+    private static void cleanStaleUploadParts(File spoolDir) {
+        if (spoolDir == null || !spoolDir.isDirectory()) return;
+        File[] files = spoolDir.listFiles();
+        if (files == null) return;
+        long cutoff = System.currentTimeMillis() - (2L * 3600L * 1000L);
+        for (File f : files) {
+            if (f != null && f.isFile() && f.getName().endsWith(".part") && f.lastModified() < cutoff) {
+                if (!f.delete()) { /* 忽略清理临时文件失败 */ }
+            }
+        }
+    }
+
+    private static long queryContentSize(Context ctx, Uri uri) {
+        if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getPath() != null) {
+            return new File(uri.getPath()).length();
+        }
+        try (android.database.Cursor c = ctx.getContentResolver().query(
+            uri, new String[] { android.provider.OpenableColumns.SIZE }, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
+        } catch (Exception ignored) { /* 部分 Provider 不支持 SIZE 列 */ }
+        return -1L;
+    }
+
+    public static void checkNotOwnPrivateUri(Context ctx, Uri uri) throws IOException {
+        if (ctx == null || uri == null) throw new IOException("empty uri");
+        String sc = uri.getScheme();
+        if ("content".equalsIgnoreCase(sc)) {
+            if (MainActivity.isOwnAuthority(uri.getAuthority(), uri.getHost(), ctx.getPackageName())
+                || MainActivity.isOwnAuthority(uri.getAuthority(), uri.getHost(), AppConfig.MAIN_PKG)) {
+                throw new IOException(Tr.t("不收本应用私有目录里的文件"));
+            }
+            return;
+        }
+        if ("file".equalsIgnoreCase(sc) && uri.getPath() != null) {
+            try (android.os.ParcelFileDescriptor pfd = android.os.ParcelFileDescriptor.open(
+                new File(uri.getPath()), android.os.ParcelFileDescriptor.MODE_READ_ONLY)) {
+                String real = android.system.Os.readlink("/proc/self/fd/" + pfd.getFd());
+                String q = java.util.regex.Pattern.quote(ctx.getPackageName());
+                String mq = java.util.regex.Pattern.quote(AppConfig.MAIN_PKG);
+                String pkgPat = "(?:" + q + "|" + mq + ")";
+                String dd = ctx.getApplicationInfo().dataDir;
+                if (real.matches("(/mnt/expand/[^/]+)?/data/(data|user(_de)?/\\d+)/" + pkgPat + "(/.*)?|/mnt/expand/[^/]+/(user|user_de)/\\d+/" + pkgPat + "(/.*)?")
+                    || (dd != null && (real.equals(dd) || real.startsWith(dd + "/")))) {
+                    throw new IOException(Tr.t("不收本应用私有目录里的文件"));
+                }
+            } catch (IOException ioe) {
+                throw ioe;
+            } catch (Exception e) {
+                throw new IOException(Tr.t("读不了这个文件"), e);
+            }
+        }
+    }
+
+    private static String hexBytes(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (byte x : b) sb.append(String.format(Locale.ROOT, "%02x", x & 0xff));
+        return sb.toString();
     }
 
     /** 桥接模式下不直写 0700 workspace，改经 POST /api/upload 上传到主力网关（文件与回执均做硬字节上限防护，B3-06） */

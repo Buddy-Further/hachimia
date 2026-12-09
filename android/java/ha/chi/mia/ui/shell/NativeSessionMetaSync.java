@@ -4,17 +4,22 @@ import android.app.Activity;
 import android.os.Handler;
 import android.widget.Toast;
 
+import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
+import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.NativeActionClient;
+import ha.chi.mia.ui.net.NativeDrawerClient;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.web.NativeWebSurfacePane;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
@@ -30,6 +35,7 @@ final class NativeSessionMetaSync {
         boolean isDestroyed();
         String currentSessionId();
         void applyGlobalPermissionMode(String mode);
+        default void onProjectMoved(String movedSid, String nextCwd) {}
     }
 
     private final Activity act;
@@ -53,31 +59,23 @@ final class NativeSessionMetaSync {
     private String serverModel = "";
     private String serverProvider = "";
     private String lastLoginBody = "";
+    private String qbWarnPref = "", qbWarnedPref = "";
+    private String draftProjectId = "", draftProjectName = "", draftProjectPath = "", defaultWorkspace = "";
+    private String activeSessionOverrideSid = "", activeSessionOverrideCwd = "";
+    private List<NativeDrawerClient.ProjectItem> cachedProjects = List.of();
     private int quotaRetryAttempt;
     private long lastQuotaFetchAtMs;
     private final Runnable quotaRetryTask;
     private final Runnable quotaDebounceTask;
 
     NativeSessionMetaSync(
-        Activity act,
-        Handler ui,
-        ExecutorService io,
-        NativeChatView chatView,
-        ComposerView composer,
-        Host host
+        Activity act, Handler ui, ExecutorService io,
+        NativeChatView chatView, ComposerView composer, Host host
     ) {
-        this.act = act;
-        this.ui = ui;
-        this.io = io;
-        this.chatView = chatView;
-        this.composer = composer;
-        this.host = host;
-        this.quotaRetryTask = () -> {
-            if (!this.host.isDestroyed()) fetchQuotaAsync(false, false);
-        };
-        this.quotaDebounceTask = () -> {
-            if (!this.host.isDestroyed()) fetchQuotaAsync(false, false);
-        };
+        this.act = act; this.ui = ui; this.io = io;
+        this.chatView = chatView; this.composer = composer; this.host = host;
+        this.quotaRetryTask = () -> { if (!this.host.isDestroyed()) fetchQuotaAsync(false, false); };
+        this.quotaDebounceTask = () -> { if (!this.host.isDestroyed()) fetchQuotaAsync(false, false); };
     }
 
     ComposerModels.SessionModelInfo modelInfo() { return modelInfo; }
@@ -133,7 +131,49 @@ final class NativeSessionMetaSync {
         } catch (Exception ignored) { /* 保留已有额度 */ }
     }
 
+    void setQbWarnPref(String v) { qbWarnPref = v == null ? "" : v; }
+    void setQbWarnedPref(String v) { qbWarnedPref = v == null ? "" : v; }
     void clearPendingNewPin() { pendingNewPin = null; }
+
+    void setDraftProject(String id, String path, String name) {
+        draftProjectId = id == null ? "" : id.trim();
+        draftProjectPath = path == null ? "" : path.trim();
+        draftProjectName = name == null ? "" : name.trim();
+        syncProjectPill();
+    }
+
+    void clearDraftProject() {
+        draftProjectId = ""; draftProjectName = ""; draftProjectPath = "";
+        syncProjectPill();
+    }
+
+    void setActiveSessionCwdOverride(String sid, String cwd) {
+        activeSessionOverrideSid = sid == null ? "" : sid;
+        activeSessionOverrideCwd = cwd == null ? "" : cwd;
+    }
+
+    void clearActiveSessionCwdOverride() {
+        activeSessionOverrideSid = "";
+        activeSessionOverrideCwd = "";
+    }
+
+    String effectiveSessionCwd(String sid) {
+        if (sid != null && !sid.isEmpty() && sid.equals(activeSessionOverrideSid)) return activeSessionOverrideCwd;
+        return chatView.controller().store().getState().cwd();
+    }
+
+    String applyMovedProject(String sid, String nextCwd) {
+        String safe = nextCwd == null ? "" : nextCwd;
+        setActiveSessionCwdOverride(sid, safe);
+        String compCwd = !safe.isEmpty() ? safe : defaultWorkspace;
+        if (!compCwd.isEmpty()) composer.setWorkspaceDir(compCwd);
+        syncProjectPill();
+        return compCwd;
+    }
+
+    String pendingProjectIdForSend(String ownerSid) {
+        return (ownerSid == null || ownerSid.isEmpty()) && !draftProjectId.isEmpty() ? draftProjectId : null;
+    }
 
     Map<String, Object> pendingNewPinForSend(String ownerSid) {
         if (ownerSid != null && !ownerSid.isEmpty()) return null;
@@ -273,6 +313,7 @@ final class NativeSessionMetaSync {
                 if (!fLogin.isEmpty() && !latestModel.equals(curModel)) reparseQuotaForCurrentModel();
                 composer.updateModelAndQuota(modelInfo, quotaBrief, applicableServerModel(modelInfo));
                 chatView.refreshContextBar();
+                evaluateQuotaWarnings();
                 if (!quotaBrief.hasData() && quotaRetryAttempt < QUOTA_RETRY_DELAYS_MS.length) {
                     long delayMs = QUOTA_RETRY_DELAYS_MS[quotaRetryAttempt++];
                     ui.removeCallbacks(quotaRetryTask);
@@ -347,15 +388,56 @@ final class NativeSessionMetaSync {
     }
 
     void onOpenUsageDetail() {
-        NativeDetailDialogs.showContextUsageDialog(
-            act,
-            chatView.currentTheme(),
-            chatView.controller().store().getState().contextUsage(),
-            quotaBrief
-        );
+        NativeDetailDialogs.showContextUsageDialog(act, chatView.currentTheme(), chatView.controller().store().getState().contextUsage(), quotaBrief);
+    }
+    private void toast(String msg) { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
+
+    private void evaluateQuotaWarnings() {
+        QuotaPopoverHelper.QuotaWarnResult res = QuotaPopoverHelper.evaluateQuotaWarnings(qbWarnPref, qbWarnedPref, quotaBrief);
+        if (!res.updatedWarnedJson().equals(qbWarnedPref)) {
+            qbWarnedPref = res.updatedWarnedJson();
+            NativeWebSurfacePane.writeSurfacePref(act, "cc.qbWarned", qbWarnedPref);
+        }
+        if (!res.message().isEmpty()) Toast.makeText(act, res.message(), Toast.LENGTH_LONG).show();
     }
 
-    private void toast(String msg) {
-        Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();
+    List<NativeDrawerClient.ProjectItem> cachedProjects() { return cachedProjects; }
+    String defaultWorkspace() { return defaultWorkspace; }
+    String draftProjectId() { return draftProjectId; }
+    String draftProjectPath() { return draftProjectPath; }
+
+    void applyProjectsSnapshot(List<NativeDrawerClient.ProjectItem> projects, String workspace) {
+        cachedProjects = projects == null ? List.of() : projects;
+        if (workspace != null && !workspace.isEmpty()) defaultWorkspace = workspace;
+        syncProjectPill();
+    }
+
+    void refreshProjectsAsync() {
+        if (host.isDestroyed() || io.isShutdown()) return;
+        io.execute(() -> {
+            NativeDrawerClient.ProjectsResult r = NativeDrawerClient.fetchProjects(act);
+            if (!r.ok()) return;
+            ui.post(() -> { if (!host.isDestroyed()) applyProjectsSnapshot(r.projects(), r.workspace()); });
+        });
+    }
+
+    void syncProjectPill() {
+        String sid = host.currentSessionId();
+        boolean hasP = !cachedProjects.isEmpty();
+        if (sid.isEmpty()) {
+            NativeDrawerClient.ProjectItem p = NativeBridgeEventsHelper.findProjectById(cachedProjects, draftProjectId);
+            String shown = !draftProjectName.isEmpty() ? draftProjectName
+                : (p != null ? p.name() : (draftProjectPath.isEmpty() ? "" : ComposerTextUtil.basename(draftProjectPath)));
+            composer.setBoundProject(shown, hasP);
+        } else {
+            NativeDrawerClient.ProjectItem matched = NativeBridgeEventsHelper.projectByCwd(
+                cachedProjects, effectiveSessionCwd(sid));
+            composer.setBoundProject(matched != null ? matched.name() : "", hasP);
+        }
+    }
+
+    void onProjectClick(boolean sessionRunning) {
+        if (!host.isDestroyed()) NativeBridgeEventsHelper.openProjectPicker(
+            act, ui, io, chatView, composer, this, host.currentSessionId(), sessionRunning, host::onProjectMoved);
     }
 }

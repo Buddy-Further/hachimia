@@ -3,6 +3,7 @@ package ha.chi.mia.ui.net;
 import android.content.Context;
 
 import ha.chi.mia.NativeHostBridge;
+import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.WorkspaceFiles;
 
@@ -10,15 +11,28 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URLEncoder;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 
 /** Signed GETs only, with independent byte caps even if the gateway ignores the requested Range. */
 public final class WorkspaceFileClient {
     private static final int JSON_BYTES = 5 * 1024 * 1024;
     private static final int ERROR_BYTES = 4096;
+    public static final long DEFAULT_ARCHIVE_TIMEOUT_MS = 60_000L;
+    private static final long ARCHIVE_POLL_MS = 400L;
     private final Context context;
+
+    public record Stat(String path, boolean dir, String kind, long size, boolean readonly) {}
+    public record ArchiveJob(String id, String state, String error, boolean wrongPassword, int pct, String dest) {
+        public boolean isRunning() { return "running".equals(state); }
+        public boolean isDone() { return "done".equals(state); }
+        public boolean isCancelled() { return "cancelled".equals(state) || "canceled".equals(state); }
+    }
 
     private record Sample(byte[] bytes, boolean partial) {
         String utf8() { return new String(bytes, StandardCharsets.UTF_8); }
@@ -56,10 +70,151 @@ public final class WorkspaceFileClient {
         return WorkspaceFiles.parseDiff(path, json(request));
     }
 
+    public Stat stat(String path) throws IOException {
+        if (path == null || path.trim().isEmpty()) throw new IOException("Path is empty");
+        String q = "/api/file/stat?path=" + URLEncoder.encode(path, StandardCharsets.UTF_8);
+        var obj = MiniJson.asObj(MiniJson.parse(json(q)));
+        String resolved = MiniJson.str(obj, "path", path);
+        boolean dir = MiniJson.bool(obj, "dir", false);
+        String kind = MiniJson.str(obj, "kind", "");
+        long size = MiniJson.numLong(obj, "size", 0L);
+        boolean readonly = MiniJson.bool(obj, "readonly", false);
+        return new Stat(resolved, dir, kind, size, readonly);
+    }
+
+    public ArchiveJob createZipArchive(List<String> items, String dest) throws IOException {
+        return awaitArchiveJob(startZipArchive(items, dest), DEFAULT_ARCHIVE_TIMEOUT_MS);
+    }
+
+    public ArchiveJob startZipArchive(List<String> items, String dest) throws IOException {
+        if (items == null || items.isEmpty() || dest == null || dest.trim().isEmpty()) {
+            throw new IOException("Invalid archive request");
+        }
+        String raw = postJson("/api/arc/create", Map.of("items", items, "dest", dest.trim(), "format", "zip"));
+        return parseArchiveJob(raw);
+    }
+
+    public ArchiveJob extractArchive(String path, String dest) throws IOException {
+        return awaitArchiveJob(startExtractArchive(path, dest), DEFAULT_ARCHIVE_TIMEOUT_MS);
+    }
+
+    public ArchiveJob startExtractArchive(String path, String dest) throws IOException {
+        if (path == null || path.trim().isEmpty() || dest == null || dest.trim().isEmpty()) {
+            throw new IOException("Invalid archive extract request");
+        }
+        String raw = postJson("/api/arc/extract", Map.of("path", path.trim(), "dest", dest.trim()));
+        return parseArchiveJob(raw);
+    }
+
+    public ArchiveJob getArchiveJob(String jobId) throws IOException {
+        if (jobId == null || jobId.trim().isEmpty()) throw new IOException("Missing archive job id");
+        String q = "/api/arc/job?id=" + URLEncoder.encode(jobId.trim(), StandardCharsets.UTF_8);
+        return parseArchiveJob(json(q));
+    }
+
+    public ArchiveJob awaitArchiveJob(String jobId, long timeoutMs) throws IOException {
+        if (jobId == null || jobId.trim().isEmpty()) throw new IOException("Missing archive job id");
+        return awaitArchiveJob(new ArchiveJob(jobId.trim(), "running", "", false, 0, ""), timeoutMs);
+    }
+
+    public ArchiveJob awaitArchiveJob(ArchiveJob initial, long timeoutMs) throws IOException {
+        ArchiveJob cur = initial;
+        if (cur == null) throw new IOException("Missing archive job");
+        if (!cur.isRunning()) return verifyTerminalArchiveJob(cur);
+        if (cur.id().isEmpty()) throw new IOException("Missing archive job id");
+        long deadline = System.nanoTime() + Math.max(1000L, timeoutMs) * 1_000_000L;
+        while (true) {
+            checkInterrupted();
+            long remainMs = (deadline - System.nanoTime()) / 1_000_000L;
+            if (remainMs <= 0L) throw new IOException(NativeHostBridge.t("超时"));
+            try {
+                Thread.sleep(Math.min(ARCHIVE_POLL_MS, remainMs));
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException("Archive job cancelled");
+            }
+            cur = getArchiveJob(cur.id());
+            if (!cur.isRunning()) return verifyTerminalArchiveJob(cur);
+        }
+    }
+
+    public static ArchiveJob parseArchiveJob(String rawJson) throws IOException {
+        try {
+            var obj = MiniJson.asObj(MiniJson.parse(rawJson));
+            String id = MiniJson.str(obj, "id", "").trim();
+            String state = MiniJson.str(obj, "state", "").trim();
+            String error = MiniJson.str(obj, "error", "").trim();
+            boolean wrongPw = MiniJson.bool(obj, "wrongPassword", false);
+            int pct = (int) MiniJson.numLong(obj, "pct", 0L);
+            String dest = MiniJson.str(obj, "dest", "").trim();
+            return new ArchiveJob(id, state, error, wrongPw, pct, dest);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Invalid archive job response", e);
+        }
+    }
+
+    public static ArchiveJob verifyTerminalArchiveJob(ArchiveJob job) throws IOException {
+        if (job == null) throw new IOException("Missing archive job");
+        if (job.isDone()) return job;
+        if (job.isCancelled()) throw new IOException(NativeHostBridge.t("已取消"));
+        String err = job.error();
+        if (job.wrongPassword() && err.isEmpty()) err = NativeHostBridge.t("输入解压密码");
+        if (err.isEmpty()) err = NativeHostBridge.t("操作失败");
+        throw new IOException(err);
+    }
+
     public void createFile(String path) throws IOException { postMutation(WorkspaceFiles.newFileRequest(path)); }
     public void mkdir(String path) throws IOException { postMutation(WorkspaceFiles.mkdirRequest(path)); }
     public void rename(String from, String newName) throws IOException { postMutation(WorkspaceFiles.renameRequest(from, newName)); }
     public void delete(String path) throws IOException { postMutation(WorkspaceFiles.deleteRequest(path)); }
+
+    private String postJson(String path, Map<String, Object> payload) throws IOException {
+        byte[] body = JsonWriter.stringify(payload).getBytes(StandardCharsets.UTF_8);
+        boolean bridge = NativeHostBridge.bridgeOnly();
+        boolean renewed = false;
+        if (bridge && !NativeHostBridge.hasGatewayCredentials()) {
+            refresh();
+            renewed = true;
+        }
+        if (!NativeHostBridge.proveGateway(true)) {
+            if (bridge && !renewed) {
+                refresh();
+                renewed = true;
+            }
+            if (!NativeHostBridge.proveGateway(true)) throw new IOException(NativeHostBridge.t("网关未就绪"));
+        }
+        Reply reply = sendPostJson(path, body);
+        if (bridge && !renewed && (reply.status() == 401 || reply.status() == 403)) {
+            refresh();
+            reply = sendPostJson(path, body);
+        }
+        if (reply.status() < 200 || reply.status() >= 300) throw new IOException(message(reply));
+        if (reply.sample().partial()) throw new IOException(NativeHostBridge.t("响应太大，无法预览"));
+        return reply.sample().utf8();
+    }
+
+    private static Reply sendPostJson(String path, byte[] body) throws IOException {
+        checkInterrupted();
+        HttpURLConnection conn = NativeHostBridge.openGateway("POST", path, body);
+        try {
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(20000);
+            conn.setUseCaches(false);
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(body.length);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(body);
+            }
+            int status = conn.getResponseCode();
+            boolean ok = status >= 200 && status < 300;
+            try (InputStream stream = ok ? conn.getInputStream() : conn.getErrorStream()) {
+                return new Reply(status, readCapped(stream, ok ? JSON_BYTES : ERROR_BYTES));
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
 
     private void postMutation(String path) throws IOException {
         if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasGatewayCredentials()) refresh();

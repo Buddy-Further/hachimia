@@ -1,6 +1,9 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Handler;
 
 import ha.chi.mia.ui.composer.ComposerView;
@@ -10,18 +13,25 @@ import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeDrawerClient;
+import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 响应输入栏发送、斜杠命令、附件与文件补全、权限模式与模型目录选择路由（抽离自 NativeWorkspaceController）。
  */
 final class NativeWorkspaceComposerRouter {
+    private static final Pattern LOGIN_CMD_RE = Pattern.compile("^/login(?:\\s+(.*))?$", Pattern.CASE_INSENSITIVE);
+
     interface Host {
         String currentSessionId();
         boolean isDestroyed();
@@ -31,6 +41,7 @@ final class NativeWorkspaceComposerRouter {
         void tryAdoptFromSnapshot();
         void syncStripsAndDrawer();
         void toast(String msg);
+        default void onOpenLoginTerminal(String method) {}
     }
 
     private final Activity act;
@@ -60,6 +71,19 @@ final class NativeWorkspaceComposerRouter {
             composer.draftStore().dropLost(host.currentSessionId(), idem);
             host.onSwitchToNewChat(); host.toast("已开启新对话"); return;
         }
+        Matcher loginMatch = LOGIN_CMD_RE.matcher(typed);
+        if (loginMatch.matches()) {
+            String sid = host.currentSessionId();
+            composer.draftStore().dropLost(sid, idem);
+            if (atts != null) {
+                for (ComposerModels.AttachmentItem a : atts) composer.addAttachment(sid, a);
+            }
+            String arg = loginMatch.group(1) == null ? "" : loginMatch.group(1).trim().toLowerCase(Locale.ROOT);
+            String loginMethod = ("enterprise".equals(arg) || "console".equals(arg) || "business".equals(arg))
+                ? "enterprise" : "personal";
+            handleLocalLogin(loginMethod);
+            return;
+        }
         if (typed.startsWith("/rename ")) {
             String sid = host.currentSessionId(), nextTitle = typed.substring(8).trim();
             composer.draftStore().dropLost(sid, idem);
@@ -78,11 +102,12 @@ final class NativeWorkspaceComposerRouter {
         final String cid = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         final String follow = ownerSid.isEmpty() ? chatView.controller().trackedRunId() : "";
         final Map<String, Object> pinSnap = metaSync.pendingNewPinForSend(ownerSid);
+        final String projectId = metaSync.pendingProjectIdForSend(ownerSid);
         if (ownerSid.isEmpty()) chatView.controller().beginPendingNewSend();
 
         io.execute(() -> {
             NativeActionClient.SendResult res = NativeActionClient.sendChat(
-                act, fullMsg, idem, ownerSid, follow, pinSnap, cid, mode);
+                act, fullMsg, idem, ownerSid, follow, pinSnap, cid, mode, projectId);
             ui.post(() -> {
                 if (host.isDestroyed()) return;
                 boolean sameGen = chatView.controller().store().getState().viewGen() == sendGen;
@@ -177,5 +202,51 @@ final class NativeWorkspaceComposerRouter {
             ComposerCodec.FilesPage page = NativeActionClient.listFiles(act, dir, query);
             ui.post(() -> { if (!host.isDestroyed() && onLoaded != null) onLoaded.accept(page); });
         });
+    }
+
+    private void handleLocalLogin(String method) {
+        if (host.isDestroyed() || io.isShutdown()) return;
+        host.toast(NativeTheme.t("正在核对登录状态…"));
+        io.execute(() -> {
+            NativeActionClient.LoginStartResult r = NativeActionClient.startLogin(act, method);
+            ui.post(() -> showLoginResult(method, r));
+        });
+    }
+
+    private void showLoginResult(String method, NativeActionClient.LoginStartResult r) {
+        if (host.isDestroyed() || act.isFinishing() || act.isDestroyed()) return;
+        if (r == null || !r.ok()) {
+            String err = r != null && !r.message().isEmpty() ? r.message() : NativeTheme.t("启动登录失败");
+            host.toast(err);
+            return;
+        }
+        if (r.alreadyLoggedIn()) {
+            host.toast(NativeTheme.t("Google 账户已登录"));
+            return;
+        }
+        String url = r.url();
+        if (!url.isEmpty() && (url.startsWith("https://") || url.startsWith("http://"))) {
+            try {
+                act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (RuntimeException ignored) { /* 无可用系统浏览器时仍展示弹窗指引 */ }
+        }
+        StringBuilder msg = new StringBuilder();
+        if (!r.hint().isEmpty()) msg.append(r.hint()).append("\n\n");
+        if (!url.isEmpty()) {
+            msg.append(NativeTheme.t("在浏览器打开下面的地址完成 Google 授权，拿到授权码后到 设置 → 接口 粘贴提交："))
+                .append("\n\n").append(url).append("\n\n");
+        } else if (!r.message().isEmpty()) {
+            msg.append(r.message()).append("\n\n");
+        }
+        msg.append(NativeTheme.t("也可以在应用内终端运行 SSH_CONNECTION=1 agy 完成登录。"));
+        AlertDialog.Builder b = ThemeDialogHelper.alertBuilder(act, chatView.currentTheme())
+            .setTitle(NativeTheme.t("Google Antigravity 订阅登录"))
+            .setMessage(msg.toString())
+            .setNegativeButton(NativeTheme.t("关闭"), null)
+            .setPositiveButton(NativeTheme.t("终端"), (d, w) -> host.onOpenLoginTerminal(method));
+        if (!url.isEmpty()) {
+            b.setNeutralButton(NativeTheme.t("复制"), (d, w) -> chatView.onCopyText(url, "URL"));
+        }
+        ThemeDialogHelper.showZeroAnim(b.create(), null);
     }
 }

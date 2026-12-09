@@ -41,7 +41,7 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
     private TerminalCanvas canvas;
     private AlertDialog confirm;
     private boolean visible, destroyed, busy, initialized, disposedOnHide, refreshOnReturn;
-    private String selected = "", pendingCwd = "";
+    private String selected = "", pendingCwd = "", pendingLogin = "";
     private long lastInputWarning, visibilityGeneration;
 
     public TerminalPane(Context context, NativeTheme theme, Runnable onVisibilityChanged) {
@@ -58,15 +58,25 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
         updateControls();
     }
 
+    public static int clampFontSize(int size) { return TerminalCanvas.clampFontSize(size); }
+    public static int parseFontSize(String raw) { return TerminalCanvas.parseFontSize(raw); }
+
     public boolean isOpen() { return visible; }
     public void focusHeader() { if (!hasFocus()) chrome.requestBarFocus(); }
 
-    public void show(boolean modal) { show(modal, ""); }
+    public void show(boolean modal) { show(modal, "", ""); }
 
-    public void show(boolean modal, String cwd) {
+    public void show(boolean modal, String cwd) { show(modal, cwd, ""); }
+
+    public void show(boolean modal, String cwd, String login) {
         if (destroyed) return;
         if (cwd != null && cwd.startsWith("/")) pendingCwd = cwd;
-        if (visible) { if (!pendingCwd.isEmpty() && inForeground() && readyNow() && !busy) create(); return; }
+        String safeLogin = login == null ? "" : login.trim();
+        if (!safeLogin.isEmpty()) pendingLogin = safeLogin;
+        if (visible) {
+            if ((!pendingCwd.isEmpty() || !pendingLogin.isEmpty()) && inForeground() && readyNow() && !busy) create();
+            return;
+        }
         visible = true;
         setVisibility(VISIBLE);
         onVisibilityChanged.run();
@@ -182,7 +192,7 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
                 if (generation != visibilityGeneration) { refresh(allowCreate); return; }
                 boolean hasLive = sessions.values().stream().anyMatch(Session::alive);
                 if (!result.available() && sessions.isEmpty()) showProblem("网关没有可用的终端程序");
-                else if (!pendingCwd.isEmpty() || (!hasLive && allowCreate && !initialized)) create();
+                else if (!pendingCwd.isEmpty() || !pendingLogin.isEmpty() || (!hasLive && allowCreate && !initialized)) create();
                 else { initialized = true; showSelection(); }
             });
         }, "终端连接失败");
@@ -223,11 +233,12 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
             return;
         }
         initialized = true;
-        String cwd = pendingCwd;
+        String cwd = pendingCwd, login = pendingLogin;
         pendingCwd = "";
+        pendingLogin = "";
         beginWork();
         submit(() -> {
-            Session created = gateway.create(80, 24, cwd);
+            Session created = gateway.create(80, 24, cwd, login);
             ui.post(() -> {
                 if (destroyed) return;
                 busy = false;

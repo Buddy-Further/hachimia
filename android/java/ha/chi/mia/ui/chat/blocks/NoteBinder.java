@@ -1,7 +1,9 @@
 package ha.chi.mia.ui.chat.blocks;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -35,8 +37,10 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
         boolean isInlineRunNote;
         boolean isCompactStrip;
         boolean initialized;
+        boolean clickable;
         BlockHostCallbacks callbacks;
         String msgId = "";
+        String rawUrl = "";
         String lastText = "";
     }
 
@@ -60,6 +64,14 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
         if (block == null || isUserFileNote(block) || "error".equals(block.kind())) return false;
         if ("incomplete".equals(block.kind())) return true;
         return !block.msgId().isEmpty() && !block.msgId().equals(block.blockId());
+    }
+
+    /** 纯 JVM 可测用户文件胶囊原始路径/URL 提取（仅识别绝对路径或 file://，非路径返回空）。 */
+    public static String extractUserFileUrl(NoteBlock block) {
+        if (!isUserFileNote(block)) return "";
+        String cand = block.text().substring(2).trim();
+        if (cand.startsWith("/") || cand.regionMatches(true, 0, "file://", 0, 7)) return cand;
+        return "";
     }
 
     /** 纯 JVM 可测用户文件胶囊标题：剥离 "📎 " 与绝对路径，仅保留文件名。 */
@@ -117,6 +129,9 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
         boolean isErr = !isUserFile && "error".equals(block.kind());
         boolean isInlineRunNote = isInlineRunNote(block);
         boolean isCompactStrip = isInlineRunNote && "compact".equals(block.kind());
+        String nextRawUrl = extractUserFileUrl(block);
+        boolean clickable = !nextRawUrl.isEmpty();
+        state.rawUrl = nextRawUrl;
 
         if (!state.initialized || state.theme != theme || state.isErr != isErr
             || state.isUserFile != isUserFile || state.isInlineRunNote != isInlineRunNote
@@ -196,8 +211,16 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
             state.isInlineRunNote = isInlineRunNote;
             state.isCompactStrip = isCompactStrip;
         }
+        boolean themeChanged = state.theme != theme;
         state.theme = theme;
         state.initialized = true;
+        if (state.clickable != clickable || (clickable && themeChanged)) {
+            state.clickable = clickable;
+            pill.setClickable(clickable);
+            pill.setFocusable(clickable);
+            pill.setBackground(clickable ? new RippleDrawable(
+                ColorStateList.valueOf((theme.fg & 0x00FFFFFF) | 0x22000000), state.bg, null) : state.bg);
+        }
         String nextText = isUserFile ? formatUserFilePillLabel(block.text()) : block.text();
         if (!nextText.equals(state.lastText)) {
             state.lastText = nextText;
@@ -216,6 +239,11 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
         if (tag instanceof StyleState s) return s;
         StyleState s = new StyleState();
         pill.setBackground(s.bg);
+        pill.setClickable(false);
+        pill.setFocusable(false);
+        pill.setOnClickListener(v -> {
+            if (s.callbacks != null && !s.rawUrl.isEmpty()) s.callbacks.onLinkClick(s.rawUrl);
+        });
         pill.setOnLongClickListener(v -> {
             if (s.callbacks != null) s.callbacks.onLongPressMessage(s.msgId);
             return true;

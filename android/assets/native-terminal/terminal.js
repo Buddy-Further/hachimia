@@ -8,8 +8,30 @@
   const tvCopy = document.getElementById('tv-copy');
   const tvClose = document.getElementById('tv-close');
   const tvPre = document.getElementById('tv-pre');
+  const FONT_KEY = 'cc.termFontSize';
+  const MIN_FONT_SIZE = 8;
+  const MAX_FONT_SIZE = 28;
+  const DEFAULT_FONT_SIZE = 13;
+  function clampFontSize(raw) {
+    if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
+    if (typeof raw === 'string' && !raw.trim()) return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return null;
+    return Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, Math.round(n)));
+  }
+  function readFontSize() {
+    try {
+      const n = clampFontSize(globalThis.localStorage?.getItem(FONT_KEY));
+      if (n !== null) return n;
+    } catch { /* localStorage 不可用时回退默认字号 */ }
+    return DEFAULT_FONT_SIZE;
+  }
+  function saveFontSize(n) {
+    try { globalThis.localStorage?.setItem(FONT_KEY, String(n)); }
+    catch { /* localStorage 不可用时忽略 */ }
+  }
   const state = {
-    port: null, current: null, surfaces: new Map(), fontSize: 13,
+    port: null, current: null, surfaces: new Map(), fontSize: readFontSize(),
     ctrl: false, alt: false, tvCut: false,
     text: {}, theme: {}, fitTimer: 0,
   };
@@ -28,11 +50,15 @@
     detach();
     if (typeof id !== 'string' || !/^[0-9a-z]{1,40}$/.test(id) || !Number.isSafeInteger(generation)) return;
     const surface = surfaceFor(id);
+    if (surface.xt.options.fontSize !== state.fontSize) surface.xt.options.fontSize = state.fontSize;
     surface.node.hidden = false;
     keys.hidden = false;
     state.current = { surface, generation, writable: alive && writable === true, sentSize: '', fitted: false,
       connected: false, frame: null };
     setWritable(state.current.writable);
+    if (typeof surface.fit?.fit === 'function' && screen.clientWidth && screen.clientHeight) {
+      try { surface.fit.fit(); } catch { /* 视图未完成布局时由 scheduleFit 补齐 */ }
+    }
     scheduleFit();
     if (state.current.writable) {
       requestAnimationFrame(() => { if (state.current?.surface === surface) surface.xt.focus(); });
@@ -365,15 +391,32 @@
     return text;
   }
 
+  function applyFontSize(rawSize, notifyHost) {
+    const next = clampFontSize(rawSize);
+    if (next === null) return;
+    const changed = next !== state.fontSize;
+    state.fontSize = next;
+    if (notifyHost) {
+      saveFontSize(next);
+      if (changed) post('fontSize', { size: next });
+    }
+    if (!changed) return;
+    for (const surface of state.surfaces.values()) {
+      if (surface.xt.options.fontSize !== next) surface.xt.options.fontSize = next;
+      if (typeof surface.fit?.fit === 'function' && screen.clientWidth && screen.clientHeight) {
+        try { surface.fit.fit(); } catch { /* 视图未完成布局时由 scheduleFit 补齐 */ }
+      }
+    }
+    scheduleFit();
+  }
+
   function press(key) {
     const binding = state.current;
     if (!binding || !current(binding)) return;
     const { xt } = binding.surface;
     if (key === 'ctrl' || key === 'alt') { state[key] = !state[key]; syncModifiers(); return; }
     if (key === 'smaller' || key === 'larger') {
-      state.fontSize = Math.max(8, Math.min(28, state.fontSize + (key === 'larger' ? 1 : -1)));
-      for (const surface of state.surfaces.values()) surface.xt.options.fontSize = state.fontSize;
-      scheduleFit();
+      applyFontSize(state.fontSize + (key === 'larger' ? 1 : -1), true);
       return;
     }
     if (key === 'paste') { post('paste'); xt.focus(); return; }
@@ -446,6 +489,7 @@
     tvClose.textContent = message.close || '';
     const pasteBtn = controlButtons.get('paste');
     if (pasteBtn) pasteBtn.setAttribute('aria-label', message.paste || '');
+    if (message.fontSize !== undefined) applyFontSize(message.fontSize, false);
   }
 
   function message(event) {
@@ -454,6 +498,7 @@
     const binding = state.current?.generation === data.generation ? state.current : null;
     switch (data.type) {
       case 'theme': applyTheme(data); break;
+      case 'fontSize': applyFontSize(data.size, false); break;
       case 'show': activate(data); break;
       case 'hidden': detach(); break;
       case 'drop': drop(data.id); break;

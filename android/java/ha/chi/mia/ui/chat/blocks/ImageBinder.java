@@ -15,11 +15,16 @@ import java.util.List;
 
 /** 图片块独立绑定器（后台降采样 + 锁宽高比 + 缓存直出 + 点击灯箱）。 */
 public final class ImageBinder implements BlockBinder<ImageBlock, ImageBlockView> {
+    private static final String EXT_IMG_CONFIRM_PREFIX = "__EXT_IMG_CONFIRM__:";
+
     private static final class StyleState {
         ImageBlock block;
         BlockBindContext ctx;
         final View.OnClickListener clickListener = v -> {
-            if (block != null && !block.missing() && ctx != null && ctx.callbacks() != null) {
+            if (block == null || ctx == null || ctx.callbacks() == null) return;
+            if (v instanceof ImageBlockView ibv && ibv.isBlockedExternalMode()) {
+                ctx.callbacks().onAllowExternalImage(block.url());
+            } else if (!block.missing()) {
                 ctx.callbacks().onImageClick(block);
             }
         };
@@ -82,7 +87,11 @@ public final class ImageBinder implements BlockBinder<ImageBlock, ImageBlockView
 
                 @Override
                 public void onError(String reason) {
-                    view.deliverError(gen, reason);
+                    if (reason != null && reason.startsWith(EXT_IMG_CONFIRM_PREFIX)) {
+                        view.deliverExternalBlocked(gen, reason.substring(EXT_IMG_CONFIRM_PREFIX.length()));
+                    } else {
+                        view.deliverError(gen, reason);
+                    }
                 }
             }
         );

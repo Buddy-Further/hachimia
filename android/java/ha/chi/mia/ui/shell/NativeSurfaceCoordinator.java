@@ -34,6 +34,7 @@ import java.util.Map;
  */
 final class NativeSurfaceCoordinator {
     static final int REQ_SURFACE_FILE = 23;
+    static final int REQ_PATH_SAVE_AS = 1802;
     private static final int REQ_SURFACE_FILE_SLOTS = 64;
 
     private record PendingFileReq(NativeWebSurfacePane.Mode ownerMode, long ownerGen, ValueCallback<Uri[]> cb) {}
@@ -49,6 +50,7 @@ final class NativeSurfaceCoordinator {
         void onOpenFilesAt(String path);
         void onOpenFileSource(String path);
         void onOpenTerminalAt(String cwd);
+        default void onOpenTerminalAt(String cwd, String login) { onOpenTerminalAt(cwd); }
         void onOpenDrawerForPinEdit();
         void onCloseOverlayDrawer();
         void onHideKeyboard();
@@ -73,29 +75,21 @@ final class NativeSurfaceCoordinator {
     private int fileReqSeq;
     private LiveStatusModels.LiveSnapshot latestSnapshot = LiveStatusModels.LiveSnapshot.EMPTY;
     private final Map<Integer, PendingFileReq> pendingFiles = new LinkedHashMap<>();
-    private int pageL, pageT, pageR, pageB;
-    private int winL, winT, winR, winB;
+    private String pendingSaveAsPath = "";
+    private int pageL, pageT, pageR, pageB, winL, winT, winR, winB;
     private boolean destroyed;
 
     NativeSurfaceCoordinator(
-        Activity act, NativeTheme theme,
-        FrameLayout centerSlot, FrameLayout settingsSlot,
+        Activity act, NativeTheme theme, FrameLayout centerSlot, FrameLayout settingsSlot,
         SessionDrawerView drawerView, NativeChatView chatView, ComposerView composerView,
         WorkspaceFilesController files, NativeWorkspaceTools tools,
         NativeWorkspaceController controller, NativeUiSyncHelper uiSync, ShellHooks shellHooks
     ) {
-        this.act = act;
-        this.theme = theme;
-        this.centerSlot = centerSlot;
-        this.settingsSlot = settingsSlot;
-        this.drawerView = drawerView;
-        this.chatView = chatView;
-        this.composerView = composerView;
-        this.files = files;
-        this.tools = tools;
-        this.controller = controller;
-        this.uiSync = uiSync;
-        this.shellHooks = shellHooks;
+        this.act = act; this.theme = theme; this.centerSlot = centerSlot; this.settingsSlot = settingsSlot;
+        this.drawerView = drawerView; this.chatView = chatView; this.composerView = composerView;
+        this.files = files; this.tools = tools; this.controller = controller;
+        this.uiSync = uiSync; this.shellHooks = shellHooks;
+        if (tools != null) tools.setSaveAsHandler(this::startPathSaveAs);
     }
 
     boolean isSettingsOpen() { return settingsPane != null; }
@@ -136,14 +130,11 @@ final class NativeSurfaceCoordinator {
         String sid = controller.currentSessionId();
         String cwd = chatView.controller().store().getState().cwd();
         long paneGen = ++centerPaneGen;
-        centerPane = new NativeWebSurfacePane(
-            act, theme, NativeWebSurfacePane.Mode.PAGE, page, sub == null ? "" : sub, "",
-            false, false, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.PAGE, paneGen)
-        );
+        centerPane = new NativeWebSurfacePane(act, theme, NativeWebSurfacePane.Mode.PAGE, page, sub == null ? "" : sub, "",
+            false, false, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.PAGE, paneGen));
         centerPane.setSystemInsets(pageL, 0, pageR, pageB);
         centerSlot.removeAllViews();
-        centerSlot.addView(centerPane, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        centerSlot.addView(centerPane, new FrameLayout.LayoutParams(-1, -1));
         centerSlot.setVisibility(View.VISIBLE);
         drawerView.setActivePage(page);
         chatView.setPageHeader(page, NativeTheme.t(PAGE_TITLES.getOrDefault(page, page)), "", this::closeCenterPage);
@@ -180,14 +171,11 @@ final class NativeSurfaceCoordinator {
         String sid = controller.currentSessionId();
         String cwd = chatView.controller().store().getState().cwd();
         long paneGen = ++settingsPaneGen;
-        settingsPane = new NativeWebSurfacePane(
-            act, theme, NativeWebSurfacePane.Mode.SETTINGS, "", "", safeCat,
-            triggerIssue, focusProfile, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.SETTINGS, paneGen)
-        );
+        settingsPane = new NativeWebSurfacePane(act, theme, NativeWebSurfacePane.Mode.SETTINGS, "", "", safeCat,
+            triggerIssue, focusProfile, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.SETTINGS, paneGen));
         settingsPane.setSystemInsets(winL, winT, winR, winB);
         settingsSlot.removeAllViews();
-        settingsSlot.addView(settingsPane, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        settingsSlot.addView(settingsPane, new FrameLayout.LayoutParams(-1, -1));
         settingsSlot.setVisibility(View.VISIBLE);
         drawerView.setSettingsOpen(true);
     }
@@ -205,14 +193,8 @@ final class NativeSurfaceCoordinator {
     }
 
     boolean onBackPressed() {
-        if (settingsPane != null) {
-            settingsPane.requestBack();
-            return true;
-        }
-        if (centerPane != null) {
-            centerPane.requestBack();
-            return true;
-        }
+        if (settingsPane != null) { settingsPane.requestBack(); return true; }
+        if (centerPane != null) { centerPane.requestBack(); return true; }
         return false;
     }
 
@@ -223,17 +205,30 @@ final class NativeSurfaceCoordinator {
         if (settingsPane != null) settingsPane.applyTheme(next);
     }
 
-    void setCenterInsets(int l, int t, int r, int b) {
-        pageL = l; pageT = t; pageR = r; pageB = b;
-        if (centerPane != null) centerPane.setSystemInsets(l, 0, r, b);
+    void setCenterInsets(int l, int t, int r, int b) { pageL = l; pageT = t; pageR = r; pageB = b; if (centerPane != null) centerPane.setSystemInsets(l, 0, r, b); }
+    void setWindowInsets(int l, int t, int r, int b) { winL = l; winT = t; winR = r; winB = b; if (settingsPane != null) settingsPane.setSystemInsets(l, t, r, b); }
+
+    private boolean startPathSaveAs(String path, String mime) {
+        if (destroyed || path == null || path.isEmpty()) return false;
+        pendingSaveAsPath = path;
+        boolean ok = NativePathRouteHelper.startSaveAs(act, REQ_PATH_SAVE_AS, path, mime);
+        if (!ok) pendingSaveAsPath = "";
+        return ok;
     }
 
-    void setWindowInsets(int l, int t, int r, int b) {
-        winL = l; winT = t; winR = r; winB = b;
-        if (settingsPane != null) settingsPane.setSystemInsets(l, t, r, b);
+    void onOpenPath(String path, int line) {
+        if (destroyed || path == null || path.isEmpty()) return;
+        if (tools != null && tools.openPath(path, line)) return;
+        shellHooks.onOpenFileSource(path);
     }
 
     boolean onActivityResult(int req, int res, Intent data) {
+        if (req == REQ_PATH_SAVE_AS) {
+            String src = pendingSaveAsPath;
+            pendingSaveAsPath = "";
+            if (!destroyed) NativePathRouteHelper.finishSaveAs(act, src, res, data);
+            return true;
+        }
         if (req < REQ_SURFACE_FILE || req >= REQ_SURFACE_FILE + REQ_SURFACE_FILE_SLOTS) return false;
         PendingFileReq entry = pendingFiles.remove(req);
         if (entry != null && entry.cb() != null) {
@@ -340,7 +335,7 @@ final class NativeSurfaceCoordinator {
                 if (destroyed) return;
                 closeSettings();
                 closeCenterPage();
-                controller.onSwitchToNewChat();
+                controller.onSwitchToNewChat(projectId, projectPath, projectName);
                 if (!projectPath.isEmpty()) {
                     composerView.setWorkspaceDir(projectPath);
                     files.setWorkingDirectory(projectPath);
@@ -356,14 +351,15 @@ final class NativeSurfaceCoordinator {
             @Override public void onOpenPath(String path, int line) {
                 if (destroyed || path.isEmpty()) return;
                 if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings();
-                if (tools != null && tools.openFile(path)) return;
-                shellHooks.onOpenFileSource(path);
+                NativeSurfaceCoordinator.this.onOpenPath(path, line);
             }
 
-            @Override public void onOpenTerm(String cwd) {
+            @Override public void onOpenTerm(String cwd) { onOpenTerm(cwd, ""); }
+
+            @Override public void onOpenTerm(String cwd, String login) {
                 if (destroyed) return;
                 if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings();
-                shellHooks.onOpenTerminalAt(cwd);
+                shellHooks.onOpenTerminalAt(cwd, login);
             }
 
             @Override public void onOpenGit(String cwd) {
@@ -404,30 +400,19 @@ final class NativeSurfaceCoordinator {
             @Override public void onThemePreferenceChanged() {
                 if (destroyed) return;
                 chatView.applySelectedTheme(NativeTheme.defaultTheme(act));
-                UserFontSync.ensureActiveCached(act, () -> {
-                    if (!destroyed) chatView.applySelectedTheme(NativeTheme.defaultTheme(act));
-                });
+                UserFontSync.ensureActiveCached(act, () -> { if (!destroyed) chatView.applySelectedTheme(NativeTheme.defaultTheme(act)); });
             }
-
-            @Override public void onUiPrefChanged(String key, Object val) {
-                if (!destroyed) uiSync.applyUiChange(key, val);
-            }
-
-            @Override public void onProfileChanged(String profileJson) {
-                if (!destroyed) uiSync.applyStoredProfile(profileJson);
-            }
-
+            @Override public void onUiPrefChanged(String key, Object val) { if (!destroyed) uiSync.applyUiChange(key, val); }
+            @Override public void onProfileChanged(String profileJson) { if (!destroyed) uiSync.applyStoredProfile(profileJson); }
             @Override public void onLanguageChanged(String lang) {
                 if (destroyed) return;
                 if (lang != null && !lang.isEmpty()) NativeHostBridge.setLang(lang);
                 chatView.applySelectedTheme(NativeTheme.defaultTheme(act));
             }
-
             @Override public void onDataMutated(String apiPath) {
                 if (destroyed) return;
                 controller.onSurfaceDataMutated(apiPath);
-                if (apiPath.startsWith("/api/providers") || apiPath.startsWith("/api/login/")
-                    || apiPath.startsWith("/api/app/upd_")) {
+                if (apiPath.startsWith("/api/providers") || apiPath.startsWith("/api/login/") || apiPath.startsWith("/api/app/upd_")) {
                     uiSync.refreshAccountState();
                 }
             }

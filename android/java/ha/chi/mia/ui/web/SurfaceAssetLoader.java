@@ -40,7 +40,8 @@ final class SurfaceAssetLoader {
     private SurfaceAssetLoader() {}
 
     static SharedPreferences surfacePrefs(Context ctx) {
-        return ctx.getApplicationContext().getSharedPreferences(PREF_SURFACE, Context.MODE_PRIVATE);
+        Context app = ctx.getApplicationContext();
+        return (app != null ? app : ctx).getSharedPreferences(PREF_SURFACE, Context.MODE_PRIVATE);
     }
 
     static byte[] loadSurfaceHtml(Context ctx) throws IOException {
@@ -112,6 +113,7 @@ final class SurfaceAssetLoader {
         boot.put("liveState", LiveStatusQueries.toSurfaceLiveState(liveSnapshot));
         boot.put("sysDark", NativeHostBridge.isUiDark(ctx));
         boot.put("wallColor", NativeHostBridge.wallColor(ctx));
+        boot.put("foldSeen", "1".equals(NativeHostBridge.readUiPrefs(ctx).get("cc_lay_fold_seen")));
         boot.put("prefs", prefs);
         Map<String, Object> insets = new LinkedHashMap<>();
         float d = theme != null && theme.density > 0f ? theme.density : 1f;
@@ -167,6 +169,9 @@ final class SurfaceAssetLoader {
         String langPref = NativeHostBridge.readUiPrefs(ctx).get("lang");
         if (langPref != null && !langPref.isEmpty()) {
             out.put("ccapp.lang", langPref);
+        }
+        if ("1".equals(NativeHostBridge.readUiPrefs(ctx).get("cc_lay_fold_seen"))) {
+            out.put("cc_lay_fold_seen", "1");
         }
         return out;
     }

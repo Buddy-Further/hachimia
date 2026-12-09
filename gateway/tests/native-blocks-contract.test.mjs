@@ -837,3 +837,102 @@ test("Wave 0 (#ctxbar)：未落盘活轮次 (!found && live) 返回 contextToken
     sseRes?.destroy();
   }
 });
+
+// ── 14. R1.1(A): 本地路径 / file:/// / :line(:col) / 反引号路径 / WROTE_RE ──
+test("R1.1(A)：ui-blocks.js 解析本地路径、带空格路径、file:///、反引号路径与 WROTE_RE 并防误伤与 ReDoS", () => {
+  const mod = loadUiBlocksSandbox(UI_BLOCKS_SRC, { hl: highlightCode, timeout: 50 });
+
+  const line = "打开 /sdcard/a.md、/data/a b.ts:12:4、file:///storage/emulated/0/%E6%96%87%E4%BB%B6.txt:8 和 `file:///data/a.md` 以及 `/sdcard/b.kt:9`，忽略 /api/file、1/2 与 foo/data/bar.txt。";
+  const parsed = mod.parseInline(line);
+  const links = parsed.spans.filter((s) => s.k === "link").map((s) => ({
+    text: parsed.text.slice(s.s, s.e),
+    url: s.a,
+  }));
+  assert.deepEqual(plain(links), [
+    { text: "/sdcard/a.md", url: "/sdcard/a.md" },
+    { text: "/data/a b.ts:12:4", url: "/data/a b.ts:12:4" },
+    { text: "file:///storage/emulated/0/%E6%96%87%E4%BB%B6.txt:8", url: "/storage/emulated/0/文件.txt:8" },
+    { text: "file:///data/a.md", url: "/data/a.md" },
+    { text: "/sdcard/b.kt:9", url: "/sdcard/b.kt:9" },
+  ]);
+  const codes = parsed.spans.filter((s) => s.k === "code").map((s) => parsed.text.slice(s.s, s.e));
+  assert.deepEqual(plain(codes), ["file:///data/a.md", "/sdcard/b.kt:9"]);
+
+  // WROTE_RE：唯一文件匹配，重名歧义文件不猜测
+  const res = mod.itemsToBlocks([
+    { role: "tool_use", id: "t1", name: "write_file", input: { Path: "/data/ws/unique.ts" } },
+    { role: "tool_result", id: "t1", ok: true, text: "ok" },
+    { role: "tool_use", id: "t2", name: "edit_file", input: { TargetFile: "/data/ws/a/dup.js" } },
+    { role: "tool_result", id: "t2", ok: true, text: "ok" },
+    { role: "tool_use", id: "t3", name: "Edit", input: { file_path: "/data/ws/b/dup.js" } },
+    { role: "tool_result", id: "t3", ok: true, text: "ok" },
+    { role: "assistant", text: "已修改 unique.ts:18 和 `unique.ts:5`，但 dup.js 重名跳过，而 a/dup.js 唯一。" },
+  ], { pageKey: "pw", cwd: "/data/ws" });
+  const para = res.blocks.find((b) => b.type === "paragraph");
+  assert.ok(para, "应产出段落块");
+  const wLinks = para.spans.filter((s) => s.k === "link").map((s) => ({
+    text: para.text.slice(s.s, s.e),
+    url: s.a,
+  }));
+  assert.deepEqual(plain(wLinks), [
+    { text: "unique.ts:18", url: "/data/ws/unique.ts:18" },
+    { text: "unique.ts:5", url: "/data/ws/unique.ts:5" },
+    { text: "a/dup.js", url: "/data/ws/a/dup.js" },
+  ]);
+
+  // ReDoS 防护：20KB 病态路径串与 50KB 重复反引号在 50ms 沙箱内迅速完成
+  const evil = "/sdcard" + "/a b".repeat(4000) + " end";
+  const t0 = Date.now();
+  const rEvil = mod.parseInline(evil);
+  assert.equal(rEvil.text, evil);
+  assert.ok(Date.now() - t0 < 100, "路径解析不得产生灾难性回溯");
+
+  for (const ticks of [30000, 50 * 1024]) {
+    const bt = "`".repeat(ticks);
+    const tBt = Date.now();
+    const rBt = mod.parseInline(bt);
+    assert.equal(rBt.text, bt);
+    assert.ok(Date.now() - tBt < 50, `${ticks} 连续反引号必须在 50ms 内线性完成`);
+  }
+
+  // 含单层配平圆括号的 [label](url) 不应截断
+  const parenMd = "[doc (v1)](/sdcard/a(1).md) 与 [note](</sdcard/My Files/b(2).md>)";
+  const rParen = mod.parseInline(parenMd);
+  const pLinks = rParen.spans.filter((s) => s.k === "link").map((s) => ({
+    text: rParen.text.slice(s.s, s.e),
+    url: s.a,
+  }));
+  assert.deepEqual(plain(pLinks), [
+    { text: "doc (v1)", url: "/sdcard/a(1).md" },
+    { text: "note", url: "/sdcard/My Files/b(2).md" },
+  ]);
+
+  // Defect #6：引号含空格路径、中文括号【「《、反引号 CLI 命令过滤与线性复杂度
+  const edgeLine = '打开 "/sdcard/My Folder/a b.pdf"、\'/data/Sub Dir/x y.kt:7\'、【/sdcard/foo/bar.md】、「/sdcard/a.md」、《file:///sdcard/notes.md#L10-L20》，以及 `/sdcard/My Folder/report 2026.pdf`、`/data/data/ha.chi.mia/a.java:42`、`/sdcard/a.md#L10-L20`，但忽略 `/data/local/tmp/mytool --flag=1 foo`、`/data/local/tmp/mytool && echo ok`、`/data/local/tmp/mytool | grep x`、`/data/local/tmp/mytool key=val`。';
+  const rEdge = mod.parseInline(edgeLine);
+  const eLinks = rEdge.spans.filter((s) => s.k === "link").map((s) => ({
+    text: rEdge.text.slice(s.s, s.e),
+    url: s.a,
+  }));
+  assert.deepEqual(plain(eLinks), [
+    { text: "/sdcard/My Folder/a b.pdf", url: "/sdcard/My Folder/a b.pdf" },
+    { text: "/data/Sub Dir/x y.kt:7", url: "/data/Sub Dir/x y.kt:7" },
+    { text: "/sdcard/foo/bar.md", url: "/sdcard/foo/bar.md" },
+    { text: "/sdcard/a.md", url: "/sdcard/a.md" },
+    { text: "file:///sdcard/notes.md#L10-L20", url: "/sdcard/notes.md#L10-L20" },
+    { text: "/sdcard/My Folder/report 2026.pdf", url: "/sdcard/My Folder/report 2026.pdf" },
+    { text: "/data/data/ha.chi.mia/a.java:42", url: "/data/data/ha.chi.mia/a.java:42" },
+    { text: "/sdcard/a.md#L10-L20", url: "/sdcard/a.md#L10-L20" },
+  ]);
+
+  // 病态反引号串与长引号路径线性时间校验（50ms 预算内）
+  for (const bad of [
+    "`/sdcard/" + "a ".repeat(8000) + "`",
+    "`/sdcard/ " + "a".repeat(20000) + "`",
+    '打开 "' + "/sdcard" + "/a b".repeat(3000) + '" 看看',
+  ]) {
+    const tStart = Date.now();
+    mod.parseInline(bad);
+    assert.ok(Date.now() - tStart < 100, "病态输入必须线性时间完成（防 ReDoS）");
+  }
+});

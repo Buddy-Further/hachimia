@@ -26,15 +26,6 @@ import java.util.function.Consumer;
 
 /** 原生文件栏右键/长按操作菜单、工具菜单及新建/重命名/删除确认对话框。 */
 final class WorkspaceFileDialogs {
-    interface RowMenuActions {
-        void openFolder(String path);
-        void insertPath(String path);
-        void openCodeEditor(String path);
-        void openTerminal(String dir);
-        void rename(String path, String currentName);
-        void delete(String path, boolean dir);
-    }
-
     interface ToolsMenuActions {
         void toggleHidden();
         void newFile();
@@ -62,42 +53,6 @@ final class WorkspaceFileDialogs {
     }
 
     private WorkspaceFileDialogs() {}
-
-    static AlertDialog showRowMenu(Context ctx, NativeTheme theme, WorkspaceFileTree.Row row, RowMenuActions actions) {
-        if (ctx == null || row == null) return null;
-        boolean dir = row.entry().directory();
-        String path = row.path();
-        String name = row.entry().name();
-        List<String> labels = new ArrayList<>();
-        List<Runnable> runs = new ArrayList<>();
-        if (dir) {
-            labels.add(NativeTheme.t("进入目录"));
-            runs.add(() -> actions.openFolder(path));
-        }
-        labels.add(NativeTheme.t("引用路径到输入框"));
-        runs.add(() -> actions.insertPath(path));
-        if (dir) {
-            labels.add(NativeTheme.t("在此打开终端"));
-            runs.add(() -> actions.openTerminal(path));
-        } else if (row.entry().textCandidate()) {
-            labels.add(NativeTheme.t("编辑代码"));
-            runs.add(() -> actions.openCodeEditor(path));
-        }
-        labels.add(NativeTheme.t("重命名"));
-        runs.add(() -> actions.rename(path, name));
-        labels.add(NativeTheme.t("删除"));
-        runs.add(() -> actions.delete(path, dir));
-
-        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
-            .setTitle(name)
-            .setItems(labels.toArray(new String[0]), (d, which) -> {
-                if (which >= 0 && which < runs.size()) runs.get(which).run();
-            })
-            .setNegativeButton(NativeTheme.t("取消"), null)
-            .create();
-        ThemeDialogHelper.showZeroAnim(dlg);
-        return dlg;
-    }
 
     static AlertDialog showNamePrompt(Context ctx, NativeTheme theme, String title, String initial, Consumer<String> onConfirm) {
         EditText input = new EditText(ctx);

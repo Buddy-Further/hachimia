@@ -1,6 +1,7 @@
 package ha.chi.mia.ui.composer;
 
 import android.graphics.Bitmap;
+import android.net.Uri;
 
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
@@ -41,4 +42,6 @@ public interface ComposerCallbacks {
     default void onPreviewAttachment(ComposerModels.AttachmentItem att) {}
     default boolean onLoadAttachmentThumb(String path, int reqPx, Consumer<Bitmap> onLoaded) { return false; }
     default void onTakeScreenshotDelayed(int delaySec) {}
+    default void onProjectClick() {}
+    default void onReceiveContentUris(List<Uri> uris) {}
 }

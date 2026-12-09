@@ -48,6 +48,10 @@ if [ -n "$UI_PURE_SRCS" ]; then
     javac --release 17 -nowarn -d "$OUT" -cp "$OUT" "$ROOT/android/tests/ha/chi/mia/ComposerQuotaCodecTest.java"
     java -Drepo.root="$ROOT" -cp "$OUT" ha.chi.mia.ComposerQuotaCodecTest
   fi
+  if [ -f "$ROOT/android/tests/ha/chi/mia/ui/model/PathTargetTest.java" ]; then
+    javac --release 17 -nowarn -d "$OUT" -cp "$OUT" "$ROOT/android/tests/ha/chi/mia/ui/model/PathTargetTest.java"
+    java -Drepo.root="$ROOT" -cp "$OUT" ha.chi.mia.ui.model.PathTargetTest
+  fi
 fi
 
 # 同步校验 9 份 android/assets/i18n/java-*.json 键数与键集一致
@@ -164,6 +168,9 @@ EOF
   javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/ChatLivenessTrackerTest.java"
   java -Drepo.root="$ROOT" -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.shell.ChatLivenessTrackerTest
 
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/NativeKeyboardImeAnimTest.java"
+  java -Drepo.root="$ROOT" -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.shell.NativeKeyboardImeAnimTest
+
   javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/L4WidthComparisonTest.java"
   java -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.shell.L4WidthComparisonTest
   javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/IdleFrameProbeTest.java"
@@ -179,7 +186,7 @@ EOF
   javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/widgets/CodeWidthCacheTest.java"
   java -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.widgets.CodeWidthCacheTest
 
-  for _qt in QiusuoFontTokensTest A3LayoutAndContextQuotaTest QiusuoChatBlocksTest QiusuoComposerDrawerTest SkinRulesRegressionTest SmoothnessPerfRegressionTest ReviewWave1RegressionTest ReviewWave2PerfRegressionTest ReviewWave3RegressionTest ReviewWave4HardeningTest; do
+  for _qt in QiusuoFontTokensTest A3LayoutAndContextQuotaTest QiusuoChatBlocksTest QiusuoComposerDrawerTest SkinRulesRegressionTest SmoothnessPerfRegressionTest ReviewWave1RegressionTest ReviewWave2PerfRegressionTest ReviewWave3RegressionTest ReviewWave4HardeningTest NativeGlueContractsTest; do
     if [ -f "$ROOT/android/tests/ha/chi/mia/$_qt.java" ]; then
       javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/$_qt.java"
       java -Drepo.root="$ROOT" -cp "$OUT:$AJAR:$LIBS" "ha.chi.mia.$_qt"

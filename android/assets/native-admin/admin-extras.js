@@ -38,6 +38,8 @@
   async function archives() {
     heading(t('Archive explorer', '压缩包浏览'), refresh(archiveHome));
     if (!A.available()) return;
+    const tgt = A.consumeTarget('ARCHIVES');
+    if (tgt && tgt.path) { archiveFile = tgt.path; directory = ''; }
     const c = card(page, t('Open from this workspace', '从当前工作目录打开'));
     const file = field(fields(c), t('Relative archive path', '压缩包相对路径'), archiveFile, { max: 1024, placeholder: 'build/output.zip' });
     const toolInfo = await api('ARCHIVE_INFO');
@@ -83,6 +85,7 @@
     }
     controls(c, button(t('List archive', '浏览压缩包'), () => list(file.value, file.value === archivePath ? directory : '')));
     page.append(browse, progress);
+    if (tgt && tgt.path) await list(tgt.path, '');
   }
 
   let codePath = '';
@@ -90,19 +93,36 @@
   function code() {
     heading(t('Workspace code editor', '工作目录代码编辑器'));
     if (!A.available()) return;
+    const tgt = A.consumeTarget('CODE');
+    if (tgt && tgt.path) { codePath = tgt.path; return codeOpen(tgt.path, tgt.line || 0); }
     const c = card(page, t('Open a text file', '打开文本文件'));
     const path = field(fields(c), t('Relative path', '相对路径'), codePath, { max: 1024, placeholder: 'src/example.js' });
     controls(c, button(t('Open for editing', '打开编辑'), () => codeOpen(path.value)));
     hint(c, t('Only small, regular UTF-8 files in the pinned workspace are supported. Hidden and credential paths are blocked. No force overwrite.',
       '只支持当前工作目录中的小型普通 UTF-8 文件；隐藏路径和凭据路径不可用，不提供强制覆盖。'));
   }
-  function codeOpen(file) {
+  function scrollCodeToLine(edit, text, line) {
+    if (!(line > 0)) return;
+    const lines = text.split('\n');
+    const targetIdx = Math.min(Math.max(1, Math.trunc(line)), Math.max(1, lines.length)) - 1;
+    let offset = 0;
+    for (let i = 0; i < targetIdx; i++) offset += lines[i].length + 1;
+    requestAnimationFrame(() => {
+      const cs = getComputedStyle(edit);
+      const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.45) || 20;
+      try { edit.focus({ preventScroll: true }); } catch (_) {}
+      try { edit.setSelectionRange(offset, offset); } catch (_) {}
+      edit.scrollTop = Math.max(0, Math.round((targetIdx - 2) * lh));
+    });
+  }
+  function codeOpen(file, targetLine = 0) {
     return render(async () => {
-      heading(t('Workspace code editor', '工作目录代码编辑器'), A.back(codeReload), refresh(() => codeOpen(file)));
+      heading(t('Workspace code editor', '工作目录代码编辑器'), A.back(codeReload), refresh(() => codeOpen(file, targetLine)));
       const result = await api('CODE_OPEN', { file });
       codePath = file;
       const c = card(page, file), originalText = result.text || '';
       const edit = field(fields(c), t('File contents', '文件内容'), originalText, { multiline: true, code: true, max: 49152 });
+      scrollCodeToLine(edit, edit.value, targetLine);
       let saved = edit.value;
       // HTML textareas normalize line endings. Preserve CRLF-only files; mixed endings are read-only.
       const crlf = originalText.includes('\r\n'), mixed = crlf ? /[\r\n]/.test(originalText.replaceAll('\r\n', '')) : originalText.includes('\r');

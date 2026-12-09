@@ -9,6 +9,12 @@ import java.util.List;
 
 /** Block 绑定器向聊天宿主派发交互事件与读取宿主态的单向回调契约。 */
 public interface BlockHostCallbacks {
+    int HIDE_COPY = 1;
+    int HIDE_RESEND = 2;
+    int HIDE_SHARE = 4;
+    int HIDE_MARK = 8;
+    int HIDE_DEL = 16;
+
     void onCopyText(String text, String label);
     void onLinkClick(String url);
     void onImageClick(ImageBlock block);
@@ -55,4 +61,12 @@ public interface BlockHostCallbacks {
     }
 
     default void setAgentsStripExpanded(String blockId, boolean expanded) {}
+
+    /** R2.6：按角色返回消息底栏动作隐藏位掩码（HIDE_*）。 */
+    default int getMsgActsHideMask(boolean isUser) {
+        return 0;
+    }
+
+    /** R2.6：用户点击允许加载外链图片占位时通知宿主放行。 */
+    default void onAllowExternalImage(String url) {}
 }

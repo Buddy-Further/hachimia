@@ -66,6 +66,7 @@ public final class ToolStepViewHelper {
         public String lastOut = "";
         public String lastInp = "";
         public String lastRichKey = "", lastRichRestJson = "";
+        public Consumer<String> onLinkClick;
         public boolean lastError, lastRichHasSteps;
         public boolean richVisible, outVisible, inpVisible, stepExpanded, bodyBound, lastIsThink, lastIsThinkInit, bodyThinkMode;
 
@@ -329,6 +330,8 @@ public final class ToolStepViewHelper {
         if (rv.richVisible || !rv.lastRichKey.isEmpty()) ToolStepRichBodyHelper.clearRichSection(rv);
         rv.headRow.setOnClickListener(null);
         if (rv.jumpBtn != null) rv.jumpBtn.setOnClickListener(null);
+        rv.onLinkClick = null;
+        ToolOutputPathSpanHelper.clear(rv.out);
     }
 
     public static void stopSpinners(StepPoolState pool) {
@@ -344,6 +347,7 @@ public final class ToolStepViewHelper {
     public static void bindRow(RowViews rv, ToolEntry entry, NativeTheme theme, boolean expanded) { bindRow(rv, entry, theme, expanded, "", null); }
 
     public static void bindRow(RowViews rv, ToolEntry entry, NativeTheme theme, boolean expanded, String cwd, Consumer<String> onLinkClick) {
+        rv.onLinkClick = onLinkClick;
         boolean themeChanged = rv.theme != theme;
         boolean isThink = entry.isThinking();
         boolean isErr = !isThink && entry.isError();

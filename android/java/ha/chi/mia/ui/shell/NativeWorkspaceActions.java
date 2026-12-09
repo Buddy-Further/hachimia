@@ -16,7 +16,9 @@ import ha.chi.mia.ui.widgets.PermCardStateHelper;
 
 import java.io.File;
 import java.text.SimpleDateFormat;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -154,10 +156,7 @@ final class NativeWorkspaceActions {
         if (req == REQ_NATIVE_PICK) {
             Uri[] uris = NativeHostBridge.extractPickedUris(act, res, data);
             if (uris == null || uris.length == 0) return true;
-            final String owner = pendingAttachSid;
-            for (Uri u : uris) {
-                uploadUriAsync(owner, u);
-            }
+            uploadUris(pendingAttachSid, Arrays.asList(uris));
             return true;
         }
         if (req == REQ_NATIVE_CAM) {
@@ -286,18 +285,24 @@ final class NativeWorkspaceActions {
         });
     }
 
+    void uploadUris(List<Uri> uris) {
+        uploadUris(chatView.controller().store().getState().sessionId(), uris);
+    }
+
+    void uploadUris(String ownerSid, List<Uri> uris) {
+        if (uris == null || uris.isEmpty()) return;
+        String owner = ownerSid == null ? "" : ownerSid;
+        for (Uri u : uris) {
+            if (u != null) uploadUriAsync(owner, u);
+        }
+    }
+
     private void uploadUriAsync(String ownerSid, Uri uri) {
         if (destroyed || io.isShutdown()) return;
         bumpUpload(ownerSid, 1);
         io.execute(() -> {
             String name = NativeHostBridge.readContentDisplayName(act, uri);
-            NativeActionClient.UploadResult up;
-            try {
-                byte[] bytes = NativeHostBridge.readContentBytes(act, uri, 36 << 20);
-                up = NativeActionClient.uploadAttachment(act, name, bytes, "application/octet-stream");
-            } catch (Exception e) {
-                up = new NativeActionClient.UploadResult(false, null, e.getMessage());
-            }
+            NativeActionClient.UploadResult up = NativeActionClient.uploadUriStream(act, uri, name);
             final NativeActionClient.UploadResult res = up;
             ui.post(() -> {
                 bumpUpload(ownerSid, -1);

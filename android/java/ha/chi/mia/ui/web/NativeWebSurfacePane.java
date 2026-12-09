@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BiConsumer;
 
 /**
  * Isolated, cookie-free WebView surface hosting original web pages (9 center pages or 9-category settings).
@@ -55,6 +56,8 @@ public final class NativeWebSurfacePane extends FrameLayout {
         void onOpenFiles(String path);
         void onOpenPath(String path, int line);
         void onOpenTerm(String cwd);
+        default void onOpenTerm(String cwd, String login) { onOpenTerm(cwd); }
+        default void onSurfacePrefChanged(String key, String value) {}
         void onOpenGit(String cwd);
         void onOpenBrowser(String url);
         void onInsertDraft(String text);
@@ -106,6 +109,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
     private volatile WebView web;
     private WebMessagePort port;
     private volatile boolean destroyed;
+    private static volatile BiConsumer<String, String> prefChangeListener;
 
     public NativeWebSurfacePane(
         Activity act, NativeTheme theme, Mode mode, String page, String sub, String settingsCat,
@@ -240,6 +244,36 @@ public final class NativeWebSurfacePane extends FrameLayout {
 
     public static void writeStoredUiJson(android.content.Context ctx, String json) {
         SurfaceAssetLoader.surfacePrefs(ctx).edit().putString("cc.ui", json == null ? "{}" : json).apply();
+    }
+
+    public static String readSurfacePref(android.content.Context ctx, String key) {
+        if (ctx == null || key == null || key.isEmpty()) return "";
+        return SurfaceAssetLoader.surfacePrefs(ctx).getString(key, "");
+    }
+
+    public static void writeSurfacePref(android.content.Context ctx, String key, String value) {
+        if (ctx == null || key == null || key.isEmpty()) return;
+        android.content.SharedPreferences.Editor ed = SurfaceAssetLoader.surfacePrefs(ctx).edit();
+        if (value == null) ed.remove(key);
+        else ed.putString(key, value);
+        ed.apply();
+    }
+
+    public static void setPrefChangeListener(BiConsumer<String, String> listener) {
+        prefChangeListener = listener;
+    }
+
+    static void notifyPrefChanged(Host host, String key, String value) {
+        if (key == null || key.isEmpty()) return;
+        if (host != null) host.onSurfacePrefChanged(key, value);
+        BiConsumer<String, String> l = prefChangeListener;
+        if (l != null) l.accept(key, value);
+    }
+
+    static void notifyUiPrefChanged(Host host, String uiKey, Object val) {
+        if (uiKey == null || uiKey.isEmpty()) return;
+        String encoded = val == null ? "" : (val instanceof String s ? s : JsonWriter.stringify(val));
+        notifyPrefChanged(host, "ui." + uiKey, encoded);
     }
 
     private void startWebView() {

@@ -44,6 +44,7 @@ final class WorkspaceFilesPane extends LinearLayout {
         default void openGit() {}
         default void openPdfToolbox() {}
         default void openSelected() {}
+        default void openSelectedMenu() {}
         default void renameSelected() {}
         default void clearSelection() {}
         default void insertSelected() {}

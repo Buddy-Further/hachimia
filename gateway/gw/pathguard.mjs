@@ -158,3 +158,48 @@ export function isBrainArtifact(real) {
   }
   return true;
 }
+
+/** 是否为网关导出目录（~/.exports → CFG.home/exports）内的普通导出产物（会话 ZIP / 用量 CSV / 月报 PNG）。
+ *  仅用于只读文件查看与流式 SAF 另存为（GET /api/file 与 /api/file/stat），绝不放行 exports/shared、隐藏段、软链、硬链（nlink > 1）或写/删/列目录。 */
+export function isExportArtifact(real) {
+  if (!real || typeof real !== "string") return false;
+  const exportsDir = path.join(CFG.home, "exports");
+  let st;
+  for (const d of [CFG.home, exportsDir]) {
+    try { st = fs.lstatSync(d); } catch { return false; }
+    if (!st.isDirectory()) return false;
+  }
+  const exportsId = idOf(exportsDir);
+  if (!exportsId) return false;
+  let cur = path.resolve(real);
+  const segs = [];
+  let matched = false;
+  for (;;) {
+    const up = path.dirname(cur);
+    if (up === cur) break;
+    segs.push(path.basename(cur));
+    cur = up;
+    if (idOf(cur) === exportsId) { matched = true; break; }
+  }
+  if (!matched || segs.length < 1) return false;
+  segs.reverse();
+  if (segs[0] === "shared") return false;
+  let step = exportsDir;
+  for (const seg of segs) {
+    if (!seg || seg === "." || seg === ".." || seg.startsWith(".")) return false;
+    step = path.join(step, seg);
+    try {
+      const lst = fs.lstatSync(step);
+      if (lst.isSymbolicLink()) return false;
+    } catch (e) {
+      if (e.code !== "ENOENT") return false;
+    }
+  }
+  try {
+    const lst = fs.lstatSync(path.resolve(real));
+    if (lst.isSymbolicLink() || lst.isDirectory() || !lst.isFile() || lst.nlink > 1) return false;
+  } catch (e) {
+    if (e.code !== "ENOENT") return false;
+  }
+  return true;
+}

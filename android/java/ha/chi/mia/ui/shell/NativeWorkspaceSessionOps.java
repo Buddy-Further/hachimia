@@ -3,7 +3,14 @@ package ha.chi.mia.ui.shell;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import ha.chi.mia.ui.composer.ComposerView;
@@ -16,20 +23,26 @@ import ha.chi.mia.ui.net.NativeDrawerClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 
 /**
  * 封装消息书签、转发、重发与删除确认弹窗操作（抽离自 NativeWorkspaceActions）。
  */
 final class NativeWorkspaceSessionOps {
+    private static final Map<NativeChatView, WeakReference<NativeWorkspaceSessionOps>> ACTIVE_BANNERS = new WeakHashMap<>();
+
     private final Activity act;
     private final Handler ui;
     private final ExecutorService io;
     private final NativeChatView chatView;
     private final ComposerView composer;
     private final Runnable onBookmarksMutated;
+    private View undoBanner;
+    private Runnable dismissUndoTask;
 
     NativeWorkspaceSessionOps(Activity act, Handler ui, ExecutorService io,
                               NativeChatView chatView, ComposerView composer, Runnable onBookmarksMutated) {
@@ -141,12 +154,99 @@ final class NativeWorkspaceSessionOps {
                 NativeActionClient.SimpleResult r = NativeActionClient.deleteMessage(
                     act, sessionId, userText, after, which, uuid, replyUuid, List.of());
                 ui.post(() -> {
-                    if (r.ok()) { toast(NativeTheme.t("已删除")); chatView.controller().reloadCurrent(false); }
-                    else toast(NativeTheme.f("删除失败：{0}", r.message()));
+                    if (act.isFinishing() || act.isDestroyed()) return;
+                    if (r.ok()) {
+                        String undoToken = "";
+                        try {
+                            undoToken = MiniJson.str(MiniJson.asObj(MiniJson.parse(r.rawBody())), "undo", "");
+                        } catch (Exception ignored) { /* 无 undo 字段时仅刷新列表 */ }
+                        boolean sameSession = sessionId.equals(chatView.controller().store().getState().sessionId());
+                        if (sameSession) chatView.controller().reloadCurrent(false);
+                        if (sameSession && !undoToken.isEmpty()) showUndoBanner(sessionId, undoToken);
+                        else toast(NativeTheme.t("已删除"));
+                    } else toast(NativeTheme.f("删除失败：{0}", r.message()));
                 });
             }))
             .create();
         ThemeDialogHelper.showZeroAnim(dlg);
+    }
+
+    static void dismissUndoBannerFor(NativeChatView view) {
+        if (view == null) return;
+        WeakReference<NativeWorkspaceSessionOps> ref = ACTIVE_BANNERS.remove(view);
+        NativeWorkspaceSessionOps ops = ref == null ? null : ref.get();
+        if (ops != null) ops.dismissUndoBanner();
+    }
+
+    void dismissUndoBanner() {
+        WeakReference<NativeWorkspaceSessionOps> cur = ACTIVE_BANNERS.get(chatView);
+        if (cur != null && cur.get() == this) ACTIVE_BANNERS.remove(chatView);
+        if (dismissUndoTask != null) {
+            ui.removeCallbacks(dismissUndoTask);
+            dismissUndoTask = null;
+        }
+        if (undoBanner != null) {
+            if (undoBanner.getParent() instanceof ViewGroup parent) parent.removeView(undoBanner);
+            undoBanner = null;
+        }
+    }
+
+    private void showUndoBanner(String sessionId, String undoToken) {
+        if (act.isFinishing() || act.isDestroyed()) return;
+        dismissUndoBanner();
+        NativeTheme theme = chatView.currentTheme();
+        LinearLayout banner = new LinearLayout(act);
+        banner.setOrientation(LinearLayout.HORIZONTAL);
+        banner.setGravity(Gravity.CENTER_VERTICAL);
+        banner.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(theme.surface);
+        bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(12f)));
+        bg.setStroke(theme.borderPx(1f), theme.border);
+        banner.setBackground(bg);
+        banner.setElevation(theme.dpF(4f));
+
+        TextView label = new TextView(act);
+        label.setText(NativeTheme.t("已删除该消息"));
+        label.setTextColor(theme.fg);
+        label.setTextSize(13.5f);
+        banner.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView undoBtn = new TextView(act);
+        undoBtn.setText(NativeTheme.t("撤销"));
+        undoBtn.setTextColor(theme.accent);
+        undoBtn.setTextSize(13.5f);
+        undoBtn.setPaddingRelative(theme.dp(14), theme.dp(4), theme.dp(4), theme.dp(4));
+        undoBtn.setOnClickListener(v -> {
+            undoBtn.setEnabled(false);
+            dismissUndoBanner();
+            if (io.isShutdown()) return;
+            io.execute(() -> {
+                NativeActionClient.SimpleResult ur = NativeActionClient.undoDelete(act, sessionId, undoToken);
+                ui.post(() -> {
+                    if (act.isFinishing() || act.isDestroyed()) return;
+                    if (ur.ok()) {
+                        if (sessionId.equals(chatView.controller().store().getState().sessionId())) {
+                            chatView.controller().reloadCurrent(false);
+                        }
+                        toast(NativeTheme.t("已恢复"));
+                    } else {
+                        toast(NativeTheme.f("撤销失败：{0}", ur.message()));
+                    }
+                });
+            });
+        });
+        banner.addView(undoBtn);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        int margin = theme.dp(14);
+        lp.setMargins(margin, 0, margin, margin);
+        chatView.addView(banner, lp);
+        undoBanner = banner;
+        ACTIVE_BANNERS.put(chatView, new WeakReference<>(this));
+        dismissUndoTask = this::dismissUndoBanner;
+        ui.postDelayed(dismissUndoTask, 5000L);
     }
 
     private void toast(String msg) { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }

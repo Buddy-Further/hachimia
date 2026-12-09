@@ -1,0 +1,228 @@
+package ha.chi.mia.ui.model;
+
+import java.util.List;
+import java.util.Map;
+
+/** Tier-1 纯 JVM 契约测试：PathTarget 路径规范化/分类优先级与 AdminRequest 相对路径校验。 */
+public final class PathTargetTest {
+    private static int passed;
+
+    private static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError("FAIL: " + msg);
+        passed++;
+    }
+
+    private static void expectInvalidAdmin(Runnable r, String msg) {
+        try {
+            r.run();
+        } catch (IllegalArgumentException expected) {
+            passed++;
+            return;
+        }
+        throw new AssertionError("FAIL (expected IllegalArgumentException): " + msg);
+    }
+
+    public static void main(String[] args) {
+        testFileUrlDecodingAndStripping();
+        testLineColonBeforeExtensionCheck();
+        testApkPrioritizedBeforeArchive();
+        testDirectoryDocumentMediaTextRouting();
+        testExplicitLineFallback();
+        testHashLineFragmentAndDottedDirs();
+        testNullAndNonLocalInputsDoNotCrash();
+        testAdminRequestPinnedAndRelativePaths();
+
+        System.out.println("PASS PathTargetTest (" + passed + " assertions)");
+    }
+
+    private static void testFileUrlDecodingAndStripping() {
+        PathTarget t1 = PathTarget.parse("file:///storage/emulated/0/%E6%96%87%E4%BB%B6.txt:8", 0);
+        check(t1 != null && "/storage/emulated/0/文件.txt".equals(t1.path())
+                && t1.line() == 8 && t1.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "file:/// UTF-8 percent decoding + :8 line extraction");
+
+        PathTarget t2 = PathTarget.parse("file://localhost/sdcard/dir%20name/shot.png:12:4?v=1#top", 0);
+        check(t2 != null && "/sdcard/dir name/shot.png".equals(t2.path())
+                && t2.line() == 12 && t2.kind() == PathTarget.Kind.IMAGE,
+            "file://localhost/ decoding + ?q#f and :line:col stripping -> IMAGE");
+
+        PathTarget t3 = PathTarget.parse("FILE:///sdcard/build%20out/app-debug.apk?t=9#frag", 0);
+        check(t3 != null && "/sdcard/build out/app-debug.apk".equals(t3.path())
+                && t3.line() == 0 && t3.kind() == PathTarget.Kind.APK,
+            "FILE:/// uppercase + query/frag stripping -> APK");
+    }
+
+    private static void testLineColonBeforeExtensionCheck() {
+        PathTarget imgWithLine = PathTarget.parse("/sdcard/a.png:10", 0);
+        check(imgWithLine != null && "/sdcard/a.png".equals(imgWithLine.path())
+                && imgWithLine.line() == 10 && imgWithLine.kind() == PathTarget.Kind.IMAGE,
+            "/sdcard/a.png:10 strips :10 before extension classification -> IMAGE");
+
+        PathTarget webpWithCol = PathTarget.parse("/sdcard/photo.WEBP:3:7?raw=1#view", 0);
+        check(webpWithCol != null && "/sdcard/photo.WEBP".equals(webpWithCol.path())
+                && webpWithCol.line() == 3 && webpWithCol.kind() == PathTarget.Kind.IMAGE,
+            "/sdcard/photo.WEBP:3:7?raw=1#view -> IMAGE at line 3");
+
+        PathTarget spacedCode = PathTarget.parse("/data/a b.ts:12:4", 0);
+        check(spacedCode != null && "/data/a b.ts".equals(spacedCode.path())
+                && spacedCode.line() == 12 && spacedCode.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "/data/a b.ts:12:4 -> TEXT_OR_CODE at line 12");
+
+        PathTarget shellScript = PathTarget.parse("/sdcard/deploy.sh:99", 0);
+        check(shellScript != null && "/sdcard/deploy.sh".equals(shellScript.path())
+                && shellScript.line() == 99 && shellScript.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "/sdcard/deploy.sh:99 -> TEXT_OR_CODE at line 99");
+    }
+
+    private static void testApkPrioritizedBeforeArchive() {
+        for (String apk : List.of("/sdcard/app.apk", "/sdcard/Download/Release.APK?dl=1#end")) {
+            PathTarget t = PathTarget.parse(apk, 0);
+            check(t != null && t.kind() == PathTarget.Kind.APK, apk + " classified as APK before ARCHIVE");
+        }
+
+        for (String arc : List.of(
+            "/sdcard/a.zip", "/sdcard/a.7z", "/sdcard/a.tar", "/sdcard/a.tgz",
+            "/sdcard/a.tar.gz", "/sdcard/a.gz", "/sdcard/a.bz2", "/sdcard/a.xz",
+            "/sdcard/a.rar", "/sdcard/a.jar"
+        )) {
+            PathTarget t = PathTarget.parse(arc, 0);
+            check(t != null && t.kind() == PathTarget.Kind.ARCHIVE, arc + " classified as ARCHIVE");
+        }
+    }
+
+    private static void testDirectoryDocumentMediaTextRouting() {
+        for (String dir : List.of("/sdcard/Download/", "/", "/sdcard/sub/?q=1")) {
+            PathTarget t = PathTarget.parse(dir, 0);
+            check(t != null && t.kind() == PathTarget.Kind.DIRECTORY, dir + " -> DIRECTORY");
+        }
+
+        for (String doc : List.of(
+            "/sdcard/report.pdf", "/sdcard/spec.docx", "/sdcard/budget.xlsx",
+            "/sdcard/deck.pptx", "/sdcard/index.html", "/sdcard/page.htm"
+        )) {
+            PathTarget t = PathTarget.parse(doc, 0);
+            check(t != null && t.kind() == PathTarget.Kind.DOCUMENT, doc + " -> DOCUMENT");
+        }
+
+        for (String media : List.of(
+            "/sdcard/song.mp3", "/sdcard/clip.wav", "/sdcard/voice.ogg", "/sdcard/track.m4a",
+            "/sdcard/lossless.flac", "/sdcard/audio.aac", "/sdcard/msg.opus",
+            "/sdcard/video.mp4", "/sdcard/web.webm", "/sdcard/movie.mkv", "/sdcard/cam.mov"
+        )) {
+            PathTarget t = PathTarget.parse(media, 0);
+            check(t != null && t.kind() == PathTarget.Kind.MEDIA, media + " -> MEDIA");
+        }
+
+        for (String text : List.of("/sdcard/README.md", "/sdcard/notes.txt", "/sdcard/Makefile", "/sdcard/data.json")) {
+            PathTarget t = PathTarget.parse(text, 0);
+            check(t != null && t.kind() == PathTarget.Kind.TEXT_OR_CODE, text + " -> TEXT_OR_CODE");
+        }
+    }
+
+    private static void testExplicitLineFallback() {
+        PathTarget explicit = PathTarget.parse("/sdcard/Main.java", 42);
+        check(explicit != null && "/sdcard/Main.java".equals(explicit.path())
+                && explicit.line() == 42 && explicit.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "explicitLine used when path has no embedded :line");
+
+        PathTarget embedded = PathTarget.parse("/sdcard/Main.java:17", 0);
+        check(embedded != null && "/sdcard/Main.java".equals(embedded.path()) && embedded.line() == 17,
+            "embedded :17 used when explicitLine <= 0");
+    }
+
+    private static void testHashLineFragmentAndDottedDirs() {
+        PathTarget hashRange = PathTarget.parse("file:///sdcard/notes.md#L10-L20", 0);
+        check(hashRange != null && "/sdcard/notes.md".equals(hashRange.path())
+                && hashRange.line() == 10 && hashRange.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "file:///sdcard/notes.md#L10-L20 extracts start line 10");
+
+        PathTarget hashSingle = PathTarget.parse("/path/bili_upload.py?raw=1#L10", 0);
+        check(hashSingle != null && "/path/bili_upload.py".equals(hashSingle.path())
+                && hashSingle.line() == 10 && hashSingle.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "/path/bili_upload.py?raw=1#L10 extracts line 10");
+
+        PathTarget nonLineFrag = PathTarget.parse("file:///sdcard/notes.md#heading", 0);
+        check(nonLineFrag != null && "/sdcard/notes.md".equals(nonLineFrag.path())
+                && nonLineFrag.line() == 0 && nonLineFrag.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "non-line #heading fragment yields line 0");
+
+        PathTarget invalidHashLine = PathTarget.parse("/sdcard/notes.md#L0", 0);
+        check(invalidHashLine != null && invalidHashLine.line() == 0, "#L0 yields line 0");
+
+        PathTarget malformedHash = PathTarget.parse("/sdcard/notes.md#L10abc", 0);
+        check(malformedHash != null && malformedHash.line() == 0, "#L10abc yields line 0");
+
+        // Dotted directories without trailing slash classify as TEXT_OR_CODE so NativeWorkspaceTools stats them
+        for (String dottedDir : List.of(
+            "/data/data/ha.chi.mia/files/home/workspace/v0.2.16",
+            "/data/data/ha.chi.mia/files/home/workspace/ha.chi.mia",
+            "/data/data/ha.chi.mia/files/home/workspace/release.d"
+        )) {
+            PathTarget t = PathTarget.parse(dottedDir, 0);
+            check(t != null && dottedDir.equals(t.path()) && t.line() == 0
+                    && t.kind() == PathTarget.Kind.TEXT_OR_CODE,
+                "dotted dir without slash -> TEXT_OR_CODE for remote stat: " + dottedDir);
+        }
+
+        // Large file with line number still classifies as TEXT_OR_CODE and preserves line
+        PathTarget largeLine = PathTarget.parse("/data/data/ha.chi.mia/files/home/workspace/MainActivity.java:2000", 0);
+        check(largeLine != null && largeLine.line() == 2000 && largeLine.kind() == PathTarget.Kind.TEXT_OR_CODE
+                && AdminValues.TEXT_MAX == 48 * 1024,
+            "MainActivity.java:2000 preserves line 2000 with AdminValues.TEXT_MAX == 48KB");
+    }
+
+    private static void testNullAndNonLocalInputsDoNotCrash() {
+        PathTarget nil = PathTarget.parse(null, 0);
+        check(nil == null || nil.path().isEmpty(), "null input handled without throwing");
+
+        PathTarget empty = PathTarget.parse("", 0);
+        check(empty == null || empty.path().isEmpty(), "empty input handled without throwing");
+    }
+
+    private static void testAdminRequestPinnedAndRelativePaths() {
+        AdminRequest.Call arcCall = AdminRequest.route(
+            AdminRequest.Op.ARCHIVE_LIST,
+            Map.of("file", "sub/pack.zip", "dir", ""),
+            "/sdcard/Download"
+        );
+        check("/api/arc/list".equals(arcCall.path()), "ARCHIVE_LIST routes to /api/arc/list");
+        check("/sdcard/Download/sub/pack.zip".equals(arcCall.body().get("path")),
+            "ARCHIVE_LIST joins pinned parent/cwd and relative archive path");
+
+        AdminRequest.Call codeCall = AdminRequest.route(
+            AdminRequest.Op.CODE_OPEN,
+            Map.of("file", "src/Main.java"),
+            "/sdcard/work"
+        );
+        check("/sdcard/work/src/Main.java".equals(codeCall.body().get("path")),
+            "CODE_OPEN joins pinned cwd and relative code path");
+
+        AdminRequest.TargetScope aliasExact = AdminRequest.resolveTargetScope("/sdcard/sub/a.java", "/storage/emulated/0");
+        check("/sdcard".equals(aliasExact.pinnedWorkspace()) && "sub/a.java".equals(aliasExact.relativePath()),
+            "resolveTargetScope exact /storage/emulated/0 without trailing slash -> pinned=/sdcard, rel=sub/a.java");
+
+        AdminRequest.TargetScope subScope = AdminRequest.resolveTargetScope("/sdcard/work/src/Main.java", "/sdcard/work/");
+        check("/sdcard/work".equals(subScope.pinnedWorkspace()) && "src/Main.java".equals(subScope.relativePath()),
+            "resolveTargetScope strips trailing slash on cwd");
+
+        AdminRequest.TargetScope outsideScope = AdminRequest.resolveTargetScope("/sdcard/Download/a.zip", "/sdcard/work");
+        check("/sdcard/Download".equals(outsideScope.pinnedWorkspace()) && "a.zip".equals(outsideScope.relativePath()),
+            "resolveTargetScope pins parent dir when target is outside cwd");
+
+        expectInvalidAdmin(() -> AdminRequest.route(
+            AdminRequest.Op.ARCHIVE_LIST, Map.of("file", "../secret.zip", "dir", ""), "/sdcard/Download"),
+            "ARCHIVE_LIST rejects ../ traversal");
+        expectInvalidAdmin(() -> AdminRequest.route(
+            AdminRequest.Op.ARCHIVE_LIST, Map.of("file", "app.apk", "dir", ""), "/sdcard/Download"),
+            "ARCHIVE_LIST rejects .apk (handled by native APK installer)");
+        expectInvalidAdmin(() -> AdminRequest.route(
+            AdminRequest.Op.CODE_OPEN, Map.of("file", "../Main.java"), "/sdcard/work"),
+            "CODE_OPEN rejects ../ traversal");
+        expectInvalidAdmin(() -> AdminRequest.route(
+            AdminRequest.Op.CODE_OPEN, Map.of("file", ".hidden.txt"), "/sdcard/work"),
+            "CODE_OPEN rejects dotfile (falls back to native text viewer)");
+        expectInvalidAdmin(() -> AdminRequest.route(
+            AdminRequest.Op.CODE_OPEN, Map.of("file", "run.sh"), "/sdcard/work"),
+            "CODE_OPEN rejects .sh outside AdminValues.EDITABLE (falls back to native text viewer)");
+    }
+}

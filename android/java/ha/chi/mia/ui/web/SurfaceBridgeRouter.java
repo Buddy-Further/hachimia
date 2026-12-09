@@ -9,7 +9,6 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Handler;
 import android.util.Base64;
-import android.widget.Toast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.MiniJson;
@@ -138,7 +137,7 @@ final class SurfaceBridgeRouter {
             case "pref_set" -> handlePrefChange(MiniJson.str(msg, "k", ""), MiniJson.str(msg, "v", ""), false);
             case "pref_del" -> handlePrefChange(MiniJson.str(msg, "k", ""), null, true);
             case "theme_sync" -> handleThemeSync(msg);
-            case "ui_changed" -> host.onUiPrefChanged(MiniJson.str(msg, "key", ""), msg.get("val"));
+            case "ui_changed" -> { String uk = MiniJson.str(msg, "key", ""); Object uv = msg.get("val"); host.onUiPrefChanged(uk, uv); NativeWebSurfacePane.notifyUiPrefChanged(host, uk, uv); }
             case "title" -> {
                 String pg = MiniJson.str(msg, "page", "");
                 if (!pg.isEmpty()) updateCurrentPage.accept(pg);
@@ -333,6 +332,7 @@ final class SurfaceBridgeRouter {
                 }
             } catch (RuntimeException ignored) { /* ignore malformed json */ }
         }
+        NativeWebSurfacePane.notifyPrefChanged(host, key, remove ? null : value);
     }
 
     private void handleThemeSync(Map<String, Object> msg) {
@@ -404,7 +404,7 @@ final class SurfaceBridgeRouter {
                 MiniJson.str(msg, "projectId", ""), MiniJson.str(msg, "path", ""), MiniJson.str(msg, "name", ""));
             case "open_files" -> host.onOpenFiles(MiniJson.str(msg, "path", ""));
             case "open_path" -> host.onOpenPath(MiniJson.str(msg, "path", ""), MiniJson.numInt(msg, "line", 0));
-            case "open_term" -> host.onOpenTerm(MiniJson.str(msg, "cwd", ""));
+            case "open_term" -> host.onOpenTerm(MiniJson.str(msg, "cwd", ""), MiniJson.str(msg, "login", ""));
             case "open_git" -> host.onOpenGit(MiniJson.str(msg, "cwd", ""));
             case "open_browser" -> host.onOpenBrowser(MiniJson.str(msg, "url", ""));
             case "insert_draft" -> host.onInsertDraft(MiniJson.str(msg, "text", ""));
@@ -413,8 +413,7 @@ final class SurfaceBridgeRouter {
             case "copy_text" -> copyTextToClipboard(MiniJson.str(msg, "text", ""));
             case "open_url" -> openExternalUrl(MiniJson.str(msg, "url", ""));
             case "share_text" -> sharePlainText(MiniJson.str(msg, "text", ""));
-            case "save_as" -> Toast.makeText(act,
-                NativeTheme.f("已保存：{0}", MiniJson.str(msg, "path", "")), Toast.LENGTH_LONG).show();
+            case "save_as" -> SurfaceSaveAsHelper.startSaveAs(act, MiniJson.str(msg, "path", ""), MiniJson.str(msg, "name", ""), MiniJson.str(msg, "mime", ""));
             default -> { /* ignore */ }
         }
     }

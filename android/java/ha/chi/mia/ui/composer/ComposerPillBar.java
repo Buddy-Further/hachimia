@@ -1,21 +1,29 @@
 package ha.chi.mia.ui.composer;
 
+import android.app.Activity;
+import android.content.ClipData;
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
+import android.net.Uri;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.util.Pair;
 import android.util.TypedValue;
+import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+
+import androidx.core.view.ContentInfoCompat;
+import androidx.core.view.ViewCompat;
 
 import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeFontLoader;
@@ -24,16 +32,48 @@ import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * 底部输入主胶囊栏（承载 ＋、EditText、插话⚡、发送/停止矢量图标按钮与 144Hz StyleState 着色）。
  */
-final class ComposerPillBar extends LinearLayout {
+public final class ComposerPillBar extends LinearLayout {
     interface Listener {
         void onPlusClicked();
         void onInterjectClicked();
         void onSendOrStopClicked();
         void onCtrlEnterPressed();
         void onUserTextEdited(String text);
+        default void onReceiveContentUris(List<Uri> uris) {}
+    }
+
+    public static boolean isEnterToSend(String enterKeyPref) {
+        return !"newline".equals(enterKeyPref);
+    }
+
+    public static boolean shouldSendOnEnterKey(String enterKeyPref, boolean ctrlPressed, boolean shiftPressed) {
+        if (shiftPressed) return false;
+        return isEnterToSend(enterKeyPref) || ctrlPressed;
+    }
+
+    public static int imeOptionsForEnterKey(String enterKeyPref) {
+        return EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            | (isEnterToSend(enterKeyPref) ? EditorInfo.IME_ACTION_SEND : EditorInfo.IME_FLAG_NO_ENTER_ACTION);
+    }
+
+    public static int rawInputTypeForEnterKey(String enterKeyPref) {
+        int base = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+        return isEnterToSend(enterKeyPref) ? base : (base | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+    }
+
+    public static boolean shouldSendOnEditorAction(
+            String enterKeyPref, int actionId, boolean keyDown, boolean ctrlPressed, boolean shiftPressed) {
+        if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
+            return keyDown && isEnterToSend(enterKeyPref);
+        }
+        return actionId == EditorInfo.IME_NULL
+            && keyDown && shouldSendOnEnterKey(enterKeyPref, ctrlPressed, shiftPressed);
     }
 
     private final Context ctx;
@@ -50,6 +90,7 @@ final class ComposerPillBar extends LinearLayout {
     private final ComposerShadowDrawable sendStopBg = new ComposerShadowDrawable();
 
     private boolean suppressTextWatch;
+    private String enterKeyPref = "send";
     private NativeTheme lastTheme;
     private float lastBodySp = -1f;
     private float lastFontScale = -1f;
@@ -73,9 +114,7 @@ final class ComposerPillBar extends LinearLayout {
         setBackground(containerBg);
 
         plusBtn = makeIconBtn(NativeTheme.t("添加附件"), 32, 7);
-        plusBtn.setOnClickListener(v -> {
-            if (this.listener != null) this.listener.onPlusClicked();
-        });
+        plusBtn.setOnClickListener(v -> { if (this.listener != null) this.listener.onPlusClicked(); });
         LayoutParams plp = new LayoutParams(theme.dp(32), theme.dp(32));
         plp.bottomMargin = theme.dp(4);
         plp.rightMargin = theme.dp(6);
@@ -87,7 +126,6 @@ final class ComposerPillBar extends LinearLayout {
         inputEdit.setInputType(InputType.TYPE_CLASS_TEXT
             | InputType.TYPE_TEXT_FLAG_MULTI_LINE
             | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        inputEdit.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         inputEdit.setMinLines(1);
         inputEdit.setMaxLines(5);
         inputEdit.setMinHeight(0);
@@ -96,14 +134,13 @@ final class ComposerPillBar extends LinearLayout {
         inputEdit.setHorizontallyScrolling(false);
         inputEdit.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         inputEdit.setPadding(theme.dp(4), theme.dp(8), theme.dp(4), theme.dp(8));
+        applyEnterKeyMode(false);
         addView(inputEdit, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         interjectBtn = makeIconBtn(NativeTheme.t("插话"), 34, 8);
         interjectBtn.setBackground(interjectBg);
         interjectBtn.setVisibility(GONE);
-        interjectBtn.setOnClickListener(v -> {
-            if (this.listener != null) this.listener.onInterjectClicked();
-        });
+        interjectBtn.setOnClickListener(v -> { if (this.listener != null) this.listener.onInterjectClicked(); });
         LayoutParams ilp = new LayoutParams(theme.dp(34), theme.dp(34));
         ilp.leftMargin = theme.dp(4);
         ilp.bottomMargin = theme.dp(3);
@@ -111,9 +148,7 @@ final class ComposerPillBar extends LinearLayout {
 
         sendStopBtn = makeIconBtn(NativeTheme.t("发送"), 40, 10);
         sendStopBtn.setBackground(sendStopBg);
-        sendStopBtn.setOnClickListener(v -> {
-            if (this.listener != null) this.listener.onSendOrStopClicked();
-        });
+        sendStopBtn.setOnClickListener(v -> { if (this.listener != null) this.listener.onSendOrStopClicked(); });
         LayoutParams slp = new LayoutParams(theme.dp(40), theme.dp(40));
         slp.leftMargin = theme.dp(6);
         addView(sendStopBtn, slp);
@@ -122,21 +157,29 @@ final class ComposerPillBar extends LinearLayout {
         applyTheme(theme);
     }
 
-    View plusBtn() {
-        return plusBtn;
+    void setEnterKeyMode(String pref) {
+        String next = (pref == null || pref.isEmpty()) ? "send" : pref;
+        boolean changed = !next.equals(this.enterKeyPref);
+        this.enterKeyPref = next;
+        applyEnterKeyMode(changed);
     }
 
-    EditText inputEdit() {
-        return inputEdit;
+    private void applyEnterKeyMode(boolean restartIme) {
+        inputEdit.setRawInputType(rawInputTypeForEnterKey(enterKeyPref));
+        inputEdit.setHorizontallyScrolling(false);
+        inputEdit.setMaxLines(5);
+        int keep = inputEdit.getImeOptions() & ~EditorInfo.IME_MASK_ACTION & ~EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+        inputEdit.setImeOptions(keep | imeOptionsForEnterKey(enterKeyPref));
+        if (restartIme && inputEdit.hasFocus()) {
+            InputMethodManager imm = ctx.getSystemService(InputMethodManager.class);
+            if (imm != null) imm.restartInput(inputEdit);
+        }
     }
 
-    void clearInputFocus() {
-        inputEdit.clearFocus();
-    }
-
-    String getInputText() {
-        return inputEdit.getText().toString();
-    }
+    View plusBtn() { return plusBtn; }
+    EditText inputEdit() { return inputEdit; }
+    void clearInputFocus() { inputEdit.clearFocus(); }
+    String getInputText() { return inputEdit.getText().toString(); }
 
     void setInputText(String text, boolean moveSelectionToEnd, boolean focus) {
         suppressTextWatch = true;
@@ -156,9 +199,7 @@ final class ComposerPillBar extends LinearLayout {
         suppressTextWatch = false;
     }
 
-    boolean hasDraft(boolean hasAttachments) {
-        return !getInputText().trim().isEmpty() || hasAttachments;
-    }
+    boolean hasDraft(boolean hasAttachments) { return !getInputText().trim().isEmpty() || hasAttachments; }
 
     void applyTheme(NativeTheme nextTheme) {
         if (nextTheme == null || nextTheme == lastTheme) return;
@@ -282,16 +323,113 @@ final class ComposerPillBar extends LinearLayout {
             }
         });
 
-        inputEdit.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER && event.isCtrlPressed()) {
+        inputEdit.setOnEditorActionListener((v, actionId, event) -> {
+            boolean down = event == null || event.getAction() == KeyEvent.ACTION_DOWN;
+            boolean ctrl = event != null && (event.isCtrlPressed() || event.isMetaPressed());
+            boolean shift = event != null && event.isShiftPressed();
+            if (actionId == EditorInfo.IME_NULL) {
                 Editable ed = inputEdit.getText();
-                if (ed != null && BaseInputConnection.getComposingSpanStart(ed) < 0) {
+                if (event == null || ed == null || BaseInputConnection.getComposingSpanStart(ed) >= 0) return false;
+            }
+            if (shouldSendOnEditorAction(enterKeyPref, actionId, down, ctrl, shift)) {
+                if (listener != null) listener.onCtrlEnterPressed();
+                return true;
+            }
+            return false;
+        });
+
+        inputEdit.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN
+                    && (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                Editable ed = inputEdit.getText();
+                if (ed != null && BaseInputConnection.getComposingSpanStart(ed) < 0
+                        && shouldSendOnEnterKey(enterKeyPref, event.isCtrlPressed() || event.isMetaPressed(), event.isShiftPressed())) {
                     if (listener != null) listener.onCtrlEnterPressed();
                     return true;
                 }
             }
             return false;
         });
+
+        ViewCompat.setOnReceiveContentListener(inputEdit, new String[] { "image/*", "*/*" }, (v, payload) -> {
+            Pair<ContentInfoCompat, ContentInfoCompat> split = payload.partition(item -> item.getUri() != null);
+            if (split.first != null && split.first.getClip() != null) {
+                List<Uri> uris = extractClipUris(split.first.getClip());
+                if (!uris.isEmpty() && listener != null) listener.onReceiveContentUris(uris);
+            }
+            return split.second;
+        });
+
+        OnDragListener dropListener = (v, event) -> handleDragEvent(v, event);
+        setOnDragListener(dropListener);
+        inputEdit.setOnDragListener(dropListener);
+    }
+
+    private boolean handleDragEvent(View target, DragEvent event) {
+        switch (event.getAction()) {
+            case DragEvent.ACTION_DRAG_STARTED:
+                return event.getClipDescription() != null;
+            case DragEvent.ACTION_DRAG_ENTERED:
+                containerBg.setFocused(true);
+                return true;
+            case DragEvent.ACTION_DRAG_EXITED:
+            case DragEvent.ACTION_DRAG_ENDED:
+                containerBg.setFocused(theme.tokens.rules.useFocusRingOnComposer() && inputEdit.hasFocus());
+                return true;
+            case DragEvent.ACTION_DROP:
+                containerBg.setFocused(theme.tokens.rules.useFocusRingOnComposer() && inputEdit.hasFocus());
+                ClipData clip = event.getClipData();
+                if (clip == null) return false;
+                if (ctx instanceof Activity a) {
+                    try { a.requestDragAndDropPermissions(event); }
+                    catch (RuntimeException ignored) { /* 跨应用拖拽权限不可用时仍尝试直接读取 */ }
+                }
+                List<Uri> uris = extractClipUris(clip);
+                if (!uris.isEmpty()) {
+                    if (listener != null) listener.onReceiveContentUris(uris);
+                    return true;
+                }
+                if (target != inputEdit) {
+                    String droppedText = extractClipText(clip);
+                    if (!droppedText.isEmpty()) {
+                        insertDroppedText(droppedText);
+                        return true;
+                    }
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private static List<Uri> extractClipUris(ClipData clip) {
+        List<Uri> uris = new ArrayList<>();
+        for (int i = 0, n = clip.getItemCount(); i < n; i++) {
+            Uri u = clip.getItemAt(i).getUri();
+            if (u != null) uris.add(u);
+        }
+        return uris;
+    }
+
+    private String extractClipText(ClipData clip) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0, n = clip.getItemCount(); i < n; i++) {
+            CharSequence t = clip.getItemAt(i).coerceToText(ctx);
+            if (t != null && t.length() > 0) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(t);
+            }
+        }
+        return sb.toString();
+    }
+
+    private void insertDroppedText(String text) {
+        Editable ed = inputEdit.getText();
+        if (ed == null) return;
+        int start = Math.max(0, inputEdit.getSelectionStart());
+        int end = Math.max(0, inputEdit.getSelectionEnd());
+        if (start > end) { int tmp = start; start = end; end = tmp; }
+        ed.replace(start, end, text);
     }
 
     private ImageView makeIconBtn(String desc, int sizeDp, int padDp) {

@@ -31,6 +31,7 @@ import ha.chi.mia.ui.widgets.ParagraphGeometry;
 import ha.chi.mia.ui.widgets.ParagraphTextView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 import ha.chi.mia.ui.widgets.TableBlockView;
+import ha.chi.mia.ui.widgets.ToolOutputPathSpanHelper;
 import ha.chi.mia.ui.widgets.UserBubbleDrawable;
 
 import java.util.ArrayList;
@@ -83,6 +84,7 @@ public final class P1VisualFixesTest {
         testM1ThemeContrastAndAlertDialog();
         testM1EdgeFadeOverlayColorAndConstants();
         testM1CodeBlockSlicer120Lines();
+        testAdversarialToolOutputPathSpans();
 
         System.out.println("PASS P1VisualFixesTest (" + passed + " assertions)");
     }
@@ -301,10 +303,30 @@ public final class P1VisualFixesTest {
                 && "/dir/weizhuang-compare".equals(dirLink.target()),
             "/dir/weizhuang-compare -> LOCAL_FILE");
 
-        NativeChatView.LinkAction scriptFile = NativeChatView.classifyLinkTarget("/path/bili_upload.py?raw=1#L10");
-        check(scriptFile.kind() == NativeChatView.LinkKind.LOCAL_FILE
-                && "/path/bili_upload.py".equals(scriptFile.target()),
-            "/path/bili_upload.py strips query/fragment -> LOCAL_FILE");
+        NativeChatView.LinkAction scriptSection = NativeChatView.classifyLinkTarget("/path/bili_upload.py?raw=1#section");
+        check(scriptSection.kind() == NativeChatView.LinkKind.LOCAL_FILE
+                && "/path/bili_upload.py".equals(scriptSection.target()),
+            "/path/bili_upload.py?raw=1#section strips query and non-line fragment -> LOCAL_FILE");
+
+        NativeChatView.LinkAction scriptLine = NativeChatView.classifyLinkTarget("/path/bili_upload.py?raw=1#L10");
+        check(scriptLine.kind() == NativeChatView.LinkKind.LOCAL_FILE
+                && "/path/bili_upload.py:10".equals(scriptLine.target()),
+            "/path/bili_upload.py?raw=1#L10 preserves #L10 -> /path/bili_upload.py:10");
+
+        NativeChatView.LinkAction hashRange = NativeChatView.classifyLinkTarget("file:///sdcard/notes.md#L10-L20");
+        check(hashRange.kind() == NativeChatView.LinkKind.LOCAL_FILE
+                && "/sdcard/notes.md:10".equals(hashRange.target()),
+            "file:///sdcard/notes.md#L10-L20 preserves line 10 -> /sdcard/notes.md:10");
+
+        NativeChatView.LinkAction hashHeading = NativeChatView.classifyLinkTarget("file:///sdcard/notes.md#heading");
+        check(hashHeading.kind() == NativeChatView.LinkKind.LOCAL_FILE
+                && "/sdcard/notes.md".equals(hashHeading.target()),
+            "file:///sdcard/notes.md#heading strips non-line fragment -> /sdcard/notes.md");
+
+        NativeChatView.LinkAction colonLine = NativeChatView.classifyLinkTarget("/sdcard/MainActivity.java:2000:12");
+        check(colonLine.kind() == NativeChatView.LinkKind.LOCAL_FILE
+                && "/sdcard/MainActivity.java:2000".equals(colonLine.target()),
+            "/sdcard/MainActivity.java:2000:12 preserves line 2000");
 
         // 空值与不支持 scheme
         NativeChatView.LinkAction empty = NativeChatView.classifyLinkTarget("");
@@ -1680,5 +1702,40 @@ public final class P1VisualFixesTest {
                 && CodeBlockView.computeLogicalLineStarts(emptyFirst.displayCode()).length == 1
                 && emptyFirst.displayTokens().isEmpty(),
             "maxLines=1 with leading newline produces empty displayCode and empty tokens");
+    }
+
+    private static void testAdversarialToolOutputPathSpans() {
+        List<ToolOutputPathSpanHelper.Range> bracket = ToolOutputPathSpanHelper.findRanges(
+            "See [/data/data/ha.chi.mia/a.java:42]");
+        check(bracket.size() == 1 && "/data/data/ha.chi.mia/a.java:42".equals(bracket.get(0).target()),
+            "ToolOutputPathSpanHelper stops before closing ]");
+
+        List<ToolOutputPathSpanHelper.Range> curly = ToolOutputPathSpanHelper.findRanges(
+            "path={/sdcard/foo/bar.md}");
+        check(curly.size() == 1 && "/sdcard/foo/bar.md".equals(curly.get(0).target()),
+            "ToolOutputPathSpanHelper stops before closing }");
+
+        List<ToolOutputPathSpanHelper.Range> cjk = ToolOutputPathSpanHelper.findRanges(
+            "【/sdcard/a.md】、「/sdcard/b.kt:9」、《/sdcard/c.txt》");
+        check(cjk.size() == 3
+                && "/sdcard/a.md".equals(cjk.get(0).target())
+                && "/sdcard/b.kt:9".equals(cjk.get(1).target())
+                && "/sdcard/c.txt".equals(cjk.get(2).target()),
+            "ToolOutputPathSpanHelper parses paths inside 【】「」《》 without trailing delimiters");
+
+        List<ToolOutputPathSpanHelper.Range> errPunct = ToolOutputPathSpanHelper.findRanges(
+            "Error: 读取失败 /sdcard/foo.java:10！\nerror: 缺失 /sdcard/bar.java:20？");
+        check(errPunct.size() == 2
+                && "/sdcard/foo.java:10".equals(errPunct.get(0).target())
+                && "/sdcard/bar.java:20".equals(errPunct.get(1).target()),
+            "ToolOutputPathSpanHelper stops before ！ and ？ on Error:/error: lines");
+
+        List<ToolOutputPathSpanHelper.Range> quoted = ToolOutputPathSpanHelper.findRanges(
+            "打开 \"/sdcard/a.txt\" 和 '/sdcard/b.txt' 与 [file:///sdcard/notes.md#L10-L20]");
+        check(quoted.size() == 3
+                && "/sdcard/a.txt".equals(quoted.get(0).target())
+                && "/sdcard/b.txt".equals(quoted.get(1).target())
+                && "file:///sdcard/notes.md#L10-L20".equals(quoted.get(2).target()),
+            "ToolOutputPathSpanHelper stops before quotes and closing bracket on file:// URL");
     }
 }

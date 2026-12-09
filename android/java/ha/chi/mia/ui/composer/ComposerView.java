@@ -2,6 +2,7 @@ package ha.chi.mia.ui.composer;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
@@ -114,6 +115,9 @@ public final class ComposerView extends LinearLayout {
             @Override public void onSendOrStopClicked() { ComposerView.this.onSendOrStopClicked(); }
             @Override public void onCtrlEnterPressed() { triggerSend("auto"); }
             @Override public void onUserTextEdited(String v) { handleUserTextEdited(v); }
+            @Override public void onReceiveContentUris(List<Uri> uris) {
+                if (callbacks != null && uris != null && !uris.isEmpty()) callbacks.onReceiveContentUris(uris);
+            }
         });
         innerColumn.addView(pillBar, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -179,6 +183,14 @@ public final class ComposerView extends LinearLayout {
         String safe = dir == null ? "" : dir;
         completionCtrl.setWorkspaceDir(safe);
         metaBar.updateWorkspaceDir(safe);
+    }
+
+    public void setBoundProject(String projectName, boolean hasProjectsAvailable) {
+        metaBar.setBoundProject(projectName, hasProjectsAvailable);
+    }
+
+    public void setEnterKeyMode(String mode) {
+        pillBar.setEnterKeyMode(mode);
     }
 
     public void switchSession(String nextSessionId) {

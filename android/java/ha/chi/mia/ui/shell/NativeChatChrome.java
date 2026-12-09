@@ -28,6 +28,7 @@ import ha.chi.mia.ui.widgets.LivenessDotsView;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.Consumer;
 
 /**
  * 原生聊天页外框 Chrome 视图（≤ 360 行，工具条/回底钮/胶囊防抖拆入 ChatTopbarMenu）：
@@ -54,7 +55,7 @@ public final class NativeChatChrome {
     private final View subDot;
     private final GradientDrawable subDotBg = new GradientDrawable();
     private final IsolatedTextView subtitleView;
-    private IsolatedTextView welcomeView;
+    private NativeWelcomeHelper welcomeHelper;
     private final LinearLayout selectionBar;
     private final ImageView selCopyBtn;
     private final ImageView selClearBtn;
@@ -248,12 +249,7 @@ public final class NativeChatChrome {
     }
 
     void attachOverlays(FrameLayout listHost) {
-        welcomeView = new IsolatedTextView(act);
-        welcomeView.setGravity(Gravity.CENTER);
-        welcomeView.setIncludeFontPadding(false);
-        welcomeView.setVisibility(View.GONE);
-        listHost.addView(welcomeView, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        welcomeHelper = new NativeWelcomeHelper(act, theme, listHost);
         banner.attachTo(listHost, theme);
         jumpBottom.attachTo(listHost, theme);
 
@@ -283,12 +279,7 @@ public final class NativeChatChrome {
         lastRightInset = nr;
         syncTopbarGeometry();
         contextBarView.applyHorizontalInsets(nl, nr);
-        if (welcomeView != null) {
-            int left = nl + sidePad + theme.dp(20), right = nr + sidePad + theme.dp(20);
-            if (welcomeView.getPaddingLeft() != left || welcomeView.getPaddingRight() != right) {
-                welcomeView.setPadding(left, 0, right, 0);
-            }
-        }
+        if (welcomeHelper != null) welcomeHelper.applyInsets(nl + sidePad, nr + sidePad);
         int rm = computeJumpBottomRightMarginPx(nr, 0, theme.dp(ChatTopbarMenu.JUMP_END_GAP_DP));
         jumpBottom.applyMargins(rm, theme.dp(ChatTopbarMenu.JUMP_BOTTOM_MARGIN_DP) + nb, inMeasure);
         if (selectionBar.getLayoutParams() instanceof FrameLayout.LayoutParams slp) {
@@ -376,17 +367,22 @@ public final class NativeChatChrome {
         LivenessDotsView.setOverlayPaused(false);
         UiMotion.setPulseRunning(subDot, false);
         uiHandler.removeCallbacks(bannerTick);
+        if (welcomeHelper != null) welcomeHelper.destroy();
         lastChromeState = null;
+    }
+
+    void configureWelcome(Runnable onSetup, Consumer<String> onUrl) {
+        if (welcomeHelper != null) welcomeHelper.configure(onSetup, onUrl);
+    }
+
+    void refreshWelcomeAndNotices() {
+        if (welcomeHelper != null) welcomeHelper.refreshAsync();
     }
 
     private void applyBannerMode(ChatState s) {
         if (destroyed || s == null) return;
         banner.update(s, theme);
-        if (welcomeView != null) {
-            int visible = theme.tokens.rules.isMinimal() && !theme.dark && s.isBlankNewConversation()
-                ? View.VISIBLE : View.GONE;
-            if (welcomeView.getVisibility() != visible) welcomeView.setVisibility(visible);
-        }
+        if (welcomeHelper != null) welcomeHelper.syncVisibility(theme, s);
     }
 
     void setJumpBottomVisible(boolean v) { jumpBottom.setVisible(v); }
@@ -430,12 +426,7 @@ public final class NativeChatChrome {
         int cardStroke = theme.tokens.borderCardDp > 0f ? theme.borderPx(rules.cardStrokeDp(theme.tokens.borderCardDp)) : 0;
         int strokeColor = rules.strokeColor(theme.tokens.borderSubtle, theme.tokens);
         banner.applyTheme(nextTheme, cardStroke, strokeColor);
-        if (welcomeView != null) {
-            welcomeView.setText(NativeTheme.t("有什么可以帮你？"));
-            welcomeView.setTextColor(nextTheme.fg);
-            welcomeView.setTypeface(nextTheme.uiBoldTypeface);
-            welcomeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, nextTheme.uiSp(22f));
-        }
+        if (welcomeHelper != null) welcomeHelper.applyTheme(nextTheme);
         applyBannerMode(lastChromeState);
         selectionBar.setElevation(0f);
         selBg.setColor(rules.isHardEdge() ? theme.tokens.bg2 : theme.tokens.bg3);

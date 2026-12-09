@@ -77,8 +77,8 @@
     __sfSend({ t: "action", act: "open_term", cwd });
   }
 
-  function openLoginTerm() {
-    __sfSend({ t: "action", act: "open_term", cwd: "" });
+  function openLoginTerm(method) {
+    __sfSend({ t: "action", act: "open_term", cwd: "", login: typeof method === "string" && method ? method : "personal" });
   }
 
   function openGit(cwd) {
@@ -188,6 +188,25 @@
     schedPollSet(name === "sched");
   }
 
+  function __sfSyncFoldSetting() {
+    const row = $("row-fold");
+    if (!row) return;
+    const seen = localStorage.getItem("cc_lay_fold_seen") === "1" || !!__sfBoot.foldSeen;
+    row.classList.toggle("hidden", !seen);
+    const on = localStorage.getItem("cc_lay_fold") !== "0";
+    row.querySelectorAll("[data-fold-on]").forEach((b) => {
+      const active = (b.dataset.foldOn === "1") === on;
+      b.classList.toggle("on", active);
+      b.setAttribute("aria-pressed", String(active));
+    });
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("#row-fold [data-fold-on]");
+    if (!b) return;
+    localStorage.setItem("cc_lay_fold", b.dataset.foldOn === "1" ? "1" : "0");
+    __sfSyncFoldSetting();
+  });
+
   function __sfEnterSettings(cat) {
     OV.closeAll();
     setOpen = true;
@@ -197,6 +216,7 @@
     setCatOpen = cat || (pagesNarrow() ? null : setCatOpen || "general");
     setBaseRead = refreshSettings(false);
     paintSetCats();
+    __sfSyncFoldSetting();
   }
 
   function openPage(name, cat) {
@@ -322,6 +342,7 @@
         if (__sfMode === "settings") {
           setBaseRead = refreshSettings(false);
           enterSetCat(setCatOpen, true);
+          __sfSyncFoldSetting();
         } else if (curPage) {
           resumePageReads(curPage);
         }

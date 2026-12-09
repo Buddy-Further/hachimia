@@ -47,6 +47,12 @@ public final class WorkspaceFilesController {
         default void insertPath(String path) {}
         default void openTerminal(String dir) {}
         default void pickSystemFile() {}
+        default void saveAsFile(String path, String mime) {}
+        default void shareFile(String path, String mime) {}
+        default void compressItems(List<String> items, String destPath) {}
+        default void extractArchive(String path, String destDir) {}
+        default void installApk(String path) {}
+        default void openMedia(String path, String mime) {}
     }
 
     private record Result<T>(T value, String error) {}
@@ -121,6 +127,7 @@ public final class WorkspaceFilesController {
                 @Override public void openGit() { hostActions.openGit(); }
                 @Override public void openPdfToolbox() { hostActions.openPdfToolbox(); }
                 @Override public void openSelected() { WorkspaceFileTree.Row r = findRow(selectedPath); if (r != null) openFileRow(r); }
+                @Override public void openSelectedMenu() { WorkspaceFileTree.Row r = findRow(selectedPath); if (r != null) showRowMenu(r); }
                 @Override public void renameSelected() {
                     WorkspaceFileTree.Row r = findRow(selectedPath);
                     if (r != null) promptRename(r.path(), r.entry().name());
@@ -239,15 +246,13 @@ public final class WorkspaceFilesController {
             return;
         }
         if (row.entry().directory()) { navigate(row.path(), false); return; }
-        if (selectedPath.equals(row.path())) { openFileRow(row); return; }
         selectedPath = row.path();
         renderTree();
+        openFileRow(row);
     }
 
     private void openFileRow(WorkspaceFileTree.Row row) {
-        if (row.entry().isImage() && hostActions.openImage(row.path())) return;
-        if (row.entry().isArchive() && hostActions.openArchive(row.path())) return;
-        if (tool.test(row.path())) return;
+        if (WorkspaceFileActionsHelper.openFileRow(row, hostActions, tool)) return;
         file = row.path();
         textCandidate = row.entry().textCandidate();
         selectMode(false, true);
@@ -290,17 +295,19 @@ public final class WorkspaceFilesController {
         if (destroyed || !visible || !file.isEmpty() || item == null) return;
         WorkspaceFileTree.Row row = item.row();
         if (row == null || !isCurrentTreeRow(item.treeGen(), treeGen, findRow(row.path()) != null)) return;
-        dialogs.track(WorkspaceFileDialogs.showRowMenu(context, theme, row, new WorkspaceFileDialogs.RowMenuActions() {
+        showRowMenu(row);
+    }
+
+    private void showRowMenu(WorkspaceFileTree.Row row) {
+        dialogs.track(WorkspaceFileActionsHelper.showRowMenu(context, theme, row, hostActions, new WorkspaceFileActionsHelper.RowOps() {
             @Override public void openFolder(String path) { navigate(path, false); }
-            @Override public void insertPath(String path) { hostActions.insertPath(path); }
-            @Override public void openCodeEditor(String path) { hostActions.openCodeEditor(path); }
-            @Override public void openTerminal(String dir) { hostActions.openTerminal(dir); }
             @Override public void rename(String path, String currentName) { promptRename(path, currentName); }
             @Override public void delete(String path, boolean dir) {
                 if (destroyed) return;
                 dialogs.track(WorkspaceFileDialogs.showDeleteConfirm(context, theme, path, dir, () ->
                     runMutation(() -> { source.delete(path); return null; }, "已删除")));
             }
+            @Override public void trackDialog(android.app.AlertDialog dlg) { dialogs.track(dlg); }
         }));
     }
 
@@ -365,7 +372,7 @@ public final class WorkspaceFilesController {
         if (pane != null) pane.showTree(currentFolder);
     }
 
-    private void reloadVisible() {
+    public void reloadVisible() {
         if (!visible) return;
         if (file.isEmpty()) navigate(currentFolder.isEmpty() ? workingDir : currentFolder, followWorkingDir);
         else selectMode(showingDiff, true);

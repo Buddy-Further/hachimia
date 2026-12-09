@@ -49,7 +49,8 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
         boolean collapsed;
         boolean initialized;
         String lastMeta = "";
-        boolean hasCopy;
+        boolean showCopy;
+        boolean showSec;
         boolean canBookmark;
         boolean canDelete;
         boolean bookmarked;
@@ -186,11 +187,16 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
 
         boolean isUser = "user".equals(block.role());
         boolean isSystem = "system".equals(block.role());
+        int hideMask = ctx.callbacks() != null ? ctx.callbacks().getMsgActsHideMask(isUser) : 0;
         boolean hasCopy = !block.copyText().isEmpty();
         boolean canDelete = !block.streaming() && !isSystem;
         boolean canBookmark = hasCopy && !isSystem;
+        boolean showCopy = hasCopy && (hideMask & BlockHostCallbacks.HIDE_COPY) == 0;
+        boolean showSec = hasCopy && (hideMask & (isUser ? BlockHostCallbacks.HIDE_RESEND : BlockHostCallbacks.HIDE_SHARE)) == 0;
+        boolean showMark = canBookmark && (hideMask & BlockHostCallbacks.HIDE_MARK) == 0;
+        boolean showDel = canDelete && (hideMask & BlockHostCallbacks.HIDE_DEL) == 0;
         String nextMeta = block.meta();
-        if (!hasCopy && !canDelete && nextMeta.isEmpty()) {
+        if (!showCopy && !showSec && !showMark && !showDel && nextMeta.isEmpty()) {
             row.setVisibility(View.GONE);
             if (!state.collapsed) {
                 ViewGroup.LayoutParams lp = row.getLayoutParams();
@@ -271,19 +277,21 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
             meta.setVisibility(nextMeta.isEmpty() ? View.GONE : View.VISIBLE);
         }
 
-        if (!state.initialized || state.hasCopy != hasCopy) {
-            state.hasCopy = hasCopy;
-            int vis = hasCopy ? View.VISIBLE : View.GONE;
-            copyBtn.setVisibility(vis);
-            secBtn.setVisibility(vis);
+        if (!state.initialized || state.showCopy != showCopy) {
+            state.showCopy = showCopy;
+            copyBtn.setVisibility(showCopy ? View.VISIBLE : View.GONE);
         }
-        if (!state.initialized || state.canBookmark != canBookmark) {
-            state.canBookmark = canBookmark;
-            markBtn.setVisibility(canBookmark ? View.VISIBLE : View.GONE);
+        if (!state.initialized || state.showSec != showSec) {
+            state.showSec = showSec;
+            secBtn.setVisibility(showSec ? View.VISIBLE : View.GONE);
         }
-        if (!state.initialized || state.canDelete != canDelete) {
-            state.canDelete = canDelete;
-            delBtn.setVisibility(canDelete ? View.VISIBLE : View.GONE);
+        if (!state.initialized || state.canBookmark != showMark) {
+            state.canBookmark = showMark;
+            markBtn.setVisibility(showMark ? View.VISIBLE : View.GONE);
+        }
+        if (!state.initialized || state.canDelete != showDel) {
+            state.canDelete = showDel;
+            delBtn.setVisibility(showDel ? View.VISIBLE : View.GONE);
         }
         state.initialized = true;
     }

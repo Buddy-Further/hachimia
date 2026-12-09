@@ -37,7 +37,7 @@ final class WorkspaceFilesChromeHelper {
     final EditText filterInput;
     final TextView hiddenBox, hiddenLabel, multiBtn, pickBtn, pdfBtn;
     final TextView countLabel, deleteBtn, insertBtn;
-    final TextView prevName, prevMeta, prevOpenBtn, prevRenameBtn, prevCloseBtn;
+    final TextView prevName, prevMeta, prevOpenBtn, prevRenameBtn, prevMoreBtn, prevCloseBtn;
 
     private final Context ctx;
     private NativeTheme theme;
@@ -166,6 +166,10 @@ final class WorkspaceFilesChromeHelper {
         LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(28));
         prlp.setMarginStart(theme.dp(4));
         previewCard.addView(prevRenameBtn, prlp);
+        prevMoreBtn = ghostPill("⋮", actions::openSelectedMenu);
+        LinearLayout.LayoutParams pm2 = new LinearLayout.LayoutParams(theme.dp(28), theme.dp(28));
+        pm2.setMarginStart(theme.dp(4));
+        previewCard.addView(prevMoreBtn, pm2);
         prevCloseBtn = ghostPill("×", actions::clearSelection);
         LinearLayout.LayoutParams pclp = new LinearLayout.LayoutParams(theme.dp(28), theme.dp(28));
         pclp.setMarginStart(theme.dp(4));
@@ -212,6 +216,7 @@ final class WorkspaceFilesChromeHelper {
         styleGhostPill(pdfBtn, false);
         styleGhostPill(multiBtn, multiActive);
         styleGhostPill(prevRenameBtn, false);
+        styleGhostPill(prevMoreBtn, false);
         styleGhostPill(prevCloseBtn, false);
         styleAccentPill(prevOpenBtn, theme.accent, theme.tokens.onAccent, true);
         previewCard.setBackground(borderedBox(theme.tokens.bg2, theme.tokens.border, theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f))));
@@ -325,8 +330,7 @@ final class WorkspaceFilesChromeHelper {
             previewCard.setVisibility(View.VISIBLE);
             prevName.setText(selected.entry().name());
             prevMeta.setText(WorkspaceFiles.formatSize(selected.entry().size()));
-            String openLbl = selected.entry().isArchive() ? "打开压缩包"
-                : selected.entry().textCandidate() ? "打开 / 编辑" : "打开";
+            String openLbl = WorkspaceFileActionsHelper.selectionOpenLabelKey(selected);
             prevOpenBtn.setText(NativeTheme.t(openLbl));
         } else {
             previewCard.setVisibility(View.GONE);

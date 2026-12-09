@@ -436,17 +436,19 @@ export function prepareAcpTurnInput(rawMessage, {
     }
     return { displayMsg, acpPrompt, isSlashCmd, hasIntegNote: !auto && !isSlashCmd && !!integNote, images, media, back };
   };
+  const isOpenAi = String(P?.protocol || "").trim().toLowerCase() === "openai";
+  const allowMedia = !isSlashCmd && !isOpenAi;
   if (syncOnly) {
     const images = !isSlashCmd && wantsInline(P) ? inlineImagesSync(acpPrompt, P) : [];
     let media = [];
-    if (!isSlashCmd) { try { media = prepareMediaRefs(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
+    if (allowMedia) { try { media = prepareMediaRefs(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
     return finalize(images, media);
   }
   const imgP = !isSlashCmd && wantsInline(P)
     ? inlineImages(acpPrompt, P, { tmpDir, env }).catch(() => [])
     : Promise.resolve([]);
   let media = [];
-  if (!isSlashCmd) { try { media = prepareMediaRefs(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
+  if (allowMedia) { try { media = prepareMediaRefs(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
   return imgP.then((images) => finalize(images, media));
 }
 

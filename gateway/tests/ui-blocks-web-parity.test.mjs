@@ -161,3 +161,99 @@ test("同一工具组内多段交替思考块在 compactToolPatches 流式归约
     ["thinking", "tool", "thinking", "tool", "thinking"]
   );
 });
+
+test("R1.1(A) ui-blocks 路径链接流式增量归约与 itemsToBlocks WROTE_RE 一致", () => {
+  const st = uiBlocks.createLiveTurnState("r_path", "s1", 1, { compactToolPatches: true, mergeProse: true });
+  let doc = { schemaEpoch: 1, blocks: [] };
+  const feed = (ev) => {
+    for (const p of uiBlocks.reduceLiveEvent(st, ev)) doc = uiBlocks.applyNativePatch(doc, p);
+  };
+  feed({ type: "run_start", runId: "r_path", sessionId: "s1" });
+  feed({ type: "tool_use", id: "tw1", name: "Write", input: { file_path: "/sdcard/work/app.kt" } });
+  feed({ type: "tool_result", id: "tw1", ok: true, text: "ok" });
+  feed({ type: "delta", text: "已写入 app.kt:42 与 " });
+  feed({ type: "delta", text: "`file:///sdcard/work/app.kt:7`。" });
+  feed({ type: "run_end", aborted: false });
+
+  const prose = doc.blocks.find((b) => b.type === "paragraph" || b.type === "msg_prose");
+  assert.ok(prose, "应产出文本块");
+  const links = prose.spans.filter((s) => s.k === "link").map((s) => ({
+    text: prose.text.slice(s.s, s.e),
+    url: s.a,
+  }));
+  assert.deepEqual(links, [
+    { text: "app.kt:42", url: "/sdcard/work/app.kt:42" },
+    { text: "file:///sdcard/work/app.kt:7", url: "/sdcard/work/app.kt:7" },
+  ]);
+
+  const pLinkRes = uiBlocks.parseInline("[doc (v1)](/sdcard/a(1).md)");
+  assert.deepEqual(
+    pLinkRes.spans.filter((s) => s.k === "link").map((s) => ({ text: pLinkRes.text.slice(s.s, s.e), url: s.a })),
+    [{ text: "doc (v1)", url: "/sdcard/a(1).md" }]
+  );
+
+  for (const ticks of [30000, 50 * 1024]) {
+    const bt = "`".repeat(ticks);
+    const t0 = Date.now();
+    const out = uiBlocks.parseInline(bt);
+    assert.equal(out.text, bt);
+    assert.ok(Date.now() - t0 < 50, `${ticks} backticks must finish in <50ms`);
+  }
+});
+
+test("Defect #6：引号含空格路径、中文括号定界符与反引号 CLI 命令防误判", () => {
+  const extractLinks = (src) => {
+    const res = uiBlocks.parseInline(src);
+    return res.spans.filter((s) => s.k === "link").map((s) => ({
+      text: res.text.slice(s.s, s.e),
+      url: s.a,
+    }));
+  };
+
+  assert.deepEqual(extractLinks('打开 "/sdcard/My Folder/a b.pdf" 看看'), [
+    { text: "/sdcard/My Folder/a b.pdf", url: "/sdcard/My Folder/a b.pdf" },
+  ]);
+  assert.deepEqual(extractLinks("打开 '/sdcard/My Folder/a b.pdf:12' 和 \"/data/My Dir/c d.txt\""), [
+    { text: "/sdcard/My Folder/a b.pdf:12", url: "/sdcard/My Folder/a b.pdf:12" },
+    { text: "/data/My Dir/c d.txt", url: "/data/My Dir/c d.txt" },
+  ]);
+  assert.deepEqual(extractLinks("打开 /sdcard/a.md 和 /sdcard/My Folder/b c.txt 看看"), [
+    { text: "/sdcard/a.md", url: "/sdcard/a.md" },
+    { text: "/sdcard/My Folder/b c.txt", url: "/sdcard/My Folder/b c.txt" },
+  ]);
+  assert.deepEqual(
+    extractLinks("见【/sdcard/foo/bar.md】、「/sdcard/foo/baz.kt:9」、《/sdcard/My Folder/a b.pdf》与《file:///sdcard/notes.md#L10-L20》。"),
+    [
+      { text: "/sdcard/foo/bar.md", url: "/sdcard/foo/bar.md" },
+      { text: "/sdcard/foo/baz.kt:9", url: "/sdcard/foo/baz.kt:9" },
+      { text: "/sdcard/My Folder/a b.pdf", url: "/sdcard/My Folder/a b.pdf" },
+      { text: "file:///sdcard/notes.md#L10-L20", url: "/sdcard/notes.md#L10-L20" },
+    ]
+  );
+
+  // 反引号 CLI 命令不得被误判为路径链接
+  for (const cmd of [
+    "`/data/local/tmp/mytool --flag=1 foo`",
+    "`/data/local/tmp/mytool -v`",
+    "`/data/local/tmp/mytool && echo ok`",
+    "`/data/local/tmp/mytool || true`",
+    "`/data/local/tmp/mytool | head -n 5`",
+    "`/data/local/tmp/mytool; ls`",
+    "`/data/local/tmp/mytool > /sdcard/out.log`",
+    "`/data/local/tmp/mytool $HOME`",
+    "`/data/local/tmp/mytool mode=fast`",
+    "`/data/local/tmp/mytool /sdcard/in.txt`",
+  ]) {
+    assert.deepEqual(extractLinks(cmd), [], `CLI 命令不得误链接: ${cmd}`);
+  }
+
+  // 反引号真实路径（含空格、行号、#L 区间）仍须保持可点击
+  assert.deepEqual(
+    extractLinks("`/sdcard/My Folder/report 2026.pdf` 与 `/data/data/ha.chi.mia/a.java:42` 与 `/sdcard/a.md#L10-L20`"),
+    [
+      { text: "/sdcard/My Folder/report 2026.pdf", url: "/sdcard/My Folder/report 2026.pdf" },
+      { text: "/data/data/ha.chi.mia/a.java:42", url: "/data/data/ha.chi.mia/a.java:42" },
+      { text: "/sdcard/a.md#L10-L20", url: "/sdcard/a.md#L10-L20" },
+    ]
+  );
+});

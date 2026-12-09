@@ -111,6 +111,7 @@ public class MainActivity extends Activity {
 
     private Env env;
     private ha.chi.mia.ui.shell.NativeWorkspaceShell p0Shell;
+    private MainBridgeShareHelper bridgeShare;
     private volatile boolean booted;
     private Intent pending;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -167,6 +168,9 @@ public class MainActivity extends Activity {
             applyBars(uiDark());
             getWindow().setBackgroundDrawable(null);
             booted = true;
+            pending = getIntent();
+            bridgeShare = new MainBridgeShareHelper(this, p0Shell, ui, this::fromUs, this::guard);
+            bridgeShare.onCreateIntent(pending);
             return;
         }
         env = new Env(this);
@@ -185,6 +189,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (bridgeShare != null) { bridgeShare.destroy(); bridgeShare = null; }
         if (p0Shell != null) { p0Shell.destroy(); p0Shell = null; }
         if (fold != null) fold.stop();
         // 放掉这一个界面占着的东西（审查 #105 06-008）：窗格的 500ms 轮询、两个 WebView、网页的选文件回调、
@@ -353,6 +358,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
+        if (bridgeShare != null) { bridgeShare.onNewIntent(i); return; }
         if (booted || immediateWhileBooting(i == null ? null : i.getAction())) handle(i);
         else pending = i;
     }
@@ -2691,6 +2697,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (p0Shell != null && p0Shell.onActivityResult(req, res, data)) return;
+        if (ha.chi.mia.ui.web.SurfaceSaveAsHelper.onActivityResult(this, req, res, data)) return;
         if (req == 9) { if (pane != null) pane.onResult(res, data); return; }
         if (req == REQ_DEVKIT) {
             Uri u = res == RESULT_OK && data != null ? data.getData() : null;

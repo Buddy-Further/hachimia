@@ -1,21 +1,40 @@
 package ha.chi.mia.ui.shell;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
+import android.view.View;
 
+import androidx.recyclerview.widget.RecyclerView;
+
+import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
+import ha.chi.mia.ui.chat.core.ChatAdapter;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.DrawerLogic;
 import ha.chi.mia.ui.model.DrawerModels;
+import ha.chi.mia.ui.model.ImageBlock;
+import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.NativeStreamEvent;
+import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeChatClient;
 import ha.chi.mia.ui.net.NativeDrawerClient;
 import ha.chi.mia.ui.net.NativeSseClient;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 
 /**
  * 聊天控制器流式增量派发、SSE 生命周期、子代理/书签异步拉取与历史跳转辅助（抽离自 NativeChatController）。
@@ -172,5 +191,124 @@ final class NativeChatStreamHelper {
         NativeSseClient c;
         synchronized (sseLock) { c = sseClient; sseClient = null; }
         if (c != null) c.close();
+    }
+
+    static Runnable scrollAndHighlightBlock(
+        RecyclerView rv, ChatAdapter adapter, NativeTheme theme, int blockIndex,
+        IntConsumer scrollToBlock, BooleanSupplier isDestroyed, Runnable prevCleanup
+    ) {
+        if (prevCleanup != null) prevCleanup.run();
+        if (rv == null || adapter == null || theme == null || blockIndex < 0) return null;
+        final boolean[] cleared = { false };
+        final View[] highlightedView = new View[1];
+        final Drawable[] prevForeground = new Drawable[1];
+        final GradientDrawable[] highlightDrawable = new GradientDrawable[1];
+        final View.OnAttachStateChangeListener[] detachListenerRef = new View.OnAttachStateChangeListener[1];
+        final ValueAnimator[] animRef = new ValueAnimator[1];
+        final Runnable[] pendingTask = new Runnable[1];
+        Runnable clear = () -> {
+            if (cleared[0]) return;
+            cleared[0] = true;
+            if (pendingTask[0] != null) { rv.removeCallbacks(pendingTask[0]); pendingTask[0] = null; }
+            ValueAnimator anim = animRef[0];
+            animRef[0] = null;
+            if (anim != null) anim.cancel();
+            View v = highlightedView[0];
+            highlightedView[0] = null;
+            View.OnAttachStateChangeListener listener = detachListenerRef[0];
+            detachListenerRef[0] = null;
+            Drawable prevFg = prevForeground[0];
+            prevForeground[0] = null;
+            GradientDrawable gd = highlightDrawable[0];
+            highlightDrawable[0] = null;
+            if (v != null) {
+                if (listener != null) v.removeOnAttachStateChangeListener(listener);
+                if (v.getForeground() == gd) v.setForeground(prevFg);
+            }
+        };
+        final int[] attempts = new int[1];
+        pendingTask[0] = new Runnable() {
+            @Override public void run() {
+                if (cleared[0] || isDestroyed.getAsBoolean()) return;
+                if (blockIndex >= adapter.getBlockCount()) {
+                    if (++attempts[0] <= 8) rv.postDelayed(this, 45L);
+                    return;
+                }
+                scrollToBlock.accept(blockIndex);
+                Runnable applyHighlight = () -> {
+                    pendingTask[0] = null;
+                    if (cleared[0] || isDestroyed.getAsBoolean()) return;
+                    int pos = adapter.adapterPositionForBlock(blockIndex);
+                    RecyclerView.ViewHolder vh = pos >= 0 ? rv.findViewHolderForAdapterPosition(pos) : null;
+                    if (vh == null || vh.itemView == null || !vh.itemView.isAttachedToWindow()) return;
+                    View target = vh.itemView;
+                    final Drawable prevFg = target.getForeground();
+                    GradientDrawable gd = new GradientDrawable();
+                    gd.setCornerRadius(theme.dpF(8f));
+                    gd.setColor(Color.argb(38, Color.red(theme.accent), Color.green(theme.accent), Color.blue(theme.accent)));
+                    gd.setStroke(theme.borderPx(1.5f), theme.accent);
+                    highlightedView[0] = target;
+                    prevForeground[0] = prevFg;
+                    highlightDrawable[0] = gd;
+                    View.OnAttachStateChangeListener attachListener = new View.OnAttachStateChangeListener() {
+                        @Override public void onViewAttachedToWindow(View v) {}
+                        @Override public void onViewDetachedFromWindow(View v) { clear.run(); }
+                    };
+                    detachListenerRef[0] = attachListener;
+                    target.addOnAttachStateChangeListener(attachListener);
+                    target.setForeground(gd);
+                    if (UiMotion.enabled()) {
+                        ValueAnimator va = ValueAnimator.ofInt(255, 0);
+                        va.setDuration(900L);
+                        va.setStartDelay(250L);
+                        va.addUpdateListener(a -> {
+                            if (!cleared[0]) gd.setAlpha((int) a.getAnimatedValue());
+                        });
+                        va.addListener(new AnimatorListenerAdapter() {
+                            @Override public void onAnimationEnd(Animator animation) { clear.run(); }
+                            @Override public void onAnimationCancel(Animator animation) { clear.run(); }
+                        });
+                        animRef[0] = va;
+                        va.start();
+                    } else {
+                        pendingTask[0] = clear;
+                        rv.postDelayed(clear, 750L);
+                    }
+                };
+                pendingTask[0] = applyHighlight;
+                rv.post(applyHighlight);
+            }
+        };
+        rv.post(pendingTask[0]);
+        return clear;
+    }
+
+    static int parseMsgActsMask(Object rawVal, boolean isUser) {
+        Map<?, ?> m = rawVal instanceof Map<?, ?> map ? map : null;
+        if (m == null && rawVal instanceof String s && !s.trim().isEmpty()) {
+            try { m = MiniJson.asObj(MiniJson.parse(s)); }
+            catch (RuntimeException ignored) { return 0; }
+        }
+        if (m == null || m.isEmpty()) return 0;
+        int mask = 0;
+        for (Object o : MiniJson.asArr(m.get(isUser ? "user" : "bot"))) {
+            String k = o == null ? "" : String.valueOf(o);
+            if ("copy".equals(k)) mask |= BlockHostCallbacks.HIDE_COPY;
+            else if ("resend".equals(k)) mask |= BlockHostCallbacks.HIDE_RESEND;
+            else if ("share".equals(k)) mask |= BlockHostCallbacks.HIDE_SHARE;
+            else if ("mark".equals(k)) mask |= BlockHostCallbacks.HIDE_MARK;
+            else if ("del".equals(k)) mask |= BlockHostCallbacks.HIDE_DEL;
+        }
+        return mask;
+    }
+
+    static void notifyExternalImages(ChatAdapter adapter, String targetUrl) {
+        List<UiBlock> blocks = adapter.currentBlocks();
+        for (int i = 0, n = blocks.size(); i < n; i++) {
+            if (blocks.get(i) instanceof ImageBlock ib && ib.path().isEmpty()
+                    && (targetUrl == null ? !ib.url().isEmpty() : targetUrl.equals(ib.url()))) {
+                adapter.notifyBlockPositionUpdated(i);
+            }
+        }
     }
 }

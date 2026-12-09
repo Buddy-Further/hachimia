@@ -226,6 +226,8 @@ final class NativeUiSyncHelper {
             if (m.containsKey("topbar") && m.get("topbar") instanceof Map<?, ?>) {
                 applyTopbarObject(m.get("topbar"));
             }
+            chatView.applyMsgActs(m.get("msgActs"));
+            applyExtImgSetting(MiniJson.str(m, "extImg", ""));
         } catch (RuntimeException ignored) { /* ignore invalid ui json */ }
     }
 
@@ -234,7 +236,18 @@ final class NativeUiSyncHelper {
             drawer.setNavPins(toStringList(raw));
         } else if ("topbar".equals(key)) {
             applyTopbarObject(val);
+        } else if ("msgActs".equals(key)) {
+            chatView.applyMsgActs(val);
+        } else if ("extImg".equals(key)) {
+            applyExtImgSetting(val == null ? "" : String.valueOf(val));
         }
+    }
+
+    private void applyExtImgSetting(String rawExtImg) {
+        boolean extAuto = NativeImageLoader.isExtImgAuto(rawExtImg);
+        boolean wasAuto = chatView.imageLoader().isExtImgAuto();
+        chatView.imageLoader().setExtImgAuto(extAuto);
+        if (extAuto && !wasAuto) chatView.refreshExternalImages();
     }
 
     private void applyTopbarObject(Object val) {

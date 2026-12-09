@@ -18,18 +18,24 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ContextUsageState;
+import ha.chi.mia.ui.model.JsonWriter;
+import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SkinVisuals;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
 import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * 轻量无遮罩顶栏锚定额度与上下文速览浮卡（对齐 Web .qcard，≤ 320 行）。
+ * 轻量无遮罩顶栏锚定额度与上下文速览浮卡（对齐 Web .qcard，≤ 450 行）。
  */
-final class QuotaPopoverHelper {
+public final class QuotaPopoverHelper {
+    public record QuotaWarnResult(String message, String updatedWarnedJson) {}
     private static final int MAX_BUCKETS = 4;
     private static ActiveState active;
 
@@ -321,5 +327,64 @@ final class QuotaPopoverHelper {
         long agoMin = Math.max(0L, (System.currentTimeMillis() - updatedAtMs) / 60_000L);
         if (agoMin < 1L) return NativeTheme.t("额度刚刚更新");
         return NativeTheme.f("额度更新于 {0} 分钟前（每轮对话后刷新）", agoMin);
+    }
+
+    public static boolean isQuotaWarnEnabled(String qbWarnJson) {
+        if (qbWarnJson == null || qbWarnJson.trim().isEmpty()) return true;
+        try {
+            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(qbWarnJson));
+            return MiniJson.bool(m, "quota", true);
+        } catch (RuntimeException ignored) { /* 畸形配置按默认开启处理 */ }
+        return true;
+    }
+
+    public static int resolveQuotaWarnThreshold(double pct) {
+        if (!Double.isFinite(pct) || pct < 0.0) return 0;
+        if (pct >= 95.0) return 95;
+        if (pct >= 80.0) return 80;
+        return 0;
+    }
+
+    public static QuotaWarnResult evaluateQuotaWarnings(
+        String qbWarnJson,
+        String qbWarnedJson,
+        ComposerModels.QuotaBrief quota
+    ) {
+        Map<String, Integer> warned = new LinkedHashMap<>();
+        if (qbWarnedJson != null && !qbWarnedJson.trim().isEmpty()) {
+            try {
+                Map<String, Object> raw = MiniJson.asObj(MiniJson.parse(qbWarnedJson));
+                for (Map.Entry<String, Object> e : raw.entrySet()) {
+                    if (e.getKey() != null && e.getValue() instanceof Number n) {
+                        warned.put(e.getKey(), n.intValue());
+                    }
+                }
+            } catch (RuntimeException ignored) { /* 读取失败回落空表 */ }
+        }
+        if (!isQuotaWarnEnabled(qbWarnJson) || quota == null || !quota.hasData()) {
+            return new QuotaWarnResult("", JsonWriter.stringify(warned));
+        }
+        StringBuilder say = new StringBuilder();
+        for (ComposerModels.QuotaBucket b : resolveBuckets(quota)) {
+            int lv = resolveQuotaWarnThreshold(b.usedPct());
+            if (lv <= 0) continue;
+            String key = (b.key().isEmpty() ? b.label() : b.key()) + ":" + b.resetAt();
+            int prev = warned.getOrDefault(key, 0);
+            if (prev >= lv) continue;
+            warned.put(key, lv);
+            if (say.length() > 0) say.append('\n');
+            String label = b.label().isEmpty() ? b.key() : b.label();
+            say.append(label).append(" · ").append(NativeTheme.f("已用 {0}%", Math.round(b.usedPct())));
+            if (!b.resetAt().isEmpty()) {
+                say.append(" · ").append(NativeTheme.f("{0} 重置", b.resetAt()));
+            }
+        }
+        while (warned.size() > 40) {
+            Iterator<String> it = warned.keySet().iterator();
+            if (!it.hasNext()) break;
+            it.next();
+            it.remove();
+        }
+        return new QuotaWarnResult(say.toString(), JsonWriter.stringify(warned));
     }
 }

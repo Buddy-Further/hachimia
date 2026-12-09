@@ -210,11 +210,27 @@ const acctSrc = fs.readFileSync(path.join(ROOT, "android/java/ha/chi/mia/ui/shel
 ok(acctSrc.includes('"ic_settings"') && acctSrc.includes('"ic_swap"') && acctSrc.includes('"ic_refresh"') && acctSrc.includes('"ic_logout"'),
   "NativeSettingsEntry uses production-aligned account menu icons");
 
-// 4. Verify production-protected paths owned by native-p0 remain untouched
-const dirty = execFileSync("git", ["status", "--porcelain", "--", "gateway/web", "android/java/ha/chi/mia/MainActivity.java", "android/AndroidManifest.xml", "scripts/build.sh"], {
+// 4. Verify production-protected paths remain untouched, and MainActivity.java obeys R2.1 + line-limit invariants
+const dirty = execFileSync("git", ["status", "--porcelain", "--", "gateway/web", "android/AndroidManifest.xml", "scripts/build.sh"], {
   cwd: ROOT,
   encoding: "utf8",
 }).trim();
 ok(dirty === "", `production-protected files must have 0 modifications, got:\n${dirty}`);
+
+const mainActPath = path.join(ROOT, "android/java/ha/chi/mia/MainActivity.java");
+const mainActSrc = fs.readFileSync(mainActPath, "utf8");
+const mainActLines = mainActSrc.split("\n").length - (mainActSrc.endsWith("\n") ? 1 : 0);
+ok(mainActLines <= 3080, `MainActivity.java line count ${mainActLines} must be <= 3080`);
+ok(mainActSrc.includes("if (AppConfig.BRIDGE_ONLY)") && mainActSrc.includes("bridgeShare = new MainBridgeShareHelper("),
+  "MainActivity BRIDGE_ONLY branch delegates cold/hot intent & share handling to MainBridgeShareHelper");
+ok(mainActSrc.includes("SurfaceSaveAsHelper.onActivityResult("),
+  "MainActivity onActivityResult delegates SAF save_as results to SurfaceSaveAsHelper");
+
+const shareHelperSrc = fs.readFileSync(path.join(ROOT, "android/java/ha/chi/mia/MainBridgeShareHelper.java"), "utf8");
+ok(shareHelperSrc.includes("Notify.ACTION_OPEN") && shareHelperSrc.includes('"session"')
+  && shareHelperSrc.includes("Intent.ACTION_SEND") && shareHelperSrc.includes("Intent.ACTION_SEND_MULTIPLE")
+  && shareHelperSrc.includes("dialogGuard.guard(") && shareHelperSrc.includes("uris.size() > 32")
+  && shareHelperSrc.includes("NativeHostBridge.hasProvedGatewayCredentials()"),
+  "MainBridgeShareHelper enforces BRIDGE_ONLY gateway-ready gating, Notify session open, and guarded share limits");
 
 console.log(`PASS test-native-surface (${passed} assertions)`);

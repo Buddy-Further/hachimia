@@ -43,6 +43,7 @@ public final class ImageBlockView extends FrameLayout {
     private int aspectW;
     private int aspectH;
     private boolean missingMode;
+    private boolean blockedExtMode;
     private boolean hasLoadedBitmap;
     private String missingToastText = "";
     private String boundSourceKey = "";
@@ -54,6 +55,10 @@ public final class ImageBlockView extends FrameLayout {
     private boolean suppressChildRelayout;
     private boolean userThumbMode;
     private boolean compactUserImages;
+
+    public boolean isBlockedExternalMode() {
+        return blockedExtMode;
+    }
 
     public static int userThumbSizeDp(boolean compact) {
         return compact ? 68 : 89;
@@ -253,6 +258,7 @@ public final class ImageBlockView extends FrameLayout {
         this.aspectW = nextW;
         this.aspectH = nextH;
         this.missingMode = nextMissing;
+        this.blockedExtMode = false;
         this.hasLoadedBitmap = hasPreloaded || (sameSourceKey && imageView.getDrawable() != null);
         applyTheme(t);
 
@@ -347,6 +353,7 @@ public final class ImageBlockView extends FrameLayout {
     public void deliverError(long gen, String reason) {
         if (gen != bindGen) return;
         boundSourceKey = "";
+        blockedExtMode = false;
         missingMode = true;
         hasLoadedBitmap = false;
         clearImageDrawable();
@@ -363,10 +370,30 @@ public final class ImageBlockView extends FrameLayout {
         super.requestLayout();
     }
 
+    public void deliverExternalBlocked(long gen, String host) {
+        if (gen != bindGen) return;
+        boundSourceKey = "";
+        blockedExtMode = true;
+        missingMode = true;
+        hasLoadedBitmap = false;
+        clearImageDrawable();
+        if (theme != null) applyCardChrome(theme);
+        setVisibilityIfChanged(imageView, View.GONE);
+        setVisibilityIfChanged(statusBox, View.VISIBLE);
+        setVisibilityIfChanged(statusIcon, View.VISIBLE);
+        if (theme != null) setStatusIconIfChanged("ic_tool_img", theme.accent);
+        String safeHost = (host == null || host.isEmpty()) ? NativeTheme.t("外链图片") : host;
+        missingToastText = "";
+        setStatusTextIfChanged(NativeTheme.f("点击加载外链图片 · {0}", safeHost));
+        updateMissingClick(false);
+        super.requestLayout();
+    }
+
     /** 回池解绑：推进代次作废在途异步回调并清空位图引用，零视觉影响。 */
     public void unbind() {
         bindGen++;
         boundSourceKey = "";
+        blockedExtMode = false;
         hasLoadedBitmap = false;
         clearImageDrawable();
     }

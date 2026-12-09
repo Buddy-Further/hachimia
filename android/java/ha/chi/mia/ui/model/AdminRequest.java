@@ -54,8 +54,51 @@ public final class AdminRequest {
 
     private AdminRequest() {}
 
+    public record TargetScope(String pinnedWorkspace, String relativePath) {
+        public String workspace() { return pinnedWorkspace; }
+    }
+
+    /** Derive pinned workspace + relative path for archive/code panel targets; uses parent dir when outside cwd. */
+    public static TargetScope resolveTargetScope(String targetPath, String currentWorkspace) {
+        if (targetPath == null || targetPath.isEmpty() || !targetPath.startsWith("/")) return new TargetScope("", "");
+        String cleanTarget = stripTrailingSlashes(targetPath);
+        if (cleanTarget.length() <= 1) return new TargetScope("", "");
+        String cleanCwd = currentWorkspace == null ? "" : stripTrailingSlashes(currentWorkspace);
+        if (cleanCwd.length() > 1) {
+            String rel = relativeIfUnder(cleanTarget, cleanCwd);
+            if (!rel.isEmpty()) return new TargetScope(cleanCwd, rel);
+            String aliasTarget = aliasPath(cleanTarget);
+            String aliasCwd = aliasPath(cleanCwd);
+            String aliasRel = relativeIfUnder(aliasTarget, aliasCwd);
+            if (!aliasRel.isEmpty()) return new TargetScope(aliasCwd, aliasRel);
+        }
+        String parent = WorkspaceFiles.parent(cleanTarget);
+        String name = WorkspaceFiles.name(cleanTarget);
+        if (parent.length() <= 1 || name.isEmpty()) return new TargetScope("", "");
+        return new TargetScope(parent, name);
+    }
+
+    private static String relativeIfUnder(String target, String root) {
+        if (target.length() <= root.length() + 1 || !target.startsWith(root + "/")) return "";
+        return target.substring(root.length() + 1);
+    }
+
+    private static String stripTrailingSlashes(String p) {
+        String s = p.trim();
+        while (s.length() > 1 && s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    private static String aliasPath(String p) {
+        if ("/data/user/0".equals(p)) return "/data/data";
+        if (p.startsWith("/data/user/0/")) return "/data/data/" + p.substring(13);
+        if ("/storage/emulated/0".equals(p)) return "/sdcard";
+        if (p.startsWith("/storage/emulated/0/")) return "/sdcard/" + p.substring(20);
+        return p;
+    }
+
     public static Call route(Object operation, Object arguments, String workspace) {
-        Op op = Op.valueOf(AdminValues.text(operation, 40, false, false));
+        Op op = operation instanceof Op o ? o : Op.valueOf(AdminValues.text(operation, 40, false, false));
         var a = AdminValues.object(arguments);
         return switch (op) {
             case PROJECTS -> read(op, a, "/api/projects");

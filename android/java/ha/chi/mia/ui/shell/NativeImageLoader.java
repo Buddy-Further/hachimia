@@ -7,13 +7,26 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.LruCache;
 
+import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.chat.contract.ImageFetcher;
 import ha.chi.mia.ui.net.NativeChatClient;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.RejectedExecutionException;
@@ -27,6 +40,11 @@ import java.util.concurrent.TimeUnit;
  */
 public final class NativeImageLoader implements ImageFetcher {
     private static final int MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+    private static final int MAX_EXT_REDIRECTS = 4;
+    public static final String ERR_EXT_IMG_BLOCKED = "__EXT_IMG_CONFIRM__:";
+
+    private volatile boolean extImgAuto;
+    private final Set<String> allowedExternalUrls = Collections.synchronizedSet(new HashSet<>());
 
     private final Context appCtx;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -71,13 +89,122 @@ public final class NativeImageLoader implements ImageFetcher {
         return (cached != null && !cached.isRecycled()) ? cached : null;
     }
 
+    public void setExtImgAuto(boolean auto) { this.extImgAuto = auto; }
+    public boolean isExtImgAuto() { return extImgAuto; }
+    public void allowExternalUrl(String url) { if (url != null && !url.isEmpty()) allowedExternalUrls.add(url); }
+
+    public static boolean isExtImgAuto(String prefValue) {
+        return "auto".equals(prefValue);
+    }
+
+    public static boolean isSafeExternalImageUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return false;
+        for (int i = 0; i < rawUrl.length(); i++) {
+            char c = rawUrl.charAt(i);
+            if (c <= 0x20 || c == 0x7f) return false;
+        }
+        URI uri;
+        try { uri = new URI(rawUrl); }
+        catch (Exception e) { return false; }
+        String scheme = uri.getScheme();
+        if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) return false;
+        if (uri.getUserInfo() != null && !uri.getUserInfo().isEmpty()) return false;
+        String host = uri.getHost();
+        if (host == null || host.isEmpty()) return false;
+        String bare = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
+        while (bare.endsWith(".")) bare = bare.substring(0, bare.length() - 1);
+        if (bare.isEmpty()) return false;
+        String lower = bare.toLowerCase(Locale.ROOT);
+        if (lower.equals("localhost") || lower.endsWith(".localhost") || lower.endsWith(".local")) return false;
+        if (isUnsafeIpLiteral(bare)) return false;
+        try {
+            android.net.Uri.parse("https://a.invalid");
+            if (NativeHostBridge.isGatewayUrl(rawUrl)) return false;
+        } catch (RuntimeException e) {
+            if (!"Stub!".equals(e.getMessage())) return false;
+        } catch (Throwable ignored) { /* 桩环境网关未初始化时继续检查 */ }
+        return true;
+    }
+
+    private static boolean isUnsafeIpLiteral(String bare) {
+        if (bare.indexOf(':') >= 0) {
+            try { return isUnsafeAddress(InetAddress.getByName(bare)); }
+            catch (Exception e) { return true; }
+        }
+        String[] parts = bare.split("\\.", -1);
+        if (!isNumericIpAlias(parts)) return false;
+        if (parts.length != 4) return true;
+        int[] oct = new int[4];
+        for (int i = 0; i < 4; i++) {
+            String p = parts[i];
+            if (!p.matches("^(?:0|[1-9][0-9]{0,2})$")) return true;
+            int v = Integer.parseInt(p);
+            if (v > 255) return true;
+            oct[i] = v;
+        }
+        return isUnsafeIpv4Bytes((byte) oct[0], (byte) oct[1]);
+    }
+
+    private static boolean isNumericIpAlias(String[] parts) {
+        if (parts.length == 0) return true;
+        for (String p : parts) if (!p.matches("^(?:0[xX][0-9a-fA-F]+|[0-9]+)$")) return false;
+        return true;
+    }
+
+    private static boolean isUnsafeAddress(InetAddress addr) {
+        if (addr == null || addr.isAnyLocalAddress() || addr.isLoopbackAddress()
+                || addr.isLinkLocalAddress() || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+            return true;
+        }
+        byte[] b = addr.getAddress();
+        if (addr instanceof Inet4Address && b.length == 4) return isUnsafeIpv4Bytes(b[0], b[1]);
+        if (b.length == 16) {
+            if ((b[0] & 0xFE) == 0xFC) return true; // IPv6 ULA fc00::/7
+            if (b[0] == 0 && b[1] == 0x64 && b[2] == (byte) 0xFF && b[3] == (byte) 0x9B) return true; // NAT64 64:ff9b::/32
+            if ((b[0] | b[1] | b[2] | b[3] | b[4] | b[5] | b[6] | b[7]) == 0) {
+                if ((b[8] | b[9] | b[10] | b[11]) == 0) return true; // IPv4-compatible ::/96
+                if (b[8] == -1 && b[9] == -1 && b[10] == 0 && b[11] == 0) return true; // SIIT ::ffff:0:0/96
+                if (b[8] == 0 && b[9] == 0 && b[10] == -1 && b[11] == -1) return isUnsafeIpv4Bytes(b[12], b[13]);
+            }
+        }
+        return false;
+    }
+
+    private static boolean isUnsafeIpv4Bytes(byte b0, byte b1) {
+        int a = b0 & 0xFF, b = b1 & 0xFF;
+        return a == 0 || a == 10 || a == 127 || (a == 100 && b >= 64 && b <= 127)
+            || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31)
+            || (a == 192 && b == 168) || a >= 224;
+    }
+
+    private static String safeHostOf(String url) {
+        try {
+            String h = new URI(url).getHost();
+            return h == null ? "" : h;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     @Override
     public void loadImage(String path, String url, int reqWidthPx, int reqHeightPx, Callback callback) {
         if (callback == null || closed) return;
-        String src = path != null && !path.isEmpty() ? path : (url == null ? "" : url);
+        final String cleanPath = path == null ? "" : path;
+        final String cleanUrl = url == null ? "" : url;
+        String src = !cleanPath.isEmpty() ? cleanPath : cleanUrl;
         if (src.isEmpty()) {
             callback.onError("空图片路径");
             return;
+        }
+        if (cleanPath.isEmpty()) {
+            if (!isSafeExternalImageUrl(cleanUrl)) {
+                callback.onError("已拦截不安全的外链图片");
+                return;
+            }
+            if (!extImgAuto && !allowedExternalUrls.contains(cleanUrl)) {
+                callback.onError(ERR_EXT_IMG_BLOCKED + safeHostOf(cleanUrl));
+                return;
+            }
         }
         int rw = Math.max(120, reqWidthPx);
         int rh = Math.max(120, reqHeightPx);
@@ -85,11 +212,6 @@ public final class NativeImageLoader implements ImageFetcher {
         Bitmap cached = cache.get(key);
         if (cached != null && !cached.isRecycled()) {
             callback.onLoaded(cached);
-            return;
-        }
-
-        if (path == null || path.isEmpty()) {
-            callback.onError("暂不支持远程外链直拉，点击原文链接查看");
             return;
         }
 
@@ -116,7 +238,7 @@ public final class NativeImageLoader implements ImageFetcher {
         }
 
         try {
-            pool.execute(() -> runLoadTask(key, path, rw, rh));
+            pool.execute(() -> runLoadTask(key, cleanPath, cleanUrl, rw, rh));
         } catch (RejectedExecutionException rej) {
             List<Callback> dropped;
             synchronized (inFlightLock) {
@@ -131,16 +253,13 @@ public final class NativeImageLoader implements ImageFetcher {
         }
     }
 
-    private void runLoadTask(String key, String path, int rw, int rh) {
-        if (closed) {
-            synchronized (inFlightLock) {
-                inFlight.remove(key);
-            }
-            return;
-        }
+    private void runLoadTask(String key, String path, String url, int rw, int rh) {
+        if (closed) { synchronized (inFlightLock) { inFlight.remove(key); } return; }
         Bitmap resultBmp = null;
         String errMsg = null;
-        NativeChatClient.BytesResult res = NativeChatClient.fetchLocalImage(appCtx, path, MAX_IMAGE_BYTES);
+        NativeChatClient.BytesResult res = !path.isEmpty()
+            ? NativeChatClient.fetchLocalImage(appCtx, path, MAX_IMAGE_BYTES)
+            : fetchExternalImageBytes(url);
         if (!res.ok() || res.data() == null || res.data().length == 0) {
             errMsg = res.error() == null ? "读取失败" : res.error();
         } else {
@@ -181,11 +300,64 @@ public final class NativeImageLoader implements ImageFetcher {
 
     public void destroy() {
         closed = true;
-        synchronized (inFlightLock) {
-            inFlight.clear();
-        }
+        synchronized (inFlightLock) { inFlight.clear(); }
         pool.shutdownNow();
         cache.evictAll();
+    }
+
+    private static NativeChatClient.BytesResult fetchExternalImageBytes(String initialUrl) {
+        String cur = initialUrl;
+        for (int hop = 0; hop <= MAX_EXT_REDIRECTS; hop++) {
+            if (!isSafeExternalImageUrl(cur)) {
+                return new NativeChatClient.BytesResult(false, null, 403, "已拦截不安全的外链图片");
+            }
+            HttpURLConnection conn = null;
+            try {
+                URI uri = new URI(cur);
+                InetAddress[] resolved = InetAddress.getAllByName(uri.getHost());
+                if (resolved == null || resolved.length == 0) {
+                    return new NativeChatClient.BytesResult(false, null, 0, "域名解析失败");
+                }
+                for (InetAddress a : resolved) {
+                    if (isUnsafeAddress(a)) return new NativeChatClient.BytesResult(false, null, 403, "已拦截私网地址");
+                }
+                conn = (HttpURLConnection) new URL(cur).openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setUseCaches(false);
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(12000);
+                conn.setRequestMethod("GET");
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc == null || loc.isEmpty()) return new NativeChatClient.BytesResult(false, null, code, "重定向地址为空");
+                    cur = uri.resolve(loc).toString();
+                    continue;
+                }
+                if (code != 200) return new NativeChatClient.BytesResult(false, null, code, "HTTP " + code);
+                if (conn.getContentLengthLong() > MAX_IMAGE_BYTES) {
+                    return new NativeChatClient.BytesResult(false, null, 413, "图片体积超过 12 MB 上限");
+                }
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                int total = 0;
+                try (InputStream in = conn.getInputStream()) {
+                    for (int n; (n = in.read(buf)) > 0; ) {
+                        total += n;
+                        if (total > MAX_IMAGE_BYTES) return new NativeChatClient.BytesResult(false, null, 413, "图片体积超过 12 MB 上限");
+                        out.write(buf, 0, n);
+                    }
+                }
+                return new NativeChatClient.BytesResult(true, out.toByteArray(), 200, null);
+            } catch (IOException e) {
+                return new NativeChatClient.BytesResult(false, null, 0, e.getMessage() == null ? "读取失败" : e.getMessage());
+            } catch (Exception e) {
+                return new NativeChatClient.BytesResult(false, null, 0, "无效的外链地址");
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return new NativeChatClient.BytesResult(false, null, 310, "外链重定向次数过多");
     }
 
     public static Bitmap.Config preferredBitmapConfig() {
