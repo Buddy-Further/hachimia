@@ -1301,9 +1301,16 @@
   "将永久删除文件夹「{0}」及其全部内容，无法恢复。": "Permanently delete folder \"{0}\" and all its contents? This cannot be undone.",
   "将永久删除选中的 {0} 项，无法恢复。": "Permanently delete {0} selected items? This cannot be undone.",
   "打开目录失败：{0}": "Could not open the directory: {0}",
+  "缓存": "cached",
+  "订阅额度同步失败，当前显示旧缓存": "Subscription quota sync failed; showing cached data",
+  "5 小时已用": "5h used",
+  "每周已用": "Weekly used",
+  "已用 {0}%": "Used {0}%",
+  "上次加载的额度（已用）": "Last loaded quota (used)",
   "界面字体": "Interface font",
   "默认用应用自带的 Inter 与思源黑体，不受系统字体主题影响": "Default uses the bundled Inter and Source Han Sans, unaffected by system font themes",
   "回复字体": "Response font",
   "自选…": "Custom…",
-  "还没有导入字体": "No fonts imported yet"
+  "还没有导入字体": "No fonts imported yet",
+  "刷新中…": "Refreshing…"
 }

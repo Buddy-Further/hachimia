@@ -84,10 +84,22 @@ const CUT_FIELDS = ["content", "old_string", "new_string", "new_source", "Conten
 const cutStr = (s) => (typeof s === "string" && s.length > PERM_FIELD_MAX ? s.slice(0, PERM_FIELD_MAX) : s);
 export function permView(p) {
   const i = p && p.input;
-  if (!i || typeof i !== "object" || JSON.stringify(i).length <= PERM_FIELD_MAX) return p;
+  const hasOversizedArr = (Array.isArray(i?.edits) && i.edits.length > 50)
+    || (Array.isArray(i?.Edits) && i.Edits.length > 50)
+    || (Array.isArray(i?.ReplacementChunks) && i.ReplacementChunks.length > 50);
+  if (!i || typeof i !== "object" || (!hasOversizedArr && JSON.stringify(i).length <= PERM_FIELD_MAX)) return p;
   const out = { ...i }, cut = {};
   for (const k of CUT_FIELDS) if (typeof out[k] === "string" && out[k].length > PERM_FIELD_MAX) { cut[k] = { chars: out[k].length, lines: out[k].split("\n").length }; out[k] = cutStr(out[k]); }
   if (Array.isArray(out.edits)) out.edits = out.edits.slice(0, 50).map((e) => (e && typeof e === "object" ? { ...e, old_string: cutStr(e.old_string), new_string: cutStr(e.new_string) } : e));
+  if (Array.isArray(out.Edits)) out.Edits = out.Edits.slice(0, 50).map((e) => (e && typeof e === "object" ? {
+    ...e,
+    ...(e.Target !== undefined ? { Target: cutStr(e.Target) } : {}),
+    ...(e.Replacement !== undefined ? { Replacement: cutStr(e.Replacement) } : {}),
+    ...(e.TargetContent !== undefined ? { TargetContent: cutStr(e.TargetContent) } : {}),
+    ...(e.ReplacementContent !== undefined ? { ReplacementContent: cutStr(e.ReplacementContent) } : {}),
+    ...(e.old_string !== undefined ? { old_string: cutStr(e.old_string) } : {}),
+    ...(e.new_string !== undefined ? { new_string: cutStr(e.new_string) } : {}),
+  } : e));
   if (Array.isArray(out.ReplacementChunks)) out.ReplacementChunks = out.ReplacementChunks.slice(0, 50).map((e) => (e && typeof e === "object" ? { ...e, TargetContent: cutStr(e.TargetContent), ReplacementContent: cutStr(e.ReplacementContent) } : e));
   return { ...p, input: out, ...(Object.keys(cut).length ? { inputCut: cut } : {}) };
 }
@@ -833,7 +845,7 @@ export function enqueue(body, commitHandoff) {
   if (busyRun && busyRun.idle && !item.sched && sameExec(busyRun, item) && tryInject(busyRun, item)) { item.injected = true; publishState(); return item; }
   if ((body.mode === "inject" || body.mode === "interrupt") && busyRun) {
     // 显式插话也要核对执行配置：面板刚换了接口/模型/思考强度，塞进旧进程就等于还按旧配置跑（同 #120-2）
-    if (sameExec(busyRun, item) && tryInject(busyRun, item)) { item.injected = true; return item; }
+    if (sameExec(busyRun, item) && tryInject(busyRun, item)) { item.injected = true; publishState(); return item; }
     QUEUE.unshift(item);
   } else if (body.front || body.auto === "autocompact") {
     // 自动压缩插到队首：确保排在同会话后续用户消息之前执行，避免下一条消息带着超线上下文先跑

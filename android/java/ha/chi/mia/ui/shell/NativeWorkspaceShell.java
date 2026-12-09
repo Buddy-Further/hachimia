@@ -133,10 +133,13 @@ public final class NativeWorkspaceShell extends FrameLayout {
             surfaces = new NativeSurfaceCoordinator(
                 act, theme, centerPageSlot, settingsOverlaySlot, drawerView, chatView, composerView,
                 files, tools, controller, uiSync, createSurfaceHooks());
-            settings = new NativeSettingsEntry(surfaces, uiSync, chatView);
+            settings = new NativeSettingsEntry(surfaces, uiSync, chatView, () -> {
+                closeOverlayDrawer(); composerView.dismissOverlaysIfOpen(); NativeDetailDialogs.dismissQuotaPopover(); hideKeyboard();
+                ChaosConsoleUi.showConsole(act, chatView.currentTheme());
+            });
             entryRef[0] = settings;
             drawerView.setAccountActions(settings.actions());
-            controller.setSurfaceHooks(surfaces::openCenterPage, surfaces::closeCenterPage, this::revealFiles, uiSync::saveNavPins, surfaces::updateLiveSnapshot);
+            controller.setSurfaceHooks(surfaces::openCenterPage, surfaces::closeCenterPage, this::revealFiles, uiSync::saveNavPins, surfaces::updateLiveSnapshot, surfaces::notifyQuotaUpdated);
             tools.setPickSystemFileAction(controller::onPickFiles);
         } else { uiSync = null; surfaces = null; settings = null; }
         drawerView.setChromeActions(this::toggleDrawer, () -> {
@@ -284,6 +287,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
     public void onHostResume() {
         onHostConfigChanged();
         controller.onHostResume();
+        if (surfaces != null) surfaces.notifyResume();
         if (uiSync != null) uiSync.refreshAll();
     }
 

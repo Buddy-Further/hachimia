@@ -316,6 +316,8 @@
       } else if (msg.t === "trigger_issue") {
         const btn = $("btn-issue");
         if (btn) btn.click();
+      } else if (msg.t === "quota_updated") {
+        if (typeof refreshQuota === "function") refreshQuota();
       } else if (msg.t === "refresh") {
         if (__sfMode === "settings") {
           setBaseRead = refreshSettings(false);

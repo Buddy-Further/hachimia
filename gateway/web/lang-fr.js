@@ -2455,4 +2455,12 @@ window.I18N_DICT["fr"] = {
   "定时提醒": "Rappel planifié",
   "沉淀技能规则": "Enregistrer en règle/skill",
   "持续自主执行直到目标完全达成": "Exécuter en autonomie jusqu'à ce que l'objectif soit entièrement atteint",
+  "已用 {n}%": "{n} % utilisé",
+  "订阅额度同步失败，当前显示旧缓存（可能受地区或资格限制）": "Échec de la synchronisation du quota d'abonnement ; affichage du cache (peut être restreint selon la région ou l'éligibilité)",
+  "5 小时已用": "5 h utilisé",
+  "每周已用": "Hebdo utilisé",
+  "本周已用 · {group}": "Utilisé cette semaine · {group}",
+  "本周已用 · 官方账户": "Utilisé cette semaine · compte officiel",
+  "本周已用 {p}%": "Utilisé cette semaine {p} %",
+  "刷新中…": "Actualisation…",
 };

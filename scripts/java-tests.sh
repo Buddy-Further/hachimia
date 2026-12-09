@@ -44,6 +44,10 @@ if [ -n "$UI_PURE_SRCS" ]; then
     javac --release 17 -nowarn -d "$OUT" -cp "$OUT" "$ROOT/android/tests/ha/chi/mia/ui/model/SurfaceRoutePolicyTest.java"
     java -Drepo.root="$ROOT" -cp "$OUT" ha.chi.mia.ui.model.SurfaceRoutePolicyTest
   fi
+  if [ -f "$ROOT/android/tests/ha/chi/mia/ComposerQuotaCodecTest.java" ]; then
+    javac --release 17 -nowarn -d "$OUT" -cp "$OUT" "$ROOT/android/tests/ha/chi/mia/ComposerQuotaCodecTest.java"
+    java -Drepo.root="$ROOT" -cp "$OUT" ha.chi.mia.ComposerQuotaCodecTest
+  fi
 fi
 
 # 同步校验 9 份 android/assets/i18n/java-*.json 键数与键集一致

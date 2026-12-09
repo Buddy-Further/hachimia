@@ -34,7 +34,7 @@ const STATE_FILE = () => H("ccapp-storage.json");
 // ── 永不碰：设置与状态、密钥、技能、插件、记忆、说明文件、审计与网关日志（落在这些下面的一律不删，哪怕规则算错了） ──
 const NEVER = () => [H(".keys"), H(".ssh"), H(".gateway-token"), H(".bldtools"), H(".claude", "skills"), H(".claude", "plugins"),
   H(".claude", "projects"), H(".claude", "CLAUDE.md"), H(".claude", "settings.json"), H(".claude", ".credentials.json"), H(".claude.json"),
-  H(".gemini", "antigravity-cli"), H(".local", "share", "hachimia", "agy"), H(".hachimia"),
+  H(".gemini", "antigravity-cli"), H(".gemini", "config"), H(".agents"), H(".local", "share", "hachimia", "agy"), H(".hachimia"),
   H(".cache", "ccapp-login"), H(".cache", "llama-api-key"), H("priv-audit.jsonl"), H("gateway.log"), H(".ccapp-userconf"), H(".config")];
 const NEVER_NAME = /^(ccapp-key.*|\.gateway-token|.*\.pem|id_[a-z0-9]+(\.pub)?|known_hosts|hosts\.yml)$/;
 

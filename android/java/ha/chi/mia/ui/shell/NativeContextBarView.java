@@ -386,26 +386,27 @@ public final class NativeContextBarView extends View {
 
     private static String formatQuotaPart(ComposerModels.QuotaBrief quota) {
         if (quota == null || !quota.hasData()) return "";
+        String base;
         if (quota.fiveHourPct() >= 0.0 || quota.sevenDayPct() >= 0.0) {
             StringBuilder qsb = new StringBuilder();
             if (quota.fiveHourPct() >= 0.0) {
-                qsb.append(NativeTheme.t("5 小时")).append(' ').append(Math.round(quota.fiveHourPct())).append('%');
+                qsb.append(NativeTheme.t("5 小时已用")).append(' ').append(Math.round(quota.fiveHourPct())).append('%');
             }
             if (quota.sevenDayPct() >= 0.0) {
                 if (qsb.length() > 0) qsb.append(" · ");
-                qsb.append(NativeTheme.t("每周")).append(' ').append(Math.round(quota.sevenDayPct())).append('%');
+                qsb.append(NativeTheme.t("每周已用")).append(' ').append(Math.round(quota.sevenDayPct())).append('%');
             }
-            return qsb.toString();
+            base = qsb.toString();
+        } else {
+            base = quota.shortLabel();
         }
-        return quota.shortLabel();
+        return quota.stale() && !base.isEmpty() ? base + " · " + NativeTheme.t("缓存") : base;
     }
 
     public static int resolveQuotaWarnLevel(ComposerModels.QuotaBrief quota) {
         if (quota == null || !quota.hasData()) return 0;
         double mx = Math.max(quota.fiveHourPct(), quota.sevenDayPct());
-        if (mx >= 90.0) return 2;
-        if (mx >= 70.0) return 1;
-        return 0;
+        return mx >= 90.0 ? 2 : (mx >= 70.0 || quota.stale() ? 1 : 0);
     }
 
     public static int mixColors(int c1, int c2, float w1) {

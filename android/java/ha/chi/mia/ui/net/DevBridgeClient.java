@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
@@ -72,8 +73,14 @@ public final class DevBridgeClient {
         return null;
     }
 
+    private record Attempt(FetchResult result, boolean readTimeout) {}
+
     public static FetchResult getJsonWithAutoRefresh(Context ctx, String path) {
-        return requestWithAutoRefresh(ctx, "GET", path, null, null, 8000);
+        return getJsonWithAutoRefresh(ctx, path, 8000);
+    }
+
+    public static FetchResult getJsonWithAutoRefresh(Context ctx, String path, int readTimeoutMs) {
+        return requestWithAutoRefresh(ctx, "GET", path, null, null, readTimeoutMs);
     }
 
     public static FetchResult postJsonWithAutoRefresh(Context ctx, String path, Map<String, Object> payload, int timeoutMs) {
@@ -102,9 +109,12 @@ public final class DevBridgeClient {
             String err = refreshAndProve(ctx);
             if (err != null) return new FetchResult(false, 0, "", endpoint(), err);
         }
-        FetchResult first = doRequest(method, path, body, contentType, readTimeoutMs);
+        Attempt firstAttempt = doRequest(method, path, body, contentType, readTimeoutMs);
+        FetchResult first = firstAttempt.result();
         if (first.ok()) return first;
+        // 读超时说明网关可达只是子命令较慢，不重复刷桥接凭据再盲等一轮超时
         boolean shouldRetry = NativeHostBridge.bridgeOnly()
+            && !firstAttempt.readTimeout()
             && (first.statusCode() == 0 || first.statusCode() == 401 || first.statusCode() == 403);
         if (!shouldRetry) return first;
 
@@ -113,7 +123,7 @@ public final class DevBridgeClient {
         if (refreshErr != null) {
             return new FetchResult(false, first.statusCode(), "", endpoint(), refreshErr);
         }
-        return doRequest(method, path, body, contentType, readTimeoutMs);
+        return doRequest(method, path, body, contentType, readTimeoutMs).result();
     }
 
     public static SessionsResult fetchSessions(Context ctx, int limit) {
@@ -131,7 +141,7 @@ public final class DevBridgeClient {
         }
     }
 
-    private static FetchResult doRequest(String method, String path, byte[] body, String contentType, int readTimeoutMs) {
+    private static Attempt doRequest(String method, String path, byte[] body, String contentType, int readTimeoutMs) {
         HttpURLConnection conn = null;
         try {
             conn = NativeHostBridge.openGateway(method, path, body);
@@ -151,12 +161,14 @@ public final class DevBridgeClient {
             InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
             String resp = readUtf8(stream);
             if (code >= 200 && code < 300) {
-                return new FetchResult(true, code, resp, endpoint(), null);
+                return new Attempt(new FetchResult(true, code, resp, endpoint(), null), false);
             }
             String errMsg = extractErrorMessage(resp, code);
-            return new FetchResult(false, code, resp, endpoint(), errMsg);
+            return new Attempt(new FetchResult(false, code, resp, endpoint(), errMsg), false);
+        } catch (SocketTimeoutException e) {
+            return new Attempt(new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关超时" : e.getMessage()), true);
         } catch (IOException e) {
-            return new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关失败" : e.getMessage());
+            return new Attempt(new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关失败" : e.getMessage()), false);
         } finally {
             if (conn != null) conn.disconnect();
         }

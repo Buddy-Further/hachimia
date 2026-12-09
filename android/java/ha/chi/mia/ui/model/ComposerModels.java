@@ -200,12 +200,14 @@ public final class ComposerModels {
         String accountLabel,
         long updatedAtMs,
         int credits,
-        List<QuotaBucket> buckets
+        List<QuotaBucket> buckets,
+        boolean stale,
+        String staleReason
     ) {
-        public static final QuotaBrief EMPTY = new QuotaBrief("", "", -1.0, false, -1.0, -1.0, "", 0L, -1, List.of());
+        public static final QuotaBrief EMPTY = new QuotaBrief("", "", -1.0, false, -1.0, -1.0, "", 0L, -1, List.of(), false, "");
 
         public QuotaBrief(String shortLabel, String detail, double percent, boolean warn) {
-            this(shortLabel, detail, percent, warn, -1.0, -1.0, "", 0L, -1, List.of());
+            this(shortLabel, detail, percent, warn, -1.0, -1.0, "", 0L, -1, List.of(), false, "");
         }
 
         public QuotaBrief(
@@ -216,7 +218,22 @@ public final class ComposerModels {
             double fiveHourPct,
             double sevenDayPct
         ) {
-            this(shortLabel, detail, percent, warn, fiveHourPct, sevenDayPct, "", 0L, -1, List.of());
+            this(shortLabel, detail, percent, warn, fiveHourPct, sevenDayPct, "", 0L, -1, List.of(), false, "");
+        }
+
+        public QuotaBrief(
+            String shortLabel,
+            String detail,
+            double percent,
+            boolean warn,
+            double fiveHourPct,
+            double sevenDayPct,
+            String accountLabel,
+            long updatedAtMs,
+            int credits,
+            List<QuotaBucket> buckets
+        ) {
+            this(shortLabel, detail, percent, warn, fiveHourPct, sevenDayPct, accountLabel, updatedAtMs, credits, buckets, false, "");
         }
 
         public QuotaBrief {
@@ -225,6 +242,7 @@ public final class ComposerModels {
             accountLabel = UiBlock.safe(accountLabel);
             updatedAtMs = Math.max(0L, updatedAtMs);
             buckets = buckets == null ? List.of() : List.copyOf(buckets);
+            staleReason = UiBlock.safe(staleReason);
         }
 
         public boolean hasData() {

@@ -148,6 +148,14 @@ public final class NativeWebSurfacePane extends FrameLayout {
         postJson(m);
     }
 
+    public void notifyQuotaUpdated() {
+        if (!destroyed && port != null) postJson(Map.of("t", "quota_updated"));
+    }
+
+    public void notifyRefresh() {
+        if (!destroyed && port != null) postJson(Map.of("t", "refresh"));
+    }
+
     public void navigate(String page, String sub, String cat) {
         if (destroyed) return;
         if (page != null) this.currentPage = page;

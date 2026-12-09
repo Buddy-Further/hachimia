@@ -41,6 +41,7 @@ final class NativeSessionMetaSync {
     private static final long[] QUOTA_RETRY_DELAYS_MS = { 4500L, 10000L };
     private static final long RESUME_QUOTA_THROTTLE_MS = 5000L;
     private static final long SSE_QUOTA_DEBOUNCE_MS = 800L;
+    private static final int QUOTA_REFRESH_TIMEOUT_MS = 25_000;
 
     private ComposerModels.SessionModelInfo modelInfo = ComposerModels.SessionModelInfo.EMPTY;
     private ComposerModels.QuotaBrief quotaBrief = ComposerModels.QuotaBrief.EMPTY;
@@ -71,10 +72,10 @@ final class NativeSessionMetaSync {
         this.composer = composer;
         this.host = host;
         this.quotaRetryTask = () -> {
-            if (!this.host.isDestroyed()) fetchQuotaAsync(false);
+            if (!this.host.isDestroyed()) fetchQuotaAsync(false, false);
         };
         this.quotaDebounceTask = () -> {
-            if (!this.host.isDestroyed()) fetchQuotaAsync(false);
+            if (!this.host.isDestroyed()) fetchQuotaAsync(false, false);
         };
     }
 
@@ -203,7 +204,14 @@ final class NativeSessionMetaSync {
         ui.removeCallbacks(quotaRetryTask);
         ui.removeCallbacks(quotaDebounceTask);
         quotaRetryAttempt = 0;
-        fetchQuotaAsync(forceRefresh);
+        fetchQuotaAsync(forceRefresh, false);
+    }
+
+    void refreshQuotaOnly() {
+        ui.removeCallbacks(quotaRetryTask);
+        ui.removeCallbacks(quotaDebounceTask);
+        quotaRetryAttempt = 0;
+        fetchQuotaAsync(true, true);
     }
 
     void refreshQuotaOnResume() {
@@ -217,29 +225,37 @@ final class NativeSessionMetaSync {
         ui.postDelayed(quotaDebounceTask, SSE_QUOTA_DEBOUNCE_MS);
     }
 
-    private void fetchQuotaAsync(boolean forceRefresh) {
+    private void fetchQuotaAsync(boolean forceRefresh, boolean quotaOnly) {
         final long ticket = ++quotaRead;
         final String provId = modelInfo.provider();
         final String curModel = !lastModel.isEmpty() ? lastModel : modelInfo.model();
-        final String loginPath = forceRefresh ? "/api/login/status?refresh=1" : "/api/login/status";
+        final boolean hadSubQuota = quotaBrief.hasData() && !quotaBrief.buckets().isEmpty();
+        final String loginPath = forceRefresh
+            ? (quotaOnly ? "/api/login/status?refresh=quota" : "/api/login/status?refresh=1")
+            : "/api/login/status";
         io.execute(() -> {
             String loginBody = "";
             ComposerModels.QuotaBrief qb = ComposerModels.QuotaBrief.EMPTY;
-            DevBridgeClient.FetchResult loginRes = DevBridgeClient.getJsonWithAutoRefresh(act, loginPath);
+            DevBridgeClient.FetchResult loginRes = forceRefresh
+                ? DevBridgeClient.getJsonWithAutoRefresh(act, loginPath, QUOTA_REFRESH_TIMEOUT_MS)
+                : DevBridgeClient.getJsonWithAutoRefresh(act, loginPath);
             if (loginRes.ok()) {
                 loginBody = loginRes.body() == null ? "" : loginRes.body();
                 try {
                     qb = ComposerCodec.parseLoginQuota(loginBody, curModel);
                 } catch (Exception ignored) { /* 降级拉账本 */ }
             }
-            if (!qb.hasData()) qb = NativeActionClient.fetchQuotaBrief(act, provId);
+            // 已有订阅额度时若强刷/探活失败（超时或网络异常），绝不拿 /api/billing 本地账本盖掉订阅额度
+            if (!qb.hasData() && (loginRes.ok() || !hadSubQuota)) {
+                qb = NativeActionClient.fetchQuotaBrief(act, provId);
+            }
             final String fLogin = loginBody;
             final boolean fOk = loginRes.ok();
             final ComposerModels.QuotaBrief fQb = qb;
             ui.post(() -> {
                 if (host.isDestroyed() || ticket != quotaRead || !provId.equals(modelInfo.provider())) return;
                 lastQuotaFetchAtMs = System.currentTimeMillis();
-                if (!fOk && !fQb.hasData() && quotaBrief.hasData()) {
+                if (!fOk && quotaBrief.hasData() && (!fQb.hasData() || !quotaBrief.buckets().isEmpty())) {
                     if (forceRefresh) toast(NativeTheme.t("刷新") + " " + NativeTheme.t("失败"));
                     NativeDetailDialogs.updateOpenQuotaPopover(
                         chatView.currentTheme(), chatView.controller().store().getState().contextUsage(), quotaBrief);
@@ -314,7 +330,7 @@ final class NativeSessionMetaSync {
             chatView.currentTheme(),
             chatView.controller().store().getState().contextUsage(),
             quotaBrief,
-            () -> refreshQuota(true),
+            this::refreshQuotaOnly,
             this::onOpenUsageDetail
         );
     }

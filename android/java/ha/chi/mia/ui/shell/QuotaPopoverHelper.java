@@ -53,8 +53,12 @@ final class QuotaPopoverHelper {
         void setRefreshing(boolean busy) {
             refreshing = busy;
             ui.removeCallbacks(resetRefreshGuard);
-            if (refreshTv != null) { refreshTv.setEnabled(!busy); refreshTv.setAlpha(busy ? 0.5f : 1f); }
-            if (busy) ui.postDelayed(resetRefreshGuard, 10_000L);
+            if (refreshTv != null) {
+                refreshTv.setEnabled(!busy);
+                refreshTv.setAlpha(busy ? 0.5f : 1f);
+                refreshTv.setText(NativeTheme.t(busy ? "刷新中…" : "刷新"));
+            }
+            if (busy) ui.postDelayed(resetRefreshGuard, 26_000L);
         }
     }
 
@@ -208,6 +212,9 @@ final class QuotaPopoverHelper {
             addMutedLine(ctx, box, theme, NativeTheme.t("当前暂无额度或账本统计数据。"), theme.fgMuted, 2);
         }
 
+        if (st.quota.stale()) {
+            addMutedLine(ctx, box, theme, NativeTheme.t("订阅额度同步失败，当前显示旧缓存"), theme.warnColor, 4);
+        }
         if (st.quota.credits() >= 0) {
             addMutedLine(ctx, box, theme, NativeTheme.f("AI Credits 剩余：{0}", st.quota.credits()), theme.fgMuted, 4);
         }
@@ -260,7 +267,7 @@ final class QuotaPopoverHelper {
         tlp.setMarginEnd(theme.dp(8));
         row.addView(track, tlp);
 
-        TextView pctTv = makeTv(ctx, theme, pct + "%", 12f, theme.fg, false);
+        TextView pctTv = makeTv(ctx, theme, NativeTheme.f("已用 {0}%", pct), 12f, theme.fg, false);
         pctTv.setGravity(Gravity.END);
         pctTv.setMinWidth(theme.dp(32));
         row.addView(pctTv);

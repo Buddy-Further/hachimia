@@ -2455,4 +2455,12 @@ window.I18N_DICT["id"] = {
   "定时提醒": "Pengingat terjadwal",
   "沉淀技能规则": "Simpan aturan & skill",
   "持续自主执行直到目标完全达成": "Jalankan secara otonom hingga target benar-benar tercapai",
+  "已用 {n}%": "Terpakai {n}%",
+  "订阅额度同步失败，当前显示旧缓存（可能受地区或资格限制）": "Sinkronisasi kuota langganan gagal; menampilkan cache lama (mungkin dibatasi wilayah atau kelayakan)",
+  "5 小时已用": "5 jam terpakai",
+  "每周已用": "Mingguan terpakai",
+  "本周已用 · {group}": "Terpakai minggu ini · {group}",
+  "本周已用 · 官方账户": "Terpakai minggu ini · Akun resmi",
+  "本周已用 {p}%": "Terpakai minggu ini {p}%",
+  "刷新中…": "Memuat ulang…",
 };

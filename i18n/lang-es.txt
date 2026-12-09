@@ -2452,3 +2452,11 @@
 2452	Recordatorio programado
 2453	Guardar regla o skill
 2454	Ejecutar de forma autónoma hasta completar por completo el objetivo
+2455	{n}% usado
+2456	Error al sincronizar la cuota de suscripción; mostrando caché antiguo (puede estar restringido por región o elegibilidad)
+2457	5 h usado
+2458	Semanal usado
+2459	Usado esta semana · {group}
+2460	Usado esta semana · cuenta oficial
+2461	Usado esta semana {p}%
+2462	Actualizando…

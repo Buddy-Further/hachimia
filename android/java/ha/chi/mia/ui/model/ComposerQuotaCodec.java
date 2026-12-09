@@ -87,6 +87,8 @@ public final class ComposerQuotaCodec {
         String accountLabel = resolveAccountLabel(root, limits);
         long updatedAtMs = Math.max(0L, MiniJson.numLong(limits, "at", MiniJson.numLong(root, "at", 0L)));
         int credits = parseCredits(limits, root);
+        boolean stale = MiniJson.bool(limits, "stale", false);
+        String staleReason = MiniJson.str(limits, "staleReason", "");
         return new ComposerModels.QuotaBrief(
             "额度 " + Math.round(maxPct) + "%",
             parts.toString(),
@@ -97,7 +99,9 @@ public final class ComposerQuotaCodec {
             accountLabel,
             updatedAtMs,
             credits,
-            Collections.unmodifiableList(buckets)
+            Collections.unmodifiableList(buckets),
+            stale,
+            staleReason
         );
     }
 
@@ -117,7 +121,64 @@ public final class ComposerQuotaCodec {
                 : String.format(Locale.US, "今日 %dk", Math.max(1L, todayTokens / 1000L));
             return new ComposerModels.QuotaBrief(lbl, "本机账本 " + lbl + " tokens", -1.0, false);
         }
+        List<Object> tokRows = MiniJson.asArr(root.get("tok"));
+        Map<String, Object> tokOld = MiniJson.asObj(root.get("tokOld"));
+        if (!tokRows.isEmpty() || !tokOld.isEmpty()) {
+            long todayStartMs = localMidnightMs();
+            long todayTok = 0L, totalTok = 0L;
+            for (Object rowObj : tokRows) {
+                List<Object> row = MiniJson.asArr(rowObj);
+                if (row.size() < 2) continue;
+                long hourMs = asNonNegLong(row.get(0));
+                long sum = asNonNegLong(row.get(1))
+                    + (row.size() > 2 ? asNonNegLong(row.get(2)) : 0L)
+                    + (row.size() > 3 ? asNonNegLong(row.get(3)) : 0L);
+                totalTok += sum;
+                if (hourMs + 3_600_000L > todayStartMs) todayTok += sum;
+            }
+            if (!tokOld.isEmpty()) {
+                totalTok += Math.max(0L, MiniJson.numLong(tokOld, "in", 0L))
+                    + Math.max(0L, MiniJson.numLong(tokOld, "out", 0L))
+                    + Math.max(0L, MiniJson.numLong(tokOld, "cache", 0L));
+            }
+            if (todayTok > 0L || totalTok > 0L) {
+                String tdStr = fmtCompact(todayTok);
+                String allStr = fmtCompact(totalTok);
+                String shortLabel = todayTok > 0L ? ("今日 " + tdStr) : ("累计 " + allStr);
+                String detail = "本机账本 · 今日 " + tdStr + " · 累计 " + allStr + " tokens";
+                return new ComposerModels.QuotaBrief(shortLabel, detail, -1.0, false);
+            }
+        }
         return ComposerModels.QuotaBrief.EMPTY;
+    }
+
+    private static long localMidnightMs() {
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.HOUR_OF_DAY, 0);
+        cal.set(Calendar.MINUTE, 0);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
+    }
+
+    private static long asNonNegLong(Object v) {
+        if (!(v instanceof Number n)) return 0L;
+        double d = n.doubleValue();
+        if (!Double.isFinite(d) || d <= 0.0) return 0L;
+        return n instanceof Long l ? Math.max(0L, l) : Math.round(d);
+    }
+
+    private static String fmtCompact(long n) {
+        if (n <= 0L) return "0";
+        if (n < 1_000L) return String.valueOf(n);
+        if (n < 999_950L) return fmtScaled(n / 1_000.0, "k");
+        if (n < 999_950_000L) return fmtScaled(n / 1_000_000.0, "M");
+        return fmtScaled(n / 1_000_000_000.0, "B");
+    }
+
+    private static String fmtScaled(double val, String unit) {
+        long tenths = Math.round(val * 10.0);
+        return (tenths % 10L == 0L) ? ((tenths / 10L) + unit) : String.format(Locale.US, "%.1f%s", tenths / 10.0, unit);
     }
 
     private static String resolveAccountLabel(Map<String, Object> root, Map<String, Object> limits) {

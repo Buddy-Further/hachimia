@@ -230,20 +230,41 @@ export function settleEntryOnDestroy(entry, sessionId, { reason = "已停止" } 
   }
 }
 
-/** 销毁池中某个会话的常驻 ACP 进程 */
-export function closeAcpSession(sessionId, { immediate = false } = {}) {
+function finalizeClose(entry, graceMs) {
+  try { entry.client.close(); } catch { /* 关闭客户端失败可忽略 */ }
+  killAcpChild(entry.client.child, graceMs);
+}
+
+/** 同步从池中摘除并清理定时器/子代理状态，供登出等异步 RPC 收尾前防并发复用 */
+export function evictAcpSessionForLogout(sessionId) {
   const entry = sessionId && ACP_POOL.get(sessionId);
-  if (!entry) return;
+  if (!entry) return null;
   clearAllBgExpiryTimers(`pool:${sessionId}`);
-  try { entry.clearBgWatch?.(); } catch {}
-  try { entry.clearPoolBgWatch?.(); } catch {}
-  try { entry.flushIdle?.(true); } catch {}
+  try { entry.clearBgWatch?.(); } catch { /* 清理后台监听失败可忽略 */ }
+  try { entry.clearPoolBgWatch?.(); } catch { /* 清理池后台监听失败可忽略 */ }
+  try { entry.flushIdle?.(true); } catch { /* 冲刷空闲状态失败可忽略 */ }
   ACP_POOL.delete(sessionId);
   ACP_LIVE_CLIENTS.delete(entry.client);
   settleEntryOnDestroy(entry, sessionId);
   if (entry.idleTimer) clearTimeout(entry.idleTimer);
-  try { entry.client.close(); } catch {}
-  killAcpChild(entry.client.child, immediate ? 0 : ACP_KILL_GRACE_MS);
+  return {
+    entry,
+    finalize: (immediate = false) => finalizeClose(entry, immediate ? 0 : ACP_KILL_GRACE_MS),
+  };
+}
+
+/** 销毁池中某个会话的常驻 ACP 进程 */
+export function closeAcpSession(sessionId, { immediate = false } = {}) {
+  const evicted = evictAcpSessionForLogout(sessionId);
+  if (!evicted) return;
+  const { entry, finalize } = evicted;
+  if (!immediate && entry.canClose && entry.client && !entry.client.closed) {
+    entry.client.request("session/close", { sessionId }, 600)
+      .catch(() => { /* session/close 超时或进程已退出，继续收尾 */ })
+      .finally(() => finalize(false));
+    return;
+  }
+  finalize(immediate);
 }
 
 /** 查询某会话当前存活（在途或常驻池中）的运行中 ACP 子代理 toolId 集合（供 GET /api/session/:id/agents 对账，P0-10） */
@@ -559,11 +580,11 @@ export function stopAcpBgTask(sessionId, taskId) {
 
 /** 网关关闭或测试收尾时清理所有常驻 ACP 进程 */
 export function closeAllAcpClients() {
-  for (const sid of [...ACP_POOL.keys()]) closeAcpSession(sid);
+  for (const sid of [...ACP_POOL.keys()]) closeAcpSession(sid, { immediate: true });
   for (const [client] of [...ACP_LIVE_CLIENTS]) {
     ACP_LIVE_CLIENTS.delete(client);
-    try { client.close(); } catch {}
-    if (client.child) killAcpChild(client.child);
+    try { client.close(); } catch { /* 关闭客户端失败可忽略 */ }
+    if (client.child) killAcpChild(client.child, 0);
   }
 }
 

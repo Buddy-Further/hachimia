@@ -98,6 +98,18 @@ final class NativeSurfaceCoordinator {
         if (!destroyed && centerPane != null) centerPane.updateLiveState(latestSnapshot);
     }
 
+    void notifyQuotaUpdated() {
+        if (destroyed) return;
+        if (centerPane != null && "usage".equals(centerPane.currentPage())) centerPane.notifyQuotaUpdated();
+        if (settingsPane != null) settingsPane.notifyQuotaUpdated();
+    }
+
+    void notifyResume() {
+        if (destroyed) return;
+        if (centerPane != null) centerPane.notifyRefresh();
+        if (settingsPane != null) settingsPane.notifyRefresh();
+    }
+
     void openCenterPage(String page, String sub) {
         if (destroyed || !SurfaceRoutePolicy.isCenterPage(page)) return;
         closeSettings();

@@ -37,6 +37,13 @@ const COMMAND_META = {
   teamwork:    { cat: "工作流", desc: "派出多代理团队协作完成大型任务", local: false },
   learn:       { cat: "工作流", desc: "总结经验并沉淀为可复用技能或规则", local: false },
   boost:       { cat: "工作流", desc: "启用 Boost 多代理编排深度思考与验证", local: false },
+  btw:         { cat: "会话",   desc: "发起不打断当前任务的旁路提问", local: false },
+  fork:        { cat: "会话",   desc: "从当前对话分支出新会话", local: false },
+  rewind:      { cat: "会话",   desc: "回退对话历史与文件状态到指定节点", local: false },
+  context:     { cat: "上下文", desc: "查看当前上下文窗口占用明细", local: false },
+  usage:       { cat: "配置",   desc: "查看当前账户额度与用量统计", local: false },
+  diff:        { cat: "工作流", desc: "查看当前工作区代码改动对比", local: false },
+  theme:       { cat: "配置",   desc: "切换终端界面配色主题", local: false },
 };
 
 const LOCAL_UI_COMMANDS = ["clear", "new", "rename", "model", "effort", "autocompact", "login"];
@@ -52,22 +59,31 @@ export const builtinCommands = () => Object.keys(COMMAND_META);
 
 /** 扫描 ~/.gemini/antigravity-cli 的本地技能、插件与 MCP 配置（冷启动即可见，无需等首轮对话） */
 function scanAgyLocal() {
-  const base = path.join(process.env.HOME || CFG.home, ".gemini", "antigravity-cli");
+  const home = CFG.home || process.env.HOME;
+  const base = path.join(home, ".gemini", "antigravity-cli");
   const skills = new Set(), plugins = new Set(), mcp = [];
   const readDirs = (d, dst) => {
     try {
       for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
-        if (ent.isDirectory() && !ent.name.startsWith(".")) dst.add(ent.name);
+        if (ent.name.startsWith(".")) continue;
+        if (ent.isDirectory()) {
+          dst.add(ent.name);
+        } else if (ent.isSymbolicLink()) {
+          try {
+            if (fs.statSync(path.join(d, ent.name)).isDirectory()) dst.add(ent.name);
+          } catch { /* 忽略失效符号链接 */ }
+        }
       }
-    } catch {}
+    } catch { /* 技能或插件目录不存在或不可读时跳过 */ }
   };
   readDirs(path.join(base, "builtin", "skills"), skills);
   readDirs(path.join(base, "skills"), skills);
+  readDirs(path.join(home, ".agents", "skills"), skills);
   readDirs(path.join(base, "builtin", "plugins"), plugins);
   readDirs(path.join(base, "plugins"), plugins);
   const mcpSeen = new Set();
   for (const fp of [
-    path.join(process.env.HOME || CFG.home, ".gemini", "config", "mcp_config.json"),
+    path.join(home, ".gemini", "config", "mcp_config.json"),
     path.join(base, "settings.json"),
   ]) {
     try {
@@ -113,7 +129,7 @@ async function runAgySub(args, timeoutMs = 20000) {
 /** 权限规则（能力页「工具」一节标允许 / 询问 / 拒绝用）：用户级 settings.json 的 permissions + 本应用设置里的允许 / 禁用工具 */
 function permRules() {
   const r = { allow: [], ask: [], deny: [] };
-  const h = process.env.HOME || CFG.home;
+  const h = CFG.home || process.env.HOME;
   for (const fp of [path.join(h, ".gemini", "antigravity-cli", "settings.json"), path.join(h, ".claude", "settings.json")]) {
     try {
       const j = JSON.parse(fs.readFileSync(fp, "utf8")).permissions || {};

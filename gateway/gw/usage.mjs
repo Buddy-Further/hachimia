@@ -10,6 +10,17 @@ import { devPrivStatus } from "./devside.mjs";
 import { isInjected } from "./integrity.mjs";
 import { isObj, loadState, saveState, writeAtomic } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
+import { flushBill } from "./providers.mjs";
+import {
+  advanceAgyBrainToEof,
+  flushAgyUsageState,
+  getAgyClaudeTurns,
+  hasBrainTranscript,
+  importBrainHistory,
+  normAgyModel,
+  prepareBrainImport,
+  recordAgyClaudeTurns,
+} from "./agy-usage.mjs";
 
 // ── 本应用耗电统计（设置页「耗电」卡）──────────────────────────────────────────
 // 应用身份能直接量的只有自己进程的 CPU 时间（/proc/<pid>/stat，同 uid 的进程才看得见）；
@@ -25,7 +36,7 @@ const USAGE_FILE = path.join(CFG.home, "ccapp-usage.json");
 const QUARTER_MS = 15 * 60_000;
 const usageQuarter = (ts) => Math.floor(ts / QUARTER_MS);
 const usageDefault = () => ({ v: 1, since: Date.now(), imported: null, off: false, hours: {}, quarters: {} });
-const USAGE = usageDefault();
+export const USAGE = usageDefault();
 let USAGE_UNREADABLE = false, USAGE_WARNED = false;
 // hours / quarters 必须是普通对象：是数组/字符串时 usageAdd 会往上面写属性，在 stdout data 回调里把网关带走（P1-14）。
 // 语法坏、形状不对一律留底成 .bad-* 再按默认值起（195-Z.2；以前解析失败不加保护，下一次 5 秒防抖就把原文件盖了）
@@ -50,20 +61,28 @@ const usageShape = (j) => {
   else Object.assign(USAGE, loadState(USAGE_FILE, { shape: usageShape, fallback: usageDefault, max: 8 << 20 }).data);
 }
 let usageTimer = null;
+let usageDirty = false;
 function usageWrite() {
   if (USAGE_UNREADABLE) { if (!USAGE_WARNED) { USAGE_WARNED = true; log("使用统计文件读不了，暂停写盘，避免覆盖原文件"); } return false; }
-  return saveState(USAGE_FILE, USAGE, { pretty: false });
+  const ok = saveState(USAGE_FILE, USAGE, { pretty: false });
+  if (ok) usageDirty = false;
+  return ok;
 }
-/** now=true 立即写（返回是否写成）；否则 5 秒防抖（返回 true 只表示已排上） */
+/** now=true 立即写（返回是否写成）；否则 500ms 防抖（返回 true 只表示已排上） */
 function usageSave(now) {
+  usageDirty = true;
   clearTimeout(usageTimer); usageTimer = null;
   if (now) return usageWrite();
-  usageTimer = setTimeout(() => { usageTimer = null; usageWrite(); }, 5000);
+  usageTimer = setTimeout(() => { usageTimer = null; usageWrite(); }, 500);
   return true;
 }
 /** SIGTERM 收尾：把防抖里还没落盘的那一段写下去（server.mjs 的退出流程要调，195-W.2） */
-export function flushUsage() { clearTimeout(usageTimer); usageTimer = null; return usageWrite(); }
-onShutdown("用量", flushUsage);   // 退出流程 runShutdown() 会调；不再靠 server.mjs 记得（196-状态写.2）
+export function flushUsage(onlyIfDirty = false) {
+  if (onlyIfDirty && !usageDirty && !usageTimer) return true;
+  clearTimeout(usageTimer); usageTimer = null;
+  return usageWrite();
+}
+onShutdown("用量", () => flushUsage(false));   // 退出流程 runShutdown() 会调；不再靠 server.mjs 记得（196-状态写.2）
 if (!fs.existsSync(USAGE_FILE)) { USAGE.v = 2; usageSave(true); }
 // 0.3.13 前的数据没有 c / mt / st：启动一会儿后从会话记录补上（不动别的数）
 else if ((USAGE.v || 1) < 2 && USAGE.imported) setTimeout(() => usageImport(true).catch((e) => log("使用统计补算失败：" + e.message)), 20000);
@@ -260,10 +279,21 @@ function usageImport(extraOnly) {
       USAGE.since = Date.now();
     }
     const gen = usageGen, since0 = USAGE.since;
+    const prep = extraOnly ? { wasCleared: false } : await prepareBrainImport();
+    if (gen !== usageGen) {
+      log("使用统计：补算期间统计被清空，丢弃这次结果");
+      return { files: 0, prompts: 0, aborted: true };
+    }
     // extraOnly：老数据（v1）补上 c / mt / st 三项，别的照旧（实时记下的、后来删掉的会话也还在）
     const until = usageQuarter(since0);
     const cutoff = extraOnly ? Math.floor(Date.now() / 3600e3) * 3600e3 : since0;
     const quarters = {}, seenU = new Set(), seenTool = new Set(), msgs = new Map();
+    const claudeTurnsBySid = new Map(), claudeFiles = new Set(), newClaudeKeys = new Map();
+    const addNewTurnKey = (sid, key) => {
+      let arr = newClaudeKeys.get(sid);
+      if (!arr) { arr = []; newClaudeKeys.set(sid, arr); }
+      arr.push(key);
+    };
     let files = 0, prompts = 0;
     let dirs = [];
     try { dirs = fs.readdirSync(PATHS.projects); } catch {}
@@ -272,48 +302,96 @@ function usageImport(extraOnly) {
       try { list = fs.readdirSync(path.join(PATHS.projects, d)).filter((f) => f.endsWith(".jsonl")); } catch { continue; }
       for (const f of list) {
         files++;
+        const sid = f.slice(0, -6);
+        if (!extraOnly) claudeFiles.add(sid);
+        const hasBrain = !extraOnly && hasBrainTranscript(sid);
+        const knownKeys = !extraOnly ? getAgyClaudeTurns(sid) : null;
+        const fileTurns = new Map(), fileTurnOrder = [];
         let pending = null;            // 刚收到一条提问、还没见到回复：第一条回复的模型算这一轮的
+        let lineIdx = 0;
         try {
           const rl = (await import("node:readline")).createInterface({ input: fs.createReadStream(path.join(PATHS.projects, d, f)), crlfDelay: Infinity });
           for await (const line of rl) {
-            if (line.length < 20 || !/"type":"(user|assistant)"/.test(line)) continue;
+            lineIdx++;
+            if (line.length < 20 || !/"type"\s*:\s*"(user|assistant)"/.test(line)) continue;
             let e; try { e = JSON.parse(line); } catch { continue; }
             if (e.isSidechain || !e.timestamp) continue;
             const ts = Date.parse(e.timestamp), q = usageQuarter(ts);
-            if (!(ts < cutoff)) continue;
+            if (!Number.isFinite(ts)) continue;
             const m = e.message || {};
+            if (!extraOnly && e.type === "assistant" && m.usage && m.model !== "<synthetic>") {
+              const turnMid = m.id || e.uuid;
+              if (turnMid) {
+                if (!fileTurns.has(turnMid)) fileTurnOrder.push(turnMid);
+                fileTurns.set(turnMid, {
+                  id: turnMid,
+                  tsMs: ts,
+                  model: normAgyModel(m.model || ""),
+                  in: (Number(m.usage.input_tokens) || 0) + (Number(m.usage.cache_creation_input_tokens) || 0),
+                  cache: Number(m.usage.cache_read_input_tokens) || 0,
+                  out: Number(m.usage.output_tokens) || 0,
+                });
+              }
+            }
+            if (!(ts < cutoff)) continue;
             if (e.type === "user" && m.role === "user") {
               if (e.isMeta || e.isCompactSummary || (e.uuid && seenU.has(e.uuid))) continue;
               if (!usageIsPrompt(usageText(m.content))) continue;
               if (e.uuid) seenU.add(e.uuid);
+              const uKey = "u:" + (e.uuid || `${ts}:${lineIdx}`);
+              if (knownKeys && knownKeys.has(uKey)) continue;
+              if (knownKeys) addNewTurnKey(sid, uKey);
               const b = usageBucket(quarters, q);
               b.m++; prompts++;
               if (e.sessionId && !b.s.includes(e.sessionId) && b.s.length < 200) b.s.push(e.sessionId);
               pending = b;
             } else if (e.type === "assistant" && m.model && m.model !== "<synthetic>") {
-              if (pending) { pending.t++; pending.md[m.model] = (pending.md[m.model] || 0) + 1; pending = null; }
-              for (const c of m.content || []) if (c && c.type === "tool_use" && c.id && !seenTool.has(c.id)) { seenTool.add(c.id); usageBucket(quarters, q).tl++; }
+              const modelName = extraOnly ? m.model : normAgyModel(m.model);
+              if (pending) { pending.t++; pending.md[modelName] = (pending.md[modelName] || 0) + 1; pending = null; }
+              for (const c of m.content || []) {
+                if (c && c.type === "tool_use" && c.id && !seenTool.has(c.id)) {
+                  seenTool.add(c.id);
+                  const tlKey = "tl:" + c.id;
+                  if (!knownKeys || !knownKeys.has(tlKey)) {
+                    if (knownKeys) addNewTurnKey(sid, tlKey);
+                    usageBucket(quarters, q).tl++;
+                  }
+                }
+              }
               // 同一条回复流式拆成好几行、每行都带 usage：按 message.id 只算一次（取最后一行的）；旧版 ACP 记录没有 m.id 时用行 uuid 去重
               const mid = m.id || e.uuid;
-              if (mid && m.usage) msgs.set(mid, [q, m.usage, m.model, e.sessionId]);
+              const aKey = mid ? "a:" + mid : "";
+              if (mid && m.usage && !hasBrain && (!knownKeys || !knownKeys.has(aKey))) {
+                if (knownKeys) addNewTurnKey(sid, aKey);
+                msgs.set(mid, [q, m.usage, modelName, e.sessionId || sid]);
+              }
             }
           }
         } catch {}
+        if (!extraOnly && fileTurnOrder.length) {
+          claudeTurnsBySid.set(sid, fileTurnOrder.map((k) => fileTurns.get(k)));
+        }
         // 子代理的 token 记在 <会话>/subagents/*.jsonl：实时统计（usageMeter 的 scanSubs）算它们，补算也要算，不然历史偏低（审查 B29）。
         // 只算 token；提问数、轮数、工具数照旧只看主会话
-        const sid = f.slice(0, -6), sub = path.join(PATHS.projects, d, sid, "subagents");
+        const sub = path.join(PATHS.projects, d, sid, "subagents");
         let subs = [];
         try { subs = fs.readdirSync(sub).filter((x) => x.endsWith(".jsonl")); } catch {}
         for (const sf of subs) {
           try {
             const rs = (await import("node:readline")).createInterface({ input: fs.createReadStream(path.join(sub, sf)), crlfDelay: Infinity });
             for await (const line of rs) {
-              if (line.length < 20 || !line.includes('"type":"assistant"')) continue;
+              if (line.length < 20 || !/"type"\s*:\s*"assistant"/.test(line)) continue;
               let e; try { e = JSON.parse(line); } catch { continue; }
               const m = e.message || {};
               if (e.type !== "assistant" || !e.timestamp || !m.id || !m.usage || !m.model || m.model === "<synthetic>") continue;
               const ts = Date.parse(e.timestamp);
-              if (ts < cutoff) msgs.set(m.id, [usageQuarter(ts), m.usage, m.model, e.sessionId || sid]);
+              if (ts < cutoff) {
+                const subKey = "sub:" + m.id;
+                if (!knownKeys || !knownKeys.has(subKey)) {
+                  if (knownKeys) addNewTurnKey(sid, subKey);
+                  msgs.set(m.id, [usageQuarter(ts), m.usage, extraOnly ? m.model : normAgyModel(m.model), e.sessionId || sid]);
+                }
+              }
             }
           } catch {}
         }
@@ -337,21 +415,41 @@ function usageImport(extraOnly) {
       log("使用统计：给老数据补上了缓存命中、按型号与按会话的 token");
       return { files, prompts: 0 };
     }
-    // 换掉上次补算的（since 之前的实时数据——比如清空后重新补——也一并以这次为准）
+    // Step 1 增量合并：绝不删 < oldHour / < until 旧桶（保住 11-28~12-02 已删旧主会话记录）
     const oldHour = Math.floor(until / 4);
-    for (const k of Object.keys(USAGE.hours)) if (+k < oldHour) delete USAGE.hours[k];
     removeImportedEdge(USAGE.hours, oldHour);
-    for (const k of Object.keys(USAGE.quarters)) if (+k < until) delete USAGE.quarters[k];
     const edge = quarters[until]; delete quarters[until];
-    for (const [k, b] of Object.entries(quarters)) USAGE.quarters[k] = { ...b, x: 1 };
-    // 交界刻钟里 since 之后是实时数据；重补时先减掉上次补入的那一份。
+    for (const [k, b] of Object.entries(quarters)) {
+      const dst = usageBucket(USAGE.quarters, k);
+      usageMerge(dst, b, 1);
+      dst.x = 1;
+    }
+    // 交界刻钟里 since 之后是实时数据；重补时先减掉上次补入的那一份（若旧版留过 xi）。
     removeImportedEdge(USAGE.quarters, until);
-    if (edge) { const b = usageBucket(USAGE.quarters, until); usageMerge(b, edge, 1); b.xi = edge; }
+    if (edge) { const b = usageBucket(USAGE.quarters, until); usageMerge(b, edge, 1); }
+    recordAgyClaudeTurns(newClaudeKeys);
+
+    // Step 2：brain/*/.system_generated/logs/transcript.jsonl 全量对账补回
+    const brainRes = await importBrainHistory({
+      claudeTurnsBySid,
+      claudeFiles,
+      cutoff,
+      wasCleared: prep.wasCleared,
+      isAborted: () => gen !== usageGen,
+    });
+    if (gen !== usageGen || brainRes?.aborted) {
+      log("使用统计：补算期间统计被清空，丢弃这次结果");
+      return { files, prompts: 0, aborted: true };
+    }
+
+    // Step 3：严格按序落盘
     USAGE.imported = Date.now();
     USAGE.v = 2;
     usageSave(true);
-    log(`使用统计：从 ${files} 个会话记录补算了 ${prompts} 条消息`);
-    return { files, prompts };
+    flushBill(true);
+    flushAgyUsageState(true);
+    log(`使用统计：从 ${files} 个会话记录补算了 ${prompts} 条消息` + (brainRes?.addedUsageSteps ? `，brain 补算 ${brainRes.addedUsageSteps} 步` : ""));
+    return { files, prompts, ...(brainRes ? { brain: brainRes } : {}) };
   })().finally(() => { usageImporting = null; }));
 }
 
@@ -687,6 +785,10 @@ export async function routeUsage(req, res, u, p) {
         USAGE.quarters = outside(USAGE.quarters, QUARTER_MS);
       }
       if (!usageSave(true)) { Object.assign(USAGE, before); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
+      if (b.all) {
+        advanceAgyBrainToEof({ clearedAt: USAGE.since, prevUsage: before });
+        flushAgyUsageState(true);
+      }
       return sendJson(res, 200, { ok: true });
     }
     // 导出目录被换成软链、或里面放了同名软链：不跟着写到别处（11-03 审查 L-1，同 profile.saveExport）

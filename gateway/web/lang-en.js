@@ -2504,4 +2504,13 @@ window.I18N_DICT.en = {
   "定时提醒": "Timer & schedule",
   "沉淀技能规则": "Save as rule or skill",
   "持续自主执行直到目标完全达成": "Run autonomously until the goal is completely finished",
+  // ── 额度刷新状态与「已用」口径（R5/R6）──
+  "已用 {n}%": "{n}% used",
+  "订阅额度同步失败，当前显示旧缓存（可能受地区或资格限制）": "Subscription quota sync failed; showing cached data (may be restricted by region or eligibility)",
+  "5 小时已用": "5h used",
+  "每周已用": "Weekly used",
+  "本周已用 · {group}": "Weekly used · {group}",
+  "本周已用 · 官方账户": "Weekly used · Official account",
+  "本周已用 {p}%": "Weekly used {p}%",
+  "刷新中…": "Refreshing…",
 };

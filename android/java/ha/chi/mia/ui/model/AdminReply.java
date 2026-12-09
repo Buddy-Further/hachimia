@@ -51,8 +51,8 @@ public final class AdminReply {
             case GIT_COMMIT -> scalars(m, 64, "hash");
             case PROVIDERS -> Map.of("active", clip(MiniJson.str(m, "active", ""), 64),
                 "providers", rows(m.get("providers"), 20, "id", "label", "labelEn", "hasKey", "login", "custom", "plainHttp"));
-            case LOGIN_STATUS, LOGIN_START -> with(m, 120, "canOpen", !AdminValues.oauthUrl(m.get("url")).isEmpty(),
-                "loggedIn", "pending", "waitingCode", "codeSent", "alreadyLoggedIn", "plan", "method");
+            case LOGIN_STATUS, LOGIN_START -> loginStatus(m);
+            case LOGIN_QUOTA_REFRESH -> loginQuota(m);
             case ARCHIVE_INFO -> scalars(m, 80, "have");
             case ARCHIVE_LIST, ARCHIVE_UNLOCK -> with(m, 1024, "entries", rows(m.get("entries"), 500, "name", "dir", "link", "size"),
                 "needPassword", "wrongPassword", "encrypted", "count", "total", "truncated");
@@ -102,6 +102,46 @@ public final class AdminReply {
             list.add(project(e));
         }
         return list;
+    }
+    private static Map<String, Object> loginStatus(Map<String, Object> m) {
+        var out = with(m, 120, "canOpen", !AdminValues.oauthUrl(m.get("url")).isEmpty(),
+            "loggedIn", "pending", "waitingCode", "codeSent", "alreadyLoggedIn", "plan", "method");
+        var limits = quotaLimits(m.get("limits"));
+        if (!limits.isEmpty()) out.put("limits", limits);
+        return out;
+    }
+    private static Map<String, Object> loginQuota(Map<String, Object> m) {
+        var out = scalars(m, 120, "loggedIn", "plan", "method");
+        var limits = quotaLimits(m.get("limits"));
+        if (!limits.isEmpty()) out.put("limits", limits);
+        return out;
+    }
+    private static Map<String, Object> quotaLimits(Object value) {
+        var src = MiniJson.asObj(value);
+        if (src.isEmpty()) return Map.of();
+        var out = scalars(src, 64, "at", "stale", "credits");
+        var fh = quotaBucket(src.get("fiveHour"));
+        if (!fh.isEmpty()) out.put("fiveHour", fh);
+        var sd = quotaBucket(src.get("sevenDay"));
+        if (!sd.isEmpty()) out.put("sevenDay", sd);
+        var groups = new ArrayList<Map<String, Object>>();
+        for (Object item : MiniJson.asArr(src.get("groups"))) {
+            if (groups.size() == 8) break;
+            var gm = MiniJson.asObj(item);
+            if (gm.isEmpty()) continue;
+            var g = scalars(gm, 64, "key", "shortName", "name");
+            var gFh = quotaBucket(gm.get("fiveHour"));
+            if (!gFh.isEmpty()) g.put("fiveHour", gFh);
+            var gSd = quotaBucket(gm.get("sevenDay"));
+            if (!gSd.isEmpty()) g.put("sevenDay", gSd);
+            if (g.containsKey("fiveHour") || g.containsKey("sevenDay")) groups.add(g);
+        }
+        if (!groups.isEmpty()) out.put("groups", groups);
+        return out;
+    }
+    private static Map<String, Object> quotaBucket(Object value) {
+        var b = MiniJson.asObj(value);
+        return b.isEmpty() ? Map.of() : scalars(b, 64, "used", "resetsAt");
     }
     private static Map<String, Object> project(Object value) {
         return scalars(MiniJson.asObj(value), 4096, "id", "name", "path", "color", "model", "provider", "effort", "perm", "exists", "sessions", "memory");

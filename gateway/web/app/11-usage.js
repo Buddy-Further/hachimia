@@ -238,24 +238,52 @@
   // ── 用量看板（照设计稿）：数字一排 / 14 天柱状图 / 型号占比 / 最费的对话 / 今天耗电 ──
   // token 数一律 1.24M / 380k 这种写法（照稿；中文的「亿 / 万」在图上反而难对齐）
   const usTok = (n) => { try { return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: n >= 1e6 ? 2 : 1 }).format(n || 0); } catch { return String(n || 0); } };
-  const usDash = { view: "chart", quota: null, energy: null };
+  const usDash = { view: "chart", quota: null, quotaLimits: null, quotaGroup: "", energy: null };
   const MODEL_COLORS = ["#c96442", "#2f6aa8", "#d6a84a"];      // 按出现顺序固定分配；第 4 个起并进「其他」
   function usPaint() {
     if (!$("us-kpis")) return;
     const now = new Date(), d0 = usDay0(now), m0 = usMonth0(now.getFullYear(), now.getMonth());
     const today = us.raw ? usSum(d0, usAddDays(d0, 1)) : usEmpty(), month = us.raw ? usSum(m0, usAddDays(d0, 1)) : usEmpty();
     // 数字一排：额度（官方账户才有）、今天、本月、缓存命中
-    const q = usDash.quota, kpi = [];
+    const l = usDash.quotaLimits;
+    const groups = l && Array.isArray(l.groups) ? l.groups.filter((g) => g && (g.sevenDay || g.fiveHour)) : [];
+    let selGroup = null;
+    if (groups.length) {
+      const m = String((typeof curModel === "function" ? curModel() : "") || state.model || "").toLowerCase();
+      const defKey = /claude|gpt/.test(m) ? "3p" : "gemini";
+      const wantKey = usDash.quotaGroup && groups.some((g) => g.key === usDash.quotaGroup) ? usDash.quotaGroup : defKey;
+      selGroup = groups.find((g) => g.key === wantKey) || groups[0];
+    }
+    const q = (selGroup && (selGroup.sevenDay || selGroup.fiveHour)) || usDash.quota, kpi = [];
+    const q5 = (selGroup && selGroup.fiveHour) || (!selGroup && l && l.fiveHour) || null;
     if (q) {
       // 网关给的已经是百分数，超额度时会大于 100：数字如实显示，只把条子画满（197-5.7）
       const pct = Math.round(Math.max(0, +q.used || 0)), barPct = Math.min(100, pct);
       const left = q.resetsAt ? q.resetsAt * 1000 - Date.now() : 0, gone = 1 - Math.max(0, Math.min(1, left / (7 * 86400e3)));
       // 重置时间已经过了、额度还没刷新：别拿旧数算「够用」，说清楚等下一轮（195-O.6）
-      const pace = !q.resetsAt ? "" : left <= 0 ? t("已过重置时间，下一轮对话后刷新") : pct <= gone * 100 + 5 ? t("按现在的速度够用") : t("照这个速度会提前用完");
+      const hasWeekly = !selGroup || !!selGroup.sevenDay;
+      const pace = !q.resetsAt || !hasWeekly ? "" : left <= 0 ? t("已过重置时间，下一轮对话后刷新") : pct <= gone * 100 + 5 ? t("按现在的速度够用") : t("照这个速度会提前用完");
       const at = q.resetsAt ? new Date(q.resetsAt * 1000) : null;
       const reset = at ? t("{time} 重置", { time: at.toLocaleDateString(I18N.lang, { weekday: "short" }) + " " + at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : "";
-      kpi.push(`<div class="tile big${pct >= 90 ? " hot" : pct >= 70 ? " warm" : ""}"><span class="k">${esc(t("本周额度 · 官方账户"))}</span><span class="n num">${pct}%</span>
-        <div class="bar-mini"><i style="width:${barPct}%"></i></div><span class="k">${esc([reset, pace].filter(Boolean).join(" · "))}</span></div>`);
+      const title = groups.length > 1 && selGroup
+        ? t("本周已用 · {group}", { group: selGroup.shortName || selGroup.name || selGroup.key })
+        : t("本周已用 · 官方账户");
+      const segHtml = groups.length > 1
+        ? `<span class="seg us-qseg">${groups.map((g) => `<button type="button" data-qg="${esc(g.key)}"${g === selGroup ? ' class="on"' : ""}>${esc(g.shortName || g.name || g.key)}</button>`).join("")}</span>`
+        : "";
+      const q5Pct = q5 ? Math.round(Math.max(0, +q5.used || 0)) : 0;
+      const q5At = q5 && q5.resetsAt ? new Date(q5.resetsAt * 1000) : null;
+      const q5Reset = q5At ? t("{time} 重置", {
+        time: q5At.toDateString() === now.toDateString()
+          ? q5At.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : q5At.toLocaleDateString([], { month: "numeric", day: "numeric" }) + " " + q5At.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      }) : "";
+      const q5Line = q5 ? [t("5 小时已用") + " " + q5Pct + "%", q5Reset].filter(Boolean).join(" · ") : "";
+      const staleHtml = l && l.stale
+        ? `<span class="tiny warn quota-stale">${esc(t("订阅额度同步失败，当前显示旧缓存（可能受地区或资格限制）"))}</span>`
+        : "";
+      kpi.push(`<div class="tile big${pct >= 90 ? " hot" : pct >= 70 ? " warm" : ""}"><div class="us-qhead"><span class="k">${esc(title)}</span>${segHtml}</div><span class="n num">${pct}%</span>
+        <div class="bar-mini"><i style="width:${barPct}%"></i></div><span class="k">${esc([reset, pace].filter(Boolean).join(" · "))}</span>${q5Line ? `<span class="k">${esc(q5Line)}</span>` : ""}${staleHtml}</div>`);
     }
     // 没读成过：说读取失败、给重试，别把 0 当成真数字（审查 F-006）
     if (!us.raw && us.err) kpi.push(`<div class="tile big"><span class="k">${esc(t("用量读取失败：{msg}", { msg: us.err }))}</span><button class="btn sm ghost" id="us-retry">${esc(t("重试"))}</button></div>`);
@@ -269,7 +297,7 @@
     $("us-kpis").innerHTML = kpi.join("");
     $("us-csv").disabled = !us.raw;
     const rt = $("us-retry"); if (rt) rt.onclick = () => { rt.disabled = true; loadUsage(); };
-    setPageSub("usage", q ? t("本周额度 {p}%", { p: Math.round(q.used) }) : !us.raw && us.err ? t("读取失败") : t("今天 {n} tokens", { n: usTok(today.i + today.o) }));
+    setPageSub("usage", q ? t("本周已用 {p}%", { p: Math.round(q.used) }) : !us.raw && us.err ? t("读取失败") : t("今天 {n} tokens", { n: usTok(today.i + today.o) }));
     // 每天用量：最近 14 天，单序列（不要图例），今天那根用强调色
     const days = Array.from({ length: 14 }, (_, i) => { const d = usAddDays(d0, i - 13), x = us.days.get(usDayKey(d)); return { d, v: x ? x.i + x.o : 0, t: x ? x.t : 0 }; });
     const box = $("us-daily");
@@ -310,6 +338,11 @@
     $("en-kpi-note").textContent = e ? (e.native ? t("电量是整机今天掉了多少；CPU 是本应用（含 Claude 和它跑的命令）实际干活的时间。") : t("这个版本没有原生层，只记 CPU 时间（电量、亮屏要 hachimia）。")) : "";
   }
   (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("usage", () => {
+    $("us-kpis").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-qg]"); if (!b) return;
+      usDash.quotaGroup = b.dataset.qg || "";
+      usPaint();
+    });
     $("us-view").addEventListener("click", (e) => {
       const b = e.target.closest("[data-v]"); if (!b) return;
       usDash.view = b.dataset.v; $("us-view").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); usPaint();
@@ -344,7 +377,7 @@
         if (canSaveAs()) saveAs(r.file, "text/csv"); else toast(t("已保存：{name}", { name: r.file }));
       } catch (e) { toast(e.message, true); }
     });
-    if (usDash.quota || us.raw || us.err) usPaint();
+    if (usDash.quota || usDash.quotaLimits || us.raw || us.err) usPaint();
   });
   async function loadUsage() {
     const ok = latest("usage");
@@ -391,6 +424,10 @@
             if ($("us-field") && !$("us-field").classList.contains("hidden")) usRender();
           }
         }
+      }
+      if (curPage === "usage" && !document.hidden && !(typeof setOpen === "boolean" && setOpen) && typeof refreshQuota === "function") {
+        const lim = usDash.quotaLimits;
+        if (!lim || !lim.at || Date.now() - lim.at >= 60000) refreshQuota();
       }
       usPollArm();
     }, 20000);

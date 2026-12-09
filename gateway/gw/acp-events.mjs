@@ -245,7 +245,10 @@ export function resolveAcpToolName(upd, input) {
     : (typeof inp.TargetFile === "string" && inp.TargetFile.trim() ? inp.TargetFile.trim()
       : (typeof inp.file_path === "string" && inp.file_path.trim() ? inp.file_path.trim() : ""));
   if (fileTarget) {
+    if ((Array.isArray(inp.ReplacementChunks) && inp.ReplacementChunks.length) || (Array.isArray(inp.edits) && inp.edits.length)) return "multi_replace_file_content";
+    if (Array.isArray(inp.Edits) && inp.Edits.length) return "edit_file";
     if (Array.isArray(inp.ReplacementChunks) || Array.isArray(inp.edits)) return "multi_replace_file_content";
+    if (Array.isArray(inp.Edits)) return "edit_file";
     if (inp.Target !== undefined || inp.Replacement !== undefined || inp.TargetContent !== undefined || inp.ReplacementContent !== undefined || inp.old_string !== undefined || inp.new_string !== undefined) return "edit_file";
     if (inp.Content !== undefined || inp.CodeContent !== undefined || inp.content !== undefined || inp.Overwrite !== undefined) return "write_file";
     const lk = kind.toLowerCase();
@@ -261,6 +264,7 @@ export function resolveAcpToolName(upd, input) {
   }
   if (typeof inp.CommandLine === "string") return "run_command";
   if (typeof inp.command === "string") return "Bash";
+  if (Array.isArray(inp.Edits)) return "edit_file";
   if (kind) {
     const k = kind.toLowerCase();
     if (k === "execute") return "run_command";
@@ -935,8 +939,8 @@ export function translateAcpUpdate(params, state, emit) {
         return;
       }
     }
-    if (!state.text) {
-      state.text = text;
+    if (!state.segText) {
+      state.text += text;
       state.segText = text;
       pushTextSegment(state, text);
       state.lastOutputAt = Date.now();
@@ -984,8 +988,8 @@ export function translateAcpUpdate(params, state, emit) {
         return;
       }
     }
-    if (!state.thinking) {
-      state.thinking = text;
+    if (!state.segThinking) {
+      state.thinking += text;
       state.segThinking = text;
       pushThinkingSegment(state, text);
       state.lastOutputAt = Date.now();
@@ -1288,15 +1292,20 @@ export function acpToGuardInput(toolTitle, tcInput, { toolRaw = "", toolKind = "
     return { tool: "Bash", input: { command: inp.CommandLine ?? inp.command ?? inp.cmd ?? "" } };
   }
   // 优先按真实载荷结构判定写/改工具，避免展示用 toolTitle 丢弃 ReplacementChunks/edits 或把长标题写入降级为 Read
-  if (Array.isArray(inp.edits) || Array.isArray(inp.ReplacementChunks) || n === "multi_replace_file_content" || n === "multiedit") {
-    const edits = Array.isArray(inp.edits)
+  if (Array.isArray(inp.edits) || Array.isArray(inp.Edits) || Array.isArray(inp.ReplacementChunks) || n === "multi_replace_file_content" || n === "multiedit") {
+    const edits = Array.isArray(inp.edits) && inp.edits.length
       ? inp.edits
-      : (Array.isArray(inp.ReplacementChunks)
-        ? inp.ReplacementChunks.map((c) => ({
-            old_string: c?.TargetContent ?? c?.Target ?? "",
-            new_string: c?.ReplacementContent ?? c?.Replacement ?? "",
+      : (Array.isArray(inp.Edits) && inp.Edits.length
+        ? inp.Edits.map((c) => ({
+            old_string: c?.Target ?? c?.TargetContent ?? c?.old_string ?? "",
+            new_string: c?.Replacement ?? c?.ReplacementContent ?? c?.new_string ?? "",
           }))
-        : []);
+        : (Array.isArray(inp.ReplacementChunks) && inp.ReplacementChunks.length
+          ? inp.ReplacementChunks.map((c) => ({
+              old_string: c?.TargetContent ?? c?.Target ?? "",
+              new_string: c?.ReplacementContent ?? c?.Replacement ?? "",
+            }))
+          : []));
     return { tool: "MultiEdit", input: { file_path: filePath, edits } };
   }
   if (n === "notebookedit") {

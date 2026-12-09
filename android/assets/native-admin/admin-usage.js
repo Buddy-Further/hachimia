@@ -9,9 +9,66 @@
   function currentMonth() {
     const now = new Date(); return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
   }
+  function fmtReset(sec) {
+    if (!sec) return '';
+    const d = new Date(sec * 1000), now = new Date();
+    const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return d.toDateString() === now.toDateString() ? hm : d.toLocaleDateString([], { month: 'numeric', day: 'numeric' }) + ' ' + hm;
+  }
+  function paintQuotaCard(box, st) {
+    box.replaceChildren();
+    const l = st && st.loggedIn ? st.limits : null;
+    if (!l) {
+      hint(box, t('No cached subscription quota yet. Tap Refresh quota to query now.', '尚未拉取到订阅额度，点「刷新额度」可立即查询。'));
+      return;
+    }
+    const groups = arr(l.groups);
+    const items = [];
+    if (groups.length) {
+      const multi = groups.length > 1;
+      for (const g of groups) {
+        const pre = multi ? (g.shortName || g.name || g.key || '') + ' · ' : '';
+        if (g.fiveHour) items.push([pre + t('5h', '5 小时'), g.fiveHour]);
+        if (g.sevenDay) items.push([pre + t('Weekly', '每周'), g.sevenDay]);
+      }
+    } else {
+      if (l.fiveHour) items.push([t('5h', '5 小时'), l.fiveHour]);
+      if (l.sevenDay) items.push([t('Weekly', '每周'), l.sevenDay]);
+    }
+    for (const [label, w] of items) {
+      const pct = Math.round(Math.max(0, Number(w.used) || 0));
+      const rst = fmtReset(w.resetsAt);
+      const val = t('{n}% used', '已用 {n}%').replace('{n}', String(pct)) + (rst ? ' · ' + t('resets {t}', '{t} 重置').replace('{t}', rst) : '');
+      row(box, label, val);
+    }
+    if (Number.isFinite(Number(l.credits))) row(box, t('AI Credits remaining', 'AI Credits 剩余'), num(Number(l.credits)));
+    if (l.stale) hint(box, t('Subscription quota sync failed; showing cached data.', '订阅额度同步失败，当前显示旧缓存。'));
+    if (l.at) {
+      const ago = Math.max(0, Math.round((Date.now() - Number(l.at)) / 60000));
+      hint(box, ago < 1 ? t('Quota just updated.', '额度刚刚更新。') : t('Quota updated {n} min ago.', '额度更新于 {n} 分钟前。').replace('{n}', String(ago)));
+    }
+  }
   async function usage() {
     heading(t('Usage statistics', '使用统计'), refresh(reload));
-    const data = await api('USAGE'), days = arr(data.days);
+    // admin-host.js 的 call() 为单飞通道，须串行读取
+    const data = await api('USAGE');
+    const loginStatus = await api('LOGIN_STATUS').catch(() => null);
+    const days = arr(data.days);
+    if (loginStatus && loginStatus.loggedIn) {
+      const qc = card(page, t('Subscription quota', '订阅额度'));
+      const qBody = el('div'); qc.append(qBody);
+      paintQuotaCard(qBody, loginStatus);
+      const qBtn = button(t('Refresh quota', '刷新额度'), async () => {
+        qBtn.textContent = t('Refreshing…', '刷新中…');
+        try {
+          const fresh = await api('LOGIN_QUOTA_REFRESH');
+          if (qBody.isConnected) paintQuotaCard(qBody, fresh);
+        } finally {
+          if (qBtn.isConnected) qBtn.textContent = t('Refresh quota', '刷新额度');
+        }
+      });
+      controls(qc, qBtn);
+    }
     const c = card(page, t('Recording', '统计记录'));
     hint(c, data.off ? t('Usage recording is paused.', '使用统计已暂停。') : t('Usage recording is on.', '正在记录使用统计。'));
     if (data.importing) hint(c, t('Importing historical usage…', '正在补算历史使用统计…'));

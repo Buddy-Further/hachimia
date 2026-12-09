@@ -55,15 +55,18 @@ final class NativeSettingsOverview extends LinearLayout {
         };
         addView(text(NativeTheme.t(info), 13f, theme.fgSub, false));
         if (kind == Kind.USAGE) {
-            addView(text(NativeTheme.t("上次加载的额度"), 14f, theme.fg, true));
+            addView(text(NativeTheme.t("上次加载的额度（已用）"), 14f, theme.fg, true));
             if (quota.hasData()) {
                 for (var item : quota.buckets()) {
                     if (Double.isFinite(item.usedPct()) && item.usedPct() >= 0) {
-                        row(this, item.label(), item.resetAt(), Math.round(item.usedPct()) + "%");
+                        row(this, item.label(), item.resetAt(), NativeTheme.f("已用 {0}%", Math.round(item.usedPct())));
                     }
                 }
                 if (quota.buckets().isEmpty() && !quota.shortLabel().isEmpty()) {
                     row(this, NativeTheme.t("额度与用量"), quota.shortLabel(), "");
+                }
+                if (quota.stale()) {
+                    addView(text(NativeTheme.t("订阅额度同步失败，当前显示旧缓存"), 12f, theme.warnColor, false));
                 }
                 if (quota.credits() >= 0) row(this, NativeTheme.f("AI Credits 剩余：{0}", quota.credits()), "", "");
             } else addView(text(NativeTheme.t("状态未知"), 13f, theme.fgSub, false));

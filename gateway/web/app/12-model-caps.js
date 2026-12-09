@@ -408,14 +408,6 @@
   segMirror($("set-parallel"), (o) => o.value, ["1", "2", "3", "4"]);
   // 设置里的「打开用量页」
   $("set-ov").addEventListener("click", (e) => { const b = e.target.closest("[data-gopage]"); if (b) { closeSettings(); openPage(b.dataset.gopage); } });
-  function paintSetUsage() {
-    const q = usDash.quota, e = $("set-us-quota");
-    $("set-us-quota-row").classList.toggle("hidden", !q);
-    if (!q) return;
-    e.textContent = Math.round(q.used) + "%";
-    const at = q.resetsAt ? new Date(q.resetsAt * 1000) : null;
-    $("set-us-quota-sub").textContent = at ? t("{time} 重置", { time: at.toLocaleDateString([], { weekday: "short" }) + " " + at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : "";
-  }
 
   function renderEffort(levels, current, dflt) {
     const sel = $("set-effort");

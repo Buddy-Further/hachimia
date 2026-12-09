@@ -326,12 +326,40 @@ public final class A3LayoutAndContextQuotaTest {
         check(quotaPopSrc.contains("ThemeDialogHelper.preparePopupWindow(pop, ctx, bg, elevPx)")
                 && quotaPopSrc.contains("ThemeDialogHelper.applyLightShadow(card, elevPx, SkinVisuals.cardShadowColor(rules, theme.dark))"),
             "QuotaPopoverHelper applies window elevation via preparePopupWindow and light card shadow");
+        check(quotaPopSrc.contains("st.quota.stale()")
+                && quotaPopSrc.contains("NativeTheme.f(\"已用 {0}%\", pct)")
+                && quotaPopSrc.contains("订阅额度同步失败，当前显示旧缓存")
+                && quotaPopSrc.contains("26_000L")
+                && quotaPopSrc.contains("刷新中…"),
+            "QuotaPopoverHelper displays stale warning, 已用 {0}%, 刷新中…, and 26s refresh guard");
+        String overviewSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeSettingsOverview.java");
+        check(overviewSrc.contains("上次加载的额度（已用）")
+                && overviewSrc.contains("NativeTheme.f(\"已用 {0}%\", Math.round(item.usedPct()))")
+                && overviewSrc.contains("quota.stale()")
+                && overviewSrc.contains("订阅额度同步失败，当前显示旧缓存"),
+            "NativeSettingsOverview displays 上次加载的额度（已用）, 已用 {0}%, and stale warning");
 
         String syncSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeSessionMetaSync.java");
         check(syncSrc.contains("chatView.refreshContextBar()"),
             "NativeSessionMetaSync triggers chatView.refreshContextBar() on async quota completion");
         check(syncSrc.contains("QUOTA_RETRY_DELAYS_MS") && syncSrc.contains("ComposerCodec.parseLoginQuota("),
             "NativeSessionMetaSync passes active model to parseLoginQuota and retries cold-start empty quota");
+        check(syncSrc.contains("QUOTA_REFRESH_TIMEOUT_MS = 25_000")
+                && syncSrc.contains("/api/login/status?refresh=quota")
+                && syncSrc.contains("loginRes.ok() || !hadSubQuota"),
+            "NativeSessionMetaSync uses 25s timeout, ?refresh=quota fast path, and refuses billing overwrite on failed login fetch");
+
+        String devClientSrc = readRepoFile("android/java/ha/chi/mia/ui/net/DevBridgeClient.java");
+        check(devClientSrc.contains("getJsonWithAutoRefresh(Context ctx, String path, int readTimeoutMs)")
+                && devClientSrc.contains("SocketTimeoutException")
+                && devClientSrc.contains("!firstAttempt.readTimeout()"),
+            "DevBridgeClient exposes timeout overload and skips blind retry on SocketTimeoutException");
+
+        String coordSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeSurfaceCoordinator.java");
+        String tailSrc = readRepoFile("android/assets/native-surface/surface-bridge-tail.js");
+        check(coordSrc.contains("notifyQuotaUpdated()") && coordSrc.contains("notifyResume()")
+                && tailSrc.contains("\"quota_updated\"") && tailSrc.contains("refreshQuota()"),
+            "NativeSurfaceCoordinator forwards quota_updated & resume refresh signals into isolated surface WebView");
 
         String detailSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeDetailDialogs.java");
         check(!detailSrc.contains("bodyTypeface") && !detailSrc.contains("bodyBoldTypeface"),
@@ -388,10 +416,14 @@ public final class A3LayoutAndContextQuotaTest {
                 && Math.abs(legacy.sevenDayPct() - 32.0) < 0.001,
             "legacy 5h/7d mapped to fiveHourPct/sevenDayPct");
 
-        // 4. 4-arg QuotaBrief constructor compatibility
+        // 4. 4-arg and 10-arg QuotaBrief constructor compatibility
         ComposerModels.QuotaBrief compat = new ComposerModels.QuotaBrief("额度 10%", "detail", 10.0, false);
-        check(compat.hasData() && compat.fiveHourPct() < 0 && compat.sevenDayPct() < 0,
+        check(compat.hasData() && compat.fiveHourPct() < 0 && compat.sevenDayPct() < 0 && !compat.stale(),
             "4-arg QuotaBrief constructor preserves backward compatibility");
+        ComposerModels.QuotaBrief compat10 = new ComposerModels.QuotaBrief(
+            "额度 10%", "detail", 10.0, false, 5.0, 10.0, "acct", 123L, 7, List.of());
+        check(compat10.hasData() && !compat10.stale() && compat10.staleReason().isEmpty(),
+            "10-arg QuotaBrief constructor preserves backward compatibility");
 
         // 5. Full QuotaBrief metadata: accountLabel, updatedAtMs, credits, buckets with resetsAt
         ComposerModels.QuotaBrief rich = ComposerCodec.parseLoginQuota(
@@ -413,12 +445,24 @@ public final class A3LayoutAndContextQuotaTest {
         ContextUsageState ctx = new ContextUsageState(31_000, 1_000_000, 400_000, false);
         ComposerModels.QuotaBrief quota = new ComposerModels.QuotaBrief("额度 40%", "d", 40.0, false, 28.0, 40.0);
         String combined = NativeContextBarView.formatCombinedBarText(ctx, quota);
-        check("上下文 31k / 压缩线 400k · 8% · 5 小时 28% · 每周 40%".equals(combined),
+        check("上下文 31k / 压缩线 400k · 8% · 5 小时已用 28% · 每周已用 40%".equals(combined),
             "combined #ctxbar text matches Web parity: " + combined);
 
         String quotaOnly = NativeContextBarView.formatCombinedBarText(ContextUsageState.EMPTY, quota);
-        check("5 小时 28% · 每周 40%".equals(quotaOnly),
+        check("5 小时已用 28% · 每周已用 40%".equals(quotaOnly),
             "quota-only #ctxbar text renders 5h/7d: " + quotaOnly);
+
+        ComposerModels.QuotaBrief staleQuota = new ComposerModels.QuotaBrief(
+            "额度 10%", "d", 10.0, false, 5.0, 10.0, "acct", 100L, 0, List.of(), true, "eligibility");
+        String staleBar = NativeContextBarView.formatCombinedBarText(ContextUsageState.EMPTY, staleQuota);
+        check("5 小时已用 5% · 每周已用 10% · 缓存".equals(staleBar),
+            "stale quota appends · 缓存 suffix: " + staleBar);
+        check(NativeContextBarView.resolveQuotaWarnLevel(staleQuota) == 1,
+            "stale quota elevates warn level to >= 1");
+        ComposerModels.QuotaBrief hotStale = new ComposerModels.QuotaBrief(
+            "额度 95%", "d", 95.0, true, 95.0, 10.0, "acct", 100L, 0, List.of(), true, "error");
+        check(NativeContextBarView.resolveQuotaWarnLevel(hotStale) == 2,
+            "hot stale quota keeps level 2");
 
         ContextUsageState unknownWin = new ContextUsageState(12_000, 0, 0, false);
         String ctxUnknown = NativeContextBarView.formatCombinedBarText(unknownWin, ComposerModels.QuotaBrief.EMPTY);
@@ -430,7 +474,7 @@ public final class A3LayoutAndContextQuotaTest {
         check(compactOnly.hasDisplayData(), "compactLine > 0 returns hasDisplayData() == true even when contextTokens == -1");
         check(!compactOnly.hasBarData(), "compactLine-only keeps hasBarData() == false");
         String compactOnlyTxt = NativeContextBarView.formatCombinedBarText(compactOnly, quota);
-        check("上下文 0 / 压缩线 400k · 0% · 5 小时 28% · 每周 40%".equals(compactOnlyTxt),
+        check("上下文 0 / 压缩线 400k · 0% · 5 小时已用 28% · 每周已用 40%".equals(compactOnlyTxt),
             "compactLine-only combined #ctxbar text matches Web 0 / 压缩线 400k · 0% + quota: " + compactOnlyTxt);
         ContextUsageState zeroZero = new ContextUsageState(0, 0, 0, false);
         check(!zeroZero.hasDisplayData() && !ContextUsageState.EMPTY.hasDisplayData(),
@@ -453,10 +497,10 @@ public final class A3LayoutAndContextQuotaTest {
         // Live streaming at/above compact line displays 轮末压缩 (matching Web 04-session-flow.js)
         ContextUsageState overLine = new ContextUsageState(502_000, 1_000_000, 400_000, false);
         String liveEol = NativeContextBarView.formatCombinedBarText(overLine, quota, true);
-        check("上下文 502k / 压缩线 400k · 轮末压缩 · 5 小时 28% · 每周 40%".equals(liveEol),
+        check("上下文 502k / 压缩线 400k · 轮末压缩 · 5 小时已用 28% · 每周已用 40%".equals(liveEol),
             "liveStreaming >= compactLine renders 轮末压缩: " + liveEol);
         String idleOverLine = NativeContextBarView.formatCombinedBarText(overLine, quota, false);
-        check("上下文 502k / 压缩线 400k · 100% · 5 小时 28% · 每周 40%".equals(idleOverLine),
+        check("上下文 502k / 压缩线 400k · 100% · 5 小时已用 28% · 每周已用 40%".equals(idleOverLine),
             "idle >= compactLine renders 100%: " + idleOverLine);
     }
 

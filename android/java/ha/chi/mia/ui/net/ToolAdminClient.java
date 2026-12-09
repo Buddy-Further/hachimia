@@ -377,6 +377,7 @@ public final class ToolAdminClient implements AutoCloseable {
             case MCP_LIST, MCP_ADD, MCP_EDIT, MCP_ENABLE, MCP_DISABLE, MCP_REMOVE, PLUGINS,
                 PLUGIN_INSTALL, PLUGIN_ENABLE, PLUGIN_DISABLE, PLUGIN_REMOVE, USAGE_IMPORT, GIT_FETCH, GIT_PULL, GIT_PUSH -> 185000;
             case SHARE_LOGS -> 80000;
+            case LOGIN_QUOTA_REFRESH -> 30000;
             default -> 12000;
         };
     }

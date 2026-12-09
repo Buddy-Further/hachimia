@@ -18,33 +18,61 @@ function renderer() {
   let nextTimer = 0, serial = 0;
   class Element extends EventTarget {
     style = { setProperty() {} }; nodes = []; hidden = false; clientWidth = 800; clientHeight = 450;
+    scrollTop = 0; scrollHeight = 0; _className = "";
+    _classes = new Set();
+    classList = {
+      add: (...cs) => cs.forEach(c => this._classes.add(c)),
+      remove: (...cs) => cs.forEach(c => this._classes.delete(c)),
+      contains: c => this._classes.has(c),
+      toggle: (c, force) => {
+        const on = force === undefined ? !this._classes.has(c) : !!force;
+        if (on) this._classes.add(c); else this._classes.delete(c);
+        return on;
+      },
+    };
+    get className() { return [...this._classes].join(" "); }
+    set className(v) { this._classes = new Set(String(v || "").split(/\s+/).filter(Boolean)); }
+    get firstChild() { return this.nodes[0] || null; }
+    set innerHTML(v) { this.nodes = v ? [Object.assign(new Element(), { parent: this })] : []; }
     append(node) { this.nodes.push(node); node.parent = this; }
-    remove() { this.parent.nodes = this.parent.nodes.filter(node => node !== this); }
+    remove() { if (this.parent) this.parent.nodes = this.parent.nodes.filter(node => node !== this); }
     setAttribute() {}
+    setPointerCapture() {}
+    getBoundingClientRect() { return { top: 0, left: 0, width: 800, height: 450 }; }
   }
   class Term {
     writes = []; keys = []; modes = {}; options = {}; cols = 80; rows = 24;
+    buffer = { active: { length: 24, viewportY: 0, getLine: () => null } };
     constructor() { terminals.push(this); }
     loadAddon() {}
     open() {}
     blur() {}
+    focus() {}
     dispose() { this.disposed = true; }
     onData(fn) { this.send = fn; }
+    onScroll(fn) { this._onScroll = fn; }
+    onWriteParsed(fn) { this._onWriteParsed = fn; }
+    scrollToLine(n) { this.buffer.active.viewportY = n; }
     paste(text) { this.keys.push(text); this.send("\x1b[200~" + text + "\x1b[201~"); }
     write(text, done) { this.writes.push(text); outputs.push(text); if (done) paints.push(done); }
     resize(cols, rows) { this.cols = cols; this.rows = rows; }
   }
-  const screen = new Element(), keys = new Element(), window = new EventTarget();
+  const screen = new Element(), keys = new Element(), extras = new Map(), window = new EventTarget();
   const doc = Object.assign(new EventTarget(), {
-    hidden: false, getElementById: id => id === "screen" ? screen : keys,
+    hidden: false,
+    getElementById: id => id === "screen" ? screen : id === "keys" ? keys : (extras.get(id) || extras.set(id, new Element()).get(id)),
     documentElement: new Element(), createElement: () => new Element(),
   });
   vm.runInNewContext(script, {
     document: doc, window, TextEncoder, Terminal: Term,
     FitAddon: { FitAddon: class { proposeDimensions() { return { cols: 100, rows: 28 }; } } },
     ResizeObserver: class { observe() {} },
+    getSelection: () => "",
+    requestAnimationFrame(fn) { const id = ++nextTimer; timers.set(id, { fn, ms: 16 }); return id; },
     setTimeout(fn, ms) { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; },
     clearTimeout(id) { timers.delete(id); },
+    setInterval(fn, ms) { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; },
+    clearInterval(id) { timers.delete(id); },
   }, { filename: "native-terminal renderer" });
   const port = { postMessage: data => messages.push(JSON.parse(data)) };
   window.dispatchEvent(Object.assign(new Event("message"), { data: "hachimia-tool", ports: [port] }));

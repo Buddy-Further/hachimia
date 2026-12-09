@@ -8,7 +8,7 @@ const src = (f) => fs.readFileSync(new URL(`../web/app/${f}`, import.meta.url), 
 const has = (text, re, label) => assert.match(text, re, label);
 
 test("195-O.9 退出登录成功后刷新状态与额度；登录状态查询失败不清掉已显示的额度", () => {
-  const s = src("09-settings.js");
+  const s = src("09-settings.js") + "\n" + src("09b-quota-brief.js");
   has(s, /if \(r\.ok\) \{ refreshStatus\(\); qbLoad\(\); loadQuota\(\)\.catch/, "退出成功要撤额度");
   has(s, /if \(failed && QB\.cur && QB\.cur\.id === cur\.id\) return QB\.cur;/, "查询失败保留旧额度");
   has(s, /try \{ st = await api\("\/api\/login\/status"[^;]*\); \} catch \{ failed = true; \}/, "区分失败与未登录");

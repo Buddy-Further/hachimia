@@ -612,11 +612,11 @@ test("专项2 P0运行时：sealed()=true 时改写 ~/.gemini/antigravity-cli/GE
 
 // ── 8. 专项 2 前端配额分组切换（curModel 优先）与 provOf 兜底 VM 行为测试 ──────
 test("专项2前端：loginBrief 跟随当前会话 curModel 切换分组，provOf 兜底 state.providers", () => {
-  const s09 = fs.readFileSync(path.join(WEB_APP, "09-settings.js"), "utf8");
+  const s09b = fs.readFileSync(path.join(WEB_APP, "09b-quota-brief.js"), "utf8");
   const s12 = fs.readFileSync(path.join(WEB_APP, "12-model-caps.js"), "utf8");
 
-  const lbStart = s09.indexOf("  function loginBrief(l) {");
-  const lbEnd = s09.indexOf("  const isAgyProv =", lbStart);
+  const lbStart = s09b.indexOf("  function loginBrief(l) {");
+  const lbEnd = s09b.indexOf("  const isAgyProv =", lbStart);
   let activeModel = "gemini-4-neon";
   const ctx = {
     state: { model: "claude-opus-5-5" }, // 故意放旧会话残留的 Claude 模型名
@@ -624,7 +624,7 @@ test("专项2前端：loginBrief 跟随当前会话 curModel 切换分组，prov
     quotaWins: () => [],
     t: (k) => k,
   };
-  vm.runInNewContext(s09.slice(lbStart, lbEnd) + "; globalThis.__lb = loginBrief;", ctx);
+  vm.runInNewContext(s09b.slice(lbStart, lbEnd) + "; globalThis.__lb = loginBrief;", ctx);
   const limits = {
     groups: [
       { key: "gemini", fiveHour: { used: 12 }, sevenDay: { used: 20 } },

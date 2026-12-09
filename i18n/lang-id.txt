@@ -2452,3 +2452,11 @@
 2452	Pengingat terjadwal
 2453	Simpan aturan & skill
 2454	Jalankan secara otonom hingga target benar-benar tercapai
+2455	Terpakai {n}%
+2456	Sinkronisasi kuota langganan gagal; menampilkan cache lama (mungkin dibatasi wilayah atau kelayakan)
+2457	5 jam terpakai
+2458	Mingguan terpakai
+2459	Terpakai minggu ini · {group}
+2460	Terpakai minggu ini · Akun resmi
+2461	Terpakai minggu ini {p}%
+2462	Memuat ulang…

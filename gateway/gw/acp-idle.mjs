@@ -24,11 +24,16 @@ import {
   notifyIdleSettled, pruneExpiredBgTasks, reconcileBgTasksFromList, removeBgTaskAndDependents, settleEntryOnDestroy,
 } from "./acp-pool.mjs";
 import { discoverSubagentBindings, reconcileFinishedSubagents, statBgTaskLogs } from "./acp-subagents.mjs";
+import { PROVIDER, flushBill, noteTokenDelta } from "./providers.mjs";
+import { flushUsage, usageAdd } from "./usage.mjs";
+import { flushAgyUsageState, hasBrainTranscript, normAgyModel, registerBrainParent, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
+import { refreshAgyQuotaSoon } from "./login.mjs";
 
 export function parkAcpEntryInPool({
   poolEntry, client, activeSessionId, pKey, originRunId, originStart, onBgChange, onBgWake, cwd,
   sessModels, sessModes, sessConfig, model, modelApplied, reused, effort, effortApplied,
   permMode, effectivePermMode, useSkipPermsFlag, disallowedTools, allowedTools, restrictedRun,
+  promptCapabilities = null, canClose = false, canLogout = false, authType = "", providerId = "", providerLogin, systemPromptAppend = "",
   run, state, bgTasks, subagentScanCursor, turnNudgedBgTasks, retiredTaskIds, brainDir,
   knownChildKeys, daemonChildKeys, bgPollMs, bgGraceMs, activeBgPollMs, probeBgShell, isPidAlive,
   attributeBgTaskChild, isBenignStderr, prevBeforePool,
@@ -45,6 +50,14 @@ export function parkAcpEntryInPool({
   entry.models = sessModels;
   entry.modes = sessModes;
   entry.configOptions = sessConfig;
+  entry.promptCapabilities = promptCapabilities ?? entry.promptCapabilities ?? null;
+  entry.canClose = !!canClose;
+  entry.canLogout = !!canLogout;
+  entry.authType = authType || "";
+  if (providerId) entry.providerId = providerId;
+  if (providerLogin !== undefined) entry.providerLogin = !!providerLogin;
+  else if (entry.providerLogin === undefined) entry.providerLogin = false;
+  entry.systemPromptAppend = typeof systemPromptAppend === "string" ? systemPromptAppend : (entry.systemPromptAppend || "");
   entry.model = model
     ? (modelApplied ?? (reused ? entry.model : (sessModels?.currentModelId && sessModels.currentModelId !== model ? sessModels.currentModelId : null)))
     : (sessModels?.currentModelId || entry.model || "antigravity");
@@ -360,6 +373,48 @@ export function parkAcpEntryInPool({
       entry.lastUsage = b.state.usage;
       if (Number(b.state.usage.context_tokens) > 0) entry.lastContextTokens = Number(b.state.usage.context_tokens);
     }
+    {
+      const subagentConvIds = [];
+      const seenSub = new Set();
+      const parentLower = activeSessionId ? String(activeSessionId).toLowerCase() : "";
+      const addFocus = (cid) => {
+        if (!cid || typeof cid !== "string") return;
+        const s = cid.trim();
+        const sl = s.toLowerCase();
+        if (!s || sl === parentLower || seenSub.has(sl)) return;
+        seenSub.add(sl);
+        subagentConvIds.push(s);
+        if (activeSessionId) registerBrainParent(s, activeSessionId);
+      };
+      for (const rec of entry.acpAgents?.values() || []) addFocus(rec?.convId);
+      for (const c of entry.reportedAgentConvs || []) addFocus(c);
+      const focusConvs = [activeSessionId, ...subagentConvIds].filter(Boolean);
+      const provId = entry.providerId || PROVIDER?.id || "antigravity";
+      const activeProviderMap = {};
+      for (const cid of focusConvs) activeProviderMap[cid] = provId;
+      const hasBrain = focusConvs.some((cid) => hasBrainTranscript(cid, brainDir));
+      const u = b.state.usage || {};
+      const cTok = Number(u.cache_read_input_tokens) || 0;
+      const iTok = (Number(u.input_tokens) || 0) + cTok + (Number(u.cache_creation_input_tokens) || 0);
+      const oTok = Number(u.output_tokens) || 0;
+      if (hasBrain) {
+        scanAgyBrain({ focusConvs, activeProviderMap, ...(brainDir ? { brainDir } : {}) }).catch(() => {});
+        scheduleAgyBrainFollowup(focusConvs, { activeProviderMap, ...(brainDir ? { brainDir } : {}) });
+      } else if (iTok > 0 || oTok > 0 || cTok > 0) {
+        const d = {};
+        if (iTok > 0) d.i = iTok;
+        if (oTok > 0) d.o = oTok;
+        if (cTok > 0) d.c = cTok;
+        usageAdd(d, activeSessionId, normAgyModel(entry.model || "antigravity"));
+        noteTokenDelta(provId, { i: iTok, o: oTok, c: cTok });
+      }
+      flushUsage(true);
+      flushBill(true);
+      flushAgyUsageState(true);
+      if (entry.providerLogin || PROVIDER?.login) {
+        refreshAgyQuotaSoon();
+      }
+    }
     // 空闲回报任务结算（C-09 + P0-6）：
     // 1) 优先走确定性对账（pruneExpired + discoverSubagentBindings + reconcileFinishedSubagents）；
     // 2) 中止/强制冲刷（noRearm || aborted）禁止跑猜测性启发式，防半截文本误杀活任务；
@@ -581,11 +636,15 @@ export function parkAcpEntryInPool({
         const uOpt = { resetAfter: kind === "user_message", msgId: upd.messageId ? String(upd.messageId) : "" };
         captureSubagentSenders(uText, entry, uOpt);
         if (idleBurst?.state) captureSubagentSenders(uText, idleBurst.state, uOpt);
+        if (activeSessionId && entry.reportedAgentConvs?.size) {
+          for (const c of entry.reportedAgentConvs) registerBrainParent(c, activeSessionId);
+        }
         return;
       }
       // MIG-16：空闲期用量/模式更新只更新 entry 与界面，不开 burst——
       // run_tokens 没有对应的轮次视图，不往外推；模式变化要记回 entry，下一轮复用才认。
-      if (IDLE_STATE_KINDS.has(kind)) {
+      // 若 idleBurst 已处于活跃状态，usage/usage_update 应进入 idleBurst.state 供本轮落盘与记账使用。
+      if (IDLE_STATE_KINDS.has(kind) && (!idleBurst || kind === "current_mode_update")) {
         entry.lastUsed = Date.now();
         if (entry.idleRun) entry.idleRun.lastEvAt = entry.lastUsed;
         const st = {

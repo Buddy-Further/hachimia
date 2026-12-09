@@ -66,8 +66,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     private int lastObservedOutTok = -1;
     private final DrawerCallbacks drawerProxy;
     private java.util.function.BiConsumer<String, String> openCenterPage;
-    private Runnable closeCenterPage;
-    private Runnable openFilesPane;
+    private Runnable closeCenterPage, openFilesPane, quotaSignalSink;
     private Consumer<List<String>> saveNavPins;
     private Consumer<LiveStatusModels.LiveSnapshot> liveSnapshotSink;
 
@@ -92,7 +91,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
             () -> openPageOrFallback("changelog", tools == null ? null : () -> tools.reference(true)),
             () -> { /* 原地编辑常驻项已由 DrawerNavViews 接管 */ });
         this.actions = new NativeWorkspaceActions(act, ui, io, chatView, composer, drawerCtrl::onLoadBookmarks);
-        chatView.setQuotaCallbacks(() -> metaSync.refreshQuota(true), openUsage);
+        chatView.setQuotaCallbacks(metaSync::refreshQuotaOnly, openUsage);
         this.composerRouter = new NativeWorkspaceComposerRouter(
             act, ui, io, chatView, composer, drawerCtrl, metaSync, createRouterHost());
         chatView.controller().setGlobalListener(this);
@@ -115,10 +114,9 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     ComposerModels.QuotaBrief quotaBrief() { return metaSync.quotaBrief(); }
     NativeSettingsWrites settingsWrites() { return settingsWrites; }
 
-    void setSurfaceHooks(java.util.function.BiConsumer<String, String> openPage, Runnable closePage, Runnable openFiles, Consumer<List<String>> savePins, Consumer<LiveStatusModels.LiveSnapshot> liveSink) {
+    void setSurfaceHooks(java.util.function.BiConsumer<String, String> openPage, Runnable closePage, Runnable openFiles, Consumer<List<String>> savePins, Consumer<LiveStatusModels.LiveSnapshot> liveSink, Runnable quotaSink) {
         this.openCenterPage = openPage;
-        this.closeCenterPage = closePage;
-        this.openFilesPane = openFiles;
+        this.closeCenterPage = closePage; this.openFilesPane = openFiles; this.quotaSignalSink = quotaSink;
         this.saveNavPins = savePins;
         this.liveSnapshotSink = liveSink;
         if (liveSink != null) liveSink.accept(snapshot);
@@ -322,9 +320,11 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
             drawerCtrl.onRefreshSessions();
         } else if (ev instanceof NativeStreamEvent.QuotaSignal || ev instanceof NativeStreamEvent.BillingSignal) {
             metaSync.scheduleQuotaRefresh();
+            if (quotaSignalSink != null) quotaSignalSink.run();
         } else if (ev instanceof NativeStreamEvent.RunLifecycle rl && !"run_start".equals(rl.kind())) {
             if (rl.sessionId().isEmpty() || rl.sessionId().equals(currentSessionId())) {
                 metaSync.scheduleQuotaRefresh();
+                if (quotaSignalSink != null) quotaSignalSink.run();
             }
         } else if (ev instanceof NativeStreamEvent.RunTokens rt) {
             chatView.controller().applyRunTokens(rt);

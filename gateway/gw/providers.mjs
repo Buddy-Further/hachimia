@@ -560,12 +560,21 @@ function billShape(j) {
 }
 // 账本用无原型对象：provider id 为 __proto__ 时不能把 since/spends/tok 写到 Object.prototype
 // 语法坏了 / 太大：原文件留底成 .bad-*，不再当空账本、500ms 后整份写回把消费历史清零（0.6.9 审计 195-Z.5）
-let BILL = (() => { const out = Object.create(null); Object.assign(out, loadState(BILL_FILE, { shape: (j) => (isObj(j) ? billShape(j) : undefined) }).data); return out; })();
+export const BILL = (() => { const out = Object.create(null); Object.assign(out, loadState(BILL_FILE, { shape: (j) => (isObj(j) ? billShape(j) : undefined) }).data); return out; })();
 let billSaveT = null;
+let billDirty = false;
 // 直接写目标文件会先截断：写一半被杀/满盘就把整个账本毁了，下次启动只能当空账本。临时文件 + fsync + 换名
-const flushBill = () => { if (!billSaveT) return; clearTimeout(billSaveT); billSaveT = null; saveState(BILL_FILE, BILL, { pretty: false }); };
-const saveBill = () => { clearTimeout(billSaveT); billSaveT = setTimeout(flushBill, 500); };
-onShutdown("账本", flushBill);   // SIGTERM 时防抖还没到点的也写下去（195-W.2）
+export function flushBill(force = false) {
+  if (!force && !billSaveT && !billDirty) return true;
+  clearTimeout(billSaveT);
+  billSaveT = null;
+  if (!force && !billDirty) return true;
+  const ok = saveState(BILL_FILE, BILL, { pretty: false });
+  if (ok) billDirty = false;
+  return ok;
+}
+const saveBill = () => { billDirty = true; clearTimeout(billSaveT); billSaveT = setTimeout(() => flushBill(false), 500); };
+onShutdown("账本", () => flushBill(false));   // SIGTERM 时防抖还没到点的也写下去（195-W.2）
 const billOf = (id) => {
   const b = (BILL[id] ||= {});
   b.since ||= Date.now(); b.spends ||= []; b.spentOld ||= 0; b.tok ||= []; b.tokOld ||= { in: 0, out: 0, cache: 0 };
@@ -582,26 +591,54 @@ async function fetchJson(url, headers) {
 }
 
 /** 一轮结束记 token（按小时合并） */
-export function noteTokens(id, u) {
+export function noteTokens(id, u, tsMs = Date.now()) {
   if (!id || !u) return;
-  noteAdd(id, [u.input_tokens || 0, u.output_tokens || 0, (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0)]);
+  noteAdd(id, [u.input_tokens || 0, u.output_tokens || 0, (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0)], tsMs);
 }
 /** 运行中的计量（usage.mjs usageMeter）每涨一次记一笔：d.i 是含缓存的输入、d.c 是其中读缓存的、d.o 输出。
  *  以前等 result 才按 result.usage 记：子代理的不在里面、中断的那轮没有 result、跨小时的全算到结束那个小时（0.6.9 审计 195-O.1/O.3/O.4）。
  *  写缓存的那部分并进输入（计量里分不出来） */
-export function noteTokenDelta(id, d) {
+export function noteTokenDelta(id, d, tsMs = Date.now()) {
   if (!id || !d) return;
   const add = [Math.max(0, (d.i || 0) - (d.c || 0)), d.o || 0, d.c || 0];
-  if (add[0] || add[1] || add[2]) noteAdd(id, add);
+  if (add[0] || add[1] || add[2]) noteAdd(id, add, tsMs);
 }
-function noteAdd(id, add) {
+function noteAdd(id, add, tsMs = Date.now()) {
   const b = billOf(id);
-  const hour = Math.floor(Date.now() / 3600e3) * 3600e3;
-  const last = b.tok[b.tok.length - 1];
-  if (last && last[0] === hour) for (let i = 0; i < 3; i++) last[i + 1] += add[i];
-  else b.tok.push([hour, ...add]);
+  const t = Number.isFinite(Number(tsMs)) && Number(tsMs) > 0 ? Number(tsMs) : Date.now();
+  const hour = Math.floor(t / 3600e3) * 3600e3;
   const cut = Date.now() - KEEP_MS;
-  while (b.tok.length && b.tok[0][0] < cut) { const x = b.tok.shift(); b.tokOld.in += x[1]; b.tokOld.out += x[2]; b.tokOld.cache += x[3]; }
+  if (hour < cut) {
+    b.tokOld.in += add[0];
+    b.tokOld.out += add[1];
+    b.tokOld.cache += add[2];
+  } else {
+    const last = b.tok[b.tok.length - 1];
+    if (last && last[0] === hour) {
+      for (let i = 0; i < 3; i++) last[i + 1] += add[i];
+    } else if (!last || hour > last[0]) {
+      b.tok.push([hour, add[0], add[1], add[2]]);
+    } else {
+      let idx = -1;
+      let insertAt = 0;
+      for (let i = b.tok.length - 1; i >= 0; i--) {
+        const h = b.tok[i][0];
+        if (h === hour) { idx = i; break; }
+        if (h < hour) { insertAt = i + 1; break; }
+      }
+      if (idx >= 0) {
+        for (let i = 0; i < 3; i++) b.tok[idx][i + 1] += add[i];
+      } else {
+        b.tok.splice(insertAt, 0, [hour, add[0], add[1], add[2]]);
+      }
+    }
+    while (b.tok.length && b.tok[0][0] < cut) {
+      const x = b.tok.shift();
+      b.tokOld.in += x[1];
+      b.tokOld.out += x[2];
+      b.tokOld.cache += x[3];
+    }
+  }
   saveBill();
 }
 
@@ -846,4 +883,4 @@ export async function routeProviders(req, res, u, p) {
 }
 
 applyProvider();
-export const _billForTest = { billOf, billShape, noteTokens };   // 只给测试用
+export const _billForTest = { billOf, billShape, noteTokens, noteTokenDelta, flushBill, BILL };   // 只给测试用

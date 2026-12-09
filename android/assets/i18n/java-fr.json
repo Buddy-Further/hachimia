@@ -1301,9 +1301,16 @@
   "将永久删除文件夹「{0}」及其全部内容，无法恢复。": "Supprimer définitivement le dossier « {0} » et tout son contenu ? Cette action est irréversible.",
   "将永久删除选中的 {0} 项，无法恢复。": "Supprimer définitivement les {0} éléments sélectionnés ? Cette action est irréversible.",
   "打开目录失败：{0}": "Impossible d'ouvrir le dossier : {0}",
+  "缓存": "en cache",
+  "订阅额度同步失败，当前显示旧缓存": "Échec de synchronisation du quota d'abonnement ; cache ancien affiché",
+  "5 小时已用": "5 h utilisé",
+  "每周已用": "Hebdo utilisé",
+  "已用 {0}%": "Utilisé {0}%",
+  "上次加载的额度（已用）": "Dernier quota chargé (utilisé)",
   "界面字体": "Police de l'interface",
   "默认用应用自带的 Inter 与思源黑体，不受系统字体主题影响": "Par défaut : Inter et Source Han Sans intégrées, insensibles aux thèmes de police du système",
   "回复字体": "Police des réponses",
   "自选…": "Perso…",
-  "还没有导入字体": "Aucune police importée"
+  "还没有导入字体": "Aucune police importée",
+  "刷新中…": "Actualisation…"
 }

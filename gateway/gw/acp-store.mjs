@@ -147,6 +147,14 @@ function persistChronologicalSegments({ file, cwd, sessionId, segments, tools, m
       const st = seg.status === "error" || seg.status === "failed" ? "error" : (seg.status === "stopped" ? "stopped" : "done");
       const txt = String(seg.text || `← ${nm} ${st === "error" ? "失败" : st === "stopped" ? "已停止" : "完成"}`);
       curAsst.push({ type: "ag_mark", name: nm, status: st, text: txt });
+    } else if (seg.type === "user_inject") {
+      flushAsst();
+      records.push({
+        type: "user",
+        content: String(seg.text || ""),
+        ...(seg.uuid ? { uuid: seg.uuid } : {}),
+        ...(seg.timestamp ? { timestamp: seg.timestamp } : {}),
+      });
     }
   }
   flushAsst();
@@ -156,13 +164,18 @@ function persistChronologicalSegments({ file, cwd, sessionId, segments, tools, m
   for (let i = records.length - 1; i >= 0; i--) {
     if (records[i].type === "assistant") { lastAsstIdx = i; break; }
   }
+  if (interrupted && records.length > 0 && (lastAsstIdx === -1 || typeof records[records.length - 1].content === "string")) {
+    records.push({ type: "assistant", content: [{ type: "text", text: "" }] });
+    lastAsstIdx = records.length - 1;
+  }
   let prevUuid = initialParentUuid;
   const durVal = Number(durationMs);
   const hasDur = Number.isFinite(durVal) && durVal > 0;
 
   for (let i = 0; i < records.length; i++) {
     const rec = records[i];
-    const uuid = crypto.randomUUID();
+    const uuid = rec.uuid || crypto.randomUUID();
+    const timestamp = rec.timestamp || new Date().toISOString();
     if (rec.type === "assistant") {
       const isFinal = i === lastAsstIdx;
       appendJsonl(file, {
@@ -171,7 +184,7 @@ function persistChronologicalSegments({ file, cwd, sessionId, segments, tools, m
         parentUuid: prevUuid,
         sessionId,
         cwd,
-        timestamp: new Date().toISOString(),
+        timestamp,
         ...(isFinal && hasDur ? { durationMs: Math.round(durVal) } : {}),
         ...(isFinal && interrupted ? { interrupted: true } : {}),
         message: {
@@ -189,7 +202,7 @@ function persistChronologicalSegments({ file, cwd, sessionId, segments, tools, m
         parentUuid: prevUuid,
         sessionId,
         cwd,
-        timestamp: new Date().toISOString(),
+        timestamp,
         message: {
           role: "user",
           content: rec.content,

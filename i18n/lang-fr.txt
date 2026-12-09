@@ -2452,3 +2452,11 @@
 2452	Rappel planifié
 2453	Enregistrer en règle/skill
 2454	Exécuter en autonomie jusqu'à ce que l'objectif soit entièrement atteint
+2455	{n} % utilisé
+2456	Échec de la synchronisation du quota d'abonnement ; affichage du cache (peut être restreint selon la région ou l'éligibilité)
+2457	5 h utilisé
+2458	Hebdo utilisé
+2459	Utilisé cette semaine · {group}
+2460	Utilisé cette semaine · compte officiel
+2461	Utilisé cette semaine {p} %
+2462	Actualisation…

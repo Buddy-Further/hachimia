@@ -115,6 +115,18 @@ public final class ToolAdminContractTest {
         var status = AdminReply.view(Op.LOGIN_STATUS, Map.of("loggedIn", false, "waitingCode", true, "url", valid,
             "email", "test@example.test", "last", Map.of("output", "private")));
         eq(Map.of("loggedIn", false, "waitingCode", true, "canOpen", true), status);
+        var qRef = route("LOGIN_QUOTA_REFRESH", Map.of());
+        eq("GET", qRef.method()); eq("/api/login/status?refresh=quota", qRef.path()); need(!qRef.requiresConfirmation());
+        rejects(() -> route("LOGIN_QUOTA_REFRESH", Map.of("force", true)));
+        var quotaView = AdminReply.view(Op.LOGIN_QUOTA_REFRESH, Map.of("loggedIn", true, "email", "secret@example.test",
+            "limits", Map.of("at", 1700000000000L, "stale", true, "staleReason", "raw-error", "email", "secret@example.test",
+                "credits", 0, "groups", List.of(Map.of("key", "gemini", "shortName", "Gemini",
+                    "fiveHour", Map.of("used", 43.8, "resetsAt", 1700003600L),
+                    "sevenDay", Map.of("used", 11.0, "resetsAt", 1700500000L))))));
+        need(!JsonWriter.stringify(quotaView).contains("secret@example.test"));
+        need(!JsonWriter.stringify(quotaView).contains("raw-error"));
+        eq(true, MiniJson.asObj(quotaView.get("limits")).get("stale"));
+        eq(1, MiniJson.asArr(MiniJson.asObj(quotaView.get("limits")).get("groups")).size());
         eq(Map.of("providers", List.of(Map.of("id", "gemini-key", "hasKey", true)), "active", ""), AdminReply.view(Op.PROVIDERS, Map.of("providers",
             List.of(Map.of("id", "gemini-key", "hasKey", true, "keyTail", "abcd", "baseUrl", "secret", "apiKey", "dummy")))));
         rejects(() -> route("KEY_SET", Map.of("id", "gemini-key", "apiKey", "dummy")));

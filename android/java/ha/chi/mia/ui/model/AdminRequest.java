@@ -16,7 +16,7 @@ public final class AdminRequest {
         GIT_STATUS, GIT_DIFF, GIT_LOG, GIT_SHOW, GIT_BRANCHES, GIT_INIT, GIT_SWITCH, GIT_CREATE_BRANCH,
         GIT_COMMIT, GIT_DISCARD, GIT_IDENTITY, GIT_FETCH, GIT_PULL, GIT_PUSH,
         USAGE, USAGE_SET, USAGE_IMPORT, USAGE_CLEAR, USAGE_POSTER, USAGE_CSV,
-        PROVIDERS, KEY_SET, KEY_CLEAR, LOGIN_STATUS, LOGIN_START, LOGIN_OPEN, LOGIN_CODE, LOGIN_CANCEL, LOGIN_LOGOUT,
+        PROVIDERS, KEY_SET, KEY_CLEAR, LOGIN_STATUS, LOGIN_QUOTA_REFRESH, LOGIN_START, LOGIN_OPEN, LOGIN_CODE, LOGIN_CANCEL, LOGIN_LOGOUT,
         ARCHIVE_INFO, ARCHIVE_LIST, ARCHIVE_UNLOCK, ARCHIVE_EXTRACT, ARCHIVE_JOB, ARCHIVE_CANCEL,
         CODE_OPEN, CODE_SAVE, DIAGNOSTICS, DIAGNOSTICS_RUN, SHARE_LOGS
     }
@@ -157,6 +157,7 @@ public final class AdminRequest {
                 yield post(op, "/api/providers/save", Map.of("id", id));
             }
             case LOGIN_STATUS -> read(op, a, "/api/login/status");
+            case LOGIN_QUOTA_REFRESH -> read(op, a, "/api/login/status?refresh=quota");
             case LOGIN_START -> {
                 AdminValues.fields(a, "method");
                 yield post(op, "/api/login/start", Map.of("method", AdminValues.oneOf(a.get("method"), "personal", "enterprise")));

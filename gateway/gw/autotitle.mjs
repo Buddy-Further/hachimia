@@ -11,11 +11,13 @@ import { ucPending } from "./userconf.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { agyCmd, agyEnv, claudeBlocked, isGeminiApiKey, killTree, stripAgyGlog } from "./claude.mjs";
 import { ACP_PROTOCOL_VERSION, createAcpClient, withAgySettingsLock } from "./acp.mjs";
-import { PROVIDER, hasAcpKeyChannel, keyOf } from "./providers.mjs";
+import { PROVIDER, flushBill, hasAcpKeyChannel, keyOf, noteTokenDelta } from "./providers.mjs";
 import { cachedModels } from "./models.mjs";
 import { MISC, NAMES, findSessionFile, saveNames } from "./sessions.mjs";
 import { isInjected } from "./integrity.mjs";
 import { publish } from "./bus.mjs";
+import { flushUsage, usageAdd } from "./usage.mjs";
+import { flushAgyUsageState, hasBrainTranscript, normAgyModel, registerBrainParent, scanAgyBrainConv } from "./agy-usage.mjs";
 
 const CJK = /[㐀-鿿豈-﫿]/;
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -165,10 +167,10 @@ let AGY_PRINT_INELIGIBLE = false;
 const isEligibilityErr = (msg) => /Eligibility check failed|not currently available in your location|Account ineligible/i.test(String(msg || ""));
 
 /** 轻量一次性 agy acp 问答（无工具权限、不入常驻池）：当 agy -p 受 OAuth 地区资格检查拦住时自动回退 */
-async function askViaAcpOneShot(agyPrompt, { provider: P, model }) {
+async function askViaAcpOneShot(agyPrompt, { provider: P, model, systemAppend = "" }) {
   const bin = PATHS.agy;
   if (!bin || !fs.existsSync(bin)) return { error: tz("Antigravity CLI (agy) 未安装。到 设置 → 更新 里点「安装」即可。") };
-  let chunks = "", fullMsg = "", tin = 0, tout = 0, client = null;
+  let chunks = "", fullMsg = "", tin = 0, tout = 0, tcache = 0, brainConvId = null, client = null;
   let timer = null, timedOut = false;
   const OUT_CAP = 1 << 20;
   try {
@@ -206,9 +208,10 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model }) {
             } else if (u.sessionUpdate === "usage_update") {
               const raw = u.usage || u;
               const inp = Number(raw.inputTokens ?? raw.input_tokens ?? 0) || 0;
-              const cached = Number(raw.cachedReadTokens ?? raw.cache_read_input_tokens ?? 0) || 0;
+              const cached = Number(raw.cachedReadTokens ?? raw.cacheReadTokens ?? raw.cache_read_input_tokens ?? 0) || 0;
               const outT = Number(raw.outputTokens ?? raw.output_tokens ?? 0) || 0;
               if (inp + cached > tin) tin = inp + cached;
+              if (cached > tcache) tcache = cached;
               if (outT > tout) tout = outT;
             }
           },
@@ -239,25 +242,40 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model }) {
           if (!/already (authenticated|authorized|logged in|signed in)|authentication (not required|not needed)/i.test(e.message || "")) throw e;
         }
       }
-      const sessRes = await client.request("session/new", { cwd: WORK, mcpServers: [] }, 30000);
+      const supportsAppend = !!initRes?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append;
+      const newParams = { cwd: WORK, mcpServers: [] };
+      if (supportsAppend && systemAppend) {
+        newParams._meta = { antigravity: { systemPrompt: { append: systemAppend } } };
+      }
+      const sessRes = await client.request("session/new", newParams, 30000);
       const sid = sessRes?.sessionId;
       if (!sid) throw new Error("ACP session/new returned no sessionId");
+      brainConvId = sid;
       if (model) {
         const cfgOpts = Array.isArray(sessRes?.configOptions) ? sessRes.configOptions : [];
         const mOpt = cfgOpts.find((c) => c && (c.id === "model" || c.category === "model"));
         const configId = mOpt?.id || "model";
         try { await client.request("session/set_config_option", { sessionId: sid, configId, value: model }, 10000); } catch {}
       }
-      const pr = await client.request("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: agyPrompt }] }, 150000);
+      const promptText = supportsAppend && systemAppend
+        ? agyPrompt
+        : (systemAppend ? `${systemAppend}\n\n${agyPrompt}` : agyPrompt);
+      const pr = await client.request("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: promptText }] }, 150000);
       const pu = pr?.usage || {};
-      if (!tin) tin = (Number(pu.inputTokens ?? pu.input_tokens ?? 0) || 0) + (Number(pu.cachedReadTokens ?? pu.cache_read_input_tokens ?? 0) || 0);
-      if (!tout) tout = Number(pu.outputTokens ?? pu.output_tokens ?? 0) || 0;
+      const pCached = Number(pu.cachedReadTokens ?? pu.cacheReadTokens ?? pu.cache_read_input_tokens ?? 0) || 0;
+      const pInp = Number(pu.inputTokens ?? pu.input_tokens ?? 0) || 0;
+      const pOut = Number(pu.outputTokens ?? pu.output_tokens ?? 0) || 0;
+      if (!tin) tin = pInp + pCached;
+      if (!tcache) tcache = pCached;
+      if (!tout) tout = pOut;
       const text = (fullMsg || chunks).trim();
-      return text ? { text, tin, tout } : { error: stripAgyGlog(client.stderr).slice(-300) || "no output" };
+      return text
+        ? { text, tin, tout, tcache, brainConvId: sid }
+        : { error: stripAgyGlog(client.stderr).slice(-300) || "no output", tin, tout, tcache, brainConvId: sid };
     };
     return await Promise.race([run(), timeoutPromise]);
   } catch (e) {
-    return { error: String(e?.message || e || "acp error").slice(0, 300) };
+    return { error: String(e?.message || e || "acp error").slice(0, 300), tin, tout, tcache, ...(brainConvId ? { brainConvId } : {}) };
   } finally {
     if (timer) clearTimeout(timer);
     if (client) {
@@ -277,16 +295,20 @@ export async function ask(prompt, o = {}) {
     return { error: tz("该接口在 Antigravity 下暂不支持：Antigravity CLI 没有通用第三方 API Key 通道。请声明 protocol:\"gemini\"（端点须讲 Gemini 协议），或换用 Gemini / 订阅登录厂商。") };
   }
   fs.mkdirSync(WORK, { recursive: true });
-  const rawAgyPrompt = `${systemPrompt()}\n\n${prompt}`;
-  const agyPrompt = Buffer.byteLength(`-p=${rawAgyPrompt}`, "utf8") > AGY_ARG_HARD_CAP
-    ? trimUtf8Bytes(rawAgyPrompt, AGY_ARG_HARD_CAP - 3)
-    : rawAgyPrompt;
+  const sys = systemPrompt();
+  const rawCliPrompt = `${sys}\n\n${prompt}`;
+  const cliPrompt = Buffer.byteLength(`-p=${rawCliPrompt}`, "utf8") > AGY_ARG_HARD_CAP
+    ? trimUtf8Bytes(rawCliPrompt, AGY_ARG_HARD_CAP - 3)
+    : rawCliPrompt;
+  const agyPrompt = Buffer.byteLength(String(prompt || ""), "utf8") > AGY_ARG_HARD_CAP
+    ? trimUtf8Bytes(String(prompt || ""), AGY_ARG_HARD_CAP)
+    : String(prompt || "");
   if (AGY_PRINT_INELIGIBLE && P?.login) {
-    return askViaAcpOneShot(agyPrompt, { provider: P, model: o.model || "" });
+    return askViaAcpOneShot(agyPrompt, { provider: P, model: o.model || "", systemAppend: sys });
   }
   const OUT_CAP = 1 << 20;
   const printRes = await new Promise((resolve) => {
-    const [cmd, args] = agyCmd(["--output-format", "json", "--disable-slash-commands", ...(o.model ? ["--model", o.model] : []), `-p=${agyPrompt}`]);
+    const [cmd, args] = agyCmd(["--output-format", "json", "--disable-slash-commands", ...(o.model ? ["--model", o.model] : []), `-p=${cliPrompt}`]);
     let done = false, timer = null, exitTimer = null;
     const fin = (r) => {
       if (done) return;
@@ -323,13 +345,18 @@ export async function ask(prompt, o = {}) {
           const txt = typeof j.result === "string" ? j.result
             : (typeof j.response === "string" ? j.response : (typeof j.text === "string" ? j.text : (typeof j.content === "string" ? j.content : "")));
           const u = j.usage || j.stats || {};
+          const tcache = Number(u.cache_read_tokens ?? u.cache_read_input_tokens ?? u.cachedReadTokens ?? u.cacheReadTokens ?? u.cachedContentTokenCount ?? 0) || 0;
+          const rawConvId = j.session_id || j.sessionId || j.conversation_id || j.conversationId || "";
+          const brainConvId = rawConvId && hasBrainTranscript(String(rawConvId)) ? String(rawConvId) : null;
           return fin({
             text: txt,
-            tin: (u.input_tokens || u.inputTokens || 0) + (u.cache_read_tokens || u.cache_read_input_tokens || u.cachedContentTokenCount || 0) + (u.cache_creation_input_tokens || 0),
-            tout: u.output_tokens || u.outputTokens || 0,
+            tin: (Number(u.input_tokens ?? u.inputTokens ?? 0) || 0) + tcache + (Number(u.cache_creation_input_tokens ?? 0) || 0),
+            tout: Number(u.output_tokens ?? u.outputTokens ?? 0) || 0,
+            tcache,
+            ...(brainConvId ? { brainConvId } : {}),
           });
         }
-        if (code === 0 && cleanOut) return fin({ text: cleanOut, tin: 0, tout: 0 });
+        if (code === 0 && cleanOut) return fin({ text: cleanOut, tin: 0, tout: 0, tcache: 0 });
         return fin({ error: (cleanErr || cleanOut).trim().slice(-300) || "no output" });
       };
       timer = setTimeout(() => { releaseLock(); killTree(child); fin({ error: "timeout" }); }, 240000);
@@ -362,7 +389,7 @@ export async function ask(prompt, o = {}) {
   if (printRes?.error && isEligibilityErr(printRes.error)) {
     if (P?.login) AGY_PRINT_INELIGIBLE = true;
     log("[autotitle] agy -p 触发地区资格限制，自动改走一次性 agy acp 通道");
-    return askViaAcpOneShot(agyPrompt, { provider: P, model: o.model || "" });
+    return askViaAcpOneShot(agyPrompt, { provider: P, model: o.model || "", systemAppend: sys });
   }
   return printRes;
 }
@@ -442,6 +469,36 @@ export function autoTitle(sid, P, model) {
   run(sid, P, model).catch((e) => log("自动起名出错：" + e.message));
 }
 
+async function settleAutoTitleUsage(r, targetSid, P, modelUsed) {
+  if (!r) return;
+  const provId = P?.id || "antigravity";
+  let touched = false;
+  if (r.brainConvId && hasBrainTranscript(r.brainConvId)) {
+    if (targetSid) registerBrainParent(r.brainConvId, targetSid);
+    await scanAgyBrainConv(r.brainConvId, { rootSid: targetSid, providerId: provId });
+    touched = true;
+  } else {
+    const tin = Number(r.tin) || 0;
+    const tout = Number(r.tout) || 0;
+    const tcache = Number(r.tcache) || 0;
+    if (tin + tout + tcache > 0) {
+      const normM = normAgyModel(modelUsed || P?.defaultModel || "antigravity");
+      usageAdd(
+        { i: tin, o: tout, ...(tcache > 0 ? { c: tcache } : {}) },
+        targetSid,
+        normM,
+      );
+      noteTokenDelta(provId, { i: tin, o: tout, c: tcache });
+      touched = true;
+    }
+  }
+  if (touched) {
+    flushUsage(true);
+    flushBill(true);
+    flushAgyUsageState(true);
+  }
+}
+
 async function run(sid, P, model) {
   const found = findSessionFile(sid);
   if (!found) return;
@@ -457,6 +514,7 @@ async function run(sid, P, model) {
   let fix = null;
   for (let round = 0; round < 2; round++) {
     const r = await ask(userPrompt("", [item], fix), { provider: P, model: m });
+    await settleAutoTitleUsage(r, sid, P, m);
     if (r.error) { log("自动起名调用失败：" + r.error); return; }
     if (titled(sid) || MISC[sid]) return;   // 问的时候用户改了名或归了杂项
     const got = parseTitles(r.text)[1];
@@ -473,4 +531,4 @@ async function run(sid, P, model) {
     fix = { 1: { title: got || "", errors: v.errors } };
   }
 }
-export { firstReply as _firstReply, openingState as _openingState, promptsFrom as _promptsFrom };   // 测试用
+export { firstReply as _firstReply, openingState as _openingState, promptsFrom as _promptsFrom, run as _runForTest };   // 测试用

@@ -214,7 +214,7 @@
       const effLogin = effPb ? effPb.keyMode === "login" : s.keyMode === "login";
       if (!QB.cur || QB.cur.id !== effPid || QB.cur.login !== effLogin) {
         if ((QB.cur ? QB.cur.id : qbLast && qbLast.id) !== effPid) qbPaint({ text: "", lvl: 0 });   // 先画的是别家的：撤掉，等新的
-        state.serverStatus = s; qbLoad(false).catch(() => {});
+        state.serverStatus = s; (curPage === "usage" ? loadAcctCard(false) : qbLoad(false)).catch(() => { /* 状态同步后的额度预拉取失败由后续重试覆盖 */ });
       }
       state.serverStatus = s;
       state.safeMode = !!s.safeMode;      // 权限下拉按它算实际生效的那档（0.6.9 审计 P1-12 前端半）
