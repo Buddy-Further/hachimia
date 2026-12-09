@@ -95,17 +95,32 @@ public final class NativeDrawerClient {
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
             ctx, "/api/trash/restore", Map.of("ids", ids == null ? List.of() : ids), 10000);
         if (!res.ok()) return new OpResult(false, res.error());
+        return parseRestoreTrashBody(res.body());
+    }
+
+    /** 纯 JVM 可测回收站恢复回执解析：截断/非 JSON/缺少成功契约字段时不得误报成功。 */
+    public static OpResult parseRestoreTrashBody(String body) {
         try {
-            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(res.body()));
+            Object parsed = MiniJson.parse(body);
+            if (!(parsed instanceof Map<?, ?>)) {
+                return new OpResult(false, "恢复结果解析失败，请刷新回收站确认");
+            }
+            Map<String, Object> m = MiniJson.asObj(parsed);
             List<Object> failed = MiniJson.asArr(m.get("failed"));
             if (!failed.isEmpty()) {
                 Map<String, Object> f0 = MiniJson.asObj(failed.get(0));
                 String code = MiniJson.str(f0, "error", "恢复失败");
                 return new OpResult(false, mapRestoreError(code));
             }
+            if (m.containsKey("ok") && !MiniJson.bool(m, "ok", false)) {
+                return new OpResult(false, mapRestoreError(MiniJson.str(m, "error", "恢复失败")));
+            }
+            if (!MiniJson.bool(m, "ok", false) && !(m.get("done") instanceof List<?>)) {
+                return new OpResult(false, "恢复结果未确认，请刷新回收站核对");
+            }
             return new OpResult(true, "");
         } catch (Exception e) {
-            return new OpResult(true, "");
+            return new OpResult(false, "恢复结果解析失败，请刷新回收站确认");
         }
     }
 

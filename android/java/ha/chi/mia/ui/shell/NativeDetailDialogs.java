@@ -148,7 +148,7 @@ final class NativeDetailDialogs {
         return dlg;
     }
 
-    static void showAgentStepsDialog(
+    static AlertDialog showAgentStepsDialog(
         Context ctx,
         NativeTheme theme,
         String agentName,
@@ -189,6 +189,7 @@ final class NativeDetailDialogs {
             .setNegativeButton(NativeTheme.t("关闭"), null)
             .create();
         showNoAnim(dlg, theme);
+        return dlg;
     }
 
     static void showQuotaDialog(Context ctx, NativeTheme theme, ComposerModels.QuotaBrief quota) {

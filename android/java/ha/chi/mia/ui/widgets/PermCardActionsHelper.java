@@ -2,8 +2,10 @@ package ha.chi.mia.ui.widgets;
 
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
+import android.text.Editable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.TypefaceSpan;
@@ -42,6 +44,24 @@ public final class PermCardActionsHelper {
         boolean isPlan,
         boolean denyOpen,
         boolean submitting,
+        Consumer<Map<String, Object>> onDispatch,
+        Runnable onToggleDeny
+    ) {
+        rebuildActions(c, actionsBox, askForm, theme, live, isAsk, isPlan, denyOpen, submitting, "", null, onDispatch, onToggleDeny);
+    }
+
+    public static void rebuildActions(
+        Context c,
+        LinearLayout actionsBox,
+        PermAskFormView askForm,
+        NativeTheme theme,
+        LiveStatusModels.PendingPermInfo live,
+        boolean isAsk,
+        boolean isPlan,
+        boolean denyOpen,
+        boolean submitting,
+        String initialDenyReason,
+        Consumer<String> onDenyReasonChanged,
         Consumer<Map<String, Object>> onDispatch,
         Runnable onToggleDeny
     ) {
@@ -120,6 +140,19 @@ public final class PermCardActionsHelper {
             reason.setPadding(theme.dp(8), theme.dp(6), theme.dp(8), theme.dp(6));
             reason.setBackground(inputBg(theme));
             PermAskFormView.applyAccentCursor(reason, theme);
+            if (initialDenyReason != null && !initialDenyReason.isEmpty()) {
+                reason.setText(initialDenyReason);
+                reason.setSelection(initialDenyReason.length());
+            }
+            if (onDenyReasonChanged != null) {
+                reason.addTextChangedListener(new TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence s, int st, int cnt, int aft) {}
+                    @Override public void onTextChanged(CharSequence s, int st, int b, int cnt) {}
+                    @Override public void afterTextChanged(Editable s) {
+                        onDenyReasonChanged.accept(s == null ? "" : s.toString());
+                    }
+                });
+            }
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.topMargin = theme.dp(8);

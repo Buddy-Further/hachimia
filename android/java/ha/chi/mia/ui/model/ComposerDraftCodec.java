@@ -21,18 +21,34 @@ public final class ComposerDraftCodec {
                 dm.put("text", d.text());
                 dm.put("att", encodeAttachments(d.attachments()));
                 dm.put("at", d.at());
-                if (d.lost() != null) {
-                    Map<String, Object> lm = new LinkedHashMap<>();
-                    lm.put("text", d.lost().text());
-                    lm.put("att", encodeAttachments(d.lost().attachments()));
-                    lm.put("at", d.lost().at());
-                    lm.put("idem", d.lost().idem());
-                    dm.put("lost", lm);
+                if (d.lost() != null) dm.put("lost", encodeLost(d.lost()));
+                if (d.pendingLost().size() > 1) {
+                    List<Object> arr = new ArrayList<>(d.pendingLost().size());
+                    for (ComposerModels.LostSlot ls : d.pendingLost()) arr.add(encodeLost(ls));
+                    dm.put("lostList", arr);
                 }
                 root.put(e.getKey(), dm);
             }
         }
         return JsonWriter.stringify(root);
+    }
+
+    private static Map<String, Object> encodeLost(ComposerModels.LostSlot ls) {
+        Map<String, Object> lm = new LinkedHashMap<>();
+        lm.put("text", ls.text());
+        lm.put("att", encodeAttachments(ls.attachments()));
+        lm.put("at", ls.at());
+        lm.put("idem", ls.idem());
+        return lm;
+    }
+
+    private static ComposerModels.LostSlot decodeLost(Map<String, Object> lm) {
+        return new ComposerModels.LostSlot(
+            MiniJson.str(lm, "text", ""),
+            decodeAttachments(MiniJson.asArr(lm.get("att"))),
+            MiniJson.numLong(lm, "at", 0L),
+            MiniJson.str(lm, "idem", "")
+        );
     }
 
     public static Map<String, ComposerModels.DraftSlot> decodeDraftMap(String json) {
@@ -41,21 +57,18 @@ public final class ComposerDraftCodec {
         Map<String, Object> root = MiniJson.asObj(MiniJson.parse(json));
         for (Map.Entry<String, Object> e : root.entrySet()) {
             Map<String, Object> dm = MiniJson.asObj(e.getValue());
-            ComposerModels.LostSlot lost = null;
-            if (dm.get("lost") instanceof Map<?, ?>) {
-                Map<String, Object> lm = MiniJson.asObj(dm.get("lost"));
-                lost = new ComposerModels.LostSlot(
-                    MiniJson.str(lm, "text", ""),
-                    decodeAttachments(MiniJson.asArr(lm.get("att"))),
-                    MiniJson.numLong(lm, "at", 0L),
-                    MiniJson.str(lm, "idem", "")
-                );
+            List<ComposerModels.LostSlot> lostList = new ArrayList<>();
+            for (Object o : MiniJson.asArr(dm.get("lostList"))) {
+                if (o instanceof Map<?, ?>) lostList.add(decodeLost(MiniJson.asObj(o)));
             }
+            ComposerModels.LostSlot lost = dm.get("lost") instanceof Map<?, ?>
+                ? decodeLost(MiniJson.asObj(dm.get("lost"))) : null;
             out.put(e.getKey(), new ComposerModels.DraftSlot(
                 MiniJson.str(dm, "text", ""),
                 decodeAttachments(MiniJson.asArr(dm.get("att"))),
                 MiniJson.numLong(dm, "at", 0L),
-                lost
+                lost,
+                lostList
             ));
         }
         return out;

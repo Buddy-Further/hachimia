@@ -18,6 +18,8 @@ import android.view.animation.PathInterpolator;
  */
 public final class UiMotion {
     private static final int TAG_PULSE = 0x7F0A1901;
+    private static final int TAG_DRAWER_GEN = 0x7F0A1902;
+    private static final int TAG_FADE_GEN = 0x7F0A1903;
     private static final Interpolator EASE_OUT_SNAP = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
     private static final Interpolator EASE_OUT_SHEET = new PathInterpolator(0.2f, 0.8f, 0.2f, 1f);
     private static final Interpolator EASE_OUT_TB = new PathInterpolator(0.32f, 0.72f, 0f, 1f);
@@ -97,95 +99,83 @@ public final class UiMotion {
             .start();
     }
 
+    private static int nextGen(View v, int tag) {
+        int next = (v.getTag(tag) instanceof Integer g ? g : 0) + 1;
+        v.setTag(tag, next);
+        return next;
+    }
+
     /** 浮层抽屉滑入（对齐 Web mo-drawer + mo-fade-in）。 */
     public static void drawerSlideIn(View panel, View scrim, boolean rtl) {
         if (panel == null) return;
-        panel.animate().cancel();
-        if (scrim != null) scrim.animate().cancel();
-        if (!enabled()) {
-            panel.setTranslationX(0f);
-            if (scrim != null) scrim.setAlpha(1f);
-            return;
-        }
+        nextGen(panel, TAG_DRAWER_GEN);
+        panel.animate().setListener(null).cancel();
+        if (scrim != null) scrim.animate().setListener(null).cancel();
+        if (!enabled()) { panel.setTranslationX(0f); if (scrim != null) scrim.setAlpha(1f); return; }
         if (scrim != null) {
             scrim.setAlpha(0f);
             scrim.animate().alpha(1f).setDuration(180L).setInterpolator(EASE_IN_OUT).start();
         }
         float w = panel.getWidth() > 0 ? panel.getWidth() : panel.getResources().getDisplayMetrics().density * 300f;
         panel.setTranslationX(rtl ? w : -w);
-        panel.animate()
-            .translationX(0f)
-            .setDuration(220L)
-            .setInterpolator(EASE_OUT_SNAP)
-            .start();
+        panel.animate().translationX(0f).setDuration(220L).setInterpolator(EASE_OUT_SNAP).start();
     }
 
     /** 浮层抽屉滑出（对齐 Web mo-slide-out）。 */
     public static void drawerSlideOut(View panel, View scrim, boolean rtl, Runnable onEnd) {
-        if (panel == null || !enabled()) {
-            if (onEnd != null) onEnd.run();
-            return;
-        }
-        panel.animate().cancel();
-        if (scrim != null) {
-            scrim.animate().cancel();
-            scrim.animate().alpha(0f).setDuration(160L).setInterpolator(EASE_IN_EXIT).start();
-        }
+        if (panel == null) { if (onEnd != null) onEnd.run(); return; }
+        final int gen = nextGen(panel, TAG_DRAWER_GEN);
+        panel.animate().setListener(null).cancel();
+        if (scrim != null) scrim.animate().setListener(null).cancel();
+        if (!enabled()) { panel.setTranslationX(0f); if (scrim != null) scrim.setAlpha(1f); if (onEnd != null) onEnd.run(); return; }
+        if (scrim != null) scrim.animate().alpha(0f).setDuration(160L).setInterpolator(EASE_IN_EXIT).start();
         float w = panel.getWidth() > 0 ? panel.getWidth() : panel.getResources().getDisplayMetrics().density * 300f;
-        panel.animate()
-            .translationX(rtl ? w : -w)
-            .setDuration(170L)
-            .setInterpolator(EASE_IN_EXIT)
+        panel.animate().translationX(rtl ? w : -w).setDuration(170L).setInterpolator(EASE_IN_EXIT)
             .setListener(new AnimatorListenerAdapter() {
+                private boolean cancelled;
+                @Override public void onAnimationCancel(Animator animation) { cancelled = true; }
                 @Override public void onAnimationEnd(Animator animation) {
+                    if (cancelled || !Integer.valueOf(gen).equals(panel.getTag(TAG_DRAWER_GEN))) return;
                     panel.animate().setListener(null);
                     panel.setTranslationX(0f);
                     if (scrim != null) scrim.setAlpha(1f);
                     if (onEnd != null) onEnd.run();
                 }
-            })
-            .start();
+            }).start();
     }
 
     /** 旋转箭头（对齐 Web 0.15s / 0.18s transform 过渡）。 */
     public static void rotateTo(View v, float targetDeg, long durationMs) {
         if (v == null) return;
         v.animate().cancel();
-        if (!enabled() || durationMs <= 0L) {
-            v.setRotation(targetDeg);
-            return;
-        }
+        if (!enabled() || durationMs <= 0L) { v.setRotation(targetDeg); return; }
         v.animate().rotation(targetDeg).setDuration(durationMs).setInterpolator(EASE_OUT_TB).start();
     }
 
     /** 回底钮等轻量浮钮显隐过渡（对齐 Web 淡入微缩放）。 */
     public static void fadeScaleVisible(View v, boolean show) {
         if (v == null) return;
-        v.animate().cancel();
+        final int gen = nextGen(v, TAG_FADE_GEN);
+        v.animate().setListener(null).cancel();
         if (!enabled()) {
-            v.setAlpha(1f);
-            v.setScaleX(1f);
-            v.setScaleY(1f);
+            v.setAlpha(1f); v.setScaleX(1f); v.setScaleY(1f);
             v.setVisibility(show ? View.VISIBLE : View.GONE);
             return;
         }
         if (show) {
             if (v.getVisibility() == View.VISIBLE && v.getAlpha() >= 0.99f) return;
-            v.setVisibility(View.VISIBLE);
-            v.setAlpha(0f);
-            v.setScaleX(0.86f);
-            v.setScaleY(0.86f);
+            v.setVisibility(View.VISIBLE); v.setAlpha(0f); v.setScaleX(0.86f); v.setScaleY(0.86f);
             v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160L).setInterpolator(EASE_OUT_SNAP).setListener(null).start();
         } else {
             if (v.getVisibility() != View.VISIBLE) return;
             v.animate().alpha(0f).scaleX(0.86f).scaleY(0.86f).setDuration(130L).setInterpolator(EASE_IN_EXIT)
                 .setListener(new AnimatorListenerAdapter() {
+                    private boolean cancelled;
+                    @Override public void onAnimationCancel(Animator animation) { cancelled = true; }
                     @Override public void onAnimationEnd(Animator animation) {
+                        if (cancelled || !Integer.valueOf(gen).equals(v.getTag(TAG_FADE_GEN))) return;
                         v.animate().setListener(null);
-                        v.setVisibility(View.GONE);
-                        v.setAlpha(1f);
-                        v.setScaleX(1f);
-                        v.setScaleY(1f);
+                        v.setVisibility(View.GONE); v.setAlpha(1f); v.setScaleX(1f); v.setScaleY(1f);
                     }
                 }).start();
         }

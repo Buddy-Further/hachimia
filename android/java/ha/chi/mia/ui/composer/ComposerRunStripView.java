@@ -73,6 +73,8 @@ final class ComposerRunStripView {
     }
 
     void resetForSession() {
+        tasksExpanded = false;
+        bgExpanded = false;
         dismissedTasksSig = "";
         stopBgTimer();
         updateState(List.of(), List.of(), List.of(), false, false);

@@ -325,9 +325,7 @@ public final class WorkspaceFilesController {
     }
 
     private WorkspaceFileTree.Row findRow(String path) {
-        if (path == null || path.isEmpty()) return null;
-        for (WorkspaceFileTree.Row r : tree.rows()) if (path.equals(r.path())) return r;
-        return null;
+        return tree.findRow(path);
     }
 
     private void renderTree() {

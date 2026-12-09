@@ -240,6 +240,15 @@ public final class ImageBlockView extends FrameLayout {
         }
         boolean sameSourceKey = !wasMissingMode && !nextMissing
             && !nextSourceKey.isEmpty() && nextSourceKey.equals(boundSourceKey);
+        if (sameSourceKey && !hasPreloaded && (nextW <= 0 || nextH <= 0)) {
+            if (boundBitmap != null && !boundBitmap.isRecycled()) {
+                nextW = boundBitmap.getWidth();
+                nextH = boundBitmap.getHeight();
+            } else if (prevW > 0 && prevH > 0 && imageView.getDrawable() != null) {
+                nextW = prevW;
+                nextH = prevH;
+            }
+        }
 
         this.aspectW = nextW;
         this.aspectH = nextH;

@@ -136,10 +136,16 @@ final class ComposerAttachmentBar extends LinearLayout {
         rebuild();
     }
 
+    private boolean hasRecovery() {
+        return !recoveryText.trim().isEmpty() || !recoveryAtts.isEmpty();
+    }
+
     void offerRecovery(String label, String text, List<ComposerModels.AttachmentItem> atts) {
-        if (text == null || text.trim().isEmpty()) return;
-        recoveryText = text;
-        recoveryAtts = atts == null ? List.of() : List.copyOf(atts);
+        String safeText = text == null ? "" : text;
+        List<ComposerModels.AttachmentItem> safeAtts = atts == null ? List.of() : List.copyOf(atts);
+        if (safeText.trim().isEmpty() && safeAtts.isEmpty()) return;
+        recoveryText = safeText;
+        recoveryAtts = safeAtts;
         recoveryLabelText = (label == null || label.isEmpty()) ? NativeTheme.t("↩ 恢复刚清空的草稿") : label;
         ui.removeCallbacks(hideRecoveryTask);
         ui.postDelayed(hideRecoveryTask, 20000L);
@@ -147,7 +153,7 @@ final class ComposerAttachmentBar extends LinearLayout {
     }
 
     void triggerRecovery() {
-        if (recoveryText.isEmpty()) return;
+        if (!hasRecovery()) return;
         String t = recoveryText;
         List<ComposerModels.AttachmentItem> a = recoveryAtts;
         hideRecovery();
@@ -156,7 +162,7 @@ final class ComposerAttachmentBar extends LinearLayout {
 
     void hideRecovery() {
         ui.removeCallbacks(hideRecoveryTask);
-        boolean wasVisible = !recoveryText.isEmpty();
+        boolean wasVisible = hasRecovery();
         recoveryLabelText = "";
         recoveryText = "";
         recoveryAtts = List.of();

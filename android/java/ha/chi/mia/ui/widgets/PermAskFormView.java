@@ -43,7 +43,14 @@ public final class PermAskFormView extends LinearLayout {
         }
     }
 
+    private static final class DraftSnap {
+        final List<String> checked = new ArrayList<>();
+        String other = "";
+        int selStart = -1, selEnd = -1;
+    }
+
     private final List<Slot> slots = new ArrayList<>();
+    private String lastRequestKey = "";
     private List<LiveStatusModels.PermQuestion> lastQuestions;
     private NativeTheme lastTheme;
     private boolean formEnabled = true;
@@ -55,13 +62,21 @@ public final class PermAskFormView extends LinearLayout {
     }
 
     public void bindQuestions(List<LiveStatusModels.PermQuestion> questions, NativeTheme theme) {
+        bindQuestions("", questions, theme);
+    }
+
+    public void bindQuestions(String requestKey, List<LiveStatusModels.PermQuestion> questions, NativeTheme theme) {
         if (questions == null || questions.isEmpty()) {
             clearForm();
             return;
         }
-        if (theme == lastTheme && Objects.equals(questions, lastQuestions) && getVisibility() == VISIBLE) {
+        String reqKey = requestKey == null ? "" : requestKey;
+        boolean sameRequest = !reqKey.isEmpty() && reqKey.equals(lastRequestKey) && Objects.equals(questions, lastQuestions);
+        if (sameRequest && theme == lastTheme && getVisibility() == VISIBLE) {
             return;
         }
+        List<DraftSnap> preserved = sameRequest ? snapshotDrafts() : null;
+        lastRequestKey = reqKey;
         lastTheme = theme;
         lastQuestions = questions;
         removeAllViews();
@@ -126,6 +141,40 @@ public final class PermAskFormView extends LinearLayout {
             LayoutParams olp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             olp.topMargin = theme.dp(6);
             addView(other, olp);
+        }
+        if (preserved != null) restoreDrafts(preserved);
+    }
+
+    private List<DraftSnap> snapshotDrafts() {
+        List<DraftSnap> out = new ArrayList<>(slots.size());
+        for (Slot s : slots) {
+            DraftSnap snap = new DraftSnap();
+            for (CheckBox cb : s.checks) if (cb.isChecked() && cb.getTag() instanceof String l) snap.checked.add(l);
+            for (RadioButton rb : s.radios) if (rb.isChecked() && rb.getTag() instanceof String l) snap.checked.add(l);
+            if (s.otherInput != null) {
+                snap.other = s.otherInput.getText() == null ? "" : s.otherInput.getText().toString();
+                snap.selStart = s.otherInput.getSelectionStart();
+                snap.selEnd = s.otherInput.getSelectionEnd();
+            }
+            out.add(snap);
+        }
+        return out;
+    }
+
+    private void restoreDrafts(List<DraftSnap> snaps) {
+        int n = Math.min(slots.size(), snaps.size());
+        for (int i = 0; i < n; i++) {
+            Slot s = slots.get(i);
+            DraftSnap snap = snaps.get(i);
+            for (CheckBox cb : s.checks) if (cb.getTag() instanceof String l && snap.checked.contains(l)) cb.setChecked(true);
+            for (RadioButton rb : s.radios) if (rb.getTag() instanceof String l && snap.checked.contains(l)) rb.setChecked(true);
+            if (s.otherInput != null && !snap.other.isEmpty()) {
+                s.otherInput.setText(snap.other);
+                int len = snap.other.length();
+                if (snap.selStart >= 0 && snap.selEnd >= 0) {
+                    s.otherInput.setSelection(Math.min(snap.selStart, len), Math.min(snap.selEnd, len));
+                }
+            }
         }
     }
 
@@ -266,6 +315,7 @@ public final class PermAskFormView extends LinearLayout {
 
     public void clearForm() {
         slots.clear();
+        lastRequestKey = "";
         lastQuestions = null;
         lastTheme = null;
         formEnabled = true;

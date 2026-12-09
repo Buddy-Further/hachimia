@@ -3,6 +3,8 @@ package ha.chi.mia.ui.files;
 import ha.chi.mia.ui.model.WorkspaceFiles;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,9 +28,11 @@ final class WorkspaceFileTree {
     private final Map<String, Branch> branches = new LinkedHashMap<>();
     private WorkspaceFiles.Directory root;
     private final Set<String> visiblePaths = new HashSet<>();
+    private Map<String, Row> rowIndex = Collections.emptyMap();
     private boolean partial;
 
     boolean hasVisiblePath(String path) { return visiblePaths.contains(path); }
+    Row findRow(String path) { return path == null || path.isEmpty() ? null : rowIndex.get(path); }
 
     WorkspaceFiles.Directory root() { return root; }
     boolean partial() { return partial; }
@@ -37,6 +41,8 @@ final class WorkspaceFileTree {
     void reset(WorkspaceFiles.Directory root) {
         this.root = root;
         branches.clear();
+        visiblePaths.clear();
+        rowIndex = Collections.emptyMap();
     }
 
     /** 返回 true 代表首次展开或重试，需要请求目录。 */
@@ -69,9 +75,11 @@ final class WorkspaceFileTree {
     List<Row> rows() {
         partial = false;
         visiblePaths.clear();
-        if (root == null) return List.of();
+        if (root == null) { rowIndex = Collections.emptyMap(); return List.of(); }
         List<Row> rows = new ArrayList<>();
-        append(root, root.path(), 0, rows);
+        Map<String, Row> idx = new HashMap<>();
+        append(root, root.path(), 0, rows, idx);
+        rowIndex = idx;
         // Open branches are needed to render the tree. Bound the cache for folders now hidden by collapse.
         if (branches.size() > MAX_CLOSED_BRANCHES) {
             int hidden = 0;
@@ -88,7 +96,7 @@ final class WorkspaceFileTree {
         return rows;
     }
 
-    private void append(WorkspaceFiles.Directory dir, String visiblePath, int depth, List<Row> rows) {
+    private void append(WorkspaceFiles.Directory dir, String visiblePath, int depth, List<Row> rows, Map<String, Row> idx) {
         partial |= dir.truncated();
         for (WorkspaceFiles.Entry entry : dir.entries()) {
             if (depth >= MAX_DEPTH || rows.size() >= MAX_ROWS) { partial = true; return; }
@@ -96,8 +104,10 @@ final class WorkspaceFileTree {
             if (!visiblePaths.add(path)) continue;
             Branch branch = entry.directory() ? branches.get(path) : null;
             boolean open = branch != null && branch.open;
-            rows.add(new Row(path, entry, depth, open, open && branch.loading, open ? branch.error : ""));
-            if (open && branch.contents != null) append(branch.contents, path, depth + 1, rows);
+            Row row = new Row(path, entry, depth, open, open && branch.loading, open ? branch.error : "");
+            rows.add(row);
+            idx.put(path, row);
+            if (open && branch.contents != null) append(branch.contents, path, depth + 1, rows, idx);
         }
     }
 }

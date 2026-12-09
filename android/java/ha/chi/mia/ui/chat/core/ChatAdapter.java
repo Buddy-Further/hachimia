@@ -65,6 +65,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     private final BlockHostCallbacks callbacks;
     private final ImageFetcher imageFetcher;
     private final BlockActionSink actionSink;
+    private final BlockActionSink guardedActionSink;
     private final boolean devMode;
 
     private NativeTheme theme;
@@ -72,6 +73,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private long activeViewGen;
+    private long projectedGen = -1L;
     private int activeSchemaEpoch = 1;
     private long lastBlocksSeq = -1L;
     private long lastPrependSeq = -1L;
@@ -117,6 +119,10 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         this.callbacks = callbacks;
         this.imageFetcher = imageFetcher;
         this.actionSink = actionSink;
+        this.guardedActionSink = actionSink == null ? null : (action, blockId, payload) -> {
+            if (pendingClearTask != null || projectedGen != activeViewGen) return;
+            actionSink.onBlockAction(action, blockId, payload);
+        };
         this.devMode = devMode;
         this.binders = new ChatAdapterDiffHelper.BinderSet(theme);
         this.differ = ChatAdapterDiffHelper.createDiffer(updateCallback);
@@ -190,6 +196,11 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         if (genChanged && shouldDeferInitialClear(state.loadingInitial(), state.blocks().isEmpty(), getBlockCount() > 0)) {
             cancelPendingClear();
             recordStateSeqs(state);
+            // 立即递增 AsyncListDiffer 代号以作废旧会话在途异步 Diff，同时保留当前已展示快照 64ms 不闪屏
+            lastClusteredBlocks = List.of();
+            groupRowsCache = Collections.emptyMap();
+            projectedGen = -1L;
+            differ.submitList(differ.getCurrentList());
             final long targetGen = state.viewGen();
             final List<UiBlock> emptyBlocks = state.blocks();
             pendingClearTask = () -> {
@@ -220,6 +231,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         if (viewGen < activeViewGen) return;
         cancelPendingClear();
         activeViewGen = viewGen;
+        projectedGen = viewGen;
         List<UiBlock> clustered = ChatAdapterDiffHelper.prepareListForSubmit(blocks);
         lastClusteredBlocks = clustered == null ? List.of() : clustered;
         Map<String, ChatAdapterDiffHelper.CachedGroupRows> nextCache = new HashMap<>();
@@ -250,7 +262,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     }
 
     public void notifyBlockUpdated(String blockId) {
-        if (blockId == null || blockId.isEmpty()) return;
+        if (blockId == null || blockId.isEmpty() || pendingClearTask != null || projectedGen != activeViewGen) return;
         if (ChatAdapterDiffHelper.containsToolGroup(lastClusteredBlocks, blockId)) {
             Map<String, ChatAdapterDiffHelper.CachedGroupRows> nextCache = new HashMap<>();
             List<UiBlock> projected = ChatAdapterDiffHelper.expandVirtualizedToolGroups(lastClusteredBlocks, callbacks, groupRowsCache, nextCache);
@@ -360,7 +372,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         int selE = sel != null && sel.length >= 2 ? sel[1] : -1;
         SafeBlockBinder.bindHolder(
             holder, binders.forType(holder.getItemViewType()), block, payloads, theme,
-            callbacks, imageFetcher, actionSink, devMode, activeSchemaEpoch, selS, selE, groupFlags, activeCwd
+            callbacks, imageFetcher, guardedActionSink, devMode, activeSchemaEpoch, selS, selE, groupFlags, activeCwd
         );
     }
 }

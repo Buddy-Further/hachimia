@@ -30,10 +30,10 @@ import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
 import ha.chi.mia.ui.widgets.PermAskFormView;
 import ha.chi.mia.ui.widgets.PermCardActionsHelper;
+import ha.chi.mia.ui.widgets.PermCardStateHelper;
 
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /** P2 交互式权限确认卡独立绑定器（对齐 Web .perm / .perm.guard / .perm.done）。 */
@@ -42,10 +42,11 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         final GradientDrawable cardBg = new GradientDrawable();
         final GradientDrawable guardBg = new GradientDrawable();
         NativeTheme theme;
-        boolean initialized, lastResolved, lastGuard, submitting, denyOpen;
-        String lastIcon = "", lastRenderKey = "", lastPreviewKey = "", blockId = "", permId = "", runId = "";
+        boolean initialized, lastResolved, lastGuard, denyOpen, lastIsAsk, lastIsPlan;
+        String lastIcon = "", lastRenderKey = "", lastPreviewKey = "", blockId = "", permId = "", runId = "", denyDraft = "";
         int lastIconAccent;
         BlockActionSink sink;
+        LiveStatusModels.PendingPermInfo lastLive;
         List<LiveStatusModels.PermQuestion> lastAskQuestions = List.of();
     }
 
@@ -157,19 +158,24 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
             ? ctx.callbacks().getPendingPerm(block.permId()) : null;
 
         if (!block.permId().equals(state.permId)) {
-            state.submitting = false; state.denyOpen = false;
+            state.denyOpen = false; state.denyDraft = "";
             state.lastRenderKey = ""; state.lastPreviewKey = ""; state.lastAskQuestions = List.of();
+            askForm.clearForm();
         }
         state.sink = ctx.actionSink();
         state.blockId = block.blockId();
         state.permId = block.permId();
         state.runId = live != null ? live.runId() : "";
-        if (block.resolved()) state.submitting = false;
+        state.lastLive = live;
+        if (block.resolved()) PermCardStateHelper.clearSubmitting(state.runId, block.permId());
+        boolean submitting = !block.resolved() && PermCardStateHelper.isSubmitting(state.runId, block.permId());
         if (live != null && live.isAsk() && !live.questions().isEmpty()) state.lastAskQuestions = live.questions();
 
-        String baseTool = normalizeBaseTool(block.toolName());
-        boolean isAsk = (live != null && live.isAsk()) || isAskTool(baseTool);
-        boolean isPlan = (live != null && live.isPlan()) || isPlanTool(baseTool);
+        String baseTool = PermCardStateHelper.normalizeBaseTool(block.toolName());
+        boolean isAsk = (live != null && live.isAsk()) || PermCardStateHelper.isAskTool(baseTool);
+        boolean isPlan = (live != null && live.isPlan()) || PermCardStateHelper.isPlanTool(baseTool);
+        state.lastIsAsk = isAsk;
+        state.lastIsPlan = isPlan;
         boolean hasGuard = !block.resolved() && live != null && live.hasGuard();
         String dec = block.decision();
         boolean allowed = "allow".equals(dec) || "allow_always".equals(dec);
@@ -213,16 +219,16 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
             state.lastResolved = block.resolved();
             state.lastGuard = hasGuard;
         }
-        card.setAlpha(!block.resolved() && state.submitting ? 0.6f : 1f);
+        card.setAlpha(submitting ? 0.6f : 1f);
 
         if (block.resolved()) {
             warnIcon.setVisibility(View.GONE);
             title.setTypeface(theme.uiTypeface);
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
             title.setTextColor(allowed ? theme.okColor : theme.errColor);
-            title.setText(resolveDecisionLabel(dec, isPlan, isAsk, baseTool));
+            title.setText(PermCardStateHelper.resolveDecisionLabel(dec, isPlan, isAsk, baseTool));
             toolLabel.setText(block.toolName());
-            String arg = compactArg(!block.summary().isEmpty() ? block.summary() : block.detail());
+            String arg = PermCardStateHelper.compactArg(!block.summary().isEmpty() ? block.summary() : block.detail());
             argLabel.setText(arg);
             argLabel.setVisibility(arg.isEmpty() ? View.GONE : View.VISIBLE);
         } else {
@@ -247,7 +253,7 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         if (hasGuard) {
             String what = live.guardWhat().isEmpty() ? live.guardCat() : live.guardWhat();
             guardTitle.setText(NativeTheme.f("敏感操作提醒：{0}", what));
-            guardText.setText(guardDescription(live.guardCat()));
+            guardText.setText(PermCardStateHelper.guardDescription(live.guardCat()));
             guardBox.setVisibility(View.VISIBLE);
         } else {
             guardBox.setVisibility(View.GONE);
@@ -256,7 +262,8 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         if (block.resolved()) {
             if (isAsk) {
                 detail.setVisibility(View.GONE); state.lastPreviewKey = "";
-                if (askForm.getChildCount() == 0 && !state.lastAskQuestions.isEmpty()) askForm.bindQuestions(state.lastAskQuestions, theme);
+                if (!state.lastAskQuestions.isEmpty()) askForm.bindQuestions(block.permId(), state.lastAskQuestions, theme);
+                else askForm.clearForm();
                 askForm.setFormEnabled(false);
             } else if (isPlan) {
                 askForm.clearForm();
@@ -272,23 +279,31 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         if (isAsk) { detail.setVisibility(View.GONE); state.lastPreviewKey = ""; }
         else bindPreview(state, detail, block, live, isPlan);
 
-        String renderKey = block.permId() + "|"
-            + (live == null ? "basic" : (live.runId() + ":" + live.suggestions().size() + ":" + live.questions().size() + ":" + live.hasGuard()))
-            + "|" + state.denyOpen + "|" + state.submitting + "|" + System.identityHashCode(theme)
-            + "|" + theme.skin + "|" + theme.dark + "|" + theme.fontScale + "|" + theme.useSerif;
+        String renderKey = PermCardStateHelper.buildRenderKey(block, live, state.denyOpen, submitting, theme);
         if (renderKey.equals(state.lastRenderKey)) return;
         state.lastRenderKey = renderKey;
 
         if (isAsk && live != null && !live.questions().isEmpty()) {
-            askForm.setFormEnabled(true);
-            askForm.bindQuestions(live.questions(), theme);
+            askForm.setFormEnabled(!submitting);
+            askForm.bindQuestions(block.permId(), live.questions(), theme);
         } else {
             askForm.clearForm();
         }
         actionsBox.setVisibility(View.VISIBLE);
-        PermCardActionsHelper.rebuildActions(card.getContext(), actionsBox, askForm, theme, live, isAsk, isPlan,
-            state.denyOpen, state.submitting, fields -> dispatchPermAction(state, fields),
-            () -> { state.denyOpen = !state.denyOpen; state.lastRenderKey = ""; bind(card, block, ctx); });
+        rebuildActionsBox(card, actionsBox, askForm, state, submitting);
+    }
+
+    private void rebuildActionsBox(LinearLayout card, LinearLayout actionsBox, PermAskFormView askForm, CardState state, boolean submitting) {
+        PermCardActionsHelper.rebuildActions(card.getContext(), actionsBox, askForm, theme, state.lastLive,
+            state.lastIsAsk, state.lastIsPlan, state.denyOpen, submitting, state.denyDraft,
+            draft -> state.denyDraft = draft,
+            fields -> dispatchPermAction(card, actionsBox, askForm, state, fields),
+            () -> {
+                state.denyOpen = !state.denyOpen;
+                state.lastRenderKey = "";
+                boolean sub = PermCardStateHelper.isSubmitting(state.runId, state.permId);
+                rebuildActionsBox(card, actionsBox, askForm, state, sub);
+            });
     }
 
     private void bindPreview(CardState state, TextView detail, PermCardBlock block, LiveStatusModels.PendingPermInfo live, boolean isPlan) {
@@ -314,14 +329,14 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         if (rawDetail.startsWith("{")) {
             Map<String, Object> m = Map.of();
             try { m = MiniJson.asObj(MiniJson.parse(rawDetail)); } catch (RuntimeException ignored) { /* 截断 JSON 直接退回纯文本展示 */ }
-            String p = firstStr(m, "Path", "TargetFile", "AbsolutePath", "file_path", "path", "notebook_path", "dir");
+            String p = PermCardStateHelper.firstStr(m, "Path", "TargetFile", "AbsolutePath", "file_path", "path", "notebook_path", "dir");
             if (!p.isEmpty()) path = p;
-            String oldS = firstStr(m, "Target", "TargetContent", "old_string");
-            String newS = firstStr(m, "Replacement", "ReplacementContent", "new_string");
-            String content = firstStr(m, "Content", "CodeContent", "content");
-            String cmd = firstStr(m, "CommandLine", "command");
-            if (!oldS.isEmpty() || !newS.isEmpty()) body = buildDiffString(oldS, newS);
-            else if (!content.isEmpty()) body = buildDiffString("", content);
+            String oldS = PermCardStateHelper.firstStr(m, "Target", "TargetContent", "old_string");
+            String newS = PermCardStateHelper.firstStr(m, "Replacement", "ReplacementContent", "new_string");
+            String content = PermCardStateHelper.firstStr(m, "Content", "CodeContent", "content");
+            String cmd = PermCardStateHelper.firstStr(m, "CommandLine", "command");
+            if (!oldS.isEmpty() || !newS.isEmpty()) body = PermCardStateHelper.buildDiffString(oldS, newS);
+            else if (!content.isEmpty()) body = PermCardStateHelper.buildDiffString("", content);
             else if (!cmd.isEmpty()) body = cmd;
         }
         if (!path.isEmpty() && !path.equals(body)) {
@@ -357,61 +372,6 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         sb.setSpan(new ForegroundColorSpan(theme.tokens.fg3Decor), s, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
-    private static String buildDiffString(String oldS, String newS) {
-        StringBuilder b = new StringBuilder();
-        if (!oldS.isEmpty()) for (String l : oldS.split("\n", -1)) b.append("- ").append(l).append('\n');
-        if (!newS.isEmpty()) {
-            String[] nl = newS.split("\n", -1);
-            for (int i = 0; i < Math.min(nl.length, 24); i++) b.append("+ ").append(nl[i]).append('\n');
-        }
-        return b.toString().trim();
-    }
-
-    private static String firstStr(Map<String, Object> m, String... keys) {
-        for (String k : keys) { String v = MiniJson.str(m, k, ""); if (!v.isEmpty()) return v; }
-        return "";
-    }
-
-    private static String resolveDecisionLabel(String dec, boolean isPlan, boolean isAsk, String baseTool) {
-        if ("UserConfig".equals(baseTool)) {
-            if ("allow".equals(dec) || "allow_always".equals(dec)) return NativeTheme.t("✓ 已保留");
-            return "interrupt".equals(dec) ? NativeTheme.t("↩ 已撤销并停止") : NativeTheme.t("↩ 已撤销");
-        }
-        return switch (dec) {
-            case "allow" -> isPlan ? NativeTheme.t("✓ 已批准计划") : isAsk ? NativeTheme.t("✓ 已回答") : NativeTheme.t("✓ 已允许");
-            case "allow_always" -> NativeTheme.t("✓ 已允许（始终）");
-            case "expired" -> NativeTheme.t("超时");
-            case "interrupt" -> NativeTheme.t("✗ 已拒绝并停止");
-            case "cancel" -> NativeTheme.t("已撤回");
-            case "stopped" -> NativeTheme.t("已停止（这一轮结束了）");
-            case "gone" -> NativeTheme.t("已失效");
-            default -> isPlan ? NativeTheme.t("↩ 已退回修改") : NativeTheme.t("✗ 已拒绝");
-        };
-    }
-
-    private static String guardDescription(String cat) {
-        if ("userconf".equals(cat)) return NativeTheme.t("非本人改动请选「撤销」（还原配置并结束残留进程，新文件移入隔离目录）；本人改动选「保留」。");
-        if ("error".equals(cat)) return NativeTheme.t("安全检查异常，若不确定操作内容建议拒绝。");
-        if ("project".equals(cat)) return NativeTheme.t("项目配置将直接运行本地程序；来源不明请选「不加载」（不影响正常对话），允许后变更时再询问。");
-        return NativeTheme.t("若非你主动要求，可能是网页或文件中的注入指令，建议拒绝。允许后本轮同类操作不再询问。");
-    }
-
-    private static String normalizeBaseTool(String tool) {
-        String s = tool == null ? "" : tool.trim();
-        if (s.toLowerCase(Locale.ROOT).startsWith("run ")) s = s.substring(4).trim();
-        int paren = s.lastIndexOf('(');
-        return (paren > 0 && s.endsWith(")")) ? s.substring(0, paren).trim() : s;
-    }
-
-    private static boolean isPlanTool(String bt) { return "ExitPlanMode".equals(bt) || "exit_plan_mode".equals(bt); }
-    private static boolean isAskTool(String bt) { return "AskUserQuestion".equals(bt) || "ask_question".equals(bt); }
-
-    private static String compactArg(String raw) {
-        if (raw == null || raw.isEmpty()) return "";
-        String s = raw.replaceAll("\\s+", " ").trim();
-        return s.length() > 90 ? s.substring(0, 90) : s;
-    }
-
     @Override
     public void bindPayload(LinearLayout card, PermCardBlock block, List<Object> payloads, BlockBindContext ctx) {
         if (BlockBindContext.isSelectionOnlyPayload(payloads)) return;
@@ -420,12 +380,18 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
 
     @Override
     public void unbind(LinearLayout card) {
-        if (card.getTag() instanceof CardState s) { s.sink = null; s.lastAskQuestions = List.of(); s.lastPreviewKey = ""; s.lastRenderKey = ""; }
+        if (card.getTag() instanceof CardState s) {
+            s.sink = null; s.lastLive = null; s.lastAskQuestions = List.of();
+            s.lastPreviewKey = ""; s.lastRenderKey = ""; s.permId = ""; s.denyDraft = ""; s.denyOpen = false;
+        }
+        if (card.getChildCount() > 3 && card.getChildAt(3) instanceof PermAskFormView f) f.clearForm();
     }
 
-    private void dispatchPermAction(CardState state, Map<String, Object> fields) {
-        if (state.sink == null || state.submitting) return;
-        state.submitting = true;
+    private void dispatchPermAction(LinearLayout card, LinearLayout actionsBox, PermAskFormView askForm, CardState state, Map<String, Object> fields) {
+        if (state.sink == null || !PermCardStateHelper.markSubmitting(state.runId, state.permId)) return;
+        card.setAlpha(0.6f);
+        state.lastRenderKey = "";
+        rebuildActionsBox(card, actionsBox, askForm, state, true);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("permId", state.permId);
         payload.put("runId", state.runId);

@@ -1,5 +1,6 @@
 package ha.chi.mia.ui.model;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -36,18 +37,42 @@ public final class ComposerModels {
         }
 
         public boolean isAlive(long nowMs) {
-            return !text.isEmpty() && (nowMs - at) < LOST_KEEP_MS;
+            return (!text.trim().isEmpty() || !attachments.isEmpty()) && (nowMs - at) < LOST_KEEP_MS;
         }
     }
 
-    public record DraftSlot(String text, List<AttachmentItem> attachments, long at, LostSlot lost) {
+    public record DraftSlot(String text, List<AttachmentItem> attachments, long at, LostSlot lost, List<LostSlot> pendingLost) {
+        public DraftSlot(String text, List<AttachmentItem> attachments, long at, LostSlot lost) {
+            this(text, attachments, at, lost, lost == null ? List.of() : List.of(lost));
+        }
+
         public DraftSlot {
             text = UiBlock.safe(text);
             attachments = attachments == null ? List.of() : List.copyOf(attachments);
+            List<LostSlot> list = new ArrayList<>();
+            if (pendingLost != null) {
+                for (LostSlot s : pendingLost) if (s != null) list.add(s);
+            }
+            if (lost != null) {
+                boolean has = false;
+                for (LostSlot s : list) {
+                    if ((!lost.idem().isEmpty() && lost.idem().equals(s.idem())) || s.equals(lost)) { has = true; break; }
+                }
+                if (!has) list.add(lost);
+            }
+            pendingLost = List.copyOf(list);
+            lost = pendingLost.isEmpty() ? null : pendingLost.get(pendingLost.size() - 1);
+        }
+
+        public List<LostSlot> aliveLost(long nowMs) {
+            if (pendingLost.isEmpty()) return List.of();
+            List<LostSlot> out = new ArrayList<>(pendingLost.size());
+            for (LostSlot s : pendingLost) if (s.isAlive(nowMs)) out.add(s);
+            return out;
         }
 
         public boolean isEmpty(long nowMs) {
-            return text.trim().isEmpty() && attachments.isEmpty() && (lost == null || !lost.isAlive(nowMs));
+            return text.trim().isEmpty() && attachments.isEmpty() && aliveLost(nowMs).isEmpty();
         }
     }
 

@@ -141,7 +141,6 @@ final class NativeChatStreamHelper {
         else if (ev instanceof NativeStreamEvent.Compacting cp && liveness.matchesCurrentView(sid, cp.sessionId(), cp.runId())) { acceptAndEnqueue(gen, ev); host.notifyLivenessChanged(); }
         else if (ev instanceof NativeStreamEvent.SessionMeta sm && !sid.isEmpty() && sid.equals(sm.sessionId()) && !sm.title().isEmpty()) batcher.enqueue(gen, sm);
         else if (ev instanceof NativeStreamEvent.BookmarksChanged bc && !sid.isEmpty() && (bc.sessionId().isEmpty() || sid.equals(bc.sessionId()))) fetchSessionBookmarksAsync(gen, sid);
-        else if (ev instanceof NativeStreamEvent.SubDoneEvent sub && (sid.isEmpty() || sub.sessionId().isEmpty() || sid.equals(sub.sessionId()))) batcher.enqueue(gen, sub);
         else if (ev instanceof NativeStreamEvent.SessionGone sg && !sid.isEmpty() && sid.equals(sg.sessionId())) { pageCache.invalidate(sg.sessionId()); batcher.enqueue(gen, sg); }
     }
 

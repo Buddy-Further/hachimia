@@ -25,8 +25,8 @@
       controls(item, button(t('Manage', '管理'), () => detail(x.id)));
     }
   }
-  function detail(id) { return render(() => project(id)); }
-  async function project(id) {
+  function detail(id, restoredInstr = null) { return render(() => project(id, restoredInstr), !!restoredInstr); }
+  async function project(id, restoredInstr = null) {
     const r = await api('PROJECT_DETAIL', { id });
     const p = r.project;
     heading(p.name || title(), back(projects), refresh(() => detail(id)));
@@ -48,6 +48,7 @@
     const original = [name, color, prov, effort, model].map(x => x.value);
     prov.addEventListener('change', () => { model.disabled = prov.value !== original[2]; });
     hint(c, t('Changing provider clears the saved model. Permission mode is not changed here.', '更换接口时会清除之前的模型。此处不会更改权限模式。'));
+    let input, baseline = '', instrRaw = '', instrLoaded = false;
     const save = async () => {
       const patch = {};
       [name, color, prov, effort, model].forEach((node, i) => {
@@ -55,7 +56,8 @@
       });
       if (!Object.keys(patch).length) return;
       await post('PROJECT_UPDATE', { id, patch });
-      A.guard(null); await detail(id);
+      const keepInstr = instrLoaded && input ? { raw: instrRaw, value: input.value, baseline } : null;
+      A.guard(null); await detail(id, keepInstr);
     };
     controls(c, button(t('Save settings', '保存设置'), save), button(t('Remove registration', '移除项目登记'), async () => {
       await post('PROJECT_REMOVE', { id }); A.guard(null); await projects();
@@ -67,13 +69,11 @@
     row(overview, t('Project MCP servers', '项目 MCP 服务'), arr(r.mcp).join(' · ') || '—');
     row(overview, t('Top-level files', '顶层文件'), arr(r.files).map(x => x.name + (x.dir ? '/' : '')).join(' · ') || '—');
     const instr = card(page, t('Project instructions · CLAUDE.md', '项目指令 · CLAUDE.md'));
-    let input, baseline = '';
-    controls(instr, button(t('Read instructions', '读取指令'), async () => {
-      if (input) { input.focus(); return; }
-      const result = await api('PROJECT_INSTRUCTIONS', { id });
-      const text = result.text || '';
-      input = field(fields(instr), 'CLAUDE.md', text, { multiline: true, code: true, max: 49152 });
-      baseline = input.value;
+    const mountInstr = (text, draft) => {
+      instrRaw = text;
+      instrLoaded = true;
+      input = field(fields(instr), 'CLAUDE.md', draft ? draft.value : text, { multiline: true, code: true, max: 49152 });
+      baseline = draft ? draft.baseline : input.value;
       if (new TextEncoder().encode(text).length > 49152) {
         input.readOnly = true; hint(instr, t('Too large to edit here. The preview is limited.', '内容太大，无法在此编辑；预览可能已截断。')); return;
       }
@@ -86,9 +86,15 @@
         let edited = input.value;
         if (edited.trim() && !edited.endsWith('\n')) edited += '\n';
         await post('PROJECT_SAVE_INSTRUCTIONS', { id, text: crlf ? edited.replaceAll('\n', '\r\n') : edited });
-        input.value = edited.trim() ? edited : ''; baseline = input.value;
+        input.value = edited.trim() ? edited : ''; baseline = input.value; instrRaw = input.value;
       }));
+    };
+    controls(instr, button(t('Read instructions', '读取指令'), async () => {
+      if (input) { input.focus(); return; }
+      const result = await api('PROJECT_INSTRUCTIONS', { id });
+      mountInstr(result.text || '', null);
     }, p.exists === false));
+    if (restoredInstr && p.exists !== false) mountInstr(restoredInstr.raw, restoredInstr);
     A.guard(() => [name, color, prov, effort, model].some((node, i) => node.value !== original[i]) || !!input && !input.readOnly && input.value !== baseline);
   }
   A.register('PROJECTS', list);

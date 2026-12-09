@@ -251,31 +251,43 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
         }
     }
 
+    private String sessionsStatus = "", trashStatus = "", bookmarksStatus = "";
+
+    private void setModeStatus(Mode target, String msg) {
+        String safe = msg == null ? "" : msg;
+        if (target == Mode.SESSIONS) sessionsStatus = safe;
+        else if (target == Mode.TRASH) trashStatus = safe;
+        else bookmarksStatus = safe;
+        if (mode == target) chrome.setStatusText(safe);
+    }
+
+    private String statusForMode(Mode m) {
+        return m == Mode.SESSIONS ? sessionsStatus : (m == Mode.TRASH ? trashStatus : bookmarksStatus);
+    }
+
     public void setSessions(List<SessionSummary> list, int total, String statusMsg) {
         this.sessions = list == null ? List.of() : List.copyOf(list);
         this.totalSessions = Math.max(total, this.sessions.size());
-        chrome.setStatusText(statusMsg);
+        setModeStatus(Mode.SESSIONS, statusMsg);
         if (mode == Mode.SESSIONS) rebuildRows();
     }
 
     public void setSearchResult(String query, List<DrawerModels.SearchHit> hits, int total, String error) {
         if (!searchQuery.trim().equals(query == null ? "" : query.trim())) return;
-        this.searchHits = hits;
-        this.searchTotal = total;
-        this.searchError = error == null ? "" : error;
+        this.searchHits = hits; this.searchTotal = total; this.searchError = error == null ? "" : error;
         if (mode == Mode.SESSIONS) rebuildRows();
     }
 
     public void setTrash(List<DrawerModels.TrashItem> items, int keepDays, String error) {
         this.trashItems = items == null ? List.of() : List.copyOf(items);
         this.trashKeepDays = keepDays > 0 ? keepDays : 30;
-        chrome.setStatusText(error != null && !error.isEmpty() ? NativeTheme.f("回收站读取失败：{0}", error) : "");
+        setModeStatus(Mode.TRASH, error != null && !error.isEmpty() ? NativeTheme.f("回收站读取失败：{0}", error) : "");
         if (mode == Mode.TRASH) rebuildRows();
     }
 
     public void setBookmarks(List<DrawerModels.BookmarkItem> items, String error) {
         this.bookmarks = items == null ? List.of() : List.copyOf(items);
-        chrome.setStatusText(error != null && !error.isEmpty() ? NativeTheme.f("书签读取失败：{0}", error) : "");
+        setModeStatus(Mode.BOOKMARKS, error != null && !error.isEmpty() ? NativeTheme.f("书签读取失败：{0}", error) : "");
         if (mode == Mode.BOOKMARKS) rebuildRows();
     }
 
@@ -327,6 +339,7 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
         }
         chrome.updateModeVisibility(mode, !searchQuery.trim().isEmpty());
         chrome.syncNavMode(mode);
+        chrome.setStatusText(statusForMode(mode));
         refreshCurrentTab();
         rebuildRows();
     }

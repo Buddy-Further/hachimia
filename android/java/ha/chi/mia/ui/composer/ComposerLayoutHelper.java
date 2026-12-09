@@ -101,9 +101,12 @@ final class ComposerLayoutHelper {
     static void restoreRecoveryContent(
         ComposerPillBar pillBar, ComposerAttachmentBar attachmentBar, String text, List<ComposerModels.AttachmentItem> atts
     ) {
-        String cur = pillBar.getInputText();
-        pillBar.setInputText(cur.trim().isEmpty() ? text : (cur + "\n\n" + text), true, false);
-        for (ComposerModels.AttachmentItem a : atts) attachmentBar.addItem(a);
+        String add = text == null ? "" : text;
+        if (!add.trim().isEmpty()) {
+            String cur = pillBar.getInputText();
+            pillBar.setInputText(cur.trim().isEmpty() ? add : (cur + "\n\n" + add), true, false);
+        }
+        if (atts != null) for (ComposerModels.AttachmentItem a : atts) attachmentBar.addItem(a);
     }
 
     static String trackUserEdit(ComposerAttachmentBar attachmentBar, String v, String lastNonEmptyTyped) {
@@ -136,7 +139,7 @@ final class ComposerLayoutHelper {
 
         attachmentBar.hideRecovery();
         completionCtrl.hide();
-        String idem = draftStore.reuseIdemIfSame(currentSessionId, full);
+        String idem = draftStore.reuseIdemIfSame(currentSessionId, typed, sentAtts);
         if (idem == null || idem.isEmpty()) idem = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         draftStore.keepSent(currentSessionId, typed, sentAtts, idem);
         return idem;

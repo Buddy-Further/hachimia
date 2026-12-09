@@ -157,7 +157,8 @@ final class SurfaceChromeHelper extends WebChromeClient {
         intent.setType(mime);
         pendingFiles = filePathCallback;
         boolean launched = fileChooserHost.launchFileChooser(intent, uris -> {
-            if (pendingFiles == filePathCallback) pendingFiles = null;
+            if (destroyed || pendingFiles != filePathCallback) return;
+            pendingFiles = null;
             try { filePathCallback.onReceiveValue(uris); }
             catch (RuntimeException ignored) { /* WebView already destroyed */ }
         });

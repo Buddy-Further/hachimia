@@ -20,6 +20,10 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.web.NativeWebSurfacePane;
 import ha.chi.mia.ui.web.ToolAdminPanel;
 
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -30,6 +34,9 @@ import java.util.Map;
  */
 final class NativeSurfaceCoordinator {
     static final int REQ_SURFACE_FILE = 23;
+    private static final int REQ_SURFACE_FILE_SLOTS = 64;
+
+    private record PendingFileReq(NativeWebSurfacePane.Mode ownerMode, long ownerGen, ValueCallback<Uri[]> cb) {}
 
     private static final Map<String, String> PAGE_TITLES = Map.of(
         "sessions", "对话", "projects", "项目", "sched", "定时任务",
@@ -62,8 +69,10 @@ final class NativeSurfaceCoordinator {
     private NativeTheme theme;
     private NativeWebSurfacePane centerPane;
     private NativeWebSurfacePane settingsPane;
+    private long centerPaneGen, settingsPaneGen;
+    private int fileReqSeq;
     private LiveStatusModels.LiveSnapshot latestSnapshot = LiveStatusModels.LiveSnapshot.EMPTY;
-    private ValueCallback<Uri[]> pendingFileCallback;
+    private final Map<Integer, PendingFileReq> pendingFiles = new LinkedHashMap<>();
     private int pageL, pageT, pageR, pageB;
     private int winL, winT, winR, winB;
     private boolean destroyed;
@@ -126,9 +135,10 @@ final class NativeSurfaceCoordinator {
         }
         String sid = controller.currentSessionId();
         String cwd = chatView.controller().store().getState().cwd();
+        long paneGen = ++centerPaneGen;
         centerPane = new NativeWebSurfacePane(
             act, theme, NativeWebSurfacePane.Mode.PAGE, page, sub == null ? "" : sub, "",
-            false, false, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.PAGE)
+            false, false, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.PAGE, paneGen)
         );
         centerPane.setSystemInsets(pageL, 0, pageR, pageB);
         centerSlot.removeAllViews();
@@ -143,7 +153,9 @@ final class NativeSurfaceCoordinator {
     void closeCenterPage() {
         if (centerPane == null) return;
         NativeWebSurfacePane old = centerPane;
+        long oldGen = centerPaneGen;
         centerPane = null;
+        cancelPendingFilesFor(NativeWebSurfacePane.Mode.PAGE, oldGen);
         centerSlot.removeAllViews();
         centerSlot.setVisibility(View.GONE);
         old.destroy();
@@ -167,9 +179,10 @@ final class NativeSurfaceCoordinator {
         closeSettings();
         String sid = controller.currentSessionId();
         String cwd = chatView.controller().store().getState().cwd();
+        long paneGen = ++settingsPaneGen;
         settingsPane = new NativeWebSurfacePane(
             act, theme, NativeWebSurfacePane.Mode.SETTINGS, "", "", safeCat,
-            triggerIssue, focusProfile, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.SETTINGS)
+            triggerIssue, focusProfile, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.SETTINGS, paneGen)
         );
         settingsPane.setSystemInsets(winL, winT, winR, winB);
         settingsSlot.removeAllViews();
@@ -182,7 +195,9 @@ final class NativeSurfaceCoordinator {
     void closeSettings() {
         if (settingsPane == null) return;
         NativeWebSurfacePane old = settingsPane;
+        long oldGen = settingsPaneGen;
         settingsPane = null;
+        cancelPendingFilesFor(NativeWebSurfacePane.Mode.SETTINGS, oldGen);
         settingsSlot.removeAllViews();
         settingsSlot.setVisibility(View.GONE);
         old.destroy();
@@ -219,12 +234,12 @@ final class NativeSurfaceCoordinator {
     }
 
     boolean onActivityResult(int req, int res, Intent data) {
-        if (req != REQ_SURFACE_FILE) return false;
-        ValueCallback<Uri[]> cb = pendingFileCallback;
-        pendingFileCallback = null;
-        if (cb != null) {
-            Uri[] uris = NativeHostBridge.extractPickedUris(act, res, data);
-            try { cb.onReceiveValue(uris); }
+        if (req < REQ_SURFACE_FILE || req >= REQ_SURFACE_FILE + REQ_SURFACE_FILE_SLOTS) return false;
+        PendingFileReq entry = pendingFiles.remove(req);
+        if (entry != null && entry.cb() != null) {
+            boolean aliveOwner = !destroyed && isPaneAlive(entry.ownerMode(), entry.ownerGen());
+            Uri[] uris = aliveOwner ? NativeHostBridge.extractPickedUris(act, res, data) : null;
+            try { entry.cb().onReceiveValue(uris); }
             catch (RuntimeException ignored) { /* WebView closed before result */ }
         }
         return true;
@@ -232,15 +247,52 @@ final class NativeSurfaceCoordinator {
 
     void destroy() {
         destroyed = true;
-        if (pendingFileCallback != null) {
-            try { pendingFileCallback.onReceiveValue(null); } catch (RuntimeException ignored) { /* teardown */ }
-            pendingFileCallback = null;
+        List<PendingFileReq> all = new ArrayList<>(pendingFiles.values());
+        pendingFiles.clear();
+        for (PendingFileReq req : all) {
+            if (req.cb() != null) {
+                try { req.cb().onReceiveValue(null); } catch (RuntimeException ignored) { /* teardown */ }
+            }
         }
         closeSettings();
         closeCenterPage();
     }
 
-    private NativeWebSurfacePane.Host createHost(NativeWebSurfacePane.Mode paneMode) {
+    private boolean isPaneAlive(NativeWebSurfacePane.Mode mode, long gen) {
+        return mode == NativeWebSurfacePane.Mode.SETTINGS
+            ? (settingsPane != null && settingsPaneGen == gen)
+            : (centerPane != null && centerPaneGen == gen);
+    }
+
+    private void cancelPendingFilesFor(NativeWebSurfacePane.Mode mode, long gen) {
+        List<ValueCallback<Uri[]>> toCancel = new ArrayList<>();
+        Iterator<Map.Entry<Integer, PendingFileReq>> it = pendingFiles.entrySet().iterator();
+        while (it.hasNext()) {
+            PendingFileReq req = it.next().getValue();
+            if (req.ownerMode() == mode && req.ownerGen() == gen) {
+                it.remove();
+                if (req.cb() != null) toCancel.add(req.cb());
+            }
+        }
+        for (ValueCallback<Uri[]> cb : toCancel) {
+            try { cb.onReceiveValue(null); } catch (RuntimeException ignored) { /* pane closed */ }
+        }
+    }
+
+    private int allocateFileReqCode() {
+        for (int i = 0; i < REQ_SURFACE_FILE_SLOTS; i++) {
+            int code = REQ_SURFACE_FILE + ((fileReqSeq++) & (REQ_SURFACE_FILE_SLOTS - 1));
+            if (!pendingFiles.containsKey(code)) return code;
+        }
+        int code = REQ_SURFACE_FILE + ((fileReqSeq++) & (REQ_SURFACE_FILE_SLOTS - 1));
+        PendingFileReq stale = pendingFiles.remove(code);
+        if (stale != null && stale.cb() != null) {
+            try { stale.cb().onReceiveValue(null); } catch (RuntimeException ignored) { /* slot recycled */ }
+        }
+        return code;
+    }
+
+    private NativeWebSurfacePane.Host createHost(NativeWebSurfacePane.Mode paneMode, long paneGen) {
         return new NativeWebSurfacePane.Host() {
             @Override public void onTitleChanged(String page, String title, String sub) {
                 if (destroyed || paneMode != NativeWebSurfacePane.Mode.PAGE || centerPane == null) return;
@@ -381,13 +433,15 @@ final class NativeSurfaceCoordinator {
             }
 
             @Override public boolean onLaunchFileChooser(Intent intent, ValueCallback<Uri[]> callback) {
-                if (destroyed) return false;
-                pendingFileCallback = callback;
+                if (destroyed || !isPaneAlive(paneMode, paneGen)) return false;
+                cancelPendingFilesFor(paneMode, paneGen);
+                int reqCode = allocateFileReqCode();
+                pendingFiles.put(reqCode, new PendingFileReq(paneMode, paneGen, callback));
                 try {
-                    act.startActivityForResult(intent, REQ_SURFACE_FILE);
+                    act.startActivityForResult(intent, reqCode);
                     return true;
                 } catch (RuntimeException unavailable) {
-                    pendingFileCallback = null;
+                    pendingFiles.remove(reqCode);
                     return false;
                 }
             }

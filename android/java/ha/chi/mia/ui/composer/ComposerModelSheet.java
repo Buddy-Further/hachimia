@@ -129,6 +129,8 @@ final class ComposerModelSheet {
         final ComposerModels.ModelsCatalog[] stateCat = new ComposerModels.ModelsCatalog[1];
         final String[] browseProv = { initialInfo != null ? initialInfo.provider() : "" };
         final String[] selEff = { initialInfo != null ? initialInfo.effort() : "" };
+        final int[] loadSeq = { 0 };
+        final boolean[] loadingProv = { true };
 
         Runnable[] render = new Runnable[1];
         render[0] = () -> {
@@ -174,8 +176,11 @@ final class ComposerModelSheet {
                         ctx, theme, ComposerModelSheetHelper.resolveProviderLabel(p),
                         p.id().equals(browseProv[0]), p.id().equals(curProv), p.usable());
                     pb.setOnClickListener(v -> {
-                        if (p.id().equals(browseProv[0])) return;
+                        if (p.id().equals(browseProv[0]) && (loadingProv[0] || stateCat[0] != null)) return;
                         browseProv[0] = p.id();
+                        final int reqSeq = ++loadSeq[0];
+                        loadingProv[0] = true;
+                        stateCat[0] = null;
                         provHint.setVisibility(ComposerModelSheetHelper.shouldShowProviderHint(usable, browseProv[0])
                             ? View.VISIBLE : View.GONE);
                         listBox.removeAllViews();
@@ -185,7 +190,16 @@ final class ComposerModelSheet {
                         listBox.addView(ld);
                         if (cb != null) {
                             cb.onLoadModelsCatalog(p.id(), next -> {
-                                if (alive[0] && next != null) { stateCat[0] = next; render[0].run(); }
+                                if (!alive[0] || reqSeq != loadSeq[0]) return;
+                                loadingProv[0] = false;
+                                if (next == null) {
+                                    listBox.removeAllViews();
+                                    listBox.addView(ComposerPopups.makeUiText(ctx, theme,
+                                        NativeTheme.t("未能拉取模型清单，请检查网关连接。"), 13f, theme.errColor, false));
+                                    return;
+                                }
+                                stateCat[0] = next;
+                                render[0].run();
                             });
                         }
                     });
@@ -201,12 +215,16 @@ final class ComposerModelSheet {
             @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
             @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
             @Override public void afterTextChanged(Editable s) {
-                if (stateCat[0] != null) renderModelRows(ctx, theme, wide, listBox, stateCat[0], browseProv[0], s.toString(), alive, dismissRef, cb);
+                if (!loadingProv[0] && stateCat[0] != null) {
+                    renderModelRows(ctx, theme, wide, listBox, stateCat[0], browseProv[0], s.toString(), alive, dismissRef, cb);
+                }
             }
         });
 
+        final int initSeq = ++loadSeq[0];
         if (cb != null) cb.onLoadModelsCatalog("", cat -> {
-            if (!alive[0]) return;
+            if (!alive[0] || initSeq != loadSeq[0]) return;
+            loadingProv[0] = false;
             if (cat == null) {
                 listBox.removeAllViews();
                 listBox.addView(ComposerPopups.makeUiText(ctx, theme, NativeTheme.t("未能拉取模型清单，请检查网关连接。"), 13f, theme.errColor, false));
@@ -256,7 +274,8 @@ final class ComposerModelSheet {
     ) {
         listBox.removeAllViews();
         String kw = kwRaw == null ? "" : kwRaw.trim().toLowerCase(Locale.ROOT);
-        boolean sameProv = browseProv.equals(cat.provider());
+        String snapProv = !cat.provider().isEmpty() ? cat.provider() : browseProv;
+        boolean sameProv = browseProv.isEmpty() || browseProv.equals(snapProv);
         String curId = sameProv ? cat.current() : "";
 
         if (kw.isEmpty()) {
@@ -266,13 +285,13 @@ final class ComposerModelSheet {
                     : NativeTheme.f("（默认：{0}）", cat.defaultModel());
                 listBox.addView(makeModelRow(ctx, theme, wide, NativeTheme.t("默认"), defMeta, false, curId.isEmpty() && sameProv, () -> {
                     dismiss(alive, dismissRef);
-                    if (cb != null) cb.onSelectSessionModel(browseProv, "", null, false);
+                    if (cb != null) cb.onSelectSessionModel(snapProv, "", null, false);
                 }));
             }
             List<ComposerModels.ModelItem> recent = resolveRecentModels(ctx, curId, cat.models());
             if (!recent.isEmpty()) {
                 listBox.addView(ComposerModelRowFactory.sectionLabel(ctx, theme, NativeTheme.t("最近用过")));
-                for (ComposerModels.ModelItem m : recent) listBox.addView(makeItemRow(ctx, theme, wide, m, m.id().equals(curId), () -> pickModel(ctx, browseProv, m.id(), alive, dismissRef, cb)));
+                for (ComposerModels.ModelItem m : recent) listBox.addView(makeItemRow(ctx, theme, wide, m, m.id().equals(curId), () -> pickModel(ctx, snapProv, m.id(), alive, dismissRef, cb)));
                 listBox.addView(ComposerModelRowFactory.sectionLabel(ctx, theme, NativeTheme.f("全部 {0} 个", cat.models().size())));
             }
         }
@@ -281,7 +300,7 @@ final class ComposerModelSheet {
         for (ComposerModels.ModelItem m : cat.models()) {
             if (!kw.isEmpty() && !m.id().toLowerCase(Locale.ROOT).contains(kw) && !m.name().toLowerCase(Locale.ROOT).contains(kw)) continue;
             if (++shown > 120) break;
-            listBox.addView(makeItemRow(ctx, theme, wide, m, m.id().equals(curId), () -> pickModel(ctx, browseProv, m.id(), alive, dismissRef, cb)));
+            listBox.addView(makeItemRow(ctx, theme, wide, m, m.id().equals(curId), () -> pickModel(ctx, snapProv, m.id(), alive, dismissRef, cb)));
         }
         if (shown == 0 && !cat.nativeModels()) {
             TextView empty = ComposerPopups.makeUiText(ctx, theme, NativeTheme.t("没有匹配的模型"), 13f, theme.fgMuted, false);

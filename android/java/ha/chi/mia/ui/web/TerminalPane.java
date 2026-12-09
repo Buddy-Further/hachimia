@@ -307,6 +307,10 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
         if (session == null || !session.alive() || !binding.scope().isOpen()) { warnInput(); return; }
         try {
             worker.execute(() -> {
+                if (!binding.scope().isOpen()) {
+                    ui.post(() -> { if (!destroyed) warnInput(); });
+                    return;
+                }
                 try { gateway.send(binding.id(), input); }
                 catch (IOException error) {
                     ui.post(() -> {

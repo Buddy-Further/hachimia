@@ -29,6 +29,7 @@ final class DrawerAccountFooter {
 
     private NativeTheme theme;
     private List<DrawerAccountPopover.Action> accountActions = List.of();
+    private long actionsVersion;
     private String accountSubtitle = "";
     private String accountDisplayName;
     private boolean settingsOpen;
@@ -53,7 +54,7 @@ final class DrawerAccountFooter {
         acctBar.setStateListAnimator(null);
         acctBar.setBackground(acctBg);
         acctBar.setOnClickListener(v -> {
-            if (!accountActions.isEmpty()) accountPopover.show(acctBar, this.theme, accountActions);
+            if (!accountActions.isEmpty()) accountPopover.show(acctBar, this.theme, accountActions, actionsVersion, () -> actionsVersion);
             else if (onFallbackClick != null) onFallbackClick.run();
         });
         acctSection.addView(acctBar, new LinearLayout.LayoutParams(
@@ -96,8 +97,28 @@ final class DrawerAccountFooter {
     void dismissPopover() { accountPopover.dismiss(); }
 
     void setActions(List<DrawerAccountPopover.Action> actions) {
-        accountActions = List.copyOf(actions);
+        List<DrawerAccountPopover.Action> next = actions == null ? List.of() : List.copyOf(actions);
+        if (!sameActions(accountActions, next)) {
+            accountActions = next;
+            actionsVersion++;
+            accountPopover.dismiss();
+        }
         acctBar.setContentDescription(accountActions.isEmpty() ? null : NativeTheme.t("账户菜单"));
+    }
+
+    private static boolean sameActions(List<DrawerAccountPopover.Action> a, List<DrawerAccountPopover.Action> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            DrawerAccountPopover.Action x = a.get(i), y = b.get(i);
+            if (x.separated() != y.separated() || x.danger() != y.danger()
+                || !java.util.Objects.equals(x.label(), y.label())
+                || !java.util.Objects.equals(x.icon(), y.icon())
+                || !java.util.Objects.equals(x.small(), y.small())
+                || x.open() != y.open()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     void setSubtitle(String subtitle) {

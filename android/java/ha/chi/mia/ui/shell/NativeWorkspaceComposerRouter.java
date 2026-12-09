@@ -41,6 +41,7 @@ final class NativeWorkspaceComposerRouter {
     private final NativeDrawerController drawerCtrl;
     private final NativeSessionMetaSync metaSync;
     private final Host host;
+    private long newSendTicket;
 
     NativeWorkspaceComposerRouter(Activity act, Handler ui, ExecutorService io, NativeChatView chatView,
                                   ComposerView composer, NativeDrawerController drawerCtrl,
@@ -50,6 +51,10 @@ final class NativeWorkspaceComposerRouter {
     }
 
     void onSendMessage(String typedText, List<ComposerModels.AttachmentItem> atts, String idem, String mode) {
+        onSendMessage(typedText, atts, idem, mode, null);
+    }
+
+    void onSendMessage(String typedText, List<ComposerModels.AttachmentItem> atts, String idem, String mode, Runnable onAccepted) {
         String typed = typedText == null ? "" : typedText.trim();
         if ("/new".equals(typed) || "/clear".equals(typed)) {
             composer.draftStore().dropLost(host.currentSessionId(), idem);
@@ -59,13 +64,17 @@ final class NativeWorkspaceComposerRouter {
             String sid = host.currentSessionId(), nextTitle = typed.substring(8).trim();
             composer.draftStore().dropLost(sid, idem);
             if (sid.isEmpty() || nextTitle.isEmpty()) { host.toast("当前还没有可重命名的会话"); return; }
+            if (host.isDestroyed() || io.isShutdown()) return;
             io.execute(() -> {
                 NativeDrawerClient.OpResult r = NativeDrawerClient.renameSession(act, sid, nextTitle);
-                ui.post(() -> { if (r.ok()) { host.toast("已重命名"); drawerCtrl.onRefreshSessions(); } else host.toast(r.error()); });
+                ui.post(() -> { if (!host.isDestroyed()) { if (r.ok()) { host.toast("已重命名"); drawerCtrl.onRefreshSessions(); } else host.toast(r.error()); } });
             });
             return;
         }
+        if (host.isDestroyed() || io.isShutdown()) return;
         final String ownerSid = host.currentSessionId(), fullMsg = ComposerTextUtil.composeSendText(typed, atts);
+        final long sendGen = chatView.controller().store().getState().viewGen();
+        final long sendTicket = ownerSid.isEmpty() ? ++newSendTicket : 0L;
         final String cid = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         final String follow = ownerSid.isEmpty() ? chatView.controller().trackedRunId() : "";
         final Map<String, Object> pinSnap = metaSync.pendingNewPinForSend(ownerSid);
@@ -76,18 +85,26 @@ final class NativeWorkspaceComposerRouter {
                 act, fullMsg, idem, ownerSid, follow, pinSnap, cid, mode);
             ui.post(() -> {
                 if (host.isDestroyed()) return;
+                boolean sameGen = chatView.controller().store().getState().viewGen() == sendGen;
                 if (res.ok()) {
                     composer.draftStore().dropLost(ownerSid, idem);
-                    if (!res.runId().isEmpty()) {
+                    if (onAccepted != null) onAccepted.run();
+                    if (sameGen && !res.runId().isEmpty()) {
                         chatView.controller().setTrackedRunId(res.runId());
                         host.tryAdoptFromSnapshot(); host.syncStripsAndDrawer();
                     }
                     if (res.injected() && !typed.startsWith("/")) host.toast("已插话：当前步骤完成后生效");
                     else if (!res.started() && !res.duplicate()) host.toast("已加入队列，当前轮次结束后发出");
                 } else {
-                    chatView.controller().cancelPendingNewSend();
+                    if (sameGen && ownerSid.isEmpty() && sendTicket == newSendTicket) {
+                        chatView.controller().cancelPendingNewSend();
+                    }
                     boolean unconfirmed = res.statusCode() == 0;
-                    composer.restoreFailedSend(ownerSid, typed, atts, unconfirmed);
+                    if (sameGen) {
+                        composer.restoreFailedSend(ownerSid, typed, atts, unconfirmed);
+                    } else if (!ownerSid.isEmpty() && !ownerSid.equals(host.currentSessionId())) {
+                        composer.draftStore().putAway(ownerSid, typed, atts);
+                    }
                     host.toast((unconfirmed ? "发送结果未确认：" : "发送失败：") + res.error());
                 }
             });

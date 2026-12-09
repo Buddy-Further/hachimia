@@ -35,6 +35,7 @@ import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
 
 import java.util.List;
+import java.util.function.LongSupplier;
 
 /** Account shortcuts anchored above the drawer footer, independently of the navigation accordion. */
 public final class DrawerAccountPopover {
@@ -53,6 +54,10 @@ public final class DrawerAccountPopover {
     }
 
     void show(View anchor, NativeTheme theme, List<Action> actions) {
+        show(anchor, theme, actions, 0L, null);
+    }
+
+    void show(View anchor, NativeTheme theme, List<Action> actions, long snapVersion, LongSupplier currentVersion) {
         if (active != null) { dismiss(); return; }
         if (!anchor.isShown() || !anchor.isAttachedToWindow() || actions.isEmpty()) return;
         View parent = anchor;
@@ -87,7 +92,11 @@ public final class DrawerAccountPopover {
                 p.setMargins(theme.dp(4), theme.dp(5), theme.dp(4), theme.dp(5));
                 rows.addView(separator, p);
             }
-            rows.addView(row(context, theme, action, () -> { dismiss(); action.open().run(); }),
+            rows.addView(row(context, theme, action, () -> {
+                    if (currentVersion != null && currentVersion.getAsLong() != snapVersion) { dismiss(); return; }
+                    dismiss();
+                    if (action.open() != null) action.open().run();
+                }),
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         ScrollView scroll = new ScrollView(context);
