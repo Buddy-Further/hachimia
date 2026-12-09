@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.IntConsumer;
 
 /**
@@ -119,8 +120,12 @@ final class ChatAdapterDiffHelper {
     }
 
     static final DiffUtil.ItemCallback<UiBlock> DIFF = new DiffUtil.ItemCallback<>() {
-        @Override public boolean areItemsTheSame(@NonNull UiBlock a, @NonNull UiBlock b) { return a.blockId().equals(b.blockId()); }
-        @Override public boolean areContentsTheSame(@NonNull UiBlock a, @NonNull UiBlock b) { return a.equals(b); }
+        @Override public boolean areItemsTheSame(@NonNull UiBlock a, @NonNull UiBlock b) {
+            if (a == b) return true;
+            if (a == null || b == null) return false;
+            return Objects.equals(a.blockId(), b.blockId());
+        }
+        @Override public boolean areContentsTheSame(@NonNull UiBlock a, @NonNull UiBlock b) { return Objects.equals(a, b); }
         @Override public Object getChangePayload(@NonNull UiBlock oldItem, @NonNull UiBlock newItem) { return PAYLOAD_UPDATE; }
     };
 
@@ -217,7 +222,8 @@ final class ChatAdapterDiffHelper {
     static int findBlockPosition(List<UiBlock> list, String blockId) {
         if (list == null || blockId == null || blockId.isEmpty()) return -1;
         for (int i = 0; i < list.size(); i++) {
-            if (blockId.equals(list.get(i).blockId())) return i;
+            UiBlock b = list.get(i);
+            if (b != null && blockId.equals(b.blockId())) return i;
         }
         return -1;
     }
@@ -225,8 +231,11 @@ final class ChatAdapterDiffHelper {
     static void dispatchSelectionDiff(
         List<UiBlock> cur, Map<String, int[]> prev, Map<String, int[]> next, IntConsumer notifySelChanged
     ) {
+        if (cur == null || prev == null || next == null || notifySelChanged == null) return;
         for (int i = 0; i < cur.size(); i++) {
-            String bid = cur.get(i).blockId();
+            UiBlock b = cur.get(i);
+            if (b == null) continue;
+            String bid = b.blockId();
             if (!sameRange(prev.get(bid), next.get(bid))) notifySelChanged.accept(i);
         }
     }

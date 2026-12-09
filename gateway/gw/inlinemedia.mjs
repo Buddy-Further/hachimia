@@ -11,9 +11,58 @@ export const MEDIA_MAX_FILES = 5;
 export const MEDIA_MAX_BYTES = 15 * 1024 * 1024;
 
 const MEDIA_EXT = /\.(?:pdf|mp3|wav|m4a|ogg|opus|flac|aac|amr|mp4|webm|mkv|mov|3gp)$/i;
-const REF = /@"(\/[^"<>`\r\n]+?\.(?:pdf|mp3|wav|m4a|ogg|opus|flac|aac|amr|mp4|webm|mkv|mov|3gp))"|@(\/[^\s"'<>`]+?\.(?:pdf|mp3|wav|m4a|ogg|opus|flac|aac|amr|mp4|webm|mkv|mov|3gp))(?=[\s"'<>`),.;，。；]|$)/gi;
+const TOKEN_DELIM = /[\s"'<>`),;，。；]/;
+
+/** 按 ComposerTextUtil.formatAtPath / 05-composer.js 口径先提取完整 @绝对路径词元，再校验扩展名，绝不截断多后缀文件名 */
+export function extractAtPaths(msg) {
+  const s = String(msg || "");
+  const out = [];
+  const n = s.length;
+  for (let i = 0; i < n; i++) {
+    if (s[i] !== "@") continue;
+    if (s[i + 1] === '"') {
+      let j = i + 2;
+      let buf = "";
+      let closed = false;
+      while (j < n) {
+        const ch = s[j];
+        if (ch === "\r" || ch === "\n") break;
+        if (ch === "\\") {
+          if (j + 1 >= n) break;
+          const nx = s[j + 1];
+          if (nx === "\\" || nx === '"') buf += nx;
+          else if (nx === "n") buf += "\n";
+          else if (nx === "r") buf += "\r";
+          else if (nx === "t") buf += "\t";
+          else buf += "\\" + nx;
+          j += 2;
+          continue;
+        }
+        if (ch === '"') { closed = true; j++; break; }
+        buf += ch;
+        j++;
+      }
+      if (closed && buf.startsWith("/")) out.push(buf);
+      i = j - 1;
+    } else if (s[i + 1] === "/") {
+      let j = i + 1;
+      while (j < n && !TOKEN_DELIM.test(s[j])) j++;
+      let tok = s.slice(i + 1, j);
+      if (tok.endsWith(".")) {
+        // 仅在末尾句号不是真实文件名时剥离句末标点（如 "看 @/a/b.pdf."），绝不把 .pdf.bak 截断成 .pdf
+        let literalExists = false;
+        try { literalExists = fs.existsSync(tok); } catch { /* 无法探测时按非存在处理 */ }
+        if (!literalExists) tok = tok.replace(/\.+$/, "");
+      }
+      if (tok.startsWith("/")) out.push(tok);
+      i = j - 1;
+    }
+  }
+  return out;
+}
 
 function checkMedia(p) {
+  if (!MEDIA_EXT.test(String(p || ""))) return null;
   const r = safeFilePath(p, { allowBrainRead: true });
   if (r.error || !r.file) return null;
   if (!MEDIA_EXT.test(r.file)) return null;
@@ -24,8 +73,7 @@ function checkMedia(p) {
 /** 提取消息中引用的有效媒体文件路径（去重、真实路径校验，最多 MEDIA_MAX_FILES 个） */
 export function mediaRefs(msg) {
   const out = [];
-  for (const m of String(msg || "").matchAll(REF)) {
-    const p = m[1] || m[2];
+  for (const p of extractAtPaths(msg)) {
     const r = checkMedia(p);
     if (!r || out.includes(r.file)) continue;
     out.push(r.file);

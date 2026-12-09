@@ -65,8 +65,8 @@ final class WorkspaceFilesPane extends LinearLayout {
     private final Actions actions;
 
     WorkspaceFilesPane(Context context, NativeTheme theme, Actions actions,
-                       Consumer<WorkspaceFileTree.Row> onRow,
-                       Consumer<WorkspaceFileTree.Row> onLongPress) {
+                       Consumer<WorkspaceFileListView.RowItem> onRow,
+                       Consumer<WorkspaceFileListView.RowItem> onLongPress) {
         super(context);
         this.theme = theme;
         this.actions = actions;

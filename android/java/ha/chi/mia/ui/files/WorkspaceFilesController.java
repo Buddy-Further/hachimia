@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -61,8 +62,9 @@ public final class WorkspaceFilesController {
     private final Set<String> pickedPaths = new LinkedHashSet<>();
     private WorkspaceFilesPane pane;
     private NativeTheme theme;
+    private final WorkspaceFileDialogs.DialogHolder dialogs = new WorkspaceFileDialogs.DialogHolder();
     private Future<?> directoryWork, documentWork;
-    private long directoryGen, documentGen;
+    private long directoryGen, documentGen, treeGen;
     private String currentFolder = "", workingDir = "", requestedFolder = "", directoryError = "";
     private String file = "", filterQuery = "", selectedPath = "";
     private boolean followWorkingDir = true, visible, destroyed, rootLoading, showingDiff, textCandidate, showHidden, multiMode;
@@ -160,7 +162,7 @@ public final class WorkspaceFilesController {
             else if (followWorkingDir && !requestedFolder.equals(workingDir)) navigate(workingDir, true);
             else { pane.showTree(currentFolder); renderTree(); }
         } else {
-            cancelFolderRequests(); rootLoading = false; tree.cancelLoads(); showTree();
+            dialogs.dismiss(); cancelFolderRequests(); rootLoading = false; tree.cancelLoads(); showTree();
         }
     }
 
@@ -201,6 +203,7 @@ public final class WorkspaceFilesController {
                 directoryError = "";
                 resetSelectionAndFilter();
                 tree.reset(data);
+                treeGen++;
                 renderTree();
                 return;
             }
@@ -221,18 +224,22 @@ public final class WorkspaceFilesController {
         if (!parent.equals(currentFolder)) navigate(parent, false);
     }
 
-    private void activateRow(WorkspaceFileTree.Row row) {
-        if (!visible || !file.isEmpty()) return;
+    /** 纯 JVM 可测行代次校验：拒绝异步 submitList 尚未落定前的旧目录行事件。 */
+    public static boolean isCurrentTreeRow(long itemTreeGen, long currentTreeGen, boolean rowStillPresent) {
+        return itemTreeGen == currentTreeGen && rowStillPresent;
+    }
+
+    private void activateRow(WorkspaceFileListView.RowItem item) {
+        if (destroyed || !visible || !file.isEmpty() || item == null) return;
+        WorkspaceFileTree.Row row = item.row();
+        if (row == null || !isCurrentTreeRow(item.treeGen(), treeGen, findRow(row.path()) != null)) return;
         if (multiMode) {
             if (!pickedPaths.remove(row.path())) pickedPaths.add(row.path());
             renderTree();
             return;
         }
         if (row.entry().directory()) { navigate(row.path(), false); return; }
-        if (selectedPath.equals(row.path())) {
-            openFileRow(row);
-            return;
-        }
+        if (selectedPath.equals(row.path())) { openFileRow(row); return; }
         selectedPath = row.path();
         renderTree();
     }
@@ -267,53 +274,51 @@ public final class WorkspaceFilesController {
     }
 
     private void confirmDeletePicked() {
-        if (pickedPaths.isEmpty()) return;
+        if (destroyed || pickedPaths.isEmpty()) return;
         List<String> targets = new ArrayList<>(pickedPaths);
-        WorkspaceFileDialogs.showBatchDeleteConfirm(context, theme, targets.size(), () ->
-            runMutation(() -> {
-                for (String p : targets) source.delete(p);
-                return null;
-            }, "已删除"));
+        dialogs.track(WorkspaceFileDialogs.showBatchDeleteConfirm(context, theme, targets.size(), () ->
+            runMutation(() -> { for (String p : targets) source.delete(p); return null; }, "已删除")));
     }
 
     private void promptRename(String path, String currentName) {
-        WorkspaceFileDialogs.showNamePrompt(context, theme, "重命名", currentName, next ->
-            runMutation(() -> { source.rename(path, next); return null; }, "已重命名"));
+        if (destroyed) return;
+        dialogs.track(WorkspaceFileDialogs.showNamePrompt(context, theme, "重命名", currentName, next ->
+            runMutation(() -> { source.rename(path, next); return null; }, "已重命名")));
     }
 
-    private void onLongPressRow(WorkspaceFileTree.Row row) {
-        if (!visible || !file.isEmpty()) return;
-        WorkspaceFileDialogs.showRowMenu(context, theme, row, new WorkspaceFileDialogs.RowMenuActions() {
+    private void onLongPressRow(WorkspaceFileListView.RowItem item) {
+        if (destroyed || !visible || !file.isEmpty() || item == null) return;
+        WorkspaceFileTree.Row row = item.row();
+        if (row == null || !isCurrentTreeRow(item.treeGen(), treeGen, findRow(row.path()) != null)) return;
+        dialogs.track(WorkspaceFileDialogs.showRowMenu(context, theme, row, new WorkspaceFileDialogs.RowMenuActions() {
             @Override public void openFolder(String path) { navigate(path, false); }
             @Override public void insertPath(String path) { hostActions.insertPath(path); }
             @Override public void openCodeEditor(String path) { hostActions.openCodeEditor(path); }
             @Override public void openTerminal(String dir) { hostActions.openTerminal(dir); }
             @Override public void rename(String path, String currentName) { promptRename(path, currentName); }
             @Override public void delete(String path, boolean dir) {
-                WorkspaceFileDialogs.showDeleteConfirm(context, theme, path, dir, () ->
-                    runMutation(() -> { source.delete(path); return null; }, "已删除"));
+                if (destroyed) return;
+                dialogs.track(WorkspaceFileDialogs.showDeleteConfirm(context, theme, path, dir, () ->
+                    runMutation(() -> { source.delete(path); return null; }, "已删除")));
             }
-        });
+        }));
     }
 
     private void promptCreate(boolean dir) {
+        if (destroyed) return;
         String base = folder();
         if (base == null || !base.startsWith("/")) return;
-        WorkspaceFileDialogs.showNamePrompt(context, theme, dir ? "新建文件夹" : "新建文件", "", name -> {
+        dialogs.track(WorkspaceFileDialogs.showNamePrompt(context, theme, dir ? "新建文件夹" : "新建文件", "", name -> {
             String target = "/".equals(base) ? ("/" + name) : (base + "/" + name);
-            runMutation(() -> {
-                if (dir) source.mkdir(target); else source.createFile(target);
-                return null;
-            }, dir ? "已创建文件夹" : "已创建文件");
-        });
+            runMutation(() -> { if (dir) source.mkdir(target); else source.createFile(target); return null; },
+                dir ? "已创建文件夹" : "已创建文件");
+        }));
     }
 
     private void runMutation(Callable<Void> action, String okMsg) {
+        if (destroyed) return;
         request(action, res -> {
-            if (!res.error().isEmpty()) {
-                Toast.makeText(context, res.error(), Toast.LENGTH_SHORT).show();
-                return;
-            }
+            if (!res.error().isEmpty()) { Toast.makeText(context, res.error(), Toast.LENGTH_SHORT).show(); return; }
             Toast.makeText(context, NativeTheme.t(okMsg), Toast.LENGTH_SHORT).show();
             reloadVisible();
         });
@@ -336,7 +341,8 @@ public final class WorkspaceFilesController {
             items.add(new WorkspaceFileListView.RowItem(r,
                 !multiMode && r.path().equals(selectedPath),
                 multiMode,
-                multiMode && pickedPaths.contains(r.path())));
+                multiMode && pickedPaths.contains(r.path()),
+                treeGen));
         }
         String status = rootLoading ? NativeTheme.t("加载中…")
             : !directoryError.isEmpty() ? NativeTheme.f("加载失败：{0}", directoryError)
@@ -356,12 +362,8 @@ public final class WorkspaceFilesController {
     }
 
     private void showTree() {
-        documentGen++;
-        cancel(documentWork);
-        documentWork = null;
-        file = "";
-        code = null;
-        diff = null;
+        documentGen++; cancel(documentWork); documentWork = null;
+        file = ""; code = null; diff = null;
         if (pane != null) pane.showTree(currentFolder);
     }
 
@@ -405,19 +407,22 @@ public final class WorkspaceFilesController {
     }
 
     private <T> Future<?> request(Callable<T> body, Consumer<Result<T>> receive) {
-        return io.submit(() -> {
-            Result<T> result;
-            try {
-                result = new Result<>(body.call(), "");
-            } catch (Exception e) {
-                if (Thread.currentThread().isInterrupted()) return;
-                String detail = e.getMessage();
-                if (detail == null || detail.trim().isEmpty()) detail = NativeTheme.t("读取失败");
-                result = new Result<>(null, detail.length() > 220 ? detail.substring(0, 220) + "…" : detail);
-            }
-            Result<T> done = result;
-            if (!Thread.currentThread().isInterrupted()) main.post(() -> { if (!destroyed) receive.accept(done); });
-        });
+        if (destroyed || io.isShutdown()) return null;
+        try {
+            return io.submit(() -> {
+                Result<T> result;
+                try {
+                    result = new Result<>(body.call(), "");
+                } catch (Exception e) {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    String detail = e.getMessage();
+                    if (detail == null || detail.trim().isEmpty()) detail = NativeTheme.t("读取失败");
+                    result = new Result<>(null, detail.length() > 220 ? detail.substring(0, 220) + "…" : detail);
+                }
+                Result<T> done = result;
+                if (!Thread.currentThread().isInterrupted()) main.post(() -> { if (!destroyed) receive.accept(done); });
+            });
+        } catch (RejectedExecutionException ignored) { return null; /* 销毁并发期间忽略迟到提交 */ }
     }
 
     private void cancel(Future<?> work) {
@@ -428,6 +433,7 @@ public final class WorkspaceFilesController {
 
     public void destroy() {
         destroyed = true;
+        dialogs.dismiss();
         cancelFolderRequests();
         showTree();
         io.shutdownNow();

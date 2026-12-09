@@ -185,6 +185,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
 
     void destroy() {
         destroyed = true;
+        drawerCtrl.dismissDialogs();
         settingsWrites.close();
         if (accountClient != null) accountClient.close();
         metaSync.destroy();
@@ -369,7 +370,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     @Override public void onQueueClear(List<String> queueIds) { io.execute(() -> { NativeActionClient.SimpleResult r = NativeActionClient.queueClear(act, queueIds); if (!r.ok()) ui.post(() -> toast("清空队列失败：" + r.message())); }); }
     @Override public void onInterruptedContinue(LiveStatusModels.InterruptedRun run) { onSendMessage("上一轮被系统中断了，请从断开的地方接着做完。", List.of(), "", "auto"); onInterruptedDismiss(run.id()); }
     @Override public void onInterruptedResend(LiveStatusModels.InterruptedRun run) { composer.setInputText(run.text(), true); onInterruptedDismiss(run.id()); }
-    @Override public void onInterruptedDismiss(String id) { io.execute(() -> NativeActionClient.dismissInterrupted(act, id)); }
+    @Override public void onInterruptedDismiss(String id) { if (!destroyed && !io.isShutdown()) io.execute(() -> NativeActionClient.dismissInterrupted(act, id)); }
     @Override public void onChangePermMode(String mode) { composerRouter.onChangePermMode(mode); }
     @Override public void onLoadModelsCatalog(String browseProvider, Consumer<ComposerModels.ModelsCatalog> onLoaded) { composerRouter.onLoadModelsCatalog(browseProvider, onLoaded); }
     @Override public void onSelectSessionModel(String provider, String model, String effort, boolean reset) { metaSync.onSelectSessionModel(provider, model, effort, reset); }
@@ -411,7 +412,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     }
 
     private void refreshAccountProviders() {
-        if (accountClient == null) return;
+        if (destroyed || io.isShutdown() || accountClient == null) return;
         long ticket = ++accountRead;
         io.execute(() -> {
             Providers loaded;

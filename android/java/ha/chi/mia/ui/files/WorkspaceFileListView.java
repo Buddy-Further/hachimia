@@ -28,13 +28,13 @@ import java.util.function.Consumer;
 
 /** 1:1 对齐主力 .fs-item 卡片式文件列表（144Hz RecyclerView + DiffUtil，支持单选高亮与多选复选框）。 */
 final class WorkspaceFileListView extends RecyclerView {
-    record RowItem(WorkspaceFileTree.Row row, boolean selected, boolean multiMode, boolean picked) {}
+    record RowItem(WorkspaceFileTree.Row row, boolean selected, boolean multiMode, boolean picked, long treeGen) {}
 
     private final Rows rows;
     private boolean pendingTop;
 
-    WorkspaceFileListView(Context context, NativeTheme theme, Consumer<WorkspaceFileTree.Row> onRow,
-                          Consumer<WorkspaceFileTree.Row> onLongPress) {
+    WorkspaceFileListView(Context context, NativeTheme theme, Consumer<RowItem> onRow,
+                          Consumer<RowItem> onLongPress) {
         super(context);
         rows = new Rows(theme, onRow, onLongPress);
         setLayoutManager(new LinearLayoutManager(context));
@@ -68,10 +68,10 @@ final class WorkspaceFileListView extends RecyclerView {
                 return a.equals(b);
             }
         };
-        private final Consumer<WorkspaceFileTree.Row> onRow, onLongPress;
+        private final Consumer<RowItem> onRow, onLongPress;
         NativeTheme theme;
 
-        Rows(NativeTheme theme, Consumer<WorkspaceFileTree.Row> onRow, Consumer<WorkspaceFileTree.Row> onLongPress) {
+        Rows(NativeTheme theme, Consumer<RowItem> onRow, Consumer<RowItem> onLongPress) {
             super(DIFF);
             this.theme = theme;
             this.onRow = onRow;
@@ -83,12 +83,12 @@ final class WorkspaceFileListView extends RecyclerView {
             NodeHolder holder = new NodeHolder(v);
             v.setOnClickListener(view -> {
                 int i = holder.getBindingAdapterPosition();
-                if (i != NO_POSITION) onRow.accept(getItem(i).row());
+                if (i != NO_POSITION) onRow.accept(getItem(i));
             });
             v.setOnLongClickListener(view -> {
                 int i = holder.getBindingAdapterPosition();
                 if (i == NO_POSITION) return false;
-                onLongPress.accept(getItem(i).row());
+                onLongPress.accept(getItem(i));
                 return true;
             });
             return holder;

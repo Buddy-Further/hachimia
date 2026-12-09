@@ -73,7 +73,18 @@ public final class DevBridgeClient {
         return null;
     }
 
-    private record Attempt(FetchResult result, boolean readTimeout) {}
+    private record Attempt(FetchResult result, boolean readTimeout, boolean uncertainOutcome) {}
+
+    /** 纯 JVM 可测只读 HTTP 方法判定：仅 GET/HEAD 允许断连/401/403 自动重发。 */
+    public static boolean isReadOnlyMethod(String method) {
+        return "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
+    }
+
+    /** 纯 JVM 可测自动重试策略：写操作（POST/DELETE 等）绝不自动重发。 */
+    public static boolean shouldAutoRetry(boolean bridgeOnly, String method, int statusCode, boolean readTimeout) {
+        return bridgeOnly && isReadOnlyMethod(method) && !readTimeout
+            && (statusCode == 0 || statusCode == 401 || statusCode == 403);
+    }
 
     public static FetchResult getJsonWithAutoRefresh(Context ctx, String path) {
         return getJsonWithAutoRefresh(ctx, path, 8000);
@@ -105,18 +116,26 @@ public final class DevBridgeClient {
         String contentType,
         int readTimeoutMs
     ) {
-        if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasGatewayCredentials()) {
-            String err = refreshAndProve(ctx);
-            if (err != null) return new FetchResult(false, 0, "", endpoint(), err);
+        boolean readOnly = isReadOnlyMethod(method);
+        if (NativeHostBridge.bridgeOnly()) {
+            if (!NativeHostBridge.hasGatewayCredentials()
+                    || (!readOnly && !NativeHostBridge.proveGateway(true))) {
+                String err = refreshAndProve(ctx);
+                if (err != null) return new FetchResult(false, 0, "", endpoint(), err);
+            }
         }
         Attempt firstAttempt = doRequest(method, path, body, contentType, readTimeoutMs);
         FetchResult first = firstAttempt.result();
         if (first.ok()) return first;
-        // 读超时说明网关可达只是子命令较慢，不重复刷桥接凭据再盲等一轮超时
-        boolean shouldRetry = NativeHostBridge.bridgeOnly()
-            && !firstAttempt.readTimeout()
-            && (first.statusCode() == 0 || first.statusCode() == 401 || first.statusCode() == 403);
-        if (!shouldRetry) return first;
+        // 读超时说明网关可达只是子命令较慢，不重复刷桥接凭据再盲等一轮超时；写请求绝不自动重发
+        boolean shouldRetry = shouldAutoRetry(NativeHostBridge.bridgeOnly(), method, first.statusCode(), firstAttempt.readTimeout())
+            && !firstAttempt.readTimeout();
+        if (!shouldRetry) {
+            if (!readOnly && firstAttempt.uncertainOutcome()) {
+                return new FetchResult(false, 0, "", endpoint(), "请求可能已执行但读取回执失败，请刷新确认");
+            }
+            return first;
+        }
 
         Log.i(TAG, "网关凭据失效或重启（code=" + first.statusCode() + "），自动重刷 DevBridge 凭据");
         String refreshErr = refreshAndProve(ctx);
@@ -143,6 +162,7 @@ public final class DevBridgeClient {
 
     private static Attempt doRequest(String method, String path, byte[] body, String contentType, int readTimeoutMs) {
         HttpURLConnection conn = null;
+        boolean dispatched = false;
         try {
             conn = NativeHostBridge.openGateway(method, path, body);
             conn.setConnectTimeout(3000);
@@ -154,21 +174,23 @@ public final class DevBridgeClient {
                 }
                 conn.setFixedLengthStreamingMode(body.length);
                 try (OutputStream out = conn.getOutputStream()) {
+                    dispatched = true;
                     out.write(body);
                 }
             }
+            dispatched = true;
             int code = conn.getResponseCode();
             InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
             String resp = readUtf8(stream);
             if (code >= 200 && code < 300) {
-                return new Attempt(new FetchResult(true, code, resp, endpoint(), null), false);
+                return new Attempt(new FetchResult(true, code, resp, endpoint(), null), false, false);
             }
             String errMsg = extractErrorMessage(resp, code);
-            return new Attempt(new FetchResult(false, code, resp, endpoint(), errMsg), false);
+            return new Attempt(new FetchResult(false, code, resp, endpoint(), errMsg), false, false);
         } catch (SocketTimeoutException e) {
-            return new Attempt(new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关超时" : e.getMessage()), true);
+            return new Attempt(new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关超时" : e.getMessage()), true, false);
         } catch (IOException e) {
-            return new Attempt(new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关失败" : e.getMessage()), false);
+            return new Attempt(new FetchResult(false, 0, "", endpoint(), e.getMessage() == null ? "连接网关失败" : e.getMessage()), false, dispatched);
         } finally {
             if (conn != null) conn.disconnect();
         }

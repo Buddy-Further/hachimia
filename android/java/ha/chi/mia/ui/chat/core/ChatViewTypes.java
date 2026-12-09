@@ -24,6 +24,7 @@ import ha.chi.mia.ui.model.UserImageGridBlock;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.IntConsumer;
 
 /**
@@ -211,11 +212,15 @@ public final class ChatViewTypes {
         if (cur instanceof ImageBlock img && "user".equals(img.role()) && !img.msgId().isEmpty()) {
             String msgId = img.msgId();
             int imgCount = 1;
-            for (int k = position - 1; k >= 0 && msgId.equals(list.get(k).msgId()); k--) {
-                if (list.get(k) instanceof ImageBlock pi && "user".equals(pi.role())) imgCount++;
+            for (int k = position - 1; k >= 0; k--) {
+                UiBlock prev = list.get(k);
+                if (prev == null || !msgId.equals(prev.msgId())) break;
+                if (prev instanceof ImageBlock pi && "user".equals(pi.role())) imgCount++;
             }
-            for (int k = position + 1; k < list.size() && msgId.equals(list.get(k).msgId()); k++) {
-                if (list.get(k) instanceof ImageBlock ni && "user".equals(ni.role())) imgCount++;
+            for (int k = position + 1; k < list.size(); k++) {
+                UiBlock next = list.get(k);
+                if (next == null || !msgId.equals(next.msgId())) break;
+                if (next instanceof ImageBlock ni && "user".equals(ni.role())) imgCount++;
             }
             return imgCount >= 4
                 ? BlockBindContext.GROUP_COMPACT_USER_IMAGES
@@ -283,14 +288,14 @@ public final class ChatViewTypes {
         }
 
         int prefix = 0;
-        while (prefix < oldSize && prefix < newSize && prevList.get(prefix).equals(cur.get(prefix))) {
+        while (prefix < oldSize && prefix < newSize && Objects.equals(prevList.get(prefix), cur.get(prefix))) {
             prefix++;
         }
         if (prefix == oldSize && prefix == newSize) return;
 
         int oldTail = oldSize - 1;
         int newTail = newSize - 1;
-        while (oldTail >= prefix && newTail >= prefix && prevList.get(oldTail).equals(cur.get(newTail))) {
+        while (oldTail >= prefix && newTail >= prefix && Objects.equals(prevList.get(oldTail), cur.get(newTail))) {
             oldTail--;
             newTail--;
         }
@@ -307,7 +312,8 @@ public final class ChatViewTypes {
             if (bid.isEmpty()) continue;
             int oldIdx = -1;
             for (int j = oldStart; j <= oldEnd; j++) {
-                if (bid.equals(prevList.get(j).blockId())) {
+                UiBlock prevBlock = prevList.get(j);
+                if (prevBlock != null && bid.equals(prevBlock.blockId())) {
                     oldIdx = j;
                     break;
                 }

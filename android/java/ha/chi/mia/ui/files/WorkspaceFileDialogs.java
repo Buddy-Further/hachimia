@@ -44,10 +44,27 @@ final class WorkspaceFileDialogs {
         void openArchives();
     }
 
+    /** 托管当前打开的文件对话框句柄，供控制器隐藏或销毁时统一关闭防泄漏与迟到回调。 */
+    static final class DialogHolder {
+        private AlertDialog active;
+
+        void track(AlertDialog dlg) {
+            dismiss();
+            active = dlg;
+            if (dlg != null) dlg.setOnDismissListener(d -> { if (active == dlg) active = null; });
+        }
+
+        void dismiss() {
+            if (active == null) return;
+            try { active.dismiss(); } catch (Exception ignored) { /* 窗口已摘除时忽略关闭异常 */ }
+            active = null;
+        }
+    }
+
     private WorkspaceFileDialogs() {}
 
-    static void showRowMenu(Context ctx, NativeTheme theme, WorkspaceFileTree.Row row, RowMenuActions actions) {
-        if (ctx == null || row == null) return;
+    static AlertDialog showRowMenu(Context ctx, NativeTheme theme, WorkspaceFileTree.Row row, RowMenuActions actions) {
+        if (ctx == null || row == null) return null;
         boolean dir = row.entry().directory();
         String path = row.path();
         String name = row.entry().name();
@@ -79,9 +96,10 @@ final class WorkspaceFileDialogs {
             .setNegativeButton(NativeTheme.t("取消"), null)
             .create();
         ThemeDialogHelper.showZeroAnim(dlg);
+        return dlg;
     }
 
-    static void showNamePrompt(Context ctx, NativeTheme theme, String title, String initial, Consumer<String> onConfirm) {
+    static AlertDialog showNamePrompt(Context ctx, NativeTheme theme, String title, String initial, Consumer<String> onConfirm) {
         EditText input = new EditText(ctx);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -111,9 +129,10 @@ final class WorkspaceFileDialogs {
             })
             .create();
         ThemeDialogHelper.showZeroAnim(dlg);
+        return dlg;
     }
 
-    static void showDeleteConfirm(Context ctx, NativeTheme theme, String path, boolean dir, Runnable onConfirm) {
+    static AlertDialog showDeleteConfirm(Context ctx, NativeTheme theme, String path, boolean dir, Runnable onConfirm) {
         String name = WorkspaceFiles.name(path);
         String msg = dir
             ? NativeTheme.f("将永久删除文件夹「{0}」及其全部内容，无法恢复。", name)
@@ -125,9 +144,10 @@ final class WorkspaceFileDialogs {
             .setPositiveButton(NativeTheme.t("删除"), (d, w) -> onConfirm.run())
             .create();
         ThemeDialogHelper.showZeroAnim(dlg);
+        return dlg;
     }
 
-    static void showBatchDeleteConfirm(Context ctx, NativeTheme theme, int count, Runnable onConfirm) {
+    static AlertDialog showBatchDeleteConfirm(Context ctx, NativeTheme theme, int count, Runnable onConfirm) {
         AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
             .setTitle(NativeTheme.t("确认删除"))
             .setMessage(NativeTheme.f("将永久删除选中的 {0} 项，无法恢复。", count))
@@ -135,6 +155,7 @@ final class WorkspaceFileDialogs {
             .setPositiveButton(NativeTheme.t("删除"), (d, w) -> onConfirm.run())
             .create();
         ThemeDialogHelper.showZeroAnim(dlg);
+        return dlg;
     }
 
     static PopupWindow showToolsMenu(

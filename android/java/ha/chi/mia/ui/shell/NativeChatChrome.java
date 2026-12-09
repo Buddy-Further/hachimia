@@ -39,6 +39,7 @@ public final class NativeChatChrome {
         Collections.synchronizedMap(new WeakHashMap<>());
 
     private final Activity act;
+    private final View root;
     private NativeTheme theme;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
@@ -79,6 +80,7 @@ public final class NativeChatChrome {
         Runnable onRetry, Runnable onJumpBottom, Runnable onCopySelection, Runnable onClearSelection
     ) {
         this.act = act;
+        this.root = root;
         this.theme = theme;
         BY_ROOT.put(root, this);
 
@@ -369,6 +371,7 @@ public final class NativeChatChrome {
     void resetBannerDebounce() { banner.reset(); lastChromeState = null; }
     void destroy() {
         destroyed = true;
+        BY_ROOT.remove(root, this);
         SpinRingDrawable.setOverlayPaused(false);
         LivenessDotsView.setOverlayPaused(false);
         UiMotion.setPulseRunning(subDot, false);

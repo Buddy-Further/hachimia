@@ -12,7 +12,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -224,13 +226,26 @@ public final class UserFontStore {
             if (target == null) return null;
             File dir = target.getParentFile();
             if (dir != null && !dir.exists()) dir.mkdirs();
-            File tmp = new File(dir, id + ".sfnt.tmp");
-            try (FileOutputStream out = new FileOutputStream(tmp)) { out.write(sfnt); }
-            if (target.exists()) target.delete();
-            return tmp.renameTo(target) ? target : null;
+            File tmp = new File(dir, id + "." + System.nanoTime() + ".sfnt.tmp");
+            try {
+                try (FileOutputStream out = new FileOutputStream(tmp)) { out.write(sfnt); }
+                return replaceFileAtomically(tmp, target);
+            } finally {
+                if (tmp.exists()) tmp.delete();
+            }
         } catch (IOException ignored) {
             return file;
         }
+    }
+
+    /** 原子替换目标文件：绝不先删原件再改名，失败时保留原文件完整。 */
+    public static File replaceFileAtomically(File tmp, File target) throws IOException {
+        try {
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException ignored) {
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+        return target;
     }
 
     private static Typeface buildChain(Context ctx, File file, boolean serifFallback, boolean bold) {

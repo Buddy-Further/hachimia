@@ -81,8 +81,10 @@ public final class UserImageGridHelper {
         }
 
         for (int r = 0; r < rowPool.size(); r++) {
+            rowPool.get(r).removeAllViews();
+        }
+        for (int r = 0; r < rowPool.size(); r++) {
             LinearLayout row = rowPool.get(r);
-            row.removeAllViews();
             if (r >= rowCount) {
                 row.setVisibility(View.GONE);
                 continue;
@@ -98,6 +100,7 @@ public final class UserImageGridHelper {
             int end = Math.min(imageCount, start + cols);
             for (int idx = start; idx < end; idx++) {
                 ImageBlockView tile = tilePool.get(idx);
+                if (tile.getParent() instanceof ViewGroup oldParent) oldParent.removeView(tile);
                 tile.setUserThumbOptions(true, compact);
                 LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(thumbPx, thumbPx);
                 int startM = (idx > start) ? gapPx : 0;

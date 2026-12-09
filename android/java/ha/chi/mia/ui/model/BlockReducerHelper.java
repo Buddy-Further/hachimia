@@ -55,7 +55,7 @@ public final class BlockReducerHelper {
                     replaceSpan(buf, first + from, del, incoming);
                     nextFirst = first; nextCount = count - del + incoming.size();
                 }
-                cachedMsgId = pb.msgId(); cachedFirst = nextFirst; cachedCount = nextCount; mutated = true;
+                cachedMsgId = pb.msgId(); cachedFirst = nextCount > 0 ? nextFirst : -1; cachedCount = nextCount; mutated = true;
             } else if (ev instanceof NativeStreamEvent.ResetMsg rm) {
                 if (rm.schemaEpoch() < epoch) continue;
                 List<UiBlock> cur = buf != null ? buf : doc.blocks();
@@ -72,7 +72,7 @@ public final class BlockReducerHelper {
                 List<UiBlock> rep = BlockReducer.correlateList(rm.blocks(), results);
                 if (first < 0) { cachedFirst = buf.size(); buf.addAll(rep); }
                 else { replaceSpan(buf, first, count, rep); cachedFirst = first; }
-                cachedMsgId = rm.msgId(); cachedCount = rep.size(); mutated = true;
+                cachedMsgId = rm.msgId(); cachedCount = rep.size(); if (cachedCount == 0) cachedFirst = -1; mutated = true;
             } else if (ev instanceof NativeStreamEvent.UpdateBlock ub) {
                 if (ub.schemaEpoch() < epoch) continue;
                 List<UiBlock> cur = buf != null ? buf : doc.blocks();
