@@ -125,11 +125,42 @@ function schema(value, depth = 0) {
   return out;
 }
 
-function media(part) {
+const SAFE_MIME_RE = /^[a-z0-9][a-z0-9.+_-]{0,63}\/[a-z0-9][a-z0-9.+_-]{0,63}$/;
+
+function formatMediaSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function cleanBase64(data, { allowUrlSafe = false, allowEmpty = false } = {}) {
+  if (typeof data !== "string") return null;
+  const s = data.replace(/[\r\n\t ]+/g, "");
+  if (!s) return allowEmpty ? "" : null;
+  const re = allowUrlSafe ? /^(?:[A-Za-z0-9+/_-]+={0,2})$/ : /^(?:[A-Za-z0-9+/]+={0,2})$/;
+  if (s.length % 4 === 1 || !re.test(s) || (s.includes("=") && s.length % 4 !== 0)) return null;
+  return s;
+}
+
+function media(part, { allowImage = true } = {}) {
   const inline = field(part, "inlineData", "inline_data");
-  need(inline && /^image\/(png|jpeg|webp|gif)$/.test(field(inline, "mimeType", "mime_type") || "") &&
-    typeof inline.data === "string" && /^(?:[A-Za-z0-9+/]+={0,2})$/.test(inline.data), "Only inline PNG, JPEG, WebP or GIF images are supported.");
-  return { type: "image_url", image_url: { url: `data:${field(inline, "mimeType", "mime_type")};base64,${inline.data}` } };
+  const rawMime = inline ? field(inline, "mimeType", "mime_type") : null;
+  const baseMime = typeof rawMime === "string" ? rawMime.split(";")[0].trim().toLowerCase() : "";
+  need(object(inline) && baseMime.length > 0 && typeof inline.data === "string", "Invalid inline media part.");
+  if (allowImage && /^image\/(png|jpeg|webp|gif)$/.test(baseMime)) {
+    const b64 = cleanBase64(inline.data);
+    need(b64 !== null, "Invalid inline media part.");
+    return { type: "image_url", image_url: { url: `data:${baseMime};base64,${b64}` } };
+  }
+  const b64 = cleanBase64(inline.data, { allowUrlSafe: true, allowEmpty: true });
+  need(b64 !== null, "Invalid inline media part.");
+  const pad = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+  const bytes = b64.length ? Math.max(0, Math.floor((b64.length * 3) / 4) - pad) : 0;
+  const safeMime = SAFE_MIME_RE.test(baseMime) ? baseMime : "application/octet-stream";
+  return {
+    type: "text",
+    text: `[Inline media omitted (${safeMime}, ~${formatMediaSize(bytes)}): OpenAI Chat Completions only supports PNG/JPEG/WebP/GIF images; inspect the local file path if needed.]`,
+  };
 }
 
 function packParts(parts) {
@@ -187,15 +218,15 @@ function toMessages(request) {
           if (typeof part.text === "string") {
             if (part.text) toolExtraParts.push({ type: "text", text: part.text });
           } else {
-            toolExtraParts.push(media(part));
+            toolExtraParts.push(media(part, { allowImage: true }));
           }
         }
       } else if (p.thought === true) {
         // 历史思考内容不是用户正文
       } else if (typeof p.text === "string") {
         if (p.text) parts.push({ type: "text", text: p.text });
-      } else if (field(p, "inlineData", "inline_data") != null && role !== "model") {
-        parts.push(media(p));
+      } else if (field(p, "inlineData", "inline_data") != null) {
+        parts.push(media(p, { allowImage: role !== "model" }));
       } else {
         need(false, "Unsupported Gemini content part.");
       }
