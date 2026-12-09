@@ -126,13 +126,25 @@
       if (!d.instrErr && draft) { ta.value = (d.instr ? d.instr.replace(/\n+$/, "") + "\n\n" : "") + draft; syncSave(); }
     }
   }
-  function leaveProjectDetail() {
+  let pendingUiReload = false;
+  function isProjectInstrDirty() {
     const box = $("tab-projects");
-    // 指令改过还没保存：先问一句，别点返回或系统返回键就静默丢掉（195-K.7 / P2-32）
     const ta0 = box && box.querySelector(".pj-instr");
-    if (ta0 && !ta0.readOnly && ta0.value !== ((PJ.detail && PJ.detail.instr) || "") &&
+    return !!(ta0 && !ta0.readOnly && ta0.value !== ((PJ.detail && PJ.detail.instr) || ""));
+  }
+  function flushPendingUiReload() {
+    if (!pendingUiReload || isProjectInstrDirty()) return false;
+    pendingUiReload = false;
+    setStatus(t("界面已更新，正在刷新…"), "warn");
+    location.reload();
+    return true;
+  }
+  function leaveProjectDetail() {
+    // 指令改过还没保存：先问一句，别点返回或系统返回键就静默丢掉（195-K.7 / P2-32）
+    if (isProjectInstrDirty() &&
         !confirm(t("项目指令还没保存，返回会丢掉这次修改。确定返回？"))) return false;
     PJ.cur = null; PJ.detail = null; renderProjects();
+    flushPendingUiReload();
     return true;
   }
   $("tab-projects").addEventListener("click", async (e) => {
@@ -157,7 +169,7 @@
       // 项目摘要里只有名字和是不是目录，没有类型：走 openPath 先问一次 stat（APK 直接安装，其余进查看器；#145-1）
       return openPath(full);
     }
-    if (a === "instr-undo") { box.querySelector(".pj-instr").value = PJ.detail.instr || ""; box.querySelector(".pj-save").classList.add("hidden"); return; }
+    if (a === "instr-undo") { box.querySelector(".pj-instr").value = PJ.detail.instr || ""; box.querySelector(".pj-save").classList.add("hidden"); flushPendingUiReload(); return; }
     if (a === "instr-save") {
       const btn = e.target.closest("[data-a]");
       const ta = box.querySelector(".pj-instr");
@@ -170,6 +182,7 @@
           PJ.detail.instr = text;
           if (ta.isConnected && ta.value === text) box.querySelector(".pj-save")?.classList.add("hidden");
         }
+        if (flushPendingUiReload()) return;
         toast(t("已保存"));
       }
       catch (err) { toast(err.message, true); }
@@ -831,7 +844,18 @@
     const visit = pageVisit;
     schedPoll = setTimeout(async () => {
       if (!pageVisible("sched", visit)) return;
-      try { await loadSched(); } catch {}
+      try {
+        await loadSched();
+        // 任务详情页开着时同步刷新单任务详情与运行记录（B8-11）
+        if (pageVisible("sched", visit) && SC.cur && SC.detail && SC.detail.task && SC.detail.task.id === SC.cur) {
+          const id = SC.cur, seq = SC.openSeq;
+          const data = await api("/api/sched/" + encodeURIComponent(id));
+          if (pageVisible("sched", visit) && SC.cur === id && SC.openSeq === seq) {
+            SC.detail = data;
+            renderTask($("tab-sched"));
+          }
+        }
+      } catch {}
       if (pageVisible("sched", visit)) schedPollSet(true);
     }, 5000);
   }
@@ -867,7 +891,7 @@
     if (!name || !pageVisible(name)) return;
     if (typeof ensurePageMount === "function") ensurePageMount(name);
     if (name === "usage") { loadUsage(); loadEnergy(); loadQuota(); loadAcctCard(false); }
-    if (name === "ext") { loadModules(); loadComponents(60); }
+    if (name === "ext") loadExt();
     if (name === "sched") { renderSched(); loadSched(); schedPollSet(true); }
     if (name === "projects") renderProjects();
     if (name === "sessions") { renderSessions(); loadSessions(); if (sess.mode === "trash") loadTrash(); }

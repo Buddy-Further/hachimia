@@ -254,20 +254,30 @@
       const wantKey = usDash.quotaGroup && groups.some((g) => g.key === usDash.quotaGroup) ? usDash.quotaGroup : defKey;
       selGroup = groups.find((g) => g.key === wantKey) || groups[0];
     }
-    const q = (selGroup && (selGroup.sevenDay || selGroup.fiveHour)) || usDash.quota, kpi = [];
+    const isWeekly = !!(selGroup ? selGroup.sevenDay : usDash.quota);
+    const q = (selGroup && (selGroup.sevenDay || selGroup.fiveHour)) || usDash.quota || (!selGroup && l && l.fiveHour) || null, kpi = [];
     const q5 = (selGroup && selGroup.fiveHour) || (!selGroup && l && l.fiveHour) || null;
     if (q) {
       // 网关给的已经是百分数，超额度时会大于 100：数字如实显示，只把条子画满（197-5.7）
       const pct = Math.round(Math.max(0, +q.used || 0)), barPct = Math.min(100, pct);
       const left = q.resetsAt ? q.resetsAt * 1000 - Date.now() : 0, gone = 1 - Math.max(0, Math.min(1, left / (7 * 86400e3)));
-      // 重置时间已经过了、额度还没刷新：别拿旧数算「够用」，说清楚等下一轮（195-O.6）
-      const hasWeekly = !selGroup || !!selGroup.sevenDay;
-      const pace = !q.resetsAt || !hasWeekly ? "" : left <= 0 ? t("已过重置时间，下一轮对话后刷新") : pct <= gone * 100 + 5 ? t("按现在的速度够用") : t("照这个速度会提前用完");
+      // 重置时间已经过了、额度还没刷新：别拿旧数算「够用」，说清楚等下一轮（195-O.6）；仅 5 小时窗口时不套用 7 天速率预测（B6-26/B8-22）
+      const pace = !q.resetsAt || !isWeekly ? "" : left <= 0 ? t("已过重置时间，下一轮对话后刷新") : pct <= gone * 100 + 5 ? t("按现在的速度够用") : t("照这个速度会提前用完");
       const at = q.resetsAt ? new Date(q.resetsAt * 1000) : null;
-      const reset = at ? t("{time} 重置", { time: at.toLocaleDateString(I18N.lang, { weekday: "short" }) + " " + at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : "";
-      const title = groups.length > 1 && selGroup
-        ? t("本周已用 · {group}", { group: selGroup.shortName || selGroup.name || selGroup.key })
-        : t("本周已用 · 官方账户");
+      const reset = at ? t("{time} 重置", {
+        time: isWeekly
+          ? at.toLocaleDateString(I18N.lang, { weekday: "short" }) + " " + at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : (at.toDateString() === now.toDateString()
+            ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            : at.toLocaleDateString([], { month: "numeric", day: "numeric" }) + " " + at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })),
+      }) : "";
+      const title = isWeekly
+        ? (groups.length > 1 && selGroup
+          ? t("本周已用 · {group}", { group: selGroup.shortName || selGroup.name || selGroup.key })
+          : t("本周已用 · 官方账户"))
+        : (groups.length > 1 && selGroup
+          ? t("5 小时已用 · {group}", { group: selGroup.shortName || selGroup.name || selGroup.key })
+          : t("5 小时已用 · 官方账户"));
       const segHtml = groups.length > 1
         ? `<span class="seg us-qseg">${groups.map((g) => `<button type="button" data-qg="${esc(g.key)}"${g === selGroup ? ' class="on"' : ""}>${esc(g.shortName || g.name || g.key)}</button>`).join("")}</span>`
         : "";
@@ -278,7 +288,7 @@
           ? q5At.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
           : q5At.toLocaleDateString([], { month: "numeric", day: "numeric" }) + " " + q5At.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       }) : "";
-      const q5Line = q5 ? [t("5 小时已用") + " " + q5Pct + "%", q5Reset].filter(Boolean).join(" · ") : "";
+      const q5Line = (q5 && q5 !== q) ? [t("5 小时已用") + " " + q5Pct + "%", q5Reset].filter(Boolean).join(" · ") : "";
       const staleHtml = l && l.stale
         ? `<span class="tiny warn quota-stale">${esc(t("订阅额度同步失败，当前显示旧缓存（可能受地区或资格限制）"))}</span>`
         : "";
@@ -297,7 +307,9 @@
     $("us-kpis").innerHTML = kpi.join("");
     $("us-csv").disabled = !us.raw;
     const rt = $("us-retry"); if (rt) rt.onclick = () => { rt.disabled = true; loadUsage(); };
-    setPageSub("usage", q ? t("本周已用 {p}%", { p: Math.round(q.used) }) : !us.raw && us.err ? t("读取失败") : t("今天 {n} tokens", { n: usTok(today.i + today.o) }));
+    setPageSub("usage", q
+      ? (isWeekly ? t("本周已用 {p}%", { p: Math.round(q.used) }) : t("5 小时已用 {p}%", { p: Math.round(q.used) }))
+      : !us.raw && us.err ? t("读取失败") : t("今天 {n} tokens", { n: usTok(today.i + today.o) }));
     // 每天用量：最近 14 天，单序列（不要图例），今天那根用强调色
     const days = Array.from({ length: 14 }, (_, i) => { const d = usAddDays(d0, i - 13), x = us.days.get(usDayKey(d)); return { d, v: x ? x.i + x.o : 0, t: x ? x.t : 0 }; });
     const box = $("us-daily");

@@ -260,9 +260,12 @@
       if (!r.ok) { bEl.disabled = false; cEl.disabled = false; nEl.textContent = r.message || t("提交失败"); }
     };
   }
+  let loginStartSeq = 0;
   async function startLogin(p, method) {
     const mine = $("login-state"), live = () => mine && mine.isConnected && state.provView === p.id;   // 同 renderLoginCard（审查 #52 D-06）
     if (!live()) return;
+    const myStart = ++loginStartSeq, startVisit = typeof setVisit === "number" ? setVisit : 0;
+    const stillActive = () => myStart === loginStartSeq && live() && (typeof setVisible !== "function" || setVisible("provider", startVisit));
     mine.className = "prov-state";
     mine.textContent = t("正在启动登录…");
     state.loginMethod = method;   // 重进卡片时 paintLoginFlow 要用（终端的入口按它区分 personal/enterprise）
@@ -270,21 +273,23 @@
     try { r = await post("/api/login/start", { method }); }
     catch (e) {
       toast(e.message, true);
-      if (live()) { mine.className = "prov-state err"; mine.textContent = "✗ " + (e.message || t("启动失败")); paintLoginFlow("", method); }
+      if (stillActive()) { mine.className = "prov-state err"; mine.textContent = "✗ " + (e.message || t("启动失败")); paintLoginFlow("", method); }
       return;
     }
+    if (!stillActive()) return;   // 离开接口设置页或取消后不再误弹外部浏览器并启动轮询（B8-09）
     if (!r.ok) {
       // 起不来 / 拿不到地址：给原因，也给终端登录入口，别让用户只剩重试（0.6.9 审计 195-G.4）
-      if (live()) { mine.className = "prov-state err"; mine.textContent = "✗ " + (r.message || t("启动失败")); paintLoginFlow("", method); }
+      mine.className = "prov-state err"; mine.textContent = "✗ " + (r.message || t("启动失败")); paintLoginFlow("", method);
       return;
     }
     // 20 秒没拿到地址时后端回 pending（不是失败）：界面继续轮询，晚到的地址补开（0.6.9 审计 195-G.4）
     if (r.url) { loginUrlOpened = r.url; openExternal(r.url); }
-    if (live()) paintLoginFlow(r.url || "", method);
+    paintLoginFlow(r.url || "", method);
     watchLogin(p, method);
   }
   let loginWatchGen = 0;
   function stopLoginWatch() {
+    loginStartSeq++;
     loginWatchGen++;
     clearTimeout(state.loginTimer);
     state.loginTimer = null;
@@ -518,11 +523,11 @@ Context window: 1m</pre>
   }
   let testProvSeq = 0;
   async function testAndShow(id) {
-    const el = $("pc-result"); if (!el) return;
+    const el = $("pc-result"); if (!el || state.provView !== id) return;
     const my = ++testProvSeq;
     el.className = "prov-state"; el.textContent = t("测试中…");
     const r = await post("/api/providers/test", { id }).catch((e) => ({ ok: false, message: e.message }));
-    if (my !== testProvSeq || !el.isConnected) return;
+    if (my !== testProvSeq || !el.isConnected || state.provView !== id) return;
     el.className = "prov-state " + (r.ok ? "ok" : "err");
     el.textContent = (r.ok ? "✓ " : "✗ ") + r.message;
   }
@@ -534,7 +539,7 @@ Context window: 1m</pre>
     if (id === state.providerActive) await loadModels(true);
     await refreshStatus();
     refreshSessModel();   // 默认型号可能改了：跟随默认（或钉在这家默认型号上）的会话标签跟着重画（#81）
-    if (thenTest) {
+    if (thenTest && state.provView === id) {
       const p = state.providers.find((x) => x.id === id);
       if (p && (p.hasKey || forceTest)) await testAndShow(id);
     }

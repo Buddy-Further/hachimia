@@ -201,22 +201,30 @@
       if (!ok()) return;
       clearStatusRetry();
       if (uiTag != null && s.uiTag && s.uiTag !== uiTag) {
-        // v3 起生成不归页面管，随时刷新都安全
-        setStatus(t("界面已更新，正在刷新…"), "warn");
-        location.reload();
-        return;
+        if (typeof isProjectInstrDirty === "function" && isProjectInstrDirty()) {
+          // 有未保存的项目指令编辑：延后到保存/撤销/离开后刷新，不丢草稿（B8-02）
+          pendingUiReload = true;
+          uiTag = s.uiTag;
+          if (typeof toast === "function") toast(t("界面已更新，保存或离开项目指令后将自动刷新"));
+        } else {
+          // v3 起生成不归页面管，随时刷新都安全
+          setStatus(t("界面已更新，正在刷新…"), "warn");
+          location.reload();
+          return;
+        }
       }
       if (s.uiTag) uiTag = s.uiTag;
       if (s.product && document.title !== s.product) document.title = s.product;
+      // 先写入最新的 serverStatus 再算 effPid，避免 curProv() 读到旧全局 provider（B8-03）
+      state.serverStatus = s;
       // 接口换了（或第一次拿到状态）：顶栏的额度 / 余额跟着当前会话实际生效的那家换
       const effPid = (typeof curProv === "function" ? curProv() : "") || s.provider;
       const effPb = effPid !== s.provider && typeof provOf === "function" ? provOf(effPid) : null;
       const effLogin = effPb ? effPb.keyMode === "login" : s.keyMode === "login";
       if (!QB.cur || QB.cur.id !== effPid || QB.cur.login !== effLogin) {
         if ((QB.cur ? QB.cur.id : qbLast && qbLast.id) !== effPid) qbPaint({ text: "", lvl: 0 });   // 先画的是别家的：撤掉，等新的
-        state.serverStatus = s; (curPage === "usage" ? loadAcctCard(false) : qbLoad(false)).catch(() => { /* 状态同步后的额度预拉取失败由后续重试覆盖 */ });
+        (curPage === "usage" ? loadAcctCard(false) : qbLoad(false)).catch(() => { /* 状态同步后的额度预拉取失败由后续重试覆盖 */ });
       }
-      state.serverStatus = s;
       state.safeMode = !!s.safeMode;      // 权限下拉按它算实际生效的那档（0.6.9 审计 P1-12 前端半）
       paintAcct(s);
       paintSafeMode(s.safeMode);

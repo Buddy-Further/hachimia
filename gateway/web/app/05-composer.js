@@ -11,13 +11,24 @@
     .replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t") + '"' : "@" + p);
   const attRef = (a) => isBigAtt(a) ? tk("[附件：") + a.path + " · " + (a.size ? fmtSize(a.size) : "?") + tk("，文件较大没有直接读入，需要时按路径读取]") : attAt(a.path);
   const newCid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  // 还在上传的文件（0.6.9 审计 195-D.1）：传完之前不发送，否则这些附件不在本条消息里、下一条又悄悄带上
-  const uploading = new Set();
+  // 还在上传的文件（0.6.9 审计 195-D.1）：按发起草稿归属记（7A-09），只拦当前会话自己正在传的附件，切到别会话照常发
+  const uploading = new Map();
   let uploadSeq = 0;
+  function uploadingForCurrent() {
+    let n = 0;
+    const curKey = view.sessionId || "";
+    for (const u of uploading.values()) {
+      if (u && (u.ep === draftEpoch || draftOwner(u.ep, u.key) === curKey)) n++;
+    }
+    return n;
+  }
 
   async function send(forcedText, mode) {
     const fromInput = forcedText == null;
-    if (fromInput && uploading.size) return void toast(t("还有 {n} 个文件正在上传，传完再发送。", { n: uploading.size }), true);
+    if (fromInput && uploading.size) {
+      const upN = uploadingForCurrent();
+      if (upN) return void toast(t("还有 {n} 个文件正在上传，传完再发送。", { n: upN }), true);
+    }
     // 安卓壳在后台把选择器里的大文件收进工作区（不经网页，见 MainActivity.attachBig）：收完之前也不许发送，
     // 否则这些附件不在本条消息里、下一条又悄悄带上（稳定性报告 FIND-027）
     if (fromInput && pickCopy) return void toast(t("还有 {n} 个文件正在上传，传完再发送。", { n: pickCopy }), true);
@@ -122,15 +133,26 @@
     // 新会话第一条的回执还没到就又发：等它回来，拿到 run 号再带着 follow 发，不然两条各起一个会话（审查 #51 第1项）
     // 最多等 15 秒：网关半死、回执一直不来时别让后面的消息无声排着（审查 v0.5.4 F-L1）
     const prior = !view.sessionId && !view.lastRunId ? view.firstSend : null;
-    let done;
+    let done, firstRes = "failed";
     if (!view.sessionId) view.firstSend = new Promise((ok) => (done = ok));
     let posted = false;   // 真的发出 POST 了没有：没发出去的本地错误（切会话 / 上一条没送到）不能报成「结果未知」
     try {
       if (prior) {
-        const r0 = await Promise.race([prior, new Promise((ok) => setTimeout(() => ok("timeout"), 15000))]);
+        let waitT = 0;
+        const r0 = await Promise.race([
+          prior,
+          new Promise((ok) => { waitT = setTimeout(() => ok("timeout"), 15000); }),
+        ]);
+        if (typeof clearTimeout === "function") clearTimeout(waitT);
         if (gen !== view.gen) throw Object.assign(new Error(t("会话已切换，这条没发")), { moved: true });
-        // 等满 15 秒前一条还没拿到 run 号：硬发出去就是另起一个会话，宁可明说没发（审查 #52 #51:1）
-        if (r0 === "timeout" && !view.sessionId && !view.lastRunId) throw new Error(t("上一条还没送到网关，这条先没发，稍后再试"));
+        // 等满 15 秒前一条还没拿到 run 号，或前一条失败/未确认：硬发出去就是另起一个会话或乱序，宁可明说没发（审查 #52 #51:1 / 7A-08）
+        const r0Id = typeof r0 === "string" && r0.startsWith("ok:") ? r0.slice(3) : "";
+        if (!view.sessionId && !view.lastRunId && r0Id) view.lastRunId = r0Id;
+        if (!view.sessionId && !view.lastRunId) {
+          throw new Error(r0 === "timeout"
+            ? t("上一条还没送到网关，这条先没发，稍后再试")
+            : t("上一条发送未确认，这条先没发，请重试"));
+        }
       }
       posted = true;
       const r = await api("/api/chat", {
@@ -152,7 +174,8 @@
       if (fromInput) draftDropLost(draftOwner(ep0, key0), idem);
       // 等回执期间切了会话：这一轮属于原来那个会话，别记进现在的视图（否则它的回复渲染到这边，
       // 下一条新会话消息还会带着 follow 接进原来那一轮 —— 审查 中11）
-      if (gen !== view.gen) return;
+      if (gen !== view.gen) { firstRes = "moved"; return; }
+      firstRes = r && r.id ? "ok:" + r.id : "failed";
       view.runIds.add(r.id);
       view.lastRunId = r.id;
       // 窗口化历史页发消息：拿到回执后再回到最新，避免 backToLatest 触发 view.gen++ 与在途 POST 竞态（P2-22）
@@ -172,12 +195,16 @@
       if (posted && acceptedId) {
         if (fromInput) draftDropLost(dk1, idem);   // 有受理证据，算送到了：留底槽连同幂等键一起收掉
         if (gen === view.gen) {
+          firstRes = "ok:" + acceptedId;
           view.runIds.add(acceptedId); view.cidRuns.set(cid, acceptedId); view.lastRunId = acceptedId;
           if (view.next != null) backToLatest();
           toast(t("消息已送达，无需重发"));
+        } else {
+          firstRes = "moved";
         }
         return;
       }
+      firstRes = posted && !e.status ? "unconfirmed" : "rejected";
       // 服务端明确回了错误（带 status）才叫没发出去；已经发出 POST 但没有明确回执（断网 / 超时）是结果未知，
       // 不能替用户下结论。失败分支保留 lost 槽与幂等键，避免重发走新键或「找回」前崩溃丢原文（FIND-048 / BUG-R04）
       if (!posted || e.status) view.cids.delete(cid);
@@ -207,7 +234,7 @@
         });
       } else toast(failTitle, true);
       if (e.status === 503 && gen === view.gen) openDrawer("settings", "provider");
-    } finally { if (done) done(); }
+    } finally { if (done) done(firstRes); }
   }
   let lastSendAt = 0;
   let renameBusy = "";   // 正在发的那条 /rename 原文：连点发送时挡掉重复请求（FIND-012）
@@ -508,11 +535,12 @@
     draftT = setTimeout(() => draftChip.classList.add("hidden"), 20000);
   }
   function draftRestore() {
-    if (!draftStash || inputEl.value) return false;
-    inputEl.value = draftStash;
+    const stashAtt = draftStashOpt ? normAtts(draftStashOpt.att || []) : [];
+    if ((!draftStash && !stashAtt.length) || inputEl.value || state.attachments.length) return false;
+    if (draftStash) inputEl.value = draftStash;
     // 「发出去没回执 / 没发出去」的原文：附件也一起放回（FIND-035/010）
-    if (draftStashOpt) {
-      for (const a of normAtts(draftStashOpt.att || [])) if (!state.attachments.some((x) => x.path === a.path)) state.attachments.push(a);
+    if (stashAtt.length) {
+      for (const a of stashAtt) if (!state.attachments.some((x) => x.path === a.path)) state.attachments.push(a);
       renderAttachments();
     }
     draftStash = ""; draftStashOpt = null; draftLast = inputEl.value;
@@ -667,37 +695,76 @@
       return false;
     }
   }
-  // 发出去、还没拿到回执 / 没发出去的原文（lost 槽）：刷新、被杀、切会话之后都还能找回；
-  // 同一条消息重发时沿用里面的幂等键，网关按它去重（FIND-048/036、FIND-035、FIND-010）。最多留 7 天。
-  const LOST_KEEP = 7 * 24 * 3600 * 1000;
+  // 发出去、还没拿到回执 / 没发出去的原文（losts 多槽，最多 8 条 + 兼容 legacy lost）：刷新、被杀、切会话之后都还能找回；
+  // 同一条消息重发时沿用里面的幂等键，网关按它去重（FIND-048/036、FIND-035、FIND-010、7A-01）。最多留 7 天。
+  const LOST_KEEP = 7 * 24 * 3600 * 1000, LOST_MAX = 8;
+  function lostItemLive(L, now = Date.now()) {
+    if (!L || typeof L !== "object" || now - (L.at || 0) >= LOST_KEEP) return null;
+    const text = typeof L.text === "string" ? L.text : "";
+    const att = normAtts(L.att || []);
+    if (!text && !att.length) return null;
+    return { text, att, at: Number(L.at) || now, idem: typeof L.idem === "string" ? L.idem : "" };
+  }
+  function lostListOf(d) {
+    if (!d || typeof d !== "object") return [];
+    const now = Date.now(), out = [], seen = new Set();
+    const push = (raw) => {
+      const it = lostItemLive(raw, now);
+      if (!it) return;
+      const sig = it.idem ? "i:" + it.idem : "t:" + it.at + "\0" + it.text + "\0" + it.att.map((a) => a.path).join(",");
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      out.push(it);
+    };
+    if (Array.isArray(d.losts)) for (const x of d.losts) push(x);
+    if (d.lost) push(d.lost);
+    return out.length > LOST_MAX ? out.slice(-LOST_MAX) : out;
+  }
   function lostLive(d) {
-    const L = d && d.lost;
-    return L && typeof L.text === "string" && Date.now() - (L.at || 0) < LOST_KEEP ? L : null;
+    const list = lostListOf(d);
+    return list.length ? list[list.length - 1] : null;
+  }
+  function setLostFields(obj, list) {
+    if (list.length) { obj.lost = list[list.length - 1]; obj.losts = list; }
+    else { delete obj.lost; delete obj.losts; }
   }
   function draftKeepSent(k, text, att, idem) {
     const all = draftsRead(), d = all[k] || { text: "", att: [] };
+    const id = typeof idem === "string" ? idem : "";
+    const list = lostListOf(d).filter((x) => !id || x.idem !== id);
+    const entry = { text: typeof text === "string" ? text : "", att: normAtts(att || []), at: Date.now(), idem: id };
+    if (entry.text || entry.att.length) list.push(entry);
+    const trimmed = list.length > LOST_MAX ? list.slice(-LOST_MAX) : list;
     d.text = ""; d.att = [];
-    d.lost = { text, att: normAtts(att || []), at: Date.now(), idem };
+    setLostFields(d, trimmed);
     d.at = Date.now(); all[k] = d;
     return draftsSave(all);
   }
-  /** 这条正文的重发：该会话 lost 槽里还是同一条、还没确认送到，就沿用原来的幂等键 */
+  /** 这条正文的重发：该会话未确认留底槽里还是同一条，就沿用原来的幂等键 */
   function draftSentIdem(k, text) {
-    const L = lostLive(draftsRead()[k]);
-    return L && L.idem && L.text === text ? L.idem : null;
+    const list = lostListOf(draftsRead()[k]);
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].idem && list[i].text === text) return list[i].idem;
+    }
+    return null;
   }
   function draftDropLost(k, idem) {
+    if (!idem) return;
     const all = draftsRead(), d = all[k];
-    if (!d || !d.lost || (idem && d.lost.idem !== idem)) return;
-    delete d.lost;
-    if (!String(d.text || "").trim() && !(Array.isArray(d.att) && d.att.length)) delete all[k];
+    if (!d) return;
+    const prev = lostListOf(d);
+    if (!prev.length) return;
+    const next = prev.filter((x) => x.idem !== idem);
+    if (next.length === prev.length) return;
+    setLostFields(d, next);
+    if (!String(d.text || "").trim() && !(Array.isArray(d.att) && d.att.length) && !next.length) delete all[k];
     draftsSave(all);
   }
   let draftEpoch = 0;   // 换过几次会话草稿：上传回执据此判断附件栏还是不是发起时那个会话的
   /** 输入框空着时把 lost 槽里的原文亮成「恢复」；输入框有字就不打扰（槽留着，下次进来再说） */
   function draftOfferLost(k, d) {
     const L = lostLive(d);
-    if (!L || inputEl.value.trim() || state.attachments.length) return;
+    if (!L || (!L.text && !(L.att && L.att.length)) || inputEl.value.trim() || state.attachments.length) return;
     draftOffer(L.text, { att: L.att, idem: L.idem, key: k });
   }
   function draftSwap(from, to) {
@@ -705,18 +772,30 @@
     if (k0 === k1) return;
     draftEpoch++;
     const text = inputEl.value, att = state.attachments.slice();
-    const lost0 = lostLive(all[k0]);
-    if (text.trim() || att.length || lost0) all[k0] = { text, att, at: Date.now(), ...(lost0 ? { lost: lost0 } : {}) };
-    else delete all[k0];
+    const losts0 = lostListOf(all[k0]);
+    if (text.trim() || att.length || losts0.length) {
+      const entry0 = { text, att, at: Date.now() };
+      setLostFields(entry0, losts0);
+      all[k0] = entry0;
+    } else delete all[k0];
+    // 不提前 delete all[k1] 且令 k1 豁免 30 条淘汰，避免切会话瞬间被杀或 400ms 落盘前把目标会话草稿清空（7A-02）
     const d = all[k1];
-    delete all[k1];
-    // 没回执 / 没发出去的原文留在会话名下（空正文也留着）：回来还能找回
-    if (lostLive(d)) all[k1] = { text: "", att: [], at: (d && d.at) || Date.now(), lost: d.lost };
-    const keys = Object.keys(all).sort((x, y) => (all[y].at || 0) - (all[x].at || 0));
-    for (const k of keys.slice(30)) { shareDone(all[k].att, true); delete all[k]; }   // 挤出去的草稿就没了，它的分享文件一起删
+    const dText = d && typeof d.text === "string" ? d.text : "";
+    const dAtt = d && Array.isArray(d.att) ? normAtts(d.att) : [];
+    const losts1 = lostListOf(d);
+    if (dText.trim() || dAtt.length || losts1.length) {
+      const entry1 = { text: dText, att: dAtt, at: Date.now() };
+      setLostFields(entry1, losts1);
+      all[k1] = entry1;
+    } else if (d) {
+      delete all[k1];
+    }
+    const keys = Object.keys(all).filter((k) => k !== k1).sort((x, y) => (all[y].at || 0) - (all[x].at || 0));
+    const cap = all[k1] ? 29 : 30;
+    for (const k of keys.slice(cap)) { shareDone(all[k].att, true); delete all[k]; }   // 挤出去的草稿就没了，它的分享文件一起删
     draftsSave(all);
-    inputEl.value = d && typeof d.text === "string" ? d.text : "";
-    state.attachments = d && Array.isArray(d.att) ? normAtts(d.att) : [];
+    inputEl.value = dText;
+    state.attachments = dAtt;
     renderAttachments(); autoGrow();
     draftLast = inputEl.value; draftStash = ""; draftStashOpt = null; draftChip.classList.add("hidden");   // 「恢复误删」是上一个会话的，别带过来
     draftOfferLost(k1, d);
@@ -730,18 +809,25 @@
     draftStash = ""; draftStashOpt = null; if (typeof draftChip !== "undefined") draftChip.classList.add("hidden");
     const hasCur = !!(inputEl.value.trim() || state.attachments.length);
     const d = all[""];
+    const losts = lostListOf(d);
     if (!hasCur && d) {
-      delete all[""];
-      if (lostLive(d)) all[""] = { text: "", att: [], at: d.at || Date.now(), lost: d.lost };
-      inputEl.value = typeof d.text === "string" ? d.text : "";
-      state.attachments = Array.isArray(d.att) ? normAtts(d.att) : [];
+      const dText = typeof d.text === "string" ? d.text : "";
+      const dAtt = Array.isArray(d.att) ? normAtts(d.att) : [];
+      if (dText.trim() || dAtt.length || losts.length) {
+        const entry = { text: dText, att: dAtt, at: Date.now() };
+        setLostFields(entry, losts);
+        all[""] = entry;
+      } else delete all[""];
+      inputEl.value = dText;
+      state.attachments = dAtt;
       renderAttachments(); autoGrow();
       draftLast = inputEl.value;
       draftOfferLost("", d);
     } else if (hasCur) {
       // 留在输入框里的字当场落到新对话槽：调用方随后才把 view.sessionId 清空，不能等 draftPersist（它按当前会话号写，会写回死键）
-      const lost = lostLive(d);
-      all[""] = { text: inputEl.value, att: normAtts(state.attachments), at: Date.now(), ...(lost ? { lost } : {}) };
+      const entry = { text: inputEl.value, att: normAtts(state.attachments), at: Date.now() };
+      setLostFields(entry, losts);
+      all[""] = entry;
     }
     draftsSave(all);
   }
@@ -755,7 +841,21 @@
     const srcKey = fromSid || "";
     if (srcKey === sid) return;
     const all = draftsRead(), d = all[srcKey];
-    if (d && !all[sid]) { all[sid] = d; delete all[srcKey]; draftsSave(all); }
+    if (!d) return;
+    if (!all[sid]) {
+      all[sid] = d;
+      delete all[srcKey];
+      draftsSave(all);
+      return;
+    }
+    // 目标已有记录时合并未确认留底槽，避免丢弃幂等键或原文（7A-01）
+    const srcLost = lostListOf(d), dstLost = lostListOf(all[sid]);
+    if (srcLost.length) {
+      const merged = lostListOf({ losts: [...dstLost, ...srcLost] });
+      setLostFields(all[sid], merged);
+      delete all[srcKey];
+      draftsSave(all);
+    }
   }
   const draftOwner = (ep, key) => key || DRAFT_ALIAS.get(ep) || "";
   // 当前会话的草稿及时落盘：以前只在切会话 / pagehide 时写，App 被系统杀时正在打的字和附件都会丢（0.6.9 审计 195-D.3）
@@ -763,10 +863,18 @@
   function draftPersist() {
     clearTimeout(draftSaveT); draftSaveT = 0;
     const k = view.sessionId || "", text = inputEl.value, att = normAtts(state.attachments);
-    const all = draftsRead(), old = all[k], lost = lostLive(old);
-    if (text.trim() || att.length) all[k] = { text, att, at: Date.now(), ...(lost ? { lost } : {}) };
+    const all = draftsRead(), old = all[k], losts = lostListOf(old);
+    if (text.trim() || att.length) {
+      const entry = { text, att, at: Date.now() };
+      setLostFields(entry, losts);
+      all[k] = entry;
+    }
     // 正文空了也不删：发送时留的 lost 槽还要靠它保存（FIND-035：400ms 后空草稿覆盖原文）
-    else if (lost) all[k] = { text: "", att: [], at: (old && old.at) || Date.now(), lost };
+    else if (losts.length) {
+      const entry = { text: "", att: [], at: (old && old.at) || Date.now() };
+      setLostFields(entry, losts);
+      all[k] = entry;
+    }
     else if (old) delete all[k]; else return;
     draftsSave(all);
   }
@@ -806,20 +914,23 @@
       // 大文件（粘贴 / 拖进来的；从选择器挑的 App 壳已经分流了）：网关流式落盘，这里只提示一下要等
       if (f.size > BIG_ATT) toast(t("「{name}」较大（{s}），正在收进工作区…", { name: f.name, s: fmtSize(f.size) }));
       const up = ++uploadSeq;
-      uploading.add(up);
+      uploading.set(up, { ep: ep0, key: key0 });
       try {
-        const r = await fetch("/api/upload?name=" + encodeURIComponent(f.name || "upload.bin"), {
-          method: "POST",
-          body: f,           // 直接流式送 File，fetch 自己带 content-type
-        });
-        if (!r.ok) {
-          // 原因要照实给：507/413 以前只剩一个状态码，用户不知道是空间不够还是文件太大（0.6.9 审计 195-D.4）
-          let j = null;
-          try { j = await r.json(); } catch {}
-          throw new Error((j && (j.message || j.error)) ||
-            (r.status === 507 ? t("存储空间不够了") : r.status === 413 ? t("文件太大，服务器没有收") : t("服务器返回 {status}", { status: r.status })));
+        let raw;
+        try {
+          raw = await api("/api/upload?name=" + encodeURIComponent(f.name || "upload.bin"), {
+            method: "POST",
+            body: f,           // 直接流式送 File，fetch 自己带 content-type
+            timeout: f.size > BIG_ATT ? 180000 : 60000,
+          });
+        } catch (err) {
+          // 原因要照实给：507/413 以前只剩一个状态码，用户不知道是空间不够还是文件太大（0.6.9 审计 195-D.4 / 7A-09）
+          if (err && err.status && !(err.body && (err.body.message || err.body.error))) {
+            throw new Error(err.status === 507 ? t("存储空间不够了") : err.status === 413 ? t("文件太大，服务器没有收") : t("服务器返回 {status}", { status: err.status }));
+          }
+          throw err;
         }
-        const j = normAtt(await r.json());
+        const j = normAtt(raw);
         if (!j) throw new Error(t("服务器没有认出上传的文件"));
         done.push(j);
         if (insert && mine()) state.attachments.push(j);

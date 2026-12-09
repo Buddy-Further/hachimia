@@ -151,7 +151,8 @@ test("链路①②③⑤⑥：关键接线与 Java/前端源码契约核验", ()
   assert.doesNotMatch(nav, /acctUpdKickAt/);
 
   const proj = readRepo("gateway/web/app/14-projects-sched.js");
-  assert.match(proj, /if \(name === "ext"\) \{ loadModules\(\); loadComponents\(60\); \}/);
+  assert.match(proj, /if \(name === "ext"\) loadExt\(\);/);
+  assert.match(ext, /function loadExt\(\) \{ loadModules\(\); loadComponents\(60\);/);
 
   const boot = readRepo("gateway/web/app/19-boot.js");
   assert.match(boot, /OV\.open\(el,\s*\{\s*kind: "modal", keep: true, cover: true,\s*onClose: \(\) => \{ if \(noticeHold\) \{ noticeHold = false; setTimeout\(loadNotices, 400\); \} \},\s*\}\);/);

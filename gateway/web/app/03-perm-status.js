@@ -256,27 +256,41 @@
   async function permAnswer(id, body) {
     const it = PERMS.get(id);
     if (!it || it.done || it.busy) return;
+    const runId = it.runId;
     it.busy = true;
     it.el?.classList.add("busy");
     try {
-      await api("/api/perm/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId: it.runId, id, ...body }) });
+      await api("/api/perm/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId, id, ...body }) });
       permDone(id, body.behavior, { always: body.always, interrupt: body.interrupt });
     } catch (e) {
-      it.busy = false;
-      it.el?.classList.remove("busy");
+      // 重连/切会话重建卡片时 PERMS.get(id) 可能已换成新实例：解锁当前活跃卡片与旧引用，避免卡死 busy（7A-05）
+      const cur = PERMS.get(id);
+      if (cur) {
+        cur.busy = false;
+        cur.el?.classList.remove("busy");
+      }
+      if (it !== cur) {
+        it.busy = false;
+        it.el?.classList.remove("busy");
+      }
       if (e.status === 409) permDone(id, "gone");
       else toast(e.message, true);
     }
   }
 
   function permDone(id, behavior, o = {}) {
+    const inferredGone = behavior === "gone" && !!o.inferred;
     if (typeof PERM_ANSWERED !== "undefined" && (behavior === "allow" || behavior === "deny" || behavior === "cancel")) {
       PERM_ANSWERED.add(id);
       if (PERM_ANSWERED.size > 300) PERM_ANSWERED.delete(PERM_ANSWERED.values().next().value);
     }
     const it = PERMS.get(id);
-    if (!it || it.done) return;
+    if (!it || it.done) {
+      if (it && !inferredGone) it.inferredGone = false;
+      return;
+    }
     it.done = true;
+    it.inferredGone = inferredGone;
     const p = it.p;
     const pTool = permToolBase(p);
     const isAsk = isAskTool(pTool), isPlan = isPlanTool(pTool);
@@ -292,6 +306,7 @@
     if (it.el && tc && tc.el && tc.el.isConnected && !isPlan && !isAsk) {
       const tag = document.createElement("span");
       tag.className = "perm-tag " + (behavior === "allow" ? "ok" : "no");
+      tag.dataset.permId = id;
       tag.textContent = label;
       tc.el.querySelector(".tool-state")?.before(tag);
       it.el.remove();
@@ -328,8 +343,17 @@
     el.querySelector(".perm-deny").classList.toggle("hidden", !f.open);
   }
   function onPermRequest(ev) {
+    if (typeof PERM_ANSWERED !== "undefined" && PERM_ANSWERED.has(ev.id)) return;
     const old = PERMS.get(ev.id);
-    if (old && old.el && old.el.isConnected) return;      // 重放来的重复事件
+    if (old && !old.inferredGone && old.el && old.el.isConnected) return;      // 重放来的重复事件
+    // 旧快照曾误判为 inferredGone 的卡片或工具卡标签先摘掉，由权威快照恢复为可操作卡（7A-04）
+    if (old && old.inferredGone && old.el && old.el.isConnected) old.el.remove();
+    const tc0 = ev.toolUseId && TOOL_CARDS.get(ev.toolUseId);
+    if (tc0 && tc0.el && tc0.el.querySelector) {
+      for (const tag of tc0.el.querySelectorAll(".perm-tag")) {
+        if (tag.dataset && tag.dataset.permId === ev.id) tag.remove();
+      }
+    }
     // 缺 input 的事件：preview、权限条、提问卡都会读 p.input.*，以前一处抛错就整张卡 busy 卡死（0.6.9 审计 196-前端注入.1）
     if (!ev.input || typeof ev.input !== "object" || Array.isArray(ev.input)) ev = Object.assign({}, ev, { input: {} });
     // 先成功建卡再入 PERMS：畸形输入导致建卡失败时，绝不在 PERMS 里留下 {done:false, el:null} 僵尸项引发级联崩溃和死锁
@@ -339,7 +363,9 @@
       const safeEv = Object.assign({}, ev, { input: {}, suggestions: [] });
       try { el = PermCard(safeEv, ev.runId); ev = safeEv; } catch { return; }
     }
-    const it = { p: ev, runId: ev.runId, el, done: false, form: old && old.form };
+    const busy = !!(old && old.busy && !old.done);
+    const it = { p: ev, runId: ev.runId, el, done: false, busy, inferredGone: false, form: old && old.form };
+    if (busy) el.classList.add("busy");
     PERMS.set(ev.id, it);
     if (it.form) permFormRestore(it.el, it.form);
     const keep = () => { it.form = permFormRead(it.el); };

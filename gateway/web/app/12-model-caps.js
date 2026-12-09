@@ -57,8 +57,12 @@
     loadCtxModel();                          // 上下文刻度跟着这个会话的模型
     provChanged();
   }
-  // 会话用的那家变了：顶栏的额度 / 余额跟着换
-  function provChanged() { if (QB.cur && QB.cur.id !== curProv()) qbLoad(false).catch(() => {}); }
+  // 会话用的那家变了：顶栏的额度 / 余额跟着换；A→B→A 切回原厂商时也作废 B 的在途拉取（B8-03）
+  function provChanged() {
+    const want = curProv();
+    if (QB.pendingId && QB.pendingId !== want) { QB.seq++; QB.pendingId = ""; }
+    if (QB.cur && QB.cur.id !== want) qbLoad(false).catch(() => {});
+  }
   // 新会话拿到会话号：暂存的选择就是它记下的（网关在 init 时已记上），不必再问一遍
   function adoptPendingModel() {
     if (!state.pendingModel) return;
@@ -131,7 +135,7 @@
       p.style.maxHeight = Math.min(Math.round(w * 1.618), ar.top - 8 - 16) + "px";
     }
     // browse：模型清单正在看哪家（点上面的接口切换，只是看；点了模型才真换）
-    let info, browse = curProv(), ML = [], loadSeq = 0;
+    let info = null, browse = curProv(), loadedProv = "", ML = [], loadSeq = 0;
     const list = m.querySelector(".mp-list"), q = m.querySelector(".mp-q");
     async function load() {
       const want = browse, my = ++loadSeq;
@@ -149,6 +153,7 @@
         if (typeof QB === "object" && QB.cur && QB.cur.id !== curProv() && typeof qbLoad === "function") qbLoad(false).catch(() => {});
       }
       if (!browse) browse = r.provider;
+      loadedProv = browse;
       return true;
     }
     if (!(await load())) return;
@@ -222,6 +227,7 @@
       const b = e.target.closest("button[data-prov]");
       if (!b || b.dataset.prov === browse) return;
       browse = b.dataset.prov;
+      loadedProv = ""; info = null; ML = [];
       paintProv();
       list.innerHTML = `<div class="tiny">${t("读取中…")}</div>`;
       if (await load()) paintList();
@@ -234,6 +240,7 @@
       return { text: [md.name && md.name !== md.id ? md.name : "", md.configured ? t("接口设置里填的") : "", ctx].filter(Boolean).join(" · "), img: (md.input_modalities || []).includes("image") };
     };
     function paintList() {
+      if (!info || loadedProv !== browse) return;
       const kw = q.value.trim().toLowerCase();
       const all = ML.filter((md) => !kw || md.id.toLowerCase().includes(kw) || String(md.name || "").toLowerCase().includes(kw));
       let html = "";
@@ -251,7 +258,7 @@
     q.addEventListener("input", paintList);
     list.addEventListener("click", async (e) => {
       const b = e.target.closest(".mp-item");
-      if (!b) return;
+      if (!b || !info || loadedProv !== browse) return;
       const id = b.dataset.id, to = browse, switching = to !== curProv();
       // 会话聊到一半换家：之前的对话要整段交给新模型重读，先说清楚
       if (switching && view.sessionId && !confirm(switchWarn(to))) return;
@@ -487,14 +494,16 @@
   // settings 快照会把后一次保存的结果在 state.settings 和控件上盖回去。排队后按点击顺序发请求、
   // 回执按序到达，合并整份快照就不会倒退。失败照旧只回滚自己这次的 patch（revertSet）。
   let saveQ = Promise.resolve(), saveGen = 0, savePending = 0;   // 后两个给 loadSettings 判断快照是否过时
+  const keySaveGen = new Map();
   function saveSettings(patch) {
-    saveGen++; savePending++;
-    const run = () => saveSettingsNow(patch);
+    const myGen = ++saveGen; savePending++;
+    for (const k of Object.keys(patch || {})) keySaveGen.set(k, myGen);
+    const run = () => saveSettingsNow(patch, myGen);
     const p = saveQ.then(run, run);
     saveQ = p.catch(() => {}).finally(() => { savePending--; });
     return p;
   }
-  async function saveSettingsNow(patch) {
+  async function saveSettingsNow(patch, myGen) {
     try {
       const r = await api("/api/settings", {
         method: "POST", headers: { "content-type": "application/json" },
@@ -507,25 +516,26 @@
       renderDirs();
             toast(t("已保存"));
       return r;
-    } catch (e) { toast(e.message || t("保存失败"), true); revertSet(patch); }
+    } catch (e) { toast(e.message || t("保存失败"), true); revertSet(patch, myGen); }
   }
-  // 没存上：控件回到真正存着的值，别留着没保存的样子让人以为生效了（审查 D-05）
-  function revertSet(patch) {
+  // 没存上：控件回到真正存着的值，别留着没保存的样子让人以为生效了（审查 D-05 / B8-08：只回滚当前仍由这次保存持有的键）
+  function revertSet(patch, myGen) {
     const S = state.settings || {};
     const v = { model: ["set-model", S.model || ""], titleModel: ["set-titlemodel", S.titleModel || ""], effort: ["set-effort", S.effort || ""],
       maxParallel: ["set-parallel", S.maxParallel || 3] };
     const c = { idleCompaction: ["set-idlecompact", S.idleCompaction !== false], remoteNotices: ["upd-notices", S.remoteNotices !== false], ghProxy: ["upd-ghproxy", !!S.ghProxy] };
-    for (const k of Object.keys(patch || {})) {
+    const activeKeys = new Set(Object.keys(patch || {}).filter((k) => myGen == null || keySaveGen.get(k) === myGen));
+    for (const k of activeKeys) {
       if (v[k] && $(v[k][0])) $(v[k][0]).value = v[k][1];
       if (c[k] && $(c[k][0])) $(c[k][0]).checked = c[k][1];
     }
     // 压缩线两个入口（设置页输入框 / 窗口未知时的数字框）都回到真正存着的值，滑块跟着重画
-    if (patch && "autoCompactWindow" in patch) {
+    if (activeKeys.has("autoCompactWindow")) {
       const n = S.autoCompactWindow ? String(S.autoCompactWindow) : "";
       for (const id of ["set-autocompact", "ac-num"]) { const el = $(id); if (el) el.value = n; }
       acPaint(acWin, S.autoCompactWindow || 0, acDef, acAcp);
     }
-    if ("model" in patch || "effort" in patch) loadModels();
+    if (activeKeys.has("model") || activeKeys.has("effort")) loadModels();
   }
 
   $("set-provider").addEventListener("change", (e) => {

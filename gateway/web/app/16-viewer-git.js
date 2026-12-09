@@ -170,7 +170,7 @@
         <textarea id="git-msg" placeholder="${esc(t("提交说明：这次改了什么（必填）"))}"></textarea>
         <div id="git-id" class="hidden"></div>
         <div class="row-actions"><button class="btn sm" id="git-do" ${n ? "" : "disabled"}>${t("提交选中的 {n} 个文件", { n })}</button>
-          <button class="btn ghost sm" id="git-ask">${t("让 Antigravity 写说明并提交")}</button></div>
+          <button class="btn ghost sm" id="git-ask" ${n ? "" : "disabled"}>${t("让 Antigravity 写说明并提交")}</button></div>
       </div>`;
     const msgEl = box.querySelector("#git-msg");
     msgEl.value = GIT.msg || ""; GIT.msgRoot = GIT.dir;
@@ -181,6 +181,7 @@
       if (ck != null) {
         const f = s.files[+ck]; e.target.checked ? GIT.sel.add(f.path) : GIT.sel.delete(f.path);
         const b = $("git-do"); b.disabled = !GIT.sel.size; b.textContent = t("提交选中的 {n} 个文件", { n: GIT.sel.size });
+        const ask = $("git-ask"); if (ask) ask.disabled = !GIT.sel.size;
         // “全选”框跟着单个勾选走：以前取消一个文件后全选框还是勾着的，再点一次反而清空（196 Git 域第 5 条）
         const all = $("git-all"); if (all) all.checked = GIT.sel.size === s.files.length;
         return;
@@ -210,8 +211,9 @@
     $("git-do").onclick = () => gitCommit();
     $("git-ask").onclick = () => {
       const files = [...GIT.sel];
+      if (!files.length) return;
       closeGit();
-      send(t("请看一下 {root} 里这些文件的改动，写一句简洁的提交说明，然后只提交它们：{files}", { root: GIT.root, files: files.join("、") || t("（全部改动）") }));
+      send(t("请看一下 {root} 里这些文件的改动，写一句简洁的提交说明，然后只提交它们：{files}", { root: GIT.root, files: files.join("、") }));
     };
   }
 
@@ -516,6 +518,7 @@
   const viewerEl = $("viewer");
   const VW = {
     path: "", kind: "", size: 0, mode: "", text: "", mtime: 0, dirty: false, readonly: false,
+    textLoad: null, textSeq: 0,
     pdf: null, pdfTask: null, pdfLayout: null, zoom: 1, wrap: localStorage.getItem("cc.vw.wrap") !== "0",
   };
   const VW_EDIT_MAX = 16 * 1024 * 1024;
@@ -539,7 +542,7 @@
     vwMdStop();          // 换文件：上一份的分段预览 observer、行号栏状态都别再留着（FIND-026）
     gutStop();
     vwHtmlStop();
-    Object.assign(VW, { path, kind: kind || "other", size: size || 0, text: "", mtime: 0, dirty: false, saving: false, zoom: 1, git: null, gitInfo: "", gitMarks: null, plainMd: !!(line > 0 && isMd(path)), wb: null, sheets: null, ready: false, eol: "", enc: "", readonly: !!readonly });
+    Object.assign(VW, { path, kind: kind || "other", size: size || 0, text: "", mtime: 0, dirty: false, saving: false, zoom: 1, git: null, gitInfo: "", gitMarks: null, plainMd: !!(line > 0 && isMd(path)), wb: null, sheets: null, ready: false, eol: "", enc: "", readonly: !!readonly, textLoad: null });
     Object.assign(VW, { filesOrigin, arc: archive, closing: false, mode: "", goLine: line > 0 ? Math.floor(line) : 0, hiLine: 0 });
     vwActs([]);    // 上一个文档的「保存」先撤掉：读取中点它会把空正文存进新文件（私下反馈 10-29）
     $("vw-name").textContent = path.split("/").pop();
@@ -900,41 +903,51 @@
         ${VW.readonly ? "" : `<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button>`}</div>`;
       return;
     }
-    $("vw-body").innerHTML = `<div class="vw-empty">${t("读取中…")}</div>`;
     const gen = VW.gen;
-    VW.ready = false;
-    let dec, mtime;
-    try {
-      const r = await fetch(fileUrl(VW.path));
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      mtime = Number(r.headers.get("x-mtime")) || 0;
-      const bytes = new Uint8Array(await r.arrayBuffer());
-      if (gen !== VW.gen) return;
-      // 二进制当文本解码会卡死界面（扩展名没认出来的也在这里拦）
-      if (vwLooksBinary(bytes)) {
-        if (gen === VW.gen) { vwActs([]); $("vw-body").innerHTML = `<div class="vw-empty"><div>${t("二进制文件，不支持按文本打开。")}</div>${VW.readonly ? "" : `<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button>`}</div>`; }
+    // 同文档同模式连点（如从 HTML 预览快速双击「源码」）：复用在途加载并按 loadSeq 防覆盖（B8-01）
+    if (VW.textLoad && VW.textLoad.gen === gen && VW.textLoad.mode === mode) return VW.textLoad.promise;
+    const seq = (VW.textSeq = (VW.textSeq || 0) + 1);
+    const alive = () => gen === VW.gen && seq === VW.textSeq;
+    const run = (async () => {
+      $("vw-body").innerHTML = `<div class="vw-empty">${t("读取中…")}</div>`;
+      VW.ready = false;
+      let dec, mtime;
+      try {
+        const r = await (typeof apiRaw === "function" ? apiRaw(fileUrl(VW.path)) : fetch(fileUrl(VW.path)));
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        mtime = Number(r.headers.get("x-mtime")) || 0;
+        const bytes = new Uint8Array(await r.arrayBuffer());
+        if (!alive()) return;
+        // 二进制当文本解码会卡死界面（扩展名没认出来的也在这里拦）
+        if (vwLooksBinary(bytes)) {
+          if (alive()) { vwActs([]); $("vw-body").innerHTML = `<div class="vw-empty"><div>${t("二进制文件，不支持按文本打开。")}</div>${VW.readonly ? "" : `<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button>`}</div>`; }
+          return;
+        }
+        dec = vwDecode(bytes);
+      } catch (e) {
+        if (alive()) $("vw-body").innerHTML = `<div class="vw-empty">${t("读取失败")}: ${esc(e.message)}</div>`;
         return;
       }
-      dec = vwDecode(bytes);
-    } catch (e) {
-      if (gen === VW.gen) $("vw-body").innerHTML = `<div class="vw-empty">${t("读取失败")}: ${esc(e.message)}</div>`;
-      return;
-    }
-    if (gen !== VW.gen) return;
-    // 编码、BOM 和正文一起认：以前编码在世代检查之前就写进 VW，迟到的旧文件回执能把当前文件的只读保护摘掉（#106 07-001）
-    VW.enc = dec.enc; VW.bom = dec.bom;
-    // 纯 CRLF 的文件记下来，保存时按原样写回（textarea 的 value 里只剩 \n）（195-C.4）
-    const lf = (dec.text.match(/\n/g) || []).length;
-    VW.eol = lf && (dec.text.match(/\r\n/g) || []).length === lf ? "\r\n" : "";
-    VW.mtime = mtime; VW.text = dec.text;
-    VW.dirty = false;
-    const draft = VW.readonly ? null : await draftTake(gen);
-    if (gen !== VW.gen) return;
-    if (draft != null) { VW.text = draft; VW.dirty = true; mode = "edit"; }
-    VW.ready = true;
-    vwInfo();
-    vwRenderText(mode);
-    if (!VW.readonly) vwGitCheck();
+      if (!alive()) return;
+      // 编码、BOM 和正文一起认：以前编码在世代检查之前就写进 VW，迟到的旧文件回执能把当前文件的只读保护摘掉（#106 07-001）
+      VW.enc = dec.enc; VW.bom = dec.bom;
+      // 纯 CRLF 的文件记下来，保存时按原样写回（textarea 的 value 里只剩 \n）（195-C.4）
+      const lf = (dec.text.match(/\n/g) || []).length;
+      VW.eol = lf && (dec.text.match(/\r\n/g) || []).length === lf ? "\r\n" : "";
+      VW.mtime = mtime; VW.text = dec.text;
+      VW.dirty = false;
+      const draft = VW.readonly ? null : await draftTake(gen);
+      if (!alive()) return;
+      if (draft != null) { VW.text = draft; VW.dirty = true; mode = "edit"; }
+      VW.ready = true;
+      vwInfo();
+      vwRenderText(mode);
+      if (!VW.readonly) vwGitCheck();
+    })().finally(() => {
+      if (VW.textLoad && VW.textLoad.seq === seq) VW.textLoad = null;
+    });
+    VW.textLoad = { gen, mode, seq, promise: run };
+    return run;
   }
 
   function vwRenderActs() {

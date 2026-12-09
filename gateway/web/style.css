@@ -141,7 +141,7 @@ input,textarea,[contenteditable="true"],#composer input,#composer textarea,#comp
 html:not([data-skin="zhuyue"]) #ctxbar:not(.warn):not(.danger) #ctxfill{background:var(--accent-btn)}
 html:not([data-skin="zhuyue"]) #ctxbar:not(.warn):not(.danger) #ctxtxt{background:linear-gradient(90deg,var(--on-accent) var(--p,0%),var(--fg2) var(--p,0%));-webkit-background-clip:text;background-clip:text;color:transparent}
 html:not([data-skin="zhuyue"]) #ctxbar:not(.warn):not(.danger) #ctxtxt > #ctxctx{color:transparent}
-html[dir="rtl"]:not([data-skin="zhuyue"]) #ctxbar:not(.warn):not(.danger) #ctxtxt{background:linear-gradient(270deg,var(--on-accent) var(--p,0%),var(--fg2) var(--p,0%))}
+html[dir="rtl"]:not([data-skin="zhuyue"]) #ctxbar:not(.warn):not(.danger) #ctxtxt{background-image:linear-gradient(270deg,var(--on-accent) var(--p,0%),var(--fg2) var(--p,0%))}
 /* 快满 / 满了：不换成纯黄纯红那种跳出来的色块，改用按每套主题深浅调过的暖色 / 红色（不用深色 --accent-dim，免得压暗左半段导致 #111 读不清） */
 #ctxbar.warn #ctxfill{background:var(--ctx-warn)}
 #ctxbar.danger #ctxfill{background:linear-gradient(90deg,var(--ctx-warn),var(--ctx-err))}
@@ -3326,7 +3326,7 @@ html[data-theme="light"]{--fg3:#6f6a60}
 #ctxbar{overflow:visible}
 #ctxbar::after{content:"";position:absolute;left:0;right:0;top:0;height:48px}
 /* 200-12-10 RTL 下上下文进度条的双色文字分界要跟着从右往左，和填充方向一致 */
-html[dir="rtl"] #ctxbar:is(.warn,.danger) #ctxtxt{background:linear-gradient(270deg,#111 var(--p,0%),var(--fg) var(--p,0%))}
+html[dir="rtl"] #ctxbar:is(.warn,.danger) #ctxtxt{background-image:linear-gradient(270deg,#111 var(--p,0%),var(--fg) var(--p,0%))}
 /* 压缩包（06-files.js）：包内顶栏、多选勾、页脚进度、对话框 */
 .fs-arcbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:7px}
 .fs-arcbar .tiny{flex:1;min-width:0;margin:0}
