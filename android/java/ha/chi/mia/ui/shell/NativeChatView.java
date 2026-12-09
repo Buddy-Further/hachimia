@@ -129,6 +129,9 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
 
         controller.store().subscribe(this::renderChrome);
         layoutHelper.applyTheme(theme, null);
+        UserFontSync.ensureActiveCached(act, () -> {
+            if (!destroyed) applySelectedTheme(NativeTheme.defaultTheme(act));
+        });
     }
 
     void setHostDelegate(HostDelegate delegate) { this.hostDelegate = delegate; }

@@ -115,7 +115,7 @@ public final class RichTextFormatter {
 
     private record PlainLhKey(String raw, int lineHeightPx, int paraGapPx) {}
 
-    private record AltFormatKey(FormatKey base, int lineHeightPx, boolean useSerif, boolean systemUi) {}
+    private record AltFormatKey(FormatKey base, int lineHeightPx, boolean useSerif, String fontTag) {}
 
     private static final Object CACHE_LOCK = new Object();
     private static final LruCacheMap<AltFormatKey, Built> CACHE = new LruCacheMap<>(MAX_CACHE_ENTRIES);
@@ -277,7 +277,7 @@ public final class RichTextFormatter {
         boolean baseCacheable = shouldCache(s, spans) && theme != null;
         AltFormatKey cacheKey = baseCacheable
             ? new AltFormatKey(new FormatKey(s, spans, theme.inlineCodeFg, theme.tokens.toolColor, theme.fg),
-                lineHeightPx, useSerif, !useSerif && NativeFontLoader.isUsingSystemUiFont())
+                lineHeightPx, useSerif, NativeFontLoader.activeFontTag())
             : null;
         if (cacheKey != null) {
             synchronized (CACHE_LOCK) {
@@ -396,7 +396,7 @@ public final class RichTextFormatter {
     /** 主动从主题预登记全部 7 组 TextMetricsParams（按排版指纹去重，纯换色/深浅切换 0 开销跳过）。 */
     public static void warmMetricsFromTheme(Context ctx, NativeTheme theme) {
         if (ctx == null || theme == null || Build.VERSION.SDK_INT < 28) return;
-        String mKey = theme.useSerif + "|" + NativeFontLoader.isUsingSystemUiFont() + "|" + theme.bodySp
+        String mKey = theme.useSerif + "|" + NativeFontLoader.activeFontTag() + "|" + theme.bodySp
             + "|" + theme.fontScale + "|" + theme.density + "|" + theme.scaledDensity;
         if (mKey.equals(lastWarmedMetricsKey) && METRICS_PARAMS.get(STYLE_BODY) != null) return;
         Object[] cached;

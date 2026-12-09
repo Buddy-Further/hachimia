@@ -175,7 +175,7 @@ public final class NativeTheme {
 
     public static NativeTheme resolve(Context ctx, ThemePrefs prefs) {
         ThemePrefs p = prefs == null ? ThemePrefs.read(ctx) : prefs;
-        NativeFontLoader.setUseSystemUiFont(ThemePrefs.useSystemUiFont(p.uifont));
+        NativeFontLoader.setFontSlots(p.uifont, p.readfont);
         boolean dark = ThemePrefs.isModeDark(ctx, p.mode);
         String wallHex = NativeHostBridge.wallColor(ctx);
         float scale = ThemePrefs.fontScaleForKey(p.fs);

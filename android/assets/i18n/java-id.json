@@ -1300,5 +1300,10 @@
   "将永久删除文件「{0}」，无法恢复。": "Hapus permanen file \"{0}\"? Tidak dapat dibatalkan.",
   "将永久删除文件夹「{0}」及其全部内容，无法恢复。": "Hapus permanen folder \"{0}\" beserta seluruh isinya? Tidak dapat dibatalkan.",
   "将永久删除选中的 {0} 项，无法恢复。": "Hapus permanen {0} item terpilih? Tidak dapat dibatalkan.",
-  "打开目录失败：{0}": "Gagal membuka direktori: {0}"
+  "打开目录失败：{0}": "Gagal membuka direktori: {0}",
+  "界面字体": "Font antarmuka",
+  "默认用应用自带的 Inter 与思源黑体，不受系统字体主题影响": "Secara default memakai Inter dan Source Han Sans bawaan aplikasi, tidak terpengaruh tema font sistem",
+  "回复字体": "Font balasan",
+  "自选…": "Kustom…",
+  "还没有导入字体": "Belum ada font yang diimpor"
 }

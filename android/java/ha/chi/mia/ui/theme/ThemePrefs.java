@@ -250,11 +250,13 @@ public final class ThemePrefs {
     }
 
     private static String normalizeUiFont(String f) {
-        return "system".equals(f) ? "system" : "cc";
+        if ("system".equals(f)) return "system";
+        return UserFontStore.isUserFontPref(f) ? f : "cc";
     }
 
     private static String normalizeReadFont(String f) {
-        return "sans".equals(f) ? "sans" : "serif";
+        if ("sans".equals(f)) return "sans";
+        return UserFontStore.isUserFontPref(f) ? f : "serif";
     }
 
     private static String normalizeFs(String f) {

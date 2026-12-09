@@ -1300,5 +1300,10 @@
   "将永久删除文件「{0}」，无法恢复。": "¿Eliminar permanentemente el archivo \"{0}\"? No se puede deshacer.",
   "将永久删除文件夹「{0}」及其全部内容，无法恢复。": "¿Eliminar permanentemente la carpeta \"{0}\" y todo su contenido? No se puede deshacer.",
   "将永久删除选中的 {0} 项，无法恢复。": "¿Eliminar permanentemente los {0} elementos seleccionados? No se puede deshacer.",
-  "打开目录失败：{0}": "No se pudo abrir la carpeta: {0}"
+  "打开目录失败：{0}": "No se pudo abrir la carpeta: {0}",
+  "界面字体": "Fuente de la interfaz",
+  "默认用应用自带的 Inter 与思源黑体，不受系统字体主题影响": "Por defecto usa Inter y Source Han Sans incluidas, sin que les afecten los temas de fuente del sistema",
+  "回复字体": "Fuente de las respuestas",
+  "自选…": "Propia…",
+  "还没有导入字体": "Aún no hay fuentes importadas"
 }

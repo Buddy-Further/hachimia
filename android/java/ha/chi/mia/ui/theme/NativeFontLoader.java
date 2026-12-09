@@ -58,14 +58,27 @@ public final class NativeFontLoader {
     private static volatile Typeface cachedSerifBold;
     private static volatile Typeface cachedMono;
     private static volatile boolean useSystemUiFont;
+    private static volatile String activeUiFontId = "";
+    private static volatile String activeReadFontId = "";
     private static volatile boolean bundledSansLoaded;
     private static volatile boolean bundledSerifLoaded;
     private static volatile boolean bundledMonoLoaded;
 
     private NativeFontLoader() {}
 
-    public static void setUseSystemUiFont(boolean system) { useSystemUiFont = system; }
+    public static void setUseSystemUiFont(boolean system) {
+        useSystemUiFont = system;
+        if (system) activeUiFontId = "";
+    }
+    public static void setFontSlots(String uifont, String readfont) {
+        useSystemUiFont = ThemePrefs.useSystemUiFont(uifont);
+        activeUiFontId = UserFontStore.userFontId(uifont);
+        activeReadFontId = UserFontStore.userFontId(readfont);
+    }
     public static boolean isUsingSystemUiFont() { return useSystemUiFont; }
+    public static String activeFontTag() {
+        return (useSystemUiFont ? "sys" : activeUiFontId) + "/" + activeReadFontId;
+    }
     public static boolean isBundledSansLoaded() { return bundledSansLoaded; }
     public static boolean isBundledSerifLoaded() { return bundledSerifLoaded; }
     public static boolean isBundledMonoLoaded() { return bundledMonoLoaded; }
@@ -83,13 +96,25 @@ public final class NativeFontLoader {
     public static Typeface bodyTypeface(Context ctx) { return bodyTypeface(ctx, false); }
 
     public static Typeface bodyTypeface(Context ctx, boolean useSerif) {
-        if (useSerif) return serifTypeface(ctx);
+        if (useSerif) {
+            String rid = activeReadFontId;
+            if (!rid.isEmpty()) {
+                Typeface uf = UserFontStore.resolveTypeface(ctx, rid, true, false);
+                if (uf != null) return uf;
+            }
+            return serifTypeface(ctx);
+        }
+        String uid = activeUiFontId;
+        if (!uid.isEmpty()) {
+            Typeface uf = UserFontStore.resolveTypeface(ctx, uid, false, false);
+            if (uf != null) return uf;
+        }
         if (useSystemUiFont) return Typeface.SANS_SERIF != null ? Typeface.SANS_SERIF : Typeface.DEFAULT;
         Typeface tf = cachedBody;
         if (tf != null) return tf;
         synchronized (LOCK) {
             if (cachedBody != null) return cachedBody;
-            Typeface loaded = loadBundledSans(ctx);
+            Typeface loaded = loadBundledChain(ctx, false);
             if (loaded != null) bundledSansLoaded = true;
             else loaded = probeFirstFont(BODY_FONT_PATHS);
             if (loaded == null) loaded = Typeface.SANS_SERIF != null ? Typeface.SANS_SERIF : Typeface.DEFAULT;
@@ -103,15 +128,10 @@ public final class NativeFontLoader {
         if (tf != null) return tf;
         synchronized (LOCK) {
             if (cachedSerif != null) return cachedSerif;
-            Typeface loaded = loadBundledSerif(ctx);
-            if (loaded != null) {
-                bundledSerifLoaded = true;
-            } else {
-                loaded = probeFirstFont(SERIF_FONT_PATHS);
-            }
-            if (loaded == null) {
-                loaded = Typeface.SERIF != null ? Typeface.SERIF : Typeface.DEFAULT;
-            }
+            Typeface loaded = loadBundledChain(ctx, true);
+            if (loaded != null) bundledSerifLoaded = true;
+            else loaded = probeFirstFont(SERIF_FONT_PATHS);
+            if (loaded == null) loaded = Typeface.SERIF != null ? Typeface.SERIF : Typeface.DEFAULT;
             cachedSerif = loaded;
             return loaded;
         }
@@ -120,6 +140,11 @@ public final class NativeFontLoader {
     public static Typeface bodyBoldTypeface(Context ctx) { return bodyBoldTypeface(ctx, false); }
 
     public static Typeface bodyBoldTypeface(Context ctx, boolean useSerif) {
+        String id = useSerif ? activeReadFontId : activeUiFontId;
+        if (!id.isEmpty()) {
+            Typeface uf = UserFontStore.resolveTypeface(ctx, id, useSerif, true);
+            if (uf != null) return uf;
+        }
         if (!useSerif && useSystemUiFont) {
             if (cachedSystemBold != null) return cachedSystemBold;
             Typeface sb = createMediumBold(Typeface.SANS_SERIF != null ? Typeface.SANS_SERIF : Typeface.DEFAULT);
@@ -139,7 +164,7 @@ public final class NativeFontLoader {
         }
     }
 
-    private static Typeface createMediumBold(Typeface base) {
+    static Typeface createMediumBold(Typeface base) {
         try {
             if (base != null) {
                 Typeface bold = Build.VERSION.SDK_INT >= 28
@@ -157,74 +182,46 @@ public final class NativeFontLoader {
         synchronized (LOCK) {
             if (cachedMono != null) return cachedMono;
             Typeface loaded = loadBundledMono(ctx);
-            if (loaded != null) {
-                bundledMonoLoaded = true;
-            } else {
-                loaded = probeFirstFont(MONO_FONT_PATHS);
-            }
-            if (loaded == null) {
-                loaded = Typeface.MONOSPACE != null ? Typeface.MONOSPACE : Typeface.DEFAULT;
-            }
+            if (loaded != null) bundledMonoLoaded = true;
+            else loaded = probeFirstFont(MONO_FONT_PATHS);
+            if (loaded == null) loaded = Typeface.MONOSPACE != null ? Typeface.MONOSPACE : Typeface.DEFAULT;
             cachedMono = loaded;
             return loaded;
         }
     }
 
-    private static Typeface loadBundledSans(Context ctx) {
-        AssetManager am = assetsOf(ctx);
-        if (am == null) return null;
-        if (Build.VERSION.SDK_INT >= 29) {
-            try {
-                FontFamily inter = buildFamily(am,
-                    new String[] { "inter-400.otf", "inter-500.otf", "inter-500.otf", "inter-700.otf" },
-                    new int[] { 400, 500, 600, 700 },
-                    new int[] { 0, 0, 0, 0 });
-                FontFamily hei = buildFamily(am,
-                    new String[] { "hei-400.otf", "hei-500.otf", "hei-500.otf", "hei-700.otf" },
-                    new int[] { 400, 500, 600, 700 },
-                    new int[] { 0, 0, 0, 0 });
-                if (inter != null && hei != null) {
-                    return new Typeface.CustomFallbackBuilder(inter)
-                        .addCustomFallback(hei)
-                        .setSystemFallback("sans-serif")
-                        .setStyle(new FontStyle(400, FontStyle.FONT_SLANT_UPRIGHT))
-                        .build();
-                }
-            } catch (Throwable ignored) {
-                /* fall through to legacy asset or system probe */
-            }
-        }
-        return loadLegacyAsset(am, "hei-400.otf");
+    static FontFamily[] buildBundledSansFamilies(AssetManager am) throws Exception {
+        return new FontFamily[] {
+            buildFamily(am, new String[] { "inter-400.otf", "inter-500.otf", "inter-500.otf", "inter-700.otf" },
+                new int[] { 400, 500, 600, 700 }, new int[] { 0, 0, 0, 0 }),
+            buildFamily(am, new String[] { "hei-400.otf", "hei-500.otf", "hei-500.otf", "hei-700.otf" },
+                new int[] { 400, 500, 600, 700 }, new int[] { 0, 0, 0, 0 })
+        };
     }
 
-    private static Typeface loadBundledSerif(Context ctx) {
+    static FontFamily[] buildBundledSerifFamilies(AssetManager am) throws Exception {
+        return new FontFamily[] {
+            buildFamily(am, new String[] { "spectral-400.otf", "spectral-400i.otf", "spectral-500.otf", "spectral-600.otf", "spectral-600.otf" },
+                new int[] { 400, 400, 500, 600, 700 }, new int[] { 0, 1, 0, 0, 0 }),
+            buildFamily(am, new String[] { "song-400.otf", "song-600.otf", "song-600.otf" },
+                new int[] { 400, 600, 700 }, new int[] { 0, 0, 0 })
+        };
+    }
+
+    private static Typeface loadBundledChain(Context ctx, boolean serif) {
         AssetManager am = assetsOf(ctx);
         if (am == null) return null;
         if (Build.VERSION.SDK_INT >= 29) {
             try {
-                FontFamily spectral = buildFamily(am,
-                    new String[] {
-                        "spectral-400.otf", "spectral-400i.otf", "spectral-500.otf",
-                        "spectral-600.otf", "spectral-600.otf"
-                    },
-                    new int[] { 400, 400, 500, 600, 700 },
-                    new int[] { 0, 1, 0, 0, 0 });
-                FontFamily song = buildFamily(am,
-                    new String[] { "song-400.otf", "song-600.otf", "song-600.otf" },
-                    new int[] { 400, 600, 700 },
-                    new int[] { 0, 0, 0 });
-                if (spectral != null && song != null) {
-                    return new Typeface.CustomFallbackBuilder(spectral)
-                        .addCustomFallback(song)
-                        .setSystemFallback("serif")
-                        .setStyle(new FontStyle(400, FontStyle.FONT_SLANT_UPRIGHT))
-                        .build();
+                FontFamily[] fams = serif ? buildBundledSerifFamilies(am) : buildBundledSansFamilies(am);
+                if (fams[0] != null && fams[1] != null) {
+                    return new Typeface.CustomFallbackBuilder(fams[0]).addCustomFallback(fams[1])
+                        .setSystemFallback(serif ? "serif" : "sans-serif")
+                        .setStyle(new FontStyle(400, FontStyle.FONT_SLANT_UPRIGHT)).build();
                 }
-            } catch (Throwable ignored) {
-                /* fall through to legacy asset or system probe */
-            }
+            } catch (Throwable ignored) { /* fall through */ }
         }
-        return loadLegacyAsset(am, "song-400.otf");
+        return loadLegacyAsset(am, serif ? "song-400.otf" : "hei-400.otf");
     }
 
     private static Typeface loadBundledMono(Context ctx) {
@@ -232,24 +229,15 @@ public final class NativeFontLoader {
         if (am == null) return null;
         if (Build.VERSION.SDK_INT >= 29) {
             try {
-                FontFamily mono = buildFamily(am,
-                    new String[] { "ccmono.ttf" },
-                    new int[] { 400 },
-                    new int[] { 0 });
-                FontFamily hei = buildFamily(am,
-                    new String[] { "hei-400.otf", "hei-500.otf", "hei-700.otf" },
-                    new int[] { 400, 500, 700 },
-                    new int[] { 0, 0, 0 });
+                FontFamily mono = buildFamily(am, new String[] { "ccmono.ttf" }, new int[] { 400 }, new int[] { 0 });
+                FontFamily hei = buildFamily(am, new String[] { "hei-400.otf", "hei-500.otf", "hei-700.otf" },
+                    new int[] { 400, 500, 700 }, new int[] { 0, 0, 0 });
                 if (mono != null) {
                     Typeface.CustomFallbackBuilder b = new Typeface.CustomFallbackBuilder(mono);
                     if (hei != null) b.addCustomFallback(hei);
-                    return b.setSystemFallback("monospace")
-                        .setStyle(new FontStyle(400, FontStyle.FONT_SLANT_UPRIGHT))
-                        .build();
+                    return b.setSystemFallback("monospace").setStyle(new FontStyle(400, FontStyle.FONT_SLANT_UPRIGHT)).build();
                 }
-            } catch (Throwable ignored) {
-                /* fall through to legacy asset or system probe */
-            }
+            } catch (Throwable ignored) { /* fall through */ }
         }
         return loadLegacyAsset(am, "ccmono.ttf");
     }
@@ -270,7 +258,7 @@ public final class NativeFontLoader {
         return fb != null ? fb.build() : null;
     }
 
-    private static AssetManager assetsOf(Context ctx) {
+    static AssetManager assetsOf(Context ctx) {
         if (ctx == null) return null;
         try { return ctx.getAssets(); } catch (Throwable ignored) { return null; }
     }

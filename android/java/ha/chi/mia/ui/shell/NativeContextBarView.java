@@ -22,13 +22,10 @@ import java.util.Locale;
 import java.util.function.Supplier;
 
 /**
- * 原生会话上下文用量条（16dp 单行居中，支持额度联合展示）。
- * 文字统一单色画在中性底上，用量进度画成底部细轨，杜绝彩色填充上叠印小字的撞色与左右割裂；
- * 所有文字墨色都经 WCAG 对比度校验（≥ 4.5:1）。
+ * 原生会话上下文用量条（16dp 单行居中，支持额度联合展示，对齐 Web #ctxbar 满高填充与双色裁切文字）。
  */
 public final class NativeContextBarView extends View {
     private static final double MIN_TEXT_CONTRAST = 4.5;
-    private static final float TRACK_DP = 2f;
 
     private NativeTheme theme;
     private ContextUsageState lastUsage = ContextUsageState.EMPTY;
@@ -55,7 +52,7 @@ public final class NativeContextBarView extends View {
     private ContextUsageState.Level lastLevel = ContextUsageState.Level.NORMAL;
     private boolean lastLiveStreaming;
     private String lastSkin = "";
-    private int fillC0, fillC1, labelColor;
+    private int fillC0, fillC1, labelColor, onFillColor;
     private int insetLeft, insetRight;
     private int lastFillW = -1, lastFillH = -1;
     private LinearGradient fillGradient;
@@ -209,6 +206,9 @@ public final class NativeContextBarView extends View {
         }
         int ink = level == ContextUsageState.Level.NORMAL ? theme.fgSub : theme.fg;
         labelColor = resolveLegibleInk(ink, theme.fg, theme.tokens.bg2, MIN_TEXT_CONTRAST);
+        onFillColor = level == ContextUsageState.Level.NORMAL
+            ? theme.tokens.rules.contextBarOnFill(theme.tokens)
+            : 0xFF111111;
     }
 
     /** 纯 JVM 可测：把 ink 逐步向 towards 混色，直到对 bg 的对比度 ≥ minRatio（towards 本身不达标时返回 towards）。 */
@@ -229,7 +229,7 @@ public final class NativeContextBarView extends View {
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int w = MeasureSpec.getSize(widthMeasureSpec);
-        int h = getVisibility() == GONE ? 0 : theme.dp(18);
+        int h = getVisibility() == GONE ? 0 : theme.dp(16);
         setMeasuredDimension(resolveSize(w, widthMeasureSpec), resolveSize(h, heightMeasureSpec));
     }
 
@@ -252,14 +252,12 @@ public final class NativeContextBarView extends View {
         boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
         int fillLeft = rtl ? (w - fillW) : 0;
         int fillRight = rtl ? w : fillW;
-        int trackH = Math.min(barH, Math.max(2, theme.dp(TRACK_DP)));
-        int trackTop = barH - trackH;
 
-        if (fillW > 0 && trackH > 0) {
+        if (fillW > 0 && barH > 0) {
             if (fillC0 != fillC1) {
-                if (fillGradient == null || lastFillW != fillW || lastFillH != trackH) {
+                if (fillGradient == null || lastFillW != fillW || lastFillH != barH) {
                     lastFillW = fillW;
-                    lastFillH = trackH;
+                    lastFillH = barH;
                     fillGradient = new LinearGradient(
                         fillLeft, 0f, fillRight, 0f,
                         fillC0, fillC1, Shader.TileMode.CLAMP);
@@ -269,14 +267,14 @@ public final class NativeContextBarView extends View {
                 fillPaint.setShader(null);
                 fillPaint.setColor(fillC0);
             }
-            canvas.drawRect(fillLeft, trackTop, fillRight, barH, fillPaint);
+            canvas.drawRect(fillLeft, 0f, fillRight, barH, fillPaint);
         }
 
         if (divH > 0) {
             canvas.drawRect(0f, barH, w, h, divPaint);
         }
 
-        if (!combinedText.isEmpty() && trackTop > 0) {
+        if (!combinedText.isEmpty() && barH > 0) {
             int padH = theme.dp(12);
             float availW = Math.max(0f, w - insetLeft - insetRight - padH * 2f);
             boolean hotBold = lastLevel == ContextUsageState.Level.NORMAL && quotaWarnLevel >= 2;
@@ -301,26 +299,45 @@ public final class NativeContextBarView extends View {
             }
             if (!cachedDrawStr.isEmpty()) {
                 float cx = insetLeft + Math.max(0, w - insetLeft - insetRight) * 0.5f;
-                float baselineY = trackTop * 0.5f - (textFm.ascent + textFm.descent) * 0.5f;
+                float baselineY = barH * 0.5f - (textFm.ascent + textFm.descent) * 0.5f;
                 boolean tintQuota = lastLevel == ContextUsageState.Level.NORMAL
                     && quotaWarnLevel > 0 && cachedQuotaStart >= 0;
-                textPaint.setColor(labelColor);
-                if (tintQuota) {
-                    float leftX = cx - cachedDrawFullW * 0.5f;
-                    textPaint.setTextAlign(Paint.Align.LEFT);
-                    if (cachedQuotaStart > 0) {
-                        canvas.drawText(cachedDrawStr, 0, cachedQuotaStart, leftX, baselineY, textPaint);
-                    }
-                    textPaint.setColor(quotaWarnInk(theme.tokens, theme.fg, quotaWarnLevel));
-                    if (hotBold) textPaint.setTypeface(theme.uiBoldTypeface);
-                    canvas.drawText(cachedDrawStr, cachedQuotaStart, cachedDrawStr.length(),
-                        leftX + cachedDrawPrefixW, baselineY, textPaint);
-                    if (hotBold) textPaint.setTypeface(theme.uiTypeface);
-                    textPaint.setTextAlign(Paint.Align.CENTER);
+                if (fillW <= 0) {
+                    drawLabelText(canvas, cx, baselineY, labelColor, tintQuota, hotBold);
+                } else if (fillW >= w) {
+                    drawLabelText(canvas, cx, baselineY, onFillColor, false, hotBold);
                 } else {
-                    canvas.drawText(cachedDrawStr, 0, cachedDrawStr.length(), cx, baselineY, textPaint);
+                    canvas.save();
+                    if (rtl) canvas.clipRect(0, 0, fillLeft, barH);
+                    else canvas.clipRect(fillRight, 0, w, barH);
+                    drawLabelText(canvas, cx, baselineY, labelColor, tintQuota, hotBold);
+                    canvas.restore();
+
+                    canvas.save();
+                    canvas.clipRect(fillLeft, 0, fillRight, barH);
+                    drawLabelText(canvas, cx, baselineY, onFillColor, false, hotBold);
+                    canvas.restore();
                 }
             }
+        }
+    }
+
+    private void drawLabelText(Canvas canvas, float cx, float baselineY, int baseColor, boolean tintQuota, boolean hotBold) {
+        textPaint.setColor(baseColor);
+        if (tintQuota) {
+            float leftX = cx - cachedDrawFullW * 0.5f;
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            if (cachedQuotaStart > 0) {
+                canvas.drawText(cachedDrawStr, 0, cachedQuotaStart, leftX, baselineY, textPaint);
+            }
+            textPaint.setColor(quotaWarnInk(theme.tokens, theme.fg, quotaWarnLevel));
+            if (hotBold) textPaint.setTypeface(theme.uiBoldTypeface);
+            canvas.drawText(cachedDrawStr, cachedQuotaStart, cachedDrawStr.length(),
+                leftX + cachedDrawPrefixW, baselineY, textPaint);
+            if (hotBold) textPaint.setTypeface(theme.uiTypeface);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+        } else {
+            canvas.drawText(cachedDrawStr, 0, cachedDrawStr.length(), cx, baselineY, textPaint);
         }
     }
 
@@ -393,45 +410,39 @@ public final class NativeContextBarView extends View {
 
     public static int mixColors(int c1, int c2, float w1) {
         float w2 = 1f - w1;
-        int a = Math.round(((c1 >>> 24) & 0xFF) * w1 + ((c2 >>> 24) & 0xFF) * w2);
-        int r = Math.round(((c1 >>> 16) & 0xFF) * w1 + ((c2 >>> 16) & 0xFF) * w2);
-        int g = Math.round(((c1 >>> 8) & 0xFF) * w1 + ((c2 >>> 8) & 0xFF) * w2);
-        int b = Math.round((c1 & 0xFF) * w1 + (c2 & 0xFF) * w2);
-        return (a << 24) | (r << 16) | (g << 8) | b;
+        return (Math.round(((c1 >>> 24) & 0xFF) * w1 + ((c2 >>> 24) & 0xFF) * w2) << 24)
+            | (Math.round(((c1 >>> 16) & 0xFF) * w1 + ((c2 >>> 16) & 0xFF) * w2) << 16)
+            | (Math.round(((c1 >>> 8) & 0xFF) * w1 + ((c2 >>> 8) & 0xFF) * w2) << 8)
+            | Math.round((c1 & 0xFF) * w1 + (c2 & 0xFF) * w2);
     }
 
     public static String formatUsageLabel(ContextUsageState u) {
-        if (u == null) return "";
-        if (u.compacting()) return NativeTheme.t("正在压缩上下文…");
-        if (!u.hasBarData()) return "";
-        return formatTokens(u.contextTokens()) + " / " + formatTokens(u.effectiveScale());
+        if (u == null || (!u.compacting() && !u.hasBarData())) return "";
+        return u.compacting() ? NativeTheme.t("正在压缩上下文…")
+            : formatTokens(u.contextTokens()) + " / " + formatTokens(u.effectiveScale());
     }
 
     public static String formatDisplayLabel(ContextUsageState u) {
         if (u == null) return "";
         if (u.compacting()) return NativeTheme.t("正在压缩上下文…");
         if (u.hasBarData()) return formatTokens(u.contextTokens()) + " / " + formatTokens(u.effectiveScale());
-        if (u.contextTokens() > 0) {
-            return NativeTheme.f("上下文 {0} · 容量未知", formatTokens(u.contextTokens()));
-        }
-        return "";
+        return u.contextTokens() > 0 ? NativeTheme.f("上下文 {0} · 容量未知", formatTokens(u.contextTokens())) : "";
     }
 
     public static String formatPercentText(ContextUsageState u) {
-        if (u == null || !u.hasBarData()) return "";
-        return u.percent() + "%";
+        return (u == null || !u.hasBarData()) ? "" : (u.percent() + "%");
     }
 
     private static String formatTokens(int tokens) {
         if (tokens < 1000) return String.valueOf(Math.max(0, tokens));
-        if (tokens < 1_000_000) return String.format(Locale.ROOT, "%.1fk", tokens / 1000.0);
-        return String.format(Locale.ROOT, "%.2fM", tokens / 1_000_000.0);
+        return tokens < 1_000_000 ? String.format(Locale.ROOT, "%.1fk", tokens / 1000.0)
+            : String.format(Locale.ROOT, "%.2fM", tokens / 1_000_000.0);
     }
 
     private static String formatCompactTokens(int tokens) {
         if (tokens < 1000) return String.valueOf(Math.max(0, tokens));
         if (tokens < 9950) return String.format(Locale.ROOT, "%.1fk", tokens / 1000.0);
-        if (tokens < 999_500) return Math.round(tokens / 1000.0) + "k";
-        return String.format(Locale.ROOT, "%.2fM", tokens / 1_000_000.0);
+        return tokens < 999_500 ? (Math.round(tokens / 1000.0) + "k")
+            : String.format(Locale.ROOT, "%.2fM", tokens / 1_000_000.0);
     }
 }

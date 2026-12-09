@@ -4,6 +4,7 @@ import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.OklchMonet;
 import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.ThemeTokens;
+import ha.chi.mia.ui.theme.UserFontStore;
 
 /**
  * 纯 JVM OKLCH Monet 拾色引擎与 ThemePrefs / NativeFontLoader 排版偏好单测。
@@ -249,6 +250,21 @@ public final class OklchMonetTest {
 
         ThemePrefs defaultRf = new ThemePrefs("qiusuo", "light", null, "m", "", "");
         check("serif".equals(defaultRf.readfont), "ctor normalizes null readfont -> serif");
+
+        // User-imported custom font slot ("u:<12-hex>") preservation & validation
+        check(UserFontStore.isUserFontPref("u:2c460a7a7106"), "isUserFontPref accepts valid 12-hex id");
+        check(!UserFontStore.isUserFontPref("u:2C460A7A7106"), "isUserFontPref rejects uppercase hex");
+        check(!UserFontStore.isUserFontPref("u:short"), "isUserFontPref rejects short id");
+        check("2c460a7a7106".equals(UserFontStore.userFontId("u:2c460a7a7106")), "userFontId extracts 12-hex id");
+        check("".equals(UserFontStore.userFontId("serif")), "userFontId empty for builtin slot");
+        ThemePrefs customFonts = new ThemePrefs("qiusuo", "light", "u:2c460a7a7106", "u:2c460a7a7106", "s", "", "");
+        check("u:2c460a7a7106".equals(customFonts.uifont) && "u:2c460a7a7106".equals(customFonts.readfont),
+            "ThemePrefs preserves valid user-imported u:<id> in both uifont and readfont");
+        check(ThemePrefs.useSerifForKey(customFonts.readfont),
+            "user-imported readfont keeps serif fallback & 1.78 line-height (matching Web)");
+        ThemePrefs badCustom = new ThemePrefs("qiusuo", "light", "u:../evil", "u:zzzzzzzzzzzz", "m", "", "");
+        check("cc".equals(badCustom.uifont) && "serif".equals(badCustom.readfont),
+            "ThemePrefs rejects invalid u: values cleanly");
 
         ThemePrefs mutated = base.withSkin("goucheng").withMode("dark").withReadFont("sans").withUiFont("system").withFs("xl");
         check("goucheng".equals(mutated.skin) && "dark".equals(mutated.mode)

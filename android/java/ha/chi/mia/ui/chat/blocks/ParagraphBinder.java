@@ -282,6 +282,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             boolean tfRoleChanged = useRead != (!state.isUser || "quote".equals(state.variant));
             boolean typoChanged = state.theme == null
                 || state.theme.uiTypeface != theme.uiTypeface
+                || state.theme.readTypeface != theme.readTypeface
                 || Float.compare(state.fontScale, theme.fontScale) != 0
                 || state.useSerif != theme.useSerif
                 || Float.compare(state.theme.bodySp, theme.bodySp) != 0;

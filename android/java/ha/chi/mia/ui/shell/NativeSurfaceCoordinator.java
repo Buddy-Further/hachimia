@@ -340,6 +340,9 @@ final class NativeSurfaceCoordinator {
             @Override public void onThemePreferenceChanged() {
                 if (destroyed) return;
                 chatView.applySelectedTheme(NativeTheme.defaultTheme(act));
+                UserFontSync.ensureActiveCached(act, () -> {
+                    if (!destroyed) chatView.applySelectedTheme(NativeTheme.defaultTheme(act));
+                });
             }
 
             @Override public void onUiPrefChanged(String key, Object val) {

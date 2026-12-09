@@ -1,6 +1,7 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -12,12 +13,15 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.Toast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.ThemeTokens;
+import ha.chi.mia.ui.theme.UserFontStore;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +32,7 @@ import java.util.function.Function;
 final class NativeSettingsGeneral extends LinearLayout {
     private static final String[][] SKINS = skinOptions();
     private static final String[][] MODES = {{"auto", "跟随系统"}, {"light", "浅"}, {"dark", "深"}};
+    private static final String[][] UI_FONTS = {{"cc", "默认"}, {"system", "跟随系统"}};
     private static final String[][] FONTS = {{"serif", "衬线"}, {"sans", "无衬线"}};
     private static final String[][] SIZES = {{"s", "小"}, {"m", "中"}, {"l", "大"}, {"xl", "特大"}};
     private static final String CUSTOM = "自定颜色";
@@ -43,9 +48,10 @@ final class NativeSettingsGeneral extends LinearLayout {
     private final List<Swatch> swatches = new ArrayList<>();
     private final List<NativeSettingsFlow> segments = new ArrayList<>();
     private final NativeSettingsFlow palette;
-    private final Button custom, save;
+    private final Button custom, save, uiFontPick, readFontPick;
     private final LinearLayout customEditor;
     private final EditText hex;
+    private List<UserFontSync.FontItem> importedFonts = List.of();
     private NativeTheme theme;
     private boolean closed;
 
@@ -95,10 +101,18 @@ final class NativeSettingsGeneral extends LinearLayout {
         customEditor.addView(save, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
         addView(customEditor, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        options("回复字体", "Antigravity 回复正文的字体", FONTS, p -> p.readfont, value -> ThemePrefs.saveReadFont(act, value));
+        uiFontPick = fontOptions("界面字体", "默认用应用自带的 Inter 与思源黑体，不受系统字体主题影响",
+            UI_FONTS, p -> p.uifont, value -> ThemePrefs.saveUiFont(act, value), false);
+        readFontPick = fontOptions("回复字体", "Antigravity 回复正文的字体",
+            FONTS, p -> p.readfont, value -> ThemePrefs.saveReadFont(act, value), true);
         options("正文字号", "对话和输入框里的字", SIZES, p -> p.fs, value -> ThemePrefs.saveFontSize(act, value));
         rows.get(rows.size() - 1).setDivided(false);
         restyle(theme);
+        UserFontSync.fetchListAsync(act, list -> {
+            if (closed) return;
+            importedFonts = list;
+            updateFontPickButtons(ThemePrefs.read(act));
+        });
     }
 
     static String[][] skinOptions() {
@@ -107,6 +121,83 @@ final class NativeSettingsGeneral extends LinearLayout {
         String[][] options = new String[keys.length][];
         for (int i = 0; i < keys.length; i++) options[i] = new String[] { keys[i], i < labels.length ? labels[i] : keys[i] };
         return options;
+    }
+
+    private Button fontOptions(String label, String note, String[][] options, Function<ThemePrefs, String> preference,
+                               Consumer<String> saveValue, boolean readSlot) {
+        var group = new NativeSettingsFlow(getContext(), true);
+        for (String[] option : options) {
+            Button choice = NativeSettingsViews.button(getContext(), NativeHostBridge.t(option[1]));
+            choice.setOnClickListener(v -> {
+                if (closed || option[0].equals(preference.apply(ThemePrefs.read(act)))) return;
+                saveValue.accept(option[0]);
+                applyPrefs();
+            });
+            group.addView(choice, new ViewGroup.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+            choices.add(new Choice(choice, option[0], preference));
+        }
+        Button pick = NativeSettingsViews.button(getContext(), NativeHostBridge.t("自选…"));
+        pick.setOnClickListener(v -> openUserFontPicker(readSlot));
+        group.addView(pick, new ViewGroup.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        segments.add(group);
+        row(label, note, group, false);
+        return pick;
+    }
+
+    private void openUserFontPicker(boolean readSlot) {
+        if (closed) return;
+        UserFontSync.fetchListAsync(act, list -> {
+            if (closed) return;
+            importedFonts = list;
+            updateFontPickButtons(ThemePrefs.read(act));
+            if (list.isEmpty()) {
+                Toast.makeText(act, NativeHostBridge.t("还没有导入字体"), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            ThemePrefs cur = ThemePrefs.read(act);
+            String curId = UserFontStore.userFontId(readSlot ? cur.readfont : cur.uifont);
+            String[] labels = new String[list.size()];
+            int checked = -1;
+            for (int i = 0; i < list.size(); i++) {
+                UserFontSync.FontItem item = list.get(i);
+                labels[i] = item.name();
+                if (item.id().equals(curId)) checked = i;
+            }
+            AlertDialog dlg = ThemeDialogHelper.alertBuilder(act, theme)
+                .setTitle(NativeHostBridge.t(readSlot ? "回复字体" : "界面字体"))
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (closed || which < 0 || which >= list.size()) return;
+                    String id = list.get(which).id();
+                    String pref = "u:" + id;
+                    if (readSlot) ThemePrefs.saveReadFont(act, pref);
+                    else ThemePrefs.saveUiFont(act, pref);
+                    UserFontSync.ensureFontCached(act, id, () -> { if (!closed) applyPrefs(); });
+                    applyPrefs();
+                })
+                .setNegativeButton(NativeHostBridge.t("取消"), null)
+                .create();
+            ThemeDialogHelper.showZeroAnim(dlg);
+        });
+    }
+
+    private void updateFontPickButtons(ThemePrefs prefs) {
+        styleFontPick(uiFontPick, prefs.uifont);
+        styleFontPick(readFontPick, prefs.readfont);
+    }
+
+    private void styleFontPick(Button btn, String pref) {
+        if (btn == null) return;
+        String id = UserFontStore.userFontId(pref);
+        boolean active = !id.isEmpty();
+        String title = NativeHostBridge.t("自选…");
+        if (active) {
+            for (UserFontSync.FontItem item : importedFonts) {
+                if (item.id().equals(id)) { title = item.name(); break; }
+            }
+        }
+        btn.setText(title);
+        NativeSettingsViews.segment(btn, theme, active);
     }
 
     private void options(String label, String note, String[][] options, Function<ThemePrefs, String> preference,
@@ -205,6 +296,7 @@ final class NativeSettingsGeneral extends LinearLayout {
         for (Choice choice : choices) {
             NativeSettingsViews.segment(choice.view(), theme, choice.key().equals(choice.selected().apply(prefs)));
         }
+        updateFontPickButtons(prefs);
         String current = ThemePrefs.readAccentOverride(act, theme.dark);
         boolean preset = false;
         int paper = NativeSettingsViews.panelColor(theme);

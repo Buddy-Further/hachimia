@@ -54,15 +54,11 @@ public final class ParagraphTextView extends TextView {
     private long downAt;
     private boolean trackingTap;
     private final int touchSlop;
-    private float pillPadVPx;
-    private int extraTopPadPx;
-    private int extraBotPadPx;
 
     public ParagraphTextView(Context ctx) {
         super(ctx);
         this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
         float density = ctx.getResources().getDisplayMetrics().density;
-        this.pillPadVPx = ParagraphGeometry.inlineCodePadVDp() * density;
         this.canvasHelper = new ParagraphCanvasHelper(density);
         linkUnderlinePaint.setStyle(Paint.Style.STROKE);
         linkUnderlinePaint.setStrokeCap(Paint.Cap.BUTT);
@@ -88,17 +84,18 @@ public final class ParagraphTextView extends TextView {
         boundTheme = theme;
         boolean sameGeo = prev != null
             && prev.useSerif == theme.useSerif
+            && prev.uiTypeface == theme.uiTypeface
+            && prev.readTypeface == theme.readTypeface
             && Float.compare(prev.bodySp, theme.bodySp) == 0
             && Float.compare(prev.fontScale, theme.fontScale) == 0
             && Float.compare(prev.density, theme.density) == 0
             && Float.compare(prev.tokens.rules.inlineCodeCornerDp(), theme.tokens.rules.inlineCodeCornerDp()) == 0;
-        pillPadVPx = theme.dpF(ParagraphGeometry.inlineCodePadVDp());
         float linkStrokePx = canvasHelper.applyTheme(theme);
         linkUnderlinePaint.setColor(theme.tokens.toolColor);
+        linkUnderlinePaint.setAlpha(0x66);
         linkUnderlinePaint.setStrokeWidth(linkStrokePx);
         if (!sameGeo) {
             lastBoundSource = null;
-            syncCodeVerticalPadding();
             geometryDirty = true;
         } else {
             invalidate();
@@ -113,23 +110,7 @@ public final class ParagraphTextView extends TextView {
 
     @Override
     public void setPadding(int left, int top, int right, int bottom) {
-        int minV = codeRanges.length >= 2 ? (int) Math.ceil(pillPadVPx) : 0;
-        extraTopPadPx = Math.max(0, minV - top);
-        extraBotPadPx = Math.max(0, minV - bottom);
-        super.setPadding(left, top + extraTopPadPx, right, bottom + extraBotPadPx);
-    }
-
-    private void syncCodeVerticalPadding() {
-        int baseTop = Math.max(0, getPaddingTop() - extraTopPadPx);
-        int baseBot = Math.max(0, getPaddingBottom() - extraBotPadPx);
-        int minV = codeRanges.length >= 2 ? (int) Math.ceil(pillPadVPx) : 0;
-        int needTop = Math.max(0, minV - baseTop);
-        int needBot = Math.max(0, minV - baseBot);
-        if (needTop != extraTopPadPx || needBot != extraBotPadPx) {
-            extraTopPadPx = needTop;
-            extraBotPadPx = needBot;
-            super.setPadding(getPaddingLeft(), baseTop + needTop, getPaddingRight(), baseBot + needBot);
-        }
+        super.setPadding(left, top, right, bottom);
     }
 
     @Override
@@ -183,7 +164,6 @@ public final class ParagraphTextView extends TextView {
         int[] next = ranges == null ? EMPTY_RANGES : ranges;
         if (!Arrays.equals(this.codeRanges, next)) {
             this.codeRanges = next;
-            syncCodeVerticalPadding();
             geometryDirty = true;
             if (getLayout() != null && !isLayoutRequested()) safeRebuildGeometry(true);
         }
@@ -236,7 +216,6 @@ public final class ParagraphTextView extends TextView {
         }
 
         this.codeRanges = nextRanges;
-        syncCodeVerticalPadding();
         this.geometryDirty = true;
         this.canvasHelper.clearCounts();
         if (Build.VERSION.SDK_INT >= 28 && precomputed instanceof PrecomputedText pt

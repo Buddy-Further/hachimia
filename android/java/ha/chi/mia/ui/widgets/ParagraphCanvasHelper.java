@@ -140,7 +140,7 @@ final class ParagraphCanvasHelper {
         this.pillTightPadHPx = 2.0f * density;
         this.spaceMarginPx = 1.4f * density;
         this.pillMinGapPx = 2.0f * density;
-        this.linkUnderlineStrokePx = Math.max(1f, 1.1f * density);
+        this.linkUnderlineStrokePx = Math.max(1f, 0.9f * density);
         this.linkUnderlineOffsetPx = 2.0f * density;
         pillFillPaint.setStyle(Paint.Style.FILL);
         pillStrokePaint.setStyle(Paint.Style.STROKE);
@@ -165,7 +165,7 @@ final class ParagraphCanvasHelper {
         spaceMarginPx = theme.dpF(1.4f);
         pillPadVPx = theme.dpF(ParagraphGeometry.inlineCodePadVDp());
         pillMinGapPx = theme.dpF(2.0f);
-        linkUnderlineStrokePx = Math.max(1f, theme.dpF(1.1f));
+        linkUnderlineStrokePx = Math.max(1f, theme.dpF(0.9f));
         linkUnderlineOffsetPx = theme.dpF(2.0f);
         return linkUnderlineStrokePx;
     }
