@@ -317,6 +317,21 @@ if (i18nFiles.length !== 9) {
   }
 }
 
+// ── 8. 矢量图标登记一致性：res/drawable/ic_*.xml ↔ NativeHostBridge.drawableId ↔ ui/ 引用 ─
+const bridgeFile = path.join(JAVA_ROOT, "NativeHostBridge.java");
+if (fs.existsSync(bridgeFile)) {
+  const xmlIcons = new Set(walk(path.join(RES_ROOT, "drawable"), (_, n) => /^ic_.*\.xml$/.test(n)).map((f) => path.basename(f, ".xml")));
+  const bridgeMap = new Set([...fs.readFileSync(bridgeFile, "utf8").matchAll(/case\s+"(ic_[a-z0-9_]+)"\s*->\s*R\.drawable\.([a-z0-9_]+)\s*;/g)]
+    .filter((m) => (m[1] === m[2] || fail(rel(bridgeFile), `图标映射错位：${m[1]} -> ${m[2]}`), true)).map((m) => m[1]));
+  for (const ic of xmlIcons) if (!bridgeMap.has(ic)) fail(rel(bridgeFile), `矢量资源 ${ic}.xml 未在 NativeHostBridge.drawableId 登记`);
+  for (const ic of bridgeMap) if (!xmlIcons.has(ic)) fail(rel(bridgeFile), `NativeHostBridge.drawableId 登记了不存在的资源 ${ic}`);
+  for (const f of uiJavaFiles) {
+    for (const m of fs.readFileSync(f, "utf8").matchAll(/"(ic_[a-z0-9_]+)"/g)) {
+      if (!bridgeMap.has(m[1])) fail(rel(f), `引用了未登记的矢量图标 "${m[1]}"（请同步加入 res/drawable/ 与 NativeHostBridge.drawableId）`);
+    }
+  }
+}
+
 if (errors.length) {
   console.error(`✗ native-lint 检出 ${errors.length} 处违规：`);
   for (const e of errors) console.error("  - " + e);

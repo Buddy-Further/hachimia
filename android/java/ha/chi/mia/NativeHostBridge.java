@@ -158,7 +158,13 @@ public final class NativeHostBridge {
             case "ic_chev_up" -> R.drawable.ic_chev_up;
             case "ic_pin" -> R.drawable.ic_pin;
             case "ic_bolt" -> R.drawable.ic_bolt;
+            case "ic_bolt_solid" -> R.drawable.ic_bolt_solid;
             case "ic_puzzle" -> R.drawable.ic_puzzle;
+            case "ic_term" -> R.drawable.ic_term;
+            case "ic_palette" -> R.drawable.ic_palette;
+            case "ic_settings" -> R.drawable.ic_settings;
+            case "ic_swap" -> R.drawable.ic_swap;
+            case "ic_logout" -> R.drawable.ic_logout;
             case "ic_usage" -> R.drawable.ic_usage;
             case "ic_help" -> R.drawable.ic_help;
             case "ic_changelog" -> R.drawable.ic_changelog;

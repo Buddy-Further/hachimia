@@ -839,12 +839,26 @@ public final class P2UiIntegrationR2Test {
         check(ThemeDialogHelper.resolveNoAnimDialogTheme(null, false) == NativeTheme.resolveAlertDialogTheme(false),
             "ThemeDialogHelper.resolveNoAnimDialogTheme(null, false) falls back to light alert theme");
 
-        for (String iconName : new String[] { "ic_arrow_down", "ic_share", "ic_resend" }) {
+        for (String iconName : new String[] {
+            "ic_arrow_down", "ic_share", "ic_resend",
+            "ic_term", "ic_palette", "ic_settings", "ic_swap", "ic_logout", "ic_bolt", "ic_bolt_solid"
+        }) {
             String iconXml = readRepoFile("android/res/drawable/" + iconName + ".xml");
             check(iconXml.contains("<vector") && iconXml.contains("<path"),
                 "android/res/drawable/" + iconName + ".xml is a valid vector drawable");
             int id = NativeHostBridge.drawableId(null, iconName);
             check(id != 0, "NativeHostBridge.drawableId maps " + iconName + " to non-zero R.drawable");
+        }
+        java.io.File drawDir = new java.io.File(System.getProperty("repo.root", "."), "android/res/drawable");
+        java.io.File[] drawXmls = drawDir.listFiles((d, n) -> n.startsWith("ic_") && n.endsWith(".xml"));
+        check(drawXmls != null && drawXmls.length >= 65, "res/drawable has all ic_*.xml vector icons");
+        if (drawXmls != null) {
+            java.util.Set<Integer> seenIds = new java.util.HashSet<>();
+            for (java.io.File xml : drawXmls) {
+                String nm = xml.getName().substring(0, xml.getName().length() - 4);
+                int id = NativeHostBridge.drawableId(null, nm);
+                check(id != 0 && seenIds.add(id), "NativeHostBridge.drawableId uniquely maps " + nm);
+            }
         }
         int idDown = NativeHostBridge.drawableId(null, "ic_arrow_down");
         int idShare = NativeHostBridge.drawableId(null, "ic_share");
