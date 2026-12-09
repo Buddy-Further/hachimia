@@ -129,8 +129,17 @@ public final class RichTextFormatter {
 
     private static final class CustomTypefaceSpan extends MetricAffectingSpan {
         private final Typeface tf;
-        CustomTypefaceSpan(Typeface tf) { this.tf = tf; }
-        @Override public void updateDrawState(TextPaint ds) { if (tf != null && ds.getTypeface() != tf) ds.setTypeface(tf); }
+        private final int normalFg;
+        private final int strongFg;
+        private final boolean applyStrong;
+        CustomTypefaceSpan(Typeface tf) { this(tf, 0, 0, false); }
+        CustomTypefaceSpan(Typeface tf, int normalFg, int strongFg, boolean applyStrong) {
+            this.tf = tf; this.normalFg = normalFg; this.strongFg = strongFg; this.applyStrong = applyStrong;
+        }
+        @Override public void updateDrawState(TextPaint ds) {
+            if (tf != null && ds.getTypeface() != tf) ds.setTypeface(tf);
+            if (applyStrong && ds.getColor() == normalFg) ds.setColor(strongFg);
+        }
         @Override public void updateMeasureState(TextPaint ds) { if (tf != null && ds.getTypeface() != tf) ds.setTypeface(tf); }
     }
 
@@ -299,8 +308,11 @@ public final class RichTextFormatter {
             switch (sp.kind()) {
                 case "bold" -> {
                     Typeface boldTf = theme != null ? (useSerif ? theme.readBoldTypeface : theme.uiBoldTypeface) : null;
+                    int strongCol = theme != null ? (theme.dark ? 0xFFFFFFFF : 0xFF000000) : 0;
                     sb.setSpan(
-                        boldTf != null ? new CustomTypefaceSpan(boldTf) : new StyleSpan(Typeface.BOLD),
+                        boldTf != null
+                            ? new CustomTypefaceSpan(boldTf, theme.fg, strongCol, true)
+                            : new StyleSpan(Typeface.BOLD),
                         st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 case "italic" -> sb.setSpan(new StyleSpan(Typeface.ITALIC), st, en, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);

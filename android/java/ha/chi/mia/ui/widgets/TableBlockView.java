@@ -17,6 +17,7 @@ import android.view.ViewOutlineProvider;
 import android.widget.HorizontalScrollView;
 
 import ha.chi.mia.ui.model.TableBlock;
+import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinVisuals;
 
@@ -154,7 +155,9 @@ public final class TableBlockView extends HorizontalScrollView {
     }
 
     private static final class TableCanvasView extends View {
-        private record LayoutCacheKey(TableBlock block, int availWidth, float bodySp, float fontScale, float density) {}
+        private record LayoutCacheKey(
+            TableBlock block, int availWidth, float bodySp, float fontScale, float density, boolean useSerif, String fontTag
+        ) {}
         private record CachedTableLayout(
             int colCount, int rowCount, int[] colWidths, int[] colLefts,
             int[] rowHeights, int[] rowTops, StaticLayout[] layouts,
@@ -213,18 +216,21 @@ public final class TableBlockView extends HorizontalScrollView {
             if (t == null || this.theme == t) return;
             NativeTheme prev = this.theme;
             boolean typoChanged = prev == null
+                || prev.useSerif != t.useSerif
+                || prev.readTypeface != t.readTypeface
+                || prev.readBoldTypeface != t.readBoldTypeface
                 || Float.compare(prev.bodySp, t.bodySp) != 0
                 || Float.compare(prev.fontScale, t.fontScale) != 0
                 || Float.compare(prev.density, t.density) != 0;
             this.theme = t;
             float textPx = TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP, t.uiSp(t.bodySp * 0.862f), getResources().getDisplayMetrics());
+                TypedValue.COMPLEX_UNIT_SP, t.readSp(12.5f), getResources().getDisplayMetrics());
             headerPaint.setTextSize(textPx);
-            headerPaint.setTypeface(t.uiBoldTypeface);
+            headerPaint.setTypeface(t.readBoldTypeface);
             headerPaint.setColor(t.fg);
 
             cellPaint.setTextSize(textPx);
-            cellPaint.setTypeface(t.uiTypeface);
+            cellPaint.setTypeface(t.readTypeface);
             cellPaint.setColor(SkinVisuals.tableCellFgColor(t.tokens));
 
             boolean gc = t.tokens.rules.isHardEdge();
@@ -280,7 +286,8 @@ public final class TableBlockView extends HorizontalScrollView {
                 colCount = 0; rowCount = 0; totalWidth = 0; totalHeight = 0;
                 return;
             }
-            LayoutCacheKey ck = new LayoutCacheKey(block, availWidth, theme.bodySp, theme.fontScale, theme.density);
+            LayoutCacheKey ck = new LayoutCacheKey(
+                block, availWidth, theme.bodySp, theme.fontScale, theme.density, theme.useSerif, NativeFontLoader.activeFontTag());
             CachedTableLayout hit;
             synchronized (LAYOUT_CACHE) { hit = LAYOUT_CACHE.get(ck); }
             if (hit != null) {

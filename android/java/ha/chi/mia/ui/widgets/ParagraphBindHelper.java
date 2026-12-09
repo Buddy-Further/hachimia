@@ -126,7 +126,7 @@ public final class ParagraphBindHelper {
                 markerView.setMinimumHeight(lhPx);
                 markerView.setLetterSpacing(NativeFontLoader.readLetterSpacing(theme.useSerif));
                 if (markerView.getLayoutParams() instanceof LinearLayout.LayoutParams mlp) {
-                    int me = theme.dp(dotMode ? 9 : 6);
+                    int me = theme.dp(dotMode ? 7 : 4);
                     if (mlp.getMarginEnd() != me) {
                         mlp.setMarginEnd(me);
                         markerView.setLayoutParams(mlp);

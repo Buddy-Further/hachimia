@@ -22,47 +22,24 @@ public final class NativeFontLoader {
     public static final String MONO_FONT_FEATURE_SETTINGS = "tnum";
     private static final String ASSET_DIR = "native-fonts/";
 
-    public static float readLineSpacingMultiplier(boolean useSerif) {
-        return useSerif ? 1.54f : LINE_SPACING_MULTIPLIER;
-    }
-
-    public static float readLetterSpacing(boolean useSerif) {
-        return useSerif ? 0.01f : 0f;
-    }
+    public static float readLineSpacingMultiplier(boolean useSerif) { return useSerif ? 1.54f : LINE_SPACING_MULTIPLIER; }
+    public static float readLetterSpacing(boolean useSerif) { return useSerif ? 0.01f : 0f; }
 
     private static final String[] BODY_FONT_PATHS = {
-        "/system/fonts/NotoSansCJK-Regular.ttc",
-        "/system/fonts/NotoSansSC-Regular.otf",
-        "/system/fonts/MiSans-Regular.ttf",
-        "/system/fonts/Roboto-Regular.ttf",
-        "/system/fonts/DroidSansFallback.ttf",
+        "/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoSansSC-Regular.otf",
+        "/system/fonts/MiSans-Regular.ttf", "/system/fonts/Roboto-Regular.ttf", "/system/fonts/DroidSansFallback.ttf",
     };
-
     private static final String[] SERIF_FONT_PATHS = {
-        "/system/fonts/NotoSerifCJK-Regular.ttc",
-        "/system/fonts/NotoSerif-Regular.ttf",
-        "/system/fonts/DroidSerif-Regular.ttf",
+        "/system/fonts/NotoSerifCJK-Regular.ttc", "/system/fonts/NotoSerif-Regular.ttf", "/system/fonts/DroidSerif-Regular.ttf",
     };
-
     private static final String[] MONO_FONT_PATHS = {
-        "/system/fonts/JetBrainsMono-Regular.ttf",
-        "/system/fonts/RobotoMono-Regular.ttf",
-        "/system/fonts/DroidSansMono.ttf",
+        "/system/fonts/JetBrainsMono-Regular.ttf", "/system/fonts/RobotoMono-Regular.ttf", "/system/fonts/DroidSansMono.ttf",
     };
 
     private static final Object LOCK = new Object();
-    private static volatile Typeface cachedBody;
-    private static volatile Typeface cachedBodyBold;
-    private static volatile Typeface cachedSystemBold;
-    private static volatile Typeface cachedSerif;
-    private static volatile Typeface cachedSerifBold;
-    private static volatile Typeface cachedMono;
-    private static volatile boolean useSystemUiFont;
-    private static volatile String activeUiFontId = "";
-    private static volatile String activeReadFontId = "";
-    private static volatile boolean bundledSansLoaded;
-    private static volatile boolean bundledSerifLoaded;
-    private static volatile boolean bundledMonoLoaded;
+    private static volatile Typeface cachedBody, cachedBodyBold, cachedSystemBold, cachedSerif, cachedSerifBold, cachedMono;
+    private static volatile boolean useSystemUiFont, bundledSansLoaded, bundledSerifLoaded, bundledMonoLoaded;
+    private static volatile String activeUiFontId = "", activeReadFontId = "";
 
     private NativeFontLoader() {}
 
@@ -157,7 +134,8 @@ public final class NativeFontLoader {
         synchronized (LOCK) {
             cached = useSerif ? cachedSerifBold : cachedBodyBold;
             if (cached != null) return cached;
-            Typeface bold = createMediumBold(base);
+            Typeface bold = loadBundledBoldChain(ctx, useSerif);
+            if (bold == null) bold = createMediumBold(base);
             if (useSerif) cachedSerifBold = bold;
             else cachedBodyBold = bold;
             return bold;
@@ -206,6 +184,34 @@ public final class NativeFontLoader {
             buildFamily(am, new String[] { "song-400.otf", "song-600.otf", "song-600.otf" },
                 new int[] { 400, 600, 700 }, new int[] { 0, 0, 0 })
         };
+    }
+
+    static FontFamily[] buildBundledBoldSansFamilies(AssetManager am, int weight) throws Exception {
+        return new FontFamily[] {
+            buildFamily(am, new String[] { "inter-500.otf" }, new int[] { weight }, new int[] { 0 }),
+            buildFamily(am, new String[] { "hei-500.otf" }, new int[] { weight }, new int[] { 0 })
+        };
+    }
+
+    static FontFamily[] buildBundledBoldSerifFamilies(AssetManager am, int weight) throws Exception {
+        return new FontFamily[] {
+            buildFamily(am, new String[] { "spectral-600.otf" }, new int[] { weight }, new int[] { 0 }),
+            buildFamily(am, new String[] { "song-600.otf" }, new int[] { weight }, new int[] { 0 })
+        };
+    }
+
+    private static Typeface loadBundledBoldChain(Context ctx, boolean serif) {
+        AssetManager am = assetsOf(ctx);
+        if (am == null || Build.VERSION.SDK_INT < 29) return null;
+        try {
+            FontFamily[] fams = serif ? buildBundledBoldSerifFamilies(am, 600) : buildBundledBoldSansFamilies(am, 600);
+            if (fams[0] != null && fams[1] != null) {
+                return new Typeface.CustomFallbackBuilder(fams[0]).addCustomFallback(fams[1])
+                    .setSystemFallback(serif ? "serif" : "sans-serif")
+                    .setStyle(new FontStyle(600, FontStyle.FONT_SLANT_UPRIGHT)).build();
+            }
+        } catch (Throwable ignored) { /* fall through to createMediumBold */ }
+        return null;
     }
 
     private static Typeface loadBundledChain(Context ctx, boolean serif) {

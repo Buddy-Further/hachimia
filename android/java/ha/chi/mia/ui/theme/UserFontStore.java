@@ -81,25 +81,16 @@ public final class UserFontStore {
         }
         File file = cacheFile(ctx, id);
         if (file == null || !file.isFile() || file.length() < 12) return null;
-        Typeface regular;
         synchronized (LOCK) {
-            regular = CACHE.get(baseKey + ":r");
-            if (regular == null) {
-                regular = buildRegular(ctx, file, serifFallback);
-                if (regular == null) return null;
-                CACHE.put(baseKey + ":r", regular);
-            }
-            if (!bold) return regular;
-            Typeface boldTf = CACHE.get(key);
-            if (boldTf == null) {
-                boldTf = NativeFontLoader.createMediumBold(regular);
-                CACHE.put(key, boldTf);
-            }
-            return boldTf;
+            Typeface hit = CACHE.get(key);
+            if (hit != null) return hit;
+            Typeface built = buildChain(ctx, file, serifFallback, bold);
+            if (built != null) CACHE.put(key, built);
+            return built;
         }
     }
 
-    private static Typeface buildRegular(Context ctx, File file, boolean serifFallback) {
+    private static Typeface buildChain(Context ctx, File file, boolean serifFallback, boolean bold) {
         if (Build.VERSION.SDK_INT >= 29) {
             try {
                 Font f = new Font.Builder(file)
@@ -110,9 +101,14 @@ public final class UserFontStore {
                 Typeface.CustomFallbackBuilder builder = new Typeface.CustomFallbackBuilder(userFam);
                 AssetManager am = NativeFontLoader.assetsOf(ctx);
                 if (am != null) {
-                    FontFamily[] fallbacks = serifFallback
-                        ? NativeFontLoader.buildBundledSerifFamilies(am)
-                        : NativeFontLoader.buildBundledSansFamilies(am);
+                    // 粗体槽：用户单字重字体留 400（与 700 差 300 触发 faux-bold），内置中文/西文回落直接挂载 song-600 / hei-500 并标 700（零双层假粗）
+                    FontFamily[] fallbacks = bold
+                        ? (serifFallback
+                            ? NativeFontLoader.buildBundledBoldSerifFamilies(am, 700)
+                            : NativeFontLoader.buildBundledBoldSansFamilies(am, 700))
+                        : (serifFallback
+                            ? NativeFontLoader.buildBundledSerifFamilies(am)
+                            : NativeFontLoader.buildBundledSansFamilies(am));
                     if (fallbacks != null) {
                         for (FontFamily fb : fallbacks) {
                             if (fb != null) builder.addCustomFallback(fb);
@@ -121,14 +117,15 @@ public final class UserFontStore {
                 }
                 return builder
                     .setSystemFallback(serifFallback ? "serif" : "sans-serif")
-                    .setStyle(new FontStyle(400, FontStyle.FONT_SLANT_UPRIGHT))
+                    .setStyle(new FontStyle(bold ? 700 : 400, FontStyle.FONT_SLANT_UPRIGHT))
                     .build();
             } catch (Throwable ignored) {
                 /* 非 ttf/otf（如 woff/woff2）或损坏文件：静默回落内置字体 */
             }
         }
         try {
-            return Typeface.createFromFile(file);
+            Typeface base = Typeface.createFromFile(file);
+            return (base != null && bold) ? NativeFontLoader.createMediumBold(base) : base;
         } catch (Throwable ignored) {
             return null;
         }

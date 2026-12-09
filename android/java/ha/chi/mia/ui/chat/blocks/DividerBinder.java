@@ -32,7 +32,7 @@ public final class DividerBinder implements BlockBinder<DividerBlock, FrameLayou
     @Override
     public FrameLayout createContentView(Context ctx) {
         FrameLayout wrap = new FrameLayout(ctx);
-        wrap.setPadding(theme.dp(13), theme.dp(12), theme.dp(13), theme.dp(12));
+        wrap.setPadding(theme.dp(13), theme.dp(8), theme.dp(13), theme.dp(8));
         wrap.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         View line = new View(ctx);
@@ -51,7 +51,7 @@ public final class DividerBinder implements BlockBinder<DividerBlock, FrameLayou
         wrap.setTag(st);
         if (st.theme == theme) return;
         st.theme = theme;
-        wrap.setPadding(theme.dp(13), theme.dp(12), theme.dp(13), theme.dp(12));
+        wrap.setPadding(theme.dp(13), theme.dp(8), theme.dp(13), theme.dp(8));
         View line = wrap.getChildAt(0);
         line.setBackgroundColor(theme.tokens.rules.strokeColor(theme.tokens.borderSubtle, theme.tokens));
         int h = theme.borderPx(1f);
