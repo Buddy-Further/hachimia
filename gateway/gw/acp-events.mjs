@@ -151,7 +151,7 @@ export function mapUiModeToAcp(permMode, availableModes) {
 
 
 /** 解析 ACP 用量对象（兼容 usage_update 单步快照与 session/prompt 整轮累计 usage） */
-export function extractAcpUsage(u, prev = null, { isTurnTotal = false } = {}) {
+export function extractAcpUsage(u, prev = null, { isTurnTotal = false, ignoreWindow = false } = {}) {
   if (!u || typeof u !== "object") return prev;
   const inp = Number(u.inputTokens ?? u.promptTokens ?? u.input_tokens ?? 0) || 0;
   const cached = Number(u.cachedReadTokens ?? u.cacheReadTokens ?? u.cache_read_input_tokens ?? 0) || 0;
@@ -159,8 +159,8 @@ export function extractAcpUsage(u, prev = null, { isTurnTotal = false } = {}) {
   const total = Number(u.totalTokens ?? u.total_tokens ?? 0) || 0;
   const hasUsed = u.used !== undefined || u.contextTokens !== undefined || u.context_tokens !== undefined;
   const used = hasUsed ? (Number(u.used ?? u.contextTokens ?? u.context_tokens ?? 0) || 0) : -1;
-  const win = Number(u.size ?? u.contextWindow ?? u.context_window ?? 0) || 0;
-  const prevWin = Number(prev?.context_window || 0) || 0;
+  const win = ignoreWindow ? 0 : (Number(u.size ?? u.contextWindow ?? u.context_window ?? 0) || 0);
+  const prevWin = ignoreWindow ? 0 : (Number(prev?.context_window || 0) || 0);
   const nextWin = win > 0 ? win : prevWin;
 
   // promptRes.usage 是整轮所有工具调用的累加和，绝不能覆盖 usage_update 报出的单步真实上下文占用
@@ -1132,7 +1132,7 @@ export function translateAcpUpdate(params, state, emit) {
   }
 
   if (kind === "usage" || kind === "usage_update" || upd.usage) {
-    const nextUsage = extractAcpUsage(upd.usage || upd, state.usage, { isTurnTotal: false });
+    const nextUsage = extractAcpUsage(upd.usage || upd, state.usage, { isTurnTotal: false, ignoreWindow: !!state.ignoreAgentWindow });
     if (nextUsage && (nextUsage.context_tokens > 0 || nextUsage.output_tokens > 0 || nextUsage.context_window > 0)) {
       state.usage = nextUsage;
       // /compact 轮次里 agy 发的 usage_update 往往是「生成压缩摘要那次 LLM 调用」的输入+缓存+输出总量（反而略高于压缩前）；

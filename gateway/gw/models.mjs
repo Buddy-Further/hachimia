@@ -310,7 +310,7 @@ let WINDOWS = loadState(PATHS.windows, { shape: windowsShape, fallback: () => ({
  *  gemini-api-key 认证、protocol:"gemini" 声明的厂商都可学；纯 bearer 的第三方厂商
  *  （Claude 路径的旧守卫）仍不学。返回 false 时调用方（feedAcpWindow）不得谎报已写入。 */
 export function learnWindow(result, p = PROVIDER) {
-  if (!p) return false;
+  if (!p || p.protocol === "openai") return false;
   const acpLearnable = p.nativeModels || p.group === "antigravity" || p.authStyle === "gemini-api-key"
     || p.authType === "gemini-api-key" || p.protocol === "gemini";
   if (!acpLearnable) return false;
@@ -343,7 +343,7 @@ export function withConfigured(list, p) {
   if (!p || !p.custom || p.login) return list;
   const n = Number(p.contextWindow), cw = okWindow(n) ? n : 0;
   const ids = [...new Set([p.defaultModel, p.fastModel].filter((x) => typeof x === "string" && x))];
-  const one = (id, w) => ({ id, context_window: w, max_output_tokens: 0, input_modalities: ["text"], effort: null, configured: true });
+  const one = (id, w) => ({ id, context_window: w, max_output_tokens: 0, input_modalities: p.inlineImages ? ["text", "image"] : ["text"], effort: null, configured: true });
   let out = !list.length ? ids.map((id) => one(id, cw))
     : cw ? list.map((m) => (ids.includes(m.id) && !m.context_window ? { ...m, context_window: cw, configured: true } : m)) : list;
   const more = extraModelsOf(p).filter((e) => !out.some((m) => m.id === e.id));
@@ -403,6 +403,12 @@ async function fetchModelsOf(p, force, guess) {
         if (liveList.length) return keep(liveList);
       }
       return keep((p.fallbackModels && p.fallbackModels.length) ? p.fallbackModels : LOGIN_MODELS);
+    }
+
+    // OpenAI 兼容接口：模型由网关转发层固定替换，不去猜 /v1beta/models 或问上游要清单。
+    // 清单就是配置里的模型名（带用户填的窗口），换模型要在设置卡里改，不是在这里挑。
+    if (p.protocol === "openai") {
+      return keep(withConfigured(p.fallbackModels || [], p));
     }
 
     const inline = inlineModels(p.modelsUrl);

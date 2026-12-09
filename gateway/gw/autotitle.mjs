@@ -12,6 +12,7 @@ import { SETTINGS } from "./settings-store.mjs";
 import { agyCmd, agyEnv, claudeBlocked, isGeminiApiKey, killTree, stripAgyGlog } from "./claude.mjs";
 import { ACP_PROTOCOL_VERSION, createAcpClient, withAgySettingsLock } from "./acp.mjs";
 import { PROVIDER, flushBill, hasAcpKeyChannel, keyOf, noteTokenDelta } from "./providers.mjs";
+import { ensureOpenAiIngress, openAiIngressFor } from "./openaicompat.mjs";
 import { cachedModels } from "./models.mjs";
 import { MISC, NAMES, findSessionFile, saveNames } from "./sessions.mjs";
 import { isInjected } from "./integrity.mjs";
@@ -170,6 +171,11 @@ const isEligibilityErr = (msg) => /Eligibility check failed|not currently availa
 async function askViaAcpOneShot(agyPrompt, { provider: P, model, systemAppend = "" }) {
   const bin = PATHS.agy;
   if (!bin || !fs.existsSync(bin)) return { error: tz("Antigravity CLI (agy) 未安装。到 设置 → 更新 里点「安装」即可。") };
+  if (P?.protocol === "openai") {
+    try { await ensureOpenAiIngress(P); }
+    catch (e) { return { error: tz("OpenAI 兼容接口还没准备好：{msg}", { msg: String(e?.message || e) }) }; }
+  }
+  const askModel = P?.protocol === "openai" ? "" : (model || "");
   let chunks = "", fullMsg = "", tin = 0, tout = 0, tcache = 0, brainConvId = null, client = null;
   let timer = null, timedOut = false;
   const OUT_CAP = 1 << 20;
@@ -189,7 +195,7 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model, systemAppend = 
       // 在 settings 串行锁内完成 agyEnv + 冷启 + initialize，避免与常驻 ACP 池并发改写 ~/.gemini/settings.json（P1-12）
       const initRes = await withAgySettingsLock(async () => {
         if (timedOut) throw new Error("timeout");
-        const env = agyEnv({ model: model || "", provider: P });
+        const env = agyEnv({ model: askModel, provider: P });
         client = createAcpClient({
           bin,
           args: ["acp"],
@@ -231,7 +237,8 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model, systemAppend = 
         }, 30000);
       });
       if (timedOut) throw new Error("timeout");
-      const key = keyOf(P);
+      // OpenAI 兼容接口只把本机转发层的一次性密钥交给 agy
+      const key = P?.protocol === "openai" ? (openAiIngressFor(P)?.key || "") : keyOf(P);
       const authType = P?.authType || (isGeminiApiKey(P, key) ? "gemini-api-key" : (P?.login ? "oauth-personal" : ""));
       const authMethods = Array.isArray(initRes?.authMethods) ? initRes.authMethods : [];
       if (authType && authMethods.some((m) => m.id === authType)) {
@@ -251,11 +258,11 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model, systemAppend = 
       const sid = sessRes?.sessionId;
       if (!sid) throw new Error("ACP session/new returned no sessionId");
       brainConvId = sid;
-      if (model) {
+      if (askModel) {
         const cfgOpts = Array.isArray(sessRes?.configOptions) ? sessRes.configOptions : [];
         const mOpt = cfgOpts.find((c) => c && (c.id === "model" || c.category === "model"));
         const configId = mOpt?.id || "model";
-        try { await client.request("session/set_config_option", { sessionId: sid, configId, value: model }, 10000); } catch {}
+        try { await client.request("session/set_config_option", { sessionId: sid, configId, value: askModel }, 10000); } catch {}
       }
       const promptText = supportsAppend && systemAppend
         ? agyPrompt
@@ -294,6 +301,12 @@ export async function ask(prompt, o = {}) {
   if (!hasAcpKeyChannel(P)) {
     return { error: tz("该接口在 Antigravity 下暂不支持：Antigravity CLI 没有通用第三方 API Key 通道。请声明 protocol:\"gemini\"（端点须讲 Gemini 协议），或换用 Gemini / 订阅登录厂商。") };
   }
+  if (P.protocol === "openai") {
+    try { await ensureOpenAiIngress(P); }
+    catch (e) { return { error: tz("OpenAI 兼容接口还没准备好：{msg}", { msg: String(e?.message || e) }) }; }
+  }
+  // OpenAI 兼容接口不把上游模型名交给 agy（它只认自带模型 ID），由本机转发层统一替换
+  const askModel = P.protocol === "openai" ? "" : (o.model || "");
   fs.mkdirSync(WORK, { recursive: true });
   const sys = systemPrompt();
   const rawCliPrompt = `${sys}\n\n${prompt}`;
@@ -308,7 +321,7 @@ export async function ask(prompt, o = {}) {
   }
   const OUT_CAP = 1 << 20;
   const printRes = await new Promise((resolve) => {
-    const [cmd, args] = agyCmd(["--output-format", "json", "--disable-slash-commands", ...(o.model ? ["--model", o.model] : []), `-p=${cliPrompt}`]);
+    const [cmd, args] = agyCmd(["--output-format", "json", "--disable-slash-commands", ...(askModel ? ["--model", askModel] : []), `-p=${cliPrompt}`]);
     let done = false, timer = null, exitTimer = null;
     const fin = (r) => {
       if (done) return;
@@ -318,7 +331,7 @@ export async function ask(prompt, o = {}) {
       resolve(r);
     };
     withAgySettingsLock(async () => {
-      const env = o.provider ? agyEnv({ model: o.model || "", provider: P }) : agyEnv();
+      const env = o.provider ? agyEnv({ model: askModel, provider: P }) : agyEnv();
       const child = spawn(cmd, args, { cwd: WORK, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
       let out = "", err = "";
       let lockRel;
@@ -391,7 +404,7 @@ export async function ask(prompt, o = {}) {
   if (printRes?.error && isEligibilityErr(printRes.error)) {
     if (P?.login) AGY_PRINT_INELIGIBLE = true;
     log("[autotitle] agy -p 触发地区资格限制，自动改走一次性 agy acp 通道");
-    return askViaAcpOneShot(agyPrompt, { provider: P, model: o.model || "", systemAppend: sys });
+    return askViaAcpOneShot(agyPrompt, { provider: P, model: askModel, systemAppend: sys });
   }
   return printRes;
 }

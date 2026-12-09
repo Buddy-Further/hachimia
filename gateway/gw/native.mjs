@@ -603,7 +603,9 @@ function sessionContextMeta(sid, liveLog = null) {
     const own = withWindows(cachedModels(pp));
     const want = now.model || pp.defaultModel;
     const cur = (want ? own.find((m) => m.id === want) : own[0]) || {};
-    const cw = liveWin > 0 ? liveWin : (Number(cur.context_window) || 0);
+    const cw = pp.protocol === "openai"
+      ? (Number(cur.context_window) || 0)
+      : (liveWin > 0 ? liveWin : (Number(cur.context_window) || 0));
     const lines = effectiveCompactLines(cw, pp);
     return {
       contextWindow: cw,

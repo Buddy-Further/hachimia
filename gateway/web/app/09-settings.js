@@ -400,14 +400,15 @@
   }
 
   function renderKeyCard(box, p) {
+    const isOpenAi = p.protocol === "openai";
     box.innerHTML = `<div class="sub">${esc(pLabel(p))}</div>
       ${p && p.plainHttp ? `<div class="tiny warn">${esc(t("这个地址是明文 http，密钥和对话内容会不加密地发到对方机器上；能用 https 就换成 https。"))}</div>` : ""}
-      ${p.custom ? `<input id="cc-base" placeholder="${t("端点地址，如")} https://generativelanguage.googleapis.com" value="${esc(p.baseUrl || "")}">
-        <input id="cc-model" placeholder="${t("默认模型名（必填，如 gemini-3.8-flash）")}" value="${esc(p.defaultModel || "")}">
-        <input id="cc-fast" placeholder="${t("快模型名（选填，子代理用；留空同上）")}" value="${esc(p.fastModel || "")}">
-        <input id="cc-models" placeholder="${t("模型清单地址（选填；Gemini 端点会自动探测 /v1beta/models）")}" value="${esc(p.modelsUrl || "")}">
+      ${p.custom ? `<input id="cc-base" placeholder="${isOpenAi ? t("OpenAI 兼容接口地址，如 https://api.openai.com/v1，或本机中转桥 http://127.0.0.1:8787/v1") : t("端点地址，如") + " https://generativelanguage.googleapis.com"}" value="${esc(p.baseUrl || "")}">
+        <input id="cc-model" placeholder="${isOpenAi ? t("模型名（必填，如 gpt-4o；写中转桥里配置的上游模型）") : t("默认模型名（必填，如 gemini-3.8-flash）")}" value="${esc(p.defaultModel || "")}">
+        ${isOpenAi ? "" : `<input id="cc-fast" placeholder="${t("快模型名（选填，子代理用；留空同上）")}" value="${esc(p.fastModel || "")}">
+        <input id="cc-models" placeholder="${t("模型清单地址（选填；Gemini 端点会自动探测 /v1beta/models）")}" value="${esc(p.modelsUrl || "")}">`}
         <input id="cc-ctx" inputmode="numeric" placeholder="${t("上下文窗口（选填，token 数，如 1m；不知道就留空）")}" value="${p.contextWindow ? esc(String(p.contextWindow)) : ""}">
-        <textarea id="cc-more" rows="3" placeholder="${t("更多模型（选填，每行一个；名字后面可空一格写窗口，如 gemini-4-neon 1m）")}">${esc((p.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n"))}</textarea>` : ""}
+        ${isOpenAi ? "" : `<textarea id="cc-more" rows="3" placeholder="${t("更多模型（选填，每行一个；名字后面可空一格写窗口，如 gemini-4-neon 1m）")}">${esc((p.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n"))}</textarea>`}` : ""}
       <input id="pc-key" type="password" autocomplete="off"
         placeholder="${p.hasKey ? t("已保存（…{tail}），留空则不改", { tail: esc(p.keyTail) }) : t("粘贴 API Key")}">
       ${p.custom ? `<label class="tiny" style="display:flex;gap:6px;align-items:flex-start"><input id="cc-inline" type="checkbox" style="width:auto;margin:2px 0 0"${p.inlineImages ? " checked" : ""}>
@@ -420,13 +421,10 @@
       </div>
       <div class="prov-state" id="pc-result"></div>
       <div class="tiny">${p.custom
-        ? `${t("通过 <code>GOOGLE_GEMINI_BASE_URL</code> + <code>GEMINI_API_KEY</code> 驱动官方 <code>agy</code> CLI。")}
+        ? `${isOpenAi ? t("通过网关内置的 Gemini→OpenAI 适配层连接 OpenAI Chat Completions 兼容接口。agy 只拿到本机一次性密钥，上游 Key 不出网关。") : t("通过 <code>GOOGLE_GEMINI_BASE_URL</code> + <code>GEMINI_API_KEY</code> 驱动官方 <code>agy</code> CLI。")}
            <br>${t("建议在服务商后台设置额度上限；若怀疑泄漏请及时轮换 Key。")}
            <details class="cc-tpl"><summary>${t("示例模板（请替换为实际服务地址）")}</summary>
-             <pre style="white-space:pre-wrap;word-break:break-all;margin:6px 0;font-size:12px;line-height:1.5">Base URL: https://proxy.example.com
-Default model: gemini-3.8-flash
-Models URL: https://proxy.example.com/v1beta/models (optional)
-Context window: 1m</pre>
+             <pre style="white-space:pre-wrap;word-break:break-all;margin:6px 0;font-size:12px;line-height:1.5">${isOpenAi ? `Base URL: https://api.openai.com/v1\nModel: gpt-4o\nContext window: 128k (optional)` : `Base URL: https://proxy.example.com\nDefault model: gemini-3.8-flash\nModels URL: https://proxy.example.com/v1beta/models (optional)\nContext window: 1m`}</pre>
              <div class="tiny">${t("第三方调用由你自行配置，对方可见 Key、代码与对话，请仅使用可信服务。")}</div>
            </details>`
         : `${t("端点")} <code>${esc(p.baseUrl)}</code>${p.defaultModel ? ` · ${t("默认模型")} <code>${esc(p.defaultModel)}</code>` : ""}
