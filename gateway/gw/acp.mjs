@@ -1841,6 +1841,7 @@ export async function runAcpTurn({
         run, state, bgTasks, subagentScanCursor, turnNudgedBgTasks, retiredTaskIds, brainDir,
         knownChildKeys, daemonChildKeys, bgPollMs, bgGraceMs, activeBgPollMs, probeBgShell, isPidAlive,
         attributeBgTaskChild, isBenignStderr, prevBeforePool,
+        ignoreAgentWindow: !!ignoreAgentWindow, provider: run?.provider || null,
       });
     } else {
       if (prevOtherBusy) log(`[agy-acp] 会话 ${activeSessionId.slice(0, 8)} 旧轮仍在跑，本轮进程不进池、直接销毁`);

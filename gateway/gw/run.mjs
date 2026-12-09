@@ -677,7 +677,10 @@ export async function startRun(item) {
   // 转发层起不来（地址/Key 缺失）时这一轮直接失败，不让 agy 退回登录态乱发。
   let openAiIngress = null;
   if (P.protocol === "openai") {
-    try { openAiIngress = await ensureOpenAiIngress(P); }
+    try {
+      openAiIngress = await ensureOpenAiIngress(P);
+      if (!openAiIngress) throw new Error("bridge closed");
+    }
     catch (e) {
       const msg = tr(LAST_LANG, tz("OpenAI 兼容接口还没准备好：{msg}", { msg: String(e?.message || e) }));
       log(`${runTag(run)} ⛔ ${msg}`);

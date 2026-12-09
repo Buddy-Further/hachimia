@@ -36,9 +36,10 @@
 
 - API 地址使用当前网关端口的回环地址；请求体为 JSON，`Content-Type: application/json`。浏览器内同源请求沿用应用会话 Cookie；本机工具使用已授权的 `X-CC-Token` 请求头（不是 `Authorization: Bearer`）。Host 必须是网关允许的本机地址，带 Origin 时也要通过来源检查。
 - 沿用应用/工具已有的鉴权与网关身份核验，不把令牌放进 URL、日志或回复，也不为配置接口关闭校验。没有现成的授权调用入口时，用应用接口设置页。
-- `GET /api/providers` 可查内置 Google / Gemini 接口 id（`antigravity`、`antigravity-enterprise`、`gemini-key`、`gemini-custom`）与非完整密钥状态；不要把返回里的密钥尾号写进回复。保存某家时必须传它的 `id`，只传需要更新的字段，例如 `{"id":"gemini-custom","baseUrl":"https://proxy.example.com","defaultModel":"example-model"}`；不支持通过省略 `id` 新建任意第三方厂商。
+- `GET /api/providers` 可查内置接口 id（`antigravity`、`antigravity-enterprise`、`gemini-key`、`gemini-custom`、`openai`）与非完整密钥状态；不要把返回里的密钥尾号写进回复。保存某家时必须传它的 `id`，只传需要更新的字段，例如 `{"id":"gemini-custom","baseUrl":"https://proxy.example.com","defaultModel":"example-model"}`；不支持通过省略 `id` 新建任意第三方厂商。
 - `gemini-custom` 使用 Gemini 协议端点（经 `GOOGLE_GEMINI_BASE_URL` + `GEMINI_API_KEY` 注入官方 Antigravity CLI `agy`），可配置 `baseUrl`、`apiKey`、`defaultModel`、`fastModel`、`modelsUrl`、`contextWindow`、`extraModels` 与 `inlineImages`。
-- 不传 `apiKey` 或传空串通常保留已有密钥；`clearKey: true` 才是显式清除。修改 `gemini-custom` 的端点主机或清单地址且未提供新密钥时会自动清除旧密钥，注意检查返回的 `keyCleared`。
+- `openai` 通过网关内置的 Gemini→OpenAI 适配层连接 OpenAI Chat Completions 兼容端点（可配 `baseUrl`、`apiKey`、`defaultModel`、`contextWindow`、`inlineImages`；除 `clearKey: true` 外需同时提供有效的地址、模型名与密钥）；`agy` 只拿到本机回环桥地址与网关生成的一次性临时密钥，上游 `apiKey` 不离开网关。
+- 不传 `apiKey` 或传空串通常保留已有密钥；`clearKey: true` 才是显式清除。修改 `gemini-custom` 或 `openai` 的端点主机或清单地址且未提供新密钥时会自动清除旧密钥，注意检查返回的 `keyCleared`。
 - 检查 JSON 的 `ok` / `error`，不能只看 HTTP 状态；成功返回 `id` 和 `provider`。正在使用该接口时修改连接信息可能返回 HTTP 409 / `busy`，等当前轮结束再保存。保存不会自动把会话切换到新接口。
 
 ## 系统权限：priv

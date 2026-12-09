@@ -41,6 +41,10 @@ public final class ToolAdminContractTest {
         eq("/api/projects/abc", route("PROJECT_REMOVE", Map.of("id", "abc")).path());
         rejects(() -> route("PROJECT_REMOVE", Map.of("id", "abc", "withDir", true)));
         eq(Map.of("provider", "gemini-key", "model", ""), route("PROJECT_UPDATE", Map.of("id", "p1", "patch", Map.of("provider", "gemini-key"))).body());
+        eq(Map.of("provider", "openai", "model", ""), route("PROJECT_UPDATE", Map.of("id", "p1", "patch", Map.of("provider", "openai"))).body());
+        String model200 = "openai/" + "m".repeat(193);
+        eq(Map.of("model", model200), route("PROJECT_UPDATE", Map.of("id", "p1", "patch", Map.of("model", model200))).body());
+        rejects(() -> route("PROJECT_UPDATE", Map.of("id", "p1", "patch", Map.of("model", "m".repeat(201)))));
         rejects(() -> route("PROJECT_UPDATE", Map.of("id", "p1", "patch", Map.of("perm", "bypassPermissions"))));
         var f = Map.of("kind", "weekly", "time", "09:30", "days", List.of(1, 3, 7));
         var preview = route("TASK_PREVIEW", Map.of("freq", f));
@@ -131,6 +135,9 @@ public final class ToolAdminContractTest {
             List.of(Map.of("id", "gemini-key", "hasKey", true, "keyTail", "abcd", "baseUrl", "secret", "apiKey", "dummy")))));
         rejects(() -> route("KEY_SET", Map.of("id", "gemini-key", "apiKey", "dummy")));
         rejects(() -> route("KEY_SET", Map.of("id", "gemini-custom")));
+        rejects(() -> route("KEY_SET", Map.of("id", "openai")));
+        rejects(() -> route("KEY_SET", Map.of("id", "openai", "apiKey", "dummy")));
+        eq(Map.of("id", "openai"), route("KEY_CLEAR", Map.of("id", "openai")).body());
         eq("", route("PROJECT_SAVE_INSTRUCTIONS", Map.of("id", "p1", "text", " \n ")).body().get("text"));
         rejects(() -> route("LOGIN_CODE", Map.of("code", "dummy")));
         rejects(() -> route("LOGIN_OPEN", Map.of("url", valid)));

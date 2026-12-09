@@ -37,6 +37,7 @@ export function parkAcpEntryInPool({
   run, state, bgTasks, subagentScanCursor, turnNudgedBgTasks, retiredTaskIds, brainDir,
   knownChildKeys, daemonChildKeys, bgPollMs, bgGraceMs, activeBgPollMs, probeBgShell, isPidAlive,
   attributeBgTaskChild, isBenignStderr, prevBeforePool,
+  ignoreAgentWindow = false, provider = null,
 }) {
   const entry = poolEntry || { client, sessionId: activeSessionId, key: pKey, knownToolIds: new Set(), originRunId, originStart };
   const poolScope = `pool:${activeSessionId}`;
@@ -72,10 +73,16 @@ export function parkAcpEntryInPool({
   entry.restrictedRun = !!restrictedRun;
   entry.unattended = !!run?.unattended;
   entry.sched = !!run?.sched;
+  entry.ignoreAgentWindow = !!ignoreAgentWindow;
+  entry.provider = provider || run?.provider || poolEntry?.provider || entry.provider || null;
   entry.forceCloseOnRelease = false;
   entry.knownToolIds = state.knownToolIds;
   entry.replayMessageIds = state.replayMessageIds || entry.replayMessageIds || null;
   entry.lastUsage = state.usage || entry.lastUsage || null;
+  if (entry.ignoreAgentWindow && entry.lastUsage?.context_window) {
+    const { context_window: _drop, ...restUsage } = entry.lastUsage;
+    entry.lastUsage = restUsage;
+  }
   entry.lastContextTokens = Number(state.usage?.context_tokens) || entry.lastContextTokens || 0;
   entry.bgTasks = bgTasks;
   entry.subagentScanCursor = subagentScanCursor;
@@ -348,6 +355,9 @@ export function parkAcpEntryInPool({
         emitToolResult(tool, b.emit, b.state);
       }
       entry.knownToolIds.add(tool.id);
+    }
+    if (entry.ignoreAgentWindow && b.state.usage?.context_window) {
+      delete b.state.usage.context_window;
     }
     const hasIdleData = !!(activeSessionId && (b.state.text || b.state.thinking || b.state.tools.size || b.state.segments?.length));
     const idleFile = hasIdleData ? acpSessionFile(entry.cwd, activeSessionId) : null;
@@ -653,6 +663,7 @@ export function parkAcpEntryInPool({
         if (entry.idleRun) entry.idleRun.lastEvAt = entry.lastUsed;
         const st = {
           usage: entry.lastUsage || null,
+          ignoreAgentWindow: !!entry.ignoreAgentWindow,
           permMode: entry.permMode,
           promptSent: true,
           sessionId: activeSessionId,
@@ -782,6 +793,7 @@ export function parkAcpEntryInPool({
           segments: [],
           knownToolIds: entry.knownToolIds,
           usage: null,
+          ignoreAgentWindow: !!entry.ignoreAgentWindow,
           promptSent: true,
           permMode: entry.permMode,
           cwd: entry.cwd,

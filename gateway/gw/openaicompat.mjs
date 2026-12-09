@@ -26,7 +26,7 @@ const MAX_FRAME = 2 * 1024 * 1024;      // 单条 SSE 事件上限
 const MAX_TOOL_ARGS = 1024 * 1024;
 const MAX_ERR_BODY = 4096;
 const UPSTREAM_TIMEOUT_MS = 10 * 60 * 1000;
-export const OPENAI_MODEL_RE = /^[A-Za-z0-9_][A-Za-z0-9_.:/@+-]{0,199}$/;
+export const OPENAI_MODEL_RE = /^(?!.*:\/\/)[A-Za-z0-9_][A-Za-z0-9_.:/@+-]{0,199}$/;
 const LOCAL_KEY = /^[0-9a-f]{48}$/;
 const ERRORS = {
   400: "INVALID_ARGUMENT", 401: "UNAUTHENTICATED", 402: "RESOURCE_EXHAUSTED", 403: "PERMISSION_DENIED",
@@ -52,9 +52,19 @@ const own = (o, k) => Object.hasOwn(o, k);
 const need = (ok, message) => { if (!ok) throw new BadRequest(message); };
 const upstreamOk = (ok) => { if (!ok) throw new BadCompletion("Invalid Chat Completions response."); };
 
-function redactKey(text, key) {
-  const s = String(text == null ? "" : text);
-  return key && key.length >= 8 ? s.split(key).join("…") : s;
+export function redactKey(text, key) {
+  let s = String(text == null ? "" : text);
+  const k = key == null ? "" : String(key);
+  if (k.length >= 8) {
+    s = s.split(k).join("…");
+    const enc = encodeURIComponent(k);
+    if (enc !== k) s = s.split(enc).join("…");
+    const encLower = enc.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase());
+    if (encLower !== enc && encLower !== k) s = s.split(encLower).join("…");
+  }
+  s = s.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer …");
+  s = s.replace(/\bsk-[A-Za-z0-9_-]{8,}/g, "…");
+  return s;
 }
 
 /** 用户填的 OpenAI 接口地址：必须是 http(s)、不带账号口令；只写主机时补 /v1（OpenAI 生态惯例） */
@@ -318,7 +328,8 @@ function collect(apiKey = "") {
         const rawMsg = typeof value.error === "string"
           ? value.error
           : (value.error?.message || value.error?.code || "Upstream returned an error.");
-        throw new BadCompletion(`Upstream error: ${redactKey(rawMsg, apiKey).slice(0, 240)}`);
+        const clean = redactKey(rawMsg, apiKey).replace(/\s+/g, " ").trim().slice(0, 240) || "Upstream returned an error.";
+        throw new BadCompletion(`Upstream error: ${clean}`);
       }
       upstreamOk(Array.isArray(value.choices) && value.choices.length <= 1);
       usage = usageOf(value.usage) ?? usage;
@@ -371,17 +382,24 @@ function collect(apiKey = "") {
         upstreamOk(seenChunk || sawContent || tools.size > 0 || usage != null);
         reason = "STOP";
       }
+      const entries = [...tools.entries()].sort(([a], [b]) => a - b);
       const seen = new Set();
+      for (const [, f] of entries) {
+        if (f.id) {
+          upstreamOk(!seen.has(f.id));
+          seen.add(f.id);
+        }
+      }
       let synthSeq = 0;
-      const parts = [...tools.entries()].sort(([a], [b]) => a - b).map(([slot, f]) => {
+      const parts = entries.map(([slot, f]) => {
         let args;
         try { args = JSON.parse(f.args || "{}"); } catch { throw new BadCompletion("Invalid tool arguments JSON."); }
         let id = f.id;
         if (!id) {
           do { id = `call_${slot}_${++synthSeq}`; } while (seen.has(id));
+          seen.add(id);
         }
-        upstreamOk(f.name && object(args) && !seen.has(id) && /^[A-Za-z0-9_-]{1,64}$/.test(f.name));
-        seen.add(id);
+        upstreamOk(f.name && object(args) && /^[A-Za-z0-9_-]{1,64}$/.test(f.name));
         return { functionCall: { id, name: f.name, args } };
       });
       return { parts, reason, usage };
@@ -408,7 +426,7 @@ function readJson(req) {
     req.on("data", (chunk) => {
       if (failed) return;
       size += chunk.length;
-      if (size > MAX_BODY) { failed = true; reject(new HttpError(413, "Request is too large.")); req.destroy(); return; }
+      if (size > MAX_BODY) { failed = true; chunks.length = 0; reject(new HttpError(413, "Request is too large.")); return; }
       chunks.push(chunk);
     });
     req.on("end", () => {
@@ -422,32 +440,61 @@ function readJson(req) {
 }
 
 function makeDecompressor(headers) {
-  const enc = String(headers?.["content-encoding"] || "").toLowerCase().trim();
-  if (enc === "gzip" || enc === "x-gzip") return zlib.createGunzip();
-  if (enc === "deflate") return zlib.createInflate();
-  if (enc === "br") return zlib.createBrotliDecompress();
-  return null;
+  const raw = String(headers?.["content-encoding"] || "");
+  const tokens = raw.split(",").map((s) => s.trim().toLowerCase()).filter((s) => s && s !== "identity");
+  if (!tokens.length) return null;
+  const decs = [];
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const enc = tokens[i];
+    if (enc === "gzip" || enc === "x-gzip") decs.push(zlib.createGunzip());
+    else if (enc === "deflate") decs.push(zlib.createInflate());
+    else if (enc === "br") decs.push(zlib.createBrotliDecompress());
+    else {
+      for (const d of decs) if (!d.destroyed) d.destroy();
+      throw new BadCompletion("Unsupported Content-Encoding.");
+    }
+  }
+  return decs;
 }
 
 /** 包装上游响应流，确保 abort / 上游 RST / 提前退出时解压流同步销毁，不挂死 for-await 也不泄露 ACTIVE */
 function wrapUpstreamBody(result, signal) {
-  const dec = makeDecompressor(result.headers);
+  let decs;
+  try {
+    decs = makeDecompressor(result.headers);
+  } catch (err) {
+    if (!result.destroyed) result.destroy();
+    throw err;
+  }
   const onAbort = () => {
-    result.destroy();
-    if (dec && !dec.destroyed) dec.destroy(new Error("aborted"));
+    if (!result.destroyed) result.destroy();
+    if (decs) for (const d of decs) if (!d.destroyed) d.destroy(new Error("aborted"));
   };
   signal.addEventListener("abort", onAbort, { once: true });
+  result.on("error", (err) => {
+    if (decs) for (const d of decs) if (!d.destroyed) d.destroy(err);
+  });
   let body = result;
-  if (dec) {
-    result.on("error", (err) => { if (!dec.destroyed) dec.destroy(err); });
+  if (decs) {
     result.on("close", () => {
-      if (!result.complete && !dec.destroyed) dec.destroy(new Error("Upstream connection closed prematurely."));
+      if (!result.complete) {
+        for (const d of decs) if (!d.destroyed) d.destroy(new Error("Upstream connection closed prematurely."));
+      }
     });
-    body = result.pipe(dec);
+    let prev = result;
+    for (const d of decs) {
+      d.on("error", (err) => {
+        if (!result.destroyed) result.destroy();
+        for (const other of decs) if (other !== d && !other.destroyed) other.destroy(err);
+      });
+      prev = prev.pipe(d);
+    }
+    body = decs[decs.length - 1];
   }
+  if (signal.aborted) onAbort();
   const cleanup = () => {
     signal.removeEventListener("abort", onAbort);
-    if (dec && !dec.destroyed) dec.destroy();
+    if (decs) for (const d of decs) if (!d.destroyed) d.destroy();
     if (!result.destroyed) result.destroy();
   };
   return { body, cleanup };
@@ -455,11 +502,13 @@ function wrapUpstreamBody(result, signal) {
 
 /** 读取一小段上游非 200 错误体并脱敏（用于日志、提示与 400 参数降级识别） */
 async function readErrorSnippet(result, apiKey, signal) {
-  const { body, cleanup } = wrapUpstreamBody(result, signal);
   const chunks = [];
   let size = 0;
+  let cleanup = () => { if (!result.destroyed) result.destroy(); };
   try {
-    for await (const chunk of body) {
+    const wrapped = wrapUpstreamBody(result, signal);
+    cleanup = wrapped.cleanup;
+    for await (const chunk of wrapped.body) {
       const needBytes = MAX_ERR_BODY - size;
       if (needBytes <= 0) break;
       chunks.push(chunk.length > needBytes ? chunk.subarray(0, needBytes) : chunk);
@@ -469,12 +518,13 @@ async function readErrorSnippet(result, apiKey, signal) {
   } catch { /* 读取上游错误体失败时按空处理，不覆盖原状态码 */ }
   finally { cleanup(); }
   const raw = Buffer.concat(chunks, size).toString("utf8").trim();
-  let detail = raw;
+  let msg = raw;
   try {
     const parsed = JSON.parse(raw);
-    detail = parsed?.error?.message || parsed?.message || parsed?.msg || (typeof parsed?.error === "string" ? parsed.error : raw);
+    msg = parsed?.error?.message || parsed?.message || parsed?.msg || (typeof parsed?.error === "string" ? parsed.error : raw);
   } catch { /* 非 JSON 错误体直接取纯文本 */ }
-  return redactKey(String(detail || ""), apiKey).replace(/\s+/g, " ").trim().slice(0, 240);
+  const detail = redactKey(String(msg || ""), apiKey).replace(/\s+/g, " ").trim();
+  return { detail, snippet: detail.slice(0, 240) };
 }
 
 /** 针对已知 400 参数差异做一次无损兼容降级（o1/o3/gpt-5 的 max_completion_tokens、旧代理的 stream_options） */
@@ -528,12 +578,40 @@ function callUpstream(conn, body, signal) {
 }
 
 async function writeFrame(res, signal, parts, reason, usage) {
+  if (signal.aborted || res.destroyed || res.writableEnded) throw new Error("aborted");
   if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-  if (!res.write(`data: ${JSON.stringify(candidate(parts, reason, usage))}\n\n`)) {
+  const buf = Buffer.from(`data: ${JSON.stringify(candidate(parts, reason, usage))}\n\n`);
+  if (!res.write(buf)) {
+    if (signal.aborted || res.destroyed || res.writableEnded) throw new Error("aborted");
     await new Promise((resolve, reject) => {
-      const done = () => { signal.removeEventListener("abort", aborted); resolve(); };
-      const aborted = () => { res.off("drain", done); reject(new Error("aborted")); };
+      let settled = false;
+      const cleanup = () => {
+        clearInterval(t);
+        res.off("drain", done);
+        res.off("close", aborted);
+        res.off("error", aborted);
+        signal.removeEventListener("abort", aborted);
+      };
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      const aborted = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error("aborted"));
+      };
+      const t = setInterval(() => {
+        if (signal.aborted || res.destroyed || res.writableEnded) aborted();
+        else if (res.writableLength === 0) done();
+      }, 200);
+      t.unref?.();
       res.once("drain", done);
+      res.once("close", aborted);
+      res.once("error", aborted);
       signal.addEventListener("abort", aborted, { once: true });
     });
   }
@@ -636,8 +714,8 @@ async function handle(req, res, conn, localKey) {
       let reqBody = toOpenAI(input, conn.model, stream);
       let result = await callUpstream(conn, reqBody, signal);
       if (result.statusCode === 400) {
-        const snippet = await readErrorSnippet(result, conn.apiKey, signal);
-        const retryBody = !signal.aborted ? fallbackOpenAiBody(reqBody, snippet) : null;
+        const { detail, snippet } = await readErrorSnippet(result, conn.apiKey, signal);
+        const retryBody = !signal.aborted ? fallbackOpenAiBody(reqBody, detail) : null;
         if (retryBody) {
           reqBody = retryBody;
           result = await callUpstream(conn, reqBody, signal);
@@ -650,7 +728,7 @@ async function handle(req, res, conn, localKey) {
       }
       if (result.statusCode !== 200) {
         const status = result.statusCode;
-        const snippet = await readErrorSnippet(result, conn.apiKey, signal);
+        const { snippet } = await readErrorSnippet(result, conn.apiKey, signal);
         log(`[openai] 上游返回 HTTP ${status}${snippet ? `：${snippet}` : ""}`);
         const mapped = [400, 401, 402, 403, 404, 413, 429, 503, 504].includes(status) ? status : 502;
         throw new HttpError(mapped, snippet
@@ -692,8 +770,10 @@ function connectionOf(p) {
 }
 let CURRENT = null;      // { sig, key, port, url, server, conn }
 let STARTING = null;
+let INGRESS_GEN = 0;
 
 function closeCurrent() {
+  INGRESS_GEN++;
   const cur = CURRENT;
   CURRENT = null;
   if (!cur) return;
@@ -715,12 +795,15 @@ export async function ensureOpenAiIngress(p) {
   const conn = connectionOf(p);
   if (!conn) return null;
   while (STARTING) {
+    const waitGen = INGRESS_GEN;
     await STARTING.catch(() => { /* 等待前一次启动收尾 */ });
+    if (waitGen !== INGRESS_GEN) return null;
     if (CURRENT && CURRENT.sig === conn.sig) return CURRENT;
   }
   if (CURRENT && CURRENT.sig === conn.sig) return CURRENT;
   STARTING = (async () => {
     closeCurrent();
+    const gen = INGRESS_GEN;
     const key = crypto.randomBytes(24).toString("hex");
     const server = http.createServer((req, res) => {
       handle(req, res, conn, key).catch(() => { try { res.destroy(); } catch { /* 销毁异常连接失败可忽略 */ } });
@@ -735,6 +818,11 @@ export async function ensureOpenAiIngress(p) {
       server.once("listening", ok);
       server.listen(0, HOST);
     });
+    if (gen !== INGRESS_GEN) {
+      try { server.close(); } catch { /* 启动期间已关闭或被取代，关闭监听可忽略 */ }
+      try { server.closeAllConnections?.(); } catch { /* 启动期间已关闭或被取代，清理连接可忽略 */ }
+      return null;
+    }
     const port = server.address().port;
     CURRENT = { sig: conn.sig, key, port, url: `http://${HOST}:${port}`, server, conn };
     log(`[openai] 本机 Gemini→OpenAI 转发已就绪：127.0.0.1:${port} → ${new URL(conn.baseUrl).host}`);

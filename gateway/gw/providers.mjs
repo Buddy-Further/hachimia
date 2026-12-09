@@ -5,12 +5,12 @@ import { isDeepStrictEqual } from "node:util";
 import { CFG, PATHS, PREFIX, log, tz } from "./config.mjs";
 import { SETTINGS, SETTINGS_HAD_LEGACY_KEYS, saveSettings } from "./settings-store.mjs";
 import { dropModelCache, normalizeModels } from "./models.mjs";
-import { RUNS } from "./runs.mjs";
+import { RUNS, hasProviderAcpIdleBurst } from "./runs.mjs";
 import { NEXT, fetchText, readJsonObj, sendJson } from "./http.mjs";
 import { readSmallFile } from "./saferead.mjs";
 import { isObj, loadState, saveState, stateUnread, writeAtomic } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
-import { OPENAI_MODEL_RE, chatUrl, closeOpenAiIngress, modelsUrlOf, normalizeBase } from "./openaicompat.mjs";
+import { OPENAI_MODEL_RE, chatUrl, closeOpenAiIngress, modelsUrlOf, normalizeBase, redactKey } from "./openaicompat.mjs";
 
 // ── 厂商配置（收敛至 Google Antigravity / Gemini）───────────────────────
 const PROVIDERS_FILE = path.join(CFG.home, "ccapp-providers.json");
@@ -373,7 +373,7 @@ export function upsertProvider(id, b) {
     cur.protocol = pre.protocol === "openai" ? "openai" : "gemini";
     if ("baseUrl" in b) {
       const u = str(b.baseUrl);
-      if (u && !/^https?:\/\//.test(u)) return { error: "bad_baseUrl", message: tz("端点地址要以 http:// 或 https:// 开头") };
+      if (u && !/^https?:\/\//i.test(u)) return { error: "bad_baseUrl", message: tz("端点地址要以 http:// 或 https:// 开头") };
       if (u) {
         if (pre.protocol === "openai") {
           try { cur.baseUrl = normalizeBase(u); }
@@ -406,6 +406,11 @@ export function upsertProvider(id, b) {
       if (!eff.baseUrl) return { error: "bad_baseUrl", message: tz("先填 OpenAI 兼容接口地址，如 https://api.openai.com/v1") };
       if (!effModel) return { error: "need_model", message: tz("先填模型名，如 gpt-4o") };
       if (!OPENAI_MODEL_RE.test(effModel)) return { error: "bad_model", message: tz("OpenAI 兼容接口还没填有效的模型名") };
+      const effFast = String(eff.fastModel || "").trim();
+      if (effFast && !OPENAI_MODEL_RE.test(effFast)) return { error: "bad_model", message: tz("OpenAI 兼容接口还没填有效的模型名") };
+      if (Array.isArray(eff.extraModels) && eff.extraModels.some((e) => !OPENAI_MODEL_RE.test(String(e?.id || "").trim()))) {
+        return { error: "bad_extra_models", message: tz("OpenAI 兼容接口还没填有效的模型名") };
+      }
       if (!String(eff.apiKey || "").trim()) return { error: "need_key", message: tz("先把 API Key 粘进来再保存") };
     }
     // 改了端点或模型清单 origin 且没给新 Key：清掉旧 Key（P1-2）
@@ -423,7 +428,7 @@ export function upsertProvider(id, b) {
     ...(pre.protocol === "openai" ? [v.defaultModel] : []),
   ].map((x) => String(x || "")).join("\0");
   const connChanged = conn(prevRaw) !== conn(cur);
-  if (connChanged && [...RUNS.values()].some((r) => !r.ended && r.provider === id))
+  if (connChanged && ([...RUNS.values()].some((r) => !r.ended && r.provider === id) || hasProviderAcpIdleBurst(id)))
     return { error: "busy", status: 409, message: tz("这一家正在用，等这一轮跑完再改地址或密钥。") };
   if (pre.login && cur.apiKey) { delete cur.apiKey; keyCleared = true; }
   const previous = PROVIDERS_RAW.providers[id];
@@ -492,12 +497,7 @@ export async function fetchKeyed(url, opts = {}) {
 
 /** 验密钥：有模型清单接口就拉清单（不花钱）；没有就发一条 max_tokens=1 的消息 */
 // 上游的报错正文不受本机控制：个别网关会把收到的认证值原样写回 message 里。
-// 测试错误要原样给界面看，就得先把本次用到的 Key 抹掉（UIFS-009）。太短的 Key 不替换，
-// 免得把正常文案搅乱；真实厂商 Key 都远长于这个长度。
-function redactKey(s, key) {
-  const t = String(s == null ? "" : s);
-  return key && key.length >= 8 ? t.split(key).join("…") : t;
-}
+// 测试错误要原样给界面看，就得先把本次用到的 Key 抹掉（UIFS-009），统一复用 openaicompat.mjs 的 redactKey。
 /** OpenAI 兼容接口的密钥测试：先白拿 /models，不行再发一条 max_tokens=1 的消息。
  *  上游报错正文照旧抹掉本次的 Key；返回的形状和 Gemini 测试一致。 */
 async function testOpenAiCompatible(v, key) {
@@ -511,7 +511,7 @@ async function testOpenAiCompatible(v, key) {
     try { text = await fetchText(r); } catch { /* 读错误响应体失败时按空处理 */ }
     let msg = text.trim().slice(0, 200);
     try { const j = JSON.parse(text); msg = j.error?.message || j.message || j.msg || msg; } catch { /* 非 JSON 错误体直接取纯文本 */ }
-    return redactKey(String(msg || "（空）"), key).slice(0, 200);
+    return redactKey(String(msg || tz("（空）")), key).slice(0, 200);
   };
   try {
     let r = await fetchKeyed(modelsUrlOf(v.baseUrl), { headers, signal: AbortSignal.timeout(15000) });
@@ -544,7 +544,7 @@ async function testOpenAiCompatible(v, key) {
       ({ resp, text, j } = await probe("max_completion_tokens", 16));
     }
     if (resp.ok && j && Array.isArray(j.choices)) return { ok: true, message: tz("密钥有效（试发一条消息）") };
-    let msg = j?.error?.message || j?.message || text.trim().slice(0, 200) || "（空）";
+    let msg = j?.error?.message || j?.message || text.trim().slice(0, 200) || tz("（空）");
     return { ok: false, status: resp.status, message: tz("地址回了 {s}，但没法确认密钥有效：{msg}", { s: resp.status, msg: redactKey(String(msg), key).slice(0, 200) }) };
   } catch (e) {
     return { ok: false, message: tz("连不上：{err}", { err: redactKey(e.message, key) }) };
@@ -962,7 +962,7 @@ export async function routeProviders(req, res, u, p) {
     const b = await readJsonObj(req, res);
     if (!b) return;
     const id = String(b.id || "");
-    if ([...RUNS.values()].some((r) => !r.ended && r.provider === id)) return sendJson(res, 409, { error: "busy", message: tz("这一家正在用，等这一轮跑完再删。") });
+    if ([...RUNS.values()].some((r) => !r.ended && r.provider === id) || hasProviderAcpIdleBurst(id)) return sendJson(res, 409, { error: "busy", message: tz("这一家正在用，等这一轮跑完再删。") });
     const previous = PROVIDERS_RAW.providers[id];
     if (!PRESETS[id] && !previous) return sendJson(res, 404, { error: "unknown provider" });
     const wasActive = id === PROVIDER.id;

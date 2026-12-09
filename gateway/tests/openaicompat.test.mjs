@@ -9,7 +9,15 @@ import assert from "node:assert/strict";
 const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "openaicompat-test-"));
 process.env.CCAPP_TEST = "1";
 process.env.CCAPP_HOME = tmpHome;
+if (!process.env.CCAPP_WORKSPACE) {
+  const ws = path.join(tmpHome, "ws");
+  fs.mkdirSync(ws, { recursive: true });
+  process.env.CCAPP_WORKSPACE = ws;
+}
 
+const { CFG, PATHS } = await import("../gw/config.mjs");
+const { NEXT } = await import("../gw/http.mjs");
+const { SETTINGS } = await import("../gw/settings-store.mjs");
 const {
   OPENAI_MODEL_RE,
   chatUrl,
@@ -18,20 +26,42 @@ const {
   modelsUrlOf,
   normalizeBase,
   openAiIngressFor,
+  redactKey,
 } = await import("../gw/openaicompat.mjs");
-const { RUNS } = await import("../gw/runs.mjs");
+const { RUNS, hasProviderAcpIdleBurst } = await import("../gw/runs.mjs");
 const {
+  applyProvider,
   isProviderUsable,
   providerById,
+  routeProviders,
   testProvider,
   upsertProvider,
 } = await import("../gw/providers.mjs");
 const { agyEnv, isGeminiApiKey } = await import("../gw/claude.mjs");
-const { learnWindow, withConfigured } = await import("../gw/models.mjs");
+const {
+  cachedModels,
+  dropModelCache,
+  effortLevelsOf,
+  learnWindow,
+  noteLoggedIn,
+  routeModels,
+  withConfigured,
+  withWindows,
+} = await import("../gw/models.mjs");
 const { extractAcpUsage } = await import("../gw/acp-events.mjs");
+const { routeNative } = await import("../gw/native.mjs");
+const { authStatus, routeLogin } = await import("../gw/login.mjs");
+const { onPublish } = await import("../gw/bus.mjs");
+const { closeAcpSession, closeAllAcpClients, runAcpTurn } = await import("../gw/acp.mjs");
+const { ACP_POOL } = await import("../gw/acp-pool.mjs");
+const { acpSessionFile } = await import("../gw/acp-store.mjs");
+const { clearSessModel, setSessModel } = await import("../gw/sessmodel.mjs");
+const { PROJECTS, routeProjects } = await import("../gw/projects.mjs");
+const { _schedForTest, routeSched } = await import("../gw/sched.mjs");
 
 after(() => {
   closeOpenAiIngress();
+  closeAllAcpClients();
   try { fs.rmSync(tmpHome, { recursive: true, force: true }); } catch { /* 清理临时目录失败可忽略 */ }
 });
 
@@ -57,6 +87,40 @@ function readReqBody(req) {
   });
 }
 
+async function callGw(routeFn, method, urlPath, body) {
+  const srv = http.createServer(async (req, res) => {
+    const u = new URL(req.url, "http://127.0.0.1");
+    if ((await routeFn(req, res, u, u.pathname)) === NEXT) {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  try {
+    const { port } = srv.address();
+    const resp = await fetch(`http://127.0.0.1:${port}${urlPath}`, {
+      method,
+      headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await resp.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* 非 JSON 响应体按 null 处理 */ }
+    return { status: resp.status, text, json };
+  } finally {
+    try { srv.closeAllConnections?.(); } catch { /* 忽略测试路由服务关闭异常 */ }
+    await new Promise((ok) => srv.close(() => ok()));
+  }
+}
+
+async function waitFor(pred, ms = 6000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (pred()) return true;
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  return Boolean(pred());
+}
+
 test("normalizeBase / chatUrl / modelsUrlOf 与模型名校验", () => {
   assert.equal(normalizeBase("https://api.openai.com"), "https://api.openai.com/v1");
   assert.equal(normalizeBase("https://api.openai.com/"), "https://api.openai.com/v1");
@@ -68,7 +132,10 @@ test("normalizeBase / chatUrl / modelsUrlOf 与模型名校验", () => {
   assert.throws(() => normalizeBase("https://user:pass@api.openai.com/v1"), /账号口令/);
   assert.equal(OPENAI_MODEL_RE.test("gpt-4o"), true);
   assert.equal(OPENAI_MODEL_RE.test("openai/gpt-4.1@latest+fast"), true);
+  assert.equal(OPENAI_MODEL_RE.test("_custom/model@v1+fast"), true);
   assert.equal(OPENAI_MODEL_RE.test("bad model name"), false);
+  assert.equal(OPENAI_MODEL_RE.test("bad://model"), false);
+  assert.equal(OPENAI_MODEL_RE.test("https://evil.example/model"), false);
 });
 
 test("安全边界：认证头、Origin、Host、以及上游 Key 不进 agy 环境", async () => {
@@ -91,6 +158,21 @@ test("安全边界：认证头、Origin、Host、以及上游 Key 不进 agy 环
     assert.equal(rQuery.status, 401);
     const rOrigin = await fetch(`${ing.url}/v1beta/models`, { headers: { "x-goog-api-key": ing.key, origin: "http://evil.example" } });
     assert.equal(rOrigin.status, 403);
+    const rWrongHost = await new Promise((resolve, reject) => {
+      const req = http.request({
+        hostname: "127.0.0.1",
+        port: ing.port,
+        path: "/v1beta/models",
+        method: "GET",
+        headers: { host: "evil.example:80", "x-goog-api-key": ing.key },
+      }, (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(rWrongHost, 403);
     const rModels = await fetch(`${ing.url}/v1beta/models`, { headers: { "x-goog-api-key": ing.key } });
     assert.equal(rModels.status, 200);
     const mj = await rModels.json();
@@ -250,19 +332,71 @@ test("400 自适应降级（max_completion_tokens + stream_options）与非 200 
   }
 });
 
-test("P0 回归：gzip 压缩流中断/上游 RST 不挂死、不泄露 ACTIVE 并发槽位", async () => {
-  let reqIdx = 0;
+test("P0 回归：gzip/压缩流中断/上游 RST/多编码/损坏流与 writeFrame 预销毁不挂死、不泄露 ACTIVE 并发槽位", async () => {
+  let mode = "client_abort";
   const up = await startUpstream((req, res) => {
-    reqIdx++;
-    if (reqIdx <= 10) {
+    if (mode === "client_abort") {
       res.writeHead(200, { "content-type": "text/event-stream", "content-encoding": "gzip" });
       const gz = zlib.createGzip();
       gz.pipe(res);
       gz.write('data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}\n\n');
       gz.flush();
-      if (reqIdx % 2 === 0) {
-        setTimeout(() => { try { res.socket.resetAndDestroy(); } catch { /* 忽略已断连接 */ } }, 30);
+      return;
+    }
+    if (mode === "upstream_rst") {
+      res.writeHead(200, { "content-type": "text/event-stream", "content-encoding": "gzip" });
+      const gz = zlib.createGzip();
+      gz.pipe(res);
+      gz.write('data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}\n\n');
+      gz.flush();
+      setTimeout(() => { try { res.socket.resetAndDestroy(); } catch { /* 忽略已断连接 */ } }, 25);
+      return;
+    }
+    if (mode === "writeframe_abort") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const big = "x".repeat(512 * 1024);
+      for (let k = 0; k < 4; k++) {
+        res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: big } }] })}\n\n`);
       }
+      setTimeout(() => { try { res.end("data: [DONE]\n\n"); } catch { /* 忽略测试流结束异常 */ } }, 80);
+      return;
+    }
+    if (mode.startsWith("enc:")) {
+      const enc = mode.slice(4);
+      const ssePayload = Buffer.from('data: {"choices":[{"index":0,"delta":{"content":"ok-' + enc + '"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+      if (enc === "br") {
+        res.writeHead(200, { "content-type": "text/event-stream", "content-encoding": "br" });
+        res.end(zlib.brotliCompressSync(ssePayload));
+      } else if (enc === "deflate") {
+        res.writeHead(200, { "content-type": "text/event-stream", "content-encoding": "deflate" });
+        res.end(zlib.deflateSync(ssePayload));
+      } else if (enc === "x-gzip" || enc === "GZIP" || enc === "identity, gzip") {
+        res.writeHead(200, { "content-type": "text/event-stream", "content-encoding": enc });
+        res.end(zlib.gzipSync(ssePayload));
+      } else if (enc === "gzip, br") {
+        res.writeHead(200, { "content-type": "text/event-stream", "content-encoding": "gzip, br" });
+        res.end(zlib.brotliCompressSync(zlib.gzipSync(ssePayload)));
+      }
+      return;
+    }
+    if (mode === "unknown_200") {
+      res.writeHead(200, { "content-type": "application/json", "content-encoding": "zstd-unknown" });
+      res.end(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "x" } }] }));
+      return;
+    }
+    if (mode === "unknown_402") {
+      res.writeHead(402, { "content-type": "application/json", "content-encoding": "zstd-unknown" });
+      res.end("raw-billing-error");
+      return;
+    }
+    if (mode === "badgz_200") {
+      res.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" });
+      res.end(Buffer.from("not-valid-gzip-data"));
+      return;
+    }
+    if (mode === "badgz_400") {
+      res.writeHead(400, { "content-type": "application/json", "content-encoding": "gzip" });
+      res.end(Buffer.from("not-valid-gzip-error"));
       return;
     }
     res.writeHead(200, { "content-type": "application/json" });
@@ -271,10 +405,12 @@ test("P0 回归：gzip 压缩流中断/上游 RST 不挂死、不泄露 ACTIVE �
   try {
     const p = { id: "openai", protocol: "openai", baseUrl: up.baseUrl, apiKey: "sk-gzip-abort-1234", defaultModel: "gpt-4o" };
     const ing = await ensureOpenAiIngress(p);
-    // 连续触发 10 次压缩流中止/RST（超过 ACTIVE=8 上限）
-    for (let i = 1; i <= 10; i++) {
+
+    // 1) >= 9 次客户端主动中断（单独超过 ACTIVE=8 上限）
+    mode = "client_abort";
+    for (let i = 1; i <= 9; i++) {
       const ac = new AbortController();
-      const t = setTimeout(() => ac.abort(), 50);
+      const t = setTimeout(() => ac.abort(), 45);
       try {
         const r = await fetch(`${ing.url}/v1beta/models/gemini:streamGenerateContent?alt=sse`, {
           method: "POST",
@@ -283,11 +419,119 @@ test("P0 回归：gzip 压缩流中断/上游 RST 不挂死、不泄露 ACTIVE �
           body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "x" }] }] }),
         });
         await r.text();
-      } catch { /* 预期的中止或重置 */ }
+      } catch { /* 预期的客户端中止 */ }
       finally { clearTimeout(t); }
     }
-    // 等事件循环完成连接清理，验证第 11 次不会卡死在 429
+    await new Promise((r) => setTimeout(r, 80));
+    mode = "alive";
+    const afterClientAbort = await fetch(`${ing.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "check1" }] }] }),
+    });
+    assert.equal(afterClientAbort.status, 200, "9 次客户端中止后 ACTIVE 不得泄露");
+
+    // 2) >= 9 次上游 socket RST（单独超过 ACTIVE=8 上限）
+    mode = "upstream_rst";
+    for (let i = 1; i <= 9; i++) {
+      try {
+        const r = await fetch(`${ing.url}/v1beta/models/gemini:streamGenerateContent?alt=sse`, {
+          method: "POST",
+          headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+          body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "x" }] }] }),
+        });
+        await r.text();
+      } catch { /* 预期的上游连接重置 */ }
+    }
+    await new Promise((r) => setTimeout(r, 80));
+    mode = "alive";
+    const afterUpstreamRst = await fetch(`${ing.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "check2" }] }] }),
+    });
+    assert.equal(afterUpstreamRst.status, 200, "9 次上游 RST 后 ACTIVE 不得泄露");
+
+    // 3) writeFrame 背压/客户端预销毁不挂死、不泄露 ACTIVE（连续 9 次）
+    mode = "writeframe_abort";
+    for (let i = 1; i <= 9; i++) {
+      await new Promise((resolve) => {
+        const req = http.request({
+          hostname: "127.0.0.1",
+          port: ing.port,
+          path: "/v1beta/models/gemini:streamGenerateContent?alt=sse",
+          method: "POST",
+          headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+        }, (res) => {
+          res.pause();
+          setTimeout(() => {
+            try { res.destroy(); } catch { /* 忽略测试销毁异常 */ }
+            try { req.destroy(); } catch { /* 忽略测试销毁异常 */ }
+            resolve();
+          }, 15);
+        });
+        req.on("error", () => resolve());
+        req.end(JSON.stringify({ contents: [{ role: "user", parts: [{ text: "backpressure" }] }] }));
+      });
+    }
     await new Promise((r) => setTimeout(r, 120));
+    mode = "alive";
+    const afterWriteFrameAbort = await fetch(`${ing.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "check3" }] }] }),
+    });
+    assert.equal(afterWriteFrameAbort.status, 200, "writeFrame 客户端预销毁后 ACTIVE 不得泄露");
+
+    // 4) br / deflate / x-gzip / GZIP / gzip, br / identity, gzip 均正确解压
+    for (const enc of ["br", "deflate", "x-gzip", "GZIP", "gzip, br", "identity, gzip"]) {
+      mode = `enc:${enc}`;
+      const r = await fetch(`${ing.url}/v1beta/models/gemini:streamGenerateContent?alt=sse`, {
+        method: "POST",
+        headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: enc }] }] }),
+      });
+      assert.equal(r.status, 200, `Content-Encoding=${enc} 应成功解压`);
+      const text = await r.text();
+      assert.ok(text.includes(`ok-${enc}`), `Content-Encoding=${enc} 应输出解压正文`);
+    }
+
+    // 5) 未知编码：200 -> 502（不泄露槽位），402 -> 保留 402
+    mode = "unknown_200";
+    for (let i = 0; i < 9; i++) {
+      const r = await fetch(`${ing.url}/v1beta/models/gemini:generateContent`, {
+        method: "POST",
+        headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "u" }] }] }),
+      });
+      assert.equal(r.status, 502);
+    }
+    mode = "unknown_402";
+    const rUnk402 = await fetch(`${ing.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "u" }] }] }),
+    });
+    assert.equal(rUnk402.status, 402);
+
+    // 6) 损坏 gzip (Z_DATA_ERROR)：200 -> 502，400 -> 保留 400
+    mode = "badgz_200";
+    const rBad200 = await fetch(`${ing.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "b" }] }] }),
+    });
+    assert.equal(rBad200.status, 502);
+
+    mode = "badgz_400";
+    const rBad400 = await fetch(`${ing.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "b" }] }] }),
+    });
+    assert.equal(rBad400.status, 400);
+
+    mode = "alive";
     const ok = await fetch(`${ing.url}/v1beta/models/gemini:generateContent`, {
       method: "POST",
       headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
@@ -363,5 +607,605 @@ test("P0 回归：并发 ensureOpenAiIngress、配置保存/清 Key/忙时改模
   } finally {
     closeOpenAiIngress();
     await up.close();
+  }
+});
+
+test("STARTING 竞态：启动中 closeOpenAiIngress / clearKey / 并发等待者均返回 null 且不留僵尸监听，随后可干净重启", async () => {
+  const up = await startUpstream((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] }));
+  });
+  try {
+    const p = { id: "openai", protocol: "openai", baseUrl: up.baseUrl, apiKey: "sk-starting-race-1234", defaultModel: "gpt-4o" };
+
+    // 1) 单次 ensureOpenAiIngress 启动瞬间调 closeOpenAiIngress()
+    const singleProm = ensureOpenAiIngress(p);
+    closeOpenAiIngress();
+    assert.equal(await singleProm, null);
+    assert.equal(openAiIngressFor(p), null);
+
+    // 2) ensureOpenAiIngress 启动瞬间调 upsertProvider("openai", { clearKey: true })
+    upsertProvider("openai", { baseUrl: up.baseUrl, defaultModel: "gpt-4o", apiKey: "sk-starting-race-1234" });
+    const pSaved = providerById("openai");
+    const clearProm = ensureOpenAiIngress(pSaved);
+    const clearRes = upsertProvider("openai", { clearKey: true });
+    assert.equal(clearRes.ok, true);
+    assert.equal(await clearProm, null);
+    assert.equal(openAiIngressFor(pSaved), null);
+
+    // 3) 并发 Caller A + Caller B 竞争 STARTING 时遇 closeOpenAiIngress()：两者都返回 null
+    const promA = ensureOpenAiIngress(p);
+    const promB = ensureOpenAiIngress(p);
+    closeOpenAiIngress();
+    const [resA, resB] = await Promise.all([promA, promB]);
+    assert.equal(resA, null);
+    assert.equal(resB, null);
+    assert.equal(openAiIngressFor(p), null);
+
+    // 4) 竞态收尾后再次 ensureOpenAiIngress(p) 必须干净启动
+    const restarted = await ensureOpenAiIngress(p);
+    assert.ok(restarted && restarted.port > 0);
+    const r = await fetch(`${restarted.url}/v1beta/models`, { headers: { "x-goog-api-key": restarted.key } });
+    assert.equal(r.status, 200);
+  } finally {
+    closeOpenAiIngress();
+    upsertProvider("openai", { clearKey: true });
+    await up.close();
+  }
+});
+
+test("tool_calls[].id 合成碰撞避让、readErrorSnippet >240 截断与二次 400 不死循环、SSE value.error 折叠脱敏", async () => {
+  const seen = [];
+  let scenario = "tool_collision";
+  const secretKey = "sk-collide-secret-12345678";
+  const up = await startUpstream(async (req, res) => {
+    const body = JSON.parse(await readReqBody(req));
+    seen.push(body);
+    if (scenario === "tool_collision") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write('data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"type":"function","function":{"name":"fn_zero","arguments":"{}"}},{"index":1,"id":"call_0_1","type":"function","function":{"name":"fn_one","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\n');
+      res.end("data: [DONE]\n\n");
+      return;
+    }
+    if (scenario === "long_400_stream") {
+      if (seen.length === 1) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "P".repeat(260) + " please use max_completion_tokens and omit stream_options" } }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end('data: {"choices":[{"index":0,"delta":{"content":"retried-ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+      return;
+    }
+    if (scenario === "double_400") {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Q".repeat(260) + " max_completion_tokens still rejected" } }));
+      return;
+    }
+    if (scenario === "long_400_nonstream") {
+      if (seen.length === 1) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "R".repeat(260) + " max_completion_tokens required" } }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "nonstream-ok" }, finish_reason: "stop" }] }));
+      return;
+    }
+    if (scenario === "sse_value_error") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: {"error":{"message":"line1\\n  line2\\t\\nBearer sk-inline-99999999 ${secretKey}"}}\n\n`);
+      return;
+    }
+  });
+  try {
+    const p = { id: "openai", protocol: "openai", baseUrl: up.baseUrl, apiKey: secretKey, defaultModel: "o3-mini" };
+    const ing = await ensureOpenAiIngress(p);
+
+    // 1) slot 0 缺 id + slot 1 显式 "call_0_1" -> 200 且两个 ID 互不碰撞 ("call_0_2" vs "call_0_1")
+    scenario = "tool_collision";
+    const rCol = await fetch(`${ing.url}/v1beta/models/gemini:streamGenerateContent?alt=sse`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "tools" }] }] }),
+    });
+    assert.equal(rCol.status, 200);
+    const colFrames = (await rCol.text()).trim().split("\n\n").map((f) => JSON.parse(f.replace(/^data: /, "")));
+    const fcs = colFrames.flatMap((f) => f.candidates?.[0]?.content?.parts || []).filter((x) => x.functionCall).map((x) => x.functionCall);
+    assert.equal(fcs.length, 2);
+    assert.equal(fcs[0].id, "call_0_2");
+    assert.equal(fcs[1].id, "call_0_1");
+    assert.notEqual(fcs[0].id, fcs[1].id);
+
+    // 2) > 240 字符之后的 max_completion_tokens / stream_options 仍触发单次降级并成功返回 200
+    seen.length = 0;
+    scenario = "long_400_stream";
+    const rLongStream = await fetch(`${ing.url}/v1beta/models/gemini:streamGenerateContent?alt=sse`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ generationConfig: { maxOutputTokens: 64 }, contents: [{ role: "user", parts: [{ text: "hi" }] }] }),
+    });
+    assert.equal(rLongStream.status, 200);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1].max_completion_tokens, 64);
+    assert.equal("max_tokens" in seen[1], false);
+    assert.equal("stream_options" in seen[1], false);
+
+    // 3) 二次 400 不死循环（只重试一次，共发 2 次上游请求，最终返回 400）
+    seen.length = 0;
+    scenario = "double_400";
+    const rDouble = await fetch(`${ing.url}/v1beta/models/gemini:streamGenerateContent?alt=sse`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ generationConfig: { maxOutputTokens: 64 }, contents: [{ role: "user", parts: [{ text: "hi" }] }] }),
+    });
+    assert.equal(rDouble.status, 400);
+    assert.equal(seen.length, 2);
+
+    // 4) 非流式 stream:false 400 同样支持 >240 字符降级重试并返回 200
+    seen.length = 0;
+    scenario = "long_400_nonstream";
+    const rNonStream = await fetch(`${ing.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ generationConfig: { maxOutputTokens: 32 }, contents: [{ role: "user", parts: [{ text: "hi" }] }] }),
+    });
+    assert.equal(rNonStream.status, 200);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1].max_completion_tokens, 32);
+
+    // 5) SSE value.error 折叠多行空白并脱敏密钥
+    scenario = "sse_value_error";
+    const rSseErr = await fetch(`${ing.url}/v1beta/models/gemini:streamGenerateContent?alt=sse`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "err" }] }] }),
+    });
+    assert.equal(rSseErr.status, 502);
+    const errObj = await rSseErr.json();
+    assert.equal(/[\r\n]/.test(errObj.error.message), false, "value.error 必须折叠为单行");
+    assert.ok(errObj.error.message.includes("line1 line2"));
+    assert.equal(errObj.error.message.includes(secretKey), false);
+    assert.equal(errObj.error.message.includes("sk-inline-99999999"), false);
+  } finally {
+    closeOpenAiIngress();
+    await up.close();
+  }
+});
+
+test("redactKey（URL 编码/小写 hex/短 Bearer sk-/<8 字符豁免）与 testProvider 脱敏及 tz('（空）')", async () => {
+  const rawKey = "sk-test+abc/def=987654321";
+  const upperEnc = "GET https://x.example/?api_key=sk-test%2Babc%2Fdef%3D987654321";
+  const lowerEnc = "GET https://x.example/?api_key=sk-test%2babc%2fdef%3d987654321";
+  assert.equal(redactKey(upperEnc, rawKey), "GET https://x.example/?api_key=…");
+  assert.equal(redactKey(lowerEnc, rawKey), "GET https://x.example/?api_key=…");
+  assert.equal(redactKey("Authorization: Bearer sk-1234", "sk-other-key-9999"), "Authorization: Bearer …");
+  assert.equal(redactKey("short ab12 literal", "ab12"), "short ab12 literal", "<8 字符短密钥不得误伤普通文本");
+
+  let mode = "encoded_err";
+  const up = await startUpstream((req, res) => {
+    if (req.url === "/v1/models") {
+      if (mode === "empty_err") {
+        res.writeHead(401, { "content-type": "text/plain" });
+        res.end("");
+        return;
+      }
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        error: {
+          message: `Denied ?api_key=${encodeURIComponent(rawKey)} and Authorization: Bearer sk-1234`,
+        },
+      }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  try {
+    // 大小写 HTTPS:// / HTTP:// 均被接受
+    const upCase = upsertProvider("openai", {
+      baseUrl: up.baseUrl.replace(/^http:/, "HTTP:"),
+      defaultModel: "gpt-4o",
+      apiKey: rawKey,
+    });
+    assert.equal(upCase.ok, true);
+    const badFast = upsertProvider("openai", { fastModel: "bad://model" });
+    assert.equal(badFast.error, "bad_model");
+    const badExtra = upsertProvider("openai", { extraModels: [{ id: "bad://model" }] });
+    assert.equal(badExtra.error, "bad_extra_models");
+
+    mode = "encoded_err";
+    const t1 = await testProvider("openai");
+    assert.equal(t1.ok, false);
+    assert.equal(t1.message.includes("987654321"), false);
+    assert.equal(t1.message.includes("%2B"), false);
+    assert.equal(t1.message.includes("sk-1234"), false);
+    assert.ok(t1.message.includes("Bearer …"));
+
+    mode = "empty_err";
+    const t2 = await testProvider("openai");
+    assert.equal(t2.ok, false);
+    assert.ok(t2.message.includes("（空）"), `空错误体应回退 tz('（空）')，实际: ${t2.message}`);
+  } finally {
+    upsertProvider("openai", { clearKey: true });
+    await up.close();
+  }
+});
+
+test("readJson 413 JSON 响应（Content-Length 超限与无 Content-Length chunked >32MB）", async () => {
+  const up = await startUpstream((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] }));
+  });
+  try {
+    const p = { id: "openai", protocol: "openai", baseUrl: up.baseUrl, apiKey: "sk-413-test-12345678", defaultModel: "gpt-4o" };
+    const ing = await ensureOpenAiIngress(p);
+
+    // 1) Content-Length 头 > 32MB
+    const rHeader = await new Promise((resolve, reject) => {
+      const req = http.request({
+        hostname: "127.0.0.1",
+        port: ing.port,
+        path: "/v1beta/models/gemini:generateContent",
+        method: "POST",
+        headers: {
+          "x-goog-api-key": ing.key,
+          "content-type": "application/json",
+          "content-length": String(33 * 1024 * 1024),
+        },
+      }, (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") }));
+      });
+      req.on("error", (err) => {
+        if (err.code !== "EPIPE" && err.code !== "ECONNRESET") reject(err);
+      });
+      req.end("{}");
+    });
+    assert.equal(rHeader.status, 413);
+    assert.equal(JSON.parse(rHeader.body).error.code, 413);
+
+    // 2) 无 Content-Length 的 chunked 流写入 > 32MB
+    const rChunked = await new Promise((resolve, reject) => {
+      let resolved = false;
+      const req = http.request({
+        hostname: "127.0.0.1",
+        port: ing.port,
+        path: "/v1beta/models/gemini:generateContent",
+        method: "POST",
+        headers: {
+          "x-goog-api-key": ing.key,
+          "content-type": "application/json",
+          "transfer-encoding": "chunked",
+        },
+      }, (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          resolved = true;
+          resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") });
+        });
+      });
+      req.on("error", (err) => {
+        if (!resolved && err.code !== "EPIPE" && err.code !== "ECONNRESET") reject(err);
+      });
+      const mbChunk = Buffer.alloc(1024 * 1024, 0x61);
+      let sent = 0;
+      const pump = () => {
+        while (sent < 33 && !resolved && !req.destroyed) {
+          sent++;
+          if (!req.write(mbChunk)) {
+            req.once("drain", pump);
+            return;
+          }
+        }
+        if (!resolved && !req.destroyed) req.end();
+      };
+      pump();
+    });
+    assert.equal(rChunked.status, 413);
+    assert.equal(JSON.parse(rChunked.body).error.code, 413);
+  } finally {
+    closeOpenAiIngress();
+    await up.close();
+  }
+});
+
+test("SSE 与请求转译边界：1 字节拆分 UTF-8、CRLF、无空格 data:、stopSequences、responseSchema、toolConfig 与 fileData 400", async () => {
+  const captured = [];
+  let mode = "sse_edges";
+  const up = await startUpstream(async (req, res) => {
+    captured.push(JSON.parse(await readReqBody(req)));
+    if (mode === "sse_edges") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const sse = 'data:{"choices":[{"index":0,"delta":{"content":"你好🚀"}}]}\r\n\r\n'
+        + 'data:{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\r\n\r\n'
+        + 'data:[DONE]\r\n\r\n';
+      const raw = Buffer.from(sse, "utf8");
+      for (let i = 0; i < raw.length; i++) {
+        res.write(raw.subarray(i, i + 1));
+      }
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "{}" }, finish_reason: "stop" }] }));
+  });
+  try {
+    const p = { id: "openai", protocol: "openai", baseUrl: up.baseUrl, apiKey: "sk-edge-test-12345678", defaultModel: "gpt-4o" };
+    const ing = await ensureOpenAiIngress(p);
+
+    // 1) 1 字节拆分 UTF-8 + CRLF + data: 无空格
+    mode = "sse_edges";
+    const rSse = await fetch(`${ing.url}/v1beta/models/gemini:streamGenerateContent?alt=sse`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "utf8" }] }] }),
+    });
+    assert.equal(rSse.status, 200);
+    const sseText = await rSse.text();
+    assert.ok(sseText.includes("你好🚀"), `拆分多字节 UTF-8 应无损还原，实际: ${sseText}`);
+
+    // 2) stopSequences + responseSchema + toolConfig (ANY + allowedFunctionNames)
+    mode = "json";
+    captured.length = 0;
+    const rOpts = await fetch(`${ing.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({
+        generationConfig: {
+          stopSequences: ["END", "STOP"],
+          responseMimeType: "application/json",
+          responseSchema: { type: "OBJECT", properties: { ans: { type: "STRING", nullable: true } }, required: ["ans"] },
+        },
+        tools: [{ functionDeclarations: [{ name: "fn_a" }, { name: "fn_b" }] }],
+        toolConfig: { functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["fn_a"] } },
+        contents: [{ role: "user", parts: [{ text: "go" }] }],
+      }),
+    });
+    assert.equal(rOpts.status, 200);
+    assert.deepEqual(captured[0].stop, ["END", "STOP"]);
+    assert.equal(captured[0].response_format.type, "json_schema");
+    assert.deepEqual(captured[0].response_format.json_schema.schema.properties.ans.type, ["string", "null"]);
+    assert.equal(captured[0].tools.length, 1);
+    assert.equal(captured[0].tools[0].function.name, "fn_a");
+    assert.deepEqual(captured[0].tool_choice, { type: "function", function: { name: "fn_a" } });
+
+    // 3) fileData 应明确返回 400
+    const rFile = await fetch(`${ing.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ fileData: { mimeType: "application/pdf", fileUri: "gs://bucket/a.pdf" } }] }],
+      }),
+    });
+    assert.equal(rFile.status, 400);
+  } finally {
+    closeOpenAiIngress();
+    await up.close();
+  }
+});
+
+test("窗口与思考档位隔离：WINDOWS 1M 不污染无窗口 openai（withWindows/cachedModels/routeModels/routeNative）且 effortLevelsOf 返回空", async () => {
+  const sid = "openai-ctx-iso-" + Date.now();
+  const prevProv = SETTINGS.provider;
+  const up = await startUpstream((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  try {
+    // 先通过 Gemini 厂商学入 1M 窗口到 WINDOWS["shared-win-model"]
+    const geminiProv = { id: "gemini-key", authStyle: "gemini-api-key", protocol: "gemini" };
+    assert.equal(learnWindow({ modelUsage: { "shared-win-model": { contextWindow: 1048576 } } }, geminiProv), true);
+
+    // 保存不配 contextWindow 的 openai 厂商
+    const saved = upsertProvider("openai", { baseUrl: up.baseUrl, defaultModel: "shared-win-model", apiKey: "sk-win-iso-12345678", contextWindow: 0 });
+    assert.equal(saved.ok, true);
+    dropModelCache();
+    const oai = providerById("openai");
+
+    assert.equal(withWindows([{ id: "shared-win-model", context_window: 0 }], oai)[0].context_window, 0);
+    assert.equal(cachedModels(oai).find((m) => m.id === "shared-win-model")?.context_window, 0);
+    assert.deepEqual(effortLevelsOf({ id: "gemini-3.8-flash" }, oai), []);
+
+    // routeModels 不回填 1M，且 effortLevels=[] / effortDefault=null
+    const rm = await callGw(routeModels, "GET", "/api/models?provider=openai");
+    assert.equal(rm.status, 200);
+    assert.equal(rm.json.contextWindow, 0);
+    assert.deepEqual(rm.json.effortLevels, []);
+    assert.equal(rm.json.effortDefault, null);
+
+    // routeNative GET /api/native/session/:id（覆盖私有 sessionContextMeta）同样返回 contextWindow=0
+    setSessModel(sid, { provider: "openai", model: "" });
+    RUNS.set("native-iso-run", {
+      id: "native-iso-run",
+      sessionId: sid,
+      provider: "openai",
+      cwd: CFG.workspace,
+      text: "hello",
+      startedAt: Date.now(),
+      ended: false,
+      log: [{ type: "usage", contextTokens: 1234, contextWindow: 1048576 }],
+    });
+    const rn = await callGw(routeNative, "GET", `/api/native/session/${sid}`);
+    assert.equal(rn.status, 200);
+    assert.equal(rn.json.contextWindow, 0, "native sessionContextMeta 不得把 liveLog 1M 污染回 openai");
+    assert.equal(rn.json.compactLine, 0);
+  } finally {
+    RUNS.delete("native-iso-run");
+    clearSessModel(sid);
+    SETTINGS.provider = prevProv;
+    applyProvider();
+    upsertProvider("openai", { clearKey: true });
+    await up.close();
+  }
+});
+
+test("常驻 ACP 池（acp.mjs + acp-idle.mjs）：空闲 usage_update 与 idleBurst 均隔离 1M 窗口，且 idleBurst 期间阻塞改配置/删厂商（409 busy）", { timeout: 20000 }, async () => {
+  const sid = "99999999-aaaa-4bbb-8ccc-111111111111";
+  const mockBin = path.join(tmpHome, "mock-agy-openai-idle.mjs");
+  fs.writeFileSync(mockBin, `
+import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+const send = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: ${JSON.stringify(sid)} } });
+  if (msg.method === "session/prompt") {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: ${JSON.stringify(sid)}, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "turn1" } } } });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+    // 1) 入池后先发纯空闲 usage_update (size=1048576)
+    setTimeout(() => {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: ${JSON.stringify(sid)}, update: { sessionUpdate: "usage_update", used: 3500, size: 1048576 } } });
+    }, 60);
+    // 2) 再发 agent_message_chunk + usage_update 开启 idleBurst
+    setTimeout(() => {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: ${JSON.stringify(sid)}, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "idle-burst-msg" } } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: ${JSON.stringify(sid)}, update: { sessionUpdate: "usage_update", used: 4100, size: 1048576 } } });
+    }, 180);
+  }
+});
+`, { mode: 0o755 });
+
+  const up = await startUpstream((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  const busEvents = [];
+  const offPub = onPublish((ev) => {
+    if (ev && ev.sessionId === sid) busEvents.push(ev);
+  });
+  try {
+    const saved = upsertProvider("openai", { baseUrl: up.baseUrl, defaultModel: "gpt-4o", apiKey: "sk-acp-idle-12345678" });
+    assert.equal(saved.ok, true);
+
+    const turnRes = await runAcpTurn({
+      bin: process.execPath,
+      args: [mockBin],
+      cwd: CFG.workspace,
+      env: { ...process.env },
+      prompt: "start",
+      run: { id: "r-openai-idle", provider: "openai", bgList: [], bgTasks: 0 },
+      emit: () => { /* 忽略首轮事件 */ },
+      ignoreAgentWindow: true,
+      keepAlive: true,
+    });
+    assert.equal(turnRes.ok, true, turnRes.error || "");
+    const parked = ACP_POOL.get(sid);
+    assert.ok(parked, "进程应入池保活");
+    assert.equal(parked.ignoreAgentWindow, true);
+    assert.equal(parked.provider, "openai");
+
+    // 等待纯空闲 usage_update (used=3500) 落地，确认未污染 context_window
+    assert.equal(await waitFor(() => parked.lastContextTokens === 3500, 2000), true);
+    assert.equal(parked.lastUsage?.context_window, undefined);
+
+    // 等待 idleBurst 启动，验证 hasProviderAcpIdleBurst + 409 busy 保护
+    assert.equal(await waitFor(() => hasProviderAcpIdleBurst("openai"), 3000), true, "idleBurst 期间应命中 hasProviderAcpIdleBurst");
+    const busyUpsert = upsertProvider("openai", { defaultModel: "gpt-4.1" });
+    assert.equal(busyUpsert.status, 409);
+    const busyDel = await callGw(routeProviders, "POST", "/api/providers/delete", { id: "openai" });
+    assert.equal(busyDel.status, 409);
+
+    // 等待 idleBurst 自动防抖落盘结束（~1.5s）
+    assert.equal(await waitFor(() => busEvents.some((e) => e.type === "run_end"), 5000), true, "idleBurst 应正常结束并推 run_end");
+    assert.equal(hasProviderAcpIdleBurst("openai"), false);
+
+    // 检查所有 bus 事件与 .jsonl 记录均未泄露 1048576 contextWindow
+    assert.equal(busEvents.some((e) => e.type === "usage" && e.contextTokens === 4100), true);
+    assert.equal(parked.lastContextTokens, 4100);
+    assert.equal(parked.lastUsage?.context_window, undefined);
+    const leakedEv = busEvents.find((e) => e.contextWindow != null || e.usage?.context_window != null);
+    assert.equal(leakedEv, undefined, `bus 事件不得泄露 contextWindow: ${JSON.stringify(leakedEv)}`);
+    const jFile = acpSessionFile(CFG.workspace, sid);
+    const jLines = fs.readFileSync(jFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const idleAsst = jLines.filter((r) => r.type === "assistant").at(-1);
+    assert.equal(idleAsst?.message?.content?.[0]?.text, "idle-burst-msg");
+    assert.equal(idleAsst?.message?.usage?.context_window, undefined, ".jsonl 不得写入 agy 1M context_window");
+
+    // idleBurst 结算后，改模型与删除配置均放行成功
+    const okUpsert = upsertProvider("openai", { defaultModel: "gpt-4.1" });
+    assert.equal(okUpsert.ok, true);
+    const okDel = await callGw(routeProviders, "POST", "/api/providers/delete", { id: "openai" });
+    assert.equal(okDel.status, 200);
+    assert.equal(okDel.json.ok, true);
+  } finally {
+    offPub();
+    closeAcpSession(sid, { immediate: true });
+    closeAllAcpClients();
+    upsertProvider("openai", { clearKey: true });
+    await up.close();
+  }
+});
+
+test("login.mjs authStatus：当前为 openai 厂商时不进入 Gemini API Key 模式（不注入 GEMINI_API_KEY）", async () => {
+  const envLog = path.join(tmpHome, "login-agy-env.json");
+  const mockAgy = path.join(tmpHome, "mock-agy-login.mjs");
+  fs.writeFileSync(mockAgy, `#!${process.execPath}
+import fs from "node:fs";
+fs.writeFileSync(${JSON.stringify(envLog)}, JSON.stringify({
+  hasGeminiKey: "GEMINI_API_KEY" in process.env,
+  hasGeminiBase: "GOOGLE_GEMINI_BASE_URL" in process.env,
+}));
+process.stdout.write("please sign in\\n");
+process.exit(1);
+`, { mode: 0o755 });
+
+  const prevAgy = PATHS.agy;
+  const prevProv = SETTINGS.provider;
+  const up = await startUpstream((req, res) => { res.writeHead(200).end("{}"); });
+  try {
+    upsertProvider("openai", { baseUrl: up.baseUrl, defaultModel: "gpt-4o", apiKey: "sk-login-iso-12345678" });
+    SETTINGS.provider = "openai";
+    applyProvider();
+    PATHS.agy = mockAgy;
+
+    const st = await authStatus(true);
+    assert.notEqual(st.authMethod, "gemini-api-key", "openai 厂商不得误入 isKeyMode");
+    const envSnap = JSON.parse(fs.readFileSync(envLog, "utf8"));
+    assert.equal(envSnap.hasGeminiKey, false, "authStatus 探针不得把本地/上游 Key 传给 GEMINI_API_KEY");
+    assert.equal(envSnap.hasGeminiBase, false);
+  } finally {
+    PATHS.agy = prevAgy;
+    SETTINGS.provider = prevProv;
+    applyProvider();
+    noteLoggedIn(null);
+    await callGw(routeLogin, "POST", "/api/login/cancel", {});
+    upsertProvider("openai", { clearKey: true });
+    await up.close();
+  }
+});
+
+test("projects.mjs 与 sched.mjs 保留 200 字符模型名（不被 80 字符截断）", async () => {
+  const longModel = "openai-org/custom-namespace/fine-tuned-model-v2-" + "a".repeat(72);
+  assert.equal(longModel.length, 120);
+  let createdProjId = null;
+  let createdTaskId = null;
+  try {
+    // 1) projects.mjs PATCH /api/projects/:id
+    const mkProj = await callGw(routeProjects, "POST", "/api/projects", { name: "long-model-proj", mode: "new" });
+    assert.equal(mkProj.status, 200);
+    createdProjId = mkProj.json.project.id;
+    const patchProj = await callGw(routeProjects, "PATCH", `/api/projects/${createdProjId}`, { model: longModel });
+    assert.equal(patchProj.status, 200);
+    assert.equal(patchProj.json.project.model, longModel);
+    assert.equal(patchProj.json.project.model.length, 120);
+
+    // 2) sched.mjs POST /api/sched 与 _schedForTest.clean
+    const cleaned = _schedForTest.clean({ name: "long-task", prompt: "do work", model: longModel }, {});
+    assert.equal(cleaned.model, longModel);
+    const mkTask = await callGw(routeSched, "POST", "/api/sched", { name: "long-task-http", prompt: "do work", model: longModel });
+    assert.equal(mkTask.status, 200);
+    createdTaskId = mkTask.json.task.id;
+    assert.equal(mkTask.json.task.model, longModel);
+  } finally {
+    if (createdTaskId) {
+      await callGw(routeSched, "DELETE", `/api/sched/${createdTaskId}`);
+    }
+    if (createdProjId) {
+      const idx = PROJECTS.findIndex((x) => x.id === createdProjId);
+      if (idx >= 0) PROJECTS.splice(idx, 1);
+    }
   }
 });

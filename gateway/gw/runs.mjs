@@ -16,6 +16,14 @@ export const latestRun = () => { let r = null; for (const x of RUNS.values()) if
  *  放在这里而不是 sessionops：queue / sched 都已经引用这个模块，不会绕成循环引用（#173） */
 export const TRASH_HOOKS = [];
 export const runOfSession = (sid) => (sid && runList().find((r) => r.sessionId === sid)) || null;
+let acpIdleBurstForProvider = null;
+/** 注册按厂商 ID 查询 ACP 空闲冲刷是否活跃的钩子（由 acp-pool.mjs 注入，避免与 providers.mjs 成环） */
+export function registerAcpIdleBurstForProvider(fn) {
+  acpIdleBurstForProvider = typeof fn === "function" ? fn : null;
+}
+export function hasProviderAcpIdleBurst(providerId) {
+  return acpIdleBurstForProvider ? Boolean(acpIdleBurstForProvider(providerId)) : false;
+}
 // 同时跑几轮：每个 claude 进程要占几百 MB 内存，开多大由用户自己把握
 export const MAX_PARALLEL_CAP = 16;
 export const maxParallel = () => Math.max(1, Math.min(MAX_PARALLEL_CAP, Math.round(Number(SETTINGS.maxParallel)) || 3));

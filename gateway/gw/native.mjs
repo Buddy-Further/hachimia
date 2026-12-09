@@ -600,7 +600,7 @@ function sessionContextMeta(sid, liveLog = null) {
   try {
     const now = effectiveModel(sid || "");
     const pp = providerById(now.provider) || PROVIDER;
-    const own = withWindows(cachedModels(pp));
+    const own = withWindows(cachedModels(pp), pp);
     const want = now.model || pp.defaultModel;
     const cur = (want ? own.find((m) => m.id === want) : own[0]) || {};
     const cw = pp.protocol === "openai"

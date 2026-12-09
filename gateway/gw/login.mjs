@@ -479,7 +479,7 @@ export async function authStatus(force) {
   // 只适合 OAuth 探针；生效厂商是 API Key 模式、且它自己配了 key（apiKey / apiKeyEnv）
   // 时，用该厂商的 agyEnv 探。只认厂商自己的 key 来源，不拿别的厂商回落的 key 来探。
   const keyProv = PROVIDER;
-  const isKeyMode = !!(keyProv && !keyProv.login && (keyProv.authType === "gemini-api-key" || keyProv.authStyle === "gemini-api-key"));
+  const isKeyMode = !!(keyProv && !keyProv.login && keyProv.protocol !== "openai" && (keyProv.authType === "gemini-api-key" || keyProv.authStyle === "gemini-api-key"));
   const apiKey = isKeyMode && (keyProv.apiKey || keyProv.apiKeyEnv) ? (keyOf(keyProv) || null) : null;
 
   // 冷启动 SWR：非强刷、内存尚无缓存且本地存在 OAuth 凭据文件时，秒回上次落盘结果或凭据推断，

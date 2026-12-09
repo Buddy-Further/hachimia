@@ -172,7 +172,10 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model, systemAppend = 
   const bin = PATHS.agy;
   if (!bin || !fs.existsSync(bin)) return { error: tz("Antigravity CLI (agy) 未安装。到 设置 → 更新 里点「安装」即可。") };
   if (P?.protocol === "openai") {
-    try { await ensureOpenAiIngress(P); }
+    try {
+      const ing = await ensureOpenAiIngress(P);
+      if (!ing) throw new Error("bridge closed");
+    }
     catch (e) { return { error: tz("OpenAI 兼容接口还没准备好：{msg}", { msg: String(e?.message || e) }) }; }
   }
   const askModel = P?.protocol === "openai" ? "" : (model || "");
@@ -262,7 +265,7 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model, systemAppend = 
         const cfgOpts = Array.isArray(sessRes?.configOptions) ? sessRes.configOptions : [];
         const mOpt = cfgOpts.find((c) => c && (c.id === "model" || c.category === "model"));
         const configId = mOpt?.id || "model";
-        try { await client.request("session/set_config_option", { sessionId: sid, configId, value: askModel }, 10000); } catch {}
+        try { await client.request("session/set_config_option", { sessionId: sid, configId, value: askModel }, 10000); } catch { /* 起标题模型切换失败时沿用默认模型 */ }
       }
       const promptText = supportsAppend && systemAppend
         ? agyPrompt
@@ -302,7 +305,10 @@ export async function ask(prompt, o = {}) {
     return { error: tz("该接口在 Antigravity 下暂不支持：Antigravity CLI 没有通用第三方 API Key 通道。请声明 protocol:\"gemini\"（端点须讲 Gemini 协议），或换用 Gemini / 订阅登录厂商。") };
   }
   if (P.protocol === "openai") {
-    try { await ensureOpenAiIngress(P); }
+    try {
+      const ing = await ensureOpenAiIngress(P);
+      if (!ing) throw new Error("bridge closed");
+    }
     catch (e) { return { error: tz("OpenAI 兼容接口还没准备好：{msg}", { msg: String(e?.message || e) }) }; }
   }
   // OpenAI 兼容接口不把上游模型名交给 agy（它只认自带模型 ID），由本机转发层统一替换

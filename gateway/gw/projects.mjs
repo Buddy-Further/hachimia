@@ -435,7 +435,8 @@ export async function routeProjects(req, res, u, p) {
       }
       proj.provider = pv;
     }
-    for (const k of ["model", "effort", "perm"]) if (typeof b[k] === "string") proj[k] = b[k].trim().slice(0, 80);
+    if (typeof b.model === "string") proj.model = b.model.trim().slice(0, 200);
+    for (const k of ["effort", "perm"]) if (typeof b[k] === "string") proj[k] = b[k].trim().slice(0, 80);
     if (!save()) { Object.assign(proj, before); return sendJson(res, 500, SAVE_FAIL()); }
     return sendJson(res, 200, { ok: true, project: proj });
   }
