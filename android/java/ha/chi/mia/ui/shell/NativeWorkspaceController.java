@@ -69,6 +69,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     private Runnable closeCenterPage;
     private Runnable openFilesPane;
     private Consumer<List<String>> saveNavPins;
+    private Consumer<LiveStatusModels.LiveSnapshot> liveSnapshotSink;
 
     NativeWorkspaceController(Activity act, SessionDrawerView drawer, NativeChatView chatView, ComposerView composer, Runnable onCloseDrawerIfOverlay, NativeWorkspaceTools tools) {
         this.act = act;
@@ -114,11 +115,13 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     ComposerModels.QuotaBrief quotaBrief() { return metaSync.quotaBrief(); }
     NativeSettingsWrites settingsWrites() { return settingsWrites; }
 
-    void setSurfaceHooks(java.util.function.BiConsumer<String, String> openPage, Runnable closePage, Runnable openFiles, Consumer<List<String>> savePins) {
+    void setSurfaceHooks(java.util.function.BiConsumer<String, String> openPage, Runnable closePage, Runnable openFiles, Consumer<List<String>> savePins, Consumer<LiveStatusModels.LiveSnapshot> liveSink) {
         this.openCenterPage = openPage;
         this.closeCenterPage = closePage;
         this.openFilesPane = openFiles;
         this.saveNavPins = savePins;
+        this.liveSnapshotSink = liveSink;
+        if (liveSink != null) liveSink.accept(snapshot);
     }
 
     private void openPageOrFallback(String page, Runnable fallback) {
@@ -265,7 +268,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         boolean sealed = run != null && run.sealed();
         List<LiveStatusModels.PendingPermInfo> perms = snapshot.pendingPermsForSession(sid, tracked);
         List<LiveStatusModels.BgTaskInfo> bgTasks = snapshot.bgTasksForSession(sid, tracked);
-        chatView.setHasPendingPerm(!perms.isEmpty());
+        chatView.setLiveStatus(!perms.isEmpty(), snapshot, tracked);
         composer.updateLiveStatus(
             busy, sealed, perms, currentTasks, bgTasks,
             snapshot.queueForSession(sid, tracked),
@@ -283,6 +286,8 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         if (destroyed || ev == null) return;
         if (ev instanceof NativeStreamEvent.Hello h) {
             snapshot = h.snapshot();
+            metaSync.setServerModel(snapshot.model(), snapshot.provider());
+            if (liveSnapshotSink != null) liveSnapshotSink.accept(snapshot);
             refreshAccountProviders();
             tryAdoptFromSnapshot();
             syncStripsAndDrawer();
@@ -290,6 +295,8 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         } else if (ev instanceof NativeStreamEvent.StateSnapshot ss) {
             LiveStatusModels.LiveSnapshot prev = snapshot;
             snapshot = ss.snapshot();
+            metaSync.setServerModel(snapshot.model(), snapshot.provider());
+            if (liveSnapshotSink != null) liveSnapshotSink.accept(snapshot);
             if (!prev.provider().equals(snapshot.provider())) refreshAccountProviders();
             tryAdoptFromSnapshot();
             String sid = currentSessionId();

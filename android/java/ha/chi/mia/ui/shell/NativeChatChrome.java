@@ -15,6 +15,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 
 import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.LiveStatusModels;
+import ha.chi.mia.ui.model.LiveStatusQueries;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SpinRingDrawable;
@@ -58,6 +60,8 @@ public final class NativeChatChrome {
     private final GradientDrawable selBg = new GradientDrawable();
 
     private ChatState lastChromeState;
+    private LiveStatusModels.LiveSnapshot liveSnapshot = LiveStatusModels.LiveSnapshot.EMPTY;
+    private String trackedRunId = "";
     private long lastViewGen = -1L;
     private boolean destroyed, hasPendingPerm, docked, lastSubDotVisible, overlayCovered;
     private final Runnable bannerTick = () -> {
@@ -304,10 +308,16 @@ public final class NativeChatChrome {
         return BannerDebounce.MODE_GONE;
     }
 
-    void setHasPendingPerm(boolean pending) {
-        if (this.hasPendingPerm == pending) return;
+    void setHasPendingPerm(boolean pending) { setLiveStatus(pending, liveSnapshot, trackedRunId); }
+
+    void setLiveStatus(boolean pending, LiveStatusModels.LiveSnapshot snap, String trackedId) {
+        LiveStatusModels.LiveSnapshot nextSnap = snap == null ? LiveStatusModels.LiveSnapshot.EMPTY : snap;
+        String nextTracked = trackedId == null ? "" : trackedId;
+        if (this.hasPendingPerm == pending && this.liveSnapshot == nextSnap && nextTracked.equals(this.trackedRunId)) return;
         this.hasPendingPerm = pending;
-        if (!destroyed && lastChromeState != null) syncSubtitle(lastChromeState);
+        this.liveSnapshot = nextSnap;
+        this.trackedRunId = nextTracked;
+        if (!destroyed && lastChromeState != null && pageOverrideId.isEmpty()) syncSubtitle(lastChromeState);
     }
 
     void renderChrome(ChatState s) {
@@ -334,29 +344,18 @@ public final class NativeChatChrome {
 
     private void syncSubtitle(ChatState s) {
         boolean closed = s.sessionId().isEmpty() && s.title().isEmpty();
-        boolean hasError = !s.error().isEmpty();
-        boolean running = !closed && !s.loadingInitial() && !hasError && !hasPendingPerm && s.liveStreaming();
-        String nextSub = closed ? ""
-            : s.loadingInitial() ? NativeTheme.t("加载中…")
-            : hasError ? NativeTheme.t("出错")
-            : hasPendingPerm ? NativeTheme.t("等待确认")
-            : s.liveStreaming() ? NativeTheme.t("生成中…")
-            : s.sseConnected() ? NativeTheme.t("就绪")
-            : NativeTheme.t("连接中…");
-        int nextColor = (closed || s.loadingInitial()) ? theme.fgSub
-            : hasError ? theme.errColor
-            : hasPendingPerm ? theme.warnColor
-            : s.liveStreaming() ? theme.accent
-            : (s.sseConnected() ? theme.fgSub : theme.fgMuted);
+        LiveStatusQueries.ChatSubtitleStatus st = LiveStatusQueries.resolveChatSubtitle(
+            closed, s.loadingInitial(), !s.error().isEmpty(), hasPendingPerm,
+            s.liveStreaming(), s.sseConnected(), liveSnapshot, s.sessionId(), trackedRunId);
+        boolean running = st.kind() == LiveStatusQueries.SubtitleKind.GENERATING;
+        String nextSub = ShellLayoutHelper.formatSubtitle(st);
+        int nextColor = ShellLayoutHelper.subtitleColor(st, theme);
         if (running != lastSubDotVisible) {
             lastSubDotVisible = running;
             subDot.setVisibility(running ? View.VISIBLE : View.GONE);
             UiMotion.setPulseRunning(subDot, running && !overlayCovered);
         }
-        if (!nextSub.equals(lastSub)) {
-            lastSub = nextSub;
-            subtitleView.setText(nextSub);
-        }
+        if (!nextSub.equals(lastSub)) { lastSub = nextSub; subtitleView.setText(nextSub); }
         if (nextColor != lastSubColor) { lastSubColor = nextColor; subtitleView.setTextColor(nextColor); }
     }
 

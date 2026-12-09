@@ -65,12 +65,18 @@ final class ComposerMetaPillHelper {
     }
 
     static void updateModelLabel(TextView modelLabel, ComposerModels.SessionModelInfo info) {
-        updateModelLabel(modelLabel, info, null);
+        updateModelLabel(modelLabel, info, null, "");
     }
 
     static void updateModelLabel(TextView modelLabel, ComposerModels.SessionModelInfo info, NativeTheme theme) {
-        String name = info.effectiveModelName();
-        if ("默认".equals(name)) name = NativeTheme.t("默认");
+        updateModelLabel(modelLabel, info, theme, "");
+    }
+
+    static void updateModelLabel(
+        TextView modelLabel, ComposerModels.SessionModelInfo info, NativeTheme theme, String fallbackModel
+    ) {
+        String raw = info.effectiveModelName(fallbackModel);
+        String name = "默认".equals(raw) ? NativeTheme.t("默认") : ComposerModels.prettyModelName(raw);
         if (name.length() > 26) name = name.substring(0, 26) + "…";
         if (info.effortRun().isEmpty()) {
             modelLabel.setText(name);

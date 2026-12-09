@@ -9,6 +9,7 @@ import android.view.View;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.drawer.DrawerCallbacks;
+import ha.chi.mia.ui.model.LiveStatusQueries;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemePrefs;
 
@@ -298,5 +299,32 @@ public final class ShellLayoutHelper {
         @Override public void onToggleSearch() { if (d() != null) d().onToggleSearch(); }
         @Override public void onMoveSessionToProject(ha.chi.mia.ui.model.SessionSummary s) { if (d() != null) d().onMoveSessionToProject(s); }
         @Override public void onExportSession(ha.chi.mia.ui.model.SessionSummary s) { if (d() != null) d().onExportSession(s); }
+    }
+
+    static String formatSubtitle(LiveStatusQueries.ChatSubtitleStatus st) {
+        return switch (st.kind()) {
+            case CLOSED -> "";
+            case LOADING -> NativeTheme.t("加载中…");
+            case ERROR -> NativeTheme.t("出错");
+            case WAITING_PERM -> NativeTheme.t("等待确认");
+            case GENERATING -> NativeTheme.t("生成中…");
+            case OTHER_PERM_DRAFT -> NativeTheme.t("有新对话待确认 · 见侧栏「未保存的新对话」");
+            case OTHER_PERM_SESSION -> NativeTheme.t("另一个会话在等你确认 · 打开会话列表查看");
+            case IDLE_BG_TASKS -> NativeTheme.f("就绪 · {0} 个后台任务运行中", st.count());
+            case IDLE_BG_WRAPPING -> NativeTheme.t("就绪 · 后台任务收尾中");
+            case OTHER_RUNNING -> NativeTheme.f("另有 {0} 个会话在生成", st.count());
+            case READY -> NativeTheme.t("就绪");
+            case CONNECTING -> NativeTheme.t("连接中…");
+        };
+    }
+
+    static int subtitleColor(LiveStatusQueries.ChatSubtitleStatus st, NativeTheme theme) {
+        return switch (st.kind()) {
+            case ERROR -> theme.errColor;
+            case WAITING_PERM, OTHER_PERM_DRAFT, OTHER_PERM_SESSION -> theme.warnColor;
+            case GENERATING -> theme.accent;
+            case CONNECTING -> theme.fgMuted;
+            default -> theme.fgSub;
+        };
     }
 }

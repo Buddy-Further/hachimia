@@ -35,15 +35,15 @@ final class NativeSettingsEntry {
     List<Action> actions() {
         String updSmall = updateCount > 0 ? NativeTheme.f("有 {0} 项可更新", updateCount) : "";
         List<Action> list = new ArrayList<>(12);
-        list.add(new Action("设置", "ic_sliders", false, false, "",
+        list.add(new Action("设置", "ic_settings", false, false, "",
             () -> surfaces.openSettings("general", false, false)));
         list.add(new Action("头像与昵称", "ic_tool_edit", false, false, "",
             () -> surfaces.openSettings("general", false, true)));
-        list.add(new Action("切换接口 / 账户", "ic_plug", false, false, "",
+        list.add(new Action("切换接口 / 账户", "ic_swap", false, false, "",
             () -> surfaces.openSettings("provider", false, false)));
         list.add(new Action("用量", "ic_usage", false, false, "",
             () -> surfaces.openCenterPage("usage", "")));
-        list.add(new Action("更新", "ic_download", false, false, updSmall,
+        list.add(new Action("更新", "ic_refresh", false, false, updSmall,
             () -> surfaces.openSettings("update", false, false)));
         list.add(new Action("帮助", "ic_help", true, false, "",
             () -> surfaces.openCenterPage("help", "")));
@@ -54,10 +54,10 @@ final class NativeSettingsEntry {
         list.add(new Action("交流群 · 讨论区", "ic_tool_agent", false, false, "",
             () -> surfaces.openCenterPage("help", "community")));
         if (loginMode && Boolean.TRUE.equals(loggedIn)) {
-            list.add(new Action("退出登录", "ic_close", true, true, "",
+            list.add(new Action("退出登录", "ic_logout", true, true, "",
                 () -> uiSync.confirmLogout(chat.currentTheme())));
         } else if (loginMode && Boolean.FALSE.equals(loggedIn)) {
-            list.add(new Action("登录账户", "ic_plug", true, false, "",
+            list.add(new Action("登录账户", "ic_swap", true, false, "",
                 () -> surfaces.openSettings("provider", false, false)));
         }
         return list;

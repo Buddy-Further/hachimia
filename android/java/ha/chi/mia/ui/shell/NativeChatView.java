@@ -154,6 +154,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         return (bar.getVisibility() == View.VISIBLE && bar.getHeight() > 0) ? bar : chrome.topBar();
     }
     void setHasPendingPerm(boolean hasPending) { chrome.setHasPendingPerm(hasPending); }
+    void setLiveStatus(boolean hasPending, LiveStatusModels.LiveSnapshot snap, String trackedRunId) { chrome.setLiveStatus(hasPending, snap, trackedRunId); }
     void setOverlayCovered(boolean covered) { chrome.setOverlayCovered(covered); }
 
     int computeImeListLiftPx(int startLift, int endLift) {

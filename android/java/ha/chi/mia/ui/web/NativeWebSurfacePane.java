@@ -22,6 +22,8 @@ import android.widget.Toast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.JsonWriter;
+import ha.chi.mia.ui.model.LiveStatusModels;
+import ha.chi.mia.ui.model.LiveStatusQueries;
 import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.net.SurfaceGatewayClient;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -98,6 +100,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
     private String currentPage, currentSub, currentCat;
     private final boolean triggerIssue, focusProfile;
     private final String initialSessionId, initialCwd;
+    private LiveStatusModels.LiveSnapshot liveSnapshot = LiveStatusModels.LiveSnapshot.EMPTY;
     private int insetL, insetT, insetR, insetB, backSeq;
     private boolean ready, pendingNavigate;
     private volatile WebView web;
@@ -106,7 +109,8 @@ public final class NativeWebSurfacePane extends FrameLayout {
 
     public NativeWebSurfacePane(
         Activity act, NativeTheme theme, Mode mode, String page, String sub, String settingsCat,
-        boolean triggerIssue, boolean focusProfile, String sessionId, String cwd, Host host
+        boolean triggerIssue, boolean focusProfile, String sessionId, String cwd,
+        LiveStatusModels.LiveSnapshot initialSnapshot, Host host
     ) {
         super(act);
         this.act = act;
@@ -119,6 +123,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
         this.focusProfile = focusProfile;
         this.initialSessionId = sessionId == null ? "" : sessionId;
         this.initialCwd = cwd == null ? "" : cwd;
+        this.liveSnapshot = initialSnapshot == null ? LiveStatusModels.LiveSnapshot.EMPTY : initialSnapshot;
         this.host = host;
         this.gateway = new SurfaceGatewayClient(act);
         this.chrome = new SurfaceChromeHelper(act, theme, host::onLaunchFileChooser);
@@ -132,6 +137,16 @@ public final class NativeWebSurfacePane extends FrameLayout {
 
     public Mode mode() { return mode; }
     public String currentPage() { return currentPage; }
+
+    public void updateLiveState(LiveStatusModels.LiveSnapshot snap) {
+        if (destroyed) return;
+        this.liveSnapshot = snap == null ? LiveStatusModels.LiveSnapshot.EMPTY : snap;
+        if (port == null) return;
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("t", "live_state");
+        m.put("state", LiveStatusQueries.toSurfaceLiveState(this.liveSnapshot));
+        postJson(m);
+    }
 
     public void navigate(String page, String sub, String cat) {
         if (destroyed) return;
@@ -298,7 +313,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
                     return ok("text/javascript; charset=utf-8", SurfaceAssetLoader.buildBootScript(
                         act, theme, mode == Mode.SETTINGS ? "settings" : "page", currentPage, currentSub,
                         currentCat, triggerIssue, focusProfile, initialSessionId, initialCwd,
-                        insetL, insetT, insetR, insetB));
+                        liveSnapshot, insetL, insetT, insetR, insetB));
                 }
                 if ("/surface-shim.js".equals(path)) return ok("text/javascript; charset=utf-8", SurfaceAssetLoader.loadSurfaceAsset(act, "surface-shim.js"));
                 if ("/surface-host.css".equals(path)) return ok("text/css; charset=utf-8", SurfaceAssetLoader.loadSurfaceAsset(act, "surface-host.css"));
@@ -348,6 +363,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
             ins.put("right", Math.round(insetR / d));
             ins.put("bottom", Math.round(insetB / d));
             postJson(ins);
+            updateLiveState(liveSnapshot);
             if (pendingNavigate) {
                 pendingNavigate = false;
                 navigate(currentPage, currentSub, currentCat);

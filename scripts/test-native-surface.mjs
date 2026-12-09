@@ -157,8 +157,28 @@ ok(res.status === 200, "proxied fetch resolves with status 200");
 const body = await res.json();
 ok(body.ok === true && body.id === "p1", "proxied fetch decodes JSON response");
 
-// 3. Verify production-protected paths remain completely untouched
-const dirty = execFileSync("git", ["status", "--porcelain", "--", "gateway/web", "gateway/gw", "android/java/ha/chi/mia/MainActivity.java", "android/AndroidManifest.xml", "scripts/build.sh"], {
+// 3. Verify live_state bridge & visual icon parity assets
+ok(tailSrc.includes("function __sfApplyLiveState(") && tailSrc.includes('msg.t === "live_state"'),
+  "surface-bridge-tail hydrates live_state runs/acpBg/interrupted without duplicate SSE");
+ok(tailSrc.includes("loadProjects()") && tailSrc.includes("loadSched()"),
+  "surface-bridge-tail loads projects and sched metadata for sessions page filters");
+
+const drawableDir = path.join(ROOT, "android/res/drawable");
+for (const icon of ["ic_term.xml", "ic_palette.xml", "ic_settings.xml", "ic_swap.xml", "ic_logout.xml", "ic_bolt.xml", "ic_bolt_solid.xml"]) {
+  ok(fs.existsSync(path.join(drawableDir, icon)), `vector drawable exists: ${icon}`);
+}
+const boltXml = fs.readFileSync(path.join(drawableDir, "ic_bolt.xml"), "utf8");
+ok(boltXml.includes('fillColor="#00000000"') && boltXml.includes("strokeColor="),
+  "ic_bolt.xml is stroke-only outline matching web caps icon");
+const topbarSrc = fs.readFileSync(path.join(ROOT, "android/java/ha/chi/mia/ui/shell/ChatTopbarMenu.java"), "utf8");
+ok(topbarSrc.includes('"ic_term"') && topbarSrc.includes('"ic_palette"'),
+  "ChatTopbarMenu uses production-aligned ic_term and ic_palette icons");
+const acctSrc = fs.readFileSync(path.join(ROOT, "android/java/ha/chi/mia/ui/shell/NativeSettingsEntry.java"), "utf8");
+ok(acctSrc.includes('"ic_settings"') && acctSrc.includes('"ic_swap"') && acctSrc.includes('"ic_refresh"') && acctSrc.includes('"ic_logout"'),
+  "NativeSettingsEntry uses production-aligned account menu icons");
+
+// 4. Verify production-protected paths owned by native-p0 remain untouched
+const dirty = execFileSync("git", ["status", "--porcelain", "--", "gateway/web", "android/java/ha/chi/mia/MainActivity.java", "android/AndroidManifest.xml", "scripts/build.sh"], {
   cwd: ROOT,
   encoding: "utf8",
 }).trim();

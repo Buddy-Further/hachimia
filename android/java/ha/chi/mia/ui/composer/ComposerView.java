@@ -302,9 +302,13 @@ public final class ComposerView extends LinearLayout {
     }
 
     public void updateModelAndQuota(ComposerModels.SessionModelInfo info, ComposerModels.QuotaBrief quota) {
+        updateModelAndQuota(info, quota, null);
+    }
+
+    public void updateModelAndQuota(ComposerModels.SessionModelInfo info, ComposerModels.QuotaBrief quota, String fallbackModel) {
         if (info != null) this.lastModelInfo = info;
         if (quota != null) this.lastQuotaBrief = quota;
-        metaBar.updateModelAndQuota(info, quota);
+        metaBar.updateModelAndQuota(info, quota, fallbackModel);
     }
 
     public void updatePermMode(String mode) { metaBar.updatePermMode(mode); }

@@ -215,7 +215,7 @@ final class ComposerPillBar extends LinearLayout {
         interjectBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(17f)));
         float accentStrokeDp = rules.accentPillStrokeDp();
         interjectBg.setStroke(accentStrokeDp > 0f ? Math.max(1, theme.dp(accentStrokeDp)) : 0, theme.accent);
-        ThemeIcons.applyTo(interjectBtn, "ic_bolt", theme.accent);
+        ThemeIcons.applyTo(interjectBtn, "ic_bolt_solid", theme.accent);
 
         lastBtnTheme = null;
         syncSendButtons(lastBusy, lastHasDraft);

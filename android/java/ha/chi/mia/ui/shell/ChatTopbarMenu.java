@@ -81,13 +81,13 @@ final class ChatTopbarMenu {
         filesBtn = makeIconBtn(ctx, theme, "ic_folder", NativeTheme.t("浏览文件"), 34, 34, 7, () -> {
             if (fileAction != null) fileAction.run();
         });
-        termBtn = makeIconBtn(ctx, theme, "ic_tool_shell", NativeTheme.t("终端"), 34, 34, 7, () -> {
+        termBtn = makeIconBtn(ctx, theme, "ic_term", NativeTheme.t("终端"), 34, 34, 7, () -> {
             if (terminalAction != null) terminalAction.run();
         });
         webBtn = makeIconBtn(ctx, theme, "ic_tool_web", NativeTheme.t("浏览器"), 34, 34, 7, () -> {
             if (browserAction != null) browserAction.run();
         });
-        paletteBtn = makeIconBtn(ctx, theme, "ic_bolt", NativeTheme.t("命令面板"), 34, 34, 7, () -> {
+        paletteBtn = makeIconBtn(ctx, theme, "ic_palette", NativeTheme.t("命令面板"), 34, 34, 7, () -> {
             if (paletteAction != null) paletteAction.run();
         });
         newBtn = makeIconBtn(ctx, theme, "ic_plus", NativeTheme.t("新建会话"), 34, 34, 7, () -> {
@@ -230,9 +230,9 @@ final class ChatTopbarMenu {
         if (nextTheme == null) return;
         this.theme = nextTheme;
         ThemeIcons.applyTo(filesBtn, "ic_folder", filesOpen ? theme.accent : theme.fgSub);
-        ThemeIcons.applyTo(termBtn, "ic_tool_shell", theme.fgSub);
+        ThemeIcons.applyTo(termBtn, "ic_term", theme.fgSub);
         ThemeIcons.applyTo(webBtn, "ic_tool_web", theme.fgSub);
-        ThemeIcons.applyTo(paletteBtn, "ic_bolt", theme.fgSub);
+        ThemeIcons.applyTo(paletteBtn, "ic_palette", theme.fgSub);
         ThemeIcons.applyTo(newBtn, "ic_plus", theme.fgSub);
         syncMoreButtonVisual(false);
     }

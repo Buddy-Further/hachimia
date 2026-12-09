@@ -48,6 +48,8 @@ final class NativeSessionMetaSync {
     private String lastModelSyncSid;
     private long lastModelSyncGen = -1L, modelRead, quotaRead;
     private String lastModel = "";
+    private String serverModel = "";
+    private String serverProvider = "";
     private String lastLoginBody = "";
     private int quotaRetryAttempt;
     private long lastQuotaFetchAtMs;
@@ -86,6 +88,32 @@ final class NativeSessionMetaSync {
         reparseQuotaForCurrentModel();
     }
 
+    void setServerModel(String model, String provider) {
+        String nextM = model == null ? "" : model.trim();
+        String nextP = provider == null ? "" : provider.trim();
+        if (nextM.equals(serverModel) && nextP.equals(serverProvider)) return;
+        serverModel = nextM;
+        serverProvider = nextP;
+        lastModel = resolvedActiveModel(modelInfo);
+        composer.updateModelAndQuota(modelInfo, quotaBrief, applicableServerModel(modelInfo));
+        reparseQuotaForCurrentModel();
+    }
+
+    private String applicableServerModel(ComposerModels.SessionModelInfo info) {
+        if (serverModel.isEmpty()) return "";
+        if (info == null || info.provider().isEmpty() || serverProvider.isEmpty()
+            || info.provider().equals(serverProvider)) {
+            return serverModel;
+        }
+        return "";
+    }
+
+    private String resolvedActiveModel(ComposerModels.SessionModelInfo info) {
+        if (info == null) return serverModel;
+        String eff = info.effectiveModelName(applicableServerModel(info));
+        return "默认".equals(eff) ? "" : eff;
+    }
+
     void destroy() {
         ui.removeCallbacks(quotaRetryTask);
         ui.removeCallbacks(quotaDebounceTask);
@@ -97,7 +125,7 @@ final class NativeSessionMetaSync {
             ComposerModels.QuotaBrief qb = ComposerCodec.parseLoginQuota(lastLoginBody, lastModel);
             if (qb.hasData()) {
                 quotaBrief = qb;
-                composer.updateModelAndQuota(modelInfo, quotaBrief);
+                composer.updateModelAndQuota(modelInfo, quotaBrief, applicableServerModel(modelInfo));
                 chatView.refreshContextBar();
             }
         } catch (Exception ignored) { /* 保留已有额度 */ }
@@ -153,13 +181,13 @@ final class NativeSessionMetaSync {
     private void acceptModel(ComposerModels.SessionModelInfo info) {
         boolean providerChanged = !info.provider().equals(modelInfo.provider());
         modelInfo = info;
-        lastModel = info.model();
+        lastModel = resolvedActiveModel(info);
         if (providerChanged) {
             lastLoginBody = "";
             quotaBrief = ComposerModels.QuotaBrief.EMPTY;
             refreshQuota(false);
         } else reparseQuotaForCurrentModel();
-        composer.updateModelAndQuota(modelInfo, quotaBrief);
+        composer.updateModelAndQuota(modelInfo, quotaBrief, applicableServerModel(modelInfo));
         if (providerChanged) chatView.refreshContextBar();
     }
 
@@ -219,9 +247,9 @@ final class NativeSessionMetaSync {
                 }
                 if (!fLogin.isEmpty()) lastLoginBody = fLogin;
                 quotaBrief = fQb;
-                String latestModel = !lastModel.isEmpty() ? lastModel : modelInfo.model();
+                String latestModel = !lastModel.isEmpty() ? lastModel : resolvedActiveModel(modelInfo);
                 if (!fLogin.isEmpty() && !latestModel.equals(curModel)) reparseQuotaForCurrentModel();
-                composer.updateModelAndQuota(modelInfo, quotaBrief);
+                composer.updateModelAndQuota(modelInfo, quotaBrief, applicableServerModel(modelInfo));
                 chatView.refreshContextBar();
                 if (!quotaBrief.hasData() && quotaRetryAttempt < QUOTA_RETRY_DELAYS_MS.length) {
                     long delayMs = QUOTA_RETRY_DELAYS_MS[quotaRetryAttempt++];

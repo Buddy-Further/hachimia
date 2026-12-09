@@ -286,6 +286,17 @@
     return false;
   }
 
+  function __sfApplyLiveState(s) {
+    if (!s || typeof s !== "object") return;
+    srv.runs = Array.isArray(s.runs) ? s.runs : [];
+    srv.intr = Array.isArray(s.interrupted) ? s.interrupted : [];
+    srv.queueAll = Array.isArray(s.queue) ? s.queue : [];
+    srv.acpBg = s.acpBg && typeof s.acpBg === "object" ? s.acpBg : {};
+    if (s.maxParallel) srv.max = s.maxParallel;
+    if (curPage === "sessions") renderSessions();
+    else if (curPage === "projects") renderProjects();
+  }
+
   // Controller invoked by surface-shim.js for native -> web messages.
   window.__ccSurfaceCtrl = {
     onMessage(msg) {
@@ -297,6 +308,8 @@
           if (msg.page === "sched") SC.cur = msg.sub || null;
           __sfEnterPage(msg.page, msg.sub || "");
         }
+      } else if (msg.t === "live_state") {
+        __sfApplyLiveState(msg.state);
       } else if (msg.t === "back") {
         const handled = __sfHandleBack();
         __sfSend({ t: "back_res", id: msg.id || 0, handled: !!handled });
@@ -318,6 +331,7 @@
   (async function __sfBootRun() {
     if (__sfBoot.sessionId) view.sessionId = __sfBoot.sessionId;
     if (__sfBoot.cwd) view.cwd = __sfBoot.cwd;
+    if (__sfBoot.liveState) __sfApplyLiveState(__sfBoot.liveState);
     if (__sfMode === "settings") {
       __sfEnterSettings(__sfBoot.cat || "");
     } else {
@@ -330,7 +344,8 @@
       loadSettings(),
       uiSync(),
       loadFonts(),
-      __sfMode === "page" && __sfBoot.page === "sessions" ? Promise.resolve() : loadProjects(),
+      loadProjects(),
+      __sfMode === "page" && __sfBoot.page === "sessions" ? loadSched() : Promise.resolve(),
     ]).then(() => {
       if (__sfMode === "settings" && __sfBoot.triggerIssue) {
         const btn = $("btn-issue");

@@ -118,10 +118,30 @@ public final class ComposerModels {
         }
 
         public String effectiveModelName() {
+            return effectiveModelName("");
+        }
+
+        public String effectiveModelName(String serverModelFallback) {
             if (!model.isEmpty()) return model;
             if (!defaultModel.isEmpty()) return defaultModel;
+            if (serverModelFallback != null && !serverModelFallback.isEmpty()) return serverModelFallback;
+            if (!inheritedModel.isEmpty() && (provider.isEmpty() || provider.equals(inheritedProvider))) {
+                return inheritedModel;
+            }
             return "默认";
         }
+    }
+
+    /** 对齐主力 12-model-caps.js prettyModel：claude-(opus|sonnet|haiku|fable)-M-N → Opus M.N。 */
+    public static String prettyModelName(String name) {
+        if (name == null || name.isEmpty()) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("^claude-(opus|sonnet|haiku|fable)-(\\d+)-(\\d+)", java.util.regex.Pattern.CASE_INSENSITIVE)
+            .matcher(name);
+        if (!m.find()) return name;
+        String fam = m.group(1);
+        return Character.toUpperCase(fam.charAt(0)) + fam.substring(1).toLowerCase(java.util.Locale.ROOT)
+            + " " + m.group(2) + "." + m.group(3);
     }
 
     public record ModelsCatalog(

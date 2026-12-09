@@ -47,6 +47,7 @@ final class ComposerMetaBar extends ViewGroup {
     private final int[] rowHeight = new int[MAX_ITEMS];
 
     private ComposerModels.SessionModelInfo modelInfo = ComposerModels.SessionModelInfo.EMPTY;
+    private String fallbackModel = "";
     private ComposerModels.QuotaBrief quotaBrief = ComposerModels.QuotaBrief.EMPTY;
     private String permMode = "default";
     private String projectName = "";
@@ -239,7 +240,15 @@ final class ComposerMetaBar extends ViewGroup {
     }
 
     void updateModelAndQuota(ComposerModels.SessionModelInfo info, ComposerModels.QuotaBrief quota) {
-        if (info != null) { this.modelInfo = info; ComposerMetaPillHelper.updateModelLabel(modelLabel, info, theme); }
+        updateModelAndQuota(info, quota, fallbackModel);
+    }
+
+    void updateModelAndQuota(ComposerModels.SessionModelInfo info, ComposerModels.QuotaBrief quota, String serverModelFallback) {
+        if (serverModelFallback != null) this.fallbackModel = serverModelFallback;
+        if (info != null) {
+            this.modelInfo = info;
+            ComposerMetaPillHelper.updateModelLabel(modelLabel, info, theme, fallbackModel);
+        }
         if (quota != null) {
             this.quotaBrief = quota;
             ComposerMetaPillHelper.setVis(quotaLabel, GONE);
@@ -262,7 +271,7 @@ final class ComposerMetaBar extends ViewGroup {
         this.lastTheme = nextTheme;
         ComposerMetaPillHelper.applyBasePillTheme(theme, projectIcon, projectLabel, modelLabel,
             quotaLabel, runTimerLabel, permLabel, quotaBrief.warn(), sep1, sep2, sep3, sep4, sep5);
-        ComposerMetaPillHelper.updateModelLabel(modelLabel, modelInfo, theme);
+        ComposerMetaPillHelper.updateModelLabel(modelLabel, modelInfo, theme, fallbackModel);
         draftRecoveryLabel.setTextColor(theme.tokens.accent);
         draftRecoveryLabel.setTypeface(theme.uiTypeface);
         draftRecoveryLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));

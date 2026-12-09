@@ -127,6 +127,56 @@ public final class SurfaceRoutePolicyTest {
         expectThrows(() -> WorkspaceFiles.renameRequest("/sdcard/a.txt", "../bad"), "reject traversal rename");
         expectThrows(() -> WorkspaceFiles.deleteRequest("relative/path"), "reject relative delete");
 
+        // 7. LiveSnapshot surface encoding & multi-session chat subtitle parity
+        LiveStatusModels.ActiveRunInfo otherRun1 = new LiveStatusModels.ActiveRunInfo(
+            "r1", "c1", "s-other-1", "hi", "/w", "", 1000L, false, false, "", List.of(), List.of());
+        LiveStatusModels.ActiveRunInfo otherRun2 = new LiveStatusModels.ActiveRunInfo(
+            "r2", "c2", "s-other-2", "yo", "/w", "", 2000L, false, false, "", List.of(), List.of());
+        LiveStatusModels.LiveSnapshot twoOther = new LiveStatusModels.LiveSnapshot(
+            List.of(otherRun1, otherRun2), List.of(), List.of(), java.util.Map.of(), 10, "antigravity", "gemini-4-neon", "s-cur");
+        java.util.Map<String, Object> encoded = LiveStatusQueries.toSurfaceLiveState(twoOther);
+        check(encoded.get("runs") instanceof List<?> runs && runs.size() == 2, "toSurfaceLiveState preserves active runs");
+        check(Integer.valueOf(10).equals(encoded.get("maxParallel")), "toSurfaceLiveState preserves maxParallel");
+
+        LiveStatusQueries.ChatSubtitleStatus subOther = LiveStatusQueries.resolveChatSubtitle(
+            false, false, false, false, false, true, twoOther, "s-cur", "");
+        check(subOther.kind() == LiveStatusQueries.SubtitleKind.OTHER_RUNNING && subOther.count() == 2,
+            "resolveChatSubtitle reports OTHER_RUNNING=2 when 2 other sessions are generating");
+
+        LiveStatusModels.PendingPermInfo p1 = new LiveStatusModels.PendingPermInfo(
+            "p1", "r1", "Bash", "Bash", "ls", "", "", "", List.of(), false, "", "", false, false, List.of());
+        LiveStatusModels.ActiveRunInfo otherPermRun = new LiveStatusModels.ActiveRunInfo(
+            "r1", "c1", "s-other-1", "hi", "/w", "", 1000L, false, false, "", List.of(p1), List.of());
+        LiveStatusModels.LiveSnapshot snapPerm = new LiveStatusModels.LiveSnapshot(
+            List.of(otherPermRun), List.of(), List.of(), java.util.Map.of(), 3, "antigravity", "gemini-4-neon", "s-cur");
+        check(LiveStatusQueries.resolveChatSubtitle(false, false, false, false, false, true, snapPerm, "s-cur", "").kind()
+                == LiveStatusQueries.SubtitleKind.OTHER_PERM_SESSION,
+            "resolveChatSubtitle warns when another session awaits permission");
+
+        LiveStatusModels.ActiveRunInfo draftPermRun = new LiveStatusModels.ActiveRunInfo(
+            "r1", "c1", "", "hi", "/w", "", 1000L, false, false, "", List.of(p1), List.of());
+        LiveStatusModels.LiveSnapshot snapDraftPerm = new LiveStatusModels.LiveSnapshot(
+            List.of(draftPermRun), List.of(), List.of(), java.util.Map.of(), 3, "antigravity", "gemini-4-neon", "s-cur");
+        check(LiveStatusQueries.resolveChatSubtitle(false, false, false, false, false, true, snapDraftPerm, "s-cur", "").kind()
+                == LiveStatusQueries.SubtitleKind.OTHER_PERM_DRAFT,
+            "resolveChatSubtitle warns unsaved draft when only draft runs await permission");
+
+        // 8. Model label fallback & prettyModelName parity
+        ComposerModels.SessionModelInfo emptyPinSameProv = new ComposerModels.SessionModelInfo(
+            "antigravity", "", "", "xhigh", "xhigh", true, "antigravity", "gemini-4-neon", "xhigh");
+        check("gemini-4-neon".equals(emptyPinSameProv.effectiveModelName("gemini-4-neon")),
+            "empty session pin falls back to server model");
+        check("gemini-4-neon".equals(emptyPinSameProv.effectiveModelName("")),
+            "empty session pin falls back to same-provider inherited model");
+        ComposerModels.SessionModelInfo crossProvNoDefault = new ComposerModels.SessionModelInfo(
+            "custom", "", "", "", "", true, "antigravity", "gemini-4-neon", "");
+        check("默认".equals(crossProvNoDefault.effectiveModelName("")),
+            "cross-provider empty pin without default does not leak inherited provider model");
+        check("Opus 5.5".equals(ComposerModels.prettyModelName("claude-opus-5-5-20260101")),
+            "prettyModelName formats claude-opus-5-5 as Opus 5.5");
+        check("gemini-4-neon".equals(ComposerModels.prettyModelName("gemini-4-neon")),
+            "prettyModelName preserves non-claude model IDs");
+
         System.out.println("PASS SurfaceRoutePolicyTest (" + passed + " assertions)");
     }
 }

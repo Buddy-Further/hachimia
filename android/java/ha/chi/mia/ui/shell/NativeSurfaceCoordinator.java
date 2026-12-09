@@ -13,6 +13,7 @@ import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
 import ha.chi.mia.ui.files.WorkspaceFilesController;
 import ha.chi.mia.ui.model.DrawerModels;
+import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -61,6 +62,7 @@ final class NativeSurfaceCoordinator {
     private NativeTheme theme;
     private NativeWebSurfacePane centerPane;
     private NativeWebSurfacePane settingsPane;
+    private LiveStatusModels.LiveSnapshot latestSnapshot = LiveStatusModels.LiveSnapshot.EMPTY;
     private ValueCallback<Uri[]> pendingFileCallback;
     private int pageL, pageT, pageR, pageB;
     private int winL, winT, winR, winB;
@@ -91,6 +93,11 @@ final class NativeSurfaceCoordinator {
     boolean isCenterPageOpen() { return centerPane != null; }
     String activeCenterPage() { return centerPane == null ? "" : centerPane.currentPage(); }
 
+    void updateLiveSnapshot(LiveStatusModels.LiveSnapshot snap) {
+        latestSnapshot = snap == null ? LiveStatusModels.LiveSnapshot.EMPTY : snap;
+        if (!destroyed && centerPane != null) centerPane.updateLiveState(latestSnapshot);
+    }
+
     void openCenterPage(String page, String sub) {
         if (destroyed || !SurfaceRoutePolicy.isCenterPage(page)) return;
         closeSettings();
@@ -109,7 +116,7 @@ final class NativeSurfaceCoordinator {
         String cwd = chatView.controller().store().getState().cwd();
         centerPane = new NativeWebSurfacePane(
             act, theme, NativeWebSurfacePane.Mode.PAGE, page, sub == null ? "" : sub, "",
-            false, false, sid, cwd, createHost(NativeWebSurfacePane.Mode.PAGE)
+            false, false, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.PAGE)
         );
         centerPane.setSystemInsets(pageL, 0, pageR, pageB);
         centerSlot.removeAllViews();
@@ -150,7 +157,7 @@ final class NativeSurfaceCoordinator {
         String cwd = chatView.controller().store().getState().cwd();
         settingsPane = new NativeWebSurfacePane(
             act, theme, NativeWebSurfacePane.Mode.SETTINGS, "", "", safeCat,
-            triggerIssue, focusProfile, sid, cwd, createHost(NativeWebSurfacePane.Mode.SETTINGS)
+            triggerIssue, focusProfile, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.SETTINGS)
         );
         settingsPane.setSystemInsets(winL, winT, winR, winB);
         settingsSlot.removeAllViews();

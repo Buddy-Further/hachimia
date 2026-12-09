@@ -6,6 +6,8 @@ import android.content.res.AssetManager;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.JsonWriter;
+import ha.chi.mia.ui.model.LiveStatusModels;
+import ha.chi.mia.ui.model.LiveStatusQueries;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -90,6 +92,7 @@ final class SurfaceAssetLoader {
         boolean focusProfile,
         String sessionId,
         String cwd,
+        LiveStatusModels.LiveSnapshot liveSnapshot,
         int insetL,
         int insetT,
         int insetR,
@@ -105,6 +108,7 @@ final class SurfaceAssetLoader {
         boot.put("focusProfile", focusProfile);
         boot.put("sessionId", sessionId == null ? "" : sessionId);
         boot.put("cwd", cwd == null ? "" : cwd);
+        boot.put("liveState", LiveStatusQueries.toSurfaceLiveState(liveSnapshot));
         boot.put("sysDark", NativeHostBridge.isUiDark(ctx));
         boot.put("wallColor", NativeHostBridge.wallColor(ctx));
         boot.put("prefs", prefs);
