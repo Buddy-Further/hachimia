@@ -82,16 +82,18 @@ public final class ComposerQuotaCodec {
                 buckets.add(new ComposerModels.QuotaBucket("wk-" + e.getKey(), "每周 · " + e.getKey(), pct, formatResetAt(item)));
             }
         }
-        if (maxPct < 0.0) return ComposerModels.QuotaBrief.EMPTY;
+        int credits = parseCredits(limits, root);
+        if (maxPct < 0.0 && credits < 0) return ComposerModels.QuotaBrief.EMPTY;
 
         String accountLabel = resolveAccountLabel(root, limits);
         long updatedAtMs = Math.max(0L, MiniJson.numLong(limits, "at", MiniJson.numLong(root, "at", 0L)));
-        int credits = parseCredits(limits, root);
         boolean stale = MiniJson.bool(limits, "stale", false);
         String staleReason = MiniJson.str(limits, "staleReason", "");
+        String shortLabel = maxPct >= 0.0 ? ("额度 " + Math.round(maxPct) + "%") : ("Credits " + credits);
+        String detail = parts.length() > 0 ? parts.toString() : ("AI Credits 剩余：" + credits);
         return new ComposerModels.QuotaBrief(
-            "额度 " + Math.round(maxPct) + "%",
-            parts.toString(),
+            shortLabel,
+            detail,
             maxPct,
             maxPct >= 80.0,
             fh,
@@ -190,7 +192,11 @@ public final class ComposerQuotaCodec {
     private static int parseCredits(Map<String, Object> limits, Map<String, Object> root) {
         Object cr = limits.get("credits");
         if (!(cr instanceof Number)) cr = root.get("credits");
-        return cr instanceof Number n ? n.intValue() : -1;
+        if (!(cr instanceof Number n)) return -1;
+        double d = n.doubleValue();
+        if (!Double.isFinite(d) || d < 0.0) return -1;
+        if (d >= Integer.MAX_VALUE) return Integer.MAX_VALUE;
+        return (int) Math.floor(d);
     }
 
     private static Map<String, Object> firstObj(Map<String, Object> parent, String... keys) {

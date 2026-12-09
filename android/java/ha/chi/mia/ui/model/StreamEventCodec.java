@@ -66,7 +66,8 @@ public final class StreamEventCodec {
                 int ctxTok = MiniJson.numInt(m, "contextTokens",
                     MiniJson.numInt(u, "context_tokens", MiniJson.numInt(u, "contextTokens", -1)));
                 int ctxWin = Math.max(0, MiniJson.numInt(m, "contextWindow",
-                    MiniJson.numInt(u, "contextWindow", 0)));
+                    MiniJson.numInt(m, "context_window",
+                        MiniJson.numInt(u, "contextWindow", MiniJson.numInt(u, "context_window", 0)))));
                 int outTok = Math.max(0, MiniJson.numInt(m, "outputTokens",
                     MiniJson.numInt(u, "output_tokens", MiniJson.numInt(u, "outputTokens", 0))));
                 long durMs = Math.max(0L, MiniJson.numLong(m, "durationMs", 0L));
@@ -98,7 +99,7 @@ public final class StreamEventCodec {
                 MiniJson.str(m, "sessionId", ""),
                 MiniJson.str(m, "runId", ""),
                 MiniJson.numInt(m, "contextTokens", MiniJson.numInt(m, "used", MiniJson.numInt(m, "context_tokens", -1))),
-                Math.max(0, MiniJson.numInt(m, "contextWindow", 0))
+                Math.max(0, MiniJson.numInt(m, "contextWindow", MiniJson.numInt(m, "context_window", 0)))
             );
             case "compacted" -> new NativeStreamEvent.Compacted(
                 MiniJson.str(m, "sessionId", ""),

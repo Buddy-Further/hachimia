@@ -13,6 +13,7 @@ import ha.chi.mia.ui.model.AdminRequest.Op;
 public final class AdminReply {
     private static final Set<String> ERRORS = Set.of("busy", "not_repo", "no_identity", "no_upstream", "no_remote", "conflict",
         "merge_partial", "write_failed", "save_failed", "diverged", "rejected", "forbidden", "no such job");
+    private static final Set<String> SKILL_SOURCES = Set.of("claude", "antigravity", "agents");
     private AdminReply() {}
 
     public static String error(int status, Map<String, Object> m) {
@@ -39,7 +40,7 @@ public final class AdminReply {
             case MCP_LIST -> Map.of("items", rows(m.get("items"), 300, "name", "ok", "user", "cloud", "disabled"));
             case MCP_GET -> mcp(m);
             case PLUGINS -> Map.of("installed", rows(m.get("installed"), 300, "id", "version", "scope", "enabled"));
-            case SKILLS -> Map.of("items", rows(m.get("items"), 300, "dir", "name", "description", "descEn", "component", "orphan", "mode"));
+            case SKILLS -> Map.of("items", skills(m.get("items")));
             case GIT_STATUS -> gitStatus(m);
             case GIT_DIFF -> Map.of("diff", clip(MiniJson.str(m, "diff", ""), 192 * 1024),
                 "truncated", MiniJson.bool(m, "truncated", false) || MiniJson.str(m, "diff", "").length() > 192 * 1024);
@@ -172,6 +173,19 @@ public final class AdminReply {
             } catch (IllegalArgumentException blocked) { /* Do not expose known credential paths to tool actions. */ }
         }
         return files;
+    }
+    private static List<Map<String, Object>> skills(Object value) {
+        var list = new ArrayList<Map<String, Object>>();
+        for (Object row : MiniJson.asArr(value)) {
+            if (list.size() == 300) break;
+            if (!(row instanceof Map<?, ?>)) continue;
+            var rm = MiniJson.asObj(row);
+            var out = scalars(rm, 1024, "dir", "name", "description", "descEn", "component", "orphan", "mode");
+            if (rm.get("readonly") instanceof Boolean ro) out.put("readonly", ro);
+            if (rm.get("source") instanceof String src && SKILL_SOURCES.contains(src)) out.put("source", src);
+            list.add(out);
+        }
+        return list;
     }
     private static List<Map<String, Object>> rows(Object value, int max, String... keys) {
         var list = new ArrayList<Map<String, Object>>();

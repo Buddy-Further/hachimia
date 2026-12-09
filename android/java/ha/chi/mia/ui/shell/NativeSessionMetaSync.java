@@ -8,6 +8,7 @@ import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
+import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.store.Store;
@@ -239,18 +240,23 @@ final class NativeSessionMetaSync {
             DevBridgeClient.FetchResult loginRes = forceRefresh
                 ? DevBridgeClient.getJsonWithAutoRefresh(act, loginPath, QUOTA_REFRESH_TIMEOUT_MS)
                 : DevBridgeClient.getJsonWithAutoRefresh(act, loginPath);
+            boolean loginParsed = false;
             if (loginRes.ok()) {
                 loginBody = loginRes.body() == null ? "" : loginRes.body();
                 try {
-                    qb = ComposerCodec.parseLoginQuota(loginBody, curModel);
-                } catch (Exception ignored) { /* 降级拉账本 */ }
+                    if (MiniJson.parse(loginBody) instanceof Map<?, ?>) {
+                        loginParsed = true;
+                        qb = ComposerCodec.parseLoginQuota(loginBody, curModel);
+                    }
+                } catch (Exception ignored) { /* 解析失败不视为明确未登录 */ }
             }
-            // 已有订阅额度时若强刷/探活失败（超时或网络异常），绝不拿 /api/billing 本地账本盖掉订阅额度
-            if (!qb.hasData() && (loginRes.ok() || !hadSubQuota)) {
+            // 已有订阅额度时若强刷/探活失败或 200 畸形体，绝不拿 /api/billing 本地账本盖掉订阅额度
+            if (shouldFallbackToBilling(loginRes.ok(), loginParsed, qb.hasData(), hadSubQuota)
+                && (loginRes.ok() || !hadSubQuota)) {
                 qb = NativeActionClient.fetchQuotaBrief(act, provId);
             }
-            final String fLogin = loginBody;
-            final boolean fOk = loginRes.ok();
+            final String fLogin = loginParsed ? loginBody : "";
+            final boolean fOk = loginRes.ok() && loginParsed;
             final ComposerModels.QuotaBrief fQb = qb;
             ui.post(() -> {
                 if (host.isDestroyed() || ticket != quotaRead || !provId.equals(modelInfo.provider())) return;
@@ -274,6 +280,11 @@ final class NativeSessionMetaSync {
                 }
             });
         });
+    }
+
+    public static boolean shouldFallbackToBilling(boolean transportOk, boolean parseOk, boolean hasLoginQuota, boolean hadSubQuota) {
+        if (hasLoginQuota) return false;
+        return !hadSubQuota || (transportOk && parseOk);
     }
 
     void onLoadModelsCatalog(String browseProvider, Consumer<ComposerModels.ModelsCatalog> onLoaded) {

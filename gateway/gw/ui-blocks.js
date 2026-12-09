@@ -1627,7 +1627,7 @@ function reduceLiveEvent(st, ev) {
     st.thinkCharCounts = {};
     st.noteKeys = {};
     st.cmpGen = 0;
-    st.openPerms = {};
+    if (!st.openPerms) st.openPerms = {};
     st.lastAgMark = null;
     st.hasAnyContent = false;
     st.copyParts = [];
@@ -2154,8 +2154,8 @@ function reduceLiveEvent(st, ev) {
             if (newThLen === 0) {
               thE.outputPreview = "";
               thE.status = "done";
-            } else if (thE.outputPreview.length > cutTh) {
-              thE.outputPreview = thE.outputPreview.slice(0, thE.outputPreview.length - cutTh);
+            } else if (thE.outputPreview.length > newThLen) {
+              thE.outputPreview = thE.outputPreview.slice(0, newThLen);
             }
             thE.summary = fmtChars(newThLen);
             var metaDt = summarizeGroupTitle(st.activeToolGroupEntries);
@@ -2209,16 +2209,18 @@ function reduceLiveEvent(st, ev) {
         var cidM = resText.match(/(?:ConversationId|conversation_id|conversationId|agentId)["':\s=]+([0-9a-f]{8}-[0-9a-f-]{4,}|[a-zA-Z0-9_-]{4,})/i);
         if (cidM && cidM[1]) st.agToolByAgent[cidM[1]] = ev.id;
       }
-      if (gid && (gid === st.activeToolGroupId || isBg) && entries) {
-        var resEp = null;
+      var resEp = null;
+      if (gid && entries) {
         for (var rj = 0; rj < entries.length; rj++) {
           if (entries[rj] && entries[rj].id === ev.id) {
-            entries[rj].status = resStatus;
-            entries[rj].outputPreview = resText.slice(0, 1600);
-            resEp = { id: ev.id, status: resStatus, outputPreview: entries[rj].outputPreview };
+            var nextPreview = resText.slice(0, 1600);
+            entries[rj] = Object.assign({}, entries[rj], { status: resStatus, outputPreview: nextPreview });
+            resEp = { id: ev.id, status: resStatus, outputPreview: nextPreview };
             break;
           }
         }
+      }
+      if (gid && (gid === st.activeToolGroupId || isBg) && entries) {
         var metaR = summarizeGroupTitle(entries);
         out.push({
           type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
@@ -2242,7 +2244,8 @@ function reduceLiveEvent(st, ev) {
       st.lastAgMark = null;
       var pid = String(ev.id || ("p_" + st.totalMsgBlocks));
       var permBlkId = st.msgId + ":perm:" + pid;
-      st.openPerms[pid] = permBlkId;
+      if (!st.openPerms) st.openPerms = {};
+      st.openPerms[pid] = { msgId: st.msgId, blockId: permBlkId };
       var permToolName = displayToolName(ev.tool || ev.name || "", ev.input);
       if (!ev.tool && !ev.name && permToolName === "Tool") permToolName = "权限确认";
       out.push({
@@ -2266,17 +2269,20 @@ function reduceLiveEvent(st, ev) {
       break;
     }
     case "perm_resolved": {
-      if (!st.msgId) break;
       var rPid = String(ev.id || "");
-      delete st.openPerms[rPid];
+      var openRec = st.openPerms && st.openPerms[rPid];
+      if (!openRec && !st.msgId) break;
+      var targetMsgId = (openRec && typeof openRec === "object") ? openRec.msgId : st.msgId;
+      var targetBlkId = (openRec && typeof openRec === "object") ? openRec.blockId : (typeof openRec === "string" ? openRec : (st.msgId + ":perm:" + rPid));
+      if (st.openPerms) delete st.openPerms[rPid];
       var pBeh = String(ev.behavior || "done");
       var pDec = (pBeh === "allow" && ev.always) ? "allow_always"
         : (pBeh === "deny" && ev.expired) ? "expired"
         : (pBeh === "deny" && ev.interrupt) ? "interrupt"
         : pBeh;
       out.push({
-        type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
-        schemaEpoch: epoch, blockId: st.msgId + ":perm:" + rPid,
+        type: "update_block", sessionId: sid, runId: st.runId, msgId: targetMsgId,
+        schemaEpoch: epoch, blockId: targetBlkId,
         patch: { decision: pDec, resolved: true }
       });
       break;
@@ -2469,11 +2475,15 @@ function reduceLiveEvent(st, ev) {
           pushTextDelta("（无输出）", false);
         }
         finalizeTextSegment();
-        var openPermKeys = Object.keys(st.openPerms);
+        var openPermKeys = Object.keys(st.openPerms || {});
         for (var opi = 0; opi < openPermKeys.length; opi++) {
+          var opRec = st.openPerms[openPermKeys[opi]];
+          if (!opRec) continue;
           out.push({
-            type: "update_block", sessionId: sid, runId: st.runId, msgId: st.msgId,
-            schemaEpoch: epoch, blockId: st.openPerms[openPermKeys[opi]],
+            type: "update_block", sessionId: sid, runId: st.runId,
+            msgId: typeof opRec === "object" ? opRec.msgId : st.msgId,
+            schemaEpoch: epoch,
+            blockId: typeof opRec === "object" ? opRec.blockId : opRec,
             patch: { decision: "stopped", resolved: true }
           });
         }
@@ -2573,9 +2583,10 @@ function applyEntryPatchesToItems(items, patches) {
     if (idx >= 0) {
       var m = Object.assign({}, next[idx]);
       var flds = ["kind", "name", "summary", "inputPreview", "outputPreview", "status"];
+      var clearable = { summary: 1, inputPreview: 1, outputPreview: 1 };
       for (var fi = 0; fi < flds.length; fi++) {
         var fk = flds[fi];
-        if (ep[fk] != null && ep[fk] !== "") m[fk] = ep[fk];
+        if (Object.prototype.hasOwnProperty.call(ep, fk) && ep[fk] != null && (clearable[fk] || ep[fk] !== "")) m[fk] = ep[fk];
       }
       next[idx] = m;
     } else {

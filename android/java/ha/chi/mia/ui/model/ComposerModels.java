@@ -271,7 +271,7 @@ public final class ComposerModels {
         }
 
         public boolean hasData() {
-            return !shortLabel.isEmpty() || fiveHourPct >= 0.0 || sevenDayPct >= 0.0 || !buckets.isEmpty();
+            return !shortLabel.isEmpty() || fiveHourPct >= 0.0 || sevenDayPct >= 0.0 || !buckets.isEmpty() || credits >= 0;
         }
     }
 

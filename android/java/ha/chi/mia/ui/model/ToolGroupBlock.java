@@ -92,9 +92,9 @@ public record ToolGroupBlock(
                     cur.id(),
                     nonEmpty(MiniJson.str(p, "kind", ""), cur.kind()),
                     nonEmpty(MiniJson.str(p, "name", ""), cur.name()),
-                    nonEmpty(MiniJson.str(p, "summary", ""), cur.summary()),
-                    nonEmpty(MiniJson.str(p, "inputPreview", ""), cur.inputPreview()),
-                    nonEmpty(MiniJson.str(p, "outputPreview", ""), cur.outputPreview()),
+                    presentStr(p, "summary", cur.summary()),
+                    presentStr(p, "inputPreview", cur.inputPreview()),
+                    presentStr(p, "outputPreview", cur.outputPreview()),
                     nonEmpty(MiniJson.str(p, "status", ""), cur.status())
                 );
                 if (!ne.equals(cur)) {
@@ -142,5 +142,10 @@ public record ToolGroupBlock(
 
     private static String nonEmpty(String candidate, String fallback) {
         return candidate == null || candidate.isEmpty() ? fallback : candidate;
+    }
+
+    private static String presentStr(Map<String, Object> p, String key, String fallback) {
+        Object v = p.get(key);
+        return v instanceof String s ? s : fallback;
     }
 }
