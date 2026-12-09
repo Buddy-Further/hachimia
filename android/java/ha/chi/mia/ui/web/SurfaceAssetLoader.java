@@ -12,6 +12,7 @@ import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemePrefs;
+import ha.chi.mia.ui.theme.UserFontStore;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -158,6 +159,8 @@ final class SurfaceAssetLoader {
         out.put("ccapp.theme", encodeThemePref(tp));
         out.put("ccapp.uifont", tp.uifont);
         out.put("ccapp.readfont", tp.readfont);
+        String mergedFonts = mergeActiveUserFontsJson(out.get("ccapp.ufonts"), tp.uifont, tp.readfont);
+        if (!mergedFonts.isEmpty()) out.put("ccapp.ufonts", mergedFonts);
         out.put("ccapp.fs", tp.fs);
         out.put("cc.ui", readUiJsonWithAccent(ctx));
         String langPref = NativeHostBridge.readUiPrefs(ctx).get("lang");
@@ -165,6 +168,43 @@ final class SurfaceAssetLoader {
             out.put("ccapp.lang", langPref);
         }
         return out;
+    }
+
+    /**
+     * Ensures ccapp.ufonts contains entries for any active u:<id> font slot before theme.js boots,
+     * preventing theme.js:322 from resetting typePref back to "cc"/"serif" before /api/fonts finishes loading.
+     */
+    static String mergeActiveUserFontsJson(String storedJson, String uiFontPref, String readFontPref) {
+        String uiId = UserFontStore.userFontId(uiFontPref);
+        String readId = UserFontStore.userFontId(readFontPref);
+        List<Map<String, Object>> items = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        if (storedJson != null && !storedJson.isEmpty()) {
+            try {
+                for (Object o : MiniJson.asArr(MiniJson.parse(storedJson))) {
+                    Map<String, Object> m = MiniJson.asObj(o);
+                    String id = MiniJson.str(m, "id", "");
+                    if (!UserFontStore.isValidId(id) || !seen.add(id)) continue;
+                    Map<String, Object> clean = new LinkedHashMap<>();
+                    clean.put("id", id);
+                    String nm = MiniJson.str(m, "name", id);
+                    clean.put("name", nm.isEmpty() ? id : nm);
+                    String fmt = MiniJson.str(m, "fmt", "ttf");
+                    clean.put("fmt", fmt.isEmpty() ? "ttf" : fmt);
+                    items.add(clean);
+                }
+            } catch (RuntimeException ignored) { /* malformed cached list */ }
+        }
+        for (String activeId : new String[] { uiId, readId }) {
+            if (!activeId.isEmpty() && seen.add(activeId)) {
+                Map<String, Object> stub = new LinkedHashMap<>();
+                stub.put("id", activeId);
+                stub.put("name", activeId);
+                stub.put("fmt", "ttf");
+                items.add(stub);
+            }
+        }
+        return items.isEmpty() ? "" : JsonWriter.stringify(items);
     }
 
     static String readAssetText(AssetManager am, String path) throws IOException {

@@ -10,7 +10,6 @@ import ha.chi.mia.ui.chat.contract.BlockBindContext;
 import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.model.DrawerModels;
-import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolStepRowBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -19,9 +18,7 @@ import ha.chi.mia.ui.widgets.ToolGroupHeadHelper;
 import ha.chi.mia.ui.widgets.ToolStepBatchHelper;
 import ha.chi.mia.ui.widgets.ToolStepViewHelper;
 
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -48,17 +45,6 @@ public final class ToolStepRowBinder implements BlockBinder<ToolStepRowBlock, Li
             }
             @Override public void setExpanded(String entryId, boolean expanded) {
                 if (callbacks != null) callbacks.setToolStepExpanded(entryId, expanded);
-            }
-        };
-        final Consumer<ToolEntry> onStepLongClick = step -> {
-            if (actionSink != null) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("name", step.name());
-                m.put("status", step.status());
-                m.put("summary", step.summary());
-                m.put("input", step.inputPreview());
-                m.put("output", step.outputPreview());
-                actionSink.onBlockAction("tool_step_detail", groupBlockId, JsonWriter.stringify(m));
             }
         };
         final Consumer<String> onLinkClick = url -> {
@@ -146,13 +132,13 @@ public final class ToolStepRowBinder implements BlockBinder<ToolStepRowBlock, Li
             boolean expanded = state.expandState.isExpanded(block.stepKey());
             ToolStepBatchHelper.bindBatchRow(
                 wrap.getContext(), state.rv, fs, theme, cwd, expanded,
-                state.expandState, state.onStepLongClick, state.onLinkClick);
+                state.expandState, null, state.onLinkClick);
         } else if (!block.entries().isEmpty()) {
             ToolEntry step = block.entries().get(0);
             boolean expanded = state.expandState.isExpanded(block.stepKey());
             ToolStepViewHelper.bindSingleRowInteractive(
                 state.rv, step, block.stepKey(), theme, expanded, cwd,
-                state.expandState, state.onStepLongClick, state.onLinkClick);
+                state.expandState, null, state.onLinkClick);
         }
         bindAgents(wrap, state, block.trailingAgentToolIds());
     }

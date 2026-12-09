@@ -15,7 +15,6 @@ import ha.chi.mia.ui.chat.contract.BlockBindContext;
 import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.model.DrawerModels;
-import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -24,9 +23,7 @@ import ha.chi.mia.ui.widgets.AgentsMiniStripView;
 import ha.chi.mia.ui.widgets.ToolGroupHeadHelper;
 import ha.chi.mia.ui.widgets.ToolStepViewHelper;
 
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /** 折叠工具/思考步骤组独立绑定器（支持单步解包 .tgroup.single、平级 .tg-head / .tg-body / .agc）。 */
@@ -333,20 +330,8 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
 
         ToolStepViewHelper.bindStepRows(
             outer.getContext(), bodyBox, state.stepPool, block.blockId(), items, theme, state.stepExpandState,
-            step -> {
-                if (state.actionSink != null) {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("name", step.name());
-                    m.put("status", step.status());
-                    m.put("summary", step.summary());
-                    m.put("input", step.inputPreview());
-                    m.put("output", step.outputPreview());
-                    state.actionSink.onBlockAction("tool_step_detail", state.blockId, JsonWriter.stringify(m));
-                }
-            },
-            () -> {
-                if (state.actionSink != null) state.actionSink.onBlockAction("tool_group_all", state.blockId, state.blockId);
-            },
+            null,
+            null,
             cwd,
             url -> {
                 if (state.callbacks != null && url != null && !url.isEmpty()) state.callbacks.onLinkClick(url);

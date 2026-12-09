@@ -27,7 +27,7 @@
   // ── 1. In-memory localStorage / sessionStorage with native sync ────
   const SYNC_KEYS = new Set([
     "ccapp.theme", "cc.ui", "ccapp.lang", "cc.profile", "cc.navPins", "cc.navPinsV2",
-    "ccapp.uifont", "ccapp.readfont", "ccapp.fs", "cc.font", "cc.fontSize", "cc.uiFont",
+    "ccapp.uifont", "ccapp.readfont", "ccapp.ufonts", "ccapp.fs", "cc.font", "cc.fontSize", "cc.uiFont",
     "cc.motion", "cc.enterKey", "cc.tbOpen", "cc.navMore", "cc.sessFold", "cc.sideFold",
     "cc.qbWarn", "cc.qbLast", "cc.qbWarned", "cc.cmdScope", "cc.bootAck", "cc.lastRead",
     "cc_lay_fold"
@@ -137,6 +137,23 @@
     return "";
   }
 
+  const CHUNK_THRESHOLD = 512 * 1024;
+  const CHUNK_RAW_BYTES = 768 * 1024; // multiple of 3 -> clean 1 MB Base64 chunks well below 16 MB port limit
+
+  function binaryUploadInfo(body) {
+    if (body == null) return null;
+    if (typeof Blob !== "undefined" && body instanceof Blob) {
+      return { kind: "blob", body, size: body.size, ct: body.type || "application/octet-stream" };
+    }
+    if (body instanceof ArrayBuffer) {
+      return { kind: "u8", u8: new Uint8Array(body), size: body.byteLength, ct: "application/octet-stream" };
+    }
+    if (ArrayBuffer.isView(body)) {
+      return { kind: "u8", u8: new Uint8Array(body.buffer, body.byteOffset, body.byteLength), size: body.byteLength, ct: "application/octet-stream" };
+    }
+    return null;
+  }
+
   // ── 4. Intercept fetch() for /api/* over WebMessagePort ────────────
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async function surfaceFetch(input, init) {
@@ -158,7 +175,48 @@
     const headers = (init && init.headers) || (input && input.headers) || null;
     let ct = headerValue(headers, "content-type");
     const lang = headerValue(headers, "x-cc-lang");
-    const enc = await encodeBody(init ? init.body : null);
+    const rawBody = init ? init.body : null;
+    const bin = binaryUploadInfo(rawBody);
+
+    if (bin && bin.size > CHUNK_THRESHOLD) {
+      if (!ct && bin.ct) ct = bin.ct;
+      const id = ++seq;
+      return new Promise((resolve, reject) => {
+        const onAbort = () => {
+          if (pending.delete(id)) {
+            sendRaw({ t: "api_abort", id });
+            reject(new DOMException("Aborted", "AbortError"));
+          }
+        };
+        if (signal) signal.addEventListener("abort", onAbort, { once: true });
+        pending.set(id, { resolve, reject, signal, onAbort });
+        (async () => {
+          try {
+            sendRaw({ t: "api_start", id, method, path: pathAndQuery, ct, lang, total: bin.size });
+            for (let off = 0; off < bin.size; off += CHUNK_RAW_BYTES) {
+              if (!pending.has(id)) return;
+              const end = Math.min(bin.size, off + CHUNK_RAW_BYTES);
+              const slice = bin.kind === "blob"
+                ? new Uint8Array(await bin.body.slice(off, end).arrayBuffer())
+                : bin.u8.subarray(off, end);
+              if (!pending.has(id)) return;
+              sendRaw({ t: "api_chunk", id, b64: bytesToB64(slice) });
+            }
+            if (pending.has(id)) sendRaw({ t: "api_end", id });
+          } catch (err) {
+            const entry = pending.get(id);
+            if (entry) {
+              pending.delete(id);
+              if (signal) signal.removeEventListener("abort", onAbort);
+              sendRaw({ t: "api_abort", id });
+              reject(err instanceof Error ? err : new Error(String(err || "Upload read failed")));
+            }
+          }
+        })();
+      });
+    }
+
+    const enc = await encodeBody(rawBody);
     if (!ct && enc.ct) ct = enc.ct;
 
     const id = ++seq;

@@ -16,15 +16,12 @@ import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ContextUsageState;
 import ha.chi.mia.ui.model.DrawerModels;
-import ha.chi.mia.ui.model.ToolEntry;
-import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.function.BiConsumer;
-import java.util.function.Consumer;
 
 /**
  * 原生只读详情弹窗集合（统一经 ThemeDialogHelper 实现 R3 零动画）。
@@ -136,67 +133,6 @@ final class NativeDetailDialogs {
         AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
             .setTitle(NativeTheme.t("会话详情"))
             .setView(buildMonoScroll(ctx, theme, sb.toString()))
-            .setNegativeButton(NativeTheme.t("关闭"), null)
-            .create();
-        showNoAnim(dlg, theme);
-    }
-
-    static void showToolStepDetail(
-        Context ctx,
-        NativeTheme theme,
-        String name,
-        String status,
-        String summary,
-        String input,
-        String output,
-        BiConsumer<String, String> onCopy
-    ) {
-        StringBuilder sb = new StringBuilder();
-        if (summary != null && !summary.isEmpty()) sb.append(NativeTheme.t("摘要：")).append(summary).append("\n\n");
-        if (input != null && !input.isEmpty()) sb.append(NativeTheme.t("【输入参数】")).append('\n').append(input).append("\n\n");
-        if (output != null && !output.isEmpty()) sb.append(NativeTheme.t("【执行输出】")).append('\n').append(output);
-        if (sb.length() == 0) sb.append(NativeTheme.t("（无详细内容）"));
-
-        String fullText = sb.toString();
-        ScrollView sv = buildMonoScroll(ctx, theme, fullText);
-        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
-            .setTitle((name == null || name.isEmpty() ? NativeTheme.t("步骤清单") : name)
-                + (status == null || status.isEmpty() ? "" : (" · " + status)))
-            .setView(sv)
-            .setPositiveButton(NativeTheme.t("复制全部"), (d, w) -> {
-                if (onCopy != null) onCopy.accept(fullText, NativeTheme.t("步骤清单"));
-            })
-            .setNegativeButton(NativeTheme.t("关闭"), null)
-            .create();
-        showNoAnim(dlg, theme);
-    }
-
-    static void showAllToolSteps(
-        Context ctx,
-        NativeTheme theme,
-        ToolGroupBlock group,
-        Consumer<ToolEntry> onPickStep
-    ) {
-        if (group == null || group.items().isEmpty()) return;
-        List<ToolEntry> items = group.items();
-        String[] labels = new String[items.size()];
-        for (int i = 0; i < items.size(); i++) {
-            ToolEntry e = items.get(i);
-            String st = "running".equals(e.status()) ? (" [" + NativeTheme.t("运行中") + "]")
-                : ("error".equals(e.status()) ? (" [" + NativeTheme.t("失败") + "]") : "");
-            String sum = e.summary().isEmpty() ? "" : (" — " + e.summary());
-            labels[i] = (i + 1) + ". " + e.name() + st + sum;
-        }
-        String modalTitle = items.isEmpty()
-            ? NativeTheme.t("步骤清单")
-            : NativeTheme.f("全部步骤（{0}）", items.size());
-        AlertDialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
-            .setTitle(modalTitle)
-            .setItems(labels, (d, which) -> {
-                if (onPickStep != null && which >= 0 && which < items.size()) {
-                    onPickStep.accept(items.get(which));
-                }
-            })
             .setNegativeButton(NativeTheme.t("关闭"), null)
             .create();
         showNoAnim(dlg, theme);

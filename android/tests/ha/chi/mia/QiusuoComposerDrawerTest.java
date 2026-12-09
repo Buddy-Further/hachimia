@@ -542,6 +542,44 @@ public final class QiusuoComposerDrawerTest {
                 && browserSrc.contains("iconAction(\"ic_refresh\"") && browserSrc.contains("iconAction(\"ic_crosshair\"")
                 && browserSrc.contains("iconAction(\"ic_open_in_new\"") && browserSrc.contains("new BrowserPaneChrome("),
             "BrowserToolPanel uses matched vector header iconActions and BrowserPaneChrome");
+
+        // 7. User font import/persistence/WOFF unpacking/generation refresh & tool step detail popup removal
+        int g0 = ha.chi.mia.ui.theme.UserFontStore.generation();
+        String tag0 = ha.chi.mia.ui.theme.NativeFontLoader.activeFontTag();
+        ha.chi.mia.ui.theme.UserFontStore.invalidate("2c460a7a7106");
+        check(ha.chi.mia.ui.theme.UserFontStore.generation() == g0 + 1
+                && !tag0.equals(ha.chi.mia.ui.theme.NativeFontLoader.activeFontTag()),
+            "UserFontStore.invalidate bumps generation and updates NativeFontLoader.activeFontTag()");
+        byte[] sampleTable = "hello-woff-table-data-1234567890".repeat(8).getBytes(StandardCharsets.UTF_8);
+        java.io.ByteArrayOutputStream zOut = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.DeflaterOutputStream dos = new java.util.zip.DeflaterOutputStream(zOut)) {
+            dos.write(sampleTable);
+        }
+        byte[] comp = zOut.toByteArray();
+        java.io.ByteArrayOutputStream woff = new java.io.ByteArrayOutputStream();
+        woff.write(new byte[] { 'w', 'O', 'F', 'F', 0, 1, 0, 0, 0, 0, 0, 0, 0, 1 });
+        for (int i = 0; i < 30; i++) woff.write(0);
+        int off = 64, clen = comp.length, olen = sampleTable.length;
+        woff.write(new byte[] { 'n', 'a', 'm', 'e',
+            (byte) (off >> 24), (byte) (off >> 16), (byte) (off >> 8), (byte) off,
+            (byte) (clen >> 24), (byte) (clen >> 16), (byte) (clen >> 8), (byte) clen,
+            (byte) (olen >> 24), (byte) (olen >> 16), (byte) (olen >> 8), (byte) olen,
+            0, 0, 0, 0 });
+        woff.write(comp);
+        byte[] sfnt = ha.chi.mia.ui.theme.UserFontStore.unpackWoffIfNeeded(woff.toByteArray());
+        check(sfnt != null && sfnt.length >= 28 + olen && sfnt[0] == 0 && sfnt[1] == 1 && sfnt[12] == 'n' && sfnt[13] == 'a'
+                && java.util.Arrays.equals(sfnt, 28, 28 + olen, sampleTable, 0, olen),
+            "UserFontStore.unpackWoffIfNeeded unpacks WOFF 1.0 into valid SFNT bytes");
+        String sfLoaderSrc = readRepoFile("android/java/ha/chi/mia/ui/web/SurfaceAssetLoader.java");
+        String sfRouterSrc = readRepoFile("android/java/ha/chi/mia/ui/web/SurfaceBridgeRouter.java");
+        check(sfLoaderSrc.contains("mergeActiveUserFontsJson(") && sfRouterSrc.contains("case \"api_start\" -> handleApiStart(msg);"),
+            "SurfaceAssetLoader seeds ccapp.ufonts and SurfaceBridgeRouter supports chunked uploads");
+        String stepHelperSrc = readRepoFile("android/java/ha/chi/mia/ui/widgets/ToolStepViewHelper.java");
+        String detailDlgSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeDetailDialogs.java");
+        String actionsSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceActions.java");
+        check(!detailDlgSrc.contains("showToolStepDetail") && !actionsSrc.contains("tool_step_detail")
+                && stepHelperSrc.contains("rv.headRow.setLongClickable(false);"),
+            "Tool step long-click detail dialog is completely removed");
     }
 
     private static String readRepoFile(String relPath) throws IOException {

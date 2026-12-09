@@ -13,13 +13,16 @@ import android.widget.Toast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.net.SurfaceGatewayClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemePrefs;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -28,6 +31,31 @@ import java.util.function.Consumer;
 
 /** Handles WebMessagePort traffic between the isolated surface JS shim and native host callbacks. */
 final class SurfaceBridgeRouter {
+    private static final int MAX_UPLOAD_BYTES = 42 * 1024 * 1024;
+
+    private static final class ExactBuffer extends ByteArrayOutputStream {
+        ExactBuffer(int initialCap) { super(initialCap); }
+
+        byte[] detachBytes() {
+            return count == buf.length ? buf : toByteArray();
+        }
+    }
+
+    private static final class PendingUpload {
+        final int id;
+        final String method, path, ct, lang;
+        final ExactBuffer buf;
+
+        PendingUpload(int id, String method, String path, String ct, String lang, int initialCap) {
+            this.id = id;
+            this.method = method;
+            this.path = path;
+            this.ct = ct;
+            this.lang = lang;
+            this.buf = new ExactBuffer(initialCap);
+        }
+    }
+
     private final Activity act;
     private final Handler ui;
     private final ExecutorService io;
@@ -37,6 +65,7 @@ final class SurfaceBridgeRouter {
     private final Consumer<Map<String, Object>> postJson;
     private final Runnable markReady;
     private final Consumer<String> updateCurrentPage;
+    private final Map<Integer, PendingUpload> pendingUploads = new HashMap<>();
     private NativeTheme theme;
     private String lastSyncedSkin = "", lastSyncedMode = "", lastSyncedAccent = "";
     private String lastSyncedAccentPair = "", lastSyncedSkinPal = "", lastSyncedGcPal = "";
@@ -91,6 +120,10 @@ final class SurfaceBridgeRouter {
         switch (MiniJson.str(msg, "t", "")) {
             case "ready" -> markReady.run();
             case "api" -> handleApiCall(msg);
+            case "api_start" -> handleApiStart(msg);
+            case "api_chunk" -> handleApiChunk(msg);
+            case "api_end" -> handleApiEnd(msg);
+            case "api_abort" -> pendingUploads.remove(MiniJson.numInt(msg, "id", 0));
             case "pref_set" -> handlePrefChange(MiniJson.str(msg, "k", ""), MiniJson.str(msg, "v", ""), false);
             case "pref_del" -> handlePrefChange(MiniJson.str(msg, "k", ""), null, true);
             case "theme_sync" -> handleThemeSync(msg);
@@ -128,14 +161,73 @@ final class SurfaceBridgeRouter {
         } else if (msg.containsKey("body") && msg.get("body") instanceof String s) {
             body = s.getBytes(StandardCharsets.UTF_8);
         }
-        final byte[] reqBody = body;
+        executeApiRequest(id, method, path, body, ct, lang, 30_000);
+    }
+
+    private void handleApiStart(Map<String, Object> msg) {
+        int id = MiniJson.numInt(msg, "id", 0);
+        String method = MiniJson.str(msg, "method", "POST");
+        String path = MiniJson.str(msg, "path", "");
+        String ct = MiniJson.str(msg, "ct", "application/octet-stream");
+        String lang = MiniJson.str(msg, "lang", "");
+        int total = MiniJson.numInt(msg, "total", 0);
+        if (!SurfaceRoutePolicy.isAllowedApi(method, path)) {
+            postApiError(id, "Blocked surface API route: " + method + " " + path);
+            return;
+        }
+        if (total < 0 || total > MAX_UPLOAD_BYTES) {
+            postApiError(id, "Upload body exceeds 42 MB limit");
+            return;
+        }
+        int initCap = total > 0 ? total : 4096;
+        pendingUploads.put(id, new PendingUpload(id, method, path, ct, lang, initCap));
+    }
+
+    private void handleApiChunk(Map<String, Object> msg) {
+        int id = MiniJson.numInt(msg, "id", 0);
+        PendingUpload up = pendingUploads.get(id);
+        if (up == null) return;
+        Object raw = msg.get("b64");
+        if (!(raw instanceof String b64) || b64.isEmpty()) return;
+        byte[] chunk;
+        try { chunk = Base64.decode(b64, Base64.DEFAULT); }
+        catch (IllegalArgumentException bad) {
+            pendingUploads.remove(id);
+            postApiError(id, "Invalid upload chunk");
+            return;
+        }
+        if (up.buf.size() + chunk.length > MAX_UPLOAD_BYTES) {
+            pendingUploads.remove(id);
+            postApiError(id, "Upload body exceeds 42 MB limit");
+            return;
+        }
+        up.buf.write(chunk, 0, chunk.length);
+    }
+
+    private void handleApiEnd(Map<String, Object> msg) {
+        int id = MiniJson.numInt(msg, "id", 0);
+        PendingUpload up = pendingUploads.remove(id);
+        if (up == null) return;
+        byte[] body = up.buf.detachBytes();
+        executeApiRequest(up.id, up.method, up.path, body, up.ct, up.lang, 60_000);
+    }
+
+    private void postApiError(int id, String err) {
+        Map<String, Object> reply = new LinkedHashMap<>();
+        reply.put("t", "api_res");
+        reply.put("id", id);
+        reply.put("err", err == null ? "Gateway error" : err);
+        postJson.accept(reply);
+    }
+
+    private void executeApiRequest(int id, String method, String path, byte[] reqBody, String ct, String lang, int timeoutMs) {
         io.execute(() -> {
             if (isDestroyed.getAsBoolean()) return;
             Map<String, Object> reply = new LinkedHashMap<>();
             reply.put("t", "api_res");
             reply.put("id", id);
             try {
-                SurfaceGatewayClient.RawReply r = gateway.request(method, path, reqBody, ct, lang, 30_000);
+                SurfaceGatewayClient.RawReply r = gateway.request(method, path, reqBody, ct, lang, timeoutMs);
                 reply.put("status", r.status());
                 reply.put("ct", r.contentType());
                 reply.put("disp", r.contentDisposition());

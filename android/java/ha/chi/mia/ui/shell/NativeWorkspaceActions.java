@@ -10,7 +10,6 @@ import android.widget.Toast;
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.model.MiniJson;
-import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 
@@ -182,13 +181,6 @@ final class NativeWorkspaceActions {
     void handleBlockAction(String action, String blockId, String payload, String curSessionId, String fallbackRunId) {
         if ("perm_answer".equals(action)) {
             handlePermAnswer(blockId, payload, fallbackRunId);
-        } else if ("tool_step_detail".equals(action)) {
-            handleToolStepDetail(payload);
-        } else if ("tool_group_all".equals(action)) {
-            ToolGroupBlock grp = chatView.findToolGroup(blockId);
-            NativeDetailDialogs.showAllToolSteps(act, chatView.currentTheme(), grp, step ->
-                NativeDetailDialogs.showToolStepDetail(act, chatView.currentTheme(),
-                    step.name(), step.status(), step.summary(), step.inputPreview(), step.outputPreview(), chatView::onCopyText));
         } else if ("agent_open".equals(action)) {
             handleOpenAgent(curSessionId, payload);
         } else if ("toggle_bookmark".equals(action)) {
@@ -221,21 +213,6 @@ final class NativeWorkspaceActions {
         } catch (Exception e) {
             toast("权限参数解析失败：" + e.getMessage());
         }
-    }
-
-    private void handleToolStepDetail(String payload) {
-        try {
-            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(payload));
-            NativeDetailDialogs.showToolStepDetail(
-                act, chatView.currentTheme(),
-                MiniJson.str(m, "name", "步骤"),
-                MiniJson.str(m, "status", ""),
-                MiniJson.str(m, "summary", ""),
-                MiniJson.str(m, "input", ""),
-                MiniJson.str(m, "output", ""),
-                chatView::onCopyText
-            );
-        } catch (Exception ignored) { /* 忽略格式异常的详情负载 */ }
     }
 
     private void handleOpenAgent(String sessionId, String payload) {

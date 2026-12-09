@@ -311,12 +311,10 @@ public final class ToolStepViewHelper {
             if (rv.bodyBox != null) rv.bodyBox.setVisibility(next && hasBody ? View.VISIBLE : View.GONE);
             if (rv.bodyTopDivider != null) rv.bodyTopDivider.setVisibility(next && hasBody && !step.isThinking() ? View.VISIBLE : View.GONE);
         });
-        View.OnLongClickListener lc = v -> {
-            if (onStepLongClick != null) onStepLongClick.accept(step);
-            return true;
-        };
-        rv.headRow.setOnLongClickListener(lc);
-        rv.box.setOnLongClickListener(lc);
+        rv.headRow.setOnLongClickListener(null);
+        rv.headRow.setLongClickable(false);
+        rv.box.setOnLongClickListener(null);
+        rv.box.setLongClickable(false);
     }
 
     public static boolean trimPool(LinearLayout detailBox, StepPoolState pool, int keepMax) {

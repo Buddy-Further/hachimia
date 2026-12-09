@@ -392,12 +392,10 @@ public final class ToolStepBatchHelper {
                     crv.bodyTopDivider.setVisibility(next && hasBody && !step.isThinking() ? View.VISIBLE : View.GONE);
                 }
             });
-            View.OnLongClickListener lc = v -> {
-                if (onStepLongClick != null) onStepLongClick.accept(step);
-                return true;
-            };
-            crv.headRow.setOnLongClickListener(lc);
-            crv.box.setOnLongClickListener(lc);
+            crv.headRow.setOnLongClickListener(null);
+            crv.headRow.setLongClickable(false);
+            crv.box.setOnLongClickListener(null);
+            crv.box.setLongClickable(false);
         }
         for (int i = items.size(); i < childPool.size(); i++) {
             ToolStepViewHelper.RowViews extra = childPool.get(i);

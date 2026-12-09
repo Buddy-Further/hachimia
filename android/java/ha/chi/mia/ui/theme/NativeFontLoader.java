@@ -58,7 +58,7 @@ public final class NativeFontLoader {
     }
     public static boolean isUsingSystemUiFont() { return useSystemUiFont; }
     public static String activeFontTag() {
-        return (useSystemUiFont ? "sys" : activeUiFontId) + "/" + activeReadFontId;
+        return (useSystemUiFont ? "sys" : activeUiFontId) + "/" + activeReadFontId + "#" + UserFontStore.generation();
     }
     public static boolean isBundledSansLoaded() { return bundledSansLoaded; }
     public static boolean isBundledSerifLoaded() { return bundledSerifLoaded; }

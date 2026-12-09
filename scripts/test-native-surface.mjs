@@ -121,11 +121,14 @@ for (const fn of listeners.get("message") || []) {
 }
 ok(sent.some((m) => m.t === "ready"), "handshake posts ready message");
 
-// Allowlisted pref syncs, unknown key stays local
+// Allowlisted pref syncs (including ccapp.ufonts catalog), unknown key stays local
 sent.length = 0;
 sandbox.localStorage.setItem("cc.profile", '{"name":"NewName"}');
+sandbox.localStorage.setItem("ccapp.ufonts", '[{"id":"2c460a7a7106","name":"Geist","fmt":"ttf"}]');
 sandbox.localStorage.setItem("random.non.sync.key", "123");
-ok(sent.length === 1 && sent[0].t === "pref_set" && sent[0].k === "cc.profile", "only allowlisted prefs sync to native");
+ok(sent.length === 2 && sent[0].t === "pref_set" && sent[0].k === "cc.profile"
+  && sent[1].t === "pref_set" && sent[1].k === "ccapp.ufonts",
+  "only allowlisted prefs including ccapp.ufonts sync to native");
 
 // Theme echo suppression prevents infinite feedback loops
 sent.length = 0;
@@ -156,6 +159,36 @@ const res = await reqPromise;
 ok(res.status === 200, "proxied fetch resolves with status 200");
 const body = await res.json();
 ok(body.ok === true && body.id === "p1", "proxied fetch decodes JSON response");
+
+// Large binary upload (>512 KB, e.g. Chinese TTF/OTF font) streams via api_start/api_chunk/api_end
+sent.length = 0;
+const bigBytes = new Uint8Array(1_200_000);
+for (let i = 0; i < bigBytes.length; i++) bigBytes[i] = (i * 31) & 0xff;
+const fontPromise = sandbox.fetch("/api/fonts?name=LXGWWenKai.ttf", {
+  method: "POST",
+  headers: { "X-CC-Lang": "zh" },
+  body: bigBytes,
+});
+await new Promise((r) => setTimeout(r, 30));
+ok(sent.length >= 4 && sent[0].t === "api_start" && sent[0].path === "/api/fonts?name=LXGWWenKai.ttf" && sent[0].total === 1_200_000,
+  "large font upload starts with api_start");
+const uploadChunks = sent.filter((m) => m.t === "api_chunk");
+ok(uploadChunks.length === 2 && sent[sent.length - 1].t === "api_end",
+  "1.2 MB upload splits into two <=1 MB chunks terminated by api_end");
+const reassembled = Buffer.concat(uploadChunks.map((c) => Buffer.from(c.b64, "base64")));
+ok(reassembled.length === bigBytes.length && Buffer.compare(reassembled, Buffer.from(bigBytes)) === 0,
+  "chunked binary upload reassembles byte-for-byte identically");
+portOnMessage({
+  data: JSON.stringify({
+    t: "api_res",
+    id: sent[0].id,
+    status: 200,
+    ct: "application/json",
+    bodyB64: Buffer.from(JSON.stringify({ ok: true, font: { id: "abcdef012345", name: "LXGW", fmt: "ttf" } })).toString("base64"),
+  }),
+});
+const fontRes = await fontPromise;
+ok(fontRes.status === 200 && (await fontRes.json()).font.id === "abcdef012345", "chunked font upload resolves cleanly");
 
 // 3. Verify live_state bridge & visual icon parity assets
 ok(tailSrc.includes("function __sfApplyLiveState(") && tailSrc.includes('msg.t === "live_state"'),

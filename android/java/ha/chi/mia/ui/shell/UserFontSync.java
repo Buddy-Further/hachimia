@@ -5,36 +5,36 @@ import android.os.Handler;
 import android.os.Looper;
 
 import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.net.SurfaceGatewayClient;
 import ha.chi.mia.ui.net.ToolGatewayClient;
 import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.UserFontStore;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 /**
- * 从网关 /api/fonts 与 /api/fonts/file/<id> 拉取并缓存用户导入字体到本地 cacheDir/user-fonts/。
+ * 从网关 /api/fonts 与 /api/fonts/file/<id> 拉取并持久缓存用户导入字体到 filesDir/user-fonts/。
  */
 final class UserFontSync {
     record FontItem(String id, String name, String fmt) {}
 
-    private static final long MAX_FONT_BYTES = 40L * 1024 * 1024;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "native-user-fonts");
         t.setDaemon(true);
         return t;
     });
-    private static final Set<String> IN_FLIGHT = new HashSet<>();
+    private static final Map<String, List<Runnable>> IN_FLIGHT = new HashMap<>();
 
     private UserFontSync() {}
 
@@ -67,10 +67,10 @@ final class UserFontSync {
         String uiId = UserFontStore.userFontId(p.uifont);
         String readId = UserFontStore.userFontId(p.readfont);
         if (!uiId.isEmpty() && !UserFontStore.isCached(app, uiId)) {
-            downloadAsync(app, uiId, onReady);
+            downloadAsync(app, uiId, onReady, 0);
         }
         if (!readId.isEmpty() && !readId.equals(uiId) && !UserFontStore.isCached(app, readId)) {
-            downloadAsync(app, readId, onReady);
+            downloadAsync(app, readId, onReady, 0);
         }
     }
 
@@ -81,12 +81,19 @@ final class UserFontSync {
             if (onReady != null) MAIN.post(onReady);
             return;
         }
-        downloadAsync(app, id, onReady);
+        downloadAsync(app, id, onReady, 0);
     }
 
-    private static void downloadAsync(Context app, String id, Runnable onReady) {
+    private static void downloadAsync(Context app, String id, Runnable onReady, int attempt) {
         synchronized (IN_FLIGHT) {
-            if (!IN_FLIGHT.add(id)) return;
+            List<Runnable> waiters = IN_FLIGHT.get(id);
+            if (waiters != null) {
+                if (onReady != null) waiters.add(onReady);
+                return;
+            }
+            List<Runnable> created = new ArrayList<>(2);
+            if (onReady != null) created.add(onReady);
+            IN_FLIGHT.put(id, created);
         }
         IO.execute(() -> {
             boolean ok = false;
@@ -96,17 +103,17 @@ final class UserFontSync {
                     File dir = target.getParentFile();
                     if (dir != null && !dir.exists()) dir.mkdirs();
                     File tmp = new File(dir, id + ".tmp");
-                    try (ToolGatewayClient gw = new ToolGatewayClient(app)) {
-                        ToolGatewayClient.Stream st = gw.stream("/api/fonts/file/" + id, null, MAX_FONT_BYTES);
+                    try (SurfaceGatewayClient gw = new SurfaceGatewayClient(app)) {
+                        SurfaceGatewayClient.StreamReply st = gw.openStream("/api/fonts/file/" + id, null);
                         if (st.status() == 200 && st.body() != null) {
-                            try (InputStream in = st.body(); FileOutputStream out = new FileOutputStream(tmp)) {
-                                byte[] buf = new byte[16384];
-                                int n;
-                                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                            try (InputStream body = st.body()) {
+                                ok = writeStreamMaybeUnpackWoff(body, tmp);
                             }
-                            if (tmp.length() >= 12) {
+                            if (ok && tmp.length() >= 12 && tmp.length() <= SurfaceGatewayClient.MAX_STREAM_FILE) {
                                 if (target.exists()) target.delete();
                                 ok = tmp.renameTo(target);
+                            } else {
+                                ok = false;
                             }
                             if (!ok) tmp.delete();
                         }
@@ -114,13 +121,50 @@ final class UserFontSync {
                 }
             } catch (Exception ignored) {
                 /* 网络或读写异常，保留内置字体回落 */
-            } finally {
-                synchronized (IN_FLIGHT) { IN_FLIGHT.remove(id); }
+            }
+            List<Runnable> callbacks;
+            synchronized (IN_FLIGHT) {
+                callbacks = IN_FLIGHT.remove(id);
             }
             if (ok) {
                 UserFontStore.invalidate(id);
-                if (onReady != null) MAIN.post(onReady);
+                if (callbacks != null && !callbacks.isEmpty()) {
+                    MAIN.post(() -> {
+                        for (Runnable cb : callbacks) cb.run();
+                    });
+                }
+            } else if (attempt == 0 && !UserFontStore.isCached(app, id)) {
+                Runnable retryCb = (callbacks == null || callbacks.isEmpty()) ? null : () -> {
+                    for (Runnable cb : callbacks) cb.run();
+                };
+                MAIN.postDelayed(() -> downloadAsync(app, id, retryCb, 1), 1500L);
             }
         });
+    }
+
+    private static boolean writeStreamMaybeUnpackWoff(InputStream in, File tmp) throws Exception {
+        byte[] head = new byte[4];
+        int got = 0;
+        while (got < 4) {
+            int n = in.read(head, got, 4 - got);
+            if (n < 0) return false;
+            got += n;
+        }
+        if (UserFontStore.isWoffHeader(head, got)) {
+            ByteArrayOutputStream raw = new ByteArrayOutputStream();
+            raw.write(head, 0, got);
+            byte[] buf = new byte[16384];
+            for (int n; (n = in.read(buf)) != -1; ) raw.write(buf, 0, n);
+            byte[] sfnt = UserFontStore.unpackWoffIfNeeded(raw.toByteArray());
+            if (sfnt == null || sfnt.length < 12) return false;
+            try (FileOutputStream out = new FileOutputStream(tmp)) { out.write(sfnt); }
+            return true;
+        }
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(head, 0, got);
+            byte[] buf = new byte[16384];
+            for (int n; (n = in.read(buf)) != -1; ) out.write(buf, 0, n);
+        }
+        return true;
     }
 }
