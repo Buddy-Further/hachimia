@@ -53,15 +53,19 @@ public final class NativeFontLoader {
     private static final Object LOCK = new Object();
     private static volatile Typeface cachedBody;
     private static volatile Typeface cachedBodyBold;
+    private static volatile Typeface cachedSystemBold;
     private static volatile Typeface cachedSerif;
     private static volatile Typeface cachedSerifBold;
     private static volatile Typeface cachedMono;
+    private static volatile boolean useSystemUiFont;
     private static volatile boolean bundledSansLoaded;
     private static volatile boolean bundledSerifLoaded;
     private static volatile boolean bundledMonoLoaded;
 
     private NativeFontLoader() {}
 
+    public static void setUseSystemUiFont(boolean system) { useSystemUiFont = system; }
+    public static boolean isUsingSystemUiFont() { return useSystemUiFont; }
     public static boolean isBundledSansLoaded() { return bundledSansLoaded; }
     public static boolean isBundledSerifLoaded() { return bundledSerifLoaded; }
     public static boolean isBundledMonoLoaded() { return bundledMonoLoaded; }
@@ -69,32 +73,26 @@ public final class NativeFontLoader {
     public static float bodySpForFs(String fs) {
         if (fs == null) return 14.5f;
         return switch (fs) {
-            case "s" -> 13.0f;
+            case "s" -> 13.5f;
             case "l" -> 16.0f;
-            case "xl" -> 17.5f;
+            case "xl" -> 18.0f;
             default -> 14.5f;
         };
     }
 
-    public static Typeface bodyTypeface(Context ctx) {
-        return bodyTypeface(ctx, false);
-    }
+    public static Typeface bodyTypeface(Context ctx) { return bodyTypeface(ctx, false); }
 
     public static Typeface bodyTypeface(Context ctx, boolean useSerif) {
         if (useSerif) return serifTypeface(ctx);
+        if (useSystemUiFont) return Typeface.SANS_SERIF != null ? Typeface.SANS_SERIF : Typeface.DEFAULT;
         Typeface tf = cachedBody;
         if (tf != null) return tf;
         synchronized (LOCK) {
             if (cachedBody != null) return cachedBody;
             Typeface loaded = loadBundledSans(ctx);
-            if (loaded != null) {
-                bundledSansLoaded = true;
-            } else {
-                loaded = probeFirstFont(BODY_FONT_PATHS);
-            }
-            if (loaded == null) {
-                loaded = Typeface.SANS_SERIF != null ? Typeface.SANS_SERIF : Typeface.DEFAULT;
-            }
+            if (loaded != null) bundledSansLoaded = true;
+            else loaded = probeFirstFont(BODY_FONT_PATHS);
+            if (loaded == null) loaded = Typeface.SANS_SERIF != null ? Typeface.SANS_SERIF : Typeface.DEFAULT;
             cachedBody = loaded;
             return loaded;
         }
@@ -119,32 +117,38 @@ public final class NativeFontLoader {
         }
     }
 
-    public static Typeface bodyBoldTypeface(Context ctx) {
-        return bodyBoldTypeface(ctx, false);
-    }
+    public static Typeface bodyBoldTypeface(Context ctx) { return bodyBoldTypeface(ctx, false); }
 
     public static Typeface bodyBoldTypeface(Context ctx, boolean useSerif) {
+        if (!useSerif && useSystemUiFont) {
+            if (cachedSystemBold != null) return cachedSystemBold;
+            Typeface sb = createMediumBold(Typeface.SANS_SERIF != null ? Typeface.SANS_SERIF : Typeface.DEFAULT);
+            cachedSystemBold = sb;
+            return sb;
+        }
         Typeface cached = useSerif ? cachedSerifBold : cachedBodyBold;
         if (cached != null) return cached;
         Typeface base = bodyTypeface(ctx, useSerif);
         synchronized (LOCK) {
             cached = useSerif ? cachedSerifBold : cachedBodyBold;
             if (cached != null) return cached;
-            Typeface bold = null;
-            try {
-                if (base != null) {
-                    bold = Build.VERSION.SDK_INT >= 28
-                        ? Typeface.create(base, 600, false)
-                        : Typeface.create(base, Typeface.BOLD);
-                }
-            } catch (Throwable ignored) {
-                /* fallback to system bold typeface */
-            }
-            if (bold == null) bold = Typeface.DEFAULT_BOLD;
+            Typeface bold = createMediumBold(base);
             if (useSerif) cachedSerifBold = bold;
             else cachedBodyBold = bold;
             return bold;
         }
+    }
+
+    private static Typeface createMediumBold(Typeface base) {
+        try {
+            if (base != null) {
+                Typeface bold = Build.VERSION.SDK_INT >= 28
+                    ? Typeface.create(base, 600, false)
+                    : Typeface.create(base, Typeface.BOLD);
+                if (bold != null) return bold;
+            }
+        } catch (Throwable ignored) { /* fallback to system bold typeface */ }
+        return Typeface.DEFAULT_BOLD;
     }
 
     public static Typeface monoTypeface(Context ctx) {
@@ -268,19 +272,11 @@ public final class NativeFontLoader {
 
     private static AssetManager assetsOf(Context ctx) {
         if (ctx == null) return null;
-        try {
-            return ctx.getAssets();
-        } catch (Throwable ignored) {
-            return null;
-        }
+        try { return ctx.getAssets(); } catch (Throwable ignored) { return null; }
     }
 
     private static Typeface loadLegacyAsset(AssetManager am, String fileName) {
-        try {
-            return Typeface.createFromAsset(am, ASSET_DIR + fileName);
-        } catch (Throwable ignored) {
-            return null;
-        }
+        try { return Typeface.createFromAsset(am, ASSET_DIR + fileName); } catch (Throwable ignored) { return null; }
     }
 
     private static Typeface probeFirstFont(String[] paths) {
@@ -291,9 +287,7 @@ public final class NativeFontLoader {
                     Typeface tf = Typeface.createFromFile(f);
                     if (tf != null) return tf;
                 }
-            } catch (Throwable ignored) {
-                /* skip unreadable or unsupported system font */
-            }
+            } catch (Throwable ignored) { /* skip unreadable or unsupported system font */ }
         }
         return null;
     }

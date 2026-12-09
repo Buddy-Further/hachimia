@@ -79,13 +79,14 @@ public final class UserBubbleHelper {
             return theme.bodySp;
         }
         if ("heading".equals(variant)) {
-            float base = switch (level) {
-                case 1 -> 19.0f;
-                case 2 -> 17.5f;
-                case 3 -> 16.0f;
-                default -> 15.0f;
+            // 对齐 Web style.css:2651：h1 1.27em / h2 1.17em / h3 1.07em / h4 1.00em
+            float em = switch (level) {
+                case 1 -> 1.27f;
+                case 2 -> 1.17f;
+                case 3 -> 1.07f;
+                default -> 1.00f;
             };
-            return base * theme.fontScale;
+            return theme.bodySp * em;
         }
         return theme.bodySp;
     }
@@ -137,7 +138,7 @@ public final class UserBubbleHelper {
     }
 
     public static int boxPadH(NativeTheme theme) {
-        return theme.dp(14);
+        return theme.dp(12);
     }
 
     public static int innerPadH(NativeTheme theme) {
@@ -149,11 +150,11 @@ public final class UserBubbleHelper {
     }
 
     public static int innerPadTop(NativeTheme theme, boolean joinPrev) {
-        return !joinPrev ? theme.dp(13) : theme.dp(3);
+        return !joinPrev ? theme.dp(9) : theme.dp(3);
     }
 
     public static int innerPadBottom(NativeTheme theme, boolean joinNext) {
-        int base = !joinNext ? theme.dp(13) : theme.dp(3);
+        int base = !joinNext ? theme.dp(9) : theme.dp(3);
         return base + (!joinNext && theme.tokens.rules.hasHardShadowInset() ? theme.dp(3) : 0);
     }
 

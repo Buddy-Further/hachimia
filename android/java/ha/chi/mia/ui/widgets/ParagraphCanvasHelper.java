@@ -137,8 +137,8 @@ final class ParagraphCanvasHelper {
     };
 
     ParagraphCanvasHelper(float density) {
-        this.pillTightPadHPx = 2.4f * density;
-        this.spaceMarginPx = 1.6f * density;
+        this.pillTightPadHPx = 2.0f * density;
+        this.spaceMarginPx = 1.4f * density;
         this.pillMinGapPx = 2.0f * density;
         this.linkUnderlineStrokePx = Math.max(1f, 1.1f * density);
         this.linkUnderlineOffsetPx = 2.0f * density;
@@ -161,8 +161,8 @@ final class ParagraphCanvasHelper {
         selPaint.setColor(theme.selectionBg);
         pillRadiusPx = theme.dpF(theme.tokens.rules.inlineCodeCornerDp());
         pillPadHPx = theme.dpF(ParagraphGeometry.inlineCodePadHDp());
-        pillTightPadHPx = theme.dpF(2.4f);
-        spaceMarginPx = theme.dpF(1.6f);
+        pillTightPadHPx = theme.dpF(2.0f);
+        spaceMarginPx = theme.dpF(1.4f);
         pillPadVPx = theme.dpF(ParagraphGeometry.inlineCodePadVDp());
         pillMinGapPx = theme.dpF(2.0f);
         linkUnderlineStrokePx = Math.max(1f, theme.dpF(1.1f));

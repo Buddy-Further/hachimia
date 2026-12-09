@@ -88,7 +88,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setBaselineAligned(false);
         box.setGravity(Gravity.START);
-        int padH = theme.dp(16);
+        int padH = theme.dp(13);
         int padT = theme.dp(4);
         int padB = theme.dp(6);
         box.setPadding(padH, padT, padH, padB);
@@ -223,11 +223,11 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
                     nextBgMode = 1;
                     int qPadV = ParagraphBindHelper.blockquotePadV(theme);
                     nPadL = theme.dp(12); nPadT = qPadV; nPadR = theme.dp(14); nPadB = qPadV;
-                    ParagraphBindHelper.applyMargins(box, state.lastMargins, theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(6));
+                    ParagraphBindHelper.applyMargins(box, state.lastMargins, theme.dp(13), theme.dp(4), theme.dp(13), theme.dp(6));
                 } else {
                     nextBgMode = 0;
                     int qPadV = ParagraphBindHelper.blockquotePadV(theme);
-                    nPadL = theme.dp(16); nPadT = 0; nPadR = theme.dp(16); nPadB = 0;
+                    nPadL = theme.dp(13); nPadT = 0; nPadR = theme.dp(13); nPadB = 0;
                     nbPadT = qPadV; nbPadB = qPadV;
                     ParagraphBindHelper.applyMargins(box, state.lastMargins, 0, theme.dp(4), 0, theme.dp(4));
                 }
@@ -246,7 +246,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
                 setVisibilityIfChanged(quoteBar, false, state);
                 nextBgMode = 0;
                 ParagraphBindHelper.applyMargins(box, state.lastMargins, 0, 0, 0, 0);
-                int padH = theme.dp(16);
+                int padH = theme.dp(13);
                 boolean isList = "list".equals(variant) || "task".equals(variant);
                 int padTop = isList ? ParagraphBindHelper.listItemPadTop(theme) : theme.dp(4);
                 int padBot = isList ? ParagraphBindHelper.listItemPadBottom(theme) : theme.dp(6);
@@ -281,6 +281,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             boolean useRead = !isUser || "quote".equals(variant);
             boolean tfRoleChanged = useRead != (!state.isUser || "quote".equals(state.variant));
             boolean typoChanged = state.theme == null
+                || state.theme.uiTypeface != theme.uiTypeface
                 || Float.compare(state.fontScale, theme.fontScale) != 0
                 || state.useSerif != theme.useSerif
                 || Float.compare(state.theme.bodySp, theme.bodySp) != 0;

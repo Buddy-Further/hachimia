@@ -13,6 +13,7 @@ import java.util.Map;
 public final class ThemePrefs {
     public static final String KEY_SKIN = "skin";
     public static final String KEY_THEME = "theme";
+    public static final String KEY_UIFONT = "uifont";
     public static final String KEY_READFONT = "readfont";
     public static final String KEY_FS = "fs";
     public static final String KEY_PAL_LIGHT = "pal_light";
@@ -37,15 +38,21 @@ public final class ThemePrefs {
 
     public final String skin;
     public final String mode;
+    public final String uifont;
     public final String readfont;
     public final String fs;
     public final String palLight;
     public final String palDark;
 
     public ThemePrefs(String skin, String mode, String readfont, String fs, String palLight, String palDark) {
+        this(skin, mode, "cc", readfont, fs, palLight, palDark);
+    }
+
+    public ThemePrefs(String skin, String mode, String uifont, String readfont, String fs, String palLight, String palDark) {
         this.skin = normalizeSkin(skin);
         this.mode = normalizeMode(mode);
-        this.readfont = "serif".equals(readfont) ? "serif" : "sans";
+        this.uifont = normalizeUiFont(uifont);
+        this.readfont = normalizeReadFont(readfont);
         this.fs = normalizeFs(fs);
         this.palLight = palLight == null ? "" : palLight;
         this.palDark = palDark == null ? "" : palDark;
@@ -65,27 +72,35 @@ public final class ThemePrefs {
     public static float fontScaleForKey(String fs) {
         if (fs == null) return 1.0f;
         return switch (fs) {
-            case "s" -> 13.0f / 14.5f;
+            case "s" -> 13.5f / 14.5f;
             case "l" -> 16.0f / 14.5f;
-            case "xl" -> 17.5f / 14.5f;
+            case "xl" -> 18.0f / 14.5f;
             default -> 1.0f;
         };
     }
 
     public static boolean useSerifForKey(String readfont) {
-        return "serif".equals(readfont);
+        return !"sans".equals(readfont);
+    }
+
+    public static boolean useSystemUiFont(String uifont) {
+        return "system".equals(uifont);
     }
 
     public ThemePrefs withSkin(String nextSkin) {
-        return new ThemePrefs(nextSkin, mode, readfont, fs, palLight, palDark);
+        return new ThemePrefs(nextSkin, mode, uifont, readfont, fs, palLight, palDark);
     }
 
     public ThemePrefs withMode(String nextMode) {
-        return new ThemePrefs(skin, nextMode, readfont, fs, palLight, palDark);
+        return new ThemePrefs(skin, nextMode, uifont, readfont, fs, palLight, palDark);
+    }
+
+    public ThemePrefs withUiFont(String nextUiFont) {
+        return new ThemePrefs(skin, mode, nextUiFont, readfont, fs, palLight, palDark);
     }
 
     public ThemePrefs withReadFont(String nextReadFont) {
-        return new ThemePrefs(skin, mode, nextReadFont, fs, palLight, palDark);
+        return new ThemePrefs(skin, mode, uifont, nextReadFont, fs, palLight, palDark);
     }
 
     /** 将 (skin, mode) 编码为主力 theme.js 约定的 cc.theme 字符串（如 ss-auto / qs-dark / light）。 */
@@ -101,7 +116,7 @@ public final class ThemePrefs {
     }
 
     public ThemePrefs withFs(String nextFs) {
-        return new ThemePrefs(skin, mode, readfont, nextFs, palLight, palDark);
+        return new ThemePrefs(skin, mode, uifont, readfont, nextFs, palLight, palDark);
     }
 
     public static boolean isModeDark(Context ctx, String mode) {
@@ -119,6 +134,7 @@ public final class ThemePrefs {
         return new ThemePrefs(
             m.get(KEY_SKIN),
             m.get(KEY_THEME),
+            m.get(KEY_UIFONT),
             m.get(KEY_READFONT),
             m.get(KEY_FS),
             m.get(KEY_PAL_LIGHT),
@@ -134,8 +150,12 @@ public final class ThemePrefs {
         NativeHostBridge.writeUiPref(ctx, KEY_THEME, normalizeMode(mode));
     }
 
+    public static void saveUiFont(Context ctx, String uifont) {
+        NativeHostBridge.writeUiPref(ctx, KEY_UIFONT, normalizeUiFont(uifont));
+    }
+
     public static void saveReadFont(Context ctx, String readfont) {
-        NativeHostBridge.writeUiPref(ctx, KEY_READFONT, "serif".equals(readfont) ? "serif" : "sans");
+        NativeHostBridge.writeUiPref(ctx, KEY_READFONT, normalizeReadFont(readfont));
     }
 
     public static void saveFontSize(Context ctx, String fs) {
@@ -227,6 +247,14 @@ public final class ThemePrefs {
 
     private static String normalizeMode(String m) {
         return "light".equals(m) || "dark".equals(m) ? m : "auto";
+    }
+
+    private static String normalizeUiFont(String f) {
+        return "system".equals(f) ? "system" : "cc";
+    }
+
+    private static String normalizeReadFont(String f) {
+        return "sans".equals(f) ? "sans" : "serif";
     }
 
     private static String normalizeFs(String f) {

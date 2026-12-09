@@ -62,7 +62,7 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(theme.bodySp));
         ParagraphBindHelper.applyCssLineBase(tv);
         tv.setLetterSpacing(NativeFontLoader.readLetterSpacing(theme.useSerif));
-        tv.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(6));
+        tv.setPadding(theme.dp(13), theme.dp(4), theme.dp(13), theme.dp(6));
         tv.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         StyleState state = getOrInitState(tv);

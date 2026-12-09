@@ -87,11 +87,11 @@ public final class ParagraphBindHelper {
     }
 
     public static int listItemPadTop(NativeTheme theme) {
-        return theme.dp(2.5f);
+        return theme.dp(1.5f);
     }
 
     public static int listItemPadBottom(NativeTheme theme) {
-        return theme.dp(2.5f);
+        return theme.dp(1.5f);
     }
 
     public static int blockquotePadV(NativeTheme theme) {
@@ -142,7 +142,7 @@ public final class ParagraphBindHelper {
                 if (state.lastColor != mColor || !"\u200B".equals(state.lastText)) {
                     state.lastColor = mColor;
                     state.lastText = "\u200B";
-                    int d = Math.max(4, theme.dp(5f));
+                    int d = Math.max(4, theme.dp(4.5f));
                     state.bulletDot.setShape(GradientDrawable.OVAL);
                     state.bulletDot.setColor(mColor);
                     state.bulletDot.setBounds(0, 0, d, d);

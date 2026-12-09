@@ -116,7 +116,7 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        row.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(4));
+        row.setPadding(theme.dp(13), theme.dp(4), theme.dp(13), theme.dp(4));
         row.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 

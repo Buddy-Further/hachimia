@@ -160,7 +160,8 @@ public final class NativeTheme {
         DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
         ThemeTokens t = ThemePalettes.forLegacyPreset(p, dark);
         return new NativeTheme(ctx, p, dark, dm.density, dm.scaledDensity, t,
-            ThemePrefs.migrateLegacyPreset(p.name()), dark ? "dark" : "light", "sans", "m", false);
+            ThemePrefs.migrateLegacyPreset(p.name()), dark ? "dark" : "light",
+            t.useSerif ? "serif" : "sans", "m", false);
     }
 
     public static NativeTheme fromTokens(Context ctx, Preset preset, boolean dark, ThemeTokens tokens) {
@@ -174,6 +175,7 @@ public final class NativeTheme {
 
     public static NativeTheme resolve(Context ctx, ThemePrefs prefs) {
         ThemePrefs p = prefs == null ? ThemePrefs.read(ctx) : prefs;
+        NativeFontLoader.setUseSystemUiFont(ThemePrefs.useSystemUiFont(p.uifont));
         boolean dark = ThemePrefs.isModeDark(ctx, p.mode);
         String wallHex = NativeHostBridge.wallColor(ctx);
         float scale = ThemePrefs.fontScaleForKey(p.fs);

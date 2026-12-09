@@ -51,7 +51,7 @@ public final class AgMarkBinder implements BlockBinder<AgMarkBlock, LinearLayout
     public LinearLayout createContentView(Context ctx) {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(theme.dp(16), theme.dp(6), theme.dp(16), theme.dp(2));
+        row.setPadding(theme.dp(13), theme.dp(6), theme.dp(13), theme.dp(2));
         row.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -85,7 +85,7 @@ public final class AgMarkBinder implements BlockBinder<AgMarkBlock, LinearLayout
         boolean isErr = !"done".equals(block.status()) && !"stopped".equals(block.status());
         boolean themeChanged = st.theme != theme;
         if (themeChanged) {
-            row.setPadding(theme.dp(16), theme.dp(6), theme.dp(16), theme.dp(2));
+            row.setPadding(theme.dp(13), theme.dp(6), theme.dp(13), theme.dp(2));
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
             tv.setTypeface(theme.uiTypeface);
         }

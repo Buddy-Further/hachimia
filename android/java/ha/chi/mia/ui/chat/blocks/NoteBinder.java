@@ -70,7 +70,7 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
     @Override
     public FrameLayout createContentView(Context ctx) {
         FrameLayout wrap = new FrameLayout(ctx);
-        wrap.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(4));
+        wrap.setPadding(theme.dp(13), theme.dp(4), theme.dp(13), theme.dp(4));
         wrap.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -147,7 +147,7 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
                 tv.setTypeface(theme.uiTypeface);
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f * theme.fontScale));
             } else if (isErr) {
-                wrap.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(4));
+                wrap.setPadding(theme.dp(13), theme.dp(4), theme.dp(13), theme.dp(4));
                 pill.setPadding(theme.dp(11), theme.dp(9), theme.dp(11), theme.dp(9));
                 icon.setVisibility(View.GONE);
                 state.bg.setColor(SkinVisuals.errBgColor(rules, theme.tokens, theme.dark));
@@ -165,7 +165,7 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
                 tv.setTypeface(theme.uiTypeface);
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13f * theme.fontScale));
             } else {
-                wrap.setPadding(theme.dp(16), theme.dp(4), theme.dp(16), theme.dp(4));
+                wrap.setPadding(theme.dp(13), theme.dp(4), theme.dp(13), theme.dp(4));
                 pill.setPadding(0, 0, 0, 0);
                 icon.setVisibility(View.GONE);
                 state.bg.setColor(0);

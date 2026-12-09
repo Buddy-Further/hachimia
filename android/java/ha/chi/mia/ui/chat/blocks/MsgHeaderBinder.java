@@ -57,7 +57,7 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setBaselineAligned(false);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(4));
+        row.setPadding(theme.dp(13), theme.dp(12), theme.dp(13), theme.dp(2));
         row.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -122,6 +122,7 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
             || state.useSerif != theme.useSerif
             || !Objects.equals(state.skin, theme.skin);
         boolean typoChanged = state.theme == null
+            || state.theme.uiTypeface != theme.uiTypeface
             || Float.compare(state.fontScale, theme.fontScale) != 0
             || Float.compare(state.theme.bodySp, theme.bodySp) != 0
             || Float.compare(state.theme.density, theme.density) != 0;
@@ -132,10 +133,10 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
                 lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
                 row.setLayoutParams(lp);
             }
-            row.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(4));
+            row.setPadding(theme.dp(13), theme.dp(12), theme.dp(13), theme.dp(2));
             state.collapsed = false;
         } else if (typoChanged) {
-            row.setPadding(theme.dp(16), theme.dp(12), theme.dp(16), theme.dp(4));
+            row.setPadding(theme.dp(13), theme.dp(12), theme.dp(13), theme.dp(2));
         }
 
         boolean isSystem = "system".equals(block.role());

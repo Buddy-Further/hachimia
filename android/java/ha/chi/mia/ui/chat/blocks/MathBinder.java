@@ -55,7 +55,7 @@ public final class MathBinder implements BlockBinder<MathBlock, LinearLayout> {
         outer.setPadding(0, theme.dp(2), 0, theme.dp(2));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(10));
+        lp.setMargins(theme.dp(13), theme.dp(10), theme.dp(13), theme.dp(10));
         outer.setLayoutParams(lp);
 
         HorizontalScrollView scroll = new HorizontalScrollView(ctx);
@@ -107,7 +107,7 @@ public final class MathBinder implements BlockBinder<MathBlock, LinearLayout> {
         if (themeChanged) {
             outer.setPadding(0, theme.dp(2), 0, theme.dp(2));
             if (outer.getLayoutParams() instanceof ViewGroup.MarginLayoutParams mlp) {
-                mlp.setMargins(theme.dp(16), theme.dp(10), theme.dp(16), theme.dp(10));
+                mlp.setMargins(theme.dp(13), theme.dp(10), theme.dp(13), theme.dp(10));
             }
             formula.applyTheme(theme);
             action.setTypeface(theme.uiTypeface);

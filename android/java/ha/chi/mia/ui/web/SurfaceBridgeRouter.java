@@ -40,7 +40,7 @@ final class SurfaceBridgeRouter {
     private NativeTheme theme;
     private String lastSyncedSkin = "", lastSyncedMode = "", lastSyncedAccent = "";
     private String lastSyncedAccentPair = "", lastSyncedSkinPal = "", lastSyncedGcPal = "";
-    private String lastSyncedReadFont = "", lastSyncedFs = "", lastSyncedLang = "";
+    private String lastSyncedUiFont = "", lastSyncedReadFont = "", lastSyncedFs = "", lastSyncedLang = "";
 
     SurfaceBridgeRouter(
         Activity act,
@@ -68,6 +68,7 @@ final class SurfaceBridgeRouter {
         ThemePrefs tp = ThemePrefs.read(act);
         lastSyncedSkin = tp.skin;
         lastSyncedMode = tp.mode;
+        lastSyncedUiFont = tp.uifont;
         lastSyncedReadFont = tp.readfont;
         lastSyncedFs = tp.fs;
         lastSyncedAccent = up.getOrDefault(ThemePrefs.KEY_ACCENT, "");
@@ -160,8 +161,15 @@ final class SurfaceBridgeRouter {
         else ed.putString(key, value);
         ed.apply();
 
-        if ("ccapp.readfont".equals(key)) {
-            String rf = value == null ? "sans" : value;
+        if ("ccapp.uifont".equals(key)) {
+            String uf = value == null ? "cc" : value;
+            if (!uf.equals(lastSyncedUiFont)) {
+                lastSyncedUiFont = uf;
+                ThemePrefs.saveUiFont(act, uf);
+                host.onThemePreferenceChanged();
+            }
+        } else if ("ccapp.readfont".equals(key)) {
+            String rf = value == null ? "serif" : value;
             if (!rf.equals(lastSyncedReadFont)) {
                 lastSyncedReadFont = rf;
                 ThemePrefs.saveReadFont(act, rf);

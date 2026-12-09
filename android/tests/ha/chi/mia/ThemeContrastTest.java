@@ -216,11 +216,11 @@ public final class ThemeContrastTest {
         checkClose(14.5f * NativeTheme.UI_SIZE_ADJUST, 13.485f, 1e-4, "readSp(14.5f) sans == 13.485f");
         checkClose(14.5f * NativeTheme.SERIF_SIZE_ADJUST, 13.92f, 1e-4, "readSp(14.5f) serif == 13.92f");
 
-        // NativeFontLoader.bodySpForFs contract preserved
-        checkClose(NativeFontLoader.bodySpForFs("s"), 13.0f, 1e-5, "bodySpForFs(s) == 13.0f");
+        // NativeFontLoader.bodySpForFs contract aligned with gateway/web/style.css:2643-2645
+        checkClose(NativeFontLoader.bodySpForFs("s"), 13.5f, 1e-5, "bodySpForFs(s) == 13.5f");
         checkClose(NativeFontLoader.bodySpForFs("m"), 14.5f, 1e-5, "bodySpForFs(m) == 14.5f");
         checkClose(NativeFontLoader.bodySpForFs("l"), 16.0f, 1e-5, "bodySpForFs(l) == 16.0f");
-        checkClose(NativeFontLoader.bodySpForFs("xl"), 17.5f, 1e-5, "bodySpForFs(xl) == 17.5f");
+        checkClose(NativeFontLoader.bodySpForFs("xl"), 18.0f, 1e-5, "bodySpForFs(xl) == 18.0f");
 
         // Verify uiSp(float) & readSp(float) public API and implementation contract
         Method uiSpMethod = NativeTheme.class.getMethod("uiSp", float.class);

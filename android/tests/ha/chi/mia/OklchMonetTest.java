@@ -214,39 +214,48 @@ public final class OklchMonetTest {
         check(ThemePrefs.SKIN_SHISE.equals(ThemePrefs.migrateLegacyPreset(null)), "null -> shise");
         check(ThemePrefs.SKIN_SHISE.equals(ThemePrefs.migrateLegacyPreset("BOGUS")), "unknown -> shise");
 
-        // Font scale & bodySp
-        checkClose(ThemePrefs.fontScaleForKey("s"), 13.0f / 14.5f, 1e-5, "fontScaleForKey(s)");
+        // Font scale & bodySp (aligned with gateway/web/style.css:2643-2645: 13.5 / 14.5 / 16 / 18)
+        checkClose(ThemePrefs.fontScaleForKey("s"), 13.5f / 14.5f, 1e-5, "fontScaleForKey(s)");
         checkClose(ThemePrefs.fontScaleForKey("m"), 1.0f, 1e-5, "fontScaleForKey(m)");
         checkClose(ThemePrefs.fontScaleForKey("l"), 16.0f / 14.5f, 1e-5, "fontScaleForKey(l)");
-        checkClose(ThemePrefs.fontScaleForKey("xl"), 17.5f / 14.5f, 1e-5, "fontScaleForKey(xl)");
+        checkClose(ThemePrefs.fontScaleForKey("xl"), 18.0f / 14.5f, 1e-5, "fontScaleForKey(xl)");
         checkClose(ThemePrefs.fontScaleForKey(null), 1.0f, 1e-5, "fontScaleForKey(null) -> 1.0");
         checkClose(ThemePrefs.fontScaleForKey("unknown"), 1.0f, 1e-5, "fontScaleForKey(unknown) -> 1.0");
 
-        checkClose(NativeFontLoader.bodySpForFs("s"), 13.0f, 1e-5, "bodySpForFs(s) == 13.0");
+        checkClose(NativeFontLoader.bodySpForFs("s"), 13.5f, 1e-5, "bodySpForFs(s) == 13.5");
         checkClose(NativeFontLoader.bodySpForFs("m"), 14.5f, 1e-5, "bodySpForFs(m) == 14.5");
         checkClose(NativeFontLoader.bodySpForFs("l"), 16.0f, 1e-5, "bodySpForFs(l) == 16.0");
-        checkClose(NativeFontLoader.bodySpForFs("xl"), 17.5f, 1e-5, "bodySpForFs(xl) == 17.5");
+        checkClose(NativeFontLoader.bodySpForFs("xl"), 18.0f, 1e-5, "bodySpForFs(xl) == 18.0");
         checkClose(NativeFontLoader.bodySpForFs(null), 14.5f, 1e-5, "bodySpForFs(null) -> 14.5");
         checkClose(NativeFontLoader.bodySpForFs("xxl"), 14.5f, 1e-5, "bodySpForFs(unknown) -> 14.5");
         checkClose(NativeFontLoader.LINE_SPACING_MULTIPLIER, 1.48f, 1e-5, "LINE_SPACING_MULTIPLIER == 1.48f");
         check("tnum".equals(NativeFontLoader.MONO_FONT_FEATURE_SETTINGS), "MONO_FONT_FEATURE_SETTINGS == tnum");
 
-        // useSerifForKey & ThemePrefs pure-JVM helpers
-        check(!ThemePrefs.useSerifForKey(null), "useSerifForKey(null) == false");
+        // useSerifForKey & useSystemUiFont & ThemePrefs pure-JVM helpers (aligned with theme.js default readfont=serif)
+        check(ThemePrefs.useSerifForKey(null), "useSerifForKey(null) == true (Web default serif)");
         check(!ThemePrefs.useSerifForKey("sans"), "useSerifForKey(sans) == false");
         check(ThemePrefs.useSerifForKey("serif"), "useSerifForKey(serif) == true");
+        check(!ThemePrefs.useSystemUiFont(null), "useSystemUiFont(null) == false (Web default cc)");
+        check(!ThemePrefs.useSystemUiFont("cc"), "useSystemUiFont(cc) == false");
+        check(ThemePrefs.useSystemUiFont("system"), "useSystemUiFont(system) == true");
 
         ThemePrefs base = new ThemePrefs("PAPER", "bad", "serif", "bad", null, null);
         check(ThemePrefs.SKIN_NATIVE.equals(base.skin), "ctor migrates PAPER -> native");
         check("auto".equals(base.mode), "ctor normalizes invalid mode -> auto");
         check("serif".equals(base.readfont), "ctor preserves serif");
+        check("cc".equals(base.uifont), "6-arg ctor defaults uifont -> cc");
         check("m".equals(base.fs), "ctor normalizes invalid fs -> m");
         check("".equals(base.palLight) && "".equals(base.palDark), "ctor normalizes null pal -> empty");
 
-        ThemePrefs mutated = base.withSkin("goucheng").withMode("dark").withReadFont("sans").withFs("xl");
+        ThemePrefs defaultRf = new ThemePrefs("qiusuo", "light", null, "m", "", "");
+        check("serif".equals(defaultRf.readfont), "ctor normalizes null readfont -> serif");
+
+        ThemePrefs mutated = base.withSkin("goucheng").withMode("dark").withReadFont("sans").withUiFont("system").withFs("xl");
         check("goucheng".equals(mutated.skin) && "dark".equals(mutated.mode)
-            && "sans".equals(mutated.readfont) && "xl".equals(mutated.fs), "with* copy helpers update fields");
-        check("native".equals(base.skin) && "auto".equals(base.mode), "with* keeps original immutable");
+            && "sans".equals(mutated.readfont) && "system".equals(mutated.uifont)
+            && "xl".equals(mutated.fs), "with* copy helpers update fields");
+        check("native".equals(base.skin) && "auto".equals(base.mode) && "cc".equals(base.uifont),
+            "with* keeps original immutable");
 
         check(ThemePrefs.isModeDark(null, "dark"), "isModeDark(null, dark) == true");
         check(!ThemePrefs.isModeDark(null, "light"), "isModeDark(null, light) == false");

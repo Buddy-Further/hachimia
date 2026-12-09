@@ -205,8 +205,8 @@ public final class UserBubbleClusterBinder implements BlockBinder<UserBubbleClus
             }
             if (fontChanged) {
                 rv.bold = isHeading;
-                rv.tv.setTypeface(isHeading ? theme.uiBoldTypeface : theme.uiTypeface,
-                    isHeading ? Typeface.BOLD : Typeface.NORMAL);
+                if (isHeading) rv.tv.setTypeface(theme.uiBoldTypeface);
+                else rv.tv.setTypeface(theme.uiTypeface, Typeface.NORMAL);
                 ParagraphBindHelper.applyCssLineBase(rv.tv);
                 rv.tv.setLetterSpacing(0f);
                 rv.theme = theme;

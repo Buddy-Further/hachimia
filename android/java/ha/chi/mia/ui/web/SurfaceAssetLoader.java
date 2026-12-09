@@ -156,6 +156,7 @@ final class SurfaceAssetLoader {
         }
         ThemePrefs tp = ThemePrefs.read(ctx);
         out.put("ccapp.theme", encodeThemePref(tp));
+        out.put("ccapp.uifont", tp.uifont);
         out.put("ccapp.readfont", tp.readfont);
         out.put("ccapp.fs", tp.fs);
         out.put("cc.ui", readUiJsonWithAccent(ctx));
