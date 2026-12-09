@@ -37,7 +37,7 @@ import {
   createAcpClient, killAcpChild, poolKey, withAgySettingsLock,
 } from "./acp-client.mjs";
 import {
-  acpTextOf, acpToGuardInput, acpToolGroups, captureSubagentSenders, classifyAcpTool, emitToolResult, extractAcpUsage,
+  acpTextOf, acpToGuardInput, acpToolGroups, appendAgMarkSegment, captureSubagentSenders, classifyAcpTool, emitToolResult, ensureTurnSegments, extractAcpUsage,
   isAcpAllowAlwaysOpt, isAcpCanceledToolOutput, isAcpHumanTool, isAcpRejectOpt, isAcpToolAllowed, isAcpToolDisallowed,
   mapAcpModeToUi, mapUiModeToAcp, mergeToolOutput, pickAcpAllowOption, resolveAcpToolName,
   shouldOpenIdleBurst, translateAcpUpdate,
@@ -53,6 +53,7 @@ import {
   discoverSubagentBindings, isSubagentTranscriptIdle, reconcileFinishedSubagents, statBgTaskLogs,
 } from "./acp-subagents.mjs";
 import { parkAcpEntryInPool } from "./acp-idle.mjs";
+import { registerBrainParent } from "./agy-usage.mjs";
 
 export {
   ACP_PROTOCOL_VERSION, ACP_BG_POLL_MS, ACP_BG_GRACE_MS, ACP_DEFAULT_PROMPT_TIMEOUT_MS, ACP_MAX_PROMPT_TIMEOUT_MS, ACP_KILL_GRACE_MS,
@@ -62,20 +63,99 @@ export {
   getAcpPoolBg, getAcpIdleRuns, onAcpIdleSettled, hasAcpIdleBurst, abortAcpIdleBurst, setAcpPoolPermMode, stopAcpBgTask, closeAllAcpClients,
   encodeProjectDir, acpSessionFile, acpTextOf, mergeToolOutput, pickAcpAllowOption,
   isSubagentTranscriptIdle, discoverSubagentBindings, readKnownToolIds, createAcpClient,
-  classifyAcpTool, resolveAcpToolName, isAcpCanceledToolOutput, translateAcpUpdate,
+  classifyAcpTool, resolveAcpToolName, isAcpCanceledToolOutput, translateAcpUpdate, ensureTurnSegments, appendAgMarkSegment,
   persistAcpAssistantOnly, persistAcpUserTurn, persistAcpTurn,
   withAgySettingsLock, acpPoolSessionForPid, isAcpToolDisallowed, isAcpToolAllowed, acpToGuardInput, poolKey,
 };
+
+const SUM_USAGE_KEYS = new Set([
+  "inputTokens", "input_tokens",
+  "cachedReadTokens", "cacheReadTokens", "cache_read_input_tokens",
+  "cacheCreationInputTokens", "cache_creation_input_tokens",
+  "outputTokens", "completionTokens", "output_tokens",
+  "totalTokens", "total_tokens",
+]);
+const SNAPSHOT_USAGE_KEYS = new Set([
+  "contextTokens", "context_tokens", "used",
+  "contextWindow", "context_window", "size",
+]);
+
+export function mergePromptUsage(prevU, nextU) {
+  if (!nextU || typeof nextU !== "object") return prevU || null;
+  if (!prevU || typeof prevU !== "object") return { ...nextU };
+  const merged = { ...prevU };
+  for (const [k, v] of Object.entries(nextU)) {
+    if (typeof v === "number" && Number.isFinite(v)) {
+      const pv = typeof merged[k] === "number" && Number.isFinite(merged[k]) ? merged[k] : 0;
+      if (SUM_USAGE_KEYS.has(k)) merged[k] = pv + v;
+      else if (SNAPSHOT_USAGE_KEYS.has(k)) merged[k] = v > 0 ? v : pv;
+      else merged[k] = v > 0 ? v : pv;
+    } else if (v !== undefined) {
+      merged[k] = v;
+    }
+  }
+  return merged;
+}
+
+function buildSessionMeta({ mcpServers, systemPromptAppend, supportsSysPromptAppend, env = null }) {
+  const antigravity = {};
+  const lazyVal = env?.CCAPP_DEVICE_MCP_LAZY ?? process.env.CCAPP_DEVICE_MCP_LAZY;
+  if (Array.isArray(mcpServers) && mcpServers.some((s) => s?.name === "device") && lazyVal !== "1") {
+    antigravity.eagerMcpServers = ["device"];
+  }
+  if (supportsSysPromptAppend && typeof systemPromptAppend === "string" && systemPromptAppend.length > 0) {
+    antigravity.systemPrompt = { append: systemPromptAppend };
+  }
+  return Object.keys(antigravity).length ? { _meta: { antigravity } } : {};
+}
+
+function buildPromptBlocks(text, images, media, promptCaps) {
+  const blocks = [{ type: "text", text }];
+  let hasMediaBlocks = false;
+  if (promptCaps?.image !== false && Array.isArray(images)) {
+    for (const img of images) {
+      if (img?.source?.data && img?.source?.media_type) {
+        blocks.push({ type: "image", data: img.source.data, mimeType: img.source.media_type });
+      }
+    }
+  }
+  if (Array.isArray(media)) {
+    for (const m of media) {
+      if (m?.kind === "audio" && m.data && m.mimeType && promptCaps?.audio === true) {
+        blocks.push({ type: "audio", data: m.data, mimeType: m.mimeType });
+        hasMediaBlocks = true;
+      } else if (m?.kind === "resource" && m.data && m.mimeType && m.uri && promptCaps?.embeddedContext === true) {
+        blocks.push({ type: "resource", resource: { uri: m.uri, mimeType: m.mimeType, blob: m.data } });
+        hasMediaBlocks = true;
+      }
+    }
+  }
+  return { blocks, hasMediaBlocks };
+}
+
+async function sendPromptWithMediaFallback({ client, sessionId, text, images, media, promptCaps, promptTimeoutCfg }) {
+  const { blocks, hasMediaBlocks } = buildPromptBlocks(text, images, media, promptCaps);
+  try {
+    return await client.request("session/prompt", { sessionId, prompt: blocks }, promptTimeoutCfg);
+  } catch (err) {
+    if (err?.code === -32602 && hasMediaBlocks) {
+      log(`[agy-acp] session/prompt 媒体块被拒绝 (-32602)，剥离媒体后重试: ${err?.message || err}`);
+      const fallback = buildPromptBlocks(text, images, [], promptCaps);
+      return await client.request("session/prompt", { sessionId, prompt: fallback.blocks }, promptTimeoutCfg);
+    }
+    throw err;
+  }
+}
 
 /**
  * 执行一轮完整的 `agy acp` 对话回合（initialize → authenticate → session/new|resume|load → session/prompt）。
  * 在 LIVE 模式下（或显式 keepAlive: true），按 sessionId 复用常驻 `agy acp` 进程，避免每轮重启。
  */
 export async function runAcpTurn({
-  bin, args = ["acp"], cwd, env, prompt, displayPrompt = null, images = [], sessionId = null,
-  model = "", effort = "", permMode = "default", authType = "", apiKey = "",
+  bin, args = ["acp"], cwd, env, prompt, displayPrompt = null, images = [], media = [], sessionId = null,
+  model = "", agentModel = null, ignoreAgentWindow = false, effort = "", permMode = "default", authType = "", apiKey = "", providerId = "", providerLogin = false,
   mcpServers = [], addDirs = [], extraEnv = null, extraModels = null, syncSettings = null,
-  disallowedTools = [], allowedTools = [],
+  disallowedTools = [], allowedTools = [], systemPromptAppend = "", prepareInject = null,
   run, emit, askPermission, onBgChange, onBgWake = null,
   bgPollMs = ACP_BG_POLL_MS, bgGraceMs = ACP_BG_GRACE_MS, probeBgShell = acpBgShellActive,
   activeBgPollMs = 2000, inflightStallWarnMs = 15000,
@@ -129,9 +209,13 @@ export async function runAcpTurn({
   const state = {
     text: "",
     thinking: "",
+    segText: "",
+    segThinking: "",
     tools: new Map(),
+    segments: [],
     knownToolIds: sessionId ? readKnownToolIds(cwd, sessionId) : new Set(),
     usage: null,
+    ignoreAgentWindow: !!ignoreAgentWindow,
     promptSent: false,
     replaySeenAt: 0,
     permMode,
@@ -199,7 +283,9 @@ export async function runAcpTurn({
             if (cwd && (activeSessionId || state.sessionId)) {
               try { rf = acpAgentDone(cwd, activeSessionId || state.sessionId, { id: rec.id, dir: state.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: agSt, why, report: "" }); } catch {}
             }
-            emit({ type: "ag", k: "done", id: rec.id, status: agSt, why, ...(rf ? { file: rf } : {}), at: Date.now() });
+            const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "workflow", by: rec.by || "main", status: agSt, why, ...(rf ? { file: rf } : {}), at: Date.now() };
+            appendAgMarkSegment(state, agEv);
+            emit(agEv);
           }
         }
       };
@@ -223,7 +309,9 @@ export async function runAcpTurn({
               if (cwd && (activeSessionId || state.sessionId)) {
                 try { rf = acpAgentDone(cwd, activeSessionId || state.sessionId, { id: rec.id, dir: state.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: "done", why: "已完成", report: "" }); } catch {}
               }
-              emit({ type: "ag", k: "done", id: rec.id, status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() });
+              const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "workflow", by: rec.by || "main", status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() };
+              appendAgMarkSegment(state, agEv);
+              emit(agEv);
             }
           }
           changed = true;
@@ -243,7 +331,9 @@ export async function runAcpTurn({
             if (cwd && (activeSessionId || state.sessionId)) {
               try { rf = acpAgentDone(cwd, activeSessionId || state.sessionId, { id: rec.id, dir: state.acpAgentDirs?.get(rec.id) || null, name: rec.name || "workflow", status: "done", why: "已完成", report: "" }); } catch {}
             }
-            emit({ type: "ag", k: "done", id: rec.id, status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() });
+            const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "workflow", by: rec.by || "main", status: "done", why: "已完成", ...(rf ? { file: rf } : {}), at: Date.now() };
+            appendAgMarkSegment(state, agEv);
+            emit(agEv);
           }
         }
       };
@@ -297,6 +387,25 @@ export async function runAcpTurn({
   let skipPermsDowngraded = false;
   const pKey = poolKey({ bin, args: effectiveArgs, cwd, authType, apiKey, env, extraEnv, extraModels, addDirs: extraDirs, mcpServers, safeMode: safeMode() });
 
+  const collectSubagentConvs = () => {
+    const out = [];
+    const seen = new Set();
+    const parentLower = activeSessionId ? String(activeSessionId).toLowerCase() : "";
+    const add = (cid) => {
+      if (!cid || typeof cid !== "string") return;
+      const s = cid.trim();
+      const sl = s.toLowerCase();
+      if (!s || sl === parentLower || seen.has(sl)) return;
+      seen.add(sl);
+      out.push(s);
+      if (activeSessionId) registerBrainParent(s, activeSessionId);
+    };
+    for (const rec of state.acpAgents?.values() || []) add(rec?.convId);
+    for (const c of state.reportedAgentConvs || []) add(c);
+    if (run && out.length) run.acpSubagentConvs = out;
+    return out;
+  };
+
   const isBenignStderr = (line) => /logging before google\.Init:.*Initialized Android local timezone/i.test(line);
   const makeHandlers = () => ({
     onStderr: (s) => {
@@ -307,6 +416,9 @@ export async function runAcpTurn({
       state.lastRpcAt = Date.now();
       if (method === "session/update") {
         translateAcpUpdate(params, state, emit);
+        if (activeSessionId && (state.acpAgents?.size || state.reportedAgentConvs?.size)) {
+          collectSubagentConvs();
+        }
       }
     },
     onRequest: async (method, params) => {
@@ -451,6 +563,11 @@ export async function runAcpTurn({
   let sessModels = poolEntry?.models || null;
   let sessModes = poolEntry?.modes || null;
   let sessConfig = poolEntry?.configOptions || null;
+  let promptCapabilities = poolEntry?.promptCapabilities || null;
+  let canClose = Boolean(poolEntry?.canClose);
+  let canLogout = Boolean(poolEntry?.canLogout);
+  let supportsSysPromptAppend = false;
+  let appliedSysAppend = typeof poolEntry?.systemPromptAppend === "string" ? poolEntry.systemPromptAppend : "";
 
   // MIG-7 + C-02：agent 实际在跑的权限模式（appliedPermMode）。setPermMode 同步更新空闲池 permMode 时
   // 不改 appliedPermMode，从而下次复用若两者不符会自动 applyMode。
@@ -500,7 +617,9 @@ export async function runAcpTurn({
           });
         } catch {}
       }
-      emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已停止", ...(rf ? { file: rf } : {}), at: Date.now() });
+      const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "agent", by: rec.by || "main", status: "stopped", why: "已停止", ...(rf ? { file: rf } : {}), at: Date.now() };
+      appendAgMarkSegment(state, agEv);
+      emit(agEv);
     };
     const clearToolBgRef = (rm) => {
       const t = rm?.toolId ? state.tools.get(rm.toolId) : null;
@@ -597,6 +716,8 @@ export async function runAcpTurn({
       state.knownToolIds.add(tool.id);
     }
     const isCompactCmd = /^\/compact(?:\s|$)/i.test(String(prompt || "").trim());
+    const intDurMs = Date.now() - t0;
+    const isInterrupted = !run?.retired;
     if (run?.auto === "bg") {
       persistAcpAssistantOnly({
         cwd,
@@ -604,8 +725,11 @@ export async function runAcpTurn({
         assistantText: state.text,
         thinking: state.thinking,
         tools: [...state.tools.values()],
+        segments: state.segments,
         model: model || sessModels?.currentModelId || "antigravity",
         usage: state.usage,
+        durationMs: intDurMs,
+        interrupted: isInterrupted,
       });
     } else if (!isCompactCmd || state.text || state.tools.size) {
       persistAcpTurn({
@@ -615,9 +739,12 @@ export async function runAcpTurn({
         assistantText: state.text,
         thinking: state.thinking,
         tools: [...state.tools.values()],
+        segments: state.segments,
         model: model || sessModels?.currentModelId || "antigravity",
         usage: state.usage,
+        durationMs: intDurMs,
         existingUserUuid: state.persistedUserUuid || null,
+        interrupted: isInterrupted,
       });
     }
   };
@@ -673,6 +800,7 @@ export async function runAcpTurn({
   // MIG-6 + 7.2：agent 确认生效的 effort / model（池里只记确认生效的；不记未生效的请求值，否则下轮以为已生效不再重发）
   let effortApplied = null;
   let modelApplied = null;
+  let activeModel = model || "antigravity";
 
   try {
     if (!reused) {
@@ -737,6 +865,14 @@ export async function runAcpTurn({
         if (run?.aborted) throw new Error("aborted");
         // 3. 优先 session/resume（无历史重放），其次回落 session/load，最后 session/new
         const caps = initRes?.agentCapabilities || {};
+        promptCapabilities = caps.promptCapabilities || null;
+        canClose = Boolean(caps.sessionCapabilities?.close || caps.session_capabilities?.close);
+        canLogout = Boolean(caps.auth?.logout);
+        supportsSysPromptAppend = Boolean(caps._meta?.antigravity?.systemPrompt?.append);
+        appliedSysAppend = (supportsSysPromptAppend && typeof systemPromptAppend === "string" && systemPromptAppend.length > 0)
+          ? systemPromptAppend
+          : "";
+        const sessionMetaParam = buildSessionMeta({ mcpServers, systemPromptAppend, supportsSysPromptAppend, env });
         const canResume = !!(caps.sessionCapabilities?.resume || caps.session_capabilities?.resume);
         const canLoad = !!(caps.loadSession || caps.load_session || caps.sessionCapabilities?.load || caps.session_capabilities?.load);
         // agy 1.5.13 的 BuildInitializeResult 未声明 sessionCapabilities.additionalDirectories，
@@ -752,6 +888,7 @@ export async function runAcpTurn({
               cwd,
               mcpServers,
               ...extraDirParam,
+              ...sessionMetaParam,
             }, 45000);
           } catch (e) {
             resumeErr = e;
@@ -765,6 +902,7 @@ export async function runAcpTurn({
               cwd,
               mcpServers,
               ...extraDirParam,
+              ...sessionMetaParam,
             }, 90000);
             usedLoad = true;
           } catch (e) {
@@ -781,6 +919,7 @@ export async function runAcpTurn({
             cwd,
             mcpServers,
             ...extraDirParam,
+            ...sessionMetaParam,
           }, 30000);
           if (!sessRes?.sessionId) throw new Error(tz("新建会话失败：Agent 没有返回会话号，请重试"));
           activeSessionId = sessRes.sessionId;
@@ -793,6 +932,7 @@ export async function runAcpTurn({
         sessModels = sessRes?.models || null;
         sessModes = sessRes?.modes || null;
         sessConfig = Array.isArray(sessRes?.configOptions) ? sessRes.configOptions : null;
+        activeModel = model || sessModels?.currentModelId || "antigravity";
         const tier = sessRes?._meta?.antigravity?.tier;
         if (tier?.name) {
           setLastInit({ tier: String(tier.name) });
@@ -817,22 +957,25 @@ export async function runAcpTurn({
     // C6：agent 明确列出可用模型、所选模型不在其中时，不得静默跳过 set_config_option、
     // 又在下面的 init 里宣称已切到新模型——在 init 发出前就失败，让调用方知道没切过去。
     // agent 没列清单（两处都不是数组）时沿用旧行为：直接发 set_config_option，由 agent 决定。
+    // agentModel：真正发给 agy 的模型名。OpenAI 兼容接口传空（模型由本机转发层替换），
+    // 其余厂商不传 = 与界面显示的 model 相同。
+    const switchModel = agentModel == null ? model : agentModel;
     const cfgModelOpts = sessConfig?.find((c) => c.id === "model")?.options;
     const availModels = sessModels?.availableModels;
     const modelListsDeclared = (Array.isArray(cfgModelOpts) && cfgModelOpts.length > 0)
       || (Array.isArray(availModels) && availModels.length > 0);
     const modelOffered = !modelListsDeclared
-      || (Array.isArray(cfgModelOpts) && cfgModelOpts.some((o) => o.value === model || o.id === model))
-      || (Array.isArray(availModels) && availModels.some((m) => m.modelId === model || m.id === model));
-    const modelSwitchNeeded = !!(model && (!reused || poolEntry?.model !== model));
+      || (Array.isArray(cfgModelOpts) && cfgModelOpts.some((o) => o.value === switchModel || o.id === switchModel))
+      || (Array.isArray(availModels) && availModels.some((m) => m.modelId === switchModel || m.id === switchModel));
+    const modelSwitchNeeded = !!(switchModel && (!reused || poolEntry?.model !== model));
     if (modelSwitchNeeded && !modelOffered) {
       const offered = [
         ...(Array.isArray(availModels) ? availModels.map((m) => m.modelId || m.id).filter(Boolean) : []),
         ...(Array.isArray(cfgModelOpts) ? cfgModelOpts.map((o) => o.value || o.id).filter(Boolean) : []),
       ];
-      throw new Error(`[agy-acp] agent 不提供模型 ${model}（可用：${[...new Set(offered)].join(", ") || "(无)"}），无法切换`);
+      throw new Error(`[agy-acp] agent 不提供模型 ${switchModel}（可用：${[...new Set(offered)].join(", ") || "(无)"}），无法切换`);
     }
-    const activeModel = model || sessModels?.currentModelId || "antigravity";
+    activeModel = model || sessModels?.currentModelId || "antigravity";
     const capsNow = buildCapabilities();
     emit({
       type: "init",
@@ -858,14 +1001,14 @@ export async function runAcpTurn({
         await client.request("session/set_config_option", {
           sessionId: activeSessionId,
           configId: "model",
-          value: model,
+          value: switchModel,
         }, 10000);
-        modelApplied = model;
+        modelApplied = switchModel;
       } catch (e) {
-        emit({ type: "note", key: "acp-model-rejected", text: tz("模型「{model}」设置被 agent 拒绝（{msg}），已按默认跑。", { model, msg: String(e?.message || e) }) });
+        emit({ type: "note", key: "acp-model-rejected", text: tz("模型「{model}」设置被 agent 拒绝（{msg}），已按默认跑。", { model: switchModel, msg: String(e?.message || e) }) });
       }
-    } else if (model && reused && poolEntry?.model === model) {
-      modelApplied = model;
+    } else if (switchModel && reused && poolEntry?.model === model) {
+      modelApplied = switchModel;
     }
     // MIG-6：thought_level 不在 agent 的 options 里时不得静默跳过——发 note 明示
     // “该模型不支持此档位，已按默认跑”，不发 set_config_option；被 agent 拒绝时同样发 note，
@@ -917,13 +1060,6 @@ export async function runAcpTurn({
 
     if (run?.aborted) throw new Error("aborted");
     // 5. session/prompt
-    const contentBlocks = [{ type: "text", text: prompt }];
-    for (const img of images) {
-      if (img?.source?.data && img?.source?.media_type) {
-        contentBlocks.push({ type: "image", data: img.source.data, mimeType: img.source.media_type });
-      }
-    }
-
     const isCompactCmd = /^\/compact(?:\s|$)/i.test(String(prompt || "").trim());
     const isBgWake = run?.auto === "bg";
     // P1-17：54 分钟闲置压缩冷启时 poolEntry 为 null，回读传入的 preCompactCtx 或会话尾部 context_tokens
@@ -960,7 +1096,7 @@ export async function runAcpTurn({
     state.isCompact = isCompactCmd;
     state.promptSent = true;
     state.sawCompacted = false;
-    state.text = ""; state.thinking = ""; state.tools.clear();
+    state.text = ""; state.thinking = ""; state.segText = ""; state.segThinking = ""; state.tools.clear(); state.segments = [];
     // 首轮 / 普通回合在发出 session/prompt 前就先把用户行落盘，让新会话立刻出现在侧栏与 /api/sessions；
     // timestamp 确保 >= run.startedAt，使进行中重开该会话时 excludeFrom 过滤掉此行、与 live SSE 不重画。
     if (activeSessionId && !isCompactCmd && !isBgWake) {
@@ -1154,6 +1290,9 @@ export async function runAcpTurn({
           forceSync = true;
         }
       }
+      if (state.acpAgents?.size > 0 || state.reportedAgentConvs?.size > 0) {
+        collectSubagentConvs();
+      }
 
       // 2) 统一 stat 刷新已登记后台任务的日志体积 / 可观测活跃度与关联工具卡尾部输出
       const statRes = statBgTaskLogs({
@@ -1201,7 +1340,7 @@ export async function runAcpTurn({
         agentDirs: state.acpAgentDirs,
         reportedConvs: state.reportedAgentConvs,
         runId: run?.id || null,
-        emitAg: emit,
+        emitAg: (agEv) => { appendAgMarkSegment(state, agEv); emit(agEv); },
         brainDir,
         now,
       })) {
@@ -1294,16 +1433,90 @@ export async function runAcpTurn({
     activeBgTimer = setInterval(pollActiveBg, effActivePollMs);
     activeBgTimer.unref?.();
 
-    const promptRes = await client.request("session/prompt", {
+    const inFlightPrompts = new Set();
+    let latestPromptRes = null;
+    let firstPromptErr = null;
+    const recordPromptRes = (r) => {
+      if (!r || typeof r !== "object") return r;
+      const stopReason = r.stopReason || latestPromptRes?.stopReason;
+      const usage = mergePromptUsage(latestPromptRes?.usage, r.usage);
+      latestPromptRes = {
+        ...(latestPromptRes || {}),
+        ...r,
+        ...(stopReason ? { stopReason } : {}),
+        ...(usage ? { usage } : {}),
+      };
+      return r;
+    };
+    const trackPrompt = (promise) => {
+      const p = promise.then(recordPromptRes).finally(() => inFlightPrompts.delete(p));
+      p.catch((err) => {
+        if (!firstPromptErr) firstPromptErr = err;
+      });
+      inFlightPrompts.add(p);
+      return p;
+    };
+    if (run) {
+      run.inject = (item) => {
+        if (!state.promptSent || !activeSessionId || !client || client.closed || run.aborted || state.isCompact || pendingPermCount > 0 || (run.perms?.size > 0)) {
+          return false;
+        }
+        const prep = typeof prepareInject === "function"
+          ? prepareInject(item)
+          : { displayText: String(item?.message || ""), promptText: String(item?.message || ""), images: [], media: [] };
+        if (!prep || !String(prep.promptText || "").trim() || prep.isSlashCmd || (!prepareInject && String(item?.message || "").trim().startsWith("/"))) {
+          return false;
+        }
+        state.segText = "";
+        state.segThinking = "";
+        ensureTurnSegments(state).push({
+          type: "user_inject",
+          text: prep.displayText,
+          uuid: crypto.randomUUID(),
+          timestamp: new Date().toISOString(),
+        });
+        emit({ type: "inject", text: prep.displayText, ...(item?.cid ? { cid: item.cid } : {}) });
+        trackPrompt(sendPromptWithMediaFallback({
+          client,
+          sessionId: activeSessionId,
+          text: prep.promptText,
+          images: prep.images,
+          media: prep.media,
+          promptCaps: promptCapabilities,
+          promptTimeoutCfg,
+        }));
+        return true;
+      };
+    }
+
+    const sysAppendText = typeof systemPromptAppend === "string" ? systemPromptAppend : "";
+    const needSysPrepend = Boolean(sysAppendText && (!reused ? !supportsSysPromptAppend : appliedSysAppend !== sysAppendText));
+    const effectivePrompt = needSysPrepend ? `${sysAppendText}\n\n${prompt}` : prompt;
+    trackPrompt(sendPromptWithMediaFallback({
+      client,
       sessionId: activeSessionId,
-      prompt: contentBlocks,
-    }, promptTimeoutCfg);
+      text: effectivePrompt,
+      images,
+      media,
+      promptCaps: promptCapabilities,
+      promptTimeoutCfg,
+    }));
+    try {
+      while (inFlightPrompts.size > 0) {
+        await Promise.all([...inFlightPrompts]);
+      }
+      if (firstPromptErr) throw firstPromptErr;
+    } finally {
+      if (run) run.inject = null;
+      for (const p of inFlightPrompts) p.catch(() => { /* 回合已收尾，忽略残留并发 prompt 拒绝 */ });
+    }
+    const promptRes = latestPromptRes;
     clearActiveBgWatch();
 
     // 补采 promptRes.usage（整轮累计统计：保留单步 usage_update 的真实 context_tokens，不拿多步累加值冲爆上下文条）
     if (promptRes?.usage) {
       const hadCtx = Number(state.usage?.context_tokens) > 0;
-      const mergedUsage = extractAcpUsage(promptRes.usage, state.usage, { isTurnTotal: true });
+      const mergedUsage = extractAcpUsage(promptRes.usage, state.usage, { isTurnTotal: true, ignoreWindow: !!state.ignoreAgentWindow });
       if (mergedUsage) {
         state.usage = mergedUsage;
         if (!hadCtx && (!isCompactCmd || state.sawCompacted) && state.usage.context_tokens > 0) {
@@ -1407,6 +1620,7 @@ export async function runAcpTurn({
     // 后台命令补唤醒（auto="bg"）与空闲推送对齐，只落盘助手回复与工具记录、不写合成用户气泡
     if (!turnPersisted) {
       turnPersisted = true;
+      const wasInterrupted = turnCancelled && !run?.retired;
       if (isBgWake) {
         persistAcpAssistantOnly({
           cwd,
@@ -1414,8 +1628,11 @@ export async function runAcpTurn({
           assistantText: state.text,
           thinking: state.thinking,
           tools: [...state.tools.values()],
+          segments: state.segments,
           model: activeModel,
           usage: state.usage,
+          durationMs,
+          interrupted: wasInterrupted,
         });
       } else if (!isCompactCmd || state.text || state.tools.size) {
         persistAcpTurn({
@@ -1425,9 +1642,12 @@ export async function runAcpTurn({
           assistantText: state.text,
           thinking: state.thinking,
           tools: [...state.tools.values()],
+          segments: state.segments,
           model: activeModel,
           usage: state.usage,
+          durationMs,
           existingUserUuid: state.persistedUserUuid || null,
+          interrupted: wasInterrupted,
         });
       } else if (compactConfirmed && state.usage?.context_tokens > 0) {
         // C7：只有确认压缩已生效时才记“已压缩”摘要；未确认时不写这条，免得会话历史里留假记录。
@@ -1440,8 +1660,11 @@ export async function runAcpTurn({
             : `上下文已压缩（摘要约 ${state.usage.context_tokens.toLocaleString()} tokens）`,
           thinking: "",
           tools: [],
+          segments: [],
           model: activeModel,
           usage: state.usage,
+          durationMs,
+          compactNotice: true,
         });
       }
     }
@@ -1469,6 +1692,8 @@ export async function runAcpTurn({
       durationMs,
       usage: state.usage,
       reused,
+      sawCompacted: !!state.sawCompacted,
+      subagentConvIds: collectSubagentConvs(),
     };
   } catch (err) {
     const msg = String(err?.message || err);
@@ -1491,17 +1716,21 @@ export async function runAcpTurn({
       timedOut,
       sessionId: activeSessionId,
       sessionSwitched,
+      model: activeModel || model || sessModels?.currentModelId || "antigravity",
       toolCount: state.tools.size,
       resultText: state.text,
       usage: state.usage,
       error: msg,
       durationMs: Date.now() - t0,
+      sawCompacted: !!state.sawCompacted,
+      subagentConvIds: collectSubagentConvs(),
     };
   } finally {
     clearActiveBgWatch();
     clearAllBgExpiryTimers(turnScope);
     if (poolEntry && poolEntry.dropActiveBg === dropActiveBg) poolEntry.dropActiveBg = null;
     if (run) {
+      run.inject = null;
       run.child = null;
       run.cancelAcp = null;
       run.dropAcpBg = null;
@@ -1516,9 +1745,11 @@ export async function runAcpTurn({
         poolEntry, client, activeSessionId, pKey, originRunId, originStart, onBgChange, onBgWake, cwd,
         sessModels, sessModes, sessConfig, model, modelApplied, reused, effort, effortApplied,
         permMode, effectivePermMode, useSkipPermsFlag, disallowedTools, allowedTools, restrictedRun,
+        promptCapabilities, canClose, canLogout, authType, providerId, providerLogin, systemPromptAppend: appliedSysAppend,
         run, state, bgTasks, subagentScanCursor, turnNudgedBgTasks, retiredTaskIds, brainDir,
         knownChildKeys, daemonChildKeys, bgPollMs, bgGraceMs, activeBgPollMs, probeBgShell, isPidAlive,
         attributeBgTaskChild, isBenignStderr, prevBeforePool,
+        ignoreAgentWindow: !!ignoreAgentWindow, provider: run?.provider || null,
       });
     } else {
       if (prevOtherBusy) log(`[agy-acp] 会话 ${activeSessionId.slice(0, 8)} 旧轮仍在跑，本轮进程不进池、直接销毁`);

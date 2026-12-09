@@ -2,10 +2,13 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { CFG, LAST_LANG, PATHS, log, tr, tz, permModeAction } from "./config.mjs";
 import { SETTINGS, capList, settingsDiskCheck } from "./settings-store.mjs";
-import { PERM_MODES, PROVIDER, acpAuthType, hasAcpKeyChannel, isLegacyRetiredProvider, keyOf, noteTokenDelta, providerById, providersDiskCheck } from "./providers.mjs";
+import { PERM_MODES, PROVIDER, acpAuthType, flushBill, hasAcpKeyChannel, isLegacyRetiredProvider, keyOf, noteTokenDelta, providerById, providersDiskCheck } from "./providers.mjs";
 import { compactLineOf, defaultAcpCompactLine, effectiveAutoCompact, effortLevelsOf, fetchModels, learnWindow, modelsCached, normEffort } from "./models.mjs";
 import { agyEnv, currentModelInfo, safeMode, safeModePerm, syncAgySettings, syncAgyToolSummary } from "./claude.mjs";
+import { ensureOpenAiIngress } from "./openaicompat.mjs";
 import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpToolAllowed, isAcpToolDisallowed, runAcpTurn, stopAcpBgTask } from "./acp.mjs";
+import { ACP_POOL } from "./acp-pool.mjs";
+import { flushAgyUsageState, hasBrainTranscript, normAgyModel, registerBrainParent, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
 import { refreshAgyQuotaSoon } from "./login.mjs";
 import { expandCustomCommand } from "./commands.mjs";
 import { RUNS, SESSIONS, rememberSession, runFlag, runList, runOfSession } from "./runs.mjs";
@@ -14,14 +17,15 @@ import { clearIncomplete, markIncomplete } from "./incomplete.mjs";
 import { END_HOOKS, INTERRUPTED, QUEUE, RUN_LANE, RUN_SESSIONS, abortRun, clearInterrupted, endRun, enqueue, holdLane, idleArm, idleDisarm, laneOfItem, permView, publishState, runEmit, runTag, saveRunMark, setInterrupted, setPermMode, sidForItem } from "./queue.mjs";
 import { LOCAL_CMD_RE, handleLocalCommand } from "./modelcmd.mjs";
 import { latestContextTokens } from "./transcript.mjs";
-import { deviceMcpAcpServer, privCall, usageAdd, usageIsPrompt } from "./usage.mjs";
+import { deviceMcpAcpServer, flushUsage, privCall, usageAdd, usageIsPrompt } from "./usage.mjs";
 import { autoTitle } from "./autotitle.mjs";
 import { takeAgentNote, putAgentNote, onShared, privateAgentsBase } from "./agents.mjs";
 import { findSessionFile, peekSession } from "./sessions.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
 import { sessLostProvider, sessModel, sessProvider, setSessModel } from "./sessmodel.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
-import { inlineImages, wantsInline } from "./inlineimg.mjs";
+import { inlineImages, inlineImagesSync, wantsInline } from "./inlineimg.mjs";
+import { inlineMedia, inlineMediaSync } from "./inlinemedia.mjs";
 import { pathWatch, putPathNote, settlePathNote, takePathNote } from "./pathnote.mjs";
 import { claudeSeal, sealStillValid } from "./claudeseal.mjs";
 import { gwRuntimeBlocked } from "./gwpin.mjs";
@@ -385,6 +389,69 @@ export function feedAcpWindow({ model: modelId, contextWindow, provider }) {
   return learnWindow({ modelUsage: { [id]: { contextWindow: win, maxOutputTokens: 0 } } }, provider);
 }
 
+function appendAcpNotes(acpPrompt, { sessionId, cwd, unattended, spoofNote = "", integNote = "", back }) {
+  back.path = takePathNote(sessionId);
+  const tamperN = unattended ? "" : tamperNote(back.tamper);
+  const ucN = back.uc = unattended ? "" : ucTakeNote();
+  const agentN = takeAgentNote(cwd, sessionId);
+  if (agentN) back.agent.push(agentN);
+  const notes = [spoofNote, tamperN, ucN, integNote, back.path, agentN].filter(Boolean);
+  return notes.length ? `${acpPrompt}\n\n<system-reminder>\n${notes.join("\n\n")}\n</system-reminder>` : acpPrompt;
+}
+
+/** 构造 ACP 回合（含首轮与 mid-turn inject）输入：脱敏、展开常用指令、提取附图/媒体（在追加 <system-reminder> 之前）、拼接注记 */
+export function prepareAcpTurnInput(rawMessage, {
+  cwd = "", sessionId = null, unattended = false, isSlashCmd: initSlash = null,
+  integ = null, P = PROVIDER, tmpDir = "", env = process.env, syncOnly = false, auto = false,
+} = {}) {
+  const msg = String(rawMessage ?? "");
+  let displayMsg = msg;
+  let acpPrompt = msg;
+  let isSlashCmd = initSlash ?? msg.trim().startsWith("/");
+  let integNote = isSlashCmd ? "" : integrityNote(integ);
+  let isSpoofed = false;
+  const back = { tamper: [], path: "", uc: "", agent: [] };
+  if (!auto) {
+    const cleanMsg = neutralizeMarkers(msg);
+    isSpoofed = cleanMsg !== msg;
+    displayMsg = cleanMsg;
+    const cmdExp = safeMode() ? { expanded: false, text: cleanMsg } : expandCustomCommand(cleanMsg, cwd);
+    if (cmdExp.expanded) {
+      log(`⌘ 展开常用指令 /${cmdExp.name}`);
+      isSlashCmd = false;
+      integNote = integrityNote(integ);
+      if (!cmdExp.builtin) {
+        const safeExp = neutralizeMarkers(cmdExp.text);
+        if (safeExp !== cmdExp.text) isSpoofed = true;
+        acpPrompt = safeExp;
+      } else {
+        acpPrompt = cmdExp.text;
+      }
+    } else {
+      acpPrompt = cmdExp.text;
+    }
+  }
+  const finalize = (images, media) => {
+    if (!auto && !isSlashCmd) {
+      acpPrompt = appendAcpNotes(acpPrompt, { sessionId, cwd, unattended, spoofNote: isSpoofed ? SPOOF_NOTE : "", integNote, back });
+    }
+    return { displayMsg, acpPrompt, isSlashCmd, hasIntegNote: !auto && !isSlashCmd && !!integNote, images, media, back };
+  };
+  if (syncOnly) {
+    const images = !isSlashCmd && wantsInline(P) ? inlineImagesSync(acpPrompt, P) : [];
+    let media = [];
+    if (!isSlashCmd) { try { media = inlineMediaSync(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
+    return finalize(images, media);
+  }
+  const imgP = !isSlashCmd && wantsInline(P)
+    ? inlineImages(acpPrompt, P, { tmpDir, env }).catch(() => [])
+    : Promise.resolve([]);
+  const mediaP = !isSlashCmd
+    ? Promise.resolve().then(() => inlineMedia(acpPrompt)).catch(() => [])
+    : Promise.resolve([]);
+  return Promise.all([imgP, mediaP]).then(([images, media]) => finalize(images, media));
+}
+
 export async function startRun(item) {
   const { sid0, pdef0, P } = pickProvider(item);
   const KEY = keyOf(P);
@@ -563,7 +630,6 @@ export async function startRun(item) {
   }
   const sfile = () => run.sessionId ? findSessionFile(String(run.sessionId), run.cwd)?.file : null;
   let integ = await checkSessionAsync(run.sessionId, sfile());
-  let integNote = isCmd ? "" : integrityNote(integ);
   run.sealBase = run.sessionId ? { sid: run.sessionId, ...(await sessionAnchorAsync(sfile())) } : null;
   if (run.sealBase) saveRunMark();
   if (run.aborted) { log("⏹ 起进程前已停止"); return endRun(run, { durationMs: 0 }); }
@@ -582,7 +648,7 @@ export async function startRun(item) {
 
   const sealGate = prepareSealAndUc(run, cwd, P, emit);
   if (sealGate.blocked) return;
-  if (!integ) { integ = await checkSessionAsync(run.sessionId, sfile()); if (integ) integNote = isCmd ? "" : integrityNote(integ); }
+  if (!integ) integ = await checkSessionAsync(run.sessionId, sfile());
   run.sealBase = run.sessionId ? { sid: run.sessionId, ...(await sessionAnchorAsync(sfile())) } : null;
   if (run.sealBase) saveRunMark();
   if (run.aborted || run.ended) { log("⏹ 起进程前已停止"); return endRun(run, { durationMs: 0 }); }
@@ -608,63 +674,65 @@ export async function startRun(item) {
     return ok;
   };
   emit({ type: "phase", phase: "boot" });
+  // OpenAI 兼容接口：起本机 Gemini→OpenAI 转发层，agy 只连回环地址。
+  // 转发层起不来（地址/Key 缺失）时这一轮直接失败，不让 agy 退回登录态乱发。
+  let openAiIngress = null;
+  if (P.protocol === "openai") {
+    try {
+      openAiIngress = await ensureOpenAiIngress(P);
+      if (!openAiIngress) throw new Error("bridge closed");
+    }
+    catch (e) {
+      const msg = tr(LAST_LANG, tz("OpenAI 兼容接口还没准备好：{msg}", { msg: String(e?.message || e) }));
+      log(`${runTag(run)} ⛔ ${msg}`);
+      emit({ type: "error", message: msg });
+      return endRun(run, { failed: true, finalText: msg });
+    }
+    if (run.aborted) { log("⏹ 起本机转发时停止"); return endRun(run, { durationMs: 0 }); }
+  }
   // C-05 + C-01：仅组环境（sync:false），冷启动时在 ACP 串行锁内同步 settings.json，同时透传特权会话口令
+  const acLineEnv = acpAutoCompactLine(Number(currentModelInfo(model, P).context_window) || 0, P);
   const acpEnv = {
     ...agyEnv({ model, provider: P, sync: false }),
     CCAPP_RUN_ID: String(run.id),
     CCAPP_GW_PORT: String(CFG.port),
     CCAPP_GW_PID: String(process.pid),
     CCAPP_UI_LANG: LAST_LANG,
+    ...(acLineEnv > 0 ? { AGY_CLI_AUTO_COMPACT_OVERRIDE: String(acLineEnv) } : {}),
     ...((run.privTok = privToken(run)) ? { CCAPP_PRIV_SESS: run.privTok } : {}),
   };
   // C-01 + W3-F4：非内部唤醒的用户输入先经 neutralizeMarkers 脱敏；自定义常用指令（commands/*.md）展开后视为普通自然语言提示词，
-  // 走完整 <system-reminder> 附注、多模态附图与首轮自动标题管线（原生 /compact、/plan 保持干净）
-  let displayMsg = message;
-  let acpPrompt = message;
-  let isSlashCmd = isCmd;
-  const back = { tamper: [], path: "", uc: "", agent: [] };
+  // 走完整多模态附图/媒体（在追加 <system-reminder> 之前）、<system-reminder> 附注与首轮自动标题管线（原生 /compact、/plan 保持干净）
+  const giveBackList = [];
+  const prep = await prepareAcpTurnInput(message, {
+    cwd,
+    sessionId: run.sessionId,
+    unattended: run.unattended,
+    isSlashCmd: isCmd,
+    integ,
+    P,
+    tmpDir: acpEnv.TMPDIR,
+    env: acpEnv,
+    syncOnly: false,
+    auto: !!run.auto,
+  });
+  const { displayMsg, acpPrompt, isSlashCmd, hasIntegNote, images: acpImages, media: acpMedia, back: initBack } = prep;
+  if (!run.auto && !isSlashCmd && initBack) giveBackList.push(initBack);
+  const restoreNoteBatch = (b) => {
+    if (!b) return false;
+    let restored = false;
+    if (b.tamper?.length) { tamperRetell(b.tamper); restored = true; }
+    if (b.path) { putPathNote(run.sessionId, b.path); restored = true; }
+    if (b.uc) { ucPutNote(b.uc); restored = true; }
+    if (b.agent?.length) { putAgentNote(run.cwd, run.sessionId, b.agent.join("\n")); restored = true; }
+    return restored;
+  };
   run.giveNotesBack = () => {
     run.giveNotesBack = null;
-    if (back.tamper.length) tamperRetell(back.tamper);
-    putPathNote(run.sessionId, back.path);
-    ucPutNote(back.uc);
-    if (back.agent.length) putAgentNote(run.cwd, run.sessionId, back.agent.join("\n"));
-    if (back.tamper.length || back.path || back.uc || back.agent.length) log("这一轮没送到模型：提醒放回去，下一轮再带");
+    let restored = false;
+    for (const b of giveBackList) if (restoreNoteBatch(b)) restored = true;
+    if (restored) log("这一轮没送到模型：提醒放回去，下一轮再带");
   };
-  if (!run.auto) {
-    const cleanMsg = neutralizeMarkers(message);
-    let isSpoofed = cleanMsg !== message;
-    displayMsg = cleanMsg;
-    const cmdExp = safeMode() ? { expanded: false, text: cleanMsg } : expandCustomCommand(cleanMsg, cwd);
-    if (cmdExp.expanded) {
-      log(`⌘ 展开常用指令 /${cmdExp.name}`);
-      isSlashCmd = false;
-      integNote = integrityNote(integ);
-      if (!cmdExp.builtin) {
-        const safeExp = neutralizeMarkers(cmdExp.text);
-        if (safeExp !== cmdExp.text) isSpoofed = true;
-        acpPrompt = safeExp;
-      } else {
-        acpPrompt = cmdExp.text;
-      }
-    } else {
-      acpPrompt = cmdExp.text;
-    }
-    if (!isSlashCmd) {
-      back.path = takePathNote(run.sessionId);
-      const tamperN = run.unattended ? "" : tamperNote(back.tamper);
-      const ucN = back.uc = run.unattended ? "" : ucTakeNote();
-      const agentN = takeAgentNote(run.cwd, run.sessionId);
-      if (agentN) back.agent.push(agentN);
-      const notes = [isSpoofed ? SPOOF_NOTE : "", tamperN, ucN, integNote, back.path, agentN].filter(Boolean);
-      if (notes.length) acpPrompt = `${acpPrompt}\n\n<system-reminder>\n${notes.join("\n\n")}\n</system-reminder>`;
-    }
-  }
-  // 消息里提到的图片（@路径）在厂商启用 inlineImages 时转成 image block 交给 ACP（C-06 / W3-F4）
-  let acpImages = [];
-  if (!isSlashCmd && wantsInline(P)) {
-    acpImages = await inlineImages(acpPrompt, P, { tmpDir: acpEnv.TMPDIR, env: acpEnv }).catch(() => []);
-  }
   // 等待用户配置/项目信任/图片等异步步骤期间，用户可能已停止或收紧权限模式：启动前统一复核（对齐 Claude 分支）
   if (run.aborted || run.ended) {
     run.giveNotesBack?.();
@@ -703,19 +771,121 @@ export async function startRun(item) {
     emit(ev);
   };
   log(`▶ [ACP] ${runTag(run)} ${promptLogLine(displayMsg, isSlashCmd)}  ${run.sessionId ? `(续 ${String(run.sessionId).slice(0, 8)})` : "(新会话)"}  [model=${model || "默认"} effort=${effort || "默认"} perm=${permMode}${run.auto ? ` auto=${run.auto}` : ""}]`);
-  const acpRes = await runAcpTurn({
-    bin: cliBin,
-    cwd,
-    env: acpEnv,
-    prompt: acpPrompt,
+  const settleTurnUsage = async (resObj) => {
+    if (run._usageSettled) return;
+    run._usageSettled = true;
+    const sid = run.sessionId || resObj?.sessionId || null;
+    const normModel = normAgyModel(resObj?.model || model || "antigravity");
+
+    const linkedSubagents = [];
+    const seenSub = new Set();
+    const sidLower = sid ? String(sid).toLowerCase() : "";
+    const addSub = (cid) => {
+      if (!cid || typeof cid !== "string") return;
+      const s = cid.trim();
+      const sl = s.toLowerCase();
+      if (!s || sl === sidLower || seenSub.has(sl)) return;
+      seenSub.add(sl);
+      linkedSubagents.push(s);
+      if (sid) registerBrainParent(s, sid);
+    };
+    for (const c of resObj?.subagentConvIds || []) addSub(c);
+    for (const c of run.acpSubagentConvs || []) addSub(c);
+    if (sid) {
+      const pooled = ACP_POOL.get(sid);
+      if (pooled) {
+        for (const rec of pooled.acpAgents?.values() || []) addSub(rec?.convId);
+        for (const c of pooled.reportedAgentConvs || []) addSub(c);
+      }
+    }
+
+    const focusConvs = [sid, ...linkedSubagents].filter(Boolean);
+    const activeProviderMap = {};
+    for (const cid of focusConvs) activeProviderMap[cid] = P.id;
+
+    const hasBrain = !!(sid && hasBrainTranscript(sid));
+    const u = resObj?.usage || {};
+    const cTok = Number(u.cache_read_input_tokens) || 0;
+    const iTok = (Number(u.input_tokens) || 0) + cTok + (Number(u.cache_creation_input_tokens) || 0);
+    const oTok = Number(u.output_tokens) || 0;
+
+    const d = {};
+    if (!run.auto && usageIsPrompt(message)) d.m = 1;
+    if (resObj?.ok) d.t = 1;
+    if ((resObj?.toolCount || 0) > 0) d.tl = resObj.toolCount;
+
+    if (hasBrain) {
+      if (Object.keys(d).length) {
+        usageAdd(d, sid, normModel);
+      }
+      await scanAgyBrain({ focusConvs, activeProviderMap });
+      scheduleAgyBrainFollowup(focusConvs, { activeProviderMap });
+    } else {
+      if (iTok > 0) d.i = iTok;
+      if (oTok > 0) d.o = oTok;
+      if (cTok > 0) d.c = cTok;
+      if (Object.keys(d).length) {
+        usageAdd(d, sid, normModel);
+        if (iTok > 0 || oTok > 0 || cTok > 0) noteTokenDelta(P.id, { i: iTok, o: oTok, c: cTok });
+      }
+    }
+
+    flushUsage(true);
+    flushBill(true);
+    flushAgyUsageState(true);
+
+    if (P?.login) refreshAgyQuotaSoon();
+  };
+
+  let acpRes = null;
+  try {
+    acpRes = await runAcpTurn({
+      bin: cliBin,
+      cwd,
+      env: acpEnv,
+      providerId: P.id,
+      providerLogin: !!P.login,
+      prompt: acpPrompt,
     displayPrompt: displayMsg,
     images: acpImages,
+    media: acpMedia,
+    prepareInject: (it) => {
+      const raw = String(it?.message || "");
+      if (!raw.trim()) return null;
+      const p = prepareAcpTurnInput(raw, {
+        cwd,
+        sessionId: run.sessionId,
+        unattended: !!(run.unattended || it?.unattended),
+        isSlashCmd: null,
+        integ: null,
+        P,
+        tmpDir: acpEnv.TMPDIR,
+        env: acpEnv,
+        syncOnly: true,
+      });
+      if (p.isSlashCmd || !String(p.acpPrompt || "").trim()) {
+        restoreNoteBatch(p.back);
+        return null;
+      }
+      if (p.back) giveBackList.push(p.back);
+      return {
+        displayText: p.displayMsg,
+        promptText: p.acpPrompt,
+        isSlashCmd: p.isSlashCmd,
+        images: p.images,
+        media: p.media,
+      };
+    },
     sessionId: run.sessionId,
     model,
+    // OpenAI 兼容接口：界面显示用户配置的上游模型名，但发给 agy 的模型开关留空
+    // （agy 的 ACP 只认自带模型 ID，实际模型由本机转发层统一替换），且不采信 agy 报出的默认 Gemini 窗口。
+    agentModel: P.protocol === "openai" ? "" : model,
+    ignoreAgentWindow: P.protocol === "openai",
     effort,
     permMode,
     authType: acpAuthType(P),
-    apiKey: KEY || "",
+    apiKey: openAiIngress ? openAiIngress.key : (KEY || ""),
     mcpServers: acpMcpServers,
     addDirs: addDirsList,
     extraEnv: P.extraEnv || null,
@@ -860,21 +1030,22 @@ export async function startRun(item) {
   } else {
     run.giveNotesBack = null;
   }
-  if (run.ended) return;
-  if (acpRes.sessionId) {
+  if (!run.ended && acpRes.sessionId) {
     noteAcpInit(run, acpRes.sessionId, item);
     if (!hadAcpSid && !run.sched && !run.fileSeen && findSessionFile(run.sessionId, run.cwd)) {
       run.fileSeen = true;
       emit({ type: "session_created", sessionId: run.sessionId, runId: run.id, cwd: run.cwd });
     }
   }
+  await settleTurnUsage(acpRes);
+  if (run.ended) return;
   if (!isSlashCmd && acpRes.ok && !run.aborted) {
     settlePathNote(run.sessionId, run.paths);
   }
   if (run.sessionId) {
     try {
       await sealSessionAsync(run.sessionId, sfile(), {
-        clear: !!integNote && acpRes.ok && !run.aborted,
+        clear: !!hasIntegNote && acpRes.ok && !run.aborted,
         base: run.sealBase?.sid === run.sessionId && run.sealBase.hash ? run.sealBase : null,
       });
     } catch (e) {
@@ -882,30 +1053,16 @@ export async function startRun(item) {
     }
   }
   clearAcpTurnMarkers(run, acpRes);   // ACP 回合走到结果：清「未完成」标记与中断卡（B7）
-  const ctxWin = Number(acpRes.usage?.context_window) || Number(currentModelInfo(model, P).context_window) || 0;
-  // C5-2：把本轮 usage_update.size 学到的窗口喂给 learnWindow（纯 agy 模式唯一的学习来源）
-  if (ctxWin > 0) feedAcpWindow({ model: acpRes.model || model, contextWindow: ctxWin, provider: P });
-  const usageOut = acpRes.usage
-    ? { ...acpRes.usage, ...(ctxWin > 0 ? { context_window: ctxWin } : {}) }
-    : undefined;
-  // 记入用量统计与厂商账本（供用量页、顶栏速览卡与额度明细显示）
-  {
-    const u = acpRes.usage || {};
-    const cTok = Number(u.cache_read_input_tokens) || 0;
-    const iTok = (Number(u.input_tokens) || 0) + cTok + (Number(u.cache_creation_input_tokens) || 0);
-    const oTok = Number(u.output_tokens) || 0;
-    const d = {};
-    if (!run.auto && usageIsPrompt(message)) d.m = 1;
-    if (acpRes.ok) d.t = 1;
-    if (acpRes.toolCount > 0) d.tl = acpRes.toolCount;
-    if (iTok > 0) d.i = iTok;
-    if (oTok > 0) d.o = oTok;
-    if (cTok > 0) d.c = cTok;
-    if (Object.keys(d).length) {
-      usageAdd(d, run.sessionId, acpRes.model || model || "antigravity");
-      if (iTok > 0 || oTok > 0 || cTok > 0) noteTokenDelta(P.id, { i: iTok, o: oTok, c: cTok });
-    }
-    if (P.login) refreshAgyQuotaSoon();
+  const cfgWin = Number(currentModelInfo(model, P).context_window) || 0;
+  const ctxWin = P.protocol === "openai"
+    ? cfgWin
+    : (Number(acpRes.usage?.context_window) || cfgWin || 0);
+  // C5-2：把本轮 usage_update.size 学到的窗口喂给 learnWindow（纯 agy 模式唯一的学习来源；OpenAI 兼容接口跳过，避免把 agy 默认 Gemini 1M 窗口记到上游模型头上）
+  if (ctxWin > 0 && P.protocol !== "openai") feedAcpWindow({ model: acpRes.model || model, contextWindow: ctxWin, provider: P });
+  let usageOut = acpRes.usage ? { ...acpRes.usage } : undefined;
+  if (usageOut) {
+    if (ctxWin > 0) usageOut.context_window = ctxWin;
+    else if (P.protocol === "openai") delete usageOut.context_window;
   }
   // C-01 + W3-F4：首轮正常答完后在后台自动起标题（含展开后的自定义常用指令）
   if (!isSlashCmd && !run.auto && !run.sched && acpRes.ok && !run.aborted && run.sessionId) {
@@ -925,6 +1082,9 @@ export async function startRun(item) {
   if (acpRes.ok && !run.aborted && !run.sched && !run.unattended && run.sessionId) {
     if (isCompactMsg || run.auto === "autocompact" || run.auto === "idle") {
       noteAcpAutoCompact(run.sessionId, { at: Date.now(), post: usedCtx });
+    } else if (acpRes.sawCompacted) {
+      noteAcpAutoCompact(run.sessionId, { at: Date.now(), post: usedCtx });
+      if (usedCtx > 0) idleArm(run.sessionId, { mainCtx: usedCtx, cache1h: true });
     } else if (!run.auto || run.auto === "bg") {
       // /plan、/boost、/grill-me 与自定义斜杠指令同样会消耗大量上下文，跑完超线后应照常触发自动压缩
       const acLine = acpAutoCompactLine(ctxWin, P);   // C9-2：未设线时按 ACP 默认线（窗口八成），不是没有线
@@ -954,6 +1114,9 @@ export async function startRun(item) {
     }
   }
   return endRes;
+  } finally {
+    await settleTurnUsage(acpRes);
+  }
 }
 
 // ── 路由：/api/perm/answer /api/perm/mode /api/task/stop /api/abort ──

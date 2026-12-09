@@ -12,6 +12,7 @@ import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { toFront } from "./devside.mjs";
 import { publish } from "./bus.mjs";
 import { writeAtomic } from "./statefile.mjs";
+import { ACP_POOL, evictAcpSessionForLogout } from "./acp-pool.mjs";
 
 // ── Google Antigravity 账户登录（OAuth 全程由官方 agy CLI 完成；网关只转递地址与授权码，不碰凭据）──
 //
@@ -185,6 +186,7 @@ const TIER_FILE = path.join(CFG.home, ".cache", "hachimia-tier.json");
 const QUOTA_FILE = path.join(CFG.home, ".cache", "hachimia-quota.json");
 const AUTH_FILE = path.join(CFG.home, ".cache", "hachimia-auth.json");
 const AGY_QUOTA_TTL_MS = 60e3;
+export const AGY_QUOTA_ACTIVE_THROTTLE_MS = 150e3;
 let AGY_QUOTA_BOOT_T = null;
 let AUTH_BG_T = null;
 
@@ -219,6 +221,7 @@ let AGY_QUOTA = (() => {
 })();
 let AGY_QUOTA_INFLIGHT = null;
 let AGY_QUOTA_DEBOUNCE = null;
+let AGY_QUOTA_LAST_TRIGGER_AT = 0;
 
 /** 从 agy `--output-format json -p ...` 输出里提取最后一条 JSON 对象（忽略前导日志行） */
 function extractAgyJson(raw) {
@@ -311,37 +314,80 @@ function execAgyJsonCmd(bin, slashCmd, timeoutMs = 15000) {
     });
   });
 }
+function execAgyUsageJson(bin, timeoutMs = 15000) {
+  return new Promise((resolve) => {
+    execFile(bin, ["usage", "--json"], { cwd: CFG.home, env: authEnv(), encoding: "utf8", timeout: timeoutMs, maxBuffer: 2 << 20 }, (err, stdout, stderr) => {
+      resolve({ status: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout: String(stdout || ""), stderr: String(stderr || "") });
+    });
+  });
+}
 let AGY_QUOTA_INELIGIBLE_LOGGED = false;
-/** 通过官方 `agy --output-format json -p "/usage"`（及 `/credits`）零消耗查询订阅 5h / 周额度 */
+function markAgyQuotaStale(reason = "error") {
+  if (!AGY_QUOTA) return null;
+  const wasStale = !!AGY_QUOTA.stale;
+  const prevReason = AGY_QUOTA.staleReason || "";
+  AGY_QUOTA = { ...AGY_QUOTA, stale: true, staleReason: reason };
+  if (!wasStale || prevReason !== reason) {
+    publish({ type: "quota" });
+  }
+  return AGY_QUOTA;
+}
+function hasActiveLoginRun() {
+  for (const r of RUNS.values()) {
+    if (!r?.ended && isLoginMode(providerById(r.provider) || undefined)) return true;
+  }
+  for (const e of ACP_POOL.values()) {
+    if (!e) continue;
+    const isLoginEntry = e.providerLogin || (e.providerId && isLoginMode(providerById(e.providerId) || undefined));
+    if (!isLoginEntry) continue;
+    if (e.busy || e.idleBurstActive || e.idleRun || e.bgTasks?.size > 0) return true;
+    for (const rec of e.acpAgents?.values() || []) {
+      if (rec && rec.status === "running") return true;
+    }
+  }
+  return false;
+}
+/** 通过官方 `agy usage --json`（旧版回落 `-p "/usage"`）及 `/credits` 零消耗查询订阅 5h / 周额度 */
 export async function fetchAgyQuota(force = false) {
   if (!force && AGY_QUOTA && Date.now() - AGY_QUOTA.at < AGY_QUOTA_TTL_MS) return AGY_QUOTA;
   if (AGY_QUOTA_INFLIGHT) return AGY_QUOTA_INFLIGHT;
   const bin = agyBin();
-  if (!bin || !fs.existsSync(bin)) return AGY_QUOTA;
-  if (await claudeBlocked()) return AGY_QUOTA;
+  if (!bin || !fs.existsSync(bin)) return markAgyQuotaStale("error");
 
+  AGY_QUOTA_LAST_TRIGGER_AT = Math.max(AGY_QUOTA_LAST_TRIGGER_AT, Date.now());
   const task = (async () => {
-    const [uRes, cRes] = await Promise.all([
-      execAgyJsonCmd(bin, "/usage", 15000),
-      execAgyJsonCmd(bin, "/credits", 12000),
-    ]);
-    const parsed = parseAgyQuotaJson(uRes.stdout, cRes.status === 0 ? cRes.stdout : null);
-    if (!parsed) {
-      const combined = `${uRes.stderr}\n${uRes.stdout}`;
-      if (!AGY_QUOTA_INELIGIBLE_LOGGED && /Eligibility check failed|not currently available in your location|Account ineligible/i.test(combined)) {
-        AGY_QUOTA_INELIGIBLE_LOGGED = true;
-        log("[quota] agy -p /usage 受当前网络地区资格限制无法查询订阅额度（主 ACP 对话不受影响）");
-      }
-      return AGY_QUOTA;
-    }
-    AGY_QUOTA_INELIGIBLE_LOGGED = false;
-    AGY_QUOTA = parsed;
     try {
-      fs.mkdirSync(path.dirname(QUOTA_FILE), { recursive: true });
-      writeAtomic(QUOTA_FILE, JSON.stringify(AGY_QUOTA), { mode: 0o600 });
-    } catch {}
-    publish({ type: "quota" });
-    return AGY_QUOTA;
+      if (await claudeBlocked()) return markAgyQuotaStale("blocked");
+      let [uRes, cRes] = await Promise.all([
+        execAgyUsageJson(bin, 15000),
+        execAgyJsonCmd(bin, "/credits", 12000),
+      ]);
+      const needFallback = (uRes.status === 0 && !uRes.stdout.trim())
+        || (uRes.status !== 0 && !parseAgyQuotaJson(uRes.stdout, null) && /unknown\s+(?:command|subcommand|flag)|flag provided but not defined|unrecognized/i.test(`${uRes.stderr}\n${uRes.stdout}`));
+      if (needFallback) {
+        uRes = await execAgyJsonCmd(bin, "/usage", 15000);
+      }
+      const parsed = parseAgyQuotaJson(uRes.stdout, cRes.status === 0 ? cRes.stdout : null);
+      if (!parsed) {
+        const combined = `${uRes.stderr}\n${uRes.stdout}`;
+        const isElig = /Eligibility check failed|not currently available in your location|Account ineligible/i.test(combined);
+        if (isElig && !AGY_QUOTA_INELIGIBLE_LOGGED) {
+          AGY_QUOTA_INELIGIBLE_LOGGED = true;
+          log("[quota] agy usage 受当前网络地区资格限制无法查询订阅额度（主 ACP 对话不受影响）");
+        }
+        return markAgyQuotaStale(isElig ? "eligibility" : "error");
+      }
+      AGY_QUOTA_INELIGIBLE_LOGGED = false;
+      AGY_QUOTA = parsed;
+      try {
+        fs.mkdirSync(path.dirname(QUOTA_FILE), { recursive: true });
+        writeAtomic(QUOTA_FILE, JSON.stringify(AGY_QUOTA), { mode: 0o600 });
+      } catch { /* 额度缓存写入失败可忽略 */ }
+      publish({ type: "quota" });
+      return AGY_QUOTA;
+    } catch {
+      return markAgyQuotaStale("error");
+    }
   })().finally(() => {
     if (AGY_QUOTA_INFLIGHT === task) AGY_QUOTA_INFLIGHT = null;
   });
@@ -352,13 +398,29 @@ export async function fetchAgyQuota(force = false) {
 
 /** 每轮 ACP 对话结束后异步防抖刷新官方额度（不阻塞回合收尾） */
 export function refreshAgyQuotaSoon() {
+  AGY_QUOTA_LAST_TRIGGER_AT = Date.now();
   if (AGY_QUOTA_DEBOUNCE) clearTimeout(AGY_QUOTA_DEBOUNCE);
   AGY_QUOTA_DEBOUNCE = setTimeout(() => {
     AGY_QUOTA_DEBOUNCE = null;
+    AGY_QUOTA_LAST_TRIGGER_AT = Date.now();
     fetchAgyQuota(true).catch(() => {});
   }, 1500);
   AGY_QUOTA_DEBOUNCE.unref?.();
 }
+
+/** 活跃任务 / 子代理长跑期间的 150s 节流刷新钩子（由 agy-usage.mjs 20s 巡检调用） */
+export function refreshAgyQuotaIfDue(now = Date.now()) {
+  if (!(PROVIDER?.login || hasActiveLoginRun())) return false;
+  if (AGY_QUOTA_INFLIGHT) return false;
+  if (now - AGY_QUOTA_LAST_TRIGGER_AT < AGY_QUOTA_ACTIVE_THROTTLE_MS) return false;
+  AGY_QUOTA_LAST_TRIGGER_AT = now;
+  fetchAgyQuota(true).catch(() => {});
+  return true;
+}
+
+queueMicrotask(() => {
+  import("./agy-usage.mjs").then((m) => m?.setQuotaRefreshHook?.(refreshAgyQuotaIfDue)).catch(() => {});
+});
 
 // 上一次经网关登录用的方式（personal / enterprise），落盘保存、退出登录时清除。
 // authStatus 不再一律报 oauth-personal：企业登录后报 oauth-business（A12）。
@@ -417,7 +479,7 @@ export async function authStatus(force) {
   // 只适合 OAuth 探针；生效厂商是 API Key 模式、且它自己配了 key（apiKey / apiKeyEnv）
   // 时，用该厂商的 agyEnv 探。只认厂商自己的 key 来源，不拿别的厂商回落的 key 来探。
   const keyProv = PROVIDER;
-  const isKeyMode = !!(keyProv && !keyProv.login && (keyProv.authType === "gemini-api-key" || keyProv.authStyle === "gemini-api-key"));
+  const isKeyMode = !!(keyProv && !keyProv.login && keyProv.protocol !== "openai" && (keyProv.authType === "gemini-api-key" || keyProv.authStyle === "gemini-api-key"));
   const apiKey = isKeyMode && (keyProv.apiKey || keyProv.apiKeyEnv) ? (keyOf(keyProv) || null) : null;
 
   // 冷启动 SWR：非强刷、内存尚无缓存且本地存在 OAuth 凭据文件时，秒回上次落盘结果或凭据推断，
@@ -486,6 +548,27 @@ export async function authStatus(force) {
   })().finally(() => { if (AUTH_INFLIGHT === run) AUTH_INFLIGHT = null; });
   AUTH_INFLIGHT = run;
   return run;
+}
+
+async function logoutAcpSessions() {
+  const evicted = [];
+  for (const [sid, entry] of [...ACP_POOL.entries()]) {
+    if (!entry) continue;
+    if (!entry.authType || entry.authType === "oauth-personal" || entry.authType === "oauth-business") {
+      const resEvict = evictAcpSessionForLogout(sid);
+      if (resEvict) evicted.push(resEvict);
+    }
+  }
+  await Promise.all(evicted.map(async ({ entry, finalize }) => {
+    if (entry.canLogout && entry.client && !entry.client.closed) {
+      await Promise.resolve()
+        .then(() => entry.client.request("logout", {}, 1000))
+        .catch(() => { /* 登出 RPC 失败或超时，继续销毁常驻进程 */ })
+        .finally(() => finalize());
+    } else {
+      finalize();
+    }
+  }));
 }
 
 // ── 路由：/api/login/start /api/login/status /api/login/code /api/login/cancel /api/login/logout ──
@@ -581,8 +664,8 @@ export async function routeLogin(req, res, u, p) {
     if ([...RUNS.values()].some((r) => !r.ended && isLoginMode(providerById(r.provider) || undefined))) {
       return sendJson(res, 409, { error: "busy", message: tz("这一轮还在生成，等它跑完再退出登录。") });
     }
-    // agy 没有 auth logout 子命令：直接删本地凭据文件（与 hasAgySessionFiles 同一口径，
-    // 三个目录递归删凭据特征文件，MIG-14），然后重探一次验证是不是真的退出了
+    await logoutAcpSessions();
+    // 删本地凭据文件（与 hasAgySessionFiles 同一口径，三个目录递归删凭据特征文件，MIG-14），然后重探一次验证是不是真的退出了
     let deleted = 0;
     for (const fp of listAgyCredentialFiles()) {
       try {

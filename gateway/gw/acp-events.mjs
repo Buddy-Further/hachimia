@@ -151,7 +151,7 @@ export function mapUiModeToAcp(permMode, availableModes) {
 
 
 /** 解析 ACP 用量对象（兼容 usage_update 单步快照与 session/prompt 整轮累计 usage） */
-export function extractAcpUsage(u, prev = null, { isTurnTotal = false } = {}) {
+export function extractAcpUsage(u, prev = null, { isTurnTotal = false, ignoreWindow = false } = {}) {
   if (!u || typeof u !== "object") return prev;
   const inp = Number(u.inputTokens ?? u.promptTokens ?? u.input_tokens ?? 0) || 0;
   const cached = Number(u.cachedReadTokens ?? u.cacheReadTokens ?? u.cache_read_input_tokens ?? 0) || 0;
@@ -159,8 +159,8 @@ export function extractAcpUsage(u, prev = null, { isTurnTotal = false } = {}) {
   const total = Number(u.totalTokens ?? u.total_tokens ?? 0) || 0;
   const hasUsed = u.used !== undefined || u.contextTokens !== undefined || u.context_tokens !== undefined;
   const used = hasUsed ? (Number(u.used ?? u.contextTokens ?? u.context_tokens ?? 0) || 0) : -1;
-  const win = Number(u.size ?? u.contextWindow ?? u.context_window ?? 0) || 0;
-  const prevWin = Number(prev?.context_window || 0) || 0;
+  const win = ignoreWindow ? 0 : (Number(u.size ?? u.contextWindow ?? u.context_window ?? 0) || 0);
+  const prevWin = ignoreWindow ? 0 : (Number(prev?.context_window || 0) || 0);
   const nextWin = win > 0 ? win : prevWin;
 
   // promptRes.usage 是整轮所有工具调用的累加和，绝不能覆盖 usage_update 报出的单步真实上下文占用
@@ -245,7 +245,10 @@ export function resolveAcpToolName(upd, input) {
     : (typeof inp.TargetFile === "string" && inp.TargetFile.trim() ? inp.TargetFile.trim()
       : (typeof inp.file_path === "string" && inp.file_path.trim() ? inp.file_path.trim() : ""));
   if (fileTarget) {
+    if ((Array.isArray(inp.ReplacementChunks) && inp.ReplacementChunks.length) || (Array.isArray(inp.edits) && inp.edits.length)) return "multi_replace_file_content";
+    if (Array.isArray(inp.Edits) && inp.Edits.length) return "edit_file";
     if (Array.isArray(inp.ReplacementChunks) || Array.isArray(inp.edits)) return "multi_replace_file_content";
+    if (Array.isArray(inp.Edits)) return "edit_file";
     if (inp.Target !== undefined || inp.Replacement !== undefined || inp.TargetContent !== undefined || inp.ReplacementContent !== undefined || inp.old_string !== undefined || inp.new_string !== undefined) return "edit_file";
     if (inp.Content !== undefined || inp.CodeContent !== undefined || inp.content !== undefined || inp.Overwrite !== undefined) return "write_file";
     const lk = kind.toLowerCase();
@@ -261,6 +264,7 @@ export function resolveAcpToolName(upd, input) {
   }
   if (typeof inp.CommandLine === "string") return "run_command";
   if (typeof inp.command === "string") return "Bash";
+  if (Array.isArray(inp.Edits)) return "edit_file";
   if (kind) {
     const k = kind.toLowerCase();
     if (k === "execute") return "run_command";
@@ -269,6 +273,90 @@ export function resolveAcpToolName(upd, input) {
     return kind;
   }
   return title || "Tool";
+}
+
+export function ensureTurnSegments(state) {
+  if (!state) return [];
+  if (!Array.isArray(state.segments)) state.segments = [];
+  return state.segments;
+}
+
+function pushThinkingSegment(state, text) {
+  if (!state || !text) return;
+  const segs = ensureTurnSegments(state);
+  const last = segs[segs.length - 1];
+  if (last && last.type === "thinking") last.thinking += text;
+  else segs.push({ type: "thinking", thinking: text });
+}
+
+function pushTextSegment(state, text) {
+  if (!state || !text) return;
+  const segs = ensureTurnSegments(state);
+  const last = segs[segs.length - 1];
+  if (last && last.type === "text") last.text += text;
+  else segs.push({ type: "text", text });
+}
+
+function findToolSegment(state, id) {
+  if (!state || !Array.isArray(state.segments)) return null;
+  for (let i = state.segments.length - 1; i >= 0; i--) {
+    const s = state.segments[i];
+    if (s && s.type === "tool_use" && s.id === id) return s;
+  }
+  for (let i = state.segments.length - 1; i >= 0; i--) {
+    const s = state.segments[i];
+    if (s && s.type === "tool_use" && !s.result) return s;
+  }
+  return null;
+}
+
+function pushToolSegment(state, rec) {
+  if (!state || !rec) return;
+  const segs = ensureTurnSegments(state);
+  segs.push({
+    type: "tool_use",
+    id: rec.id,
+    name: rec.name,
+    input: rec.input && typeof rec.input === "object" ? { ...rec.input } : {},
+    status: rec.status || "pending",
+    result: null,
+    _startedAt: rec.startedAt || Date.now(),
+  });
+}
+
+function patchToolSegmentMeta(state, rec) {
+  if (!state || !rec) return;
+  const seg = findToolSegment(state, rec.id);
+  if (!seg) return;
+  seg.name = rec.name;
+  seg.input = rec.input && typeof rec.input === "object" ? { ...rec.input } : {};
+  if (rec.status) seg.status = rec.status;
+}
+
+function patchToolSegmentResult(state, tool) {
+  if (!state || !tool) return;
+  const seg = findToolSegment(state, tool.id);
+  if (!seg) return;
+  const isCancelled = !!tool.cancelled;
+  const isErr = !isCancelled && !!tool.isError;
+  seg.status = isCancelled ? "cancelled" : isErr ? "error" : "done";
+  if (seg._startedAt) seg._elapsedMs = Math.max(0, Date.now() - seg._startedAt);
+  seg.result = {
+    text: String(tool.output || "").slice(0, TOOL_OUT_MAX),
+    is_error: isErr,
+    ...(isCancelled ? { cancelled: true } : {}),
+  };
+}
+
+export function appendAgMarkSegment(state, ev) {
+  if (!state || !state.promptSent || !ev || ev.type !== "ag" || ev.k !== "done") return;
+  if (ev.by && ev.by !== "main") return;
+  const name = String(ev.name || ev.id || "agent");
+  const status = (ev.status === "failed" || ev.status === "error") ? "error" : (ev.status === "stopped" ? "stopped" : "done");
+  const label = status === "error" ? "失败" : status === "stopped" ? "已停止" : "完成";
+  const text = String(ev.text || `← ${name} ${label}`);
+  const segs = ensureTurnSegments(state);
+  segs.push({ type: "ag_mark", name, status, text });
 }
 
 /** 识别 agy 原生子代理 / 后台任务工具调用并同步发射 `ag` 联络卡与后台任务事件 */
@@ -298,6 +386,7 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
         logPath: null,
         kind: bgType,
         name: label,
+        by: "main",
         prompt: String(inp.Prompt || inp.Description || ""),
         status: "running",
         startedAt: nowAt,
@@ -359,19 +448,25 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
       if (tool.cancelled) {
         if (rec) rec.status = "stopped";
         const rf = bookDone(tool.id, "stopped", "已中断", "");
-        emit({ type: "ag", k: "done", id: tool.id, status: "stopped", why: "已中断", ...(rf ? { file: rf } : {}), at: Date.now() });
+        const agEv = { type: "ag", k: "done", id: tool.id, name: rec?.name || "agent", by: rec?.by || "main", status: "stopped", why: "已中断", ...(rf ? { file: rf } : {}), at: Date.now() };
+        appendAgMarkSegment(state, agEv);
+        emit(agEv);
         state.onBgRemove?.(tool.id, "stopped", rec?.convId ? [rec.convId] : null);
       } else if (tool.isError) {
         if (rec) rec.status = "failed";
         const why = firstLineOf(out);
         const rf = bookDone(tool.id, "failed", why, out);
-        emit({ type: "ag", k: "done", id: tool.id, status: "failed", why, ...(rf ? { file: rf } : {}), at: Date.now() });
+        const agEv = { type: "ag", k: "done", id: tool.id, name: rec?.name || "agent", by: rec?.by || "main", status: "failed", why, ...(rf ? { file: rf } : {}), at: Date.now() };
+        appendAgMarkSegment(state, agEv);
+        emit(agEv);
         state.onBgRemove?.(tool.id, "failed", rec?.convId ? [rec.convId] : null);
       } else if (!isBgLaunch) {
         if (rec) rec.status = "done";
         const why = firstLineOf(out);
         const rf = bookDone(tool.id, "done", why, out);
-        emit({ type: "ag", k: "done", id: tool.id, status: "done", why, ...(rf ? { file: rf } : {}), at: Date.now() });
+        const agEv = { type: "ag", k: "done", id: tool.id, name: rec?.name || "agent", by: rec?.by || "main", status: "done", why, ...(rf ? { file: rf } : {}), at: Date.now() };
+        appendAgMarkSegment(state, agEv);
+        emit(agEv);
         state.onBgRemove?.(tool.id, "completed", rec?.convId ? [rec.convId] : null);
       } else {
         tool.isBgLaunch = true;
@@ -470,7 +565,9 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
           rec.status = "stopped";
           dropReported(rec.convId);
           const rf = bookDone(rec.id, "stopped", "已终止", "");
-          emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已终止", ...(rf ? { file: rf } : {}), at: Date.now() });
+          const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "agent", by: rec.by || "main", status: "stopped", why: "已终止", ...(rf ? { file: rf } : {}), at: Date.now() };
+          appendAgMarkSegment(state, agEv);
+          emit(agEv);
           state.onBgRemove?.(rec.id, "stopped", rec.convId ? [rec.convId] : null);
         }
       }
@@ -484,7 +581,9 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
           rec.status = "stopped";
           dropReported(rec.convId || scid);
           const rf = bookDone(rec.id, "stopped", "已终止", "");
-          emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已终止", ...(rf ? { file: rf } : {}), at: Date.now() });
+          const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "agent", by: rec.by || "main", status: "stopped", why: "已终止", ...(rf ? { file: rf } : {}), at: Date.now() };
+          appendAgMarkSegment(state, agEv);
+          emit(agEv);
         }
         state.onBgRemove?.(aid, "stopped", [rec?.convId, scid].filter(Boolean));
       }
@@ -547,7 +646,9 @@ function trackAcpToolSideEffects(phase, tool, state, emit) {
             dropReported(rec.convId);
             const why = status === "stopped" ? "已停止" : status === "failed" ? "执行失败" : "已完成";
             const rf = bookDone(rec.id, status, why, "");
-            emit({ type: "ag", k: "done", id: rec.id, status, why, ...(rf ? { file: rf } : {}), at: Date.now() });
+            const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "agent", by: rec.by || "main", status, why, ...(rf ? { file: rf } : {}), at: Date.now() };
+            appendAgMarkSegment(state, agEv);
+            emit(agEv);
             state.onBgRemove?.(rec.id, status === "done" ? "completed" : status, rec.convId ? [rec.convId] : null);
           }
         }
@@ -724,9 +825,12 @@ export function emitToolResult(tool, emit, state = null) {
       if (state.cwd && state.sessionId) {
         try { rf = acpAgentDone(state.cwd, state.sessionId, { id: rec.id, dir: state.acpAgentDirs?.get(rec.id) || null, name: rec.name || "agent", status: "stopped", why: "已中断", report: "" }); } catch {}
       }
-      emit({ type: "ag", k: "done", id: rec.id, status: "stopped", why: "已中断", ...(rf ? { file: rf } : {}), at: Date.now() });
+      const agEv = { type: "ag", k: "done", id: rec.id, name: rec.name || "agent", by: rec.by || "main", status: "stopped", why: "已中断", ...(rf ? { file: rf } : {}), at: Date.now() };
+      appendAgMarkSegment(state, agEv);
+      emit(agEv);
     }
   }
+  patchToolSegmentResult(state, tool);
   emit({
     type: "tool_result",
     id: tool.id,
@@ -799,6 +903,7 @@ export function translateAcpUpdate(params, state, emit) {
       if (updMsgId) chunkTextById.set(updMsgId, (chunkTextById.get(updMsgId) || "") + text);
       state.text += text;
       state.segText = (state.segText || "") + text;
+      pushTextSegment(state, text);
       state.lastOutputAt = Date.now();
       emit({ type: "text_delta", text });
     }
@@ -817,7 +922,7 @@ export function translateAcpUpdate(params, state, emit) {
       if (chunkAcc === text) { fullTextIds.add(updMsgId); return; } // chunk 已把整条送完了
       if (chunkAcc && text.startsWith(chunkAcc)) { // 整条比已收 chunk 多：只补没收到的差额
         const rest = text.slice(chunkAcc.length);
-        if (rest) { state.text += rest; state.segText = (state.segText || "") + rest; state.lastOutputAt = Date.now(); emit({ type: "text_delta", text: rest }); }
+        if (rest) { state.text += rest; state.segText = (state.segText || "") + rest; pushTextSegment(state, rest); state.lastOutputAt = Date.now(); emit({ type: "text_delta", text: rest }); }
         fullTextIds.add(updMsgId);
         return;
       }
@@ -828,14 +933,16 @@ export function translateAcpUpdate(params, state, emit) {
         if (seg && (seg === text || seg.endsWith(text))) return;
         state.text += text;
         state.segText = seg + text;
+        pushTextSegment(state, text);
         state.lastOutputAt = Date.now();
         emit({ type: "text_delta", text });
         return;
       }
     }
-    if (!state.text) {
-      state.text = text;
+    if (!state.segText) {
+      state.text += text;
       state.segText = text;
+      pushTextSegment(state, text);
       state.lastOutputAt = Date.now();
       emit({ type: "text_delta", text });
     }
@@ -849,6 +956,7 @@ export function translateAcpUpdate(params, state, emit) {
       if (updMsgId) chunkThinkingById.set(updMsgId, (chunkThinkingById.get(updMsgId) || "") + text);
       state.thinking += text;
       state.segThinking = (state.segThinking || "") + text;
+      pushThinkingSegment(state, text);
       state.lastOutputAt = Date.now();
       emit({ type: "thinking_delta", text });
     }
@@ -863,7 +971,7 @@ export function translateAcpUpdate(params, state, emit) {
       if (chunkAcc === text) { fullThinkingIds.add(updMsgId); return; }
       if (chunkAcc && text.startsWith(chunkAcc)) {
         const rest = text.slice(chunkAcc.length);
-        if (rest) { state.thinking += rest; state.segThinking = (state.segThinking || "") + rest; state.lastOutputAt = Date.now(); emit({ type: "thinking_delta", text: rest }); }
+        if (rest) { state.thinking += rest; state.segThinking = (state.segThinking || "") + rest; pushThinkingSegment(state, rest); state.lastOutputAt = Date.now(); emit({ type: "thinking_delta", text: rest }); }
         fullThinkingIds.add(updMsgId);
         return;
       }
@@ -874,14 +982,16 @@ export function translateAcpUpdate(params, state, emit) {
         if (seg && (seg === text || seg.endsWith(text))) return;
         state.thinking += text;
         state.segThinking = seg + text;
+        pushThinkingSegment(state, text);
         state.lastOutputAt = Date.now();
         emit({ type: "thinking_delta", text });
         return;
       }
     }
-    if (!state.thinking) {
-      state.thinking = text;
+    if (!state.segThinking) {
+      state.thinking += text;
       state.segThinking = text;
+      pushThinkingSegment(state, text);
       state.lastOutputAt = Date.now();
       emit({ type: "thinking_delta", text });
     }
@@ -910,6 +1020,7 @@ export function translateAcpUpdate(params, state, emit) {
       }, existing.input);
       if (nextName && existing.name !== nextName) { existing.name = nextName; changed = true; }
       if (upd.status && existing.status !== upd.status) { existing.status = upd.status; changed = true; }
+      if (changed) patchToolSegmentMeta(state, existing);
       if (!existing.done) ensureAcpToolStarted(existing, state, emit);
       if (changed && !existing.done) {
         emit({ type: "tool_update", id, name: existing.name, input: existing.input, status: existing.status });
@@ -921,6 +1032,7 @@ export function translateAcpUpdate(params, state, emit) {
     const name = resolveAcpToolName(upd, input);
     const rec = { id, name, rawTitle: upd.title ? String(upd.title) : "", rawName: upd.name ? String(upd.name) : "", kind: upd.kind ? String(upd.kind) : "", input, status: upd.status || "pending", output: "", isError: false, cancelled: false, done: false, sideEffectStarted: false, startedAt: Date.now() };
     state.tools.set(id, rec);
+    pushToolSegment(state, rec);
     emit({ type: "tool_use", id, name, ...(rec.rawName ? { rawName: rec.rawName } : {}), ...(rec.kind ? { kind: rec.kind } : {}), input });
     ensureAcpToolStarted(rec, state, emit);
     // 部分实现会在 tool_call 上直接带终态
@@ -951,6 +1063,7 @@ export function translateAcpUpdate(params, state, emit) {
       const name = resolveAcpToolName(upd, input);
       prev = { id, name, rawTitle: upd.title ? String(upd.title) : "", rawName: upd.name ? String(upd.name) : "", kind: upd.kind ? String(upd.kind) : "", input, status: upd.status || "in_progress", output: "", isError: false, cancelled: false, done: false, sideEffectStarted: false, startedAt: Date.now() };
       state.tools.set(id, prev);
+      pushToolSegment(state, prev);
       emit({ type: "tool_use", id, name, ...(prev.rawName ? { rawName: prev.rawName } : {}), ...(prev.kind ? { kind: prev.kind } : {}), input });
       ensureAcpToolStarted(prev, state, emit);
     } else {
@@ -974,6 +1087,7 @@ export function translateAcpUpdate(params, state, emit) {
       }
     }
     if (upd.status && upd.status !== prev.status) { prev.status = upd.status; changed = true; }
+    if (changed) patchToolSegmentMeta(state, prev);
     const out = acpTextOf(upd.content ?? upd.rawOutput ?? upd.output);
     if (out) {
       const merged = mergeToolOutput(prev.output, out);
@@ -1018,7 +1132,7 @@ export function translateAcpUpdate(params, state, emit) {
   }
 
   if (kind === "usage" || kind === "usage_update" || upd.usage) {
-    const nextUsage = extractAcpUsage(upd.usage || upd, state.usage, { isTurnTotal: false });
+    const nextUsage = extractAcpUsage(upd.usage || upd, state.usage, { isTurnTotal: false, ignoreWindow: !!state.ignoreAgentWindow });
     if (nextUsage && (nextUsage.context_tokens > 0 || nextUsage.output_tokens > 0 || nextUsage.context_window > 0)) {
       state.usage = nextUsage;
       // /compact 轮次里 agy 发的 usage_update 往往是「生成压缩摘要那次 LLM 调用」的输入+缓存+输出总量（反而略高于压缩前）；
@@ -1178,15 +1292,20 @@ export function acpToGuardInput(toolTitle, tcInput, { toolRaw = "", toolKind = "
     return { tool: "Bash", input: { command: inp.CommandLine ?? inp.command ?? inp.cmd ?? "" } };
   }
   // 优先按真实载荷结构判定写/改工具，避免展示用 toolTitle 丢弃 ReplacementChunks/edits 或把长标题写入降级为 Read
-  if (Array.isArray(inp.edits) || Array.isArray(inp.ReplacementChunks) || n === "multi_replace_file_content" || n === "multiedit") {
-    const edits = Array.isArray(inp.edits)
+  if (Array.isArray(inp.edits) || Array.isArray(inp.Edits) || Array.isArray(inp.ReplacementChunks) || n === "multi_replace_file_content" || n === "multiedit") {
+    const edits = Array.isArray(inp.edits) && inp.edits.length
       ? inp.edits
-      : (Array.isArray(inp.ReplacementChunks)
-        ? inp.ReplacementChunks.map((c) => ({
-            old_string: c?.TargetContent ?? c?.Target ?? "",
-            new_string: c?.ReplacementContent ?? c?.Replacement ?? "",
+      : (Array.isArray(inp.Edits) && inp.Edits.length
+        ? inp.Edits.map((c) => ({
+            old_string: c?.Target ?? c?.TargetContent ?? c?.old_string ?? "",
+            new_string: c?.Replacement ?? c?.ReplacementContent ?? c?.new_string ?? "",
           }))
-        : []);
+        : (Array.isArray(inp.ReplacementChunks) && inp.ReplacementChunks.length
+          ? inp.ReplacementChunks.map((c) => ({
+              old_string: c?.TargetContent ?? c?.Target ?? "",
+              new_string: c?.ReplacementContent ?? c?.Replacement ?? "",
+            }))
+          : []));
     return { tool: "MultiEdit", input: { file_path: filePath, edits } };
   }
   if (n === "notebookedit") {

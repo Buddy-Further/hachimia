@@ -8,6 +8,7 @@ import { publish } from "./bus.mjs";
 import { acpAgentDone } from "./agents.mjs";
 import { UUID_EXACT_RE, UUID_IN_STR_RE, fileUriToLocalPath, firstLineOf } from "./acp-proc.mjs";
 import { removeBgTaskAndDependents } from "./acp-pool.mjs";
+import { registerBrainParent } from "./agy-usage.mjs";
 
 /** 自适应轻量读取 transcript.jsonl 尾部（先 64KB，若大帧被截断自动扩读至 256KB），绝不全量读超大文件 */
 function readTranscriptTail(logPath, { initialBytes = 64 * 1024, maxBytes = 256 * 1024 } = {}) {
@@ -223,9 +224,15 @@ export function reconcileFinishedSubagents({
   quietMs = 3000,
 }) {
   if (!agents || !agents.size) return false;
+  if (sessionId && reportedConvs) {
+    for (const c of reportedConvs) {
+      if (c) registerBrainParent(c, sessionId);
+    }
+  }
   let settledAny = false;
   let bgChanged = false;
   for (const rec of agents.values()) {
+    if (sessionId && rec?.convId) registerBrainParent(rec.convId, sessionId);
     if (!rec || rec.status !== "running") continue;
     const convLower = rec.convId ? String(rec.convId).toLowerCase() : "";
     const hasReported = !!(convLower && reportedConvs && (reportedConvs.has(convLower) || [...reportedConvs].some((x) => String(x).toLowerCase() === convLower)));
@@ -282,6 +289,8 @@ export function reconcileFinishedSubagents({
       sessionId,
       k: "done",
       id: rec.id,
+      name: rec.name || "agent",
+      by: rec.by || "main",
       status: "done",
       why,
       ...(reportFile ? { file: reportFile } : {}),
@@ -313,6 +322,7 @@ export function discoverSubagentBindings({
   const cur = cursor || { offset: 0, discovered: new Map() };
   if (!cur.discovered) cur.discovered = new Map();
   for (const rec of agents.values()) {
+    if (rec && rec.convId) registerBrainParent(rec.convId, sessionId);
     if (rec && rec.status === "running" && rec.convId && !rec.logPath) {
       const fromDisc = cur.discovered.get(String(rec.convId).toLowerCase())?.logPath || null;
       const lp = fromDisc || (UUID_EXACT_RE.test(rec.convId)
@@ -424,6 +434,7 @@ export function discoverSubagentBindings({
 
   // 先为已有 convId 但缺 logPath 的代理从 cur.discovered 回填 logPath
   for (const rec of agents.values()) {
+    if (rec && rec.convId) registerBrainParent(rec.convId, sessionId);
     if (rec && rec.status === "running" && rec.convId && !rec.logPath) {
       const info = cur.discovered.get(String(rec.convId).toLowerCase());
       if (info?.logPath) {
@@ -483,6 +494,7 @@ export function discoverSubagentBindings({
     if (!lp) continue;
     const hdr = readChildHeader(lp);
     if (!hdr || hdr.sender !== wantParent) continue;
+    registerBrainParent(info.convId, sessionId);
     candidates.push({ ...info, logPath: lp, prompt: hdr.prompt, createdAt: info.createdAt || hdr.createdAt || 0 });
   }
   if (!candidates.length) return changed;
@@ -490,6 +502,7 @@ export function discoverSubagentBindings({
     rec.convId = cand.convId;
     rec.logPath = cand.logPath;
     byConv?.set(cand.convId, rec.id);
+    registerBrainParent(cand.convId, sessionId);
     boundConvs.add(cand.convId.toLowerCase());
     const bgItem = bgTasks?.get(rec.id);
     if (bgItem && !bgItem.logPath) bgItem.logPath = cand.logPath;
@@ -540,6 +553,11 @@ export function statBgTaskLogs({ bgTasks, acpAgents, activeSessionId, brainDir, 
   let changed = false;
   let forceSync = false;
   let progressed = false;
+  if (activeSessionId && acpAgents) {
+    for (const rec of acpAgents.values()) {
+      if (rec?.convId) registerBrainParent(rec.convId, activeSessionId);
+    }
+  }
   if (!bgTasks || !bgTasks.size) return { changed, forceSync, progressed };
   const statIfFile = (p) => {
     if (!p) return null;

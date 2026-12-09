@@ -33,8 +33,9 @@ test("W3-F1..W3-F4: acp restrictMode/coldInit 取消 + reconcile .agy-uninstalle
   assert.ok(recSrc.includes(".claude-uninstalled"), "reconcile.mjs 应兼容 .claude-uninstalled");
 
   const runSrc = readRepo("gateway/gw/run.mjs");
-  assert.match(runSrc, /let isSlashCmd\s*=\s*isCmd/);
+  assert.match(runSrc, /let isSlashCmd\s*=\s*initSlash\s*\?\?\s*msg\.trim\(\)\.startsWith\("\/"\)/);
   assert.match(runSrc, /if\s*\(cmdExp\.expanded\)\s*\{[\s\S]*?isSlashCmd\s*=\s*false/);
+  assert.match(runSrc, /prepareAcpTurnInput\(message,\s*\{[\s\S]*?isSlashCmd:\s*isCmd/);
 });
 
 // ── C-08.1..C-08.4: hachimia 前端 SPA 断链与 ACP 实时态适配 ────────────────

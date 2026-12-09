@@ -371,22 +371,88 @@ export function skillMeta(dir) {
     return { name: fmField(s, "name"), description: fmField(s, "description").slice(0, 300) };
   } catch { return null; }
 }
+function listEditableSkillDirs() {
+  let ents = [];
+  try {
+    ents = fs.readdirSync(SKILLS_DIR, { withFileTypes: true });
+  } catch {
+    /* ~/.claude/skills 不存在或不可读时返回空列表 */
+    return [];
+  }
+  return ents.filter((d) => d.isDirectory() || d.isSymbolicLink()).map((d) => d.name);
+}
+function listSkillsFromDir(baseDir, source, seen) {
+  let ents = [];
+  try {
+    ents = fs.readdirSync(baseDir, { withFileTypes: true });
+  } catch {
+    /* 外部技能目录不存在或不可读时跳过 */
+    return [];
+  }
+  const items = [];
+  for (const d of ents) {
+    if (d.name.startsWith(".") || seen.has(d.name)) continue;
+    if (!d.isDirectory()) {
+      if (!d.isSymbolicLink()) continue;
+      try {
+        if (!fs.statSync(path.join(baseDir, d.name)).isDirectory()) continue;
+      } catch {
+        /* 忽略失效符号链接 */
+        continue;
+      }
+    }
+    seen.add(d.name);
+    const m = skillMeta(path.join(baseDir, d.name));
+    items.push({
+      dir: d.name,
+      name: m?.name || d.name,
+      description: m?.description || "",
+      descEn: "",
+      component: "",
+      official: false,
+      ...(m ? {} : { orphan: true }),
+      source,
+      readonly: true,
+      mode: "on",
+    });
+  }
+  return items;
+}
 function listSkills() {
   let ents = [];
-  try { ents = fs.readdirSync(SKILLS_DIR, { withFileTypes: true }); } catch { return []; }
+  try {
+    ents = fs.readdirSync(SKILLS_DIR, { withFileTypes: true });
+  } catch {
+    /* ~/.claude/skills 不存在或不可读时继续扫描外部技能目录 */
+  }
   // 哪些是组件带来的：组件的安装记录里有 skill 名（分类索引条分「组件自带 / 自己装的」）
   const fromComp = new Map(), ov = skillOverrides();
-  try { for (const f of fs.readdirSync(COMP_DIR)) if (f.endsWith(".json")) { const r = compRecord(f.slice(0, -5)); if (r && r.skill) fromComp.set(r.skill, f.slice(0, -5)); } } catch {}
-  return ents.filter((d) => d.isDirectory() || d.isSymbolicLink()).map((d) => {
+  try {
+    for (const f of fs.readdirSync(COMP_DIR)) {
+      if (f.endsWith(".json")) { const r = compRecord(f.slice(0, -5)); if (r && r.skill) fromComp.set(r.skill, f.slice(0, -5)); }
+    }
+  } catch {
+    /* 组件目录不可读时忽略 */
+  }
+  const seen = new Set();
+  const items = [];
+  for (const d of ents) {
+    if (!d.isDirectory() && !d.isSymbolicLink()) continue;
+    seen.add(d.name);
     const m = skillMeta(path.join(SKILLS_DIR, d.name));
-    // 组件技能的 SKILL.md 是中文写的（给 Claude 看的触发说明）：非中文界面显示组件索引里的英文简介
+    // 组件技能的 SKILL.md 是中文写的（给模型看的触发说明）：非中文界面显示组件索引里的英文简介
     const cid = fromComp.get(d.name) || "", ce = cid && compIndexCache.data && compIndexCache.data.components[cid];
     // 没有 SKILL.md 的目录也列出来（orphan）：官方目录里同名安装会提示「已有同名技能」，这里不列就删不掉，
     // 用户在「显示未安装 / 安装说同名」之间打转（195-J.10）
     const mode = SKILL_MODES.includes(ov[d.name]) ? ov[d.name] : "on";
-    if (!m) return { dir: d.name, name: d.name, description: "", descEn: "", component: cid, official: false, orphan: true, mode };
-    return { dir: d.name, name: m.name || d.name, description: m.description, descEn: (ce && ce.desc && ce.desc.en) || "", component: cid, official: false, mode };
-  }).filter(Boolean);
+    if (!m) items.push({ dir: d.name, name: d.name, description: "", descEn: "", component: cid, official: false, orphan: true, source: "claude", readonly: false, mode });
+    else items.push({ dir: d.name, name: m.name || d.name, description: m.description, descEn: (ce && ce.desc && ce.desc.en) || "", component: cid, official: false, source: "claude", readonly: false, mode });
+  }
+  const agySkillsDir = path.join(CFG.home, ".gemini", "antigravity-cli", "skills");
+  const agentsSkillsDir = path.join(CFG.home, ".agents", "skills");
+  items.push(...listSkillsFromDir(agySkillsDir, "antigravity", seen));
+  items.push(...listSkillsFromDir(agentsSkillsDir, "agents", seen));
+  return items;
 }
 // ── 停用 / 启用（F5）：技能走 claude 自己认的 skillOverrides（键是技能目录名）；
 // 发行版的技能由网关打包成 user 插件交给 claude（seal.mjs），那条路只认开 / 关：关的打包时跳过 ──
@@ -422,7 +488,7 @@ function writeSkillOverrides(edit) {
   });
 }
 async function setSkillMode(dir, mode) {
-  if (!skillDirOk(dir, listSkills().map((x) => x.dir))) return { ok: false, message: "bad name" };
+  if (!skillDirOk(dir, listEditableSkillDirs())) return { ok: false, message: "bad name" };
   const allowed = SKILL_MODES;
   if (!allowed.includes(mode)) return { ok: false, message: "bad mode" };
   await writeSkillOverrides((o) => { if (mode === "on") delete o[dir]; else o[dir] = mode; });
@@ -526,8 +592,8 @@ async function setOff(kind, id, on) {
 }
 
 function deleteSkill(dir) {
-  // 只认列表里真有的目录名（中文 / 空格名字的技能也能删；195-J.5）
-  if (!skillDirOk(dir, listSkills().map((x) => x.dir))) return { ok: false, message: "bad name" };
+  // 只认 ~/.claude/skills 可编辑目录里真有的目录名（中文 / 空格名字的技能也能删；195-J.5）；外部只读技能拒绝删除
+  if (!skillDirOk(dir, listEditableSkillDirs())) return { ok: false, message: "bad name" };
   const p = path.join(SKILLS_DIR, dir);
   let st; try { st = fs.lstatSync(p); } catch { return { ok: false, message: "not found" }; }
   // 没有 SKILL.md 的目录（导入到一半失败留下的）也要能删：列表里现在会把它列出来并说明（195-J.10）。

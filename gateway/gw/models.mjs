@@ -117,6 +117,7 @@ const LOGIN_MODELS = [
 const CLAUDE_EFFORT = ["low", "medium", "high", "xhigh", "max"];
 const AGY_EFFORT = ["low", "medium", "high", "xhigh"];
 export function effortLevelsOf(model, p = PROVIDER) {
+  if (p && p.protocol === "openai") return [];
   // 清单可能来自用户可改的 ccapp-providers.json：supported_levels 不是数组时不能原样返回，
   // 否则调用方的 .includes/.join 会抛 TypeError（审查 11-05）
   const lv = model && model.effort && model.effort.supported_levels;
@@ -310,7 +311,7 @@ let WINDOWS = loadState(PATHS.windows, { shape: windowsShape, fallback: () => ({
  *  gemini-api-key 认证、protocol:"gemini" 声明的厂商都可学；纯 bearer 的第三方厂商
  *  （Claude 路径的旧守卫）仍不学。返回 false 时调用方（feedAcpWindow）不得谎报已写入。 */
 export function learnWindow(result, p = PROVIDER) {
-  if (!p) return false;
+  if (!p || p.protocol === "openai") return false;
   const acpLearnable = p.nativeModels || p.group === "antigravity" || p.authStyle === "gemini-api-key"
     || p.authType === "gemini-api-key" || p.protocol === "gemini";
   if (!acpLearnable) return false;
@@ -330,7 +331,8 @@ export function learnWindow(result, p = PROVIDER) {
 }
 /** 别名（opus）学不到窗口 —— modelUsage 里记的是全名；别名就借 init 报过的那个全名 */
 export const ALIAS_SEEN = {};
-export function withWindows(list) {
+export function withWindows(list, p = null) {
+  if (p?.protocol === "openai") return list;
   return list.map((m) => {
     const w = WINDOWS[m.id];
     return w && !m.context_window ? { ...m, ...w } : m;
@@ -343,7 +345,7 @@ export function withConfigured(list, p) {
   if (!p || !p.custom || p.login) return list;
   const n = Number(p.contextWindow), cw = okWindow(n) ? n : 0;
   const ids = [...new Set([p.defaultModel, p.fastModel].filter((x) => typeof x === "string" && x))];
-  const one = (id, w) => ({ id, context_window: w, max_output_tokens: 0, input_modalities: ["text"], effort: null, configured: true });
+  const one = (id, w) => ({ id, context_window: w, max_output_tokens: 0, input_modalities: p.inlineImages ? ["text", "image"] : ["text"], effort: null, configured: true });
   let out = !list.length ? ids.map((id) => one(id, cw))
     : cw ? list.map((m) => (ids.includes(m.id) && !m.context_window ? { ...m, context_window: cw, configured: true } : m)) : list;
   const more = extraModelsOf(p).filter((e) => !out.some((m) => m.id === e.id));
@@ -403,6 +405,12 @@ async function fetchModelsOf(p, force, guess) {
         if (liveList.length) return keep(liveList);
       }
       return keep((p.fallbackModels && p.fallbackModels.length) ? p.fallbackModels : LOGIN_MODELS);
+    }
+
+    // OpenAI 兼容接口：模型由网关转发层固定替换，不去猜 /v1beta/models 或问上游要清单。
+    // 清单就是配置里的模型名（带用户填的窗口），换模型要在设置卡里改，不是在这里挑。
+    if (p.protocol === "openai") {
+      return keep(withConfigured(p.fallbackModels || [], p));
     }
 
     const inline = inlineModels(p.modelsUrl);
@@ -536,9 +544,9 @@ function cacheOf(p) { const c = CACHE.get(p.id); return c && c.sig === sigOf(p) 
 export function cachedModels(p = PROVIDER) {
   const c = cacheOf(p);
   const list = (c && c.list) || (MODELS_FOR === sigOf(p) && MODELS);
-  if (list) return withWindows(list);
+  if (list) return withWindows(list, p);
   const inline = inlineModels(p.modelsUrl);
-  return withWindows(withConfigured(inline ? mergeKnown(inline, p.fallbackModels, true) : p.fallbackModels || [], p));
+  return withWindows(withConfigured(inline ? mergeKnown(inline, p.fallbackModels, true) : p.fallbackModels || [], p), p);
 }
 /** 这家的清单拉过没有（过期的也算）：拉过就不必让这一轮干等网络 */
 export function modelsCached(p = PROVIDER) {
@@ -640,8 +648,8 @@ export async function routeModels(req, res, u, p) {
     const now = effectiveModel(sid, q("project"), { provider: q("provider"), model: q("model"), effort: q("effort") });
     const pp = providerById(now.provider) || PROVIDER;
     const bp = (u.searchParams.get("browse") && providerById(u.searchParams.get("browse"))) || pp;
-    const ms = withWindows(await fetchModels(u.searchParams.get("refresh") === "1", bp, { guess: true }));
-    const own = withWindows(bp === pp ? ms : cachedModels(pp));
+    const ms = withWindows(await fetchModels(u.searchParams.get("refresh") === "1", bp, { guess: true }), bp);
+    const own = withWindows(bp === pp ? ms : cachedModels(pp), pp);
     // 只认同名：指定了（或那家有默认型号）却不在清单里，能力和窗口就是不知道，别借第一项的（#82，和 currentModelInfo 一致）
     const want = now.model || pp.defaultModel;
     const cur = (want ? own.find((m) => m.id === want) : own[0]) || {};
@@ -659,7 +667,7 @@ export async function routeModels(req, res, u, p) {
       effort: now.effortRun || null,          // 真跑时的档位（跟来的档位那家不支持时已换过）
       effortLevels: effortLevelsOf(cur, pp),
       // 原生厂商的默认档位由 claude 按模型定，我们不知道就别瞎报
-      effortDefault: (cur.effort && cur.effort.default_level) || (pp.nativeModels ? null : "high"),
+      effortDefault: (cur.effort && cur.effort.default_level) || (pp.nativeModels || pp.protocol === "openai" ? null : "high"),
       // 真实窗口 —— 前端用量条和门限都按它算，不写死
       contextWindow: Number(cur.context_window) || 0,
       maxOutputTokens: Number(cur.max_output_tokens) || 0,

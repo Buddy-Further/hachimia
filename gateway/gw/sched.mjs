@@ -774,7 +774,7 @@ const KINDS = ["daily", "weekly", "monthly", "every", "once", "cron"];
 function clean(b, old = {}) {
   const t = { ...old };
   const s = (k, n = 200) => { if (typeof b[k] === "string") t[k] = b[k].trim().slice(0, n); };
-  s("name", 60); s("prompt", 8000); s("tools", 500); s("model", 80); s("effort", 20); s("provider", 40); s("quiet", 60);
+  s("name", 60); s("prompt", 8000); s("tools", 500); s("model", 200); s("effort", 20); s("provider", 40); s("quiet", 60);
   if (typeof b.provider === "string" && t.provider && !isSelectableProvider(t.provider)) {
     throw new Error(tz("该接口在纯 Antigravity 模式下不可用，请重新选择接口"));
   }

@@ -2121,6 +2121,9 @@ button.tile:hover{border-color:var(--accent-dim)}
 .bar-mini{height:6px;border-radius:3px;background:var(--bg3);margin:6px 0 2px;overflow:hidden;width:100%}
 .bar-mini i{display:block;height:100%;background:var(--accent);border-radius:3px}
 .tile.warm .bar-mini i{background:var(--warn)} .tile.hot .bar-mini i{background:var(--err)}
+.us-qhead{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;flex-wrap:wrap}
+.us-qseg button{padding:2px 8px;font-size:12px}
+.quota-stale{margin-top:4px;line-height:1.4}
 .chart-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px 14px;margin-bottom:12px}
 .cc-h{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
 .cc-h b{font-weight:600}

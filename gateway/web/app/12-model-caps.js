@@ -364,10 +364,9 @@
         $("model-info").innerHTML =
                     t("没指定模型 → <b>由 Antigravity 自己决定</b>（官方账户当前默认 <code>{model}</code>）。", { model: esc(r.defaultModel || t("Antigravity 内置默认")) }) +
           t("<br>上面的清单就是账户里能用的全部型号，挑一个即锁定。");
-      } else if (!MODELS.length) {
-        $("model-info").innerHTML =
-                    t("该厂商由 Antigravity 自己决定模型，没有可切换的清单。要指定就改 <code>ccapp-providers.json</code> 的 <code>defaultModel</code>。");
-      } else $("model-info").textContent = "";    // 上一家的能力说明别留着（审查 #52 D-03）
+      } else if (r.provider === "openai" && !MODELS.length) $("model-info").textContent = t("OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。");
+      else if (!MODELS.length) $("model-info").innerHTML = t("该厂商由 Antigravity 自己决定模型，没有可切换的清单。要指定就改 <code>ccapp-providers.json</code> 的 <code>defaultModel</code>。");
+      else $("model-info").textContent = "";    // 上一家的能力说明别留着（审查 #52 D-03）
       // 设置页是全局默认：只按全局型号的窗口画，不借顶栏当前会话的 state.ctxTotal（#76）
       acPaint(Number(r.contextWindow) || 0, r.autoCompactWindow, r.compactDefault, r.acpMode);
       return true;
@@ -408,14 +407,6 @@
   segMirror($("set-parallel"), (o) => o.value, ["1", "2", "3", "4"]);
   // 设置里的「打开用量页」
   $("set-ov").addEventListener("click", (e) => { const b = e.target.closest("[data-gopage]"); if (b) { closeSettings(); openPage(b.dataset.gopage); } });
-  function paintSetUsage() {
-    const q = usDash.quota, e = $("set-us-quota");
-    $("set-us-quota-row").classList.toggle("hidden", !q);
-    if (!q) return;
-    e.textContent = Math.round(q.used) + "%";
-    const at = q.resetsAt ? new Date(q.resetsAt * 1000) : null;
-    $("set-us-quota-sub").textContent = at ? t("{time} 重置", { time: at.toLocaleDateString([], { weekday: "short" }) + " " + at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : "";
-  }
 
   function renderEffort(levels, current, dflt) {
     const sel = $("set-effort");

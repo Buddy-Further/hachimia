@@ -10,6 +10,7 @@ import { sealEnv, sealed } from "./edition.mjs";
 import { claudeSeal } from "./claudeseal.mjs";
 import { gwRuntimeBlocked } from "./gwpin.mjs";
 import { ucAppBegin, ucAppWrote } from "./userconf.mjs";
+import { openAiIngressFor } from "./openaicompat.mjs";
 import { writeAtomic } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 
@@ -100,7 +101,7 @@ export function toolEnv() {
   return glibcEnv(env);
 }
 
-const EXTRA_ENV_DENY = /^(ANTHROPIC_(BASE_URL|API_KEY|AUTH_TOKEN|MODEL|SMALL_FAST_MODEL|DEFAULT_\w+_MODEL\w*)|CLAUDE_CODE_(SUBAGENT_MODEL|MAX_CONTEXT_TOKENS|AUTO_COMPACT_WINDOW|DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT)|LD_\w*|DYLD_\w*|NODE_\w*|BUN_\w*|PYTHON\w*|PERL5?\w*|RUBY\w*|GIT_\w*|SSL_\w*|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_SHELL\w*|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_MANAGED_SETTINGS_PATH|CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD|CLAUDE_COWORK_MEMORY_PATH_OVERRIDE|CLAUDE_CODE_USE_COWORK_PLUGINS|CLAUDE_CODE_PLUGIN_SEED_DIR|CLAUDE_CODE_DISABLE_AUTO_MEMORY|CLAUDE_CODE_GIT_BASH_PATH|CLAUDE_CONFIG_DIR|PATH|HOME|SHELL|BASH_ENV|ENV|PREFIX|TMPDIR|GCONV_PATH|LOCPATH|XDG_\w*|RUST\w*|CARGO_\w*|GO(FLAGS|PROXY|PATH|ROOT|TOOLCHAIN|ENV|BIN|CACHE|MODCACHE|EXPERIMENT|DEBUG|NOSUMDB|PRIVATE|INSECURE)|MAKE\w*|CC|CXX|CPP|AR|LD|EDITOR|VISUAL|PAGER|MANPAGER|LESS\w*|SUDO_ASKPASS|SSH_\w*|GNUPG\w*|NPM_CONFIG_\w*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|LUA_\w*|TERMUX_\w*|CCAPP_\w*|ENOSYS_\w*|PROMPT_COMMAND|PS4|IFS|CDPATH|SHELLOPTS|BASHOPTS|GCC_\w*|COMPILER_PATH|LIBRARY_PATH|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|OBJC_INCLUDE_PATH|PKG_CONFIG\w*|MAVEN_\w*|GRADLE_\w*|ANT_\w*|SBT_\w*|DENO_\w*|ELECTRON_\w*|NPM_\w*|YARN_\w*|PNPM_\w*|PIP_\w*|UV_\w*|CONDA_\w*|MAMBA_\w*|R_LIBS\w*|RSTUDIO_\w*|JULIA_\w*|DOTNET_\w*|COREHOST_\w*|TCL\w*|TK_LIBRARY|GEM_\w*|BUNDLE_\w*|HOSTALIASES|GLIBC_TUNABLES|RES_OPTIONS|LOCALDOMAIN|MALLOC_\w*|CLASSPATH|JDK_JAVA_OPTIONS|_JAVA_OPTIONS|TEXINPUTS|TEXMF\w*|BIBINPUTS|BSTINPUTS|LUAINPUTS|KPATHSEA\w*|GUILE_\w*|EMACS\w*|PHP_INI_\w*|PHPRC|OCAML\w*|CAML_LD_LIBRARY_PATH|ERL_\w*|VIMINIT|EXINIT|MYVIMRC|VIMRUNTIME|TERMINFO|TERMINFO_DIRS|FONTCONFIG_\w*|GTK_\w*|GIO_\w*|GDK_\w*|QT_\w*|MAGICK_\w*|SQLITE_\w*|WGETRC|CURL_HOME|NETRC|INPUTRC|ZDOTDIR|HISTFILE|TAR_OPTIONS|GZIP|BZIP2?|XZ_\w*|ZSTD_\w*)$/;
+const EXTRA_ENV_DENY = /^(ANTHROPIC_(BASE_URL|API_KEY|AUTH_TOKEN|MODEL|SMALL_FAST_MODEL|DEFAULT_\w+_MODEL\w*)|CLAUDE_CODE_(SUBAGENT_MODEL|MAX_CONTEXT_TOKENS|AUTO_COMPACT_WINDOW|DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT)|AGY_CLI_AUTO_COMPACT_OVERRIDE|LD_\w*|DYLD_\w*|NODE_\w*|BUN_\w*|PYTHON\w*|PERL5?\w*|RUBY\w*|GIT_\w*|SSL_\w*|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_SHELL\w*|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_MANAGED_SETTINGS_PATH|CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD|CLAUDE_COWORK_MEMORY_PATH_OVERRIDE|CLAUDE_CODE_USE_COWORK_PLUGINS|CLAUDE_CODE_PLUGIN_SEED_DIR|CLAUDE_CODE_DISABLE_AUTO_MEMORY|CLAUDE_CODE_GIT_BASH_PATH|CLAUDE_CONFIG_DIR|PATH|HOME|SHELL|BASH_ENV|ENV|PREFIX|TMPDIR|GCONV_PATH|LOCPATH|XDG_\w*|RUST\w*|CARGO_\w*|GO(FLAGS|PROXY|PATH|ROOT|TOOLCHAIN|ENV|BIN|CACHE|MODCACHE|EXPERIMENT|DEBUG|NOSUMDB|PRIVATE|INSECURE)|MAKE\w*|CC|CXX|CPP|AR|LD|EDITOR|VISUAL|PAGER|MANPAGER|LESS\w*|SUDO_ASKPASS|SSH_\w*|GNUPG\w*|NPM_CONFIG_\w*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|LUA_\w*|TERMUX_\w*|CCAPP_\w*|ENOSYS_\w*|PROMPT_COMMAND|PS4|IFS|CDPATH|SHELLOPTS|BASHOPTS|GCC_\w*|COMPILER_PATH|LIBRARY_PATH|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|OBJC_INCLUDE_PATH|PKG_CONFIG\w*|MAVEN_\w*|GRADLE_\w*|ANT_\w*|SBT_\w*|DENO_\w*|ELECTRON_\w*|NPM_\w*|YARN_\w*|PNPM_\w*|PIP_\w*|UV_\w*|CONDA_\w*|MAMBA_\w*|R_LIBS\w*|RSTUDIO_\w*|JULIA_\w*|DOTNET_\w*|COREHOST_\w*|TCL\w*|TK_LIBRARY|GEM_\w*|BUNDLE_\w*|HOSTALIASES|GLIBC_TUNABLES|RES_OPTIONS|LOCALDOMAIN|MALLOC_\w*|CLASSPATH|JDK_JAVA_OPTIONS|_JAVA_OPTIONS|TEXINPUTS|TEXMF\w*|BIBINPUTS|BSTINPUTS|LUAINPUTS|KPATHSEA\w*|GUILE_\w*|EMACS\w*|PHP_INI_\w*|PHPRC|OCAML\w*|CAML_LD_LIBRARY_PATH|ERL_\w*|VIMINIT|EXINIT|MYVIMRC|VIMRUNTIME|TERMINFO|TERMINFO_DIRS|FONTCONFIG_\w*|GTK_\w*|GIO_\w*|GDK_\w*|QT_\w*|MAGICK_\w*|SQLITE_\w*|WGETRC|CURL_HOME|NETRC|INPUTRC|ZDOTDIR|HISTFILE|TAR_OPTIONS|GZIP|BZIP2?|XZ_\w*|ZSTD_\w*)$/;
 // 模型、各档映射、上下文窗口、压缩线由网关按界面所选设好，配置里的不能盖掉：界面显示一个、实际跑另一个，计费和超窗都对不上（0.6.9 审计 195-U.2）
 // 上面第二行起是审查 10-29 第六份 低1 补的：iconv 模块路径、git 全局配置目录、构建工具钩子、编辑器/分页器、exec 垫片与本应用自己的变量；
 // GCC_ 起是 v0.5.7 独立审查 L1 补的：编译器搜索路径、各家构建工具与包管理器的选项变量（都能让后续子进程加载别处的代码）
@@ -368,6 +369,9 @@ export async function routeClaude(req, res, u, p) {
 /** 厂商是否按 Gemini API Key 模式驱动 agy：authStyle/authType 已声明
  *  gemini-api-key，或明确声明 protocol:"gemini"；登录类厂商永远不算。 */
 export function isGeminiApiKey(p, key) {
+  // OpenAI 兼容接口虽然也用 authType=gemini-api-key 过 agy 的 authenticate，但它的 Key 是上游的，
+  // 绝不能当 GEMINI_API_KEY 注入 agy 或写进终端密钥文件（会直接发给 Google）。
+  if (p?.protocol === "openai") return false;
   return !!(p && !p.login && (p.authStyle === "gemini-api-key" || p.authType === "gemini-api-key" || p.protocol === "gemini") && key);
 }
 export function syncAgySettings(p = PROVIDER, key = keyOf(p)) {
@@ -375,7 +379,8 @@ export function syncAgySettings(p = PROVIDER, key = keyOf(p)) {
   const file = path.join(dir, "settings.json");
   // 只有 Gemini 协议才算 API Key 模式：group/custom 不能当依据，否则自定义 Bearer 端点
   // 也会被写成 modelProvider=gemini（C3）。protocol:"gemini" 是厂商的明确声明，算数（rem-C2）。
-  const isApiKey = isGeminiApiKey(p, key);
+  // OpenAI 兼容接口也走 agy 的 Gemini API Key 模式，但密钥由网关内置的本地转发层代管。
+  const isApiKey = isGeminiApiKey(p, key) || p?.protocol === "openai";
   // A14：解析失败时不得静默重置成 {} 再写回——那会丢掉用户原有配置。
   // 原文件保留不动，只记日志并返回 error；调用方（agyEnv）按旧配置继续跑。
   let obj;
@@ -395,32 +400,39 @@ export function syncAgySettings(p = PROVIDER, key = keyOf(p)) {
   let changed = false;
   if (isApiKey) {
     if (obj.modelProvider !== "gemini") { obj.modelProvider = "gemini"; changed = true; }
-    // 自定义端点声明的模型写入官方 customModelsConfig，供 agy 识别非默认模型名
-    const baseClean = String(p.baseUrl || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-    // 只比 hostname：官方地址带路径（如 /v1beta）时整串比较会误判为自定义端点（C4）
-    let baseHost = "";
-    try { baseHost = new URL(String(p.baseUrl || "").trim()).hostname; } catch { baseHost = baseClean.split("/")[0] || ""; }
-    const isCustomEp = !!baseClean && !/^generativelanguage\.googleapis\.com$/i.test(baseHost);
-    const modelIds = [...new Set([
-      p.defaultModel,
-      p.fastModel,
-      ...((Array.isArray(p.extraModels) ? p.extraModels : []).map((m) => (typeof m === "string" ? m : m?.id))),
-    ].filter((x) => typeof x === "string" && x.trim()))];
-    if (isCustomEp && modelIds.length) {
-      // MIG-13：modelName 格式已按官方文档核对一半——官方文档（antigravity.google/docs/settings，
-      // CLI 设置页“customModelsConfig and gcp”一节）写明 modelName 形如
-      // `gemini-api://<base_url>/models/<model>`，与下面 host-only 端点的写法一致。
-      // 但文档没写 <base_url> 带路径段（如 https://proxy.example.com/v1beta）时怎么写，
-      // 本机无 agy、无真机，带路径的写法未验证——核对前不要改格式。真机验证方法：
-      // 配一个带路径的自定义 Gemini 端点，跑 `agy models` 看自定义模型是否出现。
-      const nextCustom = {
-        customModels: modelIds.map((id) => ({
-          modelName: `gemini-api://${baseClean}/models/${id}`,
-          label: id,
-        })),
-      };
-      if (JSON.stringify(obj.customModelsConfig) !== JSON.stringify(nextCustom)) {
-        obj.customModelsConfig = nextCustom;
+    // 自定义 Gemini 端点声明的模型写入官方 customModelsConfig，供 agy 识别非默认模型名。
+    // OpenAI 兼容接口不写：模型名由网关本地转发层统一替换，agy 仍用自带模型清单，
+    // 写进去反而会让 agy 去认一个上游模型名。
+    if (isGeminiApiKey(p, key)) {
+      const baseClean = String(p.baseUrl || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+      // 只比 hostname：官方地址带路径（如 /v1beta）时整串比较会误判为自定义端点（C4）
+      let baseHost = "";
+      try { baseHost = new URL(String(p.baseUrl || "").trim()).hostname; } catch { baseHost = baseClean.split("/")[0] || ""; }
+      const isCustomEp = !!baseClean && !/^generativelanguage\.googleapis\.com$/i.test(baseHost);
+      const modelIds = [...new Set([
+        p.defaultModel,
+        p.fastModel,
+        ...((Array.isArray(p.extraModels) ? p.extraModels : []).map((m) => (typeof m === "string" ? m : m?.id))),
+      ].filter((x) => typeof x === "string" && x.trim()))];
+      if (isCustomEp && modelIds.length) {
+        // MIG-13：modelName 格式已按官方文档核对一半——官方文档（antigravity.google/docs/settings，
+        // CLI 设置页“customModelsConfig and gcp”一节）写明 modelName 形如
+        // `gemini-api://<base_url>/models/<model>`，与下面 host-only 端点的写法一致。
+        // 但文档没写 <base_url> 带路径段（如 https://proxy.example.com/v1beta）时怎么写，
+        // 本机无 agy、无真机，带路径的写法未验证——核对前不要改格式。真机验证方法：
+        // 配一个带路径的自定义 Gemini 端点，跑 `agy models` 看自定义模型是否出现。
+        const nextCustom = {
+          customModels: modelIds.map((id) => ({
+            modelName: `gemini-api://${baseClean}/models/${id}`,
+            label: id,
+          })),
+        };
+        if (JSON.stringify(obj.customModelsConfig) !== JSON.stringify(nextCustom)) {
+          obj.customModelsConfig = nextCustom;
+          changed = true;
+        }
+      } else if ("customModelsConfig" in obj) {
+        delete obj.customModelsConfig;
         changed = true;
       }
     } else if ("customModelsConfig" in obj) {
@@ -718,7 +730,16 @@ export function agyEnv(o = {}) {
   delete env.GEMINI_API_KEY;
   delete env.GOOGLE_GEMINI_BASE_URL;
   delete env.AGY_ADC_AUTH;
-  if (isGeminiApiKey(p, key)) {
+  delete env.AGY_CLI_AUTO_COMPACT_OVERRIDE;
+  if (p?.protocol === "openai") {
+    // OpenAI 兼容接口：agy 只拿到本机转发层的一次性密钥和回环地址，上游 Key 不进 agy 环境。
+    // 入口没起好时什么都不注入（调用方负责先 ensure）；agy 会按未配置处理。
+    const ing = openAiIngressFor(p);
+    if (ing) {
+      env.GEMINI_API_KEY = ing.key;
+      env.GOOGLE_GEMINI_BASE_URL = ing.url;
+    }
+  } else if (isGeminiApiKey(p, key)) {
     // 只有 Gemini 协议才注入 GEMINI_API_KEY：明确声明 protocol:"gemini" 或
     // authStyle/authType 为 gemini-api-key 时按 Gemini 方式受控注入。
     env.GEMINI_API_KEY = key;
@@ -728,7 +749,7 @@ export function agyEnv(o = {}) {
   }
   // C-05：合入厂商配置的 extraEnv（与 claudeEnv 同口径过滤敏感内部变量，不许覆盖密钥/端点/加载器/自更新锁变量）
   for (const [k, v] of Object.entries(p.extraEnv || {})) {
-    if (/^[A-Z_][A-Z0-9_]*$/.test(k) && !EXTRA_ENV_DENY.test(k) && !/^(GEMINI_API_KEY|GOOGLE_GEMINI_BASE_URL|AGY_ADC_AUTH|AGY_CLI_DISABLE_AUTO_UPDATE)$/.test(k)) {
+    if (/^[A-Z_][A-Z0-9_]*$/.test(k) && !EXTRA_ENV_DENY.test(k) && !/^(GEMINI_API_KEY|GOOGLE_GEMINI_BASE_URL|AGY_ADC_AUTH|AGY_CLI_DISABLE_AUTO_UPDATE|AGY_CLI_AUTO_COMPACT_OVERRIDE)$/.test(k)) {
       env[k] = String(v);
     }
   }

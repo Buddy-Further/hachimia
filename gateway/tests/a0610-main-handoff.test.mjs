@@ -65,5 +65,6 @@ test("前端跟上：第三方不计花费提示、明文 http / 换主机清 Ke
 
 test("前端额度显示：四处都使用 quotaWins(l) 列出分模型窗口", () => {
   const s09 = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
-  assert.equal((s09.match(/quotaWins\(l\)/g) || []).length, 5, "定义 + 四处额度显示都列出分模型窗口");
+  const s09b = fs.readFileSync(new URL("../web/app/09b-quota-brief.js", import.meta.url), "utf8");
+  assert.equal(((s09 + "\n" + s09b).match(/quotaWins\(l\)/g) || []).length, 5, "定义 + 四处额度显示都列出分模型窗口");
 });
