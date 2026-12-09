@@ -17,6 +17,7 @@ import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.NoteBlock;
+import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SkinVisuals;
@@ -32,6 +33,7 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
         boolean isErr;
         boolean isUserFile;
         boolean isInlineRunNote;
+        boolean isCompactStrip;
         boolean initialized;
         BlockHostCallbacks callbacks;
         String msgId = "";
@@ -114,13 +116,17 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
         boolean isUserFile = isUserFileNote(block);
         boolean isErr = !isUserFile && "error".equals(block.kind());
         boolean isInlineRunNote = isInlineRunNote(block);
+        boolean isCompactStrip = isInlineRunNote && "compact".equals(block.kind());
 
         if (!state.initialized || state.theme != theme || state.isErr != isErr
-            || state.isUserFile != isUserFile || state.isInlineRunNote != isInlineRunNote) {
+            || state.isUserFile != isUserFile || state.isInlineRunNote != isInlineRunNote
+            || state.isCompactStrip != isCompactStrip) {
             SkinRules rules = theme.tokens.rules;
             boolean goucheng = rules.isHardEdge();
             FrameLayout.LayoutParams plp = (FrameLayout.LayoutParams) pill.getLayoutParams();
-            plp.width = isErr ? FrameLayout.LayoutParams.MATCH_PARENT : FrameLayout.LayoutParams.WRAP_CONTENT;
+            plp.width = (isErr || isCompactStrip)
+                ? FrameLayout.LayoutParams.MATCH_PARENT
+                : FrameLayout.LayoutParams.WRAP_CONTENT;
             plp.gravity = isUserFile ? Gravity.END : (isInlineRunNote ? Gravity.START : Gravity.CENTER_HORIZONTAL);
             pill.setLayoutParams(plp);
             tv.setIncludeFontPadding(false);
@@ -165,10 +171,11 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
                 tv.setTypeface(theme.uiTypeface);
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13f * theme.fontScale));
             } else {
-                wrap.setPadding(theme.dp(13), theme.dp(4), theme.dp(13), theme.dp(4));
-                pill.setPadding(0, 0, 0, 0);
+                wrap.setPadding(theme.dp(13), theme.dp(isCompactStrip ? 3 : 4), theme.dp(13), theme.dp(4));
+                pill.setPadding(isCompactStrip ? theme.dp(2) : 0, isCompactStrip ? theme.dp(4) : 0,
+                    isCompactStrip ? theme.dp(6) : 0, isCompactStrip ? theme.dp(4) : 0);
                 icon.setVisibility(View.GONE);
-                state.bg.setColor(0);
+                state.bg.setColor(isCompactStrip ? SkinVisuals.sysBgColor(rules, theme.tokens, theme.dark) : 0);
                 state.bg.setCornerRadius(0f);
                 state.bg.setStroke(0, 0);
                 tv.setSingleLine(false);
@@ -178,12 +185,16 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
                 tv.setGravity(isInlineRunNote ? Gravity.START : Gravity.CENTER);
                 tv.setLineSpacing(theme.dpF(2f), 1.15f);
                 tv.setTextColor(theme.tokens.fg3Decor);
-                tv.setTypeface(theme.uiTypeface);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f * theme.fontScale));
+                tv.setTypeface(isInlineRunNote ? theme.readTypeface : theme.uiTypeface);
+                tv.setLetterSpacing(isInlineRunNote ? NativeFontLoader.readLetterSpacing(theme.useSerif) : 0f);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isInlineRunNote
+                    ? (!theme.useSerif && NativeFontLoader.uiFontSizeAdjust() != NativeTheme.UI_SIZE_ADJUST ? 12f : theme.readSp(12f))
+                    : (NativeFontLoader.uiFontSizeAdjust() != NativeTheme.UI_SIZE_ADJUST ? 12f : theme.uiSp(12f)));
             }
             state.isErr = isErr;
             state.isUserFile = isUserFile;
             state.isInlineRunNote = isInlineRunNote;
+            state.isCompactStrip = isCompactStrip;
         }
         state.theme = theme;
         state.initialized = true;

@@ -1,6 +1,7 @@
 package ha.chi.mia.ui.widgets;
 
 import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.Layout;
@@ -63,6 +64,8 @@ final class ParagraphCanvasHelper {
     private final Paint pillFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pillStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint selPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fpathDashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fpathDotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetricsInt tmpFm = new Paint.FontMetricsInt();
     private final TextPaint monoCodePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetricsInt monoFm = new Paint.FontMetricsInt();
@@ -76,6 +79,10 @@ final class ParagraphCanvasHelper {
     private int curViewHeight;
     private int curCodeStart;
     private int curCodeEnd;
+    private int curLinkStart;
+    private int curLinkEnd;
+    private int curLinkStyle;
+    private boolean edgePadActive;
     private float[] pillRects = new float[32];
     private int pillFloatCount;
     private float[] selRects = new float[16];
@@ -85,8 +92,6 @@ final class ParagraphCanvasHelper {
 
     private float pillRadiusPx;
     private float pillPadHPx;
-    private float pillTightPadHPx;
-    private float spaceMarginPx;
     private float pillPadVPx;
     private float pillMinGapPx;
     private float linkUnderlineStrokePx;
@@ -106,7 +111,6 @@ final class ParagraphCanvasHelper {
         if (b <= t + 1f) return;
 
         int lineStart = layout.getLineStart(line);
-        int lineEnd = layout.getLineEnd(line);
         int lineVisEnd = layout.getLineVisibleEnd(line);
         int segS = Math.max(curCodeStart, lineStart);
         int segE = Math.min(curCodeEnd, lineVisEnd);
@@ -114,12 +118,14 @@ final class ParagraphCanvasHelper {
 
         float expandL;
         float expandR;
-        if (!segRtl) {
-            expandL = computeExpandBefore(layout, txt, line, lineStart, segS, left, false);
-            expandR = computeExpandAfter(layout, txt, line, lineEnd, lineVisEnd, segE, right, false);
+        if (edgePadActive) {
+            boolean startPad = !segRtl ? (segS > curCodeStart) : (segE < curCodeEnd);
+            boolean endPad = !segRtl ? (segE < curCodeEnd) : (segS > curCodeStart);
+            expandL = startPad ? pillPadHPx : 0f;
+            expandR = endPad ? pillPadHPx : 0f;
         } else {
-            expandL = computeExpandAfter(layout, txt, line, lineEnd, lineVisEnd, segE, left, true);
-            expandR = computeExpandBefore(layout, txt, line, lineStart, segS, right, true);
+            expandL = pillPadHPx;
+            expandR = pillPadHPx;
         }
         appendPill(Math.max(0f, curPadL + left - expandL), curPadT + t, curPadL + right + expandR, curPadT + b);
     };
@@ -129,22 +135,32 @@ final class ParagraphCanvasHelper {
     };
     private final ParagraphGeometry.BoxSink linkSink = (left, right, line) -> {
         Layout layout = layoutAdapter.layout;
+        float x0 = left, x1 = right;
+        if (curLinkStyle == 2 && edgePadActive) {
+            int segS = Math.max(curLinkStart, layout.getLineStart(line));
+            int segE = Math.min(curLinkEnd, layout.getLineVisibleEnd(line));
+            if (segS == curLinkStart) x0 += pillPadHPx;
+            if (segE == curLinkEnd) x1 -= pillPadHPx;
+            if (x1 <= x0) return;
+        }
         float y = ParagraphGeometry.computeLinkUnderlineY(
             layout.getLineBaseline(line), layout.getLineBottom(line),
             tmpFm.descent, linkUnderlineOffsetPx, linkUnderlineStrokePx
         );
-        appendLinkUnderline(curPadL + left, curPadT + y, curPadL + right);
+        appendLinkUnderline(curPadL + x0, curPadT + y, curPadL + x1, curLinkStyle);
     };
 
     ParagraphCanvasHelper(float density) {
-        this.pillTightPadHPx = 2.0f * density;
-        this.spaceMarginPx = 1.4f * density;
         this.pillMinGapPx = 2.0f * density;
         this.linkUnderlineStrokePx = Math.max(1f, 0.9f * density);
         this.linkUnderlineOffsetPx = 2.0f * density;
         pillFillPaint.setStyle(Paint.Style.FILL);
         pillStrokePaint.setStyle(Paint.Style.STROKE);
         selPaint.setStyle(Paint.Style.FILL);
+        fpathDashPaint.setStyle(Paint.Style.STROKE);
+        fpathDashPaint.setStrokeCap(Paint.Cap.BUTT);
+        fpathDotPaint.setStyle(Paint.Style.STROKE);
+        fpathDotPaint.setStrokeCap(Paint.Cap.BUTT);
     }
 
     float defaultLinkStrokePx() {
@@ -161,12 +177,17 @@ final class ParagraphCanvasHelper {
         selPaint.setColor(theme.selectionBg);
         pillRadiusPx = theme.dpF(theme.tokens.rules.inlineCodeCornerDp());
         pillPadHPx = theme.dpF(ParagraphGeometry.inlineCodePadHDp());
-        pillTightPadHPx = theme.dpF(2.0f);
-        spaceMarginPx = theme.dpF(1.4f);
         pillPadVPx = theme.dpF(ParagraphGeometry.inlineCodePadVDp());
         pillMinGapPx = theme.dpF(2.0f);
         linkUnderlineStrokePx = Math.max(1f, theme.dpF(0.9f));
         linkUnderlineOffsetPx = theme.dpF(2.0f);
+        int fpathStroke = theme.borderPx(1f);
+        fpathDashPaint.setColor(theme.accent);
+        fpathDashPaint.setStrokeWidth(fpathStroke);
+        fpathDashPaint.setPathEffect(new DashPathEffect(new float[] { theme.dpF(3.0f), theme.dpF(2.0f) }, 0f));
+        fpathDotPaint.setColor(theme.accent);
+        fpathDotPaint.setStrokeWidth(fpathStroke);
+        fpathDotPaint.setPathEffect(new DashPathEffect(new float[] { theme.dpF(1.2f), theme.dpF(1.8f) }, 0f));
         return linkUnderlineStrokePx;
     }
 
@@ -194,6 +215,7 @@ final class ParagraphCanvasHelper {
         curPadL = padL;
         curPadT = padT;
         curViewHeight = viewHeight;
+        edgePadActive = boundTheme != null && boundTheme.density > 0f;
         paint.getFontMetricsInt(tmpFm);
         monoCodePaint.set(paint);
         if (monoTypeface != null) monoCodePaint.setTypeface(monoTypeface);
@@ -221,7 +243,11 @@ final class ParagraphCanvasHelper {
             for (int i = 0, n = linkSpans.size(); i < n; i++) {
                 InlineSpan sp = linkSpans.get(i);
                 if (sp != null && "link".equals(sp.kind())) {
-                    ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, sp.start(), sp.end(), linkSink);
+                    curLinkStart = Math.max(0, Math.min(textLen, sp.start()));
+                    curLinkEnd = Math.max(curLinkStart, Math.min(textLen, sp.end()));
+                    boolean fpath = RichTextFormatter.isFilePathLink(sp.arg());
+                    curLinkStyle = !fpath ? 0 : (isExactCodeRange(codeRanges, curLinkStart, curLinkEnd) ? 2 : 1);
+                    ParagraphGeometry.emitRangeBoxes(layoutAdapter, textLen, curLinkStart, curLinkEnd, linkSink);
                 }
             }
         } finally {
@@ -229,30 +255,12 @@ final class ParagraphCanvasHelper {
         }
     }
 
-    private float computeExpandBefore(
-        Layout layout, CharSequence txt, int line, int lineStart, int segS, float edgeX, boolean rtlEdge
-    ) {
-        if (segS > curCodeStart || segS <= lineStart) return pillPadHPx;
-        char prevCh = txt.charAt(segS - 1);
-        if (!Character.isWhitespace(prevCh)) return pillTightPadHPx;
-        float prevX = (segS - 1 <= lineStart)
-            ? (rtlEdge ? layout.getLineRight(line) : layout.getLineLeft(line))
-            : layout.getPrimaryHorizontal(segS - 1);
-        float gapW = rtlEdge ? (prevX - edgeX) : (edgeX - prevX);
-        return gapW > 0f ? Math.min(pillPadHPx, Math.max(pillTightPadHPx, gapW - spaceMarginPx)) : pillTightPadHPx;
-    }
-
-    private float computeExpandAfter(
-        Layout layout, CharSequence txt, int line, int lineEnd, int lineVisEnd, int segE, float edgeX, boolean rtlEdge
-    ) {
-        if (segE < curCodeEnd || segE >= lineVisEnd) return pillPadHPx;
-        char nextCh = txt.charAt(segE);
-        if (!Character.isWhitespace(nextCh)) return pillTightPadHPx;
-        float nextX = (segE + 1 >= lineEnd)
-            ? (rtlEdge ? layout.getLineLeft(line) : layout.getLineRight(line))
-            : layout.getPrimaryHorizontal(segE + 1);
-        float gapW = rtlEdge ? (edgeX - nextX) : (nextX - edgeX);
-        return gapW > 0f ? Math.min(pillPadHPx, Math.max(pillTightPadHPx, gapW - spaceMarginPx)) : pillTightPadHPx;
+    private static boolean isExactCodeRange(int[] codeRanges, int s, int e) {
+        if (codeRanges == null) return false;
+        for (int i = 0; i + 1 < codeRanges.length; i += 2) {
+            if (codeRanges[i] == s && codeRanges[i + 1] == e) return true;
+        }
+        return false;
     }
 
     void draw(Canvas canvas, Paint linkUnderlinePaint) {
@@ -270,8 +278,10 @@ final class ParagraphCanvasHelper {
         for (int i = 0; i < selFloatCount; i += 4) {
             canvas.drawRect(selRects[i], selRects[i + 1], selRects[i + 2], selRects[i + 3], selPaint);
         }
-        for (int i = 0; i < linkUnderlineCount; i += 3) {
-            canvas.drawLine(linkUnderlines[i], linkUnderlines[i + 1], linkUnderlines[i + 2], linkUnderlines[i + 1], linkUnderlinePaint);
+        for (int i = 0; i < linkUnderlineCount; i += 4) {
+            int st = (int) linkUnderlines[i + 3];
+            Paint p = st == 2 ? fpathDotPaint : (st == 1 ? fpathDashPaint : linkUnderlinePaint);
+            canvas.drawLine(linkUnderlines[i], linkUnderlines[i + 1], linkUnderlines[i + 2], linkUnderlines[i + 1], p);
         }
     }
 
@@ -287,9 +297,9 @@ final class ParagraphCanvasHelper {
         selRects[selFloatCount++] = r; selRects[selFloatCount++] = b;
     }
 
-    private void appendLinkUnderline(float x0, float y, float x1) {
-        if (linkUnderlineCount + 3 > linkUnderlines.length) linkUnderlines = Arrays.copyOf(linkUnderlines, linkUnderlines.length * 2);
+    private void appendLinkUnderline(float x0, float y, float x1, int style) {
+        if (linkUnderlineCount + 4 > linkUnderlines.length) linkUnderlines = Arrays.copyOf(linkUnderlines, linkUnderlines.length * 2);
         linkUnderlines[linkUnderlineCount++] = x0; linkUnderlines[linkUnderlineCount++] = y;
-        linkUnderlines[linkUnderlineCount++] = x1;
+        linkUnderlines[linkUnderlineCount++] = x1; linkUnderlines[linkUnderlineCount++] = style;
     }
 }

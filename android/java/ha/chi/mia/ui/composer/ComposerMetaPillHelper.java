@@ -13,6 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import ha.chi.mia.ui.model.ComposerModels;
+import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeIcons;
 
@@ -139,7 +140,7 @@ final class ComposerMetaPillHelper {
         boolean quotaWarn,
         TextView... seps
     ) {
-        float hintSp = theme.uiSp(11.5f);
+        float hintSp = 12f * NativeFontLoader.uiFontSizeAdjust();
         int muted = theme.tokens.fg3Decor;
         ThemeIcons.applyTo(projectIcon, "ic_folder", theme.tokens.accent);
         projectLabel.setTextColor(theme.tokens.accent);
@@ -150,6 +151,7 @@ final class ComposerMetaPillHelper {
             sep.setTextColor(muted);
             sep.setTypeface(theme.uiTypeface);
             sep.setTextSize(TypedValue.COMPLEX_UNIT_SP, hintSp);
+            sep.setPadding(theme.dp(3), 0, theme.dp(3), 0);
         }
 
         modelLabel.setTextColor(theme.tokens.accent);
@@ -162,7 +164,7 @@ final class ComposerMetaPillHelper {
 
         runTimerLabel.setTextColor(muted);
         runTimerLabel.setTypeface(theme.monoTypeface);
-        runTimerLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+        runTimerLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
 
         permLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, hintSp);
     }
@@ -172,7 +174,8 @@ final class ComposerMetaPillHelper {
     }
 
     static TextView makeSep(Context ctx, NativeTheme theme) {
-        TextView tv = makeText(ctx, theme, " · ", 11.5f);
+        TextView tv = makeText(ctx, theme, " · ", 12f);
+        tv.setPadding(theme.dp(3), 0, theme.dp(3), 0);
         tv.setTextColor(theme.tokens.fg3Decor);
         return tv;
     }
@@ -189,7 +192,7 @@ final class ComposerMetaPillHelper {
     static TextView makeText(Context ctx, NativeTheme theme, String text, float cssSp) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(cssSp));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, cssSp * NativeFontLoader.uiFontSizeAdjust());
         tv.setTypeface(theme.uiTypeface);
         tv.setIncludeFontPadding(false);
         tv.setSingleLine(true);

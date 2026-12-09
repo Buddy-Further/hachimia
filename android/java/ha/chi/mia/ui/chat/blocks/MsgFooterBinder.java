@@ -116,7 +116,7 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        row.setPadding(theme.dp(13), theme.dp(4), theme.dp(13), theme.dp(4));
+        row.setPadding(theme.dp(12), 0, theme.dp(12), theme.dp(12));
         row.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -226,9 +226,9 @@ public final class MsgFooterBinder implements BlockBinder<MsgFooterBlock, Linear
         boolean roleChanged = !state.initialized || state.isUser != isUser || uncollapsed;
 
         if (roleChanged || themeChanged) {
-            int padH = theme.dp(isUser ? 14 : 16);
+            int padH = theme.dp(12);
             row.setGravity((isUser ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL);
-            row.setPadding(padH, theme.dp(4), padH, theme.dp(4));
+            row.setPadding(padH, 0, padH, theme.dp(isUser ? 6 : 12));
             if (meta.getLayoutParams() instanceof LinearLayout.LayoutParams mlp) {
                 int ms = theme.dp(6);
                 if (mlp.getMarginStart() != ms) {

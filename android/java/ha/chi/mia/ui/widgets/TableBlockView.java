@@ -224,7 +224,7 @@ public final class TableBlockView extends HorizontalScrollView {
                 || Float.compare(prev.density, t.density) != 0;
             this.theme = t;
             float textPx = TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP, t.readSp(12.5f), getResources().getDisplayMetrics());
+                TypedValue.COMPLEX_UNIT_SP, t.readSp(t.bodySp * 0.862f), getResources().getDisplayMetrics());
             headerPaint.setTextSize(textPx);
             headerPaint.setTypeface(t.readBoldTypeface);
             headerPaint.setColor(t.fg);

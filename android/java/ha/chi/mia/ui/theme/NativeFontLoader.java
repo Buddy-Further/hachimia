@@ -24,6 +24,10 @@ public final class NativeFontLoader {
 
     public static float readLineSpacingMultiplier(boolean useSerif) { return useSerif ? 1.54f : LINE_SPACING_MULTIPLIER; }
     public static float readLetterSpacing(boolean useSerif) { return useSerif ? 0.01f : 0f; }
+    /** Web 仅对内置 CC Inter / CC Hei 设 size-adjust: 93%，跟随系统与导入字体 u:<id> 均保持 100%。 */
+    public static float uiFontSizeAdjust() {
+        return (useSystemUiFont || !activeUiFontId.isEmpty()) ? 1.0f : NativeTheme.UI_SIZE_ADJUST;
+    }
 
     private static final String[] BODY_FONT_PATHS = {
         "/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoSansSC-Regular.otf",

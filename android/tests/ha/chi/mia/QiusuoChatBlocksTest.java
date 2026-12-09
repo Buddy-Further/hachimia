@@ -818,10 +818,16 @@ public final class QiusuoChatBlocksTest {
         check(Math.abs(RichTextFormatter.cssLineHeightRatio(true) - 1.78f) < 1e-4f
                 && Math.abs(RichTextFormatter.cssLineHeightRatio(false) - 1.70f) < 1e-4f,
             "RichTextFormatter.cssLineHeightRatio matches Web 1.78 (serif) / 1.70 (sans)");
-        check(ha.chi.mia.ui.widgets.ParagraphBindHelper.listExtraLeftDp(0, "•") == 7
-                && ha.chi.mia.ui.widgets.ParagraphBindHelper.listExtraLeftDp(1, "•") == 23
-                && ha.chi.mia.ui.widgets.ParagraphBindHelper.listExtraLeftDp(0, "1.") == 4,
-            "ParagraphBindHelper.listExtraLeftDp aligns list text to Web 21dp instead of 34dp");
+        check(ha.chi.mia.ui.widgets.ParagraphBindHelper.listExtraLeftDp(0, "•") == 9
+                && ha.chi.mia.ui.widgets.ParagraphBindHelper.listExtraLeftDp(1, "•") == 30
+                && ha.chi.mia.ui.widgets.ParagraphBindHelper.listExtraLeftDp(0, "1.") == 5
+                && ha.chi.mia.ui.widgets.ParagraphBindHelper.listExtraLeftDp(0, "10.") == 0,
+            "ParagraphBindHelper.listExtraLeftDp aligns every nesting level to Web 21dp step");
+        check(RichTextFormatter.isFilePathLink("file:///data/user/0/ha.chi.mia/a.txt")
+                && RichTextFormatter.isFilePathLink("/sdcard/hachimia/app.apk")
+                && !RichTextFormatter.isFilePathLink("https://example.com")
+                && !RichTextFormatter.isFilePathLink("conversation://abc"),
+            "RichTextFormatter.isFilePathLink classifies local file links for accent + dashed underline");
         check(RichTextFormatter.isLocalPathCode("/data/user/0/ha.chi.mia/a.txt")
                 && !RichTextFormatter.isLocalPathCode("feat/native-p0"),
             "RichTextFormatter.isLocalPathCode detects device absolute paths only");

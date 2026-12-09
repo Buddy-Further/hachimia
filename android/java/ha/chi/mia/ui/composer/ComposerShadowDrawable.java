@@ -25,7 +25,13 @@ final class ComposerShadowDrawable extends Drawable {
     private float shadowDyPx;
     private int softHaloColor;
     private float softHaloPx;
+    private int softDropColor;
+    private float softDropDyPx;
+    private float softDropBlurPx;
     private boolean configured;
+
+    private static final float[] SOFT_SPREADS = { 0.16f, 0.32f, 0.50f, 0.68f, 0.86f, 1.06f };
+    private static final float[] SOFT_WEIGHTS = { 0.21f, 0.20f, 0.18f, 0.16f, 0.14f, 0.11f };
 
     private final Paint haloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -97,6 +103,16 @@ final class ComposerShadowDrawable extends Drawable {
         if (this.softHaloColor == haloColor && Float.compare(this.softHaloPx, spread) == 0) return;
         this.softHaloColor = haloColor;
         this.softHaloPx = spread;
+        invalidateSelf();
+    }
+
+    void setSoftDropShadow(int dropColor, float dyPx, float blurPx) {
+        float blur = Math.max(0f, blurPx);
+        if (this.softDropColor == dropColor && Float.compare(this.softDropDyPx, dyPx) == 0
+            && Float.compare(this.softDropBlurPx, blur) == 0) return;
+        this.softDropColor = dropColor;
+        this.softDropDyPx = dyPx;
+        this.softDropBlurPx = blur;
         invalidateSelf();
     }
 
@@ -176,9 +192,22 @@ final class ComposerShadowDrawable extends Drawable {
         float cr = Math.min(cornerRadiusPx, maxR);
 
         if ((shadowDxPx != 0f || shadowDyPx != 0f) && ((shadowColor >>> 24) != 0)) {
+            shadowPaint.setColor(shadowColor);
             shadowRect.set(l + shadowDxPx, t + shadowDyPx, r + shadowDxPx, b + shadowDyPx);
             if (cr > 0f) canvas.drawRoundRect(shadowRect, cr, cr, shadowPaint);
             else canvas.drawRect(shadowRect, shadowPaint);
+        } else if (softDropBlurPx > 0f && ((softDropColor >>> 24) != 0)) {
+            int baseA = (softDropColor >>> 24) & 0xFF;
+            int rgb = softDropColor & 0x00FFFFFF;
+            for (int i = SOFT_SPREADS.length - 1; i >= 0; i--) {
+                float sp = softDropBlurPx * SOFT_SPREADS[i];
+                int a = Math.max(2, Math.round(baseA * SOFT_WEIGHTS[i]));
+                shadowPaint.setColor(rgb | (a << 24));
+                haloRect.set(l - sp * 0.65f, t - sp * 0.50f + softDropDyPx, r + sp * 0.65f, b + sp + softDropDyPx);
+                if (cr > 0f) canvas.drawRoundRect(haloRect, cr + sp, cr + sp, shadowPaint);
+                else canvas.drawRect(haloRect, shadowPaint);
+            }
+            shadowPaint.setColor(shadowColor);
         } else if (softHaloPx > 0f && ((softHaloColor >>> 24) != 0)) {
             int baseA = (softHaloColor >>> 24) & 0xFF;
             haloPaint.setColor((softHaloColor & 0x00FFFFFF) | (Math.max(6, baseA / 2) << 24));

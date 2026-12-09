@@ -13,6 +13,7 @@ import android.widget.TextView;
 import ha.chi.mia.ui.chat.contract.BlockBindContext;
 import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
+import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 
@@ -68,7 +69,7 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
 
         TextView label = new TextView(ctx);
         label.setIncludeFontPadding(false);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * NativeFontLoader.uiFontSizeAdjust());
         label.setTypeface(theme.uiBoldTypeface);
         label.setLetterSpacing(0.035f);
         label.setMaxLines(1);
@@ -78,7 +79,7 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
 
         TextView badge = new TextView(ctx);
         badge.setIncludeFontPadding(false);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f * NativeFontLoader.uiFontSizeAdjust());
         badge.setTypeface(theme.uiTypeface);
         badge.setGravity(Gravity.END);
         badge.setMaxLines(1);
@@ -150,13 +151,15 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
             label.setTextColor(theme.tokens.fg3Decor);
             if (typoChanged) {
                 label.setTypeface(theme.uiBoldTypeface);
-                label.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+                label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * NativeFontLoader.uiFontSizeAdjust());
                 badge.setTypeface(theme.uiTypeface);
             }
             state.badgeStyled = false;
         }
 
-        String text = block.label().isEmpty() ? "Antigravity" : block.label();
+        boolean liveSysTurn = isSystem && block.msgId().startsWith("live:") && "命令".equals(block.label());
+        String rawLabel = liveSysTurn ? "Antigravity" : (block.label().isEmpty() ? "Antigravity" : block.label());
+        String text = "Antigravity".equals(rawLabel) ? rawLabel : NativeTheme.t(rawLabel);
         if (!text.equals(state.lastLabel)) {
             state.lastLabel = text;
             label.setText(text);
@@ -182,7 +185,9 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
                 if (plainDuration) {
                     if (badge.getBackground() != null) badge.setBackground(null);
                     if (badge.getPaddingLeft() != 0 || badge.getPaddingTop() != 0) badge.setPadding(0, 0, 0, 0);
-                    if (typoChanged || !state.badgePlain) badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10.5f));
+                    if (typoChanged || !state.badgePlain) {
+                        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f * NativeFontLoader.uiFontSizeAdjust());
+                    }
                     badge.setTextColor(theme.tokens.fg3Decor);
                 } else {
                     SkinRules rules = theme.tokens.rules;

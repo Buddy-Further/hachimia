@@ -18,6 +18,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 
 import ha.chi.mia.ui.theme.AccentAdjuster;
+import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
@@ -53,6 +54,7 @@ final class ComposerPillBar extends LinearLayout {
     private float lastBodySp = -1f;
     private float lastFontScale = -1f;
     private boolean lastUseSerif;
+    private String lastFontTag = "";
     private NativeTheme lastBtnTheme;
     private boolean lastBusy;
     private boolean lastHasDraft;
@@ -173,6 +175,11 @@ final class ComposerPillBar extends LinearLayout {
             inputEdit.hasFocus(), borderInset, theme.dpF(style.cornerDp()),
             gcHard, shadowPx, shadowPx);
         containerBg.setSoftHalo(0, 0f);
+        if (!style.useHardShadow() && style.elevationDp() > 0f && style.shadowColor() != 0) {
+            containerBg.setSoftDropShadow(style.shadowColor(), theme.dpF(2f), theme.dpF(8.5f));
+        } else {
+            containerBg.setSoftDropShadow(0, 0f, 0f);
+        }
         int padV = theme.dp(style.containerPadVDp()) + borderInset;
         containerBg.applyPaddingTo(this, theme.dp(8) + borderInset, padV, theme.dp(6) + borderInset, padV);
         setMinimumHeight(theme.dp(style.minHeightDp()) + containerBg.shadowInsetBottomPx());
@@ -200,12 +207,15 @@ final class ComposerPillBar extends LinearLayout {
         inputEdit.setTextColor(theme.fg);
         inputEdit.setHintTextColor(theme.fgMuted);
         ComposerAttachMenuHelper.applyAccentCursor(inputEdit, theme);
-        if (lastBodySp != theme.bodySp || lastFontScale != theme.fontScale || lastUseSerif != theme.useSerif) {
+        String fontTag = NativeFontLoader.activeFontTag();
+        if (lastBodySp != theme.bodySp || lastFontScale != theme.fontScale
+            || lastUseSerif != theme.useSerif || !fontTag.equals(lastFontTag)) {
             lastBodySp = theme.bodySp;
             lastFontScale = theme.fontScale;
             lastUseSerif = theme.useSerif;
+            lastFontTag = fontTag;
             inputEdit.setTypeface(theme.uiTypeface);
-            inputEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
+            inputEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, (theme.bodySp + 0.5f) * NativeFontLoader.uiFontSizeAdjust());
             inputEdit.setLineSpacing(0f, 1.0f);
         }
 

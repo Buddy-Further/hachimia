@@ -71,6 +71,15 @@ public final class SkinVisuals {
         return purpleColor(null, t, dark);
     }
 
+    public static int sysBgColor(SkinRules r, ThemeTokens t, boolean dark) {
+        SkinRules sr = resolveRules(r, t);
+        if (sr.isMinimal()) return dark ? 0xFF1F222B : 0xFFF5F6FA;
+        if (sr.isPaper()) return dark ? 0xFF25232A : 0xFFF8F5FB;
+        if (sr.isCrispMono()) return dark ? 0xFF1A1A1A : 0xFFF5F5F5;
+        if (sr.isHardEdge()) return dark ? 0xFF1F1D1A : 0xFFFAF7EF;
+        return t != null ? t.bg2 : (dark ? 0xFF1E1E22 : 0xFFF4F5F8);
+    }
+
     public static float tableCornerDp(SkinRules r) {
         return r != null && r.isSoftTonal() ? 12f : 0f;
     }

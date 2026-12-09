@@ -241,7 +241,11 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
                 nbPadR = UserBubbleHelper.innerPadRight(theme); nbPadB = UserBubbleHelper.innerPadBottom(theme, joinNext);
                 ParagraphBindHelper.applyMargins(box, state.lastMargins, 0, UserBubbleHelper.marginTop(theme, joinPrev),
                     0, UserBubbleHelper.marginBottom(theme, joinNext));
-                nTextColor = UserBubbleHelper.userTextColor(theme); nStyle = 0; nTextSizeSp = theme.uiSp(theme.bodySp);
+                nTextColor = UserBubbleHelper.userTextColor(theme); nStyle = 0;
+                nTextSizeSp = theme.uiSp(theme.bodySp);
+                if (NativeFontLoader.uiFontSizeAdjust() != NativeTheme.UI_SIZE_ADJUST) {
+                    nTextSizeSp = theme.bodySp * NativeFontLoader.uiFontSizeAdjust();
+                }
             } else {
                 setVisibilityIfChanged(quoteBar, false, state);
                 nextBgMode = 0;
@@ -257,8 +261,8 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
                 nStyle = isHeading ? 1 : 0;
                 nTextColor = isHeading ? (theme.dark ? 0xFFFFFFFF : 0xFF000000) : theme.fg;
                 nPadL = padH + extraLeft; nPadR = padH;
-                nPadT = isHeading ? theme.dp(level <= 2 ? 13 : 11) : padTop;
-                nPadB = isHeading ? theme.dp(5) : padBot;
+                nPadT = isHeading ? theme.dp(level <= 2 ? 16 : 15) : padTop;
+                nPadB = isHeading ? theme.dp(6) : padBot;
             }
 
             if (state.lastBoxGravity != nextBoxGravity) {
@@ -324,7 +328,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             tv.setMaxWidth(nextMaxW);
         }
 
-        ParagraphBindHelper.bindMarker(markerView, state.markerState, theme, variant, isUser, block.marker(), block.checked());
+        ParagraphBindHelper.bindMarker(markerView, state.markerState, theme, variant, isUser, block.marker(), block.checked(), indent);
         boolean serifMode = (!isUser || "quote".equals(variant)) && theme.useSerif;
         ParagraphBindHelper.bindRichTextAndSelection(tv, block.text(), block.spans(), theme, state.cachedMetricsParams,
             ctx.onRenderCrash(), ctx.selectionStart(), ctx.selectionEnd(), state.linkHandler,

@@ -15,6 +15,7 @@ import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.UserBubbleClusterBlock;
+import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.widgets.ParagraphBindHelper;
 import ha.chi.mia.ui.widgets.ParagraphTextView;
@@ -193,7 +194,7 @@ public final class UserBubbleClusterBinder implements BlockBinder<UserBubbleClus
                 rv.tv.setOnRenderCrash(rv.onRenderCrash);
             }
 
-            float sp = theme.uiSp(UserBubbleHelper.textSizeSpForParagraph(theme, variant, item.level()));
+            float sp = UserBubbleHelper.textSizeSpForParagraph(theme, variant, item.level()) * NativeFontLoader.uiFontSizeAdjust();
             boolean fontChanged = rv.theme != theme || Float.compare(rv.sizeSp, sp) != 0 || rv.bold != isHeading;
             if (rv.textColor != userColor) {
                 rv.textColor = userColor;

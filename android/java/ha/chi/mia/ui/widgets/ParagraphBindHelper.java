@@ -27,6 +27,7 @@ public final class ParagraphBindHelper {
         public boolean styled;
         public String lastText = "";
         public int lastColor;
+        public int lastIndent = -1;
         public boolean lastDotMode;
         public final GradientDrawable bulletDot = new GradientDrawable();
     }
@@ -80,10 +81,12 @@ public final class ParagraphBindHelper {
         tv.setLineSpacing(0f, 1f);
     }
 
-    /** 列表项左缩进（对齐 Web ul/ol padding-inline-start: 21px，圆点落在左侧留白内而非文字前叠 21dp）。 */
+    /** 列表项左缩进（对齐 Web ul/ol 每层 padding-inline-start: 21px：一级文字起于 +21dp，二级起于 +42dp）。 */
     public static int listExtraLeftDp(int indent, String marker) {
-        int base = "•".equals(marker) ? 7 : 4;
-        return Math.max(0, indent) * 16 + base;
+        int lv = Math.max(0, indent);
+        if ("•".equals(marker)) return lv * 21 + 9;
+        int ordBase = (marker != null && marker.length() >= 3) ? 0 : 5;
+        return lv * 21 + ordBase;
     }
 
     public static int listItemPadTop(NativeTheme theme) {
@@ -107,6 +110,19 @@ public final class ParagraphBindHelper {
         String marker,
         boolean checked
     ) {
+        bindMarker(markerView, state, theme, variant, isUser, marker, checked, 0);
+    }
+
+    public static void bindMarker(
+        TextView markerView,
+        MarkerState state,
+        NativeTheme theme,
+        String variant,
+        boolean isUser,
+        String marker,
+        boolean checked,
+        int indent
+    ) {
         boolean showMarker = !"quote".equals(variant) && !isUser && !"heading".equals(variant) && !marker.isEmpty();
         if (showMarker) {
             if (!state.visible) {
@@ -114,6 +130,7 @@ public final class ParagraphBindHelper {
                 markerView.setVisibility(View.VISIBLE);
             }
             boolean dotMode = "•".equals(marker);
+            int lv = Math.max(0, indent);
             int mColor = UserBubbleHelper.markerColor(theme, variant, marker, checked);
             if (!state.styled || state.theme != theme || state.lastDotMode != dotMode) {
                 markerView.setIncludeFontPadding(false);
@@ -126,7 +143,7 @@ public final class ParagraphBindHelper {
                 markerView.setMinimumHeight(lhPx);
                 markerView.setLetterSpacing(NativeFontLoader.readLetterSpacing(theme.useSerif));
                 if (markerView.getLayoutParams() instanceof LinearLayout.LayoutParams mlp) {
-                    int me = theme.dp(dotMode ? 7 : 4);
+                    int me = theme.dp(dotMode ? 7 : 5);
                     if (mlp.getMarginEnd() != me) {
                         mlp.setMarginEnd(me);
                         markerView.setLayoutParams(mlp);
@@ -136,16 +153,34 @@ public final class ParagraphBindHelper {
                 state.theme = theme;
                 state.lastDotMode = dotMode;
                 state.lastColor = 0;
+                state.lastIndent = -1;
                 state.lastText = "\uFFFF";
             }
             if (dotMode) {
-                if (state.lastColor != mColor || !"\u200B".equals(state.lastText)) {
+                if (state.lastColor != mColor || state.lastIndent != lv || !"\u200B".equals(state.lastText)) {
                     state.lastColor = mColor;
+                    state.lastIndent = lv;
                     state.lastText = "\u200B";
-                    int d = Math.max(4, theme.dp(4.5f));
-                    state.bulletDot.setShape(GradientDrawable.OVAL);
-                    state.bulletDot.setColor(mColor);
-                    state.bulletDot.setBounds(0, 0, d, d);
+                    if (lv == 1) {
+                        int d = Math.max(5, theme.dp(5.5f));
+                        int sw = Math.max(1, Math.round(theme.dpF(1.25f)));
+                        state.bulletDot.setShape(GradientDrawable.OVAL);
+                        state.bulletDot.setColor(0);
+                        state.bulletDot.setStroke(sw, mColor);
+                        state.bulletDot.setBounds(0, 0, d, d);
+                    } else if (lv >= 2) {
+                        int d = Math.max(4, theme.dp(4.5f));
+                        state.bulletDot.setShape(GradientDrawable.RECTANGLE);
+                        state.bulletDot.setColor(mColor);
+                        state.bulletDot.setStroke(0, 0);
+                        state.bulletDot.setBounds(0, 0, d, d);
+                    } else {
+                        int d = Math.max(4, theme.dp(5f));
+                        state.bulletDot.setShape(GradientDrawable.OVAL);
+                        state.bulletDot.setColor(mColor);
+                        state.bulletDot.setStroke(0, 0);
+                        state.bulletDot.setBounds(0, 0, d, d);
+                    }
                     markerView.setText("\u200B");
                     markerView.setCompoundDrawablesRelative(state.bulletDot, null, null, null);
                 }
@@ -182,7 +217,7 @@ public final class ParagraphBindHelper {
                 markerView.setVisibility(View.VISIBLE);
             }
             if (!state.styled || state.theme != theme) {
-                markerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(theme.bodySp));
+                markerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.bodySp * NativeFontLoader.uiFontSizeAdjust());
                 markerView.setTypeface(theme.uiTypeface, Typeface.NORMAL);
                 applyCssLineBase(markerView);
                 int lhPx = RichTextFormatter.computeLineHeightPx(

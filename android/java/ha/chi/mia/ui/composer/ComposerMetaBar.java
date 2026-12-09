@@ -13,6 +13,7 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
+import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeIcons;
 
@@ -79,7 +80,7 @@ final class ComposerMetaBar extends ViewGroup {
         setMinimumHeight(theme.dp(18));
 
         projectPill = new LinearLayout(ctx);
-        projectLabel = ComposerMetaPillHelper.makeText(ctx, theme, "", 11.5f);
+        projectLabel = ComposerMetaPillHelper.makeText(ctx, theme, "", 12f);
         projectIcon = ComposerMetaPillHelper.initProjectPillViews(ctx, theme, projectPill, projectLabel);
         addView(projectPill);
 
@@ -87,7 +88,7 @@ final class ComposerMetaBar extends ViewGroup {
         sep1.setVisibility(GONE);
         addView(sep1);
 
-        modelLabel = ComposerMetaPillHelper.makeClickableText(ctx, theme, NativeTheme.t("默认模型"), 11.5f);
+        modelLabel = ComposerMetaPillHelper.makeClickableText(ctx, theme, NativeTheme.t("默认模型"), 12f);
         modelLabel.setEllipsize(TextUtils.TruncateAt.END);
         modelLabel.setMaxWidth(theme.dp(220));
         modelLabel.setOnClickListener(v -> ComposerPopups.showModelPicker(ctx, this.theme, modelLabel, modelInfo, quotaBrief, callbacks));
@@ -97,7 +98,7 @@ final class ComposerMetaBar extends ViewGroup {
         sep2.setVisibility(GONE);
         addView(sep2);
 
-        quotaLabel = ComposerMetaPillHelper.makeClickableText(ctx, theme, "", 11.5f);
+        quotaLabel = ComposerMetaPillHelper.makeClickableText(ctx, theme, "", 12f);
         quotaLabel.setVisibility(GONE);
         quotaLabel.setOnClickListener(v -> {
             if (callbacks != null) callbacks.onOpenQuotaHint();
@@ -109,7 +110,7 @@ final class ComposerMetaBar extends ViewGroup {
 
         permBtn = new LinearLayout(ctx);
         permBtn.setOnClickListener(v -> ComposerPopups.showPermModeDialog(ctx, this.theme, permBtn, permMode, callbacks));
-        permLabel = ComposerMetaPillHelper.makeText(ctx, theme, NativeTheme.t(LiveStatusModels.permissionModeLabel(permMode)), 11.5f);
+        permLabel = ComposerMetaPillHelper.makeText(ctx, theme, NativeTheme.t(LiveStatusModels.permissionModeLabel(permMode)), 12f);
         permWarnIcon = ComposerMetaPillHelper.initPermBtnViews(ctx, theme, permBtn, permLabel);
         addView(permBtn);
 
@@ -117,7 +118,7 @@ final class ComposerMetaBar extends ViewGroup {
         sep4.setVisibility(GONE);
         addView(sep4);
 
-        runTimerLabel = ComposerMetaPillHelper.makeText(ctx, theme, "", 11.5f);
+        runTimerLabel = ComposerMetaPillHelper.makeText(ctx, theme, "", 11f);
         runTimerLabel.setFontFeatureSettings("tnum");
         runTimerLabel.setVisibility(GONE);
         addView(runTimerLabel);
@@ -126,7 +127,7 @@ final class ComposerMetaBar extends ViewGroup {
         sep5.setVisibility(GONE);
         addView(sep5);
 
-        draftRecoveryLabel = ComposerMetaPillHelper.makeClickableText(ctx, theme, "", 11.5f);
+        draftRecoveryLabel = ComposerMetaPillHelper.makeClickableText(ctx, theme, "", 12f);
         draftRecoveryLabel.setVisibility(GONE);
         draftRecoveryLabel.setOnClickListener(v -> {
             if (onDraftRecoveryClick != null) onDraftRecoveryClick.run();
@@ -274,7 +275,7 @@ final class ComposerMetaBar extends ViewGroup {
         ComposerMetaPillHelper.updateModelLabel(modelLabel, modelInfo, theme, fallbackModel);
         draftRecoveryLabel.setTextColor(theme.tokens.accent);
         draftRecoveryLabel.setTypeface(theme.uiTypeface);
-        draftRecoveryLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+        draftRecoveryLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * NativeFontLoader.uiFontSizeAdjust());
         permStyleInit = false;
         syncPermStyle();
     }
