@@ -39,6 +39,7 @@ import java.util.List;
  * 底部输入主胶囊栏（承载 ＋、EditText、插话⚡、发送/停止矢量图标按钮与 144Hz StyleState 着色）。
  */
 public final class ComposerPillBar extends LinearLayout {
+    public static final String[] RECEIVE_CONTENT_MIME_TYPES = { "image/*", "video/*", "audio/*", "application/*" };
     interface Listener {
         void onPlusClicked();
         void onInterjectClicked();
@@ -351,7 +352,7 @@ public final class ComposerPillBar extends LinearLayout {
             return false;
         });
 
-        ViewCompat.setOnReceiveContentListener(inputEdit, new String[] { "image/*", "*/*" }, (v, payload) -> {
+        ViewCompat.setOnReceiveContentListener(inputEdit, RECEIVE_CONTENT_MIME_TYPES, (v, payload) -> {
             Pair<ContentInfoCompat, ContentInfoCompat> split = payload.partition(item -> item.getUri() != null);
             if (split.first != null && split.first.getClip() != null) {
                 List<Uri> uris = extractClipUris(split.first.getClip());

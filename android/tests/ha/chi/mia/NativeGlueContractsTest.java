@@ -289,6 +289,12 @@ public final class NativeGlueContractsTest {
             "IME_NULL Shift+Enter does not send");
         check(ComposerPillBar.shouldSendOnEditorAction("newline", EditorInfo.IME_NULL, true, true, false),
             "IME_NULL Ctrl+Enter sends in newline mode");
+        check(ComposerPillBar.RECEIVE_CONTENT_MIME_TYPES != null && ComposerPillBar.RECEIVE_CONTENT_MIME_TYPES.length > 0,
+            "RECEIVE_CONTENT_MIME_TYPES non-empty");
+        for (String mime : ComposerPillBar.RECEIVE_CONTENT_MIME_TYPES) {
+            check(mime != null && !mime.isEmpty() && !mime.startsWith("*") && mime.indexOf('/') > 0,
+                "View.setOnReceiveContentListener forbids leading '*' MIME: " + mime);
+        }
 
         check(WorkspaceColumns.isFoldLayoutEnabled("1"), "cc_lay_fold == \"1\" -> fold layout enabled");
         check(WorkspaceColumns.isFoldLayoutEnabled(null), "cc_lay_fold == null -> default enabled");
