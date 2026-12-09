@@ -13,6 +13,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
@@ -21,27 +22,35 @@ import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiMotion;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 /**
- * 顶栏右侧轻量内联展开工具条（#tb-tools）与回底按钮（#btn-bottom）封装（零暗罩、零弹窗）。
+ * 顶栏右侧工具条（1:1 对齐主力 #tb-pins + #tb-tools + #btn-more）：
+ * 支持 files / term / web / palette / new 五键的常驻/收起/隐藏与排序同步，及回底按钮与顶部状态胶囊。
  */
 final class ChatTopbarMenu {
     static final int JUMP_END_GAP_DP = 16;
     static final int JUMP_BOTTOM_MARGIN_DP = 14;
+    static final List<String> DEFAULT_ORDER = List.of("files", "term", "web", "palette", "new");
+    private static final String PREF_TB_OPEN = "native_tb_open";
 
+    private final Context ctx;
+    private final LinearLayout pinsStrip;
     private final LinearLayout toolsStrip;
-    private final ImageView newBtn;
-    private final ImageView themeBtn;
-    private final ImageView usageBtn;
-    private final ImageView infoBtn;
-    private final ImageView reloadBtn;
-    private final ImageView filesBtn;
-    private final ImageView terminalBtn, workbenchBtn;
-    private final ImageView moreBtn;
-    private Runnable fileAction, terminalAction, workbenchAction;
-    private boolean filesOpen;
-
+    private final Map<String, ImageView> buttons = new LinkedHashMap<>();
+    private final ImageView filesBtn, termBtn, webBtn, paletteBtn, newBtn, moreBtn;
+    private Runnable fileAction, terminalAction, browserAction, paletteAction, newChatAction;
+    private boolean filesOpen, docked, expanded;
+    private int lastWidthPx;
     private NativeTheme theme;
-    private boolean expanded;
+    private List<String> cfgOrder = DEFAULT_ORDER;
+    private Set<String> cfgPin = Set.of();
+    private Set<String> cfgOff = Set.of();
 
     ChatTopbarMenu(
         Context ctx,
@@ -53,54 +62,121 @@ final class ChatTopbarMenu {
         Runnable onOpenSessionInfo,
         Runnable onReload
     ) {
+        this.ctx = ctx;
         this.theme = theme;
+        this.newChatAction = onNewChat;
+
+        pinsStrip = new LinearLayout(ctx);
+        pinsStrip.setOrientation(LinearLayout.HORIZONTAL);
+        pinsStrip.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.addView(pinsStrip, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         toolsStrip = new LinearLayout(ctx);
         toolsStrip.setOrientation(LinearLayout.HORIZONTAL);
         toolsStrip.setGravity(Gravity.CENTER_VERTICAL);
-        toolsStrip.setVisibility(View.GONE);
         topBar.addView(toolsStrip, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        newBtn = makeIconBtn(ctx, theme, "ic_plus", NativeTheme.t("新建会话"), 34, 34, 7, onNewChat);
-        themeBtn = makeIconBtn(ctx, theme, "ic_sliders", NativeTheme.t("外观与排版"), 34, 34, 7, onOpenThemePicker);
-        usageBtn = makeIconBtn(ctx, theme, "ic_tool_list", NativeTheme.t("上下文用量"), 34, 34, 7, onOpenContextUsage);
-        infoBtn = makeIconBtn(ctx, theme, "ic_tool_read", NativeTheme.t("会话详情"), 34, 34, 7, onOpenSessionInfo);
-        reloadBtn = makeIconBtn(ctx, theme, "ic_refresh", NativeTheme.t("重新加载"), 34, 34, 7, onReload);
-
-        toolsStrip.addView(newBtn);
-        toolsStrip.addView(themeBtn);
-        toolsStrip.addView(usageBtn);
-        toolsStrip.addView(infoBtn);
-        toolsStrip.addView(reloadBtn);
         filesBtn = makeIconBtn(ctx, theme, "ic_folder", NativeTheme.t("浏览文件"), 34, 34, 7, () -> {
-            setExpanded(false);
             if (fileAction != null) fileAction.run();
         });
-        filesBtn.setVisibility(View.GONE);
-        toolsStrip.addView(filesBtn);
-        terminalBtn = makeIconBtn(ctx, theme, "ic_tool_shell", NativeTheme.t("终端"), 34, 34, 7, () -> {
-            setExpanded(false);
+        termBtn = makeIconBtn(ctx, theme, "ic_tool_shell", NativeTheme.t("终端"), 34, 34, 7, () -> {
             if (terminalAction != null) terminalAction.run();
         });
-        terminalBtn.setVisibility(View.GONE);
-        toolsStrip.addView(terminalBtn);
-        workbenchBtn = makeIconBtn(ctx, theme, "ic_tool_list", NativeTheme.t("更多工具"), 34, 34, 7, () -> {
-            setExpanded(false);
-            if (workbenchAction != null) workbenchAction.run();
+        webBtn = makeIconBtn(ctx, theme, "ic_tool_web", NativeTheme.t("浏览器"), 34, 34, 7, () -> {
+            if (browserAction != null) browserAction.run();
         });
-        workbenchBtn.setTooltipText(NativeTheme.t("更多工具"));
-        workbenchBtn.setVisibility(View.GONE);
-        toolsStrip.addView(workbenchBtn);
+        paletteBtn = makeIconBtn(ctx, theme, "ic_bolt", NativeTheme.t("命令面板"), 34, 34, 7, () -> {
+            if (paletteAction != null) paletteAction.run();
+        });
+        newBtn = makeIconBtn(ctx, theme, "ic_plus", NativeTheme.t("新建会话"), 34, 34, 7, () -> {
+            if (newChatAction != null) newChatAction.run();
+        });
+
+        buttons.put("files", filesBtn);
+        buttons.put("term", termBtn);
+        buttons.put("web", webBtn);
+        buttons.put("palette", paletteBtn);
+        buttons.put("new", newBtn);
 
         moreBtn = makeIconBtn(ctx, theme, "ic_more_horiz", NativeTheme.t("展开工具"), 36, 34, 7, () -> setExpanded(!expanded));
         topBar.addView(moreBtn);
-        syncGap(ctx.getResources().getDisplayMetrics().widthPixels);
-        syncMoreButtonVisual();
+
+        this.expanded = "1".equals(NativeHostBridge.readUiPrefs(ctx).get(PREF_TB_OPEN));
+        toolsStrip.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        lastWidthPx = ctx.getResources().getDisplayMetrics().widthPixels;
+        relayoutTools();
+        syncMoreButtonVisual(false);
+    }
+
+    void setFileAction(Runnable action) { fileAction = action; relayoutTools(); }
+    void setTerminalAction(Runnable action) { terminalAction = action; relayoutTools(); }
+    void setBrowserAction(Runnable action) { browserAction = action; relayoutTools(); }
+    void setPaletteAction(Runnable action) { paletteAction = action; relayoutTools(); }
+    void setToolMenuAction(Runnable action) { /* 主力顶栏仅保留五键，Git/PDF 工具箱位于文件栏 */ }
+
+    void setDocked(boolean nextDocked) {
+        if (this.docked == nextDocked) return;
+        this.docked = nextDocked;
+        relayoutTools();
+    }
+
+    void applyConfig(List<String> order, List<String> pin, List<String> off) {
+        List<String> nextOrder = new ArrayList<>();
+        if (order != null) {
+            for (String k : order) if (buttons.containsKey(k) && !nextOrder.contains(k)) nextOrder.add(k);
+        }
+        for (String k : DEFAULT_ORDER) if (!nextOrder.contains(k)) nextOrder.add(k);
+        Set<String> nextPin = new LinkedHashSet<>();
+        if (pin != null) for (String k : pin) if (buttons.containsKey(k)) nextPin.add(k);
+        Set<String> nextOff = new LinkedHashSet<>();
+        if (off != null) for (String k : off) if (buttons.containsKey(k)) nextOff.add(k);
+        cfgOrder = List.copyOf(nextOrder);
+        cfgPin = Set.copyOf(nextPin);
+        cfgOff = Set.copyOf(nextOff);
+        relayoutTools();
+    }
+
+    private boolean isAvailable(String key) {
+        return switch (key) {
+            case "files" -> fileAction != null;
+            case "term" -> terminalAction != null;
+            case "web" -> browserAction != null;
+            case "palette" -> paletteAction != null;
+            case "new" -> newChatAction != null;
+            default -> false;
+        };
+    }
+
+    private void relayoutTools() {
+        pinsStrip.removeAllViews();
+        toolsStrip.removeAllViews();
+        int foldCount = 0;
+        for (String key : cfgOrder) {
+            ImageView btn = buttons.get(key);
+            if (btn == null) continue;
+            boolean off = cfgOff.contains(key) || !isAvailable(key);
+            boolean pinned = cfgPin.contains(key) && !off;
+            // 主力 style.css:1246 — 宽屏常驻左栏时隐藏收起区里的「新建」，常驻到 #tb-pins 时仍保留
+            boolean hiddenByDock = docked && "new".equals(key) && !pinned;
+            if (off || hiddenByDock) continue;
+            if (pinned) {
+                pinsStrip.addView(btn);
+            } else {
+                toolsStrip.addView(btn);
+                foldCount++;
+            }
+        }
+        pinsStrip.setVisibility(pinsStrip.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        moreBtn.setVisibility(foldCount > 0 ? View.VISIBLE : View.GONE);
+        toolsStrip.setVisibility(foldCount > 0 && expanded ? View.VISIBLE : View.GONE);
+        syncGap(lastWidthPx);
     }
 
     void syncGap(int widthPx) {
         if (theme == null) return;
+        lastWidthPx = widthPx;
         boolean compact = widthPx > 0 && widthPx <= theme.dp(420);
         int gapPx = theme.dp(compact ? 2 : 6);
         int moreW = theme.dp(compact ? 34 : 36);
@@ -108,14 +184,14 @@ final class ChatTopbarMenu {
             mlp.width = moreW;
             moreBtn.setLayoutParams(mlp);
         }
-        setStartMargin(themeBtn, gapPx);
-        setStartMargin(usageBtn, gapPx);
-        setStartMargin(infoBtn, gapPx);
-        setStartMargin(reloadBtn, gapPx);
-        setStartMargin(filesBtn, gapPx);
-        setStartMargin(terminalBtn, gapPx);
-        setStartMargin(workbenchBtn, gapPx);
-        setStartMargin(moreBtn, gapPx);
+        for (int i = 0; i < pinsStrip.getChildCount(); i++) {
+            setStartMargin(pinsStrip.getChildAt(i), i == 0 ? 0 : gapPx);
+        }
+        boolean hasPins = pinsStrip.getChildCount() > 0;
+        for (int i = 0; i < toolsStrip.getChildCount(); i++) {
+            setStartMargin(toolsStrip.getChildAt(i), (i == 0 && !hasPins) ? 0 : gapPx);
+        }
+        setStartMargin(moreBtn, (hasPins || (expanded && toolsStrip.getChildCount() > 0)) ? gapPx : 0);
     }
 
     private static void setStartMargin(View v, int marginPx) {
@@ -124,21 +200,6 @@ final class ChatTopbarMenu {
             lp.setMarginStart(marginPx);
             v.setLayoutParams(lp);
         }
-    }
-
-    void setFileAction(Runnable action) {
-        fileAction = action;
-        filesBtn.setVisibility(action != null ? View.VISIBLE : View.GONE);
-    }
-
-    void setTerminalAction(Runnable action) {
-        terminalAction = action;
-        terminalBtn.setVisibility(action != null ? View.VISIBLE : View.GONE);
-    }
-
-    void setToolMenuAction(Runnable action) {
-        workbenchAction = action;
-        workbenchBtn.setVisibility(action != null ? View.VISIBLE : View.GONE);
     }
 
     void setFilesOpen(boolean open) {
@@ -153,42 +214,40 @@ final class ChatTopbarMenu {
     void setExpanded(boolean open) {
         if (this.expanded == open) return;
         this.expanded = open;
-        toolsStrip.setVisibility(open ? View.VISIBLE : View.GONE);
-        if (open) {
+        NativeHostBridge.writeUiPref(ctx, PREF_TB_OPEN, open ? "1" : "0");
+        toolsStrip.setVisibility(open && toolsStrip.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        if (open && toolsStrip.getChildCount() > 0) {
             boolean rtl = toolsStrip.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-            var actions = new java.util.ArrayList<>(java.util.List.of(newBtn, themeBtn, usageBtn, infoBtn, reloadBtn));
-            if (fileAction != null) actions.add(filesBtn);
-            if (terminalAction != null) actions.add(terminalBtn);
-            if (workbenchAction != null) actions.add(workbenchBtn);
-            UiMotion.staggerRevealRow(actions.toArray(new View[0]), theme != null ? theme.dpF(12f) : 24f, rtl);
+            View[] children = new View[toolsStrip.getChildCount()];
+            for (int i = 0; i < children.length; i++) children[i] = toolsStrip.getChildAt(i);
+            UiMotion.staggerRevealRow(children, theme != null ? theme.dpF(12f) : 24f, rtl);
         }
-        syncMoreButtonVisual();
+        syncGap(lastWidthPx);
+        syncMoreButtonVisual(true);
     }
 
     void applyTheme(NativeTheme nextTheme) {
         if (nextTheme == null) return;
         this.theme = nextTheme;
-        ThemeIcons.applyTo(newBtn, "ic_plus", theme.fgSub);
-        ThemeIcons.applyTo(themeBtn, "ic_sliders", theme.fgSub);
-        ThemeIcons.applyTo(usageBtn, "ic_tool_list", theme.fgSub);
-        ThemeIcons.applyTo(infoBtn, "ic_tool_read", theme.fgSub);
-        ThemeIcons.applyTo(reloadBtn, "ic_refresh", theme.fgSub);
         ThemeIcons.applyTo(filesBtn, "ic_folder", filesOpen ? theme.accent : theme.fgSub);
-        ThemeIcons.applyTo(terminalBtn, "ic_tool_shell", theme.fgSub);
-        ThemeIcons.applyTo(workbenchBtn, "ic_tool_list", theme.fgSub);
-        syncMoreButtonVisual();
+        ThemeIcons.applyTo(termBtn, "ic_tool_shell", theme.fgSub);
+        ThemeIcons.applyTo(webBtn, "ic_tool_web", theme.fgSub);
+        ThemeIcons.applyTo(paletteBtn, "ic_bolt", theme.fgSub);
+        ThemeIcons.applyTo(newBtn, "ic_plus", theme.fgSub);
+        syncMoreButtonVisual(false);
     }
 
-    private void syncMoreButtonVisual() {
+    private void syncMoreButtonVisual(boolean animate) {
         if (theme == null) return;
         if (expanded) {
             ThemeIcons.applyTo(moreBtn, "ic_chev_down", theme.fgSub);
             boolean rtl = moreBtn.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-            UiMotion.rotateTo(moreBtn, rtl ? 90f : -90f, 180L);
+            float deg = rtl ? 90f : -90f;
+            if (animate) UiMotion.rotateTo(moreBtn, deg, 180L); else moreBtn.setRotation(deg);
             moreBtn.setContentDescription(NativeTheme.t("收起工具"));
         } else {
             ThemeIcons.applyTo(moreBtn, "ic_more_horiz", theme.fgSub);
-            UiMotion.rotateTo(moreBtn, 0f, 160L);
+            if (animate) UiMotion.rotateTo(moreBtn, 0f, 160L); else moreBtn.setRotation(0f);
             moreBtn.setContentDescription(NativeTheme.t("展开工具"));
         }
     }
@@ -203,6 +262,7 @@ final class ChatTopbarMenu {
         iv.setPadding(pad, pad, pad, pad);
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         iv.setContentDescription(desc);
+        iv.setTooltipText(desc);
         iv.setClickable(true);
         iv.setFocusable(true);
         iv.setStateListAnimator(null);
@@ -250,9 +310,7 @@ final class ChatTopbarMenu {
             host.addView(button, jlp);
         }
 
-        void setVisible(boolean visible) {
-            UiMotion.fadeScaleVisible(button, visible);
-        }
+        void setVisible(boolean visible) { UiMotion.fadeScaleVisible(button, visible); }
 
         void setLatestMode(boolean latestMode) {
             if (latestMode != lastLatest) {
@@ -273,8 +331,7 @@ final class ChatTopbarMenu {
 
         void applyTheme(NativeTheme theme) {
             SkinRules rules = theme.tokens.rules;
-            ThemeDialogHelper.applyLightShadow(button, 0f,
-                SkinVisuals.jumpBottomShadowColor(theme.dark));
+            ThemeDialogHelper.applyLightShadow(button, 0f, SkinVisuals.jumpBottomShadowColor(theme.dark));
             bg.setColor(theme.tokens.bg2);
             bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(20f)));
             int strokePx = theme.borderPx(rules.cardStrokeDp(1f));
@@ -319,10 +376,7 @@ final class ChatTopbarMenu {
             host.addView(view, blp);
         }
 
-        void reset() {
-            uiHandler.removeCallbacks(tick);
-            debounce.reset();
-        }
+        void reset() { uiHandler.removeCallbacks(tick); debounce.reset(); }
 
         void update(ChatState s, NativeTheme theme) {
             if (s == null) return;
@@ -349,25 +403,23 @@ final class ChatTopbarMenu {
                 lastClickable = clickable;
                 view.setClickable(clickable);
                 view.setEnabled(clickable);
-                view.setVisibility(visibleMode == BannerDebounce.MODE_GONE ? View.GONE : View.VISIBLE);
-                if (visibleMode != BannerDebounce.MODE_GONE) {
+                if (visibleMode == BannerDebounce.MODE_GONE) {
+                    view.setVisibility(View.GONE);
+                } else {
                     view.setText(bannerText);
                     view.setTextColor(bannerColor);
+                    view.setVisibility(View.VISIBLE);
                 }
             }
-            if (decision.nextCheckDelayMs() >= 0L) uiHandler.postDelayed(tick, decision.nextCheckDelayMs());
+            if (decision.nextCheckDelayMs() > 0L) uiHandler.postDelayed(tick, decision.nextCheckDelayMs());
         }
 
-        void applyTheme(NativeTheme theme, int cardStroke, int strokeColor) {
-            SkinRules rules = theme.tokens.rules;
-            view.setElevation(0f);
+        void applyTheme(NativeTheme theme, int strokePx, int strokeColor) {
             view.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
             view.setTypeface(theme.uiTypeface);
-            bg.setColor(theme.tokens.bg3);
-            bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(16f)));
-            bg.setStroke(cardStroke, strokeColor);
-            view.setTextColor(lastMode == BannerDebounce.MODE_ERROR ? theme.errColor
-                : lastMode == BannerDebounce.MODE_EMPTY ? theme.fgMuted : theme.fgSub);
+            bg.setColor(theme.tokens.bg2);
+            bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(16f)));
+            bg.setStroke(strokePx, strokeColor);
         }
     }
 }

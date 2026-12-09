@@ -43,7 +43,7 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
     private TerminalCanvas canvas;
     private AlertDialog confirm;
     private boolean visible, destroyed, busy, initialized, disposedOnHide, refreshOnReturn;
-    private String selected = "";
+    private String selected = "", pendingCwd = "";
     private long lastInputWarning, visibilityGeneration;
 
     public TerminalPane(Context context, NativeTheme theme, Runnable onVisibilityChanged) {
@@ -63,8 +63,12 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
     public boolean isOpen() { return visible; }
     public void focusHeader() { if (!hasFocus()) chrome.requestBarFocus(); }
 
-    public void show(boolean modal) {
-        if (visible || destroyed) return;
+    public void show(boolean modal) { show(modal, ""); }
+
+    public void show(boolean modal, String cwd) {
+        if (destroyed) return;
+        if (cwd != null && cwd.startsWith("/")) pendingCwd = cwd;
+        if (visible) { if (!pendingCwd.isEmpty() && inForeground() && readyNow() && !busy) create(); return; }
         visible = true;
         setVisibility(VISIBLE);
         onVisibilityChanged.run();
@@ -152,18 +156,8 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
     }
 
     private void onLoadTimeout() { if (!readyNow() && visible) failed(); }
-
-    @Override public void ready() {
-        ui.removeCallbacks(loadingTimeout);
-        canvas.theme(theme);
-        if (inForeground() && !busy) refresh(!initialized);
-    }
-
-    @Override public void failed() {
-        ui.removeCallbacks(loadingTimeout);
-        unmount();
-        if (visible) showProblem("终端组件未能加载");
-    }
+    @Override public void ready() { ui.removeCallbacks(loadingTimeout); canvas.theme(theme); if (inForeground() && !busy) refresh(!initialized); }
+    @Override public void failed() { ui.removeCallbacks(loadingTimeout); unmount(); if (visible) showProblem("终端组件未能加载"); }
 
     private void retry() {
         if (!inForeground() || busy) return;
@@ -185,7 +179,7 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
                 if (!inForeground() || !readyNow()) return;
                 if (generation != visibilityGeneration) { refresh(allowCreate); return; }
                 if (!result.available() && sessions.isEmpty()) showProblem("网关没有可用的终端程序");
-                else if (selected.isEmpty() && allowCreate && !initialized) create();
+                else if (!pendingCwd.isEmpty() || (selected.isEmpty() && allowCreate && !initialized)) create();
                 else { initialized = true; showSelection(); }
             });
         }, "终端连接失败");
@@ -226,11 +220,12 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
             showProblem("打开的终端已达上限");
             return;
         }
-        // Avoid duplicate creation if the response is lost. Refresh instead of replaying POST.
         initialized = true;
+        String cwd = pendingCwd;
+        pendingCwd = "";
         beginWork();
         submit(() -> {
-            Session created = gateway.create(80, 24);
+            Session created = gateway.create(80, 24, cwd);
             ui.post(() -> {
                 if (destroyed) return;
                 busy = false;

@@ -25,10 +25,9 @@ import ha.chi.mia.ui.widgets.RichTextFormatter;
 import ha.chi.mia.ui.widgets.TableBlockView;
 import ha.chi.mia.ui.widgets.ToolStepContentFormatter;
 
-/** P3 原生工作台总装配：管理面板与输入，实际三栏几何由 WorkspaceColumns 处理。 */
+/** P3 原生工作台总装配：管理左栏、中栏（聊天 / 九整页）、右栏（文件树 / 终端 / 工具）及全窗设置覆盖层。 */
 public final class NativeWorkspaceShell extends FrameLayout {
 
-    /** 系统 TRIM_MEMORY_RUNNING_CRITICAL / COMPLETE 时主动释放静态富文本、高亮、表格与图标缓存。 */
     public static void trimUiCaches() {
         RichTextFormatter.clearCacheForTest();
         CodeBlockView.clearCache();
@@ -42,11 +41,15 @@ public final class NativeWorkspaceShell extends FrameLayout {
 
     private final WorkspaceColumns columns;
     private final NativeWorkspaceDrawerHost drawerHost;
+    private final FrameLayout centerPageSlot;
+    private final FrameLayout settingsOverlaySlot;
     private final NativeChatView chatView;
     private final ComposerView composerView;
     private final SessionDrawerView drawerView;
     private final WorkspaceFilesController files;
     private final NativeWorkspaceTools tools;
+    private final NativeUiSyncHelper uiSync;
+    private final NativeSurfaceCoordinator surfaces;
     private final NativeSettingsEntry settings;
     private final NativeWorkspaceController controller;
     private final Runnable unsubscribeFolder;
@@ -69,8 +72,12 @@ public final class NativeWorkspaceShell extends FrameLayout {
         this.act = act;
         this.theme = NativeTheme.defaultTheme(act);
         drawerHost = new NativeWorkspaceDrawerHost(act, this::closeOverlayDrawer);
+
+        FrameLayout centerStack = new FrameLayout(act);
         LinearLayout chatColumn = new LinearLayout(act);
         chatColumn.setOrientation(LinearLayout.VERTICAL);
+        centerStack.addView(chatColumn, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         final NativeWorkspaceController[] ctrlRef = new NativeWorkspaceController[1];
 
@@ -78,40 +85,62 @@ public final class NativeWorkspaceShell extends FrameLayout {
         chatColumn.addView(chatView, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        composerView = new ComposerView(act, theme, new ComposerDelegateProxy(ctrlRef));
+        composerView = new ComposerView(act, theme, ShellLayoutHelper.composerProxy(ctrlRef));
         chatColumn.addView(composerView, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        drawerView = new SessionDrawerView(act, theme, NativeHostBridge.appLabel(), ShellLayoutHelper.drawerProxy(ctrlRef));
-        drawerView.setChromeActions(this::toggleDrawer, chatView::openThemeDialog);
+        centerPageSlot = new FrameLayout(act);
+        centerPageSlot.setVisibility(View.GONE);
+        centerStack.addView(centerPageSlot, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        chatView.topBarView().addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> syncCenterPageTopMargin());
 
-        WorkspaceFileClient fileClient = new WorkspaceFileClient(act);
-        files = new WorkspaceFilesController(act, theme, new WorkspaceFilesController.Source() {
-            @Override public WorkspaceFiles.Directory list(String path) throws java.io.IOException {
-                return fileClient.list(path);
-            }
-            @Override public WorkspaceFiles.Document file(String path) throws java.io.IOException {
-                return fileClient.file(path);
-            }
-            @Override public WorkspaceFiles.Document diff(String path) throws java.io.IOException {
-                return fileClient.diff(path);
-            }
-        }, () -> setFilesOpen(false));
-        columns = new WorkspaceColumns(act, theme, drawerHost.dockedDrawerSlot, chatColumn, files.view(),
+        drawerView = new SessionDrawerView(act, theme, NativeHostBridge.appLabel(), ShellLayoutHelper.drawerProxy(ctrlRef));
+
+        files = new WorkspaceFilesController(act, theme,
+            ShellLayoutHelper.fileSource(new WorkspaceFileClient(act)), () -> setFilesOpen(false));
+
+        columns = new WorkspaceColumns(act, theme, drawerHost.dockedDrawerSlot, centerStack, files.view(),
             drawerHost.overlayLayer, this::onColumnsMeasured);
         addView(columns, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        settingsOverlaySlot = new FrameLayout(act);
+        settingsOverlaySlot.setVisibility(View.GONE);
+        addView(settingsOverlaySlot, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
         unsubscribeFolder = chatView.controller().store().select(ChatState::cwd, files::setWorkingDirectory);
         chatView.setFilesAction(this::toggleFiles);
         if (NativeHostBridge.bridgeOnly()) {
-            chatView.setTerminalAction(this::showTerminal);
-            tools = new NativeWorkspaceTools(act, theme, columns, files, composerView,
-                () -> chatView.controller().store().getState(), this::prepareTool, this::revealFiles);
-            chatView.setToolMenuAction(tools::menu);
+            chatView.setTerminalAction(() -> showTerminal(""));
+            tools = new NativeWorkspaceTools(act, theme, columns, files, composerView, chatView,
+                () -> chatView.controller().store().getState(), this::prepareTool, this::revealFiles, this::showTerminal);
+            chatView.setBrowserAction(tools::browser);
+            chatView.setPaletteAction(this::openCommandPaletteFromTopbar);
         } else tools = null;
 
         controller = new NativeWorkspaceController(act, drawerView, chatView, composerView, this::closeOverlayDrawer, tools);
-        settings = tools == null ? null : new NativeSettingsEntry(act, chatView, controller, tools, this::prepareSettings);
-        if (settings != null) drawerView.setAccountActions(settings.actions());
+        if (tools != null) {
+            final NativeSettingsEntry[] entryRef = new NativeSettingsEntry[1];
+            uiSync = new NativeUiSyncHelper(act, drawerView, chatView, new NativeUiSyncHelper.Listener() {
+                @Override public void onAccountMenuStateChanged(boolean loginMode, Boolean loggedIn, int updateCount) {
+                    if (entryRef[0] != null) {
+                        entryRef[0].updateAccountState(loginMode, loggedIn, updateCount);
+                        drawerView.setAccountActions(entryRef[0].actions());
+                    }
+                }
+                @Override public void onLoggedOut() { controller.onLoggedOutFromMenu(); }
+            });
+            surfaces = new NativeSurfaceCoordinator(
+                act, theme, centerPageSlot, settingsOverlaySlot, drawerView, chatView, composerView,
+                files, tools, controller, uiSync, createSurfaceHooks());
+            settings = new NativeSettingsEntry(surfaces, uiSync, chatView);
+            entryRef[0] = settings;
+            drawerView.setAccountActions(settings.actions());
+            controller.setSurfaceHooks(surfaces::openCenterPage, surfaces::closeCenterPage, this::revealFiles, uiSync::saveNavPins);
+        } else { uiSync = null; surfaces = null; settings = null; }
+        drawerView.setChromeActions(this::toggleDrawer, () -> {
+            if (surfaces != null) surfaces.openSettings("general", false, false); else chatView.openThemeDialog();
+        });
         ctrlRef[0] = controller;
 
         applyShellTheme(theme);
@@ -133,19 +162,19 @@ public final class NativeWorkspaceShell extends FrameLayout {
             }
             @Override public void onNewChat() { controller.onSwitchToNewChat(); }
             @Override public boolean onOpenToolLink(NativeChatView.LinkAction link) { return tools != null && tools.openLink(link); }
-            @Override public ha.chi.mia.ui.model.ComposerModels.QuotaBrief getQuotaBrief() {
-                return controller.quotaBrief();
-            }
+            @Override public ha.chi.mia.ui.model.ComposerModels.QuotaBrief getQuotaBrief() { return controller.quotaBrief(); }
         });
 
         drawerHost.syncDrawerPlacement(drawerView, true, false);
         NativeKeyboardHelper.attach(act, this, this::onSystemInsets, new NativeKeyboardHelper.ImeAnimationDelegate() {
             private int protectedBelowChat;
             @Override public int computeListLiftPx(int startLift, int endLift) {
+                if (surfaces != null && surfaces.isCenterPageOpen()) return 0;
                 protectedBelowChat = Math.max(0, columns.spaceBelowChat() - Math.min(startLift, endLift));
                 return chatView.computeImeListLiftPx(startLift, endLift);
             }
             @Override public void onImeTranslation(float composerTy, float listTy) {
+                if (surfaces != null && surfaces.isCenterPageOpen()) return;
                 if (composerTy < 0f && protectedBelowChat > 0) {
                     float delta = Math.max(0f, -composerTy - protectedBelowChat);
                     listTy *= delta / -composerTy;
@@ -156,9 +185,55 @@ public final class NativeWorkspaceShell extends FrameLayout {
             }
         });
         controller.boot();
+        if (uiSync != null) uiSync.refreshAll();
         if (NativeTheme.isDevBuild()) {
             postDelayed(() -> { if (!destroyed) ChaosConsoleUi.checkCrashWalOnStart(act, theme); }, 600L);
         }
+    }
+
+    private NativeSurfaceCoordinator.ShellHooks createSurfaceHooks() {
+        return new NativeSurfaceCoordinator.ShellHooks() {
+            @Override public void onCenterPageVisibilityChanged(boolean open) {
+                syncCenterPageTopMargin();
+                composerView.setVisibility(open ? View.INVISIBLE : View.VISIBLE);
+                if (open) composerView.clearFocus();
+            }
+            @Override public void onOpenFilesAt(String path) { openFilesFromSurface(path, false); }
+            @Override public void onOpenFileSource(String path) { openFilesFromSurface(path, true); }
+            @Override public void onOpenTerminalAt(String cwd) { showTerminal(cwd); }
+            @Override public void onOpenDrawerForPinEdit() {
+                if (observedPlan != null && observedPlan.canDockDrawer()) {
+                    dockedDrawerOpen = true;
+                    columns.setDrawerOpen(true);
+                } else if (!overlayDrawerOpen) {
+                    openOverlayDrawer();
+                }
+                drawerView.enterNavPinEditMode();
+            }
+            @Override public void onCloseOverlayDrawer() { closeOverlayDrawer(); }
+            @Override public void onHideKeyboard() { hideKeyboard(); }
+        };
+    }
+
+    private void openFilesFromSurface(String path, boolean sourceFile) {
+        if (tools != null) tools.close();
+        if (terminalOpen()) terminal.hide(false);
+        revealFiles();
+        if (path != null && !path.isEmpty()) { if (sourceFile) files.showSource(path); else files.browseFolder(path); }
+    }
+
+    private void syncCenterPageTopMargin() {
+        int topH = chatView.topBarView().getHeight();
+        if (topH > 0 && centerPageSlot.getLayoutParams() instanceof FrameLayout.LayoutParams lp && lp.topMargin != topH) {
+            lp.topMargin = topH;
+            centerPageSlot.setLayoutParams(lp);
+        }
+    }
+
+    private void openCommandPaletteFromTopbar() {
+        if (surfaces != null && surfaces.isCenterPageOpen()) surfaces.closeCenterPage();
+        String cur = composerView.currentInputText();
+        composerView.setInputText(cur.startsWith("/") ? cur : ("/" + cur), true);
     }
 
     private void onSystemInsets(int l, int t, int r, int b) {
@@ -169,43 +244,15 @@ public final class NativeWorkspaceShell extends FrameLayout {
     }
 
     private void dispatchSplitInsets() {
-        WorkspaceGeometry.Plan plan = observedPlan;
-        boolean rtl = columns.getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-        int total = columns.windowWidth();
-        int top = Math.max(0, sysT - columns.readingHeight().start());
-        int bottom = Math.max(0, sysB - (columns.windowHeight() - columns.readingHeight().end()));
-        int chatLeft = edgeInset(plan.chat(), total, rtl, true);
-        int chatRight = edgeInset(plan.chat(), total, rtl, false);
-        WorkspaceGeometry.Span side = plan.drawerDocked() ? plan.drawer() : plan.chat();
-        drawerView.applySystemInsets(edgeInset(side, total, rtl, true), top,
-            edgeInset(side, total, rtl, false), bottom);
-        chatView.applySystemInsets(chatLeft, top, chatRight, 0, inMeasure);
-        composerView.applySystemInsets(chatLeft, chatRight, bottom);
-        files.setInsets(edgeInset(plan.files(), total, rtl, true), top,
-            edgeInset(plan.files(), total, rtl, false), bottom);
         View end = toolOpen() ? tools.current() : terminalOpen() ? terminal : null;
-        if (end != null) {
-            WorkspaceGeometry.Span span = plan.terminal();
-            int l = edgeInset(span, total, rtl, true), r = edgeInset(span, total, rtl, false);
-            if (end.getPaddingLeft() != l || end.getPaddingTop() != top
-                    || end.getPaddingRight() != r || end.getPaddingBottom() != bottom) end.setPadding(l, top, r, bottom);
-        }
+        ShellLayoutHelper.dispatchSplitInsets(columns, observedPlan, sysL, sysT, sysR, sysB, inMeasure,
+            drawerView, chatView, composerView, surfaces, files, end);
     }
 
-    private int edgeInset(WorkspaceGeometry.Span span, int total, boolean rtl, boolean left) {
-        int x = span.physicalStart(total, rtl);
-        int cutout = left ? sysL - x : sysR - (total - x - span.width());
-        return Math.max(0, Math.min(cutout, span.width()));
-    }
-
-    @Override
-    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+    @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         inMeasure = true;
-        try {
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-        } finally {
-            inMeasure = false;
-        }
+        try { super.onMeasure(widthMeasureSpec, heightMeasureSpec); }
+        finally { inMeasure = false; }
     }
 
     private void onColumnsMeasured(WorkspaceGeometry.Plan plan, boolean geometryChanged) {
@@ -214,41 +261,21 @@ public final class NativeWorkspaceShell extends FrameLayout {
         boolean docked = plan.drawerDocked();
         NativeChatChrome.setDockedForHost(chatView, docked);
         chatView.setFilesOpen(plan.files().width() > 0);
-        // Only geometry is updated here. Loading and reparenting happen after measure/layout.
-        boolean layoutChanged = previous == null || !samePlacement(previous, plan) || geometryChanged;
+        boolean layoutChanged = previous == null || !ShellLayoutHelper.samePlacement(previous, plan) || geometryChanged;
         if (layoutChanged && previous != null) post(files::onGeometryChanged);
         if (layoutChanged || previous.filesOpen() != plan.filesOpen()
                 || drawerHost.needsDrawerReparent(drawerView, docked, overlayDrawerOpen)) {
-            syncTopAndChatInsets();
+            ShellLayoutHelper.syncTopAndChatInsets(columns, observedPlan, sysL, sysT, sysR, inMeasure, chatView);
             schedulePlacementSync();
         }
     }
 
-    private void syncTopAndChatInsets() {
-        int total = columns.windowWidth();
-        boolean rtl = columns.getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-        int top = Math.max(0, sysT - columns.readingHeight().start());
-        int left = edgeInset(observedPlan.chat(), total, rtl, true);
-        int right = edgeInset(observedPlan.chat(), total, rtl, false);
-        chatView.applySystemInsets(left, top, right, 0, inMeasure);
-    }
-
-    private static boolean samePlacement(WorkspaceGeometry.Plan a, WorkspaceGeometry.Plan b) {
-        return a.drawerDocked() == b.drawerDocked() && a.canDockDrawer() == b.canDockDrawer()
-            && (a.files().width() > 0) == (b.files().width() > 0) && a.filesOverlay() == b.filesOverlay()
-            && a.terminalDocked() == b.terminalDocked() && a.terminalOverlay() == b.terminalOverlay()
-            && (a.chat().start() == 0) == (b.chat().start() == 0)
-            && (a.files().start() == 0) == (b.files().start() == 0);
-    }
-
-    @Override
-    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         if (w > 0 && (w != oldw || h != oldh)) schedulePlacementSync();
     }
 
-    @Override
-    protected void onConfigurationChanged(Configuration newConfig) {
+    @Override protected void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         onHostConfigChanged();
     }
@@ -256,6 +283,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
     public void onHostResume() {
         onHostConfigChanged();
         controller.onHostResume();
+        if (uiSync != null) uiSync.refreshAll();
     }
 
     public void onHostConfigChanged() {
@@ -264,21 +292,28 @@ public final class NativeWorkspaceShell extends FrameLayout {
         schedulePlacementSync();
     }
 
-    public boolean onActivityResult(int req, int res, Intent data) { return controller.onActivityResult(req, res, data); }
+    public boolean onActivityResult(int req, int res, Intent data) {
+        if (surfaces != null && surfaces.onActivityResult(req, res, data)) return true;
+        return controller.onActivityResult(req, res, data);
+    }
 
     public boolean onBackPressed() {
+        if (surfaces != null && surfaces.isSettingsOpen()) return surfaces.onBackPressed();
         if (composerView.dismissOverlaysIfOpen()) return true;
         if (overlayDrawerOpen) { closeOverlayDrawer(); return true; }
         if (tools != null && tools.back()) return true;
         if (terminalOpen()) { terminal.hide(false); return true; }
         if (observedPlan != null && observedPlan.files().width() > 0 && files.back()) return true;
         if (columns.hasFileOverlay()) { setFilesOpen(false); return true; }
+        if (surfaces != null && surfaces.isCenterPageOpen()) return surfaces.onBackPressed();
         return false;
     }
 
     public void destroy() {
         destroyed = true;
         if (settings != null) settings.destroy();
+        if (surfaces != null) surfaces.destroy();
+        if (uiSync != null) uiSync.destroy();
         removeCallbacks(deferredOverlayBlur);
         unsubscribeFolder.run();
         if (terminal != null) terminal.destroy();
@@ -296,12 +331,6 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private boolean terminalOpen() { return terminal != null && terminal.isOpen(); }
     private boolean toolOpen() { return tools != null && tools.current() != null; }
 
-    private void prepareSettings() {
-        NativeDetailDialogs.dismissQuotaPopover();
-        composerView.dismissOverlaysIfOpen();
-        hideKeyboard();
-    }
-
     private void prepareTool() {
         if (terminalOpen()) terminal.hide(false);
         composerView.dismissOverlaysIfOpen();
@@ -309,8 +338,9 @@ public final class NativeWorkspaceShell extends FrameLayout {
         if (columns.willOverlayTool()) hideKeyboard();
     }
 
-    private void showTerminal() {
-        if (destroyed || terminalOpen()) return;
+    private void showTerminal(String cwd) {
+        if (destroyed) return;
+        if (terminalOpen() && (cwd == null || !cwd.startsWith("/"))) return;
         if (tools != null) tools.close();
         composerView.dismissOverlaysIfOpen();
         closeOverlayDrawer();
@@ -320,7 +350,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
             terminal = new TerminalPane(act, theme, () -> columns.setTerminalOpen(terminalOpen()));
             columns.attachTerminal(terminal);
         }
-        terminal.show(modal);
+        terminal.show(modal, cwd);
     }
 
     private void toggleFiles() {
@@ -349,6 +379,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         if (observedPlan == null) return;
         if (observedPlan.canDockDrawer()) {
             dockedDrawerOpen = !dockedDrawerOpen;
+            if (!dockedDrawerOpen) drawerView.exitNavPinEditMode();
             columns.setDrawerOpen(dockedDrawerOpen);
         } else if (overlayDrawerOpen) closeOverlayDrawer();
         else openOverlayDrawer();
@@ -359,23 +390,20 @@ public final class NativeWorkspaceShell extends FrameLayout {
         chatView.setOverlayCovered(true);
         syncDrawerPlacement();
         removeCallbacks(deferredOverlayBlur);
-        if (UiMotion.enabled()) {
-            // Wait for the drawer slide before spending GPU time on the blur.
-            postDelayed(deferredOverlayBlur, 225L);
-        } else applyDeferredOverlayBlur();
+        if (UiMotion.enabled()) postDelayed(deferredOverlayBlur, 225L);
+        else applyDeferredOverlayBlur();
     }
 
     private void closeOverlayDrawer() {
         if (!overlayDrawerOpen) return;
         drawerView.dismissAccountActions();
+        drawerView.exitNavPinEditMode();
         overlayDrawerOpen = false;
         syncDrawerPlacement();
     }
 
     private void schedulePlacementSync() {
-        if (!destroyed) drawerHost.schedulePlacementSync(this, () -> {
-            if (!destroyed) syncDrawerPlacement();
-        });
+        if (!destroyed) drawerHost.schedulePlacementSync(this, () -> { if (!destroyed) syncDrawerPlacement(); });
     }
 
     private void syncDrawerPlacement() {
@@ -409,38 +437,8 @@ public final class NativeWorkspaceShell extends FrameLayout {
         files.applyTheme(theme);
         if (terminal != null) terminal.applyTheme(theme);
         if (tools != null) tools.applyTheme(theme);
+        if (surfaces != null) surfaces.applyTheme(theme);
         columns.applyTheme(theme);
         schedulePlacementSync();
-    }
-
-    private static final class ComposerDelegateProxy implements ha.chi.mia.ui.composer.ComposerCallbacks {
-        private final NativeWorkspaceController[] ref;
-        ComposerDelegateProxy(NativeWorkspaceController[] ref) { this.ref = ref; }
-        private NativeWorkspaceController c() { return ref[0]; }
-        @Override public void onSendMessage(String t, java.util.List<ha.chi.mia.ui.model.ComposerModels.AttachmentItem> a, String i, String m) { if (c() != null) c().onSendMessage(t, a, i, m); }
-        @Override public void onAbortRun() { if (c() != null) c().onAbortRun(); }
-        @Override public void onPickFiles() { if (c() != null) c().onPickFiles(); }
-        @Override public void onTakePhoto() { if (c() != null) c().onTakePhoto(); }
-        @Override public void onTakeScreenshot() { if (c() != null) c().onTakeScreenshot(); }
-        @Override public void onQuickAllowPerm(String p) { if (c() != null) c().onQuickAllowPerm(p); }
-        @Override public void onBatchAllowPerms(java.util.List<String> ps) { if (c() != null) c().onBatchAllowPerms(ps); }
-        @Override public void onJumpToPerm(String p) { if (c() != null) c().onJumpToPerm(p); }
-        @Override public void onStopBgTask(String t) { if (c() != null) c().onStopBgTask(t); }
-        @Override public void onQueuePromote(String q) { if (c() != null) c().onQueuePromote(q); }
-        @Override public void onQueueRemove(String q) { if (c() != null) c().onQueueRemove(q); }
-        @Override public void onQueueClear(java.util.List<String> qs) { if (c() != null) c().onQueueClear(qs); }
-        @Override public void onInterruptedContinue(ha.chi.mia.ui.model.LiveStatusModels.InterruptedRun r) { if (c() != null) c().onInterruptedContinue(r); }
-        @Override public void onInterruptedResend(ha.chi.mia.ui.model.LiveStatusModels.InterruptedRun r) { if (c() != null) c().onInterruptedResend(r); }
-        @Override public void onInterruptedDismiss(String id) { if (c() != null) c().onInterruptedDismiss(id); }
-        @Override public void onChangePermMode(String m) { if (c() != null) c().onChangePermMode(m); }
-        @Override public void onLoadModelsCatalog(String b, java.util.function.Consumer<ha.chi.mia.ui.model.ComposerModels.ModelsCatalog> cb) { if (c() != null) c().onLoadModelsCatalog(b, cb); }
-        @Override public void onSelectSessionModel(String p, String m, String e, boolean r) { if (c() != null) c().onSelectSessionModel(p, m, e, r); }
-        @Override public void onQuerySlashCommands(java.util.function.Consumer<java.util.List<ha.chi.mia.ui.model.ComposerModels.SlashCommandItem>> cb) { if (c() != null) c().onQuerySlashCommands(cb); }
-        @Override public void onQueryFiles(String d, String q, java.util.function.Consumer<ha.chi.mia.ui.model.ComposerCodec.FilesPage> cb) { if (c() != null) c().onQueryFiles(d, q, cb); }
-        @Override public void onOpenQuotaHint() { if (c() != null) c().onOpenQuotaHint(); }
-        @Override public void onNewSession() { if (c() != null) c().onNewSession(); }
-        @Override public void onOpenCapabilities() { if (c() != null) c().onOpenCapabilities(); }
-        @Override public void onPreviewAttachment(ha.chi.mia.ui.model.ComposerModels.AttachmentItem att) { if (c() != null) c().onPreviewAttachment(att); }
-        @Override public void onTakeScreenshotDelayed(int delaySec) { if (c() != null) c().onTakeScreenshotDelayed(delaySec); }
     }
 }

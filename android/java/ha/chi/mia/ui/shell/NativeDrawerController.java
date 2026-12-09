@@ -37,6 +37,9 @@ final class NativeDrawerController implements DrawerCallbacks {
         void onWorkspaceDirDetected(String workspaceDir);
         boolean isSessionRunning(String sessionId);
         boolean isDestroyed();
+        default void onOpenSessionsPage() {}
+        default void onOpenBookmarksPage() {}
+        default void onNavPinsChanged(List<String> pins) {}
     }
 
     private final Activity act;
@@ -66,6 +69,9 @@ final class NativeDrawerController implements DrawerCallbacks {
     }
 
     @Override public void onNewChat() { host.onSwitchToNewChat(); }
+    @Override public void onOpenSessionsPage() { host.onOpenSessionsPage(); }
+    @Override public void onOpenBookmarksPage() { host.onOpenBookmarksPage(); }
+    @Override public void onNavPinsChanged(List<String> pins) { host.onNavPinsChanged(pins); }
     @Override public void onSelectSession(SessionSummary summary, String searchQuery) { host.onSwitchToSession(summary, searchQuery); }
 
     @Override

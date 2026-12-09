@@ -1,0 +1,60 @@
+/* Isolated native-surface overrides:
+ * Keep original web index.html/style.css intact; hide native-owned shell chrome
+ * (#topbar, #ctxbar, #chat, #composer, #drawer) while keeping hidden SVG templates alive for Help legends. */
+
+html, body {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
+#topbar,
+#ctxbar,
+#chat,
+#composer,
+#drawer,
+#ws-tabs,
+#ws-split,
+#dropzone,
+#files,
+#viewer,
+#git,
+#term,
+#term-textview,
+#browser,
+#sheet,
+#popup {
+  display: none !important;
+}
+
+/* Center page mode: #pages fills the entire center pane below the native topbar */
+html.surface-mode-page #pages {
+  top: 0 !important;
+  bottom: 0 !important;
+  inset-inline: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  z-index: 30 !important;
+  animation: none !important;
+}
+
+html.surface-mode-page #pages #page-body {
+  padding-bottom: calc(var(--safe-b, 0px) + 28px);
+}
+
+/* Settings overlay mode: transparent WebView host so #set-ov scrim floats seamlessly over native workspace */
+html.surface-mode-settings,
+html.surface-mode-settings body {
+  background: transparent !important;
+}
+
+html.surface-mode-settings #pages {
+  display: none !important;
+}
+
+html.surface-mode-settings #set-ov {
+  inset: 0 !important;
+}
+
+html.surface-mode-settings #set-ov.narrow .set-sheet {
+  padding-top: var(--safe-t, 0px) !important;
+}

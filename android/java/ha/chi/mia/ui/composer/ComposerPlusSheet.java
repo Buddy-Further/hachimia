@@ -140,7 +140,9 @@ final class ComposerPlusSheet {
         tiles.addView(shotTile, equalColLp());
         tiles.addView(makeTile(ctx, theme, "ic_folder", NativeTheme.t("浏览文件"), () -> {
             dismiss(dismissRef);
-            if (onInsertAt != null) onInsertAt.run();
+            if (cb == null || !cb.onBrowseFiles()) {
+                if (onInsertAt != null) onInsertAt.run();
+            }
         }), equalColLp());
         body.addView(tiles);
 
@@ -177,7 +179,7 @@ final class ComposerPlusSheet {
         addCmdItem(body, ctx, theme, "ic_learn", "沉淀技能规则", "/learn", onInsertCommand, dismissRef);
         body.addView(makeItem(ctx, theme, "ic_usage", NativeTheme.t("用量统计"), null, () -> {
             dismiss(dismissRef);
-            if (cb != null) cb.onOpenQuotaHint();
+            if (cb != null) cb.onOpenUsagePage();
         }));
         body.addView(makeItem(ctx, theme, "ic_plug", NativeTheme.t("能力与工具"), null, () -> {
             dismiss(dismissRef);

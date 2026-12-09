@@ -17,6 +17,18 @@ public final class WorkspaceFiles {
 
     public record Entry(String name, boolean directory, String kind) {
         public boolean textCandidate() { return "text".equals(kind) || "other".equals(kind); }
+        public boolean isImage() {
+            if ("image".equals(kind)) return true;
+            String ext = extension(name);
+            return "png".equals(ext) || "jpg".equals(ext) || "jpeg".equals(ext)
+                || "webp".equals(ext) || "gif".equals(ext) || "bmp".equals(ext);
+        }
+        public boolean isArchive() {
+            if ("archive".equals(kind)) return true;
+            String ext = extension(name);
+            return "zip".equals(ext) || "tar".equals(ext) || "gz".equals(ext) || "tgz".equals(ext)
+                || "7z".equals(ext) || "rar".equals(ext) || "bz2".equals(ext) || "xz".equals(ext);
+        }
     }
     public record Directory(String path, String parent, List<Entry> entries, List<String> roots, boolean truncated) {
         public Directory { entries = List.copyOf(entries); roots = List.copyOf(roots); }
@@ -25,10 +37,19 @@ public final class WorkspaceFiles {
 
     private WorkspaceFiles() {}
 
-    public static String listRequest(String directory) {
-        return "/api/files?path=" + encode(directory.isEmpty() ? "" : requireAbsolute(directory));
+    public static String listRequest(String directory) { return listRequest(directory, false); }
+    public static String listRequest(String directory, boolean hidden) {
+        String base = "/api/files?path=" + encode(directory.isEmpty() ? "" : requireAbsolute(directory));
+        return hidden ? (base + "&hidden=1") : base;
     }
     public static String fileRequest(String path) { return "/api/file?path=" + encode(requireAbsolute(path)); }
+    public static String newFileRequest(String path) { return "/api/file/new?path=" + encode(requireAbsolute(path)); }
+    public static String mkdirRequest(String path) { return "/api/file/mkdir?path=" + encode(requireAbsolute(path)); }
+    public static String renameRequest(String from, String newName) {
+        if (!validName(newName)) throw new IllegalArgumentException("Invalid file name");
+        return "/api/file/rename?from=" + encode(requireAbsolute(from)) + "&name=" + encode(newName);
+    }
+    public static String deleteRequest(String path) { return "/api/file/delete?path=" + encode(requireAbsolute(path)); }
     public static String diffRequest(String path) {
         // Git pathspec magic / glob 若按原样收到，有可能把别的文件也卷进结果；这里不提供这种含糊的单文件预览。
         path = requireAbsolute(path);

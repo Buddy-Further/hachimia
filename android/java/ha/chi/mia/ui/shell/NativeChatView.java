@@ -134,8 +134,13 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     void setHostDelegate(HostDelegate delegate) { this.hostDelegate = delegate; }
     void setFilesAction(Runnable action) { chrome.setFilesAction(action); }
     void setTerminalAction(Runnable action) { chrome.setTerminalAction(action); }
+    void setBrowserAction(Runnable action) { chrome.setBrowserAction(action); }
+    void setPaletteAction(Runnable action) { chrome.setPaletteAction(action); }
     void setToolMenuAction(Runnable action) { chrome.setToolMenuAction(action); }
     void setFilesOpen(boolean open) { chrome.setFilesOpen(open); }
+    void applyTopbarConfig(List<String> order, List<String> pin, List<String> off) { chrome.applyTopbarConfig(order, pin, off); }
+    void setPageHeader(String pageId, String title, String sub, Runnable onClose) { chrome.setPageHeader(pageId, title, sub, onClose); }
+    View topBarView() { return chrome.topBar(); }
     void setQuotaCallbacks(Runnable onRefreshQuota, Runnable onOpenUsage) {
         this.onRefreshQuota = onRefreshQuota;
         this.onOpenUsage = onOpenUsage;

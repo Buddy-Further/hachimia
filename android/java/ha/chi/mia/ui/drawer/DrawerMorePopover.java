@@ -1,11 +1,14 @@
 package ha.chi.mia.ui.drawer;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -32,7 +35,8 @@ final class DrawerMorePopover {
         private final TextView text;
         private final GradientDrawable shadowDr = new GradientDrawable(), fillDr = new GradientDrawable();
         private final LayerDrawable layerDr = new LayerDrawable(new Drawable[] { shadowDr, fillDr });
-        private final boolean hasAppIcon;
+        private final Drawable defaultAppIcon;
+        private boolean showingImage;
         private NativeTheme theme;
 
         private final FrameLayout.LayoutParams match = new FrameLayout.LayoutParams(
@@ -51,18 +55,62 @@ final class DrawerMorePopover {
                         AvatarBadge.this.theme.tokens.rules.isHardEdge() ? 0f : view.getWidth() * 0.5f);
                 }
             });
-            Drawable appIcon = loadAppIconSafely(ctx);
-            hasAppIcon = appIcon != null;
-            icon.setImageDrawable(appIcon);
-            icon.setVisibility(hasAppIcon ? View.VISIBLE : View.GONE);
+            defaultAppIcon = loadAppIconSafely(ctx);
+            showingImage = defaultAppIcon != null;
+            icon.setImageDrawable(defaultAppIcon);
+            icon.setVisibility(showingImage ? View.VISIBLE : View.GONE);
             box.addView(icon, match);
 
             text = new TextView(ctx);
-            text.setText(cleanTitle.substring(0, 1).toUpperCase(Locale.ROOT));
+            text.setText(initialOf(cleanTitle));
             text.setGravity(Gravity.CENTER);
             text.setIncludeFontPadding(false);
-            text.setVisibility(hasAppIcon ? View.GONE : View.VISIBLE);
+            text.setVisibility(showingImage ? View.GONE : View.VISIBLE);
             box.addView(text, match);
+        }
+
+        void setProfile(String displayName, String avatarDataUrl) {
+            Bitmap bmp = decodeDataUrl(avatarDataUrl);
+            if (bmp != null) {
+                showingImage = true;
+                icon.setImageBitmap(bmp);
+                icon.setVisibility(View.VISIBLE);
+                text.setVisibility(View.GONE);
+            } else if (displayName != null && !displayName.trim().isEmpty()
+                && !"hachimia".equalsIgnoreCase(displayName.trim())
+                && !"hachimia dev".equalsIgnoreCase(displayName.trim())) {
+                showingImage = false;
+                text.setText(initialOf(displayName));
+                icon.setVisibility(View.GONE);
+                text.setVisibility(View.VISIBLE);
+            } else if (defaultAppIcon != null) {
+                showingImage = true;
+                icon.setImageDrawable(defaultAppIcon);
+                icon.setVisibility(View.VISIBLE);
+                text.setVisibility(View.GONE);
+            } else {
+                showingImage = false;
+                text.setText(initialOf(displayName));
+                icon.setVisibility(View.GONE);
+                text.setVisibility(View.VISIBLE);
+            }
+            if (theme != null) applyTheme(theme);
+        }
+
+        private static String initialOf(String s) {
+            String t = s == null ? "" : s.trim();
+            return t.isEmpty() ? "H" : t.substring(0, 1).toUpperCase(Locale.ROOT);
+        }
+
+        private static Bitmap decodeDataUrl(String dataUrl) {
+            if (dataUrl == null || !dataUrl.startsWith("data:image/")) return null;
+            int comma = dataUrl.indexOf(";base64,");
+            if (comma < 0) return null;
+            try {
+                byte[] bytes = Base64.decode(dataUrl.substring(comma + 8), Base64.DEFAULT);
+                return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            } catch (RuntimeException ignored) { /* invalid base64 falls back to letter */ }
+            return null;
         }
 
         void applyTheme(NativeTheme nextTheme) {
@@ -80,7 +128,7 @@ final class DrawerMorePopover {
             shadowDr.setColor(rules.useHardShadow() ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : Color.TRANSPARENT);
             layerDr.setLayerInset(0, shadowPx, shadowPx, 0, 0);
             fillDr.setCornerRadius(avRadius);
-            fillDr.setColor(hasAppIcon ? Color.TRANSPARENT : (rules.isHardEdge() ? theme.accent : theme.tokens.accentBtn));
+            fillDr.setColor(showingImage ? Color.TRANSPARENT : (rules.isHardEdge() ? theme.accent : theme.tokens.accentBtn));
             fillDr.setStroke(ds.avatarStrokeDp() > 0f ? Math.max(1, theme.dp(ds.avatarStrokeDp())) : 0, theme.fg);
             layerDr.setLayerInset(1, 0, 0, shadowPx, shadowPx);
             icon.invalidateOutline();

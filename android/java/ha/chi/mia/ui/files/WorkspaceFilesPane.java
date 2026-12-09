@@ -4,11 +4,14 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
@@ -35,19 +38,29 @@ final class WorkspaceFilesPane extends LinearLayout {
         void code();
         void diff();
         void root(String path);
+        default void filter(String query) {}
+        default void insertCurrentPath() {}
+        default void editCurrentFile() {}
+        default void toggleHidden() {}
+        default void newFile() {}
+        default void newFolder() {}
+        default void openGit() {}
+        default void openPdfToolbox() {}
+        default void openArchives() {}
     }
 
     private final LinearLayout toolbar, info, docBox, tabs;
-    private final TextView title, path, treeStatus, docStatus, codeTab, diffTab, readOnly;
-    private final ImageView back, refresh, close, locations, up;
+    private final TextView title, path, treeStatus, docStatus, codeTab, diffTab, refBtn, editBtn;
+    private final EditText filterInput;
+    private final ImageView back, refresh, close, locations, up, more;
     private final WorkspaceFileListView tree;
     private final View divider;
     private final ScrollView preview;
     private CodeBlockView code;
     private NativeTheme theme;
-    private PopupWindow locationsPopup;
+    private PopupWindow locationsPopup, toolsPopup;
     private WorkspaceFiles.Document document;
-    private boolean previewMode, expanded;
+    private boolean previewMode, expanded, showHidden, suppressFilter;
     private int scrollX;
     private String cwd = "";
     private List<String> roots = List.of();
@@ -73,6 +86,7 @@ final class WorkspaceFilesPane extends LinearLayout {
         locations = icon("ic_folder", "工作目录", () -> showLocations(actions));
         up = icon("ic_chev_up", "上一级目录", actions::up);
         refresh = icon("ic_refresh", "重新加载", actions::reload);
+        more = icon("ic_more_horiz", "更多操作", () -> showTools(actions));
         close = icon("ic_close", "关闭", actions::close);
         divider = new View(context);
         addView(divider, new LayoutParams(LayoutParams.MATCH_PARENT, theme.borderPx(1f)));
@@ -85,6 +99,22 @@ final class WorkspaceFilesPane extends LinearLayout {
         path.setSingleLine();
         path.setEllipsize(TextUtils.TruncateAt.START);
         info.addView(path, matchWrap());
+        filterInput = new EditText(context);
+        filterInput.setSingleLine(true);
+        filterInput.setIncludeFontPadding(false);
+        filterInput.setHint(NativeTheme.t("过滤当前目录…"));
+        filterInput.setPadding(theme.dp(10), theme.dp(6), theme.dp(10), theme.dp(6));
+        filterInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+        filterInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (!suppressFilter) actions.filter(s == null ? "" : s.toString());
+            }
+        });
+        LayoutParams flp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        flp.topMargin = theme.dp(6);
+        info.addView(filterInput, flp);
         treeStatus = text(12f, theme.fgSub);
         treeStatus.setVisibility(GONE);
         treeStatus.setPadding(0, theme.dp(6), 0, theme.dp(4));
@@ -98,10 +128,10 @@ final class WorkspaceFilesPane extends LinearLayout {
         tabs.setPadding(theme.dp(12), theme.dp(5), theme.dp(12), theme.dp(5));
         codeTab = tab("代码", actions::code);
         diffTab = tab("改动", actions::diff);
-        readOnly = text(11f, theme.fgMuted);
-        readOnly.setText(NativeTheme.t("只读"));
-        readOnly.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        tabs.addView(readOnly, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        View tabSpacer = new View(context);
+        tabs.addView(tabSpacer, new LayoutParams(0, 1, 1f));
+        refBtn = tab("@引用", actions::insertCurrentPath);
+        editBtn = tab("编辑", actions::editCurrentFile);
         addView(tabs, matchWrap());
 
         preview = new ScrollView(context);
@@ -164,16 +194,29 @@ final class WorkspaceFilesPane extends LinearLayout {
         theme = next;
         setBackgroundColor(theme.bg);
         divider.setBackgroundColor(theme.divider);
-        for (ImageView icon : new ImageView[] { back, refresh, close, locations, up }) {
+        for (ImageView icon : new ImageView[] { back, refresh, close, locations, up, more }) {
             ThemeIcons.applyTo(icon, (String) icon.getTag(), theme.fgSub);
             icon.setBackground(ripple(theme, 9, 0));
         }
         back.setRotation(getLayoutDirection() == LAYOUT_DIRECTION_RTL ? -90f : 90f);
         title.setTextColor(theme.fg);
         title.setTypeface(theme.uiBoldTypeface);
-        for (TextView view : new TextView[] { path, treeStatus, docStatus, readOnly }) {
-            view.setTextColor(view == readOnly ? theme.fgMuted : theme.fgSub);
+        for (TextView view : new TextView[] { path, treeStatus, docStatus }) {
+            view.setTextColor(theme.fgSub);
             view.setTypeface(theme.uiTypeface);
+        }
+        filterInput.setTextColor(theme.fg);
+        filterInput.setHintTextColor(theme.fgMuted);
+        filterInput.setTypeface(theme.uiTypeface);
+        GradientDrawable filterBg = new GradientDrawable();
+        filterBg.setColor(theme.tokens.bg2);
+        filterBg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f)));
+        filterBg.setStroke(theme.borderPx(1f), theme.tokens.border);
+        filterInput.setBackground(filterBg);
+        for (TextView b : new TextView[] { refBtn, editBtn }) {
+            b.setTextColor(theme.fgSub);
+            b.setTypeface(theme.uiTypeface);
+            b.setBackground(ripple(theme, 9, 0));
         }
         syncTabStyle();
         tree.applyTheme(theme);
@@ -253,11 +296,24 @@ final class WorkspaceFilesPane extends LinearLayout {
         document = null;
     }
 
+    void setShowHidden(boolean value) { showHidden = value; }
+
+    void clearFilter() {
+        suppressFilter = true;
+        try {
+            if (filterInput.length() > 0) filterInput.setText("");
+        } finally {
+            suppressFilter = false;
+        }
+    }
+
     private void setPreviewMode(boolean value) {
         previewMode = value;
         back.setVisibility(value ? VISIBLE : GONE);
         up.setVisibility(value ? GONE : VISIBLE);
         locations.setVisibility(value ? GONE : VISIBLE);
+        more.setVisibility(value ? GONE : VISIBLE);
+        filterInput.setVisibility(value ? GONE : VISIBLE);
         treeStatus.setVisibility(!value && treeStatus.length() > 0 ? VISIBLE : GONE);
         tree.setVisibility(value ? GONE : VISIBLE);
         tabs.setVisibility(value ? VISIBLE : GONE);
@@ -265,9 +321,28 @@ final class WorkspaceFilesPane extends LinearLayout {
     }
 
     boolean dismissLocations() {
-        if (locationsPopup == null) return false;
-        locationsPopup.dismiss();
-        return true;
+        boolean closed = false;
+        if (locationsPopup != null) { locationsPopup.dismiss(); closed = true; }
+        if (toolsPopup != null) { toolsPopup.dismiss(); closed = true; }
+        return closed;
+    }
+
+    private void showTools(Actions actions) {
+        dismissLocations();
+        int maxW = getWidth() - getPaddingLeft() - getPaddingRight();
+        PopupWindow pop = WorkspaceFileDialogs.showToolsMenu(getContext(), theme, toolbar, maxW, showHidden,
+            new WorkspaceFileDialogs.ToolsMenuActions() {
+                @Override public void toggleHidden() { actions.toggleHidden(); }
+                @Override public void newFile() { actions.newFile(); }
+                @Override public void newFolder() { actions.newFolder(); }
+                @Override public void openGit() { actions.openGit(); }
+                @Override public void openPdfToolbox() { actions.openPdfToolbox(); }
+                @Override public void openArchives() { actions.openArchives(); }
+            });
+        if (pop != null) {
+            toolsPopup = pop;
+            pop.setOnDismissListener(() -> { if (toolsPopup == pop) toolsPopup = null; });
+        }
     }
 
     private void showLocations(Actions actions) {

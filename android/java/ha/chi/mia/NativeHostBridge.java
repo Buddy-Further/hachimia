@@ -79,6 +79,7 @@ public final class NativeHostBridge {
     // ── 多语言（Tr） ──
 
     public static void initTr(Context ctx) { Tr.init(ctx); }
+    public static void setLang(String code) { Tr.set(code); }
     public static String t(String zh) { return Tr.t(zh); }
     public static String f(String zh, Object... args) { return Tr.f(zh, args); }
     public static String lang() { return Tr.lang(); }

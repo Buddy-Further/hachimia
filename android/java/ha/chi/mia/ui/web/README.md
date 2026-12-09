@@ -13,6 +13,7 @@
 - dev 终端由原生后台读取签名 SSE，按代次分片经定向消息端口交给 xterm；未收到有效首帧可重试。终端页只加载受信任静态资源，不发 HTTP API 请求。
 - 「收起」保留一个 WebView 和本地滚动记录，断开输出流；「×」额外销毁 WebView。两者都不结束 PTY，重开补网关回放。只有确认「结束」才停进程；其他工具关闭须 destroy。
 - 主力版已开的 PTY 默认只读，需点「接入终端」才允许输入或改变尺寸。不要替主力版改变网关语言。
+- `NativeWebSurfacePane` 承载中栏 9 整页与全窗 9 分类设置覆盖层：复用 APK 内置原版 `assets/app/web/`，随机 `.invalid` 源、0 Cookie、严 CSP、禁用聊天 SSE，API 经私有 `WebMessagePort` 走 `SurfaceGatewayClient` 白名单代理，关闭即 destroy。
 
 ## 4. 改完必跑命令
 ```sh

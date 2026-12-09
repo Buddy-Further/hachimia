@@ -1,0 +1,276 @@
+// Isolated native-surface shim loaded BEFORE theme.js, i18n.js and app.js.
+// 1) In-memory Storage backed by native SharedPreferences snapshot (zero DOMStorage dependency).
+// 2) Blocks all EventSource connections (never opens duplicate /api/events chat SSE).
+// 3) Proxies /api/* fetch() through the private WebMessagePort to signed SurfaceGatewayClient.
+// 4) Exposes minimal, allowlisted window.CCApp proxy (no real MainActivity JS interface).
+(() => {
+  "use strict";
+
+  const B = window.__CC_SURFACE_BOOT || {};
+  let port = null;
+  let seq = 0;
+  let suppressThemeEcho = false;
+  const outbox = [];
+  const pending = new Map();
+
+  function sendRaw(obj) {
+    const payload = JSON.stringify(obj);
+    if (port) port.postMessage(payload);
+    else outbox.push(payload);
+  }
+
+  function flushOutbox() {
+    if (!port || !outbox.length) return;
+    while (outbox.length) port.postMessage(outbox.shift());
+  }
+
+  // ── 1. In-memory localStorage / sessionStorage with native sync ────
+  const SYNC_KEYS = new Set([
+    "ccapp.theme", "cc.ui", "ccapp.lang", "cc.profile", "cc.navPins", "cc.navPinsV2",
+    "ccapp.uifont", "ccapp.readfont", "ccapp.fs", "cc.font", "cc.fontSize", "cc.uiFont",
+    "cc.motion", "cc.enterKey", "cc.tbOpen", "cc.navMore", "cc.sessFold", "cc.sideFold",
+    "cc.qbWarn", "cc.qbLast", "cc.qbWarned", "cc.cmdScope", "cc.bootAck", "cc.lastRead",
+    "cc_lay_fold"
+  ]);
+
+  function makeStorage(initial, syncToNative) {
+    const store = Object.create(null);
+    if (initial && typeof initial === "object") {
+      for (const [k, v] of Object.entries(initial)) {
+        if (v != null) store[String(k)] = String(v);
+      }
+    }
+    return {
+      get length() { return Object.keys(store).length; },
+      key(i) { const ks = Object.keys(store); return i >= 0 && i < ks.length ? ks[i] : null; },
+      getItem(k) { const key = String(k); return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null; },
+      setItem(k, v) {
+        const key = String(k), val = String(v);
+        store[key] = val;
+        if (syncToNative && !suppressThemeEcho && SYNC_KEYS.has(key)) sendRaw({ t: "pref_set", k: key, v: val });
+      },
+      removeItem(k) {
+        const key = String(k);
+        delete store[key];
+        if (syncToNative && SYNC_KEYS.has(key)) sendRaw({ t: "pref_del", k: key });
+      },
+      clear() {
+        for (const k of Object.keys(store)) {
+          delete store[k];
+          if (syncToNative && SYNC_KEYS.has(k)) sendRaw({ t: "pref_del", k });
+        }
+      },
+    };
+  }
+
+  const ls = makeStorage(B.prefs, true);
+  const ss = makeStorage(null, false);
+  try { Object.defineProperty(window, "localStorage", { value: ls, configurable: true }); } catch {}
+  try { Object.defineProperty(window, "sessionStorage", { value: ss, configurable: true }); } catch {}
+
+  // ── 2. Block EventSource completely in isolated surface ────────────
+  class BlockedEventSource extends EventTarget {
+    constructor(url) {
+      super();
+      this.url = String(url || "");
+      this.readyState = 2; // CLOSED
+      this.withCredentials = false;
+      this.onopen = null;
+      this.onmessage = null;
+      this.onerror = null;
+    }
+    close() { this.readyState = 2; }
+  }
+  BlockedEventSource.CONNECTING = 0;
+  BlockedEventSource.OPEN = 1;
+  BlockedEventSource.CLOSED = 2;
+  try { window.EventSource = BlockedEventSource; } catch {}
+
+  // ── 3. Base64 helpers for binary API bodies & responses ────────────
+  function bytesToB64(u8) {
+    let bin = "";
+    const step = 0x8000;
+    for (let i = 0; i < u8.length; i += step) {
+      bin += String.fromCharCode.apply(null, u8.subarray(i, i + step));
+    }
+    return btoa(bin);
+  }
+
+  function b64ToBytes(b64) {
+    if (!b64) return new Uint8Array(0);
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async function encodeBody(body) {
+    if (body == null) return { body: null, bodyB64: null, ct: "" };
+    if (typeof body === "string") return { body, bodyB64: null, ct: "" };
+    if (body instanceof URLSearchParams) {
+      return { body: body.toString(), bodyB64: null, ct: "application/x-www-form-urlencoded;charset=UTF-8" };
+    }
+    if (body instanceof ArrayBuffer) {
+      return { body: null, bodyB64: bytesToB64(new Uint8Array(body)), ct: "application/octet-stream" };
+    }
+    if (ArrayBuffer.isView(body)) {
+      return { body: null, bodyB64: bytesToB64(new Uint8Array(body.buffer, body.byteOffset, body.byteLength)), ct: "application/octet-stream" };
+    }
+    if (typeof Blob !== "undefined" && body instanceof Blob) {
+      const ab = await body.arrayBuffer();
+      return { body: null, bodyB64: bytesToB64(new Uint8Array(ab)), ct: body.type || "application/octet-stream" };
+    }
+    return { body: String(body), bodyB64: null, ct: "" };
+  }
+
+  function headerValue(headers, name) {
+    if (!headers) return "";
+    const needle = name.toLowerCase();
+    if (headers instanceof Headers) return headers.get(name) || "";
+    if (Array.isArray(headers)) {
+      for (const [k, v] of headers) if (String(k).toLowerCase() === needle) return String(v);
+      return "";
+    }
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === needle) return String(v);
+    }
+    return "";
+  }
+
+  // ── 4. Intercept fetch() for /api/* over WebMessagePort ────────────
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = async function surfaceFetch(input, init) {
+    const rawUrl = typeof input === "string" ? input : (input && input.url) || "";
+    let pathAndQuery = "";
+    try {
+      const u = new URL(rawUrl, location.href);
+      if (u.origin === location.origin && u.pathname.startsWith("/api/")) {
+        pathAndQuery = u.pathname + u.search;
+      }
+    } catch {}
+    if (!pathAndQuery) return nativeFetch(input, init);
+
+    const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
+    const signal = (init && init.signal) || null;
+    if (signal && signal.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    const headers = (init && init.headers) || (input && input.headers) || null;
+    let ct = headerValue(headers, "content-type");
+    const lang = headerValue(headers, "x-cc-lang");
+    const enc = await encodeBody(init ? init.body : null);
+    if (!ct && enc.ct) ct = enc.ct;
+
+    const id = ++seq;
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        if (pending.delete(id)) {
+          sendRaw({ t: "api_abort", id });
+          reject(new DOMException("Aborted", "AbortError"));
+        }
+      };
+      if (signal) signal.addEventListener("abort", onAbort, { once: true });
+      pending.set(id, { resolve, reject, signal, onAbort });
+      const msg = { t: "api", id, method, path: pathAndQuery, ct, lang };
+      if (enc.body != null) msg.body = enc.body;
+      else if (enc.bodyB64 != null) msg.bodyB64 = enc.bodyB64;
+      sendRaw(msg);
+    });
+  };
+
+  // ── 5. Minimal allowlisted window.CCApp proxy (zero direct JS bridge) ─
+  let sysDark = !!B.sysDark;
+  const wallHex = typeof B.wallColor === "string" ? B.wallColor : "";
+  window.CCApp = {
+    nightMode: () => sysDark,
+    wallColor: () => wallHex,
+    openBrowser: (url) => { sendRaw({ t: "action", act: "open_browser", url: String(url || "") }); },
+    copyText: (text) => { sendRaw({ t: "action", act: "copy_text", text: String(text ?? "") }); return true; },
+    openUrl: (url) => { sendRaw({ t: "action", act: "open_url", url: String(url || "") }); },
+    shareText: (text) => { sendRaw({ t: "action", act: "share_text", text: String(text ?? "") }); },
+    saveAs: (path, name, mime) => {
+      sendRaw({ t: "action", act: "save_as", path: String(path || ""), name: String(name || ""), mime: String(mime || "") });
+    },
+    setBars: (dark) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "bars", dark: !!dark }); },
+    skinPref: (skin) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "skin", value: String(skin || "") }); },
+    themePref: (mode) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "mode", value: String(mode || "") }); },
+    accentPref: (l, d) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "accent", light: String(l || ""), dark: String(d || "") }); },
+    langPref: (lang) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "lang", value: String(lang || "") }); },
+    skinPal: (l, d) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "skinPal", light: String(l || ""), dark: String(d || "") }); },
+    gcPal: (l) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "gcPal", light: String(l || "") }); },
+  };
+
+  // ── 6. Bridge channel registry & native → web dispatch ─────────────
+  window.__ccSurfaceSend = sendRaw;
+  window.__ccSurfaceBoot = B;
+
+  function applyInsets(ins) {
+    if (!ins) return;
+    const r = document.documentElement.style;
+    if (typeof ins.top === "number") r.setProperty("--safe-t", ins.top + "px");
+    if (typeof ins.bottom === "number") r.setProperty("--safe-b", ins.bottom + "px");
+    if (typeof ins.left === "number") r.setProperty("--safe-l", ins.left + "px");
+    if (typeof ins.right === "number") r.setProperty("--safe-r", ins.right + "px");
+  }
+  applyInsets(B.insets);
+
+  function handleNativeMessage(raw) {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    if (!msg || !msg.t) return;
+    if (msg.t === "api_res") {
+      const entry = pending.get(msg.id);
+      if (!entry) return;
+      pending.delete(msg.id);
+      if (entry.signal) entry.signal.removeEventListener("abort", entry.onAbort);
+      if (msg.err) {
+        entry.reject(new Error(msg.err));
+        return;
+      }
+      const bytes = b64ToBytes(msg.bodyB64 || "");
+      const hdrs = new Headers();
+      if (msg.ct) hdrs.set("content-type", msg.ct);
+      if (msg.disp) hdrs.set("content-disposition", msg.disp);
+      const st = Number(msg.status) || 200;
+      const bodyInit = (st === 204 || st === 304) ? null : bytes;
+      entry.resolve(new Response(bodyInit, { status: st, headers: hdrs }));
+      return;
+    }
+    if (msg.t === "insets") {
+      applyInsets(msg);
+      return;
+    }
+    if (msg.t === "theme") {
+      suppressThemeEcho = true;
+      try {
+        if (typeof msg.sysDark === "boolean") sysDark = msg.sysDark;
+        if (typeof msg.themePref === "string") ls.setItem("ccapp.theme", msg.themePref);
+        if (typeof msg.uiJson === "string") ls.setItem("cc.ui", msg.uiJson);
+        if (window.Theme && typeof window.Theme.system === "function") {
+          try { window.Theme.system(sysDark); } catch {}
+        }
+        if (window.Theme && typeof window.Theme.set === "function" && typeof msg.themePref === "string") {
+          try { window.Theme.set(msg.themePref); } catch {}
+        } else if (window.Theme && typeof window.Theme.apply === "function") {
+          try { window.Theme.apply(); } catch {}
+        }
+      } finally {
+        suppressThemeEcho = false;
+      }
+      return;
+    }
+    if (window.__ccSurfaceCtrl && typeof window.__ccSurfaceCtrl.onMessage === "function") {
+      window.__ccSurfaceCtrl.onMessage(msg);
+    }
+  }
+
+  window.addEventListener("message", (ev) => {
+    if (ev.data === "hachimia-surface" && ev.ports && ev.ports[0]) {
+      port = ev.ports[0];
+      port.onmessage = (e) => handleNativeMessage(e.data);
+      port.start();
+      flushOutbox();
+      sendRaw({ t: "ready" });
+    }
+  });
+})();

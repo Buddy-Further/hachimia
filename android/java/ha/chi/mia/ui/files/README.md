@@ -7,10 +7,8 @@
 - 仅允许依赖 ui/model、ui/theme、ui/widgets、NativeHostBridge；禁止依赖 ui/chat/*、ui/composer/*。
 
 ## 3. 新增积木注册入口
-- `WorkspaceFilesController` 管理文件树与预览请求；由 shell 注入只读 Source，不直接依赖 ui/net。
-- 点击文件夹原地展开，长按以该文件夹为根；可用「工作目录」菜单切入口。
-- `WorkspaceFilesPane` 复用 ui/widgets/CodeBlockView，当前仅展示 UTF-8 文本与单文件 Git Diff。
-- 大文件只读前缀；编辑、PDF、Office、HTML 实时预览均不在第一段开启。
+- `WorkspaceFilesController` 管理文件树、过滤、预览及新建/重命名/删除请求；由 shell 注入 Source 与 `HostActions`，不直接依赖 ui/net 或 ui/chat。
+- 点击图片走原生灯箱、压缩包/PDF/Office/HTML 走工具面板、文本走 `CodeBlockView` 代码/Diff 预览；长按行可引用路径、编辑、开终端、重命名或删除（带确认）。
 
 ## 4. 改完必跑命令
 ```sh

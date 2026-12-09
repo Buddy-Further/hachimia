@@ -65,15 +65,12 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     private long lastObservedDurMs = -1L;
     private int lastObservedOutTok = -1;
     private final DrawerCallbacks drawerProxy;
+    private java.util.function.BiConsumer<String, String> openCenterPage;
+    private Runnable closeCenterPage;
+    private Runnable openFilesPane;
+    private Consumer<List<String>> saveNavPins;
 
-    NativeWorkspaceController(
-        Activity act,
-        SessionDrawerView drawer,
-        NativeChatView chatView,
-        ComposerView composer,
-        Runnable onCloseDrawerIfOverlay,
-        NativeWorkspaceTools tools
-    ) {
+    NativeWorkspaceController(Activity act, SessionDrawerView drawer, NativeChatView chatView, ComposerView composer, Runnable onCloseDrawerIfOverlay, NativeWorkspaceTools tools) {
         this.act = act;
         this.drawer = drawer;
         this.chatView = chatView;
@@ -83,16 +80,16 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         this.metaSync = new NativeSessionMetaSync(act, ui, io, chatView, composer, this);
         this.accountClient = tools == null ? null : new NativeProviderSettingsClient(act);
         this.settingsWrites = new NativeSettingsWrites(io, ui::post, this::onSharedSettingsChanged);
-        Runnable openUsage = tools == null ? metaSync::onOpenUsageDetail : () -> tools.admin(Section.USAGE);
+        Runnable openUsage = () -> openPageOrFallback("usage", tools == null ? metaSync::onOpenUsageDetail : () -> tools.admin(Section.USAGE));
         this.drawerProxy = DrawerCallbacks.withNavHandlers(drawerCtrl,
-            tools == null ? () -> toast(NativeTheme.t("项目") + " · 请在网页视图或工作区查看") : () -> tools.admin(Section.PROJECTS),
-            tools == null ? () -> toast(NativeTheme.t("定时任务") + " · 请在网页视图管理") : () -> tools.admin(Section.SCHEDULE),
-            tools == null ? () -> toast(NativeTheme.t("扩展") + " · 请在网页视图管理") : () -> tools.admin(Section.EXTENSIONS),
+            () -> openPageOrFallback("projects", tools == null ? null : () -> tools.admin(Section.PROJECTS)),
+            () -> openPageOrFallback("sched", tools == null ? null : () -> tools.admin(Section.SCHEDULE)),
+            () -> openPageOrFallback("ext", tools == null ? null : () -> tools.admin(Section.EXTENSIONS)),
             this::onOpenCapabilities,
-            tools == null ? metaSync::onOpenQuotaHint : openUsage,
-            tools == null ? () -> toast(NativeTheme.t("帮助") + " · 请在网页视图查看") : () -> tools.reference(false),
-            tools == null ? () -> toast(NativeTheme.t("更新日志") + " · 请在网页视图查看") : () -> tools.reference(true),
-            () -> toast(NativeTheme.t("自定常驻项…") + " · 请在网页视图管理"));
+            openUsage,
+            () -> openPageOrFallback("help", tools == null ? null : () -> tools.reference(false)),
+            () -> openPageOrFallback("changelog", tools == null ? null : () -> tools.reference(true)),
+            () -> { /* 原地编辑常驻项已由 DrawerNavViews 接管 */ });
         this.actions = new NativeWorkspaceActions(act, ui, io, chatView, composer, drawerCtrl::onLoadBookmarks);
         chatView.setQuotaCallbacks(() -> metaSync.refreshQuota(true), openUsage);
         this.composerRouter = new NativeWorkspaceComposerRouter(
@@ -116,6 +113,40 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     DrawerCallbacks drawerCallbacks() { return drawerProxy; }
     ComposerModels.QuotaBrief quotaBrief() { return metaSync.quotaBrief(); }
     NativeSettingsWrites settingsWrites() { return settingsWrites; }
+
+    void setSurfaceHooks(java.util.function.BiConsumer<String, String> openPage, Runnable closePage, Runnable openFiles, Consumer<List<String>> savePins) {
+        this.openCenterPage = openPage;
+        this.closeCenterPage = closePage;
+        this.openFilesPane = openFiles;
+        this.saveNavPins = savePins;
+    }
+
+    private void openPageOrFallback(String page, Runnable fallback) {
+        if (openCenterPage != null) openCenterPage.accept(page, "");
+        else if (fallback != null) fallback.run();
+    }
+
+    void onSurfaceDataMutated(String apiPath) {
+        if (destroyed || apiPath == null) return;
+        if (apiPath.startsWith("/api/session") || apiPath.startsWith("/api/trash")) drawerCtrl.onRefreshSessions();
+        if (apiPath.startsWith("/api/providers") || apiPath.startsWith("/api/login/") || apiPath.startsWith("/api/settings")) {
+            refreshAccountProviders();
+            metaSync.refreshSessionModel(true);
+            metaSync.refreshQuota(true);
+        }
+        if (apiPath.startsWith("/api/bookmarks")) {
+            drawerCtrl.onLoadBookmarks();
+            chatView.refreshFootersForBookmarks();
+        }
+        if (apiPath.startsWith("/api/perm/mode")) metaSync.refreshPermModeAndQuota();
+    }
+
+    void onLoggedOutFromMenu() {
+        if (destroyed) return;
+        refreshAccountProviders();
+        metaSync.refreshSessionModel(true);
+        metaSync.refreshQuota(true);
+    }
     void boot() {
         drawerCtrl.onRefreshSessions();
         metaSync.refreshPermModeAndQuota();
@@ -163,6 +194,9 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
 
     @Override public String currentSessionId() { return chatView.controller().store().getState().sessionId(); }
     @Override public boolean isDestroyed() { return destroyed; }
+    @Override public void onOpenSessionsPage() { openPageOrFallback("sessions", null); }
+    @Override public void onOpenBookmarksPage() { openPageOrFallback("bookmarks", drawerCtrl::onLoadBookmarks); }
+    @Override public void onNavPinsChanged(List<String> pins) { if (saveNavPins != null) saveNavPins.accept(pins); }
     @Override public void applyGlobalPermissionMode(String mode) {
         var run = activeRunForCurrent();
         if (run == null || run.permMode().isEmpty()) composer.updatePermMode(mode);
@@ -178,6 +212,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
 
     @Override
     public void onSwitchToNewChat() {
+        if (closeCenterPage != null) closeCenterPage.run();
         metaSync.clearPendingNewPin();
         currentTasks = List.of();
         drawer.setActiveSessionId("");
@@ -191,6 +226,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     @Override
     public void onSwitchToSession(SessionSummary summary, String searchQuery) {
         if (summary == null) return;
+        if (closeCenterPage != null) closeCenterPage.run();
         currentTasks = List.of();
         drawer.setActiveSessionId(summary.id());
         composer.switchSession(summary.id());
@@ -205,6 +241,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     @Override
     public void onSwitchToBookmark(DrawerModels.BookmarkItem bm) {
         if (bm == null || bm.sid().isEmpty()) return;
+        if (closeCenterPage != null) closeCenterPage.run();
         currentTasks = List.of();
         SessionSummary target = new SessionSummary(
             bm.sid(), bm.title().isEmpty() ? "(无标题)" : bm.title(), bm.at(), 0L, false, 0, "");
@@ -332,18 +369,20 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     @Override public void onQuerySlashCommands(Consumer<List<ComposerModels.SlashCommandItem>> onLoaded) { composerRouter.onQuerySlashCommands(onLoaded); }
     @Override public void onQueryFiles(String dir, String query, Consumer<ComposerCodec.FilesPage> onLoaded) { composerRouter.onQueryFiles(dir, query, onLoaded); }
     @Override public void onOpenQuotaHint() { metaSync.onOpenQuotaHint(); }
+    @Override public void onOpenUsagePage() { openPageOrFallback("usage", metaSync::onOpenQuotaHint); }
+    @Override public boolean onBrowseFiles() { if (openFilesPane == null) return false; openFilesPane.run(); return true; }
     @Override public void onNewSession() { onSwitchToNewChat(); }
     @Override public void onPreviewAttachment(ComposerModels.AttachmentItem att) {
         if (att == null || att.path().isEmpty() || !att.isImage()) {
             toast(att != null && !att.name().isEmpty() ? att.name() : NativeTheme.t("（无详细内容）"));
             return;
         }
-        ImageBlock blk = new ImageBlock(
-            "att:" + att.path(), "", "user", att.path(), "", att.name(), 0, 0, false);
+        ImageBlock blk = new ImageBlock("att:" + att.path(), "", "user", att.path(), "", att.name(), 0, 0, false);
         ChatLightboxDialog.show(act, blk, chatView.imageLoader(), chatView.currentTheme());
     }
     @Override public void onTakeScreenshotDelayed(int delaySec) { actions.takeScreenshot(currentSessionId(), delaySec); }
     @Override public void onOpenCapabilities() {
+        if (openCenterPage != null) { openCenterPage.accept("caps", ""); return; }
         String cwd = chatView.controller().store().getState().cwd();
         String msg = NativeTheme.t("工作目录") + "：" + (cwd.isEmpty() ? "-" : cwd) + "\n\n" + NativeTheme.t("输入 / 调用技能和命令");
         ThemeDialogHelper.showZeroAnim(ThemeDialogHelper.alertBuilder(act, chatView.currentTheme())

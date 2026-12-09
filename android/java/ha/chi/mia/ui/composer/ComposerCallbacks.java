@@ -34,6 +34,8 @@ public interface ComposerCallbacks {
     void onOpenQuotaHint();
     default void onNewSession() {}
     default void onOpenCapabilities() {}
+    default void onOpenUsagePage() { onOpenQuotaHint(); }
+    default boolean onBrowseFiles() { return false; }
     default void onPreviewAttachment(ComposerModels.AttachmentItem att) {}
     default void onTakeScreenshotDelayed(int delaySec) {}
 }

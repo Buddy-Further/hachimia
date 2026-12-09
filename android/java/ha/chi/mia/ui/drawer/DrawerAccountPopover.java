@@ -38,7 +38,11 @@ import java.util.List;
 
 /** Account shortcuts anchored above the drawer footer, independently of the navigation accordion. */
 public final class DrawerAccountPopover {
-    public record Action(String label, String icon, boolean separated, Runnable open) {}
+    public record Action(String label, String icon, boolean separated, boolean danger, String small, Runnable open) {
+        public Action(String label, String icon, boolean separated, Runnable open) {
+            this(label, icon, separated, false, "", open);
+        }
+    }
 
     private PopupWindow active;
 
@@ -215,28 +219,50 @@ public final class DrawerAccountPopover {
         states.addState(new int[] { android.R.attr.state_hovered }, shape(hover, radius));
         states.addState(new int[0], shape(Color.TRANSPARENT, radius));
 
-        TextView row = new TextView(ctx) {
+        LinearLayout row = new LinearLayout(ctx) {
             @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
         };
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(new RippleDrawable(ColorStateList.valueOf(ThemeTokens.withAlpha(theme.fg, 0x1F)),
             states, shape(Color.WHITE, radius)));
         row.setDefaultFocusHighlightEnabled(false);
         row.setPaddingRelative(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
         // The web's 14px label at 1.618 line-height plus 8px padding above and below.
-        row.setMinHeight(theme.dp(39));
-        row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        row.setText(NativeTheme.t(action.label()));
-        row.setTextColor(theme.fg);
-        row.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(14f));
-        row.setTypeface(theme.uiTypeface);
-        row.setIncludeFontPadding(false);
-        Drawable icon = ThemeIcons.get(ctx, action.icon(), theme.fgSub);
+        row.setMinimumHeight(theme.dp(39));
+
+        int fgCol = action.danger() ? theme.errColor : theme.fg;
+        int iconCol = action.danger() ? theme.errColor : theme.fgSub;
+        TextView label = new TextView(ctx);
+        label.setText(NativeTheme.t(action.label()));
+        label.setTextColor(fgCol);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(14f));
+        label.setTypeface(theme.uiTypeface);
+        label.setIncludeFontPadding(false);
+        label.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        Drawable icon = ThemeIcons.get(ctx, action.icon(), iconCol);
         if (icon != null) {
             int size = theme.dp(17);
             icon.setBounds(0, 0, size, size);
-            row.setCompoundDrawablesRelative(icon, null, null, null);
-            row.setCompoundDrawablePadding(theme.dp(10));
+            label.setCompoundDrawablesRelative(icon, null, null, null);
+            label.setCompoundDrawablePadding(theme.dp(10));
         }
+        row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        String small = action.small() == null ? "" : action.small().trim();
+        if (!small.isEmpty()) {
+            TextView badge = new TextView(ctx);
+            badge.setText(small);
+            badge.setTextColor(theme.fgMuted);
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+            badge.setTypeface(theme.uiTypeface);
+            badge.setIncludeFontPadding(false);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.setMarginStart(theme.dp(8));
+            row.addView(badge, blp);
+        }
+
         row.setFocusable(true);
         row.setOnClickListener(v -> click.run());
         return row;

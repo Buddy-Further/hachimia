@@ -3,11 +3,14 @@ package ha.chi.mia.ui.shell;
 import android.app.Activity;
 import android.widget.Toast;
 
+import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
 import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.files.WorkspaceFilesController;
 import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.ToolBrowserPolicy;
 import ha.chi.mia.ui.model.ToolDocument;
+import ha.chi.mia.ui.model.WorkspaceFiles;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.web.BrowserToolPanel;
 import ha.chi.mia.ui.web.DocumentToolPanel;
@@ -39,7 +42,8 @@ final class NativeWorkspaceTools {
     private boolean disposed;
 
     NativeWorkspaceTools(Activity act, NativeTheme theme, WorkspaceColumns columns, WorkspaceFilesController files,
-                         ComposerView composer, Supplier<ChatState> state, Runnable beforeOpen, Runnable showFiles) {
+                         ComposerView composer, NativeChatView chatView, Supplier<ChatState> state,
+                         Runnable beforeOpen, Runnable showFiles, Consumer<String> openTerminal) {
         ToolPanel.initializeDevProcess();
         this.act = act;
         this.theme = theme;
@@ -51,6 +55,24 @@ final class NativeWorkspaceTools {
         this.showFiles = showFiles;
         pdfFiles = new PdfFileChooser(act);
         files.setToolOpener(this::openFile);
+        files.setHostActions(new WorkspaceFilesController.HostActions() {
+            @Override public boolean openImage(String path) {
+                if (disposed || path == null || path.isEmpty()) return false;
+                ImageBlock blk = new ImageBlock("fs:" + path, "", "assistant", path, "", WorkspaceFiles.name(path), 0, 0, false);
+                ChatLightboxDialog.show(act, blk, chatView.imageLoader(), NativeWorkspaceTools.this.theme);
+                return true;
+            }
+            @Override public boolean openArchive(String path) { if (disposed) return false; admin(ToolAdminPanel.Section.ARCHIVES); return true; }
+            @Override public void openGit() { admin(ToolAdminPanel.Section.GIT); }
+            @Override public void openPdfToolbox() { openPdfTools(""); }
+            @Override public void openArchives() { admin(ToolAdminPanel.Section.ARCHIVES); }
+            @Override public void openCodeEditor(String path) { admin(ToolAdminPanel.Section.CODE); }
+            @Override public void insertPath(String path) {
+                if (disposed || path == null || path.isEmpty()) return;
+                try { draft().accept("@" + path); } catch (IllegalStateException ignored) { /* draft() already toasted */ }
+            }
+            @Override public void openTerminal(String dir) { if (!disposed && openTerminal != null) openTerminal.accept(dir); }
+        });
     }
 
     ToolPanel current() { return current; }
@@ -89,7 +111,7 @@ final class NativeWorkspaceTools {
     }
 
     void browser() { browser(""); }
-    private void browser(String url) {
+    void browser(String url) {
         var append = draft();
         show(() -> new BrowserToolPanel(act, theme, null, this::close, null, append, url));
     }

@@ -207,6 +207,8 @@ public final class ComposerView extends LinearLayout {
         completionCtrl.evaluate();
     }
 
+    public String currentInputText() { return pillBar.getInputText(); }
+
     public void setInputText(String text, boolean focus) {
         pillBar.setInputText(text, true, focus);
         syncSendButtons();

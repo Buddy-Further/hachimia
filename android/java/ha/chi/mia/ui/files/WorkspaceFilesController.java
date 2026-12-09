@@ -4,13 +4,16 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.widget.Toast;
 
 import ha.chi.mia.ui.model.WorkspaceFiles;
 import ha.chi.mia.ui.theme.NativeTheme;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
@@ -24,8 +27,24 @@ import java.util.function.Predicate;
 public final class WorkspaceFilesController {
     public interface Source {
         WorkspaceFiles.Directory list(String path) throws IOException;
+        default WorkspaceFiles.Directory list(String path, boolean hidden) throws IOException { return list(path); }
         WorkspaceFiles.Document file(String path) throws IOException;
         WorkspaceFiles.Document diff(String path) throws IOException;
+        default void createFile(String path) throws IOException { throw new IOException("unsupported"); }
+        default void mkdir(String path) throws IOException { throw new IOException("unsupported"); }
+        default void rename(String from, String newName) throws IOException { throw new IOException("unsupported"); }
+        default void delete(String path) throws IOException { throw new IOException("unsupported"); }
+    }
+
+    public interface HostActions {
+        default boolean openImage(String path) { return false; }
+        default boolean openArchive(String path) { return false; }
+        default void openGit() {}
+        default void openPdfToolbox() {}
+        default void openArchives() {}
+        default void openCodeEditor(String path) {}
+        default void insertPath(String path) {}
+        default void openTerminal(String dir) {}
     }
 
     private record Result<T>(T value, String error) {}
@@ -33,6 +52,7 @@ public final class WorkspaceFilesController {
     private final Source source;
     private final Runnable onClose;
     private Predicate<String> tool = path -> false;
+    private HostActions hostActions = new HostActions() {};
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor io = new ThreadPoolExecutor(2, 2, 15, TimeUnit.SECONDS,
         new LinkedBlockingDeque<>(), r -> new Thread(r, "hachimia-files"));
@@ -43,8 +63,8 @@ public final class WorkspaceFilesController {
     private final Map<String, Future<?>> branchRequests = new HashMap<>();
     private long directoryGen, documentGen;
     private String currentFolder = "", workingDir = "", requestedFolder = "", directoryError = "";
-    private String file = "";
-    private boolean followWorkingDir = true, visible, destroyed, rootLoading, showingDiff, textCandidate;
+    private String file = "", filterQuery = "";
+    private boolean followWorkingDir = true, visible, destroyed, rootLoading, showingDiff, textCandidate, showHidden;
     private int left, top, right, bottom;
     private List<String> roots = List.of();
     private WorkspaceFiles.Document code, diff;
@@ -58,6 +78,7 @@ public final class WorkspaceFilesController {
     }
 
     public void setToolOpener(Predicate<String> opener) { tool = opener; }
+    public void setHostActions(HostActions actions) { hostActions = actions == null ? new HostActions() {} : actions; }
 
     public String folder() { return currentFolder.isEmpty() ? workingDir : currentFolder; }
 
@@ -88,12 +109,23 @@ public final class WorkspaceFilesController {
                     followWorkingDir = path.equals(workingDir);
                     navigate(path);
                 }
-            }, this::activateRow, row -> {
-                if (visible && file.isEmpty() && tree.hasVisiblePath(row.path()) && row.entry().directory()) {
-                    followWorkingDir = false;
-                    navigate(row.path());
+                @Override public void filter(String query) {
+                    filterQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+                    renderTree();
                 }
-            });
+                @Override public void insertCurrentPath() { if (!file.isEmpty()) hostActions.insertPath(file); }
+                @Override public void editCurrentFile() { if (!file.isEmpty()) hostActions.openCodeEditor(file); }
+                @Override public void toggleHidden() {
+                    showHidden = !showHidden;
+                    pane.setShowHidden(showHidden);
+                    reloadVisible();
+                }
+                @Override public void newFile() { promptCreate(false); }
+                @Override public void newFolder() { promptCreate(true); }
+                @Override public void openGit() { hostActions.openGit(); }
+                @Override public void openPdfToolbox() { hostActions.openPdfToolbox(); }
+                @Override public void openArchives() { hostActions.openArchives(); }
+            }, this::activateRow, this::onLongPressRow);
             pane.setInsets(left, top, right, bottom);
         }
         return pane;
@@ -157,11 +189,14 @@ public final class WorkspaceFilesController {
         requestedFolder = path;
         currentFolder = path;
         directoryError = "";
+        filterQuery = "";
+        pane.clearFilter();
         tree.reset(null);
         pane.scrollTreeToTop();
         renderTree();
         long gen = directoryGen;
-        directoryWork = request(() -> source.list(path), result -> {
+        boolean hidden = showHidden;
+        directoryWork = request(() -> source.list(path, hidden), result -> {
             if (!visible || gen != directoryGen) return;
             directoryWork = null;
             rootLoading = false;
@@ -197,6 +232,8 @@ public final class WorkspaceFilesController {
     private void activateRow(WorkspaceFileTree.Row row) {
         if (!visible || !file.isEmpty() || !tree.hasVisiblePath(row.path())) return;
         if (!row.entry().directory()) {
+            if (row.entry().isImage() && hostActions.openImage(row.path())) return;
+            if (row.entry().isArchive() && hostActions.openArchive(row.path())) return;
             if (tool.test(row.path())) return;
             file = row.path();
             textCandidate = row.entry().textCandidate();
@@ -211,7 +248,8 @@ public final class WorkspaceFilesController {
         }
         if (tree.open(row.path())) {
             long gen = directoryGen;
-            branchRequests.put(row.path(), request(() -> source.list(row.path()), result -> {
+            boolean hidden = showHidden;
+            branchRequests.put(row.path(), request(() -> source.list(row.path(), hidden), result -> {
                 if (!visible || gen != directoryGen) return;
                 branchRequests.remove(row.path());
                 tree.completed(row.path(), result.value(), result.error());
@@ -221,16 +259,66 @@ public final class WorkspaceFilesController {
         renderTree();
     }
 
+    private void onLongPressRow(WorkspaceFileTree.Row row) {
+        if (!visible || !file.isEmpty() || !tree.hasVisiblePath(row.path())) return;
+        WorkspaceFileDialogs.showRowMenu(context, theme, row, new WorkspaceFileDialogs.RowMenuActions() {
+            @Override public void openFolder(String path) { followWorkingDir = false; navigate(path); }
+            @Override public void insertPath(String path) { hostActions.insertPath(path); }
+            @Override public void openCodeEditor(String path) { hostActions.openCodeEditor(path); }
+            @Override public void openTerminal(String dir) { hostActions.openTerminal(dir); }
+            @Override public void rename(String path, String currentName) {
+                WorkspaceFileDialogs.showNamePrompt(context, theme, "重命名", currentName, next ->
+                    runMutation(() -> { source.rename(path, next); return null; }, "已重命名"));
+            }
+            @Override public void delete(String path, boolean dir) {
+                WorkspaceFileDialogs.showDeleteConfirm(context, theme, path, dir, () ->
+                    runMutation(() -> { source.delete(path); return null; }, "已删除"));
+            }
+        });
+    }
+
+    private void promptCreate(boolean dir) {
+        String base = folder();
+        if (base == null || !base.startsWith("/")) return;
+        WorkspaceFileDialogs.showNamePrompt(context, theme, dir ? "新建文件夹" : "新建文件", "", name -> {
+            String target = "/".equals(base) ? ("/" + name) : (base + "/" + name);
+            runMutation(() -> {
+                if (dir) source.mkdir(target); else source.createFile(target);
+                return null;
+            }, dir ? "已创建文件夹" : "已创建文件");
+        });
+    }
+
+    private void runMutation(Callable<Void> action, String okMsg) {
+        request(action, res -> {
+            if (!res.error().isEmpty()) {
+                Toast.makeText(context, res.error(), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Toast.makeText(context, NativeTheme.t(okMsg), Toast.LENGTH_SHORT).show();
+            reloadVisible();
+        });
+    }
+
     private void renderTree() {
         var root = tree.root();
-        List<WorkspaceFileTree.Row> rows = tree.rows();
+        List<WorkspaceFileTree.Row> all = tree.rows();
+        List<WorkspaceFileTree.Row> rows = filterQuery.isEmpty() ? all : filterRows(all, filterQuery);
         String status = rootLoading ? NativeTheme.t("加载中…")
             : !directoryError.isEmpty() ? NativeTheme.f("加载失败：{0}", directoryError)
             : tree.partial() ? NativeTheme.t("仅显示部分文件")
-            : rows.isEmpty() ? NativeTheme.t("空目录") : "";
+            : rows.isEmpty() ? NativeTheme.t(filterQuery.isEmpty() ? "空目录" : "没有匹配项") : "";
         boolean canUp = !rootLoading && !currentFolder.isEmpty() && !"/".equals(currentFolder)
             && (root == null || !root.path().equals(root.parent()));
         pane.setTree(currentFolder, canUp, workingDir, roots, rows, status);
+    }
+
+    private static List<WorkspaceFileTree.Row> filterRows(List<WorkspaceFileTree.Row> all, String q) {
+        List<WorkspaceFileTree.Row> out = new ArrayList<>();
+        for (WorkspaceFileTree.Row r : all) {
+            if (r.entry().name().toLowerCase(Locale.ROOT).contains(q)) out.add(r);
+        }
+        return out;
     }
 
     private void showTree() {

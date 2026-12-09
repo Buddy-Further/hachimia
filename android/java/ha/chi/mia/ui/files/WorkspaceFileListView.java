@@ -82,7 +82,7 @@ final class WorkspaceFileListView extends RecyclerView {
             });
             v.setOnLongClickListener(view -> {
                 int i = holder.getBindingAdapterPosition();
-                if (i == NO_POSITION || !getItem(i).entry().directory()) return false;
+                if (i == NO_POSITION) return false;
                 onFolder.accept(getItem(i));
                 return true;
             });

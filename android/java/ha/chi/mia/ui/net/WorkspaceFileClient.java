@@ -30,7 +30,11 @@ public final class WorkspaceFileClient {
     public WorkspaceFileClient(Context context) { this.context = context.getApplicationContext(); }
 
     public WorkspaceFiles.Directory list(String path) throws IOException {
-        return WorkspaceFiles.parseDirectory(json(WorkspaceFiles.listRequest(path)));
+        return list(path, false);
+    }
+
+    public WorkspaceFiles.Directory list(String path, boolean hidden) throws IOException {
+        return WorkspaceFiles.parseDirectory(json(WorkspaceFiles.listRequest(path, hidden)));
     }
 
     public WorkspaceFiles.Document file(String path) throws IOException {
@@ -50,6 +54,35 @@ public final class WorkspaceFileClient {
             throw new IOException(NativeHostBridge.t("这个文件名暂不支持查看改动"), e);
         }
         return WorkspaceFiles.parseDiff(path, json(request));
+    }
+
+    public void createFile(String path) throws IOException { postMutation(WorkspaceFiles.newFileRequest(path)); }
+    public void mkdir(String path) throws IOException { postMutation(WorkspaceFiles.mkdirRequest(path)); }
+    public void rename(String from, String newName) throws IOException { postMutation(WorkspaceFiles.renameRequest(from, newName)); }
+    public void delete(String path) throws IOException { postMutation(WorkspaceFiles.deleteRequest(path)); }
+
+    private void postMutation(String path) throws IOException {
+        if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasGatewayCredentials()) refresh();
+        if (!NativeHostBridge.proveGateway(true)) {
+            if (NativeHostBridge.bridgeOnly()) refresh();
+            if (!NativeHostBridge.proveGateway(true)) throw new IOException(NativeHostBridge.t("网关未就绪"));
+        }
+        HttpURLConnection conn = NativeHostBridge.openGateway("POST", path, new byte[0]);
+        try {
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(12000);
+            conn.setUseCaches(false);
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(0);
+            int status = conn.getResponseCode();
+            boolean ok = status >= 200 && status < 300;
+            try (InputStream stream = ok ? conn.getInputStream() : conn.getErrorStream()) {
+                Sample sample = readCapped(stream, ERROR_BYTES);
+                if (!ok) throw new IOException(message(new Reply(status, sample)));
+            }
+        } finally {
+            conn.disconnect();
+        }
     }
 
     private String json(String path) throws IOException {

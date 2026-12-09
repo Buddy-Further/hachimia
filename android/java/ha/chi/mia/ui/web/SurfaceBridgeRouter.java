@@ -1,0 +1,308 @@
+package ha.chi.mia.ui.web;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Handler;
+import android.util.Base64;
+import android.widget.Toast;
+
+import ha.chi.mia.NativeHostBridge;
+import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.net.SurfaceGatewayClient;
+import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
+import ha.chi.mia.ui.theme.ThemePrefs;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
+/** Handles WebMessagePort traffic between the isolated surface JS shim and native host callbacks. */
+final class SurfaceBridgeRouter {
+    private final Activity act;
+    private final Handler ui;
+    private final ExecutorService io;
+    private final SurfaceGatewayClient gateway;
+    private final NativeWebSurfacePane.Host host;
+    private final BooleanSupplier isDestroyed;
+    private final Consumer<Map<String, Object>> postJson;
+    private final Runnable markReady;
+    private final Consumer<String> updateCurrentPage;
+    private NativeTheme theme;
+    private String lastSyncedSkin = "", lastSyncedMode = "", lastSyncedAccent = "";
+    private String lastSyncedAccentPair = "", lastSyncedSkinPal = "", lastSyncedGcPal = "";
+    private String lastSyncedReadFont = "", lastSyncedFs = "", lastSyncedLang = "";
+
+    SurfaceBridgeRouter(
+        Activity act,
+        NativeTheme theme,
+        Handler ui,
+        ExecutorService io,
+        SurfaceGatewayClient gateway,
+        NativeWebSurfacePane.Host host,
+        BooleanSupplier isDestroyed,
+        Consumer<Map<String, Object>> postJson,
+        Runnable markReady,
+        Consumer<String> updateCurrentPage
+    ) {
+        this.act = act;
+        this.theme = theme;
+        this.ui = ui;
+        this.io = io;
+        this.gateway = gateway;
+        this.host = host;
+        this.isDestroyed = isDestroyed;
+        this.postJson = postJson;
+        this.markReady = markReady;
+        this.updateCurrentPage = updateCurrentPage;
+        Map<String, String> up = NativeHostBridge.readUiPrefs(act);
+        ThemePrefs tp = ThemePrefs.read(act);
+        lastSyncedSkin = tp.skin;
+        lastSyncedMode = tp.mode;
+        lastSyncedReadFont = tp.readfont;
+        lastSyncedFs = tp.fs;
+        lastSyncedAccent = up.getOrDefault(ThemePrefs.KEY_ACCENT, "");
+        lastSyncedAccentPair = up.getOrDefault(ThemePrefs.KEY_ACCENT_LIGHT, "") + "|" + up.getOrDefault(ThemePrefs.KEY_ACCENT_DARK, "");
+        lastSyncedSkinPal = up.getOrDefault(ThemePrefs.KEY_PAL_LIGHT, "") + "|" + up.getOrDefault(ThemePrefs.KEY_PAL_DARK, "");
+        lastSyncedGcPal = up.getOrDefault(ThemePrefs.KEY_GC_PAL_LIGHT, "");
+        lastSyncedLang = NativeHostBridge.lang();
+    }
+
+    void updateTheme(NativeTheme next) {
+        if (next != null) this.theme = next;
+    }
+
+    void dispatch(String raw) {
+        if (isDestroyed.getAsBoolean() || raw == null || raw.isEmpty()) return;
+        Object parsed;
+        try { parsed = MiniJson.parse(raw); }
+        catch (RuntimeException invalid) { return; }
+        Map<String, Object> msg = MiniJson.asObj(parsed);
+        switch (MiniJson.str(msg, "t", "")) {
+            case "ready" -> markReady.run();
+            case "api" -> handleApiCall(msg);
+            case "pref_set" -> handlePrefChange(MiniJson.str(msg, "k", ""), MiniJson.str(msg, "v", ""), false);
+            case "pref_del" -> handlePrefChange(MiniJson.str(msg, "k", ""), null, true);
+            case "theme_sync" -> handleThemeSync(msg);
+            case "ui_changed" -> host.onUiPrefChanged(MiniJson.str(msg, "key", ""), msg.get("val"));
+            case "title" -> {
+                String pg = MiniJson.str(msg, "page", "");
+                if (!pg.isEmpty()) updateCurrentPage.accept(pg);
+                host.onTitleChanged(pg, MiniJson.str(msg, "title", ""), MiniJson.str(msg, "sub", ""));
+            }
+            case "page_changed" -> {
+                String pg = MiniJson.str(msg, "page", "");
+                if (!pg.isEmpty()) {
+                    updateCurrentPage.accept(pg);
+                    host.onPageChanged(pg);
+                }
+            }
+            case "action" -> handleAction(msg);
+            case "back_res" -> {
+                if (!MiniJson.bool(msg, "handled", false)) host.onCloseRequested();
+            }
+            default -> { /* ignore unknown message */ }
+        }
+    }
+
+    private void handleApiCall(Map<String, Object> msg) {
+        int id = MiniJson.numInt(msg, "id", 0);
+        String method = MiniJson.str(msg, "method", "GET");
+        String path = MiniJson.str(msg, "path", "");
+        String ct = MiniJson.str(msg, "ct", "");
+        String lang = MiniJson.str(msg, "lang", "");
+        byte[] body = null;
+        if (msg.containsKey("bodyB64") && msg.get("bodyB64") instanceof String b64) {
+            try { body = Base64.decode(b64, Base64.DEFAULT); }
+            catch (IllegalArgumentException ignored) { body = new byte[0]; }
+        } else if (msg.containsKey("body") && msg.get("body") instanceof String s) {
+            body = s.getBytes(StandardCharsets.UTF_8);
+        }
+        final byte[] reqBody = body;
+        io.execute(() -> {
+            if (isDestroyed.getAsBoolean()) return;
+            Map<String, Object> reply = new LinkedHashMap<>();
+            reply.put("t", "api_res");
+            reply.put("id", id);
+            try {
+                SurfaceGatewayClient.RawReply r = gateway.request(method, path, reqBody, ct, lang, 30_000);
+                reply.put("status", r.status());
+                reply.put("ct", r.contentType());
+                reply.put("disp", r.contentDisposition());
+                reply.put("bodyB64", Base64.encodeToString(r.body(), Base64.NO_WRAP));
+                boolean mutated = !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)
+                    && r.status() >= 200 && r.status() < 300;
+                ui.post(() -> {
+                    if (isDestroyed.getAsBoolean()) return;
+                    postJson.accept(reply);
+                    if (mutated) host.onDataMutated(path);
+                });
+            } catch (IOException e) {
+                reply.put("err", e.getMessage() == null ? "Gateway error" : e.getMessage());
+                ui.post(() -> { if (!isDestroyed.getAsBoolean()) postJson.accept(reply); });
+            }
+        });
+    }
+
+    private void handlePrefChange(String key, String value, boolean remove) {
+        if (key == null || key.isEmpty()) return;
+        SharedPreferences.Editor ed = SurfaceAssetLoader.surfacePrefs(act).edit();
+        if (remove || value == null) ed.remove(key);
+        else ed.putString(key, value);
+        ed.apply();
+
+        if ("ccapp.readfont".equals(key)) {
+            String rf = value == null ? "sans" : value;
+            if (!rf.equals(lastSyncedReadFont)) {
+                lastSyncedReadFont = rf;
+                ThemePrefs.saveReadFont(act, rf);
+                host.onThemePreferenceChanged();
+            }
+        } else if ("ccapp.fs".equals(key)) {
+            String fs = value == null ? "m" : value;
+            if (!fs.equals(lastSyncedFs)) {
+                lastSyncedFs = fs;
+                ThemePrefs.saveFontSize(act, fs);
+                host.onThemePreferenceChanged();
+            }
+        } else if ("cc.profile".equals(key)) {
+            host.onProfileChanged(remove || value == null ? "{}" : value);
+        } else if ("ccapp.lang".equals(key) && !remove && value != null) {
+            if (!value.equals(lastSyncedLang)) {
+                lastSyncedLang = value;
+                NativeHostBridge.writeUiPref(act, "lang", value);
+                host.onLanguageChanged(value);
+            }
+        } else if ("cc.ui".equals(key) && value != null) {
+            try {
+                Map<String, Object> uiMap = MiniJson.asObj(MiniJson.parse(value));
+                String accent = MiniJson.str(uiMap, "accent", "");
+                if (!accent.equals(lastSyncedAccent)) {
+                    lastSyncedAccent = accent;
+                    ThemePrefs.saveAccent(act, accent);
+                    host.onThemePreferenceChanged();
+                }
+            } catch (RuntimeException ignored) { /* ignore malformed json */ }
+        }
+    }
+
+    private void handleThemeSync(Map<String, Object> msg) {
+        switch (MiniJson.str(msg, "kind", "")) {
+            case "skin" -> {
+                String v = MiniJson.str(msg, "value", "");
+                if (!v.isEmpty() && !v.equals(lastSyncedSkin)) {
+                    lastSyncedSkin = v;
+                    ThemePrefs.saveSkin(act, v);
+                    host.onThemePreferenceChanged();
+                }
+            }
+            case "mode" -> {
+                String v = MiniJson.str(msg, "value", "");
+                if (!v.isEmpty() && !v.equals(lastSyncedMode)) {
+                    lastSyncedMode = v;
+                    ThemePrefs.saveMode(act, v);
+                    host.onThemePreferenceChanged();
+                }
+            }
+            case "accent" -> {
+                String l = MiniJson.str(msg, "light", ""), d = MiniJson.str(msg, "dark", "");
+                String pair = l + "|" + d;
+                if (!pair.equals(lastSyncedAccentPair)) {
+                    lastSyncedAccentPair = pair;
+                    ThemePrefs.syncAccentPrefs(act, l, d);
+                    host.onThemePreferenceChanged();
+                }
+            }
+            case "skinPal" -> {
+                String l = MiniJson.str(msg, "light", ""), d = MiniJson.str(msg, "dark", "");
+                String pair = l + "|" + d;
+                if (!pair.equals(lastSyncedSkinPal)) {
+                    lastSyncedSkinPal = pair;
+                    ThemePrefs.syncShisePalettes(act, l, d);
+                    host.onThemePreferenceChanged();
+                }
+            }
+            case "gcPal" -> {
+                String l = MiniJson.str(msg, "light", "");
+                if (!l.equals(lastSyncedGcPal)) {
+                    lastSyncedGcPal = l;
+                    if (ThemePrefs.isPal8(l)) NativeHostBridge.writeUiPref(act, ThemePrefs.KEY_GC_PAL_LIGHT, l);
+                    host.onThemePreferenceChanged();
+                }
+            }
+            case "bars" -> NativeHostBridge.applySystemBars(act, MiniJson.bool(msg, "dark", false));
+            case "lang" -> {
+                String lang = MiniJson.str(msg, "value", "");
+                if (!lang.isEmpty() && !lang.equals(lastSyncedLang)) {
+                    lastSyncedLang = lang;
+                    host.onLanguageChanged(lang);
+                }
+            }
+            default -> { /* ignore */ }
+        }
+    }
+
+    private void handleAction(Map<String, Object> msg) {
+        switch (MiniJson.str(msg, "act", "")) {
+            case "close" -> host.onCloseRequested();
+            case "open_page" -> host.onOpenPage(MiniJson.str(msg, "page", ""), MiniJson.str(msg, "sub", ""));
+            case "open_settings" -> host.onOpenSettings(MiniJson.str(msg, "cat", ""), false, false);
+            case "open_session" -> host.onOpenSession(
+                MiniJson.str(msg, "sid", ""), MiniJson.str(msg, "q", ""),
+                MiniJson.str(msg, "uuid", ""), MiniJson.numInt(msg, "para", 0));
+            case "new_chat" -> host.onNewChat("", "", "");
+            case "new_chat_in_project" -> host.onNewChat(
+                MiniJson.str(msg, "projectId", ""), MiniJson.str(msg, "path", ""), MiniJson.str(msg, "name", ""));
+            case "open_files" -> host.onOpenFiles(MiniJson.str(msg, "path", ""));
+            case "open_path" -> host.onOpenPath(MiniJson.str(msg, "path", ""), MiniJson.numInt(msg, "line", 0));
+            case "open_term" -> host.onOpenTerm(MiniJson.str(msg, "cwd", ""));
+            case "open_git" -> host.onOpenGit(MiniJson.str(msg, "cwd", ""));
+            case "open_browser" -> host.onOpenBrowser(MiniJson.str(msg, "url", ""));
+            case "insert_draft" -> host.onInsertDraft(MiniJson.str(msg, "text", ""));
+            case "open_cmd_palette" -> host.onOpenCmdPalette();
+            case "nav_pins_edit" -> host.onEditNavPins();
+            case "copy_text" -> copyTextToClipboard(MiniJson.str(msg, "text", ""));
+            case "open_url" -> openExternalUrl(MiniJson.str(msg, "url", ""));
+            case "share_text" -> sharePlainText(MiniJson.str(msg, "text", ""));
+            case "save_as" -> Toast.makeText(act,
+                NativeTheme.f("已保存：{0}", MiniJson.str(msg, "path", "")), Toast.LENGTH_LONG).show();
+            default -> { /* ignore */ }
+        }
+    }
+
+    void openExternalUrl(String url) {
+        if (url == null || (!url.startsWith("https://") && !url.startsWith("http://"))) return;
+        if (NativeHostBridge.isGatewayUrl(url)) return;
+        ThemeDialogHelper.showZeroAnim(ThemeDialogHelper.alertBuilder(act, theme)
+            .setTitle(NativeTheme.t("打开外部链接"))
+            .setMessage(url)
+            .setNegativeButton(NativeTheme.t("取消"), null)
+            .setPositiveButton(NativeTheme.t("打开"), (d, w) -> {
+                try { act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                catch (RuntimeException ignored) { /* no browser installed */ }
+            })
+            .create(), null);
+    }
+
+    private void copyTextToClipboard(String text) {
+        ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("hachimia", text));
+    }
+
+    private void sharePlainText(String text) {
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_TEXT, text);
+        try { act.startActivity(Intent.createChooser(send, NativeTheme.t("分享"))); }
+        catch (RuntimeException ignored) { /* no share target */ }
+    }
+}

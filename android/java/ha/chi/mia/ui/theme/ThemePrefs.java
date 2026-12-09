@@ -88,6 +88,18 @@ public final class ThemePrefs {
         return new ThemePrefs(skin, mode, nextReadFont, fs, palLight, palDark);
     }
 
+    /** 将 (skin, mode) 编码为主力 theme.js 约定的 cc.theme 字符串（如 ss-auto / qs-dark / light）。 */
+    public String encodeWebThemePref() {
+        String prefix = switch (skin) {
+            case SKIN_QIUSUO -> "qs-";
+            case SKIN_ZHUYUE -> "zy-";
+            case SKIN_GOUCHENG -> "gc-";
+            case SKIN_SHISE -> "ss-";
+            default -> "";
+        };
+        return prefix + mode;
+    }
+
     public ThemePrefs withFs(String nextFs) {
         return new ThemePrefs(skin, mode, readfont, nextFs, palLight, palDark);
     }

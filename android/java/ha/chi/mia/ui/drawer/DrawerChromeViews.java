@@ -39,7 +39,6 @@ final class DrawerChromeViews {
     private final LinearLayout header;
     private final TextView titleView;
     private final ImageView closeBtn;
-    private final ImageView searchBtn;
     private final LinearLayout newChatBtn;
     private final ImageView newChatIcon;
     private final TextView newChatLabel;
@@ -85,11 +84,8 @@ final class DrawerChromeViews {
         titleView.setPadding(theme.dp(6), 0, 0, 0);
         header.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        searchBtn = makeIconBtn(ctx, theme, NativeTheme.t("搜索"), 38, 34, 7);
-        searchBtn.setOnClickListener(v -> navViews.toggleSearchFilter());
-        header.addView(searchBtn);
-
-        closeBtn = makeIconBtn(ctx, theme, NativeTheme.t("关闭"), 38, 34, 7);
+        // Web #side-head only has brand title + collapse button; full-text search lives in the center "对话" page.
+        closeBtn = makeIconBtn(ctx, theme, NativeTheme.t("收起侧栏"), 38, 34, 7);
         closeBtn.setOnClickListener(v -> { if (this.listener != null) this.listener.onCloseDrawer(); });
         header.addView(closeBtn);
 
@@ -185,7 +181,6 @@ final class DrawerChromeViews {
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
         titleView.setTypeface(theme.uiBoldTypeface);
         ThemeIcons.applyTo(closeBtn, "ic_sidebar_close", theme.fgSub);
-        updateSearchIcon();
 
         int ncShadow = theme.dp(ds.newChatShadowDp());
         int ncPadH = theme.dp(ds.newChatPadHDp());
@@ -230,30 +225,21 @@ final class DrawerChromeViews {
     boolean isSearchFilterExpanded() { return searchFilterExpanded; }
 
     void setSearchFilterExpanded(boolean expanded, SessionDrawerView.Mode mode) {
-        if (this.searchFilterExpanded == expanded) return;
-        this.searchFilterExpanded = expanded;
-        if (!expanded) searchFilterBar.clearText();
-        updateSearchIcon();
-        updateModeVisibility(mode, searchFilterBar.hasQuery());
+        // Sidebar search/filter stays hidden to match main app; full-text search lives on the center 对话 page.
+        this.searchFilterExpanded = false;
+        searchFilterBar.clearText();
+        updateModeVisibility(mode, false);
         navViews.syncActiveMode(mode);
-        if (expanded && mode == SessionDrawerView.Mode.SESSIONS) searchFilterBar.focusSearch();
-    }
-
-    private void updateSearchIcon() {
-        boolean open = navViews.searchExpanded();
-        searchBtn.setSelected(open);
-        ThemeIcons.applyTo(searchBtn, "ic_search", open ? theme.accent : theme.fgSub);
     }
 
     void updateModeVisibility(SessionDrawerView.Mode mode, boolean searching) {
-        boolean isSessions = mode == SessionDrawerView.Mode.SESSIONS;
-        searchBox.setVisibility(isSessions && (searchFilterExpanded || searching) ? View.VISIBLE : View.GONE);
-        filterBar.setVisibility(isSessions && searchFilterExpanded && !searching ? View.VISIBLE : View.GONE);
+        searchBox.setVisibility(View.GONE);
+        filterBar.setVisibility(View.GONE);
         trashBar.setVisibility(mode == SessionDrawerView.Mode.TRASH ? View.VISIBLE : View.GONE);
     }
 
     void setFilterBarVisible(boolean visible) {
-        filterBar.setVisibility(visible && searchFilterExpanded ? View.VISIBLE : View.GONE);
+        filterBar.setVisibility(View.GONE);
     }
 
     void updateLiveCount(int liveCount) { searchFilterBar.updateLiveCount(liveCount); }

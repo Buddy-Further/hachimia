@@ -325,9 +325,10 @@ public final class QiusuoComposerDrawerTest {
                 && plusSrc.contains("\"/teamwork\"")
                 && plusSrc.contains("\"/boost\"")
                 && plusSrc.contains("cb.onNewSession()")
-                && plusSrc.contains("cb.onOpenQuotaHint()")
+                && plusSrc.contains("cb.onBrowseFiles()")
+                && plusSrc.contains("cb.onOpenUsagePage()")
                 && plusSrc.contains("cb.onOpenCapabilities()"),
-            "E1: ComposerPlusSheet wires /compact immediate send, 4 inserted commands, new session, quota, capabilities");
+            "E1: ComposerPlusSheet wires /compact immediate send, 4 inserted commands, browse files, new session, usage page, capabilities");
 
         // E2: ComposerModelSheet
         String modelSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerModelSheet.java");
@@ -383,41 +384,42 @@ public final class QiusuoComposerDrawerTest {
         check(drbSrc.indexOf("inner.addView(statusDot") > drbSrc.indexOf("inner.addView(main"),
             "F: DrawerRowBinder places statusDot at far-right after main column");
 
-        // DrawerChromeViews
+        // DrawerChromeViews (production parity: no unauthorized top magnifying glass search button)
         String dcvSrc = readRepoFile("android/java/ha/chi/mia/ui/drawer/DrawerChromeViews.java");
         check(dcvSrc.contains("NativeTheme.t(\"新对话\")"),
             "F: DrawerChromeViews uses 新对话 label");
         check(dcvSrc.contains("searchBox.setVisibility(View.GONE);")
                 && dcvSrc.contains("filterBar.setVisibility(View.GONE);")
-                && dcvSrc.contains("private boolean searchFilterExpanded;"),
-            "F: DrawerChromeViews collapses searchBox & filterBar by default");
+                && !dcvSrc.contains("searchBtn"),
+            "F: DrawerChromeViews removes unauthorized searchBtn and keeps searchBox/filterBar GONE");
 
-        // DrawerNavViews (对话 ic_sessions + 项目 + 定时任务 ic_stopwatch + 扩展 ic_puzzle + 更多 inline accordion)
+        // DrawerNavViews (9 pages, default 3 pins sessions/projects/sched, inline 更多 accordion + inline 自定常驻项… checkboxes)
         String dnvSrc = readRepoFile("android/java/ha/chi/mia/ui/drawer/DrawerNavViews.java");
-        check(dnvSrc.contains("\"ic_sessions\", NativeTheme.t(\"对话\")"),
-            "F: DrawerNavViews exposes top-level 对话 nav item with ic_sessions");
-        check(dnvSrc.contains("NativeTheme.t(\"项目\")")
-                && dnvSrc.contains("\"ic_stopwatch\", NativeTheme.t(\"定时任务\")")
-                && dnvSrc.contains("\"ic_puzzle\", NativeTheme.t(\"扩展\")")
+        check(dnvSrc.contains("DEFAULT_PINS = List.of(\"sessions\", \"projects\", \"sched\")"),
+            "F: DrawerNavViews defaults to 3 pins (sessions, projects, sched) matching production");
+        check(dnvSrc.contains("\"ic_sessions\", \"对话\"")
+                && dnvSrc.contains("\"ic_folder\", \"项目\"")
+                && dnvSrc.contains("\"ic_stopwatch\", \"定时任务\"")
+                && dnvSrc.contains("\"ic_bookmark\", \"书签\"")
+                && dnvSrc.contains("\"ic_puzzle\", \"扩展\"")
+                && dnvSrc.contains("\"ic_bolt\", \"能力\"")
+                && dnvSrc.contains("\"ic_usage\", \"用量\"")
+                && dnvSrc.contains("\"ic_help\", \"帮助\"")
+                && dnvSrc.contains("\"ic_changelog\", \"更新日志\"")
                 && dnvSrc.contains("NativeTheme.t(\"更多\")"),
-            "F: DrawerNavViews exposes 对话 / 项目 / 定时任务(ic_stopwatch) / 扩展(ic_puzzle) / 更多 nav items");
+            "F: DrawerNavViews defines all 9 production pages and inline 更多 parent");
         check(dnvSrc.contains("navSubRow") && dnvSrc.contains("toggleMoreAccordion")
-                && dnvSrc.contains("NativeTheme.t(\"书签\")")
-                && dnvSrc.contains("NativeTheme.t(\"能力\")")
-                && dnvSrc.contains("NativeTheme.t(\"用量\")")
-                && dnvSrc.contains("NativeTheme.t(\"帮助\")")
-                && dnvSrc.contains("NativeTheme.t(\"更新日志\")")
-                && dnvSrc.contains("NativeTheme.t(\"回收站\")")
+                && !dnvSrc.contains("NativeTheme.t(\"回收站\")")
                 && !dnvSrc.contains("NativeTheme.t(\"显示搜索\")")
-                && dnvSrc.contains("NativeTheme.t(\"自定常驻项…\")"),
-            "F: DrawerNavViews renders inline 更多 accordion matching Web (no 显示搜索)");
+                && dnvSrc.contains("NativeTheme.t(\"自定常驻项…\")")
+                && dnvSrc.contains("enterPinEditMode()"),
+            "F: DrawerNavViews renders inline 更多 accordion and inline pin editor without 回收站/显示搜索");
         check(!dnvSrc.contains("DrawerMorePopover.show(")
                 && dnvSrc.contains("void setAccountInfo(String subtitle)"),
-            "F: DrawerNavViews replaces DrawerMorePopover.show with inline accordion and accepts setAccountInfo");
-        check(dnvSrc.contains("styleNavHolder(item, false,")
-                && dnvSrc.contains("activeMode == SessionDrawerView.Mode.BOOKMARKS")
-                && dnvSrc.contains("activeMode == SessionDrawerView.Mode.TRASH"),
-            "F: DrawerNavViews never highlights 更多 parent on BOOKMARKS/TRASH");
+            "F: DrawerNavViews delegates account footer and never uses DrawerMorePopover.show");
+        check(dnvSrc.contains("styleNavHolder(moreItem, false,")
+                && dnvSrc.contains("void setActivePage(String pageId)"),
+            "F: DrawerNavViews tracks active center page and never highlights 更多 parent");
 
         String dmpSrc = readRepoFile("android/java/ha/chi/mia/ui/drawer/DrawerMorePopover.java");
         check(dmpSrc.contains("getPackageManager().getApplicationIcon("),

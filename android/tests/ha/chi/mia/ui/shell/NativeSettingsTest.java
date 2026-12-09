@@ -27,22 +27,32 @@ public final class NativeSettingsTest {
 
     private static void geometry() {
         float tabletDensity = 2.5f;
-        check(NativeSettingsLayout.wide(3408, tabletDensity), "landscape tablet uses a rail");
-        check(NativeSettingsLayout.panelWidth(3408, tabletDensity, true) == 2011, "landscape width is 59%");
-        check(NativeSettingsLayout.panelHeight(2272, tabletDensity, true) == 1227, "landscape height is 54%");
-        check(NativeSettingsLayout.wide(2100, tabletDensity)
-            && !NativeSettingsLayout.wide(2099, tabletDensity), "breakpoint uses density and measured width");
-        check(NativeSettingsLayout.panelWidth(1000, tabletDensity, false) == 920, "narrow preserves side margins");
-        check(NativeSettingsLayout.panelHeight(500, tabletDensity, true) == 440,
-            "short window/IME uses available height, not a minimum taller than the window");
-        check(NativeSettingsLayout.panelWidth(3000, 1f, true) == 960, "desktop width cap");
-        check(NativeSettingsLayout.panelHeight(2200, 1f, true) == 680, "desktop height cap");
-        for (int width : new int[] {1, 120, 320, 599, 600, 839, 840, 1363, 3200}) {
-            for (int height : new int[] {1, 160, 360, 480, 760, 1024}) {
-                boolean wide = NativeSettingsLayout.wide(width, 1f);
-                int panelW = NativeSettingsLayout.panelWidth(width, 1f, wide);
-                int panelH = NativeSettingsLayout.panelHeight(height, 1f, wide);
-                check(panelW >= 1 && panelW <= width && panelH >= 1 && panelH <= height, "fit window");
+        var tablet = NativeSettingsLayout.measure(3408, 2272, tabletDensity);
+        check(tablet.wide() && !tablet.full(), "landscape tablet uses floating rail layout");
+        check(tablet.width() == Math.round(800 * tabletDensity), "landscape width caps at 800dp");
+        check(tablet.height() == Math.round(tablet.width() / 1.618f), "landscape height uses 1.618 ratio");
+        check(tablet.rail() == Math.round(221 * tabletDensity), "wide rail uses 221dp");
+
+        var bpWide = NativeSettingsLayout.measure(1700, 1400, tabletDensity);
+        var bpNarrow = NativeSettingsLayout.measure(1699, 1400, tabletDensity);
+        check(bpWide.wide() && !bpNarrow.wide() && bpNarrow.full(), "680dp breakpoint uses density and measured width");
+
+        var landPhone = NativeSettingsLayout.measure(Math.round(800 * tabletDensity), Math.round(420 * tabletDensity), tabletDensity);
+        check(landPhone.wide() && landPhone.full() && landPhone.rail() == Math.round(168 * tabletDensity),
+            "compact landscape phone uses full-bleed 168dp rail");
+
+        var desktop = NativeSettingsLayout.measure(3000, 2200, 1f);
+        check(desktop.wide() && !desktop.full() && desktop.width() == 800 && desktop.height() == Math.round(800 / 1.618f),
+            "desktop width caps at 800dp with golden ratio height");
+
+        check(NativeSettingsLayout.stackRow(200, 12, 120, 100), "stacks when row overflows");
+        check(!NativeSettingsLayout.stackRow(240, 12, 120, 100), "stays inline when row fits");
+
+        for (int width : new int[] {1, 120, 320, 599, 600, 679, 680, 839, 840, 1363, 3200}) {
+            for (int height : new int[] {1, 160, 360, 480, 500, 760, 1024}) {
+                var p = NativeSettingsLayout.measure(width, height, 1f);
+                check(p.width() >= 1 && p.width() <= width && p.height() >= 1 && p.height() <= height, "fit window");
+                check(p.rail() >= 1 && p.rail() <= p.width(), "rail fits panel width");
             }
         }
     }

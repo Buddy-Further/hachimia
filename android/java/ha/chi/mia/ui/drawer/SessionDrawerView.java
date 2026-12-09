@@ -95,8 +95,7 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
             ctx, theme, headerTitle,
             new DrawerNavViews.NavActionListener() {
                 @Override public void onOpenSessions() {
-                    if (mode != Mode.SESSIONS) switchMode(Mode.SESSIONS);
-                    else if (onCloseDrawer != null) onCloseDrawer.run();
+                    if (callbacks != null) callbacks.onOpenSessionsPage();
                 }
                 @Override public void onOpenProjects() { if (callbacks != null) callbacks.onOpenProjects(); }
                 @Override public void onOpenScheduledTasks() { if (callbacks != null) callbacks.onOpenScheduledTasks(); }
@@ -106,17 +105,16 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
                 @Override public void onOpenHelp() { if (callbacks != null) callbacks.onOpenHelp(); }
                 @Override public void onOpenChangelog() { if (callbacks != null) callbacks.onOpenChangelog(); }
                 @Override public void onCustomizePins() { if (callbacks != null) callbacks.onCustomizePins(); }
+                @Override public void onNavPinsChanged(List<String> pins) { if (callbacks != null) callbacks.onNavPinsChanged(pins); }
                 @Override public void onToggleBookmarks() {
-                    switchMode(mode == Mode.BOOKMARKS ? Mode.SESSIONS : Mode.BOOKMARKS);
-                    if (callbacks != null) callbacks.onToggleBookmarks();
+                    if (callbacks != null) callbacks.onOpenBookmarksPage();
                 }
                 @Override public void onToggleTrash() {
                     switchMode(mode == Mode.TRASH ? Mode.SESSIONS : Mode.TRASH);
                     if (callbacks != null) callbacks.onToggleTrash();
                 }
                 @Override public void onToggleSearchFilter() {
-                    setSearchFilterExpanded(!isSearchFilterExpanded());
-                    if (callbacks != null) callbacks.onToggleSearch();
+                    if (callbacks != null) callbacks.onOpenSessionsPage();
                 }
             },
             this::isSearchFilterExpanded,
@@ -194,27 +192,17 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
         this.onOpenAppearance = onOpenAppearance;
     }
 
-    public void setAccountInfo(String subtitle) {
-        navViews.setAccountInfo(subtitle);
-    }
-
+    public void setAccountInfo(String subtitle) { navViews.setAccountInfo(subtitle); }
+    public void setAccountProfile(String name, String avatarDataUrl) { navViews.setAccountProfile(name, avatarDataUrl); }
     public void setAccountActions(List<DrawerAccountPopover.Action> actions) { navViews.setAccountActions(actions); }
     public void dismissAccountActions() { navViews.dismissAccountActions(); }
-
-    public boolean isSearchFilterExpanded() {
-        return chrome != null && chrome.isSearchFilterExpanded();
-    }
-
-    public void setSearchFilterExpanded(boolean expanded) {
-        if (expanded && mode != Mode.SESSIONS) {
-            mode = Mode.SESSIONS;
-            chrome.syncNavMode(mode);
-            refreshCurrentTab();
-            rebuildRows();
-        }
-        chrome.setSearchFilterExpanded(expanded, mode);
-        if (expanded) rv.scrollToPosition(0);
-    }
+    public void setActivePage(String pageId) { navViews.setActivePage(pageId); }
+    public void setSettingsOpen(boolean open) { navViews.setSettingsOpen(open); }
+    public void setNavPins(List<String> pins) { navViews.setNavPins(pins); }
+    public void enterNavPinEditMode() { navViews.enterPinEditMode(); rv.scrollToPosition(0); }
+    public void exitNavPinEditMode() { navViews.exitPinEditMode(); }
+    public boolean isSearchFilterExpanded() { return false; }
+    public void setSearchFilterExpanded(boolean expanded) { chrome.setSearchFilterExpanded(false, mode); }
 
     private boolean isDrawerAtTop() {
         if (rv.getChildCount() == 0) return true;

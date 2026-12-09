@@ -147,8 +147,118 @@ public final class ShellLayoutHelper {
         return Math.max(ThemePrefs.MIN_DRAWER_W_DP, Math.min(maxAllowed, candidateDp));
     }
 
+    static boolean samePlacement(WorkspaceGeometry.Plan a, WorkspaceGeometry.Plan b) {
+        return a.drawerDocked() == b.drawerDocked() && a.canDockDrawer() == b.canDockDrawer()
+            && (a.files().width() > 0) == (b.files().width() > 0) && a.filesOverlay() == b.filesOverlay()
+            && a.terminalDocked() == b.terminalDocked() && a.terminalOverlay() == b.terminalOverlay()
+            && (a.chat().start() == 0) == (b.chat().start() == 0)
+            && (a.files().start() == 0) == (b.files().start() == 0);
+    }
+
+    static int edgeInset(WorkspaceGeometry.Span span, int total, boolean rtl, boolean left, int sysL, int sysR) {
+        int x = span.physicalStart(total, rtl);
+        int cutout = left ? sysL - x : sysR - (total - x - span.width());
+        return Math.max(0, Math.min(cutout, span.width()));
+    }
+
+    static void dispatchSplitInsets(
+        WorkspaceColumns columns, WorkspaceGeometry.Plan plan,
+        int sysL, int sysT, int sysR, int sysB, boolean inMeasure,
+        ha.chi.mia.ui.drawer.SessionDrawerView drawerView,
+        NativeChatView chatView, ha.chi.mia.ui.composer.ComposerView composerView,
+        NativeSurfaceCoordinator surfaces, ha.chi.mia.ui.files.WorkspaceFilesController files, View endPane
+    ) {
+        boolean rtl = columns.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        int total = columns.windowWidth();
+        int top = Math.max(0, sysT - columns.readingHeight().start());
+        int bottom = Math.max(0, sysB - (columns.windowHeight() - columns.readingHeight().end()));
+        int chatLeft = edgeInset(plan.chat(), total, rtl, true, sysL, sysR);
+        int chatRight = edgeInset(plan.chat(), total, rtl, false, sysL, sysR);
+        WorkspaceGeometry.Span side = plan.drawerDocked() ? plan.drawer() : plan.chat();
+        drawerView.applySystemInsets(edgeInset(side, total, rtl, true, sysL, sysR), top,
+            edgeInset(side, total, rtl, false, sysL, sysR), bottom);
+        chatView.applySystemInsets(chatLeft, top, chatRight, 0, inMeasure);
+        composerView.applySystemInsets(chatLeft, chatRight, bottom);
+        if (surfaces != null) {
+            surfaces.setCenterInsets(chatLeft, top, chatRight, bottom);
+            surfaces.setWindowInsets(sysL, sysT, sysR, sysB);
+        }
+        files.setInsets(edgeInset(plan.files(), total, rtl, true, sysL, sysR), top,
+            edgeInset(plan.files(), total, rtl, false, sysL, sysR), bottom);
+        if (endPane != null) {
+            WorkspaceGeometry.Span span = plan.terminal();
+            int l = edgeInset(span, total, rtl, true, sysL, sysR), r = edgeInset(span, total, rtl, false, sysL, sysR);
+            if (endPane.getPaddingLeft() != l || endPane.getPaddingTop() != top
+                    || endPane.getPaddingRight() != r || endPane.getPaddingBottom() != bottom) {
+                endPane.setPadding(l, top, r, bottom);
+            }
+        }
+    }
+
+    static void syncTopAndChatInsets(
+        WorkspaceColumns columns, WorkspaceGeometry.Plan plan,
+        int sysL, int sysT, int sysR, boolean inMeasure, NativeChatView chatView
+    ) {
+        int total = columns.windowWidth();
+        boolean rtl = columns.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        int top = Math.max(0, sysT - columns.readingHeight().start());
+        chatView.applySystemInsets(
+            edgeInset(plan.chat(), total, rtl, true, sysL, sysR), top,
+            edgeInset(plan.chat(), total, rtl, false, sysL, sysR), 0, inMeasure);
+    }
+
+    static ha.chi.mia.ui.files.WorkspaceFilesController.Source fileSource(ha.chi.mia.ui.net.WorkspaceFileClient c) {
+        return new ha.chi.mia.ui.files.WorkspaceFilesController.Source() {
+            @Override public ha.chi.mia.ui.model.WorkspaceFiles.Directory list(String p) throws java.io.IOException { return c.list(p); }
+            @Override public ha.chi.mia.ui.model.WorkspaceFiles.Directory list(String p, boolean h) throws java.io.IOException { return c.list(p, h); }
+            @Override public ha.chi.mia.ui.model.WorkspaceFiles.Document file(String p) throws java.io.IOException { return c.file(p); }
+            @Override public ha.chi.mia.ui.model.WorkspaceFiles.Document diff(String p) throws java.io.IOException { return c.diff(p); }
+            @Override public void createFile(String p) throws java.io.IOException { c.createFile(p); }
+            @Override public void mkdir(String p) throws java.io.IOException { c.mkdir(p); }
+            @Override public void rename(String f, String n) throws java.io.IOException { c.rename(f, n); }
+            @Override public void delete(String p) throws java.io.IOException { c.delete(p); }
+        };
+    }
+
     static DrawerCallbacks drawerProxy(NativeWorkspaceController[] ref) {
         return new DrawerDelegateProxy(ref);
+    }
+
+    static ha.chi.mia.ui.composer.ComposerCallbacks composerProxy(NativeWorkspaceController[] ref) {
+        return new ComposerDelegateProxy(ref);
+    }
+
+    private static final class ComposerDelegateProxy implements ha.chi.mia.ui.composer.ComposerCallbacks {
+        private final NativeWorkspaceController[] ref;
+        ComposerDelegateProxy(NativeWorkspaceController[] ref) { this.ref = ref; }
+        private NativeWorkspaceController c() { return ref[0]; }
+        @Override public void onSendMessage(String t, java.util.List<ha.chi.mia.ui.model.ComposerModels.AttachmentItem> a, String i, String m) { if (c() != null) c().onSendMessage(t, a, i, m); }
+        @Override public void onAbortRun() { if (c() != null) c().onAbortRun(); }
+        @Override public void onPickFiles() { if (c() != null) c().onPickFiles(); }
+        @Override public void onTakePhoto() { if (c() != null) c().onTakePhoto(); }
+        @Override public void onTakeScreenshot() { if (c() != null) c().onTakeScreenshot(); }
+        @Override public void onQuickAllowPerm(String p) { if (c() != null) c().onQuickAllowPerm(p); }
+        @Override public void onBatchAllowPerms(java.util.List<String> ps) { if (c() != null) c().onBatchAllowPerms(ps); }
+        @Override public void onJumpToPerm(String p) { if (c() != null) c().onJumpToPerm(p); }
+        @Override public void onStopBgTask(String t) { if (c() != null) c().onStopBgTask(t); }
+        @Override public void onQueuePromote(String q) { if (c() != null) c().onQueuePromote(q); }
+        @Override public void onQueueRemove(String q) { if (c() != null) c().onQueueRemove(q); }
+        @Override public void onQueueClear(java.util.List<String> qs) { if (c() != null) c().onQueueClear(qs); }
+        @Override public void onInterruptedContinue(ha.chi.mia.ui.model.LiveStatusModels.InterruptedRun r) { if (c() != null) c().onInterruptedContinue(r); }
+        @Override public void onInterruptedResend(ha.chi.mia.ui.model.LiveStatusModels.InterruptedRun r) { if (c() != null) c().onInterruptedResend(r); }
+        @Override public void onInterruptedDismiss(String id) { if (c() != null) c().onInterruptedDismiss(id); }
+        @Override public void onChangePermMode(String m) { if (c() != null) c().onChangePermMode(m); }
+        @Override public void onLoadModelsCatalog(String b, java.util.function.Consumer<ha.chi.mia.ui.model.ComposerModels.ModelsCatalog> cb) { if (c() != null) c().onLoadModelsCatalog(b, cb); }
+        @Override public void onSelectSessionModel(String p, String m, String e, boolean r) { if (c() != null) c().onSelectSessionModel(p, m, e, r); }
+        @Override public void onQuerySlashCommands(java.util.function.Consumer<java.util.List<ha.chi.mia.ui.model.ComposerModels.SlashCommandItem>> cb) { if (c() != null) c().onQuerySlashCommands(cb); }
+        @Override public void onQueryFiles(String d, String q, java.util.function.Consumer<ha.chi.mia.ui.model.ComposerCodec.FilesPage> cb) { if (c() != null) c().onQueryFiles(d, q, cb); }
+        @Override public void onOpenQuotaHint() { if (c() != null) c().onOpenQuotaHint(); }
+        @Override public void onOpenUsagePage() { if (c() != null) c().onOpenUsagePage(); }
+        @Override public boolean onBrowseFiles() { return c() != null && c().onBrowseFiles(); }
+        @Override public void onNewSession() { if (c() != null) c().onNewSession(); }
+        @Override public void onOpenCapabilities() { if (c() != null) c().onOpenCapabilities(); }
+        @Override public void onPreviewAttachment(ha.chi.mia.ui.model.ComposerModels.AttachmentItem att) { if (c() != null) c().onPreviewAttachment(att); }
+        @Override public void onTakeScreenshotDelayed(int delaySec) { if (c() != null) c().onTakeScreenshotDelayed(delaySec); }
     }
 
     private static final class DrawerDelegateProxy implements DrawerCallbacks {
@@ -172,6 +282,9 @@ public final class ShellLayoutHelper {
         @Override public void onLoadBookmarks() { if (d() != null) d().onLoadBookmarks(); }
         @Override public void onOpenBookmark(ha.chi.mia.ui.model.DrawerModels.BookmarkItem b) { if (d() != null) d().onOpenBookmark(b); }
         @Override public void onDeleteBookmark(String id) { if (d() != null) d().onDeleteBookmark(id); }
+        @Override public void onOpenSessionsPage() { if (d() != null) d().onOpenSessionsPage(); }
+        @Override public void onOpenBookmarksPage() { if (d() != null) d().onOpenBookmarksPage(); }
+        @Override public void onNavPinsChanged(java.util.List<String> pins) { if (d() != null) d().onNavPinsChanged(pins); }
         @Override public void onOpenProjects() { if (d() != null) d().onOpenProjects(); }
         @Override public void onOpenScheduledTasks() { if (d() != null) d().onOpenScheduledTasks(); }
         @Override public void onOpenExtensions() { if (d() != null) d().onOpenExtensions(); }

@@ -253,8 +253,10 @@ public final class A3LayoutAndContextQuotaTest {
             "NativeWorkspaceShell handles config changes and resume");
         check(shellSrc.contains("ShellLayoutHelper.applyDrawerBlur("),
             "NativeWorkspaceShell applies API 31+ drawer blur via ShellLayoutHelper");
-        check(shellSrc.contains("onNewSession()") && shellSrc.contains("onOpenCapabilities()"),
-            "ComposerDelegateProxy forwards onNewSession and onOpenCapabilities");
+        String helperSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/ShellLayoutHelper.java");
+        check(helperSrc.contains("onNewSession()") && helperSrc.contains("onOpenCapabilities()")
+                && helperSrc.contains("onOpenUsagePage()") && helperSrc.contains("onBrowseFiles()"),
+            "ShellLayoutHelper.ComposerDelegateProxy forwards onNewSession, onOpenCapabilities, onOpenUsagePage and onBrowseFiles");
 
         // Verify onSizeChanged does NOT synchronously call syncDrawerPlacement() or removeView/addView
         Matcher sizeChangedM = Pattern.compile("onSizeChanged\\s*\\([^)]*\\)\\s*\\{([^}]*)\\}").matcher(shellSrc);
@@ -312,9 +314,10 @@ public final class A3LayoutAndContextQuotaTest {
         String menuSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/ChatTopbarMenu.java");
         check(!menuSrc.contains("PopupWindow") && !menuSrc.contains("AlertDialog"),
             "ChatTopbarMenu renders inline topbar tool strip without modal/PopupWindow");
-        check(menuSrc.contains("新建会话") && menuSrc.contains("外观与排版")
-                && menuSrc.contains("上下文用量") && menuSrc.contains("会话详情") && menuSrc.contains("重新加载"),
-            "ChatTopbarMenu exposes all 5 topbar tool actions");
+        check(menuSrc.contains("浏览文件") && menuSrc.contains("终端")
+                && menuSrc.contains("浏览器") && menuSrc.contains("命令面板") && menuSrc.contains("新建会话")
+                && menuSrc.contains("applyConfig("),
+            "ChatTopbarMenu exposes the 5 production configurable topbar tool actions (files/term/web/palette/new)");
         check(menuSrc.contains("ThemeDialogHelper.applyLightShadow(")
                 && menuSrc.contains("SkinVisuals.jumpBottomShadowColor(theme.dark)"),
             "JumpBottomHelper applies light shadow via SkinVisuals.jumpBottomShadowColor");

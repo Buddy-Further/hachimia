@@ -1,12 +1,14 @@
 package ha.chi.mia.ui.drawer;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.CheckBox;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -16,14 +18,24 @@ import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiMotion;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 /**
- * 左栏竖排导航（#side-nav：项目 / 定时任务 / 扩展 / ⋯ 更多 ^ 内联手风琴）与底部账户栏（.side-acct）。
- * 严格遵循 MATRIX 依赖（仅 ui/model, ui/store, ui/theme）。
+ * 左栏竖排导航（#side-nav：默认常驻 对话/项目/定时任务 + 「更多」原地展开与原地勾选「自定常驻项…」）。
+ * 1:1 对齐主力 13-nav-menus.js；底部账户栏拆入 DrawerAccountFooter。
  */
 final class DrawerNavViews {
+    static final List<String> ALL_NAV_IDS = List.of(
+        "sessions", "projects", "sched", "bookmarks", "ext", "caps", "usage", "help", "changelog"
+    );
+    static final List<String> DEFAULT_PINS = List.of("sessions", "projects", "sched");
+
     interface NavActionListener {
         default void onOpenSessions() {}
         void onOpenProjects();
@@ -34,28 +46,31 @@ final class DrawerNavViews {
         void onOpenHelp();
         void onOpenChangelog();
         void onCustomizePins();
+        default void onNavPinsChanged(List<String> pins) {}
         void onToggleBookmarks();
         void onToggleTrash();
         void onToggleSearchFilter();
     }
 
+    private record NavMeta(String id, String iconName, String zhLabel, Runnable action) {}
+
     private static final class NavItemHolder {
-        final String id;
-        final String iconName;
+        final String id, iconName;
         final LinearLayout row;
-        final ImageView icon;
+        final ImageView icon, caret;
         final TextView label;
-        final ImageView caret;
+        final CheckBox check;
         final DrawerChromeDrawable bg = new DrawerChromeDrawable();
 
         NavItemHolder(String id, String iconName, LinearLayout row,
-                      ImageView icon, TextView label, ImageView caret) {
+                      ImageView icon, TextView label, ImageView caret, CheckBox check) {
             this.id = id;
             this.iconName = iconName;
             this.row = row;
             this.icon = icon;
             this.label = label;
             this.caret = caret;
+            this.check = check;
         }
     }
 
@@ -63,42 +78,27 @@ final class DrawerNavViews {
     private NativeTheme theme;
     private final NavActionListener navListener;
     private final BooleanSupplier isSearchExpanded;
+    private final Map<String, NavMeta> metas = new LinkedHashMap<>();
+    private final List<NavItemHolder> activeRows = new ArrayList<>();
+    private final List<String> pinnedIds = new ArrayList<>(DEFAULT_PINS);
 
-    private final LinearLayout navSection;
-    private final LinearLayout navList;
-    private final LinearLayout navSubRow;
-    private final View navSubGuide;
+    private final LinearLayout navSection, navList, navPinsHost, navSubRow, navSubBox;
     private final DrawerChromeDrawable navSubGuideBg = new DrawerChromeDrawable();
-    private final LinearLayout navSubBox;
     private final View navDivider;
-    private final NavItemHolder[] navItems;
-    private final NavItemHolder[] subItems;
     private final NavItemHolder moreItem;
-    private boolean moreExpanded;
-
-    private final LinearLayout acctSection;
-    private final View acctDivider;
-    private final LinearLayout acctBar;
-    private final DrawerMorePopover.AvatarBadge avatarBadge;
-    private final TextView acctTitle;
-    private final TextView acctSub;
-    private final ImageView acctChev;
-    private final DrawerAccountPopover accountPopover = new DrawerAccountPopover();
-    private List<DrawerAccountPopover.Action> accountActions = List.of();
-    private String accountSubtitle = "";
+    private final DrawerAccountFooter accountFooter;
+    private boolean moreExpanded, navEditMode;
+    private String activePage = "";
 
     DrawerNavViews(
-        Context ctx,
-        NativeTheme theme,
-        String brandTitle,
-        NavActionListener navListener,
-        BooleanSupplier isSearchExpanded,
-        Runnable onOpenAppearance
+        Context ctx, NativeTheme theme, String brandTitle,
+        NavActionListener navListener, BooleanSupplier isSearchExpanded, Runnable onOpenAppearance
     ) {
         this.ctx = ctx;
         this.theme = theme;
         this.navListener = navListener;
         this.isSearchExpanded = isSearchExpanded;
+        registerMetas();
 
         navSection = new LinearLayout(ctx);
         navSection.setOrientation(LinearLayout.VERTICAL);
@@ -108,20 +108,14 @@ final class DrawerNavViews {
         navSection.addView(navList, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        NavItemHolder sessItem = makeNavItem("sessions", "ic_sessions", NativeTheme.t("对话"), false,
-            () -> { if (this.navListener != null) this.navListener.onOpenSessions(); });
-        NavItemHolder projItem = makeNavItem("projects", "ic_folder", NativeTheme.t("项目"), false,
-            () -> { if (this.navListener != null) this.navListener.onOpenProjects(); });
-        NavItemHolder schedItem = makeNavItem("sched", "ic_stopwatch", NativeTheme.t("定时任务"), false,
-            () -> { if (this.navListener != null) this.navListener.onOpenScheduledTasks(); });
-        NavItemHolder extItem = makeNavItem("ext", "ic_puzzle", NativeTheme.t("扩展"), false,
-            () -> { if (this.navListener != null) this.navListener.onOpenExtensions(); });
-        moreItem = makeNavItem("more", "ic_more_horiz", NativeTheme.t("更多"), true, this::toggleMoreAccordion);
-        navItems = new NavItemHolder[] { sessItem, projItem, schedItem, extItem, moreItem };
-        for (NavItemHolder item : navItems) {
-            navList.addView(item.row, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
+        navPinsHost = new LinearLayout(ctx);
+        navPinsHost.setOrientation(LinearLayout.VERTICAL);
+        navList.addView(navPinsHost, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        moreItem = makeNavItem("more", "ic_more_horiz", NativeTheme.t("更多"), true, false, this::toggleMoreAccordion);
+        navList.addView(moreItem.row, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         navSubRow = new LinearLayout(ctx);
         navSubRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -133,117 +127,168 @@ final class DrawerNavViews {
         srlp.bottomMargin = theme.dp(2);
         navList.addView(navSubRow, srlp);
 
-        navSubGuide = new View(ctx);
-        navSubGuide.setVisibility(View.GONE);
-        navSubRow.addView(navSubGuide, new LinearLayout.LayoutParams(0, 0));
-
         navSubBox = new LinearLayout(ctx);
         navSubBox.setOrientation(LinearLayout.VERTICAL);
         navSubBox.setBackground(navSubGuideBg);
         navSubBox.setPaddingRelative(theme.dp(10), 0, 0, 0);
-        navSubRow.addView(navSubBox, new LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        navSubRow.addView(navSubBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        NavItemHolder bmSub = makeNavItem("bookmarks", "ic_bookmark", NativeTheme.t("书签"), false,
-            () -> { if (this.navListener != null) this.navListener.onToggleBookmarks(); });
-        NavItemHolder capSub = makeNavItem("caps", "ic_bolt", NativeTheme.t("能力"), false,
-            () -> { if (this.navListener != null) this.navListener.onOpenCapabilities(); });
-        NavItemHolder usageSub = makeNavItem("usage", "ic_usage", NativeTheme.t("用量"), false,
-            () -> { if (this.navListener != null) this.navListener.onOpenUsage(); });
-        NavItemHolder helpSub = makeNavItem("help", "ic_help", NativeTheme.t("帮助"), false,
-            () -> { if (this.navListener != null) this.navListener.onOpenHelp(); });
-        NavItemHolder logSub = makeNavItem("changelog", "ic_changelog", NativeTheme.t("更新日志"), false,
-            () -> { if (this.navListener != null) this.navListener.onOpenChangelog(); });
-        NavItemHolder trashSub = makeNavItem("trash", "ic_trash", NativeTheme.t("回收站"), false,
-            () -> { if (this.navListener != null) this.navListener.onToggleTrash(); });
-        NavItemHolder custSub = makeNavItem("customize", "", NativeTheme.t("自定常驻项…"), false,
-            () -> { if (this.navListener != null) this.navListener.onCustomizePins(); });
-        subItems = new NavItemHolder[] { bmSub, capSub, usageSub, helpSub, logSub, trashSub, custSub };
-        for (NavItemHolder sub : subItems) {
-            boolean plain = sub.iconName == null || sub.iconName.isEmpty();
-            sub.row.setMinimumHeight(theme.dp(plain ? 30 : 40));
-            sub.row.setPadding(theme.dp(12), theme.dp(plain ? 5 : 8), theme.dp(12), theme.dp(plain ? 5 : 8));
-            navSubBox.addView(sub.row, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-
-        // Web style.css .side-nav { border-bottom: 0; margin-bottom: 0 }：导航下方绝不画横线
+        // Web style.css .side-nav { border-bottom: 0; margin-bottom: 0 }
         navDivider = new View(ctx);
         navDivider.setVisibility(View.GONE);
-        navSection.addView(navDivider, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0));
+        navSection.addView(navDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0));
 
-        acctSection = new LinearLayout(ctx);
-        acctSection.setOrientation(LinearLayout.VERTICAL);
-        acctDivider = new View(ctx);
-        acctSection.addView(acctDivider, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, theme.borderPx(1f)));
+        accountFooter = new DrawerAccountFooter(ctx, theme, brandTitle, onOpenAppearance);
+        rebuildNavRows();
+    }
 
-        acctBar = new LinearLayout(ctx);
-        acctBar.setOrientation(LinearLayout.HORIZONTAL);
-        acctBar.setGravity(Gravity.CENTER_VERTICAL);
-        acctBar.setMinimumHeight(theme.dp(68));
-        acctBar.setClickable(true);
-        acctBar.setFocusable(true);
-        acctBar.setStateListAnimator(null);
-        acctBar.setOnClickListener(v -> {
-            if (!accountActions.isEmpty()) accountPopover.show(acctBar, this.theme, accountActions);
-            else if (onOpenAppearance != null) onOpenAppearance.run();
-        });
-        acctSection.addView(acctBar, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        String cleanTitle = (brandTitle == null || brandTitle.trim().isEmpty()) ? "hachimia" : brandTitle.trim();
-        avatarBadge = new DrawerMorePopover.AvatarBadge(ctx, theme, cleanTitle);
-        acctBar.addView(avatarBadge.box, new LinearLayout.LayoutParams(theme.dp(32), theme.dp(32)));
-
-        LinearLayout acctTxt = new LinearLayout(ctx);
-        acctTxt.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = theme.dp(10);
-        acctBar.addView(acctTxt, tlp);
-
-        acctTitle = new TextView(ctx);
-        acctTitle.setText(cleanTitle);
-        acctTitle.setSingleLine(true);
-        acctTitle.setEllipsize(TextUtils.TruncateAt.END);
-        acctTitle.setIncludeFontPadding(false);
-        acctTxt.addView(acctTitle, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        acctSub = new TextView(ctx);
-        acctSub.setSingleLine(true);
-        acctSub.setEllipsize(TextUtils.TruncateAt.END);
-        acctSub.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = theme.dp(2);
-        acctTxt.addView(acctSub, slp);
-
-        acctChev = new ImageView(ctx);
-        acctChev.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(theme.dp(18), theme.dp(18));
-        clp.leftMargin = theme.dp(8);
-        acctBar.addView(acctChev, clp);
+    private void registerMetas() {
+        metas.put("sessions", new NavMeta("sessions", "ic_sessions", "对话",
+            () -> { if (navListener != null) navListener.onOpenSessions(); }));
+        metas.put("projects", new NavMeta("projects", "ic_folder", "项目",
+            () -> { if (navListener != null) navListener.onOpenProjects(); }));
+        metas.put("sched", new NavMeta("sched", "ic_stopwatch", "定时任务",
+            () -> { if (navListener != null) navListener.onOpenScheduledTasks(); }));
+        metas.put("bookmarks", new NavMeta("bookmarks", "ic_bookmark", "书签",
+            () -> { if (navListener != null) navListener.onToggleBookmarks(); }));
+        metas.put("ext", new NavMeta("ext", "ic_puzzle", "扩展",
+            () -> { if (navListener != null) navListener.onOpenExtensions(); }));
+        metas.put("caps", new NavMeta("caps", "ic_bolt", "能力",
+            () -> { if (navListener != null) navListener.onOpenCapabilities(); }));
+        metas.put("usage", new NavMeta("usage", "ic_usage", "用量",
+            () -> { if (navListener != null) navListener.onOpenUsage(); }));
+        metas.put("help", new NavMeta("help", "ic_help", "帮助",
+            () -> { if (navListener != null) navListener.onOpenHelp(); }));
+        metas.put("changelog", new NavMeta("changelog", "ic_changelog", "更新日志",
+            () -> { if (navListener != null) navListener.onOpenChangelog(); }));
     }
 
     View navView() { return navSection; }
-    View accountView() { return acctSection; }
-    void dismissAccountActions() { accountPopover.dismiss(); }
-    void setAccountActions(List<DrawerAccountPopover.Action> actions) {
-        accountActions = List.copyOf(actions);
-        acctBar.setContentDescription(accountActions.isEmpty() ? null : NativeTheme.t("账户菜单"));
-    }
-
-    void toggleSearchFilter() {
-        if (navListener != null) navListener.onToggleSearchFilter();
-    }
-
+    View accountView() { return accountFooter.view(); }
+    void dismissAccountActions() { accountFooter.dismissPopover(); }
+    void setAccountActions(List<DrawerAccountPopover.Action> actions) { accountFooter.setActions(actions); }
+    void setAccountInfo(String subtitle) { accountFooter.setSubtitle(subtitle); }
+    void setAccountProfile(String displayName, String avatarDataUrl) { accountFooter.setProfile(displayName, avatarDataUrl); }
+    void setSettingsOpen(boolean open) { accountFooter.setSettingsOpen(open); }
+    void toggleSearchFilter() { if (navListener != null) navListener.onToggleSearchFilter(); }
     boolean searchExpanded() { return isSearchExpanded.getAsBoolean(); }
 
-    void setAccountInfo(String subtitle) {
-        accountSubtitle = subtitle == null ? "" : subtitle.trim();
-        acctSub.setText(accountSubtitle.isEmpty() ? theme.presetLabel() : accountSubtitle);
+    void setActivePage(String pageId) {
+        String next = pageId == null ? "" : pageId;
+        if (next.equals(activePage)) return;
+        activePage = next;
+        syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+    }
+
+    void setNavPins(List<String> pins) {
+        List<String> normalized = normalizePins(pins);
+        if (normalized.equals(pinnedIds)) return;
+        pinnedIds.clear();
+        pinnedIds.addAll(normalized);
+        rebuildNavRows();
+        syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+    }
+
+    void enterPinEditMode() {
+        moreExpanded = true;
+        navEditMode = true;
+        navSubRow.setVisibility(View.VISIBLE);
+        navSubRow.setAlpha(1f);
+        navSubRow.setTranslationY(0f);
+        rebuildNavRows();
+        syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+    }
+
+    void exitPinEditMode() {
+        if (!navEditMode) return;
+        navEditMode = false;
+        rebuildNavRows();
+        syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+    }
+
+    private static List<String> normalizePins(List<String> raw) {
+        if (raw == null) return new ArrayList<>(DEFAULT_PINS);
+        Set<String> set = new LinkedHashSet<>();
+        for (String id : ALL_NAV_IDS) if (raw.contains(id)) set.add(id);
+        return new ArrayList<>(set);
+    }
+
+    private void rebuildNavRows() {
+        navPinsHost.removeAllViews();
+        navSubBox.removeAllViews();
+        activeRows.clear();
+
+        Set<String> pinSet = new LinkedHashSet<>(pinnedIds);
+        for (String id : ALL_NAV_IDS) {
+            if (!pinSet.contains(id)) continue;
+            NavMeta m = metas.get(id);
+            if (m == null) continue;
+            NavItemHolder h = makeNavItem(m.id(), m.iconName(), NativeTheme.t(m.zhLabel()), false, false, m.action());
+            activeRows.add(h);
+            navPinsHost.addView(h.row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        if (navEditMode) {
+            for (String id : ALL_NAV_IDS) {
+                NavMeta m = metas.get(id);
+                if (m == null) continue;
+                NavItemHolder h = makeNavItem(m.id(), m.iconName(), NativeTheme.t(m.zhLabel()), false, true, null);
+                h.check.setChecked(pinSet.contains(id));
+                h.row.setOnClickListener(v -> h.check.toggle());
+                h.check.setOnCheckedChangeListener((btn, checked) -> onPinToggled(id, checked));
+                activeRows.add(h);
+                navSubBox.addView(h.row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            NavItemHolder done = makeNavItem("done", "", NativeTheme.t("完成"), false, false, this::exitPinEditMode);
+            styleSubRowSpacing(done, true);
+            activeRows.add(done);
+            navSubBox.addView(done.row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            for (String id : ALL_NAV_IDS) {
+                if (pinSet.contains(id)) continue;
+                NavMeta m = metas.get(id);
+                if (m == null) continue;
+                NavItemHolder h = makeNavItem(m.id(), m.iconName(), NativeTheme.t(m.zhLabel()), false, false, m.action());
+                styleSubRowSpacing(h, false);
+                activeRows.add(h);
+                navSubBox.addView(h.row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            NavItemHolder cust = makeNavItem("customize", "", NativeTheme.t("自定常驻项…"), false, false, () -> {
+                navEditMode = true;
+                rebuildNavRows();
+                syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+                if (navListener != null) navListener.onCustomizePins();
+            });
+            styleSubRowSpacing(cust, true);
+            activeRows.add(cust);
+            navSubBox.addView(cust.row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    private void onPinToggled(String id, boolean checked) {
+        List<String> next = new ArrayList<>();
+        for (String k : ALL_NAV_IDS) {
+            if (k.equals(id)) {
+                if (checked) next.add(k);
+            } else if (pinnedIds.contains(k)) {
+                next.add(k);
+            }
+        }
+        pinnedIds.clear();
+        pinnedIds.addAll(next);
+        rebuildNavRows();
+        syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+        if (navListener != null) navListener.onNavPinsChanged(List.copyOf(pinnedIds));
+    }
+
+    private void styleSubRowSpacing(NavItemHolder sub, boolean plain) {
+        sub.row.setMinimumHeight(theme.dp(plain ? 30 : 40));
+        sub.row.setPadding(theme.dp(12), theme.dp(plain ? 5 : 8), theme.dp(12), theme.dp(plain ? 5 : 8));
     }
 
     void applyNavInsets(int insetL, int insetR) {
@@ -252,37 +297,16 @@ final class DrawerNavViews {
     }
 
     void applyAccountInsets(int insetL, int insetR, int insetB) {
-        int pad = theme.dp(16);
-        acctBar.setPadding(pad + insetL, pad, pad + insetR, pad + insetB);
+        accountFooter.applyInsets(insetL, insetR, insetB);
     }
 
     void applyTheme(NativeTheme nextTheme, SessionDrawerView.Mode activeMode) {
         if (nextTheme == null) return;
-        accountPopover.dismiss();
         this.theme = nextTheme;
         int divCol = theme.tokens.rules.navDividerColor(theme.tokens);
         navDivider.setVisibility(View.GONE);
         navSubGuideBg.setStyle(Color.TRANSPARENT, 0f, 0, Color.TRANSPARENT, theme.borderPx(1f), divCol);
-        acctDivider.setBackgroundColor(theme.tokens.border);
-        if (acctDivider.getLayoutParams() instanceof LinearLayout.LayoutParams adlp) {
-            int ah = theme.borderPx(1f);
-            if (adlp.height != ah) {
-                adlp.height = ah;
-                acctDivider.setLayoutParams(adlp);
-            }
-        }
-        acctBar.setBackgroundColor(Color.TRANSPARENT);
-        acctBar.setMinimumHeight(theme.dp(68));
-        avatarBadge.applyTheme(theme);
-
-        acctTitle.setTextColor(theme.fg);
-        acctTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
-        acctTitle.setTypeface(theme.uiBoldTypeface);
-        acctSub.setText(accountSubtitle.isEmpty() ? theme.presetLabel() : accountSubtitle);
-        acctSub.setTextColor(theme.fgMuted);
-        acctSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
-        acctSub.setTypeface(theme.uiTypeface);
-        ThemeIcons.applyTo(acctChev, "ic_chev_up", theme.fgSub);
+        accountFooter.applyTheme(theme);
         syncActiveMode(activeMode);
     }
 
@@ -291,13 +315,11 @@ final class DrawerNavViews {
         SkinRules.DrawerStyle ds = rules.drawerStyle();
         float radius = theme.dpF(ds.navActiveCornerDp());
 
-        for (NavItemHolder item : navItems) {
-            styleNavHolder(item, false, rules, ds, radius);
-        }
-        for (NavItemHolder sub : subItems) {
-            boolean active = ("bookmarks".equals(sub.id) && activeMode == SessionDrawerView.Mode.BOOKMARKS)
-                || ("trash".equals(sub.id) && activeMode == SessionDrawerView.Mode.TRASH);
-            styleNavHolder(sub, active, rules, ds, radius);
+        styleNavHolder(moreItem, false, rules, ds, radius);
+        for (NavItemHolder item : activeRows) {
+            boolean active = !navEditMode && !activePage.isEmpty() && activePage.equals(item.id);
+            if (!active && activeMode == SessionDrawerView.Mode.BOOKMARKS && "bookmarks".equals(item.id)) active = true;
+            styleNavHolder(item, active, rules, ds, radius);
         }
     }
 
@@ -321,9 +343,11 @@ final class DrawerNavViews {
             ThemeIcons.applyTo(item.caret, "ic_chev_down", theme.fgMuted);
             item.caret.setRotation(moreExpanded ? 180f : 0f);
         }
+        if (item.check != null) item.check.setButtonTintList(ColorStateList.valueOf(theme.accent));
     }
 
-    private NavItemHolder makeNavItem(String id, String iconName, String labelText, boolean showCaret, Runnable onClick) {
+    private NavItemHolder makeNavItem(String id, String iconName, String labelText,
+                                      boolean showCaret, boolean showCheck, Runnable onClick) {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -332,7 +356,7 @@ final class DrawerNavViews {
         row.setClickable(true);
         row.setFocusable(true);
         row.setStateListAnimator(null);
-        row.setOnClickListener(v -> { if (onClick != null) onClick.run(); });
+        if (onClick != null) row.setOnClickListener(v -> onClick.run());
 
         ImageView iv = new ImageView(ctx);
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -355,13 +379,24 @@ final class DrawerNavViews {
             clp.leftMargin = theme.dp(6);
             row.addView(caret, clp);
         }
-        NavItemHolder holder = new NavItemHolder(id, iconName, row, iv, tv, caret);
+        CheckBox cb = null;
+        if (showCheck) {
+            cb = new CheckBox(ctx);
+            cb.setButtonTintList(ColorStateList.valueOf(theme.accent));
+            row.addView(cb, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        NavItemHolder holder = new NavItemHolder(id, iconName, row, iv, tv, caret, cb);
         row.setBackground(holder.bg);
         return holder;
     }
 
     private void toggleMoreAccordion() {
         moreExpanded = !moreExpanded;
+        if (!moreExpanded && navEditMode) {
+            navEditMode = false;
+            rebuildNavRows();
+        }
         navSubRow.setVisibility(moreExpanded ? View.VISIBLE : View.GONE);
         if (moreExpanded && UiMotion.enabled()) {
             navSubRow.animate().cancel();
