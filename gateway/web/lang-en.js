@@ -2536,4 +2536,8 @@ window.I18N_DICT.en = {
   "需要完成 Google 账号额外验证后才能调用模型": "Complete additional Google account verification before calling models",
   "官方登录态 · 待完成安全验证": "Official sign-in · verification required",
   "需要完成 Google 账号验证": "Google account verification required",
+  "OpenAI 兼容接口": "OpenAI-compatible providers",
+  "默认模型（选填；可从模型选单中选择多个模型）": "Default model (optional; choose from the model menu)",
+  "不支持的预置接口": "Unsupported preset provider",
+  "模型清单不可用，请手动填一个模型名": "Model list unavailable; enter a model name manually",
 };

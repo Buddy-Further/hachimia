@@ -12,7 +12,7 @@ import { isObj, loadState, saveState, stateUnread, writeAtomic } from "./statefi
 import { onShutdown } from "./crashguard.mjs";
 import { OPENAI_MODEL_RE, chatUrl, closeOpenAiIngress, modelsUrlOf, normalizeBase, redactKey } from "./openaicompat.mjs";
 
-// ── 厂商配置（收敛至 Google Antigravity / Gemini）───────────────────────
+// ── 厂商配置 ───────────────────────────────────────────────────────────
 const PROVIDERS_FILE = path.join(CFG.home, "ccapp-providers.json");
 export const SEED_FILE = process.env.CCAPP_SEED || "/sdcard/DeepSeekHarness/claude-apk/config.json";
 
@@ -47,15 +47,14 @@ export const BUILTIN_PROVIDER = {
 
 // 已下线的历史预设 / 自定义端点（升级时自动平滑迁回 antigravity）
 export const RETIRED_PRESET_IDS = new Set([
-  "local", "antigravity-adc", "anthropic", "anthropic-key",
-  "deepseek", "glm", "qwen", "kimi", "minimax", "ark", "mimo", "stepfun", "qianfan", "hunyuan", "longcat", "xai", "meta",
+  "local", "antigravity-adc", "anthropic", "anthropic-key", "deepseek", "glm", "kimi", "qwen", "minimax", "ark", "mimo", "stepfun", "qianfan", "hunyuan", "longcat", "xai", "meta",
 ]);
 const RETIRED_CUSTOM_IDS = new Set();
 export function isLegacyRetiredProvider(id) {
   return typeof id === "string" && (RETIRED_PRESET_IDS.has(id) || RETIRED_CUSTOM_IDS.has(id) || /^custom-(?:\d+|openai-bridge.*)$/.test(id));
 }
 
-// ── 官方 Google / Gemini 厂商目录 ───────────────────────────────────────
+// ── Google / Gemini 与 OpenAI Chat Completions 兼容厂商目录 ─────────────
 const PRESETS = {
   antigravity: {
     label: "Google Antigravity 订阅登录", labelEn: "Google Antigravity sign-in", group: "antigravity", login: true, nativeModels: true, inlineImages: true,
@@ -109,7 +108,7 @@ const PRESETS = {
     ],
   },
   openai: {
-    label: "OpenAI 兼容接口", labelEn: "OpenAI-compatible endpoint", group: "antigravity", custom: true, nativeModels: false, inlineImages: true,
+    label: "OpenAI 兼容接口（自定义）", labelEn: "OpenAI-compatible (custom)", group: "openai", custom: true, nativeModels: false, inlineImages: true,
     // authType 只用于 ACP authenticate（agy 认这个方法）；真正交给 agy 的是一把一个网关现生成的本地一次性密钥，
     // 上游密钥不会进入 agy 的环境。authStyle/modelsAuth 保持 bearer，避免被当成 Gemini 协议去拉 /v1beta/models。
     authType: "gemini-api-key", authStyle: "bearer", modelsAuth: "bearer", protocol: "openai",
@@ -121,6 +120,38 @@ const PRESETS = {
     fallbackModels: [],
   },
 };
+const OPENAI_PRESETS = [
+  ["official", "OpenAI", "OpenAI", "https://api.openai.com/v1", "https://platform.openai.com/api-keys"],
+  ["zdxjl", "ZDXJL 中转站", "ZDXJL relay", "https://zdxjl.com/v1", "https://zdxjl.com/"],
+  ["deepseek", "DeepSeek", "DeepSeek", "https://api.deepseek.com/v1", "https://platform.deepseek.com/api_keys"],
+  ["siliconflow", "硅基流动 SiliconFlow", "SiliconFlow", "https://api.siliconflow.cn/v1", "https://cloud.siliconflow.cn/account/ak"],
+  ["openrouter", "OpenRouter", "OpenRouter", "https://openrouter.ai/api/v1", "https://openrouter.ai/settings/keys"],
+  ["zhipu", "智谱 BigModel", "Zhipu AI", "https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys"],
+  ["moonshot", "月之暗面 Moonshot", "Moonshot AI", "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys"],
+  ["qwen", "阿里云百炼 Qwen", "Alibaba Cloud Model Studio", "https://dashscope.aliyuncs.com/compatible-mode/v1", "https://bailian.console.aliyun.com/?tab=model#/api-key"],
+  ["minimax", "MiniMax", "MiniMax", "https://api.minimax.chat/v1", "https://platform.minimaxi.com/user-center/basic-information/interface-key"],
+  ["doubao", "火山引擎 Ark（豆包）", "Volcengine Ark", "https://ark.cn-beijing.volces.com/api/v3", "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"],
+  ["groq", "Groq", "Groq", "https://api.groq.com/openai/v1", "https://console.groq.com/keys"],
+  ["together", "Together AI", "Together AI", "https://api.together.xyz/v1", "https://api.together.ai/settings/api-keys"],
+  ["nvidia", "NVIDIA NIM", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "https://build.nvidia.com/"],
+  ["xai", "xAI", "xAI", "https://api.x.ai/v1", "https://console.x.ai/team/default/api-keys"],
+  ["cerebras", "Cerebras", "Cerebras", "https://api.cerebras.ai/v1", "https://cloud.cerebras.ai/platform"],
+  ["fireworks", "Fireworks AI", "Fireworks AI", "https://api.fireworks.ai/inference/v1", "https://fireworks.ai/account/api-keys"],
+  ["cohere", "Cohere", "Cohere", "https://api.cohere.com/compatibility/v1", "https://dashboard.cohere.com/api-keys"],
+  ["novita", "Novita AI", "Novita AI", "https://api.novita.ai/v3/openai", "https://novita.ai/settings/key-management"],
+  ["featherless", "Featherless AI", "Featherless AI", "https://api.featherless.ai/v1", "https://featherless.ai/account"],
+];
+for (const [id, label, labelEn, baseUrl, keyUrl] of OPENAI_PRESETS) {
+  // Keep saved configurations and session pins for retired presets separate.
+  const presetId = `openai-${id}`;
+  PRESETS[presetId] = {
+    ...PRESETS.openai, id: presetId, label, labelEn, group: "openai", custom: true,
+    presetOpenAi: true,
+    baseUrl, keyUrl, defaultModel: "", fallbackModels: [],
+    hint: "OpenAI Chat Completions 兼容接口，模型清单从服务商 /models 自动读取；在模型选单中可选择已提供的多个模型。",
+    hintEn: "OpenAI Chat Completions-compatible API. Models are fetched from the provider's /models endpoint and can be selected in the model picker.",
+  };
+}
 // 预置条目只从配置文件里取这些"属于用户"的字段；gemini-custom 额外允许编辑地址、清单地址、窗口和补充模型。
 const USER_FIELDS = ["apiKey", "apiKeyEnv", "defaultModel", "fastModel", "extraEnv", "inlineImages"];
 
@@ -181,8 +212,8 @@ function composeProvider(id, raw) {
     if (raw && raw[k] != null && raw[k] !== "") v[k] = raw[k];
   }
   if (pre.custom && raw) {
-    if (typeof raw.baseUrl === "string" && raw.baseUrl.trim()) v.baseUrl = raw.baseUrl.trim().replace(/\/+$/, "");
-    if ("modelsUrl" in raw && typeof raw.modelsUrl === "string") v.modelsUrl = raw.modelsUrl.trim();
+    if (!pre.presetOpenAi && typeof raw.baseUrl === "string" && raw.baseUrl.trim()) v.baseUrl = raw.baseUrl.trim().replace(/\/+$/, "");
+    if (!pre.presetOpenAi && "modelsUrl" in raw && typeof raw.modelsUrl === "string") v.modelsUrl = raw.modelsUrl.trim();
     const cw = Number(raw.contextWindow);
     if (Number.isInteger(cw) && cw >= 1024 && cw <= 16777216) v.contextWindow = cw;
     if (Array.isArray(raw.extraModels)) {
@@ -273,19 +304,18 @@ export function usesAcp(p) {
   return !!p;
 }
 
-/** 该厂商在选单里算不算能用：登录类或已配密钥即可用。
- *  OpenAI 兼容接口还必须填了地址和模型名，否则 agy 那头连不上。 */
+/** 登录类或已配密钥的厂商可用。OpenAI 兼容接口还需要端点地址，模型可从清单中选。 */
 export function isProviderUsable(p) {
   if (!p) return false;
   if (p.login) return true;
   if (!keyOf(p)) return false;
-  if (p.protocol === "openai") return !!(String(p.baseUrl || "").trim() && String(p.defaultModel || "").trim());
+  if (p.protocol === "openai") return !!String(p.baseUrl || "").trim();
   return true;
 }
 
-/** 判断某接口是否应该显示给当前客户端（只展示保留下来的 Google Antigravity / Gemini 接口） */
+/** 只展示仍受支持的 Google / Gemini 与 OpenAI 兼容预置项。 */
 export function isProviderVisible(id, v) {
-  return !!(v && PRESETS[id] && v.group === "antigravity");
+  return !!(PRESETS[id] && ["antigravity", "openai"].includes(PRESETS[id].group));
 }
 function saveProvidersRaw() {
   // 若启动加载时因 EIO/权限故障读不到原文件，绝不用内存空表覆写磁盘（防止把用户 API Key 全抹掉，P1-29）
@@ -333,6 +363,7 @@ function providerView(id, v) {
     login: !!v.login, nativeModels: !!v.nativeModels,
     baseUrl: v.baseUrl || "", modelsUrl: v.modelsUrl || "", authStyle: v.authStyle || "gemini-api-key",
     protocol: v.protocol === "gemini" || v.protocol === "openai" ? v.protocol : "",
+    presetOpenAi: !!v.presetOpenAi,
     defaultModel: v.defaultModel || null, fastModel: v.fastModel || null, inlineImages: !!v.inlineImages, contextWindow: Number(v.contextWindow) || 0,
     extraModels: v.custom ? extraModelsOf(v) : [],
     keyUrl: v.keyUrl || null, hint: v.hint || "", hintEn: v.hintEn || "",
@@ -344,15 +375,15 @@ function providerView(id, v) {
 }
 
 export function upsertProvider(id, b) {
-  if (!id || !PRESETS[id]) return { error: "unknown_provider", message: tz("只支持内置的 Google / Gemini 接口") };
+  if (!id || !PRESETS[id]) return { error: "unknown_provider", message: tz("不支持的预置接口") };
   const pre = PRESETS[id];
   const prevRaw = PROVIDERS_RAW.providers[id] || {};
   const cur = { ...prevRaw };
   let keyCleared = false;
   const str = (v) => String(v == null ? "" : v).trim();
   const customEditable = pre.custom && (
-    ("baseUrl" in b && str(b.baseUrl) !== str(prevRaw.baseUrl || pre.baseUrl)) ||
-    ("modelsUrl" in b && str(b.modelsUrl) !== str(prevRaw.modelsUrl || "")) ||
+    (!pre.presetOpenAi && "baseUrl" in b && str(b.baseUrl) !== str(prevRaw.baseUrl || pre.baseUrl)) ||
+    (!pre.presetOpenAi && "modelsUrl" in b && str(b.modelsUrl) !== str(prevRaw.modelsUrl || "")) ||
     "contextWindow" in b || "extraModels" in b
   );
   if (!pre.login && "apiKey" in b && !str(b.apiKey) && !cur.apiKey && !b.clearKey && !customEditable
@@ -371,7 +402,7 @@ export function upsertProvider(id, b) {
   for (const k of ["defaultModel", "fastModel"]) if (k in b) { if (str(b[k])) cur[k] = str(b[k]); else delete cur[k]; }
   if (pre.custom) {
     cur.protocol = pre.protocol === "openai" ? "openai" : "gemini";
-    if ("baseUrl" in b) {
+    if ("baseUrl" in b && !pre.presetOpenAi) {
       const u = str(b.baseUrl);
       if (u && !/^https?:\/\//i.test(u)) return { error: "bad_baseUrl", message: tz("端点地址要以 http:// 或 https:// 开头") };
       if (u) {
@@ -381,7 +412,7 @@ export function upsertProvider(id, b) {
         } else cur.baseUrl = u.replace(/\/+$/, "");
       } else delete cur.baseUrl;
     }
-    if ("modelsUrl" in b) cur.modelsUrl = str(b.modelsUrl);
+    if ("modelsUrl" in b && !pre.presetOpenAi) cur.modelsUrl = str(b.modelsUrl);
     if ("contextWindow" in b) {
       const n = Number(b.contextWindow);
       if (b.contextWindow === null || b.contextWindow === "" || n === 0) delete cur.contextWindow;
@@ -399,13 +430,12 @@ export function upsertProvider(id, b) {
       const clean = extraModelsOf({ extraModels: list });
       if (clean.length) cur.extraModels = clean; else delete cur.extraModels;
     }
-    // OpenAI 兼容接口三项缺一不可：地址、模型名、Key（清 Key 时不拦）
+    // OpenAI 兼容自定义端点：地址与 Key 必填，模型名可由 /models 自动获取
     if (pre.protocol === "openai" && !b.clearKey) {
       const eff = composeProvider(id, cur);
       const effModel = String(eff.defaultModel || "").trim();
       if (!eff.baseUrl) return { error: "bad_baseUrl", message: tz("先填 OpenAI 兼容接口地址，如 https://api.openai.com/v1") };
-      if (!effModel) return { error: "need_model", message: tz("先填模型名，如 gpt-4o") };
-      if (!OPENAI_MODEL_RE.test(effModel)) return { error: "bad_model", message: tz("OpenAI 兼容接口还没填有效的模型名") };
+      if (effModel && !OPENAI_MODEL_RE.test(effModel)) return { error: "bad_model", message: tz("OpenAI 兼容接口还没填有效的模型名") };
       const effFast = String(eff.fastModel || "").trim();
       if (effFast && !OPENAI_MODEL_RE.test(effFast)) return { error: "bad_model", message: tz("OpenAI 兼容接口还没填有效的模型名") };
       if (Array.isArray(eff.extraModels) && eff.extraModels.some((e) => !OPENAI_MODEL_RE.test(String(e?.id || "").trim()))) {
@@ -416,7 +446,7 @@ export function upsertProvider(id, b) {
     // 改了端点或模型清单 origin 且没给新 Key：清掉旧 Key（P1-2）
     const origin = (u) => { try { return new URL(u).origin; } catch { return u || ""; } };
     const prevEff = composeProvider(id, prevRaw), nextEff = composeProvider(id, cur);
-    const newRecipient = origin(nextEff.baseUrl) !== origin(prevEff.baseUrl) ||
+    const newRecipient = (!pre.presetOpenAi && origin(nextEff.baseUrl) !== origin(prevEff.baseUrl)) ||
       origin(nextEff.modelsUrl || nextEff.baseUrl) !== origin(prevEff.modelsUrl || prevEff.baseUrl);
     if (cur.apiKey && !("apiKey" in b && str(b.apiKey)) && newRecipient) {
       delete cur.apiKey;
@@ -503,8 +533,7 @@ export async function fetchKeyed(url, opts = {}) {
 async function testOpenAiCompatible(v, key) {
   const model = String(v.defaultModel || "").trim();
   if (!String(v.baseUrl || "").trim()) return { ok: false, message: tz("还没填接口地址") };
-  if (!model) return { ok: false, message: tz("还没填模型名") };
-  if (!OPENAI_MODEL_RE.test(model)) return { ok: false, message: tz("OpenAI 兼容接口还没填有效的模型名") };
+  if (model && !OPENAI_MODEL_RE.test(model)) return { ok: false, message: tz("OpenAI 兼容接口还没填有效的模型名") };
   const headers = { authorization: `Bearer ${key}` };
   const errText = async (r) => {
     let text = "";
@@ -519,7 +548,8 @@ async function testOpenAiCompatible(v, key) {
       let j = null;
       try { j = JSON.parse(await fetchText(r)); } catch { /* 非 JSON 模型清单按无效处理并回落试发消息 */ }
       if (j && Array.isArray(j.data)) {
-        return { ok: true, message: tz("密钥有效（模型清单，{n} 个模型）", { n: j.data.length }) };
+        const count = j.data.filter((m) => m && typeof m.id === "string" && OPENAI_MODEL_RE.test(m.id)).length;
+        if (!model || count) return { ok: true, message: tz("密钥有效（模型清单，{n} 个模型）", { n: count }) };
       }
     } else if (r.status !== 404 && r.status !== 405) {
       return { ok: false, status: r.status, message: tz("地址回了 {s}：{msg}", { s: r.status, msg: await errText(r) }) };
@@ -539,6 +569,7 @@ async function testOpenAiCompatible(v, key) {
       try { j = JSON.parse(text); } catch { /* 非 JSON 响应按原文本处理 */ }
       return { resp, text, j };
     };
+    if (!model) return { ok: false, message: tz("模型清单不可用，请手动填一个模型名") };
     let { resp, text, j } = await probe("max_tokens", 1);
     if (resp.status === 400 && /max_completion_tokens/i.test(String(j?.error?.message || j?.message || text))) {
       ({ resp, text, j } = await probe("max_completion_tokens", 16));
@@ -839,7 +870,7 @@ export function providerBrief() {
   if (!ids.includes(PROVIDER.id) && isProviderVisible(PROVIDER.id, PROVIDER)) ids.unshift(PROVIDER.id);
   return ids.map((id) => {
     const p = providerById(id);
-    return p && { id, label: p.label || id, labelEn: p.labelEn || "", login: !!p.login,
+    return p && { id, label: p.label || id, labelEn: p.labelEn || "", group: p.group || "antigravity", login: !!p.login,
       nativeModels: !!p.nativeModels, usable: isProviderUsable(p), noAcpKeyChannel: !hasAcpKeyChannel(p), active: id === PROVIDER.id,
       keyMode: p.login ? "login" : (keyOf(p) ? "key" : "none"), defaultModel: p.defaultModel || null };
   }).filter(Boolean);
@@ -918,9 +949,9 @@ export async function routeProviders(req, res, u, p) {
   }
   // ── 厂商列表（供界面切换用）──
   if (req.method === "GET" && p === "/api/providers") {
-    const list = Object.entries(PROVIDERS_CFG.providers)
-      .filter(([id, v]) => isProviderVisible(id, v))
-      .map(([id, v]) => providerView(id, v));
+    const list = Object.keys(PRESETS)
+      .filter((id) => isProviderVisible(id, PROVIDERS_CFG.providers[id]))
+      .map((id) => providerView(id, PROVIDERS_CFG.providers[id]));
     return sendJson(res, 200, {
       active: PROVIDER.id,
       ...(PROVIDER_MIGRATED_FROM ? { migratedFrom: PROVIDER_MIGRATED_FROM } : {}),
@@ -929,7 +960,7 @@ export async function routeProviders(req, res, u, p) {
       providers: list,
     });
   }
-  // 存一家：仅接受内置 Google / Gemini 接口
+  // 存一家：仅接受内置接口目录中的条目
   if (req.method === "POST" && p === "/api/providers/save") {
     const b = await readJsonObj(req, res);
     if (!b) return;

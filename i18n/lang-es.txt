@@ -2481,3 +2481,7 @@
 2481	Completa la verificación adicional de tu cuenta de Google antes de usar los modelos
 2482	Sesión oficial · verificación de seguridad pendiente
 2483	Se requiere verificar la cuenta de Google
+2484	Proveedores compatibles con OpenAI
+2485	Modelo predeterminado (opcional; selecciónelo en la lista)
+2486	Proveedor predefinido no compatible
+2487	Lista de modelos no disponible; escriba un nombre manualmente

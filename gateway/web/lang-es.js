@@ -2484,4 +2484,8 @@ window.I18N_DICT["es"] = {
   "需要完成 Google 账号额外验证后才能调用模型": "Completa la verificación adicional de tu cuenta de Google antes de usar los modelos",
   "官方登录态 · 待完成安全验证": "Sesión oficial · verificación de seguridad pendiente",
   "需要完成 Google 账号验证": "Se requiere verificar la cuenta de Google",
+  "OpenAI 兼容接口": "Proveedores compatibles con OpenAI",
+  "默认模型（选填；可从模型选单中选择多个模型）": "Modelo predeterminado (opcional; selecciónelo en la lista)",
+  "不支持的预置接口": "Proveedor predefinido no compatible",
+  "模型清单不可用，请手动填一个模型名": "Lista de modelos no disponible; escriba un nombre manualmente",
 };

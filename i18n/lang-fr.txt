@@ -2481,3 +2481,7 @@
 2481	Veuillez terminer la vérification supplémentaire du compte Google avant d'appeler les modèles
 2482	Connexion officielle · vérification de sécurité requise
 2483	Vérification du compte Google requise
+2484	Fournisseurs compatibles OpenAI
+2485	Modèle par défaut (facultatif ; sélectionnez-en un dans la liste)
+2486	Fournisseur prédéfini non pris en charge
+2487	Liste des modèles indisponible ; saisissez un nom de modèle manuellement

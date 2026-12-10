@@ -67,8 +67,15 @@ after(() => {
   try { fs.rmSync(tmpHome, { recursive: true, force: true }); } catch { /* 清理临时目录失败可忽略 */ }
 });
 
-async function startUpstream(handler) {
-  const srv = http.createServer(handler);
+async function startUpstream(handler, { defaultModels = [{ id: "gpt-4o" }, { id: "gpt-4.1" }, { id: "o3-mini" }] } = {}) {
+  const srv = http.createServer((req, res) => {
+    if (defaultModels && req.method === "GET" && req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: defaultModels }));
+      return;
+    }
+    handler(req, res);
+  });
   await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
   const { port } = srv.address();
   return {
@@ -198,7 +205,14 @@ test("请求转译：剥离非标准字段、兼容并行工具附图与内置�
   try {
     const p = { id: "openai", protocol: "openai", baseUrl: up.baseUrl, apiKey: "sk-test-translate-1234", defaultModel: "gpt-4o" };
     const ing = await ensureOpenAiIngress(p);
-    const resp = await fetch(`${ing.url}/v1beta/models/gemini-3.8-flash:generateContent`, {
+    let modelNames = [];
+    assert.equal(await waitFor(() => {
+      void fetch(`${ing.url}/v1beta/models`, { headers: { "x-goog-api-key": ing.key } })
+        .then((r) => r.json()).then((j) => { modelNames = j.models.map((m) => m.name); });
+      return modelNames.length === 3;
+    }), true, "后台读取上游模型清单");
+    assert.deepEqual(modelNames, ["models/gpt-4o", "models/gpt-4.1", "models/o3-mini"]);
+    const resp = await fetch(`${ing.url}/v1beta/models/gpt-4.1:generateContent`, {
       method: "POST",
       headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
       body: JSON.stringify({
@@ -237,7 +251,7 @@ test("请求转译：剥离非标准字段、兼容并行工具附图与内置�
     assert.equal(out.usageMetadata.candidatesTokenCount, 20);
     assert.equal(out.usageMetadata.thoughtsTokenCount, 10);
     assert.equal(out.usageMetadata.cachedContentTokenCount, 20);
-    assert.equal(captured.model, "gpt-4o");
+    assert.equal(captured.model, "gpt-4.1");
     assert.equal("reasoning_effort" in captured, false, "不应透传 agy 默认的 Gemini thinkingConfig");
     assert.equal("extra_content" in captured.messages[2].tool_calls[0], false, "不应向标准 OpenAI 接口发 Gemini 专有 extra_content");
     assert.equal(captured.messages[3].role, "tool");
@@ -289,6 +303,11 @@ test("400 自适应降级（max_completion_tokens + stream_options）与非 200 
   const secretKey = "sk-very-secret-key-987654321";
   let mode = "fallback";
   const up = await startUpstream(async (req, res) => {
+    if (req.method === "GET" && req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "o3-mini" }] }));
+      return;
+    }
     const body = JSON.parse(await readReqBody(req));
     seenBodies.push(body);
     if (mode === "fallback" && seenBodies.length === 1) {
@@ -614,9 +633,14 @@ test("P0 回归：并发 ensureOpenAiIngress、配置保存/清 Key/忙时改模
 
 test("STARTING 竞态：启动中 closeOpenAiIngress / clearKey / 并发等待者均返回 null 且不留僵尸监听，随后可干净重启", async () => {
   const up = await startUpstream((req, res) => {
+    if (req.method === "GET" && req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "gpt-4o" }] }));
+      return;
+    }
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] }));
-  });
+  }, { defaultModels: null });
   try {
     const p = { id: "openai", protocol: "openai", baseUrl: up.baseUrl, apiKey: "sk-starting-race-1234", defaultModel: "gpt-4o" };
 
@@ -801,7 +825,7 @@ test("redactKey（URL 编码/小写 hex/短 Bearer sk-/<8 字符豁免）与 tes
       return;
     }
     res.writeHead(404).end();
-  });
+  }, { defaultModels: null });
   try {
     // 大小写 HTTPS:// / HTTP:// 均被接受
     const upCase = upsertProvider("openai", {
@@ -835,6 +859,11 @@ test("redactKey（URL 编码/小写 hex/短 Bearer sk-/<8 字符豁免）与 tes
 
 test("readJson 413 JSON 响应（Content-Length 超限与无 Content-Length chunked >32MB）", async () => {
   const up = await startUpstream((req, res) => {
+    if (req.method === "GET" && req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "gpt-4o" }] }));
+      return;
+    }
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] }));
   });

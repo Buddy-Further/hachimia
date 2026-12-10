@@ -698,27 +698,34 @@ async function handle(req, res, conn, localKey) {
     try { id = match[1] == null ? null : decodeURIComponent(match[1]); } catch { throw new BadRequest("Invalid Gemini model path."); }
     const info = { name: `models/${conn.model}`, displayName: conn.model, supportedGenerationMethods: ["generateContent", "streamGenerateContent"] };
     if (req.method === "GET") {
-      if (id == null) return json(res, 200, { models: [info] });
-      if (id !== conn.model) throw new HttpError(404, "This model is not configured in the local bridge.");
-      return json(res, 200, info);
+      if (id == null) {
+        if (conn.models?.length) return json(res, 200, { models: conn.models.map((m) => ({
+          name: `models/${m.id}`, displayName: m.name || m.id,
+          supportedGenerationMethods: ["generateContent", "streamGenerateContent"],
+        })) });
+        return json(res, 200, { models: conn.model ? [info] : [] });
+      }
+      if (!OPENAI_MODEL_RE.test(id)) throw new BadRequest("Invalid Gemini model path.");
+      return json(res, 200, { ...info, name: `models/${id}`, displayName: id });
     }
     const operation = /^(.*):(generateContent|streamGenerateContent)$/.exec(id ?? "");
     if (req.method !== "POST" || !operation) throw new HttpError(404, "Unknown Gemini route.");
-    if (!operation[1] || operation[1].length > 200) throw new BadRequest("Invalid Gemini model path.");
+    if (!OPENAI_MODEL_RE.test(operation[1])) throw new BadRequest("Invalid Gemini model path.");
     const count = ++ACTIVE;
     active = true;
     try {
       if (count > 8) throw new HttpError(429, "Too many requests to the local bridge.");
       const stream = operation[2] === "streamGenerateContent";
       const input = await readJson(req);
-      let reqBody = toOpenAI(input, conn.model, stream);
-      let result = await callUpstream(conn, reqBody, signal);
+      const selectedConn = { ...conn, model: operation[1] };
+      let reqBody = toOpenAI(input, selectedConn.model, stream);
+      let result = await callUpstream(selectedConn, reqBody, signal);
       if (result.statusCode === 400) {
         const { detail, snippet } = await readErrorSnippet(result, conn.apiKey, signal);
         const retryBody = !signal.aborted ? fallbackOpenAiBody(reqBody, detail) : null;
         if (retryBody) {
           reqBody = retryBody;
-          result = await callUpstream(conn, reqBody, signal);
+          result = await callUpstream(selectedConn, reqBody, signal);
         } else {
           log(`[openai] 上游返回 HTTP 400${snippet ? `：${snippet}` : ""}`);
           throw new HttpError(400, snippet
@@ -765,8 +772,48 @@ function connectionOf(p) {
   const apiKey = String(p.apiKey || "").trim();
   const model = String(p.defaultModel || "").trim();
   if (!apiKey) throw new Error(tz("OpenAI 兼容接口还没填 API Key"));
-  if (!OPENAI_MODEL_RE.test(model)) throw new Error(tz("OpenAI 兼容接口还没填有效的模型名"));
-  return { baseUrl, apiKey, model, sig: JSON.stringify([baseUrl, apiKey, model]) };
+  if (model && !OPENAI_MODEL_RE.test(model)) throw new Error(tz("OpenAI 兼容接口还没填有效的模型名"));
+  return { baseUrl, apiKey, model, models: [], sig: JSON.stringify([baseUrl, apiKey, model]) };
+}
+async function discoverOpenAiModels(conn) {
+  const controller = new AbortController();
+  conn.discoveryController = controller;
+  try {
+    const root = conn.baseUrl.replace(/\/chat\/completions$/i, "");
+    const url = new URL(root.replace(/\/+$/, "") + "/models");
+    const timer = setTimeout(() => controller.abort(), 12000);
+    timer.unref?.();
+    let response;
+    try {
+      response = await fetch(url, { headers: { authorization: `Bearer ${conn.apiKey}`, accept: "application/json" }, signal: controller.signal, redirect: "manual" });
+      if (!response.ok || response.status >= 300) return [];
+      const maxBytes = 2 * 1024 * 1024;
+      if (Number(response.headers.get("content-length")) > maxBytes) return [];
+      const reader = response.body?.getReader();
+      if (!reader) return [];
+      const chunks = [];
+      let bytes = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > maxBytes) { await reader.cancel(); return []; }
+        chunks.push(value);
+      }
+      const text = new TextDecoder().decode(Buffer.concat(chunks.map((x) => Buffer.from(x))));
+      const json = JSON.parse(text);
+      const seen = new Set(), out = [];
+      for (const entry of Array.isArray(json?.data) ? json.data : []) {
+        const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+        if (!OPENAI_MODEL_RE.test(id) || seen.has(id)) continue;
+        seen.add(id);
+        out.push({ id, name: typeof entry.name === "string" ? entry.name.slice(0, 200) : id });
+        if (out.length >= 500) break;
+      }
+      return out;
+    } finally { clearTimeout(timer); }
+  } catch { return []; }
+  finally { conn.discoveryController = null; }
 }
 let CURRENT = null;      // { sig, key, port, url, server, conn }
 let STARTING = null;
@@ -777,6 +824,7 @@ function closeCurrent() {
   const cur = CURRENT;
   CURRENT = null;
   if (!cur) return;
+  cur.conn.discoveryController?.abort();
   try { cur.server.close(); } catch { /* 关闭旧监听失败可忽略 */ }
   try { cur.server.closeAllConnections?.(); } catch { /* 清理旧连接失败可忽略 */ }
 }
@@ -825,6 +873,9 @@ export async function ensureOpenAiIngress(p) {
     }
     const port = server.address().port;
     CURRENT = { sig: conn.sig, key, port, url: `http://${HOST}:${port}`, server, conn };
+    discoverOpenAiModels(conn).then((models) => {
+      if (CURRENT?.sig === conn.sig) conn.models = models;
+    }).catch(() => { /* 模型清单失败不应影响桥接可用性 */ });
     log(`[openai] 本机 Gemini→OpenAI 转发已就绪：127.0.0.1:${port} → ${new URL(conn.baseUrl).host}`);
     return CURRENT;
   })().finally(() => { STARTING = null; });

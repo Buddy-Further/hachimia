@@ -24,7 +24,7 @@ function scenario(files, code) {
 }
 
 test("已下线的旧预设与 custom-1 在配置加载时平滑迁回 antigravity；新建未知接口拒收", () => {
-  for (const retired of ["deepseek", "anthropic", "antigravity-adc", "custom-1"]) {
+  for (const retired of ["deepseek", "qwen", "minimax", "xai", "anthropic", "antigravity-adc", "custom-1"]) {
     const r = scenario({ "ccapp-providers.json": { active: retired, providers: { [retired]: { apiKey: "fixture-k" } } } }, `
       console.log(JSON.stringify({ active: P.PROVIDER.id, migrated: P.PROVIDER_MIGRATED_FROM, cfgActive: P.PROVIDERS_CFG.active, gone: P.providerById(${JSON.stringify(retired)}) }));`);
     assert.equal(r.rc, 0, r.err);
@@ -33,6 +33,26 @@ test("已下线的旧预设与 custom-1 在配置加载时平滑迁回 antigravi
   const bad = scenario({}, `const s = P.upsertProvider("", { baseUrl: "https://a.example", apiKey: "k" }); console.log(JSON.stringify({ ok: !!s.ok, error: s.error }));`);
   assert.equal(bad.rc, 0, bad.err);
   assert.deepEqual(JSON.parse(bad.out), { ok: false, error: "unknown_provider" });
+});
+
+test("OpenAI 预设不继承旧接口密钥，保存时无需指定默认模型且不能覆盖固定端点", () => {
+  const r = scenario({ "ccapp-providers.json": { providers: { minimax: { apiKey: "fixture-legacy" } } } }, `
+    const id = "openai-minimax";
+    const before = P.providerById(id);
+    const saved = P.upsertProvider(id, {
+      apiKey: "fixture-new", defaultModel: "", baseUrl: "https://other.example/v1", modelsUrl: "https://other.example/models"
+    });
+    const after = P.providerById(id);
+    console.log(JSON.stringify({
+      legacy: P.providerById("minimax"), beforeKey: P.keyOf(before), ok: saved.ok,
+      afterKey: P.keyOf(after), baseUrl: after.baseUrl, modelsUrl: after.modelsUrl, defaultModel: after.defaultModel,
+      usable: P.isProviderUsable(after)
+    }));`);
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(JSON.parse(r.out), {
+    legacy: null, beforeKey: null, ok: true, afterKey: "fixture-new",
+    baseUrl: "https://api.minimax.chat/v1", modelsUrl: "", defaultModel: "", usable: true,
+  });
 });
 
 test("P1-1：配置文件坏了 → 原文件留底，保存不会把 Key 覆盖没", () => {

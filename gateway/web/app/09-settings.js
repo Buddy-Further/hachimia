@@ -10,8 +10,8 @@
   // 状态里的当前接口名：同上规则（旧网关没有 providerLabelEn 就用中文名）
   const provName = (s) => (s && ((provEn() && s.providerLabelEn) || s.providerLabel || s.provider)) || "";
   const pHint = (x) => (provEn() && x.hintEn) || x.hint || "";
-  const GROUP_NAME = provEn() ? { antigravity: "Google Antigravity / Gemini" }
-    : { antigravity: t("Google Antigravity / Gemini") };
+  const GROUP_NAME = provEn() ? { antigravity: "Google Antigravity / Gemini", openai: "OpenAI-compatible providers" }
+    : { antigravity: t("Google Antigravity / Gemini"), openai: t("OpenAI 兼容接口") };
   const post = (p, body) => api(p, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}),
   });
@@ -42,7 +42,7 @@
         const st = p.login ? "" : (p.hasKey ? "" : (provEn() ? " · no key yet" : t(" · 未配 Key")));
         return `<option value="${esc(p.id)}">${tag}${esc(pLabel(p))}${st}</option>`;
       };
-      sel.innerHTML = ["antigravity"]
+      sel.innerHTML = ["antigravity", "openai"]
         .filter((g) => groups[g] && groups[g].length)
         .map((g) => `<optgroup label="${GROUP_NAME[g]}">` + (groups[g] || []).map(opt).join("") + `</optgroup>`).join("");
       sel.value = state.provView;
@@ -440,15 +440,15 @@
     const isOpenAi = p.protocol === "openai";
     box.innerHTML = `<div class="sub">${esc(pLabel(p))}</div>
       ${p && p.plainHttp ? `<div class="tiny warn">${esc(t("这个地址是明文 http，密钥和对话内容会不加密地发到对方机器上；能用 https 就换成 https。"))}</div>` : ""}
-      ${p.custom ? `<input id="cc-base" placeholder="${isOpenAi ? t("OpenAI 兼容接口地址，如 https://api.openai.com/v1，或本机中转桥 http://127.0.0.1:8787/v1") : t("端点地址，如") + " https://generativelanguage.googleapis.com"}" value="${esc(p.baseUrl || "")}">
-        <input id="cc-model" placeholder="${isOpenAi ? t("模型名（必填，如 gpt-4o；写中转桥里配置的上游模型）") : t("默认模型名（必填，如 gemini-3.8-flash）")}" value="${esc(p.defaultModel || "")}">
+      ${p.custom ? `${p.presetOpenAi ? `<div class="tiny">${t("端点")} <code>${esc(p.baseUrl || "")}</code></div>` : `<input id="cc-base" placeholder="${isOpenAi ? t("OpenAI 兼容接口地址，如 https://api.openai.com/v1，或本机中转桥 http://127.0.0.1:8787/v1") : t("端点地址，如") + " https://generativelanguage.googleapis.com"}" value="${esc(p.baseUrl || "")}">`}
+        <input id="cc-model" placeholder="${isOpenAi ? t("默认模型（选填；可从模型选单中选择多个模型）") : t("默认模型名（必填，如 gemini-3.8-flash）")}" value="${esc(p.defaultModel || "")}">
         ${isOpenAi ? "" : `<input id="cc-fast" placeholder="${t("快模型名（选填，子代理用；留空同上）")}" value="${esc(p.fastModel || "")}">
         <input id="cc-models" placeholder="${t("模型清单地址（选填；Gemini 端点会自动探测 /v1beta/models）")}" value="${esc(p.modelsUrl || "")}">`}
         <input id="cc-ctx" inputmode="numeric" placeholder="${t("上下文窗口（选填，token 数，如 1m；不知道就留空）")}" value="${p.contextWindow ? esc(String(p.contextWindow)) : ""}">
         ${isOpenAi ? "" : `<textarea id="cc-more" rows="3" placeholder="${t("更多模型（选填，每行一个；名字后面可空一格写窗口，如 gemini-4-neon 1m）")}">${esc((p.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n"))}</textarea>`}` : ""}
       <input id="pc-key" type="password" autocomplete="off"
         placeholder="${p.hasKey ? t("已保存（…{tail}），留空则不改", { tail: esc(p.keyTail) }) : t("粘贴 API Key")}">
-      ${p.custom ? `<label class="tiny" style="display:flex;gap:6px;align-items:flex-start"><input id="cc-inline" type="checkbox" style="width:auto;margin:2px 0 0"${p.inlineImages ? " checked" : ""}>
+      ${p.custom && !p.presetOpenAi ? `<label class="tiny" style="display:flex;gap:6px;align-items:flex-start"><input id="cc-inline" type="checkbox" style="width:auto;margin:2px 0 0"${p.inlineImages ? " checked" : ""}>
         <span>${t("图片随消息一起发（兼容）：模型看不懂附图时勾选，附图会直接作为多模态块随消息发送。")}</span></label>` : ""}
       <div class="row-actions">
         <button class="btn sm" data-act="save">${t("保存")}</button>
@@ -495,23 +495,26 @@
       }
       const body = { id: p.id, apiKey: keyEl.value.trim() };
       const val = (id) => ($(id) ? $(id).value.trim() : "");
-      const dirtyCustom = !!p.custom && (
-        val("cc-base") !== String(p.baseUrl || "").trim() ||
-        val("cc-model") !== String(p.defaultModel || "").trim() ||
-        val("cc-fast") !== String(p.fastModel || "").trim() ||
-        val("cc-models") !== String(p.modelsUrl || "").trim() ||
-        val("cc-ctx") !== (p.contextWindow ? String(p.contextWindow) : "") ||
-        val("cc-more") !== (p.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n").trim() ||
-        !!($("cc-inline") && $("cc-inline").checked) !== !!p.inlineImages
+      const dirtyCustom = !!p.custom && (p.presetOpenAi
+        ? val("cc-model") !== String(p.defaultModel || "").trim()
+        : val("cc-base") !== String(p.baseUrl || "").trim() ||
+          val("cc-model") !== String(p.defaultModel || "").trim() ||
+          val("cc-fast") !== String(p.fastModel || "").trim() ||
+          val("cc-models") !== String(p.modelsUrl || "").trim() ||
+          val("cc-ctx") !== (p.contextWindow ? String(p.contextWindow) : "") ||
+          val("cc-more") !== (p.extraModels || []).map((m) => m.id + (m.contextWindow ? " " + m.contextWindow : "")).join("\n").trim() ||
+          !!($("cc-inline") && $("cc-inline").checked) !== !!p.inlineImages
       );
       const needSave = act === "save" || !!body.apiKey || dirtyCustom;
       if (p.custom && needSave) {
-        body.baseUrl = val("cc-base");
         body.defaultModel = val("cc-model");
-        body.fastModel = val("cc-fast");
-        body.modelsUrl = val("cc-models");
-        body.inlineImages = !!($("cc-inline") && $("cc-inline").checked);
-        if (!body.defaultModel) return toast(t("默认模型名必填"), true);
+        if (!p.presetOpenAi) {
+          body.baseUrl = val("cc-base");
+          body.fastModel = val("cc-fast");
+          body.modelsUrl = val("cc-models");
+          body.inlineImages = !!($("cc-inline") && $("cc-inline").checked);
+        }
+        if (!body.defaultModel && !isOpenAi) return toast(t("默认模型名必填"), true);
         if (act === "save" && !body.apiKey && !p.hasKey && !dirtyCustom) {
           return toast(t("先把 API Key 粘进来再保存"), true);
         }

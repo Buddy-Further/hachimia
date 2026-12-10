@@ -2481,3 +2481,7 @@
 2481	Selesaikan verifikasi tambahan akun Google sebelum memanggil model
 2482	Masuk resmi · menunggu verifikasi keamanan
 2483	Perlu verifikasi akun Google
+2484	Penyedia yang kompatibel dengan OpenAI
+2485	Model default (opsional; pilih dari daftar model)
+2486	Penyedia preset tidak didukung
+2487	Daftar model tidak tersedia; masukkan nama model secara manual

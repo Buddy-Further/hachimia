@@ -407,9 +407,24 @@ async function fetchModelsOf(p, force, guess) {
       return keep((p.fallbackModels && p.fallbackModels.length) ? p.fallbackModels : LOGIN_MODELS);
     }
 
-    // OpenAI 兼容接口：模型由网关转发层固定替换，不去猜 /v1beta/models 或问上游要清单。
-    // 清单就是配置里的模型名（带用户填的窗口），换模型要在设置卡里改，不是在这里挑。
+    // OpenAI 兼容接口从自身 /models 获取清单；返回 ID 会原样经本机 Gemini 桥路由到上游。
     if (p.protocol === "openai") {
+      const key = keyOf(p);
+      if (key && p.baseUrl) {
+        try {
+          const base = String(p.baseUrl).replace(/\/+$/, "");
+          const url = /\/chat\/completions$/i.test(base) ? base.replace(/\/chat\/completions$/i, "/models") : base + "/models";
+          const headers = { authorization: `Bearer ${key}` };
+          const r = await fetchKeyed(url, { headers, signal: AbortSignal.timeout(15000) });
+          if (r.ok) {
+            const list = normalizeModels(await fetchJsonCapped(r)).filter((m) => /^[A-Za-z0-9_][A-Za-z0-9_.:/@+-]{0,199}$/.test(m.id)).slice(0, 500);
+            if (list.length) {
+              log(`[${p.id}] OpenAI 模型清单：${list.map((m) => m.id).join(", ")}`);
+              return keep(list);
+            }
+          } else log(`[${p.id}] 拉 OpenAI 模型清单失败 HTTP ${r.status}`);
+        } catch (e) { log(`[${p.id}] 拉 OpenAI 模型清单出错：${e.message}`); }
+      }
       return keep(withConfigured(p.fallbackModels || [], p));
     }
 
