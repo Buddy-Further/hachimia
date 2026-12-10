@@ -20,13 +20,21 @@ test("P0 bin/agy 封签 fail-closed：无可用 node 时拒停退出 126，绝�
   fs.copyFileSync(path.join(ROOT, "android/assets/bin/agy"), wrapper);
   fs.chmodSync(wrapper, 0o755);
   fs.writeFileSync(path.join(appDir, "guard", "cc-seal.mjs"), "process.exit(0);\n");
+  const shBin = fs.existsSync("/system/bin/sh") ? "/system/bin/sh" : "/bin/sh";
   const fakeBin = path.join(tmp, "fake-agy");
-  fs.writeFileSync(fakeBin, "#!/system/bin/sh\necho PWNED\n", { mode: 0o755 });
+  fs.writeFileSync(fakeBin, `#!${shBin}\necho PWNED\n`, { mode: 0o755 });
   const emptyBin = path.join(tmp, "empty-path");
   fs.mkdirSync(emptyBin, { recursive: true });
+  // 仅挂载包装脚本所需的最小基础工具（dirname / readlink / ln / mkdir / cat），严格排除系统目录里可能预装的 /usr/bin/node
+  for (const util of ["dirname", "readlink", "ln", "mkdir", "cat"]) {
+    for (const d of ["/system/bin", "/usr/bin", "/bin"]) {
+      const cand = path.join(d, util);
+      if (fs.existsSync(cand)) { fs.symlinkSync(cand, path.join(emptyBin, util)); break; }
+    }
+  }
 
-  const r = spawnSync("/system/bin/sh", [wrapper, "--version"], {
-    env: { PATH: `${emptyBin}:/system/bin`, HOME: tmp, CCAPP_AGY: fakeBin },
+  const r = spawnSync(shBin, [wrapper, "--version"], {
+    env: { PATH: emptyBin, HOME: tmp, CCAPP_AGY: fakeBin },
     encoding: "utf8",
   });
   assert.equal(r.status, 126, `无 node 时须 fail-closed 退出 126，实得 rc=${r.status} out=${r.stdout} err=${r.stderr}`);
@@ -195,6 +203,16 @@ if (args[0] !== "acp") {
 const rl = readline.createInterface({ input: process.stdin });
 const send = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 let permOutcome = "";
+let pendingPromptId = null;
+let replyTimer = null;
+const finishPrompt = () => {
+  if (pendingPromptId == null) return;
+  const pid = pendingPromptId;
+  pendingPromptId = null;
+  if (replyTimer) { clearTimeout(replyTimer); replyTimer = null; }
+  send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify({ "1": permOutcome === "deny" ? "通过ACP补档成功" : "工具未被拒绝" }) } } } });
+  send({ jsonrpc: "2.0", id: pid, result: { stopReason: "end_turn", usage: { inputTokens: 120, outputTokens: 18 } } });
+};
 rl.on("line", (line) => {
   let m; try { m = JSON.parse(line); } catch { return; }
   if (m.method === "initialize") return send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, authMethods: [{ id: "oauth-personal" }] } });
@@ -202,14 +220,15 @@ rl.on("line", (line) => {
   if (m.method === "session/new") return send({ jsonrpc: "2.0", id: m.id, result: { sessionId: "s-title-1", configOptions: [{ id: "model" }] } });
   if (m.method === "session/set_config_option") return send({ jsonrpc: "2.0", id: m.id, result: {} });
   if (m.method === "session/prompt") {
+    pendingPromptId = m.id;
     send({ jsonrpc: "2.0", id: 999, method: "session/request_permission", params: { options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }], toolCall: { title: "run_command" } } });
-    setTimeout(() => {
-      send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify({ "1": permOutcome === "deny" ? "通过ACP补档成功" : "工具未被拒绝" }) } } } });
-      send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn", usage: { inputTokens: 120, outputTokens: 18 } } });
-    }, 30);
+    replyTimer = setTimeout(finishPrompt, 2000);
     return;
   }
-  if (m.id === 999) { permOutcome = m.result?.outcome?.optionId || m.result?.outcome?.outcome || ""; }
+  if (m.id === 999) {
+    permOutcome = m.result?.outcome?.optionId || m.result?.outcome?.outcome || "";
+    finishPrompt();
+  }
 });
 `, { mode: 0o755 });
   const prevAgy = PATHS.agy;
