@@ -101,10 +101,14 @@ public sealed interface NativeStreamEvent permits
 
     record SessionMeta(String sessionId, String op, String title, long pinned, boolean misc) implements NativeStreamEvent {}
 
-    record SessionsChanged(String op, List<String> ids) implements NativeStreamEvent {
+    record SessionsChanged(String op, List<String> ids, String cwd) implements NativeStreamEvent {
+        public SessionsChanged(String op, List<String> ids) {
+            this(op, ids, "");
+        }
         public SessionsChanged {
             op = UiBlock.safe(op);
             ids = ids == null ? List.of() : List.copyOf(ids);
+            cwd = UiBlock.safe(cwd);
         }
     }
 

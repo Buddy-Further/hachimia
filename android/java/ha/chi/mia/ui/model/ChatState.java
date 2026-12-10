@@ -163,7 +163,7 @@ public record ChatState(
         BlockReducer.Document merged = BlockReducer.prependOlderPage(toDocument(), older);
         int added = Math.max(0, merged.blocks().size() - blocks.size());
         java.util.ArrayList<BlockReducer.PageSlice> nextPages = new java.util.ArrayList<>(pages.size() + 1);
-        nextPages.add(new BlockReducer.PageSlice(older.cursor(), added));
+        if (added > 0) nextPages.add(new BlockReducer.PageSlice(older.cursor(), added));
         nextPages.addAll(pages);
         BlockReducer.PagedWindow trimmed = BlockReducer.trimPagesFromBottom(
             merged.blocks(), nextPages, older.cursor(), older.hasMore(), UI_MAX_CACHED_PAGES
@@ -172,13 +172,20 @@ public record ChatState(
             merged.blocks(), trimmed.blocks(), merged.toolResults(), BlockReducer.MAX_UNMATCHED_TOOL_RESULTS
         );
         int nextDropped = droppedFromBottom + trimmed.droppedFromBottom();
+        String effNextCursor = nextCursor;
+        boolean effMoreNewer = hasMoreNewer;
+        if (trimmed.pages().size() < nextPages.size() && nextPages.size() > UI_MAX_CACHED_PAGES) {
+            String droppedCur = nextPages.get(UI_MAX_CACHED_PAGES).pageCursor();
+            if (!droppedCur.isEmpty()) effNextCursor = droppedCur;
+            effMoreNewer = true;
+        }
         return new ChatState(
             viewGen, sessionId, title, cwd, merged.schemaEpoch(),
             trimmed.blocks(), trimmed.pages(), nextResults,
             trimmed.oldestCursor(), trimmed.hasMoreOlder(),
             false, false, liveStreaming, sseConnected, "", expandedToolIds,
             blocksSeq + 1L, prependSeq + 1L, nextDropped, contextUsage,
-            lastRunDurationMs, lastRunOutputTokens, nextCursor, hasMoreNewer
+            lastRunDurationMs, lastRunOutputTokens, effNextCursor, effMoreNewer
         );
     }
 

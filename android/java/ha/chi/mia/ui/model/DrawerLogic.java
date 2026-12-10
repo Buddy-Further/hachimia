@@ -222,6 +222,7 @@ public final class DrawerLogic {
         int count = 0;
         for (int i = start + 1; i < blocks.size(); i++) {
             if (blocks.get(i) instanceof MsgFooterBlock fb && role.equals(fb.role())) {
+                if (extractUuidFromMsgId(fb.msgId()).isEmpty()) continue;
                 String txt = fb.copyText() == null ? "" : fb.copyText().trim();
                 if (txt.startsWith(want)) count++;
             }

@@ -28,6 +28,8 @@ import ha.chi.mia.ui.theme.SkinRules;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -137,6 +139,29 @@ final class ComposerAttachmentBar extends LinearLayout {
         rebuild();
     }
 
+    record RecoveryPayload(String label, String text, List<ComposerModels.AttachmentItem> attachments) {}
+
+    static RecoveryPayload mergeRecovery(
+        String curLabel, String curText, List<ComposerModels.AttachmentItem> curAtts,
+        String nextLabel, String nextText, List<ComposerModels.AttachmentItem> nextAtts
+    ) {
+        String cText = curText == null ? "" : curText, nText = nextText == null ? "" : nextText;
+        List<ComposerModels.AttachmentItem> cAtts = curAtts == null ? List.of() : curAtts;
+        List<ComposerModels.AttachmentItem> nAtts = nextAtts == null ? List.of() : nextAtts;
+        boolean hasCur = !cText.trim().isEmpty() || !cAtts.isEmpty();
+        if (nText.trim().isEmpty() && nAtts.isEmpty()) {
+            return new RecoveryPayload(curLabel == null ? "" : curLabel, cText, List.copyOf(cAtts));
+        }
+        String mergedText = (!hasCur || cText.trim().isEmpty()) ? nText
+            : (nText.trim().isEmpty() ? cText : (cText.replaceAll("\\s+$", "") + "\n\n" + nText));
+        List<ComposerModels.AttachmentItem> mergedAtts = new ArrayList<>(cAtts.size() + nAtts.size());
+        HashSet<String> seen = new HashSet<>();
+        for (ComposerModels.AttachmentItem a : cAtts) if (a != null && !a.path().isEmpty() && seen.add(a.path())) mergedAtts.add(a);
+        for (ComposerModels.AttachmentItem a : nAtts) if (a != null && !a.path().isEmpty() && seen.add(a.path())) mergedAtts.add(a);
+        String effLabel = (nextLabel != null && !nextLabel.isEmpty()) ? nextLabel : (curLabel == null ? "" : curLabel);
+        return new RecoveryPayload(effLabel, mergedText, Collections.unmodifiableList(mergedAtts));
+    }
+
     private boolean hasRecovery() {
         return !recoveryText.trim().isEmpty() || !recoveryAtts.isEmpty();
     }
@@ -145,9 +170,11 @@ final class ComposerAttachmentBar extends LinearLayout {
         String safeText = text == null ? "" : text;
         List<ComposerModels.AttachmentItem> safeAtts = atts == null ? List.of() : List.copyOf(atts);
         if (safeText.trim().isEmpty() && safeAtts.isEmpty()) return;
-        recoveryText = safeText;
-        recoveryAtts = safeAtts;
-        recoveryLabelText = (label == null || label.isEmpty()) ? NativeTheme.t("↩ 恢复刚清空的草稿") : label;
+        String nextLbl = (label == null || label.isEmpty()) ? NativeTheme.t("↩ 恢复刚清空的草稿") : label;
+        RecoveryPayload merged = mergeRecovery(recoveryLabelText, recoveryText, recoveryAtts, nextLbl, safeText, safeAtts);
+        recoveryLabelText = merged.label();
+        recoveryText = merged.text();
+        recoveryAtts = merged.attachments();
         ui.removeCallbacks(hideRecoveryTask);
         ui.postDelayed(hideRecoveryTask, 20000L);
         if (listener != null) listener.onRecoveryChanged(recoveryLabelText, true);

@@ -194,20 +194,22 @@ final class ChatLivenessTracker {
     }
 
     boolean matchesCurrentView(String curSid, String evSid, String evRunId) {
+        if (!trackedRunId.isEmpty() && trackedRunId.equals(evRunId)) return true;
         if (curSid != null && !curSid.isEmpty()) {
-            if (evSid != null && !evSid.isEmpty()) return curSid.equals(evSid);
-            return !trackedRunId.isEmpty() && trackedRunId.equals(evRunId);
+            return evSid != null && !evSid.isEmpty() && curSid.equals(evSid);
         }
-        return !trackedRunId.isEmpty() && trackedRunId.equals(evRunId);
+        return false;
     }
 
-    /** #17：判定 session_switched 事件是否属于当前视图或正在追踪的 run，防止并发他路 run 劫持当前会话。 */
+    /** #17 / RT-A06：判定 session_switched 事件是否属于当前视图或正在追踪的 run，防止并发他路 run 劫持当前会话。 */
     boolean matchesSessionSwitch(String curSid, NativeStreamEvent.SessionSwitched sw) {
         if (sw == null || sw.sessionId().isEmpty()) return false;
-        if (!trackedRunId.isEmpty()) return trackedRunId.equals(sw.runId());
         if (curSid != null && !curSid.isEmpty()) {
-            return curSid.equals(sw.fromSessionId()) || curSid.equals(sw.sessionId());
+            if (curSid.equals(sw.fromSessionId())) return true;
+            if (!trackedRunId.isEmpty()) return trackedRunId.equals(sw.runId());
+            return curSid.equals(sw.sessionId());
         }
+        if (!trackedRunId.isEmpty()) return trackedRunId.equals(sw.runId());
         return awaitingNewRunId && sw.fromSessionId().isEmpty();
     }
 
@@ -215,6 +217,10 @@ final class ChatLivenessTracker {
         if (trackedRunId.isEmpty() && runId != null && !runId.isEmpty()) {
             trackedRunId = runId;
         }
+    }
+
+    void adoptSwitchedRunId(String runId) {
+        if (runId != null && !runId.isEmpty()) trackedRunId = runId;
     }
 
     void onAcceptedEvent(NativeStreamEvent ev) {
@@ -225,6 +231,9 @@ final class ChatLivenessTracker {
             } else {
                 phase = TurnPhase.IDLE;
                 liveTurnStartedAtMs = 0L;
+                if (trackedRunId.isEmpty() || rl.runId().isEmpty() || trackedRunId.equals(rl.runId())) {
+                    trackedRunId = "";
+                }
             }
         } else if (ev instanceof NativeStreamEvent.Compacting) {
             phase = TurnPhase.COMPACTING;

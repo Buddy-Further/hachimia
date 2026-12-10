@@ -105,6 +105,7 @@ final class NativeWorkspaceComposerRouter {
             return;
         }
         if (host.isDestroyed() || io.isShutdown()) return;
+        drawerCtrl.markUserActed();
         final String ownerToken = composer.captureOwnerTokenFor(host.currentSessionId());
         final String fullMsg = ComposerTextUtil.composeSendText(typed, atts);
         final long sendGen = chatView.controller().store().getState().viewGen();
@@ -148,9 +149,9 @@ final class NativeWorkspaceComposerRouter {
                                 chatView.controller().cancelPendingNewSend();
                             }
                             boolean unconfirmed = res.statusCode() == 0;
-                            if (sameGen) {
+                            if (decideFailedRestore(sameGen, effectiveOwnerSid, host.currentSessionId()) == FailedRestoreAction.RESTORE_OR_RECOVER) {
                                 composer.restoreFailedSend(effectiveOwnerSid, typed, atts, unconfirmed);
-                            } else if (!effectiveOwnerSid.isEmpty() && !effectiveOwnerSid.equals(host.currentSessionId())) {
+                            } else {
                                 composer.draftStore().putAway(effectiveOwnerSid, typed, atts);
                             }
                             host.toast((unconfirmed ? "发送结果未确认：" : "发送失败：") + res.error());
@@ -163,7 +164,9 @@ final class NativeWorkspaceComposerRouter {
                 if (host.isDestroyed()) return;
                 String targetSid = composer.resolveStorageSessionId(ownerToken);
                 if (switchedAway) {
-                    if (!targetSid.equals(host.currentSessionId())) {
+                    if (decideFailedRestore(false, targetSid, host.currentSessionId()) == FailedRestoreAction.RESTORE_OR_RECOVER) {
+                        composer.restoreFailedSend(targetSid, typed, atts, false);
+                    } else {
                         composer.draftStore().putAway(targetSid, typed, atts);
                     }
                     host.toast("会话已切换，这条没发");
@@ -177,6 +180,14 @@ final class NativeWorkspaceComposerRouter {
                 host.toast(timedOut ? "上一条还没送到网关，这条先没发，稍后再试" : "上一条发送未确认，这条先没发，请重试");
             }
         });
+    }
+
+    enum FailedRestoreAction { RESTORE_OR_RECOVER, PUT_AWAY }
+
+    static FailedRestoreAction decideFailedRestore(boolean sameGen, String effectiveOwnerSid, String currentSid) {
+        String owner = effectiveOwnerSid == null ? "" : effectiveOwnerSid;
+        String cur = currentSid == null ? "" : currentSid;
+        return (sameGen || owner.equals(cur)) ? FailedRestoreAction.RESTORE_OR_RECOVER : FailedRestoreAction.PUT_AWAY;
     }
 
     static boolean shouldUpdateTrackedRunId(String curTrackedRunId, NativeActionClient.SendResult res) {

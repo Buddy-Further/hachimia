@@ -97,6 +97,8 @@ public final class PageWindowReducer {
                 nonLive.add(b);
             }
         }
+        java.util.LinkedHashMap<String, ToolResultPatch> combined = new java.util.LinkedHashMap<>(s.toolResults());
+        combined.putAll(page.toolResults());
         java.util.HashSet<String> tailIds = new java.util.HashSet<>(page.blocks().size() * 2);
         for (UiBlock b : page.blocks()) tailIds.add(b.blockId());
         int cut = nonLive.size();
@@ -106,40 +108,68 @@ public final class PageWindowReducer {
                 break;
             }
         }
+        if (s.pages().size() > 1 && cut == nonLive.size()) {
+            String lastCur = s.pages().get(s.pages().size() - 1).pageCursor();
+            if (lastCur.equals(page.cursor())) {
+                int prefixCount = 0;
+                for (int i = 0; i < s.pages().size() - 1; i++) prefixCount += Math.max(0, s.pages().get(i).blockCount());
+                cut = Math.min(nonLive.size(), prefixCount);
+            } else {
+                List<UiBlock> corrExisting = Collections.unmodifiableList(BlockReducer.correlateList(s.blocks(), combined));
+                java.util.Map<String, ToolResultPatch> prunedTr = BlockReducer.pruneToolResults(
+                    s.blocks(), corrExisting, combined, BlockReducer.MAX_UNMATCHED_TOOL_RESULTS);
+                boolean changed = !corrExisting.equals(s.blocks()) || !prunedTr.equals(s.toolResults());
+                long nextBlocksSeq = changed ? (s.blocksSeq() + 1L) : s.blocksSeq();
+                int nextDropped = Math.max(1, s.droppedFromBottom() + 1);
+                return new ChatState(
+                    s.viewGen(), nextSid, nextTitle, nextCwd, nextEpoch,
+                    corrExisting, s.pages(), prunedTr,
+                    s.oldestCursor(), s.hasMoreOlder(), false, s.loadingOlder(), streaming, s.sseConnected(), "",
+                    s.expandedToolIds(), nextBlocksSeq, s.prependSeq(), nextDropped, nextCtx, nextDur, nextOut,
+                    s.nextCursor(), s.hasMoreNewer()
+                );
+            }
+        }
         List<UiBlock> merged = new ArrayList<>(cut + page.blocks().size());
         for (int i = 0; i < cut; i++) merged.add(nonLive.get(i));
         merged.addAll(page.blocks());
-        List<UiBlock> finalBlocks = Collections.unmodifiableList(merged);
+        List<UiBlock> correlated = Collections.unmodifiableList(BlockReducer.correlateList(merged, combined));
 
-        List<BlockReducer.PageSlice> nextPages = new ArrayList<>(s.pages().size());
+        List<BlockReducer.PageSlice> nextPages = new ArrayList<>(s.pages().size() + 1);
         if (s.pages().size() <= 1) {
-            nextPages.add(new BlockReducer.PageSlice(page.cursor(), finalBlocks.size()));
+            if (!correlated.isEmpty()) nextPages.add(new BlockReducer.PageSlice(page.cursor(), correlated.size()));
         } else {
             int remaining = cut;
             for (int i = 0; i < s.pages().size() - 1; i++) {
                 BlockReducer.PageSlice ps = s.pages().get(i);
                 int cnt = Math.min(remaining, Math.max(0, ps.blockCount()));
                 remaining -= cnt;
-                nextPages.add(new BlockReducer.PageSlice(ps.pageCursor(), cnt));
+                if (cnt > 0) nextPages.add(new BlockReducer.PageSlice(ps.pageCursor(), cnt));
             }
             if (remaining > 0) {
                 BlockReducer.PageSlice prevTail = s.pages().get(s.pages().size() - 1);
                 nextPages.add(new BlockReducer.PageSlice(prevTail.pageCursor(), remaining));
             }
-            nextPages.add(new BlockReducer.PageSlice(page.cursor(), page.blocks().size()));
+            if (!page.blocks().isEmpty()) {
+                nextPages.add(new BlockReducer.PageSlice(page.cursor(), page.blocks().size()));
+            }
         }
 
-        java.util.LinkedHashMap<String, ToolResultPatch> combined = new java.util.LinkedHashMap<>(s.toolResults());
-        combined.putAll(page.toolResults());
+        String nextOldest = cut == 0 ? page.cursor() : s.oldestCursor();
+        boolean nextMoreOlder = cut == 0 ? page.hasMore() : s.hasMoreOlder();
+        BlockReducer.PagedWindow trimmed = nextPages.size() > ChatState.UI_MAX_CACHED_PAGES
+            ? trimPagesFromTop(correlated, nextPages, nextOldest, nextMoreOlder, ChatState.UI_MAX_CACHED_PAGES)
+            : new BlockReducer.PagedWindow(correlated, Collections.unmodifiableList(nextPages), nextOldest, nextMoreOlder, 0);
         java.util.Map<String, ToolResultPatch> prunedTr = BlockReducer.pruneToolResults(
-            s.blocks(), finalBlocks, combined, BlockReducer.MAX_UNMATCHED_TOOL_RESULTS
+            correlated, trimmed.blocks(), combined, BlockReducer.MAX_UNMATCHED_TOOL_RESULTS
         );
-        boolean changed = !finalBlocks.equals(s.blocks()) || !prunedTr.equals(s.toolResults());
+        boolean changed = !trimmed.blocks().equals(s.blocks()) || !prunedTr.equals(s.toolResults())
+            || !trimmed.pages().equals(s.pages());
         long nextBlocksSeq = changed ? (s.blocksSeq() + 1L) : s.blocksSeq();
         return new ChatState(
             s.viewGen(), nextSid, nextTitle, nextCwd, nextEpoch,
-            finalBlocks, Collections.unmodifiableList(nextPages), prunedTr,
-            s.oldestCursor(), s.hasMoreOlder(), false, s.loadingOlder(), streaming, s.sseConnected(), "",
+            trimmed.blocks(), trimmed.pages(), prunedTr,
+            trimmed.oldestCursor(), trimmed.hasMoreOlder(), false, s.loadingOlder(), streaming, s.sseConnected(), "",
             s.expandedToolIds(), nextBlocksSeq, s.prependSeq(), s.droppedFromBottom(), nextCtx, nextDur, nextOut,
             s.nextCursor(), s.hasMoreNewer()
         );
@@ -147,6 +177,8 @@ public final class PageWindowReducer {
 
     /** #18：按 ?after= 顺序向最新方向续读一页（去重合并并在超限时从顶部裁剪，不增加 prependSeq）。 */
     public static ChatState appendNewerPage(ChatState s, NativeSessionPage newer) {
+        java.util.LinkedHashMap<String, ToolResultPatch> combined = new java.util.LinkedHashMap<>(s.toolResults());
+        combined.putAll(newer.toolResults());
         java.util.HashSet<String> seen = new java.util.HashSet<>(s.blocks().size() * 2);
         for (UiBlock b : s.blocks()) seen.add(b.blockId());
         List<UiBlock> merged = new ArrayList<>(s.blocks().size() + newer.blocks().size());
@@ -158,27 +190,33 @@ public final class PageWindowReducer {
                 added++;
             }
         }
+        List<UiBlock> correlated = Collections.unmodifiableList(BlockReducer.correlateList(merged, combined));
         List<BlockReducer.PageSlice> nextPages = new ArrayList<>(s.pages().size() + 1);
-        nextPages.addAll(s.pages());
-        nextPages.add(new BlockReducer.PageSlice(newer.cursor(), added));
+        for (BlockReducer.PageSlice ps : s.pages()) {
+            if (ps.blockCount() > 0) nextPages.add(ps);
+        }
+        if (added > 0) nextPages.add(new BlockReducer.PageSlice(newer.cursor(), added));
 
         BlockReducer.PagedWindow trimmed = trimPagesFromTop(
-            Collections.unmodifiableList(merged), nextPages, s.oldestCursor(), s.hasMoreOlder(), ChatState.UI_MAX_CACHED_PAGES
+            correlated, nextPages, s.oldestCursor(), s.hasMoreOlder(), ChatState.UI_MAX_CACHED_PAGES
         );
-        java.util.LinkedHashMap<String, ToolResultPatch> combined = new java.util.LinkedHashMap<>(s.toolResults());
-        combined.putAll(newer.toolResults());
         java.util.Map<String, ToolResultPatch> prunedTr = BlockReducer.pruneToolResults(
-            merged, trimmed.blocks(), combined, BlockReducer.MAX_UNMATCHED_TOOL_RESULTS
+            correlated, trimmed.blocks(), combined, BlockReducer.MAX_UNMATCHED_TOOL_RESULTS
         );
         boolean moreNewer = newer.hasMoreNewer();
         String nextCur = moreNewer ? newer.nextCursor() : "";
-        boolean streaming = !newer.liveRunId().isEmpty() && !moreNewer;
-        long nextSeq = added > 0 || !prunedTr.equals(s.toolResults()) ? (s.blocksSeq() + 1L) : s.blocksSeq();
+        boolean contiguous = s.nextCursor().isEmpty() || s.nextCursor().equals(newer.cursor());
+        int nextDropped = !contiguous
+            ? s.droppedFromBottom()
+            : (!moreNewer ? 0 : Math.max(0, s.droppedFromBottom() - added));
+        boolean streaming = !newer.liveRunId().isEmpty() && !moreNewer && nextDropped == 0;
+        long nextSeq = added > 0 || !correlated.equals(s.blocks()) || !prunedTr.equals(s.toolResults())
+            ? (s.blocksSeq() + 1L) : s.blocksSeq();
         return new ChatState(
             s.viewGen(), s.sessionId(), s.title(), s.cwd(), Math.max(s.schemaEpoch(), newer.schemaEpoch()),
             trimmed.blocks(), trimmed.pages(), prunedTr,
             trimmed.oldestCursor(), trimmed.hasMoreOlder(), false, false, streaming, s.sseConnected(), "",
-            s.expandedToolIds(), nextSeq, s.prependSeq(), 0, s.contextUsage(),
+            s.expandedToolIds(), nextSeq, s.prependSeq(), nextDropped, s.contextUsage(),
             newer.lastRunDurationMs() > 0L ? newer.lastRunDurationMs() : s.lastRunDurationMs(),
             newer.lastRunOutputTokens() > 0 ? newer.lastRunOutputTokens() : s.lastRunOutputTokens(),
             nextCur, moreNewer

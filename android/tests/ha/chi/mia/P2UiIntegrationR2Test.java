@@ -7,6 +7,7 @@ import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.CodeBlock;
 import ha.chi.mia.ui.model.ContextUsageState;
 import ha.chi.mia.ui.model.DividerBlock;
+import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.MsgFooterBlock;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
 import ha.chi.mia.ui.model.NativeSessionPage;
@@ -15,10 +16,12 @@ import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.shell.ChatFrameBatcher;
+import ha.chi.mia.ui.shell.NativeBridgeEventsHelper;
 import ha.chi.mia.ui.shell.NativeChatChrome;
 import ha.chi.mia.ui.shell.NativeChatView;
 import ha.chi.mia.ui.shell.NativeContextBarView;
 import ha.chi.mia.ui.shell.NativeKeyboardHelper;
+import ha.chi.mia.ui.shell.SessionAuxCache;
 import ha.chi.mia.ui.shell.SessionPageCache;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -120,6 +123,10 @@ public final class P2UiIntegrationR2Test {
         testGate2SizeAdjustReadingColAndLightboxGuards();
         testAllUiScrollablesDisableOverscrollAndDialogsRouteZeroAnim();
         testBatch03SessionSwitchAndNewerPaginationContracts();
+        testRtA06BatcherSwitchedFromSidAndCacheIsolation();
+        testRtA07BookmarkTicketAndLivePreservation();
+        testRtA10AnchoredJumpToBottomDecision();
+        testRtB09MoveProjectAnchoredCwdAndCacheInvalidation();
 
         System.out.println("PASS P2UiIntegrationR2Test (" + passed + " assertions)");
     }
@@ -1126,6 +1133,118 @@ public final class P2UiIntegrationR2Test {
             "#18 shouldKeepPendingInitialScrollToEnd returns false when anchored/hasMoreNewer");
         check(ChatPaginationController.shouldKeepPendingInitialScrollToEnd(true, false),
             "#18 shouldKeepPendingInitialScrollToEnd keeps true for normal bottom open");
+    }
+
+    private static void testRtA06BatcherSwitchedFromSidAndCacheIsolation() {
+        // 1. Existing session switch A -> B exposes switchedFromSid exactly once via consumeSwitchedFromSid()
+        NativeSessionPage pgA = new NativeSessionPage(
+            "acp-A", "ACP A", "/w", 1, List.of(para("b-a1", "m-a1", "turn1")),
+            "50:0", true, 100L, "run-1", Map.of(), "b1", 1L
+        );
+        Store<ChatState> store = new Store<>(ChatState.initial(20L, "acp-A", "ACP A").withInitialPage(pgA));
+        RecordingScheduler scheduler = new RecordingScheduler();
+        List<String> consumedFrom = new ArrayList<>();
+        ChatFrameBatcher[] ref = new ChatFrameBatcher[1];
+        ref[0] = new ChatFrameBatcher(store, scheduler, (gen, next, adopted, refresh, agents) ->
+            consumedFrom.add(ref[0].consumeSwitchedFromSid())
+        );
+        ref[0].reset(20L);
+        ref[0].enqueue(20L, new NativeStreamEvent.SessionSwitched("run-1", "acp-A", "acp-B"));
+        scheduler.runScheduledFrame();
+        check(consumedFrom.size() == 1 && "acp-A".equals(consumedFrom.get(0)),
+            "RT-A06: consumeSwitchedFromSid returns acp-A on existing session switch");
+        check("".equals(ref[0].consumeSwitchedFromSid()),
+            "RT-A06: consumeSwitchedFromSid clears after consumption");
+
+        // 2. Blank-to-real adoption must NOT report a non-empty switchedFromSid
+        Store<ChatState> blankStore = new Store<>(ChatState.initial(21L, "", "新对话"));
+        consumedFrom.clear();
+        ChatFrameBatcher[] ref2 = new ChatFrameBatcher[1];
+        ref2[0] = new ChatFrameBatcher(blankStore, scheduler, (gen, next, adopted, refresh, agents) ->
+            consumedFrom.add(ref2[0].consumeSwitchedFromSid())
+        );
+        ref2[0].reset(21L);
+        ref2[0].enqueue(21L, new NativeStreamEvent.PatchBlocks("s-new", "r1", "live:r1:a0", 1, 0, 0,
+            List.of(para("live:r1:a0:b0", "live:r1:a0", "hi"))));
+        scheduler.runScheduledFrame();
+        check(consumedFrom.size() == 1 && "".equals(consumedFrom.get(0)),
+            "RT-A06: blank-to-real adoption leaves consumeSwitchedFromSid empty");
+
+        // 3. SessionPageCache & SessionAuxCache isolation across switch
+        SessionPageCache cache = new SessionPageCache();
+        cache.put("acp-A", pgA);
+        cache.put("acp-B", dummyPage("acp-B", "ACP B", "old B"));
+        cache.put("acp-C", dummyPage("acp-C", "ACP C", "C stays"));
+        cache.invalidate("acp-A");
+        cache.invalidate("acp-B");
+        check(cache.get("acp-A") == null && cache.get("acp-B") == null && cache.get("acp-C") != null,
+            "RT-A06: invalidating A and B preserves unrelated C cache");
+    }
+
+    private static void testRtA07BookmarkTicketAndLivePreservation() {
+        SessionAuxCache aux = new SessionAuxCache();
+        DrawerModels.BookmarkItem bm1 = new DrawerModels.BookmarkItem(
+            "bm1", "S1", "", "uuid-11111111", 100L, 0, "assistant", "same text", 1000L);
+
+        // Earlier in-flight GET ticket is invalidated once user binds bookmark locally
+        long staleGetTicket = aux.nextBookmarksTicket();
+        aux.bindBookmarkForMsg("S1", "live:r1:a", bm1);
+        check(!aux.isBookmarksTicketCurrent(staleGetTicket),
+            "RT-A07: bindBookmarkForMsg invalidates earlier in-flight GET bookmarks ticket");
+        check(aux.isMessageBookmarked("live:r1:a"),
+            "RT-A07: live:r1:a is bookmarked right after local bind");
+
+        // Even if stale replaceBookmarks([]) runs, subsequent replaceBookmarks([bm1]) recovers live:r1:a
+        aux.replaceBookmarks(List.of());
+        check(!aux.isMessageBookmarked("live:r1:a"),
+            "RT-A07: unbookmarked uuid state reflects current server list");
+        aux.replaceBookmarks(List.of(bm1));
+        check(aux.isMessageBookmarked("live:r1:a") && List.of("bm1").equals(aux.bookmarkIdsForMsg("live:r1:a")),
+            "RT-A07: liveMsgToUuid survives stale empty replaceBookmarks and recovers on [bm1]");
+
+        long beforeClearTicket = aux.nextBookmarksTicket();
+        aux.clear();
+        check(!aux.isBookmarksTicketCurrent(beforeClearTicket) && !aux.isMessageBookmarked("live:r1:a"),
+            "RT-A07: aux.clear() clears liveMsgToUuid and invalidates older tickets");
+    }
+
+    private static void testRtA10AnchoredJumpToBottomDecision() {
+        // Latest-page bookmark (hasMoreNewer=false) while anchoredInitialMode=true -> NONE
+        check(ChatPaginationController.decidePrependCommit(
+                20, false, false, false, true, false, true, true, true)
+                == ChatPaginationController.PrependDecision.NONE,
+            "RT-A10: anchoredInitialMode=true blocks live SCROLL_BOTTOM");
+        // After scrollToBottomImmediate() clears anchoredInitialMode (and hasMoreNewer=false) -> SCROLL_BOTTOM
+        check(ChatPaginationController.decidePrependCommit(
+                20, false, false, false, true, false, true, true, false)
+                == ChatPaginationController.PrependDecision.SCROLL_BOTTOM,
+            "RT-A10: clearing anchoredInitialMode on latest-page bookmark restores SCROLL_BOTTOM");
+    }
+
+    private static void testRtB09MoveProjectAnchoredCwdAndCacheInvalidation() {
+        // 1. Anchored session (hasMoreNewer == true) updates cwd without dropping blocks or pagination cursors
+        NativeSessionPage anchored = ha.chi.mia.ui.model.BlockCodec.decodeSessionPage(
+            "{\"id\":\"s-act\",\"title\":\"Act\",\"cwd\":\"/proj/A\",\"schemaEpoch\":1,"
+            + "\"cursor\":\"100:0\",\"hasMore\":true,\"nextCursor\":\"200:0\",\"hasMoreNewer\":true,\"anchored\":true,"
+            + "\"size\":500,\"busBoot\":\"b1\",\"busSeq\":1,"
+            + "\"blocks\":[{\"type\":\"paragraph\",\"blockId\":\"b-1\",\"msgId\":\"m-1\",\"role\":\"user\",\"variant\":\"body\",\"text\":\"锚点页\"}]}"
+        );
+        ChatState st = ChatState.initial(5L, "s-act", "Act").withInitialPage(anchored);
+        ChatState moved = st.withCwd("/proj/B");
+        check("/proj/B".equals(moved.cwd()) && moved.hasMoreNewer() && "200:0".equals(moved.nextCursor())
+            && moved.blocks().equals(st.blocks()) && moved.pages().equals(st.pages())
+            && moved.blocksSeq() == st.blocksSeq(),
+            "RT-B09: moving active session while hasMoreNewer==true updates cwd and preserves anchored pagination");
+
+        // 2. parseMovedSessionIdFromApiPath parses /api/sessions/<sid>/move safely
+        check("s-other".equals(NativeBridgeEventsHelper.parseMovedSessionIdFromApiPath("/api/sessions/s-other/move")),
+            "RT-B09: parses /api/sessions/s-other/move");
+        check("s 2".equals(NativeBridgeEventsHelper.parseMovedSessionIdFromApiPath("/api/sessions/s%202/move?v=1")),
+            "RT-B09: decodes URL-encoded sid and strips query");
+        check("".equals(NativeBridgeEventsHelper.parseMovedSessionIdFromApiPath("/api/sessions/s-other/rename")),
+            "RT-B09: ignores non-move session route");
+        check("".equals(NativeBridgeEventsHelper.parseMovedSessionIdFromApiPath("/api/sessions//move")),
+            "RT-B09: rejects empty sid move route");
     }
 
     private static ParagraphBlock para(String blockId, String msgId, String role, String text) {

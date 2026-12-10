@@ -390,6 +390,7 @@ public final class ChatPaginationController {
     }
 
     public void scrollToBottomImmediate() {
+        anchoredInitialMode = false;
         recyclerView.stopScroll();
         int count = adapter.getItemCount();
         if (count <= 0) return;

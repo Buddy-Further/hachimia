@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 会话级附属缓存（子代理联络簿与书签索引，支持 live 消息认领绑定与同正文不串号取消）。
@@ -20,8 +21,14 @@ public final class SessionAuxCache {
     private final Set<String> bookmarkedUuids = new HashSet<>();
     private final Map<String, List<String>> bookmarkIdsByUuid = new HashMap<>();
     private final Map<String, String> liveMsgToUuid = new HashMap<>();
+    private final AtomicLong bookmarksReadTicket = new AtomicLong();
+
+    public long nextBookmarksTicket() { return bookmarksReadTicket.incrementAndGet(); }
+    public void invalidateBookmarksReads() { bookmarksReadTicket.incrementAndGet(); }
+    public boolean isBookmarksTicketCurrent(long ticket) { return ticket == bookmarksReadTicket.get(); }
 
     public void clear() {
+        invalidateBookmarksReads();
         allAgents.clear();
         currentBookmarks.clear();
         bookmarkedUuids.clear();
@@ -51,11 +58,11 @@ public final class SessionAuxCache {
                 }
             }
         }
-        liveMsgToUuid.values().removeIf(u -> !bookmarkedUuids.contains(u));
     }
 
     public void bindBookmarkForMsg(String sid, String msgId, DrawerModels.BookmarkItem bm) {
         if (bm == null || bm.uuid().isEmpty()) return;
+        invalidateBookmarksReads();
         if (msgId != null && !msgId.isEmpty() && DrawerLogic.extractUuidFromMsgId(msgId).isEmpty()) {
             liveMsgToUuid.put(msgId, bm.uuid());
         }
@@ -69,6 +76,7 @@ public final class SessionAuxCache {
     }
 
     public void removeBookmark(String sid, String bmId, String msgId) {
+        invalidateBookmarksReads();
         if (bmId != null && !bmId.isEmpty()) {
             currentBookmarks.removeIf(x -> bmId.equals(x.id()));
             for (Map.Entry<String, List<String>> e : bookmarkIdsByUuid.entrySet()) {

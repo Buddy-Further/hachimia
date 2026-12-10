@@ -113,11 +113,12 @@ public final class NativeChatStreamHelper {
     }
 
     void fetchSessionBookmarksAsync(long gen, String sid) {
+        final long ticket = aux.nextBookmarksTicket();
         io.execute(() -> {
             NativeDrawerClient.BookmarksResult r = NativeDrawerClient.fetchBookmarks(appCtx, sid);
-            if (host.isDestroyed() || gen != host.viewGenCounter() || !r.ok()) return;
+            if (host.isDestroyed() || gen != host.viewGenCounter() || !r.ok() || !aux.isBookmarksTicketCurrent(ticket)) return;
             ui.post(() -> {
-                if (host.isDestroyed() || gen != host.viewGenCounter()) return;
+                if (host.isDestroyed() || gen != host.viewGenCounter() || !aux.isBookmarksTicketCurrent(ticket)) return;
                 aux.replaceBookmarks(r.items());
                 if (host.globalListener() != null) host.globalListener().onBookmarksUpdated();
             });
@@ -174,7 +175,7 @@ public final class NativeChatStreamHelper {
         if (liveness.bufferIfAwaitingRun(sid, ev)) return;
 
         if (ev instanceof NativeStreamEvent.SessionSwitched sw && liveness.matchesSessionSwitch(sid, sw)) {
-            liveness.adoptTrackedRunIdIfEmpty(sw.runId());
+            liveness.adoptSwitchedRunId(sw.runId());
             updateSseFocus(sw.sessionId());
             batcher.enqueue(gen, sw);
         } else if (ev instanceof NativeStreamEvent.ResetLive) batcher.enqueue(gen, ev);

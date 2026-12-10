@@ -141,8 +141,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
         if (destroyed || apiPath == null) return;
         if (apiPath.startsWith("/api/session") || apiPath.startsWith("/api/trash")) {
             drawerCtrl.onRefreshSessions();
-            String cur = currentSessionId();
-            if (!cur.isEmpty() && apiPath.startsWith("/api/sessions/" + cur + "/move")) { metaSync.clearActiveSessionCwdOverride(); chatView.controller().onHostResume(); }
+            NativeBridgeEventsHelper.handleSurfaceMovedApi(this, chatView.controller(), metaSync, apiPath);
         }
         if (apiPath.startsWith("/api/providers") || apiPath.startsWith("/api/login/") || apiPath.startsWith("/api/settings")) {
             refreshAccountProviders(); metaSync.refreshSessionModel(true); metaSync.refreshQuota(true); chatView.refreshWelcomeAndNotices();
@@ -319,9 +318,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
             permModeTracker.onSessionGone(sg.sessionId());
         } else if (ev instanceof NativeStreamEvent.SessionMeta || ev instanceof NativeStreamEvent.SessionsChanged) {
             drawerCtrl.onRefreshSessions();
-            if (ev instanceof NativeStreamEvent.SessionsChanged sc && "move".equals(sc.op()) && sc.ids().contains(currentSessionId())) {
-                metaSync.clearActiveSessionCwdOverride(); chatView.controller().onHostResume();
-            }
+            if (ev instanceof NativeStreamEvent.SessionsChanged sc && "move".equals(sc.op())) NativeBridgeEventsHelper.handleSessionsMoved(this, chatView.controller(), metaSync, sc);
         } else if (ev instanceof NativeStreamEvent.QuotaSignal || ev instanceof NativeStreamEvent.BillingSignal) {
             metaSync.scheduleQuotaRefresh(); if (quotaSignalSink != null) quotaSignalSink.run();
         } else if (ev instanceof NativeStreamEvent.RunLifecycle rl && !"run_start".equals(rl.kind())) {
@@ -333,13 +330,17 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
         }
     }
 
-    @Override public void onSessionAdopted(String newSessionId) {
-        String adoptedCwd = metaSync.draftProjectPath();
-        composer.adoptSwitchedSession("", newSessionId); drawer.setActiveSessionId(newSessionId); drawerCtrl.noteActiveSession(newSessionId);
-        if (newSessionId != null && !newSessionId.isEmpty() && !adoptedCwd.isEmpty()) {
-            metaSync.setActiveSessionCwdOverride(newSessionId, adoptedCwd); composer.setWorkspaceDir(adoptedCwd);
+    @Override public void onSessionAdopted(String newSessionId) { onSessionSwitched("", newSessionId); }
+    @Override public void onSessionSwitched(String fromSid, String toSid) {
+        boolean realSwitch = fromSid != null && !fromSid.isEmpty() && !fromSid.equals(toSid);
+        if (realSwitch) currentTasks = List.of();
+        String adoptedCwd = realSwitch ? "" : metaSync.draftProjectPath();
+        composer.adoptSwitchedSession(realSwitch ? fromSid : "", toSid); drawer.setActiveSessionId(toSid); drawerCtrl.noteActiveSession(toSid); drawerCtrl.markUserActed();
+        if (toSid != null && !toSid.isEmpty() && !adoptedCwd.isEmpty()) {
+            metaSync.setActiveSessionCwdOverride(toSid, adoptedCwd); composer.setWorkspaceDir(adoptedCwd);
         }
         metaSync.clearPendingNewPin(); metaSync.clearDraftProject(); drawerCtrl.onRefreshSessions(); metaSync.refreshSessionModel();
+        if (realSwitch) syncStripsAndDrawer();
     }
     public static boolean shouldApplyPageTasks(long fetchStartMs, long lastSseTasksAtMs) { return fetchStartMs >= lastSseTasksAtMs; }
     @Override public void onSessionPageTasks(String sid, List<LiveStatusModels.TaskItem> tasks, long fetchStartMs) {

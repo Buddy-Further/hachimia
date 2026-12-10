@@ -714,7 +714,7 @@ public final class NativeBlockCodecTest {
         check(merged.toolResults().containsKey("tg-1") && "工具输出结果".equals(merged.toolResults().get("tg-1").text()),
             "N01 merges refreshed tail toolResults");
 
-        // N01 Low: 零重叠刷新页时 pages 块数之和必须等于 blocks.size()
+        // N01 / RT-A05: 零重叠且尾页游标不等时禁止静默拼接丢中间页，仅同步 toolResults 并标记 droppedFromBottom >= 1
         ParagraphBlock bNewTail = new ParagraphBlock("b-new-only", "m-new-only", "assistant", "body", 0, 0, "", false, "全新尾块", List.of());
         NativeSessionPage zeroOverlapTail = new NativeSessionPage(
             "s-n01", "T零重叠", "/w", 1, List.of(bNewTail), "300:0", true, 950L, "", Map.of(), "b1", 6L
@@ -722,8 +722,9 @@ public final class NativeBlockCodecTest {
         ChatState zeroOverlapMerged = multiPaged.withRefreshedInitialPage(zeroOverlapTail);
         int sumCounts = 0;
         for (BlockReducer.PageSlice ps : zeroOverlapMerged.pages()) sumCounts += ps.blockCount();
-        check(zeroOverlapMerged.blocks().size() == 3 && sumCounts == zeroOverlapMerged.blocks().size(),
-            "N01 zero-overlap multi-page refresh preserves pages blockCount sum == blocks.size() (sum="
+        check(zeroOverlapMerged.blocks().size() == 2 && sumCounts == zeroOverlapMerged.blocks().size()
+            && zeroOverlapMerged.droppedFromBottom() >= 1 && zeroOverlapMerged.canLoadNewerOrJumpLatest(),
+            "RT-A05 zero-overlap multi-page refresh with differing cursor refuses splice & marks gap (sum="
                 + sumCounts + ", size=" + zeroOverlapMerged.blocks().size() + ")");
 
         // #18 + #20: BlockCodec decodes anchored / nextCursor / hasMoreNewer / tasks, and ChatState.withNewerPage appends contiguously
@@ -766,6 +767,125 @@ public final class NativeBlockCodecTest {
         check(afterTail.blocks().size() == 3 && "b30".equals(afterTail.blocks().get(2).blockId())
             && !afterTail.hasMoreNewer() && afterTail.nextCursor().isEmpty(),
             "#18 ChatState.withNewerPage clears hasMoreNewer upon reaching real end");
+
+        verifyRtA05PageWindowContracts();
+        verifyRtB09SessionsChangedCwdCodec();
+    }
+
+    private static NativeSessionPage rtPage(String cursor, boolean hasMore, List<UiBlock> blocks,
+                                            Map<String, ha.chi.mia.ui.model.ToolResultPatch> tr,
+                                            String nextCursor, boolean hasMoreNewer) {
+        return new NativeSessionPage("s-rt", "RT", "/ws", 1, blocks, cursor, hasMore, 1000L, "", tr,
+            "b1", 1L, -1, 0L, 0, nextCursor, hasMoreNewer, false, List.of());
+    }
+
+    private static ParagraphBlock rtPara(String id, String msgId, String text) {
+        return new ParagraphBlock(id, msgId, "assistant", "body", 0, 0, "", false, text, List.of());
+    }
+
+    private static int sumSlices(ChatState s) {
+        int sum = 0;
+        for (BlockReducer.PageSlice ps : s.pages()) sum += ps.blockCount();
+        return sum;
+    }
+
+    private static void verifyRtA05PageWindowContracts() {
+        // 7A: Zero-overlap differing cursor refuses splice & marks droppedFromBottom >= 1; same cursor replaces tail cleanly
+        ChatState base2 = ChatState.initial(1L, "s-rt", "RT")
+            .withInitialPage(rtPage("100:0", true, List.of(rtPara("b10", "m10", "10"), rtPara("b11", "m11", "11")), Map.of(), "", false))
+            .withOlderPage(rtPage("0:0", false, List.of(rtPara("b0", "m0", "0"), rtPara("b1", "m1", "1")), Map.of(), "", false));
+        ChatState gapRef = base2.withRefreshedInitialPage(
+            rtPage("300:0", true, List.of(rtPara("b30", "m30", "30")), Map.of(), "", false));
+        check(gapRef.blocks().size() == 4 && sumSlices(gapRef) == 4 && gapRef.droppedFromBottom() >= 1 && gapRef.canLoadNewerOrJumpLatest(),
+            "RT-A05 7A: zero-overlap differing cursor refuses splice and flags droppedFromBottom");
+
+        ChatState sameCurRef = base2.withRefreshedInitialPage(
+            rtPage("100:0", true, List.of(rtPara("b10_alt", "m10", "10alt"), rtPara("b11_alt", "m11", "11alt"), rtPara("b12_alt", "m12", "12alt")), Map.of(), "", false));
+        check(sameCurRef.blocks().size() == 5 && "b0".equals(sameCurRef.blocks().get(0).blockId())
+            && "b10_alt".equals(sameCurRef.blocks().get(2).blockId()) && sumSlices(sameCurRef) == 5 && sameCurRef.droppedFromBottom() == 0,
+            "RT-A05 7A: same tail cursor replaces tail slice cleanly without duplicating older pages");
+
+        // 7B: Repeated refreshTailPage keeps pages <= UI_MAX_CACHED_PAGES (32) and slice sum invariant
+        ChatState full32 = ChatState.initial(1L, "s-rt", "RT")
+            .withInitialPage(rtPage("3100:0", true, List.of(rtPara("p31_0", "m31", "x"), rtPara("p31_1", "m31", "y")), Map.of(), "", false));
+        for (int p = 30; p >= 0; p--) {
+            full32 = full32.withOlderPage(rtPage((p * 100) + ":0", p > 0, List.of(rtPara("p" + p + "_0", "m" + p, "x")), Map.of(), "", false));
+        }
+        ChatState ref1 = full32.withRefreshedInitialPage(
+            rtPage("3150:0", true, List.of(rtPara("p31_1", "m31", "y"), rtPara("p32_0", "m32", "z")), Map.of(), "", false));
+        ChatState ref2 = ref1.withRefreshedInitialPage(
+            rtPage("3200:0", true, List.of(rtPara("p32_0", "m32", "z"), rtPara("p33_0", "m33", "w")), Map.of(), "", false));
+        check(ref1.pages().size() <= ChatState.UI_MAX_CACHED_PAGES && ref2.pages().size() <= ChatState.UI_MAX_CACHED_PAGES
+            && sumSlices(ref2) == ref2.blocks().size(),
+            "RT-A05 7B: refreshTailPage enforces UI_MAX_CACHED_PAGES=32 and slice sum invariant");
+
+        // 7C: 0-block phantom PageSlice filtered & cut==0 syncs oldestCursor / hasMoreOlder
+        ChatState threePages = ChatState.initial(1L, "s-rt", "RT")
+            .withInitialPage(rtPage("200:0", true, List.of(rtPara("b2", "m2", "2")), Map.of(), "", false))
+            .withOlderPage(rtPage("100:0", true, List.of(rtPara("b1", "m1", "1")), Map.of(), "", false))
+            .withOlderPage(rtPage("50:0", true, List.of(rtPara("b0", "m0", "0")), Map.of(), "", false));
+        ChatState cutAtZero = threePages.withRefreshedInitialPage(
+            rtPage("0:0", false, List.of(rtPara("b0", "m0", "0"), rtPara("b0_new", "m0", "n")), Map.of(), "", false));
+        boolean anyZeroSlice = cutAtZero.pages().stream().anyMatch(ps -> ps.blockCount() <= 0);
+        check(!anyZeroSlice && cutAtZero.pages().size() == 1 && "0:0".equals(cutAtZero.oldestCursor())
+            && !cutAtZero.hasMoreOlder() && sumSlices(cutAtZero) == cutAtZero.blocks().size(),
+            "RT-A05 7C: cut==0 filters 0-block slices and updates oldestCursor/hasMoreOlder");
+
+        // 7D: Cross-page toolResults correlated in BOTH refreshTailPage and appendNewerPage
+        ToolGroupBlock pendingTg = new ToolGroupBlock("tg1", "m0", "assistant", "Tools", "", "running", false,
+            List.of(new ToolEntry("tool_1", "tool", "Bash", "ls", "", "", "running")));
+        ChatState withPendingOlder = ChatState.initial(1L, "s-rt", "RT")
+            .withInitialPage(rtPage("100:0", true, List.of(rtPara("b1", "m1", "tail")), Map.of(), "", false))
+            .withOlderPage(rtPage("0:0", false, List.of(pendingTg), Map.of(), "", false));
+        ChatState refWithTr = withPendingOlder.withRefreshedInitialPage(
+            rtPage("100:0", true, List.of(rtPara("b1", "m1", "tail"), rtPara("b2", "m2", "new")),
+                Map.of("tool_1", new ha.chi.mia.ui.model.ToolResultPatch("tool_1", true, false, "RESULT_OK")), "", false));
+        ToolGroupBlock tgRef = (ToolGroupBlock) refWithTr.blocks().get(0);
+        check("done".equals(tgRef.items().get(0).status()) && "RESULT_OK".equals(tgRef.items().get(0).outputPreview()),
+            "RT-A05 7D: refreshTailPage correlates cross-page toolResults");
+
+        ChatState anchorWithPending = ChatState.initial(1L, "s-rt", "RT")
+            .withInitialPage(rtPage("0:0", false, List.of(pendingTg), Map.of(), "100:0", true));
+        ChatState appWithTr = anchorWithPending.withNewerPage(
+            rtPage("100:0", true, List.of(rtPara("b1", "m1", "next")),
+                Map.of("tool_1", new ha.chi.mia.ui.model.ToolResultPatch("tool_1", true, false, "RESULT_OK")), "", false));
+        ToolGroupBlock tgApp = (ToolGroupBlock) appWithTr.blocks().get(0);
+        check("done".equals(tgApp.items().get(0).status()) && "RESULT_OK".equals(tgApp.items().get(0).outputPreview()),
+            "RT-A05 7D: appendNewerPage correlates cross-page toolResults");
+
+        // 7E: Anchored bookmark -> scroll up >32 pages drops P35 -> nextCursor becomes P35 cursor & scroll down restores P35
+        ChatState anchored = ChatState.initial(1L, "s-rt", "RT")
+            .withInitialPage(rtPage("3500:0", true, List.of(rtPara("p35", "m35", "bookmark")), Map.of(), "3600:0", true));
+        for (int p = 34; p >= 3; p--) {
+            anchored = anchored.withOlderPage(rtPage((p * 100) + ":0", true, List.of(rtPara("p" + p, "m" + p, "old")), Map.of(), "", false));
+        }
+        check(anchored.droppedFromBottom() == 1 && anchored.hasMoreNewer() && "3500:0".equals(anchored.nextCursor()),
+            "RT-A05 7E: withOlderPage updates nextCursor to earliest dropped page cursor (3500:0) and keeps hasMoreNewer=true");
+        // Out-of-order / non-contiguous newer fetch must NOT wipe droppedFromBottom
+        ChatState nonContig = anchored.withNewerPage(
+            rtPage("3600:0", true, List.of(rtPara("p36", "m36", "newer")), Map.of(), "", false));
+        check(nonContig.droppedFromBottom() == 1,
+            "RT-A05 7E: non-contiguous appendNewerPage preserves droppedFromBottom");
+        // Contiguous fetch starting at 3500:0 restores P35 without skipping
+        ChatState restoredP35 = anchored.withNewerPage(
+            rtPage("3500:0", true, List.of(rtPara("p35", "m35", "bookmark")), Map.of(), "3600:0", true));
+        check(restoredP35.blocks().stream().anyMatch(b -> "p35".equals(b.blockId()))
+            && restoredP35.hasMoreNewer() && "3600:0".equals(restoredP35.nextCursor())
+            && sumSlices(restoredP35) == restoredP35.blocks().size(),
+            "RT-A05 7E: contiguous appendNewerPage from updated nextCursor restores P35 without gap");
+    }
+
+    private static void verifyRtB09SessionsChangedCwdCodec() {
+        NativeStreamEvent ev = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"sessions_changed\",\"op\":\"move\",\"ids\":[\"s1\",\"s2\"],\"cwd\":\"/proj/B\"}"
+        );
+        check(ev instanceof NativeStreamEvent.SessionsChanged sc
+            && "move".equals(sc.op())
+            && List.of("s1", "s2").equals(sc.ids())
+            && "/proj/B".equals(sc.cwd()),
+            "RT-B09: StreamEventCodec decodes sessions_changed cwd");
+        NativeStreamEvent.SessionsChanged compat = new NativeStreamEvent.SessionsChanged("add", List.of("s1"));
+        check("".equals(compat.cwd()), "RT-B09: 2-arg SessionsChanged defaults cwd to empty");
     }
 
     private static List<UiBlock> verifyStreamEquivalence(Path fixDir, String name) throws Exception {

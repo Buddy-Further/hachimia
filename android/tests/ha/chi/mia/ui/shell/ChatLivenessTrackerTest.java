@@ -37,6 +37,7 @@ public final class ChatLivenessTrackerTest {
     public static void main(String[] args) {
         testToFooterPhaseMapping();
         testTrackerLifecycleEvents();
+        testRtA06RunEndAndAcpSwitch();
 
         System.out.println("PASS ChatLivenessTrackerTest (" + passed + " assertions)");
     }
@@ -189,5 +190,49 @@ public final class ChatLivenessTrackerTest {
         ChatLiveFooterHelper.FooterState slowFooter = tracker.resolveFooterState(stateWith(true, false, List.of(tgBg)), nowMs);
         check(slowFooter.slow() && slowFooter.label().contains("静默"),
             "ChatLivenessTracker.resolveFooterState propagates slow=true for >=90s silent bg task: " + slowFooter.label());
+    }
+
+    private static void testRtA06RunEndAndAcpSwitch() {
+        ChatLivenessTracker tracker = new ChatLivenessTracker();
+        // Turn 1: run_start -> run_end must clear trackedRunId
+        tracker.setTrackedRunId("r1");
+        tracker.onAcceptedEvent(new NativeStreamEvent.RunLifecycle("run_start", "A", "r1", false));
+        tracker.onAcceptedEvent(new NativeStreamEvent.RunLifecycle("run_end", "A", "r1", false));
+        check(tracker.trackedRunId().isEmpty(),
+            "RT-A06: run_end clears trackedRunId (got '" + tracker.trackedRunId() + "')");
+
+        // Turn 2: queued/background run r2 on A triggers ACP switch A -> B
+        NativeStreamEvent.SessionSwitched sw = new NativeStreamEvent.SessionSwitched("r2", "A", "B");
+        check(tracker.matchesSessionSwitch("A", sw),
+            "RT-A06: Turn 2 SessionSwitched(A->B) matches after Turn 1 run_end");
+        tracker.adoptTrackedRunIdIfEmpty(sw.runId());
+        check("r2".equals(tracker.trackedRunId()), "RT-A06: adopts switched runId r2");
+        check(tracker.matchesCurrentView("A", "B", "r2"),
+            "RT-A06: r2 delta with sid=B matches while store is transitioning from A");
+
+        // Even if trackedRunId still holds stale r1 on A, fromSessionId==A must allow A->B switch
+        tracker.setTrackedRunId("r1");
+        check(tracker.matchesSessionSwitch("A", new NativeStreamEvent.SessionSwitched("r2", "A", "B")),
+            "RT-A06: curSid==fromSessionId allows SessionSwitched even when trackedRunId is stale");
+
+        // Isolation: user on C (reset) or on B with rB must NOT be hijacked by unrelated runs
+        tracker.reset();
+        check(!tracker.matchesSessionSwitch("C", new NativeStreamEvent.SessionSwitched("r1", "A", "B")),
+            "RT-A06 defense: user on C rejects SessionSwitched(A->B)");
+        tracker.setTrackedRunId("rB");
+        check(!tracker.matchesSessionSwitch("B", new NativeStreamEvent.SessionSwitched("r-other", "A", "B")),
+            "RT-A06 defense: user on B with rB rejects unrelated SessionSwitched(r-other, A->B)");
+
+        // GlobalListener default onSessionSwitched delegates to onSessionAdopted(toSid)
+        final String[] adopted = { "" };
+        NativeChatController.GlobalListener compatListener = new NativeChatController.GlobalListener() {
+            @Override public void onGlobalStreamEvent(NativeStreamEvent ev) {}
+            @Override public void onSessionAdopted(String newSessionId) { adopted[0] = newSessionId; }
+            @Override public void onAgentsUpdated() {}
+            @Override public void onBookmarksUpdated() {}
+            @Override public void onJumpLanded(int blockIndex, String toastMsg) {}
+        };
+        compatListener.onSessionSwitched("A", "B");
+        check("B".equals(adopted[0]), "RT-A06: GlobalListener.onSessionSwitched default delegates to onSessionAdopted");
     }
 }

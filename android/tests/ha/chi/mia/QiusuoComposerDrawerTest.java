@@ -68,6 +68,8 @@ public final class QiusuoComposerDrawerTest {
         testRedTeamRtA01TrackedRunIdGuard();
         testRedTeamRtA02UploadAdoptLockout();
         testRedTeamRtA09ContinueIdemAndDoubleTap();
+        testRtA08ColdStartSendMarksUserActed();
+        testRtA10MultiFailedRecoveryMergeAndSwitchedBlank();
 
         System.out.println("PASS QiusuoComposerDrawerTest (" + passed + " assertions)");
     }
@@ -1215,6 +1217,107 @@ public final class QiusuoComposerDrawerTest {
         check((boolean) claimM.invoke(null, claimed, "run-2"), "RT-A09: click for distinct run-2 allowed");
         check(!(boolean) claimM.invoke(null, claimed, ""), "RT-A09: empty runId rejected");
         check(!(boolean) claimM.invoke(null, claimed, null), "RT-A09: null runId rejected");
+    }
+
+    private static void testRtA08ColdStartSendMarksUserActed() throws Exception {
+        Class<?> ctrlCls = Class.forName("ha.chi.mia.ui.shell.NativeDrawerController");
+        Class<?> hostCls = Class.forName("ha.chi.mia.ui.shell.NativeDrawerController$Host");
+        Class<?> sdvCls = Class.forName("ha.chi.mia.ui.drawer.SessionDrawerView");
+        Class<?> ncvCls = Class.forName("ha.chi.mia.ui.shell.NativeChatView");
+        Object hostProxy = java.lang.reflect.Proxy.newProxyInstance(
+            hostCls.getClassLoader(),
+            new Class<?>[] { hostCls },
+            (p, m, a) -> {
+                if (m.getReturnType() == boolean.class) return false;
+                if (m.getReturnType() == String.class) return "";
+                return null;
+            });
+        var ctor = ctrlCls.getDeclaredConstructor(
+            android.app.Activity.class, android.os.Handler.class, java.util.concurrent.ExecutorService.class,
+            sdvCls, ncvCls, hostCls);
+        ctor.setAccessible(true);
+        Object drawerCtrl = ctor.newInstance(null, null, null, null, null, hostProxy);
+        Method markM = ctrlCls.getDeclaredMethod("markUserActed");
+        markM.setAccessible(true);
+        var actedField = ctrlCls.getDeclaredField("userActedBeforeBoot");
+        actedField.setAccessible(true);
+
+        check(!(boolean) actedField.get(drawerCtrl), "RT-A08: fresh NativeDrawerController has userActedBeforeBoot=false");
+        markM.invoke(drawerCtrl);
+        boolean acted = (boolean) actedField.get(drawerCtrl);
+        check(acted, "RT-A08: markUserActed sets userActedBeforeBoot=true");
+
+        List<SessionSummary> sessions = List.of(new SessionSummary("old-1", "Old", 100L, 0L, false, 0, ""));
+        DrawerLogic.BootSessionDecision dec = DrawerLogic.resolveBootSession("brand-new", true, sessions, acted);
+        check(dec.action() == DrawerLogic.BootAction.NO_OP,
+            "RT-A08: delayed boot list after markUserActed returns NO_OP instead of switching to list[0]");
+    }
+
+    private static void testRtA10MultiFailedRecoveryMergeAndSwitchedBlank() throws Exception {
+        // 1. ComposerAttachmentBar.mergeRecovery preserves all 3 consecutive failed messages and deduplicates attachments
+        Class<?> barCls = Class.forName("ha.chi.mia.ui.composer.ComposerAttachmentBar");
+        Method mergeM = barCls.getDeclaredMethod("mergeRecovery",
+            String.class, String.class, List.class,
+            String.class, String.class, List.class);
+        mergeM.setAccessible(true);
+
+        ComposerModels.AttachmentItem a1 = new ComposerModels.AttachmentItem("uploads/a1.png", "a1.png", "image", 100L, false);
+        ComposerModels.AttachmentItem a2 = new ComposerModels.AttachmentItem("uploads/a2.png", "a2.png", "image", 200L, false);
+        ComposerModels.AttachmentItem a2Dup = new ComposerModels.AttachmentItem("uploads/a2.png", "a2.png", "image", 200L, false);
+        ComposerModels.AttachmentItem a3 = new ComposerModels.AttachmentItem("uploads/a3.txt", "a3.txt", "file", 300L, false);
+
+        Object p1 = mergeM.invoke(null, "", "", List.of(), "找回未确认消息", "第一条", List.of(a1));
+        Method lblM = p1.getClass().getDeclaredMethod("label");
+        Method txtM = p1.getClass().getDeclaredMethod("text");
+        Method attM = p1.getClass().getDeclaredMethod("attachments");
+        lblM.setAccessible(true); txtM.setAccessible(true); attM.setAccessible(true);
+
+        Object p2 = mergeM.invoke(null, lblM.invoke(p1), txtM.invoke(p1), attM.invoke(p1),
+            "找回未确认消息", "第二条", List.of(a2));
+        Object p3 = mergeM.invoke(null, lblM.invoke(p2), txtM.invoke(p2), attM.invoke(p2),
+            "找回未确认消息", "第三条", List.of(a2Dup, a3));
+
+        String mergedText = (String) txtM.invoke(p3);
+        @SuppressWarnings("unchecked")
+        List<ComposerModels.AttachmentItem> mergedAtts = (List<ComposerModels.AttachmentItem>) attM.invoke(p3);
+        check("第一条\n\n第二条\n\n第三条".equals(mergedText),
+            "RT-A10: 3 failed sends merge without dropping 2nd message (got '" + mergedText + "')");
+        check(mergedAtts.size() == 3
+                && "uploads/a1.png".equals(mergedAtts.get(0).path())
+                && "uploads/a2.png".equals(mergedAtts.get(1).path())
+                && "uploads/a3.txt".equals(mergedAtts.get(2).path()),
+            "RT-A10: mergeRecovery deduplicates attachments by path");
+
+        // 2. NativeWorkspaceComposerRouter.decideFailedRestore mirrors onRejectedBeforeSend for switched blank & returned sessions
+        Class<?> routerCls = Class.forName("ha.chi.mia.ui.shell.NativeWorkspaceComposerRouter");
+        Method decideM = routerCls.getDeclaredMethod("decideFailedRestore", boolean.class, String.class, String.class);
+        decideM.setAccessible(true);
+
+        Object actPutAwayBlank = decideM.invoke(null, false, "", "S2");
+        Object actRestoreReturnedBlank = decideM.invoke(null, false, "", "");
+        Object actPutAwayS1 = decideM.invoke(null, false, "S1", "S2");
+        Object actRestoreReturnedS1 = decideM.invoke(null, false, "S1", "S1");
+        check("PUT_AWAY".equals(String.valueOf(actPutAwayBlank)),
+            "RT-A10: !sameGen switched away from blank chat puts failed msg into blank draft slot");
+        check("RESTORE_OR_RECOVER".equals(String.valueOf(actRestoreReturnedBlank)),
+            "RT-A10: !sameGen returned to blank chat restores failed msg");
+        check("PUT_AWAY".equals(String.valueOf(actPutAwayS1)),
+            "RT-A10: !sameGen switched away from S1 to S2 puts failed msg into S1 draft");
+        check("RESTORE_OR_RECOVER".equals(String.valueOf(actRestoreReturnedS1)),
+            "RT-A10: !sameGen returned to S1 restores failed msg");
+
+        // Verify DraftStore.putAway("", ...) actually retains blank chat text & attachments when switched to S2
+        DraftStore drafts = DraftStore.forPreferences(new MemorySharedPreferences());
+        ComposerUploadTracker tracker = new ComposerUploadTracker();
+        String blankToken = tracker.captureOwnerTokenFor("");
+        tracker.switchSession("S2");
+        String effectiveOwnerSid = tracker.resolve(blankToken).storageSessionId();
+        check("".equals(effectiveOwnerSid) && "PUT_AWAY".equals(String.valueOf(decideM.invoke(null, false, effectiveOwnerSid, tracker.currentSessionId()))),
+            "RT-A10: blankToken resolves to '' while current is S2");
+        drafts.putAway(effectiveOwnerSid, "空白会话失败正文", List.of(a1));
+        check(drafts.get("") != null && "空白会话失败正文".equals(drafts.get("").text())
+                && drafts.get("").attachments().size() == 1 && drafts.get("S2") == null,
+            "RT-A10: blank new chat failed send after switching away is preserved under '' draft slot");
     }
 
     private static void testBatch01SystemShareSwitchFix6() throws Exception {

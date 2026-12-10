@@ -452,19 +452,32 @@ public final class P2NativeChatAndDrawerTest {
     }
 
     private static void testBatch03BookmarkAndBootSessionContracts() {
-        // #8: 同正文两条用户消息计算 nth 计数（第1条后有1条同正文 -> nth=1；第2条后无 -> nth=0）
+        // #8 + RT-A07: 同正文消息 nth 计数仅统计已落盘/具 UUID 消息，排除未落盘 live: 块
         List<UiBlock> blocks = List.of(
             new MsgHeaderBlock("h1", "u:11111111-1111-1111-1111-111111111111", "user", "你", "", false),
             new ParagraphBlock("p1", "u:11111111-1111-1111-1111-111111111111", "user", "body", 0, 0, "", false, "重复提问", List.of()),
             new MsgFooterBlock("f1", "u:11111111-1111-1111-1111-111111111111", "user", "", "重复提问", false),
-            new MsgHeaderBlock("h2", "live:r1:u0", "user", "你", "", false),
-            new ParagraphBlock("p2", "live:r1:u0", "user", "body", 0, 0, "", false, "重复提问", List.of()),
-            new MsgFooterBlock("f2", "live:r1:u0", "user", "", "重复提问", false)
+            new MsgHeaderBlock("h2", "u:22222222-2222-2222-2222-222222222222", "user", "你", "", false),
+            new ParagraphBlock("p2", "u:22222222-2222-2222-2222-222222222222", "user", "body", 0, 0, "", false, "重复提问", List.of()),
+            new MsgFooterBlock("f2", "u:22222222-2222-2222-2222-222222222222", "user", "", "重复提问", false),
+            new MsgHeaderBlock("h3", "live:r1:u0", "user", "你", "", false),
+            new ParagraphBlock("p3", "live:r1:u0", "user", "body", 0, 0, "", false, "重复提问", List.of()),
+            new MsgFooterBlock("f3", "live:r1:u0", "user", "", "重复提问", false)
         );
         eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f1", "user", "重复提问"), 1,
-            "#8 earlier duplicate user message counts 1 later match");
+            "RT-A07/#8 persisted duplicate user message counts 1 later persisted match (u:2222...)");
         eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f2", "user", "重复提问"), 0,
-            "#8 latest live duplicate user message counts 0 later match");
+            "RT-A07/#8 unpersisted live: later block is excluded from nth count");
+        eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f3", "user", "重复提问"), 0,
+            "RT-A07/#8 latest live duplicate user message counts 0 later match");
+
+        List<UiBlock> liveBlocks = List.of(
+            new MsgFooterBlock("u:uuid-0:foot", "u:uuid-0", "user", "", "hello", false),
+            new MsgFooterBlock("live:r1:u:foot", "live:r1:u", "user", "", "hello", false),
+            new MsgFooterBlock("live:r2:u:foot", "live:r2:u", "user", "", "hello", false)
+        );
+        eq(DrawerLogic.countLaterBookmarkMatches(liveBlocks, "live:r1:u:foot", "user", "hello"), 0,
+            "RT-A07: clicking live:r1:u before live:r2:u flushes returns nth=0 instead of 1");
 
         // #19: 重建恢复上次活跃会话（而非列表首条 A），且延迟到达列表不得覆盖用户重建后手动新建/切入
         List<SessionSummary> sessions = List.of(

@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /**
  * 原生聊天会话数据、LRU 首屏秒开缓存、SSE 增量流帧合批、子代理联络簿懒拉取、书签与搜索精准跳转控制器。
@@ -34,6 +35,7 @@ final class NativeChatController {
     interface GlobalListener {
         void onGlobalStreamEvent(NativeStreamEvent ev);
         void onSessionAdopted(String newSessionId);
+        default void onSessionSwitched(String fromSid, String toSid) { onSessionAdopted(toSid); }
         default void onSessionPageTasks(String sid, List<LiveStatusModels.TaskItem> tasks, long fetchStartMs) {}
         void onAgentsUpdated();
         void onBookmarksUpdated();
@@ -51,12 +53,13 @@ final class NativeChatController {
     private final SessionAuxCache aux = new SessionAuxCache();
     private final SessionPageCache pageCache = new SessionPageCache();
     private final ChatLivenessTracker liveness = new ChatLivenessTracker();
-    private final ChatFrameBatcher batcher;
+    private ChatFrameBatcher batcher;
     private NativeChatStreamHelper streamHelper;
 
     private GlobalListener globalListener;
     private Runnable onLivenessChanged;
     private volatile long viewGenCounter;
+    private volatile long switchedMixedViewGen = -1L;
     private volatile NativeTheme theme;
     private volatile boolean destroyed;
 
@@ -65,7 +68,10 @@ final class NativeChatController {
         this.store = new Store<>(ChatState.initial(0L, "", "新对话"), ui::post);
         this.batcher = new ChatFrameBatcher(this.store, this.ui, (gen, next, adoptedSid, needsRefresh, needsAgents) -> {
             if (destroyed || gen != viewGenCounter) return;
-            if (adoptedSid != null && !adoptedSid.isEmpty() && globalListener != null) {
+            String switchedFrom = this.batcher.consumeSwitchedFromSid();
+            if (!switchedFrom.isEmpty() && adoptedSid != null && !adoptedSid.isEmpty() && !switchedFrom.equals(adoptedSid)) {
+                onExistingSessionSwitched(gen, switchedFrom, adoptedSid);
+            } else if (adoptedSid != null && !adoptedSid.isEmpty() && globalListener != null) {
                 globalListener.onSessionAdopted(adoptedSid);
             }
             if (needsRefresh && !next.sessionId().isEmpty()) {
@@ -122,28 +128,49 @@ final class NativeChatController {
         store.dispatch(s -> sid.equals(s.sessionId()) ? s.withCwd(nextCwd) : s);
     }
 
-    void invalidateCachedSession(String sid) {
-        if (sid != null && !sid.isEmpty()) pageCache.invalidate(sid);
+    void invalidateCachedSession(String sid) { if (sid != null && !sid.isEmpty()) pageCache.invalidate(sid); }
+
+    void refreshMovedSession(String sid, Consumer<String> onCwdOnUi) {
+        if (destroyed || sid == null || sid.isEmpty()) return;
+        pageCache.invalidate(sid);
+        ChatState cur = store.getState();
+        if (!sid.equals(cur.sessionId())) return;
+        if (!cur.hasMoreNewer() && !cur.loadingInitial()) { fetchInitialPage(cur.viewGen(), sid, false, null, null, true); return; }
+        final long gen = cur.viewGen();
+        io.execute(() -> {
+            NativeChatClient.PageResult res = NativeChatClient.fetchSessionPage(appCtx, sid, null, 20);
+            if (destroyed || gen != viewGenCounter || !res.ok() || res.page() == null || res.page().cwd().isEmpty()) return;
+            final String nextCwd = res.page().cwd();
+            ui.post(() -> { if (!destroyed && gen == viewGenCounter) { updateSessionCwd(sid, nextCwd); if (onCwdOnUi != null) onCwdOnUi.accept(nextCwd); } });
+        });
     }
 
-    void adoptSessionFromSnapshot(String sid) {
-        if (sid == null || sid.isEmpty()) return;
-        streamHelper.adoptSessionIfBlank(viewGenCounter, sid);
-    }
+    void adoptSessionFromSnapshot(String sid) { if (sid != null && !sid.isEmpty()) streamHelper.adoptSessionIfBlank(viewGenCounter, sid); }
 
     void adoptSwitchedSessionFromSnapshot(String fromSid, String toSid) {
         if (toSid == null || toSid.isEmpty() || toSid.equals(fromSid)) return;
         final long gen = viewGenCounter;
-        ChatState next = store.dispatch(s -> s.viewGen() == gen && s.sessionId().equals(fromSid)
-            ? ChatFrameBatcher.adoptSwitchedSession(s, toSid) : s);
+        ChatState next = store.dispatch(s -> s.viewGen() == gen && s.sessionId().equals(fromSid) ? ChatFrameBatcher.adoptSwitchedSession(s, toSid) : s);
         if (next.viewGen() == gen && toSid.equals(next.sessionId())) {
             streamHelper.updateSseFocus(toSid);
+            boolean realSwitch = fromSid != null && !fromSid.isEmpty();
+            if (realSwitch) resetCachesOnSwitch(gen, fromSid, toSid);
             ui.post(() -> {
                 if (!destroyed && gen == viewGenCounter && globalListener != null) {
-                    globalListener.onSessionAdopted(toSid);
+                    if (realSwitch) globalListener.onSessionSwitched(fromSid, toSid);
+                    else globalListener.onSessionAdopted(toSid);
                 }
             });
         }
+    }
+
+    private void onExistingSessionSwitched(long gen, String fromSid, String toSid) {
+        resetCachesOnSwitch(gen, fromSid, toSid);
+        if (globalListener != null) globalListener.onSessionSwitched(fromSid, toSid);
+    }
+
+    private void resetCachesOnSwitch(long gen, String fromSid, String toSid) {
+        switchedMixedViewGen = gen; pageCache.invalidate(fromSid); pageCache.invalidate(toSid); aux.clear(); fetchSessionAuxAsync(gen, toSid);
     }
 
     void onHostResume() {
@@ -338,6 +365,7 @@ final class NativeChatController {
 
     private void saveCurrentToCache() {
         ChatState cur = store.getState();
+        if (cur.viewGen() == switchedMixedViewGen) return;
         if (cur.sessionId().isEmpty() || cur.loadingInitial() || cur.droppedFromBottom() > 0 || cur.hasMoreNewer() || cur.blocks().isEmpty()) return;
         List<BlockReducer.PageSlice> pages = cur.pages();
         if (pages.isEmpty()) return;

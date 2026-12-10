@@ -73,7 +73,8 @@ public final class StreamEventCodec {
             );
             case "sessions_changed" -> new NativeStreamEvent.SessionsChanged(
                 MiniJson.str(m, "op", ""),
-                BlockCodec.decodeStrList(MiniJson.asArr(m.get("ids")))
+                BlockCodec.decodeStrList(MiniJson.asArr(m.get("ids"))),
+                MiniJson.str(m, "cwd", "")
             );
             case "session_gone" -> new NativeStreamEvent.SessionGone(MiniJson.str(m, "id", ""));
             case "run_start", "run_end" -> {

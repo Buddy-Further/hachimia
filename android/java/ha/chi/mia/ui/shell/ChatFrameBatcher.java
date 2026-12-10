@@ -39,6 +39,7 @@ public final class ChatFrameBatcher {
     private final ArrayDeque<QueuedEvent> queue = new ArrayDeque<>();
     private final AtomicBoolean scheduled = new AtomicBoolean(false);
     private volatile long activeViewGen;
+    private volatile String lastSwitchedFromSid = "";
 
     public ChatFrameBatcher(Store<ChatState> store, Handler ui, BatchListener listener) {
         this(store, new DefaultFrameScheduler(Objects.requireNonNull(ui, "ui handler")), listener);
@@ -52,7 +53,14 @@ public final class ChatFrameBatcher {
 
     public void reset(long nextViewGen) {
         synchronized (queue) { activeViewGen = nextViewGen; queue.clear(); scheduled.set(false); }
+        lastSwitchedFromSid = "";
         scheduler.cancel();
+    }
+
+    public String consumeSwitchedFromSid() {
+        String from = lastSwitchedFromSid;
+        lastSwitchedFromSid = "";
+        return from;
     }
 
     public void enqueue(long viewGen, NativeStreamEvent event) {
@@ -89,10 +97,12 @@ public final class ChatFrameBatcher {
         final List<NativeStreamEvent> coalesced = coalesceBatch(batch);
 
         final String[] adoptedSid = { null };
+        final String[] switchedFromSid = { null };
         final boolean[] flags = new boolean[2]; // [0]=needsRefresh, [1]=needsAgents
         ChatState next = store.dispatch(s -> {
             if (s.viewGen() != gen) return s;
             adoptedSid[0] = null;
+            switchedFromSid[0] = null;
             flags[0] = false;
             flags[1] = false;
             ChatState cur = s;
@@ -126,8 +136,10 @@ public final class ChatFrameBatcher {
                         if (!cur.sessionId().isEmpty()) flags[0] = true;
                     } else if (ev instanceof NativeStreamEvent.SessionSwitched sw) {
                         if (matchesSwitchForState(cur, sw)) {
+                            String prevSid = cur.sessionId();
                             cur = adoptSwitchedSession(cur, sw.sessionId());
                             adoptedSid[0] = sw.sessionId();
+                            if (!prevSid.isEmpty() && !prevSid.equals(sw.sessionId())) switchedFromSid[0] = prevSid;
                         }
                     } else if (ev instanceof NativeStreamEvent.RunLifecycle rl) {
                         if (cur.sessionId().isEmpty() && !rl.sessionId().isEmpty()) {
@@ -191,6 +203,7 @@ public final class ChatFrameBatcher {
             }
             return cur;
         });
+        lastSwitchedFromSid = switchedFromSid[0] == null ? "" : switchedFromSid[0];
         if (listener != null && next.viewGen() == gen) {
             listener.onBatchApplied(gen, next, adoptedSid[0], flags[0], flags[1]);
         }

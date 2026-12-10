@@ -13,6 +13,7 @@ import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
+import ha.chi.mia.ui.model.NativeStreamEvent;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.net.NativeDrawerClient;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -341,5 +342,48 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
             @Override public void onProjectClick() { if (c() != null) c().onProjectClick(); }
             @Override public void onReceiveContentUris(List<Uri> uris) { if (c() != null) c().onReceiveContentUris(uris); }
         };
+    }
+
+    public static String parseMovedSessionIdFromApiPath(String apiPath) {
+        if (apiPath == null) return "";
+        int q = apiPath.indexOf('?');
+        String clean = q >= 0 ? apiPath.substring(0, q) : apiPath;
+        final String prefix = "/api/sessions/", suffix = "/move";
+        if (!clean.startsWith(prefix) || !clean.endsWith(suffix)) return "";
+        String raw = clean.substring(prefix.length(), clean.length() - suffix.length());
+        if (raw.isEmpty() || raw.indexOf('/') >= 0) return "";
+        try { return java.net.URLDecoder.decode(raw, java.nio.charset.StandardCharsets.UTF_8); }
+        catch (IllegalArgumentException bad) { return raw; }
+    }
+
+    static void handleSessionsMoved(
+        NativeWorkspaceController ctrl, NativeChatController chat,
+        NativeSessionMetaSync meta, NativeStreamEvent.SessionsChanged sc
+    ) {
+        if (sc == null || !"move".equals(sc.op())) return;
+        String cur = ctrl.currentSessionId();
+        for (String sid : sc.ids()) {
+            if (sid == null || sid.isEmpty()) continue;
+            if (sid.equals(cur)) {
+                if (!sc.cwd().isEmpty()) ctrl.onProjectMoved(sid, sc.cwd());
+                else { meta.clearActiveSessionCwdOverride(); chat.refreshMovedSession(sid, c -> ctrl.onProjectMoved(sid, c)); }
+            } else {
+                chat.invalidateCachedSession(sid);
+            }
+        }
+    }
+
+    static void handleSurfaceMovedApi(
+        NativeWorkspaceController ctrl, NativeChatController chat,
+        NativeSessionMetaSync meta, String apiPath
+    ) {
+        String sid = parseMovedSessionIdFromApiPath(apiPath);
+        if (sid.isEmpty()) return;
+        if (sid.equals(ctrl.currentSessionId())) {
+            meta.clearActiveSessionCwdOverride();
+            chat.refreshMovedSession(sid, c -> ctrl.onProjectMoved(sid, c));
+        } else {
+            chat.invalidateCachedSession(sid);
+        }
     }
 }
