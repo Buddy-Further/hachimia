@@ -22,6 +22,7 @@ import ha.chi.mia.ui.net.SurfaceGatewayClient;
 import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.shell.NativeChatView;
 import ha.chi.mia.ui.shell.NativeImageLoader;
+import ha.chi.mia.ui.shell.NativePathRouteHelper;
 import ha.chi.mia.ui.shell.NativeSessionMetaSync;
 import ha.chi.mia.ui.shell.NativeSettingsEntry;
 import ha.chi.mia.ui.shell.NativeSurfaceCoordinator;
@@ -44,6 +45,8 @@ import ha.chi.mia.ui.widgets.PermCardActionsHelper;
 import ha.chi.mia.ui.widgets.PermCardStateHelper;
 import ha.chi.mia.ui.widgets.ToolStepContentFormatter;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -55,6 +58,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Tier-2 胶水设置开关与安全守卫契约测试（依赖 android.jar + AppConfig 桩，零 View 实例构造）。
@@ -85,6 +90,7 @@ public final class NativeGlueContractsTest {
         testBatch02InterruptAndPermContracts();
         testBatch03ChatStreamTasksAndBookmarksContracts();
         testBatch05ProjectPathPreviewOfficeContracts();
+        testRedTeamBetaContracts();
 
         System.out.println("PASS NativeGlueContractsTest (" + passed + " assertions)");
     }
@@ -955,6 +961,252 @@ public final class NativeGlueContractsTest {
             "#26 second conversion success opens converted PDF");
         check(docState.toggleLayout() == DocumentToolPanel.LayoutAction.OPEN_WEB && !docState.isPdfMode(),
             "#26 toggling back to web layout opens web view");
+    }
+
+    private static void testRedTeamBetaContracts() throws IOException {
+        // RT-B01: All 15 OFFICE formats start in pdfMode=true with nativePdf=false -> CONVERT_PDF first & on retry
+        DocumentToolPanel.LayoutState officeState = new DocumentToolPanel.LayoutState(false, true);
+        check(officeState.isPdfMode() && officeState.open() == DocumentToolPanel.LayoutAction.CONVERT_PDF,
+            "RT-B01 OFFICE LayoutState(false, true) requests CONVERT_PDF before opening");
+        check(officeState.onConvertResult(false, "") == null && officeState.isRetryVisible()
+                && officeState.open() == DocumentToolPanel.LayoutAction.CONVERT_PDF,
+            "RT-B01 OFFICE failed conversion keeps retrying CONVERT_PDF");
+        check(officeState.onConvertResult(true, "/api/office/pdf?path=x&k=0123456789abcdef0123")
+                == DocumentToolPanel.LayoutAction.OPEN_PDF,
+            "RT-B01 OFFICE conversion success opens converted PDF");
+        officeState.onOpenFailed();
+        check(officeState.converted().isEmpty() && officeState.open() == DocumentToolPanel.LayoutAction.CONVERT_PDF,
+            "RT-B01 OFFICE open failure clears converted path and retries CONVERT_PDF");
+        DocumentToolPanel.LayoutState pdfState = new DocumentToolPanel.LayoutState(true, true);
+        check(pdfState.open() == DocumentToolPanel.LayoutAction.OPEN_PDF,
+            "RT-B01 native PDF opens directly");
+        pdfState.onOpenFailed();
+        check(pdfState.open() == DocumentToolPanel.LayoutAction.OPEN_PDF,
+            "RT-B01 native PDF stays OPEN_PDF on retry");
+
+        // RT-B02: deleteIfEmpty only deletes size==0; >32KB clears stale prefs; tryBegin guard; writeOnSuccess no pre-truncation
+        check(!SurfaceSaveAsHelper.deleteIfEmpty(null, null), "RT-B02 null resolver/uri never deletes");
+        AtomicInteger deleteCalls = new AtomicInteger();
+        check(!SurfaceSaveAsHelper.deleteIfEmptyCore(() -> 1024L, () -> { deleteCalls.incrementAndGet(); return true; })
+                && deleteCalls.get() == 0,
+            "RT-B02 non-empty file (size=1024) never deleted");
+        check(!SurfaceSaveAsHelper.deleteIfEmptyCore(() -> -1L, () -> { deleteCalls.incrementAndGet(); return true; })
+                && deleteCalls.get() == 0,
+            "RT-B02 unknown/null size (-1) never deleted");
+        check(!SurfaceSaveAsHelper.deleteIfEmptyCore(() -> { throw new LinkageError("stub"); },
+                () -> { deleteCalls.incrementAndGet(); return true; }) && deleteCalls.get() == 0,
+            "RT-B02 LinkageError/query failure safely returns false without deleting");
+        check(SurfaceSaveAsHelper.deleteIfEmptyCore(() -> 0L, () -> { deleteCalls.incrementAndGet(); return true; })
+                && deleteCalls.get() == 1,
+            "RT-B02 verified empty file (size==0) is deleted");
+
+        Map<String, Object> savePrefsMap = new LinkedHashMap<>();
+        android.content.SharedPreferences savePrefs = fakeSharedPrefs(savePrefsMap);
+        SurfaceSaveAsHelper.persistPendingToPrefs(savePrefs, "/workspace/secret.txt", "secret.txt", "text/plain");
+        check("/workspace/secret.txt".equals(savePrefsMap.get("pending_surf_save_src")),
+            "RT-B02 small save persists pending source");
+        SurfaceSaveAsHelper.persistPendingToPrefs(savePrefs, "data:image/png;base64," + "A".repeat(40_000), "card.png", "image/png");
+        check(!savePrefsMap.containsKey("pending_surf_save_src") && !savePrefsMap.containsKey("pending_surf_save_name"),
+            "RT-B02 >32KB data: URL immediately clears stale SharedPreferences");
+
+        check(PathSaveAsStore.canBeginPending("", false), "RT-B02 empty memPendingPath can begin");
+        check(!PathSaveAsStore.canBeginPending("/ws/first.txt", true), "RT-B02 active live owner blocks concurrent SaveAs");
+        check(PathSaveAsStore.canBeginPending("/ws/first.txt", false), "RT-B02 destroyed owner does not deadlock next SaveAs");
+
+        AtomicBoolean openedStream = new AtomicBoolean(false);
+        boolean failedGateway = false;
+        try {
+            NativePathRouteHelper.writeOnSuccess(500, new ByteArrayInputStream(new byte[0]), () -> {
+                openedStream.set(true);
+                return new ByteArrayOutputStream();
+            });
+        } catch (IOException expected) {
+            failedGateway = true;
+        }
+        check(failedGateway && !openedStream.get(),
+            "RT-B02 NativePathRouteHelper never opens/truncates destination stream when gateway fails");
+        ByteArrayOutputStream written = new ByteArrayOutputStream();
+        NativePathRouteHelper.writeOnSuccess(200, new ByteArrayInputStream("ok".getBytes(StandardCharsets.UTF_8)), () -> written);
+        check("ok".equals(written.toString(StandardCharsets.UTF_8)),
+            "RT-B02 NativePathRouteHelper writes stream on HTTP 200");
+
+        // RT-B03: NativeWorkspaceTools.closeThenCore state machine
+        List<String> trace = new ArrayList<>();
+        NativeWorkspaceTools.closeThenCore(false, false, false, cb -> trace.add("confirm"),
+            () -> trace.add("close"), () -> trace.add("after"));
+        check(trace.equals(List.of("after")), "RT-B03 clean/no-current runs afterClosed immediately");
+        trace.clear();
+        NativeWorkspaceTools.closeThenCore(false, true, false, cb -> trace.add("confirm"),
+            () -> trace.add("close"), () -> trace.add("after"));
+        check(trace.equals(List.of("close", "after")), "RT-B03 clean tool closes then runs afterClosed");
+        trace.clear();
+        List<Runnable> pendingConfirm = new ArrayList<>();
+        NativeWorkspaceTools.closeThenCore(false, true, true, cb -> { trace.add("confirm"); pendingConfirm.add(cb); },
+            () -> trace.add("close"), () -> trace.add("after"));
+        check(trace.equals(List.of("confirm")) && pendingConfirm.size() == 1,
+            "RT-B03 dirty viewer defers close and switch until confirm");
+        pendingConfirm.get(0).run();
+        check(trace.equals(List.of("confirm", "close", "after")),
+            "RT-B03 dirty viewer discard closes then switches");
+        trace.clear();
+        NativeWorkspaceTools.closeThenCore(true, true, false, cb -> trace.add("confirm"),
+            () -> trace.add("close"), () -> trace.add("after"));
+        check(trace.isEmpty(), "RT-B03 disposed tools never runs callbacks");
+
+        // RT-B04: LinkClassifier end-to-end preserves #, ?, trailing space, %3A12, existing :12 files & P1VisualFixes URL suffixes
+        NativeChatView.LinkAction specialLink = NativeChatView.classifyLinkTarget("/workspace/a #1?b .txt ");
+        check(specialLink.kind() == NativeChatView.LinkKind.LOCAL_FILE
+                && "/workspace/a #1?b .txt ".equals(specialLink.target()),
+            "RT-B04 LinkClassifier preserves #, ? and trailing space in raw local path");
+        NativeChatView.LinkAction hashLink = NativeChatView.classifyLinkTarget("/workspace/a#1.txt");
+        check(hashLink.kind() == NativeChatView.LinkKind.LOCAL_FILE && "/workspace/a#1.txt".equals(hashLink.target()),
+            "RT-B04 LinkClassifier preserves literal # in filename");
+        NativeChatView.LinkAction qLink = NativeChatView.classifyLinkTarget("/workspace/a?b.txt");
+        check(qLink.kind() == NativeChatView.LinkKind.LOCAL_FILE && "/workspace/a?b.txt".equals(qLink.target()),
+            "RT-B04 LinkClassifier preserves literal ? in filename");
+        NativeChatView.LinkAction pctColon = NativeChatView.classifyLinkTarget("file:///workspace/time%3A12");
+        check(pctColon.kind() == NativeChatView.LinkKind.LOCAL_FILE && "/workspace/time:12".equals(pctColon.target()),
+            "RT-B04 LinkClassifier preserves decoded %3A12 without line stripping");
+        NativeChatView.LinkAction pngParam = NativeChatView.classifyLinkTarget("/path/a.PNG?t=123#frag");
+        check(pngParam.kind() == NativeChatView.LinkKind.LOCAL_IMAGE && "/path/a.PNG".equals(pngParam.target()),
+            "RT-B04 LinkClassifier preserves P1VisualFixes image query/fragment stripping");
+        NativeChatView.LinkAction pySection = NativeChatView.classifyLinkTarget("/path/bili_upload.py?raw=1#section");
+        check(pySection.kind() == NativeChatView.LinkKind.LOCAL_FILE && "/path/bili_upload.py".equals(pySection.target()),
+            "RT-B04 LinkClassifier preserves P1VisualFixes script ?raw=1#section");
+        NativeChatView.LinkAction pyLine = NativeChatView.classifyLinkTarget("/path/bili_upload.py?raw=1#L10");
+        check(pyLine.kind() == NativeChatView.LinkKind.LOCAL_FILE && "/path/bili_upload.py:10".equals(pyLine.target()),
+            "RT-B04 LinkClassifier preserves P1VisualFixes script ?raw=1#L10");
+
+        Path tmpDir = Files.createTempDirectory("rt-b04-colon-");
+        try {
+            Path colonFile = Files.createFile(tmpDir.resolve("log:12"));
+            NativeChatView.LinkAction existingColon = NativeChatView.classifyLinkTarget(colonFile.toAbsolutePath().toString());
+            check(existingColon.kind() == NativeChatView.LinkKind.LOCAL_FILE
+                    && colonFile.toAbsolutePath().toString().equals(existingColon.target()),
+                "RT-B04 existing disk file ending with :12 is not stripped by LinkClassifier");
+        } finally {
+            try (var s = Files.list(tmpDir)) {
+                for (Path p : s.toList()) Files.deleteIfExists(p);
+            }
+            Files.deleteIfExists(tmpDir);
+        }
+
+        // RT-B05: resolveBootLanguagePref, SurfaceBridgeRouter theme_sync(lang) & Tr pre-init lock
+        check("fr".equals(SurfaceAssetLoader.resolveBootLanguagePref("fr", "auto")),
+            "RT-B05 resolveBootLanguagePref prioritizes explicit surfacePref fr over stale auto");
+        List<String> b05LangEvents = new ArrayList<>();
+        NativeWebSurfacePane.Host b05Host = (NativeWebSurfacePane.Host) Proxy.newProxyInstance(
+            NativeWebSurfacePane.Host.class.getClassLoader(),
+            new Class<?>[] { NativeWebSurfacePane.Host.class },
+            (proxy, method, args) -> {
+                if ("onLanguageChanged".equals(method.getName()) && args != null && args.length == 1) {
+                    b05LangEvents.add(String.valueOf(args[0]));
+                }
+                Class<?> rt = method.getReturnType();
+                return rt == boolean.class ? Boolean.FALSE : null;
+            }
+        );
+        SurfaceBridgeRouter b05Router = SurfaceBridgeRouter.createForTest("fr", () -> "fr", b05Host);
+        b05Router.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"auto\"}");
+        check(b05LangEvents.isEmpty(),
+            "RT-B05 savedPref=fr refuses late incomingPref=auto overwrite");
+
+        Locale prevLoc = Locale.getDefault();
+        try {
+            Tr.initUiPrefsForTest(null);
+            Locale.setDefault(Locale.JAPANESE);
+            String beforeInit = Tr.lang();
+            check("ja".equals(beforeInit), "RT-B05 Tr.lang() before init uses OS locale ja");
+            Map<String, Object> trBacking = new LinkedHashMap<>();
+            trBacking.put("lang", "fr");
+            Tr.initUiPrefsForTest(fakeSharedPrefs(trBacking));
+            check("fr".equals(Tr.lang()), "RT-B05 Tr.lang() after init reads persisted fr instead of locking empty pref");
+        } finally {
+            Tr.initUiPrefsForTest(null);
+            Locale.setDefault(prevLoc);
+        }
+
+        // RT-B06: NativeWebSurfacePane.dispatchThemeOrDefer defers when port==null and sends when port!=null
+        AtomicBoolean pendingThemeFlag = new AtomicBoolean(false);
+        AtomicInteger sentThemeCount = new AtomicInteger(0);
+        boolean sentNow = NativeWebSurfacePane.dispatchThemeOrDefer(
+            false, () -> pendingThemeFlag.set(true), sentThemeCount::incrementAndGet);
+        check(!sentNow && pendingThemeFlag.get() && sentThemeCount.get() == 0,
+            "RT-B06 applyTheme before port marks pendingTheme without dropping");
+        boolean sentReady = NativeWebSurfacePane.dispatchThemeOrDefer(
+            true, () -> pendingThemeFlag.set(true), sentThemeCount::incrementAndGet);
+        check(sentReady && sentThemeCount.get() == 1,
+            "RT-B06 applyTheme with active port dispatches theme immediately");
+
+        // RT-B08: viewer boot injects only target draft + attachViewerDraft + oversized draft eviction
+        Map<String, Object> draftMap = new LinkedHashMap<>();
+        for (int i = 1; i <= 16; i++) {
+            draftMap.put("cc.draft:/w/file" + i + ".txt", "{\"at\":" + i + ",\"text\":\"body-" + i + "\"}");
+        }
+        android.content.SharedPreferences draftSp = fakeSharedPrefs(draftMap);
+        Map<String, String> bootViewer = new LinkedHashMap<>();
+        SurfaceAssetLoader.injectTargetDraft(bootViewer, draftSp, "viewer", "/w/file7.txt");
+        check(bootViewer.size() == 1 && bootViewer.containsKey("cc.draft:/w/file7.txt"),
+            "RT-B08 viewer boot injects only target file7 draft, excluding other 15");
+        Map<String, String> bootPage = new LinkedHashMap<>();
+        SurfaceAssetLoader.injectTargetDraft(bootPage, draftSp, "page", "/w/file7.txt");
+        check(bootPage.isEmpty(), "RT-B08 page mode boot injects 0 drafts");
+
+        Map<String, Object> navViewerMsg = new LinkedHashMap<>();
+        SurfaceAssetLoader.attachViewerDraft(draftSp, navViewerMsg, true, "/w/file7.txt");
+        check("{\"at\":7,\"text\":\"body-7\"}".equals(navViewerMsg.get("draft")),
+            "RT-B08 attachViewerDraft populates draft for Mode.VIEWER");
+        Map<String, Object> navPageMsg = new LinkedHashMap<>();
+        SurfaceAssetLoader.attachViewerDraft(draftSp, navPageMsg, false, "/w/file7.txt");
+        check(!navPageMsg.containsKey("draft"),
+            "RT-B08 attachViewerDraft omits draft when isViewer=false");
+
+        String overJson = "{\"at\":2,\"text\":\"" + "\\\"".repeat(1024 * 1024) + "\"}";
+        Map<String, String> mergedEvict = SurfaceAssetLoader.mergeDraftUpdate(
+            Map.of("cc.draft:/w/big.json", "{\"at\":1,\"text\":\"old-v1\"}"),
+            "cc.draft:/w/big.json", overJson, 16);
+        check(!mergedEvict.containsKey("cc.draft:/w/big.json"),
+            "RT-B08 mergeDraftUpdate evicts stale v1 when new draft exceeds 1.5 MiB JSON cap");
+    }
+
+    private static android.content.SharedPreferences fakeSharedPrefs(Map<String, Object> backing) {
+        return (android.content.SharedPreferences) Proxy.newProxyInstance(
+            android.content.SharedPreferences.class.getClassLoader(),
+            new Class<?>[] { android.content.SharedPreferences.class },
+            (proxy, method, args) -> {
+                String name = method.getName();
+                if ("getString".equals(name)) {
+                    Object v = backing.get(args[0]);
+                    return v instanceof String s ? s : (String) args[1];
+                }
+                if ("getAll".equals(name)) return new LinkedHashMap<>(backing);
+                if ("contains".equals(name)) return backing.containsKey(args[0]);
+                if ("edit".equals(name)) return fakeEditor(backing);
+                Class<?> rt = method.getReturnType();
+                return rt == boolean.class ? Boolean.FALSE : null;
+            }
+        );
+    }
+
+    private static android.content.SharedPreferences.Editor fakeEditor(Map<String, Object> backing) {
+        Map<String, Object> staged = new LinkedHashMap<>(backing);
+        return (android.content.SharedPreferences.Editor) Proxy.newProxyInstance(
+            android.content.SharedPreferences.Editor.class.getClassLoader(),
+            new Class<?>[] { android.content.SharedPreferences.Editor.class },
+            (proxy, method, args) -> {
+                switch (method.getName()) {
+                    case "putString" -> {
+                        if (args[1] == null) staged.remove(args[0]);
+                        else staged.put((String) args[0], args[1]);
+                        return proxy;
+                    }
+                    case "remove" -> { staged.remove(args[0]); return proxy; }
+                    case "clear" -> { staged.clear(); return proxy; }
+                    case "commit", "apply" -> { backing.clear(); backing.putAll(staged); return Boolean.TRUE; }
+                    default -> { return proxy; }
+                }
+            }
+        );
     }
 
     private static String readRepoFile(String relPath) throws IOException {

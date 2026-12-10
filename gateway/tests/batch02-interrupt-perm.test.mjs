@@ -7,6 +7,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
+import vm from "node:vm";
 
 const tmpRoot = fs.mkdtempSync(path.join(CFG.workspace, "batch02-"));
 const providerFile = path.join(CFG.home, "ccapp-providers.json");
@@ -433,9 +434,79 @@ rl.on("line", (line) => {
     const msgEv = evs.find((e) => e.runId === "r-b02-ask14" && e.type === "text_delta");
     assert.ok(msgEv);
     outcomes.push(JSON.parse(msgEv.text));
-    assert.equal(outcomes[0]?.outcome?.optionId, "allow_once");
+    const outcomes0 = outcomes[0];
+    assert.equal(outcomes0?.outcome?.optionId, "allow_once");
   } finally {
     off();
     closeAllAcpClients();
   }
+});
+
+test("RT-A04：03-perm-status.js 对 answersUnsupported 的 ACP 提问卡仅渲染只读提示与问题文本，禁止输出交互 input", () => {
+  const src = fs.readFileSync(new URL("../web/app/03-perm-status.js", import.meta.url), "utf8");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+  const fakeEl = () => ({
+    classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+    dataset: {},
+    style: {},
+    addEventListener() {},
+    querySelector: () => fakeEl(),
+    querySelectorAll: () => [],
+    appendChild() {},
+    remove() {},
+  });
+  const ctx = {
+    $: () => fakeEl(),
+    permEl: fakeEl(),
+    t: (k, v) => String(k).replace(/\{(\w+)\}/g, (_, n) => (v && v[n] != null ? String(v[n]) : "")),
+    esc,
+    renderMd: (s) => esc(s),
+    uiI: () => "",
+    srv: { runs: [] },
+    state: { permissionMode: "default" },
+    PERMS: new Map(),
+    TOOL_CARDS: new Map(),
+    runViews: new Map(),
+    document: { createElement: () => fakeEl(), addEventListener() {}, getElementById: () => fakeEl() },
+    window: { addEventListener() {} },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    setInterval: () => 0,
+    clearInterval() {},
+    setTimeout: () => 0,
+    clearTimeout() {},
+    queueMicrotask,
+    console,
+  };
+  vm.createContext(ctx);
+  const mod = vm.runInContext(`(function(){ ${src}\n return { permPreview, permActions }; })()`, ctx);
+
+  const acpAsk = {
+    id: "acp-q-1",
+    tool: "ask_question",
+    answersUnsupported: true,
+    input: {
+      questions: [
+        { question: "Use <DB>?", multiSelect: false, options: [{ label: "Postgres", description: "Primary & SQL" }, "SQLite"] },
+        { question: "Flags?", multiSelect: true, options: [{ label: "Auth" }] },
+      ],
+    },
+  };
+  const acpPreview = mod.permPreview(acpAsk);
+  const acpActions = mod.permActions(acpAsk, "r-acp");
+  assert.ok(acpPreview.includes("当前 ACP 权限通道不支持回传提问答案"), "answersUnsupported 应展示降级提示");
+  assert.ok(acpPreview.includes("Use &lt;DB&gt;?") && acpPreview.includes("Postgres") && acpPreview.includes("Primary &amp; SQL"), "只读保留转义后的问题与选项文本");
+  assert.equal(/<input\b/i.test(acpPreview), false, "answersUnsupported 严禁渲染任何 <input>");
+  assert.equal(acpActions.includes("pa-answer"), false, "answersUnsupported 隐藏提交回答按钮");
+  assert.ok(acpActions.includes("pa-allow") && acpActions.includes("pa-more"), "answersUnsupported 仅保留允许/拒绝");
+
+  const claudeAsk = {
+    id: "cl-q-1",
+    tool: "AskUserQuestion",
+    input: acpAsk.input,
+  };
+  const claudePreview = mod.permPreview(claudeAsk);
+  const claudeActions = mod.permActions(claudeAsk, "r-cl");
+  assert.ok(/<input\s+type="radio"/.test(claudePreview) && /<input\s+type="checkbox"/.test(claudePreview), "非 ACP 提问仍保留单选与多选框");
+  assert.ok(claudePreview.includes("perm-other"), "非 ACP 提问仍保留自由输入框");
+  assert.ok(claudeActions.includes("pa-answer") && claudeActions.includes("提交回答"), "非 ACP 提问仍保留提交回答按钮");
 });

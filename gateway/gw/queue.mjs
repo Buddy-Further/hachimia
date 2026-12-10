@@ -105,7 +105,7 @@ export function permView(p) {
 }
 
 const runInfo = (r) => r && {
-  id: r.id, cid: r.cid, text: r.text.slice(0, 2000), sessionId: r.sessionId, cwd: r.cwd || "", follow: r.follow, startedAt: r.startedAt,
+  id: r.id, cid: r.cid, text: typeof r.text === "string" ? r.text.slice(0, 2000) : "", sessionId: r.sessionId, cwd: r.cwd || "", follow: r.follow, startedAt: r.startedAt,
   perms: r.perms ? [...r.perms.values()].map(permView) : [],
   // sealed：答完了、后台任务还在，但 stdin 已关——插话、停单个任务都送不进去，只能等它结束或整个停掉
   idle: !!r.idle, sealed: !!r.idle && !r.inputOpen && !r.ended, bg: r.bgTasks || 0, bgList: r.bgList || [], auto: r.auto || null, permMode: r.permMode || null,
@@ -140,6 +140,7 @@ export function setPermMode(mode, { persist = true } = {}) {
   // 同步更新 ACP 常驻池的 permMode（含 idleBurst 降权与 skip-perms 回收，P0-01）
   setAcpPoolPermMode(eff);
   publish({ type: "perm_mode", mode: eff });
+  publishState();
   return { mode: eff, saved };
 }
 // 恢复失败得让用户看见（FIND-041）：以前只写进 gateway.log，界面上既没有中断卡、也没有任何提示。
@@ -226,7 +227,7 @@ function writeRunMark(interrupted) {
       // text 以前截 4000 字、别的都不存：没建会话的「重发」长消息后半截悄悄没了，项目 / 模型 / 权限也回落全局（195-AA.5）。
       // 现在存到 64K（更长的标 textCut，界面要说），连同发送参数 req、定时任务身份 sched（AA.3）
       ...(interrupted ? { interrupted } : {}), ...(recoveryHandoffs.length ? { schedHandoffs: recoveryHandoffs } : {}),
-      runs: live.map((r) => ({ id: r.id, sessionId: r.sessionId, ...(r.cwd ? { cwd: r.cwd } : {}), text: r.text.slice(0, TEXT_KEEP), ...(r.text.length > TEXT_KEEP ? { textCut: true } : {}),
+      runs: live.map((r) => ({ id: r.id, sessionId: r.sessionId, ...(r.cwd ? { cwd: r.cwd } : {}), text: typeof r.text === "string" ? r.text.slice(0, TEXT_KEEP) : "", ...(typeof r.text === "string" && r.text.length > TEXT_KEEP ? { textCut: true } : {}),
         startedAt: r.startedAt, ...(r.req && Object.keys(r.req).length ? { req: r.req } : {}), ...(r.sched ? { sched: r.sched } : {}),
         // 有副作用、还没等到结果的工具（FIND-039/049）：恢复后由「继续」卡提示，界面才知道哪些操作不能当没发生
         ...(r.sideTools?.size ? { sideTools: [...r.sideTools.values()].slice(-20) } : {}),

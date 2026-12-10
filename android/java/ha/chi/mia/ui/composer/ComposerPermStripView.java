@@ -22,8 +22,12 @@ import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 权限快捷条（permBar）与中断恢复卡（intrCard）视图控制器，并向同包状态条提供统一样式辅助。
@@ -38,6 +42,13 @@ public final class ComposerPermStripView {
 
     private List<LiveStatusModels.PendingPermInfo> lastPerms = List.of();
     private LiveStatusModels.InterruptedRun lastIntr;
+    private final Set<String> triggeredContinueIds = Collections.newSetFromMap(
+        new LinkedHashMap<String, Boolean>(16, 0.75f, false) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                return size() > 64;
+            }
+        });
 
     ComposerPermStripView(Context ctx, NativeTheme theme, ComposerCallbacks callbacks) {
         this.ctx = ctx;
@@ -192,6 +203,10 @@ public final class ComposerPermStripView {
         return shouldContinueInterrupted(run) ? NativeTheme.t("继续") : NativeTheme.t("重发");
     }
 
+    static boolean tryClaimContinueClick(Set<String> claimedIds, String runId) {
+        return claimedIds != null && runId != null && !runId.isEmpty() && claimedIds.add(runId);
+    }
+
     private void rebuildIntrCard() {
         intrCard.removeAllViews();
         if (lastIntr == null) {
@@ -233,8 +248,15 @@ public final class ComposerPermStripView {
         LiveStatusModels.InterruptedRun snap = lastIntr;
         boolean cont = shouldContinueInterrupted(snap);
         View goBtn = makePermActionBtn(ctx, theme, interruptedActionLabel(snap), true);
+        if (triggeredContinueIds.contains(snap.id())) {
+            goBtn.setEnabled(false);
+            goBtn.setAlpha(0.6f);
+        }
         goBtn.setOnClickListener(v -> {
             if (callbacks == null) return;
+            if (!v.isEnabled() || !tryClaimContinueClick(triggeredContinueIds, snap.id())) return;
+            v.setEnabled(false);
+            v.setAlpha(0.6f);
             if (cont) callbacks.onInterruptedContinue(snap);
             else callbacks.onInterruptedResend(snap);
         });

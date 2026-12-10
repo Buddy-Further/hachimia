@@ -16,30 +16,41 @@ public record PathTarget(String path, int line, Kind kind) {
         kind = kind == null ? Kind.TEXT_OR_CODE : kind;
     }
 
-    public static PathTarget parse(String rawPath) {
-        return parse(rawPath, 0);
-    }
+    public static PathTarget parse(String rawPath) { return parse(rawPath, 0); }
+    public static PathTarget parseClassifiedLocal(String classifiedTarget) { return parseClassifiedLocal(classifiedTarget, 0); }
 
-    public static PathTarget parseClassifiedLocal(String classifiedTarget) {
-        return parseClassifiedLocal(classifiedTarget, 0);
+    public static PathTarget ofExactPath(String exactPath, int line) {
+        if (exactPath == null || !exactPath.startsWith("/") || exactPath.indexOf('\0') >= 0) return null;
+        return new PathTarget(exactPath, Math.max(0, line), classify(exactPath));
     }
 
     /** 解析已由 LinkClassifier 解码/归类的本地路径（不再截断 ?/#，不再二次 percent-decode）。 */
     public static PathTarget parseClassifiedLocal(String classifiedTarget, int explicitLine) {
-        if (classifiedTarget == null || !classifiedTarget.startsWith("/") || classifiedTarget.indexOf('\0') >= 0) {
-            return null;
+        if (classifiedTarget == null || !classifiedTarget.startsWith("/") || classifiedTarget.indexOf('\0') >= 0) return null;
+        return buildWithColonLine(classifiedTarget, explicitLine, 0);
+    }
+
+    /** 解析裸本地 / 路径：不 trim 尾空格，保留文件名内含 #/?（仅剥离明确的 URL 尾参数/锚点）。 */
+    public static PathTarget parseBareLocal(String rawPath) {
+        if (rawPath == null || rawPath.isEmpty()) return null;
+        if (!rawPath.startsWith("/")) return parse(rawPath, 0);
+        if (rawPath.indexOf('\0') >= 0) return null;
+        String s = rawPath;
+        int fragLine = 0;
+        if (isBareUrlSuffix(s)) {
+            fragLine = extractHashLine(s);
+            s = stripQueryAndFragment(s);
         }
-        String s = classifiedTarget;
+        return buildWithColonLine(s, 0, fragLine);
+    }
+
+    private static PathTarget buildWithColonLine(String s, int explicitLine, int fragLine) {
         int colonLine = 0;
         if (!s.endsWith("/")) {
-            int lastSlash = s.lastIndexOf('/');
-            int[] cut = stripTrailingLineCol(s, lastSlash);
-            if (cut != null) {
-                s = s.substring(0, cut[0]);
-                colonLine = cut[1];
-            }
+            int[] cut = stripTrailingLineCol(s, s.lastIndexOf('/'));
+            if (cut != null) { s = s.substring(0, cut[0]); colonLine = cut[1]; }
         }
-        int line = explicitLine > 0 ? explicitLine : colonLine;
+        int line = explicitLine > 0 ? explicitLine : (colonLine > 0 ? colonLine : fragLine);
         return new PathTarget(s, Math.max(0, line), classify(s));
     }
 
@@ -52,46 +63,56 @@ public record PathTarget(String path, int line, Kind kind) {
         if (startsWithIgnoreCase(s, "file://")) {
             wasFileUrl = true;
             String rest = s.substring(7);
-            if (rest.startsWith("/")) {
-                s = rest;
-            } else if (startsWithIgnoreCase(rest, "localhost/")) {
-                s = rest.substring(9);
-            } else {
-                return null;
-            }
+            if (rest.startsWith("/")) s = rest;
+            else if (startsWithIgnoreCase(rest, "localhost/")) s = rest.substring(9);
+            else return null;
         } else if (!s.startsWith("/")) {
             return null;
         }
 
         int fragLine = extractHashLine(s);
         s = stripQueryAndFragment(s);
-        if (wasFileUrl) {
-            s = decodePercentUtf8(s);
-        }
-        if (!s.startsWith("/") || s.indexOf('\0') >= 0) return null;
-
         int colonLine = 0;
         if (!s.endsWith("/")) {
-            int lastSlash = s.lastIndexOf('/');
-            int[] cut = stripTrailingLineCol(s, lastSlash);
-            if (cut != null) {
-                s = s.substring(0, cut[0]);
-                colonLine = cut[1];
-            }
+            int[] cut = stripTrailingLineCol(s, s.lastIndexOf('/'));
+            if (cut != null) { s = s.substring(0, cut[0]); colonLine = cut[1]; }
         }
+        if (wasFileUrl) s = decodePercentUtf8(s);
+        if (!s.startsWith("/") || s.indexOf('\0') >= 0) return null;
 
         int line = explicitLine > 0 ? explicitLine : (colonLine > 0 ? colonLine : fragLine);
-        Kind kind = classify(s);
-        return new PathTarget(s, Math.max(0, line), kind);
+        return new PathTarget(s, Math.max(0, line), classify(s));
+    }
+
+    private static boolean isBareUrlSuffix(String s) {
+        int cut = -1;
+        for (int i = 0, n = s.length(); i < n; i++) {
+            char c = s.charAt(i);
+            if (Character.isWhitespace(c)) return false;
+            if (cut < 0 && (c == '?' || c == '#')) cut = i;
+        }
+        if (cut <= 0 || s.indexOf('/', cut) >= 0) return false;
+        int dotEnd = s.lastIndexOf('.', s.length() - 1);
+        if (dotEnd >= cut && dotEnd < s.length() - 1 && isAlnumRange(s, dotEnd + 1, s.length())) return false;
+        if (s.charAt(cut - 1) == '/') return true;
+        int lastSlash = s.lastIndexOf('/', cut - 1);
+        int dot = s.lastIndexOf('.', cut - 1);
+        return dot > lastSlash + 1 && cut - dot - 1 <= 10 && isAlnumRange(s, dot + 1, cut);
+    }
+
+    private static boolean isAlnumRange(String s, int start, int end) {
+        for (int i = start; i < end; i++) {
+            char c = s.charAt(i);
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return false;
+        }
+        return true;
     }
 
     public boolean isImage() { return kind == Kind.IMAGE; }
 
     public String mimeHint() { return guessMime(path); }
 
-    public static boolean isApkPath(String path) {
-        return path != null && path.toLowerCase(Locale.ROOT).endsWith(".apk");
-    }
+    public static boolean isApkPath(String path) { return path != null && path.toLowerCase(Locale.ROOT).endsWith(".apk"); }
 
     public static boolean isImagePath(String path) {
         String ext = extOf(path);
@@ -225,26 +246,17 @@ public record PathTarget(String path, int line, Kind kind) {
     }
 
     private static int parsePositiveInt(String digits) {
-        try {
-            long v = Long.parseLong(digits);
-            return v <= 0 ? 0 : (int) Math.min(Integer.MAX_VALUE, v);
-        } catch (NumberFormatException e) {
-            return 0;
-        }
+        try { long v = Long.parseLong(digits); return v <= 0 ? 0 : (int) Math.min(Integer.MAX_VALUE, v); }
+        catch (NumberFormatException e) { return 0; }
     }
 
     private static boolean startsWithIgnoreCase(String s, String prefix) {
-        return s.length() >= prefix.length()
-            && s.regionMatches(true, 0, prefix, 0, prefix.length());
+        return s.length() >= prefix.length() && s.regionMatches(true, 0, prefix, 0, prefix.length());
     }
 
     private static String stripQueryAndFragment(String s) {
-        int q = s.indexOf('?');
-        int h = s.indexOf('#');
-        int cut = -1;
-        if (q >= 0 && h >= 0) cut = Math.min(q, h);
-        else if (q >= 0) cut = q;
-        else if (h >= 0) cut = h;
+        int q = s.indexOf('?'), h = s.indexOf('#');
+        int cut = (q >= 0 && h >= 0) ? Math.min(q, h) : Math.max(q, h);
         return cut >= 0 ? s.substring(0, cut) : s;
     }
 

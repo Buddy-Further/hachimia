@@ -1,5 +1,6 @@
 package ha.chi.mia.ui.composer;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -9,12 +10,14 @@ import java.util.Map;
  */
 public final class ComposerUploadTracker {
     private static final String PREFIX_EP = "ep:";
+    private static final String PREFIX_AW = "aw:";
     private static final String PREFIX_SID = "sid:";
     private static final int MAX_ALIASES = 64;
 
     public record OwnerResolution(String storageSessionId, String uploadKey, boolean matchesCurrent) {}
 
     private long draftEpoch = 1L;
+    private long awaySeq = 0L;
     private String currentSessionId = "";
     private final Map<Long, String> adoptedEpochToSid = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
@@ -22,7 +25,13 @@ public final class ComposerUploadTracker {
             return size() > MAX_ALIASES;
         }
     };
-    private final Map<String, Integer> uploadingByKey = new HashMap<>();
+    private final Map<Long, String> awayTokenToSid = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Long, String> eldest) {
+            return size() > MAX_ALIASES;
+        }
+    };
+    private final Map<String, Integer> uploadingByToken = new HashMap<>();
 
     public String currentSessionId() { return currentSessionId; }
 
@@ -39,7 +48,9 @@ public final class ComposerUploadTracker {
                 adoptedEpochToSid.putIfAbsent(draftEpoch, currentSessionId);
                 return PREFIX_EP + draftEpoch;
             }
-            return PREFIX_SID + sessionId;
+            long id = ++awaySeq;
+            awayTokenToSid.put(id, sessionId);
+            return PREFIX_AW + id;
         }
         return currentSessionId.isEmpty() ? PREFIX_EP + draftEpoch : "";
     }
@@ -55,28 +66,29 @@ public final class ComposerUploadTracker {
 
     public boolean adoptNewSessionId(String realSessionId) {
         if (realSessionId == null || realSessionId.isEmpty() || !currentSessionId.isEmpty()) return false;
-        String oldKey = PREFIX_EP + draftEpoch;
         adoptedEpochToSid.put(draftEpoch, realSessionId);
-        Integer blankUploads = uploadingByKey.remove(oldKey);
-        String newKey = PREFIX_SID + realSessionId;
-        if (blankUploads != null && blankUploads > 0) {
-            uploadingByKey.put(newKey, countForKey(newKey) + blankUploads);
-        }
         currentSessionId = realSessionId;
         return true;
     }
 
-    /** #17：ACP 在已有会话上回落换号（A -> B）时原地迁移上传计数，并重写当前访问代次的归属映射到 B（隔离手动切回 A 的新上传）。 */
+    /** #17：ACP 在已有会话上回落换号（A -> B）时按在途令牌原地重定向映射，不跨桶盲目合并静态 sid: 计数。 */
     public boolean adoptSwitchedSession(String fromSid, String toSid) {
         if (toSid == null || toSid.isEmpty()) return false;
         if (currentSessionId.isEmpty()) return adoptNewSessionId(toSid);
         if (fromSid != null && !fromSid.isEmpty() && !fromSid.equals(currentSessionId)) return false;
         if (toSid.equals(currentSessionId)) return false;
+        String oldSid = currentSessionId;
         adoptedEpochToSid.put(draftEpoch, toSid);
-        String oldKey = PREFIX_SID + currentSessionId;
-        String newKey = PREFIX_SID + toSid;
-        Integer n = uploadingByKey.remove(oldKey);
-        if (n != null && n > 0) uploadingByKey.put(newKey, countForKey(newKey) + n);
+        for (Map.Entry<Long, String> e : new ArrayList<>(adoptedEpochToSid.entrySet())) {
+            if (oldSid.equals(e.getValue()) && countForKey(PREFIX_EP + e.getKey()) > 0) {
+                adoptedEpochToSid.put(e.getKey(), toSid);
+            }
+        }
+        for (Map.Entry<Long, String> e : new ArrayList<>(awayTokenToSid.entrySet())) {
+            if (oldSid.equals(e.getValue()) && countForKey(PREFIX_AW + e.getKey()) > 0) {
+                awayTokenToSid.put(e.getKey(), toSid);
+            }
+        }
         currentSessionId = toSid;
         return true;
     }
@@ -85,11 +97,23 @@ public final class ComposerUploadTracker {
         if (ownerOrToken != null && ownerOrToken.startsWith(PREFIX_EP)) {
             long ep = parseEpoch(ownerOrToken.substring(PREFIX_EP.length()));
             if (ep > 0L) {
+                String tokenKey = PREFIX_EP + ep;
                 String adopted = adoptedEpochToSid.get(ep);
                 if (adopted != null && !adopted.isEmpty()) {
-                    return new OwnerResolution(adopted, PREFIX_SID + adopted, adopted.equals(currentSessionId));
+                    return new OwnerResolution(adopted, tokenKey, adopted.equals(currentSessionId));
                 }
-                return new OwnerResolution("", PREFIX_EP + ep, currentSessionId.isEmpty() && draftEpoch == ep);
+                return new OwnerResolution("", tokenKey, currentSessionId.isEmpty() && draftEpoch == ep);
+            }
+        }
+        if (ownerOrToken != null && ownerOrToken.startsWith(PREFIX_AW)) {
+            long awId = parseEpoch(ownerOrToken.substring(PREFIX_AW.length()));
+            if (awId > 0L) {
+                String tokenKey = PREFIX_AW + awId;
+                String sid = awayTokenToSid.get(awId);
+                if (sid != null && !sid.isEmpty()) {
+                    return new OwnerResolution(sid, tokenKey, sid.equals(currentSessionId));
+                }
+                return new OwnerResolution("", tokenKey, false);
             }
         }
         if (ownerOrToken != null && ownerOrToken.startsWith(PREFIX_SID)) {
@@ -108,16 +132,24 @@ public final class ComposerUploadTracker {
     }
 
     public int uploadingCountForCurrent() {
-        String key = currentSessionId.isEmpty() ? (PREFIX_EP + draftEpoch) : (PREFIX_SID + currentSessionId);
-        return countForKey(key);
+        int total = 0;
+        for (Map.Entry<String, Integer> e : uploadingByToken.entrySet()) {
+            Integer n = e.getValue();
+            if (n != null && n > 0 && resolve(e.getKey()).matchesCurrent()) {
+                total += n;
+            }
+        }
+        return total;
     }
 
     public int setUploadingCount(String ownerOrToken, int count) {
         OwnerResolution r = resolve(ownerOrToken);
         int next = Math.max(0, count);
-        if (next == 0) uploadingByKey.remove(r.uploadKey());
-        else uploadingByKey.put(r.uploadKey(), next);
-        return r.matchesCurrent() ? next : -1;
+        if (!r.uploadKey().isEmpty()) {
+            if (next == 0) uploadingByToken.remove(r.uploadKey());
+            else uploadingByToken.put(r.uploadKey(), next);
+        }
+        return r.matchesCurrent() ? uploadingCountForCurrent() : -1;
     }
 
     public int adjustUploadingCount(String ownerOrToken, int delta) {
@@ -126,7 +158,7 @@ public final class ComposerUploadTracker {
     }
 
     private int countForKey(String key) {
-        Integer n = uploadingByKey.get(key);
+        Integer n = uploadingByToken.get(key);
         return n == null ? 0 : Math.max(0, n);
     }
 

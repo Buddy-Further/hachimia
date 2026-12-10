@@ -78,7 +78,10 @@ public final class SurfaceAssetLoader {
             out.remove(key);
             return out;
         }
-        if (!SurfaceRoutePolicy.isAllowedSurfacePref(key, value)) return out;
+        if (!SurfaceRoutePolicy.isAllowedSurfacePref(key, value)) {
+            out.remove(key);
+            return out;
+        }
         out.put(key, value);
         int cap = Math.max(1, maxEntries);
         while (out.size() > cap) {
@@ -160,7 +163,7 @@ public final class SurfaceAssetLoader {
         int insetR,
         int insetB
     ) {
-        Map<String, String> prefs = collectInitialLocalStorage(ctx, theme, mode);
+        Map<String, String> prefs = collectInitialLocalStorage(ctx, theme, mode, page);
         Map<String, Object> boot = new LinkedHashMap<>();
         boot.put("mode", mode);
         boot.put("page", page == null ? "" : page);
@@ -248,12 +251,38 @@ public final class SurfaceAssetLoader {
     }
 
     public static String resolveBootLanguagePref(String surfacePref, String uiLang) {
-        if ("auto".equals(surfacePref) || "auto".equals(uiLang)) return "auto";
         if (surfacePref != null && !surfacePref.isEmpty()) return surfacePref;
         return uiLang == null ? "" : uiLang;
     }
 
-    private static Map<String, String> collectInitialLocalStorage(Context ctx, NativeTheme theme, String mode) {
+    public static void injectTargetDraft(Map<String, String> out, SharedPreferences dp, String mode, String targetPage) {
+        if (out == null || dp == null || !"viewer".equals(mode) || targetPage == null || targetPage.isEmpty()) return;
+        String key = SurfaceRoutePolicy.DRAFT_KEY_PREFIX + targetPage;
+        if (!SurfaceRoutePolicy.isSurfaceDraftKey(key)) return;
+        String val = dp.getString(key, null);
+        if (val != null && SurfaceRoutePolicy.isAllowedSurfacePref(key, val)) {
+            out.put(key, val);
+        }
+    }
+
+    public static void attachViewerDraft(Context ctx, Map<String, Object> msg, boolean isViewer, String page) {
+        if (ctx == null || !isViewer) return;
+        attachViewerDraft(surfaceDraftPrefs(ctx), msg, true, page);
+    }
+
+    public static void attachViewerDraft(SharedPreferences dp, Map<String, Object> msg, boolean isViewer, String page) {
+        if (dp == null || msg == null || !isViewer || page == null || page.isEmpty()) return;
+        String key = SurfaceRoutePolicy.DRAFT_KEY_PREFIX + page;
+        if (!SurfaceRoutePolicy.isSurfaceDraftKey(key)) return;
+        String val = dp.getString(key, null);
+        if (val != null && SurfaceRoutePolicy.isAllowedSurfacePref(key, val)) {
+            msg.put("draft", val);
+        }
+    }
+
+    private static Map<String, String> collectInitialLocalStorage(
+        Context ctx, NativeTheme theme, String mode, String targetPage
+    ) {
         Map<String, String> out = new LinkedHashMap<>();
         SharedPreferences sp = surfacePrefs(ctx);
         for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
@@ -264,13 +293,7 @@ public final class SurfaceAssetLoader {
             }
         }
         if ("viewer".equals(mode)) {
-            SharedPreferences dp = surfaceDraftPrefs(ctx);
-            for (Map.Entry<String, ?> e : dp.getAll().entrySet()) {
-                if (SurfaceRoutePolicy.isSurfaceDraftKey(e.getKey()) && e.getValue() instanceof String s
-                    && SurfaceRoutePolicy.isAllowedSurfacePref(e.getKey(), s)) {
-                    out.put(e.getKey(), s);
-                }
-            }
+            injectTargetDraft(out, surfaceDraftPrefs(ctx), mode, targetPage);
         }
         ThemePrefs tp = ThemePrefs.read(ctx);
         out.put("ccapp.theme", encodeThemePref(tp));

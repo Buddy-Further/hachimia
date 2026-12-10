@@ -177,13 +177,16 @@ public final class NativeWorkspaceTools {
 
     private boolean openClassifiedLocal(String classifiedTarget) {
         if (disposed || classifiedTarget == null || classifiedTarget.isEmpty()) return false;
-        return openResolvedTarget(PathTarget.parseClassifiedLocal(classifiedTarget, 0));
+        PathTarget target = (classifiedTarget.startsWith("/") && new File(classifiedTarget).exists())
+            ? PathTarget.ofExactPath(classifiedTarget, 0)
+            : PathTarget.parseClassifiedLocal(classifiedTarget, 0);
+        return openResolvedTarget(target);
     }
 
     boolean openPath(String rawPath, int explicitLine) {
         if (disposed || rawPath == null || rawPath.isEmpty()) return false;
         PathTarget target = (rawPath.startsWith("/") && new File(rawPath).exists())
-            ? PathTarget.parseClassifiedLocal(rawPath, explicitLine)
+            ? PathTarget.ofExactPath(rawPath, explicitLine)
             : preserveProgrammaticPath(rawPath, PathTarget.parse(rawPath, explicitLine));
         return openResolvedTarget(target);
     }
@@ -223,8 +226,7 @@ public final class NativeWorkspaceTools {
                     if (disposed) return;
                     if (st.dir()) openDirectory(st.path());
                     else {
-                        PathTarget resolved = preserveProgrammaticPath(
-                            st.path(), PathTarget.parse(st.path(), target.line()));
+                        PathTarget resolved = PathTarget.ofExactPath(st.path(), target.line());
                         routeFileTarget(resolved != null ? resolved : target, st.size(), st.readonly());
                     }
                 });
@@ -364,18 +366,12 @@ public final class NativeWorkspaceTools {
         if (disposed) return;
         var options = new ArrayList<String>();
         var actions = new ArrayList<Runnable>();
-        option(options, actions, "浏览器", this::browser);
-        option(options, actions, "PDF 工具箱", () -> openPdfTools(""));
-        option(options, actions, "Git", () -> admin(ToolAdminPanel.Section.GIT));
-        option(options, actions, "项目", () -> admin(ToolAdminPanel.Section.PROJECTS));
-        option(options, actions, "定时任务", () -> admin(ToolAdminPanel.Section.SCHEDULE));
-        option(options, actions, "扩展", () -> admin(ToolAdminPanel.Section.EXTENSIONS));
-        option(options, actions, "用量统计", () -> admin(ToolAdminPanel.Section.USAGE));
-        option(options, actions, "登录与密钥", () -> admin(ToolAdminPanel.Section.ACCOUNTS));
-        option(options, actions, "压缩包", () -> admin(ToolAdminPanel.Section.ARCHIVES));
-        option(options, actions, "帮助", () -> reference(false));
-        option(options, actions, "更新日志", () -> reference(true));
-        option(options, actions, "帮助与诊断", () -> admin(ToolAdminPanel.Section.HELP));
+        option(options, actions, "浏览器", this::browser); option(options, actions, "PDF 工具箱", () -> openPdfTools(""));
+        option(options, actions, "Git", () -> admin(ToolAdminPanel.Section.GIT)); option(options, actions, "项目", () -> admin(ToolAdminPanel.Section.PROJECTS));
+        option(options, actions, "定时任务", () -> admin(ToolAdminPanel.Section.SCHEDULE)); option(options, actions, "扩展", () -> admin(ToolAdminPanel.Section.EXTENSIONS));
+        option(options, actions, "用量统计", () -> admin(ToolAdminPanel.Section.USAGE)); option(options, actions, "登录与密钥", () -> admin(ToolAdminPanel.Section.ACCOUNTS));
+        option(options, actions, "压缩包", () -> admin(ToolAdminPanel.Section.ARCHIVES)); option(options, actions, "帮助", () -> reference(false));
+        option(options, actions, "更新日志", () -> reference(true)); option(options, actions, "帮助与诊断", () -> admin(ToolAdminPanel.Section.HELP));
         ThemeDialogHelper.showZeroAnim(new android.app.AlertDialog.Builder(act).setTitle(NativeTheme.t("工具"))
             .setItems(options.toArray(new String[0]), (dialog, which) -> actions.get(which).run()).create());
     }
@@ -407,6 +403,23 @@ public final class NativeWorkspaceTools {
         if (current == null) return false;
         if (!current.back()) close();
         return true;
+    }
+
+    public static void closeThenCore(boolean disposed, boolean hasCurrent, boolean needsConfirm,
+                                     Consumer<Runnable> confirmDiscard, Runnable closeImmediate, Runnable afterClosed) {
+        if (disposed) return;
+        if (!hasCurrent) { afterClosed.run(); return; }
+        if (needsConfirm) { confirmDiscard.accept(() -> { closeImmediate.run(); afterClosed.run(); }); return; }
+        closeImmediate.run();
+        afterClosed.run();
+    }
+
+    void closeThen(Runnable afterClosed) {
+        Runnable next = afterClosed == null ? () -> {} : afterClosed;
+        boolean needsConfirm = current instanceof SurfaceViewerToolPanel vp && requiresDirtyConfirm(true, true, vp.isDirty());
+        closeThenCore(disposed, current != null, needsConfirm,
+            cb -> ((SurfaceViewerToolPanel) current).confirmDiscard(() -> { if (!disposed) cb.run(); }),
+            this::closeImmediate, next);
     }
 
     boolean close() {

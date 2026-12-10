@@ -51,9 +51,51 @@ public record BrowserVirtualPage(URI source, URI preview) {
 
     private URI resolve(String value) {
         if (value == null || value.length() > 4096 || value.indexOf('\\') >= 0) return null;
-        String trimmed = value.trim();
-        String encoded = trimmed.indexOf(' ') >= 0 ? trimmed.replace(" ", "%20") : trimmed;
+        String encoded = encodeUriUnsafe(value.trim());
         try { return ToolBrowserPolicy.webUrl(source.resolve(encoded).toASCIIString()); }
         catch (IllegalArgumentException invalid) { return null; }
+    }
+
+    private String encodeUriUnsafe(String s) {
+        boolean relPreview = preview != null && !startsAnyIgnoreCase(s, "http://", "https://", "//", "#", "data:");
+        StringBuilder sb = null;
+        for (int i = 0, n = s.length(); i < n; ) {
+            char c = s.charAt(i);
+            if (c == '%' && i + 2 < n && isHex(s.charAt(i + 1)) && isHex(s.charAt(i + 2))) {
+                if (sb != null) sb.append(s, i, i + 3);
+                i += 3;
+                continue;
+            }
+            boolean encodeHash = c == '#' && relPreview && (s.indexOf('/', i + 1) >= 0 || s.indexOf('.', i + 1) >= 0);
+            if (encodeHash || isRfc3986Unsafe(c)) {
+                if (sb == null) { sb = new StringBuilder(n + 16); sb.append(s, 0, i); }
+                appendPct(sb, c);
+            } else if (sb != null) {
+                sb.append(c);
+            }
+            i++;
+        }
+        return sb == null ? s : sb.toString();
+    }
+
+    private static boolean startsAnyIgnoreCase(String s, String... prefixes) {
+        for (String p : prefixes) {
+            if (s.length() >= p.length() && s.regionMatches(true, 0, p, 0, p.length())) return true;
+        }
+        return false;
+    }
+
+    private static boolean isHex(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+
+    private static boolean isRfc3986Unsafe(char c) {
+        return c <= 0x20 || c == 0x7F || c == '[' || c == ']' || c == '{' || c == '}'
+            || c == '^' || c == '|' || c == '`' || c == '<' || c == '>' || c == '"' || c == '%';
+    }
+
+    private static void appendPct(StringBuilder sb, char c) {
+        final String hex = "0123456789ABCDEF";
+        sb.append('%').append(hex.charAt((c >>> 4) & 0xF)).append(hex.charAt(c & 0xF));
     }
 }

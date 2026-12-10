@@ -304,6 +304,60 @@ public final class P2NativeChatAndDrawerTest {
         assertTrue(askUnsupported != null && askUnsupported.isAsk() && askUnsupported.answersUnsupported()
             && !askUnsupported.isQuickAllowable() && !askUnsupported.isSimpleBatchAllowable(),
             "#14 answersUnsupported decoded on PendingPermInfo without enabling quick/batch allow");
+
+        // RT-A03: PermModeScopeTracker 同步裂口回归（Case 3a/3b/3c/3d）
+        PermModeScopeTracker rt3 = new PermModeScopeTracker();
+        LiveStatusModels.ActiveRunInfo staleRunA = new LiveStatusModels.ActiveRunInfo(
+            "runA", "c1", "A", "hello", "", "", 1000L, false, false, "default", List.of(), List.of());
+        rt3.onSnapshotState("default");
+        rt3.syncFromRuns(List.of(staleRunA));
+        assertTrue(rt3.onPermModeEvent(new NativeStreamEvent.PermModeChanged("plan", "A", "runA"), "A", "runA", "runA"),
+            "RT-A03 3a: live perm_mode event matches A/runA");
+        rt3.syncFromRuns(List.of(staleRunA));
+        eq(rt3.effectiveModeForRun("A", staleRunA), "plan",
+            "RT-A03 3a: stale snapshot syncFromRuns MUST NOT revert live plan mode");
+
+        rt3.onLocalGlobalModeChanged("acceptEdits");
+        eq(rt3.effectiveModeForRun("A", staleRunA), "acceptEdits",
+            "RT-A03 3b: local global switch MUST NOT be overridden by stale ActiveRunInfo.permMode");
+        rt3.syncFromRuns(List.of(staleRunA));
+        eq(rt3.effectiveModeForRun("A", staleRunA), "acceptEdits",
+            "RT-A03 3b: stale syncFromRuns after local global switch stays acceptEdits");
+        LiveStatusModels.ActiveRunInfo changedRunA = new LiveStatusModels.ActiveRunInfo(
+            "runA", "c1", "A", "hello", "", "", 1000L, false, false, "bypassPermissions", List.of(), List.of());
+        rt3.syncFromRuns(List.of(changedRunA));
+        eq(rt3.effectiveModeForRun("A", changedRunA), "bypassPermissions",
+            "RT-A03 3b: genuine snapshot mode change updates run mode");
+
+        PermModeScopeTracker rt3c = new PermModeScopeTracker();
+        assertTrue(rt3c.onPermModeEvent(new NativeStreamEvent.PermModeChanged("plan", "", "runNew"), "", "runNew", null),
+            "RT-A03 3c: blank chat perm_mode matches trackedRunId");
+        eq(rt3c.effectiveModeForRun("", null, "runNew"), "plan",
+            "RT-A03 3c: 3-arg effectiveModeForRun resolves blank chat trackedRunId mode");
+        eq(rt3c.effectiveModeForRun("", null), "plan",
+            "RT-A03 3c: 2-arg fallback resolves blank chat trackedRunId mode");
+        eq(rt3c.effectiveModeForRun("", null, ""), "default",
+            "RT-A03 3c: new blank chat with empty trackedRunId does NOT inherit previous blank run mode");
+
+        PermModeScopeTracker rt3d = new PermModeScopeTracker();
+        LiveStatusModels.ActiveRunInfo idleRun = new LiveStatusModels.ActiveRunInfo(
+            "idle-1", "", "S1", "", "", "", 1000L, true, false, "default", List.of(), List.of());
+        rt3d.syncFromRuns(List.of(idleRun));
+        assertTrue(rt3d.onPermModeEvent(new NativeStreamEvent.PermModeChanged("plan", "S1", ""), "S1", "", "idle-1"),
+            "RT-A03 3d: sid-only perm_mode matches S1");
+        eq(rt3d.effectiveModeForRun("S1", idleRun, ""), "plan",
+            "RT-A03 3d: sid-only perm_mode updates idleRun in runModes");
+
+        // RT-A09: LiveStatusCodec.decodeStrMap 保留 req.pin 空串值（显式钉选默认模型）
+        LiveStatusModels.LiveSnapshot pinSnap = LiveStatusCodec.decodeSnapshotObj(MiniJson.asObj(MiniJson.parse(
+            "{\"interrupted\":[{\"id\":\"i-empty-pin\",\"sessionId\":\"\",\"text\":\"msg\",\"why\":\"unstarted\","
+            + "\"req\":{\"projectId\":\"\",\"pin\":{\"provider\":\"antigravity\",\"model\":\"\",\"effort\":\"\"}}}]}")));
+        LiveStatusModels.InterruptedRun emptyPinIntr = pinSnap.interrupted().get(0);
+        eq(emptyPinIntr.pin().get("provider"), "antigravity", "RT-A09: pin.provider preserved");
+        assertTrue(emptyPinIntr.pin().containsKey("model") && "".equals(emptyPinIntr.pin().get("model")),
+            "RT-A09: pin.model=\"\" preserved");
+        assertTrue(emptyPinIntr.pin().containsKey("effort") && "".equals(emptyPinIntr.pin().get("effort")),
+            "RT-A09: pin.effort=\"\" preserved");
     }
 
     private static void testDrawerGroupingAndFiltering() {

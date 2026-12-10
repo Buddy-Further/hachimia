@@ -2,6 +2,8 @@ package ha.chi.mia.ui.shell;
 
 import ha.chi.mia.ui.model.PathTarget;
 
+import java.io.File;
+
 /**
  * 纯 JVM 链接目标分类器（从 NativeChatView 抽出，供 P1VisualFixesTest 与 NativeChatView 共用）。
  */
@@ -17,9 +19,13 @@ final class LinkClassifier {
                 || startsWithIgnoreCase(url, "mailto:")) {
             return new NativeChatView.LinkAction(NativeChatView.LinkKind.EXTERNAL, url);
         }
-        PathTarget target = PathTarget.parse(url, 0);
-        if (url.startsWith("/") && !url.equals(url.trim()) && target != null && url.trim().equals(target.path())) {
-            target = new PathTarget(url, target.line(), target.kind());
+        PathTarget target;
+        if (url.startsWith("/")) {
+            target = new File(url).exists()
+                ? PathTarget.ofExactPath(url, 0)
+                : PathTarget.parseBareLocal(url);
+        } else {
+            target = PathTarget.parse(url, 0);
         }
         if (target == null || target.path().isEmpty()) {
             return new NativeChatView.LinkAction(NativeChatView.LinkKind.UNSUPPORTED, url);

@@ -220,8 +220,7 @@ public final class NativeSurfaceCoordinator {
     void onRestoreInstanceState(Bundle in) { restoredSaveAsPath = PathSaveAsStore.readFromBundle(in); }
 
     private boolean startPathSaveAs(String path, String mime) {
-        if (destroyed || path == null || path.isEmpty()) return false;
-        PathSaveAsStore.savePending(act, path);
+        if (destroyed || !PathSaveAsStore.tryBegin(act, path)) return false;
         boolean ok = NativePathRouteHelper.startSaveAs(act, REQ_PATH_SAVE_AS, path, mime);
         if (!ok) PathSaveAsStore.clearPending(act);
         return ok;

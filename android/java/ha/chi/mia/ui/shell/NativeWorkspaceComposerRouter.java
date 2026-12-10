@@ -134,7 +134,9 @@ final class NativeWorkspaceComposerRouter {
                             composer.draftStore().dropLost(effectiveOwnerSid, idem);
                             if (onAccepted != null) onAccepted.run();
                             if (sameGen && !res.runId().isEmpty()) {
-                                chatView.controller().setTrackedRunId(res.runId());
+                                if (shouldUpdateTrackedRunId(chatView.controller().trackedRunId(), res)) {
+                                    chatView.controller().setTrackedRunId(res.runId());
+                                }
                                 host.tryAdoptFromSnapshot(); host.syncStripsAndDrawer();
                             }
                             if (res.injected() && !typed.startsWith("/")) host.toast("已插话：当前步骤完成后生效");
@@ -175,6 +177,11 @@ final class NativeWorkspaceComposerRouter {
                 host.toast(timedOut ? "上一条还没送到网关，这条先没发，稍后再试" : "上一条发送未确认，这条先没发，请重试");
             }
         });
+    }
+
+    static boolean shouldUpdateTrackedRunId(String curTrackedRunId, NativeActionClient.SendResult res) {
+        return res != null && res.ok() && !res.runId().isEmpty() && !res.injected()
+            && (res.started() || curTrackedRunId == null || curTrackedRunId.isEmpty());
     }
 
     void onAbortRun() {

@@ -4,10 +4,12 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.provider.DocumentsContract;
 import android.widget.Toast;
 
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.web.SurfaceSaveAsHelper;
+
+import java.lang.ref.WeakReference;
 
 /**
  * 右侧文件行「保存到…」待导出源路径持久化与恢复仓库：
@@ -23,6 +25,7 @@ public final class PathSaveAsStore {
     private static final String KEY_BUNDLE_SAVE_AS = "hachimia_pending_path_save_as";
 
     private static volatile String memPendingPath = "";
+    private static WeakReference<Activity> pendingOwner;
 
     private PathSaveAsStore() {}
 
@@ -42,7 +45,23 @@ public final class PathSaveAsStore {
     public static void savePendingForTest(String path) { savePending(null, path); }
     public static String peekMemPendingForTest() { return memPendingPath; }
 
-    static void savePending(Context ctx, String path) {
+    public static boolean canBeginPending(String memPath, boolean ownerAlive) {
+        return memPath == null || memPath.isEmpty() || !ownerAlive;
+    }
+
+    static synchronized boolean tryBegin(Activity act, String path) {
+        if (act == null || act.isFinishing() || act.isDestroyed() || path == null || path.isEmpty()) return false;
+        Activity owner = pendingOwner == null ? null : pendingOwner.get();
+        if (!canBeginPending(memPendingPath, owner != null && !owner.isDestroyed())) {
+            Toast.makeText(act, NativeTheme.t("正在保存，请稍后再试。"), Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        savePending(act, path);
+        pendingOwner = new WeakReference<>(act);
+        return true;
+    }
+
+    static synchronized void savePending(Context ctx, String path) {
         String safe = (path == null || path.trim().isEmpty()) ? "" : path;
         memPendingPath = safe;
         if (ctx != null && !safe.isEmpty()) {
@@ -53,12 +72,13 @@ public final class PathSaveAsStore {
         }
     }
 
-    static void clearPending(Context ctx) {
+    static synchronized void clearPending(Context ctx) {
         memPendingPath = "";
+        pendingOwner = null;
         if (ctx != null) {
             try {
                 ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-                    .edit().remove(KEY_PREF_SAVE_AS).apply();
+                    .edit().remove(KEY_PREF_SAVE_AS).commit();
             } catch (RuntimeException ignored) { /* 忽略测试/无效上下文清理异常 */ }
         }
     }
@@ -86,9 +106,7 @@ public final class PathSaveAsStore {
     static void handleLostState(Activity act, Intent data) {
         if (act == null) return;
         if (data != null && data.getData() != null) {
-            try {
-                DocumentsContract.deleteDocument(act.getContentResolver(), data.getData());
-            } catch (Exception ignored) { /* 尽力清理 SAF 建出的空占位文档 */ }
+            SurfaceSaveAsHelper.deleteIfEmpty(act.getContentResolver(), data.getData());
         }
         Toast.makeText(act, NativeTheme.t("导出状态已丢失，请重新保存"), Toast.LENGTH_LONG).show();
     }

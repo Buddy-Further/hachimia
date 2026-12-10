@@ -196,8 +196,7 @@ public final class LiveStatusCodec {
         Map<String, String> out = new LinkedHashMap<>();
         for (Map.Entry<String, Object> e : raw.entrySet()) {
             if (e.getKey() != null && e.getValue() != null) {
-                String v = String.valueOf(e.getValue());
-                if (!v.isEmpty()) out.put(e.getKey(), v);
+                out.put(e.getKey(), String.valueOf(e.getValue()));
             }
         }
         return out;

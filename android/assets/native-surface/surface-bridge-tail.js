@@ -66,7 +66,9 @@
 
   const __sfOrigOpenViewer = openViewer;
   const __sfOrigCloseViewer = closeViewer;
+  const __sfOrigFsViewerChanged = fsViewerChanged;
   let __sfViewerOpened = false;
+  const __sfHydratedDrafts = Object.create(null);
 
   openPath = async function (p, line) {
     __sfSend({ t: "action", act: "open_path", path: String(p || ""), line: Number(line) || 0 });
@@ -89,12 +91,36 @@
     function __sfFlushDraft() {
       if (!VW.dirty || !VW.path) return;
       clearTimeout(VW.dt);
+      const key = draftKey();
       const txt = vwText();
-      if (typeof txt === "string" && txt.length <= 1024 * 1024) {
-        try { localStorage.setItem(draftKey(), JSON.stringify({ at: Date.now(), text: txt })); }
-        catch { /* ignore localStorage quota error */ }
-      }
+      if (typeof txt !== "string") return;
+      try {
+        const json = JSON.stringify({ at: Date.now(), text: txt });
+        if (json.length <= 1536 * 1024) localStorage.setItem(key, json);
+        else localStorage.removeItem(key);
+      } catch { /* ignore localStorage quota error */ }
     }
+    const __sfOrigLsGet = localStorage.getItem.bind(localStorage);
+    const __sfOrigLsSet = localStorage.setItem.bind(localStorage);
+    const __sfOrigLsDel = localStorage.removeItem.bind(localStorage);
+    localStorage.getItem = function (k) {
+      const key = String(k);
+      const v = __sfOrigLsGet(key);
+      if (v !== null) return v;
+      return Object.prototype.hasOwnProperty.call(__sfHydratedDrafts, key) ? __sfHydratedDrafts[key] : null;
+    };
+    localStorage.setItem = function (k, v) {
+      const key = String(k);
+      delete __sfHydratedDrafts[key];
+      return __sfOrigLsSet(key, v);
+    };
+    localStorage.removeItem = function (k) {
+      const key = String(k);
+      delete __sfHydratedDrafts[key];
+      return __sfOrigLsDel(key);
+    };
+    closeViewer = function () { __sfOrigCloseViewer(); __sfSyncDirty(); };
+    fsViewerChanged = function (origin, saved) { __sfSyncDirty(); return __sfOrigFsViewerChanged(origin, saved); };
     const __sfOrigDraftSave = draftSave;
     draftSave = function () { __sfOrigDraftSave(); __sfSyncDirty(); };
     const __sfOrigDraftClear = draftClear;
@@ -385,7 +411,7 @@
       }
       const vw = $("viewer");
       if (vw && !vw.classList.contains("hidden")) {
-        __sfOrigCloseViewer();
+        closeViewer();
         return true;
       }
       return false;
@@ -433,6 +459,10 @@
     onMessage(msg) {
       if (msg.t === "navigate") {
         if (__sfMode === "viewer") {
+          const dk = msg.page ? ("cc.draft:" + msg.page) : "";
+          if (typeof msg.draft === "string" && dk && localStorage.getItem(dk) !== msg.draft) {
+            __sfHydratedDrafts[dk] = msg.draft;
+          }
           __sfEnterViewer(msg.page || "", Number(msg.sub) || 0);
         } else if (__sfMode === "settings") {
           __sfEnterSettings(msg.cat || "");

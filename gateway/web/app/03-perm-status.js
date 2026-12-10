@@ -119,6 +119,18 @@
         break;
       case "AskUserQuestion":
       case "ask_question":
+        if (p.answersUnsupported) {
+          const qs = (Array.isArray(i.questions) ? i.questions : []).filter((q) => q && typeof q === "object" && !Array.isArray(q) && typeof q.question === "string" && q.question);
+          h = `<div class="perm-sub">${esc(t("当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。"))}</div>` + qs.map((q) => {
+            const opts = (Array.isArray(q.options) ? q.options : []).filter((o) => o != null).map((o) => {
+              const lbl = typeof o === "string" ? o : (o?.label || "");
+              const desc = typeof o === "object" && o?.description ? o.description : "";
+              return `<div class="perm-sub">${esc(desc ? `${lbl} — ${desc}` : lbl)}</div>`;
+            }).join("");
+            return `<div class="perm-q"><div class="perm-qt">${esc(q.question || "")}</div>${opts ? `<div class="perm-opts">${opts}</div>` : ""}</div>`;
+          }).join("");
+          break;
+        }
         // data-q 用原始下标：先过滤脏元素再编号会和提交时 questions[+data-q] 错位
         h = (Array.isArray(i.questions) ? i.questions : []).map((q, qi) => [q, qi]).filter(([q]) => q && typeof q === "object" && !Array.isArray(q) && typeof q.question === "string" && q.question).map(([q, qi]) => `
           <div class="perm-q" data-q="${qi}">

@@ -8,7 +8,6 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.DocumentsContract;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -29,6 +28,7 @@ import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
+import ha.chi.mia.ui.web.SurfaceSaveAsHelper;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -45,14 +45,23 @@ import java.util.concurrent.Executors;
 /**
  * 统一本地路径 / file:// 路由、原生只读代码预览、APK 安装、音视频打开、分享与 SAF 导出助手。
  */
-final class NativePathRouteHelper {
+public final class NativePathRouteHelper {
     private static final long CACHE_TTL_MS = 24L * 60 * 60 * 1000L;
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static volatile Handler mainHandler;
     private static final ExecutorService IO = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "path-route-io");
         t.setDaemon(true);
         return t;
     });
+
+    private static Handler main() {
+        Handler h = mainHandler;
+        if (h == null) {
+            h = new Handler(Looper.getMainLooper());
+            mainHandler = h;
+        }
+        return h;
+    }
 
     private NativePathRouteHelper() {}
 
@@ -88,7 +97,7 @@ final class NativePathRouteHelper {
         IO.execute(() -> {
             try {
                 WorkspaceFiles.Directory dir = new WorkspaceFileClient(act).list(path);
-                MAIN.post(() -> {
+                main().post(() -> {
                     if (act.isFinishing() || act.isDestroyed()) return;
                     String[] labels = dir.entries().stream()
                         .map(e -> (e.directory() ? "📁 " : "📄 ") + e.name()).toArray(String[]::new);
@@ -107,7 +116,7 @@ final class NativePathRouteHelper {
                     ThemeDialogHelper.showZeroAnim(dlg);
                 });
             } catch (Exception e) {
-                MAIN.post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
+                main().post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
             }
         });
     }
@@ -118,7 +127,7 @@ final class NativePathRouteHelper {
             try {
                 File staged = stageShareFile(act, "apk", path);
                 Uri uri = NativeHostBridge.shareUriFor(act, staged);
-                MAIN.post(() -> {
+                main().post(() -> {
                     if (act.isFinishing() || act.isDestroyed()) return;
                     try {
                         Intent i = new Intent(Intent.ACTION_VIEW)
@@ -130,7 +139,7 @@ final class NativePathRouteHelper {
                     }
                 });
             } catch (Exception e) {
-                MAIN.post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
+                main().post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
             }
         });
     }
@@ -143,7 +152,7 @@ final class NativePathRouteHelper {
             try {
                 File staged = stageShareFile(act, "media", path);
                 Uri uri = NativeHostBridge.shareUriFor(act, staged);
-                MAIN.post(() -> {
+                main().post(() -> {
                     if (act.isFinishing() || act.isDestroyed()) return;
                     try {
                         Intent i = new Intent(Intent.ACTION_VIEW)
@@ -155,7 +164,7 @@ final class NativePathRouteHelper {
                     }
                 });
             } catch (Exception e) {
-                MAIN.post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
+                main().post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
             }
         });
     }
@@ -168,7 +177,7 @@ final class NativePathRouteHelper {
             try {
                 File staged = stageShareFile(act, "files", path);
                 Uri uri = NativeHostBridge.shareUriFor(act, staged);
-                MAIN.post(() -> {
+                main().post(() -> {
                     if (act.isFinishing() || act.isDestroyed()) return;
                     try {
                         Intent send = new Intent(Intent.ACTION_SEND)
@@ -181,7 +190,7 @@ final class NativePathRouteHelper {
                     }
                 });
             } catch (Exception e) {
-                MAIN.post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
+                main().post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
             }
         });
     }
@@ -203,20 +212,31 @@ final class NativePathRouteHelper {
         }
     }
 
+    @FunctionalInterface
+    public interface StreamOpener {
+        OutputStream open() throws IOException;
+    }
+
+    public static void writeOnSuccess(int status, InputStream in, StreamOpener sink) throws IOException {
+        if (status < 200 || status >= 300) throw new IOException("HTTP " + status);
+        try (OutputStream out = sink.open()) {
+            if (out == null) throw new IOException("Cannot open destination stream");
+            if (in != null) pump(in, out);
+            out.flush();
+        }
+    }
+
     static void finishSaveAs(Activity act, String sourcePath, int res, Intent data) {
         if (act == null || sourcePath == null || sourcePath.isEmpty()) return;
         if (res != Activity.RESULT_OK || data == null || data.getData() == null) return;
         Uri dest = data.getData();
         IO.execute(() -> {
-            try (OutputStream out = act.getContentResolver().openOutputStream(dest, "w")) {
-                if (out == null) throw new IOException("Cannot open destination stream");
-                copyPathToStream(act, sourcePath, out);
-                out.flush();
-                MAIN.post(() -> toast(act, NativeTheme.t("已保存")));
+            try {
+                copyPathToStream(act, sourcePath, () -> act.getContentResolver().openOutputStream(dest, "w"));
+                main().post(() -> toast(act, NativeTheme.t("已保存")));
             } catch (Exception e) {
-                try { DocumentsContract.deleteDocument(act.getContentResolver(), dest); }
-                catch (Exception ignored) { /* 清理失败的空目标文档时忽略异常 */ }
-                MAIN.post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
+                SurfaceSaveAsHelper.deleteIfEmpty(act.getContentResolver(), dest);
+                main().post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
             }
         });
     }
@@ -226,12 +246,12 @@ final class NativePathRouteHelper {
         IO.execute(() -> {
             try {
                 WorkspaceFiles.Document doc = new WorkspaceFileClient(act).file(path);
-                MAIN.post(() -> {
+                main().post(() -> {
                     if (act.isFinishing() || act.isDestroyed()) return;
                     showTextPreviewDialog(act, theme, path, doc, line, onOpenEditor);
                 });
             } catch (Exception e) {
-                MAIN.post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
+                main().post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
             }
         });
     }
@@ -286,13 +306,13 @@ final class NativePathRouteHelper {
         IO.execute(() -> {
             try {
                 new WorkspaceFileClient(act).createZipArchive(items, destPath);
-                MAIN.post(() -> {
+                main().post(() -> {
                     if (act.isFinishing() || act.isDestroyed()) return;
                     toast(act, NativeTheme.t("压缩成功"));
                     if (onDone != null) onDone.run();
                 });
             } catch (Exception e) {
-                MAIN.post(() -> {
+                main().post(() -> {
                     if (!act.isFinishing() && !act.isDestroyed()) {
                         toast(act, NativeTheme.f("{0} 失败", NativeTheme.t("压缩")) + "：" + safeErr(e));
                     }
@@ -306,13 +326,13 @@ final class NativePathRouteHelper {
         IO.execute(() -> {
             try {
                 new WorkspaceFileClient(act).extractArchive(path, destDir);
-                MAIN.post(() -> {
+                main().post(() -> {
                     if (act.isFinishing() || act.isDestroyed()) return;
                     toast(act, NativeTheme.f("{0} 完成", NativeTheme.t("解压")));
                     if (onDone != null) onDone.run();
                 });
             } catch (Exception e) {
-                MAIN.post(() -> {
+                main().post(() -> {
                     if (!act.isFinishing() && !act.isDestroyed()) {
                         toast(act, NativeTheme.f("{0} 失败", NativeTheme.t("解压")) + "：" + safeErr(e));
                     }
@@ -337,9 +357,8 @@ final class NativePathRouteHelper {
         if (base.isEmpty()) base = "file";
         File dest = new File(dir, "s" + Integer.toUnsignedString(path.hashCode(), 36) + "-" + base);
         boolean ok = false;
-        try (OutputStream out = new FileOutputStream(dest)) {
-            copyPathToStream(act, path, out);
-            out.flush();
+        try {
+            copyPathToStream(act, path, () -> new FileOutputStream(dest));
             ok = true;
             return dest;
         } finally {
@@ -349,7 +368,7 @@ final class NativePathRouteHelper {
         }
     }
 
-    private static void copyPathToStream(Activity act, String path, OutputStream out) throws IOException {
+    private static void copyPathToStream(Activity act, String path, StreamOpener sink) throws IOException {
         String apiPath = "/api/file?path=" + URLEncoder.encode(path, StandardCharsets.UTF_8) + "&download=1";
         boolean bridge = NativeHostBridge.bridgeOnly();
         boolean renewed = false;
@@ -357,10 +376,10 @@ final class NativePathRouteHelper {
             refreshOrThrow(act);
             renewed = true;
         }
-        int status = streamFromGateway(apiPath, out);
+        int status = streamFromGateway(apiPath, sink);
         if (bridge && !renewed && (status == 401 || status == 403)) {
             refreshOrThrow(act);
-            status = streamFromGateway(apiPath, out);
+            status = streamFromGateway(apiPath, sink);
         }
         if (status < 200 || status >= 300) throw new IOException("HTTP " + status);
     }
@@ -370,7 +389,7 @@ final class NativePathRouteHelper {
         if (err != null) throw new IOException(err);
     }
 
-    private static int streamFromGateway(String apiPath, OutputStream out) throws IOException {
+    private static int streamFromGateway(String apiPath, StreamOpener sink) throws IOException {
         HttpURLConnection conn = NativeHostBridge.openGateway("GET", apiPath, null);
         try {
             conn.setConnectTimeout(5000);
@@ -379,7 +398,7 @@ final class NativePathRouteHelper {
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
                 try (InputStream in = conn.getInputStream()) {
-                    if (in != null) pump(in, out);
+                    writeOnSuccess(code, in, sink);
                 }
             }
             return code;

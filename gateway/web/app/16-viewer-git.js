@@ -871,7 +871,11 @@
       if (!VW.dirty || draftKey() !== key) return;
       const d = { at: Date.now(), text: vwText() };
       draftIdb("readwrite", (os) => os.put(d, key)).catch(() => {
-        if (d.text.length <= 1024 * 1024) try { localStorage.setItem(key, JSON.stringify(d)); } catch {}
+        try {
+          const json = JSON.stringify(d);
+          if (json.length <= 1536 * 1024) localStorage.setItem(key, json);
+          else localStorage.removeItem(key);
+        } catch { /* 本地草稿存储超限或不可用时忽略 */ }
       });
     }, 800);
   }

@@ -1,6 +1,7 @@
 package ha.chi.mia;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -24,13 +25,30 @@ final class Tr {
         {"zh", "zh"}, {"en", "en"}, {"fr", "fr"}, {"es", "es"}, {"ru", "ru"}, {"ar", "ar"}, {"ja", "ja"}, {"ko", "ko"}, {"id", "id", "in"},
     };
     private static Context ctx;
+    private static SharedPreferences uiPrefs;
     private static String pref;
     private static String lastLocaleTag;
     private static String lang;
     private static Map<String, String> dict, en;
 
     static synchronized void init(Context c) {
-        if (ctx == null) ctx = c.getApplicationContext();
+        if (ctx == null && c != null) {
+            Context app = c.getApplicationContext();
+            ctx = app != null ? app : c;
+            uiPrefs = null;
+            pref = null;
+            lang = null;
+            dict = null;
+            lastLocaleTag = null;
+        }
+    }
+
+    static synchronized void initUiPrefsForTest(SharedPreferences prefs) {
+        uiPrefs = prefs;
+        pref = null;
+        lang = null;
+        dict = null;
+        lastLocaleTag = null;
     }
 
     static String normalizeStoredPref(String code) {
@@ -47,20 +65,26 @@ final class Tr {
     /** 界面报来的语言；支持 "auto"（跟随系统）与具体语言码 */
     static synchronized void set(String code) {
         String norm = normalizeStoredPref(code);
-        if (ctx == null || norm.isEmpty()) return;
-        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("lang", norm).apply();
+        SharedPreferences sp = uiPrefs != null ? uiPrefs
+            : (ctx == null ? null : ctx.getSharedPreferences("ui", Context.MODE_PRIVATE));
+        if (sp == null || norm.isEmpty()) return;
+        sp.edit().putString("lang", norm).apply();
         pref = norm;
         lastLocaleTag = null;
         if ("auto".equals(norm) || !norm.equals(lang)) { lang = null; dict = null; }
     }
 
     static synchronized String lang() {
-        if (pref == null) {
-            String raw = ctx == null ? null : ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("lang", null);
-            pref = normalizeStoredPref(raw);
+        String curPref = pref;
+        if (curPref == null) {
+            SharedPreferences sp = uiPrefs != null ? uiPrefs
+                : (ctx == null ? null : ctx.getSharedPreferences("ui", Context.MODE_PRIVATE));
+            String raw = sp == null ? null : sp.getString("lang", null);
+            curPref = normalizeStoredPref(raw);
+            if (sp != null) pref = curPref;
         }
-        if (known(pref)) {
-            if (!pref.equals(lang)) { lang = pref; dict = null; }
+        if (known(curPref)) {
+            if (!curPref.equals(lang)) { lang = curPref; dict = null; }
             return lang;
         }
         Locale def = Locale.getDefault();

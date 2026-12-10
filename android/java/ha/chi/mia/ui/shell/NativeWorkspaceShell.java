@@ -220,11 +220,17 @@ public final class NativeWorkspaceShell extends FrameLayout {
         };
     }
 
+    private void runAfterToolClose(Runnable action) {
+        if (tools != null) tools.closeThen(() -> { if (!destroyed) action.run(); });
+        else action.run();
+    }
+
     private void openFilesFromSurface(String path, boolean sourceFile) {
-        if (tools != null) tools.close();
-        if (terminalOpen()) terminal.hide(false);
-        revealFiles();
-        if (path != null && !path.isEmpty()) { if (sourceFile) files.showSource(path); else files.browseFolder(path); }
+        runAfterToolClose(() -> {
+            if (terminalOpen()) terminal.hide(false);
+            revealFiles();
+            if (path != null && !path.isEmpty()) { if (sourceFile) files.showSource(path); else files.browseFolder(path); }
+        });
     }
 
     private void syncCenterPageTopMargin() {
@@ -347,23 +353,20 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private void showTerminal(String cwd) { showTerminal(cwd, ""); }
 
     private void showTerminal(String cwd, String login) {
-        if (destroyed) return;
         boolean hasLogin = login != null && !login.isEmpty();
-        if (!hasLogin && terminalOpen() && (cwd == null || !cwd.startsWith("/"))) return;
-        if (tools != null) tools.close();
-        composerView.dismissOverlaysIfOpen();
-        closeOverlayDrawer();
-        boolean modal = columns.willOverlayTerminal();
-        if (modal) hideKeyboard();
-        if (terminal == null) {
-            terminal = new TerminalPane(act, theme, () -> columns.setTerminalOpen(terminalOpen()));
-            columns.attachTerminal(terminal);
-        }
-        if (hasLogin) terminal.show(modal, cwd, login); else terminal.show(modal, cwd);
+        if (destroyed || (!hasLogin && terminalOpen() && (cwd == null || !cwd.startsWith("/")))) return;
+        runAfterToolClose(() -> {
+            composerView.dismissOverlaysIfOpen();
+            closeOverlayDrawer();
+            boolean modal = columns.willOverlayTerminal();
+            if (modal) hideKeyboard();
+            if (terminal == null) { terminal = new TerminalPane(act, theme, () -> columns.setTerminalOpen(terminalOpen())); columns.attachTerminal(terminal); }
+            if (hasLogin) terminal.show(modal, cwd, login); else terminal.show(modal, cwd);
+        });
     }
 
     private void toggleFiles() {
-        if (tools != null && tools.close()) { setFilesOpen(true); return; }
+        if (toolOpen()) { tools.closeThen(() -> { if (!destroyed) setFilesOpen(true); }); return; }
         if (terminalOpen()) {
             if (observedPlan == null || !observedPlan.filesOpen()) setFilesOpen(true);
             terminal.hide(false);

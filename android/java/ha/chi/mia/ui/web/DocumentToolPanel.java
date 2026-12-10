@@ -39,14 +39,18 @@ public final class DocumentToolPanel extends ToolPanel {
     public enum LayoutAction { OPEN_WEB, CONVERT_PDF, OPEN_PDF }
 
     public static final class LayoutState {
-        private final boolean fixedPdf;
+        private final boolean nativePdf;
         private boolean pdfMode;
         private boolean retryVisible;
         private String converted = "";
 
-        public LayoutState(boolean fixedPdf) {
-            this.fixedPdf = fixedPdf;
-            this.pdfMode = fixedPdf;
+        public LayoutState(boolean nativePdf) {
+            this(nativePdf, nativePdf);
+        }
+
+        public LayoutState(boolean nativePdf, boolean initialPdfMode) {
+            this.nativePdf = nativePdf;
+            this.pdfMode = nativePdf || initialPdfMode;
         }
 
         public boolean isPdfMode() { return pdfMode; }
@@ -55,7 +59,7 @@ public final class DocumentToolPanel extends ToolPanel {
 
         public LayoutAction open() {
             retryVisible = false;
-            if (pdfMode && !fixedPdf && converted.isEmpty()) return LayoutAction.CONVERT_PDF;
+            if (pdfMode && !nativePdf && converted.isEmpty()) return LayoutAction.CONVERT_PDF;
             return pdfMode ? LayoutAction.OPEN_PDF : LayoutAction.OPEN_WEB;
         }
 
@@ -76,7 +80,7 @@ public final class DocumentToolPanel extends ToolPanel {
 
         public void onOpenFailed() {
             retryVisible = true;
-            if (pdfMode && !fixedPdf) converted = "";
+            if (pdfMode && !nativePdf) converted = "";
         }
     }
 
@@ -95,7 +99,8 @@ public final class DocumentToolPanel extends ToolPanel {
                              Runnable onPdfTools) {
         super(context, theme, file.name(), onClose);
         this.file = file;
-        this.layout = new LayoutState(file.kind() == ToolDocument.Kind.PDF || file.kind() == ToolDocument.Kind.OFFICE);
+        this.layout = new LayoutState(file.kind() == ToolDocument.Kind.PDF,
+            file.kind() == ToolDocument.Kind.PDF || file.kind() == ToolDocument.Kind.OFFICE);
         if (onPdfTools != null) action("PDF", NativeTheme.t("PDF 工具箱"), onPdfTools);
         convert = action(NativeTheme.t("原版式"), NativeTheme.t("原版式"), this::switchLayout);
         convert.setVisibility(file.kind() == ToolDocument.Kind.DOCX || file.kind() == ToolDocument.Kind.SHEET ? VISIBLE : GONE);

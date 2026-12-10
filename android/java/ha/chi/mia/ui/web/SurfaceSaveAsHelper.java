@@ -1,12 +1,16 @@
 package ha.chi.mia.ui.web;
 
 import android.app.Activity;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.widget.Toast;
 
@@ -103,8 +107,7 @@ public final class SurfaceSaveAsHelper {
         else if (act != null) clearPersisted(act);
         if (act == null || res != Activity.RESULT_OK || data == null || data.getData() == null || task == null) {
             if (act != null && res == Activity.RESULT_OK && data != null && data.getData() != null && task == null) {
-                try { DocumentsContract.deleteDocument(act.getContentResolver(), data.getData()); }
-                catch (Exception ignored) { /* 清理失败的空目标文档时忽略异常 */ }
+                deleteIfEmpty(act.getContentResolver(), data.getData());
                 Toast.makeText(act, NativeTheme.t("导出状态已丢失，请重新保存"), Toast.LENGTH_LONG).show();
             } else if (task != null && task.onResult() != null) {
                 task.onResult().accept(false, "cancel");
@@ -130,8 +133,7 @@ public final class SurfaceSaveAsHelper {
             ui().post(() -> notifySaveResult(appCtx, task.onResult(), true, task.displayName(),
                 NativeTheme.f("已保存「{0}」", task.displayName()), Toast.LENGTH_LONG));
         } catch (Exception e) {
-            try { DocumentsContract.deleteDocument(appCtx.getContentResolver(), dstUri); }
-            catch (Exception ignored) { /* 清理失败的空目标文档时忽略异常 */ }
+            deleteIfEmpty(appCtx.getContentResolver(), dstUri);
             String msg = e.getMessage() == null || e.getMessage().isEmpty() ? "error" : e.getMessage();
             ui().post(() -> notifySaveResult(appCtx, task.onResult(), false, msg,
                 NativeTheme.f("保存失败：{0}", msg), Toast.LENGTH_LONG));
@@ -243,11 +245,51 @@ public final class SurfaceSaveAsHelper {
         return base.isEmpty() ? "export.bin" : base;
     }
 
-    private static void persistPending(Context ctx, String src, String name, String mime) {
-        if (ctx == null || src.length() > 32768) return;
+    @FunctionalInterface
+    public interface SizeQuery { long size() throws Exception; }
+
+    @FunctionalInterface
+    public interface DeleteAction { boolean delete() throws Exception; }
+
+    public static boolean deleteIfEmptyCore(SizeQuery query, DeleteAction action) {
+        if (query == null || action == null) return false;
         try {
-            ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
-                .putString(KEY_SURF_SAVE_SRC, src).putString(KEY_SURF_SAVE_NAME, name).putString(KEY_SURF_SAVE_MIME, mime).commit();
+            return query.size() == 0L && action.delete();
+        } catch (Exception | LinkageError ignored) {
+            /* 仅在明确查得 size==0 时安全删除空占位文档，查询异常或桩环境保守不删 */
+            return false;
+        }
+    }
+
+    public static boolean deleteIfEmpty(ContentResolver cr, Uri uri) {
+        if (cr == null || uri == null) return false;
+        return deleteIfEmptyCore(() -> {
+            try (Cursor c = cr.query(uri, new String[] { OpenableColumns.SIZE }, null, null, null)) {
+                if (c == null || !c.moveToFirst()) return -1L;
+                int idx = c.getColumnIndex(OpenableColumns.SIZE);
+                return (idx < 0 || c.isNull(idx)) ? -1L : c.getLong(idx);
+            }
+        }, () -> DocumentsContract.deleteDocument(cr, uri));
+    }
+
+    public static void persistPendingToPrefs(SharedPreferences sp, String src, String name, String mime) {
+        if (sp == null) return;
+        if (src == null || src.length() > 32768) {
+            clearPersistedPrefs(sp);
+            return;
+        }
+        try {
+            sp.edit().putString(KEY_SURF_SAVE_SRC, src)
+                .putString(KEY_SURF_SAVE_NAME, name)
+                .putString(KEY_SURF_SAVE_MIME, mime)
+                .commit();
+        } catch (RuntimeException ignored) { /* 忽略测试环境存储异常 */ }
+    }
+
+    private static void persistPending(Context ctx, String src, String name, String mime) {
+        if (ctx == null) return;
+        try {
+            persistPendingToPrefs(ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE), src, name, mime);
         } catch (RuntimeException ignored) { /* 忽略测试环境存储异常 */ }
     }
 
@@ -257,7 +299,7 @@ public final class SurfaceSaveAsHelper {
             String src = sp.getString(KEY_SURF_SAVE_SRC, "");
             String name = sp.getString(KEY_SURF_SAVE_NAME, "");
             String mime = sp.getString(KEY_SURF_SAVE_MIME, "");
-            clearPersisted(ctx);
+            clearPersistedPrefs(sp);
             if (src != null && !src.isEmpty()) return new PendingSave(src, name == null ? "" : name, mime == null ? "" : mime, null);
         } catch (RuntimeException ignored) { /* 忽略测试环境存储异常 */ }
         return null;
@@ -265,8 +307,13 @@ public final class SurfaceSaveAsHelper {
 
     private static void clearPersisted(Context ctx) {
         try {
-            ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
-                .remove(KEY_SURF_SAVE_SRC).remove(KEY_SURF_SAVE_NAME).remove(KEY_SURF_SAVE_MIME).apply();
+            clearPersistedPrefs(ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE));
+        } catch (RuntimeException ignored) { /* 忽略测试环境存储异常 */ }
+    }
+
+    private static void clearPersistedPrefs(SharedPreferences sp) {
+        try {
+            sp.edit().remove(KEY_SURF_SAVE_SRC).remove(KEY_SURF_SAVE_NAME).remove(KEY_SURF_SAVE_MIME).commit();
         } catch (RuntimeException ignored) { /* 忽略测试环境存储异常 */ }
     }
 

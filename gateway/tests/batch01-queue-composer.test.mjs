@@ -14,8 +14,10 @@ import { NEXT } from "../gw/http.mjs";
 
 const { routeModels } = await import("../gw/models.mjs");
 const { routeSessModel, effectiveModel, setSessModel, clearSessModel, flushSessModel } = await import("../gw/sessmodel.mjs");
-const { routeQueue, QUEUE, IDEM, RUN_LANE, RUN_SESSIONS, laneOfItem, sidForItem } = await import("../gw/queue.mjs");
+const { routeQueue, setPermMode, publishState, RECOVER_WARNS, QUEUE, IDEM, RUN_LANE, RUN_SESSIONS, laneOfItem, sidForItem } = await import("../gw/queue.mjs");
 const { RUNS, maxParallel } = await import("../gw/runs.mjs");
+const { onPublish } = await import("../gw/bus.mjs");
+const { SETTINGS } = await import("../gw/settings-store.mjs");
 
 const srv = http.createServer(async (req, res) => {
   const u = new URL(req.url, "http://127.0.0.1");
@@ -132,4 +134,41 @@ test("#15：/api/queue/clear 按 ids 精确清除孤立项，不误删 follow=ru
   assert.equal(cleared.status, 200);
   assert.equal(QUEUE.some((q) => q.id === qOrphan.j.id), false, "孤立项应被清除");
   assert.equal(QUEUE.some((q) => q.id === qFollowB.j.id), true, "follow=runB 的待发项绝不可被误清");
+});
+
+test("RT-A03：setPermMode 同时广播 perm_mode 与 state 事件同步运行快照", () => {
+  const prevMode = SETTINGS.permissionMode;
+  const evTypes = [];
+  const off = onPublish((ev) => evTypes.push(ev.type));
+  try {
+    const res = setPermMode("acceptEdits", { persist: false });
+    assert.equal(res.mode, "acceptEdits");
+    assert.ok(evTypes.includes("perm_mode"), "应广播 perm_mode 事件");
+    assert.ok(evTypes.includes("state"), "应同步广播 state 事件刷新 snapshot().runs()");
+  } finally {
+    off();
+    SETTINGS.permissionMode = prevMode;
+  }
+});
+
+test("RT-A03 回归：RUNS 项缺少 .text 时 setPermMode + publishState 不抛出且不污染恢复告警", () => {
+  const prevMode = SETTINGS.permissionMode;
+  const warnBefore = RECOVER_WARNS.length;
+  const runId = "b01-notext-" + Date.now();
+  const stateEvents = [];
+  const off = onPublish((ev) => { if (ev.type === "state") stateEvents.push(ev); });
+  RUNS.set(runId, { id: runId, permMode: "default", log: [{ type: "init", permissionMode: "default" }], setMode() {} });
+  try {
+    const res = setPermMode("bypassPermissions", { persist: false });
+    assert.equal(res.mode, "bypassPermissions");
+    publishState();
+    assert.ok(stateEvents.length >= 2);
+    const snapRun = stateEvents[stateEvents.length - 1].runs.find((r) => r.id === runId);
+    assert.equal(snapRun?.text, "");
+    assert.equal(RECOVER_WARNS.length, warnBefore, "缺少 .text 的 RUNS 项不得触发运行状态写盘告警");
+  } finally {
+    off();
+    RUNS.delete(runId);
+    SETTINGS.permissionMode = prevMode;
+  }
 });

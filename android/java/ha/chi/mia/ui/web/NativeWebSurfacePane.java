@@ -108,7 +108,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
     private final String initialSessionId, initialCwd;
     private LiveStatusModels.LiveSnapshot liveSnapshot = LiveStatusModels.LiveSnapshot.EMPTY;
     private int insetL, insetT, insetR, insetB, backSeq;
-    private boolean ready, pendingNavigate;
+    private boolean ready, pendingNavigate, pendingTheme;
     private volatile WebView web;
     private WebMessagePort port;
     private volatile boolean destroyed;
@@ -163,6 +163,12 @@ public final class NativeWebSurfacePane extends FrameLayout {
         if (!destroyed && port != null) postJson(Map.of("t", "refresh"));
     }
 
+    public static boolean dispatchThemeOrDefer(boolean hasPort, Runnable markPending, Runnable sendTheme) {
+        if (hasPort) { sendTheme.run(); return true; }
+        markPending.run();
+        return false;
+    }
+
     public void navigate(String page, String sub, String cat) {
         if (destroyed) return;
         if (page != null) this.currentPage = page;
@@ -173,6 +179,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
         m.put("page", this.currentPage);
         m.put("sub", this.currentSub);
         m.put("cat", this.currentCat);
+        SurfaceAssetLoader.attachViewerDraft(act, m, mode == Mode.VIEWER, this.currentPage);
         if (port == null) pendingNavigate = true;
         else postJson(m);
     }
@@ -199,7 +206,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
         setBackgroundColor(bg);
         WebView v = web;
         if (v != null) v.setBackgroundColor(bg);
-        postJson(SurfaceAssetLoader.buildThemeMessage(act));
+        dispatchThemeOrDefer(port != null, () -> pendingTheme = true, () -> postJson(SurfaceAssetLoader.buildThemeMessage(act)));
     }
 
     public void requestBack() {
@@ -406,6 +413,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
             ins.put("bottom", Math.round(insetB / d));
             postJson(ins);
             updateLiveState(liveSnapshot);
+            if (pendingTheme) { pendingTheme = false; postJson(SurfaceAssetLoader.buildThemeMessage(act)); }
             if (pendingNavigate) {
                 pendingNavigate = false;
                 navigate(currentPage, currentSub, currentCat);

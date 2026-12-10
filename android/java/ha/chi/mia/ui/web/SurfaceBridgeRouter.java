@@ -75,7 +75,8 @@ public final class SurfaceBridgeRouter {
         this.markReady = markReady; this.updateCurrentPage = updateCurrentPage;
         this.savedLangPref = () -> SurfaceAssetLoader.surfacePrefs(act).getString("ccapp.lang", "");
         syncLastSyncedPrefs();
-        lastSyncedLang = NativeHostBridge.lang();
+        String saved = savedLangPref.get();
+        lastSyncedLang = (saved != null && !saved.isEmpty()) ? saved : NativeHostBridge.lang();
     }
 
     private SurfaceBridgeRouter(String initialLang, Supplier<String> savedLangPref, NativeWebSurfacePane.Host host) {
@@ -271,7 +272,8 @@ public final class SurfaceBridgeRouter {
         SharedPreferences.Editor ed = SurfaceAssetLoader.surfacePrefs(act).edit();
         if (remove || value == null) ed.remove(key);
         else ed.putString(key, value);
-        ed.apply();
+        if ("ccapp.lang".equals(key)) ed.commit();
+        else ed.apply();
 
         if ("ccapp.uifont".equals(key)) {
             String uf = value == null ? "cc" : value;
@@ -366,7 +368,8 @@ public final class SurfaceBridgeRouter {
                 String lang = MiniJson.str(msg, "value", "");
                 String incomingPref = MiniJson.str(msg, "pref", "");
                 String savedPref = savedLangPref.get();
-                if ("auto".equals(savedPref) || "auto".equals(incomingPref)) {
+                boolean savedEmpty = savedPref == null || savedPref.isEmpty();
+                if ("auto".equals(savedPref) || (savedEmpty && "auto".equals(incomingPref))) {
                     if (!"auto".equals(lastSyncedLang)) { lastSyncedLang = "auto"; host.onLanguageChanged("auto"); }
                 } else if (shouldPersistLanguageSync(savedPref, incomingPref)) {
                     if (!lang.isEmpty() && !lang.equals(lastSyncedLang)) { lastSyncedLang = lang; host.onLanguageChanged(lang); }

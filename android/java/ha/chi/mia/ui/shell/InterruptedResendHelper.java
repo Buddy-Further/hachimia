@@ -3,8 +3,12 @@ package ha.chi.mia.ui.shell;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.net.NativeDrawerClient;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -42,5 +46,35 @@ final class InterruptedResendHelper {
         return new NativeSessionMetaSync.ResendResult(
             restoreProj, pid, pPath, pName, restorePin,
             restorePin ? new LinkedHashMap<>(pin) : Map.of(), showCut);
+    }
+
+    static String continueIdem(String runId) {
+        String raw = runId == null ? "" : runId;
+        StringBuilder sb = new StringBuilder(raw.length() + 10);
+        sb.append("intr_cont_");
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                || (c >= '0' && c <= '9') || c == '_' || c == '-';
+            sb.append(ok ? c : '_');
+        }
+        String full = sb.toString();
+        if (full.length() <= 64) return full;
+        return full.substring(0, 54) + "_" + shortHexHash(raw);
+    }
+
+    private static String shortHexHash(String raw) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(8);
+            for (int i = 0; i < 4; i++) {
+                int v = digest[i] & 0xFF;
+                if (v < 16) hex.append('0');
+                hex.append(Integer.toHexString(v));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException unreachable) {
+            return String.format(Locale.ROOT, "%08x", raw.hashCode());
+        }
     }
 }

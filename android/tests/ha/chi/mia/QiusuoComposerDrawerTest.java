@@ -15,6 +15,8 @@ import ha.chi.mia.ui.model.DrawerCodec;
 import ha.chi.mia.ui.model.DrawerLogic;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
+import ha.chi.mia.ui.model.LiveStatusQueries;
+import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.shell.NewChatSendSequencer;
@@ -63,6 +65,9 @@ public final class QiusuoComposerDrawerTest {
         testBatch01NewChatRapidSendFix12();
         testBatch01UploadAdoptOwnerFix13();
         testBatch01SystemShareSwitchFix6();
+        testRedTeamRtA01TrackedRunIdGuard();
+        testRedTeamRtA02UploadAdoptLockout();
+        testRedTeamRtA09ContinueIdemAndDoubleTap();
 
         System.out.println("PASS QiusuoComposerDrawerTest (" + passed + " assertions)");
     }
@@ -1063,6 +1068,153 @@ public final class QiusuoComposerDrawerTest {
             "#17: pre-switch attachment lands on B, not A");
         tIso.adjustUploadingCount(tokAfterReturnA, -1);
         check(tIso.uploadingCountForCurrent() == 0, "#17: finishing A's own upload clears A count to 0");
+    }
+
+    private static void testRedTeamRtA02UploadAdoptLockout() {
+        ComposerModels.AttachmentItem att = new ComposerModels.AttachmentItem("uploads/rt.png", "rt.png", "image", 64L, false);
+        // 1) A(ep:2) uploading -> switch C -> back A(ep:4) -> ACP switch A->B -> finish/fail -> B == 0 & attachment in B, C->B == 0
+        ComposerUploadTracker t1 = new ComposerUploadTracker();
+        DraftStore d1 = DraftStore.forPreferences(new MemorySharedPreferences());
+        t1.switchSession("A");
+        String tokEp2 = t1.captureOwnerTokenFor("A");
+        t1.adjustUploadingCount(tokEp2, 1);
+        t1.switchSession("C");
+        t1.switchSession("A");
+        check(t1.uploadingCountForCurrent() == 1, "RT-A02-1: returning to A still shows 1 uploading");
+        check(t1.adoptSwitchedSession("A", "B"), "RT-A02-1: adoptSwitchedSession A->B succeeds");
+        check(t1.uploadingCountForCurrent() == 1, "RT-A02-1: B inherits 1 in-flight upload");
+        int afterDone1 = t1.adjustUploadingCount(tokEp2, -1);
+        ComposerUploadTracker.OwnerResolution res1 = t1.resolve(tokEp2);
+        check(afterDone1 == 0 && t1.uploadingCountForCurrent() == 0,
+            "RT-A02-1: B uploadingCountForCurrent MUST drop to 0 after old epoch upload finishes (got " + t1.uploadingCountForCurrent() + ")");
+        check("B".equals(res1.storageSessionId()) && res1.matchesCurrent(),
+            "RT-A02-1: attachment resolves to B (got " + res1.storageSessionId() + ")");
+        d1.putAway(res1.storageSessionId(), "", List.of(att));
+        check(d1.get("B") != null && d1.get("B").attachments().size() == 1 && d1.get("A") == null,
+            "RT-A02-1: attachment stored in B only");
+        t1.switchSession("C");
+        t1.switchSession("B");
+        check(t1.uploadingCountForCurrent() == 0, "RT-A02-1: revisiting C->B remains 0");
+
+        // 2) On C capture A's ownerToken -> upload -> back A -> ACP switch A->B -> finish -> B == 0 & attachment in B
+        ComposerUploadTracker t2 = new ComposerUploadTracker();
+        DraftStore d2 = DraftStore.forPreferences(new MemorySharedPreferences());
+        t2.switchSession("C");
+        String tokAwayA = t2.captureOwnerTokenFor("A");
+        t2.adjustUploadingCount(tokAwayA, 1);
+        t2.switchSession("A");
+        check(t2.uploadingCountForCurrent() == 1, "RT-A02-2: switching to A shows away upload count=1");
+        check(t2.adoptSwitchedSession("A", "B"), "RT-A02-2: adoptSwitchedSession A->B succeeds");
+        int afterDone2 = t2.adjustUploadingCount(tokAwayA, -1);
+        ComposerUploadTracker.OwnerResolution res2 = t2.resolve(tokAwayA);
+        check(afterDone2 == 0 && t2.uploadingCountForCurrent() == 0,
+            "RT-A02-2: B uploadingCountForCurrent MUST drop to 0 after away upload finishes (got " + t2.uploadingCountForCurrent() + ")");
+        check("B".equals(res2.storageSessionId()) && res2.matchesCurrent(),
+            "RT-A02-2: away upload attachment resolves to B (got " + res2.storageSessionId() + ")");
+        d2.putAway(res2.storageSessionId(), "", List.of(att));
+        check(d2.get("B") != null && d2.get("B").attachments().size() == 1 && d2.get("A") == null,
+            "RT-A02-2: away upload attachment stored in B only");
+    }
+
+    private static void testRedTeamRtA01TrackedRunIdGuard() throws Exception {
+        Class<?> routerCls = Class.forName("ha.chi.mia.ui.shell.NativeWorkspaceComposerRouter");
+        Method shouldUpdate = routerCls.getDeclaredMethod("shouldUpdateTrackedRunId",
+            String.class, NativeActionClient.SendResult.class);
+        shouldUpdate.setAccessible(true);
+
+        Class<?> livenessCls = Class.forName("ha.chi.mia.ui.shell.ChatLivenessTracker");
+        var ctor = livenessCls.getDeclaredConstructor();
+        ctor.setAccessible(true);
+        Object liveness = ctor.newInstance();
+        Method getTracked = livenessCls.getDeclaredMethod("trackedRunId");
+        Method setTracked = livenessCls.getDeclaredMethod("setTrackedRunId", String.class);
+        Method matchesView = livenessCls.getDeclaredMethod("matchesCurrentView", String.class, String.class, String.class);
+        getTracked.setAccessible(true);
+        setTracked.setAccessible(true);
+        matchesView.setAccessible(true);
+
+        // Blank new chat sends M1 (started=true, id=r1), then queued M2 (started=false, id=r2), then interjected M3 (injected=true, id=r3)
+        NativeActionClient.SendResult res1 = new NativeActionClient.SendResult(true, "r1", true, false, false, 200, "");
+        NativeActionClient.SendResult res2 = new NativeActionClient.SendResult(true, "r2", false, false, false, 200, "");
+        NativeActionClient.SendResult res3 = new NativeActionClient.SendResult(true, "r3", false, true, false, 200, "");
+        NativeActionClient.SendResult resNext = new NativeActionClient.SendResult(true, "r4", true, false, false, 200, "");
+        NativeActionClient.SendResult resFail = new NativeActionClient.SendResult(false, "r5", true, false, false, 500, "err");
+
+        String cur = (String) getTracked.invoke(liveness);
+        if ((boolean) shouldUpdate.invoke(null, cur, res1)) setTracked.invoke(liveness, res1.runId());
+        check("r1".equals(getTracked.invoke(liveness)), "RT-A01: M1 started=true sets trackedRunId=r1");
+
+        cur = (String) getTracked.invoke(liveness);
+        check(!(boolean) shouldUpdate.invoke(null, cur, res2), "RT-A01: queued M2 MUST NOT overwrite trackedRunId=r1");
+        if ((boolean) shouldUpdate.invoke(null, cur, res2)) setTracked.invoke(liveness, res2.runId());
+        check("r1".equals(getTracked.invoke(liveness)), "RT-A01: trackedRunId stays r1 after M2 queued");
+
+        cur = (String) getTracked.invoke(liveness);
+        check(!(boolean) shouldUpdate.invoke(null, cur, res3), "RT-A01: interjected M3 MUST NOT overwrite trackedRunId=r1");
+        if ((boolean) shouldUpdate.invoke(null, cur, res3)) setTracked.invoke(liveness, res3.runId());
+        check("r1".equals(getTracked.invoke(liveness)), "RT-A01: trackedRunId stays r1 after M3 injected");
+
+        check((boolean) shouldUpdate.invoke(null, "", res2), "RT-A01: initial queued send when trackedRunId is empty still adopts r2");
+        check((boolean) shouldUpdate.invoke(null, "r1", resNext), "RT-A01: later started=true run updates trackedRunId");
+        check(!(boolean) shouldUpdate.invoke(null, "", resFail), "RT-A01: failed SendResult never updates trackedRunId");
+        check(!(boolean) shouldUpdate.invoke(null, "", res3), "RT-A01: injected SendResult never updates trackedRunId");
+
+        String tracked = (String) getTracked.invoke(liveness);
+        LiveStatusModels.LiveSnapshot snap = new LiveStatusModels.LiveSnapshot(
+            List.of(new LiveStatusModels.ActiveRunInfo("r1", "c1", "", "M1", "", "", 1000L, false, false, "default",
+                List.of(new LiveStatusModels.PendingPermInfo("p1", "r1", "Bash", "Bash", "ls", "ls", "", "", List.of(), false, "", "", false, false, List.of(), false)),
+                List.of())),
+            List.of(new LiveStatusModels.QueueEntry("r2", "c2", "M2", "", "r1", 1001L, false, false, false, false)),
+            List.of(), Map.of(), 3, "antigravity", "m1", "", "default");
+        LiveStatusModels.ActiveRunInfo active = LiveStatusQueries.runForSession(snap, "", tracked);
+        List<LiveStatusModels.PendingPermInfo> perms = LiveStatusQueries.pendingPermsForSession(snap, "", tracked);
+        boolean viewMatches = (boolean) matchesView.invoke(liveness, "", "", "r1");
+        check(active != null && "r1".equals(active.id()), "RT-A01: runForSession retains active run r1");
+        check(perms.size() == 1 && "p1".equals(perms.get(0).id()), "RT-A01: pendingPermsForSession retains p1");
+        check(viewMatches, "RT-A01: ChatLivenessTracker.matchesCurrentView retains r1");
+    }
+
+    private static void testRedTeamRtA09ContinueIdemAndDoubleTap() throws Exception {
+        Class<?> helperCls = Class.forName("ha.chi.mia.ui.shell.InterruptedResendHelper");
+        Method planM = helperCls.getDeclaredMethod("plan",
+            String.class, LiveStatusModels.InterruptedRun.class, List.class, boolean.class);
+        Method idemM = helperCls.getDeclaredMethod("continueIdem", String.class);
+        planM.setAccessible(true);
+        idemM.setAccessible(true);
+
+        // 1) Empty string pin preserved and restorePin == true
+        var snap = ha.chi.mia.ui.model.LiveStatusCodec.decodeSnapshotObj(MiniJson.asObj(MiniJson.parse(
+            "{\"interrupted\":[{\"id\":\"i-pin\",\"sessionId\":\"\",\"text\":\"hello\",\"why\":\"unstarted\","
+            + "\"req\":{\"projectId\":\"\",\"pin\":{\"model\":\"\",\"effort\":\"\"}}}]}")));
+        Object resendRes = planM.invoke(null, "", snap.interrupted().get(0), List.of(), true);
+        Method restorePinM = resendRes.getClass().getMethod("restorePin");
+        check((boolean) restorePinM.invoke(resendRes), "RT-A09: InterruptedResendHelper.plan restores pin with empty model/effort");
+
+        // 2) continueIdem matches ^[A-Za-z0-9_-]{8,64}$, deterministic and collision-safe for long IDs
+        String kEmpty = (String) idemM.invoke(null, "");
+        String kShort = (String) idemM.invoke(null, "r1");
+        String kSpec = (String) idemM.invoke(null, "run:1/a b");
+        String longPrefix = "run_" + "x".repeat(60);
+        String kLong1 = (String) idemM.invoke(null, longPrefix + "_1");
+        String kLong2 = (String) idemM.invoke(null, longPrefix + "_2");
+        String kLong1Again = (String) idemM.invoke(null, longPrefix + "_1");
+        for (String k : new String[] { kEmpty, kShort, kSpec, kLong1, kLong2 }) {
+            check(k != null && k.matches("^[A-Za-z0-9_-]{8,64}$"),
+                "RT-A09: continueIdem matches ^[A-Za-z0-9_-]{8,64}$: " + k);
+        }
+        check(kLong1.equals(kLong1Again) && !kLong1.equals(kLong2),
+            "RT-A09: continueIdem is stable and distinguishes long runIds differing at suffix");
+
+        // 3) ComposerPermStripView.tryClaimContinueClick deduplicates same runId while allowing distinct runIds
+        Class<?> stripCls = Class.forName("ha.chi.mia.ui.composer.ComposerPermStripView");
+        Method claimM = stripCls.getDeclaredMethod("tryClaimContinueClick", Set.class, String.class);
+        claimM.setAccessible(true);
+        Set<String> claimed = new java.util.HashSet<>();
+        check((boolean) claimM.invoke(null, claimed, "run-1"), "RT-A09: first click for run-1 allowed");
+        check(!(boolean) claimM.invoke(null, claimed, "run-1"), "RT-A09: duplicate click for run-1 blocked");
+        check((boolean) claimM.invoke(null, claimed, "run-2"), "RT-A09: click for distinct run-2 allowed");
+        check(!(boolean) claimM.invoke(null, claimed, ""), "RT-A09: empty runId rejected");
+        check(!(boolean) claimM.invoke(null, claimed, null), "RT-A09: null runId rejected");
     }
 
     private static void testBatch01SystemShareSwitchFix6() throws Exception {
