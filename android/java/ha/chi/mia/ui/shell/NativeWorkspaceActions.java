@@ -38,7 +38,7 @@ final class NativeWorkspaceActions {
     private final NativeWorkspaceSessionOps sessionOps;
 
     private File pendingCamFile;
-    private String pendingAttachSid = "";
+    private String pendingAttachOwner = "";
     private long agentTicket;
     private AlertDialog activeAgentDialog;
     private boolean destroyed;
@@ -74,7 +74,7 @@ final class NativeWorkspaceActions {
     }
 
     void pickFiles(String sessionId) {
-        pendingAttachSid = sessionId == null ? "" : sessionId;
+        pendingAttachOwner = composer.captureOwnerTokenFor(sessionId);
         try {
             act.startActivityForResult(NativeHostBridge.pickFilesIntent(true), REQ_NATIVE_PICK);
         } catch (Exception e) {
@@ -83,7 +83,7 @@ final class NativeWorkspaceActions {
     }
 
     void takePhoto(String sessionId) {
-        pendingAttachSid = sessionId == null ? "" : sessionId;
+        pendingAttachOwner = composer.captureOwnerTokenFor(sessionId);
         try {
             File f = NativeHostBridge.newCameraFile(act);
             pendingCamFile = f;
@@ -98,23 +98,23 @@ final class NativeWorkspaceActions {
     }
 
     void takeScreenshot(String sessionId, int delaySec) {
-        final String ownerSid = sessionId == null ? "" : sessionId;
+        final String ownerToken = composer.captureOwnerTokenFor(sessionId);
         final int delay = Math.max(0, Math.min(30, delaySec));
         String shotToken = NativeHostBridge.armPrivShot(delay);
         if (shotToken != null && !shotToken.isEmpty() && !NativeHostBridge.bridgeOnly()) {
             if (delay > 0) toast(NativeTheme.f("延迟 {0} 秒", delay));
             if (destroyed || io.isShutdown()) return;
-            bumpUpload(ownerSid, 1);
+            bumpUpload(ownerToken, 1);
             io.execute(() -> {
                 NativeActionClient.UploadResult r = NativeActionClient.requestPrivScreenshot(act, delay, shotToken);
                 ui.post(() -> {
-                    bumpUpload(ownerSid, -1);
+                    bumpUpload(ownerToken, -1);
                     if (destroyed) return;
                     if (r.ok() && r.item() != null) {
-                        composer.addAttachment(ownerSid, r.item());
+                        composer.addAttachment(ownerToken, r.item());
                         toast(NativeTheme.t("截屏已附加"));
                     } else {
-                        captureWindowFallback(ownerSid);
+                        captureWindowFallback(ownerToken);
                     }
                 });
             });
@@ -122,13 +122,13 @@ final class NativeWorkspaceActions {
         }
         if (delay > 0) {
             toast(NativeTheme.f("延迟 {0} 秒", delay));
-            ui.postDelayed(() -> { if (!destroyed) captureWindowFallback(ownerSid); }, delay * 1000L);
+            ui.postDelayed(() -> { if (!destroyed) captureWindowFallback(ownerToken); }, delay * 1000L);
         } else {
-            captureWindowFallback(ownerSid);
+            captureWindowFallback(ownerToken);
         }
     }
 
-    private void captureWindowFallback(String ownerSid) {
+    private void captureWindowFallback(String ownerToken) {
         if (destroyed || io.isShutdown()) return;
         byte[] png = NativeHostBridge.captureWindowPngBytes(act);
         if (png == null || png.length == 0) {
@@ -136,14 +136,14 @@ final class NativeWorkspaceActions {
             return;
         }
         String name = "screenshot-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".png";
-        bumpUpload(ownerSid, 1);
+        bumpUpload(ownerToken, 1);
         io.execute(() -> {
             NativeActionClient.UploadResult r = NativeActionClient.uploadAttachment(act, name, png, "image/png");
             ui.post(() -> {
-                bumpUpload(ownerSid, -1);
+                bumpUpload(ownerToken, -1);
                 if (destroyed) return;
                 if (r.ok() && r.item() != null) {
-                    composer.addAttachment(ownerSid, r.item());
+                    composer.addAttachment(ownerToken, r.item());
                     toast("当前画面截屏已附加");
                 } else {
                     toast("截屏上传失败：" + r.error());
@@ -156,13 +156,13 @@ final class NativeWorkspaceActions {
         if (req == REQ_NATIVE_PICK) {
             Uri[] uris = NativeHostBridge.extractPickedUris(act, res, data);
             if (uris == null || uris.length == 0) return true;
-            uploadUris(pendingAttachSid, Arrays.asList(uris));
+            uploadUris(pendingAttachOwner, Arrays.asList(uris));
             return true;
         }
         if (req == REQ_NATIVE_CAM) {
             File f = pendingCamFile;
             pendingCamFile = null;
-            final String owner = pendingAttachSid;
+            final String owner = pendingAttachOwner;
             if (res != Activity.RESULT_OK || f == null || !f.exists()) {
                 if (f != null && !f.delete()) { /* 清理空临时拍照文件 */ }
                 return true;
@@ -286,29 +286,29 @@ final class NativeWorkspaceActions {
     }
 
     void uploadUris(List<Uri> uris) {
-        uploadUris(chatView.controller().store().getState().sessionId(), uris);
+        uploadUris(composer.captureOwnerTokenFor(chatView.controller().store().getState().sessionId()), uris);
     }
 
-    void uploadUris(String ownerSid, List<Uri> uris) {
+    void uploadUris(String ownerToken, List<Uri> uris) {
         if (uris == null || uris.isEmpty()) return;
-        String owner = ownerSid == null ? "" : ownerSid;
+        String owner = ownerToken == null ? "" : ownerToken;
         for (Uri u : uris) {
             if (u != null) uploadUriAsync(owner, u);
         }
     }
 
-    private void uploadUriAsync(String ownerSid, Uri uri) {
+    private void uploadUriAsync(String ownerToken, Uri uri) {
         if (destroyed || io.isShutdown()) return;
-        bumpUpload(ownerSid, 1);
+        bumpUpload(ownerToken, 1);
         io.execute(() -> {
             String name = NativeHostBridge.readContentDisplayName(act, uri);
             NativeActionClient.UploadResult up = NativeActionClient.uploadUriStream(act, uri, name);
             final NativeActionClient.UploadResult res = up;
             ui.post(() -> {
-                bumpUpload(ownerSid, -1);
+                bumpUpload(ownerToken, -1);
                 if (destroyed) return;
                 if (res.ok() && res.item() != null) {
-                    composer.addAttachment(ownerSid, res.item());
+                    composer.addAttachment(ownerToken, res.item());
                     toast("已附加 " + res.item().name());
                 } else {
                     toast("上传「" + name + "」失败：" + res.error());
@@ -317,8 +317,8 @@ final class NativeWorkspaceActions {
         });
     }
 
-    private void bumpUpload(String ownerSid, int delta) {
-        composer.adjustUploadingCount(ownerSid, delta);
+    private void bumpUpload(String ownerToken, int delta) {
+        composer.adjustUploadingCount(ownerToken, delta);
     }
 
     private void toast(String msg) {

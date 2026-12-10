@@ -29,8 +29,10 @@ import java.util.Map;
  * Loads original read-only web assets bundled inside APK assets/app/web/ and assembles
  * the isolated surface HTML, app.js (with disabled chat boot + bridge tail) and boot config script.
  */
-final class SurfaceAssetLoader {
+public final class SurfaceAssetLoader {
     private static final String PREF_SURFACE = "native_surface_ls_v1";
+    private static final String PREF_SURFACE_DRAFTS = "native_surface_drafts_v1";
+    private static final int MAX_STORED_DRAFTS = 16;
     private static final String WEB_ROOT = "app/web";
     private static final String SURFACE_ROOT = "native-surface";
 
@@ -39,9 +41,67 @@ final class SurfaceAssetLoader {
 
     private SurfaceAssetLoader() {}
 
-    static SharedPreferences surfacePrefs(Context ctx) {
+    public static SharedPreferences surfacePrefs(Context ctx) {
         Context app = ctx.getApplicationContext();
         return (app != null ? app : ctx).getSharedPreferences(PREF_SURFACE, Context.MODE_PRIVATE);
+    }
+
+    static SharedPreferences surfaceDraftPrefs(Context ctx) {
+        Context app = ctx.getApplicationContext();
+        return (app != null ? app : ctx).getSharedPreferences(PREF_SURFACE_DRAFTS, Context.MODE_PRIVATE);
+    }
+
+    static void saveSurfaceDraft(Context ctx, String key, String value) {
+        if (ctx == null || !SurfaceRoutePolicy.isSurfaceDraftKey(key)) return;
+        SharedPreferences sp = surfaceDraftPrefs(ctx);
+        Map<String, String> cur = new LinkedHashMap<>();
+        for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
+            if (e.getKey() != null && e.getValue() instanceof String s) cur.put(e.getKey(), s);
+        }
+        Map<String, String> next = mergeDraftUpdate(cur, key, value, MAX_STORED_DRAFTS);
+        SharedPreferences.Editor ed = sp.edit();
+        for (String oldKey : cur.keySet()) {
+            if (!next.containsKey(oldKey)) ed.remove(oldKey);
+        }
+        if (value == null) ed.remove(key);
+        else if (next.containsKey(key)) ed.putString(key, value);
+        ed.apply();
+    }
+
+    public static Map<String, String> mergeDraftUpdate(
+        Map<String, String> existing, String key, String value, int maxEntries
+    ) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (existing != null) out.putAll(existing);
+        if (!SurfaceRoutePolicy.isSurfaceDraftKey(key)) return out;
+        if (value == null) {
+            out.remove(key);
+            return out;
+        }
+        if (!SurfaceRoutePolicy.isAllowedSurfacePref(key, value)) return out;
+        out.put(key, value);
+        int cap = Math.max(1, maxEntries);
+        while (out.size() > cap) {
+            String oldestKey = null;
+            long oldestAt = Long.MAX_VALUE;
+            for (Map.Entry<String, String> e : out.entrySet()) {
+                long at = extractDraftAt(e.getValue());
+                if (oldestKey == null || at < oldestAt) {
+                    oldestKey = e.getKey();
+                    oldestAt = at;
+                }
+            }
+            if (oldestKey == null) break;
+            out.remove(oldestKey);
+        }
+        return out;
+    }
+
+    private static long extractDraftAt(String json) {
+        if (json == null || json.isEmpty()) return 0L;
+        try {
+            return MiniJson.numLong(MiniJson.asObj(MiniJson.parse(json)), "at", 0L);
+        } catch (RuntimeException ignored) { /* malformed draft treated as oldest */ return 0L; }
     }
 
     static byte[] loadSurfaceHtml(Context ctx) throws IOException {
@@ -100,7 +160,7 @@ final class SurfaceAssetLoader {
         int insetR,
         int insetB
     ) {
-        Map<String, String> prefs = collectInitialLocalStorage(ctx, theme);
+        Map<String, String> prefs = collectInitialLocalStorage(ctx, theme, mode);
         Map<String, Object> boot = new LinkedHashMap<>();
         boot.put("mode", mode);
         boot.put("page", page == null ? "" : page);
@@ -149,13 +209,67 @@ final class SurfaceAssetLoader {
         return JsonWriter.stringify(map);
     }
 
-    private static Map<String, String> collectInitialLocalStorage(Context ctx, NativeTheme theme) {
+    static Map<String, Object> buildThemeMessage(Context ctx) {
+        ThemePrefs tp = ThemePrefs.read(ctx);
+        String rawUfonts = surfacePrefs(ctx).getString("ccapp.ufonts", "");
+        String mergedUfonts = mergeActiveUserFontsJson(rawUfonts, tp.uifont, tp.readfont);
+        return buildThemeMessageFromPrefs(
+            NativeHostBridge.isUiDark(ctx),
+            encodeThemePref(tp),
+            tp.fs,
+            tp.uifont,
+            tp.readfont,
+            readUiJsonWithAccent(ctx),
+            mergedUfonts
+        );
+    }
+
+    public static Map<String, Object> buildThemeMessageFromPrefs(
+        boolean sysDark,
+        String themePref,
+        String fs,
+        String uifont,
+        String readfont,
+        String uiJson,
+        String ufontsJson
+    ) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("t", "theme");
+        m.put("sysDark", sysDark);
+        m.put("themePref", themePref == null ? "ss-auto" : themePref);
+        m.put("fs", fs == null || fs.isEmpty() ? "m" : fs);
+        m.put("uifont", uifont == null || uifont.isEmpty() ? "cc" : uifont);
+        m.put("readfont", readfont == null || readfont.isEmpty() ? "serif" : readfont);
+        m.put("uiJson", uiJson == null ? "{}" : uiJson);
+        if (ufontsJson != null && !ufontsJson.isEmpty()) {
+            m.put("ufonts", ufontsJson);
+        }
+        return m;
+    }
+
+    public static String resolveBootLanguagePref(String surfacePref, String uiLang) {
+        if ("auto".equals(surfacePref) || "auto".equals(uiLang)) return "auto";
+        if (surfacePref != null && !surfacePref.isEmpty()) return surfacePref;
+        return uiLang == null ? "" : uiLang;
+    }
+
+    private static Map<String, String> collectInitialLocalStorage(Context ctx, NativeTheme theme, String mode) {
         Map<String, String> out = new LinkedHashMap<>();
         SharedPreferences sp = surfacePrefs(ctx);
         for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
             if (e.getKey() != null && e.getValue() instanceof String s
+                && !SurfaceRoutePolicy.isSurfaceDraftKey(e.getKey())
                 && SurfaceRoutePolicy.isAllowedSurfacePref(e.getKey(), s)) {
                 out.put(e.getKey(), s);
+            }
+        }
+        if ("viewer".equals(mode)) {
+            SharedPreferences dp = surfaceDraftPrefs(ctx);
+            for (Map.Entry<String, ?> e : dp.getAll().entrySet()) {
+                if (SurfaceRoutePolicy.isSurfaceDraftKey(e.getKey()) && e.getValue() instanceof String s
+                    && SurfaceRoutePolicy.isAllowedSurfacePref(e.getKey(), s)) {
+                    out.put(e.getKey(), s);
+                }
             }
         }
         ThemePrefs tp = ThemePrefs.read(ctx);
@@ -166,9 +280,10 @@ final class SurfaceAssetLoader {
         if (!mergedFonts.isEmpty()) out.put("ccapp.ufonts", mergedFonts);
         out.put("ccapp.fs", tp.fs);
         out.put("cc.ui", readUiJsonWithAccent(ctx));
-        String langPref = NativeHostBridge.readUiPrefs(ctx).get("lang");
-        if (langPref != null && !langPref.isEmpty()) {
-            out.put("ccapp.lang", langPref);
+        String resolvedLangPref = resolveBootLanguagePref(
+            out.get("ccapp.lang"), NativeHostBridge.readUiPrefs(ctx).get("lang"));
+        if (!resolvedLangPref.isEmpty()) {
+            out.put("ccapp.lang", resolvedLangPref);
         }
         if ("1".equals(NativeHostBridge.readUiPrefs(ctx).get("cc_lay_fold_seen"))) {
             out.put("cc_lay_fold_seen", "1");

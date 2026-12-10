@@ -2,9 +2,11 @@ package ha.chi.mia.ui.model;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 纯 JVM 实时运行态按会话查询与权限模式辅助方法（零 Android 依赖）。
@@ -38,14 +40,69 @@ public final class LiveStatusQueries {
         String tid = UiBlock.safe(trackedRunId);
         List<LiveStatusModels.QueueEntry> out = new ArrayList<>();
         for (LiveStatusModels.QueueEntry q : snap.queue()) {
+            if (q == null) continue;
+            String qSid = UiBlock.safe(q.sessionId());
             if (!sid.isEmpty()) {
-                if (sid.equals(q.sessionId())) out.add(q);
-            } else if (q.sessionId().isEmpty()
-                && (tid.isEmpty() || tid.equals(q.id()) || tid.equals(q.follow()) || q.intr())) {
+                if (sid.equals(qSid) || (qSid.isEmpty() && queueBelongsToSession(snap, q, sid, tid))) {
+                    out.add(q);
+                }
+            } else if (qSid.isEmpty() && queueBelongsToBlankView(snap, q, tid)) {
                 out.add(q);
             }
         }
         return Collections.unmodifiableList(out);
+    }
+
+    private static boolean queueBelongsToSession(
+        LiveStatusModels.LiveSnapshot snap, LiveStatusModels.QueueEntry q, String sid, String tid
+    ) {
+        if (!tid.isEmpty() && followsTarget(snap, q, tid)) return true;
+        String root = resolveFollowRoot(snap, q);
+        if (root.startsWith("sid:")) return sid.equals(root.substring(4));
+        if (!root.startsWith("run:")) return false;
+        String rid = root.substring(4);
+        for (LiveStatusModels.ActiveRunInfo r : snap.runs()) {
+            if (r != null && rid.equals(r.id()) && sid.equals(r.sessionId())) return true;
+        }
+        return false;
+    }
+
+    private static boolean queueBelongsToBlankView(
+        LiveStatusModels.LiveSnapshot snap, LiveStatusModels.QueueEntry q, String tid
+    ) {
+        if (q.intr()) return true;
+        if (!tid.isEmpty()) return followsTarget(snap, q, tid);
+        return resolveFollowRoot(snap, q).isEmpty();
+    }
+
+    private static boolean followsTarget(LiveStatusModels.LiveSnapshot snap, LiveStatusModels.QueueEntry q, String targetId) {
+        if (targetId.equals(q.id()) || targetId.equals(q.follow())) return true;
+        String cur = UiBlock.safe(q.follow());
+        Set<String> seen = new HashSet<>();
+        while (!cur.isEmpty() && seen.add(cur)) {
+            if (targetId.equals(cur)) return true;
+            LiveStatusModels.QueueEntry next = findQueueById(snap, cur);
+            cur = next == null ? "" : UiBlock.safe(next.follow());
+        }
+        return false;
+    }
+
+    private static String resolveFollowRoot(LiveStatusModels.LiveSnapshot snap, LiveStatusModels.QueueEntry q) {
+        String cur = UiBlock.safe(q.follow());
+        Set<String> seen = new HashSet<>();
+        while (!cur.isEmpty() && seen.add(cur)) {
+            for (LiveStatusModels.ActiveRunInfo r : snap.runs()) if (r != null && cur.equals(r.id())) return "run:" + r.id();
+            LiveStatusModels.QueueEntry next = findQueueById(snap, cur);
+            if (next == null) break;
+            if (!UiBlock.safe(next.sessionId()).isEmpty()) return "sid:" + next.sessionId();
+            cur = UiBlock.safe(next.follow());
+        }
+        return "";
+    }
+
+    private static LiveStatusModels.QueueEntry findQueueById(LiveStatusModels.LiveSnapshot snap, String id) {
+        for (LiveStatusModels.QueueEntry e : snap.queue()) if (e != null && id.equals(e.id())) return e;
+        return null;
     }
 
     public static List<LiveStatusModels.PendingPermInfo> pendingPermsForSession(

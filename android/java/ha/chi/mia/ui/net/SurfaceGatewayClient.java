@@ -35,7 +35,7 @@ public final class SurfaceGatewayClient implements AutoCloseable {
     });
 
     public record RawReply(int status, String contentType, String contentDisposition, String mtime, byte[] body) {}
-    public record StreamReply(int status, String contentType, long length, String contentRange, InputStream body) {}
+    public record StreamReply(int status, String contentType, long length, String contentRange, String mtime, InputStream body) {}
 
     private final Context context;
     private final Set<HttpURLConnection> active = new HashSet<>();
@@ -73,30 +73,45 @@ public final class SurfaceGatewayClient implements AutoCloseable {
         }
     }
 
+    public static Map<String, String> buildStreamResponseHeaders(Map<String, String> baseHeaders, StreamReply reply) {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        if (baseHeaders != null) out.putAll(baseHeaders);
+        if (reply != null) {
+            if (reply.contentRange() != null && !reply.contentRange().isEmpty()) {
+                out.put("Content-Range", reply.contentRange());
+            }
+            if (reply.mtime() != null && !reply.mtime().isEmpty()) {
+                out.put("X-Mtime", reply.mtime());
+            }
+        }
+        return out;
+    }
+
     public StreamReply openStream(String pathAndQuery, String range) throws IOException {
         if (!SurfaceRoutePolicy.isAllowedStreamGet(pathAndQuery)) {
-            return new StreamReply(403, "text/plain", 0, null, null);
+            return new StreamReply(403, "text/plain", 0, null, "", null);
         }
         if (range != null && !range.isEmpty() && !range.matches("bytes=[0-9]{1,12}-[0-9]{0,12}")) {
-            return new StreamReply(400, "text/plain", 0, null, null);
+            return new StreamReply(400, "text/plain", 0, null, "", null);
         }
         HttpURLConnection conn = connect("GET", pathAndQuery, null, "", null, 15_000, range);
         boolean retain = false;
         try {
             int status = conn.getResponseCode();
             if (status != 200 && status != 206) {
-                return new StreamReply(status, "text/plain", 0, null, null);
+                return new StreamReply(status, "text/plain", 0, null, "", null);
             }
             String ct = conn.getContentType();
             if (ct == null || ct.isEmpty()) ct = SurfaceRoutePolicy.mimeForPath(pathAndQuery);
             long length = conn.getContentLengthLong();
             if (length > MAX_STREAM_FILE) {
-                return new StreamReply(413, "text/plain", 0, null, null);
+                return new StreamReply(413, "text/plain", 0, null, "", null);
             }
             String cr = conn.getHeaderField("Content-Range");
+            String mtime = conn.getHeaderField("X-Mtime");
             InputStream raw = conn.getInputStream();
             retain = true;
-            return new StreamReply(status, ct, length, cr, new FilterInputStream(raw) {
+            return new StreamReply(status, ct, length, cr, mtime == null ? "" : mtime, new FilterInputStream(raw) {
                 private long readCount = 0;
 
                 @Override public int read(byte[] b, int off, int len) throws IOException {

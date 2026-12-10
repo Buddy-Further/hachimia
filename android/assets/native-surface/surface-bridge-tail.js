@@ -79,6 +79,31 @@
     };
   } else {
     draftIdb = () => Promise.reject(new Error("no-idb"));
+    let __sfLastDirty = false, __sfLastDirtyPath = "";
+    function __sfSyncDirty() {
+      const d = !!VW.dirty, p = d ? String(VW.path || "") : "";
+      if (d === __sfLastDirty && p === __sfLastDirtyPath) return;
+      __sfLastDirty = d; __sfLastDirtyPath = p;
+      __sfSend({ t: "viewer_dirty", dirty: d, path: p });
+    }
+    function __sfFlushDraft() {
+      if (!VW.dirty || !VW.path) return;
+      clearTimeout(VW.dt);
+      const txt = vwText();
+      if (typeof txt === "string" && txt.length <= 1024 * 1024) {
+        try { localStorage.setItem(draftKey(), JSON.stringify({ at: Date.now(), text: txt })); }
+        catch { /* ignore localStorage quota error */ }
+      }
+    }
+    const __sfOrigDraftSave = draftSave;
+    draftSave = function () { __sfOrigDraftSave(); __sfSyncDirty(); };
+    const __sfOrigDraftClear = draftClear;
+    draftClear = function (key) { __sfOrigDraftClear(key); __sfSyncDirty(); };
+    const __sfOrigVwRenderActs = vwRenderActs;
+    vwRenderActs = function (list) { __sfOrigVwRenderActs(list); __sfSyncDirty(); };
+    window.addEventListener("pagehide", __sfFlushDraft);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) __sfFlushDraft(); });
+    $("vw-body")?.addEventListener("focusout", __sfFlushDraft);
     shareFile = async function (p) {
       if (p) __sfSend({ t: "action", act: "share_file", path: String(p) });
     };
@@ -93,6 +118,7 @@
       new MutationObserver(() => {
         if (__sfViewerOpened && __sfVwEl.classList.contains("hidden")) {
           __sfViewerOpened = false;
+          __sfSyncDirty();
           __sfSend({ t: "action", act: "close" });
         }
       }).observe(__sfVwEl, { attributes: true, attributeFilter: ["class"] });
@@ -101,8 +127,8 @@
 
   let __sfViewerSeq = 0;
   async function __sfEnterViewer(path, line) {
-    const target = String(path || "").trim();
-    if (!target) { __sfSend({ t: "action", act: "close" }); return; }
+    const target = String(path || "");
+    if (!target.trim()) { __sfSend({ t: "action", act: "close" }); return; }
     if (VW.dirty && !confirm(t("有未保存的修改，丢弃？"))) return;
     if (VW.dirty) { VW.dirty = false; draftClear(); }
     const seq = ++__sfViewerSeq;

@@ -1342,5 +1342,6 @@
   "保存到…": "Save to…",
   "压缩": "Compress",
   "解压": "Extract",
-  "播放音视频": "Play media"
+  "播放音视频": "Play media",
+  "有未保存的修改，丢弃？": "Discard unsaved changes?"
 }

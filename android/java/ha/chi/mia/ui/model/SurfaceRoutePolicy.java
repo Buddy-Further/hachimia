@@ -23,6 +23,8 @@ public final class SurfaceRoutePolicy {
     );
 
     public static final int MAX_SURFACE_PREF_VALUE_CHARS = 64 * 1024;
+    public static final String DRAFT_KEY_PREFIX = "cc.draft:";
+    public static final int MAX_SURFACE_DRAFT_VALUE_CHARS = 1536 * 1024;
 
     /** 原生侧持久化键白名单（与 surface-shim.js SYNC_KEYS 严格一致，B5-12）。 */
     public static final Set<String> ALLOWED_SURFACE_PREF_KEYS = Set.of(
@@ -33,8 +35,19 @@ public final class SurfaceRoutePolicy {
         "cc_lay_fold", "cc.vw.wrap", "cc.vw.mdmode", "cc.vw.htmlmode"
     );
 
+    public static boolean isSurfaceDraftKey(String key) {
+        if (key == null || !key.startsWith(DRAFT_KEY_PREFIX)) return false;
+        if (key.length() <= DRAFT_KEY_PREFIX.length() || key.length() > 4096) return false;
+        if (key.indexOf('\0') >= 0 || key.indexOf('\n') >= 0 || key.indexOf('\r') >= 0) return false;
+        return key.charAt(DRAFT_KEY_PREFIX.length()) == '/';
+    }
+
     public static boolean isAllowedSurfacePref(String key, String value) {
-        if (key == null || !ALLOWED_SURFACE_PREF_KEYS.contains(key)) return false;
+        if (key == null) return false;
+        if (isSurfaceDraftKey(key)) {
+            return value == null || value.length() <= MAX_SURFACE_DRAFT_VALUE_CHARS;
+        }
+        if (!ALLOWED_SURFACE_PREF_KEYS.contains(key)) return false;
         return value == null || value.length() <= MAX_SURFACE_PREF_VALUE_CHARS;
     }
 

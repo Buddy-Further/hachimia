@@ -194,6 +194,35 @@ public final class SurfaceRoutePolicyTest {
         var parsedDir = WorkspaceFiles.parseDirectory("{\"path\":\"/w\",\"parent\":\"/\",\"entries\":[{\"name\":\"a.md\",\"dir\":false,\"kind\":\"text\",\"size\":2048}]}");
         check(parsedDir.entries().get(0).size() == 2048L, "parseDirectory parses entry size");
 
+        // 10. Batch 04 #4 & #5: controlled cc.draft:* allowlist & lossless trailing-space paths
+        check(SurfaceRoutePolicy.isSurfaceDraftKey("cc.draft:/sdcard/notes.md"), "valid draft key accepted");
+        check(SurfaceRoutePolicy.isSurfaceDraftKey("cc.draft:/workspace/report.txt "), "draft key with trailing space accepted");
+        check(!SurfaceRoutePolicy.isSurfaceDraftKey("cc.draft:"), "empty draft path rejected");
+        check(!SurfaceRoutePolicy.isSurfaceDraftKey("cc.draft:relative.txt"), "relative draft path rejected");
+        check(!SurfaceRoutePolicy.isSurfaceDraftKey("cc.draft:/bad\npath"), "newline in draft key rejected");
+        check(!SurfaceRoutePolicy.isSurfaceDraftKey("cc.draft:/bad\0path"), "NUL in draft key rejected");
+        check(SurfaceRoutePolicy.isAllowedSurfacePref("cc.draft:/sdcard/notes.md", "a".repeat(200_000)),
+            "draft value >64KB within 1.5MB cap accepted");
+        check(!SurfaceRoutePolicy.isAllowedSurfacePref("cc.draft:/sdcard/notes.md", "a".repeat(1536 * 1024 + 1)),
+            "oversized draft value >1.5MB rejected");
+        check(!SurfaceRoutePolicy.isAllowedSurfacePref("cc.profile", "a".repeat(64 * 1024 + 1)),
+            "non-draft pref remains capped at 64KB");
+
+        var spacedDir = WorkspaceFiles.parseDirectory(
+            "{\"path\":\"/w\",\"parent\":\"/\",\"entries\":["
+            + "{\"name\":\"report.txt\",\"dir\":false,\"kind\":\"text\",\"size\":10},"
+            + "{\"name\":\"report.txt \",\"dir\":false,\"kind\":\"text\",\"size\":20}"
+            + "]}");
+        check(spacedDir.entries().size() == 2, "parseDirectory keeps both report.txt and 'report.txt '");
+        String pNoSpace = WorkspaceFiles.child(spacedDir.path(), spacedDir.entries().get(0));
+        String pWithSpace = WorkspaceFiles.child(spacedDir.path(), spacedDir.entries().get(1));
+        check("/w/report.txt".equals(pNoSpace) && "/w/report.txt ".equals(pWithSpace),
+            "WorkspaceFiles.child preserves trailing space without trimming");
+        check("report.txt ".equals(WorkspaceFiles.name(pWithSpace)),
+            "WorkspaceFiles.name preserves trailing space");
+        check("/api/file?path=%2Fw%2Freport.txt%20".equals(WorkspaceFiles.fileRequest(pWithSpace)),
+            "WorkspaceFiles.fileRequest encodes trailing space as %20");
+
         System.out.println("PASS SurfaceRoutePolicyTest (" + passed + " assertions)");
     }
 }

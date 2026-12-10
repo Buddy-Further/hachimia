@@ -52,6 +52,7 @@ final class NativeWorkspaceComposerRouter {
     private final NativeDrawerController drawerCtrl;
     private final NativeSessionMetaSync metaSync;
     private final Host host;
+    private final NewChatSendSequencer sendSequencer;
     private long newSendTicket;
 
     NativeWorkspaceComposerRouter(Activity act, Handler ui, ExecutorService io, NativeChatView chatView,
@@ -59,6 +60,13 @@ final class NativeWorkspaceComposerRouter {
                                   NativeSessionMetaSync metaSync, Host host) {
         this.act = act; this.ui = ui; this.io = io; this.chatView = chatView;
         this.composer = composer; this.drawerCtrl = drawerCtrl; this.metaSync = metaSync; this.host = host;
+        this.sendSequencer = new NewChatSendSequencer(new NewChatSendSequencer.UiRunner() {
+            @Override public void post(Runnable r) { ui.post(r); }
+            @Override public NewChatSendSequencer.DelayHandle postDelayed(Runnable r, long delayMs) {
+                ui.postDelayed(r, delayMs);
+                return () -> ui.removeCallbacks(r);
+            }
+        });
     }
 
     void onSendMessage(String typedText, List<ComposerModels.AttachmentItem> atts, String idem, String mode) {
@@ -96,43 +104,75 @@ final class NativeWorkspaceComposerRouter {
             return;
         }
         if (host.isDestroyed() || io.isShutdown()) return;
-        final String ownerSid = host.currentSessionId(), fullMsg = ComposerTextUtil.composeSendText(typed, atts);
+        final String ownerToken = composer.captureOwnerTokenFor(host.currentSessionId());
+        final String fullMsg = ComposerTextUtil.composeSendText(typed, atts);
         final long sendGen = chatView.controller().store().getState().viewGen();
-        final long sendTicket = ownerSid.isEmpty() ? ++newSendTicket : 0L;
         final String cid = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-        final String follow = ownerSid.isEmpty() ? chatView.controller().trackedRunId() : "";
-        final Map<String, Object> pinSnap = metaSync.pendingNewPinForSend(ownerSid);
-        final String projectId = metaSync.pendingProjectIdForSend(ownerSid);
-        if (ownerSid.isEmpty()) chatView.controller().beginPendingNewSend();
+        if (host.currentSessionId().isEmpty()) chatView.controller().beginPendingNewSend();
 
-        io.execute(() -> {
-            NativeActionClient.SendResult res = NativeActionClient.sendChat(
-                act, fullMsg, idem, ownerSid, follow, pinSnap, cid, mode, projectId);
-            ui.post(() -> {
+        sendSequencer.enqueue(sendGen, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return host.isDestroyed() || io.isShutdown(); }
+            @Override public long currentViewGen() { return chatView.controller().store().getState().viewGen(); }
+            @Override public String currentSessionId() { return host.currentSessionId(); }
+            @Override public String trackedRunId() { return chatView.controller().trackedRunId(); }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                if (host.isDestroyed() || io.isShutdown()) { onUiDone.accept(false); return; }
+                final long sendTicket = liveSid.isEmpty() ? ++newSendTicket : 0L;
+                final Map<String, Object> pinSnap = metaSync.pendingNewPinForSend(liveSid);
+                final String projectId = metaSync.pendingProjectIdForSend(liveSid);
+                io.execute(() -> {
+                    NativeActionClient.SendResult res = NativeActionClient.sendChat(
+                        act, fullMsg, idem, liveSid, liveFollow, pinSnap, cid, mode, projectId);
+                    ui.post(() -> {
+                        if (host.isDestroyed()) { onUiDone.accept(false); return; }
+                        boolean sameGen = chatView.controller().store().getState().viewGen() == sendGen;
+                        String effectiveOwnerSid = sameGen && !host.currentSessionId().isEmpty()
+                            ? host.currentSessionId()
+                            : composer.resolveStorageSessionId(ownerToken);
+                        if (res.ok()) {
+                            composer.draftStore().dropLost(effectiveOwnerSid, idem);
+                            if (onAccepted != null) onAccepted.run();
+                            if (sameGen && !res.runId().isEmpty()) {
+                                chatView.controller().setTrackedRunId(res.runId());
+                                host.tryAdoptFromSnapshot(); host.syncStripsAndDrawer();
+                            }
+                            if (res.injected() && !typed.startsWith("/")) host.toast("已插话：当前步骤完成后生效");
+                            else if (!res.started() && !res.duplicate()) host.toast("已加入队列，当前轮次结束后发出");
+                            onUiDone.accept(true);
+                        } else {
+                            if (sameGen && liveSid.isEmpty() && sendTicket == newSendTicket
+                                    && chatView.controller().trackedRunId().isEmpty()) {
+                                chatView.controller().cancelPendingNewSend();
+                            }
+                            boolean unconfirmed = res.statusCode() == 0;
+                            if (sameGen) {
+                                composer.restoreFailedSend(effectiveOwnerSid, typed, atts, unconfirmed);
+                            } else if (!effectiveOwnerSid.isEmpty() && !effectiveOwnerSid.equals(host.currentSessionId())) {
+                                composer.draftStore().putAway(effectiveOwnerSid, typed, atts);
+                            }
+                            host.toast((unconfirmed ? "发送结果未确认：" : "发送失败：") + res.error());
+                            onUiDone.accept(false);
+                        }
+                    });
+                });
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {
                 if (host.isDestroyed()) return;
-                boolean sameGen = chatView.controller().store().getState().viewGen() == sendGen;
-                if (res.ok()) {
-                    composer.draftStore().dropLost(ownerSid, idem);
-                    if (onAccepted != null) onAccepted.run();
-                    if (sameGen && !res.runId().isEmpty()) {
-                        chatView.controller().setTrackedRunId(res.runId());
-                        host.tryAdoptFromSnapshot(); host.syncStripsAndDrawer();
+                String targetSid = composer.resolveStorageSessionId(ownerToken);
+                if (switchedAway) {
+                    if (!targetSid.equals(host.currentSessionId())) {
+                        composer.draftStore().putAway(targetSid, typed, atts);
                     }
-                    if (res.injected() && !typed.startsWith("/")) host.toast("已插话：当前步骤完成后生效");
-                    else if (!res.started() && !res.duplicate()) host.toast("已加入队列，当前轮次结束后发出");
-                } else {
-                    if (sameGen && ownerSid.isEmpty() && sendTicket == newSendTicket) {
-                        chatView.controller().cancelPendingNewSend();
-                    }
-                    boolean unconfirmed = res.statusCode() == 0;
-                    if (sameGen) {
-                        composer.restoreFailedSend(ownerSid, typed, atts, unconfirmed);
-                    } else if (!ownerSid.isEmpty() && !ownerSid.equals(host.currentSessionId())) {
-                        composer.draftStore().putAway(ownerSid, typed, atts);
-                    }
-                    host.toast((unconfirmed ? "发送结果未确认：" : "发送失败：") + res.error());
+                    host.toast("会话已切换，这条没发");
+                    return;
                 }
-            });
+                if (host.currentSessionId().isEmpty() && chatView.controller().trackedRunId().isEmpty()
+                        && sendSequencer.isChainIdle()) {
+                    chatView.controller().cancelPendingNewSend();
+                }
+                composer.restoreFailedSend(targetSid, typed, atts, false);
+                host.toast(timedOut ? "上一条还没送到网关，这条先没发，稍后再试" : "上一条发送未确认，这条先没发，请重试");
+            }
         });
     }
 

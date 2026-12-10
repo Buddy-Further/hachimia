@@ -30,7 +30,7 @@ import java.util.function.Consumer;
 /**
  * 宿主事件、WebView 偏好订阅与 BRIDGE_ONLY 通知/分享接收器（抽离自 NativeWorkspaceShell）。
  */
-final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeShellReceiver {
+public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeShellReceiver {
     private final Activity act;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final WorkspaceColumns columns;
@@ -119,7 +119,7 @@ final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeShellRece
         if (destroyed || paths == null || paths.isEmpty()) return;
         ui.post(() -> {
             if (destroyed) return;
-            String owner = controller.currentSessionId();
+            String owner = composerView.captureOwnerToken();
             for (String p : paths) {
                 if (p != null && !p.isEmpty()) {
                     composerView.addAttachment(owner, new ComposerModels.AttachmentItem(p, "", "", 0L, false));
@@ -128,19 +128,56 @@ final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeShellRece
         });
     }
 
-    @Override
-    public void attachSharedItems(List<NativeHostBridge.UploadedGatewayFile> items) {
-        if (destroyed || items == null || items.isEmpty()) return;
-        ui.post(() -> {
+    public String captureShareOwner() {
+        return composerView.captureOwnerToken();
+    }
+
+    public void insertShareDraft(String ownerToken, String text) {
+        if (destroyed || text == null || text.isEmpty()) return;
+        final String owner = ownerToken == null ? "" : ownerToken;
+        Runnable apply = () -> {
             if (destroyed) return;
-            String owner = controller.currentSessionId();
+            if (owner.isEmpty()) {
+                String cur = composerView.currentInputText();
+                String merged = cur.isEmpty() ? text : (cur + (cur.endsWith(" ") ? "" : " ") + text);
+                composerView.setInputText(merged, true);
+            } else {
+                composerView.appendAwayDraftText(owner, text);
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) apply.run();
+        else ui.post(apply);
+    }
+
+    public void adjustShareUploadingCount(String ownerToken, int delta) {
+        if (destroyed || delta == 0) return;
+        Runnable apply = () -> {
+            if (!destroyed) composerView.adjustUploadingCount(ownerToken, delta);
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) apply.run();
+        else ui.post(apply);
+    }
+
+    public void attachSharedItems(String ownerToken, List<NativeHostBridge.UploadedGatewayFile> items) {
+        if (destroyed || items == null || items.isEmpty()) return;
+        final String owner = ownerToken == null ? "" : ownerToken;
+        Runnable apply = () -> {
+            if (destroyed) return;
+            String targetOwner = owner.isEmpty() ? composerView.captureOwnerToken() : owner;
             for (NativeHostBridge.UploadedGatewayFile it : items) {
                 if (it != null && it.path() != null && !it.path().isEmpty()) {
-                    composerView.addAttachment(owner, new ComposerModels.AttachmentItem(
+                    composerView.addAttachment(targetOwner, new ComposerModels.AttachmentItem(
                         it.path(), it.name(), it.kind(), it.size(), it.size() > ComposerModels.BIG_ATTACH_BYTES));
                 }
             }
-        });
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) apply.run();
+        else ui.post(apply);
+    }
+
+    @Override
+    public void attachSharedItems(List<NativeHostBridge.UploadedGatewayFile> items) {
+        attachSharedItems("", items);
     }
 
     void destroy() {

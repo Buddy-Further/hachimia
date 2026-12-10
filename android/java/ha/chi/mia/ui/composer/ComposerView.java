@@ -14,9 +14,7 @@ import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
 
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -44,7 +42,7 @@ public final class ComposerView extends LinearLayout {
     private final ComposerPillBar pillBar;
     private final ComposerMetaBar metaBar;
 
-    private String currentSessionId = "";
+    private final ComposerUploadTracker uploadTracker = new ComposerUploadTracker();
     private boolean busy;
     private long lastSendAt;
     private long lastRunStartedAtMs;
@@ -55,7 +53,6 @@ public final class ComposerView extends LinearLayout {
     private int insetL, insetR, insetB;
     private ComposerModels.SessionModelInfo lastModelInfo = ComposerModels.SessionModelInfo.EMPTY;
     private ComposerModels.QuotaBrief lastQuotaBrief = ComposerModels.QuotaBrief.EMPTY;
-    private final Map<String, Integer> uploadingByOwner = new HashMap<>();
 
     private final Runnable debouncedSave = this::persistDraftNow;
 
@@ -193,18 +190,23 @@ public final class ComposerView extends LinearLayout {
         pillBar.setEnterKeyMode(mode);
     }
 
+    public String captureOwnerToken() { return uploadTracker.captureOwnerToken(); }
+    public String captureOwnerTokenFor(String sessionId) { return uploadTracker.captureOwnerTokenFor(sessionId); }
+    public boolean isCurrentOwner(String ownerOrToken) { return uploadTracker.resolve(ownerOrToken).matchesCurrent(); }
+    public String resolveStorageSessionId(String ownerOrToken) { return uploadTracker.resolve(ownerOrToken).storageSessionId(); }
+
     public void switchSession(String nextSessionId) {
         String next = nextSessionId == null ? "" : nextSessionId;
-        if (next.equals(currentSessionId)) return;
+        if (next.equals(uploadTracker.currentSessionId())) return;
         persistDraftNow();
-        currentSessionId = next;
+        uploadTracker.switchSession(next);
         busy = false;
         lastSendAt = 0L;
         lastRunStartedAtMs = 0L;
         lastTurnDurationMs = 0L;
         lastTurnOutputTokens = 0;
         lastModelInfo = ComposerModels.SessionModelInfo.EMPTY;
-        attachmentBar.setUploadingCount(uploadingCountFor(next));
+        attachmentBar.setUploadingCount(uploadTracker.uploadingCountForCurrent());
         completionCtrl.hide();
         stripsView.resetForSession();
         metaBar.updateWorkspaceDir("");
@@ -217,15 +219,9 @@ public final class ComposerView extends LinearLayout {
     }
 
     public void adoptNewSessionId(String realSessionId) {
-        if (realSessionId == null || realSessionId.isEmpty()) return;
-        if (currentSessionId.isEmpty()) {
+        if (uploadTracker.adoptNewSessionId(realSessionId)) {
             draftStore.adoptNewSession(realSessionId);
-            Integer blankUploads = uploadingByOwner.remove("");
-            if (blankUploads != null && blankUploads > 0) {
-                uploadingByOwner.put(realSessionId, uploadingCountFor(realSessionId) + blankUploads);
-            }
-            currentSessionId = realSessionId;
-            attachmentBar.setUploadingCount(uploadingCountFor(realSessionId));
+            attachmentBar.setUploadingCount(uploadTracker.uploadingCountForCurrent());
             metaBar.setChatSessionActive(true);
         }
     }
@@ -247,12 +243,23 @@ public final class ComposerView extends LinearLayout {
 
     /** For local tools: preserve the current draft and attachments; never initiate a send or change focus. */
     public boolean appendToolDraft(String owner, String text) {
-        if (!currentSessionId.equals(owner) || text == null || text.trim().isEmpty() || text.length() > 16000) return false;
+        if (!uploadTracker.currentSessionId().equals(owner) || text == null || text.trim().isEmpty() || text.length() > 16000) return false;
         String old = pillBar.getInputText();
         String next = old.isEmpty() ? text : old + "\n\n" + text;
         if (next.length() > 100000) return false;
         setInputText(next, false);
         return true;
+    }
+
+    public void appendAwayDraftText(String ownerOrToken, String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        ComposerUploadTracker.OwnerResolution r = uploadTracker.resolve(ownerOrToken);
+        if (r.matchesCurrent()) {
+            String old = pillBar.getInputText();
+            setInputText(old.isEmpty() ? text : (old + (old.endsWith(" ") ? "" : " ") + text), true);
+            return;
+        }
+        draftStore.putAway(r.storageSessionId(), text, List.of());
     }
 
     public void insertSlashCommand(String cmd) {
@@ -262,40 +269,34 @@ public final class ComposerView extends LinearLayout {
         scheduleDraftSave();
     }
 
-    public void addAttachment(String ownerSessionId, ComposerModels.AttachmentItem item) {
+    public void addAttachment(String ownerOrToken, ComposerModels.AttachmentItem item) {
         if (item == null || item.path().isEmpty()) return;
-        String owner = ownerSessionId == null ? "" : ownerSessionId;
-        if (!owner.equals(currentSessionId)) {
-            draftStore.putAway(owner, "", List.of(item));
+        ComposerUploadTracker.OwnerResolution r = uploadTracker.resolve(ownerOrToken);
+        if (!r.matchesCurrent()) {
+            draftStore.putAway(r.storageSessionId(), "", List.of(item));
             Toast.makeText(ctx, NativeTheme.t("附件已放入原会话草稿"), Toast.LENGTH_SHORT).show();
             return;
         }
         if (attachmentBar.addItem(item)) { syncSendButtons(); scheduleDraftSave(); }
     }
 
-    public void setUploadingCount(int count) { setUploadingCount(currentSessionId, count); }
+    public void setUploadingCount(int count) { setUploadingCount(uploadTracker.captureOwnerToken(), count); }
 
-    public void setUploadingCount(String ownerSessionId, int count) {
-        String owner = ownerSessionId == null ? "" : ownerSessionId;
-        int next = Math.max(0, count);
-        if (next == 0) uploadingByOwner.remove(owner);
-        else uploadingByOwner.put(owner, next);
-        if (owner.equals(currentSessionId)) attachmentBar.setUploadingCount(next);
+    public void setUploadingCount(String ownerOrToken, int count) {
+        int cur = uploadTracker.setUploadingCount(ownerOrToken, count);
+        if (cur >= 0) attachmentBar.setUploadingCount(cur);
     }
 
-    public void adjustUploadingCount(String ownerSessionId, int delta) {
-        String owner = ownerSessionId == null ? "" : ownerSessionId;
-        setUploadingCount(owner, uploadingCountFor(owner) + delta);
+    public void adjustUploadingCount(String ownerOrToken, int delta) {
+        int cur = uploadTracker.adjustUploadingCount(ownerOrToken, delta);
+        if (cur >= 0) attachmentBar.setUploadingCount(cur);
     }
 
-    private int uploadingCountFor(String ownerSessionId) {
-        Integer n = uploadingByOwner.get(ownerSessionId == null ? "" : ownerSessionId);
-        return n == null ? 0 : Math.max(0, n);
-    }
-
-    public void restoreFailedSend(String ownerSessionId, String typed, List<ComposerModels.AttachmentItem> atts, boolean unconfirmed) {
+    public void restoreFailedSend(String ownerOrToken, String typed, List<ComposerModels.AttachmentItem> atts, boolean unconfirmed) {
+        ComposerUploadTracker.OwnerResolution r = uploadTracker.resolve(ownerOrToken);
         if (ComposerLayoutHelper.restoreFailedSend(
-                draftStore, pillBar, attachmentBar, currentSessionId, ownerSessionId, typed, atts, unconfirmed)) {
+                draftStore, pillBar, attachmentBar, uploadTracker.currentSessionId(),
+                r.storageSessionId(), typed, atts, unconfirmed)) {
             syncSendButtons(); persistDraftNow();
         }
     }
@@ -332,7 +333,7 @@ public final class ComposerView extends LinearLayout {
         }
         syncSendButtons();
         stripsView.updateState(perms, tasks, bgList, queue, intr, isBusy, sealed);
-        metaBar.setChatSessionActive(!currentSessionId.isEmpty() || isBusy);
+        metaBar.setChatSessionActive(!uploadTracker.currentSessionId().isEmpty() || isBusy);
         metaBar.updateRunTimer(isBusy, lastRunStartedAtMs);
     }
 
@@ -402,7 +403,7 @@ public final class ComposerView extends LinearLayout {
         String typed = pillBar.getInputText().trim();
         List<ComposerModels.AttachmentItem> sentAtts = attachmentBar.snapshot();
         String idem = ComposerLayoutHelper.prepareSendIdem(
-            ctx, draftStore, pillBar, attachmentBar, completionCtrl, currentSessionId);
+            ctx, draftStore, pillBar, attachmentBar, completionCtrl, uploadTracker.currentSessionId());
         if (idem == null) return;
 
         lastSendAt = System.currentTimeMillis();
@@ -432,6 +433,6 @@ public final class ComposerView extends LinearLayout {
 
     private void persistDraftNow() {
         ui.removeCallbacks(debouncedSave);
-        draftStore.saveDraft(currentSessionId, pillBar.getInputText(), attachmentBar.snapshot());
+        draftStore.saveDraft(uploadTracker.currentSessionId(), pillBar.getInputText(), attachmentBar.snapshot());
     }
 }

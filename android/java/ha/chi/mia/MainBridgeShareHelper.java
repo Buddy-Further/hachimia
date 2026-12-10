@@ -11,11 +11,14 @@ import android.util.Log;
 import android.widget.Toast;
 
 import ha.chi.mia.ui.net.NativeActionClient;
+import ha.chi.mia.ui.shell.NativeBridgeEventsHelper;
 import ha.chi.mia.ui.shell.NativeWorkspaceShell;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
@@ -27,11 +30,26 @@ final class MainBridgeShareHelper {
         boolean guard(AlertDialog d, int... buttons);
     }
 
+    interface ShareSink {
+        String captureOwner();
+        void insertDraft(String ownerToken, String text);
+        void adjustUploading(String ownerToken, int delta);
+        void attachItems(String ownerToken, List<NativeHostBridge.UploadedGatewayFile> items);
+    }
+
+    interface ShareUploader {
+        NativeActionClient.UploadResult upload(Uri uri);
+    }
+
     private final MainActivity act;
     private final NativeWorkspaceShell p0Shell;
     private final Handler ui;
+    private final Consumer<Runnable> uiPoster;
+    private final BooleanSupplier hostAlive;
     private final Predicate<Intent> fromUs;
     private final DialogGuard dialogGuard;
+    private final ShareSink shareSink;
+    private final ShareUploader shareUploader;
     private final Runnable readyListener = this::onGatewayReady;
 
     private Intent pendingIntent;
@@ -47,9 +65,33 @@ final class MainBridgeShareHelper {
         this.act = act;
         this.p0Shell = p0Shell;
         this.ui = ui;
+        this.uiPoster = ui::post;
+        this.hostAlive = () -> act != null && !act.isFinishing() && !act.isDestroyed();
         this.fromUs = fromUs;
         this.dialogGuard = dialogGuard;
+        this.shareSink = createDefaultSink();
+        this.shareUploader = uri -> {
+            String name = NativeHostBridge.readContentDisplayName(act, uri);
+            return NativeActionClient.uploadUriStream(act, uri, name);
+        };
         NativeHostBridge.addBridgeReadyListener(readyListener);
+    }
+
+    MainBridgeShareHelper(
+        Consumer<Runnable> uiPoster,
+        BooleanSupplier hostAlive,
+        ShareSink shareSink,
+        ShareUploader shareUploader
+    ) {
+        this.act = null;
+        this.p0Shell = null;
+        this.ui = null;
+        this.uiPoster = uiPoster;
+        this.hostAlive = hostAlive;
+        this.fromUs = i -> false;
+        this.dialogGuard = (d, b) -> false;
+        this.shareSink = shareSink;
+        this.shareUploader = shareUploader;
     }
 
     void onCreateIntent(Intent i) {
@@ -143,20 +185,23 @@ final class MainBridgeShareHelper {
             if (from != null) {
                 Toast.makeText(act, Tr.f("收到来自「{0}」的分享，发之前看一眼", from), Toast.LENGTH_LONG).show();
             }
-            deliverInsertDraft(text);
+            shareSink.insertDraft(shareSink.captureOwner(), text);
             return;
         }
         String who = from != null ? from : Tr.t("来源不明的应用");
         AlertDialog d = new AlertDialog.Builder(act)
             .setTitle(Tr.t("收下分享的文件？"))
             .setMessage(Tr.f("「{0}」要放 {1} 个文件进工作区的 uploads/。收下后附在输入框里，发不发由你定；从附件栏移除时会删掉拷进来的这份。", who, uris.size()))
-            .setPositiveButton(Tr.t("收下"), (x, w) -> {
-                if (text != null && !text.isEmpty()) deliverInsertDraft(text);
-                uploadAndAttachShares(uris);
-            })
+            .setPositiveButton(Tr.t("收下"), (x, w) -> acceptSharedUris(uris, text))
             .setNegativeButton(Tr.t("不收"), null)
             .create();
         dialogGuard.guard(d, DialogInterface.BUTTON_POSITIVE);
+    }
+
+    Thread acceptSharedUris(List<Uri> uris, String text) {
+        final String ownerToken = shareSink.captureOwner();
+        if (text != null && !text.isEmpty()) shareSink.insertDraft(ownerToken, text);
+        return uploadAndAttachShares(ownerToken, uris);
     }
 
     private String resolveReferrerLabel() {
@@ -172,35 +217,74 @@ final class MainBridgeShareHelper {
         return null;
     }
 
-    private void uploadAndAttachShares(ArrayList<Uri> uris) {
+    private Thread uploadAndAttachShares(String ownerToken, List<Uri> uris) {
+        if (uris == null || uris.isEmpty()) return null;
+        final String safeOwner = ownerToken == null ? "" : ownerToken;
+        shareSink.adjustUploading(safeOwner, 1);
         Thread worker = new Thread(() -> {
             List<NativeHostBridge.UploadedGatewayFile> uploaded = new ArrayList<>();
-            for (Uri u : uris) {
-                if (destroyed) return;
-                String name = NativeHostBridge.readContentDisplayName(act, u);
-                NativeActionClient.UploadResult res = NativeActionClient.uploadUriStream(act, u, name);
-                if (res.ok() && res.item() != null) {
-                    uploaded.add(new NativeHostBridge.UploadedGatewayFile(
-                        res.item().path(), res.item().name(), res.item().kind(), res.item().size()));
-                } else {
-                    String err = res.error() == null ? "error" : res.error();
-                    ui.post(() -> {
-                        if (!destroyed) {
-                            Toast.makeText(act, Tr.f("分享的文件没收下：{0}", err), Toast.LENGTH_LONG).show();
-                        }
-                    });
+            try {
+                for (Uri u : uris) {
+                    if (destroyed) return;
+                    NativeActionClient.UploadResult res = shareUploader.upload(u);
+                    if (res.ok() && res.item() != null) {
+                        uploaded.add(new NativeHostBridge.UploadedGatewayFile(
+                            res.item().path(), res.item().name(), res.item().kind(), res.item().size()));
+                    } else {
+                        String err = res.error() == null ? "error" : res.error();
+                        uiPoster.accept(() -> {
+                            if (!destroyed && act != null) {
+                                Toast.makeText(act, Tr.f("分享的文件没收下：{0}", err), Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    }
                 }
-            }
-            if (!uploaded.isEmpty()) {
-                ui.post(() -> {
-                    if (!destroyed && !act.isFinishing() && !act.isDestroyed()) {
-                        deliverAttachItems(uploaded);
+            } finally {
+                uiPoster.accept(() -> {
+                    if (!destroyed && hostAlive.getAsBoolean()) {
+                        shareSink.adjustUploading(safeOwner, -1);
+                        if (!uploaded.isEmpty()) {
+                            shareSink.attachItems(safeOwner, uploaded);
+                        }
                     }
                 });
             }
         }, "bridge-share-in");
         worker.setDaemon(true);
         worker.start();
+        return worker;
+    }
+
+    private ShareSink createDefaultSink() {
+        return new ShareSink() {
+            @Override public String captureOwner() {
+                NativeHostBridge.BridgeShellReceiver receiver = NativeHostBridge.bridgeShellReceiver();
+                if (receiver instanceof NativeBridgeEventsHelper helper) return helper.captureShareOwner();
+                return "";
+            }
+            @Override public void insertDraft(String ownerToken, String text) {
+                NativeHostBridge.BridgeShellReceiver receiver = NativeHostBridge.bridgeShellReceiver();
+                if (receiver instanceof NativeBridgeEventsHelper helper) {
+                    helper.insertShareDraft(ownerToken, text);
+                    return;
+                }
+                deliverInsertDraft(text);
+            }
+            @Override public void adjustUploading(String ownerToken, int delta) {
+                NativeHostBridge.BridgeShellReceiver receiver = NativeHostBridge.bridgeShellReceiver();
+                if (receiver instanceof NativeBridgeEventsHelper helper) {
+                    helper.adjustShareUploadingCount(ownerToken, delta);
+                }
+            }
+            @Override public void attachItems(String ownerToken, List<NativeHostBridge.UploadedGatewayFile> items) {
+                NativeHostBridge.BridgeShellReceiver receiver = NativeHostBridge.bridgeShellReceiver();
+                if (receiver instanceof NativeBridgeEventsHelper helper) {
+                    helper.attachSharedItems(ownerToken, items);
+                    return;
+                }
+                deliverAttachItems(items);
+            }
+        };
     }
 
     private void deliverOpenSession(String sid) {

@@ -195,13 +195,14 @@ final class NativeSessionMetaSync {
         lastModelSyncSid = sid;
         lastModelSyncGen = capturedGen;
         final long ticket = ++modelRead;
-        final Map<String, Object> pin = sid.isEmpty() ? pendingNewPin : null;
+        final Map<String, Object> pin = pendingNewPinForSend(sid);
+        final String pProj = pendingProjectIdForSend(sid);
         final String pProv = pin != null && pin.get("provider") instanceof String s ? s : null;
         final String pMod = pin != null && pin.get("model") instanceof String s ? s : null;
         final String pEff = pin != null && pin.get("effort") instanceof String s ? s : null;
         io.execute(() -> {
             ComposerModels.SessionModelInfo info = NativeActionClient.fetchSessionModel(act, sid, pProv, pMod, pEff);
-            ComposerModels.ModelsCatalog cat = NativeActionClient.fetchModelsCatalog(act, sid, null);
+            ComposerModels.ModelsCatalog cat = NativeActionClient.fetchModelsCatalog(act, sid, null, pin, pProj);
             ui.post(() -> {
                 ChatState current = store.getState();
                 if (host.isDestroyed() || ticket != modelRead || current.viewGen() != capturedGen
@@ -330,8 +331,10 @@ final class NativeSessionMetaSync {
 
     void onLoadModelsCatalog(String browseProvider, Consumer<ComposerModels.ModelsCatalog> onLoaded) {
         String sid = host.currentSessionId();
+        Map<String, Object> pin = pendingNewPinForSend(sid);
+        String pProj = pendingProjectIdForSend(sid);
         io.execute(() -> {
-            ComposerModels.ModelsCatalog cat = NativeActionClient.fetchModelsCatalog(act, sid, browseProvider);
+            ComposerModels.ModelsCatalog cat = NativeActionClient.fetchModelsCatalog(act, sid, browseProvider, pin, pProj);
             ui.post(() -> {
                 if (!host.isDestroyed() && onLoaded != null) onLoaded.accept(cat);
             });

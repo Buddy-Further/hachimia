@@ -37,6 +37,10 @@
     "cc_lay_fold", "cc.vw.wrap", "cc.vw.mdmode", "cc.vw.htmlmode"
   ]);
 
+  function isSyncKey(k) {
+    return SYNC_KEYS.has(k) || (B.mode === "viewer" && k.startsWith("cc.draft:") && k.length > 9);
+  }
+
   function makeStorage(initial, syncToNative) {
     const store = Object.create(null);
     if (initial && typeof initial === "object") {
@@ -51,17 +55,17 @@
       setItem(k, v) {
         const key = String(k), val = String(v);
         store[key] = val;
-        if (syncToNative && !suppressThemeEcho && SYNC_KEYS.has(key)) sendRaw({ t: "pref_set", k: key, v: val });
+        if (syncToNative && !suppressThemeEcho && isSyncKey(key)) sendRaw({ t: "pref_set", k: key, v: val });
       },
       removeItem(k) {
         const key = String(k);
         delete store[key];
-        if (syncToNative && SYNC_KEYS.has(key)) sendRaw({ t: "pref_del", k: key });
+        if (syncToNative && isSyncKey(key)) sendRaw({ t: "pref_del", k: key });
       },
       clear() {
         for (const k of Object.keys(store)) {
           delete store[k];
-          if (syncToNative && SYNC_KEYS.has(k)) sendRaw({ t: "pref_del", k });
+          if (syncToNative && isSyncKey(k)) sendRaw({ t: "pref_del", k });
         }
       },
     };
@@ -161,18 +165,22 @@
   // ── 4. Intercept fetch() for /api/* over WebMessagePort ────────────
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async function surfaceFetch(input, init) {
+    const isReq = typeof Request !== "undefined" && input instanceof Request;
+    const method = String((init && init.method) || (isReq ? input.method : "") || "GET").toUpperCase();
     const rawUrl = typeof input === "string" ? input : (input && input.url) || "";
-    let pathAndQuery = "";
+    let pathAndQuery = "", pathname = "";
     try {
       const u = new URL(rawUrl, location.href);
       if (u.origin === location.origin && u.pathname.startsWith("/api/")) {
+        pathname = u.pathname;
         pathAndQuery = u.pathname + u.search;
       }
     } catch {}
-    if (!pathAndQuery) return nativeFetch(input, init);
+    // Stream GET /api/file directly via WebView shouldInterceptRequest -> openStream (no 12 MiB Base64 cap)
+    if (!pathAndQuery || (method === "GET" && pathname === "/api/file")) {
+      return nativeFetch(input, init);
+    }
 
-    const isReq = typeof Request !== "undefined" && input instanceof Request;
-    const method = String((init && init.method) || (isReq ? input.method : "") || "GET").toUpperCase();
     const signal = (init && init.signal) || (isReq ? input.signal : null) || null;
     if (signal && signal.aborted) {
       throw new DOMException("Aborted", "AbortError");
@@ -276,7 +284,12 @@
     skinPref: (skin) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "skin", value: String(skin || "") }); },
     themePref: (mode) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "mode", value: String(mode || "") }); },
     accentPref: (l, d) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "accent", light: String(l || ""), dark: String(d || "") }); },
-    langPref: (lang) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "lang", value: String(lang || "") }); },
+    langPref: (lang) => {
+      if (!suppressThemeEcho) {
+        const pref = ls.getItem("ccapp.lang") || "auto";
+        sendRaw({ t: "theme_sync", kind: "lang", value: String(lang || ""), pref });
+      }
+    },
     skinPal: (l, d) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "skinPal", light: String(l || ""), dark: String(d || "") }); },
     gcPal: (l) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "gcPal", light: String(l || "") }); },
   };
@@ -331,14 +344,28 @@
       try {
         if (typeof msg.sysDark === "boolean") sysDark = msg.sysDark;
         if (typeof msg.themePref === "string") ls.setItem("ccapp.theme", msg.themePref);
+        if (typeof msg.fs === "string") ls.setItem("ccapp.fs", msg.fs);
+        if (typeof msg.uifont === "string") ls.setItem("ccapp.uifont", msg.uifont);
+        if (typeof msg.readfont === "string") ls.setItem("ccapp.readfont", msg.readfont);
+        if (typeof msg.ufonts === "string") ls.setItem("ccapp.ufonts", msg.ufonts);
         if (typeof msg.uiJson === "string") ls.setItem("cc.ui", msg.uiJson);
-        if (window.Theme && typeof window.Theme.system === "function") {
-          try { window.Theme.system(sysDark); } catch {}
-        }
-        if (window.Theme && typeof window.Theme.set === "function" && typeof msg.themePref === "string") {
-          try { window.Theme.set(msg.themePref); } catch {}
-        } else if (window.Theme && typeof window.Theme.apply === "function") {
-          try { window.Theme.apply(); } catch {}
+        if (window.Theme) {
+          if (typeof msg.ufonts === "string" && typeof window.Theme.setFonts === "function") {
+            try { window.Theme.setFonts(JSON.parse(msg.ufonts)); } catch {}
+          }
+          if (typeof window.Theme.setType === "function") {
+            if (typeof msg.uifont === "string") try { window.Theme.setType("uifont", msg.uifont); } catch {}
+            if (typeof msg.readfont === "string") try { window.Theme.setType("readfont", msg.readfont); } catch {}
+            if (typeof msg.fs === "string") try { window.Theme.setType("fs", msg.fs); } catch {}
+          }
+          if (typeof window.Theme.system === "function") {
+            try { window.Theme.system(sysDark); } catch {}
+          }
+          if (typeof window.Theme.set === "function" && typeof msg.themePref === "string") {
+            try { window.Theme.set(msg.themePref); } catch {}
+          } else if (typeof window.Theme.apply === "function") {
+            try { window.Theme.apply(); } catch {}
+          }
         }
       } finally {
         suppressThemeEcho = false;

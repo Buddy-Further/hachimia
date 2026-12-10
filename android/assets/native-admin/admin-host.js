@@ -6,7 +6,7 @@
   const tabs = new Map(), names = {
     PROJECTS: ['Projects', '项目'], SCHEDULE: ['Scheduled tasks', '定时任务'], EXTENSIONS: ['Extensions', '扩展'],
     GIT: ['Git', 'Git'], USAGE: ['Usage', '用量'], ACCOUNTS: ['Accounts', '账户'], ARCHIVES: ['Archives', '压缩包'],
-    CODE: ['Code editor', '代码编辑'], HELP: ['Help & logs', '帮助与日志']
+    HELP: ['Help & logs', '帮助与日志']
   };
   const config = { section: '', workspace: false, composer: false };
   let port, opened = false, closed = false, requestId = 0, pending = null, dirty = null;

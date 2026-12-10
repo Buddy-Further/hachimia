@@ -1342,5 +1342,6 @@
   "保存到…": "Enregistrer dans…",
   "压缩": "Compresser",
   "解压": "Extraire",
-  "播放音视频": "Lire le média"
+  "播放音视频": "Lire le média",
+  "有未保存的修改，丢弃？": "Abandonner les modifications non enregistrées ?"
 }

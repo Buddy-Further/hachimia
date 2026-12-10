@@ -27,7 +27,6 @@ import ha.chi.mia.ui.model.LiveStatusQueries;
 import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.net.SurfaceGatewayClient;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemePrefs;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -61,6 +60,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
         default void onShareFile(String path) {}
         default void onInstallApk(String path) {}
         default void onOpenHtmlPreview(String path) {}
+        default void onViewerDirtyChanged(boolean dirty, String path) {}
         void onOpenGit(String cwd);
         void onOpenBrowser(String url);
         void onInsertDraft(String text);
@@ -199,12 +199,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
         setBackgroundColor(bg);
         WebView v = web;
         if (v != null) v.setBackgroundColor(bg);
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("t", "theme");
-        m.put("sysDark", NativeHostBridge.isUiDark(act));
-        m.put("themePref", SurfaceAssetLoader.encodeThemePref(ThemePrefs.read(act)));
-        m.put("uiJson", SurfaceAssetLoader.readUiJsonWithAccent(act));
-        postJson(m);
+        postJson(SurfaceAssetLoader.buildThemeMessage(act));
     }
 
     public void requestBack() {
@@ -372,8 +367,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
                     }
                     SurfaceGatewayClient.StreamReply s = gateway.openStream(fullPath, range);
                     if (s.body() == null) return statusResp(s.status(), "Stream unavailable");
-                    Map<String, String> sh = new LinkedHashMap<>(headers);
-                    if (s.contentRange() != null) sh.put("Content-Range", s.contentRange());
+                    Map<String, String> sh = SurfaceGatewayClient.buildStreamResponseHeaders(headers, s);
                     return new WebResourceResponse(stripParams(s.contentType()), "UTF-8",
                         s.status(), s.status() == 206 ? "Partial Content" : "OK", sh, s.body());
                 }

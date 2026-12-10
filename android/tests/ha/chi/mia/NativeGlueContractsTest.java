@@ -8,26 +8,40 @@ import ha.chi.mia.ui.composer.ComposerPillBar;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.MathBlock;
+import ha.chi.mia.ui.model.PathTarget;
 import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.model.ToolEntry;
+import ha.chi.mia.ui.net.SurfaceGatewayClient;
 import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.shell.NativeChatView;
 import ha.chi.mia.ui.shell.NativeImageLoader;
+import ha.chi.mia.ui.shell.NativeSettingsEntry;
+import ha.chi.mia.ui.shell.NativeSurfaceCoordinator;
+import ha.chi.mia.ui.shell.NativeWorkspaceTools;
 import ha.chi.mia.ui.shell.QuotaPopoverHelper;
 import ha.chi.mia.ui.shell.WorkspaceColumns;
 import ha.chi.mia.ui.shell.WorkspaceGeometry;
 import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.web.NativeWebSurfacePane;
+import ha.chi.mia.ui.web.SurfaceAssetLoader;
+import ha.chi.mia.ui.web.SurfaceBridgeRouter;
 import ha.chi.mia.ui.web.SurfaceSaveAsHelper;
+import ha.chi.mia.ui.web.SurfaceViewerToolPanel;
 import ha.chi.mia.ui.web.TerminalPane;
+import ha.chi.mia.ui.web.ToolAdminPanel;
 import ha.chi.mia.ui.widgets.ToolStepContentFormatter;
 
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * Tier-2 胶水设置开关与安全守卫契约测试（依赖 android.jar + AppConfig 桩，零 View 实例构造）。
@@ -54,6 +68,7 @@ public final class NativeGlueContractsTest {
         testAdversarialSaveAsFileName();
         testToolStepJumpPathAndSurfaceViewerContracts();
         testAdversarialShellAndSecurityContracts();
+        testBatch04SurfaceBridgeBehaviors();
 
         System.out.println("PASS NativeGlueContractsTest (" + passed + " assertions)");
     }
@@ -515,6 +530,151 @@ public final class NativeGlueContractsTest {
                 && streamSrc.contains("onViewDetachedFromWindow(View v) { clear.run(); }")
                 && streamSrc.contains("if (v.getForeground() == gd) v.setForeground(prevFg)"),
             "NativeChatStreamHelper clears jump highlight on detach and restores prior foreground");
+    }
+
+    private static void testBatch04SurfaceBridgeBehaviors() {
+        // #4: Bounded draft persistence & LRU eviction by timestamp + dirty tool-switch guard
+        Map<String, String> drafts = new LinkedHashMap<>();
+        for (int i = 1; i <= 17; i++) {
+            drafts = SurfaceAssetLoader.mergeDraftUpdate(
+                drafts,
+                "cc.draft:/w/f" + i + ".txt",
+                "{\"at\":" + (1000L + i) + ",\"text\":\"body-" + i + "\"}",
+                16
+            );
+        }
+        check(drafts.size() == 16 && !drafts.containsKey("cc.draft:/w/f1.txt")
+                && drafts.containsKey("cc.draft:/w/f17.txt"),
+            "#4 mergeDraftUpdate enforces bounded max 16 drafts and evicts oldest");
+        drafts = SurfaceAssetLoader.mergeDraftUpdate(drafts, "cc.draft:/w/f17.txt", null, 16);
+        check(!drafts.containsKey("cc.draft:/w/f17.txt") && drafts.size() == 15,
+            "#4 mergeDraftUpdate removes cleared draft key");
+
+        SurfaceViewerToolPanel.DirtyState ds = new SurfaceViewerToolPanel.DirtyState();
+        ds.update(true, "/w/notes.md");
+        check(ds.dirty() && "/w/notes.md".equals(ds.path()), "#4 DirtyState records dirty file path");
+        check(NativeWorkspaceTools.requiresDirtyConfirm(true, true, ds.dirty()),
+            "#4 NativeWorkspaceTools requires dirty confirmation when switching away from dirty viewer");
+        check(!NativeWorkspaceTools.requiresDirtyConfirm(true, false, true),
+            "#4 non-viewer tool panel does not trigger viewer dirty confirmation");
+        ds.clear();
+        check(!ds.dirty() && ds.path().isEmpty(), "#4 DirtyState clears cleanly on discard/save");
+
+        // #5: Programmatic trailing-space paths preserved vs user-pasted leading-space trimmed
+        PathTarget spaced = NativeWorkspaceTools.preserveProgrammaticPath(
+            "/workspace/report.txt ", PathTarget.parse("/workspace/report.txt ", 0));
+        check(spaced != null && "/workspace/report.txt ".equals(spaced.path()),
+            "#5 preserveProgrammaticPath keeps trailing space in programmatic path");
+        PathTarget linePath = NativeWorkspaceTools.preserveProgrammaticPath(
+            "/workspace/a.txt:42", PathTarget.parse("/workspace/a.txt:42", 0));
+        check(linePath != null && "/workspace/a.txt".equals(linePath.path()) && linePath.line() == 42,
+            "#5 preserveProgrammaticPath keeps :line extraction");
+        PathTarget userPasted = NativeWorkspaceTools.preserveProgrammaticPath(
+            "  /workspace/report.txt  ", PathTarget.parse("  /workspace/report.txt  ", 0));
+        check(userPasted != null && "/workspace/report.txt".equals(userPasted.path()),
+            "#5 preserveProgrammaticPath trims user-pasted text with leading space");
+
+        // #9: StreamReply exposes X-Mtime for streaming GET /api/file (12-16 MiB+)
+        SurfaceGatewayClient.StreamReply streamReply = new SurfaceGatewayClient.StreamReply(
+            200, "text/plain", 13L * 1024L * 1024L, null, "1796862000123", null);
+        Map<String, String> sh = SurfaceGatewayClient.buildStreamResponseHeaders(
+            Map.of("Cache-Control", "no-store"), streamReply);
+        check("1796862000123".equals(sh.get("X-Mtime")),
+            "#9 StreamReply & buildStreamResponseHeaders expose X-Mtime for streaming viewer reads");
+
+        // #32: POST /api/settings triggers account state refresh & NativeSettingsEntry toggles drawer login/logout items
+        check(NativeSurfaceCoordinator.shouldRefreshAccountState("/api/settings"),
+            "#32 NativeSurfaceCoordinator refreshes account state after POST /api/settings");
+        check(NativeSurfaceCoordinator.shouldRefreshAccountState("/api/providers"),
+            "#32 NativeSurfaceCoordinator refreshes account state after /api/providers");
+        check(!NativeSurfaceCoordinator.shouldRefreshAccountState("/api/sessions"),
+            "#32 unrelated endpoints do not trigger account refresh");
+
+        NativeSettingsEntry entry = new NativeSettingsEntry(null, null, null, null);
+        entry.updateAccountState(true, true, 0);
+        check(entry.actions().stream().anyMatch(a -> "退出登录".equals(a.label())),
+            "#32 logged-in official provider exposes logout drawer action");
+        entry.updateAccountState(false, null, 0);
+        check(entry.actions().stream().noneMatch(a -> "退出登录".equals(a.label()) || "登录账户".equals(a.label())),
+            "#32 switching to API key provider removes login/logout drawer actions");
+        entry.updateAccountState(true, false, 0);
+        check(entry.actions().stream().anyMatch(a -> "登录账户".equals(a.label())),
+            "#32 switching back to logged-out official provider shows login drawer action");
+
+        // #33: "auto" language preference preserved & follows OS locale en -> ja
+        check("auto".equals(Tr.normalizeStoredPref("auto")), "#33 Tr preserves 'auto' preference");
+        check("en".equals(Tr.resolveEffectiveLanguage("auto", Locale.ENGLISH)), "#33 'auto' resolves en under Locale.ENGLISH");
+        check("ja".equals(Tr.resolveEffectiveLanguage("auto", Locale.JAPANESE)), "#33 'auto' resolves ja under Locale.JAPANESE");
+        check("zh".equals(Tr.resolveEffectiveLanguage("zh", Locale.JAPANESE)), "#33 explicit 'zh' stays zh");
+        check("auto".equals(SurfaceAssetLoader.resolveBootLanguagePref("auto", "en")),
+            "#33 resolveBootLanguagePref keeps surface 'auto' instead of overwriting with resolved 'en'");
+        check("auto".equals(SurfaceAssetLoader.resolveBootLanguagePref("", "auto")),
+            "#33 resolveBootLanguagePref falls back to ui 'auto'");
+        check(!SurfaceBridgeRouter.shouldPersistLanguageSync("auto", "auto")
+                && !SurfaceBridgeRouter.shouldPersistLanguageSync("", "auto")
+                && !SurfaceBridgeRouter.shouldPersistLanguageSync("auto", "en")
+                && SurfaceBridgeRouter.shouldPersistLanguageSync("", "en")
+                && SurfaceBridgeRouter.shouldPersistLanguageSync("en", "en"),
+            "#33 shouldPersistLanguageSync keeps explicit incomingPref when savedPref is empty and never overwrites auto");
+
+        // End-to-end handleThemeSync("lang") behavior on SurfaceBridgeRouter
+        List<String> langEvents = new ArrayList<>();
+        NativeWebSurfacePane.Host fakeHost = (NativeWebSurfacePane.Host) Proxy.newProxyInstance(
+            NativeWebSurfacePane.Host.class.getClassLoader(),
+            new Class<?>[] { NativeWebSurfacePane.Host.class },
+            (proxy, method, args) -> {
+                if ("onLanguageChanged".equals(method.getName()) && args != null && args.length == 1) {
+                    langEvents.add(String.valueOf(args[0]));
+                }
+                Class<?> rt = method.getReturnType();
+                return rt == boolean.class ? Boolean.FALSE : null;
+            }
+        );
+        final String[] savedPrefHolder = { "" };
+        SurfaceBridgeRouter routerInheritedEn = SurfaceBridgeRouter.createForTest("en", () -> savedPrefHolder[0], fakeHost);
+        routerInheritedEn.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"en\"}");
+        check(langEvents.isEmpty(),
+            "#33 handleThemeSync(lang) with savedPref='' and incomingPref='en' must not overwrite 'en' with 'auto'");
+
+        savedPrefHolder[0] = "";
+        langEvents.clear();
+        SurfaceBridgeRouter routerExplicitDiff = SurfaceBridgeRouter.createForTest("zh", () -> savedPrefHolder[0], fakeHost);
+        routerExplicitDiff.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"en\"}");
+        check(langEvents.equals(List.of("en")),
+            "#33 handleThemeSync(lang) with savedPref='' and incomingPref='en' syncs 'en' instead of 'auto'");
+
+        savedPrefHolder[0] = "";
+        langEvents.clear();
+        SurfaceBridgeRouter routerAuto = SurfaceBridgeRouter.createForTest("en", () -> savedPrefHolder[0], fakeHost);
+        routerAuto.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"auto\"}");
+        check(langEvents.equals(List.of("auto")),
+            "#33 handleThemeSync(lang) with savedPref='' and incomingPref='auto' syncs 'auto'");
+
+        savedPrefHolder[0] = "auto";
+        langEvents.clear();
+        SurfaceBridgeRouter routerSavedAuto = SurfaceBridgeRouter.createForTest("en", () -> savedPrefHolder[0], fakeHost);
+        routerSavedAuto.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"en\"}");
+        check(langEvents.equals(List.of("auto")),
+            "#33 handleThemeSync(lang) with savedPref='auto' and incomingPref='en' preserves 'auto'");
+
+        savedPrefHolder[0] = "";
+        langEvents.clear();
+        SurfaceBridgeRouter routerUnknown = SurfaceBridgeRouter.createForTest("en", () -> savedPrefHolder[0], fakeHost);
+        routerUnknown.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"\"}");
+        check(langEvents.isEmpty(),
+            "#33 handleThemeSync(lang) with empty savedPref & empty incomingPref does not clobber with 'auto'");
+
+        // #34: Theme broadcast message carries fs/uifont/readfont to sibling WebViews
+        Map<String, Object> themeMsg = SurfaceAssetLoader.buildThemeMessageFromPrefs(
+            false, "ss-light", "xl", "cc", "serif", "{}", "");
+        check("theme".equals(themeMsg.get("t")) && "xl".equals(themeMsg.get("fs"))
+                && "cc".equals(themeMsg.get("uifont")) && "serif".equals(themeMsg.get("readfont")),
+            "#34 buildThemeMessageFromPrefs carries fs, uifont, readfont for sibling WebView sync");
+
+        // #31: ToolAdminPanel.Section retires redundant CODE tab
+        for (ToolAdminPanel.Section sec : ToolAdminPanel.Section.values()) {
+            check(!"CODE".equals(sec.name()), "#31 ToolAdminPanel.Section no longer exposes CODE: " + sec.name());
+        }
     }
 
     private static String readRepoFile(String relPath) throws IOException {

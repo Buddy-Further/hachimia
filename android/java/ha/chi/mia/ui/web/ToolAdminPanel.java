@@ -28,7 +28,7 @@ import java.util.function.Consumer;
 
 /** On-demand administration panel. Only the bundled entry gets a port; all API access remains in Java. */
 public final class ToolAdminPanel extends ToolPanel {
-    public enum Section { PROJECTS, SCHEDULE, EXTENSIONS, GIT, USAGE, ACCOUNTS, ARCHIVES, CODE, HELP }
+    public enum Section { PROJECTS, SCHEDULE, EXTENSIONS, GIT, USAGE, ACCOUNTS, ARCHIVES, HELP }
     private static final String ENTRY = "/tool-admin.html";
     private static final Map<String, ToolWebPane.BundledAsset> ASSETS = Map.of(
         ENTRY, asset("tool-admin.html", "text/html"),

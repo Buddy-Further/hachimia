@@ -170,28 +170,23 @@ public final class ComposerModels {
     }
 
     public record ModelsCatalog(
-        String provider,
-        String current,
-        String defaultModel,
-        String effort,
-        boolean nativeModels,
-        List<String> effortLevels,
-        List<ModelItem> models,
-        List<ProviderBrief> providers,
-        int contextWindow,
-        int compactLine
+        String provider, String current, String defaultModel, String effort, boolean nativeModels,
+        List<String> effortLevels, List<ModelItem> models, List<ProviderBrief> providers,
+        int contextWindow, int compactLine, String listProvider
     ) {
         public ModelsCatalog(
-            String provider,
-            String current,
-            String defaultModel,
-            String effort,
-            boolean nativeModels,
-            List<String> effortLevels,
-            List<ModelItem> models,
-            List<ProviderBrief> providers
+            String provider, String current, String defaultModel, String effort, boolean nativeModels,
+            List<String> effortLevels, List<ModelItem> models, List<ProviderBrief> providers
         ) {
-            this(provider, current, defaultModel, effort, nativeModels, effortLevels, models, providers, 0, 0);
+            this(provider, current, defaultModel, effort, nativeModels, effortLevels, models, providers, 0, 0, "");
+        }
+
+        public ModelsCatalog(
+            String provider, String current, String defaultModel, String effort, boolean nativeModels,
+            List<String> effortLevels, List<ModelItem> models, List<ProviderBrief> providers,
+            int contextWindow, int compactLine
+        ) {
+            this(provider, current, defaultModel, effort, nativeModels, effortLevels, models, providers, contextWindow, compactLine, "");
         }
 
         public ModelsCatalog {
@@ -204,6 +199,11 @@ public final class ComposerModels {
             providers = providers == null ? List.of() : List.copyOf(providers);
             contextWindow = Math.max(0, contextWindow);
             compactLine = Math.max(0, compactLine);
+            listProvider = UiBlock.safe(listProvider);
+        }
+
+        public String effectiveListProvider() {
+            return !listProvider.isEmpty() ? listProvider : provider;
         }
     }
 

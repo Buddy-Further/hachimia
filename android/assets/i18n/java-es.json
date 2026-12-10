@@ -1342,5 +1342,6 @@
   "保存到…": "Guardar en…",
   "压缩": "Comprimir",
   "解压": "Extraer",
-  "播放音视频": "Reproducir multimedia"
+  "播放音视频": "Reproducir multimedia",
+  "有未保存的修改，丢弃？": "¿Descartar los cambios sin guardar?"
 }

@@ -88,54 +88,6 @@
     if (tgt && tgt.path) await list(tgt.path, '');
   }
 
-  let codePath = '';
-  function codeReload() { return render(code); }
-  function code() {
-    heading(t('Workspace code editor', '工作目录代码编辑器'));
-    if (!A.available()) return;
-    const tgt = A.consumeTarget('CODE');
-    if (tgt && tgt.path) { codePath = tgt.path; return codeOpen(tgt.path, tgt.line || 0); }
-    const c = card(page, t('Open a text file', '打开文本文件'));
-    const path = field(fields(c), t('Relative path', '相对路径'), codePath, { max: 1024, placeholder: 'src/example.js' });
-    controls(c, button(t('Open for editing', '打开编辑'), () => codeOpen(path.value)));
-    hint(c, t('Only small, regular UTF-8 files in the pinned workspace are supported. Hidden and credential paths are blocked. No force overwrite.',
-      '只支持当前工作目录中的小型普通 UTF-8 文件；隐藏路径和凭据路径不可用，不提供强制覆盖。'));
-  }
-  function scrollCodeToLine(edit, text, line) {
-    if (!(line > 0)) return;
-    const lines = text.split('\n');
-    const targetIdx = Math.min(Math.max(1, Math.trunc(line)), Math.max(1, lines.length)) - 1;
-    let offset = 0;
-    for (let i = 0; i < targetIdx; i++) offset += lines[i].length + 1;
-    requestAnimationFrame(() => {
-      const cs = getComputedStyle(edit);
-      const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.45) || 20;
-      try { edit.focus({ preventScroll: true }); } catch (_) {}
-      try { edit.setSelectionRange(offset, offset); } catch (_) {}
-      edit.scrollTop = Math.max(0, Math.round((targetIdx - 2) * lh));
-    });
-  }
-  function codeOpen(file, targetLine = 0) {
-    return render(async () => {
-      heading(t('Workspace code editor', '工作目录代码编辑器'), A.back(codeReload), refresh(() => codeOpen(file, targetLine)));
-      const result = await api('CODE_OPEN', { file });
-      codePath = file;
-      const c = card(page, file), originalText = result.text || '';
-      const edit = field(fields(c), t('File contents', '文件内容'), originalText, { multiline: true, code: true, max: 49152 });
-      scrollCodeToLine(edit, edit.value, targetLine);
-      let saved = edit.value;
-      // HTML textareas normalize line endings. Preserve CRLF-only files; mixed endings are read-only.
-      const crlf = originalText.includes('\r\n'), mixed = crlf ? /[\r\n]/.test(originalText.replaceAll('\r\n', '')) : originalText.includes('\r');
-      if (mixed) { edit.readOnly = true; hint(c, t('Mixed or unsupported line endings. This preview is read-only.', '混合或不支持的换行符，此处仅供预览。')); }
-      controls(c, button(t('Save', '保存'), async () => {
-        if (saved === edit.value) return;
-        const text = crlf ? edit.value.replaceAll('\n', '\r\n') : edit.value;
-        await post('CODE_SAVE', { file, text }); saved = edit.value;
-      }, mixed));
-      A.guard(() => !edit.readOnly && saved !== edit.value);
-    });
-  }
-
   function helpReload() { return render(help); }
   async function help() {
     heading(t('Help & diagnostics', '帮助与诊断'), refresh(helpReload));
@@ -157,6 +109,5 @@
   }
   A.register('ACCOUNTS', accounts);
   A.register('ARCHIVES', archives);
-  A.register('CODE', code);
   A.register('HELP', help);
 })();

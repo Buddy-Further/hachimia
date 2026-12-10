@@ -1,20 +1,41 @@
 package ha.chi.mia.ui.web;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.webkit.ValueCallback;
 import android.widget.FrameLayout;
 
 import ha.chi.mia.ui.model.LiveStatusModels;
+import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.model.WorkspaceFiles;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
 /**
  * Right-side docked file viewer/editor hosting the original web #viewer inside an isolated,
  * cookie-free NativeWebSurfacePane (Mode.VIEWER). Gives 1:1 visual & feature parity with web.
  */
 public final class SurfaceViewerToolPanel extends ToolPanel {
+    public static final class DirtyState {
+        private boolean dirty;
+        private String path = "";
+
+        public void update(boolean nextDirty, String nextPath) {
+            this.dirty = nextDirty;
+            this.path = nextDirty && nextPath != null ? nextPath : "";
+        }
+
+        public void clear() {
+            this.dirty = false;
+            this.path = "";
+        }
+
+        public boolean dirty() { return dirty; }
+        public String path() { return path; }
+    }
+
     public interface Callbacks {
         void onClose();
         void onOpenFiles(String path);
@@ -28,7 +49,11 @@ public final class SurfaceViewerToolPanel extends ToolPanel {
         default void onFileSaved(String path) {}
     }
 
+    private final Activity act;
+    private NativeTheme theme;
     private final NativeWebSurfacePane surface;
+    private final DirtyState dirtyState = new DirtyState();
+    private AlertDialog pendingDiscardDlg;
     private boolean disposed;
 
     public SurfaceViewerToolPanel(
@@ -41,6 +66,8 @@ public final class SurfaceViewerToolPanel extends ToolPanel {
         Callbacks cb
     ) {
         super(act, theme, WorkspaceFiles.name(filePath == null ? "" : filePath), cb::onClose);
+        this.act = act;
+        this.theme = theme;
         hideHeader();
         surface = new NativeWebSurfacePane(
             act,
@@ -66,8 +93,36 @@ public final class SurfaceViewerToolPanel extends ToolPanel {
         surface.navigate(filePath, line > 0 ? Integer.toString(line) : "", "");
     }
 
+    public boolean isDirty() {
+        return !disposed && dirtyState.dirty();
+    }
+
+    public void confirmDiscard(Runnable onDiscard) {
+        if (disposed) return;
+        if (!dirtyState.dirty()) {
+            if (onDiscard != null) onDiscard.run();
+            return;
+        }
+        if (pendingDiscardDlg != null && pendingDiscardDlg.isShowing()) return;
+        pendingDiscardDlg = ThemeDialogHelper.alertBuilder(act, theme)
+            .setMessage(NativeTheme.t("有未保存的修改，丢弃？"))
+            .setNegativeButton(NativeTheme.t("取消"), null)
+            .setPositiveButton(NativeTheme.t("确定"), (d, w) -> {
+                String path = dirtyState.path();
+                dirtyState.clear();
+                if (!path.isEmpty()) {
+                    SurfaceAssetLoader.saveSurfaceDraft(act, SurfaceRoutePolicy.DRAFT_KEY_PREFIX + path, null);
+                }
+                if (!disposed && onDiscard != null) onDiscard.run();
+            })
+            .create();
+        pendingDiscardDlg.setOnDismissListener(d -> pendingDiscardDlg = null);
+        ThemeDialogHelper.showZeroAnim(pendingDiscardDlg);
+    }
+
     @Override public void applyTheme(NativeTheme next) {
         super.applyTheme(next);
+        if (next != null) this.theme = next;
         if (!disposed) surface.applyTheme(next);
     }
 
@@ -80,6 +135,12 @@ public final class SurfaceViewerToolPanel extends ToolPanel {
     @Override public void destroy() {
         if (disposed) return;
         disposed = true;
+        if (pendingDiscardDlg != null) {
+            try { if (pendingDiscardDlg.isShowing()) pendingDiscardDlg.dismiss(); }
+            catch (RuntimeException ignored) { /* dialog already gone */ }
+            pendingDiscardDlg = null;
+        }
+        dirtyState.clear();
         surface.destroy();
     }
 
@@ -95,6 +156,7 @@ public final class SurfaceViewerToolPanel extends ToolPanel {
             @Override public void onOpenFiles(String path) { cb.onOpenFiles(path); }
             @Override public void onOpenPath(String path, int line) { cb.onOpenPath(path, line); }
             @Override public void onOpenHtmlPreview(String path) { cb.onOpenHtmlPreview(path); }
+            @Override public void onViewerDirtyChanged(boolean dirty, String path) { dirtyState.update(dirty, path); }
             @Override public void onOpenTerm(String cwd) {}
             @Override public void onOpenGit(String cwd) { cb.onOpenGit(cwd); }
             @Override public void onOpenBrowser(String url) { cb.onOpenBrowser(url); }

@@ -12,7 +12,7 @@ import java.util.List;
  * + 仅官方登录模式且登录态已知时显示条件分割线与「退出登录」(红字确认)或「登录账户」
  * + 仅 dev 包在末尾附加「流畅度压测台」入口。
  */
-final class NativeSettingsEntry {
+public final class NativeSettingsEntry {
     private final NativeSurfaceCoordinator surfaces;
     private final NativeUiSyncHelper uiSync;
     private final NativeChatView chat;
@@ -22,7 +22,7 @@ final class NativeSettingsEntry {
     private Boolean loggedIn;
     private int updateCount;
 
-    NativeSettingsEntry(
+    public NativeSettingsEntry(
         NativeSurfaceCoordinator surfaces,
         NativeUiSyncHelper uiSync,
         NativeChatView chat,
@@ -34,13 +34,13 @@ final class NativeSettingsEntry {
         this.onOpenChaosConsole = onOpenChaosConsole;
     }
 
-    void updateAccountState(boolean loginMode, Boolean loggedIn, int updateCount) {
+    public void updateAccountState(boolean loginMode, Boolean loggedIn, int updateCount) {
         this.loginMode = loginMode;
         this.loggedIn = loggedIn;
         this.updateCount = Math.max(0, updateCount);
     }
 
-    List<Action> actions() {
+    public List<Action> actions() {
         String updSmall = updateCount > 0 ? NativeTheme.f("有 {0} 项可更新", updateCount) : "";
         List<Action> list = new ArrayList<>(13);
         list.add(new Action("设置", "ic_settings", false, false, "",

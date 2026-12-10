@@ -1,9 +1,14 @@
 package ha.chi.mia;
 
+import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ComposerQuotaCodec;
+import ha.chi.mia.ui.model.LiveStatusModels;
+import ha.chi.mia.ui.model.LiveStatusQueries;
 
 import java.util.Calendar;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 纯 JVM 额度与账本解码单测（覆盖 R5 stale/staleReason 与 R7 tok/tokOld）。
@@ -20,6 +25,8 @@ public final class ComposerQuotaCodecTest {
         testLoginQuotaStaleAndGroups();
         testBillingQuotaErrorsAndLegacyPaths();
         testBillingQuotaTokAndTokOld();
+        testQueueForSessionExcludesOtherActiveRunFollow();
+        testModelsCatalogListProvider();
         System.out.println("PASS ComposerQuotaCodecTest (" + passed + " assertions)");
     }
 
@@ -119,6 +126,78 @@ public final class ComposerQuotaCodecTest {
             "zero tok and tokOld returns EMPTY");
         check(!ComposerQuotaCodec.parseBillingQuota("{\"id\":\"none\"}").hasData(),
             "missing tok and tokOld returns EMPTY");
+    }
+
+    private static void testQueueForSessionExcludesOtherActiveRunFollow() {
+        LiveStatusModels.ActiveRunInfo runB = new LiveStatusModels.ActiveRunInfo(
+            "runB", "c-b", "", "running task B", "/ws", "", 1000L, false, false, "default", List.of(), List.of());
+        LiveStatusModels.ActiveRunInfo runSidB = new LiveStatusModels.ActiveRunInfo(
+            "runSidB", "c-sb", "sidB", "running sidB", "/ws", "", 1200L, false, false, "default", List.of(), List.of());
+        LiveStatusModels.QueueEntry qOrphan = new LiveStatusModels.QueueEntry(
+            "q-orphan", "c1", "orphan msg", "", "", 10L, false, false, false, false);
+        LiveStatusModels.QueueEntry qFollowB = new LiveStatusModels.QueueEntry(
+            "q-followB", "c2", "queued for B", "", "runB", 20L, false, false, false, false);
+        LiveStatusModels.QueueEntry qChainB = new LiveStatusModels.QueueEntry(
+            "q-chainB", "c3", "chained behind q-followB", "", "q-followB", 25L, false, false, false, false);
+        LiveStatusModels.QueueEntry qIntr = new LiveStatusModels.QueueEntry(
+            "q-intr", "c4", "interrupted blank", "", "", 30L, true, true, false, false);
+        LiveStatusModels.QueueEntry qDeadFollow = new LiveStatusModels.QueueEntry(
+            "q-dead", "c5", "dead follow orphan", "", "runDead", 35L, false, false, false, false);
+        LiveStatusModels.QueueEntry qOtherSid = new LiveStatusModels.QueueEntry(
+            "q-sidC", "c6", "sidC item", "sidC", "", 40L, false, false, false, false);
+        LiveStatusModels.QueueEntry qFollowSidB = new LiveStatusModels.QueueEntry(
+            "q-followSidB", "c7", "follow runSidB", "", "runSidB", 45L, false, false, false, false);
+
+        LiveStatusModels.LiveSnapshot snap = new LiveStatusModels.LiveSnapshot(
+            List.of(runB, runSidB),
+            List.of(qOrphan, qFollowB, qChainB, qIntr, qDeadFollow, qOtherSid, qFollowSidB),
+            List.of(), Map.of(), 3, "antigravity", "gemini", ""
+        );
+
+        // Blank new page (sessionId="", trackedRunId=""):
+        // Must include claimable orphan, intr, dead-follow orphan; MUST EXCLUDE follow=runB, chain->runB, follow=runSidB, sidC.
+        List<LiveStatusModels.QueueEntry> blankQueue = LiveStatusQueries.queueForSession(snap, "", "");
+        check(blankQueue.stream().anyMatch(q -> "q-orphan".equals(q.id())), "blank page includes claimable orphan");
+        check(blankQueue.stream().anyMatch(q -> "q-intr".equals(q.id())), "blank page includes interrupted orphan");
+        check(blankQueue.stream().anyMatch(q -> "q-dead".equals(q.id())), "blank page includes orphan whose followed run already ended");
+        check(blankQueue.stream().noneMatch(q -> "q-followB".equals(q.id())),
+            "blank page MUST exclude non-intr item following active runB");
+        check(blankQueue.stream().noneMatch(q -> "q-chainB".equals(q.id())),
+            "blank page MUST exclude item transitively following active runB");
+        check(blankQueue.stream().noneMatch(q -> "q-followSidB".equals(q.id())),
+            "blank page MUST exclude non-intr item following active runSidB");
+        check(blankQueue.stream().noneMatch(q -> "q-sidC".equals(q.id())),
+            "blank page MUST exclude item owned by sidC");
+
+        // Blank page actively tracking runA: excludes follow=runB too
+        List<LiveStatusModels.QueueEntry> trackAQueue = LiveStatusQueries.queueForSession(snap, "", "runA");
+        check(trackAQueue.stream().noneMatch(q -> "q-followB".equals(q.id())),
+            "blank page tracking runA MUST exclude follow=runB");
+
+        // Existing session sidB sees q-followSidB via runSidB.sessionId == sidB
+        List<LiveStatusModels.QueueEntry> sidBQueue = LiveStatusQueries.queueForSession(snap, "sidB", "");
+        check(sidBQueue.stream().anyMatch(q -> "q-followSidB".equals(q.id())),
+            "session sidB includes item following runSidB");
+    }
+
+    private static void testModelsCatalogListProvider() {
+        String json = "{"
+            + "\"provider\":\"antigravity\","
+            + "\"listProvider\":\"gemini-key\","
+            + "\"current\":\"gemini-4-neon\","
+            + "\"defaultModel\":\"gemini-3.8-flash\","
+            + "\"nativeModels\":true,"
+            + "\"models\":[{\"id\":\"gemini-3.1-pro\",\"name\":\"Gemini 3.1 Pro\",\"context_window\":1048576}],"
+            + "\"providers\":["
+            + "  {\"id\":\"antigravity\",\"label\":\"Antigravity\",\"usable\":true},"
+            + "  {\"id\":\"gemini-key\",\"label\":\"Gemini Key\",\"usable\":true}"
+            + "]"
+            + "}";
+        ComposerModels.ModelsCatalog cat = ComposerCodec.parseModelsCatalog(json);
+        check("antigravity".equals(cat.provider()), "session provider remains antigravity: " + cat.provider());
+        check("gemini-key".equals(cat.listProvider()), "listProvider decoded as gemini-key: " + cat.listProvider());
+        check("gemini-key".equals(cat.effectiveListProvider()),
+            "effectiveListProvider returns gemini-key when browsing cross-provider: " + cat.effectiveListProvider());
     }
 
     private static long localMidnightMs() {

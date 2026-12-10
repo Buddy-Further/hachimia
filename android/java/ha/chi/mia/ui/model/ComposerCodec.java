@@ -1,5 +1,7 @@
 package ha.chi.mia.ui.model;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -85,7 +87,8 @@ public final class ComposerCodec {
             models,
             provs,
             MiniJson.numInt(m, "contextWindow", 0),
-            MiniJson.numInt(m, "compactLine", 0)
+            MiniJson.numInt(m, "compactLine", 0),
+            MiniJson.str(m, "listProvider", "")
         );
     }
 
@@ -142,4 +145,37 @@ public final class ComposerCodec {
     public static String encodeDraftMap(Map<String, ComposerModels.DraftSlot> drafts) { return ComposerDraftCodec.encodeDraftMap(drafts); }
 
     public static Map<String, ComposerModels.DraftSlot> decodeDraftMap(String json) { return ComposerDraftCodec.decodeDraftMap(json); }
+
+    public static String buildModelsCatalogPath(
+        String sessionId, String browseProvider, Map<String, Object> pendingPin, String pendingProjectId
+    ) {
+        StringBuilder path = new StringBuilder("/api/models");
+        char sep = '?';
+        if (sessionId != null && !sessionId.isEmpty()) {
+            path.append(sep).append("sid=").append(urlEnc(sessionId)); sep = '&';
+        } else {
+            if (pendingProjectId != null && !pendingProjectId.isEmpty()) {
+                path.append(sep).append("project=").append(urlEnc(pendingProjectId)); sep = '&';
+            }
+            if (pendingPin != null) {
+                if (pendingPin.get("provider") instanceof String p && !p.isEmpty()) {
+                    path.append(sep).append("provider=").append(urlEnc(p)); sep = '&';
+                }
+                if (pendingPin.get("model") instanceof String m) {
+                    path.append(sep).append("model=").append(urlEnc(m)); sep = '&';
+                }
+                if (pendingPin.get("effort") instanceof String e) {
+                    path.append(sep).append("effort=").append(urlEnc(e)); sep = '&';
+                }
+            }
+        }
+        if (browseProvider != null && !browseProvider.isEmpty()) {
+            path.append(sep).append("browse=").append(urlEnc(browseProvider));
+        }
+        return path.toString();
+    }
+
+    private static String urlEnc(String s) {
+        return URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8).replace("+", "%20");
+    }
 }

@@ -32,7 +32,7 @@ import java.util.Map;
  * - Full-window settings overlay (9-category settings dialog, destroyed immediately on close)
  * - Bi-directional sync with native chat, drawer, topbar, composer, files, terminal & Activity file chooser.
  */
-final class NativeSurfaceCoordinator {
+public final class NativeSurfaceCoordinator {
     static final int REQ_SURFACE_FILE = 23;
     static final int REQ_PATH_SAVE_AS = 1802;
     private static final int REQ_SURFACE_FILE_SLOTS = 64;
@@ -90,6 +90,13 @@ final class NativeSurfaceCoordinator {
         this.files = files; this.tools = tools; this.controller = controller;
         this.uiSync = uiSync; this.shellHooks = shellHooks;
         if (tools != null) tools.setSaveAsHandler(this::startPathSaveAs);
+    }
+
+    public static boolean shouldRefreshAccountState(String apiPath) {
+        return apiPath != null && (apiPath.startsWith("/api/providers")
+            || apiPath.startsWith("/api/login/")
+            || apiPath.startsWith("/api/settings")
+            || apiPath.startsWith("/api/app/upd_"));
     }
 
     boolean isSettingsOpen() { return settingsPane != null; }
@@ -412,7 +419,7 @@ final class NativeSurfaceCoordinator {
             @Override public void onDataMutated(String apiPath) {
                 if (destroyed) return;
                 controller.onSurfaceDataMutated(apiPath);
-                if (apiPath.startsWith("/api/providers") || apiPath.startsWith("/api/login/") || apiPath.startsWith("/api/app/upd_")) {
+                if (shouldRefreshAccountState(apiPath)) {
                     uiSync.refreshAccountState();
                 }
             }

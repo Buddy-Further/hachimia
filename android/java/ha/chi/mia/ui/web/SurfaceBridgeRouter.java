@@ -27,24 +27,21 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** Handles WebMessagePort traffic between the isolated surface JS shim and native host callbacks. */
-final class SurfaceBridgeRouter {
+public final class SurfaceBridgeRouter {
     private static final int INITIAL_UPLOAD_BUF = 64 * 1024;
 
     private static final class ExactBuffer extends ByteArrayOutputStream {
         ExactBuffer(int initialCap) { super(initialCap); }
-
-        byte[] detachBytes() {
-            return count == buf.length ? buf : toByteArray();
-        }
+        byte[] detachBytes() { return count == buf.length ? buf : toByteArray(); }
     }
 
     private static final class PendingUpload {
         final int id;
         final String method, path, ct, lang;
         final ExactBuffer buf;
-
         PendingUpload(int id, String method, String path, String ct, String lang, int initialCap) {
             this.id = id; this.method = method; this.path = path; this.ct = ct; this.lang = lang;
             this.buf = new ExactBuffer(initialCap);
@@ -60,6 +57,7 @@ final class SurfaceBridgeRouter {
     private final Consumer<Map<String, Object>> postJson;
     private final Runnable markReady;
     private final Consumer<String> updateCurrentPage;
+    private final Supplier<String> savedLangPref;
     private final Map<Integer, PendingUpload> pendingUploads = new HashMap<>();
     private final SurfaceUploadBudget budget = new SurfaceUploadBudget();
     private NativeTheme theme;
@@ -75,22 +73,36 @@ final class SurfaceBridgeRouter {
         this.act = act; this.theme = theme; this.ui = ui; this.io = io; this.gateway = gateway;
         this.host = host; this.isDestroyed = isDestroyed; this.postJson = postJson;
         this.markReady = markReady; this.updateCurrentPage = updateCurrentPage;
+        this.savedLangPref = () -> SurfaceAssetLoader.surfacePrefs(act).getString("ccapp.lang", "");
+        syncLastSyncedPrefs();
+        lastSyncedLang = NativeHostBridge.lang();
+    }
+
+    private SurfaceBridgeRouter(String initialLang, Supplier<String> savedLangPref, NativeWebSurfacePane.Host host) {
+        this.act = null; this.theme = null; this.ui = null; this.io = null; this.gateway = null;
+        this.host = host; this.isDestroyed = () -> false; this.postJson = m -> {};
+        this.markReady = () -> {}; this.updateCurrentPage = p -> {};
+        this.savedLangPref = savedLangPref; this.lastSyncedLang = initialLang == null ? "" : initialLang;
+    }
+
+    public static SurfaceBridgeRouter createForTest(String initialLang, Supplier<String> savedLangPref, NativeWebSurfacePane.Host host) {
+        return new SurfaceBridgeRouter(initialLang, savedLangPref, host);
+    }
+    public void dispatchForTest(String raw) { dispatch(raw); }
+
+    private void syncLastSyncedPrefs() {
         Map<String, String> up = NativeHostBridge.readUiPrefs(act);
         ThemePrefs tp = ThemePrefs.read(act);
-        lastSyncedSkin = tp.skin;
-        lastSyncedMode = tp.mode;
-        lastSyncedUiFont = tp.uifont;
-        lastSyncedReadFont = tp.readfont;
-        lastSyncedFs = tp.fs;
+        lastSyncedSkin = tp.skin; lastSyncedMode = tp.mode;
+        lastSyncedUiFont = tp.uifont; lastSyncedReadFont = tp.readfont; lastSyncedFs = tp.fs;
         lastSyncedAccent = up.getOrDefault(ThemePrefs.KEY_ACCENT, "");
         lastSyncedAccentPair = up.getOrDefault(ThemePrefs.KEY_ACCENT_LIGHT, "") + "|" + up.getOrDefault(ThemePrefs.KEY_ACCENT_DARK, "");
         lastSyncedSkinPal = up.getOrDefault(ThemePrefs.KEY_PAL_LIGHT, "") + "|" + up.getOrDefault(ThemePrefs.KEY_PAL_DARK, "");
         lastSyncedGcPal = up.getOrDefault(ThemePrefs.KEY_GC_PAL_LIGHT, "");
-        lastSyncedLang = NativeHostBridge.lang();
     }
 
     void updateTheme(NativeTheme next) {
-        if (next != null) this.theme = next;
+        if (next != null) { this.theme = next; syncLastSyncedPrefs(); }
     }
 
     /** 销毁或更换 WebMessagePort 时清空在途上传缓冲与配额（B5-03）。 */
@@ -133,6 +145,7 @@ final class SurfaceBridgeRouter {
                 }
             }
             case "action" -> handleAction(msg);
+            case "viewer_dirty" -> host.onViewerDirtyChanged(MiniJson.bool(msg, "dirty", false), MiniJson.str(msg, "path", ""));
             case "back_res" -> {
                 if (!MiniJson.bool(msg, "handled", false)) host.onCloseRequested();
             }
@@ -159,54 +172,33 @@ final class SurfaceBridgeRouter {
             body = s.getBytes(StandardCharsets.UTF_8);
         }
         String quotaErr = budget.reserveTask(id, body == null ? 0 : body.length);
-        if (quotaErr != null) {
-            postApiError(id, quotaErr);
-            return;
-        }
+        if (quotaErr != null) { postApiError(id, quotaErr); return; }
         executeApiRequest(id, method, path, body, ct, lang, 30_000);
     }
 
     private void handleApiStart(Map<String, Object> msg) {
-        int id = MiniJson.numInt(msg, "id", 0);
-        String method = MiniJson.str(msg, "method", "POST");
-        String path = MiniJson.str(msg, "path", "");
-        String ct = MiniJson.str(msg, "ct", "application/octet-stream");
-        String lang = MiniJson.str(msg, "lang", "");
-        int total = MiniJson.numInt(msg, "total", 0);
-        if (!SurfaceRoutePolicy.isAllowedApi(method, path)) {
-            postApiError(id, "Blocked surface API route: " + method + " " + path);
-            return;
-        }
+        int id = MiniJson.numInt(msg, "id", 0), total = MiniJson.numInt(msg, "total", 0);
+        String method = MiniJson.str(msg, "method", "POST"), path = MiniJson.str(msg, "path", "");
+        String ct = MiniJson.str(msg, "ct", "application/octet-stream"), lang = MiniJson.str(msg, "lang", "");
+        if (!SurfaceRoutePolicy.isAllowedApi(method, path)) { postApiError(id, "Blocked surface API route: " + method + " " + path); return; }
         String quotaErr = budget.beginUpload(id, total);
-        if (quotaErr != null) {
-            postApiError(id, quotaErr);
-            return;
-        }
+        if (quotaErr != null) { postApiError(id, quotaErr); return; }
         // 按需增长，不在 api_start 时一次性预分配 42 MiB 整块缓冲（B5-03）
-        int initCap = total > 0 ? Math.min(total, INITIAL_UPLOAD_BUF) : 4096;
-        pendingUploads.put(id, new PendingUpload(id, method, path, ct, lang, initCap));
+        pendingUploads.put(id, new PendingUpload(id, method, path, ct, lang, total > 0 ? Math.min(total, INITIAL_UPLOAD_BUF) : 4096));
     }
 
     private void handleApiChunk(Map<String, Object> msg) {
         int id = MiniJson.numInt(msg, "id", 0);
         PendingUpload up = pendingUploads.get(id);
-        if (up == null) return;
-        Object raw = msg.get("b64");
-        if (!(raw instanceof String b64) || b64.isEmpty()) return;
+        if (up == null || !(msg.get("b64") instanceof String b64) || b64.isEmpty()) return;
         byte[] chunk;
         try { chunk = Base64.decode(b64, Base64.DEFAULT); }
         catch (IllegalArgumentException bad) {
-            pendingUploads.remove(id);
-            budget.abort(id);
-            postApiError(id, "Invalid upload chunk");
+            pendingUploads.remove(id); budget.abort(id); postApiError(id, "Invalid upload chunk");
             return;
         }
         String chunkErr = budget.acceptChunk(id, chunk.length);
-        if (chunkErr != null) {
-            pendingUploads.remove(id);
-            postApiError(id, chunkErr);
-            return;
-        }
+        if (chunkErr != null) { pendingUploads.remove(id); postApiError(id, chunkErr); return; }
         up.buf.write(chunk, 0, chunk.length);
     }
 
@@ -215,18 +207,14 @@ final class SurfaceBridgeRouter {
         PendingUpload up = pendingUploads.remove(id);
         if (up == null) return;
         String finErr = budget.finishUploadToTask(id);
-        if (finErr != null) {
-            postApiError(id, finErr);
-            return;
-        }
+        if (finErr != null) { postApiError(id, finErr); return; }
         byte[] body = up.buf.detachBytes();
         executeApiRequest(up.id, up.method, up.path, body, up.ct, up.lang, 60_000);
     }
 
     private void postApiError(int id, String err) {
         Map<String, Object> reply = new LinkedHashMap<>();
-        reply.put("t", "api_res");
-        reply.put("id", id);
+        reply.put("t", "api_res"); reply.put("id", id);
         reply.put("err", err == null ? "Gateway error" : err);
         postJson.accept(reply);
     }
@@ -268,8 +256,18 @@ final class SurfaceBridgeRouter {
         }
     }
 
+    public static boolean shouldPersistLanguageSync(String savedPref, String incomingPref) {
+        if ("auto".equals(savedPref) || "auto".equals(incomingPref)) return false;
+        return (savedPref != null && !savedPref.isEmpty()) || (incomingPref != null && !incomingPref.isEmpty());
+    }
+
     private void handlePrefChange(String key, String value, boolean remove) {
         if (!SurfaceRoutePolicy.isAllowedSurfacePref(key, remove ? null : value)) return;
+        if (SurfaceRoutePolicy.isSurfaceDraftKey(key)) {
+            SurfaceAssetLoader.saveSurfaceDraft(act, key, remove ? null : value);
+            NativeWebSurfacePane.notifyPrefChanged(host, key, remove ? null : value);
+            return;
+        }
         SharedPreferences.Editor ed = SurfaceAssetLoader.surfacePrefs(act).edit();
         if (remove || value == null) ed.remove(key);
         else ed.putString(key, value);
@@ -298,11 +296,12 @@ final class SurfaceBridgeRouter {
             }
         } else if ("cc.profile".equals(key)) {
             host.onProfileChanged(remove || value == null ? "{}" : value);
-        } else if ("ccapp.lang".equals(key) && !remove && value != null) {
-            if (!value.equals(lastSyncedLang)) {
-                lastSyncedLang = value;
-                NativeHostBridge.writeUiPref(act, "lang", value);
-                host.onLanguageChanged(value);
+        } else if ("ccapp.lang".equals(key)) {
+            String nextLang = (remove || value == null || value.isEmpty()) ? "auto" : value;
+            if (!nextLang.equals(lastSyncedLang)) {
+                lastSyncedLang = nextLang;
+                NativeHostBridge.writeUiPref(act, "lang", nextLang);
+                host.onLanguageChanged(nextLang);
             }
         } else if ("cc.ui".equals(key) && value != null) {
             try {
@@ -365,9 +364,12 @@ final class SurfaceBridgeRouter {
             case "bars" -> NativeHostBridge.applySystemBars(act, MiniJson.bool(msg, "dark", false));
             case "lang" -> {
                 String lang = MiniJson.str(msg, "value", "");
-                if (!lang.isEmpty() && !lang.equals(lastSyncedLang)) {
-                    lastSyncedLang = lang;
-                    host.onLanguageChanged(lang);
+                String incomingPref = MiniJson.str(msg, "pref", "");
+                String savedPref = savedLangPref.get();
+                if ("auto".equals(savedPref) || "auto".equals(incomingPref)) {
+                    if (!"auto".equals(lastSyncedLang)) { lastSyncedLang = "auto"; host.onLanguageChanged("auto"); }
+                } else if (shouldPersistLanguageSync(savedPref, incomingPref)) {
+                    if (!lang.isEmpty() && !lang.equals(lastSyncedLang)) { lastSyncedLang = lang; host.onLanguageChanged(lang); }
                 }
             }
             default -> { /* ignore */ }
@@ -408,14 +410,12 @@ final class SurfaceBridgeRouter {
         if (url == null || (!url.startsWith("https://") && !url.startsWith("http://"))) return;
         if (NativeHostBridge.isGatewayUrl(url)) return;
         ThemeDialogHelper.showZeroAnim(ThemeDialogHelper.alertBuilder(act, theme)
-            .setTitle(NativeTheme.t("打开外部链接"))
-            .setMessage(url)
+            .setTitle(NativeTheme.t("打开外部链接")).setMessage(url)
             .setNegativeButton(NativeTheme.t("取消"), null)
             .setPositiveButton(NativeTheme.t("打开"), (d, w) -> {
                 try { act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
                 catch (RuntimeException ignored) { /* no browser installed */ }
-            })
-            .create(), null);
+            }).create(), null);
     }
 
     private void copyTextToClipboard(String text) {
@@ -424,9 +424,7 @@ final class SurfaceBridgeRouter {
     }
 
     private void sharePlainText(String text) {
-        Intent send = new Intent(Intent.ACTION_SEND);
-        send.setType("text/plain");
-        send.putExtra(Intent.EXTRA_TEXT, text);
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
         try { act.startActivity(Intent.createChooser(send, NativeTheme.t("分享"))); }
         catch (RuntimeException ignored) { /* no share target */ }
     }

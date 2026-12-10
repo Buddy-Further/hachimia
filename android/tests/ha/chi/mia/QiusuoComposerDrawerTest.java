@@ -1,9 +1,13 @@
 package ha.chi.mia;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.Uri;
 import android.view.View;
 
 import ha.chi.mia.ui.composer.ComposerPopups;
+import ha.chi.mia.ui.composer.ComposerUploadTracker;
+import ha.chi.mia.ui.composer.DraftStore;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
@@ -12,6 +16,8 @@ import ha.chi.mia.ui.model.DrawerLogic;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.SessionSummary;
+import ha.chi.mia.ui.net.NativeActionClient;
+import ha.chi.mia.ui.shell.NewChatSendSequencer;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.widgets.AgentsMiniStripView;
 
@@ -21,7 +27,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
@@ -45,6 +59,10 @@ public final class QiusuoComposerDrawerTest {
         testComposerE1ToE3SheetsAndPopupsContracts();
         testDrawerAndWorkspaceControllerM5Contracts();
         testQiusuoParityDrawerAgentsAndComposer();
+        testBatch01CrossProviderPickFix11();
+        testBatch01NewChatRapidSendFix12();
+        testBatch01UploadAdoptOwnerFix13();
+        testBatch01SystemShareSwitchFix6();
 
         System.out.println("PASS QiusuoComposerDrawerTest (" + passed + " assertions)");
     }
@@ -580,6 +598,568 @@ public final class QiusuoComposerDrawerTest {
         check(!detailDlgSrc.contains("showToolStepDetail") && !actionsSrc.contains("tool_step_detail")
                 && stepHelperSrc.contains("rv.headRow.setLongClickable(false);"),
             "Tool step long-click detail dialog is completely removed");
+    }
+
+    private static void testBatch01CrossProviderPickFix11() throws Exception {
+        Class<?> msCls = Class.forName("ha.chi.mia.ui.composer.ComposerModelSheet");
+        Method resolvePick = msCls.getDeclaredMethod("resolvePickProvider",
+            ComposerModels.ModelsCatalog.class, String.class);
+        Method isViewingActive = msCls.getDeclaredMethod("isViewingActiveProvider",
+            ComposerModels.ModelsCatalog.class, String.class);
+        resolvePick.setAccessible(true);
+        isViewingActive.setAccessible(true);
+
+        String json = "{"
+            + "\"provider\":\"antigravity\","
+            + "\"listProvider\":\"gemini-key\","
+            + "\"current\":\"gemini-4-neon\","
+            + "\"defaultModel\":\"gemini-3.8-flash\","
+            + "\"nativeModels\":true,"
+            + "\"models\":[{\"id\":\"gemini-3.1-pro\",\"name\":\"Gemini 3.1 Pro\",\"context_window\":1048576}]"
+            + "}";
+        ComposerModels.ModelsCatalog crossCat = ComposerCodec.parseModelsCatalog(json);
+        String pickedProv = (String) resolvePick.invoke(null, crossCat, "gemini-key");
+        boolean viewingActive = (boolean) isViewingActive.invoke(null, crossCat, "gemini-key");
+        check("gemini-key".equals(pickedProv),
+            "#11: cross-provider pick must use listProvider (gemini-key), not session provider (got " + pickedProv + ")");
+        check(!viewingActive,
+            "#11: browsing gemini-key while session is on antigravity must not mark antigravity model active");
+
+        ComposerModels.ModelsCatalog sameCat = ComposerCodec.parseModelsCatalog(
+            "{\"provider\":\"antigravity\",\"listProvider\":\"antigravity\",\"current\":\"gemini-4-neon\",\"models\":[]}");
+        check("antigravity".equals(resolvePick.invoke(null, sameCat, "antigravity")),
+            "#11: same-provider pick resolves antigravity");
+        check((boolean) isViewingActive.invoke(null, sameCat, "antigravity"),
+            "#11: same-provider view marks active");
+
+        String draftPath = ComposerCodec.buildModelsCatalogPath(
+            "", "gemini-key", Map.of("provider", "antigravity", "model", "gemini-4-neon", "effort", "high"), "proj-1");
+        check("/api/models?project=proj-1&provider=antigravity&model=gemini-4-neon&effort=high&browse=gemini-key".equals(draftPath),
+            "#11: draft models path encodes project + pendingPin + browse: " + draftPath);
+        String existingPath = ComposerCodec.buildModelsCatalogPath(
+            "sid-1", "gemini-key", Map.of("provider", "ignored", "model", "ignored"), "proj-ignored");
+        check("/api/models?sid=sid-1&browse=gemini-key".equals(existingPath),
+            "#11: existing session models path omits draft pin/project: " + existingPath);
+    }
+
+    private static void testBatch01NewChatRapidSendFix12() throws Exception {
+        // Fake deterministic synchronous UI runner with manual timer trigger
+        final List<Runnable> delayedTasks = new ArrayList<>();
+        NewChatSendSequencer.UiRunner uiRunner = new NewChatSendSequencer.UiRunner() {
+            @Override public void post(Runnable r) { r.run(); }
+            @Override public NewChatSendSequencer.DelayHandle postDelayed(Runnable r, long delayMs) {
+                delayedTasks.add(r);
+                return () -> delayedTasks.remove(r);
+            }
+        };
+
+        // Case 1: M1 in-flight -> M2 clicked -> M2 waits -> M1 returns run-1 -> M2 dispatches with follow=run-1
+        NewChatSendSequencer seq = new NewChatSendSequencer(uiRunner, 15_000L);
+        final long[] viewGen = { 1L };
+        final String[] curSid = { "" };
+        final String[] trackedRun = { "" };
+        final List<String> posted = new ArrayList<>();
+        final Consumer<Boolean>[] m1Done = new Consumer[1];
+        final int[] rejectedCount = { 0 };
+
+        seq.enqueue(1L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M1:" + liveSid + ":" + liveFollow);
+                m1Done[0] = onUiDone;
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) { rejectedCount[0]++; }
+        });
+        check(posted.size() == 1 && "M1::".equals(posted.get(0)), "#12: M1 dispatched initially");
+
+        seq.enqueue(1L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M2:" + liveSid + ":" + liveFollow);
+                onUiDone.accept(true);
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) { rejectedCount[0]++; }
+        });
+        check(posted.size() == 1,
+            "#12: M2 MUST NOT dispatch with (null, null) before M1 receipt (posted=" + posted + ")");
+
+        trackedRun[0] = "run-1";
+        m1Done[0].accept(true);
+        check(posted.size() == 2 && "M2::run-1".equals(posted.get(1)),
+            "#12: after M1 returns run-1, M2 dispatches with follow=run-1 (posted=" + posted + ")");
+        check(rejectedCount[0] == 0, "#12: no rejection on success path");
+
+        // Case 2: M1 fails -> M2 MUST NOT dispatch with (null, null), rejected locally
+        NewChatSendSequencer seqFail = new NewChatSendSequencer(uiRunner, 15_000L);
+        posted.clear();
+        trackedRun[0] = "";
+        final boolean[] rej2 = { false };
+        seqFail.enqueue(2L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return 2L; }
+            @Override public String currentSessionId() { return ""; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M1");
+                m1Done[0] = onUiDone;
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {}
+        });
+        seqFail.enqueue(2L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return 2L; }
+            @Override public String currentSessionId() { return ""; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M2-BAD");
+                onUiDone.accept(false);
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {
+                rej2[0] = !switchedAway && !timedOut;
+            }
+        });
+        m1Done[0].accept(false);
+        check(posted.size() == 1 && rej2[0],
+            "#12: when M1 fails, M2 must be rejected locally without sending (null, null)");
+
+        // Case 3: M1 times out -> M2 rejected locally with timedOut=true
+        NewChatSendSequencer seqTimeout = new NewChatSendSequencer(uiRunner, 15_000L);
+        posted.clear();
+        delayedTasks.clear();
+        final boolean[] rejTimeout = { false };
+        seqTimeout.enqueue(3L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return 3L; }
+            @Override public String currentSessionId() { return ""; }
+            @Override public String trackedRunId() { return ""; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M1");
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {}
+        });
+        seqTimeout.enqueue(3L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return 3L; }
+            @Override public String currentSessionId() { return ""; }
+            @Override public String trackedRunId() { return ""; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M2-BAD");
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {
+                rejTimeout[0] = !switchedAway && timedOut;
+            }
+        });
+        check(!delayedTasks.isEmpty(), "#12: timeout task scheduled while waiting for M1");
+        delayedTasks.get(0).run();
+        check(posted.size() == 1 && rejTimeout[0], "#12: timeout rejects M2 locally without double-empty send");
+
+        // Case 4: M1 adopts real session S1 -> M2 dispatches with liveSid=S1, liveFollow=""
+        NewChatSendSequencer seqAdopt = new NewChatSendSequencer(uiRunner, 15_000L);
+        posted.clear();
+        curSid[0] = "";
+        trackedRun[0] = "";
+        viewGen[0] = 4L;
+        seqAdopt.enqueue(4L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M1:" + liveSid + ":" + liveFollow);
+                m1Done[0] = onUiDone;
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {}
+        });
+        seqAdopt.enqueue(4L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M2:" + liveSid + ":" + liveFollow);
+                onUiDone.accept(true);
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {}
+        });
+        curSid[0] = "S1";
+        trackedRun[0] = "run-1";
+        m1Done[0].accept(true);
+        check(posted.size() == 2 && "M2:S1:".equals(posted.get(1)),
+            "#12: after M1 adopts S1, M2 dispatches with liveSid=S1 (posted=" + posted + ")");
+
+        // Case 5: user switches viewGen while M1 is in-flight -> M2 rejected with switchedAway=true
+        NewChatSendSequencer seqSwitch = new NewChatSendSequencer(uiRunner, 15_000L);
+        posted.clear();
+        viewGen[0] = 5L;
+        final boolean[] rejSwitched = { false };
+        seqSwitch.enqueue(5L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return ""; }
+            @Override public String trackedRunId() { return ""; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M1");
+                m1Done[0] = onUiDone;
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {}
+        });
+        seqSwitch.enqueue(5L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return ""; }
+            @Override public String trackedRunId() { return ""; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M2-BAD");
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {
+                rejSwitched[0] = switchedAway && !timedOut;
+            }
+        });
+        viewGen[0] = 6L;
+        m1Done[0].accept(true);
+        check(posted.size() == 1 && rejSwitched[0],
+            "#12: switching viewGen before M1 settles rejects M2 with switchedAway=true");
+
+        // Case 6: M1 fails -> retry / subsequent send in SAME viewGen MUST dispatchHttp (not permanently rejected)
+        NewChatSendSequencer seqRetry = new NewChatSendSequencer(uiRunner, 15_000L);
+        posted.clear();
+        rejectedCount[0] = 0;
+        viewGen[0] = 7L;
+        curSid[0] = "";
+        trackedRun[0] = "";
+        seqRetry.enqueue(7L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M1:" + liveSid + ":" + liveFollow);
+                m1Done[0] = onUiDone;
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) { rejectedCount[0]++; }
+        });
+        m1Done[0].accept(false);
+        check(seqRetry.isChainIdle(), "#12: chain is idle after M1 fails");
+
+        seqRetry.enqueue(7L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M2:" + liveSid + ":" + liveFollow);
+                m1Done[0] = onUiDone;
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) { rejectedCount[0]++; }
+        });
+        check(posted.size() == 2 && "M2::".equals(posted.get(1)) && rejectedCount[0] == 0,
+            "#12: retry after M1 failure in same viewGen MUST dispatchHttp (posted=" + posted + ", rej=" + rejectedCount[0] + ")");
+        trackedRun[0] = "run-7";
+        curSid[0] = "S7";
+        m1Done[0].accept(true);
+
+        // Case 7: M1 succeeded previously -> next send in same viewGen dispatches immediately with sid/follow
+        seqRetry.enqueue(7L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M3:" + liveSid + ":" + liveFollow);
+                onUiDone.accept(true);
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) { rejectedCount[0]++; }
+        });
+        check(posted.size() == 3 && "M3:S7:".equals(posted.get(2)) && rejectedCount[0] == 0,
+            "#12: subsequent send after M1 success dispatches immediately with S7 (posted=" + posted + ")");
+
+        // Case 8: isChainIdle() inside onRejectedBeforeSend: true when M1 failed, false when M1 is still in flight on timeout
+        NewChatSendSequencer seqIdle = new NewChatSendSequencer(uiRunner, 15_000L);
+        posted.clear();
+        delayedTasks.clear();
+        viewGen[0] = 8L;
+        curSid[0] = "";
+        trackedRun[0] = "";
+        final boolean[] idleOnFailReject = { false };
+        seqIdle.enqueue(8L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M1");
+                m1Done[0] = onUiDone;
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {}
+        });
+        seqIdle.enqueue(8L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {}
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {
+                idleOnFailReject[0] = seqIdle.isChainIdle();
+            }
+        });
+        m1Done[0].accept(false);
+        check(idleOnFailReject[0], "#12: isChainIdle() must be true inside onRejectedBeforeSend when M1 failed and no sends remain");
+
+        NewChatSendSequencer seqTimeoutIdle = new NewChatSendSequencer(uiRunner, 15_000L);
+        posted.clear();
+        delayedTasks.clear();
+        viewGen[0] = 9L;
+        final boolean[] idleOnTimeoutReject = { true };
+        seqTimeoutIdle.enqueue(9L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M1");
+                m1Done[0] = onUiDone;
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {}
+        });
+        seqTimeoutIdle.enqueue(9L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {}
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {
+                idleOnTimeoutReject[0] = seqTimeoutIdle.isChainIdle();
+            }
+        });
+        delayedTasks.get(0).run();
+        check(!idleOnTimeoutReject[0], "#12: isChainIdle() must be false when M2 timed out while M1 is still in flight");
+
+        // While M1 is still in flight after M2 timed out, M3 MUST still wait for M1 (not fire double-empty)
+        seqTimeoutIdle.enqueue(9L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return viewGen[0]; }
+            @Override public String currentSessionId() { return curSid[0]; }
+            @Override public String trackedRunId() { return trackedRun[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                posted.add("M3:" + liveSid + ":" + liveFollow);
+                onUiDone.accept(true);
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {}
+        });
+        check(posted.size() == 1, "#12: M3 after M2 timeout must still wait while M1 is in flight");
+        trackedRun[0] = "run-9";
+        m1Done[0].accept(true);
+        check(posted.size() == 2 && "M3::run-9".equals(posted.get(1)),
+            "#12: M3 dispatches with follow=run-9 once M1 finishes (posted=" + posted + ")");
+    }
+
+    private static void testBatch01UploadAdoptOwnerFix13() {
+        // Sequence 1: blank new chat starts upload -> adopts realSid -> upload finishes -> realSid count == 0 and gets attachment
+        ComposerUploadTracker tracker = new ComposerUploadTracker();
+        DraftStore drafts = DraftStore.forPreferences(new MemorySharedPreferences());
+        drafts.keepSent("", "first msg", List.of(), "idem-1");
+
+        String owner = tracker.captureOwnerToken();
+        int cntAfterStart = tracker.adjustUploadingCount(owner, 1);
+        check(cntAfterStart == 1 && tracker.uploadingCountForCurrent() == 1,
+            "#13: upload start sets current uploadingCount=1");
+
+        check(tracker.adoptNewSessionId("S1"), "#13: adoptNewSessionId succeeds on blank draft");
+        drafts.adoptNewSession("S1");
+        check(tracker.uploadingCountForCurrent() == 1, "#13: upload count migrates to S1 after adopt");
+
+        int cntAfterDone = tracker.adjustUploadingCount(owner, -1);
+        ComposerUploadTracker.OwnerResolution res = tracker.resolve(owner);
+        check(cntAfterDone == 0 && tracker.uploadingCountForCurrent() == 0,
+            "#13: upload completion decrements S1 count to 0 (got " + cntAfterDone + ", current=" + tracker.uploadingCountForCurrent() + ")");
+        check("S1".equals(res.storageSessionId()) && res.matchesCurrent(),
+            "#13: late upload callback resolves to adopted S1 (got sid=" + res.storageSessionId() + ", match=" + res.matchesCurrent() + ")");
+
+        // Sequence 2: blank new chat starts upload -> adopts S1 -> switches to S2 -> upload finishes -> goes to S1, S2 untouched
+        ComposerUploadTracker t2 = new ComposerUploadTracker();
+        DraftStore d2 = DraftStore.forPreferences(new MemorySharedPreferences());
+        String o2 = t2.captureOwnerToken();
+        t2.adjustUploadingCount(o2, 1);
+        t2.adoptNewSessionId("S1");
+        t2.switchSession("S2");
+        check(t2.uploadingCountForCurrent() == 0, "#13: S2 starts with uploadingCount=0");
+        int s2UiCnt = t2.adjustUploadingCount(o2, -1);
+        ComposerUploadTracker.OwnerResolution r2 = t2.resolve(o2);
+        check(s2UiCnt == -1 && t2.uploadingCountForCurrent() == 0, "#13: S2 count stays 0");
+        check(!r2.matchesCurrent() && "S1".equals(r2.storageSessionId()),
+            "#13: upload after adopt+switch resolves to S1, not blank or S2");
+        ComposerModels.AttachmentItem att = new ComposerModels.AttachmentItem("uploads/a.png", "a.png", "image", 128L, false);
+        d2.putAway(r2.storageSessionId(), "", List.of(att));
+        check(d2.get("S1") != null && d2.get("S1").attachments().size() == 1 && d2.get("S2") == null && d2.get("") == null,
+            "#13: attachment stored in S1 draft only");
+        t2.switchSession("S1");
+        check(t2.uploadingCountForCurrent() == 0, "#13: switching back to S1 has count=0");
+
+        // Sequence 3: blank #1 starts upload -> switches to S2 -> switches to blank #2 -> #1 must not block or match #2
+        ComposerUploadTracker t3 = new ComposerUploadTracker();
+        String oBlank1 = t3.captureOwnerToken();
+        t3.adjustUploadingCount(oBlank1, 1);
+        t3.switchSession("S2");
+        t3.switchSession("");
+        check(t3.uploadingCountForCurrent() == 0,
+            "#13/#6: new blank draft #2 must have independent uploadingCount=0");
+        check(!t3.resolve(oBlank1).matchesCurrent(),
+            "#13/#6: blank #1 upload must not match new blank draft #2");
+    }
+
+    private static void testBatch01SystemShareSwitchFix6() throws Exception {
+        // Sub-case A: Session S1 accepts share (paused upload) -> switch to S2 -> complete -> S2 unchanged, S1 gets attachment
+        runShareSwitchCase(false, false);
+        // Sub-case B: Blank new chat "" accepts share (paused upload) -> switch to S2 -> complete -> S2 unchanged, "" gets attachment
+        runShareSwitchCase(true, false);
+        // Sub-case C: Blank new chat "" accepts share -> adopt S1 -> switch to S2 -> complete -> S1 gets attachment, S2 and "" unchanged
+        runShareSwitchCase(true, true);
+        // Sub-case D: Blank #1 accepts share with text -> switch S2 -> switch blank #2 -> upload fails -> uploadingCount resets to 0 & blank #1 keeps text
+        runShareBlankReenterAndFailureCase();
+    }
+
+    private static void runShareBlankReenterAndFailureCase() throws Exception {
+        ComposerUploadTracker tracker = new ComposerUploadTracker();
+        DraftStore drafts = DraftStore.forPreferences(new MemorySharedPreferences());
+        CountDownLatch uploadEntered = new CountDownLatch(1);
+        CountDownLatch releaseUpload = new CountDownLatch(1);
+        CountDownLatch uiDone = new CountDownLatch(1);
+
+        MainBridgeShareHelper.ShareSink sink = new MainBridgeShareHelper.ShareSink() {
+            @Override public String captureOwner() { return tracker.captureOwnerToken(); }
+            @Override public void insertDraft(String ownerToken, String text) {
+                ComposerUploadTracker.OwnerResolution r = tracker.resolve(ownerToken);
+                drafts.putAway(r.storageSessionId(), text, List.of());
+            }
+            @Override public void adjustUploading(String ownerToken, int delta) {
+                tracker.adjustUploadingCount(ownerToken, delta);
+                if (delta < 0) uiDone.countDown();
+            }
+            @Override public void attachItems(String ownerToken, List<NativeHostBridge.UploadedGatewayFile> items) {
+                throw new AssertionError("failed upload should not attach items");
+            }
+        };
+        MainBridgeShareHelper.ShareUploader failingUploader = uri -> {
+            uploadEntered.countDown();
+            try { releaseUpload.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { /* test */ }
+            return new NativeActionClient.UploadResult(false, null, "network fail");
+        };
+        MainBridgeShareHelper helper = new MainBridgeShareHelper(
+            Runnable::run, () -> true, sink, failingUploader);
+        String ownerBlank1 = tracker.captureOwnerToken();
+        helper.acceptSharedUris(java.util.Arrays.asList((Uri) null), "shared text");
+        check(uploadEntered.await(5, TimeUnit.SECONDS), "#6: failing share worker started");
+
+        tracker.switchSession("S2");
+        tracker.switchSession("");
+        check(tracker.uploadingCountForCurrent() == 0, "#6: blank #2 must not be blocked by blank #1 share upload");
+        check(!tracker.resolve(ownerBlank1).matchesCurrent(), "#6: blank #1 share token must not match blank #2");
+
+        releaseUpload.countDown();
+        check(uiDone.await(5, TimeUnit.SECONDS), "#6: failing share upload decrements uploading count");
+        check(tracker.uploadingCountForCurrent() == 0, "#6: uploadingCount remains 0 after failed upload");
+        check(drafts.get("") != null && "shared text".equals(drafts.get("").text()),
+            "#6: blank #1 text preserved in draft store");
+    }
+
+    private static void runShareSwitchCase(boolean startBlank, boolean adoptBeforeSwitch) throws Exception {
+        ComposerUploadTracker tracker = new ComposerUploadTracker();
+        DraftStore drafts = DraftStore.forPreferences(new MemorySharedPreferences());
+        if (!startBlank) tracker.switchSession("S1");
+
+        CountDownLatch uploadEntered = new CountDownLatch(1);
+        CountDownLatch releaseUpload = new CountDownLatch(1);
+        CountDownLatch uiDelivered = new CountDownLatch(1);
+
+        MainBridgeShareHelper.ShareSink sink = new MainBridgeShareHelper.ShareSink() {
+            @Override public String captureOwner() { return tracker.captureOwnerToken(); }
+            @Override public void insertDraft(String ownerToken, String text) {
+                ComposerUploadTracker.OwnerResolution r = tracker.resolve(ownerToken);
+                drafts.putAway(r.storageSessionId(), text, List.of());
+            }
+            @Override public void adjustUploading(String ownerToken, int delta) {
+                tracker.adjustUploadingCount(ownerToken, delta);
+            }
+            @Override public void attachItems(String ownerToken, List<NativeHostBridge.UploadedGatewayFile> items) {
+                ComposerUploadTracker.OwnerResolution r = tracker.resolve(ownerToken);
+                List<ComposerModels.AttachmentItem> atts = new ArrayList<>();
+                for (NativeHostBridge.UploadedGatewayFile it : items) {
+                    atts.add(new ComposerModels.AttachmentItem(it.path(), it.name(), it.kind(), it.size(), false));
+                }
+                drafts.putAway(r.storageSessionId(), "", atts);
+                uiDelivered.countDown();
+            }
+        };
+        MainBridgeShareHelper.ShareUploader uploader = uri -> {
+            uploadEntered.countDown();
+            try { releaseUpload.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { /* test */ }
+            return new NativeActionClient.UploadResult(true,
+                new ComposerModels.AttachmentItem("uploads/shared.pdf", "shared.pdf", "file", 512L, false), "");
+        };
+
+        MainBridgeShareHelper helper = new MainBridgeShareHelper(
+            Runnable::run, () -> true, sink, uploader);
+
+        helper.acceptSharedUris(java.util.Arrays.asList((Uri) null), null);
+        check(uploadEntered.await(5, TimeUnit.SECONDS), "#6: share worker started");
+
+        if (startBlank && adoptBeforeSwitch) {
+            tracker.adoptNewSessionId("S1");
+            drafts.adoptNewSession("S1");
+        }
+        // Switch away to S2 while upload is paused in flight
+        tracker.switchSession("S2");
+        releaseUpload.countDown();
+        check(uiDelivered.await(5, TimeUnit.SECONDS), "#6: share upload delivered on UI");
+
+        check(drafts.get("S2") == null || drafts.get("S2").attachments().isEmpty(),
+            "#6: target session S2 MUST remain unchanged (got " + drafts.get("S2") + ")");
+        String expectedSid = (!startBlank || adoptBeforeSwitch) ? "S1" : "";
+        check(drafts.get(expectedSid) != null && drafts.get(expectedSid).attachments().size() == 1
+                && "uploads/shared.pdf".equals(drafts.get(expectedSid).attachments().get(0).path()),
+            "#6: original owner '" + expectedSid + "' MUST receive shared attachment (got " + drafts.get(expectedSid) + ")");
+        if (startBlank && adoptBeforeSwitch) {
+            check(drafts.get("") == null || drafts.get("").attachments().isEmpty(),
+                "#6+#13: blank slot must not retain attachment after adopt");
+        }
+        check(tracker.uploadingCountForCurrent() == 0, "#6: S2 uploadingCount remains 0");
+    }
+
+    private static final class MemorySharedPreferences implements SharedPreferences {
+        private final Map<String, Object> data = new HashMap<>();
+        @Override public Map<String, ?> getAll() { return new HashMap<>(data); }
+        @Override public String getString(String key, String defValue) {
+            Object v = data.get(key); return v instanceof String s ? s : defValue;
+        }
+        @Override public Set<String> getStringSet(String key, Set<String> defValues) { return defValues; }
+        @Override public int getInt(String key, int defValue) { return defValue; }
+        @Override public long getLong(String key, long defValue) { return defValue; }
+        @Override public float getFloat(String key, float defValue) { return defValue; }
+        @Override public boolean getBoolean(String key, boolean defValue) { return defValue; }
+        @Override public boolean contains(String key) { return data.containsKey(key); }
+        @Override public Editor edit() {
+            return new Editor() {
+                private final Map<String, Object> staged = new HashMap<>(data);
+                @Override public Editor putString(String key, String value) { if (value == null) staged.remove(key); else staged.put(key, value); return this; }
+                @Override public Editor putStringSet(String key, Set<String> values) { return this; }
+                @Override public Editor putInt(String key, int value) { return this; }
+                @Override public Editor putLong(String key, long value) { return this; }
+                @Override public Editor putFloat(String key, float value) { return this; }
+                @Override public Editor putBoolean(String key, boolean value) { return this; }
+                @Override public Editor remove(String key) { staged.remove(key); return this; }
+                @Override public Editor clear() { staged.clear(); return this; }
+                @Override public boolean commit() { data.clear(); data.putAll(staged); return true; }
+                @Override public void apply() { commit(); }
+            };
+        }
+        @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {}
+        @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {}
     }
 
     private static String readRepoFile(String relPath) throws IOException {

@@ -232,7 +232,7 @@ final class ComposerModelSheet {
                 return;
             }
             stateCat[0] = cat;
-            if (browseProv[0].isEmpty()) browseProv[0] = cat.provider();
+            if (browseProv[0].isEmpty()) browseProv[0] = cat.effectiveListProvider();
             if (selEff[0].isEmpty() && !cat.effort().isEmpty()) selEff[0] = cat.effort();
             render[0].run();
         });
@@ -269,14 +269,27 @@ final class ComposerModelSheet {
         return ComposerModelSheetHelper.globalDefaultSummary(curInfo, cat);
     }
 
+    static String resolvePickProvider(ComposerModels.ModelsCatalog cat, String browseProv) {
+        if (cat != null && !cat.listProvider().isEmpty()) return cat.listProvider();
+        if (browseProv != null && !browseProv.isEmpty()) return browseProv;
+        return cat != null ? cat.provider() : "";
+    }
+
+    static boolean isViewingActiveProvider(ComposerModels.ModelsCatalog cat, String browseProv) {
+        if (cat == null) return false;
+        String listProv = resolvePickProvider(cat, browseProv);
+        String sessProv = !cat.provider().isEmpty() ? cat.provider() : listProv;
+        return listProv.isEmpty() || listProv.equals(sessProv);
+    }
+
     private static void renderModelRows(
         Context ctx, NativeTheme theme, boolean wide, LinearLayout listBox, ComposerModels.ModelsCatalog cat,
         String browseProv, String kwRaw, boolean[] alive, Runnable[] dismissRef, ComposerCallbacks cb
     ) {
         listBox.removeAllViews();
         String kw = kwRaw == null ? "" : kwRaw.trim().toLowerCase(Locale.ROOT);
-        String snapProv = !cat.provider().isEmpty() ? cat.provider() : browseProv;
-        boolean sameProv = browseProv.isEmpty() || browseProv.equals(snapProv);
+        String snapProv = resolvePickProvider(cat, browseProv);
+        boolean sameProv = isViewingActiveProvider(cat, browseProv);
         String curId = sameProv ? cat.current() : "";
 
         if (kw.isEmpty()) {

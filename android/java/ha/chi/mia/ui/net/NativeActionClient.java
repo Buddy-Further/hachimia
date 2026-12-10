@@ -202,16 +202,14 @@ public final class NativeActionClient {
     }
 
     public static ComposerModels.ModelsCatalog fetchModelsCatalog(Context ctx, String sessionId, String browseProvider) {
-        StringBuilder path = new StringBuilder("/api/models");
-        boolean hasQ = false;
-        if (sessionId != null && !sessionId.isEmpty()) {
-            path.append("?sid=").append(Uri.encode(sessionId));
-            hasQ = true;
-        }
-        if (browseProvider != null && !browseProvider.isEmpty()) {
-            path.append(hasQ ? "&browse=" : "?browse=").append(Uri.encode(browseProvider));
-        }
-        DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, path.toString());
+        return fetchModelsCatalog(ctx, sessionId, browseProvider, null, null);
+    }
+
+    public static ComposerModels.ModelsCatalog fetchModelsCatalog(
+        Context ctx, String sessionId, String browseProvider, Map<String, Object> pendingPin, String pendingProjectId
+    ) {
+        String path = ComposerCodec.buildModelsCatalogPath(sessionId, browseProvider, pendingPin, pendingProjectId);
+        DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, path);
         if (!res.ok()) return null;
         try {
             return ComposerCodec.parseModelsCatalog(res.body());

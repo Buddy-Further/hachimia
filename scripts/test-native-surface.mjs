@@ -212,6 +212,429 @@ const hostCssSrc = fs.readFileSync(path.join(SURF, "surface-host.css"), "utf8");
 ok(hostCssSrc.includes("html.surface-mode-viewer #viewer"),
   "surface-host.css displays #viewer full-bleed in viewer mode");
 
+// 3b. Batch 04 behavioral tests: #4 (draft sync + flush + back confirm), #5 (trailing space), #9 (13 MiB stream GET + chunked save), #33 (i18n auto), #34 (sibling fs sync), #31 (no CODE tab in native-admin)
+
+// #4: cc.draft:* syncs ONLY in viewer mode (page mode ignores dynamic draft keys)
+{
+  const vSent = [];
+  let vPortOnMsg = null;
+  const vPort = { start() {}, postMessage(r) { vSent.push(JSON.parse(r)); }, set onmessage(f) { vPortOnMsg = f; }, get onmessage() { return vPortOnMsg; } };
+  const vListeners = new Map();
+  const vBox = {
+    console, URL, URLSearchParams, Headers, Response, EventTarget, DOMException, Uint8Array, ArrayBuffer,
+    btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+    atob: (s) => Buffer.from(s, "base64").toString("binary"),
+    location: { href: "https://viewer.surface.hachimia.invalid/surface.html", origin: "https://viewer.surface.hachimia.invalid" },
+    document: { documentElement: { style: { setProperty() {} } } },
+    __CC_SURFACE_BOOT: { mode: "viewer", page: "/w/a.txt", sysDark: false, wallColor: "", insets: { left: 0, top: 0, right: 0, bottom: 0 }, prefs: {} },
+    fetch: async () => new Response("ok", { status: 200 }),
+    addEventListener(t, fn) { if (!vListeners.has(t)) vListeners.set(t, []); vListeners.get(t).push(fn); },
+  };
+  vBox.window = vBox;
+  vm.runInNewContext(shimSrc, vBox, { filename: "surface-shim-viewer.js" });
+  for (const fn of vListeners.get("message") || []) fn({ data: "hachimia-surface", ports: [vPort] });
+  vSent.length = 0;
+  vBox.localStorage.setItem("cc.draft:/w/a.txt", JSON.stringify({ at: 1000, text: "unsaved" }));
+  ok(vSent.some((m) => m.t === "pref_set" && m.k === "cc.draft:/w/a.txt"),
+    "#4 viewer mode syncs cc.draft:<path> over bridge");
+  vSent.length = 0;
+  vBox.localStorage.removeItem("cc.draft:/w/a.txt");
+  ok(vSent.some((m) => m.t === "pref_del" && m.k === "cc.draft:/w/a.txt"),
+    "#4 viewer mode removes cc.draft:<path> via pref_del");
+  // Non-viewer mode (sandbox from section 2, mode: "settings") must NOT sync cc.draft:*
+  sent.length = 0;
+  sandbox.localStorage.setItem("cc.draft:/w/a.txt", JSON.stringify({ at: 1000, text: "unsaved" }));
+  ok(sent.length === 0, "#4 non-viewer mode does not sync cc.draft:* to native");
+}
+
+// #9: GET /api/file uses streaming nativeFetch (bypasses 12 MiB Base64 cap) and POST /api/file/save chunks 13 MiB body
+{
+  let nativeFetchUrl = "";
+  const sSent = [];
+  let sPortOnMsg = null;
+  const sPort = { start() {}, postMessage(r) { sSent.push(JSON.parse(r)); }, set onmessage(f) { sPortOnMsg = f; }, get onmessage() { return sPortOnMsg; } };
+  const sListeners = new Map();
+  const sBox = {
+    console, URL, URLSearchParams, Headers, Response, EventTarget, DOMException, Uint8Array, ArrayBuffer, TextEncoder,
+    btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+    atob: (s) => Buffer.from(s, "base64").toString("binary"),
+    location: { href: "https://viewer9.surface.hachimia.invalid/surface.html", origin: "https://viewer9.surface.hachimia.invalid" },
+    document: { documentElement: { style: { setProperty() {} } } },
+    __CC_SURFACE_BOOT: { mode: "viewer", page: "/w/big.txt", sysDark: false, wallColor: "", insets: { left: 0, top: 0, right: 0, bottom: 0 }, prefs: {} },
+    fetch: async (url) => {
+      nativeFetchUrl = String(url);
+      return new Response(new Uint8Array(13 * 1024 * 1024), { status: 200, headers: { "x-mtime": "1796862000999" } });
+    },
+    addEventListener(t, fn) { if (!sListeners.has(t)) sListeners.set(t, []); sListeners.get(t).push(fn); },
+  };
+  sBox.window = sBox;
+  vm.runInNewContext(shimSrc, sBox, { filename: "surface-shim-13mb.js" });
+  for (const fn of sListeners.get("message") || []) fn({ data: "hachimia-surface", ports: [sPort] });
+  sSent.length = 0;
+
+  const fileRes = await sBox.fetch("/api/file?path=%2Fw%2Fbig.txt");
+  ok(nativeFetchUrl.includes("/api/file?path=%2Fw%2Fbig.txt") && sSent.length === 0,
+    "#9 GET /api/file delegates to streaming nativeFetch instead of 12 MiB WebMessagePort Base64 buffer");
+  ok(fileRes.headers.get("x-mtime") === "1796862000999" && (await fileRes.arrayBuffer()).byteLength === 13 * 1024 * 1024,
+    "#9 streaming GET /api/file preserves x-mtime and 13 MiB payload");
+
+  const save13 = "a".repeat(13 * 1024 * 1024);
+  const savePromise = sBox.fetch("/api/file/save?path=%2Fw%2Fbig.txt&mtime=1796862000999", {
+    method: "POST",
+    body: save13,
+  });
+  await new Promise((r) => setTimeout(r, 40));
+  ok(sSent[0]?.t === "api_start" && sSent[0].total === 13 * 1024 * 1024 && sSent[sSent.length - 1]?.t === "api_end",
+    "#9 POST /api/file/save with 13 MiB text chunks via api_start/api_chunk/api_end");
+  sPortOnMsg({ data: JSON.stringify({ t: "api_res", id: sSent[0].id, status: 200, ct: "application/json", bodyB64: Buffer.from('{"ok":true,"size":13631488,"mtime":1796862001000}').toString("base64") }) });
+  const saveRes = await savePromise;
+  ok(saveRes.status === 200 && (await saveRes.json()).ok === true, "#9 13 MiB save resolves cleanly");
+}
+
+// #4 & #5: Assembled app.js + surface-bridge-tail.js viewer VM tests (trailing space path + dirty flush + back confirm)
+{
+  const classObservers = new Map();
+  const ElProto = {
+    get value() { return this._val || ""; },
+    set value(v) { this._val = String(v ?? ""); },
+    get parentNode() { return (this._pn = this._pn || makeEl("pn")); },
+  };
+  const makeEl = (id) => {
+    const cls = new Set();
+    const evs = new Map();
+    const notifyCls = () => {
+      const obs = classObservers.get(el);
+      if (obs) for (const fn of obs) fn([{ target: el }]);
+    };
+    const el = Object.assign(Object.create(ElProto), {
+      id,
+      textContent: "",
+      innerHTML: "",
+      title: "",
+      readOnly: false,
+      scrollTop: 0,
+      clientHeight: 600,
+      clientWidth: 400,
+      style: { setProperty() {}, removeProperty() {}, cssText: "" },
+      dataset: {},
+      children: [],
+      options: [],
+      firstElementChild: null,
+      lastElementChild: null,
+      classList: {
+        add(c) { cls.add(c); notifyCls(); },
+        remove(c) { cls.delete(c); notifyCls(); },
+        toggle(c, on) { if (on === undefined) { if (cls.has(c)) cls.delete(c); else cls.add(c); } else if (on) cls.add(c); else cls.delete(c); notifyCls(); },
+        contains(c) { return cls.has(c); },
+      },
+      parentElement: { querySelector: () => makeEl("sub"), closest: () => null },
+      querySelector: () => makeEl("q"),
+      querySelectorAll: () => [],
+      addEventListener(t, fn) { if (!evs.has(t)) evs.set(t, []); evs.get(t).push(fn); },
+      removeEventListener() {},
+      appendChild(c) { return c; },
+      insertBefore(c) { return c; },
+      append() {},
+      prepend() {},
+      after() {},
+      before() {},
+      replaceChildren() {},
+      insertAdjacentHTML() {},
+      contains: () => false,
+      remove() {},
+      dispatchEvent(e) { for (const fn of evs.get(e.type) || []) fn(e); },
+      setAttribute() {},
+      getAttribute() { return ""; },
+      removeAttribute() {},
+      hasAttribute: () => false,
+      closest: () => null,
+      focus() {},
+      blur() {},
+      setSelectionRange() {},
+      scrollIntoView() {},
+      click() { for (const fn of evs.get("click") || []) fn({ target: this, preventDefault() {}, stopImmediatePropagation() {} }); },
+    });
+    return el;
+  };
+  const els = new Map();
+  const getEl = (id) => { if (!els.has(id)) els.set(id, makeEl(id)); return els.get(id); };
+  getEl("viewer").classList.add("hidden");
+  getEl("lightbox").classList.add("hidden");
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const apiCalls = [];
+  const sentMsgs = [];
+  let confirmReply = false;
+  let confirmCalls = 0;
+
+  const activeTimers = new Set();
+  const trackTimeout = (fn, ms, ...a) => {
+    const id = setTimeout(() => { activeTimers.delete(id); fn(...a); }, ms);
+    if (id.unref) id.unref();
+    activeTimers.add(id);
+    return id;
+  };
+  const trackInterval = (fn, ms, ...a) => {
+    const id = setInterval(fn, ms, ...a);
+    if (id.unref) id.unref();
+    activeTimers.add(id);
+    return id;
+  };
+  const untrackTimer = (id) => { activeTimers.delete(id); clearTimeout(id); clearInterval(id); };
+  const vAppBox = {
+    console, URL, URLSearchParams, Headers, Response, AbortController, AbortSignal, EventTarget, DOMException, Uint8Array, ArrayBuffer, TextEncoder, TextDecoder, Map, Set, Promise,
+    setTimeout: trackTimeout, clearTimeout: untrackTimer, setInterval: trackInterval, clearInterval: untrackTimer, performance, requestAnimationFrame: (f) => trackTimeout(f, 0), cancelAnimationFrame: untrackTimer,
+    MutationObserver: class {
+      constructor(cb) { this.cb = cb; }
+      observe(target) {
+        if (!classObservers.has(target)) classObservers.set(target, []);
+        classObservers.get(target).push(this.cb);
+      }
+      disconnect() {}
+    },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} disconnect() {} },
+    CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+    HTMLSelectElement: class { get value() { return this._val || ""; } set value(v) { this._val = String(v); } },
+    HTMLInputElement: class { get value() { return this._val || ""; } set value(v) { this._val = String(v); } },
+    HTMLTextAreaElement: class { get value() { return this._val || ""; } set value(v) { this._val = String(v); } },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    innerWidth: 1024,
+    innerHeight: 768,
+    visualViewport: { height: 768, addEventListener() {} },
+    I18N: { lang: "zh", pref: "zh", t: (s) => s, apply() {} },
+    Theme: { pref: "ss-light", skin: "shise", set() {}, apply() {}, setType() {}, type: { fs: "m" }, fonts: [] },
+    localStorage: (() => {
+      const m = new Map();
+      return {
+        getItem: (k) => (m.has(k) ? m.get(k) : null),
+        setItem: (k, v) => { m.set(k, String(v)); sentMsgs.push({ t: "pref_set", k, v: String(v) }); },
+        removeItem: (k) => { m.delete(k); sentMsgs.push({ t: "pref_del", k }); },
+      };
+    })(),
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { href: "https://v.surface.hachimia.invalid/surface.html", origin: "https://v.surface.hachimia.invalid", search: "", hash: "" },
+    navigator: { languages: ["zh-CN"], language: "zh-CN" },
+    confirm: () => { confirmCalls++; return confirmReply; },
+    alert: () => {},
+    getComputedStyle: () => ({ lineHeight: "20px", paddingTop: "8px", paddingLeft: "8px", paddingRight: "8px", font: "14px mono", tabSize: "2", whiteSpace: "pre-wrap", wordBreak: "normal", overflowWrap: "break-word" }),
+    __ccSurfaceSend: (m) => sentMsgs.push(m),
+    __ccSurfaceBoot: { mode: "viewer", page: "/w/report.txt ", sub: "", prefs: {} },
+    document: {
+      hidden: false,
+      readyState: "complete",
+      documentElement: { classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } }, dataset: {}, style: { setProperty() {} } },
+      head: makeEl("head"),
+      body: makeEl("body"),
+      getElementById: (id) => getEl(id),
+      querySelector: (s) => (s === ".top-acts" || s === "#tb-tools .tb-in" ? getEl(s) : null),
+      querySelectorAll: () => [],
+      createElement: () => makeEl("dyn"),
+      createDocumentFragment: () => makeEl("frag"),
+      addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+      dispatchEvent() {},
+      execCommand: () => true,
+    },
+    addEventListener(t, fn) { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+    fetch: async (url) => {
+      const u = String(url);
+      apiCalls.push(u);
+      if (u.startsWith("/api/file/stat?")) {
+        const p = new URL(u, "https://x").searchParams.get("path");
+        return new Response(JSON.stringify({ path: p, dir: false, size: 12, mtime: 1001, kind: "text" }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (u.startsWith("/api/file?")) {
+        return new Response("hello spaced", { status: 200, headers: { "x-mtime": "1001", "content-type": "text/plain" } });
+      }
+      if (u.startsWith("/api/git/status?")) {
+        return new Response(JSON.stringify({ notRepo: true }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  };
+  vAppBox.window = vAppBox;
+  vm.runInNewContext(assembled, vAppBox, { filename: "viewer-behavior.js" });
+  await new Promise((r) => setTimeout(r, 40));
+
+  const statCall = apiCalls.find((u) => u.startsWith("/api/file/stat?"));
+  ok(statCall === "/api/file/stat?path=%2Fw%2Freport.txt%20",
+    `#5 __sfEnterViewer preserves trailing space in /api/file/stat, got: ${statCall}`);
+
+  // Simulate editing #vw-text -> dirty state + pagehide draft flush + back confirm
+  const ta = getEl("vw-text");
+  ta.value = "edited spaced draft";
+  ta.dispatchEvent({ type: "input" });
+  ok(sentMsgs.some((m) => m.t === "viewer_dirty" && m.dirty === true && m.path === "/w/report.txt "),
+    "#4 editing viewer emits viewer_dirty=true with canonical path");
+
+  for (const fn of winListeners.get("pagehide") || []) fn({ type: "pagehide" });
+  const flushedDraft = sentMsgs.find((m) => m.t === "pref_set" && m.k === "cc.draft:/w/report.txt ");
+  ok(flushedDraft && JSON.parse(flushedDraft.v).text === "edited spaced draft",
+    "#4 pagehide flushes unsaved draft immediately before WebView teardown");
+
+  sentMsgs.length = 0;
+  confirmReply = false;
+  vAppBox.__ccSurfaceCtrl.onMessage({ t: "back", id: 1 });
+  ok(confirmCalls === 1 && !getEl("viewer").classList.contains("hidden")
+    && sentMsgs.some((m) => m.t === "back_res" && m.id === 1 && m.handled === true)
+    && !sentMsgs.some((m) => m.t === "action" && m.act === "close"),
+    "#4 cancelling back confirmation keeps dirty viewer open");
+
+  confirmReply = true;
+  vAppBox.__ccSurfaceCtrl.onMessage({ t: "back", id: 2 });
+  await new Promise((r) => setTimeout(r, 220));
+  ok(confirmCalls === 2 && getEl("viewer").classList.contains("hidden")
+    && sentMsgs.some((m) => m.t === "pref_del" && m.k === "cc.draft:/w/report.txt ")
+    && sentMsgs.some((m) => m.t === "viewer_dirty" && m.dirty === false)
+    && sentMsgs.some((m) => m.t === "action" && m.act === "close"),
+    "#4 confirming back discard closes viewer, clears draft, and emits viewer_dirty=false + close");
+  for (const id of activeTimers) { clearTimeout(id); clearInterval(id); }
+  activeTimers.clear();
+}
+
+// #33: i18n.js + surface-shim.js preserve "auto" across en -> ja without pinning resolved language
+{
+  const i18nSrc = fs.readFileSync(path.join(WEB, "i18n.js"), "utf8");
+  function runLangBoot(langs) {
+    const lSent = [];
+    const lListeners = new Map();
+    const lBox = {
+      console, URL, URLSearchParams, Headers, Response, EventTarget, DOMException, Uint8Array, ArrayBuffer,
+      btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+      atob: (s) => Buffer.from(s, "base64").toString("binary"),
+      I18N_LANGS: [{ code: "zh", name: "中文", match: ["zh"] }, { code: "en", name: "English", match: ["en"] }, { code: "ja", name: "日本語", match: ["ja"] }],
+      navigator: { languages: langs, language: langs[0] },
+      location: { href: "https://l.surface.hachimia.invalid/surface.html", origin: "https://l.surface.hachimia.invalid", search: "", pathname: "/surface.html", hash: "", reload() {} },
+      history: { replaceState() {} },
+      document: {
+        readyState: "complete",
+        documentElement: { style: { setProperty() {} }, lang: "", dir: "ltr" },
+        getElementById: () => null,
+        querySelectorAll: () => [],
+        write() {},
+        addEventListener() {},
+      },
+      __CC_SURFACE_BOOT: { mode: "settings", sysDark: false, wallColor: "", insets: { left: 0, top: 0, right: 0, bottom: 0 }, prefs: { "ccapp.lang": "auto" } },
+      fetch: async () => new Response("{}", { status: 200 }),
+      addEventListener(t, fn) { if (!lListeners.has(t)) lListeners.set(t, []); lListeners.get(t).push(fn); },
+    };
+    lBox.window = lBox;
+    vm.runInNewContext(shimSrc, lBox, { filename: "surface-shim-lang.js" });
+    vm.runInNewContext(i18nSrc, lBox, { filename: "i18n.js" });
+    const lPort = { start() {}, postMessage(r) { lSent.push(JSON.parse(r)); }, set onmessage(_) {}, get onmessage() { return null; } };
+    for (const fn of lListeners.get("message") || []) fn({ data: "hachimia-surface", ports: [lPort] });
+    return { I18N: lBox.I18N, ls: lBox.localStorage, sent: lSent };
+  }
+  const enRun = runLangBoot(["en-US"]);
+  const langSync = enRun.sent.find((m) => m.t === "theme_sync" && m.kind === "lang");
+  ok(enRun.I18N.pref === "auto" && enRun.I18N.lang === "en" && langSync && langSync.pref === "auto",
+    "#33 auto preference resolves en while reporting pref=auto to native bridge");
+  const jaRun = runLangBoot(["ja-JP"]);
+  ok(jaRun.I18N.pref === "auto" && jaRun.I18N.lang === "ja",
+    "#33 rebuilt surface with auto preference follows OS switch en -> ja");
+}
+
+// #34: Two parallel Theme.js + surface-shim.js panes sync font size data-fs="xl" without echo
+{
+  const themeSrc = fs.readFileSync(path.join(WEB, "theme.js"), "utf8");
+  function makeThemePane() {
+    const pSent = [];
+    const pListeners = new Map();
+    let pPortOnMsg = null;
+    const pPort = { start() {}, postMessage(r) { pSent.push(JSON.parse(r)); }, set onmessage(f) { pPortOnMsg = f; }, get onmessage() { return pPortOnMsg; } };
+    const docEl = { dataset: {}, style: { setProperty() {} } };
+    const pBox = {
+      console, URL, URLSearchParams, Headers, Response, EventTarget, DOMException, Uint8Array, ArrayBuffer,
+      btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+      atob: (s) => Buffer.from(s, "base64").toString("binary"),
+      CSS: { supports: () => true },
+      CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+      matchMedia: () => ({ matches: false, addEventListener() {} }),
+    innerWidth: 1024,
+    innerHeight: 768,
+    visualViewport: { height: 768, addEventListener() {} },
+      location: { href: "https://t.surface.hachimia.invalid/surface.html", origin: "https://t.surface.hachimia.invalid", hash: "" },
+      document: {
+        documentElement: docEl,
+        head: { appendChild() {} },
+        getElementById: () => null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement: () => ({ id: "", textContent: "" }),
+        addEventListener() {},
+        dispatchEvent() {},
+      },
+      __CC_SURFACE_BOOT: { mode: "page", sysDark: false, wallColor: "", insets: { left: 0, top: 0, right: 0, bottom: 0 }, prefs: { "ccapp.theme": "ss-light", "ccapp.fs": "m", "cc.ui": "{}" } },
+      fetch: async () => new Response("{}", { status: 200 }),
+      addEventListener(t, fn) { if (!pListeners.has(t)) pListeners.set(t, []); pListeners.get(t).push(fn); },
+    };
+    pBox.window = pBox;
+    vm.runInNewContext(shimSrc, pBox, { filename: "surface-shim-theme.js" });
+    vm.runInNewContext(themeSrc, pBox, { filename: "theme.js" });
+    for (const fn of pListeners.get("message") || []) fn({ data: "hachimia-surface", ports: [pPort] });
+    return { box: pBox, docEl, sent: pSent, deliver: (m) => pPortOnMsg({ data: JSON.stringify(m) }) };
+  }
+  const paneA = makeThemePane(), paneB = makeThemePane();
+  ok(paneA.docEl.dataset.fs === "m" && paneB.docEl.dataset.fs === "m", "#34 both panes start at data-fs=m");
+  paneA.sent.length = 0; paneB.sent.length = 0;
+  const syncMsg = { t: "theme", sysDark: false, themePref: "ss-light", fs: "xl", uifont: "cc", readfont: "serif", uiJson: "{}" };
+  paneA.deliver(syncMsg);
+  paneB.deliver(syncMsg);
+  ok(paneA.docEl.dataset.fs === "xl" && paneB.docEl.dataset.fs === "xl"
+    && paneA.box.localStorage.getItem("ccapp.fs") === "xl" && paneB.box.localStorage.getItem("ccapp.fs") === "xl",
+    "#34 theme broadcast updates localStorage ccapp.fs and data-fs=xl on both parallel panes");
+  ok(paneA.sent.length === 0 && paneB.sent.length === 0,
+    "#34 incoming theme font-size sync produces zero echo back to native");
+}
+
+// #31: native-admin retires CODE editor tab cleanly
+{
+  const adminHostSrc = fs.readFileSync(path.join(ROOT, "android/assets/native-admin/admin-host.js"), "utf8");
+  const adminExtrasSrc = fs.readFileSync(path.join(ROOT, "android/assets/native-admin/admin-extras.js"), "utf8");
+  const mkNode = (tag) => {
+    const kids = [];
+    return {
+      tag,
+      className: "",
+      textContent: "",
+      hidden: false,
+      type: "",
+      disabled: false,
+      children: kids,
+      style: { setProperty() {} },
+      classList: { toggle() {} },
+      setAttribute() {},
+      append(...n) { kids.push(...n); },
+      replaceChildren(...n) { kids.length = 0; kids.push(...n); },
+      addEventListener() {},
+      querySelector: () => null,
+    };
+  };
+  const navNode = mkNode("nav"), pageNode = mkNode("div"), noticeNode = mkNode("div");
+  const aWinListeners = new Map();
+  const aBox = {
+    console, JSON, Map, Promise, setTimeout, clearTimeout,
+    scrollTo() {},
+    document: {
+      documentElement: { style: { setProperty() {} }, lang: "zh", dir: "ltr" },
+      getElementById: (id) => (id === "page" ? pageNode : id === "sections" ? navNode : id === "notice" ? noticeNode : null),
+      createElement: (tag) => mkNode(tag),
+    },
+    addEventListener(t, fn) { if (!aWinListeners.has(t)) aWinListeners.set(t, []); aWinListeners.get(t).push(fn); },
+    removeEventListener() {},
+  };
+  aBox.window = aBox;
+  vm.runInNewContext(adminHostSrc, aBox, { filename: "admin-host.js" });
+  vm.runInNewContext(adminExtrasSrc, aBox, { filename: "admin-extras.js" });
+  let aPortOnMsg = null;
+  const aPort = { postMessage() {}, set onmessage(f) { aPortOnMsg = f; }, close() {} };
+  for (const fn of aWinListeners.get("message") || []) fn({ isTrusted: true, data: "hachimia-tool", ports: [aPort] });
+  aPortOnMsg({ data: JSON.stringify({ type: "init", section: "GIT", workspace: true, composer: true }) });
+  const tabLabels = navNode.children.map((b) => b.textContent);
+  ok(!tabLabels.includes("Code editor") && !tabLabels.includes("代码编辑"),
+    `#31 native-admin hides retired CODE tab (got tabs: ${tabLabels.join(", ")})`);
+}
+
 const drawableDir = path.join(ROOT, "android/res/drawable");
 for (const icon of ["ic_term.xml", "ic_palette.xml", "ic_settings.xml", "ic_swap.xml", "ic_logout.xml", "ic_bolt.xml", "ic_bolt_solid.xml"]) {
   ok(fs.existsSync(path.join(drawableDir, icon)), `vector drawable exists: ${icon}`);

@@ -8,7 +8,6 @@ import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
 import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.files.WorkspaceFilesController;
 import ha.chi.mia.ui.model.AdminRequest;
-import ha.chi.mia.ui.model.AdminValues;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.PathTarget;
@@ -37,7 +36,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** Dev-only non-terminal tool router. Owns one right-side pane and its choice dialogs. */
-final class NativeWorkspaceTools {
+public final class NativeWorkspaceTools {
     private final Activity act;
     private final WorkspaceColumns columns;
     private final WorkspaceFilesController files;
@@ -114,12 +113,34 @@ final class NativeWorkspaceTools {
     ToolPanel current() { return current; }
     void applyTheme(NativeTheme next) { theme = next; if (current != null) current.applyTheme(next); }
 
-    private void show(Supplier<ToolPanel> panel) {
+    public static boolean requiresDirtyConfirm(boolean hasPanel, boolean isSurfaceViewer, boolean isDirty) {
+        return hasPanel && isSurfaceViewer && isDirty;
+    }
+
+    public static PathTarget preserveProgrammaticPath(String rawPath, PathTarget parsed) {
+        if (rawPath != null && rawPath.startsWith("/") && !rawPath.equals(rawPath.trim())
+                && parsed != null && rawPath.trim().equals(parsed.path())) {
+            return new PathTarget(rawPath, parsed.line(), parsed.kind());
+        }
+        return parsed;
+    }
+
+    private void runAfterDirtyCheck(Runnable nextAction) {
         if (disposed) return;
-        close();
-        beforeOpen.run();
-        current = panel.get();
-        columns.setTool(current);
+        if (current instanceof SurfaceViewerToolPanel vp && requiresDirtyConfirm(true, true, vp.isDirty())) {
+            vp.confirmDiscard(() -> { if (!disposed) nextAction.run(); });
+            return;
+        }
+        nextAction.run();
+    }
+
+    private void show(Supplier<ToolPanel> panel) {
+        runAfterDirtyCheck(() -> {
+            closeImmediate();
+            beforeOpen.run();
+            current = panel.get();
+            columns.setTool(current);
+        });
     }
 
     private boolean openFileFromTree(String path) {
@@ -156,7 +177,7 @@ final class NativeWorkspaceTools {
 
     boolean openPath(String rawPath, int explicitLine) {
         if (disposed || rawPath == null || rawPath.isEmpty()) return false;
-        PathTarget target = PathTarget.parse(rawPath, explicitLine);
+        PathTarget target = preserveProgrammaticPath(rawPath, PathTarget.parse(rawPath, explicitLine));
         if (target == null || target.path().isEmpty()) return false;
         if (target.kind() == PathTarget.Kind.DIRECTORY) {
             openDirectory(target.path());
@@ -176,9 +197,11 @@ final class NativeWorkspaceTools {
 
     void openDirectory(String path) {
         if (disposed || path == null || path.isEmpty()) return;
-        close();
-        showFiles.run();
-        files.browseFolder(path);
+        runAfterDirtyCheck(() -> {
+            closeImmediate();
+            showFiles.run();
+            files.browseFolder(path);
+        });
     }
 
     private void statAndRoute(PathTarget target) {
@@ -189,7 +212,8 @@ final class NativeWorkspaceTools {
                     if (disposed) return;
                     if (st.dir()) openDirectory(st.path());
                     else {
-                        PathTarget resolved = PathTarget.parse(st.path(), target.line());
+                        PathTarget resolved = preserveProgrammaticPath(
+                            st.path(), PathTarget.parse(st.path(), target.line()));
                         routeFileTarget(resolved != null ? resolved : target, st.size(), st.readonly());
                     }
                 });
@@ -288,10 +312,6 @@ final class NativeWorkspaceTools {
         openFileViewer(path, line);
     }
 
-    static boolean canAdminEditSize(long resolvedSize) {
-        return resolvedSize >= 0L && resolvedSize <= AdminValues.TEXT_MAX;
-    }
-
     void browser() { browser(""); }
     void browser(String url) {
         var append = draft();
@@ -342,7 +362,6 @@ final class NativeWorkspaceTools {
         option(options, actions, "用量统计", () -> admin(ToolAdminPanel.Section.USAGE));
         option(options, actions, "登录与密钥", () -> admin(ToolAdminPanel.Section.ACCOUNTS));
         option(options, actions, "压缩包", () -> admin(ToolAdminPanel.Section.ARCHIVES));
-        option(options, actions, "编辑代码", () -> admin(ToolAdminPanel.Section.CODE));
         option(options, actions, "帮助", () -> reference(false));
         option(options, actions, "更新日志", () -> reference(true));
         option(options, actions, "帮助与诊断", () -> admin(ToolAdminPanel.Section.HELP));
@@ -381,6 +400,15 @@ final class NativeWorkspaceTools {
 
     boolean close() {
         if (current == null) return false;
+        if (current instanceof SurfaceViewerToolPanel vp && requiresDirtyConfirm(true, true, vp.isDirty())) {
+            vp.confirmDiscard(this::closeImmediate);
+            return false;
+        }
+        return closeImmediate();
+    }
+
+    private boolean closeImmediate() {
+        if (current == null) return false;
         pdfFiles.close();
         var panel = current;
         current = null;
@@ -389,5 +417,5 @@ final class NativeWorkspaceTools {
         return true;
     }
 
-    void destroy() { disposed = true; close(); pdfFiles.close(); statIo.shutdownNow(); }
+    void destroy() { disposed = true; closeImmediate(); pdfFiles.close(); statIo.shutdownNow(); }
 }
