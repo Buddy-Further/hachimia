@@ -113,10 +113,7 @@ public final class ToolAdminClient implements AutoCloseable {
             var reply = gateway.json(call.method(), path, body, timeout(op));
             var data = reply.object();
             if (op == Op.ARCHIVE_JOB && reply.status() == 404) archiveJob = "";
-            boolean archiveFailureState = op == Op.ARCHIVE_JOB && "error".equals(data.get("state"));
-            if (!reply.ok() || Boolean.FALSE.equals(data.get("ok"))
-                    || (data.containsKey("error") && op != Op.GIT_STATUS && !archiveFailureState)
-                    || needsExplicitOk(op) && !Boolean.TRUE.equals(data.get("ok"))) {
+            if (isReplyFailure(op, reply.ok(), data)) {
                 if (call.gitTrust() && approval == null && reply.status() == 409 && "untrusted".equals(data.get("error"))) {
                     String fp = MiniJson.str(data, "fp", "");
                     var risks = AdminReply.risks(data);
@@ -134,7 +131,7 @@ public final class ToolAdminClient implements AutoCloseable {
                     if (!sameFile(query(call.path(), "dir"), Map.of("path", directory))) return Result.error("git_reload");
                     gitDirectory = directory;
                 } else {
-                    if (data.containsKey("error")) return Result.error(AdminReply.error(reply.status(), data));
+                    if (hasErrorField(data)) return Result.error(AdminReply.error(reply.status(), data));
                     gitRoot = AdminValues.workspace(MiniJson.str(data, "root", ""));
                     String requested = alias(query(call.path(), "dir")), root = alias(gitRoot);
                     if (!requested.equals(root) && !requested.startsWith(root + "/")) { clearGit(); return Result.error("git_reload"); }
@@ -357,6 +354,20 @@ public final class ToolAdminClient implements AutoCloseable {
             catch (java.io.UnsupportedEncodingException impossible) { throw new AssertionError("UTF-8 unavailable"); }
         }
         return "";
+    }
+    public static boolean hasErrorField(Map<String, Object> data) {
+        if (data == null) return false;
+        Object err = data.get("error");
+        if (err == null || Boolean.FALSE.equals(err)) return false;
+        return !(err instanceof String s) || !s.trim().isEmpty();
+    }
+    public static boolean isReplyFailure(Op op, boolean httpOk, Map<String, Object> data) {
+        if (!httpOk || data == null || Boolean.FALSE.equals(data.get("ok"))) return true;
+        boolean archiveFailureState = op == Op.ARCHIVE_JOB && "error".equals(data.get("state"));
+        boolean diagnosticsStatus = (op == Op.DIAGNOSTICS || op == Op.DIAGNOSTICS_RUN)
+                && data.get("supported") instanceof Boolean;
+        if (hasErrorField(data) && op != Op.GIT_STATUS && !archiveFailureState && !diagnosticsStatus) return true;
+        return needsExplicitOk(op) && !Boolean.TRUE.equals(data.get("ok"));
     }
     private static boolean needsExplicitOk(Op op) {
         return switch (op) {

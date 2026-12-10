@@ -97,6 +97,10 @@
     });
     return b;
   }
+  function clearNotice() {
+    clearTimeout(noticeTimer);
+    notice.hidden = true; notice.textContent = ''; notice.classList.remove('error');
+  }
   function toast(text, error = false) {
     clearTimeout(noticeTimer);
     notice.textContent = text; notice.classList.toggle('error', error); notice.hidden = false;
@@ -144,12 +148,13 @@
       box.scrollIntoView();
       return;
     }
-    dirty = null; page.replaceChildren(); window.scrollTo(0, 0);
+    dirty = null; if (notice.classList.contains('error')) clearNotice(); page.replaceChildren(); window.scrollTo(0, 0);
     return Promise.resolve().then(fn).catch(showError);
   }
   function show(id, first) {
     if (!tabs.has(id)) return;
     return render(() => {
+      if (config.section !== id) clearNotice();
       config.section = id;
       drawTabs();
       return tabs.get(id)();
@@ -177,7 +182,8 @@
     if (!m || typeof m !== 'object') return;
     if (m.type === 'reply' && pending?.id === m.id) {
       const p = pending; pending = null; busy(false);
-      if (m.ok === true) p.resolve(m.data || {}); else p.reject(failure(m.error));
+      if (m.ok === true) { if (notice.classList.contains('error')) clearNotice(); p.resolve(m.data || {}); }
+      else p.reject(failure(m.error));
     } else if (m.type === 'theme') {
       for (const k of ['bg', 'fg', 'muted', 'surface', 'border', 'accent']) {
         if (typeof m[k] === 'string' && /^#[0-9a-f]{6}$/i.test(m[k])) document.documentElement.style.setProperty('--' + k, m[k]);

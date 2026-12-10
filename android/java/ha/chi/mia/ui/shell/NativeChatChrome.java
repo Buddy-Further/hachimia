@@ -401,6 +401,13 @@ public final class NativeChatChrome {
     View jumpBottomBtn() { return jumpBottom.button; }
     LinearLayout selectionBar() { return selectionBar; }
 
+    public static boolean shouldSyncChatSubtitle(String pageOverrideId, boolean hasChromeState) {
+        return hasChromeState && (pageOverrideId == null || pageOverrideId.isEmpty());
+    }
+    void refreshContextBar(ChatState s) {
+        if (destroyed || s == null || !pageOverrideId.isEmpty()) return;
+        contextBarView.render(s.contextUsage(), theme, s.liveStreaming());
+    }
     void applyChromeTheme(NativeTheme nextTheme) {
         this.theme = nextTheme;
         applyTopbarBackground();
@@ -415,8 +422,8 @@ public final class NativeChatChrome {
         subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
         subtitleView.setTypeface(theme.uiTypeface);
         syncLockedLineHeight(subtitleView);
-        if (lastChromeState != null) syncSubtitle(lastChromeState);
-        else subtitleView.setTextColor(theme.fgSub);
+        if (shouldSyncChatSubtitle(pageOverrideId, lastChromeState != null)) syncSubtitle(lastChromeState);
+        else { lastSubColor = !pageOverrideId.isEmpty() ? theme.fgMuted : theme.fgSub; subtitleView.setTextColor(lastSubColor); }
 
         syncMenuBtnVisual();
         topbarMenu.applyTheme(nextTheme);

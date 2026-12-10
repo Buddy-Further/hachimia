@@ -104,6 +104,7 @@
     row(d, t('Last self-check', '上次自检'), time(data.at));
     row(d, t('Passed / failed', '通过 / 失败'), `${num(data.pass)} / ${num(data.failCount)}`);
     if (data.stale) hint(d, t('The results predate the current configuration.', '结果来自之前的配置。'));
+    if (data.lastError && !data.running) hint(d, t('The last self-check did not finish. Try running it again.', '上次自检未完成，可重新运行自检。'));
     if (data.running) hint(d, t('Self-check is running; refresh to see the result.', '自检正在运行，完成后可刷新查看。'));
     controls(d, button(t('Run self-check', '运行自检'), async () => { await post('DIAGNOSTICS_RUN'); await helpReload(); }, !!data.running));
   }

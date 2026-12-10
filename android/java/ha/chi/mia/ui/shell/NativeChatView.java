@@ -199,7 +199,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     void refreshContextBar() {
         if (destroyed) return;
         ChatState st = controller.store().getState();
-        chrome.contextBarView().render(st.contextUsage(), theme, st.liveStreaming());
+        chrome.refreshContextBar(st);
         NativeDetailDialogs.updateOpenQuotaPopover(theme, st.contextUsage(), quotaBrief());
     }
 

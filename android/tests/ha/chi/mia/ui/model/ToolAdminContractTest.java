@@ -143,6 +143,15 @@ public final class ToolAdminContractTest {
         rejects(() -> route("LOGIN_OPEN", Map.of("url", valid)));
         eq(List.of("core.sshCommand", "hook: pre-commit"), AdminReply.risks(Map.of("risks", List.of("core.sshCommand = token=dummy", "hook: pre-commit"))));
         eq("failed", AdminReply.error(500, Map.of("message", "do not display", "error", "key=secret")));
+        var diagOk = new java.util.LinkedHashMap<String, Object>();
+        diagOk.put("supported", true); diagOk.put("running", false); diagOk.put("pass", 38);
+        diagOk.put("fail", List.of()); diagOk.put("stale", false); diagOk.put("error", null);
+        var diagOkView = AdminReply.view(Op.DIAGNOSTICS, diagOk);
+        eq(true, diagOkView.get("supported")); eq(38, diagOkView.get("pass")); eq(0, diagOkView.get("failCount"));
+        need(!diagOkView.containsKey("lastError"));
+        var diagErrView = AdminReply.view(Op.DIAGNOSTICS, Map.of("supported", true, "running", false, "pass", 0, "fail", List.of("a"), "error", "spawn: EACCES"));
+        eq(true, diagErrView.get("lastError")); eq(1, diagErrView.get("failCount"));
+        need(!JsonWriter.stringify(diagErrView).contains("EACCES"));
     }
 
     private static void usage() {

@@ -6,6 +6,7 @@ import android.view.inputmethod.EditorInfo;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.composer.ComposerPermStripView;
 import ha.chi.mia.ui.composer.ComposerPillBar;
+import ha.chi.mia.ui.model.AdminRequest;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.LiveStatusCodec;
@@ -19,7 +20,9 @@ import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeDrawerClient;
 import ha.chi.mia.ui.net.SurfaceGatewayClient;
+import ha.chi.mia.ui.net.ToolAdminClient;
 import ha.chi.mia.ui.net.WorkspaceFileClient;
+import ha.chi.mia.ui.shell.NativeChatChrome;
 import ha.chi.mia.ui.shell.NativeChatView;
 import ha.chi.mia.ui.shell.NativeImageLoader;
 import ha.chi.mia.ui.shell.NativePathRouteHelper;
@@ -91,6 +94,7 @@ public final class NativeGlueContractsTest {
         testBatch03ChatStreamTasksAndBookmarksContracts();
         testBatch05ProjectPathPreviewOfficeContracts();
         testRedTeamBetaContracts();
+        testRealDeviceRt3Regressions();
 
         System.out.println("PASS NativeGlueContractsTest (" + passed + " assertions)");
     }
@@ -1319,6 +1323,69 @@ public final class NativeGlueContractsTest {
             "R2B-10 cleanupFailedDestinationCore deletes 0-byte file when startedEmpty=false");
         check(SurfaceSaveAsHelper.querySize(null, null) == -1L,
             "R2B-10 querySize(null, null) returns -1L safely");
+    }
+
+    private static void testRealDeviceRt3Regressions() throws IOException {
+        // RT3-1: ToolAdminClient accepts null/blank error values and valid DIAGNOSTICS status payloads
+        Map<String, Object> diagHealthy = new LinkedHashMap<>();
+        diagHealthy.put("supported", true);
+        diagHealthy.put("running", false);
+        diagHealthy.put("at", 1700000000000L);
+        diagHealthy.put("pass", 38);
+        diagHealthy.put("fail", List.of());
+        diagHealthy.put("stale", false);
+        diagHealthy.put("error", null);
+        check(!ToolAdminClient.hasErrorField(diagHealthy),
+            "RT3-1 hasErrorField ignores JSON error:null");
+        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.DIAGNOSTICS, true, diagHealthy),
+            "RT3-1 healthy /api/env-facts with error:null succeeds");
+        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.DIAGNOSTICS_RUN, true, diagHealthy),
+            "RT3-1 /api/env-facts/rerun with error:null succeeds");
+
+        Map<String, Object> diagPrevTimeout = new LinkedHashMap<>(diagHealthy);
+        diagPrevTimeout.put("error", "timeout");
+        check(ToolAdminClient.hasErrorField(diagPrevTimeout),
+            "RT3-1 hasErrorField detects non-empty string error");
+        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.DIAGNOSTICS, true, diagPrevTimeout),
+            "RT3-1 /api/env-facts with previous selftest timeout still renders so user can rerun");
+        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.DIAGNOSTICS, false, diagPrevTimeout),
+            "RT3-1 non-2xx HTTP status on DIAGNOSTICS still fails");
+        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.DIAGNOSTICS, true, Map.of("error", "forbidden")),
+            "RT3-1 DIAGNOSTICS error payload without supported boolean fails closed");
+
+        Map<String, Object> blankErr = new LinkedHashMap<>();
+        blankErr.put("projects", List.of());
+        blankErr.put("error", "   ");
+        check(!ToolAdminClient.hasErrorField(blankErr),
+            "RT3-1 hasErrorField ignores whitespace-only error string");
+        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.PROJECTS, true, blankErr),
+            "RT3-1 PROJECTS with blank error succeeds");
+        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.PROJECTS, true, Map.of("error", "boom")),
+            "RT3-1 PROJECTS with real error fails");
+        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.PROJECTS, true, Map.of("error", true)),
+            "RT3-1 PROJECTS with boolean true error fails closed");
+        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.ARCHIVE_JOB, true, Map.of("state", "error", "error", "bad pw")),
+            "RT3-1 ARCHIVE_JOB state=error still passes through to show extraction failure card");
+        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.GIT_STATUS, true, Map.of("notRepo", true, "error", "not_repo")),
+            "RT3-1 GIT_STATUS notRepo still passes through to show init card");
+
+        // RT3-3: NativeChatChrome never overwrites non-chat page header subtitle or unhides context bar
+        check(NativeChatChrome.shouldSyncChatSubtitle("", true),
+            "RT3-3 chat surface with chromeState syncs chat subtitle on theme update");
+        check(NativeChatChrome.shouldSyncChatSubtitle(null, true),
+            "RT3-3 null pageOverrideId with chromeState syncs chat subtitle");
+        check(!NativeChatChrome.shouldSyncChatSubtitle("sched", true),
+            "RT3-3 active pageOverrideId blocks chat subtitle overwrite on theme update");
+        check(!NativeChatChrome.shouldSyncChatSubtitle("", false),
+            "RT3-3 missing chromeState skips syncSubtitle");
+        String chromeSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeChatChrome.java");
+        check(chromeSrc.contains("if (shouldSyncChatSubtitle(pageOverrideId, lastChromeState != null)) syncSubtitle(lastChromeState);"),
+            "RT3-3 applyChromeTheme guards syncSubtitle behind shouldSyncChatSubtitle");
+        check(chromeSrc.contains("void refreshContextBar(ChatState s)"),
+            "RT3-3 NativeChatChrome gates context bar refresh by pageOverrideId");
+        String chatViewSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeChatView.java");
+        check(chatViewSrc.contains("chrome.refreshContextBar(st);"),
+            "RT3-3 NativeChatView.refreshContextBar delegates through NativeChatChrome guard");
     }
 
     private static android.content.SharedPreferences fakeSharedPrefs(Map<String, Object> backing) {

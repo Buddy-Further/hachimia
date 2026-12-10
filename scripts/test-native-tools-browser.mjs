@@ -81,9 +81,14 @@ const readExpression = (kind, stage = '') => `(() => {
       endpoint.postMessage(JSON.stringify({type:'open',${kind ? `kind:${JSON.stringify(kind)},url:'/api/document'` : ''}}));
       ${stage ? `endpoint.postMessage(JSON.stringify({type:'init',section:'${stage}',workspace:true,composer:true}));` : ''}
     } else if (${!!stage} && msg.type === 'request') {
+      const override = typeof window.mockAdminRequest === 'function' ? window.mockAdminRequest(msg) : null;
+      if (override) { endpoint.postMessage(JSON.stringify({type:'reply',id:msg.id,...override})); return; }
+      if (msg.op === 'DIAGNOSTICS_RUN') window.mockDiagRunning = true;
       const sample = msg.op === 'PROJECTS' ? {projects:[{id:'p1',name:'Local reference'}]} : msg.op === 'GIT_STATUS'
         ? {root:'/workspace/sample', branch:'dev',files:[{path:'notes.txt',x:'M',y:' '}]}
-        : {};
+        : msg.op === 'DIAGNOSTICS' || msg.op === 'DIAGNOSTICS_RUN'
+          ? {supported:true, running:!!window.mockDiagRunning, at:1700000000000, pass:38, failCount:0, stale:false}
+          : {};
       endpoint.postMessage(JSON.stringify({type:'reply',id:msg.id,ok:true,data:sample}));
     } else if (${!!stage} && msg.type === 'composer') {
       endpoint.postMessage(JSON.stringify({type:'reply',id:msg.id,ok:true,data:{}}));
@@ -203,6 +208,21 @@ try {
   const draft = await until(() => evaluate("messages.find(m=>m.type==='composer')"), 'draft request');
   check(draft.text.includes('notes.txt') && draft.text.includes('Do not stage, commit, or push'), 'Git draft uses typed composer callback without committing or sending');
   check(await evaluate("messages.filter(m=>m.type==='request').every(m=>m.op==='GIT_STATUS') && !window.CCApp"), 'management view uses only its private typed port and not the legacy bridge');
+  await evaluate("window.mockAdminRequest = m => m.op === 'DIAGNOSTICS' ? { ok: false, error: 'failed' } : null; true");
+  await adminClick("Array.from(document.querySelectorAll('#sections button')).find(x=>x.textContent.includes('Help'))");
+  await until(() => evaluate("(() => { const n = document.getElementById('notice'); return !n.hidden && n.classList.contains('error') && n.textContent.length > 0; })()"), 'HELP error notice shown');
+  await adminClick("Array.from(document.querySelectorAll('#sections button')).find(x=>x.textContent.includes('Projects'))");
+  await until(() => evaluate("document.body.textContent.includes('Local reference')"), 'Projects render after HELP error');
+  check(await evaluate("(() => { const n = document.getElementById('notice'); return n.hidden && !n.classList.contains('error') && n.textContent === ''; })()"), 'switching away from errored admin tab clears stale error notice');
+  await evaluate("window.mockAdminRequest = null; true");
+  await adminClick("Array.from(document.querySelectorAll('#sections button')).find(x=>x.textContent.includes('Help'))");
+  await until(() => evaluate("document.body.textContent.includes('Run self-check') && document.body.textContent.includes('38 / 0')"), 'HELP diagnostics renders self-check status');
+  await adminClick("Array.from(document.querySelectorAll('button')).find(x=>x.textContent.includes('Run self-check'))");
+  await until(() => evaluate("document.body.textContent.includes('Self-check is running')"), 'HELP rerun reloads running state');
+  check(await evaluate("(() => { const n = document.getElementById('notice'); return !n.hidden && !n.classList.contains('error') && n.textContent.includes('Done'); })()"), 'same-tab post reload preserves success notice');
+  await adminClick("Array.from(document.querySelectorAll('#sections button')).find(x=>x.textContent.includes('Projects'))");
+  await until(() => evaluate("document.body.textContent.includes('Local reference')"), 'Projects render after HELP success');
+  check(await evaluate("document.getElementById('notice').hidden"), 'switching admin tab clears prior tab success notice');
   check(!seen.has('/unexpected') && external.length === 0 && await evaluate("document.cookie === ''"), 'renderers make no external requests or cookie writes');
 } finally {
   ws?.close();

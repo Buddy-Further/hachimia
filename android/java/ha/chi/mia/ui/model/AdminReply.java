@@ -59,7 +59,7 @@ public final class AdminReply {
                 "needPassword", "wrongPassword", "encrypted", "count", "total", "truncated");
             case ARCHIVE_EXTRACT, ARCHIVE_JOB -> scalars(m, 80, "state", "pct", "files", "wrongPassword");
             case USAGE_CSV, USAGE_POSTER -> scalars(m, 1024, "file");
-            case DIAGNOSTICS, DIAGNOSTICS_RUN -> with(m, 80, "failCount", MiniJson.asArr(m.get("fail")).size(), "at", "running", "supported", "pass", "stale");
+            case DIAGNOSTICS, DIAGNOSTICS_RUN -> diagnostics(m);
             default -> Map.of();
         };
     }
@@ -73,6 +73,11 @@ public final class AdminReply {
             safe.add(r);
         }
         return List.copyOf(safe);
+    }
+    private static Map<String, Object> diagnostics(Map<String, Object> m) {
+        var out = with(m, 80, "failCount", MiniJson.asArr(m.get("fail")).size(), "at", "running", "supported", "pass", "stale");
+        if (m.get("error") instanceof String s && !s.trim().isEmpty()) out.put("lastError", true);
+        return out;
     }
     private static Map<String, Object> schedule(Map<String, Object> m) {
         var budget = MiniJson.asObj(m.get("budget"));
