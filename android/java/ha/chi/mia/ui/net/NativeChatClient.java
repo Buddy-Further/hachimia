@@ -100,14 +100,13 @@ public final class NativeChatClient {
         }
         String path = "/api/file?path=" + Uri.encode(filePath);
         int cap = maxBytes > 0 ? maxBytes : DEFAULT_IMAGE_CAP;
-        if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasGatewayCredentials()) {
+        if (!NativeHostBridge.hasProvedGatewayCredentials()) {
             String err = DevBridgeClient.refreshAndProve(ctx);
             if (err != null) return new BytesResult(false, null, 0, err);
         }
         BytesResult first = doGetBytes(path, cap);
         if (first.ok()) return first;
-        boolean shouldRetry = NativeHostBridge.bridgeOnly()
-            && (first.statusCode() == 0 || first.statusCode() == 401 || first.statusCode() == 403);
+        boolean shouldRetry = first.statusCode() == 0 || first.statusCode() == 401 || first.statusCode() == 403;
         if (!shouldRetry) return first;
         String refreshErr = DevBridgeClient.refreshAndProve(ctx);
         if (refreshErr != null) return new BytesResult(false, null, first.statusCode(), refreshErr);
@@ -116,7 +115,7 @@ public final class NativeChatClient {
 
     /** 触发开发期工作区 ui-blocks.js 即时热重载检查（正式包自动返回 403）。 */
     public static boolean triggerDevReload(Context ctx) {
-        if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasGatewayCredentials()) {
+        if (!NativeHostBridge.hasProvedGatewayCredentials()) {
             if (DevBridgeClient.refreshAndProve(ctx) != null) return false;
         }
         HttpURLConnection conn = null;

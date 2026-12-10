@@ -1,7 +1,6 @@
 package ha.chi.mia.ui.net;
 
 import android.content.Context;
-import android.os.Bundle;
 import android.util.Log;
 
 import ha.chi.mia.NativeHostBridge;
@@ -19,14 +18,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /**
- * 开发期桥接与本机网关签名客户端：
- * - 从主力包 ha.chi.mia 的 DevBridgeProvider 获取 {host, port, token, spawnKey, workspaceDir}
- * - 独立在 ha.chi.nat 侧执行 proveGateway(true) 完成 /__proof 校验
- * - 每次 /__proof 失败或遇到 401/403 自动重调 DevBridgeProvider 刷新凭据并重试一次（支持 GET/POST/DELETE/二进制上传）
+ * 本机网关签名与凭证校验客户端：
+ * - 通过 NativeHostBridge.proveGateway(true) 完成 /__proof 校验
+ * - GET/HEAD 遇 /__proof 失效、连接中断（非读超时）或 401/403 时自动本地重证一次；写请求（POST/DELETE/PUT）绝不自动重发
  */
 public final class DevBridgeClient {
     private static final String TAG = "hachimia-dev-net";
-    private static final String METHOD_GET_CREDENTIALS = "getCredentials";
     private static final String JSON_CT = "application/json; charset=utf-8";
     public static final int MAX_LARGE_RESPONSE_BYTES = 16 << 20;
     public static final int MAX_DEFAULT_RESPONSE_BYTES = 8 << 20;
@@ -42,43 +39,9 @@ public final class DevBridgeClient {
 
     private DevBridgeClient() {}
 
-    /** 拉取最新桥接凭据并独立完成 /__proof 校验；成功返回 null，失败返回可读错误说明 */
+    /** 本地执行 /__proof 校验；成功返回 null，失败返回可读错误说明 */
     public static synchronized String refreshAndProve(Context ctx) {
-        if (!NativeHostBridge.bridgeOnly()) {
-            return NativeHostBridge.proveGateway(true) ? null : "本地网关未就绪";
-        }
-        Bundle b;
-        try {
-            b = NativeHostBridge.callDevBridge(ctx.getApplicationContext(), METHOD_GET_CREDENTIALS);
-        } catch (SecurityException se) {
-            Log.w(TAG, "DevBridge 权限校验被拒: " + se.getMessage());
-            return "桥接门禁拒绝访问（请确认主力版与试验包使用同一把签名钥匙）";
-        } catch (IllegalArgumentException iae) {
-            Log.w(TAG, "找不到主力版调试桥: " + iae.getMessage());
-            return "未找到主力版调试桥（请先覆盖安装带调试桥的主力版 hachimia）";
-        } catch (Exception e) {
-            Log.w(TAG, "调用主力版调试桥异常", e);
-            return "连接主力版失败：" + e.getMessage();
-        }
-        if (b == null) {
-            return "主力版未返回桥接凭据（请先打开主力版 hachimia）";
-        }
-        boolean ready = b.getBoolean("ready", false);
-        String host = b.getString("host", "");
-        int port = b.getInt("port", 0);
-        String token = b.getString("token", "");
-        String spawnKey = b.getString("spawnKey", "");
-        String ws = b.getString("workspaceDir", "");
-        if (!ready || host.isEmpty() || port <= 0 || token.isEmpty() || spawnKey.isEmpty()) {
-            NativeHostBridge.clearBridge();
-            return "主力版 hachimia 网关尚未就绪，请先打开主力版等待启动完成";
-        }
-        NativeHostBridge.applyBridge(host, port, token, spawnKey, ws);
-        if (!NativeHostBridge.proveGateway(true)) {
-            NativeHostBridge.clearBridge();
-            return "已拿到主力凭据，但网关身份校验（/__proof）未通过，请稍后重试";
-        }
-        return null;
+        return NativeHostBridge.proveGateway(true) ? null : "本地网关未就绪";
     }
 
     private record Attempt(FetchResult result, boolean readTimeout, boolean uncertainOutcome, boolean nonRetryable) {}
@@ -98,9 +61,9 @@ public final class DevBridgeClient {
         return "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
     }
 
-    /** 纯 JVM 可测自动重试策略：写操作（POST/DELETE 等）绝不自动重发。 */
+    /** 纯 JVM 可测自动重试策略：写操作（POST/DELETE 等）与读超时绝不自动重发。 */
     public static boolean shouldAutoRetry(boolean bridgeOnly, String method, int statusCode, boolean readTimeout) {
-        return bridgeOnly && isReadOnlyMethod(method) && !readTimeout
+        return isReadOnlyMethod(method) && !readTimeout
             && (statusCode == 0 || statusCode == 401 || statusCode == 403);
     }
 
@@ -135,12 +98,10 @@ public final class DevBridgeClient {
         int readTimeoutMs
     ) {
         boolean readOnly = isReadOnlyMethod(method);
-        if (NativeHostBridge.bridgeOnly()) {
-            if (!NativeHostBridge.hasProvedGatewayCredentials()
-                    || (!readOnly && !NativeHostBridge.proveGateway(true))) {
-                String err = refreshAndProve(ctx);
-                if (err != null) return new FetchResult(false, 0, "", endpoint(), err);
-            }
+        if (!NativeHostBridge.hasProvedGatewayCredentials()
+                || (!readOnly && !NativeHostBridge.proveGateway(true))) {
+            String err = refreshAndProve(ctx);
+            if (err != null) return new FetchResult(false, 0, "", endpoint(), err);
         }
         Attempt firstAttempt = doRequest(method, path, body, contentType, readTimeoutMs);
         FetchResult first = firstAttempt.result();
@@ -156,7 +117,7 @@ public final class DevBridgeClient {
             return first;
         }
 
-        Log.i(TAG, "网关凭据失效或重启（code=" + first.statusCode() + "），自动重刷 DevBridge 凭据");
+        Log.i(TAG, "网关凭据失效或重启（code=" + first.statusCode() + "），自动重证本地网关");
         String refreshErr = refreshAndProve(ctx);
         if (refreshErr != null) {
             return new FetchResult(false, first.statusCode(), "", endpoint(), refreshErr);

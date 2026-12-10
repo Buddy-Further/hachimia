@@ -59,51 +59,20 @@ final class Env {
      *  见 gateway/gw/access.mjs 的 SPAWN） */
     static volatile String spawnKey = "";
 
-    /** BRIDGE_ONLY 开发试验包内存桥接覆盖（由 DevBridgeProvider 注入，不落盘，严禁污染正式包） */
-    private static volatile String bridgeHost = "";
-    private static volatile int bridgePort = 0;
-    private static volatile String bridgeToken = "";
-    private static volatile String bridgeSpawnKey = "";
-    private static volatile String bridgeWorkspace = "";
+    static int port() { return AppConfig.PORT; }
 
-    static int port() {
-        int p = bridgePort;
-        return AppConfig.BRIDGE_ONLY && p > 0 ? p : AppConfig.PORT;
-    }
+    static String host() { return HOST; }
 
-    static String host() {
-        String h = bridgeHost;
-        return AppConfig.BRIDGE_ONLY && h != null && !h.isEmpty() ? h : HOST;
-    }
+    static String spawnKey() { return spawnKey; }
 
-    static String spawnKey() {
-        String k = bridgeSpawnKey;
-        return AppConfig.BRIDGE_ONLY && k != null && !k.isEmpty() ? k : spawnKey;
-    }
-
-    static String bridgeWorkspaceDir() {
-        String w = bridgeWorkspace;
-        return w == null ? "" : w;
-    }
+    static String bridgeWorkspaceDir() { return ""; }
 
     static void applyBridge(String host, int port, String token, String sk, String workspaceDir) {
-        if (!AppConfig.BRIDGE_ONLY) return;
-        bridgeHost = host == null ? "" : host.trim();
-        bridgePort = port > 0 && port <= 65535 ? port : 0;
-        bridgeToken = token == null ? "" : token.trim();
-        bridgeSpawnKey = sk == null ? "" : sk.trim();
-        bridgeWorkspace = workspaceDir == null ? "" : workspaceDir.trim();
-        resetBoot();
+        // P4 单包生产构建不再接受外部桥接覆盖；保留无操作兼容桩供 P0BridgeEnvTest 验证
     }
 
     static void clearBridge() {
-        if (!AppConfig.BRIDGE_ONLY) return;
-        bridgeHost = "";
-        bridgePort = 0;
-        bridgeToken = "";
-        bridgeSpawnKey = "";
-        bridgeWorkspace = "";
-        resetBoot();
+        // P4 单包生产构建保留无操作兼容桩
     }
 
     static String key() {
@@ -115,10 +84,6 @@ final class Env {
     }
 
     static String token() {
-        if (AppConfig.BRIDGE_ONLY) {
-            String bt = bridgeToken;
-            return bt == null ? "" : bt;
-        }
         try { return new String(java.nio.file.Files.readAllBytes(tokenFile.toPath()), "UTF-8").trim(); }
         catch (Exception e) { return ""; }
     }
@@ -189,10 +154,11 @@ final class Env {
     /** 当前已核身份网关对应的 Cookie 值（未核过时为空串） */
     static String currentCookie() { return bootCookie; }
 
-    /** 忘掉上次核到的启动号：下一次核身份一定回调 onBoot（界面刚接上 onBoot 时用，不然后台服务先核过了，Cookie 就种不上） */
+    /** 忘掉上次核到的启动号：下一次核身份一定回调 onBoot，同时使已核验的宿主凭据失效 */
     static void resetBoot() {
         synchronized (BOOT_LOCK) { boot = ""; bootCookie = ""; provedAt = 0; bootEpoch++; }
         synchronized (PROOF_FLIGHT_LOCK) { proofFlight = null; }
+        NativeHostBridge.invalidateGatewayProof();
     }
 
     /** 网关作证应答的签名（gateway/gw/access.mjs witnessMac）：按启动随机数派生的钥匙、核到的启动号、监听地址 */
@@ -446,7 +412,7 @@ final class Env {
         home = new File(files, "home");
         app = new File(files, "app");
         log = new File(home, "gateway.log");
-        if (!AppConfig.BRIDGE_ONLY) tokenFile = new File(home, ".gateway-token");
+        tokenFile = new File(home, ".gateway-token");
         loader = useLoader(c) && (mustLoader(c) || ldsoMatches());   // 放最后：ldsoMatches 要用到 usr
     }
 

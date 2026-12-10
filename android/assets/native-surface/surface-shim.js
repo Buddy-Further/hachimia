@@ -312,6 +312,10 @@
     },
     skinPal: (l, d) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "skinPal", light: String(l || ""), dark: String(d || "") }); },
     gcPal: (l) => { if (!suppressThemeEcho) sendRaw({ t: "theme_sync", kind: "gcPal", light: String(l || "") }); },
+    ...(B.mode === "settings" ? {
+      pickDevkit: () => { sendRaw({ t: "action", act: "pick_devkit" }); },
+      uninstall: (item) => { sendRaw({ t: "action", act: "uninstall", item: String(item || "") }); },
+    } : {}),
   };
 
   // ── 6. Bridge channel registry & native → web dispatch ─────────────

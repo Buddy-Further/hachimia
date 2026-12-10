@@ -127,7 +127,7 @@ public final class ToolGatewayClient implements AutoCloseable {
         if (!path.startsWith("/api/") || path.indexOf('#') >= 0 || path.indexOf('\\') >= 0
                 || path.indexOf('\r') >= 0 || path.indexOf('\n') >= 0) throw new IOException("Invalid tool route");
         checkOpen();
-        if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasGatewayCredentials()) refresh();
+        if (!NativeHostBridge.hasGatewayCredentials()) refresh();
         // Validate the current listener before sending a body. Mutations are never automatically repeated.
         if (!"GET".equals(method) && !NativeHostBridge.proveGateway(true)) refresh();
         HttpURLConnection first = connectOnce(method, path, bytes, type, timeout, range);

@@ -101,7 +101,7 @@ final class NativeWorkspaceActions {
         final String ownerToken = composer.captureOwnerTokenFor(sessionId);
         final int delay = Math.max(0, Math.min(30, delaySec));
         String shotToken = NativeHostBridge.armPrivShot(delay);
-        if (shotToken != null && !shotToken.isEmpty() && !NativeHostBridge.bridgeOnly()) {
+        if (shotToken != null && !shotToken.isEmpty()) {
             if (delay > 0) toast(NativeTheme.f("延迟 {0} 秒", delay));
             if (destroyed || io.isShutdown()) return;
             bumpUpload(ownerToken, 1);

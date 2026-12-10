@@ -62,11 +62,6 @@ public final class NativePolicySettings extends LinearLayout {
         setOrientation(VERTICAL);
         status = new TextView(act);
         status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        if (!NativeTheme.isDevBuild()) {
-            client = null;
-            io = null;
-            return;
-        }
         client = new NativePolicySettingsClient(act);
         io = Executors.newSingleThreadExecutor(r -> new Thread(r, "native-policy-settings"));
         setFocusableInTouchMode(true);

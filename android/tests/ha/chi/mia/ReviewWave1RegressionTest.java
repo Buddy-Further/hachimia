@@ -120,7 +120,26 @@ public final class ReviewWave1RegressionTest {
         check(!DevBridgeClient.shouldAutoRetry(true, "POST", 401, false), "POST must NEVER auto-retry on 401");
         check(!DevBridgeClient.shouldAutoRetry(true, "DELETE", 0, false), "DELETE must NEVER auto-retry on IO failure");
         check(!DevBridgeClient.shouldAutoRetry(true, "DELETE", 403, false), "DELETE must NEVER auto-retry on 403");
-        check(!DevBridgeClient.shouldAutoRetry(false, "GET", 0, false), "non-bridge never retries");
+
+        // P4 单包模式（bridgeOnly == false）：只读 GET/HEAD 允许对 0/401/403 自动重证并重试；POST/DELETE/PUT 与 readTimeout 绝不重试
+        check(DevBridgeClient.shouldAutoRetry(false, "GET", 0, false), "P4 single-APK GET retries IO failure");
+        check(DevBridgeClient.shouldAutoRetry(false, "GET", 401, false), "P4 single-APK GET retries 401");
+        check(DevBridgeClient.shouldAutoRetry(false, "GET", 403, false), "P4 single-APK GET retries 403");
+        check(DevBridgeClient.shouldAutoRetry(false, "HEAD", 0, false), "P4 single-APK HEAD retries IO failure");
+        check(DevBridgeClient.shouldAutoRetry(false, "HEAD", 401, false), "P4 single-APK HEAD retries 401");
+        check(DevBridgeClient.shouldAutoRetry(false, "HEAD", 403, false), "P4 single-APK HEAD retries 403");
+        check(!DevBridgeClient.shouldAutoRetry(false, "GET", 500, false), "P4 single-APK GET skips retry on 500");
+        check(!DevBridgeClient.shouldAutoRetry(false, "GET", 0, true), "P4 single-APK GET skips retry on readTimeout");
+        check(!DevBridgeClient.shouldAutoRetry(false, "HEAD", 401, true), "P4 single-APK HEAD skips retry on readTimeout");
+        check(!DevBridgeClient.shouldAutoRetry(false, "POST", 0, false), "P4 single-APK POST must NEVER auto-retry on IO failure");
+        check(!DevBridgeClient.shouldAutoRetry(false, "POST", 401, false), "P4 single-APK POST must NEVER auto-retry on 401");
+        check(!DevBridgeClient.shouldAutoRetry(false, "POST", 403, false), "P4 single-APK POST must NEVER auto-retry on 403");
+        check(!DevBridgeClient.shouldAutoRetry(false, "DELETE", 0, false), "P4 single-APK DELETE must NEVER auto-retry on IO failure");
+        check(!DevBridgeClient.shouldAutoRetry(false, "DELETE", 401, false), "P4 single-APK DELETE must NEVER auto-retry on 401");
+        check(!DevBridgeClient.shouldAutoRetry(false, "DELETE", 403, false), "P4 single-APK DELETE must NEVER auto-retry on 403");
+        check(!DevBridgeClient.shouldAutoRetry(false, "PUT", 0, false), "P4 single-APK PUT must NEVER auto-retry on IO failure");
+        check(!DevBridgeClient.shouldAutoRetry(false, "PUT", 401, false), "P4 single-APK PUT must NEVER auto-retry on 401");
+        check(!DevBridgeClient.shouldAutoRetry(false, "PUT", 403, false), "P4 single-APK PUT must NEVER auto-retry on 403");
     }
 
     private static void testUserFontAtomicReplace() throws IOException {

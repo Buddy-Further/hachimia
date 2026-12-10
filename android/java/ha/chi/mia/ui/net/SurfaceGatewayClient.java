@@ -149,7 +149,7 @@ public final class SurfaceGatewayClient implements AutoCloseable {
         String range
     ) throws IOException {
         checkOpen();
-        if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasGatewayCredentials()) refresh();
+        if (!NativeHostBridge.hasGatewayCredentials()) refresh();
         boolean readOnly = "GET".equals(method) || "HEAD".equals(method);
         // Never replay non-idempotent writes; verify the live gateway listener before sending the body.
         if (!readOnly && !NativeHostBridge.proveGateway(true)) refresh();
@@ -158,7 +158,7 @@ public final class SurfaceGatewayClient implements AutoCloseable {
         try {
             first = connectOnce(method, path, body, contentType, langOverride, timeoutMs, range);
         } catch (IOException ioe) {
-            if (!readOnly || !NativeHostBridge.bridgeOnly()) throw ioe;
+            if (!readOnly) throw ioe;
             refresh();
             return connectOnce(method, path, body, contentType, langOverride, timeoutMs, range);
         }
@@ -167,7 +167,7 @@ public final class SurfaceGatewayClient implements AutoCloseable {
             if (!readOnly || (code != 401 && code != 403)) return first;
         } catch (IOException ioe) {
             release(first);
-            if (!readOnly || !NativeHostBridge.bridgeOnly()) throw ioe;
+            if (!readOnly) throw ioe;
             refresh();
             return connectOnce(method, path, body, contentType, langOverride, timeoutMs, range);
         }

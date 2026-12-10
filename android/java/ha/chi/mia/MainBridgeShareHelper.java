@@ -22,8 +22,8 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
- * BRIDGE_ONLY（ha.chi.nat dev）系统分享接收与通知直达会话处理器（R2.1）。
- * 冷启动暂存 pending Intent，待 p0Shell 完成 DevBridgeClient.refreshAndProve 后再安全派发。
+ * P4 单包生产宿主（MainActivity + NativeWorkspaceShell）的系统分享接收与通知直达会话处理器。
+ * 冷启动或网关重启期间暂存 pending Intent，待本地网关通过 NativeHostBridge.proveGateway(true) 完成身份核验后再安全派发。
  */
 final class MainBridgeShareHelper {
     interface DialogGuard {

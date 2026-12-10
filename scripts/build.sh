@@ -1,13 +1,11 @@
 #!/bin/sh
 # ─────────────────────────────────────────────────────────────────────
-#  build.sh —— 构建 hachimia APK：原生小库 → aapt2 → javac --release 17 → d8 → 签名 → 产物验尸
+#  build.sh —— 构建 hachimia 单 APK（ha.chi.mia）：原生小库 → aapt2 → javac --release 17 → d8 → 签名 → 产物验尸
 #
-#  同仓双生构建选项（默认构建正式主力包 ha.chi.mia）：
-#    --flavor=dev         构建并排试验包 ha.chi.nat（label "hachimia dev"，BRIDGE_ONLY=true，端口 9795，产物 dist/hachimia-dev.apk）
-#    --with-dev-bridge    在主力包 ha.chi.mia 中显式编入 android/java-dev/DevBridgeProvider（仅开发期首次覆盖安装用，正式发版严禁开启）
+#  P4 单包构建参数：
 #    TARGET_SDK=36        覆写 targetSdkVersion（默认沿用清单里的 28）
 #    VERSION_CODE=<N>     覆写 versionCode（默认沿用清单里的版本号）
-#    OUT_APK=<path>       自定义输出 APK 路径（默认正式包 dist/hachimia.apk，dev 包 dist/hachimia-dev.apk）
+#    OUT_APK=<path>       自定义输出 APK 路径（默认 dist/hachimia.apk）
 #
 #  在哪都能跑：默认用作者平板上的一套工具；别的机器（含 GitHub Actions，见 .github/workflows/apk.yml）
 #  用环境变量换掉 ——
@@ -24,40 +22,42 @@ FLAVOR=${FLAVOR:-main}
 WITH_DEV_BRIDGE=${WITH_DEV_BRIDGE:-0}
 while [ $# -gt 0 ]; do
   case "$1" in
-    --flavor=*) FLAVOR=${1#--flavor=} ;;
-    --flavor) shift; FLAVOR=$1 ;;
-    --with-dev-bridge) WITH_DEV_BRIDGE=1 ;;
-    *) echo "✗ 未知参数：$1（支持 --flavor=dev | --with-dev-bridge）"; exit 1 ;;
+    --flavor=*)
+      FLAVOR=${1#--flavor=}
+      if [ "$FLAVOR" != "main" ]; then
+        echo "✗ P4 已下线双 APK 构建：禁止 --flavor=$FLAVOR（仅支持 ha.chi.mia）" >&2
+        exit 1
+      fi
+      ;;
+    --flavor)
+      shift
+      if [ $# -eq 0 ] || [ "$1" != "main" ]; then
+        echo "✗ P4 已下线双 APK 构建：禁止 --flavor ${1:-<empty>}（仅支持 ha.chi.mia）" >&2
+        exit 1
+      fi
+      FLAVOR=$1
+      ;;
+    --with-dev-bridge|--with-dev-bridge=*)
+      echo "✗ P4 已下线 DevBridgeProvider：禁止 $1" >&2
+      exit 1
+      ;;
+    *) echo "✗ 未知参数：$1" >&2; exit 1 ;;
   esac
   shift
 done
-case "$FLAVOR" in
-  main)
-    APP_PKG="ha.chi.mia"
-    APP_PORT=9793
-    BRIDGE_ONLY="false"
-    APP_LABEL="hachimia"
-    ;;
-  dev)
-    if [ "$WITH_DEV_BRIDGE" = "1" ]; then
-      echo "✗ --flavor=dev（ha.chi.nat）不能与 --with-dev-bridge 同时开启（DevBridgeProvider 只宿主于主力包 ha.chi.mia）"
-      exit 1
-    fi
-    APP_PKG="ha.chi.nat"
-    APP_PORT=9795
-    BRIDGE_ONLY="true"
-    APP_LABEL="hachimia dev"
-    ;;
-  *)
-    echo "✗ 不支持的 --flavor=$FLAVOR（仅支持 main 或 dev）"
-    exit 1
-    ;;
-esac
-if [ "$WITH_DEV_BRIDGE" = "1" ]; then
-  WITH_DEV_BRIDGE_BOOL="true"
-else
-  WITH_DEV_BRIDGE_BOOL="false"
+if [ "$FLAVOR" != "main" ]; then
+  echo "✗ P4 已下线双 APK 构建：禁止 FLAVOR=$FLAVOR（仅支持 main）" >&2
+  exit 1
 fi
+if [ "$WITH_DEV_BRIDGE" != "0" ] && [ "$WITH_DEV_BRIDGE" != "false" ]; then
+  echo "✗ P4 已下线 DevBridgeProvider：禁止 WITH_DEV_BRIDGE=$WITH_DEV_BRIDGE" >&2
+  exit 1
+fi
+APP_PKG="ha.chi.mia"
+APP_PORT=9793
+BRIDGE_ONLY="false"
+WITH_DEV_BRIDGE_BOOL="false"
+APP_LABEL="hachimia"
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC=${SRC:-$ROOT/gateway}
@@ -93,11 +93,7 @@ KEY=${KEY:-$B/hachimia-release.json}
 SIGN=${SIGN:-apklib}
 A=$ROOT/android
 OUT=$ROOT/dist
-if [ "$FLAVOR" = "dev" ]; then
-  OUT_APK=${OUT_APK:-$OUT/hachimia-dev.apk}
-else
-  OUT_APK=${OUT_APK:-$OUT/hachimia.apk}
-fi
+OUT_APK=${OUT_APK:-$OUT/hachimia.apk}
 [ -z "$KS" ] || [ "$SIGN" = apksigner ] || { echo "✗ KS 要配 SIGN=apksigner 用（默认的签名库只认 KEY 钥匙 JSON）"; exit 1; }
 [ -n "$KS" ] || [ -f "$KEY" ] || { echo "✗ 找不到签名钥匙 $KEY（不会自动生成：换钥匙会让已装用户无法升级）"; exit 1; }
 echo "▸ flavor=$FLAVOR pkg=$APP_PKG bridgeOnly=$BRIDGE_ONLY withDevBridge=$WITH_DEV_BRIDGE_BOOL port=$APP_PORT"
@@ -241,7 +237,7 @@ EOF
 MANIFEST="$A/build/AndroidManifest.xml"
 node -e '
 const fs = require("fs");
-const [srcPath, outPath, flavor, appPkg, appLabel, withBridge, targetSdk, verCode] = process.argv.slice(1);
+const [srcPath, outPath, targetSdk, verCode] = process.argv.slice(1);
 let xml = fs.readFileSync(srcPath, "utf8");
 if (targetSdk) {
   if (!/android:targetSdkVersion="[0-9]+"/.test(xml)) throw new Error("清单里改不动 targetSdkVersion");
@@ -251,25 +247,9 @@ if (verCode) {
   if (!/android:versionCode="[0-9]+"/.test(xml)) throw new Error("清单里改不动 versionCode");
   xml = xml.replace(/android:versionCode="[0-9]+"/, `android:versionCode="${verCode}"`);
 }
-if (flavor === "dev") {
-  xml = xml.replace(/package="ha\.chi\.mia"/, `package="${appPkg}"`);
-  // 展开相对组件名（.MainActivity -> ha.chi.mia.MainActivity），保持类仍在 ha.chi.mia 包
-  xml = xml.replace(/android:name="\.([A-Za-z0-9_$.]+)"/g, `android:name="ha.chi.mia.$1"`);
-  xml = xml.replace(/android:label="hachimia"/, `android:label="${appLabel}"`);
-  xml = xml.replace(/android:authorities="ha\.chi\.mia\.shizuku"/, `android:authorities="${appPkg}.shizuku"`);
-  xml = xml.replace(/android:authorities="ha\.chi\.mia\.share"/, `android:authorities="${appPkg}.share"`);
-  xml = xml.replace(/android:authorities="ha\.chi\.mia\.docs"/, `android:authorities="${appPkg}.docs"`);
-  // ha.chi.nat 仅声明 uses-permission（严禁声明 permission，防权限抢注）+ queries 主力包
-  xml = xml.replace(/<uses-permission /, `<uses-permission android:name="ha.chi.mia.permission.DEV_BRIDGE" />\n    <uses-permission `);
-  xml = xml.replace(/<queries>/, `<queries>\n        <package android:name="ha.chi.mia" />`);
-} else if (withBridge === "1") {
-  // 仅主力包在 --with-dev-bridge 显式构建时声明 signature permission 与 DevBridgeProvider
-  xml = xml.replace(/<uses-permission /, `<permission android:name="ha.chi.mia.permission.DEV_BRIDGE" android:protectionLevel="signature" />\n    <uses-permission `);
-  xml = xml.replace(/<\/application>/, `        <provider\n            android:name="ha.chi.mia.DevBridgeProvider"\n            android:authorities="ha.chi.mia.devbridge"\n            android:exported="true"\n            android:permission="ha.chi.mia.permission.DEV_BRIDGE" />\n    </application>`);
-}
 if (/sharedUserId/.test(xml.replace(/<!--[\s\S]*?-->/g, ""))) throw new Error("安全红线：清单禁止 sharedUserId");
 fs.writeFileSync(outPath, xml);
-' "$A/AndroidManifest.xml" "$MANIFEST" "$FLAVOR" "$APP_PKG" "$APP_LABEL" "$WITH_DEV_BRIDGE" "${TARGET_SDK:-}" "${VERSION_CODE:-}"
+' "$A/AndroidManifest.xml" "$MANIFEST" "${TARGET_SDK:-}" "${VERSION_CODE:-}"
 [ -z "$TARGET_SDK" ] || echo "  targetSdk $TARGET_SDK"
 [ -z "$VERSION_CODE" ] || echo "  versionCode $VERSION_CODE"
 
@@ -282,9 +262,6 @@ for rdir in "$ROOT"/third_party/androidx/res/*; do
 done
 $AAPT2 compile --dir "$A/res" -o "$A/build/res-compiled/zz-app.zip"
 EXTRA_PKGS="androidx.recyclerview:androidx.core:androidx.core.ktx:androidx.customview.poolingcontainer:androidx.annotation.experimental:androidx.lifecycle.runtime:androidx.arch.core"
-if [ "$APP_PKG" != "ha.chi.mia" ]; then
-  EXTRA_PKGS="ha.chi.mia:$EXTRA_PKGS"
-fi
 $AAPT2 link -o "$A/build/unsigned.apk" -I "$AJAR" \
   --manifest "$MANIFEST" -A "$A/assets" -0 otf -0 ttf \
   --auto-add-overlay --java "$A/build/gen" --extra-packages "$EXTRA_PKGS" \
@@ -299,9 +276,6 @@ node -e 'const fs=require("fs"),b=fs.readFileSync(process.argv[1]);let e=b.lengt
 LIBS=$(ls "$ROOT"/third_party/shizuku/*.jar "$ROOT"/third_party/androidx/jars/*.jar | tr '\n' ':')
 echo "▸ javac"
 JAVA_SRCS=$(find "$A/java" "$A/build/gen" -name '*.java')
-if [ "$WITH_DEV_BRIDGE" = "1" ]; then
-  JAVA_SRCS="$JAVA_SRCS $(find "$A/java-dev" -name '*.java')"
-fi
 $JAVAC -encoding UTF-8 --release 17 -nowarn \
   -cp "$AJAR:$LIBS" -d "$A/build/classes" $JAVA_SRCS
 
@@ -342,12 +316,6 @@ console.log("  " + r.entries + " 个条目 · " + (r.size / 1048576).toFixed(2) 
 ' -- "$ROOT" "$A" "$OUT_APK" "$NL" "$KEY"
 fi
 
-# 产物二次验尸：非 --with-dev-bridge 构建的 APK 绝不允许含 DevBridgeProvider
-if [ "$WITH_DEV_BRIDGE" != "1" ]; then
-  if [ "$FLAVOR" = "dev" ]; then
-    node "$ROOT/scripts/verify-apk-no-devbridge.mjs" "$OUT_APK" "aapt2" --allow-dev-client
-  else
-    node "$ROOT/scripts/verify-apk-no-devbridge.mjs" "$OUT_APK" "aapt2"
-  fi
-fi
+# 产物二次验尸：P4 单 APK 绝不允许含 DevBridgeProvider / DEV_BRIDGE / sharedUserId
+node "$ROOT/scripts/verify-apk-no-devbridge.mjs" "$OUT_APK" "aapt2"
 echo "✓ $OUT_APK"

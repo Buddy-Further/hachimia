@@ -1,7 +1,7 @@
 #!/bin/sh
 # Java 侧的纯逻辑回归（零 aapt2 依赖，CI test job 可独立执行）：
 #   第一档（纯 JVM，无 android.jar）：Ed25519 / PrivRules / KeyAttest + ui/model/ + ui/store/ + 9 份 java-*.json 键数校验
-#   第二档（含 android.jar + 固定桩 AppConfig，无 aapt2）：根包存量纯逻辑回归 + P0 桥接隔离单测 + java-dev 编译冒烟
+#   第二档（含 android.jar + 固定桩 AppConfig，无 aapt2）：根包存量纯逻辑回归 + P0 桥接隔离单测
 # 全量 Android 编译检查随 build.sh 的 aapt2 + javac --release 17 + d8 一并执行。
 # 编译产物放私有缓存目录，不进仓库。用法：sh scripts/java-tests.sh
 set -e
@@ -199,14 +199,6 @@ EOF
       java -Drepo.root="$ROOT" -cp "$OUT:$AJAR:$LIBS" "ha.chi.mia.$_qt"
     fi
   done
-
-  # 隔离编译检查 android/java-dev/（不混入主测试目录）
-  DEV_JAVA=$(find "$ROOT/android/java-dev" -name '*.java' 2>/dev/null || true)
-  if [ -n "$DEV_JAVA" ]; then
-    mkdir -p "$OUT/dev-check"
-    javac --release 17 -nowarn -d "$OUT/dev-check" -cp "$OUT:$AJAR:$LIBS" $DEV_JAVA
-    echo "PASS DevBridgeProvider compile check"
-  fi
 else
   if [ "${ALLOW_NO_ANDROID_JAR:-0}" = "1" ] && [ "${CI:-}" != "true" ] && [ "${GITHUB_ACTIONS:-}" != "true" ]; then
     echo "⚠ 跳过 9 组依赖 android.jar 的 Java 测试（ALLOW_NO_ANDROID_JAR=1，仅限本机）" >&2

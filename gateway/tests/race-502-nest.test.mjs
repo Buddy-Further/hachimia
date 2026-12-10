@@ -105,8 +105,15 @@ test("A-P0-1..5 Android 宿主: ProofFlight 纪元/单飞、fetchStatic 限时�
     "Env.java 应通过 invokeOnBoot 独立隔离 onBoot 回调异常");
   assert.ok(envSrc.includes("fetchStatic 失败 ") && envSrc.includes("\" HTTP \" + code"),
     "Env.fetchStatic 应记录非 200 与异常日志而非静默吞错");
-  assert.ok(/writeGatewayCookie\([\s\S]{0,1200}?main\.post\(\(\) -> \{[\s\S]{0,500}?cm\.setCookie\(mainUrl,\s*mainCookie,\s*ok -> latch\.countDown\(\)\)/.test(mainSrc),
-    "MainActivity.writeGatewayCookie 必须在主线程 Looper 上调用带回调的 CookieManager.setCookie");
+  // P4 单包原生切面：MainActivity 零 writeGatewayCookie / CookieManager.setCookie，showNative 接通 notifyGatewayReady()，隔离面统一禁 Cookie
+  assert.ok(!mainSrc.includes("writeGatewayCookie") && !mainSrc.includes("CookieManager.setCookie"),
+    "P4 MainActivity 不应再写入 WebView Cookie");
+  assert.ok(/showNative\([\s\S]{0,1600}?Env\.onBoot\s*=\s*myOnBoot\s*=\s*\([^)]*\)\s*->\s*\{[\s\S]{0,200}?NativeHostBridge\.notifyGatewayReady\(\);\s*ui\.post\(/.test(mainSrc),
+    "MainActivity.showNative 应将 Env.onBoot 接到 NativeHostBridge.notifyGatewayReady() 与 ui.post");
+  const toolPaneSrc = fs.readFileSync(path.join(root, "android", "java", "ha", "chi", "mia", "ui", "web", "ToolWebPane.java"), "utf8");
+  const surfPaneSrc = fs.readFileSync(path.join(root, "android", "java", "ha", "chi", "mia", "ui", "web", "NativeWebSurfacePane.java"), "utf8");
+  assert.ok(toolPaneSrc.includes("setAcceptCookie(false)") && surfPaneSrc.includes("setAcceptCookie(false)"),
+    "ToolWebPane 与 NativeWebSurfacePane 应无条件禁用 Cookie");
 });
 
 test("W-P0-1/W-P0-3/W-P1-1 08-extensions.js: 模块/组件瞬时 502 不清屏且持续重试，loadComponents(true) 遇 502 仍续轮询", async () => {

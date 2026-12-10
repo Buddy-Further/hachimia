@@ -75,8 +75,7 @@ public final class ToolAdminPanel extends ToolPanel {
         composer = new CCNativeAdmin(insertComposer);
         dialog = new ToolAdminDialog(context);
         retry = action(NativeTheme.t("重试"), NativeTheme.t("重试"), this::open);
-        if (NativeHostBridge.bridgeOnly()) open();
-        else { retry.setVisibility(GONE); status(NativeTheme.t("工具页面不可用")); }
+        open();
     }
 
     @Override protected void onAttachedToWindow() {
@@ -85,7 +84,7 @@ public final class ToolAdminPanel extends ToolPanel {
     }
 
     private void open() {
-        if (disposed || !NativeHostBridge.bridgeOnly()) return;
+        if (disposed) return;
         stopPage();
         int openGeneration = generation;
         client = new ToolAdminClient(getContext());

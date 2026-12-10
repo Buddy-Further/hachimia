@@ -53,7 +53,7 @@ public final class NativeSettingsDialog {
 
     static Dialog show(Activity act, NativeTheme theme, Consumer<NativeTheme> onThemeSelected,
                        Map<Section, Function<NativeTheme, Page>> pages, Section initial, Consumer<Dialog> onClose) {
-        if (!NativeHostBridge.bridgeOnly() || act == null || act.isFinishing() || act.isDestroyed()) return null;
+        if (act == null || act.isFinishing() || act.isDestroyed()) return null;
         var settings = new NativeSettingsDialog(act, theme, onThemeSelected, pages);
         settings.dialog.setOnDismissListener(d -> { settings.dispose(); onClose.accept(settings.dialog); });
         settings.open();

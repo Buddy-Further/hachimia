@@ -44,7 +44,6 @@ public final class NativeReferencePane extends ToolPanel {
         this.changelog = changelog;
         retry = action(NativeTheme.t("重试"), NativeTheme.t("重试"), this::open);
         retry.setVisibility(GONE);
-        if (!NativeHostBridge.bridgeOnly()) status(NativeTheme.t("工具页面不可用"));
     }
 
     private static String caption(boolean changelog) { return NativeTheme.t(changelog ? "更新日志" : "帮助"); }
@@ -55,7 +54,7 @@ public final class NativeReferencePane extends ToolPanel {
     }
 
     private void open() {
-        if (disposed || !isAttachedToWindow() || !NativeHostBridge.bridgeOnly()) return;
+        if (disposed || !isAttachedToWindow()) return;
         retire();
         long ticket = generation;
         documentLanguage = NativeReferenceContent.assetLanguage(NativeHostBridge.lang());
@@ -133,7 +132,7 @@ public final class NativeReferencePane extends ToolPanel {
         retry.setContentDescription(retryText);
         retry.setTooltipText(retryText);
         if (page == null) {
-            if (isAttachedToWindow() || !NativeHostBridge.bridgeOnly()) status(NativeTheme.t("工具页面不可用"));
+            if (isAttachedToWindow()) status(NativeTheme.t("工具页面不可用"));
         } else if (!documentLanguage.equals(NativeReferenceContent.assetLanguage(NativeHostBridge.lang()))) open();
         else {
             if (stage != Stage.SHOWN) status(NativeTheme.t("加载中…"));

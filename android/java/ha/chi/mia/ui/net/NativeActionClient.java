@@ -310,13 +310,13 @@ public final class NativeActionClient {
 
     public static UploadResult uploadUriStream(Context ctx, Uri uri, String fileName) {
         String safeName = (fileName == null || fileName.trim().isEmpty()) ? "upload.bin" : fileName.trim();
-        if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasProvedGatewayCredentials()) {
+        if (!NativeHostBridge.hasProvedGatewayCredentials()) {
             String err = DevBridgeClient.refreshAndProve(ctx);
             if (err != null) return new UploadResult(false, null, err);
         }
         try {
             NativeHostBridge.UploadedGatewayFile up = NativeHostBridge.uploadContentStreamViaGateway(
-                ctx, uri, safeName, () -> NativeHostBridge.bridgeOnly() && DevBridgeClient.refreshAndProve(ctx) == null);
+                ctx, uri, safeName, () -> DevBridgeClient.refreshAndProve(ctx) == null);
             return new UploadResult(true, new ComposerModels.AttachmentItem(
                 up.path(), up.name(), up.kind(), up.size(), up.size() > ComposerModels.BIG_ATTACH_BYTES), "");
         } catch (Exception e) {

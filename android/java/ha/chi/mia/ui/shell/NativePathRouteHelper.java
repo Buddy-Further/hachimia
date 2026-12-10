@@ -375,14 +375,13 @@ public final class NativePathRouteHelper {
 
     private static void copyPathToStream(Activity act, String path, StreamOpener sink) throws IOException {
         String apiPath = "/api/file?path=" + URLEncoder.encode(path, StandardCharsets.UTF_8) + "&download=1";
-        boolean bridge = NativeHostBridge.bridgeOnly();
         boolean renewed = false;
-        if (bridge && !NativeHostBridge.hasGatewayCredentials()) {
+        if (!NativeHostBridge.hasGatewayCredentials()) {
             refreshOrThrow(act);
             renewed = true;
         }
         int status = streamFromGateway(apiPath, sink);
-        if (bridge && !renewed && (status == 401 || status == 403)) {
+        if (!renewed && (status == 401 || status == 403)) {
             refreshOrThrow(act);
             status = streamFromGateway(apiPath, sink);
         }

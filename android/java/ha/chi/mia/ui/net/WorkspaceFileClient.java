@@ -170,24 +170,12 @@ public final class WorkspaceFileClient {
 
     private String postJson(String path, Map<String, Object> payload) throws IOException {
         byte[] body = JsonWriter.stringify(payload).getBytes(StandardCharsets.UTF_8);
-        boolean bridge = NativeHostBridge.bridgeOnly();
-        boolean renewed = false;
-        if (bridge && !NativeHostBridge.hasGatewayCredentials()) {
-            refresh();
-            renewed = true;
-        }
+        if (!NativeHostBridge.hasGatewayCredentials()) refresh();
         if (!NativeHostBridge.proveGateway(true)) {
-            if (bridge && !renewed) {
-                refresh();
-                renewed = true;
-            }
+            refresh();
             if (!NativeHostBridge.proveGateway(true)) throw new IOException(NativeHostBridge.t("网关未就绪"));
         }
         Reply reply = sendPostJson(path, body);
-        if (bridge && !renewed && (reply.status() == 401 || reply.status() == 403)) {
-            refresh();
-            reply = sendPostJson(path, body);
-        }
         if (reply.status() < 200 || reply.status() >= 300) throw new IOException(message(reply));
         if (reply.sample().partial()) throw new IOException(NativeHostBridge.t("响应太大，无法预览"));
         return reply.sample().utf8();
@@ -217,9 +205,9 @@ public final class WorkspaceFileClient {
     }
 
     private void postMutation(String path) throws IOException {
-        if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasGatewayCredentials()) refresh();
+        if (!NativeHostBridge.hasGatewayCredentials()) refresh();
         if (!NativeHostBridge.proveGateway(true)) {
-            if (NativeHostBridge.bridgeOnly()) refresh();
+            refresh();
             if (!NativeHostBridge.proveGateway(true)) throw new IOException(NativeHostBridge.t("网关未就绪"));
         }
         HttpURLConnection conn = NativeHostBridge.openGateway("POST", path, new byte[0]);
@@ -247,9 +235,8 @@ public final class WorkspaceFileClient {
     }
 
     private Reply request(String path, int cap, boolean useRange) throws IOException {
-        boolean bridge = NativeHostBridge.bridgeOnly();
         boolean renewed = false;
-        if (bridge && !NativeHostBridge.hasGatewayCredentials()) {
+        if (!NativeHostBridge.hasGatewayCredentials()) {
             refresh();
             renewed = true;
         }
@@ -257,12 +244,12 @@ public final class WorkspaceFileClient {
         try {
             reply = read(path, cap, useRange);
         } catch (IOException e) {
-            if (!bridge || renewed || Thread.currentThread().isInterrupted()) throw e;
+            if (renewed || Thread.currentThread().isInterrupted()) throw e;
             refresh();
             renewed = true;
             reply = read(path, cap, useRange);
         }
-        if (bridge && !renewed && (reply.status() == 401 || reply.status() == 403)) {
+        if (!renewed && (reply.status() == 401 || reply.status() == 403)) {
             refresh();
             reply = read(path, cap, useRange);
         }

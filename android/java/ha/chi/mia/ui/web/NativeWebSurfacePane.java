@@ -20,7 +20,6 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
-import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.LiveStatusQueries;
@@ -135,7 +134,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
         this.gateway = new SurfaceGatewayClient(act);
         this.chrome = new SurfaceChromeHelper(act, theme, host::onLaunchFileChooser);
         this.router = new SurfaceBridgeRouter(act, theme, ui, io, gateway, host, () -> destroyed,
-            this::postJson, () -> ready = true, pg -> currentPage = pg);
+            this::postJson, () -> ready = true, pg -> currentPage = pg, mode == Mode.SETTINGS);
         ToolPanel.initializeDevProcess();
         setBackgroundColor(mode == Mode.SETTINGS ? Color.TRANSPARENT : theme.bg);
         setClickable(true);
@@ -288,7 +287,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setBlockNetworkLoads(true);
         CookieManager cm = CookieManager.getInstance();
-        if (NativeHostBridge.bridgeOnly()) cm.setAcceptCookie(false);
+        cm.setAcceptCookie(false);
         cm.setAcceptThirdPartyCookies(view, false);
         view.setWebChromeClient(chrome);
         view.setWebViewClient(new SurfaceClient());

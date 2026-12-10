@@ -13,7 +13,7 @@ const RES_ROOT = path.join(ROOT, "android", "res");
 const I18N_DIR = path.join(ROOT, "android", "assets", "i18n");
 const GW_DIR = path.join(ROOT, "gateway", "gw");
 
-const MAIN_ACTIVITY_MAX_LINES = 3080;
+const MAIN_ACTIVITY_MAX_LINES = 2200;
 const README_MAX_LINES = 30;
 const PKG_PREFIX = "ha.chi.mia.";
 
@@ -152,7 +152,7 @@ function checkScopedJava(file, pkgKey, maxLines, allowSet, siblingNames) {
     fail(w, "禁止在 ViewHolder OnAttachStateChangeListener.onViewDetachedFromWindow 中退订 Store（请挂 Adapter/Controller 层）");
   }
 
-  if (!pkgKey) return; // java-dev/ 到此结束
+  if (!pkgKey) return;
 
   // 5. 依赖矩阵校验：import + 代码内 FQCN
   const refs = new Set();
@@ -233,15 +233,15 @@ for (const file of uiJavaFiles) {
   checkScopedJava(file, pkgKey, rule.max, new Set(rule.allow), pkgKey === "ui/chat/blocks" ? blockSiblings : []);
 }
 
-// ── 2. 扫描 java-dev/ 目录 & 确保 DevBridgeProvider 不混入 android/java/ ─
-const devJavaFiles = walk(DEV_ROOT, (_, name) => name.endsWith(".java"));
-for (const file of devJavaFiles) {
-  checkScopedJava(file, null, 450, new Set(), []);
+// ── 2. 禁止 android/java-dev/ 残留 & 确保 DevBridgeProvider 不混入 android/java/ ─
+const devLeftovers = walk(DEV_ROOT, () => true);
+for (const file of devLeftovers) {
+  fail(rel(file), "P4 单 APK 已下线双生架构，严禁在 android/java-dev/ 保留任何文件");
 }
 for (const file of walk(JAVA_ROOT, (_, name) => name.endsWith(".java"))) {
   const base = path.basename(file);
   if (base.includes("DevBridgeProvider")) {
-    fail(rel(file), "DevBridgeProvider 必须隔离在 android/java-dev/，严禁放进 android/java/");
+    fail(rel(file), "P4 单 APK 严禁保留 DevBridgeProvider");
   }
 }
 
@@ -250,7 +250,7 @@ const mainAct = path.join(JAVA_ROOT, "MainActivity.java");
 if (fs.existsSync(mainAct)) {
   const lc = lineCount(fs.readFileSync(mainAct, "utf8"));
   if (lc > MAIN_ACTIVITY_MAX_LINES) {
-    fail(rel(mainAct), `总行数 ${lc} 超过 P0~P3 天花板 ${MAIN_ACTIVITY_MAX_LINES}（请将新功能拆入 ui/*）`);
+    fail(rel(mainAct), `总行数 ${lc} 超过 P4 天花板 ${MAIN_ACTIVITY_MAX_LINES}（请将新功能拆入 ui/*）`);
   }
 }
 
@@ -337,4 +337,4 @@ if (errors.length) {
   for (const e of errors) console.error("  - " + e);
   process.exit(1);
 }
-console.log(`✓ native-lint 通过（ui ${uiJavaFiles.length} 文件 · java-dev ${devJavaFiles.length} 文件 · i18n ${i18nFiles.length} 词典）`);
+console.log(`✓ native-lint 通过（ui ${uiJavaFiles.length} 文件 · i18n ${i18nFiles.length} 词典）`);

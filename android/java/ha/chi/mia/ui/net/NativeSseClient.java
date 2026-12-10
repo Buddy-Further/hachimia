@@ -85,7 +85,7 @@ public final class NativeSseClient {
     private void runLoop() {
         long backoffMs = 500L;
         while (!stopped) {
-            if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasProvedGatewayCredentials()) {
+            if (!NativeHostBridge.hasProvedGatewayCredentials()) {
                 String err = DevBridgeClient.refreshAndProve(appCtx);
                 if (err != null) {
                     notifyDisconnected(err);
@@ -160,9 +160,7 @@ public final class NativeSseClient {
                 if (!stopped) {
                     Log.i(TAG, "SSE 断线重连: " + e.getMessage());
                     notifyDisconnected(e.getMessage() == null ? "连接中断" : e.getMessage());
-                    if (NativeHostBridge.bridgeOnly()) {
-                        DevBridgeClient.refreshAndProve(appCtx);
-                    }
+                    DevBridgeClient.refreshAndProve(appCtx);
                     sleepQuietly(backoffMs);
                     backoffMs = Math.min(4000L, backoffMs * 2);
                 }

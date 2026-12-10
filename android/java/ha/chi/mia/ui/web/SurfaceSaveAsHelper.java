@@ -172,7 +172,7 @@ public final class SurfaceSaveAsHelper {
     }
 
     private static void streamGatewayFile(Context appCtx, Uri dstUri, String sourcePath) throws IOException {
-        if (NativeHostBridge.bridgeOnly() && !NativeHostBridge.hasProvedGatewayCredentials()) {
+        if (!NativeHostBridge.hasProvedGatewayCredentials()) {
             String err = DevBridgeClient.refreshAndProve(appCtx);
             if (err != null) throw new IOException(err);
         }
@@ -180,7 +180,7 @@ public final class SurfaceSaveAsHelper {
         HttpURLConnection conn = openDownloadConn(apiPath);
         try {
             int code = conn.getResponseCode();
-            if ((code == 401 || code == 403) && NativeHostBridge.bridgeOnly()) {
+            if (code == 401 || code == 403) {
                 conn.disconnect();
                 String refreshErr = DevBridgeClient.refreshAndProve(appCtx);
                 if (refreshErr != null) throw new IOException(refreshErr);

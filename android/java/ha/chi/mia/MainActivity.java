@@ -17,22 +17,17 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
-import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
-import android.webkit.WebSettings;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.concurrent.CountDownLatch;
 
 /**
@@ -112,10 +107,11 @@ public class MainActivity extends Activity {
     private Env env;
     private ha.chi.mia.ui.shell.NativeWorkspaceShell p0Shell;
     private MainBridgeShareHelper bridgeShare;
+    private Bundle savedShellState;
+    private android.app.AlertDialog gatewayBlockedDlg;
     private volatile boolean booted;
     private Intent pending;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final Handler cookieUi = new Handler(Looper.getMainLooper());
     private FrameLayout root;
     private TextView log;
     private ScrollView logScroll;
@@ -126,58 +122,28 @@ public class MainActivity extends Activity {
     private Mark splashMark;
     private TextView splashStat;
     private LinearLayout setupCol;
-    /** 交给网页时盖在 WebView 上的标识层，页面加载完再收起（不然中间有一下空白） */
-    private View handoff;
-    private WebView web;
-    /** 折叠屏的折痕（没有折痕的设备上一直是空的），换算成页面坐标交给网页，见 pushFold */
-    private Fold fold;
-    /** 宽屏时嵌在右侧工作区的浏览器（null = 没开）。位置、显隐全听页面的（layout.js → CCApp.paneBounds） */
-    private BrowserPane pane;
-    private volatile boolean paneCanBack;
-    private ValueCallback<Uri[]> fileCb;
-    /** 每次打开选择器分配一个批次号（BUG-A06）：后台拷贝完成时带回去，
-     *  网页据此把迟到的大文件还给当初那次选择器打开的草稿，而不是当前（可能已经换过的）草稿 */
-    private static final java.util.concurrent.atomic.AtomicLong PICK_SEQ = new java.util.concurrent.atomic.AtomicLong();
-    private volatile long pickId;
-    /** 「保存到」：等系统文件面板回来时要复制的源文件。static：挑位置期间界面被回收重建也还在 */
-    private static File savePending;
-    private static java.lang.ref.WeakReference<MainActivity> saveOwner;
     /** 安装失败时露出来；点了从头再走 boot（每一步都会跳过已经完成的部分） */
     private android.widget.Button retry, stuck;
     /** 首装时「工具包从哪装」的选择面板（安装页上，平时藏着） */
     private LinearLayout chooser, chooserFoot;
     private ScrollView chooserScroll;
     static final int REQ_DEVKIT = 10;
-    static final int REQ_CAMERA = 11;     // 7 网页选文件、8 保存到、9 浏览器窗格选文件、10 首装选工具包
-    /** 首装选本地文件时，boot 线程在这等系统文件选择器回来；null = 是更新卡片发起的 */
+    /** 首装选本地文件时，boot 线程在这等系统文件选择器回来；null = 是设置页更新卡片发起的 */
     private volatile CountDownLatch pickWait;
     private volatile Uri picked;
 
     @Override protected void onCreate(Bundle b) {
         Tr.init(this);
-        // 安装页、空白 WebView 都按界面里选的外观（浅 / 深 / 跟随系统）上色，别再"界面浅色、启动页深色"
+        // 安装页、对话框按界面里选的外观（浅 / 深 / 跟随系统）上色，别再"界面浅色、启动页深色"
         setTheme(uiDark() ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(b);
+        savedShellState = b;
         // 启动画面结束就直接拿掉，不做淡出：淡出那半秒它压在安装页上，深浅不一致时就是一块颜色不对的区域
         if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setOnExitAnimationListener(v -> v.remove());
         syncSplash();
         guardServiceWorkers();
-        if (AppConfig.BRIDGE_ONLY) {
-            p0Shell = new ha.chi.mia.ui.shell.NativeWorkspaceShell(this);
-            p0Shell.onRestoreInstanceState(b);
-            setContentView(p0Shell);
-            applyBars(uiDark());
-            getWindow().setBackgroundDrawable(null);
-            booted = true;
-            pending = getIntent();
-            bridgeShare = new MainBridgeShareHelper(this, p0Shell, ui, this::fromUs, this::guard);
-            bridgeShare.onCreateIntent(pending);
-            return;
-        }
         env = new Env(this);
         buildSetupUi(env.devkitReady() && !secondaryUser(this));
-        fold = new Fold(this, f -> pushFold());
-        fold.start();
         pending = getIntent();
         java.util.List<String> want = new java.util.ArrayList<>();
         // targetSdk ≥ 30 时这两个存储权限已经不管用（分区存储），改由 askAllFiles 要「所有文件访问」，不挡启动
@@ -194,18 +160,17 @@ public class MainActivity extends Activity {
         if (p0Shell != null) p0Shell.onSaveInstanceState(outState);
     }
 
-    @Override protected void onDestroy() {
+    private void teardownNativeShell() {
         if (bridgeShare != null) { bridgeShare.destroy(); bridgeShare = null; }
         if (p0Shell != null) { p0Shell.destroy(); p0Shell = null; }
-        if (fold != null) fold.stop();
-        // 放掉这一个界面占着的东西（审查 #105 06-008）：窗格的 500ms 轮询、两个 WebView、网页的选文件回调、
-        // 静态回调里捕获的本界面（新界面 showWeb 时会换成它自己的，这里只清还指着自己的）
-        ui.removeCallbacksAndMessages(null);
-        closePane(false);
-        if (fileCb != null) { try { fileCb.onReceiveValue(null); } catch (Exception ignored) {} fileCb = null; }
-        if (web != null) { try { ((android.view.ViewGroup) web.getParent()).removeView(web); } catch (Exception ignored) {} web.destroy(); web = null; }
+        dismissGatewayBlocked();
         if (Env.onBoot == myOnBoot) Env.onBoot = null;
         if (GatewayService.onSquat == mySquat) GatewayService.onSquat = null;
+    }
+
+    @Override protected void onDestroy() {
+        teardownNativeShell();
+        ui.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
     private java.util.function.Consumer<String> myOnBoot;
@@ -248,7 +213,6 @@ public class MainActivity extends Activity {
     }
 
     private void boot() {
-        if (AppConfig.BRIDGE_ONLY) return;
         if (secondaryUser(this)) {
             say(Tr.t("✗ hachimia 只能装在手机的主空间里。"));
             say(Tr.t("分身、第二空间、安全文件夹、工作资料里的应用目录路径不同，开发工具包跑不起来（Termux 也有同样的限制）。请卸载这里的 hachimia，在主空间安装。"));
@@ -325,7 +289,7 @@ public class MainActivity extends Activity {
                 askBatteryExemption();
                 say(Tr.t("等待网关…"));
                 waitGateway(true);
-                ui.post(() -> { if (isDestroyed()) return; showWeb(); booted = true; handle(pending); pending = null; });
+                ui.post(() -> { if (isDestroyed()) return; showNative(); booted = true; Intent p = pending; pending = null; handle(p); });
                 // 后台快速自检：只看文件在不在，缺了就提示修复
                 if (!upd.devkitMoving() && !upd.devkitStaged()) upd.verifyAsync(false);
             } catch (Exception e) {
@@ -364,41 +328,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        if (bridgeShare != null) { bridgeShare.onNewIntent(i); return; }
         if (booted || immediateWhileBooting(i == null ? null : i.getAction())) handle(i);
         else pending = i;
-    }
-
-    @Override public void onWindowFocusChanged(boolean has) {
-        super.onWindowFocusChanged(has);
-        // 窗格（地址栏 / 窗格里的网页）正开着且拿着焦点时别抢；其余情况一律还给主界面。
-        // 只认 getCurrentFocus() == null 不够：焦点可能落在根布局或已被藏起来（GONE）的窗格上，
-        // 主 WebView 就再也拿不回来，之后点输入框没有光标、键盘起不来（同「首启打不了字」）
-        if (!has || web == null || web.getParent() == null) return;
-        boolean paneOwns = pane != null && pane.getVisibility() == View.VISIBLE && pane.hasFocus();
-        if (!paneOwns) {
-            web.requestFocus();
-            // 从别的应用 / 文件选择器 / 系统对话框回来，输入法可能还拿着旧的空连接；
-            // 页面又恰好停在输入框上时，这里补一次重连（只在 onCreateInputConnection 报过空连接时做）
-            if (imeNoConn) restoreInputIfEditable(web);
-        }
-    }
-
-    /** 页面焦点在可编辑元素上就重建输入连接（窗口刚回来 / 手点过主界面之后的兜底） */
-    private void restoreInputIfEditable(final android.webkit.WebView w) {
-        if (w == null) return;
-        w.evaluateJavascript("(function(){var a=document.activeElement;return !!a&&(a.isContentEditable||/^(TEXTAREA|INPUT)$/.test(a.tagName))})()", v -> {
-            if (!"true".equals(v) || !mainInputReady(w)) return;
-            android.view.inputmethod.InputMethodManager m = getSystemService(android.view.inputmethod.InputMethodManager.class);
-            if (m != null) m.restartInput(w);
-        });
-    }
-
-    /** 主 WebView 现在能接输入：就是当前这个、没销毁、挂上了、显示着、窗口有焦点、窗格没抢 */
-    private boolean mainInputReady(android.webkit.WebView w) {
-        if (w == null || w != web || isFinishing() || isDestroyed()) return false;
-        if (!w.isAttachedToWindow() || !w.isShown() || !w.hasWindowFocus()) return false;
-        return !(pane != null && pane.getVisibility() == View.VISIBLE && pane.hasFocus());
     }
 
     /** 帧率心跳：小米上应用自己的帧率靠广播告诉 PowerKeeper；它重启或名单被重置后，靠这里补回来 */
@@ -407,33 +338,26 @@ public class MainActivity extends Activity {
     };
 
     @Override protected void onResume() { super.onResume(); visible = true; applyLandBars(); Battery.foreground(true); FrameRate.apply(this);
-        // 在后台从常驻通知点了「停止」、界面还活着：回来时把网关服务拉起来（审查 #105 06-007）。以前只有 boot 起服务，回来只能对着连不上的页面
-        if (!AppConfig.BRIDGE_ONLY && booted && !GatewayService.serviceUp()) GatewayService.start(this);
+        // 在后台从常驻通知点了「停止」、界面还活着：回来时把网关服务拉起来（审查 #105 06-007）
+        if (booted && !GatewayService.serviceUp()) GatewayService.start(this);
         if (p0Shell != null) p0Shell.onHostResume();
         Consent.runNext(this);   // 上次排着的锁屏签名（界面当时正在关、没问成）
         ui.removeCallbacks(fpsBeat); ui.postDelayed(fpsBeat, 30000);
-        if (pane != null) pane.resume();
-        pushWall();
         getSystemService(android.app.NotificationManager.class).cancel(41);    // Priv.toFront 的「点此回来」
-        if (!AppConfig.BRIDGE_ONLY) Notify.get(this).onForeground(); }         // 确认卡就在眼前，通知撤掉
+        Notify.get(this).onForeground(); }         // 确认卡就在眼前，通知撤掉
     @Override protected void onPause() { ui.removeCallbacks(fpsBeat); Battery.foreground(false); super.onPause();
-        if (pane != null) pane.pause();
         // 分屏 / 自由窗口里换个窗口点一下也会走到 onPause，可聊天还看得见：不算到后台，也不补发通知
         // （0.6.10 审计 200-13-07）。真正看不见了由 onStop 收尾。
-        if (!isInMultiWindowMode()) { visible = false; if (!AppConfig.BRIDGE_ONLY) Notify.get(this).onBackground(); } }
+        if (!isInMultiWindowMode()) { visible = false; Notify.get(this).onBackground(); } }
     @Override protected void onStop() {
         super.onStop();
         // 分屏里被整个切走 / 熄屏时 onPause 没记过账，这里补上；转屏重建不算到后台
         boolean was = visible;
         visible = false;
-        if (was && !isChangingConfigurations() && !AppConfig.BRIDGE_ONLY) Notify.get(this).onBackground(); }   // 还有没答的确认：现在补发通知
+        if (was && !isChangingConfigurations()) Notify.get(this).onBackground(); }   // 还有没答的确认：现在补发通知
 
-    // ── 外观：界面（theme.js）定浅 / 深，系统夜间模式只有原生层知道 ──
-    private boolean systemNight() {
-        return (android.content.res.Resources.getSystem().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-    }
-    /** 界面里选的外观：theme.js 每次定下来都经 CCApp.themePref 存一份；没存过（第一次装）= 跟随系统 */
+    // ── 外观：界面定浅 / 深，系统夜间模式由 NativeTheme 跟随 ──
+    /** 界面里选的外观：theme prefs 每次定下来都存一份；没存过（第一次装）= 跟随系统 */
     private boolean uiDark() { return BrowserPane.night(this); }
     /** 安卓 13+：下一次启动的启动画面按界面里选的外观上色（选「跟随系统」就交还系统）。系统记住这个选择，进程没起来时也生效 */
     private void syncSplash() {
@@ -479,33 +403,12 @@ public class MainActivity extends Activity {
         FrameRate.apply(this);
         if (p0Shell != null) p0Shell.onHostConfigChanged();
     }
-    /** 壁纸主色（安卓 12+ 的动态取色，系统 system_accent1_500）；更早的系统没有，返回空串。
-     *  按名字查资源：编译用的 SDK 不一定认得 android.R.color.system_accent1_500 这个常量 */
-    String wallColor() {
-        if (Build.VERSION.SDK_INT < 31) return "";
-        try {
-            int id = getResources().getIdentifier("system_accent1_500", "color", "android");
-            if (id == 0) return "";
-            return String.format("#%06x", getResources().getColor(id, null) & 0xffffff);
-        } catch (Exception e) { return ""; }
-    }
-    private String lastWall = null;
-    /** 回到前台时看壁纸主色变没变：变了告诉界面（「拾色」外观跟着换色）。第一次只记下，不推 */
-    void pushWall() {
-        String w = wallColor();
-        if (w.isEmpty() || w.equals(lastWall)) return;
-        boolean first = lastWall == null;
-        lastWall = w;
-        if (!first && web != null) web.evaluateJavascript(guarded("Theme.wall", "window.Theme&&Theme.wall&&Theme.wall('" + w + "')"), null);
-    }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration cfg) {
         super.onConfigurationChanged(cfg);
         applyLandBars();
         FrameRate.apply(this);
-        pushWall();
         if (p0Shell != null) p0Shell.onHostConfigChanged();
-        if (web != null) web.evaluateJavascript(guarded("Theme.system", "window.Theme&&Theme.system(" + systemNight() + ")"), null);
     }
 
     private void confirmWebDebug() {
@@ -569,18 +472,6 @@ public class MainActivity extends Activity {
         // 弹不出来（Activity 正在销毁之类）：计数退回去，不然设备工具的屏幕操作会一直被挡着
         try { d.show(); } catch (RuntimeException ex) { if (!gone[0]) { gone[0] = true; GUARDED.decrementAndGet(); } android.util.Log.w("hachimia", "确认框弹不出来", ex); return false; }
         return true;
-    }
-
-    /** 预览页想跳到外站：没开「联网」时先问一句，地址原样摆出来给用户看 */
-    private void confirmExternal(String url) {
-        String show = url == null ? "" : url.length() > 300 ? url.substring(0, 300) + "…" : url;
-        android.app.AlertDialog d = new android.app.AlertDialog.Builder(this)
-            .setTitle(Tr.t("让这个网页跳到外部浏览器？"))
-            .setMessage(show + "\n\n" + Tr.t("预览中的网页没有开「联网」。跳过去会把上面这个地址交给浏览器，地址里可能夹带它读到的内容。"))
-            .setPositiveButton(Tr.t("打开"), (x, w) -> openExternal(url))
-            .setNegativeButton(Tr.t("不打开"), null)
-            .create();
-        guard(d, android.content.DialogInterface.BUTTON_POSITIVE);
     }
 
     /** 根据 Priv.dialogKind 生成原生确认框的标题、正文与确认按钮文案（P3-03，便于单测直接覆盖） */
@@ -669,7 +560,10 @@ public class MainActivity extends Activity {
     private void handle(Intent i) {
         String a = i == null ? null : i.getAction();
         if (a == null) return;
-        if (Intent.ACTION_SEND.equals(a) || Intent.ACTION_SEND_MULTIPLE.equals(a)) { receiveShare(i); return; }
+        if (Intent.ACTION_SEND.equals(a) || Intent.ACTION_SEND_MULTIPLE.equals(a)) {
+            if (bridgeShare != null) bridgeShare.onNewIntent(i);
+            return;
+        }
         if ((a.startsWith(AppConfig.APP_PKG + ".") || a.startsWith(AppConfig.MAIN_PKG + ".")) && !fromUs(i)) { android.util.Log.w("hachimia", "忽略外来的内部动作 " + a); return; }
         if (ACTION_APPLY_DEVKIT.equals(a) || ACTION_UPDATE.equals(a) && "devkit".equals(i.getStringExtra("item"))) applyDevkitUi();
         else if (ACTION_UPDATE.equals(a)) {
@@ -684,145 +578,12 @@ public class MainActivity extends Activity {
         else if (ACTION_A11Y_OK.equals(a)) confirmA11y(i.getStringExtra("mode"), i.getBooleanExtra("on", false));
         else if (ACTION_CONSENT.equals(a)) Consent.runNext(this);
         else if (ACTION_PRIV_OK.equals(a)) confirmPriv(i.getStringExtra("id"), i.getStringExtra("cmd"), i.getStringExtra("who"), i.getBooleanExtra("trust", false), i.getBooleanExtra("sess", false), i.getStringExtra("kind"), "noask".equals(i.getStringExtra("kind")), "apk".equals(i.getStringExtra("kind")));
-        else if (Notify.ACTION_OPEN.equals(a)) openSession(i.getStringExtra("session"));
+        else if (Notify.ACTION_OPEN.equals(a)) {
+            if (bridgeShare != null) bridgeShare.onNewIntent(i);
+        }
     }
 
-    // ── 分享进来的东西：文件拷进工作区的 uploads/（和网页上传同一处、同样的命名），文字插进输入框 ──
-    private void receiveShare(Intent i) {
-        java.util.ArrayList<android.net.Uri> uris = new java.util.ArrayList<>();
-        // 别的应用可以递任意 Parcelable/null：逐个确认是 Uri 再收，别让调用点的强制转换把进程带走
-        if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) {
-            try {
-                java.util.ArrayList<android.net.Uri> l = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-                if (l != null) for (android.net.Uri u : l) if (u != null) uris.add(u);
-            } catch (Throwable ignored) {}
-        } else {
-            try {
-                android.os.Parcelable p = i.getParcelableExtra(Intent.EXTRA_STREAM);
-                if (p instanceof android.net.Uri) uris.add((android.net.Uri) p);
-            } catch (Throwable ignored) {}
-        }
-        // 有的应用分享的是带格式的 CharSequence（Spanned），getStringExtra 会拿到 null（11-04 报告 A4）
-        CharSequence cs0 = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
-        String text0 = cs0 == null ? null : cs0.toString();
-        // 收多少有个数：一次最多 32 个文件、文字最多 1 MB；复制时剩余空间低于 512 MB 就停，别把存储写满（审查 低12）
-        final String text = text0 != null && text0.length() > (1 << 20) ? text0.substring(0, 1 << 20) : text0;
-        if (uris.size() > 32) {
-            int more = uris.size() - 32;
-            uris.subList(32, uris.size()).clear();
-            android.widget.Toast.makeText(this, Tr.f("一次最多收 32 个文件，其余 {0} 个没收", more), android.widget.Toast.LENGTH_LONG).show();
-        }
-        i.setAction(null);                                  // 同一个意图只收一次（转屏重建时别再收）
-        if (uris.isEmpty() && (text == null || text.isEmpty())) return;
-        // 标明是哪个应用递过来的：任何应用都能直接把文字、文件递进来（审查 v0513b 低-18）。只放进输入框 / 附件，发不发由用户定
-        String from = null;
-        try {
-            android.net.Uri ref = getReferrer();
-            String pkg = ref != null && "android-app".equals(ref.getScheme()) ? ref.getHost() : null;
-            if (pkg != null && !pkg.equals(getPackageName())) {
-                from = pkg;
-                android.content.pm.PackageManager pm = getPackageManager();
-                try { from = String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))); } catch (Exception ignored) {}
-            }
-        } catch (Exception ignored) {}
-        if (uris.isEmpty()) {
-            // 只有文字：放进输入框，发不发由用户定，不落盘，用不着再问
-            if (from != null) android.widget.Toast.makeText(this, Tr.f("收到来自「{0}」的分享，发之前看一眼", from), android.widget.Toast.LENGTH_LONG).show();
-            copyShares(uris, text);
-            return;
-        }
-        // 有文件：先问再拷。任何应用都能直接递文件进来，以前不问就写进工作区、也没人清（0.6.9 审计 199-1-05）。
-        // 过 guard：按钮一秒后才能点、被盖住时不收触摸，设备工具也替用户点不了
-        String who = from != null ? from : Tr.t("来源不明的应用");
-        android.app.AlertDialog d = new android.app.AlertDialog.Builder(this)
-            .setTitle(Tr.t("收下分享的文件？"))
-            .setMessage(Tr.f("「{0}」要放 {1} 个文件进工作区的 uploads/。收下后附在输入框里，发不发由你定；从附件栏移除时会删掉拷进来的这份。", who, uris.size()))
-            .setPositiveButton(Tr.t("收下"), (x, w) -> copyShares(uris, text))
-            .setNegativeButton(Tr.t("不收"), null)
-            .create();
-        guard(d, android.content.DialogInterface.BUTTON_POSITIVE);
-    }
-
-    // ── 分享拷进来的文件记一份清单：界面从附件栏移除（或草稿丢弃）时只删清单里的、uploads/ 下的，发出去的就从清单里划掉（199-1-05）──
-    private static final Object SHARE_LOCK = new Object();
-    private void shareMade(String path) {
-        synchronized (SHARE_LOCK) {
-            SharedPreferences sp = getSharedPreferences("share", MODE_PRIVATE);
-            java.util.LinkedHashSet<String> made = new java.util.LinkedHashSet<>(sp.getStringSet("made", java.util.Collections.emptySet()));
-            made.add(path);
-            // 只记最近的：清单不是什么都得删干净的账本，删不到的顶多留个文件
-            while (made.size() > 500) { java.util.Iterator<String> it = made.iterator(); it.next(); it.remove(); }
-            sp.edit().putStringSet("made", made).apply();
-        }
-    }
-    private void shareDone(String path, boolean drop) {
-        if (AppConfig.BRIDGE_ONLY || env == null) return;
-        if (path == null) return;
-        synchronized (SHARE_LOCK) {
-            SharedPreferences sp = getSharedPreferences("share", MODE_PRIVATE);
-            java.util.HashSet<String> made = new java.util.HashSet<>(sp.getStringSet("made", java.util.Collections.emptySet()));
-            if (!made.remove(path)) return;
-            sp.edit().putStringSet("made", made).apply();
-        }
-        if (!drop) return;
-        try {
-            java.io.File f = new java.io.File(path), dir = new java.io.File(env.workspace(), "uploads");
-            // 只删 uploads/ 下面的普通文件：清单是自己记的，这里再核一遍位置，软链也不跟
-            if (dir.getCanonicalPath().equals(f.getParentFile().getCanonicalPath())
-                && java.nio.file.Files.isRegularFile(f.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) f.delete();
-        } catch (Exception ignored) {}
-    }
-
-    private void copyShares(java.util.ArrayList<android.net.Uri> uris, String text) {
-        if (AppConfig.BRIDGE_ONLY || env == null) return;
-        new Thread(() -> {
-          try {
-            java.io.File dir = new java.io.File(env.workspace(), "uploads");
-            dir.mkdirs();
-            int n = 0;
-            for (android.net.Uri u : uris) {
-                // 大文件在共享存储里有真实路径：直接给路径，不拷（附件大小门限，见 BIG_ATTACH）
-                String real = sizeOf(u) > BIG_ATTACH ? realPath(u) : null;
-                if (real != null) { n++; toPage("ccapp-attach", real); continue; }
-                String name = displayName(u).replaceAll("[^\\w.\\-()\\u4e00-\\u9fff]+", "_").replaceAll("^[.\\s]+", "");
-                if (name.length() > 120) name = name.substring(name.length() - 120);
-                String stamp = new java.text.SimpleDateFormat("yyyyMMddHHmmss", java.util.Locale.US).format(new java.util.Date());
-                String base = name.isEmpty() ? "shared.bin" : name;
-                // 独占创建占住名字（审查 #105 06-011，同 attachBig）：两批分享同一秒进来、同名，以前都过了 exists 检查、写进同一个文件
-                java.io.File out = new java.io.File(dir, stamp + "-" + base);
-                try {
-                    for (int k = 2; !out.createNewFile(); k++) {
-                        if (k > 999) throw new java.io.IOException(Tr.t("同名文件太多了"));
-                        out = new java.io.File(dir, stamp + "-" + k + "-" + base);
-                    }
-                } catch (Exception e) {
-                    ui.post(() -> android.widget.Toast.makeText(this, Tr.f("分享的文件没收下：{0}", e.getMessage()), android.widget.Toast.LENGTH_LONG).show());
-                    continue;
-                }
-                InputStream in0;
-                try { in0 = openShared(u); }
-                catch (Exception e) {
-                    out.delete();      // 上面占名建的空文件（DeepSeek 复核 b7 低-6，同 attachBig）
-                    ui.post(() -> android.widget.Toast.makeText(this, Tr.f("分享的文件没收下：{0}", e.getMessage()), android.widget.Toast.LENGTH_LONG).show());
-                    continue;
-                }
-                try (InputStream in = in0; OutputStream o = new FileOutputStream(out)) {
-                    copyIn(in, o, dir);
-                    n++;
-                    shareMade(out.getPath());
-                    toPage("ccapp-attach", out.getPath());
-                } catch (Exception e) {
-                    out.delete();
-                    ui.post(() -> android.widget.Toast.makeText(this, Tr.f("分享的文件没收下：{0}", e.getMessage()), android.widget.Toast.LENGTH_LONG).show());
-                }
-            }
-            // 分享文件时 EXTRA_TEXT 常是标题之类的附带说明，只有单纯分享文字时才插进去
-            if (n == 0 && uris.isEmpty() && text != null) toPage("ccapp-insert", text);
-          } catch (Throwable t) { android.util.Log.w("hachimia", "分享处理失败", t); }
-        }, "share-in").start();
-    }
-    /** 收别的应用递来的流：单个最多 4 GB；60 秒没来新数据就关掉输入流（阻塞的 read 随之返回）、算失败；
-     *  每写 64 MB 看一眼剩余空间，低于 512 MB 就停（审查 低12）。以前只有空间检查，一个不结束、或极慢的流能一直占着线程和存储（审查 v0.5.20 08-003） */
+    // ── 流式读取校验常量（NativeHostBridge / 测试共用） ──
     private static long monoMs() {
         try { return android.os.SystemClock.elapsedRealtime(); }
         catch (Throwable t) { return System.nanoTime() / 1_000_000L; }
@@ -875,157 +636,6 @@ public class MainActivity extends Activity {
         if (h == null || h.isEmpty()) return false;
         String s = h.toLowerCase(java.util.Locale.ROOT);
         return s.equals(pLower) || s.startsWith(pLower + ".");
-    }
-
-    /** content:// 对应的共享存储真实路径（系统文件选择器、下载、媒体库常见的几种）；对不上、读不了、不在 /storage 下都给 null。
-     *  只认共享存储：指向本应用私有目录的照旧走 openShared 的拦截 */
-    private String realPath(Uri u) {
-        try {
-            String p = null, sc = u.getScheme();
-            if ("file".equalsIgnoreCase(sc)) p = u.getPath();
-            else if ("content".equalsIgnoreCase(sc)) {
-                if (isOwnAuthority(u.getAuthority(), u.getHost(), getPackageName())) return null;
-                String au = String.valueOf(u.getAuthority());
-                if (android.provider.DocumentsContract.isDocumentUri(this, u)) {
-                    String id = android.provider.DocumentsContract.getDocumentId(u);
-                    if ("com.android.externalstorage.documents".equals(au) && id.indexOf(58) > 0) {
-                        String vol = id.substring(0, id.indexOf(58)), rel = id.substring(id.indexOf(58) + 1);
-                        if (!vol.matches("[A-Za-z0-9-]+")) return null;   // 卷名只是 primary 或 1234-ABCD 这种；后面还有 canonical 前缀核对兜底
-                        p = ("primary".equalsIgnoreCase(vol) ? android.os.Environment.getExternalStorageDirectory().getPath() : "/storage/" + vol) + "/" + rel;
-                    } else if ("com.android.providers.downloads.documents".equals(au) && id.startsWith("raw:")) p = id.substring(4);
-                }
-                // _data 只信系统的媒体库 / 下载：别的应用自己的 provider 想填什么路径都行（11-03 审查 L-13）
-                if (p == null && (au.equals("media") || au.equals("downloads") || au.equals("com.android.providers.media.documents") || au.equals("com.android.providers.downloads.documents"))) {
-                    try (android.database.Cursor c = getContentResolver().query(u, new String[]{"_data"}, null, null, null)) {
-                        if (c != null && c.moveToFirst() && !c.isNull(0)) p = c.getString(0);
-                    } catch (Exception ignored) {}
-                }
-            }
-            if (p == null) return null;
-            File f = new File(p).getCanonicalFile();
-            String c = f.getPath();
-            if (!c.startsWith("/storage/") && !c.startsWith("/sdcard/")) return null;
-            // 各应用在共享存储上的私有目录（含本应用）：不按路径直接给，照常拷一份
-            if (c.contains("/Android/data/") || c.contains("/Android/obb/")) return null;
-            return f.isFile() && f.canRead() ? c : null;
-        } catch (Exception e) { return null; }
-    }
-    /** 选择器里挑的大文件：有路径的递路径，没有的后台拷进 uploads/（不经网页）。
-     *  事件和分享进来的分开（ccapp-attach-pick）：拷的时候用户可能切了会话，网页按打开选择器时的草稿归位（#105 06-014）。
-     *  每次选择器带一个批次号（BUG-A06）：拷完时用户可能已经又开了一次选择器，光看「当前选择器」会把这一批记到新草稿上 */
-    /** big=false：不是因为大才走这里（界面重建后回调没了），别提示「文件较大」 */
-    private void attachBig(java.util.List<Uri> list, boolean big, long pick) {
-        if (AppConfig.BRIDGE_ONLY) return;
-        final String id = pick > 0 ? String.valueOf(pick) : "";
-        new Thread(() -> {
-            try {
-                File dir = new File(env.workspace(), "uploads");
-                for (Uri u : list) {
-                    String real = realPath(u);
-                    if (real != null) { toPage("ccapp-attach-pick", pickEvent(id, real)); continue; }
-                    if (big) ui.post(() -> android.widget.Toast.makeText(this, Tr.t("文件较大，正在收进工作区…"), android.widget.Toast.LENGTH_SHORT).show());
-                    dir.mkdirs();
-                    String name = displayName(u).replaceAll("[^\\w.\\-()\\u4e00-\\u9fff]+", "_").replaceAll("^[.\\s]+", "");
-                    if (name.length() > 120) name = name.substring(name.length() - 120);
-                    String stamp = new java.text.SimpleDateFormat("yyyyMMddHHmmss", java.util.Locale.US).format(new java.util.Date());
-                    String base = name.isEmpty() ? "upload.bin" : name;
-                    // 独占创建占住名字：同一秒附加两个同名大文件（两批分享）时，后一个不会截断前一个还在写的文件
-                    File out = new File(dir, stamp + "-" + base);
-                    try {
-                        for (int k = 2; !out.createNewFile(); k++) {
-                            if (k > 999) throw new java.io.IOException(Tr.t("同名文件太多了"));
-                            out = new File(dir, stamp + "-" + k + "-" + base);
-                        }
-                    } catch (Exception e) {
-                        ui.post(() -> android.widget.Toast.makeText(this, Tr.f("「{0}」附加失败：{1}", displayName(u), e.getMessage()), android.widget.Toast.LENGTH_LONG).show());
-                        continue;
-                    }
-                    try (InputStream in = openShared(u); OutputStream o = new FileOutputStream(out)) {
-                        copyIn(in, o, dir);
-                        toPage("ccapp-attach-pick", pickEvent(id, out.getPath()));
-                    } catch (Exception e) {
-                        out.delete();
-                        ui.post(() -> android.widget.Toast.makeText(this, Tr.f("「{0}」附加失败：{1}", displayName(u), e.getMessage()), android.widget.Toast.LENGTH_LONG).show());
-                    }
-                }
-            } finally {
-                // 后台收完了：网页那边从这一刻起可以发送（收的过程中要挡住，否则附件落到下一条，FIND-027）。
-                // 放在 finally 里：拷贝线程意外中断也要把计数放掉，不能把发送按钮永久卡住
-                if (big) toPage("ccapp-attach-copy-done", pickEvent(id, list.size()));
-            }
-        }, "attach-big").start();
-    }
-
-    /** 选择器批次事件的值：带批次号（BUG-A06）。没有批次号（界面重建后拿不到）或编码失败就退回旧格式
-     *  （纯路径 / 数字），网页仍按当前快照处理 */
-    private static String pickEvent(String id, String path) {
-        if (id == null || id.isEmpty()) return path;
-        try { return new org.json.JSONObject().put("id", id).put("path", path).toString(); } catch (Exception e) { return path; }
-    }
-    private static String pickEvent(String id, int n) {
-        if (id == null || id.isEmpty()) return String.valueOf(n);
-        try { return new org.json.JSONObject().put("id", id).put("n", n).toString(); } catch (Exception e) { return String.valueOf(n); }
-    }
-    /** 别的应用分享进来的流（审查 10-30 第九份 安卓低7）：读是在我们自己的进程里读的，
-     *  file:///data/user/0/ha.chi.mia/files/home/.gateway-token 这种指向我们私有目录的、或我们自己 provider 的 content://，
-     *  照收就等于把私有文件拷进 uploads 交出去。file:// 先打开、再按 /proc/self/fd 读真实路径判断，中途换软链也躲不过 */
-    private InputStream openShared(android.net.Uri u) throws java.io.IOException {
-        String sc = u.getScheme();
-        if ("content".equalsIgnoreCase(sc)) {
-            if (isOwnAuthority(u.getAuthority(), u.getHost(), getPackageName())) throw new java.io.IOException(Tr.t("不收本应用私有目录里的文件"));
-            InputStream in = getContentResolver().openInputStream(u);
-            if (in == null) throw new java.io.IOException(Tr.t("读不了这个文件"));
-            return in;
-        }
-        if (!"file".equalsIgnoreCase(sc) || u.getPath() == null) throw new java.io.IOException(Tr.t("读不了这个文件"));
-        android.os.ParcelFileDescriptor pfd = android.os.ParcelFileDescriptor.open(new File(u.getPath()), android.os.ParcelFileDescriptor.MODE_READ_ONLY);
-        String real;
-        try { real = android.system.Os.readlink("/proc/self/fd/" + pfd.getFd()); }
-        catch (Exception e) { pfd.close(); throw new java.io.IOException(Tr.t("读不了这个文件")); }
-        // 本用户、别的用户空间、设备加密区、外置扩容盘上的私有目录都算
-        String q = java.util.regex.Pattern.quote(getPackageName()), dd = getApplicationInfo().dataDir;
-        if (real.matches("(/mnt/expand/[^/]+)?/data/(data|user(_de)?/\\d+)/" + q + "(/.*)?|/mnt/expand/[^/]+/(user|user_de)/\\d+/" + q + "(/.*)?")
-                || dd != null && (real.equals(dd) || real.startsWith(dd + "/"))) {
-            pfd.close();
-            throw new java.io.IOException(Tr.t("不收本应用私有目录里的文件"));
-        }
-        return new android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd);
-    }
-    /** 往页面里调代码都套一层：错误在注入代码里自己接住，连同入口名交给页面按原文显示（app.js __ccErr）。
-     *  不接的话，从注入代码里冒出去的错 WebView 只给一句「Script error.」，没有文件、行号和原因，查不出是哪一处 */
-    private static String caught(String entry) { return "catch(e){window.__ccErr&&__ccErr(" + org.json.JSONObject.quote(entry) + ",e)}"; }
-    private static String guarded(String entry, String code) { return "try{" + code + "}" + caught(entry); }
-    /** 页面可能还在启动：等 __cc 就绪再派发（app.js 里有对应的监听） */
-    private static boolean copyQuiet(File a, File b) {
-        try { java.nio.file.Files.copy(a.toPath(), b.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); a.delete(); return true; }
-        catch (Exception e) { return false; }
-    }
-    private void toPage(String event, String value) { toPage(event, value, 0); }
-    /** 界面还没起来（进程被收掉后从选择器 / 相机回来，boot 还在走）：等一会儿再递，别丢 */
-    private void toPage(String event, String value, int n) {
-        ui.post(() -> {
-            if (web == null) { if (n < 300) ui.postDelayed(() -> toPage(event, value, n + 1), 200); return; }
-            web.evaluateJavascript("(function f(n){try{if(window.__cc&&window.__cc.view){window.dispatchEvent(new CustomEvent(" + org.json.JSONObject.quote(event)
-                + ",{detail:{value:" + org.json.JSONObject.quote(value) + "}}))}else if(n<150)setTimeout(function(){f(n+1)},200)}" + caught(event) + "})(0)", null);
-        });
-    }
-    private String displayName(android.net.Uri u) {
-        if (u == null) return "shared.bin";
-        try (android.database.Cursor c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
-        } catch (Exception ignored) {}
-        String s = u.getLastPathSegment();
-        return s == null ? "shared.bin" : s.substring(s.lastIndexOf('/') + 1);
-    }
-
-    /** 从「已完成」通知点进来：切到那个会话（界面正显示它就不动）。页面可能还在启动，等 __cc 就绪 */
-    private String pendingSid;
-    private void openSession(String sid) {
-        if (web == null || sid == null || !sid.matches("[0-9A-Za-z-]{8,64}")) return;
-        // 冷启动时页面还在 about:blank / 等网关：这里塞进去的轮询会被真正的导航冲掉。先记着，网关页面落地再发（审查 #49 待确认-2）
-        if (!isOwnGateway(web.getUrl())) { pendingSid = sid; return; }
-        web.evaluateJavascript("(function f(n){var c=window.__cc;if(c&&c.view){setTimeout(function(){try{if(c.view.sessionId!==\"" + sid
-            + "\")c.openSession(\"" + sid + "\")}" + caught("openSession") + "},n?800:0)}else if(n<50)setTimeout(function(){f(n+1)},200)})(0)", null);
     }
 
     // ── 工具包从哪装：GitHub / 本地文件 ──────────────────
@@ -1296,7 +906,7 @@ public class MainActivity extends Activity {
                 }
                 CountDownLatch shown = new CountDownLatch(1);
                 ui.post(() -> {
-                    if (web != null) { web.destroy(); web = null; }
+                    teardownNativeShell();
                     booted = false;
                     buildSetupUi();
                     shown.countDown();
@@ -1315,9 +925,39 @@ public class MainActivity extends Activity {
                     try { Thread.sleep(4000); } catch (InterruptedException ignored) {}
                 }
                 try { waitGateway(true); } catch (InterruptedException ignored) {}
-                ui.post(() -> { if (!isDestroyed()) { showWeb(); booted = true; Intent p = pending; pending = null; handle(p); } });
+                ui.post(() -> { if (!isDestroyed()) { showNative(); booted = true; Intent p = pending; pending = null; handle(p); } });
             } finally { DEVKIT_APPLYING.set(false); }
         }, "devkit-local").start();
+    }
+
+    /** 设置页「从本地文件安装开发工具包」入口（由 SurfaceBridgeRouter -> NativeHostBridge 调入） */
+    void requestPickDevkitFromUi() {
+        ui.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            pickWait = null;
+            try { startActivityForResult(devkitPickIntent(), REQ_DEVKIT); }
+            catch (Exception ignored) { /* 无可用文档选择器时忽略 */ }
+        });
+    }
+
+    /** 设置页「卸载」入口（严格白名单：devkit / claude / agy） */
+    void requestUninstallFromUi(String item) {
+        if ("devkit".equals(item) || "claude".equals(item) || "agy".equals(item)) {
+            uninstallUi(item);
+        }
+    }
+
+    /** 同步主题偏好到闪屏、Activity 主题与系统栏 */
+    void syncThemePrefs() {
+        Runnable task = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            syncSplash();
+            boolean dark = uiDark();
+            setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+            applyBars(dark);
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) task.run();
+        else ui.post(task);
     }
 
     /**
@@ -1354,7 +994,7 @@ public class MainActivity extends Activity {
             try {
                 CountDownLatch shown = new CountDownLatch(1);
                 ui.post(() -> {
-                    if (web != null) { web.destroy(); web = null; }
+                    teardownNativeShell();
                     booted = false;
                     buildSetupUi();
                     shown.countDown();
@@ -1406,7 +1046,7 @@ public class MainActivity extends Activity {
         }
         CountDownLatch shown = new CountDownLatch(1);
         ui.post(() -> {
-            if (web != null) { web.destroy(); web = null; }
+            teardownNativeShell();
             booted = false;
             buildSetupUi();
             shown.countDown();
@@ -1424,7 +1064,7 @@ public class MainActivity extends Activity {
             say(Tr.t("（旧的工具包已经不在了的话，划掉应用重新打开会重新安装）"));
         }
         try { waitGateway(true); } catch (InterruptedException ignored) {}
-        ui.post(() -> { if (!isDestroyed()) { showWeb(); booted = true; Intent p = pending; pending = null; handle(p); } });
+        ui.post(() -> { if (!isDestroyed()) { showNative(); booted = true; Intent p = pending; pending = null; handle(p); } });
     }
 
     /** 等网关答话，最多约 60 秒。网关服务正在联网取回运行库时（GatewayService.gwFetchStep）不计时：
@@ -1466,15 +1106,6 @@ public class MainActivity extends Activity {
             say(Tr.t("界面与网关的文件被改动过，已按安装包还原"));
         } else if (res.kind == AppFiles.SyncResult.FIRST_INSTALL || res.kind == AppFiles.SyncResult.UPDATED) {
             say(Tr.t("部署界面与网关 ") + (res.detail == null ? "" : res.detail));
-        }
-    }
-
-    private String readAsset(String p) throws Exception {
-        try (InputStream in = getAssets().open(p)) {
-            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            for (int n; (n = in.read(buf)) > 0; ) bo.write(buf, 0, n);
-            return bo.toString("UTF-8");
         }
     }
 
@@ -1591,7 +1222,6 @@ public class MainActivity extends Activity {
         return new int[] { padLeft, insetTop, padRight, padBot, insetBot };
     }
 
-    private int insetTop = 0, insetBot = 0;
     private void edgeToEdge() {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         View d = getWindow().getDecorView();
@@ -1604,12 +1234,11 @@ public class MainActivity extends Activity {
         }
         d.setSystemUiVisibility(d.getSystemUiVisibility() | f);
         root.setOnApplyWindowInsetsListener((v, in) -> {
-            int sysL, sysT, sysR, sysB, cutL = 0, cutT = 0, cutR = 0, cutB = 0, imeB = 0;
+            int sysL, sysT, sysR, sysB, cutL = 0, cutT = 0, cutR = 0, cutB = 0;
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets sys = in.getInsets(
                     android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
                 sysL = sys.left; sysT = sys.top; sysR = sys.right; sysB = sys.bottom;
-                if (web != null) imeB = in.getInsets(android.view.WindowInsets.Type.ime()).bottom;
             } else {
                 sysL = in.getSystemWindowInsetLeft();
                 sysT = in.getSystemWindowInsetTop();
@@ -1626,48 +1255,10 @@ public class MainActivity extends Activity {
                 }
             }
             int[] res = computeEdgeInsets(android.os.Build.VERSION.SDK_INT, sysL, sysT, sysR, sysB,
-                cutL, cutT, cutR, cutB, imeB, web != null);
-            int padLeft = res[0], padRight = res[2], padBot = res[3];
-            insetTop = res[1];
-            insetBot = res[4];
-            // 安装页没有网页来避让，顶部、底部都由这里留白；界面起来以后交给 --safe-t / --safe-b
-            v.setPadding(padLeft, web == null ? insetTop : 0, padRight, padBot);
-            pushInsets();
+                cutL, cutT, cutR, cutB, 0, false);
+            v.setPadding(res[0], res[1], res[2], res[3]);
             return in.consumeSystemWindowInsets();
         });
-    }
-    private void pushInsets() {
-        if (web == null) return;
-        float d = getResources().getDisplayMetrics().density;
-        web.evaluateJavascript(guarded("pushInsets", "var r=document.documentElement;if(r){r.style.setProperty('--safe-t','" + insetTop / d + "px');"
-            + "r.style.setProperty('--safe-b','" + insetBot / d + "px')}"), null);
-        pushFold();
-    }
-    /** 折痕交给页面：html[data-fold=none|flat|half]、data-fold-dir=v（竖折痕，左右分）|h（横折痕，上下分），
-     *  --fold-x/--fold-w 或 --fold-y/--fold-h（第一条折痕，CSS 像素，相对 WebView 左上角），data-folds=条数；
-     *  三折叠展开有两条，全部在 window.__ccFold.list 里。再发一个 ccfold 事件。
-     *  窗口变了（合上 / 展开 / 分屏）厂商会重新回调；系统栏变了走 pushInsets 顺带再算一遍 */
-    private void pushFold() {
-        if (web == null || fold == null) return;
-        StringBuilder list = new StringBuilder();
-        int[] at = new int[2];
-        web.getLocationInWindow(at);
-        float d = getResources().getDisplayMetrics().density;
-        boolean half = false;
-        for (Fold.Feat f : fold.feats) {
-            android.graphics.Rect b = f.r;
-            if (list.length() > 0) list.append(',');
-            list.append("{dir:'").append(b.height() > b.width() ? "v" : "h").append("'")   // 折痕矩形的宽或高常为 0：竖着的就是左右分
-                .append(",x:").append((b.left - at[0]) / d).append(",y:").append((b.top - at[1]) / d)
-                .append(",w:").append(b.width() / d).append(",h:").append(b.height() / d)
-                .append(",type:").append(f.type).append(",state:").append(f.state).append('}');
-            half |= f.state == 2;
-        }
-        String js = "{fold:'" + (fold.feats.isEmpty() ? "none" : half ? "half" : "flat") + "',vendor:" + fold.vendor + ",list:[" + list + "]}";
-        web.evaluateJavascript(guarded("pushFold", "var f=" + js + ",r=document.documentElement,a=f.list[0];"
-            + "if(a){f.dir=a.dir;f.x=a.x;f.y=a.y;f.w=a.w;f.h=a.h}window.__ccFold=f;r.dataset.fold=f.fold;r.dataset.folds=f.list.length;"
-            + "if(a){r.dataset.foldDir=a.dir;for(var k of ['x','y','w','h'])r.style.setProperty('--fold-'+k,a[k]+'px')}else delete r.dataset.foldDir;"
-            + "window.dispatchEvent(new CustomEvent('ccfold',{detail:f}))"), null);
     }
 
     // ── 界面 ───────────────────────────────────────────────────────────
@@ -1676,8 +1267,6 @@ public class MainActivity extends Activity {
     private void buildSetupUi(boolean quick) {
         boolean dark = uiDark();
         int accent = BrowserPane.pal(this, dark, "accent");
-        // 换整棵视图树（装/更新/卸工具包）前先把浏览器窗格关掉：不然 pane 还指着旧树里的那个，再开网页一片空白（审查 #50 R1）
-        if (pane != null) closePane(true);
         root = new FrameLayout(this);
         root.setBackgroundColor(BrowserPane.pal(this, dark, "bg"));
         LinearLayout col = new LinearLayout(this);
@@ -1788,7 +1377,7 @@ public class MainActivity extends Activity {
     private void expandSetup() {
         if (splash == null || splash.getVisibility() != View.VISIBLE) return;
         splash.setVisibility(View.GONE);
-        setupCol.setVisibility(View.VISIBLE);
+        if (setupCol != null) setupCol.setVisibility(View.VISIBLE);
     }
 
     private void say(String m) {
@@ -1796,9 +1385,11 @@ public class MainActivity extends Activity {
         ui.post(() -> {
             if (splashStat != null) splashStat.setText(m);
             if (m.startsWith("✗")) expandSetup();
-            log.append(m + "\n");
-            if (log.getLineCount() > 400) log.setText(log.getText().subSequence(log.getText().length() / 2, log.getText().length()));
-            logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+            if (log != null) {
+                log.append(m + "\n");
+                if (log.getLineCount() > 400) log.setText(log.getText().subSequence(log.getText().length() / 2, log.getText().length()));
+            }
+            if (logScroll != null) logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
         });
     }
 
@@ -1825,586 +1416,108 @@ public class MainActivity extends Activity {
         final String line = txt;
         ui.post(() -> {
             expandSetup();
-            if (t <= 0) bar.setIndeterminate(true);
-            else { bar.setIndeterminate(false); bar.setProgress((int) (d * 100 / t)); }
-            stat.setText(line);
+            if (bar != null) {
+                if (t <= 0) bar.setIndeterminate(true);
+                else { bar.setIndeterminate(false); bar.setProgress((int) (d * 100 / t)); }
+            }
+            if (stat != null) stat.setText(line);
         });
     }
     private static String mb(long b) { return String.format(java.util.Locale.ROOT, b >= 100 << 20 ? "%.0f MB" : "%.1f MB", b / 1048576.0); }
 
-    private Mark handoffMark;
-    /** 网关页面落地后收起标识层：标识收缩淡出，底色同时淡掉 */
-    private void dropHandoff() {
-        final View ho = handoff;
-        if (ho == null) return;
-        handoff = null;
-        if (handoffMark != null) handoffMark.finish(null);
-        handoffMark = null;
-        ho.animate().alpha(0).setStartDelay(120).setDuration(260).withEndAction(() -> {
-            if (ho.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) ho.getParent()).removeView(ho);
-        }).start();
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private void showWeb() {
-        // 后台线程（首装、替换工具包）收尾时界面可能已经被划掉：别在死掉的界面上新建 WebView，
-        // 也别把新界面设好的 onBoot / onSquat 抢回来（DeepSeek 复核 b7 高-2）
+    private void showNative() {
+        // 后台线程（首装、替换工具包）收尾时界面可能已经被划掉：别在死掉的界面上重建壳层或抢占回调
         if (isDestroyed()) return;
-        // 下面 removeAllViews 会把窗格摘掉；字段不清的话窗格从此一片空白、关不掉（同上 中-3）
-        if (pane != null) closePane(true);
         askPerms();
-        // 网页调试默认关：开着时任何连上 adb 的电脑都能读页面（含网关令牌）。
-        // 要调试就在终端里 touch ~/.webdebug，重开应用。这个文件同 uid 的脚本也建得出来，所以光有它不算数：
-        // 第一次要在原生对话框里点头（再用锁屏验证存下来，见 Consent）；删掉文件就连同意一起撤掉（11-03 审查 L-16）
+        // 网页调试默认关（供工具/面板 WebView 使用）；~/.webdebug 需经原生同意对话框且仅当前有效
         boolean wantDbg = new File(env.home, ".webdebug").exists();
         if (!wantDbg) Consent.revoke(this, Consent.WEBDEBUG);
         WebView.setWebContentsDebuggingEnabled(wantDbg && Consent.on(this, Consent.WEBDEBUG));
         if (wantDbg && !Consent.on(this, Consent.WEBDEBUG)) ui.post(this::confirmWebDebug);
-        guardServiceWorkers();
-        web = new WebView(this) {
-            @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
-                // 窗格关掉 / 被藏起来（GONE）后主 WebView 会丢视图焦点。必须在 super 分发这一下之前补回来：
-                // 页面处理按下 / 抬起时焦点已经就位，输入框才会正常建连接、出光标。放到抬手 300ms 后再补
-                // （imeCheck 里的兜底），这一下点击已经处理完了，页面收不到输入，输入法手里还是补焦点前那条空连接。
-                if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
-                    webRefocused = false;
-                    // 窗格正开着并拿着焦点时别抢（它的地址栏 / 网页可能在输入）。
-                    // 窗口没有焦点的那一下补了也没用（requestFocus 不会把窗口焦点抢回来），留给 onWindowFocusChanged。
-                    boolean paneOwns = pane != null && pane.getVisibility() == View.VISIBLE && pane.hasFocus();
-                    if (!hasFocus() && !paneOwns && hasWindowFocus()) {
-                        if (!isFocusable()) setFocusable(true);
-                        if (!isFocusableInTouchMode()) setFocusableInTouchMode(true);
-                        webRefocused = requestFocus();
-                    }
-                } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
-                    hangCheck(); imeCheck(webRefocused);
-                    webRefocused = false;
-                } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) {
-                    webRefocused = false;
-                }
-                return super.dispatchTouchEvent(e);
-            }
-            @Override public android.view.inputmethod.InputConnection onCreateInputConnection(android.view.inputmethod.EditorInfo o) {
-                android.view.inputmethod.InputConnection ic = super.onCreateInputConnection(o);
-                imeNoConn = ic == null;
-                return ic;
-            }
-        };
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        // 界面全走本机网关（http），用不着 file://；预览里跑的是不可信网页，显式关掉（targetSdk 28 默认是开的）
-        s.setAllowFileAccess(false);
-        s.setAllowFileAccessFromFileURLs(false);
-        s.setAllowUniversalAccessFromFileURLs(false);
-        // content:// 也用不着（选文件走 onShowFileChooser，不经页面加载）；预览页别能导航到 content://ha.chi.mia.share/…（11-03 审查 L-12）
-        s.setAllowContentAccess(false);
-        web.setBackgroundColor(BrowserPane.pal(this, uiDark(), "bg"));
-        // 本机网关之外的地址一律交给系统浏览器：登录授权页、"去官网创建 Key" 之类。
-        // 在 WebView 里打开登录页会被 Google 等拒绝，而且 OAuth 回调要回到浏览器才能跳 localhost。
-        web.setWebViewClient(new WebViewClient() {
-            // 渲染进程被系统收掉 / 崩了（审查 #105 06-009）：不接的话默认把整个应用带走（网关服务、在跑的任务跟着遭殃）。
-            // 换一个新的 WebView 重新载入界面，和替换工具包后回到界面走同一条路
-            @Override public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) {
-                android.util.Log.w("hachimia", "界面渲染进程没了 crash=" + d.didCrash());
-                if (v.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) v.getParent()).removeView(v);
-                v.destroy();
-                if (v != web) return true;
-                web = null;
-                // 选文件 / 拍照的回调属于死掉的那个 WebView：清掉，结果回来时走「界面重建过」那条路（放进 uploads 递给新页面，11-04 报告 A4）
-                if (fileCb != null) { try { fileCb.onReceiveValue(null); } catch (Exception ignored) {} fileCb = null; }
-                if (!isDestroyed()) ui.post(() -> { if (web == null && !isDestroyed()) showWeb(); });
-                return true;
-            }
-            // 只管整页跳转：查看器里 HTML 预览的 iframe 在里面点链接，留在预览里，别当外链甩出去
-            @Override public boolean shouldOverrideUrlLoading(WebView v, android.webkit.WebResourceRequest req) {
-                if (!req.isForMainFrame()) return false;
-                return shouldOverrideUrlLoading(v, req.getUrl().toString());
-            }
-            @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                // 网关起不来时的等待页 / 拦截页上的自救链接（页面不许跑脚本，只能靠跳转）。重置 / 诊断弹原生对话框确认；重试清限流再连
-                if (RESCUE_RETRY.equals(url)) { java.util.Arrays.fill(recoverAt, 0); recovering = false; recoverGateway(true); return true; }
-                if (RESCUE_RESET.equals(url)) { askFactoryReset(); return true; }
-                if (RESCUE_LOGS.equals(url)) { stuck.performClick(); return true; }
-                if (isOwnGateway(url)) return false;
-                // 预览没开「联网」时，网页自己整页跳到外站（top.location、target=_blank）会落到这里，
-                // 交给外部浏览器就等于把地址里夹带的内容送了出去。拦截那层管不到整页跳转，这里先问一句（10-31 复核补）
-                if (pvOffline && !localHost(Uri.parse(url).getHost())) { confirmExternal(url); return true; }
-                openExternal(url);
-                return true;
-            }
-            // 界面专用地址上别的端口一律不许请求（GHSA-hwmm 第 1 项）：会话 Cookie 种在界面地址（Env.HOST，默认 127.0.0.2）上，Cookie 不分端口，
-            // 回复里一张 <img src="http://界面地址:端口/…">、预览里的一个请求，都会把它送给在那个端口监听的应用。
-            // 这里在原生层拦，不靠 CSP —— iframe 里的文档不归界面的 CSP 管
-            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, android.webkit.WebResourceRequest req) {
-                Uri u = req.getUrl();
-                if (isUiHost(u.getHost()) && !isOwnGateway(u.toString())) return blocked();
-                // HTML 预览没开「联网」时：整个界面 WebView 不许出本机（审查 v0513b 中-5）。CSP 管得住 fetch / 图片 / 脚本，
-                // 管不住预览页把自己跳到外站（地址里带着读到的文件）；iframe 的整页跳转也走这里，在这一层一起拦
-                if (pvOffline && !localHost(u.getHost())) return blocked();
-                // 界面自己的 /api/*：先当场核一次对面还是不是本应用这次拉起的网关（0.6.10 审计 199-1-04）。
-                // 页面开着的时候网关被杀、端口被同机应用占住的空档里，冒牌的一能让事件总线 onopen（页面以为连上了），
-                // 二能收走 /api/chat 里用户输入的内容。核不过就回 502，页面按断线处理；核的时候不吃 Env 的 3 秒缓存。
-                // 静态资源已由下面的 fetchStatic 按 X-CC-Mac 核过，这里把 /api 也纳入同一道证明。
-                if (isOwnGateway(u.toString()) && u.getPath() != null && u.getPath().startsWith("/api/")
-                    && !Env.proveGateway(true)) return unavailable();
-                // 界面 WebView 用不着 Service Worker；预览页要是注册一个，它发的请求不归页面的 CSP 管（10-31 复核）。注册时取脚本这一步就拦掉
-                java.util.Map<String, String> rh = req.getRequestHeaders();
-                if (rh != null) for (java.util.Map.Entry<String, String> h : rh.entrySet())
-                    if ("service-worker".equalsIgnoreCase(h.getKey()) && "script".equalsIgnoreCase(h.getValue())) return blocked();
-                // 界面自己的页面与静态资源（/api 之外的 GET）由原生代取、核过网关的 HMAC 才交出（审查 10-29 第六份 中3）。
-                // /api 照常走 WebView：它要带 Cookie、要流式（事件总线），而且回来的是数据、界面一律转义着用
-                if (isOwnGateway(u.toString()) && "GET".equalsIgnoreCase(req.getMethod())) {
-                    String p = u.getEncodedPath();
-                    if (p == null || p.isEmpty()) p = "/";
-                    if (!p.startsWith("/api/")) {
-                        android.webkit.WebResourceResponse r = Env.fetchStatic(p + (u.getEncodedQuery() != null ? "?" + u.getEncodedQuery() : ""));
-                        if (r != null && (!req.isForMainFrame() || r.getStatusCode() == 200)) {
-                            if (req.isForMainFrame()) waitingShown = false;   // 真页面到了：等待页的状态可以清掉
-                            return r;
-                        }
-                        // 页面本身取不到（多半是通知栏点了「停止」、网关没了）：以前回空 502，WebView 停在 ERR_HTTP_RESPONSE_CODE_FAILURE 再没人管。
-                        // 换成一页「等待网关」，同时把服务拉起来，网关答话了重新载入（11-05 报告）。
-                        // 置上 waitingShown：recover 的自动重载次数烧完后，onBoot 还能把界面接回来（审查 P2-2）
-                        if (req.isForMainFrame()) { waitingShown = true; ui.post(() -> recoverGateway(true)); return waitingPage(); }
-                        return unavailable();
-                    }
-                }
-                return null;
-            }
-            @Override public void onPageFinished(WebView v, String url) {
-                if (bounceStage != 0) {   // 冻结脱困中：跳出去那一下落地了就马上跳回来；回到网关页面才算完
-                    if (!isOwnGateway(url)) { if (bounceStage == 1) bounceBack(); return; }
-                    bounceStage = 0; web.setVisibility(View.VISIBLE);
-                }
-                // 网关页面落地就清历史：脱困跳转、看门狗重载留下的条目都没有回去的意义
-                if (isOwnGateway(url)) v.clearHistory();
-                if (isOwnGateway(url)) pvOffline = false;   // 界面重新载入了：查看器没开着，别把「不联网」留下来
-                pushInsets();
-                if (handoff != null && isOwnGateway(url)) ui.postDelayed(MainActivity.this::dropHandoff, 180);
-                if (pendingSid != null && isOwnGateway(url)) { String sid = pendingSid; pendingSid = null; openSession(sid); }
-            }
-        });
-        web.addJavascriptInterface(new Object() {
-            // 有副作用的方法第一个参数是口令 k（见 Env.BRIDGE_KEY）；界面在 theme.js 里包一层自动带上，调用处照旧写
-            @android.webkit.JavascriptInterface public boolean keyed() { return true; }
-            /** 页面上输入框被点了一下、或用户手势里它刚拿到焦点：确认主 WebView 有视图焦点，
-             *  再重建输入连接、请键盘出来。视图焦点丢了、或输入法手里还是那条空连接时，
-             *  只靠 JS focus() 只有边框变色，既没光标也没键盘。 */
-            @android.webkit.JavascriptInterface public void inputFocus(String k) { if (!Env.bridgeOk(k)) return;
-                ui.post(() -> {
-                    final android.webkit.WebView w = web;
-                    // 留一行现场：再出问题时看这一行就知道当时是哪种状态（视图焦点 / 窗口焦点 / 连接是否报过空）
-                    if (w != null) android.util.Log.i("hachimia", "inputFocus view=" + (w.hasFocus() ? 1 : 0)
-                        + " win=" + (w.hasWindowFocus() ? 1 : 0) + " conn=" + (imeNoConn ? 0 : 1)
-                        + " ready=" + (mainInputReady(w) ? 1 : 0));
-                    if (!mainInputReady(w)) return;
-                    w.evaluateJavascript("(function(){var a=document.activeElement;return !!a&&(a.isContentEditable||((a.tagName==='TEXTAREA'||a.tagName==='INPUT')&&!a.disabled&&!a.readOnly))})()", v -> {
-                        if (!"true".equals(v) || !mainInputReady(w)) return;
-                        if (!w.hasFocus()) {
-                            w.setFocusable(true);
-                            w.setFocusableInTouchMode(true);
-                            w.requestFocus();
-                        }
-                        if (!w.hasFocus()) return;
-                        final android.view.inputmethod.InputMethodManager m = getSystemService(android.view.inputmethod.InputMethodManager.class);
-                        if (m == null) return;
-                        m.restartInput(w);
-                        // 键盘等下一帧再请：这一刻输入连接可能刚被重建，showSoftInput 太早会落空
-                        w.postOnAnimation(() -> {
-                            if (!mainInputReady(w) || !w.hasFocus()) return;
-                            m.showSoftInput(w, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-                        });
-                    });
-                });
-            }
-            @android.webkit.JavascriptInterface public void openUrl(String k, String url) { if (!Env.bridgeOk(k)) return;
-                if (url != null && (url.startsWith("https://") || url.startsWith("http://"))) ui.post(() -> openExternal(url));
-            }
-            // ── 嵌入式浏览器窗格（宽屏）：页面决定开不开、摆在哪；关掉（✕）回调 __ccBrowserClosed ──
-            @android.webkit.JavascriptInterface public boolean hasPane() { return true; }
-            /** 查看器开着不联网的 HTML 预览（true）/ 关了或允许联网（false），见 shouldInterceptRequest */
-            @android.webkit.JavascriptInterface public void previewNet(String k, boolean offline) { if (!Env.bridgeOk(k)) return; pvOffline = offline; }
-            @android.webkit.JavascriptInterface public void paneOpen(String k, String url) { if (!Env.bridgeOk(k)) return;
-                if (url != null && !url.isEmpty() && !url.startsWith("https://") && !url.startsWith("http://")) return;
-                if (isGatewayUrl(url)) return;
-                ui.post(() -> openPane(url));
-            }
-            /** 页面坐标（CSS px，相对对话 WebView 左上角）；w <= 0 = 先藏起来（被别的窗格 / 浮层盖住时） */
-            @android.webkit.JavascriptInterface public void paneBounds(String k, float x, float y, float w, float h) { if (!Env.bridgeOk(k)) return;
-                ui.post(() -> placePane(x, y, w, h));
-            }
-            @android.webkit.JavascriptInterface public boolean paneCanBack() { return paneCanBack; }
-            @android.webkit.JavascriptInterface public void paneGoBack(String k) { if (!Env.bridgeOk(k)) return; ui.post(() -> { if (pane != null) pane.back(); }); }
-            @android.webkit.JavascriptInterface public void paneClose(String k) { if (!Env.bridgeOk(k)) return; ui.post(() -> closePane(false)); }
-            /** 应用内浏览器（回复里的网页链接、本机开发服务）；url 为空 = 回到上次那页 */
-            @android.webkit.JavascriptInterface public void openBrowser(String k, String url) { if (!Env.bridgeOk(k)) return;
-                if (isGatewayUrl(url)) return;
-                if (url == null || url.isEmpty() || url.startsWith("https://") || url.startsWith("http://"))
-                    ui.post(() -> BrowserActivity.open(MainActivity.this, url));
-            }
-            /** 「截屏给 Claude」：用户点了才发一次性截屏码，网关拿它去 priv 截屏（见 Priv.armShot） */
-            @android.webkit.JavascriptInterface public String privShot(String k, int delaySec) { if (!Env.bridgeOk(k)) return ""; return Priv.armShot(delaySec); }
-            /** 回复底下的「转发」：把正文交给系统分享面板 */
-            @android.webkit.JavascriptInterface public void shareText(String k, String text) { if (!Env.bridgeOk(k)) return;
-                if (text != null && !text.isEmpty()) ui.post(() -> shareTextNow(text));
-            }
-            /** 复制到剪贴板：WebView 里 navigator.clipboard.writeText 常被拒（NotAllowedError，页面没焦点或权限策略），走系统剪贴板稳 */
-            @android.webkit.JavascriptInterface public boolean copyText(String k, String text) { if (!Env.bridgeOk(k)) return false;
-                if (text == null) return false;
-                try {
-                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("hachimia", text));
-                    return true;
-                } catch (Exception e) { return false; }
-            }
-            /** 冻结脱困：WebView 偶发把这个文档的触摸滚动整个吞掉，同站重载不好，跨站跳一次再回来才好。见 bounce() */
-            /** 更新卡片的「从本地文件安装」：弹系统文件选择器，选好后由 applyLocalDevkitUi 接手 */
-            @android.webkit.JavascriptInterface public void pickDevkit(String k) { if (!Env.bridgeOk(k)) return;
-                ui.post(() -> { pickWait = null; try { startActivityForResult(devkitPickIntent(), REQ_DEVKIT); } catch (Exception ignored) {} });
-            }
-            /** 设置页「卸载」：devkit / claude。确认框在页面里弹过了 */
-            @android.webkit.JavascriptInterface public void uninstall(String k, String item) { if (!Env.bridgeOk(k)) return;
-                if ("devkit".equals(item) || "claude".equals(item) || "agy".equals(item)) uninstallUi(item);
-            }
-            /** 界面连不上网关（事件流一直断着）：服务被停掉了就拉起来 */
-            @android.webkit.JavascriptInterface public void ensureGateway(String k) { if (!Env.bridgeOk(k)) return; ui.post(() -> recoverGateway(false)); }
-            @android.webkit.JavascriptInterface public void unfreeze(String k) { if (!Env.bridgeOk(k)) return; ui.post(() -> bounce()); }
-            /** 更新说明（见 WhatsNew）：页面启动时来取（只读、不记账，所以可以不带口令；预览页调了也压不掉更新说明，0.6.10 审计 200-1-08），
-             *  显示出来后调带口令的 whatsNewSeen 记账 */
-            @android.webkit.JavascriptInterface public String whatsNew(String lang) { return WhatsNew.pending(MainActivity.this, lang); }
-            /** 附件栏里的文件不要了（drop）或已经发出去了（!drop）：分享拷进来的那份按清单删掉 / 划掉（199-1-05） */
-            @android.webkit.JavascriptInterface public void shareDone(String k, String path, boolean drop) { if (!Env.bridgeOk(k)) return; MainActivity.this.shareDone(path, drop); }
-            @android.webkit.JavascriptInterface public void whatsNewSeen(String k) { if (!Env.bridgeOk(k)) return; WhatsNew.seen(MainActivity.this); }
-            @android.webkit.JavascriptInterface public boolean nightMode() { return systemNight(); }
-            @android.webkit.JavascriptInterface public String wallColor() { return MainActivity.this.wallColor(); }
-            /** 拾色外观算好的外壳配色：浅色、深色各 8 个 #rrggbb，顺序同 BrowserPane.pal 的键 */
-            @android.webkit.JavascriptInterface public void skinPal(String k, String light, String dark) { if (!Env.bridgeOk(k)) return;
-                String re = "#[0-9a-f]{6}(,#[0-9a-f]{6}){7}";
-                if (light == null || dark == null || !light.matches(re) || !dark.matches(re)) return;
-                getSharedPreferences("ui", MODE_PRIVATE).edit().putString("pal_light", light).putString("pal_dark", dark).apply();
-            }
-            /** 构成浅色调过纸色（theme.js gcPaint）：8 种颜色同 skinPal 的顺序；空串 = 回到原色 */
-            @android.webkit.JavascriptInterface public void gcPal(String k, String light) { if (!Env.bridgeOk(k)) return;
-                if (light == null || !(light.isEmpty() || light.matches("#[0-9a-f]{6}(,#[0-9a-f]{6}){7}"))) return;
-                getSharedPreferences("ui", MODE_PRIVATE).edit().putString("gc_pal_light", light).apply();
-            }
-            @android.webkit.JavascriptInterface public void setBars(String k, boolean dark) { if (!Env.bridgeOk(k)) return; ui.post(() -> applyBars(dark)); }
-            /** 界面里的风格（native / qiusuo / zhuyue / goucheng / shise）：状态栏、安装页、对话框、内置浏览器的颜色按它取。theme.js 在 setBars 之前调 */
-            @android.webkit.JavascriptInterface public void skinPref(String k, String s) { if (!Env.bridgeOk(k)) return;
-                if ("native".equals(s) || "qiusuo".equals(s) || "zhuyue".equals(s) || "goucheng".equals(s) || "shise".equals(s))
-                    getSharedPreferences("ui", MODE_PRIVATE).edit().putString("skin", s).commit();
-            }
-            /** 界面里自定的强调色（theme.js 按外观底色调过深浅的两份）：外壳的加载动画、安装页、对话框跟着换；空串 = 用外观原色 */
-            @android.webkit.JavascriptInterface public void accentPref(String k, String light, String dark) { if (!Env.bridgeOk(k)) return;
-                String re = "#[0-9a-f]{6}";
-                if (light == null || dark == null || !(light.isEmpty() && dark.isEmpty() || light.matches(re) && dark.matches(re))) return;
-                getSharedPreferences("ui", MODE_PRIVATE).edit().putString("accent_light", light).putString("accent_dark", dark).apply();
-            }
-            /** 界面里的外观设置（auto / light / dark），下次启动时安装页照着上色 */
-            /** 界面最终用的语言（i18n.js 解析过的 code，不是 auto）：外壳的通知、安装页、更新文案跟着换 */
-            @android.webkit.JavascriptInterface public void langPref(String k, String code) { if (!Env.bridgeOk(k)) return; Tr.set(code); }
-            @android.webkit.JavascriptInterface public void themePref(String k, String p) { if (!Env.bridgeOk(k)) return;
-                if ("auto".equals(p) || "light".equals(p) || "dark".equals(p))
-                    getSharedPreferences("ui", MODE_PRIVATE).edit().putString("theme", p).commit();
-                ui.post(MainActivity.this::syncSplash);
-                // 之后新开的系统控件（下拉框的选项窗、对话框）也跟着换深浅，不用重开应用
-                ui.post(() -> setTheme(uiDark() ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar));
-            }
-            /** 「保存到」：弹系统文件面板（ACTION_CREATE_DOCUMENT），用户挑好位置后把文件复制过去。
-             *  不需要存储权限，也不会落进用户打不开的私有目录。结果回调页面的 __ccSaved(ok, 说明) */
-            @android.webkit.JavascriptInterface public void saveAs(String k, String path, String name, String mime) { if (!Env.bridgeOk(k)) return;
-                ui.post(() -> startSaveAs(path, name, mime));
-            }
-        }, "CCApp");
-        // 兜底：没走 saveAs 的下载链接（<a download> 指向本机网关的 /api/file）也改成「保存到」
-        web.setDownloadListener((url, ua, cd, mime, len) -> {
-            Uri u = Uri.parse(url);
-            String p = u.getQueryParameter("path");
-            if (p == null || !p.startsWith("/") || !(isOwnGateway(url) && "/api/file".equals(Uri.parse(url).getPath()))) return;
-            // 这条兜底任何 frame 都能触发（包括预览里的不可信网页），又不经网关：先拿令牌让网关按 /api/file 的规矩核一遍路径，
-            // 放行了才复制。不然预览页放个下载链接就能把 .ssh、令牌之类弹到「保存到」面板（审查 低7）
-            new Thread(() -> {
-                boolean ok = false;
-                try {
-                    java.net.HttpURLConnection c = Env.gateway("/api/file?path=" + Uri.encode(p));
-                    try {
-                        c.setConnectTimeout(3000); c.setReadTimeout(3000);
-                        ok = c.getResponseCode() == 200;
-                    } finally { c.disconnect(); }
-                } catch (Exception ignored) {}
-                final boolean pass = ok;
-                ui.post(() -> { if (pass) startSaveAs(p, new File(p).getName(), mime); else savedJs(false, "forbidden"); });
-            }, "save-check").start();
-        });
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                if (fileCb != null) fileCb.onReceiveValue(null);
-                fileCb = cb;
-                // ＋ 面板「拍照」：<input capture> 直接开系统相机，不弹文件选择器
-                if (p.isCaptureEnabled() && java.util.Arrays.asList(p.getAcceptTypes()).contains("image/*")) {
-                    try {
-                        File f = Camera.newFile(MainActivity.this);
-                        getSharedPreferences("ui", MODE_PRIVATE).edit().putString("camPending", f.getPath()).apply();
-                        startActivityForResult(Camera.intent(MainActivity.this, f), REQ_CAMERA);
-                        return true;
-                    } catch (Exception e) {
-                        fileCb = null;
-                        android.widget.Toast.makeText(MainActivity.this, Tr.f("打不开相机：{0}", e.getMessage()), android.widget.Toast.LENGTH_LONG).show();
-                        return false;
-                    }
-                }
-                long pid = PICK_SEQ.incrementAndGet();
-                pickId = pid;
-                try { startActivityForResult(chooserIntent(p), 7); } catch (Exception e) { fileCb = null; return false; }
-                // 先把这次选择器的批次号交给网页：之后后台拷完的大文件按它归位，不会记到之后打开的选择器上（BUG-A06）
-                toPage("ccapp-attach-pick-start", String.valueOf(pid));
-                return true;
-            }
-            // 页面里的 alert / confirm / prompt：系统默认的对话框标题是「网址为 http://127.0.0.1 的网页显示」，
-            // 换成不带标题、跟着界面外观的对话框；按钮文字用系统自带的（随系统语言）
-            @Override public boolean onJsAlert(WebView v, String url, String msg, android.webkit.JsResult r) {
-                jsDialog(fromPage(url, msg), false, null, r, null); return true;
-            }
-            @Override public boolean onJsConfirm(WebView v, String url, String msg, android.webkit.JsResult r) {
-                jsDialog(fromPage(url, msg), true, null, r, null); return true;
-            }
-            @Override public boolean onJsPrompt(WebView v, String url, String msg, String def, android.webkit.JsPromptResult r) {
-                jsDialog(fromPage(url, msg), true, def == null ? "" : def, r, r); return true;
-            }
-        });
-        // 网关换了一个（重启、崩溃重拉）：它只认按新启动号派生的 Cookie，这里当场同步入内存 CookieStore（SQLite 刷盘延后异步），
-        // 避免放行首个 /api/* 时还带着旧 Cookie 吃 401，也不卡 UI 首帧（审查 S1）
+        ha.chi.mia.ui.web.ToolPanel.initializeDevProcess();
+        teardownNativeShell();
+        p0Shell = new ha.chi.mia.ui.shell.NativeWorkspaceShell(this);
+        if (savedShellState != null) {
+            p0Shell.onRestoreInstanceState(savedShellState);
+            savedShellState = null;
+        }
+        setContentView(p0Shell);
+        applyBars(uiDark());
+        getWindow().setBackgroundDrawable(null);
+        root = null; splash = null; splashMark = null; splashStat = null;
+        bridgeShare = new MainBridgeShareHelper(this, p0Shell, ui, this::fromUs, this::guard);
         Env.onBoot = myOnBoot = (v) -> {
-            writeGatewayCookie(cookieUi, v);
+            NativeHostBridge.notifyGatewayReady();
             ui.post(() -> {
-                if (uiLoading) { bootSeenWhileLoading = true; return; }
-                if (squatShown || waitingShown) { squatShown = false; waitingShown = false; loadUi(); }
+                dismissGatewayBlocked();
+                if (p0Shell != null) p0Shell.onHostResume();
             });
         };
-        // 守护线程核过 /proc、确认端口被别的应用占着：正开着的界面（或等待页）换成说明页；网关起来后（onBoot）再接回界面
-        GatewayService.onSquat = mySquat = () -> ui.post(() -> { if (web != null && !squatShown && (waitingShown || isOwnGateway(web.getUrl()))) showSquatted(); });
-        loadUi();
-        // 平时启动沿用正在扫的那个标识（不重播进场）；从安装页过来就新起一个居中的
-        boolean dark = uiDark();
-        View keep = splash != null && splash.getVisibility() == View.VISIBLE ? splash : null;
-        Mark hm = keep != null ? splashMark : null;
-        root.removeAllViews();
-        root.addView(web);
-        FrameLayout ho = new FrameLayout(this);
-        ho.setBackgroundColor(BrowserPane.pal(this, dark, "bg"));
-        ho.setClickable(true);              // 收起前别让点击漏到底下还没画好的页面
-        if (keep != null) {
-            if (splashStat != null) splashStat.setText("");
-            ho.addView(keep, new FrameLayout.LayoutParams(-1, -1));
-        } else {
-            hm = new Mark(this, BrowserPane.pal(this, dark, "fg"), Mark.dotColor(this, dark));
-            ho.addView(hm, new FrameLayout.LayoutParams(dp(88), dp(88), android.view.Gravity.CENTER));
+        GatewayService.onSquat = mySquat = () -> ui.post(this::showGatewayBlockedDialog);
+        if (GatewayService.gwBlocked != null) ui.post(this::showGatewayBlockedDialog);
+        Thread proveT = new Thread(() -> NativeHostBridge.proveGateway(true), "native-prove");
+        proveT.setDaemon(true);
+        proveT.start();
+        maybeShowWhatsNew();
+    }
+
+    private void showGatewayBlockedDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        if (gatewayBlockedDlg != null && gatewayBlockedDlg.isShowing()) return;
+        String why = GatewayService.gwBlocked;
+        String msg = why != null ? why : Tr.f("端口 {0} 被别的应用占着，网关起不来。重启手机，或卸载最近装的可疑应用", Env.port());
+        android.app.AlertDialog d = new android.app.AlertDialog.Builder(this)
+            .setMessage(msg)
+            .setPositiveButton(Tr.t("导出诊断包"), (x, w) -> new Thread(() -> {
+                try { Share.send(this, Share.bundleLogs(this), "application/zip"); }
+                catch (Exception e) { toast(Tr.t("✗ 诊断包没打成：") + e.getMessage()); }
+            }, "gw-blocked-logs").start())
+            .setNeutralButton(Tr.t("恢复初始设置"), (x, w) -> askFactoryReset())
+            .setNegativeButton(Tr.t("关闭"), null)
+            .create();
+        d.setOnDismissListener(x -> { if (gatewayBlockedDlg == d) gatewayBlockedDlg = null; });
+        gatewayBlockedDlg = d;
+        d.show();
+    }
+
+    private void dismissGatewayBlocked() {
+        android.app.AlertDialog d = gatewayBlockedDlg;
+        gatewayBlockedDlg = null;
+        if (d != null && d.isShowing()) {
+            try { d.dismiss(); }
+            catch (Exception ignored) { /* 窗口可能已随宿主销毁 */ }
         }
-        handoffMark = hm;
-        handoff = ho;
-        root.addView(ho, new FrameLayout.LayoutParams(-1, -1));
-        splash = null; splashMark = null; splashStat = null;
-        ui.postDelayed(this::dropHandoff, 6000);   // 页面迟迟不落地也别一直挡着
-        root.requestApplyInsets();            // 顶部留白交给页面（--safe-t）
-        // 首次启动：安装界面的原生控件刚被整个拿掉，紧接着还可能弹「开启通知」对话框。WebView 没拿到焦点时，
-        // 点输入框键盘起不来 / 字打不进去，只有脱困（整页重载）才好。这里主动要焦点，窗口回到前台时再补一次（onWindowFocusChanged）
-        web.setFocusable(true);
-        web.setFocusableInTouchMode(true);
-        web.requestFocus();
     }
 
-    // ── 冻结脱困 ─────────────────────────────────────────────────────
-    //  2026-10-16 实测：触摸滚动冻住后 location.reload() 和切后台都不好，跳到 localhost:9 再跳回来就好 ——
-    //  卡住的是 WebView 给这个文档的手势状态，换站点才会重建。localhost:9 是浏览器直接拒绝的端口，不发任何网络请求。
-    //  loadUrl 不经过 shouldOverrideUrlLoading，不会被当外链拦掉。跳的那一下先把 WebView 藏起来，免得闪错误页。
-    // ── 输入法拿着空连接 ──
-    //  「首启打不了中文」的真因（2026-10-21 输入法事件流实测）：页面一加载完，新会话就用 JS 把焦点放进输入框，
-    //  这时没有键盘、也没人点，WebView 不会为它新建输入连接，输入法手里还是页面刚出来时那条空连接（没有可编辑处时给的）。
-    //  之后手指点输入框，焦点没变，WebView 只叫键盘出来、不重建连接，于是讯飞照常出候选，选的字却交给了空连接，一个也进不去。
-    //  英文能进，多半是输入法在没有连接时退回去发按键事件（还没单独验证）。分屏 / 切屏让窗口失焦再得焦，连接重建，所以又好了。
-    //  这里在手指抬起后看一眼：页面焦点在可编辑处、手里的连接却还是空的，就让输入法重新连一次。
-    private boolean imeNoConn = false;
-    /** 这一下按下时主 WebView 没有视图焦点、已在 super 分发前补回：抬手后不能只等 imeNoConn */
-    private boolean webRefocused = false;
-    private void imeCheck(boolean refocused) {
-        ui.postDelayed(() -> {
-            if (web == null) return;
-            // 手指刚点在主界面上，焦点就该在它这里：窗格关掉 / 被藏起来（GONE）后主 WebView 会丢视图焦点，
-            // 没有焦点就不会为输入框新建输入连接，点它既没有光标也没有键盘
-            boolean late = false;
-            if (!web.hasFocus() && web.hasWindowFocus()) late = web.requestFocus();
-            // 这一下是「补回来的焦点」：输入法可能还拿着补焦点前那条空连接，即使 onCreateInputConnection
-            // 最近一次返回的不是 null（imeNoConn=false）也要让它重连。只认 imeNoConn 会漏掉这种情况。
-            final boolean force = refocused || late;
-            if (!force && !imeNoConn) return;
-            web.evaluateJavascript("(function(){var a=document.activeElement;return !!a&&(a.isContentEditable||/^(TEXTAREA|INPUT)$/.test(a.tagName))})()", v -> {
-                // 这 300ms 里窗格又开了 / 弹出系统文件选择器 / 切到后台：焦点已经不在主 WebView 上，
-                // 别去动输入法（窗格地址栏、窗格网页的输入不能被抢）
-                if (!"true".equals(v) || web == null || !web.hasFocus() || !web.hasWindowFocus()) return;
-                if (!force && !imeNoConn) return;
-                android.view.inputmethod.InputMethodManager m = getSystemService(android.view.inputmethod.InputMethodManager.class);
-                if (m != null) m.restartInput(web);
-            });
-        }, 300);
-    }
-
-    // ── 页面卡死兜底 ──
-    //  滑动在 WebView 的合成线程上做，点按要页面的 JS 主线程处理。主线程卡住（死循环、或者等一个没显示出来的对话框）时，
-    //  内容照样能滑、什么都点不动，页面里的雪花按钮也救不了。这里在原生层看：手指抬起时问页面一句，
-    //  6 秒没回答（又没有正开着的对话框）就弹原生对话框问要不要重新载入。重新载入走 bounce()，回话在网关那边照常跑。
-    private int jsDialogs = 0;
-    private boolean hangPending = false, hangAsked = false;
-    private void hangCheck() {
-        if (hangPending || hangAsked || web == null || bounceStage != 0 || jsDialogs > 0) return;
-        hangPending = true;
-        final boolean[] alive = { false };
-        web.evaluateJavascript("1", v -> alive[0] = true);
-        ui.postDelayed(() -> {
-            hangPending = false;
-            if (alive[0] || web == null || bounceStage != 0 || jsDialogs > 0 || isFinishing()) return;
-            hangAsked = true;
-            boolean dark = uiDark();
-            try {
-                android.app.AlertDialog d = new android.app.AlertDialog.Builder(this,
-                        dark ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert)
-                    .setMessage(Tr.t("页面没有响应，点什么都没反应？重新载入一下就好，正在进行的回复不受影响。"))
-                    .setPositiveButton(Tr.t("重新载入"), (x, w) -> bounce())
-                    .setNegativeButton(Tr.t("再等等"), null)
-                    .setOnDismissListener(x -> hangAsked = false)
-                    .show();
-                int accent = BrowserPane.pal(this, dark, "accent");
-                d.getWindow().setBackgroundDrawable(roundBg(BrowserPane.pal(this, dark, "card")));
-                for (int k : new int[] { android.app.AlertDialog.BUTTON_POSITIVE, android.app.AlertDialog.BUTTON_NEGATIVE }) {
-                    android.widget.Button bt = d.getButton(k);
-                    if (bt != null) bt.setTextColor(accent);
-                }
-            } catch (Exception e) { hangAsked = false; }
-        }, 6000);
-    }
-
-    /** 网关服务没在跑就拉起来；reload：等网关答话后重新载入界面（界面停在「等待网关」页时） */
-    private volatile boolean recovering;
-    private final long[] recoverAt = new long[3];   // 最近三次自动重新载入的时刻
-    private void recoverGateway(boolean reload) {
-        if (AppConfig.BRIDGE_ONLY || !booted || isFinishing()) return;
-        if (!GatewayService.serviceUp()) { android.util.Log.i("hachimia", "界面要用网关，服务不在：拉起来"); GatewayService.start(this); }
-        if (!reload || recovering) return;
-        // 网关答话、页面却还是取不到（资源缺了、对不上 HMAC）：别一秒一次地重载下去，一分钟最多三次，之后停在等待页
-        long now = monoMs();
-        if (recoverAt[0] > 0 && now - recoverAt[0] < 60000) { android.util.Log.w("hachimia", "界面页面一直取不到，不再自动重新载入"); return; }
-        System.arraycopy(recoverAt, 1, recoverAt, 0, 2); recoverAt[2] = now;
-        recovering = true;
-        new Thread(() -> {
-            try { waitGateway(false); } catch (InterruptedException ignored) {}
-            ui.post(() -> { recovering = false; if (web != null && bounceStage == 0 && !isFinishing()) loadUi(); });
-        }, "recover").start();
-    }
-    private String waitingHtml() {
-        boolean night = systemNight();
-        String link = night ? "#8fb4ff" : "#2a5db0";
-        return "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><body style=\"margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font:15px sans-serif;"
-            + (night ? "background:#1b1b1b;color:#bbb" : "background:#fafafa;color:#555") + "\"><div style=\"text-align:center\">" + android.text.TextUtils.htmlEncode(Tr.t("等待网关…"))
-            + "<p style=\"font-size:14px;margin-top:20px\"><a style=\"color:" + link + "\" href=\"" + RESCUE_RETRY + "\">" + android.text.TextUtils.htmlEncode(Tr.t("重新载入")) + "</a></p>"
-            + rescueLinks(link) + "</div></body>";
-    }
-    private android.webkit.WebResourceResponse waitingPage() {
-        java.util.Map<String, String> h = new java.util.HashMap<>();
-        h.put("Cache-Control", "no-store");
-        h.put("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");   // 页面只有一行字：不许脚本、不许任何子请求
-        h.put("X-Content-Type-Options", "nosniff");
-        return new android.webkit.WebResourceResponse("text/html", "utf-8", 200, "OK", h, new java.io.ByteArrayInputStream(waitingHtml().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-    }
-    private int bounceStage = 0;   // 0 没在脱困 · 1 正跳出去 · 2 正跳回来
-    private void bounce() {
-        if (web == null || bounceStage != 0) return;
-        bounceStage = 1;
-        web.setVisibility(View.INVISIBLE);
-        web.loadUrl("http://localhost:9/");     // 必须跨站：界面自己在 Env.HOST，同站跳一次不管用；localhost 和两种回环写法都不同站，端口 9 没人听立即拒接。
-                                                // 不用 127.0.0.3：回退设备上（Env.checkHost）它同样连不通，脱困会被连接超时拖慢
-        ui.postDelayed(() -> { if (bounceStage == 1) bounceBack(); }, 1500);   // 落地回调没来
-        ui.postDelayed(() -> { if (bounceStage != 0) { bounceStage = 0; if (web != null) web.setVisibility(View.VISIBLE); } }, 10000);   // 这 10 秒里渲染进程可能没了、web 已换成 null（11-04 报告 A4）
-    }
-    private void bounceBack() {
-        bounceStage = 2;
-        loadUi();
-    }
-
-    /** 把新启动号对应的会话 Cookie 同步写进 Chromium 内存 CookieStore（SQLite 刷盘延后异步）。
-     *  CookieManager.setCookie 带非空 callback 时 Chromium 会在调用线程创建 Handler，
-     *  无 Looper 的后台线程（ui-prove / WebView IO 线程）直接调用必抛 IllegalStateException；
-     *  即便调用线程恰好有 Looper，同线程立刻 latch.await 也会堵死回调派发。
-     *  因此非主线程统一投递到主线程 Looper 调用 setCookie(..., callback) 并等待内存写入完成。 */
-    private static void writeGatewayCookie(Handler main, String v) {
-        final String h = Env.host();
-        final int p = Env.port();
-        final String mainUrl = "http://" + h + ":" + p;
-        final String oldUrl = "http://" + ("127.0.0.1".equals(h) ? "127.0.0.2" : "127.0.0.1") + ":" + p;
-        final String mainCookie = "cc_t_" + p + "=" + v + "; Path=/; HttpOnly; SameSite=Strict";
-        final String oldCookie = "cc_t_" + p + "=; Path=/; Max-Age=0";
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            try {
-                android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
-                cm.setAcceptCookie(true);
-                cm.setCookie(oldUrl, oldCookie, null);
-                cm.setCookie(mainUrl, mainCookie, null);
-                main.postDelayed(() -> { try { cm.flush(); } catch (Throwable ignored) {} }, 250);
-            } catch (Throwable ce) {
-                android.util.Log.e("hachimia", "onBoot 主线程写 Cookie 异常", ce);
+    private void maybeShowWhatsNew() {
+        if (isFinishing() || isDestroyed()) return;
+        String raw = WhatsNew.pending(this, Tr.lang());
+        if (raw == null || raw.isEmpty() || "[]".equals(raw)) return;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            if (arr.length() == 0) return;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String v = obj.optString("v", "");
+                String md = obj.optString("md", "").trim();
+                if (md.isEmpty()) continue;
+                if (sb.length() > 0) sb.append("\n\n");
+                if (!v.isEmpty()) sb.append("v").append(v).append('\n');
+                sb.append(md);
             }
-            return;
-        }
-        final CountDownLatch latch = new CountDownLatch(1);
-        boolean posted = main.post(() -> {
-            try {
-                android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
-                cm.setAcceptCookie(true);
-                cm.setCookie(oldUrl, oldCookie, null);
-                cm.setCookie(mainUrl, mainCookie, ok -> latch.countDown());
-                main.postDelayed(() -> { try { cm.flush(); } catch (Throwable ignored) {} }, 250);
-            } catch (Throwable ce) {
-                android.util.Log.e("hachimia", "onBoot 写 Cookie 异常", ce);
-                latch.countDown();
-            }
-        });
-        if (posted) {
-            try { latch.await(300, java.util.concurrent.TimeUnit.MILLISECONDS); }
-            catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
-        }
+            String body = sb.toString().trim();
+            if (body.isEmpty()) return;
+            WhatsNew.seen(this);
+            new android.app.AlertDialog.Builder(this)
+                .setTitle(Tr.t("更新日志"))
+                .setMessage(body)
+                .setPositiveButton(Tr.t("好"), null)
+                .show();
+        } catch (Exception ignored) { /* 更新日志 JSON 解析或弹窗失败时跳过 */ }
     }
 
-    private final java.util.concurrent.atomic.AtomicInteger uiLoadGen = new java.util.concurrent.atomic.AtomicInteger();
-    private volatile boolean uiLoading;
-    private volatile boolean bootSeenWhileLoading;
-
-    /** 打开界面。地址里带着令牌和桥口令，先在后台核网关身份，过了才交出去（审查 S1）；
-     *  端口上没人在听就照旧打开（只会显示连不上，什么也漏不出去）；有人在听却证明不了自己，换成一页说明 */
-    private void loadUi() {
-        final int gen = uiLoadGen.incrementAndGet();
-        uiLoading = true;
-        bootSeenWhileLoading = false;
-        new Thread(() -> {
-            Env.resetBoot();       // 这一次核身份一定回调 onBoot，种好 Cookie 再加载
-            boolean proved = Env.proveGateway();
-            int decision = uiPageDecision(proved, !proved && Env.portBusy(), GatewayService.gwBlocked != null);
-            ui.post(() -> {
-                if (gen != uiLoadGen.get()) return;
-                uiLoading = false;
-                if (web == null) return;
-                if (decision == UI_LOAD) { bootSeenWhileLoading = false; squatShown = false; waitingShown = false; web.loadUrl(Env.uiUrl()); return; }
-                if (bootSeenWhileLoading && decision != UI_SQUAT) { bootSeenWhileLoading = false; loadUi(); return; }
-                // 运行库对不上：原因已经确定，直接给说明页
-                if (decision == UI_SQUAT) { showSquatted(); return; }
-                // 端口上有人答话、但这次启动证明不了它：先停在「等待网关」。
-                // 这里证明不了不等于「被别的应用占着」——新进程刚起来时上一任网关可能还在，
-                // 本次启动的随机数还没交给新网关，谁都证明不了。真被占了由 GatewayService 核 /proc
-                // 后走 onSquat 再报，别提前吓人。
-                showWaiting();
-                recoverGateway(true);
-            });
-        }, "ui-prove").start();
-    }
     /** 界面该显示哪一页（纯逻辑，便于回归）：已证明或端口空 → 界面；运行库对不上 → 说明页；端口忙但证明不了 → 等待页 */
     static final int UI_LOAD = 0, UI_WAIT = 1, UI_SQUAT = 2;
     static int uiPageDecision(boolean proved, boolean portBusy, boolean gwBlocked) {
@@ -2412,36 +1525,8 @@ public class MainActivity extends Activity {
         if (proved || !portBusy) return UI_LOAD;
         return UI_WAIT;
     }
-    private volatile boolean waitingShown;   // WebView 的请求线程也会置位（取不到主页面 / 真页面到了）
-    /** 网关还没就绪：先给一页中性的等待页，别把「端口被占」这种结论提前下出来 */
-    private void showWaiting() {
-        if (web == null) return;
-        web.loadDataWithBaseURL(null, waitingHtml(), "text/html", "utf-8", null);
-        waitingShown = true;
-    }
-    /** 端口被别的应用占着：界面换成一页说明，别让已经打开的页面继续把输入发过去（审查 10-29 第六份 中3）。
-     *  发行版网关运行库对不上、没起网关（GatewayService.gwBlocked）也用这一页 */
-    private void showSquatted() {
-        if (web == null) return;
-        boolean dark = uiDark();
-        String why = GatewayService.gwBlocked;
-        String html = "<meta name=viewport content=\"width=device-width\"><body style=\"font:16px/1.6 sans-serif;padding:32px;background:"
-            + css(BrowserPane.pal(this, dark, "bg")) + ";color:" + css(BrowserPane.pal(this, dark, "fg")) + "\">"
-            + android.text.TextUtils.htmlEncode(why != null ? why : Tr.f("端口 {0} 被别的应用占着，网关起不来。重启手机，或卸载最近装的可疑应用", Env.port())).replace("\n", "<br>")
-            + rescueLinks(dark ? "#8fb4ff" : "#2a5db0") + "</body>";
-        web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
-        squatShown = true;
-        waitingShown = false;
-    }
-    private boolean squatShown;
 
-    // ── 恢复初始设置（FactoryReset）：入口在设置页排障栏、启动页「我卡住了」、网关起不来时的等待页 ──
-    private static final String RESCUE_RETRY = "hachimia-rescue:retry", RESCUE_RESET = "hachimia-rescue:reset", RESCUE_LOGS = "hachimia-rescue:logs";
-    private static String rescueLinks(String color) {
-        String a = "style=\"color:" + color + ";display:inline-block;margin:10px 12px 0\"";
-        return "<p style=\"font-size:14px;margin-top:28px\"><a " + a + " href=\"" + RESCUE_LOGS + "\">" + android.text.TextUtils.htmlEncode(Tr.t("导出诊断包")) + "</a>"
-            + "<a " + a + " href=\"" + RESCUE_RESET + "\">" + android.text.TextUtils.htmlEncode(Tr.t("恢复初始设置")) + "</a></p>";
-    }
+    // ── 恢复初始设置（FactoryReset）：入口在设置页排障栏、启动页「导出诊断包」、网关阻塞弹窗 ──
     private volatile boolean resetting;
     /** 原生确认框：说清会挪走什么、留什么、留底在哪；勾上才连厂商配置和密钥一起挪。按钮一秒后才能点（guard） */
     void askFactoryReset() {
@@ -2464,7 +1549,7 @@ public class MainActivity extends Activity {
         guard(d, android.content.DialogInterface.BUTTON_POSITIVE);
     }
     private void doFactoryReset(boolean keys) {
-        if (AppConfig.BRIDGE_ONLY || resetting) return;
+        if (resetting) return;
         resetting = true;
         say(Tr.t("正在恢复初始设置…"));
         android.widget.Toast.makeText(this, Tr.t("正在恢复初始设置…"), android.widget.Toast.LENGTH_SHORT).show();
@@ -2475,330 +1560,35 @@ public class MainActivity extends Activity {
             catch (Exception e) { android.util.Log.e("hachimia-reset", "恢复初始设置失败", e); msg = Tr.t("恢复初始设置失败：") + e.getMessage(); }
             say(msg);
             final String m = msg;
-            if (!AppConfig.BRIDGE_ONLY && !GatewayService.serviceUp()) GatewayService.start(this);
+            if (!GatewayService.serviceUp()) GatewayService.start(this);
             try { waitGateway(false); } catch (InterruptedException ignored) {}
             ui.post(() -> {
                 resetting = false;
                 if (isFinishing()) return;
                 new android.app.AlertDialog.Builder(this).setMessage(m).setPositiveButton(Tr.t("好"), null).show();
-                if (booted && web != null) { squatShown = false; waitingShown = false; loadUi(); }
+                if (booted && p0Shell != null) showNative();
             });
         }, "factory-reset").start();
-    }
-    private static String css(int c) { return String.format("#%06x", c & 0xffffff); }
-
-    /** 预览里的网页弹的对话框标明出处：别让它冒充 hachimia 要密钥、要密码（审查 v0513b 低-22） */
-    private static String fromPage(String url, String msg) {
-        if (url == null || isOwnGateway(url)) return msg;
-        String h; try { h = Uri.parse(url).getHost(); } catch (Exception e) { h = null; }
-        return Tr.f("下面是预览中的网页（{0}）弹出的，不是 hachimia 在问：", h == null ? "?" : h) + "\n\n" + msg;
-    }
-    private void jsDialog(String msg, boolean withCancel, String def, android.webkit.JsResult r, android.webkit.JsPromptResult pr) {
-        final android.widget.EditText in = def == null ? null : new android.widget.EditText(this);
-        if (in != null) in.setText(def);
-        boolean dark = uiDark();
-        // 页面的 confirm / alert / prompt 会一直停着等这个结果。对话框要是没回答就没了（分屏、旋转、窗口重建时系统直接收走，
-        // 不走 OnCancel），页面 JS 就永远卡住：内容还能滑，所有按钮和输入框都点不动，连雪花都没用（2026-10-21 群友报）。
-        // 所以只认一次回答，对话框不管怎么消失，没回答就当取消。
-        final boolean[] answered = { false };
-        final Runnable cancel = () -> { if (!answered[0]) { answered[0] = true; r.cancel(); } };
-        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this,
-                dark ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setMessage(msg).setCancelable(true)
-            .setOnCancelListener(d -> cancel.run())
-            .setOnDismissListener(d -> { cancel.run(); jsDialogs--; });
-        if (in != null) b.setView(in);
-        b.setPositiveButton(android.R.string.ok, (d, w) -> {
-            if (answered[0]) return;
-            answered[0] = true;
-            if (pr != null) pr.confirm(in.getText().toString()); else r.confirm();
-        });
-        if (withCancel) b.setNegativeButton(android.R.string.cancel, (d, w) -> cancel.run());
-        jsDialogs++;
-        try {
-            android.app.AlertDialog d = b.show();
-            int accent = BrowserPane.pal(this, dark, "accent");
-            d.getWindow().setBackgroundDrawable(roundBg(BrowserPane.pal(this, dark, "card")));
-            for (int k : new int[] { android.app.AlertDialog.BUTTON_POSITIVE, android.app.AlertDialog.BUTTON_NEGATIVE }) {
-                android.widget.Button bt = d.getButton(k);
-                if (bt != null) bt.setTextColor(accent);
-            }
-        } catch (Exception e) { jsDialogs = 0; cancel.run(); }
-    }
-    private android.graphics.drawable.Drawable roundBg(int color) {
-        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(16));
-        return new android.graphics.drawable.InsetDrawable(g, dp(16));
-    }
-
-    private void openExternal(String url) {
-        // 只放网页和邮件：别的协议（intent:、market:、content: …）整页跳转到这儿时一律不理（审查 低15）
-        String sc = url == null ? "" : String.valueOf(Uri.parse(url).getScheme()).toLowerCase(java.util.Locale.ROOT);
-        if (!sc.equals("https") && !sc.equals("http") && !sc.equals("mailto")) { android.util.Log.w("hachimia", "openExternal: 不放行 " + sc); return; }
-        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
-        catch (Exception e) { android.widget.Toast.makeText(this, Tr.t("没有可用的浏览器：") + url, android.widget.Toast.LENGTH_LONG).show(); }
-    }
-
-    private void startSaveAs(String path, String name, String mime) {
-        File f = path == null ? null : new File(path);
-        if (f == null || !f.isFile()) { savedJs(false, "missing"); return; }
-        try { Share.guard(this, f); } catch (Exception e) { savedJs(false, "forbidden"); return; }
-        // 只有一个槽：上一次还在选位置时又来一次，回来的结果会配给后一个文件，把用户选的位置写成别的文件（11-04 报告 A4）
-        // 发起那次的界面已经没了（任务被划掉、进程靠前台服务活着）：选择器的结果回不来，槽算过期，别永远「忙」（审查 11-05 #1）
-        MainActivity owner = saveOwner == null ? null : saveOwner.get();
-        if (savePending != null && owner != null && !owner.isDestroyed()) { savedJs(false, "busy"); return; }
-        savePending = f;
-        saveOwner = new java.lang.ref.WeakReference<>(this);
-        // 选位置的工夫里本进程可能被系统回收：源文件路径也落盘，回来时从这里找回（#131）
-        getSharedPreferences("ui", MODE_PRIVATE).edit().putString("savePending", f.getPath()).commit();   // 同步落盘：马上要跳去系统选择器，进程随时可能被杀（DeepSeek 复核 11-04）
-        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime)
-            .putExtra(Intent.EXTRA_TITLE, name == null || name.isEmpty() ? f.getName() : name);
-        try { startActivityForResult(i, 8); }
-        catch (Exception e) { savePending = null; getSharedPreferences("ui", MODE_PRIVATE).edit().remove("savePending").apply(); savedJs(false, "nopicker"); }
-    }
-
-    /** 复制放后台线程：大文件（几百 MB 的导出包）别卡住界面 */
-    private void finishSaveAs(Uri dst) {
-        File src = savePending;
-        savePending = null;
-        SharedPreferences sp = getSharedPreferences("ui", MODE_PRIVATE);
-        String kept = sp.getString("savePending", null);
-        sp.edit().remove("savePending").apply();
-        if (src == null && kept != null) {
-            // 进程被回收重建过：按落盘的路径找回，照样过一遍分享范围的检查
-            File f = new File(kept);
-            try { if (f.isFile()) { Share.guard(this, f); src = f; } } catch (Exception ignore) {}
-        }
-        if (src == null) {
-            // 找不回要存的是哪个文件：刚建出来的空文档删掉，告诉页面没存上，别留一个空壳
-            try { android.provider.DocumentsContract.deleteDocument(getContentResolver(), dst); } catch (Exception ignore) {}
-            savedJs(false, "lost");
-            return;
-        }
-        final File from = src;
-        new Thread(() -> {
-            boolean ok = false;
-            String msg;
-            // 目标可能正是源文件（用户在选择器里选了同一个文件）：先只读打开目标，比较 dev/ino，
-            // 同一个就拒绝；否则 openOutputStream("w") 会先把源截成 0 字节（审查 11-05）
-            try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(dst, "r")) {
-                if (pfd != null) {
-                    android.system.StructStat a = android.system.Os.fstat(pfd.getFileDescriptor()), b = android.system.Os.stat(from.getPath());
-                    if (a.st_dev == b.st_dev && a.st_ino == b.st_ino) { ui.post(() -> savedJs(false, "same")); return; }
-                }
-            } catch (Exception ignore) {}
-            java.io.File tmp = new java.io.File(getCacheDir(), "save-as-" + System.nanoTime() + ".tmp");
-            try {
-                // 先复制到临时文件：中途失败也不会把源/目标写成半截
-                try (InputStream in = new java.io.FileInputStream(from); OutputStream o = new java.io.FileOutputStream(tmp)) {
-                    byte[] buf = new byte[1 << 16];
-                    for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
-                }
-                try (InputStream in = new java.io.FileInputStream(tmp); OutputStream out = getContentResolver().openOutputStream(dst, "w")) {
-                    if (out == null) throw new java.io.IOException(Tr.t("openOutputStream 返回 null"));
-                    byte[] buf = new byte[1 << 16];
-                    for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
-                }
-                ok = true;
-                msg = from.getName();
-            } catch (Exception e) {
-                msg = String.valueOf(e.getMessage());
-                try { android.provider.DocumentsContract.deleteDocument(getContentResolver(), dst); } catch (Exception ignore) {}
-            } finally { try { tmp.delete(); } catch (Exception ignore) {} }
-            final boolean fok = ok; final String fmsg = msg;
-            ui.post(() -> savedJs(fok, fmsg));
-        }, "save-as").start();
-    }
-
-    private void savedJs(boolean ok, String msg) {
-        if (web != null) web.evaluateJavascript(guarded("__ccSaved", "window.__ccSaved&&__ccSaved(" + ok + "," + org.json.JSONObject.quote(msg) + ")"), null);
-    }
-
-    // ── 嵌入式浏览器窗格 ──
-    private void openPane(String url) {
-        if (web == null) return;
-        if (pane == null) {
-            pane = new BrowserPane(this, new BrowserPane.Host() {
-                @Override public void onPaneClose() { closePane(true); }
-                // json 已经是 evaluateJavascript 编好的 JS 字符串字面量，原样当参数传，界面那边再 JSON.parse、只取文字
-                @Override public void onPicked(String json) { if (web != null) web.evaluateJavascript(guarded("__ccPickIn", "window.__ccPickIn&&__ccPickIn(" + json + ")"), null); }
-            }, 9);
-            pane.setVisibility(View.GONE);               // 等页面报来位置再显示，免得先闪一下全屏
-            root.addView(pane, new FrameLayout.LayoutParams(0, 0));
-            pane.load(url);
-            tickPaneBack();
-            // 页面先报位置、后叫开窗格（raise 里同步报，paneOpen 排在后面）：那次位置到的时候窗格还没建，被丢了，
-            // 页面那边位置没变就不会再报 —— 窗格一直藏着，看着是一片空白，拖一下边缘才出来（群友 10-23 报）
-            if (paneBox != null) placePane(paneBox[0], paneBox[1], paneBox[2], paneBox[3]);
-        } else if (url != null && !url.isEmpty()) pane.load(url);
-    }
-    private float[] paneBox;   // 页面最近一次报的位置，窗格还没建时也记着
-    private void placePane(float x, float y, float w, float h) {
-        paneBox = new float[] { x, y, w, h };
-        if (pane == null) return;
-        if (w <= 0 || h <= 0) {
-            // GONE 会把焦点从窗格（地址栏 / 网页）里清掉；谁被清了就还给主界面，别让主 WebView 一直没焦点
-            boolean hadFocus = pane.hasFocus();
-            pane.setVisibility(View.GONE);
-            if (hadFocus && web != null) web.requestFocus();
-            return;
-        }
-        float d = getResources().getDisplayMetrics().density;
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pane.getLayoutParams();
-        lp.leftMargin = Math.round(x * d); lp.topMargin = Math.round(y * d);
-        int pw = Math.round(w * d), ph = Math.round(h * d);
-        boolean wasHidden = pane.getVisibility() != View.VISIBLE;
-        lp.width = pw; lp.height = ph;
-        pane.setLayoutParams(lp);
-        pane.setVisibility(View.VISIBLE);
-        // 从藏着（新建时 0×0、或被浮层盖住时 GONE）变成显示：WebView 常常不重画，整块空白，要拖一下边缘改了尺寸才出来
-        // （群友 10-23 报）。照着那个绕法做：先少 1px 摆一帧，下一帧再摆回真尺寸，逼它重新布局、重建画面
-        if (wasHidden && ph > 1) {
-            lp.height = ph - 1;
-            pane.setLayoutParams(lp);
-            final BrowserPane p = pane;
-            pane.postDelayed(() -> {
-                if (pane != p) return;
-                FrameLayout.LayoutParams l2 = (FrameLayout.LayoutParams) p.getLayoutParams();
-                if (l2.height != ph - 1) return;   // 这期间页面又报了新位置，以那个为准
-                l2.height = ph;
-                p.setLayoutParams(l2);
-                p.web.invalidate();
-            }, 48);
-        }
-    }
-    /** 系统分享面板。正文太长会撑爆 Binder 事务（约 1 MB），截到 100k 字符 */
-    private void shareTextNow(String text) {
-        if (text.length() > 100000) text = text.substring(0, 100000);
-        Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
-        try { startActivity(Intent.createChooser(i, null)); }
-        catch (Exception e) { android.util.Log.w("hachimia", "分享失败", e); }
-    }
-    /** fromPane = 用户点了窗格自己的 ✕（或渲染进程崩了）：要告诉页面把占位撤掉 */
-    private void closePane(boolean fromPane) {
-        if (pane == null) return;
-        boolean hadFocus = pane.hasFocus();   // 窗格或它的地址栏 / 网页正拿着焦点
-        root.removeView(pane);
-        pane.destroy();
-        pane = null;
-        paneBox = null;
-        paneCanBack = false;
-        // 焦点跟着被移除的窗格一起没了，主 WebView 不会自己拿回来：之后点输入框没有光标、键盘起不来
-        if (hadFocus && web != null) {
-            web.setFocusable(true);
-            web.setFocusableInTouchMode(true);
-            web.requestFocus();
-        }
-        if (fromPane && web != null) web.evaluateJavascript(guarded("__ccBrowserClosed", "window.__ccBrowserClosed&&__ccBrowserClosed()"), null);
-    }
-    /** 返回手势要同步问"网页能不能后退"，JS 桥在别的线程上，这里定时把答案备好 */
-    private void tickPaneBack() {
-        if (pane == null) return;
-        paneCanBack = pane.canBack();
-        final BrowserPane p = pane;
-        ui.postDelayed(() -> { if (pane == p) tickPaneBack(); }, 500);
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (p0Shell != null && p0Shell.onActivityResult(req, res, data)) return;
         if (ha.chi.mia.ui.web.SurfaceSaveAsHelper.onActivityResult(this, req, res, data)) return;
-        if (req == 9) { if (pane != null) pane.onResult(res, data); return; }
         if (req == REQ_DEVKIT) {
             Uri u = res == RESULT_OK && data != null ? data.getData() : null;
             CountDownLatch w = pickWait;
             if (w != null) { picked = u; w.countDown(); }
             else if (u != null) applyLocalDevkitUi(u);
-            return;
-        }
-        if (req == 8) {
-            if (res == RESULT_OK && data != null && data.getData() != null) finishSaveAs(data.getData());
-            else { savePending = null; getSharedPreferences("ui", MODE_PRIVATE).edit().remove("savePending").apply(); savedJs(false, "cancel"); }
-            return;
-        }
-        if (req == REQ_CAMERA) {
-            // 拍照回来。界面可能在拍的时候被系统收掉重建过：fileCb 没了，就照「分享进来的文件」那样放进 uploads 再递给页面
-            SharedPreferences sp = getSharedPreferences("ui", MODE_PRIVATE);
-            String path = sp.getString("camPending", null);
-            sp.edit().remove("camPending").apply();
-            ValueCallback<Uri[]> cb = fileCb;
-            fileCb = null;
-            File f = path == null ? null : new File(path);
-            if (res != RESULT_OK || f == null) { if (f != null) f.delete(); if (cb != null) cb.onReceiveValue(null); return; }
-            new Thread(() -> {
-                boolean ok = Camera.shrink(f);
-                String bridgeUploaded = null;
-                if (ok && cb == null && AppConfig.BRIDGE_ONLY) {
-                    try { bridgeUploaded = NativeHostBridge.uploadFileViaGateway(f); } catch (Exception ignored) {}
-                    f.delete();
-                }
-                final String uploadedPath = bridgeUploaded;
-                ui.post(() -> {
-                    if (!ok) {
-                        f.delete();
-                        if (cb != null) cb.onReceiveValue(null);
-                        android.widget.Toast.makeText(this, Tr.t("没拿到照片"), android.widget.Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    if (cb != null) {
-                        try { cb.onReceiveValue(new Uri[]{Share.uriFor(this, f)}); } catch (Exception e) { cb.onReceiveValue(null); }
-                        return;
-                    }
-                    if (AppConfig.BRIDGE_ONLY) {
-                        if (uploadedPath != null) toPage("ccapp-attach", uploadedPath);
-                        return;
-                    }
-                    File dir = new File(env.workspace(), "uploads");
-                    dir.mkdirs();
-                    File out = new File(dir, new java.text.SimpleDateFormat("yyyyMMddHHmmss", java.util.Locale.US).format(new java.util.Date()) + "-" + f.getName());
-                    if (f.renameTo(out) || copyQuiet(f, out)) toPage("ccapp-attach", out.getPath());
-                });
-            }).start();
-            return;
-        }
-        if (req == 7 && fileCb == null) {
-            // 选文件期间界面被系统收掉重建过（审查 #105 06-010）：网页的回调没了，选的文件照大附件那样递路径 / 收进 uploads，别静默丢掉
-            // 重建后拿不到当初的批次号：按旧格式递，网页按当前快照处理
-            Uri[] all = chooserResult(this, res, data);
-            if (all != null && all.length > 0) attachBig(java.util.Arrays.asList(all), false, 0);
-            return;
-        }
-        if (req == 7) {
-            // 附件大小门限：超过 BIG_ATTACH 的不交给网页（网页要把整个文件经 fetch 送进网关，几百 MB 时界面和网关都扛不住），
-            // 在这边处理 —— 共享存储里有真实路径的只递路径，Claude 按路径自己读；没有的（云盘、别的应用私有的）在后台流式拷进 uploads/
-            Uri[] all = chooserResult(this, res, data);
-            ValueCallback<Uri[]> cb = fileCb;
-            fileCb = null;
-            final long pidN = pickId;
-            final String pid = pidN > 0 ? String.valueOf(pidN) : "";
-            if (all == null) { cb.onReceiveValue(null); toPage("ccapp-attach-pick-cancel", pickEvent(pid, 0)); return; }
-            // 查大小要问别的应用的 provider（云盘可能要联网），别在主线程上等（11-04 报告 A4）
-            new Thread(() -> {
-                java.util.ArrayList<Uri> small = new java.util.ArrayList<>(), big = new java.util.ArrayList<>();
-                for (Uri u : all) (sizeOf(u) > BIG_ATTACH ? big : small).add(u);
-                ui.post(() -> {
-                    try { cb.onReceiveValue(small.isEmpty() ? null : small.toArray(new Uri[0])); } catch (Exception ignored) {}
-                    if (big.isEmpty()) { toPage("ccapp-attach-pick-done", pickEvent(pid, 0)); return; }   // 只有小文件：这一轮到此为止（网页据此清掉选择器快照，FIND-034）
-                    // 后台收大文件之前先告诉网页有几个：收完（copy-done）之前不许发送（FIND-027）
-                    if (!isDestroyed()) { toPage("ccapp-attach-copy-start", pickEvent(pid, big.size())); attachBig(big, true, pidN); }
-                });
-            }, "attach-size").start();
         }
     }
 
-    /** 系统给的 createIntent() 不管网页要不要多选，一律只能选一个：<input multiple> 时补上 EXTRA_ALLOW_MULTIPLE */
-    /** 网关自己的地址不许进浏览器 / 窗格：它们和界面共用 Cookie，预览页里的脚本能借这个桥拿到网关权限 */
     /** 浏览器认作回环 / 0.0.0.0 的 IPv4 写法：127.0.0.1、127.1、2130706433、0x7f000001、0177.0.0.1……（按 inet_aton 的规矩解析） */
     static boolean loopbackV4(String h) {
         long ip = ipv4(h);
         return ip >= 0 && ((ip >>> 24) == 127 || ip == 0);
     }
-    /** HTML 预览不联网时为 true：界面 WebView 只许连本机 */
-    static volatile boolean pvOffline;
     /** Service Worker 发的请求不经各个 WebView 的 WebViewClient，走全进程的这一个，分不出是哪个页面的 worker：
-     *  这里只拦界面专用地址。不联网预览不靠这里 —— 预览服务不给注册 worker（gw/preview.mjs），
-     *  以前按 pvOffline 拦外网，会把应用内浏览器里正常网站的 worker 一起拦掉（#131） */
+     *  这里只拦界面专用地址。不联网预览不靠这里 —— 预览服务不给注册 worker（gw/preview.mjs）。 */
     static void guardServiceWorkers() {
         try {
             android.webkit.ServiceWorkerController.getInstance().setServiceWorkerClient(new android.webkit.ServiceWorkerClient() {
@@ -3037,15 +1827,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (p0Shell != null) { if (!p0Shell.onBackPressed()) moveTaskToBack(true); return; }
-        if (web == null) { moveTaskToBack(true); return; }
-        // 先让页面关最上层的浮层（侧栏 / 查看器 / 终端 / 弹窗…，见 app.js __ccBack），都没开才退
-        web.evaluateJavascript(guarded("__ccBack", "window.__ccBack?__ccBack():false"), v -> {
-            if ("true".equals(v)) return;
-            // 不走 WebView 的历史：页面是单页（只用 replaceState），历史里只会有整页重载和冻结脱困跳出去的
-            // 127.0.0.2:9 —— 退回去就是「找不到网页」，再退一次整页重载，看着像网关重建了（用户 10-22 报）
-            moveTaskToBack(true);   // 返回键不结束界面，网关本来也不靠界面活着
-        });
+        if (p0Shell != null && p0Shell.onBackPressed()) return;
+        moveTaskToBack(true);   // 返回键不结束界面，网关本来也不靠界面活着
     }
 
     @Override public void onTrimMemory(int level) {

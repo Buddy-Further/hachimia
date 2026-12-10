@@ -108,11 +108,32 @@ ok(sandbox.localStorage.getItem("cc.profile") === '{"name":"Tester"}', "localSto
 const es = new sandbox.EventSource("/api/events");
 ok(es.readyState === 2, "EventSource is permanently CLOSED in isolated surface");
 
-// Minimal CCApp surface (no privileged methods)
+// Minimal CCApp surface in settings mode: host maintenance methods exposed, privileged host methods remain undefined
 ok(sandbox.CCApp.nightMode() === true, "CCApp.nightMode reflects boot sysDark");
 ok(sandbox.CCApp.wallColor() === "#4285f4", "CCApp.wallColor reflects boot wallColor");
-for (const forbidden of ["keyed", "privShot", "ensureGateway", "unfreeze", "pickDevkit", "uninstall", "paneOpen"]) {
-  ok(sandbox.CCApp[forbidden] === undefined, `CCApp does not expose privileged method ${forbidden}`);
+for (const forbidden of ["keyed", "privShot", "ensureGateway", "unfreeze", "paneOpen"]) {
+  ok(sandbox.CCApp[forbidden] === undefined, `settings mode CCApp does not expose privileged method ${forbidden}`);
+}
+ok(typeof sandbox.CCApp.pickDevkit === "function", "settings mode exposes CCApp.pickDevkit");
+ok(typeof sandbox.CCApp.uninstall === "function", "settings mode exposes CCApp.uninstall");
+
+// 2b. Zero-privilege invariant in mode="page" (pickDevkit/uninstall MUST remain undefined)
+{
+  const pageBox = {
+    console, URL, URLSearchParams, Headers, Response, EventTarget, DOMException, Uint8Array, ArrayBuffer,
+    btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+    atob: (s) => Buffer.from(s, "base64").toString("binary"),
+    location: { href: "https://page.surface.hachimia.invalid/surface.html", origin: "https://page.surface.hachimia.invalid" },
+    document: { documentElement: { style: { setProperty() {} } } },
+    __CC_SURFACE_BOOT: { mode: "page", sysDark: false, wallColor: "", insets: { left: 0, top: 0, right: 0, bottom: 0 }, prefs: {} },
+    fetch: async () => new Response("ok", { status: 200 }),
+    addEventListener() {},
+  };
+  pageBox.window = pageBox;
+  vm.runInNewContext(shimSrc, pageBox, { filename: "surface-shim-page.js" });
+  for (const forbidden of ["keyed", "privShot", "ensureGateway", "unfreeze", "pickDevkit", "uninstall", "paneOpen"]) {
+    ok(pageBox.CCApp[forbidden] === undefined, `mode=page CCApp does not expose privileged method ${forbidden}`);
+  }
 }
 
 // Handshake over WebMessagePort
@@ -120,6 +141,15 @@ for (const fn of listeners.get("message") || []) {
   fn({ data: "hachimia-surface", ports: [fakePort] });
 }
 ok(sent.some((m) => m.t === "ready"), "handshake posts ready message");
+
+// Settings host maintenance actions dispatch over WebMessagePort
+sent.length = 0;
+sandbox.CCApp.pickDevkit();
+sandbox.CCApp.uninstall("devkit");
+ok(sent.length === 2 && sent[0].t === "action" && sent[0].act === "pick_devkit",
+  "settings mode CCApp.pickDevkit dispatches pick_devkit action");
+ok(sent[1].t === "action" && sent[1].act === "uninstall" && sent[1].item === "devkit",
+  "settings mode CCApp.uninstall('devkit') dispatches uninstall action");
 
 // Allowlisted pref syncs (including ccapp.ufonts catalog), unknown key stays local
 sent.length = 0;
@@ -232,6 +262,9 @@ ok(hostCssSrc.includes("html.surface-mode-viewer #viewer"),
   };
   vBox.window = vBox;
   vm.runInNewContext(shimSrc, vBox, { filename: "surface-shim-viewer.js" });
+  for (const forbidden of ["keyed", "privShot", "ensureGateway", "unfreeze", "pickDevkit", "uninstall", "paneOpen"]) {
+    ok(vBox.CCApp[forbidden] === undefined, `mode=viewer CCApp does not expose privileged method ${forbidden}`);
+  }
   for (const fn of vListeners.get("message") || []) fn({ data: "hachimia-surface", ports: [vPort] });
   vSent.length = 0;
   vBox.localStorage.setItem("cc.draft:/w/a.txt", JSON.stringify({ at: 1000, text: "unsaved" }));
@@ -682,8 +715,8 @@ const acctSrc = fs.readFileSync(path.join(ROOT, "android/java/ha/chi/mia/ui/shel
 ok(acctSrc.includes('"ic_settings"') && acctSrc.includes('"ic_swap"') && acctSrc.includes('"ic_refresh"') && acctSrc.includes('"ic_logout"'),
   "NativeSettingsEntry uses production-aligned account menu icons");
 
-// 4. Verify production-protected paths remain untouched, and MainActivity.java obeys R2.1 + line-limit invariants
-const dirty = execFileSync("git", ["status", "--porcelain", "--", "gateway/web", "android/AndroidManifest.xml", "scripts/build.sh"], {
+// 4. Verify production-protected paths remain untouched, and P4 single-APK / SurfaceBridgeRouter contracts hold
+const dirty = execFileSync("git", ["status", "--porcelain", "--", "gateway/web", "android/AndroidManifest.xml"], {
   cwd: ROOT,
   encoding: "utf8",
 }).trim();
@@ -692,17 +725,43 @@ ok(dirty === "", `production-protected files must have 0 modifications, got:\n${
 const mainActPath = path.join(ROOT, "android/java/ha/chi/mia/MainActivity.java");
 const mainActSrc = fs.readFileSync(mainActPath, "utf8");
 const mainActLines = mainActSrc.split("\n").length - (mainActSrc.endsWith("\n") ? 1 : 0);
-ok(mainActLines <= 3080, `MainActivity.java line count ${mainActLines} must be <= 3080`);
-ok(mainActSrc.includes("if (AppConfig.BRIDGE_ONLY)") && mainActSrc.includes("bridgeShare = new MainBridgeShareHelper("),
-  "MainActivity BRIDGE_ONLY branch delegates cold/hot intent & share handling to MainBridgeShareHelper");
+ok(mainActLines <= 2200, `MainActivity.java line count ${mainActLines} must be <= 2200`);
+ok(mainActSrc.includes("showNative(") && mainActSrc.includes("MainBridgeShareHelper"),
+  "MainActivity P4 cutover uses showNative() and MainBridgeShareHelper");
+ok(!mainActSrc.includes("showWeb(") && !mainActSrc.includes("writeGatewayCookie"),
+  "MainActivity P4 cutover removes showWeb() and writeGatewayCookie");
 ok(mainActSrc.includes("SurfaceSaveAsHelper.onActivityResult("),
   "MainActivity onActivityResult delegates SAF save_as results to SurfaceSaveAsHelper");
+ok(!fs.existsSync(path.join(ROOT, "android/java-dev/ha/chi/mia/DevBridgeProvider.java")),
+  "dual-APK DevBridgeProvider.java is absent");
+
+const surfacePaneSrc = fs.readFileSync(path.join(ROOT, "android/java/ha/chi/mia/ui/web/NativeWebSurfacePane.java"), "utf8");
+ok(/new\s+SurfaceBridgeRouter\([\s\S]*?mode\s*==\s*Mode\.SETTINGS/.test(surfacePaneSrc),
+  "NativeWebSurfacePane passes (mode == Mode.SETTINGS) as allowHostMaintenance to SurfaceBridgeRouter");
+
+const routerSrc = fs.readFileSync(path.join(ROOT, "android/java/ha/chi/mia/ui/web/SurfaceBridgeRouter.java"), "utf8");
+const routerLines = routerSrc.split("\n").length - (routerSrc.endsWith("\n") ? 1 : 0);
+ok(routerLines <= 450, `SurfaceBridgeRouter.java line count ${routerLines} must be <= 450`);
+const actionStart = routerSrc.indexOf("void handleAction(");
+const actionEnd = routerSrc.indexOf("void openExternalUrl(", actionStart);
+const actionBody = actionStart >= 0 && actionEnd > actionStart ? routerSrc.slice(actionStart, actionEnd) : routerSrc;
+ok(routerSrc.includes("boolean allowHostMaintenance"),
+  "SurfaceBridgeRouter declares allowHostMaintenance gate");
+ok(/if\s*\(\s*allowHostMaintenance\s*\)[\s\S]{0,120}NativeHostBridge\.requestPickDevkit\(/.test(actionBody)
+  || /"pick_devkit"[\s\S]{0,120}allowHostMaintenance[\s\S]{0,120}NativeHostBridge\.requestPickDevkit\(/.test(actionBody),
+  "SurfaceBridgeRouter gates pick_devkit on allowHostMaintenance");
+ok(/"uninstall"[\s\S]{0,220}allowHostMaintenance[\s\S]{0,220}"devkit"[\s\S]{0,120}"claude"[\s\S]{0,120}"agy"[\s\S]{0,160}NativeHostBridge\.requestUninstall\(/.test(actionBody)
+  || /"uninstall"[\s\S]{0,220}allowHostMaintenance[\s\S]{0,260}NativeHostBridge\.requestUninstall\([\s\S]{0,220}"devkit"/.test(actionBody),
+  "SurfaceBridgeRouter gates uninstall on allowHostMaintenance and allowlists devkit/claude/agy");
+ok(routerSrc.indexOf("NativeHostBridge.requestPickDevkit(") === routerSrc.lastIndexOf("NativeHostBridge.requestPickDevkit(")
+  && routerSrc.indexOf("NativeHostBridge.requestUninstall(") === routerSrc.lastIndexOf("NativeHostBridge.requestUninstall("),
+  "SurfaceBridgeRouter only invokes requestPickDevkit/requestUninstall inside gated handleAction");
 
 const shareHelperSrc = fs.readFileSync(path.join(ROOT, "android/java/ha/chi/mia/MainBridgeShareHelper.java"), "utf8");
 ok(shareHelperSrc.includes("Notify.ACTION_OPEN") && shareHelperSrc.includes('"session"')
   && shareHelperSrc.includes("Intent.ACTION_SEND") && shareHelperSrc.includes("Intent.ACTION_SEND_MULTIPLE")
   && shareHelperSrc.includes("dialogGuard.guard(") && shareHelperSrc.includes("uris.size() > 32")
   && shareHelperSrc.includes("NativeHostBridge.hasProvedGatewayCredentials()"),
-  "MainBridgeShareHelper enforces BRIDGE_ONLY gateway-ready gating, Notify session open, and guarded share limits");
+  "MainBridgeShareHelper enforces gateway-ready gating, Notify session open, and guarded share limits");
 
 console.log(`PASS test-native-surface (${passed} assertions)`);

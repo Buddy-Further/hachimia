@@ -201,7 +201,7 @@ test("C-02 应用名注释写 hachimia", () => {
     ["gateway/gw/claude.mjs", /hachimia：用 \$PREFIX\/tmp/],
     ["gateway/gw/claude.mjs", /只在 hachimia 做：开发端换网关/],
     ["gateway/gw/seal.mjs", /hachimia 不加载它们/],
-    ["android/java/ha/chi/mia/MainActivity.java", /别让它冒充 hachimia 要密钥/],
+    ["android/java/ha/chi/mia/MainActivity.java", /忽略外来的内部动作 /],
     ["android/java/ha/chi/mia/Mark.java", /hachimia 的标识：三道套在一起的 c/],
     ["android/java/ha/chi/mia/ShizukuSetup.java", /由 hachimia 代劳/],
     ["android/java/ha/chi/mia/Priv.java", /先不接装 Antigravity CLI/],

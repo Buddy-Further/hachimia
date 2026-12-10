@@ -133,7 +133,6 @@ public class GatewayService extends Service {
     }
 
     private static boolean start(Context c, Intent i) {
-        if (AppConfig.BRIDGE_ONLY) return false;
         // targetSdk ≥ 31：后台（非精确闹钟、没在电池优化白名单）拉前台服务会抛 ForegroundServiceStartNotAllowedException，别让它崩掉调用方
         try { c.startForegroundService(i); return true; } catch (RuntimeException e) { Log.w(TAG, "拉起网关服务被系统拒绝", e); return false; }
     }
@@ -537,7 +536,6 @@ public class GatewayService extends Service {
         pb.environment().put("CCAPP_SPAWN_KEY", "stdin");
         // 界面地址探测的结果（见 Env.checkHost）：回退设备上让网关把界面地址并进主地址（gateway/gw/access.mjs 的 UI_HOST）
         pb.environment().put("CCAPP_UI_HOST", Env.host());
-        if (AppConfig.WITH_DEV_BRIDGE) pb.environment().put("CCAPP_WITH_DEV_BRIDGE", "1");
         pb.redirectInput(ProcessBuilder.Redirect.PIPE);
         pb.directory(env.app);
         pb.redirectErrorStream(true);

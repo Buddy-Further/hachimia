@@ -10,6 +10,9 @@ import vm from "node:vm";
 const read = (p) => fs.readFileSync(new URL(`../web/${p}`, import.meta.url), "utf8");
 const src05 = read("app/05-composer.js");
 const java = fs.readFileSync(new URL("../../android/java/ha/chi/mia/MainActivity.java", import.meta.url), "utf8");
+const shareHelper = fs.readFileSync(new URL("../../android/java/ha/chi/mia/MainBridgeShareHelper.java", import.meta.url), "utf8");
+const shellJava = fs.readFileSync(new URL("../../android/java/ha/chi/mia/ui/shell/NativeWorkspaceShell.java", import.meta.url), "utf8");
+const actionClient = fs.readFileSync(new URL("../../android/java/ha/chi/mia/ui/net/NativeActionClient.java", import.meta.url), "utf8");
 
 // 从 05-composer.js 里取出选择器快照与三个新事件的监听（不改一处逻辑，测试直接跑真代码）
 function loadPickState() {
@@ -70,12 +73,18 @@ test("FIND-034 这一轮结束（只有小文件也发 done）就清掉 pickFrom
   assert.equal(h2.pickCopy, 0, "取消后发送立刻恢复");
 });
 
-test("安卓侧：先发 copy-start 再 attachBig，收完发 copy-done；取消与只有小文件各有事件", () => {
-  const atStart = java.indexOf('toPage("ccapp-attach-copy-start"');
-  const atBig = java.indexOf("attachBig(big, true");
-  assert.ok(atStart > 0 && atBig > atStart, "copy-start 要在 attachBig 之前发出");
-  // BUG-A06 起事件值带上批次号（pickEvent），语义不变：收完发 copy-done
-  assert.ok(java.includes('if (big) toPage("ccapp-attach-copy-done", pickEvent(id, list.size()));'), "attachBig 收完要发 copy-done");
-  assert.ok(java.includes("if (big.isEmpty()) { toPage(\"ccapp-attach-pick-done\", pickEvent(pid, 0)); return; }"), "只有小文件也要收尾");
-  assert.ok(java.includes('toPage("ccapp-attach-pick-cancel", pickEvent(pid, 0))'), "取消选择器要告诉网页");
+test("安卓侧 P4 原生附件与分享交接：上传前加计数、收尾减计数并附入输入栏，MainActivity 零旧网页事件", () => {
+  assert.ok(java.includes("bridgeShare.onNewIntent(i)") && java.includes("p0Shell.onActivityResult(req, res, data)"),
+    "MainActivity 应将分享与文件选择回调交由 MainBridgeShareHelper 与 p0Shell");
+  assert.ok(java.includes("SHARE_MAX") && java.includes("BIG_ATTACH"),
+    "MainActivity 应保留 SHARE_MAX 与 BIG_ATTACH 常量");
+  assert.ok(!java.includes('toPage("ccapp-attach-') && !java.includes("showWeb("),
+    "MainActivity 不应残留旧网页附件事件或 showWeb");
+  const upAt = shareHelper.indexOf("shareSink.adjustUploading(safeOwner, 1);");
+  const thAt = shareHelper.indexOf('new Thread(() -> {', upAt);
+  const doneAt = shareHelper.indexOf("shareSink.adjustUploading(safeOwner, -1);", thAt);
+  assert.ok(upAt > 0 && thAt > upAt && doneAt > thAt,
+    "MainBridgeShareHelper 应在后台上传线程前加上传计数、在 finally 收尾减计数");
+  assert.ok(shellJava.includes("onActivityResult(") && actionClient.includes("uploadUriStream("),
+    "NativeWorkspaceShell 与 NativeActionClient 承担原生选择回传与流式上传");
 });

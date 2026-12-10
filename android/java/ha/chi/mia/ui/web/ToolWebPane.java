@@ -88,8 +88,7 @@ final class ToolWebPane extends FrameLayout {
     }
 
     static void initializeDevProcess() {
-        if (!NativeHostBridge.bridgeOnly()) return;
-        // No gateway cookie is created in dev. If a WebView provider is unavailable, leave the native chat usable.
+        // Native surface WebViews are cookie-free. If a WebView provider is unavailable, leave the native chat usable.
         try {
             CookieManager cookies = CookieManager.getInstance();
             cookies.setAcceptCookie(false);
@@ -123,7 +122,7 @@ final class ToolWebPane extends FrameLayout {
         try { view = new WebView(getContext()); }
         catch (RuntimeException unavailable) { post(failed); return; }
         web = view;
-        if (policy == Policy.DOCUMENT && NativeHostBridge.bridgeOnly()) DOCUMENT_WORKERS.put(host, this);
+        if (policy == Policy.DOCUMENT) DOCUMENT_WORKERS.put(host, this);
         view.setBackgroundColor(background);
         view.setFocusable(true);
         WebSettings settings = view.getSettings();
@@ -139,8 +138,7 @@ final class ToolWebPane extends FrameLayout {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         if (policy != Policy.TERMINAL) settings.setBlockNetworkLoads(true);
         CookieManager cookies = CookieManager.getInstance();
-        // This is the separate native dev process. Never change the main Web UI's Cookie policy.
-        if (NativeHostBridge.bridgeOnly()) cookies.setAcceptCookie(false);
+        cookies.setAcceptCookie(false);
         cookies.setAcceptThirdPartyCookies(view, false);
         view.setWebViewClient(new Client());
         addView(view, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -193,7 +191,7 @@ final class ToolWebPane extends FrameLayout {
     private WebResourceResponse readVerified(String path) {
         if (web == null) return blocked();
         WebResourceResponse result = NativeHostBridge.fetchStatic(path);
-        if ((result == null || result.getStatusCode() != 200) && web != null && NativeHostBridge.bridgeOnly()
+        if ((result == null || result.getStatusCode() != 200) && web != null
                 && DevBridgeClient.refreshAndProve(getContext()) == null) {
             closeQuietly(result);
             result = NativeHostBridge.fetchStatic(path);

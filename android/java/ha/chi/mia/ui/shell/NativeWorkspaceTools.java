@@ -3,11 +3,9 @@ package ha.chi.mia.ui.shell;
 import android.app.Activity;
 import android.widget.Toast;
 
-import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
 import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.files.WorkspaceFilesController;
-import ha.chi.mia.ui.model.AdminRequest;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.PathTarget;
@@ -28,7 +26,6 @@ import ha.chi.mia.ui.web.ToolPanel;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiPredicate;
@@ -277,25 +274,11 @@ public final class NativeWorkspaceTools {
             NativePathRouteHelper.installApk(act, path);
             return true;
         }
-        if (NativeHostBridge.bridgeOnly()) return openFileViewer(path, 0);
-        AdminRequest.TargetScope scope = AdminRequest.resolveTargetScope(path, currentWorkspace());
-        try {
-            AdminRequest.route(AdminRequest.Op.ARCHIVE_LIST,
-                Map.of("file", scope.relativePath(), "dir", ""), scope.workspace());
-            admin(ToolAdminPanel.Section.ARCHIVES, scope.workspace(), scope.relativePath(), 0);
-            return true;
-        } catch (IllegalArgumentException unsupported) {
-            NativePathRouteHelper.openMedia(act, path, PathTarget.guessMime(path));
-            return true;
-        }
+        return openFileViewer(path, 0);
     }
 
     boolean openFileViewer(String path, int line) {
         if (disposed || path == null || path.isEmpty()) return false;
-        if (!NativeHostBridge.bridgeOnly()) {
-            NativePathRouteHelper.openNativeTextPreview(act, theme, path, line, null);
-            return true;
-        }
         if (current instanceof SurfaceViewerToolPanel vp) {
             vp.openFile(path, line);
             return true;

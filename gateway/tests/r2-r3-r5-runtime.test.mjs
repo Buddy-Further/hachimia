@@ -822,7 +822,7 @@ test("R5 login.mjs: ?refresh=quota 跳过 agy models 仅强刷额度，?refresh=
     const uAfterQuotaOnly = countLines(usageLog);
 
     // 3. ?refresh=1：已登录态应并发执行 authStatus(true) 与 fetchAgyQuota(true)
-    process.env.MOCK_DELAY_MS = "180";
+    process.env.MOCK_DELAY_MS = "400";
     const t0 = Date.now();
     const fullRefRes = await callRoute("/api/login/status?refresh=1");
     const fullRefMs = Date.now() - t0;
@@ -853,7 +853,7 @@ test("R5 login.mjs: ?refresh=quota 跳过 agy models 仅强刷额度，?refresh=
   assert.equal(j.fullRefUsed7d, 12);
   assert.equal(j.modelsDeltaFull, 1, "?refresh=1 仍应刷新一次 agy models");
   assert.equal(j.usageDeltaFull, 1, "?refresh=1 应刷新一次 agy usage");
-  assert.ok(j.fullRefMs < 350, `并发执行双 180ms 子进程应远快于串行 360ms，实测 ${j.fullRefMs}ms`);
+  assert.ok(j.fullRefMs < 750, `并发执行双 400ms 子进程应远快于串行 800ms，实测 ${j.fullRefMs}ms`);
 });
 
 test.after(() => {

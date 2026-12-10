@@ -267,7 +267,7 @@ test("末尾状态行去重双计时 + 工具完成后切为等待回复，以�
   // 原生层对齐 v0.1.15：零 ScrollFeel 触摸篡改、纯 super.dispatchTouchEvent(e) 透传、FrameRate 不锁 preferredDisplayModeId
   assert.ok(!fs.existsSync(new URL("../../android/java/ha/chi/mia/ScrollFeel.java", import.meta.url)), "不应残留 ScrollFeel.java");
   assert.doesNotMatch(mainJava, /\bScrollFeel\b|scrollHold/);
-  assert.match(mainJava, /return super\.dispatchTouchEvent\(e\);/);
+  assert.ok(!mainJava.includes("new WebView(this)"), "MainActivity P4 原生壳不应保留遗留 new WebView(this) 聊天宿主");
   assert.doesNotMatch(frameJava, /preferredDisplayModeId|modeIdFor/);
 
   // 滚动、流式与动效对齐 v0.1.15：#chat 保持极简原生滚、.msg/.tool-body 不加 contain、MO 60Hz 采样、33ms 固定节拍吐字、抽屉原版毛玻璃与求索原版动效

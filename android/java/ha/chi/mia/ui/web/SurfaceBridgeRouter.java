@@ -59,6 +59,7 @@ public final class SurfaceBridgeRouter {
     private final Consumer<String> updateCurrentPage;
     private final Supplier<String> savedLangPref;
     private final SharedPreferences testPrefs;
+    private final boolean allowHostMaintenance;
     private final Map<Integer, PendingUpload> pendingUploads = new HashMap<>();
     private final SurfaceUploadBudget budget = new SurfaceUploadBudget();
     private NativeTheme theme;
@@ -69,13 +70,13 @@ public final class SurfaceBridgeRouter {
     SurfaceBridgeRouter(
         Activity act, NativeTheme theme, Handler ui, ExecutorService io, SurfaceGatewayClient gateway,
         NativeWebSurfacePane.Host host, BooleanSupplier isDestroyed,
-        Consumer<Map<String, Object>> postJson, Runnable markReady, Consumer<String> updateCurrentPage
+        Consumer<Map<String, Object>> postJson, Runnable markReady, Consumer<String> updateCurrentPage, boolean allowHostMaintenance
     ) {
         this.act = act; this.theme = theme; this.ui = ui; this.io = io; this.gateway = gateway;
         this.host = host; this.isDestroyed = isDestroyed; this.postJson = postJson;
         this.markReady = markReady; this.updateCurrentPage = updateCurrentPage;
         this.savedLangPref = () -> SurfaceAssetLoader.surfacePrefs(act).getString("ccapp.lang", "");
-        this.testPrefs = null;
+        this.testPrefs = null; this.allowHostMaintenance = allowHostMaintenance;
         syncLastSyncedPrefs();
         String saved = savedLangPref.get();
         lastSyncedLang = (saved != null && !saved.isEmpty()) ? saved : NativeHostBridge.lang();
@@ -85,7 +86,7 @@ public final class SurfaceBridgeRouter {
         this.act = null; this.theme = null; this.ui = null; this.io = null; this.gateway = null;
         this.host = host; this.isDestroyed = () -> false; this.postJson = m -> {};
         this.markReady = () -> {}; this.updateCurrentPage = p -> {};
-        this.savedLangPref = savedLangPref; this.testPrefs = null;
+        this.savedLangPref = savedLangPref; this.testPrefs = null; this.allowHostMaintenance = false;
         this.lastSyncedLang = initialLang == null ? "" : initialLang;
     }
 
@@ -93,7 +94,7 @@ public final class SurfaceBridgeRouter {
         this.act = null; this.theme = null; this.ui = null; this.io = null; this.gateway = null;
         this.host = host; this.isDestroyed = () -> false; this.postJson = postJson == null ? m -> {} : postJson;
         this.markReady = () -> {}; this.updateCurrentPage = p -> {};
-        this.testPrefs = uiPrefs;
+        this.testPrefs = uiPrefs; this.allowHostMaintenance = false;
         this.savedLangPref = () -> uiPrefs == null ? "" : uiPrefs.getString("ccapp.lang", "");
         String saved = savedLangPref.get();
         this.lastSyncedLang = saved != null ? saved : "";
@@ -344,6 +345,7 @@ public final class SurfaceBridgeRouter {
                 if (!v.isEmpty() && !v.equals(lastSyncedMode)) {
                     lastSyncedMode = v;
                     ThemePrefs.saveMode(act, v);
+                    NativeHostBridge.syncThemePrefs(act);
                     host.onThemePreferenceChanged();
                 }
             }
@@ -412,6 +414,8 @@ public final class SurfaceBridgeRouter {
             case "install_apk" -> host.onInstallApk(MiniJson.str(msg, "path", ""));
             case "open_html_preview" -> host.onOpenHtmlPreview(MiniJson.str(msg, "path", ""));
             case "save_as" -> SurfaceSaveAsHelper.startSaveAs(act, MiniJson.str(msg, "path", ""), MiniJson.str(msg, "name", ""), MiniJson.str(msg, "mime", ""));
+            case "pick_devkit" -> { if (allowHostMaintenance) NativeHostBridge.requestPickDevkit(act); }
+            case "uninstall" -> { if (allowHostMaintenance) { String item = MiniJson.str(msg, "item", ""); if ("devkit".equals(item) || "claude".equals(item) || "agy".equals(item)) NativeHostBridge.requestUninstall(act, item); } }
             default -> { /* ignore */ }
         }
     }

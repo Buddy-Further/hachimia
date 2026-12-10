@@ -6,7 +6,6 @@ import android.content.Intent;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Bundle;
 import android.webkit.WebResourceResponse;
 
 import java.io.File;
@@ -115,9 +114,8 @@ public final class NativeHostBridge {
     public static int gatewayPort() { return Env.port(); }
     public static boolean hasGatewayCredentials() { return !Env.token().isEmpty() && !Env.spawnKey().isEmpty(); }
     public static boolean hasProvedGatewayCredentials() {
-        if (!AppConfig.BRIDGE_ONLY) return hasGatewayCredentials();
         synchronized (BRIDGE_PROOF_LOCK) {
-            return hasGatewayCredentials() && bridgeCredGen > 0L && bridgeProvedGen == bridgeCredGen;
+            return hasGatewayCredentials() && !Env.currentCookie().isEmpty() && bridgeProvedGen == bridgeCredGen;
         }
     }
     public static String bridgeWorkspaceDir() { return Env.bridgeWorkspaceDir(); }
@@ -138,11 +136,29 @@ public final class NativeHostBridge {
         }
     }
 
+    static void invalidateGatewayProof() {
+        synchronized (BRIDGE_PROOF_LOCK) {
+            bridgeProvedGen = -1L;
+        }
+    }
+
     public static void resetGatewayBoot() {
         synchronized (BRIDGE_PROOF_LOCK) {
             bridgeProvedGen = -1L;
         }
         Env.resetBoot();
+    }
+
+    public static void notifyGatewayReady() {
+        synchronized (BRIDGE_PROOF_LOCK) {
+            if (hasGatewayCredentials() && !Env.currentCookie().isEmpty()) {
+                bridgeProvedGen = bridgeCredGen;
+            }
+        }
+        for (Runnable r : BRIDGE_READY_LISTENERS) {
+            try { r.run(); }
+            catch (Throwable t) { android.util.Log.w("hachimia", "bridgeReady listener error", t); }
+        }
     }
 
     public static boolean proveGateway(boolean force) {
@@ -153,14 +169,11 @@ public final class NativeHostBridge {
         boolean ok = Env.proveGateway(force);
         synchronized (BRIDGE_PROOF_LOCK) {
             if (gen == bridgeCredGen) {
-                bridgeProvedGen = ok ? gen : -1L;
+                bridgeProvedGen = (ok && !Env.currentCookie().isEmpty()) ? gen : -1L;
             }
         }
-        if (ok && AppConfig.BRIDGE_ONLY) {
-            for (Runnable r : BRIDGE_READY_LISTENERS) {
-                try { r.run(); }
-                catch (Throwable t) { android.util.Log.w("hachimia", "bridgeReady listener error", t); }
-            }
+        if (ok) {
+            notifyGatewayReady();
         }
         return ok;
     }
@@ -178,13 +191,19 @@ public final class NativeHostBridge {
     }
 
     public static String workspacePath(Context ctx) {
-        if (AppConfig.BRIDGE_ONLY) return Env.bridgeWorkspaceDir();
         return new Env(ctx).workspace().getPath();
     }
 
-    public static Bundle callDevBridge(Context ctx, String method) {
-        Uri uri = Uri.parse("content://" + AppConfig.MAIN_PKG + ".devbridge");
-        return ctx.getContentResolver().call(uri, method, null, null);
+    public static void requestPickDevkit(Activity act) {
+        if (act instanceof MainActivity ma) ma.requestPickDevkitFromUi();
+    }
+
+    public static void requestUninstall(Activity act, String item) {
+        if (act instanceof MainActivity ma) ma.requestUninstallFromUi(item);
+    }
+
+    public static void syncThemePrefs(Activity act) {
+        if (act instanceof MainActivity ma) ma.syncThemePrefs();
     }
 
     // ── 多语言（Tr） ──
