@@ -22,12 +22,13 @@ public final class NativeSseClient {
 
     public interface Listener {
         void onConnected(boolean resumed);
+        default void onConnected(boolean resumed, boolean sentSinceCursor) { onConnected(resumed); }
         void onDisconnected(String reason);
         void onEvent(NativeStreamEvent event);
     }
 
     private final Context appCtx;
-    private final String focusSessionId;
+    private volatile String focusSessionId;
     private final Listener listener;
     private final Object connLock = new Object();
     private volatile boolean stopped;
@@ -35,6 +36,7 @@ public final class NativeSseClient {
     private volatile String initialSince;
     private volatile String skipRunId;
     private volatile String lastEventId = "";
+    private volatile boolean lastAttemptSentSince;
     private Thread worker;
 
     public NativeSseClient(Context ctx, String focusSessionId, Listener listener) {
@@ -47,6 +49,10 @@ public final class NativeSseClient {
         this.initialSince = initialSince == null ? "" : initialSince;
         this.skipRunId = skipRunId == null ? "" : skipRunId;
         this.listener = listener;
+    }
+
+    public void updateFocusSessionId(String nextFocusSessionId) {
+        this.focusSessionId = nextFocusSessionId == null ? "" : nextFocusSessionId;
     }
 
     public void start() {
@@ -92,6 +98,7 @@ public final class NativeSseClient {
             try {
                 String sinceToken = !lastEventId.isEmpty() ? lastEventId : initialSince;
                 String skipToken = lastEventId.isEmpty() ? skipRunId : "";
+                lastAttemptSentSince = !sinceToken.isEmpty();
                 StringBuilder path = new StringBuilder("/api/native/events");
                 String sep = "?";
                 if (!focusSessionId.isEmpty()) {
@@ -195,7 +202,7 @@ public final class NativeSseClient {
         try {
             if (stopped) return false;
             if (ev instanceof NativeStreamEvent.Hello h) {
-                if (listener != null) listener.onConnected(h.resume());
+                if (listener != null) listener.onConnected(h.resume(), lastAttemptSentSince);
                 // 非续传 hello 或已带替代游标时才清初始续传参数，防止无 ID hello 后断线丢失 initialSince（B3-07）
                 if (!h.resume() || (id != null && !id.isEmpty())) {
                     initialSince = "";

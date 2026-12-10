@@ -27,6 +27,7 @@ import { PROVIDER, providerById } from "./providers.mjs";
 import { effectiveModel } from "./sessmodel.mjs";
 import { readAgentIndex } from "./agents.mjs";
 import { getAcpPoolBg } from "./acp.mjs";
+import { tasksOf } from "./tasks.mjs";
 
 const WITH_DEV_BRIDGE = process.env.CCAPP_WITH_DEV_BRIDGE === "1";
 const HOT_CHECK_INTERVAL_MS = 500;
@@ -747,6 +748,7 @@ export async function buildNativeSessionPage(file, {
       compactLine: ctxMeta.compactLine,
       lastRunDurationMs: turnStats.durationMs,
       lastRunOutputTokens: turnStats.outputTokens,
+      tasks: tasksOf(id),
     };
   }
 
@@ -883,6 +885,22 @@ function translateBusEvent(ctx, mod, ev, epoch = schemaEpoch) {
     return out;
   }
 
+  // #17: ACP 回落新建会话导致同轮 runId 从旧会话 A 换号到新会话 B，必须先于 focus 过滤更新 ctx.focus 与 liveRuns
+  if (ev.type === "init" && ev.runId && ev.sessionId && ev.switchedFrom) {
+    const entry = ctx.liveRuns.get(ev.runId);
+    if (entry) entry.state.sessionId = ev.sessionId;
+    if (!ctx.focus || ctx.focus === ev.switchedFrom || ctx.focus === ev.sessionId) {
+      if (ctx.focus === ev.switchedFrom) ctx.focus = ev.sessionId;
+      out.push({
+        type: "session_switched",
+        runId: ev.runId,
+        fromSessionId: ev.switchedFrom,
+        sessionId: ev.sessionId,
+      });
+    }
+    return out;
+  }
+
   // 分离焦点外透传与块翻译：非焦点会话只透传全局状态通知，绝不进入 reduceLiveEvent 或污染 liveRuns（B5-07）
   if (ctx.focus && ev.sessionId && ev.sessionId !== ctx.focus) {
     if (PASSTHROUGH_TYPES.has(ev.type)) out.push(ev);
@@ -1014,6 +1032,7 @@ export async function routeNative(req, res, u, p) {
           compactLine: ctxMeta.compactLine,
           lastRunDurationMs: 0,
           lastRunOutputTokens: liveOutTok,
+          tasks: tasksOf(sid),
         });
       }
       return sendJson(res, 404, { error: "not found", trashed: inTrash(sid) });
@@ -1022,10 +1041,64 @@ export async function routeNative(req, res, u, p) {
     const meta = peekSession(found.file);
     const title = NAMES[sid] || meta.title || "(无标题)";
     const before = u.searchParams.has("before") ? u.searchParams.get("before") : null;
+    const after = u.searchParams.has("after") ? u.searchParams.get("after") : null;
     const anchor = u.searchParams.has("anchor") ? String(u.searchParams.get("anchor") || "").trim() : "";
     const anchorOff = u.searchParams.has("off") ? Number(u.searchParams.get("off")) : NaN;
     const limit = Number(u.searchParams.get("limit")) || 120;
     const excludeFrom = Number(u.searchParams.get("exclude")) || (live ? live.startedAt : 0);
+
+    const buildForwardPayload = async (startByte, isAnchored) => {
+      maybeHotReload();
+      const { mod, epoch } = captureUiBlocks();
+      const budget = Math.max(20, Math.min(400, Math.floor(limit || 120)));
+      const itemLimit = Math.max(12, Math.min(40, Math.ceil(budget / 3)));
+      const sessCwd = meta.cwd || CFG.workspace;
+      const fwdPage = await readSessionForward(found.file, { after: startByte, limit: itemLimit, excludeFrom });
+      const anchorLedgers = loadSessionLedgers(sid);
+      const conv = mod.itemsToBlocks(fwdPage.items || [], { pageKey: "o" + fwdPage.from, mergeProse: true, cwd: sessCwd, live: !!live, agents: anchorLedgers.agents, bgList: anchorLedgers.bgList });
+      let blocks = conv.blocks;
+      const hasMoreNewer = fwdPage.next < fwdPage.size;
+      const snapLog = Array.isArray(liveLogSnap) ? liveLogSnap : (live && Array.isArray(live.log) ? live.log : null);
+      if (!hasMoreNewer && live && snapLog && snapLog.length) {
+        const st = mod.createLiveTurnState(live.id, sid, epoch, { mergeProse: true, compactToolPatches: true, cwd: sessCwd });
+        let doc = { schemaEpoch: epoch, blocks: [] };
+        for (const lev of snapLog) {
+          for (const p of mod.reduceLiveEvent(st, lev)) doc = mod.applyNativePatch(doc, p);
+        }
+        if (doc.blocks.length) blocks = blocks.concat(doc.blocks);
+      }
+      await enrichImageBlocks(blocks);
+      let anchorCtx = await latestContextTokens(found.file);
+      if (live && snapLog && snapLog.length) {
+        const liveCtx = extractLiveContextTokens(snapLog);
+        if (liveCtx !== undefined) anchorCtx = liveCtx;
+      }
+      const ctxMeta = sessionContextMeta(sid, snapLog);
+      const turnStats = await latestTurnStats(found.file);
+      return {
+        id: sid,
+        title,
+        cwd: sessCwd,
+        schemaEpoch: epoch,
+        blocks,
+        cursor: `${fwdPage.from}:0`,
+        hasMore: fwdPage.from > 0,
+        nextCursor: hasMoreNewer ? `${fwdPage.next}:0` : "",
+        hasMoreNewer,
+        anchored: isAnchored,
+        size: fwdPage.size,
+        liveRunId: live ? live.id : null,
+        toolResults: conv.orphanToolResults || {},
+        busBoot,
+        busSeq,
+        ...(typeof anchorCtx === "number" && Number.isFinite(anchorCtx) && anchorCtx >= 0 ? { contextTokens: anchorCtx } : {}),
+        contextWindow: ctxMeta.contextWindow,
+        compactLine: ctxMeta.compactLine,
+        lastRunDurationMs: turnStats.durationMs,
+        lastRunOutputTokens: turnStats.outputTokens,
+        tasks: tasksOf(sid),
+      };
+    };
 
     if (anchor) {
       let fwd = -1;
@@ -1039,42 +1112,14 @@ export async function routeNative(req, res, u, p) {
         if (fwd < 0) fwd = await findLineOffset(found.file, anchor);
       }
       if (fwd >= 0) {
-        maybeHotReload();
-        const { mod, epoch } = captureUiBlocks();
-        const budget = Math.max(20, Math.min(400, Math.floor(limit || 120)));
-        const itemLimit = Math.max(12, Math.min(40, Math.ceil(budget / 3)));
-        const sessCwd = meta.cwd || CFG.workspace;
-        const fwdPage = await readSessionForward(found.file, { after: fwd, limit: itemLimit, excludeFrom });
-        const anchorLedgers = loadSessionLedgers(sid);
-        const conv = mod.itemsToBlocks(fwdPage.items || [], { pageKey: "o" + fwdPage.from, mergeProse: true, cwd: sessCwd, live: !!live, agents: anchorLedgers.agents, bgList: anchorLedgers.bgList });
-        await enrichImageBlocks(conv.blocks);
-        let anchorCtx = await latestContextTokens(found.file);
-        if (live && liveLogSnap && liveLogSnap.length) {
-          const liveCtx = extractLiveContextTokens(liveLogSnap);
-          if (liveCtx !== undefined) anchorCtx = liveCtx;
-        }
-        const ctxMeta = sessionContextMeta(sid, liveLogSnap);
-        const turnStats = await latestTurnStats(found.file);
-        return sendJson(res, 200, {
-          id: sid,
-          title,
-          cwd: sessCwd,
-          schemaEpoch: epoch,
-          blocks: conv.blocks,
-          cursor: `${fwdPage.from}:0`,
-          hasMore: fwdPage.from > 0,
-          size: fwdPage.size,
-          anchored: true,
-          liveRunId: live ? live.id : null,
-          toolResults: conv.orphanToolResults || {},
-          busBoot,
-          busSeq,
-          ...(typeof anchorCtx === "number" && Number.isFinite(anchorCtx) && anchorCtx >= 0 ? { contextTokens: anchorCtx } : {}),
-          contextWindow: ctxMeta.contextWindow,
-          compactLine: ctxMeta.compactLine,
-          lastRunDurationMs: turnStats.durationMs,
-          lastRunOutputTokens: turnStats.outputTokens,
-        });
+        return sendJson(res, 200, await buildForwardPayload(fwd, true));
+      }
+    }
+
+    if (after !== null && after !== undefined && String(after).trim() !== "") {
+      const parsedAfter = Number(String(after).split(":")[0]);
+      if (Number.isFinite(parsedAfter) && parsedAfter >= 0) {
+        return sendJson(res, 200, await buildForwardPayload(Math.floor(parsedAfter), false));
       }
     }
 

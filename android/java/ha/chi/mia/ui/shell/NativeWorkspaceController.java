@@ -36,7 +36,7 @@ import java.util.function.Consumer;
 /**
  * P2 工作台总业务协调器：状态聚合与抽屉/聊天同步，输入回调路由至 NativeWorkspaceComposerRouter。
  */
-final class NativeWorkspaceController implements ComposerCallbacks, NativeChatController.GlobalListener, NativeDrawerController.Host, NativeSessionMetaSync.Host {
+public final class NativeWorkspaceController implements ComposerCallbacks, NativeChatController.GlobalListener, NativeDrawerController.Host, NativeSessionMetaSync.Host {
     private final Activity act;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newFixedThreadPool(3, r -> {
@@ -58,6 +58,8 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     private final ha.chi.mia.ui.model.PermModeScopeTracker permModeTracker = new ha.chi.mia.ui.model.PermModeScopeTracker();
     private LiveStatusModels.LiveSnapshot snapshot = LiveStatusModels.LiveSnapshot.EMPTY;
     private List<LiveStatusModels.TaskItem> currentTasks = List.of();
+    private String lastSseTasksSid = "";
+    private long lastSseTasksAtMs;
     private Providers accountProviders;
     private long accountRead;
     private long lastObservedGen = -1L;
@@ -147,7 +149,8 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     }
     void onHostResume() {
         if (destroyed) return;
-        drawerCtrl.onRefreshSessions(); metaSync.refreshQuotaOnResume(); metaSync.refreshProjectsAsync(); refreshAccountProviders();
+        drawerCtrl.onRefreshSessions(); chatView.controller().onHostResume();
+        metaSync.refreshQuotaOnResume(); metaSync.refreshProjectsAsync(); refreshAccountProviders();
     }
     private void onSharedSettingsChanged(NativeSettingsWrites.Scope scope) {
         if (destroyed) return;
@@ -209,38 +212,35 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     }
 
     private void prepareSessionSwitch() {
+        drawerCtrl.markUserActed();
         actions.cancelPendingAgentDialog(); NativeWorkspaceSessionOps.dismissUndoBannerFor(chatView);
         if (closeCenterPage != null) closeCenterPage.run();
         metaSync.clearActiveSessionCwdOverride(); metaSync.clearDraftProject(); currentTasks = List.of();
     }
-
     private void finishSessionSwitch() {
         syncStripsAndDrawer(); metaSync.refreshSessionModel();
         if (onCloseDrawerIfOverlay != null) onCloseDrawerIfOverlay.run();
     }
-
     @Override public void onSwitchToNewChat() {
-        prepareSessionSwitch(); metaSync.clearPendingNewPin();
+        prepareSessionSwitch(); drawerCtrl.noteActiveSession(""); metaSync.clearPendingNewPin();
         drawer.setActiveSessionId(""); composer.switchSession(""); chatView.openNewConversation(); finishSessionSwitch();
     }
-
     void onSwitchToNewChat(String projectId, String projectPath, String projectName) {
         onSwitchToNewChat(); metaSync.setDraftProject(projectId, projectPath, projectName);
         if (projectPath != null && !projectPath.isEmpty()) composer.setWorkspaceDir(projectPath);
     }
-
     @Override public void onSwitchToSession(SessionSummary summary, String searchQuery) {
         if (summary == null) return;
-        prepareSessionSwitch(); drawer.setActiveSessionId(summary.id()); composer.switchSession(summary.id());
+        prepareSessionSwitch(); drawerCtrl.noteActiveSession(summary.id());
+        drawer.setActiveSessionId(summary.id()); composer.switchSession(summary.id());
         if (!summary.cwd().isEmpty()) composer.setWorkspaceDir(summary.cwd());
         if (searchQuery != null && !searchQuery.isEmpty()) chatView.openSessionWithSearch(summary, searchQuery);
         else chatView.openSession(summary);
         finishSessionSwitch();
     }
-
     @Override public void onSwitchToBookmark(DrawerModels.BookmarkItem bm) {
         if (bm == null || bm.sid().isEmpty()) return;
-        prepareSessionSwitch();
+        prepareSessionSwitch(); drawerCtrl.noteActiveSession(bm.sid());
         SessionSummary target = new SessionSummary(bm.sid(), bm.title().isEmpty() ? "(无标题)" : bm.title(), bm.at(), 0L, false, 0, "");
         drawer.setActiveSessionId(bm.sid()); composer.switchSession(bm.sid()); chatView.openSessionAtBookmark(target, bm);
         finishSessionSwitch();
@@ -292,7 +292,10 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
             syncStripsAndDrawer();
             if (permsChanged || runChanged) chatView.refreshInteractiveBlocks(false);
         } else if (ev instanceof NativeStreamEvent.TasksUpdate tu) {
-            if (tu.sessionId().isEmpty() || tu.sessionId().equals(currentSessionId())) { currentTasks = tu.tasks(); syncStripsAndDrawer(); }
+            if (tu.sessionId().isEmpty() || tu.sessionId().equals(currentSessionId())) {
+                lastSseTasksAtMs = System.currentTimeMillis(); lastSseTasksSid = currentSessionId();
+                currentTasks = tu.tasks(); syncStripsAndDrawer();
+            }
         } else if (ev instanceof NativeStreamEvent.PermModeChanged pm) {
             LiveStatusModels.ActiveRunInfo curRun = activeRunForCurrent();
             if (permModeTracker.onPermModeEvent(pm, currentSessionId(), chatView.controller().trackedRunId(),
@@ -321,11 +324,17 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
 
     @Override public void onSessionAdopted(String newSessionId) {
         String adoptedCwd = metaSync.draftProjectPath();
-        composer.adoptNewSessionId(newSessionId); drawer.setActiveSessionId(newSessionId);
+        composer.adoptSwitchedSession("", newSessionId); drawer.setActiveSessionId(newSessionId); drawerCtrl.noteActiveSession(newSessionId);
         if (newSessionId != null && !newSessionId.isEmpty() && !adoptedCwd.isEmpty()) {
             metaSync.setActiveSessionCwdOverride(newSessionId, adoptedCwd); composer.setWorkspaceDir(adoptedCwd);
         }
         metaSync.clearPendingNewPin(); metaSync.clearDraftProject(); drawerCtrl.onRefreshSessions(); metaSync.refreshSessionModel();
+    }
+    public static boolean shouldApplyPageTasks(long fetchStartMs, long lastSseTasksAtMs) { return fetchStartMs >= lastSseTasksAtMs; }
+    @Override public void onSessionPageTasks(String sid, List<LiveStatusModels.TaskItem> tasks, long fetchStartMs) {
+        if (destroyed || sid == null || !sid.equals(currentSessionId())) return;
+        long sseAt = sid.equals(lastSseTasksSid) ? lastSseTasksAtMs : 0L;
+        if (shouldApplyPageTasks(fetchStartMs, sseAt)) { currentTasks = tasks == null ? List.of() : tasks; syncStripsAndDrawer(); }
     }
 
     @Override public void onAgentsUpdated() { chatView.refreshInteractiveBlocks(); }
@@ -348,9 +357,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     @Override public void onQueueRemove(String queueId) { io.execute(() -> { NativeActionClient.SimpleResult r = NativeActionClient.queueRemove(act, queueId); if (!r.ok()) ui.post(() -> toast("撤销失败：" + r.message())); }); }
     @Override public void onQueueClear(List<String> queueIds) { io.execute(() -> { NativeActionClient.SimpleResult r = NativeActionClient.queueClear(act, queueIds); if (!r.ok()) ui.post(() -> toast("清空队列失败：" + r.message())); }); }
     @Override public void onInterruptedContinue(LiveStatusModels.InterruptedRun run) {
-        if (run == null) return;
-        final String intrId = run.id();
-        composerRouter.onSendMessage("上一轮被系统中断了，请从断开的地方接着做完。", List.of(), "", "auto", () -> onInterruptedDismiss(intrId));
+        if (run != null) composerRouter.onSendMessage("上一轮被系统中断了，请从断开的地方接着做完。", List.of(), "", "auto", () -> onInterruptedDismiss(run.id()));
     }
     @Override public void onInterruptedResend(LiveStatusModels.InterruptedRun run) {
         if (run == null) return;
@@ -369,17 +376,12 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     @Override public boolean onBrowseFiles() { if (openFilesPane == null) return false; openFilesPane.run(); return true; }
     @Override public void onNewSession() { onSwitchToNewChat(); }
     @Override public void onPreviewAttachment(ComposerModels.AttachmentItem att) {
-        if (att == null || att.path().isEmpty()) {
-            toast(att != null && !att.name().isEmpty() ? att.name() : NativeTheme.t("（无详细内容）"));
-            return;
-        }
+        if (att == null || att.path().isEmpty()) { toast(att != null && !att.name().isEmpty() ? att.name() : NativeTheme.t("（无详细内容）")); return; }
         if (!att.isImage()) {
-            if (openPathHandler != null) openPathHandler.accept(att.path());
-            else toast(att.name().isEmpty() ? att.path() : att.name());
+            if (openPathHandler != null) openPathHandler.accept(att.path()); else toast(att.name().isEmpty() ? att.path() : att.name());
             return;
         }
-        ImageBlock blk = new ImageBlock("att:" + att.path(), "", "user", att.path(), "", att.name(), 0, 0, false);
-        ChatLightboxDialog.show(act, blk, chatView.imageLoader(), chatView.currentTheme());
+        ChatLightboxDialog.show(act, new ImageBlock("att:" + att.path(), "", "user", att.path(), "", att.name(), 0, 0, false), chatView.imageLoader(), chatView.currentTheme());
     }
     @Override public boolean onLoadAttachmentThumb(String path, int reqPx, Consumer<android.graphics.Bitmap> onLoaded) { return chatView.loadThumb(path, reqPx, onLoaded); }
     @Override public void onTakeScreenshotDelayed(int delaySec) { actions.takeScreenshot(currentSessionId(), delaySec); }
@@ -388,9 +390,9 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     @Override public void onOpenCapabilities() {
         if (openCenterPage != null) { openCenterPage.accept("caps", ""); return; }
         String cwd = chatView.controller().store().getState().cwd();
-        String msg = NativeTheme.t("工作目录") + "：" + (cwd.isEmpty() ? "-" : cwd) + "\n\n" + NativeTheme.t("输入 / 调用技能和命令");
         ThemeDialogHelper.showZeroAnim(ThemeDialogHelper.alertBuilder(act, chatView.currentTheme())
-            .setTitle(NativeTheme.t("能力与工具")).setMessage(msg).setPositiveButton(NativeTheme.t("关闭"), null).create(), null);
+            .setTitle(NativeTheme.t("能力与工具")).setMessage(NativeTheme.t("工作目录") + "：" + (cwd.isEmpty() ? "-" : cwd) + "\n\n" + NativeTheme.t("输入 / 调用技能和命令"))
+            .setPositiveButton(NativeTheme.t("关闭"), null).create(), null);
     }
 
     private NativeWorkspaceComposerRouter.Host createRouterHost() {
@@ -413,12 +415,10 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         long ticket = ++accountRead;
         io.execute(() -> {
             Providers loaded;
-            try { loaded = accountClient.readProviders(); }
-            catch (IOException unavailable) { return; }
+            try { loaded = accountClient.readProviders(); } catch (IOException unavailable) { return; }
             ui.post(() -> {
                 if (destroyed || ticket != accountRead) return;
-                accountProviders = loaded;
-                syncDrawerAccountInfo();
+                accountProviders = loaded; syncDrawerAccountInfo();
             });
         });
     }
@@ -434,10 +434,11 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     }
 
     private void tryAdoptFromSnapshot() {
-        if (!currentSessionId().isEmpty()) return;
-        LiveStatusModels.ActiveRunInfo run = snapshot.runForSession("", chatView.controller().trackedRunId());
-        if (run != null && !run.sessionId().isEmpty()) chatView.controller().adoptSessionFromSnapshot(run.sessionId());
+        String curSid = currentSessionId(), tracked = chatView.controller().trackedRunId();
+        LiveStatusModels.ActiveRunInfo run = snapshot.runForSession(curSid, tracked);
+        if (run == null || run.sessionId().isEmpty()) return;
+        if (curSid.isEmpty()) chatView.controller().adoptSessionFromSnapshot(run.sessionId());
+        else if (!curSid.equals(run.sessionId()) && run.id().equals(tracked)) chatView.controller().adoptSwitchedSessionFromSnapshot(curSid, run.sessionId());
     }
-
     private void toast(String msg) { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
 }

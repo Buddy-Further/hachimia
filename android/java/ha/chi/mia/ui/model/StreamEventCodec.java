@@ -129,6 +129,11 @@ public final class StreamEventCodec {
                 MiniJson.str(m, "sessionId", ""),
                 MiniJson.str(m, "runId", "")
             );
+            case "session_switched" -> new NativeStreamEvent.SessionSwitched(
+                MiniJson.str(m, "runId", ""),
+                MiniJson.str(m, "fromSessionId", ""),
+                MiniJson.str(m, "sessionId", "")
+            );
             case "quota" -> new NativeStreamEvent.QuotaSignal();
             case "billing" -> new NativeStreamEvent.BillingSignal();
             case "run_tokens" -> new NativeStreamEvent.RunTokens(

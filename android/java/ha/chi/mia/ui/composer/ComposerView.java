@@ -226,6 +226,15 @@ public final class ComposerView extends LinearLayout {
         }
     }
 
+    public void adoptSwitchedSession(String fromSid, String toSid) {
+        String prev = (fromSid == null || fromSid.isEmpty()) ? uploadTracker.currentSessionId() : fromSid;
+        if (uploadTracker.adoptSwitchedSession(prev, toSid)) {
+            draftStore.adoptSwitchedSession(prev, toSid);
+            attachmentBar.setUploadingCount(uploadTracker.uploadingCountForCurrent());
+            metaBar.setChatSessionActive(true);
+        }
+    }
+
     public void insertAtTrigger() {
         ComposerLayoutHelper.insertAtTrigger(pillBar);
         syncSendButtons();

@@ -32,6 +32,7 @@ public final class ChatPaginationController {
     private final LinearLayoutManager layoutManager;
     private final ChatAdapter adapter;
     private final Runnable onNeedLoadOlder;
+    private Runnable onNeedLoadNewer;
     private final Consumer<Boolean> onJumpBottomVisibility;
     private final int stickThresholdPx;
     private final int dragUnstickPx;
@@ -39,14 +40,18 @@ public final class ChatPaginationController {
     private boolean stickToBottom = true;
     private boolean userDragging;
     private boolean pendingInitialScrollToEnd = true;
+    private boolean anchoredInitialMode;
     private boolean pendingPrependCommit;
     private String pendingAnchorBlockId = "";
     private int pendingAnchorTopOffset;
     private int anchorPreCommitPos = -1;
     private boolean olderLoadRequested;
     private long olderCooldownUntilMs;
+    private boolean newerLoadRequested;
+    private long newerCooldownUntilMs;
     private boolean hasDroppedFromBottom;
     private boolean hasMoreOlder;
+    private boolean hasMoreNewer;
     private boolean lastJumpVisible;
 
     public ChatPaginationController(
@@ -92,37 +97,96 @@ public final class ChatPaginationController {
                 } else if (!userDragging || dy > 0) {
                     updateStickState();
                 }
-                if (!hasMoreOlder) return;
-                int first = layoutManager.findFirstVisibleItemPosition();
-                if (first != RecyclerView.NO_POSITION && first > LOAD_OLDER_THRESHOLD + 2) {
-                    olderCooldownUntilMs = 0L;
+                if (dy > 0) anchoredInitialMode = false;
+                if (hasMoreOlder) {
+                    int first = layoutManager.findFirstVisibleItemPosition();
+                    if (first != RecyclerView.NO_POSITION && first > LOAD_OLDER_THRESHOLD + 2) {
+                        olderCooldownUntilMs = 0L;
+                    }
+                    if (dy < 0 && first != RecyclerView.NO_POSITION && first <= LOAD_OLDER_THRESHOLD && !olderLoadRequested) {
+                        if (SystemClock.uptimeMillis() >= olderCooldownUntilMs) {
+                            olderLoadRequested = true;
+                            if (onNeedLoadOlder != null) onNeedLoadOlder.run();
+                        }
+                    }
                 }
-                if (dy < 0 && first != RecyclerView.NO_POSITION && first <= LOAD_OLDER_THRESHOLD && !olderLoadRequested) {
-                    if (SystemClock.uptimeMillis() >= olderCooldownUntilMs) {
-                        olderLoadRequested = true;
-                        if (onNeedLoadOlder != null) onNeedLoadOlder.run();
+                if (hasMoreNewer && (dy > 0 || !anchoredInitialMode)) {
+                    int count = adapter.getItemCount();
+                    int last = layoutManager.findLastVisibleItemPosition();
+                    if (last != RecyclerView.NO_POSITION && last < count - LOAD_OLDER_THRESHOLD - 2) {
+                        newerCooldownUntilMs = 0L;
+                    }
+                    if (shouldTriggerLoadNewer(hasMoreNewer, anchoredInitialMode, newerLoadRequested, last, count)) {
+                        if (SystemClock.uptimeMillis() >= newerCooldownUntilMs) {
+                            newerLoadRequested = true;
+                            if (onNeedLoadNewer != null) onNeedLoadNewer.run();
+                        }
                     }
                 }
             }
         });
     }
 
+    public void setOnNeedLoadNewer(Runnable onNeedLoadNewer) {
+        this.onNeedLoadNewer = onNeedLoadNewer;
+    }
+
+    public static boolean shouldTriggerLoadNewer(
+        boolean hasMoreNewer,
+        boolean anchoredInitialMode,
+        boolean loadingNewer,
+        int lastVisible,
+        int itemCount
+    ) {
+        return hasMoreNewer
+            && !anchoredInitialMode
+            && !loadingNewer
+            && itemCount > 0
+            && lastVisible >= 0
+            && lastVisible >= itemCount - LOAD_OLDER_THRESHOLD;
+    }
+
     public void resetForNewSession() {
         stickToBottom = true;
         pendingInitialScrollToEnd = true;
+        anchoredInitialMode = false;
         pendingPrependCommit = false;
         pendingAnchorBlockId = "";
         pendingAnchorTopOffset = 0;
         anchorPreCommitPos = -1;
         olderLoadRequested = false;
         olderCooldownUntilMs = 0L;
+        newerLoadRequested = false;
+        newerCooldownUntilMs = 0L;
         hasDroppedFromBottom = false;
         hasMoreOlder = false;
+        hasMoreNewer = false;
+        notifyJumpBtn();
+    }
+
+    public void setAnchoredInitialMode(boolean anchored) {
+        anchoredInitialMode = anchored;
+        if (anchored) {
+            pendingInitialScrollToEnd = false;
+            stickToBottom = false;
+        }
         notifyJumpBtn();
     }
 
     public void setHasMoreOlder(boolean hasMoreOlder) {
         this.hasMoreOlder = hasMoreOlder;
+    }
+
+    public void setHasMoreNewer(boolean hasMoreNewer) {
+        if (hasMoreNewer) {
+            stickToBottom = false;
+            pendingInitialScrollToEnd = false;
+            anchoredInitialMode = true;
+        }
+        if (this.hasMoreNewer != hasMoreNewer) {
+            this.hasMoreNewer = hasMoreNewer;
+            notifyJumpBtn();
+        }
     }
 
     public void markOlderLoadFinished() {
@@ -134,6 +198,16 @@ public final class ChatPaginationController {
     public void markOlderLoadFailed() {
         olderCooldownUntilMs = SystemClock.uptimeMillis() + OLDER_RETRY_COOLDOWN_MS;
         olderLoadRequested = false;
+    }
+
+    public void markNewerLoadFinished() {
+        newerLoadRequested = false;
+        newerCooldownUntilMs = 0L;
+    }
+
+    public void markNewerLoadFailed() {
+        newerCooldownUntilMs = SystemClock.uptimeMillis() + OLDER_RETRY_COOLDOWN_MS;
+        newerLoadRequested = false;
     }
 
     /** 标记即将发生翻旧页提交（不在 diff 前冻结旧像素偏移）。 */
@@ -172,6 +246,11 @@ public final class ChatPaginationController {
         return first;
     }
 
+    /** 纯 JVM 可测：存在向后未加载内容或处于锚点跳转初开态时，不得自动滚动到锚点页底。 */
+    public static boolean shouldKeepPendingInitialScrollToEnd(boolean pendingInitialScrollToEnd, boolean hasMoreNewerOrAnchored) {
+        return pendingInitialScrollToEnd && !hasMoreNewerOrAnchored;
+    }
+
     /** 纯 JVM 可测的提交后锚点决策器。 */
     public static PrependDecision decidePrependCommit(
         int itemCount,
@@ -183,15 +262,32 @@ public final class ChatPaginationController {
         boolean stickToBottom,
         boolean liveStreaming
     ) {
+        return decidePrependCommit(itemCount, pendingInitialScrollToEnd, pendingPrependCommit, pureTopPrepend,
+            hasAttachedChildren, hasAnchorBlockId, stickToBottom, liveStreaming, false);
+    }
+
+    public static PrependDecision decidePrependCommit(
+        int itemCount,
+        boolean pendingInitialScrollToEnd,
+        boolean pendingPrependCommit,
+        boolean pureTopPrepend,
+        boolean hasAttachedChildren,
+        boolean hasAnchorBlockId,
+        boolean stickToBottom,
+        boolean liveStreaming,
+        boolean hasMoreNewerOrAnchored
+    ) {
         if (itemCount <= 0) return PrependDecision.NONE;
-        if (pendingInitialScrollToEnd) return PrependDecision.SCROLL_BOTTOM;
+        if (shouldKeepPendingInitialScrollToEnd(pendingInitialScrollToEnd, hasMoreNewerOrAnchored)) {
+            return PrependDecision.SCROLL_BOTTOM;
+        }
         if (pendingPrependCommit) {
             if (pureTopPrepend && hasAttachedChildren && hasAnchorBlockId) {
                 return PrependDecision.PRESERVE_NATIVE;
             }
             return hasAnchorBlockId ? PrependDecision.SCROLL_FALLBACK : PrependDecision.NONE;
         }
-        if (stickToBottom && liveStreaming) return PrependDecision.SCROLL_BOTTOM;
+        if (stickToBottom && liveStreaming && !hasMoreNewerOrAnchored) return PrependDecision.SCROLL_BOTTOM;
         return PrependDecision.NONE;
     }
 
@@ -204,6 +300,8 @@ public final class ChatPaginationController {
         int count = adapter.getItemCount();
         String captured = pendingAnchorBlockId;
         int offset = pendingAnchorTopOffset;
+        boolean anchoredOrMoreNewer = hasMoreNewer || anchoredInitialMode;
+        if (anchoredOrMoreNewer) pendingInitialScrollToEnd = false;
         PrependDecision decision = decidePrependCommit(
             count,
             pendingInitialScrollToEnd,
@@ -212,7 +310,8 @@ public final class ChatPaginationController {
             layoutManager.getChildCount() > 0,
             !captured.isEmpty(),
             stickToBottom,
-            liveStreaming
+            liveStreaming,
+            anchoredOrMoreNewer
         );
 
         if (count <= 0) {
@@ -220,13 +319,14 @@ public final class ChatPaginationController {
             return;
         }
 
-        if (pendingInitialScrollToEnd) {
+        if (decision == PrependDecision.SCROLL_BOTTOM && pendingInitialScrollToEnd) {
             pendingInitialScrollToEnd = false;
             clearPrependState();
             olderCooldownUntilMs = 0L;
             scrollToBottomImmediate();
             return;
         }
+        if (anchoredOrMoreNewer) pendingInitialScrollToEnd = false;
 
         if (pendingPrependCommit) {
             clearPrependState();
@@ -319,12 +419,12 @@ public final class ChatPaginationController {
         int extent = recyclerView.computeVerticalScrollExtent();
         int offset = recyclerView.computeVerticalScrollOffset();
         boolean canDown = range > extent && (offset + extent) < range;
-        stickToBottom = isNearBottomPx(range, extent, offset, stickThresholdPx, canDown);
+        stickToBottom = !hasMoreNewer && isNearBottomPx(range, extent, offset, stickThresholdPx, canDown);
         notifyJumpBtn();
     }
 
     private void notifyJumpBtn() {
-        boolean nextVisible = hasDroppedFromBottom || (!stickToBottom && adapter.getBlockCount() > 4);
+        boolean nextVisible = hasDroppedFromBottom || hasMoreNewer || (!stickToBottom && adapter.getBlockCount() > 4);
         if (nextVisible != lastJumpVisible) {
             lastJumpVisible = nextVisible;
             if (onJumpBottomVisibility != null) {

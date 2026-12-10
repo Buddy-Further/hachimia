@@ -1011,6 +1011,58 @@ public final class QiusuoComposerDrawerTest {
             "#13/#6: new blank draft #2 must have independent uploadingCount=0");
         check(!t3.resolve(oBlank1).matchesCurrent(),
             "#13/#6: blank #1 upload must not match new blank draft #2");
+
+        // #17 Medium: 已有会话 A 上传未完成时触发 ACP 换号 A->B，in-flight ownerToken 应跟随归属 B；且与手动切回 A 的新上传隔离
+        ComposerUploadTracker tAcp = new ComposerUploadTracker();
+        DraftStore dAcp = DraftStore.forPreferences(new MemorySharedPreferences());
+        tAcp.switchSession("A");
+        String tokA1 = tAcp.captureOwnerTokenFor("A");
+        tAcp.adjustUploadingCount(tokA1, 1);
+        check(tAcp.uploadingCountForCurrent() == 1, "#17: A has 1 in-flight upload");
+
+        check(tAcp.adoptSwitchedSession("A", "B"), "#17: ACP switches A -> B");
+        dAcp.adoptSwitchedSession("A", "B");
+        check("B".equals(tAcp.currentSessionId()) && tAcp.uploadingCountForCurrent() == 1,
+            "#17: B inherits in-flight upload count");
+
+        // 子场景 1：仍在 B 上时上传完成，tokA1 必须命中 B（清空 B 的计数并把附件存入 B）
+        ComposerUploadTracker.OwnerResolution rSwitched = tAcp.resolve(tokA1);
+        check("B".equals(rSwitched.storageSessionId()) && rSwitched.matchesCurrent(),
+            "#17: in-flight token captured on A resolves to switched B (got sid=" + rSwitched.storageSessionId() + ")");
+        int cntAfterB = tAcp.adjustUploadingCount(tokA1, -1);
+        check(cntAfterB == 0 && tAcp.uploadingCountForCurrent() == 0,
+            "#17: completing tokA1 decrements B uploadingCount to 0 (got " + cntAfterB + ", cur=" + tAcp.uploadingCountForCurrent() + ")");
+        dAcp.putAway(rSwitched.storageSessionId(), "", List.of(att));
+        check(dAcp.get("B") != null && dAcp.get("B").attachments().size() == 1 && dAcp.get("A") == null,
+            "#17: attachment from switched upload is placed in B only");
+
+        // 子场景 2：换号 A->B 后用户手动切回 A 再开新上传 tokA2，换号前 tokA1 仍归 B，tokA2 归 A 互不串号
+        ComposerUploadTracker tIso = new ComposerUploadTracker();
+        DraftStore dIso = DraftStore.forPreferences(new MemorySharedPreferences());
+        tIso.switchSession("A");
+        String tokBeforeSwitch = tIso.captureOwnerTokenFor("A");
+        tIso.adjustUploadingCount(tokBeforeSwitch, 1);
+        check(tIso.adoptSwitchedSession("A", "B"), "#17: ACP switches A -> B for isolation case");
+        tIso.switchSession("A"); // 手动切回 A（新访问代次）
+        check(tIso.uploadingCountForCurrent() == 0, "#17: manual switch back to A starts with count=0");
+        String tokAfterReturnA = tIso.captureOwnerTokenFor("A");
+        tIso.adjustUploadingCount(tokAfterReturnA, 1);
+        check(tIso.uploadingCountForCurrent() == 1, "#17: new upload on A increments A count=1");
+
+        ComposerUploadTracker.OwnerResolution rOld = tIso.resolve(tokBeforeSwitch);
+        ComposerUploadTracker.OwnerResolution rNew = tIso.resolve(tokAfterReturnA);
+        check("B".equals(rOld.storageSessionId()) && !rOld.matchesCurrent(),
+            "#17: pre-switch token still resolves to B even after returning to A (got " + rOld.storageSessionId() + ")");
+        check("A".equals(rNew.storageSessionId()) && rNew.matchesCurrent(),
+            "#17: post-return token resolves to A (got " + rNew.storageSessionId() + ")");
+        tIso.adjustUploadingCount(tokBeforeSwitch, -1);
+        check(tIso.uploadingCountForCurrent() == 1,
+            "#17: finishing pre-switch token must not clear A's new upload count");
+        dIso.putAway(rOld.storageSessionId(), "", List.of(att));
+        check(dIso.get("B") != null && dIso.get("B").attachments().size() == 1 && dIso.get("A") == null,
+            "#17: pre-switch attachment lands on B, not A");
+        tIso.adjustUploadingCount(tokAfterReturnA, -1);
+        check(tIso.uploadingCountForCurrent() == 0, "#17: finishing A's own upload clears A count to 0");
     }
 
     private static void testBatch01SystemShareSwitchFix6() throws Exception {

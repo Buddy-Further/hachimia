@@ -225,7 +225,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         if (summary == null) return;
         NativeDetailDialogs.dismissQuotaPopover();
         recyclerView.stopScroll();
-        resetViewCaches();
+        resetViewCaches(); layoutHelper.prepareAnchoredOpen();
         controller.openSessionWithSearch(summary, query);
         syncStateImmediate();
     }
@@ -234,7 +234,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
         if (summary == null) return;
         NativeDetailDialogs.dismissQuotaPopover();
         recyclerView.stopScroll();
-        resetViewCaches();
+        resetViewCaches(); layoutHelper.prepareAnchoredOpen();
         controller.openSessionAtBookmark(summary, bm);
         syncStateImmediate();
     }

@@ -21,8 +21,21 @@ public record NativeSessionPage(
     long busSeq,
     int contextTokens,
     long lastRunDurationMs,
-    int lastRunOutputTokens
+    int lastRunOutputTokens,
+    String nextCursor,
+    boolean hasMoreNewer,
+    boolean anchored,
+    List<LiveStatusModels.TaskItem> tasks
 ) {
+    public NativeSessionPage(
+        String id, String title, String cwd, int schemaEpoch, List<UiBlock> blocks,
+        String cursor, boolean hasMore, long size, String liveRunId, Map<String, ToolResultPatch> toolResults,
+        String busBoot, long busSeq, int contextTokens, long lastRunDurationMs, int lastRunOutputTokens
+    ) {
+        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults,
+            busBoot, busSeq, contextTokens, lastRunDurationMs, lastRunOutputTokens, "", false, false, List.of());
+    }
+
     public NativeSessionPage(
         String id,
         String title,
@@ -38,7 +51,7 @@ public record NativeSessionPage(
         long busSeq,
         int contextTokens
     ) {
-        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, busBoot, busSeq, contextTokens, 0L, 0);
+        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, busBoot, busSeq, contextTokens, 0L, 0, "", false, false, List.of());
     }
 
     public NativeSessionPage(
@@ -55,7 +68,7 @@ public record NativeSessionPage(
         String busBoot,
         long busSeq
     ) {
-        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, busBoot, busSeq, -1, 0L, 0);
+        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, busBoot, busSeq, -1, 0L, 0, "", false, false, List.of());
     }
 
     public NativeSessionPage(
@@ -70,7 +83,7 @@ public record NativeSessionPage(
         String liveRunId,
         Map<String, ToolResultPatch> toolResults
     ) {
-        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, "", 0L, -1, 0L, 0);
+        this(id, title, cwd, schemaEpoch, blocks, cursor, hasMore, size, liveRunId, toolResults, "", 0L, -1, 0L, 0, "", false, false, List.of());
     }
 
     public NativeSessionPage {
@@ -89,5 +102,7 @@ public record NativeSessionPage(
         contextTokens = contextTokens < 0 ? -1 : contextTokens;
         lastRunDurationMs = Math.max(0L, lastRunDurationMs);
         lastRunOutputTokens = Math.max(0, lastRunOutputTokens);
+        nextCursor = UiBlock.safe(nextCursor);
+        tasks = tasks == null ? List.of() : List.copyOf(tasks);
     }
 }

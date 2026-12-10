@@ -390,6 +390,7 @@ public final class NativeBlockCodecTest {
 
         verifyWave0ContextUsageModels();
         verifyM6ProtocolAndSubagentLifecycle();
+        verifyBatch03ModelContracts();
 
         System.out.println("PASS NativeBlockCodecTest (" + passed + " assertions, 13 golden fixtures)");
     }
@@ -660,6 +661,111 @@ public final class NativeBlockCodecTest {
             .withOlderPage(pageNoTok);
         check(csOther.contextUsage().equals(csAfterRefreshNewTok.contextUsage()),
             "ChatState metadata and older-page transitions preserve contextUsage");
+    }
+
+    private static void verifyBatch03ModelContracts() {
+        // #17: StreamEventCodec decodes session_switched
+        NativeStreamEvent evSw = StreamEventCodec.decodeStreamEvent(
+            "{\"type\":\"session_switched\",\"runId\":\"run-acp-1\",\"fromSessionId\":\"acp-A\",\"sessionId\":\"acp-B\"}"
+        );
+        check(evSw instanceof NativeStreamEvent.SessionSwitched sw
+            && "run-acp-1".equals(sw.runId())
+            && "acp-A".equals(sw.fromSessionId())
+            && "acp-B".equals(sw.sessionId()),
+            "#17 StreamEventCodec decodes session_switched with runId/fromSessionId/sessionId");
+
+        // N01: multi-page ChatState.withRefreshedInitialPage merges tail & toolResults while keeping older pages when droppedFromBottom==0
+        ParagraphBlock oldBlk = new ParagraphBlock("b-old", "m-old", "user", "body", 0, 0, "", false, "第0页历史消息", List.of());
+        ParagraphBlock tailKeep = new ParagraphBlock("b-t1", "m-t1", "user", "body", 0, 0, "", false, "第1页问题", List.of());
+        ParagraphBlock staleLive = new ParagraphBlock("live:r1:a1:b0", "live:r1:a1", "assistant", "body", 0, 0, "", false, "半截流式", List.of());
+        ParagraphBlock finalReply = new ParagraphBlock("b-t2", "m-t2", "assistant", "body", 0, 0, "", false, "完整落盘回复", List.of());
+
+        NativeSessionPage initTail = new NativeSessionPage("s-n01", "T", "/w", 1, List.of(tailKeep), "100:0", true, 500L, "r1", Map.of(), "b1", 1L);
+        NativeSessionPage olderPg = new NativeSessionPage("s-n01", "T", "/w", 1, List.of(oldBlk), "0:0", false, 500L, "", Map.of(), "b1", 1L);
+        ChatState multiPaged = ChatState.initial(1L, "s-n01", "T")
+            .withInitialPage(initTail)
+            .withOlderPage(olderPg);
+        BlockReducer.Document liveDoc = BlockReducer.applyEvent(
+            multiPaged.toDocument(),
+            new NativeStreamEvent.PatchBlocks("s-n01", "r1", "live:r1:a1", 1, 0, 0, List.of(staleLive)),
+            0
+        );
+        ChatState withStaleLive = multiPaged.withDocument(liveDoc, true);
+        long prevPrependSeq = withStaleLive.prependSeq();
+
+        ha.chi.mia.ui.model.ToolResultPatch trNew = new ha.chi.mia.ui.model.ToolResultPatch("tg-1", true, false, "工具输出结果");
+        NativeSessionPage refreshedTail = new NativeSessionPage(
+            "s-n01", "T刷新", "/w", 1,
+            List.of(tailKeep, finalReply),
+            "120:0", true, 900L, "", Map.of("tg-1", trNew), "b1", 5L
+        );
+        ChatState merged = withStaleLive.withRefreshedInitialPage(refreshedTail);
+        check(merged.pages().size() == 2 && merged.droppedFromBottom() == 0,
+            "N01 preserves 2 pages without bottom drop");
+        check(merged.prependSeq() == prevPrependSeq && "0:0".equals(merged.oldestCursor()),
+            "N01 keeps prependSeq and oldestCursor stable");
+        check(!merged.liveStreaming(),
+            "N01 exits liveStreaming when refreshed page has empty liveRunId");
+        check(merged.blocks().size() == 3
+            && "b-old".equals(merged.blocks().get(0).blockId())
+            && "b-t1".equals(merged.blocks().get(1).blockId())
+            && "b-t2".equals(merged.blocks().get(2).blockId()),
+            "N01 preserves older page prefix and reconciles refreshed tail replacing live block");
+        check(merged.toolResults().containsKey("tg-1") && "工具输出结果".equals(merged.toolResults().get("tg-1").text()),
+            "N01 merges refreshed tail toolResults");
+
+        // N01 Low: 零重叠刷新页时 pages 块数之和必须等于 blocks.size()
+        ParagraphBlock bNewTail = new ParagraphBlock("b-new-only", "m-new-only", "assistant", "body", 0, 0, "", false, "全新尾块", List.of());
+        NativeSessionPage zeroOverlapTail = new NativeSessionPage(
+            "s-n01", "T零重叠", "/w", 1, List.of(bNewTail), "300:0", true, 950L, "", Map.of(), "b1", 6L
+        );
+        ChatState zeroOverlapMerged = multiPaged.withRefreshedInitialPage(zeroOverlapTail);
+        int sumCounts = 0;
+        for (BlockReducer.PageSlice ps : zeroOverlapMerged.pages()) sumCounts += ps.blockCount();
+        check(zeroOverlapMerged.blocks().size() == 3 && sumCounts == zeroOverlapMerged.blocks().size(),
+            "N01 zero-overlap multi-page refresh preserves pages blockCount sum == blocks.size() (sum="
+                + sumCounts + ", size=" + zeroOverlapMerged.blocks().size() + ")");
+
+        // #18 + #20: BlockCodec decodes anchored / nextCursor / hasMoreNewer / tasks, and ChatState.withNewerPage appends contiguously
+        NativeSessionPage anchoredPage = BlockCodec.decodeSessionPage(
+            "{\"id\":\"s-bm\",\"title\":\"BM\",\"cwd\":\"/w\",\"schemaEpoch\":1,"
+            + "\"cursor\":\"100:0\",\"hasMore\":true,\"nextCursor\":\"200:0\",\"hasMoreNewer\":true,\"anchored\":true,"
+            + "\"size\":900,\"busBoot\":\"b1\",\"busSeq\":2,"
+            + "\"tasks\":[{\"id\":\"t1\",\"subject\":\"修复分页\",\"status\":\"in_progress\",\"activeForm\":\"修复中\"}],"
+            + "\"blocks\":[{\"type\":\"paragraph\",\"blockId\":\"b10\",\"msgId\":\"m10\",\"role\":\"user\",\"variant\":\"body\",\"text\":\"书签消息\"}]}"
+        );
+        check(anchoredPage.anchored() && "200:0".equals(anchoredPage.nextCursor()) && anchoredPage.hasMoreNewer(),
+            "#18 BlockCodec decodes anchored, nextCursor, hasMoreNewer");
+        check(anchoredPage.tasks().size() == 1 && "修复分页".equals(anchoredPage.tasks().get(0).subject()),
+            "#20 BlockCodec decodes session tasks list");
+
+        ChatState bmState = ChatState.initial(2L, "s-bm", "BM").withInitialPage(anchoredPage);
+        check(bmState.hasMoreNewer() && "200:0".equals(bmState.nextCursor()) && bmState.canLoadNewerOrJumpLatest(),
+            "#18 ChatState preserves hasMoreNewer/nextCursor from anchored page");
+
+        NativeSessionPage newerMid = BlockCodec.decodeSessionPage(
+            "{\"id\":\"s-bm\",\"title\":\"BM\",\"cwd\":\"/w\",\"schemaEpoch\":1,"
+            + "\"cursor\":\"100:0\",\"hasMore\":true,\"nextCursor\":\"300:0\",\"hasMoreNewer\":true,"
+            + "\"size\":950,\"busBoot\":\"b1\",\"busSeq\":2,"
+            + "\"blocks\":[{\"type\":\"paragraph\",\"blockId\":\"b10\",\"msgId\":\"m10\",\"role\":\"user\",\"variant\":\"body\",\"text\":\"书签消息\"},"
+            + "{\"type\":\"paragraph\",\"blockId\":\"b20\",\"msgId\":\"m20\",\"role\":\"assistant\",\"variant\":\"body\",\"text\":\"中间页消息\"}]}"
+        );
+        ChatState afterMid = bmState.withNewerPage(newerMid);
+        check(afterMid.blocks().size() == 2 && "b20".equals(afterMid.blocks().get(1).blockId())
+            && afterMid.hasMoreNewer() && "300:0".equals(afterMid.nextCursor())
+            && afterMid.prependSeq() == bmState.prependSeq(),
+            "#18 ChatState.withNewerPage appends middle page deduplicated without bumping prependSeq");
+
+        NativeSessionPage newerTail = BlockCodec.decodeSessionPage(
+            "{\"id\":\"s-bm\",\"title\":\"BM\",\"cwd\":\"/w\",\"schemaEpoch\":1,"
+            + "\"cursor\":\"200:0\",\"hasMore\":true,\"nextCursor\":\"\",\"hasMoreNewer\":false,"
+            + "\"size\":1000,\"busBoot\":\"b1\",\"busSeq\":3,"
+            + "\"blocks\":[{\"type\":\"paragraph\",\"blockId\":\"b30\",\"msgId\":\"m30\",\"role\":\"assistant\",\"variant\":\"body\",\"text\":\"真实最新消息\"}]}"
+        );
+        ChatState afterTail = afterMid.withNewerPage(newerTail);
+        check(afterTail.blocks().size() == 3 && "b30".equals(afterTail.blocks().get(2).blockId())
+            && !afterTail.hasMoreNewer() && afterTail.nextCursor().isEmpty(),
+            "#18 ChatState.withNewerPage clears hasMoreNewer upon reaching real end");
     }
 
     private static List<UiBlock> verifyStreamEquivalence(Path fixDir, String name) throws Exception {

@@ -29,11 +29,18 @@ public final class ComposerUploadTracker {
     public long draftEpoch() { return draftEpoch; }
 
     public String captureOwnerToken() {
-        return !currentSessionId.isEmpty() ? PREFIX_SID + currentSessionId : PREFIX_EP + draftEpoch;
+        if (!currentSessionId.isEmpty()) adoptedEpochToSid.putIfAbsent(draftEpoch, currentSessionId);
+        return PREFIX_EP + draftEpoch;
     }
 
     public String captureOwnerTokenFor(String sessionId) {
-        if (sessionId != null && !sessionId.isEmpty()) return PREFIX_SID + sessionId;
+        if (sessionId != null && !sessionId.isEmpty()) {
+            if (sessionId.equals(currentSessionId)) {
+                adoptedEpochToSid.putIfAbsent(draftEpoch, currentSessionId);
+                return PREFIX_EP + draftEpoch;
+            }
+            return PREFIX_SID + sessionId;
+        }
         return currentSessionId.isEmpty() ? PREFIX_EP + draftEpoch : "";
     }
 
@@ -42,6 +49,7 @@ public final class ComposerUploadTracker {
         if (next.equals(currentSessionId)) return false;
         draftEpoch++;
         currentSessionId = next;
+        if (!next.isEmpty()) adoptedEpochToSid.put(draftEpoch, next);
         return true;
     }
 
@@ -55,6 +63,21 @@ public final class ComposerUploadTracker {
             uploadingByKey.put(newKey, countForKey(newKey) + blankUploads);
         }
         currentSessionId = realSessionId;
+        return true;
+    }
+
+    /** #17：ACP 在已有会话上回落换号（A -> B）时原地迁移上传计数，并重写当前访问代次的归属映射到 B（隔离手动切回 A 的新上传）。 */
+    public boolean adoptSwitchedSession(String fromSid, String toSid) {
+        if (toSid == null || toSid.isEmpty()) return false;
+        if (currentSessionId.isEmpty()) return adoptNewSessionId(toSid);
+        if (fromSid != null && !fromSid.isEmpty() && !fromSid.equals(currentSessionId)) return false;
+        if (toSid.equals(currentSessionId)) return false;
+        adoptedEpochToSid.put(draftEpoch, toSid);
+        String oldKey = PREFIX_SID + currentSessionId;
+        String newKey = PREFIX_SID + toSid;
+        Integer n = uploadingByKey.remove(oldKey);
+        if (n != null && n > 0) uploadingByKey.put(newKey, countForKey(newKey) + n);
+        currentSessionId = toSid;
         return true;
     }
 

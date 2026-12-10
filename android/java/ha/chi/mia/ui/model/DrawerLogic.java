@@ -204,6 +204,57 @@ public final class DrawerLogic {
         return "";
     }
 
+    /** #8：统计当前块之后同角色、同正文前缀的消息页脚数，用于实时消息认领传给后端的 nth 参数。 */
+    public static int countLaterBookmarkMatches(List<UiBlock> blocks, String clickedBlockId, String targetRole, String bodyText) {
+        if (blocks == null || blocks.isEmpty() || clickedBlockId == null || clickedBlockId.isEmpty()) return 0;
+        String want = bodyText == null ? "" : bodyText.trim();
+        if (want.length() > 200) want = want.substring(0, 200);
+        if (want.isEmpty()) return 0;
+        String role = targetRole == null ? "" : targetRole;
+        int start = -1;
+        for (int i = 0; i < blocks.size(); i++) {
+            if (clickedBlockId.equals(blocks.get(i).blockId())) {
+                start = i;
+                break;
+            }
+        }
+        if (start < 0) return 0;
+        int count = 0;
+        for (int i = start + 1; i < blocks.size(); i++) {
+            if (blocks.get(i) instanceof MsgFooterBlock fb && role.equals(fb.role())) {
+                String txt = fb.copyText() == null ? "" : fb.copyText().trim();
+                if (txt.startsWith(want)) count++;
+            }
+        }
+        return count;
+    }
+
+    public enum BootAction { OPEN_SESSION, OPEN_NEW_CHAT, NO_OP }
+
+    public record BootSessionDecision(BootAction action, SessionSummary session) {}
+
+    /** #19：重启/重建首次会话列表到达时的恢复决策，避免列表延迟到达时强切回 list[0]。 */
+    public static BootSessionDecision resolveBootSession(
+        String savedSid,
+        boolean hasSavedPref,
+        List<SessionSummary> list,
+        boolean userActedBeforeBoot
+    ) {
+        if (userActedBeforeBoot) return new BootSessionDecision(BootAction.NO_OP, null);
+        if (hasSavedPref) {
+            if (savedSid == null || savedSid.isEmpty()) {
+                return new BootSessionDecision(BootAction.OPEN_NEW_CHAT, null);
+            }
+            if (list != null) {
+                for (SessionSummary s : list) {
+                    if (savedSid.equals(s.id())) return new BootSessionDecision(BootAction.OPEN_SESSION, s);
+                }
+            }
+        }
+        if (list != null && !list.isEmpty()) return new BootSessionDecision(BootAction.OPEN_SESSION, list.get(0));
+        return new BootSessionDecision(BootAction.OPEN_NEW_CHAT, null);
+    }
+
     private static String normalizeForSearch(String s) {
         if (s == null || s.isEmpty()) return "";
         return s.replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);

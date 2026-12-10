@@ -62,6 +62,23 @@ public final class NativeChatClient {
         return fetchPagePath(ctx, path.toString());
     }
 
+    /** #18：按 nextCursor 向最新方向续读一页（?after=）。 */
+    public static PageResult fetchSessionPageAfter(
+        Context ctx,
+        String sessionId,
+        String afterCursor,
+        int blockBudget
+    ) {
+        if (sessionId == null || sessionId.isEmpty() || afterCursor == null || afterCursor.isEmpty()) {
+            return new PageResult(false, null, 400, "后向游标为空");
+        }
+        int clamped = Math.max(20, Math.min(400, blockBudget));
+        String path = "/api/native/session/" + Uri.encode(sessionId)
+            + "?after=" + Uri.encode(afterCursor)
+            + "&limit=" + clamped;
+        return fetchPagePath(ctx, path);
+    }
+
     private static PageResult fetchPagePath(Context ctx, String path) {
         DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, path);
         if (!res.ok()) {

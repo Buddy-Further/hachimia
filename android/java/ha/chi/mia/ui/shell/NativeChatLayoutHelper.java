@@ -52,12 +52,16 @@ final class NativeChatLayoutHelper {
         this.pagination = new ChatPaginationController(recyclerView, layoutManager, adapter,
             () -> controller.loadOlderPage(this::markOlderDone, this::markOlderFailed),
             chrome::setJumpBottomVisible);
+        this.pagination.setOnNeedLoadNewer(() -> controller.loadNewerPage(this::markNewerDone, this::markNewerFailed));
         this.liveSync = new ChatLivenessSync(controller, chrome, adapter, pagination);
         controller.setOnLivenessChanged(() -> liveSync.onStateOrLivenessChanged(controller.store().getState()));
         adapter.setOnBeforePrependCommit(pagination::preparePrependAnchor);
         adapter.setOnBeforeCommitDispatch(pagination::samplePrependAnchorAtCommit);
-        adapter.setOnListCommitted(pureTopPrepend ->
-            pagination.onListCommitted(controller.store().getState().liveStreaming(), pureTopPrepend));
+        adapter.setOnListCommitted(pureTopPrepend -> {
+            ChatState st = controller.store().getState();
+            if (st.hasMoreNewer()) pagination.setHasMoreNewer(true);
+            pagination.onListCommitted(st.liveStreaming(), pureTopPrepend);
+        });
         adapter.attachStore(controller.store());
 
         this.selectionOverlay = new ChatSelectionOverlay(recyclerView, adapter, theme, onCopyText);
@@ -78,6 +82,9 @@ final class NativeChatLayoutHelper {
         int pos = adapter.adapterPositionForBlock(index);
         if (pos < 0 || pos >= adapter.getItemCount()) return;
         recyclerView.stopScroll();
+        if (controller.store().getState().hasMoreNewer()) {
+            pagination.setAnchoredInitialMode(true);
+        }
         layoutManager.scrollToPositionWithOffset(pos, Math.max(0, recyclerView.getHeight() / 4));
         pagination.updateStickState();
     }
@@ -99,17 +106,20 @@ final class NativeChatLayoutHelper {
         pagination.resetForNewSession();
     }
 
+    void prepareAnchoredOpen() { pagination.setAnchoredInitialMode(true); }
+
     void renderChrome(ChatState s) {
         if (destroyed || s == null || s.viewGen() < lastChromeViewGen) return;
         lastChromeViewGen = s.viewGen();
         chrome.renderChrome(s);
         liveSync.onStateOrLivenessChanged(s);
         pagination.setHasMoreOlder(s.hasMoreOlder());
+        pagination.setHasMoreNewer(s.hasMoreNewer());
         pagination.setHasDroppedFromBottom(s.droppedFromBottom() > 0);
     }
 
     void onJumpBottomClicked(ShellLayoutHelper.FoldState foldState, Runnable syncImmediate) {
-        if (controller.store().getState().droppedFromBottom() > 0) {
+        if (controller.store().getState().canLoadNewerOrJumpLatest()) {
             controller.reloadLatestKeepingView(() -> { recyclerView.stopScroll(); resetViewCaches(foldState); });
             syncImmediate.run();
         } else {
@@ -122,6 +132,8 @@ final class NativeChatLayoutHelper {
     boolean isStickingToBottom() { return pagination.isStickingToBottom(); }
     private void markOlderDone() { pagination.markOlderLoadFinished(); }
     private void markOlderFailed() { pagination.markOlderLoadFailed(); }
+    private void markNewerDone() { pagination.markNewerLoadFinished(); }
+    private void markNewerFailed() { pagination.markNewerLoadFailed(); }
 
     void postUpdateStickState() {
         if (destroyed || stickUpdatePending) return;

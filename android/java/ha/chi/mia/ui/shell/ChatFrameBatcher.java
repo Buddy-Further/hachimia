@@ -114,8 +114,9 @@ public final class ChatFrameBatcher {
                     if (pendingDocEvents == null) pendingDocEvents = new ArrayList<>(Math.min(n - i, 16));
                     pendingDocEvents.add(ev);
                 } else {
+                    int gapGuard = cur.hasMoreNewer() ? Math.max(1, cur.droppedFromBottom()) : cur.droppedFromBottom();
                     if (pendingDocEvents != null && !pendingDocEvents.isEmpty()) {
-                        BlockReducer.Document nd = BlockReducer.applyBatch(doc, pendingDocEvents, cur.droppedFromBottom());
+                        BlockReducer.Document nd = BlockReducer.applyBatch(doc, pendingDocEvents, gapGuard);
                         if (nd != doc) { doc = nd; docChanged = true; }
                         pendingDocEvents.clear();
                     }
@@ -123,6 +124,11 @@ public final class ChatFrameBatcher {
                         BlockReducer.Document nd = BlockReducer.applyEvent(doc, rl);
                         if (nd != doc) { doc = nd; docChanged = true; }
                         if (!cur.sessionId().isEmpty()) flags[0] = true;
+                    } else if (ev instanceof NativeStreamEvent.SessionSwitched sw) {
+                        if (matchesSwitchForState(cur, sw)) {
+                            cur = adoptSwitchedSession(cur, sw.sessionId());
+                            adoptedSid[0] = sw.sessionId();
+                        }
                     } else if (ev instanceof NativeStreamEvent.RunLifecycle rl) {
                         if (cur.sessionId().isEmpty() && !rl.sessionId().isEmpty()) {
                             cur = adoptSessionId(cur, rl.sessionId());
@@ -150,12 +156,12 @@ public final class ChatFrameBatcher {
                         }
                     } else if (ev instanceof NativeStreamEvent.AgEvent ag) {
                         if ("done".equals(ag.k())) {
-                            BlockReducer.Document nd = BlockReducer.applyEvent(doc, ag, cur.droppedFromBottom());
+                            BlockReducer.Document nd = BlockReducer.applyEvent(doc, ag, gapGuard);
                             if (nd != doc) { doc = nd; docChanged = true; }
                         }
                         if (!cur.sessionId().isEmpty()) flags[1] = true;
                     } else if (ev instanceof NativeStreamEvent.SubDoneEvent sub) {
-                        BlockReducer.Document nd = BlockReducer.applyEvent(doc, sub, cur.droppedFromBottom());
+                        BlockReducer.Document nd = BlockReducer.applyEvent(doc, sub, gapGuard);
                         if (nd != doc) { doc = nd; docChanged = true; }
                         if (!cur.sessionId().isEmpty()) flags[1] = true;
                     } else if (ev instanceof NativeStreamEvent.Usage u) {
@@ -176,7 +182,8 @@ public final class ChatFrameBatcher {
                 }
             }
             if (pendingDocEvents != null && !pendingDocEvents.isEmpty()) {
-                BlockReducer.Document nd = BlockReducer.applyBatch(doc, pendingDocEvents, cur.droppedFromBottom());
+                int gapGuard = cur.hasMoreNewer() ? Math.max(1, cur.droppedFromBottom()) : cur.droppedFromBottom();
+                BlockReducer.Document nd = BlockReducer.applyBatch(doc, pendingDocEvents, gapGuard);
                 if (nd != doc) { doc = nd; docChanged = true; }
             }
             if (docChanged || live != cur.liveStreaming()) {
@@ -216,12 +223,26 @@ public final class ChatFrameBatcher {
         return out;
     }
 
+    static boolean matchesSwitchForState(ChatState s, NativeStreamEvent.SessionSwitched sw) {
+        if (s == null || sw == null || sw.sessionId().isEmpty()) return false;
+        String cur = s.sessionId();
+        return cur.isEmpty() ? sw.fromSessionId().isEmpty() : cur.equals(sw.fromSessionId());
+    }
+
+    static ChatState adoptSwitchedSession(ChatState s, String sid) {
+        return new ChatState(s.viewGen(), sid, s.title(), s.cwd(), s.schemaEpoch(), s.blocks(), s.pages(),
+            s.toolResults(), "0:0", false, false, s.loadingOlder(),
+            s.liveStreaming(), s.sseConnected(), s.error(), s.expandedToolIds(),
+            s.blocksSeq() + 1L, s.prependSeq(), s.droppedFromBottom(), s.contextUsage(),
+            s.lastRunDurationMs(), s.lastRunOutputTokens(), s.nextCursor(), s.hasMoreNewer());
+    }
+
     static ChatState adoptSessionId(ChatState s, String sid) {
         return new ChatState(s.viewGen(), sid, s.title(), s.cwd(), s.schemaEpoch(), s.blocks(), s.pages(),
             s.toolResults(), s.oldestCursor(), s.hasMoreOlder(), s.loadingInitial(), s.loadingOlder(),
             s.liveStreaming(), s.sseConnected(), s.error(), s.expandedToolIds(),
             s.blocksSeq(), s.prependSeq(), s.droppedFromBottom(), s.contextUsage(),
-            s.lastRunDurationMs(), s.lastRunOutputTokens());
+            s.lastRunDurationMs(), s.lastRunOutputTokens(), s.nextCursor(), s.hasMoreNewer());
     }
 
     private static final class DefaultFrameScheduler implements FrameScheduler {

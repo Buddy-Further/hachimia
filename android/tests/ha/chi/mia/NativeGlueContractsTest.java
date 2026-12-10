@@ -80,6 +80,7 @@ public final class NativeGlueContractsTest {
         testAdversarialShellAndSecurityContracts();
         testBatch04SurfaceBridgeBehaviors();
         testBatch02InterruptAndPermContracts();
+        testBatch03ChatStreamTasksAndBookmarksContracts();
 
         System.out.println("PASS NativeGlueContractsTest (" + passed + " assertions)");
     }
@@ -767,6 +768,52 @@ public final class NativeGlueContractsTest {
             new DevBridgeClient.FetchResult(false, 422, "{\"ok\":false,\"error\":\"answers_unsupported\",\"message\":\"当前 ACP 权限通道不支持回传提问答案\"}", "/api/perm/answer", "HTTP 422"));
         check(!err422.ok() && err422.statusCode() == 422 && err422.message().contains("不支持回传提问答案"),
             "#14 NativeActionClient surfaces server 422 message clearly");
+    }
+
+    private static void testBatch03ChatStreamTasksAndBookmarksContracts() {
+        // #16: Hello(resume=false) while holding prior initialSince triggers silent catch-up refresh
+        check(ha.chi.mia.ui.shell.NativeChatStreamHelper.shouldRefreshOnHelloReconnect(false, true),
+            "#16 non-resume Hello reconnect with initialSince triggers catch-up refresh");
+        check(!ha.chi.mia.ui.shell.NativeChatStreamHelper.shouldRefreshOnHelloReconnect(true, true),
+            "#16 resume=true Hello does not trigger redundant full refresh");
+        check(!ha.chi.mia.ui.shell.NativeChatStreamHelper.shouldRefreshOnHelloReconnect(false, false),
+            "#16 initial cold Hello without initialSince does not trigger redundant refresh");
+
+        // #20: Page tasks vs live SSE tasks race guard
+        check(ha.chi.mia.ui.shell.NativeWorkspaceController.shouldApplyPageTasks(200L, 150L),
+            "#20 newer HTTP page tasks after last SSE task event apply cleanly");
+        check(!ha.chi.mia.ui.shell.NativeWorkspaceController.shouldApplyPageTasks(100L, 150L),
+            "#20 stale HTTP page tasks fetched before newer SSE task event are ignored");
+
+        // #8: NativeDrawerClient bookmark payload includes nth + SessionAuxCache live alias bind/unbind
+        String bmBody = NativeDrawerClient.buildAddBookmarkJson("s1", "live:r1:u0", 0, "user", "同正文", 1);
+        Map<String, Object> parsedBm = MiniJson.asObj(MiniJson.parse(bmBody));
+        check(MiniJson.numInt(parsedBm, "nth", -1) == 1,
+            "#8 NativeDrawerClient.buildAddBookmarkJson serializes nth");
+
+        ha.chi.mia.ui.shell.SessionAuxCache aux = new ha.chi.mia.ui.shell.SessionAuxCache();
+        ha.chi.mia.ui.model.DrawerModels.BookmarkItem bm1 = new ha.chi.mia.ui.model.DrawerModels.BookmarkItem(
+            "bm-id-1", "s1", "T", "uuid-1", 10L, 0, "user", "同正文", 0L);
+        ha.chi.mia.ui.model.DrawerModels.BookmarkItem bm2 = new ha.chi.mia.ui.model.DrawerModels.BookmarkItem(
+            "bm-id-2", "s1", "T", "uuid-2", 20L, 0, "user", "同正文", 0L);
+        aux.setBookmarks("s1", List.of(bm1, bm2));
+        aux.bindBookmarkForMsg("s1", "live:r1:u0", bm1);
+        aux.bindBookmarkForMsg("s1", "live:r2:u0", bm2);
+
+        List<ha.chi.mia.ui.model.UiBlock> dupBlocks = List.of(
+            new ha.chi.mia.ui.model.MsgFooterBlock("f1", "live:r1:u0", "user", "", "同正文", false),
+            new ha.chi.mia.ui.model.MsgFooterBlock("f2", "live:r2:u0", "user", "", "同正文", false)
+        );
+        ha.chi.mia.ui.model.DrawerModels.BookmarkItem hit1 = aux.resolveBookmarkForMsg("s1", "live:r1:u0", 0, "user", "同正文", dupBlocks);
+        ha.chi.mia.ui.model.DrawerModels.BookmarkItem hit2 = aux.resolveBookmarkForMsg("s1", "live:r2:u0", 0, "user", "同正文", dupBlocks);
+        check(hit1 != null && "bm-id-1".equals(hit1.id()), "#8 live:r1:u0 resolves exact bm-id-1");
+        check(hit2 != null && "bm-id-2".equals(hit2.id()), "#8 live:r2:u0 resolves exact bm-id-2 without cross-matching");
+
+        aux.removeBookmark("s1", "bm-id-1", "live:r1:u0");
+        ha.chi.mia.ui.model.DrawerModels.BookmarkItem afterRemove1 = aux.resolveBookmarkForMsg("s1", "live:r1:u0", 0, "user", "同正文", dupBlocks);
+        ha.chi.mia.ui.model.DrawerModels.BookmarkItem afterRemove2 = aux.resolveBookmarkForMsg("s1", "live:r2:u0", 0, "user", "同正文", dupBlocks);
+        check(afterRemove1 == null, "#8 removing bm-id-1 clears live:r1:u0 even with identical body on live:r2:u0");
+        check(afterRemove2 != null && "bm-id-2".equals(afterRemove2.id()), "#8 live:r2:u0 remains bookmarked");
     }
 
     private static String readRepoFile(String relPath) throws IOException {

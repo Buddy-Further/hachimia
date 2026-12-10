@@ -43,6 +43,7 @@ public final class P2NativeChatAndDrawerTest {
         testDrawerGroupingAndFiltering();
         testBookmarkAndSearchJumpLocator();
         testDrawerCodecAndAgentsLedger();
+        testBatch03BookmarkAndBootSessionContracts();
         System.out.println("PASS P2NativeChatAndDrawerTest (" + assertions + " assertions)");
     }
 
@@ -391,6 +392,41 @@ public final class P2NativeChatAndDrawerTest {
         eq(steps.size(), 3, "agent steps count");
         eq(steps.get(0).summary(), "a.java", "agent tool_use summary");
         eq(steps.get(2).text(), "调研结论", "agent assistant reply");
+    }
+
+    private static void testBatch03BookmarkAndBootSessionContracts() {
+        // #8: 同正文两条用户消息计算 nth 计数（第1条后有1条同正文 -> nth=1；第2条后无 -> nth=0）
+        List<UiBlock> blocks = List.of(
+            new MsgHeaderBlock("h1", "u:11111111-1111-1111-1111-111111111111", "user", "你", "", false),
+            new ParagraphBlock("p1", "u:11111111-1111-1111-1111-111111111111", "user", "body", 0, 0, "", false, "重复提问", List.of()),
+            new MsgFooterBlock("f1", "u:11111111-1111-1111-1111-111111111111", "user", "", "重复提问", false),
+            new MsgHeaderBlock("h2", "live:r1:u0", "user", "你", "", false),
+            new ParagraphBlock("p2", "live:r1:u0", "user", "body", 0, 0, "", false, "重复提问", List.of()),
+            new MsgFooterBlock("f2", "live:r1:u0", "user", "", "重复提问", false)
+        );
+        eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f1", "user", "重复提问"), 1,
+            "#8 earlier duplicate user message counts 1 later match");
+        eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f2", "user", "重复提问"), 0,
+            "#8 latest live duplicate user message counts 0 later match");
+
+        // #19: 重建恢复上次活跃会话（而非列表首条 A），且延迟到达列表不得覆盖用户重建后手动新建/切入
+        List<SessionSummary> sessions = List.of(
+            new SessionSummary("sess-A", "会话 A", 200L, 100L, false, 0, "/w"),
+            new SessionSummary("sess-B", "会话 B", 100L, 50L, false, 0, "/w")
+        );
+        DrawerLogic.BootSessionDecision dRestoreB = DrawerLogic.resolveBootSession("sess-B", true, sessions, false);
+        eq(dRestoreB.action(), DrawerLogic.BootAction.OPEN_SESSION, "#19 restores saved sess-B action");
+        eq(dRestoreB.session() != null ? dRestoreB.session().id() : "", "sess-B", "#19 picks sess-B over list[0]=sess-A");
+
+        DrawerLogic.BootSessionDecision dNewChatSaved = DrawerLogic.resolveBootSession("", true, sessions, false);
+        eq(dNewChatSaved.action(), DrawerLogic.BootAction.OPEN_NEW_CHAT, "#19 saved empty session restores new chat");
+
+        DrawerLogic.BootSessionDecision dUserActed = DrawerLogic.resolveBootSession("sess-B", true, sessions, true);
+        eq(dUserActed.action(), DrawerLogic.BootAction.NO_OP, "#19 delayed sessions list must not override user selection");
+
+        DrawerLogic.BootSessionDecision dFirstInstall = DrawerLogic.resolveBootSession("", false, sessions, false);
+        eq(dFirstInstall.action(), DrawerLogic.BootAction.OPEN_SESSION, "#19 fresh install falls back to first session");
+        eq(dFirstInstall.session() != null ? dFirstInstall.session().id() : "", "sess-A", "#19 fresh install picks sess-A");
     }
 
     private static void eq(Object actual, Object expected, String msg) {

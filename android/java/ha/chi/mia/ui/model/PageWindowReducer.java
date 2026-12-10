@@ -79,4 +79,109 @@ public final class PageWindowReducer {
             0
         );
     }
+
+    /** N01：在多页上滑态且未丢弃底部页面时，保留历史旧页并就地合并刷新后的尾页与 toolResults。 */
+    public static ChatState refreshTailPage(ChatState s, NativeSessionPage page) {
+        boolean streaming = !page.liveRunId().isEmpty();
+        String nextSid = page.id().isEmpty() ? s.sessionId() : page.id();
+        String nextTitle = page.title().isEmpty() ? s.title() : page.title();
+        String nextCwd = page.cwd().isEmpty() ? s.cwd() : page.cwd();
+        int nextEpoch = Math.max(s.schemaEpoch(), page.schemaEpoch());
+        ContextUsageState nextCtx = s.contextUsage().withPageTokens(page.contextTokens());
+        long nextDur = page.lastRunDurationMs() > 0L ? page.lastRunDurationMs() : s.lastRunDurationMs();
+        int nextOut = page.lastRunOutputTokens() > 0 ? page.lastRunOutputTokens() : s.lastRunOutputTokens();
+
+        List<UiBlock> nonLive = new ArrayList<>(s.blocks().size());
+        for (UiBlock b : s.blocks()) {
+            if (!b.msgId().startsWith("live:") && !b.blockId().startsWith("live:")) {
+                nonLive.add(b);
+            }
+        }
+        java.util.HashSet<String> tailIds = new java.util.HashSet<>(page.blocks().size() * 2);
+        for (UiBlock b : page.blocks()) tailIds.add(b.blockId());
+        int cut = nonLive.size();
+        for (int i = 0; i < nonLive.size(); i++) {
+            if (tailIds.contains(nonLive.get(i).blockId())) {
+                cut = i;
+                break;
+            }
+        }
+        List<UiBlock> merged = new ArrayList<>(cut + page.blocks().size());
+        for (int i = 0; i < cut; i++) merged.add(nonLive.get(i));
+        merged.addAll(page.blocks());
+        List<UiBlock> finalBlocks = Collections.unmodifiableList(merged);
+
+        List<BlockReducer.PageSlice> nextPages = new ArrayList<>(s.pages().size());
+        if (s.pages().size() <= 1) {
+            nextPages.add(new BlockReducer.PageSlice(page.cursor(), finalBlocks.size()));
+        } else {
+            int remaining = cut;
+            for (int i = 0; i < s.pages().size() - 1; i++) {
+                BlockReducer.PageSlice ps = s.pages().get(i);
+                int cnt = Math.min(remaining, Math.max(0, ps.blockCount()));
+                remaining -= cnt;
+                nextPages.add(new BlockReducer.PageSlice(ps.pageCursor(), cnt));
+            }
+            if (remaining > 0) {
+                BlockReducer.PageSlice prevTail = s.pages().get(s.pages().size() - 1);
+                nextPages.add(new BlockReducer.PageSlice(prevTail.pageCursor(), remaining));
+            }
+            nextPages.add(new BlockReducer.PageSlice(page.cursor(), page.blocks().size()));
+        }
+
+        java.util.LinkedHashMap<String, ToolResultPatch> combined = new java.util.LinkedHashMap<>(s.toolResults());
+        combined.putAll(page.toolResults());
+        java.util.Map<String, ToolResultPatch> prunedTr = BlockReducer.pruneToolResults(
+            s.blocks(), finalBlocks, combined, BlockReducer.MAX_UNMATCHED_TOOL_RESULTS
+        );
+        boolean changed = !finalBlocks.equals(s.blocks()) || !prunedTr.equals(s.toolResults());
+        long nextBlocksSeq = changed ? (s.blocksSeq() + 1L) : s.blocksSeq();
+        return new ChatState(
+            s.viewGen(), nextSid, nextTitle, nextCwd, nextEpoch,
+            finalBlocks, Collections.unmodifiableList(nextPages), prunedTr,
+            s.oldestCursor(), s.hasMoreOlder(), false, s.loadingOlder(), streaming, s.sseConnected(), "",
+            s.expandedToolIds(), nextBlocksSeq, s.prependSeq(), s.droppedFromBottom(), nextCtx, nextDur, nextOut,
+            s.nextCursor(), s.hasMoreNewer()
+        );
+    }
+
+    /** #18：按 ?after= 顺序向最新方向续读一页（去重合并并在超限时从顶部裁剪，不增加 prependSeq）。 */
+    public static ChatState appendNewerPage(ChatState s, NativeSessionPage newer) {
+        java.util.HashSet<String> seen = new java.util.HashSet<>(s.blocks().size() * 2);
+        for (UiBlock b : s.blocks()) seen.add(b.blockId());
+        List<UiBlock> merged = new ArrayList<>(s.blocks().size() + newer.blocks().size());
+        merged.addAll(s.blocks());
+        int added = 0;
+        for (UiBlock b : newer.blocks()) {
+            if (seen.add(b.blockId())) {
+                merged.add(b);
+                added++;
+            }
+        }
+        List<BlockReducer.PageSlice> nextPages = new ArrayList<>(s.pages().size() + 1);
+        nextPages.addAll(s.pages());
+        nextPages.add(new BlockReducer.PageSlice(newer.cursor(), added));
+
+        BlockReducer.PagedWindow trimmed = trimPagesFromTop(
+            Collections.unmodifiableList(merged), nextPages, s.oldestCursor(), s.hasMoreOlder(), ChatState.UI_MAX_CACHED_PAGES
+        );
+        java.util.LinkedHashMap<String, ToolResultPatch> combined = new java.util.LinkedHashMap<>(s.toolResults());
+        combined.putAll(newer.toolResults());
+        java.util.Map<String, ToolResultPatch> prunedTr = BlockReducer.pruneToolResults(
+            merged, trimmed.blocks(), combined, BlockReducer.MAX_UNMATCHED_TOOL_RESULTS
+        );
+        boolean moreNewer = newer.hasMoreNewer();
+        String nextCur = moreNewer ? newer.nextCursor() : "";
+        boolean streaming = !newer.liveRunId().isEmpty() && !moreNewer;
+        long nextSeq = added > 0 || !prunedTr.equals(s.toolResults()) ? (s.blocksSeq() + 1L) : s.blocksSeq();
+        return new ChatState(
+            s.viewGen(), s.sessionId(), s.title(), s.cwd(), Math.max(s.schemaEpoch(), newer.schemaEpoch()),
+            trimmed.blocks(), trimmed.pages(), prunedTr,
+            trimmed.oldestCursor(), trimmed.hasMoreOlder(), false, false, streaming, s.sseConnected(), "",
+            s.expandedToolIds(), nextSeq, s.prependSeq(), 0, s.contextUsage(),
+            newer.lastRunDurationMs() > 0L ? newer.lastRunDurationMs() : s.lastRunDurationMs(),
+            newer.lastRunOutputTokens() > 0 ? newer.lastRunOutputTokens() : s.lastRunOutputTokens(),
+            nextCur, moreNewer
+        );
+    }
 }

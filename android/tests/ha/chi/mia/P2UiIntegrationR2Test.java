@@ -119,6 +119,7 @@ public final class P2UiIntegrationR2Test {
         testZeroAnimStylesAndDrawableResources();
         testGate2SizeAdjustReadingColAndLightboxGuards();
         testAllUiScrollablesDisableOverscrollAndDialogsRouteZeroAnim();
+        testBatch03SessionSwitchAndNewerPaginationContracts();
 
         System.out.println("PASS P2UiIntegrationR2Test (" + passed + " assertions)");
     }
@@ -1054,5 +1055,80 @@ public final class P2UiIntegrationR2Test {
             "ToolAdminDialog routes AlertDialog through ThemeDialogHelper.showZeroAnim");
         check(!Pattern.compile("\\bd\\.show\\s*\\(").matcher(toolAdminStripped).find(),
             "ToolAdminDialog does not call d.show() directly");
+    }
+
+    private static void testBatch03SessionSwitchAndNewerPaginationContracts() {
+        // #17: ChatFrameBatcher handles SessionSwitched for matching run/session without losing view, ignores other runs
+        NativeSessionPage pgA = new NativeSessionPage(
+            "acp-A", "ACP A", "/w", 1, List.of(para("b-a1", "m-a1", "初始消息A")),
+            "50:0", true, 100L, "run-1", Map.of(), "b1", 1L
+        );
+        ChatState initA = ChatState.initial(20L, "acp-A", "ACP A").withInitialPage(pgA);
+        Store<ChatState> store = new Store<>(initA);
+        RecordingScheduler scheduler = new RecordingScheduler();
+        List<RecordedBatch> batches = new ArrayList<>();
+        ChatFrameBatcher batcher = new ChatFrameBatcher(store, scheduler, (gen, next, adopted, refresh, agents) ->
+            batches.add(new RecordedBatch(gen, next, adopted, refresh, agents))
+        );
+        batcher.reset(20L);
+
+        batcher.enqueue(20L, new NativeStreamEvent.SessionSwitched("run-1", "acp-A", "acp-B"));
+        batcher.enqueue(20L, new NativeStreamEvent.PatchBlocks("acp-B", "run-1", "live:run-1:a0", 1, 0, 0,
+            List.of(para("live:run-1:a0:b0", "live:run-1:a0", "assistant", "新正文"))));
+        scheduler.runScheduledFrame();
+
+        check(batches.size() == 1, "#17 SessionSwitched batch emitted");
+        ChatState sB = batches.get(0).nextState;
+        check("acp-B".equals(sB.sessionId()), "#17 ChatState sessionId switched to acp-B");
+        check(!sB.hasMoreOlder() && "0:0".equals(sB.oldestCursor()), "#17 older pagination cursor reset on switched session");
+        check(sB.blocks().size() == 2 && "b-a1".equals(sB.blocks().get(0).blockId())
+            && "live:run-1:a0:b0".equals(sB.blocks().get(1).blockId()),
+            "#17 SessionSwitched keeps prior turn and appends new session B stream blocks");
+
+        // Concurrent other run switching must NOT hijack current view acp-B
+        batcher.enqueue(20L, new NativeStreamEvent.SessionSwitched("run-other", "acp-X", "acp-Y"));
+        scheduler.runScheduledFrame();
+        check("acp-B".equals(store.getState().sessionId()),
+            "#17 unrelated run SessionSwitched does not hijack acp-B");
+
+        // #18: ChatFrameBatcher blocks unseen live PatchBlocks when hasMoreNewer == true (anchored bookmark window)
+        NativeSessionPage anchored = ha.chi.mia.ui.model.BlockCodec.decodeSessionPage(
+            "{\"id\":\"s-bm\",\"title\":\"BM\",\"cwd\":\"/w\",\"schemaEpoch\":1,"
+            + "\"cursor\":\"100:0\",\"hasMore\":true,\"nextCursor\":\"200:0\",\"hasMoreNewer\":true,\"anchored\":true,"
+            + "\"size\":500,\"liveRunId\":\"r-live\",\"busBoot\":\"b1\",\"busSeq\":1,"
+            + "\"blocks\":[{\"type\":\"paragraph\",\"blockId\":\"b-bm\",\"msgId\":\"m-bm\",\"role\":\"user\",\"variant\":\"body\",\"text\":\"书签内容\"}]}"
+        );
+        ChatState anchoredState = ChatState.initial(30L, "s-bm", "BM").withInitialPage(anchored);
+        Store<ChatState> bmStore = new Store<>(anchoredState);
+        ChatFrameBatcher bmBatcher = new ChatFrameBatcher(bmStore, scheduler, (g, n, a, r, ag) -> {});
+        bmBatcher.reset(30L);
+        bmBatcher.enqueue(30L, new NativeStreamEvent.PatchBlocks("s-bm", "r-live", "live:r-live:a9", 1, 0, 0,
+            List.of(para("live:r-live:a9:b0", "live:r-live:a9", "assistant", "不应插到书签中间的实时块"))));
+        scheduler.runScheduledFrame();
+        check(bmStore.getState().blocks().size() == 1 && "b-bm".equals(bmStore.getState().blocks().get(0).blockId()),
+            "#18 ChatFrameBatcher guards unseen live PatchBlocks when hasMoreNewer == true");
+
+        // #18: ChatPaginationController.shouldTriggerLoadNewer behavior
+        check(ChatPaginationController.shouldTriggerLoadNewer(true, false, false, 15, 20),
+            "#18 triggers load-newer when scrolled near bottom of anchored list");
+        check(!ChatPaginationController.shouldTriggerLoadNewer(false, false, false, 19, 20),
+            "#18 does not trigger load-newer when hasMoreNewer == false");
+        check(!ChatPaginationController.shouldTriggerLoadNewer(true, false, true, 19, 20),
+            "#18 does not trigger load-newer while already loading");
+        check(!ChatPaginationController.shouldTriggerLoadNewer(true, true, false, 19, 20),
+            "#18 anchored initial guard suppresses false initial load-newer before user scrolls");
+
+        // #18 Medium: 锚定书签打开存在 hasMoreNewer 或 anchoredInitialMode 时，绝不能因 pendingInitialScrollToEnd 错滚至锚点页底
+        check(ChatPaginationController.decidePrependCommit(10, true, false, false, true, false, true, false, true)
+                == ChatPaginationController.PrependDecision.NONE,
+            "#18 anchored/hasMoreNewer suppresses pendingInitialScrollToEnd (returns NONE instead of SCROLL_BOTTOM)");
+        check(!ChatPaginationController.shouldKeepPendingInitialScrollToEnd(true, true),
+            "#18 shouldKeepPendingInitialScrollToEnd returns false when anchored/hasMoreNewer");
+        check(ChatPaginationController.shouldKeepPendingInitialScrollToEnd(true, false),
+            "#18 shouldKeepPendingInitialScrollToEnd keeps true for normal bottom open");
+    }
+
+    private static ParagraphBlock para(String blockId, String msgId, String role, String text) {
+        return new ParagraphBlock(blockId, msgId, role, "body", 0, 0, "", false, text, List.of());
     }
 }

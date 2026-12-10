@@ -201,6 +201,22 @@ final class ChatLivenessTracker {
         return !trackedRunId.isEmpty() && trackedRunId.equals(evRunId);
     }
 
+    /** #17：判定 session_switched 事件是否属于当前视图或正在追踪的 run，防止并发他路 run 劫持当前会话。 */
+    boolean matchesSessionSwitch(String curSid, NativeStreamEvent.SessionSwitched sw) {
+        if (sw == null || sw.sessionId().isEmpty()) return false;
+        if (!trackedRunId.isEmpty()) return trackedRunId.equals(sw.runId());
+        if (curSid != null && !curSid.isEmpty()) {
+            return curSid.equals(sw.fromSessionId()) || curSid.equals(sw.sessionId());
+        }
+        return awaitingNewRunId && sw.fromSessionId().isEmpty();
+    }
+
+    void adoptTrackedRunIdIfEmpty(String runId) {
+        if (trackedRunId.isEmpty() && runId != null && !runId.isEmpty()) {
+            trackedRunId = runId;
+        }
+    }
+
     void onAcceptedEvent(NativeStreamEvent ev) {
         if (ev instanceof NativeStreamEvent.RunLifecycle rl) {
             if ("run_start".equals(rl.kind())) {

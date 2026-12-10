@@ -223,9 +223,17 @@ public final class DraftStore {
 
     /** 新会话首次拿到真实 sessionId 后，将 "" 名下草稿与全部未确认 lost 留底迁移合并过去。 */
     public void adoptNewSession(String newSessionId) {
-        if (newSessionId == null || newSessionId.isEmpty()) return;
+        adoptSessionAlias("", newSessionId);
+    }
+
+    public void adoptSwitchedSession(String fromSessionId, String newSessionId) {
+        adoptSessionAlias(fromSessionId == null ? "" : fromSessionId, newSessionId);
+    }
+
+    private void adoptSessionAlias(String fromKey, String newSessionId) {
+        if (newSessionId == null || newSessionId.isEmpty() || fromKey.equals(newSessionId)) return;
         synchronized (LOCK) {
-            ComposerModels.DraftSlot blank = cache.get("");
+            ComposerModels.DraftSlot blank = cache.get(fromKey);
             if (blank == null) return;
             long now = System.currentTimeMillis();
             ComposerModels.DraftSlot target = cache.get(newSessionId);
@@ -246,7 +254,7 @@ public final class DraftStore {
                 ComposerModels.LostSlot latest = mergedLost.isEmpty() ? null : mergedLost.get(mergedLost.size() - 1);
                 cache.put(newSessionId, new ComposerModels.DraftSlot(t, a, Math.max(target.at(), blank.at()), latest, mergedLost));
             }
-            cache.remove("");
+            cache.remove(fromKey);
             pruneAndPersist(now);
         }
     }

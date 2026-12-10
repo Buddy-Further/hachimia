@@ -6,6 +6,7 @@ import android.util.Log;
 
 import ha.chi.mia.ui.model.DrawerCodec;
 import ha.chi.mia.ui.model.DrawerModels;
+import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MiniJson;
 
 import java.util.ArrayList;
@@ -143,14 +144,14 @@ public final class NativeDrawerClient {
         }
     }
 
-    public static AddBookmarkResult addBookmark(
-        Context ctx,
-        String sessionId,
-        String uuid,
-        String head,
-        String role,
-        int para,
-        String excerpt
+    public static String buildAddBookmarkJson(
+        String sessionId, String uuid, int para, String role, String excerpt, int nth
+    ) {
+        return JsonWriter.stringify(buildBookmarkBody(sessionId, uuid, "", role, para, excerpt, nth));
+    }
+
+    private static Map<String, Object> buildBookmarkBody(
+        String sessionId, String uuid, String head, String role, int para, String excerpt, int nth
     ) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("session", sessionId == null ? "" : sessionId);
@@ -159,6 +160,27 @@ public final class NativeDrawerClient {
         body.put("role", "user".equals(role) ? "user" : "assistant");
         body.put("para", Math.max(0, para));
         body.put("excerpt", excerpt == null ? "" : excerpt);
+        if (nth > 0) body.put("nth", nth);
+        return body;
+    }
+
+    public static AddBookmarkResult addBookmark(
+        Context ctx, String sessionId, String uuid, String head, String role, int para, String excerpt
+    ) {
+        return addBookmark(ctx, sessionId, uuid, head, role, para, excerpt, 0);
+    }
+
+    public static AddBookmarkResult addBookmark(
+        Context ctx,
+        String sessionId,
+        String uuid,
+        String head,
+        String role,
+        int para,
+        String excerpt,
+        int nth
+    ) {
+        Map<String, Object> body = buildBookmarkBody(sessionId, uuid, head, role, para, excerpt, nth);
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/bookmarks", body, 10000);
         if (!res.ok()) {
             return new AddBookmarkResult(false, null, res.statusCode(), res.error());

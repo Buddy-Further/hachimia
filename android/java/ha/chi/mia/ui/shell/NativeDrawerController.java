@@ -14,6 +14,7 @@ import android.widget.Toast;
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.drawer.DrawerCallbacks;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
+import ha.chi.mia.ui.model.DrawerLogic;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.net.DevBridgeClient;
@@ -43,6 +44,9 @@ final class NativeDrawerController implements DrawerCallbacks {
         default void onNavPinsChanged(List<String> pins) {}
     }
 
+    private static final String PREF_UI = "hachimia_native_ui";
+    private static final String KEY_ACTIVE_SID = "active_sid";
+
     private final Activity act;
     private final Handler ui;
     private final ExecutorService io;
@@ -52,6 +56,7 @@ final class NativeDrawerController implements DrawerCallbacks {
 
     private int sessionLimit = 150;
     private boolean openedInitialSession;
+    private boolean userActedBeforeBoot;
     private AlertDialog activeDialog;
 
     NativeDrawerController(
@@ -96,6 +101,18 @@ final class NativeDrawerController implements DrawerCallbacks {
         });
     }
 
+    void markUserActed() {
+        userActedBeforeBoot = true;
+        openedInitialSession = true;
+    }
+
+    void noteActiveSession(String sid) {
+        try {
+            act.getSharedPreferences(PREF_UI, android.content.Context.MODE_PRIVATE)
+                .edit().putString(KEY_ACTIVE_SID, sid == null ? "" : sid).apply();
+        } catch (RuntimeException ignored) { /* 测试或无上下文环境忽略持久化 */ }
+    }
+
     @Override
     public void onRefreshSessions() {
         final int lim = sessionLimit;
@@ -111,8 +128,19 @@ final class NativeDrawerController implements DrawerCallbacks {
                 drawer.setSessions(list, res.page().total(), "");
                 if (!openedInitialSession) {
                     openedInitialSession = true;
-                    if (!list.isEmpty()) host.onSwitchToSession(list.get(0), "");
-                    else host.onSwitchToNewChat();
+                    boolean hasPref = false;
+                    String savedSid = "";
+                    try {
+                        var sp = act.getSharedPreferences(PREF_UI, android.content.Context.MODE_PRIVATE);
+                        hasPref = sp.contains(KEY_ACTIVE_SID);
+                        savedSid = sp.getString(KEY_ACTIVE_SID, "");
+                    } catch (RuntimeException ignored) { /* 无持久化偏好时按首次启动处理 */ }
+                    DrawerLogic.BootSessionDecision dec = DrawerLogic.resolveBootSession(savedSid, hasPref, list, userActedBeforeBoot);
+                    if (dec.action() == DrawerLogic.BootAction.OPEN_SESSION && dec.session() != null) {
+                        host.onSwitchToSession(dec.session(), "");
+                    } else if (dec.action() == DrawerLogic.BootAction.OPEN_NEW_CHAT) {
+                        host.onSwitchToNewChat();
+                    }
                 }
             });
         });

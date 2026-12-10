@@ -1013,6 +1013,7 @@ export async function runAcpTurn({
     emit({
       type: "init",
       sessionId: activeSessionId,
+      ...(sessionSwitched && requestedSessionId ? { switchedFrom: requestedSessionId } : {}),
       model: activeModel,
       permissionMode: permMode,
       tools: capsNow.tools,

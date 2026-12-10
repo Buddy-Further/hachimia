@@ -39,13 +39,14 @@ import java.util.function.IntConsumer;
 /**
  * 聊天控制器流式增量派发、SSE 生命周期、子代理/书签异步拉取与历史跳转辅助（抽离自 NativeChatController）。
  */
-final class NativeChatStreamHelper {
+public final class NativeChatStreamHelper {
     interface Host {
         long viewGenCounter();
         boolean isDestroyed();
         NativeTheme theme();
         NativeChatController.GlobalListener globalListener();
         void notifyLivenessChanged();
+        void refreshCurrentSilent(long gen, String sid);
     }
 
     private final Context appCtx;
@@ -60,6 +61,7 @@ final class NativeChatStreamHelper {
     private final int pageBlockBudget, maxJumpPages;
     private final Object sseLock = new Object();
     private NativeSseClient sseClient;
+    private volatile long lastReconnectRefreshMs;
 
     NativeChatStreamHelper(Context appCtx, Handler ui, ExecutorService io, Store<ChatState> store,
                            SessionAuxCache aux, SessionPageCache pageCache, ChatLivenessTracker liveness,
@@ -122,13 +124,34 @@ final class NativeChatStreamHelper {
         });
     }
 
+    public static boolean shouldRefreshOnHelloReconnect(boolean resumed, boolean sentSinceCursor) {
+        return !resumed && sentSinceCursor;
+    }
+
+    void updateSseFocus(String nextSessionId) {
+        NativeSseClient c;
+        synchronized (sseLock) { c = sseClient; }
+        if (c != null) c.updateFocusSessionId(nextSessionId);
+    }
+
     void startSse(long gen, String sid, String initialSince, String skipRunId) {
         NativeSseClient toClose, client;
         synchronized (sseLock) {
             if (host.isDestroyed() || gen != host.viewGenCounter()) return;
             toClose = sseClient;
             client = new NativeSseClient(appCtx, sid, initialSince, skipRunId, new NativeSseClient.Listener() {
-                @Override public void onConnected(boolean resumed) { store.dispatch(s -> s.viewGen() == gen ? s.withConnection(true) : s); }
+                @Override public void onConnected(boolean resumed) { onConnected(resumed, false); }
+                @Override public void onConnected(boolean resumed, boolean sentSinceCursor) {
+                    store.dispatch(s -> s.viewGen() == gen ? s.withConnection(true) : s);
+                    if (shouldRefreshOnHelloReconnect(resumed, sentSinceCursor)) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastReconnectRefreshMs >= 1500L) {
+                            lastReconnectRefreshMs = now;
+                            String curSid = store.getState().sessionId();
+                            if (!curSid.isEmpty()) host.refreshCurrentSilent(gen, curSid);
+                        }
+                    }
+                }
                 @Override public void onDisconnected(String reason) { store.dispatch(s -> s.viewGen() == gen ? s.withConnection(false) : s); }
                 @Override public void onEvent(NativeStreamEvent ev) { handleStreamEvent(gen, ev); }
             });
@@ -150,7 +173,11 @@ final class NativeChatStreamHelper {
         String sid = store.getState().sessionId();
         if (liveness.bufferIfAwaitingRun(sid, ev)) return;
 
-        if (ev instanceof NativeStreamEvent.ResetLive) batcher.enqueue(gen, ev);
+        if (ev instanceof NativeStreamEvent.SessionSwitched sw && liveness.matchesSessionSwitch(sid, sw)) {
+            liveness.adoptTrackedRunIdIfEmpty(sw.runId());
+            updateSseFocus(sw.sessionId());
+            batcher.enqueue(gen, sw);
+        } else if (ev instanceof NativeStreamEvent.ResetLive) batcher.enqueue(gen, ev);
         else if (ev instanceof NativeStreamEvent.PatchBlocks pb && liveness.matchesCurrentView(sid, pb.sessionId(), pb.runId())) acceptAndEnqueue(gen, ev);
         else if (ev instanceof NativeStreamEvent.UpdateBlock ub && liveness.matchesCurrentView(sid, ub.sessionId(), ub.runId())) acceptAndEnqueue(gen, ev);
         else if (ev instanceof NativeStreamEvent.ResetMsg rm && liveness.matchesCurrentView(sid, rm.sessionId(), rm.runId())) acceptAndEnqueue(gen, ev);
@@ -172,6 +199,7 @@ final class NativeChatStreamHelper {
             || ev instanceof NativeStreamEvent.Compacted
             || ev instanceof NativeStreamEvent.Compacting
             || ev instanceof NativeStreamEvent.BookmarksChanged
+            || ev instanceof NativeStreamEvent.SessionSwitched
             || ev instanceof NativeStreamEvent.SessionGone);
     }
 

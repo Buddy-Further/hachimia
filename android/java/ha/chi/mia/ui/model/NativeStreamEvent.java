@@ -30,6 +30,7 @@ public sealed interface NativeStreamEvent permits
     NativeStreamEvent.RunTokens,
     NativeStreamEvent.AgEvent,
     NativeStreamEvent.SubDoneEvent,
+    NativeStreamEvent.SessionSwitched,
     NativeStreamEvent.Heartbeat {
 
     record Hello(
@@ -251,6 +252,14 @@ public sealed interface NativeStreamEvent permits
             status = UiBlock.safe(status);
             summary = UiBlock.safe(summary);
             error = UiBlock.safe(error);
+        }
+    }
+
+    record SessionSwitched(String runId, String fromSessionId, String sessionId) implements NativeStreamEvent {
+        public SessionSwitched {
+            runId = UiBlock.safe(runId);
+            fromSessionId = UiBlock.safe(fromSessionId);
+            sessionId = UiBlock.safe(sessionId);
         }
     }
 

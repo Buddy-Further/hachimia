@@ -24,8 +24,10 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
 import java.lang.ref.WeakReference;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 
@@ -41,6 +43,7 @@ final class NativeWorkspaceSessionOps {
     private final NativeChatView chatView;
     private final ComposerView composer;
     private final Runnable onBookmarksMutated;
+    private final Set<String> pendingBookmarkMsgs = new HashSet<>();
     private View undoBanner;
     private Runnable dismissUndoTask;
 
@@ -50,17 +53,21 @@ final class NativeWorkspaceSessionOps {
         this.chatView = chatView; this.composer = composer; this.onBookmarksMutated = onBookmarksMutated;
     }
 
-    void handleToggleBookmark(String sessionId, String payload) {
+    void handleToggleBookmark(String sessionId, String blockId, String payload) {
         if (sessionId == null || sessionId.isEmpty()) { toast("请等待首轮回复保存后再添加书签"); return; }
         try {
             Map<String, Object> m = MiniJson.asObj(MiniJson.parse(payload));
             String msgId = MiniJson.str(m, "msgId", ""), role = MiniJson.str(m, "role", "assistant"), copyText = MiniJson.str(m, "copyText", "");
+            if (msgId.isEmpty() || !pendingBookmarkMsgs.add(msgId)) return;
             List<String> existing = chatView.controller().bookmarkIdsForMsg(msgId);
             if (!existing.isEmpty()) {
                 io.execute(() -> {
                     NativeDrawerClient.OpResult r = NativeDrawerClient.deleteBookmarks(act, existing);
                     ui.post(() -> {
+                        pendingBookmarkMsgs.remove(msgId);
                         if (r.ok()) {
+                            for (String bmId : existing) chatView.controller().removeBookmarkLocally(sessionId, bmId, msgId);
+                            chatView.refreshFootersForBookmarks();
                             toast("已取消书签");
                             chatView.controller().refreshSessionBookmarks();
                             if (onBookmarksMutated != null) onBookmarksMutated.run();
@@ -70,15 +77,21 @@ final class NativeWorkspaceSessionOps {
                 return;
             }
             String uuid = DrawerLogic.extractUuidFromMsgId(msgId);
+            int nth = uuid.isEmpty()
+                ? DrawerLogic.countLaterBookmarkMatches(chatView.controller().store().getState().blocks(), blockId, role, copyText)
+                : 0;
             String head = copyText.trim();
             if (head.length() > 200) head = head.substring(0, 200);
             String excerpt = head.replaceAll("\\s+", " ");
             if (excerpt.length() > 120) excerpt = excerpt.substring(0, 120);
             final String fHead = head, fExcerpt = excerpt;
             io.execute(() -> {
-                NativeDrawerClient.AddBookmarkResult r = NativeDrawerClient.addBookmark(act, sessionId, uuid, fHead, role, 0, fExcerpt);
+                NativeDrawerClient.AddBookmarkResult r = NativeDrawerClient.addBookmark(act, sessionId, uuid, fHead, role, 0, fExcerpt, nth);
                 ui.post(() -> {
+                    pendingBookmarkMsgs.remove(msgId);
                     if (r.ok()) {
+                        if (r.item() != null) chatView.controller().bindBookmarkLocally(sessionId, msgId, r.item());
+                        chatView.refreshFootersForBookmarks();
                         toast("已添加书签");
                         chatView.controller().refreshSessionBookmarks();
                         if (onBookmarksMutated != null) onBookmarksMutated.run();
