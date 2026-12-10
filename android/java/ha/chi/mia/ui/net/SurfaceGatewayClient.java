@@ -34,7 +34,7 @@ public final class SurfaceGatewayClient implements AutoCloseable {
         return t;
     });
 
-    public record RawReply(int status, String contentType, String contentDisposition, byte[] body) {}
+    public record RawReply(int status, String contentType, String contentDisposition, String mtime, byte[] body) {}
     public record StreamReply(int status, String contentType, long length, String contentRange, InputStream body) {}
 
     private final Context context;
@@ -65,8 +65,9 @@ public final class SurfaceGatewayClient implements AutoCloseable {
             String respCt = conn.getContentType();
             if (respCt == null || respCt.isEmpty()) respCt = "application/json; charset=utf-8";
             String disp = conn.getHeaderField("Content-Disposition");
+            String mtime = conn.getHeaderField("X-Mtime");
             byte[] respBytes = readBounded(status >= 400 ? conn.getErrorStream() : conn.getInputStream(), MAX_API_RESPONSE);
-            return new RawReply(status, respCt, disp == null ? "" : disp, respBytes);
+            return new RawReply(status, respCt, disp == null ? "" : disp, mtime == null ? "" : mtime, respBytes);
         } finally {
             release(conn);
         }

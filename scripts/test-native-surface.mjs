@@ -152,13 +152,22 @@ portOnMessage({
     id: sent[0].id,
     status: 200,
     ct: "application/json",
+    mtime: "1796862000123",
     bodyB64: Buffer.from(JSON.stringify({ ok: true, id: "p1" })).toString("base64"),
   }),
 });
 const res = await reqPromise;
 ok(res.status === 200, "proxied fetch resolves with status 200");
+ok(res.headers.get("x-mtime") === "1796862000123", "proxied fetch forwards x-mtime header for viewer save conflict check");
 const body = await res.json();
 ok(body.ok === true && body.id === "p1", "proxied fetch decodes JSON response");
+
+// Viewer preference keys sync to native
+sent.length = 0;
+sandbox.localStorage.setItem("cc.vw.wrap", "0");
+sandbox.localStorage.setItem("cc.vw.mdmode", "edit");
+ok(sent.length === 2 && sent[0].k === "cc.vw.wrap" && sent[1].k === "cc.vw.mdmode",
+  "viewer preferences (cc.vw.wrap / cc.vw.mdmode) sync over bridge");
 
 // Large binary upload (>512 KB, e.g. Chinese TTF/OTF font) streams via api_start/api_chunk/api_end
 sent.length = 0;
@@ -195,6 +204,13 @@ ok(tailSrc.includes("function __sfApplyLiveState(") && tailSrc.includes('msg.t =
   "surface-bridge-tail hydrates live_state runs/acpBg/interrupted without duplicate SSE");
 ok(tailSrc.includes("loadProjects()") && tailSrc.includes("loadSched()"),
   "surface-bridge-tail loads projects and sched metadata for sessions page filters");
+ok(tailSrc.includes('__sfMode === "viewer"') && tailSrc.includes("async function __sfEnterViewer(")
+    && tailSrc.includes("const __sfOrigOpenViewer = openViewer;")
+    && !tailSrc.includes("async function openViewer("),
+  "surface-bridge-tail preserves original openViewer for right-side viewer mode");
+const hostCssSrc = fs.readFileSync(path.join(SURF, "surface-host.css"), "utf8");
+ok(hostCssSrc.includes("html.surface-mode-viewer #viewer"),
+  "surface-host.css displays #viewer full-bleed in viewer mode");
 
 const drawableDir = path.join(ROOT, "android/res/drawable");
 for (const icon of ["ic_term.xml", "ic_palette.xml", "ic_settings.xml", "ic_swap.xml", "ic_logout.xml", "ic_bolt.xml", "ic_bolt_solid.xml"]) {

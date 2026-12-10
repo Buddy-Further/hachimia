@@ -46,11 +46,7 @@ final class SurfaceBridgeRouter {
         final ExactBuffer buf;
 
         PendingUpload(int id, String method, String path, String ct, String lang, int initialCap) {
-            this.id = id;
-            this.method = method;
-            this.path = path;
-            this.ct = ct;
-            this.lang = lang;
+            this.id = id; this.method = method; this.path = path; this.ct = ct; this.lang = lang;
             this.buf = new ExactBuffer(initialCap);
         }
     }
@@ -72,27 +68,13 @@ final class SurfaceBridgeRouter {
     private String lastSyncedUiFont = "", lastSyncedReadFont = "", lastSyncedFs = "", lastSyncedLang = "";
 
     SurfaceBridgeRouter(
-        Activity act,
-        NativeTheme theme,
-        Handler ui,
-        ExecutorService io,
-        SurfaceGatewayClient gateway,
-        NativeWebSurfacePane.Host host,
-        BooleanSupplier isDestroyed,
-        Consumer<Map<String, Object>> postJson,
-        Runnable markReady,
-        Consumer<String> updateCurrentPage
+        Activity act, NativeTheme theme, Handler ui, ExecutorService io, SurfaceGatewayClient gateway,
+        NativeWebSurfacePane.Host host, BooleanSupplier isDestroyed,
+        Consumer<Map<String, Object>> postJson, Runnable markReady, Consumer<String> updateCurrentPage
     ) {
-        this.act = act;
-        this.theme = theme;
-        this.ui = ui;
-        this.io = io;
-        this.gateway = gateway;
-        this.host = host;
-        this.isDestroyed = isDestroyed;
-        this.postJson = postJson;
-        this.markReady = markReady;
-        this.updateCurrentPage = updateCurrentPage;
+        this.act = act; this.theme = theme; this.ui = ui; this.io = io; this.gateway = gateway;
+        this.host = host; this.isDestroyed = isDestroyed; this.postJson = postJson;
+        this.markReady = markReady; this.updateCurrentPage = updateCurrentPage;
         Map<String, String> up = NativeHostBridge.readUiPrefs(act);
         ThemePrefs tp = ThemePrefs.read(act);
         lastSyncedSkin = tp.skin;
@@ -263,6 +245,7 @@ final class SurfaceBridgeRouter {
                         reply.put("status", r.status());
                         reply.put("ct", r.contentType());
                         reply.put("disp", r.contentDisposition());
+                        if (!r.mtime().isEmpty()) reply.put("mtime", r.mtime());
                         reply.put("bodyB64", Base64.encodeToString(r.body(), Base64.NO_WRAP));
                         boolean mutated = !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)
                             && r.status() >= 200 && r.status() < 300;
@@ -413,6 +396,9 @@ final class SurfaceBridgeRouter {
             case "copy_text" -> copyTextToClipboard(MiniJson.str(msg, "text", ""));
             case "open_url" -> openExternalUrl(MiniJson.str(msg, "url", ""));
             case "share_text" -> sharePlainText(MiniJson.str(msg, "text", ""));
+            case "share_file" -> host.onShareFile(MiniJson.str(msg, "path", ""));
+            case "install_apk" -> host.onInstallApk(MiniJson.str(msg, "path", ""));
+            case "open_html_preview" -> host.onOpenHtmlPreview(MiniJson.str(msg, "path", ""));
             case "save_as" -> SurfaceSaveAsHelper.startSaveAs(act, MiniJson.str(msg, "path", ""), MiniJson.str(msg, "name", ""), MiniJson.str(msg, "mime", ""));
             default -> { /* ignore */ }
         }

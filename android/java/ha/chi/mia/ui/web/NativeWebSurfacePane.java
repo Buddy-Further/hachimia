@@ -43,7 +43,7 @@ import java.util.function.BiConsumer;
  * Random unresolvable origin, 0 gateway cookies, strict CSP, no MainActivity CCApp bridge, destroyed on close.
  */
 public final class NativeWebSurfacePane extends FrameLayout {
-    public enum Mode { PAGE, SETTINGS }
+    public enum Mode { PAGE, SETTINGS, VIEWER }
 
     public interface Host {
         void onTitleChanged(String page, String title, String sub);
@@ -58,6 +58,9 @@ public final class NativeWebSurfacePane extends FrameLayout {
         void onOpenTerm(String cwd);
         default void onOpenTerm(String cwd, String login) { onOpenTerm(cwd); }
         default void onSurfacePrefChanged(String key, String value) {}
+        default void onShareFile(String path) {}
+        default void onInstallApk(String path) {}
+        default void onOpenHtmlPreview(String path) {}
         void onOpenGit(String cwd);
         void onOpenBrowser(String url);
         void onInsertDraft(String text);
@@ -353,8 +356,9 @@ public final class NativeWebSurfacePane extends FrameLayout {
             try {
                 if (ENTRY_PATH.equals(path)) return ok("text/html; charset=utf-8", SurfaceAssetLoader.loadSurfaceHtml(act));
                 if ("/surface-boot.js".equals(path)) {
+                    String bootMode = mode == Mode.SETTINGS ? "settings" : mode == Mode.VIEWER ? "viewer" : "page";
                     return ok("text/javascript; charset=utf-8", SurfaceAssetLoader.buildBootScript(
-                        act, theme, mode == Mode.SETTINGS ? "settings" : "page", currentPage, currentSub,
+                        act, theme, bootMode, currentPage, currentSub,
                         currentCat, triggerIssue, focusProfile, initialSessionId, initialCwd,
                         liveSnapshot, insetL, insetT, insetR, insetB));
                 }

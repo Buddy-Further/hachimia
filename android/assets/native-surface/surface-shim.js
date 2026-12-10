@@ -34,7 +34,7 @@
     "ccapp.uifont", "ccapp.readfont", "ccapp.ufonts", "ccapp.fs", "cc.font", "cc.fontSize", "cc.uiFont",
     "cc.motion", "cc.enterKey", "cc.tbOpen", "cc.navMore", "cc.sessFold", "cc.sideFold",
     "cc.qbWarn", "cc.qbLast", "cc.qbWarned", "cc.cmdScope", "cc.bootAck", "cc.lastRead",
-    "cc_lay_fold"
+    "cc_lay_fold", "cc.vw.wrap", "cc.vw.mdmode", "cc.vw.htmlmode"
   ]);
 
   function makeStorage(initial, syncToNative) {
@@ -313,6 +313,7 @@
         const hdrs = new Headers();
         if (msg.ct) hdrs.set("content-type", msg.ct);
         if (msg.disp) hdrs.set("content-disposition", msg.disp);
+        if (msg.mtime) hdrs.set("x-mtime", msg.mtime);
         const st = Number(msg.status) || 200;
         const bodyInit = (st === 204 || st === 205 || st === 304) ? null : bytes;
         entry.resolve(new Response(bodyInit, { status: st, headers: hdrs }));

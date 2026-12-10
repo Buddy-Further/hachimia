@@ -341,11 +341,17 @@ public final class ToolStepContentFormatter {
             || hasImageExtension(entry.summary());
     }
 
-    /** 文件类工具（read/edit/write）解析可点击跳转路径，非文件工具或无路径时返回空串。 */
+    /** 文件类工具（read/edit/write）解析可点击跳转路径，优先取参数 JSON 完整原路径，不存在失败行不显示 ↗。 */
     public static String resolveJumpPath(ToolEntry entry, String cwd) {
         if (entry == null || entry.isThinking()) return "";
         String cat = entry.category();
         if (!"read".equals(cat) && !"edit".equals(cat)) return "";
+        if ("read".equals(cat) && entry.isNotFoundError()) return "";
+        String fromInput = entry.inputPath();
+        if (!fromInput.isEmpty()) {
+            int sl = entry.inputStartLine();
+            return resolveCandidatePath(fromInput, sl > 0 ? (":" + sl) : "", cwd, true);
+        }
         String candidate = entry.targetPath();
         if (candidate.isEmpty()) return "";
         String lineSuf = "";
@@ -355,17 +361,19 @@ public final class ToolStepContentFormatter {
             candidate = candidate.substring(0, colon);
         }
         if (candidate.isEmpty() || candidate.contains(" → ") || candidate.endsWith("…")) return "";
+        return resolveCandidatePath(candidate, lineSuf, cwd, false);
+    }
+
+    private static String resolveCandidatePath(String candidate, String lineSuf, String cwd, boolean allowSpace) {
         if (candidate.startsWith("/")) return candidate + lineSuf;
         if (candidate.startsWith("~/")) {
             String cleanCwd = trimTrailingSlashes(cwd);
             if (cleanCwd.endsWith("/workspace")) {
-                String home = cleanCwd.substring(0, cleanCwd.length() - "/workspace".length());
-                return home + "/" + candidate.substring(2) + lineSuf;
+                return cleanCwd.substring(0, cleanCwd.length() - "/workspace".length()) + "/" + candidate.substring(2) + lineSuf;
             }
             return "";
         }
-        if (!candidate.contains("/") && !candidate.contains(".")) return "";
-        if (candidate.contains(" ")) return "";
+        if ((!candidate.contains("/") && !candidate.contains(".")) || (!allowSpace && candidate.contains(" "))) return "";
         String cleanCwd = trimTrailingSlashes(cwd);
         return cleanCwd.isEmpty() ? "" : (cleanCwd + "/" + candidate + lineSuf);
     }

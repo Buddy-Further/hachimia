@@ -3,6 +3,7 @@ package ha.chi.mia.ui.shell;
 import android.app.Activity;
 import android.widget.Toast;
 
+import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
 import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.files.WorkspaceFilesController;
@@ -21,6 +22,7 @@ import ha.chi.mia.ui.web.BrowserToolPanel;
 import ha.chi.mia.ui.web.DocumentToolPanel;
 import ha.chi.mia.ui.web.NativeReferencePane;
 import ha.chi.mia.ui.web.PdfToolboxPanel;
+import ha.chi.mia.ui.web.SurfaceViewerToolPanel;
 import ha.chi.mia.ui.web.ToolAdminPanel;
 import ha.chi.mia.ui.web.ToolPanel;
 
@@ -74,7 +76,7 @@ final class NativeWorkspaceTools {
         this.beforeOpen = beforeOpen;
         this.showFiles = showFiles;
         pdfFiles = new PdfFileChooser(act);
-        files.setToolOpener(this::openFile);
+        files.setToolOpener(this::openFileFromTree);
         files.setHostActions(new WorkspaceFilesController.HostActions() {
             @Override public boolean openImage(String path) {
                 if (disposed || path == null || path.isEmpty()) return false;
@@ -120,13 +122,19 @@ final class NativeWorkspaceTools {
         columns.setTool(current);
     }
 
+    private boolean openFileFromTree(String path) {
+        if (disposed || path == null || path.isEmpty()) return false;
+        if (ToolDocument.of(path) != null) return openFile(path);
+        return openFileViewer(path, 0);
+    }
+
     boolean openFile(String path) {
         var file = ToolDocument.of(path);
         if (file == null || disposed) return false;
         if (file.kind() == ToolDocument.Kind.HTML) {
             var append = draft();
             show(() -> new BrowserToolPanel(act, theme, file, this::close, () -> {
-                close(); showFiles.run(); files.showSource(file.path());
+                openFileViewer(file.path(), 0);
             }, append));
         } else {
             Runnable toolbox = file.kind() == ToolDocument.Kind.PDF ? () -> openPdfTools(file.path()) : null;
@@ -189,9 +197,11 @@ final class NativeWorkspaceTools {
                 act.runOnUiThread(() -> {
                     if (disposed) return;
                     String msg = e.getMessage();
-                    Toast.makeText(act, NativeTheme.f("加载失败：{0}",
-                        (msg == null || msg.trim().isEmpty()) ? NativeTheme.t("读取失败") : msg.trim()),
-                        Toast.LENGTH_SHORT).show();
+                    String trimmed = msg == null ? "" : msg.trim();
+                    String notice = "not found".equalsIgnoreCase(trimmed)
+                        ? (NativeTheme.t("文件不存在：") + WorkspaceFiles.name(target.path()))
+                        : NativeTheme.f("加载失败：{0}", trimmed.isEmpty() ? NativeTheme.t("读取失败") : trimmed);
+                    Toast.makeText(act, notice, Toast.LENGTH_SHORT).show();
                 });
             }
         });
@@ -208,18 +218,15 @@ final class NativeWorkspaceTools {
             }
             case APK -> { NativePathRouteHelper.installApk(act, target.path()); return true; }
             case ARCHIVE -> { return openArchive(target.path()); }
-            case DOCUMENT -> { return openFile(target.path()); }
-            case MEDIA -> { NativePathRouteHelper.openMedia(act, target.path(), target.mimeHint()); return true; }
-            case TEXT_OR_CODE -> {
-                boolean editable = !readonly && canAdminEdit(target.path(), knownSize);
-                if (target.line() > 0 && editable) {
-                    launchCodeEditor(target.path(), target.line());
-                } else {
-                    Runnable editor = editable ? () -> launchCodeEditor(target.path(), target.line()) : null;
-                    NativePathRouteHelper.openNativeTextPreview(act, theme, target.path(), target.line(), editor);
+            case DOCUMENT -> {
+                ToolDocument doc = ToolDocument.of(target.path());
+                if (target.line() > 0 && doc != null && doc.kind() == ToolDocument.Kind.HTML) {
+                    return openFileViewer(target.path(), target.line());
                 }
-                return true;
+                return openFile(target.path());
             }
+            case MEDIA -> { NativePathRouteHelper.openMedia(act, target.path(), target.mimeHint()); return true; }
+            case TEXT_OR_CODE -> { return openFileViewer(target.path(), target.line()); }
         }
         return false;
     }
@@ -230,6 +237,7 @@ final class NativeWorkspaceTools {
             NativePathRouteHelper.installApk(act, path);
             return true;
         }
+        if (NativeHostBridge.bridgeOnly()) return openFileViewer(path, 0);
         AdminRequest.TargetScope scope = AdminRequest.resolveTargetScope(path, currentWorkspace());
         try {
             AdminRequest.route(AdminRequest.Op.ARCHIVE_LIST,
@@ -242,69 +250,46 @@ final class NativeWorkspaceTools {
         }
     }
 
+    boolean openFileViewer(String path, int line) {
+        if (disposed || path == null || path.isEmpty()) return false;
+        if (!NativeHostBridge.bridgeOnly()) {
+            NativePathRouteHelper.openNativeTextPreview(act, theme, path, line, null);
+            return true;
+        }
+        if (current instanceof SurfaceViewerToolPanel vp) {
+            vp.openFile(path, line);
+            return true;
+        }
+        ChatState snap = state.get();
+        String sid = snap == null ? "" : snap.sessionId();
+        String cwd = currentWorkspace();
+        show(() -> new SurfaceViewerToolPanel(act, theme, path, line, sid, cwd, new SurfaceViewerToolPanel.Callbacks() {
+            @Override public void onClose() { close(); }
+            @Override public void onOpenFiles(String dir) { openDirectory(dir); }
+            @Override public void onOpenPath(String nextPath, int nextLine) { openPath(nextPath, nextLine); }
+            @Override public void onOpenHtmlPreview(String htmlPath) { openFile(htmlPath); }
+            @Override public void onOpenGit(String dir) {
+                String gitDir = (dir != null && dir.startsWith("/")) ? WorkspaceFiles.parent(dir) : currentWorkspace();
+                admin(ToolAdminPanel.Section.GIT, gitDir, "", 0);
+            }
+            @Override public void onOpenBrowser(String url) { browser(url); }
+            @Override public void onInsertDraft(String text) {
+                try { draft().accept(text); } catch (IllegalStateException ignored) { /* draft() already toasted */ }
+            }
+            @Override public void onShareFile(String p) { NativePathRouteHelper.shareFile(act, p, ""); }
+            @Override public void onInstallApk(String p) { NativePathRouteHelper.installApk(act, p); }
+            @Override public void onFileSaved(String apiPath) { files.reloadVisible(); }
+        }));
+        return true;
+    }
+
     void openCodeEditor(String path, int line) {
         if (disposed || path == null || path.isEmpty()) return;
-        if (!isAdminEditablePath(path)) {
-            NativePathRouteHelper.openNativeTextPreview(act, theme, path, line, null);
-            return;
-        }
-        File local = new File(path);
-        if (local.isFile()) {
-            if (canAdminEditSize(local.length())) launchCodeEditor(path, line);
-            else NativePathRouteHelper.openNativeTextPreview(act, theme, path, line, null);
-            return;
-        }
-        statIo.execute(() -> {
-            try {
-                WorkspaceFileClient.Stat st = new WorkspaceFileClient(act).stat(path);
-                act.runOnUiThread(() -> {
-                    if (disposed) return;
-                    if (st.dir()) openDirectory(st.path());
-                    else if (!st.readonly() && canAdminEditSize(st.size()) && isAdminEditablePath(st.path())) {
-                        launchCodeEditor(st.path(), line);
-                    } else {
-                        NativePathRouteHelper.openNativeTextPreview(act, theme, st.path(), line, null);
-                    }
-                });
-            } catch (Exception e) {
-                act.runOnUiThread(() -> {
-                    if (!disposed) NativePathRouteHelper.openNativeTextPreview(act, theme, path, line, null);
-                });
-            }
-        });
-    }
-
-    private void launchCodeEditor(String path, int line) {
-        if (disposed || path == null || path.isEmpty()) return;
-        AdminRequest.TargetScope scope = AdminRequest.resolveTargetScope(path, currentWorkspace());
-        admin(ToolAdminPanel.Section.CODE, scope.workspace(), scope.relativePath(), line);
-    }
-
-    private boolean canAdminEdit(String path, long knownSize) {
-        if (!isAdminEditablePath(path)) return false;
-        long size = knownSize;
-        if (size < 0L) {
-            File local = new File(path);
-            size = local.isFile() ? local.length() : -1L;
-        }
-        return canAdminEditSize(size);
+        openFileViewer(path, line);
     }
 
     static boolean canAdminEditSize(long resolvedSize) {
         return resolvedSize >= 0L && resolvedSize <= AdminValues.TEXT_MAX;
-    }
-
-    private boolean isAdminEditablePath(String path) {
-        if (path == null || path.isEmpty()) return false;
-        AdminRequest.TargetScope scope = AdminRequest.resolveTargetScope(path, currentWorkspace());
-        if (scope.workspace().isEmpty() || scope.relativePath().isEmpty()) return false;
-        try {
-            AdminValues.workspace(scope.workspace());
-            AdminValues.codePath(scope.relativePath());
-            return true;
-        } catch (IllegalArgumentException invalid) {
-            return false;
-        }
     }
 
     void browser() { browser(""); }

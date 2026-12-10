@@ -5,8 +5,9 @@
 
   const __sfSend = window.__ccSurfaceSend || (() => {});
   const __sfBoot = window.__ccSurfaceBoot || {};
-  const __sfMode = __sfBoot.mode === "settings" ? "settings" : "page";
-  document.documentElement.classList.add(__sfMode === "settings" ? "surface-mode-settings" : "surface-mode-page");
+  const __sfMode = __sfBoot.mode === "settings" ? "settings"
+    : __sfBoot.mode === "viewer" ? "viewer" : "page";
+  document.documentElement.classList.add("surface-mode-" + __sfMode);
 
   // Keep #btn-web unhidden so "Settings -> General -> Topbar buttons" exposes the Browser button.
   const __sfBtnWeb = $("btn-web");
@@ -63,13 +64,85 @@
     __sfSend({ t: "action", act: "open_files", path: typeof dir === "string" ? dir : "" });
   }
 
-  async function openPath(p, line) {
+  const __sfOrigOpenViewer = openViewer;
+  const __sfOrigCloseViewer = closeViewer;
+  let __sfViewerOpened = false;
+
+  openPath = async function (p, line) {
     __sfSend({ t: "action", act: "open_path", path: String(p || ""), line: Number(line) || 0 });
+  };
+
+  if (__sfMode !== "viewer") {
+    openViewer = async function (p, opts) {
+      const line = opts && typeof opts === "object" ? (Number(opts.line) || 0) : 0;
+      __sfSend({ t: "action", act: "open_path", path: String(p || ""), line });
+    };
+  } else {
+    draftIdb = () => Promise.reject(new Error("no-idb"));
+    shareFile = async function (p) {
+      if (p) __sfSend({ t: "action", act: "share_file", path: String(p) });
+    };
+    vwInstallApk = async function (p) {
+      if (p) __sfSend({ t: "action", act: "install_apk", path: String(p) });
+    };
+    vwHtml = async function () {
+      if (VW.path) __sfSend({ t: "action", act: "open_html_preview", path: String(VW.path) });
+    };
+    const __sfVwEl = $("viewer");
+    if (__sfVwEl) {
+      new MutationObserver(() => {
+        if (__sfViewerOpened && __sfVwEl.classList.contains("hidden")) {
+          __sfViewerOpened = false;
+          __sfSend({ t: "action", act: "close" });
+        }
+      }).observe(__sfVwEl, { attributes: true, attributeFilter: ["class"] });
+    }
   }
 
-  async function openViewer(p, opts) {
-    const line = opts && typeof opts === "object" ? (Number(opts.line) || 0) : 0;
-    __sfSend({ t: "action", act: "open_path", path: String(p || ""), line });
+  let __sfViewerSeq = 0;
+  async function __sfEnterViewer(path, line) {
+    const target = String(path || "").trim();
+    if (!target) { __sfSend({ t: "action", act: "close" }); return; }
+    if (VW.dirty && !confirm(t("有未保存的修改，丢弃？"))) return;
+    if (VW.dirty) { VW.dirty = false; draftClear(); }
+    const seq = ++__sfViewerSeq;
+    const vw = $("viewer");
+    if (vw) {
+      MO.cancel(vw);
+      VW.closing = false;
+      vw.classList.remove("hidden");
+      __sfViewerOpened = true;
+    }
+    const base = target.split("/").pop() || target;
+    if ($("vw-name")) { $("vw-name").textContent = base; $("vw-name").title = target; }
+    if ($("vw-info")) $("vw-info").textContent = "";
+    if ($("vw-body")) $("vw-body").innerHTML = `<div class="vw-empty">${t("读取中…")}</div>`;
+    let r;
+    try {
+      r = await api("/api/file/stat?path=" + encodeURIComponent(target));
+    } catch (e) {
+      if (seq !== __sfViewerSeq) return;
+      const msg = e && e.status === 403 ? t("这个位置受保护，不能在界面里打开：{p}", { p: target })
+        : e && e.status === 404 ? t("文件不存在：{p}", { p: target })
+        : t("打不开：{msg}", { msg: (e && e.message) || String(e || "") });
+      if ($("vw-body")) $("vw-body").innerHTML = `<div class="vw-empty"><div>${esc(msg)}</div></div>`;
+      toast(msg, true);
+      return;
+    }
+    if (seq !== __sfViewerSeq) return;
+    if (r.dir) {
+      __sfViewerOpened = false;
+      __sfSend({ t: "action", act: "open_files", path: r.path });
+      __sfSend({ t: "action", act: "close" });
+      return;
+    }
+    if (r.kind === "text" && /\.html?$/i.test(r.path)) {
+      localStorage.setItem("cc.vw.htmlmode", "edit");
+    }
+    const opts = {};
+    if (line > 0) opts.line = line;
+    if (r.readonly) opts.readonly = true;
+    await __sfOrigOpenViewer(r.path, r.kind, r.size, opts);
   }
 
   function openTerm(opts) {
@@ -279,6 +352,18 @@
     if (OV.back()) return true;
     const lb = $("lightbox");
     if (lb && !lb.classList.contains("hidden")) { closeLightbox(); return true; }
+    if (__sfMode === "viewer") {
+      if (VW.arc && VW.arc.path !== VW.path) {
+        __sfOrigOpenViewer(VW.arc.path, "archive", VW.arc.fileSize || VW.size, { archive: VW.arc, filesOrigin: VW.filesOrigin });
+        return true;
+      }
+      const vw = $("viewer");
+      if (vw && !vw.classList.contains("hidden")) {
+        __sfOrigCloseViewer();
+        return true;
+      }
+      return false;
+    }
     if (__sfMode === "settings") {
       if (pagesNarrow() && setCatOpen) {
         setCatOpen = null;
@@ -321,7 +406,9 @@
   window.__ccSurfaceCtrl = {
     onMessage(msg) {
       if (msg.t === "navigate") {
-        if (__sfMode === "settings") {
+        if (__sfMode === "viewer") {
+          __sfEnterViewer(msg.page || "", Number(msg.sub) || 0);
+        } else if (__sfMode === "settings") {
           __sfEnterSettings(msg.cat || "");
         } else if (msg.page) {
           if (msg.page === "projects") PJ.cur = msg.sub || null;
@@ -355,6 +442,15 @@
     if (__sfBoot.sessionId) view.sessionId = __sfBoot.sessionId;
     if (__sfBoot.cwd) view.cwd = __sfBoot.cwd;
     if (__sfBoot.liveState) __sfApplyLiveState(__sfBoot.liveState);
+    if (__sfMode === "viewer") {
+      __sfEnterViewer(__sfBoot.page || "", Number(__sfBoot.sub) || 0);
+      Promise.allSettled([
+        refreshStatus({ bootRetry: 0 }),
+        uiSync(),
+        loadFonts(),
+      ]);
+      return;
+    }
     if (__sfMode === "settings") {
       __sfEnterSettings(__sfBoot.cat || "");
     } else {

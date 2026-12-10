@@ -58,3 +58,26 @@ html.surface-mode-settings #set-ov {
 html.surface-mode-settings #set-ov.narrow .set-sheet {
   padding-top: var(--safe-t, 0px) !important;
 }
+
+/* Right-side file viewer mode: #viewer fills the docked native ToolPanel 1:1 with web */
+html.surface-mode-viewer #pages,
+html.surface-mode-viewer #set-ov {
+  display: none !important;
+}
+
+html.surface-mode-viewer #viewer {
+  display: flex !important;
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  padding: 4px 8px 6px !important;
+  border: none !important;
+  border-radius: 0 !important;
+  z-index: 51 !important;
+  animation: none !important;
+}
+
+html.surface-mode-viewer #viewer.hidden {
+  display: none !important;
+}

@@ -9,6 +9,7 @@ import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.MathBlock;
 import ha.chi.mia.ui.model.SurfaceRoutePolicy;
+import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.shell.NativeChatView;
 import ha.chi.mia.ui.shell.NativeImageLoader;
@@ -19,6 +20,7 @@ import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.web.NativeWebSurfacePane;
 import ha.chi.mia.ui.web.SurfaceSaveAsHelper;
 import ha.chi.mia.ui.web.TerminalPane;
+import ha.chi.mia.ui.widgets.ToolStepContentFormatter;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -50,6 +52,7 @@ public final class NativeGlueContractsTest {
         testAdversarialTerminalFontSizePersistence();
         testAdversarialArchiveJobPolling();
         testAdversarialSaveAsFileName();
+        testToolStepJumpPathAndSurfaceViewerContracts();
         testAdversarialShellAndSecurityContracts();
 
         System.out.println("PASS NativeGlueContractsTest (" + passed + " assertions)");
@@ -417,12 +420,78 @@ public final class NativeGlueContractsTest {
             "data URL resolves extension from mime");
     }
 
+    private static void testToolStepJumpPathAndSurfaceViewerContracts() throws IOException {
+        String cwd = "/data/user/0/ha.chi.mia/files/home/workspace";
+        String longBrainPath = "/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/2f703f4e-1fbf-459c-b832-6565f7a05516/scratch/vidnew/f_0064.png";
+        ToolEntry longImg = new ToolEntry(
+            "t1", "tool", "read_file",
+            longBrainPath.substring(0, 90) + "…",
+            "{\n  \"Path\": \"" + longBrainPath + "\"\n}",
+            "Showing binary file", "done"
+        );
+        check(longBrainPath.equals(longImg.inputPath()), "ToolEntry.inputPath extracts >90-char full Path");
+        check(longBrainPath.equals(ToolStepContentFormatter.resolveJumpPath(longImg, cwd)),
+            "resolveJumpPath preserves >90-char brain path even when summary is truncated with ellipsis");
+
+        String realSvg = "/data/user/0/ha.chi.mia/files/home/workspace/pelican-on-a-bicycle.svg";
+        String truncWriteJson = "{\n  \"Content\": \"<svg data-x=\\\"Path\\\": \\\"/fake/inside/content.svg\\\">"
+            + "x".repeat(60) + "\",\n  \"Path\": \"" + realSvg + "\",\n  \"Tail\": \"unterminated...";
+        ToolEntry truncWrite = new ToolEntry(
+            "t2", "tool", "write_file",
+            "写入 SVG",
+            truncWriteJson,
+            "ok", "done"
+        );
+        check(realSvg.equals(truncWrite.inputPath()),
+            "truncated JSON top-level scanner ignores fake Path inside Content string and extracts real Path");
+        check(realSvg.equals(ToolStepContentFormatter.resolveJumpPath(truncWrite, cwd)),
+            "resolveJumpPath resolves truncated write_file Path even when summary is non-path label");
+
+        ToolEntry withLine = new ToolEntry(
+            "t3", "tool", "read_file",
+            "hachimia/Foo.java:42-80",
+            "{\"Path\": \"/ws/my folder/Foo.java\", \"StartLine\": 42, \"EndLine\": 80}",
+            "ok", "done"
+        );
+        check("/ws/my folder/Foo.java:42".equals(ToolStepContentFormatter.resolveJumpPath(withLine, cwd)),
+            "resolveJumpPath preserves spaces and StartLine from inputPreview JSON");
+
+        ToolEntry failedReadMissing = new ToolEntry(
+            "t4", "tool", "read_file",
+            "hachimia/ui/shell/ChatPaginationController.java",
+            "{\"Path\": \"" + cwd + "/hachimia/ui/shell/ChatPaginationController.java\"}",
+            "file does not exist", "error"
+        );
+        check(failedReadMissing.isNotFoundError(), "failed read with file does not exist flagged as not-found");
+        check("".equals(ToolStepContentFormatter.resolveJumpPath(failedReadMissing, cwd)),
+            "failed read_file with file does not exist suppresses misleading jump button");
+
+        ToolEntry failedEditOther = new ToolEntry(
+            "t5", "tool", "edit_file",
+            "hachimia/Foo.java",
+            "{\"Path\": \"" + cwd + "/hachimia/Foo.java\"}",
+            "Target not matched", "error"
+        );
+        check((cwd + "/hachimia/Foo.java").equals(ToolStepContentFormatter.resolveJumpPath(failedEditOther, cwd)),
+            "failed edit_file on existing file still allows jump");
+
+        for (String vk : List.of("cc.vw.wrap", "cc.vw.mdmode", "cc.vw.htmlmode")) {
+            check(SurfaceRoutePolicy.isAllowedSurfacePref(vk, "1"), "SurfaceRoutePolicy allows viewer pref: " + vk);
+        }
+
+        String toolsSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceTools.java");
+        check(toolsSrc.contains("new SurfaceViewerToolPanel(")
+                && toolsSrc.contains("if (current instanceof SurfaceViewerToolPanel vp)")
+                && toolsSrc.contains("case TEXT_OR_CODE -> { return openFileViewer(target.path(), target.line()); }"),
+            "NativeWorkspaceTools routes TEXT_OR_CODE into docked right-side SurfaceViewerToolPanel");
+    }
+
     private static void testAdversarialShellAndSecurityContracts() throws IOException {
         String toolsSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceTools.java");
         check(toolsSrc.contains("if (!local.exists() && target.kind() == PathTarget.Kind.TEXT_OR_CODE)")
                 && !toolsSrc.contains("hasDotExt(")
-                && toolsSrc.contains("resolvedSize >= 0L && resolvedSize <= AdminValues.TEXT_MAX"),
-            "NativeWorkspaceTools always stats missing TEXT_OR_CODE targets and requires known size <= TEXT_MAX");
+                && toolsSrc.contains("openFileViewer(target.path(), target.line())"),
+            "NativeWorkspaceTools always stats missing TEXT_OR_CODE targets and opens docked SurfaceViewerToolPanel");
 
         String pathRouteSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativePathRouteHelper.java");
         check(!pathRouteSrc.contains("FileInputStream")
