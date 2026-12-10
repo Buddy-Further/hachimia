@@ -6,7 +6,11 @@
   async function accounts() {
     heading(t('Accounts & keys', '账户与密钥'), refresh(accountsReload));
     const login = card(page, 'Google Antigravity'), status = await api('LOGIN_STATUS');
-    hint(login, status.loggedIn || status.alreadyLoggedIn ? t('Signed in', '已登录') : t('Not signed in', '未登录'));
+    const signedIn = !!(status.loggedIn || status.alreadyLoggedIn);
+    hint(login, signedIn ? t('Signed in', '已登录')
+      : status.unknown ? t('Could not verify sign-in status. Refresh to retry.', '暂时无法查询登录状态，请刷新重试。')
+      : t('Not signed in', '未登录'));
+    if (status.stale && !status.unknown) hint(login, t('Showing cached status; the latest refresh failed.', '当前显示的是缓存状态，本次刷新失败。'));
     if (status.plan) hint(login, status.plan);
     if (status.codeSent) hint(login, t('Code submitted. Use Refresh to check whether sign-in completed.', '已提交授权码，点刷新查看是否登录成功。'));
     else if (status.pending && !status.ownsLogin) hint(login, t('Another sign-in is in progress. Finish it where you started, or explicitly replace it here.', '已有登录正在进行。请在发起处完成，或在这里明确重新开始。'));

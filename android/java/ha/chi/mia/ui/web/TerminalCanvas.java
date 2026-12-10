@@ -26,6 +26,7 @@ final class TerminalCanvas {
     static final int MIN_FONT_SIZE = 8;
     static final int MAX_FONT_SIZE = 28;
     static final int DEFAULT_FONT_SIZE = 13;
+    static final int MAX_COPY_CHARS = 120_000;
     private static final String ENTRY = "/terminal.html";
     private static final Map<String, ToolWebPane.BundledAsset> BUNDLED = Map.of(
         ENTRY, asset("terminal.html", "text/html"),
@@ -193,15 +194,21 @@ final class TerminalCanvas {
         post(payload);
     }
 
-    void copy(String text, boolean selected, boolean cut) {
-        if (text.isEmpty() || text.length() > 12000) return;
+    static String copyToastMessage(boolean selected, boolean lineCut, boolean charCut) {
+        if (selected) {
+            return charCut ? NativeTheme.t("选中内容过长，已截断复制") : NativeTheme.t("已复制选中内容");
+        }
+        if (charCut) return NativeTheme.t("内容过长，已复制末尾部分");
+        return lineCut ? NativeTheme.t("已复制最后 3000 行") : NativeTheme.t("已复制全部");
+    }
+
+    void copy(String text, boolean selected, boolean cut, boolean charCut) {
+        if (text.isEmpty() || text.length() > MAX_COPY_CHARS) return;
         Context context = web.getContext();
         ClipboardManager clipboard = context.getSystemService(ClipboardManager.class);
         if (clipboard != null) {
             clipboard.setPrimaryClip(ClipData.newPlainText(NativeTheme.t("终端"), text));
-            String msg = selected ? NativeTheme.t("已复制选中内容")
-                : cut ? NativeTheme.t("已复制最后 3000 行") : NativeTheme.t("已复制全部");
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, copyToastMessage(selected, cut, charCut), Toast.LENGTH_SHORT).show();
         }
     }
 

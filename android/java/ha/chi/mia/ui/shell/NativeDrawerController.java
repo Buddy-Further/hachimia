@@ -207,17 +207,32 @@ final class NativeDrawerController implements DrawerCallbacks {
         });
     }
 
+    static boolean shouldLeaveCurrentAfterBatchTrash(String currentSessionId, NativeDrawerClient.BatchTrashResult r) {
+        return r != null && r.ok() && currentSessionId != null && !currentSessionId.isEmpty()
+            && r.done() != null && r.done().contains(currentSessionId);
+    }
+
+    static String formatBatchTrashToast(NativeDrawerClient.BatchTrashResult r) {
+        if (r == null || !r.ok()) {
+            String err = r == null ? "" : r.error();
+            return NativeTheme.f("清空杂项失败：{0}", err.isEmpty() ? NativeTheme.t("未知错误") : NativeTheme.t(err));
+        }
+        if (r.failedCount() == 0) return NativeTheme.t("杂项已移入回收站");
+        int done = r.doneCount(), busy = r.busyCount(), gone = r.goneCount();
+        if (gone == 0) return NativeTheme.f("{0} 个已删除，{1} 个正在生成没删", done, busy);
+        if (busy == 0) return NativeTheme.f("{0} 个已删除，{1} 个已不存在或无法删除", done, gone);
+        return NativeTheme.f("{0} 个已删除，{1} 个正在生成没删，{2} 个已不存在", done, busy, gone);
+    }
+
     @Override
     public void onClearMiscSessions(List<String> ids) {
         runIo(() -> {
-            NativeDrawerClient.OpResult r = NativeDrawerClient.trashSessionsBatch(act, ids);
+            NativeDrawerClient.BatchTrashResult r = NativeDrawerClient.trashSessionsBatchDetailed(act, ids);
             postUi(() -> {
+                toast(formatBatchTrashToast(r));
                 if (r.ok()) {
-                    toast("杂项已移入回收站");
-                    if (ids.contains(host.currentSessionId())) host.onSwitchToNewChat();
+                    if (shouldLeaveCurrentAfterBatchTrash(host.currentSessionId(), r)) host.onSwitchToNewChat();
                     onRefreshSessions();
-                } else {
-                    toast("清空杂项失败：" + r.error());
                 }
             });
         });

@@ -129,6 +129,7 @@ try {
       if (route === '/api/resource/' + spacedResId) return reply('image/png', png1x1);
       const file = route.startsWith('/document') ? path.join(assets, 'native-documents', route.slice(1))
         : route.startsWith('/browser') ? path.join(assets, 'native-browser', route.slice(1))
+        : route.startsWith('/terminal') ? path.join(assets, 'native-terminal', route.slice(1))
         : route.startsWith('/admin') || route === '/tool-admin.html' ? path.join(assets, 'native-admin', route.slice(1)) : path.join(web, route);
       const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm' }[path.extname(file)] || 'application/octet-stream';
       const bytes = await fs.readFile(file);
@@ -223,6 +224,65 @@ try {
   await adminClick("Array.from(document.querySelectorAll('#sections button')).find(x=>x.textContent.includes('Projects'))");
   await until(() => evaluate("document.body.textContent.includes('Local reference')"), 'Projects render after HELP success');
   check(await evaluate("document.getElementById('notice').hidden"), 'switching admin tab clears prior tab success notice');
+  // #35: Accounts tab distinguishes signed-in (+stale), unknown, and explicitly signed-out
+  await evaluate("window.mockAdminRequest = m => m.op === 'LOGIN_STATUS' ? { ok: true, data: { loggedIn: false, unknown: true } } : m.op === 'PROVIDERS' ? { ok: true, data: { providers: [] } } : null; true");
+  await adminClick("Array.from(document.querySelectorAll('#sections button')).find(x=>x.textContent.includes('Accounts'))");
+  await until(() => evaluate("document.body.textContent.includes('Could not verify sign-in status')"), 'Accounts unknown status render');
+  check(await evaluate("!document.body.textContent.includes('Not signed in')"), 'Accounts unknown status does not misreport Not signed in');
+  await evaluate("window.mockAdminRequest = m => m.op === 'LOGIN_STATUS' ? { ok: true, data: { loggedIn: true, stale: true } } : m.op === 'PROVIDERS' ? { ok: true, data: { providers: [] } } : null; true");
+  await adminClick("Array.from(document.querySelectorAll('main button')).find(x=>x.textContent.includes('Refresh'))");
+  await until(() => evaluate("document.body.textContent.includes('Signed in') && document.body.textContent.includes('Showing cached status')"), 'Accounts stale signed-in render');
+  await evaluate("window.mockAdminRequest = m => m.op === 'LOGIN_STATUS' ? { ok: true, data: { loggedIn: false } } : m.op === 'PROVIDERS' ? { ok: true, data: { providers: [] } } : null; true");
+  await adminClick("Array.from(document.querySelectorAll('main button')).find(x=>x.textContent.includes('Refresh'))");
+  await until(() => evaluate("document.body.textContent.includes('Not signed in')"), 'Accounts explicitly signed-out render');
+  check(true, 'Accounts tab renders distinct signed-in/stale, unknown, and signed-out states');
+  // #36: Terminal text view copy keeps 12,001 chars intact and flags charCut when exceeding 120,000 chars
+  await call('Page.navigate', { url: base + '/terminal.html' });
+  await until(() => evaluate("!!document.getElementById('tv-copy') && document.readyState === 'complete'").catch(() => false), 'terminal boot');
+  await evaluate(`(() => {
+    window.termMsgs = [];
+    const pair = new MessageChannel(), ep = pair.port1;
+    window.termPort = ep;
+    ep.onmessage = ({data}) => {
+      const m = JSON.parse(data); window.termMsgs.push(m);
+      if (m.type === 'ready') ep.postMessage(JSON.stringify({type:'show', id:'t1', generation:1, alive:true, writable:true}));
+    };
+    window.postMessage('hachimia-tool', location.origin, [pair.port2]);
+    return true;
+  })()`);
+  await until(() => evaluate("window.termMsgs.some(m=>m.type==='ready')"), 'terminal ready');
+  await evaluate(`(() => {
+    const pre = document.getElementById('tv-pre'), tv = document.getElementById('textview');
+    tv.hidden = false;
+    pre.textContent = 'HEAD_' + 'x'.repeat(11991) + '_TAIL';
+    getSelection().removeAllRanges();
+    document.getElementById('tv-copy').click();
+    return true;
+  })()`);
+  const copy12k = await until(() => evaluate("window.termMsgs.filter(m=>m.type==='copy')[0]"), 'terminal 12k copy');
+  check(copy12k && copy12k.text.length === 12001 && copy12k.text.startsWith('HEAD_') && copy12k.text.endsWith('_TAIL') && !copy12k.charCut,
+    'terminal text view copies 12,001 chars intact without dropping prefix');
+  await evaluate(`(() => {
+    const pre = document.getElementById('tv-pre');
+    pre.textContent = 'HEAD_' + 'y'.repeat(124990) + '_TAIL';
+    getSelection().removeAllRanges();
+    document.getElementById('tv-copy').click();
+    return true;
+  })()`);
+  const copy125k = await until(() => evaluate("window.termMsgs.filter(m=>m.type==='copy')[1]"), 'terminal 125k copy');
+  check(copy125k && copy125k.text.length === 120000 && copy125k.text.endsWith('_TAIL') && copy125k.charCut === true,
+    'terminal full copy over 120k chars marks charCut=true');
+  await evaluate(`(() => {
+    const pre = document.getElementById('tv-pre');
+    const r = document.createRange(); r.selectNodeContents(pre);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    document.getElementById('tv-copy').click();
+    s.removeAllRanges();
+    return true;
+  })()`);
+  const copySel125k = await until(() => evaluate("window.termMsgs.filter(m=>m.type==='copy')[2]"), 'terminal 125k selection copy');
+  check(copySel125k && copySel125k.selected === true && copySel125k.text.length === 120000 && copySel125k.text.startsWith('HEAD_') && copySel125k.charCut === true,
+    'terminal long selection copy over 120k chars preserves start and marks charCut=true');
   check(!seen.has('/unexpected') && external.length === 0 && await evaluate("document.cookie === ''"), 'renderers make no external requests or cookie writes');
 } finally {
   ws?.close();

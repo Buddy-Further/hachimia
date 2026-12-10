@@ -247,6 +247,44 @@ final class NativeWorkspaceComposerRouter {
         });
     }
 
+    record BatchPermOutcome(int okCount, int alreadyHandledCount, int failedCount, String firstError) {}
+
+    static BatchPermOutcome summarizeBatchAllow(List<NativeActionClient.SimpleResult> results) {
+        int ok = 0, handled = 0, failed = 0;
+        String firstErr = "";
+        if (results != null) {
+            for (NativeActionClient.SimpleResult r : results) {
+                if (r == null) {
+                    failed++;
+                    if (firstErr.isEmpty()) firstErr = NativeTheme.t("未知错误");
+                } else if (r.ok()) {
+                    ok++;
+                } else if (r.statusCode() == 409) {
+                    handled++;
+                } else {
+                    failed++;
+                    if (firstErr.isEmpty() && r.message() != null && !r.message().trim().isEmpty()) {
+                        firstErr = r.message().trim();
+                    }
+                }
+            }
+        }
+        return new BatchPermOutcome(ok, handled, failed, firstErr);
+    }
+
+    static String formatBatchAllowFailureToast(BatchPermOutcome outcome) {
+        if (outcome == null || outcome.failedCount() <= 0) return "";
+        int succeeded = outcome.okCount() + outcome.alreadyHandledCount();
+        if (succeeded == 0) {
+            return outcome.firstError().isEmpty()
+                ? NativeTheme.f("批量允许失败（{0} 项）", outcome.failedCount())
+                : NativeTheme.f("批量允许失败（{0} 项）：{1}", outcome.failedCount(), outcome.firstError());
+        }
+        return outcome.firstError().isEmpty()
+            ? NativeTheme.f("已处理 {0} 项，{1} 项允许失败", succeeded, outcome.failedCount())
+            : NativeTheme.f("已处理 {0} 项，{1} 项允许失败：{2}", succeeded, outcome.failedCount(), outcome.firstError());
+    }
+
     void onBatchAllowPerms(List<String> permIds) {
         if (permIds == null || permIds.isEmpty()) return;
         List<LiveStatusModels.PendingPermInfo> targets = new ArrayList<>();
@@ -256,7 +294,12 @@ final class NativeWorkspaceComposerRouter {
         }
         if (targets.isEmpty()) return;
         io.execute(() -> {
-            for (LiveStatusModels.PendingPermInfo p : targets) NativeActionClient.answerPerm(act, p.runId(), p.id(), Map.of("behavior", "allow"));
+            List<NativeActionClient.SimpleResult> results = new ArrayList<>(targets.size());
+            for (LiveStatusModels.PendingPermInfo p : targets) {
+                results.add(NativeActionClient.answerPerm(act, p.runId(), p.id(), Map.of("behavior", "allow")));
+            }
+            String errToast = formatBatchAllowFailureToast(summarizeBatchAllow(results));
+            if (!errToast.isEmpty()) ui.post(() -> { if (!host.isDestroyed()) host.toast(errToast); });
         });
     }
 

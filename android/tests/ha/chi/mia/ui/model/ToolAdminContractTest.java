@@ -119,6 +119,13 @@ public final class ToolAdminContractTest {
         var status = AdminReply.view(Op.LOGIN_STATUS, Map.of("loggedIn", false, "waitingCode", true, "url", valid,
             "email", "test@example.test", "last", Map.of("output", "private")));
         eq(Map.of("loggedIn", false, "waitingCode", true, "canOpen", true), status);
+        var unknownStatus = AdminReply.view(Op.LOGIN_STATUS, Map.of("loggedIn", false, "unknown", true,
+            "error", "spawn EACCES secret", "email", "secret@example.test"));
+        eq(true, unknownStatus.get("unknown")); eq(false, unknownStatus.get("loggedIn"));
+        need(!JsonWriter.stringify(unknownStatus).contains("EACCES"));
+        var staleStatus = AdminReply.view(Op.LOGIN_STATUS, Map.of("loggedIn", true, "stale", true, "error", "timeout"));
+        eq(true, staleStatus.get("stale")); eq(true, staleStatus.get("loggedIn"));
+        need(!JsonWriter.stringify(staleStatus).contains("timeout"));
         var qRef = route("LOGIN_QUOTA_REFRESH", Map.of());
         eq("GET", qRef.method()); eq("/api/login/status?refresh=quota", qRef.path()); need(!qRef.requiresConfirmation());
         rejects(() -> route("LOGIN_QUOTA_REFRESH", Map.of("force", true)));

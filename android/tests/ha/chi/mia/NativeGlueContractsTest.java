@@ -95,6 +95,7 @@ public final class NativeGlueContractsTest {
         testBatch05ProjectPathPreviewOfficeContracts();
         testRedTeamBetaContracts();
         testRealDeviceRt3Regressions();
+        testBatch06Contracts();
 
         System.out.println("PASS NativeGlueContractsTest (" + passed + " assertions)");
     }
@@ -1386,6 +1387,57 @@ public final class NativeGlueContractsTest {
         String chatViewSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeChatView.java");
         check(chatViewSrc.contains("chrome.refreshContextBar(st);"),
             "RT3-3 NativeChatView.refreshContextBar delegates through NativeChatChrome guard");
+    }
+
+    private static void testBatch06Contracts() {
+        // #28: NativeDrawerClient.parseBatchTrashBody preserves done/failed/busy and fails closed on bad payload
+        NativeDrawerClient.BatchTrashResult partial = NativeDrawerClient.parseBatchTrashBody(
+            200, "{\"ok\":true,\"done\":[\"B\"],\"failed\":[\"A\",\"C\"],\"busy\":[\"A\"]}", "");
+        check(partial.ok() && partial.done().equals(List.of("B"))
+                && partial.failed().equals(List.of("A", "C"))
+                && partial.busy().equals(List.of("A")) && partial.goneCount() == 1,
+            "#28 parseBatchTrashBody preserves done/failed/busy and computes goneCount");
+        NativeDrawerClient.BatchTrashResult legacyNoBusy = NativeDrawerClient.parseBatchTrashBody(
+            200, "{\"ok\":true,\"done\":[\"B\"],\"failed\":[\"A\"]}", "");
+        check(legacyNoBusy.ok() && legacyNoBusy.busyCount() == 1 && legacyNoBusy.goneCount() == 0,
+            "#28 parseBatchTrashBody falls back to busy=failed when older gateway omits busy");
+        NativeDrawerClient.BatchTrashResult badJson = NativeDrawerClient.parseBatchTrashBody(200, "not-json", "");
+        check(!badJson.ok() && !badJson.error().isEmpty(),
+            "#28 parseBatchTrashBody fails closed on malformed JSON");
+        NativeDrawerClient.BatchTrashResult httpErr = NativeDrawerClient.parseBatchTrashBody(
+            500, "{\"ok\":false,\"message\":\"disk full\"}", "HTTP 500");
+        check(!httpErr.ok() && "disk full".equals(httpErr.error()),
+            "#28 parseBatchTrashBody propagates server error message on non-2xx");
+
+        // #35: ToolAdminClient allows LOGIN_STATUS unknown/stale status payloads with error field
+        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.LOGIN_STATUS, true,
+                Map.of("loggedIn", false, "unknown", true, "error", "agy not installed")),
+            "#35 LOGIN_STATUS unknown:true with error passes through for three-state UI");
+        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.LOGIN_STATUS, true,
+                Map.of("loggedIn", true, "stale", true, "error", "timeout")),
+            "#35 LOGIN_STATUS stale:true with error passes through for cached warning");
+        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.LOGIN_STATUS, true,
+                Map.of("error", "unauthorized")),
+            "#35 LOGIN_STATUS error without loggedIn boolean still fails closed");
+        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.LOGIN_STATUS, false,
+                Map.of("loggedIn", false, "unknown", true, "error", "500")),
+            "#35 non-2xx LOGIN_STATUS still fails closed");
+
+        // #36: TerminalPane copy cap raised to 120k and truncation toasts never falsely say "已复制全部"
+        check(TerminalPane.maxCopyChars() >= 120_000,
+            "#36 TerminalPane.maxCopyChars allows 12,001+ chars without dropping prefix");
+        check("已复制全部".equals(TerminalPane.copyToastMessage(false, false, false)),
+            "#36 uncut full copy reports 已复制全部");
+        check("已复制最后 3000 行".equals(TerminalPane.copyToastMessage(false, true, false)),
+            "#36 line-cut full copy reports 已复制最后 3000 行");
+        String fullCharCut = TerminalPane.copyToastMessage(false, false, true);
+        check(!fullCharCut.equals("已复制全部") && fullCharCut.contains("末尾"),
+            "#36 char-cut full copy explicitly warns trailing truncation: " + fullCharCut);
+        check("已复制选中内容".equals(TerminalPane.copyToastMessage(true, false, false)),
+            "#36 uncut selection copy reports 已复制选中内容");
+        String selCharCut = TerminalPane.copyToastMessage(true, false, true);
+        check(!selCharCut.equals("已复制选中内容") && selCharCut.contains("截断"),
+            "#36 char-cut selection copy explicitly warns truncation: " + selCharCut);
     }
 
     private static android.content.SharedPreferences fakeSharedPrefs(Map<String, Object> backing) {

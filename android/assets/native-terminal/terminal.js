@@ -449,10 +449,29 @@
     tvPre.scrollTop = tvPre.scrollHeight;
   }
 
+  const MAX_COPY_CHARS = 120000;
+  const MAX_COPY_WIRE = 360000;
+  function clipCopyText(raw, isSelection) {
+    let out = raw;
+    let charCut = false;
+    if (out.length > MAX_COPY_CHARS) {
+      out = isSelection ? out.slice(0, MAX_COPY_CHARS) : out.slice(-MAX_COPY_CHARS);
+      charCut = true;
+    }
+    while (out.length > 0 && JSON.stringify(out).length > MAX_COPY_WIRE) {
+      const nextLen = Math.max(1, Math.floor(out.length * 0.75));
+      out = isSelection ? out.slice(0, nextLen) : out.slice(-nextLen);
+      charCut = true;
+    }
+    return { text: out, charCut };
+  }
+
   tvCopy.addEventListener('click', () => {
     const sel = String(getSelection() || '');
-    const text = sel || tvPre.textContent || '';
-    if (text) post('copy', { text: text.slice(-12000), selected: !!sel, cut: !sel && state.tvCut });
+    const raw = sel || tvPre.textContent || '';
+    if (!raw) return;
+    const { text, charCut } = clipCopyText(raw, !!sel);
+    if (text) post('copy', { text, selected: !!sel, cut: !sel && state.tvCut, charCut });
   });
   tvClose.addEventListener('click', () => { textview.hidden = true; });
 

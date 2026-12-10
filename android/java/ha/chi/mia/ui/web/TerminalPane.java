@@ -60,6 +60,8 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
 
     public static int clampFontSize(int size) { return TerminalCanvas.clampFontSize(size); }
     public static int parseFontSize(String raw) { return TerminalCanvas.parseFontSize(raw); }
+    public static int maxCopyChars() { return TerminalCanvas.MAX_COPY_CHARS; }
+    public static String copyToastMessage(boolean selected, boolean lineCut, boolean charCut) { return TerminalCanvas.copyToastMessage(selected, lineCut, charCut); }
 
     public boolean isOpen() { return visible; }
     public void focusHeader() { if (!hasFocus()) chrome.requestBarFocus(); }
@@ -305,7 +307,9 @@ public final class TerminalPane extends FrameLayout implements TerminalCanvas.Li
                 if (binding.writable()) resize(binding, MiniJson.numInt(data, "cols", 0), MiniJson.numInt(data, "rows", 0));
             }
             case "copy" -> canvas.copy(MiniJson.str(data, "text", ""),
-                MiniJson.bool(data, "selected", false), MiniJson.bool(data, "cut", false));
+                MiniJson.bool(data, "selected", false),
+                MiniJson.bool(data, "cut", false),
+                MiniJson.bool(data, "charCut", false));
             case "paste" -> { if (binding.writable() && binding.scope().isOpen()) canvas.paste(binding); }
             case "pasteTooLong" -> chrome.toast(NativeTheme.t("终端粘贴内容过长"));
             default -> { /* A tool cannot choose a destination, send HTTP headers or invoke other host capabilities. */ }

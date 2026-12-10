@@ -31,6 +31,13 @@ public final class NativeDrawerClient {
 
     public record OpResult(boolean ok, String error) {}
 
+    public record BatchTrashResult(boolean ok, List<String> done, List<String> failed, List<String> busy, String error) {
+        public int doneCount() { return done == null ? 0 : done.size(); }
+        public int failedCount() { return failed == null ? 0 : failed.size(); }
+        public int busyCount() { return busy == null ? 0 : busy.size(); }
+        public int goneCount() { return Math.max(0, failedCount() - busyCount()); }
+    }
+
     public record MoveResult(boolean ok, String cwd, String error) {}
 
     public record ProjectItem(String id, String name, String path, String color) {}
@@ -79,9 +86,57 @@ public final class NativeDrawerClient {
     }
 
     public static OpResult trashSessionsBatch(Context ctx, List<String> ids) {
+        BatchTrashResult r = trashSessionsBatchDetailed(ctx, ids);
+        return new OpResult(r.ok(), r.ok() ? "" : r.error());
+    }
+
+    public static BatchTrashResult trashSessionsBatchDetailed(Context ctx, List<String> ids) {
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
             ctx, "/api/sessions/trash", Map.of("ids", ids == null ? List.of() : ids), 12000);
-        return new OpResult(res.ok(), res.ok() ? "" : res.error());
+        return parseBatchTrashBody(res.ok() ? 200 : res.statusCode(), res.body(), res.error());
+    }
+
+    /** 纯 JVM 可测批量移入回收站回执解析：保留 done/failed/busy 逐项结果，防部分失败误报全成功。 */
+    public static BatchTrashResult parseBatchTrashBody(int statusCode, String body, String transportErr) {
+        if (statusCode < 200 || statusCode >= 300) {
+            String err = transportErr == null ? "" : transportErr;
+            try {
+                Map<String, Object> m = MiniJson.asObj(MiniJson.parse(body));
+                String msg = MiniJson.str(m, "message", MiniJson.str(m, "error", ""));
+                if (!msg.isEmpty()) err = msg;
+            } catch (Exception ignored) { /* 非 JSON 错误体保留原 error */ }
+            return new BatchTrashResult(false, List.of(), List.of(), List.of(), err);
+        }
+        try {
+            Object parsed = MiniJson.parse(body);
+            if (!(parsed instanceof Map<?, ?>)) {
+                return new BatchTrashResult(false, List.of(), List.of(), List.of(), "清空结果未确认，请刷新核对");
+            }
+            Map<String, Object> m = MiniJson.asObj(parsed);
+            if (m.containsKey("ok") && !MiniJson.bool(m, "ok", false)) {
+                String msg = MiniJson.str(m, "message", MiniJson.str(m, "error", "清空失败"));
+                return new BatchTrashResult(false, List.of(), List.of(), List.of(), msg);
+            }
+            if (!MiniJson.bool(m, "ok", false) && !(m.get("done") instanceof List<?>)) {
+                return new BatchTrashResult(false, List.of(), List.of(), List.of(), "清空结果未确认，请刷新核对");
+            }
+            List<String> done = stringList(m.get("done"));
+            List<String> failed = stringList(m.get("failed"));
+            List<String> busy = m.containsKey("busy") ? stringList(m.get("busy")) : failed;
+            return new BatchTrashResult(true, done, failed, busy, "");
+        } catch (Exception e) {
+            return new BatchTrashResult(false, List.of(), List.of(), List.of(), "清空结果未确认，请刷新核对");
+        }
+    }
+
+    private static List<String> stringList(Object raw) {
+        List<Object> arr = MiniJson.asArr(raw);
+        if (arr.isEmpty()) return List.of();
+        List<String> out = new ArrayList<>(arr.size());
+        for (Object item : arr) {
+            if (item instanceof String s && !s.isEmpty()) out.add(s);
+        }
+        return List.copyOf(out);
     }
 
     public static TrashResult fetchTrash(Context ctx) {

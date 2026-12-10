@@ -237,11 +237,15 @@ final class ChatTopbarMenu {
             boolean rtl = moreBtn.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
             float deg = rtl ? 90f : -90f;
             moreBtn.setRotation(deg);
-            moreBtn.setContentDescription(NativeTheme.t("收起工具"));
+            String desc = NativeTheme.t("收起工具");
+            moreBtn.setContentDescription(desc);
+            moreBtn.setTooltipText(desc);
         } else {
             ThemeIcons.applyTo(moreBtn, "ic_more_horiz", theme.fgSub);
             moreBtn.setRotation(0f);
-            moreBtn.setContentDescription(NativeTheme.t("展开工具"));
+            String desc = NativeTheme.t("展开工具");
+            moreBtn.setContentDescription(desc);
+            moreBtn.setTooltipText(desc);
         }
     }
 

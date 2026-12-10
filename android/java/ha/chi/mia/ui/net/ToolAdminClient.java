@@ -366,7 +366,11 @@ public final class ToolAdminClient implements AutoCloseable {
         boolean archiveFailureState = op == Op.ARCHIVE_JOB && "error".equals(data.get("state"));
         boolean diagnosticsStatus = (op == Op.DIAGNOSTICS || op == Op.DIAGNOSTICS_RUN)
                 && data.get("supported") instanceof Boolean;
-        if (hasErrorField(data) && op != Op.GIT_STATUS && !archiveFailureState && !diagnosticsStatus) return true;
+        boolean loginStatusPayload = (op == Op.LOGIN_STATUS || op == Op.LOGIN_QUOTA_REFRESH)
+                && data.get("loggedIn") instanceof Boolean
+                && (Boolean.TRUE.equals(data.get("unknown")) || Boolean.TRUE.equals(data.get("stale")));
+        if (hasErrorField(data) && op != Op.GIT_STATUS && !archiveFailureState
+                && !diagnosticsStatus && !loginStatusPayload) return true;
         return needsExplicitOk(op) && !Boolean.TRUE.equals(data.get("ok"));
     }
     private static boolean needsExplicitOk(Op op) {

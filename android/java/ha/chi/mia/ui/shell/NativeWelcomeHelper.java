@@ -25,8 +25,10 @@ import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.widgets.IsolatedTextView;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -68,7 +70,7 @@ final class NativeWelcomeHelper {
     private boolean modelReady = true;
     private boolean setupStatusKnown;
     private List<NoticeItem> activeNotices = List.of();
-    private boolean noticeDismissedLocally;
+    private final Set<String> dismissedNoticeIds = new HashSet<>();
     private boolean destroyed;
     private long refreshSeq;
 
@@ -160,7 +162,7 @@ final class NativeWelcomeHelper {
         noticeOkBtn.setBackground(noticeOkBg);
         noticeOkBtn.setClickable(true);
         noticeOkBtn.setFocusable(true);
-        noticeOkBtn.setOnClickListener(v -> dismissNotices());
+        noticeOkBtn.setOnClickListener(v -> dismissCurrentNotice());
         LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         okLp.leftMargin = theme.dp(8);
@@ -262,8 +264,7 @@ final class NativeWelcomeHelper {
                     syncVisibility(theme, lastState);
                 }
                 if (notices != null) {
-                    activeNotices = notices;
-                    noticeDismissedLocally = false;
+                    activeNotices = filterDismissed(notices, dismissedNoticeIds);
                     renderNotices();
                 }
             });
@@ -312,15 +313,33 @@ final class NativeWelcomeHelper {
         } catch (RuntimeException ignored) { return null; }
     }
 
+    static <T> List<T> remainingAfterDismissFirst(List<T> items) {
+        if (items == null || items.size() <= 1) return List.of();
+        return List.copyOf(items.subList(1, items.size()));
+    }
+
+    private static List<NoticeItem> filterDismissed(List<NoticeItem> items, Set<String> dismissed) {
+        if (items == null || items.isEmpty()) return List.of();
+        if (dismissed == null || dismissed.isEmpty()) return List.copyOf(items);
+        List<NoticeItem> kept = new ArrayList<>(items.size());
+        for (NoticeItem n : items) if (!dismissed.contains(n.id())) kept.add(n);
+        return List.copyOf(kept);
+    }
+
+    static String formatNoticeHead(String date, String title, int totalCount) {
+        String base = (date == null || date.isEmpty()) ? (title == null ? "" : title) : (date + " · " + title);
+        return totalCount > 1 ? ("(1/" + totalCount + ") " + base) : base;
+    }
+
     private void renderNotices() {
-        if (noticeDismissedLocally || activeNotices.isEmpty()) {
+        if (activeNotices.isEmpty()) {
             noticeBanner.setVisibility(View.GONE);
             return;
         }
         NoticeItem n = activeNotices.get(0);
         boolean warn = "warn".equals(n.level());
         noticeBg.setStroke(theme.borderPx(1f), warn ? theme.warnColor : theme.tokens.borderSubtle);
-        String head = n.date().isEmpty() ? n.title() : (n.date() + " · " + n.title());
+        String head = formatNoticeHead(n.date(), n.title(), activeNotices.size());
         noticeTitleTv.setText(head);
         noticeTitleTv.setTextColor(warn ? theme.warnColor : theme.fg);
         noticeBodyTv.setText(n.body());
@@ -349,17 +368,18 @@ final class NativeWelcomeHelper {
             }).create(), null);
     }
 
-    private void dismissNotices() {
-        List<NoticeItem> toDismiss = activeNotices;
-        noticeDismissedLocally = true;
-        activeNotices = List.of();
-        noticeBanner.setVisibility(View.GONE);
-        if (destroyed || io.isShutdown() || toDismiss.isEmpty()) return;
-        io.execute(() -> {
-            for (NoticeItem n : toDismiss) {
-                DevBridgeClient.postJsonWithAutoRefresh(act, "/api/notices/dismiss", Map.of("id", n.id()), 8000);
-            }
-        });
+    private void dismissCurrentNotice() {
+        if (activeNotices.isEmpty()) {
+            noticeBanner.setVisibility(View.GONE);
+            return;
+        }
+        NoticeItem current = activeNotices.get(0);
+        dismissedNoticeIds.add(current.id());
+        activeNotices = remainingAfterDismissFirst(activeNotices);
+        renderNotices();
+        if (destroyed || io.isShutdown()) return;
+        io.execute(() -> DevBridgeClient.postJsonWithAutoRefresh(
+            act, "/api/notices/dismiss", Map.of("id", current.id()), 8000));
     }
 
     void destroy() {

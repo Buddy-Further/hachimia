@@ -175,6 +175,9 @@ EOF
   javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/NativeKeyboardImeAnimTest.java"
   java -Drepo.root="$ROOT" -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.shell.NativeKeyboardImeAnimTest
 
+  javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/Batch06UiSemanticsTest.java"
+  java -Drepo.root="$ROOT" -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.shell.Batch06UiSemanticsTest
+
   javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/L4WidthComparisonTest.java"
   java -cp "$OUT:$AJAR:$LIBS" ha.chi.mia.ui.shell.L4WidthComparisonTest
   javac --release 17 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$ROOT/android/tests/ha/chi/mia/ui/shell/IdleFrameProbeTest.java"

@@ -111,13 +111,13 @@ public final class AdminReply {
     }
     private static Map<String, Object> loginStatus(Map<String, Object> m) {
         var out = with(m, 120, "canOpen", !AdminValues.oauthUrl(m.get("url")).isEmpty(),
-            "loggedIn", "pending", "waitingCode", "codeSent", "alreadyLoggedIn", "plan", "method");
+            "loggedIn", "pending", "waitingCode", "codeSent", "alreadyLoggedIn", "plan", "method", "unknown", "stale");
         var limits = quotaLimits(m.get("limits"));
         if (!limits.isEmpty()) out.put("limits", limits);
         return out;
     }
     private static Map<String, Object> loginQuota(Map<String, Object> m) {
-        var out = scalars(m, 120, "loggedIn", "plan", "method");
+        var out = scalars(m, 120, "loggedIn", "plan", "method", "unknown", "stale");
         var limits = quotaLimits(m.get("limits"));
         if (!limits.isEmpty()) out.put("limits", limits);
         return out;

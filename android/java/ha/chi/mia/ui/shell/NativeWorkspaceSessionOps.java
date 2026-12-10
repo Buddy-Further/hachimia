@@ -165,7 +165,7 @@ final class NativeWorkspaceSessionOps {
         final int after = afterCount;
         final String userText = turnUserFooter.copyText(), uuid = DrawerLogic.extractUuidFromMsgId(turnUserFooter.msgId());
         final String replyUuid = "user".equals(which) ? "" : DrawerLogic.extractUuidFromMsgId(targetFooter.msgId());
-        String confirmMsg = "user".equals(which) ? NativeTheme.t("确认删除这一轮对话？") : NativeTheme.t("确认删除这条消息？");
+        String confirmMsg = deleteConfirmMessage(which);
 
         AlertDialog dlg = ThemeDialogHelper.alertBuilder(act, chatView.currentTheme())
             .setTitle(NativeTheme.t("删除")).setMessage(confirmMsg)
@@ -189,6 +189,12 @@ final class NativeWorkspaceSessionOps {
             }))
             .create();
         ThemeDialogHelper.showZeroAnim(dlg);
+    }
+
+    static String deleteConfirmMessage(String which) {
+        return "user".equals(which)
+            ? NativeTheme.t("删掉这条提问？（它的回复保留）")
+            : NativeTheme.t("删掉这条回复？（连同工具调用和结果一起删）");
     }
 
     static void dismissUndoBannerFor(NativeChatView view) {
