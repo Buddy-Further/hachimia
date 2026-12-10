@@ -82,7 +82,7 @@ test("P1 cc-seal.mjs 部署态锚定随包 sibling home：改 HOME 伪造镜像�
 
 test("P1 userconf.mjs 纳管 .gemini/config/mcp_config.json 且包含于 UC_SEALED", async () => {
   const { CFG } = await import("../gw/config.mjs");
-  const { UC_SEALED, ucPending, ucScan, ucAppBegin, ucAppWrote, _ucReset } = await import("../gw/userconf.mjs");
+  const { UC_SEALED, ucPending, ucKeep, ucScan, ucAppBegin, ucAppWrote, _ucReset } = await import("../gw/userconf.mjs");
   assert.ok(UC_SEALED.includes(".gemini/config/mcp_config.json"), "UC_SEALED 须包含 .gemini/config/mcp_config.json");
   const dir = path.join(CFG.home, ".gemini", "config");
   const fp = path.join(dir, "mcp_config.json");
@@ -107,7 +107,8 @@ test("P1 userconf.mjs 纳管 .gemini/config/mcp_config.json 且包含于 UC_SEAL
     else fs.writeFileSync(fp, prev);
     fs.rmSync(path.join(CFG.home, "ccapp-userconf.json"), { force: true });
     _ucReset();
-    ucPending();
+    const rem = ucPending();
+    if (rem?.rels?.length) ucKeep(rem.rels);
   }
 });
 
@@ -189,6 +190,9 @@ test("P1 MIGRATED_ONCE 门禁收口：noteAcpInit 清洗旧 local/anthropic pin�
 
 test("P1 autotitle.mjs ask() 遇 agy -p Eligibility check failed 时自动回退一次性 agy acp 且拒绝所有工具权限", async () => {
   const { PATHS } = await import("../gw/config.mjs");
+  const { ucKeep, ucPending } = await import("../gw/userconf.mjs");
+  const rem = ucPending();
+  if (rem?.rels?.length) ucKeep(rem.rels);
   const { ask } = await import("../gw/autotitle.mjs");
   const tmp = fs.mkdtempSync(path.join(process.env.CCAPP_TMP, "meta-backfill-acp-"));
   const fakeAgy = path.join(tmp, "fake-agy.mjs");
