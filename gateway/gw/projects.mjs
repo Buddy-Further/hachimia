@@ -289,7 +289,7 @@ export function moveSession(sid, projectId) {
   // 目录名只是 cwd 把非字母数字换成 -：slug-a 和 slug_a 落在同一个目录。目录相同不等于已经在目标项目，
   // 记录里的 cwd 不一样就照样改写（原地换），只是附件目录不用搬（#98 03-004）
   const inPlace = path.dirname(found.file) === dir;
-  if (inPlace && peekSession(found.file).cwd === cwd) return { ok: true, same: true };
+  if (inPlace && peekSession(found.file).cwd === cwd) return { ok: true, same: true, cwd };
   // 搬移或改写 cwd 前关闭常驻 ACP 进程，避免后台 agy 按旧路径继续写入或用旧上下文续聊（C-03）
   closeAcpSession(sid);
   fs.mkdirSync(dir, { recursive: true });
@@ -311,7 +311,7 @@ export function moveSession(sid, projectId) {
     resealAfterEdit(sid, found.file, dirty);
     PEEK_CACHE.delete(found.file);
     log(`📁 会话 ${sid.slice(0, 8)} → ${p ? "项目 " + p.name : "工作区"}（同一目录，改写 cwd）`);
-    return { ok: true };
+    return { ok: true, cwd };
   }
   try {
     fs.renameSync(tmp, dst);
@@ -337,7 +337,7 @@ export function moveSession(sid, projectId) {
   resealAfterEdit(sid, dst, dirty);
   PEEK_CACHE.delete(found.file);
   log(`📁 会话 ${sid.slice(0, 8)} → ${p ? "项目 " + p.name : "工作区"}`);
-  return { ok: true };
+  return { ok: true, cwd };
 }
 
 // ── 路由：/api/projects ──
@@ -357,8 +357,17 @@ export async function routeProjects(req, res, u, p) {
   if (mv && req.method === "POST") {
     const b = await readJsonObj(req, res);
     if (!b) return;
-    try { return sendJson(res, 200, moveSession(decodeURIComponent(mv[1]), b.projectId || null)); }
-    catch (e) { return sendJson(res, 400, { error: e.message }); }
+    try {
+      const sid = dec(mv[1]);
+      const r = moveSession(sid, b.projectId || null);
+      if (r.ok && !r.same) {
+        try {
+          const { publish } = await import("./bus.mjs");
+          publish({ type: "sessions_changed", op: "move", ids: [sid], cwd: r.cwd });
+        } catch {}
+      }
+      return sendJson(res, 200, r);
+    } catch (e) { return sendJson(res, 400, { error: e.message }); }
   }
 
   if (p === "/api/projects" && req.method === "GET") {

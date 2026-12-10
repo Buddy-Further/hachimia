@@ -37,6 +37,7 @@ final class NativeDrawerController implements DrawerCallbacks {
         void onSwitchToSession(SessionSummary summary, String searchQuery);
         void onSwitchToBookmark(DrawerModels.BookmarkItem bm);
         void onWorkspaceDirDetected(String workspaceDir);
+        default void onProjectMoved(String movedSid, String nextCwd) {}
         boolean isSessionRunning(String sessionId);
         boolean isDestroyed();
         default void onOpenSessionsPage() {}
@@ -295,12 +296,14 @@ final class NativeDrawerController implements DrawerCallbacks {
             NativeDrawerClient.ProjectsResult res = NativeDrawerClient.fetchProjects(act);
             postUi(() -> {
                 if (!res.ok()) { toast(res.error()); return; }
-                showMoveProjectDialog(summary, res.projects());
+                showMoveProjectDialog(summary, res.projects(), res.workspace());
             });
         });
     }
 
-    private void showMoveProjectDialog(SessionSummary summary, List<NativeDrawerClient.ProjectItem> projects) {
+    private void showMoveProjectDialog(
+        SessionSummary summary, List<NativeDrawerClient.ProjectItem> projects, String defaultWorkspace
+    ) {
         if (host.isDestroyed()) return;
         NativeTheme theme = chatView.currentTheme();
         int n = projects == null ? 0 : projects.size();
@@ -314,13 +317,14 @@ final class NativeDrawerController implements DrawerCallbacks {
                 NativeDrawerClient.ProjectItem picked = which > 0 && which <= n ? projects.get(which - 1) : null;
                 String pid = picked == null ? null : picked.id();
                 runIo(() -> {
-                    NativeDrawerClient.OpResult r = NativeDrawerClient.moveSession(act, summary.id(), pid);
+                    NativeDrawerClient.MoveResult r = NativeDrawerClient.moveSessionWithCwd(act, summary.id(), pid);
                     postUi(() -> {
                         if (r.ok()) {
                             toast(picked == null
                                 ? NativeTheme.t("已移出项目")
                                 : NativeTheme.f("已移到「{0}」", picked.name()));
-                            onRefreshSessions();
+                            String nextCwd = !r.cwd().isEmpty() ? r.cwd() : (picked != null ? picked.path() : defaultWorkspace);
+                            host.onProjectMoved(summary.id(), nextCwd == null ? "" : nextCwd);
                         } else {
                             toast(r.error());
                         }

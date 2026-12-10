@@ -116,6 +116,16 @@ final class NativeChatController {
         if (cb != null && !destroyed) ui.post(cb);
     }
 
+    void updateSessionCwd(String sid, String nextCwd) {
+        if (sid == null || sid.isEmpty()) return;
+        pageCache.invalidate(sid);
+        store.dispatch(s -> sid.equals(s.sessionId()) ? s.withCwd(nextCwd) : s);
+    }
+
+    void invalidateCachedSession(String sid) {
+        if (sid != null && !sid.isEmpty()) pageCache.invalidate(sid);
+    }
+
     void adoptSessionFromSnapshot(String sid) {
         if (sid == null || sid.isEmpty()) return;
         streamHelper.adoptSessionIfBlank(viewGenCounter, sid);

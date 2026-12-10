@@ -20,6 +20,29 @@ public record PathTarget(String path, int line, Kind kind) {
         return parse(rawPath, 0);
     }
 
+    public static PathTarget parseClassifiedLocal(String classifiedTarget) {
+        return parseClassifiedLocal(classifiedTarget, 0);
+    }
+
+    /** 解析已由 LinkClassifier 解码/归类的本地路径（不再截断 ?/#，不再二次 percent-decode）。 */
+    public static PathTarget parseClassifiedLocal(String classifiedTarget, int explicitLine) {
+        if (classifiedTarget == null || !classifiedTarget.startsWith("/") || classifiedTarget.indexOf('\0') >= 0) {
+            return null;
+        }
+        String s = classifiedTarget;
+        int colonLine = 0;
+        if (!s.endsWith("/")) {
+            int lastSlash = s.lastIndexOf('/');
+            int[] cut = stripTrailingLineCol(s, lastSlash);
+            if (cut != null) {
+                s = s.substring(0, cut[0]);
+                colonLine = cut[1];
+            }
+        }
+        int line = explicitLine > 0 ? explicitLine : colonLine;
+        return new PathTarget(s, Math.max(0, line), classify(s));
+    }
+
     public static PathTarget parse(String rawPath, int explicitLine) {
         if (rawPath == null || rawPath.isEmpty()) return null;
         String s = rawPath.trim();
@@ -167,7 +190,17 @@ public record PathTarget(String path, int line, Kind kind) {
         int i = h + 2, n = s.length();
         while (i < n && s.charAt(i) >= '0' && s.charAt(i) <= '9') i++;
         if (i == h + 2) return 0;
-        if (i < n && s.charAt(i) != '-') return 0;
+        if (i < n) {
+            char next = s.charAt(i);
+            if (next == 'C' || next == 'c') {
+                int cEnd = i + 1;
+                while (cEnd < n && s.charAt(cEnd) >= '0' && s.charAt(cEnd) <= '9') cEnd++;
+                if (cEnd == i + 1) return 0;
+                if (cEnd < n && s.charAt(cEnd) != '-') return 0;
+            } else if (next != '-') {
+                return 0;
+            }
+        }
         return parsePositiveInt(s.substring(h + 2, i));
     }
 

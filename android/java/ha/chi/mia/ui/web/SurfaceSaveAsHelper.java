@@ -46,6 +46,10 @@ public final class SurfaceSaveAsHelper {
 
     private static PendingSave pending;
     private static WeakReference<Activity> pendingOwner;
+    private static final String PREF_NAME = "hachimia_native_ui";
+    private static final String KEY_SURF_SAVE_SRC = "pending_surf_save_src";
+    private static final String KEY_SURF_SAVE_NAME = "pending_surf_save_name";
+    private static final String KEY_SURF_SAVE_MIME = "pending_surf_save_mime";
 
     private SurfaceSaveAsHelper() {}
 
@@ -53,9 +57,14 @@ public final class SurfaceSaveAsHelper {
         startSaveAs(act, path, name, mime, null);
     }
 
+    public static String normalizeSourcePath(String path) {
+        if (path == null || path.trim().isEmpty()) return "";
+        return path.startsWith("/") ? path : path.trim();
+    }
+
     public static void startSaveAs(Activity act, String path, String name, String mime, BiConsumer<Boolean, String> onResult) {
         if (act == null || act.isFinishing() || act.isDestroyed()) return;
-        String src = path == null ? "" : path.trim();
+        String src = normalizeSourcePath(path);
         if (src.isEmpty()) {
             notifySaveResult(act, onResult, false, "missing", NativeTheme.f("保存失败：{0}", "missing"), Toast.LENGTH_LONG);
             return;
@@ -69,6 +78,7 @@ public final class SurfaceSaveAsHelper {
         String safeName = resolveFileName(src, name, safeMime);
         pending = new PendingSave(src, safeName, safeMime, onResult);
         pendingOwner = new WeakReference<>(act);
+        persistPending(act, src, safeName, safeMime);
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType(safeMime)
@@ -78,6 +88,7 @@ public final class SurfaceSaveAsHelper {
         } catch (RuntimeException e) {
             pending = null;
             pendingOwner = null;
+            clearPersisted(act);
             String code = e.getMessage() == null || e.getMessage().isEmpty() ? "nopicker" : e.getMessage();
             notifySaveResult(act, onResult, false, code, NativeTheme.f("保存失败：{0}", code), Toast.LENGTH_LONG);
         }
@@ -88,13 +99,22 @@ public final class SurfaceSaveAsHelper {
         PendingSave task = pending;
         pending = null;
         pendingOwner = null;
+        if (task == null && act != null) task = consumePersisted(act);
+        else if (act != null) clearPersisted(act);
         if (act == null || res != Activity.RESULT_OK || data == null || data.getData() == null || task == null) {
-            if (task != null && task.onResult() != null) task.onResult().accept(false, "cancel");
+            if (act != null && res == Activity.RESULT_OK && data != null && data.getData() != null && task == null) {
+                try { DocumentsContract.deleteDocument(act.getContentResolver(), data.getData()); }
+                catch (Exception ignored) { /* 清理失败的空目标文档时忽略异常 */ }
+                Toast.makeText(act, NativeTheme.t("导出状态已丢失，请重新保存"), Toast.LENGTH_LONG).show();
+            } else if (task != null && task.onResult() != null) {
+                task.onResult().accept(false, "cancel");
+            }
             return true;
         }
         final Uri dstUri = data.getData();
         final Context appCtx = act.getApplicationContext();
-        Thread worker = new Thread(() -> runSave(appCtx, dstUri, task), "surface-save-as");
+        final PendingSave finalTask = task;
+        Thread worker = new Thread(() -> runSave(appCtx, dstUri, finalTask), "surface-save-as");
         worker.setDaemon(true);
         worker.start();
         return true;
@@ -221,6 +241,33 @@ public final class SurfaceSaveAsHelper {
         int slash = clean.lastIndexOf('/');
         String base = slash >= 0 && slash + 1 < clean.length() ? clean.substring(slash + 1) : clean;
         return base.isEmpty() ? "export.bin" : base;
+    }
+
+    private static void persistPending(Context ctx, String src, String name, String mime) {
+        if (ctx == null || src.length() > 32768) return;
+        try {
+            ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .putString(KEY_SURF_SAVE_SRC, src).putString(KEY_SURF_SAVE_NAME, name).putString(KEY_SURF_SAVE_MIME, mime).commit();
+        } catch (RuntimeException ignored) { /* 忽略测试环境存储异常 */ }
+    }
+
+    private static PendingSave consumePersisted(Context ctx) {
+        try {
+            var sp = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+            String src = sp.getString(KEY_SURF_SAVE_SRC, "");
+            String name = sp.getString(KEY_SURF_SAVE_NAME, "");
+            String mime = sp.getString(KEY_SURF_SAVE_MIME, "");
+            clearPersisted(ctx);
+            if (src != null && !src.isEmpty()) return new PendingSave(src, name == null ? "" : name, mime == null ? "" : mime, null);
+        } catch (RuntimeException ignored) { /* 忽略测试环境存储异常 */ }
+        return null;
+    }
+
+    private static void clearPersisted(Context ctx) {
+        try {
+            ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+                .remove(KEY_SURF_SAVE_SRC).remove(KEY_SURF_SAVE_NAME).remove(KEY_SURF_SAVE_MIME).apply();
+        } catch (RuntimeException ignored) { /* 忽略测试环境存储异常 */ }
     }
 
     private static boolean isUrlLike(String raw) {

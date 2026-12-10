@@ -491,6 +491,7 @@
   "寻找本机的无线调试端口…": "Mencari port debug nirkabel perangkat ini…",
   "导出": "Ekspor",
   "导出失败：{0}": "Gagal mengekspor: {0}",
+  "导出状态已丢失，请重新保存": "Status ekspor hilang, silakan simpan lagi",
   "导出诊断包": "Ekspor paket diagnostik",
   "将杂项里的 {0} 个会话移入回收站？（保留 {1} 天内可恢复）": "Pindahkan {0} percakapan di Lainnya ke tempat sampah? (Dapat dipulihkan dalam {1} hari)",
   "将永久删除文件「{0}」，无法恢复。": "Hapus permanen file \"{0}\"? Tidak dapat dibatalkan.",

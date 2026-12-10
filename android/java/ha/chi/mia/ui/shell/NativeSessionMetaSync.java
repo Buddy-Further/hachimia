@@ -12,6 +12,7 @@ import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.model.WorkspaceDirPolicy;
 import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeDrawerClient;
@@ -162,6 +163,12 @@ public final class NativeSessionMetaSync {
     String effectiveSessionCwd(String sid) {
         if (sid != null && !sid.isEmpty() && sid.equals(activeSessionOverrideSid)) return activeSessionOverrideCwd;
         return chatView.controller().store().getState().cwd();
+    }
+
+    void reconcileStoreCwd(String sid, String prevStoreCwd, String nextStoreCwd) {
+        if (WorkspaceDirPolicy.shouldClearCwdOverrideOnStoreUpdate(sid, prevStoreCwd, nextStoreCwd, activeSessionOverrideSid, activeSessionOverrideCwd)) {
+            clearActiveSessionCwdOverride();
+        }
     }
 
     String applyMovedProject(String sid, String nextCwd) {
@@ -394,6 +401,7 @@ public final class NativeSessionMetaSync {
     }
     List<NativeDrawerClient.ProjectItem> cachedProjects() { return cachedProjects; }
     String defaultWorkspace() { return defaultWorkspace; }
+    void setDefaultWorkspace(String ws) { if (ws != null && !ws.isEmpty()) defaultWorkspace = ws; }
     String draftProjectId() { return draftProjectId; }
     String draftProjectPath() { return draftProjectPath; }
     void applyProjectsSnapshot(List<NativeDrawerClient.ProjectItem> projects, String workspace) {

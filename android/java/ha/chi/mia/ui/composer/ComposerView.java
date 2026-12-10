@@ -208,6 +208,7 @@ public final class ComposerView extends LinearLayout {
         lastModelInfo = ComposerModels.SessionModelInfo.EMPTY;
         attachmentBar.setUploadingCount(uploadTracker.uploadingCountForCurrent());
         completionCtrl.hide();
+        completionCtrl.resetBrowseDir();
         stripsView.resetForSession();
         metaBar.updateWorkspaceDir("");
         metaBar.setChatSessionActive(!next.isEmpty());

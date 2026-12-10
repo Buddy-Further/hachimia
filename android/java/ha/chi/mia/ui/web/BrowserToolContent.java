@@ -20,7 +20,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /** Maps the fetched snapshot onto a private virtual origin without handing out the preview capability. */
-final class BrowserToolContent {
+public final class BrowserToolContent {
     private static final Pattern ATTR = Pattern.compile("([a-zA-Z_:][a-zA-Z0-9_:.-]*)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+)))?");
     private static final Pattern META_CHARSET = Pattern.compile("(?is)<meta\\b[^>]{0,256}\\bcharset\\s*=\\s*[\"']?([a-zA-Z0-9_-]{1,40})");
     private static final int MAX_BODY = 16 << 20;
@@ -96,6 +96,10 @@ final class BrowserToolContent {
         }
         try { return new String(bytes, encoding.isEmpty() ? StandardCharsets.UTF_8 : Charset.forName(encoding)); }
         catch (IllegalArgumentException invalid) { return new String(bytes, StandardCharsets.UTF_8); }
+    }
+
+    public static String rewriteHtmlForTest(String source, BrowserVirtualPage page) throws IOException {
+        return rewrite(source == null ? "" : source, page);
     }
 
     // Rewrite only common resource attributes. The thin host then parses in an inert template and rebuilds an

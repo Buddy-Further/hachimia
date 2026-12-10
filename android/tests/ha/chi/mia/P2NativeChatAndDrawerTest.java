@@ -1,6 +1,7 @@
 package ha.chi.mia;
 
 import ha.chi.mia.ui.model.BlockCodec;
+import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ComposerTextUtil;
@@ -18,6 +19,7 @@ import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.PermModeScopeTracker;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.model.UiBlock;
+import ha.chi.mia.ui.model.WorkspaceDirPolicy;
 
 import java.util.Calendar;
 import java.util.LinkedHashMap;
@@ -44,6 +46,7 @@ public final class P2NativeChatAndDrawerTest {
         testBookmarkAndSearchJumpLocator();
         testDrawerCodecAndAgentsLedger();
         testBatch03BookmarkAndBootSessionContracts();
+        testBatch05ProjectMoveAndWorkspaceDirContracts();
         System.out.println("PASS P2NativeChatAndDrawerTest (" + assertions + " assertions)");
     }
 
@@ -427,6 +430,39 @@ public final class P2NativeChatAndDrawerTest {
         DrawerLogic.BootSessionDecision dFirstInstall = DrawerLogic.resolveBootSession("", false, sessions, false);
         eq(dFirstInstall.action(), DrawerLogic.BootAction.OPEN_SESSION, "#19 fresh install falls back to first session");
         eq(dFirstInstall.session() != null ? dFirstInstall.session().id() : "", "sess-A", "#19 fresh install picks sess-A");
+    }
+
+    private static void testBatch05ProjectMoveAndWorkspaceDirContracts() {
+        // #21: ChatState.withCwd updates active session cwd without bumping blocksSeq; active vs inactive move guard
+        ChatState st = ChatState.initial(1L, "sess-A", "A").withCwd("/ws/proj-A");
+        eq(st.cwd(), "/ws/proj-A", "#21 ChatState.withCwd sets initial cwd");
+        long seqBefore = st.blocksSeq();
+        ChatState moved = st.withCwd("/ws/proj-B");
+        eq(moved.cwd(), "/ws/proj-B", "#21 ChatState.withCwd updates active cwd to proj-B");
+        eq(moved.blocksSeq(), seqBefore, "#21 ChatState.withCwd does not bump blocksSeq");
+
+        assertTrue(WorkspaceDirPolicy.shouldApplyMovedProjectToActive("sess-A", "sess-A"),
+            "#21 moving active session applies to active cwd & file tree");
+        assertTrue(!WorkspaceDirPolicy.shouldApplyMovedProjectToActive("sess-B", "sess-A"),
+            "#21 moving inactive session sess-B MUST NOT alter active sess-A tree root");
+
+        // #22: Global CFG.workspace from /api/sessions must not override active project P or draft project P
+        eq(WorkspaceDirPolicy.resolveDetectedGlobalWorkspace("sess-P", "/ws/proj-P", "", "/ws"), "",
+            "#22 active session in proj-P ignores global /ws overwrite");
+        eq(WorkspaceDirPolicy.resolveDetectedGlobalWorkspace("", "", "/ws/proj-P", "/ws"), "",
+            "#22 draft project proj-P ignores global /ws overwrite");
+        eq(WorkspaceDirPolicy.resolveDetectedGlobalWorkspace("", "", "", "/ws"), "/ws",
+            "#22 plain new chat adopts global /ws");
+        eq(WorkspaceDirPolicy.resolveDetectedGlobalWorkspace("sess-no-cwd", "", "", "/ws"), "/ws",
+            "#22 session without cwd falls back to global /ws");
+
+        // Gate 2 Low #2: external re-move updates store cwd B -> C and clears stale activeSessionOverride
+        assertTrue(WorkspaceDirPolicy.shouldClearCwdOverrideOnStoreUpdate("sess-A", "/ws/proj-B", "/ws/proj-C", "sess-A", "/ws/proj-B"),
+            "#21-ext store cwd B -> C clears stale override B");
+        assertTrue(!WorkspaceDirPolicy.shouldClearCwdOverrideOnStoreUpdate("sess-new", "", "/ws/proj-P", "sess-new", "/ws/proj-P"),
+            "#21-ext initial load matching adopted override keeps state consistent");
+        assertTrue(!WorkspaceDirPolicy.shouldClearCwdOverrideOnStoreUpdate("sess-A", "/ws/proj-B", "", "sess-A", "/ws/proj-B"),
+            "#21-ext empty loading cwd does not clear override");
     }
 
     private static void eq(Object actual, Object expected, String msg) {

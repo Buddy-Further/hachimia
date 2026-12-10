@@ -230,6 +230,14 @@ public record ChatState(
             blocksSeq, prependSeq, droppedFromBottom, contextUsage, lastRunDurationMs, lastRunOutputTokens, nextCursor, hasMoreNewer);
     }
 
+    public ChatState withCwd(String nextCwd) {
+        String safe = UiBlock.safe(nextCwd);
+        if (safe.equals(cwd)) return this;
+        return new ChatState(viewGen, sessionId, title, safe, schemaEpoch, blocks, pages, toolResults, oldestCursor,
+            hasMoreOlder, loadingInitial, loadingOlder, liveStreaming, sseConnected, error, expandedToolIds,
+            blocksSeq, prependSeq, droppedFromBottom, contextUsage, lastRunDurationMs, lastRunOutputTokens, nextCursor, hasMoreNewer);
+    }
+
     public ChatState toggleToolExpanded(String blockId) {
         LinkedHashSet<String> next = new LinkedHashSet<>(expandedToolIds);
         if (!next.remove(blockId)) next.add(blockId);

@@ -36,37 +36,83 @@ public final class DocumentToolPanel extends ToolPanel {
         "/pdfjs/wasm/qcms_bg.wasm", "/pdfjs/wasm/jbig2_nowasm_fallback.js", "/pdfjs/wasm/openjpeg_nowasm_fallback.js");
     private static final Set<String> WORD = Set.of("/office/docx-worker.js", "/office/mammoth.browser.min.js");
     private static final Set<String> SHEET = Set.of("/office/sheet-worker.js", "/office/xlsx.full.min.js", "/office/sheet-model.js");
+    public enum LayoutAction { OPEN_WEB, CONVERT_PDF, OPEN_PDF }
+
+    public static final class LayoutState {
+        private final boolean fixedPdf;
+        private boolean pdfMode;
+        private boolean retryVisible;
+        private String converted = "";
+
+        public LayoutState(boolean fixedPdf) {
+            this.fixedPdf = fixedPdf;
+            this.pdfMode = fixedPdf;
+        }
+
+        public boolean isPdfMode() { return pdfMode; }
+        public boolean isRetryVisible() { return retryVisible; }
+        public String converted() { return converted; }
+
+        public LayoutAction open() {
+            retryVisible = false;
+            if (pdfMode && !fixedPdf && converted.isEmpty()) return LayoutAction.CONVERT_PDF;
+            return pdfMode ? LayoutAction.OPEN_PDF : LayoutAction.OPEN_WEB;
+        }
+
+        public LayoutAction toggleLayout() {
+            pdfMode = !pdfMode;
+            return open();
+        }
+
+        public LayoutAction onConvertResult(boolean ok, String nextConverted) {
+            if (!ok || nextConverted == null || nextConverted.isEmpty()) {
+                retryVisible = true;
+                return null;
+            }
+            converted = nextConverted;
+            pdfMode = true;
+            return open();
+        }
+
+        public void onOpenFailed() {
+            retryVisible = true;
+            if (pdfMode && !fixedPdf) converted = "";
+        }
+    }
+
     private final ToolDocument file;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> new Thread(r, "native-document"));
     private final Runnable loadTimeout = () -> fail("");
     private final TextView convert, retry;
+    private final LayoutState layout;
     private ToolGatewayClient reads, conversion;
     private ToolWebPane page;
-    private boolean disposed, ready, pdfMode;
+    private boolean disposed, ready;
     private long epoch;
-    private String converted = "";
 
     public DocumentToolPanel(Context context, NativeTheme theme, ToolDocument file, Runnable onClose,
                              Runnable onPdfTools) {
         super(context, theme, file.name(), onClose);
         this.file = file;
+        this.layout = new LayoutState(file.kind() == ToolDocument.Kind.PDF || file.kind() == ToolDocument.Kind.OFFICE);
         if (onPdfTools != null) action("PDF", NativeTheme.t("PDF 工具箱"), onPdfTools);
         convert = action(NativeTheme.t("原版式"), NativeTheme.t("原版式"), this::switchLayout);
         convert.setVisibility(file.kind() == ToolDocument.Kind.DOCX || file.kind() == ToolDocument.Kind.SHEET ? VISIBLE : GONE);
         retry = action(NativeTheme.t("重试"), NativeTheme.t("重试"), this::open);
         retry.setVisibility(GONE);
-        pdfMode = file.kind() == ToolDocument.Kind.PDF || file.kind() == ToolDocument.Kind.OFFICE;
         open();
     }
 
     private void open() {
         if (disposed || conversion != null) return;
-        if (pdfMode && file.kind() != ToolDocument.Kind.PDF && converted.isEmpty()) { convert(); return; }
+        LayoutAction act = layout.open();
+        if (act == LayoutAction.CONVERT_PDF) { convert(); return; }
+        boolean pdfMode = act == LayoutAction.OPEN_PDF;
         retirePage();
         retry.setVisibility(GONE);
         status(NativeTheme.t("加载中…"));
-        Source source = new Source(pdfMode && file.kind() != ToolDocument.Kind.PDF ? converted : file.fileRequest(), pdfMode);
+        Source source = new Source(pdfMode && file.kind() != ToolDocument.Kind.PDF ? layout.converted() : file.fileRequest(), pdfMode);
         String kind = pdfMode ? "pdf" : file.kind() == ToolDocument.Kind.DOCX ? "docx" : "sheet";
         Predicate<String> assets = verifiedAssets(kind);
         var client = new ToolGatewayClient(getContext());
@@ -147,8 +193,7 @@ public final class DocumentToolPanel extends ToolPanel {
 
     private void switchLayout() {
         if (disposed || conversion != null) return;
-        if (!pdfMode && converted.isEmpty()) { convert(); return; }
-        pdfMode = !pdfMode;
+        layout.toggleLayout();
         updateLayoutLabel();
         open();
     }
@@ -176,9 +221,7 @@ public final class DocumentToolPanel extends ToolPanel {
                 if (disposed || conversion != job) return;
                 conversion = null;
                 convert.setEnabled(true);
-                if (next.isEmpty()) { fail(problem); return; }
-                converted = next;
-                pdfMode = true;
+                if (layout.onConvertResult(!next.isEmpty(), next) == null) { fail(problem); return; }
                 updateLayoutLabel();
                 open();
             });
@@ -186,7 +229,7 @@ public final class DocumentToolPanel extends ToolPanel {
     }
 
     private void updateLayoutLabel() {
-        String label = pdfMode ? NativeTheme.t("网页版式") : NativeTheme.t("原版式");
+        String label = layout.isPdfMode() ? NativeTheme.t("网页版式") : NativeTheme.t("原版式");
         convert.setText(label);
         convert.setContentDescription(label);
         convert.setTooltipText(label);
@@ -195,6 +238,7 @@ public final class DocumentToolPanel extends ToolPanel {
     private void fail(String error) {
         if (disposed) return;
         retirePage();
+        layout.onOpenFailed();
         retry.setVisibility(VISIBLE);
         status(NativeTheme.t(error.isEmpty() ? "文档未能打开" : error));
     }

@@ -164,6 +164,7 @@ public class MainActivity extends Activity {
         guardServiceWorkers();
         if (AppConfig.BRIDGE_ONLY) {
             p0Shell = new ha.chi.mia.ui.shell.NativeWorkspaceShell(this);
+            p0Shell.onRestoreInstanceState(b);
             setContentView(p0Shell);
             applyBars(uiDark());
             getWindow().setBackgroundDrawable(null);
@@ -186,6 +187,11 @@ public class MainActivity extends Activity {
         }
         if (want.isEmpty()) boot();
         else requestPermissions(want.toArray(new String[0]), 1);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (p0Shell != null) p0Shell.onSaveInstanceState(outState);
     }
 
     @Override protected void onDestroy() {

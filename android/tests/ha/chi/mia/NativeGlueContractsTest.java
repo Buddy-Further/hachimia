@@ -26,10 +26,13 @@ import ha.chi.mia.ui.shell.NativeSessionMetaSync;
 import ha.chi.mia.ui.shell.NativeSettingsEntry;
 import ha.chi.mia.ui.shell.NativeSurfaceCoordinator;
 import ha.chi.mia.ui.shell.NativeWorkspaceTools;
+import ha.chi.mia.ui.shell.PathSaveAsStore;
 import ha.chi.mia.ui.shell.QuotaPopoverHelper;
 import ha.chi.mia.ui.shell.WorkspaceColumns;
 import ha.chi.mia.ui.shell.WorkspaceGeometry;
 import ha.chi.mia.ui.theme.UiMotion;
+import ha.chi.mia.ui.web.BrowserToolContent;
+import ha.chi.mia.ui.web.DocumentToolPanel;
 import ha.chi.mia.ui.web.NativeWebSurfacePane;
 import ha.chi.mia.ui.web.SurfaceAssetLoader;
 import ha.chi.mia.ui.web.SurfaceBridgeRouter;
@@ -81,6 +84,7 @@ public final class NativeGlueContractsTest {
         testBatch04SurfaceBridgeBehaviors();
         testBatch02InterruptAndPermContracts();
         testBatch03ChatStreamTasksAndBookmarksContracts();
+        testBatch05ProjectPathPreviewOfficeContracts();
 
         System.out.println("PASS NativeGlueContractsTest (" + passed + " assertions)");
     }
@@ -814,6 +818,143 @@ public final class NativeGlueContractsTest {
         ha.chi.mia.ui.model.DrawerModels.BookmarkItem afterRemove2 = aux.resolveBookmarkForMsg("s1", "live:r2:u0", 0, "user", "同正文", dupBlocks);
         check(afterRemove1 == null, "#8 removing bm-id-1 clears live:r1:u0 even with identical body on live:r2:u0");
         check(afterRemove2 != null && "bm-id-2".equals(afterRemove2.id()), "#8 live:r2:u0 remains bookmarked");
+    }
+
+    private static void testBatch05ProjectPathPreviewOfficeContracts() throws IOException {
+        // #21: NativeDrawerClient.parseMoveSessionBody parses moved cwd for active session & tree sync
+        NativeDrawerClient.MoveResult mvProj = NativeDrawerClient.parseMoveSessionBody(
+            200, "{\"ok\":true,\"cwd\":\"/ws/proj-b\"}", "");
+        check(mvProj.ok() && "/ws/proj-b".equals(mvProj.cwd()),
+            "#21 parseMoveSessionBody extracts target project cwd");
+        NativeDrawerClient.MoveResult mvErr = NativeDrawerClient.parseMoveSessionBody(
+            400, "{\"error\":\"项目不存在\"}", "HTTP 400");
+        check(!mvErr.ok() && "项目不存在".equals(mvErr.error()),
+            "#21 parseMoveSessionBody surfaces gateway error");
+
+        // #22: ComposerCompletionController preserves project P browseDir on same-workspace refresh & resets on switch
+        try {
+            Class<?> ccCls = Class.forName("ha.chi.mia.ui.composer.ComposerCompletionController");
+            var ctor = ccCls.getDeclaredConstructor(
+                android.widget.EditText.class,
+                Class.forName("ha.chi.mia.ui.composer.ComposerCompletionView"),
+                ha.chi.mia.ui.composer.ComposerCallbacks.class,
+                Class.forName("ha.chi.mia.ui.composer.ComposerCompletionController$Host")
+            );
+            ctor.setAccessible(true);
+            Object cc = ctor.newInstance(null, null, null, null);
+            var setWs = ccCls.getDeclaredMethod("setWorkspaceDir", String.class);
+            var enterDir = ccCls.getDeclaredMethod("enterDir", String.class);
+            var browseField = ccCls.getDeclaredField("browseDir");
+            setWs.setAccessible(true);
+            enterDir.setAccessible(true);
+            browseField.setAccessible(true);
+            setWs.invoke(cc, "/ws/proj-p");
+            check("/ws/proj-p".equals(browseField.get(cc)), "#22 setWorkspaceDir initializes browseDir to proj-p");
+            browseField.set(cc, "/ws/proj-p/sub");
+            setWs.invoke(cc, "/ws/proj-p");
+            check("/ws/proj-p/sub".equals(browseField.get(cc)),
+                "#22 redundant setWorkspaceDir(proj-p) preserves subdirectory browseDir");
+            setWs.invoke(cc, "/ws/proj-b");
+            check("/ws/proj-b".equals(browseField.get(cc)),
+                "#22 moving to proj-b updates browseDir to proj-b");
+            var resetDir = ccCls.getDeclaredMethod("resetBrowseDir");
+            resetDir.setAccessible(true);
+            resetDir.invoke(cc);
+            check("".equals(browseField.get(cc)), "#22 resetBrowseDir clears state on session switch");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("ComposerCompletionController reflection failed: " + e, e);
+        }
+
+        // #23: Full click chain ToolOutputPathSpanHelper -> LinkClassifier -> parseClassifiedLocal preserves %23/%3F & #L12C3
+        String chatLine = "查看 file:///sdcard/dir%20name/a%23b%3Fc.txt#L12C3 和 file:///sdcard/img%231%3Fv2.png";
+        List<ha.chi.mia.ui.widgets.ToolOutputPathSpanHelper.Range> ranges =
+            ha.chi.mia.ui.widgets.ToolOutputPathSpanHelper.findRanges(chatLine);
+        check(ranges.size() == 2, "#23 ToolOutputPathSpanHelper finds both file:// links");
+        NativeChatView.LinkAction fileAct = NativeChatView.classifyLinkTarget(ranges.get(0).target());
+        check(fileAct.kind() == NativeChatView.LinkKind.LOCAL_FILE, "#23 file link classified as LOCAL_FILE");
+        PathTarget finalFile = PathTarget.parseClassifiedLocal(fileAct.target());
+        check(finalFile != null && "/sdcard/dir name/a#b?c.txt".equals(finalFile.path()) && finalFile.line() == 12,
+            "#23 full chain preserves # and ? and extracts line 12 from #L12C3 without double-stripping");
+
+        NativeChatView.LinkAction imgAct = NativeChatView.classifyLinkTarget(ranges.get(1).target());
+        check(imgAct.kind() == NativeChatView.LinkKind.LOCAL_IMAGE, "#23 image link classified as LOCAL_IMAGE");
+        PathTarget finalImg = PathTarget.parseClassifiedLocal(imgAct.target());
+        check(finalImg != null && "/sdcard/img#1?v2.png".equals(finalImg.path()) && finalImg.kind() == PathTarget.Kind.IMAGE,
+            "#23 full image chain preserves # and ?");
+
+        // Double-encoded %2523 -> literal %23 after single decode
+        NativeChatView.LinkAction pctAct = NativeChatView.classifyLinkTarget("file:///sdcard/a%2523b.txt");
+        PathTarget finalPct = PathTarget.parseClassifiedLocal(pctAct.target());
+        check(finalPct != null && "/sdcard/a%23b.txt".equals(finalPct.path()),
+            "#23 %2523 decoded once to literal %23");
+
+        // Wave 1 #5 regression check: trailing space in programmatic path still preserved
+        PathTarget progSpace = NativeWorkspaceTools.preserveProgrammaticPath(
+            "/workspace/report.txt ", PathTarget.parse("/workspace/report.txt ", 0));
+        check(progSpace != null && "/workspace/report.txt ".equals(progSpace.path()),
+            "#5 programmatic trailing space remains preserved");
+
+        // #24: PathSaveAsStore survives same-process Activity recreation and flags lost state on process kill
+        PathSaveAsStore.Resolution sameProc = PathSaveAsStore.resolveOnActivityResult(
+            android.app.Activity.RESULT_OK, true, "/ws/export.zip", "", "");
+        check(sameProc.outcome() == PathSaveAsStore.Outcome.READY && "/ws/export.zip".equals(sameProc.sourcePath()),
+            "#24 static pending slot recovers sourcePath after same-process Activity rebuild");
+        PathSaveAsStore.Resolution bundleOnly = PathSaveAsStore.resolveOnActivityResult(
+            android.app.Activity.RESULT_OK, true, "", "/ws/export-bundle.zip", "");
+        check(bundleOnly.outcome() == PathSaveAsStore.Outcome.READY && "/ws/export-bundle.zip".equals(bundleOnly.sourcePath()),
+            "#24 Bundle onSaveInstanceState recovers sourcePath");
+        PathSaveAsStore.Resolution procKillPrefs = PathSaveAsStore.resolveOnActivityResult(
+            android.app.Activity.RESULT_OK, true, "", "", "/ws/export-prefs.zip");
+        check(procKillPrefs.outcome() == PathSaveAsStore.Outcome.READY && "/ws/export-prefs.zip".equals(procKillPrefs.sourcePath()),
+            "#24 persisted prefs recovers sourcePath after process kill");
+        PathSaveAsStore.Resolution trailingSpace = PathSaveAsStore.resolveOnActivityResult(
+            android.app.Activity.RESULT_OK, true, "/ws/report.txt ", "", "");
+        check(trailingSpace.outcome() == PathSaveAsStore.Outcome.READY && "/ws/report.txt ".equals(trailingSpace.sourcePath()),
+            "#24+#5 PathSaveAsStore preserves trailing space in sourcePath");
+        PathSaveAsStore.savePendingForTest("/ws/trail.txt ");
+        PathSaveAsStore.Resolution memTrailing = PathSaveAsStore.resolveOnActivityResult(
+            android.app.Activity.RESULT_OK, true, PathSaveAsStore.peekMemPendingForTest(), "", "");
+        PathSaveAsStore.savePendingForTest("");
+        check(memTrailing.outcome() == PathSaveAsStore.Outcome.READY && "/ws/trail.txt ".equals(memTrailing.sourcePath()),
+            "#24+#5 savePending preserves trailing space without trimming");
+        check("/ws/surf.txt ".equals(SurfaceSaveAsHelper.normalizeSourcePath("/ws/surf.txt ")),
+            "#24+#5 SurfaceSaveAsHelper.normalizeSourcePath preserves trailing space");
+        PathSaveAsStore.Resolution procKillLost = PathSaveAsStore.resolveOnActivityResult(
+            android.app.Activity.RESULT_OK, true, "", "", "");
+        check(procKillLost.outcome() == PathSaveAsStore.Outcome.STATE_LOST,
+            "#24 empty state on RESULT_OK with URI reports STATE_LOST (never silent swallow)");
+        PathSaveAsStore.Resolution cancelled = PathSaveAsStore.resolveOnActivityResult(
+            android.app.Activity.RESULT_CANCELED, false, "", "", "");
+        check(cancelled.outcome() == PathSaveAsStore.Outcome.CANCELLED,
+            "#24 RESULT_CANCELED resolves CANCELLED");
+
+        // #25: BrowserToolContent rewrites <img src="cover photo.png"> and <img src="cover%20photo.png"> to same resource
+        java.net.URI pageUri = java.net.URI.create("http://localhost:18888/0123456789abcdef01234567/index.html");
+        String rewritten = BrowserToolContent.rewriteHtmlForTest(
+            "<img id=\"a\" src=\"cover photo.png\"><img id=\"b\" src=\"cover%20photo.png\">",
+            new ha.chi.mia.ui.model.BrowserVirtualPage(pageUri, pageUri)
+        );
+        String expectedSrc = new ha.chi.mia.ui.model.BrowserVirtualPage(pageUri, pageUri).resource("cover%20photo.png");
+        check(!expectedSrc.isEmpty()
+                && rewritten.contains("id=\"a\" src=\"" + expectedSrc + "\"")
+                && rewritten.contains("id=\"b\" src=\"" + expectedSrc + "\""),
+            "#25 BrowserToolContent maps relative filename with space and %20 to same virtual resource");
+
+        // #26: DocumentToolPanel.LayoutState keeps pdfMode=true on conversion failure so Retry re-POSTs /api/office/pdf
+        DocumentToolPanel.LayoutState docState = new DocumentToolPanel.LayoutState(false);
+        check(!docState.isPdfMode() && docState.open() == DocumentToolPanel.LayoutAction.OPEN_WEB,
+            "#26 DOCX starts in web layout");
+        check(docState.toggleLayout() == DocumentToolPanel.LayoutAction.CONVERT_PDF && docState.isPdfMode(),
+            "#26 tapping original layout sets pdfMode=true and requests CONVERT_PDF");
+        check(docState.onConvertResult(false, "") == null && docState.isPdfMode() && docState.isRetryVisible(),
+            "#26 conversion failure keeps pdfMode=true and shows retry");
+        check(docState.open() == DocumentToolPanel.LayoutAction.CONVERT_PDF,
+            "#26 tapping retry while pdfMode=true dispatches second POST /api/office/pdf (not GET web layout)");
+        check(docState.onConvertResult(true, "/api/office/pdf?path=x&k=1") == DocumentToolPanel.LayoutAction.OPEN_PDF
+                && docState.isPdfMode() && !docState.isRetryVisible(),
+            "#26 second conversion success opens converted PDF");
+        check(docState.toggleLayout() == DocumentToolPanel.LayoutAction.OPEN_WEB && !docState.isPdfMode(),
+            "#26 toggling back to web layout opens web view");
     }
 
     private static String readRepoFile(String relPath) throws IOException {

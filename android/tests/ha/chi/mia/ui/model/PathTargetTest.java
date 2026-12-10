@@ -31,6 +31,7 @@ public final class PathTargetTest {
         testHashLineFragmentAndDottedDirs();
         testNullAndNonLocalInputsDoNotCrash();
         testAdminRequestPinnedAndRelativePaths();
+        testBatch05FileUrlSingleDecodeAndSpacePreview();
 
         System.out.println("PASS PathTargetTest (" + passed + " assertions)");
     }
@@ -224,5 +225,43 @@ public final class PathTargetTest {
         expectInvalidAdmin(() -> AdminRequest.route(
             AdminRequest.Op.CODE_OPEN, Map.of("file", "run.sh"), "/sdcard/work"),
             "CODE_OPEN rejects .sh outside AdminValues.EDITABLE (falls back to native text viewer)");
+    }
+
+    private static void testBatch05FileUrlSingleDecodeAndSpacePreview() {
+        // #23: file:// URLs with %23, %3F, %2523 and #L12C3 row/col anchors
+        PathTarget hashAndQ = PathTarget.parse("file:///sdcard/dir%20name/a%23b%3Fc.txt#L12", 0);
+        check(hashAndQ != null && "/sdcard/dir name/a#b?c.txt".equals(hashAndQ.path())
+                && hashAndQ.line() == 12 && hashAndQ.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "#23 file:// %23 and %3F decoded once with #L12");
+
+        PathTarget rowCol = PathTarget.parse("file:///sdcard/notes.md#L12C3", 0);
+        check(rowCol != null && "/sdcard/notes.md".equals(rowCol.path())
+                && rowCol.line() == 12 && rowCol.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "#23 #L12C3 extracts line 12");
+
+        PathTarget rowColRange = PathTarget.parse("file:///sdcard/notes.md#L12C3-L15C8", 0);
+        check(rowColRange != null && "/sdcard/notes.md".equals(rowColRange.path())
+                && rowColRange.line() == 12,
+            "#23 #L12C3-L15C8 extracts start line 12");
+
+        PathTarget classified = PathTarget.parseClassifiedLocal("/sdcard/dir name/a#b?c.txt:12");
+        check(classified != null && "/sdcard/dir name/a#b?c.txt".equals(classified.path())
+                && classified.line() == 12 && classified.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "#23 parseClassifiedLocal preserves literal # and ? and extracts :12");
+
+        PathTarget literalPct = PathTarget.parseClassifiedLocal("/sdcard/a%23b.txt");
+        check(literalPct != null && "/sdcard/a%23b.txt".equals(literalPct.path()) && literalPct.line() == 0,
+            "#23 parseClassifiedLocal does not double-decode %23");
+
+        // #25: BrowserVirtualPage maps unencoded spaces and %20 to the exact same virtual resource
+        java.net.URI pageUri = java.net.URI.create("http://localhost:18888/0123456789abcdef01234567/index.html");
+        BrowserVirtualPage vp = new BrowserVirtualPage(pageUri, pageUri);
+        String plainSpace = vp.resource("cover photo.png");
+        String pctSpace = vp.resource("cover%20photo.png");
+        check(!plainSpace.isEmpty() && plainSpace.equals(pctSpace),
+            "#25 cover photo.png and cover%20photo.png map to identical virtual resource");
+        java.net.URI resolved = vp.resourceTarget(plainSpace, 9793);
+        check(resolved != null && "/0123456789abcdef01234567/cover%20photo.png".equals(resolved.getRawPath()),
+            "#25 resourceTarget resolves space-encoded resource back to preview path");
     }
 }

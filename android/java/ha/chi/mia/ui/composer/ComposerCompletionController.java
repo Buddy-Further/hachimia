@@ -23,6 +23,7 @@ final class ComposerCompletionController {
     private final ComposerCallbacks callbacks;
     private final Host host;
 
+    private String workspaceDir = "";
     private String browseDir = "";
     private ComposerModels.CompletionMatch activeMatch;
     private int fileQuerySeq;
@@ -41,7 +42,14 @@ final class ComposerCompletionController {
     }
 
     void setWorkspaceDir(String dir) {
-        if (dir != null && !dir.isEmpty()) browseDir = dir;
+        if (dir == null || dir.isEmpty() || dir.equals(workspaceDir)) return;
+        workspaceDir = dir;
+        browseDir = dir;
+    }
+
+    void resetBrowseDir() {
+        workspaceDir = "";
+        browseDir = "";
     }
 
     void hide() {

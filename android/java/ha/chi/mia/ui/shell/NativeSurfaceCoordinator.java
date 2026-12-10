@@ -3,6 +3,7 @@ package ha.chi.mia.ui.shell;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.ValueCallback;
@@ -75,7 +76,7 @@ public final class NativeSurfaceCoordinator {
     private int fileReqSeq;
     private LiveStatusModels.LiveSnapshot latestSnapshot = LiveStatusModels.LiveSnapshot.EMPTY;
     private final Map<Integer, PendingFileReq> pendingFiles = new LinkedHashMap<>();
-    private String pendingSaveAsPath = "";
+    private String restoredSaveAsPath = "";
     private int pageL, pageT, pageR, pageB, winL, winT, winR, winB;
     private boolean destroyed;
 
@@ -215,11 +216,14 @@ public final class NativeSurfaceCoordinator {
     void setCenterInsets(int l, int t, int r, int b) { pageL = l; pageT = t; pageR = r; pageB = b; if (centerPane != null) centerPane.setSystemInsets(l, 0, r, b); }
     void setWindowInsets(int l, int t, int r, int b) { winL = l; winT = t; winR = r; winB = b; if (settingsPane != null) settingsPane.setSystemInsets(l, t, r, b); }
 
+    void onSaveInstanceState(Bundle out) { PathSaveAsStore.writeToBundle(out, act, restoredSaveAsPath); }
+    void onRestoreInstanceState(Bundle in) { restoredSaveAsPath = PathSaveAsStore.readFromBundle(in); }
+
     private boolean startPathSaveAs(String path, String mime) {
         if (destroyed || path == null || path.isEmpty()) return false;
-        pendingSaveAsPath = path;
+        PathSaveAsStore.savePending(act, path);
         boolean ok = NativePathRouteHelper.startSaveAs(act, REQ_PATH_SAVE_AS, path, mime);
-        if (!ok) pendingSaveAsPath = "";
+        if (!ok) PathSaveAsStore.clearPending(act);
         return ok;
     }
 
@@ -231,9 +235,13 @@ public final class NativeSurfaceCoordinator {
 
     boolean onActivityResult(int req, int res, Intent data) {
         if (req == REQ_PATH_SAVE_AS) {
-            String src = pendingSaveAsPath;
-            pendingSaveAsPath = "";
-            if (!destroyed) NativePathRouteHelper.finishSaveAs(act, src, res, data);
+            String bundlePath = restoredSaveAsPath;
+            restoredSaveAsPath = "";
+            PathSaveAsStore.Resolution r = PathSaveAsStore.consumeAndResolve(act, res, data, bundlePath);
+            if (!destroyed) {
+                if (r.outcome() == PathSaveAsStore.Outcome.READY) NativePathRouteHelper.finishSaveAs(act, r.sourcePath(), res, data);
+                else if (r.outcome() == PathSaveAsStore.Outcome.STATE_LOST) PathSaveAsStore.handleLostState(act, data);
+            }
             return true;
         }
         if (req < REQ_SURFACE_FILE || req >= REQ_SURFACE_FILE + REQ_SURFACE_FILE_SLOTS) return false;

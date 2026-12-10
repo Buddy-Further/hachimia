@@ -31,6 +31,8 @@ public final class NativeDrawerClient {
 
     public record OpResult(boolean ok, String error) {}
 
+    public record MoveResult(boolean ok, String cwd, String error) {}
+
     public record ProjectItem(String id, String name, String path, String color) {}
 
     public record ProjectsResult(boolean ok, List<ProjectItem> projects, String workspace, String error) {}
@@ -234,19 +236,35 @@ public final class NativeDrawerClient {
     }
 
     public static OpResult moveSession(Context ctx, String sessionId, String projectId) {
-        if (sessionId == null || sessionId.isEmpty()) return new OpResult(false, "会话为空");
+        MoveResult r = moveSessionWithCwd(ctx, sessionId, projectId);
+        return new OpResult(r.ok(), r.error());
+    }
+
+    public static MoveResult moveSessionWithCwd(Context ctx, String sessionId, String projectId) {
+        if (sessionId == null || sessionId.isEmpty()) return new MoveResult(false, "", "会话为空");
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("projectId", (projectId == null || projectId.isEmpty()) ? null : projectId);
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
             ctx, "/api/sessions/" + Uri.encode(sessionId) + "/move", body, 12000);
-        if (res.ok()) return new OpResult(true, "");
-        String err = res.error() == null ? "" : res.error();
+        return parseMoveSessionBody(res.ok() ? 200 : res.statusCode(), res.body(), res.error());
+    }
+
+    public static MoveResult parseMoveSessionBody(int statusCode, String body, String transportErr) {
+        if (statusCode >= 200 && statusCode < 300) {
+            String cwd = "";
+            try {
+                Map<String, Object> m = MiniJson.asObj(MiniJson.parse(body));
+                cwd = MiniJson.str(m, "cwd", "");
+            } catch (Exception ignored) { /* 旧网关无 cwd 字段时回落调用方项目路径 */ }
+            return new MoveResult(true, cwd, "");
+        }
+        String err = transportErr == null ? "" : transportErr;
         try {
-            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(res.body()));
+            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(body));
             String msg = MiniJson.str(m, "error", MiniJson.str(m, "message", ""));
             if (!msg.isEmpty()) err = msg;
         } catch (Exception ignored) { /* 非 JSON 错误体保留原 error */ }
-        return new OpResult(false, err);
+        return new MoveResult(false, "", err);
     }
 
     public static ExportResult exportSession(Context ctx, String sessionId) {

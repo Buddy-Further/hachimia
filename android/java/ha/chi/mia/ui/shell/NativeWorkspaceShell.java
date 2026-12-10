@@ -3,6 +3,7 @@ package ha.chi.mia.ui.shell;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
@@ -298,6 +299,8 @@ public final class NativeWorkspaceShell extends FrameLayout {
         schedulePlacementSync();
     }
 
+    public void onSaveInstanceState(Bundle out) { if (surfaces != null) surfaces.onSaveInstanceState(out); }
+    public void onRestoreInstanceState(Bundle in) { if (surfaces != null) surfaces.onRestoreInstanceState(in); }
     public boolean onActivityResult(int req, int res, Intent data) {
         if (surfaces != null && surfaces.onActivityResult(req, res, data)) return true;
         return controller.onActivityResult(req, res, data);
@@ -392,25 +395,18 @@ public final class NativeWorkspaceShell extends FrameLayout {
     }
 
     private void openOverlayDrawer() {
-        overlayDrawerOpen = true;
-        chatView.setOverlayCovered(true);
-        syncDrawerPlacement();
+        overlayDrawerOpen = true; chatView.setOverlayCovered(true); syncDrawerPlacement();
         removeCallbacks(deferredOverlayBlur);
-        if (UiMotion.enabled()) postDelayed(deferredOverlayBlur, 225L);
-        else applyDeferredOverlayBlur();
+        if (UiMotion.enabled()) postDelayed(deferredOverlayBlur, 225L); else applyDeferredOverlayBlur();
     }
 
     private void closeOverlayDrawer() {
         if (!overlayDrawerOpen) return;
-        drawerView.dismissAccountActions();
-        drawerView.exitNavPinEditMode();
-        overlayDrawerOpen = false;
-        syncDrawerPlacement();
+        drawerView.dismissAccountActions(); drawerView.exitNavPinEditMode();
+        overlayDrawerOpen = false; syncDrawerPlacement();
     }
 
-    private void schedulePlacementSync() {
-        if (!destroyed) drawerHost.schedulePlacementSync(this, () -> { if (!destroyed) syncDrawerPlacement(); });
-    }
+    private void schedulePlacementSync() { if (!destroyed) drawerHost.schedulePlacementSync(this, () -> { if (!destroyed) syncDrawerPlacement(); }); }
 
     private void syncDrawerPlacement() {
         WorkspaceGeometry.Plan plan = observedPlan;

@@ -259,14 +259,14 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
         }
         if (io.isShutdown()) return;
         io.execute(() -> {
-            NativeDrawerClient.OpResult r = NativeDrawerClient.moveSession(act, expectedSid, pid);
+            NativeDrawerClient.MoveResult r = NativeDrawerClient.moveSessionWithCwd(act, expectedSid, pid);
             ui.post(() -> {
                 if (act.isFinishing() || act.isDestroyed()) return;
                 if (!r.ok()) {
                     Toast.makeText(act, r.error().isEmpty() ? NativeTheme.t("操作失败") : r.error(), Toast.LENGTH_SHORT).show();
                     return;
                 }
-                String nextCwd = chosen != null ? chosen.path() : "";
+                String nextCwd = !r.cwd().isEmpty() ? r.cwd() : (chosen != null ? chosen.path() : "");
                 Toast.makeText(act, chosen != null ? NativeTheme.f("已移到「{0}」", chosen.name()) : NativeTheme.t("已移出项目"), Toast.LENGTH_SHORT).show();
                 if (onMoved != null) {
                     onMoved.accept(expectedSid, nextCwd);

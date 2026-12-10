@@ -491,6 +491,7 @@
   "寻找本机的无线调试端口…": "Looking for this device’s wireless debugging port…",
   "导出": "Export",
   "导出失败：{0}": "Export failed: {0}",
+  "导出状态已丢失，请重新保存": "Export state was lost. Please save again",
   "导出诊断包": "Export diagnostics",
   "将杂项里的 {0} 个会话移入回收站？（保留 {1} 天内可恢复）": "Move all {0} chats in Misc to Trash? (Recoverable within {1} days)",
   "将永久删除文件「{0}」，无法恢复。": "Permanently delete file \"{0}\"? This cannot be undone.",

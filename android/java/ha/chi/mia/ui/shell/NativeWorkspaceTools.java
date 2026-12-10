@@ -166,7 +166,7 @@ public final class NativeWorkspaceTools {
 
     boolean openLink(NativeChatView.LinkAction link) {
         if (link.kind() == NativeChatView.LinkKind.LOCAL_IMAGE || link.kind() == NativeChatView.LinkKind.LOCAL_FILE) {
-            return openPath(link.target(), 0);
+            return openClassifiedLocal(link.target());
         }
         if (link.kind() != NativeChatView.LinkKind.EXTERNAL) return false;
         var url = ToolBrowserPolicy.webUrl(link.target());
@@ -175,9 +175,20 @@ public final class NativeWorkspaceTools {
         return true;
     }
 
+    private boolean openClassifiedLocal(String classifiedTarget) {
+        if (disposed || classifiedTarget == null || classifiedTarget.isEmpty()) return false;
+        return openResolvedTarget(PathTarget.parseClassifiedLocal(classifiedTarget, 0));
+    }
+
     boolean openPath(String rawPath, int explicitLine) {
         if (disposed || rawPath == null || rawPath.isEmpty()) return false;
-        PathTarget target = preserveProgrammaticPath(rawPath, PathTarget.parse(rawPath, explicitLine));
+        PathTarget target = (rawPath.startsWith("/") && new File(rawPath).exists())
+            ? PathTarget.parseClassifiedLocal(rawPath, explicitLine)
+            : preserveProgrammaticPath(rawPath, PathTarget.parse(rawPath, explicitLine));
+        return openResolvedTarget(target);
+    }
+
+    private boolean openResolvedTarget(PathTarget target) {
         if (target == null || target.path().isEmpty()) return false;
         if (target.kind() == PathTarget.Kind.DIRECTORY) {
             openDirectory(target.path());

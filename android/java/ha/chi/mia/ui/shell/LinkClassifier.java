@@ -18,6 +18,9 @@ final class LinkClassifier {
             return new NativeChatView.LinkAction(NativeChatView.LinkKind.EXTERNAL, url);
         }
         PathTarget target = PathTarget.parse(url, 0);
+        if (url.startsWith("/") && !url.equals(url.trim()) && target != null && url.trim().equals(target.path())) {
+            target = new PathTarget(url, target.line(), target.kind());
+        }
         if (target == null || target.path().isEmpty()) {
             return new NativeChatView.LinkAction(NativeChatView.LinkKind.UNSUPPORTED, url);
         }

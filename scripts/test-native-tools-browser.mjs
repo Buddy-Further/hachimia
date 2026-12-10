@@ -54,6 +54,9 @@ const seen = new Set();
 const csp = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'";
 const css = 'h1{color:rgb(12,34,56)}';
 const snapshot = `<link rel="stylesheet" href="/api/resource/c3R5bGU"><link rel="prefetch" href="/unexpected">\n<h1 id="hero" onclick="window.untrusted=1">Local HTML</h1>\n<script>window.untrusted=2</script><iframe src="/unexpected"></iframe><img src="http://127.0.0.1:9793/never-contact" onerror="window.untrusted=3"><form action="/unexpected"><input></form>`;
+const spacedResId = Buffer.from('r/cover%20photo.png').toString('base64url');
+const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+let currentSnapshot = snapshot;
 let id = 0, pending = new Map(), lastDocument;
 function call(method, params = {}) {
   return new Promise((resolve, reject) => {
@@ -116,8 +119,9 @@ try {
         return res.end(lastDocument.subarray(8));
       }
       if (route === '/api/document') return reply('application/octet-stream', lastDocument);
-      if (route === '/api/page') return reply('text/plain; charset=utf-8', snapshot);
+      if (route === '/api/page') return reply('text/plain; charset=utf-8', currentSnapshot);
       if (route === '/api/resource/c3R5bGU') return reply('text/css; charset=utf-8', css);
+      if (route === '/api/resource/' + spacedResId) return reply('image/png', png1x1);
       const file = route.startsWith('/document') ? path.join(assets, 'native-documents', route.slice(1))
         : route.startsWith('/browser') ? path.join(assets, 'native-browser', route.slice(1))
         : route.startsWith('/admin') || route === '/tool-admin.html' ? path.join(assets, 'native-admin', route.slice(1)) : path.join(web, route);
@@ -181,6 +185,10 @@ try {
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
   const picked = await until(() => evaluate("messages.find(m=>m.type==='picked')"), 'element picker');
   check(picked.selector === '#hero' && picked.text === 'Local HTML' && !('url' in picked), 'existing picker returns only a bounded element snippet');
+  currentSnapshot = `<img id="spaced-a" src="/api/resource/${spacedResId}">`;
+  await navigate(base + '/browser.html?spaced', '', '#content');
+  await until(() => evaluate("!!document.querySelector('#spaced-a') && document.querySelector('#spaced-a').complete && document.querySelector('#spaced-a').naturalWidth === 1"), 'spaced virtual image load');
+  check(await evaluate(`document.querySelector('#spaced-a').getAttribute('src') === '/api/resource/${spacedResId}'`), 'browser.js mounts virtual resource for spaced filename');
   await call('Page.navigate', { url: base + '/tool-admin.html' });
   await until(() => evaluate("!!window.Admin && document.readyState === 'complete'").catch(() => false), 'admin boot');
   await evaluate(readExpression('', 'GIT'));

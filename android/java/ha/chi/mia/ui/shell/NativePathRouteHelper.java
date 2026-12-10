@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -57,7 +58,9 @@ final class NativePathRouteHelper {
 
     static void openLocalFallback(Activity act, String rawPath, NativeImageLoader imageLoader, NativeTheme theme) {
         if (act == null || rawPath == null || rawPath.isEmpty()) return;
-        PathTarget target = PathTarget.parse(rawPath, 0);
+        PathTarget target = rawPath.regionMatches(true, 0, "file://", 0, 7)
+            ? PathTarget.parse(rawPath, 0)
+            : PathTarget.parseClassifiedLocal(rawPath, 0);
         if (target == null || target.path().isEmpty()) {
             toast(act, NativeTheme.t("这台设备上没有能处理它的应用"));
             return;
@@ -211,6 +214,8 @@ final class NativePathRouteHelper {
                 out.flush();
                 MAIN.post(() -> toast(act, NativeTheme.t("已保存")));
             } catch (Exception e) {
+                try { DocumentsContract.deleteDocument(act.getContentResolver(), dest); }
+                catch (Exception ignored) { /* 清理失败的空目标文档时忽略异常 */ }
                 MAIN.post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
             }
         });

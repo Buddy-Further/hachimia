@@ -491,6 +491,7 @@
   "寻找本机的无线调试端口…": "Buscando el puerto de depuración inalámbrica…",
   "导出": "Exportar",
   "导出失败：{0}": "Error al exportar: {0}",
+  "导出状态已丢失，请重新保存": "Se perdió el estado de exportación; vuelve a guardar",
   "导出诊断包": "Exportar diagnóstico",
   "将杂项里的 {0} 个会话移入回收站？（保留 {1} 天内可恢复）": "¿Mover las {0} conversaciones de Varios a la papelera? (Recuperables durante {1} días)",
   "将永久删除文件「{0}」，无法恢复。": "¿Eliminar permanentemente el archivo \"{0}\"? No se puede deshacer.",

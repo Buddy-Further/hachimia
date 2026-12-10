@@ -51,7 +51,9 @@ public record BrowserVirtualPage(URI source, URI preview) {
 
     private URI resolve(String value) {
         if (value == null || value.length() > 4096 || value.indexOf('\\') >= 0) return null;
-        try { return ToolBrowserPolicy.webUrl(source.resolve(value.trim()).toASCIIString()); }
+        String trimmed = value.trim();
+        String encoded = trimmed.indexOf(' ') >= 0 ? trimmed.replace(" ", "%20") : trimmed;
+        try { return ToolBrowserPolicy.webUrl(source.resolve(encoded).toASCIIString()); }
         catch (IllegalArgumentException invalid) { return null; }
     }
 }
