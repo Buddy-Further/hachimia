@@ -3,10 +3,17 @@ package ha.chi.mia.ui.model;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Locale;
+import java.util.Set;
 
 /** Virtual resource paths cannot be used as arbitrary URLs, credentials, or a different preview grant. */
 public record BrowserVirtualPage(URI source, URI preview) {
     private static final String PREFIX = "/api/resource/";
+    private static final Set<String> FRAG_EXTS = Set.of(
+        ".svg", ".html", ".htm", ".xhtml", ".css", ".js", ".mjs",
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".bmp", ".ico",
+        ".woff", ".woff2", ".ttf", ".otf", ".json", ".xml"
+    );
 
     public String resource(String raw) {
         if (raw == null || raw.trim().isEmpty()) return "";
@@ -58,6 +65,7 @@ public record BrowserVirtualPage(URI source, URI preview) {
 
     private String encodeUriUnsafe(String s) {
         boolean relPreview = preview != null && !startsAnyIgnoreCase(s, "http://", "https://", "//", "#", "data:");
+        int authEnd = authorityEnd(s);
         StringBuilder sb = null;
         for (int i = 0, n = s.length(); i < n; ) {
             char c = s.charAt(i);
@@ -66,8 +74,10 @@ public record BrowserVirtualPage(URI source, URI preview) {
                 i += 3;
                 continue;
             }
-            boolean encodeHash = c == '#' && relPreview && (s.indexOf('/', i + 1) >= 0 || s.indexOf('.', i + 1) >= 0);
-            if (encodeHash || isRfc3986Unsafe(c)) {
+            boolean encodeHash = c == '#' && relPreview && !hasFragmentTargetBeforeHash(s, i)
+                && (s.indexOf('/', i + 1) >= 0 || s.indexOf('.', i + 1) >= 0);
+            boolean authBracket = (c == '[' || c == ']') && i < authEnd;
+            if (encodeHash || (!authBracket && isRfc3986Unsafe(c))) {
                 if (sb == null) { sb = new StringBuilder(n + 16); sb.append(s, 0, i); }
                 appendPct(sb, c);
             } else if (sb != null) {
@@ -76,6 +86,28 @@ public record BrowserVirtualPage(URI source, URI preview) {
             i++;
         }
         return sb == null ? s : sb.toString();
+    }
+
+    private static int authorityEnd(String s) {
+        int start;
+        if (startsAnyIgnoreCase(s, "http://")) start = 7;
+        else if (startsAnyIgnoreCase(s, "https://")) start = 8;
+        else if (s.startsWith("//")) start = 2;
+        else return 0;
+        for (int i = start, n = s.length(); i < n; i++) {
+            char c = s.charAt(i);
+            if (c == '/' || c == '?' || c == '#') return i;
+        }
+        return s.length();
+    }
+
+    private static boolean hasFragmentTargetBeforeHash(String s, int hashIdx) {
+        if (hashIdx <= 0) return false;
+        if (s.lastIndexOf('?', hashIdx - 1) >= 0) return true;
+        int slash = s.lastIndexOf('/', hashIdx - 1);
+        String seg = s.substring(slash + 1, hashIdx).toLowerCase(Locale.ROOT);
+        int dot = seg.lastIndexOf('.');
+        return dot > 0 && dot < seg.length() - 1 && FRAG_EXTS.contains(seg.substring(dot));
     }
 
     private static boolean startsAnyIgnoreCase(String s, String... prefixes) {

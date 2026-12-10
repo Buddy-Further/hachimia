@@ -63,24 +63,16 @@ public final class ComposerPermStripView {
 
     void setTheme(NativeTheme nextTheme) {
         if (nextTheme == null || nextTheme == theme) return;
-        this.theme = nextTheme;
-        rebuildPermBar();
-        rebuildIntrCard();
+        this.theme = nextTheme; rebuildPermBar(); rebuildIntrCard();
     }
 
     void updatePerms(List<LiveStatusModels.PendingPermInfo> perms) {
         List<LiveStatusModels.PendingPermInfo> np = perms == null ? List.of() : perms;
-        if (!Objects.equals(np, lastPerms)) {
-            lastPerms = np;
-            rebuildPermBar();
-        }
+        if (!Objects.equals(np, lastPerms)) { lastPerms = np; rebuildPermBar(); }
     }
 
     void updateInterrupted(LiveStatusModels.InterruptedRun intr) {
-        if (!Objects.equals(intr, lastIntr)) {
-            lastIntr = intr;
-            rebuildIntrCard();
-        }
+        if (!Objects.equals(intr, lastIntr)) { lastIntr = intr; rebuildIntrCard(); }
     }
 
     private void rebuildPermBar() {
@@ -207,6 +199,18 @@ public final class ComposerPermStripView {
         return claimedIds != null && runId != null && !runId.isEmpty() && claimedIds.add(runId);
     }
 
+    static boolean releaseContinueClick(Set<String> claimedIds, String runId) {
+        return claimedIds != null && runId != null && !runId.isEmpty() && claimedIds.remove(runId);
+    }
+
+    void releaseInterruptedClick(String runId) {
+        if (releaseContinueClick(triggeredContinueIds, runId) && lastIntr != null && runId.equals(lastIntr.id())) {
+            rebuildIntrCard();
+        }
+    }
+
+    void clearInterruptedClicks() { triggeredContinueIds.clear(); }
+
     private void rebuildIntrCard() {
         intrCard.removeAllViews();
         if (lastIntr == null) {
@@ -285,9 +289,7 @@ public final class ComposerPermStripView {
         return theme != null && theme.tokens.rules.isHardEdge();
     }
 
-    static void styleCard(LinearLayout box, NativeTheme theme, int borderColor) {
-        styleCard(box, theme, borderColor, 6);
-    }
+    static void styleCard(LinearLayout box, NativeTheme theme, int borderColor) { styleCard(box, theme, borderColor, 6); }
 
     static void styleCard(LinearLayout box, NativeTheme theme, int borderColor, int padVDp) {
         SkinRules rules = theme.tokens.rules;
@@ -329,13 +331,8 @@ public final class ComposerPermStripView {
         return iv;
     }
 
-    static View makePrimaryBtn(Context ctx, NativeTheme theme, String text, String iconName) {
-        return makePillBtn(ctx, theme, text, theme.tokens.onAccent, theme.tokens.accentBtn, iconName);
-    }
-
-    static View makeSecondaryBtn(Context ctx, NativeTheme theme, String text, int fg, String iconName) {
-        return makePillBtn(ctx, theme, text, fg, theme.tokens.bg3, iconName);
-    }
+    static View makePrimaryBtn(Context ctx, NativeTheme theme, String text, String iconName) { return makePillBtn(ctx, theme, text, theme.tokens.onAccent, theme.tokens.accentBtn, iconName); }
+    static View makeSecondaryBtn(Context ctx, NativeTheme theme, String text, int fg, String iconName) { return makePillBtn(ctx, theme, text, fg, theme.tokens.bg3, iconName); }
 
     private static View makePermActionBtn(Context ctx, NativeTheme theme, String text, boolean primary) {
         SkinRules rules = theme.tokens.rules;
@@ -431,8 +428,7 @@ public final class ComposerPermStripView {
     }
 
     static LinearLayout.LayoutParams marginLeftLp(NativeTheme theme, int dpVal) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = theme.dp(dpVal);
         return lp;
     }

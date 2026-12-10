@@ -106,6 +106,7 @@ public final class ChatFrameBatcher {
             flags[0] = false;
             flags[1] = false;
             ChatState cur = s;
+            final String initialSid = s.sessionId();
             BlockReducer.Document doc = s.toDocument();
             boolean docChanged = false;
             boolean live = s.liveStreaming();
@@ -136,10 +137,8 @@ public final class ChatFrameBatcher {
                         if (!cur.sessionId().isEmpty()) flags[0] = true;
                     } else if (ev instanceof NativeStreamEvent.SessionSwitched sw) {
                         if (matchesSwitchForState(cur, sw)) {
-                            String prevSid = cur.sessionId();
                             cur = adoptSwitchedSession(cur, sw.sessionId());
                             adoptedSid[0] = sw.sessionId();
-                            if (!prevSid.isEmpty() && !prevSid.equals(sw.sessionId())) switchedFromSid[0] = prevSid;
                         }
                     } else if (ev instanceof NativeStreamEvent.RunLifecycle rl) {
                         if (cur.sessionId().isEmpty() && !rl.sessionId().isEmpty()) {
@@ -201,6 +200,12 @@ public final class ChatFrameBatcher {
             if (docChanged || live != cur.liveStreaming()) {
                 cur = cur.withDocument(doc, live);
             }
+            if (!initialSid.isEmpty() && !initialSid.equals(cur.sessionId())) {
+                switchedFromSid[0] = initialSid;
+            } else if (initialSid.equals(cur.sessionId())) {
+                switchedFromSid[0] = null;
+                adoptedSid[0] = null;
+            }
             return cur;
         });
         lastSwitchedFromSid = switchedFromSid[0] == null ? "" : switchedFromSid[0];
@@ -243,11 +248,14 @@ public final class ChatFrameBatcher {
     }
 
     static ChatState adoptSwitchedSession(ChatState s, String sid) {
-        return new ChatState(s.viewGen(), sid, s.title(), s.cwd(), s.schemaEpoch(), s.blocks(), s.pages(),
+        List<BlockReducer.PageSlice> collapsed = s.blocks().isEmpty()
+            ? List.of()
+            : List.of(new BlockReducer.PageSlice("0:0", s.blocks().size()));
+        return new ChatState(s.viewGen(), sid, s.title(), s.cwd(), s.schemaEpoch(), s.blocks(), collapsed,
             s.toolResults(), "0:0", false, false, s.loadingOlder(),
             s.liveStreaming(), s.sseConnected(), s.error(), s.expandedToolIds(),
-            s.blocksSeq() + 1L, s.prependSeq(), s.droppedFromBottom(), s.contextUsage(),
-            s.lastRunDurationMs(), s.lastRunOutputTokens(), s.nextCursor(), s.hasMoreNewer());
+            s.blocksSeq() + 1L, s.prependSeq(), 0, s.contextUsage(),
+            s.lastRunDurationMs(), s.lastRunOutputTokens(), "", false);
     }
 
     static ChatState adoptSessionId(ChatState s, String sid) {

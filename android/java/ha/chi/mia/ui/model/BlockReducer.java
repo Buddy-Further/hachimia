@@ -227,12 +227,8 @@ public final class BlockReducer {
     ) {
         if (allResults == null || allResults.isEmpty()) return Collections.emptyMap();
         Set<String> keptIds = collectToolIds(keptBlocks);
-        Set<String> droppedIds = new HashSet<>();
-        if (allMergedBlocks != null && allMergedBlocks.size() > keptBlocks.size()) {
-            for (int i = keptBlocks.size(), n = allMergedBlocks.size(); i < n; i++) {
-                collectToolIdsFromBlock(allMergedBlocks.get(i), droppedIds);
-            }
-        }
+        Set<String> droppedIds = new HashSet<>(collectToolIds(allMergedBlocks));
+        droppedIds.removeAll(keptIds);
         int cap = maxUnmatched > 0 ? maxUnmatched : MAX_UNMATCHED_TOOL_RESULTS;
         Map<String, ToolResultPatch> keptMap = new LinkedHashMap<>();
         List<Map.Entry<String, ToolResultPatch>> unmatched = new ArrayList<>();

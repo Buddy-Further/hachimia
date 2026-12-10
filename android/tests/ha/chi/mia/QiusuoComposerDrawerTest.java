@@ -70,6 +70,7 @@ public final class QiusuoComposerDrawerTest {
         testRedTeamRtA09ContinueIdemAndDoubleTap();
         testRtA08ColdStartSendMarksUserActed();
         testRtA10MultiFailedRecoveryMergeAndSwitchedBlank();
+        testR2A01A06A10Fixes();
 
         System.out.println("PASS QiusuoComposerDrawerTest (" + passed + " assertions)");
     }
@@ -1156,7 +1157,15 @@ public final class QiusuoComposerDrawerTest {
         if ((boolean) shouldUpdate.invoke(null, cur, res3)) setTracked.invoke(liveness, res3.runId());
         check("r1".equals(getTracked.invoke(liveness)), "RT-A01: trackedRunId stays r1 after M3 injected");
 
-        check((boolean) shouldUpdate.invoke(null, "", res2), "RT-A01: initial queued send when trackedRunId is empty still adopts r2");
+        check(!(boolean) shouldUpdate.invoke(null, "", res2),
+            "R2-A01: queued send (started=false) MUST NOT pollute trackedRunId even when trackedRunId is empty");
+        Method shouldUpdate4 = routerCls.getDeclaredMethod("shouldUpdateTrackedRunId",
+            String.class, String.class, boolean.class, NativeActionClient.SendResult.class);
+        shouldUpdate4.setAccessible(true);
+        check(!(boolean) shouldUpdate4.invoke(null, "S1", "", true, res2),
+            "R2-A01: 4-arg shouldUpdateTrackedRunId rejects queued send on active session");
+        check((boolean) shouldUpdate4.invoke(null, "", "", false, res1),
+            "R2-A01: 4-arg shouldUpdateTrackedRunId accepts started=true send");
         check((boolean) shouldUpdate.invoke(null, "r1", resNext), "RT-A01: later started=true run updates trackedRunId");
         check(!(boolean) shouldUpdate.invoke(null, "", resFail), "RT-A01: failed SendResult never updates trackedRunId");
         check(!(boolean) shouldUpdate.invoke(null, "", res3), "RT-A01: injected SendResult never updates trackedRunId");
@@ -1318,6 +1327,110 @@ public final class QiusuoComposerDrawerTest {
         check(drafts.get("") != null && "空白会话失败正文".equals(drafts.get("").text())
                 && drafts.get("").attachments().size() == 1 && drafts.get("S2") == null,
             "RT-A10: blank new chat failed send after switching away is preserved under '' draft slot");
+    }
+
+    private static void testR2A01A06A10Fixes() throws Exception {
+        // 1. R2-A01: NewChatSendSequencer forwards followRunId() for blank-page queued run q1 -> M2 gets follow=q1
+        NewChatSendSequencer seq = new NewChatSendSequencer(new NewChatSendSequencer.UiRunner() {
+            @Override public void post(Runnable r) { r.run(); }
+            @Override public NewChatSendSequencer.DelayHandle postDelayed(Runnable r, long delayMs) { return () -> {}; }
+        }, 5000L);
+        final List<String> dispatches = new ArrayList<>();
+        final Consumer<Boolean>[] m1Cb = new Consumer[1];
+        final String[] followRef = { "" };
+        seq.enqueue(1L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return 1L; }
+            @Override public String currentSessionId() { return ""; }
+            @Override public String trackedRunId() { return ""; }
+            @Override public String followRunId() { return followRef[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                dispatches.add("M1:" + liveSid + ":" + liveFollow);
+                m1Cb[0] = onUiDone;
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {}
+        });
+        seq.enqueue(1L, new NewChatSendSequencer.SendCallback() {
+            @Override public boolean isDestroyed() { return false; }
+            @Override public long currentViewGen() { return 1L; }
+            @Override public String currentSessionId() { return ""; }
+            @Override public String trackedRunId() { return ""; }
+            @Override public String followRunId() { return followRef[0]; }
+            @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
+                dispatches.add("M2:" + liveSid + ":" + liveFollow);
+                onUiDone.accept(true);
+            }
+            @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {
+                throw new AssertionError("M2 should dispatch with follow=q1, not reject");
+            }
+        });
+        followRef[0] = "q1";
+        m1Cb[0].accept(true);
+        check(dispatches.size() == 2 && "M2::q1".equals(dispatches.get(1)),
+            "R2-A01: NewChatSendSequencer uses followRunId() for blank queued M1 -> M2 (got " + dispatches + ")");
+
+        // 2. R2-A06: ComposerPermStripView.releaseContinueClick allows retry after failure, and router onFailed fires at most once
+        Class<?> stripCls = Class.forName("ha.chi.mia.ui.composer.ComposerPermStripView");
+        Method claimM = stripCls.getDeclaredMethod("tryClaimContinueClick", Set.class, String.class);
+        Method releaseM = stripCls.getDeclaredMethod("releaseContinueClick", Set.class, String.class);
+        claimM.setAccessible(true);
+        releaseM.setAccessible(true);
+        Set<String> claimed = new java.util.HashSet<>();
+        check((boolean) claimM.invoke(null, claimed, "intr-1"), "R2-A06: claim intr-1");
+        check(!(boolean) claimM.invoke(null, claimed, "intr-1"), "R2-A06: duplicate intr-1 blocked while pending");
+        check((boolean) releaseM.invoke(null, claimed, "intr-1"), "R2-A06: releaseContinueClick releases intr-1");
+        check(!(boolean) releaseM.invoke(null, claimed, "intr-1"), "R2-A06: second release returns false");
+        check((boolean) claimM.invoke(null, claimed, "intr-1"), "R2-A06: retry click succeeds after release");
+
+        Class<?> routerCls = Class.forName("ha.chi.mia.ui.shell.NativeWorkspaceComposerRouter");
+        Class<?> hostCls = Class.forName("ha.chi.mia.ui.shell.NativeWorkspaceComposerRouter$Host");
+        Object destroyedHost = java.lang.reflect.Proxy.newProxyInstance(
+            hostCls.getClassLoader(),
+            new Class<?>[] { hostCls },
+            (p, m, a) -> {
+                if ("isDestroyed".equals(m.getName())) return true;
+                if (m.getReturnType() == boolean.class) return false;
+                if (m.getReturnType() == String.class) return "";
+                return null;
+            });
+        var rCtor = routerCls.getDeclaredConstructors()[0];
+        rCtor.setAccessible(true);
+        Object router = rCtor.newInstance(null, null, java.util.concurrent.Executors.newSingleThreadExecutor(),
+            null, null, null, null, destroyedHost);
+        Method send6 = routerCls.getDeclaredMethod("onSendMessage",
+            String.class, List.class, String.class, String.class, Runnable.class, Runnable.class);
+        send6.setAccessible(true);
+        AtomicInteger failCount = new AtomicInteger(0);
+        send6.invoke(router, "continue", List.of(), "idem-a06", "auto", (Runnable) () -> {}, (Runnable) failCount::incrementAndGet);
+        check(failCount.get() == 1, "R2-A06: destroyed host triggers onFailed exactly once (got " + failCount.get() + ")");
+
+        // 3. R2-A10: ComposerUploadTracker retains in-flight count>0 aw:/ep: tokens past >64 insertions and evicts after count drops to 0
+        ComposerUploadTracker ut = new ComposerUploadTracker();
+        ut.switchSession("S2");
+        String awActive = ut.captureOwnerTokenFor("S1");
+        ut.adjustUploadingCount(awActive, 1);
+        for (int i = 0; i < 70; i++) {
+            ut.captureOwnerTokenFor("S_IDLE_" + i);
+        }
+        ComposerUploadTracker.OwnerResolution awRes = ut.resolve(awActive);
+        check("S1".equals(awRes.storageSessionId()),
+            "R2-A10: in-flight away token preserved past >64 idle captures (got " + awRes.storageSessionId() + ")");
+        ut.switchSession("S1");
+        check(ut.uploadingCountForCurrent() == 1, "R2-A10: S1 retains uploadingCount=1 after >64 away captures");
+        String epActive = ut.captureOwnerTokenFor("S1");
+        ut.adjustUploadingCount(epActive, 1);
+        for (int i = 0; i < 70; i++) {
+            ut.switchSession("S_EP_" + i);
+        }
+        check("S1".equals(ut.resolve(epActive).storageSessionId()),
+            "R2-A10: in-flight ep token preserved past >64 session switches");
+        ut.adjustUploadingCount(awActive, -1);
+        ut.adjustUploadingCount(epActive, -1);
+        for (int i = 0; i < 70; i++) {
+            ut.captureOwnerTokenFor("S_AFTER_" + i);
+        }
+        check("".equals(ut.resolve(awActive).storageSessionId()),
+            "R2-A10: once upload count drops to 0, old aw token becomes eligible for idle eviction");
     }
 
     private static void testBatch01SystemShareSwitchFix6() throws Exception {

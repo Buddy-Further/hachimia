@@ -43,7 +43,9 @@ import java.util.function.Consumer;
 public final class NativeChatView extends FrameLayout implements BlockHostCallbacks {
     public enum LinkKind { EXTERNAL, LOCAL_IMAGE, LOCAL_FILE, UNSUPPORTED }
 
-    public record LinkAction(LinkKind kind, String target) {}
+    public record LinkAction(LinkKind kind, String target, String exactPath, int line) {
+        public LinkAction(LinkKind kind, String target) { this(kind, target, "", 0); }
+    }
 
     interface HostDelegate {
         void onThemeChanged(NativeTheme nextTheme);
@@ -133,9 +135,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
 
         controller.store().subscribe(this::renderChrome);
         layoutHelper.applyTheme(theme, null);
-        UserFontSync.ensureActiveCached(act, () -> {
-            if (!destroyed) applySelectedTheme(NativeTheme.defaultTheme(act));
-        });
+        UserFontSync.ensureActiveCached(act, () -> { if (!destroyed) applySelectedTheme(NativeTheme.defaultTheme(act)); });
     }
 
     void setHostDelegate(HostDelegate delegate) { this.hostDelegate = delegate; }
@@ -151,8 +151,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     void setPageHeader(String pageId, String title, String sub, Runnable onClose) { chrome.setPageHeader(pageId, title, sub, onClose); }
     View topBarView() { return chrome.topBar(); }
     void setQuotaCallbacks(Runnable onRefreshQuota, Runnable onOpenUsage) {
-        this.onRefreshQuota = onRefreshQuota;
-        this.onOpenUsage = onOpenUsage;
+        this.onRefreshQuota = onRefreshQuota; this.onOpenUsage = onOpenUsage;
         chrome.contextBarView().setQuotaCallbacks(onRefreshQuota, onOpenUsage);
     }
     NativeChatController controller() { return controller; }
@@ -295,10 +294,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     void refreshExternalImages() { NativeChatStreamHelper.notifyExternalImages(adapter, null); }
 
     public void refreshBlockById(String blockId) {
-        if (blockId != null && !blockId.isEmpty()) {
-            adapter.notifyBlockUpdated(blockId);
-            layoutHelper.postUpdateStickState();
-        }
+        if (blockId != null && !blockId.isEmpty()) { adapter.notifyBlockUpdated(blockId); layoutHelper.postUpdateStickState(); }
     }
 
     public void closeSession() {
@@ -394,8 +390,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
 
     private ComposerModels.QuotaBrief quotaBrief() { return hostDelegate != null ? hostDelegate.getQuotaBrief() : ComposerModels.QuotaBrief.EMPTY; }
     private void onOpenContextUsage() {
-        NativeDetailDialogs.showContextUsagePopover(
-            quotaPopoverAnchor(), theme, controller.store().getState().contextUsage(), quotaBrief(), onRefreshQuota, onOpenUsage);
+        NativeDetailDialogs.showContextUsagePopover(quotaPopoverAnchor(), theme, controller.store().getState().contextUsage(), quotaBrief(), onRefreshQuota, onOpenUsage);
     }
     private void onOpenSessionInfo() { NativeDetailDialogs.showSessionInfoDialog(act, theme, controller.store().getState()); }
     public void openThemeDialog() { NativeThemeDialog.show(act, theme, this::applySelectedTheme); }
@@ -412,16 +407,12 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
 
     public static LinkAction classifyLinkTarget(String url) { return LinkClassifier.classify(url); }
     @Override public void onCopyText(String text, String label) { ChatLivenessSync.copyText(act, text, label); }
-    @Override public void onLinkClick(String url) {
-        if (hostDelegate == null || !hostDelegate.onOpenToolLink(classifyLinkTarget(url))) ChatLivenessSync.openLink(act, url, imageLoader, theme);
-    }
+    @Override public void onLinkClick(String url) { if (hostDelegate == null || !hostDelegate.onOpenToolLink(classifyLinkTarget(url))) ChatLivenessSync.openLink(act, url, imageLoader, theme); }
     @Override public void onImageClick(ImageBlock block) { ChatLightboxDialog.show(act, block, imageLoader, theme); }
     @Override public void onMathCardClick(MathBlock block) { MathPreviewDialog.show(act, block, theme, () -> onCopyText(block.tex(), "公式 TeX")); }
     @Override public void onToggleToolGroup(String blockId) {
         if (controller.store().getState().loadingInitial()) return;
-        controller.toggleToolExpanded(blockId);
-        adapter.notifyBlockUpdated(blockId);
-        layoutHelper.postUpdateStickState();
+        controller.toggleToolExpanded(blockId); adapter.notifyBlockUpdated(blockId); layoutHelper.postUpdateStickState();
     }
 
     @Override public void onLongPressMessage(String msgId) { /* 长按自由选字浮层已移除，后续重新设计交互 */ }
@@ -439,9 +430,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
 
     @Override public boolean isToolStepExpanded(String entryId) { return foldState.isToolStepExpanded(entryId); }
     @Override public void setToolStepExpanded(String entryId, boolean expanded) { foldState.setToolStepExpanded(entryId, expanded); }
-    @Override public boolean isAgentsStripExpanded(String blockId) {
-        return foldState.isAgentsStripExpanded(blockId, !(theme.tokens.rules.isMinimal() && !theme.dark));
-    }
+    @Override public boolean isAgentsStripExpanded(String blockId) { return foldState.isAgentsStripExpanded(blockId, !(theme.tokens.rules.isMinimal() && !theme.dark)); }
     @Override public void setAgentsStripExpanded(String blockId, boolean expanded) { foldState.setAgentsStripExpanded(blockId, expanded); }
 
     @Override public LiveStatusModels.PendingPermInfo getPendingPerm(String permId) { return hostDelegate != null ? hostDelegate.getPendingPerm(permId) : null; }

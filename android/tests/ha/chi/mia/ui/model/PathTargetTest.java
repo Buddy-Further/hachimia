@@ -310,11 +310,56 @@ public final class PathTargetTest {
         check(encodedColonWithLine != null && "/workspace/time:12".equals(encodedColonWithLine.path())
                 && encodedColonWithLine.line() == 44,
             "RT-B04 file:// %3A12:44 extracts literal :44 while preserving %3A12");
+
+        // R2B-08: parseBareLocal dot in query/fragment vs dual-extension filenames
+        PathTarget bareQueryDot = PathTarget.parseBareLocal("/workspace/a.png?v=1.2");
+        check(bareQueryDot != null && "/workspace/a.png".equals(bareQueryDot.path())
+                && bareQueryDot.kind() == PathTarget.Kind.IMAGE && bareQueryDot.line() == 0,
+            "R2B-08 parseBareLocal strips ?v=1.2 query from a.png");
+        PathTarget bareFragDot = PathTarget.parseBareLocal("/workspace/doc.md#v1.2");
+        check(bareFragDot != null && "/workspace/doc.md".equals(bareFragDot.path())
+                && bareFragDot.kind() == PathTarget.Kind.TEXT_OR_CODE && bareFragDot.line() == 0,
+            "R2B-08 parseBareLocal strips #v1.2 numeric version fragment from doc.md");
+        PathTarget dualExtSpecial = PathTarget.parseBareLocal("/workspace/a.v1#2.txt");
+        check(dualExtSpecial != null && "/workspace/a.v1#2.txt".equals(dualExtSpecial.path())
+                && dualExtSpecial.line() == 0,
+            "R2B-08 parseBareLocal preserves dual-extension special filename /workspace/a.v1#2.txt");
     }
 
     private static void testRedTeamB07BrowserVirtualPageSpecialChars() {
         java.net.URI pageUri = java.net.URI.create("http://localhost:41234/0123456789abcdef01234567/index.html");
         BrowserVirtualPage vp = new BrowserVirtualPage(pageUri, pageUri);
+
+        // R2B-07: SVG / static resource fragments preserve '#'
+        for (String fragRes : List.of("icons.svg#logo.v1", "sprite.svg#icons/arrow", "sprite.svg#icon-arrow", "page.html?x=1#sec1.2")) {
+            String vFrag = vp.resource(fragRes);
+            check(!vFrag.isEmpty(), "R2B-07 resource preserves fragment URL: " + fragRes);
+            java.net.URI tFrag = vp.resourceTarget(vFrag, 9793);
+            String expectedSuffix = "/" + fragRes.substring(0, fragRes.indexOf('#')).replaceFirst("\\?.*$", "");
+            check(tFrag != null && tFrag.getRawPath().endsWith(expectedSuffix),
+                "R2B-07 resourceTarget resolves static fragment path cleanly: " + fragRes);
+        }
+        String cnSpecial = vp.resource("中文 [1]{2}^|测试%20#1.png");
+        java.net.URI cnTarget = vp.resourceTarget(cnSpecial, 9793);
+        check(cnTarget != null && cnTarget.getRawPath().contains("%5B1%5D%7B2%7D%5E%7C") && cnTarget.getRawPath().contains("%231.png"),
+            "R2B-07 filename with literal # and non-authority [1] still encodes to %23 and %5B1%5D");
+
+        // R2B-02: IPv6 authority brackets preserved across navigation, absolute resource & relative roundtrip
+        java.net.URI ipv6Base = java.net.URI.create("http://[2001:db8::1]:8080/index.html");
+        BrowserVirtualPage ipv6Page = new BrowserVirtualPage(ipv6Base, null);
+        java.net.URI ipv6Nav = ipv6Page.navigation("http://[2001:db8::1]:8080/next", 9793);
+        check(ipv6Nav != null && "/next".equals(ipv6Nav.getRawPath()),
+            "R2B-02 IPv6 navigation preserves [2001:db8::1]");
+        String ipv6Abs = ipv6Page.resource("http://[2001:db8::1]:8080/logo.png");
+        check(!ipv6Abs.isEmpty() && ipv6Page.resourceTarget(ipv6Abs, 9793) != null,
+            "R2B-02 IPv6 absolute resource roundtrips cleanly");
+        String ipv6Rel = ipv6Page.resource("/logo.png");
+        check(!ipv6Rel.isEmpty() && ipv6Page.resourceTarget(ipv6Rel, 9793) != null,
+            "R2B-02 IPv6 relative resource roundtrips cleanly");
+        String ipv6PathBracket = ipv6Page.resource("http://[2001:db8::1]:8080/a[1].png");
+        java.net.URI ipv6PathTarget = ipv6Page.resourceTarget(ipv6PathBracket, 9793);
+        check(ipv6PathTarget != null && "/a%5B1%5D.png".equals(ipv6PathTarget.getRawPath()),
+            "R2B-02 IPv6 keeps authority brackets while encoding path brackets [1] -> %5B1%5D");
 
         for (String name : List.of(
             "./sub dir/a [1].png", "chart {1}.png", "a^b.png", "a|b.png", "a`b.png", "a<b>c.png"

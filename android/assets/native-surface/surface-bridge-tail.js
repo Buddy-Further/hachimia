@@ -69,6 +69,33 @@
   const __sfOrigFsViewerChanged = fsViewerChanged;
   let __sfViewerOpened = false;
   const __sfHydratedDrafts = Object.create(null);
+  const __sfRawLsGet = localStorage.getItem.bind(localStorage);
+  function __sfDraftAliasKeys(k) {
+    const out = [];
+    if (typeof k !== "string" || !k.startsWith("cc.draft:")) return out;
+    out.push(k);
+    const p = k.slice(9);
+    if (p === "/sdcard" || p.startsWith("/sdcard/")) {
+      out.push("cc.draft:/storage/emulated/0" + p.slice(7));
+    } else if (p === "/storage/emulated/0" || p.startsWith("/storage/emulated/0/")) {
+      out.push("cc.draft:/sdcard" + p.slice(19));
+    }
+    return out;
+  }
+  function __sfClearDraftEverywhere(k) {
+    if (typeof k !== "string" || !k.startsWith("cc.draft:")) return;
+    if (typeof window.__ccSurfaceSilentDel === "function") {
+      delete __sfHydratedDrafts[k];
+      window.__ccSurfaceSilentDel(k);
+    } else {
+      __sfHydratedDrafts[k] = null;
+    }
+  }
+  function __sfHydrateDraft(k, val) {
+    if (typeof k === "string" && k.startsWith("cc.draft:") && typeof val === "string") {
+      __sfHydratedDrafts[k] = val;
+    }
+  }
 
   openPath = async function (p, line) {
     __sfSend({ t: "action", act: "open_path", path: String(p || ""), line: Number(line) || 0 });
@@ -100,14 +127,13 @@
         else localStorage.removeItem(key);
       } catch { /* ignore localStorage quota error */ }
     }
-    const __sfOrigLsGet = localStorage.getItem.bind(localStorage);
+    const __sfOrigLsGet = __sfRawLsGet;
     const __sfOrigLsSet = localStorage.setItem.bind(localStorage);
     const __sfOrigLsDel = localStorage.removeItem.bind(localStorage);
     localStorage.getItem = function (k) {
       const key = String(k);
-      const v = __sfOrigLsGet(key);
-      if (v !== null) return v;
-      return Object.prototype.hasOwnProperty.call(__sfHydratedDrafts, key) ? __sfHydratedDrafts[key] : null;
+      if (Object.prototype.hasOwnProperty.call(__sfHydratedDrafts, key)) return __sfHydratedDrafts[key];
+      return __sfOrigLsGet(key);
     };
     localStorage.setItem = function (k, v) {
       const key = String(k);
@@ -117,6 +143,9 @@
     localStorage.removeItem = function (k) {
       const key = String(k);
       delete __sfHydratedDrafts[key];
+      for (const ak of __sfDraftAliasKeys(key)) {
+        if (ak !== key) __sfClearDraftEverywhere(ak);
+      }
       return __sfOrigLsDel(key);
     };
     closeViewer = function () { __sfOrigCloseViewer(); __sfSyncDirty(); };
@@ -187,6 +216,17 @@
       __sfSend({ t: "action", act: "open_files", path: r.path });
       __sfSend({ t: "action", act: "close" });
       return;
+    }
+    if (r.path && r.path !== target) {
+      const srcKey = "cc.draft:" + target;
+      const dstKey = "cc.draft:" + r.path;
+      const srcDraft = Object.prototype.hasOwnProperty.call(__sfHydratedDrafts, srcKey)
+        ? __sfHydratedDrafts[srcKey] : __sfRawLsGet(srcKey);
+      if (srcDraft != null) {
+        const dstDraft = Object.prototype.hasOwnProperty.call(__sfHydratedDrafts, dstKey)
+          ? __sfHydratedDrafts[dstKey] : __sfRawLsGet(dstKey);
+        if (dstDraft == null) __sfHydrateDraft(dstKey, srcDraft);
+      }
     }
     if (r.kind === "text" && /\.html?$/i.test(r.path)) {
       localStorage.setItem("cc.vw.htmlmode", "edit");
@@ -460,8 +500,16 @@
       if (msg.t === "navigate") {
         if (__sfMode === "viewer") {
           const dk = msg.page ? ("cc.draft:" + msg.page) : "";
-          if (typeof msg.draft === "string" && dk && localStorage.getItem(dk) !== msg.draft) {
-            __sfHydratedDrafts[dk] = msg.draft;
+          if (typeof msg.draft === "string") {
+            if (dk) __sfHydrateDraft(dk, msg.draft);
+            if (typeof msg.draftKey === "string") __sfHydrateDraft(msg.draftKey, msg.draft);
+          } else {
+            const clearKeys = new Set();
+            if (dk) for (const ak of __sfDraftAliasKeys(dk)) clearKeys.add(ak);
+            if (typeof msg.draftKey === "string") {
+              for (const ak of __sfDraftAliasKeys(msg.draftKey)) clearKeys.add(ak);
+            }
+            for (const ck of clearKeys) __sfClearDraftEverywhere(ck);
           }
           __sfEnterViewer(msg.page || "", Number(msg.sub) || 0);
         } else if (__sfMode === "settings") {

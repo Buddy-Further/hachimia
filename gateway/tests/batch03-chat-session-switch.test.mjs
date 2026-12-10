@@ -411,3 +411,28 @@ test("#8: 同正文两条用户消息按 nth 认领互不串号且可独立取�
   assert.equal(items[0].id, bm2.id);
   assert.equal(items[0].uuid, u2);
 });
+
+test("R2-A12：会话移至新项目目录后，常规 /api/native/session 静默刷新返回新 cwd", async () => {
+  const sid = "sess-r2-a12-" + crypto.randomUUID();
+  const movedDir = path.join(tmpRoot, "moved-proj");
+  fs.mkdirSync(movedDir, { recursive: true });
+  const file = writeSessionJsonl(sid, [{ user: "初始消息", assistant: "初始回复" }]);
+
+  const p1 = (await callNative("GET", `/api/native/session/${sid}`)).res.json();
+  assert.equal(p1.cwd, tmpRoot);
+
+  // 模拟后台搬迁目录后，会话 jsonl 记录的新 cwd 被常规首屏静默刷新读出
+  const updated = fs.readFileSync(file, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const obj = JSON.parse(line);
+      obj.cwd = movedDir;
+      return JSON.stringify(obj);
+    })
+    .join("\n") + "\n";
+  fs.writeFileSync(file, updated);
+
+  const p2 = (await callNative("GET", `/api/native/session/${sid}?limit=120`)).res.json();
+  assert.equal(p2.cwd, movedDir, "常规首屏刷新应返回更新后的 cwd 供原生层触发 onCwdOnUi");
+});

@@ -54,6 +54,10 @@ final class NativeWorkspaceSessionOps {
     }
 
     void handleToggleBookmark(String sessionId, String blockId, String payload) {
+        handleToggleBookmark(sessionId, blockId, payload, "");
+    }
+
+    void handleToggleBookmark(String sessionId, String blockId, String payload, String fallbackRunId) {
         if (sessionId == null || sessionId.isEmpty()) { toast("请等待首轮回复保存后再添加书签"); return; }
         try {
             Map<String, Object> m = MiniJson.asObj(MiniJson.parse(payload));
@@ -77,8 +81,11 @@ final class NativeWorkspaceSessionOps {
                 return;
             }
             String uuid = DrawerLogic.extractUuidFromMsgId(msgId);
+            String activeRunId = chatView.controller().store().getState().liveStreaming()
+                ? ((fallbackRunId != null && !fallbackRunId.isEmpty()) ? fallbackRunId : chatView.controller().trackedRunId())
+                : "";
             int nth = uuid.isEmpty()
-                ? DrawerLogic.countLaterBookmarkMatches(chatView.controller().store().getState().blocks(), blockId, role, copyText)
+                ? DrawerLogic.countLaterBookmarkMatches(chatView.controller().store().getState().blocks(), blockId, role, copyText, activeRunId)
                 : 0;
             String head = copyText.trim();
             if (head.length() > 200) head = head.substring(0, 200);

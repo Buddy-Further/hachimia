@@ -124,6 +124,8 @@ public final class SurfaceSaveAsHelper {
     }
 
     private static void runSave(Context appCtx, Uri dstUri, PendingSave task) {
+        ContentResolver cr = appCtx.getContentResolver();
+        boolean startedEmpty = querySize(cr, dstUri) == 0L;
         try {
             if (task.sourcePath().startsWith("data:")) {
                 writeDataUrl(appCtx, dstUri, task.sourcePath());
@@ -133,7 +135,7 @@ public final class SurfaceSaveAsHelper {
             ui().post(() -> notifySaveResult(appCtx, task.onResult(), true, task.displayName(),
                 NativeTheme.f("已保存「{0}」", task.displayName()), Toast.LENGTH_LONG));
         } catch (Exception e) {
-            deleteIfEmpty(appCtx.getContentResolver(), dstUri);
+            cleanupFailedDestination(cr, dstUri, startedEmpty);
             String msg = e.getMessage() == null || e.getMessage().isEmpty() ? "error" : e.getMessage();
             ui().post(() -> notifySaveResult(appCtx, task.onResult(), false, msg,
                 NativeTheme.f("保存失败：{0}", msg), Toast.LENGTH_LONG));
@@ -251,6 +253,18 @@ public final class SurfaceSaveAsHelper {
     @FunctionalInterface
     public interface DeleteAction { boolean delete() throws Exception; }
 
+    public static long querySize(ContentResolver cr, Uri uri) {
+        if (cr == null || uri == null) return -1L;
+        try (Cursor c = cr.query(uri, new String[] { OpenableColumns.SIZE }, null, null, null)) {
+            if (c == null || !c.moveToFirst()) return -1L;
+            int idx = c.getColumnIndex(OpenableColumns.SIZE);
+            return (idx < 0 || c.isNull(idx)) ? -1L : c.getLong(idx);
+        } catch (Exception | LinkageError ignored) {
+            /* 查询目标文档大小失败时返回 -1L，保守不删 */
+            return -1L;
+        }
+    }
+
     public static boolean deleteIfEmptyCore(SizeQuery query, DeleteAction action) {
         if (query == null || action == null) return false;
         try {
@@ -263,13 +277,21 @@ public final class SurfaceSaveAsHelper {
 
     public static boolean deleteIfEmpty(ContentResolver cr, Uri uri) {
         if (cr == null || uri == null) return false;
-        return deleteIfEmptyCore(() -> {
-            try (Cursor c = cr.query(uri, new String[] { OpenableColumns.SIZE }, null, null, null)) {
-                if (c == null || !c.moveToFirst()) return -1L;
-                int idx = c.getColumnIndex(OpenableColumns.SIZE);
-                return (idx < 0 || c.isNull(idx)) ? -1L : c.getLong(idx);
-            }
-        }, () -> DocumentsContract.deleteDocument(cr, uri));
+        return deleteIfEmptyCore(() -> querySize(cr, uri), () -> DocumentsContract.deleteDocument(cr, uri));
+    }
+
+    public static boolean cleanupFailedDestinationCore(boolean startedEmpty, SizeQuery query, DeleteAction action) {
+        if (action == null) return false;
+        if (startedEmpty) {
+            try { return action.delete(); }
+            catch (Exception | LinkageError ignored) { /* 清理新建失败半文件异常时保守忽略 */ return false; }
+        }
+        return deleteIfEmptyCore(query, action);
+    }
+
+    public static boolean cleanupFailedDestination(ContentResolver cr, Uri uri, boolean startedEmpty) {
+        if (cr == null || uri == null) return false;
+        return cleanupFailedDestinationCore(startedEmpty, () -> querySize(cr, uri), () -> DocumentsContract.deleteDocument(cr, uri));
     }
 
     public static void persistPendingToPrefs(SharedPreferences sp, String src, String name, String mime) {

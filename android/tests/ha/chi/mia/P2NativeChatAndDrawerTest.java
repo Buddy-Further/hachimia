@@ -305,17 +305,55 @@ public final class P2NativeChatAndDrawerTest {
             && !askUnsupported.isQuickAllowable() && !askUnsupported.isSimpleBatchAllowable(),
             "#14 answersUnsupported decoded on PendingPermInfo without enabling quick/batch allow");
 
-        // RT-A03: PermModeScopeTracker 同步裂口回归（Case 3a/3b/3c/3d）
+        // RT-A03 / R2-A07: PermModeScopeTracker 同步与隔离回归（Case 3a/3b/3c/3d + restricted/ExitPlanMode/onRunEnded）
         PermModeScopeTracker rt3 = new PermModeScopeTracker();
         LiveStatusModels.ActiveRunInfo staleRunA = new LiveStatusModels.ActiveRunInfo(
             "runA", "c1", "A", "hello", "", "", 1000L, false, false, "default", List.of(), List.of());
         rt3.onSnapshotState("default");
         rt3.syncFromRuns(List.of(staleRunA));
         assertTrue(rt3.onPermModeEvent(new NativeStreamEvent.PermModeChanged("plan", "A", "runA"), "A", "runA", "runA"),
-            "RT-A03 3a: live perm_mode event matches A/runA");
-        rt3.syncFromRuns(List.of(staleRunA));
+            "R2-A07 3a: live perm_mode event matches A/runA");
         eq(rt3.effectiveModeForRun("A", staleRunA), "plan",
-            "RT-A03 3a: stale snapshot syncFromRuns MUST NOT revert live plan mode");
+            "R2-A07 3a: run-scoped perm_mode immediately shows plan");
+        rt3.syncFromRuns(List.of(staleRunA));
+        eq(rt3.effectiveModeForRun("A", staleRunA), "default",
+            "R2-A07 3a/3B: authoritative runId snapshot fallback (e.g. ExitPlanMode) reverts runA from plan to default");
+
+        // R2-A07 Sub-bug A: restricted/sched run stays "default" when switching global to "bypassPermissions" (incl. SSE-before-HTTP loopback race)
+        PermModeScopeTracker rtSched = new PermModeScopeTracker();
+        LiveStatusModels.ActiveRunInfo schedRun = new LiveStatusModels.ActiveRunInfo(
+            "r-sched", "c1", "S1", "cron", "", "", 1000L, false, false, "default", List.of(), List.of());
+        rtSched.onSnapshotState("default");
+        rtSched.syncFromRuns(List.of(schedRun));
+        rtSched.onPermModeEvent(new NativeStreamEvent.PermModeChanged("bypassPermissions", "", ""), "S1", "r-sched", "r-sched");
+        rtSched.onSnapshotState("bypassPermissions");
+        rtSched.syncFromRuns(List.of(schedRun));
+        eq(rtSched.effectiveModeForRun("S1", schedRun, "r-sched"), "default",
+            "R2-A07 A: restricted sched run stays default after global bypassPermissions + StateSnapshot");
+        // Late HTTP callback arrives AFTER SSE already confirmed global bypassPermissions -> must NOT wipe runModes['r-sched']
+        rtSched.onLocalGlobalModeChanged("bypassPermissions");
+        eq(rtSched.effectiveModeForRun("S1", schedRun, "r-sched"), "default",
+            "R2-A07 A: late HTTP onLocalGlobalModeChanged after confirmed StateSnapshot preserves sched run default");
+
+        // R2-A07 Sub-bug C: onRunEnded(runId, "") resolves sid via runIdToSid and clears stale sessionModes; syncFromRuns fallback also cleans stale sessionModes
+        PermModeScopeTracker rtEnded = new PermModeScopeTracker();
+        rtEnded.onSnapshotState("default");
+        rtEnded.onPermModeEvent(new NativeStreamEvent.PermModeChanged("plan", "S_END", "r_end"), "S_END", "r_end", "r_end");
+        eq(rtEnded.effectiveModeForRun("S_END", null, ""), "plan", "R2-A07 C: active run sets sessionModes");
+        rtEnded.onRunEnded("r_end", "");
+        eq(rtEnded.effectiveModeForRun("S_END", null, ""), "default",
+            "R2-A07 C: onRunEnded(r_end, '') clears sessionModes via runIdToSid");
+
+        PermModeScopeTracker rtSyncClean = new PermModeScopeTracker();
+        rtSyncClean.onSnapshotState("default");
+        rtSyncClean.onPermModeEvent(new NativeStreamEvent.PermModeChanged("plan", "S_OLD", "r_old"), "S_OLD", "r_old", "r_old");
+        LiveStatusModels.ActiveRunInfo rNewDefault = new LiveStatusModels.ActiveRunInfo(
+            "r_new", "c1", "S_OLD", "hi", "", "", 1000L, false, false, "default", List.of(), List.of());
+        rtSyncClean.syncFromRuns(List.of(rNewDefault));
+        eq(rtSyncClean.effectiveModeForRun("S_OLD", rNewDefault, "r_new"), "default",
+            "R2-A07 C: new run r_new shows default");
+        eq(rtSyncClean.effectiveModeForRun("S_OLD", null, ""), "default",
+            "R2-A07 C: stale sessionModes['S_OLD'] cleared when r_old is no longer in syncFromRuns");
 
         rt3.onLocalGlobalModeChanged("acceptEdits");
         eq(rt3.effectiveModeForRun("A", staleRunA), "acceptEdits",
@@ -452,7 +490,7 @@ public final class P2NativeChatAndDrawerTest {
     }
 
     private static void testBatch03BookmarkAndBootSessionContracts() {
-        // #8 + RT-A07: 同正文消息 nth 计数仅统计已落盘/具 UUID 消息，排除未落盘 live: 块
+        // #8 + R2-A02: 仅排除当前正在运行的 live:<activeRunId>: 未落盘用户消息；已落盘轮次 live:rN:* 与 u:/a: 均计入 nth
         List<UiBlock> blocks = List.of(
             new MsgHeaderBlock("h1", "u:11111111-1111-1111-1111-111111111111", "user", "你", "", false),
             new ParagraphBlock("p1", "u:11111111-1111-1111-1111-111111111111", "user", "body", 0, 0, "", false, "重复提问", List.of()),
@@ -464,20 +502,36 @@ public final class P2NativeChatAndDrawerTest {
             new ParagraphBlock("p3", "live:r1:u0", "user", "body", 0, 0, "", false, "重复提问", List.of()),
             new MsgFooterBlock("f3", "live:r1:u0", "user", "", "重复提问", false)
         );
-        eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f1", "user", "重复提问"), 1,
-            "RT-A07/#8 persisted duplicate user message counts 1 later persisted match (u:2222...)");
-        eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f2", "user", "重复提问"), 0,
-            "RT-A07/#8 unpersisted live: later block is excluded from nth count");
+        eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f1", "user", "重复提问", "r1"), 1,
+            "R2-A02: active r1 excludes unpersisted live:r1:u0 (1 match)");
+        eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f2", "user", "重复提问", "r1"), 0,
+            "R2-A02: active r1 excludes unpersisted live:r1:u0 from f2 (0 match)");
+        eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f3", "user", "重复提问", "r1"), 0,
+            "R2-A02: clicking f3 itself returns 0");
+        eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f1", "user", "重复提问", ""), 2,
+            "R2-A02: persisted live:r1:u0 (activeRunId='') counts 2 later matches");
+        eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f2", "user", "重复提问"), 1,
+            "R2-A02: 4-arg persisted live:r1:u0 counts 1 later match");
         eq(DrawerLogic.countLaterBookmarkMatches(blocks, "f3", "user", "重复提问"), 0,
-            "RT-A07/#8 latest live duplicate user message counts 0 later match");
+            "R2-A02: f3 at end returns 0");
 
         List<UiBlock> liveBlocks = List.of(
             new MsgFooterBlock("u:uuid-0:foot", "u:uuid-0", "user", "", "hello", false),
             new MsgFooterBlock("live:r1:u:foot", "live:r1:u", "user", "", "hello", false),
-            new MsgFooterBlock("live:r2:u:foot", "live:r2:u", "user", "", "hello", false)
+            new MsgFooterBlock("live:r1:a:foot", "live:r1:a", "assistant", "", "OK", false),
+            new MsgFooterBlock("live:r2:u:foot", "live:r2:u", "user", "", "hello", false),
+            new MsgFooterBlock("live:r2:a:foot", "live:r2:a", "assistant", "", "OK", false)
         );
-        eq(DrawerLogic.countLaterBookmarkMatches(liveBlocks, "live:r1:u:foot", "user", "hello"), 0,
-            "RT-A07: clicking live:r1:u before live:r2:u flushes returns nth=0 instead of 1");
+        eq(DrawerLogic.countLaterBookmarkMatches(liveBlocks, "live:r1:u:foot", "user", "hello", "r2"), 0,
+            "R2-A02: active r2 excludes unpersisted live:r2:u (nth=0)");
+        eq(DrawerLogic.countLaterBookmarkMatches(liveBlocks, "live:r1:u:foot", "user", "hello", ""), 1,
+            "R2-A02: finished live:r1 + live:r2 user blocks count nth=1");
+        eq(DrawerLogic.countLaterBookmarkMatches(liveBlocks, "live:r1:u:foot", "user", "hello"), 1,
+            "R2-A02: 4-arg finished multi-turn live user blocks count nth=1");
+        eq(DrawerLogic.countLaterBookmarkMatches(liveBlocks, "live:r1:a:foot", "assistant", "OK", "r2"), 1,
+            "R2-A02: assistant footer from r2 counts even when r2 is active (persisted on run_end)");
+        eq(DrawerLogic.countLaterBookmarkMatches(liveBlocks, "live:r1:a:foot", "assistant", "OK"), 1,
+            "R2-A02: 4-arg finished multi-turn live assistant blocks count nth=1");
 
         // #19: 重建恢复上次活跃会话（而非列表首条 A），且延迟到达列表不得覆盖用户重建后手动新建/切入
         List<SessionSummary> sessions = List.of(
@@ -530,6 +584,15 @@ public final class P2NativeChatAndDrawerTest {
             "#21-ext initial load matching adopted override keeps state consistent");
         assertTrue(!WorkspaceDirPolicy.shouldClearCwdOverrideOnStoreUpdate("sess-A", "/ws/proj-B", "", "sess-A", "/ws/proj-B"),
             "#21-ext empty loading cwd does not clear override");
+
+        // R2-A12: withRefreshedInitialPage propagates moved cwd on regular !hasMoreNewer refresh
+        ha.chi.mia.ui.model.NativeSessionPage movedPage = BlockCodec.decodeSessionPage(
+            "{\"id\":\"sess-A\",\"title\":\"A\",\"cwd\":\"/ws/proj-moved\",\"schemaEpoch\":1,"
+            + "\"cursor\":\"0:0\",\"hasMore\":false,\"size\":10,\"busBoot\":\"b1\",\"busSeq\":1,"
+            + "\"blocks\":[{\"type\":\"paragraph\",\"blockId\":\"b1\",\"msgId\":\"m1\",\"role\":\"user\",\"variant\":\"body\",\"text\":\"hi\"}]}"
+        );
+        ChatState refreshedMoved = moved.withRefreshedInitialPage(movedPage);
+        eq(refreshedMoved.cwd(), "/ws/proj-moved", "R2-A12: withRefreshedInitialPage carries updated moved cwd");
     }
 
     private static void eq(Object actual, Object expected, String msg) {

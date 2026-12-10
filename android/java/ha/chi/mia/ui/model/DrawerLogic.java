@@ -206,11 +206,19 @@ public final class DrawerLogic {
 
     /** #8：统计当前块之后同角色、同正文前缀的消息页脚数，用于实时消息认领传给后端的 nth 参数。 */
     public static int countLaterBookmarkMatches(List<UiBlock> blocks, String clickedBlockId, String targetRole, String bodyText) {
+        return countLaterBookmarkMatches(blocks, clickedBlockId, targetRole, bodyText, "");
+    }
+
+    /** #8 / R2-A02：仅跳过当前仍在运行中的 live:&lt;activeRunId&gt;: 用户未落盘块，其余已落盘 live:rN 与 u:/a: 块均计入 nth。 */
+    public static int countLaterBookmarkMatches(
+        List<UiBlock> blocks, String clickedBlockId, String targetRole, String bodyText, String activeRunId
+    ) {
         if (blocks == null || blocks.isEmpty() || clickedBlockId == null || clickedBlockId.isEmpty()) return 0;
         String want = bodyText == null ? "" : bodyText.trim();
         if (want.length() > 200) want = want.substring(0, 200);
         if (want.isEmpty()) return 0;
         String role = targetRole == null ? "" : targetRole;
+        String activeLiveUserPrefix = (activeRunId != null && !activeRunId.isEmpty()) ? ("live:" + activeRunId + ":") : "";
         int start = -1;
         for (int i = 0; i < blocks.size(); i++) {
             if (clickedBlockId.equals(blocks.get(i).blockId())) {
@@ -222,7 +230,9 @@ public final class DrawerLogic {
         int count = 0;
         for (int i = start + 1; i < blocks.size(); i++) {
             if (blocks.get(i) instanceof MsgFooterBlock fb && role.equals(fb.role())) {
-                if (extractUuidFromMsgId(fb.msgId()).isEmpty()) continue;
+                if (!activeLiveUserPrefix.isEmpty() && "user".equals(fb.role()) && fb.msgId().startsWith(activeLiveUserPrefix)) {
+                    continue;
+                }
                 String txt = fb.copyText() == null ? "" : fb.copyText().trim();
                 if (txt.startsWith(want)) count++;
             }

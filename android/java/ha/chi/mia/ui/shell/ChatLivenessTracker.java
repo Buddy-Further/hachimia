@@ -12,6 +12,8 @@ import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.model.UiBlock;
 
 import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
@@ -24,6 +26,7 @@ final class ChatLivenessTracker {
     enum TurnPhase { IDLE, WAITING_DOTS, STREAMING_TAIL, COMPACTING }
 
     private volatile String trackedRunId = "";
+    private final LinkedHashSet<String> queuedBlankRunIds = new LinkedHashSet<>();
     private volatile boolean awaitingNewRunId;
     private volatile TurnPhase phase = TurnPhase.IDLE;
     private volatile long liveTurnStartedAtMs;
@@ -33,6 +36,26 @@ final class ChatLivenessTracker {
     private final List<NativeStreamEvent> pendingNewEvents = new ArrayList<>();
 
     String trackedRunId() { return trackedRunId; }
+    String followRunId() {
+        String tid = trackedRunId;
+        if (!tid.isEmpty()) return tid;
+        synchronized (queuedBlankRunIds) {
+            String last = "";
+            for (String q : queuedBlankRunIds) last = q;
+            return last;
+        }
+    }
+    void setQueuedBlankRunId(String runId) {
+        if (runId == null || runId.isEmpty()) return;
+        synchronized (queuedBlankRunIds) {
+            queuedBlankRunIds.remove(runId);
+            queuedBlankRunIds.add(runId);
+        }
+    }
+    private boolean hasQueuedBlankRunId(String runId) {
+        if (runId == null || runId.isEmpty()) return false;
+        synchronized (queuedBlankRunIds) { return queuedBlankRunIds.contains(runId); }
+    }
     boolean awaitingNewRunId() { return awaitingNewRunId; }
     TurnPhase phase() { return phase; }
     long liveTurnStartedAtMs() { return liveTurnStartedAtMs; }
@@ -122,6 +145,7 @@ final class ChatLivenessTracker {
 
     void reset() {
         trackedRunId = "";
+        synchronized (queuedBlankRunIds) { queuedBlankRunIds.clear(); }
         synchronized (pendingNewEvents) {
             awaitingNewRunId = false;
             pendingNewEvents.clear();
@@ -134,7 +158,9 @@ final class ChatLivenessTracker {
     }
 
     void beginPendingNewSend() {
+        if (!trackedRunId.isEmpty()) return;
         synchronized (pendingNewEvents) {
+            if (awaitingNewRunId) return;
             awaitingNewRunId = true;
             pendingNewEvents.clear();
         }
@@ -142,7 +168,7 @@ final class ChatLivenessTracker {
         if (liveTurnStartedAtMs == 0L) liveTurnStartedAtMs = System.currentTimeMillis();
     }
 
-    void cancelPendingNewSend() {
+    void clearAwaitingNewRunId() {
         synchronized (pendingNewEvents) {
             awaitingNewRunId = false;
             pendingNewEvents.clear();
@@ -153,8 +179,19 @@ final class ChatLivenessTracker {
         }
     }
 
+    void cancelPendingNewSend() {
+        clearAwaitingNewRunId();
+    }
+
     List<NativeStreamEvent> setTrackedRunId(String runId) {
+        return setTrackedRunId(runId, true);
+    }
+
+    List<NativeStreamEvent> setTrackedRunId(String runId, boolean started) {
         this.trackedRunId = runId == null ? "" : runId;
+        if (!this.trackedRunId.isEmpty()) {
+            synchronized (queuedBlankRunIds) { queuedBlankRunIds.remove(this.trackedRunId); }
+        }
         List<NativeStreamEvent> replay = null;
         synchronized (pendingNewEvents) {
             awaitingNewRunId = false;
@@ -163,7 +200,7 @@ final class ChatLivenessTracker {
             }
             pendingNewEvents.clear();
         }
-        if (!this.trackedRunId.isEmpty() && phase == TurnPhase.IDLE) {
+        if (!this.trackedRunId.isEmpty() && started && phase == TurnPhase.IDLE) {
             phase = TurnPhase.WAITING_DOTS;
             if (liveTurnStartedAtMs == 0L) liveTurnStartedAtMs = System.currentTimeMillis();
         }
@@ -195,6 +232,7 @@ final class ChatLivenessTracker {
 
     boolean matchesCurrentView(String curSid, String evSid, String evRunId) {
         if (!trackedRunId.isEmpty() && trackedRunId.equals(evRunId)) return true;
+        if ((curSid == null || curSid.isEmpty()) && hasQueuedBlankRunId(evRunId)) return true;
         if (curSid != null && !curSid.isEmpty()) {
             return evSid != null && !evSid.isEmpty() && curSid.equals(evSid);
         }
@@ -210,6 +248,7 @@ final class ChatLivenessTracker {
             return curSid.equals(sw.sessionId());
         }
         if (!trackedRunId.isEmpty()) return trackedRunId.equals(sw.runId());
+        if (hasQueuedBlankRunId(sw.runId())) return true;
         return awaitingNewRunId && sw.fromSessionId().isEmpty();
     }
 
@@ -220,18 +259,94 @@ final class ChatLivenessTracker {
     }
 
     void adoptSwitchedRunId(String runId) {
-        if (runId != null && !runId.isEmpty()) trackedRunId = runId;
+        if (runId != null && !runId.isEmpty()) {
+            trackedRunId = runId;
+            synchronized (queuedBlankRunIds) { queuedBlankRunIds.remove(runId); }
+        }
+    }
+
+    void reconcileWithSnapshot(LiveStatusModels.LiveSnapshot snap, String curSid) {
+        if (snap == null) return;
+        String promotedQId = "";
+        synchronized (queuedBlankRunIds) {
+            if (!queuedBlankRunIds.isEmpty()) {
+                Iterator<String> it = queuedBlankRunIds.iterator();
+                while (it.hasNext()) {
+                    String q = it.next();
+                    if (hasRunId(snap.runs(), q)) {
+                        if (promotedQId.isEmpty()) {
+                            promotedQId = q;
+                            it.remove();
+                        }
+                    } else if (!hasQueueId(snap.queue(), q)) {
+                        it.remove();
+                    }
+                }
+            }
+        }
+        if (!promotedQId.isEmpty()) {
+            trackedRunId = promotedQId;
+            synchronized (pendingNewEvents) {
+                awaitingNewRunId = false;
+                pendingNewEvents.clear();
+            }
+            if (phase == TurnPhase.IDLE) {
+                phase = TurnPhase.WAITING_DOTS;
+                if (liveTurnStartedAtMs == 0L) liveTurnStartedAtMs = System.currentTimeMillis();
+            }
+        }
+        String tid = trackedRunId;
+        if (!tid.isEmpty() && !hasRunId(snap.runs(), tid) && !hasQueueId(snap.queue(), tid)) {
+            trackedRunId = "";
+            if (snap.runForSession(curSid == null ? "" : curSid, "") == null && !awaitingNewRunId) {
+                phase = TurnPhase.IDLE;
+                liveTurnStartedAtMs = 0L;
+            }
+        }
+    }
+
+    private static boolean hasRunId(List<LiveStatusModels.ActiveRunInfo> runs, String runId) {
+        for (LiveStatusModels.ActiveRunInfo r : runs) if (r != null && runId.equals(r.id())) return true;
+        return false;
+    }
+
+    private static boolean hasQueueId(List<LiveStatusModels.QueueEntry> queue, String runId) {
+        for (LiveStatusModels.QueueEntry q : queue) if (q != null && runId.equals(q.id())) return true;
+        return false;
+    }
+
+    private static String eventRunId(NativeStreamEvent ev) {
+        if (ev instanceof NativeStreamEvent.RunLifecycle rl) return rl.runId();
+        if (ev instanceof NativeStreamEvent.PatchBlocks pb) return pb.runId();
+        if (ev instanceof NativeStreamEvent.UpdateBlock ub) return ub.runId();
+        if (ev instanceof NativeStreamEvent.ResetMsg rm) return rm.runId();
+        if (ev instanceof NativeStreamEvent.Usage u) return u.runId();
+        if (ev instanceof NativeStreamEvent.Compacted c) return c.runId();
+        if (ev instanceof NativeStreamEvent.Compacting cp) return cp.runId();
+        return "";
     }
 
     void onAcceptedEvent(NativeStreamEvent ev) {
+        String evRunId = eventRunId(ev);
+        if (trackedRunId.isEmpty() && !evRunId.isEmpty()) {
+            boolean promoted;
+            synchronized (queuedBlankRunIds) { promoted = queuedBlankRunIds.remove(evRunId); }
+            if (promoted) {
+                trackedRunId = evRunId;
+                synchronized (pendingNewEvents) {
+                    awaitingNewRunId = false;
+                    pendingNewEvents.clear();
+                }
+            }
+        }
         if (ev instanceof NativeStreamEvent.RunLifecycle rl) {
             if ("run_start".equals(rl.kind())) {
                 if (phase == TurnPhase.IDLE) phase = TurnPhase.WAITING_DOTS;
                 if (liveTurnStartedAtMs == 0L) liveTurnStartedAtMs = System.currentTimeMillis();
             } else {
-                phase = TurnPhase.IDLE;
-                liveTurnStartedAtMs = 0L;
                 if (trackedRunId.isEmpty() || rl.runId().isEmpty() || trackedRunId.equals(rl.runId())) {
+                    phase = TurnPhase.IDLE;
+                    liveTurnStartedAtMs = 0L;
                     trackedRunId = "";
                 }
             }

@@ -127,6 +127,7 @@ public final class P2UiIntegrationR2Test {
         testRtA07BookmarkTicketAndLivePreservation();
         testRtA10AnchoredJumpToBottomDecision();
         testRtB09MoveProjectAnchoredCwdAndCacheInvalidation();
+        testR2A04A05SwitchAndRefreshContracts();
 
         System.out.println("PASS P2UiIntegrationR2Test (" + passed + " assertions)");
     }
@@ -1245,6 +1246,77 @@ public final class P2UiIntegrationR2Test {
             "RT-B09: ignores non-move session route");
         check("".equals(NativeBridgeEventsHelper.parseMovedSessionIdFromApiPath("/api/sessions//move")),
             "RT-B09: rejects empty sid move route");
+    }
+
+    private static void testR2A04A05SwitchAndRefreshContracts() throws Exception {
+        // R2-A04: Multi-page session A (including droppedFromBottom > 0) switched to B via adoptSwitchedSession, then refreshed with B
+        ChatState multiA = ChatState.initial(1L, "A", "A")
+            .withInitialPage(new NativeSessionPage("A", "A", "/ws", 1, List.of(para("a_p1", "a:a1", "A1")), "100:0", true, 0L, "", Map.of()))
+            .withOlderPage(new NativeSessionPage("A", "A", "/ws", 1, List.of(para("a_p0", "a:a0", "A0")), "0:0", false, 0L, "", Map.of()));
+        var adoptSwitchedM = ChatFrameBatcher.class.getDeclaredMethod("adoptSwitchedSession", ChatState.class, String.class);
+        adoptSwitchedM.setAccessible(true);
+        ChatState switchedB = (ChatState) adoptSwitchedM.invoke(null, multiA, "B");
+        check(switchedB.pages().size() == 1 && switchedB.droppedFromBottom() == 0
+                && !switchedB.hasMoreNewer() && switchedB.nextCursor().isEmpty(),
+            "R2-A04: adoptSwitchedSession collapses pages to single slice and resets droppedFromBottom/nextCursor/hasMoreNewer");
+        NativeSessionPage freshB = new NativeSessionPage("B", "B", "/ws", 1,
+            List.of(para("b_u0", "u:bbbbbbbb", "user", "hi B"), para("b_a0", "a:bbbbbbbb", "assistant", "reply B")),
+            "0:0", false, 0L, "r_b", Map.of());
+        ChatState afterRefreshB = switchedB.withRefreshedInitialPage(freshB);
+        check(afterRefreshB.droppedFromBottom() == 0
+                && afterRefreshB.blocks().size() == 2
+                && "b_u0".equals(afterRefreshB.blocks().get(0).blockId())
+                && afterRefreshB.blocks().stream().noneMatch(b -> b.blockId().startsWith("a_p")),
+            "R2-A04: withRefreshedInitialPage after multi-page switch replaces A blocks cleanly with B");
+
+        // R2-A05: Same-frame A -> B -> C preserves initial switchedFrom="A"; "" -> A -> B keeps switchedFrom=""
+        RecordingScheduler sched = new RecordingScheduler();
+        Store<ChatState> storeABC = new Store<>(ChatState.initial(1L, "A", "A").withInitialPage(dummyPage("A", "A", "fromA")));
+        List<String> abcFrom = new ArrayList<>();
+        List<String> abcTo = new ArrayList<>();
+        ChatFrameBatcher[] bRef1 = new ChatFrameBatcher[1];
+        bRef1[0] = new ChatFrameBatcher(storeABC, sched, (gen, next, adopted, refresh, agents) -> {
+            abcFrom.add(bRef1[0].consumeSwitchedFromSid());
+            abcTo.add(adopted);
+        });
+        bRef1[0].reset(1L);
+        bRef1[0].enqueue(1L, new NativeStreamEvent.SessionSwitched("r1", "A", "B"));
+        bRef1[0].enqueue(1L, new NativeStreamEvent.SessionSwitched("r2", "B", "C"));
+        sched.runScheduledFrame();
+        check(abcFrom.size() == 1 && "A".equals(abcFrom.get(0)) && "C".equals(abcTo.get(0)),
+            "R2-A05: same-frame A->B->C reports switchedFrom='A', adopted='C'");
+
+        Store<ChatState> storeBlank = new Store<>(ChatState.initial(2L, "", "new").withInitialPage(
+            new NativeSessionPage("", "new", "", 1, List.of(), "0:0", false, 0L, "", Map.of())));
+        List<String> blankFrom = new ArrayList<>();
+        List<String> blankTo = new ArrayList<>();
+        ChatFrameBatcher[] bRef2 = new ChatFrameBatcher[1];
+        bRef2[0] = new ChatFrameBatcher(storeBlank, sched, (gen, next, adopted, refresh, agents) -> {
+            blankFrom.add(bRef2[0].consumeSwitchedFromSid());
+            blankTo.add(adopted);
+        });
+        bRef2[0].reset(2L);
+        bRef2[0].enqueue(2L, new NativeStreamEvent.RunLifecycle("run_start", "A", "r1", false));
+        bRef2[0].enqueue(2L, new NativeStreamEvent.SessionSwitched("r1", "A", "B"));
+        sched.runScheduledFrame();
+        check(blankFrom.size() == 1 && "".equals(blankFrom.get(0)) && "B".equals(blankTo.get(0)),
+            "R2-A05: same-frame ''->A->B keeps switchedFrom='', adopted='B'");
+
+        // R2-A05: hypothetical A -> B -> A clears both switchedFrom and adoptedSid
+        Store<ChatState> storeRound = new Store<>(ChatState.initial(3L, "A", "A").withInitialPage(dummyPage("A", "A", "fromA")));
+        List<String> roundFrom = new ArrayList<>();
+        List<String> roundTo = new ArrayList<>();
+        ChatFrameBatcher[] bRef3 = new ChatFrameBatcher[1];
+        bRef3[0] = new ChatFrameBatcher(storeRound, sched, (gen, next, adopted, refresh, agents) -> {
+            roundFrom.add(bRef3[0].consumeSwitchedFromSid());
+            roundTo.add(adopted);
+        });
+        bRef3[0].reset(3L);
+        bRef3[0].enqueue(3L, new NativeStreamEvent.SessionSwitched("r1", "A", "B"));
+        bRef3[0].enqueue(3L, new NativeStreamEvent.SessionSwitched("r2", "B", "A"));
+        sched.runScheduledFrame();
+        check(roundFrom.size() == 1 && "".equals(roundFrom.get(0)) && roundTo.get(0) == null,
+            "R2-A05: same-frame A->B->A clears switchedFrom and adoptedSid");
     }
 
     private static ParagraphBlock para(String blockId, String msgId, String role, String text) {

@@ -58,6 +58,7 @@ public final class SurfaceBridgeRouter {
     private final Runnable markReady;
     private final Consumer<String> updateCurrentPage;
     private final Supplier<String> savedLangPref;
+    private final SharedPreferences testPrefs;
     private final Map<Integer, PendingUpload> pendingUploads = new HashMap<>();
     private final SurfaceUploadBudget budget = new SurfaceUploadBudget();
     private NativeTheme theme;
@@ -74,6 +75,7 @@ public final class SurfaceBridgeRouter {
         this.host = host; this.isDestroyed = isDestroyed; this.postJson = postJson;
         this.markReady = markReady; this.updateCurrentPage = updateCurrentPage;
         this.savedLangPref = () -> SurfaceAssetLoader.surfacePrefs(act).getString("ccapp.lang", "");
+        this.testPrefs = null;
         syncLastSyncedPrefs();
         String saved = savedLangPref.get();
         lastSyncedLang = (saved != null && !saved.isEmpty()) ? saved : NativeHostBridge.lang();
@@ -83,11 +85,25 @@ public final class SurfaceBridgeRouter {
         this.act = null; this.theme = null; this.ui = null; this.io = null; this.gateway = null;
         this.host = host; this.isDestroyed = () -> false; this.postJson = m -> {};
         this.markReady = () -> {}; this.updateCurrentPage = p -> {};
-        this.savedLangPref = savedLangPref; this.lastSyncedLang = initialLang == null ? "" : initialLang;
+        this.savedLangPref = savedLangPref; this.testPrefs = null;
+        this.lastSyncedLang = initialLang == null ? "" : initialLang;
+    }
+
+    SurfaceBridgeRouter(NativeWebSurfacePane.Host host, SharedPreferences uiPrefs, Consumer<Map<String, Object>> postJson) {
+        this.act = null; this.theme = null; this.ui = null; this.io = null; this.gateway = null;
+        this.host = host; this.isDestroyed = () -> false; this.postJson = postJson == null ? m -> {} : postJson;
+        this.markReady = () -> {}; this.updateCurrentPage = p -> {};
+        this.testPrefs = uiPrefs;
+        this.savedLangPref = () -> uiPrefs == null ? "" : uiPrefs.getString("ccapp.lang", "");
+        String saved = savedLangPref.get();
+        this.lastSyncedLang = saved != null ? saved : "";
     }
 
     public static SurfaceBridgeRouter createForTest(String initialLang, Supplier<String> savedLangPref, NativeWebSurfacePane.Host host) {
         return new SurfaceBridgeRouter(initialLang, savedLangPref, host);
+    }
+    public static SurfaceBridgeRouter createForTest(NativeWebSurfacePane.Host host, SharedPreferences uiPrefs, Consumer<Map<String, Object>> postJson) {
+        return new SurfaceBridgeRouter(host, uiPrefs, postJson);
     }
     public void dispatchForTest(String raw) { dispatch(raw); }
 
@@ -107,10 +123,7 @@ public final class SurfaceBridgeRouter {
     }
 
     /** 销毁或更换 WebMessagePort 时清空在途上传缓冲与配额（B5-03）。 */
-    void clear() {
-        pendingUploads.clear();
-        budget.clearAll();
-    }
+    void clear() { pendingUploads.clear(); budget.clearAll(); }
 
     void dispatch(String raw) {
         if (isDestroyed.getAsBoolean() || raw == null || raw.isEmpty()) return;
@@ -124,13 +137,10 @@ public final class SurfaceBridgeRouter {
             case "api_start" -> handleApiStart(msg);
             case "api_chunk" -> handleApiChunk(msg);
             case "api_end" -> handleApiEnd(msg);
-            case "api_abort" -> {
-                int abortId = MiniJson.numInt(msg, "id", 0);
-                pendingUploads.remove(abortId);
-                budget.abort(abortId);
-            }
-            case "pref_set" -> handlePrefChange(MiniJson.str(msg, "k", ""), MiniJson.str(msg, "v", ""), false);
-            case "pref_del" -> handlePrefChange(MiniJson.str(msg, "k", ""), null, true);
+            case "api_abort" -> { int abortId = MiniJson.numInt(msg, "id", 0); pendingUploads.remove(abortId); budget.abort(abortId); }
+            case "pref_set" -> handlePrefChange(
+                MiniJson.str(msg, "k", ""), MiniJson.str(msg, "v", ""), false, MiniJson.numInt(msg, "ackId", 0));
+            case "pref_del" -> handlePrefChange(MiniJson.str(msg, "k", ""), null, true, 0);
             case "theme_sync" -> handleThemeSync(msg);
             case "ui_changed" -> { String uk = MiniJson.str(msg, "key", ""); Object uv = msg.get("val"); host.onUiPrefChanged(uk, uv); NativeWebSurfacePane.notifyUiPrefChanged(host, uk, uv); }
             case "title" -> {
@@ -140,16 +150,11 @@ public final class SurfaceBridgeRouter {
             }
             case "page_changed" -> {
                 String pg = MiniJson.str(msg, "page", "");
-                if (!pg.isEmpty()) {
-                    updateCurrentPage.accept(pg);
-                    host.onPageChanged(pg);
-                }
+                if (!pg.isEmpty()) { updateCurrentPage.accept(pg); host.onPageChanged(pg); }
             }
             case "action" -> handleAction(msg);
             case "viewer_dirty" -> host.onViewerDirtyChanged(MiniJson.bool(msg, "dirty", false), MiniJson.str(msg, "path", ""));
-            case "back_res" -> {
-                if (!MiniJson.bool(msg, "handled", false)) host.onCloseRequested();
-            }
+            case "back_res" -> { if (!MiniJson.bool(msg, "handled", false)) host.onCloseRequested(); }
             default -> { /* ignore unknown message */ }
         }
     }
@@ -262,14 +267,18 @@ public final class SurfaceBridgeRouter {
         return (savedPref != null && !savedPref.isEmpty()) || (incomingPref != null && !incomingPref.isEmpty());
     }
 
-    private void handlePrefChange(String key, String value, boolean remove) {
-        if (!SurfaceRoutePolicy.isAllowedSurfacePref(key, remove ? null : value)) return;
+    private void handlePrefChange(String key, String value, boolean remove, int ackId) {
         if (SurfaceRoutePolicy.isSurfaceDraftKey(key)) {
-            SurfaceAssetLoader.saveSurfaceDraft(act, key, remove ? null : value);
-            NativeWebSurfacePane.notifyPrefChanged(host, key, remove ? null : value);
+            String next = (remove || !SurfaceRoutePolicy.isAllowedSurfacePref(key, value)) ? null : value;
+            if (testPrefs != null) SurfaceAssetLoader.saveSurfaceDraftToPrefs(testPrefs, key, next);
+            else SurfaceAssetLoader.saveSurfaceDraft(act, key, next);
+            NativeWebSurfacePane.notifyPrefChanged(host, key, next);
+            if (ackId > 0) postJson.accept(Map.of("t", "pref_ack", "id", ackId, "k", key));
             return;
         }
-        SharedPreferences.Editor ed = SurfaceAssetLoader.surfacePrefs(act).edit();
+        if (!SurfaceRoutePolicy.isAllowedSurfacePref(key, remove ? null : value)) return;
+        SharedPreferences sp = testPrefs != null ? testPrefs : SurfaceAssetLoader.surfacePrefs(act);
+        SharedPreferences.Editor ed = sp.edit();
         if (remove || value == null) ed.remove(key);
         else ed.putString(key, value);
         if ("ccapp.lang".equals(key)) ed.commit();
@@ -317,6 +326,7 @@ public final class SurfaceBridgeRouter {
             } catch (RuntimeException ignored) { /* ignore malformed json */ }
         }
         NativeWebSurfacePane.notifyPrefChanged(host, key, remove ? null : value);
+        if (ackId > 0) postJson.accept(Map.of("t", "pref_ack", "id", ackId, "k", key));
     }
 
     private void handleThemeSync(Map<String, Object> msg) {
@@ -384,12 +394,9 @@ public final class SurfaceBridgeRouter {
             case "close" -> host.onCloseRequested();
             case "open_page" -> host.onOpenPage(MiniJson.str(msg, "page", ""), MiniJson.str(msg, "sub", ""));
             case "open_settings" -> host.onOpenSettings(MiniJson.str(msg, "cat", ""), false, false);
-            case "open_session" -> host.onOpenSession(
-                MiniJson.str(msg, "sid", ""), MiniJson.str(msg, "q", ""),
-                MiniJson.str(msg, "uuid", ""), MiniJson.numInt(msg, "para", 0));
+            case "open_session" -> host.onOpenSession(MiniJson.str(msg, "sid", ""), MiniJson.str(msg, "q", ""), MiniJson.str(msg, "uuid", ""), MiniJson.numInt(msg, "para", 0));
             case "new_chat" -> host.onNewChat("", "", "");
-            case "new_chat_in_project" -> host.onNewChat(
-                MiniJson.str(msg, "projectId", ""), MiniJson.str(msg, "path", ""), MiniJson.str(msg, "name", ""));
+            case "new_chat_in_project" -> host.onNewChat(MiniJson.str(msg, "projectId", ""), MiniJson.str(msg, "path", ""), MiniJson.str(msg, "name", ""));
             case "open_files" -> host.onOpenFiles(MiniJson.str(msg, "path", ""));
             case "open_path" -> host.onOpenPath(MiniJson.str(msg, "path", ""), MiniJson.numInt(msg, "line", 0));
             case "open_term" -> host.onOpenTerm(MiniJson.str(msg, "cwd", ""), MiniJson.str(msg, "login", ""));

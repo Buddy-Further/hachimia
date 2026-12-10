@@ -38,6 +38,7 @@ public final class ChatLivenessTrackerTest {
         testToFooterPhaseMapping();
         testTrackerLifecycleEvents();
         testRtA06RunEndAndAcpSwitch();
+        testR2A01AndR2A08LivenessFixes();
 
         System.out.println("PASS ChatLivenessTrackerTest (" + passed + " assertions)");
     }
@@ -234,5 +235,102 @@ public final class ChatLivenessTrackerTest {
         };
         compatListener.onSessionSwitched("A", "B");
         check("B".equals(adopted[0]), "RT-A06: GlobalListener.onSessionSwitched default delegates to onSessionAdopted");
+    }
+
+    private static void testR2A01AndR2A08LivenessFixes() {
+        // R2-A01 (1): Blank chat sends M1(started=true, r1), then M2 before S1 arrives -> beginPendingNewSend is no-op when trackedRunId != ""
+        ChatLivenessTracker t1 = new ChatLivenessTracker();
+        t1.beginPendingNewSend();
+        t1.setTrackedRunId("r1", true);
+        t1.beginPendingNewSend(); // must NOT re-arm awaitingNewRunId when trackedRunId="r1"
+        check(!t1.awaitingNewRunId(), "R2-A01: beginPendingNewSend ignored while trackedRunId='r1'");
+        t1.onAcceptedEvent(new NativeStreamEvent.RunLifecycle("run_end", "", "r1", false));
+        check(!t1.awaitingNewRunId() && t1.trackedRunId().isEmpty()
+                && !t1.matchesSessionSwitch("", new NativeStreamEvent.SessionSwitched("r_other", "", "S_OTHER"))
+                && !t1.bufferIfAwaitingRun("", new NativeStreamEvent.PatchBlocks("S_OTHER", "r_other", "live:r_other:a", 1, 0, 0, List.of())),
+            "R2-A01: no leaked awaitingNewRunId after r1 ends");
+
+        // R2-A01 (2): Blank chat queued q1 (started=false) clears awaitingNewRunId, resets IDLE, tracks via followRunId(), promotes on run_start
+        ChatLivenessTracker t2 = new ChatLivenessTracker();
+        t2.beginPendingNewSend();
+        check(t2.awaitingNewRunId() && t2.phase() == ChatLivenessTracker.TurnPhase.WAITING_DOTS,
+            "R2-A01: beginPendingNewSend arms awaitingNewRunId & WAITING_DOTS");
+        t2.clearAwaitingNewRunId();
+        t2.setQueuedBlankRunId("q1");
+        check(!t2.awaitingNewRunId() && t2.trackedRunId().isEmpty() && "q1".equals(t2.followRunId()),
+            "R2-A01: queued blank q1 uses queuedBlankRunId & followRunId without polluting trackedRunId");
+        check(t2.phase() == ChatLivenessTracker.TurnPhase.IDLE && !t2.isLive()
+                && t2.footerPhase(stateWith(false, false, List.of())) == ChatLiveFooterHelper.Phase.IDLE,
+            "R2-A01: queued blank q1 resets IDLE (no stuck WAITING_DOTS)");
+        check(t2.matchesCurrentView("", "", "q1"), "R2-A01: matchesCurrentView recognizes queuedBlankRunId q1");
+        check(t2.matchesSessionSwitch("", new NativeStreamEvent.SessionSwitched("q1", "", "S_Q1")),
+            "R2-A01: matchesSessionSwitch recognizes queuedBlankRunId q1");
+        t2.onAcceptedEvent(new NativeStreamEvent.RunLifecycle("run_start", "S_Q1", "q1", false));
+        check("q1".equals(t2.trackedRunId()) && "q1".equals(t2.followRunId()) && t2.isLive(),
+            "R2-A01: run_start promotes queuedBlankRunId q1 -> trackedRunId");
+
+        // R2-A01 (3): reconcileWithSnapshot promotes queued run in runs(), clears removed queue entry & stale trackedRunId
+        ChatLivenessTracker t3 = new ChatLivenessTracker();
+        t3.setQueuedBlankRunId("q_snap");
+        LiveStatusModels.LiveSnapshot snapWithRun = new LiveStatusModels.LiveSnapshot(
+            List.of(new LiveStatusModels.ActiveRunInfo("q_snap", "c", "", "hi", "", "", 1000L, false, false, "default", List.of(), List.of())),
+            List.of(), List.of(), Map.of(), 3, "claude", "", "", "default");
+        t3.reconcileWithSnapshot(snapWithRun, "");
+        check("q_snap".equals(t3.trackedRunId()) && t3.isLive(),
+            "R2-A01: reconcileWithSnapshot promotes queuedBlankRunId when present in snap.runs()");
+
+        LiveStatusModels.LiveSnapshot emptySnap = LiveStatusModels.LiveSnapshot.EMPTY;
+        t3.reconcileWithSnapshot(emptySnap, "");
+        check(t3.trackedRunId().isEmpty() && t3.followRunId().isEmpty() && !t3.isLive(),
+            "R2-A01: reconcileWithSnapshot clears stale trackedRunId & phase when absent from runs/queue");
+
+        ChatLivenessTracker t4 = new ChatLivenessTracker();
+        t4.setQueuedBlankRunId("q_removed");
+        t4.reconcileWithSnapshot(emptySnap, "");
+        check(t4.followRunId().isEmpty(), "R2-A01: reconcileWithSnapshot clears cancelled queuedBlankRunId");
+
+        // R2-A08: Late run_end for different runId r1 while r2 is active must NOT clear phase or liveTurnStartedAtMs
+        ChatLivenessTracker t5 = new ChatLivenessTracker();
+        t5.setTrackedRunId("r2", true);
+        t5.onAcceptedEvent(new NativeStreamEvent.PatchBlocks("S1", "r2", "live:r2:a", 1, 0, 0,
+            List.of(new ParagraphBlock("live:r2:a:0", "live:r2:a", "assistant", "body", 0, 0, "", false, "streaming", List.of()))));
+        ChatLivenessTracker.TurnPhase beforePhase = t5.phase();
+        long beforeStart = t5.liveTurnStartedAtMs();
+        check(beforePhase == ChatLivenessTracker.TurnPhase.STREAMING_TAIL && beforeStart > 0L,
+            "R2-A08: r2 enters STREAMING_TAIL with non-zero start timestamp");
+        t5.onAcceptedEvent(new NativeStreamEvent.RunLifecycle("run_end", "S1", "r1", false));
+        check("r2".equals(t5.trackedRunId()) && t5.phase() == beforePhase && t5.liveTurnStartedAtMs() == beforeStart,
+            "R2-A08: late run_end(r1) preserves r2 trackedRunId, phase, and liveTurnStartedAtMs");
+
+        // R2-A01 regression (Challenger Gate 2):
+        // 1) Blank chat sends M1(queued q1) -> M2(queued q2) -> q1 starts first; q2 must NOT overwrite/drop q1!
+        ChatLivenessTracker tDoubleQ = new ChatLivenessTracker();
+        tDoubleQ.beginPendingNewSend();
+        tDoubleQ.clearAwaitingNewRunId();
+        tDoubleQ.setQueuedBlankRunId("q1");
+        tDoubleQ.beginPendingNewSend();
+        tDoubleQ.clearAwaitingNewRunId();
+        tDoubleQ.setQueuedBlankRunId("q2");
+        check(tDoubleQ.matchesSessionSwitch("", new NativeStreamEvent.SessionSwitched("q1", "", "S_Q1")),
+            "R2-A01: blank double-queue preserves q1 in matchesSessionSwitch after q2 queued");
+        check(tDoubleQ.matchesCurrentView("", "S_Q1", "q1"),
+            "R2-A01: blank double-queue preserves q1 in matchesCurrentView after q2 queued");
+        LiveStatusModels.LiveSnapshot snapQ1RunQ2Queue = new LiveStatusModels.LiveSnapshot(
+            List.of(new LiveStatusModels.ActiveRunInfo("q1", "c1", "S_Q1", "m1", "", "", 1000L, false, false, "default", List.of(), List.of())),
+            List.of(new LiveStatusModels.QueueEntry("q2", "c2", "m2", "", "q1", 2000L, false, false, false, false)),
+            List.of(), Map.of(), 1, "claude", "", "", "default");
+        tDoubleQ.reconcileWithSnapshot(snapQ1RunQ2Queue, "");
+        check("q1".equals(tDoubleQ.trackedRunId()) && tDoubleQ.isLive(),
+            "R2-A01: reconcileWithSnapshot promotes running q1 even while q2 remains queued");
+
+        // 2) Blank chat sends M1 (early SSE buffered) -> M2 sent before M1 HTTP returns -> beginPendingNewSend must NOT wipe M1's buffered events
+        ChatLivenessTracker tBuf2 = new ChatLivenessTracker();
+        tBuf2.beginPendingNewSend();
+        check(tBuf2.bufferIfAwaitingRun("", new NativeStreamEvent.RunLifecycle("run_start", "S1", "r1", false)),
+            "R2-A01: early run_start buffered for M1");
+        tBuf2.beginPendingNewSend();
+        List<NativeStreamEvent> replayedAfterM2 = tBuf2.setTrackedRunId("r1", true);
+        check(replayedAfterM2.size() == 1,
+            "R2-A01: second blank send while awaitingNewRunId must NOT wipe M1 buffered events");
     }
 }

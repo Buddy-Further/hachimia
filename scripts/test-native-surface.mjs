@@ -532,6 +532,39 @@ ok(hostCssSrc.includes("html.surface-mode-viewer #viewer"),
   const jaRun = runLangBoot(["ja-JP"]);
   ok(jaRun.I18N.pref === "auto" && jaRun.I18N.lang === "ja",
     "#33 rebuilt surface with auto preference follows OS switch en -> ja");
+
+  // R2B-05: I18N.setLang waits for pref_ack before calling location.reload()
+  const ackSent = [];
+  const ackListeners = new Map();
+  let ackPortOnMsg = null;
+  let ackReloads = 0;
+  const ackBox = {
+    console, URL, URLSearchParams, Headers, Response, EventTarget, DOMException, Uint8Array, ArrayBuffer, Map, Set, Promise,
+    setTimeout, clearTimeout,
+    btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+    atob: (s) => Buffer.from(s, "base64").toString("binary"),
+    I18N_LANGS: [{ code: "zh", name: "中文", match: ["zh"] }, { code: "en", name: "English", match: ["en"] }, { code: "fr", name: "Français", match: ["fr"] }],
+    navigator: { languages: ["zh-CN"], language: "zh-CN" },
+    location: { href: "https://l.surface.hachimia.invalid/surface.html", origin: "https://l.surface.hachimia.invalid", search: "", pathname: "/surface.html", hash: "", reload() { ackReloads++; } },
+    history: { replaceState() {} },
+    document: { readyState: "complete", documentElement: { style: { setProperty() {} }, lang: "", dir: "ltr" }, getElementById: () => null, querySelectorAll: () => [], write() {}, addEventListener() {} },
+    __CC_SURFACE_BOOT: { mode: "settings", sysDark: false, wallColor: "", insets: { left: 0, top: 0, right: 0, bottom: 0 }, prefs: { "ccapp.lang": "fr" } },
+    fetch: async () => new Response("{}", { status: 200 }),
+    addEventListener(t, fn) { if (!ackListeners.has(t)) ackListeners.set(t, []); ackListeners.get(t).push(fn); },
+  };
+  ackBox.window = ackBox;
+  vm.runInNewContext(shimSrc, ackBox, { filename: "surface-shim-ack.js" });
+  vm.runInNewContext(i18nSrc, ackBox, { filename: "i18n-ack.js" });
+  const ackPort = { start() {}, postMessage(r) { ackSent.push(JSON.parse(r)); }, set onmessage(f) { ackPortOnMsg = f; }, get onmessage() { return ackPortOnMsg; } };
+  for (const fn of ackListeners.get("message") || []) fn({ data: "hachimia-surface", ports: [ackPort] });
+  ackSent.length = 0;
+  ackBox.I18N.setLang("auto");
+  ok(ackReloads === 0, "R2B-05 I18N.setLang defers location.reload until pref_ack");
+  const ackReq = ackSent.find((m) => m.t === "pref_set" && m.k === "ccapp.lang" && m.v === "auto");
+  ok(ackReq && ackReq.ackId > 0, "R2B-05 ccapp.lang pref_set carries ackId");
+  ackPortOnMsg({ data: JSON.stringify({ t: "pref_ack", id: ackReq.ackId, k: "ccapp.lang" }) });
+  await new Promise((r) => setTimeout(r, 10));
+  ok(ackReloads === 1, "R2B-05 I18N.setLang triggers location.reload after pref_ack");
 }
 
 // #34: Two parallel Theme.js + surface-shim.js panes sync font size data-fs="xl" without echo

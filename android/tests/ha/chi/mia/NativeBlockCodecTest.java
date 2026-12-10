@@ -873,6 +873,52 @@ public final class NativeBlockCodecTest {
             && restoredP35.hasMoreNewer() && "3600:0".equals(restoredP35.nextCursor())
             && sumSlices(restoredP35) == restoredP35.blocks().size(),
             "RT-A05 7E: contiguous appendNewerPage from updated nextCursor restores P35 without gap");
+
+        // R2-A03: Compound cursor "4096:120" bottom-trimmed -> ?after= returns "4096:0" -> contiguous by byte offset!
+        ChatState compSt = ChatState.initial(1L, "S1", "t").withInitialPage(
+            new NativeSessionPage("S1", "t", "/ws", 1,
+                List.of(rtPara("b_t0", "a:t0", "t0"), rtPara("b_t1", "a:t1", "t1")),
+                "4096:120", true, 0L, "", Map.of()));
+        for (int p = 31; p >= 0; p--) {
+            compSt = compSt.withOlderPage(rtPage((p * 100) + ":0", p > 0, List.of(rtPara("bp" + p, "a:p" + p, "p" + p)), Map.of(), "", false));
+        }
+        check(compSt.droppedFromBottom() > 0 && "4096:120".equals(compSt.nextCursor()),
+            "R2-A03: compound cursor 4096:120 retained as nextCursor after 32-page bottom trim");
+        ChatState compRestored = compSt.withNewerPage(
+            new NativeSessionPage("S1", "t", "/ws", 1,
+                List.of(rtPara("b_t0", "a:t0", "t0"), rtPara("b_t1", "a:t1", "t1")),
+                "4096:0", true, 0L, "r_live", Map.of(), "", 0L, -1, 0L, 0, "", false, false, List.of()));
+        check(compRestored.droppedFromBottom() == 0 && !compRestored.hasMoreNewer() && compRestored.liveStreaming(),
+            "R2-A03: matching byte offset 4096:0 clears droppedFromBottom and restores liveStreaming");
+
+        // R2-A09: BlockReducer.pruneToolResults clears top-dropped tool IDs & refreshTailPage gap branch sets liveStreaming=false
+        List<UiBlock> allMergedTop = new ArrayList<>();
+        Map<String, ha.chi.mia.ui.model.ToolResultPatch> trTop = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < 3; i++) {
+            allMergedTop.add(new ToolGroupBlock("tg_top_" + i, "a:top" + i, "assistant", "Bash", "echo", "done", false,
+                List.of(new ToolEntry("t_top_" + i, "tool", "Bash", "echo", "", "", "done"))));
+            trTop.put("t_top_" + i, new ha.chi.mia.ui.model.ToolResultPatch("t_top_" + i, true, false, "out"));
+        }
+        List<UiBlock> keptBottom = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            ToolGroupBlock tg = new ToolGroupBlock("tg_keep_" + i, "a:keep" + i, "assistant", "Bash", "echo", "done", false,
+                List.of(new ToolEntry("t_keep_" + i, "tool", "Bash", "echo", "", "", "done")));
+            allMergedTop.add(tg);
+            keptBottom.add(tg);
+            trTop.put("t_keep_" + i, new ha.chi.mia.ui.model.ToolResultPatch("t_keep_" + i, true, false, "out"));
+        }
+        Map<String, ha.chi.mia.ui.model.ToolResultPatch> prunedTop = BlockReducer.pruneToolResults(allMergedTop, keptBottom, trTop, 512);
+        check(!prunedTop.containsKey("t_top_0") && !prunedTop.containsKey("t_top_1") && !prunedTop.containsKey("t_top_2")
+                && prunedTop.containsKey("t_keep_0"),
+            "R2-A09: pruneToolResults removes top-dropped tool IDs while keeping in-window IDs");
+
+        ChatState twoPage = ChatState.initial(1L, "S1", "t")
+            .withInitialPage(rtPage("100:0", true, List.of(rtPara("b2", "a:2", "2")), Map.of(), "", false))
+            .withOlderPage(rtPage("0:0", false, List.of(rtPara("b1", "a:1", "1")), Map.of(), "", false));
+        ChatState afterGap = twoPage.withRefreshedInitialPage(
+            rtPage("900:0", true, List.of(rtPara("b99", "a:99", "99")), Map.of(), "r_live", false));
+        check(afterGap.droppedFromBottom() >= 1 && !afterGap.liveStreaming(),
+            "R2-A09: refreshTailPage gap branch sets liveStreaming=false when droppedFromBottom>=1");
     }
 
     private static void verifyRtB09SessionsChangedCwdCodec() {

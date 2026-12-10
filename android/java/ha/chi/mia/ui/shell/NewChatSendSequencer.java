@@ -27,6 +27,7 @@ public final class NewChatSendSequencer {
         long currentViewGen();
         String currentSessionId();
         String trackedRunId();
+        default String followRunId() { return trackedRunId(); }
         void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone);
         void onRejectedBeforeSend(boolean switchedAway, boolean timedOut);
     }
@@ -101,7 +102,7 @@ public final class NewChatSendSequencer {
             return;
         }
         String liveSid = safe(cb.currentSessionId());
-        String liveFollow = liveSid.isEmpty() ? safe(cb.trackedRunId()) : "";
+        String liveFollow = liveSid.isEmpty() ? safe(cb.followRunId()) : "";
         dispatch(sendGen, cb, liveSid, liveFollow, current);
     }
 
@@ -118,7 +119,7 @@ public final class NewChatSendSequencer {
             return;
         }
         String liveSid = safe(cb.currentSessionId());
-        String liveFollow = liveSid.isEmpty() ? safe(cb.trackedRunId()) : "";
+        String liveFollow = liveSid.isEmpty() ? safe(cb.followRunId()) : "";
         if (liveSid.isEmpty() && liveFollow.isEmpty()) {
             decrementPending(sendGen);
             cb.onRejectedBeforeSend(false, timedOut);

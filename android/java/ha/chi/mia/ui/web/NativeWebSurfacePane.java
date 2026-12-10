@@ -148,20 +148,11 @@ public final class NativeWebSurfacePane extends FrameLayout {
     public void updateLiveState(LiveStatusModels.LiveSnapshot snap) {
         if (destroyed) return;
         this.liveSnapshot = snap == null ? LiveStatusModels.LiveSnapshot.EMPTY : snap;
-        if (port == null) return;
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("t", "live_state");
-        m.put("state", LiveStatusQueries.toSurfaceLiveState(this.liveSnapshot));
-        postJson(m);
+        if (port != null) postJson(Map.of("t", "live_state", "state", LiveStatusQueries.toSurfaceLiveState(this.liveSnapshot)));
     }
 
-    public void notifyQuotaUpdated() {
-        if (!destroyed && port != null) postJson(Map.of("t", "quota_updated"));
-    }
-
-    public void notifyRefresh() {
-        if (!destroyed && port != null) postJson(Map.of("t", "refresh"));
-    }
+    public void notifyQuotaUpdated() { if (!destroyed && port != null) postJson(Map.of("t", "quota_updated")); }
+    public void notifyRefresh() { if (!destroyed && port != null) postJson(Map.of("t", "refresh")); }
 
     public static boolean dispatchThemeOrDefer(boolean hasPort, Runnable markPending, Runnable sendTheme) {
         if (hasPort) { sendTheme.run(); return true; }
@@ -187,13 +178,17 @@ public final class NativeWebSurfacePane extends FrameLayout {
     public void setSystemInsets(int l, int t, int r, int b) {
         if (l == insetL && t == insetT && r == insetR && b == insetB) return;
         insetL = l; insetT = t; insetR = r; insetB = b;
+        postInsets();
+    }
+
+    private void postInsets() {
         float d = theme != null && theme.density > 0f ? theme.density : 1f;
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("t", "insets");
-        m.put("left", Math.round(l / d));
-        m.put("top", Math.round(t / d));
-        m.put("right", Math.round(r / d));
-        m.put("bottom", Math.round(b / d));
+        m.put("left", Math.round(insetL / d));
+        m.put("top", Math.round(insetT / d));
+        m.put("right", Math.round(insetR / d));
+        m.put("bottom", Math.round(insetB / d));
         postJson(m);
     }
 
@@ -239,34 +234,19 @@ public final class NativeWebSurfacePane extends FrameLayout {
         }
     }
 
-    public static String readStoredProfileJson(android.content.Context ctx) {
-        return SurfaceAssetLoader.surfacePrefs(ctx).getString("cc.profile", "{}");
-    }
-
-    public static String readStoredUiJson(android.content.Context ctx) {
-        return SurfaceAssetLoader.surfacePrefs(ctx).getString("cc.ui", "{}");
-    }
-
-    public static void writeStoredUiJson(android.content.Context ctx, String json) {
-        SurfaceAssetLoader.surfacePrefs(ctx).edit().putString("cc.ui", json == null ? "{}" : json).apply();
-    }
-
+    public static String readStoredProfileJson(android.content.Context ctx) { return SurfaceAssetLoader.surfacePrefs(ctx).getString("cc.profile", "{}"); }
+    public static String readStoredUiJson(android.content.Context ctx) { return SurfaceAssetLoader.surfacePrefs(ctx).getString("cc.ui", "{}"); }
+    public static void writeStoredUiJson(android.content.Context ctx, String json) { SurfaceAssetLoader.surfacePrefs(ctx).edit().putString("cc.ui", json == null ? "{}" : json).apply(); }
     public static String readSurfacePref(android.content.Context ctx, String key) {
-        if (ctx == null || key == null || key.isEmpty()) return "";
-        return SurfaceAssetLoader.surfacePrefs(ctx).getString(key, "");
+        return (ctx == null || key == null || key.isEmpty()) ? "" : SurfaceAssetLoader.surfacePrefs(ctx).getString(key, "");
     }
-
     public static void writeSurfacePref(android.content.Context ctx, String key, String value) {
         if (ctx == null || key == null || key.isEmpty()) return;
         android.content.SharedPreferences.Editor ed = SurfaceAssetLoader.surfacePrefs(ctx).edit();
-        if (value == null) ed.remove(key);
-        else ed.putString(key, value);
+        if (value == null) ed.remove(key); else ed.putString(key, value);
         ed.apply();
     }
-
-    public static void setPrefChangeListener(BiConsumer<String, String> listener) {
-        prefChangeListener = listener;
-    }
+    public static void setPrefChangeListener(BiConsumer<String, String> listener) { prefChangeListener = listener; }
 
     static void notifyPrefChanged(Host host, String key, String value) {
         if (key == null || key.isEmpty()) return;
@@ -332,6 +312,9 @@ public final class NativeWebSurfacePane extends FrameLayout {
     }
 
     private final class SurfaceClient extends WebViewClient {
+        @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            if (view == web && !destroyed) { ready = false; closePort(); }
+        }
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri u = request != null ? request.getUrl() : null;
             if (u != null && ("https".equalsIgnoreCase(u.getScheme()) || "http".equalsIgnoreCase(u.getScheme()))
@@ -404,14 +387,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
                 }
             });
             view.postWebMessage(new WebMessage("hachimia-surface", new WebMessagePort[] { ch[1] }), Uri.parse(origin));
-            float d = theme != null && theme.density > 0f ? theme.density : 1f;
-            Map<String, Object> ins = new LinkedHashMap<>();
-            ins.put("t", "insets");
-            ins.put("left", Math.round(insetL / d));
-            ins.put("top", Math.round(insetT / d));
-            ins.put("right", Math.round(insetR / d));
-            ins.put("bottom", Math.round(insetB / d));
-            postJson(ins);
+            postInsets();
             updateLiveState(liveSnapshot);
             if (pendingTheme) { pendingTheme = false; postJson(SurfaceAssetLoader.buildThemeMessage(act)); }
             if (pendingNavigate) {

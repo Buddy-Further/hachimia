@@ -510,3 +510,77 @@ test("RT-A04：03-perm-status.js 对 answersUnsupported 的 ACP 提问卡仅渲�
   assert.ok(claudePreview.includes("perm-other"), "非 ACP 提问仍保留自由输入框");
   assert.ok(claudeActions.includes("pa-answer") && claudeActions.includes("提交回答"), "非 ACP 提问仍保留提交回答按钮");
 });
+
+test("R2-A11：03-perm-status.js permDone 对 answersUnsupported 的提问卡显示「✓ 已允许」而非「✓ 已回答」", () => {
+  const src = fs.readFileSync(new URL("../web/app/03-perm-status.js", import.meta.url), "utf8");
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+  const makeCard = () => {
+    const resEl = { textContent: "" };
+    const headEl = {
+      classList: { toggle() {} },
+      _html: "",
+      set innerHTML(v) { this._html = String(v); },
+      get innerHTML() { return this._html; },
+      querySelector: () => resEl,
+    };
+    const card = {
+      isConnected: true,
+      parentNode: null,
+      style: {},
+      dataset: {},
+      classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+      addEventListener() {},
+      appendChild() {},
+      querySelector: (sel) => (sel === ".perm-head" ? headEl : makeCard().card),
+      querySelectorAll: () => [],
+      remove() {},
+    };
+    return { card, headEl };
+  };
+  const permsMap = new Map();
+  const ctx = {
+    $: () => makeCard().card,
+    permEl: makeCard().card,
+    t: (k, v) => String(k).replace(/\{(\w+)\}/g, (_, n) => (v && v[n] != null ? String(v[n]) : "")),
+    esc,
+    renderMd: (s) => esc(s),
+    uiI: () => "",
+    srv: { runs: [] },
+    state: { permissionMode: "default", settings: { permNotice: false } },
+    isBusy: () => false,
+    setStatus() {},
+    PERMS: permsMap,
+    PERM_ANSWERED: new Set(),
+    TOOL_CARDS: new Map(),
+    runViews: new Map(),
+    document: { createElement: () => makeCard().card, addEventListener() {}, getElementById: () => makeCard().card },
+    window: { addEventListener() {} },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    setInterval: () => 0,
+    clearInterval() {},
+    setTimeout: () => 0,
+    clearTimeout() {},
+    queueMicrotask,
+    console,
+  };
+  vm.createContext(ctx);
+  const mod = vm.runInContext(`(function(){ ${src}\n return { permDone, PERMS }; })()`, ctx);
+
+  const c1 = makeCard();
+  mod.PERMS.set("p-unsup", { el: c1.card, done: false, p: { id: "p-unsup", tool: "AskUserQuestion", answersUnsupported: true, input: {} } });
+  mod.permDone("p-unsup", "allow");
+  assert.ok(c1.headEl.innerHTML.includes("✓ 已允许") && !c1.headEl.innerHTML.includes("✓ 已回答"),
+    `answersUnsupported allow 应显示 ✓ 已允许，实际: ${c1.headEl.innerHTML}`);
+
+  const c2 = makeCard();
+  mod.PERMS.set("p-unsup-always", { el: c2.card, done: false, p: { id: "p-unsup-always", tool: "ask_question", answersUnsupported: true, input: {} } });
+  mod.permDone("p-unsup-always", "allow", { always: true });
+  assert.ok(c2.headEl.innerHTML.includes("✓ 已允许（始终）") && !c2.headEl.innerHTML.includes("✓ 已回答"),
+    `answersUnsupported allow+always 应显示 ✓ 已允许（始终），实际: ${c2.headEl.innerHTML}`);
+
+  const c3 = makeCard();
+  mod.PERMS.set("p-ask-normal", { el: c3.card, done: false, p: { id: "p-ask-normal", tool: "AskUserQuestion", answersUnsupported: false, input: {} } });
+  mod.permDone("p-ask-normal", "allow");
+  assert.ok(c3.headEl.innerHTML.includes("✓ 已回答"),
+    `普通 AskUserQuestion 仍应显示 ✓ 已回答，实际: ${c3.headEl.innerHTML}`);
+});

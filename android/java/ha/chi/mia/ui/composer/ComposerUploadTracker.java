@@ -2,6 +2,7 @@ package ha.chi.mia.ui.composer;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -19,18 +20,8 @@ public final class ComposerUploadTracker {
     private long draftEpoch = 1L;
     private long awaySeq = 0L;
     private String currentSessionId = "";
-    private final Map<Long, String> adoptedEpochToSid = new LinkedHashMap<>(16, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Long, String> eldest) {
-            return size() > MAX_ALIASES;
-        }
-    };
-    private final Map<Long, String> awayTokenToSid = new LinkedHashMap<>(16, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Long, String> eldest) {
-            return size() > MAX_ALIASES;
-        }
-    };
+    private final Map<Long, String> adoptedEpochToSid = new LinkedHashMap<>(16, 0.75f, true);
+    private final Map<Long, String> awayTokenToSid = new LinkedHashMap<>(16, 0.75f, true);
     private final Map<String, Integer> uploadingByToken = new HashMap<>();
 
     public String currentSessionId() { return currentSessionId; }
@@ -38,7 +29,10 @@ public final class ComposerUploadTracker {
     public long draftEpoch() { return draftEpoch; }
 
     public String captureOwnerToken() {
-        if (!currentSessionId.isEmpty()) adoptedEpochToSid.putIfAbsent(draftEpoch, currentSessionId);
+        if (!currentSessionId.isEmpty()) {
+            adoptedEpochToSid.putIfAbsent(draftEpoch, currentSessionId);
+            evictIdleAliases(adoptedEpochToSid, PREFIX_EP);
+        }
         return PREFIX_EP + draftEpoch;
     }
 
@@ -46,10 +40,12 @@ public final class ComposerUploadTracker {
         if (sessionId != null && !sessionId.isEmpty()) {
             if (sessionId.equals(currentSessionId)) {
                 adoptedEpochToSid.putIfAbsent(draftEpoch, currentSessionId);
+                evictIdleAliases(adoptedEpochToSid, PREFIX_EP);
                 return PREFIX_EP + draftEpoch;
             }
             long id = ++awaySeq;
             awayTokenToSid.put(id, sessionId);
+            evictIdleAliases(awayTokenToSid, PREFIX_AW);
             return PREFIX_AW + id;
         }
         return currentSessionId.isEmpty() ? PREFIX_EP + draftEpoch : "";
@@ -60,13 +56,17 @@ public final class ComposerUploadTracker {
         if (next.equals(currentSessionId)) return false;
         draftEpoch++;
         currentSessionId = next;
-        if (!next.isEmpty()) adoptedEpochToSid.put(draftEpoch, next);
+        if (!next.isEmpty()) {
+            adoptedEpochToSid.put(draftEpoch, next);
+            evictIdleAliases(adoptedEpochToSid, PREFIX_EP);
+        }
         return true;
     }
 
     public boolean adoptNewSessionId(String realSessionId) {
         if (realSessionId == null || realSessionId.isEmpty() || !currentSessionId.isEmpty()) return false;
         adoptedEpochToSid.put(draftEpoch, realSessionId);
+        evictIdleAliases(adoptedEpochToSid, PREFIX_EP);
         currentSessionId = realSessionId;
         return true;
     }
@@ -89,6 +89,8 @@ public final class ComposerUploadTracker {
                 awayTokenToSid.put(e.getKey(), toSid);
             }
         }
+        evictIdleAliases(adoptedEpochToSid, PREFIX_EP);
+        evictIdleAliases(awayTokenToSid, PREFIX_AW);
         currentSessionId = toSid;
         return true;
     }
@@ -146,8 +148,13 @@ public final class ComposerUploadTracker {
         OwnerResolution r = resolve(ownerOrToken);
         int next = Math.max(0, count);
         if (!r.uploadKey().isEmpty()) {
-            if (next == 0) uploadingByToken.remove(r.uploadKey());
-            else uploadingByToken.put(r.uploadKey(), next);
+            if (next == 0) {
+                uploadingByToken.remove(r.uploadKey());
+                evictIdleAliases(adoptedEpochToSid, PREFIX_EP);
+                evictIdleAliases(awayTokenToSid, PREFIX_AW);
+            } else {
+                uploadingByToken.put(r.uploadKey(), next);
+            }
         }
         return r.matchesCurrent() ? uploadingCountForCurrent() : -1;
     }
@@ -155,6 +162,23 @@ public final class ComposerUploadTracker {
     public int adjustUploadingCount(String ownerOrToken, int delta) {
         OwnerResolution r = resolve(ownerOrToken);
         return setUploadingCount(ownerOrToken, countForKey(r.uploadKey()) + delta);
+    }
+
+    private void evictIdleAliases(Map<Long, String> map, String prefix) {
+        if (map.size() <= MAX_ALIASES) return;
+        int idle = 0;
+        for (Long k : map.keySet()) {
+            if (countForKey(prefix + k) == 0) idle++;
+        }
+        if (idle <= MAX_ALIASES) return;
+        Iterator<Map.Entry<Long, String>> it = map.entrySet().iterator();
+        while (it.hasNext() && idle > MAX_ALIASES) {
+            Map.Entry<Long, String> e = it.next();
+            if (countForKey(prefix + e.getKey()) == 0) {
+                it.remove();
+                idle--;
+            }
+        }
     }
 
     private int countForKey(String key) {

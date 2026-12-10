@@ -124,7 +124,7 @@ public final class PageWindowReducer {
                 return new ChatState(
                     s.viewGen(), nextSid, nextTitle, nextCwd, nextEpoch,
                     corrExisting, s.pages(), prunedTr,
-                    s.oldestCursor(), s.hasMoreOlder(), false, s.loadingOlder(), streaming, s.sseConnected(), "",
+                    s.oldestCursor(), s.hasMoreOlder(), false, s.loadingOlder(), false, s.sseConnected(), "",
                     s.expandedToolIds(), nextBlocksSeq, s.prependSeq(), nextDropped, nextCtx, nextDur, nextOut,
                     s.nextCursor(), s.hasMoreNewer()
                 );
@@ -205,7 +205,7 @@ public final class PageWindowReducer {
         );
         boolean moreNewer = newer.hasMoreNewer();
         String nextCur = moreNewer ? newer.nextCursor() : "";
-        boolean contiguous = s.nextCursor().isEmpty() || s.nextCursor().equals(newer.cursor());
+        boolean contiguous = cursorsContiguous(s.nextCursor(), newer.cursor());
         int nextDropped = !contiguous
             ? s.droppedFromBottom()
             : (!moreNewer ? 0 : Math.max(0, s.droppedFromBottom() - added));
@@ -221,5 +221,27 @@ public final class PageWindowReducer {
             newer.lastRunOutputTokens() > 0 ? newer.lastRunOutputTokens() : s.lastRunOutputTokens(),
             nextCur, moreNewer
         );
+    }
+
+    private static boolean cursorsContiguous(String expectedNext, String actualCursor) {
+        if (expectedNext == null || expectedNext.isEmpty()) return true;
+        if (expectedNext.equals(actualCursor)) return true;
+        long o1 = cursorByteOffset(expectedNext);
+        long o2 = cursorByteOffset(actualCursor);
+        return o1 >= 0L && o1 == o2;
+    }
+
+    private static long cursorByteOffset(String c) {
+        if (c == null || c.isEmpty()) return -1L;
+        int colon = c.indexOf(':');
+        if (colon <= 0) return -1L;
+        long val = 0L;
+        for (int i = 0; i < colon; i++) {
+            char ch = c.charAt(i);
+            if (ch < '0' || ch > '9') return -1L;
+            if (val > (Long.MAX_VALUE - 9L) / 10L) return -1L;
+            val = val * 10L + (ch - '0');
+        }
+        return val;
     }
 }

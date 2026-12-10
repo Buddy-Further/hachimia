@@ -182,13 +182,9 @@ public final class ComposerView extends LinearLayout {
         metaBar.updateWorkspaceDir(safe);
     }
 
-    public void setBoundProject(String projectName, boolean hasProjectsAvailable) {
-        metaBar.setBoundProject(projectName, hasProjectsAvailable);
-    }
-
-    public void setEnterKeyMode(String mode) {
-        pillBar.setEnterKeyMode(mode);
-    }
+    public void setBoundProject(String projectName, boolean hasProjectsAvailable) { metaBar.setBoundProject(projectName, hasProjectsAvailable); }
+    public void setEnterKeyMode(String mode) { pillBar.setEnterKeyMode(mode); }
+    public void releaseInterruptedClick(String runId) { stripsView.releaseInterruptedClick(runId); }
 
     public String captureOwnerToken() { return uploadTracker.captureOwnerToken(); }
     public String captureOwnerTokenFor(String sessionId) { return uploadTracker.captureOwnerTokenFor(sessionId); }
@@ -292,15 +288,9 @@ public final class ComposerView extends LinearLayout {
 
     public void setUploadingCount(int count) { setUploadingCount(uploadTracker.captureOwnerToken(), count); }
 
-    public void setUploadingCount(String ownerOrToken, int count) {
-        int cur = uploadTracker.setUploadingCount(ownerOrToken, count);
-        if (cur >= 0) attachmentBar.setUploadingCount(cur);
-    }
+    public void setUploadingCount(String ownerOrToken, int count) { int cur = uploadTracker.setUploadingCount(ownerOrToken, count); if (cur >= 0) attachmentBar.setUploadingCount(cur); }
 
-    public void adjustUploadingCount(String ownerOrToken, int delta) {
-        int cur = uploadTracker.adjustUploadingCount(ownerOrToken, delta);
-        if (cur >= 0) attachmentBar.setUploadingCount(cur);
-    }
+    public void adjustUploadingCount(String ownerOrToken, int delta) { int cur = uploadTracker.adjustUploadingCount(ownerOrToken, delta); if (cur >= 0) attachmentBar.setUploadingCount(cur); }
 
     public void restoreFailedSend(String ownerOrToken, String typed, List<ComposerModels.AttachmentItem> atts, boolean unconfirmed) {
         ComposerUploadTracker.OwnerResolution r = uploadTracker.resolve(ownerOrToken);
@@ -311,11 +301,7 @@ public final class ComposerView extends LinearLayout {
         }
     }
 
-    public void updateLiveStatus(
-        boolean isBusy, boolean sealed, List<LiveStatusModels.PendingPermInfo> perms,
-        List<LiveStatusModels.TaskItem> tasks, List<LiveStatusModels.BgTaskInfo> bgList,
-        List<LiveStatusModels.QueueEntry> queue, LiveStatusModels.InterruptedRun intr
-    ) {
+    public void updateLiveStatus(boolean isBusy, boolean sealed, List<LiveStatusModels.PendingPermInfo> perms, List<LiveStatusModels.TaskItem> tasks, List<LiveStatusModels.BgTaskInfo> bgList, List<LiveStatusModels.QueueEntry> queue, LiveStatusModels.InterruptedRun intr) {
         updateLiveStatus(isBusy, sealed, perms, tasks, bgList, queue, intr, 0L);
     }
 
@@ -360,9 +346,7 @@ public final class ComposerView extends LinearLayout {
         metaBar.updateRunTimer(busy, this.lastRunStartedAtMs);
     }
 
-    public void updateModelAndQuota(ComposerModels.SessionModelInfo info, ComposerModels.QuotaBrief quota) {
-        updateModelAndQuota(info, quota, null);
-    }
+    public void updateModelAndQuota(ComposerModels.SessionModelInfo info, ComposerModels.QuotaBrief quota) { updateModelAndQuota(info, quota, null); }
 
     public void updateModelAndQuota(ComposerModels.SessionModelInfo info, ComposerModels.QuotaBrief quota, String fallbackModel) {
         if (info != null) this.lastModelInfo = info;

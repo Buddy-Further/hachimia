@@ -40,9 +40,12 @@ final class ComposerStripsView extends LinearLayout {
 
     void resetForSession() {
         runStrip.resetForSession();
+        permStrip.clearInterruptedClicks();
         permStrip.updatePerms(List.of());
         permStrip.updateInterrupted(null);
     }
+
+    void releaseInterruptedClick(String runId) { permStrip.releaseInterruptedClick(runId); }
 
     void destroy() {
         runStrip.destroy();

@@ -1167,6 +1167,158 @@ public final class NativeGlueContractsTest {
             "cc.draft:/w/big.json", overJson, 16);
         check(!mergedEvict.containsKey("cc.draft:/w/big.json"),
             "RT-B08 mergeDraftUpdate evicts stale v1 when new draft exceeds 1.5 MiB JSON cap");
+
+        // R2B-01: /sdcard <-> /storage/emulated/0 alias matching in injectTargetDraft & attachViewerDraft
+        Map<String, Object> aliasMap = new LinkedHashMap<>();
+        String sdDraft = "{\"at\":1700000000000,\"text\":\"unsaved sdcard\"}";
+        aliasMap.put("cc.draft:/storage/emulated/0/hachimia/notes.md", sdDraft);
+        aliasMap.put("cc.draft:/sdcard/hachimia/rev.md", "{\"at\":1700000000001,\"text\":\"rev\"}");
+        android.content.SharedPreferences aliasSp = fakeSharedPrefs(aliasMap);
+        Map<String, String> aliasBoot = new LinkedHashMap<>();
+        SurfaceAssetLoader.injectTargetDraft(aliasBoot, aliasSp, "viewer", "/sdcard/hachimia/notes.md");
+        check(sdDraft.equals(aliasBoot.get("cc.draft:/sdcard/hachimia/notes.md"))
+                && sdDraft.equals(aliasBoot.get("cc.draft:/storage/emulated/0/hachimia/notes.md")),
+            "R2B-01 injectTargetDraft matches /storage/emulated/0 draft for /sdcard target");
+        Map<String, Object> aliasNav = new LinkedHashMap<>();
+        SurfaceAssetLoader.attachViewerDraft(aliasSp, aliasNav, true, "/sdcard/hachimia/notes.md");
+        check(sdDraft.equals(aliasNav.get("draft"))
+                && "cc.draft:/storage/emulated/0/hachimia/notes.md".equals(aliasNav.get("draftKey")),
+            "R2B-01 attachViewerDraft matches canonical draft and populates draftKey");
+        Map<String, Object> revNav = new LinkedHashMap<>();
+        SurfaceAssetLoader.attachViewerDraft(aliasSp, revNav, true, "/storage/emulated/0/hachimia/rev.md");
+        check("{\"at\":1700000000001,\"text\":\"rev\"}".equals(revNav.get("draft")),
+            "R2B-01 reverse /sdcard draft matches /storage/emulated/0 target");
+
+        // R2B-03: LinkAction exactPath + line preserves %3A12 & #L5 without secondary :line stripping
+        NativeChatView.LinkAction pctColonAct = NativeChatView.classifyLinkTarget("file:///workspace/time%3A12");
+        check("/workspace/time:12".equals(pctColonAct.target()) && "/workspace/time:12".equals(pctColonAct.exactPath())
+                && pctColonAct.line() == 0,
+            "R2B-03 LinkAction preserves exactPath=/workspace/time:12 line=0");
+        PathTarget toolsColon = NativeWorkspaceTools.resolveClassifiedLocal(pctColonAct);
+        PathTarget fallbackColon = NativePathRouteHelper.resolveLocalFallback(pctColonAct);
+        check(toolsColon != null && "/workspace/time:12".equals(toolsColon.path()) && toolsColon.line() == 0
+                && fallbackColon != null && "/workspace/time:12".equals(fallbackColon.path()) && fallbackColon.line() == 0,
+            "R2B-03 resolveClassifiedLocal & resolveLocalFallback do not strip :12 from time:12");
+
+        Path tmpColonDir = Files.createTempDirectory("r2b03-colon-");
+        try {
+            Path time12File = Files.createFile(tmpColonDir.resolve("time:12"));
+            String uriWithLine = "file://" + tmpColonDir.toAbsolutePath() + "/time%3A12#L5";
+            NativeChatView.LinkAction pctLineAct = NativeChatView.classifyLinkTarget(uriWithLine);
+            check((time12File.toAbsolutePath() + ":5").equals(pctLineAct.target())
+                    && time12File.toAbsolutePath().toString().equals(pctLineAct.exactPath()) && pctLineAct.line() == 5,
+                "R2B-03 LinkAction keeps compatible target():5 while preserving exactPath and line=5");
+            PathTarget toolsColonLine = NativeWorkspaceTools.resolveClassifiedLocal(pctLineAct);
+            PathTarget fallbackColonLine = NativePathRouteHelper.resolveLocalFallback(pctLineAct);
+            check(toolsColonLine != null && time12File.toAbsolutePath().toString().equals(toolsColonLine.path())
+                    && toolsColonLine.line() == 5
+                    && fallbackColonLine != null && time12File.toAbsolutePath().toString().equals(fallbackColonLine.path())
+                    && fallbackColonLine.line() == 5,
+                "R2B-03 existing disk time:12#L5 preserves filename and line=5");
+        } finally {
+            try (var s = Files.list(tmpColonDir)) { for (Path p : s.toList()) Files.deleteIfExists(p); }
+            Files.deleteIfExists(tmpColonDir);
+        }
+        NativeChatView.LinkAction legacy2Arg = new NativeChatView.LinkAction(
+            NativeChatView.LinkKind.LOCAL_FILE, "/path/bili_upload.py:10");
+        PathTarget legacyResolved = NativeWorkspaceTools.resolveClassifiedLocal(legacy2Arg);
+        check(legacyResolved != null && "/path/bili_upload.py".equals(legacyResolved.path()) && legacyResolved.line() == 10,
+            "R2B-03 2-arg LinkAction compatibility still extracts :10");
+
+        // R2B-04: NativeWorkspaceTools.resolveOpenPath uses parseBareLocal when !File.exists()
+        for (String raw : List.of("/workspace/a #1?b .txt ", "/workspace/a#1.txt", "/workspace/a?b.txt")) {
+            PathTarget pt = NativeWorkspaceTools.resolveOpenPath(raw, 0);
+            check(pt != null && raw.equals(pt.path()) && pt.line() == 0,
+                "R2B-04 resolveOpenPath preserves bare path without #/? truncation: " + raw);
+        }
+        PathTarget openUrlQuery = NativeWorkspaceTools.resolveOpenPath("/workspace/a.png?v=1.2", 0);
+        check(openUrlQuery != null && "/workspace/a.png".equals(openUrlQuery.path())
+                && openUrlQuery.kind() == PathTarget.Kind.IMAGE,
+            "R2B-04 resolveOpenPath strips URL ?v=1.2 on non-existent path");
+        PathTarget openExplicitLine = NativeWorkspaceTools.resolveOpenPath("/workspace/a#1.txt", 7);
+        check(openExplicitLine != null && "/workspace/a#1.txt".equals(openExplicitLine.path()) && openExplicitLine.line() == 7,
+            "R2B-04 resolveOpenPath preserves literal # with explicitLine>0");
+
+        // R2B-05: SurfaceBridgeRouter pref_set(ackId) emits pref_ack after commit + R2B-11 oversized draft eviction
+        Map<String, Object> routerPrefsMap = new LinkedHashMap<>();
+        routerPrefsMap.put("ccapp.lang", "fr");
+        routerPrefsMap.put("cc.draft:/sdcard/hachimia/big.json", "{\"at\":1,\"text\":\"old\"}");
+        routerPrefsMap.put("cc.draft:/storage/emulated/0/hachimia/big.json", "{\"at\":1,\"text\":\"old\"}");
+        android.content.SharedPreferences routerSp = fakeSharedPrefs(routerPrefsMap);
+        List<Map<String, Object>> postedMsgs = new ArrayList<>();
+        List<String> routerLangEvents = new ArrayList<>();
+        List<String> routerPrefEvents = new ArrayList<>();
+        NativeWebSurfacePane.Host rHost = (NativeWebSurfacePane.Host) Proxy.newProxyInstance(
+            NativeWebSurfacePane.Host.class.getClassLoader(),
+            new Class<?>[] { NativeWebSurfacePane.Host.class },
+            (proxy, method, args) -> {
+                if ("onLanguageChanged".equals(method.getName()) && args != null && args.length == 1) {
+                    routerLangEvents.add(String.valueOf(args[0]));
+                } else if ("onSurfacePrefChanged".equals(method.getName()) && args != null && args.length == 2) {
+                    routerPrefEvents.add(args[0] + "=" + args[1]);
+                }
+                Class<?> rt = method.getReturnType();
+                return rt == boolean.class ? Boolean.FALSE : null;
+            }
+        );
+        SurfaceBridgeRouter ackRouter = SurfaceBridgeRouter.createForTest(rHost, routerSp, postedMsgs::add);
+        ackRouter.dispatchForTest("{\"t\":\"pref_set\",\"k\":\"ccapp.lang\",\"v\":\"auto\",\"ackId\":42}");
+        check("auto".equals(routerPrefsMap.get("ccapp.lang")) && routerLangEvents.equals(List.of("auto"))
+                && postedMsgs.size() == 1 && "pref_ack".equals(postedMsgs.get(0).get("t"))
+                && Integer.valueOf(42).equals(postedMsgs.get(0).get("id"))
+                && "ccapp.lang".equals(postedMsgs.get(0).get("k")),
+            "R2B-05 pref_set for ccapp.lang with ackId=42 commits pref and replies pref_ack");
+
+        String overPayload = "{\"at\":2,\"text\":\"" + "\\\"".repeat(1024 * 1024) + "\"}";
+        ackRouter.dispatchForTest("{\"t\":\"pref_set\",\"k\":\"cc.draft:/sdcard/hachimia/big.json\",\"v\":"
+            + ha.chi.mia.ui.model.JsonWriter.stringify(overPayload) + "}");
+        check(!routerPrefsMap.containsKey("cc.draft:/sdcard/hachimia/big.json")
+                && !routerPrefsMap.containsKey("cc.draft:/storage/emulated/0/hachimia/big.json")
+                && routerPrefEvents.contains("cc.draft:/sdcard/hachimia/big.json=null"),
+            "R2B-11 oversized draft pref_set evicts native draft and alias keys");
+
+        // R2B-06: SurfaceClient.onPageStarted clears ready & port so reload theme defers to pendingTheme
+        String paneSrc = readRepoFile("android/java/ha/chi/mia/ui/web/NativeWebSurfacePane.java");
+        check(paneSrc.contains("public void onPageStarted(WebView view, String url")
+                && paneSrc.contains("ready = false; closePort();"),
+            "R2B-06 NativeWebSurfacePane.SurfaceClient resets ready and closes port in onPageStarted");
+
+        // R2B-09: PathSaveAsStore whitespace-only rejection + runGuardedSaveAs finally lock release
+        check(PathSaveAsStore.canBeginPending("   ", true),
+            "R2B-09 canBeginPending treats whitespace-only memPath as empty/non-blocking");
+        PathSaveAsStore.savePendingForTest("   ");
+        check(PathSaveAsStore.peekMemPendingForTest().isEmpty(),
+            "R2B-09 savePendingForTest rejects whitespace-only path");
+        AtomicInteger guardClears = new AtomicInteger();
+        check(!NativeSurfaceCoordinator.runGuardedSaveAs(() -> true, () -> false, guardClears::incrementAndGet)
+                && guardClears.get() == 1,
+            "R2B-09 runGuardedSaveAs clears pending lock when launch returns false");
+        guardClears.set(0);
+        boolean threwLaunch = false;
+        try {
+            NativeSurfaceCoordinator.runGuardedSaveAs(() -> true,
+                () -> { throw new IllegalArgumentException("bad rom picker"); }, guardClears::incrementAndGet);
+        } catch (IllegalArgumentException expected) {
+            threwLaunch = true;
+        }
+        check(threwLaunch && guardClears.get() == 1,
+            "R2B-09 runGuardedSaveAs releases pending lock in finally on unexpected RuntimeException");
+
+        // R2B-10: cleanupFailedDestinationCore deletes startedEmpty partial file, preserves pre-existing non-empty file
+        AtomicInteger partialDel = new AtomicInteger();
+        check(SurfaceSaveAsHelper.cleanupFailedDestinationCore(true, () -> 28L, () -> { partialDel.incrementAndGet(); return true; })
+                && partialDel.get() == 1,
+            "R2B-10 cleanupFailedDestinationCore deletes brand-new file with partial bytes when startedEmpty=true");
+        AtomicInteger existingDel = new AtomicInteger();
+        check(!SurfaceSaveAsHelper.cleanupFailedDestinationCore(false, () -> 1024L, () -> { existingDel.incrementAndGet(); return true; })
+                && existingDel.get() == 0,
+            "R2B-10 cleanupFailedDestinationCore preserves non-empty existing file when startedEmpty=false");
+        AtomicInteger emptyExistingDel = new AtomicInteger();
+        check(SurfaceSaveAsHelper.cleanupFailedDestinationCore(false, () -> 0L, () -> { emptyExistingDel.incrementAndGet(); return true; })
+                && emptyExistingDel.get() == 1,
+            "R2B-10 cleanupFailedDestinationCore deletes 0-byte file when startedEmpty=false");
+        check(SurfaceSaveAsHelper.querySize(null, null) == -1L,
+            "R2B-10 querySize(null, null) returns -1L safely");
     }
 
     private static android.content.SharedPreferences fakeSharedPrefs(Map<String, Object> backing) {

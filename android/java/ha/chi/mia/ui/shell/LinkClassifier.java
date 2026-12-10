@@ -31,12 +31,10 @@ final class LinkClassifier {
             return new NativeChatView.LinkAction(NativeChatView.LinkKind.UNSUPPORTED, url);
         }
         if (target.isImage()) {
-            return new NativeChatView.LinkAction(NativeChatView.LinkKind.LOCAL_IMAGE, target.path());
+            return new NativeChatView.LinkAction(NativeChatView.LinkKind.LOCAL_IMAGE, target.path(), target.path(), target.line());
         }
-        String out = target.line() > 0
-            ? target.path() + ":" + target.line()
-            : target.path();
-        return new NativeChatView.LinkAction(NativeChatView.LinkKind.LOCAL_FILE, out);
+        String out = target.line() > 0 ? target.path() + ":" + target.line() : target.path();
+        return new NativeChatView.LinkAction(NativeChatView.LinkKind.LOCAL_FILE, out, target.path(), target.line());
     }
 
     private static boolean startsWithIgnoreCase(String s, String prefix) {

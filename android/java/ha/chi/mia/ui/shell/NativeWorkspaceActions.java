@@ -208,7 +208,7 @@ final class NativeWorkspaceActions {
         } else if ("agent_open".equals(action)) {
             handleOpenAgent(curSessionId, payload);
         } else if ("toggle_bookmark".equals(action)) {
-            sessionOps.handleToggleBookmark(curSessionId, blockId, payload);
+            sessionOps.handleToggleBookmark(curSessionId, blockId, payload, fallbackRunId);
         } else if ("share_msg".equals(action)) {
             sessionOps.handleShareMsg(payload);
         } else if ("resend_msg".equals(action)) {

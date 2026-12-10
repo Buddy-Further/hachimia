@@ -85,6 +85,7 @@ public final class P1VisualFixesTest {
         testM1EdgeFadeOverlayColorAndConstants();
         testM1CodeBlockSlicer120Lines();
         testAdversarialToolOutputPathSpans();
+        testR2B03LinkActionExactPathCompat();
 
         System.out.println("PASS P1VisualFixesTest (" + passed + " assertions)");
     }
@@ -1737,5 +1738,26 @@ public final class P1VisualFixesTest {
                 && "/sdcard/b.txt".equals(quoted.get(1).target())
                 && "file:///sdcard/notes.md#L10-L20".equals(quoted.get(2).target()),
             "ToolOutputPathSpanHelper stops before quotes and closing bracket on file:// URL");
+    }
+
+    private static void testR2B03LinkActionExactPathCompat() {
+        NativeChatView.LinkAction colon = NativeChatView.classifyLinkTarget("file:///workspace/time%3A12");
+        check(colon.kind() == NativeChatView.LinkKind.LOCAL_FILE
+                && "/workspace/time:12".equals(colon.target())
+                && "/workspace/time:12".equals(colon.exactPath())
+                && colon.line() == 0,
+            "R2B-03 classifyLinkTarget preserves exactPath=/workspace/time:12 with line=0");
+
+        NativeChatView.LinkAction colonLine = NativeChatView.classifyLinkTarget("file:///workspace/time%3A12#L5");
+        check(colonLine.kind() == NativeChatView.LinkKind.LOCAL_FILE
+                && "/workspace/time:12:5".equals(colonLine.target())
+                && "/workspace/time:12".equals(colonLine.exactPath())
+                && colonLine.line() == 5,
+            "R2B-03 classifyLinkTarget keeps target():5 compat while exactPath/line prevent re-stripping");
+
+        NativeChatView.LinkAction compat2 = new NativeChatView.LinkAction(
+            NativeChatView.LinkKind.LOCAL_FILE, "/sdcard/a.txt");
+        check("".equals(compat2.exactPath()) && compat2.line() == 0,
+            "R2B-03 2-arg LinkAction constructor preserves default exactPath/line");
     }
 }

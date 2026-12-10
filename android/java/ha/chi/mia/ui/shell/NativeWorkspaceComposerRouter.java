@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -71,10 +72,21 @@ final class NativeWorkspaceComposerRouter {
     }
 
     void onSendMessage(String typedText, List<ComposerModels.AttachmentItem> atts, String idem, String mode) {
-        onSendMessage(typedText, atts, idem, mode, null);
+        onSendMessage(typedText, atts, idem, mode, null, null);
     }
 
     void onSendMessage(String typedText, List<ComposerModels.AttachmentItem> atts, String idem, String mode, Runnable onAccepted) {
+        onSendMessage(typedText, atts, idem, mode, onAccepted, null);
+    }
+
+    void onSendMessage(
+        String typedText, List<ComposerModels.AttachmentItem> atts, String idem, String mode,
+        Runnable onAccepted, Runnable onFailed
+    ) {
+        final AtomicBoolean failedNotified = new AtomicBoolean(false);
+        final Runnable notifyFailed = () -> {
+            if (onFailed != null && failedNotified.compareAndSet(false, true)) onFailed.run();
+        };
         String typed = typedText == null ? "" : typedText.trim();
         if ("/new".equals(typed) || "/clear".equals(typed)) {
             composer.draftStore().dropLost(host.currentSessionId(), idem);
@@ -96,29 +108,36 @@ final class NativeWorkspaceComposerRouter {
         if (typed.startsWith("/rename ")) {
             String sid = host.currentSessionId(), nextTitle = typed.substring(8).trim();
             composer.draftStore().dropLost(sid, idem);
-            if (sid.isEmpty() || nextTitle.isEmpty()) { host.toast("当前还没有可重命名的会话"); return; }
-            if (host.isDestroyed() || io.isShutdown()) return;
+            if (sid.isEmpty() || nextTitle.isEmpty()) { notifyFailed.run(); host.toast("当前还没有可重命名的会话"); return; }
+            if (host.isDestroyed() || io.isShutdown()) { notifyFailed.run(); return; }
             io.execute(() -> {
                 NativeDrawerClient.OpResult r = NativeDrawerClient.renameSession(act, sid, nextTitle);
-                ui.post(() -> { if (!host.isDestroyed()) { if (r.ok()) { host.toast("已重命名"); drawerCtrl.onRefreshSessions(); } else host.toast(r.error()); } });
+                ui.post(() -> {
+                    if (host.isDestroyed()) { notifyFailed.run(); return; }
+                    if (r.ok()) { if (onAccepted != null) onAccepted.run(); host.toast("已重命名"); drawerCtrl.onRefreshSessions(); }
+                    else { notifyFailed.run(); host.toast(r.error()); }
+                });
             });
             return;
         }
-        if (host.isDestroyed() || io.isShutdown()) return;
+        if (host.isDestroyed() || io.isShutdown()) { notifyFailed.run(); return; }
         drawerCtrl.markUserActed();
         final String ownerToken = composer.captureOwnerTokenFor(host.currentSessionId());
         final String fullMsg = ComposerTextUtil.composeSendText(typed, atts);
         final long sendGen = chatView.controller().store().getState().viewGen();
         final String cid = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-        if (host.currentSessionId().isEmpty()) chatView.controller().beginPendingNewSend();
+        if (host.currentSessionId().isEmpty() && chatView.controller().trackedRunId().isEmpty()) {
+            chatView.controller().beginPendingNewSend();
+        }
 
         sendSequencer.enqueue(sendGen, new NewChatSendSequencer.SendCallback() {
             @Override public boolean isDestroyed() { return host.isDestroyed() || io.isShutdown(); }
             @Override public long currentViewGen() { return chatView.controller().store().getState().viewGen(); }
             @Override public String currentSessionId() { return host.currentSessionId(); }
             @Override public String trackedRunId() { return chatView.controller().trackedRunId(); }
+            @Override public String followRunId() { return chatView.controller().followRunId(); }
             @Override public void dispatchHttp(String liveSid, String liveFollow, Consumer<Boolean> onUiDone) {
-                if (host.isDestroyed() || io.isShutdown()) { onUiDone.accept(false); return; }
+                if (host.isDestroyed() || io.isShutdown()) { notifyFailed.run(); onUiDone.accept(false); return; }
                 final long sendTicket = liveSid.isEmpty() ? ++newSendTicket : 0L;
                 final Map<String, Object> pinSnap = metaSync.pendingNewPinForSend(liveSid);
                 final String projectId = metaSync.pendingProjectIdForSend(liveSid);
@@ -126,7 +145,7 @@ final class NativeWorkspaceComposerRouter {
                     NativeActionClient.SendResult res = NativeActionClient.sendChat(
                         act, fullMsg, idem, liveSid, liveFollow, pinSnap, cid, mode, projectId);
                     ui.post(() -> {
-                        if (host.isDestroyed()) { onUiDone.accept(false); return; }
+                        if (host.isDestroyed()) { notifyFailed.run(); onUiDone.accept(false); return; }
                         boolean sameGen = chatView.controller().store().getState().viewGen() == sendGen;
                         String effectiveOwnerSid = sameGen && !host.currentSessionId().isEmpty()
                             ? host.currentSessionId()
@@ -135,15 +154,24 @@ final class NativeWorkspaceComposerRouter {
                             composer.draftStore().dropLost(effectiveOwnerSid, idem);
                             if (onAccepted != null) onAccepted.run();
                             if (sameGen && !res.runId().isEmpty()) {
-                                if (shouldUpdateTrackedRunId(chatView.controller().trackedRunId(), res)) {
-                                    chatView.controller().setTrackedRunId(res.runId());
+                                boolean hasActive = host.activeRunForCurrent() != null;
+                                if (shouldUpdateTrackedRunId(liveSid, chatView.controller().trackedRunId(), hasActive, res)) {
+                                    chatView.controller().setTrackedRunId(res.runId(), true);
+                                } else {
+                                    chatView.controller().clearAwaitingNewRunId();
+                                    if (liveSid.isEmpty() && !res.started() && !res.injected()) {
+                                        chatView.controller().setQueuedBlankRunId(res.runId());
+                                    }
                                 }
                                 host.tryAdoptFromSnapshot(); host.syncStripsAndDrawer();
+                            } else if (sameGen) {
+                                chatView.controller().clearAwaitingNewRunId();
                             }
                             if (res.injected() && !typed.startsWith("/")) host.toast("已插话：当前步骤完成后生效");
                             else if (!res.started() && !res.duplicate()) host.toast("已加入队列，当前轮次结束后发出");
                             onUiDone.accept(true);
                         } else {
+                            notifyFailed.run();
                             if (sameGen && liveSid.isEmpty() && sendTicket == newSendTicket
                                     && chatView.controller().trackedRunId().isEmpty()) {
                                 chatView.controller().cancelPendingNewSend();
@@ -161,6 +189,7 @@ final class NativeWorkspaceComposerRouter {
                 });
             }
             @Override public void onRejectedBeforeSend(boolean switchedAway, boolean timedOut) {
+                notifyFailed.run();
                 if (host.isDestroyed()) return;
                 String targetSid = composer.resolveStorageSessionId(ownerToken);
                 if (switchedAway) {
@@ -191,8 +220,13 @@ final class NativeWorkspaceComposerRouter {
     }
 
     static boolean shouldUpdateTrackedRunId(String curTrackedRunId, NativeActionClient.SendResult res) {
-        return res != null && res.ok() && !res.runId().isEmpty() && !res.injected()
-            && (res.started() || curTrackedRunId == null || curTrackedRunId.isEmpty());
+        return shouldUpdateTrackedRunId("", curTrackedRunId, false, res);
+    }
+
+    static boolean shouldUpdateTrackedRunId(
+        String curSid, String curTrackedRunId, boolean hasActiveRun, NativeActionClient.SendResult res
+    ) {
+        return res != null && res.ok() && !res.runId().isEmpty() && !res.injected() && res.started();
     }
 
     void onAbortRun() {
@@ -241,7 +275,7 @@ final class NativeWorkspaceComposerRouter {
             ui.post(() -> {
                 if (r.ok()) {
                     host.onLocalPermModeApplied(r.mode());
-                    composer.updatePermMode(r.mode());
+                    host.syncStripsAndDrawer();
                     host.toast("已切换为「" + LiveStatusModels.permissionModeLabel(r.mode()) + "」");
                 }
                 else host.toast("切换权限模式失败：" + r.error());

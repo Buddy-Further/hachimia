@@ -15,55 +15,73 @@ public final class PermModeScopeTracker {
 
     private String globalMode = "default";
     private String lastMatchedBlankRunId = "";
+    private boolean pendingGlobalSnapshotSync;
+    private boolean globalSnapshotConfirmed;
     private final Map<String, String> sessionModes = new BoundedScopeMap();
+    private final Map<String, String> sessionModeRunIds = new BoundedScopeMap();
     private final Map<String, String> runModes = new BoundedScopeMap();
     private final Map<String, String> lastSnapshotRunModes = new BoundedScopeMap();
     private final Map<String, String> runIdToSid = new BoundedScopeMap();
     private final Map<String, String> suppressedRunSnapshot = new BoundedScopeMap();
 
-    public String globalMode() {
-        return globalMode;
-    }
+    private static String norm(String mode) { return mode == null ? "" : mode.trim(); }
+
+    public String globalMode() { return globalMode; }
 
     public void applyGlobal(String mode) {
-        if (mode != null && !mode.isEmpty()) {
-            globalMode = mode;
-        }
+        String next = norm(mode);
+        if (!next.isEmpty()) globalMode = next;
     }
 
     /** 本地全局权限切换成功或收到全局 perm_mode 广播时，同步 globalMode 并清理过期会话/轮次缓存。 */
     public void onLocalGlobalModeChanged(String mode) {
-        if (mode != null && !mode.isEmpty()) {
-            globalMode = mode;
-        }
+        String next = norm(mode);
+        if (globalSnapshotConfirmed && next.equals(globalMode)) return;
+        if (!next.isEmpty()) globalMode = next;
+        globalSnapshotConfirmed = false;
+        pendingGlobalSnapshotSync = true;
         suppressedRunSnapshot.putAll(lastSnapshotRunModes);
         sessionModes.clear();
+        sessionModeRunIds.clear();
         runModes.clear();
         lastMatchedBlankRunId = "";
     }
 
     public void onSnapshotHello(boolean fullReset, String snapshotPermMode) {
         if (fullReset) {
-            suppressedRunSnapshot.putAll(lastSnapshotRunModes);
+            suppressedRunSnapshot.clear();
             lastSnapshotRunModes.clear();
             sessionModes.clear();
+            sessionModeRunIds.clear();
             runModes.clear();
             lastMatchedBlankRunId = "";
+            pendingGlobalSnapshotSync = false;
+            globalSnapshotConfirmed = true;
         }
-        if (snapshotPermMode != null && !snapshotPermMode.isEmpty()) {
-            globalMode = snapshotPermMode;
-        }
+        String snap = norm(snapshotPermMode);
+        if (!snap.isEmpty()) globalMode = snap;
     }
 
     public void onSnapshotState(String snapshotPermMode) {
-        if (snapshotPermMode != null && !snapshotPermMode.isEmpty()) {
-            globalMode = snapshotPermMode;
+        String snap = norm(snapshotPermMode);
+        if (snap.isEmpty()) return;
+        if (snap.equals(globalMode)) {
+            globalSnapshotConfirmed = true;
+            if (pendingGlobalSnapshotSync) {
+                pendingGlobalSnapshotSync = false;
+                suppressedRunSnapshot.clear();
+                lastSnapshotRunModes.clear();
+            }
+        } else {
+            globalMode = snap;
+            globalSnapshotConfirmed = false;
         }
     }
 
     public void onSessionGone(String sessionId) {
         if (sessionId == null || sessionId.isEmpty()) return;
         sessionModes.remove(sessionId);
+        sessionModeRunIds.remove(sessionId);
         List<String> goneRuns = new ArrayList<>();
         for (Map.Entry<String, String> e : new ArrayList<>(runIdToSid.entrySet())) {
             if (sessionId.equals(e.getValue())) goneRuns.add(e.getKey());
@@ -73,6 +91,20 @@ public final class PermModeScopeTracker {
             runModes.remove(rid);
             lastSnapshotRunModes.remove(rid);
             suppressedRunSnapshot.remove(rid);
+        }
+    }
+
+    public void onRunEnded(String runId, String sid) {
+        if (runId == null || runId.isEmpty()) return;
+        String targetSid = (sid != null && !sid.isEmpty()) ? sid : runIdToSid.get(runId);
+        runModes.remove(runId);
+        lastSnapshotRunModes.remove(runId);
+        suppressedRunSnapshot.remove(runId);
+        runIdToSid.remove(runId);
+        if (runId.equals(lastMatchedBlankRunId)) lastMatchedBlankRunId = "";
+        if (targetSid != null && !targetSid.isEmpty() && runId.equals(sessionModeRunIds.get(targetSid))) {
+            sessionModes.remove(targetSid);
+            sessionModeRunIds.remove(targetSid);
         }
     }
 
@@ -94,9 +126,12 @@ public final class PermModeScopeTracker {
 
         if (!evSid.isEmpty()) {
             sessionModes.put(evSid, mode);
+            if (!evRunId.isEmpty()) sessionModeRunIds.put(evSid, evRunId);
+            else sessionModeRunIds.remove(evSid);
         }
         if (!evRunId.isEmpty()) {
             runModes.put(evRunId, mode);
+            lastSnapshotRunModes.put(evRunId, mode);
             suppressedRunSnapshot.remove(evRunId);
             if (!evSid.isEmpty()) runIdToSid.put(evRunId, evSid);
         } else if (!evSid.isEmpty()) {
@@ -123,10 +158,14 @@ public final class PermModeScopeTracker {
 
     public void syncFromRuns(List<LiveStatusModels.ActiveRunInfo> runs) {
         if (runs == null) return;
+        java.util.Set<String> activeRunIds = new java.util.HashSet<>();
+        Map<String, String> activeBySid = new java.util.HashMap<>();
         for (LiveStatusModels.ActiveRunInfo r : runs) {
             if (r == null || r.id().isEmpty()) continue;
+            activeRunIds.add(r.id());
             if (!r.sessionId().isEmpty()) {
                 runIdToSid.put(r.id(), r.sessionId());
+                activeBySid.put(r.sessionId(), r.id());
             }
             String mode = r.permMode();
             if (mode.isEmpty()) continue;
@@ -135,6 +174,15 @@ public final class PermModeScopeTracker {
                 lastSnapshotRunModes.put(r.id(), mode);
                 runModes.put(r.id(), mode);
                 suppressedRunSnapshot.remove(r.id());
+            }
+        }
+        for (Map.Entry<String, String> e : new ArrayList<>(sessionModeRunIds.entrySet())) {
+            String sid = e.getKey(), boundRunId = e.getValue();
+            String curActive = activeBySid.get(sid);
+            if (boundRunId != null && !boundRunId.isEmpty()
+                    && (!activeRunIds.contains(boundRunId) || (curActive != null && !boundRunId.equals(curActive)))) {
+                sessionModes.remove(sid);
+                sessionModeRunIds.remove(sid);
             }
         }
     }

@@ -15,6 +15,7 @@ import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.UserFontStore;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.SoftReference;
@@ -53,18 +54,35 @@ public final class SurfaceAssetLoader {
 
     static void saveSurfaceDraft(Context ctx, String key, String value) {
         if (ctx == null || !SurfaceRoutePolicy.isSurfaceDraftKey(key)) return;
-        SharedPreferences sp = surfaceDraftPrefs(ctx);
+        saveSurfaceDraftToPrefs(surfaceDraftPrefs(ctx), key, value);
+    }
+
+    static void saveSurfaceDraftToPrefs(SharedPreferences sp, String key, String value) {
+        if (sp == null || !SurfaceRoutePolicy.isSurfaceDraftKey(key)) return;
         Map<String, String> cur = new LinkedHashMap<>();
         for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
             if (e.getKey() != null && e.getValue() instanceof String s) cur.put(e.getKey(), s);
+        }
+        boolean evict = value == null || !SurfaceRoutePolicy.isAllowedSurfacePref(key, value);
+        List<String> aliasKeys = new ArrayList<>();
+        if (evict) {
+            String page = key.substring(SurfaceRoutePolicy.DRAFT_KEY_PREFIX.length());
+            for (String alias : draftAliasPaths(page)) {
+                String ak = SurfaceRoutePolicy.DRAFT_KEY_PREFIX + alias;
+                if (SurfaceRoutePolicy.isSurfaceDraftKey(ak)) { aliasKeys.add(ak); cur.remove(ak); }
+            }
         }
         Map<String, String> next = mergeDraftUpdate(cur, key, value, MAX_STORED_DRAFTS);
         SharedPreferences.Editor ed = sp.edit();
         for (String oldKey : cur.keySet()) {
             if (!next.containsKey(oldKey)) ed.remove(oldKey);
         }
-        if (value == null) ed.remove(key);
-        else if (next.containsKey(key)) ed.putString(key, value);
+        if (evict) {
+            ed.remove(key);
+            for (String ak : aliasKeys) ed.remove(ak);
+        } else if (next.containsKey(key)) {
+            ed.putString(key, value);
+        }
         ed.apply();
     }
 
@@ -255,13 +273,44 @@ public final class SurfaceAssetLoader {
         return uiLang == null ? "" : uiLang;
     }
 
+    private static List<String> draftAliasPaths(String page) {
+        List<String> out = new ArrayList<>(3);
+        if (page == null || page.isEmpty()) return out;
+        out.add(page);
+        String sdPrefix = "/sdcard", emuPrefix = "/storage/emulated/0";
+        String swapped = null;
+        if (page.equals(sdPrefix) || page.startsWith(sdPrefix + "/")) {
+            swapped = emuPrefix + page.substring(sdPrefix.length());
+        } else if (page.equals(emuPrefix) || page.startsWith(emuPrefix + "/")) {
+            swapped = sdPrefix + page.substring(emuPrefix.length());
+        }
+        if (swapped != null && !out.contains(swapped)) out.add(swapped);
+        try {
+            String canon = new File(page).getCanonicalPath();
+            if (canon != null && !canon.isEmpty() && !out.contains(canon)) out.add(canon);
+        } catch (IOException ignored) { /* canonical path unavailable on host; fall back to path aliases */ }
+        return out;
+    }
+
+    private static Map.Entry<String, String> findDraftEntry(SharedPreferences dp, String page) {
+        if (dp == null || page == null || page.isEmpty()) return null;
+        for (String alias : draftAliasPaths(page)) {
+            String key = SurfaceRoutePolicy.DRAFT_KEY_PREFIX + alias;
+            if (!SurfaceRoutePolicy.isSurfaceDraftKey(key)) continue;
+            String val = dp.getString(key, null);
+            if (val != null && SurfaceRoutePolicy.isAllowedSurfacePref(key, val)) return Map.entry(key, val);
+        }
+        return null;
+    }
+
     public static void injectTargetDraft(Map<String, String> out, SharedPreferences dp, String mode, String targetPage) {
         if (out == null || dp == null || !"viewer".equals(mode) || targetPage == null || targetPage.isEmpty()) return;
-        String key = SurfaceRoutePolicy.DRAFT_KEY_PREFIX + targetPage;
-        if (!SurfaceRoutePolicy.isSurfaceDraftKey(key)) return;
-        String val = dp.getString(key, null);
-        if (val != null && SurfaceRoutePolicy.isAllowedSurfacePref(key, val)) {
-            out.put(key, val);
+        Map.Entry<String, String> hit = findDraftEntry(dp, targetPage);
+        if (hit == null) return;
+        out.put(hit.getKey(), hit.getValue());
+        String targetKey = SurfaceRoutePolicy.DRAFT_KEY_PREFIX + targetPage;
+        if (SurfaceRoutePolicy.isSurfaceDraftKey(targetKey) && SurfaceRoutePolicy.isAllowedSurfacePref(targetKey, hit.getValue())) {
+            out.put(targetKey, hit.getValue());
         }
     }
 
@@ -272,12 +321,10 @@ public final class SurfaceAssetLoader {
 
     public static void attachViewerDraft(SharedPreferences dp, Map<String, Object> msg, boolean isViewer, String page) {
         if (dp == null || msg == null || !isViewer || page == null || page.isEmpty()) return;
-        String key = SurfaceRoutePolicy.DRAFT_KEY_PREFIX + page;
-        if (!SurfaceRoutePolicy.isSurfaceDraftKey(key)) return;
-        String val = dp.getString(key, null);
-        if (val != null && SurfaceRoutePolicy.isAllowedSurfacePref(key, val)) {
-            msg.put("draft", val);
-        }
+        Map.Entry<String, String> hit = findDraftEntry(dp, page);
+        if (hit == null) return;
+        msg.put("draft", hit.getValue());
+        msg.put("draftKey", hit.getKey());
     }
 
     private static Map<String, String> collectInitialLocalStorage(

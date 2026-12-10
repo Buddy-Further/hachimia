@@ -56,20 +56,32 @@ public final class NativePathRouteHelper {
 
     private static Handler main() {
         Handler h = mainHandler;
-        if (h == null) {
-            h = new Handler(Looper.getMainLooper());
-            mainHandler = h;
-        }
-        return h;
+        return h != null ? h : (mainHandler = new Handler(Looper.getMainLooper()));
     }
 
     private NativePathRouteHelper() {}
 
+    public static PathTarget resolveLocalFallback(NativeChatView.LinkAction link) {
+        if (link == null) return null;
+        if (!link.exactPath().isEmpty()) return PathTarget.ofExactPath(link.exactPath(), link.line());
+        String raw = link.target();
+        if (raw == null || raw.isEmpty()) return null;
+        return raw.regionMatches(true, 0, "file://", 0, 7) ? PathTarget.parse(raw, 0) : PathTarget.parseClassifiedLocal(raw, 0);
+    }
+
+    static void openLocalFallback(Activity act, NativeChatView.LinkAction link, NativeImageLoader imageLoader, NativeTheme theme) {
+        if (act == null || link == null) return;
+        routeLocalTarget(act, resolveLocalFallback(link), imageLoader, theme);
+    }
+
     static void openLocalFallback(Activity act, String rawPath, NativeImageLoader imageLoader, NativeTheme theme) {
         if (act == null || rawPath == null || rawPath.isEmpty()) return;
         PathTarget target = rawPath.regionMatches(true, 0, "file://", 0, 7)
-            ? PathTarget.parse(rawPath, 0)
-            : PathTarget.parseClassifiedLocal(rawPath, 0);
+            ? PathTarget.parse(rawPath, 0) : PathTarget.parseClassifiedLocal(rawPath, 0);
+        routeLocalTarget(act, target, imageLoader, theme);
+    }
+
+    private static void routeLocalTarget(Activity act, PathTarget target, NativeImageLoader imageLoader, NativeTheme theme) {
         if (target == null || target.path().isEmpty()) {
             toast(act, NativeTheme.t("这台设备上没有能处理它的应用"));
             return;
@@ -196,7 +208,7 @@ public final class NativePathRouteHelper {
     }
 
     static boolean startSaveAs(Activity act, int reqCode, String path, String mime) {
-        if (act == null || path == null || path.isEmpty()) return false;
+        if (act == null || path == null || path.trim().isEmpty()) return false;
         String useMime = (mime == null || mime.isEmpty()) ? PathTarget.guessMime(path) : mime;
         if (useMime.isEmpty()) useMime = "application/octet-stream";
         try {
@@ -206,16 +218,13 @@ public final class NativePathRouteHelper {
                 .putExtra(Intent.EXTRA_TITLE, WorkspaceFiles.name(path));
             act.startActivityForResult(intent, reqCode);
             return true;
-        } catch (ActivityNotFoundException | SecurityException e) {
+        } catch (RuntimeException e) {
             toast(act, NativeTheme.t("这台设备上没有能处理它的应用"));
             return false;
         }
     }
 
-    @FunctionalInterface
-    public interface StreamOpener {
-        OutputStream open() throws IOException;
-    }
+    @FunctionalInterface public interface StreamOpener { OutputStream open() throws IOException; }
 
     public static void writeOnSuccess(int status, InputStream in, StreamOpener sink) throws IOException {
         if (status < 200 || status >= 300) throw new IOException("HTTP " + status);
@@ -231,11 +240,12 @@ public final class NativePathRouteHelper {
         if (res != Activity.RESULT_OK || data == null || data.getData() == null) return;
         Uri dest = data.getData();
         IO.execute(() -> {
+            boolean startedEmpty = SurfaceSaveAsHelper.querySize(act.getContentResolver(), dest) == 0L;
             try {
                 copyPathToStream(act, sourcePath, () -> act.getContentResolver().openOutputStream(dest, "w"));
                 main().post(() -> toast(act, NativeTheme.t("已保存")));
             } catch (Exception e) {
-                SurfaceSaveAsHelper.deleteIfEmpty(act.getContentResolver(), dest);
+                SurfaceSaveAsHelper.cleanupFailedDestination(act.getContentResolver(), dest, startedEmpty);
                 main().post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
             }
         });
@@ -277,17 +287,12 @@ public final class NativePathRouteHelper {
         } else {
             tv.setText(text);
         }
-        sv.addView(tv, new ScrollView.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
+        sv.addView(tv, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         AlertDialog.Builder b = (theme != null ? ThemeDialogHelper.alertBuilder(act, theme) : new AlertDialog.Builder(act))
-            .setTitle(WorkspaceFiles.name(path) + (doc.partial() ? " (truncated)" : ""))
-            .setView(sv)
+            .setTitle(WorkspaceFiles.name(path) + (doc.partial() ? " (truncated)" : "")).setView(sv)
             .setNegativeButton(NativeTheme.t("关闭"), null)
             .setNeutralButton(NativeTheme.t("复制"), (d, w) -> ChatLivenessSync.copyText(act, text, WorkspaceFiles.name(path)));
-        if (onOpenEditor != null) {
-            b.setPositiveButton(NativeTheme.t("编辑代码"), (d, w) -> onOpenEditor.run());
-        }
+        if (onOpenEditor != null) b.setPositiveButton(NativeTheme.t("编辑代码"), (d, w) -> onOpenEditor.run());
         ThemeDialogHelper.showZeroAnim(b.create());
         if (range != null) {
             final int start = range[0];
@@ -384,10 +389,7 @@ public final class NativePathRouteHelper {
         if (status < 200 || status >= 300) throw new IOException("HTTP " + status);
     }
 
-    private static void refreshOrThrow(Activity act) throws IOException {
-        String err = DevBridgeClient.refreshAndProve(act);
-        if (err != null) throw new IOException(err);
-    }
+    private static void refreshOrThrow(Activity act) throws IOException { String err = DevBridgeClient.refreshAndProve(act); if (err != null) throw new IOException(err); }
 
     private static int streamFromGateway(String apiPath, StreamOpener sink) throws IOException {
         HttpURLConnection conn = NativeHostBridge.openGateway("GET", apiPath, null);
@@ -432,13 +434,6 @@ public final class NativePathRouteHelper {
         return new int[] { start, Math.max(start, end) };
     }
 
-    private static String safeErr(Exception e) {
-        String m = e.getMessage();
-        return m == null || m.trim().isEmpty() ? NativeTheme.t("读取失败") : m.trim();
-    }
-
-    private static void toast(Activity act, String msg) {
-        if (act == null || msg == null || msg.isEmpty()) return;
-        Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();
-    }
+    private static String safeErr(Exception e) { String m = e.getMessage(); return m == null || m.trim().isEmpty() ? NativeTheme.t("读取失败") : m.trim(); }
+    private static void toast(Activity act, String msg) { if (act != null && msg != null && !msg.isEmpty()) Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
 }

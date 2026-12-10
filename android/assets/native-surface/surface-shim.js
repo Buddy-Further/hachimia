@@ -9,9 +9,12 @@
   const B = window.__CC_SURFACE_BOOT || {};
   let port = null;
   let seq = 0;
+  let ackSeq = 0;
+  let lastLangAck = null;
   let suppressThemeEcho = false;
   const outbox = [];
   const pending = new Map();
+  const ackWaiters = new Map();
 
   const MAX_PORT_PAYLOAD = 12 * 1024 * 1024;
   function sendRaw(obj) {
@@ -48,14 +51,27 @@
         if (v != null) store[String(k)] = String(v);
       }
     }
-    return {
+    const api = {
       get length() { return Object.keys(store).length; },
       key(i) { const ks = Object.keys(store); return i >= 0 && i < ks.length ? ks[i] : null; },
       getItem(k) { const key = String(k); return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null; },
       setItem(k, v) {
         const key = String(k), val = String(v);
         store[key] = val;
-        if (syncToNative && !suppressThemeEcho && isSyncKey(key)) sendRaw({ t: "pref_set", k: key, v: val });
+        if (syncToNative && !suppressThemeEcho && isSyncKey(key)) {
+          if (key === "ccapp.lang") {
+            const ackId = ++ackSeq;
+            const promise = new Promise((resolve) => {
+              const timer = setTimeout(() => { ackWaiters.delete(ackId); resolve(); }, 1500);
+              if (timer && typeof timer.unref === "function") timer.unref();
+              ackWaiters.set(ackId, { resolve, timer });
+            });
+            lastLangAck = { id: ackId, promise };
+            sendRaw({ t: "pref_set", k: key, v: val, ackId });
+          } else {
+            sendRaw({ t: "pref_set", k: key, v: val });
+          }
+        }
       },
       removeItem(k) {
         const key = String(k);
@@ -69,6 +85,10 @@
         }
       },
     };
+    if (syncToNative) {
+      window.__ccSurfaceSilentDel = (k) => { delete store[String(k)]; };
+    }
+    return api;
   }
 
   const ls = makeStorage(B.prefs, true);
@@ -297,6 +317,7 @@
   // ── 6. Bridge channel registry & native → web dispatch ─────────────
   window.__ccSurfaceSend = sendRaw;
   window.__ccSurfaceBoot = B;
+  window.__ccSurfaceAwaitPref = (key) => (key === "ccapp.lang" && lastLangAck) ? lastLangAck.promise : Promise.resolve();
 
   function applyInsets(ins) {
     if (!ins) return;
@@ -312,6 +333,16 @@
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
     if (!msg || !msg.t) return;
+    if (msg.t === "pref_ack") {
+      const w = ackWaiters.get(msg.id);
+      if (w) {
+        ackWaiters.delete(msg.id);
+        clearTimeout(w.timer);
+        w.resolve();
+      }
+      if (lastLangAck && lastLangAck.id === msg.id) lastLangAck = null;
+      return;
+    }
     if (msg.t === "api_res") {
       const entry = pending.get(msg.id);
       if (!entry) return;

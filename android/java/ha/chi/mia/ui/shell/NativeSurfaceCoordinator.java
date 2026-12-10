@@ -26,6 +26,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 /**
  * Coordinates the isolated native-surface WebViews:
@@ -219,11 +220,22 @@ public final class NativeSurfaceCoordinator {
     void onSaveInstanceState(Bundle out) { PathSaveAsStore.writeToBundle(out, act, restoredSaveAsPath); }
     void onRestoreInstanceState(Bundle in) { restoredSaveAsPath = PathSaveAsStore.readFromBundle(in); }
 
+    public static boolean runGuardedSaveAs(BooleanSupplier tryBegin, BooleanSupplier launch, Runnable clearPending) {
+        if (!tryBegin.getAsBoolean()) return false;
+        boolean ok = false;
+        try {
+            ok = launch.getAsBoolean();
+            return ok;
+        } finally {
+            if (!ok && clearPending != null) clearPending.run();
+        }
+    }
+
     private boolean startPathSaveAs(String path, String mime) {
-        if (destroyed || !PathSaveAsStore.tryBegin(act, path)) return false;
-        boolean ok = NativePathRouteHelper.startSaveAs(act, REQ_PATH_SAVE_AS, path, mime);
-        if (!ok) PathSaveAsStore.clearPending(act);
-        return ok;
+        return !destroyed && runGuardedSaveAs(
+            () -> PathSaveAsStore.tryBegin(act, path),
+            () -> NativePathRouteHelper.startSaveAs(act, REQ_PATH_SAVE_AS, path, mime),
+            () -> PathSaveAsStore.clearPending(act));
     }
 
     void onOpenPath(String path, int line) {
@@ -310,26 +322,10 @@ public final class NativeSurfaceCoordinator {
                 chatView.setPageHeader(pg, title.isEmpty() ? fallback : title, sub, NativeSurfaceCoordinator.this::closeCenterPage);
             }
 
-            @Override public void onPageChanged(String page) {
-                if (destroyed || paneMode != NativeWebSurfacePane.Mode.PAGE) return;
-                drawerView.setActivePage(page);
-            }
-
-            @Override public void onCloseRequested() {
-                if (destroyed) return;
-                if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings();
-                else closeCenterPage();
-            }
-
-            @Override public void onOpenPage(String page, String sub) {
-                if (destroyed) return;
-                if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings();
-                openCenterPage(page, sub);
-            }
-
-            @Override public void onOpenSettings(String cat, boolean issue, boolean profile) {
-                if (!destroyed) openSettings(cat, issue, profile);
-            }
+            @Override public void onPageChanged(String page) { if (!destroyed && paneMode == NativeWebSurfacePane.Mode.PAGE) drawerView.setActivePage(page); }
+            @Override public void onCloseRequested() { if (!destroyed) { if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings(); else closeCenterPage(); } }
+            @Override public void onOpenPage(String page, String sub) { if (!destroyed) { if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings(); openCenterPage(page, sub); } }
+            @Override public void onOpenSettings(String cat, boolean issue, boolean profile) { if (!destroyed) openSettings(cat, issue, profile); }
 
             @Override public void onOpenSession(String sid, String query, String bookmarkUuid, int bookmarkPara) {
                 if (destroyed || sid.isEmpty()) return;
@@ -356,37 +352,12 @@ public final class NativeSurfaceCoordinator {
                 }
             }
 
-            @Override public void onOpenFiles(String path) {
-                if (destroyed) return;
-                if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings();
-                shellHooks.onOpenFilesAt(path);
-            }
-
-            @Override public void onOpenPath(String path, int line) {
-                if (destroyed || path.isEmpty()) return;
-                if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings();
-                NativeSurfaceCoordinator.this.onOpenPath(path, line);
-            }
-
+            @Override public void onOpenFiles(String path) { if (!destroyed) { if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings(); shellHooks.onOpenFilesAt(path); } }
+            @Override public void onOpenPath(String path, int line) { if (!destroyed && !path.isEmpty()) { if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings(); NativeSurfaceCoordinator.this.onOpenPath(path, line); } }
             @Override public void onOpenTerm(String cwd) { onOpenTerm(cwd, ""); }
-
-            @Override public void onOpenTerm(String cwd, String login) {
-                if (destroyed) return;
-                if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings();
-                shellHooks.onOpenTerminalAt(cwd, login);
-            }
-
-            @Override public void onOpenGit(String cwd) {
-                if (destroyed) return;
-                if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings();
-                if (tools != null) tools.admin(ToolAdminPanel.Section.GIT);
-            }
-
-            @Override public void onOpenBrowser(String url) {
-                if (destroyed) return;
-                if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings();
-                if (tools != null) tools.browser(url);
-            }
+            @Override public void onOpenTerm(String cwd, String login) { if (!destroyed) { if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings(); shellHooks.onOpenTerminalAt(cwd, login); } }
+            @Override public void onOpenGit(String cwd) { if (!destroyed) { if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings(); if (tools != null) tools.admin(ToolAdminPanel.Section.GIT); } }
+            @Override public void onOpenBrowser(String url) { if (!destroyed) { if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings(); if (tools != null) tools.browser(url); } }
 
             @Override public void onInsertDraft(String text) {
                 if (destroyed || text.isEmpty()) return;
@@ -405,11 +376,7 @@ public final class NativeSurfaceCoordinator {
                 composerView.setInputText(cur.startsWith("/") ? cur : ("/" + cur), true);
             }
 
-            @Override public void onEditNavPins() {
-                if (destroyed) return;
-                closeSettings();
-                shellHooks.onOpenDrawerForPinEdit();
-            }
+            @Override public void onEditNavPins() { if (!destroyed) { closeSettings(); shellHooks.onOpenDrawerForPinEdit(); } }
 
             @Override public void onThemePreferenceChanged() {
                 if (destroyed) return;
@@ -426,9 +393,7 @@ public final class NativeSurfaceCoordinator {
             @Override public void onDataMutated(String apiPath) {
                 if (destroyed) return;
                 controller.onSurfaceDataMutated(apiPath);
-                if (shouldRefreshAccountState(apiPath)) {
-                    uiSync.refreshAccountState();
-                }
+                if (shouldRefreshAccountState(apiPath)) uiSync.refreshAccountState();
             }
 
             @Override public boolean onLaunchFileChooser(Intent intent, ValueCallback<Uri[]> callback) {

@@ -141,7 +141,7 @@ test("#32 POST /api/settings 切换官方登录与 API Key 接口后立即更新
   }
 });
 
-function createViewerBridgeHarness(initialPrefs = {}) {
+function createViewerBridgeHarness(initialPrefs = {}, statFn = null, confirmFn = () => true) {
   const shimSrc = fs.readFileSync(new URL("../../android/assets/native-surface/surface-shim.js", import.meta.url), "utf8");
   const viewer16 = fs.readFileSync(new URL("../web/app/16-viewer-git.js", import.meta.url), "utf8");
   const viewer17 = fs.readFileSync(new URL("../web/app/17-office.js", import.meta.url), "utf8");
@@ -239,7 +239,7 @@ function createViewerBridgeHarness(initialPrefs = {}) {
     const tk = (s) => String(s);
     const esc = (s) => String(s ?? "");
     const toast = () => {};
-    const confirm = () => true;
+    const confirm = (msg) => globalThis.__hConfirm(msg);
     const fmtSize = (n) => String(n);
     const fileUrl = (p) => "/api/file?path=" + encodeURIComponent(p);
     const dropReq = () => {};
@@ -267,7 +267,10 @@ function createViewerBridgeHarness(initialPrefs = {}) {
     const renderProjects = () => {}, renderSched = () => {}, schedPollSet = () => {}, refreshQuota = () => {};
     let setOpen = false, setCatOpen = null, setCatShown = "-", setBaseRead = null, curPage = null, pageSub = "", pageTitleOv = "";
     let api = async (u) => {
-      if (String(u).startsWith("/api/file/stat")) return { dir: false, kind: "text", path: "/w/init.txt", size: 10, readonly: false };
+      if (String(u).startsWith("/api/file/stat")) {
+        const p = decodeURIComponent(String(u).slice("/api/file/stat?path=".length));
+        return globalThis.__hStat ? globalThis.__hStat(p) : { dir: false, kind: "text", path: "/w/init.txt", size: 10, readonly: false };
+      }
       return {};
     };
     const indexedDB = { open() { return { set onerror(fn) { fn(); } }; } };
@@ -277,6 +280,8 @@ ${tailJs}
     globalThis.__hApi = { VW, draftSave, draftClear, vwRenderActs, __sfFlushDraft, closeViewer, openViewer: __sfOrigOpenViewer };
   })();`;
   sandbox.__hEl = makeEl;
+  sandbox.__hStat = statFn;
+  sandbox.__hConfirm = confirmFn;
   vm.runInContext(appWrap, sandbox, { filename: "assembled-viewer.js" });
   return { sandbox, sent, makeEl, deliverToWeb: (obj) => portOnMessage({ data: JSON.stringify(obj) }) };
 }
@@ -357,4 +362,198 @@ test("RT-B08 1 MiB 多引号文本 JSON > 1.5 MiB 时清除旧草稿；navigate 
   deliverToWeb({ t: "navigate", page: "/w/other.txt", sub: "0", cat: "", draft: otherDraft });
   assert.equal(sent.some((m) => m.t === "pref_set"), false);
   await new Promise((r) => setTimeout(r, 30));
+});
+
+test("R2B-01 & R2B-11 realpath alias 恢复草稿、navigate 覆盖旧 ls 与无草稿清除残留", async () => {
+  const staleV1 = JSON.stringify({ at: 100, text: "stale-ls-v1" });
+  const freshV2 = JSON.stringify({ at: 5000, text: "fresh-native-v2" });
+  const sdDraft = JSON.stringify({ at: 3000, text: "sdcard-realpath-draft" });
+  let confirmCalls = 0;
+  const { sandbox, sent, deliverToWeb } = createViewerBridgeHarness(
+    { "cc.draft:/w/c.txt": staleV1 },
+    (p) => ({
+      dir: false,
+      kind: "text",
+      path: p.replace(/^\/sdcard(?=\/)/, "/storage/emulated/0"),
+      size: 10,
+      readonly: false,
+    }),
+    () => { confirmCalls++; return true; },
+  );
+  await new Promise((r) => setTimeout(r, 30));
+  sent.length = 0;
+
+  // 1) R2B-11: navigate with msg.draft overrides stale in-memory ls without pref_set echo
+  deliverToWeb({ t: "navigate", page: "/w/c.txt", sub: "0", cat: "", draft: freshV2 });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(sandbox.__hApi.VW.text, "fresh-native-v2",
+    "R2B-11 newer msg.draft must override stale ls entry");
+  assert.equal(sent.some((m) => m.t === "pref_set"), false,
+    "R2B-11 hydrating msg.draft over stale ls must not echo pref_set");
+
+  // 2) R2B-01: navigate /sdcard/... -> /api/file/stat realpath /storage/emulated/0/... restores draft
+  sent.length = 0;
+  deliverToWeb({ t: "navigate", page: "/sdcard/hachimia/notes.md", sub: "0", cat: "", draft: sdDraft });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(sandbox.__hApi.VW.text, "sdcard-realpath-draft",
+    "R2B-01 __sfEnterViewer must map /sdcard draft to /storage/emulated/0 realpath");
+  assert.ok(confirmCalls >= 2, "R2B-01 draft recovery prompt triggered");
+  assert.equal(sent.some((m) => m.t === "pref_set"), false);
+
+  // 3) R2B-11: navigate without msg.draft clears __sfHydratedDrafts[dk] so no stale hydrated draft remains
+  sandbox.__hApi.VW.dirty = false;
+  deliverToWeb({ t: "navigate", page: "/w/nodraft.txt", sub: "0", cat: "", draft: freshV2 });
+  assert.equal(sandbox.localStorage.getItem("cc.draft:/w/nodraft.txt"), freshV2,
+    "R2B-11 navigate with msg.draft hydrates __sfHydratedDrafts");
+  deliverToWeb({ t: "navigate", page: "/w/nodraft.txt", sub: "0", cat: "" });
+  assert.equal(sandbox.localStorage.getItem("cc.draft:/w/nodraft.txt"), null,
+    "R2B-11 navigate without msg.draft clears __sfHydratedDrafts[dk]");
+  await new Promise((r) => setTimeout(r, 30));
+});
+
+test("R2B-05 i18n.js setLang 在 native-surface 等待 pref_ack 后重载，普通浏览器同步重载", async () => {
+  const shimSrc = fs.readFileSync(new URL("../../android/assets/native-surface/surface-shim.js", import.meta.url), "utf8");
+  const langsSrc = fs.readFileSync(new URL("../web/langs.js", import.meta.url), "utf8");
+  const i18nSrc = fs.readFileSync(new URL("../web/i18n.js", import.meta.url), "utf8");
+
+  // 1) Native-surface mode: waits for pref_ack before location.reload()
+  const sent = [];
+  let portOnMsg = null;
+  let reloadCalls = 0;
+  const fakePort = { start() {}, postMessage(r) { sent.push(JSON.parse(r)); }, set onmessage(f) { portOnMsg = f; }, get onmessage() { return portOnMsg; } };
+  const winListeners = new Map();
+  const sBox = {
+    console, URL, URLSearchParams, Headers, Request, Response, EventTarget, DOMException, Uint8Array, ArrayBuffer, Map, Set, Promise,
+    setTimeout, clearTimeout,
+    btoa: (s) => Buffer.from(s, "latin1").toString("base64"),
+    atob: (s) => Buffer.from(s, "base64").toString("latin1"),
+    navigator: { languages: ["zh-CN"], language: "zh-CN" },
+    location: { href: "https://test.surface.hachimia.invalid/surface.html", origin: "https://test.surface.hachimia.invalid", pathname: "/surface.html", search: "", hash: "", reload() { reloadCalls++; } },
+    history: { replaceState() {} },
+    alert(m) { throw new Error("unexpected alert: " + m); },
+    document: { readyState: "complete", documentElement: { lang: "", dir: "ltr", style: { setProperty() {} } }, write() {}, getElementById: () => null, addEventListener() {} },
+    addEventListener(t, fn) { winListeners.set(t, fn); },
+    fetch: async () => new Response("", { status: 200 }),
+    __CC_SURFACE_BOOT: { mode: "settings", prefs: { "ccapp.lang": "fr" }, insets: {} },
+  };
+  sBox.window = sBox;
+  vm.createContext(sBox);
+  vm.runInContext(shimSrc, sBox, { filename: "surface-shim.js" });
+  winListeners.get("message")({ data: "hachimia-surface", ports: [fakePort] });
+  vm.runInContext(langsSrc, sBox, { filename: "langs.js" });
+  vm.runInContext(i18nSrc, sBox, { filename: "i18n.js" });
+  sent.length = 0;
+
+  sBox.I18N.setLang("auto");
+  assert.equal(reloadCalls, 0, "R2B-05 reload must wait for pref_ack");
+  const prefSet = sent.find((m) => m.t === "pref_set" && m.k === "ccapp.lang" && m.v === "auto");
+  assert.ok(prefSet && prefSet.ackId > 0, "R2B-05 pref_set for ccapp.lang includes ackId");
+  portOnMsg({ data: JSON.stringify({ t: "pref_ack", id: prefSet.ackId, k: "ccapp.lang" }) });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(reloadCalls, 1, "R2B-05 reload fires immediately after pref_ack arrives");
+
+  // 2) Normal browser mode (no __ccSurfaceAwaitPref): reloads synchronously
+  let browserReloads = 0;
+  const lsMap = new Map([["ccapp.lang", "fr"]]);
+  const bBox = {
+    console, URL, URLSearchParams,
+    navigator: { languages: ["zh-CN"], language: "zh-CN" },
+    location: { pathname: "/", search: "", hash: "", reload() { browserReloads++; } },
+    history: { replaceState() {} },
+    localStorage: { getItem: (k) => lsMap.get(k) ?? null, setItem: (k, v) => lsMap.set(k, String(v)) },
+    alert(m) { throw new Error("unexpected alert: " + m); },
+    document: { readyState: "complete", documentElement: { lang: "", dir: "ltr" }, write() {}, getElementById: () => null, addEventListener() {} },
+  };
+  bBox.window = bBox;
+  vm.createContext(bBox);
+  vm.runInContext(langsSrc, bBox, { filename: "langs.js" });
+  vm.runInContext(i18nSrc, bBox, { filename: "i18n.js" });
+  bBox.I18N.setLang("en");
+  assert.equal(browserReloads, 1, "R2B-05 normal browser mode keeps synchronous reload");
+});
+
+test("R2B-05 连续快速两次切换语言时，旧 pref_ack 不得抢先触发 location.reload()", async () => {
+  const shimSrc = fs.readFileSync(new URL("../../android/assets/native-surface/surface-shim.js", import.meta.url), "utf8");
+  const langsSrc = fs.readFileSync(new URL("../web/langs.js", import.meta.url), "utf8");
+  const i18nSrc = fs.readFileSync(new URL("../web/i18n.js", import.meta.url), "utf8");
+
+  const sent = [];
+  let portOnMsg = null;
+  let reloadCalls = 0;
+  const fakePort = { start() {}, postMessage(r) { sent.push(JSON.parse(r)); }, set onmessage(f) { portOnMsg = f; }, get onmessage() { return portOnMsg; } };
+  const winListeners = new Map();
+  const sBox = {
+    console, URL, URLSearchParams, Headers, Request, Response, EventTarget, DOMException, Uint8Array, ArrayBuffer, Map, Set, Promise,
+    setTimeout, clearTimeout,
+    btoa: (s) => Buffer.from(s, "latin1").toString("base64"),
+    atob: (s) => Buffer.from(s, "base64").toString("latin1"),
+    navigator: { languages: ["zh-CN"], language: "zh-CN" },
+    location: { href: "https://test.surface.hachimia.invalid/surface.html", origin: "https://test.surface.hachimia.invalid", pathname: "/surface.html", search: "", hash: "", reload() { reloadCalls++; } },
+    history: { replaceState() {} },
+    alert(m) { throw new Error("unexpected alert: " + m); },
+    document: { readyState: "complete", documentElement: { lang: "", dir: "ltr", style: { setProperty() {} } }, write() {}, getElementById: () => null, addEventListener() {} },
+    addEventListener(t, fn) { winListeners.set(t, fn); },
+    fetch: async () => new Response("", { status: 200 }),
+    __CC_SURFACE_BOOT: { mode: "settings", prefs: { "ccapp.lang": "zh" }, insets: {} },
+  };
+  sBox.window = sBox;
+  vm.createContext(sBox);
+  vm.runInContext(shimSrc, sBox, { filename: "surface-shim.js" });
+  winListeners.get("message")({ data: "hachimia-surface", ports: [fakePort] });
+  vm.runInContext(langsSrc, sBox, { filename: "langs.js" });
+  vm.runInContext(i18nSrc, sBox, { filename: "i18n.js" });
+  sent.length = 0;
+
+  sBox.I18N.setLang("en");
+  const p1 = sent.find((m) => m.t === "pref_set" && m.v === "en");
+  sBox.I18N.setLang("ja");
+  const p2 = sent.find((m) => m.t === "pref_set" && m.v === "ja");
+  assert.ok(p1 && p2 && p2.ackId > p1.ackId);
+
+  portOnMsg({ data: JSON.stringify({ t: "pref_ack", id: p1.ackId, k: "ccapp.lang" }) });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(reloadCalls, 0, "R2B-05 stale pref_ack(1) must NOT trigger reload before pref_ack(2)");
+
+  portOnMsg({ data: JSON.stringify({ t: "pref_ack", id: p2.ackId, k: "ccapp.lang" }) });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(reloadCalls, 1, "R2B-05 reload fires once after latest pref_ack(2)");
+});
+
+test("R2B-01 & R2B-11 无草稿 navigate 必须清除旧内存 ls 残留与已删除 /sdcard 别名草稿", async () => {
+  // 1) Boot /sdcard/note.txt with injected alias drafts -> discard -> navigate back without draft
+  const oldAliasDraft = JSON.stringify({ at: 100, text: "OLD_DELETED_DRAFT" });
+  const hAlias = createViewerBridgeHarness(
+    {
+      "cc.draft:/sdcard/note.txt": oldAliasDraft,
+      "cc.draft:/storage/emulated/0/note.txt": oldAliasDraft,
+    },
+    (p) => ({
+      dir: false,
+      kind: "text",
+      path: p.startsWith("/sdcard/") ? "/storage/emulated/0/" + p.slice(8) : p,
+      size: 10,
+      readonly: false,
+    }),
+    () => true,
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  hAlias.sandbox.__hApi.VW.path = "/storage/emulated/0/note.txt";
+  hAlias.sandbox.__hApi.VW.dirty = false;
+  hAlias.sandbox.__hApi.draftClear();
+  hAlias.deliverToWeb({ t: "navigate", page: "/sdcard/note.txt", sub: "0", cat: "" });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(hAlias.sandbox.localStorage.getItem("cc.draft:/storage/emulated/0/note.txt"), null,
+    "R2B-01+11 discarded /sdcard alias draft must NOT resurrect from ls store on no-draft navigate");
+
+  // 2) Edited /w/evicted.txt written to ls store -> native evicts -> navigate without msg.draft must not read stale ls store
+  const evictedDraft = JSON.stringify({ at: 200, text: "EVICTED_STALE_EDIT" });
+  const hEvict = createViewerBridgeHarness({}, (p) => ({ dir: false, kind: "text", path: p, size: 10, readonly: false }), () => true);
+  await new Promise((r) => setTimeout(r, 20));
+  hEvict.sandbox.localStorage.setItem("cc.draft:/w/evicted.txt", evictedDraft);
+  hEvict.deliverToWeb({ t: "navigate", page: "/w/other.txt", sub: "0", cat: "" });
+  await new Promise((r) => setTimeout(r, 20));
+  hEvict.deliverToWeb({ t: "navigate", page: "/w/evicted.txt", sub: "0", cat: "" });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(hEvict.sandbox.localStorage.getItem("cc.draft:/w/evicted.txt"), null,
+    "R2B-11 no-draft navigate must not fall back to stale ls store draft after native eviction");
 });

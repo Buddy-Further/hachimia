@@ -46,11 +46,11 @@ public final class PathSaveAsStore {
     public static String peekMemPendingForTest() { return memPendingPath; }
 
     public static boolean canBeginPending(String memPath, boolean ownerAlive) {
-        return memPath == null || memPath.isEmpty() || !ownerAlive;
+        return memPath == null || memPath.trim().isEmpty() || !ownerAlive;
     }
 
     static synchronized boolean tryBegin(Activity act, String path) {
-        if (act == null || act.isFinishing() || act.isDestroyed() || path == null || path.isEmpty()) return false;
+        if (act == null || act.isFinishing() || act.isDestroyed() || path == null || path.trim().isEmpty()) return false;
         Activity owner = pendingOwner == null ? null : pendingOwner.get();
         if (!canBeginPending(memPendingPath, owner != null && !owner.isDestroyed())) {
             Toast.makeText(act, NativeTheme.t("正在保存，请稍后再试。"), Toast.LENGTH_SHORT).show();

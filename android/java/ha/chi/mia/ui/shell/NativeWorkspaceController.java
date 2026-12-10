@@ -151,19 +151,9 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
         if (apiPath.startsWith("/api/perm/mode")) metaSync.refreshPermModeAndQuota();
     }
 
-    void onLoggedOutFromMenu() {
-        if (destroyed) return;
-        refreshAccountProviders(); metaSync.refreshSessionModel(true); metaSync.refreshQuota(true);
-    }
-    void boot() {
-        drawerCtrl.onRefreshSessions(); metaSync.refreshPermModeAndQuota(); metaSync.refreshSessionModel();
-        metaSync.refreshProjectsAsync(); refreshAccountProviders();
-    }
-    void onHostResume() {
-        if (destroyed) return;
-        drawerCtrl.onRefreshSessions(); chatView.controller().onHostResume();
-        metaSync.refreshQuotaOnResume(); metaSync.refreshProjectsAsync(); refreshAccountProviders();
-    }
+    void onLoggedOutFromMenu() { if (!destroyed) { refreshAccountProviders(); metaSync.refreshSessionModel(true); metaSync.refreshQuota(true); } }
+    void boot() { drawerCtrl.onRefreshSessions(); metaSync.refreshPermModeAndQuota(); metaSync.refreshSessionModel(); metaSync.refreshProjectsAsync(); refreshAccountProviders(); }
+    void onHostResume() { if (!destroyed) { drawerCtrl.onRefreshSessions(); chatView.controller().onHostResume(); metaSync.refreshQuotaOnResume(); metaSync.refreshProjectsAsync(); refreshAccountProviders(); } }
     private void onSharedSettingsChanged(NativeSettingsWrites.Scope scope) {
         if (destroyed) return;
         // Settings do not change permissions. Refresh models and any relevant quota, not the global mode chip.
@@ -173,8 +163,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     boolean onActivityResult(int req, int res, Intent data) { return actions.onActivityResult(req, res, data); }
 
     void onBlockActionFromShell(String action, String blockId, String payload) {
-        LiveStatusModels.ActiveRunInfo run = activeRunForCurrent();
-        actions.handleBlockAction(action, blockId, payload, currentSessionId(), run == null ? "" : run.id());
+        LiveStatusModels.ActiveRunInfo run = activeRunForCurrent(); actions.handleBlockAction(action, blockId, payload, currentSessionId(), run == null ? "" : run.id());
     }
 
     LiveStatusModels.PendingPermInfo findPendingPermPublic(String permId) {
@@ -194,10 +183,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     @Override public void onOpenSessionsPage() { openPageOrFallback("sessions", null); }
     @Override public void onOpenBookmarksPage() { openPageOrFallback("bookmarks", drawerCtrl::onLoadBookmarks); }
     @Override public void onNavPinsChanged(List<String> pins) { if (saveNavPins != null) saveNavPins.accept(pins); }
-    @Override public void applyGlobalPermissionMode(String mode) {
-        permModeTracker.applyGlobal(mode);
-        composer.updatePermMode(permModeTracker.effectiveModeForRun(currentSessionId(), activeRunForCurrent(), chatView.controller().trackedRunId()));
-    }
+    @Override public void applyGlobalPermissionMode(String mode) { permModeTracker.applyGlobal(mode); composer.updatePermMode(permModeTracker.effectiveModeForRun(currentSessionId(), activeRunForCurrent(), chatView.controller().trackedRunId())); }
     @Override public void onWorkspaceDirDetected(String ws) {
         metaSync.setDefaultWorkspace(ws);
         String target = WorkspaceDirPolicy.resolveDetectedGlobalWorkspace(
@@ -289,12 +275,14 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
             snapshot = h.snapshot(); permModeTracker.onSnapshotHello(!h.resume(), snapshot.permMode()); permModeTracker.syncFromRuns(snapshot.runs());
             metaSync.setServerModel(snapshot.model(), snapshot.provider());
             if (liveSnapshotSink != null) liveSnapshotSink.accept(snapshot);
+            chatView.controller().reconcileLiveness(snapshot, currentSessionId());
             refreshAccountProviders(); tryAdoptFromSnapshot(); syncStripsAndDrawer(); chatView.refreshInteractiveBlocks();
         } else if (ev instanceof NativeStreamEvent.StateSnapshot ss) {
             LiveStatusModels.LiveSnapshot prev = snapshot; snapshot = ss.snapshot();
             permModeTracker.onSnapshotState(snapshot.permMode()); permModeTracker.syncFromRuns(snapshot.runs()); metaSync.setServerModel(snapshot.model(), snapshot.provider());
             if (liveSnapshotSink != null) liveSnapshotSink.accept(snapshot);
             if (!prev.provider().equals(snapshot.provider())) refreshAccountProviders();
+            chatView.controller().reconcileLiveness(snapshot, currentSessionId());
             tryAdoptFromSnapshot();
             String sid = currentSessionId(), tracked = chatView.controller().trackedRunId();
             boolean permsChanged = !prev.pendingPermsForSession(sid, tracked).equals(snapshot.pendingPermsForSession(sid, tracked));
@@ -322,7 +310,11 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
         } else if (ev instanceof NativeStreamEvent.QuotaSignal || ev instanceof NativeStreamEvent.BillingSignal) {
             metaSync.scheduleQuotaRefresh(); if (quotaSignalSink != null) quotaSignalSink.run();
         } else if (ev instanceof NativeStreamEvent.RunLifecycle rl && !"run_start".equals(rl.kind())) {
-            if (rl.sessionId().isEmpty() || rl.sessionId().equals(currentSessionId())) { metaSync.scheduleQuotaRefresh(); if (quotaSignalSink != null) quotaSignalSink.run(); }
+            permModeTracker.onRunEnded(rl.runId(), rl.sessionId());
+            if (rl.sessionId().isEmpty() || rl.sessionId().equals(currentSessionId())) {
+                metaSync.scheduleQuotaRefresh(); if (quotaSignalSink != null) quotaSignalSink.run();
+                composer.updatePermMode(permModeTracker.effectiveModeForRun(currentSessionId(), activeRunForCurrent(), chatView.controller().trackedRunId()));
+            }
         } else if (ev instanceof NativeStreamEvent.RunTokens rt) chatView.controller().applyRunTokens(rt);
         else if (ev instanceof NativeStreamEvent.AgEvent ag) chatView.controller().applyAgEvent(ag);
         else if (ev instanceof NativeStreamEvent.SubDoneEvent sub) {
@@ -368,14 +360,19 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     @Override public void onQueuePromote(String queueId) { io.execute(() -> { NativeActionClient.SimpleResult r = NativeActionClient.queuePromote(act, queueId); if (!r.ok()) ui.post(() -> toast("立即发送失败：" + r.message())); }); }
     @Override public void onQueueRemove(String queueId) { io.execute(() -> { NativeActionClient.SimpleResult r = NativeActionClient.queueRemove(act, queueId); if (!r.ok()) ui.post(() -> toast("撤销失败：" + r.message())); }); }
     @Override public void onQueueClear(List<String> queueIds) { io.execute(() -> { NativeActionClient.SimpleResult r = NativeActionClient.queueClear(act, queueIds); if (!r.ok()) ui.post(() -> toast("清空队列失败：" + r.message())); }); }
-    @Override public void onInterruptedContinue(LiveStatusModels.InterruptedRun run) { if (run != null) composerRouter.onSendMessage("上一轮被系统中断了，请从断开的地方接着做完。", List.of(), InterruptedResendHelper.continueIdem(run.id()), "auto", () -> onInterruptedDismiss(run.id())); }
+    @Override public void onInterruptedContinue(LiveStatusModels.InterruptedRun run) { if (run != null) composerRouter.onSendMessage("上一轮被系统中断了，请从断开的地方接着做完。", List.of(), InterruptedResendHelper.continueIdem(run.id()), "auto", () -> onInterruptedDismiss(run.id()), () -> composer.releaseInterruptedClick(run.id())); }
     @Override public void onInterruptedResend(LiveStatusModels.InterruptedRun run) {
         if (run == null) return;
         if (!run.text().isEmpty()) composer.setInputText(run.text(), true);
-        metaSync.applyInterruptedResend(run, dir -> { if (workingDirHandler != null) workingDirHandler.accept(dir); });
-        onInterruptedDismiss(run.id());
+        metaSync.applyInterruptedResend(run, dir -> { if (workingDirHandler != null) workingDirHandler.accept(dir); }); onInterruptedDismiss(run.id());
     }
-    @Override public void onInterruptedDismiss(String id) { if (!destroyed && !io.isShutdown()) io.execute(() -> NativeActionClient.dismissInterrupted(act, id)); }
+    @Override public void onInterruptedDismiss(String id) {
+        if (destroyed || io.isShutdown()) { composer.releaseInterruptedClick(id); return; }
+        io.execute(() -> {
+            NativeActionClient.SimpleResult r = NativeActionClient.dismissInterrupted(act, id);
+            if (!r.ok()) ui.post(() -> { if (!destroyed) composer.releaseInterruptedClick(id); });
+        });
+    }
     @Override public void onChangePermMode(String mode) { composerRouter.onChangePermMode(mode); }
     @Override public void onLoadModelsCatalog(String browseProvider, Consumer<ComposerModels.ModelsCatalog> onLoaded) { composerRouter.onLoadModelsCatalog(browseProvider, onLoaded); }
     @Override public void onSelectSessionModel(String provider, String model, String effort, boolean reset) { metaSync.onSelectSessionModel(provider, model, effort, reset); }
@@ -397,9 +394,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     @Override public void onOpenCapabilities() {
         if (openCenterPage != null) { openCenterPage.accept("caps", ""); return; }
         String cwd = chatView.controller().store().getState().cwd();
-        ThemeDialogHelper.showZeroAnim(ThemeDialogHelper.alertBuilder(act, chatView.currentTheme())
-            .setTitle(NativeTheme.t("能力与工具")).setMessage(NativeTheme.t("工作目录") + "：" + (cwd.isEmpty() ? "-" : cwd) + "\n\n" + NativeTheme.t("输入 / 调用技能和命令"))
-            .setPositiveButton(NativeTheme.t("关闭"), null).create(), null);
+        ThemeDialogHelper.showZeroAnim(ThemeDialogHelper.alertBuilder(act, chatView.currentTheme()).setTitle(NativeTheme.t("能力与工具")).setMessage(NativeTheme.t("工作目录") + "：" + (cwd.isEmpty() ? "-" : cwd) + "\n\n" + NativeTheme.t("输入 / 调用技能和命令")).setPositiveButton(NativeTheme.t("关闭"), null).create(), null);
     }
 
     private NativeWorkspaceComposerRouter.Host createRouterHost() {

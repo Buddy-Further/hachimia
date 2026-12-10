@@ -92,24 +92,21 @@ final class NativeChatController {
     void setOnLivenessChanged(Runnable listener) { this.onLivenessChanged = listener; }
     Store<ChatState> store() { return store; }
     String trackedRunId() { return liveness.trackedRunId(); }
+    String followRunId() { return liveness.followRunId(); }
     ChatLivenessTracker liveness() { return liveness; }
 
-    void beginPendingNewSend() {
-        liveness.beginPendingNewSend();
-        notifyLivenessChanged();
-    }
-
-    void cancelPendingNewSend() {
-        liveness.cancelPendingNewSend();
-        notifyLivenessChanged();
-    }
-
+    void beginPendingNewSend() { liveness.beginPendingNewSend(); notifyLivenessChanged(); }
+    void cancelPendingNewSend() { liveness.cancelPendingNewSend(); notifyLivenessChanged(); }
+    void clearAwaitingNewRunId() { liveness.clearAwaitingNewRunId(); notifyLivenessChanged(); }
+    void setQueuedBlankRunId(String runId) { liveness.setQueuedBlankRunId(runId); notifyLivenessChanged(); }
+    void reconcileLiveness(LiveStatusModels.LiveSnapshot snap, String curSid) { liveness.reconcileWithSnapshot(snap, curSid); notifyLivenessChanged(); }
     void updateLiveRunBg(LiveStatusModels.ActiveRunInfo run, List<LiveStatusModels.BgTaskInfo> bgTasks) {
         if (liveness.updateBgTasks(run, bgTasks)) notifyLivenessChanged();
     }
 
-    void setTrackedRunId(String runId) {
-        List<NativeStreamEvent> replay = liveness.setTrackedRunId(runId);
+    void setTrackedRunId(String runId) { setTrackedRunId(runId, true); }
+    void setTrackedRunId(String runId, boolean started) {
+        List<NativeStreamEvent> replay = liveness.setTrackedRunId(runId, started);
         if (!replay.isEmpty()) {
             final long gen = viewGenCounter;
             for (NativeStreamEvent ev : replay) streamHelper.handleStreamEvent(gen, ev);
@@ -117,10 +114,7 @@ final class NativeChatController {
         notifyLivenessChanged();
     }
 
-    private void notifyLivenessChanged() {
-        Runnable cb = onLivenessChanged;
-        if (cb != null && !destroyed) ui.post(cb);
-    }
+    private void notifyLivenessChanged() { Runnable cb = onLivenessChanged; if (cb != null && !destroyed) ui.post(cb); }
 
     void updateSessionCwd(String sid, String nextCwd) {
         if (sid == null || sid.isEmpty()) return;
@@ -135,7 +129,10 @@ final class NativeChatController {
         pageCache.invalidate(sid);
         ChatState cur = store.getState();
         if (!sid.equals(cur.sessionId())) return;
-        if (!cur.hasMoreNewer() && !cur.loadingInitial()) { fetchInitialPage(cur.viewGen(), sid, false, null, null, true); return; }
+        if (!cur.hasMoreNewer() && !cur.loadingInitial()) {
+            fetchInitialPage(cur.viewGen(), sid, false, null, null, true, onCwdOnUi);
+            return;
+        }
         final long gen = cur.viewGen();
         io.execute(() -> {
             NativeChatClient.PageResult res = NativeChatClient.fetchSessionPage(appCtx, sid, null, 20);
@@ -226,9 +223,8 @@ final class NativeChatController {
         streamHelper.closeSseOnly();
         long gen = ++viewGenCounter;
         batcher.reset(gen);
-        ContextUsageState preservedCtx = cur.contextUsage().withCompacting(false);
         store.setState(ChatState.initial(gen, cur.sessionId(), cur.title())
-            .withContextUsage(preservedCtx)
+            .withContextUsage(cur.contextUsage().withCompacting(false))
             .withTurnStats(cur.lastRunDurationMs(), cur.lastRunOutputTokens()));
         fetchInitialPage(gen, cur.sessionId(), triggerHotReload, null, null, false);
         fetchSessionAuxAsync(gen, cur.sessionId());
@@ -242,9 +238,8 @@ final class NativeChatController {
         long gen = ++viewGenCounter;
         batcher.reset(gen);
         if (onBeforeResetUi != null) onBeforeResetUi.run();
-        ContextUsageState preservedCtx = cur.contextUsage().withCompacting(false);
         store.setState(ChatState.initial(gen, cur.sessionId(), cur.title())
-            .withContextUsage(preservedCtx)
+            .withContextUsage(cur.contextUsage().withCompacting(false))
             .withTurnStats(cur.lastRunDurationMs(), cur.lastRunOutputTokens()));
         fetchInitialPage(gen, cur.sessionId(), false, null, null, false);
     }
@@ -345,12 +340,8 @@ final class NativeChatController {
         aux.clear();
         long gen = ++viewGenCounter;
         batcher.reset(gen);
-        ChatState cleared = new ChatState(
-            gen, "", "", "", 1,
-            List.of(), List.of(), Collections.emptyMap(),
-            "0:0", false, false, false, false, false, "", Collections.emptySet(),
-            0L, 0L, 0, ContextUsageState.EMPTY
-        );
+        ChatState cleared = new ChatState(gen, "", "", "", 1, List.of(), List.of(), Collections.emptyMap(),
+            "0:0", false, false, false, false, false, "", Collections.emptySet(), 0L, 0L, 0, ContextUsageState.EMPTY);
         return store.setState(cleared);
     }
 
@@ -383,6 +374,11 @@ final class NativeChatController {
 
     private void fetchInitialPage(long gen, String sid, boolean hotReload, String searchQuery,
                                   DrawerModels.BookmarkItem bm, boolean silentRefresh) {
+        fetchInitialPage(gen, sid, hotReload, searchQuery, bm, silentRefresh, null);
+    }
+
+    private void fetchInitialPage(long gen, String sid, boolean hotReload, String searchQuery,
+                                  DrawerModels.BookmarkItem bm, boolean silentRefresh, Consumer<String> onRefreshedCwd) {
         io.execute(() -> {
             if (destroyed || gen != viewGenCounter) return;
             long fetchStartedAt = System.currentTimeMillis();
@@ -405,10 +401,11 @@ final class NativeChatController {
             if (next.viewGen() == gen) {
                 liveness.syncFromState(next);
                 final List<LiveStatusModels.TaskItem> pageTasks = page.tasks();
+                final String refreshedCwd = (silentRefresh && onRefreshedCwd != null && !page.cwd().isEmpty()) ? page.cwd() : "";
                 ui.post(() -> {
-                    if (!destroyed && gen == viewGenCounter && globalListener != null) {
-                        globalListener.onSessionPageTasks(sid, pageTasks, fetchStartedAt);
-                    }
+                    if (destroyed || gen != viewGenCounter) return;
+                    if (!refreshedCwd.isEmpty()) onRefreshedCwd.accept(refreshedCwd);
+                    if (globalListener != null) globalListener.onSessionPageTasks(sid, pageTasks, fetchStartedAt);
                 });
             }
             String since = !page.busBoot().isEmpty() ? (page.busBoot() + "." + page.busSeq()) : "";
@@ -421,8 +418,7 @@ final class NativeChatController {
     }
 
     private void fetchSessionAuxAsync(long gen, String sid) {
-        streamHelper.fetchSessionAgentsAsync(gen, sid);
-        streamHelper.fetchSessionBookmarksAsync(gen, sid);
+        streamHelper.fetchSessionAgentsAsync(gen, sid); streamHelper.fetchSessionBookmarksAsync(gen, sid);
     }
 
     private NativeChatStreamHelper.Host createStreamHost() {

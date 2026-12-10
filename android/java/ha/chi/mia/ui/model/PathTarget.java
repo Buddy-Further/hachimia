@@ -92,12 +92,25 @@ public record PathTarget(String path, int line, Kind kind) {
             if (cut < 0 && (c == '?' || c == '#')) cut = i;
         }
         if (cut <= 0 || s.indexOf('/', cut) >= 0) return false;
+        boolean hasPreExt = s.charAt(cut - 1) == '/';
+        if (!hasPreExt) {
+            int lastSlash = s.lastIndexOf('/', cut - 1), dot = s.lastIndexOf('.', cut - 1);
+            hasPreExt = dot > lastSlash + 1 && cut - dot - 1 <= 10 && isAlnumRange(s, dot + 1, cut);
+        }
+        if (!hasPreExt) return false;
         int dotEnd = s.lastIndexOf('.', s.length() - 1);
-        if (dotEnd >= cut && dotEnd < s.length() - 1 && isAlnumRange(s, dotEnd + 1, s.length())) return false;
-        if (s.charAt(cut - 1) == '/') return true;
-        int lastSlash = s.lastIndexOf('/', cut - 1);
-        int dot = s.lastIndexOf('.', cut - 1);
-        return dot > lastSlash + 1 && cut - dot - 1 <= 10 && isAlnumRange(s, dot + 1, cut);
+        if (dotEnd < cut || dotEnd == s.length() - 1) return true;
+        if (s.charAt(cut) == '?' && s.indexOf('=', cut + 1) >= 0) return true;
+        return !isAlnumRange(s, dotEnd + 1, s.length()) || isDigitsRange(s, dotEnd + 1, s.length());
+    }
+
+    private static boolean isDigitsRange(String s, int start, int end) {
+        if (start >= end) return false;
+        for (int i = start; i < end; i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
     }
 
     private static boolean isAlnumRange(String s, int start, int end) {
@@ -109,16 +122,13 @@ public record PathTarget(String path, int line, Kind kind) {
     }
 
     public boolean isImage() { return kind == Kind.IMAGE; }
-
     public String mimeHint() { return guessMime(path); }
-
     public static boolean isApkPath(String path) { return path != null && path.toLowerCase(Locale.ROOT).endsWith(".apk"); }
 
     public static boolean isImagePath(String path) {
         String ext = extOf(path);
         return "png".equals(ext) || "jpg".equals(ext) || "jpeg".equals(ext)
-            || "gif".equals(ext) || "webp".equals(ext) || "bmp".equals(ext)
-            || "avif".equals(ext);
+            || "gif".equals(ext) || "webp".equals(ext) || "bmp".equals(ext) || "avif".equals(ext);
     }
 
     public static boolean isArchivePath(String path) {
@@ -126,16 +136,12 @@ public record PathTarget(String path, int line, Kind kind) {
         String lower = path.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".tar.gz") || lower.endsWith(".tar.bz2") || lower.endsWith(".tar.xz")) return true;
         String ext = extOf(lower);
-        return "zip".equals(ext) || "7z".equals(ext) || "tar".equals(ext)
-            || "tgz".equals(ext) || "gz".equals(ext) || "bz2".equals(ext)
-            || "xz".equals(ext) || "rar".equals(ext) || "jar".equals(ext)
-            || "tbz2".equals(ext) || "txz".equals(ext);
+        return "zip".equals(ext) || "7z".equals(ext) || "tar".equals(ext) || "tgz".equals(ext)
+            || "gz".equals(ext) || "bz2".equals(ext) || "xz".equals(ext) || "rar".equals(ext)
+            || "jar".equals(ext) || "tbz2".equals(ext) || "txz".equals(ext);
     }
 
-    public static boolean isMediaPath(String path) {
-        String ext = extOf(path);
-        return isAudioExt(ext) || isVideoExt(ext);
-    }
+    public static boolean isMediaPath(String path) { String ext = extOf(path); return isAudioExt(ext) || isVideoExt(ext); }
 
     public static String mediaMime(String path) {
         String ext = extOf(path);
@@ -189,8 +195,8 @@ public record PathTarget(String path, int line, Kind kind) {
     }
 
     private static boolean isAudioExt(String ext) {
-        return "mp3".equals(ext) || "wav".equals(ext) || "ogg".equals(ext)
-            || "m4a".equals(ext) || "flac".equals(ext) || "aac".equals(ext) || "opus".equals(ext);
+        return "mp3".equals(ext) || "wav".equals(ext) || "ogg".equals(ext) || "m4a".equals(ext)
+            || "flac".equals(ext) || "aac".equals(ext) || "opus".equals(ext);
     }
 
     private static boolean isVideoExt(String ext) {

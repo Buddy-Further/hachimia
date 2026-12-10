@@ -45,11 +45,7 @@ public final class NativeWorkspaceTools {
     private final Supplier<ChatState> state;
     private final Runnable beforeOpen, showFiles;
     private final PdfFileChooser pdfFiles;
-    private final ExecutorService statIo = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "tools-path-stat");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ExecutorService statIo = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "tools-path-stat"); t.setDaemon(true); return t; });
     private final PdfToolboxPanel.Jobs pdfJobs = new PdfToolboxPanel.Jobs() {
         private volatile String id = "";
         @Override public String latest() { return id; }
@@ -109,7 +105,6 @@ public final class NativeWorkspaceTools {
 
     void setPickSystemFileAction(Runnable action) { pickSystemFileAction = action; }
     void setSaveAsHandler(BiPredicate<String, String> handler) { saveAsHandler = handler; }
-
     ToolPanel current() { return current; }
     void applyTheme(NativeTheme next) { theme = next; if (current != null) current.applyTheme(next); }
 
@@ -164,9 +159,29 @@ public final class NativeWorkspaceTools {
         return true;
     }
 
+    public static PathTarget resolveClassifiedLocal(NativeChatView.LinkAction link) {
+        if (link == null) return null;
+        if (!link.exactPath().isEmpty()) return PathTarget.ofExactPath(link.exactPath(), link.line());
+        String t = link.target();
+        if (t == null || t.isEmpty()) return null;
+        return (t.startsWith("/") && new File(t).exists())
+            ? PathTarget.ofExactPath(t, 0) : PathTarget.parseClassifiedLocal(t, 0);
+    }
+
+    public static PathTarget resolveOpenPath(String rawPath, int explicitLine) {
+        if (rawPath == null || rawPath.isEmpty()) return null;
+        if (rawPath.startsWith("/")) {
+            return (new File(rawPath).exists() || explicitLine > 0)
+                ? PathTarget.ofExactPath(rawPath, explicitLine)
+                : preserveProgrammaticPath(rawPath, PathTarget.parseBareLocal(rawPath));
+        }
+        return PathTarget.parse(rawPath, explicitLine);
+    }
+
     boolean openLink(NativeChatView.LinkAction link) {
+        if (link == null) return false;
         if (link.kind() == NativeChatView.LinkKind.LOCAL_IMAGE || link.kind() == NativeChatView.LinkKind.LOCAL_FILE) {
-            return openClassifiedLocal(link.target());
+            return !disposed && openResolvedTarget(resolveClassifiedLocal(link));
         }
         if (link.kind() != NativeChatView.LinkKind.EXTERNAL) return false;
         var url = ToolBrowserPolicy.webUrl(link.target());
@@ -175,20 +190,8 @@ public final class NativeWorkspaceTools {
         return true;
     }
 
-    private boolean openClassifiedLocal(String classifiedTarget) {
-        if (disposed || classifiedTarget == null || classifiedTarget.isEmpty()) return false;
-        PathTarget target = (classifiedTarget.startsWith("/") && new File(classifiedTarget).exists())
-            ? PathTarget.ofExactPath(classifiedTarget, 0)
-            : PathTarget.parseClassifiedLocal(classifiedTarget, 0);
-        return openResolvedTarget(target);
-    }
-
     boolean openPath(String rawPath, int explicitLine) {
-        if (disposed || rawPath == null || rawPath.isEmpty()) return false;
-        PathTarget target = (rawPath.startsWith("/") && new File(rawPath).exists())
-            ? PathTarget.ofExactPath(rawPath, explicitLine)
-            : preserveProgrammaticPath(rawPath, PathTarget.parse(rawPath, explicitLine));
-        return openResolvedTarget(target);
+        return !disposed && openResolvedTarget(resolveOpenPath(rawPath, explicitLine));
     }
 
     private boolean openResolvedTarget(PathTarget target) {
@@ -338,15 +341,8 @@ public final class NativeWorkspaceTools {
         return workspace.isEmpty() ? files.folder() : workspace;
     }
 
-    void openGitForFiles() {
-        String cwd = files.folder();
-        if (cwd.isEmpty()) cwd = state.get().cwd();
-        admin(ToolAdminPanel.Section.GIT, cwd, "", 0);
-    }
-
-    void admin(ToolAdminPanel.Section section) {
-        admin(section, currentWorkspace(), "", 0);
-    }
+    void openGitForFiles() { String cwd = files.folder(); admin(ToolAdminPanel.Section.GIT, cwd.isEmpty() ? state.get().cwd() : cwd, "", 0); }
+    void admin(ToolAdminPanel.Section section) { admin(section, currentWorkspace(), "", 0); }
 
     void admin(ToolAdminPanel.Section section, String workspaceOverride, String targetPath, int targetLine) {
         var append = draft();
@@ -376,9 +372,7 @@ public final class NativeWorkspaceTools {
             .setItems(options.toArray(new String[0]), (dialog, which) -> actions.get(which).run()).create());
     }
 
-    private static void option(ArrayList<String> labels, ArrayList<Runnable> actions, String key, Runnable action) {
-        labels.add(NativeTheme.t(key)); actions.add(action);
-    }
+    private static void option(ArrayList<String> labels, ArrayList<Runnable> actions, String key, Runnable action) { labels.add(NativeTheme.t(key)); actions.add(action); }
 
     private Consumer<String> draft() {
         var owner = state.get();

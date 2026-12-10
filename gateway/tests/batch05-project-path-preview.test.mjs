@@ -135,6 +135,16 @@ test("#25 本地 HTML 预览：含普通空格与 %20 的同目录图片均正�
   const resPct = await fetch(resourceBase + "cover%20photo.png");
   assert.equal(resPct.status, 200);
   assert.deepEqual(Buffer.from(await resPct.arrayBuffer()), pngBytes);
+
+  // R2B-08 / R2B-07: query/fragment on preview resource (a.png?v=1.2 & icons.svg#logo.v1)
+  fs.writeFileSync(path.join(pvDir, "a.png"), pngBytes);
+  fs.writeFileSync(path.join(pvDir, "icons.svg"), "<svg><symbol id='logo.v1'/></svg>");
+  const resQDot = await fetch(resourceBase + "a.png?v=1.2");
+  assert.equal(resQDot.status, 200);
+  assert.deepEqual(Buffer.from(await resQDot.arrayBuffer()), pngBytes);
+  const resSvg = await fetch(resourceBase + "icons.svg");
+  assert.equal(resSvg.status, 200);
+  assert.ok((await resSvg.text()).includes("logo.v1"));
 });
 
 test("#26 /api/office/pdf 首次转换失败后，第二次 POST 重试成功并可 GET PDF", async () => {
