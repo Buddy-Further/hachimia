@@ -24,7 +24,9 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -33,6 +35,36 @@ import java.util.function.Consumer;
  */
 public final class PermCardActionsHelper {
     private PermCardActionsHelper() {}
+
+    public static List<String> actionKindsFor(LiveStatusModels.PendingPermInfo live, boolean isAsk, boolean isPlan) {
+        List<String> out = new ArrayList<>();
+        if (isAsk) {
+            if (PermCardStateHelper.canSubmitAskAnswers(true, live)) {
+                out.add("submit_answers");
+                out.add("deny_no_answer");
+            } else {
+                out.add("allow_only");
+                out.add("deny_toggle");
+            }
+            return out;
+        }
+        if (live != null && live.hasGuard()) {
+            out.add("guard_allow");
+            out.add("guard_deny_toggle");
+            return out;
+        }
+        if (isPlan) {
+            out.add("plan_allow_default");
+            out.add("plan_allow_auto_edit");
+            out.add("plan_deny_toggle");
+            return out;
+        }
+        out.add("allow");
+        if (live != null && !live.suggestions().isEmpty()) out.add("allow_always");
+        else if (live != null && live.suggestsEdits()) out.add("allow_auto_edit");
+        out.add("deny_toggle");
+        return out;
+    }
 
     public static void rebuildActions(
         Context c,
@@ -76,7 +108,7 @@ public final class PermCardActionsHelper {
         boolean isUserConf = "userconf".equals(guardCat);
         boolean isProject = "project".equals(guardCat);
 
-        if (isAsk) {
+        if (isAsk && PermCardStateHelper.canSubmitAskAnswers(true, live)) {
             row.addView(makePermBtn(c, theme, null, NativeTheme.t("提交回答"), true, !submitting, () -> {
                 Map<String, String> answers = askForm.collectAnswers();
                 if (answers.isEmpty()) {
@@ -91,9 +123,12 @@ public final class PermCardActionsHelper {
             row.addView(makePermBtn(c, theme, null, NativeTheme.t("不回答"), false, !submitting,
                 () -> { if (onDispatch != null) onDispatch.accept(Map.of("behavior", "deny", "message", "")); }));
             return;
-        }
-
-        if (hasGuard) {
+        } else if (isAsk) {
+            row.addView(makePermBtn(c, theme, null, NativeTheme.t("允许"), true, !submitting,
+                () -> { if (onDispatch != null) onDispatch.accept(Map.of("behavior", "allow")); }));
+            row.addView(makePermBtn(c, theme, denyOpen ? "ic_chev_up" : "ic_chev_down",
+                NativeTheme.t(denyOpen ? "收起" : "拒绝"), false, !submitting, onToggleDeny));
+        } else if (hasGuard) {
             String allowLbl = isUserConf ? NativeTheme.t("是我做的，保留")
                 : (isProject ? NativeTheme.t("允许并记住") : NativeTheme.t("允许"));
             row.addView(makePermBtn(c, theme, null, allowLbl, false, !submitting,

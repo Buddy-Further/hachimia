@@ -164,6 +164,7 @@ export function snapshot() {
       ...(q.sched ? { sched: true } : {}), ...(q.held && q.storageHold ? { storageHold: true } : {}) })),
     provider: PROVIDER.id,
     model: SETTINGS.model || PROVIDER.defaultModel || null,
+    permMode: safeModePerm(SETTINGS.permissionMode),
     lastSessionId: LAST_SESSION ? LAST_SESSION.id : null,
     interrupted: INTERRUPTED,
     recoverWarns: RECOVER_WARNS,

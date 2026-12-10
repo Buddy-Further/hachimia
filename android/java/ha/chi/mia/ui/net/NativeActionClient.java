@@ -46,8 +46,8 @@ public final class NativeActionClient {
         return sendChat(ctx, message, idem, sessionId, followRunId, pendingPin, cid, mode, null);
     }
 
-    public static SendResult sendChat(
-        Context ctx, String message, String idem, String sessionId,
+    public static Map<String, Object> buildChatBody(
+        String message, String idem, String sessionId,
         String followRunId, Map<String, Object> pendingPin, String cid, String mode, String projectId
     ) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -59,6 +59,14 @@ public final class NativeActionClient {
         body.put("pin", (sessionId == null || sessionId.isEmpty()) ? pendingPin : null);
         body.put("cid", cid == null ? "" : cid);
         body.put("mode", mode == null || mode.isEmpty() ? "auto" : mode);
+        return body;
+    }
+
+    public static SendResult sendChat(
+        Context ctx, String message, String idem, String sessionId,
+        String followRunId, Map<String, Object> pendingPin, String cid, String mode, String projectId
+    ) {
+        Map<String, Object> body = buildChatBody(message, idem, sessionId, followRunId, pendingPin, cid, mode, projectId);
 
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/chat", body, 20000);
         if (!res.ok()) {
@@ -93,7 +101,7 @@ public final class NativeActionClient {
     }
 
     public static SimpleResult answerPerm(Context ctx, String runId, String permId, Map<String, Object> fields) {
-        return toSimple(DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/perm/answer", buildPermAnswerBody(runId, permId, fields), 12000));
+        return toSimpleWithServerMessage(DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/perm/answer", buildPermAnswerBody(runId, permId, fields), 12000));
     }
 
     public static PermModeResult setPermMode(Context ctx, String mode) {
@@ -410,6 +418,10 @@ public final class NativeActionClient {
         }
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
             ctx, "/api/session/" + Uri.encode(sessionId) + "/undodel", Map.of("undo", undoToken), 15000);
+        return toSimpleWithMessage(res);
+    }
+
+    public static SimpleResult toSimpleWithServerMessage(DevBridgeClient.FetchResult res) {
         return toSimpleWithMessage(res);
     }
 

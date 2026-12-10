@@ -276,14 +276,16 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
             return;
         }
 
-        if (isAsk) { detail.setVisibility(View.GONE); state.lastPreviewKey = ""; }
+        boolean canFormAsk = PermCardStateHelper.canSubmitAskAnswers(isAsk, live);
+        if (canFormAsk) { detail.setVisibility(View.GONE); state.lastPreviewKey = ""; }
+        else if (isAsk) bindDegradedAskPreview(state, detail, live);
         else bindPreview(state, detail, block, live, isPlan);
 
         String renderKey = PermCardStateHelper.buildRenderKey(block, live, state.denyOpen, submitting, theme);
         if (renderKey.equals(state.lastRenderKey)) return;
         state.lastRenderKey = renderKey;
 
-        if (isAsk && live != null && !live.questions().isEmpty()) {
+        if (canFormAsk && live != null && !live.questions().isEmpty()) {
             askForm.setFormEnabled(!submitting);
             askForm.bindQuestions(block.permId(), live.questions(), theme);
         } else {
@@ -304,6 +306,30 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
                 boolean sub = PermCardStateHelper.isSubmitting(state.runId, state.permId);
                 rebuildActionsBox(card, actionsBox, askForm, state, sub);
             });
+    }
+
+    private void bindDegradedAskPreview(CardState state, TextView detail, LiveStatusModels.PendingPermInfo live) {
+        String notice = PermCardStateHelper.askDegradedNotice(live);
+        StringBuilder sb = new StringBuilder(notice);
+        if (live != null) {
+            for (LiveStatusModels.PermQuestion q : live.questions()) {
+                if (!q.question().isEmpty()) {
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append("• ").append(q.question());
+                }
+            }
+        }
+        String text = sb.toString();
+        String pKey = "ask_degraded|" + text + "|" + System.identityHashCode(theme);
+        if (pKey.equals(state.lastPreviewKey)) return;
+        state.lastPreviewKey = pKey;
+        if (text.isEmpty()) { detail.setVisibility(View.GONE); return; }
+        detail.setVisibility(View.VISIBLE);
+        detail.setTypeface(theme.uiTypeface);
+        detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+        detail.setMaxLines(10);
+        detail.setTextColor(theme.fgSub);
+        detail.setText(text);
     }
 
     private void bindPreview(CardState state, TextView detail, PermCardBlock block, LiveStatusModels.PendingPermInfo live, boolean isPlan) {

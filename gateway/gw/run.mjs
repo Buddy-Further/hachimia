@@ -764,6 +764,7 @@ export async function startRun(item) {
   const hadAcpSid = !!run.sessionId;
   const acpEmit = (ev) => {
     if (ev?.type === "init" && ev.sessionId) noteAcpInit(run, ev.sessionId, item);
+    if (ev?.type === "perm_mode" && ev.mode) run.permMode = ev.mode;
     if (ev?.type === "tool_use" || (ev?.type === "tool_update" && ev.input && Object.keys(ev.input).length)) {
       run.paths?.feed({ type: "assistant", message: { content: [{ type: "tool_use", name: ev.name, input: ev.input }] } });
     } else if (ev?.type === "text_delta" && ev.text) {
@@ -946,7 +947,7 @@ export async function startRun(item) {
       }
     },
     timeoutMs: item.timeoutMs || 0,
-    askPermission: async ({ tool, rawName, kind, toolCallId, input, hasAlways, guard }) => {
+    askPermission: async ({ tool, rawName, rawTitle, kind, toolCallId, input, hasAlways, guard }) => {
       if (isAcpToolDisallowed(tool, kind, disallowed) || (rawName && isAcpToolDisallowed(rawName, kind, disallowed))) {
         (run.denied ||= []).push(tool);
         return { behavior: "deny" };
@@ -969,12 +970,18 @@ export async function startRun(item) {
       return new Promise((resolve) => {
         const id = "acp-perm-" + crypto.randomBytes(6).toString("hex");
         const suggestions = hasAlways ? [{ type: "addRules", rules: [{ toolName: tool }] }] : [];
+        const normPermTool = (s) => String(s || "").trim().toLowerCase().replace(/^run\s+/i, "").replace(/\(.*\)$/, "").trim();
+        const isQuestionTool = [tool, rawName, rawTitle].some((n) => {
+          const k = normPermTool(n);
+          return k === "askuserquestion" || k === "ask_question";
+        });
         const p = {
           id,
           tool,
           toolUseId: toolCallId || undefined,
           input: input || {},
           ...(guard ? { guard } : {}),
+          ...(isQuestionTool ? { answersUnsupported: true } : {}),
           suggestions,
           at: Date.now(),
           runId: run.id,
@@ -1013,6 +1020,8 @@ export async function startRun(item) {
         run.answerPerm = (pid, a) => {
           if (pid !== id || !run.perms?.has(id)) return prevAnswer ? prevAnswer(pid, a) : false;
           const allow = a.behavior === "allow";
+          const hasAnswers = !!(a?.answers && typeof a.answers === "object" && !Array.isArray(a.answers) && Object.keys(a.answers).length > 0);
+          if (p.answersUnsupported && allow && hasAnswers) return false;
           log(`${allow ? "✓ 允许" : "✗ 拒绝"} ACP 工具 ${tool}${a.always ? "（始终）" : ""}${a.interrupt ? "（并停止）" : ""}`);
           run._acpPermCancelers?.delete(cancelPerm);
           emit({ type: "perm_resolved", id, behavior: allow ? "allow" : "deny", always: !!a.always, interrupt: !!a.interrupt });
@@ -1142,6 +1151,15 @@ export async function routeRun(req, res, u, p) {
     // 不带 runId（通知里的「拒绝」）就按请求号找它属于哪一轮
     const run = b.runId ? RUNS.get(String(b.runId)) || null : runList().find((r) => r.perms && r.perms.has(String(b.id || ""))) || null;
     if (!run || !run.answerPerm) return sendJson(res, 409, { error: "gone", message: tz("这一轮已经结束了") });
+    const perm = run.perms?.get(String(b.id || ""));
+    const hasAnswers = !!(b.answers && typeof b.answers === "object" && !Array.isArray(b.answers) && Object.keys(b.answers).length > 0);
+    if (perm?.answersUnsupported && b.behavior === "allow" && hasAnswers) {
+      return sendJson(res, 422, {
+        ok: false,
+        error: "answers_unsupported",
+        message: tz("当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。"),
+      });
+    }
     if (!run.answerPerm(String(b.id || ""), {
       behavior: b.behavior === "allow" ? "allow" : "deny",
       message: b.message, interrupt: !!b.interrupt, always: !!b.always,

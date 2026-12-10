@@ -182,7 +182,7 @@
       <button class="pa-allow" data-mode="acceptEdits">${t("批准，自动接受编辑")}</button>
       <button class="pa-more">${t("再改改 ▾")}</button>`;
     }
-    if (isAskTool(pTool)) return `
+    if (isAskTool(pTool) && !p.answersUnsupported) return `
       <button class="pa-answer primary">${t("提交回答")}</button>
       <button class="pa-more">${t("不回答 ▾")}</button>`;
     const rules = permRules(p);

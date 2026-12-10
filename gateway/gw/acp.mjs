@@ -489,6 +489,7 @@ export async function runAcpTurn({
           decision = await askPermission({
             tool: toolTitle,
             rawName: toolRaw,
+            rawTitle,
             kind: toolKind,
             toolCallId: params.toolCall?.toolCallId || params.toolCall?.id || "",
             input: params.toolCall?.rawInput || params.toolCall?.input || params.toolCall || {},
@@ -500,6 +501,11 @@ export async function runAcpTurn({
           pendingPermCount = Math.max(0, pendingPermCount - 1);
         }
         if (decision && decision.behavior === "allow") {
+          const hasAnswers = !!(decision.answers && typeof decision.answers === "object" && !Array.isArray(decision.answers) && Object.keys(decision.answers).length > 0);
+          if (hasAnswers) {
+            log(`[agy-acp] ⚠️ session/request_permission 不支持传递提问答案，拒绝静默放行: ${toolTitle}`);
+            return { outcome: { outcome: "cancelled" } };
+          }
           const chosen = pickAcpAllowOption(options, !!decision.always, { allowAlwaysFallback: !run?.unattended });
           return chosen
             ? { outcome: { outcome: "selected", optionId: chosen.optionId } }

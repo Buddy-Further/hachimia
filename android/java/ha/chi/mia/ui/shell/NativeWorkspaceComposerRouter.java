@@ -41,6 +41,7 @@ final class NativeWorkspaceComposerRouter {
         void tryAdoptFromSnapshot();
         void syncStripsAndDrawer();
         void toast(String msg);
+        default void onLocalPermModeApplied(String mode) {}
         default void onOpenLoginTerminal(String method) {}
     }
 
@@ -220,7 +221,11 @@ final class NativeWorkspaceComposerRouter {
         io.execute(() -> {
             NativeActionClient.PermModeResult r = NativeActionClient.setPermMode(act, mode);
             ui.post(() -> {
-                if (r.ok()) { composer.updatePermMode(r.mode()); host.toast("已切换为「" + LiveStatusModels.permissionModeLabel(r.mode()) + "」"); }
+                if (r.ok()) {
+                    host.onLocalPermModeApplied(r.mode());
+                    composer.updatePermMode(r.mode());
+                    host.toast("已切换为「" + LiveStatusModels.permissionModeLabel(r.mode()) + "」");
+                }
                 else host.toast("切换权限模式失败：" + r.error());
             });
         });

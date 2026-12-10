@@ -63,16 +63,16 @@ public final class LiveStatusCodec {
             Map<String, Object> im = MiniJson.asObj(o);
             String id = MiniJson.str(im, "id", "");
             if (id.isEmpty()) continue;
+            String why = MiniJson.str(im, "why", "");
+            boolean unstarted = MiniJson.bool(im, "unstarted", false) || "unstarted".equals(why) || (im.containsKey("started") && !MiniJson.bool(im, "started", true));
+            boolean card = MiniJson.bool(im, "card", false) || "card".equals(why);
+            Map<String, Object> req = MiniJson.asObj(im.get("req"));
             intr.add(new LiveStatusModels.InterruptedRun(
-                id,
-                MiniJson.str(im, "sessionId", ""),
-                MiniJson.str(im, "text", ""),
-                MiniJson.str(im, "cause", ""),
-                MiniJson.numLong(im, "at", 0L),
-                MiniJson.bool(im, "unstarted", false),
-                MiniJson.bool(im, "card", false),
-                MiniJson.bool(im, "textCut", false),
-                decodeStrList(MiniJson.asArr(im.get("sideTools")))
+                id, MiniJson.str(im, "sessionId", ""), MiniJson.str(im, "text", ""),
+                MiniJson.str(im, "cause", ""), MiniJson.numLong(im, "at", 0L),
+                unstarted, card, MiniJson.bool(im, "textCut", false),
+                decodeStrList(MiniJson.asArr(im.get("sideTools"))),
+                MiniJson.str(req, "projectId", ""), decodeStrMap(MiniJson.asObj(req.get("pin")))
             ));
         }
 
@@ -91,7 +91,8 @@ public final class LiveStatusCodec {
             MiniJson.numInt(m, "maxParallel", 3),
             MiniJson.str(m, "provider", ""),
             MiniJson.str(m, "model", ""),
-            MiniJson.str(m, "lastSessionId", "")
+            MiniJson.str(m, "lastSessionId", ""),
+            MiniJson.str(m, "permMode", "")
         );
     }
 
@@ -185,8 +186,21 @@ public final class LiveStatusCodec {
             guardWhat,
             isAsk,
             isPlan,
-            questions
+            questions,
+            MiniJson.bool(m, "answersUnsupported", false)
         );
+    }
+
+    private static Map<String, String> decodeStrMap(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) return Map.of();
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : raw.entrySet()) {
+            if (e.getKey() != null && e.getValue() != null) {
+                String v = String.valueOf(e.getValue());
+                if (!v.isEmpty()) out.put(e.getKey(), v);
+            }
+        }
+        return out;
     }
 
     private static List<LiveStatusModels.PermQuestion> decodeQuestions(List<Object> arr) {

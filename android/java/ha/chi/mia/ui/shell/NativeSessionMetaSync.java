@@ -10,6 +10,7 @@ import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ComposerTextUtil;
+import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.NativeActionClient;
@@ -24,13 +25,18 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 
-/**
- * 会话模型、权限模式、额度摘要与上下文窗口上限同步器（从 NativeWorkspaceController 拆分，≤ 450 行）：
- * - 持有 modelInfo、quotaBrief 与新会话尚未发送前的 pendingNewPin；
- * - refreshSessionModel() 并发/串行拉取 /api/session-model 与 /api/models?sid=<sid>，
- *   校验 !destroyed && sid.equals(currentSessionId()) && s.viewGen() == capturedGen 后写入 contextWindow / compactLine。
- */
-final class NativeSessionMetaSync {
+/** 会话模型、权限模式、额度与上下文上限同步器（≤ 450 行）。 */
+public final class NativeSessionMetaSync {
+    public record ResendResult(
+        boolean restoreProject, String projectId, String projectPath, String projectName,
+        boolean restorePin, Map<String, String> pin, boolean showTextCutNotice
+    ) {
+        static final ResendResult NONE = new ResendResult(false, "", "", "", false, Map.of(), false);
+    }
+    public static ResendResult planInterruptedResend(String curSid, LiveStatusModels.InterruptedRun run,
+            List<NativeDrawerClient.ProjectItem> projects, boolean hasText) {
+        return InterruptedResendHelper.plan(curSid, run, projects, hasText);
+    }
     interface Host {
         boolean isDestroyed();
         String currentSessionId();
@@ -68,12 +74,8 @@ final class NativeSessionMetaSync {
     private final Runnable quotaRetryTask;
     private final Runnable quotaDebounceTask;
 
-    NativeSessionMetaSync(
-        Activity act, Handler ui, ExecutorService io,
-        NativeChatView chatView, ComposerView composer, Host host
-    ) {
-        this.act = act; this.ui = ui; this.io = io;
-        this.chatView = chatView; this.composer = composer; this.host = host;
+    NativeSessionMetaSync(Activity act, Handler ui, ExecutorService io, NativeChatView chatView, ComposerView composer, Host host) {
+        this.act = act; this.ui = ui; this.io = io; this.chatView = chatView; this.composer = composer; this.host = host;
         this.quotaRetryTask = () -> { if (!this.host.isDestroyed()) fetchQuotaAsync(false, false); };
         this.quotaDebounceTask = () -> { if (!this.host.isDestroyed()) fetchQuotaAsync(false, false); };
     }
@@ -380,67 +382,61 @@ final class NativeSessionMetaSync {
     }
 
     void onOpenQuotaHint() {
-        NativeDetailDialogs.showContextUsagePopover(
-            chatView.quotaPopoverAnchor(),
-            chatView.currentTheme(),
-            chatView.controller().store().getState().contextUsage(),
-            quotaBrief,
-            this::refreshQuotaOnly,
-            this::onOpenUsageDetail
-        );
+        NativeDetailDialogs.showContextUsagePopover(chatView.quotaPopoverAnchor(), chatView.currentTheme(),
+            chatView.controller().store().getState().contextUsage(), quotaBrief, this::refreshQuotaOnly, this::onOpenUsageDetail);
     }
-
-    void onOpenUsageDetail() {
-        NativeDetailDialogs.showContextUsageDialog(act, chatView.currentTheme(), chatView.controller().store().getState().contextUsage(), quotaBrief);
-    }
+    void onOpenUsageDetail() { NativeDetailDialogs.showContextUsageDialog(act, chatView.currentTheme(), chatView.controller().store().getState().contextUsage(), quotaBrief); }
     private void toast(String msg) { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
-
     private void evaluateQuotaWarnings() {
         QuotaPopoverHelper.QuotaWarnResult res = QuotaPopoverHelper.evaluateQuotaWarnings(qbWarnPref, qbWarnedPref, quotaBrief);
-        if (!res.updatedWarnedJson().equals(qbWarnedPref)) {
-            qbWarnedPref = res.updatedWarnedJson();
-            NativeWebSurfacePane.writeSurfacePref(act, "cc.qbWarned", qbWarnedPref);
-        }
+        if (!res.updatedWarnedJson().equals(qbWarnedPref)) { qbWarnedPref = res.updatedWarnedJson(); NativeWebSurfacePane.writeSurfacePref(act, "cc.qbWarned", qbWarnedPref); }
         if (!res.message().isEmpty()) Toast.makeText(act, res.message(), Toast.LENGTH_LONG).show();
     }
-
     List<NativeDrawerClient.ProjectItem> cachedProjects() { return cachedProjects; }
     String defaultWorkspace() { return defaultWorkspace; }
     String draftProjectId() { return draftProjectId; }
     String draftProjectPath() { return draftProjectPath; }
-
     void applyProjectsSnapshot(List<NativeDrawerClient.ProjectItem> projects, String workspace) {
         cachedProjects = projects == null ? List.of() : projects;
         if (workspace != null && !workspace.isEmpty()) defaultWorkspace = workspace;
+        if (!draftProjectId.isEmpty() && (draftProjectPath.isEmpty() || draftProjectName.isEmpty())) {
+            NativeDrawerClient.ProjectItem f = NativeBridgeEventsHelper.findProjectById(cachedProjects, draftProjectId);
+            if (f != null) { draftProjectPath = f.path(); draftProjectName = f.name(); if (!draftProjectPath.isEmpty()) composer.setWorkspaceDir(draftProjectPath); }
+        }
         syncProjectPill();
     }
-
     void refreshProjectsAsync() {
         if (host.isDestroyed() || io.isShutdown()) return;
         io.execute(() -> {
             NativeDrawerClient.ProjectsResult r = NativeDrawerClient.fetchProjects(act);
-            if (!r.ok()) return;
-            ui.post(() -> { if (!host.isDestroyed()) applyProjectsSnapshot(r.projects(), r.workspace()); });
+            if (r.ok()) ui.post(() -> { if (!host.isDestroyed()) applyProjectsSnapshot(r.projects(), r.workspace()); });
         });
     }
-
     void syncProjectPill() {
         String sid = host.currentSessionId();
         boolean hasP = !cachedProjects.isEmpty();
         if (sid.isEmpty()) {
             NativeDrawerClient.ProjectItem p = NativeBridgeEventsHelper.findProjectById(cachedProjects, draftProjectId);
             String shown = !draftProjectName.isEmpty() ? draftProjectName
-                : (p != null ? p.name() : (draftProjectPath.isEmpty() ? "" : ComposerTextUtil.basename(draftProjectPath)));
-            composer.setBoundProject(shown, hasP);
+                : (p != null ? p.name() : (!draftProjectPath.isEmpty() ? ComposerTextUtil.basename(draftProjectPath) : draftProjectId));
+            composer.setBoundProject(shown, hasP || !draftProjectId.isEmpty());
         } else {
-            NativeDrawerClient.ProjectItem matched = NativeBridgeEventsHelper.projectByCwd(
-                cachedProjects, effectiveSessionCwd(sid));
+            NativeDrawerClient.ProjectItem matched = NativeBridgeEventsHelper.projectByCwd(cachedProjects, effectiveSessionCwd(sid));
             composer.setBoundProject(matched != null ? matched.name() : "", hasP);
         }
     }
-
+    void applyInterruptedResend(LiveStatusModels.InterruptedRun run, Consumer<String> onWorkspaceDirChanged) {
+        if (run == null) return;
+        ResendResult res = planInterruptedResend(host.currentSessionId(), run, cachedProjects, !run.text().isEmpty());
+        if (res.restoreProject()) {
+            setDraftProject(res.projectId(), res.projectPath(), res.projectName());
+            if (!res.projectPath().isEmpty()) { composer.setWorkspaceDir(res.projectPath()); if (onWorkspaceDirChanged != null) onWorkspaceDirChanged.accept(res.projectPath()); }
+            else refreshProjectsAsync();
+        }
+        if (res.restorePin()) { pendingNewPin = new LinkedHashMap<>(res.pin()); refreshSessionModel(true); }
+        if (res.showTextCutNotice()) toast(NativeTheme.t("原消息太长，只恢复了前 6.5 万字"));
+    }
     void onProjectClick(boolean sessionRunning) {
-        if (!host.isDestroyed()) NativeBridgeEventsHelper.openProjectPicker(
-            act, ui, io, chatView, composer, this, host.currentSessionId(), sessionRunning, host::onProjectMoved);
+        if (!host.isDestroyed()) NativeBridgeEventsHelper.openProjectPicker(act, ui, io, chatView, composer, this, host.currentSessionId(), sessionRunning, host::onProjectMoved);
     }
 }

@@ -28,7 +28,7 @@ import java.util.Objects;
 /**
  * 权限快捷条（permBar）与中断恢复卡（intrCard）视图控制器，并向同包状态条提供统一样式辅助。
  */
-final class ComposerPermStripView {
+public final class ComposerPermStripView {
     private final Context ctx;
     private final ComposerCallbacks callbacks;
     private NativeTheme theme;
@@ -184,6 +184,14 @@ final class ComposerPermStripView {
         return sb;
     }
 
+    public static boolean shouldContinueInterrupted(LiveStatusModels.InterruptedRun run) {
+        return run != null && run.canContinue();
+    }
+
+    public static String interruptedActionLabel(LiveStatusModels.InterruptedRun run) {
+        return shouldContinueInterrupted(run) ? NativeTheme.t("继续") : NativeTheme.t("重发");
+    }
+
     private void rebuildIntrCard() {
         intrCard.removeAllViews();
         if (lastIntr == null) {
@@ -223,9 +231,8 @@ final class ComposerPermStripView {
         acts.setPadding(0, theme.dp(8), 0, 0);
 
         LiveStatusModels.InterruptedRun snap = lastIntr;
-        boolean cont = snap.canContinue();
-        View goBtn = makePermActionBtn(ctx, theme,
-            cont ? NativeTheme.t("继续") : NativeTheme.t("重发"), true);
+        boolean cont = shouldContinueInterrupted(snap);
+        View goBtn = makePermActionBtn(ctx, theme, interruptedActionLabel(snap), true);
         goBtn.setOnClickListener(v -> {
             if (callbacks == null) return;
             if (cont) callbacks.onInterruptedContinue(snap);

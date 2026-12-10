@@ -2480,3 +2480,4 @@
 2480	Aucune clé API n’est renseignée pour le point de terminaison compatible OpenAI
 2481	Aucun nom de modèle valide n’est renseigné pour le point de terminaison compatible OpenAI
 2482	L’endpoint compatible OpenAI n’est pas encore configuré : renseignez l’URL de l’endpoint, le nom du modèle et la clé API dans la fiche de configuration ci-dessous.
+2483	Le canal d’autorisation ACP actuel ne prend pas en charge le renvoi des réponses ; veuillez seulement confirmer si l’appel est autorisé, ou répondre directement dans la conversation.

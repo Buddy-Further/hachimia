@@ -2534,4 +2534,5 @@ window.I18N_DICT.en = {
   "OpenAI 兼容接口还没填 API Key": "No API key is configured for the OpenAI-compatible endpoint",
   "OpenAI 兼容接口还没填有效的模型名": "No valid model name is configured for the OpenAI-compatible endpoint",
   "OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。": "The OpenAI-compatible endpoint isn't configured yet — enter the endpoint URL, model name, and API key in the setup card below.",
+  "当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。": "The current ACP permission channel does not support returning question answers; please only confirm whether to allow the call, or reply directly in the chat.",
 };

@@ -2480,3 +2480,4 @@
 2480	API Key untuk endpoint kompatibel OpenAI belum diisi
 2481	Nama model yang valid untuk endpoint kompatibel OpenAI belum diisi
 2482	Endpoint kompatibel OpenAI belum dikonfigurasi; isi alamat endpoint, nama model, dan API Key pada kartu pengaturan di bawah ini.
+2483	Saluran izin ACP saat ini tidak mendukung pengiriman jawaban pertanyaan; harap konfirmasi izin panggilan saja, atau balas langsung di obrolan.

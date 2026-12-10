@@ -673,7 +673,11 @@ export function parkAcpEntryInPool({
         };
         translateAcpUpdate(params, st, (ev) => {
           if (ev.type === "run_tokens") return;
-          if (ev.type === "perm_mode") { entry.permMode = ev.mode; entry.appliedPermMode = ev.mode; }
+          if (ev.type === "perm_mode") {
+            entry.permMode = ev.mode;
+            entry.appliedPermMode = ev.mode;
+            if (entry.idleRun) entry.idleRun.permMode = ev.mode;
+          }
           publish({ ...ev, sessionId: activeSessionId });
         });
         if (st.usage) {

@@ -15,6 +15,7 @@ import ha.chi.mia.ui.model.MsgFooterBlock;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
 import ha.chi.mia.ui.model.NativeStreamEvent;
 import ha.chi.mia.ui.model.ParagraphBlock;
+import ha.chi.mia.ui.model.PermModeScopeTracker;
 import ha.chi.mia.ui.model.SessionSummary;
 import ha.chi.mia.ui.model.UiBlock;
 
@@ -38,6 +39,7 @@ public final class P2NativeChatAndDrawerTest {
         testComposerCodecAndDrafts();
         testLiveStatusAndPermGuards();
         testP2StreamEvents();
+        testBatch02InterruptedAndPermScope();
         testDrawerGroupingAndFiltering();
         testBookmarkAndSearchJumpLocator();
         testDrawerCodecAndAgentsLedger();
@@ -202,6 +204,102 @@ public final class P2NativeChatAndDrawerTest {
 
         NativeStreamEvent e5 = BlockCodec.decodeStreamEvent("{\"type\":\"bookmarks_changed\",\"sessionId\":\"s1\",\"op\":\"add\"}");
         assertTrue(e5 instanceof NativeStreamEvent.BookmarksChanged bc && "s1".equals(bc.sessionId()) && "add".equals(bc.op()), "bookmarks_changed event decoded");
+    }
+
+    private static void testBatch02InterruptedAndPermScope() {
+        // #1: 真实网关输出 why:"card"、unstarted/started:false、真正运行中断三种情形
+        String intrJson = "{\"interrupted\":["
+            + "{\"id\":\"i-card\",\"sessionId\":\"s-card\",\"text\":\"原文卡超时\",\"why\":\"card\",\"at\":100},"
+            + "{\"id\":\"i-unst-why\",\"sessionId\":\"s-unst1\",\"text\":\"原文未开始1\",\"why\":\"unstarted\",\"at\":200},"
+            + "{\"id\":\"i-unst-flag\",\"sessionId\":\"s-unst2\",\"text\":\"原文未开始2\",\"started\":false,\"at\":300},"
+            + "{\"id\":\"i-real\",\"sessionId\":\"s-real\",\"text\":\"原文运行中断\",\"cause\":\"stop\",\"started\":true,\"at\":400},"
+            + "{\"id\":\"i-new-req\",\"sessionId\":null,\"text\":\"65k前缀\",\"textCut\":true,\"why\":\"card\",\"at\":500,"
+            + " \"req\":{\"projectId\":\"proj-b02\",\"pin\":{\"provider\":\"gemini-key\",\"model\":\"gemini-2.5-pro\",\"effort\":\"high\"}}}"
+            + "]}";
+        LiveStatusModels.LiveSnapshot snap = LiveStatusCodec.decodeSnapshotObj(MiniJson.asObj(MiniJson.parse(intrJson)));
+        eq(snap.interrupted().size(), 5, "#1+#2 interrupted count");
+
+        LiveStatusModels.InterruptedRun rCard = snap.interruptedForSession("s-card");
+        assertTrue(rCard != null && rCard.card() && !rCard.canContinue(),
+            "#1 why:'card' even with sessionId MUST NOT allow continue (must resend original text)");
+        LiveStatusModels.InterruptedRun rUnstWhy = snap.interruptedForSession("s-unst1");
+        assertTrue(rUnstWhy != null && rUnstWhy.unstarted() && !rUnstWhy.canContinue(),
+            "#1 why:'unstarted' MUST NOT allow continue");
+        LiveStatusModels.InterruptedRun rUnstFlag = snap.interruptedForSession("s-unst2");
+        assertTrue(rUnstFlag != null && rUnstFlag.unstarted() && !rUnstFlag.canContinue(),
+            "#1 started:false MUST NOT allow continue");
+        LiveStatusModels.InterruptedRun rReal = snap.interruptedForSession("s-real");
+        assertTrue(rReal != null && !rReal.card() && !rReal.unstarted() && rReal.canContinue(),
+            "#1 real mid-run interruption with sessionId allows continue");
+
+        // #2: 新会话中断恢复 req.projectId / req.pin / textCut
+        LiveStatusModels.InterruptedRun rNew = snap.interruptedForSession("");
+        assertTrue(rNew != null && !rNew.canContinue() && rNew.textCut(), "#2 new session interrupted has textCut=true and cannot continue");
+        eq(rNew.projectId(), "proj-b02", "#2 req.projectId decoded");
+        eq(rNew.pin().get("provider"), "gemini-key", "#2 req.pin.provider decoded");
+        eq(rNew.pin().get("model"), "gemini-2.5-pro", "#2 req.pin.model decoded");
+        eq(rNew.pin().get("effort"), "high", "#2 req.pin.effort decoded");
+
+        // #3: PermModeChanged 解码 sessionId / runId 且 PermModeScopeTracker 隔离非焦点会话模式
+        NativeStreamEvent evScoped = BlockCodec.decodeStreamEvent(
+            "{\"type\":\"perm_mode\",\"mode\":\"bypassPermissions\",\"sessionId\":\"sB\",\"runId\":\"rB\"}");
+        assertTrue(evScoped instanceof NativeStreamEvent.PermModeChanged pmB
+            && "bypassPermissions".equals(pmB.mode())
+            && "sB".equals(pmB.sessionId())
+            && "rB".equals(pmB.runId()), "#3 perm_mode decodes sessionId & runId");
+
+        PermModeScopeTracker tracker = new PermModeScopeTracker();
+        tracker.applyGlobal("default");
+        boolean shouldUpdateA = tracker.onPermModeEvent((NativeStreamEvent.PermModeChanged) evScoped, "sA", "rA", null);
+        assertTrue(!shouldUpdateA, "#3 sB perm_mode while sA in foreground MUST NOT update sA composer");
+        eq(tracker.globalMode(), "default", "#3 sB perm_mode MUST NOT overwrite globalPermMode");
+        eq(tracker.effectiveMode("sA", null), "default", "#3 sA effective mode stays default");
+        eq(tracker.effectiveMode("sB", null), "bypassPermissions", "#3 switching to sB shows bypassPermissions");
+
+        NativeStreamEvent evIdleB = BlockCodec.decodeStreamEvent(
+            "{\"type\":\"perm_mode\",\"mode\":\"plan\",\"sessionId\":\"sB\"}");
+        boolean shouldUpdateA2 = tracker.onPermModeEvent((NativeStreamEvent.PermModeChanged) evIdleB, "sA", "rA", null);
+        assertTrue(!shouldUpdateA2, "#3 idle sB perm_mode while sA in foreground MUST NOT update sA");
+        eq(tracker.effectiveMode("sA", null), "default", "#3 sA stays default after idle sB switch");
+        eq(tracker.effectiveMode("sB", null), "plan", "#3 switching to sB shows updated idle plan mode");
+
+        NativeStreamEvent evGlobal = BlockCodec.decodeStreamEvent("{\"type\":\"perm_mode\",\"mode\":\"acceptEdits\"}");
+        boolean shouldUpdateAGlobal = tracker.onPermModeEvent((NativeStreamEvent.PermModeChanged) evGlobal, "sA", "rA", null);
+        assertTrue(shouldUpdateAGlobal, "#3 global perm_mode updates current view");
+        eq(tracker.globalMode(), "acceptEdits", "#3 globalMode updated");
+        eq(tracker.effectiveMode("sA", null), "acceptEdits", "#3 sA reflects new globalMode");
+        eq(tracker.effectiveMode("sB", null), "acceptEdits", "#3 global perm_mode clears stale sB cache so sB also follows acceptEdits");
+
+        // 本地切换 / !resume Hello 全量重连 / session_gone 清理缓存，且 hello/state 快照携带全局 permMode
+        tracker.onPermModeEvent((NativeStreamEvent.PermModeChanged) evIdleB, "sA", "rA", null);
+        eq(tracker.effectiveMode("sB", null), "plan", "#3 sB re-cached plan");
+        tracker.onLocalGlobalModeChanged("dontAsk");
+        eq(tracker.globalMode(), "dontAsk", "#3 local switch updates globalMode");
+        eq(tracker.effectiveMode("sB", null), "dontAsk", "#3 local global switch clears stale sB mode");
+
+        NativeStreamEvent evHelloReset = BlockCodec.decodeStreamEvent(
+            "{\"type\":\"hello\",\"boot\":\"b2\",\"cid\":\"c2\",\"busSeq\":5,\"schemaEpoch\":1,\"resume\":false,\"permMode\":\"plan\"}");
+        assertTrue(evHelloReset instanceof NativeStreamEvent.Hello hr && "plan".equals(hr.snapshot().permMode()),
+            "#3 hello snapshot decodes global permMode");
+        tracker.onPermModeEvent((NativeStreamEvent.PermModeChanged) evScoped, "sA", "rA", null);
+        eq(tracker.effectiveMode("sB", null), "bypassPermissions", "#3 sB cached bypass before reset");
+        tracker.onSnapshotHello(!((NativeStreamEvent.Hello) evHelloReset).resume(),
+            ((NativeStreamEvent.Hello) evHelloReset).snapshot().permMode());
+        eq(tracker.globalMode(), "plan", "#3 !resume hello resets globalMode from snapshot");
+        eq(tracker.effectiveMode("sB", null), "plan", "#3 !resume hello clears stale sB/rB caches");
+
+        tracker.onPermModeEvent((NativeStreamEvent.PermModeChanged) evScoped, "sA", "rA", null);
+        eq(tracker.effectiveMode("sB", null), "bypassPermissions", "#3 sB cached before session_gone");
+        tracker.onSessionGone("sB");
+        eq(tracker.effectiveMode("sB", null), "plan", "#3 session_gone clears sB scoped mode");
+
+        // #14: ACP request_permission 提问卡标记 answersUnsupported
+        LiveStatusModels.PendingPermInfo askUnsupported = LiveStatusCodec.decodeSinglePerm("r1", MiniJson.asObj(MiniJson.parse(
+            "{\"id\":\"p-acp-ask\",\"tool\":\"ask_question\",\"answersUnsupported\":true,"
+            + "\"input\":{\"questions\":[{\"question\":\"用哪种？\",\"options\":[\"A\",\"B\"]}]}}")));
+        assertTrue(askUnsupported != null && askUnsupported.isAsk() && askUnsupported.answersUnsupported()
+            && !askUnsupported.isQuickAllowable() && !askUnsupported.isSimpleBatchAllowable(),
+            "#14 answersUnsupported decoded on PendingPermInfo without enabling quick/batch allow");
     }
 
     private static void testDrawerGroupingAndFiltering() {

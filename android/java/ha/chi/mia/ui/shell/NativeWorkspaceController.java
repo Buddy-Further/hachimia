@@ -55,7 +55,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     private final NativeSettingsWrites settingsWrites;
 
     private volatile boolean destroyed;
-    private String globalPermMode = "default";
+    private final ha.chi.mia.ui.model.PermModeScopeTracker permModeTracker = new ha.chi.mia.ui.model.PermModeScopeTracker();
     private LiveStatusModels.LiveSnapshot snapshot = LiveStatusModels.LiveSnapshot.EMPTY;
     private List<LiveStatusModels.TaskItem> currentTasks = List.of();
     private Providers accountProviders;
@@ -185,9 +185,8 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
     @Override public void onOpenBookmarksPage() { openPageOrFallback("bookmarks", drawerCtrl::onLoadBookmarks); }
     @Override public void onNavPinsChanged(List<String> pins) { if (saveNavPins != null) saveNavPins.accept(pins); }
     @Override public void applyGlobalPermissionMode(String mode) {
-        if (mode != null && !mode.isEmpty()) globalPermMode = mode;
-        var run = activeRunForCurrent();
-        if (run == null || run.permMode().isEmpty()) composer.updatePermMode(globalPermMode);
+        permModeTracker.applyGlobal(mode);
+        composer.updatePermMode(permModeTracker.effectiveModeForRun(currentSessionId(), activeRunForCurrent()));
     }
     @Override public void onWorkspaceDirDetected(String ws) { composer.setWorkspaceDir(ws); metaSync.syncProjectPill(); }
     @Override public void onProjectMoved(String movedSid, String nextCwd) {
@@ -258,16 +257,13 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         List<LiveStatusModels.PendingPermInfo> perms = snapshot.pendingPermsForSession(sid, tracked);
         List<LiveStatusModels.BgTaskInfo> bgTasks = snapshot.bgTasksForSession(sid, tracked);
         chatView.setLiveStatus(!perms.isEmpty(), snapshot, tracked);
-        composer.updateLiveStatus(
-            busy, sealed, perms, currentTasks, bgTasks,
-            snapshot.queueForSession(sid, tracked),
-            snapshot.interruptedForSession(sid),
-            busy ? run.startedAt() : 0L
-        );
+        composer.updateLiveStatus(busy, sealed, perms, currentTasks, bgTasks,
+            snapshot.queueForSession(sid, tracked), snapshot.interruptedForSession(sid), busy ? run.startedAt() : 0L);
         chatView.controller().updateLiveRunBg(run, bgTasks);
         drawer.setLiveSnapshot(snapshot);
         if (accountProviders == null) syncDrawerAccountInfo();
-        composer.updatePermMode(run != null && !run.permMode().isEmpty() ? run.permMode() : globalPermMode);
+        permModeTracker.syncFromRuns(snapshot.runs());
+        composer.updatePermMode(permModeTracker.effectiveModeForRun(sid, run));
     }
 
     @Override
@@ -275,6 +271,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         if (destroyed || ev == null) return;
         if (ev instanceof NativeStreamEvent.Hello h) {
             snapshot = h.snapshot();
+            permModeTracker.onSnapshotHello(!h.resume(), snapshot.permMode());
             metaSync.setServerModel(snapshot.model(), snapshot.provider());
             if (liveSnapshotSink != null) liveSnapshotSink.accept(snapshot);
             refreshAccountProviders();
@@ -284,48 +281,41 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         } else if (ev instanceof NativeStreamEvent.StateSnapshot ss) {
             LiveStatusModels.LiveSnapshot prev = snapshot;
             snapshot = ss.snapshot();
+            permModeTracker.onSnapshotState(snapshot.permMode());
             metaSync.setServerModel(snapshot.model(), snapshot.provider());
             if (liveSnapshotSink != null) liveSnapshotSink.accept(snapshot);
             if (!prev.provider().equals(snapshot.provider())) refreshAccountProviders();
             tryAdoptFromSnapshot();
-            String sid = currentSessionId();
-            String tracked = chatView.controller().trackedRunId();
-            boolean permsChanged = !prev.pendingPermsForSession(sid, tracked)
-                .equals(snapshot.pendingPermsForSession(sid, tracked));
-            boolean runChanged = !Objects.equals(
-                prev.runForSession(sid, tracked), snapshot.runForSession(sid, tracked));
+            String sid = currentSessionId(), tracked = chatView.controller().trackedRunId();
+            boolean permsChanged = !prev.pendingPermsForSession(sid, tracked).equals(snapshot.pendingPermsForSession(sid, tracked));
+            boolean runChanged = !Objects.equals(prev.runForSession(sid, tracked), snapshot.runForSession(sid, tracked));
             syncStripsAndDrawer();
-            if (permsChanged || runChanged) {
-                chatView.refreshInteractiveBlocks(false);
-            }
+            if (permsChanged || runChanged) chatView.refreshInteractiveBlocks(false);
         } else if (ev instanceof NativeStreamEvent.TasksUpdate tu) {
-            if (tu.sessionId().isEmpty() || tu.sessionId().equals(currentSessionId())) {
-                currentTasks = tu.tasks();
-                syncStripsAndDrawer();
-            }
+            if (tu.sessionId().isEmpty() || tu.sessionId().equals(currentSessionId())) { currentTasks = tu.tasks(); syncStripsAndDrawer(); }
         } else if (ev instanceof NativeStreamEvent.PermModeChanged pm) {
-            if (!pm.mode().isEmpty()) globalPermMode = pm.mode();
-            composer.updatePermMode(pm.mode());
+            LiveStatusModels.ActiveRunInfo curRun = activeRunForCurrent();
+            if (permModeTracker.onPermModeEvent(pm, currentSessionId(), chatView.controller().trackedRunId(),
+                curRun != null ? curRun.id() : null)) {
+                composer.updatePermMode(permModeTracker.effectiveModeForRun(currentSessionId(), curRun));
+            }
         } else if (ev instanceof NativeStreamEvent.SessionModelChanged sm) {
             if (sm.sessionId().equals(currentSessionId())) metaSync.refreshSessionModel(true);
+        } else if (ev instanceof NativeStreamEvent.SessionGone sg) {
+            permModeTracker.onSessionGone(sg.sessionId());
         } else if (ev instanceof NativeStreamEvent.SessionMeta || ev instanceof NativeStreamEvent.SessionsChanged) {
             drawerCtrl.onRefreshSessions();
         } else if (ev instanceof NativeStreamEvent.QuotaSignal || ev instanceof NativeStreamEvent.BillingSignal) {
             metaSync.scheduleQuotaRefresh();
             if (quotaSignalSink != null) quotaSignalSink.run();
         } else if (ev instanceof NativeStreamEvent.RunLifecycle rl && !"run_start".equals(rl.kind())) {
-            if (rl.sessionId().isEmpty() || rl.sessionId().equals(currentSessionId())) {
-                metaSync.scheduleQuotaRefresh();
-                if (quotaSignalSink != null) quotaSignalSink.run();
-            }
+            if (rl.sessionId().isEmpty() || rl.sessionId().equals(currentSessionId())) { metaSync.scheduleQuotaRefresh(); if (quotaSignalSink != null) quotaSignalSink.run(); }
         } else if (ev instanceof NativeStreamEvent.RunTokens rt) {
             chatView.controller().applyRunTokens(rt);
         } else if (ev instanceof NativeStreamEvent.AgEvent ag) {
             chatView.controller().applyAgEvent(ag);
         } else if (ev instanceof NativeStreamEvent.SubDoneEvent sub) {
-            if (sub.sessionId().isEmpty() || sub.sessionId().equals(currentSessionId())) {
-                chatView.controller().applySubDoneEvent(sub);
-            }
+            if (sub.sessionId().isEmpty() || sub.sessionId().equals(currentSessionId())) chatView.controller().applySubDoneEvent(sub);
         }
     }
 
@@ -362,7 +352,12 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
         final String intrId = run.id();
         composerRouter.onSendMessage("上一轮被系统中断了，请从断开的地方接着做完。", List.of(), "", "auto", () -> onInterruptedDismiss(intrId));
     }
-    @Override public void onInterruptedResend(LiveStatusModels.InterruptedRun run) { composer.setInputText(run.text(), true); onInterruptedDismiss(run.id()); }
+    @Override public void onInterruptedResend(LiveStatusModels.InterruptedRun run) {
+        if (run == null) return;
+        if (!run.text().isEmpty()) composer.setInputText(run.text(), true);
+        metaSync.applyInterruptedResend(run, dir -> { if (workingDirHandler != null) workingDirHandler.accept(dir); });
+        onInterruptedDismiss(run.id());
+    }
     @Override public void onInterruptedDismiss(String id) { if (!destroyed && !io.isShutdown()) io.execute(() -> NativeActionClient.dismissInterrupted(act, id)); }
     @Override public void onChangePermMode(String mode) { composerRouter.onChangePermMode(mode); }
     @Override public void onLoadModelsCatalog(String browseProvider, Consumer<ComposerModels.ModelsCatalog> onLoaded) { composerRouter.onLoadModelsCatalog(browseProvider, onLoaded); }
@@ -408,6 +403,7 @@ final class NativeWorkspaceController implements ComposerCallbacks, NativeChatCo
             @Override public void tryAdoptFromSnapshot() { NativeWorkspaceController.this.tryAdoptFromSnapshot(); }
             @Override public void syncStripsAndDrawer() { NativeWorkspaceController.this.syncStripsAndDrawer(); }
             @Override public void toast(String msg) { NativeWorkspaceController.this.toast(msg); }
+            @Override public void onLocalPermModeApplied(String mode) { permModeTracker.onLocalGlobalModeChanged(mode); }
             @Override public void onOpenLoginTerminal(String method) { if (openLoginTermHandler != null) openLoginTermHandler.accept(method); }
         };
     }

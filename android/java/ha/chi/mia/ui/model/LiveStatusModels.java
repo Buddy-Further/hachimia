@@ -40,8 +40,18 @@ public final class LiveStatusModels {
         String guardWhat,
         boolean isAsk,
         boolean isPlan,
-        List<PermQuestion> questions
+        List<PermQuestion> questions,
+        boolean answersUnsupported
     ) {
+        public PendingPermInfo(
+            String id, String runId, String tool, String baseTool, String summary, String detail,
+            String blockedPath, String reason, List<String> suggestions, boolean suggestsEdits,
+            String guardCat, String guardWhat, boolean isAsk, boolean isPlan, List<PermQuestion> questions
+        ) {
+            this(id, runId, tool, baseTool, summary, detail, blockedPath, reason, suggestions,
+                suggestsEdits, guardCat, guardWhat, isAsk, isPlan, questions, false);
+        }
+
         public PendingPermInfo {
             id = UiBlock.safe(id);
             runId = UiBlock.safe(runId);
@@ -63,12 +73,12 @@ public final class LiveStatusModels {
 
         /** 仅普通工具权限可纳入「全部允许」批量放行（排除敏感 guard / 提问卡 / 计划卡）。 */
         public boolean isSimpleBatchAllowable() {
-            return !hasGuard() && !isAsk && !isPlan;
+            return !hasGuard() && !isAsk && !isPlan && !answersUnsupported;
         }
 
         /** 快捷权限条是否可显示单个「允许」按钮（排除 userconf / project / 提问卡 / 计划卡）。 */
         public boolean isQuickAllowable() {
-            if (isAsk || isPlan) return false;
+            if (isAsk || isPlan || answersUnsupported) return false;
             if (!hasGuard()) return true;
             return !"userconf".equals(guardCat) && !"project".equals(guardCat) && !"unknown".equals(guardCat);
         }
@@ -165,14 +175,25 @@ public final class LiveStatusModels {
         boolean unstarted,
         boolean card,
         boolean textCut,
-        List<String> sideTools
+        List<String> sideTools,
+        String projectId,
+        Map<String, String> pin
     ) {
+        public InterruptedRun(
+            String id, String sessionId, String text, String cause, long at,
+            boolean unstarted, boolean card, boolean textCut, List<String> sideTools
+        ) {
+            this(id, sessionId, text, cause, at, unstarted, card, textCut, sideTools, "", Map.of());
+        }
+
         public InterruptedRun {
             id = UiBlock.safe(id);
             sessionId = UiBlock.safe(sessionId);
             text = UiBlock.safe(text);
             cause = UiBlock.safe(cause);
             sideTools = sideTools == null ? List.of() : List.copyOf(sideTools);
+            projectId = UiBlock.safe(projectId);
+            pin = pin == null || pin.isEmpty() ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(pin));
         }
 
         public boolean canContinue() {
@@ -208,11 +229,19 @@ public final class LiveStatusModels {
         int maxParallel,
         String provider,
         String model,
-        String lastSessionId
+        String lastSessionId,
+        String permMode
     ) {
         public static final LiveSnapshot EMPTY = new LiveSnapshot(
-            List.of(), List.of(), List.of(), Collections.emptyMap(), 3, "", "", ""
+            List.of(), List.of(), List.of(), Collections.emptyMap(), 3, "", "", "", ""
         );
+
+        public LiveSnapshot(
+            List<ActiveRunInfo> runs, List<QueueEntry> queue, List<InterruptedRun> interrupted,
+            Map<String, List<BgTaskInfo>> acpBg, int maxParallel, String provider, String model, String lastSessionId
+        ) {
+            this(runs, queue, interrupted, acpBg, maxParallel, provider, model, lastSessionId, "");
+        }
 
         public LiveSnapshot {
             runs = runs == null ? List.of() : List.copyOf(runs);
@@ -231,6 +260,7 @@ public final class LiveStatusModels {
             provider = UiBlock.safe(provider);
             model = UiBlock.safe(model);
             lastSessionId = UiBlock.safe(lastSessionId);
+            permMode = UiBlock.safe(permMode);
         }
 
         public ActiveRunInfo runForSession(String sessionId, String trackedRunId) { return LiveStatusQueries.runForSession(this, sessionId, trackedRunId); }

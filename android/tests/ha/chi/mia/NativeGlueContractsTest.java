@@ -4,17 +4,25 @@ import android.text.InputType;
 import android.view.inputmethod.EditorInfo;
 
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
+import ha.chi.mia.ui.composer.ComposerPermStripView;
 import ha.chi.mia.ui.composer.ComposerPillBar;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ImageBlock;
+import ha.chi.mia.ui.model.LiveStatusCodec;
+import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.MathBlock;
+import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.PathTarget;
 import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.model.ToolEntry;
+import ha.chi.mia.ui.net.DevBridgeClient;
+import ha.chi.mia.ui.net.NativeActionClient;
+import ha.chi.mia.ui.net.NativeDrawerClient;
 import ha.chi.mia.ui.net.SurfaceGatewayClient;
 import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.shell.NativeChatView;
 import ha.chi.mia.ui.shell.NativeImageLoader;
+import ha.chi.mia.ui.shell.NativeSessionMetaSync;
 import ha.chi.mia.ui.shell.NativeSettingsEntry;
 import ha.chi.mia.ui.shell.NativeSurfaceCoordinator;
 import ha.chi.mia.ui.shell.NativeWorkspaceTools;
@@ -29,6 +37,8 @@ import ha.chi.mia.ui.web.SurfaceSaveAsHelper;
 import ha.chi.mia.ui.web.SurfaceViewerToolPanel;
 import ha.chi.mia.ui.web.TerminalPane;
 import ha.chi.mia.ui.web.ToolAdminPanel;
+import ha.chi.mia.ui.widgets.PermCardActionsHelper;
+import ha.chi.mia.ui.widgets.PermCardStateHelper;
 import ha.chi.mia.ui.widgets.ToolStepContentFormatter;
 
 import java.io.IOException;
@@ -69,6 +79,7 @@ public final class NativeGlueContractsTest {
         testToolStepJumpPathAndSurfaceViewerContracts();
         testAdversarialShellAndSecurityContracts();
         testBatch04SurfaceBridgeBehaviors();
+        testBatch02InterruptAndPermContracts();
 
         System.out.println("PASS NativeGlueContractsTest (" + passed + " assertions)");
     }
@@ -675,6 +686,87 @@ public final class NativeGlueContractsTest {
         for (ToolAdminPanel.Section sec : ToolAdminPanel.Section.values()) {
             check(!"CODE".equals(sec.name()), "#31 ToolAdminPanel.Section no longer exposes CODE: " + sec.name());
         }
+    }
+
+    private static void testBatch02InterruptAndPermContracts() {
+        // #1: 按钮文案与动作边界严格一致（why:"card"、unstarted -> 重发；仅真正运行中断 -> 继续）
+        LiveStatusModels.LiveSnapshot snap = LiveStatusCodec.decodeSnapshotObj(MiniJson.asObj(MiniJson.parse(
+            "{\"interrupted\":["
+            + "{\"id\":\"c1\",\"sessionId\":\"s1\",\"text\":\"原文A\",\"why\":\"card\"},"
+            + "{\"id\":\"u1\",\"sessionId\":\"s2\",\"text\":\"原文B\",\"why\":\"unstarted\"},"
+            + "{\"id\":\"u2\",\"sessionId\":\"s4\",\"text\":\"原文D\",\"started\":false},"
+            + "{\"id\":\"m1\",\"sessionId\":\"s3\",\"text\":\"原文C\",\"cause\":\"stop\"},"
+            + "{\"id\":\"n1\",\"sessionId\":null,\"text\":\"超长前缀\",\"textCut\":true,\"why\":\"card\","
+            + " \"req\":{\"projectId\":\"p-custom\",\"pin\":{\"provider\":\"gemini-key\",\"model\":\"gemini-2.5-pro\",\"effort\":\"high\"}}}"
+            + "]}")));
+        LiveStatusModels.InterruptedRun rCard = snap.interruptedForSession("s1");
+        LiveStatusModels.InterruptedRun rUnst = snap.interruptedForSession("s2");
+        LiveStatusModels.InterruptedRun rUnstBool = snap.interruptedForSession("s4");
+        LiveStatusModels.InterruptedRun rMid = snap.interruptedForSession("s3");
+        LiveStatusModels.InterruptedRun rNew = snap.interruptedForSession("");
+        check(!ComposerPermStripView.shouldContinueInterrupted(rCard)
+            && "重发".equals(ComposerPermStripView.interruptedActionLabel(rCard)),
+            "#1 why:'card' button label & action both resend");
+        check(!ComposerPermStripView.shouldContinueInterrupted(rUnst)
+            && "重发".equals(ComposerPermStripView.interruptedActionLabel(rUnst))
+            && !ComposerPermStripView.shouldContinueInterrupted(rUnstBool)
+            && "重发".equals(ComposerPermStripView.interruptedActionLabel(rUnstBool)),
+            "#1 why:'unstarted' & started:false button label & action both resend");
+        check(ComposerPermStripView.shouldContinueInterrupted(rMid)
+            && "继续".equals(ComposerPermStripView.interruptedActionLabel(rMid)),
+            "#1 real mid-run interrupt button label & action both continue");
+
+        // #2: 新会话重发恢复项目、模型与截断提示，且下次 sendChat 请求体携带恢复的 projectId 与 pin
+        NativeSessionMetaSync.ResendResult resNew = NativeSessionMetaSync.planInterruptedResend(
+            "", rNew,
+            List.of(new NativeDrawerClient.ProjectItem("p-custom", "CustomProj", "/ws/custom", "")),
+            true);
+        check(resNew.restoreProject() && "p-custom".equals(resNew.projectId())
+            && "/ws/custom".equals(resNew.projectPath()) && "CustomProj".equals(resNew.projectName()),
+            "#2 new session resend resolves project metadata");
+        check(resNew.restorePin() && "gemini-2.5-pro".equals(resNew.pin().get("model"))
+            && "gemini-key".equals(resNew.pin().get("provider")) && "high".equals(resNew.pin().get("effort")),
+            "#2 new session resend preserves pin");
+        check(resNew.showTextCutNotice(), "#2 new session resend triggers textCut truncation notice");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> nextSendBody = NativeActionClient.buildChatBody(
+            "超长前缀", "idem-1234", "", "", new LinkedHashMap<String, Object>(resNew.pin()), "cid-1", "auto", resNew.projectId());
+        check("p-custom".equals(nextSendBody.get("projectId")), "#2 next sendChat body carries restored projectId");
+        check(nextSendBody.get("pin") instanceof Map<?, ?> pm && "gemini-2.5-pro".equals(pm.get("model"))
+            && "gemini-key".equals(pm.get("provider")), "#2 next sendChat body carries restored pin");
+
+        // 已有会话（如 why:'card'）重发不得覆盖新会话草稿项目/模型
+        NativeSessionMetaSync.ResendResult resExisting = NativeSessionMetaSync.planInterruptedResend(
+            "s1", rCard, List.of(), false);
+        check(!resExisting.restoreProject() && !resExisting.restorePin(),
+            "#2 existing session resend does not overwrite draft project/pin");
+
+        // #14: ACP request_permission 提问卡诚实降级（禁提交伪答案，允许仅放行或拒绝）+ 422 错误透传
+        LiveStatusModels.PendingPermInfo acpAsk = LiveStatusCodec.decodeSinglePerm("r1", MiniJson.asObj(MiniJson.parse(
+            "{\"id\":\"p-acp\",\"tool\":\"ask_question\",\"answersUnsupported\":true,"
+            + "\"input\":{\"questions\":[{\"question\":\"选哪个？\",\"options\":[\"A\",\"B\"]}]}}")));
+        LiveStatusModels.PendingPermInfo claudeAsk = LiveStatusCodec.decodeSinglePerm("r2", MiniJson.asObj(MiniJson.parse(
+            "{\"id\":\"p-claude\",\"tool\":\"AskUserQuestion\",\"answersUnsupported\":false,"
+            + "\"input\":{\"questions\":[{\"question\":\"选哪个？\",\"options\":[\"A\",\"B\"]}]}}")));
+        check(!PermCardStateHelper.canSubmitAskAnswers(true, null),
+            "#14 live==null ask_question must not flash submit_answers before state arrives");
+        check(!PermCardStateHelper.canSubmitAskAnswers(true, acpAsk),
+            "#14 ACP request_permission ask_question must not allow fake answer submission");
+        check(PermCardStateHelper.canSubmitAskAnswers(true, claudeAsk),
+            "#14 standard ask_question with answer transport keeps form submission");
+        List<String> acpActions = PermCardActionsHelper.actionKindsFor(acpAsk, true, false);
+        List<String> claudeActions = PermCardActionsHelper.actionKindsFor(claudeAsk, true, false);
+        check(!acpActions.contains("submit_answers") && acpActions.contains("allow_only") && acpActions.contains("deny_toggle"),
+            "#14 degraded ACP ask_question offers explicit allow/deny without fake submit_answers: " + acpActions);
+        check(claudeActions.contains("submit_answers") && claudeActions.contains("deny_no_answer"),
+            "#14 standard ask_question keeps submit_answers & deny_no_answer: " + claudeActions);
+        check(!PermCardStateHelper.askDegradedNotice(acpAsk).isEmpty(),
+            "#14 degraded ACP ask_question provides explicit user notice");
+
+        NativeActionClient.SimpleResult err422 = NativeActionClient.toSimpleWithServerMessage(
+            new DevBridgeClient.FetchResult(false, 422, "{\"ok\":false,\"error\":\"answers_unsupported\",\"message\":\"当前 ACP 权限通道不支持回传提问答案\"}", "/api/perm/answer", "HTTP 422"));
+        check(!err422.ok() && err422.statusCode() == 422 && err422.message().contains("不支持回传提问答案"),
+            "#14 NativeActionClient surfaces server 422 message clearly");
     }
 
     private static String readRepoFile(String relPath) throws IOException {

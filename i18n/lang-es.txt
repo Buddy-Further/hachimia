@@ -2480,3 +2480,4 @@
 2480	Falta la clave API del punto de conexión compatible con OpenAI
 2481	Falta un nombre de modelo válido para el punto de conexión compatible con OpenAI
 2482	El endpoint compatible con OpenAI aún no está configurado; introduce la URL del endpoint, el nombre del modelo y la clave API en la tarjeta de configuración de abajo.
+2483	El canal de permisos ACP actual no admite devolver respuestas de preguntas; confirma solo si permites la llamada o responde directamente en el chat.

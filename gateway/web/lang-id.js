@@ -2483,4 +2483,5 @@ window.I18N_DICT["id"] = {
   "OpenAI 兼容接口还没填 API Key": "API Key untuk endpoint kompatibel OpenAI belum diisi",
   "OpenAI 兼容接口还没填有效的模型名": "Nama model yang valid untuk endpoint kompatibel OpenAI belum diisi",
   "OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。": "Endpoint kompatibel OpenAI belum dikonfigurasi; isi alamat endpoint, nama model, dan API Key pada kartu pengaturan di bawah ini.",
+  "当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。": "Saluran izin ACP saat ini tidak mendukung pengiriman jawaban pertanyaan; harap konfirmasi izin panggilan saja, atau balas langsung di obrolan.",
 };

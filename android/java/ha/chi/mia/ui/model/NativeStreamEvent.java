@@ -147,9 +147,15 @@ public sealed interface NativeStreamEvent permits
         }
     }
 
-    record PermModeChanged(String mode) implements NativeStreamEvent {
+    record PermModeChanged(String mode, String sessionId, String runId) implements NativeStreamEvent {
+        public PermModeChanged(String mode) {
+            this(mode, "", "");
+        }
+
         public PermModeChanged {
             mode = UiBlock.safe(mode);
+            sessionId = UiBlock.safe(sessionId);
+            runId = UiBlock.safe(runId);
         }
     }
 

@@ -99,7 +99,11 @@ public final class StreamEventCodec {
                 MiniJson.str(m, "sessionId", ""),
                 LiveStatusCodec.decodeTaskItems(MiniJson.asArr(m.get("tasks")))
             );
-            case "perm_mode" -> new NativeStreamEvent.PermModeChanged(MiniJson.str(m, "mode", ""));
+            case "perm_mode" -> new NativeStreamEvent.PermModeChanged(
+                MiniJson.str(m, "mode", ""),
+                MiniJson.str(m, "sessionId", ""),
+                MiniJson.str(m, "runId", "")
+            );
             case "session_model" -> new NativeStreamEvent.SessionModelChanged(
                 MiniJson.str(m, "sessionId", ""),
                 MiniJson.str(m, "model", ""),

@@ -53,7 +53,7 @@ public final class PermCardStateHelper {
         } else {
             sb.append(live.runId()).append('|').append(live.hasGuard()).append('|')
                 .append(live.guardCat()).append('|').append(live.guardWhat()).append('|')
-                .append(live.suggestsEdits()).append('|');
+                .append(live.suggestsEdits()).append('|').append(live.answersUnsupported()).append('|');
             List<String> sugs = live.suggestions();
             sb.append(sugs.size()).append('[');
             for (int i = 0; i < sugs.size(); i++) {
@@ -118,6 +118,13 @@ public final class PermCardStateHelper {
 
     public static boolean isPlanTool(String bt) { return "ExitPlanMode".equals(bt) || "exit_plan_mode".equals(bt); }
     public static boolean isAskTool(String bt) { return "AskUserQuestion".equals(bt) || "ask_question".equals(bt); }
+    public static boolean canSubmitAskAnswers(boolean isAsk, LiveStatusModels.PendingPermInfo live) {
+        return isAsk && live != null && !live.answersUnsupported();
+    }
+    public static String askDegradedNotice(LiveStatusModels.PendingPermInfo live) {
+        if (live == null || !live.answersUnsupported()) return "";
+        return NativeTheme.t("当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。");
+    }
 
     public static String compactArg(String raw) {
         if (raw == null || raw.isEmpty()) return "";

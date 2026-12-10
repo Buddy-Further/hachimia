@@ -2483,4 +2483,5 @@ window.I18N_DICT["fr"] = {
   "OpenAI 兼容接口还没填 API Key": "Aucune clé API n’est renseignée pour le point de terminaison compatible OpenAI",
   "OpenAI 兼容接口还没填有效的模型名": "Aucun nom de modèle valide n’est renseigné pour le point de terminaison compatible OpenAI",
   "OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。": "L’endpoint compatible OpenAI n’est pas encore configuré : renseignez l’URL de l’endpoint, le nom du modèle et la clé API dans la fiche de configuration ci-dessous.",
+  "当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。": "Le canal d’autorisation ACP actuel ne prend pas en charge le renvoi des réponses ; veuillez seulement confirmer si l’appel est autorisé, ou répondre directement dans la conversation.",
 };
