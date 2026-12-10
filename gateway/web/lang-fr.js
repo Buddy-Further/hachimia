@@ -2478,4 +2478,10 @@ window.I18N_DICT["fr"] = {
   "OpenAI 兼容接口还没填 API Key": "Aucune clé API n’est renseignée pour le point de terminaison compatible OpenAI",
   "OpenAI 兼容接口还没填有效的模型名": "Aucun nom de modèle valide n’est renseigné pour le point de terminaison compatible OpenAI",
   "OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。": "L’endpoint compatible OpenAI n’est pas encore configuré : renseignez l’URL de l’endpoint, le nom du modèle et la clé API dans la fiche de configuration ci-dessous.",
+  "需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型": "Une vérification de sécurité supplémentaire du compte Google est requise (Verification Required). Impossible d'appeler les modèles tant qu'elle n'est pas terminée.",
+  "去浏览器完成验证": "Effectuer la vérification dans le navigateur",
+  "重新检查登录态": "Revérifier l'état de connexion",
+  "需要完成 Google 账号额外验证后才能调用模型": "Veuillez terminer la vérification supplémentaire du compte Google avant d'appeler les modèles",
+  "官方登录态 · 待完成安全验证": "Connexion officielle · vérification de sécurité requise",
+  "需要完成 Google 账号验证": "Vérification du compte Google requise",
 };

@@ -2478,4 +2478,10 @@ window.I18N_DICT["zh-Hant"] = {
   "OpenAI 兼容接口还没填 API Key": "OpenAI 相容介面還沒填 API Key",
   "OpenAI 兼容接口还没填有效的模型名": "OpenAI 相容介面還沒填有效的模型名稱",
   "OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。": "OpenAI 相容介面尚未設定，請到下方設定卡片填寫介面位址、模型名稱與 API Key。",
+  "需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型": "需要完成 Google 帳號額外安全驗證（Verification Required），驗證完成前無法呼叫模型",
+  "去浏览器完成验证": "前往瀏覽器完成驗證",
+  "重新检查登录态": "重新檢查登入狀態",
+  "需要完成 Google 账号额外验证后才能调用模型": "需要完成 Google 帳號額外驗證後才能呼叫模型",
+  "官方登录态 · 待完成安全验证": "官方登入態 · 待完成安全驗證",
+  "需要完成 Google 账号验证": "需要完成 Google 帳號驗證",
 };

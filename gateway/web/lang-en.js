@@ -2529,4 +2529,11 @@ window.I18N_DICT.en = {
   "OpenAI 兼容接口还没填 API Key": "No API key is configured for the OpenAI-compatible endpoint",
   "OpenAI 兼容接口还没填有效的模型名": "No valid model name is configured for the OpenAI-compatible endpoint",
   "OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。": "The OpenAI-compatible endpoint isn't configured yet — enter the endpoint URL, model name, and API key in the setup card below.",
+  // ── Google 额外安全验证（Issue #3：Verification Required）──
+  "需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型": "Additional Google account verification is required (Verification Required). Models cannot be called until verification is completed.",
+  "去浏览器完成验证": "Complete verification in browser",
+  "重新检查登录态": "Recheck sign-in status",
+  "需要完成 Google 账号额外验证后才能调用模型": "Complete additional Google account verification before calling models",
+  "官方登录态 · 待完成安全验证": "Official sign-in · verification required",
+  "需要完成 Google 账号验证": "Google account verification required",
 };

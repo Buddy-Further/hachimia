@@ -42,6 +42,25 @@ function pickAuthUrl(text) {
   return urls.find((u) => /accounts\.google\.com|oauth|antigravity\.google\/(auth|login|signin|callback)/i.test(u)) || "";
 }
 
+const VERIFY_REQ_RE = /verification\s+required|verify\s+your\s+(?:account|identity)|additional\s+verification\s+required/i;
+
+/** 识别底层 agy 返回的 Google 额外安全验证状态（Issue #3：Verification Required） */
+export function isVerificationRequiredText(text) {
+  return VERIFY_REQ_RE.test(String(text || ""));
+}
+
+/** 从 Verification Required 报错输出中提取可信 Google / Antigravity 验证链接 */
+export function pickVerifyUrl(text) {
+  const urls = (String(text || "").match(/https:\/\/[^\s"'<>]+/g) || [])
+    .map((u) => u.replace(/[)\]}.,;:!?'"]+$/, ""));
+  return urls.find((u) => /accounts\.google\.com|myaccount\.google\.com|g\.co\/|antigravity\.google|cloud\.google\.com|google\.com\/(?:account|signin|verify|challenge)/i.test(u)) || "";
+}
+
+function verificationErrorLine(text) {
+  const lines = String(text || "").split("\n").map((s) => s.trim()).filter(Boolean);
+  return (lines.filter((s) => VERIFY_REQ_RE.test(s)).pop() || lines.pop() || "Verification Required").slice(0, 300);
+}
+
 function authEnv(enterprise = false) {
   // 探针/登录用的环境：只组装变量，不同步 settings.json —— 查登录态是只读操作，
   // 同步会删掉当前 API Key 模式的 modelProvider/customModelsConfig（A4）。
@@ -132,8 +151,11 @@ async function loginStart(method = "personal") {
     if (exitTimer) { clearTimeout(exitTimer); exitTimer = null; }
     if (L.done) return;
     L.done = true;
-    L.ok = code === 0;
-    log("登录：" + (L.ok ? "结束（退出码 0）" : "结束（退出码 " + code + "）"));
+    L.verificationRequired = isVerificationRequiredText(L.out);
+    L.verifyUrl = L.verificationRequired ? (pickVerifyUrl(L.out) || null) : null;
+    L.ok = code === 0 && !L.verificationRequired;
+    log("登录：" + (L.verificationRequired ? "需要额外账号验证（Verification Required）" : L.ok ? "结束（退出码 0）" : "结束（退出码 " + code + "）"));
+    if (L.verificationRequired) noteVerificationRequired(L.out);
     // 不在这里断言登录成功：是否真登上，以下一次 /api/login/status 的探测为准
     // （close 后 need=true 会强制重探）。退出码 0 只说明 agy 自己干净收尾。
     if (L.ok) toFront("登录完成").then((r) => log("登录：回到前台 → " + (r.via || r.message || "?")));
@@ -170,6 +192,7 @@ async function loginStart(method = "personal") {
         const entHint = enterprise ? { hint: tz("企业登录：请在浏览器里用公司 Google 账号完成登录") } : {};
         if (auto || manual) return resolve({ ok: true, url: auto || manual, manualUrl: manual, auto: !!auto, waitingCode: true, method: normMethod, ...entHint });
         if (!L.done) return resolve({ ok: true, pending: true, url: null, message: tz("登录还在进行，拿到授权地址后会打开"), method: normMethod, ...entHint });
+        if (L.verificationRequired) return resolve({ ok: false, verificationRequired: true, verifyUrl: L.verifyUrl, message: tz("需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型"), output: L.out.slice(-1500), method: normMethod });
         if (L.ok) return resolve({ ok: true, url: null, alreadyLoggedIn: true, method: normMethod });
         resolve({ ok: false, message: tz("没拿到登录地址"), output: L.out.slice(-1500), method: normMethod });
       }
@@ -370,6 +393,10 @@ export async function fetchAgyQuota(force = false) {
       const parsed = parseAgyQuotaJson(uRes.stdout, cRes.status === 0 ? cRes.stdout : null);
       if (!parsed) {
         const combined = `${uRes.stderr}\n${uRes.stdout}`;
+        if (isVerificationRequiredText(combined)) {
+          noteVerificationRequired(combined);
+          return markAgyQuotaStale("verification");
+        }
         const isElig = /Eligibility check failed|not currently available in your location|Account ineligible/i.test(combined);
         if (isElig && !AGY_QUOTA_INELIGIBLE_LOGGED) {
           AGY_QUOTA_INELIGIBLE_LOGGED = true;
@@ -453,6 +480,28 @@ export function noteAuthTier(tier) {
   publish({ type: "quota" });
 }
 
+/** 记录外部路径（登录输出、额度查询或 ACP 模型调用）观测到的 Google Verification Required 状态，防止回落误判为已登录 */
+export function noteVerificationRequired(rawMsg = "") {
+  const verifyUrl = pickVerifyUrl(rawMsg) || AUTH_CACHE?.v?.verifyUrl || AUTH_GOOD?.verifyUrl || null;
+  const prevEmail = AUTH_CACHE?.v?.email || AUTH_GOOD?.email || null;
+  const v = {
+    loggedIn: false,
+    verificationRequired: true,
+    verifyUrl,
+    authMethod: loginAuthMethod(),
+    email: prevEmail,
+    org: null,
+    plan: AUTH_TIER,
+    error: verificationErrorLine(rawMsg),
+  };
+  AUTH_CACHE = { at: Date.now(), v };
+  AUTH_GOOD = v;
+  clearAuthDisk();
+  noteLoggedIn(false);
+  publish({ type: "quota" });
+  return v;
+}
+
 /** `agy models` 的输出必须真像一份模型清单才算登录：至少一行是“模型 id + 显示名”，
  *  且 id 像模型 id（含数字与 -/.，不含冒号）。帮助文本/警告行即使 exit 0 也不算（A2）。 */
 function looksLikeModelList(out) {
@@ -516,14 +565,49 @@ export async function authStatus(force) {
       noteLoggedIn(false);
       return v;
     }
+    // Issue #3：Google 触发额外安全验证（Verification Required）时不得回落到 hasAgySessionFiles() 误判为已登录
+    if (isVerificationRequiredText(out)) {
+      const v = {
+        loggedIn: false,
+        verificationRequired: true,
+        verifyUrl: pickVerifyUrl(out) || null,
+        authMethod: apiKey ? "gemini-api-key" : loginAuthMethod(),
+        email: null,
+        org: null,
+        plan: AUTH_TIER,
+        error: verificationErrorLine(out),
+      };
+      AUTH_CACHE = { at: Date.now(), v }; AUTH_GOOD = v;
+      if (!apiKey) clearAuthDisk();
+      noteLoggedIn(false);
+      return v;
+    }
     if (r.status === 0 && out && looksLikeModelList(out)) {
       // 邮箱只从“账号信息”行认，别从帮助文本/文档链接里捡（A2）
       const acctLine = out.split("\n").find((l) => /account|signed.?in|email|user|profile/i.test(l));
       const em = acctLine ? acctLine.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) : null;
       const v = { loggedIn: true, authMethod: apiKey ? "gemini-api-key" : loginAuthMethod(), email: em ? em[0] : null, org: null, plan: AUTH_TIER };
       AUTH_CACHE = { at: Date.now(), v }; AUTH_GOOD = v;
+      if (LOGIN && LOGIN.verificationRequired) { LOGIN.verificationRequired = false; LOGIN.verifyUrl = null; }
       if (!apiKey) writeAuthDisk(v);
       noteLoggedIn(true);
+      return v;
+    }
+    // 若已知账号正处于 Google Verification Required 待验证态，且本次探测仍未拿到有效模型清单，不得被本地凭据文件回落洗白为已登录
+    if (!apiKey && (LOGIN?.verificationRequired || AUTH_GOOD?.verificationRequired)) {
+      const v = {
+        loggedIn: false,
+        verificationRequired: true,
+        verifyUrl: pickVerifyUrl(out) || LOGIN?.verifyUrl || AUTH_GOOD?.verifyUrl || null,
+        authMethod: loginAuthMethod(),
+        email: AUTH_GOOD?.email || null,
+        org: null,
+        plan: AUTH_TIER,
+        error: AUTH_GOOD?.error || verificationErrorLine(LOGIN?.out || out),
+      };
+      AUTH_CACHE = { at: Date.now(), v }; AUTH_GOOD = v;
+      clearAuthDisk();
+      noteLoggedIn(false);
       return v;
     }
     // 凭据文件回落：探测问不出结果时，有本地凭据文件就算登录
@@ -586,12 +670,14 @@ export async function routeLogin(req, res, u, p) {
     // 否则 10 分钟缓存名存实亡；首探（was=null）时网关刚起、缓存是空的，也不用清。
     const wasLoggedIn = loggedInKnown();
     const refresh = u.searchParams.get("refresh") === "1";
-    const st = await authStatus(need || refresh);
+    let st = await authStatus(need || refresh);
     if (st.loggedIn && wasLoggedIn === false) dropModelCache();
     let agyLimits = null;
     if (st.loggedIn) {
       if (refresh || need) {
         agyLimits = await fetchAgyQuota(true).catch(() => AGY_QUOTA);
+        // 额度探测期间若命中 Google Verification Required，立刻把本次响应切回待验证态
+        if (AUTH_CACHE?.v?.verificationRequired) st = AUTH_CACHE.v;
       } else {
         agyLimits = AGY_QUOTA;
         if (!AGY_QUOTA || Date.now() - AGY_QUOTA.at >= AGY_QUOTA_TTL_MS) {
@@ -623,7 +709,7 @@ export async function routeLogin(req, res, u, p) {
       codeSent: !!(LOGIN && LOGIN.codeSent),
       url: url || null,
       limits: st.loggedIn ? agyLimits : null,
-      last: LOGIN && LOGIN.done ? { ok: LOGIN.ok, output: LOGIN.ok ? "" : LOGIN.out.slice(-800) } : null,
+      last: LOGIN && LOGIN.done ? { ok: LOGIN.ok, verificationRequired: !!LOGIN.verificationRequired, verifyUrl: LOGIN.verifyUrl || null, output: LOGIN.ok ? "" : LOGIN.out.slice(-800) } : null,
     });
   }
   if (req.method === "POST" && p === "/api/login/code") {
@@ -657,6 +743,7 @@ export async function routeLogin(req, res, u, p) {
   }
   if (req.method === "POST" && p === "/api/login/cancel") {
     if (LOGIN && !LOGIN.done) try { killTree(LOGIN.child); } catch {}
+    if (LOGIN) { LOGIN.verificationRequired = false; LOGIN.verifyUrl = null; }
     AUTH_CACHE = null; AUTH_GOOD = null; clearAuthDisk();   // 取消登录后别在 30 秒缓存里继续显旧的登录态
     return sendJson(res, 200, { ok: true });
   }
@@ -674,6 +761,7 @@ export async function routeLogin(req, res, u, p) {
         deleted++;
       } catch {}
     }
+    if (LOGIN) { LOGIN.verificationRequired = false; LOGIN.verifyUrl = null; }
     AUTH_CACHE = null; AUTH_GOOD = null; AUTH_TIER = null; AGY_QUOTA = null;
     clearAuthDisk();
     try { fs.unlinkSync(TIER_FILE); } catch {}

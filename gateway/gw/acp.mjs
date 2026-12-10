@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import { CFG, LIVE, log, tz } from "./config.mjs";
 import { buildCapabilities, setLastInit } from "./caps.mjs";
 import { publish } from "./bus.mjs";
-import { noteAuthTier } from "./login.mjs";
+import { isVerificationRequiredText, noteAuthTier, noteVerificationRequired } from "./login.mjs";
 import { acpAgentDone } from "./agents.mjs";
 import { nowTicks, procStart } from "./leftover.mjs";
 import { checkSession, sealSession, sessionAnchor } from "./integrity.mjs";
@@ -1698,6 +1698,9 @@ export async function runAcpTurn({
   } catch (err) {
     const msg = String(err?.message || err);
     const detail = client?.stderr ? `\n${client.stderr.slice(-800)}` : "";
+    if (providerLogin && isVerificationRequiredText(`${msg}\n${client?.stderr || ""}`)) {
+      noteVerificationRequired(`${msg}\n${client?.stderr || ""}`);
+    }
     const timedOut = !!(run?.timedOut || err?.code === "ETIMEDOUT" || (timeoutMs > 0 && /timeout|timed out/i.test(msg)));
     if (timedOut && run) run.timedOut = true;
     if (activeSessionId && state.promptSent && client && !client.closed && !run?.aborted) {

@@ -2478,4 +2478,10 @@ window.I18N_DICT["id"] = {
   "OpenAI 兼容接口还没填 API Key": "API Key untuk endpoint kompatibel OpenAI belum diisi",
   "OpenAI 兼容接口还没填有效的模型名": "Nama model yang valid untuk endpoint kompatibel OpenAI belum diisi",
   "OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。": "Endpoint kompatibel OpenAI belum dikonfigurasi; isi alamat endpoint, nama model, dan API Key pada kartu pengaturan di bawah ini.",
+  "需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型": "Verifikasi keamanan tambahan akun Google diperlukan (Verification Required). Model tidak dapat dipanggil hingga verifikasi selesai.",
+  "去浏览器完成验证": "Selesaikan verifikasi di browser",
+  "重新检查登录态": "Periksa ulang status masuk",
+  "需要完成 Google 账号额外验证后才能调用模型": "Selesaikan verifikasi tambahan akun Google sebelum memanggil model",
+  "官方登录态 · 待完成安全验证": "Masuk resmi · menunggu verifikasi keamanan",
+  "需要完成 Google 账号验证": "Perlu verifikasi akun Google",
 };

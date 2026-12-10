@@ -2475,3 +2475,9 @@
 2475	API Key untuk endpoint kompatibel OpenAI belum diisi
 2476	Nama model yang valid untuk endpoint kompatibel OpenAI belum diisi
 2477	Endpoint kompatibel OpenAI belum dikonfigurasi; isi alamat endpoint, nama model, dan API Key pada kartu pengaturan di bawah ini.
+2478	Verifikasi keamanan tambahan akun Google diperlukan (Verification Required). Model tidak dapat dipanggil hingga verifikasi selesai.
+2479	Selesaikan verifikasi di browser
+2480	Periksa ulang status masuk
+2481	Selesaikan verifikasi tambahan akun Google sebelum memanggil model
+2482	Masuk resmi · menunggu verifikasi keamanan
+2483	Perlu verifikasi akun Google

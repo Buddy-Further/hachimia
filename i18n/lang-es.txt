@@ -2475,3 +2475,9 @@
 2475	Falta la clave API del punto de conexión compatible con OpenAI
 2476	Falta un nombre de modelo válido para el punto de conexión compatible con OpenAI
 2477	El endpoint compatible con OpenAI aún no está configurado; introduce la URL del endpoint, el nombre del modelo y la clave API en la tarjeta de configuración de abajo.
+2478	Se requiere una verificación de seguridad adicional de la cuenta de Google (Verification Required). No se pueden usar los modelos hasta completarla.
+2479	Completar verificación en el navegador
+2480	Volver a comprobar el estado de sesión
+2481	Completa la verificación adicional de tu cuenta de Google antes de usar los modelos
+2482	Sesión oficial · verificación de seguridad pendiente
+2483	Se requiere verificar la cuenta de Google

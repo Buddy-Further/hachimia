@@ -234,10 +234,12 @@
       const auth = s.keyMode === "login" ? s.auth : null;
       const credTxt = s.keyMode !== "login" ? (s.hasKey ? t("已配置密钥") : t("未配置"))
         : !auth ? t("官方登录态")
+        : auth.verificationRequired ? t("官方登录态 · 待完成安全验证")
         : auth.unknown ? t("官方登录态 · 问不出登录状态")
         : auth.stale ? (auth.loggedIn ? t("官方登录态 · 上次问到时已登录") : t("官方登录态 · 上次问到时未登录"))
         : auth.loggedIn ? t("官方登录态 · 已登录") : t("官方登录态 · 未登录");
-      const needLogin = !!auth && auth.loggedIn === false && !auth.unknown;
+      const needVerify = !!auth && !!auth.verificationRequired;
+      const needLogin = !!auth && auth.loggedIn === false && !auth.unknown && !needVerify;
       $("status-box").textContent =
                 `${t("网关")}     ${s.appVersion ? s.appVersion + " · v" + String(s.version || "").replace(/^v/, "") : s.version} (pid ${s.pid})\n` +
         `${t("运行时")}   ${s.ready ? t("就绪") : t("缺失")}\n` +
@@ -254,8 +256,9 @@
         if (typeof syncStateAndReconcile === "function") syncStateAndReconcile();
         else api("/api/state").then(applyState).catch(() => {});
       } else if (!s.busy) {
-        // 官方账户实际没登录（或上次问到时没登）就别再说「就绪」：一发消息就失败（0.6.9 审计 195-G.3）
-        if (needLogin) setStatus(t("需要登录账户"), "warn");
+        // 官方账户实际没登录（或待验证 / 上次问到时没登）就别再说「就绪」：一发消息就失败（0.6.9 审计 195-G.3）
+        if (needVerify) setStatus(t("需要完成 Google 账号验证"), "warn");
+        else if (needLogin) setStatus(t("需要登录账户"), "warn");
         else if (!s.hasKey) setStatus(t("需要配置密钥"), "warn");
         else if (!s.ready) setStatus(t("运行时缺失"), "warn");
         else if (typeof calmStatus === "function") calmStatus(t("就绪"));

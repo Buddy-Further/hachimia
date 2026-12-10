@@ -223,7 +223,9 @@ export async function routeCaps(req, res, u, p) {
       keyMode: PROVIDER.login ? "login" : (API_KEY ? "key" : "none"),
       // 真实的 OAuth 状态（问过才有；unknown 表示问不出，不等于未登录）。界面别只看 loader 在不在（0.6.9 审计 195-G.3）
       auth: AUTH_CACHE && AUTH_CACHE.v ? {
-        loggedIn: !!AUTH_CACHE.v.loggedIn, unknown: !!AUTH_CACHE.v.unknown, stale: !!AUTH_CACHE.v.stale, at: AUTH_CACHE.at,
+        loggedIn: !!AUTH_CACHE.v.loggedIn, unknown: !!AUTH_CACHE.v.unknown, stale: !!AUTH_CACHE.v.stale,
+        verificationRequired: !!AUTH_CACHE.v.verificationRequired, verifyUrl: AUTH_CACHE.v.verifyUrl || null,
+        at: AUTH_CACHE.at,
       } : null,
       // 别家填了 Key 也算接上了：会话可以单独选那家（0.3.16 起），首屏不该再叫人去接模型
       otherKey: providerBrief().some((p) => !p.active && p.keyMode === "key" && !(SETTINGS.hiddenProviders || []).includes(p.id)),
@@ -271,7 +273,7 @@ export async function routeCaps(req, res, u, p) {
         const st = AUTH_CACHE?.v;
         const lines = [
           `Antigravity CLI (agy): ${ver.out || "(unknown)"}`,
-          `登录状态: ${st?.loggedIn ? "已登录" + (st.plan ? ` (${st.plan})` : "") + (st.email ? ` · ${st.email}` : "") : "未登录 / 未探测"}`,
+          `登录状态: ${st?.loggedIn ? "已登录" + (st.plan ? ` (${st.plan})` : "") + (st.email ? ` · ${st.email}` : "") : st?.verificationRequired ? "待验证 (Verification Required)" : "未登录 / 未探测"}`,
           `内置技能: ${loc.skills.length} 个`,
           `MCP: ${mcp.out || mcp.err || "无"}`,
           `插件: ${plg.out || plg.err || "无"}`,
