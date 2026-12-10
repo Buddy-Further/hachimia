@@ -198,6 +198,7 @@ public final class SessionDrawerView extends LinearLayout implements DrawerListA
     public void dismissAccountActions() { navViews.dismissAccountActions(); }
     public void setActivePage(String pageId) { navViews.setActivePage(pageId); }
     public void setSettingsOpen(boolean open) { navViews.setSettingsOpen(open); }
+    public void setImeFooterTranslationY(float ty) { navViews.setAccountImeTranslationY(ty); }
     public void setNavPins(List<String> pins) { navViews.setNavPins(pins); }
     public void enterNavPinEditMode() { navViews.enterPinEditMode(); rv.scrollToPosition(0); }
     public void exitNavPinEditMode() { navViews.exitPinEditMode(); }

@@ -64,8 +64,9 @@ final class NativeChatLayoutHelper {
         this.selectionOverlay.setOnSelectionStateChanged(() -> chrome.setSelectionBarVisible(selectionOverlay.hasPointerSelection()));
         recyclerView.addOnItemTouchListener(selectionOverlay);
         recyclerView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (NativeChatView.shouldReStickOnHeightShrink(b - t, ob - ot, pagination.isStickingToBottom(), adapter.getItemCount())) {
-                pagination.scrollToBottomImmediate();
+            int newH = b - t, oldH = ob - ot;
+            if (NativeChatView.shouldReStickOnHeightShrink(newH, oldH, pagination.isStickingToBottom(), adapter.getItemCount())) {
+                pagination.compensateHeightShrink(oldH - newH);
             } else {
                 pagination.updateStickState();
             }

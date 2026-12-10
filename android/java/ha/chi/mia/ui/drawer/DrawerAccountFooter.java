@@ -33,6 +33,7 @@ final class DrawerAccountFooter {
     private String accountSubtitle = "";
     private String accountDisplayName;
     private boolean settingsOpen;
+    private int imeBackdropColor = Color.TRANSPARENT;
 
     DrawerAccountFooter(Context ctx, NativeTheme theme, String brandTitle, Runnable onFallbackClick) {
         this.theme = theme;
@@ -95,6 +96,15 @@ final class DrawerAccountFooter {
 
     View view() { return acctSection; }
     void dismissPopover() { accountPopover.dismiss(); }
+
+    void setImeTranslationY(float ty) {
+        if (acctSection.getTranslationY() != ty) acctSection.setTranslationY(ty);
+        int bg = ty != 0f ? theme.tokens.bg2 : Color.TRANSPARENT;
+        if (imeBackdropColor != bg) {
+            imeBackdropColor = bg;
+            acctSection.setBackgroundColor(bg);
+        }
+    }
 
     void setActions(List<DrawerAccountPopover.Action> actions) {
         List<DrawerAccountPopover.Action> next = actions == null ? List.of() : List.copyOf(actions);
@@ -164,6 +174,10 @@ final class DrawerAccountFooter {
         acctSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
         acctSub.setTypeface(theme.uiTypeface);
         ThemeIcons.applyTo(acctChev, "ic_chev_up", theme.fgSub);
+        if (imeBackdropColor != Color.TRANSPARENT) {
+            imeBackdropColor = theme.tokens.bg2;
+            acctSection.setBackgroundColor(imeBackdropColor);
+        }
         syncHighlight();
     }
 

@@ -77,6 +77,7 @@ public final class ChatPaginationController {
 
             @Override
             public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+                if (shouldIgnoreLayoutZeroScroll(dx, dy, rv.isInLayout())) return;
                 if (dy < 0 && userDragging) {
                     int range = rv.computeVerticalScrollRange();
                     int extent = rv.computeVerticalScrollExtent();
@@ -263,6 +264,31 @@ public final class ChatPaginationController {
         return Math.max(0, range - extent - offset) <= Math.max(0, thresholdPx);
     }
 
+    /** 纯 JVM 可测：layout 阶段 dispatchLayoutStep3 派发的 (0,0) 不得先于 onLayoutChange 覆写 stickToBottom。 */
+    public static boolean shouldIgnoreLayoutZeroScroll(int dx, int dy, boolean inLayout) {
+        return dx == 0 && dy == 0 && inLayout;
+    }
+
+    /** 纯 JVM 可测高度收缩补偿滚动量计算：仅贴底且有条目且高度真实收缩时返回正增量。 */
+    public static int computeHeightShrinkScrollDy(int newH, int oldH, boolean stickingToBottom, int itemCount) {
+        return (stickingToBottom && itemCount > 0 && oldH > 0 && newH >= 0 && newH < oldH) ? (oldH - newH) : 0;
+    }
+
+    /** 高度收缩（软键盘落位/输入区增高）时在当前帧同步上滚补偿，避免 onLayoutChange 内 requestLayout 被 View.layout() 吞掉导致回跳或闪烁。 */
+    public void compensateHeightShrink(int deltaPx) {
+        if (deltaPx <= 0 || adapter.getItemCount() <= 0) {
+            updateStickState();
+            return;
+        }
+        if (recyclerView.getScrollState() == RecyclerView.SCROLL_STATE_SETTLING) {
+            recyclerView.stopScroll();
+        }
+        if (recyclerView.getChildCount() > 0) {
+            recyclerView.scrollBy(0, deltaPx);
+        }
+        updateStickState();
+    }
+
     public void scrollToBottomImmediate() {
         recyclerView.stopScroll();
         int count = adapter.getItemCount();
@@ -270,6 +296,7 @@ public final class ChatPaginationController {
         stickToBottom = true;
         pendingAnchorBlockId = "";
         layoutManager.scrollToPositionWithOffset(count - 1, -100000);
+        if (recyclerView.isInLayout()) recyclerView.post(recyclerView::requestLayout);
         notifyJumpBtn();
     }
 

@@ -1,5 +1,10 @@
 package ha.chi.mia.ui.shell;
 
+import ha.chi.mia.ui.chat.core.ChatPaginationController;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -138,6 +143,7 @@ public final class NativeKeyboardImeAnimTest {
         testColdStartSysBottomSeedAndFoldableProtectedSpace();
         testPartialOverlapInterruptedReversalAndSpringOvershoot();
         testRandomizedPhysicsFuzzer5000Trials();
+        testHeightShrinkSyncCompensationHandoffAndStaticContracts();
 
         System.out.println("PASS NativeKeyboardImeAnimTest (" + passed + " assertions)");
     }
@@ -529,15 +535,20 @@ public final class NativeKeyboardImeAnimTest {
 
     /** 带真实 RecyclerView 布局反馈的物理宿主机（applyPaddingBottom 真实增减 rvHeight 与 scrollOffset）。 */
     private static final class PhysicsHost implements NativeKeyboardHelper.ImeAnimController.Host {
-        final int fullRvHeight, contentHeight, stickSlackPx = 960;
+        final int fullRvHeight, contentHeight, stickSlackPx;
         int paddingBottom, rvHeight, scrollOffset, layoutCount;
         boolean stickingToBottom, laidOut = true, motionEnabled = true;
         Runnable pendingSettle;
         float composerTy, listTy;
 
         PhysicsHost(int fullRvHeight, int contentHeight, int initialPad, int initialScroll) {
+            this(fullRvHeight, contentHeight, initialPad, initialScroll, 960);
+        }
+
+        PhysicsHost(int fullRvHeight, int contentHeight, int initialPad, int initialScroll, int stickSlackPx) {
             this.fullRvHeight = fullRvHeight;
             this.contentHeight = contentHeight;
+            this.stickSlackPx = stickSlackPx;
             this.paddingBottom = initialPad;
             this.rvHeight = Math.max(0, fullRvHeight - initialPad);
             this.scrollOffset = Math.max(0, Math.min(maxScroll(), initialScroll));
@@ -561,8 +572,14 @@ public final class NativeKeyboardImeAnimTest {
             paddingBottom = bottom;
             rvHeight = Math.max(0, fullRvHeight - bottom);
             layoutCount++;
-            if (rvHeight < oldH) scrollOffset = stickingToBottom ? maxScroll() : Math.min(scrollOffset, maxScroll());
-            else if (rvHeight > oldH && scrollOffset > maxScroll()) scrollOffset = maxScroll();
+            if (rvHeight < oldH) {
+                // 模拟真实 RecyclerView.dispatchLayoutStep3(): onLayout 内先派发 onScrolled(0, 0, inLayout=true)
+                if (!ChatPaginationController.shouldIgnoreLayoutZeroScroll(0, 0, true)) updateStick();
+                int dy = ChatPaginationController.computeHeightShrinkScrollDy(
+                    rvHeight, oldH, stickingToBottom, contentHeight > 0 ? 5 : 0);
+                if (dy > 0) scrollOffset = Math.min(maxScroll(), scrollOffset + dy);
+                else scrollOffset = Math.min(scrollOffset, maxScroll());
+            } else if (rvHeight > oldH && scrollOffset > maxScroll()) scrollOffset = maxScroll();
             updateStick();
         }
         @Override public void scheduleSettle(Runnable task, long delayMs) { pendingSettle = task; }
@@ -789,5 +806,99 @@ public final class NativeKeyboardImeAnimTest {
         checkEq(composerViolations, 0, "5000-trial physics fuzzer has 0 composer visual-lift violations");
         checkEq(shortChatViolations, 0, "5000-trial physics fuzzer has 0 short-chat listTy violations");
         checkEq(stuckEndViolations, 0, "5000-trial physics fuzzer has 0 stuck post-onEnd violations");
+    }
+
+    /** Case 23: onEnd 高度收缩同步 scrollBy 零跳变交接（含 320dp 容差内保留残余偏移）与静态防回归契约 */
+    private static void testHeightShrinkSyncCompensationHandoffAndStaticContracts() {
+        check(ChatPaginationController.shouldIgnoreLayoutZeroScroll(0, 0, true),
+            "dispatchLayoutStep3 (0,0) while inLayout must be ignored so stickToBottom survives until OnLayoutChangeListener");
+        check(!ChatPaginationController.shouldIgnoreLayoutZeroScroll(0, 0, false),
+            "(0,0) outside layout still updates stick state");
+        check(!ChatPaginationController.shouldIgnoreLayoutZeroScroll(0, 810, true),
+            "synchronous scrollBy(0, 810) inside OnLayoutChangeListener must NOT be ignored");
+        check(!ChatPaginationController.shouldIgnoreLayoutZeroScroll(0, -10, true),
+            "upward scroll must NOT be ignored");
+
+        checkEq(ChatPaginationController.computeHeightShrinkScrollDy(1090, 1900, true, 12), 810,
+            "shrink 1900->1090 while sticking returns exact 810");
+        checkEq(ChatPaginationController.computeHeightShrinkScrollDy(1090, 1900, false, 12), 0,
+            "shrink while not sticking returns 0");
+        checkEq(ChatPaginationController.computeHeightShrinkScrollDy(1900, 1090, true, 12), 0,
+            "grow 1090->1900 returns 0");
+        checkEq(ChatPaginationController.computeHeightShrinkScrollDy(1090, 1090, true, 12), 0,
+            "unchanged height returns 0");
+        checkEq(ChatPaginationController.computeHeightShrinkScrollDy(1090, 1900, true, 0), 0,
+            "empty adapter returns 0");
+        checkEq(ChatPaginationController.computeHeightShrinkScrollDy(-1, 1900, true, 12), 0,
+            "negative newH returns 0");
+
+        // Five open-animation handoff cases: visualLastBottomY before onEnd MUST match after onEnd to 0.0px
+        int[][] cases = {
+            // { fullH, contentH, initialScroll, imeLift, stickSlackPx }
+            { 1900, 3800, 1900, 810, 720 }, // long chat at exact bottom with imeLift (810) > stickSlackPx (720 = 320dp@2.25x)
+            { 1900, 3800, 1700, 810, 720 }, // long chat scrolled up 200px within 320dp slack
+            { 1400, 900, 0, 828, 720 },     // partial-overlap short chat
+            { 1400, 400, 0, 828, 720 },     // very short chat above keyboard
+            { 1900, 4000, 300, 810, 720 }   // unstuck scrolled-up chat (remainingBelow > 720)
+        };
+        for (int idx = 0; idx < cases.length; idx++) {
+            int[] c = cases[idx];
+            PhysicsHost host = new PhysicsHost(c[0], c[1], 0, c[2], c[4]);
+            NativeKeyboardHelper.ImeAnimController ctrl = new NativeKeyboardHelper.ImeAnimController(host, true);
+            ctrl.onApplyInsets(0, 0);
+            Object tok = new Object();
+            ctrl.onPrepare(tok, 0);
+            ctrl.onApplyInsets(0, c[3]);
+            ctrl.onStart(tok, 0, c[3], 0);
+            ctrl.onProgress(0, c[3] / 2, true);
+            ctrl.onProgress(0, c[3], true);
+            float visBeforeEnd = host.visualLastBottomY();
+            float compBeforeEnd = host.visualComposerLift();
+            int remBeforeEnd = host.remainingBelow();
+            ctrl.onEnd(tok, c[3]);
+            checkNear(host.visualLastBottomY(), visBeforeEnd, 0.5f,
+                "open handoff case " + idx + " must preserve exact visualLastBottomY at onEnd (0px jump)");
+            checkNear(host.visualComposerLift(), compBeforeEnd, 0.5f,
+                "open handoff case " + idx + " must preserve exact visualComposerLift at onEnd");
+            if (idx == 1) {
+                checkEq(host.remainingBelow(), remBeforeEnd,
+                    "scrolled-up within 320dp slack preserves exact remainingBelow after scrollBy(0, deltaH)");
+            }
+        }
+
+        // Static contracts preventing AOSP View.layout() swallowed requestLayout regression & drawer pop-in
+        String root = System.getProperty("repo.root", ".");
+        try {
+            String layoutHelper = Files.readString(
+                Path.of(root, "android/java/ha/chi/mia/ui/shell/NativeChatLayoutHelper.java"), StandardCharsets.UTF_8);
+            int lcIdx = layoutHelper.indexOf("addOnLayoutChangeListener");
+            check(lcIdx >= 0, "NativeChatLayoutHelper registers addOnLayoutChangeListener");
+            String lcSlice = layoutHelper.substring(lcIdx, Math.min(layoutHelper.length(), lcIdx + 420));
+            check(lcSlice.contains("compensateHeightShrink"),
+                "NativeChatLayoutHelper uses synchronous compensateHeightShrink on height shrink");
+            check(!lcSlice.contains("scrollToBottomImmediate"),
+                "NativeChatLayoutHelper must NOT call scrollToBottomImmediate inside OnLayoutChangeListener");
+
+            String pagination = Files.readString(
+                Path.of(root, "android/java/ha/chi/mia/ui/chat/core/ChatPaginationController.java"), StandardCharsets.UTF_8);
+            check(pagination.contains("recyclerView.scrollBy(0, deltaPx)"),
+                "ChatPaginationController.compensateHeightShrink scrolls synchronously via scrollBy");
+            check(pagination.contains("shouldIgnoreLayoutZeroScroll(dx, dy, rv.isInLayout())"),
+                "ChatPaginationController.onScrolled ignores dispatchLayoutStep3 (0,0) during layout");
+            check(pagination.contains("recyclerView.isInLayout()"),
+                "ChatPaginationController.scrollToBottomImmediate guards isInLayout requestLayout");
+
+            String shell = Files.readString(
+                Path.of(root, "android/java/ha/chi/mia/ui/shell/NativeWorkspaceShell.java"), StandardCharsets.UTF_8);
+            check(shell.contains("drawerView.setImeFooterTranslationY(composerTy)"),
+                "NativeWorkspaceShell translates docked drawer account footer with IME animation");
+
+            String footer = Files.readString(
+                Path.of(root, "android/java/ha/chi/mia/ui/drawer/DrawerAccountFooter.java"), StandardCharsets.UTF_8);
+            check(footer.contains("setImeTranslationY") && footer.contains("theme.tokens.bg2"),
+                "DrawerAccountFooter paints opaque bg2 backdrop while translating over drawer list");
+        } catch (Exception e) {
+            throw new AssertionError("Failed to read source files for static contract check: " + e.getMessage(), e);
+        }
     }
 }

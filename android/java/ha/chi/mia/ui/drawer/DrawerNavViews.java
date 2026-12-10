@@ -299,6 +299,10 @@ final class DrawerNavViews {
         accountFooter.applyInsets(insetL, insetR, insetB);
     }
 
+    void setAccountImeTranslationY(float ty) {
+        accountFooter.setImeTranslationY(ty);
+    }
+
     void applyTheme(NativeTheme nextTheme, SessionDrawerView.Mode activeMode) {
         if (nextTheme == null) return;
         this.theme = nextTheme;

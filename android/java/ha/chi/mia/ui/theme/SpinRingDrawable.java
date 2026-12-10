@@ -14,13 +14,16 @@ import android.view.View;
 /**
  * 零 GC 轻量旋转圆环（对齐 Web style.css:1643-1648 .tool-state.run::before + qs-spin）：
  * Web content-box 9px + 1.6px*2 边框 = 12.2px 外径，原生取 12.5dp 外径、1.65dp 线宽、25% 轨道底圈 + 100% 主色弧线，1.5s/圈线性旋转；
- * 仅在可见且系统动效开启时自调度刷新，离屏或关闭动效时渲染静态环且 0 回调。
+ * 仅在可见且系统动效开启时自调度刷新，离屏或关闭动效时渲染静态环且 0 回调；
+ * 同时在 draw() 中自愈未 attach 阶段被 TextView.verifyDrawable() 静默丢弃的首帧调度。
  */
 public final class SpinRingDrawable extends Drawable implements Animatable, Runnable {
     public static final float RING_OUTER_DP = 12.5f;
     public static final float RING_STROKE_DP = 1.65f;
     private static final long PERIOD_MS = 1500L;
     private static final long FRAME_MS = 33L;
+    private static final long OVERLAY_POLL_MS = 500L;
+    private static final long STALE_WATCHDOG_MS = 150L;
     private static volatile boolean overlayPaused;
 
     public static void setOverlayPaused(boolean paused) { overlayPaused = paused; }
@@ -33,6 +36,8 @@ public final class SpinRingDrawable extends Drawable implements Animatable, Runn
 
     private int color;
     private boolean running;
+    private boolean scheduledFromDraw;
+    private long nextTickAtMs;
     private long startMs;
 
     public SpinRingDrawable(NativeTheme theme, int color) {
@@ -59,6 +64,22 @@ public final class SpinRingDrawable extends Drawable implements Animatable, Runn
     @Override public int getIntrinsicWidth() { return sizePx; }
     @Override public int getIntrinsicHeight() { return sizePx; }
 
+    /** draw() 内判断是否需要挂/补挂下一帧调度：覆盖首次上屏自愈、调度失活看门狗与浮层关闭后即时提速。 */
+    public static boolean shouldScheduleOnDraw(
+        boolean running,
+        boolean motionEnabled,
+        boolean visible,
+        boolean scheduledFromDraw,
+        boolean overlayPaused,
+        long nowMs,
+        long nextTickAtMs
+    ) {
+        if (!running || !motionEnabled || !visible) return false;
+        if (!scheduledFromDraw) return true;
+        if (nowMs >= nextTickAtMs + STALE_WATCHDOG_MS) return true;
+        return !overlayPaused && nextTickAtMs > nowMs + FRAME_MS + 16L;
+    }
+
     @Override
     public void draw(Canvas canvas) {
         Rect b = getBounds();
@@ -70,29 +91,53 @@ public final class SpinRingDrawable extends Drawable implements Animatable, Runn
         float r = Math.max(1f, Math.min(arcRect.width(), arcRect.height()) * 0.5f);
         canvas.drawCircle(cx, cy, r, trackPaint);
         float angle = -90f;
-        if (running && UiMotion.enabled()) {
-            long elapsed = (SystemClock.uptimeMillis() - startMs) % PERIOD_MS;
+        boolean motion = UiMotion.enabled();
+        if (running && motion) {
+            long now = SystemClock.uptimeMillis();
+            long elapsed = (now - startMs) % PERIOD_MS;
+            if (elapsed < 0L) elapsed += PERIOD_MS;
             angle = -90f + (elapsed * 360f / PERIOD_MS);
+            Callback cb = getCallback();
+            boolean attached = !(cb instanceof View v) || v.isAttachedToWindow();
+            if (attached && shouldScheduleOnDraw(running, motion, isVisible(), scheduledFromDraw, overlayPaused, now, nextTickAtMs)) {
+                long delay = overlayPaused ? OVERLAY_POLL_MS : FRAME_MS;
+                scheduledFromDraw = true;
+                nextTickAtMs = now + delay;
+                unscheduleSelf(this);
+                scheduleSelf(this, nextTickAtMs);
+            }
         }
         canvas.drawArc(arcRect, angle, 95f, false, arcPaint);
     }
 
     @Override
     public void start() {
-        if (running) return;
+        long now = SystemClock.uptimeMillis();
+        if (running) {
+            if (UiMotion.enabled() && isVisible() && !scheduledFromDraw) {
+                unscheduleSelf(this);
+                scheduleSelf(this, now + (overlayPaused ? OVERLAY_POLL_MS : FRAME_MS));
+                invalidateSelf();
+            }
+            return;
+        }
         running = true;
-        startMs = SystemClock.uptimeMillis();
+        startMs = now;
+        scheduledFromDraw = false;
+        nextTickAtMs = 0L;
         if (UiMotion.enabled() && isVisible()) {
             unscheduleSelf(this);
-            scheduleSelf(this, SystemClock.uptimeMillis() + FRAME_MS);
+            scheduleSelf(this, now + (overlayPaused ? OVERLAY_POLL_MS : FRAME_MS));
         }
         invalidateSelf();
     }
 
     @Override
     public void stop() {
-        if (!running) return;
+        if (!running && !scheduledFromDraw) return;
         running = false;
+        scheduledFromDraw = false;
+        nextTickAtMs = 0L;
         unscheduleSelf(this);
     }
 
@@ -102,24 +147,42 @@ public final class SpinRingDrawable extends Drawable implements Animatable, Runn
     public boolean setVisible(boolean visible, boolean restart) {
         boolean changed = super.setVisible(visible, restart);
         if (!visible) {
+            scheduledFromDraw = false;
+            nextTickAtMs = 0L;
             unscheduleSelf(this);
         } else if (running && UiMotion.enabled()) {
+            long now = SystemClock.uptimeMillis();
+            scheduledFromDraw = false;
+            nextTickAtMs = 0L;
             unscheduleSelf(this);
-            scheduleSelf(this, SystemClock.uptimeMillis() + FRAME_MS);
+            scheduleSelf(this, now + (overlayPaused ? OVERLAY_POLL_MS : FRAME_MS));
         }
         return changed;
     }
 
     @Override
     public void run() {
+        scheduledFromDraw = false;
+        nextTickAtMs = 0L;
         if (!running || !isVisible() || !UiMotion.enabled()) return;
         Callback cb = getCallback();
-        if (overlayPaused || (cb instanceof View v && (!v.isAttachedToWindow() || !v.isShown() || v.getWindowVisibility() != View.VISIBLE))) {
-            scheduleSelf(this, SystemClock.uptimeMillis() + 500L);
+        if (cb instanceof View v && !v.isAttachedToWindow()) {
+            return;
+        }
+        if (overlayPaused || (cb instanceof View v && (!v.isShown() || v.getWindowVisibility() != View.VISIBLE))) {
+            long now = SystemClock.uptimeMillis();
+            scheduledFromDraw = true;
+            nextTickAtMs = now + OVERLAY_POLL_MS;
+            scheduleSelf(this, nextTickAtMs);
             return;
         }
         invalidateSelf();
-        scheduleSelf(this, SystemClock.uptimeMillis() + FRAME_MS);
+        if (!(cb instanceof View)) {
+            long now = SystemClock.uptimeMillis();
+            scheduledFromDraw = true;
+            nextTickAtMs = now + FRAME_MS;
+            scheduleSelf(this, nextTickAtMs);
+        }
     }
 
     @Override public void setAlpha(int alpha) { trackPaint.setAlpha(alpha / 4); arcPaint.setAlpha(alpha); }

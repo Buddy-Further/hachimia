@@ -171,21 +171,22 @@ public final class NativeWorkspaceShell extends FrameLayout {
         NativeKeyboardHelper.attach(act, this, this::onSystemInsets, new NativeKeyboardHelper.ImeAnimationDelegate() {
             private int protectedBelowChat;
             @Override public int computeListLiftPx(int startLift, int endLift) {
-                if (surfaces != null && surfaces.isCenterPageOpen()) return 0;
                 int below = columns.spaceBelowChat();
                 protectedBelowChat = Math.max(0, below - Math.min(startLift, endLift));
+                if (surfaces != null && surfaces.isCenterPageOpen()) return 0;
                 if (below <= 0) return chatView.computeImeListLiftPx(startLift, endLift);
                 int eff = chatView.computeImeListLiftPx(Math.max(0, startLift - below), Math.max(0, endLift - below));
                 return NativeKeyboardHelper.scaleListLiftForProtectedSpace(startLift, endLift, below, eff);
             }
             @Override public void onImeTranslation(float composerTy, float listTy) {
                 if (composerTy == 0f && listTy == 0f) protectedBelowChat = 0;
-                else if (surfaces != null && surfaces.isCenterPageOpen()) return;
                 if (composerTy < 0f && protectedBelowChat > 0) {
                     float delta = Math.max(0f, -composerTy - protectedBelowChat);
                     listTy *= delta / -composerTy;
                     composerTy = -delta;
                 }
+                drawerView.setImeFooterTranslationY(composerTy);
+                if ((composerTy != 0f || listTy != 0f) && surfaces != null && surfaces.isCenterPageOpen()) return;
                 if (composerView.getTranslationY() != composerTy) composerView.setTranslationY(composerTy);
                 chatView.setImeTranslationY(composerTy, listTy);
             }

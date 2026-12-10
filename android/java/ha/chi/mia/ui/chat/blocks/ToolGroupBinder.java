@@ -133,6 +133,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
 
         TextView status = new TextView(ctx);
         status.setIncludeFontPadding(false);
+        status.setGravity(Gravity.CENTER_VERTICAL);
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
         status.setTypeface(theme.uiTypeface);
         status.setMaxLines(1);
@@ -246,7 +247,7 @@ public final class ToolGroupBinder implements BlockBinder<ToolGroupBlock, Linear
                 state.chevronBg.setExpanded(next);
                 thinkBody.setVisibility(next && !txt.isEmpty() ? View.VISIBLE : View.GONE);
             });
-            if (state.agentsStrip != null) state.agentsStrip.setVisibility(View.GONE);
+            if (state.agentsStrip != null) state.agentsStrip.bind(List.of(), theme, null);
             return;
         }
 

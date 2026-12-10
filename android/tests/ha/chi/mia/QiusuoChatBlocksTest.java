@@ -805,6 +805,20 @@ public final class QiusuoChatBlocksTest {
             "free-selection bottom sheet removed from ChatSelectionOverlay");
         check(ha.chi.mia.ui.theme.SpinRingDrawable.RING_OUTER_DP >= 12f,
             "SpinRingDrawable outer diameter matches Web content-box 9px + 1.6px*2");
+        check(ha.chi.mia.ui.theme.SpinRingDrawable.shouldScheduleOnDraw(true, true, true, false, false, 1000L, 0L)
+                && !ha.chi.mia.ui.theme.SpinRingDrawable.shouldScheduleOnDraw(true, true, true, true, false, 1000L, 1025L)
+                && ha.chi.mia.ui.theme.SpinRingDrawable.shouldScheduleOnDraw(true, true, true, true, false, 1200L, 1025L)
+                && ha.chi.mia.ui.theme.SpinRingDrawable.shouldScheduleOnDraw(true, true, true, true, false, 1000L, 1480L)
+                && !ha.chi.mia.ui.theme.SpinRingDrawable.shouldScheduleOnDraw(true, true, true, true, true, 1000L, 1480L)
+                && !ha.chi.mia.ui.theme.SpinRingDrawable.shouldScheduleOnDraw(false, true, true, false, false, 1000L, 0L)
+                && !ha.chi.mia.ui.theme.SpinRingDrawable.shouldScheduleOnDraw(true, false, true, false, false, 1000L, 0L)
+                && !ha.chi.mia.ui.theme.SpinRingDrawable.shouldScheduleOnDraw(true, true, false, false, false, 1000L, 0L),
+            "SpinRingDrawable.shouldScheduleOnDraw self-heals first attached draw, watchdog & overlay resume while keeping idle 0-callback");
+        String agStripSrc = readRepoFile("android/java/ha/chi/mia/ui/widgets/AgentsMiniStripView.java");
+        check(!agStripSrc.contains("\"○ \"")
+                && agStripSrc.contains("ToolGroupHeadHelper.applySpinningIcon(")
+                && agStripSrc.contains("stopBadgeSpinners()"),
+            "AgentsMiniStripView uses unified SpinRingDrawable instead of static Unicode circle and stops spinners on clear");
         check(ha.chi.mia.ui.theme.ToggleTriangleDrawable.sideDp(false) > ha.chi.mia.ui.theme.ToggleTriangleDrawable.sideDp(true),
             "ToggleTriangleDrawable provides consistent vector sizes for tool vs thinking");
         check(footSrc.contains("boolean isSystem = \"system\".equals(block.role());")

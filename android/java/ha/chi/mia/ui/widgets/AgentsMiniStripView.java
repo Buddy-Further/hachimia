@@ -75,6 +75,7 @@ public final class AgentsMiniStripView extends LinearLayout {
 
         headRow = new LinearLayout(ctx);
         headRow.setOrientation(HORIZONTAL);
+        headRow.setBaselineAligned(false);
         headRow.setGravity(Gravity.CENTER_VERTICAL);
         headRow.setMinimumHeight(theme.dp(35));
         headRow.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7));
@@ -97,6 +98,7 @@ public final class AgentsMiniStripView extends LinearLayout {
 
         statusBox = new LinearLayout(ctx);
         statusBox.setOrientation(HORIZONTAL);
+        statusBox.setBaselineAligned(false);
         statusBox.setGravity(Gravity.CENTER_VERTICAL);
         LayoutParams slp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.setMarginStart(theme.dp(8));
@@ -174,6 +176,7 @@ public final class AgentsMiniStripView extends LinearLayout {
         List<DrawerModels.AgentRecord> list = agents == null ? List.of() : agents;
         if (list.isEmpty()) {
             stopTick();
+            stopBadgeSpinners();
             if (getVisibility() != GONE) setVisibility(GONE);
             lastAgents = List.of();
             return;
@@ -255,19 +258,22 @@ public final class AgentsMiniStripView extends LinearLayout {
             }
         }
         int idx = 0;
-        if (running > 0) bindBadgeAt(idx++, "○ " + NativeTheme.f("{0} 在跑", running), rules.runningStatusInk(theme.tokens));
-        if (done > 0) bindBadgeAt(idx++, NativeTheme.f("{0} 完成", done), theme.okColor);
-        if (stopped > 0) bindBadgeAt(idx++, NativeTheme.f("{0} 已停止", stopped), theme.errColor);
-        if (failed > 0) bindBadgeAt(idx++, NativeTheme.f("{0} 失败", failed), theme.errColor);
+        if (running > 0) bindBadgeAt(idx++, NativeTheme.f("{0} 在跑", running), rules.runningStatusInk(theme.tokens), true);
+        if (done > 0) bindBadgeAt(idx++, NativeTheme.f("{0} 完成", done), theme.okColor, false);
+        if (stopped > 0) bindBadgeAt(idx++, NativeTheme.f("{0} 已停止", stopped), theme.errColor, false);
+        if (failed > 0) bindBadgeAt(idx++, NativeTheme.f("{0} 失败", failed), theme.errColor, false);
         for (int i = idx; i < statusBox.getChildCount(); i++) {
             View child = statusBox.getChildAt(i);
+            if (child instanceof TextView tv) {
+                ToolGroupHeadHelper.applySpinningIcon(tv, false, 0, null);
+            }
             if (child.getVisibility() != GONE) child.setVisibility(GONE);
         }
         int vis = idx > 0 ? VISIBLE : GONE;
         if (statusBox.getVisibility() != vis) statusBox.setVisibility(vis);
     }
 
-    private void bindBadgeAt(int idx, String text, int color) {
+    private void bindBadgeAt(int idx, String text, int color, boolean spinning) {
         TextView tv;
         if (idx < statusBox.getChildCount() && statusBox.getChildAt(idx) instanceof TextView existing) {
             tv = existing;
@@ -275,15 +281,25 @@ public final class AgentsMiniStripView extends LinearLayout {
         } else {
             tv = new TextView(ctx);
             tv.setIncludeFontPadding(false);
+            tv.setGravity(Gravity.CENTER_VERTICAL);
             tv.setMaxLines(1);
             LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             if (idx > 0) lp.setMarginStart(theme.dp(8));
             statusBox.addView(tv, lp);
         }
+        ToolGroupHeadHelper.applySpinningIcon(tv, spinning, color, theme);
         if (!text.contentEquals(tv.getText())) tv.setText(text);
         tv.setTextColor(color);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
         tv.setTypeface(theme.uiTypeface);
+    }
+
+    private void stopBadgeSpinners() {
+        for (int i = 0; i < statusBox.getChildCount(); i++) {
+            if (statusBox.getChildAt(i) instanceof TextView tv) {
+                ToolGroupHeadHelper.applySpinningIcon(tv, false, 0, null);
+            }
+        }
     }
 
     private void setExpanded(boolean nextExpanded) {
