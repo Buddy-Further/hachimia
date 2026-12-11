@@ -148,7 +148,7 @@ public final class BlockReducer {
         }
 
         if (ev instanceof NativeStreamEvent.AgEvent ag && "done".equals(ag.k())) {
-            return BlockReducerHelper.applyAgDone(doc, ag);
+            return BlockReducerHelper.applyAgDone(doc, ag, droppedFromBottom);
         }
 
         if (ev instanceof NativeStreamEvent.SubDoneEvent sub) {
@@ -168,7 +168,7 @@ public final class BlockReducer {
 
         List<UiBlock> combined = new ArrayList<>(older.blocks().size() + current.blocks().size());
         for (UiBlock b : older.blocks()) {
-            if (!existingIds.contains(b.blockId())) {
+            if (existingIds.add(b.blockId())) {
                 combined.add(correlateSingle(b, mergedResults));
             }
         }

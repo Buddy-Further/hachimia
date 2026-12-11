@@ -7,7 +7,7 @@ import { compactLineOf, defaultAcpCompactLine, effectiveAutoCompact, effortLevel
 import { agyEnv, currentModelInfo, safeMode, safeModePerm, syncAgySettings, syncAgyToolSummary } from "./claude.mjs";
 import { ensureOpenAiIngress } from "./openaicompat.mjs";
 import { expandNonOAuthCompatCommand, syncAgyManagedGuards } from "./teamwork-guard.mjs";
-import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpToolAllowed, isAcpToolDisallowed, runAcpTurn, stopAcpBgTask } from "./acp.mjs";
+import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpToolAllowed, isAcpToolDisallowed, releaseAcpIdleGate, runAcpTurn, stopAcpBgTask } from "./acp.mjs";
 import { ACP_POOL } from "./acp-pool.mjs";
 import { flushAgyUsageState, hasBrainTranscript, normAgyModel, recordRpcFallbackUsage, registerBrainParent, resolveUsageModel, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
 import { refreshAgyQuotaSoon } from "./login.mjs";
@@ -1128,6 +1128,8 @@ export async function startRun(item) {
     ...(usageOut ? { usage: usageOut } : {}),
     ...(run.sched ? { finalText: String(acpRes.resultText || "").slice(0, 4000), costRaw: 0 } : {}),
   });
+  // TLA-P1-2：endRun 完成后放行该会话的空闲唤醒队列，确保 idleBurst 绝不与 settleTurnUsage/sealSessionAsync/endRun 重叠
+  if (run.sessionId) releaseAcpIdleGate(run.sessionId);
   // ACP 网关级自动压缩（agy 不读取 CLAUDE_CODE_AUTO_COMPACT_WINDOW，由网关按用户设定的压缩线自动发 /compact）
   const usedCtx = Number(usageOut?.context_tokens) || 0;
   const isCompactMsg = /^\/compact(?:\s|$)/i.test(message.trim());

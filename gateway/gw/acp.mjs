@@ -46,7 +46,7 @@ import {
   ACP_LIVE_CLIENTS, ACP_POOL, abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, acpSessionByRunId,
   armBgExpiryTimer, clearAllBgExpiryTimers, clearBgExpiryTimer, closeAcpSession, closeAllAcpClients,
   getAcpIdleRuns, getAcpPoolBg, getLiveAcpAgentIds, getLiveAcpAgentRecords, hasAcpIdleBurst,
-  onAcpIdleSettled, pruneExpiredBgTasks, reconcileBgTasksFromList, recordRetiredTaskRef,
+  onAcpIdleSettled, pruneExpiredBgTasks, reconcileBgTasksFromList, recordRetiredTaskRef, releaseAcpIdleGate,
   removeBgTaskAndDependents, setAcpPoolPermMode, settleEntryOnDestroy, stopAcpBgTask,
 } from "./acp-pool.mjs";
 import {
@@ -61,7 +61,7 @@ export {
   listAcpChildren, isPidAliveFallback, isChildKeyAliveFallback, listDescendantPids, killBgChildTree,
   scanAcpTaskLogs, readTaskLogTail, readAcpTaskDescriptions, shouldOpenIdleBurst, acpBgShellActive, readProcCpuTicks, acpChildActive,
   killAcpChild, closeAcpSession, getLiveAcpAgentIds, getLiveAcpAgentRecords, acpSessionByRunId, acpActiveOriginRuns,
-  getAcpPoolBg, getAcpIdleRuns, onAcpIdleSettled, hasAcpIdleBurst, abortAcpIdleBurst, setAcpPoolPermMode, stopAcpBgTask, closeAllAcpClients,
+  getAcpPoolBg, getAcpIdleRuns, onAcpIdleSettled, hasAcpIdleBurst, abortAcpIdleBurst, setAcpPoolPermMode, stopAcpBgTask, closeAllAcpClients, releaseAcpIdleGate,
   encodeProjectDir, acpSessionFile, acpTextOf, mergeToolOutput, pickAcpAllowOption,
   isSubagentTranscriptIdle, discoverSubagentBindings, readKnownToolIds, createAcpClient,
   classifyAcpTool, resolveAcpToolName, isAcpCanceledToolOutput, translateAcpUpdate, ensureTurnSegments, appendAgMarkSegment,
@@ -185,6 +185,7 @@ export async function runAcpTurn({
   isPidAlive = isPidAliveFallback,
   brainDir = path.join(CFG.home, ".gemini", "antigravity-cli", "brain"),
   onSessionFileReady = null, timeoutMs = 0, idleTimeoutMs = 0, injectDrainTimeoutMs = 1500,
+  modelRetryDelayMs = 1500,
   keepAlive = LIVE && process.env.CCAPP_ACP_KEEPALIVE !== "0",
 }) {
   const t0 = Date.now();
@@ -401,16 +402,17 @@ export async function runAcpTurn({
   // agy 1.5.13 服务端无 bypassPermissions mode（accept-edits 仅豁免工作区内写文件，非白名单 run_command 仍走 policyguardian 确认甚至静默取消）；
   // 在纯全部放行、非安全模式且无任何受限策略时，向 agy acp 注入 --dangerously-skip-permissions（仅写内存 settingsProvider，不落盘），
   // 同时通过 --add-dir 传入附加目录（与 session/* 的 additionalDirectories 双保险对齐）。
-  const useSkipPermsFlag = isDefaultAgyArgs && !safeMode() && permMode === "bypassPermissions" && !restrictMode && !hasDisallowed && !restrictedRun;
-  const effectiveArgs = isDefaultAgyArgs
+  const buildEffectiveArgs = (skipFlag) => isDefaultAgyArgs
     ? [
         ...args,
-        ...(useSkipPermsFlag && !args.includes("--dangerously-skip-permissions") ? ["--dangerously-skip-permissions"] : []),
+        ...(skipFlag && !args.includes("--dangerously-skip-permissions") ? ["--dangerously-skip-permissions"] : []),
         ...extraDirs.filter((d) => !args.some((a) => a === `--add-dir=${d}`)).map((d) => `--add-dir=${d}`),
       ]
     : args;
+  let useSkipPermsFlag = isDefaultAgyArgs && !safeMode() && permMode === "bypassPermissions" && !restrictMode && !hasDisallowed && !restrictedRun;
+  let effectiveArgs = buildEffectiveArgs(useSkipPermsFlag);
   let skipPermsDowngraded = false;
-  const pKey = poolKey({ bin, args: effectiveArgs, cwd, authType, apiKey, env, extraEnv, extraModels, addDirs: extraDirs, mcpServers, safeMode: safeMode() });
+  let pKey = poolKey({ bin, args: effectiveArgs, cwd, authType, apiKey, env, extraEnv, extraModels, addDirs: extraDirs, mcpServers, safeMode: safeMode() });
 
   const collectSubagentConvs = () => {
     const out = [];
@@ -534,10 +536,17 @@ export async function runAcpTurn({
     const hit = ACP_POOL.get(activeSessionId);
     const hitAlive = hit && !hit.busy && !hit.client.closed && (!hit.client.child || (hit.client.child.exitCode === null && hit.client.child.signalCode === null));
     if (hitAlive && hit.key === pKey) {
-      // 复用前先停掉空闲期后台命令补唤醒监听器并冲刷已收到的后台唤醒回报（不重挂监听器），确保顺序不交叉
+      // 复用前先停掉空闲期后台命令补唤醒监听器并冲刷已收到的后台唤醒回报（不重挂监听器），确保顺序不交叉；
+      // 若恰好处于活跃 idleBurst，先向 agent 发 session/cancel 再中止冲刷（TLA-P1-2）
+      try { hit.clearIdleDeferred?.(); } catch {}
       try { hit.clearBgWatch?.(); } catch {}
       try { hit.clearPoolBgWatch?.(); } catch {}
-      try { hit.flushIdle?.(true); } catch {}
+      if (hit.idleBurstActive || hit.idleRun) {
+        try { hit.client?.notify("session/cancel", { sessionId: activeSessionId }); } catch {}
+        try { hit.flushIdle?.(true, { aborted: true }); } catch {}
+      } else {
+        try { hit.flushIdle?.(true); } catch {}
+      }
       poolEntry = hit;
       reused = true;
       if (poolEntry.idleTimer) { clearTimeout(poolEntry.idleTimer); poolEntry.idleTimer = null; }
@@ -717,7 +726,16 @@ export async function runAcpTurn({
     if (removed) syncBg();
     return removed;
   };
-  if (poolEntry) poolEntry.dropActiveBg = dropActiveBg;
+  if (poolEntry) {
+    poolEntry.dropActiveBg = dropActiveBg;
+    poolEntry.onForceDowngrade = () => {
+      skipPermsDowngraded = true;
+      canKeep = false;
+      if (run) run.aborted = true;
+      try { run?.cancelAcp?.(); } catch {}
+      destroyClient({ immediate: true });
+    };
+  }
 
   let turnPersisted = false;
   let activeBgTimer = null;
@@ -818,6 +836,14 @@ export async function runAcpTurn({
       run.permMode = mode;
       if ((reused ? !!poolEntry?.spawnedSkipPerms : useSkipPermsFlag) && mode !== "bypassPermissions") {
         skipPermsDowngraded = true;
+        if (safeMode()) {
+          // TLA-P1-1：开启安全模式降权正在跑的 skip-perms 进程时立即中止销毁，不等整轮结束
+          canKeep = false;
+          run.aborted = true;
+          try { run.cancelAcp?.(); } catch {}
+          destroyClient({ immediate: true });
+          return Promise.resolve(true);
+        }
       }
       if (activeSessionId && client && !client.closed) return applyMode(serverModeOf(mode));
       return Promise.resolve(true);
@@ -841,6 +867,15 @@ export async function runAcpTurn({
         if (run?.aborted) throw new Error("aborted before spawn");
         if (typeof syncSettings === "function") await syncSettings();
         if (run?.aborted) throw new Error("aborted before spawn");
+        // TLA-P1-1：等 withAgySettingsLock / syncSettings 期间安全模式可能已开启，spawn 前一刻重算旗标与 poolKey
+        if (safeMode() && (permMode === "bypassPermissions" || permMode === "acceptEdits" || permMode === "auto")) {
+          permMode = "default";
+          state.permMode = "default";
+          if (run) run.permMode = "default";
+        }
+        useSkipPermsFlag = isDefaultAgyArgs && !safeMode() && permMode === "bypassPermissions" && !restrictMode && !hasDisallowed && !restrictedRun;
+        effectiveArgs = buildEffectiveArgs(useSkipPermsFlag);
+        pKey = poolKey({ bin, args: effectiveArgs, cwd, authType, apiKey, env, extraEnv, extraModels, addDirs: extraDirs, mcpServers, safeMode: safeMode() });
         client = createAcpClient({
           bin,
           args: effectiveArgs,
@@ -1030,16 +1065,66 @@ export async function runAcpTurn({
     // 4. 可选：应用模型、思考强度与权限模式（兼容 models.availableModels 与 configOptions）
     //    模型不在清单里时上面已在 init 前抛错，这里只剩“清单没列 / 在清单里”两种情况，直接发。
     //    7.2：对照 MIG-6，禁止 .catch(()=>{}) 吞掉失败；被拒绝时发 note 并留 modelApplied=null，保留旧 poolEntry.model 以便下轮重试。
+    //    冷启动若因网络 / TLS 超时导致 agy 模型表完全未就绪（sessModels 与 sessConfig 均为空，且 set_config_option 失败或返回空/无 model 的 configOptions），
+    //    先短等重试 1 次；仍未就绪则直接失败并销毁半初始化进程，绝不继续发必挂的 session/prompt 往会话里写坏气泡。
+    const isMissingModelConfigRes = (res) => {
+      if (!res || typeof res !== "object" || !Object.hasOwn(res, "configOptions")) return false;
+      if (!Array.isArray(res.configOptions) || res.configOptions.length === 0) return true;
+      const mCfg = res.configOptions.find((c) => c?.id === "model");
+      if (!mCfg) return true;
+      if (Array.isArray(mCfg.options) && mCfg.options.length === 0) return true;
+      return false;
+    };
+    const isModelConfigUnavailableErr = (err) => /failed to get model config|no model configuration|loadCodeAssist|fetchAvailableModels|TLS handshake timeout|model infos from API server/i.test(String(err?.message || err || ""));
+    const coldNoModels = !reused && !modelListsDeclared && !sessModels?.currentModelId;
     if (modelSwitchNeeded) {
-      try {
-        await client.request("session/set_config_option", {
+      const trySetModel = async () => {
+        const res = await client.request("session/set_config_option", {
           sessionId: activeSessionId,
           configId: "model",
           value: switchModel,
         }, 10000);
-        modelApplied = switchModel;
+        if (isMissingModelConfigRes(res)) {
+          return { ok: false, missingConfig: true, err: null, res };
+        }
+        if (Array.isArray(res?.configOptions) && res.configOptions.length > 0) {
+          sessConfig = res.configOptions;
+        }
+        return { ok: true, missingConfig: false, err: null, res };
+      };
+      let modelRes;
+      try {
+        modelRes = await trySetModel();
       } catch (e) {
-        emit({ type: "note", key: "acp-model-rejected", text: tz("模型「{model}」设置被 agent 拒绝（{msg}），已按默认跑。", { model: switchModel, msg: String(e?.message || e) }) });
+        modelRes = { ok: false, missingConfig: coldNoModels || isModelConfigUnavailableErr(e), err: e, res: null };
+      }
+      if (!modelRes.ok && modelRes.missingConfig) {
+        if (run?.aborted) throw new Error("aborted");
+        const delayMs = Math.max(0, Number(modelRetryDelayMs) || 0);
+        if (delayMs > 0) {
+          log(`[agy-acp] 模型列表尚未就绪，${delayMs}ms 后重试切换到 ${switchModel}`);
+          const waitUntil = Date.now() + delayMs;
+          while (Date.now() < waitUntil) {
+            if (run?.aborted) throw new Error("aborted");
+            await new Promise((r) => setTimeout(r, Math.min(100, Math.max(10, waitUntil - Date.now()))));
+          }
+        }
+        if (run?.aborted) throw new Error("aborted");
+        try {
+          modelRes = await trySetModel();
+        } catch (e) {
+          modelRes = { ok: false, missingConfig: coldNoModels || isModelConfigUnavailableErr(e), err: e, res: null };
+        }
+      }
+      if (modelRes.ok) {
+        modelApplied = switchModel;
+      } else if (modelRes.missingConfig) {
+        canKeep = false;
+        destroyClient();
+        const why = modelRes.err ? String(modelRes.err?.message || modelRes.err) : "agent 返回空模型列表";
+        throw new Error(`[agy-acp] 未能拉取可用模型列表，无法切换到 ${switchModel}（可能是冷启动网络或 TLS 超时），请重试：${why}`);
+      } else {
+        emit({ type: "note", key: "acp-model-rejected", text: tz("模型「{model}」设置被 agent 拒绝（{msg}），已按默认跑。", { model: switchModel, msg: String(modelRes.err?.message || modelRes.err) }) });
       }
     } else if (switchModel && reused && poolEntry?.model === model) {
       modelApplied = switchModel;
@@ -1053,12 +1138,17 @@ export async function runAcpTurn({
         emit({ type: "note", key: "acp-effort-unsupported", text: tz("该模型不支持思考强度「{effort}」，已按默认跑。", { effort: switchEffort }) });
       } else {
         try {
-          await client.request("session/set_config_option", {
+          const effRes = await client.request("session/set_config_option", {
             sessionId: activeSessionId,
             configId: "thought_level",
             value: switchEffort,
           }, 10000);
-          effortApplied = switchEffort;
+          if (Array.isArray(effRes?.configOptions) && effRes.configOptions.length > 0) {
+            sessConfig = effRes.configOptions;
+          }
+          const missingEffCfg = !!(effRes && typeof effRes === "object" && Object.hasOwn(effRes, "configOptions")
+            && (!Array.isArray(effRes.configOptions) || !effRes.configOptions.some((c) => c?.id === "thought_level")));
+          if (!missingEffCfg) effortApplied = switchEffort;
         } catch (e) {
           emit({ type: "note", key: "acp-effort-rejected", text: tz("思考强度「{effort}」设置被 agent 拒绝（{msg}），已按默认跑。", { effort: switchEffort, msg: String(e?.message || e) }) });
         }
@@ -1777,7 +1867,12 @@ export async function runAcpTurn({
       ...(state.usage ? { usage: state.usage } : {}),
     });
 
-    canKeep = keepAlive && !client.closed && !!activeSessionId && !skipPermsDowngraded && !poolEntry?.forceCloseOnRelease;
+    const executorModelNotFound = !state.tools.size
+      && /failed to construct executor:\s*unknown model key\b[\s\S]*model not found/i.test(String(state.text || "").trim());
+    if (executorModelNotFound) {
+      log(`[agy-acp] 检测到模型执行器构造失败（${(activeSessionId || "-").slice(0, 8)}），本轮进程不入池`);
+    }
+    canKeep = keepAlive && !executorModelNotFound && !client.closed && !!activeSessionId && !skipPermsDowngraded && !poolEntry?.forceCloseOnRelease && !poolEntry?.evicted;
 
     return {
       ok: true,
@@ -1833,6 +1928,7 @@ export async function runAcpTurn({
     clearActiveBgWatch();
     clearAllBgExpiryTimers(turnScope);
     if (poolEntry && poolEntry.dropActiveBg === dropActiveBg) poolEntry.dropActiveBg = null;
+    if (poolEntry) poolEntry.onForceDowngrade = null;
     if (run) {
       run.inject = null;
       run.child = null;
@@ -1844,7 +1940,7 @@ export async function runAcpTurn({
     const prevBeforePool = activeSessionId ? ACP_POOL.get(activeSessionId) : null;
     const clientDead = !client || client.closed || (client.child && (client.child.exitCode !== null || client.child.signalCode !== null));
     const prevOtherBusy = !!(prevBeforePool && prevBeforePool !== poolEntry && prevBeforePool.busy);
-    if (canKeep && !clientDead && !prevOtherBusy) {
+    if (canKeep && !clientDead && !prevOtherBusy && !poolEntry?.evicted && !poolEntry?.forceCloseOnRelease) {
       parkAcpEntryInPool({
         poolEntry, client, activeSessionId, pKey, originRunId, originStart, onBgChange, onBgWake, cwd,
         sessModels, sessModes, sessConfig, model, modelApplied, reused, effort: switchEffort, effortApplied,

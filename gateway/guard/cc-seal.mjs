@@ -31,29 +31,29 @@ if (!sealed()) {
 const { claudeSeal } = await import("../gw/claudeseal.mjs");
 const { PATHS } = await import("../gw/config.mjs");
 // 和 bin/agy 最后 exec 的是同一条路径：发行部署布局下以随包目录推算出的应用私有 home 为不可变锚点，
-// 防止终端里改 HOME / CCAPP_HOME / CCAPP_AGY 伪造镜像路径与 manifest 绕过核验；非部署/测试环境回退 process.env.HOME
+// 封签版（sealed() 为真）绝不认 CCAPP_TEST，防止终端注入 CCAPP_TEST=1 HOME=<假目录> 绕过锚定（Z3-P1-1）
 const siblingHome = path.basename(HERE) === "app" ? path.resolve(HERE, "..", "home") : "";
-const home = (process.env.CCAPP_TEST !== "1" && siblingHome && fs.existsSync(siblingHome))
-  ? siblingHome
-  : (process.env.HOME || "/nonexistent");
+const anchored = !!(siblingHome && fs.existsSync(siblingHome));
+const home = anchored ? siblingHome : (process.env.HOME || "/nonexistent");
 const agyDef = path.join(home, ".local", "share", "hachimia", "agy", "current", "agy");
-const BIN = (process.env.CCAPP_TEST !== "1" && siblingHome && fs.existsSync(siblingHome))
+const BIN = anchored
   ? agyDef
   : (fs.existsSync(agyDef) ? agyDef : (PATHS.agy && fs.existsSync(PATHS.agy) ? PATHS.agy : agyDef));
 const reqBin = verifyOnly && argv[1] ? argv[1] : "";
 if (reqBin) {
   let realReq = "", realDef = "";
-  try { realReq = fs.realpathSync(reqBin); } catch {}
-  try { realDef = fs.realpathSync(BIN); } catch {}
+  try { realReq = fs.realpathSync.native(reqBin); } catch {}
+  try { realDef = fs.realpathSync.native(BIN); } catch {}
   if (!realReq || !realDef || realReq !== realDef) {
     const m = tz("Antigravity CLI 程序核验没过，这次没有运行：{why}", { why: "untrusted binary path override" });
     process.stderr.write("hachimia: " + m + "\nhachimia: " + tr("en", m) + "\n");
     process.exit(4);
   }
 }
-const cs = await claudeSeal(BIN, { home }).catch((e) => ({ ok: false, why: e.message }));
-if (cs.ok === false) {
-  const m = tz("Antigravity CLI 程序核验没过，这次没有运行：{why}", { why: String(cs.why || "") });
+// 封签版强制核验（即使 FILES 缺失也不得 fail-open），且要求真实二进制必须位于受管 home 目录内、缺失二进制一律拒停
+const cs = await claudeSeal(BIN, { force: true, home, requireInsideHome: true }).catch((e) => ({ ok: false, why: e.message }));
+if (cs.ok !== true) {
+  const m = tz("Antigravity CLI 程序核验没过，这次没有运行：{why}", { why: String(cs.why || "unverified") });
   process.stderr.write("hachimia: " + m + "\nhachimia: " + tr("en", m) + "\n");
   process.exit(4);
 }

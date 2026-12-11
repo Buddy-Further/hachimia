@@ -632,8 +632,8 @@ public final class NativeGlueContractsTest {
         check(entry.actions().stream().noneMatch(a -> "流畅度压测台".equals(a.label())),
             "NativeSettingsEntry omits chaos bench when callback is null");
         NativeSettingsEntry benchEntry = new NativeSettingsEntry(null, null, null, () -> {});
-        check(benchEntry.actions().stream().noneMatch(a -> "流畅度压测台".equals(a.label())),
-            "NativeSettingsEntry keeps chaos bench hidden in production single-APK build (isDevBuild=false)");
+        check(benchEntry.actions().stream().anyMatch(a -> "流畅度压测台".equals(a.label())),
+            "NativeSettingsEntry exposes chaos bench when callback is provided (available in release builds too)");
 
         // #33: "auto" language preference preserved & follows OS locale en -> ja
         check("auto".equals(Tr.normalizeStoredPref("auto")), "#33 Tr preserves 'auto' preference");

@@ -43,3 +43,7 @@ formal/lake-packages/
 # Local runtime directories
 /runtime/
 /uploads/
+
+# Python bytecode
+__pycache__/
+*.pyc

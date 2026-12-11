@@ -39,7 +39,9 @@ if [ -n "$UI_PURE_SRCS" ]; then
     ha.chi.mia.ui.model.SurfaceRoutePolicyTest \
     ha.chi.mia.ComposerQuotaCodecTest \
     ha.chi.mia.ui.model.PathTargetTest \
-    ha.chi.mia.ui.model.ToolAdminContractTest; do
+    ha.chi.mia.ui.model.ToolAdminContractTest \
+    ha.chi.mia.ui.model.WhatsNewDocTest \
+    ha.chi.mia.Verify5TrackFixesTest; do
     _pf="$ROOT/android/tests/$(echo "$_pt" | tr '.' '/').java"
     if [ -f "$_pf" ]; then
       javac --release 17 -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT" "$_pf"
@@ -159,7 +161,9 @@ EOF
     ha.chi.mia.ReviewWave3RegressionTest \
     ha.chi.mia.ReviewWave4HardeningTest \
     ha.chi.mia.ChatExpandAnchorTest \
+    ha.chi.mia.ui.chat.core.ToolPageAdversarialTest \
     ha.chi.mia.NativeGlueContractsTest \
+    ha.chi.mia.ui.shell.NativeWhatsNewDialogTest \
     ha.chi.mia.ShareFlowRegressionTest; do
     _tf="$ROOT/android/tests/$(echo "$_t" | tr '.' '/').java"
     if [ -f "$_tf" ]; then

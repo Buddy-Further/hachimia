@@ -24,6 +24,7 @@ const SETTINGS_FILE = path.join(CFG.home, "ccapp-settings.json");
 const prevProviders = fs.existsSync(PROVIDERS_FILE) ? fs.readFileSync(PROVIDERS_FILE, "utf8") : null;
 const prevSettings = fs.existsSync(SETTINGS_FILE) ? fs.readFileSync(SETTINGS_FILE, "utf8") : null;
 fs.mkdirSync(path.dirname(PROVIDERS_FILE), { recursive: true });
+fs.rmSync(SETTINGS_FILE, { force: true });
 fs.writeFileSync(PROVIDERS_FILE, JSON.stringify({ active: "anthropic-key", providers: { "anthropic-key": { apiKey: "sk-fake-test" } } }, null, 2));
 
 const prov = await import("../gw/providers.mjs");

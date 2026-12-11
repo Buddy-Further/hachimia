@@ -16,6 +16,7 @@ import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.PermCardBlock;
 import ha.chi.mia.ui.model.TableBlock;
 import ha.chi.mia.ui.model.ToolGroupBlock;
+import ha.chi.mia.ui.model.ToolPageBlock;
 import ha.chi.mia.ui.model.ToolStepRowBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.model.UserBubbleClusterBlock;
@@ -53,6 +54,7 @@ public final class ChatViewTypes {
     public static final int VT_USER_IMAGE_GRID     = 19;
     public static final int VT_AG_MARK             = 20;
     public static final int VT_TOOL_STEP_ROW       = 21;
+    public static final int VT_TOOL_PAGE           = 22;
 
     private ChatViewTypes() {}
 
@@ -77,6 +79,7 @@ public final class ChatViewTypes {
         if (b instanceof ImageBlock) return VT_IMAGE;
         if (b instanceof ToolGroupBlock) return VT_TOOL_GROUP;
         if (b instanceof ToolStepRowBlock) return VT_TOOL_STEP_ROW;
+        if (b instanceof ToolPageBlock) return VT_TOOL_PAGE;
         if (b instanceof PermCardBlock) return VT_PERM_CARD;
         if (b instanceof NoteBlock) return VT_NOTE;
         if (b instanceof DividerBlock) return VT_DIVIDER;
@@ -100,6 +103,7 @@ public final class ChatViewTypes {
             case VT_IMAGE      -> "image";
             case VT_TOOL_GROUP -> "tool_group";
             case VT_TOOL_STEP_ROW -> "tool_step_row";
+            case VT_TOOL_PAGE     -> "tool_page";
             case VT_PERM_CARD  -> "perm_card";
             case VT_NOTE       -> "note";
             case VT_DIVIDER    -> "divider";
@@ -123,6 +127,7 @@ public final class ChatViewTypes {
         pool.setMaxRecycledViews(VT_IMAGE, 12);
         pool.setMaxRecycledViews(VT_TOOL_GROUP, 12);
         pool.setMaxRecycledViews(VT_TOOL_STEP_ROW, 28);
+        pool.setMaxRecycledViews(VT_TOOL_PAGE, 4);
         pool.setMaxRecycledViews(VT_MSG_HEADER, 12);
         pool.setMaxRecycledViews(VT_MSG_FOOTER, 12);
         pool.setMaxRecycledViews(VT_CODE, 10);

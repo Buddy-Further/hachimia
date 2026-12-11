@@ -240,7 +240,11 @@ function finalizeClose(entry, graceMs) {
 export function evictAcpSessionForLogout(sessionId) {
   const entry = sessionId && ACP_POOL.get(sessionId);
   if (!entry) return null;
+  // 无论当前是否 busy 都先标记驱逐与释放即关，防止活跃轮次收尾时把已登出客户端重新塞回 ACP_POOL
+  entry.evicted = true;
+  entry.forceCloseOnRelease = true;
   clearAllBgExpiryTimers(`pool:${sessionId}`);
+  try { entry.clearIdleDeferred?.(); } catch { /* 清理延迟队列失败可忽略 */ }
   try { entry.clearBgWatch?.(); } catch { /* 清理后台监听失败可忽略 */ }
   try { entry.clearPoolBgWatch?.(); } catch { /* 清理池后台监听失败可忽略 */ }
   try { entry.flushIdle?.(true); } catch { /* 冲刷空闲状态失败可忽略 */ }
@@ -252,6 +256,13 @@ export function evictAcpSessionForLogout(sessionId) {
     entry,
     finalize: (immediate = false) => finalizeClose(entry, immediate ? 0 : ACP_KILL_GRACE_MS),
   };
+}
+
+/** 前台轮次 endRun 完成后放行对应会话的空闲唤醒门闸（TLA-P1-2） */
+export function releaseAcpIdleGate(sessionId) {
+  const entry = sessionId && ACP_POOL.get(sessionId);
+  if (!entry || entry.busy || entry.client?.closed) return;
+  try { entry.releaseIdleGate?.(); } catch {}
 }
 
 /** 销毁池中某个会话的常驻 ACP 进程 */
@@ -436,6 +447,10 @@ export function setAcpPoolPermMode(mode, { clampOnly = false } = {}) {
     if (e.spawnedSkipPerms && mode !== "bypassPermissions") {
       if (e.busy) {
         e.forceCloseOnRelease = true;
+        if (clampOnly) {
+          // TLA-P1-1：开启安全模式时立即中止正在运行的 --dangerously-skip-permissions 进程，不等整轮结束
+          try { e.onForceDowngrade?.(); } catch {}
+        }
         n++;
         continue;
       }
@@ -449,21 +464,38 @@ export function setAcpPoolPermMode(mode, { clampOnly = false } = {}) {
       continue;
     }
     if (e.busy) continue;
+    const syncWarmDowngrade = (targetSrv) => {
+      if (!e.client || e.client.closed) return;
+      const modeId = mapUiModeToAcp(targetSrv, e.modes?.availableModes);
+      if (modeId) {
+        e.client.request("session/set_mode", { sessionId: sid, modeId }, 5000)
+          .then(() => { e.appliedPermMode = targetSrv; })
+          .catch(() => {
+            // 降权 RPC 失败时 fail-closed 销毁仍在池中的空闲进程，禁止残留高权模式执行后续 idleBurst
+            if (ACP_POOL.get(sid) === e && !e.busy) closeAcpSession(sid, { immediate: true });
+          });
+      } else {
+        // agent 无对应安全 modeId 可切，fail-closed 销毁暖进程
+        closeAcpSession(sid, { immediate: true });
+      }
+    };
     if (clampOnly) {
-      if (!isPermissive(e.permMode)) continue;
+      if (!isPermissive(e.permMode) && !isPermissive(e.appliedPermMode)) continue;
       e.permMode = "default";
       if (e.idleRun) e.idleRun.permMode = "default";
-      if ((e.idleBurstActive || e.idleRun) && e.client && !e.client.closed) {
-        const modeId = mapUiModeToAcp("default", e.modes?.availableModes);
-        if (modeId) e.client.request("session/set_mode", { sessionId: sid, modeId }, 5000).then(() => { e.appliedPermMode = "default"; }).catch(() => {});
-      }
+      // TLA-P1-1：开启安全模式对所有暖进程（含非 idleBurst 静默态）立即下发 session/set_mode 降权或关闭
+      syncWarmDowngrade("default");
       n++;
       continue;
     }
     if (isRestricted && isPermissive(mode)) continue;
+    const wasPermissive = isPermissive(e.permMode) || isPermissive(e.appliedPermMode);
     e.permMode = mode;
     if (e.idleRun) e.idleRun.permMode = mode;
-    if ((e.idleBurstActive || e.idleRun) && e.client && !e.client.closed) {
+    if (!isPermissive(mode) && wasPermissive) {
+      // 从宽松模式降权到受限/默认模式：对所有暖进程立即同步降权，杜绝后续 idleBurst 沿用旧 accept-edits
+      syncWarmDowngrade(mode);
+    } else if ((e.idleBurstActive || e.idleRun) && e.client && !e.client.closed) {
       const targetSrv = isRestricted && isPermissive(mode) ? "default" : mode;
       const modeId = mapUiModeToAcp(targetSrv, e.modes?.availableModes);
       if (modeId) e.client.request("session/set_mode", { sessionId: sid, modeId }, 5000).then(() => { e.appliedPermMode = targetSrv; }).catch(() => {});

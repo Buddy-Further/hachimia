@@ -411,6 +411,9 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     @Override public void onLinkClick(String url) { if (hostDelegate == null || !hostDelegate.onOpenToolLink(classifyLinkTarget(url))) ChatLivenessSync.openLink(act, url, imageLoader, theme); }
     @Override public void onImageClick(ImageBlock block) { ChatLightboxDialog.show(act, block, imageLoader, theme, NativePathRouteHelper.LIGHTBOX_SHARE); }
     @Override public void onMathCardClick(MathBlock block) { MathPreviewDialog.show(act, block, theme, () -> onCopyText(block.tex(), "公式 TeX")); }
+    @Override public void onToolPage(ha.chi.mia.ui.model.ToolPageBlock button) {
+        if (!controller.store().getState().loadingInitial()) layoutHelper.onToolPage(button);
+    }
     @Override public void onToggleToolGroup(String blockId) {
         if (!controller.store().getState().loadingInitial()) layoutHelper.onToggleToolGroup(blockId);
     }

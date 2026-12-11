@@ -13,6 +13,8 @@ import ha.chi.mia.ui.chat.contract.BlockActionSink;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.chat.contract.ImageFetcher;
 import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.ToolPageBlock;
+import ha.chi.mia.ui.model.ToolPageWindow;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -22,6 +24,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.HashSet;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 
@@ -93,6 +98,8 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         () -> onBeforeCommitDispatch != null ? onBeforeCommitDispatch.getAsInt() : -1
     );
     private final Map<String, int[]> selectionRanges = new HashMap<>();
+    private final Set<String> pendingPageClicks = new HashSet<>();
+    private final Map<String, ToolPageWindow.Range> pinnedToolPages = new HashMap<>();
     private List<UiBlock> lastClusteredBlocks = List.of();
     private Map<String, ChatAdapterDiffHelper.CachedGroupRows> groupRowsCache = Collections.emptyMap();
     private List<UiBlock> committedList = List.of();
@@ -184,6 +191,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     private void applyState(ChatState state) {
         if (state == null || state.viewGen() < activeViewGen) return;
         boolean genChanged = state.viewGen() > activeViewGen;
+        if (genChanged) { pendingPageClicks.clear(); pinnedToolPages.clear(); groupRowsCache = Collections.emptyMap(); }
         boolean cwdChanged = !Objects.equals(state.cwd(), activeCwd);
         if (!genChanged && !cwdChanged && state.blocksSeq() == lastBlocksSeq && state.prependSeq() == lastPrependSeq
             && state.loadingInitial() == lastLoadingInitial && Objects.equals(state.error(), lastError)) {
@@ -234,13 +242,15 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     public void submitBlocks(long viewGen, List<UiBlock> blocks, OnListCommittedListener afterCommit) {
         if (viewGen < activeViewGen) return;
         cancelPendingClear();
+        if (viewGen != activeViewGen) { pendingPageClicks.clear(); pinnedToolPages.clear(); groupRowsCache = Collections.emptyMap(); }
         activeViewGen = viewGen;
         projectedGen = viewGen;
         List<UiBlock> clustered = ChatAdapterDiffHelper.prepareListForSubmit(blocks);
         lastClusteredBlocks = clustered == null ? List.of() : clustered;
         Map<String, ChatAdapterDiffHelper.CachedGroupRows> nextCache = new HashMap<>();
-        List<UiBlock> list = ChatAdapterDiffHelper.expandVirtualizedToolGroups(clustered, callbacks, groupRowsCache, nextCache);
+        List<UiBlock> list = ChatAdapterDiffHelper.expandVirtualizedToolGroups(clustered, callbacks, groupRowsCache, nextCache, pinnedToolPages, activeViewGen);
         groupRowsCache = nextCache.isEmpty() ? Collections.emptyMap() : nextCache;
+        if (!pinnedToolPages.isEmpty()) pinnedToolPages.keySet().retainAll(nextCache.keySet());
         submitProjectedList(viewGen, list, afterCommit);
     }
 
@@ -252,6 +262,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             completedSubmitSeq = Math.max(completedSubmitSeq, mySeq);
             PrependAwareUpdateCallback.BatchSnapshot snap = updateCallback.consumeBatchSnapshot();
             if (commitGen != activeViewGen) return;
+            pendingPageClicks.clear(); // A winning diff now owns the visible buttons.
             committedViewGen = commitGen;
             committedList = ChatAdapterDiffHelper.commitUserBubbleChanges(
                 committedList, differ.getCurrentList(), snap, userBubbleChangedNotifier
@@ -279,14 +290,35 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         if (blockId == null || blockId.isEmpty() || pendingClearTask != null || projectedGen != activeViewGen) return false;
         if (ChatAdapterDiffHelper.containsToolGroup(lastClusteredBlocks, blockId)) {
             Map<String, ChatAdapterDiffHelper.CachedGroupRows> nextCache = new HashMap<>();
-            List<UiBlock> projected = ChatAdapterDiffHelper.expandVirtualizedToolGroups(lastClusteredBlocks, callbacks, groupRowsCache, nextCache);
+            List<UiBlock> projected = ChatAdapterDiffHelper.expandVirtualizedToolGroups(lastClusteredBlocks, callbacks, groupRowsCache, nextCache, pinnedToolPages, activeViewGen);
             groupRowsCache = nextCache.isEmpty() ? Collections.emptyMap() : nextCache;
+            if (!pinnedToolPages.isEmpty()) pinnedToolPages.keySet().retainAll(nextCache.keySet());
             submitProjectedList(activeViewGen, projected, onListCommitted);
             return true;
         }
         int pos = ChatAdapterDiffHelper.findBlockPosition(differ.getCurrentList(), blockId);
         if (pos >= 0) notifyItemChanged(pos, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
         return false;
+    }
+
+    /** A recycled/stale button must never page a different session, collapsed group or newer manual selection. */
+    public void turnToolPage(ToolPageBlock button, Consumer<String> beforeSubmit) {
+        if (button == null || pendingClearTask != null || committedViewGen != activeViewGen || projectedGen != activeViewGen) return;
+        var cached = groupRowsCache.get(button.groupBlockId());
+        if (cached == null || !button.equals(getBlock(findBlockPosition(button.blockId())))) return;
+        int size = cached.source().items().size();
+        var displayed = new ToolPageWindow.Range(button.start(), button.end());
+        var pin = pinnedToolPages.get(button.groupBlockId());
+        if (!ToolPageWindow.canTurn(size, pin, button, activeViewGen, pendingPageClicks.contains(button.groupBlockId()))) return;
+        pendingPageClicks.add(button.groupBlockId());
+        var dest = ToolPageWindow.move(size, displayed, button.older());
+        if (dest == null) pinnedToolPages.remove(button.groupBlockId());
+        else pinnedToolPages.put(button.groupBlockId(), dest);
+        Map<String, ChatAdapterDiffHelper.CachedGroupRows> nextCache = new HashMap<>();
+        var projected = ChatAdapterDiffHelper.expandVirtualizedToolGroups(lastClusteredBlocks, callbacks, groupRowsCache, nextCache, pinnedToolPages, activeViewGen);
+        groupRowsCache = nextCache;
+        beforeSubmit.accept(button.groupBlockId());
+        submitProjectedList(activeViewGen, projected, onListCommitted);
     }
 
     public void notifyBlockPositionUpdated(int pos) {

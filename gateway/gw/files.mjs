@@ -35,16 +35,26 @@ export const SECRET_NAMES = new Set([
 // 大小写不敏感：/sdcard（FUSE）不区分大小写，.SSH / ID_RSA 等同样指向敏感路径（与列目录 L479、preview.mjs 保持一致）
 const SECRET_RE = /(^|\/)(\.ssh|\.gnupg|\.aws|\.config\/gcloud)(\/|$)/i;
 
+const realpathNative = (p) => (typeof fs.realpathSync.native === "function" ? fs.realpathSync.native(p) : fs.realpathSync(p));
+
 function isHardBlocked(real) {
+  const raw = String(real || "");
+  const norm = path.posix.normalize(raw);
+  let kReal = "";
+  try { kReal = realpathNative(raw); } catch {}
   if (SEED_FILE) {
-    let rr; try { rr = fs.realpathSync(SEED_FILE); } catch { rr = SEED_FILE; }
-    if (real === rr) return true;
+    let rr; try { rr = realpathNative(SEED_FILE); } catch { rr = SEED_FILE; }
+    if (raw === rr || norm === rr || (kReal && kReal === rr)) return true;
     // /sdcard（FUSE）大小写不敏感，且可能有硬链/别名：按 dev+ino 比对同一文件
-    try { const a = fs.lstatSync(real), b = fs.lstatSync(rr); if (a.dev === b.dev && a.ino === b.ino) return true; } catch {}
+    try { const a = fs.lstatSync(raw), b = fs.lstatSync(rr); if (a.dev === b.dev && a.ino === b.ino) return true; } catch {}
   }
   // /proc 底下的进程目录：同 uid 的进程（claude 子进程、网关自己）的 environ、cmdline、内存映射都读得到（审查 v0513b 低-14）
-  if (/^\/proc\/(self|thread-self|\d+)(\/|$)/.test(real)) return true;
-  return SECRET_RE.test(real);
+  // 同时检查原文、POSIX 归一化与内核真实路径，防 /proc/./self/environ 或 /sdcard/.config//gcloud 绕过（Z3 Q4）
+  for (const cand of (kReal ? [raw, norm, kReal] : [raw, norm])) {
+    if (/^\/proc\/(self|thread-self|\d+)(\/|$)/.test(cand)) return true;
+    if (SECRET_RE.test(cand)) return true;
+  }
+  return false;
 }
 
 /** 读文件和列目录共用的路径政策：应用私有目录（home、运行时、工具链、整个应用数据目录；工作区除外）、种子文件和凭据目录一律不碰。
@@ -62,7 +72,7 @@ export function safeFilePath(p, { allowBrainRead = false, allowExportRead = fals
     let full = s;
     if (full.startsWith("file://")) { try { full = fileURLToPath(full); } catch {} }
     if (!path.isAbsolute(full)) full = path.join(CFG.workspace, full);
-    return fs.realpathSync(full);
+    return realpathNative(full);
   };
   let real;
   try { real = resolve(String(p)); } catch (e) {
@@ -95,7 +105,7 @@ export function safeWritePath(p) {
   // 让 SECRET_NAMES 去检查 "."，从而绕过对目标文件名的检查（审查 11-05）
   if (!name || name === "." || name === "..") return { error: "bad path", status: 400 };
   let dir;
-  try { dir = fs.realpathSync(path.dirname(full)); } catch (e) { return { error: "no such directory", status: 400 }; }
+  try { dir = realpathNative(path.dirname(full)); } catch (e) { return { error: "no such directory", status: 400 }; }
   // 目标按「解析后的目录 + 文件名」重新算：full 里可能带 /./ 之类的段，不能拿原始字符串判断存在性
   const dst = path.join(dir, name);
   let st = null; try { st = fs.lstatSync(dst); } catch (e) { if (e.code !== "ENOENT") return { error: e.message, status: 400 }; }

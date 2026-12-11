@@ -34,10 +34,13 @@ export function onPublish(fn) {
   return () => SUBSCRIBERS.delete(fn);
 }
 
-export function publish(ev) {
+let publishing = false;
+const pendingPublish = [];
+
+function emitOne(ev, json) {
   const seq = ++BUS.seq;
   // 环里直接存字节：上限按字节算（以前按 UTF-16 字符数，中文一字三字节，32MB 的线实际放进去近百 MB，0.6.9 审计 200-H-3），推给各连接也不用每次再转
-  const line = Buffer.from(`id: ${BOOT}.${seq}\ndata: ${JSON.stringify(ev)}\n\n`);
+  const line = Buffer.from(`id: ${BOOT}.${seq}\ndata: ${json}\n\n`);
   BUS.ring.push({
     seq,
     type: ev?.type || "",
@@ -49,6 +52,26 @@ export function publish(ev) {
   if (drop) BUS.ring.splice(0, drop);
   for (const fn of SUBSCRIBERS) { try { fn(ev, seq); } catch {} }
   if (BUS.clients.size) for (const c of BUS.clients) busWrite(c, line);
+}
+
+export function publish(ev) {
+  // 先序列化再递增 BUS.seq：防止 JSON.stringify 抛错留下永久序号空洞；
+  // 同步重入（onPublish 订阅者内再调 publish）入队 FIFO 顺序发出，避免客户端收到序号倒置的事件（Lean BusReplay P3）
+  const json = JSON.stringify(ev);
+  if (publishing) {
+    pendingPublish.push({ ev, json });
+    return;
+  }
+  publishing = true;
+  try {
+    emitOne(ev, json);
+    while (pendingPublish.length) {
+      const next = pendingPublish.shift();
+      emitOne(next.ev, next.json);
+    }
+  } finally {
+    publishing = false;
+  }
 }
 function dropClient(res) {
   if (!res) return;

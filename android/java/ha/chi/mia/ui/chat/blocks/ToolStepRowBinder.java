@@ -115,13 +115,13 @@ public final class ToolStepRowBinder implements BlockBinder<ToolStepRowBlock, Li
         }
 
         boolean first = block.first();
-        boolean last = block.last();
-        if (themeChanged || !state.hasSpacing || state.lastFirst != first || state.lastLast != last) {
+        boolean lastBottom = block.last() && !block.hasTrailingPage();
+        if (themeChanged || !state.hasSpacing || state.lastFirst != first || state.lastLast != lastBottom) {
             state.hasSpacing = true;
             state.lastFirst = first;
-            state.lastLast = last;
+            state.lastLast = lastBottom;
             wrap.setPaddingRelative(theme.dp(14), first ? theme.dp(6) : 0,
-                theme.dp(14), last ? theme.dp(5) : 0);
+                theme.dp(14), lastBottom ? theme.dp(5) : 0);
             state.guidedStep.setPaddingRelative(theme.dp(8), first ? 0 : theme.dp(6), 0, 0);
         }
 
@@ -131,7 +131,7 @@ public final class ToolStepRowBinder implements BlockBinder<ToolStepRowBlock, Li
                 true, block.category(), block.allImages(), block.stepKey(), block.entries(), block.startIndex());
             boolean expanded = state.expandState.isExpanded(block.stepKey());
             ToolStepBatchHelper.bindBatchRow(
-                wrap.getContext(), state.rv, fs, theme, cwd, expanded,
+                wrap.getContext(), state.rv, fs, block.groupBlockId(), theme, cwd, expanded,
                 state.expandState, null, state.onLinkClick);
         } else if (!block.entries().isEmpty()) {
             ToolEntry step = block.entries().get(0);

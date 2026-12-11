@@ -42,12 +42,14 @@ public final class SurfaceCachePolicy {
     public static boolean isImmutableSurfaceAsset(String pathAndQuery) {
         if (pathAndQuery == null || pathAndQuery.isEmpty() || hasUnsafe(pathAndQuery)) return false;
         String path = SurfaceRoutePolicy.stripQuery(pathAndQuery);
-        if (hasTraversal(path)) return false;
+        if (hasTraversal(path) || path.contains("//") || path.contains("/.")) return false;
         if (IMMUTABLE_EXACT_PATHS.contains(path)) return true;
         if (path.startsWith("/fonts/") && path.length() > "/fonts/".length()) return true;
         if (!extractUserFontId(path).isEmpty()) return true;
-        if (path.startsWith("/vendor/") || path.startsWith("/mdedit/")
-            || path.startsWith("/office/") || path.startsWith("/pdfjs/")) {
+        if ((path.startsWith("/vendor/") && path.length() > "/vendor/".length())
+            || (path.startsWith("/mdedit/") && path.length() > "/mdedit/".length())
+            || (path.startsWith("/office/") && path.length() > "/office/".length())
+            || (path.startsWith("/pdfjs/") && path.length() > "/pdfjs/".length())) {
             return true;
         }
         return isLangDictPath(path);
@@ -55,7 +57,7 @@ public final class SurfaceCachePolicy {
 
     /** Detects font MIME type from the first 4 magic bytes; returns "" for unrecognized/corrupt files. */
     public static String detectFontMimeFromHeader(byte[] head, int len) {
-        if (head == null || len < 4) return "";
+        if (head == null || len < 4 || head.length < 4) return "";
         int b0 = head[0] & 0xFF, b1 = head[1] & 0xFF, b2 = head[2] & 0xFF, b3 = head[3] & 0xFF;
         int magic = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
         if (magic == 0x00010000 || magic == 0x74727565) return "font/ttf";   // TrueType / 'true'
@@ -86,14 +88,17 @@ public final class SurfaceCachePolicy {
     /** Parses a positive integer ?seq=<N> token from /__surface_ready?seq=<N>, or -1 if missing/invalid. */
     public static int parseReadyPingSeq(String pathAndQuery) {
         if (pathAndQuery == null || hasUnsafe(pathAndQuery)) return -1;
+        if (!"/__surface_ready".equals(SurfaceRoutePolicy.stripQuery(pathAndQuery))) return -1;
         int q = pathAndQuery.indexOf('?');
         if (q < 0 || q + 1 >= pathAndQuery.length()) return -1;
         String query = pathAndQuery.substring(q + 1);
+        int found = -1;
         int start = 0;
         while (start <= query.length()) {
             int amp = query.indexOf('&', start);
             String pair = amp < 0 ? query.substring(start) : query.substring(start, amp);
             if (pair.startsWith("seq=")) {
+                if (found > 0) return -1;
                 String val = pair.substring(4);
                 if (val.isEmpty() || val.length() > 9) return -1;
                 int out = 0;
@@ -102,12 +107,13 @@ public final class SurfaceCachePolicy {
                     if (c < '0' || c > '9') return -1;
                     out = out * 10 + (c - '0');
                 }
-                return out > 0 ? out : -1;
+                if (out <= 0) return -1;
+                found = out;
             }
             if (amp < 0) break;
             start = amp + 1;
         }
-        return -1;
+        return found;
     }
 
     private static boolean isLangDictPath(String path) {
@@ -135,13 +141,13 @@ public final class SurfaceCachePolicy {
     private static boolean hasUnsafe(String s) {
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c == '\\' || c == '#' || c == '\r' || c == '\n' || c == '\0') return true;
+            if (c <= 0x20 || c == 0x7F || c == '\\' || c == '#') return true;
         }
         return false;
     }
 
     private static boolean hasTraversal(String path) {
-        String lower = path.toLowerCase(Locale.ROOT);
+        String lower = SurfaceRoutePolicy.asciiLower(path);
         return path.contains("..") || lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c");
     }
 }

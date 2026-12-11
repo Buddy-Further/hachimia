@@ -13,6 +13,7 @@ import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.model.ToolStepRowBlock;
 import ha.chi.mia.ui.model.UiBlock;
+import ha.chi.mia.ui.widgets.ToolStepBatchHelper;
 
 import java.util.List;
 import java.util.function.Predicate;
@@ -121,6 +122,7 @@ public final class ChatExpandAnchorHelper {
     /** 挂在 ChatPaginationController 内的展开锚点与暂停贴底状态机（纯 JVM 可单测）。 */
     public static final class ToggleAnchorState {
         private String pendingBlockId = "";
+        private String pendingPageGroupId = "";
         private boolean hasPendingOffset;
         private int pendingTopOffset;
         private boolean clampNonNegative;
@@ -140,6 +142,7 @@ public final class ChatExpandAnchorHelper {
             boolean liveStreaming,
             boolean clampNonNegativeOnCollapse
         ) {
+            pendingPageGroupId = "";
             pendingBlockId = blockId == null ? "" : blockId;
             clampNonNegative = !expanding && clampNonNegativeOnCollapse;
             hasPendingOffset = !pendingBlockId.isEmpty() && hasOffset;
@@ -147,6 +150,14 @@ public final class ChatExpandAnchorHelper {
                 ? adjustAnchorOffsetPx(topOffset, clampNonNegativeOnCollapse, expanding) : 0;
             lastLiveStreaming = liveStreaming;
             userExpandHold = expanding;
+        }
+
+        /** 翻页固定目标页首行到顶边；不从旧页已挂载的组头或步骤行重采样偏移。 */
+        public void prepareToolPage(String groupId, boolean liveStreaming) {
+            clearPending();
+            pendingPageGroupId = groupId == null ? "" : groupId;
+            hasPendingOffset = !pendingPageGroupId.isEmpty();
+            onInPlaceToggle(true, liveStreaming);
         }
 
         public void onInPlaceToggle(boolean expanding, boolean liveStreaming) {
@@ -159,7 +170,7 @@ public final class ChatExpandAnchorHelper {
         public boolean lastLiveStreaming() { return lastLiveStreaming || liveHint; }
         public boolean isUserExpandHold() { return userExpandHold; }
         public void releaseUserExpandHold() { userExpandHold = false; }
-        public boolean hasPending() { return !pendingBlockId.isEmpty(); }
+        public boolean hasPending() { return !pendingBlockId.isEmpty() || !pendingPageGroupId.isEmpty(); }
         public String pendingBlockId() { return pendingBlockId; }
         public boolean hasPendingOffset() { return hasPendingOffset; }
         public int pendingTopOffset() { return pendingTopOffset; }
@@ -173,6 +184,7 @@ public final class ChatExpandAnchorHelper {
 
         public void clearPending() {
             pendingBlockId = "";
+            pendingPageGroupId = "";
             hasPendingOffset = false;
             pendingTopOffset = 0;
             clampNonNegative = false;
@@ -193,13 +205,20 @@ public final class ChatExpandAnchorHelper {
             }
         }
 
+        public int resolveBlockIndex(List<UiBlock> committed) {
+            if (pendingPageGroupId.isEmpty()) return ChatAdapterDiffHelper.findBlockPosition(committed, pendingBlockId);
+            for (int i = 0; i < committed.size(); i++) {
+                if (committed.get(i) instanceof ToolStepRowBlock row && pendingPageGroupId.equals(row.groupBlockId())) return i;
+            }
+            return -1;
+        }
+
         public boolean applyAndClear(RecyclerView rv, LinearLayoutManager lm, ChatAdapter adapter) {
-            String bid = pendingBlockId;
-            boolean hasOff = hasPendingOffset;
+            int index = hasPendingOffset && adapter != null ? resolveBlockIndex(adapter.currentBlocks()) : -1;
             int off = pendingTopOffset;
             clearPending();
-            if (bid.isEmpty() || !hasOff || rv == null || lm == null || adapter == null) return false;
-            int pos = adapter.findBlockPosition(bid);
+            if (index < 0 || rv == null || lm == null) return false;
+            int pos = adapter.adapterPositionForBlock(index);
             if (pos < 0) return false;
             lm.scrollToPositionWithOffset(pos, off);
             if (rv.isInLayout()) rv.post(rv::requestLayout);
@@ -278,16 +297,20 @@ public final class ChatExpandAnchorHelper {
     /** 纯 JVM 可测：优先匹配虚拟化步骤行（避免命中上方已展开的 ToolGroupBlock 组头）。 */
     public static boolean matchesToolStepOnRow(UiBlock block, String entryId) {
         if (!(block instanceof ToolStepRowBlock row) || entryId == null || entryId.isEmpty()) return false;
-        return entryId.equals(row.stepKey())
-            || entryId.startsWith(row.stepKey() + ":")
-            || containsEntryId(row.entries(), entryId);
+        String rowKey = row.stepKey();
+        if (!rowKey.isEmpty() && (entryId.equals(rowKey) || entryId.startsWith(rowKey + ":"))) return true;
+        for (int i = 0; i < row.entries().size(); i++) {
+            String key = ToolStepBatchHelper.childStepKey(row.groupBlockId(), row.startIndex() + i, row.entries().get(i));
+            if (entryId.equals(key)) return true;
+        }
+        return false;
     }
 
     /** 纯 JVM 可测：回退匹配独立思考块或单步解包 ToolGroupBlock。 */
     public static boolean matchesToolStepOnGroup(UiBlock block, String entryId) {
         if (!(block instanceof ToolGroupBlock tg) || entryId == null || entryId.isEmpty()) return false;
-        return entryId.equals(tg.blockId())
-            || entryId.startsWith(tg.blockId() + ":")
+        String bid = tg.blockId();
+        return (!bid.isEmpty() && (entryId.equals(bid) || entryId.startsWith(bid + ":")))
             || containsEntryId(tg.items(), entryId);
     }
 

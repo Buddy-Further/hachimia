@@ -94,7 +94,7 @@ final class NativePerfBench {
     }
 
     private static void runStages(Activity act, NativeTheme initTheme, String presetName, List<String> stages, long seed) {
-        if (act == null || initTheme == null || !NativeTheme.isDevBuild()) return;
+        if (act == null || initTheme == null) return;
         if (running) {
             Toast.makeText(act, "压测正在运行中，请等待本轮结束…", Toast.LENGTH_SHORT).show();
             return;

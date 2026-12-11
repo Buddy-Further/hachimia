@@ -104,6 +104,10 @@ test("#9 13 MiB 文本文档可通过 /api/file/stat、流式 GET /api/file (含
 });
 
 test("#32 POST /api/settings 切换官方登录与 API Key 接口后立即更新 PROVIDER 与 keyMode", async () => {
+  const settingsFile = path.join(CFG.home, "ccapp-settings.json");
+  const providersFile = path.join(CFG.home, "ccapp-providers.json");
+  const prevSettingsRaw = fs.existsSync(settingsFile) ? fs.readFileSync(settingsFile, "utf8") : null;
+  const prevProvidersRaw = fs.existsSync(providersFile) ? fs.readFileSync(providersFile, "utf8") : null;
   const prevId = PROVIDER.id;
   const prevCustom = PROVIDERS_CFG.providers["gemini-key"];
   try {
@@ -138,6 +142,10 @@ test("#32 POST /api/settings 切换官方登录与 API Key 接口后立即更新
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ provider: prevId || "antigravity" }),
     });
+    if (prevSettingsRaw === null) fs.rmSync(settingsFile, { force: true });
+    else fs.writeFileSync(settingsFile, prevSettingsRaw);
+    if (prevProvidersRaw === null) fs.rmSync(providersFile, { force: true });
+    else fs.writeFileSync(providersFile, prevProvidersRaw);
   }
 });
 

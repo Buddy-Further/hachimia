@@ -140,6 +140,7 @@ public final class MiniJson {
     }
 
     private Map<String, Object> readObject(int depth) {
+        if (depth > MAX_DEPTH) throw new IllegalArgumentException("JSON nesting exceeds " + MAX_DEPTH);
         pos++; // '{'
         Map<String, Object> map = new LinkedHashMap<>();
         skipWs();
@@ -168,6 +169,7 @@ public final class MiniJson {
     }
 
     private List<Object> readArray(int depth) {
+        if (depth > MAX_DEPTH) throw new IllegalArgumentException("JSON nesting exceeds " + MAX_DEPTH);
         pos++; // '['
         List<Object> list = new ArrayList<>();
         skipWs();
@@ -219,8 +221,12 @@ public final class MiniJson {
         if (pos + 4 > len) throw new IllegalArgumentException("Incomplete \\u escape at offset " + pos);
         int v = 0;
         for (int i = 0; i < 4; i++) {
-            int d = Character.digit(src.charAt(pos++), 16);
-            if (d < 0) throw new IllegalArgumentException("Invalid hex digit in \\u escape at offset " + (pos - 1));
+            char c = src.charAt(pos++);
+            int d;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if (c >= 'a' && c <= 'f') d = 10 + (c - 'a');
+            else if (c >= 'A' && c <= 'F') d = 10 + (c - 'A');
+            else throw new IllegalArgumentException("Invalid hex digit in \\u escape at offset " + (pos - 1));
             v = (v << 4) | d;
         }
         return (char) v;

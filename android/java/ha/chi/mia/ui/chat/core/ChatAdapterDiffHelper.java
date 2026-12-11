@@ -20,12 +20,16 @@ import ha.chi.mia.ui.chat.blocks.PermCardBinder;
 import ha.chi.mia.ui.chat.blocks.TableBinder;
 import ha.chi.mia.ui.chat.blocks.ToolGroupBinder;
 import ha.chi.mia.ui.chat.blocks.ToolStepRowBinder;
+import ha.chi.mia.ui.chat.blocks.ToolPageBinder;
 import ha.chi.mia.ui.chat.blocks.UserBubbleClusterBinder;
 import ha.chi.mia.ui.chat.blocks.UserClusterHelper;
 import ha.chi.mia.ui.chat.blocks.UserImageGridBinder;
 import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
+import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
+import ha.chi.mia.ui.model.ToolPageBlock;
+import ha.chi.mia.ui.model.ToolPageWindow;
 import ha.chi.mia.ui.model.ToolStepRowBlock;
 import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -57,6 +61,7 @@ final class ChatAdapterDiffHelper {
         final ImageBinder image;
         final ToolGroupBinder toolGroup;
         final ToolStepRowBinder toolStepRow;
+        final ToolPageBinder toolPage;
         final PermCardBinder permCard;
         final NoteBinder note;
         final DividerBinder divider;
@@ -76,6 +81,7 @@ final class ChatAdapterDiffHelper {
             this.toolGroup = new ToolGroupBinder(theme);
             this.toolGroup.setVirtualizeExpandedSteps(true);
             this.toolStepRow = new ToolStepRowBinder(theme);
+            this.toolPage = new ToolPageBinder(theme);
             this.permCard = new PermCardBinder(theme);
             this.note = new NoteBinder(theme);
             this.divider = new DividerBinder(theme);
@@ -88,7 +94,7 @@ final class ChatAdapterDiffHelper {
         void setTheme(NativeTheme t) {
             msgHeader.setTheme(t); paragraph.setTheme(t); msgProse.setTheme(t);
             code.setTheme(t); table.setTheme(t); math.setTheme(t);
-            image.setTheme(t); toolGroup.setTheme(t); toolStepRow.setTheme(t); permCard.setTheme(t);
+            image.setTheme(t); toolGroup.setTheme(t); toolStepRow.setTheme(t); toolPage.setTheme(t); permCard.setTheme(t);
             note.setTheme(t); divider.setTheme(t); msgFooter.setTheme(t);
             userBubbleCluster.setTheme(t); userImageGrid.setTheme(t);
             agMark.setTheme(t);
@@ -107,6 +113,7 @@ final class ChatAdapterDiffHelper {
                 case ChatViewTypes.VT_IMAGE -> image;
                 case ChatViewTypes.VT_TOOL_GROUP -> toolGroup;
                 case ChatViewTypes.VT_TOOL_STEP_ROW -> toolStepRow;
+                case ChatViewTypes.VT_TOOL_PAGE -> toolPage;
                 case ChatViewTypes.VT_PERM_CARD -> permCard;
                 case ChatViewTypes.VT_NOTE -> note;
                 case ChatViewTypes.VT_DIVIDER -> divider;
@@ -149,21 +156,32 @@ final class ChatAdapterDiffHelper {
         );
     }
 
-    record CachedGroupRows(ToolGroupBlock source, List<ToolStepRowBlock> rows) {}
+    record CachedGroupRows(ToolGroupBlock source, ToolGroupBlock head, ToolPageWindow.Range range, List<UiBlock> rows) {}
 
-    /**
-     * 将展开态多步工具组投影为「组头 + N 条独立 ToolStepRowBlock」，交由 RecyclerView 视口级虚拟化回收。
-     * 组头展开态与虚拟行一同提交，未发生投影变化时零分配返回原列表；未变化的展开组按不可变源块复用投影行。
-     */
     static List<UiBlock> expandVirtualizedToolGroups(List<UiBlock> clustered, BlockHostCallbacks callbacks) {
         return expandVirtualizedToolGroups(clustered, callbacks, null, null);
     }
 
     static List<UiBlock> expandVirtualizedToolGroups(
-        List<UiBlock> clustered,
-        BlockHostCallbacks callbacks,
-        Map<String, CachedGroupRows> prevCache,
-        Map<String, CachedGroupRows> nextCache
+        List<UiBlock> clustered, BlockHostCallbacks callbacks,
+        Map<String, CachedGroupRows> prevCache, Map<String, CachedGroupRows> nextCache
+    ) {
+        return expandVirtualizedToolGroups(clustered, callbacks, prevCache, nextCache, null);
+    }
+
+    /** Keep the full header and surrounding blocks; expand only the resolved raw page. */
+    static List<UiBlock> expandVirtualizedToolGroups(
+        List<UiBlock> clustered, BlockHostCallbacks callbacks,
+        Map<String, CachedGroupRows> prevCache, Map<String, CachedGroupRows> nextCache,
+        Map<String, ToolPageWindow.Range> pins
+    ) {
+        return expandVirtualizedToolGroups(clustered, callbacks, prevCache, nextCache, pins, 0L);
+    }
+
+    static List<UiBlock> expandVirtualizedToolGroups(
+        List<UiBlock> clustered, BlockHostCallbacks callbacks,
+        Map<String, CachedGroupRows> prevCache, Map<String, CachedGroupRows> nextCache,
+        Map<String, ToolPageWindow.Range> pins, long viewGen
     ) {
         if (clustered == null || clustered.isEmpty()) return clustered;
         List<UiBlock> out = null;
@@ -178,41 +196,51 @@ final class ChatAdapterDiffHelper {
                 out = new ArrayList<>(n + 16);
                 for (int j = 0; j < i; j++) out.add(clustered.get(j));
             }
-            if (out != null) out.add(tg.withExpanded(expanded));
-            if (expanded) {
-                CachedGroupRows hit = prevCache != null ? prevCache.get(tg.blockId()) : null;
-                List<ToolStepRowBlock> rows;
-                if (hit != null && (hit.source() == tg || hit.source().equals(tg))) {
-                    rows = hit.rows();
-                } else {
-                    List<ToolStepBatchHelper.FoldedStep> folded = ToolStepBatchHelper.foldRuns(tg.items(), tg.blockId());
-                    int total = folded.size();
-                    List<ToolStepRowBlock> built = new ArrayList<>(total);
-                    for (int s = 0; s < total; s++) {
-                        ToolStepBatchHelper.FoldedStep fs = folded.get(s);
-                        built.add(new ToolStepRowBlock(
-                            tg.blockId() + "#step:" + fs.key(),
-                            tg.msgId(),
-                            tg.role(),
-                            tg.blockId(),
-                            fs.key(),
-                            fs.isBatch(),
-                            fs.category(),
-                            fs.allImages(),
-                            fs.entries(),
-                            fs.startIndex(),
-                            s == 0,
-                            s == total - 1,
-                            s == total - 1 ? tg.toolIds() : List.of()
-                        ));
-                    }
-                    rows = Collections.unmodifiableList(built);
-                }
-                if (nextCache != null) nextCache.put(tg.blockId(), new CachedGroupRows(tg, rows));
-                out.addAll(rows);
+            if (!expanded) {
+                if (out != null) out.add(tg.withExpanded(false));
+                continue;
             }
+            String id = tg.blockId();
+            var range = ToolPageWindow.resolve(tg.items().size(), pins == null ? null : pins.get(id));
+            CachedGroupRows hit = prevCache == null ? null : prevCache.get(id);
+            // Identity is sufficient for immutable snapshots; deep equality could visit every hidden step.
+            if (hit == null || hit.source() != tg) {
+                hit = new CachedGroupRows(tg, tg.withExpanded(true), range, buildPageRows(tg, range, viewGen));
+            } else if (!range.equals(hit.range())) {
+                hit = new CachedGroupRows(tg, hit.head(), range, buildPageRows(tg, range, viewGen));
+            }
+            if (nextCache != null) nextCache.put(id, hit);
+            out.add(hit.head());
+            out.addAll(hit.rows());
         }
         return out == null ? clustered : Collections.unmodifiableList(out);
+    }
+
+    private static List<UiBlock> buildPageRows(ToolGroupBlock tg, ToolPageWindow.Range range, long viewGen) {
+        List<ToolEntry> page = tg.items().subList(range.start(), range.end());
+        var folded = ToolStepBatchHelper.foldRuns(page, tg.blockId(), range.start());
+        boolean hasOlder = range.start() > 0;
+        int newer = tg.items().size() - range.end();
+        boolean hasNewer = newer > 0;
+        List<UiBlock> rows = new ArrayList<>(folded.size() + 2);
+        if (hasOlder) rows.add(pageButton(tg, range, true, range.start(), viewGen));
+        for (int i = 0; i < folded.size(); i++) {
+            var step = folded.get(i);
+            boolean last = i == folded.size() - 1;
+            rows.add(new ToolStepRowBlock(
+                tg.blockId() + "#step:" + step.key(), tg.msgId(), tg.role(), tg.blockId(),
+                step.key(), step.isBatch(), step.category(), step.allImages(), step.entries(),
+                step.startIndex(), i == 0 && !hasOlder, last,
+                last ? ToolGroupBlock.toolIds(page) : List.of(), last && hasNewer
+            ));
+        }
+        if (hasNewer) rows.add(pageButton(tg, range, false, newer, viewGen));
+        return List.copyOf(rows);
+    }
+
+    private static ToolPageBlock pageButton(ToolGroupBlock tg, ToolPageWindow.Range range, boolean older, int remaining, long viewGen) {
+        return new ToolPageBlock(tg.blockId() + (older ? "#page:older" : "#page:newer"),
+            tg.msgId(), tg.role(), tg.blockId(), older, remaining, range.start(), range.end(), viewGen);
     }
 
     static boolean isVirtualizableExpandedGroup(ToolGroupBlock tg, BlockHostCallbacks callbacks) {

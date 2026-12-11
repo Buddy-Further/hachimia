@@ -57,7 +57,18 @@ const schedShape = (j) => {
   if (!isObj(j)) return undefined;
   if (j.tasks !== undefined && !Array.isArray(j.tasks)) return undefined;
   const d = { ...schedDefault(), ...j };
-  d.tasks = (Array.isArray(j.tasks) ? j.tasks : []).filter((t) => isObj(t) && typeof t.id === "string" && (t.freq === undefined || isObj(t.freq)));
+  d.tasks = (Array.isArray(j.tasks) ? j.tasks : [])
+    .filter((t) => isObj(t) && typeof t.id === "string" && (t.freq === undefined || isObj(t.freq)))
+    .map((t) => {
+      // 损坏的 ccapp-sched.json 若把 weekly.days 写成非数组（如数字/对象），启动重排会直接抛 TypeError 陷入崩溃循环（FZ-P1-3）
+      if (t.freq && t.freq.kind === "weekly") {
+        const days = Array.isArray(t.freq.days)
+          ? [...new Set(t.freq.days.map(Number).filter((x) => Number.isInteger(x) && x >= 1 && x <= 7))].sort((a, b) => a - b)
+          : [];
+        return { ...t, freq: { ...t.freq, days: days.length ? days : [1] } };
+      }
+      return t;
+    });
   d.missed = Array.isArray(j.missed) ? j.missed.filter((m) => isObj(m) && typeof m.taskId === "string") : [];
   const pendingIds = new Set();
   d.pending = (Array.isArray(j.pending) ? j.pending : []).filter((o) => {
@@ -226,17 +237,29 @@ const at = (base, h, mi) => { const d = new Date(base); d.setHours(h, mi, 0, 0);
 function cronField(spec, lo, hi) {
   const set = new Set();
   for (const part of String(spec).split(",")) {
-    const [rng, stepS] = part.split("/");
-    // 步长非法时以前 Math.max(1, +stepS || 1) 静默改成 1：*/0 保存后变成每分钟跑一次（199-16-01）
-    if (stepS !== undefined && (!/^\d+$/.test(stepS) || +stepS < 1)) throw new Error(tz("cron 的步长不对：{f}", { f: String(part) }));
+    const slashParts = part.split("/");
+    // 拒绝多余斜杠（如 */2/garbage 或 1-5/2/0，Fuzz P2）
+    if (slashParts.length > 2) throw new Error(tz("cron 的步长不对：{f}", { f: String(part) }));
+    const [rng, stepS] = slashParts;
+    // 步长非法或溢出为 Infinity 时拒绝：*/0 保存后变成每分钟跑一次（199-16-01 + Fuzz P2）
+    if (stepS !== undefined && (!/^\d+$/.test(stepS) || !Number.isFinite(+stepS) || +stepS < 1)) throw new Error(tz("cron 的步长不对：{f}", { f: String(part) }));
     if (!/^(\*|\d+)(-\d+)?$/.test(rng)) throw new Error(tz("cron 的字段值不对：{f}", { f: String(part) }));
     const step = stepS !== undefined ? +stepS : 1;
     let a = lo, b = hi;
-    if (rng !== "*") { const m = rng.split("-"); a = +m[0]; b = m.length > 1 ? +m[1] : (stepS ? hi : a); }
-    if (!Number.isFinite(a) || !Number.isFinite(b)) throw new Error(tz("cron 的字段值不对：{f}", { f: String(part) }));
-    // 先夹到 [lo, hi] 再循环：「1-999999999999」这种范围原样循环会同步空转几十分钟，把网关整个卡死（审查 M1）
-    a = Math.max(lo, a); b = Math.min(hi, b);
-    for (let v = a; v <= b; v += step) if (v >= lo && v <= hi) set.add(v);
+    if (rng !== "*") {
+      const m = rng.split("-");
+      a = +m[0];
+      b = m.length > 1 ? +m[1] : (stepS !== undefined ? hi : a);
+      if (!Number.isFinite(a) || !Number.isFinite(b) || a > b || a < lo || a > hi) {
+        throw new Error(tz("cron 的字段值超出了范围：{f}", { f: String(part) }));
+      }
+    }
+    // 上界夹到 hi 再循环：「1-999999999999」这种范围原样循环会同步空转几十分钟，把网关整个卡死（审查 M1，sched.test.mjs 锁定）
+    b = Math.min(hi, b);
+    let added = false;
+    for (let v = a; v <= b; v += step) if (v >= lo && v <= hi) { set.add(v); added = true; }
+    // 单个逗号项展开为空（如 999,1 或 13,1）直接拒绝，不静默丢弃越界项（Fuzz P2）
+    if (!added) throw new Error(tz("cron 的字段值超出了范围：{f}", { f: String(part) }));
   }
   // 「5-3」这种反向范围或越界值展开是空的：保存时就报错，别存下一个永远不跑的任务（审查 v0.5.3 B6）
   if (!set.size) throw new Error(tz("cron 的字段值超出了范围：{f}", { f: String(spec) }));
@@ -250,7 +273,9 @@ export function parseCron(expr) {
   return { min: cronField(f[0], 0, 59), hour: cronField(f[1], 0, 23), dom: cronField(f[2], 1, 31), mon: cronField(f[3], 1, 12), dow, domAny: f[2] === "*", dowAny: f[4] === "*" };
 }
 export function nextAt(task, from = Date.now()) {
-  const fq = task.freq || {}, now = new Date(from);
+  if (!task || typeof task !== "object" || !Number.isFinite(from)) return null;
+  const fq = isObj(task.freq) ? task.freq : {}, now = new Date(from);
+  if (isNaN(now.getTime())) return null;
   const after = (d) => d.getTime() > from;
   if (fq.kind === "once") {
     if (!ymdOk(fq.date)) return null;
@@ -288,17 +313,24 @@ export function nextAt(task, from = Date.now()) {
   for (let k = 0; k < 400; k++) {
     const day = new Date(now); day.setDate(now.getDate() + k);
     if (fq.kind === "every") {
-      const [h0, m0] = hm(fq.from, "00:00"), [h1, m1] = hm(fq.to, "23:59"), step = Math.max(1, +fq.hours || 2) * 60;   // 缺省与 freqText 对齐（200-16-07）
+      const hrs = Number.isFinite(+fq.hours) && +fq.hours > 0 ? Math.min(24, +fq.hours) : 2;
+      const [h0, m0] = hm(fq.from, "00:00"), [h1, m1] = hm(fq.to, "23:59"), step = Math.max(1, hrs) * 60;   // 缺省与 freqText 对齐（200-16-07）
       for (let t = h0 * 60 + m0; t <= h1 * 60 + m1; t += step) { const d = at(day, Math.floor(t / 60), t % 60); if (after(d)) return d.getTime(); }
       continue;
     }
     const [h, mi] = hm(fq.time);
     const d = at(day, h, mi);
     if (!after(d)) continue;
-    if (fq.kind === "weekly") { const wd = ((d.getDay() + 6) % 7) + 1; if (!(fq.days || [1]).includes(wd)) continue; }
+    if (fq.kind === "weekly") {
+      if (fq.days !== undefined && fq.days !== null && !Array.isArray(fq.days)) return null;
+      const wd = ((d.getDay() + 6) % 7) + 1;
+      const days = Array.isArray(fq.days) ? fq.days : [1];
+      if (!days.includes(wd)) continue;
+    }
     if (fq.kind === "monthly") {
       const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-      const want = fq.day === "last" ? last : Math.min(+fq.day || 1, last);
+      const rawDay = +fq.day;
+      const want = fq.day === "last" ? last : Math.min(Number.isFinite(rawDay) && rawDay >= 1 ? Math.floor(rawDay) : 1, last);
       if (d.getDate() !== want) continue;
     }
     return d.getTime();
@@ -310,8 +342,13 @@ function refreshNext(t, from = Date.now()) {
 }
 // 盘上的 nextAt 可能是旧时区算的：启动时按当前时区把未来的时刻重新排一遍（197-5.3）。
 // 已经到点的不动，交给 tick 按「错过了」处理；若本机时钟回拨到上次触发之前，从 max(now, lastFiredAt) 起算，
-// 防止把已排到明天的任务拉回今天重复触发（Lean Sched-CE7b）
-{
+// 防止把已排到明天的任务拉回今天重复触发（Lean Sched-CE7b）。
+// 真实网关（LIVE=true）延后到 server.listen 拿到端口后的 startSched() 再写盘与起定时器，防止 EADDRINUSE 重复实例破坏活网关状态（TLA-P0-2）。
+function monthKey(ms) { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
+let schedBootInitialized = false;
+function initSchedBootState() {
+  if (schedBootInitialized) return;
+  schedBootInitialized = true;
   const now = Date.now();
   let changed = false;
   for (const t of DB.tasks) if (t.on && t.nextAt != null && t.nextAt > now) {
@@ -319,19 +356,19 @@ function refreshNext(t, from = Date.now()) {
     changed = true;
   }
   if (changed) save();
-}
-// 月度统计不再被 RUNLOG 的 500 条上限截断（197-5.11）：第一次启动用现有运行记录补种，之后由 addRun 累加
-function monthKey(ms) { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
-if (!DB.monthlySeeded) {
-  const m = {};
-  for (const r of RUNLOG) {
-    const b = m[monthKey(+r.at || 0)] || (m[monthKey(+r.at || 0)] = { cost: 0, runs: 0, ok: 0, err: 0, skip: 0 });
-    if (r.st === "skip") b.skip++; else b.runs++;
-    if (r.st === "ok") b.ok++; else if (r.st === "err") b.err++;
-    b.cost += +r.cost || 0;
+  // 月度统计不再被 RUNLOG 的 500 条上限截断（197-5.11）：第一次启动用现有运行记录补种，之后由 addRun 累加
+  if (!DB.monthlySeeded) {
+    const m = {};
+    for (const r of RUNLOG) {
+      const b = m[monthKey(+r.at || 0)] || (m[monthKey(+r.at || 0)] = { cost: 0, runs: 0, ok: 0, err: 0, skip: 0 });
+      if (r.st === "skip") b.skip++; else b.runs++;
+      if (r.st === "ok") b.ok++; else if (r.st === "err") b.err++;
+      b.cost += +r.cost || 0;
+    }
+    DB.monthly = m; DB.monthlySeeded = true; save();
   }
-  DB.monthly = m; DB.monthlySeeded = true; save();
 }
+if (!LIVE) initSchedBootState();
 
 // ── 条件：充电 / 电量 / Wi-Fi ──
 function readSys(f) { try { return fs.readFileSync(f, "utf8").trim(); } catch { return null; } }
@@ -573,42 +610,59 @@ async function fireNow(t, { reason, attempt, trial, occurrence }) {
 }
 
 // 入队之后、真开跑之前任务被删 / 被关：不跑了，记一笔跳过（DeepSeek 复核 中-2；入队前那道见 fireNow）
-START_GUARDS.push((q) => {
+// runnableQueueCount() 传入 { dryRun: true } 只读查询：绝不修改 RUNNING、不写 RUNLOG/通知，防止已取消定时任务被误判成 recovered 复活执行（PBT-P0-1）
+START_GUARDS.push((q, opts) => {
   if (!q.sched) return true;
+  const dryRun = !!opts?.dryRun;
   const t = byId(q.sched.taskId);
   let ctx = RUNNING.get(q.sched.key);
   // 重启恢复的队列全挂起，不会自动到达这里。用户点放行时按独立投递重建上下文（#132），不当成旧 due。
   if (!ctx && t) {
     ctx = { taskId: t.id, startedAt: Date.now(), attempt: 0, trial: !!q.sched.trial, reason: "recovered", epoch: cancelEpoch(t) };
-    RUNNING.set(q.sched.key, ctx);
+    if (!dryRun) RUNNING.set(q.sched.key, ctx);
   } else if (ctx && wasResumed(q)) {
     // 用户明确放行了一个挂起项；普通提到队首不算新的手动投递。
-    ctx.reason = "manual";
+    if (dryRun) ctx = { ...ctx, reason: "manual" };
+    else ctx.reason = "manual";
+  }
+  // ENOSPC 导致 endRun 的 RUN_MARK 未清掉、重启后残留旧队列项时，该 scheduledAt 已在 RUNLOG 中完成执行，禁止 ⚡ 重复执行（TLA P2）
+  if (!ctx?.trial && q.sched.scheduledAt != null && RUNLOG.some((r) => r.taskId === q.sched.taskId && r.scheduledAt === q.sched.scheduledAt && r.st !== "skip")) {
+    if (!dryRun) {
+      RUNNING.delete(q.sched.key);
+      log(`⏭ 定时任务${t ? "「" + t.name + "」" : ""}跳过：该次计划已完成`);
+    }
+    return false;
   }
   const why = skipBeforeStart(t, ctx);
   if (why) {
-    RUNNING.delete(q.sched.key);
-    log(`⏭ 定时任务${t ? "「" + t.name + "」" : ""}跳过：${why}`);
-    if (t) addRun({ taskId: t.id, at: Date.now(), st: "skip", msg: why });
+    if (!dryRun) {
+      RUNNING.delete(q.sched.key);
+      log(`⏭ 定时任务${t ? "「" + t.name + "」" : ""}跳过：${why}`);
+      if (t) addRun({ taskId: t.id, at: Date.now(), st: "skip", msg: why });
+    }
     return false;
   }
   if (ctx.trial) return true;
   // 排队期间会话可能被改钉到官方账户：真开跑前按这一条实际会用的那家再核一次订阅许可
   if (!DB.allowLogin && (() => { try { return isLoginMode(pickProvider(q).P); } catch { return false; } })()) {
-    RUNNING.delete(q.sched.key);
-    const msg = tz("用订阅账户跑定时任务默认关闭");
-    log(`⏭ 定时任务「${t.name}」跳过：${msg}`);
-    addRun({ taskId: t.id, at: Date.now(), st: "skip", msg });
-    note(t, tz("定时任务已跳过"), tz("「{n}」要用订阅账户跑：到定时任务页底部「订阅账户」里打开（无人值守使用以 Google Antigravity 条款为准），或给任务换一个用 API Key 的接口", { n: t.name }), null, false);
+    if (!dryRun) {
+      RUNNING.delete(q.sched.key);
+      const msg = tz("用订阅账户跑定时任务默认关闭");
+      log(`⏭ 定时任务「${t.name}」跳过：${msg}`);
+      addRun({ taskId: t.id, at: Date.now(), st: "skip", msg });
+      note(t, tz("定时任务已跳过"), tz("「{n}」要用订阅账户跑：到定时任务页底部「订阅账户」里打开（无人值守使用以 Google Antigravity 条款为准），或给任务换一个用 API Key 的接口", { n: t.name }), null, false);
+    }
     return false;
   }
   // 排队期间别的任务可能把当天预算花完了：真开跑前再核一次（#119-2）
   if (DB.dailyBudget > 0 && costToday() >= DB.dailyBudget) {
-    RUNNING.delete(q.sched.key);
-    const msg = tz("今天的花费已到上限");
-    log(`⏭ 定时任务「${t.name}」跳过：${msg}`);
-    addRun({ taskId: t.id, at: Date.now(), st: "skip", msg });
-    note(t, tz("定时任务已跳过"), tz("「{n}」：今天的花费已到上限", { n: t.name }), null, false);
+    if (!dryRun) {
+      RUNNING.delete(q.sched.key);
+      const msg = tz("今天的花费已到上限");
+      log(`⏭ 定时任务「${t.name}」跳过：${msg}`);
+      addRun({ taskId: t.id, at: Date.now(), st: "skip", msg });
+      note(t, tz("定时任务已跳过"), tz("「{n}」：今天的花费已到上限", { n: t.name }), null, false);
+    }
     return false;
   }
   return true;
@@ -637,7 +691,7 @@ RECOVER_HOOKS.push((runs, evidence) => {
     const when = r.sched.scheduledAt;
     const once = Number.isFinite(when) && t.on && t.freq?.kind === "once" && t.nextAt == null && !DB.pending.some((o) => o.taskId === t.id && o.at !== when);
     if (once) t.on = false;
-    if (RUNLOG.some((x) => x.runId === r.id)) { if (once) save(); continue; }
+    if (RUNLOG.some((x) => x.runId === r.id || (Number.isFinite(when) && x.taskId === t.id && x.scheduledAt === when && x.st !== "skip"))) { if (once) save(); continue; }
     log(`⏰ 定时任务「${t.name}」上一轮被系统结束，记一次失败`);
     // 时间记这一轮开始的时候；时长不知道（停机那段不能算进去），不写
     addRun({ taskId: t.id, at: r.startedAt || Date.now(), st: "err", msg: tz("网关被系统结束，这一轮没跑完"), runId: r.id, sid: r.sessionId || null, attempt: 0 });
@@ -707,7 +761,19 @@ END_HOOKS.push((run, f) => {
   // 接着同一个对话的不回收：下一次还要接着它，回收了就 --resume 失败（#173-3）。
   // 失败轮次也算：saveSession=false 说好的「只留运行记录」，以前失败时仍把会话留在主列表（197-2.5）
   const drop = !!sid && t.saveSession === false && t.session !== "same";
-  addRun({ taskId: t.id, at: ctx.startedAt, st, msg: msg.slice(0, 300), full: text.slice(0, 2000), cost, dur, sid: drop ? null : sid, attempt: ctx.attempt });
+  addRun({
+    taskId: t.id,
+    at: ctx.startedAt,
+    ...(run.sched.scheduledAt != null ? { scheduledAt: run.sched.scheduledAt } : {}),
+    ...(run.id ? { runId: run.id } : {}),
+    st,
+    msg: msg.slice(0, 300),
+    full: text.slice(0, 2000),
+    cost,
+    dur,
+    sid: drop ? null : sid,
+    attempt: ctx.attempt,
+  });
   t.runsDone = (t.runsDone || 0) + 1;
   if (t.until?.kind === "count" && t.runsDone >= (+t.until.count || 1)) t.on = false;
   // 手动「立刻跑一次」或运行中已改期到未来的 once 任务，收尾时不自动关停（Lean Sched-CE2）
@@ -824,8 +890,17 @@ function restoreRetries() {
   }
   save();
 }
-restoreRetries();
-if (LIVE) setTimeout(guarded("sched 首次 tick", () => { tick(); setInterval(guarded("sched tick", tick), 30000); }), 5000);
+// 单元测试（LIVE=false）加载时直接恢复待执行重试；真实网关延后到 server.listen 拿到端口后的 startSched()，
+// 防止端口冲突（EADDRINUSE）注定退出的重复实例在 200ms 退出窗口内触发 0ms 重试、破坏活网关的运行标记与重试账本（TLA-P0-2）。
+let schedTimersStarted = false;
+export function startSched() {
+  initSchedBootState();
+  if (schedTimersStarted) return;
+  schedTimersStarted = true;
+  restoreRetries();
+  if (LIVE) setTimeout(guarded("sched 首次 tick", () => { tick(); setInterval(guarded("sched tick", tick), 30000); }), 5000);
+}
+if (!LIVE) restoreRetries();
 
 // ── 校验 / 整理前端交来的任务 ──
 const KINDS = ["daily", "weekly", "monthly", "every", "once", "cron"];

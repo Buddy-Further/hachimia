@@ -67,16 +67,16 @@ import { routeDevside } from "./gw/devside.mjs";
 import { routeFeedback } from "./gw/feedback.mjs";
 import { routeExtensions } from "./gw/extensions.mjs";
 import { routeNotices } from "./gw/notices.mjs";
-import { routeReconcile } from "./gw/reconcile.mjs";
+import { routeReconcile, startReconcile } from "./gw/reconcile.mjs";
 import { PROJECTS, routeProjects } from "./gw/projects.mjs";
 import { routeBookmarks } from "./gw/bookmarks.mjs";
 import { routeFonts } from "./gw/fonts.mjs";
 import { commandRoutes } from "./gw/commands.mjs";
 import { routeUi } from "./gw/uistore.mjs";
-import { routeSched } from "./gw/sched.mjs";
+import { routeSched, startSched } from "./gw/sched.mjs";
 import { routeSessModel } from "./gw/sessmodel.mjs";
 import { guarded, installCrashGuard, runShutdown } from "./gw/crashguard.mjs";
-import { RUNS } from "./gw/runs.mjs";
+import { RUNS, markGatewayReady } from "./gw/runs.mjs";
 import { syncGitSafe } from "./gw/gitsafe.mjs";
 import { routeArc } from "./gw/archiver.mjs";
 import { routeStorage, startAutoClean } from "./gw/storage.mjs";
@@ -87,11 +87,12 @@ const ROUTES = [routeNative, routeClaude, routeFeedback, routeUsage, routeCaps, 
 
 // ── 路由 ──────────────────────────────────────────────────────────────
 const server = http.createServer(async (req, res) => {
-  // 请求目标畸形（如 "//["）时 new URL 会抛；这一步在鉴权之前，不兜住的话本机任何应用发一个请求就能让网关退出
+  // 请求目标畸形（如 "//[" 或 "//host/path" 协议相对 URL）时直接拒绝 400（AccessAuth P3 / Z3 Q10）
   let u;
   try {
-    if (!String(req.url || "").startsWith("/")) throw new Error("bad target");
-    u = new URL(req.url, `http://127.0.0.1:${CFG.port}`);
+    const rawUrl = String(req.url || "");
+    if (!rawUrl.startsWith("/") || rawUrl.startsWith("//")) throw new Error("bad target");
+    u = new URL(rawUrl, `http://127.0.0.1:${CFG.port}`);
   } catch {
     req.resume();
     return sendJson(res, 400, { error: "bad request" });
@@ -119,8 +120,8 @@ const server = http.createServer(async (req, res) => {
     return res.end(r);
   }
   // 宿主 WebView 首次加载首页时带 ?t=令牌：种 Cookie，之后同源请求自动带上
-  // cccodroid 里只在界面专用地址上种（见 access.mjs 的 UI_HOST）；App 现在直接用 CookieManager 种，这条留给开发端
-  if (req.method === "GET" && (p === "/" || p === "/index.html") && cookieHostOk(req) && tokenOk(u.searchParams.get("t") || "")) {
+  // Android 生产布局（PREFIX 存在）由原生层 CookieManager 直接种 Cookie，关闭 GET /?t=TOKEN 入口（AccessAuth P3）
+  if (!PREFIX && req.method === "GET" && (p === "/" || p === "/index.html") && cookieHostOk(req) && tokenOk(u.searchParams.get("t") || "")) {
     res.setHeader("Set-Cookie", `${COOKIE}=${SESSION}; Path=/; HttpOnly; SameSite=Strict`);
   }
 
@@ -182,6 +183,8 @@ guardSlots(server); guardSlots(uiServer);
 // 主地址被占（EADDRINUSE 之类）：记一笔再退出，GatewayService 会重拉；以前没挂监听，直接抛成未捕获异常、日志里什么都没有（审查 v0513b 低-9）
 server.on("error", (e) => { log(`⚠️ 主地址 127.0.0.1:${CFG.port} 监听失败：${e.code || e.message}，退出等重拉`); setTimeout(() => process.exit(1), 200); });
 server.listen(CFG.port, "127.0.0.1", () => {
+  // 拿到端口后再开启 .run-active / 定时重试 / 退出写盘门控，避免 EADDRINUSE 重复实例在退出前破坏活网关的运行标记（TLA-P0-2）
+  markGatewayReady();
   // 上一任留下的运行标记：等所有模块都求值完再收（放在 queue.mjs 顶层会撞循环引用——sessionops 的 SID_RE 还没初始化，带会话的排队消息一恢复网关就崩，11-02 群友日志）。
   // 端口拿到了才收：以前在 listen 之前，旧网关还在跑时重复拉起的这个先改了它的恢复记录，再因 EADDRINUSE 退出（0.6.9 审计 195-T.2）。
   // 'listening' 先于任何连接派发，界面的第一个请求照样看得到恢复出来的队列
@@ -189,6 +192,8 @@ server.listen(CFG.port, "127.0.0.1", () => {
   try { recoverTrash({ hooks: false }); } catch (e) { log("恢复回收站文件失败：" + e.message); }
   try { recoverRunMark(); } catch (e) { log("恢复上次的运行标记失败：" + (e.stack || e.message)); }
   try { recoverTrash(); } catch (e) { log("恢复回收站状态失败：" + e.message); }
+  try { startSched(); } catch (e) { log("启动定时调度失败：" + (e.stack || e.message)); }
+  try { startReconcile(); } catch (e) { log("启动状态对账失败：" + (e.stack || e.message)); }
   // 组件安装中途被杀留下的 installing 记录 / .old 备份 / 半搬移文件：启动时回滚或收口（组件安装报告 §2）
   compRecover().catch((e) => log("组件安装中断恢复失败：" + (e.stack || e.message)));
   // 界面地址也放到恢复之后：别让界面在队列恢复前先连进来。
@@ -233,28 +238,27 @@ server.listen(CFG.port, "127.0.0.1", () => {
   deferBoot(2100, () => {
     try { startAutoClean(); } catch (e) { log("存储自动清理启动失败: " + e.message); }
   });
+  // 启动后校验一次模型名：不在清单里就落到默认（放在 listening 回调内，避免 EADDRINUSE 重复实例修改设置，TLA-P0-2）。
+  // 只对【第三方厂商】做 —— 它们对未知模型名可能静默回落，留着会让人以为切成功了；
+  // 原生厂商（claude 自己认识模型）与没有清单的厂商一律跳过，别替它改配置。
+  setTimeout(async () => {
+    try {
+      if (PROVIDER.nativeModels) return;
+      // 清单要拉几秒：这期间用户切了厂商或选了别的型号，结果就作废（不能拿 A 家清单改 B 家的型号，审查 B27）
+      const P0 = PROVIDER, m0 = SETTINGS.model;
+      const ms = await fetchModels(true, P0);
+      if (PROVIDER !== P0 || PROVIDER.id !== P0.id || SETTINGS.model !== m0) return;
+      if (!ms.length || !SETTINGS.model) return;
+      if (!ms.some((m) => m.id === SETTINGS.model)) {
+        const old = SETTINGS.model;
+        SETTINGS.model = ms[0].id;
+        SETTINGS.effort = normEffort(ms[0], SETTINGS.effort);
+        saveSettings();
+        log(`⚠️ 模型 "${old}" 不在 [${PROVIDER.id}] 清单里，已改回 ${SETTINGS.model}`);
+      }
+    } catch (e) { log(`模型校验失败: ${e.message}`); }
+  }, 2500).unref();
 });
-
-// 启动后校验一次模型名：不在清单里就落到默认。
-// 只对【第三方厂商】做 —— 它们对未知模型名可能静默回落，留着会让人以为切成功了；
-// 原生厂商（claude 自己认识模型）与没有清单的厂商一律跳过，别替它改配置。
-setTimeout(async () => {
-  try {
-    if (PROVIDER.nativeModels) return;
-    // 清单要拉几秒：这期间用户切了厂商或选了别的型号，结果就作废（不能拿 A 家清单改 B 家的型号，审查 B27）
-    const P0 = PROVIDER, m0 = SETTINGS.model;
-    const ms = await fetchModels(true, P0);
-    if (PROVIDER !== P0 || PROVIDER.id !== P0.id || SETTINGS.model !== m0) return;
-    if (!ms.length || !SETTINGS.model) return;
-    if (!ms.some((m) => m.id === SETTINGS.model)) {
-      const old = SETTINGS.model;
-      SETTINGS.model = ms[0].id;
-      SETTINGS.effort = normEffort(ms[0], SETTINGS.effort);
-      saveSettings();
-      log(`⚠️ 模型 "${old}" 不在 [${PROVIDER.id}] 清单里，已改回 ${SETTINGS.model}`);
-    }
-  } catch (e) { log(`模型校验失败: ${e.message}`); }
-}, 2500);
 
 // 正在跑的 claude 一并带走（整个进程组）：以前只收终端，claude 成了孤儿继续写文件、继续计费（0.6.9 审计 P1-3）。
 // 中断记录（run mark）是随时落盘的，重启后照常给「继续」卡

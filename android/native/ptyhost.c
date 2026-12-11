@@ -53,6 +53,31 @@ static unsigned short parse_dim(const char *s, unsigned short def) {
   return clamp_dim(v, def);
 }
 
+static int parse_dim_token(const char *s, char **out_end, long *out_val) {
+  while (*s == ' ' || *s == '\t') s++;
+  if (!*s) return 0;
+  errno = 0;
+  char *end = NULL;
+  long v = strtol(s, &end, 10);
+  if (end == s) return 0;
+  *out_val = (errno == ERANGE) ? (v > 0 ? 65535 : 0) : v;
+  *out_end = end;
+  return 1;
+}
+
+static int parse_resize_line(const char *s, long *rows, long *cols) {
+  char *p = NULL;
+  long a = 0, b = 0;
+  if (!parse_dim_token(s, &p, &a)) return 0;
+  if (*p != ' ' && *p != '\t') return 0;
+  if (!parse_dim_token(p, &p, &b)) return 0;
+  while (*p == ' ' || *p == '\t' || *p == '\r') p++;
+  if (*p != '\0') return 0;
+  *rows = a;
+  *cols = b;
+  return 1;
+}
+
 static void setsize(int fd, long rows, long cols) {
   struct winsize ws;
   memset(&ws, 0, sizeof ws);
@@ -103,6 +128,7 @@ int main(int argc, char **argv) {
   if (mfl >= 0) fcntl(m, F_SETFL, mfl | O_NONBLOCK);
   char buf[16384], line[64], txbuf[65536];
   size_t ll = 0, txoff = 0, txlen = 0;
+  int line_overflow = 0;
   for (;;) {
     struct pollfd p[3];
     int n = 0;
@@ -186,13 +212,20 @@ int main(int argc, char **argv) {
       if (r <= 0) { ctl = -1; continue; }
       for (ssize_t i = 0; i < r; i++) {
         if (buf[i] == '\n') {
-          line[ll] = 0; ll = 0;
-          long a = 0, b = 0;
-          if (sscanf(line, "%ld %ld", &a, &b) == 2) {
-            setsize(m, a, b);
-            kill(-pid, SIGWINCH);
+          if (!line_overflow) {
+            line[ll] = 0;
+            long a = 0, b = 0;
+            if (parse_resize_line(line, &a, &b)) {
+              setsize(m, a, b);
+              kill(-pid, SIGWINCH);
+            }
           }
-        } else if (ll < sizeof line - 1) line[ll++] = buf[i];
+          ll = 0;
+          line_overflow = 0;
+        } else if (!line_overflow) {
+          if (ll < sizeof line - 1) line[ll++] = buf[i];
+          else line_overflow = 1;
+        }
       }
     }
   }

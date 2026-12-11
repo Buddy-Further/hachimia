@@ -348,7 +348,7 @@ function agyBinFingerprint(bin) {
   }
 }
 
-export function poolKey({ bin, args, cwd, authType, apiKey, env = null, extraEnv = null, extraModels = null, addDirs = [], mcpServers = [] }) {
+export function poolKey({ bin, args, cwd, authType, apiKey, env = null, extraEnv = null, extraModels = null, addDirs = [], mcpServers = [], safeMode = false }) {
   const keyHash = apiKey ? crypto.createHash("sha256").update(String(apiKey)).digest("hex").slice(0, 12) : "";
   const envSlice = {};
   if (env && typeof env === "object") {
@@ -366,7 +366,7 @@ export function poolKey({ bin, args, cwd, authType, apiKey, env = null, extraEnv
   // 下一轮对话立即淘汰池里旧版常驻进程并拉起新版二进制（兑现「下一轮对话起生效」且让能力页版本同步更新）。
   const binFp = agyBinFingerprint(bin);
   const cfgHash = crypto.createHash("sha256")
-    .update(JSON.stringify({ envSlice, extraEnvPairs, modelIds, normDirs, normMcp, ...(binFp ? { binFp } : {}) }))
+    .update(JSON.stringify({ envSlice, extraEnvPairs, modelIds, normDirs, normMcp, safeMode: !!safeMode, ...(binFp ? { binFp } : {}) }))
     .digest("hex")
     .slice(0, 16);
   return JSON.stringify([bin, args, cwd, authType || "", keyHash, cfgHash]);

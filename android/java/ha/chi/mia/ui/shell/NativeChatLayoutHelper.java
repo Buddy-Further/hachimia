@@ -165,6 +165,14 @@ final class NativeChatLayoutHelper {
         postUpdateStickState();
     }
 
+    void onToolPage(ha.chi.mia.ui.model.ToolPageBlock button) {
+        if (destroyed) return;
+        adapter.turnToolPage(button, groupId -> {
+            recyclerView.stopScroll();
+            pagination.prepareToolPageAnchor(groupId, isLiveNow());
+        });
+    }
+
     void onInPlaceToolStepToggled(String entryId, boolean expanded) {
         if (destroyed || entryId == null || entryId.isEmpty()) return;
         ChatExpandAnchorHelper.AnchorSample sample =

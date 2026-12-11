@@ -191,7 +191,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         controller.boot();
         uiSync.refreshAll();
         chatView.refreshWelcomeAndNotices();
-        postDelayed(() -> { if (!destroyed) { if (NativeTheme.isDevBuild()) ChaosConsoleUi.checkCrashWalOnStart(act, theme); SurfaceAssetLoader.prewarmAsync(act); } }, 600L);
+        postDelayed(() -> { if (!destroyed) { ChaosConsoleUi.checkCrashWalOnStart(act, theme); SurfaceAssetLoader.prewarmAsync(act); } }, 600L);
     }
 
     private NativeSurfaceCoordinator.ShellHooks createSurfaceHooks() {
@@ -305,6 +305,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
     public void onSaveInstanceState(Bundle out) { surfaces.onSaveInstanceState(out); }
     public void onRestoreInstanceState(Bundle in) { surfaces.onRestoreInstanceState(in); }
     public void onTrimMemory(int level) { if (!destroyed) surfaces.onTrimMemory(level); }
+    public void showWhatsNew(String rawJson, Runnable onShown) { NativeWhatsNewDialog.show(act, theme, rawJson, () -> surfaces.openCenterPage("changelog", ""), onShown); }
     public boolean onActivityResult(int req, int res, Intent data) {
         if (surfaces.onActivityResult(req, res, data)) return true;
         return controller.onActivityResult(req, res, data);

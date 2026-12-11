@@ -191,6 +191,12 @@ public final class ChatPaginationController {
         if (expanding) { stickToBottom = false; notifyJumpBtn(); }
     }
 
+    public void prepareToolPageAnchor(String groupId, boolean liveStreaming) {
+        toggleAnchor.prepareToolPage(groupId, liveStreaming);
+        stickToBottom = false;
+        notifyJumpBtn();
+    }
+
     public void clearPendingToggleAnchor() { toggleAnchor.clearPending(); }
 
     public void syncLiveHint(boolean live) { toggleAnchor.setLiveHint(live); }

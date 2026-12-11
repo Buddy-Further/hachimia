@@ -9,6 +9,7 @@ import { publish } from "./bus.mjs";
 import { acpAgentDone } from "./agents.mjs";
 import { checkSession, sealSession, sessionAnchor } from "./integrity.mjs";
 import { safeMode } from "./claude.mjs";
+import { runOfSession } from "./runs.mjs";
 import { judge } from "../guard/cc-guard.mjs";
 import {
   ACP_BG_GRACE_MS, ACP_BG_IDLE_TTL_MS, ACP_BG_POLL_MS, ACP_BG_TASKLOG_SETTLE_MS, ACP_IDLE_TTL_MS,
@@ -198,6 +199,8 @@ export function parkAcpEntryInPool({
         clearBgWatch();
         return;
       }
+      // 前台轮次仍在 sealSessionAsync / endRun 收尾期时延后收割与补唤醒，避免与前台回合重叠（TLA-P1-2）
+      if (runOfSession(activeSessionId)) { shellGoneSince = 0; shellGoneMap.clear(); return; }
       if (idleBurst) { shellGoneSince = 0; shellGoneMap.clear(); return; }
       const shells = pendingWatchShells();
       if (!shells.length) { clearBgWatch(); return; }
@@ -626,22 +629,47 @@ export function parkAcpEntryInPool({
   // 用量或模式更新，不值得开一次 run_start/run_end，也不落盘空正文回合。
   const IDLE_STATE_KINDS = new Set(["usage", "usage_update", "current_mode_update"]);
 
-  client.setHandlers({
-    onStderr: (s) => { const line = s.trim(); if (line && !isBenignStderr(line)) log(`[agy-acp! idle] ${line.slice(0, 200)}`); },
-    onClose: () => {
-      try { clearBgWatch(); } catch {}
-      try { clearPoolBgWatch(); } catch {}
-      try { flushIdle(true); } catch {}
-      try {
-        if (ACP_POOL.get(activeSessionId) === entry) {
-          if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
-          clearAllBgExpiryTimers(poolScope);
-          ACP_POOL.delete(activeSessionId);
-          settleEntryOnDestroy(entry, activeSessionId);
-        }
-      } catch {}
-    },
-    onNotification: (method, params) => {
+  // TLA-P1-2：若前台轮次仍在 settleTurnUsage / sealSessionAsync / endRun 窗口内（runOfSession 仍活跃），
+  // 先暂存会开启 idleBurst 的通知，待 endRun 放行后再顺序回放，杜绝与前台封签/结束重叠写盘
+  const deferredIdleUpdates = [];
+  let deferredDrainTimer = null;
+  const clearIdleDeferred = () => {
+    deferredIdleUpdates.length = 0;
+    if (deferredDrainTimer) { clearTimeout(deferredDrainTimer); deferredDrainTimer = null; }
+  };
+  entry.clearIdleDeferred = clearIdleDeferred;
+  const scheduleDeferredDrain = () => {
+    if (deferredDrainTimer || !deferredIdleUpdates.length) return;
+    deferredDrainTimer = setTimeout(() => {
+      deferredDrainTimer = null;
+      drainDeferredIdleUpdates();
+    }, 50);
+    deferredDrainTimer.unref?.();
+  };
+  const drainDeferredIdleUpdates = () => {
+    if (deferredDrainTimer) { clearTimeout(deferredDrainTimer); deferredDrainTimer = null; }
+    if (!deferredIdleUpdates.length) return;
+    if (ACP_POOL.get(activeSessionId) !== entry || entry.busy || entry.client.closed) {
+      deferredIdleUpdates.length = 0;
+      return;
+    }
+    if (runOfSession(activeSessionId)) {
+      scheduleDeferredDrain();
+      return;
+    }
+    const batch = deferredIdleUpdates.splice(0, deferredIdleUpdates.length);
+    for (const [m, p] of batch) {
+      if (ACP_POOL.get(activeSessionId) !== entry || entry.busy || entry.client.closed) break;
+      handleIdleNotification(m, p);
+    }
+  };
+  entry.releaseIdleGate = () => {
+    if (!deferredIdleUpdates.length) return;
+    setImmediate(drainDeferredIdleUpdates);
+  };
+
+  const handleIdleNotification = (method, params) => {
+      if (ACP_POOL.get(activeSessionId) !== entry || entry.busy) return;
       if (method !== "session/update") return;
       if (params?.sessionId && activeSessionId && String(params.sessionId) !== String(activeSessionId)) return;
       const upd = params?.update || params || {};
@@ -695,6 +723,11 @@ export function parkAcpEntryInPool({
         return;
       }
       if (!idleBurst && !shouldOpenIdleBurst(kind, upd, entry, IDLE_WAKE_KINDS)) return;
+      if (!idleBurst && runOfSession(activeSessionId)) {
+        if (deferredIdleUpdates.length < 2000) deferredIdleUpdates.push([method, params]);
+        scheduleDeferredDrain();
+        return;
+      }
       shellGoneSince = 0;
       shellGoneMap.clear();
       entry.lastUsed = Date.now();
@@ -950,7 +983,25 @@ export function parkAcpEntryInPool({
       idleBurst.lastWasThought = kind === "agent_thought_chunk" || kind === "thinking_delta" || kind === "agent_thought";
       translateAcpUpdate(params, idleBurst.state, idleBurst.emit);
       scheduleIdleFlush();
+  };
+
+  client.setHandlers({
+    onStderr: (s) => { const line = s.trim(); if (line && !isBenignStderr(line)) log(`[agy-acp! idle] ${line.slice(0, 200)}`); },
+    onClose: () => {
+      try { clearIdleDeferred(); } catch {}
+      try { clearBgWatch(); } catch {}
+      try { clearPoolBgWatch(); } catch {}
+      try { flushIdle(true); } catch {}
+      try {
+        if (ACP_POOL.get(activeSessionId) === entry) {
+          if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
+          clearAllBgExpiryTimers(poolScope);
+          ACP_POOL.delete(activeSessionId);
+          settleEntryOnDestroy(entry, activeSessionId);
+        }
+      } catch {}
     },
+    onNotification: handleIdleNotification,
     // 空闲期间若有后台任务/子代理发起权限请求：先查 disallowedTools（W3-F1），再在 bypassPermissions 下自动放行，否则优雅取消，不再抛 -32603
     onRequest: async (method, params) => {
       if (method === "session/request_permission") {

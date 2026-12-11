@@ -70,6 +70,14 @@ public class GatewaySquattedTest {
             }
         }
 
+        // ── TLA P2：SIGTERM/SIGKILL 前核对进程启动时刻，防 PID 复用误杀 ──
+        eq("TLA-P2 启动时刻一致且为正：判定同一进程",
+            GatewayService.sameStartTime(123456L, 123456L), true);
+        eq("TLA-P2 启动时刻变更（PID 已复用）：拒绝继续发信号",
+            GatewayService.sameStartTime(123456L, 123999L), false);
+        eq("TLA-P2 启动时刻未知（<=0）：fail-closed 不发信号",
+            GatewayService.sameStartTime(0L, 0L) || GatewayService.sameStartTime(-1L, -1L) || GatewayService.sameStartTime(123456L, -1L), false);
+
         if (fail > 0) { System.out.println(fail + " 条失败"); System.exit(1); }
         System.out.println("全部通过");
     }

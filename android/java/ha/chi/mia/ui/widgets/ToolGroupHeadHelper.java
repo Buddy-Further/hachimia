@@ -14,6 +14,7 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
+import ha.chi.mia.ui.model.ToolPageWindow;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SpinRingDrawable;
@@ -69,7 +70,8 @@ public final class ToolGroupHeadHelper {
     }
 
     public static boolean isSingleToolUnwrap(ToolGroupBlock block) {
-        return countTools(block) == 1;
+        // Unwrapped groups render every thinking entry in one holder; never unwrap beyond one raw page.
+        return block != null && block.items().size() <= ToolPageWindow.PAGE_SIZE && countTools(block) == 1;
     }
 
     public static String effectiveGroupStatus(ToolGroupBlock block) {

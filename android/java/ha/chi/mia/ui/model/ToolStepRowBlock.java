@@ -20,8 +20,19 @@ public record ToolStepRowBlock(
     int startIndex,
     boolean first,
     boolean last,
-    List<String> trailingAgentToolIds
+    List<String> trailingAgentToolIds,
+    boolean hasTrailingPage
 ) implements UiBlock {
+    public ToolStepRowBlock(
+        String blockId, String msgId, String role, String groupBlockId,
+        String stepKey, boolean isBatch, String category, boolean allImages,
+        List<ToolEntry> entries, int startIndex, boolean first, boolean last,
+        List<String> trailingAgentToolIds
+    ) {
+        this(blockId, msgId, role, groupBlockId, stepKey, isBatch, category, allImages,
+            entries, startIndex, first, last, trailingAgentToolIds, false);
+    }
+
     public ToolStepRowBlock {
         blockId = UiBlock.safe(blockId);
         msgId = UiBlock.safe(msgId);

@@ -52,8 +52,10 @@ extern int *__errno_location(void);
 #define ENOENT_ 2
 #define E2BIG_ 7
 #define ENOEXEC_ 8
+#define EBADF_ 9
 #define ENOMEM_ 12
 #define EACCES_ 13
+#define EFAULT_ 14
 #define ENOTDIR_ 20
 #define ETXTBSY_ 26
 #define ELOOP_ 40
@@ -73,7 +75,11 @@ static long sc(long n, long a, long b, long c, long d) {
 static size_t slen(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
 static int pre(const char *s, const char *p) { while (*p) if (*s++ != *p++) return 0; return 1; }
 static int ends(const char *s, const char *t) { size_t a = slen(s), b = slen(t); return a >= b && pre(s + a - b, t); }
-static int streq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
+static int streq(const char *a, const char *b) {
+    if (!a || !b) return a == b;
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
 static int has(const char *s, char c) { for (; *s; s++) if (*s == c) return 1; return 0; }
 static int exists(const char *p) { return sc(NR_faccessat, AT_FDCWD, (long)p, 0, 0) == 0; }
 
@@ -180,6 +186,7 @@ static char **fixenv(char *const *envp, char **ev, int mode, arena *a) {
  * av 至少 argc + 24 格，ev 至少 envc + 2 格。返回 1 表示已改写、0 表示原样执行、负数表示 -errno 失败。
  */
 static int mkplan(const char *path, char *const *argv, char *const *envp, char **av, char **ev, arena *a, plan *p) {
+    if (!path) return -EFAULT_;
     const char *ld = getenv("CCAPP_LD");
     if (!ld || !*ld) return 0;                       /* 没开「经加载器」：什么都不改 */
     int argc = 0; while (argv && argv[argc]) argc++;
@@ -334,7 +341,7 @@ static const char *realself(void) {
     return e && *e == '/' ? e : 0;
 }
 static ssize_t fakelink(const char *p, char *buf, size_t sz) {
-    if (!streq(p, "/proc/self/exe")) return -1;
+    if (!p || (!buf && sz > 0) || !streq(p, "/proc/self/exe")) return -1;
     const char *e = realself();
     if (!e) return -1;
     size_t n = slen(e); if (n > sz) n = sz;
@@ -342,6 +349,7 @@ static ssize_t fakelink(const char *p, char *buf, size_t sz) {
     return (ssize_t)n;
 }
 ssize_t readlink(const char *p, char *buf, size_t sz) {
+    if (!p || (!buf && sz > 0)) { ERRNO = EFAULT_; return -1; }
     ssize_t n = fakelink(p, buf, sz);
     if (n >= 0) return n;
     long r = sc(NR_readlinkat, AT_FDCWD, (long)p, (long)buf, (long)sz);
@@ -349,7 +357,8 @@ ssize_t readlink(const char *p, char *buf, size_t sz) {
     return r;
 }
 ssize_t readlinkat(int fd, const char *p, char *buf, size_t sz) {
-    ssize_t n = p && p[0] == '/' ? fakelink(p, buf, sz) : -1;
+    if (!p || (!buf && sz > 0)) { ERRNO = EFAULT_; return -1; }
+    ssize_t n = p[0] == '/' ? fakelink(p, buf, sz) : -1;
     if (n >= 0) return n;
     long r = sc(NR_readlinkat, fd, (long)p, (long)buf, (long)sz);
     if (r < 0) { ERRNO = (int)-r; return -1; }
@@ -357,7 +366,8 @@ ssize_t readlinkat(int fd, const char *p, char *buf, size_t sz) {
 }
 
 int execve(const char *path, char *const argv[], char *const envp[]) {
-    if (path && streq(path, "/proc/self/exe")) { const char *e = realself(); if (e) path = e; }
+    if (!path) { ERRNO = EFAULT_; return -1; }
+    if (streq(path, "/proc/self/exe")) { const char *e = realself(); if (e) path = e; }
     PLAN_SPACE(argv, envp);
     int mr = mkplan(path, argv, envp, av_, ev_, &ar_, &pl_);
     if (mr < 0) { ERRNO = -mr; return -1; }
@@ -429,6 +439,7 @@ static int is_plain_script(const char *p) {
     unsigned char h[4];
     long n = sc(NR_pread64, fd, (long)h, 4, 0);
     sc(NR_close, fd, 0, 0, 0);
+    if (n < 0) return 0;
     if (n >= 4 && h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F') return 0;
     if (n >= 2 && h[0] == '#' && h[1] == '!') return 0;
     return 1;
@@ -503,16 +514,18 @@ static char *fdpath(char *out, int fd) {
 }
 int fexecve(int fd, char *const argv[], char *const envp[]) {
     char p[32];
-    if (fd < 0) { ERRNO = 9 /* EBADF */; return -1; }
+    if (fd < 0) { ERRNO = EBADF_; return -1; }
     return execve(fdpath(p, fd), argv, envp);
 }
 int execveat(int dirfd, const char *path, char *const argv[], char *const envp[], int flags) {
     if (path && !*path && (flags & AT_EMPTY_PATH_) && !(flags & ~AT_EMPTY_PATH_)) return fexecve(dirfd, argv, envp);
     if (path && *path && !flags) {
         if (path[0] == '/' || dirfd == AT_FDCWD) return execve(path, argv, envp);
-        char p[1024]; fdpath(p, dirfd);
-        size_t a = slen(p), b = slen(path);
-        if (a + 1 + b + 1 <= sizeof p) { p[a] = '/'; for (size_t i = 0; i <= b; i++) p[a + 1 + i] = path[i]; return execve(p, argv, envp); }
+        if (dirfd >= 0) {
+            char p[1024]; fdpath(p, dirfd);
+            size_t a = slen(p), b = slen(path);
+            if (a + 1 + b + 1 <= sizeof p) { p[a] = '/'; for (size_t i = 0; i <= b; i++) p[a + 1 + i] = path[i]; return execve(p, argv, envp); }
+        }
     }
     /* 别的组合（AT_SYMLINK_NOFOLLOW 等）不改写，原样交给内核 */
     long r = sc5(NR_execveat, dirfd, (long)path, (long)argv, (long)envp, flags);
@@ -525,8 +538,9 @@ typedef int (*spawn_fn)(int *, const char *, const void *, const void *, char *c
 static spawn_fn real_spawn, real_spawnp;
 
 int posix_spawn(int *pid, const char *path, const void *fa, const void *at, char *const argv[], char *const envp[]) {
+    if (!path) return EFAULT_;
     if (!real_spawn) real_spawn = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawn");
-    if (path && streq(path, "/proc/self/exe")) { const char *e = realself(); if (e) path = e; }
+    if (streq(path, "/proc/self/exe")) { const char *e = realself(); if (e) path = e; }
     PLAN_SPACE(argv, envp);
     int mr = mkplan(path, argv, envp, av_, ev_, &ar_, &pl_);
     if (mr < 0) return -mr;

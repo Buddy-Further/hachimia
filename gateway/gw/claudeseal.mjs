@@ -62,17 +62,31 @@ const SEAL_INFLIGHT = new Map();
 /**
  * 返回 { ok: true }（校验通过）/ { ok: false, why }（检测到篡改、清单缺失/损坏或不符）/ { ok: null, why }（开发模式或二进制不存在，放行）。
  */
-export async function claudeSeal(bin0 = PATHS.agy, { force = false, home = CFG.home } = {}) {
+export async function claudeSeal(bin0 = PATHS.agy, { force = false, home = CFG.home, requireInsideHome = false } = {}) {
   if (!DEPLOYED && !force) return { ok: null, why: "dev" };
   let bin;
-  try { bin = fs.realpathSync(bin0); } catch { return { ok: null, why: "missing" }; }
+  try { bin = fs.realpathSync.native(bin0); } catch { return { ok: null, why: "missing" }; }
+  // 防止 current 软链被改指到受管 home/.local/share/hachimia/agy 目录之外（Z3 cc-seal Q4）
+  const agyBase = path.resolve(home || CFG.home, ".local", "share", "hachimia", "agy");
+  const rawAbs = path.resolve(String(bin0 || ""));
+  const expectInsideAgyBase = requireInsideHome || rawAbs === agyBase || rawAbs.startsWith(agyBase + path.sep);
+  if (expectInsideAgyBase) {
+    let realBase = "";
+    try { realBase = fs.realpathSync.native(agyBase); } catch {}
+    if (!realBase || !bin.startsWith(realBase + path.sep)) {
+      const res = { ok: false, why: "agy binary outside managed directory" };
+      log(`⚠️ [Antigravity CLI 核验] ${bin}：${res.why}`);
+      tamperRecord("agy", [`${path.basename(path.dirname(bin))}/agy: ${res.why}`]);
+      return res;
+    }
+  }
   const dir = path.dirname(bin);
   const mf = path.join(dir, "manifest.json");
   const fp = fpFor(bin);
   let fresh = false;
   try { fresh = Date.now() - fs.statSync(bin).ctimeMs <= 2000; } catch {}
   if (cache.fp === fp && cache.res && !fresh) return cache.res;
-  const flightKey = `${bin}|${home}|${fp}|${force ? 1 : 0}`;
+  const flightKey = `${bin}|${home}|${fp}|${force ? 1 : 0}|${expectInsideAgyBase ? 1 : 0}`;
   if (SEAL_INFLIGHT.has(flightKey)) return SEAL_INFLIGHT.get(flightKey);
   const run = (async () => {
     let res;

@@ -28,9 +28,14 @@ public record ToolGroupBlock(
     @Override public String blockType() { return "tool_group"; }
 
     public List<String> toolIds() {
-        if (items.isEmpty()) return List.of();
-        List<String> ids = new ArrayList<>(items.size());
-        for (ToolEntry entry : items) if (!entry.id().isEmpty()) ids.add(entry.id());
+        return toolIds(items);
+    }
+
+    /** Agent lookup for exactly the entries represented by this group or visible page. */
+    public static List<String> toolIds(List<ToolEntry> entries) {
+        if (entries.isEmpty()) return List.of();
+        List<String> ids = new ArrayList<>(entries.size());
+        for (ToolEntry entry : entries) if (!entry.id().isEmpty()) ids.add(entry.id());
         return List.copyOf(ids);
     }
 

@@ -1,9 +1,11 @@
 package ha.chi.mia.ui.model;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 权限模式作用域隔离追踪器（#3）：
@@ -16,7 +18,7 @@ public final class PermModeScopeTracker {
     private String globalMode = "default";
     private String lastMatchedBlankRunId = "";
     private boolean pendingGlobalSnapshotSync;
-    private String pendingFromGlobalMode = "";
+    private final Set<String> pendingStaleGlobalModes = new HashSet<>();
     private boolean globalSnapshotConfirmed;
     private final Map<String, String> sessionModes = new BoundedScopeMap();
     private final Map<String, String> sessionModeRunIds = new BoundedScopeMap();
@@ -44,11 +46,15 @@ public final class PermModeScopeTracker {
 
     private void applyGlobalReset(String next) {
         if (next.isEmpty()) return;
-        String baseline = pendingGlobalSnapshotSync ? pendingFromGlobalMode : globalMode;
+        if (!pendingGlobalSnapshotSync) {
+            pendingStaleGlobalModes.clear();
+        }
+        if (!globalMode.isEmpty()) {
+            pendingStaleGlobalModes.add(globalMode);
+        }
         globalMode = next;
         globalSnapshotConfirmed = false;
         pendingGlobalSnapshotSync = true;
-        pendingFromGlobalMode = next.equals(baseline) ? "" : baseline;
         suppressedRunSnapshot.putAll(lastSnapshotRunModes);
         sessionModes.clear();
         sessionModeRunIds.clear();
@@ -66,11 +72,13 @@ public final class PermModeScopeTracker {
             runModes.clear();
             lastMatchedBlankRunId = "";
             pendingGlobalSnapshotSync = false;
-            pendingFromGlobalMode = "";
+            pendingStaleGlobalModes.clear();
             globalSnapshotConfirmed = true;
+            String snap = norm(snapshotPermMode);
+            if (!snap.isEmpty()) globalMode = snap;
+            return;
         }
-        String snap = norm(snapshotPermMode);
-        if (!snap.isEmpty()) globalMode = snap;
+        onSnapshotState(snapshotPermMode);
     }
 
     public void onSnapshotState(String snapshotPermMode) {
@@ -80,17 +88,17 @@ public final class PermModeScopeTracker {
             globalSnapshotConfirmed = true;
             if (pendingGlobalSnapshotSync) {
                 pendingGlobalSnapshotSync = false;
-                pendingFromGlobalMode = "";
+                pendingStaleGlobalModes.clear();
                 suppressedRunSnapshot.clear();
                 lastSnapshotRunModes.clear();
             }
-        } else if (pendingGlobalSnapshotSync && !pendingFromGlobalMode.isEmpty() && snap.equals(pendingFromGlobalMode)) {
+        } else if (pendingGlobalSnapshotSync && pendingStaleGlobalModes.contains(snap)) {
             return;
         } else {
             globalMode = snap;
             globalSnapshotConfirmed = true;
             pendingGlobalSnapshotSync = false;
-            pendingFromGlobalMode = "";
+            pendingStaleGlobalModes.clear();
             suppressedRunSnapshot.clear();
             lastSnapshotRunModes.clear();
         }
@@ -132,15 +140,14 @@ public final class PermModeScopeTracker {
         String trackedRunId,
         String activeRunId
     ) {
-        if (pm == null || pm.mode().isEmpty()) return false;
-        String mode = pm.mode();
+        if (pm == null) return false;
+        String mode = norm(pm.mode());
+        if (mode.isEmpty()) return false;
         String evSid = pm.sessionId();
         String evRunId = pm.runId();
 
         if (evSid.isEmpty() && evRunId.isEmpty()) {
-            String next = norm(mode);
-            if (next.isEmpty()) return false;
-            applyGlobalReset(next);
+            applyGlobalReset(mode);
             return true;
         }
 
@@ -164,6 +171,7 @@ public final class PermModeScopeTracker {
             if (evSid.equals(curSid) && activeRunId != null && !activeRunId.isEmpty()) {
                 runModes.put(activeRunId, mode);
                 suppressedRunSnapshot.remove(activeRunId);
+                runIdToSid.put(activeRunId, evSid);
             }
         }
 
@@ -187,7 +195,7 @@ public final class PermModeScopeTracker {
                 runIdToSid.put(r.id(), r.sessionId());
                 activeBySid.put(r.sessionId(), r.id());
             }
-            String mode = r.permMode();
+            String mode = norm(r.permMode());
             if (mode.isEmpty()) continue;
             String prevSnap = lastSnapshotRunModes.get(r.id());
             if (!mode.equals(prevSnap)) {
@@ -227,9 +235,11 @@ public final class PermModeScopeTracker {
             String sm = sessionModes.get(curSid);
             if (sm != null && !sm.isEmpty()) return sm;
         }
-        if (activeRun != null && !activeRun.permMode().isEmpty()
-            && !activeRun.permMode().equals(suppressedRunSnapshot.get(activeRun.id()))) {
-            return activeRun.permMode();
+        if (activeRun != null) {
+            String runPerm = norm(activeRun.permMode());
+            if (!runPerm.isEmpty() && !runPerm.equals(suppressedRunSnapshot.get(activeRun.id()))) {
+                return runPerm;
+            }
         }
         return globalMode;
     }

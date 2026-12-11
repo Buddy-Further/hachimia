@@ -255,32 +255,30 @@ public final class NativeThemeDialog {
         pLp.topMargin = init.dp(12);
         body.addView(previewTv, pLp);
 
-        if (NativeTheme.isDevBuild()) {
-            TextView perfBtn = new TextView(act);
-            perfBtn.setText("Dev · 地狱级流畅度与混沌压测台");
-            perfBtn.setGravity(Gravity.CENTER);
-            perfBtn.setIncludeFontPadding(false);
-            perfBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, init.uiSp(13f));
-            perfBtn.setTypeface(init.uiTypeface);
-            perfBtn.setTextColor(init.accent);
-            perfBtn.setPadding(init.dp(12), init.dp(9), init.dp(12), init.dp(9));
-            GradientDrawable pfBg = new GradientDrawable();
-            pfBg.setColor(init.tokens.bg2);
-            pfBg.setCornerRadius(init.dpF(init.tokens.rules.cornerOrZeroDp(10f)));
-            pfBg.setStroke(init.borderPx(1f), init.tokens.border);
-            perfBtn.setBackground(pfBg);
-            perfBtn.setClickable(true);
-            perfBtn.setFocusable(true);
-            perfBtn.setStateListAnimator(null);
-            perfBtn.setOnClickListener(v -> {
-                dialog.dismiss();
-                ChaosConsoleUi.showConsole(act, themeRef[0]);
-            });
-            LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            pfLp.topMargin = init.dp(10);
-            body.addView(perfBtn, pfLp);
-        }
+        TextView perfBtn = new TextView(act);
+        perfBtn.setText("Dev · 地狱级流畅度与混沌压测台");
+        perfBtn.setGravity(Gravity.CENTER);
+        perfBtn.setIncludeFontPadding(false);
+        perfBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, init.uiSp(13f));
+        perfBtn.setTypeface(init.uiTypeface);
+        perfBtn.setTextColor(init.accent);
+        perfBtn.setPadding(init.dp(12), init.dp(9), init.dp(12), init.dp(9));
+        GradientDrawable pfBg = new GradientDrawable();
+        pfBg.setColor(init.tokens.bg2);
+        pfBg.setCornerRadius(init.dpF(init.tokens.rules.cornerOrZeroDp(10f)));
+        pfBg.setStroke(init.borderPx(1f), init.tokens.border);
+        perfBtn.setBackground(pfBg);
+        perfBtn.setClickable(true);
+        perfBtn.setFocusable(true);
+        perfBtn.setStateListAnimator(null);
+        perfBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            ChaosConsoleUi.showConsole(act, themeRef[0]);
+        });
+        LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pfLp.topMargin = init.dp(10);
+        body.addView(perfBtn, pfLp);
 
         dialog.setContentView(root);
         Window window = dialog.getWindow();

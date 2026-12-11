@@ -36,14 +36,20 @@ public final class ToolStepBatchHelper {
     private ToolStepBatchHelper() {}
 
     public static List<FoldedStep> foldRuns(List<ToolEntry> items, String groupBlockId) {
+        return foldRuns(items, groupBlockId, 0);
+    }
+
+    /** The input may be a page slice. Keys and row positions still refer to the original group. */
+    public static List<FoldedStep> foldRuns(List<ToolEntry> items, String groupBlockId, int startIndex) {
         if (items == null || items.isEmpty()) return List.of();
         String gid = groupBlockId == null ? "" : groupBlockId;
         if (countTools(items) < 3) {
             List<FoldedStep> flat = new ArrayList<>(items.size());
             for (int i = 0; i < items.size(); i++) {
                 ToolEntry e = items.get(i);
-                String key = !e.id().isEmpty() ? e.id() : (gid + ":" + i);
-                flat.add(new FoldedStep(false, "", false, key, List.of(e), i));
+                int index = startIndex + i;
+                String key = childStepKey(gid, index, e);
+                flat.add(new FoldedStep(false, "", false, key, List.of(e), index));
             }
             return flat;
         }
@@ -54,11 +60,12 @@ public final class ToolStepBatchHelper {
 
         for (int i = 0; i < items.size(); i++) {
             ToolEntry e = items.get(i);
+            int index = startIndex + i;
             String cat = foldableCategory(e);
             if (cat.isEmpty()) {
                 flushRun(out, run, runCat, runStart, gid);
                 out.add(new FoldedStep(false, "", false,
-                    !e.id().isEmpty() ? e.id() : (gid + ":" + i), List.of(e), i));
+                    childStepKey(gid, index, e), List.of(e), index));
                 continue;
             }
             if (!run.isEmpty() && !runCat.equals(cat)) {
@@ -66,12 +73,16 @@ public final class ToolStepBatchHelper {
             }
             if (run.isEmpty()) {
                 runCat = cat;
-                runStart = i;
+                runStart = index;
             }
             run.add(e);
         }
         flushRun(out, run, runCat, runStart, gid);
         return out;
+    }
+
+    public static String childStepKey(String groupBlockId, int absoluteIndex, ToolEntry step) {
+        return !step.id().isEmpty() ? step.id() : (groupBlockId == null ? "" : groupBlockId) + ":" + absoluteIndex;
     }
 
     private static int countTools(List<ToolEntry> items) {
@@ -114,7 +125,7 @@ public final class ToolStepBatchHelper {
             out.add(new FoldedStep(true, runCat, allImgs, key, List.copyOf(run), runStart));
         } else {
             ToolEntry single = run.get(0);
-            String key = !single.id().isEmpty() ? single.id() : (gid + ":" + runStart);
+            String key = childStepKey(gid, runStart, single);
             out.add(new FoldedStep(false, "", false, key, List.of(single), runStart));
         }
         run.clear();
@@ -250,6 +261,7 @@ public final class ToolStepBatchHelper {
         Context ctx,
         ToolStepViewHelper.RowViews rv,
         FoldedStep batch,
+        String groupBlockId,
         NativeTheme theme,
         String cwd,
         boolean expanded,
@@ -309,14 +321,14 @@ public final class ToolStepBatchHelper {
         rv.stepExpanded = expanded;
         rv.theme = theme;
 
-        bindBatchChildren(ctx, rv, batch, theme, cwd, expanded, expandState, onStepLongClick, onLinkClick);
+        bindBatchChildren(ctx, rv, batch, groupBlockId, theme, cwd, expanded, expandState, onStepLongClick, onLinkClick);
 
         rv.headRow.setOnClickListener(v -> {
             boolean next = !rv.stepExpanded;
             rv.stepExpanded = next;
             if (expandState != null) expandState.setExpanded(batch.key(), next);
             rv.chevBg.setExpanded(next);
-            bindBatchChildren(ctx, rv, batch, theme, cwd, next, expandState, onStepLongClick, onLinkClick);
+            bindBatchChildren(ctx, rv, batch, groupBlockId, theme, cwd, next, expandState, onStepLongClick, onLinkClick);
         });
         rv.headRow.setOnLongClickListener(null);
         rv.box.setOnLongClickListener(null);
@@ -336,6 +348,7 @@ public final class ToolStepBatchHelper {
         Context ctx,
         ToolStepViewHelper.RowViews rv,
         FoldedStep batch,
+        String groupBlockId,
         NativeTheme theme,
         String cwd,
         boolean expanded,
@@ -374,7 +387,7 @@ public final class ToolStepBatchHelper {
             }
             if (crv.box.getVisibility() != View.VISIBLE) crv.box.setVisibility(View.VISIBLE);
             ToolEntry step = items.get(i);
-            String stepKey = !step.id().isEmpty() ? step.id() : (batch.key() + ":" + i);
+            String stepKey = childStepKey(groupBlockId, batch.startIndex() + i, step);
             boolean stepOpen = expandState != null && expandState.isExpanded(stepKey);
             ToolStepViewHelper.bindRow(crv, step, theme, stepOpen, cwd, onLinkClick);
             crv.headRow.setOnClickListener(v -> {

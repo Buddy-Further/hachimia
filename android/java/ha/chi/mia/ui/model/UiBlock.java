@@ -16,6 +16,7 @@ public sealed interface UiBlock permits
     UserBubbleClusterBlock,
     ToolGroupBlock,
     ToolStepRowBlock,
+    ToolPageBlock,
     AgMarkBlock,
     PermCardBlock,
     NoteBlock,

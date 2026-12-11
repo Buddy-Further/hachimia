@@ -19,7 +19,7 @@ test("建项目克隆：不许 ext:: 传输、不跑 fsmonitor，地址前有 --
 test("195-M.4 guard 半：核验失败直接 fail-closed 退出 4，不再联网补核", () => {
   const s = rd("guard/cc-seal.mjs");
   assert.doesNotMatch(s, /cs\.pending|install-claude\.mjs|--recheck/);
-  assert.match(s, /if \(cs\.ok === false\)[\s\S]*process\.exit\(4\)/);
+  assert.match(s, /if \(cs\.ok (?:=== false|!== true)\)[\s\S]*process\.exit\(4\)/);
 });
 
 test("195-G.6 真机：浏览器打开时 403 记成 foreign，事件流别再重拨、也别用「断开」盖掉提示", () => {

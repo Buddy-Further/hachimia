@@ -71,7 +71,7 @@ const acpOptKind = (o) => String(o?.kind || o?.optionId || "").trim().toLowerCas
 const isAcpAllowOpt = (o) => /^(allow_once|allow)$/.test(acpOptKind(o));
 export const isAcpAllowAlwaysOpt = (o) => /^(allow_always|allow_session)$/.test(acpOptKind(o));
 export const isAcpRejectOpt = (o) => /^(reject_once|reject_always|reject|deny|deny_once|deny_always|disallow|disallow_once|disallow_always)$/.test(acpOptKind(o));
-const isAcpDenyishOpt = (o) => isAcpRejectOpt(o) || /\b(?:reject|deny|disallow)\b/.test(acpOptKind(o));
+const isAcpDenyishOpt = (o) => isAcpRejectOpt(o) || /(?:^|[^a-z])(?:reject|deny|disallow)(?:$|[^a-z])/.test(acpOptKind(o));
 const isAcpAllowishOpt = (o) => !isAcpDenyishOpt(o) && /(?:^|[_-])allow(?:$|[_-])/.test(acpOptKind(o));
 export function pickAcpAllowOption(options, always = false, { allowAlwaysFallback = true } = {}) {
   const list = Array.isArray(options) ? options : [];
@@ -302,10 +302,6 @@ function findToolSegment(state, id) {
   for (let i = state.segments.length - 1; i >= 0; i--) {
     const s = state.segments[i];
     if (s && s.type === "tool_use" && s.id === id) return s;
-  }
-  for (let i = state.segments.length - 1; i >= 0; i--) {
-    const s = state.segments[i];
-    if (s && s.type === "tool_use" && !s.result) return s;
   }
   return null;
 }
@@ -862,6 +858,8 @@ export function translateAcpUpdate(params, state, emit) {
   // prompt 还没发出去之前到的事件都是历史，不算这一轮，不累积也不转给界面，
   // 同时把重放期间见过的 toolCallId 记入 knownToolIds，防止异步拖尾更新串进下一轮；
   // 重放消息的 messageId 也记下来，prompt 发出后迟到的同 id 重放照样丢弃（B3）
+  const isReplayTextKind = kind === "agent_message" || kind === "agent_message_chunk" || kind === "text_delta"
+    || kind === "agent_thought" || kind === "agent_thought_chunk" || kind === "thinking_delta";
   if (state.promptSent === false) {
     // 复用常驻进程不存在 session/load 历史重放：前置 set_config_option/set_mode 期间到达的实时 user_message 唤醒信封必须照常捕获（P1-6）
     if (state.reusedNoReplay && (kind === "user_message" || kind === "user_message_chunk")) {
@@ -872,7 +870,7 @@ export function translateAcpUpdate(params, state, emit) {
       return;
     }
     state.replaySeenAt = Date.now();
-    if ((kind === "agent_message" || kind === "agent_message_chunk" || kind === "agent_thought" || kind === "agent_thought_chunk") && upd.messageId) {
+    if (isReplayTextKind && upd.messageId) {
       (state.replayMessageIds ||= new Set()).add(String(upd.messageId));
     }
     if (kind === "tool_call" || kind === "tool_call_update") {
@@ -885,7 +883,7 @@ export function translateAcpUpdate(params, state, emit) {
   // prompt 发出后才到的、prompt 前已见过的重放：按 messageId 丢弃（B3）
   const replayIds = state.replayMessageIds;
   const updMsgId = upd.messageId ? String(upd.messageId) : "";
-  if (updMsgId && replayIds?.has(updMsgId) && (kind === "agent_message" || kind === "agent_message_chunk" || kind === "agent_thought" || kind === "agent_thought_chunk")) {
+  if (updMsgId && replayIds?.has(updMsgId) && isReplayTextKind) {
     return;
   }
 
@@ -1019,8 +1017,8 @@ export function translateAcpUpdate(params, state, emit) {
         kind: upd.kind ?? existing.kind,
       }, existing.input);
       if (nextName && existing.name !== nextName) { existing.name = nextName; changed = true; }
-      if (upd.status && existing.status !== upd.status) { existing.status = upd.status; changed = true; }
-      if (changed) patchToolSegmentMeta(state, existing);
+      if (upd.status && existing.status !== upd.status && !existing.done) { existing.status = upd.status; changed = true; }
+      if (changed && !existing.done) patchToolSegmentMeta(state, existing);
       if (!existing.done) ensureAcpToolStarted(existing, state, emit);
       if (changed && !existing.done) {
         emit({ type: "tool_update", id, name: existing.name, input: existing.input, status: existing.status });
@@ -1086,21 +1084,30 @@ export function translateAcpUpdate(params, state, emit) {
         if (nextName && nextName !== prev.name) { prev.name = nextName; changed = true; }
       }
     }
-    if (upd.status && upd.status !== prev.status) { prev.status = upd.status; changed = true; }
-    if (changed) patchToolSegmentMeta(state, prev);
+    const st = String(upd.status || "").toLowerCase();
+    const terminal = st === "completed" || st === "failed" || st === "error" || st === "cancelled" || st === "canceled";
+    const wasDone = !!prev.done;
+    if (upd.status && upd.status !== prev.status && (!wasDone || (terminal && (st === "cancelled" || st === "canceled") && prev.isError && !prev.cancelled))) {
+      prev.status = upd.status;
+      changed = true;
+    }
+    if (changed && !wasDone) patchToolSegmentMeta(state, prev);
     const out = acpTextOf(upd.content ?? upd.rawOutput ?? upd.output);
     if (out) {
       const merged = mergeToolOutput(prev.output, out);
       if (merged !== prev.output) { prev.output = merged; changed = true; }
     }
     if (!prev.done) ensureAcpToolStarted(prev, state, emit);
-    const st = String(upd.status || "").toLowerCase();
-    const terminal = st === "completed" || st === "failed" || st === "error" || st === "cancelled" || st === "canceled";
     if (terminal) {
       const wasStoppedBg = !!(state.stoppedBgToolIds?.has(id) && isAcpCanceledToolOutput(prev.output));
-      prev.cancelled = st === "cancelled" || st === "canceled" || wasStoppedBg;
-      prev.isError = !prev.cancelled && (st === "failed" || st === "error");
-      emitToolResult(prev, emit, state);
+      const nextCancelled = st === "cancelled" || st === "canceled" || wasStoppedBg;
+      const nextIsError = !nextCancelled && (st === "failed" || st === "error");
+      // 已终态工具不再重复发射 tool_result；仅保留 failed → cancelled 二次纠回（P2-8）
+      if (!wasDone || (nextCancelled && prev.isError && !prev.cancelled)) {
+        prev.cancelled = nextCancelled;
+        prev.isError = nextIsError;
+        emitToolResult(prev, emit, state);
+      }
     } else if (changed && !prev.done) {
       if (!prev.bgTaskId && prev.output) trackAcpToolSideEffects("update", prev, state, emit);
       const fullOut = String(prev.output || "");
@@ -1122,11 +1129,13 @@ export function translateAcpUpdate(params, state, emit) {
     emit({
       type: "tasks",
       sessionId: state.sessionId || null,
-      tasks: upd.entries.map((e, idx) => ({
-        id: String(idx + 1),
-        subject: String(e.content || e.title || ""),
-        status: e.status === "completed" ? "completed" : e.status === "in_progress" ? "in_progress" : "pending",
-      })),
+      tasks: upd.entries
+        .filter((e) => e && typeof e === "object")
+        .map((e, idx) => ({
+          id: String(idx + 1),
+          subject: String(e.content || e.title || ""),
+          status: e.status === "completed" ? "completed" : e.status === "in_progress" ? "in_progress" : "pending",
+        })),
     });
     return;
   }

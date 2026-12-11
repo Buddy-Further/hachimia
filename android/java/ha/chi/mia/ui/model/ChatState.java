@@ -13,30 +13,12 @@ import java.util.Set;
  * - UI_MAX_CACHED_PAGES = 32 与 droppedFromBottom 累加保护长会话翻页与回底恢复闭环。
  */
 public record ChatState(
-    long viewGen,
-    String sessionId,
-    String title,
-    String cwd,
-    int schemaEpoch,
-    List<UiBlock> blocks,
-    List<BlockReducer.PageSlice> pages,
-    Map<String, ToolResultPatch> toolResults,
-    String oldestCursor,
-    boolean hasMoreOlder,
-    boolean loadingInitial,
-    boolean loadingOlder,
-    boolean liveStreaming,
-    boolean sseConnected,
-    String error,
-    Set<String> expandedToolIds,
-    long blocksSeq,
-    long prependSeq,
-    int droppedFromBottom,
-    ContextUsageState contextUsage,
-    long lastRunDurationMs,
-    int lastRunOutputTokens,
-    String nextCursor,
-    boolean hasMoreNewer
+    long viewGen, String sessionId, String title, String cwd, int schemaEpoch,
+    List<UiBlock> blocks, List<BlockReducer.PageSlice> pages, Map<String, ToolResultPatch> toolResults,
+    String oldestCursor, boolean hasMoreOlder, boolean loadingInitial, boolean loadingOlder,
+    boolean liveStreaming, boolean sseConnected, String error, Set<String> expandedToolIds,
+    long blocksSeq, long prependSeq, int droppedFromBottom, ContextUsageState contextUsage,
+    long lastRunDurationMs, int lastRunOutputTokens, String nextCursor, boolean hasMoreNewer
 ) {
     public static final int UI_MAX_CACHED_PAGES = 32;
 
@@ -110,7 +92,9 @@ public record ChatState(
     }
 
     public ChatState withInitialPage(NativeSessionPage page) {
-        List<BlockReducer.PageSlice> nextPages = List.of(new BlockReducer.PageSlice(page.cursor(), page.blocks().size()));
+        List<BlockReducer.PageSlice> nextPages = List.of(
+            new BlockReducer.PageSlice(page.cursor(), countNonLiveBlocks(page.blocks()))
+        );
         boolean streaming = !page.liveRunId().isEmpty();
         return new ChatState(
             viewGen, page.id().isEmpty() ? sessionId : page.id(),
@@ -128,28 +112,26 @@ public record ChatState(
 
     /** N01：仅在已底部裁剪或锚定未回底时保留旧页仅同步元数据；多页上滑态(droppedFromBottom==0)就地合并尾页。 */
     public ChatState withRefreshedInitialPage(NativeSessionPage page) {
-        if (droppedFromBottom > 0 || hasMoreNewer) {
-            boolean streaming = !page.liveRunId().isEmpty();
-            String nextSid = page.id().isEmpty() ? sessionId : page.id();
-            String nextTitle = page.title().isEmpty() ? title : page.title();
-            ContextUsageState nextCtx = contextUsage.withPageTokens(page.contextTokens());
-            long nextDur = page.lastRunDurationMs() > 0L ? page.lastRunDurationMs() : lastRunDurationMs;
-            int nextOut = page.lastRunOutputTokens() > 0 ? page.lastRunOutputTokens() : lastRunOutputTokens;
-            return new ChatState(viewGen, nextSid, nextTitle, page.cwd().isEmpty() ? cwd : page.cwd(),
-                Math.max(schemaEpoch, page.schemaEpoch()), blocks, pages, toolResults, oldestCursor, hasMoreOlder,
-                false, loadingOlder, streaming, sseConnected, "", expandedToolIds, blocksSeq, prependSeq, droppedFromBottom,
-                nextCtx, nextDur, nextOut, nextCursor, hasMoreNewer);
+        if (droppedFromBottom == 0 && !hasMoreNewer && pages.size() > 1) {
+            return PageWindowReducer.refreshTailPage(this, page);
         }
-        if (pages.size() > 1) return PageWindowReducer.refreshTailPage(this, page);
         boolean streaming = !page.liveRunId().isEmpty();
         String nextSid = page.id().isEmpty() ? sessionId : page.id();
         String nextTitle = page.title().isEmpty() ? title : page.title();
         ContextUsageState nextCtx = contextUsage.withPageTokens(page.contextTokens());
         long nextDur = page.lastRunDurationMs() > 0L ? page.lastRunDurationMs() : lastRunDurationMs;
         int nextOut = page.lastRunOutputTokens() > 0 ? page.lastRunOutputTokens() : lastRunOutputTokens;
-        List<BlockReducer.PageSlice> nextPages = List.of(new BlockReducer.PageSlice(page.cursor(), page.blocks().size()));
+        if (droppedFromBottom > 0 || hasMoreNewer) {
+            return new ChatState(viewGen, nextSid, nextTitle, page.cwd().isEmpty() ? cwd : page.cwd(),
+                Math.max(schemaEpoch, page.schemaEpoch()), blocks, pages, toolResults, oldestCursor, hasMoreOlder,
+                false, loadingOlder, streaming, sseConnected, "", expandedToolIds, blocksSeq, prependSeq, droppedFromBottom,
+                nextCtx, nextDur, nextOut, nextCursor, hasMoreNewer);
+        }
+        List<BlockReducer.PageSlice> nextPages = List.of(
+            new BlockReducer.PageSlice(page.cursor(), countNonLiveBlocks(page.blocks()))
+        );
         long nextBlocksSeq = !page.blocks().equals(blocks) ? (blocksSeq + 1L) : blocksSeq;
-        return new ChatState(viewGen, nextSid, nextTitle, page.cwd(), page.schemaEpoch(),
+        return new ChatState(viewGen, nextSid, nextTitle, page.cwd(), Math.max(schemaEpoch, page.schemaEpoch()),
             page.blocks(), nextPages, page.toolResults(), page.cursor(), page.hasMore(),
             false, false, streaming, sseConnected, "", expandedToolIds, nextBlocksSeq, prependSeq, 0,
             nextCtx, nextDur, nextOut, "", false);
@@ -192,14 +174,43 @@ public record ChatState(
     public ChatState withDocument(BlockReducer.Document doc, boolean streaming) {
         boolean unchanged = sameBlockList(doc.blocks(), blocks);
         long nextBlocksSeq = unchanged ? blocksSeq : (blocksSeq + 1L);
+        List<BlockReducer.PageSlice> nextPages = unchanged ? pages : reconcilePagesWithNonLive(pages, doc.blocks());
         return new ChatState(
             viewGen, sessionId, title, cwd, doc.schemaEpoch(),
-            doc.blocks(), pages, doc.toolResults(),
+            doc.blocks(), nextPages, doc.toolResults(),
             oldestCursor, hasMoreOlder, loadingInitial, loadingOlder,
             streaming, sseConnected, error, expandedToolIds,
             nextBlocksSeq, prependSeq, droppedFromBottom, contextUsage,
             lastRunDurationMs, lastRunOutputTokens, nextCursor, hasMoreNewer
         );
+    }
+
+    private static int countNonLiveBlocks(List<UiBlock> list) {
+        int n = 0;
+        for (int i = 0, sz = list.size(); i < sz; i++) {
+            UiBlock b = list.get(i);
+            if (!b.msgId().startsWith("live:") && !b.blockId().startsWith("live:")) n++;
+        }
+        return n;
+    }
+
+    private static List<BlockReducer.PageSlice> reconcilePagesWithNonLive(
+        List<BlockReducer.PageSlice> curPages, List<UiBlock> nextBlocks
+    ) {
+        if (curPages.isEmpty()) return curPages;
+        int nonLive = countNonLiveBlocks(nextBlocks);
+        long sum = 0L;
+        for (int i = 0; i < curPages.size(); i++) sum += Math.max(0, curPages.get(i).blockCount());
+        if (sum <= nonLive) return curPages;
+        int remaining = nonLive;
+        java.util.ArrayList<BlockReducer.PageSlice> out = new java.util.ArrayList<>(curPages.size());
+        for (int i = 0; i < curPages.size(); i++) {
+            BlockReducer.PageSlice ps = curPages.get(i);
+            int cnt = Math.min(remaining, Math.max(0, ps.blockCount()));
+            remaining -= cnt;
+            if (cnt > 0 || (i == 0 && nonLive == 0)) out.add(new BlockReducer.PageSlice(ps.pageCursor(), cnt));
+        }
+        return Collections.unmodifiableList(out);
     }
 
     /** 倒序判等：流式补丁 99% 落在尾块，O(1) 命中差异避免顺扫数千历史块。 */
@@ -258,27 +269,16 @@ public record ChatState(
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof ChatState other)) return false;
-        return viewGen == other.viewGen
-            && blocksSeq == other.blocksSeq
-            && prependSeq == other.prependSeq
-            && schemaEpoch == other.schemaEpoch
-            && hasMoreOlder == other.hasMoreOlder
-            && hasMoreNewer == other.hasMoreNewer
-            && loadingInitial == other.loadingInitial
-            && loadingOlder == other.loadingOlder
-            && liveStreaming == other.liveStreaming
-            && sseConnected == other.sseConnected
-            && droppedFromBottom == other.droppedFromBottom
-            && lastRunDurationMs == other.lastRunDurationMs
+        return viewGen == other.viewGen && blocksSeq == other.blocksSeq && prependSeq == other.prependSeq
+            && schemaEpoch == other.schemaEpoch && hasMoreOlder == other.hasMoreOlder && hasMoreNewer == other.hasMoreNewer
+            && loadingInitial == other.loadingInitial && loadingOlder == other.loadingOlder
+            && liveStreaming == other.liveStreaming && sseConnected == other.sseConnected
+            && droppedFromBottom == other.droppedFromBottom && lastRunDurationMs == other.lastRunDurationMs
             && lastRunOutputTokens == other.lastRunOutputTokens
-            && Objects.equals(sessionId, other.sessionId)
-            && Objects.equals(title, other.title)
-            && Objects.equals(cwd, other.cwd)
-            && Objects.equals(oldestCursor, other.oldestCursor)
-            && Objects.equals(nextCursor, other.nextCursor)
-            && Objects.equals(error, other.error)
-            && Objects.equals(contextUsage, other.contextUsage)
-            && Objects.equals(expandedToolIds, other.expandedToolIds)
+            && Objects.equals(sessionId, other.sessionId) && Objects.equals(title, other.title)
+            && Objects.equals(cwd, other.cwd) && Objects.equals(oldestCursor, other.oldestCursor)
+            && Objects.equals(nextCursor, other.nextCursor) && Objects.equals(error, other.error)
+            && Objects.equals(contextUsage, other.contextUsage) && Objects.equals(expandedToolIds, other.expandedToolIds)
             && Objects.equals(pages, other.pages)
             && (blocks == other.blocks || Objects.equals(blocks, other.blocks))
             && (toolResults == other.toolResults || Objects.equals(toolResults, other.toolResults));

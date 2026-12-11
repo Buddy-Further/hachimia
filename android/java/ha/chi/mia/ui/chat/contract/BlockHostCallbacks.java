@@ -20,6 +20,7 @@ public interface BlockHostCallbacks {
     void onImageClick(ImageBlock block);
     void onMathCardClick(MathBlock block);
     void onToggleToolGroup(String blockId);
+    default void onToolPage(ha.chi.mia.ui.model.ToolPageBlock button) {}
     void onLongPressMessage(String msgId);
     boolean isToolGroupExpanded(String blockId);
     int getCodeScrollX(String blockId);

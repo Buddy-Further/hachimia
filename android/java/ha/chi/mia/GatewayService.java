@@ -892,8 +892,20 @@ public class GatewayService extends Service {
     private static boolean alivePid(int pid) {
         try { android.system.Os.stat("/proc/" + pid); return true; } catch (Exception e) { return false; }
     }
-    private static boolean anyAlive(java.util.List<Integer> pids) {
-        for (int p : pids) if (alivePid(p)) return true;
+    /** 发 SIGTERM / SIGKILL 前核对进程启动时刻，防止 3 秒等待窗口内 PID 复用误杀无关进程（TLA P2） */
+    static boolean sameStartTime(long expectedStart, long currentStart) {
+        return expectedStart > 0 && currentStart == expectedStart;
+    }
+    private static boolean sameProcessAlive(int pid, long expectedStart, int uid) {
+        try {
+            if (android.system.Os.stat("/proc/" + pid).st_uid != uid) return false;
+            return sameStartTime(expectedStart, procStartTime(pid));
+        } catch (Exception e) { return false; }
+    }
+    private static boolean anySameAlive(java.util.Map<Integer, Long> pidStarts, int uid) {
+        for (java.util.Map.Entry<Integer, Long> e : pidStarts.entrySet()) {
+            if (sameProcessAlive(e.getKey(), e.getValue(), uid)) return true;
+        }
         return false;
     }
 
@@ -975,7 +987,7 @@ public class GatewayService extends Service {
         if (!Env.portBusy()) return SQUAT_NO;
         int me = android.os.Process.myUid(), killed = 0;
         File[] ps = new File("/proc").listFiles();
-        java.util.List<Integer> gw = new java.util.ArrayList<>();
+        java.util.Map<Integer, Long> gwStart = new java.util.LinkedHashMap<>();
         for (File d : ps == null ? new File[0] : ps) {
             String name = d.getName();
             if (!name.matches("\\d+")) continue;
@@ -983,7 +995,9 @@ public class GatewayService extends Service {
                 if (android.system.Os.stat(d.getPath()).st_uid != me) continue;
                 String cmd = new String(java.nio.file.Files.readAllBytes(new File(d, "cmdline").toPath()), java.nio.charset.StandardCharsets.UTF_8);
                 if (!isGatewayCmd(cmd, env.app.getPath())) continue;   // 只认本应用的网关，用户自己的 server.mjs 不碰
-                gw.add(Integer.parseInt(name));
+                int pid = Integer.parseInt(name);
+                long st = procStartTime(pid);
+                if (st > 0) gwStart.put(pid, st);
             } catch (Exception ignored) {}
         }
         // A-06：PR_SET_DUMPABLE=0 下部分内核同 UID 读 /proc/<pid>/cmdline 也会 EACCES；补充查 .gateway.pid（校验同 UID + starttime 防 PID 复用）
@@ -991,26 +1005,38 @@ public class GatewayService extends Service {
         if (savedPid != null) {
             int spid = (int) savedPid[0];
             long sstart = savedPid[1];
-            if (spid > 0 && spid != android.os.Process.myPid() && !gw.contains(spid)) {
+            if (spid > 0 && spid != android.os.Process.myPid() && !gwStart.containsKey(spid)) {
                 try {
-                    if (android.system.Os.stat("/proc/" + spid).st_uid == me && procStartTime(spid) == sstart) {
+                    if (android.system.Os.stat("/proc/" + spid).st_uid == me && sameStartTime(sstart, procStartTime(spid))) {
                         Log.w(TAG, "经 .gateway.pid 识别到本应用残留网关 pid=" + spid);
-                        gw.add(spid);
+                        gwStart.put(spid, sstart);
                     }
                 } catch (Exception ignored) {}
             }
         }
         // 残留网关正在安装（心跳新鲜）且它的进程真活着：先别发信号杀它，回循环顶部让 alive() 按安装心跳继续等。
         // 没有活着的网关进程就不等——心跳文件可能是刚被杀的网关留下的，空转 120 秒只会让 UI 干等（复核 R2-P1-3）
-        if (!gw.isEmpty() && anyAlive(gw) && installingGrace()) { Log.w(TAG, "端口上的残留网关正在安装组件，先不打扰，等它收尾"); return SQUAT_WAIT; }
-        if (!gw.isEmpty()) {
+        if (!gwStart.isEmpty() && anySameAlive(gwStart, me) && installingGrace()) { Log.w(TAG, "端口上的残留网关正在安装组件，先不打扰，等它收尾"); return SQUAT_WAIT; }
+        if (!gwStart.isEmpty()) {
             // 先礼后兵：SIGTERM 让网关自己收尾（它退出时会连带结束正在跑的 claude 进程树）。
             // 以前直接 SIGKILL：收尾没跑，claude 成了孤儿；而且这里就 return 了，下面的兜底清理也不做（0.6.9 审计 13-02）
-            for (int pid : gw) { Log.w(TAG, "端口上是本应用的残留网关 pid=" + pid + "，请它退出"); android.os.Process.sendSignal(pid, 15); }
+            // 每次发信号前复核同 UID + procStartTime，杜绝等待期间 PID 复用误杀无关进程（TLA P2）
+            for (java.util.Map.Entry<Integer, Long> e : gwStart.entrySet()) {
+                int pid = e.getKey();
+                if (!sameProcessAlive(pid, e.getValue(), me)) continue;
+                Log.w(TAG, "端口上是本应用的残留网关 pid=" + pid + "，请它退出");
+                android.os.Process.sendSignal(pid, 15);
+            }
             long until = android.os.SystemClock.elapsedRealtime() + 3000;
-            while (android.os.SystemClock.elapsedRealtime() < until && anyAlive(gw)) sleep(100);
-            for (int pid : gw) if (alivePid(pid)) { Log.w(TAG, "残留网关没退出，强制结束 pid=" + pid); android.os.Process.sendSignal(pid, 9); }
-            killed += gw.size();
+            while (android.os.SystemClock.elapsedRealtime() < until && anySameAlive(gwStart, me)) sleep(100);
+            for (java.util.Map.Entry<Integer, Long> e : gwStart.entrySet()) {
+                int pid = e.getKey();
+                if (sameProcessAlive(pid, e.getValue(), me)) {
+                    Log.w(TAG, "残留网关没退出，强制结束 pid=" + pid);
+                    android.os.Process.sendSignal(pid, 9);
+                }
+            }
+            killed += gwStart.size();
             sleep(500);
         }
         // 再看一遍：端口上那个证明不了自己的，除了第一轮认出的网关本体，还可能是网关死后留下的冒牌网关
@@ -1031,6 +1057,7 @@ public class GatewayService extends Service {
                 String envs = new String(java.nio.file.Files.readAllBytes(new File(d, "environ").toPath()), java.nio.charset.StandardCharsets.UTF_8);
                 if (!("\0" + envs).contains("\0CCAPP_TOKEN_FILE=")) continue;
                 int pid = Integer.parseInt(name);
+                long st = procStartTime(pid);
                 String cmd = new String(java.nio.file.Files.readAllBytes(new File(d, "cmdline").toPath()), java.nio.charset.StandardCharsets.UTF_8);
                 if (isInstallerCmd(cmd)) { Log.w(TAG, "端口被占、网关不在：pid=" + name + " 是安装子进程，不碰"); continue; }
                 if (portSockets == null) portSockets = listenSocketInodes(Env.port());
@@ -1038,6 +1065,7 @@ public class GatewayService extends Service {
                     Log.w(TAG, "端口被占、网关不在：pid=" + name + " 带网关标记但不占网关端口（安装子进程/残留子进程），不碰");
                     continue;
                 }
+                if (!sameProcessAlive(pid, st, me)) continue;
                 Log.w(TAG, "端口被占、网关不在：结束占着网关端口的残留进程 pid=" + name);
                 android.os.Process.sendSignal(pid, 9);
                 killed++;

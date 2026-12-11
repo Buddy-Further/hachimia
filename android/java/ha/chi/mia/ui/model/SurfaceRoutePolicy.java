@@ -1,7 +1,6 @@
 package ha.chi.mia.ui.model;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -55,89 +54,31 @@ public final class SurfaceRoutePolicy {
 
     /** Routes explicitly forbidden to isolated management pages (belong solely to native chat/terminal). */
     private static final List<String> DENIED_API_PREFIXES = List.of(
-        "/api/chat",
-        "/api/abort",
-        "/api/events",
-        "/api/native/",
-        "/api/perm/answer",
-        "/api/queue",
-        "/api/task/stop",
-        "/api/term",
-        "/api/screenshot"
+        "/api/chat", "/api/abort", "/api/events", "/api/native/", "/api/perm/answer",
+        "/api/queue", "/api/task/stop", "/api/term", "/api/screenshot"
     );
 
     /** Exact or prefix allowlist covering all 9 center pages, 9 settings categories & workspace management APIs. */
     private static final List<String> ALLOWED_API_PREFIXES = List.of(
-        "/api/status",
-        "/api/state",
-        "/api/settings",
-        "/api/ui",
-        "/api/providers",
-        "/api/models",
-        "/api/session-model",
-        "/api/login/",
-        "/api/billing",
-        "/api/sessions",
-        "/api/session/",
-        "/api/trash",
-        "/api/bookmarks",
-        "/api/projects",
-        "/api/sched",
-        "/api/usage",
-        "/api/energy",
-        "/api/capabilities",
-        "/api/cli",
-        "/api/commands",
-        "/api/devkit/modules",
-        "/api/components",
-        "/api/ext/",
-        "/api/gh/",
-        "/api/storage",
-        "/api/fonts",
-        "/api/exec-mode",
-        "/api/mem/",
-        "/api/perm/mode",
-        "/api/safe-mode",
-        "/api/priv/",
-        "/api/app/",
-        "/api/claude/versions",
-        "/api/env-facts",
-        "/api/reconcile",
-        "/api/ledger",
-        "/api/issue-draft",
-        "/api/freeze",
-        "/api/notices",
-        "/api/tamper/",
-        "/api/key",
-        "/api/files",
-        "/api/file",
-        "/api/git/",
-        "/api/arc/",
-        "/api/pdf/",
-        "/api/office/",
-        "/api/preview",
-        "/api/upload"
+        "/api/status", "/api/state", "/api/settings", "/api/ui", "/api/providers", "/api/models",
+        "/api/session-model", "/api/login/", "/api/billing", "/api/sessions", "/api/session/",
+        "/api/trash", "/api/bookmarks", "/api/projects", "/api/sched", "/api/usage", "/api/energy",
+        "/api/capabilities", "/api/cli", "/api/commands", "/api/devkit/modules", "/api/components",
+        "/api/ext/", "/api/gh/", "/api/storage", "/api/fonts", "/api/exec-mode", "/api/mem/",
+        "/api/perm/mode", "/api/safe-mode", "/api/priv/", "/api/app/", "/api/claude/versions",
+        "/api/env-facts", "/api/reconcile", "/api/ledger", "/api/issue-draft", "/api/freeze",
+        "/api/notices", "/api/tamper/", "/api/key", "/api/files", "/api/file", "/api/git/",
+        "/api/arc/", "/api/pdf/", "/api/office/", "/api/preview", "/api/upload"
     );
 
     private static final Map<String, String> MIME_BY_EXT = Map.ofEntries(
-        Map.entry(".html", "text/html; charset=utf-8"),
-        Map.entry(".js", "text/javascript; charset=utf-8"),
-        Map.entry(".mjs", "text/javascript; charset=utf-8"),
-        Map.entry(".css", "text/css; charset=utf-8"),
-        Map.entry(".json", "application/json; charset=utf-8"),
-        Map.entry(".md", "text/markdown; charset=utf-8"),
-        Map.entry(".svg", "image/svg+xml"),
-        Map.entry(".png", "image/png"),
-        Map.entry(".jpg", "image/jpeg"),
-        Map.entry(".jpeg", "image/jpeg"),
-        Map.entry(".webp", "image/webp"),
-        Map.entry(".gif", "image/gif"),
-        Map.entry(".ico", "image/x-icon"),
-        Map.entry(".woff", "font/woff"),
-        Map.entry(".woff2", "font/woff2"),
-        Map.entry(".ttf", "font/ttf"),
-        Map.entry(".otf", "font/otf"),
-        Map.entry(".wasm", "application/wasm")
+        Map.entry(".html", "text/html; charset=utf-8"), Map.entry(".js", "text/javascript; charset=utf-8"),
+        Map.entry(".mjs", "text/javascript; charset=utf-8"), Map.entry(".css", "text/css; charset=utf-8"),
+        Map.entry(".json", "application/json; charset=utf-8"), Map.entry(".md", "text/markdown; charset=utf-8"),
+        Map.entry(".svg", "image/svg+xml"), Map.entry(".png", "image/png"), Map.entry(".jpg", "image/jpeg"),
+        Map.entry(".jpeg", "image/jpeg"), Map.entry(".webp", "image/webp"), Map.entry(".gif", "image/gif"),
+        Map.entry(".ico", "image/x-icon"), Map.entry(".woff", "font/woff"), Map.entry(".woff2", "font/woff2"),
+        Map.entry(".ttf", "font/ttf"), Map.entry(".otf", "font/otf"), Map.entry(".wasm", "application/wasm")
     );
 
     public static boolean isCenterPage(String name) {
@@ -151,7 +92,7 @@ public final class SurfaceRoutePolicy {
     /** Validates HTTP method + relative /api/* path against strict prefix allowlist and traversal guards. */
     public static boolean isAllowedApi(String method, String pathAndQuery) {
         if (method == null || pathAndQuery == null) return false;
-        String m = method.toUpperCase(Locale.ROOT);
+        String m = asciiUpper(method);
         if (!ALLOWED_METHODS.contains(m)) return false;
         if (!pathAndQuery.startsWith("/api/")) return false;
         if (hasUnsafeChars(pathAndQuery)) return false;
@@ -182,8 +123,9 @@ public final class SurfaceRoutePolicy {
         if (requestPath == null || requestPath.isEmpty() || !requestPath.startsWith("/")) return null;
         if (hasUnsafeChars(requestPath)) return null;
         String path = stripQuery(requestPath);
-        if (path.length() <= 1 || hasTraversal(path)) return null;
+        if (path.length() <= 1 || hasTraversal(path) || path.contains("//")) return null;
         String rel = path.substring(1);
+        if (rel.startsWith("/")) return null;
         // Never expose raw unpatched app/*.js chunks directly or hidden dotfiles
         if (rel.startsWith("app/") || rel.equals("app") || rel.startsWith(".")) return null;
         if (rel.contains("/.")) return null;
@@ -193,13 +135,16 @@ public final class SurfaceRoutePolicy {
 
     public static String mimeForPath(String path) {
         if (path == null) return "application/octet-stream";
-        String clean = stripQuery(path).toLowerCase(Locale.ROOT);
+        String noQ = stripQuery(path);
+        int h = noQ.indexOf('#');
+        String clean = asciiLower(h >= 0 ? noQ.substring(0, h) : noQ);
         int dot = clean.lastIndexOf('.');
         if (dot < 0) return "application/octet-stream";
         return MIME_BY_EXT.getOrDefault(clean.substring(dot), "application/octet-stream");
     }
 
     public static String stripQuery(String pathAndQuery) {
+        if (pathAndQuery == null) return "";
         int q = pathAndQuery.indexOf('?');
         return q >= 0 ? pathAndQuery.substring(0, q) : pathAndQuery;
     }
@@ -268,16 +213,34 @@ public final class SurfaceRoutePolicy {
             + "\n})();\n";
     }
 
+    private static String asciiUpper(String s) {
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            sb.append(c >= 'a' && c <= 'z' ? (char) (c - 32) : c);
+        }
+        return sb.toString();
+    }
+
+    static String asciiLower(String s) {
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            sb.append(c >= 'A' && c <= 'Z' ? (char) (c + 32) : c);
+        }
+        return sb.toString();
+    }
+
     private static boolean hasUnsafeChars(String s) {
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c == '\\' || c == '#' || c == '\r' || c == '\n' || c == '\0') return true;
+            if (c <= 0x20 || c == 0x7F || c == '\\' || c == '#') return true;
         }
         return false;
     }
 
     private static boolean hasTraversal(String path) {
-        String lower = path.toLowerCase(Locale.ROOT);
+        String lower = asciiLower(path);
         return path.contains("..") || lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c");
     }
 

@@ -22,6 +22,9 @@ public final class JsonWriter {
         boolean truncated = !writeValue(sb, value, cap);
         if (truncated) {
             if (sb.length() > cap) sb.setLength(cap);
+            if (sb.length() > 0 && Character.isHighSurrogate(sb.charAt(sb.length() - 1))) {
+                sb.setLength(sb.length() - 1);
+            }
             sb.append('…');
         }
         return sb.toString();

@@ -2,6 +2,7 @@ package ha.chi.mia.ui.model;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -168,16 +169,21 @@ public final class DrawerCodec {
                 }
             }
         }
+        Map<String, List<DrawerModels.AgentTraceItem>> tracesByAgent = new HashMap<>();
+        for (MutableTrace tr : orderedMsgs) {
+            DrawerModels.AgentTraceItem item = new DrawerModels.AgentTraceItem(
+                tr.mid, tr.kind, tr.from, tr.to, tr.why, tr.file, tr.ok, tr.err, tr.at
+            );
+            if (!tr.from.isEmpty()) {
+                tracesByAgent.computeIfAbsent(tr.from, x -> new ArrayList<>()).add(item);
+            }
+            if (!tr.to.isEmpty() && !tr.to.equals(tr.from)) {
+                tracesByAgent.computeIfAbsent(tr.to, x -> new ArrayList<>()).add(item);
+            }
+        }
         List<DrawerModels.AgentRecord> out = new ArrayList<>(byId.size());
         for (MutableAgent a : byId.values()) {
-            List<DrawerModels.AgentTraceItem> trace = new ArrayList<>();
-            for (MutableTrace tr : orderedMsgs) {
-                if (a.id.equals(tr.from) || a.id.equals(tr.to)) {
-                    trace.add(new DrawerModels.AgentTraceItem(
-                        tr.mid, tr.kind, tr.from, tr.to, tr.why, tr.file, tr.ok, tr.err, tr.at
-                    ));
-                }
-            }
+            List<DrawerModels.AgentTraceItem> trace = tracesByAgent.getOrDefault(a.id, List.of());
             String sumFile = summaryByAgent.getOrDefault(a.id, globalSummaryFile);
             out.add(new DrawerModels.AgentRecord(
                 a.id, a.tool, a.name, a.parent, a.by, a.depth,

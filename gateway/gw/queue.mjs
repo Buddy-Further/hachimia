@@ -15,7 +15,7 @@ import { findSessionFile, sessionPresence } from "./sessions.mjs";
 import { sealSession } from "./integrity.mjs";
 import { descendants, killRunProcs, killTree, onSafeModeChange, safeModePerm } from "./claude.mjs";
 import { forgetTasksSeen, tasksCheck } from "./tasks.mjs";
-import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
+import { LAST_SESSION, RUNS, SESSIONS, TRASH_HOOKS, isGatewayReady, latestRun, maxParallel, runFlag, runList } from "./runs.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 import { BOOT, publish } from "./bus.mjs";
 import { execIntent, forgetRunSessionState, lostProvider, pickProvider, startRun } from "./run.mjs";
@@ -191,7 +191,12 @@ let recoveryHandoffs = [];   // 调度账本暂时写不了时，从旧运行标
 export function forgetRecoveryHandoff(taskId, at) {
   recoveryHandoffs = recoveryHandoffs.filter((s) => s.taskId !== taskId || s.scheduledAt !== at);
 }
-onShutdown("运行标记", () => { STOPPING = true; if (RUNS.size || INTERRUPTED !== savedInterrupted) saveRunMark(); });
+onShutdown("运行标记", () => {
+  STOPPING = true;
+  // 真实网关在拿到监听端口之前（EADDRINUSE 注定退出的重复实例）严禁覆盖/删除活网关的运行标记（TLA-P0-2）
+  if (!isGatewayReady()) return;
+  if (RUNS.size || INTERRUPTED !== savedInterrupted) saveRunMark();
+});
 export function hasActiveAcpWork() {
   if (getAcpIdleRuns().length > 0) return true;
   const poolBg = getAcpPoolBg();
@@ -263,11 +268,26 @@ export let INTERRUPTED = diskInterrupted.filter((e) => { try { return !e.session
 // 加载时滤掉的中断卡也要落盘；否则恢复同号会话后旧卡会回来。
 let savedInterrupted = INTERRUPTED.length === diskInterrupted.length ? INTERRUPTED : diskInterrupted;
 function persistInterrupted() {
-  // 若运行标记里已有权威快照，先更新它，才提交另一份。否则两次写之间被结束，旧快照会盖掉新回执。
-  if (markedInterrupted && markedInterrupted !== INTERRUPTED && !writeRunMark(INTERRUPTED)) return false;
+  // 写盘顺序同时保证两件事（TLA-P1-3 + NoResurrectedDismissal）：
+  // 1) 非空列表：先原子提交 INTR_FILE，再同步已有的权威 RUN_MARK 快照。若 INTR_FILE 因 ENOSPC 失败，RUN_MARK 原封不动，
+  //    clearInterrupted 回滚后磁盘上仍有完整副本不丢卡；若 INTR_FILE 成功而 RUN_MARK 失败，置 savedInterrupted = null，
+  //    重启仍以 RUN_MARK 旧快照为准（与回滚一致）且后续 saveRunMark 会继续重试提交。
+  // 2) 空列表：unlink 不占磁盘空间，若有权威 RUN_MARK 快照则先更新它再删 INTR_FILE，保证两次写间崩溃不复活已忽略卡片。
+  const needMark = !!(markedInterrupted && markedInterrupted !== INTERRUPTED);
+  if (INTERRUPTED.length) {
+    try {
+      if (!writeAtomic(INTR_FILE, JSON.stringify(INTERRUPTED))) return warnRunMarkWrite();
+    } catch { return warnRunMarkWrite(); }
+    if (needMark && !writeRunMark(INTERRUPTED)) {
+      savedInterrupted = null;
+      return false;
+    }
+    savedInterrupted = INTERRUPTED;
+    return true;
+  }
+  if (needMark && !writeRunMark(INTERRUPTED)) return false;
   try {
-    if (!INTERRUPTED.length) fs.rmSync(INTR_FILE, { force: true });
-    else if (!writeAtomic(INTR_FILE, JSON.stringify(INTERRUPTED))) return warnRunMarkWrite();
+    fs.rmSync(INTR_FILE, { force: true });
     savedInterrupted = INTERRUPTED;
     return true;
   } catch { return warnRunMarkWrite(); }
@@ -574,9 +594,10 @@ export const runTag = (run) => `[${run?.id ?? "?"}${run?.sessionId ? " " + Strin
 /** 开跑前的最后一道核对（定时任务：入队后任务被删 / 被关就不跑）。返回 "ok" / "drop" / "hold"（异常 Fail-Closed 挂起防误跑，P1-19） */
 export const START_GUARDS = [];
 function checkStartable(q, mutate = true) {
+  const opts = { dryRun: !mutate };
   for (const g of START_GUARDS) {
     try {
-      if (g(q) === false) return "drop";
+      if (g(q, opts) === false) return "drop";
     } catch (e) {
       log("开跑核对出错（已挂起，防误发）: " + e.message);
       if (mutate) q.held = true;
@@ -778,6 +799,15 @@ export function pump() {
       if (r) {
         runEmit(r, { type: "error", message: tr(LAST_LANG, tz("内部错误：{err}", { err: e.message })) });
         endRun(r, { failed: true });
+      } else {
+        // startRun 在 RUNS.set 之前抛错时仍需清理定时任务上下文并唤醒下一条排队项，避免车道卡死（Lean QueueReconcile P3）
+        if (item.sched) {
+          for (const h of END_HOOKS) {
+            try { h({ id: item.id, sched: item.sched, sessionId: item.sessionId || null, text: item.message, denied: [] }, { failed: true, finalText: String(e?.message || e) }); } catch {}
+          }
+        }
+        publishState();
+        setImmediate(pump);
       }
     });
   }
@@ -860,7 +890,13 @@ export function enqueue(body, commitHandoff) {
   } else {
     QUEUE.push(item);
   }
-  publishState();
+  const saved = publishState();
+  if (!saved && body.requireDurable) {
+    const qi = QUEUE.indexOf(item);
+    if (qi >= 0) QUEUE.splice(qi, 1);
+    publishState();
+    return null;
+  }
   pump();
   return item;
 }
@@ -954,7 +990,8 @@ export async function routeQueue(req, res, u, p) {
     // 字段都有上限（审查 v0513b 低-3）：排队 50 条 × 不限长的正文能把内存吃满；会话号这类直接进 claude 的参数
     if (String(b.message).length > MSG_MAX) return sendJson(res, 413, { error: "too_long", message: tz("这条消息太长了（超过 200 万字），改成文件发吧。") });
     for (const k of ["sessionId", "follow"]) if (b[k] != null && b[k] !== "" && !SID_OK.test(String(b[k]))) return sendJson(res, 400, { error: "bad " + k });
-    const item = enqueue({ ...b, internal: false, auto: undefined });   // auto（空闲压缩轮）也只许网关自己设（审查 10-30 第九份 后端低8）
+    const item = enqueue({ ...b, internal: false, auto: undefined, requireDurable: true });   // auto（空闲压缩轮）也只许网关自己设（审查 10-30 第九份 后端低8）；落盘失败不回 200（TLA P2）
+    if (!item) return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") });
     const out = { ok: true, id: item.id, injected: !!item.injected, started: RUNS.has(item.id) };
     if (idem) { IDEM.set(idem, { at: Date.now(), hash: reqHash, res: out }); idemPrune(); }
     return sendJson(res, 200, out);

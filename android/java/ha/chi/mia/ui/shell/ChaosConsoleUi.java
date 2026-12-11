@@ -68,13 +68,13 @@ final class ChaosConsoleUi {
 
     /** 启动或打开控制台时检测是否存在上次崩溃遗言 WAL，若有则直接弹出阵亡诊断工单。 */
     static void checkCrashWalOnStart(Activity act, NativeTheme theme) {
-        if (act == null || theme == null || !NativeTheme.isDevBuild()) return;
+        if (act == null || theme == null) return;
         String wal = ChaosBlackbox.consumeCrashReport(act);
         if (!wal.isEmpty()) showCrashWalDialog(act, theme, wal);
     }
 
     static void showConsole(Activity act, NativeTheme t) {
-        if (act == null || t == null || !NativeTheme.isDevBuild()) return;
+        if (act == null || t == null) return;
         String wal = ChaosBlackbox.consumeCrashReport(act);
 
         Dialog dlg = createStyledDialog(act, t);

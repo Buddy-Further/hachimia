@@ -40,6 +40,33 @@ export function agentFilesOf(sessionFile) {
 /** 单条记录里的数组元素坏了（null、数字、被改成对象）不能带崩整页：只认对象块 */
 const blocksOf = (c) => (Array.isArray(c) ? c.filter((x) => x && typeof x === "object") : []);
 
+/** 线性时间检测文本中是否已含 @图片路径（含带空格引号形态 @"..."），避免 @\/\S+ 在大量 @/ 重复时 O(N²) ReDoS（FZ-P1-2） */
+const IMG_EXT_END_RE = /\.(?:png|jpe?g|gif|webp)$/i;
+const IMG_AT_ANCHORED_RE = /^@\/\S+\.(?:png|jpe?g|gif|webp)\b/i;
+function hasImageAtRef(x) {
+  if (typeof x !== "string" || !x.includes("@")) return false;
+  // 1) 引号形态 @"..."：线性扫描每对引号
+  let pos = 0;
+  while (pos < x.length) {
+    const i = x.indexOf('@"/', pos);
+    if (i < 0) break;
+    const j = x.indexOf('"', i + 3);
+    if (j < 0) break;
+    const inner = x.slice(i + 2, j);
+    if (inner.length > 1 && !/[<>`\r\n]/.test(inner) && IMG_EXT_END_RE.test(inner)) return true;
+    pos = j + 1;
+  }
+  // 2) 非引号形态 @/path.png：按空白切分不重叠 token，在每个含 @/ 的 token 内做锚定匹配（总复杂度 O(N)）
+  const tokRe = /\S+/g;
+  let m;
+  while ((m = tokRe.exec(x)) !== null) {
+    const tok = m[0];
+    const at = tok.indexOf("@/");
+    if (at >= 0 && IMG_AT_ANCHORED_RE.test(tok.slice(at))) return true;
+  }
+  return false;
+}
+
 /** transcript 的一行 → 0..n 条可渲染的消息 */
 export function transcriptItems(ev) {
   const out = [];
@@ -60,7 +87,7 @@ export function transcriptItems(ev) {
       const blocks = blocksOf(c);
       const texts = blocks.filter((x) => x.type === "text" && typeof x.text === "string" && x.text && !isInjected(x.text)).map((x) => x.text);
       // 「图片随消息发」时原话里已有 @图片路径（含带空格引号形态），不再补一行 [图片]
-      if (blocks.some((x) => x.type === "image") && !texts.some((x) => /(?:@"\/[^"<>`\r\n]+\.(?:png|jpe?g|gif|webp)"|@\/\S+\.(?:png|jpe?g|gif|webp)\b)/i.test(x))) texts.push("[图片]");
+      if (blocks.some((x) => x.type === "image") && !texts.some(hasImageAtRef)) texts.push("[图片]");
       if (texts.length) out.push({ role: "user", text: texts.join("\n"), uuid: ev.uuid || null });
       for (const r of blocks) {
         if (r.type !== "tool_result") continue;

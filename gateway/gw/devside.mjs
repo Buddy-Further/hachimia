@@ -3,6 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { CFG, HERE, PATHS, PREFIX, log, tz } from "./config.mjs";
+import { sealed } from "./edition.mjs";
 import { verifiedInfo } from "./ccverified.mjs";
 import { ledger } from "./claude.mjs";
 import { NEXT, fetchJsonCapped, readJsonObj, sendJson } from "./http.mjs";
@@ -331,10 +332,17 @@ export function resolveAgyManifestBase(raw = process.env.HACHIMIA_AGY_MANIFEST_B
   if (!s) return DEFAULT_AGY_MANIFEST_BASE;
   let u;
   try { u = new URL(s); } catch { return DEFAULT_AGY_MANIFEST_BASE; }
-  if (u.username || u.password) return DEFAULT_AGY_MANIFEST_BASE;
-  if (u.protocol === "https:" && TRUSTED_AGY_MANIFEST_ORIGINS.has(u.origin)) return s.replace(/\/+$/, "");
-  if (isTest && (u.protocol === "http:" || u.protocol === "https:") && LOOPBACK_HOSTS.has(u.hostname.toLowerCase())) {
-    return s.replace(/\/+$/, "");
+  // 拒绝凭据、查询串与片段：否则拼接 /android_<arch>.json 会落进 ?query 或 #hash 劫持请求路径
+  if (u.username || u.password || u.search || u.hash) {
+    log(`[devside] 拒绝含凭据/查询串/片段的 HACHIMIA_AGY_MANIFEST_BASE：${s}`);
+    return DEFAULT_AGY_MANIFEST_BASE;
+  }
+  const clean = `${u.origin}${u.pathname}`.replace(/\/+$/, "");
+  if (u.protocol === "https:" && TRUSTED_AGY_MANIFEST_ORIGINS.has(u.origin)) return clean;
+  // 正式封签部署版（sealed 且存在 FILES）禁止 CCAPP_TEST=1 回环覆写
+  const deployedSealed = sealed() && fs.existsSync(path.join(HERE, "FILES"));
+  if (isTest && !deployedSealed && (u.protocol === "http:" || u.protocol === "https:") && LOOPBACK_HOSTS.has(u.hostname.toLowerCase())) {
+    return clean;
   }
   log(`[devside] 拒绝不受信任的 HACHIMIA_AGY_MANIFEST_BASE：${s}`);
   return DEFAULT_AGY_MANIFEST_BASE;

@@ -8,6 +8,7 @@ export function _setSealed(v) { SEALED = !!v; }
 
 // 能让外部改写配置 / 记忆目录的环境变量：网关起的进程里一概清掉
 export const SEAL_ENV_DROP = [
+  "CCAPP_TEST",
   "CLAUDE_CONFIG_DIR",
   "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD",
   "CLAUDE_COWORK_MEMORY_PATH_OVERRIDE",

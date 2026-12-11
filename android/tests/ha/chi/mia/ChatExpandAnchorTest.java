@@ -6,6 +6,8 @@ import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.model.ToolStepRowBlock;
+import ha.chi.mia.ui.model.ToolPageBlock;
+import ha.chi.mia.ui.model.UiBlock;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -34,6 +36,7 @@ public final class ChatExpandAnchorTest {
         testUserExpandHoldAndReleasePolicy();
         testAnchorOffsetMathAndCodeCollapseClamp();
         testToggleAnchorStateMachineAndResampleClamp();
+        testCommittedPageAnchor();
         testBlockMatchingAndRowPriority();
         testFocusScrollPolicy();
         testWiringAndExistingContracts();
@@ -149,6 +152,39 @@ public final class ChatExpandAnchorTest {
             "resetAll clears pending anchor, hold, liveHint, and streaming flag");
     }
 
+    private static ToolStepRowBlock pageRow(String group, int start) {
+        String key = group + ":" + start;
+        return new ToolStepRowBlock(group + "#step:" + key, "m", "assistant", group, key, false, "", false,
+            List.of(), start, false, false, List.of());
+    }
+
+    private static void testCommittedPageAnchor() {
+        var state = new ChatExpandAnchorHelper.ToggleAnchorState();
+        var header = new ToolGroupBlock("g", "m", "assistant", "", "", "done", true, List.of());
+        var older = new ToolPageBlock("older", "m", "assistant", "g", true, 201, 201, 251, 0L);
+        var other = pageRow("g2", 0);
+        List<UiBlock> winning = List.of(other, header, older, pageRow("g", 201), pageRow("g", 202));
+
+        state.prepare(header.blockId(), true, -17, true, false);
+        state.prepareToolPage("g", true);
+        state.updateSampledOffset(-30);
+        check(state.hasPending() && state.hasPendingOffset() && state.pendingTopOffset() == 0 && state.isUserExpandHold(),
+            "page turn replaces the sampled header offset with a fixed top offset and holds autoscroll");
+        check(state.resolveBlockIndex(List.of(header, pageRow("g", 200))) == 1 && state.resolveBlockIndex(winning) == 3,
+            "tail append replaces the projected first row; winning list skips other groups, header and button");
+        check(state.resolveBlockIndex(List.of(other, header, older)) == -1,
+            "missing page rows must not fall back to the group header or button");
+
+        state.prepare(header.blockId(), true, 12, true, false);
+        state.updateSampledOffset(-8);
+        check(state.resolveBlockIndex(winning) == 1 && state.pendingTopOffset() == -8,
+            "ordinary toggle after page turn anchors the exact block with its resampled offset");
+        state.prepareToolPage("g", true);
+        state.clearPending();
+        check(!state.hasPending() && state.resolveBlockIndex(winning) == -1 && state.isUserExpandHold(),
+            "clearing the one-shot page target does not drop the existing expand hold");
+    }
+
     private static void testBlockMatchingAndRowPriority() {
         ToolEntry thinkWithId = new ToolEntry("th1", "thinking", "thinking", "思考 1k", "", "详情", "done");
         ToolEntry thinkNoId = new ToolEntry("", "thinking", "thinking", "思考 200", "", "内容", "done");
@@ -195,6 +231,19 @@ public final class ChatExpandAnchorTest {
             "single-unwrap step without entry id matches by blockId:0 prefix");
         check(!ChatExpandAnchorHelper.matchesToolStepEntry(prose, "p1"),
             "paragraph block never matches tool step entry");
+
+        // 空 stepKey / 空 blockId 不得误匹配 ":foo" 形式 entryId（PBT P2 回归）
+        ToolStepRowBlock emptyKeyRow = new ToolStepRowBlock(
+            "row-empty", "m1", "assistant", "tg1", "", false, "", false,
+            List.of(), 0, true, false, List.of()
+        );
+        ToolGroupBlock emptyIdGroup = new ToolGroupBlock(
+            "", "m1", "assistant", "0 个步骤", "", "done", false, List.of()
+        );
+        check(!ChatExpandAnchorHelper.matchesToolStepOnRow(emptyKeyRow, ":foo"),
+            "empty stepKey never matches leading-colon entryId");
+        check(!ChatExpandAnchorHelper.matchesToolStepOnGroup(emptyIdGroup, ":foo"),
+            "empty blockId never matches leading-colon entryId");
 
         // Agents strip matching: virtualized last row first, collapsed/single-unwrap group fallback
         check(!ChatExpandAnchorHelper.matchesAgentsStripOnStepRow(singleStepRow, "tg1"),

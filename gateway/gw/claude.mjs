@@ -195,9 +195,11 @@ export function reapOrphans() {
       const cmd = fs.readFileSync("/proc/" + n + "/cmdline", "utf8");
       if (!(env.includes("\0CCAPP_RUN=1\0") || (PATHS.agy && cmd.includes(PATHS.agy)))) continue;
       // 起它的网关还活着（setsid 脱出去的后台任务，或者测试里另起的网关碰上了真网关的运行）：不是孤儿，不收。
-      // 那个 pid 若被别的进程复用，启动时刻会晚于它，照收
-      const gw = +(/\0CCAPP_GW_PID=(\d+)\0/.exec(env) || [])[1], t0 = gw && gw !== process.pid ? startTicks(gw) : null;
+      // 那个 pid 若被别的进程（含当前网关自身 PID 复用）复用，启动时刻会晚于它，照收；属于当前活网关自身启动后的子进程绝不误杀（TLA-P0-1）
+      const gw = +(/\0CCAPP_GW_PID=(\d+)\0/.exec(env) || [])[1];
+      const t0 = gw ? startTicks(gw) : null;
       if (t0 != null && t0 <= startTicks(+n, st)) continue;
+      if (gw === process.pid && t0 == null) continue;
       victims.push([+n, cmd.replace(/\0/g, " ").trim().slice(0, 80)]);
     } catch {}
   }

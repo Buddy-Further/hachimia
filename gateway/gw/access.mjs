@@ -72,16 +72,12 @@ export function sigOk(v, pathAndQuery, { method = "GET", local = UI_HOST, body =
   if (!same(m[3], crypto.createHmac("sha256", TOKEN).update(`sig2:${BOOT}:${local}:${method}:${m[1]}:${m[2]}:${body}:${pathAndQuery}`).digest("hex"))) return false;
   const seenExp = SIG_SEEN.get(m[2]);
   if (seenExp !== undefined && seenExp >= now) return false;
-  SIG_SEEN.set(m[2], ts + 60e3);
-  if (SIG_SEEN.size > SIG_SEEN_MAX) {
+  // 表满时先清理已过期随机数；若仍在上限之上，绝不提前淘汰未过期的活跃随机数（AccessAuth P3，防 60s 内洪泛挤出重放）
+  if (SIG_SEEN.size >= SIG_SEEN_MAX) {
     for (const [k, exp] of SIG_SEEN) if (exp < now) SIG_SEEN.delete(k);
-    if (SIG_SEEN.size > SIG_SEEN_MAX) {
-      for (const k of SIG_SEEN.keys()) {
-        SIG_SEEN.delete(k);
-        if (SIG_SEEN.size <= SIG_SEEN_MAX) break;
-      }
-    }
+    if (SIG_SEEN.size >= SIG_SEEN_MAX) return false;
   }
+  SIG_SEEN.set(m[2], ts + 60e3);
   return true;
 }
 
@@ -163,8 +159,9 @@ const sessionOk = (t) => same(t, SESSION);
 function cookieOk(req) {
   const re = new RegExp(`(?:^|;\\s*)${COOKIE}=([0-9a-f]{64})(?=;|$)`, "g");
   const c = String(req.headers.cookie || "");
-  let m, n = 0;
-  while ((m = re.exec(c)) && n++ < 8) if (sessionOk(m[1])) return true;
+  let m;
+  // 不设 8 项截断上限，防止同名诱饵 Cookie 挤掉排在后面的真实会话 Cookie（AccessAuth P3 / Z3 Q7）
+  while ((m = re.exec(c))) if (sessionOk(m[1])) return true;
   return false;
 }
 export const denyLog = { at: 0, n: 0 };
@@ -195,6 +192,10 @@ export function denyReason(req, u) {
   // 地址栏直接打开是 none；claude、curl 这类不发这个头
   const site = req.headers["sec-fetch-site"];
   if (site && site !== "same-origin" && site !== "none") return 403;
+  // 状态变更的 Cookie 写请求（POST/PUT/DELETE/PATCH）要求带同源 Origin 或 Sec-Fetch-Site: same-origin，
+  // 消除两者皆缺时的 Fail-Open（AccessAuth P3；WebView 写请求均带 Origin/Sec-Fetch-Site，终端/原生层走 Token/Sig）
+  const mUp = String(req.method || "GET").toUpperCase();
+  if (mUp !== "GET" && mUp !== "HEAD" && mUp !== "OPTIONS" && origin === undefined && site !== "same-origin") return 403;
   if (cookieHostOk(req) && cookieOk(req)) { req.ccAuthed = 1; return null; }
   return 403;
 }

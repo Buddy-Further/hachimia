@@ -265,7 +265,7 @@ public final class ToolStepViewHelper {
             if (fs.isBatch()) {
                 boolean expanded = expandState != null && expandState.isExpanded(fs.key());
                 ToolStepBatchHelper.bindBatchRow(
-                    ctx, rv, fs, theme, cwd, expanded, expandState, onStepLongClick, onLinkClick
+                    ctx, rv, fs, groupBlockId, theme, cwd, expanded, expandState, onStepLongClick, onLinkClick
                 );
             } else {
                 ToolEntry step = fs.entries().get(0);

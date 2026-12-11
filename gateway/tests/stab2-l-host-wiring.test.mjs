@@ -92,7 +92,11 @@ test("复核 67ea9ba：启动恢复心跳、接管路径、多份心跳取最新
   assert.ok(gw.includes("SQUAT_WAIT"), "squatted() 没有「正在安装，先不打扰」的结论");
   const squatted = gw.slice(gw.indexOf("private int squatted()"), gw.indexOf("private String last"));
   assert.ok(squatted.includes("installingGrace()"), "squatted() 发信号前没查安装心跳");
-  assert.ok(squatted.includes("!gw.isEmpty() && anyAlive(gw) && installingGrace()"), "squatted() 没要求真有活着的网关进程（心跳文件可能是死网关留下的）");
+  assert.ok(
+    squatted.includes("!gwStart.isEmpty() && anySameAlive(gwStart, me) && installingGrace()")
+      || squatted.includes("!gw.isEmpty() && anyAlive(gw) && installingGrace()"),
+    "squatted() 没要求真有活着的同进程网关（心跳文件可能是死网关留下的或 PID 已复用）",
+  );
   assert.ok(gw.includes("sq == SQUAT_ADOPTED || sq == SQUAT_WAIT"), "守护循环没处理 SQUAT_WAIT");
   // P2-11：心跳文件先 isFile 再读，FIFO 不能把 supervise 线程卡死
   assert.ok(gw.includes("!f.getName().endsWith(\".installing\") || !f.isFile()"), "installingBeat 没挡非普通文件");

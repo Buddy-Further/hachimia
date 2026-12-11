@@ -1490,31 +1490,11 @@ public class MainActivity extends Activity {
     }
 
     private void maybeShowWhatsNew() {
-        if (isFinishing() || isDestroyed()) return;
+        if (isFinishing() || isDestroyed() || p0Shell == null) return;
         String raw = WhatsNew.pending(this, Tr.lang());
         if (raw == null || raw.isEmpty() || "[]".equals(raw)) return;
         try {
-            org.json.JSONArray arr = new org.json.JSONArray(raw);
-            if (arr.length() == 0) return;
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < arr.length(); i++) {
-                org.json.JSONObject obj = arr.optJSONObject(i);
-                if (obj == null) continue;
-                String v = obj.optString("v", "");
-                String md = obj.optString("md", "").trim();
-                if (md.isEmpty()) continue;
-                if (sb.length() > 0) sb.append("\n\n");
-                if (!v.isEmpty()) sb.append("v").append(v).append('\n');
-                sb.append(md);
-            }
-            String body = sb.toString().trim();
-            if (body.isEmpty()) return;
-            WhatsNew.seen(this);
-            new android.app.AlertDialog.Builder(this)
-                .setTitle(Tr.t("更新日志"))
-                .setMessage(body)
-                .setPositiveButton(Tr.t("好"), null)
-                .show();
+            p0Shell.showWhatsNew(raw, () -> WhatsNew.seen(this));
         } catch (Exception ignored) { /* 更新日志 JSON 解析或弹窗失败时跳过 */ }
     }
 

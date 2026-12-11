@@ -56,6 +56,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/audit.h>
 #include <signal.h>
 #include <stdint.h>
@@ -196,7 +197,7 @@ static int detach_name(const char *base) {
         for (const char *p = extra; *p; ) {
             const char *e = strchr(p, ':');
             size_t l = e ? (size_t)(e - p) : strlen(p);
-            if (l == bl && strncmp(p, base, l) == 0) return 1;
+            if (l > 0 && l == bl && strncmp(p, base, l) == 0) return 1;
             if (!e) break;
             p = e + 1;
         }
@@ -383,8 +384,9 @@ static void usage(const char *argv0) {
 }
 
 int main(int argc, char **argv) {
+    const char *prog = (argc > 0 && argv && argv[0]) ? argv[0] : "seccomp-enosys-run";
     int argi = 1;
-    while (argi < argc && argv[argi][0] == '-' && argv[argi][1] != '\0') {
+    while (argi < argc && argv[argi] && argv[argi][0] == '-' && argv[argi][1] != '\0') {
         if (strcmp(argv[argi], "-v") == 0 || strcmp(argv[argi], "--verbose") == 0) {
             verbose = 1;
             argi++;
@@ -392,14 +394,14 @@ int main(int argc, char **argv) {
             follow = 1;
             argi++;
         } else if (strcmp(argv[argi], "-h") == 0 || strcmp(argv[argi], "--help") == 0) {
-            usage(argv[0]);
+            usage(prog);
             return 0;
         } else {
             break;              /* 不认识的选项：交给目标程序自己解释 */
         }
     }
-    if (argi >= argc) {
-        usage(argv[0]);
+    if (argi >= argc || !argv[argi]) {
+        usage(prog);
         return 2;
     }
 
@@ -409,7 +411,18 @@ int main(int argc, char **argv) {
        /proc 里看不见，这台内核也没有 /proc/<pid>/task/<tid>/children 可查，见 gateway/gw/run.mjs privWitness）。
        子进程里关掉它、摘掉变量：claude 起的东西里再套一层监督器时别往一个不相干的 fd 里写 */
     int pidfd = -1;
-    { const char *pf = getenv("ENOSYS_RUN_PIDFD"); if (pf) { pidfd = atoi(pf); if (pidfd <= 2) pidfd = -1; } unsetenv("ENOSYS_RUN_PIDFD"); }
+    {
+        const char *pf = getenv("ENOSYS_RUN_PIDFD");
+        if (pf && *pf) {
+            errno = 0;
+            char *end = NULL;
+            long v = strtol(pf, &end, 10);
+            if (end != pf && *end == '\0' && errno != ERANGE && v > 2 && v <= INT_MAX) {
+                pidfd = (int)v;
+            }
+        }
+        unsetenv("ENOSYS_RUN_PIDFD");
+    }
     /* 网关起的（带 ENOSYS_RUN_PIDFD）：网关没了就跟着走。claude 的 PDEATHSIG 指向的是这一层（nodump.c），
        这层不跟着走，网关崩了 claude 那棵树会一直跑到下次起网关才被清（DeepSeek 复核 v067 建议 5）。
        终端里用户自己套的监督器不设：nohup / 后台跑的程序不该因为启动它的 shell 退出而被杀 */
@@ -436,7 +449,7 @@ int main(int argc, char **argv) {
                     strerror(errno));
         }
         execvp(argv[argi], &argv[argi]);
-        fprintf(stderr, "%s: 无法执行 %s: %s\n", argv[0], argv[argi], strerror(errno));
+        fprintf(stderr, "%s: 无法执行 %s: %s\n", prog, argv[argi], strerror(errno));
         _exit(127);
     }
 
