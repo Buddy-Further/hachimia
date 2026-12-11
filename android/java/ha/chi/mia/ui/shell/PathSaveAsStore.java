@@ -4,9 +4,9 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.widget.Toast;
 
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.lang.ref.WeakReference;
 
@@ -52,7 +52,7 @@ public final class PathSaveAsStore {
         if (act == null || act.isFinishing() || act.isDestroyed() || path == null || path.trim().isEmpty()) return false;
         Activity owner = pendingOwner == null ? null : pendingOwner.get();
         if (!canBeginPending(memPendingPath, owner != null && !owner.isDestroyed())) {
-            Toast.makeText(act, NativeTheme.t("正在保存，请稍后再试。"), Toast.LENGTH_SHORT).show();
+            UiToast.show(act, NativeTheme.t("正在保存，请稍后再试。"));
             return false;
         }
         savePending(act, path);
@@ -107,7 +107,7 @@ public final class PathSaveAsStore {
         if (data != null && data.getData() != null) {
             NativeSaveAsHelper.deleteIfEmpty(act.getContentResolver(), data.getData());
         }
-        Toast.makeText(act, NativeTheme.t("导出状态已丢失，请重新保存"), Toast.LENGTH_LONG).show();
+        UiToast.showLong(act, NativeTheme.t("导出状态已丢失，请重新保存"));
     }
 
     private static String readPref(Context ctx) {

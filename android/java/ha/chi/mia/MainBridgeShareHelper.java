@@ -8,11 +8,11 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Parcelable;
 import android.util.Log;
-import android.widget.Toast;
 
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.shell.NativeBridgeEventsHelper;
 import ha.chi.mia.ui.shell.NativeWorkspaceShell;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -175,7 +175,7 @@ final class MainBridgeShareHelper {
         if (uris.size() > 32) {
             int more = uris.size() - 32;
             uris.subList(32, uris.size()).clear();
-            Toast.makeText(act, Tr.f("一次最多收 32 个文件，其余 {0} 个没收", more), Toast.LENGTH_LONG).show();
+            UiToast.showLong(act, Tr.f("一次最多收 32 个文件，其余 {0} 个没收", more));
         }
         i.setAction(null);
         if (uris.isEmpty() && (text == null || text.isEmpty())) return;
@@ -183,7 +183,7 @@ final class MainBridgeShareHelper {
         String from = resolveReferrerLabel();
         if (uris.isEmpty()) {
             if (from != null) {
-                Toast.makeText(act, Tr.f("收到来自「{0}」的分享，发之前看一眼", from), Toast.LENGTH_LONG).show();
+                UiToast.showLong(act, Tr.f("收到来自「{0}」的分享，发之前看一眼", from));
             }
             shareSink.insertDraft(shareSink.captureOwner(), text);
             return;
@@ -234,7 +234,7 @@ final class MainBridgeShareHelper {
                         String err = res.error() == null ? "error" : res.error();
                         uiPoster.accept(() -> {
                             if (!destroyed && act != null) {
-                                Toast.makeText(act, Tr.f("分享的文件没收下：{0}", err), Toast.LENGTH_LONG).show();
+                                UiToast.showLong(act, Tr.f("分享的文件没收下：{0}", err));
                             }
                         });
                     }

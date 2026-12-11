@@ -176,7 +176,7 @@ export function fileRoots() {
   return out;
 }
 
-// 上传中途被杀留下的 .part-* 隐藏临时文件：启动后第一次上传时清掉一小时前的（200-H-4）
+// 上传中途被杀留下的 .part-* 隐藏临时文件与 .imgfix-* 临时目录：启动后第一次上传时清掉一小时前的（200-H-4）
 let uploadCleanAt = 0;
 function uploadCleanParts() {
   if (Date.now() - uploadCleanAt < 3600e3) return;
@@ -184,9 +184,11 @@ function uploadCleanParts() {
   try {
     const now = Date.now();
     for (const f of fs.readdirSync(UPLOAD_DIR)) {
-      if (!f.startsWith(".part-")) continue;
+      const isPart = f.startsWith(".part-");
+      const isImgfix = f.startsWith(".imgfix-");
+      if (!isPart && !isImgfix) continue;
       const p = path.join(UPLOAD_DIR, f);
-      try { if (now - fs.statSync(p).mtimeMs > 3600e3) fs.rmSync(p, { force: true }); } catch {}
+      try { if (now - fs.lstatSync(p).mtimeMs > 3600e3) fs.rmSync(p, { recursive: isImgfix, force: true }); } catch {}
     }
   } catch {}
 }
@@ -465,7 +467,8 @@ export async function routeFiles(req, res, u, p) {
     // 图片按内容认格式：扩展名不对的改对，HEIF / AVIF 转 JPEG（群友 11-08，抖音存的图；见 imgfix.mjs）
     let fext = ext;
     try { fext = await fixUploadedImage(tmp, ext); } catch (e) { log(`[upload] 图片格式核对失败：${e.message}`); }
-    if (fext !== ext) { log(`[upload] ${safe} 实际是 ${fext.slice(1)}，按 ${fext.slice(1)} 存`); try { size = fs.statSync(tmp).size; } catch {} }
+    try { size = fs.statSync(tmp).size; } catch {}
+    if (fext !== ext) log(`[upload] ${safe} 实际是 ${fext.slice(1)}，按 ${fext.slice(1)} 存`);
     // 0 字节也是合法文件：以前当成失败拒掉，用户附不上空文件（195-C.18）
     let out = "";
     // 查名 + rename 放在同一段同步代码里：node 单线程，两个并发上传不会插进来；目标盘不支持硬链接（本机 EACCES），

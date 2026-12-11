@@ -149,19 +149,21 @@ function previewServe(req, res) {
   const lookup = (base) => {
     let full = path.resolve(base, ...rel);
     if (full !== base && !full.startsWith(base + path.sep)) return { status: 403, error: "outside preview folder" };
+    if (PREVIEW_DENY.test(path.relative(base, full))) return { status: 403, error: "not served in preview" };
     try { if (fs.statSync(full).isDirectory()) full = path.join(full, "index.html"); } catch {}
     const r = safeFilePath(full);
     if (r.error) return r;
     if (r.file !== base && !r.file.startsWith(base + path.sep)) return { status: 403, error: "outside preview folder" };
     if (g.only && r.file !== g.only) return { status: 403, error: "outside preview folder" };
-    if (PREVIEW_DENY.test(path.relative(base, full)) || PREVIEW_DENY.test(path.relative(base, r.file))) return { status: 403, error: "not served in preview" };
+    if (PREVIEW_DENY.test(path.relative(base, r.file))) return { status: 403, error: "not served in preview" };
     return r;
   };
-  // 只在发凭证时定好的那几层里找（见 previewGrant），请求里怎么写路径都爬不出去
+  // 只在发凭证时定好的那几层里找（见 previewGrant），请求里怎么写路径都爬不出去；命中 403（如 .env）立刻止步不再上爬
+  const allowUp = viaRef || req.headers["x-cc-preview-up"] === "1";
   let r = lookup(g.root);
-  for (let i = 1; viaRef && r.error && i < g.bases.length; i++) {
+  for (let i = 1; allowUp && r.error && r.status !== 403 && i < g.bases.length; i++) {
     const t = lookup(g.bases[i]);
-    if (!t.error) r = t;
+    if (!t.error || t.status === 403) { r = t; break; }
   }
   if (r.error) return fail(r.status || 404, r.error);
   // 开着开发者工具：网页本身（带 ?cc_devtools=1 的那次请求）在 <head> 最前面插上 Eruda，好让控制台从第一行脚本起就记着。
@@ -169,8 +171,13 @@ function previewServe(req, res) {
   // 开关记在这张凭证上：之后在预览里点链接跳到的网页（地址里没有我们的参数）照样带上；
   // 关掉开关时界面会带 _r 重新载入且不带 cc_devtools，那一次清掉。只给「整页导航」插（脚本、样式、图片请求不碰）
   const isHtml = /\.html?$/i.test(r.file), nav = !req.headers["sec-fetch-mode"] || req.headers["sec-fetch-mode"] === "navigate";
-  // 联网只给用户点头的那一页：在里面点链接跳到同目录别的网页，那一页照离线处理（DeepSeek 复核 11-03，M-2 余项）
-  if (g.net && isHtml && nav && r.file !== g.page) res.setHeader("content-security-policy", PV_CSP(cap));
+  const isSiblingDoc = /\.(?:svg|xhtml|xht|xml)$/i.test(r.file);
+  const fetchDest = String(req.headers["sec-fetch-dest"] || "").toLowerCase();
+  const isWorkerDest = fetchDest === "worker" || fetchDest === "sharedworker";
+  // 联网只给用户点头的那一页：同目录别的网页、SVG/XHTML/XML 文档与非本页 Worker 一律照离线处理（M-2 加固）
+  if (g.net && r.file !== g.page && ((isHtml && nav) || isSiblingDoc || isWorkerDest)) {
+    res.setHeader("content-security-policy", PV_CSP(cap));
+  }
   if (isHtml && nav) {
     if (query.get("cc_devtools") === "1") g.dt = { dark: query.get("cc_dark") === "1" };
     else if (query.has("_r")) g.dt = null;

@@ -332,7 +332,7 @@ public final class ChangelogPageView extends FrameLayout implements CenterPageVi
         try (InputStream in = ctx.getAssets().open(path)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream(32768); byte[] buf = new byte[8192];
             for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
-            return out.toString(StandardCharsets.UTF_8);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
     }
 

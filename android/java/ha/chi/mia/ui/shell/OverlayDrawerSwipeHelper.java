@@ -226,7 +226,8 @@ public final class OverlayDrawerSwipeHelper {
     private void trackVelocity(MotionEvent ev) { if (velocityTracker != null) velocityTracker.addMovement(ev); }
 
     private void beginCandidate(MotionEvent ev) {
-        reset();
+        if (isDragging()) cancelDragRevert();
+        else reset();
         if (ev.getPointerCount() != 1 || !isSupportedPointerTool(ev.getToolType(0))) return;
         float rx = ev.getRawX(), ry = ev.getRawY(), lx = ev.getX(), ly = ev.getY();
         boolean rtl = shellRoot.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;

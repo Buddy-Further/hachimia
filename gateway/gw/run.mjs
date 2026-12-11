@@ -25,7 +25,7 @@ import { findSessionFile, peekSession } from "./sessions.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
 import { sessLostProvider, sessModel, sessProvider, setSessModel } from "./sessmodel.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
-import { inlineImages, inlineImagesSync, wantsInline } from "./inlineimg.mjs";
+import { imageRefs, inlineImages, inlineImagesSync, wantsInline } from "./inlineimg.mjs";
 import { prepareMediaRefs } from "./inlinemedia.mjs";
 import { pathWatch, putPathNote, settlePathNote, takePathNote } from "./pathnote.mjs";
 import { claudeSeal, sealStillValid } from "./claudeseal.mjs";
@@ -409,7 +409,7 @@ function appendAcpNotes(acpPrompt, { sessionId, cwd, unattended, spoofNote = "",
 /** 构造 ACP 回合（含首轮与 mid-turn inject）输入：脱敏、展开常用指令、提取附图/媒体（在追加 <system-reminder> 之前）、拼接注记 */
 export function prepareAcpTurnInput(rawMessage, {
   cwd = "", sessionId = null, unattended = false, isSlashCmd: initSlash = null,
-  integ = null, P = PROVIDER, tmpDir = "", env = process.env, syncOnly = false, auto = false,
+  integ = null, P = PROVIDER, tmpDir = "", env = process.env, syncOnly = false, deferImages = false, auto = false,
 } = {}) {
   const msg = String(rawMessage ?? "");
   let displayMsg = msg;
@@ -448,19 +448,33 @@ export function prepareAcpTurnInput(rawMessage, {
       }
     }
   }
-  const finalize = (images, media) => {
+  const finalize = (images, media, resolveImages = undefined) => {
     if (!auto && !isSlashCmd) {
       acpPrompt = appendAcpNotes(acpPrompt, { sessionId, cwd, unattended, spoofNote: isSpoofed ? SPOOF_NOTE : "", integNote, back });
     }
-    return { displayMsg, acpPrompt, isSlashCmd, hasIntegNote: !auto && !isSlashCmd && !!integNote, images, media, back, ...(compatNote ? { note: compatNote } : {}) };
+    return {
+      displayMsg, acpPrompt, isSlashCmd, hasIntegNote: !auto && !isSlashCmd && !!integNote, images, media, back,
+      ...(resolveImages !== undefined ? { resolveImages } : {}),
+      ...(compatNote ? { note: compatNote } : {}),
+    };
   };
   const isOpenAi = String(P?.protocol || "").trim().toLowerCase() === "openai";
   const allowMedia = !isSlashCmd && !isOpenAi;
   if (syncOnly) {
-    const images = !isSlashCmd && wantsInline(P) ? inlineImagesSync(acpPrompt, P) : [];
+    let images = [];
+    let resolveImages;
+    if (deferImages) {
+      // 在 appendAcpNotes 追加 <system-reminder> 之前捕获纯净用户输入，绝不从提醒文本提取图片
+      const rawPrompt = acpPrompt;
+      resolveImages = !isSlashCmd && wantsInline(P) && imageRefs(rawPrompt).length > 0
+        ? ({ signal } = {}) => inlineImages(rawPrompt, P, { tmpDir, env, signal }).catch(() => [])
+        : null;
+    } else {
+      images = !isSlashCmd && wantsInline(P) ? inlineImagesSync(acpPrompt, P) : [];
+    }
     let media = [];
     if (allowMedia) { try { media = prepareMediaRefs(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
-    return finalize(images, media);
+    return finalize(images, media, resolveImages);
   }
   const imgP = !isSlashCmd && wantsInline(P)
     ? inlineImages(acpPrompt, P, { tmpDir, env }).catch(() => [])
@@ -900,6 +914,7 @@ export async function startRun(item) {
         tmpDir: acpEnv.TMPDIR,
         env: acpEnv,
         syncOnly: true,
+        deferImages: true,
       });
       if (p.isSlashCmd || !String(p.acpPrompt || "").trim()) {
         restoreNoteBatch(p.back);
@@ -914,6 +929,7 @@ export async function startRun(item) {
         promptText: p.acpPrompt,
         isSlashCmd: p.isSlashCmd,
         images: p.images,
+        resolveImages: p.resolveImages || null,
         media: p.media,
       };
     },

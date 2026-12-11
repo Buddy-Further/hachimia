@@ -313,19 +313,25 @@ public final class ChatLightboxDialog {
         new Thread(() -> {
             java.io.File sub = null;
             try {
-                String src = (!block.path().isEmpty() ? block.path() : block.url()).toLowerCase(Locale.ROOT);
-                boolean isJpeg = src.endsWith(".jpg") || src.endsWith(".jpeg") || src.endsWith(".heic") || src.endsWith(".heif") || src.endsWith(".avif");
+                String rawSrc = !block.path().isEmpty() ? block.path() : block.url();
+                int qIdx = rawSrc.indexOf('?'), hIdx = rawSrc.indexOf('#');
+                int cut = (qIdx >= 0 && hIdx >= 0) ? Math.min(qIdx, hIdx) : Math.max(qIdx, hIdx);
+                String src = (cut >= 0 ? rawSrc.substring(0, cut) : rawSrc).toLowerCase(Locale.ROOT);
+                boolean isJpeg = !bmp.hasAlpha() && (src.endsWith(".jpg") || src.endsWith(".jpeg")
+                    || src.endsWith(".heic") || src.endsWith(".heif") || src.endsWith(".hif") || src.endsWith(".avif"));
                 Bitmap.CompressFormat fmt = isJpeg ? Bitmap.CompressFormat.JPEG : Bitmap.CompressFormat.PNG;
                 String mime = isJpeg ? "image/jpeg" : "image/png";
+                String targetExt = isJpeg ? ".jpg" : ".png";
                 String rawName = (fileName != null && !fileName.isEmpty())
-                    ? fileName : ("hachimia_" + System.currentTimeMillis() + (isJpeg ? ".jpg" : ".png"));
+                    ? fileName : ("hachimia_" + System.currentTimeMillis() + targetExt);
                 String safeName = share.sanitizeShareFileName(rawName);
-                String lowerSafe = safeName.toLowerCase(Locale.ROOT);
-                if (lowerSafe.endsWith(".heic") || lowerSafe.endsWith(".heif") || lowerSafe.endsWith(".avif")) {
-                    safeName = safeName.substring(0, safeName.lastIndexOf('.')) + ".jpg";
-                } else if (!lowerSafe.endsWith(".png") && !lowerSafe.endsWith(".jpg") && !lowerSafe.endsWith(".jpeg")) {
-                    safeName = safeName + (isJpeg ? ".jpg" : ".png");
-                }
+                int dot = safeName.lastIndexOf('.');
+                if (dot > 0) {
+                    String ext = safeName.substring(dot + 1).toLowerCase(Locale.ROOT);
+                    if (ext.isEmpty() || (ext.length() <= 8 && ext.matches(".*[a-z].*") && ext.matches("[a-z0-9]+"))) {
+                        safeName = safeName.substring(0, dot) + targetExt;
+                    } else safeName = safeName + targetExt;
+                } else safeName = safeName + targetExt;
                 java.io.File dir = new java.io.File(appCtx.getFilesDir(), "cache/share/img");
                 if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("Cannot create share img dir");
                 long cutoff = System.currentTimeMillis() - 24L * 3600L * 1000L;
@@ -335,8 +341,17 @@ public final class ChatLightboxDialog {
                 do { sub = new java.io.File(dir, Long.toString(System.currentTimeMillis(), 36) + "-" + Integer.toHexString(rng.nextInt())); } while (sub.exists());
                 if (!sub.mkdirs()) throw new IllegalStateException("Cannot create share img subdir");
                 java.io.File outFile = new java.io.File(sub, safeName);
+                Bitmap flat = null;
                 try (OutputStream out = new java.io.FileOutputStream(outFile)) {
-                    if (!bmp.compress(fmt, isJpeg ? 95 : 100, out)) throw new IllegalStateException("Bitmap compress failed");
+                    Bitmap outBmp = bmp;
+                    if (isJpeg && bmp.getConfig() != Bitmap.Config.ARGB_8888) {
+                        flat = Bitmap.createBitmap(bmp.getWidth(), bmp.getHeight(), Bitmap.Config.ARGB_8888);
+                        Canvas cv = new Canvas(flat); cv.drawColor(Color.WHITE); cv.drawBitmap(bmp, 0f, 0f, null);
+                        outBmp = flat;
+                    }
+                    if (!outBmp.compress(fmt, isJpeg ? 95 : 100, out)) throw new IllegalStateException("Bitmap compress failed");
+                } finally {
+                    if (flat != null && !flat.isRecycled()) flat.recycle();
                 }
                 final java.io.File staged = outFile;
                 new Handler(Looper.getMainLooper()).post(() -> {

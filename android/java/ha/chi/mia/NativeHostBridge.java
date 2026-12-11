@@ -718,8 +718,11 @@ public final class NativeHostBridge {
         if (files == null) return;
         long cutoff = System.currentTimeMillis() - (2L * 3600L * 1000L);
         for (File f : files) {
-            if (f != null && f.isFile() && f.getName().endsWith(".part") && f.lastModified() < cutoff) {
-                if (!f.delete()) { /* 忽略清理临时文件失败 */ }
+            if (f != null && f.isFile() && f.lastModified() < cutoff) {
+                String n = f.getName();
+                if (n.endsWith(".part") || n.endsWith(".part.jpg")) {
+                    if (!f.delete()) { /* 忽略清理临时文件失败 */ }
+                }
             }
         }
     }

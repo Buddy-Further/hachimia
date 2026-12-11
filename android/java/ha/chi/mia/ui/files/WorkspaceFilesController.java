@@ -4,10 +4,10 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
-import android.widget.Toast;
 
 import ha.chi.mia.ui.model.WorkspaceFiles;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -210,7 +210,7 @@ public final class WorkspaceFilesController {
             }
             String err = result.error();
             if (hadLoaded && tree.root() != null) {
-                Toast.makeText(context, NativeTheme.f("打开目录失败：{0}", err), Toast.LENGTH_SHORT).show();
+                UiToast.show(context, theme, NativeTheme.f("打开目录失败：{0}", err));
             } else directoryError = err;
             renderTree();
         });
@@ -319,8 +319,8 @@ public final class WorkspaceFilesController {
     private void runMutation(Callable<Void> action, String okMsg) {
         if (destroyed) return;
         request(action, res -> {
-            if (!res.error().isEmpty()) { Toast.makeText(context, res.error(), Toast.LENGTH_SHORT).show(); return; }
-            Toast.makeText(context, NativeTheme.t(okMsg), Toast.LENGTH_SHORT).show();
+            if (!res.error().isEmpty()) { UiToast.show(context, theme, res.error()); return; }
+            UiToast.show(context, theme, NativeTheme.t(okMsg));
             reloadVisible();
         });
     }

@@ -4,16 +4,15 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Outline;
-import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
@@ -252,10 +251,10 @@ final class ComposerAttachmentBar extends LinearLayout {
             thumb = new ImageView(ctx);
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
             thumb.setBackgroundColor(theme.tokens.bg4);
-            final float rPx = theme.dpF(theme.tokens.rules.cornerOrZeroDp(7f));
             thumb.setClipToOutline(true);
             thumb.setOutlineProvider(new ViewOutlineProvider() {
                 @Override public void getOutline(View view, Outline outline) {
+                    float rPx = theme.dpF(theme.tokens.rules.cornerOrZeroDp(7f));
                     outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), rPx);
                 }
             });
@@ -265,9 +264,8 @@ final class ComposerAttachmentBar extends LinearLayout {
             extBadge = new TextView(ctx);
             extBadge.setGravity(Gravity.CENTER);
             extBadge.setText(extractExt(a.name()));
-            extBadge.setMaxLines(1);
+            extBadge.setSingleLine(true);
             extBadge.setEllipsize(TextUtils.TruncateAt.END);
-            extBadge.setHorizontallyScrolling(false);
             extBadge.setIncludeFontPadding(false);
             extBadge.setPadding(theme.dp(3), theme.dp(7), theme.dp(3), theme.dp(5));
             extBadge.setCompoundDrawablePadding(theme.dp(2));
@@ -289,36 +287,31 @@ final class ComposerAttachmentBar extends LinearLayout {
         card.addView(nameView, nlp);
 
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(theme.dp(66), ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = theme.dp(5);
-        clp.rightMargin = theme.dp(5);
+        clp.topMargin = theme.dp(8);
+        clp.setMarginEnd(theme.dp(8));
         wrapper.addView(card, clp);
 
         TextView closeBtn = new TextView(ctx);
         closeBtn.setText("×");
         closeBtn.setGravity(Gravity.CENTER);
-        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10f);
         closeBtn.setIncludeFontPadding(false);
         closeBtn.setContentDescription(NativeTheme.t("移除附件"));
         closeBtn.setClickable(true);
         closeBtn.setFocusable(true);
         closeBtn.setStateListAnimator(null);
         GradientDrawable closeBg = new GradientDrawable();
-        closeBtn.setBackground(closeBg);
+        int closePad = theme.dp(5);
+        closeBtn.setBackground(new InsetDrawable(closeBg, closePad, closePad, closePad, closePad));
+        closeBtn.setPadding(closePad, closePad, closePad, closePad);
         closeBtn.setOnClickListener(v -> {
             items.remove(a);
             rebuild();
             if (listener != null) listener.onAttachmentsChanged();
         });
-        int xSz = theme.dp(18);
+        int xSz = theme.dp(28);
         FrameLayout.LayoutParams xlp = new FrameLayout.LayoutParams(xSz, xSz, Gravity.TOP | Gravity.END);
         wrapper.addView(closeBtn, xlp);
-        wrapper.post(() -> {
-            Rect r = new Rect();
-            closeBtn.getHitRect(r);
-            int extra = theme.dp(8);
-            r.inset(-extra, -extra);
-            wrapper.setTouchDelegate(new TouchDelegate(r, closeBtn));
-        });
 
         CardTag tag = new CardTag(cardBg, thumb, extBg, extBadge, nameView, closeBg, closeBtn);
         wrapper.setTag(tag);
@@ -368,12 +361,17 @@ final class ComposerAttachmentBar extends LinearLayout {
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(path, opts);
+            if (opts.outWidth <= 0 || opts.outHeight <= 0
+                || opts.outWidth > 16384 || opts.outHeight > 16384
+                || (long) opts.outWidth * (long) opts.outHeight > 64_000_000L) {
+                return null;
+            }
             int maxDim = Math.max(opts.outWidth, opts.outHeight), sample = 1;
             while (maxDim / (sample * 2) >= targetPx) sample *= 2;
             BitmapFactory.Options dec = new BitmapFactory.Options();
             dec.inSampleSize = sample;
             return BitmapFactory.decodeFile(path, dec);
-        } catch (Exception ignored) { /* 本地解码失败时保持占位 */ return null; }
+        } catch (Throwable ignored) { /* 本地解码失败或 OOM 时保持占位 */ return null; }
     }
 
     private static String extractExt(String name) {
@@ -401,29 +399,32 @@ final class ComposerAttachmentBar extends LinearLayout {
         tag.cardBg.setColor(theme.tokens.bg2);
         tag.cardBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(10f)));
         tag.cardBg.setStroke(strokeW, strokeCol);
-        if (tag.thumb != null) tag.thumb.setBackgroundColor(theme.tokens.bg4);
+        if (tag.thumb != null) {
+            tag.thumb.setBackgroundColor(theme.tokens.bg4);
+            tag.thumb.invalidateOutline();
+        }
 
         if (tag.extBg != null && tag.extBadge != null) {
             tag.extBg.setColor(theme.tokens.bg4);
             tag.extBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(7f)));
             tag.extBadge.setTextColor(theme.fgSub);
             tag.extBadge.setTypeface(theme.monoTypeface, android.graphics.Typeface.BOLD);
-            tag.extBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+            tag.extBadge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10f);
             Drawable ic = ThemeIcons.get(ctx, "ic_file", theme.fgSub);
             if (ic != null) { int sz = theme.dp(17); ic.setBounds(0, 0, sz, sz); }
             tag.extBadge.setCompoundDrawables(null, ic, null, null);
         }
 
-        tag.nameView.setTextColor(theme.tokens.fg3Decor);
+        tag.nameView.setTextColor(theme.fgMuted);
         tag.nameView.setTypeface(theme.uiTypeface);
         tag.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(9.5f));
 
-        tag.closeBg.setColor(theme.tokens.bg4);
+        tag.closeBg.setColor(theme.tokens.bg);
         tag.closeBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(999f)));
         tag.closeBg.setStroke(theme.borderPx(1f), strokeCol);
         tag.closeBtn.setTextColor(theme.fgSub);
         tag.closeBtn.setTypeface(theme.uiTypeface);
-        tag.closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+        tag.closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10f);
     }
 
     private LayoutParams cardMargin() {

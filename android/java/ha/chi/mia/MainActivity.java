@@ -1766,10 +1766,51 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return true; }
     }
 
+    /** P2-1：将 WebView FileChooser accept 中的扩展名（如 .png/.jpg）转为合法 MIME 列表，避免无效 type 导致系统选择器无响应或全灰。 */
+    static String[] normalizeAcceptMimeTypes(String[] acceptTypes, java.util.function.Function<String, String> extToMime) {
+        if (acceptTypes == null || acceptTypes.length == 0) return new String[0];
+        java.util.LinkedHashSet<String> mimes = new java.util.LinkedHashSet<>();
+        for (String entry : acceptTypes) {
+            if (entry == null) continue;
+            for (String raw : entry.split(",")) {
+                String tok = raw.trim().toLowerCase(java.util.Locale.ROOT);
+                if (tok.isEmpty()) continue;
+                int semi = tok.indexOf(';');
+                if (semi >= 0) tok = tok.substring(0, semi).trim();
+                if (tok.isEmpty()) continue;
+                if ("*/*".equals(tok) || "*".equals(tok)) return new String[0];
+                if (tok.startsWith(".")) {
+                    String ext = tok.substring(1);
+                    String mapped = ext.isEmpty() || extToMime == null ? null : extToMime.apply(ext);
+                    if (mapped != null && mapped.indexOf('/') > 0) mimes.add(mapped.trim().toLowerCase(java.util.Locale.ROOT));
+                    else return new String[0];
+                } else if (tok.matches("[a-z0-9.+-]+/(?:\\*|[a-z0-9.+-]+)")) {
+                    mimes.add(tok);
+                } else {
+                    String mapped = extToMime == null ? null : extToMime.apply(tok);
+                    if (mapped != null && mapped.indexOf('/') > 0) mimes.add(mapped.trim().toLowerCase(java.util.Locale.ROOT));
+                    else return new String[0];
+                }
+            }
+        }
+        return mimes.toArray(new String[0]);
+    }
+
     static Intent chooserIntent(WebChromeClient.FileChooserParams p) {
-        Intent i = p.createIntent();
-        if (p.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        return i;
+        boolean multi = p != null && p.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+        try {
+            Intent i = p != null ? p.createIntent() : null;
+            if (i == null) i = NativeHostBridge.pickFilesIntent(multi);
+            i.setType("*/*");
+            String[] mimes = p == null ? new String[0]
+                : normalizeAcceptMimeTypes(p.getAcceptTypes(), ext -> android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext));
+            if (mimes.length > 0) i.putExtra(Intent.EXTRA_MIME_TYPES, mimes);
+            else i.removeExtra(Intent.EXTRA_MIME_TYPES);
+            if (multi) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            return i;
+        } catch (RuntimeException e) {
+            return NativeHostBridge.pickFilesIntent(multi);
+        }
     }
 
     /** 本应用自己的 content URI、或指向应用私有目录的 file URI：系统选择器回来的结果里出现这两种一律不认

@@ -34,7 +34,9 @@ import ha.chi.mia.ui.shell.WorkspaceColumns;
 import ha.chi.mia.ui.shell.WorkspaceGeometry;
 import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.theme.UiPrefsStore;
-import ha.chi.mia.ui.web.BrowserToolContent;
+import ha.chi.mia.ui.web.BrowserPreviewController;
+import ha.chi.mia.ui.web.BrowserPreviewProxy;
+import ha.chi.mia.ui.web.BrowserWebViewHelper;
 import ha.chi.mia.ui.web.DocumentToolPanel;
 import ha.chi.mia.ui.web.TerminalPane;
 import ha.chi.mia.ui.widgets.PermCardActionsHelper;
@@ -843,17 +845,8 @@ public final class NativeGlueContractsTest {
         check(cancelled.outcome() == PathSaveAsStore.Outcome.CANCELLED,
             "#24 RESULT_CANCELED resolves CANCELLED");
 
-        // #25: BrowserToolContent rewrites <img src="cover photo.png"> and <img src="cover%20photo.png"> to same resource
-        java.net.URI pageUri = java.net.URI.create("http://localhost:18888/0123456789abcdef01234567/index.html");
-        String rewritten = BrowserToolContent.rewriteHtmlForTest(
-            "<img id=\"a\" src=\"cover photo.png\"><img id=\"b\" src=\"cover%20photo.png\">",
-            new ha.chi.mia.ui.model.BrowserVirtualPage(pageUri, pageUri)
-        );
-        String expectedSrc = new ha.chi.mia.ui.model.BrowserVirtualPage(pageUri, pageUri).resource("cover%20photo.png");
-        check(!expectedSrc.isEmpty()
-                && rewritten.contains("id=\"a\" src=\"" + expectedSrc + "\"")
-                && rewritten.contains("id=\"b\" src=\"" + expectedSrc + "\""),
-            "#25 BrowserToolContent maps relative filename with space and %20 to same virtual resource");
+        // Virtual origin preview sandbox, M-2 approval, proxy rewrite, WebRTC freeze stub & BrowserWebViewHelper security
+        testVirtualOriginPreviewSandboxContracts();
 
         // #26: DocumentToolPanel.LayoutState keeps pdfMode=true on conversion failure so Retry re-POSTs /api/office/pdf
         DocumentToolPanel.LayoutState docState = new DocumentToolPanel.LayoutState(false);
@@ -1201,6 +1194,160 @@ public final class NativeGlueContractsTest {
         check(shellSrc.contains("surfaces.onTrimMemory(level)")
                 && mainSrc.contains("p0Shell.onTrimMemory(level)"),
             "NativeWorkspaceShell and MainActivity wire trimMemory standby eviction");
+    }
+
+    private static void testVirtualOriginPreviewSandboxContracts() throws IOException {
+        java.net.URI grant = java.net.URI.create("http://localhost:18888/0123456789abcdef01234567/index.html");
+        try (BrowserPreviewProxy proxy1 = new BrowserPreviewProxy(grant);
+             BrowserPreviewProxy proxy2 = new BrowserPreviewProxy(grant)) {
+            check(proxy1.virtualHost().endsWith(BrowserPreviewProxy.PREVIEW_HOST_SUFFIX)
+                    && !proxy1.virtualHost().equals(proxy2.virtualHost()),
+                "P0-2 each preview instance allocates a unique random *.preview.hachimia.invalid origin");
+            check(("https://" + proxy1.virtualHost() + "/index.html").equals(proxy1.virtualPageUrl().toASCIIString()),
+                "P0-2 virtualPageUrl strips /<cap> from WebView-visible URL");
+            check(proxy1.matchesUrl(proxy1.virtualPageUrl().toASCIIString())
+                    && !proxy1.matchesUrl(proxy2.virtualPageUrl().toASCIIString())
+                    && !proxy1.matchesUrl("http://" + proxy1.virtualHost() + "/index.html"),
+                "P0-2 matchesUrl strictly isolates per-instance HTTPS virtual origin");
+            check(proxy1.isRawUpstreamUrl("http://localhost:18888/0123456789abcdef01234567/index.html")
+                    && proxy1.isRawUpstreamUrl("http://127.0.0.1:18888/a.js")
+                    && !proxy1.isRawUpstreamUrl("http://localhost:19999/a.js"),
+                "P0-2 identifies raw loopback preview port so online pages cannot bypass virtual origin");
+
+            String vBase = proxy1.virtualOrigin().toASCIIString();
+            check("http://127.0.0.1:18888/0123456789abcdef01234567/index.html"
+                    .equals(proxy1.rewriteToUpstream(vBase + "/index.html")),
+                "P0-2 rewrites main page to loopback with /<cap> prefix");
+            check("http://127.0.0.1:18888/0123456789abcdef01234567/assets/cover%20photo.png?v=2"
+                    .equals(proxy1.rewriteToUpstream(vBase + "/assets/cover%20photo.png?v=2#frag")),
+                "P0-2 rewrites asset path preserving %20 and query while stripping fragment");
+            check(proxy1.rewriteToUpstream("https://evil.example/index.html") == null
+                    && proxy1.rewriteToUpstream("https://user@" + proxy1.virtualHost() + "/index.html") == null
+                    && proxy1.rewriteToUpstream("https://" + proxy1.virtualHost() + ":8443/index.html") == null,
+                "P0-2 rejects foreign host, userinfo, and non-443 port in upstream rewrite");
+            check(BrowserPreviewProxy.isCspReportPath(vBase + "/__cc/csp/0123456789abcdef01234567",
+                    proxy1.virtualHost(), proxy1.cap())
+                    && !BrowserPreviewProxy.isCspReportPath(vBase + "/__cc/csp/wrong", proxy1.virtualHost(), proxy1.cap()),
+                "P0-2 recognizes exact /__cc/csp/<cap> report path for 204 short-circuit");
+
+            // Content-Type mime/charset split (null charset preserves GBK & binary)
+            String[] ctUtf8 = BrowserPreviewProxy.parseContentType("text/html; charset=utf-8");
+            check("text/html".equals(ctUtf8[0]) && "utf-8".equals(ctUtf8[1]),
+                "P0-2 parseContentType extracts mime and explicit charset");
+            String[] ctNoCharset = BrowserPreviewProxy.parseContentType("text/html");
+            check("text/html".equals(ctNoCharset[0]) && ctNoCharset[1] == null,
+                "P0-2 parseContentType returns null charset when absent (preserves GBK/binary)");
+            String[] ctQuoted = BrowserPreviewProxy.parseContentType("text/javascript; charset=\"UTF-8\"");
+            check("text/javascript".equals(ctQuoted[0]) && "UTF-8".equals(ctQuoted[1]),
+                "P0-2 parseContentType unquotes charset");
+            check("Partial Content".equals(BrowserPreviewProxy.nonEmptyReason(206, ""))
+                    && "No Content".equals(BrowserPreviewProxy.nonEmptyReason(204, null))
+                    && "Custom".equals(BrowserPreviewProxy.nonEmptyReason(200, " Custom ")),
+                "P0-2 nonEmptyReason guarantees non-empty HTTP reason phrase");
+
+            // Cookie/Set-Cookie stripping
+            Map<String, List<String>> rawHdrs = new LinkedHashMap<>();
+            rawHdrs.put(null, List.of("HTTP/1.1 200 OK"));
+            rawHdrs.put("Set-Cookie", List.of("sid=evil; Path=/"));
+            rawHdrs.put("Cookie", List.of("a=b"));
+            rawHdrs.put("Content-Range", List.of("bytes 0-9/100"));
+            rawHdrs.put("Cache-Control", List.of("no-store"));
+            Map<String, String> filtered = BrowserPreviewProxy.filterResponseHeaders(rawHdrs);
+            check(!filtered.containsKey("Set-Cookie") && !filtered.containsKey("Cookie")
+                    && "bytes 0-9/100".equals(filtered.get("Content-Range"))
+                    && "no-store".equals(filtered.get("Cache-Control")),
+                "P0-2 strips Cookie/Set-Cookie while keeping Range and Cache-Control headers");
+
+            // P0-3 offline WebRTC freeze stub ISO-8859-1 byte-lossless injection (UTF-8 + raw GBK)
+            byte[] gbkPrefix = "<!doctype html><html><head><meta charset=\"gbk\"></head><body>".getBytes(StandardCharsets.ISO_8859_1);
+            byte[] gbkBody = new byte[] { (byte) 0xC4, (byte) 0xE3, (byte) 0xBA, (byte) 0xC3 }; // GBK "你好"
+            byte[] gbkSuffix = "</body></html>".getBytes(StandardCharsets.ISO_8859_1);
+            ByteArrayOutputStream gbkStream = new ByteArrayOutputStream();
+            gbkStream.write(gbkPrefix); gbkStream.write(gbkBody); gbkStream.write(gbkSuffix);
+            byte[] patched = BrowserPreviewProxy.injectOfflineWebRtcStub(gbkStream.toByteArray());
+            String patchedLatin1 = new String(patched, StandardCharsets.ISO_8859_1);
+            int headIdx = patchedLatin1.indexOf("<head>");
+            int metaIdx = patchedLatin1.indexOf("<meta charset=\"gbk\">");
+            int stubIdx = patchedLatin1.indexOf("RTCPeerConnection");
+            check(stubIdx > headIdx && stubIdx < metaIdx
+                    && patchedLatin1.contains("webkitRTCPeerConnection")
+                    && patchedLatin1.contains("mozRTCPeerConnection")
+                    && patchedLatin1.contains("SecurityError")
+                    && patchedLatin1.contains("Object.defineProperty"),
+                "P0-3 injects non-writable WebRTC freeze stub at very start of <head>");
+            int bodyIdx = patchedLatin1.indexOf("<body>") + "<body>".length();
+            check(patched[bodyIdx] == (byte) 0xC4 && patched[bodyIdx + 1] == (byte) 0xE3
+                    && patched[bodyIdx + 2] == (byte) 0xBA && patched[bodyIdx + 3] == (byte) 0xC3,
+                "P0-3 ISO-8859-1 stub injection preserves raw GBK bytes losslessly");
+
+            // Blink CSP console blocked-host extraction
+            check("cdn.jsdelivr.net".equals(BrowserPreviewProxy.extractCspBlockedHost(
+                    "Refused to load the script 'https://cdn.jsdelivr.net/npm/x.js' because it violates the following Content Security Policy directive: \"default-src 'self'\"."))
+                    && "ws.evil.test".equals(BrowserPreviewProxy.extractCspBlockedHost(
+                    "Refused to connect to 'wss://ws.evil.test:8443/sock' because it violates Content Security Policy"))
+                    && "".equals(BrowserPreviewProxy.extractCspBlockedHost("normal console log 'https://ok.test'")),
+                "P0-2 extracts blocked external host from Blink CSP console warnings");
+
+            // M-2 page approval bound strictly to virtualPageUrl origin + resourcePath
+            check(BrowserPreviewController.isApprovedVirtualPage(true, proxy1.virtualPageUrl(), vBase + "/index.html")
+                    && BrowserPreviewController.isApprovedVirtualPage(true, proxy1.virtualPageUrl(), vBase + "/index.html?x=1#top")
+                    && !BrowserPreviewController.isApprovedVirtualPage(true, proxy1.virtualPageUrl(), vBase + "/sibling.html")
+                    && !BrowserPreviewController.isApprovedVirtualPage(false, proxy1.virtualPageUrl(), vBase + "/index.html")
+                    && !BrowserPreviewController.isApprovedVirtualPage(true, proxy1.virtualPageUrl(), proxy2.virtualPageUrl().toASCIIString())
+                    && !BrowserPreviewController.isApprovedVirtualPage(true, proxy1.virtualPageUrl(), grant.toASCIIString()),
+                "M-2 isApprovedVirtualPage grants net strictly to approved virtual origin + page path");
+
+            // BrowserWebViewHelper security interception & helpers
+            check(BrowserWebViewHelper.isPreviewOriginUrl(vBase + "/app.js", proxy1.virtualPageUrl())
+                    && BrowserWebViewHelper.isPreviewOriginUrl("blob:https://x/1", proxy1.virtualPageUrl())
+                    && !BrowserWebViewHelper.isPreviewOriginUrl("http://localhost/index.html", proxy1.virtualPageUrl())
+                    && !BrowserWebViewHelper.isPreviewOriginUrl("http://127.0.0.1/index.html", proxy1.virtualPageUrl())
+                    && !BrowserWebViewHelper.isPreviewOriginUrl(proxy2.virtualPageUrl().toASCIIString(), proxy1.virtualPageUrl()),
+                "BrowserWebViewHelper.isPreviewOriginUrl rejects localhost/127.0.0.1 and foreign virtual origins");
+            check(ha.chi.mia.ui.model.ToolBrowserPolicy.isBlockedInternalUrl("https://" + proxy1.virtualHost() + "/x", 9793)
+                    && ha.chi.mia.ui.model.ToolBrowserPolicy.isBlockedInternalUrl("http://127.0.0.2:9793/", 9793)
+                    && ha.chi.mia.ui.model.ToolBrowserPolicy.isBlockedInternalUrl("http://127.0.0.1:9793/api/sessions", 9793)
+                    && ha.chi.mia.ui.model.ToolBrowserPolicy.isBlockedInternalUrl("file:///sdcard/a.html", 9793)
+                    && !ha.chi.mia.ui.model.ToolBrowserPolicy.isBlockedInternalUrl("https://example.com/page", 9793),
+                "ToolBrowserPolicy blocks *.hachimia.invalid, 127.0.0.2, gateway port, and file://");
+            check("example.com:8443/admin/panel".equals(BrowserWebViewHelper.formatExternalWebTarget("https://example.com:8443/admin/panel?tok=1"))
+                    && "example.com".equals(BrowserWebViewHelper.formatExternalWebTarget("https://example.com/")),
+                "P2-3 formatExternalWebTarget displays host[:port] and truncated path");
+            Map<String, Object> pickOff = BrowserWebViewHelper.parsePickedEvalResult("\"{\\\"cc\\\":\\\"pickoff\\\"}\"");
+            check(pickOff != null && "pickoff".equals(MiniJson.str(pickOff, "cc", ""))
+                    && BrowserWebViewHelper.pickPollScript().contains("__ccPickOff"),
+                "P2-4 pickPollScript and parsePickedEvalResult surface Esc pickoff immediately");
+        }
+
+        // P2-1 FileChooser extension -> MIME normalization
+        Map<String, String> mimeMap = Map.of("png", "image/png", "jpg", "image/jpeg", "pdf", "application/pdf");
+        String[] normalized = MainActivity.normalizeAcceptMimeTypes(new String[] { ".png,.JPG", "image/*", ".pdf" }, mimeMap::get);
+        check(java.util.Arrays.equals(new String[] { "image/png", "image/jpeg", "image/*", "application/pdf" }, normalized),
+            "P2-1 normalizeAcceptMimeTypes maps extensions to valid MIME list");
+        check(MainActivity.normalizeAcceptMimeTypes(new String[] { ".png", "*/*" }, mimeMap::get).length == 0
+                && MainActivity.normalizeAcceptMimeTypes(new String[] { ".unknownext" }, mimeMap::get).length == 0,
+            "P2-1 wildcard or unknown extension falls back cleanly to unfiltered */*");
+
+        // Wiring contracts across ToolWebPane, BrowserToolPanel, BrowserWebViewHelper, BrowserPaneChrome, ToolPanel & Shell
+        String workerSrc = readRepoFile("android/java/ha/chi/mia/ui/web/ToolWebPane.java");
+        String panelSrc = readRepoFile("android/java/ha/chi/mia/ui/web/BrowserToolPanel.java");
+        String helperSrc = readRepoFile("android/java/ha/chi/mia/ui/web/BrowserWebViewHelper.java");
+        String chromeSrc = readRepoFile("android/java/ha/chi/mia/ui/web/BrowserPaneChrome.java");
+        String shellSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceShell.java");
+        check(workerSrc.contains("registerPreviewWorker(") && workerSrc.contains("unregisterPreviewWorker(")
+                && workerSrc.contains("hasActiveOfflinePreview()"),
+            "P0-2 ToolWebPane registers preview virtual host workers and blocks external workers when offline preview is active");
+        check(panelSrc.contains("setBlockNetworkLoads(!allowNet)") && panelSrc.contains("mainFrameError")
+                && panelSrc.contains("public void setHostActive(boolean active)")
+                && panelSrc.contains("UiToast.show("),
+            "BrowserToolPanel enforces setBlockNetworkLoads, mainFrameError guard, hostActive pause, and preview download toast");
+        check(helperSrc.contains("setDomStorageEnabled(!localPreview)") && helperSrc.contains("LOAD_NO_CACHE")
+                && helperSrc.contains("setBackgroundColor(Color.WHITE)")
+                && helperSrc.contains("onPermissionRequest(") && helperSrc.contains("onGeolocationPermissionsShowPrompt(")
+                && helperSrc.contains("onConsoleMessage("),
+            "BrowserWebViewHelper isolates local preview storage/cache, keeps white canvas, denies media/geo permissions, and hooks CSP console");
+        check(chromeSrc.contains("lastCommittedUrl") && shellSrc.contains("tp.setHostActive("),
+            "P2-2/P1-3 BrowserPaneChrome restores committed URL on blur and NativeWorkspaceShell propagates hostActive");
     }
 
     private static android.content.SharedPreferences fakeSharedPrefs(Map<String, Object> backing) {

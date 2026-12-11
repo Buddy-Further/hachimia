@@ -2,9 +2,15 @@ package ha.chi.mia;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorSpace;
 import android.graphics.ImageDecoder;
 import android.net.Uri;
 import android.os.Build;
+
+import ha.chi.mia.ui.model.ImageTranscodePolicy;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
@@ -16,93 +22,79 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
-import java.util.Locale;
-import java.util.Set;
 
 /**
- * API 28+ ImageDecoder 统一解码与上传前 HEIF/HEIC/AVIF → JPEG 转码辅助。
- * - 纯 JVM 可测部分：ISO BMFF ftyp 品牌嗅探、候选图片判定、扩展名改写、等比缩放计算；
- * - Android 运行时部分：一律使用 ALLOCATOR_SOFTWARE（兼容 Canvas/Bitmap.compress），自动应用 EXIF/irot 旋转。
+ * 统一位图解码与上传前 HEIF/HEIC（API 28+）、AVIF（API 31+）→ JPEG 转码辅助。
+ * - 纯 JVM 可测部分委托给 ui/model/ImageTranscodePolicy（ISO BMFF ftyp 品牌嗅探、候选图片判定、扩展名改写、等比缩放）；
+ * - Android 运行时部分将所有 API 28 ImageDecoder / ColorSpace / ByteBuffer 调用隔离在静态内部类 Api28，
+ *   避免 API 26–27 ART verification soft-fail；解码一律使用 ALLOCATOR_SOFTWARE 并自动应用 EXIF/irot 旋转。
  */
 public final class ImageTranscode {
+    public static final int MAX_DECODE_DIM = 32768;
+    public static final long MAX_DECODE_PIXELS = 120_000_000L;
     private static final long MAX_TRANSCODE_BYTES = 64L << 20;
     private static final int MAX_UPLOAD_DIM = 4096;
-    private static final int MAX_DECODE_DIM = 32768;
-    private static final long MAX_DECODE_PIXELS = 120_000_000L;
+    private static final int AVATAR_DECODE_DIM = 25000;
+    private static final long AVATAR_DECODE_PIXELS = 100_000_000L;
     private static final int JPEG_QUALITY = 90;
-
-    private static final Set<String> CANDIDATE_EXT = Set.of(
-        "", "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp"
-    );
-    private static final Set<String> VIDEO_MAJORS = Set.of(
-        "mp41", "mp42", "qt  ", "m4v ", "m4a ", "3gp4", "3gp5", "3gp6", "3g2a", "f4v "
-    );
-    private static final Set<String> AVIF_BRANDS = Set.of("avif", "avis");
-    private static final Set<String> HEIF_BRANDS = Set.of(
-        "heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1"
-    );
-    private static final Set<String> HEIF_COMPAT = Set.of(
-        "heic", "heix", "heim", "heis", "hevm", "hevs", "mif1"
-    );
+    private static final Object TRANSCODE_LOCK = new Object();
 
     public record PreparedUpload(File file, String displayName, String shaHex, long totalBytes) {}
+
+    /** 超出防像素炸弹维度/像素上限时抛出，调用方不得再回退 BitmapFactory 二次硬解。 */
+    public static final class OversizedImageException extends IllegalArgumentException {
+        public OversizedImageException(String message) {
+            super(message);
+        }
+    }
 
     private ImageTranscode() {}
 
     /** 纯 JVM 嗅探 ISO BMFF ftyp 头（major + compatible brands），返回 "heif" / "avif" 或 null。 */
     public static String sniffFtypFormat(byte[] head, int len) {
-        if (head == null || len < 12) return null;
-        int avail = Math.min(head.length, len);
-        if (avail < 12 || head[4] != 'f' || head[5] != 't' || head[6] != 'y' || head[7] != 'p') return null;
-        long boxSize = ((head[0] & 0xFFL) << 24) | ((head[1] & 0xFFL) << 16)
-            | ((head[2] & 0xFFL) << 8) | (head[3] & 0xFFL);
-        int end = (boxSize >= 12 && boxSize < avail) ? (int) boxSize : avail;
-        String major = brand4(head, 8);
-        if (VIDEO_MAJORS.contains(major)) return null;
-        if (AVIF_BRANDS.contains(major)) return "avif";
-        if (HEIF_BRANDS.contains(major)) return "heif";
-        boolean miaf = "miaf".equals(major);
-        String found = null;
-        for (int off = 16; off + 4 <= end; off += 4) {
-            String cb = brand4(head, off);
-            if ("avif".equals(cb) || (miaf && "avis".equals(cb))) return "avif";
-            if (HEIF_COMPAT.contains(cb) || (miaf && HEIF_BRANDS.contains(cb))) found = "heif";
-        }
-        return found;
+        return ImageTranscodePolicy.sniffFtypFormat(head, len);
     }
 
-    /** 仅对图片扩展名、无扩展名或 image/* MIME 的上传文件做头嗅探，避免误碰视频/文档。 */
+    /** 仅对图片扩展名、无扩展名、upload.bin 或 image/* MIME 的上传文件做头嗅探，避免误碰视频/文档。 */
     public static boolean isImageCandidate(String displayName, String mime) {
-        if (mime != null && mime.toLowerCase(Locale.ROOT).startsWith("image/")) return true;
-        String ext = extensionOf(displayName);
-        return CANDIDATE_EXT.contains(ext);
+        return ImageTranscodePolicy.isImageCandidate(displayName, mime);
     }
 
     /** 将上传文件名扩展名替换为 .jpg（保留原有主名）。 */
     public static String replaceExtensionWithJpg(String displayName) {
-        String s = displayName == null ? "" : displayName.trim();
-        if (s.isEmpty()) return "image.jpg";
-        int dot = s.lastIndexOf('.');
-        int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
-        if (dot > slash + 1) return s.substring(0, dot) + ".jpg";
-        if (dot == slash + 1) return "image.jpg";
-        return s + ".jpg";
+        return ImageTranscodePolicy.replaceExtensionWithJpg(displayName);
     }
 
     /** 等比缩放到不超过 maxW × maxH（不放大原图）。 */
     public static int[] fitWithin(int srcW, int srcH, int maxW, int maxH) {
-        if (srcW <= 0 || srcH <= 0) return new int[] { 1, 1 };
-        int limW = maxW > 0 ? maxW : srcW;
-        int limH = maxH > 0 ? maxH : srcH;
-        if (srcW <= limW && srcH <= limH) return new int[] { srcW, srcH };
-        float scale = Math.min((float) limW / srcW, (float) limH / srcH);
-        return new int[] {
-            Math.max(1, Math.round(srcW * scale)),
-            Math.max(1, Math.round(srcH * scale))
-        };
+        return ImageTranscodePolicy.fitWithin(srcW, srcH, maxW, maxH);
     }
 
-    /** 上传前若内容实为 HEIF/HEIC/AVIF 且系统支持 ImageDecoder（API 28+），转码为标准 JPEG。失败返回 null 回退原文件。 */
+    /** 检查宽高是否超出防像素炸弹上限。 */
+    public static boolean isDimensionsOversized(int w, int h) {
+        return w <= 0 || h <= 0 || w > MAX_DECODE_DIM || h > MAX_DECODE_DIM
+            || (long) w * (long) h > MAX_DECODE_PIXELS;
+    }
+
+    /** 通过 BitmapFactory inJustDecodeBounds 预检字节数组是否超过维度/像素上限。 */
+    public static boolean isOversizedImage(byte[] data) {
+        if (data == null || data.length == 0) return false;
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, o);
+        return o.outWidth > 0 && o.outHeight > 0 && isDimensionsOversized(o.outWidth, o.outHeight);
+    }
+
+    /** 通过 BitmapFactory inJustDecodeBounds 预检本地文件是否超过维度/像素上限。 */
+    public static boolean isOversizedFile(File file) {
+        if (file == null || !file.isFile()) return false;
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getPath(), o);
+        return o.outWidth > 0 && o.outHeight > 0 && isDimensionsOversized(o.outWidth, o.outHeight);
+    }
+
+    /** 上传前若内容实为 HEIF/HEIC（API 28+）或 AVIF（API 31+）且系统支持 ImageDecoder，转码为标准 sRGB JPEG。失败返回 null 回退原文件。 */
     public static PreparedUpload maybeTranscodeToJpeg(Context ctx, Uri uri, File part, String displayName, long totalBytes) {
         if (Build.VERSION.SDK_INT < 28 || part == null || !part.isFile()) return null;
         if (totalBytes <= 0 || totalBytes > MAX_TRANSCODE_BYTES) return null;
@@ -112,130 +104,108 @@ public final class ImageTranscode {
             catch (Exception ignored) { /* ContentProvider 查询 MIME 失败时按文件名兜底 */ }
         }
         if (!isImageCandidate(displayName, mime)) return null;
-        byte[] head = readHead(part, 64);
+        byte[] head = readHead(part, 256);
         if (sniffFtypFormat(head, head.length) == null) return null;
 
-        File jpgPart = new File(part.getParentFile(), part.getName() + ".jpg");
-        Bitmap bmp = null;
-        try {
-            ImageDecoder.Source source = ImageDecoder.createSource(part);
-            bmp = ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
-                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                if (w <= 0 || h <= 0 || w > MAX_DECODE_DIM || h > MAX_DECODE_DIM || (long) w * h > MAX_DECODE_PIXELS) {
-                    throw new IllegalArgumentException("image dimensions out of bounds");
+        File jpgPart = new File(part.getParentFile(), part.getName() + ".jpg.part");
+        synchronized (TRANSCODE_LOCK) {
+            Bitmap bmp = null;
+            Bitmap toCompress = null;
+            try {
+                bmp = Api28.decodeFile(part, MAX_UPLOAD_DIM, MAX_UPLOAD_DIM, true);
+                if (bmp == null) return null;
+                if (bmp.hasAlpha() || bmp.getConfig() != Bitmap.Config.ARGB_8888) {
+                    toCompress = Bitmap.createBitmap(bmp.getWidth(), bmp.getHeight(), Bitmap.Config.ARGB_8888);
+                    Canvas cv = new Canvas(toCompress);
+                    cv.drawColor(Color.WHITE);
+                    cv.drawBitmap(bmp, 0f, 0f, null);
+                    bmp.recycle();
+                    bmp = null;
+                } else {
+                    toCompress = bmp;
+                    bmp = null;
                 }
-                int[] sz = fitWithin(w, h, MAX_UPLOAD_DIM, MAX_UPLOAD_DIM);
-                if (sz[0] < w || sz[1] < h) decoder.setTargetSize(sz[0], sz[1]);
-            });
-            if (bmp == null) return null;
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            boolean ok;
-            try (OutputStream raw = new FileOutputStream(jpgPart);
-                 DigestOutputStream dos = new DigestOutputStream(new BufferedOutputStream(raw, 32768), md)) {
-                ok = bmp.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, dos);
-                dos.flush();
-            }
-            if (!ok || jpgPart.length() < 4) {
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                boolean ok;
+                try (OutputStream raw = new FileOutputStream(jpgPart);
+                     DigestOutputStream dos = new DigestOutputStream(new BufferedOutputStream(raw, 32768), md)) {
+                    ok = toCompress.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, dos);
+                    dos.flush();
+                }
+                if (!ok || jpgPart.length() < 4) {
+                    deleteQuiet(jpgPart);
+                    return null;
+                }
+                byte[] magic = readHead(jpgPart, 3);
+                if (magic.length < 3 || (magic[0] & 0xFF) != 0xFF || (magic[1] & 0xFF) != 0xD8 || (magic[2] & 0xFF) != 0xFF) {
+                    deleteQuiet(jpgPart);
+                    return null;
+                }
+                PreparedUpload res = new PreparedUpload(
+                    jpgPart,
+                    replaceExtensionWithJpg(displayName),
+                    hexBytes(md.digest()),
+                    jpgPart.length()
+                );
+                deleteQuiet(part);
+                return res;
+            } catch (Throwable ignored) {
+                /* HEIF/AVIF 转码失败或内存不足时安全回退原文件上传，不阻断用户操作 */
                 deleteQuiet(jpgPart);
                 return null;
+            } finally {
+                if (toCompress != null && !toCompress.isRecycled()) toCompress.recycle();
+                if (bmp != null && !bmp.isRecycled()) bmp.recycle();
             }
-            byte[] magic = readHead(jpgPart, 3);
-            if (magic.length < 3 || (magic[0] & 0xFF) != 0xFF || (magic[1] & 0xFF) != 0xD8 || (magic[2] & 0xFF) != 0xFF) {
-                deleteQuiet(jpgPart);
-                return null;
-            }
-            deleteQuiet(part);
-            return new PreparedUpload(jpgPart, replaceExtensionWithJpg(displayName), hexBytes(md.digest()), jpgPart.length());
-        } catch (Throwable ignored) {
-            /* HEIF/AVIF 转码失败或内存不足时安全回退原文件上传，不阻断用户操作 */
-            deleteQuiet(jpgPart);
-            return null;
-        } finally {
-            if (bmp != null && !bmp.isRecycled()) bmp.recycle();
         }
     }
 
-    /** API 28+ 内存字节解码（支持 HEIC/HEIF/AVIF 且自动应用 EXIF/irot 旋转），非 OOM 失败返回 null 交由调用方回退。 */
+    /** API 28+ 内存字节解码（支持 HEIC/HEIF API 28+、AVIF API 31+ 并自动应用 EXIF/irot 旋转），超维度/OOM 直接抛出防止回退硬解。 */
     public static Bitmap decodeBytes(byte[] data, int reqW, int reqH, boolean lowRam) {
         if (Build.VERSION.SDK_INT < 28 || data == null || data.length == 0) return null;
+        int limW = reqW > 0 ? reqW : MAX_UPLOAD_DIM;
+        int limH = reqH > 0 ? reqH : MAX_UPLOAD_DIM;
         try {
-            ImageDecoder.Source source = ImageDecoder.createSource(ByteBuffer.wrap(data));
-            return ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
-                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                if (lowRam) decoder.setMemorySizePolicy(ImageDecoder.MEMORY_POLICY_LOW_RAM);
-                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                if (w > 0 && h > 0) {
-                    int[] sz = fitWithin(w, h, reqW, reqH);
-                    if (sz[0] < w || sz[1] < h) decoder.setTargetSize(sz[0], sz[1]);
-                }
-            });
-        } catch (OutOfMemoryError oom) {
-            throw oom;
-        } catch (Throwable ignored) {
+            return Api28.decodeBytes(data, limW, limH, lowRam);
+        } catch (OversizedImageException | OutOfMemoryError fatal) {
+            throw fatal;
+        } catch (Throwable t) {
+            if (t.getCause() instanceof OversizedImageException oversized) throw oversized;
             /* 交由 BitmapFactory 路径兜底 */
             return null;
         }
     }
 
-    /** API 28+ 本地文件缩略图解码（用于输入框附件条等本地文件预览）。 */
+    /** API 28+ 本地文件解码（支持 HEIC/HEIF API 28+、AVIF API 31+ 及 EXIF/irot 旋转），超维度/OOM 直接抛出防止回退硬解。 */
     public static Bitmap decodeFile(File file, int targetPx) {
-        if (Build.VERSION.SDK_INT < 28 || file == null || !file.isFile() || targetPx <= 0) return null;
+        if (Build.VERSION.SDK_INT < 28 || file == null || !file.isFile()) return null;
+        int lim = targetPx > 0 ? targetPx : MAX_UPLOAD_DIM;
         try {
-            ImageDecoder.Source source = ImageDecoder.createSource(file);
-            return ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
-                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                if (w > 0 && h > 0) {
-                    int[] sz = fitWithin(w, h, targetPx, targetPx);
-                    if (sz[0] < w || sz[1] < h) decoder.setTargetSize(sz[0], sz[1]);
-                }
-            });
-        } catch (Throwable ignored) {
+            return Api28.decodeFile(file, lim, lim, true);
+        } catch (OversizedImageException | OutOfMemoryError fatal) {
+            throw fatal;
+        } catch (Throwable t) {
+            if (t.getCause() instanceof OversizedImageException oversized) throw oversized;
             /* 交由 BitmapFactory 兜底 */
             return null;
         }
     }
 
-    /** API 28+ Content Uri 头像解码（支持 HEIC/HEIF 头像并自动旋转 + 防维度炸弹）。 */
+    /** API 28+ Content Uri 头像解码（支持 HEIC/HEIF API 28+、AVIF API 31+ 自动旋转 + 防维度炸弹），超维度/OOM 直接抛出。 */
     public static Bitmap decodeUri(Context ctx, Uri uri, int maxDim) {
         if (Build.VERSION.SDK_INT < 28 || ctx == null || uri == null || maxDim <= 0) return null;
         try {
-            ImageDecoder.Source source = ImageDecoder.createSource(ctx.getContentResolver(), uri);
-            return ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
-                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                if (w <= 0 || h <= 0 || w > 25000 || h > 25000 || (long) w * h > 100_000_000L) {
-                    throw new IllegalArgumentException("avatar dimensions out of bounds");
-                }
-                int[] sz = fitWithin(w, h, maxDim, maxDim);
-                if (sz[0] < w || sz[1] < h) decoder.setTargetSize(sz[0], sz[1]);
-            });
-        } catch (Throwable ignored) {
+            return Api28.decodeUri(ctx, uri, maxDim, AVATAR_DECODE_DIM, AVATAR_DECODE_PIXELS);
+        } catch (OversizedImageException | OutOfMemoryError fatal) {
+            throw fatal;
+        } catch (Throwable t) {
+            if (t.getCause() instanceof OversizedImageException oversized) throw oversized;
             /* 交由 BitmapFactory + ExifInterface 兜底 */
             return null;
         }
     }
 
-    private static String brand4(byte[] b, int off) {
-        char[] c = new char[4];
-        for (int i = 0; i < 4; i++) {
-            int v = b[off + i] & 0xFF;
-            c[i] = (v >= 'A' && v <= 'Z') ? (char) (v + 32) : (char) v;
-        }
-        return new String(c);
-    }
-
-    private static String extensionOf(String name) {
-        if (name == null) return "";
-        String s = name.trim();
-        int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
-        int dot = s.lastIndexOf('.');
-        if (dot <= slash || dot + 1 >= s.length()) return "";
-        return s.substring(dot + 1).toLowerCase(Locale.ROOT);
-    }
-
-    private static byte[] readHead(File f, int max) {
+    static byte[] readHead(File f, int max) {
         byte[] buf = new byte[max];
         try (InputStream in = new FileInputStream(f)) {
             int off = 0;
@@ -267,5 +237,42 @@ public final class ImageTranscode {
             out[i * 2 + 1] = hex[v & 0x0F];
         }
         return new String(out);
+    }
+
+    /** 隔离 API 28+ ImageDecoder / ColorSpace / ByteBuffer 调用，防止 API 26–27 上 ART verification soft-fail。 */
+    private static final class Api28 {
+        private Api28() {}
+
+        static Bitmap decodeFile(File file, int maxW, int maxH, boolean forceSrgb) throws IOException {
+            ImageDecoder.Source source = ImageDecoder.createSource(file);
+            return decodeSource(source, maxW, maxH, false, forceSrgb, MAX_DECODE_DIM, MAX_DECODE_PIXELS);
+        }
+
+        static Bitmap decodeBytes(byte[] data, int maxW, int maxH, boolean lowRam) throws IOException {
+            ImageDecoder.Source source = ImageDecoder.createSource(ByteBuffer.wrap(data));
+            return decodeSource(source, maxW, maxH, lowRam, false, MAX_DECODE_DIM, MAX_DECODE_PIXELS);
+        }
+
+        static Bitmap decodeUri(Context ctx, Uri uri, int maxDim, int boundDim, long boundPixels) throws IOException {
+            ImageDecoder.Source source = ImageDecoder.createSource(ctx.getContentResolver(), uri);
+            return decodeSource(source, maxDim, maxDim, false, false, boundDim, boundPixels);
+        }
+
+        private static Bitmap decodeSource(
+            ImageDecoder.Source source, int reqW, int reqH, boolean lowRam,
+            boolean forceSrgb, int boundDim, long boundPixels
+        ) throws IOException {
+            return ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                if (lowRam) decoder.setMemorySizePolicy(ImageDecoder.MEMORY_POLICY_LOW_RAM);
+                if (forceSrgb) decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB));
+                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                if (w <= 0 || h <= 0 || w > boundDim || h > boundDim || (long) w * (long) h > boundPixels) {
+                    throw new OversizedImageException("image dimensions out of bounds");
+                }
+                int[] sz = fitWithin(w, h, reqW, reqH);
+                if (sz[0] < w || sz[1] < h) decoder.setTargetSize(sz[0], sz[1]);
+            });
+        }
     }
 }

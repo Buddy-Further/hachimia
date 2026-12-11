@@ -12,11 +12,12 @@ import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.util.Base64;
-import android.widget.Toast;
 
 import ha.chi.mia.NativeHostBridge;
+import ha.chi.mia.ui.model.PathTarget;
 import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -61,14 +62,14 @@ public final class NativeSaveAsHelper {
     public static void startSaveAs(Activity act, String pathOrDataUrl, String name, String mime, BiConsumer<Boolean, String> onResult) {
         if (act == null || act.isFinishing() || act.isDestroyed()) return;
         String src = normalizeSourcePath(pathOrDataUrl);
-        if (src.isEmpty()) { notifyResult(act, onResult, false, "missing", NativeTheme.f("保存失败：{0}", "missing"), Toast.LENGTH_LONG); return; }
+        if (src.isEmpty()) { notifyResult(act, onResult, false, "missing", NativeTheme.f("保存失败：{0}", "missing"), true); return; }
         String safeMime = resolveMime(src, mime);
         launchPicker(act, new PendingSave(src, null, resolveFileName(src, name, safeMime), safeMime, onResult), true);
     }
 
     public static void startSaveBytes(Activity act, byte[] data, String name, String mime, BiConsumer<Boolean, String> onResult) {
         if (act == null || act.isFinishing() || act.isDestroyed()) return;
-        if (data == null) { notifyResult(act, onResult, false, "missing", NativeTheme.f("保存失败：{0}", "missing"), Toast.LENGTH_LONG); return; }
+        if (data == null) { notifyResult(act, onResult, false, "missing", NativeTheme.f("保存失败：{0}", "missing"), true); return; }
         String safeMime = (mime != null && !mime.trim().isEmpty()) ? mime.trim() : "application/octet-stream";
         launchPicker(act, new PendingSave("", data.clone(), resolveFileName("data:", name, safeMime), safeMime, onResult), false);
     }
@@ -82,7 +83,7 @@ public final class NativeSaveAsHelper {
         if (act == null || res != Activity.RESULT_OK || data == null || data.getData() == null || task == null) {
             if (act != null && res == Activity.RESULT_OK && data != null && data.getData() != null && task == null) {
                 deleteIfEmpty(act.getContentResolver(), data.getData());
-                Toast.makeText(act, NativeTheme.t("导出状态已丢失，请重新保存"), Toast.LENGTH_LONG).show();
+                UiToast.showLong(act, NativeTheme.t("导出状态已丢失，请重新保存"));
             } else if (task != null && task.onResult() != null) {
                 task.onResult().accept(false, "cancel");
             }
@@ -90,8 +91,9 @@ public final class NativeSaveAsHelper {
         }
         final Uri dstUri = data.getData();
         final Context appCtx = act.getApplicationContext();
+        final WeakReference<Activity> uiActRef = new WeakReference<>(act);
         final PendingSave finalTask = task;
-        Thread worker = new Thread(() -> runSave(appCtx, dstUri, finalTask), "native-save-as");
+        Thread worker = new Thread(() -> runSave(appCtx, uiActRef, dstUri, finalTask), "native-save-as");
         worker.setDaemon(true);
         worker.start();
         return true;
@@ -105,8 +107,20 @@ public final class NativeSaveAsHelper {
         if (name != null && !name.trim().isEmpty()) return name.trim();
         String raw = src == null ? "" : src.trim();
         if (raw.isEmpty() || raw.startsWith("data:")) {
-            return switch (mime == null ? "" : mime.toLowerCase(Locale.ROOT)) {
+            String m = mime == null ? "" : mime.trim().toLowerCase(Locale.ROOT);
+            int semi = m.indexOf(';');
+            if (semi >= 0) m = m.substring(0, semi).trim();
+            return switch (m) {
                 case "image/png" -> "export.png";
+                case "image/jpeg", "image/jpg" -> "export.jpg";
+                case "image/webp" -> "export.webp";
+                case "image/gif" -> "export.gif";
+                case "image/bmp" -> "export.bmp";
+                case "image/x-icon", "image/vnd.microsoft.icon" -> "export.ico";
+                case "image/svg+xml" -> "export.svg";
+                case "image/heic" -> "export.heic";
+                case "image/heif" -> "export.heif";
+                case "image/avif" -> "export.avif";
                 case "text/csv" -> "export.csv";
                 case "application/zip" -> "export.zip";
                 case "application/json" -> "export.json";
@@ -162,7 +176,7 @@ public final class NativeSaveAsHelper {
     private static void launchPicker(Activity act, PendingSave task, boolean persist) {
         Activity owner = pendingOwner == null ? null : pendingOwner.get();
         if (pending != null && owner != null && !owner.isDestroyed()) {
-            notifyResult(act, task.onResult(), false, "busy", NativeTheme.t("正在保存，请稍后再试。"), Toast.LENGTH_SHORT);
+            notifyResult(act, task.onResult(), false, "busy", NativeTheme.t("正在保存，请稍后再试。"), false);
             return;
         }
         pending = task;
@@ -175,31 +189,38 @@ public final class NativeSaveAsHelper {
         } catch (RuntimeException e) {
             pending = null; pendingOwner = null; writePersisted(act, null, null, null);
             String code = (e.getMessage() == null || e.getMessage().isEmpty()) ? "nopicker" : e.getMessage();
-            notifyResult(act, task.onResult(), false, code, NativeTheme.f("保存失败：{0}", code), Toast.LENGTH_LONG);
+            notifyResult(act, task.onResult(), false, code, NativeTheme.f("保存失败：{0}", code), true);
         }
     }
 
-    private static void runSave(Context appCtx, Uri dstUri, PendingSave task) {
+    private static void runSave(Context appCtx, WeakReference<Activity> uiActRef, Uri dstUri, PendingSave task) {
         ContentResolver cr = appCtx.getContentResolver();
         boolean startedEmpty = querySize(cr, dstUri) == 0L;
         try {
             if (task.rawBytes() != null) writeBytes(cr, dstUri, task.rawBytes());
             else if (task.sourcePath().startsWith("data:")) writeBytes(cr, dstUri, decodeDataUrl(task.sourcePath()));
             else streamGatewayFile(appCtx, cr, dstUri, task.sourcePath());
-            ui().post(() -> notifyResult(appCtx, task.onResult(), true, task.displayName(),
-                NativeTheme.f("已保存「{0}」", task.displayName()), Toast.LENGTH_LONG));
+            ui().post(() -> notifyResult(resolveToastContext(uiActRef, appCtx), task.onResult(), true, task.displayName(),
+                NativeTheme.f("已保存「{0}」", task.displayName()), true));
         } catch (Exception e) {
             cleanupFailedDestination(cr, dstUri, startedEmpty);
             String msg = (e.getMessage() == null || e.getMessage().isEmpty()) ? "error" : e.getMessage();
-            ui().post(() -> notifyResult(appCtx, task.onResult(), false, msg,
-                NativeTheme.f("保存失败：{0}", msg), Toast.LENGTH_LONG));
+            ui().post(() -> notifyResult(resolveToastContext(uiActRef, appCtx), task.onResult(), false, msg,
+                NativeTheme.f("保存失败：{0}", msg), true));
         }
     }
 
+    private static Context resolveToastContext(WeakReference<Activity> uiActRef, Context appCtx) {
+        Activity a = uiActRef == null ? null : uiActRef.get();
+        return (a != null && !a.isFinishing() && !a.isDestroyed()) ? a : appCtx;
+    }
+
     private static void notifyResult(
-        Context ctx, BiConsumer<Boolean, String> onResult, boolean ok, String detail, String toastMsg, int dur
+        Context ctx, BiConsumer<Boolean, String> onResult, boolean ok, String detail, String toastMsg, boolean longDur
     ) {
-        if (onResult != null) onResult.accept(ok, detail); else Toast.makeText(ctx, toastMsg, dur).show();
+        if (onResult != null) onResult.accept(ok, detail);
+        else if (longDur) UiToast.showLong(ctx, toastMsg);
+        else UiToast.show(ctx, toastMsg);
     }
 
     private static void writeBytes(ContentResolver cr, Uri dstUri, byte[] bytes) throws IOException {
@@ -263,6 +284,7 @@ public final class NativeSaveAsHelper {
                 if (!parsed.isEmpty()) return parsed;
             }
         }
+        if (src.startsWith("/")) return PathTarget.guessMime(src);
         return "application/octet-stream";
     }
 

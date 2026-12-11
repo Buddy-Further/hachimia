@@ -21,7 +21,7 @@ hachimia 的 P4 纯原生工作台（`NativeWorkspaceShell`）完全基于 Andro
 
 - **左栏**：原生 `SessionDrawerView`（会话列表、搜索、书签、回收站、快捷固定项与账户菜单）。
 - **中栏**：原生 `NativeChatView` + `ComposerView`，或在原生顶栏下方 `centerPageSlot` 中承接 9 个停靠整页（`sessions`、`projects`、`sched`、`bookmarks`、`usage`、`caps`、`ext`、`help`、`changelog`），切换整页时左栏与右栏保持原位可用。
-- **右栏**：原生 `WorkspaceFilesController` 文件树，或临时接管右槽位的原生工具面板（`TerminalPane`、`PdfToolboxPanel`、`DocumentToolPanel`、`BrowserToolPanel`、`SurfaceViewerToolPanel`、`ToolAdminPanel`）；关闭工具后自动回到文件树，不丢失目录路径与栏宽偏好。
+- **右栏**：原生 `WorkspaceFilesController` 文件树，或临时接管右槽位的原生工具面板（`TerminalPane`、`WorkspaceViewerPanel`、`WorkspaceGitPanel`、`WorkspaceArchivePanel`、`PdfToolboxPanel`、`DocumentToolPanel`、`BrowserToolPanel`）；关闭工具后自动回到文件树，不丢失目录路径与栏宽偏好。
 
 ## 可拖拽分栏条与宽度记忆
 
@@ -64,7 +64,7 @@ hachimia 通过 [`Fold.java`](../android/java/ha/chi/mia/Fold.java) 零外部依
 | **左右对折**（一条竖向折痕，展开） | 左扇放停靠抽屉，右扇放完整对话；打开文件树、终端或右栏工具时左抽屉自动让位，由对话与右栏各自独占一扇屏面，绝不横跨折痕。 |
 | **上下翻折**（悬停 / 半开） | `WorkspaceGeometry.tallestSegment()` 将主工作区放入折痕上方或下方较高的无遮挡区间，同时 `NativeWorkspaceShell` 在软键盘抬升时扣除 `spaceBelowChat()`，避免内容被顶过折痕。 |
 
-- **开关**：设备一旦上报过折痕（`cc_lay_fold_seen`），**设置 → 外观**即显示折叠屏布局开关（`cc_lay_fold`），可随时关闭退回普通宽度断点。
+- **开关**：设备一旦上报过折痕（`cc_lay_fold_seen`），**设置 → 通用**即显示折叠屏布局开关（`cc_lay_fold`），可随时关闭退回普通宽度断点。
 - **无真机时用模拟器测试**：可在 Android 模拟器上注入折痕特征：
 
 ```sh

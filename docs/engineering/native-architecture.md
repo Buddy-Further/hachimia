@@ -73,7 +73,7 @@ flowchart TD
 | 层级 | 核心目录 | 关键职责与运行形态 |
 |---|---|---|
 | **第 1 层：纯原生主壳与全部业务 UI** | `android/java/ha/chi/mia/`（根包 35 文件）+ `ui/`（15 子包 / 354 文件 / 92,771 行） | 负责启动自举、前台服务保活、折叠屏/多窗三栏排版、144Hz 聊天流、原生输入区、会话抽屉、右栏文件树/Git/压缩包/`#viewer` 编辑器、中栏 9 整页与全窗 9 分类设置覆盖层。日常使用全程 **0 个常驻 WebView**。 |
-| **第 2 层：D 类按需孤立工具容器** | `android/java/ha/chi/mia/ui/web/`（12 文件 / 3,245 行）+ `android/assets/native-{terminal,documents,browser,admin,reference}/` | 仅承载按需打开的 D 类孤立工具槽：终端（xterm）、PDF/Office 渲染、只读快照浏览器与 HTML 预览、PDF 工具箱、数学公式弹窗。采用随机 `.tools.hachimia.invalid` 虚拟源、0 网关 Cookie、严格 CSP、关窗即毁。 |
+| **第 2 层：D 类按需孤立工具容器** | `android/java/ha/chi/mia/ui/web/`（12 文件 / 3,245 行）+ `android/assets/native-{terminal,documents,admin,reference}/` | 仅承载按需打开的 D 类孤立工具槽：终端（xterm）、PDF/Office 渲染、停靠浏览器与虚拟 Origin HTML 预览、PDF 工具箱、数学公式弹窗。采用随机 `.tools.hachimia.invalid` / `.preview.hachimia.invalid` 虚拟源、0 网关 Cookie、严格 CSP、关窗即毁。 |
 | **第 3 层：本地双回环 Node 网关** | `gateway/server.mjs` + `gateway/boot.mjs` + `gateway/gw/` | `server` 监听 `127.0.0.1:9793`，`uiServer` 监听 `127.0.0.2:9793`（2 秒自动重抢回；若 `Env.checkHost` 探测设备丢弃 `127.0.0.2` SYN，则经 `CCAPP_UI_HOST=127.0.0.1` 降级）。`native.mjs` 旁路提供 `/api/native/session/:id`、`/api/native/events`、`/api/native/reload`，调用无权限 50ms `vm.runInNewContext` 沙箱运行经典脚本 `ui-blocks.js`。 |
 | **第 4 层：`agy` ACP 运行时** | `gateway/gw/acp.mjs` + `acp-proc`/`acp-store`/`acp-client`/`acp-events`/`acp-pool`/`acp-subagents`/`acp-idle.mjs` | 通过 JSON-RPC 2.0 over stdio 编排 Antigravity CLI (`agy acp`) 会话：常驻进程池复用、`/proc` 进程树活性观测、子代理转录本绑定与完工对账、敏感操作 `guard/cc-guard.mjs` 拦截、JSONL 会话落盘与完整性封签。 |
 
@@ -87,7 +87,7 @@ flowchart TD
 | `android/java/ha/chi/mia/ui/` | 15 子包 / **354 Java 文件**（**92,771 行**） | 全部原生 UI 源码与 15 份受检 `README.md`（每份 ≤ 30 行） |
 | `android/native/` | 8 文件（7 C 源码 + `execpath.cjs`） | 编译进 `lib/arm64-v8a/libcc*.so`：`seccomp-enosys`、`seccomp-enosys-run`、`ptyhost`、`exec-shim`（glibc/bionic 双变体）、`loader-run`、`nodump` |
 | `android/res/drawable/` | **98** 枚 `ic_*.xml` 矢量图标 | 与 `NativeHostBridge.drawableId()` 及 `ui/` 引用做三向强一致静态校验 |
-| `android/assets/` | `i18n/`（9 份 × **3,423 键**）、`native-fonts/`（**13** 枚）、`native-terminal/`、`native-documents/`、`native-browser/`、`native-admin/`、`native-reference/`、`app/` | `i18n/java-*.json` 覆盖 9 语（`ar`/`en`/`es`/`fr`/`id`/`ja`/`ko`/`ru`/`zh-Hant`）+ 源码默认简体中文 = 10 语言；`native-fonts/` 由 `extract-native-fonts.mjs` 构建期无损解码生成；原 `native-surface/` 已彻底清退 |
+| `android/assets/` | `i18n/`（9 份 × **3,423 键**）、`native-fonts/`（**13** 枚）、`native-terminal/`、`native-documents/`、`native-admin/`、`native-reference/`、`app/` | `i18n/java-*.json` 覆盖 9 语（`ar`/`en`/`es`/`fr`/`id`/`ja`/`ko`/`ru`/`zh-Hant`）+ 源码默认简体中文 = 10 语言；`native-fonts/` 由 `extract-native-fonts.mjs` 构建期无损解码生成；原 `native-surface/` 与 `native-browser/` 已彻底清退 |
 | `third_party/` | `androidx/`（**18** 枚 JAR）、`shizuku/`（13.1.5，4 枚 JAR）、`glibc/`、`7zip/`、`node-forge/` | 全量自带许可与 SHA-256 校验（`third_party/androidx/MANIFEST.json`） |
 | `gateway/gw/` | 网关核心路由与原生预排版层 | 含 `native.mjs`、`ui-blocks.js`、`acp*.mjs` 等；**严禁在 `gateway/gw/` 下新建任何 `.md` 文件** |
 | `gateway/web/` | 白名单精简资产：`pdfjs/`、`office/`、`vendor/`、`help/`、`changelog/`、`xterm*`、`langs.js`、`lang-*.js`、`qq-group.jpg` + 构建期字体源 `fonts/`（不进 APK） | 旧 Web SPA（`app/*`、`mdedit/*`、`index.html`、`style.css`、`theme.js`、`layout.js` 等）已全量清仓，APK 瘦身约 12+ MB |

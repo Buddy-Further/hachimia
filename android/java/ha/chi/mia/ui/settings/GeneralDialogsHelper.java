@@ -189,7 +189,10 @@ public final class GeneralDialogsHelper {
             Bitmap bmp;
             try (InputStream in = ctx.getContentResolver().openInputStream(uri)) { if (in == null) return null; bmp = BitmapFactory.decodeStream(in, null, dec); }
             return bmp == null ? null : applyExifSafely(ctx, uri, bmp);
-        } catch (Throwable ignored) { /* 拦截超大维度炸弹、OOM、权限异常或损坏图像 */ return null; }
+        } catch (IllegalArgumentException | OutOfMemoryError fatal) {
+            /* 维度超限或 OOM 直接终止，不回退 BitmapFactory 重复硬解 */
+            return null;
+        } catch (Throwable ignored) { /* 拦截权限异常或损坏图像 */ return null; }
     }
     private static Bitmap applyExifSafely(Context ctx, Uri uri, Bitmap src) {
         try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {

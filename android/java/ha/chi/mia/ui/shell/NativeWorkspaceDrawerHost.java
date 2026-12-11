@@ -34,7 +34,8 @@ final class NativeWorkspaceDrawerHost {
     private final int[] hitLoc = new int[2];
     private NativeTheme theme;
     private int overlayContainerW, overlayWidthPx, overlaySavedDp, overlayDragPx, splitHitPx;
-    private boolean overlayShown, placementSyncPending, overlayDragActive, swipeActive, canResizeOverlay, lastRtl, lastDrawerRtl, destroyed;
+    private float swipeProgressPx;
+    private boolean overlayShown, placementSyncPending, overlayDragActive, swipeActive, swipeOpening, canResizeOverlay, lastRtl, lastDrawerRtl, destroyed;
 
     NativeWorkspaceDrawerHost(Activity act, NativeTheme theme, Runnable onCloseOverlay) {
         this.act = act;
@@ -104,6 +105,8 @@ final class NativeWorkspaceDrawerHost {
         boolean rtl = overlayLayer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         float startProgress = Math.max(0f, Math.min(overlayWidthPx, rtl ? overlayPanel.getTranslationX() : -overlayPanel.getTranslationX()));
         swipeActive = true;
+        swipeOpening = false;
+        swipeProgressPx = startProgress;
         overlayPanel.animate().setListener(null).cancel();
         scrimView.animate().setListener(null).cancel();
         overlaySplitter.setVisibility(View.GONE);
@@ -112,9 +115,15 @@ final class NativeWorkspaceDrawerHost {
 
     void updateSwipeProgress(boolean opening, float progressPx) {
         if (!swipeActive) return;
+        swipeOpening = opening;
+        swipeProgressPx = Math.max(0f, Math.min(Math.max(1, overlayWidthPx), progressPx));
+        applySwipeVisuals();
+    }
+
+    private void applySwipeVisuals() {
         boolean rtl = overlayLayer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-        overlayPanel.setTranslationX(OverlayDrawerSwipeHelper.swipeTranslationX(opening, progressPx, overlayWidthPx, rtl));
-        scrimView.setAlpha(OverlayDrawerSwipeHelper.swipeScrimAlpha(opening, progressPx, overlayWidthPx));
+        overlayPanel.setTranslationX(OverlayDrawerSwipeHelper.swipeTranslationX(swipeOpening, swipeProgressPx, overlayWidthPx, rtl));
+        scrimView.setAlpha(OverlayDrawerSwipeHelper.swipeScrimAlpha(swipeOpening, swipeProgressPx, overlayWidthPx));
     }
 
     void finishSwipe(boolean open) {
@@ -177,6 +186,10 @@ final class NativeWorkspaceDrawerHost {
         ViewGroup.LayoutParams plp = overlayPanel.getLayoutParams();
         if (plp.width != panelW) { plp.width = panelW; overlayPanel.setLayoutParams(plp); }
         syncSplitterVisibility();
+        if (swipeActive) {
+            swipeProgressPx = Math.max(0f, Math.min(Math.max(1, overlayWidthPx), swipeProgressPx));
+            applySwipeVisuals();
+        }
     }
 
     private void onDragWidth(int px) {
@@ -240,18 +253,21 @@ final class NativeWorkspaceDrawerHost {
         else if (overlay) syncParent(drawer, overlayDrawerSlot);
         boolean drawerRtl = drawer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         if (drawerRtl != lastDrawerRtl) { lastDrawerRtl = drawerRtl; drawer.applyTheme(theme); }
+        if (docked) {
+            overlayShown = false;
+            cancelDrag();
+            syncSplitterVisibility();
+            stopAnimationsAndReset();
+            overlayLayer.setVisibility(View.GONE);
+            return;
+        }
         if (overlayShown == overlay) return;
         overlayShown = overlay;
         boolean rtl = overlayLayer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         if (overlay) {
             syncSplitterVisibility();
             overlayLayer.setVisibility(View.VISIBLE);
-            UiMotion.drawerSlideIn(overlayPanel, scrimView, rtl);
-        } else if (docked) {
-            cancelDrag();
-            syncSplitterVisibility();
-            stopAnimationsAndReset();
-            overlayLayer.setVisibility(View.GONE);
+            UiMotion.drawerSlideIn(overlayPanel, scrimView, rtl, overlayWidthPx);
         } else {
             cancelDrag();
             syncSplitterVisibility();

@@ -135,11 +135,18 @@ function buildPromptBlocks(text, images, media, promptCaps) {
 }
 
 async function sendPromptWithMediaFallback({
-  client, sessionId, text, images, media, promptCaps, promptTimeoutCfg,
-  beforeSend = null, onDispatched = null, isClosed = null,
+  client, sessionId, text, images, resolveImages = null, media, promptCaps, promptTimeoutCfg,
+  beforeSend = null, onDispatched = null, isClosed = null, abortSignal = null,
 }) {
   try {
     if (beforeSend) await beforeSend();
+    if (isClosed?.() || !client || client.closed) {
+      onDispatched?.();
+      throw new Error("turn closed before prompt dispatch");
+    }
+    const resolvedImages = typeof resolveImages === "function"
+      ? (promptCaps?.image === false ? [] : await resolveImages({ signal: abortSignal }).catch(() => []))
+      : images;
     if (isClosed?.() || !client || client.closed) {
       onDispatched?.();
       throw new Error("turn closed before prompt dispatch");
@@ -151,7 +158,7 @@ async function sendPromptWithMediaFallback({
       onDispatched?.();
       throw new Error("turn closed before prompt dispatch");
     }
-    const { blocks, hasMediaBlocks } = buildPromptBlocks(text, images, resolvedMedia, promptCaps);
+    const { blocks, hasMediaBlocks } = buildPromptBlocks(text, resolvedImages, resolvedMedia, promptCaps);
     const reqP = client.request("session/prompt", { sessionId, prompt: blocks }, promptTimeoutCfg);
     onDispatched?.();
     try {
@@ -159,7 +166,7 @@ async function sendPromptWithMediaFallback({
     } catch (err) {
       if (err?.code === -32602 && hasMediaBlocks) {
         log(`[agy-acp] session/prompt 媒体块被拒绝 (-32602)，剥离媒体后重试: ${err?.message || err}`);
-        const fallback = buildPromptBlocks(text, images, [], promptCaps);
+        const fallback = buildPromptBlocks(text, resolvedImages, [], promptCaps);
         return await client.request("session/prompt", { sessionId, prompt: fallback.blocks }, promptTimeoutCfg);
       }
       throw err;
@@ -798,6 +805,7 @@ export async function runAcpTurn({
     }
   };
 
+  let activePromptAbortCtrl = null;
   if (run) {
     run.child = client ? client.child : null;
     run.preSpawn = !client;
@@ -816,13 +824,16 @@ export async function runAcpTurn({
         destroyClient();
         return;
       }
+      try { activePromptAbortCtrl?.abort(); } catch {}
       if (activeSessionId && client) client.notify("session/cancel", { sessionId: activeSessionId });
     };
     run.forceKillAcp = () => {
+      try { activePromptAbortCtrl?.abort(); } catch {}
       canKeep = false;
       destroyClient({ immediate: true });
     };
     run.forceFinish = () => {
+      try { activePromptAbortCtrl?.abort(); } catch {}
       try { persistInterruptedTurn("forced stop"); } catch {}
       canKeep = false;
       destroyClient({ immediate: true });
@@ -1559,7 +1570,16 @@ export async function runAcpTurn({
 
     const inFlightPrompts = new Set();
     const pendingInjectCids = new Set();
+    const promptAbortCtrl = new AbortController();
+    activePromptAbortCtrl = promptAbortCtrl;
     let promptClosing = false;
+    const closePrompts = () => {
+      promptClosing = true;
+      if (!promptAbortCtrl.signal.aborted) {
+        try { promptAbortCtrl.abort(); } catch {}
+      }
+      if (run) run.inject = null;
+    };
     let promptSendChain = Promise.resolve();
     let latestPromptRes = null;
     let firstPromptErr = null;
@@ -1606,8 +1626,7 @@ export async function runAcpTurn({
       p.catch((err) => {
         if (!firstPromptErr) firstPromptErr = err;
         if (!promptClosing) {
-          promptClosing = true;
-          if (run) run.inject = null;
+          closePrompts();
           sendCancelOnce();
         }
         if (cid && !injectOutcomes.has(cid)) injectOutcomes.set(cid, "rejected");
@@ -1640,9 +1659,11 @@ export async function runAcpTurn({
           sessionId: activeSessionId,
           text: prep.promptText,
           images: prep.images,
+          resolveImages: prep.resolveImages || null,
           media: prep.media,
           promptCaps: promptCapabilities,
           promptTimeoutCfg,
+          abortSignal: promptAbortCtrl.signal,
         }), item?.cid || null);
         return true;
       };
@@ -1659,6 +1680,7 @@ export async function runAcpTurn({
       media,
       promptCaps: promptCapabilities,
       promptTimeoutCfg,
+      abortSignal: promptAbortCtrl.signal,
     }), null);
     try {
       while (inFlightPrompts.size > 0 && !firstPromptErr) {
@@ -1666,8 +1688,7 @@ export async function runAcpTurn({
       }
       if (firstPromptErr) throw firstPromptErr;
     } catch (err) {
-      promptClosing = true;
-      if (run) run.inject = null;
+      closePrompts();
       sendCancelOnce();
       // 首个 prompt 拒绝后立即停收新插话、取消并有限时排空其余在途请求，确保每个 cid 有唯一终态且不泄漏至下轮（B6-12）
       if (inFlightPrompts.size > 0) {
@@ -1691,10 +1712,10 @@ export async function runAcpTurn({
       if (inFlightPrompts.size > 0 && poolEntry) poolEntry.forceCloseOnRelease = true;
       throw firstPromptErr || err;
     } finally {
-      promptClosing = true;
-      if (run) {
-        run.inject = null;
-        if (injectOutcomes.size) run.injectOutcomes = Object.fromEntries(injectOutcomes);
+      closePrompts();
+      activePromptAbortCtrl = null;
+      if (run && injectOutcomes.size) {
+        run.injectOutcomes = Object.fromEntries(injectOutcomes);
       }
       for (const p of inFlightPrompts) p.catch(() => { /* 回合已收尾，忽略残留并发 prompt 拒绝 */ });
     }

@@ -20,6 +20,7 @@ import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
+import ha.chi.mia.ui.theme.UiToast;
 import ha.chi.mia.ui.widgets.FormControlsKit;
 import ha.chi.mia.ui.widgets.PageShellKit;
 import java.util.ArrayList;
@@ -374,7 +375,7 @@ public final class WorkspaceArchivePanel extends LinearLayout {
     }
 
     private static void toast(Context c, String key) { toastRaw(c, NativeTheme.t(key)); }
-    private static void toastRaw(Context c, String msg) { android.widget.Toast.makeText(c, msg, android.widget.Toast.LENGTH_SHORT).show(); }
+    private static void toastRaw(Context c, String msg) { UiToast.show(c, msg); }
     private static void cancelFuture(Future<?> f) { if (f != null) f.cancel(true); }
     private static boolean isFolderArchive(WorkspaceFiles.Entry e) { return !e.directory() && (e.isArchive() || WorkspaceArchiveModels.isArchiveFileName(e.name())); }
     private static String trimPath(String p) { String t = p == null ? "" : p.trim(); while (t.length() > 1 && t.endsWith("/")) t = t.substring(0, t.length() - 1); return t; }

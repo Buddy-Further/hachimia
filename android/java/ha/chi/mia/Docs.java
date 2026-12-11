@@ -152,13 +152,19 @@ public final class Docs extends DocumentsProvider {
         if (dot >= 0) {
             String ext = name.substring(dot + 1).toLowerCase(Locale.ROOT);
             String m = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
-            if (m != null) return m;
+            if (m != null && !m.isEmpty()) return m;
             switch (ext) {
                 case "md": case "markdown": return "text/markdown";
                 case "yml": case "yaml": return "text/yaml";
                 case "toml": return "text/plain";
                 case "mjs": return "text/javascript";
                 case "jsonl": return "application/json";
+                case "heic": return "image/heic";
+                case "heif": return "image/heif";
+                case "avif": return "image/avif";
+                case "webp": return "image/webp";
+                case "ico": return "image/x-icon";
+                case "svg": return "image/svg+xml";
             }
         }
         return "application/octet-stream";

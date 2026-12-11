@@ -290,10 +290,23 @@ $D8 --release --min-api 26 \
   "$ROOT"/third_party/shizuku/*.jar \
   "$ROOT"/third_party/androidx/jars/*.jar
 
+DEX_FILES=$(node -e '
+const fs = require("fs");
+const dex = fs.readdirSync(process.argv[1])
+  .filter((n) => /^classes(\d+)?\.dex$/.test(n))
+  .sort((x, y) => Number(x.slice(7, -4) || 1) - Number(y.slice(7, -4) || 1));
+if (dex.length < 1 || !dex.includes("classes.dex")) {
+  console.error("✗ d8 未产出有效的 classes*.dex");
+  process.exit(1);
+}
+process.stdout.write(dex.join(" "));
+' "$A/build")
+echo "  dex: $DEX_FILES"
+
 echo "▸ 签名"
 if [ "$SIGN" = apksigner ]; then
-  # SDK 的 apksigner：先把 classes.dex 塞进包、对齐，再签（最低 API 26，它自己决定出 v2 / v3）
-  ( cd "$A/build" && zip -q unsigned.apk classes.dex && zip -q -0 unsigned.apk lib/arm64-v8a/libldlinux.so lib/arm64-v8a/libcc*.so )
+  # SDK 的 apksigner：先把全部 classes*.dex 塞进包、对齐，再签（最低 API 26，它自己决定出 v2 / v3）
+  ( cd "$A/build" && zip -q unsigned.apk $DEX_FILES && zip -q -0 unsigned.apk lib/arm64-v8a/libldlinux.so lib/arm64-v8a/libcc*.so )
   ${ZIPALIGN:-zipalign} -p -f 4 "$A/build/unsigned.apk" "$A/build/aligned.apk"
   if [ -n "$KS" ]; then
     ${APKSIGNER:-apksigner} sign --ks "$KS" --ks-pass "pass:${KS_PASS:-android}" --out "$OUT_APK" "$A/build/aligned.apk"
@@ -312,13 +325,37 @@ node --input-type=module -e '
 import fs from "node:fs"; import { pathToFileURL } from "node:url";
 const [root, a, outApk, nl, key] = process.argv.slice(1);
 const { signApk } = await import(pathToFileURL(root + "/scripts/apklib.mjs").href);
-const r = signApk(a + "/build/unsigned.apk", outApk,
-  [{ name: "classes.dex", data: fs.readFileSync(a + "/build/classes.dex"), method: 8 },
-   ...["libldlinux.so", ...fs.readdirSync(nl).filter((n) => /^libcc.*\.so$/.test(n)).sort()]
-     .map((n) => ({ name: "lib/arm64-v8a/" + n, data: fs.readFileSync(a + "/build/lib/arm64-v8a/" + n), method: 0 }))], key);
-console.log("  " + r.entries + " 个条目 · " + (r.size / 1048576).toFixed(2) + " MB");
+const dexNames = fs.readdirSync(a + "/build")
+  .filter((n) => /^classes(\d+)?\.dex$/.test(n))
+  .sort((x, y) => Number(x.slice(7, -4) || 1) - Number(y.slice(7, -4) || 1));
+if (dexNames.length < 1 || !dexNames.includes("classes.dex")) throw new Error("d8 未产出有效的 classes*.dex");
+const dexEntries = dexNames.map((n) => ({ name: n, data: fs.readFileSync(a + "/build/" + n), method: 8 }));
+const libEntries = ["libldlinux.so", ...fs.readdirSync(nl).filter((n) => /^libcc.*\.so$/.test(n)).sort()]
+  .map((n) => ({ name: "lib/arm64-v8a/" + n, data: fs.readFileSync(a + "/build/lib/arm64-v8a/" + n), method: 0 }));
+const r = signApk(a + "/build/unsigned.apk", outApk, [...dexEntries, ...libEntries], key);
+console.log("  " + r.entries + " 个条目 · " + dexNames.length + " 个 dex · " + (r.size / 1048576).toFixed(2) + " MB");
 ' -- "$ROOT" "$A" "$OUT_APK" "$NL" "$KEY"
 fi
+
+# 校验全部生成的 classes*.dex 均已真实打入成品 APK（防多 DEX 遗漏）
+node -e '
+const fs = require("fs");
+const [apkPath, buildDir] = process.argv.slice(1);
+const want = fs.readdirSync(buildDir).filter((n) => /^classes(\d+)?\.dex$/.test(n)).sort();
+if (want.length < 1) { console.error("✗ 构建目录缺少 classes*.dex"); process.exit(1); }
+const b = fs.readFileSync(apkPath);
+let e = b.length - 22;
+while (e >= 0 && b.readUInt32LE(e) !== 0x06054b50) e--;
+if (e < 0) { console.error("✗ 成品 APK 缺少 ZIP EOCD"); process.exit(1); }
+const n = b.readUInt16LE(e + 10), names = new Set();
+for (let i = 0, p = b.readUInt32LE(e + 16); i < n; i++) {
+  const l = b.readUInt16LE(p + 28);
+  names.add(b.toString("utf8", p + 46, p + 46 + l));
+  p += 46 + l + b.readUInt16LE(p + 30) + b.readUInt16LE(p + 32);
+}
+const miss = want.filter((d) => !names.has(d));
+if (miss.length) { console.error("✗ 成品 APK 遗漏 dex：" + miss.join(", ")); process.exit(1); }
+' "$OUT_APK" "$A/build"
 
 # 产物二次验尸：P4 单 APK 绝不允许含 DevBridgeProvider / DEV_BRIDGE / sharedUserId
 node "$ROOT/scripts/verify-apk-no-devbridge.mjs" "$OUT_APK" "${AAPT2:-aapt2}"

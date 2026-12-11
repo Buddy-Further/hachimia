@@ -429,7 +429,7 @@ public final class HelpPageView extends FrameLayout implements CenterPageView {
         try (InputStream in = ctx.getAssets().open(path)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream(16384); byte[] buf = new byte[8192];
             for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
-            return out.toString(StandardCharsets.UTF_8);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
     }
 }

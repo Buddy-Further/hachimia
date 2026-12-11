@@ -222,6 +222,7 @@ public abstract class ToolPanel extends LinearLayout {
     }
 
     public void focusHeader() { if (!hasFocus()) title.requestFocus(); }
+    public void setHostActive(boolean active) {}
     public boolean back() { return false; }
     public abstract void destroy();
 }

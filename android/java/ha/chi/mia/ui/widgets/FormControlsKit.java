@@ -52,6 +52,7 @@ import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
 import ha.chi.mia.ui.theme.UiMotion;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -427,7 +428,7 @@ public final class FormControlsKit {
             footer = new LinearLayout(ctx); footer.setOrientation(LinearLayout.HORIZONTAL); footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             footer.setPadding(t.dp(wide ? 21 : 14), t.dp(10), t.dp(wide ? 21 : 14), t.dp(10)); footer.setVisibility(View.GONE);
             card.addView(footer, new LinearLayout.LayoutParams(MP, WC));
-            dialog.setContentView(outer);
+            dialog.setContentView(outer); UiToast.bindDialog(dialog);
             Window w = dialog.getWindow();
             if (w != null) {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -457,7 +458,7 @@ public final class FormControlsKit {
             footer.addView(btn, PageShellKit.llp(WC, WC, footer.getChildCount() > 0 ? theme.dp(8) : 0, 0, 0, 0)); return btn;
         }
         public void setOnDismiss(Runnable cb) { dialog.setOnDismissListener(cb == null ? null : d -> cb.run()); }
-        public void show() { ThemeDialogHelper.softenDetailDialog(dialog, theme); ThemeDialogHelper.showZeroAnim(dialog); }
+        public void show() { ThemeDialogHelper.softenDetailDialog(dialog, theme); ThemeDialogHelper.showZeroAnim(dialog); UiToast.bindDialog(dialog); }
         public void dismiss() { dialog.dismiss(); } public boolean isShowing() { return dialog.isShowing(); }
 
         private static final class BoundedCard extends LinearLayout {

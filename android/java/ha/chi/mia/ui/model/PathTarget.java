@@ -127,7 +127,7 @@ public record PathTarget(String path, int line, Kind kind) {
 
     public static boolean isImagePath(String path) {
         String ext = extOf(path);
-        return "png".equals(ext) || "jpg".equals(ext) || "jpeg".equals(ext) || "gif".equals(ext)
+        return "png".equals(ext) || "jpg".equals(ext) || "jpeg".equals(ext) || "gif".equals(ext) || "ico".equals(ext)
             || "webp".equals(ext) || "bmp".equals(ext) || "avif".equals(ext) || "heic".equals(ext) || "heif".equals(ext);
     }
 
@@ -170,6 +170,8 @@ public record PathTarget(String path, int line, Kind kind) {
             case "gif" -> "image/gif";
             case "webp" -> "image/webp";
             case "bmp" -> "image/bmp";
+            case "ico" -> "image/x-icon";
+            case "svg" -> "image/svg+xml";
             case "avif" -> "image/avif";
             case "heic" -> "image/heic";
             case "heif" -> "image/heif";
@@ -293,6 +295,6 @@ public record PathTarget(String path, int line, Kind kind) {
                 i += Character.charCount(cp);
             }
         }
-        return out.toString(StandardCharsets.UTF_8);
+        try { return out.toString("UTF-8"); } catch (java.io.UnsupportedEncodingException e) { throw new AssertionError(e); }
     }
 }

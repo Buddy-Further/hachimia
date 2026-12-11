@@ -235,15 +235,23 @@ for (const file of uiJavaFiles) {
   checkScopedJava(file, pkgKey, rule.max, new Set(rule.allow), pkgKey === "ui/chat/blocks" ? blockSiblings : []);
 }
 
-// ── 2. 禁止 android/java-dev/ 残留 & 确保 DevBridgeProvider 不混入 android/java/ ─
-const devLeftovers = walk(DEV_ROOT, () => true);
-for (const file of devLeftovers) {
+// ── 2. 禁止 android/java-dev/ 残留、DevBridgeProvider 与 API 33 Charset 重载 ─
+for (const file of walk(DEV_ROOT, () => true)) {
   fail(rel(file), "P4 单 APK 已下线双生架构，严禁在 android/java-dev/ 保留任何文件");
 }
-for (const file of walk(JAVA_ROOT, (_, name) => name.endsWith(".java"))) {
-  const base = path.basename(file);
-  if (base.includes("DevBridgeProvider")) {
-    fail(rel(file), "P4 单 APK 严禁保留 DevBridgeProvider");
+const API33_MSG = "API 33 不兼容（minSdk 26 抛 NoSuchMethodError）：禁止向 URLEncoder.encode / URLDecoder.decode / toString 传入 StandardCharsets";
+for (const file of walk(path.join(ROOT, "android", "java"), (_, name) => name.endsWith(".java"))) {
+  if (path.basename(file).includes("DevBridgeProvider")) fail(rel(file), "P4 单 APK 严禁保留 DevBridgeProvider");
+  const code = stripJava(fs.readFileSync(file, "utf8"));
+  for (const m of code.matchAll(/\.\s*toString\s*\(\s*(?:java\.nio\.charset\.)?StandardCharsets\.[A-Z0-9_]+\s*\)/g)) {
+    fail(`${rel(file)}:${code.slice(0, m.index).split("\n").length}`, API33_MSG);
+  }
+  for (const m of code.matchAll(/\b(?:URLEncoder\.encode|URLDecoder\.decode)\s*\(/g)) {
+    let d = 1, i = m.index + m[0].length;
+    while (i < code.length && d > 0) { if (code[i] === "(") d++; else if (code[i] === ")") d--; i++; }
+    if (d === 0 && /,\s*(?:java\.nio\.charset\.)?StandardCharsets\.[A-Z0-9_]+\s*$/.test(code.slice(m.index + m[0].length, i - 1))) {
+      fail(`${rel(file)}:${code.slice(0, m.index).split("\n").length}`, API33_MSG);
+    }
   }
 }
 

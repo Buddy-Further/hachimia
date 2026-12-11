@@ -21,7 +21,7 @@ When a window narrows (entering split screen, rotating to portrait, or folding a
 
 - **Left column**: native `SessionDrawerView` (sessions, search, bookmarks, trash, navigation pins, account menu).
 - **Center column**: native `NativeChatView` + `ComposerView`, or one of the 9 docked center pages (`sessions`, `projects`, `sched`, `bookmarks`, `usage`, `caps`, `ext`, `help`, `changelog`) hosted inside `centerPageSlot` directly below the native top bar—leaving both the docked left drawer and right pane visible and interactive.
-- **Right column**: native `WorkspaceFilesController` file tree, or an active right-side tool occupying the end slot (`TerminalPane`, `PdfToolboxPanel`, `DocumentToolPanel`, `BrowserToolPanel`, `SurfaceViewerToolPanel`, or `ToolAdminPanel`). Closing the tool restores the file tree without losing folder navigation or width preferences.
+- **Right column**: native `WorkspaceFilesController` file tree, or an active right-side tool occupying the end slot (`TerminalPane`, `WorkspaceViewerPanel`, `WorkspaceGitPanel`, `WorkspaceArchivePanel`, `PdfToolboxPanel`, `DocumentToolPanel`, or `BrowserToolPanel`). Closing the tool restores the file tree without losing folder navigation or width preferences.
 
 ## Draggable splitters & width persistence
 
@@ -64,7 +64,7 @@ hachimia detects physical hinges and creases with zero external dependencies by 
 | **Book-style foldable** (1 vertical fold, unfolded) | Docked drawer sits on the leading leaf and chat sits on the trailing leaf. Opening files, terminal, or a right tool steps the drawer aside so chat and the right pane each occupy a full leaf cleanly separated by the hinge. |
 | **Horizontal fold** (tabletop / half-open) | `WorkspaceGeometry.tallestSegment()` confines the workspace to the tallest unobstructed vertical segment above or below the hinge, and `NativeWorkspaceShell`'s IME lift accounts for `spaceBelowChat()` so the keyboard never pushes content across the crease. |
 
-- **Toggle**: **Settings → Appearance** exposes the foldable layout toggle (`cc_lay_fold`) on any device that has reported at least one fold feature (`cc_lay_fold_seen`).
+- **Toggle**: **Settings → General** exposes the foldable layout toggle (`cc_lay_fold`) on any device that has reported at least one fold feature (`cc_lay_fold_seen`).
 - **Testing without foldable hardware**: on an Android emulator, inject synthetic folds with:
 
 ```sh

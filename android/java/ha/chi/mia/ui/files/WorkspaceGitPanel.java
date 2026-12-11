@@ -13,7 +13,6 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -26,6 +25,7 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.UiToast;
 import ha.chi.mia.ui.widgets.FormControlsKit;
 import ha.chi.mia.ui.widgets.PageShellKit;
 import java.io.IOException;
@@ -347,7 +347,7 @@ public final class WorkspaceGitPanel extends LinearLayout {
     private void hideEmpty() { emptyState.setVisibility(GONE); listView.setVisibility(VISIBLE); }
     private void trackDialog(Dialog d) { dismissDialog(); activeDialog = d; if (d != null) d.setOnDismissListener(x -> { if (activeDialog == d) activeDialog = null; }); }
     private void dismissDialog() { if (activeDialog == null) return; try { activeDialog.dismiss(); } catch (Exception ignored) { /* 窗口已销毁时忽略 */ } activeDialog = null; }
-    private void toast(String msg) { if (!destroyed && msg != null && !msg.isEmpty()) Toast.makeText(getContext(), msg, Toast.LENGTH_SHORT).show(); }
+    private void toast(String msg) { if (!destroyed && msg != null && !msg.isEmpty()) UiToast.show(getContext(), theme, msg); }
     private Activity act() { for (Context c = getContext(); c instanceof android.content.ContextWrapper cw; c = cw.getBaseContext()) if (c instanceof Activity a) return a; return getContext() instanceof Activity a ? a : null; }
     private <T> void submit(Callable<T> task, Consumer<T> onOk, Consumer<String> onErr) {
         if (destroyed || io.isShutdown()) return;

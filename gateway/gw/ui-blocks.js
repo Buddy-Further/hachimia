@@ -38,9 +38,9 @@ var SUB_MAP = {
   "t": "ₜ", "u": "ᵤ", "v": "ᵥ", "x": "ₓ"
 };
 
-var IMG_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|avif|heic|heif)$/i;
-var LOCAL_IMG_LINE_RE = /^(\/(?:[\w.\-\u4e00-\u9fa5]+\/)*[\w.\-\u4e00-\u9fa5]+\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif))$/i;
-var MD_IMG_LINE_RE = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/;
+var IMG_EXT_RE = /\.(png|jpe?g|jfif|gif|webp|bmp|avif|heic|heif|hif)$/i;
+var LOCAL_IMG_LINE_RE = /^(\/(?:[\w.\-+()\u4e00-\u9fff][\w.\-+() \u4e00-\u9fff]*\/)*[\w.\-+()\u4e00-\u9fff][\w.\-+() \u4e00-\u9fff]*\.(?:png|jpe?g|jfif|gif|webp|bmp|avif|heic|heif|hif))$/i;
+var MD_IMG_LINE_RE = /^!\[([^\]]*)\]\((?:<([^><\r\n]+)>|((?:[^()"\r\n\s]|(?:\([^()"\r\n]*\))| (?![ "]))+))(?:\s+"[^"\r\n]*")?\)$/;
 var SAFE_URL_RE = /^(?:https?:\/\/|mailto:|file:\/\/|\/)/i;
 var BIG_HEAD = "[附件：/";
 var BIG_TAIL = "，文件较大没有直接读入，需要时按路径读取]";
@@ -838,7 +838,7 @@ function parseMarkdownBlocks(text, opts) {
     // 纯单行图片语法或单行本地图片路径提取为独立 ImageBlock
     var mdImg = MD_IMG_LINE_RE.exec(joined);
     if (mdImg) {
-      var u = mdImg[2];
+      var u = (mdImg[2] || mdImg[3] || "").trim();
       var isLocal = u.charAt(0) === "/";
       blocks.push({
         blockId: nextId(), msgId: msgId, role: role, type: "image",

@@ -15,6 +15,7 @@ import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
 import { closeAcpSession, hasAcpIdleBurst } from "./acp.mjs";
 import { publish } from "./bus.mjs";
+import { hasImageAtRef } from "./transcript.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sessionBusy = (id) => Boolean(runOfSession(id) || hasAcpIdleBurst(id));
@@ -44,8 +45,8 @@ function turnUserText(ev) {
   if (typeof c === "string") return c && !isInjected(c) ? c : null;
   if (!Array.isArray(c)) return null;
   const texts = c.filter((x) => x.type === "text" && x.text && !isInjected(x.text)).map((x) => x.text);
-  // 「图片随消息发」时原话里已有 @图片路径，不再补一行 [图片]
-  if (c.some((x) => x.type === "image") && !texts.some((x) => /@\/\S+\.(png|jpe?g|gif|webp|bmp|avif|heic|heif)\b/i.test(x))) texts.push("[图片]");
+  // 「图片随消息发」时原话里已有 @图片路径（含带空格引号形态），不再补一行 [图片]
+  if (c.some((x) => x.type === "image") && !texts.some(hasImageAtRef)) texts.push("[图片]");
   return texts.length ? texts.join("\n") : null;
 }
 

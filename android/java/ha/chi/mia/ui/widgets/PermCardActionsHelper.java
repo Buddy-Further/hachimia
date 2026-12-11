@@ -17,12 +17,12 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -112,7 +112,7 @@ public final class PermCardActionsHelper {
             row.addView(makePermBtn(c, theme, null, NativeTheme.t("提交回答"), true, !submitting, () -> {
                 Map<String, String> answers = askForm.collectAnswers();
                 if (answers.isEmpty()) {
-                    Toast.makeText(c, NativeTheme.t("请先选择选项或填写回答"), Toast.LENGTH_SHORT).show();
+                    UiToast.show(c, theme, NativeTheme.t("请先选择选项或填写回答"));
                     return;
                 }
                 Map<String, Object> body = new LinkedHashMap<>();

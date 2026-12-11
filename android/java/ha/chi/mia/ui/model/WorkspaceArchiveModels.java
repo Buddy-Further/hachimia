@@ -233,6 +233,7 @@ public final class WorkspaceArchiveModels {
         if (low.endsWith(".gif")) return "image/gif";
         if (low.endsWith(".webp")) return "image/webp";
         if (low.endsWith(".bmp")) return "image/bmp";
+        if (low.endsWith(".ico")) return "image/x-icon";
         if (low.endsWith(".avif")) return "image/avif";
         if (low.endsWith(".heic")) return "image/heic";
         if (low.endsWith(".heif")) return "image/heif";

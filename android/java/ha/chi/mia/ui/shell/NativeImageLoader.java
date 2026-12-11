@@ -401,14 +401,18 @@ public final class NativeImageLoader implements ImageFetcher {
         try {
             Bitmap dec28 = NativeHostBridge.decodeBitmapBytes(data, reqW, reqH, preferredBitmapConfig() == Bitmap.Config.RGB_565);
             if (dec28 != null) return dec28;
+        } catch (IllegalArgumentException oversized) {
+            if (errOut != null && errOut.length > 0) errOut[0] = "图片尺寸超出上限"; return null;
         } catch (OutOfMemoryError oom) {
-            if (errOut != null && errOut.length > 0) errOut[0] = "图片内存不足";
-            return null;
+            if (errOut != null && errOut.length > 0) errOut[0] = "图片内存不足"; return null;
         }
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(data, 0, data.length, opts);
         if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
+        if (opts.outWidth > 32768 || opts.outHeight > 32768 || (long) opts.outWidth * (long) opts.outHeight > 120_000_000L) {
+            if (errOut != null && errOut.length > 0) errOut[0] = "图片尺寸超出上限"; return null;
+        }
         int[] target = computeScaledDimensions(opts.outWidth, opts.outHeight, reqW, reqH);
         int targetW = target[0], targetH = target[1];
         BitmapFactory.Options dec = new BitmapFactory.Options();

@@ -298,8 +298,9 @@ public final class NativeWorkspaceTools {
     private void openArchiveEntryPreview(String tempPath, String archivePath, String entryName) {
         if (disposed || tempPath == null || tempPath.isEmpty()) return;
         String hint = (entryName != null && !entryName.isEmpty()) ? entryName : tempPath;
-        PathTarget pt = PathTarget.ofExactPath(hint, 0);
-        ToolDocument doc = ToolDocument.of(hint);
+        String probe = hint.startsWith("/") ? hint : ("/" + hint);
+        PathTarget pt = PathTarget.ofExactPath(probe, 0);
+        ToolDocument doc = ToolDocument.of(probe);
         if (pt != null && (pt.kind() == PathTarget.Kind.IMAGE || pt.kind() == PathTarget.Kind.MEDIA || pt.kind() == PathTarget.Kind.APK)) {
             openPath(tempPath, 0);
             return;

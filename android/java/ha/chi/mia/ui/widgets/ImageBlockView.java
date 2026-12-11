@@ -12,12 +12,12 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.UiToast;
 
 /**
  * 144Hz 锁宽高比图片块控件（防图片加载把文字顶跳）：
@@ -211,6 +211,16 @@ public final class ImageBlockView extends FrameLayout {
         return aspectW <= 0 || aspectH <= 0;
     }
 
+    public static boolean shouldRelayoutOnDeliver(int aspectW, int aspectH, int bmpW, int bmpH) {
+        if (aspectW <= 0 || aspectH <= 0) return true;
+        if (bmpW <= 0 || bmpH <= 0) return false;
+        boolean flipped = (aspectW > aspectH && bmpW < bmpH) || (aspectW < aspectH && bmpW > bmpH);
+        if (flipped) return true;
+        double expected = (double) aspectW / (double) aspectH;
+        double actual = (double) bmpW / (double) bmpH;
+        return Math.abs(actual - expected) / expected > 0.05d;
+    }
+
     public static boolean shouldSwapBitmap(Object curBmp, Object nextBmp) {
         return curBmp != nextBmp;
     }
@@ -316,7 +326,7 @@ public final class ImageBlockView extends FrameLayout {
             statusBox.setClickable(true);
             statusBox.setOnClickListener(v -> {
                 if (missingMode && !missingToastText.isEmpty()) {
-                    Toast.makeText(getContext(), missingToastText, Toast.LENGTH_SHORT).show();
+                    UiToast.show(getContext(), theme, missingToastText);
                 }
             });
         } else {
@@ -331,7 +341,7 @@ public final class ImageBlockView extends FrameLayout {
             deliverError(gen, NativeTheme.t("解码失败"));
             return;
         }
-        boolean needRelayout = shouldRelayoutOnDeliver(aspectW, aspectH);
+        boolean needRelayout = shouldRelayoutOnDeliver(aspectW, aspectH, bmp.getWidth(), bmp.getHeight());
         if (needRelayout) {
             aspectW = bmp.getWidth();
             aspectH = bmp.getHeight();

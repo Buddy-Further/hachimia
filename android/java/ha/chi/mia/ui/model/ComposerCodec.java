@@ -1,7 +1,7 @@
 package ha.chi.mia.ui.model;
 
+import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -176,6 +176,7 @@ public final class ComposerCodec {
     }
 
     private static String urlEnc(String s) {
-        return URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8).replace("+", "%20");
+        try { return URLEncoder.encode(s == null ? "" : s, "UTF-8").replace("+", "%20"); }
+        catch (UnsupportedEncodingException e) { throw new IllegalStateException(e); }
     }
 }

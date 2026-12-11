@@ -21,6 +21,7 @@ import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.web.TerminalPane;
+import ha.chi.mia.ui.web.ToolPanel;
 import ha.chi.mia.ui.widgets.CodeBlockView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 import ha.chi.mia.ui.widgets.TableBlockView;
@@ -59,7 +60,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
 
     private TerminalPane terminal;
     private boolean dockedDrawerOpen = true;
-    private boolean overlayDrawerOpen, inMeasure, destroyed;
+    private boolean overlayDrawerOpen, inMeasure, destroyed, hostResumed = true;
     private int sysL, sysT, sysR, sysB;
     private WorkspaceGeometry.Plan observedPlan;
 
@@ -93,7 +94,12 @@ public final class NativeWorkspaceShell extends FrameLayout {
             drawerHost.overlayLayer, this::onColumnsMeasured);
         addView(columns, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        settingsOverlaySlot = new FrameLayout(act);
+        settingsOverlaySlot = new FrameLayout(act) {
+            @Override public void setVisibility(int visibility) {
+                super.setVisibility(visibility);
+                syncToolHostActive();
+            }
+        };
         settingsOverlaySlot.setVisibility(View.GONE);
         addView(settingsOverlaySlot, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
@@ -278,13 +284,24 @@ public final class NativeWorkspaceShell extends FrameLayout {
         onHostConfigChanged();
     }
 
-    public void onHostStop() { if (!destroyed) surfaces.notifyStop(); }
+    public void onHostStop() {
+        hostResumed = false;
+        if (!destroyed) { syncToolHostActive(); surfaces.notifyStop(); }
+    }
     public void onHostResume() {
+        hostResumed = true;
         onHostConfigChanged();
         controller.onHostResume();
         surfaces.notifyResume();
+        syncToolHostActive();
         uiSync.refreshAll();
         chatView.refreshWelcomeAndNotices();
+    }
+    private void syncToolHostActive() {
+        if (destroyed || tools == null) return;
+        if (tools.current() instanceof ToolPanel tp) {
+            tp.setHostActive(hostResumed && settingsOverlaySlot.getVisibility() != View.VISIBLE);
+        }
     }
 
     public void onHostConfigChanged() {

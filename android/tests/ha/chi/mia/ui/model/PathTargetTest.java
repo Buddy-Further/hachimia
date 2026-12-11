@@ -35,6 +35,7 @@ public final class PathTargetTest {
         testRedTeamB07BrowserVirtualPageSpecialChars();
         testInteractiveBrowserPolicy();
         testHeicAndAttachmentDisplayHelpers();
+        testImageTranscodePolicyBoundaries();
 
         System.out.println("PASS PathTargetTest (" + passed + " assertions)");
     }
@@ -429,5 +430,165 @@ public final class PathTargetTest {
                 "/data/home/workspace/logs/20261211092356-raw.log",
                 "20261211092356-raw.log")),
             "displayAttachmentName preserves non-uploads filename");
+
+        PathTarget exactHeic = PathTarget.ofExactPath("/photo.heic", 0);
+        check(exactHeic != null && exactHeic.kind() == PathTarget.Kind.IMAGE && exactHeic.isImage(),
+            "PathTarget.ofExactPath(\"/photo.heic\", 0) -> IMAGE");
+        PathTarget exactIco = PathTarget.ofExactPath("/favicon.ico", 0);
+        check(exactIco != null && exactIco.kind() == PathTarget.Kind.IMAGE && exactIco.isImage(),
+            "PathTarget.ofExactPath(\"/favicon.ico\", 0) -> IMAGE");
+        check("image/x-icon".equals(PathTarget.guessMime("/ws/favicon.ico")),
+            "PathTarget.guessMime .ico -> image/x-icon");
+        check("image/svg+xml".equals(PathTarget.guessMime("/ws/icon.svg")),
+            "PathTarget.guessMime .svg -> image/svg+xml");
+        PathTarget exactSvg = PathTarget.ofExactPath("/ws/icon.svg", 0);
+        check(exactSvg != null && exactSvg.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "PathTarget.ofExactPath .svg stays TEXT_OR_CODE for text viewer");
+        check(new WorkspaceFiles.Entry("favicon.ico", false, "other", 100).isImage(),
+            "WorkspaceFiles.Entry.isImage .ico");
+        check("image/x-icon".equals(WorkspaceArchiveModels.parsePreview(
+                "{\"ok\":true,\"name\":\"favicon.ico\",\"tempPath\":\"/tmp/favicon.ico\"}", "favicon.ico").mime()),
+            "WorkspaceArchiveModels.parsePreview infers image/x-icon for .ico");
+        check("image/svg+xml".equals(WorkspaceArchiveModels.parsePreview(
+                "{\"ok\":true,\"name\":\"icon.svg\",\"tempPath\":\"/tmp/icon.svg\"}", "icon.svg").mime()),
+            "WorkspaceArchiveModels.parsePreview infers image/svg+xml for .svg");
+        PathTarget utf8Heic = PathTarget.parse("file:///ws/%E5%9B%BE%E7%89%87.heic", 0);
+        check(utf8Heic != null && "/ws/图片.heic".equals(utf8Heic.path()) && utf8Heic.isImage(),
+            "file:/// UTF-8 percent decoding via String UTF-8 overload -> IMAGE");
+    }
+
+    private static void testImageTranscodePolicyBoundaries() {
+        // 1. mif1/msf1 must NOT short-circuit to heif before scanning compatible_brands
+        byte[] mif1Avif = ftypBox(24, "mif1", "miaf", "avif");
+        check("avif".equals(ImageTranscodePolicy.sniffFtypFormat(mif1Avif, mif1Avif.length)),
+            "sniffFtypFormat mif1+avif -> avif");
+        byte[] msf1Avis = ftypBox(24, "msf1", "miaf", "avis");
+        check("avif".equals(ImageTranscodePolicy.sniffFtypFormat(msf1Avis, msf1Avis.length)),
+            "sniffFtypFormat msf1+avis -> avif");
+        byte[] mif1Miaf = ftypBox(20, "mif1", "miaf");
+        check("heif".equals(ImageTranscodePolicy.sniffFtypFormat(mif1Miaf, mif1Miaf.length)),
+            "sniffFtypFormat mif1+miaf -> heif");
+
+        // 2. boxSize == 1 64-bit largesize support & boundary checks
+        byte[] largeAvif = ftypLargeBox(32L, "mif1", "miaf", "avif");
+        check("avif".equals(ImageTranscodePolicy.sniffFtypFormat(largeAvif, largeAvif.length)),
+            "sniffFtypFormat boxSize==1 largesize mif1+avif -> avif");
+        byte[] largeHeic = ftypLargeBox(28L, "heic", "mif1");
+        check("heif".equals(ImageTranscodePolicy.sniffFtypFormat(largeHeic, largeHeic.length)),
+            "sniffFtypFormat boxSize==1 largesize heic -> heif");
+        byte[] largeTooSmall = ftypLargeBox(20L, "heic");
+        check(ImageTranscodePolicy.sniffFtypFormat(largeTooSmall, largeTooSmall.length) == null,
+            "sniffFtypFormat boxSize==1 largesize<24 rejected");
+        check(ImageTranscodePolicy.sniffFtypFormat(largeHeic, 20) == null,
+            "sniffFtypFormat boxSize==1 avail<24 rejected");
+
+        // 3. Invalid 32-bit boxSize == 0 / 8 / 12 / 15 rejected
+        for (int badSize : new int[] { 0, 8, 12, 15 }) {
+            byte[] bad = ftypBox(badSize, "heic", "mif1");
+            check(ImageTranscodePolicy.sniffFtypFormat(bad, bad.length) == null,
+                "sniffFtypFormat rejects boxSize==" + badSize);
+        }
+
+        // 4. Video containers rejected (isom/iso2/mp41/mif1, pure video compat brands, bare hevc/hevx)
+        byte[] isomVideo = ftypBox(28, "isom", "iso2", "mp41", "mif1");
+        check(ImageTranscodePolicy.sniffFtypFormat(isomVideo, isomVideo.length) == null,
+            "sniffFtypFormat rejects isom+iso2+mp41+mif1 video");
+        for (String vidMajor : List.of("isom", "iso2", "iso5", "iso6", "dash", "avc1", "3gp7", "3g2b", "m4b ", "mp4v")) {
+            byte[] v = ftypBox(20, vidMajor, "mif1");
+            check(ImageTranscodePolicy.sniffFtypFormat(v, v.length) == null,
+                "sniffFtypFormat rejects video major: " + vidMajor);
+        }
+        byte[] mif1Mp41 = ftypBox(24, "mif1", "mp41", "hevc");
+        check(ImageTranscodePolicy.sniffFtypFormat(mif1Mp41, mif1Mp41.length) == null,
+            "sniffFtypFormat rejects mif1+mp41+hevc without explicit still brand");
+        byte[] mif1Mp41Heic = ftypBox(24, "mif1", "mp41", "heic");
+        check("heif".equals(ImageTranscodePolicy.sniffFtypFormat(mif1Mp41Heic, mif1Mp41Heic.length)),
+            "sniffFtypFormat accepts mif1+mp41+heic with explicit still brand");
+        byte[] bareHevc = ftypBox(16, "hevc");
+        check(ImageTranscodePolicy.sniffFtypFormat(bareHevc, bareHevc.length) == null,
+            "sniffFtypFormat removes bare hevc from unconditional still image brands");
+        byte[] bareHevx = ftypBox(16, "hevx");
+        check(ImageTranscodePolicy.sniffFtypFormat(bareHevx, bareHevx.length) == null,
+            "sniffFtypFormat removes bare hevx from unconditional still image brands");
+
+        // 5. Long ftyp box > 64 bytes (supported by 256B head read)
+        String[] manyCompat = new String[16];
+        for (int i = 0; i < 15; i++) manyCompat[i] = "miaf";
+        manyCompat[15] = "avif";
+        byte[] longFtyp = ftypBox(16 + 16 * 4, "mif1", manyCompat);
+        check("avif".equals(ImageTranscodePolicy.sniffFtypFormat(longFtyp, longFtyp.length)),
+            "sniffFtypFormat scans compatible_brands past 64 bytes");
+
+        // 6. isImageCandidate MIME & extension boundaries
+        check(!ImageTranscodePolicy.isImageCandidate("video_no_ext", "video/mp4"),
+            "isImageCandidate rejects video/mp4 even without extension");
+        check(!ImageTranscodePolicy.isImageCandidate("audio_no_ext", "audio/mpeg"),
+            "isImageCandidate rejects audio/mpeg without extension");
+        check(!ImageTranscodePolicy.isImageCandidate("report", "application/pdf"),
+            "isImageCandidate rejects application/pdf without extension");
+        check(ImageTranscodePolicy.isImageCandidate("upload.bin", null),
+            "isImageCandidate accepts upload.bin with null MIME");
+        check(ImageTranscodePolicy.isImageCandidate("upload.bin", "application/octet-stream"),
+            "isImageCandidate accepts upload.bin with application/octet-stream");
+        check(ImageTranscodePolicy.isImageCandidate("upload.bin", "binary/octet-stream"),
+            "isImageCandidate accepts upload.bin with binary/octet-stream");
+        check(ImageTranscodePolicy.isImageCandidate("upload.bin", "*/*"),
+            "isImageCandidate accepts upload.bin with */*");
+        check(!ImageTranscodePolicy.isImageCandidate("upload.bin", "video/mp4"),
+            "isImageCandidate rejects upload.bin with video/mp4 MIME");
+        check(ImageTranscodePolicy.isImageCandidate("shot.hif", null),
+            "isImageCandidate accepts .hif");
+        check(ImageTranscodePolicy.isImageCandidate("burst.heics", null),
+            "isImageCandidate accepts .heics");
+        check(ImageTranscodePolicy.isImageCandidate("seq.heifs", null),
+            "isImageCandidate accepts .heifs");
+        check(!ImageTranscodePolicy.isImageCandidate("clip.mp4", null),
+            "isImageCandidate rejects .mp4 with null MIME");
+
+        // 7. replaceExtensionWithJpg extreme filenames
+        check("2026.12.11.jpg".equals(ImageTranscodePolicy.replaceExtensionWithJpg("2026.12.11")),
+            "replaceExtensionWithJpg preserves date segments 2026.12.11 -> 2026.12.11.jpg");
+        check("dir.jpg".equals(ImageTranscodePolicy.replaceExtensionWithJpg("dir/")),
+            "replaceExtensionWithJpg strips trailing slash dir/ -> dir.jpg");
+        check("image.jpg".equals(ImageTranscodePolicy.replaceExtensionWithJpg("..")),
+            "replaceExtensionWithJpg .. -> image.jpg");
+        check("image.jpg".equals(ImageTranscodePolicy.replaceExtensionWithJpg(".")),
+            "replaceExtensionWithJpg . -> image.jpg");
+        check("image.jpg".equals(ImageTranscodePolicy.replaceExtensionWithJpg(".HEIC")),
+            "replaceExtensionWithJpg .HEIC -> image.jpg");
+        check("photo.jpg".equals(ImageTranscodePolicy.replaceExtensionWithJpg("photo.hif")),
+            "replaceExtensionWithJpg photo.hif -> photo.jpg");
+        check("burst.jpg".equals(ImageTranscodePolicy.replaceExtensionWithJpg("burst.heics")),
+            "replaceExtensionWithJpg burst.heics -> burst.jpg");
+        check("upload.jpg".equals(ImageTranscodePolicy.replaceExtensionWithJpg("upload.bin")),
+            "replaceExtensionWithJpg upload.bin -> upload.jpg");
+    }
+
+    private static byte[] ftypBox(int declaredSize, String major, String... compats) {
+        int len = 16 + compats.length * 4;
+        byte[] b = new byte[len];
+        b[0] = (byte) ((declaredSize >>> 24) & 0xFF);
+        b[1] = (byte) ((declaredSize >>> 16) & 0xFF);
+        b[2] = (byte) ((declaredSize >>> 8) & 0xFF);
+        b[3] = (byte) (declaredSize & 0xFF);
+        b[4] = 'f'; b[5] = 't'; b[6] = 'y'; b[7] = 'p';
+        putBrand4(b, 8, major);
+        for (int i = 0; i < compats.length; i++) putBrand4(b, 16 + i * 4, compats[i]);
+        return b;
+    }
+
+    private static byte[] ftypLargeBox(long largeSize, String major, String... compats) {
+        int len = 24 + compats.length * 4;
+        byte[] b = new byte[len];
+        b[3] = 1;
+        b[4] = 'f'; b[5] = 't'; b[6] = 'y'; b[7] = 'p';
+        for (int i = 0; i < 8; i++) b[8 + i] = (byte) ((largeSize >>> (56 - i * 8)) & 0xFFL);
+        putBrand4(b, 16, major);
+        for (int i = 0; i < compats.length; i++) putBrand4(b, 24 + i * 4, compats[i]);
+        return b;
+    }
+
+    private static void putBrand4(byte[] dst, int off, String brand) {
+        for (int i = 0; i < 4; i++) dst[off + i] = (byte) brand.charAt(i);
     }
 }

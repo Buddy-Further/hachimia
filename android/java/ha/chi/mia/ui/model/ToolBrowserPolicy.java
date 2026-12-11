@@ -1,8 +1,8 @@
 package ha.chi.mia.ui.model;
 
+import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -43,7 +43,9 @@ public final class ToolBrowserPolicy {
         if (direct != null) return direct;
         if (s.matches("(?i)^https?://.*")) return webUrl(encodeNonAuthority(s));
         if (s.matches(BLOCKED_SCHEME_PREFIX) || s.matches("(?i)^[a-z][a-z0-9+.-]*://.*")) return null;
-        String encoded = URLEncoder.encode(s, StandardCharsets.UTF_8).replace("+", "%20");
+        String encoded;
+        try { encoded = URLEncoder.encode(s, "UTF-8").replace("+", "%20"); }
+        catch (UnsupportedEncodingException e) { throw new IllegalStateException(e); }
         return webUrl("https://www.bing.com/search?q=" + encoded);
     }
 

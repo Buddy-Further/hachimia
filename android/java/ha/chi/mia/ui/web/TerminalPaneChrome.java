@@ -14,12 +14,12 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import ha.chi.mia.ui.net.TerminalGatewayClient.Session;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -129,7 +129,7 @@ final class TerminalPaneChrome extends LinearLayout {
     }
 
     void streamStatus(String text) { if (retry.getVisibility() != VISIBLE) status(text, false); }
-    void toast(String text) { Toast.makeText(getContext(), text, Toast.LENGTH_SHORT).show(); }
+    void toast(String text) { UiToast.show(getContext(), theme, text); }
 
     void sessions(List<Session> next, String selectedId, boolean enabled) {
         if (sessions.equals(next) && selected.equals(selectedId) && ready == enabled) return;

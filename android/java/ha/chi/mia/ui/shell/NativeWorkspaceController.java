@@ -14,6 +14,7 @@ import ha.chi.mia.ui.drawer.DrawerCallbacks;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
+import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.LiveStatusModels;
@@ -384,9 +385,10 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     @Override public boolean onBrowseFiles() { if (openFilesPane == null) return false; openFilesPane.run(); return true; }
     @Override public void onNewSession() { onSwitchToNewChat(); }
     @Override public void onPreviewAttachment(ComposerModels.AttachmentItem att) {
-        if (att == null || att.path().isEmpty()) { toast(att != null && !att.name().isEmpty() ? att.name() : NativeTheme.t("（无详细内容）")); return; }
-        if (!att.isImage()) { if (openPathHandler != null) openPathHandler.accept(att.path()); else toast(att.name().isEmpty() ? att.path() : att.name()); return; }
-        ChatLightboxDialog.show(act, new ImageBlock("att:" + att.path(), "", "user", att.path(), "", att.name(), 0, 0, false), chatView.imageLoader(), chatView.currentTheme(), NativePathRouteHelper.LIGHTBOX_SHARE);
+        if (att == null || att.path().isEmpty()) { toast(att != null && !att.name().isEmpty() ? ComposerTextUtil.displayAttachmentName(att.path(), att.name()) : NativeTheme.t("（无详细内容）")); return; }
+        String label = ComposerTextUtil.displayAttachmentName(att.path(), att.name());
+        if (!att.isImage()) { if (openPathHandler != null) openPathHandler.accept(att.path()); else toast(label.isEmpty() ? att.path() : label); return; }
+        ChatLightboxDialog.show(act, new ImageBlock("att:" + att.path(), "", "user", att.path(), "", label, 0, 0, false), chatView.imageLoader(), chatView.currentTheme(), NativePathRouteHelper.LIGHTBOX_SHARE);
     }
     @Override public boolean onLoadAttachmentThumb(String path, int reqPx, Consumer<android.graphics.Bitmap> onLoaded) { return chatView.loadThumb(path, reqPx, onLoaded); }
     @Override public void onTakeScreenshotDelayed(int delaySec) { actions.takeScreenshot(currentSessionId(), delaySec); }

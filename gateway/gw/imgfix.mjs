@@ -9,11 +9,28 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { log } from "./config.mjs";
 
-const IMG_EXT = new Set(["", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".avif", ".bmp"]);
-const VIDEO_MAJORS = new Set(["mp41", "mp42", "qt  ", "m4v ", "m4a ", "3gp4", "3gp5", "3gp6", "3g2a", "f4v "]);
-const HEIF_BRANDS = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1"]);
-const HEIF_COMPAT = new Set(["heic", "heix", "heim", "heis", "hevm", "hevs", "mif1"]);
+const MAX_FIX_BYTES = 64 * 1024 * 1024;
+const IMG_EXT = new Set(["", ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", ".heic", ".heif", ".hif", ".avif", ".bmp"]);
+const VIDEO_MAJORS = new Set([
+  "mp41", "mp42", "qt  ", "m4v ", "m4a ", "m4b ", "3gp4", "3gp5", "3gp6", "3gp7", "3g2a", "3g2b", "f4v ",
+  "isom", "iso2", "iso5", "iso6", "dash", "avc1", "mp4v",
+]);
+const VIDEO_COMPAT = new Set(["mp41", "mp42", "qt  ", "m4v "]);
+const EXPLICIT_HEIF_BRANDS = new Set(["heic", "heix", "heim", "heis", "hevm", "hevs"]);
 const AVIF_BRANDS = new Set(["avif", "avis"]);
+const MAGICK_ENV_ALLOW = ["PATH", "LD_LIBRARY_PATH", "LANG", "LC_ALL", "CCAPP_LOADER_BIN", "CCAPP_EXEC", "MAGICK_CONFIGURE_PATH"];
+// Android targetSdk >= 29 (W^X) 下 libccrun / exec-shim / termux-exec 所需的只读加载器变量（仅从网关自身 process.env 继承，同 pdf-tools.mjs）
+const MAGICK_WX_SHIM = [
+  "CCAPP_LD", "CCAPP_BIONIC_PRELOAD", "CCAPP_GLIBC_LIB", "CCAPP_GLIBC_PRELOAD",
+  "TERMUX_APP__DATA_DIR", "TERMUX_APP__LEGACY_DATA_DIR", "TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE", "ANDROID__BUILD_VERSION_SDK",
+];
+const MAGICK_LIMITS = [
+  "-limit", "memory", "256MiB",
+  "-limit", "map", "512MiB",
+  "-limit", "width", "32768",
+  "-limit", "height", "32768",
+  "-limit", "area", "120MP",
+];
 
 /** 按文件头认：{ ext, kind: "web"（WebView 和接口都认）| "heif" | "avif" } 或 null */
 export function sniffImage(buf) {
@@ -24,19 +41,39 @@ export function sniffImage(buf) {
   if (buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return { ext: ".webp", kind: "web" };
   if (buf.toString("latin1", 4, 8) === "ftyp") {
     const boxSize = buf.readUInt32BE(0);
-    const end = boxSize >= 12 && boxSize < buf.length ? boxSize : buf.length;
-    const brand = buf.toString("latin1", 8, 12).toLowerCase();
+    let end, majorOff, compatOff;
+    if (boxSize === 1) {
+      if (buf.length < 24) return null;
+      const largeSize = buf.readBigUInt64BE(8);
+      if (largeSize < 24n) return null;
+      end = largeSize < BigInt(buf.length) ? Number(largeSize) : buf.length;
+      majorOff = 16;
+      compatOff = 24;
+    } else {
+      if (boxSize === 0 || boxSize < 16 || buf.length < 16) return null;
+      end = boxSize < buf.length ? boxSize : buf.length;
+      majorOff = 8;
+      compatOff = 16;
+    }
+    const brand = buf.toString("latin1", majorOff, majorOff + 4).toLowerCase();
     if (VIDEO_MAJORS.has(brand)) return null;
     if (AVIF_BRANDS.has(brand)) return { ext: ".avif", kind: "avif" };
-    if (HEIF_BRANDS.has(brand)) return { ext: ".heic", kind: "heif" };
-    const miaf = brand === "miaf";
-    let found = null;
-    for (let off = 16; off + 4 <= end; off += 4) {
+    if (EXPLICIT_HEIF_BRANDS.has(brand)) return { ext: ".heic", kind: "heif" };
+    // 不对 mif1 / msf1 提前短路：先扫描全部 compatible_brands，区分 AVIF（mif1+avif / msf1+avis）与视频容器
+    let hasAvif = false, hasAvis = false, hasExplicitHeif = false, hasMif1Compat = false, hasVideoCompat = false;
+    for (let off = compatOff; off + 4 <= end; off += 4) {
       const cb = buf.toString("latin1", off, off + 4).toLowerCase();
-      if (cb === "avif" || (miaf && cb === "avis")) return { ext: ".avif", kind: "avif" };
-      if (HEIF_COMPAT.has(cb) || (miaf && HEIF_BRANDS.has(cb))) found = { ext: ".heic", kind: "heif" };
+      if (cb === "avif") hasAvif = true;
+      else if (cb === "avis") hasAvis = true;
+      else if (EXPLICIT_HEIF_BRANDS.has(cb)) hasExplicitHeif = true;
+      else if (cb === "mif1") hasMif1Compat = true;
+      else if (VIDEO_COMPAT.has(cb)) hasVideoCompat = true;
     }
-    if (found) return found;
+    if (hasAvif) return { ext: ".avif", kind: "avif" };
+    if (hasAvis && !hasVideoCompat) return { ext: ".avif", kind: "avif" };
+    if (hasVideoCompat && !hasExplicitHeif) return null;
+    if (hasExplicitHeif) return { ext: ".heic", kind: "heif" };
+    if (brand === "mif1" || brand === "msf1" || hasMif1Compat) return { ext: ".heic", kind: "heif" };
   }
   return null;
 }
@@ -44,22 +81,23 @@ const sameExt = (a, b) => a === b || (a === ".jpeg" && b === ".jpg") || (a === "
 
 function head(file) {
   const fd = fs.openSync(file, "r");
-  try { const b = Buffer.alloc(64); return b.subarray(0, fs.readSync(fd, b, 0, 64, 0)); } finally { fs.closeSync(fd); }
+  try { const b = Buffer.alloc(256); return b.subarray(0, fs.readSync(fd, b, 0, 256, 0)); } finally { fs.closeSync(fd); }
 }
 
-/** HEIF / AVIF → JPEG（magick 在工具包里；解析外来文件，HOME / TMPDIR 指到一次性目录，令牌类变量不给） */
+/** HEIF / AVIF → JPEG（magick 在工具包里；严格环境变量白名单 + 一次性隔离目录 + 解码资源上限） */
 async function toJpeg(src, dst) {
-  let env;
+  let srcEnv;
   // 和 inlineimg 缩图同一套工具环境（PATH 里有工具包的 magick）；别用 termEnv，它会顺手写终端的钥匙文件
-  try { env = { ...(await import("./claude.mjs")).toolEnv() }; } catch { env = { ...process.env }; }
+  try { srcEnv = { ...(await import("./claude.mjs")).toolEnv() }; } catch { srcEnv = { ...process.env }; }
   // 工具包的 bin 在前，网关自己的 PATH 兜底（找不到 magick 就按真实格式命名，见下）
-  env.PATH = [env.PATH, process.env.PATH].filter(Boolean).join(":");
-  for (const k of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/i.test(k)) delete env[k];
+  srcEnv.PATH = [srcEnv.PATH, process.env.PATH].filter(Boolean).join(":");
   const work = path.join(path.dirname(dst), `.imgfix-${crypto.randomBytes(6).toString("hex")}`);
-  fs.mkdirSync(work, { recursive: true });
-  env.HOME = work; env.TMPDIR = work;
+  fs.mkdirSync(work, { recursive: true, mode: 0o700 });
+  const env = { HOME: work, TMPDIR: work };
+  for (const k of MAGICK_ENV_ALLOW) if (srcEnv[k] != null) env[k] = String(srcEnv[k]);
+  for (const k of MAGICK_WX_SHIM) if (process.env[k] != null) env[k] = String(process.env[k]);
   return new Promise((ok) => {
-    execFile("magick", [src + "[0]", "-auto-orient", "-quality", "90", "jpg:" + dst], { timeout: 60000, env, cwd: work }, (err) => {
+    execFile("magick", [...MAGICK_LIMITS, src + "[0]", "-auto-orient", "-quality", "90", "jpg:" + dst], { timeout: 60000, env, cwd: work, killSignal: "SIGKILL" }, (err) => {
       fs.rmSync(work, { recursive: true, force: true });
       let good = false;
       try { good = !err && sniffImage(head(dst))?.ext === ".jpg"; } catch {}
@@ -77,6 +115,13 @@ export async function fixUploadedImage(file, ext) {
   try { s = sniffImage(head(file)); } catch {}
   if (!s) return ext;
   if (s.kind === "web") return sameExt(e, s.ext) ? ext : s.ext;
+  // 超过 64 MB 的 HEIF / AVIF 跳过转码仅修正扩展名，防止解码 OOM
+  let sz = 0;
+  try { sz = fs.statSync(file).size; } catch { return sameExt(e, s.ext) ? ext : s.ext; }
+  if (sz > MAX_FIX_BYTES) {
+    log(`[upload] ${path.basename(file)} 体积 ${sz}B 超出 ${MAX_FIX_BYTES}B 上限，跳过转 JPEG 仅修正扩展名`);
+    return sameExt(e, s.ext) ? ext : s.ext;
+  }
   // HEIF / AVIF：转 JPEG；转不了就按真实格式命名
   const out = file + ".jpg";
   if (await toJpeg(file, out)) {

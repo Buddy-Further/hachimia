@@ -5,8 +5,8 @@ import android.content.Context;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.SettingsOpsModels;
 
+import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -212,7 +212,9 @@ public final class SettingsOpsClient {
 
     public static String cliVersionsPath(String lang, boolean refresh) {
         String normalized = (lang == null || lang.trim().isEmpty()) ? "zh" : lang.trim();
-        String enc = URLEncoder.encode(normalized, StandardCharsets.UTF_8).replace("+", "%20");
+        String enc;
+        try { enc = URLEncoder.encode(normalized, "UTF-8").replace("+", "%20"); }
+        catch (UnsupportedEncodingException e) { throw new IllegalStateException(e); }
         return "/api/claude/versions?lang=" + enc + (refresh ? "&refresh=1" : "");
     }
 

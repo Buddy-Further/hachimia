@@ -67,6 +67,11 @@ public final class UiMotion {
 
     /** 浮层抽屉滑入（对齐 Web mo-drawer + mo-fade-in）。 */
     public static void drawerSlideIn(View panel, View scrim, boolean rtl) {
+        drawerSlideIn(panel, scrim, rtl, 0f);
+    }
+
+    /** 浮层抽屉滑入（可显式传入当前抽屉宽，避免首次展开布局前按 300dp 估算）。 */
+    public static void drawerSlideIn(View panel, View scrim, boolean rtl, float widthPx) {
         if (panel == null) return;
         nextGen(panel, TAG_DRAWER_GEN);
         panel.animate().setListener(null).cancel();
@@ -76,7 +81,8 @@ public final class UiMotion {
             scrim.setAlpha(0f);
             scrim.animate().alpha(1f).setDuration(180L).setInterpolator(Interp.EASE_IN_OUT).start();
         }
-        float w = panel.getWidth() > 0 ? panel.getWidth() : panel.getResources().getDisplayMetrics().density * 300f;
+        float w = widthPx > 0f ? widthPx
+            : (panel.getWidth() > 0 ? panel.getWidth() : panel.getResources().getDisplayMetrics().density * 300f);
         panel.setTranslationX(rtl ? w : -w);
         panel.animate().translationX(0f).setDuration(220L).setInterpolator(Interp.EASE_OUT_SNAP).start();
     }

@@ -92,3 +92,88 @@ test("预览页不许注册 Service Worker：取 worker 脚本的请求一律拒
     assert.equal((await fetch(base + "assets/app.js")).status, 200, "普通脚本照常");
   }
 });
+
+test("X-CC-Preview-Up: 1 支持虚拟 Origin 反代向上查找二次资源，且 .env 命中 403 立即止步不上爬", async () => {
+  const api = (b) => fetch(`http://127.0.0.1:${gw.address().port}/api/preview`, { method: "POST", body: JSON.stringify(b) }).then((r) => r.json());
+  const subDir = path.join(site, "sub");
+  fs.mkdirSync(subDir, { recursive: true });
+  fs.writeFileSync(path.join(subDir, "page.html"), "<script src=\"/assets/app.js\"></script>");
+  fs.writeFileSync(path.join(CFG.workspace, "ws-outer-secret.txt"), "outer");
+  try {
+    const r = await api({ path: path.join(subDir, "page.html") });
+    const base = r.url.replace(/page\.html$/, "");
+    const origin = new URL(r.url).origin;
+
+    // 1) 无 X-CC-Preview-Up 且无 Referer 时，子目录找不到 assets/app.js -> 404
+    assert.equal((await fetch(base + "assets/app.js")).status, 404);
+    // 2) 带 X-CC-Preview-Up: 1 时，在预授 bases 范围内向上命中 site/assets/app.js -> 200
+    const upRes = await fetch(base + "assets/app.js", { headers: { "X-CC-Preview-Up": "1" } });
+    assert.equal(upRes.status, 200);
+    assert.equal(await upRes.text(), "1");
+    // 3) 绝不能越过 broad dir 爬进 workspace 根
+    assert.equal((await fetch(base + "ws-outer-secret.txt", { headers: { "X-CC-Preview-Up": "1" } })).status, 404);
+
+    // 4) .env 命中 PREVIEW_DENY -> 403 且绝不上爬（无论 X-CC-Preview-Up 还是 Referer）
+    assert.equal((await fetch(base + ".env", { headers: { "X-CC-Preview-Up": "1" } })).status, 403, "X-CC-Preview-Up 不得放行 .env");
+    assert.equal((await fetch(`${origin}/.env`, { headers: { Referer: r.url } })).status, 403, "viaRef 不得放行上级 .env");
+
+    // 5) 子目录本身有 .env（403）时立刻止步返回 403，且非点名外链软链命中 403 也不继续向上爬
+    fs.writeFileSync(path.join(subDir, ".env"), "SUB=1");
+    assert.equal((await fetch(base + ".env", { headers: { "X-CC-Preview-Up": "1" } })).status, 403);
+    const escLink = path.join(subDir, "assets-esc.js");
+    fs.writeFileSync(path.join(site, "assets-esc.js"), "parent-ok");
+    fs.symlinkSync(path.join(CFG.workspace, "ws-outer-secret.txt"), escLink);
+    try {
+      assert.equal((await fetch(base + "assets-esc.js", { headers: { "X-CC-Preview-Up": "1" } })).status, 403, "命中 403 后绝不可继续向上查找同名父文件");
+    } finally {
+      fs.rmSync(escLink, { force: true });
+      fs.rmSync(path.join(site, "assets-esc.js"), { force: true });
+    }
+  } finally {
+    fs.rmSync(path.join(CFG.workspace, "ws-outer-secret.txt"), { force: true });
+  }
+});
+
+test("M-2 兄弟页策略加固：联网页同目录的 SVG/XHTML/XHT/XML 文档与 Worker/SharedWorker 均强制下发离线 CSP", async () => {
+  const api = (b) => fetch(`http://127.0.0.1:${gw.address().port}/api/preview`, { method: "POST", body: JSON.stringify(b) }).then((r) => r.json());
+  for (const [f, body] of Object.entries({
+    "sib.svg": "<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+    "sib.xhtml": "<html xmlns='http://www.w3.org/1999/xhtml'/>",
+    "sib.xht": "<html xmlns='http://www.w3.org/1999/xhtml'/>",
+    "sib.xml": "<?xml version='1.0'?><root/>",
+    "assets/worker.js": "self.onmessage = () => {};",
+  })) {
+    fs.writeFileSync(path.join(site, f), body);
+  }
+  const r = await api({ path: path.join(site, "index.html"), net: true });
+  assert.equal(r.net, true);
+  const base = r.url.replace(/index\.html$/, "");
+  const getCsp = (rel, headers = {}) => new Promise((ok, no) => http.get(base + rel, { headers }, (res) => {
+    res.resume();
+    ok({ status: res.statusCode, csp: res.headers["content-security-policy"] || null });
+  }).on("error", no));
+
+  try {
+    // 1) 主页与普通脚本照常无 CSP
+    assert.equal((await getCsp("index.html", { "sec-fetch-mode": "navigate" })).csp, null);
+    assert.equal((await getCsp("assets/app.js", { "sec-fetch-mode": "no-cors", "sec-fetch-dest": "script" })).csp, null);
+
+    // 2) 非 g.page 的 SVG/XHTML/XHT/XML 无论 navigate 还是 cors/no-cors 都强制带 PV_CSP
+    for (const doc of ["sib.svg", "sib.xhtml", "sib.xht", "sib.xml"]) {
+      for (const mode of ["navigate", "no-cors", "cors"]) {
+        const res = await getCsp(doc, { "sec-fetch-mode": mode });
+        assert.equal(res.status, 200, `${doc} (${mode})`);
+        assert.match(res.csp || "", /connect-src 'self'/, `${doc} (${mode}) 必须强制下发离线 CSP`);
+      }
+    }
+
+    // 3) Worker / SharedWorker 强制带 PV_CSP
+    for (const dest of ["worker", "sharedworker"]) {
+      const res = await getCsp("assets/worker.js", { "sec-fetch-mode": "same-origin", "sec-fetch-dest": dest });
+      assert.equal(res.status, 200, dest);
+      assert.match(res.csp || "", /connect-src 'self'/, `sec-fetch-dest=${dest} 必须强制下发离线 CSP`);
+    }
+  } finally {
+    await api({ path: path.join(site, "index.html"), net: false });
+  }
+});

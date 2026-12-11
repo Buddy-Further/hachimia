@@ -20,9 +20,9 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.theme.UiPrefsStore;
+import ha.chi.mia.ui.theme.UiToast;
 
-import android.widget.Toast;
-
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.function.BiConsumer;
@@ -159,12 +159,22 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
         Runnable apply = () -> {
             if (destroyed) return;
             String targetOwner = owner.isEmpty() ? composerView.captureOwnerToken() : owner;
+            List<ComposerModels.AttachmentItem> valid = new ArrayList<>(items.size());
             for (NativeHostBridge.UploadedGatewayFile it : items) {
                 if (it != null && it.path() != null && !it.path().isEmpty()) {
-                    composerView.addAttachment(targetOwner, new ComposerModels.AttachmentItem(
+                    valid.add(new ComposerModels.AttachmentItem(
                         it.path(), it.name(), it.kind(), it.size(), it.size() > ComposerModels.BIG_ATTACH_BYTES));
                 }
             }
+            if (valid.isEmpty()) return;
+            if (!composerView.isCurrentOwner(targetOwner)) {
+                composerView.draftStore().putAway(composerView.resolveStorageSessionId(targetOwner), "", valid);
+                UiToast.show(act, chatView.currentTheme(), valid.size() == 1
+                    ? NativeTheme.t("附件已放入原会话草稿")
+                    : NativeTheme.f("{0} 个文件已附加到刚才那个会话的草稿", valid.size()));
+                return;
+            }
+            for (ComposerModels.AttachmentItem item : valid) composerView.addAttachment(targetOwner, item);
         };
         if (Looper.myLooper() == Looper.getMainLooper()) apply.run();
         else ui.post(apply);
@@ -216,7 +226,7 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
         NativeSessionMetaSync meta, String sid, boolean sessionRunning, BiConsumer<String, String> onMoved
     ) {
         if (!sid.isEmpty() && sessionRunning) {
-            Toast.makeText(act, NativeTheme.t("这个会话还在跑，等它停下再挪"), Toast.LENGTH_SHORT).show();
+            UiToast.show(act, chatView.currentTheme(), NativeTheme.t("这个会话还在跑，等它停下再挪"));
             return;
         }
         if (io.isShutdown()) return;
@@ -227,7 +237,7 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
                 if (r.ok()) meta.applyProjectsSnapshot(r.projects(), r.workspace());
                 if (!sid.equals(chatView.controller().store().getState().sessionId())) return;
                 List<NativeDrawerClient.ProjectItem> list = meta.cachedProjects();
-                if (list.isEmpty()) { Toast.makeText(act, NativeTheme.t("项目") + ": 0", Toast.LENGTH_SHORT).show(); return; }
+                if (list.isEmpty()) { UiToast.show(act, chatView.currentTheme(), NativeTheme.t("项目") + ": 0"); return; }
                 NativeDrawerClient.ProjectItem active = sid.isEmpty()
                     ? findProjectById(list, meta.draftProjectId())
                     : projectByCwd(list, meta.effectiveSessionCwd(sid));
@@ -258,11 +268,11 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
             ui.post(() -> {
                 if (act.isFinishing() || act.isDestroyed()) return;
                 if (!r.ok()) {
-                    Toast.makeText(act, r.error().isEmpty() ? NativeTheme.t("操作失败") : r.error(), Toast.LENGTH_SHORT).show();
+                    UiToast.show(act, chatView.currentTheme(), r.error().isEmpty() ? NativeTheme.t("操作失败") : r.error());
                     return;
                 }
                 String nextCwd = !r.cwd().isEmpty() ? r.cwd() : (chosen != null ? chosen.path() : "");
-                Toast.makeText(act, chosen != null ? NativeTheme.f("已移到「{0}」", chosen.name()) : NativeTheme.t("已移出项目"), Toast.LENGTH_SHORT).show();
+                UiToast.show(act, chatView.currentTheme(), chosen != null ? NativeTheme.f("已移到「{0}」", chosen.name()) : NativeTheme.t("已移出项目"));
                 if (onMoved != null) {
                     onMoved.accept(expectedSid, nextCwd);
                 } else if (expectedSid.equals(chatView.controller().store().getState().sessionId())) {
@@ -346,8 +356,8 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
         if (!clean.startsWith(prefix) || !clean.endsWith(suffix)) return "";
         String raw = clean.substring(prefix.length(), clean.length() - suffix.length());
         if (raw.isEmpty() || raw.indexOf('/') >= 0) return "";
-        try { return java.net.URLDecoder.decode(raw, java.nio.charset.StandardCharsets.UTF_8); }
-        catch (IllegalArgumentException bad) { return raw; }
+        try { return java.net.URLDecoder.decode(raw, "UTF-8"); }
+        catch (IllegalArgumentException | java.io.UnsupportedEncodingException bad) { return raw; }
     }
 
     static void handleSessionsMoved(
@@ -393,8 +403,8 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
             String raw = apiPath.substring(idx + 5);
             int amp = raw.indexOf('&');
             if (amp >= 0) raw = raw.substring(0, amp);
-            try { delPath = java.net.URLDecoder.decode(raw, java.nio.charset.StandardCharsets.UTF_8); }
-            catch (IllegalArgumentException ignored) { /* 保留原路径 */ delPath = raw; }
+            try { delPath = java.net.URLDecoder.decode(raw, "UTF-8"); }
+            catch (IllegalArgumentException | java.io.UnsupportedEncodingException ignored) { /* 保留原路径 */ delPath = raw; }
         }
         String sid = ctrl.currentSessionId();
         String curCwd = sid.isEmpty() ? meta.draftProjectPath() : meta.effectiveSessionCwd(sid);

@@ -11,6 +11,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ScrollView;
@@ -24,6 +25,7 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SkinVisuals;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -48,6 +50,7 @@ public final class QuotaPopoverHelper {
         ComposerModels.QuotaBrief quota;
         Runnable onRefreshQuota, onOpenUsage;
         TextView titleTv, refreshTv;
+        FrameLayout overlayHost;
         boolean refreshing;
         final Runnable resetRefreshGuard = () -> setRefreshing(false);
 
@@ -103,11 +106,20 @@ public final class QuotaPopoverHelper {
 
         buildChrome(ctx, st, anchor);
         renderBody(ctx, st);
-        pop.setOnDismissListener(() -> { st.ui.removeCallbacks(st.resetRefreshGuard); if (active == st) active = null; });
+        pop.setOnDismissListener(() -> {
+            st.ui.removeCallbacks(st.resetRefreshGuard);
+            if (st.overlayHost != null) { UiToast.unregisterOverlayHost(st.overlayHost); st.overlayHost = null; }
+            if (active == st) active = null;
+        });
 
         int xOff = Math.max(theme.dp(8), (availW - popW) / 2);
         try {
             pop.showAsDropDown(anchor, xOff, theme.dp(6), Gravity.START);
+            View rootView = pop.getContentView() != null ? pop.getContentView().getRootView() : null;
+            if (rootView instanceof FrameLayout fl) {
+                st.overlayHost = fl;
+                UiToast.registerOverlayHost(fl);
+            }
         } catch (WindowManager.BadTokenException ignored) {
             /* Activity 已销毁或窗口未就绪时安全忽略 */
             dismiss();
@@ -130,6 +142,7 @@ public final class QuotaPopoverHelper {
         active = null;
         if (st == null) return;
         st.ui.removeCallbacks(st.resetRefreshGuard);
+        if (st.overlayHost != null) { UiToast.unregisterOverlayHost(st.overlayHost); st.overlayHost = null; }
         try {
             if (st.pop.isShowing()) st.pop.dismiss();
         } catch (IllegalArgumentException ignored) {

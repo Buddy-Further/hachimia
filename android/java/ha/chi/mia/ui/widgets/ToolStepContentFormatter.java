@@ -459,6 +459,7 @@ public final class ToolStepContentFormatter {
         String s = inputPreview.toLowerCase(Locale.ROOT);
         return s.contains(".png") || s.contains(".jpg") || s.contains(".jpeg")
             || s.contains(".gif") || s.contains(".webp") || s.contains(".bmp")
+            || s.contains(".ico") || s.contains(".svg")
             || s.contains(".avif") || s.contains(".heic") || s.contains(".heif");
     }
 

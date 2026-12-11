@@ -13,8 +13,8 @@ export const MIME = {
   ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml",
   ".png": "image/png", ".webmanifest": "application/manifest+json", ".woff": "font/woff", ".woff2": "font/woff2",
   // 读图 / 读文件要用的类型
-  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
-  ".webp": "image/webp", ".bmp": "image/bmp", ".avif": "image/avif", ".heic": "image/heic", ".heif": "image/heif", ".ico": "image/x-icon",
+  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".jfif": "image/jpeg", ".gif": "image/gif",
+  ".webp": "image/webp", ".bmp": "image/bmp", ".avif": "image/avif", ".heic": "image/heic", ".heif": "image/heif", ".hif": "image/heif", ".ico": "image/x-icon",
   ".pdf": "application/pdf",
   ".mp4": "video/mp4", ".webm": "video/webm", ".mkv": "video/x-matroska", ".3gp": "video/3gpp",
   ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".flac": "audio/flac",
@@ -30,7 +30,7 @@ export const MIME = {
 };
 
 const EXT_KIND = {
-  image: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".ico", ".heic", ".heif"],
+  image: [".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", ".bmp", ".avif", ".ico", ".heic", ".heif", ".hif"],
   video: [".mp4", ".webm", ".mkv", ".mov", ".3gp"],
   audio: [".mp3", ".wav", ".ogg", ".m4a", ".flac", ".opus"],
   // Office：docx、表格在前端渲染；其余交给 LibreOffice 转 PDF

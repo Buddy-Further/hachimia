@@ -4,7 +4,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.os.Handler;
-import android.widget.Toast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.JsonWriter;
@@ -13,6 +12,7 @@ import ha.chi.mia.ui.net.TerminalGatewayClient;
 import ha.chi.mia.ui.net.TerminalGatewayClient.Session;
 import ha.chi.mia.ui.net.TerminalGatewayClient.StreamScope;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -51,6 +51,7 @@ final class TerminalCanvas {
     private long sequence;
     private boolean ready;
     private int fontSize;
+    private NativeTheme lastTheme;
     private IntConsumer onFontSizeChange;
 
     TerminalCanvas(Context context, TerminalGatewayClient gateway, Handler ui, Listener listener) {
@@ -168,6 +169,7 @@ final class TerminalCanvas {
     }
 
     void theme(NativeTheme theme) {
+        this.lastTheme = theme;
         web.setToolBackground(theme.bg);
         if (!ready) return;
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -208,7 +210,7 @@ final class TerminalCanvas {
         ClipboardManager clipboard = context.getSystemService(ClipboardManager.class);
         if (clipboard != null) {
             clipboard.setPrimaryClip(ClipData.newPlainText(NativeTheme.t("终端"), text));
-            Toast.makeText(context, copyToastMessage(selected, cut, charCut), Toast.LENGTH_SHORT).show();
+            UiToast.show(context, lastTheme, copyToastMessage(selected, cut, charCut));
         }
     }
 
@@ -222,7 +224,7 @@ final class TerminalCanvas {
         if (text == null) return;
         if (text.length() <= TerminalGatewayClient.MAX_INPUT) {
             post(Map.of("type", "paste", "text", text.toString(), "generation", current.generation()));
-        } else Toast.makeText(context, NativeTheme.t("终端粘贴内容过长"), Toast.LENGTH_SHORT).show();
+        } else UiToast.show(context, lastTheme, NativeTheme.t("终端粘贴内容过长"));
     }
 
     static int clampFontSize(int size) {

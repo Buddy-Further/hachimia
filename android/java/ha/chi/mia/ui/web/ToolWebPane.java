@@ -21,11 +21,14 @@ import ha.chi.mia.ui.net.DevBridgeClient;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /** An isolated surface for a trusted tool. No navigation, gateway origin, cookies or CCApp. */
@@ -38,6 +41,8 @@ final class ToolWebPane extends FrameLayout {
     // Allow the full 64 KiB stdin budget even when each control byte is a 6-character JSON escape.
     private static final int MAX_MESSAGE = 6 * 64 * 1024 + 1024;
     private static final Map<String, ToolWebPane> DOCUMENT_WORKERS = new ConcurrentHashMap<>();
+    private record PreviewWorker(Function<WebResourceRequest, WebResourceResponse> handler, BooleanSupplier isOffline) {}
+    private static final Map<String, PreviewWorker> PREVIEW_WORKERS = new ConcurrentHashMap<>();
 
     record BundledAsset(String name, String mime) {}
     interface ReadApi { WebResourceResponse read(String pathAndQuery, String range); }
@@ -95,6 +100,38 @@ final class ToolWebPane extends FrameLayout {
         } catch (RuntimeException unavailable) { /* Optional tool creation can fail separately from startup. */ }
     }
 
+    static void registerPreviewWorker(String host, Function<WebResourceRequest, WebResourceResponse> handler) {
+        registerPreviewWorker(host, handler, () -> true);
+    }
+
+    static void registerPreviewWorker(
+        String host, Function<WebResourceRequest, WebResourceResponse> handler, BooleanSupplier isOffline
+    ) {
+        if (host == null || host.isEmpty() || handler == null) return;
+        PREVIEW_WORKERS.put(host.toLowerCase(Locale.ROOT),
+            new PreviewWorker(handler, isOffline == null ? () -> true : isOffline));
+    }
+
+    static void unregisterPreviewWorker(String host) {
+        if (host == null || host.isEmpty()) return;
+        PREVIEW_WORKERS.remove(host.toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean hasActiveOfflinePreview() {
+        for (PreviewWorker pw : PREVIEW_WORKERS.values()) {
+            if (pw != null && pw.isOffline().getAsBoolean()) return true;
+        }
+        return false;
+    }
+
+    private static String normalizePreviewHostKey(Uri u) {
+        if (u == null || !"https".equalsIgnoreCase(u.getScheme())) return null;
+        String auth = u.getEncodedAuthority();
+        if (auth == null || auth.isEmpty()) return null;
+        String low = auth.toLowerCase(Locale.ROOT);
+        return low.endsWith(":443") ? low.substring(0, low.length() - 4) : low;
+    }
+
     private static void installDevWorkerGuard() {
         ServiceWorkerController controller = ServiceWorkerController.getInstance();
         var settings = controller.getServiceWorkerWebSettings();
@@ -104,21 +141,29 @@ final class ToolWebPane extends FrameLayout {
         controller.setServiceWorkerClient(new ServiceWorkerClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
                 // Android also routes dedicated worker imports through this client:
-                // 1. Verified document workers use their exact signed static allowlist;
-                // 2. All Service-Worker registrations/fetches and all internal/gateway origins are blocked;
-                // 3. Dedicated Web Workers for ordinary pages/dev servers in BrowserToolPanel pass through.
+                // 1. All Service-Worker registrations/fetches are blocked first;
+                // 2. Verified document workers use their exact signed static allowlist;
+                // 3. Registered HTML preview virtual hosts route through BrowserPreviewProxy;
+                // 4. Internal/gateway origins are blocked; active offline/unapproved previews block external workers;
+                // 5. Dedicated Web Workers for ordinary pages/dev servers in BrowserToolPanel pass through.
+                if (request == null || header(request, "Service-Worker") != null) return blocked();
                 Uri u = request.getUrl();
                 String raw = u == null ? "" : u.toString();
                 String authority = u == null ? null : u.getEncodedAuthority();
                 ToolWebPane pane = authority == null ? null : DOCUMENT_WORKERS.get(authority);
                 if (pane != null) {
-                    if (pane.web == null || header(request, "Service-Worker") != null) return blocked();
+                    if (pane.web == null) return blocked();
                     String path = pane.readPath(request);
                     return path != null && pane.verified.test(path) ? pane.readVerified(path) : blocked();
                 }
-                if (header(request, "Service-Worker") != null || BrowserWebViewHelper.isForbiddenUrl(raw)) {
-                    return blocked();
+                String previewKey = normalizePreviewHostKey(u);
+                PreviewWorker preview = previewKey == null ? null : PREVIEW_WORKERS.get(previewKey);
+                if (preview != null) {
+                    WebResourceResponse resp = preview.handler().apply(request);
+                    return resp != null ? resp : blocked();
                 }
+                if (BrowserWebViewHelper.isForbiddenUrl(raw)) return blocked();
+                if (hasActiveOfflinePreview() && !BrowserWebViewHelper.isLocalDataScheme(raw)) return blocked();
                 return null;
             }
         });
@@ -224,7 +269,9 @@ final class ToolWebPane extends FrameLayout {
     }
 
     private static String header(WebResourceRequest request, String key) {
-        for (var h : request.getRequestHeaders().entrySet()) if (key.equalsIgnoreCase(h.getKey())) return h.getValue();
+        Map<String, String> headers = request == null ? null : request.getRequestHeaders();
+        if (headers == null) return null;
+        for (var h : headers.entrySet()) if (key.equalsIgnoreCase(h.getKey())) return h.getValue();
         return null;
     }
 

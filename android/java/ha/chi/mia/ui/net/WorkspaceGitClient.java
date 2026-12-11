@@ -7,8 +7,8 @@ import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.WorkspaceGitModels;
 
 import java.io.IOException;
+import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -363,5 +363,8 @@ public final class WorkspaceGitClient {
         if (value == null || value.trim().isEmpty()) throw new IllegalArgumentException(msg);
         return value.trim();
     }
-    private static String enc(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8); }
+    private static String enc(String value) {
+        try { return URLEncoder.encode(value, "UTF-8"); }
+        catch (UnsupportedEncodingException e) { throw new IllegalStateException(e); }
+    }
 }

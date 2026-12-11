@@ -11,8 +11,8 @@ import ha.chi.mia.ui.model.SettingsProviderModels.ProviderEntry;
 import ha.chi.mia.ui.model.SettingsProviderModels.ProvidersData;
 import ha.chi.mia.ui.model.UiBlock;
 
+import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -403,7 +403,8 @@ public final class SettingsProviderClient {
     }
 
     private static String urlEncode(String s) {
-        return URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8).replace("+", "%20");
+        try { return URLEncoder.encode(s == null ? "" : s, "UTF-8").replace("+", "%20"); }
+        catch (UnsupportedEncodingException e) { throw new IllegalStateException(e); }
     }
 
     private static String errOf(String s) { return s == null || s.isEmpty() ? "?" : s; }

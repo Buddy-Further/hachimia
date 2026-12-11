@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Toast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
@@ -17,6 +16,7 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.UiPrefsStore;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -213,7 +213,7 @@ final class NativeUiSyncHelper {
                 if (finalOk) {
                     loggedIn = false;
                     loginEmail = "";
-                    Toast.makeText(act, NativeTheme.t("已退出登录"), Toast.LENGTH_SHORT).show();
+                    UiToast.show(act, chatView.currentTheme(), NativeTheme.t("已退出登录"));
                     applyStoredProfile(UiPrefsStore.getString(act, "cc.profile", ""));
                     if (listener != null) {
                         listener.onAccountMenuStateChanged(loginMode, false, updateCount);
@@ -221,7 +221,7 @@ final class NativeUiSyncHelper {
                     }
                     refreshAccountState();
                 } else {
-                    Toast.makeText(act, NativeTheme.f("退出失败：{0}", finalMsg), Toast.LENGTH_SHORT).show();
+                    UiToast.show(act, chatView.currentTheme(), NativeTheme.f("退出失败：{0}", finalMsg));
                 }
             });
         });

@@ -4,6 +4,7 @@ import android.view.View;
 
 import ha.chi.mia.ui.model.BlockReducer;
 import ha.chi.mia.ui.model.ChatState;
+import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.ContextUsageState;
 import ha.chi.mia.ui.model.InlineSpan;
 import ha.chi.mia.ui.model.NativeSessionPage;
@@ -14,6 +15,7 @@ import ha.chi.mia.ui.model.UiBlock;
 import ha.chi.mia.ui.shell.ChatFrameBatcher;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.UiMotion;
+import ha.chi.mia.ui.theme.UiToast;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
 import ha.chi.mia.ui.widgets.ToolStepBatchHelper;
@@ -641,7 +643,7 @@ public final class SmoothnessPerfRegressionTest {
         check(spinSrc.contains("drawArc(") && spinSrc.contains("start()") && spinSrc.contains("isShown()"),
             "SpinRingDrawable remains intact");
 
-        // 10. HEIF/AVIF pre-upload transcoding, ImageDecoder & top-anchored UiToast contracts
+        // 15. HEIF/AVIF pre-upload transcoding, ImageDecoder, UiToast, ComposerTextUtil & drawer gesture contracts
         byte[] heicHdr = new byte[] { 0, 0, 0, 24, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c', 0, 0, 0, 0, 'm', 'i', 'f', '1', 'h', 'e', 'i', 'c' };
         byte[] miafHeic = new byte[] { 0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'i', 'a', 'f', 0, 0, 0, 0, 'm', 'i', 'f', '1', 'h', 'e', 'i', 'c' };
         byte[] avifHdr = new byte[] { 0, 0, 0, 20, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f', 0, 0, 0, 0, 'm', 'i', 'f', '1' };
@@ -659,10 +661,101 @@ public final class SmoothnessPerfRegressionTest {
         check("巨婴模型完整解释.docx".equals(ha.chi.mia.ui.chat.blocks.NoteBinder.formatUserFilePillLabel(
                 "📎 /data/user/0/ha.chi.mia/files/home/workspace/uploads/20261211092356-巨婴模型完整解释.docx")),
             "NoteBinder hides upload timestamp stamp on user file pill");
+
+        // UiToast pure-JVM geometry & overlay API contracts
+        check(UiToast.computeTopOffsetPx(90, 3f, 3f) == 276,
+            "UiToast.computeTopOffsetPx uses 62dp baseline offset on standard font scale");
+        check(UiToast.computeTopOffsetPx(90, 3f, 4.5f) == 324,
+            "UiToast.computeTopOffsetPx scales above 62dp for large font scale (36sp + 24dp)");
+        check(UiToast.computeTopOffsetPx(-12, 0f, 0f) == 62,
+            "UiToast.computeTopOffsetPx clamps negative inset and invalid density safely");
+        check(UiToast.computeMaxWidthPx(1440, 3f) == 1140,
+            "UiToast.computeMaxWidthPx relaxes cap to 380dp on wide screens");
+        check(UiToast.computeMaxWidthPx(1080, 3f) == 960,
+            "UiToast.computeMaxWidthPx keeps 40dp side margins on 360dp phone");
+        check(UiToast.computeMaxWidthPx(0, 2f) == 640 && UiToast.computeMaxWidthPx(160, 1f) == 160,
+            "UiToast.computeMaxWidthPx handles unmeasured and narrow roots");
+        check(hasMethod(UiToast.class, "bindDialog", android.app.Dialog.class)
+                && hasMethod(UiToast.class, "registerOverlayHost", android.view.ViewGroup.class)
+                && hasMethod(UiToast.class, "unregisterOverlayHost", android.view.ViewGroup.class),
+            "UiToast exposes Dialog & overlay host stack APIs");
+        check(hasMethod(UiMotion.class, "drawerSlideIn", View.class, View.class, boolean.class, float.class),
+            "UiMotion exposes drawerSlideIn overload with explicit widthPx");
+
+        // ComposerTextUtil timestamp & uploads direct-parent boundary contracts
+        check("report.pdf".equals(ComposerTextUtil.stripUploadStamp("20261211092356-report.pdf"))
+                && "a.txt".equals(ComposerTextUtil.stripUploadStamp("20260101000000-a.txt"))
+                && "z.png".equals(ComposerTextUtil.stripUploadStamp("20261231235959-z.png")),
+            "stripUploadStamp strips valid calendar timestamps");
+        for (String badStamp : new String[] {
+            "20260011092356-a.pdf", "20261311092356-a.pdf",
+            "20261200092356-a.pdf", "20261232092356-a.pdf",
+            "20261211242356-a.pdf", "20261211096056-a.pdf", "20261211092360-a.pdf",
+            "20261211092356-   ", "20261211092356-.", "20261211092356-..", "20261211092356-.docx"
+        }) {
+            check(badStamp.equals(ComposerTextUtil.stripUploadStamp(badStamp)),
+                "stripUploadStamp preserves invalid/unsafe name: " + badStamp);
+        }
+        check("doc.pdf".equals(ComposerTextUtil.displayAttachmentName("/ws/uploads/20261211092356-doc.pdf", ""))
+                && "doc.pdf".equals(ComposerTextUtil.displayAttachmentName("C:\\ws\\uploads\\20261211092356-doc.pdf", ""))
+                && "doc.pdf".equals(ComposerTextUtil.displayAttachmentName("/ws/uploads/20261211092356-doc.pdf/", "")),
+            "displayAttachmentName strips direct uploads children across slash, backslash and trailing slash");
+        check("20261211092356-doc.pdf".equals(ComposerTextUtil.displayAttachmentName("/project/uploads/sub/20261211092356-doc.pdf", ""))
+                && "20261211092356-doc.pdf".equals(ComposerTextUtil.displayAttachmentName("/project/my-uploads/20261211092356-doc.pdf", "")),
+            "displayAttachmentName does not strip nested subdirs under uploads or unrelated dirs");
+        check(ComposerTextUtil.isImagePath("favicon.ico"), "ComposerTextUtil.isImagePath recognizes .ico");
+
+        // UiToast / overlay / Toast migration / drawer gesture structural regressions
+        String uiToastSrc = readSrc("android/java/ha/chi/mia/ui/theme/UiToast.java");
+        check(uiToastSrc.contains("class Api30") && uiToastSrc.contains("class Api28")
+                && uiToastSrc.contains("WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()")
+                && uiToastSrc.contains("setMaxLines(4)") && uiToastSrc.contains("announceForAccessibility")
+                && uiToastSrc.contains("private boolean showing;")
+                && uiToastSrc.contains("ThemeDialogHelper.applyLowElevation("),
+            "UiToast isolates Api30/Api28 insets, allows 4 lines, announces for TalkBack, tracks showing and uses low elevation");
+        String formKitSrc = readSrc("android/java/ha/chi/mia/ui/widgets/FormControlsKit.java");
+        check(formKitSrc.contains("UiToast.bindDialog(dialog)"),
+            "GoldenDialog binds itself to UiToast overlay stack");
+        String quotaPopSrc = readSrc("android/java/ha/chi/mia/ui/shell/QuotaPopoverHelper.java");
+        check(quotaPopSrc.contains("UiToast.registerOverlayHost(") && quotaPopSrc.contains("UiToast.unregisterOverlayHost("),
+            "QuotaPopoverHelper registers and unregisters its popup overlay host with UiToast");
+
         String actionsSrc = readSrc("android/java/ha/chi/mia/ui/shell/NativeWorkspaceActions.java");
         check(actionsSrc.contains("UiToast.show(") && !actionsSrc.contains("Toast.makeText("),
             "NativeWorkspaceActions uses top-anchored UiToast instead of bottom system Toast");
         check(composer.contains("UiToast.show(") && !composer.contains("Toast.makeText("),
             "ComposerView uses top-anchored UiToast instead of bottom system Toast");
+        for (String rel : new String[] {
+            "android/java/ha/chi/mia/MainBridgeShareHelper.java",
+            "android/java/ha/chi/mia/ui/shell/NativeBridgeEventsHelper.java",
+            "android/java/ha/chi/mia/ui/widgets/PermCardActionsHelper.java",
+            "android/java/ha/chi/mia/ui/shell/NativeUiSyncHelper.java",
+            "android/java/ha/chi/mia/ui/shell/PathSaveAsStore.java",
+            "android/java/ha/chi/mia/ui/files/WorkspaceFilesController.java",
+            "android/java/ha/chi/mia/ui/files/WorkspaceGitPanel.java",
+            "android/java/ha/chi/mia/ui/files/WorkspaceArchivePanel.java",
+            "android/java/ha/chi/mia/ui/web/TerminalCanvas.java",
+            "android/java/ha/chi/mia/ui/web/TerminalPaneChrome.java"
+        }) {
+            String src = readSrc(rel);
+            check(!src.contains("Toast.makeText(") && (src.contains("UiToast.show(") || src.contains("UiToast.showLong(")),
+                rel + " migrated all Toast.makeText calls to UiToast");
+        }
+
+        String drawerHostSrc = readSrc("android/java/ha/chi/mia/ui/shell/NativeWorkspaceDrawerHost.java");
+        int syncPos = drawerHostSrc.indexOf("void syncDrawerPlacement(");
+        int dockedCleanupPos = drawerHostSrc.indexOf("if (docked) {", syncPos);
+        int overlayGuardPos = drawerHostSrc.indexOf("if (overlayShown == overlay) return;", syncPos);
+        check(syncPos > 0 && dockedCleanupPos > syncPos && overlayGuardPos > dockedCleanupPos
+                && drawerHostSrc.contains("UiMotion.drawerSlideIn(overlayPanel, scrimView, rtl, overlayWidthPx)")
+                && drawerHostSrc.contains("applySwipeVisuals()"),
+            "NativeWorkspaceDrawerHost unconditionally cleans overlay when docked before overlayShown guard and refreshes swipe visuals");
+
+        String swipeHelperSrc = readSrc("android/java/ha/chi/mia/ui/shell/OverlayDrawerSwipeHelper.java");
+        int beginCandPos = swipeHelperSrc.indexOf("private void beginCandidate(");
+        int revertPos = swipeHelperSrc.indexOf("if (isDragging()) cancelDragRevert();", beginCandPos);
+        int pointerChkPos = swipeHelperSrc.indexOf("ev.getPointerCount()", beginCandPos);
+        check(beginCandPos > 0 && revertPos > beginCandPos && pointerChkPos > revertPos,
+            "OverlayDrawerSwipeHelper.beginCandidate reverts any lingering drag before starting a new candidate");
     }
 }

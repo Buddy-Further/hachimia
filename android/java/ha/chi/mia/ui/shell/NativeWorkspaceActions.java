@@ -17,12 +17,14 @@ import ha.chi.mia.ui.widgets.PermCardStateHelper;
 
 import java.io.File;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * 封装附件选择/拍照/截屏上传与聊天块交互动作（权限决议、步骤详情、子代理过程懒拉取），消息操作委托 NativeWorkspaceSessionOps。
@@ -79,7 +81,7 @@ final class NativeWorkspaceActions {
         try {
             act.startActivityForResult(NativeHostBridge.pickFilesIntent(true), REQ_NATIVE_PICK);
         } catch (Exception e) {
-            toast("无法打开文件选择器：" + e.getMessage());
+            toast(NativeTheme.f("无法打开文件选择器：{0}", safeErr(e.getMessage())));
         }
     }
 
@@ -90,7 +92,7 @@ final class NativeWorkspaceActions {
             pendingCamFile = f;
             act.startActivityForResult(NativeHostBridge.cameraIntent(act, f), REQ_NATIVE_CAM);
         } catch (Exception e) {
-            toast("无法启动相机：" + e.getMessage());
+            toast(NativeTheme.f("打不开相机：{0}", safeErr(e.getMessage())));
         }
     }
 
@@ -132,7 +134,7 @@ final class NativeWorkspaceActions {
         if (destroyed || io.isShutdown()) return;
         byte[] png = NativeHostBridge.captureWindowPngBytes(act);
         if (png == null || png.length == 0) {
-            toast("截屏失败");
+            toast(NativeTheme.t("截屏失败"));
             return;
         }
         String name = "screenshot-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".png";
@@ -145,7 +147,7 @@ final class NativeWorkspaceActions {
                 if (r.ok() && r.item() != null) {
                     if (composer.addAttachment(ownerToken, r.item())) toast(NativeTheme.t("截屏已附加"));
                 } else {
-                    toast(NativeTheme.f("「{0}」附加失败：{1}", name, r.error()));
+                    toast(NativeTheme.f("「{0}」附加失败：{1}", name, safeErr(r.error())));
                 }
             });
         });
@@ -187,13 +189,13 @@ final class NativeWorkspaceActions {
                 ui.post(() -> {
                     bumpUpload(owner, -1);
                     if (destroyed) return;
-                    if (!ok) toast("没拿到有效照片");
+                    if (!ok) toast(NativeTheme.t("没拿到照片"));
                     else if (finalUp != null && finalUp.ok() && finalUp.item() != null) {
                         if (composer.addAttachment(owner, finalUp.item())) {
                             toast(NativeTheme.f("已附加 {0}", ComposerTextUtil.displayAttachmentName(finalUp.item().path(), finalUp.item().name())));
                         }
                     } else {
-                        toast(NativeTheme.f("「{0}」附加失败：{1}", f.getName(), finalUp == null ? "" : finalUp.error()));
+                        toast(NativeTheme.f("「{0}」附加失败：{1}", f.getName(), safeErr(finalUp == null ? "" : finalUp.error())));
                     }
                 });
             });
@@ -235,13 +237,13 @@ final class NativeWorkspaceActions {
                     PermCardStateHelper.clearSubmitting(runId, permId);
                     if (destroyed) return;
                     if (!r.ok() && r.statusCode() != 409) {
-                        toast("权限响应失败：" + r.message());
+                        toast(NativeTheme.f("权限响应失败：{0}", safeErr(r.message())));
                         chatView.refreshBlockById(blockId);
                     }
                 });
             });
         } catch (Exception e) {
-            toast("权限参数解析失败：" + e.getMessage());
+            toast(NativeTheme.f("权限参数解析失败：{0}", safeErr(e.getMessage())));
         }
     }
 
@@ -290,32 +292,78 @@ final class NativeWorkspaceActions {
     }
 
     void uploadUris(String ownerToken, List<Uri> uris) {
-        if (uris == null || uris.isEmpty()) return;
+        if (destroyed || io.isShutdown() || uris == null || uris.isEmpty()) return;
+        List<Uri> valid = new ArrayList<>(uris.size());
+        for (Uri u : uris) if (u != null) valid.add(u);
+        if (valid.isEmpty()) return;
         String owner = ownerToken == null ? "" : ownerToken;
-        for (Uri u : uris) {
-            if (u != null) uploadUriAsync(owner, u);
+        UploadBatch batch = new UploadBatch(valid.size());
+        for (Uri u : valid) uploadUriAsync(owner, u, batch);
+    }
+
+    private void uploadUriAsync(String ownerToken, Uri uri, UploadBatch batch) {
+        if (destroyed || io.isShutdown()) { batch.done++; return; }
+        bumpUpload(ownerToken, 1);
+        try {
+            io.execute(() -> {
+                String name = NativeHostBridge.readContentDisplayName(act, uri);
+                NativeActionClient.UploadResult res = NativeActionClient.uploadUriStream(act, uri, name);
+                ui.post(() -> {
+                    bumpUpload(ownerToken, -1);
+                    if (destroyed) return;
+                    batch.done++;
+                    if (res.ok() && res.item() != null) {
+                        if (composer.isCurrentOwner(ownerToken)) {
+                            if (composer.addAttachment(ownerToken, res.item())) {
+                                batch.ok++;
+                                if (batch.firstOkName.isEmpty()) {
+                                    batch.firstOkName = ComposerTextUtil.displayAttachmentName(res.item().path(), res.item().name());
+                                }
+                            }
+                        } else {
+                            composer.draftStore().putAway(composer.resolveStorageSessionId(ownerToken), "", List.of(res.item()));
+                            batch.away++;
+                        }
+                    } else {
+                        batch.fail++;
+                        if (batch.firstFailName.isEmpty()) batch.firstFailName = name;
+                        if (batch.firstErr.isEmpty()) batch.firstErr = safeErr(res.error());
+                    }
+                    if (batch.done >= batch.total) emitBatchToast(batch);
+                });
+            });
+        } catch (RejectedExecutionException ignored) {
+            /* 销毁并发期间忽略新上传任务 */
+            bumpUpload(ownerToken, -1);
+            batch.done++;
         }
     }
 
-    private void uploadUriAsync(String ownerToken, Uri uri) {
-        if (destroyed || io.isShutdown()) return;
-        bumpUpload(ownerToken, 1);
-        io.execute(() -> {
-            String name = NativeHostBridge.readContentDisplayName(act, uri);
-            NativeActionClient.UploadResult up = NativeActionClient.uploadUriStream(act, uri, name);
-            final NativeActionClient.UploadResult res = up;
-            ui.post(() -> {
-                bumpUpload(ownerToken, -1);
-                if (destroyed) return;
-                if (res.ok() && res.item() != null) {
-                    if (composer.addAttachment(ownerToken, res.item())) {
-                        toast(NativeTheme.f("已附加 {0}", ComposerTextUtil.displayAttachmentName(res.item().path(), res.item().name())));
-                    }
-                } else {
-                    toast(NativeTheme.f("「{0}」附加失败：{1}", name, res.error()));
-                }
-            });
-        });
+    private void emitBatchToast(UploadBatch b) {
+        int attached = b.ok + b.away;
+        if (b.fail > 0) {
+            if (attached == 0 && b.fail == 1) toast(NativeTheme.f("「{0}」附加失败：{1}", b.firstFailName, b.firstErr));
+            else toast(NativeTheme.f("已附加 {0} 个，{1} 个失败：{2}", attached, b.fail, b.firstErr));
+            return;
+        }
+        if (b.ok > 0 && b.away == 0) {
+            toast(b.ok == 1 ? NativeTheme.f("已附加 {0}", b.firstOkName) : NativeTheme.f("已附加 {0} 个文件", b.ok));
+        } else if (b.away > 0 && b.ok == 0) {
+            toast(NativeTheme.f("{0} 个文件已附加到刚才那个会话的草稿", b.away));
+        } else if (attached > 0) {
+            toast(NativeTheme.f("已附加 {0} 个文件", attached));
+        }
+    }
+
+    private static String safeErr(String err) {
+        return (err == null || err.trim().isEmpty()) ? NativeTheme.t("操作失败") : err.trim();
+    }
+
+    private static final class UploadBatch {
+        final int total;
+        int done, ok, fail, away;
+        String firstOkName = "", firstFailName = "", firstErr = "";
+        UploadBatch(int total) { this.total = total; }
     }
 
     private void bumpUpload(String ownerToken, int delta) {

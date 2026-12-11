@@ -118,33 +118,65 @@ public final class ComposerTextUtil {
         String lo = path.toLowerCase(Locale.ROOT);
         return lo.endsWith(".png") || lo.endsWith(".jpg") || lo.endsWith(".jpeg")
             || lo.endsWith(".gif") || lo.endsWith(".webp") || lo.endsWith(".bmp")
-            || lo.endsWith(".avif") || lo.endsWith(".heic") || lo.endsWith(".heif");
+            || lo.endsWith(".ico") || lo.endsWith(".avif") || lo.endsWith(".heic") || lo.endsWith(".heif");
     }
 
-    /** 剥离网关上传落盘附加的 14 位 UTC 时间戳前缀（YYYYMMDDHHmmss-），仅用于界面展示。 */
+    /** 剥离网关上传落盘附加的 14 位 UTC 时间戳前缀（YYYYMMDDHHmmss-），校验日历范围与有效残名，仅用于界面展示。 */
     public static String stripUploadStamp(String name) {
-        if (name == null || name.length() <= 15 || name.charAt(14) != '-') return name == null ? "" : name;
-        if (name.charAt(0) != '2' || name.charAt(1) != '0') return name;
+        if (name == null) return "";
+        if (name.length() <= 15 || name.charAt(14) != '-' || name.charAt(0) != '2' || name.charAt(1) != '0') {
+            return name;
+        }
         for (int i = 2; i < 14; i++) {
             char c = name.charAt(i);
             if (c < '0' || c > '9') return name;
         }
-        return name.substring(15);
+        int month = twoDigits(name, 4), day = twoDigits(name, 6);
+        int hour = twoDigits(name, 8), min = twoDigits(name, 10), sec = twoDigits(name, 12);
+        if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || min > 59 || sec > 59) return name;
+        String rest = name.substring(15);
+        String trimmed = rest.trim();
+        if (trimmed.isEmpty() || ".".equals(trimmed) || "..".equals(trimmed) || trimmed.startsWith(".")) return name;
+        return rest;
     }
 
-    /** 附件展示名：位于 /uploads/ 下时隐藏落盘时间戳前缀，其它路径保持原文件名。 */
+    /** 附件展示名：仅当直接父目录为 uploads 时隐藏落盘时间戳前缀（兼容反斜杠与尾斜杠），其它路径保持原文件名。 */
     public static String displayAttachmentName(String path, String name) {
         String base = (name == null || name.isEmpty()) ? basename(path) : name;
-        if (path != null && (path.contains("/uploads/") || path.startsWith("uploads/"))) {
-            return stripUploadStamp(base);
-        }
-        return base;
+        return isDirectUploadsChild(path) ? stripUploadStamp(base) : base;
     }
 
     public static String basename(String path) {
         if (path == null || path.isEmpty()) return "file";
-        int idx = path.lastIndexOf('/');
-        return idx >= 0 && idx + 1 < path.length() ? path.substring(idx + 1) : path;
+        int end = path.length();
+        while (end > 0 && isPathSep(path.charAt(end - 1))) end--;
+        if (end == 0) return path;
+        int sep = end - 1;
+        while (sep >= 0 && !isPathSep(path.charAt(sep))) sep--;
+        return path.substring(sep + 1, end);
+    }
+
+    private static boolean isDirectUploadsChild(String path) {
+        if (path == null || path.isEmpty()) return false;
+        int end = path.length();
+        while (end > 0 && isPathSep(path.charAt(end - 1))) end--;
+        if (end == 0) return false;
+        int sep = end - 1;
+        while (sep >= 0 && !isPathSep(path.charAt(sep))) sep--;
+        if (sep < 0) return false;
+        int pEnd = sep;
+        while (pEnd > 0 && isPathSep(path.charAt(pEnd - 1))) pEnd--;
+        int pStart = pEnd;
+        while (pStart > 0 && !isPathSep(path.charAt(pStart - 1))) pStart--;
+        return "uploads".equals(path.substring(pStart, pEnd));
+    }
+
+    private static boolean isPathSep(char c) {
+        return c == '/' || c == '\\';
+    }
+
+    private static int twoDigits(String s, int offset) {
+        return (s.charAt(offset) - '0') * 10 + (s.charAt(offset + 1) - '0');
     }
 
     public static String formatBytes(long bytes) {

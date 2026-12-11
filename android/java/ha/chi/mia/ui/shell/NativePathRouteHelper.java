@@ -360,7 +360,7 @@ public final class NativePathRouteHelper {
     }
 
     private static void copyPathToStream(Activity act, String path, StreamOpener sink) throws IOException {
-        String apiPath = "/api/file?path=" + URLEncoder.encode(path, StandardCharsets.UTF_8) + "&download=1";
+        String apiPath = "/api/file?path=" + URLEncoder.encode(path, "UTF-8") + "&download=1";
         boolean renewed = false;
         if (!NativeHostBridge.hasGatewayCredentials()) {
             refreshOrThrow(act);

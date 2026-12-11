@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { accessSync, constants as fsConst } from 'node:fs';
+import { accessSync, statSync, constants as fsConst } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -19,7 +19,7 @@ function resolveChromiumBin() {
   for (const name of names) {
     for (const dir of dirs) {
       const full = path.join(dir, name);
-      try { accessSync(full, fsConst.X_OK); return full; } catch { /* probe next */ }
+      try { accessSync(full, fsConst.X_OK); if (statSync(full).isFile()) return full; } catch { /* probe next */ }
     }
   }
   return 'chromium-headless';
@@ -65,11 +65,7 @@ async function makeSheet() {
 }
 const seen = new Set();
 const csp = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'";
-const css = 'h1{color:rgb(12,34,56)}';
-const snapshot = `<link rel="stylesheet" href="/api/resource/c3R5bGU"><link rel="prefetch" href="/unexpected">\n<h1 id="hero" onclick="window.untrusted=1">Local HTML</h1>\n<script>window.untrusted=2</script><iframe src="/unexpected"></iframe><img src="http://127.0.0.1:9793/never-contact" onerror="window.untrusted=3"><form action="/unexpected"><input></form>`;
-const spacedResId = Buffer.from('r/cover%20photo.png').toString('base64url');
-const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
-let currentSnapshot = snapshot;
+const pickPage = '<!doctype html><html><head><meta charset="utf-8"><title>Pick</title></head><body><main><h1 id="hero">Local HTML</h1><p class="note">Body</p></main><script src="/vendor/cc-pick.js"></script></body></html>';
 let id = 0, pending = new Map(), lastDocument;
 function call(method, params = {}) {
   return new Promise((resolve, reject) => {
@@ -137,11 +133,8 @@ try {
         return res.end(lastDocument.subarray(8));
       }
       if (route === '/api/document') return reply('application/octet-stream', lastDocument);
-      if (route === '/api/page') return reply('text/plain; charset=utf-8', currentSnapshot);
-      if (route === '/api/resource/c3R5bGU') return reply('text/css; charset=utf-8', css);
-      if (route === '/api/resource/' + spacedResId) return reply('image/png', png1x1);
+      if (route === '/pick-test.html') return reply('text/html; charset=utf-8', pickPage);
       const file = route.startsWith('/document') ? path.join(assets, 'native-documents', route.slice(1))
-        : route.startsWith('/browser') ? path.join(assets, 'native-browser', route.slice(1))
         : route.startsWith('/terminal') ? path.join(assets, 'native-terminal', route.slice(1)) : path.join(web, route);
       const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm' }[path.extname(file)] || 'application/octet-stream';
       const bytes = await fs.readFile(file);
@@ -193,20 +186,32 @@ try {
   await evaluate("document.querySelector('select').selectedIndex=1; document.querySelector('select').dispatchEvent(new Event('change')); true");
   await until(() => evaluate("document.querySelector('tbody')?.textContent.includes('Other tab')"), 'sheet selection');
   check(true, 'worksheet selection still works after paging');
-  await navigate(base + '/browser.html', '', '#content');
-  await until(() => evaluate("getComputedStyle(document.querySelector('h1')).color==='rgb(12, 34, 56)'"), 'local stylesheet');
-  check(await evaluate("!window.untrusted && !document.querySelector('iframe,input,h1[onclick]') && !document.querySelector('img[src]')"), 'read-only preview rebuilds the DOM without page scripts, handlers, or active embeds');
-  await evaluate(`testPort.postMessage('{"type":"pick","on":true}'); true`);
-  await delay(200);
-  const point = await evaluate("(() => { const r=document.querySelector('h1').getBoundingClientRect(); return {x:r.left+12,y:r.top+12}; })()");
+  await call('Page.navigate', { url: base + '/pick-test.html' });
+  await until(() => evaluate("window.__ccPick === 1 && !!document.querySelector('#hero') && document.readyState === 'complete'").catch(() => false), 'cc-pick.js boot');
+  await evaluate(`(() => {
+    window.__ccPickOff = 0;
+    window.addEventListener('message', (e) => { if (e.source === window && e.data && e.data.cc === 'pickoff') window.__ccPickOff = 1; });
+    window.__ccPicked = null;
+    window.postMessage({ cc: 'pick' }, '*');
+    return true;
+  })()`);
+  await until(() => evaluate("document.documentElement.style.cursor === 'crosshair'"), 'cc-pick active cursor');
+  const point = await evaluate("(() => { const r=document.querySelector('#hero').getBoundingClientRect(); return {x:r.left+12,y:r.top+12}; })()");
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
-  const picked = await until(() => evaluate("messages.find(m=>m.type==='picked')"), 'element picker');
-  check(picked.selector === '#hero' && picked.text === 'Local HTML' && !('url' in picked), 'existing picker returns only a bounded element snippet');
-  currentSnapshot = `<img id="spaced-a" src="/api/resource/${spacedResId}">`;
-  await navigate(base + '/browser.html?spaced', '', '#content');
-  await until(() => evaluate("!!document.querySelector('#spaced-a') && document.querySelector('#spaced-a').complete && document.querySelector('#spaced-a').naturalWidth === 1"), 'spaced virtual image load');
-  check(await evaluate(`document.querySelector('#spaced-a').getAttribute('src') === '/api/resource/${spacedResId}'`), 'browser.js mounts virtual resource for spaced filename');
+  const picked = await until(() => evaluate("window.__ccPicked"), 'cc-pick element pick');
+  check(picked && picked.sel === '#hero' && picked.tag === 'h1' && picked.text === 'Local HTML'
+    && typeof picked.html === 'string' && picked.html.includes('Local HTML')
+    && await evaluate("document.documentElement.style.cursor === ''"),
+    'cc-pick.js selects clicked element with bounded selector, text, and HTML');
+  await evaluate("window.__ccPicked = null; window.__ccPickOff = 0; window.postMessage({ cc: 'pick' }, '*'); true");
+  await until(() => evaluate("document.documentElement.style.cursor === 'crosshair'"), 'cc-pick re-armed');
+  await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");
+  await until(() => evaluate("window.__ccPickOff === 1 && document.documentElement.style.cursor === ''"), 'cc-pick Escape cancel');
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
+  check(await evaluate("window.__ccPicked === null && window.__ccPickOff === 1"),
+    'cc-pick.js Escape exits pick mode and notifies host via pickoff message');
   // #36: Terminal text view copy keeps 12,001 chars intact and flags charCut when exceeding 120,000 chars
   await call('Page.navigate', { url: base + '/terminal.html' });
   await until(() => evaluate("!!document.getElementById('tv-copy') && document.readyState === 'complete'").catch(() => false), 'terminal boot');

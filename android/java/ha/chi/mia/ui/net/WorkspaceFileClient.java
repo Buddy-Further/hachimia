@@ -77,7 +77,7 @@ public final class WorkspaceFileClient {
 
     public Stat stat(String path) throws IOException {
         if (path == null || path.trim().isEmpty()) throw new IOException("Path is empty");
-        String q = "/api/file/stat?path=" + URLEncoder.encode(path, StandardCharsets.UTF_8);
+        String q = "/api/file/stat?path=" + URLEncoder.encode(path, "UTF-8");
         var obj = MiniJson.asObj(MiniJson.parse(json(q)));
         String resolved = MiniJson.str(obj, "path", path);
         boolean dir = MiniJson.bool(obj, "dir", false);
@@ -206,7 +206,7 @@ public final class WorkspaceFileClient {
 
     public ArchiveJob getArchiveJob(String jobId) throws IOException {
         if (jobId == null || jobId.trim().isEmpty()) throw new IOException("Missing archive job id");
-        String q = "/api/arc/job?id=" + URLEncoder.encode(jobId.trim(), StandardCharsets.UTF_8);
+        String q = "/api/arc/job?id=" + URLEncoder.encode(jobId.trim(), "UTF-8");
         return parseArchiveJob(json(q));
     }
 

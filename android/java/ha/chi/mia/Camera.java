@@ -5,9 +5,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.media.ExifInterface;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.MediaStore;
 
 import java.io.File;
@@ -58,21 +61,36 @@ final class Camera {
 
     /** 缩小、转正、重存。读不出图（相机没写、写坏了）返回 false */
     static boolean shrink(File f) {
-        if (f.length() == 0) return false;
+        if (f == null || !f.isFile() || f.length() == 0) return false;
+        byte[] head = ImageTranscode.readHead(f, 256);
+        boolean isHeifOrAvif = ImageTranscode.sniffFtypFormat(head, head.length) != null;
+        if (Build.VERSION.SDK_INT >= 28) {
+            if (!isHeifOrAvif) {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(f.getPath(), o);
+                if (o.outWidth > 0 && o.outHeight > 0) {
+                    if (ImageTranscode.isDimensionsOversized(o.outWidth, o.outHeight)) return false;
+                    int ori = readExifOrientation(f);
+                    if (Math.max(o.outWidth, o.outHeight) <= MAX && isUprightOrientation(ori)) return true;
+                }
+            }
+            Bitmap decoded;
+            try {
+                decoded = ImageTranscode.decodeFile(f, MAX);
+            } catch (ImageTranscode.OversizedImageException | OutOfMemoryError fatal) {
+                return false;
+            }
+            if (decoded != null) return writeJpegAtomic(decoded, f);
+            if (isHeifOrAvif) return false;
+        }
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(f.getPath(), o);
-        if (o.outWidth <= 0 || o.outHeight <= 0) return false;
-        int deg = 0;
-        try {
-            switch (new ExifInterface(f.getPath()).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                case ExifInterface.ORIENTATION_ROTATE_90: deg = 90; break;
-                case ExifInterface.ORIENTATION_ROTATE_180: deg = 180; break;
-                case ExifInterface.ORIENTATION_ROTATE_270: deg = 270; break;
-            }
-        } catch (Exception ignored) {}
+        if (o.outWidth <= 0 || o.outHeight <= 0 || ImageTranscode.isDimensionsOversized(o.outWidth, o.outHeight)) return false;
+        int ori = readExifOrientation(f);
         int longSide = Math.max(o.outWidth, o.outHeight);
-        if (longSide <= MAX && deg == 0) return true;            // 本来就不大、方向也对：原样用
+        if (!isHeifOrAvif && longSide <= MAX && isUprightOrientation(ori)) return true; // 本来就不大、方向也对且非 HEIF/AVIF：原样用
         BitmapFactory.Options d = new BitmapFactory.Options();
         d.inSampleSize = 1;
         while (longSide / (d.inSampleSize * 2) >= MAX) d.inSampleSize *= 2;   // 先按 2 的幂粗缩，省内存
@@ -81,16 +99,57 @@ final class Camera {
         float s = Math.min(1f, (float) MAX / Math.max(b.getWidth(), b.getHeight()));
         Matrix m = new Matrix();
         m.postScale(s, s);
-        m.postRotate(deg);
+        applyExifOrientation(m, ori);
         Bitmap r = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
         if (r != b) b.recycle();
+        return writeJpegAtomic(r, f);
+    }
+
+    private static int readExifOrientation(File f) {
+        try {
+            return new ExifInterface(f.getPath()).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+        } catch (Exception ignored) {
+            /* 无 EXIF 信息或读取失败时按默认正向处理 */
+            return ExifInterface.ORIENTATION_NORMAL;
+        }
+    }
+
+    private static boolean isUprightOrientation(int ori) {
+        return ori == ExifInterface.ORIENTATION_NORMAL || ori == ExifInterface.ORIENTATION_UNDEFINED;
+    }
+
+    private static void applyExifOrientation(Matrix m, int ori) {
+        switch (ori) {
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL: m.postScale(-1f, 1f); break;
+            case ExifInterface.ORIENTATION_ROTATE_180: m.postRotate(180f); break;
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL: m.postScale(1f, -1f); break;
+            case ExifInterface.ORIENTATION_TRANSPOSE: m.postRotate(90f); m.postScale(-1f, 1f); break;
+            case ExifInterface.ORIENTATION_ROTATE_90: m.postRotate(90f); break;
+            case ExifInterface.ORIENTATION_TRANSVERSE: m.postRotate(270f); m.postScale(-1f, 1f); break;
+            case ExifInterface.ORIENTATION_ROTATE_270: m.postRotate(270f); break;
+            default: break;
+        }
+    }
+
+    private static boolean writeJpegAtomic(Bitmap src, File f) {
+        Bitmap toWrite = src;
+        boolean recycleToWrite = false;
         File tmp = new File(f.getParentFile(), "." + f.getName() + ".tmp");
         try {
+            if (src.hasAlpha() || src.getConfig() != Bitmap.Config.ARGB_8888) {
+                Bitmap flat = Bitmap.createBitmap(src.getWidth(), src.getHeight(), Bitmap.Config.ARGB_8888);
+                Canvas cv = new Canvas(flat);
+                cv.drawColor(Color.WHITE);
+                cv.drawBitmap(src, 0f, 0f, null);
+                toWrite = flat;
+                recycleToWrite = true;
+            }
             boolean ok;
             try (FileOutputStream out = new FileOutputStream(tmp)) {
-                ok = r.compress(Bitmap.CompressFormat.JPEG, 85, out);
+                ok = toWrite.compress(Bitmap.CompressFormat.JPEG, 85, out);
                 out.flush();
-                try { out.getFD().sync(); } catch (Exception ignored) {}
+                try { out.getFD().sync(); } catch (Exception ignored) { /* 底层不支持 fsync 时忽略 */ }
             }
             if (!ok) {
                 tmp.delete();
@@ -106,7 +165,8 @@ final class Camera {
             tmp.delete();
             return false;
         } finally {
-            r.recycle();
+            if (recycleToWrite && toWrite != null && !toWrite.isRecycled()) toWrite.recycle();
+            if (src != null && !src.isRecycled()) src.recycle();
         }
     }
 }

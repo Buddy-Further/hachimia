@@ -41,19 +41,28 @@ export function agentFilesOf(sessionFile) {
 const blocksOf = (c) => (Array.isArray(c) ? c.filter((x) => x && typeof x === "object") : []);
 
 /** 线性时间检测文本中是否已含 @图片路径（含带空格引号形态 @"..."），避免 @\/\S+ 在大量 @/ 重复时 O(N²) ReDoS（FZ-P1-2） */
-const IMG_EXT_END_RE = /\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif)$/i;
-const IMG_AT_ANCHORED_RE = /^@\/\S+\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif)\b/i;
-function hasImageAtRef(x) {
+const IMG_EXT_END_RE = /\.(?:png|jpe?g|jfif|gif|webp|bmp|avif|heic|heif|hif)$/i;
+const IMG_AT_ANCHORED_RE = /^@\/\S+\.(?:png|jpe?g|jfif|gif|webp|bmp|avif|heic|heif|hif)(?=$|[\s"'`),;，。；：、!?）\]}》」】]|\.(?=$|[\s"'`),;，。；：、!?）\]}》」】]))/i;
+export function hasImageAtRef(x) {
   if (typeof x !== "string" || !x.includes("@")) return false;
-  // 1) 引号形态 @"..."：线性扫描每对引号
+  // 1) 引号形态 @"..."：线性扫描每对引号（不跨行，识别转义）
   let pos = 0;
   while (pos < x.length) {
     const i = x.indexOf('@"/', pos);
     if (i < 0) break;
-    const j = x.indexOf('"', i + 3);
-    if (j < 0) break;
-    const inner = x.slice(i + 2, j);
-    if (inner.length > 1 && !/[<>`\r\n]/.test(inner) && IMG_EXT_END_RE.test(inner)) return true;
+    let j = i + 3;
+    let closed = false;
+    while (j < x.length) {
+      const ch = x[j];
+      if (ch === "\r" || ch === "\n") break;
+      if (ch === "\\" && j + 1 < x.length) { j += 2; continue; }
+      if (ch === '"') { closed = true; break; }
+      j++;
+    }
+    if (closed) {
+      const inner = x.slice(i + 2, j);
+      if (inner.length > 1 && !/[<>`]/.test(inner) && IMG_EXT_END_RE.test(inner)) return true;
+    }
     pos = j + 1;
   }
   // 2) 非引号形态 @/path.png：按空白切分不重叠 token，在每个含 @/ 的 token 内做锚定匹配（总复杂度 O(N)）

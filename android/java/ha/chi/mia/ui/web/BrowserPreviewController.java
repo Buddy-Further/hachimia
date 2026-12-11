@@ -15,8 +15,12 @@ import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
@@ -24,11 +28,13 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
- * 本地 HTML 预览控制器：经 preview.mjs 签发随机端口本地能力 URL，
- * 默认离线 CSP 执行本地脚本，1.5s 轮询 mtime 自动热重载与被拦外链主机提示，可按需确认放行「联网」。
+ * 本地 HTML 预览控制器：经 preview.mjs 签发随机端口能力 URL，再通过 BrowserPreviewProxy 映射到
+ * 独立随机虚拟 Origin（https://<uuid>.preview.hachimia.invalid），彻底隔离 localhost Cookie/Storage；
+ * 默认离线 CSP + WebRTC 冻结桩执行本地脚本，1.5s 轮询 mtime 热重载与被拦外链提示，可按需确认放行「联网」。
  */
-final class BrowserPreviewController {
+public final class BrowserPreviewController {
     private static final int MAX_CAP_GONE_RETRIES = 2;
+    private static final int MAX_BLOCKED_HOSTS = 20;
     private final Context ctx;
     private final Handler ui;
     private final ToolDocument file;
@@ -43,9 +49,13 @@ final class BrowserPreviewController {
         Thread t = new Thread(r, "native-browser-preview"); t.setDaemon(true); return t;
     });
     private final Runnable pollTask = this::poll;
+    private final Set<String> blockedHosts = new LinkedHashSet<>();
     private ToolGatewayClient gateway;
-    private volatile URI previewUrl;
+    private volatile URI virtualOrigin;
+    private volatile URI virtualPageUrl;
+    private volatile BrowserPreviewProxy proxy;
     private volatile boolean netOn;
+    private volatile boolean pageNetAllowed;
     private String previewCap = "";
     private double mtime;
     private long generation;
@@ -70,16 +80,71 @@ final class BrowserPreviewController {
         this.isSelecting = isSelecting;
     }
 
-    URI previewUrl() { return previewUrl; }
+    URI previewUrl() { return virtualPageUrl; }
+    URI virtualOrigin() { return virtualOrigin; }
+    URI virtualPageUrl() { return virtualPageUrl; }
+    BrowserPreviewProxy proxy() { return proxy; }
     boolean isOffline() { return !netOn; }
+    boolean isPageNetAllowed() { return pageNetAllowed; }
+
+    void setPageNetAllowed(boolean allowed) {
+        boolean changed = pageNetAllowed != allowed;
+        pageNetAllowed = allowed;
+        if (changed) ui.post(() -> { if (!disposed) syncNetButton(); });
+    }
+
+    boolean matchesVirtualOrigin(String url) {
+        BrowserPreviewProxy p = proxy;
+        return p != null && p.matchesUrl(url);
+    }
 
     /** M-2：联网授权只归当前获批 HTML 页；若导航到了同目录其他兄弟页，按离线页处理。 */
     boolean isApprovedPage(String activeUrl) {
-        URI granted = previewUrl;
-        if (!netOn || granted == null || activeUrl == null || activeUrl.isEmpty()) return false;
+        return isApprovedVirtualPage(netOn, virtualPageUrl, activeUrl);
+    }
+
+    public static boolean isApprovedVirtualPage(boolean netEnabled, URI virtualPage, String activeUrl) {
+        if (!netEnabled || virtualPage == null || activeUrl == null || activeUrl.isEmpty()) return false;
         URI cur = ToolBrowserPolicy.webUrl(activeUrl.trim());
-        return cur != null && ToolBrowserPolicy.sameOrigin(cur, granted)
-            && ToolBrowserPolicy.resourcePath(cur).equals(ToolBrowserPolicy.resourcePath(granted));
+        return cur != null && ToolBrowserPolicy.sameOrigin(cur, virtualPage)
+            && ToolBrowserPolicy.resourcePath(cur).equals(ToolBrowserPolicy.resourcePath(virtualPage));
+    }
+
+    /** 记录被拦截的外链主机（上限 20），并在主线程刷新顶栏「联网 •」与提示条。 */
+    void recordBlockedHost(String host) {
+        String clean = normalizeBlockedHost(host);
+        if (clean.isEmpty() || disposed || pageNetAllowed) return;
+        URI vo = virtualOrigin;
+        if (vo != null && clean.equalsIgnoreCase(vo.getHost())) return;
+        int count;
+        List<String> snapshot;
+        synchronized (blockedHosts) {
+            if (blockedHosts.size() >= MAX_BLOCKED_HOSTS || !blockedHosts.add(clean)) return;
+            count = blockedHosts.size();
+            snapshot = new ArrayList<>(blockedHosts);
+        }
+        ui.post(() -> {
+            if (disposed || pageNetAllowed) return;
+            blockedCount = count;
+            syncNetButton();
+            if (!blockedNotified) {
+                blockedNotified = true;
+                onStatus.accept(NativeTheme.f(
+                    "这个网页想连外网（{0}），已拦下。需要的话点上面的「联网」", formatHostStrings(snapshot)), false);
+            }
+        });
+    }
+
+    private static String normalizeBlockedHost(String host) {
+        if (host == null) return "";
+        String s = host.trim().toLowerCase(Locale.ROOT);
+        if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        if (s.isEmpty() || s.length() > 253) return "";
+        if ("localhost".equals(s) || "127.0.0.1".equals(s) || "::1".equals(s) || "[::1]".equals(s)
+                || s.equals("hachimia.invalid") || s.endsWith(".hachimia.invalid")) {
+            return "";
+        }
+        return s;
     }
 
     void setVisible(boolean next) {
@@ -109,13 +174,25 @@ final class BrowserPreviewController {
                 boolean net = MiniJson.bool(obj, "net", false);
                 ui.post(() -> {
                     if (ticket != generation || disposed) return;
-                    previewUrl = granted;
-                    previewCap = ToolBrowserPolicy.extractPreviewCap(granted);
+                    BrowserPreviewProxy nextProxy = new BrowserPreviewProxy(granted);
+                    teardownProxy();
+                    proxy = nextProxy;
+                    virtualOrigin = nextProxy.virtualOrigin();
+                    virtualPageUrl = nextProxy.virtualPageUrl();
+                    previewCap = nextProxy.cap();
                     netOn = net;
-                    if (netOn) { blockedCount = 0; blockedNotified = false; }
+                    pageNetAllowed = net;
+                    synchronized (blockedHosts) { blockedHosts.clear(); }
+                    blockedCount = 0;
+                    blockedNotified = false;
                     mtime = stamp;
+                    ToolWebPane.registerPreviewWorker(
+                        nextProxy.virtualHost(),
+                        req -> nextProxy.intercept(req, !pageNetAllowed),
+                        () -> !pageNetAllowed
+                    );
                     syncNetButton();
-                    onLoadUrl.accept(granted.toASCIIString());
+                    onLoadUrl.accept(virtualPageUrl.toASCIIString());
                     schedulePoll();
                 });
             } catch (IOException | IllegalArgumentException err) {
@@ -128,7 +205,7 @@ final class BrowserPreviewController {
 
     void toggleNet(NativeTheme theme) {
         if (disposed || !dialogs.canShow()) return;
-        if (netOn) { load(false); return; }
+        if (netOn && pageNetAllowed) { load(false); return; }
         Dialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
             .setTitle(NativeTheme.t("联网"))
             .setMessage(NativeTheme.t("允许此网页联网？\n\n联网后脚本可将上层（最多三层）邻近目录文件外发，仅对可信网页开启。"))
@@ -139,18 +216,18 @@ final class BrowserPreviewController {
 
     void syncNetButton() {
         if (netBtn == null) return;
-        netBtn.setText(!netOn && blockedCount > 0 ? NativeTheme.t("联网") + " •" : NativeTheme.t("联网"));
-        netBtn.setSelected(netOn);
+        netBtn.setText(!pageNetAllowed && blockedCount > 0 ? NativeTheme.t("联网") + " •" : NativeTheme.t("联网"));
+        netBtn.setSelected(pageNetAllowed);
         if (onNetStyleChanged != null) onNetStyleChanged.run();
     }
 
     private void poll() {
-        if (disposed || !visible || gateway == null || previewUrl == null) return;
+        if (disposed || !visible || gateway == null || virtualPageUrl == null) return;
         if (isSelecting.getAsBoolean()) { schedulePoll(); return; }
         ToolGatewayClient binding = gateway;
         long ticket = generation;
         String cap = previewCap;
-        boolean offlineSnapshot = !netOn;
+        boolean offlineSnapshot = !pageNetAllowed;
         boolean checkState = !cap.isEmpty();
         io.execute(() -> {
             double stamp = 0.0;
@@ -190,12 +267,7 @@ final class BrowserPreviewController {
                     return;
                 }
                 if (hosts != null && !hosts.isEmpty()) {
-                    blockedCount = hosts.size();
-                    syncNetButton();
-                    if (!blockedNotified) {
-                        blockedNotified = true;
-                        onStatus.accept(NativeTheme.f("这个网页想连外网（{0}），已拦下。需要的话点上面的「联网」", formatHosts(hosts)), false);
-                    }
+                    for (Object h : hosts) recordBlockedHost(String.valueOf(h));
                 }
                 if (visible && !isSelecting.getAsBoolean() && changed > 0.0) {
                     if (mtime == 0.0) mtime = changed;
@@ -206,12 +278,12 @@ final class BrowserPreviewController {
         });
     }
 
-    private static String formatHosts(List<Object> hosts) {
+    private static String formatHostStrings(List<String> hosts) {
         StringBuilder sb = new StringBuilder();
         int n = Math.min(3, hosts.size());
         for (int i = 0; i < n; i++) {
             if (i > 0) sb.append("、");
-            sb.append(String.valueOf(hosts.get(i)));
+            sb.append(hosts.get(i));
         }
         if (hosts.size() > 3) sb.append("…");
         return sb.toString();
@@ -219,7 +291,16 @@ final class BrowserPreviewController {
 
     private void schedulePoll() {
         ui.removeCallbacks(pollTask);
-        if (visible && !disposed && previewUrl != null) ui.postDelayed(pollTask, 1500);
+        if (visible && !disposed && virtualPageUrl != null) ui.postDelayed(pollTask, 1500);
+    }
+
+    private void teardownProxy() {
+        BrowserPreviewProxy old = proxy;
+        proxy = null;
+        if (old != null) {
+            ToolWebPane.unregisterPreviewWorker(old.virtualHost());
+            old.close();
+        }
     }
 
     void destroy() {
@@ -227,6 +308,9 @@ final class BrowserPreviewController {
         disposed = true;
         generation++;
         ui.removeCallbacks(pollTask);
+        teardownProxy();
+        virtualOrigin = null;
+        virtualPageUrl = null;
         if (gateway != null) { gateway.close(); gateway = null; }
         io.shutdownNow();
     }

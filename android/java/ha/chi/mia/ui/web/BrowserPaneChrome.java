@@ -1,5 +1,6 @@
 package ha.chi.mia.ui.web;
 
+import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
@@ -23,9 +24,12 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 
 /** 原生浏览器面板地址栏与空态视图装配及主题着色（供 BrowserToolPanel 复用）。 */
@@ -40,6 +44,7 @@ final class BrowserPaneChrome {
     private final ProgressBar progress;
     private final View barDivider;
     private NativeTheme theme;
+    private String lastCommittedUrl = "";
 
     BrowserPaneChrome(Context ctx, NativeTheme initTheme, Runnable onSubmit, Consumer<Boolean> onHasTextChanged) {
         this.theme = initTheme;
@@ -78,7 +83,12 @@ final class BrowserPaneChrome {
             onSubmit.run();
             return true;
         });
-        address.setOnFocusChangeListener((v, hasFocus) -> styleAddressBox(hasFocus));
+        address.setOnFocusChangeListener((v, hasFocus) -> {
+            styleAddressBox(hasFocus);
+            if (!hasFocus && !lastCommittedUrl.isEmpty() && !lastCommittedUrl.equals(trimmedAddress())) {
+                address.setText(lastCommittedUrl);
+            }
+        });
         addressBox.addView(address, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         clearBtn = new ImageView(ctx);
@@ -158,7 +168,8 @@ final class BrowserPaneChrome {
     }
 
     void setAddressText(String url) {
-        if (!address.hasFocus()) address.setText(url == null ? "" : url);
+        lastCommittedUrl = url == null ? "" : url;
+        if (!address.hasFocus()) address.setText(lastCommittedUrl);
     }
 
     static ProgressBar makeProgressBar(Context ctx, NativeTheme t) {
@@ -190,6 +201,38 @@ final class BrowserPaneChrome {
             pb.setVisibility(View.VISIBLE);
             pb.setProgress(value);
         }
+    }
+
+    /** P2-2：窄屏预览顶栏将次要按钮（调试/代码/分享）收进溢出菜单，保留核心按钮（联网/刷新/拾取/关闭）不溢出。 */
+    static void syncPreviewHeaderLayout(
+        NativeTheme theme, int widthPx, View devtoolsBtn, View codeBtn, View shareBtn, View moreBtn
+    ) {
+        if (theme == null || moreBtn == null) return;
+        boolean narrow = widthPx > 0 && widthPx < theme.dp(440);
+        int secVis = narrow ? View.GONE : View.VISIBLE;
+        if (devtoolsBtn != null) devtoolsBtn.setVisibility(secVis);
+        if (codeBtn != null) codeBtn.setVisibility(secVis);
+        if (shareBtn != null) shareBtn.setVisibility(secVis);
+        moreBtn.setVisibility(narrow ? View.VISIBLE : View.GONE);
+    }
+
+    static void showPreviewOverflowMenu(
+        Context ctx, NativeTheme theme, BrowserWebViewHelper.DialogHost dialogs,
+        boolean devtools, Runnable onDevtools, Runnable onCode, Runnable onShare
+    ) {
+        if (dialogs == null || !dialogs.canShow()) return;
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        labels.add(NativeTheme.t("开发者工具") + (devtools ? " ✓" : ""));
+        actions.add(onDevtools);
+        if (onCode != null) { labels.add(NativeTheme.t("代码")); actions.add(onCode); }
+        if (onShare != null) { labels.add(NativeTheme.t("分享")); actions.add(onShare); }
+        Dialog dlg = ThemeDialogHelper.alertBuilder(ctx, theme)
+            .setTitle(NativeTheme.t("更多操作"))
+            .setItems(labels.toArray(new String[0]), (d, which) -> {
+                if (which >= 0 && which < actions.size() && actions.get(which) != null) actions.get(which).run();
+            }).create();
+        dialogs.showManaged(dlg, null);
     }
 
     String trimmedAddress() {
