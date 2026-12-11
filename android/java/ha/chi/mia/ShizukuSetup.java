@@ -140,7 +140,7 @@ final class ShizukuSetup {
 
     private static final String CH_QUIET = "shizuku_quiet";
 
-    private static final String EXTRA_PROGRESS = "ha.chi.mia.progress";
+    private static final String EXTRA_PROGRESS = AppConfig.APP_PKG + ".progress";
 
     /** 用户退出应用：收起配对 / 激活通知并注销 NSD 配对监听，避免后台泄漏 */
     void onExit() { stopPairDiscovery(); cancelNote(); }
@@ -741,7 +741,7 @@ final class ShizukuSetup {
         try {
             for (int t = 0; t < 64; t++) pool.execute(() -> {
                 for (int p; !Thread.currentThread().isInterrupted() && (p = next.getAndIncrement()) <= 65535; ) {
-                    if (p == Env.PORT || p == 5037) continue;
+                    if (p == Env.port() || p == 5037) continue;
                     try (java.net.Socket so = new java.net.Socket(java.net.Proxy.NO_PROXY)) {
                         so.connect(new java.net.InetSocketAddress("127.0.0.1", p), 200);
                         so.setSoTimeout(800);

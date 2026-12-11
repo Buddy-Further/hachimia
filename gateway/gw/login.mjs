@@ -382,13 +382,13 @@ export async function fetchAgyQuota(force = false) {
     try {
       if (await claudeBlocked()) return markAgyQuotaStale("blocked");
       let [uRes, cRes] = await Promise.all([
-        execAgyUsageJson(bin, 15000),
-        execAgyJsonCmd(bin, "/credits", 12000),
+        execAgyUsageJson(bin, 20000),
+        execAgyJsonCmd(bin, "/credits", 15000),
       ]);
       const needFallback = (uRes.status === 0 && !uRes.stdout.trim())
         || (uRes.status !== 0 && !parseAgyQuotaJson(uRes.stdout, null) && /unknown\s+(?:command|subcommand|flag)|flag provided but not defined|unrecognized/i.test(`${uRes.stderr}\n${uRes.stdout}`));
       if (needFallback) {
-        uRes = await execAgyJsonCmd(bin, "/usage", 15000);
+        uRes = await execAgyJsonCmd(bin, "/usage", 20000);
       }
       const parsed = parseAgyQuotaJson(uRes.stdout, cRes.status === 0 ? cRes.stdout : null);
       if (!parsed) {
@@ -669,30 +669,55 @@ export async function routeLogin(req, res, u, p) {
     // 仍会命中。只在登录态由假变真时清一次模型缓存——登录态不变的轮询不清，
     // 否则 10 分钟缓存名存实亡；首探（was=null）时网关刚起、缓存是空的，也不用清。
     const wasLoggedIn = loggedInKnown();
-    const refresh = u.searchParams.get("refresh") === "1";
-    let st = await authStatus(need || refresh);
-    if (st.loggedIn && wasLoggedIn === false) dropModelCache();
+    const refreshParam = u.searchParams.get("refresh");
+    const refresh = refreshParam === "1";
+    const refreshQuotaOnly = refreshParam === "quota";
+    const knownVerificationRequired = !!(LOGIN?.verificationRequired || AUTH_CACHE?.v?.verificationRequired || AUTH_GOOD?.verificationRequired);
+    const knownLoggedIn = !knownVerificationRequired && !!(AUTH_CACHE?.v?.loggedIn || AUTH_GOOD?.loggedIn || hasAgySessionFiles());
+    let st;
     let agyLimits = null;
-    if (st.loggedIn) {
-      if (refresh || need) {
-        agyLimits = await fetchAgyQuota(true).catch(() => AGY_QUOTA);
-        // 额度探测期间若命中 Google Verification Required，立刻把本次响应切回待验证态
-        if (AUTH_CACHE?.v?.verificationRequired) st = AUTH_CACHE.v;
-      } else {
-        agyLimits = AGY_QUOTA;
-        if (!AGY_QUOTA || Date.now() - AGY_QUOTA.at >= AGY_QUOTA_TTL_MS) {
-          // 网关刚起前 8 秒错峰延后后台额度拉取：先让 WebView 完成首屏渲染和历史会话加载，
-          // 避免立刻并发拉起 agy /usage + /credits（各 7s）与首屏抢 CPU
-          if (process.uptime() < 8) {
-            if (!AGY_QUOTA_BOOT_T) {
-              AGY_QUOTA_BOOT_T = setTimeout(() => {
-                AGY_QUOTA_BOOT_T = null;
-                fetchAgyQuota(false).catch(() => {});
-              }, 4000);
-              AGY_QUOTA_BOOT_T.unref?.();
+    if (refreshQuotaOnly && !need && knownLoggedIn) {
+      // 纯额度刷新快路径：已确认登录时不再额外拉起 6s 的 `agy models`，直接强刷官方额度（耗时从 ~16s 降至 ~9s）
+      const cached = AUTH_CACHE?.v?.loggedIn ? AUTH_CACHE.v : (AUTH_GOOD?.loggedIn ? AUTH_GOOD : readAuthDisk());
+      st = cached
+        ? { ...cached, plan: cached.plan || AUTH_TIER }
+        : { loggedIn: true, authMethod: loginAuthMethod(), email: null, org: null, plan: AUTH_TIER };
+      agyLimits = await fetchAgyQuota(true).catch(() => AGY_QUOTA);
+      // 额度探测期间若命中 Google Verification Required，立刻把本次响应切回待验证态
+      if (AUTH_CACHE?.v?.verificationRequired) { st = AUTH_CACHE.v; agyLimits = null; }
+    } else if ((refresh || need) && knownLoggedIn) {
+      // 完整刷新在已登录态下并发执行 authStatus 与 fetchAgyQuota，避免两段串行累计 ~16–18s
+      const [authRes, quotaRes] = await Promise.all([
+        authStatus(true),
+        fetchAgyQuota(true).catch(() => AGY_QUOTA),
+      ]);
+      st = AUTH_CACHE?.v?.verificationRequired ? AUTH_CACHE.v : authRes;
+      if (st.loggedIn && wasLoggedIn === false) dropModelCache();
+      agyLimits = st.loggedIn ? quotaRes : null;
+    } else {
+      st = await authStatus(need || refresh || refreshQuotaOnly);
+      if (st.loggedIn && wasLoggedIn === false) dropModelCache();
+      if (st.loggedIn) {
+        if (refresh || need || refreshQuotaOnly) {
+          agyLimits = await fetchAgyQuota(true).catch(() => AGY_QUOTA);
+          // 额度探测期间若命中 Google Verification Required，立刻把本次响应切回待验证态
+          if (AUTH_CACHE?.v?.verificationRequired) { st = AUTH_CACHE.v; agyLimits = null; }
+        } else {
+          agyLimits = AGY_QUOTA;
+          if (!AGY_QUOTA || Date.now() - AGY_QUOTA.at >= AGY_QUOTA_TTL_MS) {
+            // 网关刚起前 8 秒错峰延后后台额度拉取：先让 WebView 完成首屏渲染和历史会话加载，
+            // 避免立刻并发拉起 agy /usage + /credits（各 7s）与首屏抢 CPU
+            if (process.uptime() < 8) {
+              if (!AGY_QUOTA_BOOT_T) {
+                AGY_QUOTA_BOOT_T = setTimeout(() => {
+                  AGY_QUOTA_BOOT_T = null;
+                  fetchAgyQuota(false).catch(() => {});
+                }, 4000);
+                AGY_QUOTA_BOOT_T.unref?.();
+              }
+            } else {
+              fetchAgyQuota(false).catch(() => {});
             }
-          } else {
-            fetchAgyQuota(false).catch(() => {});
           }
         }
       }

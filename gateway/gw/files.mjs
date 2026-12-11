@@ -10,7 +10,7 @@ import { NEXT, fileKind, mimeOf, rangeOf, readBodyBuf, readJsonObj, sendJson } f
 import { toFront } from "./devside.mjs";
 import { bodyToFile } from "./bigfile.mjs";
 import { fixUploadedImage } from "./imgfix.mjs";
-import { holdsPrivate, isBrainArtifact, isProtectedRoot, zoneOf } from "./pathguard.mjs";
+import { holdsPrivate, isBrainArtifact, isExportArtifact, isProtectedRoot, zoneOf } from "./pathguard.mjs";
 
 // ── 文件收发：读图 / 读文件 / 把东西递进来 ────────────────────────────
 // /api/file   把磁盘上的文件流给界面（消息里的图片靠它显示）
@@ -54,7 +54,7 @@ export function pathBlocked(real) {
   return isHardBlocked(real);
 }
 
-export function safeFilePath(p, { allowBrainRead = false } = {}) {
+export function safeFilePath(p, { allowBrainRead = false, allowExportRead = false } = {}) {
   if (!p) return { error: "path required" };
   // 先按原样找：「report.txt 」（末尾真有空格）和「report.txt」是两个文件，先 trim 会认成另一个（私下反馈 10-29）。
   // 原样找不到才去掉首尾空白再试（从对话里复制出来的路径常带个换行）
@@ -73,7 +73,7 @@ export function safeFilePath(p, { allowBrainRead = false } = {}) {
   if (SECRET_NAMES.has(path.basename(real).toLowerCase()) || isHardBlocked(real)) return { error: "forbidden", status: 403 };
   let readonly = false;
   if (pathBlocked(real)) {
-    if (allowBrainRead && isBrainArtifact(real)) readonly = true;
+    if ((allowBrainRead && isBrainArtifact(real)) || (allowExportRead && isExportArtifact(real))) readonly = true;
     else return { error: "forbidden", status: 403 };
   }
 
@@ -248,7 +248,7 @@ const deniedMsg = () => tz("没有读取这个位置的权限（共享存储需�
 export async function routeFiles(req, res, u, p) {
   // ── 取文件内容（消息里的图片、文件预览、下载都走这里）──
   if (req.method === "GET" && p === "/api/file") {
-    const r = safeFilePath(u.searchParams.get("path"), { allowBrainRead: true });
+    const r = safeFilePath(u.searchParams.get("path"), { allowBrainRead: true, allowExportRead: true });
     if (r.error) {
       // 没有共享存储权限时 realpath 报 EACCES，以前一律当 404，界面以为文件没了（195-C.7）
       const denied = deniedCode(r.detail);
@@ -319,7 +319,7 @@ export async function routeFiles(req, res, u, p) {
     }
     // 目录也过同一道闸：不然私有目录、运行时目录在不在、真实路径是什么都探得出来（11-01 独立审查低-1）
     if (st.isDirectory()) return pathBlocked(real) ? sendJson(res, 403, { error: "forbidden" }) : sendJson(res, 200, { path: real, dir: true });
-    const r = safeFilePath(real, { allowBrainRead: true });
+    const r = safeFilePath(real, { allowBrainRead: true, allowExportRead: true });
     if (r.error) return sendJson(res, r.status || 404, { error: r.error });
     return sendJson(res, 200, { path: r.file, dir: false, size: r.size, mtime: r.mtime, kind: fileKind(r.file, false), ...(r.readonly ? { readonly: true } : {}) });
   }

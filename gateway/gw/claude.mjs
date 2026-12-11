@@ -11,6 +11,7 @@ import { claudeSeal } from "./claudeseal.mjs";
 import { gwRuntimeBlocked } from "./gwpin.mjs";
 import { ucAppBegin, ucAppWrote } from "./userconf.mjs";
 import { openAiIngressFor } from "./openaicompat.mjs";
+import { MANAGED_PLUGINS_VER, providerProtocolOf } from "./teamwork-guard.mjs";
 import { writeAtomic } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
 
@@ -708,6 +709,8 @@ export function agyEnv(o = {}) {
     // 兼容旧版 ~/.cccodroid/bin，避免已存放的外部脚本解析不到
     PATH: loaderBin ? (basePath ? `${loaderBin}:${basePath}` : loaderBin) : basePath,
     CCAPP_PROVIDER: p.id || "antigravity",
+    CCAPP_PROTOCOL: providerProtocolOf(p),
+    CCAPP_MANAGED_PLUGINS_VER: MANAGED_PLUGINS_VER,
     CCAPP_RUN: "1",
     NO_COLOR: "1",
     // 禁用 agy 内置后台自更新（auto_updater.go 严格校验 == "true"，填 "1" 无效；且不认 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC）：
@@ -733,12 +736,17 @@ export function agyEnv(o = {}) {
   delete env.AGY_CLI_AUTO_COMPACT_OVERRIDE;
   if (p?.protocol === "openai") {
     // OpenAI 兼容接口：agy 只拿到本机转发层的一次性密钥和回环地址，上游 Key 不进 agy 环境。
-    // 入口没起好时什么都不注入（调用方负责先 ensure）；agy 会按未配置处理。
-    const ing = openAiIngressFor(p);
+    // 按 effort 取对应的本机密钥；入口没起好时什么都不注入（调用方负责先 ensure），agy 会按未配置处理。
+    const ing = openAiIngressFor(p, o.effort || "");
     if (ing) {
       env.GEMINI_API_KEY = ing.key;
       env.GOOGLE_GEMINI_BASE_URL = ing.url;
     }
+    // 抑制 agy 默认 8 次指数退避重试风暴（允许 extraEnv 覆盖）
+    if (!String(env.AGY_CLI_MODEL_API_MAX_RETRIES || "").trim()) {
+      env.AGY_CLI_MODEL_API_MAX_RETRIES = "3";
+    }
+    if (p.allowWorkflow === true) env.CCAPP_OPENAI_ALLOW_WORKFLOW = "1";
   } else if (isGeminiApiKey(p, key)) {
     // 只有 Gemini 协议才注入 GEMINI_API_KEY：明确声明 protocol:"gemini" 或
     // authStyle/authType 为 gemini-api-key 时按 Gemini 方式受控注入。

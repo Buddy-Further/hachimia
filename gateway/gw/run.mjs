@@ -6,9 +6,10 @@ import { PERM_MODES, PROVIDER, acpAuthType, flushBill, hasAcpKeyChannel, isLegac
 import { compactLineOf, defaultAcpCompactLine, effectiveAutoCompact, effortLevelsOf, fetchModels, learnWindow, modelsCached, normEffort } from "./models.mjs";
 import { agyEnv, currentModelInfo, safeMode, safeModePerm, syncAgySettings, syncAgyToolSummary } from "./claude.mjs";
 import { ensureOpenAiIngress } from "./openaicompat.mjs";
+import { expandNonOAuthCompatCommand, syncAgyManagedGuards } from "./teamwork-guard.mjs";
 import { abortAcpIdleBurst, acpActiveOriginRuns, acpPoolSessionForPid, isAcpToolAllowed, isAcpToolDisallowed, runAcpTurn, stopAcpBgTask } from "./acp.mjs";
 import { ACP_POOL } from "./acp-pool.mjs";
-import { flushAgyUsageState, hasBrainTranscript, normAgyModel, registerBrainParent, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
+import { flushAgyUsageState, hasBrainTranscript, normAgyModel, recordRpcFallbackUsage, registerBrainParent, resolveUsageModel, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
 import { refreshAgyQuotaSoon } from "./login.mjs";
 import { expandCustomCommand } from "./commands.mjs";
 import { RUNS, SESSIONS, rememberSession, runFlag, runList, runOfSession } from "./runs.mjs";
@@ -25,7 +26,7 @@ import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
 import { sessLostProvider, sessModel, sessProvider, setSessModel } from "./sessmodel.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
 import { inlineImages, inlineImagesSync, wantsInline } from "./inlineimg.mjs";
-import { inlineMedia, inlineMediaSync } from "./inlinemedia.mjs";
+import { prepareMediaRefs } from "./inlinemedia.mjs";
 import { pathWatch, putPathNote, settlePathNote, takePathNote } from "./pathnote.mjs";
 import { claudeSeal, sealStillValid } from "./claudeseal.mjs";
 import { gwRuntimeBlocked } from "./gwpin.mjs";
@@ -160,6 +161,8 @@ export function execIntent(item, ctx) {
   // 项目默认的模型名是给项目那家的（没指定家就是全局那家），全局默认的是给全局那家的；对不上的不作数，走这家自己的默认
   const fallM = (P.id === (pdef0.provider || PROVIDER.id) ? pdef0.model : "") || (P.id === PROVIDER.id ? SETTINGS.model : "");
   let model = (itemM || (ownM != null ? ownM : fallM) || P.defaultModel || (P.explicit ? "" : CFG.model) || "").trim();
+  // OpenAI 兼容接口：本机转发层始终固定替换为 P.defaultModel，避免日志、窗口与用量统计沿用异家或过期模型名
+  if (P.protocol === "openai") model = String(P.defaultModel || "").trim();
   // 原生厂商只认自家模型名；别家的名字（切厂商前留下的）宁可不传，交给 CLI 自己选
   if (P.nativeModels && model && !/^(gemini-|claude-|gpt-|opus|sonnet|haiku|fable|auto|default|best)/i.test(model)) model = "";
   model = model.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200);
@@ -334,7 +337,11 @@ export function noteAcpInit(run, sessionId, item = null) {
   run.sessionId = sessionId;
   noteManaged(sessionId);
   RUN_SESSIONS.set(run.id, sessionId);
-  if (RUN_SESSIONS.size > 500) RUN_SESSIONS.delete(RUN_SESSIONS.keys().next().value);
+  if (run.lane && run.lane.startsWith("n:")) {
+    const root = run.lane.slice(2);
+    if (root && !RUN_SESSIONS.has(root)) RUN_SESSIONS.set(root, sessionId);
+  }
+  while (RUN_SESSIONS.size > 500) RUN_SESSIONS.delete(RUN_SESSIONS.keys().next().value);
   if (run.privTok && !PRIV_TOK.has(sessionId)) PRIV_TOK.set(sessionId, run.privTok);
   markIncomplete(sessionId, run.id);
   for (const e of run.log || []) if (e.type === "run_start" && !e.sessionId) e.sessionId = sessionId;
@@ -410,6 +417,7 @@ export function prepareAcpTurnInput(rawMessage, {
   let isSlashCmd = initSlash ?? msg.trim().startsWith("/");
   let integNote = isSlashCmd ? "" : integrityNote(integ);
   let isSpoofed = false;
+  let compatNote = null;
   const back = { tamper: [], path: "", uc: "", agent: [] };
   if (!auto) {
     const cleanMsg = neutralizeMarkers(msg);
@@ -428,28 +436,38 @@ export function prepareAcpTurnInput(rawMessage, {
         acpPrompt = cmdExp.text;
       }
     } else {
-      acpPrompt = cmdExp.text;
+      const compat = expandNonOAuthCompatCommand(cleanMsg, P);
+      if (compat) {
+        log(`⌘ 非 OAuth 兼容展开 /${compat.command}`);
+        isSlashCmd = false;
+        integNote = integrityNote(integ);
+        acpPrompt = compat.acpPrompt;
+        compatNote = compat.note;
+      } else {
+        acpPrompt = cmdExp.text;
+      }
     }
   }
   const finalize = (images, media) => {
     if (!auto && !isSlashCmd) {
       acpPrompt = appendAcpNotes(acpPrompt, { sessionId, cwd, unattended, spoofNote: isSpoofed ? SPOOF_NOTE : "", integNote, back });
     }
-    return { displayMsg, acpPrompt, isSlashCmd, hasIntegNote: !auto && !isSlashCmd && !!integNote, images, media, back };
+    return { displayMsg, acpPrompt, isSlashCmd, hasIntegNote: !auto && !isSlashCmd && !!integNote, images, media, back, ...(compatNote ? { note: compatNote } : {}) };
   };
+  const isOpenAi = String(P?.protocol || "").trim().toLowerCase() === "openai";
+  const allowMedia = !isSlashCmd && !isOpenAi;
   if (syncOnly) {
     const images = !isSlashCmd && wantsInline(P) ? inlineImagesSync(acpPrompt, P) : [];
     let media = [];
-    if (!isSlashCmd) { try { media = inlineMediaSync(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
+    if (allowMedia) { try { media = prepareMediaRefs(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
     return finalize(images, media);
   }
   const imgP = !isSlashCmd && wantsInline(P)
     ? inlineImages(acpPrompt, P, { tmpDir, env }).catch(() => [])
     : Promise.resolve([]);
-  const mediaP = !isSlashCmd
-    ? Promise.resolve().then(() => inlineMedia(acpPrompt)).catch(() => [])
-    : Promise.resolve([]);
-  return Promise.all([imgP, mediaP]).then(([images, media]) => finalize(images, media));
+  let media = [];
+  if (allowMedia) { try { media = prepareMediaRefs(acpPrompt); } catch { /* 媒体解析失败降级文本 */ } }
+  return imgP.then((images) => finalize(images, media));
 }
 
 export async function startRun(item) {
@@ -488,7 +506,14 @@ export async function startRun(item) {
   // 在被中断的那个会话里又跑起来了（点了「继续」或者直接接着聊）：等这一轮真答出来再撤中断提示。
   // 以前一开跑就撤，「继续」起不来、空完成时卡片已经没了，用户不知道没跑（0.6.9 审计 195-R.1）。跑着时界面本来就不显示这张卡
   run.intrPending = !!run.sessionId && INTERRUPTED.some((e) => e.sessionId === run.sessionId);
-  if (run.sessionId) { RUN_SESSIONS.set(run.id, run.sessionId); idleDisarm(run.sessionId); }
+  if (run.sessionId) {
+    RUN_SESSIONS.set(run.id, run.sessionId);
+    if (run.lane && run.lane.startsWith("n:")) {
+      const root = run.lane.slice(2);
+      if (root && !RUN_SESSIONS.has(root)) RUN_SESSIONS.set(root, run.sessionId);
+    }
+    idleDisarm(run.sessionId);
+  }
   if (run.sessionId) markIncomplete(run.sessionId, run.id);   // 这一轮开跑：先记上，拿到结果再清（FIND-040）
   const emit = (ev) => runEmit(run, ev);
   emit({ type: "run_start", text: run.text, sessionId: run.sessionId, follow: run.follow, cid: run.cid, startedAt: run.startedAt, ...(run.auto ? { auto: run.auto } : {}) });
@@ -679,7 +704,7 @@ export async function startRun(item) {
   let openAiIngress = null;
   if (P.protocol === "openai") {
     try {
-      openAiIngress = await ensureOpenAiIngress(P);
+      openAiIngress = await ensureOpenAiIngress(P, effort);
       if (!openAiIngress) throw new Error("bridge closed");
     }
     catch (e) {
@@ -693,7 +718,7 @@ export async function startRun(item) {
   // C-05 + C-01：仅组环境（sync:false），冷启动时在 ACP 串行锁内同步 settings.json，同时透传特权会话口令
   const acLineEnv = acpAutoCompactLine(Number(currentModelInfo(model, P).context_window) || 0, P);
   const acpEnv = {
-    ...agyEnv({ model, provider: P, sync: false }),
+    ...agyEnv({ model, effort, provider: P, sync: false }),
     CCAPP_RUN_ID: String(run.id),
     CCAPP_GW_PORT: String(CFG.port),
     CCAPP_GW_PID: String(process.pid),
@@ -716,7 +741,10 @@ export async function startRun(item) {
     syncOnly: false,
     auto: !!run.auto,
   });
-  const { displayMsg, acpPrompt, isSlashCmd, hasIntegNote, images: acpImages, media: acpMedia, back: initBack } = prep;
+  const { displayMsg, acpPrompt, isSlashCmd, hasIntegNote, images: acpImages, media: acpMedia, back: initBack, note: compatNote } = prep;
+  if (compatNote?.text) {
+    emit({ type: "note", key: compatNote.key || "compat-cmd", text: tr(LAST_LANG, compatNote.text) });
+  }
   if (!run.auto && !isSlashCmd && initBack) giveBackList.push(initBack);
   const restoreNoteBatch = (b) => {
     if (!b) return false;
@@ -763,6 +791,7 @@ export async function startRun(item) {
   const hadAcpSid = !!run.sessionId;
   const acpEmit = (ev) => {
     if (ev?.type === "init" && ev.sessionId) noteAcpInit(run, ev.sessionId, item);
+    if (ev?.type === "perm_mode" && ev.mode) run.permMode = ev.mode;
     if (ev?.type === "tool_use" || (ev?.type === "tool_update" && ev.input && Object.keys(ev.input).length)) {
       run.paths?.feed({ type: "assistant", message: { content: [{ type: "tool_use", name: ev.name, input: ev.input }] } });
     } else if (ev?.type === "text_delta" && ev.text) {
@@ -775,7 +804,8 @@ export async function startRun(item) {
     if (run._usageSettled) return;
     run._usageSettled = true;
     const sid = run.sessionId || resObj?.sessionId || null;
-    const normModel = normAgyModel(resObj?.model || model || "antigravity");
+    const openAiModel = P.protocol === "openai" ? String(P.defaultModel || model || "").trim() : "";
+    const normModel = resolveUsageModel(resObj?.model || model || "antigravity", P.id, openAiModel);
 
     const linkedSubagents = [];
     const seenSub = new Set();
@@ -801,7 +831,11 @@ export async function startRun(item) {
 
     const focusConvs = [sid, ...linkedSubagents].filter(Boolean);
     const activeProviderMap = {};
-    for (const cid of focusConvs) activeProviderMap[cid] = P.id;
+    const activeModelMap = openAiModel ? {} : null;
+    for (const cid of focusConvs) {
+      activeProviderMap[cid] = P.id;
+      if (activeModelMap) activeModelMap[cid] = openAiModel;
+    }
 
     const hasBrain = !!(sid && hasBrainTranscript(sid));
     const u = resObj?.usage || {};
@@ -818,16 +852,20 @@ export async function startRun(item) {
       if (Object.keys(d).length) {
         usageAdd(d, sid, normModel);
       }
-      await scanAgyBrain({ focusConvs, activeProviderMap });
-      scheduleAgyBrainFollowup(focusConvs, { activeProviderMap });
+      await scanAgyBrain({ focusConvs, activeProviderMap, ...(activeModelMap ? { activeModelMap } : {}) });
+      scheduleAgyBrainFollowup(focusConvs, { activeProviderMap, ...(activeModelMap ? { activeModelMap } : {}) });
     } else {
-      if (iTok > 0) d.i = iTok;
-      if (oTok > 0) d.o = oTok;
-      if (cTok > 0) d.c = cTok;
-      if (Object.keys(d).length) {
-        usageAdd(d, sid, normModel);
-        if (iTok > 0 || oTok > 0 || cTok > 0) noteTokenDelta(P.id, { i: iTok, o: oTok, c: cTok });
-      }
+      recordRpcFallbackUsage({
+        convId: sid,
+        rootSid: sid,
+        turnId: `run:${run.id || Date.now()}`,
+        providerId: P.id,
+        model: normModel,
+        iTok,
+        oTok,
+        cTok,
+        extraUsage: d,
+      });
     }
 
     flushUsage(true);
@@ -868,6 +906,9 @@ export async function startRun(item) {
         return null;
       }
       if (p.back) giveBackList.push(p.back);
+      if (p.note?.text) {
+        emit({ type: "note", key: p.note.key || "compat-cmd", text: tr(LAST_LANG, p.note.text) });
+      }
       return {
         displayText: p.displayMsg,
         promptText: p.acpPrompt,
@@ -878,9 +919,11 @@ export async function startRun(item) {
     },
     sessionId: run.sessionId,
     model,
-    // OpenAI 兼容接口：界面显示用户配置的上游模型名，但发给 agy 的模型开关留空
-    // （agy 的 ACP 只认自带模型 ID，实际模型由本机转发层统一替换），且不采信 agy 报出的默认 Gemini 窗口。
+    // OpenAI 兼容接口：界面显示用户配置的上游模型名与思考强度，但发给 agy 的模型/思考开关留空
+    // （agy 的 ACP 只认自带模型 ID 与档位，实际模型与 reasoning_effort 由本机转发层按 per-effort 密钥替换注入），
+    // 且不采信 agy 报出的默认 Gemini 窗口。
     agentModel: P.protocol === "openai" ? "" : model,
+    agentEffort: P.protocol === "openai" ? "" : effort,
     ignoreAgentWindow: P.protocol === "openai",
     effort,
     permMode,
@@ -893,6 +936,7 @@ export async function startRun(item) {
     syncSettings: () => {
       const r = syncAgySettings(P, KEY);
       syncAgyToolSummary(LAST_LANG);
+      syncAgyManagedGuards();
       return r;
     },
     disallowedTools: disallowed,
@@ -939,7 +983,7 @@ export async function startRun(item) {
       }
     },
     timeoutMs: item.timeoutMs || 0,
-    askPermission: async ({ tool, rawName, kind, toolCallId, input, hasAlways, guard }) => {
+    askPermission: async ({ tool, rawName, rawTitle, kind, toolCallId, input, hasAlways, guard }) => {
       if (isAcpToolDisallowed(tool, kind, disallowed) || (rawName && isAcpToolDisallowed(rawName, kind, disallowed))) {
         (run.denied ||= []).push(tool);
         return { behavior: "deny" };
@@ -962,12 +1006,18 @@ export async function startRun(item) {
       return new Promise((resolve) => {
         const id = "acp-perm-" + crypto.randomBytes(6).toString("hex");
         const suggestions = hasAlways ? [{ type: "addRules", rules: [{ toolName: tool }] }] : [];
+        const normPermTool = (s) => String(s || "").trim().toLowerCase().replace(/^run\s+/i, "").replace(/\(.*\)$/, "").trim();
+        const isQuestionTool = [tool, rawName, rawTitle].some((n) => {
+          const k = normPermTool(n);
+          return k === "askuserquestion" || k === "ask_question";
+        });
         const p = {
           id,
           tool,
           toolUseId: toolCallId || undefined,
           input: input || {},
           ...(guard ? { guard } : {}),
+          ...(isQuestionTool ? { answersUnsupported: true } : {}),
           suggestions,
           at: Date.now(),
           runId: run.id,
@@ -1006,6 +1056,8 @@ export async function startRun(item) {
         run.answerPerm = (pid, a) => {
           if (pid !== id || !run.perms?.has(id)) return prevAnswer ? prevAnswer(pid, a) : false;
           const allow = a.behavior === "allow";
+          const hasAnswers = !!(a?.answers && typeof a.answers === "object" && !Array.isArray(a.answers) && Object.keys(a.answers).length > 0);
+          if (p.answersUnsupported && allow && hasAnswers) return false;
           log(`${allow ? "✓ 允许" : "✗ 拒绝"} ACP 工具 ${tool}${a.always ? "（始终）" : ""}${a.interrupt ? "（并停止）" : ""}`);
           run._acpPermCancelers?.delete(cancelPerm);
           emit({ type: "perm_resolved", id, behavior: allow ? "allow" : "deny", always: !!a.always, interrupt: !!a.interrupt });
@@ -1135,6 +1187,15 @@ export async function routeRun(req, res, u, p) {
     // 不带 runId（通知里的「拒绝」）就按请求号找它属于哪一轮
     const run = b.runId ? RUNS.get(String(b.runId)) || null : runList().find((r) => r.perms && r.perms.has(String(b.id || ""))) || null;
     if (!run || !run.answerPerm) return sendJson(res, 409, { error: "gone", message: tz("这一轮已经结束了") });
+    const perm = run.perms?.get(String(b.id || ""));
+    const hasAnswers = !!(b.answers && typeof b.answers === "object" && !Array.isArray(b.answers) && Object.keys(b.answers).length > 0);
+    if (perm?.answersUnsupported && b.behavior === "allow" && hasAnswers) {
+      return sendJson(res, 422, {
+        ok: false,
+        error: "answers_unsupported",
+        message: tz("当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。"),
+      });
+    }
     if (!run.answerPerm(String(b.id || ""), {
       behavior: b.behavior === "allow" ? "allow" : "deny",
       message: b.message, interrupt: !!b.interrupt, always: !!b.always,

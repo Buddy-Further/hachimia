@@ -508,26 +508,29 @@
       if (disposed || drawing) return;
       dirty &= ~(TG_DRAW | TG_FOLD);
       drawing = true;
-      if (follow) start = Math.max(0, entries.length - TOOL_GROUP_PAGE);
-      start = Math.max(0, Math.min(start, Math.max(0, entries.length - TOOL_GROUP_PAGE)));
-      const end = Math.min(entries.length, start + TOOL_GROUP_PAGE), visible = showing();
-      for (const e of [...pinned]) {
-        const box = e.box;
-        if (!box?.querySelector(".perm:not(.done), .tool-peek") && !(visible && box?.querySelector(".tool.open"))) pinned.delete(e);
+      try {
+        if (follow) start = Math.max(0, entries.length - TOOL_GROUP_PAGE);
+        start = Math.max(0, Math.min(start, Math.max(0, entries.length - TOOL_GROUP_PAGE)));
+        const end = Math.min(entries.length, start + TOOL_GROUP_PAGE), visible = showing();
+        for (const e of [...pinned]) {
+          const box = e.box;
+          if (!box?.querySelector(".perm:not(.done), .tool-peek") && !(visible && box?.querySelector(".tool.open"))) pinned.delete(e);
+        }
+        for (const e of shown) if (e.box?.querySelector(".perm:not(.done), .tool-peek")) pinned.add(e);
+        const wanted = new Set(pinned);
+        if (visible) for (let i = start; i < end; i++) wanted.add(entries[i]);
+        for (const e of shown) if (!wanted.has(e)) { stash.appendChild(e.box); shown.delete(e); }
+        let next = newer;
+        for (const e of [...wanted].sort((a, b) => b.at - a.at)) {
+          const box = mount(e); if (box && (box.parentNode !== body || nextEntry(box) !== next)) body.insertBefore(box, next);
+          if (box) { shown.add(e); next = box; }
+        }
+        older.hidden = !visible || !start; newer.hidden = !visible || end >= entries.length;
+        setText(older, t("更早的 {n} 步", { n: start }));
+        setText(newer, t("下一步") + " · " + t("{n} 个步骤", { n: entries.length - end }));
+      } finally {
+        drawing = false;
       }
-      for (const e of shown) if (e.box?.querySelector(".perm:not(.done), .tool-peek")) pinned.add(e);
-      const wanted = new Set(pinned);
-      if (visible) for (let i = start; i < end; i++) wanted.add(entries[i]);
-      for (const e of shown) if (!wanted.has(e)) { stash.appendChild(e.box); shown.delete(e); }
-      let next = newer;
-      for (const e of [...wanted].sort((a, b) => b.at - a.at)) {
-        const box = mount(e); if (box && (box.parentNode !== body || nextEntry(box) !== next)) body.insertBefore(box, next);
-        if (box) { shown.add(e); next = box; }
-      }
-      older.hidden = !visible || !start; newer.hidden = !visible || end >= entries.length;
-      setText(older, t("更早的 {n} 步", { n: start }));
-      setText(newer, t("下一步") + " · " + t("{n} 个步骤", { n: entries.length - end }));
-      drawing = false;
       foldRuns();
       syncCardFlags(el);
     }

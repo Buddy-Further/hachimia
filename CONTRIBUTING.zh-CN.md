@@ -4,7 +4,7 @@
 
 hachimia 日常维护基本还是一个人，另有几位社区成员帮忙。安卓机型千差万别，一个人测不过来，也写不过来，所以非常需要帮手。下面按门槛从低到高排，挑你顺手的就行。
 
-先来打个招呼也好：**QQ 交流群 1062538743**，或者 [GitHub 讨论区](https://github.com/Buddy-Further/hachimia/discussions)。
+先来打个招呼也好：欢迎在 [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues)（中英文皆可）留言，或加入 **QQ 交流群 1062538743**（[社区入口](https://hachimia.net/zh/#community)）。
 
 ---
 
@@ -24,13 +24,16 @@ hachimia 日常维护基本还是一个人，另有几位社区成员帮忙。�
 
 ### 校对译文
 
-界面有 7 种外语，大部分是作者和 AI 一起翻的，难免有生硬或者不对的地方。改法见 [i18n/README.md](i18n/README.md)，只改一个文本文件。
+界面共支持 **10 种语言**（**简体中文源 + 9 份译文**：繁體中文、English、Français、Español、Русский、العربية（RTL）、日本語、한국어、Bahasa Indonesia），大部分由作者和 AI 一起翻成，难免有生硬或偏差之处。仓库采用**双轨国际化**：
+
+- **Web / 停靠 Web Surface 轨**：`gateway/web/lang-en.js`（英文词典兼键表）与 8 份 `i18n/lang-*.txt`（生成 `gateway/web/lang-*.js`，改法见 [i18n/README.md](i18n/README.md)），使用 `{key}` 占位符。
+- **Android 原生界面轨**：9 份 `android/assets/i18n/java-*.json` 词典（9 份文件键集必须完全一致），使用 `Tr.f` `{0}` 位置占位符。
 
 ### 文档和教程
 
 帮助文档在 `gateway/web/help/`，其他文档在 `docs/`。写错的、没写清楚的、你踩过而文档没提的坑，都欢迎补上。
 
-### 在群里和讨论区帮人答疑
+### 在 Issues 和群里帮人答疑
 
 回答一个问题，就少一个人卡住放弃。
 
@@ -48,32 +51,65 @@ hachimia 日常维护基本还是一个人，另有几位社区成员帮忙。�
 
 | 位置 | 是什么 |
 |---|---|
-| `android/java/` | 安卓外壳（Java）：安装、更新、通知、Shizuku、WebView |
-| `android/assets/bin/`、`android/assets/scripts/` | 终端里的小工具与脚本（`pkg`、Antigravity CLI 安装脚本等）的**源文件** |
-| `android/native/` | 几个小原生程序（伪终端、seccomp 兜底） |
-| `gateway/server.mjs`、`gateway/gw/` | 网关，只用 Node 内置模块，负责跑 `agy`、会话、文件、设置等全部接口。`server.mjs` 只管分发请求和启动，各功能（会话、文件、git、组件……）分在 `gw/` 下的模块里，清单见 `server.mjs` 文件头 |
-| `gateway/web/` | 界面：原生 JS + CSS，**没有构建步骤**，改完刷新就是 |
-| `i18n/` | 译文 |
-| `devkit/` | 开发工具包（Termux 官方仓库组装）的构建脚本 |
-| `scripts/` | 构建、发版、工具包绑定 |
+| `android/java/ha/chi/mia/` | 安卓宿主壳（Java）：`MainActivity`、安装、更新、通知、Shizuku、`Share`、`NativeHostBridge` |
+| `android/java/ha/chi/mia/ui/` | 纯 Java 原生 Android UI，拆为 **13 个无环单向依赖子包**（`model`、`store`、`theme`、`net`、`widgets`、`chat/contract`、`chat/blocks`、`chat/core`、`composer`、`drawer`、`files`、`web`、`shell`），每个子包均配有 `≤ 30` 行 `README.md`，并由 `scripts/native-lint.mjs` 强制核验依赖方向与单文件行数上限（见 [RULES-NATIVE.md](RULES-NATIVE.md)） |
+| `android/assets/bin/`、`android/assets/scripts/`、`android/assets/i18n/`、`android/assets/native-surface/` | 终端辅助工具与脚本（`pkg`、`install-agy.mjs`）**源文件**、9 份原生 `java-*.json` 词典与停靠 Web Surface 隔离垫片资源 |
+| `android/native/` | 几个小原生 C 程序（伪终端、`seccomp-enosys.c`、`exec-shim.c`） |
+| `gateway/server.mjs`、`gateway/gw/` | 网关，只用 Node 内置模块：ACP 客户端/连接池、OpenAI 兼容本机翻译桥（`openaicompat.mjs`）、递归守卫（`teamwork-guard.mjs`）、原生预排版层（`native.mjs`、`ui-blocks.js`）、会话、文件、Git、定时任务、组件等。**严禁在 `gateway/gw/` 下新建 `.md` 文件**（见 [docs/native-gateway.md](docs/native-gateway.md)） |
+| `gateway/web/` | 原生 HTML / CSS / JS 前端（**无构建步骤、无打包器**），驱动停靠 Web Surface 的 9 整页、设置页及离线代码/Office/PDF 查看器（见 [RULES.md](RULES.md)） |
+| `i18n/` | Web / 停靠 Surface 译文表（`lang-*.txt`）、词典生成器（`mkdict.mjs`）与完整度扫描脚本（`scan.mjs`） |
+| `formal/` | Lean 4.36.0 纯 `Init` 形式化验证套件（8 个模型、358 条定理、零 `sorry`）及 `verify.sh` |
+| `third_party/androidx/` | 经核验的最小 18 枚 Apache-2.0 `RecyclerView 1.4.0` 运行闭包（零 Gradle）；`third_party/` 下亦含 `shizuku/`、`glibc/`、`7zip/`、`node-forge/` |
+| `devkit/` | 开发工具包（Termux 官方仓库组装）的构建脚本与清单 |
+| `scripts/` | 构建、发版、静态门禁、契约/回归测试、成品 APK 验尸与工具包哈希钉死脚本 |
 
 `android/assets/app/` 是构建产物，每次 `build.sh` 都会清掉重来，**别在那里改**。
 
-### 怎么测
+### 本地提交前四关验证清单
 
-**不用自己配构建环境。** 推到你 fork 里的分支并开 PR，GitHub Actions 会构建 APK，在那次运行的 Artifacts 里下载。
+提交 PR 前建议在本地跑通以下四关（CI 在 [`.github/workflows/apk.yml`](.github/workflows/apk.yml) 中自动执行前 3 关及成品 APK 验尸）：
 
-PR 的包是用临时测试钥匙签的，和正式版签名不同：要先卸载正式版才能装，**卸载会清掉应用数据**（工具包要重新下载，会话也会没有），最好用一台测试机。想在自己电脑上构建，看 [README 的「构建」一节](README.zh-CN.md#构建)。
+1. **第 1 关 — Web 静态检查、WCAG 对比度、多语言、原生红线与 Surface 契约**：
+   ```sh
+   node scripts/appjs.mjs
+   node scripts/contrast.mjs
+   node i18n/scan.mjs --all
+   node scripts/native-lint.mjs
+   node scripts/test-native-surface.mjs
+   ```
+2. **第 2 关 — 纯 JVM Java 契约单测与原生参考页 DOM 测试**：
+   ```sh
+   sh scripts/java-tests.sh
+   node --test scripts/test-native-reference-dom.mjs
+   ```
+3. **第 3 关 — 网关全量回归测试**：
+   ```sh
+   node scripts/test.mjs
+   ```
+4. **第 4 关 — 形式化证明与成品 APK 验尸（按需执行）**：
+   ```sh
+   sh formal/verify.sh                                      # 可选：需 Lean 4.36.0，改动 formal/ 或被建模逻辑时复验
+   node scripts/verify-apk-no-devbridge.mjs dist/hachimia.apk  # 本地出包后核验；CI 自动执行
+   ```
+
+### 怎么测 APK
+
+**不用自己配 Android 构建环境。** 推到你 fork 里的分支并开 PR，GitHub Actions 通过测试后会自动构建双版本 APK，在那次运行的 Artifacts 里下载。
+
+PR 的包是用临时测试钥匙签的，和正式版签名不同：要先卸载正式版才能装，**卸载会清掉应用数据**（工具包要重新下载，会话也会没有），最好用一台测试机。想在自己机器上构建，看 [README 的「构建」一节](README.zh-CN.md#构建)。
 
 ### 约定
 
-- **先聊再大改。** 改动较大的，先开 Issue 或在讨论区说一下打算，免得白做。
-- **不加依赖，不加构建步骤。** 网关只用 Node 内置模块，界面不用框架、不打包。这是刻意的：手机上随时能改、能调。
-- **界面上的字都走翻译。** 中文直接写在 `t("…")` 里，再按 [i18n/README.md](i18n/README.md) 补上各语言。
+- **先读双份工程宪法**：
+  - **[RULES-NATIVE.md](RULES-NATIVE.md)** 管辖纯 Java 原生 UI（`android/java/ha/chi/mia/ui/**`）、13 子包无环依赖矩阵、144Hz 零 GC 渲染红线、`Tr.f` `{0}` 占位符与 `scripts/native-lint.mjs`。
+  - **[RULES.md](RULES.md)** 管辖 Web / 停靠 Surface 前端（`gateway/web/`）、CSP/桥接红线、`{key}` 占位符与 `appjs.mjs`/`contrast.mjs` 检查。
+- **先聊再大改。** 改动较大的，先开 Issue 说一下打算，免得白做。
+- **零 Gradle、零前端打包器、最小依赖。** 网关只用 Node 内置模块，Web 层不用框架和打包器，Android 端直接用 `aapt2` + `javac --release 17` + `d8` 编译（仅在 `third_party/androidx/` 随仓固化经核验的最小 `RecyclerView 1.4.0` 运行闭包）。这是刻意的：手机上随时能改、能测、能出包。
+- **界面上的字双轨都走翻译。** Web 侧 `t("…")`（`gateway/web/lang-en.js` + `i18n/lang-*.txt`，`node i18n/scan.mjs --all` 核验）与原生侧 `Tr.t`/`Tr.f`（9 份 `android/assets/i18n/java-*.json`，`node scripts/native-lint.mjs` 与 `sh scripts/java-tests.sh` 核验）须同步补齐。
 - **下载相关的改动**，先读 [docs/download-sources.zh-CN.md](docs/download-sources.zh-CN.md)。原则是先有信任锚再下载，不要让镜像上下的东西变成校验依据。
 - **AI 辅助写代码完全欢迎**，这个项目本身就是这么写出来的。但要在真机上测过再提交，PR 里写清楚你怎么测的、在什么机型上。
 - 注释写「为什么」，不写「是什么」。
-- **不提交二进制、压缩或混淆过的代码。** 第三方代码（`gateway/web/vendor/` 等）要和上游发布逐字节一致，PR 里写明来源、版本和校验和。每个 PR 都会自动做一次安全初筛（`scripts/pr-guard.mjs`），把 CI 与发版脚本、依赖、第三方代码、看不见的字符、长编码串这些最容易被动手脚的地方标出来；被标「高」不代表有问题，只是合并前维护者会逐行看。
+- **不提交二进制、压缩或混淆过的代码。** 第三方代码（`gateway/web/vendor/`、`third_party/` 等）要和上游发布逐字节一致，PR 里写明来源、版本和校验和。每个 PR 都会自动做一次安全初筛（`scripts/pr-guard.mjs`），把 CI 与发版脚本、依赖、第三方代码、看不见的字符、长编码串这些最容易被动手脚的地方标出来；被标「高」不代表有问题，只是合并前维护者会逐行看。
 
 ### 合规底线
 

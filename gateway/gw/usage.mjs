@@ -20,6 +20,7 @@ import {
   normAgyModel,
   prepareBrainImport,
   recordAgyClaudeTurns,
+  recoverPendingBrainJournal,
 } from "./agy-usage.mjs";
 
 // ── 本应用耗电统计（设置页「耗电」卡）──────────────────────────────────────────
@@ -52,6 +53,8 @@ const usageShape = (j) => {
   u.imported = Number.isFinite(+u.imported) ? +u.imported : null;
   u.off = !!u.off;
   u.v = +u.v || 1;
+  if (typeof j.lastBrainBatchId === "string" && j.lastBrainBatchId) u.lastBrainBatchId = j.lastBrainBatchId;
+  else delete u.lastBrainBatchId;
   return u;
 };
 {

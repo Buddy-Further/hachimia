@@ -117,6 +117,12 @@
     let ok = false;
     try { localStorage.setItem(LS, v); ok = localStorage.getItem(LS) === v; } catch {}
     if (!ok) { alert("语言设置没能保存 / Could not save the language setting"); return; }
+    if (typeof window.__ccSurfaceAwaitPref === "function") {
+      const reloadSeq = (window.__ccLangReloadSeq = (window.__ccLangReloadSeq || 0) + 1);
+      const doReload = () => { if (window.__ccLangReloadSeq === reloadSeq) location.reload(); };
+      Promise.resolve(window.__ccSurfaceAwaitPref(LS)).then(doReload, doReload);
+      return;
+    }
     location.reload();
   }
 

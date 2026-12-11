@@ -7,9 +7,9 @@ name: apk
 on:
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "**.md", "devkit/**", "devkit-*", ".github/workflows/devkit.yml"]
+    paths-ignore: ["docs/**", "formal/**", "**.md", "devkit/**", "devkit-*", ".github/workflows/devkit.yml"]
   pull_request:
-    paths-ignore: ["docs/**", "**.md"]
+    paths-ignore: ["docs/**", "formal/**", "**.md"]
   workflow_dispatch:
 
 permissions:
@@ -31,11 +31,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4.4.0
         with:
           node-version: "22"
-      - name: 前端脚本、对比度与多语言门禁
+      - name: 前端脚本、对比度、多语言与原生静态门禁
         run: |
           node scripts/appjs.mjs
           node scripts/contrast.mjs
           node i18n/scan.mjs --all
+          node scripts/native-lint.mjs
+          node scripts/test-native-surface.mjs
       - name: 网关测试
         # KEEP_TEST_TMP=1：测试失败时保留池日志（/tmp/hachimia-test-*/pool-*.log），供下面的 artifact 步骤上传；
         # runner 默认会删掉它们。只影响日志留存，不影响测试执行与判定。
@@ -47,8 +49,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Java 测试
-        run: sh scripts/java-tests.sh
+      - name: Java 与原生参考页契约测试
+        run: |
+          sh scripts/java-tests.sh
+          node --test scripts/test-native-reference-dom.mjs
       # 失败时把各池日志传上来（test.mjs 的结构化汇总已印在日志里，池日志是逐项复核的原始证据）。
       # if: failure() 只在前面有步骤失败时跑；不改 job 依赖（build 仍 needs: test）与触发条件，不碰测试门。
       - name: 上传失败池日志
@@ -119,6 +123,7 @@ jobs:
           # 注意：README 里的指纹已与正式钥匙一致（D3:41…F4:5A:48），与下面这行 EXPECT 相符
           EXPECT=d341c391a825bbb730397f009f7b8254b97a00db57cae254fa14aa3a2ff45a48
           for a in dist/hachimia.apk dist/hachimia-36.apk; do
+            node scripts/verify-apk-no-devbridge.mjs "$a" "$BT/aapt2"
             got=$("$BT/apksigner" verify --print-certs "$a" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
             echo "$a  $got"
             if [ "$SIGNED" = release ] && [ "$got" != "$EXPECT" ]; then echo "::error::$a 的签名证书不是正式钥匙（$got）"; exit 1; fi

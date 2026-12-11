@@ -55,7 +55,7 @@ function dropFlag() {
 }
 
 function syncFlag() {
-  flagTimer = null;
+  if (flagTimer) { clearTimeout(flagTimer); flagTimer = null; }
   const want = wantOn;
   const ok = want ? writeAtomic(RUN_FLAG, RUN_PID, { mode: 0o600 }) : dropFlag();
   if (ok) { flagOn = want; flagTries = 0; return; }

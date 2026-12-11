@@ -15,6 +15,7 @@ import { cachedModels, effortLevelsOf, normEffort } from "./models.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
 import { findSessionFile, peekSession } from "./sessions.mjs";
 import { onShutdown } from "./crashguard.mjs";
+import { publish } from "./bus.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-session-models.json");
 // 文件是 [] 或原语时：数组写进去的键会被 JSON.stringify 丢掉（钉选全没）、原语上写属性直接抛 TypeError（195-Z.6 / 197-9.4）
@@ -63,6 +64,10 @@ onShutdown("会话模型", flushSessModel);   // 退出流程 runShutdown() 会�
  *  早于 providers.mjs 的 `let PROVIDER` 初始化，此时调 providerById 会撞上
  *  暂时性死区（ReferenceError，批量测试里已复现）。所以改成首次读记录时懒迁移——
  *  读记录的调用一定发生在全部模块初始化完成之后。 */
+function isOpenAiProv(p) {
+  return !!(p && p.protocol === "openai");
+}
+
 export function migrateHiddenSessionPins() {
   const moved = [];
   for (const [sid, r] of Object.entries(DB)) {
@@ -75,6 +80,13 @@ export function migrateHiddenSessionPins() {
       log(`[厂商] 全局旧接口 "${PROVIDER_MIGRATED_FROM}" 已下线：清空无厂商会话 ${sid} 的旧模型名 "${r.model}"`);
       DB[sid] = { ...r, model: "" };
       moved.push(sid);
+    } else if (typeof r.provider === "string" && r.provider && typeof r.model === "string" && r.model) {
+      const op = providerById(r.provider);
+      if (isOpenAiProv(op) && r.model !== String(op.defaultModel || "").trim()) {
+        log(`[厂商] OpenAI 兼容接口会话 ${sid} 的异家或过期模型名 "${r.model}" 已归一为接口默认`);
+        DB[sid] = { ...r, model: "" };
+        moved.push(sid);
+      }
     }
   }
   if (moved.length) saveNow();
@@ -109,6 +121,14 @@ export function sessModel(sid) {
     return DB[sid];
   }
   if (r.model != null && !providerById(r.provider)) return null;
+  if (typeof r.provider === "string" && r.provider && typeof r.model === "string" && r.model) {
+    const op = providerById(r.provider);
+    if (isOpenAiProv(op) && r.model !== String(op.defaultModel || "").trim()) {
+      DB[sid] = { ...r, model: "" };
+      save();
+      return DB[sid];
+    }
+  }
   return r;
 }
 /** 这个会话钉过一家、那家后来删掉了：返回那家的 id（旧记录没记 provider 的不算），否则 "" */
@@ -137,6 +157,11 @@ export function setSessModel(sid, patch, projectId) {
   }
   if (patch.model !== undefined) r.model = patch.model == null ? null : String(patch.model);
   if (patch.effort !== undefined) r.effort = patch.effort == null ? null : String(patch.effort);
+  // OpenAI 兼容接口的上游模型固定由接口配置 defaultModel 决定：不得把异家模型名（如 claude-opus-5-5）钉到 openai 上
+  const pp = providerById(r.provider);
+  if (isOpenAiProv(pp) && typeof r.model === "string" && r.model && r.model !== String(pp.defaultModel || "").trim()) {
+    r.model = "";
+  }
   DB[sid] = r;
   save();
 }
@@ -162,8 +187,10 @@ export function effectiveModel(sid, projectId, over) {
   const pdef = projectDefaults(projectFor(sid, projectId));
   // 存下的记录没写厂商按全局（同 sessProvider）；新会话暂存的没写厂商才往下落
   const pp = (pin && (r.provider || !pending) && providerById(r.provider)) || (pdef.provider && providerById(pdef.provider)) || PROVIDER;
-  const model = pin ? r.model
+  let model = pin ? r.model
     : (pp.id === (pdef.provider || PROVIDER.id) ? pdef.model : "") || (pp.id === PROVIDER.id ? SETTINGS.model || "" : "");
+  // OpenAI 兼容接口始终由本机转发层替换为 pp.defaultModel，对外始终如实返回配置模型
+  if (isOpenAiProv(pp)) model = String(pp.defaultModel || "").trim();
   const effort = (r && r.effort != null ? r.effort : pdef.effort || SETTINGS.effort) || "";
   let effortRun = effort;
   if (effort) {
@@ -172,7 +199,8 @@ export function effectiveModel(sid, projectId, over) {
     if (!effortLevelsOf(mi, pp).includes(effort)) effortRun = normEffort(mi, effort, pp) || "";
   }
   const inhPp = (pdef.provider && providerById(pdef.provider)) || PROVIDER;
-  const inhModel = (inhPp.id === (pdef.provider || PROVIDER.id) ? pdef.model : "") || (inhPp.id === PROVIDER.id ? SETTINGS.model || "" : "");
+  let inhModel = (inhPp.id === (pdef.provider || PROVIDER.id) ? pdef.model : "") || (inhPp.id === PROVIDER.id ? SETTINGS.model || "" : "");
+  if (isOpenAiProv(inhPp)) inhModel = String(inhPp.defaultModel || "").trim();
   const inhEffort = (pdef.effort || SETTINGS.effort) || "";
   let inhEffortRun = inhEffort;
   if (inhEffort) {
@@ -209,7 +237,9 @@ export async function routeSessModel(req, res, u, p) {
     const before = { ...DB };
     if (b.reset) clearSessModel(String(b.id)); else setSessModel(String(b.id), patch);
     if (!flushSessModel()) { DB = before; return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
-    return sendJson(res, 200, { ok: true, ...effectiveModel(String(b.id)) });
+    const eff = effectiveModel(String(b.id));
+    publish({ type: "session_model", sessionId: String(b.id), model: eff.model, effort: eff.effort, provider: eff.provider });
+    return sendJson(res, 200, { ok: true, ...eff });
   }
   return NEXT;
 }

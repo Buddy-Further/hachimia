@@ -102,8 +102,12 @@
         const kindL = (k) => ({ added: t("新增"), changed: t("改动"), removed: t("删除"), transient: t("改过又改回") }[k] || "");
         const changes = (Array.isArray(i.changes) ? i.changes : []).filter((c) => c && typeof c === "object");
         const procs = (Array.isArray(i.procs) ? i.procs : []).filter((x) => x && typeof x === "object");
-        h = (i.first ? `<div class="perm-sub">${t("首次检查：以下全局配置每轮都会生效，请确认是否由你本人添加（撤销会移入 ~/.ccapp-userconf/quarantine 备份）。")}</div>` : "")
-          + changes.map((c) => c.kind === "more" ? `<div class="perm-path">${esc(c.rel)}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}` : `<div class="perm-path">${esc(kindL(c.kind))} ~/${esc(c.rel)}${c.during ? " · " + t("在一轮对话运行期间改的") : ""}${c.again ? " · " + t("撤销后又被改回来（第 {n} 次）", { n: c.again + 1 }) : ""}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}`).join("")
+        h = (i.first ? `<div class="perm-sub">${esc(t("首次检查：以下全局配置每轮都会生效，请确认是否由你本人添加（撤销会移入 ~/.ccapp-userconf/quarantine 备份）。"))}</div>` : "")
+          + changes.map((c) => {
+            if (c.kind === "more") return `<div class="perm-path">${esc(c.rel)}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}`;
+            const againN = Number.isFinite(Number(c.again)) ? Math.max(0, Math.floor(Number(c.again))) : 0;
+            return `<div class="perm-path">${esc(kindL(c.kind))} ~/${esc(c.rel)}${c.during ? " · " + esc(t("在一轮对话运行期间改的")) : ""}${againN > 0 ? " · " + esc(t("撤销后又被改回来（第 {n} 次）", { n: againN + 1 })) : ""}</div>${c.preview ? `<pre class="perm-cmd">${esc(c.preview)}</pre>` : ""}`;
+          }).join("")
           + (procs.length ? `<div class="perm-sub">${t("之前的对话留下、还在后台运行的程序：")}</div><pre class="perm-cmd">${esc(procs.map((x) => `${x.pid}  ${x.kind === "unknown" ? "[" + t("来源不明") + "] " : ""}${x.cmd}`).join("\n"))}</pre>` : "");
         break;
       }
@@ -115,6 +119,18 @@
         break;
       case "AskUserQuestion":
       case "ask_question":
+        if (p.answersUnsupported) {
+          const qs = (Array.isArray(i.questions) ? i.questions : []).filter((q) => q && typeof q === "object" && !Array.isArray(q) && typeof q.question === "string" && q.question);
+          h = `<div class="perm-sub">${esc(t("当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。"))}</div>` + qs.map((q) => {
+            const opts = (Array.isArray(q.options) ? q.options : []).filter((o) => o != null).map((o) => {
+              const lbl = typeof o === "string" ? o : (o?.label || "");
+              const desc = typeof o === "object" && o?.description ? o.description : "";
+              return `<div class="perm-sub">${esc(desc ? `${lbl} — ${desc}` : lbl)}</div>`;
+            }).join("");
+            return `<div class="perm-q"><div class="perm-qt">${esc(q.question || "")}</div>${opts ? `<div class="perm-opts">${opts}</div>` : ""}</div>`;
+          }).join("");
+          break;
+        }
         // data-q 用原始下标：先过滤脏元素再编号会和提交时 questions[+data-q] 错位
         h = (Array.isArray(i.questions) ? i.questions : []).map((q, qi) => [q, qi]).filter(([q]) => q && typeof q === "object" && !Array.isArray(q) && typeof q.question === "string" && q.question).map(([q, qi]) => `
           <div class="perm-q" data-q="${qi}">
@@ -178,7 +194,7 @@
       <button class="pa-allow" data-mode="acceptEdits">${t("批准，自动接受编辑")}</button>
       <button class="pa-more">${t("再改改 ▾")}</button>`;
     }
-    if (isAskTool(pTool)) return `
+    if (isAskTool(pTool) && !p.answersUnsupported) return `
       <button class="pa-answer primary">${t("提交回答")}</button>
       <button class="pa-more">${t("不回答 ▾")}</button>`;
     const rules = permRules(p);
@@ -256,27 +272,41 @@
   async function permAnswer(id, body) {
     const it = PERMS.get(id);
     if (!it || it.done || it.busy) return;
+    const runId = it.runId;
     it.busy = true;
     it.el?.classList.add("busy");
     try {
-      await api("/api/perm/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId: it.runId, id, ...body }) });
+      await api("/api/perm/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runId, id, ...body }) });
       permDone(id, body.behavior, { always: body.always, interrupt: body.interrupt });
     } catch (e) {
-      it.busy = false;
-      it.el?.classList.remove("busy");
+      // 重连/切会话重建卡片时 PERMS.get(id) 可能已换成新实例：解锁当前活跃卡片与旧引用，避免卡死 busy（7A-05）
+      const cur = PERMS.get(id);
+      if (cur) {
+        cur.busy = false;
+        cur.el?.classList.remove("busy");
+      }
+      if (it !== cur) {
+        it.busy = false;
+        it.el?.classList.remove("busy");
+      }
       if (e.status === 409) permDone(id, "gone");
       else toast(e.message, true);
     }
   }
 
   function permDone(id, behavior, o = {}) {
+    const inferredGone = behavior === "gone" && !!o.inferred;
     if (typeof PERM_ANSWERED !== "undefined" && (behavior === "allow" || behavior === "deny" || behavior === "cancel")) {
       PERM_ANSWERED.add(id);
       if (PERM_ANSWERED.size > 300) PERM_ANSWERED.delete(PERM_ANSWERED.values().next().value);
     }
     const it = PERMS.get(id);
-    if (!it || it.done) return;
+    if (!it || it.done) {
+      if (it && !inferredGone) it.inferredGone = false;
+      return;
+    }
     it.done = true;
+    it.inferredGone = inferredGone;
     const p = it.p;
     const pTool = permToolBase(p);
     const isAsk = isAskTool(pTool), isPlan = isPlanTool(pTool);
@@ -284,7 +314,7 @@
     const label = pTool === "UserConfig" && behavior === "allow" ? t("✓ 已保留")
       : pTool === "UserConfig" && behavior === "deny" ? (o.interrupt ? t("↩ 已撤销并停止") : t("↩ 已撤销"))
       : behavior === "allow"
-      ? (isPlan ? t("✓ 已批准计划") : isAsk ? t("✓ 已回答") : o.always ? t("✓ 已允许（始终）") : t("✓ 已允许"))
+      ? (isPlan ? t("✓ 已批准计划") : (isAsk && !p.answersUnsupported) ? t("✓ 已回答") : o.always ? t("✓ 已允许（始终）") : t("✓ 已允许"))
       : behavior === "deny" ? (o.expired ? t("超时") : o.interrupt ? t("✗ 已拒绝并停止") : isPlan ? t("↩ 已退回修改") : t("✗ 已拒绝"))
       : behavior === "cancel" ? t("已撤回") : behavior === "stopped" ? t("已停止（这一轮结束了）") : t("已失效");
     const tc = p.toolUseId && TOOL_CARDS.get(p.toolUseId);
@@ -292,6 +322,7 @@
     if (it.el && tc && tc.el && tc.el.isConnected && !isPlan && !isAsk) {
       const tag = document.createElement("span");
       tag.className = "perm-tag " + (behavior === "allow" ? "ok" : "no");
+      tag.dataset.permId = id;
       tag.textContent = label;
       tc.el.querySelector(".tool-state")?.before(tag);
       it.el.remove();
@@ -328,8 +359,17 @@
     el.querySelector(".perm-deny").classList.toggle("hidden", !f.open);
   }
   function onPermRequest(ev) {
+    if (typeof PERM_ANSWERED !== "undefined" && PERM_ANSWERED.has(ev.id)) return;
     const old = PERMS.get(ev.id);
-    if (old && old.el && old.el.isConnected) return;      // 重放来的重复事件
+    if (old && !old.inferredGone && old.el && old.el.isConnected) return;      // 重放来的重复事件
+    // 旧快照曾误判为 inferredGone 的卡片或工具卡标签先摘掉，由权威快照恢复为可操作卡（7A-04）
+    if (old && old.inferredGone && old.el && old.el.isConnected) old.el.remove();
+    const tc0 = ev.toolUseId && TOOL_CARDS.get(ev.toolUseId);
+    if (tc0 && tc0.el && tc0.el.querySelector) {
+      for (const tag of tc0.el.querySelectorAll(".perm-tag")) {
+        if (tag.dataset && tag.dataset.permId === ev.id) tag.remove();
+      }
+    }
     // 缺 input 的事件：preview、权限条、提问卡都会读 p.input.*，以前一处抛错就整张卡 busy 卡死（0.6.9 审计 196-前端注入.1）
     if (!ev.input || typeof ev.input !== "object" || Array.isArray(ev.input)) ev = Object.assign({}, ev, { input: {} });
     // 先成功建卡再入 PERMS：畸形输入导致建卡失败时，绝不在 PERMS 里留下 {done:false, el:null} 僵尸项引发级联崩溃和死锁
@@ -339,7 +379,9 @@
       const safeEv = Object.assign({}, ev, { input: {}, suggestions: [] });
       try { el = PermCard(safeEv, ev.runId); ev = safeEv; } catch { return; }
     }
-    const it = { p: ev, runId: ev.runId, el, done: false, form: old && old.form };
+    const busy = !!(old && old.busy && !old.done);
+    const it = { p: ev, runId: ev.runId, el, done: false, busy, inferredGone: false, form: old && old.form };
+    if (busy) el.classList.add("busy");
     PERMS.set(ev.id, it);
     if (it.form) permFormRestore(it.el, it.form);
     const keep = () => { it.form = permFormRead(it.el); };

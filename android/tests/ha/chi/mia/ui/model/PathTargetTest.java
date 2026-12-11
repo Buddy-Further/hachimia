@@ -1,0 +1,393 @@
+package ha.chi.mia.ui.model;
+
+import java.util.List;
+import java.util.Map;
+
+/** Tier-1 纯 JVM 契约测试：PathTarget 路径规范化/分类优先级与 AdminRequest 相对路径校验。 */
+public final class PathTargetTest {
+    private static int passed;
+
+    private static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError("FAIL: " + msg);
+        passed++;
+    }
+
+    private static void expectInvalidAdmin(Runnable r, String msg) {
+        try {
+            r.run();
+        } catch (IllegalArgumentException expected) {
+            passed++;
+            return;
+        }
+        throw new AssertionError("FAIL (expected IllegalArgumentException): " + msg);
+    }
+
+    public static void main(String[] args) {
+        testFileUrlDecodingAndStripping();
+        testLineColonBeforeExtensionCheck();
+        testApkPrioritizedBeforeArchive();
+        testDirectoryDocumentMediaTextRouting();
+        testExplicitLineFallback();
+        testHashLineFragmentAndDottedDirs();
+        testNullAndNonLocalInputsDoNotCrash();
+        testAdminRequestPinnedAndRelativePaths();
+        testBatch05FileUrlSingleDecodeAndSpacePreview();
+        testRedTeamB04ExactBareLocalAndEncodedColon();
+        testRedTeamB07BrowserVirtualPageSpecialChars();
+
+        System.out.println("PASS PathTargetTest (" + passed + " assertions)");
+    }
+
+    private static void testFileUrlDecodingAndStripping() {
+        PathTarget t1 = PathTarget.parse("file:///storage/emulated/0/%E6%96%87%E4%BB%B6.txt:8", 0);
+        check(t1 != null && "/storage/emulated/0/文件.txt".equals(t1.path())
+                && t1.line() == 8 && t1.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "file:/// UTF-8 percent decoding + :8 line extraction");
+
+        PathTarget t2 = PathTarget.parse("file://localhost/sdcard/dir%20name/shot.png:12:4?v=1#top", 0);
+        check(t2 != null && "/sdcard/dir name/shot.png".equals(t2.path())
+                && t2.line() == 12 && t2.kind() == PathTarget.Kind.IMAGE,
+            "file://localhost/ decoding + ?q#f and :line:col stripping -> IMAGE");
+
+        PathTarget t3 = PathTarget.parse("FILE:///sdcard/build%20out/app-debug.apk?t=9#frag", 0);
+        check(t3 != null && "/sdcard/build out/app-debug.apk".equals(t3.path())
+                && t3.line() == 0 && t3.kind() == PathTarget.Kind.APK,
+            "FILE:/// uppercase + query/frag stripping -> APK");
+    }
+
+    private static void testLineColonBeforeExtensionCheck() {
+        PathTarget imgWithLine = PathTarget.parse("/sdcard/a.png:10", 0);
+        check(imgWithLine != null && "/sdcard/a.png".equals(imgWithLine.path())
+                && imgWithLine.line() == 10 && imgWithLine.kind() == PathTarget.Kind.IMAGE,
+            "/sdcard/a.png:10 strips :10 before extension classification -> IMAGE");
+
+        PathTarget webpWithCol = PathTarget.parse("/sdcard/photo.WEBP:3:7?raw=1#view", 0);
+        check(webpWithCol != null && "/sdcard/photo.WEBP".equals(webpWithCol.path())
+                && webpWithCol.line() == 3 && webpWithCol.kind() == PathTarget.Kind.IMAGE,
+            "/sdcard/photo.WEBP:3:7?raw=1#view -> IMAGE at line 3");
+
+        PathTarget spacedCode = PathTarget.parse("/data/a b.ts:12:4", 0);
+        check(spacedCode != null && "/data/a b.ts".equals(spacedCode.path())
+                && spacedCode.line() == 12 && spacedCode.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "/data/a b.ts:12:4 -> TEXT_OR_CODE at line 12");
+
+        PathTarget shellScript = PathTarget.parse("/sdcard/deploy.sh:99", 0);
+        check(shellScript != null && "/sdcard/deploy.sh".equals(shellScript.path())
+                && shellScript.line() == 99 && shellScript.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "/sdcard/deploy.sh:99 -> TEXT_OR_CODE at line 99");
+    }
+
+    private static void testApkPrioritizedBeforeArchive() {
+        for (String apk : List.of("/sdcard/app.apk", "/sdcard/Download/Release.APK?dl=1#end")) {
+            PathTarget t = PathTarget.parse(apk, 0);
+            check(t != null && t.kind() == PathTarget.Kind.APK, apk + " classified as APK before ARCHIVE");
+        }
+
+        for (String arc : List.of(
+            "/sdcard/a.zip", "/sdcard/a.7z", "/sdcard/a.tar", "/sdcard/a.tgz",
+            "/sdcard/a.tar.gz", "/sdcard/a.gz", "/sdcard/a.bz2", "/sdcard/a.xz",
+            "/sdcard/a.rar", "/sdcard/a.jar"
+        )) {
+            PathTarget t = PathTarget.parse(arc, 0);
+            check(t != null && t.kind() == PathTarget.Kind.ARCHIVE, arc + " classified as ARCHIVE");
+        }
+    }
+
+    private static void testDirectoryDocumentMediaTextRouting() {
+        for (String dir : List.of("/sdcard/Download/", "/", "/sdcard/sub/?q=1")) {
+            PathTarget t = PathTarget.parse(dir, 0);
+            check(t != null && t.kind() == PathTarget.Kind.DIRECTORY, dir + " -> DIRECTORY");
+        }
+
+        for (String doc : List.of(
+            "/sdcard/report.pdf", "/sdcard/spec.docx", "/sdcard/budget.xlsx",
+            "/sdcard/deck.pptx", "/sdcard/index.html", "/sdcard/page.htm"
+        )) {
+            PathTarget t = PathTarget.parse(doc, 0);
+            check(t != null && t.kind() == PathTarget.Kind.DOCUMENT, doc + " -> DOCUMENT");
+        }
+
+        for (String media : List.of(
+            "/sdcard/song.mp3", "/sdcard/clip.wav", "/sdcard/voice.ogg", "/sdcard/track.m4a",
+            "/sdcard/lossless.flac", "/sdcard/audio.aac", "/sdcard/msg.opus",
+            "/sdcard/video.mp4", "/sdcard/web.webm", "/sdcard/movie.mkv", "/sdcard/cam.mov"
+        )) {
+            PathTarget t = PathTarget.parse(media, 0);
+            check(t != null && t.kind() == PathTarget.Kind.MEDIA, media + " -> MEDIA");
+        }
+
+        for (String text : List.of("/sdcard/README.md", "/sdcard/notes.txt", "/sdcard/Makefile", "/sdcard/data.json")) {
+            PathTarget t = PathTarget.parse(text, 0);
+            check(t != null && t.kind() == PathTarget.Kind.TEXT_OR_CODE, text + " -> TEXT_OR_CODE");
+        }
+    }
+
+    private static void testExplicitLineFallback() {
+        PathTarget explicit = PathTarget.parse("/sdcard/Main.java", 42);
+        check(explicit != null && "/sdcard/Main.java".equals(explicit.path())
+                && explicit.line() == 42 && explicit.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "explicitLine used when path has no embedded :line");
+
+        PathTarget embedded = PathTarget.parse("/sdcard/Main.java:17", 0);
+        check(embedded != null && "/sdcard/Main.java".equals(embedded.path()) && embedded.line() == 17,
+            "embedded :17 used when explicitLine <= 0");
+    }
+
+    private static void testHashLineFragmentAndDottedDirs() {
+        PathTarget hashRange = PathTarget.parse("file:///sdcard/notes.md#L10-L20", 0);
+        check(hashRange != null && "/sdcard/notes.md".equals(hashRange.path())
+                && hashRange.line() == 10 && hashRange.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "file:///sdcard/notes.md#L10-L20 extracts start line 10");
+
+        PathTarget hashSingle = PathTarget.parse("/path/bili_upload.py?raw=1#L10", 0);
+        check(hashSingle != null && "/path/bili_upload.py".equals(hashSingle.path())
+                && hashSingle.line() == 10 && hashSingle.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "/path/bili_upload.py?raw=1#L10 extracts line 10");
+
+        PathTarget nonLineFrag = PathTarget.parse("file:///sdcard/notes.md#heading", 0);
+        check(nonLineFrag != null && "/sdcard/notes.md".equals(nonLineFrag.path())
+                && nonLineFrag.line() == 0 && nonLineFrag.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "non-line #heading fragment yields line 0");
+
+        PathTarget invalidHashLine = PathTarget.parse("/sdcard/notes.md#L0", 0);
+        check(invalidHashLine != null && invalidHashLine.line() == 0, "#L0 yields line 0");
+
+        PathTarget malformedHash = PathTarget.parse("/sdcard/notes.md#L10abc", 0);
+        check(malformedHash != null && malformedHash.line() == 0, "#L10abc yields line 0");
+
+        // Dotted directories without trailing slash classify as TEXT_OR_CODE so NativeWorkspaceTools stats them
+        for (String dottedDir : List.of(
+            "/data/data/ha.chi.mia/files/home/workspace/v0.2.16",
+            "/data/data/ha.chi.mia/files/home/workspace/ha.chi.mia",
+            "/data/data/ha.chi.mia/files/home/workspace/release.d"
+        )) {
+            PathTarget t = PathTarget.parse(dottedDir, 0);
+            check(t != null && dottedDir.equals(t.path()) && t.line() == 0
+                    && t.kind() == PathTarget.Kind.TEXT_OR_CODE,
+                "dotted dir without slash -> TEXT_OR_CODE for remote stat: " + dottedDir);
+        }
+
+        // Large file with line number still classifies as TEXT_OR_CODE and preserves line
+        PathTarget largeLine = PathTarget.parse("/data/data/ha.chi.mia/files/home/workspace/MainActivity.java:2000", 0);
+        check(largeLine != null && largeLine.line() == 2000 && largeLine.kind() == PathTarget.Kind.TEXT_OR_CODE
+                && AdminValues.TEXT_MAX == 48 * 1024,
+            "MainActivity.java:2000 preserves line 2000 with AdminValues.TEXT_MAX == 48KB");
+    }
+
+    private static void testNullAndNonLocalInputsDoNotCrash() {
+        PathTarget nil = PathTarget.parse(null, 0);
+        check(nil == null || nil.path().isEmpty(), "null input handled without throwing");
+
+        PathTarget empty = PathTarget.parse("", 0);
+        check(empty == null || empty.path().isEmpty(), "empty input handled without throwing");
+    }
+
+    private static void testAdminRequestPinnedAndRelativePaths() {
+        AdminRequest.Call arcCall = AdminRequest.route(
+            AdminRequest.Op.ARCHIVE_LIST,
+            Map.of("file", "sub/pack.zip", "dir", ""),
+            "/sdcard/Download"
+        );
+        check("/api/arc/list".equals(arcCall.path()), "ARCHIVE_LIST routes to /api/arc/list");
+        check("/sdcard/Download/sub/pack.zip".equals(arcCall.body().get("path")),
+            "ARCHIVE_LIST joins pinned parent/cwd and relative archive path");
+
+        AdminRequest.Call codeCall = AdminRequest.route(
+            AdminRequest.Op.CODE_OPEN,
+            Map.of("file", "src/Main.java"),
+            "/sdcard/work"
+        );
+        check("/sdcard/work/src/Main.java".equals(codeCall.body().get("path")),
+            "CODE_OPEN joins pinned cwd and relative code path");
+
+        AdminRequest.TargetScope aliasExact = AdminRequest.resolveTargetScope("/sdcard/sub/a.java", "/storage/emulated/0");
+        check("/sdcard".equals(aliasExact.pinnedWorkspace()) && "sub/a.java".equals(aliasExact.relativePath()),
+            "resolveTargetScope exact /storage/emulated/0 without trailing slash -> pinned=/sdcard, rel=sub/a.java");
+
+        AdminRequest.TargetScope subScope = AdminRequest.resolveTargetScope("/sdcard/work/src/Main.java", "/sdcard/work/");
+        check("/sdcard/work".equals(subScope.pinnedWorkspace()) && "src/Main.java".equals(subScope.relativePath()),
+            "resolveTargetScope strips trailing slash on cwd");
+
+        AdminRequest.TargetScope outsideScope = AdminRequest.resolveTargetScope("/sdcard/Download/a.zip", "/sdcard/work");
+        check("/sdcard/Download".equals(outsideScope.pinnedWorkspace()) && "a.zip".equals(outsideScope.relativePath()),
+            "resolveTargetScope pins parent dir when target is outside cwd");
+
+        expectInvalidAdmin(() -> AdminRequest.route(
+            AdminRequest.Op.ARCHIVE_LIST, Map.of("file", "../secret.zip", "dir", ""), "/sdcard/Download"),
+            "ARCHIVE_LIST rejects ../ traversal");
+        expectInvalidAdmin(() -> AdminRequest.route(
+            AdminRequest.Op.ARCHIVE_LIST, Map.of("file", "app.apk", "dir", ""), "/sdcard/Download"),
+            "ARCHIVE_LIST rejects .apk (handled by native APK installer)");
+        expectInvalidAdmin(() -> AdminRequest.route(
+            AdminRequest.Op.CODE_OPEN, Map.of("file", "../Main.java"), "/sdcard/work"),
+            "CODE_OPEN rejects ../ traversal");
+        expectInvalidAdmin(() -> AdminRequest.route(
+            AdminRequest.Op.CODE_OPEN, Map.of("file", ".hidden.txt"), "/sdcard/work"),
+            "CODE_OPEN rejects dotfile (falls back to native text viewer)");
+        expectInvalidAdmin(() -> AdminRequest.route(
+            AdminRequest.Op.CODE_OPEN, Map.of("file", "run.sh"), "/sdcard/work"),
+            "CODE_OPEN rejects .sh outside AdminValues.EDITABLE (falls back to native text viewer)");
+    }
+
+    private static void testBatch05FileUrlSingleDecodeAndSpacePreview() {
+        // #23: file:// URLs with %23, %3F, %2523 and #L12C3 row/col anchors
+        PathTarget hashAndQ = PathTarget.parse("file:///sdcard/dir%20name/a%23b%3Fc.txt#L12", 0);
+        check(hashAndQ != null && "/sdcard/dir name/a#b?c.txt".equals(hashAndQ.path())
+                && hashAndQ.line() == 12 && hashAndQ.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "#23 file:// %23 and %3F decoded once with #L12");
+
+        PathTarget rowCol = PathTarget.parse("file:///sdcard/notes.md#L12C3", 0);
+        check(rowCol != null && "/sdcard/notes.md".equals(rowCol.path())
+                && rowCol.line() == 12 && rowCol.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "#23 #L12C3 extracts line 12");
+
+        PathTarget rowColRange = PathTarget.parse("file:///sdcard/notes.md#L12C3-L15C8", 0);
+        check(rowColRange != null && "/sdcard/notes.md".equals(rowColRange.path())
+                && rowColRange.line() == 12,
+            "#23 #L12C3-L15C8 extracts start line 12");
+
+        PathTarget classified = PathTarget.parseClassifiedLocal("/sdcard/dir name/a#b?c.txt:12");
+        check(classified != null && "/sdcard/dir name/a#b?c.txt".equals(classified.path())
+                && classified.line() == 12 && classified.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "#23 parseClassifiedLocal preserves literal # and ? and extracts :12");
+
+        PathTarget literalPct = PathTarget.parseClassifiedLocal("/sdcard/a%23b.txt");
+        check(literalPct != null && "/sdcard/a%23b.txt".equals(literalPct.path()) && literalPct.line() == 0,
+            "#23 parseClassifiedLocal does not double-decode %23");
+
+        // #25: BrowserVirtualPage maps unencoded spaces and %20 to the exact same virtual resource
+        java.net.URI pageUri = java.net.URI.create("http://localhost:18888/0123456789abcdef01234567/index.html");
+        BrowserVirtualPage vp = new BrowserVirtualPage(pageUri, pageUri);
+        String plainSpace = vp.resource("cover photo.png");
+        String pctSpace = vp.resource("cover%20photo.png");
+        check(!plainSpace.isEmpty() && plainSpace.equals(pctSpace),
+            "#25 cover photo.png and cover%20photo.png map to identical virtual resource");
+        java.net.URI resolved = vp.resourceTarget(plainSpace, 9793);
+        check(resolved != null && "/0123456789abcdef01234567/cover%20photo.png".equals(resolved.getRawPath()),
+            "#25 resourceTarget resolves space-encoded resource back to preview path");
+    }
+
+    private static void testRedTeamB04ExactBareLocalAndEncodedColon() {
+        PathTarget exactSpecial = PathTarget.ofExactPath("/workspace/a #1?b .txt ", 12);
+        check(exactSpecial != null && "/workspace/a #1?b .txt ".equals(exactSpecial.path())
+                && exactSpecial.line() == 12 && exactSpecial.kind() == PathTarget.Kind.TEXT_OR_CODE,
+            "RT-B04 ofExactPath preserves #, ?, trailing space, and line 12");
+
+        PathTarget exactColon = PathTarget.ofExactPath("/workspace/log:12", 0);
+        check(exactColon != null && "/workspace/log:12".equals(exactColon.path()) && exactColon.line() == 0,
+            "RT-B04 ofExactPath preserves literal :12 filename");
+
+        PathTarget bareSpecial = PathTarget.parseBareLocal("/workspace/a #1?b .txt ");
+        check(bareSpecial != null && "/workspace/a #1?b .txt ".equals(bareSpecial.path()) && bareSpecial.line() == 0,
+            "RT-B04 parseBareLocal preserves #, ? and trailing space");
+
+        PathTarget bareHash = PathTarget.parseBareLocal("/workspace/a#1.txt");
+        check(bareHash != null && "/workspace/a#1.txt".equals(bareHash.path()) && bareHash.line() == 0,
+            "RT-B04 parseBareLocal preserves literal # inside filename");
+
+        PathTarget bareQuestion = PathTarget.parseBareLocal("/workspace/a?b.txt");
+        check(bareQuestion != null && "/workspace/a?b.txt".equals(bareQuestion.path()) && bareQuestion.line() == 0,
+            "RT-B04 parseBareLocal preserves literal ? inside filename");
+
+        PathTarget bareUrlPng = PathTarget.parseBareLocal("/path/a.PNG?t=123#frag");
+        check(bareUrlPng != null && "/path/a.PNG".equals(bareUrlPng.path())
+                && bareUrlPng.kind() == PathTarget.Kind.IMAGE && bareUrlPng.line() == 0,
+            "RT-B04 parseBareLocal strips URL query/fragment after extension -> IMAGE");
+
+        PathTarget bareUrlSection = PathTarget.parseBareLocal("/path/bili_upload.py?raw=1#section");
+        check(bareUrlSection != null && "/path/bili_upload.py".equals(bareUrlSection.path()) && bareUrlSection.line() == 0,
+            "RT-B04 parseBareLocal strips URL query/fragment -> TEXT_OR_CODE");
+
+        PathTarget bareUrlLine = PathTarget.parseBareLocal("/path/bili_upload.py?raw=1#L10");
+        check(bareUrlLine != null && "/path/bili_upload.py".equals(bareUrlLine.path()) && bareUrlLine.line() == 10,
+            "RT-B04 parseBareLocal extracts #L10 line number");
+
+        PathTarget encodedColon = PathTarget.parse("file:///workspace/time%3A12", 0);
+        check(encodedColon != null && "/workspace/time:12".equals(encodedColon.path()) && encodedColon.line() == 0,
+            "RT-B04 file:// %3A12 decoded after literal :line stripping preserves :12");
+
+        PathTarget encodedColonWithLine = PathTarget.parse("file:///workspace/time%3A12:44", 0);
+        check(encodedColonWithLine != null && "/workspace/time:12".equals(encodedColonWithLine.path())
+                && encodedColonWithLine.line() == 44,
+            "RT-B04 file:// %3A12:44 extracts literal :44 while preserving %3A12");
+
+        // R2B-08: parseBareLocal dot in query/fragment vs dual-extension filenames
+        PathTarget bareQueryDot = PathTarget.parseBareLocal("/workspace/a.png?v=1.2");
+        check(bareQueryDot != null && "/workspace/a.png".equals(bareQueryDot.path())
+                && bareQueryDot.kind() == PathTarget.Kind.IMAGE && bareQueryDot.line() == 0,
+            "R2B-08 parseBareLocal strips ?v=1.2 query from a.png");
+        PathTarget bareFragDot = PathTarget.parseBareLocal("/workspace/doc.md#v1.2");
+        check(bareFragDot != null && "/workspace/doc.md".equals(bareFragDot.path())
+                && bareFragDot.kind() == PathTarget.Kind.TEXT_OR_CODE && bareFragDot.line() == 0,
+            "R2B-08 parseBareLocal strips #v1.2 numeric version fragment from doc.md");
+        PathTarget dualExtSpecial = PathTarget.parseBareLocal("/workspace/a.v1#2.txt");
+        check(dualExtSpecial != null && "/workspace/a.v1#2.txt".equals(dualExtSpecial.path())
+                && dualExtSpecial.line() == 0,
+            "R2B-08 parseBareLocal preserves dual-extension special filename /workspace/a.v1#2.txt");
+    }
+
+    private static void testRedTeamB07BrowserVirtualPageSpecialChars() {
+        java.net.URI pageUri = java.net.URI.create("http://localhost:41234/0123456789abcdef01234567/index.html");
+        BrowserVirtualPage vp = new BrowserVirtualPage(pageUri, pageUri);
+
+        // R2B-07: SVG / static resource fragments preserve '#'
+        for (String fragRes : List.of("icons.svg#logo.v1", "sprite.svg#icons/arrow", "sprite.svg#icon-arrow", "page.html?x=1#sec1.2")) {
+            String vFrag = vp.resource(fragRes);
+            check(!vFrag.isEmpty(), "R2B-07 resource preserves fragment URL: " + fragRes);
+            java.net.URI tFrag = vp.resourceTarget(vFrag, 9793);
+            String expectedSuffix = "/" + fragRes.substring(0, fragRes.indexOf('#')).replaceFirst("\\?.*$", "");
+            check(tFrag != null && tFrag.getRawPath().endsWith(expectedSuffix),
+                "R2B-07 resourceTarget resolves static fragment path cleanly: " + fragRes);
+        }
+        String cnSpecial = vp.resource("中文 [1]{2}^|测试%20#1.png");
+        java.net.URI cnTarget = vp.resourceTarget(cnSpecial, 9793);
+        check(cnTarget != null && cnTarget.getRawPath().contains("%5B1%5D%7B2%7D%5E%7C") && cnTarget.getRawPath().contains("%231.png"),
+            "R2B-07 filename with literal # and non-authority [1] still encodes to %23 and %5B1%5D");
+
+        // R2B-02: IPv6 authority brackets preserved across navigation, absolute resource & relative roundtrip
+        java.net.URI ipv6Base = java.net.URI.create("http://[2001:db8::1]:8080/index.html");
+        BrowserVirtualPage ipv6Page = new BrowserVirtualPage(ipv6Base, null);
+        java.net.URI ipv6Nav = ipv6Page.navigation("http://[2001:db8::1]:8080/next", 9793);
+        check(ipv6Nav != null && "/next".equals(ipv6Nav.getRawPath()),
+            "R2B-02 IPv6 navigation preserves [2001:db8::1]");
+        String ipv6Abs = ipv6Page.resource("http://[2001:db8::1]:8080/logo.png");
+        check(!ipv6Abs.isEmpty() && ipv6Page.resourceTarget(ipv6Abs, 9793) != null,
+            "R2B-02 IPv6 absolute resource roundtrips cleanly");
+        String ipv6Rel = ipv6Page.resource("/logo.png");
+        check(!ipv6Rel.isEmpty() && ipv6Page.resourceTarget(ipv6Rel, 9793) != null,
+            "R2B-02 IPv6 relative resource roundtrips cleanly");
+        String ipv6PathBracket = ipv6Page.resource("http://[2001:db8::1]:8080/a[1].png");
+        java.net.URI ipv6PathTarget = ipv6Page.resourceTarget(ipv6PathBracket, 9793);
+        check(ipv6PathTarget != null && "/a%5B1%5D.png".equals(ipv6PathTarget.getRawPath()),
+            "R2B-02 IPv6 keeps authority brackets while encoding path brackets [1] -> %5B1%5D");
+
+        for (String name : List.of(
+            "./sub dir/a [1].png", "chart {1}.png", "a^b.png", "a|b.png", "a`b.png", "a<b>c.png"
+        )) {
+            String virtual = vp.resource(name);
+            check(!virtual.isEmpty(), "RT-B07 resource encodes RFC 3986 unsafe chars: " + name);
+            java.net.URI target = vp.resourceTarget(virtual, 9793);
+            check(target != null && target.getRawPath().endsWith(".png"),
+                "RT-B07 resourceTarget roundtrips cleanly: " + name);
+        }
+
+        String litHashV = vp.resource("./sub dir/a #1.png");
+        String encHashV = vp.resource("./sub dir/a %231.png");
+        check(!litHashV.isEmpty() && litHashV.equals(encHashV),
+            "RT-B07 relative preview path with literal # matches pre-encoded %23 without truncation");
+        java.net.URI hashTarget = vp.resourceTarget(litHashV, 9793);
+        check(hashTarget != null
+                && "/0123456789abcdef01234567/sub%20dir/a%20%231.png".equals(hashTarget.getRawPath()),
+            "RT-B07 resourceTarget resolves literal # preview path without double-encoding");
+
+        String parentRel = vp.resource("../secret.png");
+        check(!parentRel.contains("0123456789abcdef01234567")
+                && (parentRel.isEmpty() || vp.resourceTarget(parentRel, 9793) != null
+                    && "/secret.png".equals(vp.resourceTarget(parentRel, 9793).getRawPath())),
+            "RT-B07 ../secret.png resolves outside capability folder without leaking grant");
+        check(vp.resource("../__cc/secret.png").isEmpty(), "RT-B07 traversal ../__cc/secret.png blocked");
+        check(vp.resource("..\\secret.png").isEmpty(), "RT-B07 backslash traversal blocked");
+        check(vp.resource("http://127.0.0.1:9793/api/status").isEmpty(),
+            "RT-B07 loopback gateway SSRF blocked");
+    }
+}

@@ -1,0 +1,277 @@
+package ha.chi.mia.ui.web;
+
+import android.content.Context;
+import android.net.Uri;
+import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+
+import ha.chi.mia.NativeHostBridge;
+import ha.chi.mia.ui.net.DevBridgeClient;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+
+/** An isolated surface for a trusted tool. No navigation, gateway origin, cookies or CCApp. */
+final class ToolWebPane extends FrameLayout {
+    // A fresh, unresolvable origin cannot inherit a worker or storage from any previous pane.
+    private final String host = UUID.randomUUID() + ".tools.hachimia.invalid";
+    private final String origin = "https://" + host;
+    private static final String CSP = "default-src 'none'; style-src 'self' 'unsafe-inline';"
+        + " frame-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none';";
+    // Allow the full 64 KiB stdin budget even when each control byte is a 6-character JSON escape.
+    private static final int MAX_MESSAGE = 6 * 64 * 1024 + 1024;
+    private static final Map<String, ToolWebPane> DOCUMENT_WORKERS = new ConcurrentHashMap<>();
+
+    record BundledAsset(String name, String mime) {}
+    interface ReadApi { WebResourceResponse read(String pathAndQuery, String range); }
+    enum Policy {
+        TERMINAL(" script-src 'self'; worker-src 'none'; img-src 'none'; font-src 'none';"),
+        DOCUMENT(" script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; img-src data: blob:; font-src 'self' data: blob:;"),
+        ADMIN(" script-src 'self'; worker-src 'none'; img-src data:; font-src 'none';"),
+        READER(" script-src 'self'; worker-src 'none'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; object-src 'none';");
+        final String directives;
+        Policy(String directives) { this.directives = directives; }
+    }
+
+    private final String entry;
+    private final Map<String, BundledAsset> bundled;
+    private final Predicate<String> verified;
+    private final ReadApi api;
+    private final Policy policy;
+    private final Map<String, String> assetHeaders;
+    private final Runnable failed;
+    private final Consumer<String> inbound;
+    private volatile WebView web;
+    private volatile boolean active;
+    private WebMessagePort port;
+
+    ToolWebPane(Context context, String entry, Map<String, BundledAsset> bundled, Set<String> verified,
+                ReadApi api, Consumer<String> inbound, Runnable failed) {
+        this(context, entry, bundled, verified, api, inbound, failed, Policy.TERMINAL);
+    }
+
+    ToolWebPane(Context context, String entry, Map<String, BundledAsset> bundled, Set<String> verified,
+                ReadApi api, Consumer<String> inbound, Runnable failed, Policy policy) {
+        this(context, entry, bundled, Set.copyOf(verified)::contains, api, inbound, failed, policy);
+    }
+
+    ToolWebPane(Context context, String entry, Map<String, BundledAsset> bundled, Predicate<String> verified,
+                ReadApi api, Consumer<String> inbound, Runnable failed, Policy policy) {
+        super(context);
+        this.entry = entry;
+        this.bundled = Map.copyOf(bundled);
+        this.verified = verified;
+        this.api = api;
+        this.policy = policy;
+        assetHeaders = Map.of("Content-Security-Policy", CSP + policy.directives + (api == null ? " connect-src 'none'" : " connect-src 'self'"),
+            "X-Content-Type-Options", "nosniff", "Cache-Control", "no-store", "Referrer-Policy", "no-referrer",
+            "X-DNS-Prefetch-Control", "off");
+        this.inbound = inbound;
+        this.failed = failed;
+    }
+
+    static void initializeDevProcess() {
+        // Native surface WebViews are cookie-free. If a WebView provider is unavailable, leave the native chat usable.
+        try {
+            CookieManager cookies = CookieManager.getInstance();
+            cookies.setAcceptCookie(false);
+            if (cookies.hasCookies()) cookies.removeAllCookies(null); // No cookie-using surfaces in the separate dev UID.
+            installDevWorkerGuard();
+        } catch (RuntimeException unavailable) { /* Optional tool creation can fail separately from startup. */ }
+    }
+
+    private static void installDevWorkerGuard() {
+        ServiceWorkerController controller = ServiceWorkerController.getInstance();
+        var settings = controller.getServiceWorkerWebSettings();
+        settings.setBlockNetworkLoads(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        controller.setServiceWorkerClient(new ServiceWorkerClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+                // Android also routes dedicated worker imports through this client. Only a live,
+                // unresolvable document origin may use the exact signed static allowlist; never serve an API.
+                String authority = request.getUrl().getEncodedAuthority();
+                ToolWebPane pane = authority == null ? null : DOCUMENT_WORKERS.get(authority);
+                if (pane == null || pane.web == null || header(request, "Service-Worker") != null) return blocked();
+                String path = pane.readPath(request);
+                return path != null && pane.verified.test(path) ? pane.readVerified(path) : blocked();
+            }
+        });
+    }
+
+    void start(int background) {
+        if (web != null) return;
+        WebView view;
+        try { view = new WebView(getContext()); }
+        catch (RuntimeException unavailable) { post(failed); return; }
+        web = view;
+        if (policy == Policy.DOCUMENT) DOCUMENT_WORKERS.put(host, this);
+        view.setBackgroundColor(background);
+        view.setFocusable(true);
+        WebSettings settings = view.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(false);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        if (policy != Policy.TERMINAL) settings.setBlockNetworkLoads(true);
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(false);
+        cookies.setAcceptThirdPartyCookies(view, false);
+        view.setWebViewClient(new Client());
+        addView(view, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        view.loadUrl(origin + entry);
+    }
+
+    void setActive(boolean value) {
+        active = value;
+        WebView view = web;
+        if (view == null) return;
+        if (value) view.onResume();
+        else {
+            view.clearFocus();
+            view.onPause(); // Per-view only; pauseTimers would also affect other tools.
+        }
+    }
+
+    void setToolBackground(int color) { if (web != null) web.setBackgroundColor(color); }
+
+    void postMessage(String message) {
+        if (port != null) port.postMessage(new WebMessage(message));
+    }
+
+    void destroy() {
+        WebView view = web;
+        if (view == null) return;
+        web = null;
+        active = false;
+        DOCUMENT_WORKERS.remove(host, this);
+        closePort();
+        if (view.getParent() instanceof ViewGroup parent) parent.removeView(view);
+        view.destroy();
+    }
+
+    private void closePort() {
+        if (port != null) {
+            port.close();
+            port = null;
+        }
+    }
+
+    private String readPath(WebResourceRequest request) {
+        Uri url = request.getUrl();
+        if (!"GET".equals(request.getMethod()) || !"https".equals(url.getScheme())
+                || !host.equals(url.getEncodedAuthority()) || url.getFragment() != null) return null;
+        String path = url.getEncodedPath();
+        return path == null || url.getEncodedQuery() == null ? path : path + "?" + url.getEncodedQuery();
+    }
+
+    private WebResourceResponse readVerified(String path) {
+        if (web == null) return blocked();
+        WebResourceResponse result = NativeHostBridge.fetchStatic(path);
+        if ((result == null || result.getStatusCode() != 200) && web != null
+                && DevBridgeClient.refreshAndProve(getContext()) == null) {
+            closeQuietly(result);
+            result = NativeHostBridge.fetchStatic(path);
+        }
+        if (web == null) {
+            closeQuietly(result);
+            return blocked();
+        }
+        if (result == null) return response(503, "Tool asset unavailable");
+        if (policy == Policy.DOCUMENT && result.getStatusCode() == 200) {
+            // Workers need their own CSP. Their code and all imports remain on the signed asset allowlist.
+            result.setResponseHeaders(assetHeaders);
+        }
+        return result;
+    }
+
+    private static void closeQuietly(WebResourceResponse resp) {
+        if (resp == null) return;
+        java.io.InputStream data = resp.getData();
+        if (data != null) {
+            try { data.close(); } catch (IOException ignored) { /* 丢弃未交付响应流 */ }
+        }
+    }
+
+    private static String header(WebResourceRequest request, String key) {
+        for (var h : request.getRequestHeaders().entrySet()) if (key.equalsIgnoreCase(h.getKey())) return h.getValue();
+        return null;
+    }
+
+    private final class Client extends WebViewClient {
+        @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return true; }
+        @Override public boolean shouldOverrideUrlLoading(WebView view, String url) { return true; }
+
+        @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            String path = readPath(request);
+            if (view != web || path == null) return blocked();
+            if (request.isForMainFrame() != entry.equals(path)) return blocked();
+            BundledAsset asset = bundled.get(path);
+            if (asset != null) {
+                try {
+                    // The thin host belongs to the signed dev APK; older gateways need not serve it.
+                    return new WebResourceResponse(asset.mime(), "UTF-8", 200, "OK", assetHeaders,
+                        getContext().getAssets().open(asset.name()));
+                } catch (IOException missing) {
+                    return response(500, "Tool asset unavailable");
+                }
+            }
+            if (verified.test(path)) return readVerified(path);
+            // WebResourceRequest has no POST body. Writes, if needed, use typed messages on the private port.
+            return api != null && (active || policy == Policy.DOCUMENT) && path.startsWith("/api/")
+                ? api.read(path, header(request, "Range")) : blocked();
+        }
+
+        @Override public void onPageFinished(WebView view, String url) {
+            if (web != view || port != null || inbound == null || !(origin + entry).equals(url)) return;
+            WebMessagePort[] channel = view.createWebMessageChannel();
+            port = channel[0];
+            port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                @Override public void onMessage(WebMessagePort source, WebMessage message) {
+                    String text = message.getData();
+                    if (source == port && text != null && text.length() <= MAX_MESSAGE) inbound.accept(text);
+                }
+            });
+            view.postWebMessage(new WebMessage("hachimia-tool", new WebMessagePort[]{channel[1]}), Uri.parse(origin));
+        }
+
+        @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            if (web == view) {
+                // Renderer death is not a request to end a gateway process.
+                destroy();
+                failed.run();
+            }
+            return true;
+        }
+    }
+
+    private static WebResourceResponse blocked() { return response(403, "Forbidden"); }
+
+    static WebResourceResponse response(int status, String reason) {
+        return new WebResourceResponse("text/plain", "UTF-8", status, reason,
+            Map.of("Cache-Control", "no-store"), new ByteArrayInputStream(new byte[0]));
+    }
+}

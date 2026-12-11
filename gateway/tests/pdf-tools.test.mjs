@@ -79,6 +79,7 @@ test("parser environment retains the exact Android loader variables and bionic p
     CCAPP_LD: "/apk/ld.so", CCAPP_SELF_EXE: "/runtime/node", CCAPP_GLIBC_LIB: "/runtime/glibc/lib",
     CCAPP_GLIBC_PRELOAD: "/apk/glibc-shim.so", CCAPP_BIONIC_PRELOAD: "/apk/bionic-shim.so", CCAPP_EXEC: "loader",
     TERMUX_APP__DATA_DIR: "/data/user/0/example", TERMUX_APP__LEGACY_DATA_DIR: "/data/data/example", TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE: "force",
+    ANDROID__BUILD_VERSION_SDK: "37",
   };
   const env = _pdfForTest.pdfEnv(root, { ...runtime, LD_PRELOAD: "/wrong/preload.so" });
   for (const [name, value] of Object.entries(runtime)) assert.equal(env[name], value, name);

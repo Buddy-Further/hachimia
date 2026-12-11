@@ -17,7 +17,8 @@ export const BOOT = Date.now().toString(36);
 const REPLAY_MAX = 64 << 20;      // 补发期间排队的上限
 const LIVE_MAX = 8 << 20;        // 直接写时响应缓冲的上限：超过说明对端读得太慢（WebView 被冻住），断掉让它重连续传
 const CLIENTS_MAX = 32;
-const BUS = { seq: 0, ring: [], bytes: 0, clients: new Set(), byCid: new Map() };
+const NATIVE_CLIENTS_MAX = 8;
+const BUS = { seq: 0, ring: [], bytes: 0, clients: new Set(), nativeClients: new Set(), byCid: new Map() };
 // 每条事件流一个编号（hello 里带给前端）：前端探活时凭它问「这条连接你那头还在不在」，并让网关在这条流上回 pong（v0.2.2）
 let cidSeq = 0;
 const RING_MAX = 4000;
@@ -37,19 +38,26 @@ export function publish(ev) {
   const seq = ++BUS.seq;
   // 环里直接存字节：上限按字节算（以前按 UTF-16 字符数，中文一字三字节，32MB 的线实际放进去近百 MB，0.6.9 审计 200-H-3），推给各连接也不用每次再转
   const line = Buffer.from(`id: ${BOOT}.${seq}\ndata: ${JSON.stringify(ev)}\n\n`);
-  BUS.ring.push({ seq, type: ev?.type || "", line }); BUS.bytes += line.length;
+  BUS.ring.push({
+    seq,
+    type: ev?.type || "",
+    globalPermMode: ev?.type === "perm_mode" && !ev?.sessionId && !ev?.runId,
+    line,
+  }); BUS.bytes += line.length;
   let drop = 0;
   while (drop < BUS.ring.length - 1 && (BUS.ring.length - drop > RING_MAX || BUS.bytes > RING_BYTES)) BUS.bytes -= BUS.ring[drop++].line.length;
   if (drop) BUS.ring.splice(0, drop);
-  for (const fn of SUBSCRIBERS) { try { fn(ev); } catch {} }
+  for (const fn of SUBSCRIBERS) { try { fn(ev, seq); } catch {} }
   if (BUS.clients.size) for (const c of BUS.clients) busWrite(c, line);
 }
 function dropClient(res) {
   if (!res) return;
   BUS.clients.delete(res);
+  BUS.nativeClients.delete(res);
   if (res.__cid && BUS.byCid.get(res.__cid) === res) BUS.byCid.delete(res.__cid);
   res.__q = null;
   res.__qb = 0;
+  res.__inflightBytes = 0;
   res.__draining = false;
   res.__replaying = false;
 }
@@ -71,15 +79,22 @@ async function drainClientQueue(res, waitFirst = false) {
       if (w) await w;
     }
     while (!res.destroyed && !res.writableEnded && Array.isArray(res.__q) && res.__q.length) {
-      const q = res.__q; res.__q = []; res.__qb = 0;
+      const q = res.__q;
+      const batchBytes = res.__qb || 0;
+      res.__q = [];
+      res.__qb = 0;
+      res.__inflightBytes = (res.__inflightBytes || 0) + batchBytes;
       for (const l of q) {
         if (res.destroyed || res.writableEnded) return;
+        const len = Buffer.isBuffer(l) ? l.length : Buffer.byteLength(l);
         const w = writePaced(res, l);
         if (w) await w;
+        res.__inflightBytes = Math.max(0, (res.__inflightBytes || 0) - len);
       }
     }
     res.__q = null;
     res.__qb = 0;
+    res.__inflightBytes = 0;
     res.__replaying = false;
   } finally {
     res.__draining = false;
@@ -93,20 +108,94 @@ function busWrite(res, line) {
     if (res.__q) {                    // 还在补发或背压排水：先排队；排太多说明对端根本不收，断掉让它重连
       res.__q.push(buf); res.__qb = (res.__qb || 0) + buf.length;
       const cap = res.__replaying ? REPLAY_MAX : LIVE_MAX;
-      if (res.__qb > cap) { dropClient(res); res.destroy(); }
+      if ((res.__inflightBytes || 0) + res.__qb > cap) { dropClient(res); res.destroy(); }
       return;
     }
     // 订阅者读得太慢（WebView 在后台被冻住）：别让它把网关内存撑爆，断掉让它重连续传
-    if (res.writableLength > LIVE_MAX) { dropClient(res); res.destroy(); return; }
+    if (res.writableLength + buf.length > LIVE_MAX) { dropClient(res); res.destroy(); return; }
     if (!res.write(buf)) {
       res.__q = [];
       res.__qb = 0;
+      res.__inflightBytes = 0;
       drainClientQueue(res, true).catch(() => { dropClient(res); try { res.destroy(); } catch {} });
     }
   } catch { dropClient(res); try { res.destroy(); } catch {} }
 }
 // 心跳只发给直接写的连接：还在补发 / 背压排水（res.__q）的连接本身就在出数据，心跳排到积压后面也没意义（v0.2.2）
-if (LIVE) setInterval(() => { for (const c of BUS.clients) if (!c.__q) busWrite(c, 'data: {"type":"hb"}\n\n'); }, 10000).unref();
+if (LIVE) setInterval(() => {
+  for (const c of BUS.clients) if (!c.__q) busWrite(c, 'data: {"type":"hb"}\n\n');
+  for (const c of BUS.nativeClients) if (!c.__q) busWrite(c, 'data: {"type":"hb"}\n\n');
+}, 10000).unref();
+
+/** 原生事件流专用重放快照：复用 bus.mjs 同一套 flushPend / BUS.ring / replayableRuns / snapshot 链路 */
+export function currentSeq() { return BUS.seq; }
+export function flushAllPending() { for (const r of RUNS.values()) flushPend(r); }
+
+export function getBusReplay(lastId) {
+  const m = String(lastId || "").match(/^([0-9a-z]+)\.(\d+)$/);
+  const since = m && m[1] === BOOT ? Number(m[2]) : -1;
+  flushAllPending();
+  const first = BUS.ring[0];
+  const resume = since >= 0 && since <= BUS.seq && (since === BUS.seq || (first && first.seq <= since + 1));
+  const catchupEvents = [];
+  if (resume) {
+    for (const r of BUS.ring) {
+      if (r.seq <= since || r.type === "state" || r.globalPermMode) continue;
+      const raw = r.line.toString("utf8");
+      const di = raw.indexOf("\ndata: ");
+      if (di < 0) continue;
+      const jsonStr = raw.slice(di + 7).trim();
+      try { catchupEvents.push({ seq: r.seq, ev: JSON.parse(jsonStr) }); } catch {}
+    }
+  }
+  return { boot: BOOT, seq: BUS.seq, resume, catchupEvents, runs: replayableRuns(), snapshot: snapshot() };
+}
+
+/** 原生事件流独立配额登记：不与 WebView CLIENTS_MAX = 32 互挤 */
+export function registerNativeClient(res) {
+  // 带独立 "-n-" 分隔符，避免与 WebView base36 序号（如 (829).toString(36) === "n1"）碰撞
+  const cid = `${BOOT}-n-${(++cidSeq).toString(36)}`;
+  if (BUS.nativeClients.size >= NATIVE_CLIENTS_MAX) {
+    const old = BUS.nativeClients.values().next().value;
+    dropClient(old);
+    try { old.destroy(); } catch {}
+  }
+  res.__native = true;
+  res.__cid = cid;
+  BUS.nativeClients.add(res);
+  BUS.byCid.set(cid, res);
+  return cid;
+}
+
+export function beginNativeReplay(res) {
+  if (!res || res.destroyed || res.writableEnded) return;
+  res.__replaying = true;
+  if (!res.__q) {
+    res.__q = [];
+    res.__qb = 0;
+    res.__inflightBytes = 0;
+  }
+}
+
+export async function finishNativeReplay(res) {
+  if (!res || res.destroyed || res.writableEnded) {
+    dropClient(res);
+    return;
+  }
+  await drainClientQueue(res, false);
+}
+
+export function unregisterNativeClient(res) {
+  dropClient(res);
+}
+
+export function writeNativeClient(res, payload) {
+  busWrite(res, payload);
+}
+
+export function nativeClientCount() {
+  return BUS.nativeClients.size;
+}
 const BUS_WHY_RE = /^(stall|lag|boot|connecting|vis|gone|nohello)$/;
 // 诊断日志按 why 做 10s 限频聚合，避免异常重连循环同步写盘冲刷 gateway.log（同 http.mjs 404 节流口径）
 const sseLogGate = new Map();
@@ -144,10 +233,10 @@ export async function routeBus(req, res, u, p) {
     const first = BUS.ring[0];
     const resume = since >= 0 && since <= BUS.seq && (since === BUS.seq || (first && first.seq <= since + 1));
     const catchupLines = [];
-    // hello 已携带 BUS.seq 处的最新权威 snapshot()，补播环里跳过历史 state 快照避免将前端状态倒流回旧快照（P0-12）
+    // hello 已携带 BUS.seq 处的最新权威 snapshot()，补播环里跳过历史 state 快照与无作用域全局 perm_mode 避免将前端状态倒流回旧快照（P0-12 / Bus-CE1）
     if (resume) {
       for (const r of BUS.ring) {
-        if (r.seq > since && r.type !== "state") catchupLines.push(r.line);
+        if (r.seq > since && r.type !== "state" && !r.globalPermMode) catchupLines.push(r.line);
       }
     }
     const catchup = catchupLines.length;
@@ -178,12 +267,13 @@ export async function routeBus(req, res, u, p) {
       const mine = (r) => (focus && r.sessionId === focus) || fRuns.has(r.id) ? 0 : 1;
       const logs = replayableRuns().sort((a, b) => mine(a) - mine(b) || a.startedAt - b.startedAt).map((r) => {
         const n = r.log.length;
-        return { log: r.log, n, last: n ? `data: ${JSON.stringify(r.log[n - 1])}\n\n` : null };
+        // 浅拷贝引用切片：防止异步 writePaced 期间 trimRunLogIfNeeded 原地 splice 导致越界 undefined 或丢/重事件
+        return { items: n > 1 ? r.log.slice(0, n - 1) : [], last: n ? `data: ${JSON.stringify(r.log[n - 1])}\n\n` : null };
       });
       lines = (function* () {
         yield head;
-        for (const { log, n, last } of logs) {
-          for (let i = 0; i < n - 1; i++) yield `data: ${JSON.stringify(log[i])}\n\n`;
+        for (const { items, last } of logs) {
+          for (let i = 0; i < items.length; i++) yield `data: ${JSON.stringify(items[i])}\n\n`;
           if (last) yield last;
         }
         yield tail;
@@ -194,6 +284,7 @@ export async function routeBus(req, res, u, p) {
     res.__replaying = true;
     res.__q = [];                     // 补发期间新来的事件先排在这里，补完接着发，顺序不乱
     res.__qb = 0;
+    res.__inflightBytes = 0;
     BUS.clients.add(res);
     res.__cid = cid;
     BUS.byCid.set(cid, res);
@@ -225,10 +316,15 @@ export async function routeBus(req, res, u, p) {
   // 还在的话往这条流上写一个 pong，前端几秒内收不到就说明流本身卡了。writable/queued 只作诊断
   if (req.method === "GET" && p === "/api/bus/ping") {
     const c = BUS.byCid.get(String(u.searchParams.get("cid") || ""));
-    const attached = !!c && BUS.clients.has(c) && !c.destroyed && !c.writableEnded;
+    const attachedPre = !!c && (BUS.clients.has(c) || BUS.nativeClients.has(c)) && !c.destroyed && !c.writableEnded;
     const n = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(Number(u.searchParams.get("n")) || 0)));
-    if (attached) busWrite(c, `data: {"type":"pong","n":${n}}\n\n`);
-    return sendJson(res, 200, { attached, writable: attached ? c.writableLength : 0, queued: attached ? c.__qb || 0 : 0 });
+    if (attachedPre) busWrite(c, `data: {"type":"pong","n":${n}}\n\n`);
+    const attached = !!c && (BUS.clients.has(c) || BUS.nativeClients.has(c)) && !c.destroyed && !c.writableEnded;
+    return sendJson(res, 200, {
+      attached,
+      writable: attached ? c.writableLength : 0,
+      queued: attached ? (c.__qb || 0) + (c.__inflightBytes || 0) : 0,
+    });
   }
   if (req.method === "GET" && p === "/api/state") return sendJson(res, 200, { ...snapshot(), busBoot: BOOT, busSeq: BUS.seq });
   if (req.method === "POST" && p === "/api/tamper/ack") {

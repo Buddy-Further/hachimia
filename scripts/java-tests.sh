@@ -1,18 +1,74 @@
 #!/bin/sh
-# Java 侧的纯逻辑回归（不依赖安卓运行时）：Ed25519 验签向量、特权命令确认规则、硬件密钥认证验链。
-# 编译产物放私有缓存目录，不进仓库。用法：sh scripts/java-tests.sh
+# Java 侧的纯逻辑回归（零 aapt2 依赖，CI test job 可独立执行）：
+#   第一档（纯 JVM，无 android.jar）：Ed25519 / PrivRules / KeyAttest + ui/model/ + ui/store/ + 9 份 java-*.json 键数校验
+#   第二档（含 android.jar + 固定桩 AppConfig，无 aapt2）：根包存量纯逻辑回归 + 原生 UI 全量契约与回归单测
+# 全量 Android 编译检查随 build.sh 的 aapt2 + javac --release 17 + d8 一并执行。
+# 编译产物放临时目录并在退出时自动清理，不进仓库。用法：sh scripts/java-tests.sh
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/hachimia-java-tests.XXXXXX")
 trap 'rm -rf "$OUT"' EXIT
-javac -encoding UTF-8 -nowarn -d "$OUT" "$ROOT/android/tests/stub/android/util/Base64.java" "$ROOT/android/java/ha/chi/mia/Ed25519.java" "$ROOT/android/tests/ha/chi/mia/Ed25519Vectors.java"
-java -cp "$OUT" ha.chi.mia.Ed25519Vectors
-javac -encoding UTF-8 -nowarn -d "$OUT" "$ROOT/android/java/ha/chi/mia/PrivRules.java" "$ROOT/android/tests/ha/chi/mia/PrivRulesTest.java"
-java -cp "$OUT" ha.chi.mia.PrivRulesTest
-javac -encoding UTF-8 -nowarn -d "$OUT" "$ROOT/android/java/ha/chi/mia/KeyAttest.java" "$ROOT/android/tests/ha/chi/mia/KeyAttestTest.java"
-java -cp "$OUT" ha.chi.mia.KeyAttestTest
-# 更新说明挑版本：WhatsNew 引了安卓类，编译要 android.jar（平板 ~/.bldtools，或 ANDROID_JAR）；pick 本身不碰安卓接口
+
+# ── 第一档：纯 JVM 回归（零 android.jar、零 aapt2） ───────────────────
+javac --release 17 -encoding UTF-8 -nowarn -d "$OUT" \
+  "$ROOT/android/tests/stub/android/util/Base64.java" \
+  "$ROOT/android/java/ha/chi/mia/Ed25519.java" \
+  "$ROOT/android/tests/ha/chi/mia/Ed25519Vectors.java"
+java -Drepo.root="$ROOT" -cp "$OUT" ha.chi.mia.Ed25519Vectors
+
+javac --release 17 -encoding UTF-8 -nowarn -d "$OUT" \
+  "$ROOT/android/java/ha/chi/mia/PrivRules.java" \
+  "$ROOT/android/tests/ha/chi/mia/PrivRulesTest.java"
+java -Drepo.root="$ROOT" -cp "$OUT" ha.chi.mia.PrivRulesTest
+
+javac --release 17 -encoding UTF-8 -nowarn -d "$OUT" \
+  "$ROOT/android/java/ha/chi/mia/KeyAttest.java" \
+  "$ROOT/android/tests/ha/chi/mia/KeyAttestTest.java"
+java -Drepo.root="$ROOT" -cp "$OUT" ha.chi.mia.KeyAttestTest
+
+# 原生 ui/model/ + ui/store/ 纯 JVM 编译与解码契约回归
+UI_PURE_SRCS=$(find "$ROOT/android/java/ha/chi/mia/ui/model" "$ROOT/android/java/ha/chi/mia/ui/store" -name '*.java' 2>/dev/null || true)
+if [ -n "$UI_PURE_SRCS" ]; then
+  javac --release 17 -encoding UTF-8 -nowarn -d "$OUT" $UI_PURE_SRCS \
+    "$ROOT/android/tests/ha/chi/mia/MiniJsonAndSessionModelTest.java"
+  java -Drepo.root="$ROOT" -cp "$OUT" ha.chi.mia.MiniJsonAndSessionModelTest
+  for _pt in \
+    ha.chi.mia.NativeBlockCodecTest \
+    ha.chi.mia.P2NativeChatAndDrawerTest \
+    ha.chi.mia.ui.model.SurfaceRoutePolicyTest \
+    ha.chi.mia.ComposerQuotaCodecTest \
+    ha.chi.mia.ui.model.PathTargetTest \
+    ha.chi.mia.ui.model.ToolAdminContractTest; do
+    _pf="$ROOT/android/tests/$(echo "$_pt" | tr '.' '/').java"
+    if [ -f "$_pf" ]; then
+      javac --release 17 -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT" "$_pf"
+      java -Drepo.root="$ROOT" -cp "$OUT" "$_pt"
+    fi
+  done
+fi
+
+# 同步校验 9 份 android/assets/i18n/java-*.json 键数与键集一致
+if command -v node >/dev/null 2>&1; then
+  node -e '
+const fs = require("fs"), path = require("path");
+const dir = path.join(process.argv[1], "android/assets/i18n");
+const files = fs.readdirSync(dir).filter((f) => /^java-.+\.json$/.test(f)).sort();
+if (files.length !== 9) { console.error("✗ 期望 9 份 java-*.json，实际 " + files.length); process.exit(1); }
+let refName = null, refKeys = null;
+for (const f of files) {
+  const keys = Object.keys(JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"))).sort();
+  if (!refKeys) { refName = f; refKeys = keys; continue; }
+  if (keys.length !== refKeys.length || keys.some((k, i) => k !== refKeys[i])) {
+    console.error("✗ i18n 词典键不一致：" + f + " (" + keys.length + ") vs " + refName + " (" + refKeys.length + ")");
+    process.exit(1);
+  }
+}
+console.log("PASS java-i18n (" + files.length + " dicts, " + refKeys.length + " keys)");
+' "$ROOT"
+fi
+
+# ── 第二档：依赖 android.jar 的纯逻辑回归（零 aapt2，使用固定桩 AppConfig） ──
 # 若调用方显式指定了 ANDROID_JAR，则不再回退扫描系统默认 SDK 目录，避免错误路径被静默吞掉
 AJAR=${ANDROID_JAR:-$HOME/.bldtools/android.jar}
 if [ -z "${ANDROID_JAR:-}" ] && [ ! -f "$AJAR" ]; then
@@ -23,28 +79,97 @@ if [ -z "${ANDROID_JAR:-}" ] && [ ! -f "$AJAR" ]; then
   done
 fi
 if [ -f "$AJAR" ]; then
-  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$AJAR:$(ls "$ROOT"/third_party/shizuku/*.jar | tr '\n' ':')" $(find "$ROOT/android/java" -name '*.java') "$ROOT/android/tests/ha/chi/mia/WhatsNewPickTest.java"
-  java -cp "$OUT:$AJAR" ha.chi.mia.WhatsNewPickTest
-  # 第二份稳定性报告 l 组（BUG-A01/A02/A03/A04/A05 的纯逻辑；只调基本类型判断，不碰安卓运行时）
-  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/Stab2LHostTest.java"
-  java -cp "$OUT:$AJAR" ha.chi.mia.Stab2LHostTest
-  # 05-工具包重装丢组件：同一版重装时组件自己 dpkg 包清单里的文件要跟着搬（只造 MANIFEST，不碰 org.json）
-  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/InstallerCarryTest.java"
-  java -cp "$OUT:$AJAR" ha.chi.mia.InstallerCarryTest
-  # MIG-31（fix-G 跟进 #2）：GatewaySquattedTest 之前只手动跑过，未接入 CI 入口
-  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/GatewaySquattedTest.java"
-  java -cp "$OUT:$AJAR" ha.chi.mia.GatewaySquattedTest
-  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/A11yProtectedPackageTest.java"
-  java -cp "$OUT:$AJAR" ha.chi.mia.A11yProtectedPackageTest
-  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/UpdaterDevkitStagedTest.java"
-  java -cp "$OUT:$AJAR" ha.chi.mia.UpdaterDevkitStagedTest
-  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/Wave3SecurityTest.java"
-  java -cp "$OUT:$AJAR" ha.chi.mia.Wave3SecurityTest
-  javac -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/Wave5AndroidTest.java"
-  java -cp "$OUT:$AJAR" ha.chi.mia.Wave5AndroidTest
+  STUB_DIR="$OUT/stub-src/ha/chi/mia"
+  mkdir -p "$STUB_DIR"
+  cat > "$STUB_DIR/AppConfig.java" <<'EOF'
+package ha.chi.mia;
+public final class AppConfig {
+    private AppConfig() {}
+    public static final String APP_PKG = "ha.chi.mia";
+    public static final String MAIN_PKG = "ha.chi.mia";
+    public static final int PORT = 9793;
+    public static final boolean BRIDGE_ONLY = false;
+    public static final boolean WITH_DEV_BRIDGE = false;
+    public static final String APP_LABEL = "hachimia";
+}
+EOF
+  {
+    echo 'package ha.chi.mia;'
+    echo 'public final class R {'
+    echo '    private R() {}'
+    echo '    public static final class drawable {'
+    echo '        private drawable() {}'
+    _rid=2131230721
+    for _xml in $(find "$ROOT/android/res/drawable" -maxdepth 1 -name '*.xml' 2>/dev/null | LC_ALL=C sort); do
+      _bn=$(basename "$_xml" .xml)
+      printf '        public static final int %s = 0x%08x;\n' "$_bn" "$_rid"
+      _rid=$((_rid + 1))
+    done
+    echo '    }'
+    echo '}'
+  } > "$STUB_DIR/R.java"
+  LIBS=$(ls "$ROOT"/third_party/shizuku/*.jar "$ROOT"/third_party/androidx/jars/*.jar 2>/dev/null | tr '\n' ':')
+  ROOT_JAVA=$(find "$ROOT/android/java/ha/chi/mia" -maxdepth 1 -name '*.java')
+  UI_ALL_JAVA=$(find "$ROOT/android/java/ha/chi/mia/ui" -name '*.java' 2>/dev/null || true)
+  javac --release 17 -encoding UTF-8 -nowarn -d "$OUT" -cp "$AJAR:$LIBS" \
+    "$STUB_DIR/AppConfig.java" \
+    "$STUB_DIR/R.java" \
+    $ROOT_JAVA $UI_ALL_JAVA \
+    "$ROOT/android/tests/ha/chi/mia/WhatsNewPickTest.java"
+  java -Drepo.root="$ROOT" -cp "$OUT:$AJAR" ha.chi.mia.WhatsNewPickTest
+
+  # MIG-31（fix-G 跟进 #2）：GatewaySquattedTest 接入 CI 入口
+  javac --release 17 -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR" "$ROOT/android/tests/ha/chi/mia/GatewaySquattedTest.java"
+  java -Drepo.root="$ROOT" -cp "$OUT:$AJAR" ha.chi.mia.GatewaySquattedTest
+
+  for _t in \
+    ha.chi.mia.Stab2LHostTest \
+    ha.chi.mia.InstallerCarryTest \
+    ha.chi.mia.A11yProtectedPackageTest \
+    ha.chi.mia.UpdaterDevkitStagedTest \
+    ha.chi.mia.Wave3SecurityTest \
+    ha.chi.mia.Wave5AndroidTest \
+    ha.chi.mia.P0BridgeEnvTest \
+    ha.chi.mia.P1SafeBinderTest \
+    ha.chi.mia.P1VisualFixesTest \
+    ha.chi.mia.P2UiIntegrationR2Test \
+    ha.chi.mia.OklchMonetTest \
+    ha.chi.mia.ThemeContrastTest \
+    ha.chi.mia.ui.drawer.DrawerAccountPopoverParityGeometryTest \
+    ha.chi.mia.ui.files.WorkspaceFileTreeTest \
+    ha.chi.mia.ui.net.WorkspaceFileClientTest \
+    ha.chi.mia.ui.net.NativeProviderSettingsClientTest \
+    ha.chi.mia.ui.shell.NativeSettingsTest \
+    ha.chi.mia.ui.web.NativeReferenceContentTest \
+    ha.chi.mia.ui.shell.ChatLivenessTrackerTest \
+    ha.chi.mia.ui.shell.NativeKeyboardImeAnimTest \
+    ha.chi.mia.ui.shell.Batch06UiSemanticsTest \
+    ha.chi.mia.ui.shell.IdleFrameProbeTest \
+    ha.chi.mia.ui.widgets.ParagraphGeometryCacheTest \
+    ha.chi.mia.ui.widgets.CodeEdgeMetricsCacheTest \
+    ha.chi.mia.ui.widgets.CodeWidthCacheTest \
+    ha.chi.mia.QiusuoFontTokensTest \
+    ha.chi.mia.A3LayoutAndContextQuotaTest \
+    ha.chi.mia.QiusuoChatBlocksTest \
+    ha.chi.mia.QiusuoComposerDrawerTest \
+    ha.chi.mia.SkinRulesRegressionTest \
+    ha.chi.mia.SmoothnessPerfRegressionTest \
+    ha.chi.mia.ReviewWave1RegressionTest \
+    ha.chi.mia.ReviewWave2PerfRegressionTest \
+    ha.chi.mia.ReviewWave3RegressionTest \
+    ha.chi.mia.ReviewWave4HardeningTest \
+    ha.chi.mia.ChatExpandAnchorTest \
+    ha.chi.mia.NativeGlueContractsTest \
+    ha.chi.mia.ShareFlowRegressionTest; do
+    _tf="$ROOT/android/tests/$(echo "$_t" | tr '.' '/').java"
+    if [ -f "$_tf" ]; then
+      javac --release 17 -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$_tf"
+      java -Drepo.root="$ROOT" -cp "$OUT:$AJAR:$LIBS" "$_t"
+    fi
+  done
 else
   if [ "${ALLOW_NO_ANDROID_JAR:-0}" = "1" ] && [ "${CI:-}" != "true" ] && [ "${GITHUB_ACTIONS:-}" != "true" ]; then
-    echo "⚠ 跳过 8 组依赖 android.jar 的 Java 测试（ALLOW_NO_ANDROID_JAR=1，仅限本机）" >&2
+    echo "⚠ 跳过依赖 android.jar 的 Java 测试（ALLOW_NO_ANDROID_JAR=1，仅限本机）" >&2
   else
     echo "✗ 找不到 android.jar（请设置 ANDROID_JAR 或 ANDROID_SDK_ROOT；本机临时跳过需显式设置 ALLOW_NO_ANDROID_JAR=1）" >&2
     exit 1

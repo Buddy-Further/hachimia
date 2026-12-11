@@ -179,6 +179,11 @@
       const pg = p.dataset.page;
       // 已经在这一页的首页：再点不重画、不重载，只收侧栏（#37）；在项目 / 定时任务的详情里点 = 回首页，照常
       if (pg === curPage && !(pg === "projects" && PJ.cur) && !(pg === "sched" && SC.cur)) return closeDrawer();
+      // 项目详情里有未保存指令修改时走 leaveProjectDetail() 询问确认，不再静默清掉 PJ.cur（B8-02）
+      if (pg === "projects" && PJ.cur) {
+        if (typeof leaveProjectDetail === "function" && !leaveProjectDetail()) return;
+        if (curPage === "projects") return closeDrawer();
+      }
       if (pg === "projects") PJ.cur = null; if (pg === "sched") SC.cur = null;
       return openPage(pg);
     }

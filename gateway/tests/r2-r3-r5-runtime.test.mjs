@@ -767,6 +767,95 @@ test("R5 login.mjs: refreshAgyQuotaIfDue 150s 节流 + 非登录模式跳过 + �
   assert.equal(j.concSpawns, 1, "5 路并发 fetchAgyQuota(true) 必须单飞去重，仅派生 1 次 agy usage");
 });
 
+test("R5 login.mjs: ?refresh=quota 跳过 agy models 仅强刷额度，?refresh=1 已登录态并发执行 authStatus 与 fetchAgyQuota", () => {
+  const r = runScenario(({ binDir }) => {
+    makeMockAgyBin(binDir, `
+      import fs from "node:fs";
+      const cmd = process.argv[2] || "";
+      const delayMs = Number(process.env.MOCK_DELAY_MS || "0");
+      const done = () => {
+        if (cmd === "usage" || process.argv.includes("/usage")) {
+          fs.appendFileSync(process.env.USAGE_LOG, Date.now() + "\\n");
+          console.log(JSON.stringify({ command: { data: { groups: [{ name: "Gemini", buckets: [{ window: "5h", remaining_fraction: 0.55 }, { window: "weekly", remaining_fraction: 0.88 }] }] } } }));
+          process.exit(0);
+        }
+        if (process.argv.includes("/credits")) {
+          console.log(JSON.stringify({ command: { data: { remaining_credits: 0 } } }));
+          process.exit(0);
+        }
+        if (cmd === "models") {
+          fs.appendFileSync(process.env.MODELS_LOG, Date.now() + "\\n");
+          console.log("gemini-3.8-flash\\tGemini 3.8 Flash");
+          process.exit(0);
+        }
+        process.exit(1);
+      };
+      if (delayMs > 0) setTimeout(done, delayMs);
+      else done();
+    `);
+  }, `
+    const usageLog = path.join(CFG.home, "u.log");
+    const modelsLog = path.join(CFG.home, "m.log");
+    fs.writeFileSync(usageLog, "");
+    fs.writeFileSync(modelsLog, "");
+    process.env.USAGE_LOG = usageLog;
+    process.env.MODELS_LOG = modelsLog;
+    PATHS.agy = path.join(CFG.home, "bin", "mock-agy.mjs");
+
+    const countLines = (f) => fs.readFileSync(f, "utf8").trim().split("\\n").filter(Boolean).length;
+    const callRoute = async (rawUrl) => {
+      const url = new URL(rawUrl, "http://localhost");
+      const req = Object.assign(Readable.from([]), { method: "GET" });
+      let body = null;
+      await L.routeLogin(req, { writeHead() {}, end(s) { body = JSON.parse(String(s)); } }, url, url.pathname);
+      return body;
+    };
+
+    // 1. 先建立已登录缓存
+    const auth0 = await L.authStatus(true);
+    const mAfterBoot = countLines(modelsLog);
+
+    // 2. ?refresh=quota：已登录态必须跳过 agy models（0 次新增 models 调用），仅强刷官方额度
+    const uBeforeQuota = countLines(usageLog);
+    const quotaOnlyRes = await callRoute("/api/login/status?refresh=quota");
+    const mAfterQuotaOnly = countLines(modelsLog);
+    const uAfterQuotaOnly = countLines(usageLog);
+
+    // 3. ?refresh=1：已登录态应并发执行 authStatus(true) 与 fetchAgyQuota(true)
+    process.env.MOCK_DELAY_MS = "400";
+    const t0 = Date.now();
+    const fullRefRes = await callRoute("/api/login/status?refresh=1");
+    const fullRefMs = Date.now() - t0;
+    const mAfterFull = countLines(modelsLog);
+    const uAfterFull = countLines(usageLog);
+
+    console.log(JSON.stringify({
+      auth0LoggedIn: auth0.loggedIn,
+      quotaOnlyLoggedIn: quotaOnlyRes.loggedIn,
+      quotaOnlyUsed5h: quotaOnlyRes.limits?.fiveHour?.used,
+      modelsDeltaQuotaOnly: mAfterQuotaOnly - mAfterBoot,
+      usageDeltaQuotaOnly: uAfterQuotaOnly - uBeforeQuota,
+      fullRefLoggedIn: fullRefRes.loggedIn,
+      fullRefUsed7d: fullRefRes.limits?.sevenDay?.used,
+      modelsDeltaFull: mAfterFull - mAfterQuotaOnly,
+      usageDeltaFull: uAfterFull - uAfterQuotaOnly,
+      fullRefMs,
+    }));
+  `);
+  assert.equal(r.rc, 0, r.err);
+  const j = JSON.parse(r.out);
+  assert.equal(j.auth0LoggedIn, true);
+  assert.equal(j.quotaOnlyLoggedIn, true);
+  assert.equal(j.quotaOnlyUsed5h, 45);
+  assert.equal(j.modelsDeltaQuotaOnly, 0, "?refresh=quota 已登录态不得重复执行 agy models");
+  assert.equal(j.usageDeltaQuotaOnly, 1, "?refresh=quota 应触发一次 agy usage 强刷");
+  assert.equal(j.fullRefLoggedIn, true);
+  assert.equal(j.fullRefUsed7d, 12);
+  assert.equal(j.modelsDeltaFull, 1, "?refresh=1 仍应刷新一次 agy models");
+  assert.equal(j.usageDeltaFull, 1, "?refresh=1 应刷新一次 agy usage");
+  assert.ok(j.fullRefMs < 750, `并发执行双 400ms 子进程应远快于串行 800ms，实测 ${j.fullRefMs}ms`);
+});
+
 test.after(() => {
   fs.rmSync(ROOT, { recursive: true, force: true });
 });

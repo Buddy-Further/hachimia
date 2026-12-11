@@ -394,7 +394,7 @@ function makeClassList(initial = []) {
   };
 }
 
-test("7. 前端 01-core.js：openPath 透传 readonly 与跳过 APK 安装；openLightbox 在 readonly/brain 下隐藏分享", async () => {
+test("7. 前端 01-core.js：openPath 透传 readonly 与跳过 APK 安装；openLightbox 允许正常 brain 产物分享并拦截内部/显式只读路径", async () => {
   const src01 = readWeb("01-core.js");
   const lbBlock = cut(src01, "  // ── 图片查看器", "  // 代码复制 + 图片点击");
   const openPathBlock = cut(src01, "  // 回复 / 查看器里的本机路径", "  const onPathLink =");
@@ -468,24 +468,36 @@ test("7. 前端 01-core.js：openPath 透传 readonly 与跳过 APK 安装；ope
   await openPath(statResult.path, 0);
   assert.deepEqual([...installCalls], ["/w/app.apk"]);
 
-  // 7e. openLightbox 对 brain/ 路径隐藏 #lightbox-dl 且点击不触发 shareFile
+  // 7e. openLightbox 对正常 brain/ 产物允许分享；对 .system_generated / 顶层 / 隐藏段仍隐藏 #lightbox-dl
   const brainImg = "/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/c1/.user_uploaded/pic.png";
   openLightbox(brainImg);
-  assert.equal(elements["lightbox-dl"].classList.contains("hidden"), true);
+  assert.equal(elements["lightbox-dl"].classList.contains("hidden"), false);
   lbClick({ target: { closest: (s) => (s === "#lightbox-dl" ? elements["lightbox-dl"] : null) } });
-  assert.equal(shareCalls.length, 0);
+  assert.deepEqual([...shareCalls], [brainImg]);
+
+  for (const blockedImg of [
+    "/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/c1/.system_generated/logs/x.png",
+    "/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/c1/.hidden/x.png",
+    "/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/top.png",
+    "/data/user/0/ha.chi.mia/files/home/.gemini/antigravity-cli/brain/.user_uploaded/x.png",
+  ]) {
+    openLightbox(blockedImg);
+    assert.equal(elements["lightbox-dl"].classList.contains("hidden"), true, `内部 brain 路径应隐藏分享：${blockedImg}`);
+    lbClick({ target: { closest: (s) => (s === "#lightbox-dl" ? elements["lightbox-dl"] : null) } });
+  }
+  assert.deepEqual([...shareCalls], [brainImg]);
 
   // 7f. openLightbox 对普通聊天图片恢复显示 #lightbox-dl，即使在分屏打开时也是独立的
   openLightbox("/w/chat-pic.png");
   assert.equal(elements["lightbox-dl"].classList.contains("hidden"), false);
   lbClick({ target: { closest: (s) => (s === "#lightbox-dl" ? elements["lightbox-dl"] : null) } });
-  assert.deepEqual([...shareCalls], ["/w/chat-pic.png"]);
+  assert.deepEqual([...shareCalls], [brainImg, "/w/chat-pic.png"]);
 
   // 7g. 显式传入 { readonly: true } 同样隐藏 #lightbox-dl
   openLightbox("/w/explicit-ro.png", { readonly: true });
   assert.equal(elements["lightbox-dl"].classList.contains("hidden"), true);
   lbClick({ target: { closest: (s) => (s === "#lightbox-dl" ? elements["lightbox-dl"] : null) } });
-  assert.deepEqual([...shareCalls], ["/w/chat-pic.png"]);
+  assert.deepEqual([...shareCalls], [brainImg, "/w/chat-pic.png"]);
 });
 
 test("8. 前端 16-viewer-git.js：VW.readonly 完整只读行为、按钮抑制、编辑/保存封锁与 file:/// 图片解析", async () => {
@@ -652,7 +664,7 @@ test("8. 前端 16-viewer-git.js：VW.readonly 完整只读行为、按钮抑制
   assert.equal(v.VW.readonly, true);
   assert.equal(v.VW.mode, "md");
   assert.equal(apiCalls.some((c) => c.u.includes("/api/git/status")), false, "readonly 下不得调用 vwGitCheck");
-  assert.ok(!vwActsEl.innerHTML.includes('data-a="share"'), "readonly 顶栏不得出现分享按钮");
+  assert.ok(vwActsEl.innerHTML.includes('data-a="share"'), "readonly 顶栏允许分享按钮");
   assert.ok(!vwActsEl.innerHTML.includes('data-a="save"'), "readonly 顶栏不得出现保存按钮");
   assert.ok(vwActsEl.innerHTML.includes('data-a="edit"') && vwActsEl.innerHTML.includes("源码"), "readonly md 预览应显示「源码」切换按钮");
   assert.ok(vwActsEl.innerHTML.includes('data-a="insert"'), "仍保留插入 @路径");
@@ -674,7 +686,7 @@ test("8. 前端 16-viewer-git.js：VW.readonly 完整只读行为、按钮抑制
   assert.equal(currentTa.readOnly, true);
   assert.ok(vwActsEl.innerHTML.includes('data-a="md"') && vwActsEl.innerHTML.includes("预览"));
   assert.ok(!vwActsEl.innerHTML.includes('data-a="save"'));
-  assert.ok(!vwActsEl.innerHTML.includes('data-a="share"'));
+  assert.ok(vwActsEl.innerHTML.includes('data-a="share"'));
 
   // input / Ctrl+S / Tab 在只读 textarea 上均被拦截
   fetchCalls.length = 0;
@@ -691,11 +703,11 @@ test("8. 前端 16-viewer-git.js：VW.readonly 完整只读行为、按钮抑制
   assert.equal(v.VW.mode, "md");
   assert.equal(setPrefs.some(([k]) => k === "cc.vw.mdmode"), false, "readonly 切预览不得写 cc.vw.mdmode");
 
-  // 点击被屏蔽的动作（share / save / html）必须无副作用，insert 照常可用
+  // 点击被屏蔽的写/预览动作（save / html）必须无副作用，share 与 insert 照常可用
   actsClick({ target: { closest: (s) => (s === "[data-a]" ? { dataset: { a: "share" } } : null) } });
   actsClick({ target: { closest: (s) => (s === "[data-a]" ? { dataset: { a: "save" } } : null) } });
   actsClick({ target: { closest: (s) => (s === "[data-a]" ? { dataset: { a: "html" } } : null) } });
-  assert.equal(shareCalls.length, 0);
+  assert.deepEqual([...shareCalls], [mdPath]);
   assert.equal(fetchCalls.some((c) => c.u.includes("/api/file/save")), false);
   assert.equal(postCalls.some((c) => c.u.includes("/api/preview")), false);
 
@@ -720,20 +732,21 @@ test("8. 前端 16-viewer-git.js：VW.readonly 完整只读行为、按钮抑制
   assert.ok(currentTa && currentTa.readOnly === true);
   assert.ok(!vwActsEl.innerHTML.includes('data-a="html"'));
   assert.ok(!vwActsEl.innerHTML.includes('data-a="save"'));
-  assert.ok(!vwActsEl.innerHTML.includes('data-a="share"'));
+  assert.ok(vwActsEl.innerHTML.includes('data-a="share"'));
   assert.ok(vwActsEl.innerHTML.includes('data-a="wrap"'), "非 md 只读源码保留换行按钮");
 
-  // 8d. vwFallback / 超大文件 / 二进制文件在 VW.readonly 下均隐藏分享与 APK 安装按钮
+  // 8d. vwFallback / 超大文件 / 二进制文件在 VW.readonly 下隐藏 APK 安装与下载，保留分享入口
   v.VW.readonly = true;
   v.VW.path = "/h/.gemini/antigravity-cli/brain/c1/app.apk";
   v.VW.size = 100;
   v.vwFallback(v.VW.path);
-  assert.ok(!vwBodyEl.innerHTML.includes('data-a="share"'));
+  assert.ok(vwBodyEl.innerHTML.includes('data-a="share"'));
   assert.ok(!vwBodyEl.innerHTML.includes('data-a="apk"'));
 
   v.VW.size = 32 * 1024 * 1024;
   await v.vwLoadText("edit");
-  assert.ok(!vwBodyEl.innerHTML.includes('data-a="share"'));
+  assert.ok(vwBodyEl.innerHTML.includes('data-a="share"'));
+  assert.ok(!vwBodyEl.innerHTML.includes("download"));
 
   v.VW.size = 16;
   fetchImpl = async () => ({
@@ -743,7 +756,7 @@ test("8. 前端 16-viewer-git.js：VW.readonly 完整只读行为、按钮抑制
     arrayBuffer: async () => new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01]).buffer,
   });
   await v.vwLoadText("edit");
-  assert.ok(!vwBodyEl.innerHTML.includes('data-a="share"'));
+  assert.ok(vwBodyEl.innerHTML.includes('data-a="share"'));
 
   // 8e. mdImgSrc 对 file:/// 与 file://localhost/ 的归一化
   v.VW.path = mdPath;
@@ -761,7 +774,7 @@ test("8. 前端 16-viewer-git.js：VW.readonly 完整只读行为、按钮抑制
   );
 });
 
-test("9. 前端 17-office.js：VW.readonly 下隐藏 share / aspdf / pdftools 入口", async () => {
+test("9. 前端 17-office.js：VW.readonly 下隐藏 aspdf / pdftools 入口，保留分享", async () => {
   const src17 = readWeb("17-office.js");
   const officeCode = cut(src17, "  const VW_OFFICE_MAX =", "  const PDF_CONCURRENCY =");
 
@@ -801,11 +814,11 @@ test("9. 前端 17-office.js：VW.readonly 下隐藏 share / aspdf / pdftools �
   const o = ctx.__o;
 
   o.vwFail("转换失败", true);
-  assert.ok(!bodyEl.innerHTML.includes('data-a="share"'), "readonly vwFail 不得带分享");
+  assert.ok(bodyEl.innerHTML.includes('data-a="share"'), "readonly vwFail 保留分享按钮");
   assert.ok(!bodyEl.innerHTML.includes('data-a="aspdf"'), "readonly vwFail 不得带转 PDF 按钮");
 
   o.vwOfficeMissing(true, () => true);
-  assert.ok(!bodyEl.innerHTML.includes('data-a="share"'), "readonly vwOfficeMissing 不得带分享");
+  assert.ok(bodyEl.innerHTML.includes('data-a="share"'), "readonly vwOfficeMissing 保留分享按钮");
 
   actsCalls.length = 0;
   await o.vwPdf();

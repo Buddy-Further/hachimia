@@ -11,11 +11,11 @@ import { execFile } from "node:child_process";
 import { log } from "./config.mjs";
 import { pathBlocked, safeFilePath } from "./files.mjs";
 import { readHeadFile, readSmallFile } from "./saferead.mjs";
+import { extractAtPaths } from "./inlinemedia.mjs";
 
 const MAX_IMAGES = 5;
 const MAX_RAW = 3.75 * 1024 * 1024;        // base64 后 5 MB 是官方单图上限，第三方只会更紧
 const MAX_SHRINK = 64 * 1024 * 1024;       // 再大的原图不交给 magick 缩（缩在别的进程里，但也要读、要时间），只走 Read
-const REF = /@"(\/[^"<>`\r\n]+?\.(?:png|jpe?g|gif|webp))"|@(\/[^\s"'<>`]+?\.(?:png|jpe?g|gif|webp))(?=[\s"'<>`),.;，。；]|$)/gi;
 const IMG_EXT = /\.(?:png|jpe?g|gif|webp)$/i;
 
 /** 路径核验：brain/ 产物只读放行，但只限真实路径仍是图片扩展名的普通文件（nlink===1 由 safeFilePath 核过），
@@ -44,8 +44,8 @@ export const wantsInline = (P) => !!(P && P.inlineImages);
 /** 消息里提到的图片路径（去重、存在的、最多 5 张；返回真实路径以配合 O_NOFOLLOW 防软链 TOCTOU） */
 export function imageRefs(msg) {
   const out = [];
-  for (const m of String(msg || "").matchAll(REF)) {
-    const p = m[1] || m[2];
+  for (const p of extractAtPaths(msg)) {
+    if (!IMG_EXT.test(p)) continue;
     const r = checkImage(p);
     if (!r || out.includes(r.file)) continue;
     out.push(r.file);

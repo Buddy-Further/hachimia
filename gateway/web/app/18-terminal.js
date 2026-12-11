@@ -99,6 +99,9 @@
   function disposeTermInst(id) {
     const a = TERM.inst.get(id);
     if (!a) return;
+    a.disposed = true;
+    a.q = "";
+    if (a.inCtl) { try { a.inCtl.abort(); } catch {} a.inCtl = null; }
     termDetach(a);
     clearTimeout(a.timer); a.timer = 0;
     clearTimeout(a.rt); a.rt = 0;
@@ -238,7 +241,7 @@
       if (text) xt.paste(text);
     }, true);
     const a = { id, el, xt, fit, es: null, ro: null, q: "", sending: Promise.resolve(), timer: 0, cols: 0, rows: 0,
-      pendingOut: "", outTimer: 0 };
+      pendingOut: "", outTimer: 0, disposed: false, inCtl: null, inFailed: false };
     TERM.inst.set(id, a);
     termScrubber(a);
 
@@ -315,6 +318,7 @@
 
   function termDetach(a) {
     if (a.reconnTimer) { clearTimeout(a.reconnTimer); a.reconnTimer = 0; }
+    if (a.rt) { clearTimeout(a.rt); a.rt = 0; }
     const es = a.es;
     a.es = null;
     if (es) try { es.close(); } catch {}
@@ -436,23 +440,39 @@
   }
 
   function termSend(a, d) {
+    if (a.disposed) return;
+    a.inFailed = false;
     a.q += d;
     if (a.timer) return;
     a.timer = setTimeout(() => {
+      if (a.disposed) { a.q = ""; a.timer = 0; return; }
       const body = a.q;
       a.q = ""; a.timer = 0;
-      // 串起来发，保证顺序（并发的 fetch 不保证先到先处理）
-      // 没送到要说一声：网关重启时按键无声丢掉，人以为命令已经发出去了（审查 F4）
-      a.sending = a.sending.then(() => fetch(`/api/term/${encodeURIComponent(a.id)}/in`, { method: "POST", body })
-        .then((r) => {
+      // 串起来发，保证顺序（并发请求不保证先到先处理）；加超时与销毁中止，单批失败不自动重放积压按键（审查 F4 / B8-15）
+      a.sending = a.sending.then(() => {
+        if (a.disposed || a.inFailed) return;
+        const ctl = typeof AbortController === "function" ? new AbortController() : null;
+        a.inCtl = ctl;
+        const req = typeof apiRaw === "function"
+          ? apiRaw(`/api/term/${encodeURIComponent(a.id)}/in`, { method: "POST", body, timeout: 10000, signal: ctl ? ctl.signal : undefined })
+          : fetch(`/api/term/${encodeURIComponent(a.id)}/in`, { method: "POST", body, signal: ctl ? ctl.signal : undefined });
+        return req.then((r) => {
+          if (a.inCtl === ctl) a.inCtl = null;
+          if (a.disposed) return;
           // 进程已退出：网关回 409（195-H.5），说清楚，别当成网关在重启
           if (r.status === 409) {
+            a.inFailed = true;
             if (!a.exitedHint) { a.exitedHint = true; termOutput(a, "\r\n\x1b[2m" + t("[进程已退出]") + "\x1b[0m\r\n"); }
             return;
           }
           if (!r.ok) throw new Error("HTTP " + r.status);
-        })
-        .catch(() => { if (!a.lostIn) { a.lostIn = true; termOutput(a, "\r\n\x1b[2m" + t("[发送失败，网关重连中]") + "\x1b[0m\r\n"); setTimeout(() => { a.lostIn = false; }, 3000); } }));
+        }).catch(() => {
+          if (a.inCtl === ctl) a.inCtl = null;
+          if (a.disposed) return;
+          a.inFailed = true;
+          if (!a.lostIn) { a.lostIn = true; termOutput(a, "\r\n\x1b[2m" + t("[发送失败，网关重连中]") + "\x1b[0m\r\n"); setTimeout(() => { a.lostIn = false; }, 3000); }
+        });
+      });
     }, 6);
   }
 

@@ -1,0 +1,352 @@
+package ha.chi.mia.ui.net;
+
+import android.content.Context;
+import android.net.Uri;
+import android.util.Log;
+
+import ha.chi.mia.ui.model.DrawerCodec;
+import ha.chi.mia.ui.model.DrawerModels;
+import ha.chi.mia.ui.model.JsonWriter;
+import ha.chi.mia.ui.model.MiniJson;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * P2 左栏抽屉网络客户端（全文搜索、置顶/改名/杂项/删除、回收站恢复与清空、书签读写）。
+ * 零 Android View 依赖。
+ */
+public final class NativeDrawerClient {
+    private static final String TAG = "hachimia-native-drawer";
+
+    public record SearchResult(boolean ok, DrawerModels.SearchResultPage page, String error) {}
+
+    public record TrashResult(boolean ok, DrawerModels.TrashPage page, String error) {}
+
+    public record BookmarksResult(boolean ok, List<DrawerModels.BookmarkItem> items, String error) {}
+
+    public record AddBookmarkResult(boolean ok, DrawerModels.BookmarkItem item, int statusCode, String error) {}
+
+    public record OpResult(boolean ok, String error) {}
+
+    public record BatchTrashResult(boolean ok, List<String> done, List<String> failed, List<String> busy, String error) {
+        public int doneCount() { return done == null ? 0 : done.size(); }
+        public int failedCount() { return failed == null ? 0 : failed.size(); }
+        public int busyCount() { return busy == null ? 0 : busy.size(); }
+        public int goneCount() { return Math.max(0, failedCount() - busyCount()); }
+    }
+
+    public record MoveResult(boolean ok, String cwd, String error) {}
+
+    public record ProjectItem(String id, String name, String path, String color) {}
+
+    public record ProjectsResult(boolean ok, List<ProjectItem> projects, String workspace, String error) {}
+
+    public record ExportResult(boolean ok, int count, String file, boolean shared, String error) {}
+
+    private NativeDrawerClient() {}
+
+    public static SearchResult searchSessions(Context ctx, String query) {
+        String q = query == null ? "" : query.trim();
+        DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(
+            ctx, "/api/sessions/search?q=" + Uri.encode(q));
+        if (!res.ok()) return new SearchResult(false, null, res.error());
+        try {
+            return new SearchResult(true, DrawerCodec.parseSearchResults(res.body()), "");
+        } catch (Exception e) {
+            Log.w(TAG, "解析搜索结果失败", e);
+            return new SearchResult(false, null, "解析搜索结果失败：" + e.getMessage());
+        }
+    }
+
+    public static OpResult pinSession(Context ctx, String sessionId, boolean pin) {
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/session/" + Uri.encode(sessionId) + "/pin", Map.of("pin", pin), 8000);
+        return new OpResult(res.ok(), res.ok() ? "" : res.error());
+    }
+
+    public static OpResult renameSession(Context ctx, String sessionId, String title) {
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/session/" + Uri.encode(sessionId) + "/rename", Map.of("title", title == null ? "" : title.trim()), 8000);
+        return new OpResult(res.ok(), res.ok() ? "" : res.error());
+    }
+
+    public static OpResult setMiscSession(Context ctx, String sessionId, boolean misc) {
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/session/" + Uri.encode(sessionId) + "/misc", Map.of("misc", misc), 8000);
+        return new OpResult(res.ok(), res.ok() ? "" : res.error());
+    }
+
+    public static OpResult trashSession(Context ctx, String sessionId) {
+        DevBridgeClient.FetchResult res = DevBridgeClient.deleteWithAutoRefresh(
+            ctx, "/api/session/" + Uri.encode(sessionId));
+        return new OpResult(res.ok(), res.ok() ? "" : res.error());
+    }
+
+    public static OpResult trashSessionsBatch(Context ctx, List<String> ids) {
+        BatchTrashResult r = trashSessionsBatchDetailed(ctx, ids);
+        return new OpResult(r.ok(), r.ok() ? "" : r.error());
+    }
+
+    public static BatchTrashResult trashSessionsBatchDetailed(Context ctx, List<String> ids) {
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/sessions/trash", Map.of("ids", ids == null ? List.of() : ids), 12000);
+        return parseBatchTrashBody(res.ok() ? 200 : res.statusCode(), res.body(), res.error());
+    }
+
+    /** 纯 JVM 可测批量移入回收站回执解析：保留 done/failed/busy 逐项结果，防部分失败误报全成功。 */
+    public static BatchTrashResult parseBatchTrashBody(int statusCode, String body, String transportErr) {
+        if (statusCode < 200 || statusCode >= 300) {
+            String err = transportErr == null ? "" : transportErr;
+            try {
+                Map<String, Object> m = MiniJson.asObj(MiniJson.parse(body));
+                String msg = MiniJson.str(m, "message", MiniJson.str(m, "error", ""));
+                if (!msg.isEmpty()) err = msg;
+            } catch (Exception ignored) { /* 非 JSON 错误体保留原 error */ }
+            return new BatchTrashResult(false, List.of(), List.of(), List.of(), err);
+        }
+        try {
+            Object parsed = MiniJson.parse(body);
+            if (!(parsed instanceof Map<?, ?>)) {
+                return new BatchTrashResult(false, List.of(), List.of(), List.of(), "清空结果未确认，请刷新核对");
+            }
+            Map<String, Object> m = MiniJson.asObj(parsed);
+            if (m.containsKey("ok") && !MiniJson.bool(m, "ok", false)) {
+                String msg = MiniJson.str(m, "message", MiniJson.str(m, "error", "清空失败"));
+                return new BatchTrashResult(false, List.of(), List.of(), List.of(), msg);
+            }
+            if (!MiniJson.bool(m, "ok", false) && !(m.get("done") instanceof List<?>)) {
+                return new BatchTrashResult(false, List.of(), List.of(), List.of(), "清空结果未确认，请刷新核对");
+            }
+            List<String> done = stringList(m.get("done"));
+            List<String> failed = stringList(m.get("failed"));
+            List<String> busy = m.containsKey("busy") ? stringList(m.get("busy")) : failed;
+            return new BatchTrashResult(true, done, failed, busy, "");
+        } catch (Exception e) {
+            return new BatchTrashResult(false, List.of(), List.of(), List.of(), "清空结果未确认，请刷新核对");
+        }
+    }
+
+    private static List<String> stringList(Object raw) {
+        List<Object> arr = MiniJson.asArr(raw);
+        if (arr.isEmpty()) return List.of();
+        List<String> out = new ArrayList<>(arr.size());
+        for (Object item : arr) {
+            if (item instanceof String s && !s.isEmpty()) out.add(s);
+        }
+        return List.copyOf(out);
+    }
+
+    public static TrashResult fetchTrash(Context ctx) {
+        DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, "/api/trash");
+        if (!res.ok()) return new TrashResult(false, null, res.error());
+        try {
+            return new TrashResult(true, DrawerCodec.parseTrashPage(res.body()), "");
+        } catch (Exception e) {
+            return new TrashResult(false, null, "解析回收站失败：" + e.getMessage());
+        }
+    }
+
+    public static OpResult restoreTrash(Context ctx, List<String> ids) {
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/trash/restore", Map.of("ids", ids == null ? List.of() : ids), 10000);
+        if (!res.ok()) return new OpResult(false, res.error());
+        return parseRestoreTrashBody(res.body());
+    }
+
+    /** 纯 JVM 可测回收站恢复回执解析：截断/非 JSON/缺少成功契约字段时不得误报成功。 */
+    public static OpResult parseRestoreTrashBody(String body) {
+        try {
+            Object parsed = MiniJson.parse(body);
+            if (!(parsed instanceof Map<?, ?>)) {
+                return new OpResult(false, "恢复结果解析失败，请刷新回收站确认");
+            }
+            Map<String, Object> m = MiniJson.asObj(parsed);
+            List<Object> failed = MiniJson.asArr(m.get("failed"));
+            if (!failed.isEmpty()) {
+                Map<String, Object> f0 = MiniJson.asObj(failed.get(0));
+                String code = MiniJson.str(f0, "error", "恢复失败");
+                return new OpResult(false, mapRestoreError(code));
+            }
+            if (m.containsKey("ok") && !MiniJson.bool(m, "ok", false)) {
+                return new OpResult(false, mapRestoreError(MiniJson.str(m, "error", "恢复失败")));
+            }
+            if (!MiniJson.bool(m, "ok", false) && !(m.get("done") instanceof List<?>)) {
+                return new OpResult(false, "恢复结果未确认，请刷新回收站核对");
+            }
+            return new OpResult(true, "");
+        } catch (Exception e) {
+            return new OpResult(false, "恢复结果解析失败，请刷新回收站确认");
+        }
+    }
+
+    public static OpResult purgeTrash(Context ctx, List<String> ids, boolean all) {
+        Map<String, Object> body = all ? Map.of("all", true) : Map.of("ids", ids == null ? List.of() : ids);
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/trash/purge", body, 15000);
+        return new OpResult(res.ok(), res.ok() ? "" : res.error());
+    }
+
+    public static BookmarksResult fetchBookmarks(Context ctx, String sessionIdOrNull) {
+        String path = (sessionIdOrNull != null && !sessionIdOrNull.isEmpty())
+            ? "/api/bookmarks?session=" + Uri.encode(sessionIdOrNull)
+            : "/api/bookmarks";
+        DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, path);
+        if (!res.ok()) return new BookmarksResult(false, List.of(), res.error());
+        try {
+            return new BookmarksResult(true, DrawerCodec.parseBookmarks(res.body()), "");
+        } catch (Exception e) {
+            return new BookmarksResult(false, List.of(), "解析书签失败：" + e.getMessage());
+        }
+    }
+
+    public static String buildAddBookmarkJson(
+        String sessionId, String uuid, int para, String role, String excerpt, int nth
+    ) {
+        return JsonWriter.stringify(buildBookmarkBody(sessionId, uuid, "", role, para, excerpt, nth));
+    }
+
+    private static Map<String, Object> buildBookmarkBody(
+        String sessionId, String uuid, String head, String role, int para, String excerpt, int nth
+    ) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("session", sessionId == null ? "" : sessionId);
+        if (uuid != null && !uuid.isEmpty()) body.put("uuid", uuid);
+        if (head != null && !head.isEmpty()) body.put("head", head);
+        body.put("role", "user".equals(role) ? "user" : "assistant");
+        body.put("para", Math.max(0, para));
+        body.put("excerpt", excerpt == null ? "" : excerpt);
+        if (nth > 0) body.put("nth", nth);
+        return body;
+    }
+
+    public static AddBookmarkResult addBookmark(
+        Context ctx, String sessionId, String uuid, String head, String role, int para, String excerpt
+    ) {
+        return addBookmark(ctx, sessionId, uuid, head, role, para, excerpt, 0);
+    }
+
+    public static AddBookmarkResult addBookmark(
+        Context ctx,
+        String sessionId,
+        String uuid,
+        String head,
+        String role,
+        int para,
+        String excerpt,
+        int nth
+    ) {
+        Map<String, Object> body = buildBookmarkBody(sessionId, uuid, head, role, para, excerpt, nth);
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/bookmarks", body, 10000);
+        if (!res.ok()) {
+            return new AddBookmarkResult(false, null, res.statusCode(), res.error());
+        }
+        try {
+            Map<String, Object> root = MiniJson.asObj(MiniJson.parse(res.body()));
+            Map<String, Object> it = MiniJson.asObj(root.get("item"));
+            DrawerModels.BookmarkItem bm = new DrawerModels.BookmarkItem(
+                MiniJson.str(it, "id", ""),
+                MiniJson.str(it, "sid", sessionId),
+                "",
+                MiniJson.str(it, "uuid", uuid),
+                MiniJson.numLong(it, "off", -1L),
+                MiniJson.numInt(it, "para", para),
+                MiniJson.str(it, "role", role),
+                MiniJson.str(it, "excerpt", excerpt),
+                MiniJson.numTimestampMs(it, "at", System.currentTimeMillis())
+            );
+            return new AddBookmarkResult(true, bm, res.statusCode(), "");
+        } catch (Exception e) {
+            return new AddBookmarkResult(false, null, res.statusCode(), e.getMessage());
+        }
+    }
+
+    public static OpResult deleteBookmarks(Context ctx, List<String> ids) {
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/bookmarks/del", Map.of("ids", ids == null ? List.of() : ids), 10000);
+        return new OpResult(res.ok(), res.ok() ? "" : res.error());
+    }
+
+    public static ProjectsResult fetchProjects(Context ctx) {
+        DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, "/api/projects");
+        if (!res.ok()) return new ProjectsResult(false, List.of(), "", res.error());
+        try {
+            Map<String, Object> root = MiniJson.asObj(MiniJson.parse(res.body()));
+            List<Object> raw = MiniJson.asArr(root.get("projects"));
+            List<ProjectItem> out = new ArrayList<>(raw.size());
+            for (Object o : raw) {
+                Map<String, Object> pm = MiniJson.asObj(o);
+                String id = MiniJson.str(pm, "id", "");
+                String name = MiniJson.str(pm, "name", "");
+                if (!id.isEmpty()) {
+                    out.add(new ProjectItem(id, name.isEmpty() ? id : name,
+                        MiniJson.str(pm, "path", ""), MiniJson.str(pm, "color", "")));
+                }
+            }
+            return new ProjectsResult(true, out, MiniJson.str(root, "workspace", ""), "");
+        } catch (Exception e) {
+            return new ProjectsResult(false, List.of(), "", e.getMessage());
+        }
+    }
+
+    public static OpResult moveSession(Context ctx, String sessionId, String projectId) {
+        MoveResult r = moveSessionWithCwd(ctx, sessionId, projectId);
+        return new OpResult(r.ok(), r.error());
+    }
+
+    public static MoveResult moveSessionWithCwd(Context ctx, String sessionId, String projectId) {
+        if (sessionId == null || sessionId.isEmpty()) return new MoveResult(false, "", "会话为空");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("projectId", (projectId == null || projectId.isEmpty()) ? null : projectId);
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/sessions/" + Uri.encode(sessionId) + "/move", body, 12000);
+        return parseMoveSessionBody(res.ok() ? 200 : res.statusCode(), res.body(), res.error());
+    }
+
+    public static MoveResult parseMoveSessionBody(int statusCode, String body, String transportErr) {
+        if (statusCode >= 200 && statusCode < 300) {
+            String cwd = "";
+            try {
+                Map<String, Object> m = MiniJson.asObj(MiniJson.parse(body));
+                cwd = MiniJson.str(m, "cwd", "");
+            } catch (Exception ignored) { /* 旧网关无 cwd 字段时回落调用方项目路径 */ }
+            return new MoveResult(true, cwd, "");
+        }
+        String err = transportErr == null ? "" : transportErr;
+        try {
+            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(body));
+            String msg = MiniJson.str(m, "error", MiniJson.str(m, "message", ""));
+            if (!msg.isEmpty()) err = msg;
+        } catch (Exception ignored) { /* 非 JSON 错误体保留原 error */ }
+        return new MoveResult(false, "", err);
+    }
+
+    public static ExportResult exportSession(Context ctx, String sessionId) {
+        if (sessionId == null || sessionId.isEmpty()) return new ExportResult(false, 0, "", false, "会话为空");
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
+            ctx, "/api/sessions/export", Map.of("ids", List.of(sessionId)), 30000);
+        try {
+            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(res.body()));
+            boolean ok = res.ok() && MiniJson.bool(m, "ok", true);
+            if (!ok) {
+                String msg = MiniJson.str(m, "message", MiniJson.str(m, "error", res.error()));
+                return new ExportResult(false, 0, "", false, msg);
+            }
+            return new ExportResult(true, MiniJson.numInt(m, "count", 1),
+                MiniJson.str(m, "file", ""), MiniJson.bool(m, "shared", false), "");
+        } catch (Exception e) {
+            return new ExportResult(false, 0, "", false, res.ok() ? e.getMessage() : res.error());
+        }
+    }
+
+    private static String mapRestoreError(String err) {
+        return switch (err == null ? "" : err) {
+            case "exists" -> "同名会话已存在";
+            case "purge_pending" -> "正在彻底删除中，不能恢复";
+            case "busy" -> "这个会话正在生成中";
+            case "not_found" -> "回收站里没有这个会话";
+            default -> err == null ? "恢复失败" : err;
+        };
+    }
+}

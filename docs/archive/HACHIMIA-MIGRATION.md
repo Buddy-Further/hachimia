@@ -1,3 +1,5 @@
+> **历史归档说明**：本文档为 2026-11-19 `v0.1.0` 初始迁移历史备忘，仅作演进记录留存；当前架构与构建方式请见根目录 [README.zh-CN.md](../../README.zh-CN.md)。
+
 # hachimia (`ha.chi.mia`) — 基于 cccodroid 0.7.9 改造的 Antigravity CLI (`agy`) 安卓初版
 
 本仓库由 `cccodroid-v0.7.9` 改造而来，面向官方原生 Android (bionic) 构建的 **Antigravity CLI (`agy`)**，网关协议采用 **ACP (Agent Client Protocol, `agy acp`)** JSON-RPC 2.0 over stdio。

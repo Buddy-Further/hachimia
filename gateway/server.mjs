@@ -44,6 +44,7 @@ import { API_KEY, PROVIDER, routeProviders } from "./gw/providers.mjs";
 import { fetchModels, normEffort, routeModels } from "./gw/models.mjs";
 import { listSessions, routeSessions } from "./gw/sessions.mjs";
 import { killTree, reapOrphans, routeClaude, syncAgyToolSummary } from "./gw/claude.mjs";
+import { syncAgyManagedGuards } from "./gw/teamwork-guard.mjs";
 import { expireTrash, recoverTrash } from "./gw/sessionops.mjs";
 import { routeCaps, builtinCommands } from "./gw/caps.mjs";
 import { NEXT, sendJson, serveStatic } from "./gw/http.mjs";
@@ -54,6 +55,7 @@ import { routeGit } from "./gw/git.mjs";
 import { compRecover, routeComponents } from "./gw/components.mjs";
 import { routeModules } from "./gw/modules.mjs";
 import { routeBus } from "./gw/bus.mjs";
+import { routeNative } from "./gw/native.mjs";
 import { recoverRunMark, routeQueue } from "./gw/queue.mjs";
 import { sweepTemps } from "./gw/statefile.mjs";
 import { routeLogin } from "./gw/login.mjs";
@@ -81,7 +83,7 @@ import { routeStorage, startAutoClean } from "./gw/storage.mjs";
 import { COOKIE, SESSION, UI_HOST, cookieHostOk, denyLog, denyReason, localAddr, proofFor, tokenOk } from "./gw/access.mjs";
 
 // 各模块的路由函数，按原来分支的先后排；返回 NEXT 表示不归它管
-const ROUTES = [routeClaude, routeFeedback, routeUsage, routeCaps, routeProviders, routeSettings, routeProjects, routeBookmarks, routeFonts, commandRoutes(builtinCommands), routeUi, routeSched, routeSessModel, routeSessions, routeExtensions, routeModels, routeTerminal, routeComponents, routeModules, routeStorage, routeGit, routeOffice, routePdfTools, routeArc, routeFiles, routePreview, routeBus, routeQueue, routeDevside, routeLogin, routeRun, routeNotices, routeReconcile];
+const ROUTES = [routeNative, routeClaude, routeFeedback, routeUsage, routeCaps, routeProviders, routeSettings, routeProjects, routeBookmarks, routeFonts, commandRoutes(builtinCommands), routeUi, routeSched, routeSessModel, routeSessions, routeExtensions, routeModels, routeTerminal, routeComponents, routeModules, routeStorage, routeGit, routeOffice, routePdfTools, routeArc, routeFiles, routePreview, routeBus, routeQueue, routeDevside, routeLogin, routeRun, routeNotices, routeReconcile];
 
 // ── 路由 ──────────────────────────────────────────────────────────────
 const server = http.createServer(async (req, res) => {
@@ -124,8 +126,9 @@ const server = http.createServer(async (req, res) => {
 
   // 界面请求都带 X-CC-Lang，但以前只有 /api/reconcile、/api/issue-draft 和带 message 的错误响应会读它：
   // 普通聊天、会话列表从不更新，LAST_LANG 会一直是进程启动时的 "zh"；英文 / 西语界面下自动起名、
-  // 建档提示、后台通知也跟着按中文走（#211）。过了来源校验的每个请求都记一下，没带头的保留上一次。
-  reqLang(req);
+  // 建档提示、后台通知也跟着按中文走（#211）。仅允许已通过凭据鉴权的请求更新全局 LAST_LANG，
+  // 防止未鉴权的本机请求借非 /api/ 路径篡改网关语言（Lean Access-CE3）。
+  if (req.ccAuthed) reqLang(req);
 
   try {
     for (const r of ROUTES) if ((await r(req, res, u, p)) !== NEXT) return;
@@ -220,6 +223,7 @@ server.listen(CFG.port, "127.0.0.1", () => {
     log(`  历史会话 ${listSessions(500).length} 个`);
     try { reapOrphans(); } catch (e) { log("孤儿进程清理失败: " + e.message); }
     try { syncAgyToolSummary(LAST_LANG); } catch (e) { log("同步工具说明插件失败: " + e.message); }
+    try { syncAgyManagedGuards(); } catch (e) { log("同步防套娃与团队兼容插件失败: " + e.message); }
   });
   deferBoot(1800, () => {
     // 上次被结束时留下的隐藏临时文件（原子写换名前、导入没导完、上传没传完）：清掉一小时前的（FIND-016）

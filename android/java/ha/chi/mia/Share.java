@@ -37,7 +37,7 @@ import java.util.zip.ZipOutputStream;
  * 不导出，只靠分享时随 Intent 发出的一次性读授权访问；只认三个目录，别的路径一概拒绝。
  */
 public final class Share extends ContentProvider {
-    static final String AUTH = "ha.chi.mia.share";
+    static final String AUTH = AppConfig.APP_PKG + ".share";
 
     /** URI 第一段 → 允许的根目录 */
     private static File root(Context c, String name) {
@@ -118,11 +118,74 @@ public final class Share extends ContentProvider {
         return false;
     }
 
+    private static boolean sameInode(File a, File b) {
+        try {
+            android.system.StructStat sa = android.system.Os.stat(a.getPath());
+            android.system.StructStat sb = android.system.Os.stat(b.getPath());
+            return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 是否为 Antigravity 产物目录（~/.gemini/antigravity-cli/brain/<conv-id>/...）内的普通非内部产物（对齐 gateway/gw/pathguard.mjs）。
+     *  仅用于分享白名单，绝不放行 APK 安装、写入、删除、隐藏段或 .system_generated。 */
+    static boolean isBrainArtifact(File home, File f) {
+        if (home == null || f == null) return false;
+        File gemini = new File(home, ".gemini");
+        File agy = new File(gemini, "antigravity-cli");
+        File brainDir = new File(agy, "brain");
+        for (File d : new File[]{gemini, agy, brainDir}) {
+            if (!java.nio.file.Files.isDirectory(d.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false;
+        }
+        File cf;
+        File brainReal;
+        try {
+            cf = f.getCanonicalFile();
+            brainReal = brainDir.getCanonicalFile();
+        } catch (IOException e) {
+            return false;
+        }
+        if (!java.nio.file.Files.isRegularFile(cf.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false;
+        String brainPath = brainReal.getPath();
+        java.util.ArrayList<String> segs = new java.util.ArrayList<>();
+        boolean matched = false;
+        File cur = cf;
+        while (cur != null) {
+            File parent = cur.getParentFile();
+            if (parent == null || parent.equals(cur)) break;
+            segs.add(cur.getName());
+            cur = parent;
+            if (cur.getPath().equals(brainPath) || sameInode(cur, brainReal)) {
+                matched = true;
+                break;
+            }
+        }
+        if (!matched || segs.size() < 2) return false;
+        java.util.Collections.reverse(segs);
+        for (String seg : segs) {
+            if (seg == null || seg.isEmpty() || ".".equals(seg) || "..".equals(seg)) return false;
+        }
+        if (segs.get(0).startsWith(".")) return false;
+        for (int i = 1; i < segs.size(); i++) {
+            String seg = segs.get(i);
+            if (seg.startsWith(".") && !(".user_uploaded".equals(seg) && i < segs.size() - 1)) return false;
+        }
+        File step = brainReal;
+        for (String seg : segs) {
+            step = new File(step, seg);
+            if (java.nio.file.Files.isSymbolicLink(step.toPath())) return false;
+        }
+        return true;
+    }
+
     /** 能不能交出本应用（分享、「保存到」）：凭据按真实路径拦（软链指过去的也算）；
      *  私有目录里只交工作区和导出目录的，别的（配置、登录态、日志、会话记录）和网关 /api/file 一样不往外给（审查 v0513b 低-19）。
      *  「私有目录」是整个应用数据目录（shared_prefs、databases、files 下 home 以外的都算，含 /data/data/<pkg> 别名），不只 home（审查 v0.5.20 09-015）；
-     *  诊断包和拍照那两个分享根照常能交 */
-    static void guard(Context c, File f) throws IOException {
+     *  诊断包和拍照那两个分享根照常能交；allowBrain 仅由 shareable 开启以放行 brain/ 普通产物 */
+    static void guard(Context c, File f) throws IOException { guard(c, f, false); }
+
+    static void guard(Context c, File f, boolean allowBrain) throws IOException {
         File cf = f.getCanonicalFile();
         if (secret(cf)) throw new IOException(Tr.t("这是凭据或私钥文件，不分享"));
         String p = cf.getPath();
@@ -137,6 +200,7 @@ public final class Share extends ContentProvider {
             boolean ok = false;
             for (File d : new File[]{new File(env.home, "workspace"), new File(env.home, "exports"), root(c, "logs"), Camera.dir(c)})
                 if (underDir(cf, d)) { ok = true; break; }
+            if (!ok && allowBrain && isBrainArtifact(env.home, cf)) ok = true;
             if (!ok) throw new IOException(Tr.t("应用私有目录里的这个文件不分享"));
             // 硬链接不改真实路径：工作区里一个硬链接就能指到凭据文件上（10-31 复核）。私有目录里正常的文件只有一个名字
             try { if (android.system.Os.stat(cf.getPath()).st_nlink > 1) throw new IOException(Tr.t("这个文件有多个硬链接，不分享")); }
@@ -144,10 +208,34 @@ public final class Share extends ContentProvider {
         }
     }
 
-    /** 不在允许目录里的文件（工作区、/sdcard 上的）：拷一份到 exports/shared 再分享，别的应用拿到的是这一份的只读授权 */
+    /** 保留中文与常规标点的安全分享文件名：只剔除路径分隔符、控制字符与前导点，避免把中文名洗成下划线。 */
+    static String sanitizeShareName(String rawName) {
+        String s = rawName == null ? "" : rawName.trim();
+        int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+        if (slash >= 0) s = s.substring(slash + 1);
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch < 0x20 || ch == 0x7f || ch == '/' || ch == '\\' || ch == '\0') sb.append('_');
+            else sb.append(ch);
+        }
+        s = sb.toString().trim();
+        while (s.startsWith(".")) s = s.substring(1).trim();
+        if (s.isEmpty() || ".".equals(s) || "..".equals(s)) return "file";
+        if (s.length() > 180) {
+            int dot = s.lastIndexOf('.');
+            String ext = (dot > 0 && s.length() - dot <= 16) ? s.substring(dot) : "";
+            int keep = Math.max(1, 180 - ext.length());
+            if (keep < s.length() && Character.isHighSurrogate(s.charAt(keep - 1))) keep--;
+            s = s.substring(0, Math.max(1, keep)) + ext;
+        }
+        return s;
+    }
+
+    /** 不在允许目录里的文件（工作区、/sdcard、brain 产物）：拷一份到 exports/shared 再分享，别的应用拿到的是这一份的只读授权 */
     static File shareable(Context c, File f) throws Exception {
         if (!f.isFile()) throw new FileNotFoundException(Tr.t("文件不存在：") + f);
-        guard(c, f);
+        guard(c, f, true);
         if (uriFor(c, f) != null) return f;
         if (f.length() > 512L << 20) throw new IOException(Tr.t("文件超过 512 MB，不分享"));
         File dir = new File(new Env(c).home, "exports/shared");
@@ -164,7 +252,7 @@ public final class Share extends ContentProvider {
         File sub;
         do { sub = new File(dir, Long.toString(System.currentTimeMillis(), 36) + "-" + Integer.toHexString(new java.security.SecureRandom().nextInt())); } while (sub.exists());
         if (!sub.mkdirs()) throw new IOException(Tr.t("建不了分享目录"));
-        File dst = new File(sub, f.getName());
+        File dst = new File(sub, sanitizeShareName(f.getName()));
         java.nio.file.Files.copy(f.toPath(), dst.toPath());
         return dst;
     }
@@ -176,27 +264,68 @@ public final class Share extends ContentProvider {
     static String mimeOfName(String name) {
         int dot = name == null ? -1 : name.lastIndexOf('.');
         String ext = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
-        String m = ext.isEmpty() || !ext.matches("[a-z0-9]{1,16}") ? null : android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
-        return m == null ? "application/octet-stream" : m;
+        if (ext.isEmpty() || !ext.matches("[a-z0-9]{1,16}")) return "application/octet-stream";
+        String m = null;
+        try {
+            android.webkit.MimeTypeMap map = android.webkit.MimeTypeMap.getSingleton();
+            if (map != null) m = map.getMimeTypeFromExtension(ext);
+        } catch (Throwable ignored) {}
+        if (m != null && !m.isEmpty()) return m;
+        return switch (ext) {
+            case "md", "markdown", "mdx", "txt", "log", "yaml", "yml", "toml", "ini", "cfg", "conf",
+                 "sh", "bash", "zsh", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "java", "kt", "kts",
+                 "c", "h", "cc", "cpp", "hpp", "go", "rs", "rb", "php", "sql", "css", "scss", "less",
+                 "xml", "gradle", "properties" -> "text/plain";
+            case "html", "htm" -> "text/html";
+            case "csv" -> "text/csv";
+            case "json" -> "application/json";
+            case "pdf" -> "application/pdf";
+            case "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            case "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            case "doc" -> "application/msword";
+            case "xls" -> "application/vnd.ms-excel";
+            case "ppt" -> "application/vnd.ms-powerpoint";
+            case "zip" -> "application/zip";
+            case "apk" -> "application/vnd.android.package-archive";
+            case "png" -> "image/png";
+            case "jpg", "jpeg" -> "image/jpeg";
+            case "gif" -> "image/gif";
+            case "webp" -> "image/webp";
+            case "bmp" -> "image/bmp";
+            case "svg" -> "image/svg+xml";
+            case "mp3" -> "audio/mpeg";
+            case "wav" -> "audio/wav";
+            case "ogg", "opus" -> "audio/ogg";
+            case "m4a", "aac" -> "audio/mp4";
+            case "mp4" -> "video/mp4";
+            case "webm" -> "video/webm";
+            case "mkv" -> "video/x-matroska";
+            default -> "application/octet-stream";
+        };
     }
 
     /** 分享面板按类型筛目标应用：text/markdown、text/x-python 这类冷门文本类型，有的应用（实测 QQ 的「发送给好友」）不接，
      *  只剩收藏 / 发到电脑。文本统一按 text/plain 报（html、csv 各家都认，保留）；接收方按文件名认格式，内容不变 */
     static String sendMime(String mime) {
         if (mime == null || mime.isEmpty()) return "application/octet-stream";
-        return mime.startsWith("text/") && !mime.equals("text/html") && !mime.equals("text/csv") ? "text/plain" : mime;
+        String base = mime.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        if (base.isEmpty() || "*/*".equals(base)) return "application/octet-stream";
+        return base.startsWith("text/") && !base.equals("text/html") && !base.equals("text/csv") ? "text/plain" : base;
     }
 
-    /** 弹系统分享面板 */
+    /** 弹系统分享面板（补齐 ClipData、EXTRA_SUBJECT 与 chooser 读权限，兼容 QQ 等接收方） */
     static JSONObject send(Context c, File f, String mime) throws Exception {
         Uri u = uriFor(c, f);
         if (u == null || !f.isFile()) return new JSONObject().put("ok", false).put("message", Tr.t("这个文件不能分享：") + f);
-        Intent send = new Intent(Intent.ACTION_SEND).setType(sendMime(mime))
+        String resolved = (mime == null || mime.isEmpty()) ? mimeOf(f) : mime;
+        Intent send = new Intent(Intent.ACTION_SEND).setType(sendMime(resolved))
             .putExtra(Intent.EXTRA_STREAM, u).putExtra(Intent.EXTRA_SUBJECT, f.getName())
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         send.setClipData(android.content.ClipData.newRawUri(f.getName(), u));
-        c.startActivity(Intent.createChooser(send, f.getName())
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        Intent chooser = Intent.createChooser(send, f.getName()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (!(c instanceof android.app.Activity)) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(chooser);
         return new JSONObject().put("ok", true).put("file", f.getPath());
     }
 

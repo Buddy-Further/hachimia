@@ -62,6 +62,7 @@ export const tokenOk = (t) => same(t, TOKEN);
 // 一并签进去的还有：这次启动的编号 BOOT（随机数表在内存里，重启就清空；崩溃空档里被冒牌的截走的签名到了重启后的网关不认）、
 // 连接进的监听地址（App 只连 127.0.0.2，冒牌的占住它再转发到 127.0.0.1 就对不上）、方法、请求体的 sha256（X-CC-Body，读体时核，见 http.mjs）
 const SIG_SEEN = new Map();
+const SIG_SEEN_MAX = 8000;
 export const EMPTY_SHA = crypto.createHash("sha256").update("").digest("hex");
 export function sigOk(v, pathAndQuery, { method = "GET", local = UI_HOST, body = EMPTY_SHA } = {}) {
   const m = /^(\d{10,16})\.([0-9a-f]{32})\.([0-9a-f]{64})$/.exec(String(v || ""));
@@ -69,9 +70,18 @@ export function sigOk(v, pathAndQuery, { method = "GET", local = UI_HOST, body =
   const now = Date.now(), ts = Number(m[1]);
   if (Math.abs(now - ts) > 60e3) return false;
   if (!same(m[3], crypto.createHmac("sha256", TOKEN).update(`sig2:${BOOT}:${local}:${method}:${m[1]}:${m[2]}:${body}:${pathAndQuery}`).digest("hex"))) return false;
-  if (SIG_SEEN.has(m[2])) return false;
-  SIG_SEEN.set(m[2], now);
-  if (SIG_SEEN.size > 2000) for (const [k, t] of SIG_SEEN) if (now - t > 120e3 || SIG_SEEN.size > 2000) SIG_SEEN.delete(k); else break;
+  const seenExp = SIG_SEEN.get(m[2]);
+  if (seenExp !== undefined && seenExp >= now) return false;
+  SIG_SEEN.set(m[2], ts + 60e3);
+  if (SIG_SEEN.size > SIG_SEEN_MAX) {
+    for (const [k, exp] of SIG_SEEN) if (exp < now) SIG_SEEN.delete(k);
+    if (SIG_SEEN.size > SIG_SEEN_MAX) {
+      for (const k of SIG_SEEN.keys()) {
+        SIG_SEEN.delete(k);
+        if (SIG_SEEN.size <= SIG_SEEN_MAX) break;
+      }
+    }
+  }
   return true;
 }
 

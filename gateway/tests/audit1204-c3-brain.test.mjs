@@ -240,7 +240,8 @@ test("P1-8 / P1-9 查看器：brain/ 的 office、压缩包走只读兜底，不
   await s.v.openViewer(B + "deck.pptx", "office", 100, { readonly: true });
   assert.equal(s.calls.office.length, 0, "readonly office 不得调用 vwOffice");
   assert.ok(s.body().includes("这种文件没有内置预览。"));
-  assert.ok(!s.body().includes('data-a="share"'));
+  assert.ok(s.body().includes('data-a="share"'));
+  assert.ok(!s.body().includes('data-a="apk"'));
 
   await s.v.openViewer(B + "bundle.zip", "archive", 100, { readonly: true });
   assert.ok(s.body().includes("这种文件没有内置预览。"));
@@ -404,7 +405,7 @@ test("P2-11 01-core：查看器里的相对链接、file://localhost/、#锚点�
   assert.deepEqual(links(chat("看 /sdcard/notes#1.md")), ["/sdcard/notes#1.md"], "文件名自带 # 的不剥");
 });
 
-test("P3-5 01-core：openLightbox 对连续斜杠 / ./ 写法的 brain/ 路径同样隐藏分享", () => {
+test("P3-5 01-core：openLightbox 归一化连续斜杠 / ./ / ..：正常 brain 产物允许分享，内部隐藏路径仍拦截", () => {
   const src = readWeb("01-core.js");
   const block = cut(src, "  // ── 图片查看器", "  function closeLightbox()");
   const dl = { classList: makeClassList(), innerHTML: "" };
@@ -412,10 +413,16 @@ test("P3-5 01-core：openLightbox 对连续斜杠 / ./ 写法的 brain/ 路径�
   const ctx = { $: (id) => els[id], lightboxEl: { dataset: {}, classList: makeClassList(["hidden"]) }, fileUrl: (p) => p, shareIco: () => "", esc: (s) => s, t: (s) => s, MO: { cancel() {} } };
   vm.runInNewContext(`${block}\nglobalThis.__f = openLightbox;`, ctx);
   ctx.__f("/data/user/0/p/files/home/.gemini//antigravity-cli///brain/c1/a.png");
+  assert.equal(dl.classList.contains("hidden"), false);
+  ctx.__f("/data/user/0/p/files/home/.gemini/./antigravity-cli/brain/c1/.user_uploaded/a.png");
+  assert.equal(dl.classList.contains("hidden"), false);
+  ctx.__f("/data/user/0/p/files/home/.gemini/antigravity-cli/scratch/../brain/c1/.system_generated/logs/a.png");
   assert.equal(dl.classList.contains("hidden"), true);
-  ctx.__f("/data/user/0/p/files/home/.gemini/./antigravity-cli/brain/c1/a.png");
+  ctx.__f("/data/user/0/p/files/home/.gemini//antigravity-cli///brain/./top.png");
   assert.equal(dl.classList.contains("hidden"), true);
-  ctx.__f("/data/user/0/p/files/home/.gemini/antigravity-cli/scratch/../brain/c1/a.png");
+  ctx.__f("/data/user/0/p/files/home/.gemini/antigravity-cli/brain/c1/sub/../.hidden/a.png");
+  assert.equal(dl.classList.contains("hidden"), true);
+  ctx.__f("/data/user/0/p/files/home/.gemini/antigravity-cli/brain/.user_uploaded/a.png");
   assert.equal(dl.classList.contains("hidden"), true);
   ctx.__f("/data/user/0/p/files/home/.gemini/antigravity-cli/brain/../scratch/a.png");
   assert.equal(dl.classList.contains("hidden"), false);

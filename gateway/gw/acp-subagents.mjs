@@ -596,7 +596,7 @@ export function statBgTaskLogs({ bgTasks, acpAgents, activeSessionId, brainDir, 
     if (grew || !wasObservable) {
       if (!wasObservable || Math.abs(st.size - (Number(prevBytes) || 0)) >= 4096 || prevBytes == null) forceSync = true;
       item.bytes = st.size;
-      item.lastActiveAt = Math.max(prevActive, st.mtimeMs);
+      item.lastActiveAt = Math.max(prevActive, Math.floor(st.mtimeMs));
       changed = true;
       if (realProgress) progressed = true;
     }

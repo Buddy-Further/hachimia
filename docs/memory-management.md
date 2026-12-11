@@ -1,8 +1,8 @@
 # Memory: reading the numbers, finding the culprit, and how the memory manager works
 
-[中文](memory-management.zh-CN.md)
+**English** · [简体中文](memory-management.zh-CN.md)
 
-The worst thing that can happen during heavy work on a phone (frame-by-frame rendering, big parallel builds, long transcodes) is the system killing the whole app halfway through. These are lessons from real devices, and the reasoning behind the memory manager (`cc-mem`).
+The worst thing that can happen during heavy work on a phone (frame-by-frame rendering, big parallel builds, long transcodes) is the system killing the whole app halfway through. These are lessons from real devices, the memory profile of hachimia's pure-native UI, and the reasoning behind the memory manager (`cc-mem`).
 
 ## 1. Read the right number
 
@@ -36,7 +36,17 @@ After the fix each worker stayed flat at about 135 MB. Eight workers rendered an
 
 Lesson: **before scaling out, run one worker for a while and watch whether its RSS grows.** Check every WebAssembly or native-binding object (sharp, canvas and the like) for a `free` or `dispose` method.
 
-## 4. The memory manager (cc-mem)
+## 4. Memory characteristics of the pure-native UI
+
+With hachimia's pure-native workspace (`NativeWorkspaceShell`), UI memory behaves very differently from earlier WebView-hosted builds:
+
+- **Zero Chromium on cold start**: Launching the app and chatting in the native session drawer, chat timeline, composer, and file tree does **not** initialize Chromium or spin up WebView renderer processes.
+- **On-demand docked Web Surfaces with automatic eviction**: Isolated Web Surfaces (`NativeWebSurfacePane`, used for the 9 docked center pages and the Settings overlay) are created only when you actually open one. After you close a surface, `NativeSurfaceSlot` parks it briefly in warm standby (pausing JS timers after 120 ms for instant reopen) and **automatically destroys it after 3 minutes idle** (`SurfaceCachePolicy.STANDBY_IDLE_MS`), or **immediately under OS memory pressure** (`onTrimMemory` at `RUNNING_LOW`–`RUNNING_CRITICAL` or `BACKGROUND`+, while ignoring brief `UI_HIDDEN` app switches) or on language change.
+- **First-scroll PSS jump is 95%+ HWUI/Skia Graphics buffers, not a leak**: When you scroll a long conversation for the first time after a cold start, total `PSS` rises once as Android's HWUI/Skia pipeline builds glyph atlases, text layout caches, and GPU surface buffers. Over **95%** of that initial increase lands in the `Graphics` / `GL mtrack` / `EGL mtrack` buckets of `dumpsys meminfo ha.chi.mia`—not Java Heap or leaked Native Heap—and plateaus cleanly once warmed up.
+
+For detailed frame-timing, cache budgets, and memory profiling measurements, see [docs/engineering/performance-engineering.md](engineering/performance-engineering.md).
+
+## 5. The memory manager (`cc-mem`)
 
 Even with no leaks of your own, background apps that come back after you swipe them away still compete for memory. The logs show exactly how they return: their own watchdog services, bundled third-party push SDKs, scheduled jobs literally named "keep alive", and being woken up when another app queries their data.
 
@@ -59,7 +69,7 @@ No hard-coded package lists. It asks the system:
 
 We found this the hard way. When Android stops a package, **it also kills every process that has that package loaded**:
 
-- Stopping the WebView package killed every app that renders with WebView, hachimia included.
+- Stopping the WebView package kills every app that currently has WebView loaded (including hachimia whenever a Web Surface or document viewer is active).
 - Stopping Lenovo's calendar killed the system split-screen service, because it had loaded a calendar component.
 
 There is a second kind. If an app holds a stable ContentProvider connection to another app's data, killing the provider also kills the client.
@@ -84,4 +94,3 @@ One concern is that stopping background apps makes the ROM relaunch them in bulk
 | `cc-mem run -- sleep 150` | WeChat and Outlook each came back once, were force-stopped once, and stayed down; no tug-of-war |
 
 So on this device there was no storm, and the apps that came back were small. The real catch is the opposite: stop-app also kills chat apps' push processes right away, so **a stopped chat app may not receive messages until you open it again**. Whitelist apps you need real-time messages from.
-

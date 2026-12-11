@@ -122,6 +122,7 @@ test("A-06 & A-09: Java 宿主剥离 CCAPP_TOKEN_FILE、.gateway.pid 收割、Ap
   const envJava = readRepo("android/java/ha/chi/mia/Env.java");
   assert.ok(envJava.includes("ProcessBuilder proc(String... argv)"));
   assert.ok(envJava.includes('e.put("TERMUX_EXEC__PROC_SELF_EXE", cmd.get(1))'));
+  assert.ok(envJava.includes('e.put("ANDROID__BUILD_VERSION_SDK", String.valueOf(android.os.Build.VERSION.SDK_INT))'));
 });
 
 // ── A-07: 新会话车道隔离与定时任务忙等含未挂起队列 ──────────────────────────

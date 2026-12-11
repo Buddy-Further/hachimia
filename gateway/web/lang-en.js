@@ -654,7 +654,6 @@ window.I18N_DICT.en = {
   "把 {f} 改回上次提交时的样子？这个文件没提交的改动会丢掉。": "Restore {f} to the last commit? Its uncommitted changes will be lost.",
   "已撤销": "Undone",
   "请看一下 {root} 里这些文件的改动，写一句简洁的提交说明，然后只提交它们：{files}": "Please look at the changes to these files in {root}, write a concise commit message, and commit only them: {files}",
-  "（全部改动）": "(all changes)",
   "写一句提交说明": "Write a commit message",
   "已提交": "Committed",
   "第一次提交要先告诉 git 你的名字和邮箱（写进提交记录，存在本机）。": "Before your first commit, tell git your name and email (they go into the commit record and are stored on this device).",
@@ -2512,7 +2511,13 @@ window.I18N_DICT.en = {
   "本周已用 · {group}": "Weekly used · {group}",
   "本周已用 · 官方账户": "Weekly used · Official account",
   "本周已用 {p}%": "Weekly used {p}%",
-  // ── OpenAI 兼容接口 ──
+  "刷新中…": "Refreshing…",
+  // ── Review Wave 3C 补齐 ──
+  "界面已更新，保存或离开项目指令后将自动刷新": "UI updated; it will reload automatically after you save or leave project instructions",
+  "上一条发送未确认，这条先没发，请重试": "The previous message was not confirmed, so this one was not sent. Please retry",
+  "5 小时已用 · {group}": "5h used · {group}",
+  "5 小时已用 · 官方账户": "5h used · Official account",
+  "5 小时已用 {p}%": "5h used {p}%",
   "OpenAI 兼容接口地址，如 https://api.openai.com/v1，或本机中转桥 http://127.0.0.1:8787/v1": "OpenAI-compatible endpoint URL, e.g. https://api.openai.com/v1, or a local relay such as http://127.0.0.1:8787/v1",
   "模型名（必填，如 gpt-4o；写中转桥里配置的上游模型）": "Model name (required, e.g. gpt-4o; use the upstream model configured in your relay)",
   "通过网关内置的 Gemini→OpenAI 适配层连接 OpenAI Chat Completions 兼容接口。agy 只拿到本机一次性密钥，上游 Key 不出网关。": "Connects an OpenAI Chat Completions-compatible endpoint through the gateway's built-in Gemini→OpenAI adapter. agy only receives a one-time loopback key; the upstream key never leaves the gateway.",
@@ -2529,6 +2534,10 @@ window.I18N_DICT.en = {
   "OpenAI 兼容接口还没填 API Key": "No API key is configured for the OpenAI-compatible endpoint",
   "OpenAI 兼容接口还没填有效的模型名": "No valid model name is configured for the OpenAI-compatible endpoint",
   "OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。": "The OpenAI-compatible endpoint isn't configured yet — enter the endpoint URL, model name, and API key in the setup card below.",
+  "当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。": "The current ACP permission channel does not support returning question answers; please only confirm whether to allow the call, or reply directly in the chat.",
+  "并发上限需为 {min} 到 {max} 之间的整数": "Max concurrency must be an integer between {min} and {max}",
+  "当前为 {mode} 模式（非 Google OAuth），已自动切换为受控兼容团队模式（2 层叶角色编排：hachimia-team-*）。": "Currently in {mode} mode (non-Google OAuth); automatically switched to controlled compatible team mode (2-layer leaf-role orchestration: hachimia-team-*).",
+  "当前为 {mode} 模式（非 Google OAuth），已自动启用兼容版 /boost（hachimia-team-researcher 深度调研 → hachimia-team-reviewer 独立反驳复核 → 汇总输出）。": "Currently in {mode} mode (non-Google OAuth); automatically enabled compatible /boost (hachimia-team-researcher deep research → hachimia-team-reviewer independent adversarial review → synthesized output).",
   // ── Google 额外安全验证（Issue #3：Verification Required）──
   "需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型": "Additional Google account verification is required (Verification Required). Models cannot be called until verification is completed.",
   "去浏览器完成验证": "Complete verification in browser",

@@ -130,7 +130,12 @@ const NEXT_FILE = path.join(CFG.home, "ccapp-sched-next");
 let lastNext = -1;   // 上一次真正写进文件的值
 let lastPub = -1;    // 上一次报给外壳的值（写失败也照报：在线的外壳先定上，落盘下次 save 再试）
 function pushNext() {
-  const at = DB.tasks.reduce((m, t) => (t.on && t.nextAt && (!m || t.nextAt < m) ? t.nextAt : m), 0);
+  let at = DB.tasks.reduce((m, t) => (t.on && t.nextAt && (!m || t.nextAt < m) ? t.nextAt : m), 0);
+  // F-7 持久化重试也要纳入系统闹钟：once/count 失败自动关停后 t.nextAt=null，
+  // 不计入 DB.retries 会把闹钟写回 0，Doze 下重试无法准时唤醒（Lean Sched-CE6）
+  for (const r of DB.retries || []) {
+    if (r && r.at > 0 && byId(r.taskId) && (!at || r.at < at)) at = r.at;
+  }
   if (at !== lastNext) {
     // 写失败不记账：tick 每 30 秒 save 一次，下次接着试。以前先记账后写，一次失败以后这个值就再也不写了，
     // 下次启动读到的还是旧时刻（0.6.9 审计 13-11）
@@ -169,20 +174,46 @@ function skipBeforeStart(t, ctx) {
   if (ctx.epoch !== cancelEpoch(t)) return tz("按设置跳过这一次");
   return null;
 }
-const scheduleRetry = (id, attempt, delayMs, { allowAutoOff = false } = {}) => {
-  const cur = byId(id);
-  if (!cur || (!cur.on && !allowAutoOff)) return;
-  clearTimeout(RETRY.get(id));
-  const at = Date.now() + delayMs;
-  persistRetry(id, at, attempt, !!allowAutoOff);
-  RETRY.set(id, setTimeout(guarded("sched 重试", () => {
+const TIMEOUT_MAX = 2147483647;   // Node setTimeout 32 位上限（~24.85 天），超出会静默折成 1ms（Lean Sched-CE7a）
+const armRetryTimer = (id, targetAt, attempt) => {
+  const remain = targetAt - Date.now();
+  const fireNow = () => {
     RETRY.delete(id); dropPersistedRetry(id);
     const t = byId(id);
     if (t) fire(t, { reason: "retry", attempt }).catch((e) => log("定时任务重试出错：" + e.message));
-  }), delayMs));
+  };
+  if (remain <= TIMEOUT_MAX) {
+    RETRY.set(id, setTimeout(guarded("sched 重试", fireNow), Math.max(0, remain)));
+  } else {
+    // 时钟回拨导致等待超过 24.85 天时分段续接，醒来再核剩余时长，防止 32 位溢出立刻误触发
+    RETRY.set(id, setTimeout(guarded("sched 重试续接", () => {
+      if (!RETRY.has(id)) return;
+      if (Date.now() >= targetAt) fireNow();
+      else armRetryTimer(id, targetAt, attempt);
+    }), TIMEOUT_MAX));
+  }
+};
+const scheduleRetry = (id, attempt, delayMs, { allowAutoOff = false, targetAt = null } = {}) => {
+  const cur = byId(id);
+  if (!cur || (!cur.on && !allowAutoOff)) return;
+  clearTimeout(RETRY.get(id));
+  const at = targetAt != null && Number.isFinite(targetAt) ? targetAt : Date.now() + Math.max(0, delayMs);
+  persistRetry(id, at, attempt, !!allowAutoOff);
+  armRetryTimer(id, at, attempt);
 };
 
 // ── 下次什么时候跑 ──
+// 真日历日期校验：拦掉 2026-99-99（NaN 永不过期）与 2099-02-31（Date 静默顺延到 03-03，Lean Sched-CE8）
+const ymdParse = (s) => {
+  const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = +m[1], mo = +m[2], day = +m[3];
+  if (mo < 1 || mo > 12 || day < 1 || day > 31) return null;
+  const d = new Date(0);
+  d.setUTCFullYear(y, mo - 1, day);
+  return d.getUTCFullYear() === y && d.getUTCMonth() === mo - 1 && d.getUTCDate() === day ? [y, mo, day] : null;
+};
+const ymdOk = (s) => ymdParse(s) !== null;
 // 时/分要在范围内：以前 99:99 能过正则，setHours 会自己进位成错误时间（200-16-04）。解析数据时按默认值兜底，保存时另用 hmOk 拒绝
 const hmParse = (s) => {
   const m = String(s || "").match(/^(\d{1,2}):(\d{2})$/); if (!m) return null;
@@ -222,21 +253,35 @@ export function nextAt(task, from = Date.now()) {
   const fq = task.freq || {}, now = new Date(from);
   const after = (d) => d.getTime() > from;
   if (fq.kind === "once") {
-    const [h, mi] = hm(fq.time, "09:00"); const d = new Date((fq.date || "") + "T00:00:00"); if (isNaN(d)) return null;   // 缺省与界面 freqText 的 09:00 对齐（200-16-07）
+    if (!ymdOk(fq.date)) return null;
+    const [h, mi] = hm(fq.time, "09:00"); const d = new Date(fq.date + "T00:00:00"); if (isNaN(d)) return null;   // 缺省与界面 freqText 的 09:00 对齐（200-16-07）
     d.setHours(h, mi, 0, 0); return after(d) ? d.getTime() : null;
   }
   if (fq.kind === "cron") {
     let c; try { c = parseCron(fq.cron); } catch { return null; }
     // 分、时按绝对毫秒往前走：本地时间的 setter 在秋季回拨的重复那一小时里会选到第一次的 02:00，
-    // 算出来的「下次」反而比 from 早，下一次 tick 就当成错过了（#132）。跨天才用本地 setter，结果再核一遍晚于 from
+    // 算出来的「下次」反而比 from 早，下一次 tick 就当成错过了（#132）。跨天才用本地 setter，结果再核一遍晚于 from。
+    // 按实际流逝分钟计数并放宽到 8 年上限（覆盖 2 月 29 日闰日、世纪非闰年 2096→2104 及闰年+夏令时回拨，Lean Sched-CE5）
+    const maxMinutes = 8 * 366 * 24 * 60 + 1440;
     let d = new Date(Math.floor(from / 60000) * 60000 + 60000);
-    for (let i = 0; i < 366 * 24 * 60; ) {
+    for (let elapsed = 0; elapsed < maxMinutes; ) {
       const domOk = c.dom.has(d.getDate()), dowOk = c.dow.has(d.getDay());
       const dayOk = c.mon.has(d.getMonth() + 1) && (c.domAny && c.dowAny ? true : c.domAny ? dowOk : c.dowAny ? domOk : domOk || dowOk);
-      if (!dayOk) { const n = new Date(d); n.setDate(n.getDate() + 1); n.setHours(0, 0, 0, 0); d = n > d ? n : new Date(d.getTime() + 3600e3); i += 1440; continue; }
-      if (!c.hour.has(d.getHours())) { d = new Date(d.getTime() + (60 - d.getMinutes()) * 60000); i += 60; continue; }
+      if (!dayOk) {
+        const n = new Date(d); n.setDate(n.getDate() + 1); n.setHours(0, 0, 0, 0);
+        const next = n > d ? n : new Date(d.getTime() + 3600e3);
+        elapsed += Math.max(1, Math.floor((next.getTime() - d.getTime()) / 60000));
+        d = next;
+        continue;
+      }
+      if (!c.hour.has(d.getHours())) {
+        const step = 60 - d.getMinutes();
+        d = new Date(d.getTime() + step * 60000);
+        elapsed += Math.max(1, step);
+        continue;
+      }
       if (c.min.has(d.getMinutes()) && after(d)) return d.getTime();
-      d = new Date(d.getTime() + 60000); i++;
+      d = new Date(d.getTime() + 60000); elapsed++;
     }
     return null;
   }
@@ -264,11 +309,15 @@ function refreshNext(t, from = Date.now()) {
   t.nextAt = t.on ? nextAt(t, Math.max(from, t.pausedUntil || 0)) : null;
 }
 // 盘上的 nextAt 可能是旧时区算的：启动时按当前时区把未来的时刻重新排一遍（197-5.3）。
-// 已经到点的不动，交给 tick 按「错过了」处理
+// 已经到点的不动，交给 tick 按「错过了」处理；若本机时钟回拨到上次触发之前，从 max(now, lastFiredAt) 起算，
+// 防止把已排到明天的任务拉回今天重复触发（Lean Sched-CE7b）
 {
   const now = Date.now();
   let changed = false;
-  for (const t of DB.tasks) if (t.on && t.nextAt != null && t.nextAt > now) { refreshNext(t, now); changed = true; }
+  for (const t of DB.tasks) if (t.on && t.nextAt != null && t.nextAt > now) {
+    refreshNext(t, Math.max(now, Number(t.lastFiredAt) || 0));
+    changed = true;
+  }
   if (changed) save();
 }
 // 月度统计不再被 RUNLOG 的 500 条上限截断（197-5.11）：第一次启动用现有运行记录补种，之后由 addRun 累加
@@ -437,7 +486,7 @@ async function fireNow(t, { reason, attempt, trial, occurrence }) {
     return;
   }
   if (!trial) {
-    if (t.until?.kind === "date" && t.until.date && Date.now() > new Date(t.until.date + "T23:59:59").getTime()) { t.on = false; refreshNext(t); save(); return skip(tz("已过有效期，任务已关")); }
+    if (t.until?.kind === "date" && t.until.date && (!ymdOk(t.until.date) || Date.now() > new Date(t.until.date + "T23:59:59").getTime())) { t.on = false; refreshNext(t); save(); return skip(tz("已过有效期，任务已关")); }
     if (t.skipNext && reason === "due" && (!t.skipAt || t.skipAt <= (occurrence?.at ?? t.nextAt))) {
       if (!occurrence) { t.skipNext = false; t.skipAt = 0; save(); }
       return skip(tz("按设置跳过这一次"), true);
@@ -661,9 +710,13 @@ END_HOOKS.push((run, f) => {
   addRun({ taskId: t.id, at: ctx.startedAt, st, msg: msg.slice(0, 300), full: text.slice(0, 2000), cost, dur, sid: drop ? null : sid, attempt: ctx.attempt });
   t.runsDone = (t.runsDone || 0) + 1;
   if (t.until?.kind === "count" && t.runsDone >= (+t.until.count || 1)) t.on = false;
-  if (t.freq?.kind === "once") t.on = false;
+  // 手动「立刻跑一次」或运行中已改期到未来的 once 任务，收尾时不自动关停（Lean Sched-CE2）
+  const hasFutureOnce = t.nextAt != null && t.nextAt > Date.now();
+  if (t.freq?.kind === "once" && ctx.reason !== "manual" && !hasFutureOnce) t.on = false;
   const turnedOffNow = wasOn && !t.on;
-  refreshNext(t); save();
+  // 周期任务已到点、尚未被 tick 派发的 nextAt 不能在上一轮收尾时被 refreshNext 悄悄吞掉（Lean Sched-CE1）
+  if (!t.on || t.nextAt == null) refreshNext(t);
+  save();
   if (drop) { try { trashSession(sid); } catch {} }
   // 通知：每次 / 只在失败时 / 只在有发现时（回复不是那句固定的话）/ 不通知
   const found = !t.quiet || text.replace(/[\s。.!！]/g, "") !== String(t.quiet).replace(/[\s。.!！]/g, "");
@@ -713,8 +766,9 @@ function tick(alarmAt = 0) {
       // 与原来的等待窗口一样：阻塞期间不累积第二次计划；但这次到点也不能静默丢掉——
       // 走 fire()，它在 WAITING 时只记一条 skip 运行记录（F-6），不叠加新计划、不入队。
       // refreshNext 已把 nextAt 推到未来，所以每到点只记一条，不会每拍重复记。
-      if (WAITING.has(t.id) && t.nextAt != null && t.nextAt <= now) {
-        fire(t, { reason: "due" }).catch((e) => log("定时任务投递出错：" + e.message));
+      if ((WAITING.has(t.id) || live.has(t.id)) && t.nextAt != null && t.nextAt <= now) {
+        log(`⏭ 定时任务「${t.name}」已在运行或排队，跳过这次重复执行`);
+        addRun({ taskId: t.id, at: now, scheduledAt: t.nextAt, st: "skip", msg: tz("已在排队，跳过这次重复执行") });
         refreshNext(t, now);
       }
       continue;
@@ -739,9 +793,13 @@ function tick(alarmAt = 0) {
     const missed = !byAlarm && (late > 3 * 60000 && gap > 3 * 60000 || late > 15 * 60000);
     const o = { taskId: t.id, at: t.nextAt };
     refreshNext(t, now);
-    // 已在排队等上一轮（手动跑起的火、还没建收据）：这次到点同样不叠加新计划，
-    // 但要留一条 skip 记录（F-6），不能静默丢掉；nextAt 已推到未来，每到点只记一条。
-    if (WAITING.has(t.id)) { fire(t, { reason: "due" }).catch((e) => log("定时任务投递出错：" + e.message)); continue; }
+    // 已在排队或仍在跑上一轮（含手动跑起或慢任务跨周期）：不叠加并发第二轮，
+    // 留一条 skip 记录（F-6 + Lean Sched-CE3）；nextAt 已推到未来，每到点只记一条。
+    if (WAITING.has(t.id) || live.has(t.id)) {
+      log(`⏭ 定时任务「${t.name}」已在运行或排队，跳过这次重复执行`);
+      addRun({ taskId: t.id, at: now, scheduledAt: o.at, st: "skip", msg: tz("已在排队，跳过这次重复执行") });
+      continue;
+    }
     // 新计划收据和 nextAt 在同一次原子写中提交，失败不推进、不投递，也不报新的闹钟时刻。
     DB.pending.push(o);
     if (!store()) { DB.pending.pop(); t.nextAt = o.at; occurrenceWriteFailed = true; continue; }
@@ -761,8 +819,8 @@ function restoreRetries() {
   for (const r of list) {
     if (RETRY.has(r.taskId)) continue;
     const t = byId(r.taskId);
-    if (!t) continue;
-    scheduleRetry(r.taskId, +r.attempt || 1, Math.max(0, +r.at - Date.now()), { allowAutoOff: !!r.allowAutoOff });
+    if (!t || !Number.isFinite(+r.at)) continue;
+    scheduleRetry(r.taskId, +r.attempt || 1, Math.max(0, +r.at - Date.now()), { allowAutoOff: !!r.allowAutoOff, targetAt: +r.at });
   }
   save();
 }
@@ -803,9 +861,9 @@ function clean(b, old = {}) {
     }
     if (f.kind === "once") {
       const date = f.date || o.date;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "") || isNaN(new Date(date + "T00:00:00"))) throw new Error(tz("只跑一次要填一个日期"));
+      if (!ymdOk(date)) throw new Error(tz("只跑一次要填一个日期"));
       o.date = date;
-    } else if ("date" in f) { if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || "")) throw new Error(tz("日期格式是 YYYY-MM-DD")); o.date = f.date; }
+    } else if ("date" in f) { if (!ymdOk(f.date)) throw new Error(tz("日期格式是 YYYY-MM-DD")); o.date = f.date; }
     if (f.kind === "cron") {
       const expr = (typeof f.cron === "string" && f.cron.trim()) ? f.cron.trim() : o.cron;
       if (!expr) throw new Error(tz("cron 表达式要填五段：分 时 日 月 周"));
@@ -823,8 +881,8 @@ function clean(b, old = {}) {
   if ("retry" in b) t.retry = Math.max(0, Math.min(3, +b.retry || 0));
   // 直接调接口也不收 0 次 / 没日期：不然 clean 后 count 成 undefined，详情显示「跑满 undefined 次」（审查 E10）
   if (b.until?.kind === "count" && !(Number.isInteger(+b.until.count) && +b.until.count >= 1)) throw new Error(tz("次数至少填 1"));
-  if (b.until?.kind === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(b.until.date || "")) throw new Error(tz("到期日要填一个日期"));
-  if (b.until && ["ever", "date", "count"].includes(b.until.kind)) t.until = { kind: b.until.kind, date: /^\d{4}-\d{2}-\d{2}$/.test(b.until.date || "") ? b.until.date : undefined, count: +b.until.count || undefined };
+  if (b.until?.kind === "date" && !ymdOk(b.until.date)) throw new Error(tz("到期日要填一个日期"));
+  if (b.until && ["ever", "date", "count"].includes(b.until.kind)) t.until = { kind: b.until.kind, date: ymdOk(b.until.date) ? b.until.date : undefined, count: +b.until.count || undefined };
   return t;
 }
 const DEFAULTS = { on: true, session: "new", perm: "ro", busy: "queue", missed: "ask", notify: "all", saveSession: true, carryLast: false,
@@ -965,11 +1023,12 @@ export async function routeSched(req, res, u, p) {
     const b = await readJsonObj(req, res);
     if (!b) return;
     const before = { ...t }, pending = DB.pending;
-    t.skipNext = b.mode === "skip";
-    t.skipAt = t.skipNext ? (t.nextAt || Date.now()) : 0;   // 绑定到下一次计划，不让之前的未交接项消费它
     t.pausedUntil = b.mode === "1d" ? Date.now() + 864e5 : b.mode === "1w" ? 7 * 864e5 + Date.now() : 0;
     if (t.pausedUntil) dropPending(t);
+    // 先按新 pausedUntil 重算 nextAt，再把 skipAt 绑到真正的新计划时刻（从暂停切到「跳过下一次」时避免绑在旧的暂停后 nextAt 上，Lean Sched-CE4）
     refreshNext(t);
+    t.skipNext = b.mode === "skip";
+    t.skipAt = t.skipNext ? (t.nextAt || Date.now()) : 0;   // 绑定到下一次计划，不让之前的未交接项消费它
     if (!save()) { DB.pending = pending; for (const k of Object.keys(t)) delete t[k]; Object.assign(t, before); pushNext(); return sendJson(res, 500, { ok: false, error: "write_failed", message: tz("没保存上：存储满了或没有权限") }); }
     if (t.pausedUntil) cancelPending(t);
     return sendJson(res, 200, { ok: true, task: summary(t) });

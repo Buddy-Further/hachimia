@@ -242,8 +242,8 @@
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     ask: '<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6M12 16.5v.01"/>',
   };
-  // 工具名 → { v: () => 译好的动词, ic: 图标, cat: 合并类别 }。用函数推迟调用 t()，离线单测里无需额外注入 tk()
-  const TOOL_VERB = {};
+  // 工具名 → { v: () => 译好的动词, ic: 图标, cat: 合并类别 }。Object.create(null) 避免原型名（如 constructor）误命中
+  const TOOL_VERB = Object.create(null);
   for (const [names, v, ic, cat] of [
     [["read_file", "view_file", "Read", "NotebookRead"], () => t("读取"), "read", "read"],
     [["write_file", "write_to_file", "Write"], () => t("写入"), "edit", "edit"],

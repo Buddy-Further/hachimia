@@ -1,13 +1,8 @@
   // ── 额度与余额速览（从 09-settings.js / 12-model-caps.js 拆出）──────────────
   /** 用量页的额度面板：只有用账户登录时才显示，大数字 + 进度条 + 重置时间 */
-  async function loadQuota() {
-    const ok = latest("loadQuota");
-    let st = null;
-    try { st = await api("/api/login/status"); } catch { /* 额度状态读取失败按未获取处理 */ }
-    if (!ok()) return;
-    const box = $("quota-field"), l = st && st.loggedIn !== false && st.limits;
-    // 无 5h/周百分比限额（如 Google Antigravity 订阅）时收起旧限额槽，改由下方账本卡片展示真实 token 用量
-    if (box) box.classList.toggle("hidden", !(st && st.loggedIn && l));
+  function paintQuotaMeta(l, loggedIn) {
+    const box = $("quota-field");
+    if (box) box.classList.toggle("hidden", !(loggedIn && l));
     if (!l) {
       if ($("quota-tiles")) $("quota-tiles").innerHTML = "";
       if ($("quota-note")) $("quota-note").textContent = "";
@@ -37,16 +32,37 @@
     const stalePart = l.stale ? " · " + t("订阅额度同步失败，当前显示旧缓存（可能受地区或资格限制）") : "";
     if ($("quota-note")) $("quota-note").textContent = (ago < 1 ? t("额度刚刚更新") : t("额度更新于 {n} 分钟前（每轮对话后刷新）", { n: ago })) + creditsPart + stalePart;
   }
+  let quotaWriteSeq = 0;
+  function commitQuotaLimits(l, loggedIn, seq) {
+    if (seq < quotaWriteSeq) return;
+    quotaWriteSeq = seq;
+    paintQuotaMeta(l, loggedIn);
+  }
+  async function loadQuota() {
+    const ok = latest("loadQuota"), seq = ++quotaWriteSeq;
+    let st = null;
+    try { st = await api("/api/login/status"); }
+    catch { /* 额度状态读取失败保留当前已展示的限额，不传 null 清空（B8-04） */ return; }
+    if (!ok() || !st || typeof st !== "object") return;
+    if ((st.unknown || st.stale) && !st.limits) return;
+    const l = st.loggedIn !== false && st.limits;
+    // 无 5h/周百分比限额（如 Google Antigravity 订阅）时收起旧限额槽，改由下方账本卡片展示真实 token 用量
+    commitQuotaLimits(l || null, !!st.loggedIn, seq);
+  }
   // 额度看得见的地方（用量页、设置里的用量行 / 登录卡片、第三方的余额卡片）只在打开时拉过一次，
   // 之后要切页面才更新。现在：网关记下新额度时推 quota、每轮跑完、回到前台，都把看得见的那几处重画一遍
   let quotaT = 0;
+  let usAcctRefBusy = false;
+  let usAutoRefAt = 0;
   function refreshQuota() {
     clearTimeout(quotaT);
     quotaT = setTimeout(() => {
       if (document.hidden) return;
       const usageOpen = curPage === "usage" && !$("pages").classList.contains("hidden");
-      if (setOpen || usageOpen) loadQuota().catch(() => {});
-      if (usageOpen) loadAcctCard(false).catch(() => {}); else qbLoad(false).catch(() => {});   // 顶栏细条、速览卡
+      if (setOpen || usageOpen) loadQuota().catch(() => { /* 定时同步失败忽略 */ });
+      if (usageOpen) {
+        if (!usAcctRefBusy) loadAcctCard(false).catch(() => { /* 定时同步失败忽略 */ });
+      } else qbLoad(false).catch(() => { /* 顶栏额度刷新失败忽略 */ });   // 顶栏细条、速览卡
     }, 800);
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshQuota(); });
@@ -76,7 +92,7 @@
   //   - 只在对话这一栏里摆（colRect）：右侧浏览器是原生视图，摆出栏外会被它盖住
   //   - 再点细条 = 收起；点卡外收起（pointerdown 捕获，细条本身留给 click 去切换，不然先关又开）；返回键 / Esc 收起
   //   - 打开整页、设置、弹出菜单时先收起；layout.js 浮层开合后会补发假 resize，这里只重摆位置，不因 resize 关掉
-  const QB = { cur: null, seq: 0 };
+  const QB = { cur: null, seq: 0, pendingId: "" };
   function qbWarnCfg() {
     try { return { quota: true, ...JSON.parse(localStorage.getItem("cc.qbWarn") || "{}") }; }
     catch { return { quota: true }; }
@@ -108,18 +124,24 @@
   const isAgyProv = (id) => id === "antigravity" || id === "antigravity-enterprise";
   const qbBrief = (c) => (!c ? { text: "", lvl: 0 } : c.login ? (c.limits ? loginBrief(c.limits) : (c.bill ? billBrief(c.bill) : { text: "", lvl: 0 })) : billBrief(c.bill));
   /** 拉当前接口的额度 / 余额，画到细条上；速览卡、用量页开着就一起重画 */
-  async function qbLoad(force) {
+  async function qbLoad(force, quiet) {
     const s = state.serverStatus;
     if (!s || !s.provider) return null;
     const seq = ++QB.seq;
     // 按当前会话用的那家（0.3.16 起会话可以钉在别家上），不是只看全局
     const pid = curProv() || s.provider, pb = pid !== s.provider ? provOf(pid) : null;
     const cur = pb ? { id: pid, name: provLabel(pid), login: pb.keyMode === "login" } : { id: s.provider, name: provName(s), login: s.keyMode === "login" };
+    QB.pendingId = cur.id;
     if (cur.login) {
-      let st = null, failed = false;
-      try { st = await api("/api/login/status" + (force ? "?refresh=1" : "")); } catch { failed = true; }
-      // 查询失败（网络/网关忙）别把已经显示的已登录额度清掉；只有接口明确回“没登录”才撤（195-O.9）
-      if (failed && QB.cur && QB.cur.id === cur.id) return QB.cur;
+      let st = null, failed = false, errMsg = "";
+      try { st = await api("/api/login/status" + (force ? "?refresh=quota" : "")); }
+      catch (e) { failed = true; errMsg = (e && e.message) || t("失败"); }
+      if (seq !== QB.seq) return QB.cur;
+      if (failed) {
+        if (force && !quiet && typeof toast === "function") toast(t("刷新失败：{msg}", { msg: errMsg }), true);
+        // 查询失败（网络/网关忙）别把已经显示的已登录额度清掉；只有接口明确回“没登录”才撤（195-O.9）
+        if (QB.cur && QB.cur.id === cur.id) { QB.pendingId = ""; qcRender(); return QB.cur; }
+      }
       cur.limits = st && st.loggedIn ? st.limits || null : null;
       // 尚未拿到官方 5h/周百分比时兜底拉本机账本 token 统计，让顶栏与速览卡始终有实时数据
       if (!cur.limits) {
@@ -127,11 +149,17 @@
         if (cur.bill && cur.bill.error) cur.bill = null;
       }
     } else {
-      cur.bill = await api(`/api/billing?id=${encodeURIComponent(cur.id)}${force ? "&refresh=1" : ""}`).catch(() => null);
-      if (cur.bill && cur.bill.error) cur.bill = null;
+      let billErr = "";
+      cur.bill = await api(`/api/billing?id=${encodeURIComponent(cur.id)}${force ? "&refresh=1" : ""}`)
+        .catch((e) => { billErr = (e && e.message) || t("失败"); return null; });
+      if (cur.bill && cur.bill.error) { billErr = cur.bill.message || cur.bill.error; cur.bill = null; }
+      if (!cur.bill && force && !quiet && billErr && typeof toast === "function") toast(t("刷新失败：{msg}", { msg: billErr }), true);
     }
     if (seq !== QB.seq) return QB.cur;          // 期间又发了一次（切了接口、连点刷新），以后发的为准
-    if (!cur.login && !cur.bill && QB.cur && QB.cur.id === cur.id && QB.cur.bill) return QB.cur;   // 一时没查到：留着上次的，别把细条上的字清掉
+    const livePid = (typeof curProv === "function" ? curProv() : "") || (state.serverStatus && state.serverStatus.provider) || "";
+    if (livePid && cur.id !== livePid) return QB.cur;   // 切回原厂商时拒收过期在途结果（B8-03）
+    QB.pendingId = "";
+    if (!cur.login && !cur.bill && QB.cur && QB.cur.id === cur.id && QB.cur.bill) { qcRender(); return QB.cur; }   // 一时没查到：留着上次的，别把细条上的字清掉
     QB.cur = cur;
     qbPaint();
     qbRemind(cur);
@@ -195,7 +223,12 @@
     el.addEventListener("click", (e) => {
       const a = e.target.closest("[data-qc]");
       if (!a) return;
-      if (a.dataset.qc === "refresh") { a.disabled = true; qbLoad(true).finally(() => { if (a.isConnected) a.disabled = false; }); return; }
+      if (a.dataset.qc === "refresh") {
+        if (a.disabled) return;
+        a.disabled = true; a.textContent = t("刷新中…");
+        qbLoad(true).finally(() => { if (a.isConnected) { a.disabled = false; a.textContent = t("刷新"); } });
+        return;
+      }
       qcClose(); closeSettings(); openPage("usage");
     });
     qcRender();
@@ -239,16 +272,13 @@
   // 用量页「额度与消费」：当前接口的明细 + 其他配过的接口各一行（点开看明细）+ 提醒设置
   const usOther = new Map();   // id → { login, limits } / { bill }
   const usBrief = (id) => { const x = usOther.get(id); if (!x) return ""; const br = x.login ? loginBrief(x.limits) : billBrief(x.bill); return br.text || (x.login ? t("发一条消息后显示") : "—"); };
-  async function loadAcctCard(force) {
+  async function loadAcctCard(force, quiet) {
     if (!$("us-acct")) return;
-    const ok = latest("acctCard");
-    const cur = await qbLoad(force);
+    const ok = latest("acctCard"), qSeq = ++quotaWriteSeq;
+    const cur = await qbLoad(force, quiet);
     if (!ok() || curPage !== "usage") return;
     if (cur && cur.login && typeof usDash === "object" && usDash) {
-      usDash.quotaLimits = cur.limits || null;
-      usDash.quota = (cur.limits && cur.limits.sevenDay) || null;
-      usPaint();
-      paintSetUsage();
+      commitQuotaLimits(cur.limits || null, true, qSeq);
     }
     $("us-acct-name").textContent = cur ? cur.name : "";
     $("us-acct-cur").innerHTML = !cur ? "" : cur.login ? loginQuotaOrBill(cur, false)
@@ -279,6 +309,8 @@
         const b = await api(`/api/billing?id=${encodeURIComponent(p.id)}${force ? "&refresh=1" : ""}`).catch(() => null);
         x = { bill: b && !b.error ? b : null };
       }
+      // 离开用量页或新一轮刷新已启动时丢弃迟到的单条账单，避免写脏 usOther 和新 DOM（B8-05）
+      if (!ok() || curPage !== "usage") return;
       usOther.set(p.id, x);
       const d = box.querySelector(`details[data-id="${CSS.escape(p.id)}"]`);
       if (!d) return;
@@ -288,7 +320,29 @@
       el.classList.toggle("hot", br.lvl === 2);
       if (d.open) fill(d);
     }));
+    if (!ok() || curPage !== "usage") return;
     if (!box.querySelector("details")) box.innerHTML = "";
+    // 刚打开用量页若缓存额度超过 15 秒未更新或已标旧，首屏画完后立刻在后台拉一次实时额度（每 60 秒最多自动触发一次）
+    if (!force && ok() && curPage === "usage" && cur && cur.login && !usAcctRefBusy) {
+      const lim = cur.limits;
+      const needsFresh = !lim || !lim.at || lim.stale || (Date.now() - lim.at >= 15000);
+      if (needsFresh && Date.now() - usAutoRefAt >= 60000) {
+        usAutoRefAt = Date.now();
+        refreshAcctCard(false).catch(() => { /* 自动后台刷新失败保留旧缓存 */ });
+      }
+    }
+  }
+  async function refreshAcctCard(manual = true) {
+    if (usAcctRefBusy) return;
+    usAcctRefBusy = true;
+    const btn = $("us-acct-ref");
+    if (btn) { btn.disabled = true; btn.textContent = t("刷新中…"); }
+    try { await loadAcctCard(true, !manual); }
+    finally {
+      usAcctRefBusy = false;
+      const curBtn = $("us-acct-ref");
+      if (curBtn && curBtn.isConnected) { curBtn.disabled = false; curBtn.textContent = t("刷新"); }
+    }
   }
   // 提醒设置（用量页按需挂载后绑定）
   (typeof onPageMount === "function" ? onPageMount : (_, fn) => fn())("usage", () => {
@@ -299,6 +353,6 @@
       localStorage.setItem("cc.qbWarn", JSON.stringify({ quota: q.checked }));
       qbPaint();
     });
-    $("us-acct-ref")?.addEventListener("click", () => loadAcctCard(true));
+    $("us-acct-ref")?.addEventListener("click", () => refreshAcctCard(true));
     paint();
   });

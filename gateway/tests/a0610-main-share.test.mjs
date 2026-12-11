@@ -8,26 +8,28 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const rd = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
 const MA = rd("android/java/ha/chi/mia/MainActivity.java");
+const SH = rd("android/java/ha/chi/mia/MainBridgeShareHelper.java");
+const NHB = rd("android/java/ha/chi/mia/NativeHostBridge.java");
 const body = (src, head) => { const i = src.indexOf(head); assert.ok(i >= 0, head); return src.slice(i, src.indexOf("\n    }\n", i)); };
 
-test("有文件时先弹过 guard 的确认框，点「收下」才拷；只有文字不问", () => {
-  const rs = body(MA, "private void receiveShare(Intent i)");
-  const ask = rs.indexOf("收下分享的文件？"), copy = rs.lastIndexOf("copyShares(uris, text)");
-  assert.ok(ask > 0 && copy > ask, "确认框要在拷贝之前");
-  assert.match(rs, /setPositiveButton\(Tr\.t\("收下"\), \(x, w\) -> copyShares\(uris, text\)\)/);
-  assert.match(rs, /guard\(d, android\.content\.DialogInterface\.BUTTON_POSITIVE\)/);
-  assert.match(rs, /if \(uris\.isEmpty\(\)\) \{[\s\S]*?copyShares\(uris, text\);\s*return;/);
-  assert.doesNotMatch(rs, /new Thread\(/, "拷贝不能在问之前就起线程");
+test("有文件时先弹过 guard 的确认框，点「收下」才上传；只有文字不问", () => {
+  const handle = body(MA, "private void handle(Intent i)");
+  assert.match(handle, /Intent\.ACTION_SEND\.equals\(a\)[\s\S]*?bridgeShare\.onNewIntent\(i\)/);
+  const rs = body(SH, "private void receiveShare(Intent i)");
+  const ask = rs.indexOf("收下分享的文件？"), accept = rs.lastIndexOf("acceptSharedUris(uris, text)");
+  assert.ok(ask > 0 && accept > ask, "确认框要在后台接收之前");
+  assert.match(rs, /setPositiveButton\(Tr\.t\("收下"\), \(x, w\) -> acceptSharedUris\(uris, text\)\)/);
+  assert.match(rs, /dialogGuard\.guard\(d, DialogInterface\.BUTTON_POSITIVE\)/);
+  assert.match(rs, /if \(uris\.isEmpty\(\)\) \{[\s\S]*?shareSink\.insertDraft\([\s\S]*?return;/);
+  assert.doesNotMatch(rs, /new Thread\(/, "接收分享问询前不能起线程");
 });
 
-test("拷成功才记清单；删只删清单里、uploads/ 下的普通文件；桥方法要口令", () => {
-  const cp = body(MA, "private void copyShares(");
-  assert.match(cp, /copyIn\(in, o, dir\);\s*n\+\+;\s*shareMade\(out\.getPath\(\)\);/);
-  const done = body(MA, "private void shareDone(String path, boolean drop)");
-  assert.ok(done.indexOf("made.remove(path)") < done.indexOf("f.delete()"), "不在清单里的不删");
-  assert.match(done, /getCanonicalPath\(\)\.equals\(f\.getParentFile\(\)\.getCanonicalPath\(\)\)/);
-  assert.match(done, /NOFOLLOW_LINKS/);
-  assert.match(MA, /public void shareDone\(String k, String path, boolean drop\) \{ if \(!Env\.bridgeOk\(k\)\) return;/);
+test("上传成功才附到输入栏；限制只收工作区/非私有目录且 MainActivity 零 Web 桥接残留", () => {
+  const up = body(SH, "private Thread uploadAndAttachShares(");
+  assert.match(up, /if \(res\.ok\(\) && res\.item\(\) != null\) \{[\s\S]*?uploaded\.add\(/);
+  assert.match(up, /if \(!uploaded\.isEmpty\(\)\) \{[\s\S]*?shareSink\.attachItems\(safeOwner, uploaded\);/);
+  assert.match(NHB, /checkNotOwnPrivateUri\(ctx, uri\)/);
+  assert.doesNotMatch(MA, /\bCCApp\b|addJavascriptInterface|writeGatewayCookie|showWeb\(/);
   assert.match(rd("gateway/web/theme.js"), /const KEYED = \[[^\]]*"shareDone"[^\]]*"inputFocus"[^\]]*\]/);
 });
 

@@ -1,0 +1,327 @@
+package ha.chi.mia.ui.shell;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Handler;
+import android.widget.Toast;
+
+import ha.chi.mia.NativeHostBridge;
+import ha.chi.mia.ui.composer.ComposerView;
+import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.net.NativeActionClient;
+import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.widgets.PermCardStateHelper;
+
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+
+/**
+ * 封装附件选择/拍照/截屏上传与聊天块交互动作（权限决议、步骤详情、子代理过程懒拉取），消息操作委托 NativeWorkspaceSessionOps。
+ */
+final class NativeWorkspaceActions {
+    static final int REQ_NATIVE_PICK = 21;
+    static final int REQ_NATIVE_CAM = 22;
+
+    private final Activity act;
+    private final Handler ui;
+    private final ExecutorService io;
+    private final NativeChatView chatView;
+    private final ComposerView composer;
+    private final NativeWorkspaceSessionOps sessionOps;
+
+    private File pendingCamFile;
+    private String pendingAttachOwner = "";
+    private long agentTicket;
+    private AlertDialog activeAgentDialog;
+    private boolean destroyed;
+
+    NativeWorkspaceActions(
+        Activity act,
+        Handler ui,
+        ExecutorService io,
+        NativeChatView chatView,
+        ComposerView composer,
+        Runnable onBookmarksMutated
+    ) {
+        this.act = act;
+        this.ui = ui;
+        this.io = io;
+        this.chatView = chatView;
+        this.composer = composer;
+        this.sessionOps = new NativeWorkspaceSessionOps(act, ui, io, chatView, composer, onBookmarksMutated);
+    }
+
+    void cancelPendingAgentDialog() {
+        agentTicket++;
+        AlertDialog dlg = activeAgentDialog;
+        activeAgentDialog = null;
+        if (dlg != null && dlg.isShowing()) {
+            try { dlg.dismiss(); } catch (RuntimeException ignored) { /* 窗口已关闭 */ }
+        }
+    }
+
+    void destroy() {
+        destroyed = true;
+        cancelPendingAgentDialog();
+    }
+
+    void pickFiles(String sessionId) {
+        pendingAttachOwner = composer.captureOwnerTokenFor(sessionId);
+        try {
+            act.startActivityForResult(NativeHostBridge.pickFilesIntent(true), REQ_NATIVE_PICK);
+        } catch (Exception e) {
+            toast("无法打开文件选择器：" + e.getMessage());
+        }
+    }
+
+    void takePhoto(String sessionId) {
+        pendingAttachOwner = composer.captureOwnerTokenFor(sessionId);
+        try {
+            File f = NativeHostBridge.newCameraFile(act);
+            pendingCamFile = f;
+            act.startActivityForResult(NativeHostBridge.cameraIntent(act, f), REQ_NATIVE_CAM);
+        } catch (Exception e) {
+            toast("无法启动相机：" + e.getMessage());
+        }
+    }
+
+    void takeScreenshot(String sessionId) {
+        takeScreenshot(sessionId, 0);
+    }
+
+    void takeScreenshot(String sessionId, int delaySec) {
+        final String ownerToken = composer.captureOwnerTokenFor(sessionId);
+        final int delay = Math.max(0, Math.min(30, delaySec));
+        String shotToken = NativeHostBridge.armPrivShot(delay);
+        if (shotToken != null && !shotToken.isEmpty()) {
+            if (delay > 0) toast(NativeTheme.f("延迟 {0} 秒", delay));
+            if (destroyed || io.isShutdown()) return;
+            bumpUpload(ownerToken, 1);
+            io.execute(() -> {
+                NativeActionClient.UploadResult r = NativeActionClient.requestPrivScreenshot(act, delay, shotToken);
+                ui.post(() -> {
+                    bumpUpload(ownerToken, -1);
+                    if (destroyed) return;
+                    if (r.ok() && r.item() != null) {
+                        composer.addAttachment(ownerToken, r.item());
+                        toast(NativeTheme.t("截屏已附加"));
+                    } else {
+                        captureWindowFallback(ownerToken);
+                    }
+                });
+            });
+            return;
+        }
+        if (delay > 0) {
+            toast(NativeTheme.f("延迟 {0} 秒", delay));
+            ui.postDelayed(() -> { if (!destroyed) captureWindowFallback(ownerToken); }, delay * 1000L);
+        } else {
+            captureWindowFallback(ownerToken);
+        }
+    }
+
+    private void captureWindowFallback(String ownerToken) {
+        if (destroyed || io.isShutdown()) return;
+        byte[] png = NativeHostBridge.captureWindowPngBytes(act);
+        if (png == null || png.length == 0) {
+            toast("截屏失败");
+            return;
+        }
+        String name = "screenshot-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".png";
+        bumpUpload(ownerToken, 1);
+        io.execute(() -> {
+            NativeActionClient.UploadResult r = NativeActionClient.uploadAttachment(act, name, png, "image/png");
+            ui.post(() -> {
+                bumpUpload(ownerToken, -1);
+                if (destroyed) return;
+                if (r.ok() && r.item() != null) {
+                    composer.addAttachment(ownerToken, r.item());
+                    toast("当前画面截屏已附加");
+                } else {
+                    toast("截屏上传失败：" + r.error());
+                }
+            });
+        });
+    }
+
+    boolean onActivityResult(int req, int res, Intent data) {
+        if (req == REQ_NATIVE_PICK) {
+            Uri[] uris = NativeHostBridge.extractPickedUris(act, res, data);
+            if (uris == null || uris.length == 0) return true;
+            uploadUris(pendingAttachOwner, Arrays.asList(uris));
+            return true;
+        }
+        if (req == REQ_NATIVE_CAM) {
+            File f = pendingCamFile;
+            pendingCamFile = null;
+            final String owner = pendingAttachOwner;
+            if (res != Activity.RESULT_OK || f == null || !f.exists()) {
+                if (f != null && !f.delete()) { /* 清理空临时拍照文件 */ }
+                return true;
+            }
+            if (destroyed || io.isShutdown()) {
+                if (!f.delete()) { /* 销毁期间释放拍照临时文件 */ }
+                return true;
+            }
+            bumpUpload(owner, 1);
+            io.execute(() -> {
+                boolean ok = NativeHostBridge.shrinkCameraFile(f);
+                NativeActionClient.UploadResult up = null;
+                if (ok) {
+                    try {
+                        byte[] bytes = java.nio.file.Files.readAllBytes(f.toPath());
+                        up = NativeActionClient.uploadAttachment(act, f.getName(), bytes, "image/jpeg");
+                    } catch (Exception e) {
+                        up = new NativeActionClient.UploadResult(false, null, e.getMessage());
+                    }
+                }
+                if (!f.delete()) { /* 释放临时拍照文件 */ }
+                final NativeActionClient.UploadResult finalUp = up;
+                ui.post(() -> {
+                    bumpUpload(owner, -1);
+                    if (destroyed) return;
+                    if (!ok) toast("没拿到有效照片");
+                    else if (finalUp != null && finalUp.ok() && finalUp.item() != null) {
+                        composer.addAttachment(owner, finalUp.item());
+                        toast("照片已附加");
+                    } else {
+                        toast("照片上传失败：" + (finalUp == null ? "" : finalUp.error()));
+                    }
+                });
+            });
+            return true;
+        }
+        return false;
+    }
+
+    void handleBlockAction(String action, String blockId, String payload, String curSessionId, String fallbackRunId) {
+        if ("perm_answer".equals(action)) {
+            handlePermAnswer(blockId, payload, fallbackRunId);
+        } else if ("agent_open".equals(action)) {
+            handleOpenAgent(curSessionId, payload);
+        } else if ("toggle_bookmark".equals(action)) {
+            sessionOps.handleToggleBookmark(curSessionId, blockId, payload, fallbackRunId);
+        } else if ("share_msg".equals(action)) {
+            sessionOps.handleShareMsg(payload);
+        } else if ("resend_msg".equals(action)) {
+            sessionOps.handleResendMsg(payload);
+        } else if ("delete_msg".equals(action)) {
+            sessionOps.handleDeleteMsg(curSessionId, blockId, payload);
+        }
+    }
+
+    private void handlePermAnswer(String blockId, String payload, String fallbackRunId) {
+        try {
+            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(payload));
+            String permId = MiniJson.str(m, "permId", "");
+            String rawRunId = MiniJson.str(m, "runId", "");
+            final String runId = rawRunId.isEmpty() ? (fallbackRunId == null ? "" : fallbackRunId) : rawRunId;
+            Map<String, Object> fields = MiniJson.asObj(m.get("fields"));
+            if (destroyed || io.isShutdown()) {
+                PermCardStateHelper.clearSubmitting(runId, permId);
+                return;
+            }
+            io.execute(() -> {
+                NativeActionClient.SimpleResult r = NativeActionClient.answerPerm(act, runId, permId, fields);
+                ui.post(() -> {
+                    PermCardStateHelper.clearSubmitting(runId, permId);
+                    if (destroyed) return;
+                    if (!r.ok() && r.statusCode() != 409) {
+                        toast("权限响应失败：" + r.message());
+                        chatView.refreshBlockById(blockId);
+                    }
+                });
+            });
+        } catch (Exception e) {
+            toast("权限参数解析失败：" + e.getMessage());
+        }
+    }
+
+    private void handleOpenAgent(String sessionId, String payload) {
+        if (destroyed || act.isFinishing() || act.isDestroyed() || io.isShutdown()) return;
+        if (sessionId == null || sessionId.isEmpty() || payload == null) return;
+        int sep = payload.indexOf('|');
+        String toolId = sep >= 0 ? payload.substring(0, sep) : payload;
+        String name = sep >= 0 && sep + 1 < payload.length() ? payload.substring(sep + 1) : "agent";
+        cancelPendingAgentDialog();
+        final long ticket = ++agentTicket;
+        final long openGen = chatView.controller().store().getState().viewGen();
+        AlertDialog loading = NativeDetailDialogs.showAgentLoadingDialog(act, chatView.currentTheme(), name);
+        activeAgentDialog = loading;
+        loading.setOnCancelListener(d -> {
+            if (ticket == agentTicket) agentTicket++;
+            if (activeAgentDialog == loading) activeAgentDialog = null;
+        });
+        loading.setOnDismissListener(d -> {
+            if (activeAgentDialog == loading) activeAgentDialog = null;
+        });
+        io.execute(() -> {
+            NativeActionClient.AgentStepsResult r = NativeActionClient.fetchAgentSteps(act, sessionId, toolId);
+            ui.post(() -> {
+                boolean stillValid = !destroyed && !act.isFinishing() && !act.isDestroyed()
+                    && ticket == agentTicket
+                    && loading.isShowing()
+                    && chatView.controller().store().getState().viewGen() == openGen;
+                if (loading.isShowing()) {
+                    try { loading.dismiss(); } catch (RuntimeException ignored) { /* 窗口已关闭 */ }
+                }
+                if (!stillValid) return;
+                AlertDialog detail = NativeDetailDialogs.showAgentStepsDialog(
+                    act, chatView.currentTheme(), name, r.steps(), r.more(),
+                    r.ok() ? "" : r.error(), chatView::onCopyText);
+                activeAgentDialog = detail;
+                detail.setOnDismissListener(d -> {
+                    if (activeAgentDialog == detail) activeAgentDialog = null;
+                });
+            });
+        });
+    }
+
+    void uploadUris(List<Uri> uris) {
+        uploadUris(composer.captureOwnerTokenFor(chatView.controller().store().getState().sessionId()), uris);
+    }
+
+    void uploadUris(String ownerToken, List<Uri> uris) {
+        if (uris == null || uris.isEmpty()) return;
+        String owner = ownerToken == null ? "" : ownerToken;
+        for (Uri u : uris) {
+            if (u != null) uploadUriAsync(owner, u);
+        }
+    }
+
+    private void uploadUriAsync(String ownerToken, Uri uri) {
+        if (destroyed || io.isShutdown()) return;
+        bumpUpload(ownerToken, 1);
+        io.execute(() -> {
+            String name = NativeHostBridge.readContentDisplayName(act, uri);
+            NativeActionClient.UploadResult up = NativeActionClient.uploadUriStream(act, uri, name);
+            final NativeActionClient.UploadResult res = up;
+            ui.post(() -> {
+                bumpUpload(ownerToken, -1);
+                if (destroyed) return;
+                if (res.ok() && res.item() != null) {
+                    composer.addAttachment(ownerToken, res.item());
+                    toast("已附加 " + res.item().name());
+                } else {
+                    toast("上传「" + name + "」失败：" + res.error());
+                }
+            });
+        });
+    }
+
+    private void bumpUpload(String ownerToken, int delta) {
+        composer.adjustUploadingCount(ownerToken, delta);
+    }
+
+    private void toast(String msg) {
+        Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();
+    }
+}

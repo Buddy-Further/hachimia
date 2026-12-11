@@ -73,6 +73,8 @@
   const row = (title, meta, acts = "") => `<div class="item"><div class="it-title wrap" title="${esc(title)}">${esc(title)}</div>${meta ? `<div class="it-meta">${meta}</div>` : ""}${acts ? `<div class="it-acts">${acts}</div>` : ""}</div>`;
   const btn = (act, label, extra = "", cls = "btn sm") => `<button class="${cls}" data-st="${act}" ${extra}>${esc(label)}</button>`;
 
+  const stSelectable = (s) => new Set(((s && s.tmp && s.tmp.top) || []).filter((u) => u && !u.inUse && !u.active).map((u) => u.rel));
+
   function stCards(s) {
     const out = [];
     // 1 缓存
@@ -80,7 +82,11 @@
     out.push(card(t("缓存"), esc(t("共 {size}，删了会自动重新下载或重建", { size: sz(s.cache.bytes) })) + (ci ? `<br>${ci}` : ""), "",
       btn("clean-cache", t("立即清理"), s.cache.bytes ? "" : "disabled")));
     // 2 临时文件
-    const tp = s.tmp, picks = ST.picks || new Set((tp.top || []).filter((u) => u.auto).map((u) => u.rel));
+    const tp = s.tmp;
+    const selectable = stSelectable(s);
+    const picks = ST.picks
+      ? new Set([...ST.picks].filter((rel) => selectable.has(rel)))
+      : new Set((tp.top || []).filter((u) => u.auto && selectable.has(u.rel)).map((u) => u.rel));
     ST.picks = picks;
     const list = ST.open ? `<div class="list compact">${(tp.top || []).map((u) => {
       const lock = u.inUse || u.active;
@@ -165,7 +171,9 @@
     if (act === "clean-tmp") return stClean("tmp", null, b);
     if (act === "tmp-list") { ST.open = !ST.open; return stPaint(); }
     if (act === "clean-picks") {
-      const picks = [...(ST.picks || [])];
+      const selectable = stSelectable(ST.r && ST.r.scan);
+      const picks = [...(ST.picks || [])].filter((rel) => selectable.has(rel));
+      ST.picks = new Set(picks);
       if (!picks.length) return stOut("err", t("没有勾选"));
       if (!confirm(t("删除勾选的 {n} 项临时文件？删了找不回来。", { n: picks.length }))) return;
       return stClean("tmp", picks, b);

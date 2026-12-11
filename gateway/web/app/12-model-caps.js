@@ -57,8 +57,12 @@
     loadCtxModel();                          // 上下文刻度跟着这个会话的模型
     provChanged();
   }
-  // 会话用的那家变了：顶栏的额度 / 余额跟着换
-  function provChanged() { if (QB.cur && QB.cur.id !== curProv()) qbLoad(false).catch(() => {}); }
+  // 会话用的那家变了：顶栏的额度 / 余额跟着换；A→B→A 切回原厂商时也作废 B 的在途拉取（B8-03）
+  function provChanged() {
+    const want = curProv();
+    if (QB.pendingId && QB.pendingId !== want) { QB.seq++; QB.pendingId = ""; }
+    if (QB.cur && QB.cur.id !== want) qbLoad(false).catch(() => {});
+  }
   // 新会话拿到会话号：暂存的选择就是它记下的（网关在 init 时已记上），不必再问一遍
   function adoptPendingModel() {
     if (!state.pendingModel) return;
@@ -87,10 +91,10 @@
   function paintModel(name) {
     state.chipModel = name;
     const eff = curEffort();
-    // 照设计稿拆成两片：型号（claude-opus-5-5 显示成 Opus 5.5）、思考强度；接口名不占底栏（在选择器里看），免得长名字撑多行
-    const pretty = prettyModel(name);
-    modelEl.innerHTML = `<span class="chip">${esc(pretty)}</span>${eff ? `<span class="chip">${esc(eff)}</span>` : ""}`;
-    modelEl.title = name;
+    // 走 OpenAI 兼容接口时标出前缀，防与官方订阅混淆
+    const pretty = prettyModel(name), oai = curProv() === "openai";
+    modelEl.innerHTML = `${oai ? `<span class="chip">OpenAI</span>` : ""}<span class="chip">${esc(pretty)}</span>${eff ? `<span class="chip">${esc(eff)}</span>` : ""}`;
+    modelEl.title = oai ? `OpenAI · ${name}` : name;
     // #model-chip 是 display:contents，本身没有盒子，title 落不到实际上屏的 chip 上
     modelEl.querySelectorAll(".chip").forEach((c) => { c.title = modelEl.title; });
     if (typeof qbPaint === "function" && typeof QB === "object" && QB.cur?.login && QB.cur.limits) qbPaint();
@@ -131,7 +135,7 @@
       p.style.maxHeight = Math.min(Math.round(w * 1.618), ar.top - 8 - 16) + "px";
     }
     // browse：模型清单正在看哪家（点上面的接口切换，只是看；点了模型才真换）
-    let info, browse = curProv(), ML = [], loadSeq = 0;
+    let info = null, browse = curProv(), loadedProv = "", ML = [], loadSeq = 0;
     const list = m.querySelector(".mp-list"), q = m.querySelector(".mp-q");
     async function load() {
       const want = browse, my = ++loadSeq;
@@ -149,6 +153,7 @@
         if (typeof QB === "object" && QB.cur && QB.cur.id !== curProv() && typeof qbLoad === "function") qbLoad(false).catch(() => {});
       }
       if (!browse) browse = r.provider;
+      loadedProv = browse;
       return true;
     }
     if (!(await load())) return;
@@ -222,6 +227,7 @@
       const b = e.target.closest("button[data-prov]");
       if (!b || b.dataset.prov === browse) return;
       browse = b.dataset.prov;
+      loadedProv = ""; info = null; ML = [];
       paintProv();
       list.innerHTML = `<div class="tiny">${t("读取中…")}</div>`;
       if (await load()) paintList();
@@ -234,6 +240,7 @@
       return { text: [md.name && md.name !== md.id ? md.name : "", md.configured ? t("接口设置里填的") : "", ctx].filter(Boolean).join(" · "), img: (md.input_modalities || []).includes("image") };
     };
     function paintList() {
+      if (!info || loadedProv !== browse) return;
       const kw = q.value.trim().toLowerCase();
       const all = ML.filter((md) => !kw || md.id.toLowerCase().includes(kw) || String(md.name || "").toLowerCase().includes(kw));
       let html = "";
@@ -251,7 +258,7 @@
     q.addEventListener("input", paintList);
     list.addEventListener("click", async (e) => {
       const b = e.target.closest(".mp-item");
-      if (!b) return;
+      if (!b || !info || loadedProv !== browse) return;
       const id = b.dataset.id, to = browse, switching = to !== curProv();
       // 会话聊到一半换家：之前的对话要整段交给新模型重读，先说清楚
       if (switching && view.sessionId && !confirm(switchWarn(to))) return;
@@ -364,9 +371,12 @@
         $("model-info").innerHTML =
                     t("没指定模型 → <b>由 Antigravity 自己决定</b>（官方账户当前默认 <code>{model}</code>）。", { model: esc(r.defaultModel || t("Antigravity 内置默认")) }) +
           t("<br>上面的清单就是账户里能用的全部型号，挑一个即锁定。");
-      } else if (r.provider === "openai" && !MODELS.length) $("model-info").textContent = t("OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。");
-      else if (!MODELS.length) $("model-info").innerHTML = t("该厂商由 Antigravity 自己决定模型，没有可切换的清单。要指定就改 <code>ccapp-providers.json</code> 的 <code>defaultModel</code>。");
-      else $("model-info").textContent = "";    // 上一家的能力说明别留着（审查 #52 D-03）
+      } else if (r.provider === "openai" && !MODELS.length) {
+        $("model-info").textContent = t("OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。");
+      } else if (!MODELS.length) {
+        $("model-info").innerHTML =
+                    t("该厂商由 Antigravity 自己决定模型，没有可切换的清单。要指定就改 <code>ccapp-providers.json</code> 的 <code>defaultModel</code>。");
+      } else $("model-info").textContent = "";    // 上一家的能力说明别留着（审查 #52 D-03）
       // 设置页是全局默认：只按全局型号的窗口画，不借顶栏当前会话的 state.ctxTotal（#76）
       acPaint(Number(r.contextWindow) || 0, r.autoCompactWindow, r.compactDefault, r.acpMode);
       return true;
@@ -486,14 +496,16 @@
   // settings 快照会把后一次保存的结果在 state.settings 和控件上盖回去。排队后按点击顺序发请求、
   // 回执按序到达，合并整份快照就不会倒退。失败照旧只回滚自己这次的 patch（revertSet）。
   let saveQ = Promise.resolve(), saveGen = 0, savePending = 0;   // 后两个给 loadSettings 判断快照是否过时
+  const keySaveGen = new Map();
   function saveSettings(patch) {
-    saveGen++; savePending++;
-    const run = () => saveSettingsNow(patch);
+    const myGen = ++saveGen; savePending++;
+    for (const k of Object.keys(patch || {})) keySaveGen.set(k, myGen);
+    const run = () => saveSettingsNow(patch, myGen);
     const p = saveQ.then(run, run);
     saveQ = p.catch(() => {}).finally(() => { savePending--; });
     return p;
   }
-  async function saveSettingsNow(patch) {
+  async function saveSettingsNow(patch, myGen) {
     try {
       const r = await api("/api/settings", {
         method: "POST", headers: { "content-type": "application/json" },
@@ -506,25 +518,26 @@
       renderDirs();
             toast(t("已保存"));
       return r;
-    } catch (e) { toast(e.message || t("保存失败"), true); revertSet(patch); }
+    } catch (e) { toast(e.message || t("保存失败"), true); revertSet(patch, myGen); }
   }
-  // 没存上：控件回到真正存着的值，别留着没保存的样子让人以为生效了（审查 D-05）
-  function revertSet(patch) {
+  // 没存上：控件回到真正存着的值，别留着没保存的样子让人以为生效了（审查 D-05 / B8-08：只回滚当前仍由这次保存持有的键）
+  function revertSet(patch, myGen) {
     const S = state.settings || {};
     const v = { model: ["set-model", S.model || ""], titleModel: ["set-titlemodel", S.titleModel || ""], effort: ["set-effort", S.effort || ""],
       maxParallel: ["set-parallel", S.maxParallel || 3] };
     const c = { idleCompaction: ["set-idlecompact", S.idleCompaction !== false], remoteNotices: ["upd-notices", S.remoteNotices !== false], ghProxy: ["upd-ghproxy", !!S.ghProxy] };
-    for (const k of Object.keys(patch || {})) {
+    const activeKeys = new Set(Object.keys(patch || {}).filter((k) => myGen == null || keySaveGen.get(k) === myGen));
+    for (const k of activeKeys) {
       if (v[k] && $(v[k][0])) $(v[k][0]).value = v[k][1];
       if (c[k] && $(c[k][0])) $(c[k][0]).checked = c[k][1];
     }
     // 压缩线两个入口（设置页输入框 / 窗口未知时的数字框）都回到真正存着的值，滑块跟着重画
-    if (patch && "autoCompactWindow" in patch) {
+    if (activeKeys.has("autoCompactWindow")) {
       const n = S.autoCompactWindow ? String(S.autoCompactWindow) : "";
       for (const id of ["set-autocompact", "ac-num"]) { const el = $(id); if (el) el.value = n; }
       acPaint(acWin, S.autoCompactWindow || 0, acDef, acAcp);
     }
-    if ("model" in patch || "effort" in patch) loadModels();
+    if (activeKeys.has("model") || activeKeys.has("effort")) loadModels();
   }
 
   $("set-provider").addEventListener("change", (e) => {
@@ -608,40 +621,23 @@
     // MIG-3：ACP 下没有“按 200k 算”的兜底——窗口未知且没设线时没有默认压缩线，别拿 Claude 口径误导。
     box.classList.remove("hidden");
     if (unknown) {
-      $("ac-range").parentNode.classList.add("hidden");
-      box.querySelector(".ac-scale").classList.add("hidden");
-      $("ac-manual").classList.remove("hidden");
-      const num = $("ac-num");
-      if (acForce || document.activeElement !== num) num.value = acSet ? String(acSet) : "";
+      $("ac-range").parentNode.classList.add("hidden"); box.querySelector(".ac-scale").classList.add("hidden"); $("ac-manual").classList.remove("hidden");
+      const num = $("ac-num"); if (acForce || document.activeElement !== num) num.value = acSet ? String(acSet) : "";
       acForce = false;
-      $("ac-val").textContent = acSet
-        ? t("已设 {line}（模型窗口未知，按你设的生效）", { line: fmtTok(acSet) })
-        : t("未填（ACP 下无默认压缩线）");
-      $("ac-auto").classList.toggle("hidden", !acSet);
-      return;
+      $("ac-val").textContent = acSet ? t("已设 {line}（模型窗口未知，按你设的生效）", { line: fmtTok(acSet) }) : t("未填（ACP 下无默认压缩线）");
+      $("ac-auto").classList.toggle("hidden", !acSet); return;
     }
-    $("ac-range").parentNode.classList.remove("hidden");
-    box.querySelector(".ac-scale").classList.remove("hidden");
-    $("ac-manual").classList.add("hidden");
-    const rg = $("ac-range");
-    if (acForce || document.activeElement !== rg) rg.value = acSet ? acPos(acSet) : acDef ? acPos(acDef) : 100;
-    acForce = false;
-    $("ac-min").textContent = fmtTok(AC_MIN); $("ac-max").textContent = fmtTok(acCap());
-    acShow(acSet);
+    $("ac-range").parentNode.classList.remove("hidden"); box.querySelector(".ac-scale").classList.remove("hidden"); $("ac-manual").classList.add("hidden");
+    const rg = $("ac-range"); if (acForce || document.activeElement !== rg) rg.value = acSet ? acPos(acSet) : acDef ? acPos(acDef) : 100;
+    acForce = false; $("ac-min").textContent = fmtTok(AC_MIN); $("ac-max").textContent = fmtTok(acCap()); acShow(acSet);
   }
   /** 滑块和两个数字框共用同一套保存规则：空 / 0 / 乱填 = 交给 Antigravity；Antigravity 只认 100k–1M */
   function acSaveFrom(el) {
     const raw = el.value.trim();
     let n = raw ? Math.round(Number(raw)) : null;
     if (n == null || !Number.isFinite(n) || n <= 0) n = null;   // 空 / 0 / 乱填 = 交给 Antigravity
-    else if (n < AC_MIN) {
-      // 更小的它按 100k 处理：界面别让人设成 20k，免得上下文条按 20k 显示满格（195-O.2）
-      n = AC_MIN;
-      toast(t("压缩线最小 100k，已按 100k 存"));
-    } else if (n > AC_MAX) {
-      n = AC_MAX;
-      toast(t("压缩线最大 1M，已按 1M 存"));
-    }
+    else if (n < AC_MIN) { n = AC_MIN; toast(t("压缩线最小 100k，已按 100k 存")); }   // 更小的按 100k 处理（195-O.2）
+    else if (n > AC_MAX) { n = AC_MAX; toast(t("压缩线最大 1M，已按 1M 存")); }
     el.value = n == null ? "" : String(n);
     saveSettings({ autoCompactWindow: n }).then(() => { acForce = true; return loadModels(); });
   }

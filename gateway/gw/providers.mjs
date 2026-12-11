@@ -10,7 +10,22 @@ import { NEXT, fetchText, readJsonObj, sendJson } from "./http.mjs";
 import { readSmallFile } from "./saferead.mjs";
 import { isObj, loadState, saveState, stateUnread, writeAtomic } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
-import { OPENAI_MODEL_RE, chatUrl, closeOpenAiIngress, modelsUrlOf, normalizeBase, redactKey } from "./openaicompat.mjs";
+import {
+  DEFAULT_OPENAI_MAX_CONCURRENCY,
+  MAX_OPENAI_MAX_CONCURRENCY,
+  MIN_OPENAI_MAX_CONCURRENCY,
+  OPENAI_MODEL_RE,
+  chatUrl,
+  closeOpenAiIngress,
+  modelsUrlOf,
+  normalizeBase,
+  normalizeMaxConcurrency,
+  parseMaxConcurrency,
+  providerAllowsWorkflow,
+  redactKey,
+  updateOpenAiAllowWorkflow,
+  updateOpenAiConcurrency,
+} from "./openaicompat.mjs";
 
 // ── 厂商配置（收敛至 Google Antigravity / Gemini）───────────────────────
 const PROVIDERS_FILE = path.join(CFG.home, "ccapp-providers.json");
@@ -116,6 +131,7 @@ const PRESETS = {
     baseUrl: "",
     modelsUrl: "",
     defaultModel: "",
+    maxConcurrency: DEFAULT_OPENAI_MAX_CONCURRENCY,
     hint: "通过网关内置的 Gemini→OpenAI 适配层，连接任意 OpenAI Chat Completions 兼容接口（含本机中转桥）。agy 只拿到本机一次性密钥，上游 Key 不出网关。",
     hintEn: "Connects any OpenAI Chat Completions endpoint (including a local relay bridge) through the gateway's built-in Gemini adapter. agy only receives a one-time loopback key; the upstream key never leaves the gateway.",
     fallbackModels: [],
@@ -188,6 +204,11 @@ function composeProvider(id, raw) {
     if (Array.isArray(raw.extraModels)) {
       const cleanExtra = extraModelsOf(raw);
       if (cleanExtra.length) v.extraModels = cleanExtra;
+    }
+    if (pre.protocol === "openai") {
+      const mc = parseMaxConcurrency(raw.maxConcurrency);
+      if (mc != null) v.maxConcurrency = mc;
+      if (raw.allowWorkflow === true) v.allowWorkflow = true;
     }
   }
   if (raw && Array.isArray(raw.fallbackModels) && raw.fallbackModels.length) v.fallbackModels = cleanModels(raw.fallbackModels);
@@ -334,6 +355,7 @@ function providerView(id, v) {
     baseUrl: v.baseUrl || "", modelsUrl: v.modelsUrl || "", authStyle: v.authStyle || "gemini-api-key",
     protocol: v.protocol === "gemini" || v.protocol === "openai" ? v.protocol : "",
     defaultModel: v.defaultModel || null, fastModel: v.fastModel || null, inlineImages: !!v.inlineImages, contextWindow: Number(v.contextWindow) || 0,
+    ...(v.protocol === "openai" ? { maxConcurrency: normalizeMaxConcurrency(v.maxConcurrency), ...(v.allowWorkflow === true ? { allowWorkflow: true } : {}) } : {}),
     extraModels: v.custom ? extraModelsOf(v) : [],
     keyUrl: v.keyUrl || null, hint: v.hint || "", hintEn: v.hintEn || "",
     hasKey: !v.login && !!key, keyTail: !v.login && key ? key.slice(-4) : "",
@@ -353,7 +375,8 @@ export function upsertProvider(id, b) {
   const customEditable = pre.custom && (
     ("baseUrl" in b && str(b.baseUrl) !== str(prevRaw.baseUrl || pre.baseUrl)) ||
     ("modelsUrl" in b && str(b.modelsUrl) !== str(prevRaw.modelsUrl || "")) ||
-    "contextWindow" in b || "extraModels" in b
+    "contextWindow" in b || "extraModels" in b ||
+    (pre.protocol === "openai" && ("maxConcurrency" in b || "allowWorkflow" in b))
   );
   if (!pre.login && "apiKey" in b && !str(b.apiKey) && !cur.apiKey && !b.clearKey && !customEditable
     && !["defaultModel", "fastModel"].some((k) => k in b && str(b[k]) && str(b[k]) !== str(cur[k]))) {
@@ -399,6 +422,25 @@ export function upsertProvider(id, b) {
       const clean = extraModelsOf({ extraModels: list });
       if (clean.length) cur.extraModels = clean; else delete cur.extraModels;
     }
+    if (pre.protocol === "openai" && "maxConcurrency" in b) {
+      if (b.maxConcurrency === null || (typeof b.maxConcurrency === "string" && b.maxConcurrency.trim() === "")) {
+        delete cur.maxConcurrency;
+      } else {
+        const mc = parseMaxConcurrency(b.maxConcurrency);
+        if (mc != null) {
+          cur.maxConcurrency = mc;
+        } else {
+          return {
+            error: "bad_max_concurrency",
+            message: tz("并发上限需为 {min} 到 {max} 之间的整数", { min: MIN_OPENAI_MAX_CONCURRENCY, max: MAX_OPENAI_MAX_CONCURRENCY }),
+          };
+        }
+      }
+    }
+    if (pre.protocol === "openai" && "allowWorkflow" in b) {
+      if (b.allowWorkflow === true) cur.allowWorkflow = true;
+      else delete cur.allowWorkflow;
+    }
     // OpenAI 兼容接口三项缺一不可：地址、模型名、Key（清 Key 时不拦）
     if (pre.protocol === "openai" && !b.clearKey) {
       const eff = composeProvider(id, cur);
@@ -438,7 +480,16 @@ export function upsertProvider(id, b) {
     if (previous === undefined) delete PROVIDERS_RAW.providers[id]; else PROVIDERS_RAW.providers[id] = previous;
     throw error;
   }
-  if (pre.protocol === "openai" && (b.clearKey || keyCleared || connChanged)) closeOpenAiIngress();
+  if (pre.protocol === "openai") {
+    if (b.clearKey || keyCleared || connChanged) {
+      closeOpenAiIngress();
+    } else {
+      // maxConcurrency / allowWorkflow 不进入连接指纹：原地热更新运行中调度器，零 409、零重建桥、零冷重启 ACP_POOL。
+      const effNext = composeProvider(id, cur);
+      updateOpenAiConcurrency(effNext.maxConcurrency, effNext);
+      updateOpenAiAllowWorkflow(providerAllowsWorkflow(effNext), effNext);
+    }
+  }
   if (id === PROVIDER.id) applyProvider();
   dropModelCache();
   if (b.clearKey || keyCleared) {
@@ -634,8 +685,14 @@ export async function testProvider(id) {
 const BILL_FILE = path.join(CFG.home, "ccapp-billing.json");
 // 账本缺字段时 noteTokens 会抛异常，而 server.mjs 不接 uncaughtException（整条 result 会带崩网关）。
 // 读进来先补成完整形状；整体不是对象就按空账本处理。
-function billShape(j) {
+function billShape(j, metaOut = null) {
   if (!j || typeof j !== "object" || Array.isArray(j)) return {};
+  if (j.__meta && typeof j.__meta === "object" && !Array.isArray(j.__meta)) {
+    if (metaOut && typeof j.__meta.lastBrainBatchId === "string" && j.__meta.lastBrainBatchId) {
+      metaOut.lastBrainBatchId = j.__meta.lastBrainBatchId;
+    }
+    delete j.__meta;
+  }
   for (const [id, b] of Object.entries(j)) {
     if (!b || typeof b !== "object" || Array.isArray(b)) { delete j[id]; continue; }
     // 数组元素也要校验：noteTokens/noteBalance 直接按下标读，null/字符串会抛 TypeError 带崩网关
@@ -652,16 +709,32 @@ function billShape(j) {
 }
 // 账本用无原型对象：provider id 为 __proto__ 时不能把 since/spends/tok 写到 Object.prototype
 // 语法坏了 / 太大：原文件留底成 .bad-*，不再当空账本、500ms 后整份写回把消费历史清零（0.6.9 审计 195-Z.5）
-export const BILL = (() => { const out = Object.create(null); Object.assign(out, loadState(BILL_FILE, { shape: (j) => (isObj(j) ? billShape(j) : undefined) }).data); return out; })();
+let billLastBrainBatchId = "";
+export const BILL = (() => {
+  const out = Object.create(null);
+  const meta = { lastBrainBatchId: "" };
+  Object.assign(out, loadState(BILL_FILE, { shape: (j) => (isObj(j) ? billShape(j, meta) : undefined) }).data);
+  if (meta.lastBrainBatchId) billLastBrainBatchId = meta.lastBrainBatchId;
+  return out;
+})();
 let billSaveT = null;
 let billDirty = false;
+export function getBillLastBrainBatchId() { return billLastBrainBatchId; }
+export function setBillLastBrainBatchId(id) {
+  const next = typeof id === "string" ? id : "";
+  if (billLastBrainBatchId !== next) {
+    billLastBrainBatchId = next;
+    billDirty = true;
+  }
+}
 // 直接写目标文件会先截断：写一半被杀/满盘就把整个账本毁了，下次启动只能当空账本。临时文件 + fsync + 换名
 export function flushBill(force = false) {
   if (!force && !billSaveT && !billDirty) return true;
   clearTimeout(billSaveT);
   billSaveT = null;
   if (!force && !billDirty) return true;
-  const ok = saveState(BILL_FILE, BILL, { pretty: false });
+  const payload = billLastBrainBatchId ? { ...BILL, __meta: { lastBrainBatchId: billLastBrainBatchId } } : BILL;
+  const ok = saveState(BILL_FILE, payload, { pretty: false });
   if (ok) billDirty = false;
   return ok;
 }

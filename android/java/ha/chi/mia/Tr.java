@@ -1,6 +1,7 @@
 package ha.chi.mia;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -24,24 +25,75 @@ final class Tr {
         {"zh", "zh"}, {"en", "en"}, {"fr", "fr"}, {"es", "es"}, {"ru", "ru"}, {"ar", "ar"}, {"ja", "ja"}, {"ko", "ko"}, {"id", "id", "in"},
     };
     private static Context ctx;
+    private static SharedPreferences uiPrefs;
+    private static String pref;
+    private static String lastLocaleTag;
     private static String lang;
     private static Map<String, String> dict, en;
 
     static synchronized void init(Context c) {
-        if (ctx == null) ctx = c.getApplicationContext();
+        if (ctx == null && c != null) {
+            Context app = c.getApplicationContext();
+            ctx = app != null ? app : c;
+            uiPrefs = null;
+            pref = null;
+            lang = null;
+            dict = null;
+            lastLocaleTag = null;
+        }
     }
 
-    /** 界面报来的语言；变了就换词典 */
+    static synchronized void initUiPrefsForTest(SharedPreferences prefs) {
+        uiPrefs = prefs;
+        pref = null;
+        lang = null;
+        dict = null;
+        lastLocaleTag = null;
+    }
+
+    static String normalizeStoredPref(String code) {
+        if (code == null) return "";
+        if ("auto".equals(code)) return "auto";
+        return known(code) ? code : "";
+    }
+
+    static String resolveEffectiveLanguage(String prefCode, Locale locale) {
+        if (prefCode != null && known(prefCode)) return prefCode;
+        return systemFor(locale == null ? Locale.getDefault() : locale);
+    }
+
+    /** 界面报来的语言；支持 "auto"（跟随系统）与具体语言码 */
     static synchronized void set(String code) {
-        if (ctx == null || code == null || !known(code)) return;
-        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("lang", code).apply();
-        if (!code.equals(lang)) { lang = null; dict = null; }
+        String norm = normalizeStoredPref(code);
+        SharedPreferences sp = uiPrefs != null ? uiPrefs
+            : (ctx == null ? null : ctx.getSharedPreferences("ui", Context.MODE_PRIVATE));
+        if (sp == null || norm.isEmpty()) return;
+        sp.edit().putString("lang", norm).apply();
+        pref = norm;
+        lastLocaleTag = null;
+        if ("auto".equals(norm) || !norm.equals(lang)) { lang = null; dict = null; }
     }
 
     static synchronized String lang() {
-        if (lang != null) return lang;
-        String s = ctx == null ? null : ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("lang", null);
-        lang = s != null && known(s) ? s : system();
+        String curPref = pref;
+        if (curPref == null) {
+            SharedPreferences sp = uiPrefs != null ? uiPrefs
+                : (ctx == null ? null : ctx.getSharedPreferences("ui", Context.MODE_PRIVATE));
+            String raw = sp == null ? null : sp.getString("lang", null);
+            curPref = normalizeStoredPref(raw);
+            if (sp != null) pref = curPref;
+        }
+        if (known(curPref)) {
+            if (!curPref.equals(lang)) { lang = curPref; dict = null; }
+            return lang;
+        }
+        Locale def = Locale.getDefault();
+        String tag = def.toLanguageTag();
+        if (lang == null || !tag.equals(lastLocaleTag)) {
+            lastLocaleTag = tag;
+            String next = systemFor(def);
+            if (!next.equals(lang)) { lang = next; dict = null; }
+        }
         return lang;
     }
 
@@ -51,7 +103,10 @@ final class Tr {
     }
 
     private static String system() {
-        Locale l = Locale.getDefault();
+        return systemFor(Locale.getDefault());
+    }
+
+    private static String systemFor(Locale l) {
         String tag = l.toLanguageTag().toLowerCase(Locale.ROOT);
         // zh-Hant-TW 这种带文字的写法，以及只给了地区（zh-TW）的，都要配到繁体
         if (tag.startsWith("zh") && ("hant".equalsIgnoreCase(l.getScript()) || tag.matches("zh-(tw|hk|mo)(-.*)?"))) return "zh-Hant";

@@ -1,0 +1,221 @@
+package ha.chi.mia.ui.web;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.ThemeIcons;
+import ha.chi.mia.ui.theme.ThemeTokens;
+
+import java.util.function.Consumer;
+
+/** 原生浏览器面板地址栏与空态视图装配及主题着色（供 BrowserToolPanel 复用）。 */
+final class BrowserPaneChrome {
+    final LinearLayout barWrap;
+    final EditText address;
+    final LinearLayout emptyState;
+
+    private final LinearLayout addressBox;
+    private final ImageView urlIcon, clearBtn, emptyIcon;
+    private final TextView goBtn, emptyTitle, emptyDesc, emptyHint;
+    private final View barDivider;
+    private NativeTheme theme;
+
+    BrowserPaneChrome(Context ctx, NativeTheme initTheme, Runnable onSubmit, Consumer<Boolean> onHasTextChanged) {
+        this.theme = initTheme;
+
+        barWrap = new LinearLayout(ctx);
+        barWrap.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout bar = new LinearLayout(ctx);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+
+        addressBox = new LinearLayout(ctx);
+        addressBox.setOrientation(LinearLayout.HORIZONTAL);
+        addressBox.setGravity(Gravity.CENTER_VERTICAL);
+        addressBox.setPadding(theme.dp(10), 0, theme.dp(6), 0);
+
+        urlIcon = new ImageView(ctx);
+        urlIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(theme.dp(15), theme.dp(15));
+        ulp.setMarginEnd(theme.dp(7));
+        addressBox.addView(urlIcon, ulp);
+
+        address = new EditText(ctx);
+        address.setSingleLine(true);
+        address.setBackground(null);
+        address.setIncludeFontPadding(false);
+        address.setPadding(0, 0, 0, 0);
+        address.setSelectAllOnFocus(true);
+        address.setHint(NativeTheme.t("网址，或 127.0.0.1:端口"));
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        address.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8192)});
+        address.setOnEditorActionListener((v, id, event) -> { onSubmit.run(); return true; });
+        address.setOnFocusChangeListener((v, hasFocus) -> styleAddressBox(hasFocus));
+        addressBox.addView(address, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        clearBtn = new ImageView(ctx);
+        clearBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        clearBtn.setPadding(theme.dp(4), theme.dp(4), theme.dp(4), theme.dp(4));
+        clearBtn.setContentDescription(NativeTheme.t("清空"));
+        clearBtn.setVisibility(View.GONE);
+        clearBtn.setOnClickListener(v -> { address.setText(""); focusAddress(); });
+        addressBox.addView(clearBtn, new LinearLayout.LayoutParams(theme.dp(24), theme.dp(24)));
+
+        address.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                clearBtn.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+                onHasTextChanged.accept(s != null && !s.toString().trim().isEmpty());
+            }
+        });
+        bar.addView(addressBox, new LinearLayout.LayoutParams(0, theme.dp(36), 1f));
+
+        goBtn = makeText(ctx, NativeTheme.t("打开"));
+        goBtn.setGravity(Gravity.CENTER);
+        goBtn.setSingleLine(true);
+        goBtn.setMinWidth(theme.dp(54));
+        goBtn.setPadding(theme.dp(12), 0, theme.dp(12), 0);
+        goBtn.setFocusable(true);
+        goBtn.setOnClickListener(v -> onSubmit.run());
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(36));
+        glp.setMarginStart(theme.dp(8));
+        bar.addView(goBtn, glp);
+
+        barWrap.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        barDivider = new View(ctx);
+        barWrap.addView(barDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.borderPx(1)));
+
+        emptyState = new LinearLayout(ctx);
+        emptyState.setOrientation(LinearLayout.VERTICAL);
+        emptyState.setGravity(Gravity.CENTER);
+        emptyState.setPadding(theme.dp(24), theme.dp(24), theme.dp(24), theme.dp(36));
+
+        emptyIcon = new ImageView(ctx);
+        emptyIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        emptyIcon.setAlpha(0.45f);
+        LinearLayout.LayoutParams eilp = new LinearLayout.LayoutParams(theme.dp(34), theme.dp(34));
+        eilp.bottomMargin = theme.dp(12);
+        emptyState.addView(emptyIcon, eilp);
+
+        emptyTitle = makeText(ctx, NativeTheme.t("浏览器"));
+        LinearLayout.LayoutParams etlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        etlp.bottomMargin = theme.dp(6);
+        emptyState.addView(emptyTitle, etlp);
+
+        emptyDesc = makeText(ctx, NativeTheme.t("网页以只读方式打开，不运行站点脚本。"));
+        LinearLayout.LayoutParams edlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        edlp.bottomMargin = theme.dp(12);
+        emptyState.addView(emptyDesc, edlp);
+
+        emptyHint = makeText(ctx, NativeTheme.t("网址，或 127.0.0.1:端口"));
+        emptyHint.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
+        emptyHint.setOnClickListener(v -> focusAddress());
+        emptyState.addView(emptyHint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    void attachEmptyTo(FrameLayout body) {
+        body.addView(emptyState, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    void setEmptyVisible(boolean visible) {
+        emptyState.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
+    String trimmedAddress() {
+        CharSequence cs = address.getText();
+        return cs == null ? "" : cs.toString().trim();
+    }
+
+    void focusAddress() {
+        address.requestFocus();
+        InputMethodManager imm = address.getContext().getSystemService(InputMethodManager.class);
+        if (imm != null) imm.showSoftInput(address, InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    void hideKeyboard() {
+        InputMethodManager imm = address.getContext().getSystemService(InputMethodManager.class);
+        if (imm != null) imm.hideSoftInputFromWindow(address.getWindowToken(), 0);
+        address.clearFocus();
+    }
+
+    void applyTheme(NativeTheme next) {
+        this.theme = next;
+        styleAddressBox(address.hasFocus());
+        ThemeIcons.applyTo(urlIcon, "ic_tool_web", theme.fgMuted);
+        ThemeIcons.applyTo(clearBtn, "ic_close", theme.fgMuted);
+        address.setTextColor(theme.fg);
+        address.setHintTextColor(theme.fgMuted);
+        address.setTypeface(theme.uiTypeface);
+        address.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13.5f));
+
+        float r10 = theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f));
+        GradientDrawable goFill = new GradientDrawable();
+        goFill.setColor(theme.tokens.accentBtn);
+        goFill.setCornerRadius(r10);
+        GradientDrawable goMask = new GradientDrawable();
+        goMask.setColor(0xFFFFFFFF);
+        goMask.setCornerRadius(r10);
+        goBtn.setBackground(new RippleDrawable(
+            ColorStateList.valueOf(ThemeTokens.withAlpha(theme.tokens.onAccent, 42)), goFill, goMask));
+        goBtn.setTextColor(theme.tokens.onAccent);
+        goBtn.setTypeface(theme.uiBoldTypeface);
+        goBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13f));
+        barDivider.setBackgroundColor(theme.divider);
+
+        ThemeIcons.applyTo(emptyIcon, "ic_tool_web", theme.fgMuted);
+        emptyTitle.setTextColor(theme.fgSub);
+        emptyTitle.setTypeface(theme.uiBoldTypeface);
+        emptyTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(14.5f));
+        emptyDesc.setTextColor(theme.fgMuted);
+        emptyDesc.setTypeface(theme.uiTypeface);
+        emptyDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
+        emptyHint.setTextColor(theme.fgMuted);
+        emptyHint.setTypeface(theme.monoTypeface);
+        emptyHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
+        GradientDrawable chip = new GradientDrawable();
+        chip.setColor(theme.tokens.bg2);
+        chip.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f)));
+        chip.setStroke(theme.borderPx(1f), theme.tokens.border);
+        emptyHint.setBackground(chip);
+    }
+
+    private void styleAddressBox(boolean focused) {
+        if (theme == null) return;
+        GradientDrawable box = new GradientDrawable();
+        box.setColor(theme.tokens.bg2);
+        box.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f)));
+        box.setStroke(theme.borderPx(1f), focused ? theme.accent : theme.tokens.border);
+        addressBox.setBackground(box);
+    }
+
+    private static TextView makeText(Context ctx, String text) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setGravity(Gravity.CENTER);
+        tv.setIncludeFontPadding(false);
+        return tv;
+    }
+}

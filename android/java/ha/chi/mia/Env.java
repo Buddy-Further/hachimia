@@ -6,7 +6,6 @@ import java.util.Map;
 
 /** 目录布局与子进程环境。前缀固定为 /data/data/ha.chi.mia/files/usr —— devkit 按它等长改写过。 */
 final class Env {
-    static final int PORT = 9793;
     /** 界面和 App 访问网关用的地址。不用 127.0.0.1：Cookie 不按端口隔离，种在 127.0.0.1 上会被同机别的应用
      *  在任意端口收走（GHSA-hwmm 第 1 项）。网关两个地址都听，终端里的工具照旧走 127.0.0.1 + 令牌头。见 gateway/gw/access.mjs 的 UI_HOST。
      *  个别设备上 127.0.0.2 根本连不通（11-14 一加 PGP110 / Android 17：发往它的 SYN 被静默丢掉，只剩 127.0.0.1 能通）：
@@ -59,8 +58,25 @@ final class Env {
      *  证明身份、静态资源签名、Cookie 用「令牌 + 它」派生的钥匙：令牌同 uid 读得到，另起的冒牌网关有令牌也算不出这个（反破甲 11-03，
      *  见 gateway/gw/access.mjs 的 SPAWN） */
     static volatile String spawnKey = "";
+
+    static int port() { return AppConfig.PORT; }
+
+    static String host() { return HOST; }
+
+    static String spawnKey() { return spawnKey; }
+
+    static String bridgeWorkspaceDir() { return ""; }
+
+    static void applyBridge(String host, int port, String token, String sk, String workspaceDir) {
+        // P4 单包生产构建不再接受外部桥接覆盖；保留无操作兼容桩供 P0BridgeEnvTest 验证
+    }
+
+    static void clearBridge() {
+        // P4 单包生产构建保留无操作兼容桩
+    }
+
     static String key() {
-        String t = token(), k = spawnKey;
+        String t = token(), k = spawnKey();
         // 手里没有随机数（应用进程重来过）就谁也不认：退回令牌的话，能对上的只可能是拿到令牌的冒牌货（DeepSeek 复核必修 1）。
         // 真网关这时证明不了自己，GatewayService 的 squatted() 把它杀掉、带新随机数重起
         if (t.isEmpty() || k.isEmpty()) return "";
@@ -84,20 +100,35 @@ final class Env {
 
     /** 同上，指定方法；body 是之后要写出去的请求体（没有给 null），签名里带它的 sha256，调用方照旧自己 setDoOutput 再写 */
     static java.net.HttpURLConnection gateway(String method, String path, byte[] body) throws java.io.IOException {
+        try {
+            String bh = hex(java.security.MessageDigest.getInstance("SHA-256").digest(body == null ? new byte[0] : body));
+            return gatewayWithBodySha(method, path, bh);
+        } catch (java.io.IOException ioe) {
+            throw ioe;
+        } catch (Exception e) {
+            throw new java.io.IOException(e);
+        }
+    }
+
+    /** 同上，但由调用方预先算好请求体的 SHA-256（64 位小写十六进制），用于大文件两遍流式上传（避免整包读入 byte[]）。 */
+    static java.net.HttpURLConnection gatewayWithBodySha(String method, String path, String bodySha256Hex) throws java.io.IOException {
         String b = proveBoot(false);
-        if (b == null || b.isEmpty()) throw new java.io.IOException(HOST + ":" + PORT + " 上不是 hachimia 的网关（还没起来，或被别的应用占了）");
-        java.net.HttpURLConnection c = openLoopback("http://" + HOST + ":" + PORT + path);
+        String h = host();
+        int p = port();
+        if (b == null || b.isEmpty()) throw new java.io.IOException(h + ":" + p + " 上不是 hachimia 的网关（还没起来，或被别的应用占了）");
+        String bh = (bodySha256Hex == null || bodySha256Hex.isEmpty())
+            ? "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            : bodySha256Hex.toLowerCase(java.util.Locale.ROOT);
+        if (!bh.matches("[0-9a-f]{64}")) throw new java.io.IOException("invalid body sha256");
+        java.net.HttpURLConnection c = openLoopback("http://" + h + ":" + p + path);
         c.setInstanceFollowRedirects(false);     // 自定义头会跟着重定向转发出去（审查 10-29 第六份 低5）
         c.setRequestMethod(method);
-        // 不发令牌原文，按次签名（GHSA-hwmm 附录 B）：核身份到真正发请求之间网关要是换了人，对方拿到的签名只对这一个请求有效、只能用一次。
-        // 签进去的还有核到的启动号、监听地址、方法、请求体哈希：截走的签名到了重启后的网关不认，转发时改方法改体也不认（协议见 gateway/gw/access.mjs 的 sigOk）
         try {
             byte[] nb = new byte[16];
             new java.security.SecureRandom().nextBytes(nb);
             String ts = String.valueOf(System.currentTimeMillis()), n = hex(nb);
-            String bh = hex(java.security.MessageDigest.getInstance("SHA-256").digest(body == null ? new byte[0] : body));
             c.setRequestProperty("X-CC-Body", bh);
-            c.setRequestProperty("X-CC-Sig", ts + "." + n + "." + hmac(token(), "sig2:" + b + ":" + HOST + ":" + method + ":" + ts + ":" + n + ":" + bh + ":" + path));
+            c.setRequestProperty("X-CC-Sig", ts + "." + n + "." + hmac(token(), "sig2:" + b + ":" + h + ":" + method + ":" + ts + ":" + n + ":" + bh + ":" + path));
         } catch (Exception e) { throw new java.io.IOException(e); }
         return c;
     }
@@ -123,10 +154,11 @@ final class Env {
     /** 当前已核身份网关对应的 Cookie 值（未核过时为空串） */
     static String currentCookie() { return bootCookie; }
 
-    /** 忘掉上次核到的启动号：下一次核身份一定回调 onBoot（界面刚接上 onBoot 时用，不然后台服务先核过了，Cookie 就种不上） */
+    /** 忘掉上次核到的启动号：下一次核身份一定回调 onBoot，同时使已核验的宿主凭据失效 */
     static void resetBoot() {
         synchronized (BOOT_LOCK) { boot = ""; bootCookie = ""; provedAt = 0; bootEpoch++; }
         synchronized (PROOF_FLIGHT_LOCK) { proofFlight = null; }
+        NativeHostBridge.invalidateGatewayProof();
     }
 
     /** 网关作证应答的签名（gateway/gw/access.mjs witnessMac）：按启动随机数派生的钥匙、核到的启动号、监听地址 */
@@ -135,7 +167,7 @@ final class Env {
         synchronized (BOOT_LOCK) { b = boot; }
         if (k.isEmpty() || b.isEmpty() || mac == null) return false;
         try {
-            String want = hmac(k, "witness:" + n + ":" + b + ":" + HOST + ":" + anc + ":" + top + ":" + tok);
+            String want = hmac(k, "witness:" + n + ":" + b + ":" + host() + ":" + anc + ":" + top + ":" + tok);
             return java.security.MessageDigest.isEqual(want.getBytes(), mac.getBytes());
         } catch (Exception e) { return false; }
     }
@@ -210,7 +242,9 @@ final class Env {
             byte[] nb = new byte[16];
             new java.security.SecureRandom().nextBytes(nb);
             String n = hex(nb);
-            java.net.HttpURLConnection c = openLoopback("http://" + HOST + ":" + PORT + "/__proof?n=" + n);
+            String h = host();
+            int port = port();
+            java.net.HttpURLConnection c = openLoopback("http://" + h + ":" + port + "/__proof?n=" + n);
             // 读超时放宽到 3500ms：并发下载/解包组件时安卓闪存瞬时 IO 抖动可超 1.5s，避免界面误吃 502
             c.setConnectTimeout(1000); c.setReadTimeout(3500); c.setInstanceFollowRedirects(false); c.setUseCaches(false);
             try {
@@ -222,7 +256,7 @@ final class Env {
                 }
                 String[] p = new String(buf, 0, len, java.nio.charset.StandardCharsets.UTF_8).trim().split(" ");
                 if (p.length != 2 || !p[0].matches("[0-9a-f]{32}")) return null;
-                String want = hmac(t, "proof:" + n + ":" + p[0] + ":" + HOST);   // 绑监听地址：冒牌的转发到 127.0.0.1 上的真网关，算出来的对不上
+                String want = hmac(t, "proof:" + n + ":" + p[0] + ":" + h);   // 绑监听地址：冒牌的转发到 127.0.0.1 上的真网关，算出来的对不上
                 if (!java.security.MessageDigest.isEqual(want.getBytes(), p[1].getBytes())) return null;
                 String cookieVal = null;
                 synchronized (BOOT_LOCK) {
@@ -262,7 +296,8 @@ final class Env {
             byte[] nb = new byte[16];
             new java.security.SecureRandom().nextBytes(nb);
             String n = hex(nb);
-            java.net.HttpURLConnection c = openLoopback("http://" + HOST + ":" + PORT + pq);
+            String host = host();
+            java.net.HttpURLConnection c = openLoopback("http://" + host + ":" + port() + pq);
             c.setConnectTimeout(1000); c.setReadTimeout(5000); c.setInstanceFollowRedirects(false); c.setUseCaches(false);
             c.setRequestProperty("X-CC-Nonce", n);
             c.setRequestProperty("Accept-Encoding", "identity");
@@ -285,7 +320,7 @@ final class Env {
                 }
                 byte[] body = bo.toByteArray();
                 String got = c.getHeaderField("X-CC-Mac");
-                String want = hmac(t, "static:" + n + ":" + HOST + ":" + pq + ":" + hex(java.security.MessageDigest.getInstance("SHA-256").digest(body)));
+                String want = hmac(t, "static:" + n + ":" + host + ":" + pq + ":" + hex(java.security.MessageDigest.getInstance("SHA-256").digest(body)));
                 if (got == null || !java.security.MessageDigest.isEqual(want.getBytes(), got.getBytes())) {
                     android.util.Log.e("hachimia", "界面资源 " + pq.replaceAll("[?#].*", "") + " 不是本应用网关给的（没有或对不上 X-CC-Mac），不交给界面");
                     return null;
@@ -313,12 +348,12 @@ final class Env {
      *  只探 HOST 就漏掉 127.0.0.1 被别的应用占住的情况：supervise 当成「没被占」，反复拉起网关、网关反复退出
      *  （0.6.10 审计 199-1-03）。 */
     static boolean portBusy() {
-        return listening(HOST) || listening("127.0.0.1");
+        return listening(host()) || listening("127.0.0.1");
     }
 
     private static boolean listening(String host) {
         try (java.net.Socket s = new java.net.Socket(java.net.Proxy.NO_PROXY)) {
-            s.connect(new java.net.InetSocketAddress(host, PORT), 500);
+            s.connect(new java.net.InetSocketAddress(host, port()), 500);
             return true;
         } catch (java.io.IOException e) { return false; }
     }
@@ -352,7 +387,7 @@ final class Env {
     /** WebView 首次加载的地址：#k= 把原生桥口令交给界面。放在 # 后面：只留在 WebView 里，不进请求行，
      *  端口被别人抢占时发过去的请求里也没有它（11-03 审查 M-3）。Cookie 由 MainActivity 在核过身份后直接种（onBoot），地址里不再带令牌 */
     static String uiUrl() {
-        return "http://" + HOST + ":" + PORT + "/#k=" + BRIDGE_KEY;
+        return "http://" + host() + ":" + port() + "/#k=" + BRIDGE_KEY;
     }
 
     final File files, usr, home, app, log;
@@ -477,6 +512,7 @@ final class Env {
         e.remove("LD_LIBRARY_PATH");
         e.remove("LD_PRELOAD");
         e.remove("CCAPP_TEST");
+        e.remove("CCAPP_WITH_DEV_BRIDGE");
         e.put("PREFIX", usr.getPath());
         e.put("HOME", home.getPath());
         e.put("TMPDIR", new File(usr, "tmp").getPath());
@@ -496,7 +532,7 @@ final class Env {
         e.put("CCAPP_WORKSPACE", workspace().getPath());
         File sh = shared();
         if (sh != null) e.put("CCAPP_SHARED", sh.getPath());
-        e.put("CCAPP_PORT", String.valueOf(PORT));
+        e.put("CCAPP_PORT", String.valueOf(port()));
         e.put("CCAPP_TOKEN_FILE", new File(home, ".gateway-token").getPath());
         e.put("CCAPP_SHELL", bin("bash").getPath());
         e.put("CCAPP_LOADER", new File(usr, "glibc/lib/ld-linux-aarch64.so.1").getPath());
@@ -550,6 +586,13 @@ final class Env {
         e.put("TERMUX_APP__DATA_DIR", files.getParent());
         e.put("TERMUX_APP__LEGACY_DATA_DIR", "/data/data/" + pkg);
         e.put("TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE", "force");
+        // termux-exec 的 linker 模式会先读 ANDROID__BUILD_VERSION_SDK，未设置时才回退调 __system_property_get；
+        // 但 android-tools（adb / fastboot）主程序自身导出了弱符号 __system_property_get（空内存 map 假实现）
+        // 并遮蔽 libc.so，导致回退拿到 -1、system_linker_exec_enabled 退化为 0，在 targetSdk 36 W^X 下
+        // adb fork-server 裸调 execve 报 Permission denied。显式传入本机 SDK 版本即可绕开符号遮蔽。
+        if (android.os.Build.VERSION.SDK_INT > 0) {
+            e.put("ANDROID__BUILD_VERSION_SDK", String.valueOf(android.os.Build.VERSION.SDK_INT));
+        }
         e.put("CCAPP_LOADER_BIN", new File(files, "loader-bin").getPath());
         e.put("NODE_OPTIONS", "--require=" + new File(app, "lib/execpath.cjs").getPath());
     }

@@ -55,11 +55,12 @@ export const RUN_LANE = new Map();       // runId → 车道（跟在它后面�
 //   "s:<会话号>"  发给已有会话的
 //   "n:<runId>"   新会话还没拿到会话号：以第一条消息的 runId 为名，后面跟着发的（follow）都进这条车道
 function laneOf(item) {
+  if (item.sessionId) return "s:" + item.sessionId;
   if (item.follow && RUN_LANE.get(item.follow)) return RUN_LANE.get(item.follow);
   // 跟着的那条自己还在排队、没起跑（RUN_LANE 里还没有它）：沿用它的车道，不然另开一条、变成两个会话（审查 #50 S2-03）
   const q = item.follow && QUEUE.find((x) => x.id === item.follow);
   if (q) return laneOfItem(q);
-  return item.sessionId ? "s:" + item.sessionId : "n:" + (item.follow || item.id);
+  return "n:" + (item.follow || item.id);
 }
 export const laneOfItem = (q) => q.lane || (q.lane = laneOf(q));
 const sidOfLane = (lane) => lane.startsWith("s:") ? lane.slice(2) : (RUN_SESSIONS.get(lane.slice(2)) || null);
@@ -67,12 +68,12 @@ const sidOfLane = (lane) => lane.startsWith("s:") ? lane.slice(2) : (RUN_SESSION
  *  跟的那条被撤销、从没启动时 RUN_SESSIONS 里没有它，但车道 n:<首条 runId> 还记着首条跑出来的会话，别因此另起一个会话） */
 export const sidForItem = (item) => item.sessionId || (item.follow && RUN_SESSIONS.get(item.follow)) || sidOfLane(laneOfItem(item)) || null;
 /** 这条车道上正在跑的那一轮（没有就 null）。新会话 init 之后会话号和车道名对得上 */
-function laneRun(lane) {
-  const sid = sidOfLane(lane);
+function laneRun(lane, sidHint = null) {
+  const sid = sidHint || sidOfLane(lane);
   for (const r of RUNS.values()) if (r.lane === lane || (sid && r.sessionId === sid)) return r;
   return null;
 }
-const sameLane = (q, run) => { const l = laneOfItem(q), sid = sidOfLane(l); return l === run.lane || (!!sid && sid === run.sessionId); };
+const sameLane = (q, run) => { const l = laneOfItem(q), sid = sidForItem(q); return l === run.lane || (!!sid && sid === run.sessionId); };
 let RUN_N = 0;
 const newRunId = () => `r${BOOT}${(++RUN_N).toString(36)}`;
 
@@ -105,7 +106,7 @@ export function permView(p) {
 }
 
 const runInfo = (r) => r && {
-  id: r.id, cid: r.cid, text: r.text.slice(0, 2000), sessionId: r.sessionId, cwd: r.cwd || "", follow: r.follow, startedAt: r.startedAt,
+  id: r.id, cid: r.cid, text: typeof r.text === "string" ? r.text.slice(0, 2000) : "", sessionId: r.sessionId, cwd: r.cwd || "", follow: r.follow, startedAt: r.startedAt,
   perms: r.perms ? [...r.perms.values()].map(permView) : [],
   // sealed：答完了、后台任务还在，但 stdin 已关——插话、停单个任务都送不进去，只能等它结束或整个停掉
   idle: !!r.idle, sealed: !!r.idle && !r.inputOpen && !r.ended, bg: r.bgTasks || 0, bgList: r.bgList || [], auto: r.auto || null, permMode: r.permMode || null,
@@ -140,6 +141,7 @@ export function setPermMode(mode, { persist = true } = {}) {
   // 同步更新 ACP 常驻池的 permMode（含 idleBurst 降权与 skip-perms 回收，P0-01）
   setAcpPoolPermMode(eff);
   publish({ type: "perm_mode", mode: eff });
+  publishState();
   return { mode: eff, saved };
 }
 // 恢复失败得让用户看见（FIND-041）：以前只写进 gateway.log，界面上既没有中断卡、也没有任何提示。
@@ -164,6 +166,7 @@ export function snapshot() {
       ...(q.sched ? { sched: true } : {}), ...(q.held && q.storageHold ? { storageHold: true } : {}) })),
     provider: PROVIDER.id,
     model: SETTINGS.model || PROVIDER.defaultModel || null,
+    permMode: safeModePerm(SETTINGS.permissionMode),
     lastSessionId: LAST_SESSION ? LAST_SESSION.id : null,
     interrupted: INTERRUPTED,
     recoverWarns: RECOVER_WARNS,
@@ -225,7 +228,7 @@ function writeRunMark(interrupted) {
       // text 以前截 4000 字、别的都不存：没建会话的「重发」长消息后半截悄悄没了，项目 / 模型 / 权限也回落全局（195-AA.5）。
       // 现在存到 64K（更长的标 textCut，界面要说），连同发送参数 req、定时任务身份 sched（AA.3）
       ...(interrupted ? { interrupted } : {}), ...(recoveryHandoffs.length ? { schedHandoffs: recoveryHandoffs } : {}),
-      runs: live.map((r) => ({ id: r.id, sessionId: r.sessionId, ...(r.cwd ? { cwd: r.cwd } : {}), text: r.text.slice(0, TEXT_KEEP), ...(r.text.length > TEXT_KEEP ? { textCut: true } : {}),
+      runs: live.map((r) => ({ id: r.id, sessionId: r.sessionId, ...(r.cwd ? { cwd: r.cwd } : {}), text: typeof r.text === "string" ? r.text.slice(0, TEXT_KEEP) : "", ...(typeof r.text === "string" && r.text.length > TEXT_KEEP ? { textCut: true } : {}),
         startedAt: r.startedAt, ...(r.req && Object.keys(r.req).length ? { req: r.req } : {}), ...(r.sched ? { sched: r.sched } : {}),
         // 有副作用、还没等到结果的工具（FIND-039/049）：恢复后由「继续」卡提示，界面才知道哪些操作不能当没发生
         ...(r.sideTools?.size ? { sideTools: [...r.sideTools.values()].slice(-20) } : {}),
@@ -463,17 +466,24 @@ function rebuildLogIndexes(run) {
 function trimRunLogIfNeeded(run) {
   if ((run.logBytes || 0) <= RUN_LOG_MAX_BYTES) return;
   const target = (RUN_LOG_MAX_BYTES * 3) >> 2;
-  // 保留开头的 run_start / init，裁剪最早的中间流式日志，避免超长工具流把内存撑爆（P1-11）
-  let keepHead = 0;
-  while (keepHead < run.log.length && (run.log[keepHead]?.type === "run_start" || run.log[keepHead]?.type === "init")) keepHead++;
-  let drop = 0;
+  // 保留所有 run_start / init 以及最后一条事件（phase("boot") 等常插在 run_start 与 init 之间，不能只在下标 0 扫连续前缀），
+  // 从最早的非固定中间流式事件起裁剪，避免超长工具流把内存撑爆（P1-11 + Lean Queue-CE4）
   let bytes = run.logBytes || 0;
-  while (keepHead + drop < run.log.length - 1 && bytes > target) {
-    bytes -= approxBytes(run.log[keepHead + drop]);
-    drop++;
+  const kept = [];
+  let dropped = 0;
+  const lastIdx = run.log.length - 1;
+  for (let i = 0; i < run.log.length; i++) {
+    const e = run.log[i];
+    const pinned = i === lastIdx || e?.type === "run_start" || e?.type === "init";
+    if (!pinned && bytes > target) {
+      bytes -= approxBytes(e);
+      dropped++;
+    } else {
+      kept.push(e);
+    }
   }
-  if (drop > 0) {
-    run.log.splice(keepHead, drop);
+  if (dropped > 0) {
+    run.log = kept;
     rebuildLogIndexes(run);
   }
 }
@@ -714,7 +724,7 @@ function idleFire(sid) {
   if (!x || SETTINGS.idleCompaction === false || !P.nativeModels) return;
   const why = (() => {
     if (laneRun("s:" + sid) || hasAcpIdleBurst(sid)) return "正在跑";
-    if (QUEUE.some((q) => sidOfLane(laneOfItem(q)) === sid)) return "有排队的消息";
+    if (QUEUE.some((q) => sidForItem(q) === sid)) return "有排队的消息";
     try { if (fs.statSync(findSessionFile(sid).file).size !== x.size) return "会话有新内容"; } catch { return "会话文件不见了"; }
     return null;
   })();
@@ -731,9 +741,8 @@ export function runnableQueueCount() {
   let count = 0;
   for (const q of QUEUE) {
     if (q.held || checkStartable(q, false) !== "ok") continue;
-    const lane = laneOfItem(q), key = sidOfLane(lane) || lane;
-    const burstSid = sidForItem(q) || sidOfLane(lane);
-    if (seen.has(key) || laneRun(lane) || (burstSid && hasAcpIdleBurst(burstSid))) { seen.add(key); continue; }
+    const lane = laneOfItem(q), qsid = sidForItem(q), key = qsid || lane;
+    if (seen.has(key) || laneRun(lane, qsid) || (qsid && hasAcpIdleBurst(qsid))) { seen.add(key); continue; }
     seen.add(key);
     count++;
   }
@@ -749,12 +758,10 @@ export function pump() {
     const st = checkStartable(q, true);
     if (st === "drop") { QUEUE.splice(i, 1); publishState(); continue; }
     if (st === "hold") { publishState(); i++; continue; }
-    const lane = laneOfItem(q), key = sidOfLane(lane) || lane;
-    const burstSid = sidForItem(q) || sidOfLane(lane);
-    if (blocked.has(key) || laneRun(lane) || (burstSid && hasAcpIdleBurst(burstSid))) { blocked.add(key); i++; continue; }
+    const lane = laneOfItem(q), qsid = sidForItem(q), key = qsid || lane;
+    if (blocked.has(key) || laneRun(lane, qsid) || (qsid && hasAcpIdleBurst(qsid))) { blocked.add(key); i++; continue; }
     // 会话文件已经不在了（别的途径删的）：同启动恢复那道检查，不拿它去 --resume（195-W.1）。
     // 这次运行里起过的会话不算：claude 写记录文件比 init 晚，刚开的会话接着排的消息不能当成删了
-    const qsid = sidForItem(q);
     if (qsid) {
       const at = sessionPresence(qsid);
       if (at === "missing" && !SESSIONS.has(qsid)) {
@@ -839,7 +846,7 @@ export function enqueue(body, commitHandoff) {
   // 插话（"inject"，旧前端叫 "interrupt"）：不打断。消息直接写进正在跑的 claude 的 stdin，
   // claude 会在当前这一步（比如一次工具调用）结束后把它并进对话，同一轮里接着干 —— 和终端里边干边打字一样。
   // 塞不进去（这一轮已在收尾、或者不是同一个会话）就排到队首，这一轮一结束马上发。
-  const busyRun = laneRun(laneOfItem(item));
+  const busyRun = laneRun(laneOfItem(item), sidForItem(item));
   // 定时任务不走这条：塞进别人的轮次，它自己的工具限制、无人值守、时长上限都没了，结束时也认不出是它（审查 B05）。排队等那一轮结束
   // 自动复用空闲进程前还要核对执行配置：面板里刚换了接口/模型/思考强度，消息就不能再悄悄交给旧进程（#120-2）
   if (busyRun && busyRun.idle && !item.sched && sameExec(busyRun, item) && tryInject(busyRun, item)) { item.injected = true; publishState(); return item; }
@@ -863,12 +870,16 @@ function tryInject(run, item) {
   // 定时任务 / 无人值守的条目只能自己单跑一轮：塞进别人的轮次，它的工具限制、预算、时长上限、收尾钩子全不生效（审查 B05；
   // ⚡ 插队走 promote 也到这里，以前只在 enqueue 拦了，0.6.9 审计 199-7-02）
   if (item.sched || item.unattended) return false;
+  // 定时任务 / 无人值守 / 自动轮次绝不收用户的任何插话（普通消息与斜杠命令都拦）：
+  // 花费会记到任务头上、超预算还会把任务打断、受限工具策略也会误伤用户消息（复核 v067b-6 + Lean Queue-CE2）
+  if (run.sched || run.unattended || run.auto) return false;
   // 斜杠命令：这一轮答完、只剩后台任务在跑时直接送进 claude（stdin 上照样认 /compact /context 这类，11-05 实测：
   // 就地压缩、后台任务不受影响）。还在生成时照旧排队等这一轮结束；网关自己处理的（/model 等）得自己单跑一轮
   const msg = item.message.trim();
-  // 定时任务 / 无人值守的那一轮不收用户的命令：花费会记到任务头上、超预算还会把任务打断（复核 v067b-6）
-  if (msg.startsWith("/") && (!run.idle || LOCAL_CMD_RE.test(msg) || run.sched || run.unattended || run.auto)) return false;
-  const same = item.sessionId ? item.sessionId === run.sessionId : (!!item.follow && (item.follow === run.id || laneOfItem(item) === run.lane));
+  if (msg.startsWith("/") && (!run.idle || LOCAL_CMD_RE.test(msg))) return false;
+  const same = item.sessionId
+    ? item.sessionId === run.sessionId
+    : (!!item.follow && (item.follow === run.id || laneOfItem(item) === run.lane)) || (!!item.follow && !!run.sessionId && sidForItem(item) === run.sessionId);
   if (!same) return false;
   return run.inject(item);
 }
@@ -890,7 +901,18 @@ function sameExec(run, item) {
 const IDEM_TTL = 10 * 60 * 1000;
 const IDEM_MAX = 200;
 export const IDEM = new Map();      // 键 → { at, hash, res }（导出给测试看）
-const idemHash = (m) => crypto.createHash("sha256").update(String(m)).digest("hex").slice(0, 32);
+const idemHash = (b) => {
+  const payload = typeof b === "string"
+    ? b
+    : JSON.stringify([
+        String(b.message ?? ""),
+        b.sessionId ? String(b.sessionId) : "",
+        b.follow ? String(b.follow) : "",
+        b.projectId ? String(b.projectId) : "",
+        b.mode ? String(b.mode) : "",
+      ]);
+  return crypto.createHash("sha256").update(payload).digest("hex").slice(0, 32);
+};
 const idemKey = (v) => (typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v) ? v : null);
 function idemPrune() {
   const now = Date.now();
@@ -905,13 +927,13 @@ export async function routeQueue(req, res, u, p) {
     if (!b) return;
     if (!String(b.message || "").trim()) return sendJson(res, 400, { error: "empty message" });
     // 幂等放在最前：第一次已经受理过了就直接回原来那条，别让「期间改了接口 / 队列满了 / Provider 没了」把重发拦成另一个错误
-    const message = String(b.message), idem = idemKey(b.idem);
+    const idem = idemKey(b.idem), reqHash = idem ? idemHash(b) : "";
     if (idem) {
       idemPrune();
       const prev = IDEM.get(idem);
       if (prev) {
-        // 同一把键换了正文：客户端把键用串了。回 409，别把新消息悄悄吞掉
-        if (prev.hash !== idemHash(message)) return sendJson(res, 409, { error: "idem_conflict", message: tz("发送状态冲突，请重发。") });
+        // 同一把键换了正文或目标会话/项目/模式：客户端把键用串了。回 409，别把新消息悄悄吞掉（Lean Queue-CE7a）
+        if (prev.hash !== reqHash) return sendJson(res, 409, { error: "idem_conflict", message: tz("发送状态冲突，请重发。") });
         return sendJson(res, 200, { ...prev.res, duplicate: true });
       }
     }
@@ -934,7 +956,7 @@ export async function routeQueue(req, res, u, p) {
     for (const k of ["sessionId", "follow"]) if (b[k] != null && b[k] !== "" && !SID_OK.test(String(b[k]))) return sendJson(res, 400, { error: "bad " + k });
     const item = enqueue({ ...b, internal: false, auto: undefined });   // auto（空闲压缩轮）也只许网关自己设（审查 10-30 第九份 后端低8）
     const out = { ok: true, id: item.id, injected: !!item.injected, started: RUNS.has(item.id) };
-    if (idem) { idemPrune(); IDEM.set(idem, { at: Date.now(), hash: idemHash(message), res: out }); }
+    if (idem) { IDEM.set(idem, { at: Date.now(), hash: reqHash, res: out }); idemPrune(); }
     return sendJson(res, 200, out);
   }
   if (req.method === "POST" && p === "/api/interrupted/dismiss") {
@@ -969,7 +991,7 @@ export async function routeQueue(req, res, u, p) {
       it.held = false;                      // 挂起的消息靠这个放行
       const storageHold = it.storageHold;
       delete it.storageHold;
-      const lr = laneRun(laneOfItem(it));
+      const lr = laneRun(laneOfItem(it), sidForItem(it));
       // 读错后让 pump 先核对存储，不能绕过检查直接插话；执行配置变了也仍走排队。
       if (!(lr && !storageHold && sameExec(lr, it) && tryInject(lr, it))) {
         QUEUE.unshift(it);

@@ -32,8 +32,8 @@ import org.json.JSONObject;
 final class Notify {
     static final String TAG = "hachimia";
     static final String CH_DONE = "done", CH_ASK = "ask";
-    static final String ACTION_DENY = "ha.chi.mia.PERM_DENY";
-    static final String ACTION_OPEN = "ha.chi.mia.OPEN_SESSION";
+    static final String ACTION_DENY = AppConfig.APP_PKG + ".PERM_DENY";
+    static final String ACTION_OPEN = AppConfig.APP_PKG + ".OPEN_SESSION";
     private static final int ID_DONE = 50;           // 完成通知只留最新一条
     private static final String TAG_ASK = "ask";
     private static final String TAG_DONE = "done";     // 确认通知按 tag + 请求号区分

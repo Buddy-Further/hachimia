@@ -423,10 +423,27 @@ export async function routeDevside(req, res, u, p) {
   // 更新（APK / 工具包 / Antigravity CLI）与 Shizuku 一键安装激活：都在应用进程里做，这里只转话
   if (p.startsWith("/api/app/")) {
     const op = p.slice(9);
-    const OPS = ["upd_status", "upd_check", "upd_apply", "upd_set", "upd_verify", "upd_repair", "share_logs", "factory_reset", "share_file", "apk_install", "shz_install", "shz_activate", "shz_pair", "shz_autostart", "shz_repair", "open_app_settings", "freeze_ack", "notify_status", "notify_set", "notify_settings", "dev_status", "dev_set", "a11y_settings"];
-    if (!OPS.includes(op)) return sendJson(res, 404, { ok: false, message: tz("未知操作") });
+    const APP_GET_OPS = new Set(["upd_status", "notify_status", "dev_status"]);
+    const APP_POST_OPS = new Set([
+      "upd_check", "upd_apply", "upd_set", "upd_verify", "upd_repair",
+      "share_logs", "factory_reset", "share_file", "apk_install",
+      "shz_install", "shz_activate", "shz_pair", "shz_autostart", "shz_repair",
+      "open_app_settings", "freeze_ack", "notify_set", "notify_settings",
+      "dev_set", "a11y_settings",
+    ]);
+    const isGetOp = APP_GET_OPS.has(op);
+    const isPostOp = APP_POST_OPS.has(op);
+    if (!isGetOp && !isPostOp) return sendJson(res, 404, { ok: false, message: tz("未知操作") });
+    if (isGetOp && req.method !== "GET") {
+      res.setHeader("allow", "GET");
+      return sendJson(res, 405, { ok: false, error: "method" });
+    }
+    if (isPostOp && req.method !== "POST") {
+      res.setHeader("allow", "POST");
+      return sendJson(res, 405, { ok: false, error: "method" });
+    }
     let raw = {};
-    if (req.method === "POST") {
+    if (isPostOp) {
       raw = await readJsonObj(req, res);
       if (!raw) return;
     }

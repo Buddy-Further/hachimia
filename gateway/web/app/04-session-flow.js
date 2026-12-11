@@ -221,6 +221,7 @@
     if (view.sessionId || !keepPendingModel) state.pendingModel = null;
     refreshSessModel();                      // 模型标签换成这个会话自己的（打开、启动、重连都经过这里）
     view.gen++;
+    if (typeof histReqSeq === "number") histReqSeq++;
     WROTE.clear();                           // 写过的文件只认本会话的
     // 已答完的确认卡随旧视图一起放掉：只有还在文档里的卡才拿来挡重放，留着只会越攒越多（#95 01-007）；没答的留着，那一轮可能还在等
     for (const [id, it] of PERMS) if (it.done) PERMS.delete(id);
@@ -384,18 +385,20 @@
     }
   }
 
+  let histReqSeq = 0;
+
   async function loadNewer() {
     const id = view.sessionId, after = view.next;
     if (!id || view.loading || after == null) return;
     view.loading = true;
-    const gen = view.gen;
+    const gen = view.gen, reqTok = ++histReqSeq;
     const q = new URLSearchParams({ limit: "60", after: String(after) });
     const ex = windowExclude();
     if (ex) q.set("exclude", String(ex));
     let r;
     try { r = await api(`/api/session/${encodeURIComponent(id)}?${q}`); }
-    catch (e) { if (gen === view.gen) { view.loading = false; toast(t("读取历史失败：{msg}", { msg: e.message }), true); } return; }
-    if (gen !== view.gen) return;
+    catch (e) { if (gen === view.gen && reqTok === histReqSeq && view.sessionId === id) { view.loading = false; toast(t("读取历史失败：{msg}", { msg: e.message }), true); } return; }
+    if (gen !== view.gen || reqTok !== histReqSeq || view.sessionId !== id) return;
     view.loading = false;
     const page = renderItems(r.items || [], { hasAgents: !!r.hasAgents });
     page.dataset.from = after; page.dataset.to = r.next;
@@ -410,7 +413,7 @@
     if (!id || view.loading) return;
     if (!initial && !view.cursor) return;
     view.loading = true;
-    const gen = view.gen;
+    const gen = view.gen, reqTok = ++histReqSeq;
     olderEl.textContent = t("加载中…");
     const q = new URLSearchParams({ limit: initial ? "40" : "60" });
     const anchor = initial ? view.anchor : "", resume = initial ? view.resume : null, before = view.cursor;
@@ -434,7 +437,7 @@
     try {
       r = await api(`/api/session/${encodeURIComponent(id)}?${q}`);
     } catch (e) {
-      if (gen !== view.gen) return;
+      if (gen !== view.gen || reqTok !== histReqSeq || view.sessionId !== id) return;
       view.loading = false;
       olderEl.textContent = t("加载更早的消息");
       // 只有「会话在、那个位置没了」才退回最新；会话本身不在了走下面
@@ -466,7 +469,7 @@
       else toast(t("读取历史失败：{msg}", { msg: e.message }), true);
       return;
     }
-    if (gen !== view.gen) return;
+    if (gen !== view.gen || reqTok !== histReqSeq || view.sessionId !== id) return;
     view.loading = false;
     if (initial) { view.histOk = true; view.pendNav = null; }
     view.cursor = r.cursor;
@@ -510,9 +513,10 @@
   }
   // 落在书签 / 锚点：先往上补一页（上面要有东西可看），再落到目标位置
   async function landOnAnchor(page, gen, aObj) {
+    const sid0 = view.sessionId;
     stick = false;
     if (view.cursor) await loadOlder(false);
-    if (gen !== view.gen) return;
+    if (gen !== view.gen || view.sessionId !== sid0) return;
     if (aObj) landOnMark(page, aObj);
     else chatEl.scrollTop = 0;
     progTop = chatEl.scrollTop;
@@ -782,11 +786,25 @@
       // 任何一帧送到都说明这条流还在往前走：在途探针作废（typeof：界面测试会单独切这一段跑，没有下面的探活变量）
       const probeVars = typeof busPinging === "number";
       if (probeVars) busPinging = 0;
-      if (m.lastEventId) lastEventId = m.lastEventId;
-      let ev; try { ev = JSON.parse(m.data); } catch { return; }
+      let ev;
+      try { ev = JSON.parse(m.data); } catch (e) { console.error(e); return; }
       if (ev && ev.type === "hello" && probeVars) busCid = typeof ev.cid === "string" ? ev.cid : "";
-      if (ev && ev.type === "pong") return;
-      try { onBus(ev); } catch (e) { console.error(e); }
+      if (ev && ev.type === "pong") {
+        if (m.lastEventId && es === cur && !cur.dead) lastEventId = m.lastEventId;
+        return;
+      }
+      try {
+        onBus(ev);
+      } catch (e) {
+        console.error(e);
+        // 消费抛错绝不推进游标，清游标触发一次完整重连对账，防止静默跳过半应用帧（7A-06）
+        if (es === cur && !cur.dead) {
+          lastEventId = "";
+          handleBusDrop(cur, "err");
+        }
+        return;
+      }
+      if (m.lastEventId && es === cur && !cur.dead) lastEventId = m.lastEventId;
     };
     es.onopen = () => {
       if (es !== cur || cur.dead) return;
@@ -1030,6 +1048,8 @@
     if (!newSid) return;
     const oldSid = view.sessionId || "";
     view.sessionId = newSid;
+    if (typeof histReqSeq === "number") histReqSeq++;
+    view.loading = false;
     view.cursor = 0; view.next = null; view.title = ""; view.pendNav = null;
     // 旧会话的「加载更早」和任务清单不跟过来：游标已归零，点了会去新会话里翻；任务条由新会话的 tasks 事件重新填
     if (typeof olderEl !== "undefined") olderEl.classList.add("hidden");
@@ -1213,12 +1233,15 @@
         refreshPlanActs();
         return;
       case "perm_request": {
+        if (typeof stateRev === "number") stateRev++;
         const rv = runViews.get(ev.runId);
         // 收尾后的空壳（有 rv 但没有 av）不收新卡（FIND-042）；当前活跃轮次尚未建 rv 时照收（兜底挂到 liveEl）
         if (rv ? rv.av : ((srv.run && srv.run.id === ev.runId) || belongs(ev))) onPermRequest(ev);
         return;
       }
-      case "perm_resolved": return permDone(ev.id, ev.behavior, ev);
+      case "perm_resolved":
+        if (typeof stateRev === "number") stateRev++;
+        return permDone(ev.id, ev.behavior, ev);
     }
     // 后台任务/子代理跨轮次或空闲期状态（stop_task / 空闲对账 / 跨轮 sub_done）不强依赖活跃 av，经 belongs 归属核验后直达卡片
     if (ev.type === "ag" || ev.type === "sub_text" || ev.type === "sub_progress" || ev.type === "sub_done") {
@@ -1290,10 +1313,17 @@
     const bootRestart = helloCount > 1 && !!ev.boot && !!view.gwBoot && ev.boot !== view.gwBoot;
     if (ev.boot) view.gwBoot = ev.boot;
     if (ev.uiTag && uiTag != null && ev.uiTag !== uiTag) {
-      // 新界面已经部署了：生成在网关里不受影响，放心刷新
-      setStatus(t("界面已更新，正在刷新…"), "warn");
-      location.reload();
-      return;
+      if (typeof isProjectInstrDirty === "function" && isProjectInstrDirty()) {
+        // 项目指令编辑未保存时延后刷新（B8-02）
+        pendingUiReload = true;
+        uiTag = ev.uiTag;
+        if (typeof toast === "function") toast(t("界面已更新，保存或离开项目指令后将自动刷新"));
+      } else {
+        // 新界面已经部署了：生成在网关里不受影响，放心刷新
+        setStatus(t("界面已更新，正在刷新…"), "warn");
+        location.reload();
+        return;
+      }
     }
     if (ev.uiTag) uiTag = ev.uiTag;
     // 断线续传且有积压事件待补发：进入无遮罩静默批处理，避免几十条已完成工具卡逐条弹动效 / 匀速吐字，到尾帧 sync 统一落位
@@ -1406,6 +1436,12 @@
     const removedRuns = new Set();
     for (const m of drop) {
       if (m.dataset.run) removedRuns.add(m.dataset.run);
+      if (typeof PERMS !== "undefined" && m.querySelectorAll) {
+        for (const pe of m.querySelectorAll(".perm[data-id]")) {
+          const pid = pe.dataset && pe.dataset.id, pit = pid && PERMS.get(pid);
+          if (pit && pit.done && pit.el === pe) PERMS.delete(pid);
+        }
+      }
       dropCards(m); m.remove();
     }
     // 已被完全裁离 #live 且已收尾的旧轮次一并从 runViews/view.runIds 清理，防止长会话 Map 无限涨
@@ -1424,6 +1460,7 @@
     const cut = ev.aborted && !ev.retired;
     // 立刻从本地 srv.runs 摘掉已结束的这一轮并刷新控件，防 idleBurst (acp-bg-*) 结束后卡死红色停止钮（P0-11）
     if (typeof srv !== "undefined" && Array.isArray(srv.runs) && srv.runs.some((r) => r && r.id === ev.runId)) {
+      if (typeof stateRev === "number") stateRev++;
       srv.runs = srv.runs.filter((r) => r && r.id !== ev.runId);
       if (typeof pickViewRun === "function") pickViewRun();
       if (typeof syncCtxPhase === "function") syncCtxPhase();
@@ -1544,7 +1581,7 @@
       if (!p || !p.id) continue;
       if (typeof PERM_ANSWERED !== "undefined" && PERM_ANSWERED.has(p.id)) continue;
       const cur = PERMS.get(p.id);
-      if (!cur || (!cur.done && (!cur.el || !cur.el.isConnected))) onPermRequest(p.runId ? p : { ...p, runId: srv.run.id });
+      if (!cur || cur.inferredGone || (!cur.done && (!cur.el || !cur.el.isConnected))) onPermRequest(p.runId ? p : { ...p, runId: srv.run.id });
     }
   }
   function applyState(s) {
@@ -1555,7 +1592,8 @@
     srv.intr = intrList(s.interrupted);
     srv.queueAll = s.queue || [];
     srv.acpBg = s.acpBg && typeof s.acpBg === "object" ? s.acpBg : {};
-    if (s.maxParallel) srv.max = s.maxParallel;
+    const mp = Number(s.maxParallel);
+    if (Number.isFinite(mp) && mp >= 1) srv.max = Math.min(64, Math.floor(mp));
     pickViewRun();
     if (typeof setPermChip === "function") {
       const wantMode = srv.run?.permMode || ((state?.safeMode || state?.settings?.safeMode) ? "default" : state?.settings?.permissionMode);
@@ -1574,7 +1612,7 @@
     const isHelloSnap = s.type === "hello";
     for (const [id, it] of PERMS) {
       if (it.done || allLivePerms.has(id)) continue;
-      if ((isHelloSnap && !liveRunIds.has(it.runId)) || (it.p?.at || 0) < permCutoff) permDone(id, "gone");
+      if ((isHelloSnap && !liveRunIds.has(it.runId)) || (it.p?.at || 0) < permCutoff) permDone(id, "gone", { inferred: true });
     }
     // 网关权威快照里还在等确认、前端却漏收的卡片补画出来；非续传 hello 马上会 resetView + 整轮重放，留到 endReplay 补齐
     if (!(s.type === "hello" && !s.resume)) syncLivePerms();
@@ -1729,7 +1767,7 @@
     const busy = isBusy();
     queueStrip.innerHTML = q.length ? `
       <div class="q-head">
-        <span>${held.length
+        <span>${esc(held.length
           ? held.some((it) => it.storageHold)
             ? `${t("已暂停")} · ${t("读取历史失败：{msg}", { msg: "I/O" })}`
             : held.some((it) => it.intr)
@@ -1740,7 +1778,7 @@
           : atCap() ? t("同时在跑的会话已到上限（{max} 个），有空位就依次发出 · 待发 {n} 条", { max: srv.max, n: q.length })
           // 答完了、只剩后台任务（比如一条一直开着的隧道），输入又已经关了：不点立即发送就要等到它自己结束
           : srv.run?.sealed ? t("待发 {n} 条 · 后台任务还在跑，这一轮收不进新消息了，要等它结束 · 点「立即发送」会停掉后台任务再发", { n: q.length })
-          : t("待发 {n} 条 · 这个会话的上一轮还没完全结束（后台任务在跑或正在收尾），结束后依次发出", { n: q.length })}</span>
+          : t("待发 {n} 条 · 这个会话的上一轮还没完全结束（后台任务在跑或正在收尾），结束后依次发出", { n: q.length }))}</span>
         <button class="q-clear">${t("全部清除")}</button>
       </div>
       ${q.map((it) => `

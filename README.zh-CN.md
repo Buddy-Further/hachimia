@@ -1,8 +1,8 @@
 # hachimia
 
-**简体中文** · [English](README.md) · [讨论区](https://github.com/Buddy-Further/hachimia/discussions) · [参与开发](CONTRIBUTING.zh-CN.md)
+**简体中文** · [English](README.md) · [文档导航](docs/README.md) · [Issues](https://github.com/Buddy-Further/hachimia/issues) · [参与开发](CONTRIBUTING.zh-CN.md)
 
-**在安卓手机上运行官方 Antigravity CLI（`agy`）的开发启动台。** 免 Root、免定制 ROM、免 chroot / proot / 虚拟机。
+**在安卓手机和平板上运行官方 Antigravity CLI（`agy`）的纯原生开发启动台。** 免 Root、免定制 ROM、免 chroot / proot / 虚拟机。
 
 [![Release](https://img.shields.io/github/v/release/Buddy-Further/hachimia?color=4285f4&label=release)](https://github.com/Buddy-Further/hachimia/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Buddy-Further/hachimia/total?color=4285f4)](https://github.com/Buddy-Further/hachimia/releases)
@@ -13,6 +13,7 @@
 <p align="center">
   <a href="https://github.com/Buddy-Further/hachimia/releases/latest/download/hachimia.apk"><b>下载 APK</b></a>
   &nbsp;·&nbsp; <a href="#安装">安装指南</a>
+  &nbsp;·&nbsp; <a href="#工程文档与经验沉淀">工程文档</a>
 </p>
 
 安卓本来就跑在 Linux 内核上。工具一旦能在这个内核上原生运行，手机就能做真正的 AI 辅助开发：
@@ -28,42 +29,53 @@ hachimia 把执行拿回你自己的设备：云端只做模型推理，代码�
 
 设计思路见 **[设计哲学](docs/design-philosophy.zh-CN.md)**。
 
+## 架构亮点（v0.2.16）
+
+v0.2.16 完成了单 APK **纯原生 Android 前端**切换，结合隔离式停靠混合容器、进程内 OpenAI 兼容翻译桥与 Lean 4 形式化验证核心：
+
+- **纯 Java 零 Gradle 原生 UI**：按 **13 个无环 `ui/*` 子包**（`model`、`store`、`theme`、`net`、`widgets`、`chat/contract`、`chat/blocks`、`chat/core`、`composer`、`drawer`、`files`、`web`、`shell`）组织，仅随仓固化经核验的最小 `RecyclerView 1.4.0` 运行闭包（[`third_party/androidx/`](third_party/androidx/README.md)）；支持 **5 套皮肤 × 深浅 10 套主题**（`shise`、`native`、`qiusuo`、`zhuyue`、`goucheng`）与纯 JVM **`OklchMonet`** 动态壁纸取色、**120/144Hz GPU `translationY` 软键盘动画**（动画帧零 measure/layout）、**L3 渲染缓存三刀**（`ParagraphGeometryCache` + `CodeWidthCache` + `CodeEdgeMetricsCache`）、**零 GC 行内代码底框**（`onLayout` 预拍平 `float[]`，`onDraw` 零对象分配）、单块防爆舱（`BlockShellFrame` + `SafeBlockBinder`）与**本地导入用户自定义字体（`u:<id>`）**。
+- **Docked Web Surface 混合隔离容器**：复用离线原版 Web 资源（`gateway/web/`）承载 **9 个整页**、**9 类设置页**与**停靠代码 / Markdown / HTML / Office / PDF 查看器**。每个容器运行在实例级随机不可解析 `.invalid` 虚拟源（`https://<uuid>.surface.hachimia.invalid`）上，保持 **0 网关 Cookie**、严格 CSP、禁用 SSE、不挂 `MainActivity` 的 `CCApp` 桥，经由 `SurfaceRoutePolicy` 校验的零竞态 **`WebMessagePort`** 白名单代理通信，并支持 **3 分钟热待机**与内存压力自动回收。
+- **OpenAI 兼容协议本地翻译桥**：网关进程内内置仅监听回环 `127.0.0.1` 的 Gemini → OpenAI Chat Completions 翻译层（[`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)），每个进程生成随机一次性本地密钥（上游地址与真实 API Key 只留网关内存，绝不落盘给 `agy`）；支持 `reasoning_effort`（`low` / `medium` / `high` / `xhigh`）、有界并发调度池（默认 6，可配 1–16）以及非 OAuth **`teamwork-guard`** 兼容（全局递归深度守卫 + 3 个工具白名单硬沙箱叶角色，Google OAuth 原生 `/teamwork` 与 `/boost` 100% 原样透传）。
+- **Lean 4.36.0 形式化验证核心**：**8 个纯 `Init` 模型、358 条机器核验定理、零 `sorry`**（[`formal/`](formal/README.md)），覆盖网关认证（`AccessAuth.lean`）、SSE 事件重放（`BusReplay.lean`）、路径与 `brain/` 守卫（`PathGuard.lean`）、队列与崩溃对账（`QueueReconcile.lean`）、无人值守定时调度（`Sched.lean`）、对话分页窗口（`PageWindowReducer.lean`）、权限模式作用域隔离（`PermModeScopeTracker.lean`）与停靠 Surface 路由缓存策略（`SurfacePolicies.lean`）。
+- **零 Root 本地执行环境**：模块化原生 Linux 工具链（约 250 个官方 Termux 包）、多标签真实终端、可选 Shizuku / ADB 提权确认（`priv`）、Git 面板、离线 Office / PDF 查看器与 PDF 工具箱、定时任务、可选无头 Chromium 与社区组件，以及 **10 语言双轨界面**。
+
 ## 功能
 
-- **官方 Antigravity CLI + 图形界面**：对话、流式输出、思考、工具调用、文件浏览、会话历史。
+- **官方 Antigravity CLI + 原生图形界面**：对话、流式输出、思考、工具调用、文件浏览、会话历史。
   - Antigravity 干活时你发的消息会在对话末尾排队，标着*已排队*；**立即发送**会把其中一条塞进正在跑的这一轮，不打断它。**停止只会停止**——排队的消息会被暂停，绝不会自动发出。
   - `/compact` 等内置命令的结果会立刻显示。
   - 每条回复下面有实时生成计时，结束时定格成总耗时。
-  - **外观与字体**：多套配色（含 AGY 莫奈拾色主题），浅色、深色或跟随系统（状态栏也跟）。字体随应用内置，手机系统字体不会改变显示效果。设置里可以换界面字体、回复字体（衬线 / 无衬线）和字号（小 / 中 / 大）。
+  - **外观、皮肤与自定义字体**：5 套皮肤（深浅 10 套主题，含 OKLCH 莫奈动态取色皮肤 `shise`），浅色、深色或跟随系统（状态栏同步跟随）。字体随应用离线内置，手机系统字体不会破坏排版；设置里可以切换界面字体、回复字体（衬线 / 无衬线）、字号（小 / 中 / 大 / 特大），或直接导入本地 TTF/OTF/WOFF/WOFF2 自定义字体（`u:<id>`，仅存本机私有目录）。
   - 你的消息在右边，回复占满宽度，和桌面版一样。两段回复之间的工具调用会折成一行“N 步”，点开看每一步。有待确认或失败的分组会自动展开。每条回复下面有**复制**（原始 Markdown）和**分享**（系统分享面板）。回复渲染 Markdown，支持表格、任务列表、LaTeX 数学公式和语法高亮代码块。
   - **内置帮助**（侧栏 → 更多 → 帮助）：完整用户指南与进阶技巧，带目录，中英双语。旁边的版本说明收录每个版本的更新，可搜索。
-  - **横屏平板与展开的折叠屏**：按窗口宽度变成两栏（对话 + 右侧工作区）或三栏（再加一个常驻侧栏）。文件、查看器、终端和内置浏览器在右侧打开，不盖住对话，分隔条可以拖。竖屏手机和窄分屏和以前一样。
+  - **横屏平板与展开的折叠屏**：按窗口宽度变成两栏（对话 + 右侧工作区）或三栏（再加一个常驻侧栏）。文件、停靠查看器、终端和内置浏览器在右侧打开，不盖住对话，分隔条可以拖。竖屏手机和窄分屏保持简洁单栏。
   - **切后台也能接着干**：一轮跑完或 Antigravity 等你确认时会有系统通知，不弹横幅。通知里只有*拒绝*和*打开*；要允许某条命令，必须回到应用里看完整内容再点。系统杀掉应用后重开，未完成的那轮会标成*已中断*并带一个*继续*按钮，排队的消息还在。
   - **会话管理**：侧栏的对话页可以按消息内容搜索和筛选，常用的对话可以置顶。删掉的会话先进入回收站。可以一个一个或全部选中，把会话导出成 zip——用系统*保存到*存到任意位置，或直接分享——再在另一台设备上导入，接着聊。
   - **终端**（顶栏）：真正的终端，带标签页，跑的是和 Antigravity 同一套 bash 与工具链——hx（Helix）、less、top、git 等等。一排附加按键补上手机键盘没有的东西（Esc、Tab、粘住的 Ctrl / Alt、方向键、Home / End、PgUp / PgDn、粘贴、字号）；文本视图可以长按选中复制输出。收起面板后终端继续跑，回来时回放输出。
-  - **文件查看 / 编辑**（从文件浏览器进入）：编辑文本和代码并保存——如果你打开之后文件在磁盘上被改过（比如 Antigravity 改了），覆盖前会先问你。Markdown 渲染后可以切换编辑；图片打开时按屏幕适配，点一下看 1:1；PDF 用 [pdf.js](https://mozilla.github.io/pdf.js/) 渲染（支持 CJK 文字和加密文件），页面滚动到才画。Word 和 Excel 文件直接打开；PowerPoint 和旧版 .doc 文件装了 LibreOffice 组件后会先转成 PDF。`.html` 文件显示为实时页面——同文件夹或父文件夹里的 CSS、JS 和图片都会加载，文件一改页面就重载，所以 Antigravity 写的浏览器小游戏点一下就能玩。右上角按钮是**分享**，把文件交给系统分享面板。
+  - **停靠文件查看 / 编辑**（从文件浏览器进入）：编辑文本和代码并保存——如果你打开之后文件在磁盘上被改过（比如 Antigravity 改了），覆盖前会先问你。Markdown 渲染后可以切换编辑；图片打开时按屏幕适配，点一下看 1:1；PDF 用 [pdf.js](https://mozilla.github.io/pdf.js/) 离线渲染（支持 CJK 文字和加密文件），页面滚动到才画。Word 和 Excel 文件直接打开；PowerPoint 和旧版 `.doc` 文件装了 LibreOffice 组件后会先转成 PDF。`.html` 文件显示为实时页面——同文件夹或父文件夹里的 CSS、JS 和图片都会加载，文件一改页面就重载，所以 Antigravity 写的浏览器小游戏点一下就能玩。右上角**分享**按钮经统一安全分享管线交给系统分享面板。
   - **开发者工具**：HTML 预览和内置浏览器可以打开随应用内置的 [Eruda](https://github.com/liriliri/eruda)——元素、控制台、网络、存储——离线可用。打开后**点选元素**会把你点的东西的选择器和一小段 HTML 塞进输入框，告诉 Antigravity 改哪里。
   - **Git 面板**（从文件浏览器或编辑器进入）：看改动、历史和逐行 diff，勾文件、写提交信息提交，还可以丢弃改动、切换或新建分支、拉取和推送。
-  - **输入框下面直接换**：模型、思考强度和权限模式。新对话的起始页可以先选项目和模型再说话。
+  - **输入框下面直接换**：模型、思考强度（`reasoning_effort`）和权限模式。新对话的起始页可以先选项目和模型再说话。
   - 在接口与型号页拖动压缩线，选从哪里开始压缩。
   - **任务清单与子代理**：Antigravity 干长活时，**任务清单**在输入框上方，子代理各有一张卡片：一行写状态和当前步骤，还有谁跟谁说了什么、为什么的联络记录，以及它们的简报和报告都存成项目里的文件。后台命令也在那里列着，多了就折成一行，点开逐个查看和停止。
   - **附件**：＋面板第一行是附加文件、拍照、截屏和浏览文件。拍照打开系统相机，照片会按长边缩到 2048 px 并摆正再附加。截屏走 Shizuku，长按截屏可以 5 秒后截，给你时间切到想截的应用。从别的应用分享到 hachimia 也会附加文件。
   - **回复里的路径就是链接**：点一下 `/storage/emulated/0/…/report.pdf` 这样的绝对路径（或 `file.js:12`）就会在查看器里打开，文件夹则在文件浏览器里打开。Antigravity 被要求写完整路径，所以这招一直管用。读写文件的工具卡上也有一个 ↗ 按钮。
   - **内置浏览器**（顶栏的地球图标）：回复里的网页链接在应用内打开——看 `http://127.0.0.1:<端口>/` 的开发服务器很方便。宽屏时在右侧工作区打开，挨着对话。用的是系统 WebView，不增加下载。登录页面还是会交给你的常用浏览器。
-  - 界面支持 10 种语言：简体中文、繁體中文、English、Français、Español、Русский、العربية（RTL）、日本語、한국어、Bahasa Indonesia（机器翻译草稿，欢迎校对）。
+  - **界面支持 10 种语言**（简体中文源 + 9 份译文，覆盖 Web 与原生双轨）：简体中文、繁體中文、English、Français、Español、Русский、العربية（RTL）、日本語、한국어、Bahasa Indonesia（机器翻译草稿，欢迎校对）。
 - **项目与定时任务**：
-  - 项目就是一个工作目录，加上它的 AGENTS.md / CLAUDE.md 和默认接口、模型、思考强度与权限；会话按目录归到项目下面。
+  - 项目就是一个工作目录，加上它的 `AGENTS.md` / `CLAUDE.md` 和默认接口、模型、思考强度与权限；会话按目录归到项目下面。
   - 定时任务让 Antigravity 按计划干活——每天、每周、每月、每几小时、一次或 cron 表达式——到点由系统闹钟唤醒。可以限制任务只读、只限本项目或指定工具，并封顶单次运行时长和每天总耗时。没人看着的时候跑，需要你确认的一律拒绝。
 - **用量与限额**：顶栏副标题后半段显示当前接口还剩多少额度，快用完会提醒，顶部极细进度线同步展示上下文占比。用量页记录对话、活跃天数和用过的模型，附一张月度报告卡可以保存或分享；只计用量，不记内容。
 - **工具链按模块安装**（扩展 → 工具包模块）：拆成基础、命令行工具、C/C++ 编译器、Java 与安卓打包、图形库、音视频、文档与数据、Go 和 Node.js 生态。首次安装时自选模块，以后可以随时加装或卸载。每个模块都列出用途、主要命令、大小、依赖和哪些组件用它；敲了没装的模块里的命令，会告诉你去哪里找。
 - **可选组件**（扩展 → 可选组件）：不随应用安装的大工具，需要再下载。每个构建都对应某个工具链版本，安装前按 SHA-256 和逐文件清单核对，卸载干净。
-  - **浏览器组件（无头 Chromium）**：让 Antigravity 无头打开页面——截屏、导出 PDF、读渲染后的 DOM、用 puppeteer-core 写脚本浏览。附带一个技能，告诉 Antigravity 怎么用它。
+  - **浏览器组件（无头 Chromium）**：让 Antigravity 无头打开页面——截屏、导出 PDF、读渲染后的 DOM、用 `puppeteer-core` 写脚本浏览。附带一个技能，告诉 Antigravity 怎么用它。
   - **社区组件**：开发：GitHub CLI（gh）、Godot（无头运行、导出 APK）、Graphviz / PlantUML 画图、Hugo、逆向（rizin、binwalk）。媒体：Blender（无头合成与渲染、GPU 上跑 3D）、LilyPond（乐谱雕版）、音乐制作工具链。办公：LibreOffice、Pandoc、PDF 工具箱、OCR（中英）、LaTeX（Tectonic，支持中文）。AI：llama.cpp。3D 与科学：OpenSCAD、GNU Octave、科学 Python（numpy / scipy / matplotlib）。EDA：ngspice / gnucap、Icarus Verilog / Yosys。GPU：骁龙驱动（Vulkan / OpenGL / OpenCL）、Mali 驱动、GPU 跑分。网络：Cloudflare（wrangler）、rclone、QQ 机器人（原生 NapCat / SnowLuma，OneBot v11）。索引经过 ed25519 签名，验不过就拒收；社区组件会标出来，没人真机验过的构建会先问你。
 - **几种接法**：
   - 在应用里用 Google 账户登录（个人 Free / Pro / Ultra，或 Gemini Enterprise / Google Cloud 企业账号）；在浏览器里授权后会自动回来，或粘贴授权码。账户卡显示用量限额和重置时间。
   - Gemini API Key（Google AI Studio）。
-  - 自己加任意 Gemini 兼容端点，填地址和 Key 就能用。
-  - **按对话切换**：设置里的接口、模型和思考强度只是默认值，在对话里换只影响这一个对话。多个对话可以同时跑——一个走 Google 账户，另一个走 Gemini API Key——互不干扰。
+  - 自己加任意 Gemini 兼容端点（`gemini-custom`），填地址和 Key 就能用。
+  - **任意 OpenAI 兼容 Chat Completions 端点（`openai`）**：经进程内仅监听 `127.0.0.1` 的翻译桥（`openaicompat.mjs`）直连你填写的接口，带一次性本地密钥、`reasoning_effort`、并发调度池与 `teamwork-guard` 兼容。
+  - **按对话切换**：设置里的接口、模型和思考强度只是默认值，在对话里换只影响这一个对话。多个对话可以同时跑——一个走 Google 账户，另一个走 API Key 或 OpenAI 兼容端点——互不干扰。
 - **一套完整的开发工具链**（约 250 个包，取自官方 [Termux](https://termux.dev) 仓库）：
   - C/C++：clang 21 / lld、make / cmake / ninja、gdb / strace。
   - 语言：Python 3.14（pip、venv）、Node 26（npm、npx）。
@@ -73,8 +85,7 @@ hachimia 把执行拿回你自己的设备：云端只做模型推理，代码�
   - 命令行工具：rg / fd / bat / jq / sqlite3 / typst / ImageMagick…交互式 bash 里 Tab 补全能用；`hx-grammar` 只装你需要的 Helix 语法；typst 开箱就能找到系统 CJK 字体。
   - 还缺什么：终端里 `pkg install` 从 Termux 仓库装，`pkg verified` 列出实测可用的包。
 - **系统权限（可选）**：[Shizuku](https://shizuku.rikka.app) 集成。终端里 `priv '<命令>'` 可以用 shell 身份跑 pm / am / settings / logcat / screencap…。
-  - 设置里一键安装激活：从 Shizuku 官方发布下载（验签名证书），用系统安装器装好，
-    再通过无线调试激活——不需要电脑。配对码在一直悬在屏幕顶部的通知里填，配对对话框保持打开。
+  - 设置里一键安装激活：从 Shizuku 官方发布下载（验签名证书），用系统安装器装好，再通过无线调试激活——不需要电脑。配对码在一直悬在屏幕顶部的通知里填，配对对话框保持打开。
   - 重启手机后，hachimia 会自己重新打开无线调试并激活 Shizuku（需要连着 Wi‑Fi）。
 - **设备工具（默认关）**：在设置 → 设备工具里打开，Antigravity 就能发通知、读写剪贴板、分享文件到别的应用、打开链接或应用、查看电池和网络；读屏和点按走无障碍，是另一个单独开关。底层是走 Priv 调系统的 MCP 服务器。日历、邮件这类只做预填，保存和发送由你自己来。
 - **内存管家（默认关）**：跑构建、渲染这类重活之前，通过 Shizuku 停掉白名单之外的后台应用，活干一半它们跑回来还会再停。你正在看的应用、分屏应用和带前台通知的一律不动。终端里用 `cc-mem run -- <命令>`。内存数字怎么读、怎么找吃内存的元凶：[docs/memory-management.zh-CN.md](docs/memory-management.zh-CN.md)。
@@ -90,12 +101,12 @@ hachimia 把执行拿回你自己的设备：云端只做模型推理，代码�
   - 用户级配置（`~/.gemini/antigravity-cli/*`、`~/.gemini/config/mcp_config.json`、`~/.claude/*`）会对照你确认过的基线核验：任何带外改动或上轮残留的后台进程都要先弹卡确认再开跑（无人值守定时任务直接拦截）。自动记忆目录会检查软链与超长文件（`>1 MiB` 改名 `.ccapp-skip` 并提示）。
   - 工作区自带的会自动运行配置（`.claude/` 与 `.gemini/` 设置、hooks，以及工作区或上级目录里的 `.mcp.json`）会先要求显式项目信任再启动（无人值守任务直接拦截）。
 - **排障**：
-  - **安全模式**：某个 hook、插件、MCP 服务器或 AGENTS.md 搞坏了东西，就打开安全模式，Antigravity 以受限模式启动——不加载自定义内容，登录、Key、会话和模型照旧。什么都不挪、不改，关掉就恢复。
+  - **安全模式**：某个 hook、插件、MCP 服务器或 `AGENTS.md` 搞坏了东西，就打开安全模式，Antigravity 以受限模式启动——不加载自定义内容，登录、Key、会话和模型照旧。什么都不挪、不改，关掉就恢复。
   - **我卡住了 · 打包诊断**（设置里，安装失败的页面上也有）：诊断、自检、应用日志、网关日志和修复账本打成 zip 交给系统分享。打包前先给你看清单。密钥、令牌、邮箱和你发给 Antigravity 的消息内容会先 scrub 掉，对话记录本身不在包里。
   - **大白话的首装报错**：下载前先检查剩余空间，告诉你还差多少。离线、限流、校验和对不上这类失败都会用人话解释。*重试*会从已下载的部分续传。
   - **修复账本**：每次工具链安装、校验、修复和启动恢复都记下来（发现了什么、做了什么、成没成），在设置里能看。
   - **已知问题**：还没完全解释或排除的问题和目前掌握的情况，列在 [docs/known-issues.zh-CN.md](docs/known-issues.zh-CN.md)。
-  - **权限**：每个权限是干什么的、什么时候问、拒绝会怎样，见 [docs/permissions.zh-CN.md](docs/permissions.zh-CN.md)。发现安全问题？按 [SECURITY.md](SECURITY.md) 里说的私下报告。
+  - **权限**：每个权限是干什么的、什么时候问、拒绝会怎样，见 [docs/permissions.zh-CN.md](docs/permissions.zh-CN.md)。发现安全问题？按 [SECURITY.md](SECURITY.md#中文) 里说的私下报告。
 - **USB 调试另一台设备**：用 OTG 线连上，跑 `usb-adb`，然后 `adb devices / install / shell` 照常用。
 - **自检**：随包带的自检会把 70 多项工具和用法逐项跑一遍（包括 ffmpeg 和硬件编码探测）；工具说明会注入 Antigravity 的系统提示，让它知道这台设备上什么能用。
 
@@ -105,7 +116,7 @@ hachimia 把执行拿回你自己的设备：云端只做模型推理，代码�
 2. 打开应用。首次启动会自动：
    - 下载工具链：先选模块，基础必选，命令行工具和 C/C++ 编译器默认勾上，总共约 350 MB（全部模块约 740 MB）；可续传、验 sha256 再解开；
    - 从 Google 官方渠道下载 Antigravity CLI。
-3. 在设置里选接法：用 Google 账户登录，或填 Gemini API Key。
+3. 在设置里选接法：用 Google 账户登录、填 Gemini API Key，或配置自定义 Gemini / OpenAI 兼容端点。
 4. （可选）装好并启动 Shizuku，再在设置里授权，就能用 `priv` 和更强的保活。
 
 要求：Android 8.0+、arm64、约 4 GB 空闲空间。
@@ -120,46 +131,68 @@ hachimia 把执行拿回你自己的设备：云端只做模型推理，代码�
 
 ## 交流与参与
 
-- **提问、想法、机型报告**：[GitHub Discussions](https://github.com/Buddy-Further/hachimia/discussions)，中文或英文都行。还有个中文 QQ 交流群，1062538743。
+- **提问、想法、机型报告**：欢迎在 [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues) 留言（中英文皆可），或查阅 [文档导航](docs/README.md)。中文用户也可以加入 **QQ 交流群 1062538743**（[社区入口](https://hachimia.net/zh/#community)）。
 - **报 bug**：在应用里点设置 → 到 GitHub 反馈，机型和自检结果会自动带上。
 
 **日常维护基本还是一个人，另有几位社区成员帮忙测试、审代码和红队测试，非常需要帮手。** 机型报告、译文校对、组件配方、文档和代码都欢迎，不会写代码也能帮忙。参与方式见 [贡献指南](CONTRIBUTING.zh-CN.md)。
 
 ## 工作原理
 
-```
-hachimia.apk（Java 外壳：安装器 + 前台服务 + WebView）
-  ├─ files/usr/      工具链：官方 Termux 包，经等长前缀重定位后原生运行
-  ├─ 官方 Antigravity CLI（agy，Android bionic 构建，原版二进制）
-  │     └─ 网关通过 ACP 协议（JSON-RPC）驱动，按记录的 sha256 校验
-  ├─ lib/arm64-v8a/libldlinux.so   同一份 glibc 加载器；36 的包经它启动 glibc 程序
-  ├─ files/gw/       网关自己的运行时（Node、glibc 等），启动前按安装包核对
-  └─ gateway gateway/server.mjs + gw/（Node）：跑 agy、事件流、队列、接口配置 → 界面 gateway/web/
+```mermaid
+flowchart LR
+  subgraph APK["hachimia.apk (纯 Java 零 Gradle)"]
+    UI["原生 Android UI (13 无环 ui/* 子包, RecyclerView 1.4.0, OklchMonet, 144Hz IME)"]
+    SURF["Docked Web Surface (随机 .invalid 源, 0 Cookie, 严格 CSP, 禁 SSE, 3 分钟热待机)"]
+    BRIDGE["WebMessagePort + SurfaceRoutePolicy"]
+    SURF <--> BRIDGE
+    BRIDGE <--> UI
+  end
+
+  subgraph GW["双回环 Node 网关 (files/gw/ 独立运行时)"]
+    G2["127.0.0.2 界面专用 + /api/native/* + SSE 总线"]
+    G1["127.0.0.1 本地工具 + OpenAI 兼容翻译桥 (一次性随机密钥)"]
+    GUARD["AccessAuth + PathGuard + TeamworkGuard + 预排版沙箱"]
+    G2 --- GUARD
+    G1 --- GUARD
+  end
+
+  subgraph EXEC["本机原生执行环境 (files/usr/ 等长重定位 Termux)"]
+    AGY["官方原版 Antigravity CLI (agy, SHA-256 校验)"]
+    TOOLS["bash / clang 21 / Python 3.14 / Node 26 / OpenJDK 21 / git / Shizuku priv"]
+  end
+
+  UI <-->|"HMAC X-CC-Sig + 原生 SSE"| G2
+  BRIDGE -->|"白名单 REST 代理"| G2
+  GUARD <-->|"ACP JSON-RPC 2.0"| AGY
+  G1 <-->|"Gemini → OpenAI Chat Completions"| AGY
+  AGY --> TOOLS
 ```
 
-- **等长前缀重定位**：Termux 的二进制在编译时把 `/data/data/com.termux/` 烘进去了。包名 `ha.chi.mia` 和 `com.termux` 正好都是 10 个字符，逐字节替换就能修好所有 RUNPATH、shebang 和配置路径——不用 `LD_LIBRARY_PATH`、不用包装脚本、不用改二进制。zip / jmod 压缩包里的条目也一起改写。见 [devkit/README.md](devkit/README.md)。
+> 图解参考：[`docs/diagrams/`](docs/diagrams/README.md)（[浅色 PNG](docs/diagrams/hachimia-architecture.zh-CN-light.png) · [深色 PNG](docs/diagrams/hachimia-architecture.zh-CN-dark.png) · [可交互 HTML](docs/diagrams/hachimia-architecture.zh-CN.html)）提供标注了对应源码行的系统核心与工具链路架构示意图。
+
+- **等长前缀重定位**：Termux 二进制在编译时把 10 字符包名前缀 `com.termux` 烘进了安卓应用数据路径（`<应用数据根>/com.termux/`）。包名 `ha.chi.mia` 和 `com.termux` 恰好同为 10 个字符，逐字节等长替换就能修好所有 RUNPATH、shebang 和配置路径——不用 `LD_LIBRARY_PATH`、不用包装脚本、不用改写 ELF 结构。zip / jmod 压缩包里的条目也一起改写。见 [devkit/README.md](devkit/README.md)。
 - **seccomp**：安卓给应用进程装了一份系统调用白名单，白名单外的调用会被 SIGSYS 打死。Android 14 不允许 `epoll_pwait2`，glibc 程序启动就会被打死。[`seccomp-enosys.c`](android/native/seccomp-enosys.c) 把这类调用改成返回 ENOSYS，让程序走自己的兜底路径；`enosys-run` 用 ptrace 从外面给静态二进制做同样的事。
 - **targetSdk 36**：Android 10 起，targetSdk 29 及以上的应用不能执行自己数据目录里的文件。常规 APK 还是 target 28。36 的包把 glibc 加载器放进 APK 的 native 库目录（系统允许执行），bionic 程序经 `/system/bin/linker64` 启动，执行垫片（[`exec-shim.c`](android/native/exec-shim.c)）把每次程序启动改写成这两种形式之一。两个 APK 功能一样，每个组件都在 36 的包上真机跑过。
-- **网关访问控制**：网关监听两个回环地址：127.0.0.2 专给界面，127.0.0.1 给本地工具。每个 `/api/*` 请求都必须带应用私有目录里的 256 位令牌，还要过 Host 和 Origin 检查。会话 cookie 只在 127.0.0.2 的请求上认，内置浏览器拦着这个地址，所以 cookie 到不了设备上的其他服务。应用本身从不直接发原始令牌：每个请求只签一次（时间戳、一次性 nonce、启动 ID、监听地址、方法和 body 哈希的 HMAC），截获的请求没法重放。交出任何凭据之前，应用还会让网关用令牌做 HMAC 应答，证明应答的确实是真的网关。设备上的其他应用和网页驱动不了它。
-- **凭据**：账户登录由 Antigravity CLI 自己完成。网关把授权地址交给系统浏览器，从不读取或保存 Google 凭据；一次性授权码也不经手（见 [条款与合规](#条款与合规)）。第三方 API Key 存在应用私有目录里，经环境变量交给 agy，不会写进所有人可读的文件。
+- **网关访问控制**：网关监听两个回环地址：`127.0.0.2` 专给界面，`127.0.0.1` 给本地工具（以及进程内 OpenAI 兼容翻译桥）。每个 `/api/*` 请求都必须带应用私有目录里的 256 位令牌，还要过 Host 和 Origin 检查。会话 cookie 只在 `127.0.0.2` 的请求上认，停靠 Web Surface 运行在随机 `.invalid` 源下保持 0 网关 Cookie，内置浏览器也拦着 `127.0.0.2`，所以 cookie 到不了设备上的其他服务。应用本身从不直接发原始令牌：每个请求只签一次（时间戳、一次性 nonce、启动 ID、监听地址、方法和 body 哈希的 HMAC），截获的请求没法重放。交出任何凭据之前，应用还会让网关用令牌做 HMAC 应答，证明应答的确实是真的网关。设备上的其他应用和网页驱动不了它。
+- **凭据**：账户登录由 Antigravity CLI 自己完成。网关把授权地址交给系统浏览器，从不读取或保存 Google 凭据；一次性授权码也不经手（见 [条款与合规](#条款与合规)）。第三方 API Key 存在应用私有目录里；Gemini 密钥经环境变量交给 `agy`，OpenAI 兼容端点的上游地址与真实 Key 仅驻留网关内存（`agy` 只拿到进程内一次性回环密钥）。
 
 项目一直守的几条规则：
 
 - **只跑官方版本，绝不改动。** Antigravity CLI 只从官方渠道来。APK 里不捆它。
 - **不 Root、不 proot。** 工具链原生跑。平台限制用前缀重定位、seccomp 垫片和加载器解决，特权操作只走 Shizuku。
-- **网关拥有运行。** 界面只订阅事件，页面重载、切后台、多会话并行都不会打断正在跑的一轮。
+- **网关拥有运行。** 原生界面只订阅事件，视图重建、切后台、多会话并行都不会打断正在跑的一轮。
 - **先验再信。** 工具包、模块、组件索引、通知和发布清单都按 ed25519 或 sha256 签名核对，并绑定到具体发布，防重放。
-- **每次改动都要验证。** 网关测试只走测试运行器，每次发布和工具包发布都核对哈希，组件要注明是否真机验过。
+- **每次改动都要验证。** 四关自动化测试门禁（及可选 Lean 4.36.0 证明与成品 APK 验尸）守护每次发版，组件要注明是否真机验过。
 
 ## 隐私与数据保护
 
 完整说明见 **[隐私与数据保护说明（PRIVACY.zh-CN.md）](PRIVACY.zh-CN.md)**。hachimia **没有用户账号体系、没有后端业务服务器、没有对话云同步，也没有任何第一方遥测或闭源统计 SDK**；以下每一项控制与边界均可直接在仓库源码中逐行核查：
 
 - **零第一方遥测、零外部 CDN 与上游 CLI 边界披露**：
-  - hachimia 本身不生成持久化安装 ID（`iid`）、不上传崩溃或使用统计，未集成 Google Play Services、ML Kit、Firebase、Sentry 或任何广告 SDK；界面全部脚本与字体均随包离线内置于 [`gateway/web/vendor/`](gateway/web/vendor/)。
+  - hachimia 本身不生成持久化安装 ID（`iid`）、不上传崩溃或使用统计，未集成 Google Play Services、ML Kit、Firebase、Sentry 或任何广告 SDK；原生界面与停靠页面容器所用的全部脚本与字体均随包离线内置于 [`gateway/web/vendor/`](gateway/web/vendor/)。
   - **关于上游 Antigravity CLI（`agy`）的如实说明**：hachimia 启动的是你首次运行时从 Google 官方渠道下载的原版闭源二进制 `agy`（按官方清单校验 SHA-256，绝不反编译或打补丁，见 [`android/assets/scripts/install-agy.mjs`](android/assets/scripts/install-agy.mjs)）。`agy` 直连 Google 服务完成认证与模型推理，其进程内部可能包含受 [Google 隐私政策](https://policies.google.com/privacy)约束的官方诊断/遥测逻辑，该流量不经过 hachimia 任何服务器。此外，网关在构建子进程环境（[`gateway/gw/claude.mjs`](gateway/gw/claude.mjs) `claudeEnv`）时统一注入 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1"` 抑制非必要流量。
-- **凭据隔离、本地统计与诊断脱敏**：
-  - 清单声明 `android:allowBackup="false"`（[`android/AndroidManifest.xml`](android/AndroidManifest.xml)），会话、设置与凭据仅存于应用私有目录 `/data/data/ha.chi.mia/files/home/`，不进系统云备份。
+- **凭据隔离、本地字体、本地统计与诊断脱敏**：
+  - 清单声明 `android:allowBackup="false"`（[`android/AndroidManifest.xml`](android/AndroidManifest.xml)），会话、设置、凭据及本地导入的用户自定义字体（`u:<id>`，[`gateway/gw/fonts.mjs`](gateway/gw/fonts.mjs)、[`UserFontStore.java`](android/java/ha/chi/mia/ui/theme/UserFontStore.java)）仅存于应用私有目录（`files/home/`），不进系统云备份，自定义字体绝不上传。
   - Google 登录走 `agy` 自有 OAuth 流程；hachimia 仅在本地检查凭据 JSON 文件是否为非空对象，**不提取、不记录、不上传任何 OAuth 令牌字段**（[`gateway/gw/agy-creds.mjs`](gateway/gw/agy-creds.mjs) `hasAgySessionFiles`、[`gateway/gw/login.mjs`](gateway/gw/login.mjs)）。
   - 本机网关仅监听回环 `127.0.0.2`（界面专用）与 `127.0.0.1`，要求 256 位安装令牌、Host/Origin 核验与启动期派生的单次防重放 HMAC 签名（[`gateway/gw/access.mjs`](gateway/gw/access.mjs)、[`android/java/ha/chi/mia/Events.java`](android/java/ha/chi/mia/Events.java)）。
   - 「用量」页仅统计本地会话文件，零网络请求（[`gateway/gw/usage.mjs`](gateway/gw/usage.mjs)）；「打包诊断」在调用系统分享面板前本地抹除密钥、令牌、邮箱与你发出的消息正文且不含会话记录（[`android/java/ha/chi/mia/Share.java`](android/java/ha/chi/mia/Share.java) `bundleLogs`）；「到 GitHub 反馈」仅在你主动点击时拼出浏览器预填链接供你审阅（[`gateway/gw/feedback.mjs`](gateway/gw/feedback.mjs) `issueDraft`）。
@@ -167,7 +200,7 @@ hachimia.apk（Java 外壳：安装器 + 前台服务 + WebView）
 
 | 用途 | 默认状态与关闭方式 | 目标地址 | 校验锚点与对应源码 |
 |---|---|---|---|
-| 模型推理与账户登录 | 你发消息或登录时触发 | Google 官方接口（经 `agy` ACP）或你自行填写的自定义 Gemini 兼容端点（`gemini-custom`） | [`gateway/gw/acp.mjs`](gateway/gw/acp.mjs)、[`gateway/gw/providers.mjs`](gateway/gw/providers.mjs)、[`gateway/gw/login.mjs`](gateway/gw/login.mjs) |
+| 模型推理与账户登录 | 你发消息或登录时触发 | Google 官方接口（经 `agy` ACP）、你自行填写的自定义 Gemini 兼容端点（`gemini-custom`），或你主动配置的 OpenAI 兼容端点（经本机 `127.0.0.1` 翻译桥直连你填写的地址） | [`gateway/gw/acp.mjs`](gateway/gw/acp.mjs)、[`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)、[`gateway/gw/providers.mjs`](gateway/gw/providers.mjs)、[`gateway/gw/login.mjs`](gateway/gw/login.mjs) |
 | 自动检查更新与问题版本记录 | 默认开（更新每 6 小时、兼容记录每 3 小时）；**设置 → 更新 → 自动更新** 可一并关 | `api.github.com`（`Buddy-Further/hachimia`）、`raw.githubusercontent.com`、`antigravity.google` 及官方 `agy` manifest 服务 | APK 验签名证书 + SHA-256；工具包验钉死 SHA-256 / `ed25519`；`agy` 验官方 manifest SHA-256 与 `ed25519` `.sig`（[`android/java/ha/chi/mia/Updater.java`](android/java/ha/chi/mia/Updater.java) `AUTO_EVERY`、[`android/assets/scripts/install-agy.mjs`](android/assets/scripts/install-agy.mjs)、[`gateway/gw/ccverified.mjs`](gateway/gw/ccverified.mjs) `refreshVerified`） |
 | 维护者签名公告（每 3 小时） | 默认开；**设置 → 更新 → 接收维护公告** 可彻底关闭 | `raw.githubusercontent.com/Buddy-Further/hachimia`（纯静态 `GET`，无设备参数） | 强制核验内置 `ed25519` 公钥分离签名 `.sig`（[`gateway/gw/notices.mjs`](gateway/gw/notices.mjs) `refreshNotices`） |
 | GitHub 第三方代理兜底 | **默认关闭**；仅主动开启 **设置 → 更新 → GitHub 第三方代理兜底** 且官方源失败时启用 | `gh-proxy.com`（外部公共代理，开启后对方可见你的公网 IP 与目标 URL） | 下载字节仍强制核对钉死 SHA-256 与签名（[`android/java/ha/chi/mia/Installer.java`](android/java/ha/chi/mia/Installer.java) `ghProxyEnabled`、[`gateway/gw/pget.mjs`](gateway/gw/pget.mjs) `ghProxy`） |
@@ -203,12 +236,21 @@ hachimia 希望遵守 Google 对运行 Antigravity CLI 的产品的要求。下�
 ## 构建
 
 ```sh
-sh scripts/build.sh                 # javac → d8 → aapt2 → 签名，产出 dist/hachimia.apk（targetSdk 28）
-TARGET_SDK=36 sh scripts/build.sh   # 36 的包；scripts/ship.mjs 会给发布构建两个包
+# 1. 构建 APK（零 Gradle：aapt2 → javac --release 17 → d8 → 签名）
+sh scripts/build.sh                                # 产出 dist/hachimia.apk（targetSdk 28）
+TARGET_SDK=36 sh scripts/build.sh                  # targetSdk 36 包；scripts/ship.mjs 会给发布构建两个包
 node devkit/devkit.mjs build --target ha.chi.mia   # 构建工具链（CI 也能做）
+
+# 2. 四关自动化测试门禁
+node scripts/appjs.mjs && node scripts/contrast.mjs && node i18n/scan.mjs --all
+node scripts/native-lint.mjs && node scripts/test-native-surface.mjs
+sh scripts/java-tests.sh && node --test scripts/test-native-reference-dom.mjs
+node scripts/test.mjs
+node scripts/verify-apk-no-devbridge.mjs dist/hachimia.apk
+sh formal/verify.sh                                # 可选：Lean 4.36.0（8 个模型，358 条定理，零 sorry）
 ```
 
-**不用配环境**：GitHub Actions 会给每个 pull request 和每次推送到 main 构建 APK，从那次运行的 Artifacts 里下载（见 [.github/workflows/apk.yml](.github/workflows/apk.yml)）。main 上的构建用发布密钥签名，能直接覆盖安装已发布的版本。fork 的 PR 用一次性测试密钥签名，得先卸载已发布的应用再装，最好用备用机。
+**不用配环境**：GitHub Actions 会给每个 pull request 和每次推送到 main 在通过测试后构建双版本 APK，从那次运行的 Artifacts 里下载（见 [.github/workflows/apk.yml](.github/workflows/apk.yml)）。main 上的构建用发布密钥签名，能直接覆盖安装已发布的版本。fork 的 PR 用一次性测试密钥签名，得先卸载已发布的应用再装，最好用备用机。
 
 要在自己机器上构建，装好 JDK 17、Node.js、Android SDK（build-tools 和一个 platform）和 NDK，再按 `build.sh` 开头的说明设置环境变量。`apk.yml` 就是个能跑的例子。脚本默认的工具路径指向作者的安卓平板。
 
@@ -217,22 +259,33 @@ node devkit/devkit.mjs build --target ha.chi.mia   # 构建工具链（CI 也能
 工具链由 GitHub Actions 构建发布：推一个 `devkit-YYYY.MM.DD` 这样的 tag（见 [.github/workflows/devkit.yml](.github/workflows/devkit.yml)）。
 应用下载哪个版本的工具链由 [devkit-sources.txt](devkit-sources.txt) 定。那个版本的大小和 SHA-256 在 [devkit-pin.json](devkit-pin.json) 里，随 APK 一起发：首次安装（从 GitHub 或本地文件）和本地文件核对都信它，不信下载来源。它还钉了锁文件 `devkit.lock.json` 本身的 SHA-256，`build.sh` 在解开 glibc 加载器之前会先核对它，而不是只信 HTTPS。换版本时改前者，跑 `node scripts/pin-devkit.mjs "$(head -1 devkit-sources.txt)" devkit-pin.json`，两个一起提交；`build.sh` 会检查它们是否一致。
 
-目录结构：
+### 目录结构
 
 | 目录 | 内容 |
 |---|---|
-| `android/` | Java 外壳、Manifest、资源、终端辅助脚本（`assets/bin/`）、native 库（`native/`）、APK 里自带的原版 glibc 加载器（`prebuilt/glibc/`） |
-| `gateway/` | 网关（`server.mjs` + `gw/` 下的功能模块，Node.js）和界面（`web/`，原生 JS，没有构建步骤） |
-| `i18n/` | 界面翻译：每种语言一个 txt，加生成和检查脚本，见 [i18n/README.md](i18n/README.md) |
-| `devkit/` | 工具链构建脚本与清单 |
-| `docs/design-philosophy.zh-CN.md` | 这个项目为什么存在，背后的原则 |
-| `docs/large-screen.md` | 大屏布局（平板、折叠屏）与代码位置 |
-| `docs/known-issues.zh-CN.md` | 已知问题与未排除的风险，以及造出假 bug 的测试动作 |
-| `docs/download-sources.zh-CN.md` | 每条下载链：来源、信任锚点、服务器镜像、检查与维护方法 |
-| `docs/memory-management.zh-CN.md` | 内存数字怎么读、怎么找吃内存的元凶 |
-| `docs/permissions.zh-CN.md` | 每个权限是干什么的、什么时候问、拒绝会怎样，以及三个重权限的风险 |
-| `docs/operit2-on-device-build.zh-CN.md` | 案例：在手机上从源码构建 Operit2（Flutter + Rust）成 APK，遇到的每个坑 |
-| `third_party/` | Shizuku-API 13.1.5（MIT，Maven Central 原样） |
+| `android/java/ha/chi/mia/ui/` | 纯 Java 原生 Android UI：13 个无环子包（`model`、`store`、`theme`、`net`、`widgets`、`chat/contract`、`chat/blocks`、`chat/core`、`composer`、`drawer`、`files`、`web`、`shell`），每包均带 `≤ 30` 行 `README.md` |
+| `android/` | 宿主壳（`MainActivity`、`Share`、`Updater`、`NativeHostBridge`）、Manifest、资源、9 份原生 `assets/i18n/java-*.json` 词典、停靠 Surface 垫片（`assets/native-surface/`）、终端辅助脚本（`assets/bin/`）、原生 C 辅助（`native/`）、APK 内置原版 glibc 加载器（`prebuilt/glibc/`） |
+| `gateway/` | 双回环 Node.js 网关（`server.mjs` + `gw/`：ACP、`openaicompat.mjs`、`teamwork-guard.mjs`、`native.mjs`、`ui-blocks.js`）与无构建 Web 前端（`web/`，供停靠 Surface 与离线查看器使用） |
+| `formal/` | Lean 4.36.0 纯 `Init` 形式化验证套件（8 个模型、358 条定理、零 `sorry`）及 `verify.sh` |
+| `third_party/androidx/` | 经核验的最小 18 枚 Apache-2.0 `RecyclerView 1.4.0` 运行闭包（零 Gradle）；`third_party/` 下亦含 `shizuku/`（MIT）、`glibc/`（LGPL）、`7zip/`（LGPL）、`node-forge/`（BSD-3-Clause） |
+| `i18n/` | Web / 停靠 Surface 译文表（`lang-*.txt`）、生成器（`mkdict.mjs`）与检查脚本（`scan.mjs`），见 [i18n/README.md](i18n/README.md) |
+| `devkit/` | 工具链构建脚本与清单（[devkit/README.md](devkit/README.md)） |
+| `scripts/` | 构建、发版、静态门禁、契约与回归测试、成品 APK 验尸、工具包哈希绑定 |
+| `docs/engineering/` | 工程架构、性能优化与安全复盘经验沉淀（总索引见 [docs/README.md](docs/README.md)） |
+
+## 工程文档与经验沉淀
+
+- **[文档总导航（docs/README.md）](docs/README.md)** — 用户文档、工程深度沉淀、贡献规范与历史归档的统一入口。
+- **工程实践与经验沉淀（`docs/engineering/`）**：
+  - [纯原生架构全景（`native-architecture.md`）](docs/engineering/native-architecture.md) — 单 APK 纯 Java 工作台分层、13 子包无环依赖矩阵、状态流与渲染管线。
+  - [Web → 原生 UI 迁移手册（`ui-porting-playbook.md`）](docs/engineering/ui-porting-playbook.md) — 视觉保真迁移、5 套皮肤 Token 体系、`OklchMonet` 与按需停靠 Web Surface 契约。
+  - [性能工程与 144Hz 调优（`performance-engineering.md`）](docs/engineering/performance-engineering.md) — 120/144Hz 软键盘动画、L3 几何/测宽/边缘缓存、零 GC 行内胶囊与内存剖面实测。
+  - [正确性工程与红队攻防（`correctness-and-redteam.md`）](docs/engineering/correctness-and-redteam.md) — 多轮对抗审计、协议与状态机边界修复及形式化验证闭环。
+  - [本地网关、协议桥接、多语言与零 Gradle 构建（`gateway-bridges-and-i18n.md`）](docs/engineering/gateway-bridges-and-i18n.md) — 双回环网关、ACP 连接池、`openaicompat.mjs` 翻译桥、`teamwork-guard.mjs`、10 语言双轨 i18n 与四关 CI 门禁。
+- **[Lean 4.36.0 形式化验证指南（formal/README.md）](formal/README.md)** — 8 个纯 `Init` 模型、358 条公开机器核验定理、零 `sorry`：[`AccessAuth.lean`](formal/AccessAuth.lean)、[`BusReplay.lean`](formal/BusReplay.lean)、[`PathGuard.lean`](formal/PathGuard.lean)、[`QueueReconcile.lean`](formal/QueueReconcile.lean)、[`Sched.lean`](formal/Sched.lean)、[`PageWindowReducer.lean`](formal/PageWindowReducer.lean)、[`PermModeScopeTracker.lean`](formal/PermModeScopeTracker.lean)、[`SurfacePolicies.lean`](formal/SurfacePolicies.lean) 及 [`verify.sh`](formal/verify.sh)。
+- **[原生演进工程宪法（RULES-NATIVE.md）](RULES-NATIVE.md)** — 13 子包无环依赖矩阵、144Hz 零 GC 渲染红线、`Tr.f` `{0}` 占位规范与 `native-lint.mjs` 静态门禁。
+- **[Web / Surface 工程约束（RULES.md）](RULES.md)** 与 **[原生网关层说明（docs/native-gateway.md）](docs/native-gateway.md)** — 无构建前端规范、CSP/桥接红线与 `native.mjs` / `ui-blocks.js` 沙箱契约。
+- **使用与专题参考**：[设计哲学](docs/design-philosophy.zh-CN.md) · [大屏与折叠屏布局](docs/large-screen.zh-CN.md) · [架构图解](docs/diagrams/README.md) · [下载链与信任锚](docs/download-sources.zh-CN.md) · [权限说明](docs/permissions.zh-CN.md) · [内存管理](docs/memory-management.zh-CN.md) · [已知问题](docs/known-issues.zh-CN.md) · [手机构建 Operit2 案例](docs/operit2-on-device-build.zh-CN.md) · [PDF 工具箱](docs/pdf-tools.zh-CN.md) · [v0.1.0 初始迁移历史归档](docs/archive/HACHIMIA-MIGRATION.md)。
 
 ## 特别感谢
 
@@ -250,4 +303,5 @@ node devkit/devkit.mjs build --target ha.chi.mia   # 构建工具链（CI 也能
 hachimia 本身以 [Apache License 2.0](LICENSE) 发布（另见 [NOTICE](NOTICE)）。
 
 - **Antigravity CLI（`agy`）**：Google LLC 的专有软件，**不随本项目分发**，使用时须遵守 Google 相关服务条款与隐私政策。
+- **随包 AndroidX RecyclerView 运行闭包**：源自 Google Maven / Maven Central 的原版 Apache-2.0 构件，见 [third_party/androidx/README.md](third_party/androidx/README.md)。
 - **开发工具包与随包 LGPL 组件**：工具包取自 Termux 官方仓库，各包许可证（`license`）载于每个 Release 附带的 `devkit.lock.json` / `SBOM.tsv`；随 APK 分发的 glibc 动态加载器（[third_party/glibc/README.md](third_party/glibc/README.md)）、7-Zip 26.06（[third_party/7zip/README.md](third_party/7zip/README.md)）及著佐权工具包组件的对应源码拉取归档工具见 [`devkit/archive-sources.mjs`](devkit/archive-sources.mjs)，自每次二进制分发之日起至少三年内按书面请求（可在仓库 Issues 中提出）提供完整对应源码副本。

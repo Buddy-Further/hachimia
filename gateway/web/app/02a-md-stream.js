@@ -104,22 +104,23 @@
     while (o) { const nx = o.nextSibling; o.remove(); o = nx; }
   }
   /** 末尾是不是停在没收尾的代码块里（判据同 safeSplit / renderMdLines） */
-  function fenceOpen(s) {
+  function fenceOpen(s) { return fenceOpenState(s).open; }
+  function fenceOpenState(s) {
     const scan = /^[ \t]*```[^\n]*$|^[ \t]*(\$\$|\\\[|\\\])[ \t]*$/gm;
-    let open = null, m;
+    let open = null, openEnd = -1, m;
     while ((m = scan.exec(s))) {
       const line = m[0];
       if (/^[ \t]*```/.test(line)) {
         if (open === "math") continue;
-        if (open === "code") { if (/^[ \t]*```[ \t]*$/.test(line)) open = null; continue; }
-        if (/^[ \t]*```[ \t]*([^\s`]*)(?:[ \t]+.*)?$/.test(line)) open = "code";
+        if (open === "code") { if (/^[ \t]*```[ \t]*$/.test(line)) { open = null; openEnd = -1; } continue; }
+        if (/^[ \t]*```[ \t]*([^\s`]*)(?:[ \t]+.*)?$/.test(line)) { open = "code"; openEnd = m.index + line.length; }
         continue;
       }
       if (open === "code") continue;
       if (!open) { if (m[1] !== "\\]") open = "math"; }
       else if (m[1] === "$$" || m[1] === "\\]") open = null;
     }
-    return open === "code";
+    return { open: open === "code", bodyReady: open === "code" && openEnd >= 0 && openEnd < s.length && s[openEnd] === "\n" };
   }
   // ── 正在长的代码块原地更新（v0.2.9）────────────────────────────────
   // 以前代码块每多一个字，整个 .code-wrap（语言标签、行号、上百个高亮 span、复制键）就被拔掉重建：
@@ -141,8 +142,12 @@
     const c = wrap.querySelector("pre code");
     if (!c) return;
     c.classList.add("hlq");   // 交给 paintOpenCode 上色，quickEnhance 的整块高亮别再碰它
-    const st = wrap._live = { code: c, lang: c.dataset.lang || "", head: "", tail: null, hl: false, text: "" };
-    paintOpenCode(c, st, c.textContent);
+    const initText = c.textContent;
+    const st = wrap._live = {
+      code: c, lang: c.dataset.lang || "", head: "", tail: null, hl: false, text: "",
+      lines: (initText.match(/\n/g) || []).length + 1,
+    };
+    paintOpenCode(c, st, initText);
     if (st.lang && !window.hljs) {
       // 库回来时流可能正好停着（等模型）：别等下一帧，已写完的行当场补色
       loadScript("/vendor/hljs/highlight.min.js").then(() => { if (wrap._live === st && c.isConnected) paintOpenCode(c, st, st.text); }).catch(() => {});
@@ -174,6 +179,7 @@
     if (nl && !ol) op.insertBefore(nl, op.firstChild);
     else if (ol && !nl) ol.remove();
     else if (ol && ol.textContent !== nl.textContent) ol.textContent = nl.textContent;
+    st.lines = (nc.textContent.match(/\n/g) || []).length + 1;
     paintOpenCode(st.code, st, nc.textContent);
     return true;
   }
@@ -229,13 +235,55 @@
       }
     }
   }
-  /** 流式中重画 tail：渲染 → 只换变了的节点 → 同步上色 */
+  /** 仅追加到当前未闭合代码块时的 O(1) 原地快路：跳过整段 renderMd、临时 template 与 outerHTML 序列化 */
+  function tryAppendOpenCode(tail, src) {
+    if (!tail._liveBody || !tail._liveSrc || src.length <= tail._liveSrc.length || !src.startsWith(tail._liveSrc)) return false;
+    const lastEl = tail.lastElementChild, st = lastEl && lastEl._live;
+    if (!st || !st.code || !st.code.isConnected || !lastEl.classList.contains("code-wrap")) return false;
+    const pre = lastEl.querySelector("pre");
+    if (!pre) return false;
+    const delta = src.slice(tail._liveSrc.length);
+    const lastNl = st.text.lastIndexOf("\n");
+    const boundary = (lastNl < 0 ? st.text : st.text.slice(lastNl + 1)) + delta;
+    if (/^[ \t]*```[ \t]*$/m.test(boundary)) return false;
+    const nextText = st.text + delta;
+    const addedLines = (delta.match(/\n/g) || []).length;
+    if (addedLines > 0) {
+      const prevLines = st.lines || ((st.text.match(/\n/g) || []).length + 1);
+      const nextLines = prevLines + addedLines;
+      st.lines = nextLines;
+      if (nextLines > 1) {
+        if (!pre.classList.contains("ln")) pre.classList.add("ln");
+        let ol = pre.querySelector(".code-ln");
+        if (!ol) {
+          ol = document.createElement("span");
+          ol.className = "code-ln"; ol.setAttribute("aria-hidden", "true");
+          let nums = "";
+          for (let i = 1; i <= nextLines; i++) nums += (i > 1 ? "\n" : "") + i;
+          ol.textContent = nums;
+          pre.insertBefore(ol, pre.firstChild);
+        } else {
+          let extra = "";
+          for (let i = prevLines + 1; i <= nextLines; i++) extra += "\n" + i;
+          ol.textContent += extra;
+        }
+      }
+    }
+    paintOpenCode(st.code, st, nextText);
+    lastEl._raw = "";
+    tail._liveSrc = src;
+    return true;
+  }
+  /** 流式中重画 tail：先尝试打开代码块仅追加快路，否则渲染 → 只换变了的节点 → 同步上色 */
   function streamTail(tail, src) {
+    if (tryAppendOpenCode(tail, src)) return;
     const tpl = document.createElement("template");
     tpl.innerHTML = renderMd(src);
-    const open = fenceOpen(src);
+    const openSt = fenceOpenState(src), open = openSt.open;
     syncKids(tail, tpl.content, 0, open);
     quickEnhance(tail, open);
+    tail._liveBody = openSt.bodyReady && !!(tail.lastElementChild && tail.lastElementChild._live);
+    tail._liveSrc = tail._liveBody ? src : "";
   }
 
   // 匀速吐字：厂商常常一口吐一大段（几十上百字），原样贴上去就是一顿一顿地跳。
@@ -256,7 +304,7 @@
       if (timer) { clearTimeout(timer); timer = 0; }
       if (final) shown = text.length;
       const vis = text.slice(0, shown);
-      if (fz > vis.length) { frozen.innerHTML = ""; fz = 0; }
+      if (fz > vis.length) { frozen.innerHTML = ""; fz = 0; tail._liveSrc = ""; tail._liveBody = false; }
       if (!final) {
         // 整块重画会新建 <pre> / 表格：正横着看长行的，横向位置别每来一个字就归零（审查 #48 06-04）。
         // 先记下来再冻结：冻进 frozen 的那几块也要接着原来的位置（审查 #52 06-04）
@@ -267,6 +315,7 @@
           setHtml(c, renderMd(vis.slice(fz, idx)));
           frozen.appendChild(c);
           fz = idx;
+          tail._liveSrc = ""; tail._liveBody = false;
           sl.into = c;
         }
         // 光标不跟在每段正文后面：整条回复只留一个，见 AssistantView 的 liveTail
@@ -275,10 +324,15 @@
         sl();
       } else {
         const sl = keepX();
+        tail._liveSrc = ""; tail._liveBody = false;
         setHtml(tail, renderMd(vis.slice(fz)));
         sl();
       }
-      if (live && el.isConnected) scrollDown();
+      if (live && el.isConnected) {
+        if (final || busReplay) scrollDown();
+        else if (typeof queueStreamFollow === "function") queueStreamFollow();
+        else scrollDown();
+      }
     }
     // 记下 tail 里各个代码块 / 表格的横向位置，重画后按顺序还回去；sl.into = 这次新冻结的那块（排在 tail 前面）。
     // 没人横向滚过就不读 scrollLeft：每 33ms 一次 querySelectorAll + 读布局属性，长回复里白白多一次同步排版

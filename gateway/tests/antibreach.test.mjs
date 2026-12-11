@@ -155,7 +155,7 @@ test("部署布局下的加载钩子：后来才 import 的网关模块被换过
   fs.cpSync(new URL("../gw", import.meta.url), path.join(root, "gw"), { recursive: true });
   fs.writeFileSync(path.join(root, "gw", "zz-late.mjs"), "export const v = 1;\n");
   fs.writeFileSync(path.join(root, "gw", "zz-late2.mjs"), "export const v = 2;\n");
-  const files = fs.readdirSync(path.join(root, "gw")).filter((f) => f.endsWith(".mjs")).sort()
+  const files = fs.readdirSync(path.join(root, "gw")).filter((f) => /\.m?js$/.test(f)).sort()
     .map((f) => crypto.createHash("sha256").update(fs.readFileSync(path.join(root, "gw", f))).digest("hex") + " gw/" + f);
   fs.writeFileSync(path.join(root, "FILES"), files.join("\n") + "\n");
   const code = `const a = await import(${JSON.stringify(new URL("file://" + path.join(root, "gw", "appfiles.mjs")).href)});

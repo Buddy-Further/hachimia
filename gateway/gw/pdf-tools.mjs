@@ -63,7 +63,7 @@ function pdfEnv(work, src = process.env) {
   const env = {};
   for (const k of ["SHELL", "LD_LIBRARY_PATH", "LD_PRELOAD", "LANG", "TZ", "FONTCONFIG_FILE", "FONTCONFIG_PATH", "SystemRoot", "WINDIR",
     "CCAPP_LD", "CCAPP_SELF_EXE", "CCAPP_GLIBC_LIB", "CCAPP_GLIBC_PRELOAD", "CCAPP_BIONIC_PRELOAD", "CCAPP_EXEC", "CCAPP_BIN", "CCAPP_PREFIX",
-    "TERMUX_APP__DATA_DIR", "TERMUX_APP__LEGACY_DATA_DIR", "TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE"])
+    "TERMUX_APP__DATA_DIR", "TERMUX_APP__LEGACY_DATA_DIR", "TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE", "ANDROID__BUILD_VERSION_SDK"])
     if (src[k] != null) env[k] = src[k];
   if (src.CCAPP_BIONIC_PRELOAD) env.LD_PRELOAD = src.CCAPP_BIONIC_PRELOAD;
   const dirs = [PREFIX && path.join(PREFIX, "bin"), src.CCAPP_BIN, "/system/bin", "/system/xbin"].filter(Boolean);

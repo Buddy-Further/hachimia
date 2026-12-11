@@ -26,7 +26,116 @@ const MAX_FRAME = 2 * 1024 * 1024;      // 单条 SSE 事件上限
 const MAX_TOOL_ARGS = 1024 * 1024;
 const MAX_ERR_BODY = 4096;
 const UPSTREAM_TIMEOUT_MS = 10 * 60 * 1000;
+export const DEFAULT_OPENAI_MAX_CONCURRENCY = 6;
+export const MIN_OPENAI_MAX_CONCURRENCY = 1;
+export const MAX_OPENAI_MAX_CONCURRENCY = 16;
+const DEFAULT_MAX_QUEUE = 24;
+const DEFAULT_MAX_QUEUE_BYTES = 48 * 1024 * 1024;
+const DEFAULT_QUEUE_TIMEOUT_MS = 90_000;
+const DEFAULT_COOLDOWN_BASE_MS = 500;
+const DEFAULT_COOLDOWN_MAX_JITTER_MS = 2_000;
+const DEFAULT_COOLDOWN_CAP_MS = 5_000;
+const SWARM_WORKER_PRUNED_TOOLS = new Set(["run_workflow", "invoke_subagent", "define_subagent", "manage_subagents"]);
+const CHILD_PRUNED_TOOLS = new Set(["run_workflow", "invoke_subagent", "define_subagent", "manage_subagents", "swarm"]);
+const ROOT_WORKFLOW_TOOL = "run_workflow";
 export const OPENAI_MODEL_RE = /^(?!.*:\/\/)[A-Za-z0-9_][A-Za-z0-9_.:/@+-]{0,199}$/;
+export const OPENAI_EFFORTS = ["low", "medium", "high", "xhigh"];
+const EFFORT_SLOTS = ["", ...OPENAI_EFFORTS];
+function normalizeEffort(raw) {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return OPENAI_EFFORTS.includes(s) ? s : "";
+}
+export function parseMaxConcurrency(raw) {
+  let n;
+  if (typeof raw === "number") {
+    n = raw;
+  } else if (typeof raw === "string") {
+    const t = raw.trim();
+    if (!/^\d+$/.test(t)) return null;
+    n = Number(t);
+  } else {
+    return null;
+  }
+  if (!Number.isInteger(n) || n < MIN_OPENAI_MAX_CONCURRENCY || n > MAX_OPENAI_MAX_CONCURRENCY) {
+    return null;
+  }
+  return n;
+}
+export function normalizeMaxConcurrency(raw) {
+  return parseMaxConcurrency(raw) ?? DEFAULT_OPENAI_MAX_CONCURRENCY;
+}
+function resolveMaxConcurrency(raw) {
+  return parseMaxConcurrency(process.env.CCAPP_OPENAI_MAX_CONCURRENCY) ?? normalizeMaxConcurrency(raw);
+}
+function envTruthy(v) {
+  return /^(?:1|true|yes|on)$/i.test(String(v ?? "").trim());
+}
+export function providerAllowsWorkflow(p) {
+  return p?.allowWorkflow === true || envTruthy(p?.extraEnv?.HACHIMIA_OPENAI_ALLOW_WORKFLOW);
+}
+function isOpenAiWorkflowAllowed(conn) {
+  if (conn?.allowWorkflow === true) return true;
+  if (envTruthy(process.env.CCAPP_OPENAI_ALLOW_WORKFLOW) || envTruthy(process.env.HACHIMIA_OPENAI_ALLOW_WORKFLOW)) return true;
+  return false;
+}
+function systemTextOf(request) {
+  const system = field(request, "systemInstruction", "system_instruction");
+  if (!system || !Array.isArray(system.parts)) return "";
+  return system.parts.filter((p) => typeof p?.text === "string").map((p) => p.text).join("\n");
+}
+function declaredToolNamesOf(request) {
+  const names = new Set();
+  if (!Array.isArray(request?.tools)) return names;
+  for (const group of request.tools) {
+    if (!object(group)) continue;
+    const fs = field(group, "functionDeclarations", "function_declarations");
+    if (!Array.isArray(fs)) continue;
+    for (const f of fs) {
+      if (typeof f?.name === "string" && f.name) names.add(f.name);
+    }
+  }
+  return names;
+}
+function usedToolNamesOf(request) {
+  const used = new Set();
+  if (!Array.isArray(request?.contents)) return used;
+  for (const content of request.contents) {
+    if (!Array.isArray(content?.parts)) continue;
+    for (const p of content.parts) {
+      if (!object(p)) continue;
+      const call = field(p, "functionCall", "function_call");
+      if (typeof call?.name === "string" && call.name) used.add(call.name);
+      const res = field(p, "functionResponse", "function_response");
+      if (typeof res?.name === "string" && res.name) used.add(res.name);
+    }
+  }
+  return used;
+}
+function classifyAgentRole(request, declaredNames = null) {
+  const names = declaredNames || declaredToolNamesOf(request);
+  const sys = systemTextOf(request);
+  const isWorkflowChild = names.has("finish");
+  const isSubagent = sys.includes("<subagent_reminder>");
+  const isSwarmWorker = sys.includes("<swarm_worker>");
+  return { isWorkflowChild, isSubagent, isSwarmWorker, isChild: isWorkflowChild || isSubagent || isSwarmWorker };
+}
+function classifyPriority(request) {
+  return classifyAgentRole(request).isChild ? 1 : 0;
+}
+function isThoughtSignatureOnly(part) {
+  const keys = Object.keys(part);
+  if (!keys.length) return false;
+  let hasSig = false;
+  for (const k of keys) {
+    if (k === "thoughtSignature" || k === "thought_signature") {
+      if (typeof part[k] !== "string") return false;
+      hasSig = true;
+    } else {
+      return false;
+    }
+  }
+  return hasSig;
+}
 const LOCAL_KEY = /^[0-9a-f]{48}$/;
 const ERRORS = {
   400: "INVALID_ARGUMENT", 401: "UNAUTHENTICATED", 402: "RESOURCE_EXHAUSTED", 403: "PERMISSION_DENIED",
@@ -119,11 +228,42 @@ function schema(value, depth = 0) {
   return out;
 }
 
-function media(part) {
+const SAFE_MIME_RE = /^[a-z0-9][a-z0-9.+_-]{0,63}\/[a-z0-9][a-z0-9.+_-]{0,63}$/;
+
+function formatMediaSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function cleanBase64(data, { allowUrlSafe = false, allowEmpty = false } = {}) {
+  if (typeof data !== "string") return null;
+  const s = data.replace(/[\r\n\t ]+/g, "");
+  if (!s) return allowEmpty ? "" : null;
+  const re = allowUrlSafe ? /^(?:[A-Za-z0-9+/_-]+={0,2})$/ : /^(?:[A-Za-z0-9+/]+={0,2})$/;
+  if (s.length % 4 === 1 || !re.test(s) || (s.includes("=") && s.length % 4 !== 0)) return null;
+  return s;
+}
+
+function media(part, { allowImage = true } = {}) {
   const inline = field(part, "inlineData", "inline_data");
-  need(inline && /^image\/(png|jpeg|webp|gif)$/.test(field(inline, "mimeType", "mime_type") || "") &&
-    typeof inline.data === "string" && /^(?:[A-Za-z0-9+/]+={0,2})$/.test(inline.data), "Only inline PNG, JPEG, WebP or GIF images are supported.");
-  return { type: "image_url", image_url: { url: `data:${field(inline, "mimeType", "mime_type")};base64,${inline.data}` } };
+  const rawMime = inline ? field(inline, "mimeType", "mime_type") : null;
+  const baseMime = typeof rawMime === "string" ? rawMime.split(";")[0].trim().toLowerCase() : "";
+  need(object(inline) && baseMime.length > 0 && typeof inline.data === "string", "Invalid inline media part.");
+  if (allowImage && /^image\/(png|jpeg|webp|gif)$/.test(baseMime)) {
+    const b64 = cleanBase64(inline.data);
+    need(b64 !== null, "Invalid inline media part.");
+    return { type: "image_url", image_url: { url: `data:${baseMime};base64,${b64}` } };
+  }
+  const b64 = cleanBase64(inline.data, { allowUrlSafe: true, allowEmpty: true });
+  need(b64 !== null, "Invalid inline media part.");
+  const pad = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+  const bytes = b64.length ? Math.max(0, Math.floor((b64.length * 3) / 4) - pad) : 0;
+  const safeMime = SAFE_MIME_RE.test(baseMime) ? baseMime : "application/octet-stream";
+  return {
+    type: "text",
+    text: `[Inline media omitted (${safeMime}, ~${formatMediaSize(bytes)}): OpenAI Chat Completions only supports PNG/JPEG/WebP/GIF images; inspect the local file path if needed.]`,
+  };
 }
 
 function packParts(parts) {
@@ -147,9 +287,10 @@ function toMessages(request) {
     const role = content?.role ?? "user";
     need(["user", "model", "function"].includes(role) && Array.isArray(content?.parts), "Invalid content role or parts.");
     const parts = [], toolExtraParts = [], calls = [], resultMessages = [];
-    // agy 真机把工具结果写成 role:"model" + 纯 functionResponse：只有这种形状才当工具结果，
-    // 带正文/调用的一律仍按 assistant 处理（否则会误报“上一轮工具调用缺结果”）。
-    const resultOnly = content.parts.length > 0 && content.parts.every((p) => field(p, "functionResponse", "function_response") != null);
+    // agy 真机把工具结果写成 role:"model" + 纯 functionResponse（偶尔附带纯 thoughtSignature 占位块）：
+    // 只有这种形状才当工具结果，带正文/调用的一律仍按 assistant 处理（否则会误报“上一轮工具调用缺结果”）。
+    const hasFuncResp = content.parts.some((p) => object(p) && field(p, "functionResponse", "function_response") != null);
+    const resultOnly = hasFuncResp && content.parts.every((p) => object(p) && (field(p, "functionResponse", "function_response") != null || isThoughtSignatureOnly(p)));
     const assistant = role === "model" && !resultOnly;
     if (assistant) {
       need(!pending.length, "Previous tool calls are missing results.");
@@ -181,15 +322,17 @@ function toMessages(request) {
           if (typeof part.text === "string") {
             if (part.text) toolExtraParts.push({ type: "text", text: part.text });
           } else {
-            toolExtraParts.push(media(part));
+            toolExtraParts.push(media(part, { allowImage: true }));
           }
         }
       } else if (p.thought === true) {
         // 历史思考内容不是用户正文
       } else if (typeof p.text === "string") {
         if (p.text) parts.push({ type: "text", text: p.text });
-      } else if (field(p, "inlineData", "inline_data") != null && role !== "model") {
-        parts.push(media(p));
+      } else if (field(p, "inlineData", "inline_data") != null) {
+        parts.push(media(p, { allowImage: role !== "model" }));
+      } else if (isThoughtSignatureOnly(p)) {
+        // agy 可能下发仅含 thoughtSignature 的空签名占位块：安全跳过（保留 fileData 返回 400 的既有契约）
       } else {
         need(false, "Unsupported Gemini content part.");
       }
@@ -201,10 +344,21 @@ function toMessages(request) {
       messages.push(...resultMessages);
       if (toolExtraParts.length) deferredToolParts.push(...toolExtraParts);
       if (parts.length) {
-        need(!pending.length, "Tool results must precede the next user message.");
-        const combined = deferredToolParts.length ? [...deferredToolParts, ...parts] : parts;
-        deferredToolParts = [];
-        messages.push({ role: "user", content: packParts(combined) });
+        if (pending.length) {
+          // 多代理异步回报（如 <SYSTEM_MESSAGE>）可能与未收齐的并行 functionResponse 交错到达：
+          // 顺延至全部 tool 消息发完后再合并输出，满足 OpenAI Chat Completions 协议顺序。
+          if (deferredToolParts.length && deferredToolParts[deferredToolParts.length - 1].type === "text" && parts[0].type === "text") {
+            deferredToolParts.push({ type: "text", text: "\n" });
+          }
+          deferredToolParts.push(...parts);
+        } else {
+          const needNl = deferredToolParts.length && deferredToolParts[deferredToolParts.length - 1].type === "text" && parts[0].type === "text";
+          const combined = deferredToolParts.length
+            ? (needNl ? [...deferredToolParts, { type: "text", text: "\n" }, ...parts] : [...deferredToolParts, ...parts])
+            : parts;
+          deferredToolParts = [];
+          messages.push({ role: "user", content: packParts(combined) });
+        }
       } else if (!pending.length && deferredToolParts.length) {
         messages.push({ role: "user", content: packParts(deferredToolParts) });
         deferredToolParts = [];
@@ -217,7 +371,7 @@ function toMessages(request) {
   return messages;
 }
 
-function toOpenAI(request, model, stream) {
+function toOpenAI(request, model, stream, effort = "", opts = {}) {
   need(object(request), "Expected a Gemini request object.");
   const body = { model, messages: toMessages(request), stream };
   const g = field(request, "generationConfig", "generation_config") ?? {};
@@ -242,6 +396,9 @@ function toOpenAI(request, model, stream) {
   }
   // 不把 agy 默认给自带 Gemini 模型塞的 thinkingConfig 转发成 reasoning_effort：
   // gpt-4o / deepseek-chat / Ollama 等非推理模型及常见兼容代理收到该字段会直接 HTTP 400。
+  // 仅当用户在界面显式选了思考强度（经本机转发层对应的 per-effort 一次性密钥识别）时才透传 reasoning_effort。
+  const eff = normalizeEffort(effort);
+  if (eff) body.reasoning_effort = eff;
 
   const declarations = [];
   need(request.tools == null || Array.isArray(request.tools), "Invalid tools.");
@@ -269,13 +426,37 @@ function toOpenAI(request, model, stream) {
     const mode = fc.mode ?? "AUTO";
     need(["AUTO", "ANY", "NONE", "MODE_UNSPECIFIED"].includes(mode), "Unsupported function calling mode.");
     const allow = field(fc, "allowedFunctionNames", "allowed_function_names");
+    // 不变量 ①：先基于完整声明集合校验 allowedFunctionNames，再做策略裁剪
     if (allow != null) {
       need(Array.isArray(allow) && allow.every((n) => names.has(n)), "Invalid allowed function names.");
       if (allow.length && mode !== "NONE") body.tools = body.tools.filter((t) => allow.includes(t.function.name));
     }
-    if (mode === "NONE") body.tool_choice = "none";
-    if (mode === "ANY") body.tool_choice = body.tools.length === 1 ?
-      { type: "function", function: { name: body.tools[0].function.name } } : "required";
+    // 第二层防套娃零往返裁剪：swarm worker 保留 swarm（由 Layer-1 hooks 精准拦截 swarm.add）并剥离其余派生工具；
+    // 其他子节点（workflow / subagent）移除全部派生工具；根会话按策略 A 默认移除 run_workflow（可由开关放行）。
+    // 不变量 ②：历史 contents 中已出现过的工具名一律保留，避免上游因历史消息引用未知工具而报 HTTP 400。
+    if (opts.pruneTools !== false) {
+      const roleInfo = classifyAgentRole(request, names);
+      const allowWorkflow = opts.allowWorkflow === true;
+      const toPrune = roleInfo.isSwarmWorker
+        ? SWARM_WORKER_PRUNED_TOOLS
+        : (roleInfo.isChild
+          ? CHILD_PRUNED_TOOLS
+          : (!allowWorkflow ? new Set([ROOT_WORKFLOW_TOOL]) : null));
+      if (toPrune) {
+        const usedInHistory = usedToolNamesOf(request);
+        body.tools = body.tools.filter((t) => {
+          const name = t.function.name;
+          return !toPrune.has(name) || usedInHistory.has(name);
+        });
+      }
+    }
+    if (!body.tools.length) {
+      delete body.tools;
+    } else {
+      if (mode === "NONE") body.tool_choice = "none";
+      if (mode === "ANY") body.tool_choice = body.tools.length === 1 ?
+        { type: "function", function: { name: body.tools[0].function.name } } : "required";
+    }
   }
   if (stream) body.stream_options = { include_usage: true };
   return body;
@@ -412,30 +593,58 @@ function json(res, status, body) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
   res.end(JSON.stringify(body));
 }
-function authorized(req, url, key) {
+function authenticate(req, url, keys) {
   const token = req.headers["x-goog-api-key"];
-  if (url.searchParams.has("key") || typeof token !== "string" || !LOCAL_KEY.test(token)) return false;
-  return crypto.timingSafeEqual(Buffer.from(token, "ascii"), Buffer.from(key, "ascii"));
+  if (url.searchParams.has("key") || typeof token !== "string" || !LOCAL_KEY.test(token)) return null;
+  const buf = Buffer.from(token, "ascii");
+  let matched = null;
+  for (const slot of EFFORT_SLOTS) {
+    if (crypto.timingSafeEqual(buf, Buffer.from(keys[slot], "ascii"))) matched = slot;
+  }
+  return matched;
 }
-function readJson(req) {
+function readJson(req, signal) {
   const declared = Number(req.headers["content-length"]);
   if (Number.isFinite(declared) && declared > MAX_BODY) throw new HttpError(413, "Request is too large.");
   return new Promise((resolve, reject) => {
     const chunks = [];
-    let size = 0, failed = false;
-    req.on("data", (chunk) => {
-      if (failed) return;
+    let size = 0, settled = false;
+    const cleanup = () => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("error", onErr);
+      req.off("aborted", onAbort);
+    };
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
+      cleanup();
+      reject(err);
+    };
+    const onAbort = () => fail(new Error("aborted"));
+    const onErr = (err) => fail(err);
+    const onData = (chunk) => {
+      if (settled) return;
       size += chunk.length;
-      if (size > MAX_BODY) { failed = true; chunks.length = 0; reject(new HttpError(413, "Request is too large.")); return; }
+      if (size > MAX_BODY) { fail(new HttpError(413, "Request is too large.")); return; }
       chunks.push(chunk);
-    });
-    req.on("end", () => {
-      if (failed) return;
+    };
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       try {
         resolve(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size))));
       } catch { reject(new BadRequest("Invalid JSON.")); }
-    });
-    req.on("error", reject);
+    };
+    if (signal?.aborted) { onAbort(); return; }
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onErr);
+    req.on("aborted", onAbort);
   });
 }
 
@@ -527,27 +736,67 @@ async function readErrorSnippet(result, apiKey, signal) {
   return { detail, snippet: detail.slice(0, 240) };
 }
 
-/** 针对已知 400 参数差异做一次无损兼容降级（o1/o3/gpt-5 的 max_completion_tokens、旧代理的 stream_options） */
+/** 从上游 400 报错文本里提取模型允许的最大输出 token 上限（无法确定时返回 null，由调用方省略字段交上游默认） */
+function extractMaxTokenCap(s, currentVal) {
+  const patterns = [
+    /\[\s*1\s*,\s*(\d{2,7})\s*\]/,
+    /(?:<=|less than or equal to|at most|not exceed|cannot exceed|exceeds?(?:\s+the\s+maximum(?:\s+allowed)?)?|(?:cannot|must not)\s+be\s+greater\s+than|up to|maximum(?: allowed)?(?: number of)?(?: output| completion)? tokens?(?: is| of)?|max(?:imum)?(?: value)?(?: is| of)?|limit(?: is| of)?)\s*[:=]?\s*(\d{2,7})\b/,
+    /(?:超过|超出|不能超过|最大(?:值|限制)?(?:为|是)?|上限(?:为|是)?)\s*[:：=]?\s*(\d{2,7})\b/,
+    /\b\d{2,7}\)?\s*>\s*(\d{2,7})\b/,
+    /\bbetween\s+\d+\s+and\s+(\d{2,7})\b/,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(s);
+    if (!m) continue;
+    const cap = Number(m[1]);
+    if (Number.isInteger(cap) && cap >= 64 && cap < currentVal) return cap;
+  }
+  return null;
+}
+
+/** 针对已知 400 参数差异做无损兼容降级（推理模型的 max_completion_tokens / max_tokens 超限 / temperature / top_p、旧代理的 stream_options）；
+ *  绝不静默丢弃用户显式请求的 reasoning_effort，免得以为在跑高思考实际已失效。 */
 function fallbackOpenAiBody(body, errSnippet) {
   const s = String(errSnippet || "").toLowerCase();
   let changed = false;
   const next = { ...body };
+  let convertedMaxTokens = false;
   if ("max_tokens" in next && /max_completion_tokens/.test(s)) {
     next.max_completion_tokens = next.max_tokens;
     delete next.max_tokens;
+    changed = true;
+    convertedMaxTokens = true;
+  }
+  const tokKey = "max_completion_tokens" in next ? "max_completion_tokens" : ("max_tokens" in next ? "max_tokens" : null);
+  const mentionsTokField = /\b(?:max_tokens|max_completion_tokens|max_output_tokens)\b/.test(s)
+    || /\b(?:completion|output)\s+tokens?\b/.test(s);
+  const mentionsLimit = /(?:too large|exceed(?:s|ed)?|above maximum|maximum|at most|must be\s*(?:<=|less than|at most|between)|between\s+\d+\s+and\s+\d+|valid range|range\s*(?:is|of)?\s*\[|cannot be greater|greater than|out of range|<=|less than or equal|reduce the length of the messages or completion|超过|超出|大于|上限|最大|不能超过|范围)/.test(s);
+  if (tokKey && !convertedMaxTokens && mentionsTokField && mentionsLimit) {
+    const curVal = Number(next[tokKey]);
+    const cap = Number.isInteger(curVal) ? extractMaxTokenCap(s, curVal) : null;
+    if (cap != null) next[tokKey] = cap;
+    else delete next[tokKey];
     changed = true;
   }
   if ("stream_options" in next && /stream_options/.test(s)) {
     delete next.stream_options;
     changed = true;
   }
+  if ("temperature" in next && /\btemperature\b/.test(s) && /(?:unsupported|not supported|does not support|only the default|cannot be|must be 1|disallowed|forbidden)/.test(s)) {
+    delete next.temperature;
+    changed = true;
+  }
+  if ("top_p" in next && /\btop_p\b/.test(s) && /(?:unsupported|not supported|does not support|only the default|cannot be|must be 1|disallowed|forbidden)/.test(s)) {
+    delete next.top_p;
+    changed = true;
+  }
   return changed ? next : null;
 }
 
 // 只连用户填的那个地址：忽略代理环境变量、不跟随重定向、不把本地密钥带去别处。
-function callUpstream(conn, body, signal) {
+function callUpstream(conn, bodyOrBuf, signal) {
   const url = new URL(chatUrl(conn.baseUrl));
-  const data = JSON.stringify(body);
+  const data = Buffer.isBuffer(bodyOrBuf) ? bodyOrBuf : Buffer.from(JSON.stringify(bodyOrBuf), "utf8");
   const client = url.protocol === "https:" ? https : http;
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -561,7 +810,7 @@ function callUpstream(conn, body, signal) {
       headers: {
         authorization: `Bearer ${conn.apiKey}`,
         "content-type": "application/json",
-        "content-length": Buffer.byteLength(data),
+        "content-length": data.length,
         accept: "application/json, text/event-stream",
         "accept-encoding": "identity",
       },
@@ -678,20 +927,262 @@ function parseResult(text) {
   try { return JSON.parse(text); } catch { throw new BadCompletion("Invalid completion JSON."); }
 }
 
-async function handle(req, res, conn, localKey) {
+// ── Per-Ingress 异步排队调度器（Pre-Read 闸门 + 主会话优先防饥饿 + 429/503 冷却 + 原地热更新）──
+export function createBridgeLimiter(opts = {}) {
+  let maxActive = normalizeMaxConcurrency(opts.maxActive);
+  const maxQueue = Number.isInteger(opts.maxQueue) && opts.maxQueue >= 0 ? opts.maxQueue : DEFAULT_MAX_QUEUE;
+  const maxQueueBytes = Number.isFinite(opts.maxQueueBytes) && opts.maxQueueBytes > 0 ? opts.maxQueueBytes : DEFAULT_MAX_QUEUE_BYTES;
+  const queueTimeoutMs = Number.isFinite(opts.queueTimeoutMs) && opts.queueTimeoutMs > 0 ? opts.queueTimeoutMs : DEFAULT_QUEUE_TIMEOUT_MS;
+  const cooldownBaseMs = Number.isFinite(opts.cooldownBaseMs) && opts.cooldownBaseMs >= 0 ? opts.cooldownBaseMs : DEFAULT_COOLDOWN_BASE_MS;
+  const cooldownMaxJitterMs = Number.isFinite(opts.cooldownMaxJitterMs) && opts.cooldownMaxJitterMs >= cooldownBaseMs
+    ? opts.cooldownMaxJitterMs
+    : Math.max(cooldownBaseMs, DEFAULT_COOLDOWN_MAX_JITTER_MS);
+  const cooldownCapMs = Number.isFinite(opts.cooldownCapMs) && opts.cooldownCapMs >= cooldownBaseMs
+    ? opts.cooldownCapMs
+    : Math.max(cooldownMaxJitterMs, DEFAULT_COOLDOWN_CAP_MS);
+  const now = typeof opts.now === "function" ? opts.now : () => Date.now();
+  const rand = typeof opts.rand === "function" ? opts.rand : () => Math.random();
+
+  let active = 0;
+  let reading = 0;
+  let readingQueuedCount = 0;
+  let readingQueuedBytes = 0;
+  let queuedBytes = 0;
+  let highStreak = 0;
+  let consecutiveThrottles = 0;
+  let cooldownUntil = 0;
+  let cooldownTimer = null;
+  let closed = false;
+
+  const highQueue = [];   // priority === 0（主会话交互 / 标题生成）
+  const normalQueue = []; // priority === 1（子代理 / workflow / swarm）
+
+  const totalQueued = () => highQueue.length + normalQueue.length;
+  const maxReaders = () => maxActive + 4;
+
+  function makeRelease() {
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      if (active > 0) active--;
+      pump();
+    };
+  }
+
+  function armCooldownTimer() {
+    if (closed || cooldownTimer) return;
+    const rem = cooldownUntil - now();
+    if (rem <= 0) return;
+    cooldownTimer = setTimeout(() => {
+      cooldownTimer = null;
+      pump();
+    }, rem);
+    cooldownTimer.unref?.();
+  }
+
+  function removeWaiter(w) {
+    if (w.settled) return false;
+    w.settled = true;
+    const q = w.priority === 0 ? highQueue : normalQueue;
+    const idx = q.indexOf(w);
+    if (idx >= 0) q.splice(idx, 1);
+    queuedBytes = Math.max(0, queuedBytes - w.bytes);
+    if (w.timer) { clearTimeout(w.timer); w.timer = null; }
+    if (w.signal && w.onAbort) w.signal.removeEventListener("abort", w.onAbort);
+    return true;
+  }
+
+  function pickNextWaiter() {
+    if (highQueue.length && normalQueue.length) {
+      if (highStreak >= 2) {
+        highStreak = 0;
+        return normalQueue.shift();
+      }
+      highStreak++;
+      return highQueue.shift();
+    }
+    if (highQueue.length) {
+      highStreak = Math.min(highStreak + 1, 2);
+      return highQueue.shift();
+    }
+    if (normalQueue.length) {
+      highStreak = 0;
+      return normalQueue.shift();
+    }
+    return null;
+  }
+
+  function pump() {
+    if (closed) return;
+    if (now() < cooldownUntil) {
+      if (totalQueued() > 0) armCooldownTimer();
+      return;
+    }
+    while (active < maxActive && totalQueued() > 0) {
+      const w = pickNextWaiter();
+      if (!w || w.settled) continue;
+      w.settled = true;
+      queuedBytes = Math.max(0, queuedBytes - w.bytes);
+      if (w.timer) { clearTimeout(w.timer); w.timer = null; }
+      if (w.signal && w.onAbort) w.signal.removeEventListener("abort", w.onAbort);
+      if (w.signal?.aborted) continue;
+      active++;
+      w.resolve(makeRelease());
+    }
+  }
+
+  function enterRead(estBytes = 0) {
+    if (closed) throw new HttpError(503, "Local bridge closed.");
+    const bytes = Number.isFinite(estBytes) && estBytes > 0 ? estBytes : 0;
+    if (reading >= maxReaders()) {
+      throw new HttpError(429, "Too many concurrent incoming requests to the local bridge.");
+    }
+    const willNeedQueue = (active + reading) >= maxActive || totalQueued() > 0 || now() < cooldownUntil;
+    if (willNeedQueue) {
+      if (totalQueued() + readingQueuedCount >= maxQueue) {
+        throw new HttpError(429, "Local bridge queue is full.");
+      }
+      if (queuedBytes + readingQueuedBytes >= maxQueueBytes || queuedBytes + readingQueuedBytes + bytes > maxQueueBytes) {
+        throw new HttpError(429, "Local bridge queue memory budget exceeded.");
+      }
+    }
+    reading++;
+    if (willNeedQueue) {
+      readingQueuedCount++;
+      readingQueuedBytes += bytes;
+    }
+    let left = false;
+    return () => {
+      if (left) return;
+      left = true;
+      if (reading > 0) reading--;
+      if (willNeedQueue) {
+        if (readingQueuedCount > 0) readingQueuedCount--;
+        readingQueuedBytes = Math.max(0, readingQueuedBytes - bytes);
+      }
+    };
+  }
+
+  function acquire({ bytes = 0, priority = 0, signal = null } = {}) {
+    if (closed) return Promise.reject(new HttpError(503, "Local bridge closed."));
+    if (signal?.aborted) return Promise.reject(new Error("aborted"));
+    const byteCost = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+    const prio = priority === 0 ? 0 : 1;
+    if (active < maxActive && totalQueued() === 0 && now() >= cooldownUntil) {
+      active++;
+      return Promise.resolve(makeRelease());
+    }
+    if (totalQueued() >= maxQueue) {
+      return Promise.reject(new HttpError(429, "Local bridge queue is full."));
+    }
+    if (queuedBytes + byteCost > maxQueueBytes) {
+      return Promise.reject(new HttpError(429, "Local bridge queue memory budget exceeded."));
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        bytes: byteCost,
+        priority: prio,
+        signal,
+        settled: false,
+        timer: null,
+        onAbort: null,
+        resolve,
+        reject,
+      };
+      waiter.onAbort = () => {
+        if (removeWaiter(waiter)) reject(new Error("aborted"));
+      };
+      if (signal) signal.addEventListener("abort", waiter.onAbort, { once: true });
+      waiter.timer = setTimeout(() => {
+        if (removeWaiter(waiter)) reject(new HttpError(504, "Local bridge queue wait timed out."));
+      }, queueTimeoutMs);
+      waiter.timer.unref?.();
+      queuedBytes += byteCost;
+      (prio === 0 ? highQueue : normalQueue).push(waiter);
+      if (now() < cooldownUntil) armCooldownTimer();
+      else pump();
+    });
+  }
+
+  function noteUpstreamThrottle() {
+    if (closed) return 0;
+    consecutiveThrottles++;
+    const jitterSpan = Math.max(0, cooldownMaxJitterMs - cooldownBaseMs);
+    const expBase = cooldownBaseMs * (2 ** Math.min(consecutiveThrottles - 1, 4));
+    const r = Math.max(0, Math.min(1, rand()));
+    const jitter = Math.min(jitterSpan, Math.floor(r * (jitterSpan + 1)));
+    const delay = Math.min(cooldownCapMs, expBase + jitter);
+    cooldownUntil = Math.max(cooldownUntil, now() + delay);
+    if (totalQueued() > 0) armCooldownTimer();
+    return delay;
+  }
+
+  function noteUpstreamSuccess() {
+    consecutiveThrottles = 0;
+    cooldownUntil = 0;
+    if (cooldownTimer) { clearTimeout(cooldownTimer); cooldownTimer = null; }
+    pump();
+  }
+
+  function setMaxActive(n) {
+    const next = normalizeMaxConcurrency(n);
+    maxActive = next;
+    pump();
+    return maxActive;
+  }
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    if (cooldownTimer) { clearTimeout(cooldownTimer); cooldownTimer = null; }
+    const all = [...highQueue, ...normalQueue];
+    highQueue.length = 0;
+    normalQueue.length = 0;
+    queuedBytes = 0;
+    for (const w of all) {
+      if (w.settled) continue;
+      w.settled = true;
+      if (w.timer) { clearTimeout(w.timer); w.timer = null; }
+      if (w.signal && w.onAbort) w.signal.removeEventListener("abort", w.onAbort);
+      w.reject(new HttpError(503, "Local bridge closed."));
+    }
+  }
+
+  function stats() {
+    return {
+      active,
+      reading,
+      queued: totalQueued(),
+      highQueued: highQueue.length,
+      normalQueued: normalQueue.length,
+      queuedBytes,
+      maxActive,
+      maxQueue,
+      maxQueueBytes,
+      queueTimeoutMs,
+      consecutiveThrottles,
+      cooldownUntil,
+      closed,
+    };
+  }
+
+  return { enterRead, acquire, noteUpstreamThrottle, noteUpstreamSuccess, setMaxActive, close, stats };
+}
+
+async function handle(req, res, conn, keys, limiter) {
   const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), UPSTREAM_TIMEOUT_MS);
-  timer.unref?.();
   const signal = stop.signal;
   res.once("close", () => { if (!res.writableFinished) stop.abort(); });
-  let active = false;
+  let upstreamTimer = null;
   try {
     const expectedHost = `${HOST}:${req.socket.localPort}`;
     if (req.socket.remoteAddress !== HOST || req.headers.host !== expectedHost || req.headers.origin || !req.url?.startsWith("/") || req.url.startsWith("//")) {
       throw new HttpError(403, "Only local CLI requests are accepted.");
     }
     const url = new URL(req.url, `http://${expectedHost}`);
-    if (!authorized(req, url, localKey)) throw new HttpError(401, "Invalid local bridge key.");
+    const effort = authenticate(req, url, keys);
+    if (effort == null) throw new HttpError(401, "Invalid local bridge key.");
     const match = /^\/(?:v1beta|v1)\/models(?:\/(.+))?$/.exec(url.pathname);
     if (!match) throw new HttpError(404, "Unknown Gemini route.");
     let id;
@@ -705,29 +1196,50 @@ async function handle(req, res, conn, localKey) {
     const operation = /^(.*):(generateContent|streamGenerateContent)$/.exec(id ?? "");
     if (req.method !== "POST" || !operation) throw new HttpError(404, "Unknown Gemini route.");
     if (!operation[1] || operation[1].length > 200) throw new BadRequest("Invalid Gemini model path.");
-    const count = ++ACTIVE;
-    active = true;
+    const stream = operation[2] === "streamGenerateContent";
+
+    // Pre-Read 准入闸门：先判 Content-Length 超限 (413) 与队满 / 字节预算 / 并发读体上限 (429)，
+    // 转换完成后只执行一次 Buffer.from(JSON.stringify(reqBody)) 并释放原始 Gemini 对象。
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > MAX_BODY) throw new HttpError(413, "Request is too large.");
+    const estBytes = Number.isFinite(declared) && declared > 0 ? declared : 0;
+    const leaveRead = limiter.enterRead(estBytes);
+    let bodyBuf;
+    let priority;
     try {
-      if (count > 8) throw new HttpError(429, "Too many requests to the local bridge.");
-      const stream = operation[2] === "streamGenerateContent";
-      const input = await readJson(req);
-      let reqBody = toOpenAI(input, conn.model, stream);
-      let result = await callUpstream(conn, reqBody, signal);
-      if (result.statusCode === 400) {
+      const input = await readJson(req, signal);
+      priority = classifyPriority(input);
+      const reqBody = toOpenAI(input, conn.model, stream, effort, { allowWorkflow: isOpenAiWorkflowAllowed(conn) });
+      bodyBuf = Buffer.from(JSON.stringify(reqBody), "utf8");
+    } finally {
+      leaveRead();
+    }
+    if (signal.aborted) return;
+
+    // 排队阶段不提前写响应头、走 queueTimeoutMs；拿到执行槽位后再启动 UPSTREAM_TIMEOUT_MS。
+    const release = await limiter.acquire({ bytes: bodyBuf.length, priority, signal });
+    try {
+      upstreamTimer = setTimeout(() => stop.abort(), UPSTREAM_TIMEOUT_MS);
+      upstreamTimer.unref?.();
+      let result = await callUpstream(conn, bodyBuf, signal);
+      let parsedBody = null;
+      for (let attempt = 0; attempt < 5 && result.statusCode === 400; attempt++) {
         const { detail, snippet } = await readErrorSnippet(result, conn.apiKey, signal);
-        const retryBody = !signal.aborted ? fallbackOpenAiBody(reqBody, detail) : null;
-        if (retryBody) {
-          reqBody = retryBody;
-          result = await callUpstream(conn, reqBody, signal);
-        } else {
+        if (parsedBody == null) parsedBody = JSON.parse(bodyBuf.toString("utf8"));
+        const retryBody = !signal.aborted ? fallbackOpenAiBody(parsedBody, detail) : null;
+        if (!retryBody) {
           log(`[openai] 上游返回 HTTP 400${snippet ? `：${snippet}` : ""}`);
           throw new HttpError(400, snippet
             ? `Chat Completions request failed (HTTP 400): ${snippet}`
             : "Chat Completions request failed (HTTP 400). Check the local bridge and its configured upstream.");
         }
+        parsedBody = retryBody;
+        bodyBuf = Buffer.from(JSON.stringify(parsedBody), "utf8");
+        result = await callUpstream(conn, bodyBuf, signal);
       }
       if (result.statusCode !== 200) {
         const status = result.statusCode;
+        if (status === 429 || status === 503) limiter.noteUpstreamThrottle();
         const { snippet } = await readErrorSnippet(result, conn.apiKey, signal);
         log(`[openai] 上游返回 HTTP ${status}${snippet ? `：${snippet}` : ""}`);
         const mapped = [400, 401, 402, 403, 404, 413, 429, 503, 504].includes(status) ? status : 502;
@@ -735,6 +1247,7 @@ async function handle(req, res, conn, localKey) {
           ? `Chat Completions request failed (HTTP ${status}): ${snippet}`
           : `Chat Completions request failed (HTTP ${status}). Check the local bridge and its configured upstream.`);
       }
+      limiter.noteUpstreamSuccess();
       // 少数网关/CDN 不认 accept-encoding: identity，照样压缩；用可控包装解开并保证中断/退出不挂死
       const { body, cleanup } = wrapUpstreamBody(result, signal);
       try {
@@ -742,7 +1255,11 @@ async function handle(req, res, conn, localKey) {
       } finally {
         cleanup();
       }
-    } finally { if (active) ACTIVE--; }
+    } finally {
+      clearTimeout(upstreamTimer);
+      upstreamTimer = null;
+      release();
+    }
   } catch (err) {
     if (res.destroyed || signal.aborted) return;
     if (res.headersSent) { res.destroy(); return; }
@@ -753,10 +1270,9 @@ async function handle(req, res, conn, localKey) {
       "The local bridge connection failed.";
     json(res, status, { error: { code: status, status: ERRORS[status], message } });
   } finally {
-    clearTimeout(timer);
+    if (upstreamTimer) clearTimeout(upstreamTimer);
   }
 }
-let ACTIVE = 0;
 
 // ── 生命周期：同一时刻只保留一份，配置一变就换新的 ────────────────────
 function connectionOf(p) {
@@ -766,47 +1282,104 @@ function connectionOf(p) {
   const model = String(p.defaultModel || "").trim();
   if (!apiKey) throw new Error(tz("OpenAI 兼容接口还没填 API Key"));
   if (!OPENAI_MODEL_RE.test(model)) throw new Error(tz("OpenAI 兼容接口还没填有效的模型名"));
-  return { baseUrl, apiKey, model, sig: JSON.stringify([baseUrl, apiKey, model]) };
+  // maxConcurrency 与 allowWorkflow 刻意不进入 sig：改并发或策略只做原地热更新，零 409、零重建桥、零冷重启 ACP_POOL。
+  const maxConcurrency = resolveMaxConcurrency(p.maxConcurrency);
+  const allowWorkflow = providerAllowsWorkflow(p);
+  return { baseUrl, apiKey, model, maxConcurrency, allowWorkflow, sig: JSON.stringify([baseUrl, apiKey, model]) };
 }
-let CURRENT = null;      // { sig, key, port, url, server, conn }
+let CURRENT = null;      // { sig, key, keys, port, url, server, conn, limiter }
 let STARTING = null;
 let INGRESS_GEN = 0;
+
+function viewIngress(cur, effort) {
+  if (!cur) return null;
+  const eff = normalizeEffort(effort);
+  return { ...cur, key: cur.keys[eff], effort: eff };
+}
 
 function closeCurrent() {
   INGRESS_GEN++;
   const cur = CURRENT;
   CURRENT = null;
   if (!cur) return;
+  try { cur.limiter?.close(); } catch { /* 清理排队调度器失败可忽略 */ }
   try { cur.server.close(); } catch { /* 关闭旧监听失败可忽略 */ }
   try { cur.server.closeAllConnections?.(); } catch { /* 清理旧连接失败可忽略 */ }
 }
 export function closeOpenAiIngress() { closeCurrent(); }
 onShutdown("openai-ingress", closeOpenAiIngress);
 
-/** 同步取已经起好的入口（agyEnv 用）；配置不匹配或还没起好时返回 null */
-export function openAiIngressFor(p) {
+function matchesCurrentIngress(p) {
+  if (!CURRENT) return false;
+  if (p === undefined) return true;
   let conn;
-  try { conn = connectionOf(p); } catch { return null; }
-  return conn && CURRENT && CURRENT.sig === conn.sig ? CURRENT : null;
+  try { conn = connectionOf(p); } catch { return false; }
+  return Boolean(conn && CURRENT.sig === conn.sig);
 }
 
-/** 确保本机入口已按这家配置运行；返回 {key, url, port} */
-export async function ensureOpenAiIngress(p) {
+/** 原地热更新当前运行中 OpenAI 桥的并发上限（不重建端口、不断开在途请求、不重启 ACP_POOL） */
+export function updateOpenAiConcurrency(n, p) {
+  const next = resolveMaxConcurrency(n);
+  if (!matchesCurrentIngress(p)) return { updated: false, maxActive: next };
+  CURRENT.conn.maxConcurrency = next;
+  const applied = CURRENT.limiter.setMaxActive(next);
+  return { updated: true, maxActive: applied };
+}
+
+/** 原地热更新当前运行中 OpenAI 桥的根会话 run_workflow 放行策略 */
+export function updateOpenAiAllowWorkflow(allow, p) {
+  const next = allow === true;
+  if (!matchesCurrentIngress(p)) return { updated: false, allowWorkflow: next };
+  CURRENT.conn.allowWorkflow = next;
+  return { updated: true, allowWorkflow: next };
+}
+
+/** 读取当前运行中 OpenAI 桥的排队调度器快照（供测试与诊断观测） */
+export function getOpenAiBridgeStats() {
+  return CURRENT?.limiter ? CURRENT.limiter.stats() : null;
+}
+
+/** 同步取已经起好的入口（agyEnv 用）；配置不匹配或还没起好时返回 null。
+ *  按 effort 取对应的本机一次性密钥，不同会话并行使用不同思考强度互不串台。 */
+export function openAiIngressFor(p, effort = "") {
+  let conn;
+  try { conn = connectionOf(p); } catch { return null; }
+  return conn && CURRENT && CURRENT.sig === conn.sig ? viewIngress(CURRENT, effort) : null;
+}
+
+/** 确保本机入口已按这家配置运行；返回 {key, keys, effort, url, port} */
+export async function ensureOpenAiIngress(p, effort = "", opts = null) {
   const conn = connectionOf(p);
   if (!conn) return null;
+  const syncLive = () => {
+    if (!CURRENT || CURRENT.sig !== conn.sig) return;
+    if (CURRENT.conn.maxConcurrency !== conn.maxConcurrency) {
+      CURRENT.conn.maxConcurrency = conn.maxConcurrency;
+      CURRENT.limiter.setMaxActive(conn.maxConcurrency);
+    }
+    CURRENT.conn.allowWorkflow = conn.allowWorkflow;
+  };
   while (STARTING) {
     const waitGen = INGRESS_GEN;
     await STARTING.catch(() => { /* 等待前一次启动收尾 */ });
     if (waitGen !== INGRESS_GEN) return null;
-    if (CURRENT && CURRENT.sig === conn.sig) return CURRENT;
+    if (CURRENT && CURRENT.sig === conn.sig) {
+      syncLive();
+      return viewIngress(CURRENT, effort);
+    }
   }
-  if (CURRENT && CURRENT.sig === conn.sig) return CURRENT;
+  if (CURRENT && CURRENT.sig === conn.sig) {
+    syncLive();
+    return viewIngress(CURRENT, effort);
+  }
   STARTING = (async () => {
     closeCurrent();
     const gen = INGRESS_GEN;
-    const key = crypto.randomBytes(24).toString("hex");
+    const keys = Object.create(null);
+    for (const slot of EFFORT_SLOTS) keys[slot] = crypto.randomBytes(24).toString("hex");
+    const limiter = createBridgeLimiter({ maxActive: conn.maxConcurrency, ...(opts?.limiterOpts || {}) });
     const server = http.createServer((req, res) => {
-      handle(req, res, conn, key).catch(() => { try { res.destroy(); } catch { /* 销毁异常连接失败可忽略 */ } });
+      handle(req, res, conn, keys, limiter).catch(() => { try { res.destroy(); } catch { /* 销毁异常连接失败可忽略 */ } });
     });
     server.headersTimeout = 15_000;
     server.requestTimeout = 60_000;
@@ -819,14 +1392,15 @@ export async function ensureOpenAiIngress(p) {
       server.listen(0, HOST);
     });
     if (gen !== INGRESS_GEN) {
+      try { limiter.close(); } catch { /* 启动期间已关闭或被取代，清理调度器失败可忽略 */ }
       try { server.close(); } catch { /* 启动期间已关闭或被取代，关闭监听可忽略 */ }
       try { server.closeAllConnections?.(); } catch { /* 启动期间已关闭或被取代，清理连接可忽略 */ }
       return null;
     }
     const port = server.address().port;
-    CURRENT = { sig: conn.sig, key, port, url: `http://${HOST}:${port}`, server, conn };
-    log(`[openai] 本机 Gemini→OpenAI 转发已就绪：127.0.0.1:${port} → ${new URL(conn.baseUrl).host}`);
+    CURRENT = { sig: conn.sig, key: keys[""], keys, port, url: `http://${HOST}:${port}`, server, conn, limiter };
+    log(`[openai] 本机 Gemini→OpenAI 转发已就绪：127.0.0.1:${port} → ${new URL(conn.baseUrl).host}（并发上限 ${conn.maxConcurrency}）`);
     return CURRENT;
   })().finally(() => { STARTING = null; });
-  return STARTING;
+  return viewIngress(await STARTING, effort);
 }

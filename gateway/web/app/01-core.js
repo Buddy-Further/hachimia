@@ -631,10 +631,10 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     chatEl.scrollTop = chatEl.scrollHeight;
     progTop = chatEl.scrollTop;
   }
-  // 工具事件可能同帧到一批，不要每增一张卡就写 DOM、再量聊天区。
-  // 显式发送、返回最新和重放的收尾仍走原来的 scrollDown。
+  // 工具事件与流式正文块可能同帧到一批，共用同一帧末 rAF 跟底，避免多块连续写 DOM 后反复强制同步 reflow。
+  // 显式发送、返回最新、单块定稿和重放收尾仍走原来的同步 scrollDown。
   let toolFollowGen = -1;
-  function queueToolFollow() {
+  function queueStreamFollow() {
     if (busReplay) return scrollDown();
     if (!stick || touching || view.next != null || document.hidden) return;
     const gen = view.gen;
@@ -643,9 +643,10 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     toolFollowGen = gen;
     scrollRaf = requestAnimationFrame(() => {
       scrollRaf = 0;
-      if (gen === view.gen && view.next == null && !document.hidden && !busReplay) scrollDown();
+      if (gen === view.gen && stick && !touching && view.next == null && !document.hidden && !busReplay) scrollDown();
     });
   }
+  function queueToolFollow() { return queueStreamFollow(); }
   function relTime(ms) {
     const d = Date.now() - ms;
     if (d < 60000) return t("刚刚");
@@ -678,6 +679,36 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
     if (!canCoalesce) return run;
     API_INFLIGHT.set(path, run);
     return run.finally(() => { if (API_INFLIGHT.get(path) === run) API_INFLIGHT.delete(path); });
+  }
+  async function apiRaw(path, opts) {
+    opts = Object.assign({}, opts);
+    opts.headers = Object.assign({ "X-CC-Lang": I18N.lang }, opts.headers);
+    const timeout = opts.timeout === undefined ? API_TIMEOUT : Math.max(0, Number(opts.timeout) || 0);
+    delete opts.timeout;
+    const extSig = opts.signal || null;
+    let timer = 0, ctl = null, onExtAbort = null;
+    if (timeout > 0) {
+      ctl = new AbortController();
+      if (extSig) {
+        if (extSig.aborted) ctl.abort();
+        else { onExtAbort = () => ctl.abort(); extSig.addEventListener("abort", onExtAbort, { once: true }); }
+      }
+      opts.signal = ctl.signal;
+      timer = setTimeout(() => ctl.abort(), timeout);
+    }
+    try {
+      return await fetch(path, opts);
+    } catch (e) {
+      if (ctl && ctl.signal.aborted && !(extSig && extSig.aborted) && e && !e.status) {
+        const err = new Error(t("请求超时：网关没有响应（{n} 秒）", { n: Math.round(timeout / 1000) }));
+        err.timeout = true;
+        throw err;
+      }
+      throw e;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (extSig && onExtAbort) extSig.removeEventListener("abort", onExtAbort);
+    }
   }
   async function apiOnce(path, opts) {
     // X-CC-Lang：网关据此选提示语的语言（网关侧本地化见 claude-apk/i18n/HANDOFF.md）
@@ -1305,14 +1336,24 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
       }
       return (s.startsWith("/") ? "/" : "") + out.join("/");
     };
-    const ro = !!(opts.readonly || /\/\.gemini\/antigravity-cli\/brain\//.test(normPath(path)));
+    const isBlockedBrainPath = (p) => {
+      const m = /\/\.gemini\/antigravity-cli\/brain\/(.*)$/.exec(normPath(p));
+      if (!m) return false;
+      const segs = m[1].split("/").filter(Boolean);
+      if (segs.length < 2 || segs[0].startsWith(".")) return true;
+      for (let i = 1; i < segs.length; i++) {
+        if (segs[i].startsWith(".") && !(segs[i] === ".user_uploaded" && i < segs.length - 1)) return true;
+      }
+      return false;
+    };
+    const hideShare = !!(opts.readonly || isBlockedBrainPath(path));
     $("lightbox-img").src = fileUrl(path);
     $("lightbox-cap").textContent = String(path || "").split("/").pop();
     lightboxEl.dataset.path = path;
     const dl = $("lightbox-dl");
     if (dl) {
-      dl.classList.toggle("hidden", ro);
-      if (!ro) dl.innerHTML = shareIco() + esc(t("分享"));
+      dl.classList.toggle("hidden", hideShare);
+      if (!hideShare) dl.innerHTML = shareIco() + esc(t("分享"));
     }
     MO.cancel(lightboxEl); lightboxEl.classList.remove("hidden");
   }

@@ -11,7 +11,7 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
 // ── D-04：java-en.json ──
 test("D-04 java-en.json 更新通知与相关文案不写 cccodroid / Claude Code", () => {
   const d = JSON.parse(read("android/assets/i18n/java-en.json"));
-  assert.equal(Object.keys(d).length, 550); // 573 - 23 条已无调用的废键（保留动态 Tr.t(it.name) 的「开发工具包」） = 550
+  assert.ok(Object.keys(d).length >= 550, `java-en.json 键数 ${Object.keys(d).length} 不应少于 550`); // 573 - 23 条已无调用的废键 = 550 基线，后续原生 UI 增量只增不减
   for (const [k, v] of Object.entries(d)) {
     assert.doesNotMatch(String(k), /cccodroid/, `键仍含 cccodroid: ${JSON.stringify(k)}`);
     assert.doesNotMatch(String(k), /Claude Code/, `键仍含 Claude Code: ${JSON.stringify(k)}`);
@@ -59,7 +59,7 @@ const REPO_FILES = [
   "scripts/ship.mjs",
   "scripts/changelog.mjs",
   "gateway/web/app/15-pages.js",
-  "HACHIMIA-MIGRATION.md",
+  "docs/archive/HACHIMIA-MIGRATION.md",
   ".github/ISSUE_TEMPLATE/config.yml",
 ];
 for (const f of REPO_FILES) {

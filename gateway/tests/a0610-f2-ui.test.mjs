@@ -10,8 +10,8 @@ const has = (text, re, label) => assert.match(text, re, label);
 test("195-O.9 退出登录成功后刷新状态与额度；登录状态查询失败不清掉已显示的额度", () => {
   const s = src("09-settings.js") + "\n" + src("09b-quota-brief.js");
   has(s, /if \(r\.ok\) \{ refreshStatus\(\); qbLoad\(\); loadQuota\(\)\.catch/, "退出成功要撤额度");
-  has(s, /if \(failed && QB\.cur && QB\.cur\.id === cur\.id\) return QB\.cur;/, "查询失败保留旧额度");
-  has(s, /try \{ st = await api\("\/api\/login\/status"[^;]*\); \} catch \{ failed = true; \}/, "区分失败与未登录");
+  has(s, /if \(failed\) \{[\s\S]*?if \(QB\.cur && QB\.cur\.id === cur\.id\) \{[^}]*return QB\.cur; \}/, "查询失败保留旧额度");
+  has(s, /try \{ st = await api\("\/api\/login\/status"[^;]*\); \}\s*catch(?:\s*\([^)]*\))? \{ failed = true;/, "区分失败与未登录");
 });
 
 test("195-N.7/M.8/O.8 原生跳转失败回 200+ok:false 要提示；更新状态取不到要显示重试；电池电流一律换算 mA", () => {

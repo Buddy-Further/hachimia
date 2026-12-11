@@ -9,7 +9,7 @@ English | [中文](#中文)
 
 ## Reporting a vulnerability
 
-**Please don't report security problems in public issues, Discussions or the QQ group.** Report them privately instead:
+**Please don't report security problems in public issues or the QQ group.** Report them privately instead:
 
 - **[Report a vulnerability](https://github.com/Buddy-Further/hachimia/security/advisories/new)** (GitHub private vulnerability reporting). Only you and the maintainer can see it.
 
@@ -30,8 +30,9 @@ Only the latest release is supported. Fixes are not backported.
 hachimia runs Antigravity CLI (`agy`) on the phone and serves its UI from a local gateway on `127.0.0.2` (and `127.0.0.1` for local tools). Other apps on the same phone can reach loopback ports, so the gateway requires a per-install token alongside Host, Origin and per-request HMAC checks. Things we especially want to hear about:
 
 - getting past the token, Host or Origin checks, or reaching the gateway from a web page or another app;
-- code in an HTML preview, a downloaded file or a web page reaching the gateway or the app's native bridge;
-- path checks that can be escaped (deleting or reading outside the intended folder);
+- code in an HTML preview, a downloaded file, a web page, or the Docked Web Surface escaping `SurfaceRoutePolicy` / `WebMessagePort` restrictions to reach disallowed gateway routes or the app's native bridge;
+- path checks that can be escaped (deleting, reading, or sharing outside the intended folder, including `brain/` artifact checks);
+- bypassing the local `127.0.0.1` OpenAI-compat translation bridge's ephemeral key or Host checks;
 - anything that undermines the download checks for Antigravity CLI, the toolkit or components (see [docs/download-sources.md](docs/download-sources.md));
 - crashing the gateway or wiping data with crafted input.
 
@@ -74,6 +75,7 @@ hachimia aims to follow Google's terms: it doesn't modify Antigravity CLI, doesn
 - **Leftover background programs are surfaced.** Background programs left running by an earlier conversation are listed before the next turn so you can decide whether to keep or stop them.
 - **Asking before changing what controls Antigravity.** The in-memory safety guard (`cc-guard.mjs`) and ACP permission cards gate sensitive operations such as touching credential/config files, reading the screen or clipboard, and sharing files out of the app.
 - **Skipping confirmation for privileged commands is time-limited.** It turns itself off after 24 hours.
+- **Recursion depth defense (`teamwork-guard`).** [`gateway/gw/teamwork-guard.mjs`](gateway/gw/teamwork-guard.mjs) atomically merges a managed global `PreToolUse` guard hook (`~/.gemini/config/plugins/hachimia-recursion-guard/guard.mjs`) into `~/.gemini/config/hooks.json` covering all agents (including `/swarm` workers). Across every mode, child nodes are blocked from invoking `run_workflow`, `define_subagent`, or `swarm(action="add")` (while leaving native Google OAuth `/teamwork` and `/boost` untouched); on non-OAuth (OpenAI / Gemini API key) providers, it additionally caps spawned subagents at 16 per session and batch `swarm.add` at 4, blocks child `invoke_subagent`, and restricts root `run_workflow` unless explicitly allowed.
 
 What this can't do: the app ships a full terminal with Antigravity CLI in it, so someone determined can run it with whatever options they like. Any program running as the app, including commands Antigravity runs, can also rewrite the app's own records along with the files they cover. These checks are aimed at quiet changes and changes driven by prompt injection, not at an attacker who already runs code as the app or has root. The app doesn't filter what the model writes; that's the job of the model provider's safeguards.
 
@@ -86,8 +88,25 @@ The release build also checks the programs themselves, so that something running
 - **The gateway runs from its own copy of its runtime.** Node, the libraries it needs and the glibc it starts runtime processes with are kept in a separate folder (`files/gw`), outside the toolkit, and checked against hashes pinned in the APK before each start. Package upgrades and toolkit updates don't touch it. If it doesn't match, the app copies the right files back or downloads them again; if that fails, the gateway doesn't start.
 - **The app's own helper programs are inside the APK**, where the app itself can't change them.
 - **The gateway and Antigravity CLI can't be debugged by other processes.** They're marked non-dumpable, so other programs running as the app can't attach to them or read and write their memory.
+- **Release APK autopsy (`verify-apk-no-devbridge.mjs`).** CI ([`.github/workflows/apk.yml`](.github/workflows/apk.yml)) and release builds (`scripts/ship.mjs`) run [`scripts/verify-apk-no-devbridge.mjs`](scripts/verify-apk-no-devbridge.mjs) against every built APK to parse `AndroidManifest.xml` and all `classes*.dex` string tables, hard-asserting that release APKs contain no `DevBridgeProvider`, `ha.chi.mia.devbridge`, `DEV_BRIDGE`, or `sharedUserId`.
 
 What's left: there are a few milliseconds between a check and the moment a program is mapped into memory. Developer builds fall back to the toolkit's runtime when the copy can't be restored.
+
+## Isolation boundaries & local bridges
+
+- **Docked Web Surface isolation** ([`NativeWebSurfacePane.java`](android/java/ha/chi/mia/ui/web/NativeWebSurfacePane.java), [`SurfaceBridgeRouter.java`](android/java/ha/chi/mia/ui/web/SurfaceBridgeRouter.java), [`SurfaceRoutePolicy.java`](android/java/ha/chi/mia/ui/model/SurfaceRoutePolicy.java), [`SurfaceCachePolicy.java`](android/java/ha/chi/mia/ui/model/SurfaceCachePolicy.java)): the embedded WebView hosting the 9 center pages, settings, and docked viewers runs under a per-instance random unresolvable virtual origin (`https://<uuid>.surface.hachimia.invalid`) with **zero gateway cookies**, strict CSP, no `MainActivity` `CCApp` JS interface, and **SSE blocked** (`EventSource` disabled; `/api/events`, `/api/chat`, `/api/abort`, `/api/native/`, `/api/perm/answer`, `/api/queue`, `/api/task/stop`, `/api/term`, `/api/screenshot` explicitly denied). Every allowed API call is proxied over a zero-race `WebMessagePort` channel after passing pure-JVM `SurfaceRoutePolicy` method, path, traversal, and preference-key allowlist checks.
+- **OpenAI-compatible in-process translation bridge** ([`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)): binds strictly to loopback `127.0.0.1` only, rejects non-loopback sockets, checks exact `Host`, requires `x-goog-api-key`, and refuses `?key=` query strings. It mints a one-time random local key per gateway process passed to `agy` only via environment variable (never written to disk or logged); your upstream base URL and real API key remain solely in gateway memory and are never written to disk for `agy`. Only `/v1beta|v1/models/<id>:(stream)generateContent` is forwarded, with bounded request/response/SSE frame sizes and model ID rewriting to your configured target model.
+- **Unified share pipeline & `brain/` artifact verification** ([`Share.java`](android/java/ha/chi/mia/Share.java)): `Share.guard()` blocks credential/key files (`secret()`), private data paths outside allowed roots, and multi-hardlink files (`st_nlink > 1`). For Antigravity `brain/` artifacts (`~/.gemini/antigravity-cli/brain/<conv-id>/...`), `Share.isBrainArtifact()` enforces `NOFOLLOW_LINKS` on parent directories and the target regular file, verifies ancestry by canonical path or `(st_dev, st_ino)` (`sameInode`) to handle Android bind-mount aliases safely, and rejects symlinks on every path segment as well as hidden segments (e.g., `.system_generated`, permitting only non-leaf `.user_uploaded`). Shared files are copied into per-share random directories under `exports/shared` with 24-hour expiry and never authorize APK installs, writes, or deletes.
+
+## Formal verification models (Lean 4.36.0)
+
+Security-critical policies and state machines are machine-checked in Lean 4.36.0 (pure `Init`, zero external dependencies, 8 models, 358 public theorems, zero `sorry`; see [`formal/README.md`](formal/README.md) or run `sh formal/verify.sh` to re-verify locally). The core security models are:
+
+- **[`formal/AccessAuth.lean`](formal/AccessAuth.lean)** — gateway Host / Origin / `Sec-Fetch-Site` / Cookie / Token / `X-CC-Sig` HMAC authentication, request-body hash verification, and auth-before-route guarantees (`gateway/gw/access.mjs`, `gateway/server.mjs`, `gateway/gw/http.mjs`, `gateway/gw/devside.mjs`).
+- **[`formal/PathGuard.lean`](formal/PathGuard.lean)** — POSIX path normalization, `(st_dev, st_ino)` bind-mount alias identity, symlink/traversal defense, and `brain/` confinement (`gateway/gw/pathguard.mjs`).
+- **[`formal/SurfacePolicies.lean`](formal/SurfacePolicies.lean)** — universal symbolic proofs over `List Char` for Docked Web Surface API allowlist/denylist, path/pref validation, immutable asset caching, and zero-race `WebMessagePort` handshake (`SurfaceRoutePolicy.java`, `SurfaceCachePolicy.java`).
+
+Other models in [`formal/`](formal/) verify SSE event replay (`BusReplay.lean`), queue/crash reconciliation (`QueueReconcile.lean`), unattended schedule triggers (`Sched.lean`), chat pagination (`PageWindowReducer.lean`), and permission-mode scope isolation (`PermModeScopeTracker.lean`). Formal proofs verify the modeled logic, not the OS kernel, Node/JVM runtime, or unmodeled I/O.
 
 Testing tip: use a spare install or a separate test gateway, never the data you actually use. Some of these bugs delete things.
 
@@ -102,7 +121,7 @@ Testing tip: use a spare install or a separate test gateway, never the data you 
 
 ## 怎么报告
 
-**安全问题请不要发在公开的 Issue、讨论区或 QQ 群里**，请私下报告：
+**安全问题请不要发在公开的 Issue 或 QQ 群里**，请私下报告：
 
 - **[私密报告漏洞](https://github.com/Buddy-Further/hachimia/security/advisories/new)**（GitHub 的私密漏洞报告，只有你和维护者看得到）。
 
@@ -123,8 +142,9 @@ Testing tip: use a spare install or a separate test gateway, never the data you 
 hachimia 在手机上跑 Antigravity CLI（`agy`），界面由一个监听 `127.0.0.2`（本地工具监听 `127.0.0.1`）的本机网关提供。同一台手机上的其他应用也能连上回环端口，所以网关要求每次安装各自生成的令牌，并核验 Host、Origin 与按次 HMAC 签名。特别想知道的是：
 
 - 绕过令牌、Host、Origin 校验，或者从网页、其他应用碰到网关；
-- HTML 预览、下载来的文件或网页里的代码，碰到网关或应用的原生桥；
-- 路径检查能被绕过（删到、读到不该碰的目录）；
+- HTML 预览、下载来的文件、网页或停靠 Web Surface 里的代码，绕过 `SurfaceRoutePolicy` / `WebMessagePort` 白名单碰到未授权网关路由或应用的原生桥；
+- 路径检查能被绕过（删到、读到或分享到不该碰的目录，含 `brain/` 产物校验）；
+- 绕过本机 `127.0.0.1` OpenAI 兼容翻译桥的一次性本地密钥或 Host 检查；
 - 能让 Antigravity CLI、工具包或组件的下载校验失效（见 [docs/download-sources.zh-CN.md](docs/download-sources.zh-CN.md)）；
 - 用构造的输入让网关崩溃或者删掉数据。
 
@@ -167,6 +187,7 @@ hachimia 希望遵守 Google 的条款：不改 Antigravity CLI，不删它的�
 - **残留后台程序先列出来。** 上一轮对话留在后台没退的程序，下一轮开始前列出来让你决定保留还是停止。
 - **敏感操作逐次把关。** 内存态安全守卫（`cc-guard.mjs`）与 ACP 权限卡片会对碰凭据/配置文件、读屏或剪贴板、外发分享等敏感操作二次确认。
 - **特权命令免确认有时限。** 打开 24 小时后自动关掉。
+- **递归深度防御（`teamwork-guard`）。** [`gateway/gw/teamwork-guard.mjs`](gateway/gw/teamwork-guard.mjs) 将受管全局 `PreToolUse` 守卫钩子（`~/.gemini/config/plugins/hachimia-recursion-guard/guard.mjs`）以非破坏式原子写入合并进 `~/.gemini/config/hooks.json`，覆盖全部代理（含 `/swarm` worker）。全模式下均阻止子节点调用 `run_workflow`、`define_subagent` 或 `swarm(action="add")`（不误伤 Google OAuth 原生 `/teamwork` 与 `/boost`）；非 OAuth（OpenAI / Gemini API Key）模式下进一步限制单会话派生总预算 ≤ 16、单次 `swarm.add` 批量 ≤ 4、禁止子节点调用 `invoke_subagent`，并在根会话默认禁止 `run_workflow`（保留显式开关）。
 
 做不到的：应用里有完整的终端，Antigravity CLI 就装在那里，铁了心的人可以自己带任何参数去跑它。以应用身份运行的程序（包括 Antigravity 跑的命令）也能把应用自己的记录连同文件一起改掉。所以这些检查防的是悄悄改、被注入的指令驱动着改，防不住已经能以应用身份跑代码的人，也防不住 root。模型写出什么内容，应用不做过滤，那归模型提供方的安全机制管。
 
@@ -179,7 +200,24 @@ hachimia 希望遵守 Google 的条款：不改 Antigravity CLI，不删它的�
 - **网关用自己那份运行库。** Node、它要的库与运行库单独放在工具包外面的 `files/gw`，每次启动前按安装包里钉好的哈希核一遍。pkg 升级、工具包更新都碰不到它。对不上就把对的文件拷回来或重新下载；还不行，网关就不启动。
 - **应用自己的小程序放在安装包里**，应用自己也改不了。
 - **网关和 Antigravity CLI 不让别的进程调试。** 它们被设成不可转储，以应用身份运行的其他程序没法挂上去，也读写不了它们的内存。
+- **成品 APK 二次验尸（`verify-apk-no-devbridge.mjs`）。** CI（[`.github/workflows/apk.yml`](.github/workflows/apk.yml)）与发版流程（`scripts/ship.mjs`）都会对每个成品 APK 运行 [`scripts/verify-apk-no-devbridge.mjs`](scripts/verify-apk-no-devbridge.mjs)，解析 `AndroidManifest.xml` 与全部 `classes*.dex` 字符串表，强断言正式包不含 `DevBridgeProvider`、`ha.chi.mia.devbridge`、`DEV_BRIDGE` 或 `sharedUserId`。
 
 剩下的口子：从核完到程序真正映射进内存，中间有几毫秒。开发版那份运行库恢复不了时，会退回用工具包里的。
+
+## 隔离边界与本机桥接安全设计
+
+- **停靠 Web Surface 隔离边界**（[`NativeWebSurfacePane.java`](android/java/ha/chi/mia/ui/web/NativeWebSurfacePane.java)、[`SurfaceBridgeRouter.java`](android/java/ha/chi/mia/ui/web/SurfaceBridgeRouter.java)、[`SurfaceRoutePolicy.java`](android/java/ha/chi/mia/ui/model/SurfaceRoutePolicy.java)、[`SurfaceCachePolicy.java`](android/java/ha/chi/mia/ui/model/SurfaceCachePolicy.java)）：承载 9 个整页、设置页与停靠文件查看器的嵌入式 WebView 运行在每次实例随机生成的不可解析虚拟源（`https://<uuid>.surface.hachimia.invalid`）上，保持 **0 网关 Cookie**、严格 CSP、不挂载 `MainActivity` 的 `CCApp` JS 桥，且**禁止 SSE**（禁用 `EventSource` 并显式拒绝 `/api/events`、`/api/chat`、`/api/abort`、`/api/native/`、`/api/perm/answer`、`/api/queue`、`/api/task/stop`、`/api/term`、`/api/screenshot`）。所有放行的接口调用都必须经纯 JVM `SurfaceRoutePolicy` 完成方法、路径、穿越与偏好键白名单校验，再经零竞态 `WebMessagePort` 通道代理转发。
+- **OpenAI 兼容进程内翻译桥**（[`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)）：仅监听回环 `127.0.0.1`，拒绝非回环连接，严格核验 `Host` 与 `x-goog-api-key` 请求头并拒收 `?key=` 查询串；每个网关进程生成随机一次性本地密钥并仅经环境变量传给 `agy`（不写盘、不进日志），上游端点地址与用户真实 API Key 只驻留在网关进程内存中，绝不落盘给 `agy`。桥接层仅转发 `/v1beta|v1/models/<id>:(stream)generateContent`，强制改写模型名为用户配置项，并对请求体、非流式响应与单条 SSE 帧设置严格大小上限。
+- **统一分享管线与 `brain/` 产物校验**（[`Share.java`](android/java/ha/chi/mia/Share.java)）：`Share.guard()` 拦截密钥/凭据文件（`secret()`）、白名单之外的私有目录路径与多硬链接文件（`st_nlink > 1`）。面向 Antigravity 的 `brain/` 产物（`~/.gemini/antigravity-cli/brain/<conv-id>/...`），`Share.isBrainArtifact()` 对父级目录与目标普通文件强制执行 `NOFOLLOW_LINKS` 检查，结合规范路径与 `(st_dev, st_ino)`（`sameInode`）逐级核验祖先归属以兼容安卓绑定挂载路径别名，并拒绝任何路径段中的软链、隐藏会话 ID、隐藏目录/文件（如 `.system_generated`，仅放行非叶段 `.user_uploaded`）与 `.`/`..`；外发时拷入 `exports/shared` 下每次随机新建的子目录（24 小时自动清理），且绝不放行 APK 安装、写入或删除。
+
+## Lean 4.36.0 形式化安全模型索引
+
+安全关键策略与核心状态机均已建立 Lean 4.36.0 形式化模型并通过内核机器核验（纯 `Init` 零外部依赖，共 8 个模型、358 条公开定理、零 `sorry`；索引见 [`formal/README.md`](formal/README.md)，本机可执行 `sh formal/verify.sh` 复验）。核心安全模型如下：
+
+- **[`formal/AccessAuth.lean`](formal/AccessAuth.lean)** — 网关 Host / Origin / `Sec-Fetch-Site` / Cookie / Token / `X-CC-Sig` HMAC 认证、请求体 SHA-256 核验与“先鉴权后路由”不变量（`gateway/gw/access.mjs`、`gateway/server.mjs`、`gateway/gw/http.mjs`、`gateway/gw/devside.mjs`）。
+- **[`formal/PathGuard.lean`](formal/PathGuard.lean)** — POSIX 路径规范化、`(st_dev, st_ino)` 绑定挂载别名身份、软链/路径穿越防御与 `brain/` 产物边界限制（`gateway/gw/pathguard.mjs`）。
+- **[`formal/SurfacePolicies.lean`](formal/SurfacePolicies.lean)** — 基于 `List Char` 的全称符号证明，覆盖停靠 Web Surface 接口黑白名单、路径与偏好键校验、不可变资源缓存及零竞态 `WebMessagePort` 握手（`SurfaceRoutePolicy.java`、`SurfaceCachePolicy.java`）。
+
+[`formal/`](formal/) 中其余模型分别覆盖 SSE 事件重放（`BusReplay.lean`）、队列与崩溃恢复对账（`QueueReconcile.lean`）、无人值守定时调度（`Sched.lean`）、对话分页窗口归约（`PageWindowReducer.lean`）与权限模式作用域隔离（`PermModeScopeTracker.lean`）。形式化证明覆盖所建模的逻辑规则本身，不替代对操作系统内核、Node/JVM 运行时或未建模 I/O 的安全边界评估。
 
 测试时请用一台测试机或单独的测试网关，别用你真正在用的数据。有些问题一触发就会删东西。

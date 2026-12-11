@@ -233,7 +233,7 @@ function bootMergedApp(apiResponder) {
   let instrumented = raw.replace(
     marker,
     `  globalThis.__r56 = {
-      quotaHtml, loginBrief, loadQuota, qbLoad, qbPaint, qcToggle, qcRender, loadAcctCard, paintSetUsage,
+      quotaHtml, loginBrief, loadQuota, qbLoad, qbPaint, qcToggle, qcRender, loadAcctCard, refreshAcctCard, paintSetUsage, refreshStatus, loadUsage,
       usPaint, usDash, state, QB, setCurPage: (p) => { curPage = p; },
       mountPage: (n) => { if (typeof ensurePageMount === "function") ensurePageMount(n); },
       setCurModelHook: (fn) => { curModel = fn; },
@@ -394,6 +394,185 @@ test("R5 & R6 Web UI: stale 缓存警示、已用口径与多模型组切换真�
   assert.doesNotMatch(brFresh.text, /缓存/);
   assert.match(brFresh.text, /已用 18%/);
   assert.match(brFresh.text, /已用 34%/);
+});
+
+test("Web 用量页冷启补画、按钮刷新中状态、?refresh=quota 快路径与过期自动刷新", async () => {
+  const now = Date.now();
+  const reset5h = Math.floor(now / 1000) + 7200;
+  const resetWk = Math.floor(now / 1000) + 4 * 86400;
+  const seenUrls = [];
+  let failRefresh = false;
+  let quotaCalls = 0;
+  let cachedPayload = {
+    loggedIn: true,
+    email: "user@example.com",
+    limits: {
+      at: now - 120_000, // 2 分钟前的旧缓存
+      fiveHour: { used: 22, resetsAt: reset5h },
+      sevenDay: { used: 9, resetsAt: resetWk },
+      groups: [{ key: "gemini", name: "Gemini", shortName: "Gemini", fiveHour: { used: 22, resetsAt: reset5h }, sevenDay: { used: 9, resetsAt: resetWk } }],
+    },
+  };
+  let freshPayload = {
+    loggedIn: true,
+    email: "user@example.com",
+    limits: {
+      at: now,
+      fiveHour: { used: 44, resetsAt: reset5h },
+      sevenDay: { used: 11, resetsAt: resetWk },
+      groups: [{ key: "gemini", name: "Gemini", shortName: "Gemini", fiveHour: { used: 44, resetsAt: reset5h }, sevenDay: { used: 11, resetsAt: resetWk } }],
+    },
+  };
+
+  let releaseRefresh = null;
+  const env = bootMergedApp((url) => {
+    seenUrls.push(url);
+    if (url.startsWith("/api/status")) {
+      return {
+        provider: "antigravity",
+        providerLabel: "Google Antigravity",
+        keyMode: "login",
+        hasKey: true,
+        model: "gemini-4-neon",
+        permissionMode: "default",
+        workspace: "/tmp/ws",
+        providers: [{ id: "antigravity", label: "Google Antigravity", keyMode: "login", login: true, active: true }],
+        auth: { loggedIn: true, email: "user@example.com" },
+      };
+    }
+    if (url === "/api/login/status?refresh=quota") {
+      quotaCalls++;
+      if (failRefresh) throw new Error("timeout");
+      return freshPayload;
+    }
+    if (url.startsWith("/api/login/status")) return cachedPayload;
+    if (url.startsWith("/api/providers")) return { active: "antigravity", providers: [{ id: "antigravity", label: "Google Antigravity", keyMode: "login", login: true }] };
+    if (url.startsWith("/api/usage")) return { hours: {}, quarters: {}, since: now - 86400e3, imported: true };
+    return { ok: true, items: [] };
+  });
+
+  await new Promise((r) => setTimeout(r, 80));
+  const { api, els, win } = env;
+
+  // 1) 模拟原生 Surface 冷启竞态：先打开 usage 页时 serverStatus 为空 -> refreshStatus 回来后应自动补画 #us-acct-cur，并因缓存超过 15s 自动触发一次 ?refresh=quota
+  api.state.serverStatus = null;
+  api.QB.cur = null;
+  els.get("us-acct-cur").innerHTML = "";
+  els.get("us-acct-name").textContent = "";
+  api.setCurPage("usage");
+  await api.loadAcctCard(false);
+  assert.equal(els.get("us-acct-cur").innerHTML, "", "serverStatus 未就绪前首次空画");
+  await api.refreshStatus({ bootRetry: 0 });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(els.get("us-acct-name").textContent, "Google Antigravity");
+  assert.match(els.get("us-acct-cur").innerHTML, /已用 44%/, "refreshStatus 到达并自动刷新过期缓存后应更新为最新 44%");
+  assert.match(els.get("quota-note").textContent, /额度刚刚更新/, "loadAcctCard 应同步更新 #quota-note");
+  assert.equal(quotaCalls, 1, "过期缓存打开用量页应仅自动触发 1 次 ?refresh=quota");
+  assert.ok(seenUrls.includes("/api/login/status?refresh=quota"), "强刷应走 ?refresh=quota 快路径");
+
+  // 2) 手动点击「刷新」：期间按钮禁用且文案切为「刷新中…」，结束后复原；接口报错时保留旧缓存不空白
+  const origFetch = win.fetch;
+  win.fetch = async (u) => {
+    const url = String(u);
+    if (url === "/api/login/status?refresh=quota") {
+      await new Promise((res) => { releaseRefresh = res; });
+      if (failRefresh) return { ok: false, status: 504, headers: new Headers({ "content-type": "application/json" }), json: async () => ({ error: "gateway_timeout" }), text: async () => '{"error":"gateway_timeout"}' };
+    }
+    return origFetch(u);
+  };
+  const btn = els.get("us-acct-ref");
+  btn.isConnected = true;
+  const pRef = api.refreshAcctCard(true);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(btn.disabled, true, "刷新期间 #us-acct-ref 应禁用防连点");
+  assert.equal(btn.textContent, "刷新中…", "刷新期间 #us-acct-ref 应显示「刷新中…」");
+  freshPayload = {
+    ...freshPayload,
+    limits: {
+      ...freshPayload.limits,
+      fiveHour: { used: 51, resetsAt: reset5h },
+      groups: [{ key: "gemini", name: "Gemini", shortName: "Gemini", fiveHour: { used: 51, resetsAt: reset5h }, sevenDay: { used: 11, resetsAt: resetWk } }],
+    },
+  };
+  releaseRefresh();
+  await pRef;
+  assert.equal(btn.disabled, false, "刷新完成后按钮应恢复可点击");
+  assert.equal(btn.textContent, "刷新", "刷新完成后按钮文案应恢复「刷新」");
+  assert.match(els.get("us-acct-cur").innerHTML, /已用 51%/);
+
+  // 3) 手动刷新失败时保留原缓存（51%）且恢复按钮
+  failRefresh = true;
+  const pFail = api.refreshAcctCard(true);
+  await new Promise((r) => setTimeout(r, 15));
+  releaseRefresh();
+  await pFail;
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.textContent, "刷新");
+  assert.match(els.get("us-acct-cur").innerHTML, /已用 51%/, "刷新失败时必须保留原缓存不清空");
+});
+
+test("用量页冷启最费对话补拉 /api/sessions：活会话显示真实标题，已删会话保留占位文案且 15s 内防重复拉取", async () => {
+  const now = Date.now();
+  const qKey = String(Math.floor(now / 900000));
+  let sessCalls = 0;
+  let releaseSessions = null;
+  const usagePayload = {
+    v: 2,
+    since: now - 86400e3,
+    imported: now - 3600e3,
+    hours: {},
+    quarters: {
+      [qKey]: {
+        m: 2, t: 2, tl: 4, i: 700_000_000, o: 5_000_000, c: 600_000_000,
+        s: ["sid-deleted", "sid-live"],
+        md: { "gemini-4-neon": 2 },
+        mt: { "gemini-4-neon": 705_000_000 },
+        st: { "sid-deleted": 400_000_000, "sid-live": 305_000_000 },
+      },
+    },
+  };
+  const env = bootMergedApp((url) => {
+    if (url.startsWith("/api/usage")) return usagePayload;
+    if (url.startsWith("/api/sessions")) {
+      sessCalls++;
+      return {
+        total: 1,
+        sessions: [{ id: "sid-live", title: "评估双前端收口并拆分 36 个 bug", mtime: now, created: now }],
+      };
+    }
+    return { ok: true, items: [] };
+  });
+  await new Promise((r) => setTimeout(r, 60));
+  const { api, els, win } = env;
+
+  // 模拟 P4 隔离 WebView 冷启打开用量页：state.sessions 初始为空，且 /api/sessions 晚于 /api/usage 返回
+  els.get("us-field").classList.add("hidden");
+  api.state.sessions = [];
+  sessCalls = 0;
+  const origFetch = win.fetch;
+  win.fetch = async (u) => {
+    const url = String(u);
+    if (url.startsWith("/api/sessions")) {
+      await new Promise((res) => { releaseSessions = res; });
+    }
+    return origFetch(u);
+  };
+  api.setCurPage("usage");
+  await api.loadUsage();
+  // /api/usage 先回来时，#us-top 尚未拿到标题
+  assert.match(els.get("us-top").innerHTML, /（较早或已删除的会话）/);
+  // 放行 /api/sessions -> 自动重绘 #us-top
+  assert.ok(releaseSessions, "loadUsage 应并发触发 /api/sessions 补拉");
+  releaseSessions();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(sessCalls, 1, "冷启 loadUsage 应拉取 1 次 /api/sessions");
+  assert.match(els.get("us-top").innerHTML, /评估双前端收口并拆分 36 个 bug/, "活会话应显示真实标题");
+  assert.match(els.get("us-top").innerHTML, /（较早或已删除的会话）/, "已删除会话仍保留占位文案");
+
+  // 15s 冷却期内再次 loadUsage 不重复打 /api/sessions
+  win.fetch = origFetch;
+  await api.loadUsage();
+  assert.equal(sessCalls, 1, "15s 内已有会话列表时不重复拉取 /api/sessions");
 });
 
 test("M3 拆分与样式规范：分段行数均在红线内，style.css 含 .us-qseg/.quota-stale 无写死黑白与新增 !important", () => {

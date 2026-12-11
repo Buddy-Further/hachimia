@@ -14,6 +14,7 @@ import { forEachLine, lineWriter, writeAll, zipEntries, zipExtract, zipToFile } 
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { noteManaged } from "./sessmanaged.mjs";
 import { closeAcpSession, hasAcpIdleBurst } from "./acp.mjs";
+import { publish } from "./bus.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sessionBusy = (id) => Boolean(runOfSession(id) || hasAcpIdleBurst(id));
@@ -209,6 +210,7 @@ export function deleteMessage(id, userText, after, which, uuid = "", replyUuid =
   const st = fs.statSync(found.file);
   UNDO.set(id, { backup, size: st.size, mtime: st.mtimeMs, orphanHead });
   log(`删消息 ${id.slice(0, 8)}：第 ${best + 1} 轮的${which === "user" ? "提问" : "回复"}，${drop.size} 行`);
+  publish({ type: "session_msg_deleted", sessionId: id, which, removed: drop.size, size: st.size });
   return { ok: true, removed: drop.size, undo: backup, moved, size: st.size };
 }
 /** 撤销删消息：把备份抄回去。只认这次网关运行里最近一次删除，且之后会话文件没再变过（免得吞掉新的一轮） */
@@ -244,6 +246,7 @@ export function undoDelete(id, backup) {
     }
   }
   log(`撤销删消息 ${id.slice(0, 8)}`);
+  publish({ type: "session_msg_restored", sessionId: id });
   return { ok: true };
 }
 
@@ -883,7 +886,7 @@ export async function exportSessions(ids) {
     entries.push({ name: `sessions/${id}.jsonl`, file: found.file });
     const side = path.join(PATHS.projects, found.project, id);
     if (fs.existsSync(side)) walk(side, `sessions/${id}`);
-    list.push({ id, title: NAMES[id] || meta.title, renamed: !!NAMES[id], cwd: meta.cwd, mtime: fs.statSync(found.file).mtimeMs });
+    list.push({ id, title: NAMES[id] || meta.title, renamed: !!NAMES[id], cwd: meta.cwd, mtime: Math.floor(fs.statSync(found.file).mtimeMs) });
   }
   if (!list.length) throw new Error(tz("没有可导出的会话"));
   entries.unshift({ name: "manifest.json", data: JSON.stringify({ format: "cccodroid-sessions", version: 1, exportedAt: Date.now(), sessions: list }, null, 1) });

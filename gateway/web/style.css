@@ -141,7 +141,7 @@ input,textarea,[contenteditable="true"],#composer input,#composer textarea,#comp
 html:not([data-skin="zhuyue"]) #ctxbar:not(.warn):not(.danger) #ctxfill{background:var(--accent-btn)}
 html:not([data-skin="zhuyue"]) #ctxbar:not(.warn):not(.danger) #ctxtxt{background:linear-gradient(90deg,var(--on-accent) var(--p,0%),var(--fg2) var(--p,0%));-webkit-background-clip:text;background-clip:text;color:transparent}
 html:not([data-skin="zhuyue"]) #ctxbar:not(.warn):not(.danger) #ctxtxt > #ctxctx{color:transparent}
-html[dir="rtl"]:not([data-skin="zhuyue"]) #ctxbar:not(.warn):not(.danger) #ctxtxt{background:linear-gradient(270deg,var(--on-accent) var(--p,0%),var(--fg2) var(--p,0%))}
+html[dir="rtl"]:not([data-skin="zhuyue"]) #ctxbar:not(.warn):not(.danger) #ctxtxt{background-image:linear-gradient(270deg,var(--on-accent) var(--p,0%),var(--fg2) var(--p,0%))}
 /* 快满 / 满了：不换成纯黄纯红那种跳出来的色块，改用按每套主题深浅调过的暖色 / 红色（不用深色 --accent-dim，免得压暗左半段导致 #111 读不清） */
 #ctxbar.warn #ctxfill{background:var(--ctx-warn)}
 #ctxbar.danger #ctxfill{background:linear-gradient(90deg,var(--ctx-warn),var(--ctx-err))}
@@ -271,17 +271,17 @@ th{background:var(--bg3);color:var(--fg);font-weight:600}
 td{color:var(--fg2)}
 
 /* 思考块 */
-.think{border:0;border-inline-start:2px solid var(--line);border-radius:0;margin:8px 0;background:none}
-.think summary{cursor:pointer;padding:6px 11px;font-size:12px;color:var(--fg3);list-style:none;display:flex;gap:6px;align-items:center;user-select:none}
+.think{border:0;border-radius:0;margin:8px 0;background:none}
+.think summary{cursor:pointer;padding:6px 0;font-size:12px;color:var(--fg3);list-style:none;display:flex;gap:6px;align-items:center;user-select:none}
 .think summary::-webkit-details-marker{display:none}
 .think summary::before{content:"▸";transition:transform .15s}
 .think[open] summary::before{transform:rotate(90deg)}
-.think .think-body{padding:0 12px 10px;font-size:12.6px;color:var(--fg2);white-space:pre-wrap;
+.think .think-body{padding:0 0 10px;font-size:12.6px;color:var(--fg2);white-space:pre-wrap;
   overflow-wrap:anywhere}                     /* 超长无空格串别把排版撑爆 */
 /* 2026-10-16：去掉了这里的 content-visibility:auto（排查滚动冻结时拆的，实测不是它的锅）。
    思考正文本来就只在展开时才进 DOM，用不着它省排版 */
 .think summary .think-size{color:var(--fg3);opacity:.7;font-size:11px;font-weight:400}
-.think .think-more{margin:0 12px 10px;background:var(--more-bg);border:1px solid var(--more-line);color:var(--fg2);
+.think .think-more{margin:0 0 10px;background:var(--more-bg);border:1px solid var(--more-line);color:var(--fg2);
   border-radius:8px;padding:5px 10px;font-size:12px}
 .txt{min-width:0}
 
@@ -308,6 +308,7 @@ td{color:var(--fg2)}
 .tgroup.shut:not(.has-perm) > .tg-head .tool-arg{display:block}
 .tgroup.shut:not(.has-perm) > .tg-head .tg-sum{display:none}
 .tg-body>.think,.tg-entry>.think{margin:6px 0}
+.tg-body>.think summary,.tg-entry>.think summary,.tg-body>.think .think-body,.tg-entry>.think .think-body{padding-inline:10px}
 .tg-page[hidden]{display:none}
 .tg-page{display:block;width:100%;text-align:start}
 .tgroup:not(.single) .tg-body{margin-inline-start:12px;padding-inline-start:8px;border-inline-start:1px solid var(--tool-line)}
@@ -1149,6 +1150,9 @@ html[dir="rtl"] .bubble code,html[dir="rtl"] .bubble pre,html[dir="rtl"] .mono{d
 #vw-info{margin:0;font-size:10.5px}
 .vw-acts{display:flex;gap:5px;flex:0 1 auto;min-width:0;overflow-x:auto;max-width:62%}   /* 按窗格宽算：宽屏停靠在右边时 62vw 比窗格还宽 */
 .vw-acts .btn{width:auto;margin:0;flex:0 0 auto;white-space:nowrap}
+.vw-acts .vw-ico{position:sticky;inset-inline-end:0;z-index:1;background:var(--bg);box-shadow:-6px 0 8px -2px var(--bg)}
+html[dir="rtl"] .vw-acts .vw-ico{box-shadow:6px 0 8px -2px var(--bg)}
+html[data-skin="shise"] .vw-acts .vw-ico{background:var(--ss-sc)}
 .ico-share{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;vertical-align:-3px;margin-right:4px}
 .vw-ico{padding-left:9px;padding-right:9px}
 .vw-ico .ico-share{margin-right:0;vertical-align:-3px}
@@ -3325,7 +3329,7 @@ html[data-theme="light"]{--fg3:#6f6a60}
 #ctxbar{overflow:visible}
 #ctxbar::after{content:"";position:absolute;left:0;right:0;top:0;height:48px}
 /* 200-12-10 RTL 下上下文进度条的双色文字分界要跟着从右往左，和填充方向一致 */
-html[dir="rtl"] #ctxbar:is(.warn,.danger) #ctxtxt{background:linear-gradient(270deg,#111 var(--p,0%),var(--fg) var(--p,0%))}
+html[dir="rtl"] #ctxbar:is(.warn,.danger) #ctxtxt{background-image:linear-gradient(270deg,#111 var(--p,0%),var(--fg) var(--p,0%))}
 /* 压缩包（06-files.js）：包内顶栏、多选勾、页脚进度、对话框 */
 .fs-arcbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:7px}
 .fs-arcbar .tiny{flex:1;min-width:0;margin:0}
