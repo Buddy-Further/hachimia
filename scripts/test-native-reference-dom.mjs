@@ -192,16 +192,18 @@ test('Simplified Chinese content and release date, body, installed version, and 
   assert.equal(all(installed[0], 'span')[0].textContent, '已安装');
   release.search('０．１．０');
   assert.ok(shown(content, 'section').includes(notes.at(-1)));
+  const idx0214 = source.findIndex(row => row.v === '0.2.14');
+  assert.ok(idx0214 >= 0);
   release.search('快捷面板新增三项工作流命令');
   assert.deepEqual(shown(directory, 'button').map(b => b.textContent), ['v0.2.14']);
-  assert.deepEqual(shown(content, 'section'), [notes[0]]);
+  assert.deepEqual(shown(content, 'section'), [notes[idx0214]]);
   release.accept({ ...zhTheme, dark: true, bg: '#222222', accent: 'url(https://example.invalid)', installed: '正在使用', fontScale: 1.25 });
   assert.equal(release.documentElement.css.get('--bg'), '#222222');
   assert.equal(release.documentElement.css.has('--accent'), false);
   assert.equal(release.documentElement.style.colorScheme, 'dark');
   assert.equal(release.documentElement.style.fontSize, '125%');
   assert.equal(all(installed[0], 'span')[0].textContent, '正在使用');
-  assert.deepEqual(shown(content, 'section'), [notes[0]]);
+  assert.deepEqual(shown(content, 'section'), [notes[idx0214]]);
 });
 
 test('literal markup is inert, unknown instructions do not act, and pagehide severs the port', () => {
