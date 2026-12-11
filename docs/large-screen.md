@@ -10,7 +10,7 @@ hachimia's P4 workspace (`NativeWorkspaceShell`) is built with pure Android view
 
 | Window width (dp) | Layout | Behavior |
 |---|---|---|
-| `< 840` | **Single column** | Center chat (or docked center page) fills the window. The left session drawer opens as a modal slide-over (`NativeWorkspaceDrawerHost`, with API 31+ `RenderEffect` backdrop blur via `ShellLayoutHelper.applyDrawerBlur`). Opening the file tree, terminal, or a right-side tool panel covers the chat as a modal overlay and hides the soft keyboard automatically. |
+| `< 840` | **Single column** | Center chat (or docked center page) fills the window. The left session drawer opens as a modal slide-over (`NativeWorkspaceDrawerHost`, with `21 dp` outer rounded corners on standard skins / `16 dp` on Shise / `0 dp` on Goucheng, interactive horizontal swipe-to-open/close via `OverlayDrawerSwipeHelper`, and API 31+ `RenderEffect` backdrop blur via `ShellLayoutHelper.applyDrawerBlur`). Opening the file tree, terminal, or a right-side tool panel covers the chat as a modal overlay and hides the soft keyboard automatically. |
 | `≥ 840` (`dockAt`) | **Two columns** | Center chat pairs side by side with **either** the docked left session drawer **or** the docked right pane (file tree, terminal, or right tool panel). Opening the right pane on a two-column window automatically yields the left drawer slot so the chat retains its full reading width (the drawer remains reachable as an overlay via the top-bar button). |
 | `≥ 1000` (`tripleAt`) | **Three columns** | Left session drawer + center chat (or center docked page below the native top bar) + right file tree (or terminal / tool panel) stay docked simultaneously, provided the window satisfies `minDrawer + minChat + minFiles + 2 × divider`. |
 | Short landscape (`height < 500`, `width ≥ 720`, `width > height`) | **Compact drawer default** | When no saved drawer width exists, `ShellLayoutHelper.resolveInitialDrawerWidthDp` initializes the drawer to its compact minimum (`240 dp`) instead of the tablet default (`286 dp`) to preserve horizontal space. |
@@ -25,16 +25,17 @@ When a window narrows (entering split screen, rotating to portrait, or folding a
 
 ## Draggable splitters & width persistence
 
-Docked columns are separated by two native drag handles (`WorkspaceSplitter` — `leftSplitter` and `rightSplitter`):
+Both docked columns (`WorkspaceColumns`: `leftSplitter` and `rightSplitter`) and the narrow/phone overlay drawer (`NativeWorkspaceDrawerHost`: `overlaySplitter`) share the same native drag handle implementation (`WorkspaceSplitter`):
 
-- **Touch & pointer ergonomics**: each handle exposes a `10 dp` hit area, highlights with the theme accent while dragging or focused, shows a horizontal double-arrow pointer cursor on API 24+ mice/trackpads, mirrors drag deltas in RTL layouts, and coalesces layout updates onto the display frame via `postOnAnimation`.
-- **Width limits & persistence** (`ThemePrefs` & `WorkspaceColumns`):
-  - **Left drawer**: default `286 dp`, range `240–560 dp` (`drawer_w`).
+- **Touch & pointer ergonomics**: docked handles expose a `10 dp` hit area and the overlay drawer edge exposes a `16 dp` touch strip centered on the drawer's outer edge; dragging or focusing highlights the edge with the theme accent, API 24+ mice/trackpads show a horizontal double-arrow pointer cursor, RTL layouts mirror drag deltas automatically, and layout updates coalesce onto the display frame via `postOnAnimation`.
+- **Width limits & persistence** (`ThemePrefs`, `ShellLayoutHelper`, `WorkspaceColumns` & `NativeWorkspaceDrawerHost`):
+  - **Docked left drawer**: default `286 dp`, range `240–560 dp` (`drawer_w`).
+  - **Overlay drawer (phones / narrow windows)**: default `286 dp`, range `200–560 dp` while reserving at least `40 dp` of scrim margin (`native_overlay_drawer_w`).
   - **Center chat**: protected minimum width `340 dp` (`minChat`).
   - **Right file tree**: default `340 dp`, range `280–680 dp` (`native_files_w`).
   - **Terminal & tool panes**: remember their widths independently (`native_terminal_w`, `native_tool_w`).
   - When both side panes compete for space, the side you dragged most recently takes width priority (`native_split_end`).
-- **Reset to default**: double-tap (or click / keyboard-activate) either splitter to snap that column back to its default width.
+- **Reset to default**: double-tap (or click / keyboard-activate) any splitter to snap that pane back to its default width.
 
 ## Back-key / back-gesture priority
 

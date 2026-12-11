@@ -383,6 +383,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     private void onJumpBottomClicked() { layoutHelper.onJumpBottomClicked(foldState, this::syncStateImmediate); }
     private void onCopySelectionClicked() { layoutHelper.onCopySelectionClicked(); }
     private void onClearSelectionClicked() { layoutHelper.onClearSelectionClicked(); }
+    boolean hasActiveSelection() { return layoutHelper.hasActiveSelection(); }
     private void renderChrome(ChatState s) {
         if (destroyed) return;
         layoutHelper.renderChrome(s);

@@ -10,7 +10,7 @@ hachimia 的 P4 纯原生工作台（`NativeWorkspaceShell`）完全基于 Andro
 
 | 窗口宽度（dp） | 布局形态 | 交互行为 |
 |---|---|---|
-| `< 840` | **单栏聚焦** | 中栏对话（或停靠整页）占满窗口。左栏会话抽屉以模态浮层滑入（`NativeWorkspaceDrawerHost`，API 31+ 由 `ShellLayoutHelper.applyDrawerBlur` 对背景叠加 `RenderEffect` 轻度模糊）。打开文件树、终端或右栏工具时以全窗格覆盖层呈现，并自动收起软键盘。 |
+| `< 840` | **单栏聚焦** | 中栏对话（或停靠整页）占满窗口。左栏会话抽屉以模态浮层滑入（`NativeWorkspaceDrawerHost`，外侧两角按皮肤收圆 `21 dp` / 拾色 `16 dp` / 构成 `0 dp`，支持 `OverlayDrawerSwipeHelper` 对话区横滑拉出与侧栏/遮罩横滑推回，API 31+ 由 `ShellLayoutHelper.applyDrawerBlur` 对背景叠加 `RenderEffect` 轻度模糊）。打开文件树、终端或右栏工具时以全窗格覆盖层呈现，并自动收起软键盘。 |
 | `≥ 840`（`dockAt`） | **双栏停靠** | 中栏对话与**左栏会话抽屉**或**右栏面板**（文件树 / 终端 / 工具面板）二者之一并排停靠。在双栏宽度下打开右栏面板时，左栏抽屉自动让位以确保对话阅读宽度充足（仍可通过顶栏按钮浮层拉出）。 |
 | `≥ 1000`（`tripleAt`） | **三栏停靠** | 当窗口同时满足 `minDrawer + minChat + minFiles + 2 × divider` 时，左栏会话抽屉 + 中栏对话（或顶栏下方的停靠整页）+ 右栏文件树（或终端 / 工具面板）三栏同时常驻停靠。 |
 | 矮横屏（`高 < 500`、`宽 ≥ 720` 且 `宽 > 高`） | **紧凑抽屉初值** | 若用户尚未手动拖拽保存过抽屉宽度，`ShellLayoutHelper.resolveInitialDrawerWidthDp` 会将左栏初始宽度设为紧凑下限 `240 dp`（而非平板默认 `286 dp`），把更多水平空间留给对话。 |
@@ -25,11 +25,12 @@ hachimia 的 P4 纯原生工作台（`NativeWorkspaceShell`）完全基于 Andro
 
 ## 可拖拽分栏条与宽度记忆
 
-停靠栏之间放置两条共用同一实现的原生分栏触区（`WorkspaceSplitter`：`leftSplitter` 与 `rightSplitter`）：
+停靠栏之间（`WorkspaceColumns`：`leftSplitter` 与 `rightSplitter`）以及手机/窄屏浮层会话抽屉外缘（`NativeWorkspaceDrawerHost`：`overlaySplitter`）共用同一原生分栏触区实现（`WorkspaceSplitter`）：
 
-- **手势与外设细节**：每条触区宽 `10 dp`，拖拽或获焦时以主题强调色高亮；API 24+ 连接鼠标/触控板时自动切换双向水平缩放光标；RTL 布局自动反向计算位移；拖动过程经 `postOnAnimation` 对齐屏幕刷新帧提交，松手后才落盘保存宽度。
-- **栏宽范围与持久化（`ThemePrefs` & `WorkspaceColumns`）**：
-  - **左栏抽屉**：默认 `286 dp`，范围 `240–560 dp`（`drawer_w`）。
+- **手势与外设细节**：停靠分栏触区宽 `10 dp`，手机浮层抽屉外缘触区宽 `16 dp`（居中骑跨抽屉边缘），拖拽或获焦时以主题强调色高亮；API 24+ 连接鼠标/触控板时自动切换双向水平缩放光标；RTL 布局自动反向计算位移；拖动过程经 `postOnAnimation` 对齐屏幕刷新帧提交，松手后才落盘保存宽度。
+- **栏宽范围与持久化（`ThemePrefs`、`ShellLayoutHelper`、`WorkspaceColumns` & `NativeWorkspaceDrawerHost`）**：
+  - **停靠左栏抽屉**：默认 `286 dp`，范围 `240–560 dp`（`drawer_w`）。
+  - **浮层抽屉（手机 / 窄屏）**：默认 `286 dp`，范围 `200–560 dp`，最宽保留至少 `40 dp` 遮罩点击收起区域（`native_overlay_drawer_w`）。
   - **中栏对话**：受保护最小宽度 `340 dp`（`minChat`）。
   - **右栏文件树**：默认 `340 dp`，范围 `280–680 dp`（`native_files_w`）。
   - **终端与工具面板**：各自独立记忆宽度（`native_terminal_w`、`native_tool_w`）。

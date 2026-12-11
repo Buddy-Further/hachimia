@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
@@ -44,6 +45,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
 
     private final WorkspaceColumns columns;
     private final NativeWorkspaceDrawerHost drawerHost;
+    private final OverlayDrawerSwipeHelper drawerSwipe;
     private final FrameLayout centerPageSlot;
     private final FrameLayout settingsOverlaySlot;
     private final NativeChatView chatView;
@@ -66,16 +68,14 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private final Runnable deferredOverlayBlur = this::applyDeferredOverlayBlur;
 
     private void applyDeferredOverlayBlur() {
-        if (!destroyed && overlayDrawerOpen) {
-            ShellLayoutHelper.applyDrawerBlur(columns.chatBackdrop(), true, theme.dpF(2.5f));
-        }
+        if (!destroyed && overlayDrawerOpen) ShellLayoutHelper.applyDrawerBlur(columns.chatBackdrop(), true, theme.dpF(2.5f));
     }
 
     public NativeWorkspaceShell(Activity act) {
         super(act);
         this.act = act;
         this.theme = NativeTheme.defaultTheme(act);
-        drawerHost = new NativeWorkspaceDrawerHost(act, this::closeOverlayDrawer);
+        drawerHost = new NativeWorkspaceDrawerHost(act, theme, this::closeOverlayDrawer);
 
         FrameLayout centerStack = new FrameLayout(act);
         LinearLayout chatColumn = new LinearLayout(act);
@@ -107,9 +107,9 @@ public final class NativeWorkspaceShell extends FrameLayout {
 
         unsubscribeFolder = chatView.controller().store().select(ChatState::cwd, files::setWorkingDirectory);
         chatView.setFilesAction(this::toggleFiles);
-        chatView.setTerminalAction(() -> showTerminal(""));
+        chatView.setTerminalAction(() -> showTerminal("", ""));
         tools = new NativeWorkspaceTools(act, theme, columns, files, composerView, chatView,
-            () -> chatView.controller().store().getState(), this::prepareTool, this::revealFiles, this::showTerminal);
+            () -> chatView.controller().store().getState(), this::prepareTool, this::revealFiles, cwd -> showTerminal(cwd, ""));
         chatView.setBrowserAction(tools::browser);
         chatView.setPaletteAction(this::openCommandPaletteFromTopbar);
 
@@ -165,6 +165,9 @@ public final class NativeWorkspaceShell extends FrameLayout {
         });
 
         drawerHost.syncDrawerPlacement(drawerView, true, false);
+        drawerSwipe = OverlayDrawerSwipeHelper.attach(this, centerStack, columns, drawerHost, drawerView, chatView,
+            composerView, surfaces, () -> destroyed, () -> overlayDrawerOpen, open -> overlayDrawerOpen = open,
+            () -> observedPlan, () -> theme, () -> removeCallbacks(deferredOverlayBlur), this::applyDeferredOverlayBlur);
         NativeKeyboardHelper.attach(act, this, this::onSystemInsets, new NativeKeyboardHelper.ImeAnimationDelegate() {
             private int protectedBelowChat;
             @Override public int computeListLiftPx(int startLift, int endLift) {
@@ -216,9 +219,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         };
     }
 
-    private void runAfterToolClose(Runnable action) {
-        tools.closeThen(() -> { if (!destroyed) action.run(); });
-    }
+    private void runAfterToolClose(Runnable action) { tools.closeThen(() -> { if (!destroyed) action.run(); }); }
 
     private void openFilesFromSurface(String path, boolean sourceFile) {
         runAfterToolClose(() -> {
@@ -231,8 +232,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private void syncCenterPageTopMargin() {
         int topH = chatView.topBarView().getHeight();
         if (topH > 0 && centerPageSlot.getLayoutParams() instanceof FrameLayout.LayoutParams lp && lp.topMargin != topH) {
-            lp.topMargin = topH;
-            centerPageSlot.setLayoutParams(lp);
+            lp.topMargin = topH; centerPageSlot.setLayoutParams(lp);
         }
     }
 
@@ -314,7 +314,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
     public boolean onBackPressed() {
         if (surfaces.isSettingsOpen()) return surfaces.onBackPressed();
         if (composerView.dismissOverlaysIfOpen()) return true;
-        if (overlayDrawerOpen) { closeOverlayDrawer(); return true; }
+        if (overlayDrawerOpen || drawerHost.isSwipeActive()) { closeOverlayDrawer(); return true; }
         if (tools.back()) return true;
         if (terminalOpen()) { terminal.hide(false); return true; }
         if (observedPlan != null && observedPlan.files().width() > 0 && files.back()) return true;
@@ -333,7 +333,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         unsubscribeFolder.run();
         if (terminal != null) terminal.destroy();
         tools.destroy();
-        columns.destroy(); files.destroy();
+        drawerSwipe.cancel(); columns.destroy(); drawerHost.destroy(); files.destroy();
         chatView.setOverlayCovered(false);
         ShellLayoutHelper.applyDrawerBlur(columns.chatBackdrop(), false, 0f);
         controller.destroy(); composerView.destroy(); drawerView.destroy(); chatView.destroy();
@@ -348,8 +348,6 @@ public final class NativeWorkspaceShell extends FrameLayout {
         closeOverlayDrawer();
         if (columns.willOverlayTool()) hideKeyboard();
     }
-
-    private void showTerminal(String cwd) { showTerminal(cwd, ""); }
 
     private void showTerminal(String cwd, String login) {
         boolean hasLogin = login != null && !login.isEmpty();
@@ -386,6 +384,9 @@ public final class NativeWorkspaceShell extends FrameLayout {
         if (ime != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
     }
 
+    @Override public boolean onInterceptTouchEvent(MotionEvent ev) { return drawerSwipe.onInterceptTouchEvent(ev) || super.onInterceptTouchEvent(ev); }
+    @Override public boolean onTouchEvent(MotionEvent ev) { return drawerSwipe.onTouchEvent(ev) || super.onTouchEvent(ev); }
+
     private void toggleDrawer() {
         if (observedPlan == null) return;
         if (observedPlan.canDockDrawer()) {
@@ -397,13 +398,16 @@ public final class NativeWorkspaceShell extends FrameLayout {
     }
 
     private void openOverlayDrawer() {
+        drawerSwipe.cancel(); drawerHost.cancelInteractiveSwipe();
         overlayDrawerOpen = true; chatView.setOverlayCovered(true); syncDrawerPlacement();
         removeCallbacks(deferredOverlayBlur);
         if (UiMotion.enabled()) postDelayed(deferredOverlayBlur, 225L); else applyDeferredOverlayBlur();
     }
 
     private void closeOverlayDrawer() {
-        if (!overlayDrawerOpen) return;
+        drawerSwipe.cancel();
+        if (!overlayDrawerOpen && !drawerHost.isSwipeActive()) return;
+        if (drawerHost.isSwipeActive()) drawerHost.finishSwipe(false, null);
         drawerView.dismissAccountActions(); drawerView.exitNavPinEditMode();
         overlayDrawerOpen = false; syncDrawerPlacement();
     }
@@ -415,21 +419,17 @@ public final class NativeWorkspaceShell extends FrameLayout {
         if (plan == null) return;
         boolean docked = plan.drawerDocked();
         boolean terminalModal = (toolOpen() || terminalOpen()) && plan.terminalOverlay();
-        if (docked || terminalModal) overlayDrawerOpen = false;
-        int totalPx = plan.chat().width(), drawerWidthDp = columns.drawerWidthDp();
-        drawerHost.setOverlayWidth(ShellLayoutHelper.drawerWidthPx(totalPx, theme.density, theme.dp(drawerWidthDp)));
+        if (docked || terminalModal) { drawerSwipe.cancel(); drawerHost.cancelInteractiveSwipe(); overlayDrawerOpen = false; }
+        drawerHost.syncOverlayWidth(plan.chat().width());
         drawerHost.syncDrawerPlacement(drawerView, docked, overlayDrawerOpen);
-        if (!overlayDrawerOpen) {
+        if (!overlayDrawerOpen && !drawerHost.isSwipeActive()) {
             removeCallbacks(deferredOverlayBlur);
             ShellLayoutHelper.applyDrawerBlur(columns.chatBackdrop(), false, 0f);
         }
         chatView.setOverlayCovered(terminalModal || overlayDrawerOpen || plan.filesOverlay());
         columns.setTerminalModal(terminalModal);
         columns.setChatOccluded(terminalModal || plan.filesOverlay());
-        if (terminalModal) {
-            if (toolOpen()) tools.current().focusHeader();
-            else terminal.focusHeader();
-        }
+        if (terminalModal) { if (toolOpen()) tools.current().focusHeader(); else terminal.focusHeader(); }
         dispatchSplitInsets();
         files.setVisible(plan.filesOpen());
     }

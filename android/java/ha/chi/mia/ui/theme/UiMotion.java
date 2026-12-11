@@ -88,6 +88,42 @@ public final class UiMotion {
             }).start();
     }
 
+    /** 浮层抽屉从当前跟手位置平滑落定（展开回 0 或收起至屏外），避免松手跳帧或重播整段动画。 */
+    public static void drawerSettle(View panel, View scrim, boolean open, boolean rtl, float widthPx, Runnable onEnd) {
+        if (panel == null) { if (onEnd != null) onEnd.run(); return; }
+        final int gen = nextGen(panel, TAG_DRAWER_GEN);
+        panel.animate().setListener(null).cancel();
+        if (scrim != null) scrim.animate().setListener(null).cancel();
+        float w = widthPx > 0f ? widthPx
+            : (panel.getWidth() > 0 ? panel.getWidth() : panel.getResources().getDisplayMetrics().density * 300f);
+        float targetX = open ? 0f : (rtl ? w : -w);
+        float targetAlpha = open ? 1f : 0f;
+        float remain = Math.min(1f, Math.abs(targetX - panel.getTranslationX()) / Math.max(1f, w));
+        if (!enabled() || remain <= 0.005f) {
+            if (onEnd != null) onEnd.run();
+            panel.setTranslationX(0f);
+            if (scrim != null) scrim.setAlpha(1f);
+            return;
+        }
+        long dur = open
+            ? Math.max(110L, Math.min(220L, Math.round(remain * 220f)))
+            : Math.max(95L, Math.min(180L, Math.round(remain * 180f)));
+        Interpolator interp = open ? Interp.EASE_OUT_SNAP : Interp.EASE_IN_EXIT;
+        if (scrim != null) scrim.animate().alpha(targetAlpha).setDuration(dur).setInterpolator(interp).start();
+        panel.animate().translationX(targetX).setDuration(dur).setInterpolator(interp)
+            .setListener(new AnimatorListenerAdapter() {
+                private boolean cancelled;
+                @Override public void onAnimationCancel(Animator animation) { cancelled = true; }
+                @Override public void onAnimationEnd(Animator animation) {
+                    if (cancelled || !Integer.valueOf(gen).equals(panel.getTag(TAG_DRAWER_GEN))) return;
+                    panel.animate().setListener(null);
+                    if (onEnd != null) onEnd.run();
+                    panel.setTranslationX(0f);
+                    if (scrim != null) scrim.setAlpha(1f);
+                }
+            }).start();
+    }
+
     private static final long PULSE_PERIOD_MS = 1400L;
     private static final long PULSE_FRAME_MS = 48L;
     private static final long PULSE_HIDDEN_POLL_MS = 500L;

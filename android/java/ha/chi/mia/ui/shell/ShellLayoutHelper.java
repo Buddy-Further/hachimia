@@ -28,6 +28,10 @@ public final class ShellLayoutHelper {
         return widthPx > 0 && minWidePx > 0 && widthPx >= minWidePx;
     }
 
+    public static final int OVERLAY_DRAWER_MIN_DP = 200;
+    public static final int OVERLAY_DRAWER_MAX_DP = ThemePrefs.MAX_DRAWER_W_DP;
+    public static final int OVERLAY_DRAWER_MARGIN_DP = 40;
+
     public static int drawerWidthPx(int containerW, float density, int maxCapPx) {
         float d = Math.max(1f, density);
         int minPx = Math.round(240f * d);
@@ -37,6 +41,50 @@ public final class ShellLayoutHelper {
         int avail = Math.max(0, containerW - marginPx);
         int target = Math.min(cap, Math.max(minPx, avail));
         return Math.min(containerW, Math.max(0, target));
+    }
+
+    public static int clampOverlayDrawerDp(int widthDp) {
+        return Math.max(OVERLAY_DRAWER_MIN_DP, Math.min(OVERLAY_DRAWER_MAX_DP, widthDp));
+    }
+
+    public static int parseOverlayDrawerDp(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return ThemePrefs.DEFAULT_DRAWER_W_DP;
+        try {
+            return clampOverlayDrawerDp(Integer.parseInt(raw.trim()));
+        } catch (NumberFormatException ignored) {
+            /* 非法宽度字符串回退默认 286dp */
+            return ThemePrefs.DEFAULT_DRAWER_W_DP;
+        }
+    }
+
+    /** 浮层抽屉可拖拽宽度：窄屏可缩至 200dp，最宽留出 40dp 遮罩触区（且不超过 560dp 与容器宽度）。 */
+    public static int overlayDrawerWidthPx(int containerW, float density, int wantedPx) {
+        float d = Math.max(1f, density);
+        int minPx = Math.round(OVERLAY_DRAWER_MIN_DP * d);
+        int maxCapPx = Math.round(OVERLAY_DRAWER_MAX_DP * d);
+        if (containerW <= 0) return Math.max(minPx, Math.min(maxCapPx, wantedPx));
+        int marginPx = Math.round(OVERLAY_DRAWER_MARGIN_DP * d);
+        int avail = Math.max(0, containerW - marginPx);
+        int maxPx = Math.min(containerW, Math.min(maxCapPx, Math.max(minPx, avail)));
+        int floorPx = Math.min(minPx, maxPx);
+        return Math.max(floorPx, Math.min(maxPx, wantedPx));
+    }
+
+    /** 浮层抽屉是否具备有效缩放空间（超小自由窗口 ≤ 240dp 时隐藏外缘拖拽条，避免盖住抽屉内按钮）。 */
+    public static boolean canResizeOverlayDrawer(int containerW, float density) {
+        if (containerW <= 0) return false;
+        float d = Math.max(1f, density);
+        int minPx = Math.round(OVERLAY_DRAWER_MIN_DP * d);
+        int marginPx = Math.round(OVERLAY_DRAWER_MARGIN_DP * d);
+        return containerW - marginPx > minPx;
+    }
+
+    /** 浮层外框宽度 = 抽屉宽度 + 半个分栏条触区，使拖拽条正好骑在抽屉外缘且不溢出容器。 */
+    public static int overlayPanelWidthPx(int containerW, int drawerWidthPx, int splitHitPx) {
+        int safeDrawer = Math.max(0, drawerWidthPx);
+        int halfHit = Math.max(0, splitHitPx) / 2;
+        int desired = safeDrawer + halfHit;
+        return containerW > 0 ? Math.min(containerW, desired) : desired;
     }
 
     public static int dockedDrawerWidthPx(int containerW, int minDrawerPx, int minChatPx, int maxDrawerPx, int wantedPx) {

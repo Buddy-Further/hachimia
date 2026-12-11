@@ -6,6 +6,7 @@ import ha.chi.mia.ui.model.ContextUsageState;
 import ha.chi.mia.ui.net.SurfaceGatewayClient;
 import ha.chi.mia.ui.net.TerminalSseReader;
 import ha.chi.mia.ui.shell.NativeContextBarView;
+import ha.chi.mia.ui.shell.OverlayDrawerSwipeHelper;
 import ha.chi.mia.ui.shell.ShellLayoutHelper;
 import ha.chi.mia.ui.shell.WorkspaceGeometry;
 import ha.chi.mia.ui.shell.WorkspaceGeometry.Span;
@@ -67,6 +68,110 @@ public final class A3LayoutAndContextQuotaTest {
         check(ShellLayoutHelper.drawerWidthPx(w419, density, cap286) == cap286, "419dp overlay drawer fits with 56dp margin");
         check(ShellLayoutHelper.drawerWidthPx(700, density, cap286) == 600, "280dp container clamps overlay to 240dp floor");
         check(ShellLayoutHelper.drawerWidthPx(500, density, cap286) == 500, "200dp container never overflows containerW");
+
+        // Draggable phone / narrow overlay drawer sizing & persistence helpers
+        check(ShellLayoutHelper.parseOverlayDrawerDp(null) == 286, "null overlay pref falls back to 286dp");
+        check(ShellLayoutHelper.parseOverlayDrawerDp("  ") == 286, "blank overlay pref falls back to 286dp");
+        check(ShellLayoutHelper.parseOverlayDrawerDp("bad") == 286, "corrupt overlay pref falls back to 286dp");
+        check(ShellLayoutHelper.parseOverlayDrawerDp("120") == 200, "overlay pref clamps below 200dp floor");
+        check(ShellLayoutHelper.parseOverlayDrawerDp("640") == 560, "overlay pref clamps above 560dp cap");
+        check(ShellLayoutHelper.parseOverlayDrawerDp("315") == 315, "valid overlay pref is preserved");
+
+        float phoneDensity = 3.5f;
+        int w361 = Math.round(361f * phoneDensity); // 1264px (narrow portrait phone)
+        int dp286Phone = Math.round(286f * phoneDensity);
+        int dp200Phone = Math.round(200f * phoneDensity);
+        int dp315Phone = Math.round(315f * phoneDensity);
+        int dp321Phone = w361 - Math.round(40f * phoneDensity);
+        check(ShellLayoutHelper.overlayDrawerWidthPx(w361, phoneDensity, dp286Phone) == dp286Phone,
+            "361dp phone overlay drawer keeps 286dp default");
+        check(ShellLayoutHelper.overlayDrawerWidthPx(w361, phoneDensity, dp200Phone) == dp200Phone,
+            "361dp phone overlay drawer can shrink to 200dp");
+        check(ShellLayoutHelper.overlayDrawerWidthPx(w361, phoneDensity, -50) == dp200Phone
+                && ShellLayoutHelper.overlayDrawerWidthPx(w361, phoneDensity, 0) == dp200Phone,
+            "dragging past zero clamps cleanly to 200dp floor without jumping back to default");
+        check(ShellLayoutHelper.overlayDrawerWidthPx(w361, phoneDensity, dp315Phone) == dp315Phone,
+            "361dp phone overlay drawer can widen smoothly to 315dp");
+        check(ShellLayoutHelper.overlayDrawerWidthPx(w361, phoneDensity, Math.round(400f * phoneDensity)) == dp321Phone,
+            "361dp phone overlay drawer reserves 40dp scrim margin on max widen");
+        check(ShellLayoutHelper.overlayDrawerWidthPx(Math.round(768f * density), density, Math.round(620f * density))
+                == Math.round(560f * density),
+            "768dp portrait tablet overlay drawer caps at 560dp");
+        check(ShellLayoutHelper.overlayDrawerWidthPx(Math.round(280f * density), density, cap286)
+                == Math.round(240f * density),
+            "280dp split window leaves 40dp scrim margin");
+        check(ShellLayoutHelper.overlayDrawerWidthPx(Math.round(220f * density), density, cap286)
+                == Math.round(200f * density),
+            "220dp tiny window holds 200dp floor");
+        check(ShellLayoutHelper.overlayDrawerWidthPx(Math.round(180f * density), density, cap286)
+                == Math.round(180f * density)
+                && ShellLayoutHelper.overlayDrawerWidthPx(Math.round(180f * density), density, -10)
+                == Math.round(180f * density),
+            "180dp ultra-tiny window never overflows containerW");
+        check(ShellLayoutHelper.overlayDrawerWidthPx(0, density, Math.round(150f * density))
+                == Math.round(200f * density),
+            "zero-width phase still clamps to [200dp, 560dp]");
+        int hit56 = Math.round(16f * phoneDensity);
+        check(ShellLayoutHelper.overlayPanelWidthPx(w361, dp286Phone, hit56) == dp286Phone + hit56 / 2,
+            "overlay panel adds half splitter hit width so drag handle centers on drawer edge");
+        check(ShellLayoutHelper.overlayPanelWidthPx(450, 450, 40) == 450,
+            "overlay panel width never overflows containerW");
+        check(ShellLayoutHelper.canResizeOverlayDrawer(w361, phoneDensity)
+                && !ShellLayoutHelper.canResizeOverlayDrawer(Math.round(240f * density), density)
+                && !ShellLayoutHelper.canResizeOverlayDrawer(Math.round(180f * density), density)
+                && !ShellLayoutHelper.canResizeOverlayDrawer(0, density),
+            "overlay resize handle only activates when container exceeds 200dp + 40dp scrim margin");
+
+        // Horizontal swipe-to-open/close gesture math (pure JVM parity with legacy Web 19-boot.js)
+        check(OverlayDrawerSwipeHelper.isSupportedPointerTool(android.view.MotionEvent.TOOL_TYPE_FINGER)
+                && OverlayDrawerSwipeHelper.isSupportedPointerTool(android.view.MotionEvent.TOOL_TYPE_UNKNOWN)
+                && !OverlayDrawerSwipeHelper.isSupportedPointerTool(android.view.MotionEvent.TOOL_TYPE_MOUSE)
+                && !OverlayDrawerSwipeHelper.isSupportedPointerTool(android.view.MotionEvent.TOOL_TYPE_STYLUS),
+            "drawer swipe excludes mouse and stylus so drag text selection stays intact");
+        check(OverlayDrawerSwipeHelper.inSystemHorizontalEdge(12f, 1080, 64, 64, true, true)
+                && OverlayDrawerSwipeHelper.inSystemHorizontalEdge(1050f, 1080, 64, 64, true, true)
+                && !OverlayDrawerSwipeHelper.inSystemHorizontalEdge(300f, 1080, 64, 64, true, true)
+                && !OverlayDrawerSwipeHelper.inSystemHorizontalEdge(12f, 1080, 64, 64, false, true)
+                && !OverlayDrawerSwipeHelper.inSystemHorizontalEdge(12f, 1080, 0, 0, true, true),
+            "drawer swipe yields Android 10+ horizontal system back edge zones");
+        check(OverlayDrawerSwipeHelper.decideSwipeLock(7f, 6f, 8f) == 0, "inside 8px slop stays undecided");
+        check(OverlayDrawerSwipeHelper.decideSwipeLock(8f, 0f, 8f) == 1, "horizontal swipe locks at 8px slop");
+        check(OverlayDrawerSwipeHelper.decideSwipeLock(12f, 10f, 8f) == 1, "45-deg diagonal thumb swipe locks");
+        check(OverlayDrawerSwipeHelper.decideSwipeLock(6f, 9f, 8f) == -1, "vertical scroll rejects drawer swipe");
+        check(OverlayDrawerSwipeHelper.decideSwipeLock(-10f, 2f, 8f) == -1, "opposite horizontal swipe rejects");
+        check(Math.abs(OverlayDrawerSwipeHelper.swipeProgressPx(108f, 8f, 1000) - 100f) < 0.01f,
+            "swipe progress deducts slop cleanly");
+        check(Math.abs(OverlayDrawerSwipeHelper.swipeProgressPx(58f, 8f, 250f, 1000) - 300f) < 0.01f,
+            "mid-animation swipe continues seamlessly from baseProgressPx");
+        check(Math.abs(OverlayDrawerSwipeHelper.swipeProgressPx(2000f, 8f, 1000) - 1000f) < 0.01f,
+            "swipe progress clamps at drawerWidthPx");
+        check(Math.abs(OverlayDrawerSwipeHelper.swipeTranslationX(true, 0f, 1000, false) + 1000f) < 0.01f
+                && Math.abs(OverlayDrawerSwipeHelper.swipeTranslationX(true, 1000f, 1000, false)) < 0.01f,
+            "LTR swipe-open tracks from -w to 0");
+        check(Math.abs(OverlayDrawerSwipeHelper.swipeTranslationX(true, 0f, 1000, true) - 1000f) < 0.01f
+                && Math.abs(OverlayDrawerSwipeHelper.swipeTranslationX(false, 250f, 1000, true) - 250f) < 0.01f,
+            "RTL swipe mirrors translation cleanly");
+        check(Math.abs(OverlayDrawerSwipeHelper.swipeTranslationX(false, 300f, 1000, false) + 300f) < 0.01f,
+            "LTR swipe-close pushes drawer left by progress");
+        check(Math.abs(OverlayDrawerSwipeHelper.swipeScrimAlpha(true, 250f, 1000) - 0.25f) < 0.01f
+                && Math.abs(OverlayDrawerSwipeHelper.swipeScrimAlpha(false, 250f, 1000) - 0.75f) < 0.01f,
+            "swipe scrim alpha tracks open 0->1 and close 1->0");
+        check(!OverlayDrawerSwipeHelper.shouldSettleOpen(true, 150f, 1000, 0.1f, phoneDensity),
+            "short slow open drag snaps back shut");
+        check(OverlayDrawerSwipeHelper.shouldSettleOpen(true, 220f, 1000, 0f, phoneDensity),
+            "open drag past 1/5 width opens drawer");
+        check(OverlayDrawerSwipeHelper.shouldSettleOpen(true, 40f, 1000, 1.2f, phoneDensity),
+            "gentle open flick (>0.30 dp/ms) opens drawer");
+        check(!OverlayDrawerSwipeHelper.shouldSettleOpen(true, 450f, 1000, -1.2f, phoneDensity),
+            "reverse flick shuts drawer even after crossing 1/5 open distance");
+        check(OverlayDrawerSwipeHelper.shouldSettleOpen(false, 150f, 1000, 0.1f, phoneDensity),
+            "short slow close drag snaps back open");
+        check(!OverlayDrawerSwipeHelper.shouldSettleOpen(false, 220f, 1000, 0f, phoneDensity),
+            "close drag past 1/5 width shuts drawer");
+        check(!OverlayDrawerSwipeHelper.shouldSettleOpen(false, 40f, 1000, 1.2f, phoneDensity),
+            "gentle close flick shuts drawer");
+        check(OverlayDrawerSwipeHelper.shouldSettleOpen(false, 450f, 1000, -1.2f, phoneDensity),
+            "reverse flick keeps drawer open even after crossing 1/5 close distance");
 
         int colCap = Math.round(860f * density); // 2150px
         int basePad = Math.round(12f * density); // 30px
@@ -278,8 +383,38 @@ public final class A3LayoutAndContextQuotaTest {
             "pane measurement does not reparent the drawer or start file loads synchronously");
         check(shellSrc.contains("theme.dpF(2.5f)") && !shellSrc.contains("theme.dpF(8f)"),
             "NativeWorkspaceShell drawer blur uses subtle 2.5dp radius");
-        check(shellSrc.contains("ShellLayoutHelper.drawerWidthPx(totalPx, theme.density, theme.dp(drawerWidthDp))"),
-            "NativeWorkspaceShell overlay drawer uses 286dp drawerWidthDp cap instead of dockedW");
+        check(shellSrc.contains("drawerHost.syncOverlayWidth(plan.chat().width())")
+                && shellSrc.contains("drawerHost.destroy()")
+                && shellSrc.contains("OverlayDrawerSwipeHelper.attach(")
+                && shellSrc.contains("onInterceptTouchEvent(MotionEvent ev)"),
+            "NativeWorkspaceShell delegates overlay drawer sizing, swipe open/close & cleanup");
+        String drawerHostSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceDrawerHost.java");
+        check(drawerHostSrc.contains("new WorkspaceSplitter(")
+                && drawerHostSrc.contains("NativeTheme.t(\"调整会话栏宽度\")")
+                && drawerHostSrc.contains("KEY_OVERLAY_DRAWER_W")
+                && drawerHostSrc.contains("ShellLayoutHelper.overlayDrawerWidthPx(")
+                && drawerHostSrc.contains("ShellLayoutHelper.overlayPanelWidthPx(")
+                && drawerHostSrc.contains("ShellLayoutHelper.canResizeOverlayDrawer(")
+                && drawerHostSrc.contains("ThemePrefs.DEFAULT_DRAWER_W_DP")
+                && drawerHostSrc.contains("overlayDrawerRightRoundingDp()")
+                && drawerHostSrc.contains("setClipToOutline(")
+                && drawerHostSrc.contains("setVerticalInsetPx(")
+                && drawerHostSrc.contains("beginSwipeOpen(")
+                && drawerHostSrc.contains("beginSwipeClose(")
+                && drawerHostSrc.contains("hitOverlaySplitter(")
+                && drawerHostSrc.contains("stopAnimationsAndReset()")
+                && drawerHostSrc.contains("cancelDrag()"),
+            "NativeWorkspaceDrawerHost exposes rounded overlay frame, edge splitter, swipe hooks and drag cancellation");
+        String swipeSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/OverlayDrawerSwipeHelper.java");
+        check(swipeSrc.contains("VelocityTracker.obtain()")
+                && swipeSrc.contains("velocityTracker.recycle()")
+                && swipeSrc.contains("mapPointToDescendant(shellRoot, overlayTarget,")
+                && swipeSrc.contains("hasEditOrWebAt(overlayTarget,")
+                && swipeSrc.contains("canDescendantScrollHorizontally(activeRoot,")
+                && swipeSrc.contains("cancelDragRevert()")
+                && swipeSrc.contains("isSupportedPointerTool(")
+                && swipeSrc.contains("inSystemHorizontalEdge("),
+            "OverlayDrawerSwipeHelper scopes hit-testing to active layer, uses VelocityTracker, reverts on cancel and guards tool/edge gestures");
 
         String chatSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeChatView.java");
         check(chatSrc.contains("protected void onMeasure(")

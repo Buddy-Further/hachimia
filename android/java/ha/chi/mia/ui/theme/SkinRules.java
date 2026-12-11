@@ -84,6 +84,8 @@ public final class SkinRules {
     public int dockedDrawerDividerDp() { return isSoftTonal() ? 0 : (isHardEdge() ? 2 : 1); }
     public boolean hasDrawerRightRounding() { return isSoftTonal(); }
     public float drawerRightRoundingDp() { return isSoftTonal() ? 16f : 0f; }
+    /** 手机/窄屏浮层抽屉外侧两角圆角（对齐 Web style.css：--g4 = 21dp；拾色 16dp；构成全方角 0dp）。 */
+    public float overlayDrawerRightRoundingDp() { return isHardEdge() ? 0f : (isSoftTonal() ? 16f : 21f); }
     public boolean hasHardShadowInset() { return isHardEdge(); }
     public boolean useHardShadow() { return isHardEdge(); }
 

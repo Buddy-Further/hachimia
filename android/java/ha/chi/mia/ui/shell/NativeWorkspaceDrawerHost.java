@@ -1,25 +1,46 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
+import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Outline;
+import android.graphics.Paint;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 
+import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.UiMotion;
 
-/** 左栏的停靠与浮层容器。测量只摆容器，实际搬动抽屉延至下一次 UI 消息。 */
+/** 左栏的停靠与浮层容器。浮层外缘支持圆角裁切、拖拽放大缩小、双击复位及左右跟手横滑开合。 */
 final class NativeWorkspaceDrawerHost {
+    static final String KEY_OVERLAY_DRAWER_W = "native_overlay_drawer_w";
+    private static final int OVERLAY_SPLIT_HIT_DP = 16;
+
+    private final Activity act;
     final FrameLayout dockedDrawerSlot;
     final FrameLayout overlayLayer;
     private final View scrimView;
-    private final FrameLayout overlayDrawerSlot;
-    private boolean overlayShown, placementSyncPending;
+    private final FrameLayout overlayPanel;
+    private final OverlayDrawerFrame overlayDrawerSlot;
+    private final WorkspaceSplitter overlaySplitter;
+    private final int[] hitLoc = new int[2];
+    private NativeTheme theme;
+    private int overlayContainerW, overlayWidthPx, overlaySavedDp, overlayDragPx, splitHitPx;
+    private boolean overlayShown, placementSyncPending, overlayDragActive, swipeActive, canResizeOverlay, lastRtl, lastDrawerRtl, destroyed;
 
-    NativeWorkspaceDrawerHost(Activity act, Runnable onCloseOverlay) {
+    NativeWorkspaceDrawerHost(Activity act, NativeTheme theme, Runnable onCloseOverlay) {
+        this.act = act;
+        this.theme = theme;
+        overlaySavedDp = ShellLayoutHelper.parseOverlayDrawerDp(
+            NativeHostBridge.readUiPrefs(act).get(KEY_OVERLAY_DRAWER_W));
         dockedDrawerSlot = new FrameLayout(act);
         overlayLayer = new FrameLayout(act);
         overlayLayer.setVisibility(View.GONE);
@@ -27,20 +48,179 @@ final class NativeWorkspaceDrawerHost {
         scrimView.setOnClickListener(v -> onCloseOverlay.run());
         overlayLayer.addView(scrimView, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        overlayDrawerSlot = new FrameLayout(act);
+
+        overlayPanel = new FrameLayout(act);
+        overlayLayer.addView(overlayPanel, new FrameLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
+
+        overlayDrawerSlot = new OverlayDrawerFrame(act);
         // Tapping unused panel space must not reach the scrim or chat behind it.
         overlayDrawerSlot.setClickable(true);
-        overlayLayer.addView(overlayDrawerSlot, new FrameLayout.LayoutParams(
+        overlayPanel.addView(overlayDrawerSlot, new FrameLayout.LayoutParams(
             0, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START));
+
+        overlaySplitter = new WorkspaceSplitter(act, false, () -> overlayWidthPx,
+            this::onDragWidth, this::onCommitWidth, this::onResetWidth);
+        overlaySplitter.setContentDescription(NativeTheme.t("调整会话栏宽度"));
+        overlaySplitter.setVisibility(View.GONE);
+        overlayPanel.addView(overlaySplitter, new FrameLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
+        applyTheme(theme);
     }
 
-    void setOverlayWidth(int width) {
-        ViewGroup.LayoutParams lp = overlayDrawerSlot.getLayoutParams();
-        if (lp.width != width) { lp.width = width; overlayDrawerSlot.setLayoutParams(lp); }
+    int overlayWidthPx() { return overlayWidthPx; }
+    boolean isSwipeActive() { return swipeActive; }
+
+    boolean hitOverlaySplitter(float rawX, float rawY) {
+        if (overlaySplitter.getVisibility() != View.VISIBLE || overlaySplitter.getWidth() <= 0) return false;
+        overlaySplitter.getLocationOnScreen(hitLoc);
+        return rawX >= hitLoc[0] && rawX < hitLoc[0] + overlaySplitter.getWidth()
+            && rawY >= hitLoc[1] && rawY < hitLoc[1] + overlaySplitter.getHeight();
+    }
+
+    float beginSwipeOpen(SessionDrawerView drawer) {
+        if (destroyed) return 0f;
+        cancelDrag();
+        boolean wasVisible = overlayLayer.getVisibility() == View.VISIBLE;
+        boolean rtl = overlayLayer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        float curClosedOffset = wasVisible
+            ? Math.max(0f, Math.min(overlayWidthPx, rtl ? overlayPanel.getTranslationX() : -overlayPanel.getTranslationX()))
+            : overlayWidthPx;
+        float startProgress = Math.max(0f, overlayWidthPx - curClosedOffset);
+        swipeActive = true;
+        syncParent(drawer, overlayDrawerSlot);
+        overlayPanel.animate().setListener(null).cancel();
+        scrimView.animate().setListener(null).cancel();
+        overlaySplitter.setVisibility(View.GONE);
+        overlayLayer.setVisibility(View.VISIBLE);
+        updateSwipeProgress(true, startProgress);
+        return startProgress;
+    }
+
+    float beginSwipeClose(SessionDrawerView drawer) {
+        if (destroyed) return 0f;
+        cancelDrag();
+        drawer.dismissAccountActions();
+        boolean rtl = overlayLayer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        float startProgress = Math.max(0f, Math.min(overlayWidthPx, rtl ? overlayPanel.getTranslationX() : -overlayPanel.getTranslationX()));
+        swipeActive = true;
+        overlayPanel.animate().setListener(null).cancel();
+        scrimView.animate().setListener(null).cancel();
+        overlaySplitter.setVisibility(View.GONE);
+        return startProgress;
+    }
+
+    void updateSwipeProgress(boolean opening, float progressPx) {
+        if (!swipeActive) return;
+        boolean rtl = overlayLayer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        overlayPanel.setTranslationX(OverlayDrawerSwipeHelper.swipeTranslationX(opening, progressPx, overlayWidthPx, rtl));
+        scrimView.setAlpha(OverlayDrawerSwipeHelper.swipeScrimAlpha(opening, progressPx, overlayWidthPx));
+    }
+
+    void finishSwipe(boolean open, Runnable onSettled) {
+        if (!swipeActive) return;
+        swipeActive = false;
+        overlayShown = open;
+        syncSplitterVisibility();
+        boolean rtl = overlayLayer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        UiMotion.drawerSettle(overlayPanel, scrimView, open, rtl, overlayWidthPx, () -> {
+            if (!open && !overlayShown && !swipeActive) overlayLayer.setVisibility(View.GONE);
+            if (onSettled != null) onSettled.run();
+        });
+    }
+
+    void cancelInteractiveSwipe() {
+        if (!swipeActive) return;
+        swipeActive = false;
+        stopAnimationsAndReset();
+        syncSplitterVisibility();
+        if (!overlayShown) overlayLayer.setVisibility(View.GONE);
+    }
+
+    private void stopAnimationsAndReset() {
+        overlayPanel.animate().setListener(null).cancel();
+        scrimView.animate().setListener(null).cancel();
+        overlayPanel.setTranslationX(0f);
+        scrimView.setAlpha(1f);
+    }
+
+    private void syncSplitterVisibility() {
+        overlaySplitter.setVisibility((overlayShown && !swipeActive && canResizeOverlay) ? View.VISIBLE : View.GONE);
+    }
+
+    void syncOverlayWidth(int containerW) {
+        int safeContainer = Math.max(0, containerW);
+        boolean rtl = overlayLayer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        if (safeContainer != overlayContainerW || rtl != lastRtl) {
+            cancelDrag();
+            overlayContainerW = safeContainer;
+            lastRtl = rtl;
+            overlayDrawerSlot.invalidateOutline();
+        }
+        applyOverlayWidth();
+    }
+
+    private int computeOverlayWidthPx() {
+        int wanted = overlayDragActive ? overlayDragPx : theme.dp(overlaySavedDp);
+        return ShellLayoutHelper.overlayDrawerWidthPx(overlayContainerW, theme.density, wanted);
+    }
+
+    private void applyOverlayWidth() {
+        int drawerW = computeOverlayWidthPx();
+        overlayWidthPx = drawerW;
+        canResizeOverlay = ShellLayoutHelper.canResizeOverlayDrawer(overlayContainerW, theme.density);
+        if (!canResizeOverlay && overlayDragActive) cancelDrag();
+        int panelW = canResizeOverlay
+            ? ShellLayoutHelper.overlayPanelWidthPx(overlayContainerW, drawerW, splitHitPx)
+            : drawerW;
+        ViewGroup.LayoutParams dlp = overlayDrawerSlot.getLayoutParams();
+        if (dlp.width != drawerW) { dlp.width = drawerW; overlayDrawerSlot.setLayoutParams(dlp); }
+        ViewGroup.LayoutParams plp = overlayPanel.getLayoutParams();
+        if (plp.width != panelW) { plp.width = panelW; overlayPanel.setLayoutParams(plp); }
+        syncSplitterVisibility();
+    }
+
+    private void onDragWidth(int px) {
+        if (destroyed || !overlayShown || swipeActive) return;
+        overlayDragActive = true;
+        overlayDragPx = px;
+        applyOverlayWidth();
+    }
+
+    private void onCommitWidth() {
+        if (destroyed || !overlayDragActive) return;
+        int committedPx = computeOverlayWidthPx();
+        overlayDragActive = false;
+        if (committedPx > 0) {
+            overlaySavedDp = ShellLayoutHelper.clampOverlayDrawerDp(
+                Math.round(committedPx / Math.max(1f, theme.density)));
+            NativeHostBridge.writeUiPref(act, KEY_OVERLAY_DRAWER_W, String.valueOf(overlaySavedDp));
+        }
+        applyOverlayWidth();
+    }
+
+    private void onResetWidth() {
+        if (destroyed || !overlayShown || swipeActive) return;
+        cancelDrag();
+        overlaySavedDp = ThemePrefs.DEFAULT_DRAWER_W_DP;
+        NativeHostBridge.writeUiPref(act, KEY_OVERLAY_DRAWER_W, null);
+        applyOverlayWidth();
+    }
+
+    void cancelDrag() {
+        overlaySplitter.finish(false);
+        overlayDragActive = false;
+    }
+
+    void destroy() {
+        destroyed = true;
+        cancelDrag();
+        swipeActive = false;
+        stopAnimationsAndReset();
     }
 
     boolean needsDrawerReparent(SessionDrawerView drawer, boolean docked, boolean overlay) {
-        return docked ? drawer.getParent() != dockedDrawerSlot : overlay && drawer.getParent() != overlayDrawerSlot;
+        return docked ? drawer.getParent() != dockedDrawerSlot : (overlay || swipeActive) && drawer.getParent() != overlayDrawerSlot;
     }
 
     void schedulePlacementSync(View root, Runnable onSync) {
@@ -50,29 +230,58 @@ final class NativeWorkspaceDrawerHost {
     }
 
     void syncDrawerPlacement(SessionDrawerView drawer, boolean docked, boolean overlay) {
+        if (swipeActive && !docked) {
+            syncParent(drawer, overlayDrawerSlot);
+            return;
+        }
+        if (swipeActive) cancelInteractiveSwipe();
         // GONE does not detach the view; a separate popup window would otherwise outlive its anchor.
         if ((!docked && !overlay) || !drawer.isShown()) drawer.dismissAccountActions();
         if (docked) syncParent(drawer, dockedDrawerSlot);
         else if (overlay) syncParent(drawer, overlayDrawerSlot);
+        boolean drawerRtl = drawer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        if (drawerRtl != lastDrawerRtl) { lastDrawerRtl = drawerRtl; drawer.applyTheme(theme); }
         if (overlayShown == overlay) return;
         overlayShown = overlay;
         boolean rtl = overlayLayer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         if (overlay) {
+            syncSplitterVisibility();
             overlayLayer.setVisibility(View.VISIBLE);
-            UiMotion.drawerSlideIn(overlayDrawerSlot, scrimView, rtl);
+            UiMotion.drawerSlideIn(overlayPanel, scrimView, rtl);
         } else if (docked) {
-            overlayDrawerSlot.animate().cancel();
-            scrimView.animate().cancel();
+            cancelDrag();
+            syncSplitterVisibility();
+            stopAnimationsAndReset();
             overlayLayer.setVisibility(View.GONE);
         } else {
-            UiMotion.drawerSlideOut(overlayDrawerSlot, scrimView, rtl, () -> {
-                if (!overlayShown) overlayLayer.setVisibility(View.GONE);
+            cancelDrag();
+            syncSplitterVisibility();
+            UiMotion.drawerSlideOut(overlayPanel, scrimView, rtl, () -> {
+                if (!overlayShown && !swipeActive) overlayLayer.setVisibility(View.GONE);
             });
         }
     }
 
-    void applyTheme(NativeTheme theme) {
+    void applyTheme(NativeTheme nextTheme) {
+        if (nextTheme == null) return;
+        theme = nextTheme;
         scrimView.setBackgroundColor(theme.dark ? Color.argb(128, 0, 0, 0) : Color.argb(61, 0, 0, 0));
+        SkinRules rules = theme.tokens.rules;
+        float cornerPx = theme.dpF(rules.overlayDrawerRightRoundingDp());
+        // 浮层外侧已有暗遮罩分隔，圆角皮肤不再额外叠画浅色内描边，避免边缘出现灰亮光带与弧端截断台阶；仅构成硬边保留直边描线。
+        int strokeDp = rules.isHardEdge() ? rules.dockedDrawerDividerDp() : 0;
+        int borderPx = strokeDp > 0 ? theme.borderPx(strokeDp) : 0;
+        int borderColor = strokeDp > 0 ? rules.strokeColor(theme.divider, theme.tokens) : 0;
+        overlayDrawerSlot.setChrome(cornerPx, borderPx, borderColor);
+        overlaySplitter.applyTheme(theme);
+        overlaySplitter.setVerticalInsetPx(Math.round(cornerPx));
+        int hit = theme.dp(OVERLAY_SPLIT_HIT_DP);
+        if (splitHitPx != hit) {
+            splitHitPx = hit;
+            ViewGroup.LayoutParams slp = overlaySplitter.getLayoutParams();
+            if (slp.width != hit) { slp.width = hit; overlaySplitter.setLayoutParams(slp); }
+        }
+        applyOverlayWidth();
     }
 
     private static void syncParent(SessionDrawerView drawer, FrameLayout target) {
@@ -80,5 +289,50 @@ final class NativeWorkspaceDrawerHost {
         if (drawer.getParent() instanceof ViewGroup old) old.removeView(drawer);
         target.addView(drawer, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** 手机/窄屏浮层抽屉外框：硬件圆角裁切外侧上下两角；硬边皮肤（构成）叠画外侧直线描边。 */
+    private static final class OverlayDrawerFrame extends FrameLayout {
+        private final Paint borderPaint = new Paint();
+        private float cornerRadiusPx;
+        private int borderStrokePx, borderColor;
+
+        OverlayDrawerFrame(Context ctx) {
+            super(ctx);
+            borderPaint.setStyle(Paint.Style.FILL);
+            setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View view, Outline outline) {
+                    int w = view.getWidth(), h = view.getHeight();
+                    if (w <= 0 || h <= 0) return;
+                    int r = Math.min(Math.round(cornerRadiusPx), Math.min(w, h / 2));
+                    if (r <= 0) outline.setRect(0, 0, w, h);
+                    else if (view.getLayoutDirection() == LAYOUT_DIRECTION_RTL) outline.setRoundRect(0, 0, w + r, h, r);
+                    else outline.setRoundRect(-r, 0, w, h, r);
+                }
+            });
+        }
+
+        void setChrome(float radiusPx, int strokePx, int color) {
+            float safeR = Math.max(0f, radiusPx);
+            int safeStroke = Math.max(0, strokePx);
+            if (Float.compare(cornerRadiusPx, safeR) == 0 && borderStrokePx == safeStroke && borderColor == color) return;
+            cornerRadiusPx = safeR;
+            borderStrokePx = safeStroke;
+            borderColor = color;
+            borderPaint.setColor(color);
+            setClipToOutline(safeR > 0f);
+            invalidateOutline();
+            invalidate();
+        }
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            super.dispatchDraw(canvas);
+            if (borderStrokePx <= 0 || borderColor == 0) return;
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+            float left = rtl ? 0f : Math.max(0f, w - borderStrokePx);
+            canvas.drawRect(left, 0f, left + borderStrokePx, h, borderPaint);
+        }
     }
 }

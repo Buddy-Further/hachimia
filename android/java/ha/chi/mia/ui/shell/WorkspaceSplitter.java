@@ -26,7 +26,7 @@ final class WorkspaceSplitter extends View {
     private final float slop;
     private boolean active, moved, posted;
     private float downX;
-    private int widthAtDown, pendingPx, dragColor, stroke, pointerId = -1;
+    private int widthAtDown, pendingPx, dragColor, stroke, verticalInsetPx, pointerId = -1;
     private final Runnable flush = this::flushMove;
 
     WorkspaceSplitter(Context context, boolean atEnd, IntSupplier paneWidth, IntConsumer onDrag,
@@ -55,12 +55,18 @@ final class WorkspaceSplitter extends View {
         invalidate();
     }
 
+    void setVerticalInsetPx(int insetPx) {
+        int safe = Math.max(0, insetPx);
+        if (verticalInsetPx != safe) { verticalInsetPx = safe; invalidate(); }
+    }
+
     @Override protected void onDraw(Canvas c) {
         if (!active && !isFocused()) return;
         int size = active ? stroke * 2 : stroke;
         int x = (getWidth() - size) / 2;
+        int top = Math.min(verticalInsetPx, getHeight() / 2);
         paint.setColor(dragColor);
-        c.drawRect(x, 0, x + size, getHeight(), paint);
+        c.drawRect(x, top, x + size, getHeight() - top, paint);
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {

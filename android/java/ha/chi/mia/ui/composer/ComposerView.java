@@ -355,6 +355,7 @@ public final class ComposerView extends LinearLayout {
     }
 
     public void updatePermMode(String mode) { metaBar.updatePermMode(mode); }
+    public boolean hasOverlaysOpen() { return completionCtrl.isOpen(); }
     public boolean dismissOverlaysIfOpen() { return completionCtrl.dismissIfOpen(); }
 
     public void applyTheme(NativeTheme nextTheme) {

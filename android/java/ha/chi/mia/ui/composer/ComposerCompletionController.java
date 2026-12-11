@@ -57,6 +57,8 @@ final class ComposerCompletionController {
         view.hide();
     }
 
+    boolean isOpen() { return view.isShowing(); }
+
     boolean dismissIfOpen() {
         if (view.isShowing()) {
             hide();

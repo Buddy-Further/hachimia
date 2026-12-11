@@ -250,6 +250,7 @@ public final class SkinRulesRegressionTest {
         checkClose(gc.codeBlockCornerDp(), 0f, "goucheng codeBlockCornerDp() == 0f");
         checkClose(gc.toolCardCornerDp(), 0f, "goucheng toolCardCornerDp() == 0f");
         checkClose(gc.tableCornerDp(), 0f, "goucheng tableCornerDp() == 0f");
+        checkClose(gc.overlayDrawerRightRoundingDp(), 0f, "goucheng overlayDrawerRightRoundingDp() == 0f");
         check(gc.navDividerColor(gcT) == gcT.border, "goucheng navDividerColor == t.border");
         SkinRules.ComposerPillStyle gcPill = gc.composerPillStyle(gcT, false);
         check(gcPill.minHeightDp() == 50, "goucheng composerPill minHeightDp == 50");
@@ -269,6 +270,7 @@ public final class SkinRulesRegressionTest {
         checkClose(sh.toolCardCornerDp(), 16f, "shise toolCardCornerDp() == 16f");
         check(sh.hideDockedDrawerDivider(), "shise hideDockedDrawerDivider()");
         check(sh.hasDrawerRightRounding(), "shise hasDrawerRightRounding()");
+        checkClose(sh.overlayDrawerRightRoundingDp(), 16f, "shise overlayDrawerRightRoundingDp() == 16f");
         checkClose(sh.inlineCodeCornerDp(), 6f, "shise inlineCodeCornerDp() == 6f");
         check(sh.navDividerColor(shT) == shT.borderSubtle, "shise navDividerColor == t.borderSubtle");
         SkinRules.ComposerPillStyle shPill = sh.composerPillStyle(shT, false);
@@ -283,6 +285,12 @@ public final class SkinRulesRegressionTest {
         check(na.isPaper(), "native isPaper()");
         checkClose(na.toolCardCornerDp(), 10f, "native toolCardCornerDp() == 10f");
         checkClose(na.tableCornerDp(), 0f, "native tableCornerDp() == 0f");
+        checkClose(na.drawerRightRoundingDp(), 0f, "native docked drawer stays straight 0f");
+        checkClose(na.overlayDrawerRightRoundingDp(), 21f, "native overlay drawer rounds outer corners to 21f");
+        checkClose(SkinRules.forSkin(ThemePrefs.SKIN_QIUSUO).overlayDrawerRightRoundingDp(), 21f,
+            "qiusuo overlay drawer rounds outer corners to 21f");
+        checkClose(SkinRules.forSkin(ThemePrefs.SKIN_ZHUYUE).overlayDrawerRightRoundingDp(), 21f,
+            "zhuyue overlay drawer rounds outer corners to 21f");
         check(!na.useHardShadow(), "native useHardShadow() == false");
         check(!na.useSingleLayerPermStrip(), "native useSingleLayerPermStrip() == false");
         checkClose(na.inlineCodeCornerDp(), 5f, "native inlineCodeCornerDp() == 5f");
