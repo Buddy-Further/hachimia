@@ -39,7 +39,7 @@ final class Mark extends View {
         String skin = c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("skin", "shise");
         boolean own = !c.getSharedPreferences("ui", Context.MODE_PRIVATE).getString(night ? "accent_dark" : "accent_light", "").isEmpty();
         if ("zhuyue".equals(skin) && !own) return Color.parseColor(night ? "#3a8ef6" : "#2b80f7");
-        return BrowserPane.pal(c, night, "accent");
+        return ha.chi.mia.ui.theme.UiPaletteCompat.pal(c, night, "accent");
     }
 
     /** 只画一遍进场就停（不循环扫光） */

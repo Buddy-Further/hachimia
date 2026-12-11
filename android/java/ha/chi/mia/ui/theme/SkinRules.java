@@ -118,7 +118,13 @@ public final class SkinRules {
     public int codeCardOutlineColor(ThemeTokens t) { return cardOutlineColor(t, 0x66); }
 
     public int panelBgColor(ThemeTokens t, boolean dark) {
-        return (isHardEdge() || dark) ? t.bg2 : 0xFFFFFFFF;
+        if (isSoftTonal() || isHardEdge()) return t.bg2;
+        if (dark) return isCrispMono() ? t.bg3 : t.bg2;
+        return 0xFFFFFFFF;
+    }
+
+    public int pageBgColor(ThemeTokens t, boolean dark) {
+        return (isCrispMono() && !dark) ? t.bg2 : t.bg;
     }
 
     public int userBubbleTextColor(ThemeTokens t) { return isSoftTonal() ? t.onPc : t.fg; }

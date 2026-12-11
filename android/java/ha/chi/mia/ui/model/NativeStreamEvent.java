@@ -32,6 +32,8 @@ public sealed interface NativeStreamEvent permits
     NativeStreamEvent.AgEvent,
     NativeStreamEvent.SubDoneEvent,
     NativeStreamEvent.SessionSwitched,
+    NativeStreamEvent.SchedSignal,
+    NativeStreamEvent.CapsUpdated,
     NativeStreamEvent.Heartbeat {
 
     record Hello(
@@ -275,6 +277,17 @@ public sealed interface NativeStreamEvent permits
             sessionId = UiBlock.safe(sessionId);
         }
     }
+
+    record SchedSignal(String kind, String taskId, String runId, String status) implements NativeStreamEvent {
+        public SchedSignal {
+            kind = UiBlock.safe(kind);
+            taskId = UiBlock.safe(taskId);
+            runId = UiBlock.safe(runId);
+            status = UiBlock.safe(status);
+        }
+    }
+
+    record CapsUpdated() implements NativeStreamEvent {}
 
     record Heartbeat(String rawType) implements NativeStreamEvent {}
 }

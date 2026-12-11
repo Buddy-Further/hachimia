@@ -30,7 +30,6 @@ public final class PathTargetTest {
         testExplicitLineFallback();
         testHashLineFragmentAndDottedDirs();
         testNullAndNonLocalInputsDoNotCrash();
-        testAdminRequestPinnedAndRelativePaths();
         testBatch05FileUrlSingleDecodeAndSpacePreview();
         testRedTeamB04ExactBareLocalAndEncodedColon();
         testRedTeamB07BrowserVirtualPageSpecialChars();
@@ -180,53 +179,6 @@ public final class PathTargetTest {
 
         PathTarget empty = PathTarget.parse("", 0);
         check(empty == null || empty.path().isEmpty(), "empty input handled without throwing");
-    }
-
-    private static void testAdminRequestPinnedAndRelativePaths() {
-        AdminRequest.Call arcCall = AdminRequest.route(
-            AdminRequest.Op.ARCHIVE_LIST,
-            Map.of("file", "sub/pack.zip", "dir", ""),
-            "/sdcard/Download"
-        );
-        check("/api/arc/list".equals(arcCall.path()), "ARCHIVE_LIST routes to /api/arc/list");
-        check("/sdcard/Download/sub/pack.zip".equals(arcCall.body().get("path")),
-            "ARCHIVE_LIST joins pinned parent/cwd and relative archive path");
-
-        AdminRequest.Call codeCall = AdminRequest.route(
-            AdminRequest.Op.CODE_OPEN,
-            Map.of("file", "src/Main.java"),
-            "/sdcard/work"
-        );
-        check("/sdcard/work/src/Main.java".equals(codeCall.body().get("path")),
-            "CODE_OPEN joins pinned cwd and relative code path");
-
-        AdminRequest.TargetScope aliasExact = AdminRequest.resolveTargetScope("/sdcard/sub/a.java", "/storage/emulated/0");
-        check("/sdcard".equals(aliasExact.pinnedWorkspace()) && "sub/a.java".equals(aliasExact.relativePath()),
-            "resolveTargetScope exact /storage/emulated/0 without trailing slash -> pinned=/sdcard, rel=sub/a.java");
-
-        AdminRequest.TargetScope subScope = AdminRequest.resolveTargetScope("/sdcard/work/src/Main.java", "/sdcard/work/");
-        check("/sdcard/work".equals(subScope.pinnedWorkspace()) && "src/Main.java".equals(subScope.relativePath()),
-            "resolveTargetScope strips trailing slash on cwd");
-
-        AdminRequest.TargetScope outsideScope = AdminRequest.resolveTargetScope("/sdcard/Download/a.zip", "/sdcard/work");
-        check("/sdcard/Download".equals(outsideScope.pinnedWorkspace()) && "a.zip".equals(outsideScope.relativePath()),
-            "resolveTargetScope pins parent dir when target is outside cwd");
-
-        expectInvalidAdmin(() -> AdminRequest.route(
-            AdminRequest.Op.ARCHIVE_LIST, Map.of("file", "../secret.zip", "dir", ""), "/sdcard/Download"),
-            "ARCHIVE_LIST rejects ../ traversal");
-        expectInvalidAdmin(() -> AdminRequest.route(
-            AdminRequest.Op.ARCHIVE_LIST, Map.of("file", "app.apk", "dir", ""), "/sdcard/Download"),
-            "ARCHIVE_LIST rejects .apk (handled by native APK installer)");
-        expectInvalidAdmin(() -> AdminRequest.route(
-            AdminRequest.Op.CODE_OPEN, Map.of("file", "../Main.java"), "/sdcard/work"),
-            "CODE_OPEN rejects ../ traversal");
-        expectInvalidAdmin(() -> AdminRequest.route(
-            AdminRequest.Op.CODE_OPEN, Map.of("file", ".hidden.txt"), "/sdcard/work"),
-            "CODE_OPEN rejects dotfile (falls back to native text viewer)");
-        expectInvalidAdmin(() -> AdminRequest.route(
-            AdminRequest.Op.CODE_OPEN, Map.of("file", "run.sh"), "/sdcard/work"),
-            "CODE_OPEN rejects .sh outside AdminValues.EDITABLE (falls back to native text viewer)");
     }
 
     private static void testBatch05FileUrlSingleDecodeAndSpacePreview() {

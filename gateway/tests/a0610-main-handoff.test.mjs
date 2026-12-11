@@ -51,20 +51,3 @@ test("队列快照：定时任务条目带 sched，普通消息不带", () => {
   } finally {
     for (const id of fake) { RUNS.delete(id); RUN_LANE.delete(id); } for (const it of [a, b]) { const i = QUEUE.indexOf(it); if (i >= 0) QUEUE.splice(i, 1); } }
 });
-
-test("前端跟上：第三方不计花费提示、明文 http / 换主机清 Key 警告、定时任务排队标签", () => {
-  const src = (f) => fs.readFileSync(new URL("../web/app/" + f, import.meta.url), "utf8");
-  const s14 = src("14-projects-sched.js"), s09 = src("09-settings.js"), s04 = src("04-session-flow.js");
-  assert.match(s14, /id="t-costnote"/);
-  assert.match(s14, /pv\.nativeModels/, "按任务实际用的那家判断");
-  assert.match(s09, /r\.keyCleared/);
-  assert.match(s09, /p\.plainHttp \?/);
-  assert.match(s09, /r\.warning/);
-  assert.match(s04, /it\.sched \? t\("定时任务"\)/);
-});
-
-test("前端额度显示：四处都使用 quotaWins(l) 列出分模型窗口", () => {
-  const s09 = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
-  const s09b = fs.readFileSync(new URL("../web/app/09b-quota-brief.js", import.meta.url), "utf8");
-  assert.equal(((s09 + "\n" + s09b).match(/quotaWins\(l\)/g) || []).length, 5, "定义 + 四处额度显示都列出分模型窗口");
-});

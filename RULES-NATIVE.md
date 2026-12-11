@@ -1,7 +1,7 @@
 # Hachimia 原生演进长期工程宪法（RULES-NATIVE）
 
 > **生效范围**：`android/java/ha/chi/mia/ui/**`、`android/java/ha/chi/mia/NativeHostBridge.java`、`android/java/ha/chi/mia/MainActivity.java`、`android/res/**`、`android/assets/native-*`、原生网关模块（`gateway/gw/native.mjs`、`gateway/gw/ui-blocks.js`）及 `scripts/native-lint.mjs`。  
-> **Web/Surface 前端宪法**：Web 前端（`gateway/web/`、`{key}` 占位、CSP、禁源码切片测试）由 [RULES.md](RULES.md) 管辖；原生层使用 `Tr.f` `{0}` 占位，并强制执行 `scripts/native-lint.mjs` 静态红线扫描。  
+> **Web/D 类工具边界**：`gateway/web/` 仅保留 D 类按需工具资源（`pdfjs/`、`office/`、`vendor/`、`xterm*`）、网关多语言词典（`langs.js`、`lang-*.js`）、离线帮助与更新日志（`help/`、`changelog/`）及构建期字体源（`fonts/`，不进 APK）；原生层使用 `Tr.f` `{0}` 占位，并强制执行 `scripts/native-lint.mjs` 静态红线扫描。  
 > **技术总地图与视觉规范**：[docs/engineering/native-architecture.md](docs/engineering/native-architecture.md) · [docs/engineering/ui-porting-playbook.md](docs/engineering/ui-porting-playbook.md)。
 
 ---
@@ -16,15 +16,17 @@
 | `ui/model/` | 不可变 `record` + 纯 Java `MiniJson` 解码器 + 纯 JVM 策略 | **无** | `android.*`、`androidx.*`、`org.json.*`、`ui/*` 其他包 | ≤ 300 行 |
 | `ui/store/` | 单向 `Store<S>`、Selector、主线程派发器 | `ui/model` | 任何 `View`/`ViewHolder`/`Activity` | ≤ 250 行 |
 | `ui/theme/` | 5 套皮肤（深浅 10 套主题）token、`SkinRules`、`OklchMonet`、字体缓存 | `ui/model`、`NativeHostBridge` | `ui/chat/*`、`ui/net/*` | ≤ 300 行 |
-| `ui/net/` | `NativeChatClient`、`NativeSseClient`、`SurfaceGatewayClient` 等签名网关客户端 | `ui/model`、`ui/store`、`NativeHostBridge` | 任何 `View`/`WebView`/`ui/chat/*` | ≤ 450 行 |
+| `ui/net/` | `NativeChatClient`、`NativeSseClient`、`NativePagesClient`、`NativeSettingsClient`、`WorkspaceViewerClient` 等签名网关客户端 | `ui/model`、`ui/store`、`NativeHostBridge` | 任何 `View`/`WebView`/`ui/chat/*` | ≤ 450 行 |
 | `ui/widgets/` | 纯展示自绘基础控件（含 `BlockShellFrame`、`ParagraphTextView`、`CodeBlockView`） | `ui/model`、`ui/theme` | `ui/chat/*`、`ui/net/*`、`ui/store/*` | ≤ 550 行 |
 | `ui/chat/contract/` | 公共接口（`BlockBinder`、`ImageFetcher`、`BlockActionSink` 等） | `ui/model` | 任何具体实现包 | ≤ 200 行 |
 | `ui/chat/blocks/` | 每类 Block 一个独立绑定器 | `ui/model`、`ui/theme`、`ui/widgets`、`ui/chat/contract` | **同级 Block 互调（含同包直接类名与 FQCN）**、`ui/chat/core`、`ui/net` | ≤ 450 行 |
 | `ui/chat/core/` | `ChatAdapter`、`SafeBlockBinder`、分页、展开锚点与选字 | `ui/model`、`ui/store`、`ui/theme`、`ui/widgets`、`ui/chat/contract`、`ui/chat/blocks` | `ui/composer/*`、`ui/drawer/*`、`ui/files/*`、`ui/net/*` | ≤ 450 行 |
 | `ui/composer/` | 原生 `EditText` 输入区、附件、补全、额度与状态条 | `ui/model`、`ui/store`、`ui/theme`、`NativeHostBridge` | `ui/chat/*`、`ui/files/*` | ≤ 450 行 |
 | `ui/drawer/` | 左栏会话抽屉、分组、回收站、搜索、书签 | `ui/model`、`ui/store`、`ui/theme` | `ui/chat/*`、`ui/composer/*` | ≤ 450 行 |
-| `ui/files/` | 右栏文件树 + 只读代码/Diff 查看器 | `ui/model`、`ui/theme`、`ui/widgets`、`NativeHostBridge` | `ui/chat/*`、`ui/composer/*` | ≤ 450 行 |
-| `ui/web/` | 无 Cookie `NativeWebSurfacePane`、`ToolWebPane`、终端/文档/浏览器工具面板与 `CCNativeAdmin` | `ui/model`、`ui/store`、`ui/theme`、`ui/net`、`NativeHostBridge` | `ui/chat/*`、`ui/composer/*` | ≤ 450 行 |
+| `ui/files/` | 右栏文件树、Git、压缩包与查看编辑器 | `ui/model`、`ui/theme`、`ui/widgets`、`NativeHostBridge` | `ui/chat/*`、`ui/composer/*` | ≤ 450 行 |
+| `ui/pages/` | 中栏 9 个原生管理整页（书签/能力/帮助/日志/会话/项目/定时/用量/扩展） | `ui/model`、`ui/store`、`ui/theme`、`ui/net`、`ui/widgets`、`NativeHostBridge` | `ui/chat/*`、`ui/composer/*`、`ui/drawer/*`、`ui/files/*`、`ui/settings/*` | ≤ 450 行 |
+| `ui/settings/` | 全窗 9 分类原生设置覆盖层 | `ui/model`、`ui/store`、`ui/theme`、`ui/net`、`ui/widgets`、`NativeHostBridge` | `ui/chat/*`、`ui/composer/*`、`ui/drawer/*`、`ui/files/*`、`ui/pages/*` | ≤ 450 行 |
+| `ui/web/` | 无 Cookie `ToolWebPane` 与 D 类孤立工具面板（终端/文档/浏览器/PDF/公式） | `ui/model`、`ui/store`、`ui/theme`、`ui/net`、`NativeHostBridge` | `ui/chat/*`、`ui/composer/*` | ≤ 450 行 |
 | `ui/shell/` | 响应式三栏宿主 `NativeWorkspaceShell` 与 `NativeSurfaceCoordinator` 总装配层 | 以上业务面板与 `NativeHostBridge` | — | ≤ 450 行 |
 
 3. **`MainActivity.java` 止血天花板**：总行数 **`≤ 2,200 行`**（与 `scripts/native-lint.mjs` `MAIN_ACTIVITY_MAX_LINES = 2200` 一致，当前实测 **1,841 行**）；禁止往 `MainActivity.java` 堆业务 UI，新界面一律放 `ui/*`。
@@ -50,9 +52,8 @@
    - `scripts/build.sh` 硬拒绝 `--flavor!=main`、`FLAVOR!=main` 与 `--with-dev-bridge` / `WITH_DEV_BRIDGE` 参数；
    - 每次构建（含 CI `targetSdk 28/36` 双产物）必须通过 `node scripts/verify-apk-no-devbridge.mjs` 对成品 APK 的 `AndroidManifest.xml` 与全部 `classes*.dex` 做二次验尸，强断言不含 `DevBridgeProvider`、`ha.chi.mia.devbridge`、`DEV_BRIDGE` 与 `sharedUserId`。
 2. **网关排版沙箱**：`gateway/gw/ui-blocks.js` 须为无 `export`/`import` 的经典脚本，在 `vm.runInNewContext(50ms)` 无权限沙箱运行（禁止代码生成与 Node 全局）；严禁在 `native.mjs` / `ui-blocks.js` 使用动态 `import()` 热加载。
-3. **无 Cookie 隔离 WebView（Docked Web Surface 与工具容器）**：
-   - `NativeWebSurfacePane` 与 `ToolWebPane` 均分配独立随机 `.invalid` 虚拟源、强制严格 CSP、禁用 `EventSource` 与外部网络直连，进程 `CookieManager` 始终保持 **0 网关 Cookie**；
-   - Surface 经私有 `WebMessagePort` + `SurfaceRoutePolicy` 白名单 + `SurfaceGatewayClient` 签名代理访问本机网关，绝不暴露 `MainActivity` 的 `CCApp`；
+3. **无 Cookie 隔离 WebView（仅剩 D 类按需工具容器，原 Docked Web Surface 已彻底退役）**：
+   - `ToolWebPane`（终端 / PDF & Office 文档 / 浏览器 / 数学公式预览）分配独立随机 `.tools.hachimia.invalid` 虚拟源、强制严格 CSP、禁用 `EventSource` 与外部网络直连，进程 `CookieManager` 始终保持 **0 网关 Cookie**，绝不暴露 `MainActivity` 的 `CCApp`；
    - `BrowserToolPanel` / `BrowserPane` 封死本机网关端口且不挂 `CCApp`；应用启动即执行 `MainActivity.guardServiceWorkers()`。
 4. **编译顺序**：`aapt2 compile/link --auto-add-overlay --java --extra-packages`（含 `-0 otf -0 ttf`）必须在 `javac --release 17` 前执行，且 `$D8` 必须同步传入 `third_party/shizuku/*.jar` 与 `third_party/androidx/jars/*.jar`（18 枚带 SHA-256 校验的 Apache-2.0 JAR）。
 
@@ -62,11 +63,11 @@
 
 | 门禁 | 执行命令 | 覆盖范围 |
 |---|---|---|
-| **1. 原生静态红线 + 9 词典 + 图标** | `node scripts/native-lint.mjs` | 13 子包无环依赖、单文件上限、`MainActivity ≤ 2,200`、144Hz/安全禁令、禁 `java-dev/`、`README ≤ 30`、9 份 `java-*.json` 键一致、图标三向登记 |
+| **1. 原生静态红线 + 9 词典 + 图标** | `node scripts/native-lint.mjs` | 15 子包无环依赖、单文件上限、`MainActivity ≤ 2,200`、144Hz/安全禁令、禁 `java-dev/`、`README ≤ 30`、9 份 `java-*.json` 键一致、图标三向登记 |
 | **2. 两档 Java 编译与契约单测** | `sh scripts/java-tests.sh` | 零 `aapt2`；Tier-1 纯 JVM（`ui/model` + `ui/store` + 黄金快照解码）+ Tier-2 `android.jar` 全量纯逻辑与 UI 回归（含对比度、OKLCH、IME 物理、防爆舱等） |
-| **3. Surface 与参考页离线契约** | `node scripts/test-native-surface.mjs`<br>`node --test scripts/test-native-reference-dom.mjs` | 隔离 Surface shim / 28 段拼装 `app.js` + `surface-bridge-tail.js` 契约；离线参考页无 `innerHTML` DOM 渲染契约 |
+| **3. D 类工具与 9 语 i18n 门禁** | `node scripts/test-native-tools-browser.mjs` · `node i18n/scan.mjs --all` | 隔离 `ToolWebPane` 浏览器安全契约 + 网关与原生 Java 9 语全覆盖校验 |
 | **4. 网关契约与全量回归** | 快检：`node scripts/test.mjs native-blocks-contract`<br>合入全量：`node scripts/test.mjs` | 沙箱排版与 13 份黄金快照、原生 SSE 重放及原有 `/api/*` 全量零退化 |
-| **5. 形式化模型内核验证** | `sh formal/verify.sh` | 校验 `formal/` 下 8 个 Lean 4 模型（358 条定理、0 `sorry`） |
+| **5. 形式化模型内核验证** | `sh formal/verify.sh` | 校验 `formal/` 下 7 个 Lean 4 模型（304 条定理、0 `sorry`） |
 | **6. 成品 APK 二次验尸（出包必跑）** | `node scripts/verify-apk-no-devbridge.mjs <apk> [aapt2]` | 扫描成品 Manifest 与 `classes*.dex`，强断言无 `DevBridgeProvider` / `DEV_BRIDGE` / `sharedUserId` |
 
 向用户汇报阶段成果时，须用清晰直白的语言说明“设备上能看到什么、怎么验收”，并明确回报上述门禁的执行与通过结果。

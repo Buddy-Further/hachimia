@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { CFG } from "../gw/config.mjs";
@@ -19,7 +18,6 @@ import { matchRecordedSteps, readClaudeJsonlSync } from "../gw/agy-usage.mjs";
 const require = createRequire(import.meta.url);
 const uiBlocks = require("../gw/ui-blocks.js");
 const GW = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "gw");
-const WEB_APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "app");
 const ROOT = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "review-w4-"));
 let seq = 0;
 
@@ -478,49 +476,4 @@ rl.on("line", (line) => {
   const lines = fs.readFileSync(traceFile, "utf8").trim().split("\n");
   assert.ok(lines.includes("cancel"), "B6-12: 首个 prompt 拒绝后应发 session/cancel");
   assert.ok(lines.includes("first_settled"), "B6-12: 返回前应排空仍在途的首个 prompt");
-});
-
-// ── 7A-03 & B8-23: Web 端数字边界与 Git 状态色点白名单 ──
-test("7A-03 & B8-23: permPreview(UserConfig) / renderQueue(maxParallel) 与 fsGitDots 阻断非枚举/HTML 注入", async () => {
-  const src03 = fs.readFileSync(path.join(WEB_APP, "03-perm-status.js"), "utf8");
-  const src04 = fs.readFileSync(path.join(WEB_APP, "04-session-flow.js"), "utf8");
-  const src16 = fs.readFileSync(path.join(WEB_APP, "16-viewer-git.js"), "utf8");
-
-  assert.match(src03, /const againN = Number\.isFinite\(Number\(c\.again\)\)/, "7A-03: c.again 必须收窄为有限整数");
-  assert.match(src03, /esc\(t\("撤销后又被改回来（第 \{n\} 次）"/, "7A-03: UserConfig 动态译文必须经 esc() 转义");
-  assert.match(src04, /const mp = Number\(s\.maxParallel\);\s*if \(Number\.isFinite\(mp\) && mp >= 1\) srv\.max = Math\.min\(64, Math\.floor\(mp\)\);/,
-    "7A-03: maxParallel 必须收窄为有限正整数");
-  assert.match(src04, /<span>\$\{esc\(held\.length/, "7A-03: renderQueue 头栏整句结果必须经 esc() 转义");
-
-  // 实跑 fsGitDots 隔离 VM，断言合法状态保留、含引号的恶意 kind 绝不注入属性或节点
-  const dotsSrc = src16.slice(src16.indexOf("  let fsDots = null, fsDotsAt = 0;"), src16.indexOf('  const viewerEl = $("viewer");'));
-  const paints = [];
-  const entries = [{ name: "ok.js" }, { name: "evil.js" }];
-  const nodes = entries.map((e, i) => ({
-    dataset: { i: String(i) },
-    querySelector(sel) {
-      if (sel === ".fs-git-dot") return null;
-      return { insertAdjacentHTML(_w, html) { paints.push({ name: e.name, html }); } };
-    },
-  }));
-  const ctx = vm.createContext({
-    state: { fs: { path: "/repo/src" } },
-    fsHere: () => true,
-    fsVisible: () => entries,
-    api: async () => ({
-      root: "/repo",
-      files: [
-        { path: "src/ok.js", kind: "added" },
-        { path: "src/evil.js", kind: 'added" onclick="alert(1)' },
-      ],
-    }),
-    $: () => ({ querySelectorAll: () => nodes }),
-    esc: (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]),
-    gsTitle: (k) => `Git ${k}`,
-  });
-  vm.runInContext(dotsSrc, ctx);
-  await ctx.fsGitDots();
-  assert.equal(paints.length, 1, "B8-23: 非白名单 kind 不得生成色点节点");
-  assert.equal(paints[0].name, "ok.js");
-  assert.match(paints[0].html, /class="fs-git-dot added"/);
 });

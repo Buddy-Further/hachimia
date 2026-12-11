@@ -360,7 +360,7 @@ rl.on("line", (line) => {
   }
 });
 
-test("6. Updater.java / caps.mjs / 19-boot.js / 15-pages.js 版本显示同步契约", () => {
+test("6. Updater.java / caps.mjs 版本显示同步契约", () => {
   const upd = fs.readFileSync(path.join(REPO, "android/java/ha/chi/mia/Updater.java"), "utf8");
   assert.match(upd, /j\.optString\("installed",\s*""\)/, "Updater.checkClaude 应读取 install-agy.mjs --check 返回的真实 installed 版本");
   assert.match(upd, /probedClaudeVer/, "Updater.refreshCurrent 应优先采用实测二进制版本");
@@ -368,11 +368,4 @@ test("6. Updater.java / caps.mjs / 19-boot.js / 15-pages.js 版本显示同步�
 
   const caps = fs.readFileSync(path.join(REPO, "gateway/gw/caps.mjs"), "utf8");
   assert.match(caps, /appVersion:\s*process\.env\.CCAPP_APP_VERSION\s*\|\|\s*""/);
-
-  const boot = fs.readFileSync(path.join(REPO, "gateway/web/app/19-boot.js"), "utf8");
-  assert.match(boot, /s\.appVersion/);
-
-  const pages = fs.readFileSync(path.join(REPO, "gateway/web/app/15-pages.js"), "utf8");
-  assert.match(pages, /state\.serverStatus\s*&&\s*state\.serverStatus\.appVersion/);
-  assert.match(pages, /CL\.cur\s*===\s*curNow/);
 });

@@ -219,11 +219,7 @@ test("P2-11: access.mjs 绑定 Origin 与 Host，且拒绝请求不设 ccAuthed"
   assert.equal(rUnauth.ccAuthed, undefined, "未鉴权请求不得标记 ccAuthed");
 });
 
-test("P1-04 & P1-41: device-mcp 对 share_file 使用 70s 超时且 index.html 无内联 boot-guard 脚本", () => {
+test("P1-04: device-mcp 对 share_file 使用 70s 超时", () => {
   const mcpSrc = fs.readFileSync(path.join(REPO, "android/assets/bin/device-mcp.mjs"), "utf8");
   assert.match(mcpSrc, /const ask =[^\n]*name === "share_file"/, "share_file 应纳入 70s 确认超时");
-  const html = fs.readFileSync(path.join(REPO, "gateway/web/index.html"), "utf8");
-  assert.ok(html.includes('<script src="/boot-guard.js"></script>'), "应外链 /boot-guard.js 遵守 CSP script-src 'self'");
-  assert.ok(!/<script>[\s\S]*window\.__cc[\s\S]*<\/script>/.test(html), "index.html 不应再含内联 boot-guard 脚本");
-  assert.ok(fs.existsSync(path.join(REPO, "gateway/web/boot-guard.js")));
 });

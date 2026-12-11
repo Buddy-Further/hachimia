@@ -983,7 +983,7 @@ test("hachimia 自动压缩队列：autocompact 插到队首且同会话去重",
   }
 });
 
-test("快捷面板与能力页：含 /goal /schedule /learn 快捷项及 /goal 中文说明", async () => {
+test("能力页：builtinCommands 与 caps.slashCommands 含 /goal 及中文说明", async () => {
   const { buildCapabilities, builtinCommands, setLastInit } = await import("../gw/caps.mjs");
   assert.ok(builtinCommands().includes("goal"), "builtinCommands 应包含 goal");
   setLastInit({
@@ -998,17 +998,5 @@ test("快捷面板与能力页：含 /goal /schedule /learn 快捷项及 /goal �
     assert.equal(goal.desc, "持续自主执行直到目标完全达成");
   } finally {
     setLastInit(null);
-  }
-
-  const root = path.resolve(import.meta.dirname, "..", "..");
-  const html = fs.readFileSync(path.join(root, "gateway", "web", "index.html"), "utf8");
-  for (const [act, label] of [["goal", "自主完成目标"], ["schedule", "定时提醒"], ["learn", "沉淀技能规则"]]) {
-    assert.match(html, new RegExp(`data-act="${act}"[\\s\\S]*?<span data-i18n>${label}</span><code>/${act}</code>`), `快捷面板应包含 /${act}`);
-  }
-  const boot = fs.readFileSync(path.join(root, "gateway", "web", "app", "19-boot.js"), "utf8");
-  const m = boot.match(/if\s*\(\[([^\]]+)\]\.includes\(a\)\)/);
-  assert.ok(m, "19-boot.js 应有带参数工作流命令预填分支");
-  for (const cmd of ["goal", "schedule", "learn"]) {
-    assert.ok(m[1].includes(`"${cmd}"`), `19-boot.js 预填分支应包含 "${cmd}"`);
   }
 });

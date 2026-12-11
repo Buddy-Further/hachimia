@@ -10,12 +10,18 @@ import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
 
+import ha.chi.mia.ui.model.UiPrefsCodec;
+
 /**
  * 原生轻量动效辅助（对齐 Web 01-core.js MO + style.css 动效体系）：
- * - 全量遵循系统 ValueAnimator.areAnimatorsEnabled()（关闭动效时自动零延迟落终态）；
+ * - 三档模式："auto"（遵循系统 ValueAnimator.areAnimatorsEnabled()）、"on"（强制开启）、"off"（强制关闭）；
  * - 纯 ViewPropertyAnimator / 轻量属性动画，不触碰 WindowManager 窗口动画，0 内存泄漏。
  */
 public final class UiMotion {
+    public static final String MODE_AUTO = "auto";
+    public static final String MODE_ON = "on";
+    public static final String MODE_OFF = "off";
+
     private static final int TAG_PULSE = 0x7F0A1901;
     private static final int TAG_DRAWER_GEN = 0x7F0A1902;
     private static final class Interp {
@@ -24,20 +30,30 @@ public final class UiMotion {
         static final Interpolator EASE_IN_EXIT = new AccelerateInterpolator();
     }
 
-    private static volatile boolean motionEnabled = true;
+    private static volatile String motionMode = MODE_AUTO;
 
     private UiMotion() {}
 
+    public static void setMode(String mode) {
+        motionMode = UiPrefsCodec.normalizeMotionMode(mode);
+    }
+
+    public static String mode() {
+        return motionMode;
+    }
+
     public static void setEnabled(boolean enabled) {
-        motionEnabled = enabled;
+        motionMode = enabled ? MODE_AUTO : MODE_OFF;
     }
 
     public static boolean enabled() {
-        if (!motionEnabled) return false;
+        String m = motionMode;
+        if (MODE_OFF.equals(m)) return false;
+        if (MODE_ON.equals(m)) return true;
         try {
             return ValueAnimator.areAnimatorsEnabled();
         } catch (RuntimeException e) {
-            return "Stub!".equals(e.getMessage()) && motionEnabled;
+            return "Stub!".equals(e.getMessage());
         } catch (Throwable ignored) {
             return false;
         }

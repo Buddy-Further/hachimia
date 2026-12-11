@@ -58,7 +58,6 @@ const REPO_FILES = [
   "scripts/release.sh",
   "scripts/ship.mjs",
   "scripts/changelog.mjs",
-  "gateway/web/app/15-pages.js",
   "docs/archive/HACHIMIA-MIGRATION.md",
   ".github/ISSUE_TEMPLATE/config.yml",
 ];
@@ -77,19 +76,7 @@ test("D-08 publish-devkit.mjs 已随发版前置统一到 Buddy-Further（rem/re
 });
 
 // ── D-09：用户可见文案残留 ──
-test("D-09 诊断包确认框写 hachimia / Antigravity，不写 cccodroid / Claude", () => {
-  const s = read("gateway/web/app/08-extensions.js");
-  assert.doesNotMatch(s, /版本与设备：cccodroid/);
-  assert.doesNotMatch(s, /你发给 Claude 的消息内容/);
-  assert.match(s, /导出诊断包并调用系统分享？\\n\\n包含：版本与机型、工具包与自检状态、近期脱敏日志、修复账本、网络连通结果。\\n不含：密钥、凭据、邮箱、消息正文与会话记录。/);
-  assert.doesNotMatch(s, /重新安装 Claude Code/);
-  assert.match(s, /重新安装 Antigravity CLI \(agy\)/);
-});
-
-test("D-09 「全部放行」确认框写 Antigravity", () => {
-  const s = read("gateway/web/app/03-perm-status.js");
-  assert.doesNotMatch(s, /Claude 将不再询问/);
-  assert.match(s, /Antigravity 将不再询问/);
+test("D-09 「全部放行」确认框词典写 Antigravity", () => {
   // 新键的英文译文在 lang-en.js 里（D-05 词典批次补）；旧键当时变孤儿留在词典里——
   // 删键会让之后所有键的序号前移，必须同步重写 txt（D-05 的教训），mig/residue 的 C-01
   // 已用 mig-c01-sweep.mjs 批量删掉全部孤儿键并重排（3129 键，0 孤儿），此后只许末尾追加

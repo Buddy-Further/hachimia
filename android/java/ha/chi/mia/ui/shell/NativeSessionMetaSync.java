@@ -18,7 +18,7 @@ import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeDrawerClient;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.web.NativeWebSurfacePane;
+import ha.chi.mia.ui.theme.UiPrefsStore;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -396,7 +396,7 @@ public final class NativeSessionMetaSync {
     private void toast(String msg) { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
     private void evaluateQuotaWarnings() {
         QuotaPopoverHelper.QuotaWarnResult res = QuotaPopoverHelper.evaluateQuotaWarnings(qbWarnPref, qbWarnedPref, quotaBrief);
-        if (!res.updatedWarnedJson().equals(qbWarnedPref)) { qbWarnedPref = res.updatedWarnedJson(); NativeWebSurfacePane.writeSurfacePref(act, "cc.qbWarned", qbWarnedPref); }
+        if (!res.updatedWarnedJson().equals(qbWarnedPref)) { qbWarnedPref = res.updatedWarnedJson(); UiPrefsStore.putString(act, "cc.qbWarned", qbWarnedPref); }
         if (!res.message().isEmpty()) Toast.makeText(act, res.message(), Toast.LENGTH_LONG).show();
     }
     List<NativeDrawerClient.ProjectItem> cachedProjects() { return cachedProjects; }
@@ -407,9 +407,9 @@ public final class NativeSessionMetaSync {
     void applyProjectsSnapshot(List<NativeDrawerClient.ProjectItem> projects, String workspace) {
         cachedProjects = projects == null ? List.of() : projects;
         if (workspace != null && !workspace.isEmpty()) defaultWorkspace = workspace;
-        if (!draftProjectId.isEmpty() && (draftProjectPath.isEmpty() || draftProjectName.isEmpty())) {
+        if (!draftProjectId.isEmpty()) {
             NativeDrawerClient.ProjectItem f = NativeBridgeEventsHelper.findProjectById(cachedProjects, draftProjectId);
-            if (f != null) { draftProjectPath = f.path(); draftProjectName = f.name(); if (!draftProjectPath.isEmpty()) composer.setWorkspaceDir(draftProjectPath); }
+            if (f == null) clearDraftProject(); else if (draftProjectPath.isEmpty() || draftProjectName.isEmpty()) { draftProjectPath = f.path(); draftProjectName = f.name(); if (!draftProjectPath.isEmpty()) composer.setWorkspaceDir(draftProjectPath); }
         }
         syncProjectPill();
     }

@@ -5,7 +5,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { CFG } from "../gw/config.mjs";
-import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 import {
   closeAllAcpClients,
   killAcpChild,
@@ -270,20 +269,6 @@ test("scanAcpTaskLogs 过滤陈旧日志并按任务号排序", () => {
   fs.writeFileSync(path.join(dir, "other.txt"), "x");
   const found = scanAcpTaskLogs(sid, bd, Date.now() - 5000);
   assert.deepEqual(found.map((x) => x.shortId), ["task-3", "task-12"]);
-});
-
-test("前端 02-chat-view.js、03-perm-status.js 与 04-session-flow.js 后台任务可观测性及跨轮收口契约完备", () => {
-  const cv = chatViewSrc();
-  const ps = fs.readFileSync(path.join(process.cwd(), "gateway/web/app/03-perm-status.js"), "utf8");
-  const sf = fs.readFileSync(path.join(process.cwd(), "gateway/web/app/04-session-flow.js"), "utf8");
-  assert.match(cv, /isBgShellResult/);
-  assert.match(cv, /if \(inp && inp\.IsDaemon\) return false/);
-  assert.match(cv, /u\.status === "background" \|\| u\.bgTaskId/);
-  assert.match(cv, /t\("静默 \{d\}"/);
-  assert.match(ps, /case "bg":/);
-  assert.match(ps, /t\("等待后台任务"\)/);
-  assert.match(ps, /querySelectorAll\("\.rs-el"\)/);
-  assert.match(sf, /if \(!rv0\?\.av && !belongs\(ev\)\) return;/);
 });
 
 test("并发多条 run_command + 历史残留 task 日志：按 transcript Task Description 精准匹配且绝不串绑前景命令，manage_task 短 ID kill 补发 sub_done(stopped)", { timeout: 15000 }, async () => {

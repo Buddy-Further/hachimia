@@ -11,7 +11,7 @@ import android.widget.FrameLayout;
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemePrefs;
-import ha.chi.mia.ui.web.NativeWebSurfacePane;
+import ha.chi.mia.ui.theme.UiPrefsStore;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -82,7 +82,7 @@ public final class WorkspaceColumns extends FrameLayout {
         terminalDp = Math.max(0, savedDp(prefs.get(KEY_TERMINAL_WIDTH), 0));
         toolDp = Math.max(0, savedDp(prefs.get(KEY_TOOL_WIDTH), 0));
         preferFiles = "1".equals(prefs.get(KEY_PREFER_FILES));
-        String spFold = NativeWebSurfacePane.readSurfacePref(act, "cc_lay_fold");
+        String spFold = UiPrefsStore.getString(act, "cc_lay_fold", "");
         foldPref = (spFold != null && !spFold.isEmpty()) ? spFold : prefs.getOrDefault("cc_lay_fold", "1");
         addView(drawer);
         addView(chat);

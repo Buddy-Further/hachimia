@@ -2,7 +2,7 @@
 // 1. 大模块安装/卸载写看门狗心跳、分批让出事件循环，完成后清心跳
 // 2. 在线安装含 lib/guile 的模块后刷新 .go mtime（严格新于 .scm）
 // 3. 卸载模块时，若共享运行库仍被已装组件或 pkg 包依赖，保留该共享层
-// 4. 共享运行库名称消歧（08-extensions.js / devkit.mjs）
+// 4. 共享运行库名称消歧（devkit.mjs）
 // 5. devkit.mjs unxzToFile 退出码竞态修复 + devkit.mjs / pkg.mjs GBMB phar 保护（CLI 绝对路径包装、库原样保留）
 import "../gw/config.mjs";
 import test, { after } from "node:test";
@@ -231,10 +231,6 @@ test("modRemove 卸载模块时：共享运行库仍被已装组件或 pkg 依�
 });
 
 test("源码回归：共享运行库消歧 + devkit unxzToFile 竞态修复 + devkit/pkg GBMB phar 保护", () => {
-  const extSrc = fs.readFileSync(new URL("../web/app/08-extensions.js", import.meta.url), "utf8");
-  assert.match(extSrc, /const modLabel = \(m\) =>/, "08-extensions.js 应通过 modLabel 消歧共享运行库");
-  assert.match(extSrc, /m\.kind === "shared" && \/\^lib-\/\.test\(m\.id\)/);
-
   const dkSrc = fs.readFileSync(new URL("../../devkit/devkit.mjs", import.meta.url), "utf8");
   assert.match(dkSrc, /let done = false, outDone = false, exited = false/, "unxzToFile 必须同时等待 out finish 与 child exit");
   assert.match(dkSrc, /if \(done \|\| !outDone \|\| !exited\) return;/);

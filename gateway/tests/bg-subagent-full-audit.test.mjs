@@ -1,10 +1,8 @@
-// 全链路后台任务 / 子代理 / 静默判定 / 前端多视图同步 深度审计回归测试（P0-1~P0-14 & P1/P2 行为级验证）
+// 全链路后台任务 / 子代理 / 静默判定 深度审计回归测试（P0-1~P0-12 & P1 行为级验证）
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
-import { fileURLToPath } from "node:url";
 
 import { CFG } from "../gw/config.mjs";
 import {
@@ -22,10 +20,7 @@ import {
 } from "../gw/acp.mjs";
 import { readAgentIndex } from "../gw/agents.mjs";
 import { BOOT, onPublish, publish, routeBus } from "../gw/bus.mjs";
-import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WEB = path.resolve(HERE, "../web");
 const waitFor = async (fn, ms = 6000, step = 40) => {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -414,171 +409,4 @@ test("P0-12：/api/events?since= 续传补播跳过环形缓冲里的旧 state �
   assert.equal(dataLines[0]?.resume, true);
   assert.equal(dataLines.some((e) => e.type === "state"), false, "P0-12：resume 补播流中绝不可再重放旧 state 事件覆盖最新 hello");
   assert.equal(dataLines.some((e) => e.type === "text_delta" && e.text === "fresh chunk"), true, "非 state 增量事件照常补发");
-});
-
-// ── 7. P0-10~P0-14 & P1/P2 前端多视图状态机行为级回归 ──
-test("前端 P0-10~P0-14 & P1/P2：agLoad 触发、AG.pending、subDone 防覆写、ag:resume、agStopAll keepIds、tgroup cancel、fmtDur", () => {
-  const s02 = chatViewSrc();
-  const s03 = fs.readFileSync(path.join(WEB, "app/03-perm-status.js"), "utf8");
-  const s03b = fs.readFileSync(path.join(WEB, "app/03b-agents.js"), "utf8");
-
-  // 最小化真 DOM 节点以直接运行 02/03b/03 核心函数
-  class FakeEl {
-    constructor(tag = "div") {
-      this.tagName = tag.toUpperCase();
-      this.className = "";
-      this.children = [];
-      this.parentNode = null;
-      this.dataset = {};
-      this.style = {};
-      this._text = "";
-      this._html = "";
-      this.isConnected = true;
-      this.classList = {
-        add: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); cs.forEach((c) => s.add(c)); this.className = [...s].join(" "); },
-        remove: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); cs.forEach((c) => s.delete(c)); this.className = [...s].join(" "); },
-        toggle: (c, f) => { const has = this.classList.contains(c); const on = f === undefined ? !has : !!f; if (on) this.classList.add(c); else this.classList.remove(c); return on; },
-        contains: (c) => this.className.split(/\s+/).includes(c),
-      };
-    }
-    get firstChild() { return this.children[0] || null; }
-    get lastChild() { return this.children[this.children.length - 1] || null; }
-    get nextElementSibling() {
-      if (!this.parentNode) return null;
-      const i = this.parentNode.children.indexOf(this);
-      return i >= 0 ? (this.parentNode.children[i + 1] || null) : null;
-    }
-    set textContent(v) { this._text = String(v ?? ""); }
-    get textContent() { return this._text || this.children.map((c) => c.textContent).join(""); }
-    set innerHTML(v) {
-      this._html = String(v ?? "");
-      this.children = [];
-      if (this._html.includes("tg-head")) {
-        this.appendChild(new FakeEl("button"));
-        this.appendChild(new FakeEl("div"));
-      } else if (this._html.includes("agc-head") || this._html.includes("ts-head")) {
-        this.appendChild(new FakeEl("button"));
-      }
-    }
-    get innerHTML() { return this._html; }
-    appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
-    insertBefore(c, ref) { c.parentNode = this; const i = ref ? this.children.indexOf(ref) : -1; if (i >= 0) this.children.splice(i, 0, c); else this.children.push(c); return c; }
-    after(c) { if (!this.parentNode) return; const i = this.parentNode.children.indexOf(this); c.parentNode = this.parentNode; this.parentNode.children.splice(i + 1, 0, c); }
-    before(c) { if (!this.parentNode) return; const i = this.parentNode.children.indexOf(this); c.parentNode = this.parentNode; this.parentNode.children.splice(i, 0, c); }
-    remove() { if (!this.parentNode) return; const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; }
-    closest(sel) {
-      let p = this;
-      while (p) { if (sel.split(",").some((x) => p.classList.contains(x.trim().replace(/^\./, "")))) return p; p = p.parentNode; }
-      return null;
-    }
-    querySelector(sel) {
-      if (sel === ".tool-state") return (this._st ||= new FakeEl("span"));
-      if (sel === ".tool-body") return (this._body ||= new FakeEl("div"));
-      if (sel === ".tool-name") return (this._name ||= new FakeEl("span"));
-      if (sel === ".tool-arg") return (this._arg ||= new FakeEl("span"));
-      if (sel === ".tool-head") return (this._head ||= new FakeEl("div"));
-      if (sel === ".agc-rows") return (this._rows ||= new FakeEl("div"));
-      if (sel === ".agc-feed") return (this._feed ||= new FakeEl("div"));
-      if (sel === ".agc-t") return (this._agct ||= new FakeEl("span"));
-      if (sel === ".agc-st") return (this._agcst ||= new FakeEl("span"));
-      if (sel === ".ts-label") return (this._tsl ||= new FakeEl("span"));
-      if (sel === ".ts-now") return (this._tsn ||= new FakeEl("span"));
-      return null;
-    }
-    querySelectorAll() { return []; }
-    addEventListener() {}
-  }
-
-  // 1) 切出 02-chat-view.js 里的 TOOL_CARDS/SUB_DONE_PENDING/LazyCard/ToolBlock/ToolGroup + 03b-agents.js + fmtDur
-  const iFmt = s03.indexOf("function fmtDur(");
-  const iFmtEnd = s03.indexOf("function RunTimer(", iFmt);
-  const fmtCode = s03.slice(iFmt, iFmtEnd);
-
-  const iStart02 = s02.indexOf("const TOOL_RESULTS = new Map();");
-  const iEnd02 = s02.indexOf("function mkMsg(", iStart02);
-  const iTools02 = s02.indexOf("const isAgentToolName =");
-  const code = `
-    const TOOL_CARDS = new Map();
-    const CHAT_BLOCKS = new Set();
-    const trackChatBlock = (b) => { CHAT_BLOCKS.add(b); return b; };
-    const esc = (s) => String(s ?? "");
-    const t = (s, v) => v ? String(s).replace(/\\{(\\w+)\\}/g, (_, k) => String(v[k] ?? "")) : String(s);
-    const uiI = () => "";
-    const fmtSize = (b) => b + " B";
-    const baseToolName = (n) => String(n || "").replace(/^run\\s+/i, "").trim();
-    const displayToolName = (n) => baseToolName(n);
-    const summarizeTool = () => "";
-    const embedLocalImages = () => {};
-    const renderMd = (s) => s;
-    const setHtml = (el, h) => { el.innerHTML = h; };
-    const MO = { play() {} };
-    const CSS = { escape: (s) => String(s) };
-    const busReplay = false;
-    const view = { sessionId: "s1", gen: 1 };
-    const srv = { run: null, acpBg: { s1: [] } };
-    const api = async () => ({ records: [] });
-    const toast = () => {};
-    const requestAnimationFrame = (fn) => { fn(); return 1; };
-    const document = { createElement: (tag) => new FakeEl(tag), createDocumentFragment: () => new FakeEl("frag") };
-    ${fmtCode}
-    ${s02.slice(iStart02, iEnd02)}
-    ${s02.slice(iTools02)}
-    ${s03b}
-    ({ TOOL_CARDS, SUB_DONE_PENDING, TOOL_RESULTS, LazyCard, ToolBlock, ToolGroup, AG, agApply, agStopAll, agReset, fmtDur, toolResult, isAsyncAgentResult, isBgShellResult });
-  `;
-  const env = vm.runInNewContext(code, { FakeEl, setTimeout, clearTimeout, Date, Map, Set, Number, Math, String, Array, Object, Boolean, JSON, RegExp, queueMicrotask });
-
-  // P2-5：fmtDur 边界
-  assert.equal(env.fmtDur(59960, true), "1m 00s", "fmtDur(59960, true) 不应输出 60.0s");
-  assert.equal(env.fmtDur(NaN), "0s", "fmtDur(NaN) 不应输出 NaNh NaNm");
-
-  // P1-15：subDone("stopped") 先于 tool_result(ok: true) 到达时，绝不把「已停止」覆写成绿色「完成」
-  const host = new FakeEl("div");
-  const tb = env.ToolBlock(host, "t-stop-race", "invoke_subagent", { Role: "R", Prompt: "p" }, true);
-  tb.subDone("stopped");
-  assert.equal(tb.state, "err");
-  assert.equal(tb.hasSub(), false, "P2-3：ACP invoke_subagent 结算时不得凭空创建空的「子代理过程」");
-  tb.result(true, "", false, true);
-  assert.equal(tb.state, "err", "P1-15：后到的 tool_result(ok:true) 不得把已停止卡片覆盖为绿色完成");
-
-  // P1-14：ToolBlock.update 合并 bytes 不丢、已停止卡不被后续 tool_update 复活
-  const tb2 = env.ToolBlock(host, "t-merge", "run_command", { CommandLine: "sleep 10" }, true);
-  tb2.update({ status: "background", bgTaskId: "task-1", bytes: 4096, observable: true, lastActiveAt: Date.now() });
-  tb2.update({ status: "background", bgTaskId: "task-1", output: "line 2" });
-  assert.match(tb2.el.querySelector(".tool-state").textContent, /4096 B/, "P1-14：不含 bytes 的后续 update 不得冲掉已显示字节数");
-  tb2.subDone("stopped");
-  tb2.update({ status: "background", bgTaskId: "task-1", output: "late chunk" });
-  assert.equal(tb2.state, "err", "P1-14：已停止工具卡绝不可被迟到 tool_update 复活成后台运行");
-
-  // P0-13 + P0-14 + P1-16：AG.pending 先到 done 不丢、ag:resume 同步工具卡与计时、agStopAll 尊重 keepIds 且覆盖 err 恢复
-  env.agReset();
-  const tEarly = env.ToolBlock(host, "sub-early", "invoke_subagent", { Role: "Early" }, true);
-  env.agApply({ k: "done", id: "sub-early", status: "done", why: "早早完成", at: 2000 }, null);
-  assert.equal(tEarly.state, "ok", "P0-13：先于 spawn 到达的 ag:done 必须同步收口已挂载工具卡");
-  env.agApply({ k: "spawn", id: "sub-early", tool: "sub-early", name: "Early", at: 1000 }, null);
-  assert.equal(env.AG.agents.get("sub-early").status, "done", "P0-13：spawn 到达后自动消费 AG.pending 里的 done");
-
-  // ag:resume 把工具卡切回 run 且重置 runAt
-  env.agApply({ k: "resume", id: "sub-early", at: 50000 }, null);
-  assert.equal(env.AG.agents.get("sub-early").status, "running");
-  assert.equal(env.AG.agents.get("sub-early").runAt, 50000, "P1-16：ag:resume 必须重置 runAt 避免把休眠时间算进用时");
-  assert.equal(tEarly.state, "run", "P1-16：ag:resume 必须把关联工具卡切回后台运行");
-
-  // agStopAll 尊重 keepIds；未保留的同步收口工具卡；若工具卡曾被 stop() 标成 err，权威 ag:done(done) 可纠回 ok
-  env.agStopAll(51000, { keepIds: new Set(["sub-early"]) });
-  assert.equal(env.AG.agents.get("sub-early").status, "running", "P0-14：keepIds 中受后端池保护的跨轮子代理不得被误标停止");
-  tEarly.stop();
-  assert.equal(tEarly.state, "err");
-  env.agApply({ k: "done", id: "sub-early", status: "done", why: "二轮完成", at: 55000 }, null);
-  assert.equal(tEarly.state, "ok", "P0-14：权威 ag:done(done) 必须能把临时中断(err)的工具卡纠回完成");
-
-  // P2-1：全取消的 ToolGroup 显示「已取消」而非绿色「完成」
-  const tg = env.ToolGroup(host);
-  const c1 = tg.tool("c-1", "read_file", { Path: "/a" }, true);
-  const c2 = tg.tool("c-2", "read_file", { Path: "/b" }, true);
-  c1.result(true, "（已中断）", true);
-  c2.result(true, "（已中断）", true);
-  // 组头各段只建一次、之后原地改类名（不再整块写 innerHTML）：直接看状态那一段
-  const headState = tg.el.firstChild.children.find((c) => c.classList.contains("tool-state"));
-  assert.match(headState?.className || "", /tool-state cancel/, "P2-1：全组取消的步骤组头部必须显示「已取消」而非绿色「完成」");
 });

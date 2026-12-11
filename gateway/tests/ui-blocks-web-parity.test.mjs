@@ -1,24 +1,13 @@
-// 双端一致门禁：同一批全要素工具载荷同时喂给 Web (02b-tool-render.js) 与网关 (ui-blocks.js)，
-// 断言 summarizeTool / displayToolName / replay 摘要 100% 对齐，杜绝 update_steps (steps vs Steps) 等漏网分歧。
+// 网关 ui-blocks.js 工具摘要、流式归约与路径链接解析回归测试。
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const uiBlocks = require(path.join(ROOT, "gateway/gw/ui-blocks.js"));
-
-function loadWebToolRender() {
-  const src = fs.readFileSync(path.join(ROOT, "gateway/web/app/02b-tool-render.js"), "utf8");
-  const wrapped = `(function() {\n  const t = (s) => s;\n  const esc = (s) => String(s ?? "");\n  const state = { cwd: "" };\n  const view = { cwd: "" };\n  const hljs = null;\n${src}\n  return { summarizeTool, displayToolName, baseToolName, stepsCard, editPairs };\n})()`;
-  return vm.runInNewContext(wrapped, { URL, RegExp, JSON, Math, String, Array, Object, Number, Set, Map });
-}
-
-const web = loadWebToolRender();
 
 const CASES = [
   {
@@ -96,12 +85,10 @@ const CASES = [
   },
 ];
 
-test("ui-blocks summarizeToolInput 与 Web 02b-tool-render summarizeTool 逐项一致", () => {
+test("ui-blocks summarizeToolInput 逐项对齐预期摘要", () => {
   for (const c of CASES) {
-    const webSum = web.summarizeTool(c.name, c.input);
     const gwSum = uiBlocks.summarizeToolInput(c.name, c.input, "");
     assert.equal(gwSum, c.expectSummary, `${c.label}: gateway 期望 ${c.expectSummary} 实得 ${gwSum}`);
-    assert.equal(webSum, gwSum, `${c.label}: web(${webSum}) !== gateway(${gwSum})`);
   }
 });
 

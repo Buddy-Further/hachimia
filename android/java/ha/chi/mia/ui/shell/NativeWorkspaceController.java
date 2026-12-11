@@ -25,7 +25,6 @@ import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeProviderSettingsClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
-import ha.chi.mia.ui.web.ToolAdminPanel.Section;
 
 import java.io.IOException;
 import java.util.List;
@@ -71,6 +70,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     private Runnable closeCenterPage, openFilesPane, quotaSignalSink;
     private Consumer<List<String>> saveNavPins;
     private Consumer<LiveStatusModels.LiveSnapshot> liveSnapshotSink;
+    private Consumer<NativeStreamEvent> streamEventSink;
     private Consumer<String> openPathHandler, openLoginTermHandler, workingDirHandler;
 
     NativeWorkspaceController(Activity act, SessionDrawerView drawer, NativeChatView chatView, ComposerView composer, Runnable onCloseDrawerIfOverlay, NativeWorkspaceTools tools) {
@@ -79,15 +79,15 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
         this.drawerCtrl = new NativeDrawerController(act, ui, io, drawer, chatView, this);
         this.metaSync = new NativeSessionMetaSync(act, ui, io, chatView, composer, this);
         this.accountClient = tools == null ? null : new NativeProviderSettingsClient(act);
-        Runnable openUsage = () -> openPageOrFallback("usage", tools == null ? metaSync::onOpenUsageDetail : () -> tools.admin(Section.USAGE));
+        Runnable openUsage = () -> openPageOrFallback("usage", metaSync::onOpenUsageDetail);
         this.drawerProxy = DrawerCallbacks.withNavHandlers(drawerCtrl,
-            () -> openPageOrFallback("projects", tools == null ? null : () -> tools.admin(Section.PROJECTS)),
-            () -> openPageOrFallback("sched", tools == null ? null : () -> tools.admin(Section.SCHEDULE)),
-            () -> openPageOrFallback("ext", tools == null ? null : () -> tools.admin(Section.EXTENSIONS)),
+            () -> openPageOrFallback("projects", null),
+            () -> openPageOrFallback("sched", null),
+            () -> openPageOrFallback("ext", null),
             this::onOpenCapabilities,
             openUsage,
-            () -> openPageOrFallback("help", tools == null ? null : () -> tools.reference(false)),
-            () -> openPageOrFallback("changelog", tools == null ? null : () -> tools.reference(true)),
+            () -> openPageOrFallback("help", null),
+            () -> openPageOrFallback("changelog", null),
             () -> { /* 原地编辑常驻项已由 DrawerNavViews 接管 */ });
         this.actions = new NativeWorkspaceActions(act, ui, io, chatView, composer, drawerCtrl::onLoadBookmarks);
         chatView.setQuotaCallbacks(metaSync::refreshQuotaOnly, openUsage);
@@ -123,6 +123,8 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     void setOnOpenPath(Consumer<String> openPath) { this.openPathHandler = openPath; }
     void setOnOpenLoginTerminal(Consumer<String> openLoginTerm) { this.openLoginTermHandler = openLoginTerm; }
     void setOnWorkingDirChanged(Consumer<String> workingDir) { this.workingDirHandler = workingDir; }
+    void setStreamEventSink(Consumer<NativeStreamEvent> sink) { this.streamEventSink = sink; }
+    List<SessionSummary> cachedSessions() { return drawerCtrl.cachedSessions(); }
 
     void setSurfaceHooks(java.util.function.BiConsumer<String, String> openPage, Runnable closePage, Runnable openFiles, Consumer<List<String>> savePins, Consumer<LiveStatusModels.LiveSnapshot> liveSink, Runnable quotaSink, Consumer<String> openPath) {
         this.openCenterPage = openPage; this.closeCenterPage = closePage; this.openFilesPane = openFiles;
@@ -144,7 +146,10 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
         if (apiPath.startsWith("/api/providers") || apiPath.startsWith("/api/login/") || apiPath.startsWith("/api/settings")) {
             refreshAccountProviders(); metaSync.refreshSessionModel(true); metaSync.refreshQuota(true); chatView.refreshWelcomeAndNotices();
         }
-        if (apiPath.startsWith("/api/projects")) metaSync.refreshProjectsAsync();
+        if (apiPath.startsWith("/api/projects")) {
+            metaSync.refreshProjectsAsync();
+            NativeBridgeEventsHelper.handleProjectDeletedApi(this, drawerCtrl, metaSync, apiPath);
+        }
         if (apiPath.startsWith("/api/bookmarks")) { drawerCtrl.onLoadBookmarks(); chatView.refreshFootersForBookmarks(); }
         if (apiPath.startsWith("/api/perm/mode")) metaSync.refreshPermModeAndQuota();
     }
@@ -263,6 +268,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
 
     @Override public void onGlobalStreamEvent(NativeStreamEvent ev) {
         if (destroyed || ev == null) return;
+        if (streamEventSink != null) streamEventSink.accept(ev);
         var refreshAction = drawerRefreshTracker.onEvent(ev);
         if (refreshAction == ha.chi.mia.ui.model.DrawerRefreshTracker.Action.IMMEDIATE) drawerCtrl.onRefreshSessions();
         else if (refreshAction == ha.chi.mia.ui.model.DrawerRefreshTracker.Action.DELAYED) drawerCtrl.scheduleRefreshSessions(500L);

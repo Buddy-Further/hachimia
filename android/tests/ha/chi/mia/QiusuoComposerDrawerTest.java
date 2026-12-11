@@ -597,10 +597,6 @@ public final class QiusuoComposerDrawerTest {
         check(sfnt != null && sfnt.length >= 28 + olen && sfnt[0] == 0 && sfnt[1] == 1 && sfnt[12] == 'n' && sfnt[13] == 'a'
                 && java.util.Arrays.equals(sfnt, 28, 28 + olen, sampleTable, 0, olen),
             "UserFontStore.unpackWoffIfNeeded unpacks WOFF 1.0 into valid SFNT bytes");
-        String sfLoaderSrc = readRepoFile("android/java/ha/chi/mia/ui/web/SurfaceAssetLoader.java");
-        String sfRouterSrc = readRepoFile("android/java/ha/chi/mia/ui/web/SurfaceBridgeRouter.java");
-        check(sfLoaderSrc.contains("mergeActiveUserFontsJson(") && sfRouterSrc.contains("case \"api_start\" -> handleApiStart(msg);"),
-            "SurfaceAssetLoader seeds ccapp.ufonts and SurfaceBridgeRouter supports chunked uploads");
         String stepHelperSrc = readRepoFile("android/java/ha/chi/mia/ui/widgets/ToolStepViewHelper.java");
         String detailDlgSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeDetailDialogs.java");
         String actionsSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceActions.java");

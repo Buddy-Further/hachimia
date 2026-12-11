@@ -29,7 +29,7 @@ import java.util.function.BooleanSupplier;
 
 /**
  * 根包薄门面（护栏 1）：向 ha.chi.mia.ui.* 子包暴露最小、稳定的宿主能力，
- * 避免将遗留 package-private 底层类（Env / Fold / Tr / Share / Notify / Camera / BrowserPane）大面积改成 public。
+ * 避免将遗留 package-private 底层类（Env / Fold / Tr / Share / Notify / Camera）大面积改成 public。
  */
 public final class NativeHostBridge {
     private NativeHostBridge() {}
@@ -233,7 +233,7 @@ public final class NativeHostBridge {
         };
     }
 
-    // ── 分享、拍照、通知、主题与安全守卫（Share / Camera / Notify / BrowserPane / MainActivity） ──
+    // ── 分享、拍照、通知、主题与安全守卫（Share / Camera / Notify / UiPaletteCompat / MainActivity） ──
 
     public static Uri shareUriFor(Context ctx, File file) throws IOException {
         return Share.uriFor(ctx, file);
@@ -280,7 +280,7 @@ public final class NativeHostBridge {
     }
 
     public static boolean isUiDark(Context ctx) {
-        return BrowserPane.night(ctx);
+        return ha.chi.mia.ui.theme.UiPaletteCompat.night(ctx);
     }
 
     public static String wallColor(Context ctx) {
@@ -375,6 +375,28 @@ public final class NativeHostBridge {
             case "ic_goal" -> R.drawable.ic_goal;
             case "ic_learn" -> R.drawable.ic_learn;
             case "ic_pause" -> R.drawable.ic_pause;
+            case "ic_set_general" -> R.drawable.ic_set_general;
+            case "ic_star" -> R.drawable.ic_star;
+            case "ic_set_run" -> R.drawable.ic_set_run;
+            case "ic_storage" -> R.drawable.ic_storage;
+            case "ic_device" -> R.drawable.ic_device;
+            case "ic_wrench" -> R.drawable.ic_wrench;
+            case "ic_battery" -> R.drawable.ic_battery;
+            case "ic_slash" -> R.drawable.ic_slash;
+            case "ic_hammer" -> R.drawable.ic_hammer;
+            case "ic_spark" -> R.drawable.ic_spark;
+            case "ic_nodes" -> R.drawable.ic_nodes;
+            case "ic_layers" -> R.drawable.ic_layers;
+            case "ic_cube" -> R.drawable.ic_cube;
+            case "ic_github" -> R.drawable.ic_github;
+            case "ic_lock" -> R.drawable.ic_lock;
+            case "ic_shield_check" -> R.drawable.ic_shield_check;
+            case "ic_gauge" -> R.drawable.ic_gauge;
+            case "ic_info" -> R.drawable.ic_info;
+            case "ic_play" -> R.drawable.ic_play;
+            case "ic_skip" -> R.drawable.ic_skip;
+            case "ic_color_palette" -> R.drawable.ic_color_palette;
+            case "ic_drag_grip" -> R.drawable.ic_drag_grip;
             default -> 0;
         };
     }

@@ -12,7 +12,6 @@ import { imageRefs } from "../gw/inlineimg.mjs";
 import { transcriptItems } from "../gw/transcript.mjs";
 import { routeUsage } from "../gw/usage.mjs";
 import { QUEUE, laneOfItem } from "../gw/queue.mjs";
-import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../..");
@@ -36,39 +35,6 @@ test("W3-F1..W3-F4: acp restrictMode/coldInit 取消 + reconcile .agy-uninstalle
   assert.match(runSrc, /let isSlashCmd\s*=\s*initSlash\s*\?\?\s*msg\.trim\(\)\.startsWith\("\/"\)/);
   assert.match(runSrc, /if\s*\(cmdExp\.expanded\)\s*\{[\s\S]*?isSlashCmd\s*=\s*false/);
   assert.match(runSrc, /prepareAcpTurnInput\(message,\s*\{[\s\S]*?isSlashCmd:\s*isCmd/);
-});
-
-// ── C-08.1..C-08.4: hachimia 前端 SPA 断链与 ACP 实时态适配 ────────────────
-test("C-08.2..C-08.3: 已清理 18c-lineage-tour.js + pageOn 遮挡守卫 + 扩展页筛选与折叠委托", () => {
-  assert.equal(fs.existsSync(path.join(REPO, "gateway/web/app/18c-lineage-tour.js")), false);
-
-  const nav = readRepo("gateway/web/app/13-nav-menus.js");
-  assert.match(nav, /function pageOn\(name\)\s*\{\s*return !document\.hidden && \(name === "settings" \? setOpen : !setOpen && curPage === name && !\$?\("pages"\)\.classList\.contains\("hidden"\)\);\s*\}/);
-
-  const ext = readRepo("gateway/web/app/08-extensions.js");
-  assert.match(ext, /if\s*\(!pageOn\("ext"\)\)\s*return/);
-});
-
-test("C-08.4: 后台池 acpBg 徽标/视口保护 + ACP noteWrote + 子代理卡片与取消态", () => {
-  const flow = readRepo("gateway/web/app/04-session-flow.js");
-  assert.match(flow, /clearTimeout\(resumeTail\);\s*\n\s*resumeTail\s*=\s*setTimeout/);
-  assert.match(flow, /ev\.auto !== "bg"/);
-  assert.match(flow, /srv\.acpBg\s*=\s*s\.acpBg/);
-  assert.match(flow, /acpBgSids/);
-
-  const sess = readRepo("gateway/web/app/07-sessions.js");
-  assert.match(sess, /function acpBgActiveSids\(\)/);
-  assert.ok(sess.includes("acpBgActiveSids()"), "07-sessions.js 应把 acpBgActiveSids 并入 liveSessCount 与 idleSids");
-
-  const core = readRepo("gateway/web/app/01-core.js");
-  assert.match(core, /write_file\|edit_file\|replace_file_content/);
-  assert.match(core, /input\.Path\s*\|\|\s*input\.TargetFile/);
-  assert.match(core, /var SC\s*=\s*\{[^}]*openSeq:\s*0/);
-
-  const chat = chatViewSrc();
-  assert.match(chat, /spawn\|invoke/);
-  assert.match(chat, /isAgentToolName\(m\.name\)/);
-  assert.match(chat, /cancelled\s*\?\s*"cancel"/);
 });
 
 // ── C-08.5: 长路径 encodeProjectDir + 桥损坏自救 + overlayfs ctimeNs 豁免 ───
@@ -215,22 +181,4 @@ test("A-10: usageImport 单文件读错（如目录冒名 .jsonl / 并发删除�
   } finally {
     fs.rmSync(projDir, { recursive: true, force: true });
   }
-});
-
-test("A-10: 前端切页生命周期收口（visibilitychange/agLoad/stScan/pdfPoll）", () => {
-  const ps = readRepo("gateway/web/app/14-projects-sched.js");
-  assert.match(ps, /else if \(setOpen\) \{ setBaseRead = refreshSettings\(false\); enterSetCat\(setCatOpen, true\); \}/);
-  assert.ok(ps.includes('if (name === "trash") loadTrash();'));
-  assert.ok(ps.includes('if (name === "bookmarks") loadBookmarks();'));
-
-  const ag = readRepo("gateway/web/app/03b-agents.js");
-  assert.match(ag, /const gen = view\.gen;/);
-  assert.match(ag, /if \(view\.sessionId !== sid \|\| view\.gen !== gen\) return;/);
-
-  const st = readRepo("gateway/web/app/10b-storage.js");
-  assert.match(st, /if \(!setVisible\("storage", visit\)\) return;\s*\n\s*stLater\(800, visit\);/);
-
-  const pdf = readRepo("gateway/web/app/18-pdf-tools.js");
-  assert.match(pdf, /PT\.errs >= 10/);
-  assert.match(pdf, /delay = PT\.el \?/);
 });

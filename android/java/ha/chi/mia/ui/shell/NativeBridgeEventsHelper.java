@@ -19,7 +19,7 @@ import ha.chi.mia.ui.net.NativeDrawerClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.UiMotion;
-import ha.chi.mia.ui.web.NativeWebSurfacePane;
+import ha.chi.mia.ui.theme.UiPrefsStore;
 
 import android.widget.Toast;
 
@@ -39,6 +39,7 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
     private final ComposerView composerView;
     private final NativeWorkspaceController controller;
     private final NativeUiSyncHelper uiSync;
+    private final UiPrefsStore.Listener prefsListener = this::onSurfacePrefChanged;
     private volatile boolean destroyed;
 
     NativeBridgeEventsHelper(
@@ -56,17 +57,17 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
         this.controller = controller;
         this.uiSync = uiSync;
         applyColdStartPrefs();
-        NativeWebSurfacePane.setPrefChangeListener(this::onSurfacePrefChanged);
+        UiPrefsStore.addListener(prefsListener);
         NativeHostBridge.registerBridgeShellReceiver(this);
     }
 
     void applyColdStartPrefs() {
-        composerView.setEnterKeyMode(NativeWebSurfacePane.readSurfacePref(act, "cc.enterKey"));
-        UiMotion.setEnabled(!"off".equals(NativeWebSurfacePane.readSurfacePref(act, "cc.motion")));
-        columns.setFoldPref(NativeWebSurfacePane.readSurfacePref(act, "cc_lay_fold"));
+        composerView.setEnterKeyMode(UiPrefsStore.getString(act, "cc.enterKey", ""));
+        UiMotion.setMode(UiPrefsStore.getString(act, "cc.motion", "auto"));
+        columns.setFoldPref(UiPrefsStore.getString(act, "cc_lay_fold", ""));
         NativeSessionMetaSync meta = controller.metaSync();
-        meta.setQbWarnPref(NativeWebSurfacePane.readSurfacePref(act, "cc.qbWarn"));
-        meta.setQbWarnedPref(NativeWebSurfacePane.readSurfacePref(act, "cc.qbWarned"));
+        meta.setQbWarnPref(UiPrefsStore.getString(act, "cc.qbWarn", ""));
+        meta.setQbWarnedPref(UiPrefsStore.getString(act, "cc.qbWarned", ""));
     }
 
     private void onSurfacePrefChanged(String key, String value) {
@@ -75,17 +76,10 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
             if (destroyed) return;
             switch (key) {
                 case "cc.enterKey" -> composerView.setEnterKeyMode(value);
-                case "cc.motion" -> UiMotion.setEnabled(!"off".equals(value));
+                case "cc.motion" -> UiMotion.setMode(value);
                 case "cc.qbWarn" -> controller.metaSync().setQbWarnPref(value);
                 case "cc.qbWarned" -> controller.metaSync().setQbWarnedPref(value);
                 case "cc_lay_fold" -> columns.setFoldPref(value);
-                case "ui.msgActs" -> chatView.applyMsgActs(value);
-                case "ui.extImg" -> {
-                    boolean auto = NativeImageLoader.isExtImgAuto(value);
-                    boolean wasAuto = chatView.imageLoader().isExtImgAuto();
-                    chatView.imageLoader().setExtImgAuto(auto);
-                    if (auto && !wasAuto) chatView.refreshExternalImages();
-                }
                 case "cc.ui" -> { if (uiSync != null) uiSync.applyUiJson(value); }
                 default -> { /* 其余偏好不需宿主联动 */ }
             }
@@ -184,7 +178,7 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
     void destroy() {
         destroyed = true;
         ui.removeCallbacksAndMessages(null);
-        NativeWebSurfacePane.setPrefChangeListener(null);
+        UiPrefsStore.removeListener(prefsListener);
         NativeHostBridge.unregisterBridgeShellReceiver(this);
     }
 
@@ -385,5 +379,40 @@ public final class NativeBridgeEventsHelper implements NativeHostBridge.BridgeSh
         } else {
             chat.invalidateCachedSession(sid);
         }
+    }
+
+    static void handleProjectDeletedApi(
+        NativeWorkspaceController ctrl, NativeDrawerController drawerCtrl,
+        NativeSessionMetaSync meta, String apiPath
+    ) {
+        if (apiPath == null || !apiPath.contains("withDir=1")) return;
+        drawerCtrl.onRefreshSessions();
+        String delPath = "";
+        int idx = apiPath.indexOf("path=");
+        if (idx >= 0) {
+            String raw = apiPath.substring(idx + 5);
+            int amp = raw.indexOf('&');
+            if (amp >= 0) raw = raw.substring(0, amp);
+            try { delPath = java.net.URLDecoder.decode(raw, java.nio.charset.StandardCharsets.UTF_8); }
+            catch (IllegalArgumentException ignored) { /* 保留原路径 */ delPath = raw; }
+        }
+        String sid = ctrl.currentSessionId();
+        String curCwd = sid.isEmpty() ? meta.draftProjectPath() : meta.effectiveSessionCwd(sid);
+        if (!delPath.isEmpty() && !curCwd.isEmpty() && sameOrChildPath(curCwd, delPath)) {
+            ctrl.onSwitchToNewChat();
+        }
+    }
+
+    private static boolean sameOrChildPath(String path, String base) {
+        String p = normStoragePath(path), b = normStoragePath(base);
+        return !b.isEmpty() && (p.equals(b) || p.startsWith(b + "/"));
+    }
+
+    private static String normStoragePath(String s) {
+        String t = s == null ? "" : s.trim();
+        while (t.length() > 1 && t.endsWith("/")) t = t.substring(0, t.length() - 1);
+        if (t.equals("/sdcard")) return "/storage/emulated/0";
+        if (t.startsWith("/sdcard/")) return "/storage/emulated/0" + t.substring(7);
+        return t;
     }
 }

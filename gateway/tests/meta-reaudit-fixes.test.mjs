@@ -257,18 +257,7 @@ rl.on("line", (line) => {
   }
 });
 
-test("P1/P2 前端修复：能力页 #btn-refresh-mcp 解析 agy 表格与空态、存储页 stClean 800ms 窗口点复选框不崩、selftest 认 loader-bin/which", () => {
-  const s12 = fs.readFileSync(path.join(ROOT, "gateway/web/app/12-model-caps.js"), "utf8");
-  assert.match(s12, /stdio\|http\|sse/);
-  assert.match(s12, /items\.length\s*\?/);
-
-  const s10b = fs.readFileSync(path.join(ROOT, "gateway/web/app/10b-storage.js"), "utf8");
-  assert.match(s10b, /ST\.picks = new Set\(\)/);
-  assert.match(s10b, /ST\.picks \|\|= new Set\(\)/);
-
-  const s09 = fs.readFileSync(path.join(ROOT, "gateway/web/app/09-settings.js"), "utf8");
-  assert.match(s09, /id="cc-base"/);
-
+test("P1/P2 修复：selftest 认 loader-bin/which 且 git.mjs 正确解析重命名与错误码", () => {
   const st = fs.readFileSync(path.join(ROOT, "android/assets/bin/cccodroid-selftest"), "utf8");
   assert.match(st, /CCAPP_LOADER_BIN\/which/);
 

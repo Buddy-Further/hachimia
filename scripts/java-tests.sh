@@ -36,10 +36,13 @@ if [ -n "$UI_PURE_SRCS" ]; then
   for _pt in \
     ha.chi.mia.NativeBlockCodecTest \
     ha.chi.mia.P2NativeChatAndDrawerTest \
-    ha.chi.mia.ui.model.SurfaceRoutePolicyTest \
     ha.chi.mia.ComposerQuotaCodecTest \
     ha.chi.mia.ui.model.PathTargetTest \
-    ha.chi.mia.ui.model.ToolAdminContractTest \
+    ha.chi.mia.ui.model.Wave1GitArchiveTest \
+    ha.chi.mia.ui.model.CenterPagesWave2Test \
+    ha.chi.mia.ui.model.CenterPagesWave3Test \
+    ha.chi.mia.ui.model.SettingsModelsWave4Test \
+    ha.chi.mia.ui.model.ViewerModelsWave6Test \
     ha.chi.mia.ui.model.WhatsNewDocTest \
     ha.chi.mia.Verify5TrackFixesTest; do
     _pf="$ROOT/android/tests/$(echo "$_pt" | tr '.' '/').java"
@@ -141,8 +144,9 @@ EOF
     ha.chi.mia.ui.files.WorkspaceFileTreeTest \
     ha.chi.mia.ui.net.WorkspaceFileClientTest \
     ha.chi.mia.ui.net.NativeProviderSettingsClientTest \
+    ha.chi.mia.ui.net.SettingsClientsWave4Test \
+    ha.chi.mia.ui.net.WorkspaceViewerClientWave6Test \
     ha.chi.mia.ui.shell.NativeSettingsTest \
-    ha.chi.mia.ui.web.NativeReferenceContentTest \
     ha.chi.mia.ui.shell.ChatLivenessTrackerTest \
     ha.chi.mia.ui.shell.NativeKeyboardImeAnimTest \
     ha.chi.mia.ui.shell.Batch06UiSemanticsTest \
@@ -164,7 +168,8 @@ EOF
     ha.chi.mia.ui.chat.core.ToolPageAdversarialTest \
     ha.chi.mia.NativeGlueContractsTest \
     ha.chi.mia.ui.shell.NativeWhatsNewDialogTest \
-    ha.chi.mia.ShareFlowRegressionTest; do
+    ha.chi.mia.ShareFlowRegressionTest \
+    ha.chi.mia.ui.model.Wave0FoundationTest; do
     _tf="$ROOT/android/tests/$(echo "$_t" | tr '.' '/').java"
     if [ -f "$_tf" ]; then
       javac --release 17 -encoding UTF-8 -nowarn -d "$OUT" -cp "$OUT:$AJAR:$LIBS" "$_tf"

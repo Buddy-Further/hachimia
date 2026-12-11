@@ -277,13 +277,13 @@ public final class ShareFlowRegressionTest {
             && filesCtrlSrc.contains("shareSelected()"),
             "WorkspaceFiles inline preview and selection card expose direct share actions");
 
-        String cssSrc = readRepoFile("gateway/web/style.css");
-        check(cssSrc.contains(".vw-acts .vw-ico{position:sticky;inset-inline-end:0")
-            && cssSrc.contains("html[dir=\"rtl\"] .vw-acts .vw-ico{box-shadow:6px 0 8px -2px var(--bg)}"),
-            "viewer share icon button pinned sticky at inline end on narrow screens with RTL shadow");
+        String viewerSrc = readRepoFile("android/java/ha/chi/mia/ui/files/WorkspaceViewerPanel.java");
+        check(viewerSrc.contains("callbacks.shareFile(")
+            && toolsSrc.contains("NativePathRouteHelper.shareFile(act, p, mime == null ? \"\" : mime)"),
+            "WorkspaceViewerPanel exposes native share action wired through NativeWorkspaceTools");
 
-        String bootSrc = readRepoFile("gateway/web/app/19-boot.js");
-        check(bootSrc.contains("$(\"us-share\")") && bootSrc.contains("usShare.classList.toggle(\"hidden\""),
-            "19-boot.js re-syncs us-share visibility when refreshStatus completes");
+        String posterSrc = readRepoFile("android/java/ha/chi/mia/ui/pages/UsagePosterRenderer.java");
+        check(posterSrc.contains("host.shareGatewayFile("),
+            "UsagePosterRenderer shares usage poster card via gateway exports");
     }
 }

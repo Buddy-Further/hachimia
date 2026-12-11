@@ -30,16 +30,6 @@ const NEW_KEYS = [
   "没设，由 Antigravity 按模型窗口决定",
 ];
 
-test("F-4 模型能力页不再出现“由 claude 决定”类文案", () => {
-  const fe = read("gateway/web/app/12-model-caps.js");
-  for (const k of OLD_KEYS) assert.ok(!fe.includes(k), `12-model-caps.js 仍有旧串：${k}`);
-  for (const k of NEW_KEYS) assert.ok(fe.includes(k), `12-model-caps.js 缺新串：${k}`);
-  // 注释里的同类残留（压缩线滑块）也应同步
-  assert.ok(!fe.includes("没设 = 交给 claude"), "滑块注释仍写交给 claude");
-  assert.ok(fe.includes("没设 = 交给 Antigravity"), "滑块注释应写交给 Antigravity");
-  assert.ok(!fe.includes("claude 只认 100k"), "滑块注释仍写 claude 只认 100k");
-});
-
 test("F-4 /model 回复与网关注释：:138 改、:91 不动、claude.mjs 注释改", () => {
   const cmd = read("gateway/gw/modelcmd.mjs");
   assert.ok(!cmd.includes("原生厂商由 claude 自己决定模型"), "modelcmd.mjs:138 仍是 claude 口径");

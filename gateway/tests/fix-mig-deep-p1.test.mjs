@@ -85,13 +85,10 @@ test("MIG-3：ACP 下用户显式设的线不按 Claude 的 200k 兜底截断", 
   assert.equal(compactLineOf(500000, 0, third), 200000, "Claude 口径仍按 200k 兜底");
 });
 
-test("MIG-3 源码：/api/models 回 ACP 模式，前端滑块按 acpMode 画未知窗口", () => {
+test("MIG-3 源码：/api/models 回 ACP 模式", () => {
   const gw = fs.readFileSync(path.join(ROOT, "gateway", "gw", "models.mjs"), "utf8");
   assert.match(gw, /acpMode/);
   assert.match(gw, /effectiveCompactLines/);
-  const fe = fs.readFileSync(path.join(ROOT, "gateway", "web", "app", "12-model-caps.js"), "utf8");
-  assert.match(fe, /acPaint\(Number\(r\.contextWindow\) \|\| 0, r\.autoCompactWindow, r\.compactDefault, r\.acpMode\)/);
-  assert.match(fe, /ACP 下无默认压缩线/);
 });
 
 // ── MIG-6：thought_level 不得静默跳过 ──

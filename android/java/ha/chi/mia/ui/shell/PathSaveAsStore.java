@@ -7,7 +7,6 @@ import android.os.Bundle;
 import android.widget.Toast;
 
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.web.SurfaceSaveAsHelper;
 
 import java.lang.ref.WeakReference;
 
@@ -106,7 +105,7 @@ public final class PathSaveAsStore {
     static void handleLostState(Activity act, Intent data) {
         if (act == null) return;
         if (data != null && data.getData() != null) {
-            SurfaceSaveAsHelper.deleteIfEmpty(act.getContentResolver(), data.getData());
+            NativeSaveAsHelper.deleteIfEmpty(act.getContentResolver(), data.getData());
         }
         Toast.makeText(act, NativeTheme.t("导出状态已丢失，请重新保存"), Toast.LENGTH_LONG).show();
     }

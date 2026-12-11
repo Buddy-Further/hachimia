@@ -2,11 +2,8 @@
 import "../gw/config.mjs";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import http from "node:http";
-import path from "node:path";
 import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { NEXT } from "../gw/http.mjs";
 import { routeTerminal, TERMS, _termForTest } from "../gw/terminal.mjs";
 
@@ -21,7 +18,6 @@ async function serve(...routes) {
   return `http://127.0.0.1:${srv.address().port}`;
 }
 const base = await serve(routeTerminal);
-const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "app");
 
 function fake(id, extra = {}) {
   const t = { id, title: id, cols: 80, rows: 24, created: 1, alive: true, code: null, buf: "你好abc", total: 5, subs: new Set(), ...extra };
@@ -69,19 +65,4 @@ test("200-4.04 关闭终端时能按环境标记找到 setsid 跑掉的子孙", 
   try { process.kill(child.pid, 0); } catch { alive = false; }
   assert.equal(alive, false);
   try { child.kill("SIGKILL"); } catch {}
-});
-
-test("H.2/H.3/H.6/H.7/H.8 前端行为（源码断言）", () => {
-  const src = fs.readFileSync(path.join(APP, "18-terminal.js"), "utf8");
-  assert.match(src, /5\$\{m\[2\]\}/, "Ctrl+方向键没有补成 xterm 的修饰序列");
-  assert.match(src, /Ctrl\+退格/);
-  assert.match(src, /\\x1b\\\[20\[01\]~/, "粘贴没有去掉括号粘贴结束标记");
-  assert.match(src, /TERM\.tvCut/);
-  assert.match(src, /total - a\.seen <= data\.length/, "回放没有按累计数续接");
-  assert.match(src, /opts\.cwd \? \{ cwd: opts\.cwd \}/);
-  assert.match(src, /if \(!live\.length \|\| opts\.cwd\) return newTerm/, "带目录的显式入口在同步后要兑现（BUG-G01）");
-  assert.match(src, /const gen = opts\.gen != null \? opts\.gen : TERM\.gen/);
-  assert.match(src, /cell\.getChars\(\)/, "网址定位没有按格子算列");
-  const proj = fs.readFileSync(path.join(APP, "14-projects-sched.js"), "utf8");
-  assert.match(proj, /await openTerm\(\{ cwd: dir \}\)/);
 });

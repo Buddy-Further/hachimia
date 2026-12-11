@@ -1049,18 +1049,20 @@ public final class P2UiIntegrationR2Test {
                 && dialogHelperStripped.contains("OVER_SCROLL_NEVER"),
             "ThemeDialogHelper covers dialog getListView() and tree ScrollView/HorizontalScrollView/AbsListView with OVER_SCROLL_NEVER");
 
-        // NativeWorkspaceTools no longer creates direct AlertDialogs; ToolAdminDialog routes through ThemeDialogHelper.showZeroAnim
+        // NativeWorkspaceTools no longer creates direct AlertDialogs; GoldenDialog routes through ThemeDialogHelper.showZeroAnim
         String toolsStripped = stripJavaCommentsAndStrings(
             readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceTools.java"));
         check(!toolsStripped.contains("AlertDialog"),
             "NativeWorkspaceTools does not spawn unstyled AlertDialogs");
 
-        String toolAdminStripped = stripJavaCommentsAndStrings(
-            readRepoFile("android/java/ha/chi/mia/ui/web/ToolAdminDialog.java"));
-        check(toolAdminStripped.contains("ThemeDialogHelper.showZeroAnim("),
-            "ToolAdminDialog routes AlertDialog through ThemeDialogHelper.showZeroAnim");
-        check(!Pattern.compile("\\bd\\.show\\s*\\(").matcher(toolAdminStripped).find(),
-            "ToolAdminDialog does not call d.show() directly");
+        String formControlsStripped = stripJavaCommentsAndStrings(
+            readRepoFile("android/java/ha/chi/mia/ui/widgets/FormControlsKit.java"));
+        check(formControlsStripped.contains("ThemeDialogHelper.showZeroAnim("),
+            "FormControlsKit.GoldenDialog routes Dialog through ThemeDialogHelper.showZeroAnim");
+        String archiveStripped = stripJavaCommentsAndStrings(
+            readRepoFile("android/java/ha/chi/mia/ui/files/WorkspaceArchivePanel.java"));
+        check(archiveStripped.contains("FLAG_SECURE"),
+            "WorkspaceArchivePanel protects password dialogs with FLAG_SECURE");
     }
 
     private static void testBatch03SessionSwitchAndNewerPaginationContracts() {

@@ -116,14 +116,11 @@ const S = {
     if (dirty.length) throw new Error("工作区还有别的没提交的改动，先提交或收起：\n  " + dirty.join("\n  "));
     if (!fs.existsSync(`${BLD}/hachimia-release.json`)) throw new Error(`缺 ${BLD}/hachimia-release.json`);
     // 与 .github/workflows/apk.yml 全套门禁完全对齐
-    run("node", [path.join(ROOT, "scripts/appjs.mjs")], { cwd: ROOT });
-    run("node", [path.join(ROOT, "scripts/contrast.mjs")], { cwd: ROOT });
     run("node", [path.join(ROOT, "i18n/scan.mjs"), "--all"], { cwd: ROOT });
     run("node", [path.join(ROOT, "scripts/native-lint.mjs")], { cwd: ROOT });
-    run("node", [path.join(ROOT, "scripts/test-native-surface.mjs")], { cwd: ROOT });
+    run("node", [path.join(ROOT, "scripts/test-native-tools-browser.mjs")], { cwd: ROOT });
     run("node", [path.join(ROOT, "scripts/test.mjs")], { cwd: ROOT });      // 网关测试不过就不发
     run("sh", [path.join(ROOT, "scripts/java-tests.sh")], { cwd: ROOT });
-    run("node", ["--test", path.join(ROOT, "scripts/test-native-reference-dom.mjs")], { cwd: ROOT });
     console.log(`  当前 ${cur.name}（${cur.code}）→ ${VER}`);
   },
   bump() {

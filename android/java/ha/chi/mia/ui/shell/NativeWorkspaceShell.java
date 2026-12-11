@@ -21,7 +21,6 @@ import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiMotion;
-import ha.chi.mia.ui.web.SurfaceAssetLoader;
 import ha.chi.mia.ui.web.TerminalPane;
 import ha.chi.mia.ui.widgets.CodeBlockView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
@@ -37,7 +36,6 @@ public final class NativeWorkspaceShell extends FrameLayout {
         TableBlockView.clearCache();
         ToolStepContentFormatter.clearCache();
         ThemeIcons.clearCache();
-        SurfaceAssetLoader.clearCache();
     }
 
     private final Activity act;
@@ -194,7 +192,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         controller.boot();
         uiSync.refreshAll();
         chatView.refreshWelcomeAndNotices();
-        postDelayed(() -> { if (!destroyed) { ChaosConsoleUi.checkCrashWalOnStart(act, theme); SurfaceAssetLoader.prewarmAsync(act); } }, 600L);
+        postDelayed(() -> { if (!destroyed) ChaosConsoleUi.checkCrashWalOnStart(act, theme); }, 600L);
     }
 
     private NativeSurfaceCoordinator.ShellHooks createSurfaceHooks() {
@@ -286,6 +284,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         onHostConfigChanged();
     }
 
+    public void onHostStop() { if (!destroyed) surfaces.notifyStop(); }
     public void onHostResume() {
         onHostConfigChanged();
         controller.onHostResume();
@@ -429,7 +428,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         chatView.setOverlayCovered(terminalModal || overlayDrawerOpen || plan.filesOverlay());
         columns.setTerminalModal(terminalModal);
         columns.setChatOccluded(terminalModal || plan.filesOverlay());
-        if (terminalModal) { if (toolOpen()) tools.current().focusHeader(); else terminal.focusHeader(); }
+        if (terminalModal) { if (toolOpen()) tools.focusCurrentHeader(); else terminal.focusHeader(); }
         dispatchSplitInsets();
         files.setVisible(plan.filesOpen());
     }

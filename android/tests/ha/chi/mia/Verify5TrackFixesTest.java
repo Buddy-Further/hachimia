@@ -13,8 +13,6 @@ import ha.chi.mia.ui.model.NativeStreamEvent;
 import ha.chi.mia.ui.model.PageWindowReducer;
 import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.PermModeScopeTracker;
-import ha.chi.mia.ui.model.SurfaceCachePolicy;
-import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.model.UiBlock;
 
 import java.util.ArrayList;
@@ -50,8 +48,6 @@ public final class Verify5TrackFixesTest {
         testPermModeScopeTrackerMultiHopAndSanitization();
         testPageWindowReducerOverflowGapLiveOrderingAndCursorSaturation();
         testDrawerCodecLinearPerformanceAndSelfDedup();
-        testSurfaceRoutePolicyHardening();
-        testSurfaceCachePolicyHardening();
         testMiniJsonStrictHexAndEmptyNestingDepth();
         testJsonWriterSurrogateBoundary();
         System.out.println("PASS Verify5TrackFixesTest (" + checks + " checks)");
@@ -277,42 +273,6 @@ public final class Verify5TrackFixesTest {
         check(big.size() == 2000, "DrawerCodec parsed all 2000 agents");
         check(big.get(0).trace().size() == 2, "DrawerCodec attaches both outgoing and incoming traces");
         check(ms < 1000L, "DrawerCodec O(A+M) finished quickly (" + ms + "ms)");
-    }
-
-    private static void testSurfaceRoutePolicyHardening() {
-        // U+017F Latin small letter long s ("ſ") toUpperCase() == "S" -> 必须被 asciiUpper 拒绝
-        check(!SurfaceRoutePolicy.isAllowedApi("po\u017ft", "/api/status"), "non-ASCII long-s method rejected");
-        check(!SurfaceRoutePolicy.isAllowedApi("GET", "/api/status?x=1 HTTP/1.1"), "space in API path rejected");
-        check(!SurfaceRoutePolicy.isAllowedApi("GET", "/api/status/\tfoo"), "control char in API path rejected");
-        check(!SurfaceRoutePolicy.isAllowedApi("GET", "/api/status\\foo"), "backslash in API path rejected");
-        check(!SurfaceRoutePolicy.isAllowedApi("GET", "/api/status#frag"), "fragment in API path rejected");
-        check(!SurfaceRoutePolicy.isAllowedStreamGet("/api/file?p=a b"), "space in stream GET rejected");
-        check(SurfaceRoutePolicy.resolveWebAsset("//index.html") == null, "double-slash asset path rejected");
-        check(SurfaceRoutePolicy.resolveWebAsset("/app\\01.js") == null, "backslash asset path rejected");
-        check("".equals(SurfaceRoutePolicy.stripQuery(null)), "stripQuery(null) returns empty string without NPE");
-        check("text/javascript; charset=utf-8".equals(SurfaceRoutePolicy.mimeForPath("/app.js#spoof.html")),
-            "mimeForPath strips #fragment before extension lookup");
-    }
-
-    private static void testSurfaceCachePolicyHardening() {
-        // 越界短数组不得抛 AIOOBE
-        check("".equals(SurfaceCachePolicy.detectFontMimeFromHeader(new byte[2], 4)),
-            "detectFontMimeFromHeader guards head.length < 4");
-        check("".equals(SurfaceCachePolicy.detectFontMimeFromHeader(new byte[0], 8)),
-            "detectFontMimeFromHeader guards empty array");
-        // 非法不可变资源路径拒收
-        check(!SurfaceCachePolicy.isImmutableSurfaceAsset("/vendor/"), "bare /vendor/ rejected");
-        check(!SurfaceCachePolicy.isImmutableSurfaceAsset("/mdedit/"), "bare /mdedit/ rejected");
-        check(!SurfaceCachePolicy.isImmutableSurfaceAsset("/office/"), "bare /office/ rejected");
-        check(!SurfaceCachePolicy.isImmutableSurfaceAsset("/pdfjs/"), "bare /pdfjs/ rejected");
-        check(!SurfaceCachePolicy.isImmutableSurfaceAsset("/vendor/.secret"), "/. hidden segment rejected");
-        check(!SurfaceCachePolicy.isImmutableSurfaceAsset("/fonts//a.woff2"), "double slash rejected");
-        check(!SurfaceCachePolicy.isImmutableSurfaceAsset("/fonts/a.woff2#x"), "# fragment rejected");
-        // parseReadyPingSeq 必须严格路径且拒绝重复 seq=
-        check(SurfaceCachePolicy.parseReadyPingSeq("/__surface_ready?seq=42") == 42, "valid ready ping accepted");
-        check(SurfaceCachePolicy.parseReadyPingSeq("/api/chat?seq=1") == -1, "non-ready path rejected");
-        check(SurfaceCachePolicy.parseReadyPingSeq("/../__surface_ready?seq=5") == -1, "traversal ready path rejected");
-        check(SurfaceCachePolicy.parseReadyPingSeq("/__surface_ready?seq=1&seq=999") == -1, "duplicate seq= rejected");
     }
 
     private static void testMiniJsonStrictHexAndEmptyNestingDepth() {

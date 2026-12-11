@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { CFG } from "../gw/config.mjs";
 import { NEXT } from "../gw/http.mjs";
 import { routeExtensions, SKILLS_DIR } from "../gw/extensions.mjs";
@@ -29,7 +28,6 @@ async function serve(...routes) {
   };
 }
 const go = await serve(routeExtensions, commandRoutes(() => []));
-const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "app");
 
 test("J.10 没有 SKILL.md 的同名目录会列出来，能删掉", async () => {
   const d = path.join(SKILLS_DIR, "zz-orphan-skill");
@@ -44,12 +42,10 @@ test("J.10 没有 SKILL.md 的同名目录会列出来，能删掉", async () =>
   assert.equal(fs.existsSync(d), false);
 });
 
-test("J.6 / P1-37 ACP 下 /api/commands 返回 sealed=false 并直插 /name（且兼容 /user:name 展开）", async () => {
+test("J.6 / P1-37 ACP 下 /api/commands 返回 sealed=false（且兼容 /user:name 展开）", async () => {
   const r = await go.get("/api/commands");
   assert.equal(r.status, 200);
   assert.equal(r.body.sealed, false);
-  const src = fs.readFileSync(path.join(APP, "08-extensions.js"), "utf8");
-  assert.match(src, /insertAtCursor\("\/" \+ c\.name\)/);
   const { expandCustomCommand } = await import("../gw/commands.mjs");
   const dir = path.join(CFG.home, ".claude", "commands");
   fs.mkdirSync(dir, { recursive: true });
@@ -75,11 +71,4 @@ test("197-1.4 用户 commands 目录里的 .md 软链不会被当成指令读出
   assert.ok(user.items.some((i) => i.name === "ok"));
   assert.ok(!user.items.some((i) => i.name === "leak"), "软链指令被列出来了");
   assert.doesNotMatch(JSON.stringify(r.body), /SECRET-BODY/);
-});
-
-test("前端扩展域源码断言（M.6/N.4/X.2）", () => {
-  const s = fs.readFileSync(path.join(APP, "08-extensions.js"), "utf8");
-  assert.match(s, /已有结果时点它也要重新核/, "M.6 第一次点击只收起");
-  assert.match(s, /技能列表读取失败：\{msg\}/, "N.4/X.2 技能读失败仍画成空");
-  assert.ok((s.match(/r\.ok === false/g) || []).length >= 2, "X.2 200+{ok:false} 未按失败处理");
 });

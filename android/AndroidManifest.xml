@@ -74,14 +74,6 @@
         <!-- 折叠屏的折痕：厂商随系统带的窗口扩展库，没有也照常装、照常跑（Fold.java 反射调用） -->
         <uses-library android:name="androidx.window.extensions" android:required="false" />
 
-        <!-- 应用内浏览器（系统 WebView，见 BrowserActivity.java）：分屏 / 转屏不重建，免得页面重载 -->
-        <activity
-            android:name=".BrowserActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:resizeableActivity="true"
-            android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|navigation" />
         <!-- 任务亲和性置空：别的应用声明同名 taskAffinity 也挤不进我们的任务栈冒充界面（StrandHogg 类，11-03 审查 L-21） -->
         <activity
             android:name=".MainActivity"

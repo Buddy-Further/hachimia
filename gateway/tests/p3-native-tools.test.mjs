@@ -127,14 +127,14 @@ public final class ToolCases {
   assert.equal(ran.status, 0, ran.stderr || ran.error?.message);
 });
 
-test('P3 admin requests are typed and scoped, with sanitized replies and no writable shortcut', { skip: unavailable }, async () => {
-  const out = await fs.mkdtemp(path.join(process.env.TMPDIR || os.tmpdir(), 'p3-admin-'));
+test('Wave 1 native Git & Archive pure-JVM contracts pass with explicit files[] and diff/archive bounds', { skip: unavailable }, async () => {
+  const out = await fs.mkdtemp(path.join(process.env.TMPDIR || os.tmpdir(), 'wave1-git-arc-'));
   try {
-    const testPath = path.join(root, 'android/tests/ha/chi/mia/ui/model/ToolAdminContractTest.java');
+    const testPath = path.join(root, 'android/tests/ha/chi/mia/ui/model/Wave1GitArchiveTest.java');
     const compiled = spawnSync('javac', ['--release', '17', '-d', out, '-sourcepath', sources, testPath], { encoding: 'utf8', timeout: 30_000 });
     assert.equal(compiled.status, 0, compiled.stderr || compiled.error?.message);
-    const ran = spawnSync('java', ['-cp', out, 'ha.chi.mia.ui.model.ToolAdminContractTest'], { encoding: 'utf8', timeout: 15_000 });
+    const ran = spawnSync('java', ['-cp', out, 'ha.chi.mia.ui.model.Wave1GitArchiveTest'], { encoding: 'utf8', timeout: 15_000 });
     assert.equal(ran.status, 0, ran.stderr || ran.error?.message);
-    assert.match(ran.stdout, /PASS ToolAdminContractTest/);
+    assert.match(ran.stdout, /PASS Wave1GitArchiveTest/);
   } finally { await fs.rm(out, { recursive: true, force: true }); }
 });

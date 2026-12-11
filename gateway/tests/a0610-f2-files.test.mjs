@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { CFG } from "../gw/config.mjs";
 import { NEXT } from "../gw/http.mjs";
 import { routeFiles, UPLOAD_DIR } from "../gw/files.mjs";
@@ -174,21 +173,4 @@ test("C.7 共享存储没权限时回 403 和能照着做的提示，而不是 4
     fs.chmodSync(dir, 0o700);
     fs.rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("前端修复的源码断言（C.4/C.6/C.9/C.10/C.13、196 预览回执、A-01/A-02）", async () => {
-  const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "app");
-  const files = fs.readFileSync(path.join(dir, "06-files.js"), "utf8");
-  assert.match(files, /vwDecode\(buf\)/, "文件面板文本预览没有按字节认编码");
-  assert.match(files, /function fsSelect[^]*?renderFsPreview\(\);/, "点选仍在整表重画");
-  assert.match(files, /只显示了前 1000 项/);
-  const office = fs.readFileSync(path.join(dir, "17-office.js"), "utf8");
-  assert.match(office, /maxImageSize: 16e6/);
-  assert.match(office, /VW_OFFICE_MAX/);
-  assert.match(office, /zipExpandsTooMuch/);
-  assert.match(office, /这一页没画出来/);
-  const viewer = fs.readFileSync(path.join(dir, "16-viewer-git.js"), "utf8");
-  assert.match(viewer, /VW\.eol === "\\r\\n"/);
-  assert.match(viewer, /allow-forms allow-popups/);
-  assert.match(viewer, /文件太大（\{size\}），只能下载查看。[^]*?download/);
 });

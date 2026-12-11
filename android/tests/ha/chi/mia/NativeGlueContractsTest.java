@@ -6,7 +6,6 @@ import android.view.inputmethod.EditorInfo;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.composer.ComposerPermStripView;
 import ha.chi.mia.ui.composer.ComposerPillBar;
-import ha.chi.mia.ui.model.AdminRequest;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.LiveStatusCodec;
@@ -14,18 +13,17 @@ import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.MathBlock;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.PathTarget;
-import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.model.ToolEntry;
+import ha.chi.mia.ui.model.UiPrefsCodec;
 import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeDrawerClient;
-import ha.chi.mia.ui.net.SurfaceGatewayClient;
-import ha.chi.mia.ui.net.ToolAdminClient;
 import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.shell.NativeChatChrome;
 import ha.chi.mia.ui.shell.NativeChatView;
 import ha.chi.mia.ui.shell.NativeImageLoader;
 import ha.chi.mia.ui.shell.NativePathRouteHelper;
+import ha.chi.mia.ui.shell.NativeSaveAsHelper;
 import ha.chi.mia.ui.shell.NativeSessionMetaSync;
 import ha.chi.mia.ui.shell.NativeSettingsEntry;
 import ha.chi.mia.ui.shell.NativeSurfaceCoordinator;
@@ -35,16 +33,10 @@ import ha.chi.mia.ui.shell.QuotaPopoverHelper;
 import ha.chi.mia.ui.shell.WorkspaceColumns;
 import ha.chi.mia.ui.shell.WorkspaceGeometry;
 import ha.chi.mia.ui.theme.UiMotion;
+import ha.chi.mia.ui.theme.UiPrefsStore;
 import ha.chi.mia.ui.web.BrowserToolContent;
 import ha.chi.mia.ui.web.DocumentToolPanel;
-import ha.chi.mia.ui.web.NativeWebSurfacePane;
-import ha.chi.mia.ui.web.SurfaceAssetLoader;
-import ha.chi.mia.ui.web.SurfaceBridgeRouter;
-import ha.chi.mia.ui.web.SurfaceLocalAssets;
-import ha.chi.mia.ui.web.SurfaceSaveAsHelper;
-import ha.chi.mia.ui.web.SurfaceViewerToolPanel;
 import ha.chi.mia.ui.web.TerminalPane;
-import ha.chi.mia.ui.web.ToolAdminPanel;
 import ha.chi.mia.ui.widgets.PermCardActionsHelper;
 import ha.chi.mia.ui.widgets.PermCardStateHelper;
 import ha.chi.mia.ui.widgets.ToolStepContentFormatter;
@@ -353,28 +345,15 @@ public final class NativeGlueContractsTest {
         check(WorkspaceColumns.effectiveFolds(raw, "0").isEmpty(), "cc_lay_fold == \"0\" clears hinge creases");
     }
 
-    private static void testSurfacePrefAllowlistAndQbWarnedContract() throws IOException {
+    private static void testSurfacePrefAllowlistAndQbWarnedContract() {
         for (String key : List.of("cc.enterKey", "cc.motion", "cc.qbWarn", "cc.qbWarned", "cc_lay_fold")) {
-            check(SurfaceRoutePolicy.isAllowedSurfacePref(key, "1"),
-                "SurfaceRoutePolicy allows pref key: " + key);
+            check(UiPrefsCodec.isAllowedPrefKey(key),
+                "UiPrefsCodec allows pref key: " + key);
         }
-        check(SurfaceRoutePolicy.isAllowedSurfacePref("cc.qbWarned", "{\"5h:14:15\":80}"),
-            "SurfaceRoutePolicy allows JSON cc.qbWarned");
-
-        // Null-Context safety (pure JVM android.jar has no real SharedPreferences runtime)
-        check("".equals(NativeWebSurfacePane.readSurfacePref(null, "cc.qbWarned")),
-            "readSurfacePref(null, \"cc.qbWarned\") safely returns empty string");
-        NativeWebSurfacePane.writeSurfacePref(null, "cc.qbWarned", "{\"5h:14:15\":80}");
+        check("".equals(UiPrefsStore.getString(null, "cc.qbWarned", "")),
+            "UiPrefsStore.getString(null, \"cc.qbWarned\", \"\") safely returns empty string");
+        UiPrefsStore.putString(null, "cc.qbWarned", "{\"5h:14:15\":80}");
         passed++;
-
-        String paneSrc = readRepoFile("android/java/ha/chi/mia/ui/web/NativeWebSurfacePane.java");
-        String loaderSrc = readRepoFile("android/java/ha/chi/mia/ui/web/SurfaceAssetLoader.java");
-        check(paneSrc.contains("public static String readSurfacePref(")
-                && paneSrc.contains("public static void writeSurfacePref(")
-                && paneSrc.contains("SurfaceAssetLoader.surfacePrefs(ctx)"),
-            "NativeWebSurfacePane readSurfacePref/writeSurfacePref share SurfaceAssetLoader.surfacePrefs");
-        check(loaderSrc.contains("SurfaceRoutePolicy.isAllowedSurfacePref("),
-            "SurfaceAssetLoader.collectInitialLocalStorage syncs allowlisted prefs including cc.qbWarned");
     }
 
     private static void testAdversarialTerminalFontSizePersistence() throws IOException {
@@ -448,19 +427,19 @@ public final class NativeGlueContractsTest {
     }
 
     private static void testAdversarialSaveAsFileName() {
-        check("notes#1.md".equals(SurfaceSaveAsHelper.resolveFileName("/sdcard/notes#1.md", null, null)),
+        check("notes#1.md".equals(NativeSaveAsHelper.resolveFileName("/sdcard/notes#1.md", null, null)),
             "local path with literal # preserves full filename");
-        check("a?b.txt".equals(SurfaceSaveAsHelper.resolveFileName("/sdcard/a?b.txt", null, null)),
+        check("a?b.txt".equals(NativeSaveAsHelper.resolveFileName("/sdcard/a?b.txt", null, null)),
             "local path with literal ? preserves full filename");
-        check("report.pdf".equals(SurfaceSaveAsHelper.resolveFileName("https://example.com/dl/report.pdf?sig=1#p2", null, null)),
+        check("report.pdf".equals(NativeSaveAsHelper.resolveFileName("https://example.com/dl/report.pdf?sig=1#p2", null, null)),
             "https URL strips query and fragment");
-        check("notes.md".equals(SurfaceSaveAsHelper.resolveFileName("file:///sdcard/notes.md#L10-L20", null, null)),
+        check("notes.md".equals(NativeSaveAsHelper.resolveFileName("file:///sdcard/notes.md#L10-L20", null, null)),
             "file:// URL strips fragment");
-        check("file".equals(SurfaceSaveAsHelper.resolveFileName("/api/file?path=%2Fsdcard%2Fa.txt&download=1", null, null)),
+        check("file".equals(NativeSaveAsHelper.resolveFileName("/api/file?path=%2Fsdcard%2Fa.txt&download=1", null, null)),
             "/api/ URL strips query string");
-        check("custom.txt".equals(SurfaceSaveAsHelper.resolveFileName("/sdcard/a#b.txt", "custom.txt", null)),
+        check("custom.txt".equals(NativeSaveAsHelper.resolveFileName("/sdcard/a#b.txt", "custom.txt", null)),
             "explicit name overrides source basename");
-        check("export.png".equals(SurfaceSaveAsHelper.resolveFileName("data:image/png;base64,AA", null, "image/png")),
+        check("export.png".equals(NativeSaveAsHelper.resolveFileName("data:image/png;base64,AA", null, "image/png")),
             "data URL resolves extension from mime");
     }
 
@@ -520,14 +499,14 @@ public final class NativeGlueContractsTest {
             "failed edit_file on existing file still allows jump");
 
         for (String vk : List.of("cc.vw.wrap", "cc.vw.mdmode", "cc.vw.htmlmode")) {
-            check(SurfaceRoutePolicy.isAllowedSurfacePref(vk, "1"), "SurfaceRoutePolicy allows viewer pref: " + vk);
+            check(UiPrefsCodec.isAllowedPrefKey(vk), "UiPrefsCodec allows viewer pref: " + vk);
         }
 
         String toolsSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceTools.java");
-        check(toolsSrc.contains("new SurfaceViewerToolPanel(")
-                && toolsSrc.contains("if (current instanceof SurfaceViewerToolPanel vp)")
+        check(toolsSrc.contains("NativeRightToolAdapters.wrapViewerPanel(")
+                && toolsSrc.contains("current.openInViewer(path, line)")
                 && toolsSrc.contains("case TEXT_OR_CODE -> { return openFileViewer(target.path(), target.line()); }"),
-            "NativeWorkspaceTools routes TEXT_OR_CODE into docked right-side SurfaceViewerToolPanel");
+            "NativeWorkspaceTools routes TEXT_OR_CODE into native right-side WorkspaceViewerPanel");
     }
 
     private static void testAdversarialShellAndSecurityContracts() throws IOException {
@@ -565,7 +544,7 @@ public final class NativeGlueContractsTest {
         // #4: Bounded draft persistence & LRU eviction by timestamp + dirty tool-switch guard
         Map<String, String> drafts = new LinkedHashMap<>();
         for (int i = 1; i <= 17; i++) {
-            drafts = SurfaceAssetLoader.mergeDraftUpdate(
+            drafts = UiPrefsCodec.mergeDraftUpdate(
                 drafts,
                 "cc.draft:/w/f" + i + ".txt",
                 "{\"at\":" + (1000L + i) + ",\"text\":\"body-" + i + "\"}",
@@ -575,19 +554,14 @@ public final class NativeGlueContractsTest {
         check(drafts.size() == 16 && !drafts.containsKey("cc.draft:/w/f1.txt")
                 && drafts.containsKey("cc.draft:/w/f17.txt"),
             "#4 mergeDraftUpdate enforces bounded max 16 drafts and evicts oldest");
-        drafts = SurfaceAssetLoader.mergeDraftUpdate(drafts, "cc.draft:/w/f17.txt", null, 16);
+        drafts = UiPrefsCodec.mergeDraftUpdate(drafts, "cc.draft:/w/f17.txt", null, 16);
         check(!drafts.containsKey("cc.draft:/w/f17.txt") && drafts.size() == 15,
             "#4 mergeDraftUpdate removes cleared draft key");
 
-        SurfaceViewerToolPanel.DirtyState ds = new SurfaceViewerToolPanel.DirtyState();
-        ds.update(true, "/w/notes.md");
-        check(ds.dirty() && "/w/notes.md".equals(ds.path()), "#4 DirtyState records dirty file path");
-        check(NativeWorkspaceTools.requiresDirtyConfirm(true, true, ds.dirty()),
+        check(NativeWorkspaceTools.requiresDirtyConfirm(true, true, true),
             "#4 NativeWorkspaceTools requires dirty confirmation when switching away from dirty viewer");
         check(!NativeWorkspaceTools.requiresDirtyConfirm(true, false, true),
             "#4 non-viewer tool panel does not trigger viewer dirty confirmation");
-        ds.clear();
-        check(!ds.dirty() && ds.path().isEmpty(), "#4 DirtyState clears cleanly on discard/save");
 
         // #5: Programmatic trailing-space paths preserved vs user-pasted leading-space trimmed
         PathTarget spaced = NativeWorkspaceTools.preserveProgrammaticPath(
@@ -602,14 +576,6 @@ public final class NativeGlueContractsTest {
             "  /workspace/report.txt  ", PathTarget.parse("  /workspace/report.txt  ", 0));
         check(userPasted != null && "/workspace/report.txt".equals(userPasted.path()),
             "#5 preserveProgrammaticPath trims user-pasted text with leading space");
-
-        // #9: StreamReply exposes X-Mtime for streaming GET /api/file (12-16 MiB+)
-        SurfaceGatewayClient.StreamReply streamReply = new SurfaceGatewayClient.StreamReply(
-            200, "text/plain", 13L * 1024L * 1024L, null, "1796862000123", null);
-        Map<String, String> sh = SurfaceGatewayClient.buildStreamResponseHeaders(
-            Map.of("Cache-Control", "no-store"), streamReply);
-        check("1796862000123".equals(sh.get("X-Mtime")),
-            "#9 StreamReply & buildStreamResponseHeaders expose X-Mtime for streaming viewer reads");
 
         // #32: POST /api/settings triggers account state refresh & NativeSettingsEntry toggles drawer login/logout items
         check(NativeSurfaceCoordinator.shouldRefreshAccountState("/api/settings"),
@@ -640,75 +606,6 @@ public final class NativeGlueContractsTest {
         check("en".equals(Tr.resolveEffectiveLanguage("auto", Locale.ENGLISH)), "#33 'auto' resolves en under Locale.ENGLISH");
         check("ja".equals(Tr.resolveEffectiveLanguage("auto", Locale.JAPANESE)), "#33 'auto' resolves ja under Locale.JAPANESE");
         check("zh".equals(Tr.resolveEffectiveLanguage("zh", Locale.JAPANESE)), "#33 explicit 'zh' stays zh");
-        check("auto".equals(SurfaceAssetLoader.resolveBootLanguagePref("auto", "en")),
-            "#33 resolveBootLanguagePref keeps surface 'auto' instead of overwriting with resolved 'en'");
-        check("auto".equals(SurfaceAssetLoader.resolveBootLanguagePref("", "auto")),
-            "#33 resolveBootLanguagePref falls back to ui 'auto'");
-        check(!SurfaceBridgeRouter.shouldPersistLanguageSync("auto", "auto")
-                && !SurfaceBridgeRouter.shouldPersistLanguageSync("", "auto")
-                && !SurfaceBridgeRouter.shouldPersistLanguageSync("auto", "en")
-                && SurfaceBridgeRouter.shouldPersistLanguageSync("", "en")
-                && SurfaceBridgeRouter.shouldPersistLanguageSync("en", "en"),
-            "#33 shouldPersistLanguageSync keeps explicit incomingPref when savedPref is empty and never overwrites auto");
-
-        // End-to-end handleThemeSync("lang") behavior on SurfaceBridgeRouter
-        List<String> langEvents = new ArrayList<>();
-        NativeWebSurfacePane.Host fakeHost = (NativeWebSurfacePane.Host) Proxy.newProxyInstance(
-            NativeWebSurfacePane.Host.class.getClassLoader(),
-            new Class<?>[] { NativeWebSurfacePane.Host.class },
-            (proxy, method, args) -> {
-                if ("onLanguageChanged".equals(method.getName()) && args != null && args.length == 1) {
-                    langEvents.add(String.valueOf(args[0]));
-                }
-                Class<?> rt = method.getReturnType();
-                return rt == boolean.class ? Boolean.FALSE : null;
-            }
-        );
-        final String[] savedPrefHolder = { "" };
-        SurfaceBridgeRouter routerInheritedEn = SurfaceBridgeRouter.createForTest("en", () -> savedPrefHolder[0], fakeHost);
-        routerInheritedEn.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"en\"}");
-        check(langEvents.isEmpty(),
-            "#33 handleThemeSync(lang) with savedPref='' and incomingPref='en' must not overwrite 'en' with 'auto'");
-
-        savedPrefHolder[0] = "";
-        langEvents.clear();
-        SurfaceBridgeRouter routerExplicitDiff = SurfaceBridgeRouter.createForTest("zh", () -> savedPrefHolder[0], fakeHost);
-        routerExplicitDiff.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"en\"}");
-        check(langEvents.equals(List.of("en")),
-            "#33 handleThemeSync(lang) with savedPref='' and incomingPref='en' syncs 'en' instead of 'auto'");
-
-        savedPrefHolder[0] = "";
-        langEvents.clear();
-        SurfaceBridgeRouter routerAuto = SurfaceBridgeRouter.createForTest("en", () -> savedPrefHolder[0], fakeHost);
-        routerAuto.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"auto\"}");
-        check(langEvents.equals(List.of("auto")),
-            "#33 handleThemeSync(lang) with savedPref='' and incomingPref='auto' syncs 'auto'");
-
-        savedPrefHolder[0] = "auto";
-        langEvents.clear();
-        SurfaceBridgeRouter routerSavedAuto = SurfaceBridgeRouter.createForTest("en", () -> savedPrefHolder[0], fakeHost);
-        routerSavedAuto.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"en\"}");
-        check(langEvents.equals(List.of("auto")),
-            "#33 handleThemeSync(lang) with savedPref='auto' and incomingPref='en' preserves 'auto'");
-
-        savedPrefHolder[0] = "";
-        langEvents.clear();
-        SurfaceBridgeRouter routerUnknown = SurfaceBridgeRouter.createForTest("en", () -> savedPrefHolder[0], fakeHost);
-        routerUnknown.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"\"}");
-        check(langEvents.isEmpty(),
-            "#33 handleThemeSync(lang) with empty savedPref & empty incomingPref does not clobber with 'auto'");
-
-        // #34: Theme broadcast message carries fs/uifont/readfont to sibling WebViews
-        Map<String, Object> themeMsg = SurfaceAssetLoader.buildThemeMessageFromPrefs(
-            false, "ss-light", "xl", "cc", "serif", "{}", "");
-        check("theme".equals(themeMsg.get("t")) && "xl".equals(themeMsg.get("fs"))
-                && "cc".equals(themeMsg.get("uifont")) && "serif".equals(themeMsg.get("readfont")),
-            "#34 buildThemeMessageFromPrefs carries fs, uifont, readfont for sibling WebView sync");
-
-        // #31: ToolAdminPanel.Section retires redundant CODE tab
-        for (ToolAdminPanel.Section sec : ToolAdminPanel.Section.values()) {
-            check(!"CODE".equals(sec.name()), "#31 ToolAdminPanel.Section no longer exposes CODE: " + sec.name());
-        }
     }
 
     private static void testBatch02InterruptAndPermContracts() {
@@ -935,8 +832,8 @@ public final class NativeGlueContractsTest {
         PathSaveAsStore.savePendingForTest("");
         check(memTrailing.outcome() == PathSaveAsStore.Outcome.READY && "/ws/trail.txt ".equals(memTrailing.sourcePath()),
             "#24+#5 savePending preserves trailing space without trimming");
-        check("/ws/surf.txt ".equals(SurfaceSaveAsHelper.normalizeSourcePath("/ws/surf.txt ")),
-            "#24+#5 SurfaceSaveAsHelper.normalizeSourcePath preserves trailing space");
+        check("/ws/surf.txt ".equals(NativeSaveAsHelper.normalizeSourcePath("/ws/surf.txt ")),
+            "#24+#5 NativeSaveAsHelper.normalizeSourcePath preserves trailing space");
         PathSaveAsStore.Resolution procKillLost = PathSaveAsStore.resolveOnActivityResult(
             android.app.Activity.RESULT_OK, true, "", "", "");
         check(procKillLost.outcome() == PathSaveAsStore.Outcome.STATE_LOST,
@@ -996,30 +893,21 @@ public final class NativeGlueContractsTest {
         check(pdfState.open() == DocumentToolPanel.LayoutAction.OPEN_PDF,
             "RT-B01 native PDF stays OPEN_PDF on retry");
 
-        // RT-B02: deleteIfEmpty only deletes size==0; >32KB clears stale prefs; tryBegin guard; writeOnSuccess no pre-truncation
-        check(!SurfaceSaveAsHelper.deleteIfEmpty(null, null), "RT-B02 null resolver/uri never deletes");
+        // RT-B02: deleteIfEmpty only deletes size==0; tryBegin guard; writeOnSuccess no pre-truncation
+        check(!NativeSaveAsHelper.deleteIfEmpty(null, null), "RT-B02 null resolver/uri never deletes");
         AtomicInteger deleteCalls = new AtomicInteger();
-        check(!SurfaceSaveAsHelper.deleteIfEmptyCore(() -> 1024L, () -> { deleteCalls.incrementAndGet(); return true; })
+        check(!NativeSaveAsHelper.deleteIfEmptyCore(() -> 1024L, () -> { deleteCalls.incrementAndGet(); return true; })
                 && deleteCalls.get() == 0,
             "RT-B02 non-empty file (size=1024) never deleted");
-        check(!SurfaceSaveAsHelper.deleteIfEmptyCore(() -> -1L, () -> { deleteCalls.incrementAndGet(); return true; })
+        check(!NativeSaveAsHelper.deleteIfEmptyCore(() -> -1L, () -> { deleteCalls.incrementAndGet(); return true; })
                 && deleteCalls.get() == 0,
             "RT-B02 unknown/null size (-1) never deleted");
-        check(!SurfaceSaveAsHelper.deleteIfEmptyCore(() -> { throw new LinkageError("stub"); },
+        check(!NativeSaveAsHelper.deleteIfEmptyCore(() -> { throw new LinkageError("stub"); },
                 () -> { deleteCalls.incrementAndGet(); return true; }) && deleteCalls.get() == 0,
             "RT-B02 LinkageError/query failure safely returns false without deleting");
-        check(SurfaceSaveAsHelper.deleteIfEmptyCore(() -> 0L, () -> { deleteCalls.incrementAndGet(); return true; })
+        check(NativeSaveAsHelper.deleteIfEmptyCore(() -> 0L, () -> { deleteCalls.incrementAndGet(); return true; })
                 && deleteCalls.get() == 1,
             "RT-B02 verified empty file (size==0) is deleted");
-
-        Map<String, Object> savePrefsMap = new LinkedHashMap<>();
-        android.content.SharedPreferences savePrefs = fakeSharedPrefs(savePrefsMap);
-        SurfaceSaveAsHelper.persistPendingToPrefs(savePrefs, "/workspace/secret.txt", "secret.txt", "text/plain");
-        check("/workspace/secret.txt".equals(savePrefsMap.get("pending_surf_save_src")),
-            "RT-B02 small save persists pending source");
-        SurfaceSaveAsHelper.persistPendingToPrefs(savePrefs, "data:image/png;base64," + "A".repeat(40_000), "card.png", "image/png");
-        check(!savePrefsMap.containsKey("pending_surf_save_src") && !savePrefsMap.containsKey("pending_surf_save_name"),
-            "RT-B02 >32KB data: URL immediately clears stale SharedPreferences");
 
         check(PathSaveAsStore.canBeginPending("", false), "RT-B02 empty memPendingPath can begin");
         check(!PathSaveAsStore.canBeginPending("/ws/first.txt", true), "RT-B02 active live owner blocks concurrent SaveAs");
@@ -1103,26 +991,7 @@ public final class NativeGlueContractsTest {
             Files.deleteIfExists(tmpDir);
         }
 
-        // RT-B05: resolveBootLanguagePref, SurfaceBridgeRouter theme_sync(lang) & Tr pre-init lock
-        check("fr".equals(SurfaceAssetLoader.resolveBootLanguagePref("fr", "auto")),
-            "RT-B05 resolveBootLanguagePref prioritizes explicit surfacePref fr over stale auto");
-        List<String> b05LangEvents = new ArrayList<>();
-        NativeWebSurfacePane.Host b05Host = (NativeWebSurfacePane.Host) Proxy.newProxyInstance(
-            NativeWebSurfacePane.Host.class.getClassLoader(),
-            new Class<?>[] { NativeWebSurfacePane.Host.class },
-            (proxy, method, args) -> {
-                if ("onLanguageChanged".equals(method.getName()) && args != null && args.length == 1) {
-                    b05LangEvents.add(String.valueOf(args[0]));
-                }
-                Class<?> rt = method.getReturnType();
-                return rt == boolean.class ? Boolean.FALSE : null;
-            }
-        );
-        SurfaceBridgeRouter b05Router = SurfaceBridgeRouter.createForTest("fr", () -> "fr", b05Host);
-        b05Router.dispatchForTest("{\"t\":\"theme_sync\",\"kind\":\"lang\",\"value\":\"en\",\"pref\":\"auto\"}");
-        check(b05LangEvents.isEmpty(),
-            "RT-B05 savedPref=fr refuses late incomingPref=auto overwrite");
-
+        // RT-B05: Tr pre-init lock
         Locale prevLoc = Locale.getDefault();
         try {
             Tr.initUiPrefsForTest(null);
@@ -1138,68 +1007,13 @@ public final class NativeGlueContractsTest {
             Locale.setDefault(prevLoc);
         }
 
-        // RT-B06: NativeWebSurfacePane.dispatchThemeOrDefer defers when port==null and sends when port!=null
-        AtomicBoolean pendingThemeFlag = new AtomicBoolean(false);
-        AtomicInteger sentThemeCount = new AtomicInteger(0);
-        boolean sentNow = NativeWebSurfacePane.dispatchThemeOrDefer(
-            false, () -> pendingThemeFlag.set(true), sentThemeCount::incrementAndGet);
-        check(!sentNow && pendingThemeFlag.get() && sentThemeCount.get() == 0,
-            "RT-B06 applyTheme before port marks pendingTheme without dropping");
-        boolean sentReady = NativeWebSurfacePane.dispatchThemeOrDefer(
-            true, () -> pendingThemeFlag.set(true), sentThemeCount::incrementAndGet);
-        check(sentReady && sentThemeCount.get() == 1,
-            "RT-B06 applyTheme with active port dispatches theme immediately");
-
-        // RT-B08: viewer boot injects only target draft + attachViewerDraft + oversized draft eviction
-        Map<String, Object> draftMap = new LinkedHashMap<>();
-        for (int i = 1; i <= 16; i++) {
-            draftMap.put("cc.draft:/w/file" + i + ".txt", "{\"at\":" + i + ",\"text\":\"body-" + i + "\"}");
-        }
-        android.content.SharedPreferences draftSp = fakeSharedPrefs(draftMap);
-        Map<String, String> bootViewer = new LinkedHashMap<>();
-        SurfaceAssetLoader.injectTargetDraft(bootViewer, draftSp, "viewer", "/w/file7.txt");
-        check(bootViewer.size() == 1 && bootViewer.containsKey("cc.draft:/w/file7.txt"),
-            "RT-B08 viewer boot injects only target file7 draft, excluding other 15");
-        Map<String, String> bootPage = new LinkedHashMap<>();
-        SurfaceAssetLoader.injectTargetDraft(bootPage, draftSp, "page", "/w/file7.txt");
-        check(bootPage.isEmpty(), "RT-B08 page mode boot injects 0 drafts");
-
-        Map<String, Object> navViewerMsg = new LinkedHashMap<>();
-        SurfaceAssetLoader.attachViewerDraft(draftSp, navViewerMsg, true, "/w/file7.txt");
-        check("{\"at\":7,\"text\":\"body-7\"}".equals(navViewerMsg.get("draft")),
-            "RT-B08 attachViewerDraft populates draft for Mode.VIEWER");
-        Map<String, Object> navPageMsg = new LinkedHashMap<>();
-        SurfaceAssetLoader.attachViewerDraft(draftSp, navPageMsg, false, "/w/file7.txt");
-        check(!navPageMsg.containsKey("draft"),
-            "RT-B08 attachViewerDraft omits draft when isViewer=false");
-
+        // RT-B08: oversized draft eviction via UiPrefsCodec
         String overJson = "{\"at\":2,\"text\":\"" + "\\\"".repeat(1024 * 1024) + "\"}";
-        Map<String, String> mergedEvict = SurfaceAssetLoader.mergeDraftUpdate(
+        Map<String, String> mergedEvict = UiPrefsCodec.mergeDraftUpdate(
             Map.of("cc.draft:/w/big.json", "{\"at\":1,\"text\":\"old-v1\"}"),
             "cc.draft:/w/big.json", overJson, 16);
         check(!mergedEvict.containsKey("cc.draft:/w/big.json"),
             "RT-B08 mergeDraftUpdate evicts stale v1 when new draft exceeds 1.5 MiB JSON cap");
-
-        // R2B-01: /sdcard <-> /storage/emulated/0 alias matching in injectTargetDraft & attachViewerDraft
-        Map<String, Object> aliasMap = new LinkedHashMap<>();
-        String sdDraft = "{\"at\":1700000000000,\"text\":\"unsaved sdcard\"}";
-        aliasMap.put("cc.draft:/storage/emulated/0/hachimia/notes.md", sdDraft);
-        aliasMap.put("cc.draft:/sdcard/hachimia/rev.md", "{\"at\":1700000000001,\"text\":\"rev\"}");
-        android.content.SharedPreferences aliasSp = fakeSharedPrefs(aliasMap);
-        Map<String, String> aliasBoot = new LinkedHashMap<>();
-        SurfaceAssetLoader.injectTargetDraft(aliasBoot, aliasSp, "viewer", "/sdcard/hachimia/notes.md");
-        check(sdDraft.equals(aliasBoot.get("cc.draft:/sdcard/hachimia/notes.md"))
-                && sdDraft.equals(aliasBoot.get("cc.draft:/storage/emulated/0/hachimia/notes.md")),
-            "R2B-01 injectTargetDraft matches /storage/emulated/0 draft for /sdcard target");
-        Map<String, Object> aliasNav = new LinkedHashMap<>();
-        SurfaceAssetLoader.attachViewerDraft(aliasSp, aliasNav, true, "/sdcard/hachimia/notes.md");
-        check(sdDraft.equals(aliasNav.get("draft"))
-                && "cc.draft:/storage/emulated/0/hachimia/notes.md".equals(aliasNav.get("draftKey")),
-            "R2B-01 attachViewerDraft matches canonical draft and populates draftKey");
-        Map<String, Object> revNav = new LinkedHashMap<>();
-        SurfaceAssetLoader.attachViewerDraft(aliasSp, revNav, true, "/storage/emulated/0/hachimia/rev.md");
-        check("{\"at\":1700000000001,\"text\":\"rev\"}".equals(revNav.get("draft")),
-            "R2B-01 reverse /sdcard draft matches /storage/emulated/0 target");
 
         // R2B-03: LinkAction exactPath + line preserves %3A12 & #L5 without secondary :line stripping
         NativeChatView.LinkAction pctColonAct = NativeChatView.classifyLinkTarget("file:///workspace/time%3A12");
@@ -1251,50 +1065,6 @@ public final class NativeGlueContractsTest {
         check(openExplicitLine != null && "/workspace/a#1.txt".equals(openExplicitLine.path()) && openExplicitLine.line() == 7,
             "R2B-04 resolveOpenPath preserves literal # with explicitLine>0");
 
-        // R2B-05: SurfaceBridgeRouter pref_set(ackId) emits pref_ack after commit + R2B-11 oversized draft eviction
-        Map<String, Object> routerPrefsMap = new LinkedHashMap<>();
-        routerPrefsMap.put("ccapp.lang", "fr");
-        routerPrefsMap.put("cc.draft:/sdcard/hachimia/big.json", "{\"at\":1,\"text\":\"old\"}");
-        routerPrefsMap.put("cc.draft:/storage/emulated/0/hachimia/big.json", "{\"at\":1,\"text\":\"old\"}");
-        android.content.SharedPreferences routerSp = fakeSharedPrefs(routerPrefsMap);
-        List<Map<String, Object>> postedMsgs = new ArrayList<>();
-        List<String> routerLangEvents = new ArrayList<>();
-        List<String> routerPrefEvents = new ArrayList<>();
-        NativeWebSurfacePane.Host rHost = (NativeWebSurfacePane.Host) Proxy.newProxyInstance(
-            NativeWebSurfacePane.Host.class.getClassLoader(),
-            new Class<?>[] { NativeWebSurfacePane.Host.class },
-            (proxy, method, args) -> {
-                if ("onLanguageChanged".equals(method.getName()) && args != null && args.length == 1) {
-                    routerLangEvents.add(String.valueOf(args[0]));
-                } else if ("onSurfacePrefChanged".equals(method.getName()) && args != null && args.length == 2) {
-                    routerPrefEvents.add(args[0] + "=" + args[1]);
-                }
-                Class<?> rt = method.getReturnType();
-                return rt == boolean.class ? Boolean.FALSE : null;
-            }
-        );
-        SurfaceBridgeRouter ackRouter = SurfaceBridgeRouter.createForTest(rHost, routerSp, postedMsgs::add);
-        ackRouter.dispatchForTest("{\"t\":\"pref_set\",\"k\":\"ccapp.lang\",\"v\":\"auto\",\"ackId\":42}");
-        check("auto".equals(routerPrefsMap.get("ccapp.lang")) && routerLangEvents.equals(List.of("auto"))
-                && postedMsgs.size() == 1 && "pref_ack".equals(postedMsgs.get(0).get("t"))
-                && Integer.valueOf(42).equals(postedMsgs.get(0).get("id"))
-                && "ccapp.lang".equals(postedMsgs.get(0).get("k")),
-            "R2B-05 pref_set for ccapp.lang with ackId=42 commits pref and replies pref_ack");
-
-        String overPayload = "{\"at\":2,\"text\":\"" + "\\\"".repeat(1024 * 1024) + "\"}";
-        ackRouter.dispatchForTest("{\"t\":\"pref_set\",\"k\":\"cc.draft:/sdcard/hachimia/big.json\",\"v\":"
-            + ha.chi.mia.ui.model.JsonWriter.stringify(overPayload) + "}");
-        check(!routerPrefsMap.containsKey("cc.draft:/sdcard/hachimia/big.json")
-                && !routerPrefsMap.containsKey("cc.draft:/storage/emulated/0/hachimia/big.json")
-                && routerPrefEvents.contains("cc.draft:/sdcard/hachimia/big.json=null"),
-            "R2B-11 oversized draft pref_set evicts native draft and alias keys");
-
-        // R2B-06: SurfaceClient.onPageStarted clears ready & port so reload theme defers to pendingTheme
-        String paneSrc = readRepoFile("android/java/ha/chi/mia/ui/web/NativeWebSurfacePane.java");
-        check(paneSrc.contains("public void onPageStarted(WebView view, String url")
-                && paneSrc.contains("ready = false; closePort();"),
-            "R2B-06 NativeWebSurfacePane.SurfaceClient resets ready and closes port in onPageStarted");
-
         // R2B-09: PathSaveAsStore whitespace-only rejection + runGuardedSaveAs finally lock release
         check(PathSaveAsStore.canBeginPending("   ", true),
             "R2B-09 canBeginPending treats whitespace-only memPath as empty/non-blocking");
@@ -1318,65 +1088,22 @@ public final class NativeGlueContractsTest {
 
         // R2B-10: cleanupFailedDestinationCore deletes startedEmpty partial file, preserves pre-existing non-empty file
         AtomicInteger partialDel = new AtomicInteger();
-        check(SurfaceSaveAsHelper.cleanupFailedDestinationCore(true, () -> 28L, () -> { partialDel.incrementAndGet(); return true; })
+        check(NativeSaveAsHelper.cleanupFailedDestinationCore(true, () -> 28L, () -> { partialDel.incrementAndGet(); return true; })
                 && partialDel.get() == 1,
             "R2B-10 cleanupFailedDestinationCore deletes brand-new file with partial bytes when startedEmpty=true");
         AtomicInteger existingDel = new AtomicInteger();
-        check(!SurfaceSaveAsHelper.cleanupFailedDestinationCore(false, () -> 1024L, () -> { existingDel.incrementAndGet(); return true; })
+        check(!NativeSaveAsHelper.cleanupFailedDestinationCore(false, () -> 1024L, () -> { existingDel.incrementAndGet(); return true; })
                 && existingDel.get() == 0,
             "R2B-10 cleanupFailedDestinationCore preserves non-empty existing file when startedEmpty=false");
         AtomicInteger emptyExistingDel = new AtomicInteger();
-        check(SurfaceSaveAsHelper.cleanupFailedDestinationCore(false, () -> 0L, () -> { emptyExistingDel.incrementAndGet(); return true; })
+        check(NativeSaveAsHelper.cleanupFailedDestinationCore(false, () -> 0L, () -> { emptyExistingDel.incrementAndGet(); return true; })
                 && emptyExistingDel.get() == 1,
             "R2B-10 cleanupFailedDestinationCore deletes 0-byte file when startedEmpty=false");
-        check(SurfaceSaveAsHelper.querySize(null, null) == -1L,
+        check(NativeSaveAsHelper.querySize(null, null) == -1L,
             "R2B-10 querySize(null, null) returns -1L safely");
     }
 
     private static void testRealDeviceRt3Regressions() throws IOException {
-        // RT3-1: ToolAdminClient accepts null/blank error values and valid DIAGNOSTICS status payloads
-        Map<String, Object> diagHealthy = new LinkedHashMap<>();
-        diagHealthy.put("supported", true);
-        diagHealthy.put("running", false);
-        diagHealthy.put("at", 1700000000000L);
-        diagHealthy.put("pass", 38);
-        diagHealthy.put("fail", List.of());
-        diagHealthy.put("stale", false);
-        diagHealthy.put("error", null);
-        check(!ToolAdminClient.hasErrorField(diagHealthy),
-            "RT3-1 hasErrorField ignores JSON error:null");
-        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.DIAGNOSTICS, true, diagHealthy),
-            "RT3-1 healthy /api/env-facts with error:null succeeds");
-        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.DIAGNOSTICS_RUN, true, diagHealthy),
-            "RT3-1 /api/env-facts/rerun with error:null succeeds");
-
-        Map<String, Object> diagPrevTimeout = new LinkedHashMap<>(diagHealthy);
-        diagPrevTimeout.put("error", "timeout");
-        check(ToolAdminClient.hasErrorField(diagPrevTimeout),
-            "RT3-1 hasErrorField detects non-empty string error");
-        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.DIAGNOSTICS, true, diagPrevTimeout),
-            "RT3-1 /api/env-facts with previous selftest timeout still renders so user can rerun");
-        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.DIAGNOSTICS, false, diagPrevTimeout),
-            "RT3-1 non-2xx HTTP status on DIAGNOSTICS still fails");
-        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.DIAGNOSTICS, true, Map.of("error", "forbidden")),
-            "RT3-1 DIAGNOSTICS error payload without supported boolean fails closed");
-
-        Map<String, Object> blankErr = new LinkedHashMap<>();
-        blankErr.put("projects", List.of());
-        blankErr.put("error", "   ");
-        check(!ToolAdminClient.hasErrorField(blankErr),
-            "RT3-1 hasErrorField ignores whitespace-only error string");
-        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.PROJECTS, true, blankErr),
-            "RT3-1 PROJECTS with blank error succeeds");
-        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.PROJECTS, true, Map.of("error", "boom")),
-            "RT3-1 PROJECTS with real error fails");
-        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.PROJECTS, true, Map.of("error", true)),
-            "RT3-1 PROJECTS with boolean true error fails closed");
-        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.ARCHIVE_JOB, true, Map.of("state", "error", "error", "bad pw")),
-            "RT3-1 ARCHIVE_JOB state=error still passes through to show extraction failure card");
-        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.GIT_STATUS, true, Map.of("notRepo", true, "error", "not_repo")),
-            "RT3-1 GIT_STATUS notRepo still passes through to show init card");
-
         // RT3-3: NativeChatChrome never overwrites non-chat page header subtitle or unhides context bar
         check(NativeChatChrome.shouldSyncChatSubtitle("", true),
             "RT3-3 chat surface with chromeState syncs chat subtitle on theme update");
@@ -1416,20 +1143,6 @@ public final class NativeGlueContractsTest {
         check(!httpErr.ok() && "disk full".equals(httpErr.error()),
             "#28 parseBatchTrashBody propagates server error message on non-2xx");
 
-        // #35: ToolAdminClient allows LOGIN_STATUS unknown/stale status payloads with error field
-        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.LOGIN_STATUS, true,
-                Map.of("loggedIn", false, "unknown", true, "error", "agy not installed")),
-            "#35 LOGIN_STATUS unknown:true with error passes through for three-state UI");
-        check(!ToolAdminClient.isReplyFailure(AdminRequest.Op.LOGIN_STATUS, true,
-                Map.of("loggedIn", true, "stale", true, "error", "timeout")),
-            "#35 LOGIN_STATUS stale:true with error passes through for cached warning");
-        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.LOGIN_STATUS, true,
-                Map.of("error", "unauthorized")),
-            "#35 LOGIN_STATUS error without loggedIn boolean still fails closed");
-        check(ToolAdminClient.isReplyFailure(AdminRequest.Op.LOGIN_STATUS, false,
-                Map.of("loggedIn", false, "unknown", true, "error", "500")),
-            "#35 non-2xx LOGIN_STATUS still fails closed");
-
         // #36: TerminalPane copy cap raised to 120k and truncation toasts never falsely say "已复制全部"
         check(TerminalPane.maxCopyChars() >= 120_000,
             "#36 TerminalPane.maxCopyChars allows 12,001+ chars without dropping prefix");
@@ -1448,217 +1161,46 @@ public final class NativeGlueContractsTest {
     }
 
     private static void testSurfaceWarmStandbyAndLocalFontContracts() throws IOException {
-        // 1. Real temp files: SurfaceLocalAssets.openLocalFontFile verifies magic header + lossless stream bytes
-        Path tmpDir = Files.createTempDirectory("surface-local-font-");
-        try {
-            byte[][] headers = {
-                { 0x00, 0x01, 0x00, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 },
-                { 'O', 'T', 'T', 'O', 11, 12, 13, 14, 15, 16, 17, 18 },
-                { 'w', 'O', 'F', 'F', 21, 22, 23, 24, 25, 26, 27, 28 },
-                { 'w', 'O', 'F', '2', 31, 32, 33, 34, 35, 36, 37, 38 },
-            };
-            String[] expectedMimes = { "font/ttf", "font/otf", "font/woff", "font/woff2" };
-            for (int i = 0; i < headers.length; i++) {
-                Path f = tmpDir.resolve("f" + i + ".font");
-                Files.write(f, headers[i]);
-                SurfaceLocalAssets.LocalFontStream lf = SurfaceLocalAssets.openLocalFontFile(f.toFile());
-                check(lf != null && expectedMimes[i].equals(lf.mime()) && lf.length() == headers[i].length,
-                    "openLocalFontFile detects " + expectedMimes[i] + " with exact length");
-                byte[] readBack;
-                try (var in = lf.stream()) {
-                    readBack = in.readAllBytes();
-                }
-                check(java.util.Arrays.equals(headers[i], readBack),
-                    "openLocalFontFile PushbackInputStream preserves all bytes losslessly for " + expectedMimes[i]);
-            }
-            Path badMagic = tmpDir.resolve("bad.font");
-            Files.write(badMagic, "<!DOCTYPE html>not a font".getBytes(StandardCharsets.UTF_8));
-            check(SurfaceLocalAssets.openLocalFontFile(badMagic.toFile()) == null,
-                "openLocalFontFile rejects non-font HTML file");
-            Path tiny = tmpDir.resolve("tiny.font");
-            Files.write(tiny, new byte[] { 'O', 'T', 'T', 'O', 1, 2 });
-            check(SurfaceLocalAssets.openLocalFontFile(tiny.toFile()) == null,
-                "openLocalFontFile rejects truncated <12 byte font file");
-            check(SurfaceLocalAssets.openLocalFontFile(tmpDir.resolve("missing.font").toFile()) == null,
-                "openLocalFontFile returns null for missing file");
-
-            // Uploaded font atomic cache write + round-trip read + invalid rejection
-            Path cachedOut = tmpDir.resolve("0123456789ab.font");
-            byte[] ttfPayload = { 0x00, 0x01, 0x00, 0x00, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 };
-            check(SurfaceLocalAssets.writeCachedUserFontBytes(cachedOut.toFile(), ttfPayload),
-                "writeCachedUserFontBytes atomically writes valid TTF font");
-            SurfaceLocalAssets.LocalFontStream cachedStream = SurfaceLocalAssets.openLocalFontFile(cachedOut.toFile());
-            check(cachedStream != null && "font/ttf".equals(cachedStream.mime()) && cachedStream.length() == ttfPayload.length,
-                "cached uploaded TTF opens cleanly with FD-atomic length");
-            if (cachedStream != null) {
-                try (var in = cachedStream.stream()) {
-                    check(java.util.Arrays.equals(ttfPayload, in.readAllBytes()),
-                        "cached uploaded TTF bytes match losslessly");
-                }
-            }
-            check(!SurfaceLocalAssets.writeCachedUserFontBytes(tmpDir.resolve("badout.font").toFile(),
-                    "<!DOCTYPE html>evil".getBytes(StandardCharsets.UTF_8)),
-                "writeCachedUserFontBytes rejects non-font bytes");
-            check(!SurfaceLocalAssets.writeCachedUserFontBytes(tmpDir.resolve("tinyout.font").toFile(),
-                    new byte[] { 'O', 'T', 'T', 'O', 1 }),
-                "writeCachedUserFontBytes rejects <12 byte payload");
-        } finally {
-            try (var s = Files.list(tmpDir)) { for (Path p : s.toList()) Files.deleteIfExists(p); }
-            Files.deleteIfExists(tmpDir);
-        }
-
-        // 2. Deleted & uploaded font ID parsing + hot web asset allowlist (never caches multi-MB fonts in Java heap)
-        check("0123456789ab".equals(SurfaceLocalAssets.parseDeletedFontId("{\"id\":\"0123456789ab\"}".getBytes(StandardCharsets.UTF_8))),
-            "parseDeletedFontId extracts valid 12-hex id");
-        check(SurfaceLocalAssets.parseDeletedFontId("{\"id\":\"../evil\"}".getBytes(StandardCharsets.UTF_8)).isEmpty(),
-            "parseDeletedFontId rejects path traversal id");
-        check(SurfaceLocalAssets.parseDeletedFontId("not-json".getBytes(StandardCharsets.UTF_8)).isEmpty(),
-            "parseDeletedFontId rejects malformed JSON");
-        check(SurfaceLocalAssets.parseDeletedFontId(null).isEmpty(), "parseDeletedFontId rejects null");
-
-        check("abcdef012345".equals(SurfaceLocalAssets.parseUploadedFontId("{\"ok\":true,\"font\":{\"id\":\"abcdef012345\",\"name\":\"Test\"}}".getBytes(StandardCharsets.UTF_8))),
-            "parseUploadedFontId extracts valid 12-hex font.id");
-        check(SurfaceLocalAssets.parseUploadedFontId("{\"ok\":true,\"font\":{\"id\":\"../evil\"}}".getBytes(StandardCharsets.UTF_8)).isEmpty(),
-            "parseUploadedFontId rejects traversal id");
-        check(SurfaceLocalAssets.parseUploadedFontId("{\"ok\":true}".getBytes(StandardCharsets.UTF_8)).isEmpty(),
-            "parseUploadedFontId rejects missing font object");
-        check(SurfaceLocalAssets.parseUploadedFontId(null).isEmpty(), "parseUploadedFontId rejects null");
-
-        check(SurfaceLocalAssets.isHotCacheableWebAsset("style.css")
-                && SurfaceLocalAssets.isHotCacheableWebAsset("theme.js")
-                && SurfaceLocalAssets.isHotCacheableWebAsset("lang-en.js"),
-            "hot text assets are eligible for soft-reference cache");
-        check(!SurfaceLocalAssets.isHotCacheableWebAsset("fonts/hei-400.woff2")
-                && !SurfaceLocalAssets.isHotCacheableWebAsset("pdfjs/pdf.min.mjs")
-                && !SurfaceLocalAssets.isHotCacheableWebAsset("help/zh.md")
-                && !SurfaceLocalAssets.isHotCacheableWebAsset("sub/lang-en.js"),
-            "fonts, pdfjs, docs and nested paths stay streamed rather than cached in Java heap");
-
-        // 3. Theme signature detects any font/theme/accent change while collapsing identical theme messages,
-        // and empty ufonts emits "[]" so deleting the last custom font clears Theme.fonts on warm panes.
-        Map<String, Object> tm1 = SurfaceAssetLoader.buildThemeMessageFromPrefs(
-            true, "ss-dark", "m", "u:0123456789ab", "serif", "{\"accent\":\"#4285f4\"}", "[{\"id\":\"0123456789ab\"}]");
-        Map<String, Object> tmSame = SurfaceAssetLoader.buildThemeMessageFromPrefs(
-            true, "ss-dark", "m", "u:0123456789ab", "serif", "{\"accent\":\"#4285f4\"}", "[{\"id\":\"0123456789ab\"}]");
-        Map<String, Object> tmDiffFont = SurfaceAssetLoader.buildThemeMessageFromPrefs(
-            true, "ss-dark", "m", "cc", "serif", "{\"accent\":\"#4285f4\"}", "[{\"id\":\"0123456789ab\"}]");
-        Map<String, Object> tmEmptyFonts = SurfaceAssetLoader.buildThemeMessageFromPrefs(
-            true, "ss-dark", "m", "cc", "serif", "{\"accent\":\"#4285f4\"}", "");
-        check(SurfaceLocalAssets.themeSignature(tm1).equals(SurfaceLocalAssets.themeSignature(tmSame)),
-            "themeSignature is stable for identical theme/font prefs");
-        check(!SurfaceLocalAssets.themeSignature(tm1).equals(SurfaceLocalAssets.themeSignature(tmDiffFont)),
-            "themeSignature changes when uifont changes");
-        check("[]".equals(tmEmptyFonts.get("ufonts")),
-            "buildThemeMessageFromPrefs emits explicit ufonts=[] when all custom fonts are removed");
-
-        // 3b. Accent reset contract: explicit "" removes stale accent from cc.ui while null leaves saved cc.ui intact
+        // Accent reset contract: explicit "" removes stale accent from cc.ui while null leaves saved cc.ui intact
         String savedWithAccent = "{\"accent\":\"#4285f4\",\"gcPaper\":30,\"navPins\":[\"sessions\"]}";
         Map<String, Object> clearedUi = MiniJson.asObj(MiniJson.parse(
-            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, "")));
+            UiPrefsCodec.mergeUiJsonWithAccent(savedWithAccent, "")));
         check(!clearedUi.containsKey("accent") && MiniJson.numInt(clearedUi, "gcPaper", 0) == 30,
             "mergeUiJsonWithAccent removes stale accent on explicit empty string while preserving sibling keys");
         Map<String, Object> preservedUi = MiniJson.asObj(MiniJson.parse(
-            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, null)));
+            UiPrefsCodec.mergeUiJsonWithAccent(savedWithAccent, null)));
         check("#4285f4".equals(MiniJson.str(preservedUi, "accent", ""))
                 && MiniJson.numInt(preservedUi, "gcPaper", 0) == 30,
             "mergeUiJsonWithAccent keeps saved accent unchanged when KEY_ACCENT is null (never set)");
         Map<String, Object> updatedUi = MiniJson.asObj(MiniJson.parse(
-            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, "#D23A2F")));
+            UiPrefsCodec.mergeUiJsonWithAccent(savedWithAccent, "#D23A2F")));
         check("#d23a2f".equals(MiniJson.str(updatedUi, "accent", ""))
                 && MiniJson.numInt(updatedUi, "gcPaper", 0) == 30,
             "mergeUiJsonWithAccent normalizes valid hex accent to lowercase");
         Map<String, Object> invalidAccentUi = MiniJson.asObj(MiniJson.parse(
-            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, "not-a-color")));
+            UiPrefsCodec.mergeUiJsonWithAccent(savedWithAccent, "not-a-color")));
         check("#4285f4".equals(MiniJson.str(invalidAccentUi, "accent", "")),
             "mergeUiJsonWithAccent ignores non-empty malformed accent without wiping saved accent");
         Map<String, Object> malformedSavedUi = MiniJson.asObj(MiniJson.parse(
-            SurfaceAssetLoader.mergeUiJsonWithAccent("not-json", "")));
+            UiPrefsCodec.mergeUiJsonWithAccent("not-json", "")));
         check(malformedSavedUi.isEmpty(),
             "mergeUiJsonWithAccent falls back to empty object on malformed saved cc.ui");
-        Map<String, Object> tmBeforeReset = SurfaceAssetLoader.buildThemeMessageFromPrefs(
-            false, "ss-light", "m", "cc", "serif",
-            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, "#4285f4"), "[]");
-        Map<String, Object> tmAfterReset = SurfaceAssetLoader.buildThemeMessageFromPrefs(
-            false, "ss-light", "m", "cc", "serif",
-            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, ""), "[]");
-        check(!SurfaceLocalAssets.themeSignature(tmBeforeReset).equals(SurfaceLocalAssets.themeSignature(tmAfterReset)),
-            "themeSignature changes when accent is reset to default so parked/open surfaces re-sync");
-        String loaderSrc = readRepoFile("android/java/ha/chi/mia/ui/web/SurfaceAssetLoader.java");
-        check(loaderSrc.contains("return mergeUiJsonWithAccent(saved, accent);")
-                && loaderSrc.contains("boot.put(\"nativeAccent\", nativeAccent);"),
-            "SurfaceAssetLoader.readUiJsonWithAccent delegates to mergeUiJsonWithAccent and buildBootScript exports nativeAccent");
 
-        // 3c. normalizeNativeAccentPref + isThemeSignaturePref + SurfaceBridgeRouter onThemePrefStored invalidation
-        check("".equals(SurfaceAssetLoader.normalizeNativeAccentPref("")),
-            "normalizeNativeAccentPref preserves explicit empty string for default reset");
-        check("#d23a2f".equals(SurfaceAssetLoader.normalizeNativeAccentPref("#D23A2F")),
-            "normalizeNativeAccentPref normalizes uppercase hex to lowercase");
-        check(SurfaceAssetLoader.normalizeNativeAccentPref(null) == null
-                && SurfaceAssetLoader.normalizeNativeAccentPref("bad-hex") == null,
-            "normalizeNativeAccentPref returns null for unset or malformed accent");
-
-        check(SurfaceLocalAssets.isThemeSignaturePref("cc.ui")
-                && SurfaceLocalAssets.isThemeSignaturePref("ccapp.ufonts")
-                && SurfaceLocalAssets.isThemeSignaturePref("ccapp.theme")
-                && SurfaceLocalAssets.isThemeSignaturePref("ccapp.uifont")
-                && SurfaceLocalAssets.isThemeSignaturePref("ccapp.readfont")
-                && SurfaceLocalAssets.isThemeSignaturePref("ccapp.fs"),
-            "isThemeSignaturePref matches all theme-signature localStorage keys");
-        check(!SurfaceLocalAssets.isThemeSignaturePref("cc.profile")
-                && !SurfaceLocalAssets.isThemeSignaturePref("cc.qbWarn")
-                && !SurfaceLocalAssets.isThemeSignaturePref("")
-                && !SurfaceLocalAssets.isThemeSignaturePref(null),
-            "isThemeSignaturePref excludes non-theme prefs");
-
-        Map<String, Object> routerBacking = new LinkedHashMap<>();
-        int[] sigInvalidations = { 0 };
-        NativeWebSurfacePane.Host noopHost = (NativeWebSurfacePane.Host) Proxy.newProxyInstance(
-            NativeWebSurfacePane.Host.class.getClassLoader(),
-            new Class<?>[] { NativeWebSurfacePane.Host.class },
-            (p, m, a) -> m.getReturnType() == boolean.class ? Boolean.FALSE : null
-        );
-        SurfaceBridgeRouter sigRouter = SurfaceBridgeRouter.createForTest(noopHost, fakeSharedPrefs(routerBacking), m -> {});
-        sigRouter.setOnThemePrefStored(() -> sigInvalidations[0]++);
-        sigRouter.dispatchForTest("{\"t\":\"pref_set\",\"k\":\"cc.qbWarn\",\"v\":\"1\"}");
-        check(sigInvalidations[0] == 0, "non-theme pref_set does not invalidate lastThemeSig");
-        sigRouter.dispatchForTest("{\"t\":\"pref_set\",\"k\":\"cc.ui\",\"v\":\"{\\\"gcPaper\\\":80}\"}");
-        check(sigInvalidations[0] == 1, "cc.ui pref_set (e.g. gcPaper change) invalidates lastThemeSig");
-        sigRouter.dispatchForTest("{\"t\":\"pref_set\",\"k\":\"ccapp.ufonts\",\"v\":\"[]\"}");
-        check(sigInvalidations[0] == 2, "ccapp.ufonts pref_set invalidates lastThemeSig");
-
-        // 4. Wiring contracts for warm standby, early handshake, prewarm, and trimMemory eviction
-        String paneSrc = readRepoFile("android/java/ha/chi/mia/ui/web/NativeWebSurfacePane.java");
-        String slotSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeSurfaceSlot.java");
+        // Wiring contracts for native accent sync, native coordinator hosts, and trimMemory eviction
         String coordSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeSurfaceCoordinator.java");
         String shellSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceShell.java");
         String mainSrc = readRepoFile("android/java/ha/chi/mia/MainActivity.java");
-        String routerSrc = readRepoFile("android/java/ha/chi/mia/ui/web/SurfaceBridgeRouter.java");
         String themeDlgSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeThemeDialog.java");
         String uiSyncSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeUiSyncHelper.java");
-        check(paneSrc.contains("enterStandby()") && paneSrc.contains("resumeFromStandby(")
-                && paneSrc.contains("READY_PING_PATH") && paneSrc.contains("shouldAttachPortNow(")
-                && paneSrc.contains("parseReadyPingSeq(") && paneSrc.contains("needsLanguageReload()")
-                && paneSrc.contains("setOnThemePrefStored(() -> lastThemeSig = \"\")"),
-            "NativeWebSurfacePane wires warm standby, seq-tagged early port handshake, lang reload, and lastThemeSig invalidation");
         check(themeDlgSrc.contains("NativeUiSyncHelper.syncAccentAsync(act, hex)")
-                && uiSyncSrc.contains("SurfaceAssetLoader.mergeUiJsonWithAccent(body, accentPref)"),
-            "NativeThemeDialog and NativeUiSyncHelper keep accent synced with surfacePrefs and /api/ui");
-        int visIdx = slotSrc.indexOf("container.setVisibility(View.VISIBLE);");
-        int resumeIdx = slotSrc.indexOf("pane.resumeFromStandby(");
-        check(slotSrc.contains("SurfaceCachePolicy.STANDBY_IDLE_MS") && slotSrc.contains("enterStandby()")
-                && visIdx > 0 && resumeIdx > visIdx,
-            "NativeSurfaceSlot sets container VISIBLE before resumeFromStandby and manages idle TTL eviction");
+                && uiSyncSrc.contains("UiPrefsCodec.mergeUiJsonWithAccent(body, accentPref)"),
+            "NativeThemeDialog and NativeUiSyncHelper keep accent synced with UiPrefsCodec and /api/ui");
         check(coordSrc.contains("shouldEvictStandbyOnTrim(level)") && coordSrc.contains("evictStandbyPanes()")
-                && coordSrc.contains("needsLanguageReload()"),
-            "NativeSurfaceCoordinator evicts standby panes on memory pressure and handles language change on resume");
-        check(shellSrc.contains("SurfaceAssetLoader.prewarmAsync(act)")
-                && shellSrc.contains("SurfaceAssetLoader.clearCache()")
-                && shellSrc.contains("surfaces.onTrimMemory(level)")
+                && coordSrc.contains("NativeSettingsOverlay") && coordSrc.contains("NativeCenterPageHost"),
+            "NativeSurfaceCoordinator evicts standby panes on memory pressure and hosts native center pages + settings overlay");
+        check(shellSrc.contains("surfaces.onTrimMemory(level)")
                 && mainSrc.contains("p0Shell.onTrimMemory(level)"),
-            "NativeWorkspaceShell and MainActivity wire asset prewarm, cache clear, and trimMemory standby eviction");
-        check(routerSrc.contains("case \"ctrl_ready\" -> markReady.run();")
-                && routerSrc.contains("syncUserFontMutation(act, path, reqBody, r.body())"),
-            "SurfaceBridgeRouter marks ready on ctrl_ready and syncs local font cache on /api/fonts upload/delete");
+            "NativeWorkspaceShell and MainActivity wire trimMemory standby eviction");
     }
 
     private static android.content.SharedPreferences fakeSharedPrefs(Map<String, Object> backing) {

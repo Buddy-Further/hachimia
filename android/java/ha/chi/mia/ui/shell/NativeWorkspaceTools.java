@@ -1,11 +1,13 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
+import android.view.View;
 import android.widget.Toast;
 
 import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
 import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.files.WorkspaceFilesController;
+import ha.chi.mia.ui.files.WorkspaceViewerBackend;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.model.PathTarget;
@@ -16,10 +18,7 @@ import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.web.BrowserToolPanel;
 import ha.chi.mia.ui.web.DocumentToolPanel;
-import ha.chi.mia.ui.web.NativeReferencePane;
 import ha.chi.mia.ui.web.PdfToolboxPanel;
-import ha.chi.mia.ui.web.SurfaceViewerToolPanel;
-import ha.chi.mia.ui.web.ToolAdminPanel;
 import ha.chi.mia.ui.web.ToolPanel;
 
 import java.io.File;
@@ -46,7 +45,7 @@ public final class NativeWorkspaceTools {
         @Override public String latest() { return id; }
         @Override public void remember(String next) { id = next; }
     };
-    private ToolPanel current;
+    private NativeRightToolAdapters.RightPane current;
     private NativeTheme theme;
     private Runnable pickSystemFileAction;
     private BiPredicate<String, String> saveAsHandler;
@@ -77,7 +76,7 @@ public final class NativeWorkspaceTools {
             @Override public boolean openArchive(String path) { return !disposed && NativeWorkspaceTools.this.openArchive(path); }
             @Override public void openGit() { openGitForFiles(); }
             @Override public void openPdfToolbox() { openPdfTools(""); }
-            @Override public void openArchives() { admin(ToolAdminPanel.Section.ARCHIVES, files.folder(), "", 0); }
+            @Override public void openArchives() { openArchiveFolder(files.folder()); }
             @Override public void openCodeEditor(String path) { NativeWorkspaceTools.this.openCodeEditor(path, 0); }
             @Override public void insertPath(String path) {
                 if (disposed || path == null || path.isEmpty()) return;
@@ -100,7 +99,8 @@ public final class NativeWorkspaceTools {
 
     void setPickSystemFileAction(Runnable action) { pickSystemFileAction = action; }
     void setSaveAsHandler(BiPredicate<String, String> handler) { saveAsHandler = handler; }
-    ToolPanel current() { return current; }
+    View current() { return current == null ? null : current.view(); }
+    void focusCurrentHeader() { if (current != null) current.focusHeader(); }
     void applyTheme(NativeTheme next) { theme = next; if (current != null) current.applyTheme(next); }
 
     public static boolean requiresDirtyConfirm(boolean hasPanel, boolean isSurfaceViewer, boolean isDirty) {
@@ -117,19 +117,23 @@ public final class NativeWorkspaceTools {
 
     private void runAfterDirtyCheck(Runnable nextAction) {
         if (disposed) return;
-        if (current instanceof SurfaceViewerToolPanel vp && requiresDirtyConfirm(true, true, vp.isDirty())) {
-            vp.confirmDiscard(() -> { if (!disposed) nextAction.run(); });
+        if (current != null && requiresDirtyConfirm(true, true, current.isViewerDirty())) {
+            current.confirmViewerDiscard(() -> { if (!disposed) nextAction.run(); });
             return;
         }
         nextAction.run();
     }
 
     private void show(Supplier<ToolPanel> panel) {
+        showRightPane(() -> NativeRightToolAdapters.wrapToolPanel(panel.get()));
+    }
+
+    private void showRightPane(Supplier<NativeRightToolAdapters.RightPane> paneFactory) {
         runAfterDirtyCheck(() -> {
             closeImmediate();
             beforeOpen.run();
-            current = panel.get();
-            columns.setTool(current);
+            current = paneFactory.get();
+            columns.setTool(current.view());
         });
     }
 
@@ -273,36 +277,69 @@ public final class NativeWorkspaceTools {
             NativePathRouteHelper.installApk(act, path);
             return true;
         }
-        return openFileViewer(path, 0);
+        String parent = WorkspaceFiles.parent(path);
+        showRightPane(() -> NativeRightToolAdapters.wrapArchivePanel(
+            act, theme, path, parent == null ? currentWorkspace() : parent,
+            this::openDirectory, this::openArchiveEntryPreview, files::reloadVisible, this::close
+        ));
+        return true;
+    }
+
+    void openArchiveFolder(String dir) {
+        if (disposed) return;
+        String target = (dir == null || dir.isEmpty()) ? currentWorkspace() : dir;
+        showRightPane(() -> NativeRightToolAdapters.wrapArchivePanel(
+            act, theme, "", target,
+            this::openDirectory, this::openArchiveEntryPreview, files::reloadVisible, this::close
+        ));
+    }
+
+    private void openArchiveEntryPreview(String tempPath, String archivePath, String entryName) {
+        if (disposed || tempPath == null || tempPath.isEmpty()) return;
+        String hint = (entryName != null && !entryName.isEmpty()) ? entryName : tempPath;
+        PathTarget pt = PathTarget.ofExactPath(hint, 0);
+        ToolDocument doc = ToolDocument.of(hint);
+        if (pt != null && (pt.kind() == PathTarget.Kind.IMAGE || pt.kind() == PathTarget.Kind.MEDIA || pt.kind() == PathTarget.Kind.APK)) {
+            openPath(tempPath, 0);
+            return;
+        }
+        if (doc != null && doc.kind() != ToolDocument.Kind.HTML) {
+            openFile(tempPath);
+            return;
+        }
+        if (current != null && current.openArchivePreviewInViewer(tempPath, archivePath, entryName)) return;
+        showRightPane(() -> NativeRightToolAdapters.wrapViewerPanel(
+            act, theme, tempPath, 0, archivePath, entryName, viewerCallbacks()
+        ));
     }
 
     boolean openFileViewer(String path, int line) {
         if (disposed || path == null || path.isEmpty()) return false;
-        if (current instanceof SurfaceViewerToolPanel vp) {
-            vp.openFile(path, line);
-            return true;
-        }
-        ChatState snap = state.get();
-        String sid = snap == null ? "" : snap.sessionId();
-        String cwd = currentWorkspace();
-        show(() -> new SurfaceViewerToolPanel(act, theme, path, line, sid, cwd, new SurfaceViewerToolPanel.Callbacks() {
-            @Override public void onClose() { close(); }
-            @Override public void onOpenFiles(String dir) { openDirectory(dir); }
-            @Override public void onOpenPath(String nextPath, int nextLine) { openPath(nextPath, nextLine); }
-            @Override public void onOpenHtmlPreview(String htmlPath) { openFile(htmlPath); }
-            @Override public void onOpenGit(String dir) {
-                String gitDir = (dir != null && dir.startsWith("/")) ? WorkspaceFiles.parent(dir) : currentWorkspace();
-                admin(ToolAdminPanel.Section.GIT, gitDir, "", 0);
-            }
-            @Override public void onOpenBrowser(String url) { browser(url); }
-            @Override public void onInsertDraft(String text) {
-                try { draft().accept(text); } catch (IllegalStateException ignored) { /* draft() already toasted */ }
-            }
-            @Override public void onShareFile(String p) { NativePathRouteHelper.shareFile(act, p, ""); }
-            @Override public void onInstallApk(String p) { NativePathRouteHelper.installApk(act, p); }
-            @Override public void onFileSaved(String apiPath) { files.reloadVisible(); }
-        }));
+        if (current != null && current.openInViewer(path, line)) return true;
+        showRightPane(() -> NativeRightToolAdapters.wrapViewerPanel(
+            act, theme, path, line, "", "", viewerCallbacks()
+        ));
         return true;
+    }
+
+    private WorkspaceViewerBackend.Callbacks viewerCallbacks() {
+        return new WorkspaceViewerBackend.Callbacks() {
+            @Override public void openHtmlPreview(String htmlPath) { openFile(htmlPath); }
+            @Override public void openExternalUrl(String url) { browser(url); }
+            @Override public void openArchive(String archivePath) { NativeWorkspaceTools.this.openArchive(archivePath); }
+            @Override public void shareFile(String p, String mime) { NativePathRouteHelper.shareFile(act, p, mime == null ? "" : mime); }
+            @Override public void saveAsFile(String p, String mime) { if (saveAsHandler != null) saveAsHandler.test(p, mime == null ? "" : mime); }
+            @Override public void insertPathRef(String p) {
+                if (p == null || p.isEmpty()) return;
+                try { draft().accept("@" + p); } catch (IllegalStateException ignored) { /* draft() already toasted */ }
+            }
+            @Override public void toast(String msg) { if (msg != null && !msg.isEmpty()) Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
+            @Override public void onFileSaved(String p) { files.reloadVisible(); }
+            @Override public void openFullDiff(String p) {
+                openGit(p != null && p.startsWith("/") ? WorkspaceFiles.parent(p) : currentWorkspace());
+            }
+            @Override public void onClose() { close(); }
+        };
     }
 
     void openCodeEditor(String path, int line) {
@@ -316,20 +353,22 @@ public final class NativeWorkspaceTools {
         show(() -> new BrowserToolPanel(act, theme, null, this::close, null, append, url));
     }
 
-    void reference(boolean changelog) { show(() -> new NativeReferencePane(act, theme, changelog, this::close)); }
-
     private String currentWorkspace() {
         String workspace = state.get().cwd();
         return workspace.isEmpty() ? files.folder() : workspace;
     }
 
-    void openGitForFiles() { String cwd = files.folder(); admin(ToolAdminPanel.Section.GIT, cwd.isEmpty() ? state.get().cwd() : cwd, "", 0); }
-    void admin(ToolAdminPanel.Section section) { admin(section, currentWorkspace(), "", 0); }
+    void openGitForFiles() { String cwd = files.folder(); openGit(cwd.isEmpty() ? state.get().cwd() : cwd); }
 
-    void admin(ToolAdminPanel.Section section, String workspaceOverride, String targetPath, int targetLine) {
+    void openGit(String workspaceOverride) {
+        if (disposed) return;
         var append = draft();
-        String pinned = workspaceOverride == null || workspaceOverride.isEmpty() ? currentWorkspace() : workspaceOverride;
-        show(() -> new ToolAdminPanel(act, theme, section, pinned, targetPath, targetLine, append, this::close));
+        String pinned = (workspaceOverride == null || workspaceOverride.isEmpty()) ? currentWorkspace() : workspaceOverride;
+        showRightPane(() -> NativeRightToolAdapters.wrapGitPanel(
+            act, theme, pinned, text -> {
+                try { append.accept(text); } catch (IllegalStateException ignored) { /* draft() already toasted */ }
+            }, this::openPath, this::close, null
+        ));
     }
 
     void openPdfTools(String file) {
@@ -376,16 +415,16 @@ public final class NativeWorkspaceTools {
 
     void closeThen(Runnable afterClosed) {
         Runnable next = afterClosed == null ? () -> {} : afterClosed;
-        boolean needsConfirm = current instanceof SurfaceViewerToolPanel vp && requiresDirtyConfirm(true, true, vp.isDirty());
+        boolean needsConfirm = current != null && requiresDirtyConfirm(true, true, current.isViewerDirty());
         closeThenCore(disposed, current != null, needsConfirm,
-            cb -> ((SurfaceViewerToolPanel) current).confirmDiscard(() -> { if (!disposed) cb.run(); }),
+            cb -> current.confirmViewerDiscard(() -> { if (!disposed) cb.run(); }),
             this::closeImmediate, next);
     }
 
     boolean close() {
         if (current == null) return false;
-        if (current instanceof SurfaceViewerToolPanel vp && requiresDirtyConfirm(true, true, vp.isDirty())) {
-            vp.confirmDiscard(this::closeImmediate);
+        if (requiresDirtyConfirm(true, true, current.isViewerDirty())) {
+            current.confirmViewerDiscard(this::closeImmediate);
             return false;
         }
         return closeImmediate();

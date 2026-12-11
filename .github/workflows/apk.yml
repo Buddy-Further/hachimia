@@ -31,13 +31,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4.4.0
         with:
           node-version: "22"
-      - name: 前端脚本、对比度、多语言与原生静态门禁
+      - name: 多语言与原生静态门禁
         run: |
-          node scripts/appjs.mjs
-          node scripts/contrast.mjs
           node i18n/scan.mjs --all
           node scripts/native-lint.mjs
-          node scripts/test-native-surface.mjs
+          node scripts/test-native-tools-browser.mjs
       - name: 网关测试
         # KEEP_TEST_TMP=1：测试失败时保留池日志（/tmp/hachimia-test-*/pool-*.log），供下面的 artifact 步骤上传；
         # runner 默认会删掉它们。只影响日志留存，不影响测试执行与判定。
@@ -49,10 +47,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Java 与原生参考页契约测试
-        run: |
-          sh scripts/java-tests.sh
-          node --test scripts/test-native-reference-dom.mjs
+      - name: Java 纯逻辑与原生契约测试
+        run: sh scripts/java-tests.sh
       # 失败时把各池日志传上来（test.mjs 的结构化汇总已印在日志里，池日志是逐项复核的原始证据）。
       # if: failure() 只在前面有步骤失败时跑；不改 job 依赖（build 仍 needs: test）与触发条件，不碰测试门。
       - name: 上传失败池日志

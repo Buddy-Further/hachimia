@@ -838,6 +838,7 @@ const PASSTHROUGH_TYPES = new Set([
   "usage", "compacted", "compacting",
   "ag", "sub_done", "sub_progress", "sub_text", "sub_resume", "bg_done",
   "quota", "billing", "run_tokens",
+  "sched", "sched_note", "caps_updated",
 ]);
 const GATED_LIVE_TYPES = new Set(["session_created", "ag", "sub_done", "bg_done", "sub_progress", "sub_text", "sub_resume"]);
 const BLOCK_BASELINE_TYPES = new Set([

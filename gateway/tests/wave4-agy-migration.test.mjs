@@ -1,7 +1,7 @@
 // Wave 4-A 迁移与跨引擎断层修复回归测试：
 //   - Bug 10.2: 纯 agy 模式下 backfill.ask / extensions / runClaude / claudeBlocked
 //   - Bug 10.3: components.mjs compHealSkills 双目录兼容 (usr/share/hachimia & usr/share/cccodroid)
-//   - Bug 10.4: storage.mjs 统计 agy 目录与 /sdcard/hachimia + 10b-storage.js 展示标签
+//   - Bug 10.4: storage.mjs 统计 agy 目录与 /sdcard/hachimia
 //   - Bug 10.5: cc-guard.mjs 保护 ~/.local/share/hachimia/agy 与 ~/.gemini/antigravity-cli；cc-seal.mjs 校验 agy
 //   - Bug 10.6: reconcile.mjs 与 devside.mjs 的 "agy" / "claude" 别名互通
 //   - Bug 3.2 & 3.3: android/assets/bin/rg 保留 LD_PRELOAD；android/assets/bin/agy 刷新悬空/旧目标软链
@@ -228,9 +228,9 @@ test("10.3: compHealSkills 兼容 usr/share/hachimia/components 与 usr/share/cc
   assert.ok(fs.existsSync(path.join(SKILLS_DIR, "w4-skill-legacy", "SKILL.md")));
 });
 
-// ── Bug 10.4: storage.mjs 与 10b-storage.js ──
+// ── Bug 10.4: storage.mjs ──
 
-test("10.4: storage.mjs 统计 agy 版本目录与 shared 目录，10b-storage.js 展示 Antigravity CLI (agy) 与 /sdcard/hachimia", async () => {
+test("10.4: storage.mjs 统计 agy 版本目录与 shared 目录", async () => {
   const agyRoot = path.join(CFG.home, ".local", "share", "hachimia", "agy");
   fs.rmSync(agyRoot, { recursive: true, force: true });
   const verDir = path.join(agyRoot, "1.5.20");
@@ -253,9 +253,6 @@ test("10.4: storage.mjs 统计 agy 版本目录与 shared 目录，10b-storage.j
   } finally {
     fs.rmSync(agyRoot, { recursive: true, force: true });
   }
-  const ui = fs.readFileSync(path.join(REPO, "gateway/web/app/10b-storage.js"), "utf8");
-  assert.match(ui, /Antigravity CLI \(agy\)/);
-  assert.match(ui, /共享目录 \/sdcard\/hachimia/);
 });
 
 // ── Bug 10.5: cc-guard.mjs & cc-seal.mjs ──

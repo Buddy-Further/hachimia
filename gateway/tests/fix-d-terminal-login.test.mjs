@@ -1,6 +1,6 @@
 // D-02：企业账号「在终端里登录」不能丢掉 enterprise
 // 终端里没有 TTY 可供断言实际敲键：测可导出的纯函数 loginTermCommand（命令 + 给用户的提示），
-// 再加源码断言（前端透传 method、网关不再敲 claude auth login）。
+// 再加源码断言（网关不再敲 claude auth login）。
 import "../gw/config.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -35,10 +35,7 @@ test("D-02 没装 agy 时不再退化成 claude auth login", () => {
   assert.doesNotMatch(JSON.stringify(r), /claude auth login/);
 });
 
-test("D-02 源码：网关不再含 claude auth login，前端透传 method", () => {
+test("D-02 源码：网关不再含 claude auth login", () => {
   const gw = fs.readFileSync(path.join(ROOT, "gateway", "gw", "terminal.mjs"), "utf8");
   assert.doesNotMatch(gw, /claude auth login/);
-  const fe = fs.readFileSync(path.join(ROOT, "gateway", "web", "app", "18-terminal.js"), "utf8");
-  assert.doesNotMatch(fe, /method === "console" \? "console" : true/);
-  assert.match(fe, /newTerm\(\{[^}]*\blogin:\s*method\b[^}]*\}\)/);
 });

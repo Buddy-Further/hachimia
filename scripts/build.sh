@@ -104,7 +104,11 @@ cp "$SRC/server.mjs" "$A/assets/app/"
 cp "$SRC/boot.mjs" "$A/assets/app/"      # 网关引导：应用从安装包里读出来经 -e 交给 node（安全 5，见 gateway/boot.mjs）
 mkdir -p "$A/assets/app/gw"; cp "$SRC/gw/"*.mjs "$SRC/gw/"*.js "$A/assets/app/gw/"     # 网关的各功能模块（含 ui-blocks.js 经典脚本）
 mkdir -p "$A/assets/app/guard"; cp "$SRC/guard/"* "$A/assets/app/guard/"       # 敏感操作再确认的钩子（见 gw/claude.mjs guardHooks）
-for f in "$SRC/web/"*; do case "$f" in *.bak*) ;; *) cp -R "$f" "$A/assets/app/web/";; esac; done
+# 仅白名单打入 D 类按需 WebView 引擎、网关运行期高亮/词典与原生帮助/日志数据源（不再重复打入 8.8 MB fonts/ 与已退役 SPA）
+for item in pdfjs office vendor help changelog xterm.js xterm.css xterm-addon-fit.js langs.js qq-group.jpg; do
+  [ -e "$SRC/web/$item" ] && cp -R "$SRC/web/$item" "$A/assets/app/web/"
+done
+cp "$SRC/web/"lang-*.js "$A/assets/app/web/"
 rm -rf "$A/assets/native-fonts"
 node "$ROOT/scripts/extract-native-fonts.mjs" "$SRC/web/fonts" "$A/assets/native-fonts" || exit 1
 [ -f "$A/assets/native-fonts/hei-400.otf" ] && [ -f "$A/assets/native-fonts/song-400.otf" ] && [ -f "$A/assets/native-fonts/ccmono.ttf" ] || { echo "✗ 缺少解码后的原生字体"; exit 1; }

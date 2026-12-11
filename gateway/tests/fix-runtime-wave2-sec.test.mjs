@@ -4,7 +4,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
 import zlib from "node:zlib";
 import { Readable } from "node:stream";
 import { spawnSync } from "node:child_process";
@@ -252,31 +251,4 @@ test("A-04.3: files.mjs safeFilePath 返回 dev/ino 且 /api/file 复核 inode �
   } finally {
     fs.rmSync(f, { force: true });
   }
-});
-
-// ── A-05: Setup Guide & 503 跳转契约 ────────────────────────────────────
-test("A-05: openDrawer 透传子页参数，503 与 #wl-setup 直达 provider 页并等待 loadProviders", () => {
-  const navSrc = fs.readFileSync(path.join(REPO, "gateway/web/app/13-nav-menus.js"), "utf8");
-  const compSrc = fs.readFileSync(path.join(REPO, "gateway/web/app/05-composer.js"), "utf8");
-  const flowSrc = fs.readFileSync(path.join(REPO, "gateway/web/app/04-session-flow.js"), "utf8");
-
-  // 13-nav-menus.js: openDrawer(tab, sub) -> openPage(tab, sub)
-  const m = /function openDrawer\s*\([^)]*\)\s*\{[\s\S]*?\n  \}/.exec(navSrc);
-  assert.ok(m, "应找到 openDrawer 定义");
-  const calls = [];
-  const box = {
-    openPage: (tab, sub) => calls.push([tab, sub]),
-  };
-  vm.runInNewContext(m[0] + "\nopenDrawer('settings', 'provider');", box);
-  assert.deepEqual(calls, [["settings", "provider"]]);
-
-  // 05-composer.js: 503 直达 settings -> provider
-  assert.match(compSrc, /e\.status\s*===\s*503[\s\S]{0,80}openDrawer\(\s*["']settings["']\s*,\s*["']provider["']\s*\)/);
-
-  // 04-session-flow.js: Setup Guide 点击直达 provider 且等待 loadProviders 后再操作 set-provider
-  const idx = flowSrc.indexOf('openDrawer("settings", "provider")');
-  assert.ok(idx >= 0, "04-session-flow.js 应调用 openDrawer('settings', 'provider')");
-  const seg = flowSrc.slice(idx, idx + 600);
-  assert.match(seg, /loadProviders\s*\(/);
-  assert.match(seg, /set-provider/);
 });

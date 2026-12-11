@@ -12,7 +12,6 @@ import {
   setAcpPoolPermMode,
 } from "../gw/acp.mjs";
 import { transcriptItems } from "../gw/transcript.mjs";
-import { chatViewSrc as readChatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const tmpDir = fs.mkdtempSync(path.join(CFG.workspace, "acp-perm-cancel-nests-"));
 after(() => {
@@ -326,12 +325,6 @@ rl.on("line", (line) => {
   assert.equal(restoredRes.ok, true);
   assert.equal(restoredRes.cancelled, true, "历史重载必须透传 cancelled: true，防已取消卡片变成绿勾完成或红叉失败");
   assert.ok(restoredRes.text.includes("✓ v0.8.1-dev.1 已发布"));
-
-  // 静态核验前端两处历史渲染入口均向 toolResult 透传第 4 参数 !!m.cancelled
-  const chatViewSrc = readChatViewSrc();
-  const permStatusSrc = fs.readFileSync(new URL("../web/app/03-perm-status.js", import.meta.url), "utf8");
-  assert.match(chatViewSrc, /toolResult\(m\.id,\s*m\.ok,\s*m\.text,\s*!!m\.cancelled\)/);
-  assert.match(permStatusSrc, /toolResult\(m\.id,\s*m\.ok,\s*m\.text,\s*!!m\.cancelled\)/);
 });
 
 test("Nest #2：轮中主动停止单条后台任务（dropAcpBg）后，其被信号终止的 tool_call_update 标为 cancelled 而非红框失败，且真实中段错误仍照常报红", async () => {

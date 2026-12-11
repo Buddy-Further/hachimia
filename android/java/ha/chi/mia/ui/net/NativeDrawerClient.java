@@ -4,15 +4,29 @@ import android.content.Context;
 import android.net.Uri;
 import android.util.Log;
 
+import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.DrawerCodec;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.model.SessionsPageLogic;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * P2 左栏抽屉网络客户端（全文搜索、置顶/改名/杂项/删除、回收站恢复与清空、书签读写）。
@@ -20,30 +34,23 @@ import java.util.Map;
  */
 public final class NativeDrawerClient {
     private static final String TAG = "hachimia-native-drawer";
+    private static final long SPOOL_HEADROOM_BYTES = 64L << 20;
+    private static final int SPOOL_BUF_BYTES = 64 * 1024;
 
     public record SearchResult(boolean ok, DrawerModels.SearchResultPage page, String error) {}
-
     public record TrashResult(boolean ok, DrawerModels.TrashPage page, String error) {}
-
     public record BookmarksResult(boolean ok, List<DrawerModels.BookmarkItem> items, String error) {}
-
     public record AddBookmarkResult(boolean ok, DrawerModels.BookmarkItem item, int statusCode, String error) {}
-
     public record OpResult(boolean ok, String error) {}
-
     public record BatchTrashResult(boolean ok, List<String> done, List<String> failed, List<String> busy, String error) {
         public int doneCount() { return done == null ? 0 : done.size(); }
         public int failedCount() { return failed == null ? 0 : failed.size(); }
         public int busyCount() { return busy == null ? 0 : busy.size(); }
         public int goneCount() { return Math.max(0, failedCount() - busyCount()); }
     }
-
     public record MoveResult(boolean ok, String cwd, String error) {}
-
     public record ProjectItem(String id, String name, String path, String color) {}
-
     public record ProjectsResult(boolean ok, List<ProjectItem> projects, String workspace, String error) {}
-
     public record ExportResult(boolean ok, int count, String file, boolean shared, String error) {}
 
     private NativeDrawerClient() {}
@@ -110,22 +117,22 @@ public final class NativeDrawerClient {
         try {
             Object parsed = MiniJson.parse(body);
             if (!(parsed instanceof Map<?, ?>)) {
-                return new BatchTrashResult(false, List.of(), List.of(), List.of(), "清空结果未确认，请刷新核对");
+                return new BatchTrashResult(false, List.of(), List.of(), List.of(), NativeHostBridge.t("清空结果未确认，请刷新核对"));
             }
             Map<String, Object> m = MiniJson.asObj(parsed);
             if (m.containsKey("ok") && !MiniJson.bool(m, "ok", false)) {
-                String msg = MiniJson.str(m, "message", MiniJson.str(m, "error", "清空失败"));
+                String msg = MiniJson.str(m, "message", MiniJson.str(m, "error", NativeHostBridge.t("清空失败")));
                 return new BatchTrashResult(false, List.of(), List.of(), List.of(), msg);
             }
             if (!MiniJson.bool(m, "ok", false) && !(m.get("done") instanceof List<?>)) {
-                return new BatchTrashResult(false, List.of(), List.of(), List.of(), "清空结果未确认，请刷新核对");
+                return new BatchTrashResult(false, List.of(), List.of(), List.of(), NativeHostBridge.t("清空结果未确认，请刷新核对"));
             }
             List<String> done = stringList(m.get("done"));
             List<String> failed = stringList(m.get("failed"));
             List<String> busy = m.containsKey("busy") ? stringList(m.get("busy")) : failed;
             return new BatchTrashResult(true, done, failed, busy, "");
         } catch (Exception e) {
-            return new BatchTrashResult(false, List.of(), List.of(), List.of(), "清空结果未确认，请刷新核对");
+            return new BatchTrashResult(false, List.of(), List.of(), List.of(), NativeHostBridge.t("清空结果未确认，请刷新核对"));
         }
     }
 
@@ -133,9 +140,7 @@ public final class NativeDrawerClient {
         List<Object> arr = MiniJson.asArr(raw);
         if (arr.isEmpty()) return List.of();
         List<String> out = new ArrayList<>(arr.size());
-        for (Object item : arr) {
-            if (item instanceof String s && !s.isEmpty()) out.add(s);
-        }
+        for (Object item : arr) if (item instanceof String s && !s.isEmpty()) out.add(s);
         return List.copyOf(out);
     }
 
@@ -167,11 +172,10 @@ public final class NativeDrawerClient {
             List<Object> failed = MiniJson.asArr(m.get("failed"));
             if (!failed.isEmpty()) {
                 Map<String, Object> f0 = MiniJson.asObj(failed.get(0));
-                String code = MiniJson.str(f0, "error", "恢复失败");
-                return new OpResult(false, mapRestoreError(code));
+                return new OpResult(false, mapRestoreError(MiniJson.str(f0, "error", "")));
             }
             if (m.containsKey("ok") && !MiniJson.bool(m, "ok", false)) {
-                return new OpResult(false, mapRestoreError(MiniJson.str(m, "error", "恢复失败")));
+                return new OpResult(false, mapRestoreError(MiniJson.str(m, "error", "")));
             }
             if (!MiniJson.bool(m, "ok", false) && !(m.get("done") instanceof List<?>)) {
                 return new OpResult(false, "恢复结果未确认，请刷新回收站核对");
@@ -201,65 +205,35 @@ public final class NativeDrawerClient {
         }
     }
 
-    public static String buildAddBookmarkJson(
-        String sessionId, String uuid, int para, String role, String excerpt, int nth
-    ) {
+    public static String buildAddBookmarkJson(String sessionId, String uuid, int para, String role, String excerpt, int nth) {
         return JsonWriter.stringify(buildBookmarkBody(sessionId, uuid, "", role, para, excerpt, nth));
     }
-
-    private static Map<String, Object> buildBookmarkBody(
-        String sessionId, String uuid, String head, String role, int para, String excerpt, int nth
-    ) {
+    private static Map<String, Object> buildBookmarkBody(String sessionId, String uuid, String head, String role, int para, String excerpt, int nth) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("session", sessionId == null ? "" : sessionId);
         if (uuid != null && !uuid.isEmpty()) body.put("uuid", uuid);
         if (head != null && !head.isEmpty()) body.put("head", head);
         body.put("role", "user".equals(role) ? "user" : "assistant");
-        body.put("para", Math.max(0, para));
-        body.put("excerpt", excerpt == null ? "" : excerpt);
+        body.put("para", Math.max(0, para)); body.put("excerpt", excerpt == null ? "" : excerpt);
         if (nth > 0) body.put("nth", nth);
         return body;
     }
 
-    public static AddBookmarkResult addBookmark(
-        Context ctx, String sessionId, String uuid, String head, String role, int para, String excerpt
-    ) {
+    public static AddBookmarkResult addBookmark(Context ctx, String sessionId, String uuid, String head, String role, int para, String excerpt) {
         return addBookmark(ctx, sessionId, uuid, head, role, para, excerpt, 0);
     }
-
-    public static AddBookmarkResult addBookmark(
-        Context ctx,
-        String sessionId,
-        String uuid,
-        String head,
-        String role,
-        int para,
-        String excerpt,
-        int nth
-    ) {
+    public static AddBookmarkResult addBookmark(Context ctx, String sessionId, String uuid, String head, String role, int para, String excerpt, int nth) {
         Map<String, Object> body = buildBookmarkBody(sessionId, uuid, head, role, para, excerpt, nth);
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/bookmarks", body, 10000);
-        if (!res.ok()) {
-            return new AddBookmarkResult(false, null, res.statusCode(), res.error());
-        }
+        if (!res.ok()) return new AddBookmarkResult(false, null, res.statusCode(), res.error());
         try {
-            Map<String, Object> root = MiniJson.asObj(MiniJson.parse(res.body()));
-            Map<String, Object> it = MiniJson.asObj(root.get("item"));
+            Map<String, Object> it = MiniJson.asObj(MiniJson.asObj(MiniJson.parse(res.body())).get("item"));
             DrawerModels.BookmarkItem bm = new DrawerModels.BookmarkItem(
-                MiniJson.str(it, "id", ""),
-                MiniJson.str(it, "sid", sessionId),
-                "",
-                MiniJson.str(it, "uuid", uuid),
-                MiniJson.numLong(it, "off", -1L),
-                MiniJson.numInt(it, "para", para),
-                MiniJson.str(it, "role", role),
-                MiniJson.str(it, "excerpt", excerpt),
-                MiniJson.numTimestampMs(it, "at", System.currentTimeMillis())
-            );
+                MiniJson.str(it, "id", ""), MiniJson.str(it, "sid", sessionId), "", MiniJson.str(it, "uuid", uuid),
+                MiniJson.numLong(it, "off", -1L), MiniJson.numInt(it, "para", para), MiniJson.str(it, "role", role),
+                MiniJson.str(it, "excerpt", excerpt), MiniJson.numTimestampMs(it, "at", System.currentTimeMillis()));
             return new AddBookmarkResult(true, bm, res.statusCode(), "");
-        } catch (Exception e) {
-            return new AddBookmarkResult(false, null, res.statusCode(), e.getMessage());
-        }
+        } catch (Exception e) { return new AddBookmarkResult(false, null, res.statusCode(), e.getMessage()); }
     }
 
     public static OpResult deleteBookmarks(Context ctx, List<String> ids) {
@@ -322,10 +296,26 @@ public final class NativeDrawerClient {
         return new MoveResult(false, "", err);
     }
 
+    public static DevBridgeClient.SessionsResult fetchSessions(Context ctx, int limit) {
+        return DevBridgeClient.fetchSessions(ctx, limit <= 0 ? SessionsPageLogic.DEFAULT_PAGE_LIMIT : limit);
+    }
+
+    public static Set<String> fetchSchedSids(Context ctx) {
+        DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, "/api/sched", 6000);
+        return res.ok() ? SessionsPageLogic.parseSchedSids(res.body()) : Set.of();
+    }
+
     public static ExportResult exportSession(Context ctx, String sessionId) {
         if (sessionId == null || sessionId.isEmpty()) return new ExportResult(false, 0, "", false, "会话为空");
+        return exportSessions(ctx, List.of(sessionId));
+    }
+
+    public static ExportResult exportSessions(Context ctx, List<String> ids) {
+        List<String> clean = new ArrayList<>();
+        if (ids != null) for (String id : ids) if (id != null && !id.isEmpty()) clean.add(id);
+        if (clean.isEmpty()) return new ExportResult(false, 0, "", false, NativeHostBridge.t("没有可导出的会话"));
         DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(
-            ctx, "/api/sessions/export", Map.of("ids", List.of(sessionId)), 30000);
+            ctx, "/api/sessions/export", Map.of("ids", clean), 120_000);
         try {
             Map<String, Object> m = MiniJson.asObj(MiniJson.parse(res.body()));
             boolean ok = res.ok() && MiniJson.bool(m, "ok", true);
@@ -333,20 +323,113 @@ public final class NativeDrawerClient {
                 String msg = MiniJson.str(m, "message", MiniJson.str(m, "error", res.error()));
                 return new ExportResult(false, 0, "", false, msg);
             }
-            return new ExportResult(true, MiniJson.numInt(m, "count", 1),
+            return new ExportResult(true, MiniJson.numInt(m, "count", clean.size()),
                 MiniJson.str(m, "file", ""), MiniJson.bool(m, "shared", false), "");
         } catch (Exception e) {
             return new ExportResult(false, 0, "", false, res.ok() ? e.getMessage() : res.error());
         }
     }
 
+    /** 单遍暂存 + SHA-256 流式导入会话 ZIP（仅打开一次 URI，零整包读入堆内存，先验非本应用私有 URI）。 */
+    public static SessionsPageLogic.ImportResult importSessionsZip(Context ctx, Uri uri) {
+        if (ctx == null || uri == null) {
+            return new SessionsPageLogic.ImportResult(false, List.of(), List.of(), false, NativeHostBridge.t("没选文件"));
+        }
+        File part = null;
+        try {
+            NativeHostBridge.checkNotOwnPrivateUri(ctx, uri);
+            File spoolDir = new File(ctx.getCacheDir(), "upload_tmp");
+            cleanStaleImportParts(spoolDir);
+            if (!spoolDir.isDirectory() && !spoolDir.mkdirs()) throw new IOException(NativeHostBridge.t("建不了暂存目录"));
+            if (spoolDir.getUsableSpace() < SPOOL_HEADROOM_BYTES) throw new IOException(NativeHostBridge.t("存储空间不够了"));
+            part = new File(spoolDir, "imp_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + ".part");
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[SPOOL_BUF_BYTES];
+            long total = 0L, nextSpaceCheck = 16L << 20;
+            try (InputStream in = ctx.getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(part)) {
+                if (in == null) throw new IOException(NativeHostBridge.t("读不了这个文件"));
+                for (int n; (n = in.read(buf)) != -1; ) {
+                    if (n == 0) continue;
+                    if (n > NativeHostBridge.MAX_STREAM_UPLOAD_BYTES - total) throw new IOException(NativeHostBridge.t("文件超过 4 GB，没收"));
+                    md.update(buf, 0, n); out.write(buf, 0, n); total += n;
+                    if (total >= nextSpaceCheck) {
+                        nextSpaceCheck = total + (16L << 20);
+                        if (spoolDir.getUsableSpace() < SPOOL_HEADROOM_BYTES) throw new IOException(NativeHostBridge.t("存储空间不够了"));
+                    }
+                }
+            }
+            if (total <= 0L) return new SessionsPageLogic.ImportResult(false, List.of(), List.of(), false, NativeHostBridge.t("不是 zip 文件"));
+            String proveErr = DevBridgeClient.refreshAndProve(ctx);
+            if (proveErr != null) return new SessionsPageLogic.ImportResult(false, List.of(), List.of(), false, proveErr);
+            return sendPreparedImportZip(part, hexLower(md.digest()), total, buf);
+        } catch (Exception e) {
+            String msg = e.getMessage();
+            return new SessionsPageLogic.ImportResult(false, List.of(), List.of(), false,
+                (msg == null || msg.isEmpty()) ? NativeHostBridge.t("操作失败") : msg);
+        } finally {
+            if (part != null && part.exists() && !part.delete()) { /* 忽略清理导入暂存分片失败 */ }
+        }
+    }
+
+    private static SessionsPageLogic.ImportResult sendPreparedImportZip(File part, String shaHex, long total, byte[] buf) {
+        HttpURLConnection conn = null; boolean dispatched = false; long sent = 0L;
+        try {
+            conn = NativeHostBridge.openGatewayWithBodySha("POST", "/api/sessions/import", shaHex);
+            conn.setConnectTimeout(5000); conn.setReadTimeout(300_000); conn.setUseCaches(false);
+            conn.setDoOutput(true); conn.setFixedLengthStreamingMode(total);
+            conn.setRequestProperty("Content-Type", "application/zip");
+            String lang = NativeHostBridge.lang();
+            if (lang != null && !lang.isEmpty()) conn.setRequestProperty("X-CC-Lang", lang);
+            try (InputStream in = new FileInputStream(part); OutputStream out = conn.getOutputStream()) {
+                dispatched = true;
+                for (int n; (n = in.read(buf)) != -1; ) {
+                    if (n == 0) continue;
+                    if (n > total - sent) throw new IOException(NativeHostBridge.t("读不了这个文件"));
+                    out.write(buf, 0, n); sent += n;
+                }
+            }
+            if (sent != total) throw new IOException(NativeHostBridge.t("读不了这个文件"));
+            int code = conn.getResponseCode(); boolean ok2xx = code >= 200 && code < 300;
+            String body = DevBridgeClient.readUtf8Bounded(
+                ok2xx ? conn.getInputStream() : conn.getErrorStream(),
+                ok2xx ? DevBridgeClient.MAX_DEFAULT_RESPONSE_BYTES : DevBridgeClient.MAX_ERROR_RESPONSE_BYTES);
+            return SessionsPageLogic.parseImportResponse(code, body, ok2xx ? NativeHostBridge.t("操作失败") : ("HTTP " + code));
+        } catch (DevBridgeClient.ResponseTooLargeException e) {
+            return new SessionsPageLogic.ImportResult(false, List.of(), List.of(), false, e.getMessage());
+        } catch (SocketTimeoutException e) {
+            return new SessionsPageLogic.ImportResult(false, List.of(), List.of(), false, e.getMessage() == null ? "连接网关超时" : e.getMessage());
+        } catch (IOException e) {
+            String msg = (dispatched && sent == total) ? "请求可能已执行但读取回执失败，请刷新确认"
+                : (e.getMessage() == null ? "连接网关失败" : e.getMessage());
+            return new SessionsPageLogic.ImportResult(false, List.of(), List.of(), false, msg);
+        } finally { if (conn != null) conn.disconnect(); }
+    }
+
+    private static void cleanStaleImportParts(File spoolDir) {
+        File[] files = spoolDir.isDirectory() ? spoolDir.listFiles() : null;
+        if (files == null) return;
+        long cutoff = System.currentTimeMillis() - (2L * 3600L * 1000L);
+        for (File f : files) {
+            if (f != null && f.isFile() && f.getName().startsWith("imp_") && f.getName().endsWith(".part") && f.lastModified() < cutoff) {
+                if (!f.delete()) { /* 忽略清理过期导入暂存分片失败 */ }
+            }
+        }
+    }
+
+    private static String hexLower(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (byte x : b) sb.append(String.format(Locale.ROOT, "%02x", x & 0xff));
+        return sb.toString();
+    }
+
     private static String mapRestoreError(String err) {
         return switch (err == null ? "" : err) {
-            case "exists" -> "同名会话已存在";
-            case "purge_pending" -> "正在彻底删除中，不能恢复";
-            case "busy" -> "这个会话正在生成中";
-            case "not_found" -> "回收站里没有这个会话";
-            default -> err == null ? "恢复失败" : err;
+            case "exists" -> NativeHostBridge.t("同名会话已存在");
+            case "purge_pending" -> NativeHostBridge.t("正在彻底删除中，不能恢复");
+            case "busy" -> NativeHostBridge.t("这个会话正在生成中。");
+            case "write_failed" -> NativeHostBridge.t("没保存上：存储满了或没有权限");
+            case "not_found" -> NativeHostBridge.t("回收站里没有这个会话");
+            default -> (err == null || err.isEmpty()) ? NativeHostBridge.t("操作失败") : err;
         };
     }
 }

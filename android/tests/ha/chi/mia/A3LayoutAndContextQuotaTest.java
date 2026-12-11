@@ -3,7 +3,6 @@ package ha.chi.mia;
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ContextUsageState;
-import ha.chi.mia.ui.net.SurfaceGatewayClient;
 import ha.chi.mia.ui.net.TerminalSseReader;
 import ha.chi.mia.ui.shell.NativeContextBarView;
 import ha.chi.mia.ui.shell.OverlayDrawerSwipeHelper;
@@ -487,23 +486,10 @@ public final class A3LayoutAndContextQuotaTest {
                 && devClientSrc.contains("!firstAttempt.readTimeout()"),
             "DevBridgeClient exposes timeout overload and skips blind retry on SocketTimeoutException");
 
-        check(SurfaceGatewayClient.shouldRetryOnIoFailure(true, new IOException("reset")),
-            "SurfaceGatewayClient allows read-only retry on normal IOException disconnect");
-        check(!SurfaceGatewayClient.shouldRetryOnIoFailure(true, new SocketTimeoutException("read timed out")),
-            "SurfaceGatewayClient skips blind retry on SocketTimeoutException");
-        check(!SurfaceGatewayClient.shouldRetryOnIoFailure(true, new InterruptedIOException("Surface closed")),
-            "SurfaceGatewayClient skips retry on InterruptedIOException");
-        check(!SurfaceGatewayClient.shouldRetryOnIoFailure(false, new IOException("reset")),
-            "SurfaceGatewayClient never retries non-read-only writes");
-        String surfClientSrc = readRepoFile("android/java/ha/chi/mia/ui/net/SurfaceGatewayClient.java");
-        check(surfClientSrc.contains("shouldRetryOnIoFailure(readOnly, ioe)"),
-            "SurfaceGatewayClient.connect guards retry paths via shouldRetryOnIoFailure");
-
         String coordSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeSurfaceCoordinator.java");
-        String tailSrc = readRepoFile("android/assets/native-surface/surface-bridge-tail.js");
         check(coordSrc.contains("notifyQuotaUpdated()") && coordSrc.contains("notifyResume()")
-                && tailSrc.contains("\"quota_updated\"") && tailSrc.contains("refreshQuota()"),
-            "NativeSurfaceCoordinator forwards quota_updated & resume refresh signals into isolated surface WebView");
+                && coordSrc.contains("settingsOverlay.onQuotaSignal()") && coordSrc.contains("centerPages.onQuotaSignal()"),
+            "NativeSurfaceCoordinator forwards quota_updated & resume refresh signals to native settings & center pages");
 
         String detailSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeDetailDialogs.java");
         check(!detailSrc.contains("bodyTypeface") && !detailSrc.contains("bodyBoldTypeface"),

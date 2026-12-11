@@ -37,7 +37,7 @@ final class Battery {
         else if (screenSince != 0) { screenMs += now - screenSince; screenSince = 0; }
     }
 
-    /** MainActivity / BrowserActivity 的 onResume / onPause 调；两个界面可能同时在前台（分屏），按个数算 */
+    /** MainActivity 的 onResume / onPause 调；按前台计数维护 */
     private static int fgCount;
     static synchronized void foreground(boolean on) {
         long now = SystemClock.elapsedRealtime();

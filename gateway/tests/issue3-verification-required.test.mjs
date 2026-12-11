@@ -5,7 +5,6 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
 import { CFG, PATHS } from "../gw/config.mjs";
 import {
   authStatus,
@@ -159,73 +158,4 @@ test("Issue #3 ACP 运行期兜底：noteVerificationRequired 立刻清理登录
   const capRes = await callRoute(routeCaps, "GET", "/api/status");
   assert.equal(capRes.json.auth.loggedIn, false);
   assert.equal(capRes.json.auth.verificationRequired, true);
-});
-
-test("Issue #3 前端 paintLoginState：待验证态渲染提示、只放行 https 验证链接并提供重检与退出按钮", () => {
-  const src = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
-  const nodes = new Map();
-  const makeNode = (id) => ({
-    id,
-    className: "",
-    innerHTML: "",
-    textContent: "",
-    onclick: null,
-    addEventListener() {},
-    classList: { contains: () => false, toggle() {}, add() {}, remove() {} },
-    querySelector: () => null,
-    querySelectorAll: () => [],
-  });
-  const $ = (id) => {
-    if (!nodes.has(id)) nodes.set(id, makeNode(id));
-    return nodes.get(id);
-  };
-  const opened = [];
-  const box = {
-    window: { I18N: { lang: "zh" }, location: { origin: "http://127.0.0.1" }, CCApp: { openUrl: (u) => opened.push(u) } },
-    I18N: { lang: "zh" },
-    location: { origin: "http://127.0.0.1" },
-    $,
-    state: { provView: "antigravity", loginTimer: null },
-    setOpen: true,
-    setCatOpen: "provider",
-    t: (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "") : s),
-    tk: (s) => s,
-    esc: (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
-    toast() {},
-    api: async () => ({}),
-    post: async () => ({}),
-    useBtn: () => "",
-    document: { documentElement: {}, addEventListener() {}, querySelectorAll: () => [] },
-    localStorage: { getItem: () => null, setItem() {} },
-    Intl,
-    setTimeout,
-    clearTimeout,
-  };
-  vm.runInNewContext(src + "\nglobalThis.__paint = paintLoginState;", box, { filename: "09-settings.js" });
-
-  box.__paint({
-    loggedIn: false,
-    verificationRequired: true,
-    verifyUrl: "https://accounts.google.com/v3/signin/challenge",
-    error: "⚠ Verification Required",
-  }, { id: "antigravity" });
-  assert.equal($("login-state").className, "prov-state warn");
-  assert.match($("login-state").innerHTML, /Verification Required/);
-  assert.match($("login-state").innerHTML, /https:\/\/accounts\.google\.com\/v3\/signin\/challenge/);
-  assert.match($("login-actions").innerHTML, /data-act="verify"/);
-  assert.match($("login-actions").innerHTML, /data-act="recheck"/);
-  assert.match($("login-actions").innerHTML, /data-act="logout"/);
-
-  $("login-actions").onclick({ target: { dataset: { act: "verify" } } });
-  assert.deepEqual(opened, ["https://accounts.google.com/v3/signin/challenge"]);
-
-  // 恶意 javascript: 链接不得渲染也不得打开
-  box.__paint({
-    loggedIn: false,
-    verificationRequired: true,
-    verifyUrl: "javascript:alert(1)",
-    error: "⚠ Verification Required",
-  }, { id: "antigravity" });
-  assert.doesNotMatch($("login-state").innerHTML, /javascript:/);
-  assert.doesNotMatch($("login-actions").innerHTML, /data-act="verify"/);
 });

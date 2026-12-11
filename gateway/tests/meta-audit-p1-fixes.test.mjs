@@ -4,7 +4,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { CFG } from "../gw/config.mjs";
 import { judge } from "../guard/cc-guard.mjs";
@@ -13,7 +12,6 @@ import { systemPrompt, trimUtf8Bytes, userPrompt } from "../gw/autotitle.mjs";
 import { syncAgySettings } from "../gw/claude.mjs";
 import { checkSession, checkSessionAsync, sealSession, sessionAnchor } from "../gw/integrity.mjs";
 import { UC_SEALED, _ucReset, ucKeep, ucPending, ucRevert } from "../gw/userconf.mjs";
-import { chatViewSrc } from "./fixtures/chat-view-src.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -71,77 +69,6 @@ test("P0 #1：resolveAcpToolName 与 acpToGuardInput 不丢 ReplacementChunks，
   );
   assert.equal(gEditKind.tool, "Edit");
   assert.ok(judge(gEditKind.tool, gEditKind.input), "kind=edit 写用户级 GEMINI.md 必须命中 judge()");
-});
-
-test("P0 #1 + P1 #8：前端真实执行 displayToolName / baseToolName / summarizeTool / permPreview / permActions / noteWrote", () => {
-  const core = read("gateway/web/app/01-core.js");
-  const chat = chatViewSrc();
-  const perm = read("gateway/web/app/03-perm-status.js");
-
-  const sliceBetween = (src, startMarker, endMarker) => {
-    const a = src.indexOf(startMarker);
-    const b = src.indexOf(endMarker, a);
-    assert.ok(a >= 0 && b > a, `找不到片段: ${startMarker} .. ${endMarker}`);
-    return src.slice(a, b);
-  };
-
-  const noteWroteSrc = sliceBetween(core, "  const WROTE = new Map();", "  // 取出来就是转义过的");
-  const chatHelpersSrc = sliceBetween(chat, "  function summarizeTool(name, input) {", "  /** 收着的子代理过程里的一步");
-  const permHelpersSrc = sliceBetween(perm, "  function permDiffHtml(oldS, newS) {", "  function PermCard(p, runId) {");
-
-  const ctx = {
-    esc: (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
-    t: (s, vars = {}) => String(s).replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")),
-    renderMd: (s) => `<md>${s}</md>`,
-    modeLabel: (m) => m,
-    permRules: () => [],
-    permSuggestsEdits: () => false,
-    srv: { runs: [] },
-    state: { permissionMode: "default" },
-  };
-  vm.createContext(ctx);
-  vm.runInContext(
-    `${chatHelpersSrc}\n${noteWroteSrc}\n${permHelpersSrc}\n` +
-    `this.__api = { displayToolName, baseToolName, summarizeTool, isAgentToolName, isShellToolName, permWhat, permPreview, permActions, noteWrote, WROTE };`,
-    ctx,
-  );
-  const api = ctx.__api;
-
-  // ReplacementChunks & edits 归一为 multi_replace_file_content，且 permPreview 画出真实 diff（含 Target/Replacement 键）
-  assert.equal(
-    api.displayToolName("A long editing title over forty chars for multi chunk replace", {
-      TargetFile: "/data/a.js",
-      ReplacementChunks: [{ Target: "foo", Replacement: "bar" }],
-    }),
-    "multi_replace_file_content",
-  );
-  const diffHtml = api.permPreview({
-    tool: "edit_file (a.js)",
-    input: { Path: "/data/a.js", ReplacementChunks: [{ Target: "oldLine", Replacement: "newLine" }] },
-  });
-  assert.match(diffHtml, /perm-diff/);
-  assert.match(diffHtml, /- oldLine/);
-  assert.match(diffHtml, /\+ newLine/);
-
-  // P1 #8：带 (label) 括号后缀时各消费方全部正常命中
-  assert.equal(api.baseToolName("invoke_subagent (research)"), "invoke_subagent");
-  assert.equal(api.isAgentToolName("invoke_subagent (research)"), true);
-  assert.equal(api.isShellToolName("run_command (step 2)", {}), true);
-  assert.match(api.summarizeTool("invoke_subagent (research)", { Role: "Auditor", Prompt: "check code" }), /Auditor · check code/);
-  assert.equal(api.summarizeTool("read_file (01-core.js)", { Path: "/data/01-core.js", StartLine: 10, EndLine: 20 }), "/data/01-core.js:10-20");
-  assert.equal(api.permWhat("run_command (step 2)", { toolSummary: "Run tests", CommandLine: "npm test" }), "Run tests");
-  const cmdHtml = api.permPreview({ tool: "run_command (step 2)", input: { CommandLine: "echo hi", toolSummary: "Say hi" } });
-  assert.match(cmdHtml, /<pre class="perm-cmd">echo hi<\/pre>/);
-  assert.doesNotMatch(cmdHtml, /"CommandLine"/, "不得退化成原始 JSON");
-
-  // exit_plan_mode 与带括号的 ExitPlanMode 均渲染计划审批卡
-  assert.match(api.permPreview({ tool: "exit_plan_mode", input: { plan: "Step 1" } }), /perm-plan/);
-  assert.match(api.permActions({ tool: "exit_plan_mode", input: {} }, "r1"), /批准，逐项确认执行/);
-  assert.match(api.permActions({ tool: "ExitPlanMode (v1)", input: {} }, "r1"), /批准，逐项确认执行/);
-
-  // noteWrote 识别带括号后缀的写/改工具名
-  api.noteWrote("edit_file (foo.js)", { TargetFile: "/data/workspace/foo.js" });
-  assert.equal(api.WROTE.get("foo.js"), "/data/workspace/foo.js");
 });
 
 test("P1 #3：autotitle trimUtf8Bytes 按 UTF-8 字节截断不破坏多字节字符，promptBuilder 保持完整", () => {
@@ -250,38 +177,4 @@ test("P1 #6：空闲 persistAcpAssistantOnly 前核后封——干净会话不�
   persistAcpAssistantOnly({ cwd, sessionId: sidTampered, assistantText: "合法回报", thinking: "", tools: [], model: "agy" });
   sealSession(sidTampered, f2, { base: a2 });
   assert.equal(await checkSessionAsync(sidTampered, f2), "edited", "空闲重封绝不能洗白此前的外部篡改");
-});
-
-test("P1 #9：09-settings.js logout 在途切卡时不抹掉新厂商卡", async () => {
-  const src = read("gateway/web/app/09-settings.js");
-  const logoutStart = src.indexOf("  async function logout(p) {");
-  const logoutEnd = src.indexOf("  // ── 密钥卡");
-  assert.ok(logoutStart > 0 && logoutEnd > logoutStart);
-
-  const resolvers = [];
-  const defer = () => new Promise((r) => resolvers.push(r));
-  let renderProvCalls = 0;
-
-  const ctx = {
-    state: { provView: "antigravity" },
-    esc: (s) => String(s ?? ""),
-    t: (s) => String(s),
-    toast: () => {},
-    confirm: () => true,
-    renderProvCard: () => { renderProvCalls++; },
-    refreshStatus: () => {},
-    qbLoad: () => {},
-    loadQuota: () => Promise.resolve(),
-    post: () => defer(),
-  };
-  vm.createContext(ctx);
-  vm.runInContext(`${src.slice(logoutStart, logoutEnd)}\nthis.__api = { logout };`, ctx);
-
-  // 验证 logout 在途切卡不重画当前已切换的新卡
-  ctx.state.provView = "antigravity";
-  const outPromise = ctx.__api.logout({ id: "antigravity" });
-  ctx.state.provView = "gemini-key";
-  resolvers.shift()({ ok: true });
-  await outPromise;
-  assert.equal(renderProvCalls, 0, "logout 在途切卡后不得强制重画新卡");
 });

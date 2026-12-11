@@ -6,7 +6,6 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { CFG } from "../gw/config.mjs";
 import { NEXT } from "../gw/http.mjs";
 import { routeGit } from "../gw/git.mjs";
@@ -55,12 +54,6 @@ test("S.1 全选提交只提交状态快照里列出的文件，快照之后新�
   assert.equal(has(r, "c.txt"), false, "快照之外的 c.txt 被一起提交了");
   const after1 = await gitGo("/api/git/status?dir=" + encodeURIComponent(r.d));
   assert.equal(after1.body.files.some((f) => f.path === "c.txt" && f.kind === "new"), true);
-});
-
-test("S.1 前端「全选」也必须传勾选清单，不再发 files:null", () => {
-  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "app", "16-viewer-git.js"), "utf8");
-  assert.match(src, /gpost\("commit", \{ message: msg, files: \[\.\.\.GIT\.sel\] \}\)/);
-  assert.doesNotMatch(src, /files: all \? null/);
 });
 
 test("S.2 冲突没解决时提交被拒，已解决的合并提交可以提交", async () => {

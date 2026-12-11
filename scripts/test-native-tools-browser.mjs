@@ -129,8 +129,7 @@ try {
       if (route === '/api/resource/' + spacedResId) return reply('image/png', png1x1);
       const file = route.startsWith('/document') ? path.join(assets, 'native-documents', route.slice(1))
         : route.startsWith('/browser') ? path.join(assets, 'native-browser', route.slice(1))
-        : route.startsWith('/terminal') ? path.join(assets, 'native-terminal', route.slice(1))
-        : route.startsWith('/admin') || route === '/tool-admin.html' ? path.join(assets, 'native-admin', route.slice(1)) : path.join(web, route);
+        : route.startsWith('/terminal') ? path.join(assets, 'native-terminal', route.slice(1)) : path.join(web, route);
       const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm' }[path.extname(file)] || 'application/octet-stream';
       const bytes = await fs.readFile(file);
       reply(mime + (mime.startsWith('text/') ? '; charset=utf-8' : ''), bytes);
@@ -195,47 +194,6 @@ try {
   await navigate(base + '/browser.html?spaced', '', '#content');
   await until(() => evaluate("!!document.querySelector('#spaced-a') && document.querySelector('#spaced-a').complete && document.querySelector('#spaced-a').naturalWidth === 1"), 'spaced virtual image load');
   check(await evaluate(`document.querySelector('#spaced-a').getAttribute('src') === '/api/resource/${spacedResId}'`), 'browser.js mounts virtual resource for spaced filename');
-  await call('Page.navigate', { url: base + '/tool-admin.html' });
-  await until(() => evaluate("!!window.Admin && document.readyState === 'complete'").catch(() => false), 'admin boot');
-  await evaluate(readExpression('', 'GIT'));
-  await until(() => evaluate("document.body.textContent.includes('notes.txt')").catch(() => false), 'Git fixture render');
-  async function adminClick(expression) {
-    const point = await evaluate(`(() => { const el=${expression}; el.scrollIntoView({block:'center'}); const r=el.getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}; })()`);
-    await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
-    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
-  }
-  await adminClick("document.querySelector('input[type=checkbox]')");
-  await adminClick("Array.from(document.querySelectorAll('button')).find(x=>x.textContent.includes('Ask for a commit message'))");
-  const draft = await until(() => evaluate("messages.find(m=>m.type==='composer')"), 'draft request');
-  check(draft.text.includes('notes.txt') && draft.text.includes('Do not stage, commit, or push'), 'Git draft uses typed composer callback without committing or sending');
-  check(await evaluate("messages.filter(m=>m.type==='request').every(m=>m.op==='GIT_STATUS') && !window.CCApp"), 'management view uses only its private typed port and not the legacy bridge');
-  await evaluate("window.mockAdminRequest = m => m.op === 'DIAGNOSTICS' ? { ok: false, error: 'failed' } : null; true");
-  await adminClick("Array.from(document.querySelectorAll('#sections button')).find(x=>x.textContent.includes('Help'))");
-  await until(() => evaluate("(() => { const n = document.getElementById('notice'); return !n.hidden && n.classList.contains('error') && n.textContent.length > 0; })()"), 'HELP error notice shown');
-  await adminClick("Array.from(document.querySelectorAll('#sections button')).find(x=>x.textContent.includes('Projects'))");
-  await until(() => evaluate("document.body.textContent.includes('Local reference')"), 'Projects render after HELP error');
-  check(await evaluate("(() => { const n = document.getElementById('notice'); return n.hidden && !n.classList.contains('error') && n.textContent === ''; })()"), 'switching away from errored admin tab clears stale error notice');
-  await evaluate("window.mockAdminRequest = null; true");
-  await adminClick("Array.from(document.querySelectorAll('#sections button')).find(x=>x.textContent.includes('Help'))");
-  await until(() => evaluate("document.body.textContent.includes('Run self-check') && document.body.textContent.includes('38 / 0')"), 'HELP diagnostics renders self-check status');
-  await adminClick("Array.from(document.querySelectorAll('button')).find(x=>x.textContent.includes('Run self-check'))");
-  await until(() => evaluate("document.body.textContent.includes('Self-check is running')"), 'HELP rerun reloads running state');
-  check(await evaluate("(() => { const n = document.getElementById('notice'); return !n.hidden && !n.classList.contains('error') && n.textContent.includes('Done'); })()"), 'same-tab post reload preserves success notice');
-  await adminClick("Array.from(document.querySelectorAll('#sections button')).find(x=>x.textContent.includes('Projects'))");
-  await until(() => evaluate("document.body.textContent.includes('Local reference')"), 'Projects render after HELP success');
-  check(await evaluate("document.getElementById('notice').hidden"), 'switching admin tab clears prior tab success notice');
-  // #35: Accounts tab distinguishes signed-in (+stale), unknown, and explicitly signed-out
-  await evaluate("window.mockAdminRequest = m => m.op === 'LOGIN_STATUS' ? { ok: true, data: { loggedIn: false, unknown: true } } : m.op === 'PROVIDERS' ? { ok: true, data: { providers: [] } } : null; true");
-  await adminClick("Array.from(document.querySelectorAll('#sections button')).find(x=>x.textContent.includes('Accounts'))");
-  await until(() => evaluate("document.body.textContent.includes('Could not verify sign-in status')"), 'Accounts unknown status render');
-  check(await evaluate("!document.body.textContent.includes('Not signed in')"), 'Accounts unknown status does not misreport Not signed in');
-  await evaluate("window.mockAdminRequest = m => m.op === 'LOGIN_STATUS' ? { ok: true, data: { loggedIn: true, stale: true } } : m.op === 'PROVIDERS' ? { ok: true, data: { providers: [] } } : null; true");
-  await adminClick("Array.from(document.querySelectorAll('main button')).find(x=>x.textContent.includes('Refresh'))");
-  await until(() => evaluate("document.body.textContent.includes('Signed in') && document.body.textContent.includes('Showing cached status')"), 'Accounts stale signed-in render');
-  await evaluate("window.mockAdminRequest = m => m.op === 'LOGIN_STATUS' ? { ok: true, data: { loggedIn: false } } : m.op === 'PROVIDERS' ? { ok: true, data: { providers: [] } } : null; true");
-  await adminClick("Array.from(document.querySelectorAll('main button')).find(x=>x.textContent.includes('Refresh'))");
-  await until(() => evaluate("document.body.textContent.includes('Not signed in')"), 'Accounts explicitly signed-out render');
-  check(true, 'Accounts tab renders distinct signed-in/stale, unknown, and signed-out states');
   // #36: Terminal text view copy keeps 12,001 chars intact and flags charCut when exceeding 120,000 chars
   await call('Page.navigate', { url: base + '/terminal.html' });
   await until(() => evaluate("!!document.getElementById('tv-copy') && document.readyState === 'complete'").catch(() => false), 'terminal boot');

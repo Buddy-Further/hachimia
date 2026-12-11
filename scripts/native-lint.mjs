@@ -30,11 +30,13 @@ const MATRIX = {
   "ui/composer":      { max: 450, allow: ["ui/model", "ui/store", "ui/theme", "NativeHostBridge"] },
   "ui/drawer":        { max: 450, allow: ["ui/model", "ui/store", "ui/theme"] },
   "ui/files":         { max: 450, allow: ["ui/model", "ui/theme", "ui/widgets", "NativeHostBridge"] },
+  "ui/pages":         { max: 450, allow: ["ui/model", "ui/store", "ui/theme", "ui/net", "ui/widgets", "NativeHostBridge"] },
+  "ui/settings":      { max: 450, allow: ["ui/model", "ui/store", "ui/theme", "ui/net", "ui/widgets", "NativeHostBridge"] },
   "ui/web":           { max: 450, allow: ["ui/model", "ui/store", "ui/theme", "ui/net", "NativeHostBridge"] },
   "ui/shell":         { max: 450, allow: [
     "ui/model", "ui/store", "ui/theme", "ui/net", "ui/widgets",
     "ui/chat/contract", "ui/chat/blocks", "ui/chat/core",
-    "ui/composer", "ui/drawer", "ui/files", "ui/web", "NativeHostBridge",
+    "ui/composer", "ui/drawer", "ui/files", "ui/pages", "ui/settings", "ui/web", "NativeHostBridge",
   ] },
 };
 

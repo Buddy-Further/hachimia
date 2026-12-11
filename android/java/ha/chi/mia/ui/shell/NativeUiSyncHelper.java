@@ -10,13 +10,13 @@ import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
 import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.model.UiPrefsCodec;
 import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemePrefs;
-import ha.chi.mia.ui.web.NativeWebSurfacePane;
-import ha.chi.mia.ui.web.SurfaceAssetLoader;
+import ha.chi.mia.ui.theme.UiPrefsStore;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -56,8 +56,8 @@ final class NativeUiSyncHelper {
         this.drawer = drawer;
         this.chatView = chatView;
         this.listener = listener;
-        applyStoredProfile(NativeWebSurfacePane.readStoredProfileJson(act));
-        applyUiJson(NativeWebSurfacePane.readStoredUiJson(act));
+        applyStoredProfile(UiPrefsStore.getString(act, "cc.profile", ""));
+        applyUiJson(UiPrefsStore.getUiJson(act));
     }
 
     private static final ExecutorService ACCENT_SYNC_IO = Executors.newSingleThreadExecutor(r -> {
@@ -79,8 +79,8 @@ final class NativeUiSyncHelper {
         Context app = ctx.getApplicationContext();
         Context reqCtx = app != null ? app : ctx;
         String norm = AccentAdjuster.normalizeHex6(hex);
-        String merged = SurfaceAssetLoader.mergeUiJsonWithAccent(NativeWebSurfacePane.readStoredUiJson(reqCtx), norm);
-        NativeWebSurfacePane.writeStoredUiJson(reqCtx, merged);
+        String merged = UiPrefsCodec.mergeUiJsonWithAccent(UiPrefsStore.getUiJson(reqCtx), norm);
+        UiPrefsStore.putString(reqCtx, "cc.ui", merged);
         Map<String, Object> payload = buildAccentUiPatch(norm);
         ACCENT_SYNC_IO.execute(() -> DevBridgeClient.postJsonWithAutoRefresh(reqCtx, "/api/ui", payload, 8000));
     }
@@ -95,9 +95,8 @@ final class NativeUiSyncHelper {
                 ui.post(() -> {
                     if (destroyed) return;
                     String accentPref = NativeHostBridge.readUiPrefs(act).get(ThemePrefs.KEY_ACCENT);
-                    String merged = SurfaceAssetLoader.mergeUiJsonWithAccent(body, accentPref);
-                    NativeWebSurfacePane.writeStoredUiJson(act, merged);
-                    applyUiJson(merged);
+                    String merged = UiPrefsCodec.mergeUiJsonWithAccent(body, accentPref);
+                    UiPrefsStore.putString(act, "cc.ui", merged);
                 });
             }
             refreshAccountStateSync();
@@ -163,7 +162,7 @@ final class NativeUiSyncHelper {
             loggedIn = fLogged;
             loginEmail = fEmail;
             updateCount = fUpd;
-            applyStoredProfile(NativeWebSurfacePane.readStoredProfileJson(act));
+            applyStoredProfile(UiPrefsStore.getString(act, "cc.profile", ""));
             if (listener != null) listener.onAccountMenuStateChanged(loginMode, loggedIn, updateCount);
         });
     }
@@ -177,9 +176,9 @@ final class NativeUiSyncHelper {
             if (r.ok()) {
                 try {
                     Map<String, Object> cur = new LinkedHashMap<>(
-                        MiniJson.asObj(MiniJson.parse(NativeWebSurfacePane.readStoredUiJson(act))));
+                        MiniJson.asObj(MiniJson.parse(UiPrefsStore.getUiJson(act))));
                     cur.put("navPins", pins);
-                    NativeWebSurfacePane.writeStoredUiJson(act, JsonWriter.stringify(cur));
+                    UiPrefsStore.putString(act, "cc.ui", JsonWriter.stringify(cur));
                 } catch (RuntimeException ignored) { /* fallback ok */ }
             }
         });
@@ -215,7 +214,7 @@ final class NativeUiSyncHelper {
                     loggedIn = false;
                     loginEmail = "";
                     Toast.makeText(act, NativeTheme.t("已退出登录"), Toast.LENGTH_SHORT).show();
-                    applyStoredProfile(NativeWebSurfacePane.readStoredProfileJson(act));
+                    applyStoredProfile(UiPrefsStore.getString(act, "cc.profile", ""));
                     if (listener != null) {
                         listener.onAccountMenuStateChanged(loginMode, false, updateCount);
                         listener.onLoggedOut();

@@ -101,8 +101,8 @@ public class MainActivity extends Activity {
     static final String ACTION_SHIZUKU_NOOP = AppConfig.APP_PKG + ".SHIZUKU_NOOP";
     /** 主界面（聊天）在前台吗：通知只在用户没盯着聊天时发 */
     static volatile boolean visible;
-    /** 本应用有界面在前台吗（主界面或独立浏览器）：静默更新、读剪贴板这类按「用户在不在用本应用」判断（11-04 报告 A4） */
-    static boolean appForeground() { return visible || BrowserActivity.visible; }
+    /** 本应用主界面在前台吗：静默更新、读剪贴板这类按「用户在不在用本应用」判断（11-04 报告 A4） */
+    static boolean appForeground() { return visible; }
 
     private Env env;
     private ha.chi.mia.ui.shell.NativeWorkspaceShell p0Shell;
@@ -354,11 +354,12 @@ public class MainActivity extends Activity {
         // 分屏里被整个切走 / 熄屏时 onPause 没记过账，这里补上；转屏重建不算到后台
         boolean was = visible;
         visible = false;
+        if (p0Shell != null && !isChangingConfigurations()) p0Shell.onHostStop();
         if (was && !isChangingConfigurations()) Notify.get(this).onBackground(); }   // 还有没答的确认：现在补发通知
 
     // ── 外观：界面定浅 / 深，系统夜间模式由 NativeTheme 跟随 ──
     /** 界面里选的外观：theme prefs 每次定下来都存一份；没存过（第一次装）= 跟随系统 */
-    private boolean uiDark() { return BrowserPane.night(this); }
+    private boolean uiDark() { return ha.chi.mia.ui.theme.UiPaletteCompat.night(this); }
     /** 安卓 13+：下一次启动的启动画面按界面里选的外观上色（选「跟随系统」就交还系统）。系统记住这个选择，进程没起来时也生效 */
     private void syncSplash() {
         if (Build.VERSION.SDK_INT < 33) return;
@@ -369,7 +370,7 @@ public class MainActivity extends Activity {
     /** 状态栏 / 导航栏跟着界面换色；浅色时图标改深色 */
     void applyBars(boolean dark) {
         android.view.Window w = getWindow();
-        int bg = BrowserPane.pal(this, dark, "bg");
+        int bg = ha.chi.mia.ui.theme.UiPaletteCompat.pal(this, dark, "bg");
         // 状态栏保持透明（见 edgeToEdge），只换图标深浅；安卓 11+ 导航栏也透明，页面底色透上来
         if (android.os.Build.VERSION.SDK_INT < 30) w.setNavigationBarColor(bg);
         if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -683,8 +684,8 @@ public class MainActivity extends Activity {
         File part = new File(env.files, gz.optString("file") + ".part");
         ui.post(() -> {
             boolean dark = uiDark();
-            int fg = BrowserPane.pal(MainActivity.this, dark, "fg"), dim = BrowserPane.pal(MainActivity.this, dark, "dim");
-            int line = BrowserPane.pal(MainActivity.this, dark, "line"), accent = BrowserPane.pal(MainActivity.this, dark, "accent");
+            int fg = ha.chi.mia.ui.theme.UiPaletteCompat.pal(MainActivity.this, dark, "fg"), dim = ha.chi.mia.ui.theme.UiPaletteCompat.pal(MainActivity.this, dark, "dim");
+            int line = ha.chi.mia.ui.theme.UiPaletteCompat.pal(MainActivity.this, dark, "line"), accent = ha.chi.mia.ui.theme.UiPaletteCompat.pal(MainActivity.this, dark, "accent");
             chooser.removeAllViews();
             chooserFoot.removeAllViews();
             TextView q = new TextView(this);
@@ -759,8 +760,8 @@ public class MainActivity extends Activity {
         org.json.JSONArray all = mj.getJSONArray("modules");
         ui.post(() -> {
             boolean dark = uiDark();
-            int fg = BrowserPane.pal(MainActivity.this, dark, "fg"), dim = BrowserPane.pal(MainActivity.this, dark, "dim");
-            int line = BrowserPane.pal(MainActivity.this, dark, "line"), accent = BrowserPane.pal(MainActivity.this, dark, "accent");
+            int fg = ha.chi.mia.ui.theme.UiPaletteCompat.pal(MainActivity.this, dark, "fg"), dim = ha.chi.mia.ui.theme.UiPaletteCompat.pal(MainActivity.this, dark, "dim");
+            int line = ha.chi.mia.ui.theme.UiPaletteCompat.pal(MainActivity.this, dark, "line"), accent = ha.chi.mia.ui.theme.UiPaletteCompat.pal(MainActivity.this, dark, "accent");
             chooser.removeAllViews();
             chooserFoot.removeAllViews();
             TextView q = new TextView(this);
@@ -930,7 +931,7 @@ public class MainActivity extends Activity {
         }, "devkit-local").start();
     }
 
-    /** 设置页「从本地文件安装开发工具包」入口（由 SurfaceBridgeRouter -> NativeHostBridge 调入） */
+    /** 设置页「从本地文件安装开发工具包」入口（由 NativeSettingsOverlay -> NativeHostBridge 调入） */
     void requestPickDevkitFromUi() {
         ui.post(() -> {
             if (isFinishing() || isDestroyed()) return;
@@ -1266,9 +1267,9 @@ public class MainActivity extends Activity {
     /** quick = 平时启动：先只露出居中的标识，安装页整套控件照样建好、藏着，需要时 expandSetup() 换上来 */
     private void buildSetupUi(boolean quick) {
         boolean dark = uiDark();
-        int accent = BrowserPane.pal(this, dark, "accent");
+        int accent = ha.chi.mia.ui.theme.UiPaletteCompat.pal(this, dark, "accent");
         root = new FrameLayout(this);
-        root.setBackgroundColor(BrowserPane.pal(this, dark, "bg"));
+        root.setBackgroundColor(ha.chi.mia.ui.theme.UiPaletteCompat.pal(this, dark, "bg"));
         LinearLayout col = new LinearLayout(this);
         setupCol = col;
         col.setOrientation(LinearLayout.VERTICAL);
@@ -1277,29 +1278,29 @@ public class MainActivity extends Activity {
         LinearLayout head = new LinearLayout(this);
         head.setGravity(android.view.Gravity.CENTER_VERTICAL);
         head.setPadding(0, 0, 0, dp(12));
-        head.addView(new Mark(this, BrowserPane.pal(this, dark, "fg"), Mark.dotColor(this, dark)), new LinearLayout.LayoutParams(dp(34), dp(34)));
+        head.addView(new Mark(this, ha.chi.mia.ui.theme.UiPaletteCompat.pal(this, dark, "fg"), Mark.dotColor(this, dark)), new LinearLayout.LayoutParams(dp(34), dp(34)));
         TextView title = new TextView(this);
         title.setText("hachimia");
         title.setTextSize(24);
         title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         title.setPaddingRelative(dp(12), 0, 0, 0);
-        title.setTextColor(BrowserPane.pal(this, dark, "fg"));
+        title.setTextColor(ha.chi.mia.ui.theme.UiPaletteCompat.pal(this, dark, "fg"));
         head.addView(title);
         col.addView(head);
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setIndeterminate(true);
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
         bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));
-        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(BrowserPane.pal(this, dark, "line")));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(ha.chi.mia.ui.theme.UiPaletteCompat.pal(this, dark, "line")));
         col.addView(bar, new LinearLayout.LayoutParams(-1, dp(8)));
         stat = new TextView(this);
-        stat.setTextColor(BrowserPane.pal(this, dark, "fg"));
+        stat.setTextColor(ha.chi.mia.ui.theme.UiPaletteCompat.pal(this, dark, "fg"));
         stat.setTextSize(12.5f);
         stat.setPadding(0, dp(6), 0, dp(10));
         stat.setTypeface(android.graphics.Typeface.MONOSPACE);
         col.addView(stat);
         log = new TextView(this);
-        log.setTextColor(BrowserPane.pal(this, dark, "dim"));   // 原始输出压暗一档，进度和结论靠上面那行
+        log.setTextColor(ha.chi.mia.ui.theme.UiPaletteCompat.pal(this, dark, "dim"));   // 原始输出压暗一档，进度和结论靠上面那行
         log.setTextSize(11.5f);
         log.setLineSpacing(0, 1.15f);
         log.setTypeface(android.graphics.Typeface.MONOSPACE);
@@ -1351,10 +1352,10 @@ public class MainActivity extends Activity {
             LinearLayout sp = new LinearLayout(this);
             sp.setOrientation(LinearLayout.VERTICAL);
             sp.setGravity(android.view.Gravity.CENTER);
-            splashMark = new Mark(this, BrowserPane.pal(this, dark, "fg"), Mark.dotColor(this, dark));
+            splashMark = new Mark(this, ha.chi.mia.ui.theme.UiPaletteCompat.pal(this, dark, "fg"), Mark.dotColor(this, dark));
             sp.addView(splashMark, new LinearLayout.LayoutParams(dp(88), dp(88)));
             splashStat = new TextView(this);
-            splashStat.setTextColor(BrowserPane.pal(this, dark, "hint"));
+            splashStat.setTextColor(ha.chi.mia.ui.theme.UiPaletteCompat.pal(this, dark, "hint"));
             splashStat.setTextSize(12.5f);
             splashStat.setGravity(android.view.Gravity.CENTER);
             splashStat.setSingleLine(false);
@@ -1553,7 +1554,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (p0Shell != null && p0Shell.onActivityResult(req, res, data)) return;
-        if (ha.chi.mia.ui.web.SurfaceSaveAsHelper.onActivityResult(this, req, res, data)) return;
+        if (ha.chi.mia.ui.shell.NativeSaveAsHelper.onActivityResult(this, req, res, data)) return;
         if (req == REQ_DEVKIT) {
             Uri u = res == RESULT_OK && data != null ? data.getData() : null;
             CountDownLatch w = pickWait;
@@ -1607,7 +1608,7 @@ public class MainActivity extends Activity {
         boolean one = "127.0.0.1".equals(Env.host());
         return isMappedOrIpv4(h, one ? 0x7f000001L : 0x7f000002L);
     }
-    /** 老界面专用地址 127.0.0.2（各种写法，含 IPv4-mapped IPv6 全写/缩写）。内置浏览器（BrowserPane）的拦截锚在这里，不跟 Env.HOST 的回退走：
+    /** 老界面专用地址 127.0.0.2（各种写法，含 IPv4-mapped IPv6 全写/缩写）。保留历史拦截地址判定，不跟 Env.HOST 的回退走：
      *  回退设备上界面地址是 127.0.0.1，内置浏览器还要能开本机 127.0.0.1 别的端口上的服务（本地开发服务器之类）。
      *  代价：回退设备上会话 Cookie 种在 127.0.0.1，用户自己去开那个地址时会带上它（11-14 交接 2.6 明示的安全代价，只在回退设备上存在） */
     static boolean isUiHostDot2(String h) {

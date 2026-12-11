@@ -324,19 +324,6 @@ test("MIG-24 启动恢复的失败轮次同样排 2 分钟重试并落盘", () =
   }
 });
 
-// ── MIG-27：前端收到 acp-session-switched 后不对本轮 detachRun（源码锚点） ──
-test("MIG-27 前端按 note 抑制一次摘走（源码锚点）", () => {
-  const src = readSrc("gateway/web/app/04-session-flow.js");
-  assert.ok(src.includes("switchedRuns"), "应有抑制集合 switchedRuns");
-  assert.ok(src.includes('ev.key === "acp-session-switched"'), "note 里收到 acp-session-switched 应登记");
-  assert.ok(src.includes("switchedRuns.add(ev.runId)"), "应按 runId 登记一次");
-  assert.ok(src.includes("switchedRuns.delete(ev.runId)"), "init 里应按 runId 消费一次抑制");
-  const initIdx = src.indexOf('case "init"');
-  const guardIdx = src.indexOf("switchedRuns.delete(ev.runId)");
-  const detachIdx = src.indexOf("detachRun(ev.runId)");
-  assert.ok(initIdx >= 0 && guardIdx > initIdx && detachIdx > guardIdx, "抑制判断应在 init 分支里、detachRun 之前");
-});
-
 // ── MIG-29：终端 stderr 同样用 StringDecoder（源码锚点） ──
 test("MIG-29 终端 stderr 用 StringDecoder 且收尾时冲干净（源码锚点）", () => {
   const src = readSrc("gateway/gw/terminal.mjs");

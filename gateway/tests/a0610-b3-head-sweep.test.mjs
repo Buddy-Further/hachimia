@@ -31,10 +31,10 @@ test("HEAD 静态资源：与 GET 同头、不带正文；回收站清理登记�
   assert.match(out, /网关 v3 已启动/, "网关没起来：\n" + out);
 
   const base = `http://127.0.0.1:${port}`;
-  const g = await fetch(base + "/index.html");
+  const g = await fetch(base + "/langs.js");
   assert.equal(g.status, 200);
   const gText = await g.text();
-  const h = await fetch(base + "/index.html", { method: "HEAD" });
+  const h = await fetch(base + "/langs.js", { method: "HEAD" });
   assert.equal(h.status, 200, "HEAD 不能回 404");
   assert.equal(h.headers.get("content-length"), String(Buffer.byteLength(gText)), "头和 GET 一样");
   assert.equal(h.headers.get("content-type"), g.headers.get("content-type"), "头和 GET 一样");

@@ -3,8 +3,6 @@ package ha.chi.mia;
 import android.content.SharedPreferences;
 
 import ha.chi.mia.ui.composer.DraftStore;
-import ha.chi.mia.ui.model.AdminReply;
-import ha.chi.mia.ui.model.AdminRequest;
 import ha.chi.mia.ui.model.ComposerDraftCodec;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ComposerQuotaCodec;
@@ -152,21 +150,6 @@ public final class ReviewWave3RegressionTest {
             "B6-21: run_end reads nested usage.context_window");
         check(evCamel instanceof NativeStreamEvent.RunLifecycle rc && rc.contextWindow() == 200000,
             "B6-21: run_end reads nested usage.contextWindow");
-
-        // 6. B6-24: AdminReply preserves readonly & allowlisted source for skills
-        Map<String, Object> skillView = AdminReply.view(AdminRequest.Op.SKILLS, Map.of("items", List.of(
-            Map.of("dir", "local-sk", "name", "Local", "source", "claude", "readonly", false),
-            Map.of("dir", "ext-sk", "name", "Ext", "source", "antigravity", "readonly", true),
-            Map.of("dir", "bad-sk", "name", "Bad", "source", "../etc/passwd", "readonly", true)
-        )));
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> skItems = (List<Map<String, Object>>) skillView.get("items");
-        check(Boolean.FALSE.equals(skItems.get(0).get("readonly")) && "claude".equals(skItems.get(0).get("source")),
-            "B6-24: local skill preserves readonly=false and source=claude");
-        check(Boolean.TRUE.equals(skItems.get(1).get("readonly")) && "antigravity".equals(skItems.get(1).get("source")),
-            "B6-24: external skill preserves readonly=true and source=antigravity");
-        check(!skItems.get(2).containsKey("source") && Boolean.TRUE.equals(skItems.get(2).get("readonly")),
-            "B6-24: unknown source is filtered out while readonly is kept");
 
         // 7. B6-25: ComposerQuotaCodec supports credits-only (including 0) and saturates huge credits without wraparound
         ComposerModels.QuotaBrief zeroCr = ComposerQuotaCodec.parseLoginQuota("{\"loggedIn\":true,\"limits\":{\"credits\":0}}", "");

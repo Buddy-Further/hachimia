@@ -3,7 +3,7 @@
 //   2. models.mjs 冷启动 SWR 落盘缓存：有本地凭据与落盘清单时毫秒级返回，不阻塞在慢速 agy 上；
 //      dropModelCache() 与 force=true 仍按契约清缓存 / 强刷
 //   3. login.mjs 冷启动 SWR：有本地凭据时非强刷秒回，不堵住前端连接池；force=true 仍走实探
-//   4. 前端与 server.mjs 关键路径守卫：setOpen 守卫、fetchLoginStatus 单飞、loadSettings 不阻塞在 loadModels、错峰巡检
+//   4. server.mjs 关键路径守卫：错峰巡检不撞首屏
 import "../gw/config.mjs";   // 放最前：没走 scripts/test.mjs（没有临时 home）就在这里拦下
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -112,18 +112,7 @@ test("3. login.mjs 冷启动 SWR：存在本地凭据且非强刷时毫秒级返
   assert.equal(callCount(), 0);
 });
 
-test("4. 前端与 server.mjs 首屏防阻塞静态守卫", () => {
-  const s01 = fs.readFileSync(new URL("../web/app/01-core.js", import.meta.url), "utf8");
-  const s09 = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
-  const s12 = fs.readFileSync(new URL("../web/app/12-model-caps.js", import.meta.url), "utf8");
-  const s19 = fs.readFileSync(new URL("../web/app/19-boot.js", import.meta.url), "utf8");
+test("4. server.mjs 首屏防阻塞静态守卫", () => {
   const srv = fs.readFileSync(new URL("../server.mjs", import.meta.url), "utf8");
-
-  assert.match(s01, /API_INFLIGHT/, "01-core.js 应对首屏高并发只读接口做前端单飞复用");
-  assert.match(s09, /if \(setOpen\) renderProvCard\(\);/, "09-settings.js 未打开设置时不得拉接口卡");
-  const loadSettingsBody = s12.slice(s12.indexOf("async function loadSettings()"), s12.indexOf("// 附加目录的增删串行化"));
-  assert.ok(loadSettingsBody.length > 50, "应找到 loadSettings 函数体");
-  assert.doesNotMatch(loadSettingsBody, /await loadModels\(\)/, "12-model-caps.js loadSettings 不得 await 阻塞在 loadModels");
-  assert.doesNotMatch(s19, /loadProviders\(\);\s*loadPriv\(\)/, "19-boot.js 后台预拉不得重复拉 loadProviders");
   assert.doesNotMatch(srv, /\}, 150\)\.unref\(\)/, "server.mjs 启动巡检不得在 150ms 一把梭撞上首屏");
 });

@@ -186,7 +186,7 @@ test("MIG-12：gemini-custom 先猜 /v1beta/models 且带 x-goog-api-key，非 G
   }
 });
 
-test("MIG-12：gemini-custom 恒定保留 protocol:'gemini'；设置页渲染自定义字段", async () => {
+test("MIG-12：gemini-custom 恒定保留 protocol:'gemini'", async () => {
   const { upsertProvider, providerById } = await import("../gw/providers.mjs");
   const saved = upsertProvider("gemini-custom", {
     baseUrl: "https://fixture-mig12.example.invalid",
@@ -196,8 +196,6 @@ test("MIG-12：gemini-custom 恒定保留 protocol:'gemini'；设置页渲染自
   assert.equal(saved.ok, true, JSON.stringify(saved));
   assert.equal(saved.provider.protocol, "gemini", "gemini-custom 恒定讲 Gemini 协议");
   assert.equal(providerById("gemini-custom").protocol, "gemini");
-  const card = fs.readFileSync(new URL("../web/app/09-settings.js", import.meta.url), "utf8");
-  assert.ok(/id="cc-base"/.test(card) && /id="cc-models"/.test(card), "设置页密钥卡应包含 gemini-custom 的端点与清单输入");
 });
 
 // ── MIG-13：customModelsConfig 格式只按官方文档核对，不改格式 ───────────

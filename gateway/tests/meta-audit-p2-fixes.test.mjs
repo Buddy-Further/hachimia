@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
 import { Readable } from "node:stream";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -21,7 +20,6 @@ const SCHED_DB = _schedForTest.DB;
 import { nowTicks } from "../gw/leftover.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
 function mockRes() {
   return {
@@ -212,72 +210,6 @@ test("P2 #15：devside 与 install-agy 拒绝非官方源站；CCAPP_TEST=1 也�
   });
   assert.notEqual(r.status, 0, "install-agy.mjs 在 CCAPP_TEST=1 下也必须拒绝外部 https 源站");
   assert.match(r.stderr, /回环|不受信任/);
-});
-
-test("P2 #17b：12-model-caps.js READ_TOOLS 包含 grep_search / find_by_name / list_dir / exit_plan_mode", () => {
-  const src = read("gateway/web/app/12-model-caps.js");
-  const a = src.indexOf("  const READ_TOOLS = new Set([");
-  const b = src.indexOf("  const permPill =", a);
-  assert.ok(a > 0 && b > a);
-  const ctx = {};
-  vm.createContext(ctx);
-  vm.runInContext(`${src.slice(a, b)}\nthis.__toolPerm = toolPerm;`, ctx);
-  const rules = { allow: [], ask: [], deny: [] };
-  for (const name of ["grep_search", "find_by_name", "list_dir", "exit_plan_mode"]) {
-    assert.equal(ctx.__toolPerm(name, "default", rules), "allow", `${name} 在 default 模式下应标为 allow`);
-  }
-});
-
-test("P2 #18：06-files.js 从远程过滤大目录切进子目录在途时清空搜索框，不会拿旧目录重发 fsLoad", async () => {
-  const src = read("gateway/web/app/06-files.js");
-  const start = src.indexOf("  let fsQSeq = 0,");
-  const end = src.indexOf("  function fsVisible()", start);
-  assert.ok(start >= 0 && end > start);
-
-  const calls = [];
-  const resolvers = [];
-  const searchEl = { value: "foo" };
-  let seqMap = new Map();
-  const ctx = {
-    state: { fs: { path: "/dirA", parent: "/", entries: [{ name: "foo.txt" }], roots: ["/"], truncated: true, qRemote: true, q: "foo", hidden: false, arc: null, sel: null, multi: new Set() } },
-    filesEl: { classList: { contains: () => false } },
-    latest: (k) => { const n = (seqMap.get(k) || 0) + 1; seqMap.set(k, n); return () => seqMap.get(k) === n; },
-    $: () => searchEl,
-    api: (u) => {
-      calls.push(u);
-      return new Promise((r) => resolvers.push(r));
-    },
-    renderFs: () => {},
-    toast: () => {},
-    t: (s) => s,
-    setTimeout,
-    clearTimeout,
-  };
-  vm.createContext(ctx);
-  vm.runInContext(`${src.slice(start, end)}\nthis.__api = { fsLoad, fsSearchTyped };`, ctx);
-
-  // 先建立 /dirA 远程过滤态，再点进 /dirB（请求挂起在途）
-  const loadA = ctx.__api.fsLoad("/dirA");
-  resolvers.shift()({ path: "/dirA", parent: "/", entries: [{ name: "foo.txt" }], roots: ["/"], truncated: true });
-  await loadA;
-  ctx.state.fs.q = "foo";
-  ctx.state.fs.qRemote = true;
-  calls.length = 0;
-
-  const loadB = ctx.__api.fsLoad("/dirB");
-  assert.equal(calls.length, 1);
-  assert.match(calls[0], /path=%2FdirB/);
-
-  // 在途清空搜索框：绝不能拿旧的 /dirA 重发 fsLoad 把 /dirB 顶掉
-  ctx.__api.fsSearchTyped("");
-  assert.equal(calls.length, 1, `在途清空搜索不应发新请求，实际发了: ${JSON.stringify(calls)}`);
-
-  // /dirB 响应回来：最终稳稳落在 /dirB 且搜索词为 ""
-  resolvers.shift()({ path: "/dirB", parent: "/dirA", entries: [{ name: "b.txt" }], roots: ["/"], truncated: false });
-  await loadB;
-  assert.equal(ctx.state.fs.path, "/dirB");
-  assert.equal(ctx.state.fs.q, "");
-  assert.equal(ctx.state.fs.qRemote, false);
 });
 
 test("P2 #19a：forceEnd 在冷启动 ACP 已保活入池后不得误杀 acpPooledPid", async () => {

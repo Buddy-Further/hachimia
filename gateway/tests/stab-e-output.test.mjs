@@ -1,11 +1,10 @@
-// e 组 FIND-045：工具结果截断无标记、终端 cwd 静默回落、信号统一报 128、回放环溢出无提示。
+// e 组 FIND-045：终端 cwd 静默回落、信号统一报 128。
 import { CFG } from "../gw/config.mjs";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 const root = fs.mkdtempSync(path.join(process.env.CCAPP_WORKSPACE, "stab-e-out-"));
 const { resolveTermCwd, _termForTest } = await import("../gw/terminal.mjs");
@@ -29,12 +28,4 @@ test("FIND-045：终端被信号结束时按 128+信号号报", () => {
   assert.equal(_termForTest.exitCodeOf(null, "SIGTERM"), 143);
   assert.equal(_termForTest.exitCodeOf(7, null), 7);
   assert.equal(_termForTest.exitCodeOf(null, null), null);
-});
-
-test("FIND-045：回放环溢出时前端留一句已截断", () => {
-  const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "web", "app");
-  const src = fs.readFileSync(path.join(APP, "18-terminal.js"), "utf8");
-  assert.match(src, /const lost = typeof total === "number"/);
-  assert.match(src, /xt\.write\("\\x18\\x1bc" \+ \(lost \? "\\x1b\[2m" \+ t\("…（已截断）"\)/, "回放环溢出提示已截断");
-  assert.match(src, /t\("…（已截断）"\)/);
 });

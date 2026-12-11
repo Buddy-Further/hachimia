@@ -5,6 +5,7 @@ import android.content.Context;
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MiniJson;
+import ha.chi.mia.ui.model.WorkspaceArchiveModels;
 import ha.chi.mia.ui.model.WorkspaceFiles;
 
 import java.io.ByteArrayOutputStream;
@@ -16,6 +17,7 @@ import java.net.HttpURLConnection;
 import java.net.URLEncoder;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,11 +25,14 @@ import java.util.Map;
 public final class WorkspaceFileClient {
     private static final int JSON_BYTES = 5 * 1024 * 1024;
     private static final int ERROR_BYTES = 4096;
+    private static final int ARCHIVE_READ_TIMEOUT_MS = 65_000;
     public static final long DEFAULT_ARCHIVE_TIMEOUT_MS = 60_000L;
     private static final long ARCHIVE_POLL_MS = 400L;
     private final Context context;
+    private volatile List<String> cachedArcEncodings;
 
     public record Stat(String path, boolean dir, String kind, long size, boolean readonly) {}
+    public record ArchiveOpen(WorkspaceArchiveModels.ArchiveInfo info, WorkspaceArchiveModels.EntryPage page) {}
     public record ArchiveJob(String id, String state, String error, boolean wrongPassword, int pct, String dest) {
         public boolean isRunning() { return "running".equals(state); }
         public boolean isDone() { return "done".equals(state); }
@@ -106,6 +111,99 @@ public final class WorkspaceFileClient {
         return parseArchiveJob(raw);
     }
 
+    public ArchiveJob startCreateArchive(WorkspaceArchiveModels.CreateRequest req) throws IOException {
+        if (req == null) throw new IOException("Invalid archive create request");
+        return parseArchiveJob(postJson("/api/arc/create", req.toPayload(), 20_000));
+    }
+
+    public ArchiveJob startExtractArchive(WorkspaceArchiveModels.ExtractRequest req) throws IOException {
+        if (req == null) throw new IOException("Invalid archive extract request");
+        return parseArchiveJob(postJson("/api/arc/extract", req.toPayload(), 20_000));
+    }
+
+    public boolean cancelArchiveJob(String jobId) throws IOException {
+        if (jobId == null || jobId.trim().isEmpty()) throw new IOException("Missing archive job id");
+        Reply reply = postJsonReply("/api/arc/cancel", Map.of("id", jobId.trim()), 10_000);
+        if (reply.status() == 404) return false;
+        if (reply.status() < 200 || reply.status() >= 300) throw new IOException(message(reply));
+        return true;
+    }
+
+    public WorkspaceArchiveModels.ArchiveInfo archiveInfo(String path, String password) throws IOException {
+        if (path == null || path.trim().isEmpty()) {
+            WorkspaceArchiveModels.ArchiveInfo cap = WorkspaceArchiveModels.parseInfo(json("/api/arc/info"), "");
+            if (!cap.encodings().isEmpty()) cachedArcEncodings = cap.encodings();
+            return cap;
+        }
+        return archiveOpen(path, "", password, "auto").info();
+    }
+
+    public ArchiveOpen archiveOpen(String path, String subDir, String password, String encoding) throws IOException {
+        if (path == null || path.trim().isEmpty()) throw new IOException("Archive path is empty");
+        List<String> encs = archiveEncodings();
+        String p = path.trim(), dir = subDir == null ? "" : subDir.trim();
+        Map<String, Object> body = archiveQueryBody(p, password, encoding);
+        body.put("dir", dir);
+        String raw = postJson("/api/arc/list", body, ARCHIVE_READ_TIMEOUT_MS);
+        return new ArchiveOpen(
+            WorkspaceArchiveModels.parseInfo(raw, p).withEncodings(encs),
+            WorkspaceArchiveModels.parseList(raw, p, dir)
+        );
+    }
+
+    private List<String> archiveEncodings() throws IOException {
+        List<String> cached = cachedArcEncodings;
+        if (cached != null) return cached;
+        List<String> fetched = WorkspaceArchiveModels.parseInfo(json("/api/arc/info"), "").encodings();
+        if (!fetched.isEmpty()) cachedArcEncodings = fetched;
+        return fetched;
+    }
+
+    public WorkspaceArchiveModels.EntryPage archiveList(String path, String subDir, String password, String encoding) throws IOException {
+        if (path == null || path.trim().isEmpty()) throw new IOException("Archive path is empty");
+        String p = path.trim(), dir = subDir == null ? "" : subDir.trim();
+        Map<String, Object> body = archiveQueryBody(p, password, encoding);
+        body.put("dir", dir);
+        return WorkspaceArchiveModels.parseList(postJson("/api/arc/list", body, ARCHIVE_READ_TIMEOUT_MS), p, dir);
+    }
+
+    public WorkspaceArchiveModels.PreviewResult archivePreview(String path, String entryPath, String password, String encoding) throws IOException {
+        if (path == null || path.trim().isEmpty() || entryPath == null || entryPath.trim().isEmpty()) {
+            throw new IOException("Invalid archive preview request");
+        }
+        Map<String, Object> body = archiveQueryBody(path.trim(), password, encoding);
+        body.put("entry", entryPath.trim());
+        Reply reply = postJsonReply("/api/arc/preview", body, ARCHIVE_READ_TIMEOUT_MS);
+        if (reply.status() == 401) {
+            try {
+                WorkspaceArchiveModels.PreviewResult pwRes = WorkspaceArchiveModels.parsePreview(reply.sample().utf8(), entryPath.trim());
+                if (pwRes.needsPassword()) return pwRes;
+            } catch (IllegalArgumentException ignored) { /* 非口令 JSON 401 回落到通用 HTTP 报错 */ }
+        }
+        if (reply.status() < 200 || reply.status() >= 300) throw new IOException(message(reply));
+        if (reply.sample().partial()) throw new IOException(NativeHostBridge.t("响应太大，无法预览"));
+        WorkspaceArchiveModels.PreviewResult res = WorkspaceArchiveModels.parsePreview(reply.sample().utf8(), entryPath.trim());
+        if (res.ok() && !res.tempPath().isEmpty() && !res.binary() && !res.nestedArchive() && res.text().isEmpty()) {
+            Reply fileReply = request(WorkspaceFiles.fileRequest(res.tempPath()), WorkspaceFiles.MAX_PREVIEW_BYTES, true);
+            try {
+                WorkspaceFiles.Document doc = WorkspaceFiles.decodeFile(
+                    res.tempPath(), fileReply.sample().bytes(), fileReply.sample().partial());
+                return res.withText(doc.block().code(), doc.partial());
+            } catch (CharacterCodingException e) {
+                return res.asBinary();
+            }
+        }
+        return res;
+    }
+
+    private static Map<String, Object> archiveQueryBody(String path, String password, String encoding) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("path", path);
+        body.put("enc", encoding == null || encoding.trim().isEmpty() ? "auto" : encoding.trim());
+        if (password != null && !password.isEmpty()) body.put("password", password);
+        return body;
+    }
+
     public ArchiveJob getArchiveJob(String jobId) throws IOException {
         if (jobId == null || jobId.trim().isEmpty()) throw new IOException("Missing archive job id");
         String q = "/api/arc/job?id=" + URLEncoder.encode(jobId.trim(), StandardCharsets.UTF_8);
@@ -169,27 +267,37 @@ public final class WorkspaceFileClient {
     public void delete(String path) throws IOException { postMutation(WorkspaceFiles.deleteRequest(path)); }
 
     private String postJson(String path, Map<String, Object> payload) throws IOException {
+        return postJson(path, payload, 20_000);
+    }
+
+    private String postJson(String path, Map<String, Object> payload, int timeoutMs) throws IOException {
+        Reply reply = postJsonReply(path, payload, timeoutMs);
+        if (reply.status() < 200 || reply.status() >= 300) throw new IOException(message(reply));
+        if (reply.sample().partial()) throw new IOException(NativeHostBridge.t("响应太大，无法预览"));
+        return reply.sample().utf8();
+    }
+
+    private Reply postJsonReply(String path, Map<String, Object> payload, int timeoutMs) throws IOException {
         byte[] body = JsonWriter.stringify(payload).getBytes(StandardCharsets.UTF_8);
         if (!NativeHostBridge.hasGatewayCredentials()) refresh();
         if (!NativeHostBridge.proveGateway(true)) {
             refresh();
             if (!NativeHostBridge.proveGateway(true)) throw new IOException(NativeHostBridge.t("网关未就绪"));
         }
-        Reply reply = sendPostJson(path, body);
-        if (reply.status() < 200 || reply.status() >= 300) throw new IOException(message(reply));
-        if (reply.sample().partial()) throw new IOException(NativeHostBridge.t("响应太大，无法预览"));
-        return reply.sample().utf8();
+        return sendPostJson(path, body, timeoutMs);
     }
 
-    private static Reply sendPostJson(String path, byte[] body) throws IOException {
+    private static Reply sendPostJson(String path, byte[] body, int timeoutMs) throws IOException {
         checkInterrupted();
         HttpURLConnection conn = NativeHostBridge.openGateway("POST", path, body);
         try {
             conn.setConnectTimeout(3000);
-            conn.setReadTimeout(20000);
+            conn.setReadTimeout(Math.max(3000, timeoutMs));
             conn.setUseCaches(false);
             conn.setDoOutput(true);
             conn.setFixedLengthStreamingMode(body.length);
+            String lang = NativeHostBridge.lang();
+            if (lang != null && !lang.isEmpty()) conn.setRequestProperty("X-CC-Lang", lang);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             try (OutputStream out = conn.getOutputStream()) {
                 out.write(body);

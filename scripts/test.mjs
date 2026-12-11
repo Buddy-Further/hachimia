@@ -31,7 +31,6 @@ const MS = {
   "stab-e-perm.test.mjs": 7681,
   "audit1101.test.mjs": 6714,
   "a0610-f2-ext.test.mjs": 6706,
-  "session-created-070.test.mjs": 6386,
 };
 
 const cores = os.availableParallelism ? os.availableParallelism() : (os.cpus().length || 1);

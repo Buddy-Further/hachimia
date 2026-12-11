@@ -53,6 +53,7 @@ final class NativeDrawerController implements DrawerCallbacks {
     private final Host host;
 
     private int sessionLimit = 150;
+    private volatile List<SessionSummary> cachedSessions = List.of();
     private boolean openedInitialSession;
     private boolean userActedBeforeBoot;
     private AlertDialog activeDialog;
@@ -74,6 +75,8 @@ final class NativeDrawerController implements DrawerCallbacks {
         this.chatView = chatView;
         this.host = host;
     }
+
+    List<SessionSummary> cachedSessions() { return cachedSessions; }
 
     @Override public void onNewChat() { host.onSwitchToNewChat(); }
     @Override public void onOpenSessionsPage() { host.onOpenSessionsPage(); }
@@ -135,6 +138,7 @@ final class NativeDrawerController implements DrawerCallbacks {
                 }
                 if (!res.page().workspace().isEmpty()) host.onWorkspaceDirDetected(res.page().workspace());
                 List<SessionSummary> list = res.page().sessions();
+                cachedSessions = list == null ? List.of() : List.copyOf(list);
                 drawer.setSessions(list, res.page().total(), "");
                 if (!openedInitialSession) {
                     openedInitialSession = true;

@@ -6,7 +6,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
-import vm from "node:vm";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -182,104 +181,4 @@ test("P3 verify-claude.mjs 与 publish-devkit.mjs 关键修复校验", () => {
   const fetchBlock = pdSrc.slice(pdSrc.indexOf("step.fetch ="), pdSrc.indexOf("step.pin ="));
   assert.match(fetchBlock, /devkit\.lock\.json\.sig/, "step.fetch 必须提前下载并校验 devkit.lock.json.sig");
   assert.match(fetchBlock, /lock\.release !== TAG/, "step.fetch 必须校验 lock.release === TAG");
-});
-
-test("P3 08-extensions.js: UC.saving 与 mcpSaving 在途锁阻止切作用域/重开表单误关", async () => {
-  const src = fs.readFileSync(path.join(ROOT, "gateway/web/app/08-extensions.js"), "utf8");
-  // 提取 UC 模块并在 vm 中实测保存期间切作用域被拦截、不会提前关表单
-  const ucStart = src.indexOf("  const UC =");
-  assert.ok(ucStart > 0);
-  const ucCode = src.slice(ucStart);
-
-  const listeners = new Map();
-  const elems = new Map();
-  const mkEl = (id) => {
-    const cls = new Set();
-    return {
-      id,
-      innerHTML: "",
-      textContent: "",
-      value: "",
-      disabled: false,
-      dataset: {},
-      classList: {
-        add: (...c) => c.forEach((x) => cls.add(x)),
-        remove: (...c) => c.forEach((x) => cls.delete(x)),
-        contains: (c) => cls.has(c),
-      },
-      addEventListener(ev, fn) { listeners.set(`${id}:${ev}`, fn); },
-      querySelector(sel) {
-        const m = /\[data-f="(\w+)"\]/.exec(sel);
-        if (m) return this._fields[m[1]] || (this._fields[m[1]] = { value: "", focus() {} });
-        return null;
-      },
-      scrollIntoView() {},
-      _fields: {},
-    };
-  };
-  let resolveSave;
-  let closeCount = 0;
-  let saveCalls = 0;
-  const ctx = {
-    localStorage: { getItem: () => "user", setItem() {} },
-    $: (id) => elems.get(id) || (elems.set(id, mkEl(id)), elems.get(id)),
-    api: async () => ({ workspace: "/w", scopes: [{ scope: "user", items: [] }, { scope: "project", items: [] }] }),
-    post: () => {
-      saveCalls++;
-      return new Promise((r) => { resolveSave = r; });
-    },
-    extLatest: () => () => true,
-    t: (s) => s,
-    esc: (s) => String(s ?? ""),
-    toast() {},
-    confirm: () => true,
-    closePage() {},
-    insertAtCursor() {},
-    loadCaps() {},
-    inputEl: { focus() {} },
-    document: { querySelectorAll: () => [] },
-    MO: {
-      cancel() {},
-      play() {},
-      on: () => false,
-      leave(_f, _c, _ms, cb) { closeCount++; cb(); },
-    },
-  };
-  vm.runInNewContext(ucCode + "\nglobalThis.__UC = UC; globalThis.__ucForm = ucForm; globalThis.__loadExtCmds = loadExtCmds;", ctx);
-  await ctx.__loadExtCmds();
-  ctx.__ucForm(null);
-  const cmdForm = ctx.$("cmd-form");
-  cmdForm.querySelector('[data-f="name"]').value = "mycmd";
-  cmdForm.querySelector('[data-f="body"]').value = "do work";
-  cmdForm.querySelector('[data-f="description"]').value = "";
-  cmdForm.querySelector('[data-f="hint"]').value = "";
-
-  const secClick = listeners.get("ext-cmd-sec:click");
-  const saveBtn = { disabled: false, dataset: { uc: "f-save" }, closest: (s) => (s === "[data-uc]" ? saveBtn : null) };
-  // 启动保存（挂起中）
-  const pSave = secClick({ target: { closest: (s) => (s === "[data-uc]" ? saveBtn : null) } });
-  assert.equal(ctx.__UC.saving, true, "保存进行中 UC.saving 应为 true");
-  assert.equal(saveCalls, 1);
-
-  // 1) 在途尝试切作用域：必须被锁挡住，UC.scope 不变，表单不被关闭
-  const scopeChip = { dataset: { cscope: "project" } };
-  await secClick({ target: { closest: (s) => (s === "[data-cscope]" ? scopeChip : null) } });
-  assert.equal(ctx.__UC.scope, "user", "保存期间禁止切作用域");
-  assert.equal(closeCount, 0, "保存期间禁止关闭表单");
-
-  // 2) 在途重复点击保存：被锁挡住
-  await secClick({ target: { closest: (s) => (s === "[data-uc]" ? saveBtn : null) } });
-  assert.equal(saveCalls, 1, "保存期间禁止重复提交");
-
-  // 3) 保存完成后释放锁并正常关闭表单
-  resolveSave({ ok: true, name: "mycmd" });
-  await pSave;
-  assert.equal(ctx.__UC.saving, false, "保存结束后 UC.saving 应复位");
-  assert.equal(closeCount, 1, "保存成功后应关闭表单");
-  assert.equal(saveBtn.disabled, false);
-
-  // 4) 核实 MCP 侧也具备对等 mcpSaving + mcpEditSeq 保护
-  assert.match(src, /let mcpEdit = null, mcpSaving = false, mcpEditSeq = 0;/);
-  assert.match(src, /if \(!mcpEdit \|\| mcpSaving\) return;/);
-  assert.match(src, /if \(mcpEdit === editing\) endMcpEdit\(\);/);
 });

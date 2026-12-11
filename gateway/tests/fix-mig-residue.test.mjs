@@ -129,10 +129,7 @@ test("R-12 Issue 模板问 hachimia 版本", () => {
   assert.match(read(".github/ISSUE_TEMPLATE/bug.yml"), /label: hachimia 版本 \/ Version/);
 });
 
-test("R-13 15-pages.js 去掉 Discord 链接；ship.mjs 部署目标明确停用", () => {
-  const s = read("gateway/web/app/15-pages.js");
-  assert.doesNotMatch(s, /discord\.gg/);
-  assert.doesNotMatch(s, /Discord/);
+test("R-13 ship.mjs 部署目标明确停用", () => {
   const ship = read("scripts/ship.mjs");
   assert.match(ship, /已停用/);
   const siteBody = ship.slice(ship.indexOf("async site()"), ship.indexOf("async site()") + 3000);
@@ -140,14 +137,6 @@ test("R-13 15-pages.js 去掉 Discord 链接；ship.mjs 部署目标明确停用
 });
 
 // ── C-01 孤儿键 ──
-// 注意：scan.mjs 曾有两处盲区，初版 sweep 按它的孤儿表删键误删了在用的键：
-// ① 只登记含汉字的 t() 键，不含汉字的在用键（"API Key"、"{p}：{n}"、"「{n}」{w}"）会被误报成孤儿
-//    （由 components-ui 测出）；② 动态查键——t(变量)、sendJson 的 message 翻译、L()/warnRecover()
-//    别名、COMMAND_META 的 desc/cat、index.html 内联脚本里的 I18N.t(msg)——静态扫不到，
-//    初版 sweep 又误删了 17 个（caps/feedback/queue/commands/fonts/index.html 各处，由全量测试测出）。
-// 两处都已修（scan.mjs：无汉字静态键先登记；动态字面量 pass），20 个误删键已按原译文追加回
-// 词典末尾（新号 3130–3132、3134–3150），另补了旧扫描同样看不见的缺译键
-// "Google Antigravity / Gemini"（09-settings.js:14，#3133）。以下断言把这组回归锁住。
 test("C-01 i18n/scan.mjs --all：孤儿键 0，九语仍全译", () => {
   const r = spawnSync(process.execPath, ["i18n/scan.mjs", "--all"], { cwd: ROOT, encoding: "utf8", timeout: 120000 });
   assert.equal(r.status, 0, "scan --all 应 exit 0：\n" + r.stdout + r.stderr);
@@ -176,14 +165,6 @@ test("C-01 i18n/scan.mjs --all：孤儿键 0，九语仍全译", () => {
 // ── C-02 注释类残留（应用名指本应用的改 hachimia；历史/真实路径/二进制名留着）──
 test("C-02 应用名注释写 hachimia", () => {
   const checks = [
-    ["gateway/web/app/13-nav-menus.js", /再没有就叫 hachimia/],
-    ["gateway/web/app/01-core.js", /不在 hachimia 里（开发端、浏览器）时退回下载/],
-    ["gateway/web/app/01-core.js", /（hachimia \/ 开发端外壳提供）/],
-    ["gateway/web/app/04-session-flow.js", /维护者通知（经 GitHub raw，网关验过签/],
-    ["gateway/web/app/19-boot.js", /日志分享靠安卓壳（hachimia）打包/],
-    ["gateway/web/app/19-boot.js", /打包诊断、到 GitHub 反馈只有 hachimia 有/],
-    ["gateway/web/app/10-settings-device.js", /更新：应用本体 \/ 开发工具包 \/ Antigravity CLI/],
-    ["gateway/web/app/08-extensions.js", /ACP 模式下直读技能/],
     ["gateway/gw/access.mjs", /hachimia 的界面因此改走 127\.0\.0\.2/],
     ["gateway/gw/access.mjs", /hachimia 里只有界面专用地址可以/],
     ["gateway/gw/access.mjs", /hachimia 里 Cookie 不用令牌本身/],

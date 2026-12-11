@@ -1,12 +1,11 @@
-// 全仓「并发下载 502 / 事件循环阻塞 / 宿主拦截竞态 / 前端轮询致死 + 新工具包下中转桥生命周期」回归测试
+// 全仓「并发下载 502 / 事件循环阻塞 / 宿主拦截竞态 + 新工具包下中转桥生命周期」回归测试
 import "../gw/config.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import vm from "node:vm";
-import { CFG, PREFIX } from "../gw/config.mjs";
+import { CFG } from "../gw/config.mjs";
 
 const root = process.cwd();
 
@@ -111,87 +110,11 @@ test("A-P0-1..5 Android 宿主: ProofFlight 纪元/单飞、fetchStatic 限时�
   assert.ok(/showNative\([\s\S]{0,1600}?Env\.onBoot\s*=\s*myOnBoot\s*=\s*\([^)]*\)\s*->\s*\{[\s\S]{0,200}?NativeHostBridge\.notifyGatewayReady\(\);\s*ui\.post\(/.test(mainSrc),
     "MainActivity.showNative 应将 Env.onBoot 接到 NativeHostBridge.notifyGatewayReady() 与 ui.post");
   const toolPaneSrc = fs.readFileSync(path.join(root, "android", "java", "ha", "chi", "mia", "ui", "web", "ToolWebPane.java"), "utf8");
-  const surfPaneSrc = fs.readFileSync(path.join(root, "android", "java", "ha", "chi", "mia", "ui", "web", "NativeWebSurfacePane.java"), "utf8");
-  assert.ok(toolPaneSrc.includes("setAcceptCookie(false)") && surfPaneSrc.includes("setAcceptCookie(false)"),
-    "ToolWebPane 与 NativeWebSurfacePane 应无条件禁用 Cookie");
+  assert.ok(toolPaneSrc.includes("setAcceptCookie(false)"),
+    "ToolWebPane 应无条件禁用 Cookie");
 });
 
-test("W-P0-1/W-P0-3/W-P1-1 08-extensions.js: 模块/组件瞬时 502 不清屏且持续重试，loadComponents(true) 遇 502 仍续轮询", async () => {
-  const src = fs.readFileSync(path.join(root, "gateway", "web", "app", "08-extensions.js"), "utf8");
-  const nodes = new Map(), timers = [];
-  const makeNode = (id) => {
-    if (!nodes.has(id)) nodes.set(id, {
-      id, innerHTML: "", textContent: "", dataset: {}, disabled: false, listeners: {},
-      classList: {
-        _s: new Set(),
-        toggle(k, f) { if (f == null) this._s.has(k) ? this._s.delete(k) : this._s.add(k); else if (f) this._s.add(k); else this._s.delete(k); },
-        contains(k) { return this._s.has(k); },
-        add(k) { this._s.add(k); },
-        remove(k) { this._s.delete(k); },
-      },
-      querySelector() { return null; },
-      querySelectorAll() { return []; },
-      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
-    });
-    return nodes.get(id);
-  };
-  let modFail = false, compFail = false;
-  const box = {
-    window: { I18N: { lang: "zh" } }, I18N: { lang: "zh" },
-    pageVisit: 1, pageVisible: () => true,
-    $: (id) => (["llm-dl", "ext-storage"].includes(id) ? null : makeNode(id)),
-    t: (s) => s, tk: (s) => s, esc: (s) => String(s ?? ""), isZh: () => true,
-    document: { querySelectorAll: () => [] }, localStorage: { getItem: () => null },
-    pageOn: () => true, setPageSub() {}, webUrl: () => false, fmtSize: (n) => `${n}B`,
-    extOffNow: async () => ({ comp: [], mod: [] }),
-    sameGet: (url) => box.api(url),
-    api: async (url) => {
-      if (url === "/api/devkit/modules") {
-        if (modFail) throw new Error("HTTP 502");
-        return {
-          supported: true, modular: true,
-          items: [{ id: "py", name: { zh: "Python" }, desc: "", state: "downloading", download: 1000, installed: 2000, progress: { phase: "downloading", done: 100, total: 1000 } }],
-        };
-      }
-      if (url.startsWith("/api/components")) {
-        if (compFail) throw new Error("HTTP 502");
-        return {
-          supported: true,
-          items: [{ id: "c1", name: { zh: "C1" }, desc: "", state: "downloading", available: true, verified: true, bytes: 1000, installed: 2000, bin: [], progress: { phase: "downloading", done: 100, total: 1000 } }],
-        };
-      }
-      return { ok: true };
-    },
-    setTimeout: (fn, delay) => { timers.push({ fn, delay }); return timers.length; },
-    clearTimeout() {},
-  };
-  vm.runInNewContext(src + "\nglobalThis.__loadModules = loadModules;\nglobalThis.__loadComponents = loadComponents;", box, { filename: "08-extensions.js" });
-
-  await box.__loadModules();
-  const modHtml = makeNode("mod-list").innerHTML;
-  assert.match(modHtml, /Python/);
-  timers.length = 0;
-  modFail = true;
-  await box.__loadModules();
-  assert.equal(makeNode("mod-list").innerHTML, modHtml, "loadModules 瞬时 502 不应清空已渲染模块卡片");
-  assert.ok(timers.some((x) => x.delay === 1500), "loadModules 运行中遇瞬时 502 应自动排程 1.5s 重试");
-
-  await box.__loadComponents();
-  timers.length = 0;
-  compFail = true;
-  await box.__loadComponents(true);
-  assert.ok(timers.some((x) => x.delay === 1500), "loadComponents(true) 在下载中遇瞬时 502 不应断掉轮询链");
-});
-
-test("W-P0-4/W-P0-5 06-files.js & 18-terminal.js: 压缩任务重试瞬时错误，终端 SSE CLOSED 先探测存活", () => {
-  const filesSrc = fs.readFileSync(path.join(root, "gateway", "web", "app", "06-files.js"), "utf8");
-  const termSrc = fs.readFileSync(path.join(root, "gateway", "web", "app", "18-terminal.js"), "utf8");
-  assert.ok(filesSrc.includes("++pollFails > 6"), "arcRunJob 应容忍瞬时网络/502 错并退避重试");
-  assert.ok(filesSrc.includes("fsDeleting"), "fsDelete 应防止并发双击删除");
-  assert.ok(termSrc.includes("/api/term/list") && termSrc.includes("EventSource.CLOSED"), "termAttach 在 EventSource.CLOSED 时应探测 /api/term/list 确认存活而非立即标死");
-});
-
-test("Shizuku & 静默自更新 502 防护：Priv 不用标准带参 waitFor/isAlive，Updater 前台静默装不提前杀网关，设置页遇 502 不藏卡片且自动重试自愈", async () => {
+test("Shizuku & 静默自更新 502 防护：Priv 不用标准带参 waitFor/isAlive，Updater 前台静默装不提前杀网关", () => {
   const privSrc = fs.readFileSync(path.join(root, "android", "java", "ha", "chi", "mia", "Priv.java"), "utf8");
   const updSrc = fs.readFileSync(path.join(root, "android", "java", "ha", "chi", "mia", "Updater.java"), "utf8");
   assert.ok(!privSrc.includes(".waitFor(timeoutMs"), "Priv.java 严禁对 ShizukuRemoteProcess 调用未重写的 Process.waitFor(long, TimeUnit)");
@@ -201,92 +124,4 @@ test("Shizuku & 静默自更新 502 防护：Priv 不用标准带参 waitFor/isA
   assert.ok(!updSrc.includes("Priv.granted() && !gatewayBusy()"), "Updater.java 静默安装前必须以实测 Priv.verified() 为准");
   assert.ok(/boolean fg = MainActivity\.appForeground\(\);\s*if \(!fg\) GatewayService\.pause\(true\);/.test(updSrc),
     "Updater.installApp 在界面处于前台时不应提前 pause(true) 杀掉网关导致全界面连环 502");
-
-  const devSetSrc = fs.readFileSync(path.join(root, "gateway", "web", "app", "10-settings-device.js"), "utf8");
-  const nodes = new Map(), timers = [];
-  const makeNode = (id) => {
-    if (!nodes.has(id)) {
-      const initHidden = ["priv-field", "ntf-field", "ntf-err-block", "dev-field", "dev-err-block"].includes(id);
-      nodes.set(id, {
-        id, innerHTML: "", textContent: "", className: "", value: "24", checked: false, disabled: false,
-        dataset: {}, style: {}, listeners: {}, children: [],
-        classList: {
-          _s: new Set(initHidden ? ["hidden"] : []),
-          toggle(k, f) { if (f == null) this._s.has(k) ? this._s.delete(k) : this._s.add(k); else if (f) this._s.add(k); else this._s.delete(k); },
-          contains(k) { return this._s.has(k); },
-          add(k) { this._s.add(k); },
-          remove(k) { this._s.delete(k); },
-        },
-        insertAdjacentHTML(pos, html) { this.innerHTML = pos === "afterbegin" ? html + this.innerHTML : this.innerHTML + html; },
-        setAttribute() {},
-        replaceChildren(... xs) { this.children = xs; },
-        appendChild(x) { this.children.push(x); },
-        querySelector() { return { textContent: "" }; },
-        querySelectorAll() { return []; },
-        addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
-      });
-    }
-    return nodes.get(id);
-  };
-  let gwDown = true;
-  const LATEST = {};
-  const box = {
-    window: { I18N: { lang: "zh" }, CCApp: {} }, I18N: { lang: "zh" },
-    setVisit: 1, setCatOpen: "device", setOpen: true,
-    setVisible: (cat, v = 1) => cat === "device" && v === 1,
-    setDiscovery() {},
-    latest: (k) => { const n = (LATEST[k] = (LATEST[k] || 0) + 1); return () => LATEST[k] === n; },
-    state: { settings: {} },
-    $: makeNode,
-    t: (s, p) => p ? s.replace(/\{(\w+)\}/g, (_, k) => p[k] ?? "") : s,
-    tk: (s) => s,
-    esc: (s) => String(s ?? ""),
-    fmtSize: (n) => `${n}B`,
-    fmtDur: (n) => `${n}ms`,
-    toast() {},
-    confirm: () => true,
-    alert() {},
-    viewRead: (_k, _r, _ok, fn) => fn(),
-    localStorage: { getItem: () => null, setItem() {} },
-    document: {
-      hidden: false, activeElement: null,
-      addEventListener() {},
-      createElement: () => ({ className: "", style: {}, set innerHTML(_) {}, firstChild: { addEventListener() {} } }),
-    },
-    post: (url) => box.api(url),
-    api: async (url) => {
-      if (gwDown) throw new Error("HTTP 502");
-      if (url === "/api/priv/status") return { state: "ok", uid: 2000, version: 13, paired: true };
-      if (url === "/api/app/notify_status") return { ok: true, done: true, ask: true, system: true, chAsk: true, chDone: true };
-      if (url === "/api/app/dev_status") return { ok: true, on: true, tools: [{ name: "notify", enabled: true }], a11y: { mode: "off" } };
-      return { ok: true };
-    },
-    setTimeout: (fn, delay) => { timers.push({ fn, delay }); return timers.length; },
-    clearTimeout() {},
-  };
-  vm.runInNewContext(
-    devSetSrc + "\nglobalThis.__loadPriv = loadPriv;\nglobalThis.__loadNotify = loadNotify;\nglobalThis.__loadDev = loadDev;",
-    box,
-    { filename: "10-settings-device.js" },
-  );
-
-  await Promise.all([box.__loadPriv(), box.__loadNotify(), box.__loadDev()]);
-  assert.equal(makeNode("priv-field").classList.contains("hidden"), false, "首读 502 时不应把 Shizuku 卡片留在 hidden");
-  assert.match(makeNode("priv-state").textContent, /连不上应用的后台服务（HTTP 502）/);
-  assert.match(makeNode("priv-actions").innerHTML, /data-act="refresh"/);
-  assert.equal(timers.filter((x) => x.delay === 2000).length, 3, "Shizuku / 通知 / 设备工具 首读 502 均应安排 2s 自动重拉");
-
-  gwDown = false;
-  const due = timers.splice(0);
-  for (const x of due) await x.fn();
-  await new Promise((r) => setImmediate(r));
-  assert.match(makeNode("priv-state").textContent, /已就绪 · 以 shell 身份执行/);
-  assert.equal(makeNode("ntf-err-block").classList.contains("hidden"), true);
-  assert.equal(makeNode("dev-err-block").classList.contains("hidden"), true);
-
-  gwDown = true;
-  timers.length = 0;
-  await box.__loadPriv();
-  assert.match(makeNode("priv-state").textContent, /已就绪 · 以 shell 身份执行/, "已显示的 Shizuku 卡片遇瞬时 502 应保持原状");
-  assert.ok(timers.some((x) => x.delay === 2000), "瞬时 502 应在后台 2s 重拉");
 });

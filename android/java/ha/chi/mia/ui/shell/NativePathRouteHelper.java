@@ -29,7 +29,6 @@ import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
-import ha.chi.mia.ui.web.SurfaceSaveAsHelper;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -230,12 +229,12 @@ public final class NativePathRouteHelper {
         if (res != Activity.RESULT_OK || data == null || data.getData() == null) return;
         Uri dest = data.getData();
         IO.execute(() -> {
-            boolean startedEmpty = SurfaceSaveAsHelper.querySize(act.getContentResolver(), dest) == 0L;
+            boolean startedEmpty = NativeSaveAsHelper.querySize(act.getContentResolver(), dest) == 0L;
             try {
                 copyPathToStream(act, sourcePath, () -> act.getContentResolver().openOutputStream(dest, "w"));
                 main().post(() -> toast(act, NativeTheme.t("已保存")));
             } catch (Exception e) {
-                SurfaceSaveAsHelper.cleanupFailedDestination(act.getContentResolver(), dest, startedEmpty);
+                NativeSaveAsHelper.cleanupFailedDestination(act.getContentResolver(), dest, startedEmpty);
                 main().post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
             }
         });

@@ -10,18 +10,17 @@ import ha.chi.mia.ui.model.NativeSessionPage;
 import ha.chi.mia.ui.model.NativeStreamEvent;
 import ha.chi.mia.ui.model.ParagraphBlock;
 import ha.chi.mia.ui.model.StreamEventCodec;
-import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.model.ToolEntry;
 import ha.chi.mia.ui.model.ToolGroupBlock;
 import ha.chi.mia.ui.model.ToolResultPatch;
 import ha.chi.mia.ui.model.UiBlock;
+import ha.chi.mia.ui.model.UiPrefsCodec;
 import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeSseFrameReader;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.web.BrowserToolPanel;
 import ha.chi.mia.ui.web.MathPreviewDialog;
-import ha.chi.mia.ui.web.SurfaceUploadBudget;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -59,8 +58,7 @@ public final class ReviewWave4HardeningTest {
         testStreamEventCodecStrictValidation();
         testBlockReducerContiguousSpanAndToolResultsPruning();
         testLiveStatusGuardConservativeClassification();
-        testSurfacePrefAllowlist();
-        testSurfaceUploadBudget();
+        testUiPrefsAllowlist();
         testMathPreviewKatexAssetAllowlist();
         testBrowserToolPanelFloatMtimeParsing();
         System.out.println("PASS ReviewWave4HardeningTest (" + checks + " checks)");
@@ -365,33 +363,10 @@ public final class ReviewWave4HardeningTest {
             "B6-18: 非对象 guard:true 必须按 unknown 守旧归类，禁止批量/快捷允许");
     }
 
-    private static void testSurfacePrefAllowlist() {
-        check(SurfaceRoutePolicy.isAllowedSurfacePref("ccapp.theme", "qiusuo"), "B5-12: 允许白名单偏好键 ccapp.theme");
-        check(SurfaceRoutePolicy.isAllowedSurfacePref("ccapp.lang", "zh"), "B5-12: 允许白名单偏好键 ccapp.lang");
-        check(!SurfaceRoutePolicy.isAllowedSurfacePref("evil_pref", "1"), "B5-12: 拒绝非白名单偏好键");
-        check(!SurfaceRoutePolicy.isAllowedSurfacePref("ccapp.theme", "x".repeat(SurfaceRoutePolicy.MAX_SURFACE_PREF_VALUE_CHARS + 1)),
-            "B5-12: 拒绝超 64KiB 偏好值");
-    }
-
-    private static void testSurfaceUploadBudget() {
-        SurfaceUploadBudget b = new SurfaceUploadBudget(100, 150, 2, 3);
-        check(b.beginUpload(1, 101) != null, "B5-03: 单次超 100 字节拒绝");
-        check(b.beginUpload(1, 80) == null, "B5-03: 合法上传 1 通过");
-        check(b.beginUpload(1, 10) != null, "B5-03: 重复 id 拒绝");
-        check(b.beginUpload(2, 80) != null, "B5-03: 累计超 150 字节拒绝");
-        check(b.beginUpload(2, 60) == null, "B5-03: 累计 140 字节通过");
-        check(b.beginUpload(3, 5) != null, "B5-03: 超过并发上传数 2 拒绝");
-        check(b.acceptChunk(1, 40) == null, "B5-03: 分片 40 字节通过");
-        check(b.finishUploadToTask(1) != null, "B5-03: 短上传（40 != 80）拒绝并释放槽位");
-        check(b.beginUpload(4, 80) == null, "B5-03: 短上传释放后可开始新上传 4");
-        check(b.acceptChunk(4, 40) == null && b.acceptChunk(4, 40) == null, "B5-03: 完整分片 40+40=80 通过");
-        check(b.finishUploadToTask(4) == null, "B5-03: 完整上传转任务通过");
-        b.abort(2);
-        check(b.beginUpload(3, 60) == null, "B5-03: abort 释放上传预算后新上传通过");
-        b.abort(4);
-        check(b.isAborted(4), "B5-03: 活跃任务 abort 标记生效");
-        b.clearAll();
-        check(b.reserveTask(9, 100) == null, "B5-03: clearAll 清空全部占位与中止表");
+    private static void testUiPrefsAllowlist() {
+        check(UiPrefsCodec.isAllowedPrefKey("ccapp.theme"), "B5-12: 允许白名单偏好键 ccapp.theme");
+        check(UiPrefsCodec.isAllowedPrefKey("ccapp.lang"), "B5-12: 允许白名单偏好键 ccapp.lang");
+        check(!UiPrefsCodec.isAllowedPrefKey("evil_pref"), "B5-12: 拒绝非白名单偏好键");
     }
 
     private static void testMathPreviewKatexAssetAllowlist() {
