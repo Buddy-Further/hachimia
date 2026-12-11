@@ -6,11 +6,12 @@ hachimia 没有用户账号体系、没有后端业务服务器、没有对话�
 
 ## 1. 零第一方遥测与本地数据存储
 
-- **零第一方遥测与闭源统计 SDK**：hachimia 本身不包含任何使用统计上报、持久化设备实例 ID（`iid`）、崩溃自动上传，也未集成 Google Play Services、ML Kit、Firebase、Sentry 等任何闭源统计或广告 SDK。界面所用的全部脚本与字体（[`gateway/web/vendor/`](gateway/web/vendor/)）均随包离线内置，不请求任何外部 CDN。
+- **零第一方遥测与闭源统计 SDK**：hachimia 本身不包含任何使用统计上报、持久化设备实例 ID（`iid`）、崩溃自动上传，也未集成 Google Play Services、ML Kit、Firebase、Sentry 等任何闭源统计或广告 SDK。原生界面与停靠页面容器所用的全部脚本与字体（[`gateway/web/vendor/`](gateway/web/vendor/)）均随包离线内置，不请求任何外部 CDN。
 - **关于上游 Antigravity CLI（`agy`）的边界披露**：hachimia 运行的是你首次启动时从 Google 官方渠道下载的原版闭源二进制 `agy`（校验记录的 SHA-256，绝不反编译或打补丁，见 [`android/assets/scripts/install-agy.mjs`](android/assets/scripts/install-agy.mjs)）。`agy` 进程直连 Google 服务进行认证与模型推理，其进程内部可能包含受 [Google 条款与隐私政策](https://policies.google.com/privacy)约束的官方诊断/遥测逻辑；该流量属于上游官方客户端自身行为，不经过 hachimia 任何服务器。此外，网关在构建子进程环境（[`gateway/gw/claude.mjs`](gateway/gw/claude.mjs) `claudeEnv`）时统一注入 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1"` 抑制非必要流量。
-- **凭据与会话只留本机私有目录**：
-  - 应用声明 `android:allowBackup="false"`（[`android/AndroidManifest.xml`](android/AndroidManifest.xml)），对话记录、API 密钥与登录凭据存放在应用私有目录 `/data/data/ha.chi.mia/files/home/` 下，不进系统云备份。
+- **凭据、会话与自定义字体只留本机私有目录**：
+  - 应用声明 `android:allowBackup="false"`（[`android/AndroidManifest.xml`](android/AndroidManifest.xml)），对话记录、API 密钥与登录凭据仅存放在应用私有目录（`files/home/`）下，不进系统云备份。
   - Google 账户登录走 `agy` 自己的 OAuth 流程；hachimia 仅在本地检查凭据 JSON 文件是否为非空对象，**不提取、不记录、不上传任何 OAuth 令牌字段**（[`gateway/gw/agy-creds.mjs`](gateway/gw/agy-creds.mjs) `hasAgySessionFiles`、[`gateway/gw/login.mjs`](gateway/gw/login.mjs)）。
+  - **本地导入的用户自定义字体（`u:<id>`）**：用户自行导入的 TTF/OTF/WOFF/WOFF2 字体文件按文件头魔数本地校验后，仅存储于本机应用私有目录（`files/home/fonts/` 及本机缓存 `files/user-fonts/`）并仅在本机离线提供（[`gateway/gw/fonts.mjs`](gateway/gw/fonts.mjs)、[`android/java/ha/chi/mia/ui/theme/UserFontStore.java`](android/java/ha/chi/mia/ui/theme/UserFontStore.java)），**绝不上传或外发**。
 - **本地用量与诊断脱敏**：
   - 「用量」页只读取本机私有目录下的会话文件统计次数与 Token，零网络请求（[`gateway/gw/usage.mjs`](gateway/gw/usage.mjs)）。
   - 「打包诊断」在本地生成压缩包并交给系统分享面板前，会先抹除密钥、令牌、邮箱以及你发给模型的消息正文，且不包含会话记录（[`android/java/ha/chi/mia/Share.java`](android/java/ha/chi/mia/Share.java) `bundleLogs`）。
@@ -22,13 +23,13 @@ hachimia 没有用户账号体系、没有后端业务服务器、没有对话�
 
 | 用途 | 默认状态与控制开关 | 目标地址 | 发送了什么 | 校验与源码位置 |
 |---|---|---|---|---|
-| **模型推理与账户登录** | 你发消息或登录时触发 | Google 官方接口（经 `agy` ACP 协议）或你自行配置的 Gemini 兼容第三方调用地址 | 你的提示词、工具返回结果及该接口对应的认证凭据 | [`gateway/gw/acp.mjs`](gateway/gw/acp.mjs)、[`gateway/gw/providers.mjs`](gateway/gw/providers.mjs)、[`gateway/gw/login.mjs`](gateway/gw/login.mjs) |
+| **模型推理与账户登录** | 你发消息或登录时触发 | Google 官方接口（经 `agy` ACP 协议）、你自行配置的 Gemini 兼容端点（`gemini-custom`），或你主动配置的 **OpenAI 兼容端点**（由仅监听 `127.0.0.1` 的本机进程内翻译桥直接转发至你填写的接口地址） | 你的提示词、工具返回结果及该接口对应的认证凭据（OpenAI 兼容端点的上游地址与真实 API Key 仅驻留本机网关内存，不落盘给 `agy`，不经任何 hachimia 服务器中转） | [`gateway/gw/acp.mjs`](gateway/gw/acp.mjs)、[`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)、[`gateway/gw/providers.mjs`](gateway/gw/providers.mjs)、[`gateway/gw/login.mjs`](gateway/gw/login.mjs) |
 | **自动检查更新与问题版本记录** | 默认开启（更新每 6 小时、签名兼容记录每 3 小时）；可在 **设置 → 更新 → 自动更新** 一并关闭 | `api.github.com`（`Buddy-Further/hachimia`）、`raw.githubusercontent.com`、`antigravity.google` 及 Google 官方 `agy` manifest 服务 | 标准 HTTPS `GET`（不含任何设备指纹或账号信息） | APK 验签名证书 + SHA-256；工具包验钉死 SHA-256 / `ed25519` 签名；`agy` 验官方 manifest SHA-256 及内置 `ed25519` `.sig`（[`android/java/ha/chi/mia/Updater.java`](android/java/ha/chi/mia/Updater.java)、[`android/assets/scripts/install-agy.mjs`](android/assets/scripts/install-agy.mjs)、[`gateway/gw/ccverified.mjs`](gateway/gw/ccverified.mjs) `refreshVerified`） |
 | **维护者远程公告** | 默认开启（每 3 小时）；可在 **设置 → 更新 → 接收维护公告** 彻底关闭（不影响已知问题版本拦截） | `raw.githubusercontent.com/Buddy-Further/hachimia/main/notices/notices.json` | 纯静态 `GET`（不带任何本机参数；关闭后零请求） | 强制核验内置 `ed25519` 公钥分离签名 `.sig`（[`gateway/gw/notices.mjs`](gateway/gw/notices.mjs) `refreshNotices`） |
 | **GitHub 第三方代理兜底** | **默认关闭**；仅在你主动开启 **设置 → 更新 → GitHub 第三方代理兜底** 且官方源失败时启用 | `gh-proxy.com`（外部第三方公共代理） | 下载请求的公网连接 IP 与目标 GitHub Release URL（开启前请知悉对方无隐私契约） | 下载产物仍强制核对钉死 SHA-256 与签名（[`android/java/ha/chi/mia/Installer.java`](android/java/ha/chi/mia/Installer.java) `ghProxyEnabled`、[`gateway/gw/pget.mjs`](gateway/gw/pget.mjs) `ghProxy`） |
 | **工具包 / 组件 / 端侧模型按需下载** | 首次安装或你在「扩展」页点击安装时触发 | GitHub Releases、Termux 官方及高校镜像、魔搭 / HuggingFace | 标准文件下载请求 | 全部核对钉死 SHA-256、Termux PGP 签名或 `ed25519` 索引签名（[`gateway/gw/components.mjs`](gateway/gw/components.mjs)、[`android/assets/bin/pkg.mjs`](android/assets/bin/pkg.mjs)） |
 
-如果你希望后台完全不向 GitHub 或 Google 更新源发起轮询，只需在 **设置 → 更新** 中同时关掉「自动更新」与「接收维护公告」。
+如果你希望后台完全不向 GitHub 或 Google 更新源发起轮询，只需在 **设置 → 更新** 中同时关掉「自动更新」与「接收维护公告」。本地导入的用户自定义字体（`u:<id>`）仅存于本机应用私有目录，不会产生任何出站网络流量。
 
 ## 3. 手机权限边界与敏感界面硬隔离
 
@@ -41,4 +42,4 @@ hachimia 没有用户账号体系、没有后端业务服务器、没有对话�
 
 ## 4. 第三方模型服务商与第三方调用风险提示
 
-当你将消息、代码文件、截图或无障碍读取的界面文本发送给所配置的模型服务商（包括 Google 官方接口，或你自行填写的任意第三方调用接口）时，这些内容会直接发往该服务商处理并受其隐私政策约束。若使用来路不明的第三方调用端点，对方运营者完全可以看到经过的 API Key、代码与对话内容——请切勿在不可信的第三方调用上处理敏感私密数据。
+当你将消息、代码文件、截图或无障碍读取的界面文本发送给所配置的模型服务商（包括 Google 官方接口，或你自行填写的任意 Gemini 兼容 / OpenAI 兼容第三方接口）时，这些内容会直接发往该服务商处理并受其隐私政策约束。若使用来路不明的第三方调用端点，对方运营者完全可以看到经过的 API Key、代码与对话内容——请切勿在不可信的第三方调用上处理敏感私密数据。

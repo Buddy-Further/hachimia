@@ -1,42 +1,84 @@
-# Large-screen layout (tablets, foldables, landscape)
+# Large-screen & foldable layout
 
-Since 0.1.18 the interface adapts to the **window width** (not orientation — a phone in landscape is wide but short, an unfolded foldable is nearly square, split screen gives you half a window):
+**English** · [简体中文](large-screen.zh-CN.md)
 
-| Window width (CSS px) | Layout |
+hachimia's P4 workspace (`NativeWorkspaceShell`) is built with pure Android views and adapts continuously to the **window width** (rather than screen orientation — a phone in landscape is wide and short, an unfolded foldable is nearly square, and split-screen gives half a display).
+
+## Responsive columns
+
+`WorkspaceColumns` delegates every measurement pass to the pure-JVM geometry solver `WorkspaceGeometry`, using the breakpoints defined in `WorkspaceGeometry.Limits`:
+
+| Window width (dp) | Layout | Behavior |
+|---|---|---|
+| `< 840` | **Single column** | Center chat (or docked center page) fills the window. The left session drawer opens as a modal slide-over (`NativeWorkspaceDrawerHost`, with API 31+ `RenderEffect` backdrop blur via `ShellLayoutHelper.applyDrawerBlur`). Opening the file tree, terminal, or a right-side tool panel covers the chat as a modal overlay and hides the soft keyboard automatically. |
+| `≥ 840` (`dockAt`) | **Two columns** | Center chat pairs side by side with **either** the docked left session drawer **or** the docked right pane (file tree, terminal, or right tool panel). Opening the right pane on a two-column window automatically yields the left drawer slot so the chat retains its full reading width (the drawer remains reachable as an overlay via the top-bar button). |
+| `≥ 1000` (`tripleAt`) | **Three columns** | Left session drawer + center chat (or center docked page below the native top bar) + right file tree (or terminal / tool panel) stay docked simultaneously, provided the window satisfies `minDrawer + minChat + minFiles + 2 × divider`. |
+| Short landscape (`height < 500`, `width ≥ 720`, `width > height`) | **Compact drawer default** | When no saved drawer width exists, `ShellLayoutHelper.resolveInitialDrawerWidthDp` initializes the drawer to its compact minimum (`240 dp`) instead of the tablet default (`286 dp`) to preserve horizontal space. |
+
+When a window narrows (entering split screen, rotating to portrait, or folding a device), docked panes transition smoothly into full-pane overlays while keeping session state, scroll positions, and open documents intact. Inside wide chat columns, `ShellLayoutHelper.horizontalReadingPadPx` centers message text within a comfortable reading measure, and `ShellLayoutHelper.dispatchSplitInsets` distributes status bar, navigation bar, and display cutout insets per column (with full RTL mirroring).
+
+### Center docked pages & right-side panels
+
+- **Left column**: native `SessionDrawerView` (sessions, search, bookmarks, trash, navigation pins, account menu).
+- **Center column**: native `NativeChatView` + `ComposerView`, or one of the 9 docked center pages (`sessions`, `projects`, `sched`, `bookmarks`, `usage`, `caps`, `ext`, `help`, `changelog`) hosted inside `centerPageSlot` directly below the native top bar—leaving both the docked left drawer and right pane visible and interactive.
+- **Right column**: native `WorkspaceFilesController` file tree, or an active right-side tool occupying the end slot (`TerminalPane`, `PdfToolboxPanel`, `DocumentToolPanel`, `BrowserToolPanel`, `SurfaceViewerToolPanel`, or `ToolAdminPanel`). Closing the tool restores the file tree without losing folder navigation or width preferences.
+
+## Draggable splitters & width persistence
+
+Docked columns are separated by two native drag handles (`WorkspaceSplitter` — `leftSplitter` and `rightSplitter`):
+
+- **Touch & pointer ergonomics**: each handle exposes a `10 dp` hit area, highlights with the theme accent while dragging or focused, shows a horizontal double-arrow pointer cursor on API 24+ mice/trackpads, mirrors drag deltas in RTL layouts, and coalesces layout updates onto the display frame via `postOnAnimation`.
+- **Width limits & persistence** (`ThemePrefs` & `WorkspaceColumns`):
+  - **Left drawer**: default `286 dp`, range `240–560 dp` (`drawer_w`).
+  - **Center chat**: protected minimum width `340 dp` (`minChat`).
+  - **Right file tree**: default `340 dp`, range `280–680 dp` (`native_files_w`).
+  - **Terminal & tool panes**: remember their widths independently (`native_terminal_w`, `native_tool_w`).
+  - When both side panes compete for space, the side you dragged most recently takes width priority (`native_split_end`).
+- **Reset to default**: double-tap (or click / keyboard-activate) either splitter to snap that column back to its default width.
+
+## Back-key / back-gesture priority
+
+`NativeWorkspaceShell.onBackPressed()` resolves back navigation in deterministic priority order:
+
+1. Full-window Settings overlay
+2. Composer popovers (model picker, command/file suggestions, attachment menus)
+3. Overlay session drawer (only when floating, never when docked)
+4. Active right-side tool panel (`ToolPanel.back()`, then close)
+5. Active terminal pane
+6. Right-side file tree internal navigation history (when visible)
+7. Modal file overlay (narrow windows)
+8. Docked center page
+
+Docked side columns are persistent workspace chrome rather than transient overlays, so pressing Back closes the focused task without unexpectedly collapsing your docked layout.
+
+## Foldables
+
+hachimia detects physical hinges and creases with zero external dependencies by reflecting on the system's vendor window extensions library (`androidx.window.extensions.WindowExtensionsProvider`) in [`Fold.java`](../android/java/ha/chi/mia/Fold.java) (supporting both vendor API level 1 `Activity` and level 2+ `Context` listeners). The manifest declares the extensions library as optional, so standard phones and tablets run unchanged.
+
+`NativeHostBridge.attachFold()` forwards live window-space fold `Rect`s straight into `WorkspaceColumns`, which converts them into logical start/end `Span`s (accounting for RTL layout direction and IME bottom lift) and reserves at least a **4 dp** non-interactive gap across zero-width creases so no text or touch target lands on a hinge. `WorkspaceGeometry.folded()` then maps panes to physical leaves:
+
+| Device posture | Layout |
 |---|---|
-| < 840 | Single column. Files, viewer and terminal cover the screen (unchanged from earlier versions). |
-| ≥ 840 | Two columns: chat + a workspace on the right. Files / viewer / terminal open there, side by side with the chat. |
-| ≥ 1000 | Three columns: the sidebar (sessions / settings / capabilities / extensions) also stays docked on the left. The ☰ button or ✕ collapses it. |
-| height < 500 | No extra columns; top bar and composer get more compact. |
+| **Tri-fold** (2 vertical folds) | Left drawer, center chat, and right files/tools each occupy one physical panel; dividers lock onto the physical hinges (not draggable). |
+| **Book-style foldable** (1 vertical fold, unfolded) | Docked drawer sits on the leading leaf and chat sits on the trailing leaf. Opening files, terminal, or a right tool steps the drawer aside so chat and the right pane each occupy a full leaf cleanly separated by the hinge. |
+| **Horizontal fold** (tabletop / half-open) | `WorkspaceGeometry.tallestSegment()` confines the workspace to the tallest unobstructed vertical segment above or below the hinge, and `NativeWorkspaceShell`'s IME lift accounts for `spaceBelowChat()` so the keyboard never pushes content across the crease. |
 
-When the window narrows (split screen, folding the device) the panes fall back to full-screen overlays with their state intact.
+- **Toggle**: **Settings → Appearance** exposes the foldable layout toggle (`cc_lay_fold`) on any device that has reported at least one fold feature (`cc_lay_fold_seen`).
+- **Testing without foldable hardware**: on an Android emulator, inject synthetic folds with:
 
-- The divider between the chat and the workspace can be dragged; the ratio is remembered. Double-tap it to reset.
-- With several panes open, tabs at the top of the workspace switch between them.
-- The built-in browser also opens in the workspace, as a pane with its own tab. It is a native `WebView` (`BrowserPane.java`) laid over a placeholder (`#browser`). `layout.js` reports the placeholder rect via `CCApp.paneBounds(x, y, w, h)` and reports 0 to hide it while another pane is on top or an overlay (lightbox, sheet, sidebar overlay) is open. On narrow windows the browser still opens full screen (`BrowserActivity`, same `BrowserPane` inside).
-- Back gesture: on wide screens the most recently opened pane closes first. The docked sidebar is not treated as an overlay.
+```sh
+adb shell settings put global display_features "fold-[l,t,r,b]-flat"
+```
+
+Use `-half-opened` for half-open postures, and separate multiple creases with `;` to test tri-fold layouts. On AVDs with a hinge sensor, the virtual hinge angle overrides `display_features` after boot.
 
 ## Where the code lives
 
-Everything is in one file: `gateway/web/layout.js`. The rest of the UI only hides and shows elements as before. `layout.js` watches those changes and sets classes on `<html>` (`data-lay`, `dock-l`, `has-right`, `ws-multi`, `short`) plus the CSS variables `--lw` and `--rw`. The matching styles are the last block of `style.css`.
-
-## Foldables (experimental, since 0.4.18)
-
-The shell reads the fold from the vendor window extensions library that ships with the system (`androidx.window.extensions`), by reflection, so no AndroidX is needed (`android/java/ha/chi/mia/Fold.java`). The manifest declares the library as optional, so non-foldables install and run as before. `MainActivity.pushFold` converts the folds to CSS px relative to the WebView and hands them to the page:
-
-- `<html data-fold="none|flat|half" data-fold-dir="v|h" data-folds="N">`, plus `--fold-x/--fold-y/--fold-w/--fold-h` for the first fold;
-- `window.__ccFold = { fold, vendor, list: [{ dir, x, y, w, h, type, state }, …] }` (a tri-fold reports two folds) and a `ccfold` event.
-
-`layout.js` then lays out by the folds:
-
-| Situation | Layout |
+| File | Responsibility |
 |---|---|
-| One vertical fold, unfolded (book-style, wide foldable) | Three-column rules: docked sidebar on the left page, chat on the right. Opening a pane makes the sidebar step aside; the pane's edge sits on the fold |
-| Two vertical folds (tri-fold) | Sidebar, chat and pane on one panel each; both dividers sit on a fold |
-| One vertical fold, half-open | Same, and dialogs / bottom sheets cover only the chat page (`html.fold-half-v`, `--fpl` / `--fpr`) |
-| Horizontal fold, half-open (tabletop) | The composer starts below the fold (`html.fold-table`, `--fbelow`) |
-| Hinge with a width | Counted into the sidebar, whose content is inset (`--fgap`) |
-
-Dragged dividers are remembered under separate keys (`…_f`), so tablet widths are not touched; double-click a divider to snap back to the fold. Settings → Appearance → "Foldable layout (experimental)" turns it off; the row only shows on devices that have reported a fold. `CCLayout.setAvoid(x)` is still there for when there is no fold.
-
-**Testing without a foldable**: the Android emulator. Its Android 36 image maps device states to postures off by one (closed reports half-open, half-open reports flat, open reports nothing), so set the fold explicitly with `adb shell settings put global display_features "fold-[l,t,r,b]-flat"` (or `-half-opened`; separate several folds with `;`). On AVDs with a hinge sensor the device state overrides that after boot; there, hinge angle 120 gives "flat" and 10 gives "half".
+| [`NativeWorkspaceShell.java`](../android/java/ha/chi/mia/ui/shell/NativeWorkspaceShell.java) | Top-level P4 native workspace assembly, drawer/tool/surface coordination, IME lift, and back-stack priority |
+| [`WorkspaceColumns.java`](../android/java/ha/chi/mia/ui/shell/WorkspaceColumns.java) | Custom `FrameLayout` placing drawer, chat, files, end tool/terminal, dividers, splitters, and live fold rects |
+| [`WorkspaceGeometry.java`](../android/java/ha/chi/mia/ui/shell/WorkspaceGeometry.java) | Pure-JVM pixel-level solver for 1/2/3-column breakpoints, fold-aware leaf allocation, and width clamping |
+| [`WorkspaceSplitter.java`](../android/java/ha/chi/mia/ui/shell/WorkspaceSplitter.java) | Reusable frame-coalesced drag handle (touch, mouse pointer icon, RTL mirroring, double-tap reset) |
+| [`ShellLayoutHelper.java`](../android/java/ha/chi/mia/ui/shell/ShellLayoutHelper.java) | Initial compact landscape drawer sizing, reading-column padding, per-column system inset dispatch, API 31+ drawer blur |
+| [`Fold.java`](../android/java/ha/chi/mia/Fold.java) | Zero-dependency reflection bridge for `androidx.window.extensions` `WindowLayoutComponent` / `FoldingFeature` |

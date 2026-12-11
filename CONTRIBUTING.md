@@ -4,7 +4,7 @@ English | [中文](CONTRIBUTING.zh-CN.md)
 
 hachimia is maintained mostly by one person with help from a few community members. Android devices vary wildly, and one person can't test them all or write everything, so help is very welcome. The ways to help are listed roughly from easiest to most involved; pick whatever suits you.
 
-Feel free to say hello first in [GitHub Discussions](https://github.com/Buddy-Further/hachimia/discussions) (English or Chinese), or in the QQ group 1062538743 (mostly Chinese).
+Feel free to say hello first via [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues) (English or Chinese), or in the Chinese-speaking QQ group **1062538743** ([community page](https://hachimia.net/zh/#community)).
 
 ---
 
@@ -20,11 +20,14 @@ In the app, tap **Settings → Report on GitHub**. Your device, Android version 
 
 ### Report a security problem
 
-Privately, please: see [SECURITY.md](SECURITY.md). Don’t post it in a public issue or the group.
+Privately, please: see [SECURITY.md](SECURITY.md). Don't post it in a public issue or the group.
 
 ### Fix translations
 
-The UI ships in seven other languages, mostly translated by the author with AI help, so some strings will read awkwardly or be wrong. See [i18n/README.md](i18n/README.md); it's a single text file per language.
+The UI ships in **10 languages** (**Simplified Chinese source + 9 translations**: 繁體中文, English, Français, Español, Русский, العربية (RTL), 日本語, 한국어, Bahasa Indonesia), mostly translated by the author with AI help, so some strings will read awkwardly or be wrong. Translations follow a **dual-track** layout:
+
+- **Web / Docked Web Surface track**: `gateway/web/lang-en.js` (English + key table) and 8 `i18n/lang-*.txt` files generating `gateway/web/lang-*.js` (see [i18n/README.md](i18n/README.md)); uses `{key}` placeholders.
+- **Native Android UI track**: 9 `android/assets/i18n/java-*.json` dictionaries (must keep identical key sets across all 9 files); uses `Tr.f` `{0}` positional placeholders.
 
 ### Docs and guides
 
@@ -32,7 +35,7 @@ The in-app help lives in `gateway/web/help/`, other docs in `docs/`. Mistakes, u
 
 ### Answer questions
 
-Every answered question is one less person who gives up.
+Every answered question in Issues or the community group is one less person who gives up.
 
 ---
 
@@ -48,32 +51,65 @@ Optional components (Python, Blender, language runtimes…) use the upstream-com
 
 | Where | What |
 |---|---|
-| `android/java/` | Android shell (Java): setup, updates, notifications, Shizuku, WebView |
-| `android/assets/bin/`, `android/assets/scripts/` | **Sources** of the terminal helpers and scripts (`pkg`, the Antigravity CLI installer…) |
-| `android/native/` | A few small native programs (pseudo-terminal, seccomp fallback) |
-| `gateway/server.mjs`, `gateway/gw/` | The gateway, Node.js built-in modules only. `server.mjs` dispatches requests and starts up; each feature (sessions, files, git, components…) lives in its own module under `gw/` — the header of `server.mjs` lists them. It runs `agy` and serves sessions, files, settings and every other API |
-| `gateway/web/` | The UI: plain JS and CSS, **no build step** |
-| `i18n/` | Translations |
-| `devkit/` | Build script for the toolchain (assembled from the official Termux repositories) |
-| `scripts/` | Build, release, toolchain pinning |
+| `android/java/ha/chi/mia/` | Android host shell (Java): `MainActivity`, installer, updater, notifications, Shizuku, `Share`, `NativeHostBridge` |
+| `android/java/ha/chi/mia/ui/` | Pure-Java native Android UI split into **13 acyclic subpackages** (`model`, `store`, `theme`, `net`, `widgets`, `chat/contract`, `chat/blocks`, `chat/core`, `composer`, `drawer`, `files`, `web`, `shell`), each with a concise `≤ 30`-line `README.md` and strict dependency/line limits enforced by `scripts/native-lint.mjs` (see [RULES-NATIVE.md](RULES-NATIVE.md)) |
+| `android/assets/bin/`, `android/assets/scripts/`, `android/assets/i18n/`, `android/assets/native-surface/` | **Sources** of terminal helpers and scripts (`pkg`, `install-agy.mjs`), 9 native `java-*.json` dictionaries, and isolated Docked Web Surface shims |
+| `android/native/` | Small native C helpers (PTY, `seccomp-enosys.c`, `exec-shim.c`) |
+| `gateway/server.mjs`, `gateway/gw/` | Gateway using Node.js built-in modules only: ACP client/pool, OpenAI-compat local translation bridge (`openaicompat.mjs`), recursion guard (`teamwork-guard.mjs`), native pre-layout (`native.mjs`, `ui-blocks.js`), sessions, files, git, schedules, components. Never place `.md` files inside `gateway/gw/` (see [docs/native-gateway.md](docs/native-gateway.md)) |
+| `gateway/web/` | Plain HTML/CSS/JS frontend (**no build step / no bundler**), powering the Docked Web Surface pages, settings, and offline code/Office/PDF viewers (see [RULES.md](RULES.md)) |
+| `i18n/` | Web / Docked Surface translation tables (`lang-*.txt`), generator (`mkdict.mjs`), and completeness scanner (`scan.mjs`) |
+| `formal/` | Lean 4.36.0 pure-`Init` formal verification suite (8 models, 358 theorems, 0 `sorry`) and `verify.sh` |
+| `third_party/androidx/` | Audited minimal 18-artifact Apache-2.0 `RecyclerView 1.4.0` closure (zero Gradle), alongside `shizuku/`, `glibc/`, `7zip/`, `node-forge/` under `third_party/` |
+| `devkit/` | Build script and manifests for the toolchain (assembled from the official Termux repositories) |
+| `scripts/` | Build, release, lint, contract/regression tests, APK autopsy, and toolchain pinning |
 
 `android/assets/app/` is build output, wiped and regenerated by every `build.sh` run. **Don't edit it.**
 
-### Testing
+### Pre-submission verification checklist (4 gates)
 
-**You don't need a build environment.** Push a branch to your fork and open a pull request; GitHub Actions builds an APK, which you download from that run's Artifacts.
+Run these checks locally before opening a PR (CI runs Gates 1–3 automatically in [`.github/workflows/apk.yml`](.github/workflows/apk.yml)):
+
+1. **Gate 1 — Web static checks, WCAG contrast, i18n, native lint & surface contract**:
+   ```sh
+   node scripts/appjs.mjs
+   node scripts/contrast.mjs
+   node i18n/scan.mjs --all
+   node scripts/native-lint.mjs
+   node scripts/test-native-surface.mjs
+   ```
+2. **Gate 2 — Pure-JVM Java unit/contract tests & native reference DOM**:
+   ```sh
+   sh scripts/java-tests.sh
+   node --test scripts/test-native-reference-dom.mjs
+   ```
+3. **Gate 3 — Gateway full regression suite**:
+   ```sh
+   node scripts/test.mjs
+   ```
+4. **Gate 4 — Formal proofs & APK autopsy (as applicable)**:
+   ```sh
+   sh formal/verify.sh                                      # optional: requires Lean 4.36.0 (run when touching formal/ or modeled logic)
+   node scripts/verify-apk-no-devbridge.mjs dist/hachimia.apk  # run after local APK build; CI runs it automatically
+   ```
+
+### Building & testing APKs
+
+**You don't need a local Android SDK.** Push a branch to your fork and open a pull request; GitHub Actions builds both APKs after tests pass, downloadable from that run's Artifacts.
 
 Pull-request builds are signed with a throwaway test key, not the release key. You have to uninstall the released app before installing one, and **uninstalling wipes the app's data** (the toolchain has to be downloaded again and sessions are gone), so a spare device is best. To build on your own machine, see [Build in the README](README.md#build).
 
 ### Conventions
 
-- **Talk before big changes.** For anything sizeable, open an issue or a discussion first so nobody's work goes to waste.
-- **No new dependencies, no build steps.** The gateway uses only Node built-ins and the UI uses no framework or bundler. That's deliberate: everything can be edited and debugged on the phone itself.
-- **Every UI string is translatable.** Write the Chinese source text in `t("…")`, then add the translations as described in [i18n/README.md](i18n/README.md).
+- **Read the two engineering constitutions first**:
+  - **[RULES-NATIVE.md](RULES-NATIVE.md)** governs the pure-Java native UI (`android/java/ha/chi/mia/ui/**`), 13-subpackage acyclic dependency matrix, 144Hz zero-GC rendering rules, `Tr.f` `{0}` placeholders, and `scripts/native-lint.mjs`.
+  - **[RULES.md](RULES.md)** governs the Web / Docked Surface frontend (`gateway/web/`), CSP/bridge guardrails, `{key}` placeholders, and `appjs.mjs`/`contrast.mjs` checks.
+- **Talk before big changes.** For anything sizeable, open an issue first so nobody's work goes to waste.
+- **Zero Gradle, zero JS bundler, minimal dependencies.** The gateway uses only Node built-ins; the web layer uses plain JS/CSS with no build step; the Android app compiles directly with `aapt2` + `javac --release 17` + `d8` (with only the audited minimal `RecyclerView 1.4.0` closure vendored in `third_party/androidx/`). That's deliberate: everything can be edited, tested, and built on the phone itself.
+- **Every UI string is translatable.** Keep both tracks complete: Web `t("…")` (`gateway/web/lang-en.js` + `i18n/lang-*.txt`, checked by `node i18n/scan.mjs --all`) and Native `Tr.t`/`Tr.f` (all 9 `android/assets/i18n/java-*.json` dictionaries, checked by `node scripts/native-lint.mjs` and `sh scripts/java-tests.sh`).
 - **Anything touching downloads**: read [docs/download-sources.md](docs/download-sources.md) first. The rule is trust first, download second; nothing fetched from a mirror may become the thing it is checked against.
 - **AI-assisted contributions are welcome**; this project was built that way. Test on a real device before submitting, and say in the PR how and on which device you tested.
 - Comments explain *why*, not *what*.
-- **No binaries, minified or obfuscated code.** Third-party code (`gateway/web/vendor/` and the like) must match the upstream release byte for byte; state its source, version and checksum in the PR. Every PR gets an automatic safety pre-check (`scripts/pr-guard.mjs`) that flags the places easiest to tamper with: CI and release scripts, dependencies, third-party code, invisible characters, long encoded strings. A "high" flag doesn't mean something is wrong, only that the maintainer will read those lines closely before merging.
+- **No binaries, minified or obfuscated code.** Third-party code (`gateway/web/vendor/`, `third_party/` and the like) must match the upstream release byte for byte; state its source, version and checksum in the PR. Every PR gets an automatic safety pre-check (`scripts/pr-guard.mjs`) that flags the places easiest to tamper with: CI and release scripts, dependencies, third-party code, invisible characters, long encoded strings. A "high" flag doesn't mean something is wrong, only that the maintainer will read those lines closely before merging.
 
 ### Compliance
 

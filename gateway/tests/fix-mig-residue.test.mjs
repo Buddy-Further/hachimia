@@ -270,7 +270,7 @@ test("C-06 零星注释与临时目录名", () => {
 
 // ── HACHIMIA-MIGRATION.md 端口笔误 ──
 test("HACHIMIA-MIGRATION.md 网关默认端口是 9793，不是 8793", () => {
-  const s = read("HACHIMIA-MIGRATION.md");
+  const s = read("docs/archive/HACHIMIA-MIGRATION.md");
   assert.match(s, /网关默认端口：`8791` → \*\*`9793`\*\*/);
   assert.doesNotMatch(s, /8793/);
 });

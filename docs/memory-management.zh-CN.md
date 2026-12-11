@@ -1,8 +1,8 @@
 # 内存：怎么判断、怎么排查、内存管家怎么工作
 
-[English](memory-management.md)
+[English](memory-management.md) · **简体中文**
 
-手机上跑重活（逐帧渲染、大规模并行编译、长视频转码），最怕跑到一半整个应用被系统杀掉。这篇记的是我们在真机上踩出来的经验，以及内存管家（`cc-mem`）为什么这样设计。
+手机上跑重活（逐帧渲染、大规模并行编译、长视频转码），最怕跑到一半整个应用被系统杀掉。这篇记的是我们在真机上踩出来的经验、纯原生界面下的内存特性，以及内存管家（`cc-mem`）为什么这样设计。
 
 ## 1. 先看对数字
 
@@ -36,7 +36,17 @@ priv 'logcat -d -b events' | grep -E 'killinfo|am_mem_factor|am_kill'
 
 经验：**放开并发之前，先单进程跑一会儿，盯着 RSS 涨不涨。** WebAssembly、原生绑定（sharp、canvas 之类）的对象，都要查有没有 `free` / `dispose`。
 
-## 4. 内存管家（cc-mem）
+## 4. 纯原生 UI 下的内存特性
+
+升级到 P4 纯原生工作台（`NativeWorkspaceShell`）后，应用自身的界面内存画像和早期 WebView 时代有本质区别：
+
+- **冷启动不再拉起 Chromium**：打开应用并在原生会话抽屉、消息流、输入框与文件树里日常对话时，不会初始化 Chromium，也不会起 WebView 渲染进程。
+- **停靠 Web Surface 按需创建并自动回收**：只有真正点开 9 个停靠整页或设置覆盖层时，才会按需创建隔离的 `NativeWebSurfacePane`。关闭后 `NativeSurfaceSlot` 会将其短暂驻留在热备槽位（120 ms 后暂停 JS 定时器以实现秒开复用），**空闲满 3 分钟后自动彻底销毁**（`SurfaceCachePolicy.STANDBY_IDLE_MS`），遇到系统真实内存压力（`onTrimMemory` 触发 `RUNNING_LOW`–`RUNNING_CRITICAL` 或 `BACKGROUND` 及以上，忽略短暂切后台的 `UI_HIDDEN`）或切换语言时立即回收。
+- **首次滚动增加的 PSS 中 95% 以上是 HWUI/Skia Graphics 缓冲，不是内存泄漏**：冷启动后第一次滑动长会话时，总 `PSS` 会出现一次性抬升——这是 Android HWUI/Skia 管线按需建立字形图集、文字布局缓存与 GPU 图形缓冲所致。在 `dumpsys meminfo ha.chi.mia` 中可以看到其中 **95% 以上**落在 `Graphics` / `GL mtrack` / `EGL mtrack` 分类里，而非 Java Heap 或泄漏的 Native Heap，预热完成后会迅速走平。
+
+完整的 144 Hz 滚动调优、缓存预算与内存剖面实测见 [docs/engineering/performance-engineering.md](engineering/performance-engineering.md)。
+
+## 5. 内存管家（`cc-mem`）
 
 自己不漏了，后台那些「上划关掉又自己活过来」的应用仍然在抢内存。日志里能直接看到它们是怎么回来的：自己的守护服务、内置的第三方推送、名字就叫「保活」的定时任务，还有被别的应用查询数据时顺带唤醒。
 
@@ -59,7 +69,7 @@ priv 'logcat -d -b events' | grep -E 'killinfo|am_mem_factor|am_kill'
 
 这是实测踩出来的。安卓停掉一个包时，**会连带杀掉所有加载过这个包的进程**：
 
-- 停了 WebView 这个包，所有用 WebView 显示界面的应用都被杀了，包括 hachimia 自己；
+- 停了 WebView 这个包，所有当前加载了 WebView 的应用都会被连带杀掉（包括打开了停靠 Web Surface 或文档预览时的 hachimia）；
 - 停了联想日历，系统的分屏服务也跟着死了，因为它加载了日历的组件。
 
 还有一类：一个应用通过 ContentProvider 稳定地连着另一个应用的数据，提供方一死，安卓会把连着它的客户端一起杀掉。
@@ -84,4 +94,3 @@ priv 'logcat -d -b events' | grep -E 'killinfo|am_mem_factor|am_kill'
 | `cc-mem run -- sleep 150` | 期间微信、Outlook 各复活 1 次，被 force-stop 一次后没再回来，没有拉锯 |
 
 结论：至少在这台机器上没有风暴，复活的都是小进程。真正要注意的是反方向：stop-app 也会立刻杀掉聊天软件的推送进程，**被停的聊天软件在你再打开它之前可能收不到消息**。需要实时收消息的应用请加进白名单。
-

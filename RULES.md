@@ -1,8 +1,8 @@
 # Hachimia 前端重构与长期工程约束（RULES）
 
-> **生效范围**：`hachimia` 仓库所有前端代码（`gateway/web/`）、配套静态分发逻辑（`gateway/gw/http.mjs`）、校验脚本（`scripts/`）及前端测试（`gateway/tests/`）。  
-> **原生层宪法**：Android 原生 UI（`android/java/ha/chi/mia/ui/**`、`android/java-dev/**`、`android/res/**`）与网关原生预排版层规矩见 [RULES-NATIVE.md](RULES-NATIVE.md)（双宪法边界：本文件管 Web 前端与 `{key}` 占位、禁源码切片测试；`RULES-NATIVE.md` 管原生 Java/XML、`Tr.f` `{0}` 占位与 `scripts/native-lint.mjs` 静态门禁）。  
-> **制定依据**：基于 `AUDIT_REPORT.md` 与 `SPEC.md` 的全量代码体检与契约审计结果。任何后续提交（人工或 AI 协作）均须严格遵守本文件。
+> **生效范围**：`hachimia` 仓库 Web 前端代码（`gateway/web/`）、Docked Web Surface 桥接脚本（`android/assets/native-surface/`）、配套静态分发逻辑（`gateway/gw/http.mjs`）、前端校验脚本（`scripts/`）及前端测试（`gateway/tests/`）。  
+> **角色定位与双宪法边界**：P4 单 APK 切换后，高频主工作台（三栏布局、聊天流、输入区、会话抽屉、文件树）已 100% 迁至纯 Java Android 原生层，由 [RULES-NATIVE.md](RULES-NATIVE.md) 管辖；`gateway/web/` 现主要作为 APK 内置资产（`assets/app/web/`）服务于 **Docked Web Surface**（中栏 9 整页、全窗 9 分类设置覆盖层、右栏停靠 `#viewer`）及工具页，同时继续作为视觉与交互的单一事实源。本文件管 Web/Surface 前端（`{key}` 占位、CSP、零构建、禁源码切片测试），`RULES-NATIVE.md` 管原生 Java/XML（`Tr.f` `{0}` 占位与 `scripts/native-lint.mjs` 静态门禁）；架构全景见 [docs/engineering/native-architecture.md](docs/engineering/native-architecture.md)。  
+> **执行要求**：任何后续提交（人工或 AI 协作）均须严格遵守本文件。
 
 ---
 
@@ -11,11 +11,11 @@
 1. **零前端框架、零构建器**：
    - 保持纯原生 HTML5 + CSS3 + ES2020+ Vanilla JS。
    - **严禁引入** React、Vue、Svelte、TypeScript、Webpack、Vite、Tailwind、npm 运行时依赖或任何需要外部编译流水线才能跑的构建体系。
-   - 保持“源码按序号拆文件、由网关 `gateway/gw/http.mjs` 运行期按字典序拼接下发”的无构建部署模式（`/app.js` 拼自 `gateway/web/app/*.js`；第 1 阶段拆分后 `/style.css` 拼自 `gateway/web/styles/*.css`）。
+   - 保持“源码按序号拆文件、由网关 `gateway/gw/http.mjs` 运行期按字典序拼接下发”的无构建部署模式（`/app.js` 拼自 `gateway/web/app/*.js`，当前共 28 段；若未来拆分 `/style.css`，须沿用同源无构建拼接）。
 2. **文件完整性清单（`FILES`）与热更新联动**：
    - 任何增删前端目录或分段文件时，必须确保 `gateway/gw/http.mjs` 的 `uiTag()`、`serveStatic()` 及 `APP.list(...)` / `APP.served(...)` 完整性校验同步覆盖；打包前 `scripts/build.sh` 生成的 `FILES` 必须与 APK 内文件一一对应。
-3. **不破坏后端 API 与多语言契约**：
-   - 后端约 150 个 `/api/*` 与 SSE 契约见 `SPEC.md` 第三部分；前端重构期间**不随意更改后端接口路径、请求参数与响应结构**。
+3. **不破坏后端 API、Surface 契约与多语言**：
+   - 后端 `/api/*` 与 SSE 接口路径、请求参数与响应结构不得随意破坏，且新增或调整管理页/设置页接口时须同步核对 Docked Web Surface 的 `SurfaceRoutePolicy` 白名单与 `surface-bridge-tail.js`。
    - 新增或修改任何面向用户的中文文案，必须用 `t("...")` / `tk("...")` 或 `data-i18n*` 接入国际化，且禁止在 `t()` 内使用 `${...}` 模板插值（须用 `{key}` 占位）。
 
 ---
@@ -31,14 +31,18 @@ frame-ancestors 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'
 - **严禁**未经 `esc()` 转义直接拼接用户输入或服务端文本进 `innerHTML`；新代码优先使用 DOM API（`textContent` / `createElement`）或受控模板工具。
 - **严禁**在任何前端代码中新增 `document.write()`（存量 `i18n.js` 中的 4 处列为后续清理目标）。
 
-### 2. Android WebView 桥接红线
-- **口令保护不可破坏**：首页启动最早同步脚本（`theme.js`）必须继续读取 `location.hash` 的 `#k=` 存入 `sessionStorage["cc.bk"]`、擦除地址栏 `#k=`/`?t=`，并为 `window.CCApp` 的 25 个副作用方法自动前置注入 `k`。
-- **全局回调不可改名或删除**：前端必须持续暴露以下供 `MainActivity.java` 通过 `evaluateJavascript` 调用的全局入口：
-  - `window.__cc`（至少含 `view` 与 `openSession(sid)`，用于外壳轮询判就绪及通知跳会话）
+### 2. Docked Web Surface 与 Android WebView 桥接红线
+- **Surface 内存拼装锚点不可破坏**：
+  - `gateway/web/index.html` 必须保留 `<link rel="stylesheet" href="/style.css">` 锚点（供 `SurfaceRoutePolicy.patchIndexHtml()` 注入 `/surface-boot.js`、`/surface-shim.js` 与 `/surface-host.css`）。
+  - `gateway/web/app/19-boot.js` 必须保留 `(async function boot() {` 与外层 `})();` 闭合结构（供 `SurfaceRoutePolicy.assembleAppJs()` 禁用自动启动并在同闭包内尾拼 `surface-bridge-tail.js`）。
+  - 改动设置页、9 整页、`#viewer` 或 `theme.js` / `localStorage` 键时，必须同步验证 `node scripts/test-native-surface.mjs`。
+- **口令保护与桥接兼容不可破坏**：首页启动最早同步脚本（`theme.js`）必须继续读取 `location.hash` 的 `#k=` 存入 `sessionStorage["cc.bk"]`、擦除地址栏 `#k=`/`?t=`，并为 `window.CCApp` 的副作用方法自动前置注入 `k`（Surface 内运行于受控白名单代理，不直接暴露宿主 `CCApp`）。
+- **全局回调不可改名或删除**：前端必须持续暴露以下全局入口供桥接层与主题同步调用：
+  - `window.__cc`（至少含 `view` 与 `openSession(sid)`）
   - `window.__ccErr(entry, err)`、`window.__ccBack()`、`window.__ccSaved(ok, msg)`、`window.__ccPickIn(json)`、`window.__ccBrowserClosed()`
   - `window.Theme.system(isNight)`、`window.Theme.wall(hex)`
 - **8 个原生 `CustomEvent` 监听不可丢失**：`ccapp-attach`、`ccapp-insert`、`ccapp-attach-pick-start`、`ccapp-attach-pick-cancel`、`ccapp-attach-pick-done`、`ccapp-attach-copy-start`、`ccapp-attach-pick`、`ccapp-attach-copy-done`，以及折叠屏 `ccfold` 事件。
-- **WebView 专属交互红线**：
+- **WebView / Surface 交互红线**：
   - 所有 `/api/*` 请求必须携带 `X-CC-Lang` 头。
   - 输入框用户聚焦必须继续调用 `CCApp.inputFocus()`；键盘发送必须同时检查 `e.isComposing || e.keyCode === 229`。
   - 宽屏出现原生嵌入式浏览器窗格时，任意全屏遮罩/模态弹窗覆盖其上必须经 `CCLayout.cover(true)` → `CCApp.paneBounds(0, 0, 0, 0)` 让原生层让位。
@@ -92,9 +96,10 @@ frame-ancestors 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'
 
 1. **严禁新增脆弱的源码文本/注释切片测试**：
    - 新写前端测试**不得**硬编码单个 `gateway/web/app/NN-*.js` 或 `gateway/web/style.css` 磁盘路径，也**不得**依赖中文注释标题位置（`indexOf("/* ── ...")`）做区间切片。
-   - 静态/结构守卫测试须统一通过共享 helper（第 1 阶段建立 `gateway/tests/fixtures/web-src.mjs`）读取**最终合并产物**（`/app.js`、`/style.css`）或按语义规则（CSS 解析器 / AST / VM 行为）断言。
+   - 静态/结构守卫测试须统一通过共享读取 helper（如 `gateway/tests/fixtures/chat-view-src.mjs` 等）读取**最终合并产物**（`/app.js`、`/style.css`）或按语义规则（CSS 解析器 / AST / VM 行为）断言。
 2. **每次改动后的强制自检**：
    - 改完 JS/CSS 后，提交前必须通过：
-     1. `node scripts/appjs.mjs && node scripts/contrast.mjs`（约 1 秒，校验语法、跨段同名函数冲突、5 皮肤对比度）
-     2. `node scripts/test.mjs`（或针对改动模块定向跑 `node scripts/test.mjs <关键词>`，合并前必须跑全量）
+     1. `node scripts/appjs.mjs && node scripts/contrast.mjs && node i18n/scan.mjs --all`（校验 28 段语法、跨段同名函数冲突、5 皮肤对比度与多语言键）
+     2. `node scripts/test-native-surface.mjs`（校验 Docked Web Surface 隔离 shim 与 28 段拼装 `app.js` 契约）
+     3. `node scripts/test.mjs`（或针对改动模块定向跑 `node scripts/test.mjs <关键词>`，合并前必须跑全量）
    - 若改动涉及渲染性能、虚拟列表或 Office Worker，须在有 Chromium 环境时加跑 `node scripts/test-frontend-perf.mjs`。

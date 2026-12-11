@@ -59,7 +59,7 @@ const REPO_FILES = [
   "scripts/ship.mjs",
   "scripts/changelog.mjs",
   "gateway/web/app/15-pages.js",
-  "HACHIMIA-MIGRATION.md",
+  "docs/archive/HACHIMIA-MIGRATION.md",
   ".github/ISSUE_TEMPLATE/config.yml",
 ];
 for (const f of REPO_FILES) {
