@@ -205,6 +205,7 @@ async function loginStart(method = "personal") {
 export let AUTH_CACHE = null;
 let AUTH_GOOD = null;   // 最后一次问出结果的状态
 let AUTH_INFLIGHT = null;
+let VERIFY_GEN = 0;     // 外部 Verification Required 单调代数：防止并发在途 authStatus 晚返回时洗白待验证态
 const TIER_FILE = path.join(CFG.home, ".cache", "hachimia-tier.json");
 const QUOTA_FILE = path.join(CFG.home, ".cache", "hachimia-quota.json");
 const AUTH_FILE = path.join(CFG.home, ".cache", "hachimia-auth.json");
@@ -482,6 +483,7 @@ export function noteAuthTier(tier) {
 
 /** 记录外部路径（登录输出、额度查询或 ACP 模型调用）观测到的 Google Verification Required 状态，防止回落误判为已登录 */
 export function noteVerificationRequired(rawMsg = "") {
+  VERIFY_GEN++;
   const verifyUrl = pickVerifyUrl(rawMsg) || AUTH_CACHE?.v?.verifyUrl || AUTH_GOOD?.verifyUrl || null;
   const prevEmail = AUTH_CACHE?.v?.email || AUTH_GOOD?.email || null;
   const v = {
@@ -554,6 +556,7 @@ export async function authStatus(force) {
   // 零成本异步探测：`agy models`（官方 agy 没有 auth 子命令，agy auth status 会被当 prompt
   // 参数忽略报错）。必须用异步 execFile：以前用 spawnSync 会把整个网关事件循环冻住数秒，
   // 导致冷启动并发 /__proof 超时、WebView 收到 502 并闪「网关离线」再重连。
+  const verifyGenAtStart = VERIFY_GEN;
   const run = (async () => {
     const r = await execAgyModels(bin, apiKey ? agyEnv({ provider: keyProv, sync: false }) : undefined);
     const out = `${r.stdout || ""}\n${r.stderr || ""}`.trim();
@@ -583,6 +586,10 @@ export async function authStatus(force) {
       return v;
     }
     if (r.status === 0 && out && looksLikeModelList(out)) {
+      // 在途期间若并发额度/ACP 路径观测到 Google Verification Required，不得被旧探针结果洗白
+      if (!apiKey && VERIFY_GEN !== verifyGenAtStart && AUTH_CACHE?.v?.verificationRequired) {
+        return AUTH_CACHE.v;
+      }
       // 邮箱只从“账号信息”行认，别从帮助文本/文档链接里捡（A2）
       const acctLine = out.split("\n").find((l) => /account|signed.?in|email|user|profile/i.test(l));
       const em = acctLine ? acctLine.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) : null;
