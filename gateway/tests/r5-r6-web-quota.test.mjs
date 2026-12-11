@@ -233,7 +233,7 @@ function bootMergedApp(apiResponder) {
   let instrumented = raw.replace(
     marker,
     `  globalThis.__r56 = {
-      quotaHtml, loginBrief, loadQuota, qbLoad, qbPaint, qcToggle, qcRender, loadAcctCard, refreshAcctCard, paintSetUsage, refreshStatus,
+      quotaHtml, loginBrief, loadQuota, qbLoad, qbPaint, qcToggle, qcRender, loadAcctCard, refreshAcctCard, paintSetUsage, refreshStatus, loadUsage,
       usPaint, usDash, state, QB, setCurPage: (p) => { curPage = p; },
       mountPage: (n) => { if (typeof ensurePageMount === "function") ensurePageMount(n); },
       setCurModelHook: (fn) => { curModel = fn; },
@@ -509,6 +509,70 @@ test("Web 用量页冷启补画、按钮刷新中状态、?refresh=quota 快路�
   assert.equal(btn.disabled, false);
   assert.equal(btn.textContent, "刷新");
   assert.match(els.get("us-acct-cur").innerHTML, /已用 51%/, "刷新失败时必须保留原缓存不清空");
+});
+
+test("用量页冷启最费对话补拉 /api/sessions：活会话显示真实标题，已删会话保留占位文案且 15s 内防重复拉取", async () => {
+  const now = Date.now();
+  const qKey = String(Math.floor(now / 900000));
+  let sessCalls = 0;
+  let releaseSessions = null;
+  const usagePayload = {
+    v: 2,
+    since: now - 86400e3,
+    imported: now - 3600e3,
+    hours: {},
+    quarters: {
+      [qKey]: {
+        m: 2, t: 2, tl: 4, i: 700_000_000, o: 5_000_000, c: 600_000_000,
+        s: ["sid-deleted", "sid-live"],
+        md: { "gemini-4-neon": 2 },
+        mt: { "gemini-4-neon": 705_000_000 },
+        st: { "sid-deleted": 400_000_000, "sid-live": 305_000_000 },
+      },
+    },
+  };
+  const env = bootMergedApp((url) => {
+    if (url.startsWith("/api/usage")) return usagePayload;
+    if (url.startsWith("/api/sessions")) {
+      sessCalls++;
+      return {
+        total: 1,
+        sessions: [{ id: "sid-live", title: "评估双前端收口并拆分 36 个 bug", mtime: now, created: now }],
+      };
+    }
+    return { ok: true, items: [] };
+  });
+  await new Promise((r) => setTimeout(r, 60));
+  const { api, els, win } = env;
+
+  // 模拟 P4 隔离 WebView 冷启打开用量页：state.sessions 初始为空，且 /api/sessions 晚于 /api/usage 返回
+  els.get("us-field").classList.add("hidden");
+  api.state.sessions = [];
+  sessCalls = 0;
+  const origFetch = win.fetch;
+  win.fetch = async (u) => {
+    const url = String(u);
+    if (url.startsWith("/api/sessions")) {
+      await new Promise((res) => { releaseSessions = res; });
+    }
+    return origFetch(u);
+  };
+  api.setCurPage("usage");
+  await api.loadUsage();
+  // /api/usage 先回来时，#us-top 尚未拿到标题
+  assert.match(els.get("us-top").innerHTML, /（较早或已删除的会话）/);
+  // 放行 /api/sessions -> 自动重绘 #us-top
+  assert.ok(releaseSessions, "loadUsage 应并发触发 /api/sessions 补拉");
+  releaseSessions();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(sessCalls, 1, "冷启 loadUsage 应拉取 1 次 /api/sessions");
+  assert.match(els.get("us-top").innerHTML, /评估双前端收口并拆分 36 个 bug/, "活会话应显示真实标题");
+  assert.match(els.get("us-top").innerHTML, /（较早或已删除的会话）/, "已删除会话仍保留占位文案");
+
+  // 15s 冷却期内再次 loadUsage 不重复打 /api/sessions
+  win.fetch = origFetch;
+  await api.loadUsage();
+  assert.equal(sessCalls, 1, "15s 内已有会话列表时不重复拉取 /api/sessions");
 });
 
 test("M3 拆分与样式规范：分段行数均在红线内，style.css 含 .us-qseg/.quota-stale 无写死黑白与新增 !important", () => {

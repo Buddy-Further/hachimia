@@ -24,9 +24,9 @@ import {
   notifyIdleSettled, pruneExpiredBgTasks, reconcileBgTasksFromList, removeBgTaskAndDependents, settleEntryOnDestroy,
 } from "./acp-pool.mjs";
 import { discoverSubagentBindings, reconcileFinishedSubagents, statBgTaskLogs } from "./acp-subagents.mjs";
-import { PROVIDER, flushBill, noteTokenDelta } from "./providers.mjs";
+import { PROVIDER, flushBill, noteTokenDelta, providerById } from "./providers.mjs";
 import { flushUsage, usageAdd } from "./usage.mjs";
-import { flushAgyUsageState, hasBrainTranscript, normAgyModel, recordRpcFallbackUsage, registerBrainParent, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
+import { flushAgyUsageState, hasBrainTranscript, normAgyModel, recordRpcFallbackUsage, registerBrainParent, resolveUsageModel, scanAgyBrain, scheduleAgyBrainFollowup } from "./agy-usage.mjs";
 import { refreshAgyQuotaSoon } from "./login.mjs";
 
 export function parkAcpEntryInPool({
@@ -400,23 +400,31 @@ export function parkAcpEntryInPool({
       for (const c of entry.reportedAgentConvs || []) addFocus(c);
       const focusConvs = [activeSessionId, ...subagentConvIds].filter(Boolean);
       const provId = entry.providerId || PROVIDER?.id || "antigravity";
+      const provObj = providerById(provId);
+      const openAiModel = provObj?.protocol === "openai"
+        ? String(provObj.defaultModel || entry.model || "").trim()
+        : "";
       const activeProviderMap = {};
-      for (const cid of focusConvs) activeProviderMap[cid] = provId;
+      const activeModelMap = openAiModel ? {} : null;
+      for (const cid of focusConvs) {
+        activeProviderMap[cid] = provId;
+        if (activeModelMap) activeModelMap[cid] = openAiModel;
+      }
       const hasBrain = focusConvs.some((cid) => hasBrainTranscript(cid, brainDir));
       const u = b.state.usage || {};
       const cTok = Number(u.cache_read_input_tokens) || 0;
       const iTok = (Number(u.input_tokens) || 0) + cTok + (Number(u.cache_creation_input_tokens) || 0);
       const oTok = Number(u.output_tokens) || 0;
       if (hasBrain) {
-        scanAgyBrain({ focusConvs, activeProviderMap, ...(brainDir ? { brainDir } : {}) }).catch(() => {});
-        scheduleAgyBrainFollowup(focusConvs, { activeProviderMap, ...(brainDir ? { brainDir } : {}) });
+        scanAgyBrain({ focusConvs, activeProviderMap, ...(activeModelMap ? { activeModelMap } : {}), ...(brainDir ? { brainDir } : {}) }).catch(() => {});
+        scheduleAgyBrainFollowup(focusConvs, { activeProviderMap, ...(activeModelMap ? { activeModelMap } : {}), ...(brainDir ? { brainDir } : {}) });
       } else if (iTok > 0 || oTok > 0 || cTok > 0) {
         recordRpcFallbackUsage({
           convId: activeSessionId,
           rootSid: activeSessionId,
           turnId: `idle:${activeSessionId || "none"}:${Date.now()}`,
           providerId: provId,
-          model: normAgyModel(entry.model || "antigravity"),
+          model: resolveUsageModel(entry.model || "antigravity", provId, openAiModel),
           iTok,
           oTok,
           cTok,
@@ -820,7 +828,7 @@ export function parkAcpEntryInPool({
             }
             const observable = Boolean(t.observable === true || prev?.observable || hasBytes || lpReady);
             const lastActiveAt = observable
-              ? (Number(t.lastActiveAt) || prev?.lastActiveAt || nowAt)
+              ? Math.floor(Number(t.lastActiveAt) || prev?.lastActiveAt || nowAt)
               : 0;
             const item = {
               id: String(t.id),

@@ -317,7 +317,11 @@ const ACP_ENV_KEY_VARS = [
   "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
   "CCAPP_PRIV_SESS",
   "CCAPP_UI_LANG",
+  "CCAPP_PROTOCOL",
+  "CCAPP_MANAGED_PLUGINS_VER",
+  "CCAPP_OPENAI_ALLOW_WORKFLOW",
   "AGY_CLI_AUTO_COMPACT_OVERRIDE",
+  "AGY_CLI_MODEL_API_MAX_RETRIES",
 ];
 
 // 全局 ~/.gemini/antigravity-cli/settings.json 串行握手锁（C-05）：

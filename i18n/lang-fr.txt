@@ -2481,3 +2481,6 @@
 2481	Aucun nom de modèle valide n’est renseigné pour le point de terminaison compatible OpenAI
 2482	L’endpoint compatible OpenAI n’est pas encore configuré : renseignez l’URL de l’endpoint, le nom du modèle et la clé API dans la fiche de configuration ci-dessous.
 2483	Le canal d’autorisation ACP actuel ne prend pas en charge le renvoi des réponses ; veuillez seulement confirmer si l’appel est autorisé, ou répondre directement dans la conversation.
+2484	La limite de concurrence doit être un entier entre {min} et {max}
+2485	Mode actuel : {mode} (hors Google OAuth) ; basculement automatique en mode équipe compatible contrôlé (orchestration de rôles feuilles sur 2 niveaux : hachimia-team-*).
+2486	Mode actuel : {mode} (hors Google OAuth) ; activation automatique de /boost compatible (recherche approfondie par hachimia-team-researcher → revue critique indépendante par hachimia-team-reviewer → synthèse finale).

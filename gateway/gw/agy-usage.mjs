@@ -7,7 +7,7 @@ import { onShutdown } from "./crashguard.mjs";
 import { RUNS } from "./runs.mjs";
 import { ACP_LIVE_CLIENTS, ACP_POOL } from "./acp-pool.mjs";
 import {
-  BILL, PROVIDER, flushBill, getBillLastBrainBatchId, noteTokenDelta, setBillLastBrainBatchId,
+  BILL, PROVIDER, flushBill, getBillLastBrainBatchId, noteTokenDelta, providerById, setBillLastBrainBatchId,
 } from "./providers.mjs";
 import { sessModel } from "./sessmodel.mjs";
 import { USAGE, flushUsage, usageAdd } from "./usage.mjs";
@@ -39,6 +39,18 @@ export function normAgyModel(model) {
   const s = String(model || "").trim();
   if (!s) return "antigravity";
   return s.replace(MODEL_SUFFIX_RE, "") || s;
+}
+
+/** 结合接口协议解析实际记账模型：OpenAI 兼容接口始终由本机转发层替换为上游配置模型，
+ *  不采信 agy 写入 brain 转录本的 gemini-3.1-pro 占位名。 */
+export function resolveUsageModel(rawModel, providerId = "", explicitModel = "") {
+  const pid = typeof providerId === "string" ? providerId.trim() : "";
+  const prov = pid ? providerById(pid) : null;
+  if (prov?.protocol === "openai") {
+    const real = String(explicitModel || prov.defaultModel || "").trim();
+    if (real) return real;
+  }
+  return normAgyModel(rawModel || explicitModel || "antigravity");
 }
 
 function defaultBrainDir() {
@@ -81,6 +93,8 @@ function defaultConvState() {
     envelopeParent: null,
     refs: [],
     lastModel: "",
+    providerId: "",
+    upstreamModel: "",
     maxStep: -1,
     extraSteps: [],
     extraStepKeys: [],
@@ -188,6 +202,8 @@ function cleanConvState(raw, cid = null) {
   c.envelopeParent = typeof raw.envelopeParent === "string" && raw.envelopeParent ? raw.envelopeParent : null;
   c.refs = cleanStrKeys(raw.refs, 300);
   c.lastModel = typeof raw.lastModel === "string" ? raw.lastModel : "";
+  c.providerId = typeof raw.providerId === "string" ? raw.providerId : "";
+  c.upstreamModel = typeof raw.upstreamModel === "string" ? raw.upstreamModel : "";
   c.maxStep = Number.isInteger(raw.maxStep) && raw.maxStep >= -1 ? raw.maxStep : -1;
   c.extraSteps = cleanIntSteps(raw.extraSteps);
   c.extraStepKeys = cleanStrKeys(raw.extraStepKeys, MAX_SHARD_KEYS);
@@ -262,6 +278,7 @@ let bootstrapPromise = null;
 let followupTimer = null;
 const pendingFollowupConvs = new Set();
 let pendingFollowupProviders = null;
+let pendingFollowupModels = null;
 let pendingFollowupBrainDir = null;
 let quotaRefreshHook = null;
 const strKeySetCache = new WeakMap();
@@ -489,6 +506,8 @@ function applyStateMarks(marks) {
       if (m.parentConv && !conv.parentConv) conv.parentConv = m.parentConv;
       if (m.envelopeParent && !conv.envelopeParent) conv.envelopeParent = m.envelopeParent;
       if (m.lastModel) conv.lastModel = m.lastModel;
+      if (m.providerId) conv.providerId = m.providerId;
+      if (m.upstreamModel) conv.upstreamModel = m.upstreamModel;
       if (Array.isArray(m.refs)) {
         for (const r of m.refs) if (conv.refs.length < 300 && !conv.refs.includes(r)) conv.refs.push(r);
       }
@@ -998,26 +1017,53 @@ function createRootResolver({ brainDir, claudeFiles, mainUsageSids, extraConvs =
   };
 }
 
-function resolveProviderId(convId, attrSid, activeProviderMap) {
-  if (activeProviderMap) {
-    const direct = activeProviderMap instanceof Map
-      ? (activeProviderMap.get(convId) || activeProviderMap.get(attrSid))
-      : (activeProviderMap[convId] || activeProviderMap[attrSid]);
-    if (direct) return direct;
-  }
+function readMapValue(mapOrObj, key1, key2) {
+  if (!mapOrObj) return "";
+  if (mapOrObj instanceof Map) return mapOrObj.get(key1) || mapOrObj.get(key2) || "";
+  return mapOrObj[key1] || mapOrObj[key2] || "";
+}
+
+function resolveProviderInfo(convId, attrSid, activeProviderMap, conv = null) {
+  const direct = readMapValue(activeProviderMap, convId, attrSid);
+  if (direct) return { providerId: direct, authoritative: true };
   for (const r of RUNS.values()) {
     if (!r.ended && (r.sessionId === attrSid || r.sessionId === convId)) {
       const p = r.exec?.provider || r.provider;
-      if (p) return p;
+      if (p) return { providerId: p, authoritative: true };
     }
   }
   const pooled = ACP_POOL.get(attrSid) || ACP_POOL.get(convId);
-  if (pooled?.providerId) return pooled.providerId;
+  if (pooled?.providerId) return { providerId: pooled.providerId, authoritative: true };
+  const remembered = (conv && conv.providerId)
+    || STATE.convs[convId]?.providerId
+    || STATE.convs[attrSid]?.providerId;
+  if (remembered) return { providerId: remembered, authoritative: true };
   try {
     const sm = sessModel(attrSid);
-    if (sm?.provider) return sm.provider;
-  } catch {}
-  return (PROVIDER?.login ? PROVIDER.id : null) || "antigravity";
+    if (sm?.provider) return { providerId: sm.provider, authoritative: true };
+  } catch { /* 会话模型未初始化时忽略并走兜底 */ }
+  return { providerId: (PROVIDER?.login ? PROVIDER.id : null) || "antigravity", authoritative: false };
+}
+
+function resolveProviderId(convId, attrSid, activeProviderMap, conv = null) {
+  return resolveProviderInfo(convId, attrSid, activeProviderMap, conv).providerId;
+}
+
+function resolveExplicitModel(convId, attrSid, providerId, activeModelMap, conv = null) {
+  const direct = readMapValue(activeModelMap, convId, attrSid);
+  if (direct) return String(direct).trim();
+  for (const r of RUNS.values()) {
+    if (!r.ended && (r.sessionId === attrSid || r.sessionId === convId)) {
+      const p = r.exec?.provider || r.provider;
+      if ((!providerId || p === providerId) && r.exec?.model) return String(r.exec.model).trim();
+    }
+  }
+  const pooled = ACP_POOL.get(attrSid) || ACP_POOL.get(convId);
+  if (pooled?.model && (!providerId || pooled.providerId === providerId)) return String(pooled.model).trim();
+  const remembered = (conv && conv.upstreamModel)
+    || STATE.convs[convId]?.upstreamModel
+    || STATE.convs[attrSid]?.upstreamModel;
+  return remembered ? String(remembered).trim() : "";
 }
 
 /** 滑窗查找最早精确匹配区间 [start, end]，保留原 O(turns × steps²) 语义但降为 O(turns × steps)（B6-10） */
@@ -1428,16 +1474,20 @@ export function ensureBootstrapped(opts = {}) {
             const foundTurn = recordedTurns.find((t) => (t.in + t.cache + t.out) === missing);
             if (foundTurn && nowMs - foundTurn.tsMs > 30_000 && foundTurn.tsMs >= (STATE.clearedAt || 0)) {
               const synKey = `jsonl-debounce:${foundTurn.id}`;
+              const pid = resolveProviderId(cid, canonicalSid, null, conv);
+              const expM = resolveExplicitModel(cid, canonicalSid, pid, null, conv);
               stageUsage(
                 cid, conv, synKey,
                 { i: foundTurn.in + foundTurn.cache, o: foundTurn.out, ...(foundTurn.cache > 0 ? { c: foundTurn.cache } : {}) },
-                canonicalSid, normAgyModel(foundTurn.model), foundTurn.tsMs,
+                canonicalSid, resolveUsageModel(foundTurn.model, pid, expM), foundTurn.tsMs,
               );
             }
           }
         }
         const activeSince = activeRuns.get(canonicalSid) || activeRuns.get(cid);
         const isUnimportedHistoricalPreSince = usageSince > 0 && !preRecordedInUsage && jPreTotal > 0 && jPostTotal === 0 && !activeSince;
+        const claudePid = resolveProviderId(cid, canonicalSid, null, conv);
+        const claudeExpM = resolveExplicitModel(cid, canonicalSid, claudePid, null, conv);
         for (const st of steps) {
           if (recordedMatched.has(st.stepKey) || unimportedMatched.has(st.stepKey) || fb.matchedKeys.has(st.stepKey)) continue;
           // 仅对纯历史未补算会话（全部 jsonl 轮次均早于 since）留待 /api/usage/import；不得误伤当前/跨 since 回合
@@ -1448,8 +1498,9 @@ export function ensureBootstrapped(opts = {}) {
           }
           if (st.tsMs < (STATE.clearedAt || 0)) continue;
           const iTok = st.in + st.cache;
-          stageUsage(cid, conv, st.stepKey, { i: iTok, o: st.out, ...(st.cache > 0 ? { c: st.cache } : {}) }, canonicalSid, st.model, st.tsMs);
-          stageBill(cid, conv, st.stepKey, resolveProviderId(cid, canonicalSid), { i: iTok, o: st.out, c: st.cache }, st.tsMs);
+          const effModel = resolveUsageModel(st.model, claudePid, claudeExpM);
+          stageUsage(cid, conv, st.stepKey, { i: iTok, o: st.out, ...(st.cache > 0 ? { c: st.cache } : {}) }, canonicalSid, effModel, st.tsMs);
+          stageBill(cid, conv, st.stepKey, claudePid, { i: iTok, o: st.out, c: st.cache }, st.tsMs);
         }
       } else if (isDeletedMainSession(cid, conv, allUsageSids, usageStBySid)) {
         for (const st of steps) {
@@ -1459,6 +1510,8 @@ export function ensureBootstrapped(opts = {}) {
       } else {
         const rootSid = resolver.resolveOrSelf(cid);
         const activeSince = activeRuns.get(rootSid) || activeRuns.get(cid);
+        const rootPid = resolveProviderId(cid, rootSid, null, conv);
+        const rootExpM = resolveExplicitModel(cid, rootSid, rootPid, null, conv);
         for (const st of steps) {
           if (fb.matchedKeys.has(st.stepKey)) continue;
           if (activeSince && st.tsMs >= activeSince - 5000) {
@@ -1467,8 +1520,9 @@ export function ensureBootstrapped(opts = {}) {
           }
           if (st.tsMs < (STATE.clearedAt || 0)) continue;
           const iTok = st.in + st.cache;
-          stageUsage(cid, conv, st.stepKey, { i: iTok, o: st.out, ...(st.cache > 0 ? { c: st.cache } : {}) }, rootSid, st.model, st.tsMs);
-          stageBill(cid, conv, st.stepKey, resolveProviderId(cid, rootSid), { i: iTok, o: st.out, c: st.cache }, st.tsMs);
+          const effModel = resolveUsageModel(st.model, rootPid, rootExpM);
+          stageUsage(cid, conv, st.stepKey, { i: iTok, o: st.out, ...(st.cache > 0 ? { c: st.cache } : {}) }, rootSid, effModel, st.tsMs);
+          stageBill(cid, conv, st.stepKey, rootPid, { i: iTok, o: st.out, c: st.cache }, st.tsMs);
         }
       }
       const nextOffset = skippedActiveOffset < data.completeOffset ? skippedActiveOffset : data.completeOffset;
@@ -1575,6 +1629,8 @@ function scanAgyBrainSync(opts = {}) {
     hasUser: !!entry.tmp?.hasUser,
     envelopeParent: entry.tmp?.envelopeParent || null,
     lastModel: entry.tmp?.lastModel || "",
+    providerId: entry.tmp?.providerId || "",
+    upstreamModel: entry.tmp?.upstreamModel || "",
     refs: entry.tmp?.refs || [],
     offset: entry.nextOffset,
     size: entry.nextSize,
@@ -1601,7 +1657,17 @@ function scanAgyBrainSync(opts = {}) {
   for (const [cid, entry] of parsedByConv) {
     const { conv, steps } = entry;
     const attrSid = resolver.resolveOrSelf(cid);
-    const pid = resolveProviderId(cid, attrSid, opts.activeProviderMap);
+    const pidInfo = resolveProviderInfo(cid, attrSid, opts.activeProviderMap, conv);
+    const pid = pidInfo.providerId;
+    const explicitModel = resolveExplicitModel(cid, attrSid, pid, opts.activeModelMap, conv);
+    const provObj = pid ? providerById(pid) : null;
+    if (pidInfo.authoritative && entry.tmp) {
+      entry.tmp.providerId = pid;
+      if (provObj?.protocol === "openai") {
+        const upM = String(explicitModel || provObj.defaultModel || "").trim();
+        if (upM) entry.tmp.upstreamModel = upM;
+      }
+    }
     const clearedOff = conv.clearedOffset || 0;
     const fb = reconcileFallbackReceipts(cid, steps, conv);
     for (const rid of fb.consumedIds) consumeReceipts.push([cid, rid]);
@@ -1622,7 +1688,7 @@ function scanAgyBrainSync(opts = {}) {
         usageOps.push({
           d: { i: iTok, o: st.out, ...(st.cache > 0 ? { c: st.cache } : {}) },
           sid: attrSid,
-          model: st.model,
+          model: resolveUsageModel(st.model, pid, explicitModel),
           ts: st.tsMs,
         });
         usageKeys.push([cid, st.stepKey]);
@@ -1683,7 +1749,7 @@ export function recordRpcFallbackUsage({
   const hasTokens = inTotal > 0 || outTotal > 0 || cacheTotal > 0;
   const cid = convId && SID_RE.test(String(convId)) ? String(convId) : null;
   const attrSid = rootSid || cid || null;
-  const normM = normAgyModel(model || "antigravity");
+  const normM = resolveUsageModel(model || "antigravity", providerId);
   const rid = String(turnId || makeBrainBatchId());
 
   const existing = cid && Object.hasOwn(STATE.fallbackReceipts, cid)
@@ -1743,10 +1809,14 @@ export function scanAgyBrainConv(convId, opts = {}) {
   const activeProviderMap = opts.activeProviderMap || (opts.providerId
     ? { [convId]: opts.providerId, ...(opts.rootSid ? { [opts.rootSid]: opts.providerId } : {}) }
     : undefined);
+  const activeModelMap = opts.activeModelMap || (opts.model
+    ? { [convId]: opts.model, ...(opts.rootSid ? { [opts.rootSid]: opts.model } : {}) }
+    : undefined);
   return scanAgyBrain({
     ...opts,
     focusConvs: [convId],
     ...(activeProviderMap ? { activeProviderMap } : {}),
+    ...(activeModelMap ? { activeModelMap } : {}),
   });
 }
 
@@ -1764,18 +1834,28 @@ export function scheduleAgyBrainFollowup(convIds = null, opts = {}) {
       : Object.entries(opts.activeProviderMap);
     for (const [k, v] of entries) if (k && v) pendingFollowupProviders.set(k, v);
   }
+  if (opts.activeModelMap) {
+    pendingFollowupModels ||= new Map();
+    const entries = opts.activeModelMap instanceof Map
+      ? opts.activeModelMap.entries()
+      : Object.entries(opts.activeModelMap);
+    for (const [k, v] of entries) if (k && v) pendingFollowupModels.set(k, v);
+  }
   if (followupTimer) clearTimeout(followupTimer);
   followupTimer = setTimeout(() => {
     followupTimer = null;
     const focus = pendingFollowupConvs.size ? [...pendingFollowupConvs] : null;
     const apm = pendingFollowupProviders;
+    const amm = pendingFollowupModels;
     const bdir = pendingFollowupBrainDir;
     pendingFollowupConvs.clear();
     pendingFollowupProviders = null;
+    pendingFollowupModels = null;
     pendingFollowupBrainDir = null;
     scanAgyBrain({
       ...(focus ? { focusConvs: focus } : {}),
       ...(apm ? { activeProviderMap: apm } : {}),
+      ...(amm ? { activeModelMap: amm } : {}),
       ...(bdir ? { brainDir: bdir } : {}),
     }).catch(() => {});
   }, FOLLOWUP_DELAY_MS);
@@ -1992,10 +2072,12 @@ export async function importBrainHistory({
     const bk = batchKey(cid, key);
     if (seenUsage.has(bk) || hasUsageStep(conv, key)) return;
     seenUsage.add(bk);
+    const pid = resolveProviderId(cid, attrSid, null, conv);
+    const expM = resolveExplicitModel(cid, attrSid, pid, null, conv);
     usageOps.push({
       d: { i: inRaw + cacheR, o: outT, ...(cacheR > 0 ? { c: cacheR } : {}) },
       sid: attrSid,
-      model,
+      model: resolveUsageModel(model, pid, expM),
       ts: tsMs,
     });
     usageKeys.push([cid, key]);
@@ -2005,7 +2087,7 @@ export async function importBrainHistory({
     if (seenBill.has(bk) || hasBillStep(conv, key)) return;
     seenBill.add(bk);
     billOps.push({
-      pid: resolveProviderId(cid, attrSid),
+      pid: resolveProviderId(cid, attrSid, null, conv),
       d: { i: inRaw + cacheR, o: outT, c: cacheR },
       ts: tsMs,
     });

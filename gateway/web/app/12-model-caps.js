@@ -91,10 +91,10 @@
   function paintModel(name) {
     state.chipModel = name;
     const eff = curEffort();
-    // 照设计稿拆成两片：型号（claude-opus-5-5 显示成 Opus 5.5）、思考强度；接口名不占底栏（在选择器里看），免得长名字撑多行
-    const pretty = prettyModel(name);
-    modelEl.innerHTML = `<span class="chip">${esc(pretty)}</span>${eff ? `<span class="chip">${esc(eff)}</span>` : ""}`;
-    modelEl.title = name;
+    // 走 OpenAI 兼容接口时标出前缀，防与官方订阅混淆
+    const pretty = prettyModel(name), oai = curProv() === "openai";
+    modelEl.innerHTML = `${oai ? `<span class="chip">OpenAI</span>` : ""}<span class="chip">${esc(pretty)}</span>${eff ? `<span class="chip">${esc(eff)}</span>` : ""}`;
+    modelEl.title = oai ? `OpenAI · ${name}` : name;
     // #model-chip 是 display:contents，本身没有盒子，title 落不到实际上屏的 chip 上
     modelEl.querySelectorAll(".chip").forEach((c) => { c.title = modelEl.title; });
     if (typeof qbPaint === "function" && typeof QB === "object" && QB.cur?.login && QB.cur.limits) qbPaint();

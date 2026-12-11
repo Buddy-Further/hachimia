@@ -581,7 +581,7 @@
     $("vw-body").innerHTML = `<div class="vw-empty">
       <div>${t("这种文件没有内置预览。")}</div>
       ${VW.size <= VW_EDIT_MAX && !VW_BIN_EXT.test(path) ? `<button class="btn ghost sm" data-a="astext">${t("当作文本打开")}</button>` : ""}
-      ${VW.readonly ? "" : `${/\.apk$/i.test(path) && canShare() ? `<button class="btn sm" data-a="apk">${t("安装")}</button>` : ""}<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button>`}</div>`;
+      ${VW.readonly ? "" : `${/\.apk$/i.test(path) && canShare() ? `<button class="btn sm" data-a="apk">${t("安装")}</button>` : ""}`}<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button></div>`;
     $("vw-body").querySelector('[data-a="astext"]')?.addEventListener("click", () => { VW.kind = "text"; vwLoadText("edit"); });
   }
 
@@ -592,12 +592,12 @@
     const back = (VW.arc && VW.arc.path !== VW.path) ? [[t("返回压缩包"), "arcback"]] : [];
     $("vw-acts").innerHTML = back.concat(list, base).map(([l, a, on]) =>
       `<button class="btn ${on ? "" : "ghost"} sm" data-a="${a}">${esc(l)}</button>`).join("") +
-      (VW.readonly ? "" : `<button class="btn ghost sm vw-ico" data-a="share" title="${esc(t("分享"))}" aria-label="${esc(t("分享"))}">${shareIco()}</button>`);
+      `<button class="btn ghost sm vw-ico" data-a="share" title="${esc(t("分享"))}" aria-label="${esc(t("分享"))}">${shareIco()}</button>`;
   }
 
   // 预览不了 / 转换失败时正文里的「分享」按钮
   $("vw-body").addEventListener("click", (e) => {
-    if (e.target.closest('.vw-empty [data-a="share"]') && !VW.readonly) shareFile(VW.path);
+    if (e.target.closest('.vw-empty [data-a="share"]')) shareFile(VW.path);
     if (e.target.closest('.vw-empty [data-a="apk"]') && !VW.readonly) vwInstallApk(VW.path);
   });
   // APK 的「安装」：应用先弹自己的确认框（应用名、包名、版本），点了允许才轮到系统的安装确认（Priv.java apk_install）
@@ -615,7 +615,7 @@
       toast(t("已插入文件路径"));
       return closeViewer();
     }
-    if (a === "share") { if (VW.readonly) return; return shareFile(VW.path); }
+    if (a === "share") return shareFile(VW.path);
     if (a === "pdftools") { if (VW.readonly) return; return openPdfToolbox([VW.path]); }
     if (a === "save") { if (VW.readonly) return; return vwSave(false); }
     if (a === "md") { VW.text = vwText(); if (isMd(VW.path) && !VW.readonly) localStorage.setItem("cc.vw.mdmode", "md"); return vwRenderText("md"); }
@@ -902,11 +902,11 @@
     if (VW.size > VW_EDIT_MAX) {
       vwActs([]);
       // 只读（brain/）不给下载：安卓壳会拦私有目录的下载，点了只会报错；只说打不开（P2-10）
-      if (VW.readonly) { $("vw-body").innerHTML = `<div class="vw-empty"><div>${esc(t("打不开：{msg}", { msg: fmtSize(VW.size) + " · " + t("只读") }))}</div></div>`; return; }
+      if (VW.readonly) { $("vw-body").innerHTML = `<div class="vw-empty"><div>${esc(t("打不开：{msg}", { msg: fmtSize(VW.size) + " · " + t("只读") }))}</div><button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button></div>`; return; }
       // 说“只能下载查看”却没有下载入口；给一个（195-C.10）
       $("vw-body").innerHTML = `<div class="vw-empty"><div>${t("文件太大（{size}），只能下载查看。", { size: fmtSize(VW.size) })}</div>
         <a class="btn ghost sm" href="${fileUrl(VW.path, true)}" download>⤓ ${t("下载")}</a>
-        ${VW.readonly ? "" : `<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button>`}</div>`;
+        <button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button></div>`;
       return;
     }
     const gen = VW.gen;
@@ -926,7 +926,7 @@
         if (!alive()) return;
         // 二进制当文本解码会卡死界面（扩展名没认出来的也在这里拦）
         if (vwLooksBinary(bytes)) {
-          if (alive()) { vwActs([]); $("vw-body").innerHTML = `<div class="vw-empty"><div>${t("二进制文件，不支持按文本打开。")}</div>${VW.readonly ? "" : `<button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button>`}</div>`; }
+          if (alive()) { vwActs([]); $("vw-body").innerHTML = `<div class="vw-empty"><div>${t("二进制文件，不支持按文本打开。")}</div><button class="btn ghost sm" data-a="share">${shareIco()}${t("分享")}</button></div>`; }
           return;
         }
         dec = vwDecode(bytes);

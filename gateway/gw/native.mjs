@@ -14,8 +14,8 @@ import vm from "node:vm";
 import { CFG, HERE, LIVE, PATHS, log } from "./config.mjs";
 import { sealed } from "./edition.mjs";
 import { APP } from "./appfiles.mjs";
-import { NEXT, sendJson } from "./http.mjs";
-import { BOOT, currentSeq, flushAllPending, getBusReplay, onPublish, registerNativeClient, unregisterNativeClient, writeNativeClient } from "./bus.mjs";
+import { NEXT, sendJson, writePaced } from "./http.mjs";
+import { BOOT, beginNativeReplay, currentSeq, finishNativeReplay, flushAllPending, getBusReplay, onPublish, registerNativeClient, unregisterNativeClient, writeNativeClient } from "./bus.mjs";
 import { NAMES, findSessionFile, peekSession } from "./sessions.mjs";
 import { inTrash } from "./sessionops.mjs";
 import { findLineOffset, latestContextTokens, latestTurnStats, lineHas, readSessionForward, readSessionPage } from "./transcript.mjs";
@@ -832,14 +832,14 @@ function takeSessionSnap(skipRunId, lastId) {
 }
 
 const PASSTHROUGH_TYPES = new Set([
-  "state", "session_gone", "session_meta", "sessions_changed",
+  "state", "session_created", "session_gone", "session_meta", "sessions_changed",
   "session_msg_deleted", "session_msg_restored", "bookmarks_changed",
   "session_model", "perm_mode", "tasks", "run_start", "run_end",
   "usage", "compacted", "compacting",
   "ag", "sub_done", "sub_progress", "sub_text", "sub_resume", "bg_done",
   "quota", "billing", "run_tokens",
 ]);
-const GATED_LIVE_TYPES = new Set(["ag", "sub_done", "bg_done", "sub_progress", "sub_text", "sub_resume"]);
+const GATED_LIVE_TYPES = new Set(["session_created", "ag", "sub_done", "bg_done", "sub_progress", "sub_text", "sub_resume"]);
 const BLOCK_BASELINE_TYPES = new Set([
   "delta", "text_delta", "thinking_delta", "thinking", "assistant_text",
   "tool_use", "tool_update", "tool_result", "perm_request", "perm_resolved",
@@ -1165,6 +1165,8 @@ export async function routeNative(req, res, u, p) {
       pendTimer: null,
       budgetExceeded: false,
       closed: false,
+      replaying: true,
+      replayLiveBuffer: [],
     };
 
     const flushPending = () => {
@@ -1180,6 +1182,10 @@ export async function routeNative(req, res, u, p) {
 
     const enqueueLive = (ev, seq) => {
       if (ctx.closed || res.destroyed || res.writableEnded) return;
+      if (ctx.replaying) {
+        ctx.replayLiveBuffer.push({ ev, seq });
+        return;
+      }
       if (ev && (ev.type === "delta" || ev.type === "text_delta" || ev.type === "thinking_delta") && ev.runId) {
         if (ctx.pendDelta && ctx.pendDelta.ev.type === ev.type && ctx.pendDelta.ev.runId === ev.runId) {
           ctx.pendDelta.ev = { ...ctx.pendDelta.ev, text: (ctx.pendDelta.ev.text || "") + (ev.text || "") };
@@ -1207,6 +1213,8 @@ export async function routeNative(req, res, u, p) {
     const cleanup = () => {
       if (ctx.closed) return;
       ctx.closed = true;
+      ctx.replaying = false;
+      ctx.replayLiveBuffer = [];
       if (ctx.pendTimer) { clearTimeout(ctx.pendTimer); ctx.pendTimer = null; }
       ctx.pendDelta = null;
       offPub();
@@ -1259,43 +1267,82 @@ export async function routeNative(req, res, u, p) {
       }
     }
 
-    // 1) hello
-    writeNativeClient(res, "retry: 1500\n\n");
-    writeSseEv(res, {
-      type: "hello",
-      boot: replay.boot,
-      cid,
-      busSeq: replay.seq,
-      schemaEpoch: epoch,
-      resume: effectiveResume,
-      ...replay.snapshot,
-    }, null);
-
-    // 2b) 重放（续传走 BUS.ring，断久或缺少译码基线走 replayableRuns()，全部经同一套 ui-blocks.js 产出确定性 blockId）
-    if (effectiveResume) {
-      for (const item of replay.catchupEvents) {
-        const translated = translateBusEvent(ctx, mod, item.ev, epoch);
-        if (ctx.budgetExceeded) { try { res.end(); } catch { /* 忽略关闭异常 */ } return; }
-        writeSseBatch(res, translated, item.seq);
+    // 原生重放进入背压节流模式：享有 REPLAY_MAX(64 MiB) 额度并逐帧 writePaced，避免 >8 MiB 大轮次撞 LIVE_MAX 陷入重连死循环（Bus-CE5）
+    beginNativeReplay(res);
+    const writeReplayLine = async (line) => {
+      if (ctx.closed || res.destroyed || res.writableEnded) return false;
+      const w = writePaced(res, line);
+      if (w) await w;
+      return !ctx.closed && !res.destroyed && !res.writableEnded;
+    };
+    const writeReplayEv = async (ev, seq) => {
+      const idPart = seq != null ? `id: ${BOOT}.${seq}\n` : "";
+      return writeReplayLine(`${idPart}data: ${JSON.stringify(ev)}\n\n`);
+    };
+    const writeReplayBatch = async (list, seq) => {
+      for (let i = 0; i < list.length; i++) {
+        if (!(await writeReplayEv(list[i], i === list.length - 1 ? seq : null))) return false;
       }
-    } else {
-      const sorted = replay.runs.slice().sort((a, b) => {
-        const am = focus && a.sessionId === focus ? 0 : 1;
-        const bm = focus && b.sessionId === focus ? 0 : 1;
-        return am - bm || (a.startedAt || 0) - (b.startedAt || 0);
-      });
-      for (const run of sorted) {
-        if (!Array.isArray(run.log)) continue;
-        for (const ev of run.log) {
-          const translated = translateBusEvent(ctx, mod, ev, epoch);
+      return true;
+    };
+
+    try {
+      // 1) hello
+      if (!(await writeReplayLine("retry: 1500\n\n"))) return;
+      if (!(await writeReplayEv({
+        type: "hello",
+        boot: replay.boot,
+        cid,
+        busSeq: replay.seq,
+        schemaEpoch: epoch,
+        resume: effectiveResume,
+        ...replay.snapshot,
+      }, null))) return;
+
+      // 2b) 重放（续传走 BUS.ring，断久或缺少译码基线走 replayableRuns()，全部经同一套 ui-blocks.js 产出确定性 blockId）
+      if (effectiveResume) {
+        for (const item of replay.catchupEvents) {
+          const translated = translateBusEvent(ctx, mod, item.ev, epoch);
           if (ctx.budgetExceeded) { try { res.end(); } catch { /* 忽略关闭异常 */ } return; }
-          writeSseBatch(res, translated, null);
+          if (!(await writeReplayBatch(translated, item.seq))) return;
+        }
+      } else {
+        const sorted = replay.runs.slice().sort((a, b) => {
+          const am = focus && a.sessionId === focus ? 0 : 1;
+          const bm = focus && b.sessionId === focus ? 0 : 1;
+          return am - bm || (a.startedAt || 0) - (b.startedAt || 0);
+        }).map((run) => {
+          if (!Array.isArray(run.log) || !run.log.length) return [];
+          const n = run.log.length;
+          const last = run.log[n - 1];
+          // 浅拷贝日志快照并定格尾项，防止异步 writePaced 期间 trimRunLogIfNeeded splice 或就地合并污染重放
+          return [...run.log.slice(0, n - 1), last && typeof last === "object" ? { ...last } : last];
+        });
+        for (const items of sorted) {
+          for (const ev of items) {
+            const translated = translateBusEvent(ctx, mod, ev, epoch);
+            if (ctx.budgetExceeded) { try { res.end(); } catch { /* 忽略关闭异常 */ } return; }
+            if (!(await writeReplayBatch(translated, null))) return;
+          }
         }
       }
-    }
 
-    // 3) sync 尾帧
-    writeSseEv(res, { type: "sync", schemaEpoch: epoch }, replay.seq);
+      // 3) sync 尾帧
+      if (!(await writeReplayEv({ type: "sync", schemaEpoch: epoch }, replay.seq))) return;
+
+      // 4) 按序译码重放期间缓存的实时事件并排空队列，切回实时直写
+      ctx.replaying = false;
+      const buffered = ctx.replayLiveBuffer;
+      ctx.replayLiveBuffer = [];
+      for (const item of buffered) {
+        if (ctx.closed || res.destroyed || res.writableEnded) return;
+        enqueueLive(item.ev, item.seq);
+      }
+      await finishNativeReplay(res);
+    } catch {
+      cleanup();
+      try { res.destroy(); } catch {}
+    }
     return;
   }
 

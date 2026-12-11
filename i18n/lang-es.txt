@@ -2481,3 +2481,6 @@
 2481	Falta un nombre de modelo válido para el punto de conexión compatible con OpenAI
 2482	El endpoint compatible con OpenAI aún no está configurado; introduce la URL del endpoint, el nombre del modelo y la clave API en la tarjeta de configuración de abajo.
 2483	El canal de permisos ACP actual no admite devolver respuestas de preguntas; confirma solo si permites la llamada o responde directamente en el chat.
+2484	El límite de concurrencia debe ser un entero entre {min} y {max}
+2485	Actualmente en modo {mode} (no es Google OAuth); se cambió automáticamente al modo de equipo compatible controlado (orquestación de roles hoja en 2 niveles: hachimia-team-*).
+2486	Actualmente en modo {mode} (no es Google OAuth); se activó automáticamente /boost compatible (investigación profunda con hachimia-team-researcher → revisión crítica independiente con hachimia-team-reviewer → salida sintetizada).

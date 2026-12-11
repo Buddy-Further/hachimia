@@ -2484,4 +2484,7 @@ window.I18N_DICT["ja"] = {
   "OpenAI 兼容接口还没填有效的模型名": "OpenAI 互換エンドポイントの有効なモデル名が未入力です",
   "OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。": "OpenAI 互換エンドポイントがまだ設定されていません。下の設定カードにエンドポイント URL、モデル名、API Key を入力してください。",
   "当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。": "現在の ACP 権限チャネルは質問への回答送信に対応していません。呼び出しの許可のみを確認するか、チャットで直接返信してください。",
+  "并发上限需为 {min} 到 {max} 之间的整数": "同時実行の上限は {min}〜{max} の整数にしてください",
+  "当前为 {mode} 模式（非 Google OAuth），已自动切换为受控兼容团队模式（2 层叶角色编排：hachimia-team-*）。": "現在は {mode} モード（Google OAuth 以外）のため、制御された互換チームモード（2 層リーフロール編成：hachimia-team-*）へ自動切替しました。",
+  "当前为 {mode} 模式（非 Google OAuth），已自动启用兼容版 /boost（hachimia-team-researcher 深度调研 → hachimia-team-reviewer 独立反驳复核 → 汇总输出）。": "現在は {mode} モード（Google OAuth 以外）のため、互換版 /boost（hachimia-team-researcher による深掘り調査 → hachimia-team-reviewer による独立した反証レビュー → 統合出力）を自動で有効化しました。",
 };

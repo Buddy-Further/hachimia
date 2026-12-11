@@ -886,7 +886,7 @@ export async function exportSessions(ids) {
     entries.push({ name: `sessions/${id}.jsonl`, file: found.file });
     const side = path.join(PATHS.projects, found.project, id);
     if (fs.existsSync(side)) walk(side, `sessions/${id}`);
-    list.push({ id, title: NAMES[id] || meta.title, renamed: !!NAMES[id], cwd: meta.cwd, mtime: fs.statSync(found.file).mtimeMs });
+    list.push({ id, title: NAMES[id] || meta.title, renamed: !!NAMES[id], cwd: meta.cwd, mtime: Math.floor(fs.statSync(found.file).mtimeMs) });
   }
   if (!list.length) throw new Error(tz("没有可导出的会话"));
   entries.unshift({ name: "manifest.json", data: JSON.stringify({ format: "cccodroid-sessions", version: 1, exportedAt: Date.now(), sessions: list }, null, 1) });

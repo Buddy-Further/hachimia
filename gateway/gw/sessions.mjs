@@ -220,7 +220,7 @@ export function listSessions(limit = 150) {
       title: sessionTitle(s.id, meta),
       renamed: !!NAMES[s.id],
       cwd: meta.cwd,
-      mtime: s.mtime,
+      mtime: Math.floor(s.mtime),
       sizeKb: Math.round(s.size / 1024),
       currentProject: meta.cwd === CFG.workspace || meta.cwd === realWorkspace(),
     };
@@ -241,7 +241,7 @@ export function listSessions(limit = 150) {
       title: NAMES[r.sessionId] || fallbackTitle,
       renamed: !!NAMES[r.sessionId],
       cwd,
-      mtime: ts,
+      mtime: Math.floor(ts),
       sizeKb: 0,
       currentProject: cwd === CFG.workspace || cwd === realWorkspace(),
     });
@@ -431,7 +431,7 @@ async function searchSessionsNow(q) {
     const inTitle = normText(title).includes(needle);
     if (!inTitle && i < 0) continue;
     results.push({
-      id: f.id, title, renamed: !!NAMES[f.id], cwd: meta.cwd, mtime: f.mtime, created: meta.created || 0,
+      id: f.id, title, renamed: !!NAMES[f.id], cwd: meta.cwd, mtime: Math.floor(f.mtime), created: meta.created || 0,
       pinned: PINS[f.id] || 0, sizeKb: Math.round(f.size / 1024), snippet, count, inTitle,
     });
   }

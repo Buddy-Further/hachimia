@@ -196,7 +196,7 @@ function backfillScan(sessionFile, sub, names) {
     let m; try { m = JSON.parse(fs.readFileSync(path.join(sub, n), "utf8")); } catch { continue; }
     const id = n.replace(/^agent-/, "").replace(/\.meta\.json$/, "");
     const f = path.join(sub, n.replace(/\.meta\.json$/, ".jsonl"));
-    let at = 0; try { at = fs.statSync(f).birthtimeMs || fs.statSync(f).mtimeMs; } catch {}
+    let at = 0; try { const st = fs.statSync(f); at = Math.floor(st.birthtimeMs || st.mtimeMs || 0); } catch {}
     agents.push({ id, m, f, at });
   }
   agents.sort((a, b) => a.at - b.at);

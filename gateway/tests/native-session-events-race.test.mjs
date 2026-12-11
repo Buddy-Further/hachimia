@@ -220,3 +220,45 @@ test("回归：GET /api/native/session/:id 后运行在 /api/native/events 建�
   fs.rmSync(file, { force: true });
   fs.rmSync(projDir, { recursive: true, force: true });
 });
+
+test("回归：/api/native/events 无论 focus 是否指向其他会话都必须透传 session_created", async () => {
+  _resetNativeForTest();
+  const run = {
+    id: "r_sess_created_pt", sessionId: "sid-newly-created", cwd: CFG.workspace, text: "hi",
+    startedAt: Date.now(), log: [], ended: false, pend: null, pendTimer: null,
+  };
+  RUNS.set(run.id, run);
+  let sseOtherFocus = null;
+  let sseBlankFocus = null;
+  try {
+    sseOtherFocus = makeMockRes();
+    await routeNative(
+      makeMockReq("GET", "/api/native/events?focus=sid-other-focused"),
+      sseOtherFocus,
+      new URL("http://127.0.0.1/api/native/events?focus=sid-other-focused"),
+      "/api/native/events",
+    );
+    sseBlankFocus = makeMockRes();
+    await routeNative(
+      makeMockReq("GET", "/api/native/events"),
+      sseBlankFocus,
+      new URL("http://127.0.0.1/api/native/events"),
+      "/api/native/events",
+    );
+
+    runEmit(run, { type: "session_created", sessionId: "sid-newly-created", runId: run.id, cwd: CFG.workspace });
+
+    const hitOther = sseOtherFocus.sseEvents().find((x) => x.ev?.type === "session_created");
+    const hitBlank = sseBlankFocus.sseEvents().find((x) => x.ev?.type === "session_created");
+    assert.ok(hitOther, "focus 指向其他会话时也必须收到 session_created");
+    assert.equal(hitOther.ev.sessionId, "sid-newly-created");
+    assert.equal(hitOther.ev.runId, run.id);
+    assert.ok(hitBlank, "无 focus（新对话页）时也必须收到 session_created");
+    assert.equal(hitBlank.ev.sessionId, "sid-newly-created");
+  } finally {
+    if (run.pendTimer) clearTimeout(run.pendTimer);
+    RUNS.delete(run.id);
+    sseOtherFocus?.destroy();
+    sseBlankFocus?.destroy();
+  }
+});

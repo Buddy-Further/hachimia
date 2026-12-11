@@ -115,7 +115,14 @@ export function holdsPrivate(dir, { workspace = true } = {}) {
   const want = idOf(dir);
   if (!want) return false;
   const roots = [...privateRoots(), ...(workspace ? [CFG.workspace] : [])];
-  for (const r of roots) for (const a of ancestors(r)) if (idOf(a) === want) return true;
+  for (const r of roots) {
+    const raw = path.resolve(r);
+    let real = raw;
+    try { real = fs.realpathSync(raw); } catch {}
+    for (const cand of (real === raw ? [raw] : [raw, real])) {
+      for (const a of ancestors(cand)) if (idOf(a) === want) return true;
+    }
+  }
   return false;
 }
 

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-const { listSessions, PINS } = await import("../gw/sessions.mjs");
+const { listSessions, searchSessions, PINS } = await import("../gw/sessions.mjs");
 
 test("5001 份历史：稳定刷新不冲刷 5000 项缓存，仍处理置顶、守护进程、重写和删除", () => {
   const old = PATHS.projects, root = fs.mkdtempSync(path.join(CFG.home, "list-fixture-"));
@@ -34,4 +34,55 @@ test("5001 份历史：稳定刷新不冲刷 5000 项缓存，仍处理置顶、
     assert.equal(scan("rewrite-classification").rows.total, 5001);
     fs.rmSync(f(4999)); assert.equal(scan("after-remove").rows.total, 5000); assert.equal(scan("5000-after-remove-warm").reads, 0);
   } finally { delete PINS[id(0)]; PATHS.projects = old; fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("回归：listSessions / searchSessions 输出整数毫秒 mtime 且不破坏 PEEK_CACHE/KIND_CACHE 命中", async () => {
+  const old = PATHS.projects, root = fs.mkdtempSync(path.join(CFG.home, "mtime-int-fixture-"));
+  const d = path.join(root, "project"), file = path.join(d, "sess-float-mtime.jsonl");
+  try {
+    PATHS.projects = root;
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({
+      type: "user", parentUuid: null, cwd: CFG.workspace,
+      message: { role: "user", content: "fractional mtime regression token" },
+    }) + "\n");
+
+    // 模拟 Linux/Android 纳秒文件系统返回的浮点 mtimeMs（如 1796936815257.4175）
+    const origStat = fs.statSync;
+    const origRead = fs.readSync;
+    let headReads = 0;
+    fs.statSync = function(p, ...args) {
+      const st = origStat.call(this, p, ...args);
+      if (p === file && st) {
+        return new Proxy(st, { get(t, k) { return k === "mtimeMs" ? 1796936815257.4175 : Reflect.get(t, k); } });
+      }
+      return st;
+    };
+    fs.readSync = function(fd, buf, at, length, pos, ...args) {
+      if ((length === 65536 || length === 196608) && pos === 0) headReads++;
+      return origRead.call(this, fd, buf, at, length, pos, ...args);
+    };
+    try {
+      const rows1 = listSessions(150);
+      assert.equal(rows1.length, 1);
+      assert.equal(rows1[0].mtime, 1796936815257);
+      assert.ok(Number.isInteger(rows1[0].mtime), "listSessions 必须输出整数毫秒 mtime");
+
+      headReads = 0;
+      const rows2 = listSessions(150);
+      assert.equal(rows2[0].mtime, 1796936815257);
+      assert.equal(headReads, 0, "二次 listSessions 必须命中 KIND_CACHE 与 PEEK_CACHE，零额外重读");
+
+      const sr = await searchSessions("fractional mtime regression token");
+      assert.equal(sr.results.length, 1);
+      assert.equal(sr.results[0].mtime, 1796936815257);
+      assert.ok(Number.isInteger(sr.results[0].mtime), "searchSessions 必须输出整数毫秒 mtime");
+    } finally {
+      fs.statSync = origStat;
+      fs.readSync = origRead;
+    }
+  } finally {
+    PATHS.projects = old;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

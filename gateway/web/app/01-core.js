@@ -1336,14 +1336,24 @@ if (/[?&](t|k)=/.test(location.search) || /[#&]k=/.test(location.hash)) history.
       }
       return (s.startsWith("/") ? "/" : "") + out.join("/");
     };
-    const ro = !!(opts.readonly || /\/\.gemini\/antigravity-cli\/brain\//.test(normPath(path)));
+    const isBlockedBrainPath = (p) => {
+      const m = /\/\.gemini\/antigravity-cli\/brain\/(.*)$/.exec(normPath(p));
+      if (!m) return false;
+      const segs = m[1].split("/").filter(Boolean);
+      if (segs.length < 2 || segs[0].startsWith(".")) return true;
+      for (let i = 1; i < segs.length; i++) {
+        if (segs[i].startsWith(".") && !(segs[i] === ".user_uploaded" && i < segs.length - 1)) return true;
+      }
+      return false;
+    };
+    const hideShare = !!(opts.readonly || isBlockedBrainPath(path));
     $("lightbox-img").src = fileUrl(path);
     $("lightbox-cap").textContent = String(path || "").split("/").pop();
     lightboxEl.dataset.path = path;
     const dl = $("lightbox-dl");
     if (dl) {
-      dl.classList.toggle("hidden", ro);
-      if (!ro) dl.innerHTML = shareIco() + esc(t("分享"));
+      dl.classList.toggle("hidden", hideShare);
+      if (!hideShare) dl.innerHTML = shareIco() + esc(t("分享"));
     }
     MO.cancel(lightboxEl); lightboxEl.classList.remove("hidden");
   }

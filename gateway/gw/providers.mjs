@@ -10,7 +10,22 @@ import { NEXT, fetchText, readJsonObj, sendJson } from "./http.mjs";
 import { readSmallFile } from "./saferead.mjs";
 import { isObj, loadState, saveState, stateUnread, writeAtomic } from "./statefile.mjs";
 import { onShutdown } from "./crashguard.mjs";
-import { OPENAI_MODEL_RE, chatUrl, closeOpenAiIngress, modelsUrlOf, normalizeBase, redactKey } from "./openaicompat.mjs";
+import {
+  DEFAULT_OPENAI_MAX_CONCURRENCY,
+  MAX_OPENAI_MAX_CONCURRENCY,
+  MIN_OPENAI_MAX_CONCURRENCY,
+  OPENAI_MODEL_RE,
+  chatUrl,
+  closeOpenAiIngress,
+  modelsUrlOf,
+  normalizeBase,
+  normalizeMaxConcurrency,
+  parseMaxConcurrency,
+  providerAllowsWorkflow,
+  redactKey,
+  updateOpenAiAllowWorkflow,
+  updateOpenAiConcurrency,
+} from "./openaicompat.mjs";
 
 // ── 厂商配置（收敛至 Google Antigravity / Gemini）───────────────────────
 const PROVIDERS_FILE = path.join(CFG.home, "ccapp-providers.json");
@@ -116,6 +131,7 @@ const PRESETS = {
     baseUrl: "",
     modelsUrl: "",
     defaultModel: "",
+    maxConcurrency: DEFAULT_OPENAI_MAX_CONCURRENCY,
     hint: "通过网关内置的 Gemini→OpenAI 适配层，连接任意 OpenAI Chat Completions 兼容接口（含本机中转桥）。agy 只拿到本机一次性密钥，上游 Key 不出网关。",
     hintEn: "Connects any OpenAI Chat Completions endpoint (including a local relay bridge) through the gateway's built-in Gemini adapter. agy only receives a one-time loopback key; the upstream key never leaves the gateway.",
     fallbackModels: [],
@@ -188,6 +204,11 @@ function composeProvider(id, raw) {
     if (Array.isArray(raw.extraModels)) {
       const cleanExtra = extraModelsOf(raw);
       if (cleanExtra.length) v.extraModels = cleanExtra;
+    }
+    if (pre.protocol === "openai") {
+      const mc = parseMaxConcurrency(raw.maxConcurrency);
+      if (mc != null) v.maxConcurrency = mc;
+      if (raw.allowWorkflow === true) v.allowWorkflow = true;
     }
   }
   if (raw && Array.isArray(raw.fallbackModels) && raw.fallbackModels.length) v.fallbackModels = cleanModels(raw.fallbackModels);
@@ -334,6 +355,7 @@ function providerView(id, v) {
     baseUrl: v.baseUrl || "", modelsUrl: v.modelsUrl || "", authStyle: v.authStyle || "gemini-api-key",
     protocol: v.protocol === "gemini" || v.protocol === "openai" ? v.protocol : "",
     defaultModel: v.defaultModel || null, fastModel: v.fastModel || null, inlineImages: !!v.inlineImages, contextWindow: Number(v.contextWindow) || 0,
+    ...(v.protocol === "openai" ? { maxConcurrency: normalizeMaxConcurrency(v.maxConcurrency), ...(v.allowWorkflow === true ? { allowWorkflow: true } : {}) } : {}),
     extraModels: v.custom ? extraModelsOf(v) : [],
     keyUrl: v.keyUrl || null, hint: v.hint || "", hintEn: v.hintEn || "",
     hasKey: !v.login && !!key, keyTail: !v.login && key ? key.slice(-4) : "",
@@ -353,7 +375,8 @@ export function upsertProvider(id, b) {
   const customEditable = pre.custom && (
     ("baseUrl" in b && str(b.baseUrl) !== str(prevRaw.baseUrl || pre.baseUrl)) ||
     ("modelsUrl" in b && str(b.modelsUrl) !== str(prevRaw.modelsUrl || "")) ||
-    "contextWindow" in b || "extraModels" in b
+    "contextWindow" in b || "extraModels" in b ||
+    (pre.protocol === "openai" && ("maxConcurrency" in b || "allowWorkflow" in b))
   );
   if (!pre.login && "apiKey" in b && !str(b.apiKey) && !cur.apiKey && !b.clearKey && !customEditable
     && !["defaultModel", "fastModel"].some((k) => k in b && str(b[k]) && str(b[k]) !== str(cur[k]))) {
@@ -399,6 +422,25 @@ export function upsertProvider(id, b) {
       const clean = extraModelsOf({ extraModels: list });
       if (clean.length) cur.extraModels = clean; else delete cur.extraModels;
     }
+    if (pre.protocol === "openai" && "maxConcurrency" in b) {
+      if (b.maxConcurrency === null || (typeof b.maxConcurrency === "string" && b.maxConcurrency.trim() === "")) {
+        delete cur.maxConcurrency;
+      } else {
+        const mc = parseMaxConcurrency(b.maxConcurrency);
+        if (mc != null) {
+          cur.maxConcurrency = mc;
+        } else {
+          return {
+            error: "bad_max_concurrency",
+            message: tz("并发上限需为 {min} 到 {max} 之间的整数", { min: MIN_OPENAI_MAX_CONCURRENCY, max: MAX_OPENAI_MAX_CONCURRENCY }),
+          };
+        }
+      }
+    }
+    if (pre.protocol === "openai" && "allowWorkflow" in b) {
+      if (b.allowWorkflow === true) cur.allowWorkflow = true;
+      else delete cur.allowWorkflow;
+    }
     // OpenAI 兼容接口三项缺一不可：地址、模型名、Key（清 Key 时不拦）
     if (pre.protocol === "openai" && !b.clearKey) {
       const eff = composeProvider(id, cur);
@@ -438,7 +480,16 @@ export function upsertProvider(id, b) {
     if (previous === undefined) delete PROVIDERS_RAW.providers[id]; else PROVIDERS_RAW.providers[id] = previous;
     throw error;
   }
-  if (pre.protocol === "openai" && (b.clearKey || keyCleared || connChanged)) closeOpenAiIngress();
+  if (pre.protocol === "openai") {
+    if (b.clearKey || keyCleared || connChanged) {
+      closeOpenAiIngress();
+    } else {
+      // maxConcurrency / allowWorkflow 不进入连接指纹：原地热更新运行中调度器，零 409、零重建桥、零冷重启 ACP_POOL。
+      const effNext = composeProvider(id, cur);
+      updateOpenAiConcurrency(effNext.maxConcurrency, effNext);
+      updateOpenAiAllowWorkflow(providerAllowsWorkflow(effNext), effNext);
+    }
+  }
   if (id === PROVIDER.id) applyProvider();
   dropModelCache();
   if (b.clearKey || keyCleared) {

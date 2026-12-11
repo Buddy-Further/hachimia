@@ -18,7 +18,7 @@ import { MISC, NAMES, findSessionFile, saveNames } from "./sessions.mjs";
 import { isInjected } from "./integrity.mjs";
 import { publish } from "./bus.mjs";
 import { flushUsage, usageAdd } from "./usage.mjs";
-import { flushAgyUsageState, hasBrainTranscript, normAgyModel, recordRpcFallbackUsage, registerBrainParent, scanAgyBrainConv } from "./agy-usage.mjs";
+import { flushAgyUsageState, hasBrainTranscript, normAgyModel, recordRpcFallbackUsage, registerBrainParent, resolveUsageModel, scanAgyBrainConv } from "./agy-usage.mjs";
 
 const CJK = /[㐀-鿿豈-﫿]/;
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -493,17 +493,18 @@ export function autoTitle(sid, P, model) {
 async function settleAutoTitleUsage(r, targetSid, P, modelUsed) {
   if (!r) return;
   const provId = P?.id || "antigravity";
+  const openAiModel = P?.protocol === "openai" ? String(P.defaultModel || modelUsed || "").trim() : "";
   let touched = false;
   if (r.brainConvId && hasBrainTranscript(r.brainConvId)) {
     if (targetSid) registerBrainParent(r.brainConvId, targetSid);
-    await scanAgyBrainConv(r.brainConvId, { rootSid: targetSid, providerId: provId });
+    await scanAgyBrainConv(r.brainConvId, { rootSid: targetSid, providerId: provId, ...(openAiModel ? { model: openAiModel } : {}) });
     touched = true;
   } else {
     const tin = Number(r.tin) || 0;
     const tout = Number(r.tout) || 0;
     const tcache = Number(r.tcache) || 0;
     if (tin + tout + tcache > 0) {
-      const normM = normAgyModel(modelUsed || P?.defaultModel || "antigravity");
+      const normM = resolveUsageModel(modelUsed || P?.defaultModel || "antigravity", provId, openAiModel);
       const receiptConvId = r.brainConvId || r.rawConvId || targetSid;
       if (r.rawConvId && targetSid && r.rawConvId !== targetSid) registerBrainParent(r.rawConvId, targetSid);
       recordRpcFallbackUsage({
@@ -536,7 +537,9 @@ async function run(sid, P, model) {
   const reply = await firstReply(found.file).catch(() => "");
   // 指定的型号得在这家现在的清单里：换了全局接口后，旧值别带给新那家（撞名就会用一个没给它选过的型号计费 —— v0515 复核低-3）
   const tm = SETTINGS.titleModel;
-  const m = tm && P.id === PROVIDER.id && cachedModels(P).some((x) => x.id === tm) ? tm : model || "";
+  const m = P.protocol === "openai"
+    ? String(P.defaultModel || "").trim()
+    : (tm && P.id === PROVIDER.id && cachedModels(P).some((x) => x.id === tm) ? tm : model || "");
   const item = { n: 1, open: true, src: q, reply, prev: null };
   let fix = null;
   for (let round = 0; round < 2; round++) {

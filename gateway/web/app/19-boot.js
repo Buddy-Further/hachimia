@@ -235,6 +235,8 @@
       $("btn-share-logs").closest(".srow").classList.toggle("hidden", !isApp);
       $("btn-issue").closest(".srow").classList.toggle("hidden", !isApp);
       $("btn-ledger").classList.toggle("hidden", !s.hasLedger);
+      const usShare = $("us-share");
+      if (usShare) usShare.classList.toggle("hidden", !canShare() && !navigator.canShare);
       paintModel(curModel() || s.model || "—");
       state.model = s.model;
       // 登录态以 /api/status 的 auth 为准：配了「官方账户」不等于真的还登着；问不出（unknown）不算未登录，

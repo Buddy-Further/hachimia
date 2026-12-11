@@ -2535,4 +2535,7 @@ window.I18N_DICT.en = {
   "OpenAI 兼容接口还没填有效的模型名": "No valid model name is configured for the OpenAI-compatible endpoint",
   "OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。": "The OpenAI-compatible endpoint isn't configured yet — enter the endpoint URL, model name, and API key in the setup card below.",
   "当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。": "The current ACP permission channel does not support returning question answers; please only confirm whether to allow the call, or reply directly in the chat.",
+  "并发上限需为 {min} 到 {max} 之间的整数": "Max concurrency must be an integer between {min} and {max}",
+  "当前为 {mode} 模式（非 Google OAuth），已自动切换为受控兼容团队模式（2 层叶角色编排：hachimia-team-*）。": "Currently in {mode} mode (non-Google OAuth); automatically switched to controlled compatible team mode (2-layer leaf-role orchestration: hachimia-team-*).",
+  "当前为 {mode} 模式（非 Google OAuth），已自动启用兼容版 /boost（hachimia-team-researcher 深度调研 → hachimia-team-reviewer 独立反驳复核 → 汇总输出）。": "Currently in {mode} mode (non-Google OAuth); automatically enabled compatible /boost (hachimia-team-researcher deep research → hachimia-team-reviewer independent adversarial review → synthesized output).",
 };

@@ -337,8 +337,9 @@
     $("us-models-card").classList.toggle("hidden", !msum);
     $("us-share-bar").innerHTML = parts.map(([n, v, c]) => `<i style="flex:${v};background:${c}" data-tip="${esc(n)}：${Math.round((v / msum) * 100)}%"></i>`).join("") + '<div class="tip"></div>';
     $("us-share-leg").innerHTML = parts.map(([n, v, c]) => `<span><b class="sw" style="background:${c}"></b>${esc(n)} <span class="num">${Math.max(1, Math.round((v / msum) * 100))}%</span></span>`).join("");
-    // 最费的对话：本月按 token 排前 5
-    const titleOf = (id) => ((state.sessions || []).find((x) => x.id === id) || {}).title;
+    // 最费的对话：本月按 token 排前 5（合并在跑首轮会话；原生隔离页由 loadUsage 补拉 /api/sessions）
+    const sessList = typeof sessionsWithLive === "function" ? sessionsWithLive() : (state.sessions || []);
+    const titleOf = (id) => (sessList.find((x) => x.id === id) || {}).title;
     const top = Object.entries(month.st).sort((a, b) => b[1] - a[1]).slice(0, 5);
     $("us-top").innerHTML = top.length ? top.map(([id, v], i) => `<div class="row" data-sid="${esc(id)}"><span class="rank num">${i + 1}</span><span class="grow t1">${esc(titleOf(id) || t("（较早或已删除的会话）"))}</span><span class="num muted">${usTok(v)}</span></div>`).join("")
       : `<div class="row"><span class="tiny">${esc(us.raw && !us.raw.imported ? t("正在从历史会话补算…") : t("这个月还没有记录"))}</span></div>`;
@@ -391,8 +392,18 @@
     });
     if (usDash.quota || usDash.quotaLimits || us.raw || us.err) usPaint();
   });
+  let usSessSyncAt = 0;
+  function usSyncSessions() {
+    if (typeof loadSessions !== "function") return;
+    const now = Date.now();
+    if ((state.sessions || []).length && now - usSessSyncAt < 15000) return;
+    usSessSyncAt = now;
+    loadSessions().then((res) => { if (res === true && curPage === "usage" && us.raw) usPaint(); })
+      .catch(() => { /* 会话列表刷新失败时保留占位标题 */ });
+  }
   async function loadUsage() {
     const ok = latest("usage");
+    usSyncSessions();
     try {
       const r = await api("/api/usage?detail=quarter");
       if (!ok()) return;

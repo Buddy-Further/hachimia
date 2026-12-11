@@ -56,10 +56,18 @@ const { onPublish } = await import("../gw/bus.mjs");
 const { closeAcpSession, closeAllAcpClients, poolKey, runAcpTurn } = await import("../gw/acp.mjs");
 const { ACP_POOL } = await import("../gw/acp-pool.mjs");
 const { acpSessionFile } = await import("../gw/acp-store.mjs");
-const { clearSessModel, setSessModel } = await import("../gw/sessmodel.mjs");
+const { clearSessModel, effectiveModel, sessModel, setSessModel } = await import("../gw/sessmodel.mjs");
 const { PROJECTS, routeProjects } = await import("../gw/projects.mjs");
 const { _schedForTest, routeSched } = await import("../gw/sched.mjs");
-const { prepareAcpTurnInput } = await import("../gw/run.mjs");
+const { execIntent, prepareAcpTurnInput } = await import("../gw/run.mjs");
+const { USAGE } = await import("../gw/usage.mjs");
+const {
+  getAgyUsageState,
+  recordRpcFallbackUsage,
+  registerBrainParent,
+  resolveUsageModel,
+  scanAgyBrain,
+} = await import("../gw/agy-usage.mjs");
 
 after(() => {
   closeOpenAiIngress();
@@ -1563,5 +1571,137 @@ test("prepareAcpTurnInput 对 protocol=openai（含大小写）跳过 prepareMed
     ]);
   } finally {
     fs.rmSync(mediaDir, { recursive: true, force: true });
+  }
+});
+
+test("OpenAI 兼容接口：异家模型钉选自动归一（sessmodel / effectiveModel / execIntent），不伪报 Claude 或 Gemini", async () => {
+  const sidOai = "11111111-1111-4111-8111-111111111111";
+  const sidAg = "22222222-2222-4222-8222-222222222222";
+  const up = await startUpstream((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  try {
+    const saved = upsertProvider("openai", { baseUrl: up.baseUrl, defaultModel: "gpt-6.2-astra", apiKey: "sk-oai-norm-123456" });
+    assert.equal(saved.ok, true);
+    dropModelCache();
+
+    // 模拟历史 bug 或旧客户端把 claude-opus-5-5 误钉到 openai 上
+    setSessModel(sidOai, { provider: "openai", model: "claude-opus-5-5", effort: "xhigh" });
+    assert.equal(sessModel(sidOai)?.provider, "openai");
+    assert.equal(sessModel(sidOai)?.model, "", "异家模型名不得持久化留在 openai 钉选上");
+    assert.equal(effectiveModel(sidOai).model, "gpt-6.2-astra");
+    assert.equal(execIntent({ sessionId: sidOai }).model, "gpt-6.2-astra");
+
+    // /api/models?sid=... 的 current 应返回真实 defaultModel
+    const rm = await callGw(routeModels, "GET", `/api/models?sid=${sidOai}`);
+    assert.equal(rm.status, 200);
+    assert.equal(rm.json.provider, "openai");
+    assert.equal(rm.json.current, "gpt-6.2-astra");
+
+    // 修改 openai defaultModel 后，已钉选会话自动跟随新配置模型（含合法 -high 后缀不被误裁）
+    const saved2 = upsertProvider("openai", { defaultModel: "o3-mini-high" });
+    assert.equal(saved2.ok, true);
+    assert.equal(effectiveModel(sidOai).model, "o3-mini-high");
+    assert.equal(execIntent({ sessionId: sidOai }).model, "o3-mini-high");
+
+    // Antigravity 官方会话钉选 claude-opus-5-5 不受影响
+    setSessModel(sidAg, { provider: "antigravity", model: "claude-opus-5-5", effort: "high" });
+    assert.equal(sessModel(sidAg)?.model, "claude-opus-5-5");
+    assert.equal(effectiveModel(sidAg).model, "claude-opus-5-5");
+    assert.equal(execIntent({ sessionId: sidAg }).model, "claude-opus-5-5");
+  } finally {
+    clearSessModel(sidOai);
+    clearSessModel(sidAg);
+    upsertProvider("openai", { clearKey: true });
+    await up.close();
+  }
+});
+
+test("OpenAI 兼容接口用量归类：brain 占位模型 gemini-3.1-pro-low（含子代理与兜底）改记真实上游模型", async () => {
+  const mainSid = "33333333-3333-4333-8333-333333333333";
+  const subCid = "44444444-4444-4444-8444-444444444444";
+  const unpinnedSid = "55555555-5555-4555-8555-555555555555";
+  const agSid = "66666666-6666-4666-8666-666666666666";
+  const brainDir = fs.mkdtempSync(path.join(tmpHome, "oai-brain-"));
+  const writeTranscript = (cid, lines) => {
+    const dir = path.join(brainDir, cid, ".system_generated", "logs");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "transcript.jsonl"), lines.map((x) => JSON.stringify(x)).join("\n") + "\n");
+  };
+  const sumModel = (modelName) => {
+    let tot = 0;
+    for (const b of Object.values(USAGE.quarters || {})) tot += Number(b?.mt?.[modelName] || 0);
+    return tot;
+  };
+  const up = await startUpstream((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  try {
+    const saved = upsertProvider("openai", { baseUrl: up.baseUrl, defaultModel: "gpt-6.2-astra", apiKey: "sk-oai-usage-123456" });
+    assert.equal(saved.ok, true);
+    setSessModel(mainSid, { provider: "openai", model: "" });
+    registerBrainParent(subCid, mainSid);
+
+    assert.equal(resolveUsageModel("gemini-3.1-pro-low", "openai"), "gpt-6.2-astra");
+    assert.equal(resolveUsageModel("gemini-3.1-pro-low", "antigravity"), "gemini-3.1-pro");
+
+    const nowIso = new Date().toISOString();
+    writeTranscript(mainSid, [
+      { step_index: 0, type: "USER_INPUT", created_at: nowIso, content: "hi" },
+      { step_index: 1, type: "PLANNER_RESPONSE", created_at: nowIso, model: "gemini-3.1-pro-low", input_tokens: 1000, cache_read_tokens: 4000, output_tokens: 200 },
+    ]);
+    writeTranscript(subCid, [
+      { step_index: 0, type: "PLANNER_RESPONSE", created_at: nowIso, model: "gemini-3.1-pro-low", input_tokens: 500, cache_read_tokens: 1500, output_tokens: 100 },
+    ]);
+    writeTranscript(unpinnedSid, [
+      { step_index: 0, type: "USER_INPUT", created_at: nowIso, content: "unpinned" },
+      { step_index: 1, type: "PLANNER_RESPONSE", created_at: nowIso, model: "gemini-3.1-pro-low", input_tokens: 300, cache_read_tokens: 700, output_tokens: 50 },
+    ]);
+    writeTranscript(agSid, [
+      { step_index: 0, type: "USER_INPUT", created_at: nowIso, content: "official" },
+      { step_index: 1, type: "PLANNER_RESPONSE", created_at: nowIso, model: "claude-opus-5-5-high", input_tokens: 400, cache_read_tokens: 600, output_tokens: 80 },
+    ]);
+
+    const before31 = sumModel("gemini-3.1-pro");
+    const beforeGpt = sumModel("gpt-6.2-astra");
+    const beforeOpus = sumModel("claude-opus-5-5");
+
+    await scanAgyBrain({
+      brainDir,
+      focusConvs: [mainSid, subCid, unpinnedSid, agSid],
+      activeProviderMap: { [unpinnedSid]: "openai" },
+      activeModelMap: { [unpinnedSid]: "gpt-6.2-astra" },
+    });
+
+    assert.equal(sumModel("gemini-3.1-pro") - before31, 0, "OpenAI 兼容桥用量绝不得再归入 gemini-3.1-pro");
+    assert.equal(sumModel("gpt-6.2-astra") - beforeGpt, (1000 + 4000 + 200) + (500 + 1500 + 100) + (300 + 700 + 50));
+    assert.equal(sumModel("claude-opus-5-5") - beforeOpus, 400 + 600 + 80);
+
+    // 确认未钉选的 openai 会话记住了 providerId/upstreamModel，后续哪怕没传 activeProviderMap 也能保持正确归类
+    const convRec = getAgyUsageState().convs[unpinnedSid];
+    assert.equal(convRec?.providerId, "openai");
+    assert.equal(convRec?.upstreamModel, "gpt-6.2-astra");
+
+    // RPC 兜底记账同样将占位名转为上游模型
+    const beforeFb = sumModel("gpt-6.2-astra");
+    recordRpcFallbackUsage({
+      convId: "77777777-7777-4777-8777-777777777777",
+      rootSid: "77777777-7777-4777-8777-777777777777",
+      turnId: "oai-fb-1",
+      providerId: "openai",
+      model: "gemini-3.1-pro-low",
+      iTok: 900,
+      oTok: 100,
+      cTok: 400,
+    });
+    assert.equal(sumModel("gpt-6.2-astra") - beforeFb, 1000);
+    assert.equal(sumModel("gemini-3.1-pro") - before31, 0);
+  } finally {
+    clearSessModel(mainSid);
+    upsertProvider("openai", { clearKey: true });
+    fs.rmSync(brainDir, { recursive: true, force: true });
+    await up.close();
   }
 });

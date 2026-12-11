@@ -2484,4 +2484,7 @@ window.I18N_DICT["ko"] = {
   "OpenAI 兼容接口还没填有效的模型名": "OpenAI 호환 엔드포인트의 유효한 모델 이름이 입력되지 않았습니다",
   "OpenAI 兼容接口还没配好，到下方配置卡片填上接口地址、模型名和 API Key 即可。": "OpenAI 호환 엔드포인트가 아직 설정되지 않았습니다. 아래 설정 카드에 엔드포인트 주소, 모델 이름, API Key를 입력하면 됩니다.",
   "当前 ACP 权限通道不支持回传提问答案，请只确认是否允许调用，或在对话中直接回复。": "현재 ACP 권한 채널은 질문 답변 전달을 지원하지 않습니다. 호출 허용 여부만 확인하거나 대화에서 직접 답장해 주세요.",
+  "并发上限需为 {min} 到 {max} 之间的整数": "동시 실행 상한은 {min}~{max} 사이의 정수여야 합니다",
+  "当前为 {mode} 模式（非 Google OAuth），已自动切换为受控兼容团队模式（2 层叶角色编排：hachimia-team-*）。": "현재 {mode} 모드(Google OAuth 아님)이므로 제어된 호환 팀 모드(2계층 리프 역할 오케스트레이션: hachimia-team-*)로 자동 전환되었습니다.",
+  "当前为 {mode} 模式（非 Google OAuth），已自动启用兼容版 /boost（hachimia-team-researcher 深度调研 → hachimia-team-reviewer 独立反驳复核 → 汇总输出）。": "현재 {mode} 모드(Google OAuth 아님)이므로 호환 버전 /boost(hachimia-team-researcher 심층 조사 → hachimia-team-reviewer 독립 반박 검토 → 종합 출력)가 자동으로 활성화되었습니다.",
 };

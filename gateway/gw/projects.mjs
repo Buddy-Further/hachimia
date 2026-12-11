@@ -170,7 +170,7 @@ function memoryEntries(p) {
     out.push({ file, name: file.slice(0, -3), isIndex: file === "MEMORY.md", size: st.size, mtime: st.mtimeMs });
   }
   out.sort((a, b) => (b.isIndex - a.isIndex) || (b.mtime - a.mtime) || a.file.localeCompare(b.file));
-  return out.slice(0, MEM_MAX_FILES);
+  return out.slice(0, MEM_MAX_FILES).map((x) => ({ ...x, mtime: Math.floor(x.mtime) }));
 }
 
 /** 纯只读读取单条记忆文件：单层 .md 文件名 + lstat + O_NOFOLLOW|O_NONBLOCK + fstat/fd 路径复核 + 限长读取 */
@@ -230,7 +230,7 @@ function readMemoryFile(p, fileParam) {
         name: file.slice(0, -3),
         isIndex: file === "MEMORY.md",
         size: total,
-        mtime: fst.mtimeMs,
+        mtime: Math.floor(fst.mtimeMs),
         text: Buffer.concat(chunks, total).toString("utf8"),
       },
     };

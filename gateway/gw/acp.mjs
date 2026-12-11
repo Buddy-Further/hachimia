@@ -262,7 +262,7 @@ export async function runAcpTurn({
       }
       const observable = Boolean(t.observable === true || prev?.observable || hasBytes || lpReady);
       const lastActiveAt = observable
-        ? (Number(t.lastActiveAt) || prev?.lastActiveAt || nowAt)
+        ? Math.floor(Number(t.lastActiveAt) || prev?.lastActiveAt || nowAt)
         : 0;
       const item = {
         id: String(t.id),
@@ -1276,7 +1276,7 @@ export async function runAcpTurn({
               logPath: l.logPath,
               observable: true,
               startedAt: cand.startedAt || now,
-              lastActiveAt: l.mtimeMs || now,
+              lastActiveAt: Math.floor(l.mtimeMs) || now,
               bytes: l.size,
             });
             lastBgProgressAt = now;
