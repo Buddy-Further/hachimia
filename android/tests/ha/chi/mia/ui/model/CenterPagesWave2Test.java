@@ -743,9 +743,12 @@ public final class CenterPagesWave2Test {
                 "displayVersion & stableKey for " + z.version());
         }
 
+        int idxLatest = ChangelogModels.findVersionIndex(zh, "v" + zh.get(0).version());
         int idx17 = ChangelogModels.findVersionIndex(zh, "v0.2.17");
         int idx16 = ChangelogModels.findVersionIndex(en, "0.2.16+gitsha");
-        check(idx17 >= 0 && zh.get(idx17).prerelease(), "0.2.17 found and marked prerelease");
+        check(idxLatest == 0 && zh.get(0).prerelease() == en.get(0).prerelease(),
+            "latest changelog entry found with v-prefix and zh/en prerelease aligned");
+        check(idx17 >= 0, "0.2.17 found with v-prefix");
         check(idx16 >= 0 && !en.get(idx16).prerelease(), "0.2.16 found and not prerelease");
     }
 

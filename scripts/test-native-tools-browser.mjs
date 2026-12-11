@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
+import { accessSync, constants as fsConst } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -11,6 +12,18 @@ import vm from 'node:vm';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
+function resolveChromiumBin() {
+  if (process.env.CHROMIUM_BIN) return process.env.CHROMIUM_BIN;
+  const names = ['chromium-headless', 'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const name of names) {
+    for (const dir of dirs) {
+      const full = path.join(dir, name);
+      try { accessSync(full, fsConst.X_OK); return full; } catch { /* probe next */ }
+    }
+  }
+  return 'chromium-headless';
+}
 const root = fileURLToPath(new URL('..', import.meta.url));
 const work = await fs.mkdtemp(path.join(process.env.TMPDIR || os.tmpdir(), 'nt-'));
 const assets = path.join(root, 'android/assets'), web = path.join(root, 'gateway/web');
@@ -138,7 +151,7 @@ try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   port = server.address().port;
   const profile = path.join(work, 'p');
-  child = spawn(process.env.CHROMIUM_BIN || 'chromium-headless', [
+  child = spawn(resolveChromiumBin(), [
     '--headless=new', '--no-sandbox', '--disable-gpu', '--no-zygote', '--disable-dev-shm-usage',
     '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile,
     '--no-first-run', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--no-proxy-server',
