@@ -31,7 +31,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * 纯 ui/widgets Markdown 块级解析与 5 皮肤原生渲染器（复用 WhatsNewDoc / ParagraphTextView / TableBlockView / CodeBlockView）。
+ * 纯 ui/widgets Markdown 块级解析与 4 皮肤原生渲染器（复用 WhatsNewDoc / ParagraphTextView / TableBlockView / CodeBlockView）。
  * 支持 H1-H4 锚点 TOC、段落、列表、任务复选框、引用/Callout、GFM 表格、围栏代码、&lt;details&gt; 折叠卡、图片与 24KiB 分块虚拟化。
  */
 public final class NativeMarkdownListHelper {

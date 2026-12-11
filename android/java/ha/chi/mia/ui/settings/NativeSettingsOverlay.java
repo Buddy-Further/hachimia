@@ -6,11 +6,11 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
-import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -168,13 +168,21 @@ public final class NativeSettingsOverlay extends FrameLayout {
     public boolean isOpen() { return opened; }
     public String currentCategory() { return activeCat; }
 
+    public static String resolveInitialCategory(String cat, boolean wideMode, String lastWideCat) {
+        return isKnownCat(cat) ? cat : (wideMode ? (lastWideCat != null && isKnownCat(lastWideCat) ? lastWideCat : "general") : null);
+    }
+
     public void open(String cat, boolean triggerIssue, boolean focusProfile) {
         if (destroyed) return;
         boolean wasOpen = opened; opened = true; paused = false; setVisibility(VISIBLE);
-        wideMode = computeWide(getWidth());
-        String target = isKnownCat(cat) ? cat : (wideMode ? (lastWideCat != null ? lastWideCat : "general") : null);
-        if (!wasOpen) { activeCat = null; activePane = null; }
-        syncLayoutChrome(resolveWidth(getWidth()), resolveHeight(getHeight())); selectCategory(target, triggerIssue, focusProfile); probeUpdateBadge();
+        int w = resolveWidth(getWidth()), h = resolveHeight(getHeight());
+        wideMode = computeWide(w);
+        String target = resolveInitialCategory(cat, wideMode, lastWideCat);
+        if (!wasOpen) {
+            activeCat = null; activePane = null;
+            if (target == null) navScroll.scrollTo(0, 0);
+        }
+        syncLayoutChrome(w, h); selectCategory(target, triggerIssue, focusProfile); probeUpdateBadge();
     }
     public void close() { if (opened) closeInternal(true); }
     private void closeInternal(boolean notifyHost) {
@@ -381,16 +389,22 @@ public final class NativeSettingsOverlay extends FrameLayout {
     }
     private int resolveWidth(int wPx) {
         if (wPx > 0) return wPx;
-        return getWidth() > 0 ? getWidth() : (getParent() instanceof View pv && pv.getWidth() > 0 ? pv.getWidth() : getResources().getDisplayMetrics().widthPixels);
+        if (getWidth() > 0) return getWidth();
+        for (ViewParent p = getParent(); p instanceof View pv; p = pv.getParent()) {
+            if (pv.getWidth() > 0) return pv.getWidth();
+        }
+        return getResources().getDisplayMetrics().widthPixels;
     }
     private int resolveHeight(int hPx) {
         if (hPx > 0) return hPx;
-        return getHeight() > 0 ? getHeight() : (getParent() instanceof View pv && pv.getHeight() > 0 ? pv.getHeight() : getResources().getDisplayMetrics().heightPixels);
+        if (getHeight() > 0) return getHeight();
+        for (ViewParent p = getParent(); p instanceof View pv; p = pv.getParent()) {
+            if (pv.getHeight() > 0) return pv.getHeight();
+        }
+        return getResources().getDisplayMetrics().heightPixels;
     }
     private boolean computeWide(int wPx) {
-        DisplayMetrics dm = getResources().getDisplayMetrics();
-        int w = wPx > 0 ? wPx : (getParent() instanceof View pv && pv.getWidth() > 0 ? pv.getWidth() : dm.widthPixels);
-        return w / Math.max(1f, theme.density) >= SkinPageMetrics.SETTINGS_BREAKPOINT_DP;
+        return resolveWidth(wPx) / Math.max(1f, theme.density) >= SkinPageMetrics.SETTINGS_BREAKPOINT_DP;
     }
     public static boolean isKnownCat(String id) { return id != null && findSpec(id) != null; }
     private static CatSpec findSpec(String id) { for (CatSpec s : CATS) if (s.id().equals(id)) return s; return null; }

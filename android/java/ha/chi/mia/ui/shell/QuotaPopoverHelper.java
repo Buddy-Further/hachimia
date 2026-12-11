@@ -96,6 +96,7 @@ public final class QuotaPopoverHelper {
         bodyBox.setOrientation(LinearLayout.VERTICAL);
         PopupWindow pop = new PopupWindow(card, popW, WindowManager.LayoutParams.WRAP_CONTENT, true);
         ThemeDialogHelper.preparePopupWindow(pop, ctx, bg, elevPx);
+        pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
 
         ActiveState st = new ActiveState(pop, card, bodyBox, theme);
         st.usage = usage == null ? ContextUsageState.EMPTY : usage;

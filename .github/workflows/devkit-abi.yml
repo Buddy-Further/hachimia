@@ -29,6 +29,8 @@ jobs:
 
       - name: 检查 devkit base ABI 漂移
         id: abi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           node devkit/abi-check.mjs --json abi-report.json --markdown abi-report.md
           cat abi-report.md >> "$GITHUB_STEP_SUMMARY"

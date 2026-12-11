@@ -15,7 +15,6 @@ import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -234,9 +233,11 @@ public final class UiToast {
             if (!(view.getLayoutParams() instanceof FrameLayout.LayoutParams lp)) return;
             DisplayMetrics dm = view.getResources().getDisplayMetrics();
             float sd = theme.scaledDensity > 0f ? theme.scaledDensity : (dm != null ? dm.scaledDensity : theme.density);
-            boolean compactHost = fromOverlay && !isDialog && root.getHeight() > 0 && root.getHeight() < theme.dp(460);
-            int top = compactHost ? (Math.max(0, topInsetPx) + theme.dp(8)) : computeTopOffsetPx(topInsetPx, theme.density, sd);
-            if (fromOverlay && root.getHeight() > 0) top = Math.min(top, Math.max(theme.dp(8), root.getHeight() - theme.dp(56)));
+            int rh = root.getHeight();
+            boolean floatDialog = fromOverlay && isDialog && topInsetPx <= 0 && dm != null && rh > 0 && rh < dm.heightPixels - theme.dp(80);
+            boolean compactHost = fromOverlay && !isDialog && rh > 0 && rh < theme.dp(460);
+            int top = floatDialog ? theme.dp(10) : (compactHost ? (Math.max(0, topInsetPx) + theme.dp(8)) : computeTopOffsetPx(topInsetPx, theme.density, sd));
+            if (fromOverlay && rh > 0) top = Math.min(top, Math.max(theme.dp(8), rh - theme.dp(56)));
             int side = theme.dp(20);
             if (lp.topMargin != top || lp.leftMargin != side || lp.rightMargin != side) {
                 lp.topMargin = top; lp.leftMargin = side; lp.rightMargin = side; view.setLayoutParams(lp);

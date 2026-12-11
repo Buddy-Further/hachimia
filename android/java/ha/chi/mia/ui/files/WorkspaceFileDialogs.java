@@ -14,11 +14,11 @@ import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import ha.chi.mia.ui.model.WorkspaceFiles;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -77,7 +77,7 @@ final class WorkspaceFileDialogs {
             .setPositiveButton(NativeTheme.t("确定"), (d, w) -> {
                 String val = input.getText() == null ? "" : input.getText().toString().trim();
                 if (val.isEmpty() || ".".equals(val) || "..".equals(val) || val.indexOf('/') >= 0 || val.indexOf('\0') >= 0) {
-                    Toast.makeText(ctx, NativeTheme.t("名称无效"), Toast.LENGTH_SHORT).show();
+                    UiToast.show(ctx, theme, NativeTheme.t("名称无效"));
                     return;
                 }
                 onConfirm.accept(val);

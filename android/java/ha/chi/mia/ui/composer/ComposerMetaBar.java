@@ -88,6 +88,7 @@ final class ComposerMetaBar extends ViewGroup {
         projectPill.setFocusable(true);
         projectPill.setStateListAnimator(null);
         projectPill.setOnClickListener(v -> {
+            ComposerAttachMenuHelper.clearFocusAndHideIme(getContext(), projectPill);
             if (callbacks != null) callbacks.onProjectClick();
         });
         addView(projectPill);

@@ -44,57 +44,60 @@ final class ComposerPlusSheet {
         Consumer<String> onInsertCommand
     ) {
         if (ctx == null || theme == null) return;
-        int availW = ComposerPopups.availWidthPx(ctx, anchor);
-        int availH = ComposerPopups.availHeightPx(ctx, anchor);
-        boolean asSheet = anchor == null || ComposerPopups.useBottomSheet(availW, theme.density);
+        ComposerAttachMenuHelper.dismissImeAndRunWhenSettled(ctx, anchor, () -> {
+            int availW = ComposerPopups.availWidthPx(ctx, anchor);
+            int availH = ComposerPopups.availHeightPx(ctx, anchor);
+            boolean asSheet = anchor == null || ComposerPopups.useBottomSheet(availW, theme.density);
 
-        int popW = Math.min(theme.dp(360), availW - theme.dp(24));
-        int popMaxH = Math.max(theme.dp(240), availH - theme.dp(80));
-        if (!asSheet && anchor != null) {
-            int[] loc = new int[2];
-            anchor.getLocationInWindow(loc);
-            int roomAbove = loc[1] > theme.dp(160) ? Math.max(theme.dp(160), loc[1] - theme.dp(26)) : popMaxH;
-            popMaxH = Math.min(Math.round(popW * 1.618f), roomAbove);
-        }
-        final int maxH = asSheet ? Math.round(availH * 0.8f) : popMaxH;
-        LinearLayout panel = new LinearLayout(ctx) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                int hMode = MeasureSpec.getMode(heightMeasureSpec);
-                int hSize = MeasureSpec.getSize(heightMeasureSpec);
-                int cap = hMode == MeasureSpec.UNSPECIFIED ? maxH : Math.min(hSize, maxH);
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
+            int popW = Math.min(theme.dp(360), availW - theme.dp(24));
+            int popMaxH = Math.max(theme.dp(240), availH - theme.dp(80));
+            if (!asSheet && anchor != null) {
+                int[] loc = new int[2];
+                anchor.getLocationInWindow(loc);
+                int roomAbove = loc[1] > theme.dp(160) ? Math.max(theme.dp(160), loc[1] - theme.dp(26)) : popMaxH;
+                popMaxH = Math.min(Math.round(popW * 1.618f), roomAbove);
             }
-        };
-        panel.setOrientation(LinearLayout.VERTICAL);
+            final int maxH = asSheet ? Math.round(availH * 0.8f) : popMaxH;
+            LinearLayout panel = new LinearLayout(ctx) {
+                @Override
+                protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                    int hMode = MeasureSpec.getMode(heightMeasureSpec);
+                    int hSize = MeasureSpec.getSize(heightMeasureSpec);
+                    int cap = hMode == MeasureSpec.UNSPECIFIED ? maxH : Math.min(hSize, maxH);
+                    super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
+                }
+            };
+            panel.setOrientation(LinearLayout.VERTICAL);
 
-        final Runnable[] dismissRef = new Runnable[1];
-        if (asSheet) {
-            panel.setBackground(ComposerPopups.sheetTopPanelBg(theme));
-            panel.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(14));
-            View grab = new View(ctx);
-            GradientDrawable grabBg = new GradientDrawable();
-            grabBg.setColor(theme.tokens.border);
-            grabBg.setCornerRadius(theme.dpF(2f));
-            grab.setBackground(grabBg);
-            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(theme.dp(36), theme.dp(4));
-            glp.gravity = Gravity.CENTER_HORIZONTAL;
-            glp.bottomMargin = theme.dp(10);
-            panel.addView(grab, glp);
-        } else {
-            Drawable popBg = ComposerPopups.popoverPanelBg(theme, ComposerPopups.panelColor(theme), 16f);
-            panel.setBackground(popBg);
-            panel.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
-            PopupWindow pop = new PopupWindow(panel, popW, ViewGroup.LayoutParams.WRAP_CONTENT, true);
-            dismissRef[0] = pop::dismiss;
+            final Runnable[] dismissRef = new Runnable[1];
+            if (asSheet) {
+                panel.setBackground(ComposerPopups.sheetTopPanelBg(theme));
+                panel.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(14));
+                View grab = new View(ctx);
+                GradientDrawable grabBg = new GradientDrawable();
+                grabBg.setColor(theme.tokens.border);
+                grabBg.setCornerRadius(theme.dpF(2f));
+                grab.setBackground(grabBg);
+                LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(theme.dp(36), theme.dp(4));
+                glp.gravity = Gravity.CENTER_HORIZONTAL;
+                glp.bottomMargin = theme.dp(10);
+                panel.addView(grab, glp);
+            } else {
+                Drawable popBg = ComposerPopups.popoverPanelBg(theme, ComposerPopups.panelColor(theme), 16f);
+                panel.setBackground(popBg);
+                panel.setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8));
+                PopupWindow pop = new PopupWindow(panel, popW, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+                pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
+                dismissRef[0] = pop::dismiss;
+                buildBody(ctx, theme, panel, anchor, cb, curInfo, quota, onInsertAt, onInsertCommand, dismissRef);
+                ComposerPopups.showAnchoredPopup(pop, panel, ctx, theme, anchor, popW, popMaxH, 10, popBg);
+                return;
+            }
+
             buildBody(ctx, theme, panel, anchor, cb, curInfo, quota, onInsertAt, onInsertCommand, dismissRef);
-            ComposerPopups.showAnchoredPopup(pop, panel, ctx, theme, anchor, popW, popMaxH, 10, popBg);
-            return;
-        }
-
-        buildBody(ctx, theme, panel, anchor, cb, curInfo, quota, onInsertAt, onInsertCommand, dismissRef);
-        Dialog dlg = ComposerPopups.showBottomSheetDialog(ctx, theme, panel);
-        dismissRef[0] = dlg::dismiss;
+            Dialog dlg = ComposerPopups.showBottomSheetDialog(ctx, theme, panel);
+            dismissRef[0] = dlg::dismiss;
+        });
     }
 
     private static void buildBody(

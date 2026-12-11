@@ -173,6 +173,16 @@ test("M-2 兄弟页策略加固：联网页同目录的 SVG/XHTML/XHT/XML 文档
       assert.equal(res.status, 200, dest);
       assert.match(res.csp || "", /connect-src 'self'/, `sec-fetch-dest=${dest} 必须强制下发离线 CSP`);
     }
+
+    // 4) 同目录子帧（Sec-Fetch-Dest: iframe/frame/document）无论 Sec-Fetch-Mode 均强制带 PV_CSP
+    fs.writeFileSync(path.join(site, "child.html"), "<p>child</p>");
+    for (const dest of ["iframe", "frame", "document"]) {
+      for (const mode of ["no-cors", "navigate"]) {
+        const res = await getCsp("child.html", { "sec-fetch-mode": mode, "sec-fetch-dest": dest });
+        assert.equal(res.status, 200, `child.html (${mode}/${dest})`);
+        assert.match(res.csp || "", /connect-src 'self'/, `sec-fetch-dest=${dest} (${mode}) 必须强制下发离线 CSP`);
+      }
+    }
   } finally {
     await api({ path: path.join(site, "index.html"), net: false });
   }

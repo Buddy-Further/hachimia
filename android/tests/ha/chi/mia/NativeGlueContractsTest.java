@@ -94,6 +94,7 @@ public final class NativeGlueContractsTest {
         testBatch06Contracts();
         testSurfaceWarmStandbyAndLocalFontContracts();
         testUsageSegmentedBarCompactContracts();
+        testPopupImeAndSettingsRootContracts();
 
         System.out.println("PASS NativeGlueContractsTest (" + passed + " assertions)");
     }
@@ -1220,6 +1221,31 @@ public final class NativeGlueContractsTest {
         String usageSrc = readRepoFile("android/java/ha/chi/mia/ui/pages/UsagePageView.java");
         check(usageSrc.contains("quotaGroupSeg.setCompact(true)"),
             "UsagePageView enables compact mode on quotaGroupSeg");
+    }
+
+    private static void testPopupImeAndSettingsRootContracts() throws IOException {
+        String quotaSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/QuotaPopoverHelper.java");
+        check(quotaSrc.contains("pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);"),
+            "QuotaPopoverHelper sets INPUT_METHOD_NOT_NEEDED to prevent IME bounce while typing");
+
+        String shellSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceShell.java");
+        check(shellSrc.contains("composerView.clearIdleFocus();")
+                && shellSrc.contains("drawerView.setChromeActions(this::toggleDrawer, () -> surfaces.openSettings(\"\", false, false));"),
+            "NativeWorkspaceShell clears composer idle focus in hideKeyboard and opens top-level settings from drawer chrome");
+
+        String popSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerPopups.java");
+        String modelSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerModelSheet.java");
+        check(popSrc.contains("PopupWindow.INPUT_METHOD_NOT_NEEDED")
+                && popSrc.contains("ComposerAttachMenuHelper.dismissImeAndRunWhenSettled("),
+            "ComposerPopups uses INPUT_METHOD_NOT_NEEDED and dismissImeAndRunWhenSettled");
+        check(modelSrc.contains("PopupWindow.INPUT_METHOD_NEEDED")
+                && modelSrc.contains("ComposerAttachMenuHelper.dismissImeAndRunWhenSettled("),
+            "ComposerModelSheet preserves INPUT_METHOD_NEEDED while gating open on dismissImeAndRunWhenSettled");
+
+        check(ha.chi.mia.ui.settings.NativeSettingsOverlay.resolveInitialCategory("", false, "general") == null
+                && "general".equals(ha.chi.mia.ui.settings.NativeSettingsOverlay.resolveInitialCategory("", true, null))
+                && "provider".equals(ha.chi.mia.ui.settings.NativeSettingsOverlay.resolveInitialCategory("provider", false, "general")),
+            "NativeSettingsOverlay.resolveInitialCategory resolves phone root, wide default, and deep links");
     }
 
     private static void testVirtualOriginPreviewSandboxContracts() throws IOException {

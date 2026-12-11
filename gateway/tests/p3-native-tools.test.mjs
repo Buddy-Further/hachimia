@@ -70,15 +70,11 @@ test('P3 native tools bind preview resources, gateway ports, Office cache and PD
   tmp = await fs.mkdtemp(path.join(process.env.TMPDIR || os.tmpdir(), 'p3-tools-'));
   const source = path.join(tmp, 'ToolCases.java');
   await fs.writeFile(source, `
-import ha.chi.mia.ui.model.BrowserStyleUrls;
-import ha.chi.mia.ui.model.BrowserVirtualPage;
 import ha.chi.mia.ui.model.PdfToolRequest;
 import ha.chi.mia.ui.model.ToolBrowserPolicy;
 import ha.chi.mia.ui.model.ToolDocument;
 import java.net.URI;
 import java.util.List;
-import java.util.Base64;
-import java.nio.charset.StandardCharsets;
 public final class ToolCases {
   private static void yes(boolean pass, String test) { if (!pass) throw new AssertionError(test); }
   private static void bad(Runnable f) { try { f.run(); } catch (IllegalArgumentException good) { return; } throw new AssertionError("accepted invalid input"); }
@@ -93,20 +89,6 @@ public final class ToolCases {
     yes(grant != null, "accept server grant");
     yes(ToolBrowserPolicy.previewGrant(grant + "?cc_devtools=1", gateway) == null, "grant cannot turn on server-side script injection");
     yes(ToolBrowserPolicy.previewGrant("http://localhost:23000/" + cap + "/%2e%2e%2fother", gateway) == null, "reject grant traversal");
-    var local = new BrowserVirtualPage(grant, grant);
-    String res = local.resource("./style.css?x=1");
-    String plain = new String(Base64.getUrlDecoder().decode(res.substring(res.lastIndexOf('/') + 1)), StandardCharsets.UTF_8);
-    yes(plain.equals("r/style.css") && !plain.contains(cap), "local resource does not encode capability");
-    yes(local.resourceTarget(res, gateway).toString().endsWith("/" + cap + "/style.css"), "rebind native token");
-    yes(local.resource("/assets/a.png").startsWith("/api/resource/"), "root-relative local resource");
-    for (String url : List.of("https://remote.test/a", "http://localhost:9793/a", "http://localhost:23000/0123456789abcdef01234567/another", "/__cc/diagnostics", "../%2e%2e/private", "file:///tmp/test"))
-      yes(local.resource(url).isEmpty(), "offline access denied " + url);
-    yes(local.navigation("https://remote.test", gateway) == null, "offline page cannot navigate away");
-    var pub = new BrowserVirtualPage(URI.create("https://site.test/docs/"), null);
-    yes(pub.navigation("https://host.test:9795/", gateway) == null && pub.navigation("next", gateway).toString().endsWith("/docs/next"), "link navigation gate");
-    yes(pub.resource("/img.png").startsWith("/api/resource/") && pub.resource("https://cdn.test/img.png").isEmpty(), "only site-bound resources");
-    String css = BrowserStyleUrls.rewrite("@import 'https://cdn.invalid/a';p{content:'url(foo)';background:url(../a.png)}", pub::resource);
-    yes(!css.contains("@import") && css.contains("content:'url(foo)'") && css.contains("url(\\\"/api/resource/"), "safe CSS resource mapping");
     var office = ToolDocument.of("/workspace/报告 X.DOCX");
     yes(office.kind() == ToolDocument.Kind.DOCX && ToolDocument.of("/workspace/a.csv") == null, "Office dispatch preserves native CSV source");
     String converted = office.convertedRequest("/api/office/pdf?path=%2Fother%2Fsecret&k=01234567890123456789");

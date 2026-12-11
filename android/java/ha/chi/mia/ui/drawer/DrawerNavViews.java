@@ -323,7 +323,7 @@ final class DrawerNavViews {
         styleNavHolder(moreItem, false, rules, radius);
         for (NavItemHolder item : activeRows) {
             boolean active = !navEditMode && !activePage.isEmpty() && activePage.equals(item.id);
-            if (!active && this.lastActiveMode == SessionDrawerView.Mode.BOOKMARKS && "bookmarks".equals(item.id)) active = true;
+            if (!navEditMode && !active && this.lastActiveMode == SessionDrawerView.Mode.BOOKMARKS && "bookmarks".equals(item.id)) active = true;
             styleNavHolder(item, active, rules, radius);
         }
     }

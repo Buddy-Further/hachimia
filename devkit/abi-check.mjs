@@ -389,14 +389,64 @@ async function extractSonamesFromDeb(pkgRec) {
   return [...sonames].sort();
 }
 
+function parseGhReleaseUrl(url) {
+  const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/?#]+)$/.exec(String(url || ""));
+  if (!m) return null;
+  let tag, file;
+  try { tag = decodeURIComponent(m[3]); file = decodeURIComponent(m[4]); } catch { return null; }
+  if (!tag || !file || /[*?[\]/]/.test(file)) return null;
+  return { owner: m[1], repo: m[2], tag, file };
+}
+
+function downloadReleaseToPart(url, partPath) {
+  fs.mkdirSync(path.dirname(partPath), { recursive: true });
+  fs.rmSync(partPath, { force: true });
+  const gh = (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) ? parseGhReleaseUrl(url) : null;
+  if (gh) {
+    try {
+      execFileSync("gh", ["release", "download", gh.tag, "-R", `${gh.owner}/${gh.repo}`, "-p", gh.file, "-O", partPath, "--clobber"], { stdio: "inherit" });
+      if (fs.existsSync(partPath) && fs.statSync(partPath).size > 0) return;
+    } catch (e) {
+      fs.rmSync(partPath, { force: true });
+      if (e.code !== "ENOENT") console.error(`  gh release download 失败（${e.message}），回落 curl…`);
+    }
+  }
+  execFileSync("curl", [
+    "-fsSL", "--retry", "5", "--retry-all-errors", "--retry-delay", "3",
+    "--connect-timeout", "20", "--max-time", "600",
+    "-o", partPath, url,
+  ], { stdio: "inherit" });
+}
+
 async function loadLock(lockArg, pinArg) {
   if (lockArg) return JSON.parse(fs.readFileSync(lockArg, "utf8"));
   const pinFile = pinArg || path.join(ROOT, "devkit-pin.json");
   const pin = JSON.parse(fs.readFileSync(pinFile, "utf8"));
   const url = pin.base + (pin.lock?.file || "devkit.lock.json");
-  const buf = await fetchBuf(url);
-  if (pin.lock?.sha256 && sha256(buf) !== pin.lock.sha256) {
-    throw new Error(`下载的 devkit.lock.json 哈希与 ${pinFile} 不符`);
+  const cacheDir = path.join(HERE, "cache");
+  const tagSafe = String(pin.tag || "latest").replace(/[^A-Za-z0-9._-]/g, "_");
+  const dest = path.join(cacheDir, `lock-${tagSafe}.json`);
+  const wantSha = pin.lock?.sha256;
+  let buf = null;
+  if (wantSha && fs.existsSync(dest)) {
+    const cached = fs.readFileSync(dest);
+    if (sha256(cached) === wantSha) buf = cached;
+  }
+  if (!buf) {
+    const part = `${dest}.${process.pid}.part`;
+    try {
+      downloadReleaseToPart(url, part);
+      buf = fs.readFileSync(part);
+      if (wantSha && sha256(buf) !== wantSha) {
+        fs.rmSync(part, { force: true });
+        throw new Error(`下载的 devkit.lock.json 哈希与 ${pinFile} 不符`);
+      }
+      if (wantSha) fs.renameSync(part, dest);
+      else fs.rmSync(part, { force: true });
+    } catch (e) {
+      fs.rmSync(part, { force: true });
+      throw e;
+    }
   }
   const lock = JSON.parse(buf.toString("utf8"));
   if (!lock.release && pin.tag) lock.release = pin.tag;

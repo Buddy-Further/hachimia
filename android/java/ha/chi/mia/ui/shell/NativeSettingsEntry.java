@@ -44,7 +44,7 @@ public final class NativeSettingsEntry {
         String updSmall = updateCount > 0 ? NativeTheme.f("有 {0} 项可更新", updateCount) : "";
         List<Action> list = new ArrayList<>(13);
         list.add(new Action("设置", "ic_settings", false, false, "",
-            () -> surfaces.openSettings("general", false, false)));
+            () -> surfaces.openSettings("", false, false)));
         list.add(new Action("头像与昵称", "ic_tool_edit", false, false, "",
             () -> surfaces.openSettings("general", false, true)));
         list.add(new Action("切换接口 / 账户", "ic_swap", false, false, "",

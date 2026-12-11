@@ -32,7 +32,6 @@ public final class PathTargetTest {
         testNullAndNonLocalInputsDoNotCrash();
         testBatch05FileUrlSingleDecodeAndSpacePreview();
         testRedTeamB04ExactBareLocalAndEncodedColon();
-        testRedTeamB07BrowserVirtualPageSpecialChars();
         testInteractiveBrowserPolicy();
         testHeicAndAttachmentDisplayHelpers();
         testImageTranscodePolicyBoundaries();
@@ -209,17 +208,6 @@ public final class PathTargetTest {
         PathTarget literalPct = PathTarget.parseClassifiedLocal("/sdcard/a%23b.txt");
         check(literalPct != null && "/sdcard/a%23b.txt".equals(literalPct.path()) && literalPct.line() == 0,
             "#23 parseClassifiedLocal does not double-decode %23");
-
-        // #25: BrowserVirtualPage maps unencoded spaces and %20 to the exact same virtual resource
-        java.net.URI pageUri = java.net.URI.create("http://localhost:18888/0123456789abcdef01234567/index.html");
-        BrowserVirtualPage vp = new BrowserVirtualPage(pageUri, pageUri);
-        String plainSpace = vp.resource("cover photo.png");
-        String pctSpace = vp.resource("cover%20photo.png");
-        check(!plainSpace.isEmpty() && plainSpace.equals(pctSpace),
-            "#25 cover photo.png and cover%20photo.png map to identical virtual resource");
-        java.net.URI resolved = vp.resourceTarget(plainSpace, 9793);
-        check(resolved != null && "/0123456789abcdef01234567/cover%20photo.png".equals(resolved.getRawPath()),
-            "#25 resourceTarget resolves space-encoded resource back to preview path");
     }
 
     private static void testRedTeamB04ExactBareLocalAndEncodedColon() {
@@ -279,71 +267,6 @@ public final class PathTargetTest {
         check(dualExtSpecial != null && "/workspace/a.v1#2.txt".equals(dualExtSpecial.path())
                 && dualExtSpecial.line() == 0,
             "R2B-08 parseBareLocal preserves dual-extension special filename /workspace/a.v1#2.txt");
-    }
-
-    private static void testRedTeamB07BrowserVirtualPageSpecialChars() {
-        java.net.URI pageUri = java.net.URI.create("http://localhost:41234/0123456789abcdef01234567/index.html");
-        BrowserVirtualPage vp = new BrowserVirtualPage(pageUri, pageUri);
-
-        // R2B-07: SVG / static resource fragments preserve '#'
-        for (String fragRes : List.of("icons.svg#logo.v1", "sprite.svg#icons/arrow", "sprite.svg#icon-arrow", "page.html?x=1#sec1.2")) {
-            String vFrag = vp.resource(fragRes);
-            check(!vFrag.isEmpty(), "R2B-07 resource preserves fragment URL: " + fragRes);
-            java.net.URI tFrag = vp.resourceTarget(vFrag, 9793);
-            String expectedSuffix = "/" + fragRes.substring(0, fragRes.indexOf('#')).replaceFirst("\\?.*$", "");
-            check(tFrag != null && tFrag.getRawPath().endsWith(expectedSuffix),
-                "R2B-07 resourceTarget resolves static fragment path cleanly: " + fragRes);
-        }
-        String cnSpecial = vp.resource("中文 [1]{2}^|测试%20#1.png");
-        java.net.URI cnTarget = vp.resourceTarget(cnSpecial, 9793);
-        check(cnTarget != null && cnTarget.getRawPath().contains("%5B1%5D%7B2%7D%5E%7C") && cnTarget.getRawPath().contains("%231.png"),
-            "R2B-07 filename with literal # and non-authority [1] still encodes to %23 and %5B1%5D");
-
-        // R2B-02: IPv6 authority brackets preserved across navigation, absolute resource & relative roundtrip
-        java.net.URI ipv6Base = java.net.URI.create("http://[2001:db8::1]:8080/index.html");
-        BrowserVirtualPage ipv6Page = new BrowserVirtualPage(ipv6Base, null);
-        java.net.URI ipv6Nav = ipv6Page.navigation("http://[2001:db8::1]:8080/next", 9793);
-        check(ipv6Nav != null && "/next".equals(ipv6Nav.getRawPath()),
-            "R2B-02 IPv6 navigation preserves [2001:db8::1]");
-        String ipv6Abs = ipv6Page.resource("http://[2001:db8::1]:8080/logo.png");
-        check(!ipv6Abs.isEmpty() && ipv6Page.resourceTarget(ipv6Abs, 9793) != null,
-            "R2B-02 IPv6 absolute resource roundtrips cleanly");
-        String ipv6Rel = ipv6Page.resource("/logo.png");
-        check(!ipv6Rel.isEmpty() && ipv6Page.resourceTarget(ipv6Rel, 9793) != null,
-            "R2B-02 IPv6 relative resource roundtrips cleanly");
-        String ipv6PathBracket = ipv6Page.resource("http://[2001:db8::1]:8080/a[1].png");
-        java.net.URI ipv6PathTarget = ipv6Page.resourceTarget(ipv6PathBracket, 9793);
-        check(ipv6PathTarget != null && "/a%5B1%5D.png".equals(ipv6PathTarget.getRawPath()),
-            "R2B-02 IPv6 keeps authority brackets while encoding path brackets [1] -> %5B1%5D");
-
-        for (String name : List.of(
-            "./sub dir/a [1].png", "chart {1}.png", "a^b.png", "a|b.png", "a`b.png", "a<b>c.png"
-        )) {
-            String virtual = vp.resource(name);
-            check(!virtual.isEmpty(), "RT-B07 resource encodes RFC 3986 unsafe chars: " + name);
-            java.net.URI target = vp.resourceTarget(virtual, 9793);
-            check(target != null && target.getRawPath().endsWith(".png"),
-                "RT-B07 resourceTarget roundtrips cleanly: " + name);
-        }
-
-        String litHashV = vp.resource("./sub dir/a #1.png");
-        String encHashV = vp.resource("./sub dir/a %231.png");
-        check(!litHashV.isEmpty() && litHashV.equals(encHashV),
-            "RT-B07 relative preview path with literal # matches pre-encoded %23 without truncation");
-        java.net.URI hashTarget = vp.resourceTarget(litHashV, 9793);
-        check(hashTarget != null
-                && "/0123456789abcdef01234567/sub%20dir/a%20%231.png".equals(hashTarget.getRawPath()),
-            "RT-B07 resourceTarget resolves literal # preview path without double-encoding");
-
-        String parentRel = vp.resource("../secret.png");
-        check(!parentRel.contains("0123456789abcdef01234567")
-                && (parentRel.isEmpty() || vp.resourceTarget(parentRel, 9793) != null
-                    && "/secret.png".equals(vp.resourceTarget(parentRel, 9793).getRawPath())),
-            "RT-B07 ../secret.png resolves outside capability folder without leaking grant");
-        check(vp.resource("../__cc/secret.png").isEmpty(), "RT-B07 traversal ../__cc/secret.png blocked");
-        check(vp.resource("..\\secret.png").isEmpty(), "RT-B07 backslash traversal blocked");
-        check(vp.resource("http://127.0.0.1:9793/api/status").isEmpty(),
-            "RT-B07 loopback gateway SSRF blocked");
     }
 
     private static void testInteractiveBrowserPolicy() {

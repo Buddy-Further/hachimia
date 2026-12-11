@@ -1,17 +1,26 @@
 package ha.chi.mia.ui.composer;
 
+import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
+import android.os.IBinder;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -30,7 +39,157 @@ import java.util.function.Consumer;
  * ComposerPopups 附件菜单委托与通用面板/弹窗样式工厂。
  */
 final class ComposerAttachMenuHelper {
+    private static final long IME_SETTLE_TIMEOUT_MS = 320L;
+    private static int pendingShowSeq;
+
     private ComposerAttachMenuHelper() {}
+
+    static void cancelPendingPopupShow() {
+        pendingShowSeq++;
+    }
+
+    static void clearFocusAndHideIme(Context ctx, View anchor) {
+        ComposerView composer = findComposerView(anchor);
+        Context resolvedCtx = ctx != null ? ctx : (anchor != null ? anchor.getContext() : null);
+        Activity act = resolveActivity(resolvedCtx);
+        View curFocus = act != null ? act.getCurrentFocus() : null;
+        if (composer == null && curFocus != null) {
+            composer = findComposerView(curFocus);
+        }
+        if (composer != null) {
+            composer.clearIdleFocus();
+        }
+        if (curFocus instanceof EditText && curFocus.hasFocus()) {
+            curFocus.clearFocus();
+        }
+        InputMethodManager imm = resolvedCtx != null ? resolvedCtx.getSystemService(InputMethodManager.class) : null;
+        IBinder token = null;
+        if (anchor != null && anchor.getWindowToken() != null) token = anchor.getWindowToken();
+        else if (composer != null && composer.getWindowToken() != null) token = composer.getWindowToken();
+        else if (curFocus != null && curFocus.getWindowToken() != null) token = curFocus.getWindowToken();
+        else if (act != null && act.getWindow() != null && act.getWindow().getDecorView() != null) {
+            token = act.getWindow().getDecorView().getWindowToken();
+        }
+        if (imm != null && token != null) {
+            imm.hideSoftInputFromWindow(token, 0);
+        }
+    }
+
+    static boolean isComposerImeLifted(View anchor, View composer) {
+        if (composer != null && Math.abs(composer.getTranslationY()) > 0.5f) return true;
+        if (anchor == null) return false;
+        if (Build.VERSION.SDK_INT >= 30) {
+            if (hasImeInsetApi30(anchor.getRootWindowInsets())) return true;
+            if (composer != null) {
+                for (ViewParent p = composer.getParent(); p instanceof View v; p = v.getParent()) {
+                    if (v.getId() == android.R.id.content) break;
+                    if (v.getPaddingBottom() > 0) return true;
+                }
+            }
+            return false;
+        }
+        View root = anchor.getRootView();
+        if (root == null || root.getHeight() <= 0) return false;
+        Rect rect = new Rect();
+        anchor.getWindowVisibleDisplayFrame(rect);
+        if (rect.bottom <= 0) return false;
+        int[] rootLoc = new int[2];
+        root.getLocationOnScreen(rootLoc);
+        float density = anchor.getResources() != null && anchor.getResources().getDisplayMetrics() != null
+            ? Math.max(1f, anchor.getResources().getDisplayMetrics().density) : 1f;
+        return (rootLoc[1] + root.getHeight()) - rect.bottom > Math.round(120f * density);
+    }
+
+    private static boolean hasImeInsetApi30(WindowInsets wi) {
+        if (wi == null || Build.VERSION.SDK_INT < 30) return false;
+        Insets sys = wi.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        Insets ime = wi.getInsets(WindowInsets.Type.ime());
+        return ime.bottom > sys.bottom;
+    }
+
+    static void dismissImeAndRunWhenSettled(Context ctx, View anchor, Runnable action) {
+        if (action == null) return;
+        final int seq = ++pendingShowSeq;
+        clearFocusAndHideIme(ctx, anchor);
+        final ComposerView composer = findComposerView(anchor);
+        if (anchor == null || !anchor.isAttachedToWindow() || !isComposerImeLifted(anchor, composer)) {
+            action.run();
+            return;
+        }
+        final boolean[] fired = { false };
+        final ViewTreeObserver vto = anchor.getViewTreeObserver();
+        final ViewTreeObserver.OnPreDrawListener[] preDrawRef = new ViewTreeObserver.OnPreDrawListener[1];
+        final View.OnAttachStateChangeListener[] attachRef = new View.OnAttachStateChangeListener[1];
+        final Runnable[] timeoutRef = new Runnable[1];
+
+        final Runnable cleanup = () -> {
+            if (timeoutRef[0] != null) anchor.removeCallbacks(timeoutRef[0]);
+            if (attachRef[0] != null) anchor.removeOnAttachStateChangeListener(attachRef[0]);
+            if (preDrawRef[0] != null) {
+                ViewTreeObserver curVto = anchor.getViewTreeObserver();
+                if (curVto != null && curVto.isAlive()) curVto.removeOnPreDrawListener(preDrawRef[0]);
+                else if (vto != null && vto.isAlive()) vto.removeOnPreDrawListener(preDrawRef[0]);
+            }
+        };
+
+        final Runnable trigger = () -> {
+            if (fired[0]) return;
+            fired[0] = true;
+            cleanup.run();
+            if (seq != pendingShowSeq || !anchor.isAttachedToWindow()) return;
+            Activity act = resolveActivity(ctx != null ? ctx : anchor.getContext());
+            if (act != null && (act.isFinishing() || act.isDestroyed())) return;
+            action.run();
+        };
+
+        preDrawRef[0] = () -> {
+            if (fired[0]) return true;
+            if (seq != pendingShowSeq || !anchor.isAttachedToWindow()) {
+                fired[0] = true;
+                cleanup.run();
+                return true;
+            }
+            if (!isComposerImeLifted(anchor, composer)) {
+                trigger.run();
+            }
+            return true;
+        };
+
+        attachRef[0] = new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) {}
+            @Override public void onViewDetachedFromWindow(View v) {
+                if (!fired[0]) {
+                    fired[0] = true;
+                    cleanup.run();
+                }
+            }
+        };
+
+        timeoutRef[0] = trigger;
+        anchor.addOnAttachStateChangeListener(attachRef[0]);
+        if (vto != null && vto.isAlive()) {
+            vto.addOnPreDrawListener(preDrawRef[0]);
+        }
+        anchor.postDelayed(timeoutRef[0], IME_SETTLE_TIMEOUT_MS);
+    }
+
+    private static ComposerView findComposerView(View view) {
+        if (view == null) return null;
+        if (view instanceof ComposerView cv) return cv;
+        for (ViewParent p = view.getParent(); p instanceof View v; p = v.getParent()) {
+            if (v instanceof ComposerView cv) return cv;
+        }
+        return null;
+    }
+
+    private static Activity resolveActivity(Context ctx) {
+        Context c = ctx;
+        while (c instanceof ContextWrapper cw) {
+            if (c instanceof Activity a) return a;
+            c = cw.getBaseContext();
+        }
+        return c instanceof Activity a ? a : null;
+    }
 
     static void showAttachMenu(
         Context ctx, NativeTheme theme, View anchor, ComposerCallbacks cb,

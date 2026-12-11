@@ -1,7 +1,7 @@
 # ui/net 接手须知
 
 ## 1. 职责
-- 本机网关客户端、/api/native/events SSE 与 DevBridge 自动重刷（单文件 ≤ 450 行）。
+- 本机网关客户端与 /api/native/events SSE（单文件 ≤ 450 行）。
 
 ## 2. 禁碰项
 - 仅允许依赖 ui/model、ui/store、NativeHostBridge；禁止依赖 View/WebView/ui/chat/*。

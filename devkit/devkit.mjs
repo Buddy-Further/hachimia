@@ -74,6 +74,36 @@ function fetchUrl(url) {
   throw err;
 }
 
+// GitHub Release 资产下载：CI / 本机带 GH_TOKEN 或 GITHUB_TOKEN 且 PATH 有 gh 时优先走已鉴权 gh release download，
+// 失败回落加固版 curl；一律先落 .part，由调用方验完 sha256 再原子 rename 到目标缓存文件
+function parseGhReleaseUrl(url) {
+  const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/?#]+)$/.exec(String(url || ""));
+  if (!m) return null;
+  let tag, file;
+  try { tag = decodeURIComponent(m[3]); file = decodeURIComponent(m[4]); } catch { return null; }
+  if (!tag || !file || /[*?[\]/]/.test(file)) return null;
+  return { owner: m[1], repo: m[2], tag, file };
+}
+function downloadReleaseToPart(url, partPath) {
+  fs.mkdirSync(path.dirname(partPath), { recursive: true });
+  fs.rmSync(partPath, { force: true });
+  const gh = (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) ? parseGhReleaseUrl(url) : null;
+  if (gh) {
+    try {
+      execFileSync("gh", ["release", "download", gh.tag, "-R", `${gh.owner}/${gh.repo}`, "-p", gh.file, "-O", partPath, "--clobber"], { stdio: "inherit" });
+      if (fs.existsSync(partPath) && fs.statSync(partPath).size > 0) return;
+    } catch (e) {
+      fs.rmSync(partPath, { force: true });
+      if (e.code !== "ENOENT") console.log(`  gh release download 失败（${e.message}），回落 curl…`);
+    }
+  }
+  execFileSync("curl", [
+    "-fsSL", "--retry", "5", "--retry-all-errors", "--retry-delay", "3",
+    "--connect-timeout", "20", "--max-time", "600",
+    "-o", partPath, url,
+  ], { stdio: "inherit" });
+}
+
 // ── 索引 ─────────────────────────────────────────────────────────────
 // 多个仓库：termux-main 优先，其次 termux-glibc（给官方 Claude Code 的 glibc 版二进制提供运行库）
 const REPOS = MAN.repos || [MAN.repo];
@@ -805,14 +835,41 @@ const compVersion = (up) => (RECIPE_DIR ? `${COMP.version || up}-r${COMP.revisio
 // Termux 仓库池里的旧 glibc 包会被删：--release <工具包 Release 目录 URL> 时退回那里留存的 glibc.deb（devkit.yml 传上去的，同样核 sha256）
 // --vendored <目录>：源码树里随仓库存一份没改前缀的 ld.so（ld.json 记它出自哪个 glibc 包）。和锁文件对得上就直接用，构建不用联网；
 // 对不上（钉了新工具包）就照常下载，并把这份替换掉，提交即可
-//   node devkit.mjs ldso --lock <devkit.lock.json> [--target 包名] [--out 文件] [--release URL/] [--vendored 目录]
+//   node devkit.mjs ldso [--gwpin <gwpin.json>] [--lock <devkit.lock.json>] [--target 包名] [--out 文件] [--release URL/] [--vendored 目录]
 if (cmd === "ldso") {
-  const lock = JSON.parse(fs.readFileSync(opt("lock") || (() => { throw new Error("--lock <工具包的 devkit.lock.json> 必填"); })(), "utf8"));
+  const gwpinPath = opt("gwpin"), lockPath = opt("lock");
+  const vdir = opt("vendored"), vjson = vdir && path.join(vdir, "ld.json"), vso = vdir && path.join(vdir, "ld-linux-aarch64.so.1");
+  const vrec = vjson && fs.existsSync(vjson) ? JSON.parse(fs.readFileSync(vjson, "utf8")) : null;
+  const gwpin = gwpinPath ? JSON.parse(fs.readFileSync(gwpinPath, "utf8")) : null;
+  const gwLdSha = gwpin && gwpin.glibc && gwpin.glibc["ld-linux-aarch64.so.1"] && gwpin.glibc["ld-linux-aarch64.so.1"].sha256;
+  if (gwpinPath && !/^[0-9a-f]{64}$/.test(gwLdSha || "")) {
+    throw new Error(`${gwpinPath} 里没有有效的 glibc["ld-linux-aarch64.so.1"].sha256`);
+  }
+  // 离线快路径：--gwpin 已由 devkit-pin.json 密码学钉死；若仓库随带 ld.so 核过 ld.json 后改写出的 sha256 与 gwpin 一致，则 100% 离线产出
+  if (gwpin && vrec && vrec.sha256 && fs.existsSync(vso)) {
+    const raw = fs.readFileSync(vso);
+    if (sha256(raw) !== vrec.sha256) throw new Error(`${vso} 的 sha256 与 ld.json 不符`);
+    const target = opt("target", gwpin.target);
+    const [buf, n] = relocator(target).swap(raw);
+    const gotSha = sha256(buf);
+    if (gwpin.target === target && gotSha === gwLdSha) {
+      const out = opt("out", path.join(OUT, `ldso-${target}.so`));
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, buf, { mode: 0o755 });
+      console.log(`  用仓库里存的 ld.so（glibc ${vrec.version || "?"}，已核 gwpin sha256，离线）`);
+      console.log(`✓ ${out}  glibc ${vrec.version || "?"} · ${buf.length} 字节 · 前缀改写 ${n} 处 · sha256 ${gotSha}`);
+      process.exit(0);
+    }
+  }
+  if (!lockPath) {
+    throw new Error(gwpinPath
+      ? "仓库里存的 ld.so 与 gwpin.json 钉的 sha256 不符或缺失，需要提供 --lock <devkit.lock.json>"
+      : "--lock <工具包的 devkit.lock.json> 必填");
+  }
+  const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
   const target = opt("target", lock.target);
   const rec = lock.packages.find((p) => p.name === "glibc");
   if (!rec) throw new Error("锁文件里没有 glibc");
-  const vdir = opt("vendored"), vjson = vdir && path.join(vdir, "ld.json"), vso = vdir && path.join(vdir, "ld-linux-aarch64.so.1");
-  const vrec = vjson && fs.existsSync(vjson) ? JSON.parse(fs.readFileSync(vjson, "utf8")) : null;
   let raw = null;
   if (vrec && vrec.version === rec.version && vrec.deb === rec.sha256 && fs.existsSync(vso)) {
     raw = fs.readFileSync(vso);
@@ -829,10 +886,14 @@ if (cmd === "ldso") {
     console.log(`  ⚠ 已把 ${vdir} 换成 glibc ${rec.version} 的 ld.so，记得提交`);
   }
   const [buf, n] = relocator(target).swap(raw);
+  const gotSha = sha256(buf);
+  if (gwpin && gwpin.target === target && gotSha !== gwLdSha) {
+    throw new Error(`产出 ld.so 的 sha256 ${gotSha} 与 ${gwpinPath} 钉的 ${gwLdSha} 不符`);
+  }
   const out = opt("out", path.join(OUT, `ldso-${target}.so`));
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, buf, { mode: 0o755 });
-  console.log(`✓ ${out}  glibc ${rec.version} · ${buf.length} 字节 · 前缀改写 ${n} 处 · sha256 ${sha256(buf)}`);
+  console.log(`✓ ${out}  glibc ${rec.version} · ${buf.length} 字节 · 前缀改写 ${n} 处 · sha256 ${gotSha}`);
   process.exit(0);
 }
 // gwpin：网关和 claude 执行链上来自工具包的文件（node 及它要的库、termux-exec 的预加载库、glibc 的 ld.so 和 claude 要的库）
@@ -915,10 +976,11 @@ if (cmd === "gwpin") {
   const grab = (name, sha, local = name) => {
     const dest = path.join(CACHE, local);
     if (fs.existsSync(dest) && sha256(fs.readFileSync(dest)) === sha) return fs.readFileSync(dest);
-    execFileSync("curl", ["-fsSL", "--retry", "3", "-o", dest + ".part", pin.base + name], { stdio: "inherit" });
-    const b = fs.readFileSync(dest + ".part");
-    if (sha256(b) !== sha) { fs.rmSync(dest + ".part", { force: true }); throw new Error(`${name} 的 sha256 ${sha256(b)} 与钉的 ${sha} 不符`); }
-    fs.renameSync(dest + ".part", dest);
+    const part = dest + ".part";
+    downloadReleaseToPart(pin.base + name, part);
+    const b = fs.readFileSync(part);
+    if (sha256(b) !== sha) { fs.rmSync(part, { force: true }); throw new Error(`${name} 的 sha256 ${sha256(b)} 与钉的 ${sha} 不符`); }
+    fs.renameSync(part, dest);
     return b;
   };
   const mods = JSON.parse(grab("modules.json", pin.modules.sha256, `modules-${pin.tag}.json`).toString("utf8"));
@@ -983,9 +1045,16 @@ async function ldDeb(rec) {
     const rel = opt("release");
     if (!rel) throw e;
     console.log(`  Termux 仓库取不到 glibc ${rec.version}（${e.message}），改用 ${rel}glibc.deb`);
-    deb = await new Promise((res, rej) => execFile("curl", ["-fsSL", "--retry", "3", rel + "glibc.deb"], { encoding: "buffer", maxBuffer: 64 << 20 },
-      (err, out) => err ? rej(err) : res(out)));
-    if (sha256(deb) !== rec.sha256) throw new Error(`Release 上的 glibc.deb sha256 ${sha256(deb)} 与锁文件 ${rec.sha256} 不符`);
+    fs.mkdirSync(CACHE, { recursive: true });
+    const dest = path.join(CACHE, path.basename(rec.file || "glibc.deb").replace(/:/g, "%3a"));
+    const part = dest + ".part";
+    downloadReleaseToPart(rel + "glibc.deb", part);
+    deb = fs.readFileSync(part);
+    if (sha256(deb) !== rec.sha256) {
+      fs.rmSync(part, { force: true });
+      throw new Error(`Release 上的 glibc.deb sha256 ${sha256(deb)} 与锁文件 ${rec.sha256} 不符`);
+    }
+    fs.renameSync(part, dest);
   }
   return deb;
 }

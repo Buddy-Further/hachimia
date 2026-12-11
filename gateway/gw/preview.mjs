@@ -173,9 +173,10 @@ function previewServe(req, res) {
   const isHtml = /\.html?$/i.test(r.file), nav = !req.headers["sec-fetch-mode"] || req.headers["sec-fetch-mode"] === "navigate";
   const isSiblingDoc = /\.(?:svg|xhtml|xht|xml)$/i.test(r.file);
   const fetchDest = String(req.headers["sec-fetch-dest"] || "").toLowerCase();
+  const isDocDest = fetchDest === "iframe" || fetchDest === "frame" || fetchDest === "document";
   const isWorkerDest = fetchDest === "worker" || fetchDest === "sharedworker";
-  // 联网只给用户点头的那一页：同目录别的网页、SVG/XHTML/XML 文档与非本页 Worker 一律照离线处理（M-2 加固）
-  if (g.net && r.file !== g.page && ((isHtml && nav) || isSiblingDoc || isWorkerDest)) {
+  // 联网只给用户点头的那一页：同目录别的网页（含 iframe/frame/document 子帧）、SVG/XHTML/XML 文档与非本页 Worker 一律照离线处理（M-2 加固）
+  if (g.net && r.file !== g.page && ((isHtml && nav) || isDocDest || isSiblingDoc || isWorkerDest)) {
     res.setHeader("content-security-policy", PV_CSP(cap));
   }
   if (isHtml && nav) {

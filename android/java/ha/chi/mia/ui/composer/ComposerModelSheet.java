@@ -40,85 +40,86 @@ final class ComposerModelSheet {
         ComposerModels.SessionModelInfo curInfo, ComposerModels.QuotaBrief quota, ComposerCallbacks cb
     ) {
         if (ctx == null || theme == null) return;
-        int availW = ComposerPopups.availWidthPx(ctx, anchor);
-        int availH = ComposerPopups.availHeightPx(ctx, anchor);
-        boolean asSheet = anchor == null || ComposerPopups.useBottomSheet(availW, theme.density);
+        ComposerAttachMenuHelper.dismissImeAndRunWhenSettled(ctx, anchor, () -> {
+            int availW = ComposerPopups.availWidthPx(ctx, anchor);
+            int availH = ComposerPopups.availHeightPx(ctx, anchor);
+            boolean asSheet = anchor == null || ComposerPopups.useBottomSheet(availW, theme.density);
 
-        int popW = Math.min(theme.dp(420), availW - theme.dp(24));
-        int maxH = asSheet
-            ? Math.round(availH * 0.8f)
-            : Math.min(Math.round(popW * 1.618f), Math.max(theme.dp(260), availH - theme.dp(72)));
-        if (!asSheet && anchor != null) {
-            int[] loc = new int[2];
-            anchor.getLocationInWindow(loc);
-            if (loc[1] > theme.dp(180)) maxH = Math.min(maxH, loc[1] - theme.dp(24));
-        }
-        final int capH = maxH;
-        LinearLayout panel = ComposerPopups.makeCappedPanel(ctx, capH);
-        panel.setBackground(asSheet ? ComposerPopups.sheetTopPanelBg(theme)
-            : ComposerPopups.popoverPanelBg(theme, ComposerPopups.panelColor(theme), 16f));
-        panel.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(asSheet ? 14 : 12));
-        panel.setFocusable(true);
-        panel.setFocusableInTouchMode(true);
-        panel.requestFocus();
+            int popW = Math.min(theme.dp(420), availW - theme.dp(24));
+            int maxH = asSheet
+                ? Math.round(availH * 0.8f)
+                : Math.min(Math.round(popW * 1.618f), Math.max(theme.dp(260), availH - theme.dp(72)));
+            if (!asSheet && anchor != null) {
+                int[] loc = new int[2];
+                anchor.getLocationInWindow(loc);
+                if (loc[1] > theme.dp(180)) maxH = Math.min(maxH, loc[1] - theme.dp(24));
+            }
+            final int capH = maxH;
+            LinearLayout panel = ComposerPopups.makeCappedPanel(ctx, capH);
+            panel.setBackground(asSheet ? ComposerPopups.sheetTopPanelBg(theme)
+                : ComposerPopups.popoverPanelBg(theme, ComposerPopups.panelColor(theme), 16f));
+            panel.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(asSheet ? 14 : 12));
+            panel.setFocusable(true);
+            panel.setFocusableInTouchMode(true);
+            panel.requestFocus();
 
-        final boolean[] alive = { true };
-        final Runnable[] dismissRef = new Runnable[1];
+            final boolean[] alive = { true };
+            final Runnable[] dismissRef = new Runnable[1];
 
-        ScrollView outerScroll = new ScrollView(ctx);
-        outerScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        outerScroll.setVerticalScrollBarEnabled(false);
-        LinearLayout root = ComposerModelRowFactory.vRow(ctx, LinearLayout.VERTICAL, Gravity.NO_GRAVITY);
-        root.addView(ComposerModelRowFactory.buildHeader(
-            ctx, theme, NativeTheme.t("模型与思考强度"), () -> dismiss(alive, dismissRef)));
-        outerScroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        panel.addView(outerScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            ScrollView outerScroll = new ScrollView(ctx);
+            outerScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            outerScroll.setVerticalScrollBarEnabled(false);
+            LinearLayout root = ComposerModelRowFactory.vRow(ctx, LinearLayout.VERTICAL, Gravity.NO_GRAVITY);
+            root.addView(ComposerModelRowFactory.buildHeader(
+                ctx, theme, NativeTheme.t("模型与思考强度"), () -> dismiss(alive, dismissRef)));
+            outerScroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            panel.addView(outerScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout followBox = ComposerModelRowFactory.vRow(ctx, LinearLayout.VERTICAL, Gravity.NO_GRAVITY);
-        root.addView(followBox);
-        root.addView(ComposerModelRowFactory.sectionLabel(ctx, theme, NativeTheme.t("思考强度")));
-        LinearLayout[] effHolder = new LinearLayout[1];
-        root.addView(ComposerPopups.makeSegRow(ctx, theme, effHolder));
+            LinearLayout followBox = ComposerModelRowFactory.vRow(ctx, LinearLayout.VERTICAL, Gravity.NO_GRAVITY);
+            root.addView(followBox);
+            root.addView(ComposerModelRowFactory.sectionLabel(ctx, theme, NativeTheme.t("思考强度")));
+            LinearLayout[] effHolder = new LinearLayout[1];
+            root.addView(ComposerPopups.makeSegRow(ctx, theme, effHolder));
 
-        TextView provLbl = ComposerModelRowFactory.sectionLabel(ctx, theme, NativeTheme.t("接口"));
-        provLbl.setVisibility(View.GONE);
-        root.addView(provLbl);
-        LinearLayout[] provHolder = new LinearLayout[1];
-        HorizontalScrollView provScroll = ComposerPopups.makeSegRow(ctx, theme, provHolder);
-        provScroll.setVisibility(View.GONE);
-        root.addView(provScroll);
-        TextView provHint = ComposerPopups.makeUiText(
-            ctx, theme, NativeTheme.t("接口设置里填的"), 11.5f, theme.tokens.fg3Decor, false);
-        provHint.setPadding(theme.dp(4), theme.dp(4), theme.dp(4), 0);
-        provHint.setVisibility(View.GONE);
-        root.addView(provHint);
+            TextView provLbl = ComposerModelRowFactory.sectionLabel(ctx, theme, NativeTheme.t("接口"));
+            provLbl.setVisibility(View.GONE);
+            root.addView(provLbl);
+            LinearLayout[] provHolder = new LinearLayout[1];
+            HorizontalScrollView provScroll = ComposerPopups.makeSegRow(ctx, theme, provHolder);
+            provScroll.setVisibility(View.GONE);
+            root.addView(provScroll);
+            TextView provHint = ComposerPopups.makeUiText(
+                ctx, theme, NativeTheme.t("接口设置里填的"), 11.5f, theme.tokens.fg3Decor, false);
+            provHint.setPadding(theme.dp(4), theme.dp(4), theme.dp(4), 0);
+            provHint.setVisibility(View.GONE);
+            root.addView(provHint);
 
-        root.addView(ComposerModelRowFactory.sectionLabel(ctx, theme, NativeTheme.t("模型")));
-        EditText search = ComposerModelRowFactory.buildSearchBox(ctx, theme, root);
+            root.addView(ComposerModelRowFactory.sectionLabel(ctx, theme, NativeTheme.t("模型")));
+            EditText search = ComposerModelRowFactory.buildSearchBox(ctx, theme, root);
 
-        final int listMaxH = ComposerModelSheetHelper.computeListMaxHeightPx(theme, availH, capH);
-        LinearLayout listBox = ComposerModelRowFactory.vRow(ctx, LinearLayout.VERTICAL, Gravity.NO_GRAVITY);
-        ScrollView listScroll = ComposerModelRowFactory.buildCappedListScroll(ctx, listMaxH, listBox);
-        root.addView(listScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            final int listMaxH = ComposerModelSheetHelper.computeListMaxHeightPx(theme, availH, capH);
+            LinearLayout listBox = ComposerModelRowFactory.vRow(ctx, LinearLayout.VERTICAL, Gravity.NO_GRAVITY);
+            ScrollView listScroll = ComposerModelRowFactory.buildCappedListScroll(ctx, listMaxH, listBox);
+            root.addView(listScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView loading = ComposerPopups.makeUiText(ctx, theme, NativeTheme.t("正在读取模型清单…"), 13f, theme.fgMuted, false);
-        loading.setPadding(theme.dp(4), theme.dp(8), theme.dp(4), theme.dp(8));
-        listBox.addView(loading);
+            TextView loading = ComposerPopups.makeUiText(ctx, theme, NativeTheme.t("正在读取模型清单…"), 13f, theme.fgMuted, false);
+            loading.setPadding(theme.dp(4), theme.dp(8), theme.dp(4), theme.dp(8));
+            listBox.addView(loading);
 
-        if (asSheet) {
-            Dialog dlg = ComposerPopups.showBottomSheetDialog(ctx, theme, panel);
-            dlg.setOnDismissListener(d -> alive[0] = false);
-            dismissRef[0] = () -> { alive[0] = false; dlg.dismiss(); };
-        } else {
-            Drawable bg = panel.getBackground();
-            PopupWindow pop = new PopupWindow(panel, popW, ViewGroup.LayoutParams.WRAP_CONTENT, true);
-            pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
-            pop.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-            pop.setOnDismissListener(() -> alive[0] = false);
-            dismissRef[0] = () -> { alive[0] = false; pop.dismiss(); };
-            ComposerPopups.showAnchoredPopup(pop, panel, ctx, theme, anchor, popW, capH, 8, bg);
-        }
-        wireCatalog(ctx, theme, !asSheet, curInfo, cb, followBox, effHolder[0], provLbl, provScroll, provHolder[0], provHint, search, listBox, alive, dismissRef);
+            if (asSheet) {
+                Dialog dlg = ComposerPopups.showBottomSheetDialog(ctx, theme, panel);
+                dlg.setOnDismissListener(d -> alive[0] = false);
+                dismissRef[0] = () -> { alive[0] = false; dlg.dismiss(); };
+            } else {
+                Drawable bg = panel.getBackground();
+                PopupWindow pop = new PopupWindow(panel, popW, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+                pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED);
+                pop.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                dismissRef[0] = () -> { alive[0] = false; pop.dismiss(); };
+                ComposerPopups.showAnchoredPopup(pop, panel, ctx, theme, anchor, popW, capH, 8, bg, () -> alive[0] = false);
+            }
+            wireCatalog(ctx, theme, !asSheet, curInfo, cb, followBox, effHolder[0], provLbl, provScroll, provHolder[0], provHint, search, listBox, alive, dismissRef);
+        });
     }
 
     private static void wireCatalog(

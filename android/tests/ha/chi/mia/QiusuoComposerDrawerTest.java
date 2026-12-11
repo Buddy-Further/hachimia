@@ -72,6 +72,7 @@ public final class QiusuoComposerDrawerTest {
         testRtA08ColdStartSendMarksUserActed();
         testRtA10MultiFailedRecoveryMergeAndSwitchedBlank();
         testR2A01A06A10Fixes();
+        testComposerImeSettleAndPopupContracts();
 
         System.out.println("PASS QiusuoComposerDrawerTest (" + passed + " assertions)");
     }
@@ -1577,6 +1578,76 @@ public final class QiusuoComposerDrawerTest {
                 "#6+#13: blank slot must not retain attachment after adopt");
         }
         check(tracker.uploadingCountForCurrent() == 0, "#6: S2 uploadingCount remains 0");
+    }
+
+    private static void testComposerImeSettleAndPopupContracts() throws Exception {
+        Class<?> helperCls = Class.forName("ha.chi.mia.ui.composer.ComposerAttachMenuHelper");
+        Method liftedM = helperCls.getDeclaredMethod("isComposerImeLifted", View.class, View.class);
+        Method settleM = helperCls.getDeclaredMethod("dismissImeAndRunWhenSettled",
+            Context.class, View.class, Runnable.class);
+        Method cancelM = helperCls.getDeclaredMethod("cancelPendingPopupShow");
+        var seqField = helperCls.getDeclaredField("pendingShowSeq");
+        liftedM.setAccessible(true);
+        settleM.setAccessible(true);
+        cancelM.setAccessible(true);
+        seqField.setAccessible(true);
+
+        check(!(boolean) liftedM.invoke(null, null, null),
+            "isComposerImeLifted(null, null) safely returns false");
+        int seq0 = (int) seqField.get(null);
+        AtomicInteger ran = new AtomicInteger(0);
+        settleM.invoke(null, null, null, (Runnable) ran::incrementAndGet);
+        int seq1 = (int) seqField.get(null);
+        check(ran.get() == 1 && seq1 == seq0 + 1,
+            "dismissImeAndRunWhenSettled runs immediately on null anchor fast-path and bumps seq");
+        cancelM.invoke(null);
+        check((int) seqField.get(null) == seq1 + 1,
+            "cancelPendingPopupShow bumps monotonic pendingShowSeq");
+
+        check(ha.chi.mia.ui.composer.ComposerView.class.getMethod("clearIdleFocus") != null,
+            "ComposerView exposes public clearIdleFocus()");
+
+        String cvSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerView.java");
+        check(cvSrc.contains("public void clearIdleFocus()")
+                && cvSrc.contains("ComposerAttachMenuHelper.cancelPendingPopupShow()"),
+            "ComposerView exposes public clearIdleFocus and cancels pending popup show on dismissOverlaysIfOpen");
+
+        String helperSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerAttachMenuHelper.java");
+        check(helperSrc.contains("static void cancelPendingPopupShow()")
+                && helperSrc.contains("static void clearFocusAndHideIme(")
+                && helperSrc.contains("static boolean isComposerImeLifted(")
+                && helperSrc.contains("static void dismissImeAndRunWhenSettled(")
+                && helperSrc.contains("composer.getTranslationY()")
+                && helperSrc.contains("WindowInsets.Type.ime()")
+                && helperSrc.contains("android.R.id.content")
+                && helperSrc.contains("getWindowVisibleDisplayFrame(")
+                && helperSrc.contains("OnPreDrawListener")
+                && helperSrc.contains("OnAttachStateChangeListener")
+                && helperSrc.contains("320L"),
+            "ComposerAttachMenuHelper implements IME settle gating, translation/inset/padding checks, detach cleanup and 320ms guard");
+
+        String popSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerPopups.java");
+        check(popSrc.contains("ComposerAttachMenuHelper.dismissImeAndRunWhenSettled(ctx, anchor,")
+                && popSrc.contains("pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED)")
+                && popSrc.contains("OnAttachStateChangeListener detachGuard")
+                && popSrc.contains("Runnable onDismiss"),
+            "ComposerPopups gates perm popup on IME settle, sets INPUT_METHOD_NOT_NEEDED, and cleans detachGuard without clobbering onDismiss");
+
+        String plusSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerPlusSheet.java");
+        check(plusSrc.contains("ComposerAttachMenuHelper.dismissImeAndRunWhenSettled(ctx, anchor,")
+                && plusSrc.contains("pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED)"),
+            "ComposerPlusSheet gates on IME settle and sets INPUT_METHOD_NOT_NEEDED on tablet popup");
+
+        String modelSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerModelSheet.java");
+        check(modelSrc.contains("ComposerAttachMenuHelper.dismissImeAndRunWhenSettled(ctx, anchor,")
+                && modelSrc.contains("pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NEEDED)")
+                && modelSrc.contains("WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE")
+                && modelSrc.contains("ComposerPopups.showAnchoredPopup(pop, panel, ctx, theme, anchor, popW, capH, 8, bg, () -> alive[0] = false)"),
+            "ComposerModelSheet gates on IME settle, keeps INPUT_METHOD_NEEDED + SOFT_INPUT_ADJUST_RESIZE, and forwards onDismiss");
+
+        String metaSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerMetaBar.java");
+        check(metaSrc.contains("ComposerAttachMenuHelper.clearFocusAndHideIme(getContext(), projectPill);"),
+            "ComposerMetaBar projectPill clears composer focus and hides IME before callback");
     }
 
     private static final class MemorySharedPreferences implements SharedPreferences {

@@ -208,8 +208,8 @@ public final class FormControlsKit {
     /** 4 皮肤横滚分段条（默认浅底槽 + 浮起胶囊 / 拾色 18dp 描边胶囊 + 分隔线）。 */
     public static final class SegmentedBar extends HorizontalScrollView {
         public record Option(String id, String label) {}
-        private final TrackView track; private final List<String> ids = new ArrayList<>(); private final List<TextView> buttons = new ArrayList<>();
-        private NativeTheme theme; private String selectedId = ""; private boolean compact; private Consumer<String> onSelect;
+        private final TrackView track; private final List<String> ids = new ArrayList<>(), labels = new ArrayList<>(); private final List<TextView> buttons = new ArrayList<>();
+        private NativeTheme theme; private String selectedId = ""; private boolean compact, builtCompact; private Consumer<String> onSelect;
 
         public SegmentedBar(Context ctx, NativeTheme t) {
             super(ctx); setHorizontalScrollBarEnabled(false); setOverScrollMode(OVER_SCROLL_NEVER);
@@ -224,15 +224,22 @@ public final class FormControlsKit {
             for (int i = 0; i < n; i++) list.add(new Option(optIds[i], labels[i])); setOptions(list);
         }
         public void setOptions(List<Option> options) {
-            track.removeAllViews(); ids.clear(); buttons.clear();
+            List<String> nextIds = new ArrayList<>(), nextLabels = new ArrayList<>();
             if (options != null) for (Option o : options) {
                 if (o == null) continue;
-                String id = o.id() == null ? "" : o.id();
-                TextView tv = new TextView(getContext()); tv.setText(o.label() == null ? "" : o.label());
+                nextIds.add(o.id() == null ? "" : o.id()); nextLabels.add(o.label() == null ? "" : o.label());
+            }
+            if (nextIds.equals(ids) && nextLabels.equals(labels) && builtCompact == compact && buttons.size() == nextIds.size()) {
+                syncStyles(); return;
+            }
+            track.removeAllViews(); ids.clear(); labels.clear(); buttons.clear(); builtCompact = compact;
+            for (int i = 0; i < nextIds.size(); i++) {
+                String id = nextIds.get(i), label = nextLabels.get(i);
+                TextView tv = new TextView(getContext()); tv.setText(label);
                 tv.setSingleLine(true); tv.setIncludeFontPadding(false); tv.setGravity(Gravity.CENTER);
                 tv.setClickable(true); tv.setFocusable(true); tv.setStateListAnimator(null);
                 tv.setOnClickListener(v -> { setSelected(id); if (onSelect != null) onSelect.accept(id); });
-                ids.add(id); buttons.add(tv); track.addView(tv, new LinearLayout.LayoutParams(WC, WC));
+                ids.add(id); labels.add(label); buttons.add(tv); track.addView(tv, new LinearLayout.LayoutParams(WC, WC));
             }
             syncStyles();
         }

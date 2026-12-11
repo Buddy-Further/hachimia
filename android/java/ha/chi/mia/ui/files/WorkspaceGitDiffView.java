@@ -15,7 +15,6 @@ import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -27,6 +26,7 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeTokens;
+import ha.chi.mia.ui.theme.UiToast;
 import ha.chi.mia.ui.widgets.FormControlsKit;
 import ha.chi.mia.ui.widgets.PageShellKit;
 import java.util.ArrayList;
@@ -388,8 +388,8 @@ public final class WorkspaceGitDiffView extends LinearLayout {
         gd.addFooterButton(NativeTheme.t("保存并提交"), "primary", () -> {
             String n = nameEt.getText() == null ? "" : nameEt.getText().toString().trim();
             String e = mailEt.getText() == null ? "" : mailEt.getText().toString().trim();
-            if (n.isEmpty() || e.isEmpty()) { Toast.makeText(act, NativeTheme.t("名字和邮箱都要填"), Toast.LENGTH_SHORT).show(); return; }
-            if (!isValidGitEmail(e)) { Toast.makeText(act, NativeTheme.t("邮箱") + ": name@example.com", Toast.LENGTH_SHORT).show(); return; }
+            if (n.isEmpty() || e.isEmpty()) { UiToast.show(act, theme, NativeTheme.t("名字和邮箱都要填")); return; }
+            if (!isValidGitEmail(e)) { UiToast.show(act, theme, NativeTheme.t("邮箱") + ": name@example.com"); return; }
             gd.dismiss(); if (onSave != null) onSave.accept(n, e);
         });
         gd.show(); return gd.dialog();
@@ -436,7 +436,7 @@ public final class WorkspaceGitDiffView extends LinearLayout {
         gd.addFooterButton(NativeTheme.t("取消"), "ghost", gd::dismiss);
         gd.addFooterButton(NativeTheme.t("新建并切过去"), "primary", () -> {
             String name = input.getText() == null ? "" : input.getText().toString().trim();
-            if (name.isEmpty()) { Toast.makeText(act, NativeTheme.t("填一个分支名"), Toast.LENGTH_SHORT).show(); return; }
+            if (name.isEmpty()) { UiToast.show(act, theme, NativeTheme.t("填一个分支名")); return; }
             gd.dismiss(); if (onCreate != null) onCreate.accept(name);
         });
         gd.show(); return gd.dialog();

@@ -30,12 +30,13 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import ha.chi.mia.ui.chat.contract.ImageFetcher;
+import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -106,7 +107,8 @@ public final class ChatLightboxDialog {
         int q = s.indexOf('?'); if (q >= 0) s = s.substring(0, q);
         int h = s.indexOf('#'); if (h >= 0) s = s.substring(0, h);
         int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
-        return slash >= 0 && slash + 1 < s.length() ? s.substring(slash + 1) : s;
+        String base = slash >= 0 && slash + 1 < s.length() ? s.substring(slash + 1) : s;
+        return ComposerTextUtil.displayAttachmentName(s, base);
     }
 
     public static void show(Context ctx, ImageBlock block, ImageFetcher fetcher, NativeTheme theme, ShareDelegate share) {
@@ -195,7 +197,7 @@ public final class ChatLightboxDialog {
 
         configureWindow(dialog.getWindow());
         dialog.setContentView(root);
-        ThemeDialogHelper.showZeroAnim(dialog);
+        ThemeDialogHelper.showZeroAnim(dialog); UiToast.bindDialog(dialog);
         root.requestApplyInsets();
 
         final Bitmap[] loadedBmp = new Bitmap[1];
@@ -207,21 +209,21 @@ public final class ChatLightboxDialog {
             if (!share.isBridgeOnly() && !block.path().isEmpty()) {
                 java.io.File local = new java.io.File(block.path());
                 if (local.isFile() && local.canRead()) {
-                    shareLocalFileAsync(ctx, appCtx, local, share, sharing);
+                    shareLocalFileAsync(ctx, appCtx, local, theme, share, sharing);
                     return;
                 }
             }
             Bitmap cur = loadedBmp[0];
-            if (cur != null && !cur.isRecycled()) { shareBitmapAsync(ctx, appCtx, cur, block, fileName, share, sharing); return; }
+            if (cur != null && !cur.isRecycled()) { shareBitmapAsync(ctx, appCtx, cur, block, fileName, theme, share, sharing); return; }
             sharing.set(true);
             fetcher.loadImage(block.path(), block.url(), maxW, maxH, new ImageFetcher.Callback() {
                 @Override public void onLoaded(Bitmap bitmap) {
                     if (bitmap != null && !bitmap.isRecycled()) {
                         loadedBmp[0] = bitmap;
-                        shareBitmapAsync(ctx, appCtx, bitmap, block, fileName, share, sharing);
-                    } else { sharing.set(false); toastMain(appCtx, NativeTheme.t("分享失败")); }
+                        shareBitmapAsync(ctx, appCtx, bitmap, block, fileName, theme, share, sharing);
+                    } else { sharing.set(false); toastMain(ctx, theme, NativeTheme.t("分享失败")); }
                 }
-                @Override public void onError(String reason) { sharing.set(false); toastMain(appCtx, NativeTheme.t("分享失败")); }
+                @Override public void onError(String reason) { sharing.set(false); toastMain(ctx, theme, NativeTheme.t("分享失败")); }
             });
         });
 
@@ -291,7 +293,7 @@ public final class ChatLightboxDialog {
         return btn;
     }
 
-    private static void shareLocalFileAsync(Context uiCtx, Context appCtx, java.io.File localFile, ShareDelegate share, AtomicBoolean sharing) {
+    private static void shareLocalFileAsync(Context uiCtx, Context appCtx, java.io.File localFile, NativeTheme theme, ShareDelegate share, AtomicBoolean sharing) {
         sharing.set(true);
         new Thread(() -> {
             try {
@@ -299,16 +301,16 @@ public final class ChatLightboxDialog {
                 new Handler(Looper.getMainLooper()).post(() -> {
                     if (uiCtx instanceof android.app.Activity a && (a.isFinishing() || a.isDestroyed())) return;
                     try { share.sendSharedFile(uiCtx, staged, ""); }
-                    catch (Exception e) { toastMain(appCtx, NativeTheme.t("分享失败")); }
+                    catch (Exception e) { toastMain(uiCtx, theme, NativeTheme.t("分享失败")); }
                 });
             } catch (Exception e) {
                 String msg = e.getMessage();
-                toastMain(appCtx, (msg != null && !msg.trim().isEmpty()) ? msg.trim() : NativeTheme.t("分享失败"));
+                toastMain(uiCtx, theme, (msg != null && !msg.trim().isEmpty()) ? msg.trim() : NativeTheme.t("分享失败"));
             } finally { sharing.set(false); }
         }, "hachimia-share-img-file").start();
     }
 
-    private static void shareBitmapAsync(Context uiCtx, Context appCtx, Bitmap bmp, ImageBlock block, String fileName, ShareDelegate share, AtomicBoolean sharing) {
+    private static void shareBitmapAsync(Context uiCtx, Context appCtx, Bitmap bmp, ImageBlock block, String fileName, NativeTheme theme, ShareDelegate share, AtomicBoolean sharing) {
         sharing.set(true);
         new Thread(() -> {
             java.io.File sub = null;
@@ -357,11 +359,11 @@ public final class ChatLightboxDialog {
                 new Handler(Looper.getMainLooper()).post(() -> {
                     if (uiCtx instanceof android.app.Activity a && (a.isFinishing() || a.isDestroyed())) return;
                     try { share.sendSharedFile(uiCtx, staged, mime); }
-                    catch (Exception e) { toastMain(appCtx, NativeTheme.t("分享失败")); }
+                    catch (Exception e) { toastMain(uiCtx, theme, NativeTheme.t("分享失败")); }
                 });
             } catch (Exception e) {
                 deleteQuiet(sub);
-                toastMain(appCtx, NativeTheme.t("分享失败"));
+                toastMain(uiCtx, theme, NativeTheme.t("分享失败"));
             } finally { sharing.set(false); }
         }, "hachimia-share-img").start();
     }
@@ -373,9 +375,7 @@ public final class ChatLightboxDialog {
         if (!target.delete()) { /* 忽略清理临时分享图片失败 */ }
     }
 
-    private static void toastMain(Context appCtx, String msg) {
-        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show());
-    }
+    private static void toastMain(Context ctx, NativeTheme theme, String msg) { UiToast.show(ctx, theme, msg); }
 
     private static final class ZoomImageView extends ImageView {
         private final Matrix matrix = new Matrix();

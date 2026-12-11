@@ -31,6 +31,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4.4.0
         with:
           node-version: "22"
+
+      - name: 缓存 devkit 下载
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
+        with:
+          path: devkit/cache
+          key: devkit-cache-${{ hashFiles('devkit-pin.json') }}
       - name: 多语言与原生静态门禁
         run: |
           node i18n/scan.mjs --all
@@ -84,6 +90,12 @@ jobs:
         with:
           node-version: "22"
 
+      - name: 缓存 devkit 下载
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
+        with:
+          path: devkit/cache
+          key: devkit-cache-${{ hashFiles('devkit-pin.json') }}
+
       - name: Android SDK / NDK
         run: |
           yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
@@ -105,13 +117,15 @@ jobs:
           fi
 
       - name: 构建
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           BT="$ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS"
           export CC_ANDROID="$ANDROID_SDK_ROOT/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           export JAVAC=javac D8="$BT/d8" AAPT2="$BT/aapt2" ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/$PLATFORM/android.jar"
           export SIGN=apksigner APKSIGNER="$BT/apksigner" ZIPALIGN="$BT/zipalign"
           # 双方案：先出 targetSdk 36 的（hachimia-36.apk），再出默认的 28
-          TARGET_SDK=36 sh scripts/build.sh && mv dist/hachimia.apk dist/hachimia-36.apk
+          TARGET_SDK=36 OUT_APK=dist/hachimia-36.apk sh scripts/build.sh
           sh scripts/build.sh
           rm -f "$RUNNER_TEMP/key.json"
           # 证书指纹：正式包必须是 hachimia 正式钥匙那一张（D3:41…F4:5A:48），对不上就别出包——

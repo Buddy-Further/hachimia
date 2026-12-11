@@ -141,9 +141,13 @@ public final class BrowserPreviewProxy implements AutoCloseable {
             conn.setUseCaches(false);
             conn.setRequestMethod(method);
             conn.setRequestProperty("X-CC-Preview-Up", "1");
-            conn.setRequestProperty("Sec-Fetch-Mode", req.isForMainFrame() ? "navigate" : "no-cors");
             String fetchDest = sanitizeHeaderValue(findHeader(req.getRequestHeaders(), "Sec-Fetch-Dest"));
+            boolean subDoc = !req.isForMainFrame() && isDocumentLikeRequest(rawUrl, req.getRequestHeaders());
+            boolean navMode = req.isForMainFrame() || subDoc
+                || "iframe".equalsIgnoreCase(fetchDest) || "frame".equalsIgnoreCase(fetchDest);
+            conn.setRequestProperty("Sec-Fetch-Mode", navMode ? "navigate" : "no-cors");
             if (fetchDest != null) conn.setRequestProperty("Sec-Fetch-Dest", fetchDest);
+            else if (subDoc) conn.setRequestProperty("Sec-Fetch-Dest", "iframe");
             conn.setRequestProperty("Accept-Encoding", "identity");
             String range = sanitizeHeaderValue(findHeader(req.getRequestHeaders(), "Range"));
             if (range != null) conn.setRequestProperty("Range", range);
@@ -151,16 +155,16 @@ public final class BrowserPreviewProxy implements AutoCloseable {
             int code = conn.getResponseCode();
             String reason = nonEmptyReason(code, conn.getResponseMessage());
             String[] ct = parseContentType(conn.getContentType());
-            String mime = ct[0];
-            String charset = ct[1];
+            String mime = ct[0], charset = ct[1];
             Map<String, String> headers = filterResponseHeaders(conn.getHeaderFields());
-            if (offline && req.isForMainFrame() && !hasHeaderIgnoreCase(headers, "Content-Security-Policy")) {
+            boolean isHtmlDoc = "text/html".equals(mime) || "application/xhtml+xml".equals(mime);
+            if (offline && (req.isForMainFrame() || isHtmlDoc) && !hasHeaderIgnoreCase(headers, "Content-Security-Policy")) {
                 headers.put("Content-Security-Policy", offlineFallbackCsp(cap));
             }
             if ("HEAD".equals(method) || code == 204 || code == 304) {
                 return new WebResourceResponse(mime, charset, code, reason, headers, new ByteArrayInputStream(new byte[0]));
             }
-            if (offline && req.isForMainFrame() && code == 200 && "text/html".equals(mime)) {
+            if (offline && code == 200 && isHtmlDoc) {
                 if (conn.getContentLengthLong() > MAX_INJECT_HTML_BYTES) return statusResponse(413, "Payload Too Large");
                 byte[] body = readBounded(conn.getInputStream(), MAX_INJECT_HTML_BYTES);
                 if (body == null) return statusResponse(413, "Payload Too Large");
@@ -408,31 +412,32 @@ public final class BrowserPreviewProxy implements AutoCloseable {
         return out.toByteArray();
     }
 
-    private static void setContentLength(Map<String, String> headers, int len) {
-        headers.keySet().removeIf(k -> "content-length".equalsIgnoreCase(k));
-        headers.put("Content-Length", Integer.toString(len));
-    }
-
-    private static boolean hasHeaderIgnoreCase(Map<String, String> headers, String name) {
-        for (String k : headers.keySet()) if (name.equalsIgnoreCase(k)) return true;
-        return false;
-    }
-
-    private static String findHeader(Map<String, String> headers, String name) {
-        if (headers == null) return null;
-        for (Map.Entry<String, String> e : headers.entrySet()) {
-            if (name.equalsIgnoreCase(e.getKey())) return e.getValue();
+    private static boolean isDocumentLikeRequest(String rawUrl, Map<String, String> headers) {
+        String acc = findHeader(headers, "Accept");
+        if (acc != null) {
+            String lo = acc.toLowerCase(Locale.ROOT);
+            if (lo.contains("text/html") || lo.contains("application/xhtml+xml")) return true;
         }
+        int q = rawUrl.indexOf('?'), h = rawUrl.indexOf('#');
+        int cut = (q >= 0 && h >= 0) ? Math.min(q, h) : Math.max(q, h);
+        String lo = (cut >= 0 ? rawUrl.substring(0, cut) : rawUrl).toLowerCase(Locale.ROOT);
+        return lo.endsWith("/") || lo.endsWith(".html") || lo.endsWith(".htm")
+            || lo.endsWith(".xhtml") || lo.endsWith(".xht") || lo.endsWith(".svg");
+    }
+    private static void setContentLength(Map<String, String> headers, int len) {
+        headers.keySet().removeIf(k -> "content-length".equalsIgnoreCase(k)); headers.put("Content-Length", Integer.toString(len));
+    }
+    private static boolean hasHeaderIgnoreCase(Map<String, String> headers, String name) {
+        for (String k : headers.keySet()) if (name.equalsIgnoreCase(k)) return true; return false;
+    }
+    private static String findHeader(Map<String, String> headers, String name) {
+        if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) if (name.equalsIgnoreCase(e.getKey())) return e.getValue();
         return null;
     }
-
     private static String sanitizeHeaderValue(String value) {
         if (value == null) return null;
-        String s = value.trim();
-        if (s.isEmpty() || s.indexOf('\r') >= 0 || s.indexOf('\n') >= 0) return null;
-        return s;
+        String s = value.trim(); return (s.isEmpty() || s.indexOf('\r') >= 0 || s.indexOf('\n') >= 0) ? null : s;
     }
-
     private static WebResourceResponse statusResponse(int code, String reason) {
         return new WebResourceResponse("text/plain", "UTF-8", code, nonEmptyReason(code, reason),
             Map.of("Cache-Control", "no-store"), new ByteArrayInputStream(new byte[0]));

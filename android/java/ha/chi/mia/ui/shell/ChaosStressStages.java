@@ -298,7 +298,7 @@ final class ChaosStressStages {
         });
     }
 
-    /** L4：单栏↔宽屏抽屉尺寸粉碎 + 5 皮肤/明暗/字体连翻 20 轮 + 40 轮断连幂等补齐。 */
+    /** L4：单栏↔宽屏抽屉尺寸粉碎 + 4 皮肤/明暗/字体连翻 20 轮 + 40 轮断连幂等补齐。 */
     private static void runL4LayoutThemeShred(Host h, Runnable next) {
         SessionDrawerView drawer = new SessionDrawerView(h.act(), h.theme(), "hachimia chaos", null);
         drawer.setSessions(ChaosFixtures.buildDrawerSessions(80), 80, "");
@@ -306,7 +306,7 @@ final class ChaosStressStages {
         h.root().addView(drawer, new FrameLayout.LayoutParams(h.theme().dp(290), ViewGroup.LayoutParams.MATCH_PARENT));
 
         ThemePrefs initPrefs = ThemePrefs.read(h.act());
-        ChaosMetrics.Bucket b = h.begin("l4_layout_theme_shred", "L4 布局粉碎 + 5皮肤明暗连翻 + 40次重连幂等");
+        ChaosMetrics.Bucket b = h.begin("l4_layout_theme_shred", "L4 布局粉碎 + 4皮肤明暗连翻 + 40次重连幂等");
         b.checkLeak = true;
         final int[] round = { 0 };
         final int totalRounds = 20;

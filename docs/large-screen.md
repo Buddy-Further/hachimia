@@ -64,7 +64,7 @@ hachimia detects physical hinges and creases with zero external dependencies by 
 | **Book-style foldable** (1 vertical fold, unfolded) | Docked drawer sits on the leading leaf and chat sits on the trailing leaf. Opening files, terminal, or a right tool steps the drawer aside so chat and the right pane each occupy a full leaf cleanly separated by the hinge. |
 | **Horizontal fold** (tabletop / half-open) | `WorkspaceGeometry.tallestSegment()` confines the workspace to the tallest unobstructed vertical segment above or below the hinge, and `NativeWorkspaceShell`'s IME lift accounts for `spaceBelowChat()` so the keyboard never pushes content across the crease. |
 
-- **Toggle**: **Settings → General** exposes the foldable layout toggle (`cc_lay_fold`) on any device that has reported at least one fold feature (`cc_lay_fold_seen`).
+- **Toggle**: **Settings → General** always exposes the foldable layout toggle (`cc_lay_fold`), allowing you to disable fold-aware layout and fall back to standard width breakpoints at any time.
 - **Testing without foldable hardware**: on an Android emulator, inject synthetic folds with:
 
 ```sh

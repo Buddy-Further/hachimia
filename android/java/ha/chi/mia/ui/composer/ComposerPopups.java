@@ -80,64 +80,67 @@ public final class ComposerPopups {
         ComposerCallbacks cb
     ) {
         if (ctx == null || theme == null) return;
-        int availW = availWidthPx(ctx, anchor);
-        int popW = Math.max(1, Math.min(theme.dp(340), availW - theme.dp(16)));
-        int availH = availHeightPx(ctx, anchor);
-        int maxH = Math.max(1, Math.round(availH * 0.72f));
-        boolean useSheet = anchor == null || !anchor.isAttachedToWindow();
-        if (!useSheet) {
-            int[] loc = new int[2];
-            anchor.getLocationInWindow(loc);
-            android.view.WindowInsets insets = anchor.getRootWindowInsets();
-            int safeTop = insets != null ? insets.getSystemWindowInsetTop() : 0;
-            int above = loc[1] - safeTop - theme.dp(14);
-            useSheet = above < theme.dp(96);
-            if (!useSheet) maxH = Math.min(maxH, above);
-        }
+        ComposerAttachMenuHelper.dismissImeAndRunWhenSettled(ctx, anchor, () -> {
+            int availW = availWidthPx(ctx, anchor);
+            int popW = Math.max(1, Math.min(theme.dp(340), availW - theme.dp(16)));
+            int availH = availHeightPx(ctx, anchor);
+            int maxH = Math.max(1, Math.round(availH * 0.72f));
+            boolean useSheet = anchor == null || !anchor.isAttachedToWindow();
+            if (!useSheet) {
+                int[] loc = new int[2];
+                anchor.getLocationInWindow(loc);
+                android.view.WindowInsets insets = anchor.getRootWindowInsets();
+                int safeTop = insets != null ? insets.getSystemWindowInsetTop() : 0;
+                int above = loc[1] - safeTop - theme.dp(14);
+                useSheet = above < theme.dp(96);
+                if (!useSheet) maxH = Math.min(maxH, above);
+            }
 
-        LinearLayout panel = makeCappedPanel(ctx, maxH);
-        panel.setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6));
-        Drawable bg = popoverPanelBg(theme, panelColor(theme), 14f);
-        panel.setBackground(bg);
+            LinearLayout panel = makeCappedPanel(ctx, maxH);
+            panel.setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6));
+            Drawable bg = popoverPanelBg(theme, panelColor(theme), 14f);
+            panel.setBackground(bg);
 
-        ScrollView scroll = new ScrollView(ctx);
-        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout list = new LinearLayout(ctx);
-        list.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(list, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        panel.addView(scroll, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            ScrollView scroll = new ScrollView(ctx);
+            scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            scroll.setVerticalScrollBarEnabled(false);
+            LinearLayout list = new LinearLayout(ctx);
+            list.setOrientation(LinearLayout.VERTICAL);
+            scroll.addView(list, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            panel.addView(scroll, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        PopupWindow pop = useSheet ? null : new PopupWindow(panel, popW, ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        Dialog[] sheet = new Dialog[1];
-        for (String m : PERM_MODES) {
-            boolean active = m.equals(currentMode);
-            boolean danger = "bypassPermissions".equals(m);
-            list.addView(makePermRow(ctx, theme,
-                NativeTheme.t(LiveStatusModels.permissionModeLabel(m)),
-                NativeTheme.t(modeDesc(m)),
-                active, danger, () -> {
-                    if (pop != null) pop.dismiss();
-                    else if (sheet[0] != null) sheet[0].dismiss();
-                    if (cb == null) return;
-                    if (danger && !"bypassPermissions".equals(currentMode)) {
-                        AlertDialog confirm = ThemeDialogHelper.alertBuilder(ctx, theme)
-                            .setCustomTitle(makeDialogTitle(ctx, theme, NativeTheme.t("切到「全部放行」？")))
-                            .setMessage(NativeTheme.t("开启后 AI 将不再逐项询问，可直接修改/删除文件、执行命令与联网。仅在信任当前任务时使用。"))
-                            .setPositiveButton(NativeTheme.t("确认开启"), (dd, ww) -> cb.onChangePermMode(m))
-                            .setNegativeButton(NativeTheme.t("取消"), null)
-                            .create();
-                        showStyledAlert(confirm, theme);
-                    } else {
-                        cb.onChangePermMode(m);
-                    }
-                }));
-        }
+            PopupWindow pop = useSheet ? null : new PopupWindow(panel, popW, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+            if (pop != null) pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
+            Dialog[] sheet = new Dialog[1];
+            for (String m : PERM_MODES) {
+                boolean active = m.equals(currentMode);
+                boolean danger = "bypassPermissions".equals(m);
+                list.addView(makePermRow(ctx, theme,
+                    NativeTheme.t(LiveStatusModels.permissionModeLabel(m)),
+                    NativeTheme.t(modeDesc(m)),
+                    active, danger, () -> {
+                        if (pop != null) pop.dismiss();
+                        else if (sheet[0] != null) sheet[0].dismiss();
+                        if (cb == null) return;
+                        if (danger && !"bypassPermissions".equals(currentMode)) {
+                            AlertDialog confirm = ThemeDialogHelper.alertBuilder(ctx, theme)
+                                .setCustomTitle(makeDialogTitle(ctx, theme, NativeTheme.t("切到「全部放行」？")))
+                                .setMessage(NativeTheme.t("开启后 AI 将不再逐项询问，可直接修改/删除文件、执行命令与联网。仅在信任当前任务时使用。"))
+                                .setPositiveButton(NativeTheme.t("确认开启"), (dd, ww) -> cb.onChangePermMode(m))
+                                .setNegativeButton(NativeTheme.t("取消"), null)
+                                .create();
+                            showStyledAlert(confirm, theme);
+                        } else {
+                            cb.onChangePermMode(m);
+                        }
+                    }));
+            }
 
-        if (pop != null) showAnchoredPopup(pop, panel, ctx, theme, anchor, popW, maxH, 6, bg);
-        else sheet[0] = showBottomSheetDialog(ctx, theme, panel);
+            if (pop != null) showAnchoredPopup(pop, panel, ctx, theme, anchor, popW, maxH, 6, bg);
+            else sheet[0] = showBottomSheetDialog(ctx, theme, panel);
+        });
     }
 
     static void showModelPicker(
@@ -227,11 +230,30 @@ public final class ComposerPopups {
         int gapDp,
         Drawable bg
     ) {
+        showAnchoredPopup(pop, content, ctx, theme, anchor, widthPx, maxHeightPx, gapDp, bg, null);
+    }
+
+    static void showAnchoredPopup(
+        PopupWindow pop,
+        View content,
+        Context ctx,
+        NativeTheme theme,
+        View anchor,
+        int widthPx,
+        int maxHeightPx,
+        int gapDp,
+        Drawable bg,
+        Runnable onDismiss
+    ) {
         pop.setWidth(widthPx);
         pop.setHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         ThemeDialogHelper.preparePopupWindow(pop, ctx, bg);
         pop.setElevation(0f);
         if (anchor != null) {
+            if (!anchor.isAttachedToWindow()) {
+                if (onDismiss != null) onDismiss.run();
+                return;
+            }
             int[] loc = new int[2];
             anchor.getLocationInWindow(loc);
             View col = findColumnView(anchor);
@@ -249,10 +271,37 @@ public final class ComposerPopups {
             View root = anchor.getRootView();
             int winH = root != null && root.getHeight() > 0 ? root.getHeight() : availHeightPx(ctx, anchor);
             int yFromBottom = Math.max(theme.dp(12), winH - loc[1] + theme.dp(gapDp));
-            pop.showAtLocation(anchor, Gravity.BOTTOM | Gravity.START, x, yFromBottom);
+            View.OnAttachStateChangeListener detachGuard = new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View v) {}
+                @Override public void onViewDetachedFromWindow(View v) {
+                    v.removeOnAttachStateChangeListener(this);
+                    if (pop.isShowing()) {
+                        try { pop.dismiss(); }
+                        catch (IllegalArgumentException ignored) { /* 窗口已分离时安全忽略 */ }
+                    }
+                }
+            };
+            pop.setOnDismissListener(() -> {
+                anchor.removeOnAttachStateChangeListener(detachGuard);
+                if (onDismiss != null) onDismiss.run();
+            });
+            anchor.addOnAttachStateChangeListener(detachGuard);
+            try {
+                pop.showAtLocation(anchor, Gravity.BOTTOM | Gravity.START, x, yFromBottom);
+            } catch (RuntimeException ignored) {
+                /* Activity 已销毁或窗口令牌失效时清理监听并安全回落 */
+                anchor.removeOnAttachStateChangeListener(detachGuard);
+                if (onDismiss != null) onDismiss.run();
+            }
         } else if (ctx instanceof Activity act && act.getWindow() != null) {
-            pop.showAtLocation(act.getWindow().getDecorView(),
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, theme.dp(64));
+            if (onDismiss != null) pop.setOnDismissListener(onDismiss::run);
+            try {
+                pop.showAtLocation(act.getWindow().getDecorView(),
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, theme.dp(64));
+            } catch (RuntimeException ignored) {
+                /* Activity 已销毁或窗口令牌失效时安全忽略 */
+                if (onDismiss != null) onDismiss.run();
+            }
         }
     }
 

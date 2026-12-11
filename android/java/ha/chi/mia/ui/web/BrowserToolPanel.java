@@ -179,7 +179,10 @@ public final class BrowserToolPanel extends ToolPanel {
                 String url = req != null && req.getUrl() != null ? req.getUrl().toString() : "";
                 if (preview != null) {
                     BrowserPreviewProxy p = preview.proxy();
-                    if (p != null && p.matchesUrl(url)) return p.intercept(req, !preview.isPageNetAllowed());
+                    if (p != null && p.matchesUrl(url)) {
+                        boolean reqOffline = req.isForMainFrame() ? !preview.isApprovedPage(url) : (!preview.isPageNetAllowed() || !preview.isApprovedPage(url));
+                        return p.intercept(req, reqOffline);
+                    }
                     if (p != null && p.isRawUpstreamUrl(url)) return BrowserWebViewHelper.blockedResponse();
                 }
                 if (BrowserWebViewHelper.isForbiddenUrl(url)) return BrowserWebViewHelper.blockedResponse();
@@ -275,7 +278,7 @@ public final class BrowserToolPanel extends ToolPanel {
         if (BrowserWebViewHelper.isForbiddenUrl(url)) {
             status(NativeTheme.t("这个地址是 hachimia 自己用的，不能在内置浏览器里打开"), true); return;
         }
-        chrome.hideKeyboard(); loadWebUrl(url);
+        chrome.setAddressText(url); chrome.hideKeyboard(); loadWebUrl(url);
     }
 
     private void loadWebUrl(String url) {

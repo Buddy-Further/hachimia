@@ -185,7 +185,7 @@ Hachimia 坚持**零 Gradle、零在线 Maven 拉取、设备上与 Ubuntu CI �
 |---|---|---|
 | **静态红线与 9 词典门禁** | `node scripts/native-lint.mjs` | 15 子包无环依赖、行数上限、空 `catch {}`、`import *`、144Hz 禁令、安全禁令、15 份 `README.md` ≤ 30 行、9 份 `java-*.json` × 3,423 键强一致、98 枚矢量图标三向核对 |
 | **Java 两档纯逻辑回归** | `sh scripts/java-tests.sh` | 零 `aapt2`；Tier-1 纯 JVM + Tier-2 `android.jar` 60 份全量单测（含对比度、OKLCH、IME 物理、防爆舱、皮肤回归、原生页面/设置/编辑器模型与客户端测试） |
-| **D 类工具与 9 语 i18n 门禁** | `node scripts/test-native-tools-browser.mjs` · `node i18n/scan.mjs --all` | 隔离 `ToolWebPane`（PDF.js / Mammoth / SheetJS / 只读浏览器 / 终端复制）安全契约 + 网关与原生 Java 9 语全覆盖（2,054/2,054） |
+| **D 类工具与 9 语 i18n 门禁** | `node scripts/test-native-tools-browser.mjs` · `node i18n/scan.mjs --all` | 隔离 `ToolWebPane`（PDF.js / Mammoth / SheetJS / 完整 Chromium 交互浏览器与虚拟 Origin 预览 / 终端复制）安全契约 + 网关与原生 Java 9 语全覆盖（2,054/2,054） |
 | **网关全量回归** | `node scripts/test.mjs` | 分池并行运行 338 份网关测试套件（含 `native-blocks-contract`），守卫原有 `/api/*` 与 `/api/native/*` 协议零退化 |
 | **形式化验证** | `sh formal/verify.sh` | 7 个 Lean 4 模型共 304 条定理零 `sorry` 通过内核验证 |
 | **成品 APK 二次验尸** | `node scripts/verify-apk-no-devbridge.mjs <apk> <aapt2>` | 扫描成品 Manifest 与全部 `classes*.dex`，硬断言不含 `DevBridgeProvider`、`DEV_BRIDGE` 与 `sharedUserId` |

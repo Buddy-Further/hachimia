@@ -137,7 +137,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         tools.setPickSystemFileAction(controller::onPickFiles);
         chatView.configureWelcome(() -> surfaces.openSettings("provider", false, false), tools::browser);
         bridgeEvents = new NativeBridgeEventsHelper(act, columns, chatView, composerView, controller, uiSync);
-        drawerView.setChromeActions(this::toggleDrawer, () -> surfaces.openSettings("general", false, false));
+        drawerView.setChromeActions(this::toggleDrawer, () -> surfaces.openSettings("", false, false));
         ctrlRef[0] = controller;
 
         applyShellTheme(theme);
@@ -387,6 +387,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
     }
 
     private void hideKeyboard() {
+        composerView.clearIdleFocus();
         InputMethodManager ime = act.getSystemService(InputMethodManager.class);
         if (ime != null) ime.hideSoftInputFromWindow(getWindowToken(), 0);
     }

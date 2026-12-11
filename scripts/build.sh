@@ -205,23 +205,74 @@ echo "  tag $TAG"
 node -e 'const fs=require("fs"),p=require("path"),c=require("crypto"),R=process.argv[1],o=[];const w=(d)=>{for(const e of fs.readdirSync(p.join(R,d),{withFileTypes:true})){const r=d?d+"/"+e.name:e.name;if(e.name.startsWith("."))continue;if(e.isDirectory())w(r);else if(r!=="FILES")o.push(c.createHash("sha256").update(fs.readFileSync(p.join(R,r))).digest("hex")+" "+r)}};w("");o.sort((a,b)=>a.slice(65)<b.slice(65)?-1:1);fs.writeFileSync(p.join(R,"FILES"),o.join("\n")+"\n")' "$A/assets/app" || exit 1
 echo "  清单 $(wc -l < "$A/assets/app/FILES") 个文件"
 
+# GitHub Release 资产下载：带 GH_TOKEN/GITHUB_TOKEN 且存在 gh 时优先鉴权拉取，失败回落加固 curl（一律先落 .part）
+download_release_part() {
+  _url="$1"
+  _part="$2"
+  rm -f "$_part"
+  if command -v gh >/dev/null 2>&1 && { [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; }; then
+    case "$_url" in
+      https://github.com/*/*/releases/download/*/*)
+        _rest=${_url#https://github.com/}
+        _owner=${_rest%%/*}; _rest=${_rest#*/}
+        _repo=${_rest%%/*}; _rest=${_rest#*/}
+        case "$_rest" in
+          releases/download/*/*)
+            _rest=${_rest#releases/download/}
+            _tag=${_rest%%/*}
+            _file=${_rest#*/}
+            case "$_file" in
+              ''|*/*|*[\*\?\[]*) ;;
+              *)
+                if [ -n "$_owner" ] && [ -n "$_repo" ] && [ -n "$_tag" ] && \
+                   gh release download "$_tag" -R "$_owner/$_repo" -p "$_file" -O "$_part" --clobber && [ -s "$_part" ]; then
+                  return 0
+                fi
+                rm -f "$_part"
+                echo "  gh release download 失败，回落 curl…" >&2
+                ;;
+            esac
+            ;;
+        esac
+        ;;
+    esac
+  fi
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 --max-time 600 -o "$_part" "$_url"
+}
+
+verify_lock_sha256() {
+  node -e 'const fs=require("fs"),c=require("crypto");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
+if(!p.lock||!/^[0-9a-f]{64}$/.test(p.lock.sha256||"")){console.error("✗ devkit-pin.json 里没有 lock 的 sha256：跑 node scripts/pin-devkit.mjs 重新生成");process.exit(1)}
+const h=c.createHash("sha256").update(fs.readFileSync(process.argv[2])).digest("hex");
+if(h!==p.lock.sha256){fs.rmSync(process.argv[2],{force:true});console.error("✗ devkit.lock.json 的 sha256 是 "+h+"，钉的是 "+p.lock.sha256+"（已删缓存）");process.exit(1)}' "$1" "$2"
+}
+
 # 准备 build 目录与原生库/ld.so
 rm -rf "$A/build"
 mkdir -p "$A/build/classes" "$A/build/gen/ha/chi/mia" "$A/build/res-compiled" "$A/build/lib/arm64-v8a"
 PIN_BASE=$(node -p 'require(process.argv[1]).base' "$A/assets/devkit-pin.json")
 PIN_TARGET=$(node -p 'require(process.argv[1]).target' "$A/assets/devkit-pin.json")
-LOCK="$ROOT/devkit/cache/lock-$(node -p 'require(process.argv[1]).tag' "$A/assets/devkit-pin.json").json"
-mkdir -p "$ROOT/devkit/cache"
-[ -s "$LOCK" ] || curl -fsSL --retry 3 -o "$LOCK" "${PIN_BASE}devkit.lock.json"
-# 锁文件只靠 TLS 不够（审计 M-2c）：对 devkit-pin.json 里钉的 sha256，对不上就删掉缓存、停下
-node -e 'const fs=require("fs"),c=require("crypto");const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
-if(!p.lock||!/^[0-9a-f]{64}$/.test(p.lock.sha256||"")){console.error("✗ devkit-pin.json 里没有 lock 的 sha256：跑 node scripts/pin-devkit.mjs 重新生成");process.exit(1)}
-const h=c.createHash("sha256").update(fs.readFileSync(process.argv[2])).digest("hex");
-if(h!==p.lock.sha256){fs.rmSync(process.argv[2],{force:true});console.error("✗ devkit.lock.json 的 sha256 是 "+h+"，钉的是 "+p.lock.sha256+"（已删缓存）");process.exit(1)}' "$A/assets/devkit-pin.json" "$LOCK" || exit 1
 cp "$NL/"libcc*.so "$A/build/lib/arm64-v8a/"
-# 网关和 claude 执行链上来自工具包的文件该有的 sha256（安全 4 第 2 层，见 devkit.mjs gwpin、GwRuntime.java）。
+# 先产出 assets/gwpin.json（优先复用仓库 vendored，按 devkit-pin.json 密码学校验，见 devkit.mjs gwpin、GwRuntime.java）。
 node "$ROOT/devkit/devkit.mjs" gwpin --pin "$A/assets/devkit-pin.json" --target "$PIN_TARGET" --vendored "$A/prebuilt" --out "$A/assets/gwpin.json" || exit 1
-node "$ROOT/devkit/devkit.mjs" ldso --lock "$LOCK" --target "$PIN_TARGET" --release "$PIN_BASE" --vendored "$A/prebuilt/glibc" --out "$A/build/lib/arm64-v8a/libldlinux.so"
+# 优先走 --gwpin 离线产出 libldlinux.so（核对 vendored ld.so 与 gwpin.json 钉死的 sha256，不碰网络）；
+# 仅当离线未命中（如 devkit-pin.json 已升版）才回落拉取 devkit.lock.json 并按 p.lock.sha256 严格核验后产出
+if ! node "$ROOT/devkit/devkit.mjs" ldso --gwpin "$A/assets/gwpin.json" --target "$PIN_TARGET" --vendored "$A/prebuilt/glibc" --out "$A/build/lib/arm64-v8a/libldlinux.so"; then
+  echo "  离线 ld.so 未命中，回落拉取 devkit.lock.json 校验…"
+  LOCK="$ROOT/devkit/cache/lock-$(node -p 'require(process.argv[1]).tag' "$A/assets/devkit-pin.json").json"
+  LOCK_FILE=$(node -p '(require(process.argv[1]).lock && require(process.argv[1]).lock.file) || "devkit.lock.json"' "$A/assets/devkit-pin.json")
+  mkdir -p "$ROOT/devkit/cache"
+  if [ -s "$LOCK" ]; then
+    verify_lock_sha256 "$A/assets/devkit-pin.json" "$LOCK" || exit 1
+  else
+    LOCK_PART="${LOCK}.part"
+    download_release_part "${PIN_BASE}${LOCK_FILE}" "$LOCK_PART" || exit 1
+    # 锁文件只靠 TLS 不够（审计 M-2c）：先核对 .part 的 sha256 再原子 mv 到缓存，对不上就删掉停下
+    verify_lock_sha256 "$A/assets/devkit-pin.json" "$LOCK_PART" || exit 1
+    mv "$LOCK_PART" "$LOCK"
+  fi
+  node "$ROOT/devkit/devkit.mjs" ldso --lock "$LOCK" --gwpin "$A/assets/gwpin.json" --target "$PIN_TARGET" --release "$PIN_BASE" --vendored "$A/prebuilt/glibc" --out "$A/build/lib/arm64-v8a/libldlinux.so" || exit 1
+fi
 
 # 生成 AppConfig.java 与模板化 AndroidManifest.xml
 cat > "$A/build/gen/ha/chi/mia/AppConfig.java" <<EOF
