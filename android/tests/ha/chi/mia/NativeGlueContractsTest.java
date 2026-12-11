@@ -39,6 +39,7 @@ import ha.chi.mia.ui.web.BrowserPreviewProxy;
 import ha.chi.mia.ui.web.BrowserWebViewHelper;
 import ha.chi.mia.ui.web.DocumentToolPanel;
 import ha.chi.mia.ui.web.TerminalPane;
+import ha.chi.mia.ui.widgets.FormControlsKit;
 import ha.chi.mia.ui.widgets.PermCardActionsHelper;
 import ha.chi.mia.ui.widgets.PermCardStateHelper;
 import ha.chi.mia.ui.widgets.ToolStepContentFormatter;
@@ -92,6 +93,7 @@ public final class NativeGlueContractsTest {
         testRealDeviceRt3Regressions();
         testBatch06Contracts();
         testSurfaceWarmStandbyAndLocalFontContracts();
+        testUsageSegmentedBarCompactContracts();
 
         System.out.println("PASS NativeGlueContractsTest (" + passed + " assertions)");
     }
@@ -532,7 +534,7 @@ public final class NativeGlueContractsTest {
             "NativeWorkspaceController guards movedSid against session race and dismisses undo banner on switch/destroy");
         check(shellSrc.contains("controller.setOnWorkingDirChanged(files::setWorkingDirectory)"),
             "NativeWorkspaceShell syncs files working directory on project move");
-        check(opsSrc.contains("bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(12f)))"),
+        check(opsSrc.contains("bg.setCornerRadius(theme.dpF(12f))"),
             "NativeWorkspaceSessionOps converts undo banner corner radius from dp to px");
 
         String streamSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeChatStreamHelper.java");
@@ -1155,20 +1157,20 @@ public final class NativeGlueContractsTest {
 
     private static void testSurfaceWarmStandbyAndLocalFontContracts() throws IOException {
         // Accent reset contract: explicit "" removes stale accent from cc.ui while null leaves saved cc.ui intact
-        String savedWithAccent = "{\"accent\":\"#4285f4\",\"gcPaper\":30,\"navPins\":[\"sessions\"]}";
+        String savedWithAccent = "{\"accent\":\"#4285f4\",\"extImg\":true,\"navPins\":[\"sessions\"]}";
         Map<String, Object> clearedUi = MiniJson.asObj(MiniJson.parse(
             UiPrefsCodec.mergeUiJsonWithAccent(savedWithAccent, "")));
-        check(!clearedUi.containsKey("accent") && MiniJson.numInt(clearedUi, "gcPaper", 0) == 30,
+        check(!clearedUi.containsKey("accent") && MiniJson.bool(clearedUi, "extImg", false),
             "mergeUiJsonWithAccent removes stale accent on explicit empty string while preserving sibling keys");
         Map<String, Object> preservedUi = MiniJson.asObj(MiniJson.parse(
             UiPrefsCodec.mergeUiJsonWithAccent(savedWithAccent, null)));
         check("#4285f4".equals(MiniJson.str(preservedUi, "accent", ""))
-                && MiniJson.numInt(preservedUi, "gcPaper", 0) == 30,
+                && MiniJson.bool(preservedUi, "extImg", false),
             "mergeUiJsonWithAccent keeps saved accent unchanged when KEY_ACCENT is null (never set)");
         Map<String, Object> updatedUi = MiniJson.asObj(MiniJson.parse(
             UiPrefsCodec.mergeUiJsonWithAccent(savedWithAccent, "#D23A2F")));
         check("#d23a2f".equals(MiniJson.str(updatedUi, "accent", ""))
-                && MiniJson.numInt(updatedUi, "gcPaper", 0) == 30,
+                && MiniJson.bool(updatedUi, "extImg", false),
             "mergeUiJsonWithAccent normalizes valid hex accent to lowercase");
         Map<String, Object> invalidAccentUi = MiniJson.asObj(MiniJson.parse(
             UiPrefsCodec.mergeUiJsonWithAccent(savedWithAccent, "not-a-color")));
@@ -1194,6 +1196,30 @@ public final class NativeGlueContractsTest {
         check(shellSrc.contains("surfaces.onTrimMemory(level)")
                 && mainSrc.contains("p0Shell.onTrimMemory(level)"),
             "NativeWorkspaceShell and MainActivity wire trimMemory standby eviction");
+    }
+
+    private static void testUsageSegmentedBarCompactContracts() throws IOException {
+        String formSrc = readRepoFile("android/java/ha/chi/mia/ui/widgets/FormControlsKit.java");
+        int segStart = formSrc.indexOf("public static final class SegmentedBar");
+        int segEnd = formSrc.indexOf("public static final class SettingRow", segStart);
+        check(segStart > 0 && segEnd > segStart,
+            "FormControlsKit defines SegmentedBar before SettingRow");
+        String segBody = formSrc.substring(segStart, segEnd);
+        check(!segBody.contains("setClipChildren(false)"),
+            "FormControlsKit.SegmentedBar does not disable HorizontalScrollView clipChildren");
+        check(segBody.contains("public void setCompact(boolean compact)")
+                && segBody.contains("compact ?"),
+            "FormControlsKit.SegmentedBar supports compact mode via setCompact(boolean)");
+        try {
+            check(FormControlsKit.SegmentedBar.class.getMethod("setCompact", boolean.class) != null,
+                "FormControlsKit.SegmentedBar exposes public setCompact(boolean)");
+        } catch (NoSuchMethodException e) {
+            throw new AssertionError("FormControlsKit.SegmentedBar missing public setCompact(boolean)", e);
+        }
+
+        String usageSrc = readRepoFile("android/java/ha/chi/mia/ui/pages/UsagePageView.java");
+        check(usageSrc.contains("quotaGroupSeg.setCompact(true)"),
+            "UsagePageView enables compact mode on quotaGroupSeg");
     }
 
     private static void testVirtualOriginPreviewSandboxContracts() throws IOException {

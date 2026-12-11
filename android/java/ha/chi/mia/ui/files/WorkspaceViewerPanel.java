@@ -35,7 +35,6 @@ import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiPrefsStore;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.NativeMarkdownListHelper;
 import ha.chi.mia.ui.widgets.PageShellKit;
 import java.net.URI;
@@ -47,7 +46,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 
-/** 原生文件查看器/编辑器面板（Markdown 双标签分块 144Hz 预览 + 代码编辑 + HTML/APK/兜底卡片 + 5 皮肤适配）。 */
+/** 原生文件查看器/编辑器面板（Markdown 双标签分块 144Hz 预览 + 代码编辑 + HTML/APK/兜底卡片 + 4 皮肤适配）。 */
 public final class WorkspaceViewerPanel extends FrameLayout {
     private static final int MP = ViewGroup.LayoutParams.MATCH_PARENT, WC = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final String PREF_MD_MODE = "cc.vw.mdmode", PAYLOAD_THEME = "theme";
@@ -68,7 +67,6 @@ public final class WorkspaceViewerPanel extends FrameLayout {
     private final View hdrDiv, archiveDiv, modeDiv, mdFormatDiv;
     private final RecyclerView mdPreviewList; private final MdChunkAdapter mdAdapter; private final WorkspaceEditorPane editorPane;
     private final GradientDrawable infoCardBg = new GradientDrawable(), infoIconBg = new GradientDrawable();
-    private final HardShadowDrawable infoCardHardBg = new HardShadowDrawable();
     private final List<TextView> mdFmtButtons = new ArrayList<>(8);
     private TextView apkInstallBtn; private NativeTheme theme;
     private String currentPath = "", archiveBackPath = "", archiveEntryName = "", currentMime = "";
@@ -157,7 +155,7 @@ public final class WorkspaceViewerPanel extends FrameLayout {
     public void applyTheme(NativeTheme next) {
         if (next == null) return;
         theme = next; themeEpoch++; dismissPopup(); compactHeader = getWidth() > 0 && getWidth() < next.dp(360);
-        SkinRules r = next.tokens.rules; int panelBg = SkinPageMetrics.panelBgColor(next.tokens, next.dark), divCol = r.isHardEdge() ? next.fg : next.divider;
+        SkinRules r = next.tokens.rules; int panelBg = SkinPageMetrics.panelBgColor(next.tokens, next.dark), divCol = next.divider;
         setBackgroundColor(SkinPageMetrics.pageBgColor(next.tokens, next.dark));
         for (View d : new View[] { hdrDiv, archiveDiv, modeDiv, mdFormatDiv }) { d.setBackgroundColor(divCol); ViewGroup.LayoutParams lp = d.getLayoutParams(); if (lp != null) lp.height = next.borderPx(1f); }
         ThemeIcons.applyTo(hdrIcon, iconForKind(currentKind), next.accent);
@@ -171,7 +169,7 @@ public final class WorkspaceViewerPanel extends FrameLayout {
         emptyState.applyTheme(next); mdPreviewList.setPadding(next.dp(14), next.dp(10), next.dp(14), next.dp(24)); mdAdapter.refreshTheme();
         editorPane.applyTheme(next); mdFormatScroll.setBackgroundColor(panelBg); mdFormatRow.setPadding(next.dp(8), next.dp(6), next.dp(8), next.dp(6));
         for (TextView b : mdFmtButtons) PageShellKit.StyledButton.styleButton(b, next, "subtle", true);
-        PageShellKit.applyCardChrome(infoCard, next, infoCardBg, infoCardHardBg, 16, 16);
+        PageShellKit.applyCardChrome(infoCard, next, infoCardBg, 16, 16);
         infoIconBg.setColor(SkinPageMetrics.sectionIconBgColor(next.tokens, next.accent)); infoIconBg.setCornerRadius(next.dpF(SkinPageMetrics.sectionIconCornerDp(r)));
         ThemeIcons.applyTo(infoIcon, iconForKind(currentKind), next.accent);
         styleTv(infoTitleTv, next, 15f, true, false, next.fg); styleTv(infoMetaTv, next, 12f, false, true, next.fgMuted); styleTv(infoDescTv, next, 13f, false, false, next.fgSub);
@@ -314,7 +312,7 @@ public final class WorkspaceViewerPanel extends FrameLayout {
         if (destroyed || currentPath.isEmpty() || !moreBtn.isAttachedToWindow()) return;
         Activity act = findActivity(getContext()); if (act == null || act.isFinishing() || act.isDestroyed()) return;
         dismissPopup(); Context ctx = getContext(); LinearLayout menu = vCol(ctx); menu.setMinimumWidth(theme.dp(176));
-        PageShellKit.applyCardChrome(menu, theme, new GradientDrawable(), new HardShadowDrawable(), 6, 6);
+        PageShellKit.applyCardChrome(menu, theme, new GradientDrawable(), 6, 6);
         if (hasTextDoc) {
             addMenuRow(menu, "ic_tool_read", NativeTheme.t("换行") + (editorPane.isWrap() ? " ✓" : ""), editorPane::toggleWrap);
             if (!editorPane.isReadOnly() && callbacks != null) addMenuRow(menu, "ic_git_branch", NativeTheme.t("对比"), () -> callbacks.openFullDiff(currentPath));

@@ -23,7 +23,6 @@ import ha.chi.mia.ui.model.SettingsOpsModels;
 import ha.chi.mia.ui.net.SettingsOpsClient;
 import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.widgets.FormControlsKit;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
@@ -396,7 +395,7 @@ public final class StorageSettingsPane extends FrameLayout implements SettingsCa
         return bar;
     }
     private void syncCheckBox(TextView tv, GradientDrawable bg, boolean checked, boolean locked) {
-        SkinRules r = theme.tokens.rules; bg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(5f)));
+        bg.setCornerRadius(theme.dpF(5f));
         bg.setColor(checked ? theme.accent : Color.TRANSPARENT); bg.setStroke(theme.borderPx(1.5f), checked ? theme.accent : theme.fgMuted);
         tv.setText(checked ? "✓" : ""); tv.setAlpha(locked ? 0.4f : 1f);
     }

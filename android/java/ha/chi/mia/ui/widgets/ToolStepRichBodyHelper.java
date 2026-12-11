@@ -353,7 +353,7 @@ public final class ToolStepRichBodyHelper {
         diffBox.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable boxBg = new GradientDrawable();
         boxBg.setColor(0x00000000);
-        boxBg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(6f)));
+        boxBg.setCornerRadius(theme.dpF(6f));
         diffBox.setBackground(boxBg);
         diffBox.setClipToOutline(true);
         host.addView(diffBox, new LinearLayout.LayoutParams(
@@ -362,7 +362,7 @@ public final class ToolStepRichBodyHelper {
         int delBg = ThemeTokens.withAlpha(theme.errColor, 26);
         int addBg = ThemeTokens.withAlpha(theme.okColor, 26);
         int padH = theme.dp(6);
-        float diffR = theme.dpF(theme.tokens.rules.cornerOrZeroDp(6f));
+        float diffR = theme.dpF(6f);
         int lineCount = pd.lines().size();
         for (int i = 0; i < lineCount; i++) {
             DiffLine dl = pd.lines().get(i);

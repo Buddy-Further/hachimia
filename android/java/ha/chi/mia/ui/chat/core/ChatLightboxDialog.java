@@ -285,7 +285,7 @@ public final class ChatLightboxDialog {
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0x26FFFFFF);
-        bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(9f)));
+        bg.setCornerRadius(theme.dpF(9f));
         bg.setStroke(Math.max(1, theme.dp(1f)), 0x4DFFFFFF);
         btn.setBackground(bg);
         return btn;

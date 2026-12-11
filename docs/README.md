@@ -24,7 +24,7 @@
 | 文档 | 内容简介 |
 |---|---|
 | [纯原生架构全景](engineering/native-architecture.md) | P4 单 APK 纯原生工作台分层、包依赖矩阵、状态流与渲染管线 |
-| [Web → 原生 UI 迁移手册](engineering/ui-porting-playbook.md) | 视觉保真迁移、5 套皮肤 Token 体系、按需停靠 Web Surface 与组件契约 |
+| [Web → 原生 UI 迁移手册](engineering/ui-porting-playbook.md) | 视觉保真迁移、4 套皮肤 Token 体系、按需停靠 Web Surface 与组件契约 |
 | [性能工程与 144 Hz 调优](engineering/performance-engineering.md) | 滚动帧率调优、排版/测量缓存、冷滚预热与内存剖面实测 |
 | [正确性工程与红队攻防](engineering/correctness-and-redteam.md) | 多轮对抗审计、协议/状态机边界修复与形式化模型闭环 |
 | [本地网关、协议桥接、多语言与零 Gradle 构建](engineering/gateway-bridges-and-i18n.md) | 双回环安全网关、ACP 进程池、`openaicompat.mjs` 协议桥、`teamwork-guard.mjs`、10 语种双轨 i18n 与 CI 四关门禁 |
@@ -75,7 +75,7 @@ Welcome to the **hachimia (`ha.chi.mia`)** documentation hub, organized for four
 | Document | Summary |
 |---|---|
 | [Pure-Native Architecture](engineering/native-architecture.md) | P4 single-APK native workspace layers, dependency matrix, store flow, and rendering pipeline |
-| [UI Porting Playbook](engineering/ui-porting-playbook.md) | Visual fidelity porting, 5-skin token system, docked Web Surfaces, and contracts |
+| [UI Porting Playbook](engineering/ui-porting-playbook.md) | Visual fidelity porting, 4-skin token system, docked Web Surfaces, and contracts |
 | [Performance Engineering](engineering/performance-engineering.md) | 120/144 Hz scrolling, geometry/layout caches, cold-scroll warm-up, and memory profiling |
 | [Correctness & Red-Team Engineering](engineering/correctness-and-redteam.md) | Adversarial audits, protocol/state-machine fixes, and formal verification closure |
 | [Gateway, Protocol Bridges, i18n & Zero-Gradle CI](engineering/gateway-bridges-and-i18n.md) | Dual-loopback security gateway, ACP pool, `openaicompat.mjs`, `teamwork-guard.mjs`, 10-language dual-track i18n, and 4-gate CI |

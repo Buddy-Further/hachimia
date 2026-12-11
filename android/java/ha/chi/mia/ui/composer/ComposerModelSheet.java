@@ -259,7 +259,7 @@ final class ComposerModelSheet {
     ) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(ComposerPopups.panelColor(theme));
-        bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f)));
+        bg.setCornerRadius(theme.dpF(10f));
         bg.setStroke(theme.borderPx(1f), theme.tokens.border, theme.dpF(4f), theme.dpF(3f));
         return ComposerModelRowFactory.buildResetCard(
             ctx, theme, bg, NativeTheme.t("改回跟随默认"), globalDefaultSummary(curInfo, cat), onClick);

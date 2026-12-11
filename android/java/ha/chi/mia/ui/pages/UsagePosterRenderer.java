@@ -303,7 +303,7 @@ public final class UsagePosterRenderer {
             UsageModels.QuotaWindow w = lw.window(); int pct = w.usedPercentRounded(), barCol = pct >= 90 ? t.errColor : (pct >= 70 ? t.warnColor : t.okColor);
             LinearLayout row = new LinearLayout(ctx); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
             String baseLbl = "5h".equals(lw.windowKind()) ? NativeTheme.t("5 小时") : ("wk-model".equals(lw.windowKind()) ? NativeTheme.f("每周 · {0}", lw.modelSuffix()) : NativeTheme.t("每周"));
-            UsageChartsView.ThinBarView bar = new UsageChartsView.ThinBarView(ctx); bar.configure(w.barPercentClamped() / 100f, t.divider, barCol, t.dpF(t.tokens.rules.cornerOrZeroDp(3f)));
+            UsageChartsView.ThinBarView bar = new UsageChartsView.ThinBarView(ctx); bar.configure(w.barPercentClamped() / 100f, t.divider, barCol, t.dpF(3f));
             row.addView(makeTv(ctx, t, 12.5f, false, t.fg, false, lw.groupPrefix().isEmpty() ? baseLbl : (lw.groupPrefix() + " · " + baseLbl)), mlp(WC, WC, 0, 0, t.dp(8), 0));
             row.addView(bar, new LinearLayout.LayoutParams(0, t.dp(6), 1f));
             row.addView(makeTv(ctx, t, 12f, false, pct >= 90 ? t.errColor : t.fg, true, NativeTheme.f("已用 {0}%", pct)), mlp(WC, WC, t.dp(8), 0, 0, 0));
@@ -429,7 +429,7 @@ public final class UsagePosterRenderer {
         @Override public boolean performClick() { return super.performClick(); }
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), d = theme.density; if (w <= 0f || h <= 0f || count <= 0) return;
-            float slot = w / count, bw = Math.max(4f * d, slot * 0.65f), barBot = h - 16f * d, maxH = Math.max(8f * d, barBot - 6f * d), cr = theme.dpF(theme.tokens.rules.cornerOrZeroDp(3f));
+            float slot = w / count, bw = Math.max(4f * d, slot * 0.65f), barBot = h - 16f * d, maxH = Math.max(8f * d, barBot - 6f * d), cr = theme.dpF(3f);
             int dimAcc = ThemeTokens.withAlpha(theme.accent, 0x59);
             for (int i = 0; i < count; i++) {
                 boolean on = years[i] == selY && months[i] == selM; float bh = maxH * Math.max(counts[i] > 0L ? 0.08f : 0.03f, (float) counts[i] / maxN), bx = i * slot + (slot - bw) * 0.5f;

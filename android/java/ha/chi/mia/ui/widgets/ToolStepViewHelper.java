@@ -513,11 +513,10 @@ public final class ToolStepViewHelper {
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setStateListAnimator(null);
         pill.setPadding(theme.dp(12), theme.dp(6), theme.dp(12), theme.dp(6));
-        boolean goucheng = theme.tokens.rules.isHardEdge();
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
-        d.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(theme.tokens.cornerChipDp)));
-        d.setStroke(goucheng ? Math.max(1, theme.dp(1.5f)) : 0, goucheng ? theme.fg : 0);
+        d.setCornerRadius(theme.dpF(theme.tokens.cornerChipDp));
+        d.setStroke(0, 0);
         pill.setBackground(d);
         pill.setAlpha(enabled ? 1f : 0.5f);
         pill.setEnabled(enabled);

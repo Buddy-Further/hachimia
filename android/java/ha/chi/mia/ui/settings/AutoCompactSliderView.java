@@ -23,7 +23,6 @@ import ha.chi.mia.ui.model.SettingsProviderModels.AutoCompactMath;
 import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.widgets.FormControlsKit;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
@@ -114,10 +113,9 @@ public final class AutoCompactSliderView extends LinearLayout {
         PageShellKit.StyledButton.styleButton(resetBtn, t, "ghost", true);
         PageShellKit.StyledButton.styleButton(saveManualBtn, t, "primary", true);
         PageShellKit.StyledButton.styleButton(clearManualBtn, t, "ghost", true);
-        SkinRules r = t.tokens.rules;
         inputBg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark));
-        inputBg.setCornerRadius(t.dpF(r.cornerOrZeroDp(9f)));
-        inputBg.setStroke(t.borderPx(r.isHardEdge() ? 1.5f : 1f), r.isHardEdge() ? t.fg : t.border);
+        inputBg.setCornerRadius(t.dpF(9f));
+        inputBg.setStroke(t.borderPx(1f), t.border);
         manualEt.setPadding(t.dp(10), t.dp(7), t.dp(10), t.dp(7));
         manualEt.setTextColor(t.fg); manualEt.setHintTextColor(t.fgMuted);
         manualEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(13.5f)); manualEt.setTypeface(t.monoTypeface);
@@ -191,11 +189,11 @@ public final class AutoCompactSliderView extends LinearLayout {
         private final Paint dashP = new Paint(Paint.ANTI_ALIAS_FLAG), thumbFillP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint thumbStrokeP = new Paint(Paint.ANTI_ALIAS_FLAG), markerP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path dashPath = new Path();
-        private final RectF trackRect = new RectF(), fillRect = new RectF(), thumbRect = new RectF();
+        private final RectF trackRect = new RectF(), fillRect = new RectF();
         private DashPathEffect dashEffect;
         private FloatCb onPreview, onCommit; private Runnable onCancel;
         private float percent = 100f, defaultPercent = -1f, trackH, trackCorner, thumbR, thumbDragR, padH, markerR;
-        private int accentCol, autoStrokeCol; private boolean autoMode = true, dragging, hardEdge;
+        private int accentCol, autoStrokeCol; private boolean autoMode = true, dragging;
 
         DashedTrackView(Context ctx, NativeTheme t) {
             super(ctx);
@@ -220,8 +218,7 @@ public final class AutoCompactSliderView extends LinearLayout {
         @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); abortDrag(); }
         void applyTheme(NativeTheme t) {
             if (t == null) return;
-            SkinRules r = t.tokens.rules; hardEdge = r.isHardEdge();
-            trackH = t.dpF(6f); trackCorner = t.dpF(r.cornerOrZeroDp(3f)); thumbR = t.dpF(10f); thumbDragR = t.dpF(11.5f);
+            trackH = t.dpF(6f); trackCorner = t.dpF(3f); thumbR = t.dpF(10f); thumbDragR = t.dpF(11.5f);
             padH = thumbDragR + t.dpF(2f); markerR = t.dpF(2.5f); accentCol = t.accent; autoStrokeCol = t.tokens.fg3Decor;
             bgP.setColor(t.tokens.bg4); fillP.setColor(t.accent); dashP.setColor(t.tokens.bg4); dashP.setStrokeWidth(trackH);
             dashEffect = new DashPathEffect(new float[] { t.dpF(6f), t.dpF(4f) }, 0f); dashP.setPathEffect(dashEffect);
@@ -251,8 +248,7 @@ public final class AutoCompactSliderView extends LinearLayout {
             }
             if (defaultPercent >= 0f && defaultPercent <= 100f) c.drawCircle(x0 + span * (defaultPercent * 0.01f), cy, markerR, markerP);
             float r = dragging ? thumbDragR : thumbR;
-            if (hardEdge) { thumbRect.set(tx - r, cy - r, tx + r, cy + r); c.drawRect(thumbRect, thumbFillP); c.drawRect(thumbRect, thumbStrokeP); }
-            else { c.drawCircle(tx, cy, r, thumbFillP); c.drawCircle(tx, cy, r, thumbStrokeP); }
+            c.drawCircle(tx, cy, r, thumbFillP); c.drawCircle(tx, cy, r, thumbStrokeP);
         }
     }
 }

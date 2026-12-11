@@ -32,7 +32,7 @@ Key outcomes:
 
 所有真机流畅度验收固定在统一基准上运行：
 - **真机环境**：Xiaomi M367FC，Android 17（SDK 37），`3408×2272`，`density=2.5`，**120Hz（单帧预算 8.33 ms）**，`qiusuo` 浅色 + 默认 serif，非 debuggable 构建，固定随机种子 `Seed=4575192`（另配对照组 `Seed=7989913`）。
-- **14 关覆盖矩阵**：日常高密冷滚动（`cold_scroll_dense`）、密行内代码胶囊滚动（`dense_pills_scroll`）、工具组 50/200 步展开与折叠（`tool_group_expand_50/200`、`tool_group_collapse`）、L1 极速流式 + Abort 防串台、L2 5 万行 ANSI 瀑布、L3 1.2 万行 Diff + 密胶囊 36 ms 连续 60 次秒切、L4 宽度粉碎 + 5 套皮肤明暗连翻 40 次、L7 30 万字单行 + 50 层 Zalgo 毒丸、L8 多指 + 2 MB 输入核弹、L9 低内存三级 Trim 冷恢复、L10 冻结解冻 5000 事件雪崩、以及 1.5 s 静置重绘审计（`idle_zero_redraw`）。
+- **14 关覆盖矩阵**：日常高密冷滚动（`cold_scroll_dense`）、密行内代码胶囊滚动（`dense_pills_scroll`）、工具组 50/200 步展开与折叠（`tool_group_expand_50/200`、`tool_group_collapse`）、L1 极速流式 + Abort 防串台、L2 5 万行 ANSI 瀑布、L3 1.2 万行 Diff + 密胶囊 36 ms 连续 60 次秒切、L4 宽度粉碎 + 4 套皮肤明暗连翻 40 次、L7 30 万字单行 + 50 层 Zalgo 毒丸、L8 多指 + 2 MB 输入核弹、L9 低内存三级 Trim 冷恢复、L10 冻结解冻 5000 事件雪崩、以及 1.5 s 静置重绘审计（`idle_zero_redraw`）。
 
 ### 1.2 压测工具自身的 9 项测量失真与纠偏
 
@@ -50,7 +50,7 @@ Key outcomes:
 | 8 | L9 Trim 绕过渲染器与死代码 | L9 直接调用 `act.onTrimMemory()` 绕过 `WindowManagerGlobal` / `HardwareRenderer.trimMemory()`，且 `notifyTrimMemory()` 为死代码 | 解释 L9 仅测 Java 侧缓存释放，不代表系统级 GPU 内存回收 |
 | 9 | 小样本百分位失真 + 伪 `Profileable` 标签 | `tool_group_collapse`(n=3)、L7(n=5)、L10(n=3) 样本过小导致 `p90=p95=p99=max`；且清单无 `<profileable>` 却硬编码打印 `"Release/Profileable"` | 对小样本关不以单次 P95 定性，需连跑复核并补齐 `<profileable android:shell="true"/>`（dev 包） |
 
-> 同期证伪两项早期误判：① L7 的 30 万字毒丸构造严格在 `h.begin()` 之前执行，其 `26.61 ms` 峰值来自 3 个未预热毒丸块首帧同步 bind+measure；② L4（`l4_layout_theme_shred`）每轮同时切 5 皮肤、翻明暗、13/20 轮 `sans↔serif` 切字、20/20 轮改 80 行抽屉宽度并写 4 次 `SharedPreferences`，并非单纯换色开销。
+> 同期证伪两项早期误判：① L7 的 30 万字毒丸构造严格在 `h.begin()` 之前执行，其 `26.61 ms` 峰值来自 3 个未预热毒丸块首帧同步 bind+measure；② L4（`l4_layout_theme_shred`）每轮同时切 4 皮肤、翻明暗、13/20 轮 `sans↔serif` 切字、20/20 轮改 80 行抽屉宽度并写 4 次 `SharedPreferences`，并非单纯换色开销。
 
 ### 1.3 同包 `OFF / VERIFY / ON` 与反序交错 A/B 验收规程
 
@@ -144,7 +144,7 @@ Key outcomes:
 
 1. **L3 尾延迟收益稳固，缓存边际收益已清晰见底**：基线 2 轮稳定在 **`45.5–45.9 ms`**，落地三刀后 9 轮全部压进 **`19.5–28.4 ms`**（稳定削去 **17–25 ms**）；同时单刀中位收益呈典型收敛曲线（`-15.5 → -1.2 → -0.9 ms`），剩余耗时主体已是 Android 底层 `Canvas.drawTextRun` 与 `StaticLayout` 原生整形/断行，继续在应用层叠复杂缓存投入产出比极低。
 2. **连续复跑直接证伪内存泄漏**：同进程 3 连跑（轮次 4→5→6）GC 后末态 PSS 为 **`462.7 → 460.4 → 464.0 MB`**，三刀全开 2 连跑（轮次 10→11）为 **`456.3 → 464.7 MB`**，严格收敛在 ~460 MB 稳态平台，零线性增长趋势。
-3. **L4 / L7 / L10 的飙高属于冷启载入与小样本方差**：L4 首遍冷载 5 套皮肤与字体管线耗时 `36.9–42.5 ms`，同进程第 2/3 遍即稳定回落 `25.7–28.6 ms`；L7（n=5）与 L10（n=6–8）在复跑中立即回落（L10 在热态跑出 `4.8 ms` 全绿）。
+3. **L4 / L7 / L10 的飙高属于冷启载入与小样本方差**：L4 首遍冷载 4 套皮肤与字体管线耗时 `36.9–42.5 ms`，同进程第 2/3 遍即稳定回落 `25.7–28.6 ms`；L7（n=5）与 L10（n=6–8）在复跑中立即回落（L10 在热态跑出 `4.8 ms` 全绿）。
 4. **跨会话系统时钟/调度漂移决定必须采用同会话交错 A/B**：完全相同的代码与调用计数在不同时间窗口下（如轮次 3/7 vs 轮次 4/10），连未改动的 GPU 耗时都会从 `~2.1 ms` 漂移到 `~3.3 ms`，直接影响 `8.33 ms` 阈值线附近的超预算帧数。
 
 ---

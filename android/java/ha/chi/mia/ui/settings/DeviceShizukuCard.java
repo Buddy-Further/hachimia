@@ -36,7 +36,6 @@ import ha.chi.mia.ui.theme.SkinPageMetrics;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.UiPrefsStore;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.text.DateFormat;
@@ -63,7 +62,6 @@ public final class DeviceShizukuCard extends LinearLayout {
     private final Context appCtx; private final SettingsHost host; private final Callbacks cb;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final GradientDrawable cardBg = new GradientDrawable(), pairBoxBg = new GradientDrawable(), auditBoxBg = new GradientDrawable(), codeBg = new GradientDrawable(), portBg = new GradientDrawable();
-    private final HardShadowDrawable hardBg = new HardShadowDrawable();
     private final TextView titleTv, descTv, stateTv, setupTv, pairTitleTv, pairSubmitBtn, auditSummaryTv, auditRefreshBtn, auditCloseBtn, kaResultTv, naResultTv;
     private final PageShellKit.StatusPill statusPill; private final CliVersionsDialog.FlowWrapBar actionsBar;
     private final LinearLayout pairBox, auditBox, togglesBox; private final RecyclerView auditList; private final AuditAdapter auditAdapter;
@@ -158,7 +156,7 @@ public final class DeviceShizukuCard extends LinearLayout {
 
     public void applyTheme(NativeTheme next) {
         if (next == null) return;
-        theme = next; PageShellKit.applyCardChrome(this, next, cardBg, hardBg, 14, 12);
+        theme = next; PageShellKit.applyCardChrome(this, next, cardBg, 14, 12);
         styleTv(titleTv, next, 15f, true, next.fg); statusPill.applyTheme(next);
         styleTv(descTv, next, 12.5f, false, next.fgMuted); descTv.setText(buildDescText(next)); syncDescClamp();
         styleTv(stateTv, next, 13f, false, colorForKind(next, stateKind, next.fgSub)); styleTv(setupTv, next, 12.5f, false, colorForKind(next, setupKind, next.warnColor));
@@ -371,7 +369,7 @@ public final class DeviceShizukuCard extends LinearLayout {
     private static String fmtSize(long bytes) { return bytes <= 0L ? "0 MB" : (bytes >= (1L << 20) ? String.format(appLocale(), "%.1f MB", bytes / 1048576.0) : String.format(appLocale(), "%.0f KB", bytes / 1024.0)); }
     private static String digitsOnly(CharSequence cs) { StringBuilder sb = new StringBuilder(); if (cs != null) for (int i = 0; i < cs.length(); i++) { char c = cs.charAt(i); if (c >= '0' && c <= '9') sb.append(c); } return sb.toString(); }
     private static int colorForKind(NativeTheme t, String k, int fb) { return "ok".equals(k) ? t.okColor : ("warn".equals(k) ? t.warnColor : ("err".equals(k) ? t.errColor : fb)); }
-    private static void styleSubBox(GradientDrawable gd, NativeTheme t) { SkinRules r = t.tokens.rules; gd.setColor(t.tokens.bg2); gd.setCornerRadius(t.dpF(r.cornerOrZeroDp(10f))); int sw = t.borderPx(r.isHardEdge() ? 1.5f : (r.isSoftTonal() ? 0f : 1f)); gd.setStroke(sw, sw > 0 ? (r.isHardEdge() ? t.fg : t.border) : 0); }
+    private static void styleSubBox(GradientDrawable gd, NativeTheme t) { SkinRules r = t.tokens.rules; gd.setColor(t.tokens.bg2); gd.setCornerRadius(t.dpF(10f)); int sw = t.borderPx(r.isSoftTonal() ? 0f : 1f); gd.setStroke(sw, sw > 0 ? t.border : 0); }
 
     static EditText makeNumInput(Context ctx, int maxLen, GradientDrawable bg, Consumer<Boolean> onFocus, Runnable onDone) {
         EditText et = new EditText(ctx); et.setSingleLine(true); et.setIncludeFontPadding(false); et.setInputType(InputType.TYPE_CLASS_NUMBER); et.setImeOptions(EditorInfo.IME_ACTION_DONE);
@@ -380,8 +378,8 @@ public final class DeviceShizukuCard extends LinearLayout {
         et.setOnEditorActionListener((v, act, ev) -> { if (act != EditorInfo.IME_ACTION_DONE) return false; onDone.run(); return true; }); return et;
     }
     static void styleInputBg(NativeTheme t, GradientDrawable bg, boolean focused) {
-        SkinRules r = t.tokens.rules; bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(r.isSoftTonal() ? 12f : 9f)));
-        int sw = t.borderPx(focused ? 1.5f : (r.isHardEdge() ? 1.5f : (r.isSoftTonal() ? 0f : 1f))); bg.setStroke(sw, sw > 0 ? (focused ? t.accent : (r.isHardEdge() ? t.fg : t.border)) : 0);
+        SkinRules r = t.tokens.rules; bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(r.isSoftTonal() ? 12f : 9f));
+        int sw = t.borderPx(focused ? 1.5f : (r.isSoftTonal() ? 0f : 1f)); bg.setStroke(sw, sw > 0 ? (focused ? t.accent : t.border) : 0);
     }
     static void styleEditText(EditText et, NativeTheme t, GradientDrawable bg, boolean focused) {
         styleInputBg(t, bg, focused); et.setPadding(t.dp(10), t.dp(7), t.dp(10), t.dp(7)); et.setTextColor(t.fg); et.setHintTextColor(t.fgMuted);

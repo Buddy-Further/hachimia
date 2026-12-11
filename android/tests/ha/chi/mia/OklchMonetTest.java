@@ -211,7 +211,10 @@ public final class OklchMonetTest {
         check(ThemePrefs.SKIN_NATIVE.equals(ThemePrefs.migrateLegacyPreset("native")), "native passthrough");
         check(ThemePrefs.SKIN_QIUSUO.equals(ThemePrefs.migrateLegacyPreset("qiusuo")), "qiusuo passthrough");
         check(ThemePrefs.SKIN_ZHUYUE.equals(ThemePrefs.migrateLegacyPreset("zhuyue")), "zhuyue passthrough");
-        check(ThemePrefs.SKIN_GOUCHENG.equals(ThemePrefs.migrateLegacyPreset("goucheng")), "goucheng passthrough");
+        check(ThemePrefs.SKIN_SHISE.equals(ThemePrefs.migrateLegacyPreset("goucheng")), "removed goucheng -> shise");
+        check(ThemePrefs.SKIN_SHISE.equals(ThemePrefs.normalizeSkin("goucheng")), "normalizeSkin(goucheng) -> shise");
+        ThemePrefs legacyGc = new ThemePrefs("goucheng", "light", "serif", "m", "", "");
+        check(ThemePrefs.SKIN_SHISE.equals(legacyGc.skin), "ctor falls back removed goucheng -> shise");
         check(ThemePrefs.SKIN_SHISE.equals(ThemePrefs.migrateLegacyPreset(null)), "null -> shise");
         check(ThemePrefs.SKIN_SHISE.equals(ThemePrefs.migrateLegacyPreset("BOGUS")), "unknown -> shise");
 
@@ -266,10 +269,12 @@ public final class OklchMonetTest {
         check("cc".equals(badCustom.uifont) && "serif".equals(badCustom.readfont),
             "ThemePrefs rejects invalid u: values cleanly");
 
-        ThemePrefs mutated = base.withSkin("goucheng").withMode("dark").withReadFont("sans").withUiFont("system").withFs("xl");
-        check("goucheng".equals(mutated.skin) && "dark".equals(mutated.mode)
+        ThemePrefs mutated = base.withSkin("zhuyue").withMode("dark").withReadFont("sans").withUiFont("system").withFs("xl");
+        check("zhuyue".equals(mutated.skin) && "dark".equals(mutated.mode)
             && "sans".equals(mutated.readfont) && "system".equals(mutated.uifont)
             && "xl".equals(mutated.fs), "with* copy helpers update fields");
+        check(ThemePrefs.SKIN_SHISE.equals(base.withSkin("goucheng").skin),
+            "withSkin(goucheng) silently falls back to shise");
         check("native".equals(base.skin) && "auto".equals(base.mode) && "cc".equals(base.uifont),
             "with* keeps original immutable");
 

@@ -148,7 +148,7 @@ final class TerminalPaneChrome extends LinearLayout {
         if (theme == null) return;
         tabRow.removeAllViews();
         View active = null;
-        float radius = theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f));
+        float radius = theme.dpF(8f);
         int borderPx = theme.borderPx(1f);
         for (int i = 0; i < sessions.size(); i++) {
             Session session = sessions.get(i);
@@ -226,7 +226,7 @@ final class TerminalPaneChrome extends LinearLayout {
     }
 
     private static RippleDrawable pillRipple(NativeTheme theme, int radiusDp, int fillColor) {
-        float r = theme.dpF(theme.tokens.rules.cornerOrZeroDp(radiusDp));
+        float r = theme.dpF(radiusDp);
         GradientDrawable mask = new GradientDrawable();
         mask.setColor(0xffffffff);
         mask.setCornerRadius(r);

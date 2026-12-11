@@ -17,7 +17,6 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -83,11 +82,9 @@ public final class PermAskFormView extends LinearLayout {
         slots.clear();
         setVisibility(VISIBLE);
         Context c = getContext();
-        SkinRules rules = theme.tokens.rules;
-        boolean goucheng = rules.isHardEdge();
-        float cardRadius = theme.dpF(rules.cornerOrZeroDp(8f));
-        int strokePx = theme.borderPx(goucheng ? 1.5f : 1f);
-        int strokeCol = goucheng ? theme.fg : theme.tokens.border;
+        float cardRadius = theme.dpF(8f);
+        int strokePx = theme.borderPx(1f);
+        int strokeCol = theme.tokens.border;
         ColorStateList tint = new ColorStateList(
             new int[][] { new int[] { android.R.attr.state_checked }, new int[0] },
             new int[] { theme.accent, theme.tokens.fg3Decor }

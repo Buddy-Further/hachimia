@@ -155,7 +155,7 @@ public final class UsageSettingsPane extends FrameLayout implements SettingsCatP
         UsageModels.QuotaWindow primary = sel != null ? (sel.sevenDay() != null ? sel.sevenDay() : sel.fiveHour()) : (l.sevenDay() != null ? l.sevenDay() : l.fiveHour());
         if (primary == null && !ws.isEmpty()) primary = ws.get(0).window();
         if (primary != null) { int p = primary.usedPercentRounded(); statusPill.setStatus(p >= 90 ? "err" : (p >= 70 || l.stale() ? "warn" : "acc"), NativeTheme.f("已用 {0}%", p)); statusPill.setVisibility(VISIBLE); } else statusPill.setVisibility(GONE);
-        float radius = theme.dpF(theme.tokens.rules.cornerOrZeroDp(3f));
+        float radius = theme.dpF(3f);
         for (UsageModels.LabeledWindow lw : ws) {
             UsageModels.QuotaWindow w = lw.window(); int pct = w.usedPercentRounded(), barCol = pct >= 90 ? theme.errColor : (pct >= 70 ? theme.warnColor : theme.okColor);
             String base = "5h".equals(lw.windowKind()) ? NativeTheme.t("5 小时") : ("wk-model".equals(lw.windowKind()) ? NativeTheme.f("每周 · {0}", lw.modelSuffix()) : NativeTheme.t("每周"));

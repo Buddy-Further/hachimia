@@ -230,7 +230,7 @@ public final class BehaviorSettingsPane extends FrameLayout implements SettingsC
             LinearLayout row = hRow(getContext()); row.setClickable(true); row.setFocusable(true);
             row.setPadding(theme.dp(12), theme.dp(11), theme.dp(12), theme.dp(11));
             GradientDrawable rbg = new GradientDrawable();
-            rbg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f)));
+            rbg.setCornerRadius(theme.dpF(10f));
             rbg.setColor(active ? ThemeTokens.withAlpha(danger ? theme.errColor : theme.accent, theme.dark ? 0x2E : 0x1A) : 0);
             row.setBackground(rbg);
             TextView tv = makeTv(getContext(), theme, 14f, active, danger ? theme.errColor : theme.fg);
@@ -382,9 +382,9 @@ public final class BehaviorSettingsPane extends FrameLayout implements SettingsC
     private void styleInputBg(GradientDrawable bg, boolean focused) {
         SkinRules r = theme.tokens.rules;
         bg.setColor(SkinPageMetrics.inputBgColor(theme.tokens, theme.dark));
-        bg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(r.isSoftTonal() ? 12f : 9f)));
-        int sw = theme.borderPx(focused ? 1.5f : (r.isHardEdge() ? 1.5f : (r.isSoftTonal() ? 0f : 1f)));
-        bg.setStroke(sw, sw > 0 ? (focused ? theme.accent : (r.isHardEdge() ? theme.fg : theme.border)) : 0);
+        bg.setCornerRadius(theme.dpF(r.isSoftTonal() ? 12f : 9f));
+        int sw = theme.borderPx(focused ? 1.5f : (r.isSoftTonal() ? 0f : 1f));
+        bg.setStroke(sw, sw > 0 ? (focused ? theme.accent : theme.border) : 0);
     }
     private void styleEditText(EditText et, NativeTheme t, GradientDrawable bg, boolean focused) {
         styleInputBg(bg, focused); et.setPadding(t.dp(10), t.dp(7), t.dp(10), t.dp(7));

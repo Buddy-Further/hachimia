@@ -10,7 +10,7 @@
 This playbook distills hard-won engineering lessons from multi-round side-by-side device audits porting Hachimia's web UI 1:1 into pure Java Android views targeting 120/144Hz tablets and foldables:
 
 1. **8 Root-Cause Web → Android Anti-Patterns**: Font-track leakage & `NotoSansCJK` vertical bloat (`setIncludeFontPadding(false)`), directional RenderNode shadows vs. diffuse CSS box-shadows, `--safe-tt` top-inset over-pushing (`-6dp`), double-rounded `LayerDrawable` left-bar "hooks", overlay hierarchy & focus leaks, icon/precision/status wording drift, gateway timeline & tool-summary serialization parity, and guardrail/multi-skin regressions.
-2. **5 Skins (10 Light/Dark Themes) & Color Engineering**: All per-skin geometry, border, and shadow branches converge in pure-JVM `SkinRules.java` + `SkinVisuals.java` (zero skin-name hardcoding in business views), dynamic Material You color generation runs in pure-JVM `OklchMonet.java`, and WCAG AA contrast is gated on both sides by `ThemeContrastTest.java` and `scripts/contrast.mjs`.
+2. **4 Skins (8 Light/Dark Themes) & Color Engineering**: All per-skin geometry, border, and shadow branches converge in pure-JVM `SkinRules.java` + `SkinVisuals.java` (zero skin-name hardcoding in business views), dynamic Material You color generation runs in pure-JVM `OklchMonet.java`, and WCAG AA contrast is gated on both sides by `ThemeContrastTest.java` and `scripts/contrast.mjs`.
 3. **Dual-Track Typography & Custom User Fonts (`u:<id>`)**: Strict isolation of `uiTypeface` (sans) vs. `readTypeface` (serif default for AI prose), true-bold fallback chains (`hei-500` / `song-600` avoiding double faux-bold), build-time WOFF2/WOFF1 decoding into 13 `.otf`/`.ttf` assets, and zero-reupload local caching/direct disk streaming for user fonts across native views and Docked Web Surfaces.
 4. **Zero-GC Inline Code Pills**: Precomputed during `onLayout` and flattened into primitive `float[]` arrays for zero-allocation `onDraw` (strictly banning API 34+ `PathIterator`; evolving from minSdk 26 `Layout.getSelectionPath` + `RegionIterator` to zero-rasterization pure-JVM `ParagraphGeometry` + bounded LRU `ParagraphGeometryCache`).
 5. **120/144Hz IME Keyboard Animation Physics**: `SOFT_INPUT_ADJUST_NOTHING` on API 30+, per-frame GPU `translationY` with zero measure/layout during `WindowInsetsAnimation`, single final `paddingBottom` landing, nav-bar inset stripping, and a pure-JVM physics state machine verified by 23 deterministic cases plus a 5,000-trial fuzzer (`NativeKeyboardImeAnimTest.java`).
@@ -63,7 +63,7 @@ This playbook distills hard-won engineering lessons from multi-round side-by-sid
   3. 违背皮肤规则给不需要顶边线的皮肤画横贯灰线，或给 `qiusuo` 的 `blockquote` 套灰底卡片、给 `NoteBinder` 套深灰胶囊、给工具卡叠加人为 `minHeight`（`34–36dp`）与过度消息上下边距。
 - **硬规约**：
   - **严禁双圆角 `LayerDrawable` 错位画左彩条**：左彩条改用独立裁剪容器或单层直线条绘制（`qiusuo` 走 `SkinRules.useSingleLayerPermStrip()`）。
-  - **去卡套卡与导轨分层**：`AgentsMiniStripView` 独立承载子代理条不硬塞进工具组内；外层导轨（`1dp` 浅线）与内部思考线（`2dp`）区分粗细并左对齐头像基线；顶边框、引用块外框、工具卡圆角（标准 `10dp` / 拾色 `16dp` / 构成 `0dp`）全部查 `SkinRules`。
+  - **去卡套卡与导轨分层**：`AgentsMiniStripView` 独立承载子代理条不硬塞进工具组内；外层导轨（`1dp` 浅线）与内部思考线（`2dp`）区分粗细并左对齐头像基线；顶边框、引用块外框、工具卡圆角（标准 `10dp` / 拾色 `16dp`）全部查 `SkinRules`。
 
 ### 5. 交互层级偏差、焦点泄漏与默认状态反转
 
@@ -101,18 +101,18 @@ This playbook distills hard-won engineering lessons from multi-round side-by-sid
 
 ### 8. 工程红线、单测锁死与多皮肤回归
 
-- **典型症状**：修好 `qiusuo` 浅色却破坏了 `goucheng` 的 0 圆角硬阴影或 `shise` 的无描边莫奈卡片；新增辅助逻辑撑爆单文件行数上限；改文案只改了中文漏了其余 9 语词典。
+- **典型症状**：修好 `qiusuo` 浅色却破坏了 `zhuyue` 的锐利黑白灰或 `shise` 的无描边莫奈卡片；新增辅助逻辑撑爆单文件行数上限；改文案只改了中文漏了其余 9 语词典。
 - **硬规约**：
   - 所有皮肤差异必须收口到 `SkinRules.java` / `SkinVisuals.java` / `ThemePalettes.java`，**严禁业务 View 写 `if ("qiusuo".equals(theme.skin))`**。
   - 修改视觉契约时同步校验并更新 `SkinRulesRegressionTest`、`QiusuoChatBlocksTest`、`QiusuoComposerDrawerTest`、`ThemeContrastTest`、`A3LayoutAndContextQuotaTest` 及 9 份 `android/assets/i18n/java-*.json`（确保 1,363 键强一致），严格守住 `RULES-NATIVE.md` 各子包行数天花板。
 
 ---
 
-## 二、5 套皮肤（深浅 10 套主题）与色彩工程
+## 二、4 套皮肤（深浅 8 套主题）与色彩工程
 
-### 1. 5 套 Web 同步皮肤矩阵
+### 1. 4 套 Web 同步皮肤矩阵
 
-Hachimia 原生层完整同步 Web 全部 **5 套皮肤 × 深浅 2 模式 = 10 套主题**（注册于 `ThemePalettes.WEB_SKINS`），并通过 `ThemePrefs.migrateLegacyPreset()` 平滑兼容旧版三档枚举（`PAPER → native`、`MONET → shise`、`MINIMAL → qiusuo`）：
+Hachimia 原生层完整同步 Web 全部 **4 套皮肤 × 深浅 2 模式 = 8 套主题**（注册于 `ThemePalettes.WEB_SKINS`），并通过 `ThemePrefs.migrateLegacyPreset()` 平滑兼容旧版三档枚举（`PAPER → native`、`MONET → shise`、`MINIMAL → qiusuo`）：
 
 | 皮肤 ID | 中文名 | 视觉语言 | 卡片圆角 | 气泡圆角 | 卡片描边 | 特色规则（收口于 `SkinRules.java`） |
 |---|---|---|---:|---:|---:|---|
@@ -120,7 +120,6 @@ Hachimia 原生层完整同步 Web 全部 **5 套皮肤 × 深浅 2 模式 = 10 
 | `native` | **原生** | 暖米纸面与细微发丝线 | `12dp` | `18dp` | `0.5dp` | `hasHairline = true`；唯一显示输入区顶分割线（`showComposerTopBorder() == true`） |
 | `qiusuo` | **求索** | 高清克制、呼吸感极简 | `12dp` | `20dp` | `0.5dp` | 纯净顶栏背景、`blockquoteHasCard() == false`、浅色输入胶囊 `2dp` 轻投影 + 极淡描边、普通列表圆点用正文色 `fg` |
 | `zhuyue` | **逐月** | 锐利黑白灰 + 标志蓝点缀 | `12dp` | `22dp` | `0dp` | 顶栏 0 边框、上下文进度条渐变填充（`mixColors(accent, bg4, 0.30f)`）、有序/任务列表用 `zyBlue` |
-| `goucheng` | **构成** | 零圆角粗黑框 + 硬位移投影 | `0dp` | `0dp` | `1.5dp`（弹窗 `2dp`） | 全组件 `0dp` 锐角；`HardShadowDrawable` 绘制实色硬偏移阴影（浅色 `#1A1A1A`，暗色 `0x4D` 叠 `fg`）；聚焦环 `useFocusRingOnComposer()`；支持 `gc_pal_light` 8 色纸板覆盖 |
 
 ### 2. `SkinRules` + `OklchMonet` + `AccentAdjuster` 纯 JVM 色彩管道
 
@@ -130,8 +129,8 @@ Hachimia 原生层完整同步 Web 全部 **5 套皮肤 × 深浅 2 模式 = 10 
 
 ### 3. 双端 WCAG AA 对比度门禁
 
-- **原生侧（`android/tests/ha/chi/mia/ThemeContrastTest.java`）**：在 `sh scripts/java-tests.sh` Tier-2 中纯 JVM 运行，遍历 5 套皮肤 × 深浅 2 模式（其中 `shise` 覆盖 7 个极端种子：`#4285f4`、`#e53935`、`#2e7d32`、`#808080`、`#fbc02d`、`#000000`、`#ffffff`），硬断言 `fg/bg`、`fg/surface`、`fgSub/bg`、`fgSub/bg2`、`fgMuted/bg`、`fgMuted/codeBg`、`codeLineNo/codeBg`、`hlComment/codeBg`、`onAccent/accentBtn`、`onPc/pc`、`onSc/sc`、`navActiveFg/navActiveBg`、上下文警戒色与自定义强调色全部 **≥ 4.5:1**，同时锁定 5 套皮肤几何不变量与 `HardShadowDrawable.Config` 状态。
-- **Web/Surface 侧（`scripts/contrast.mjs`）**：解析 `gateway/web/style.css` 选择器特异性并在 `vm` 中执行 `theme.js` 的 `shiseScheme` / `shiseCss`，逐对核验 5 皮肤 × 深浅对比度（正文/主按钮 ≥ 4.5，次要提示/图标/链接 ≥ 3.0），并拦截未标注 `/* 对比度：固定 */` 的硬编码纯黑/纯白颜色。
+- **原生侧（`android/tests/ha/chi/mia/ThemeContrastTest.java`）**：在 `sh scripts/java-tests.sh` Tier-2 中纯 JVM 运行，遍历 4 套皮肤 × 深浅 2 模式（其中 `shise` 覆盖 7 个极端种子：`#4285f4`、`#e53935`、`#2e7d32`、`#808080`、`#fbc02d`、`#000000`、`#ffffff`），硬断言 `fg/bg`、`fg/surface`、`fgSub/bg`、`fgSub/bg2`、`fgMuted/bg`、`fgMuted/codeBg`、`codeLineNo/codeBg`、`hlComment/codeBg`、`onAccent/accentBtn`、`onPc/pc`、`onSc/sc`、`navActiveFg/navActiveBg`、上下文警戒色与自定义强调色全部 **≥ 4.5:1**，同时锁定 4 套皮肤几何不变量与旧偏好静默回退。
+- **Web/Surface 侧（`scripts/contrast.mjs`）**：解析 `gateway/web/style.css` 选择器特异性并在 `vm` 中执行 `theme.js` 的 `shiseScheme` / `shiseCss`，逐对核验 4 皮肤 × 深浅对比度（正文/主按钮 ≥ 4.5，次要提示/图标/链接 ≥ 3.0），并拦截未标注 `/* 对比度：固定 */` 的硬编码纯黑/纯白颜色。
 
 ---
 
@@ -247,4 +246,4 @@ stateDiagram-v2
 7. **空态、流式态与中断态**：无部分数据时是否误藏已有有效信息（如仅有 `compactLine` 时不应隐藏 `#ctxbar`）？空转被中断回合刷新后是否完整保留？后台运行中的工具/子代理是否保持进行态而不提前标“完成”？
 8. **图标、数值与格式化**：矢量图标是否已在 `res/drawable/ic_*.xml` 与 `NativeHostBridge.drawableId()` 同步登记？数值取整（`>= 9950` 整数 `k`）、耗时小数（`fmtDur`）、思考字数缩写（`fmtChars`）、千分位与 `~` 是否与 Web 逐字一致？
 9. **零 GC 排版与 144Hz IME 物理**：`onDraw` 是否 0 对象分配、禁用 `PathIterator` / `setTextIsSelectable` / `notifyDataSetChanged`？涉及输入区/列表高度变化时是否兼容 `NativeKeyboardHelper` GPU 平移且不破坏 `NativeKeyboardImeAnimTest`？
-10. **5 皮肤 × 10 语言 × 红线门禁**：是否零皮肤名硬编码、验证过 `shise`/`native`/`qiusuo`/`zhuyue`/`goucheng` 深浅 10 态无回退？新增文案是否同步 9 份 `android/assets/i18n/java-*.json`（+ 简体中文 = 10 语言）？是否全部通过 `native-lint.mjs`、`java-tests.sh`（含 `ThemeContrastTest` / `OklchMonetTest` / `NativeKeyboardImeAnimTest`）与 `scripts/contrast.mjs`？
+10. **4 皮肤 × 10 语言 × 红线门禁**：是否零皮肤名硬编码、验证过 `shise`/`native`/`qiusuo`/`zhuyue` 深浅 8 态无回退？新增文案是否同步 9 份 `android/assets/i18n/java-*.json`（+ 简体中文 = 10 语言）？是否全部通过 `native-lint.mjs`、`java-tests.sh`（含 `ThemeContrastTest` / `OklchMonetTest` / `NativeKeyboardImeAnimTest`）与 `scripts/contrast.mjs`？

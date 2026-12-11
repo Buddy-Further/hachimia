@@ -21,7 +21,6 @@ public final class ThemePrefs {
     public static final String KEY_ACCENT_LIGHT = "accent_light";
     public static final String KEY_ACCENT_DARK = "accent_dark";
     public static final String KEY_ACCENT = "accent";
-    public static final String KEY_GC_PAL_LIGHT = "gc_pal_light";
     public static final String KEY_SHISE_ACCENT_LIGHT = "shise_accent_light";
     public static final String KEY_SHISE_ACCENT_DARK = "shise_accent_dark";
     public static final String KEY_DRAWER_W = "drawer_w";
@@ -34,7 +33,6 @@ public final class ThemePrefs {
     public static final String SKIN_NATIVE = "native";
     public static final String SKIN_QIUSUO = "qiusuo";
     public static final String SKIN_ZHUYUE = "zhuyue";
-    public static final String SKIN_GOUCHENG = "goucheng";
 
     public final String skin;
     public final String mode;
@@ -64,7 +62,7 @@ public final class ThemePrefs {
             case "PAPER" -> SKIN_NATIVE;
             case "MONET" -> SKIN_SHISE;
             case "MINIMAL" -> SKIN_QIUSUO;
-            case SKIN_SHISE, SKIN_NATIVE, SKIN_QIUSUO, SKIN_ZHUYUE, SKIN_GOUCHENG -> legacy;
+            case SKIN_SHISE, SKIN_NATIVE, SKIN_QIUSUO, SKIN_ZHUYUE -> legacy;
             default -> SKIN_SHISE;
         };
     }
@@ -108,7 +106,6 @@ public final class ThemePrefs {
         String prefix = switch (skin) {
             case SKIN_QIUSUO -> "qs-";
             case SKIN_ZHUYUE -> "zy-";
-            case SKIN_GOUCHENG -> "gc-";
             case SKIN_SHISE -> "ss-";
             default -> "";
         };
@@ -210,17 +207,6 @@ public final class ThemePrefs {
         return AccentAdjuster.normalizeHex6(m.get(KEY_ACCENT));
     }
 
-    public static String readGcPalLight(Context ctx) {
-        if (ctx == null) return "";
-        return readGcPalLight(NativeHostBridge.readUiPrefs(ctx));
-    }
-
-    static String readGcPalLight(Map<String, String> m) {
-        if (m == null || m.isEmpty()) return "";
-        String v = m.get(KEY_GC_PAL_LIGHT);
-        return isPal8(v) ? v : "";
-    }
-
     public static int clampDrawerWidthDp(int widthDp) {
         return Math.max(MIN_DRAWER_W_DP, Math.min(MAX_DRAWER_W_DP, widthDp));
     }
@@ -250,11 +236,11 @@ public final class ThemePrefs {
         return v != null && v.matches("#[0-9a-f]{6}");
     }
 
-    private static String normalizeSkin(String s) {
-        if (s == null) return SKIN_SHISE;
-        return switch (s) {
-            case SKIN_SHISE, SKIN_NATIVE, SKIN_QIUSUO, SKIN_ZHUYUE, SKIN_GOUCHENG -> s;
-            default -> migrateLegacyPreset(s);
+    public static String normalizeSkin(String raw) {
+        if (raw == null) return SKIN_SHISE;
+        return switch (raw) {
+            case SKIN_SHISE, SKIN_NATIVE, SKIN_QIUSUO, SKIN_ZHUYUE -> raw;
+            default -> migrateLegacyPreset(raw);
         };
     }
 

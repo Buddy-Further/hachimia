@@ -26,7 +26,6 @@ import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
 
 import java.io.File;
@@ -254,7 +253,7 @@ final class ComposerAttachmentBar extends LinearLayout {
             thumb.setClipToOutline(true);
             thumb.setOutlineProvider(new ViewOutlineProvider() {
                 @Override public void getOutline(View view, Outline outline) {
-                    float rPx = theme.dpF(theme.tokens.rules.cornerOrZeroDp(7f));
+                    float rPx = theme.dpF(7f);
                     outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), rPx);
                 }
             });
@@ -393,11 +392,10 @@ final class ComposerAttachmentBar extends LinearLayout {
     }
 
     private void styleCardTag(CardTag tag) {
-        SkinRules rules = theme.tokens.rules;
-        int strokeCol = rules.strokeColor(theme.tokens.border, theme.tokens);
-        int strokeW = theme.borderPx(rules.cardStrokeDp(1f));
+        int strokeCol = theme.tokens.border;
+        int strokeW = theme.borderPx(1f);
         tag.cardBg.setColor(theme.tokens.bg2);
-        tag.cardBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(10f)));
+        tag.cardBg.setCornerRadius(theme.dpF(10f));
         tag.cardBg.setStroke(strokeW, strokeCol);
         if (tag.thumb != null) {
             tag.thumb.setBackgroundColor(theme.tokens.bg4);
@@ -406,7 +404,7 @@ final class ComposerAttachmentBar extends LinearLayout {
 
         if (tag.extBg != null && tag.extBadge != null) {
             tag.extBg.setColor(theme.tokens.bg4);
-            tag.extBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(7f)));
+            tag.extBg.setCornerRadius(theme.dpF(7f));
             tag.extBadge.setTextColor(theme.fgSub);
             tag.extBadge.setTypeface(theme.monoTypeface, android.graphics.Typeface.BOLD);
             tag.extBadge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10f);
@@ -420,7 +418,7 @@ final class ComposerAttachmentBar extends LinearLayout {
         tag.nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(9.5f));
 
         tag.closeBg.setColor(theme.tokens.bg);
-        tag.closeBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(999f)));
+        tag.closeBg.setCornerRadius(theme.dpF(999f));
         tag.closeBg.setStroke(theme.borderPx(1f), strokeCol);
         tag.closeBtn.setTextColor(theme.fgSub);
         tag.closeBtn.setTypeface(theme.uiTypeface);

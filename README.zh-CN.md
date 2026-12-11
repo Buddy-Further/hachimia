@@ -26,7 +26,7 @@
 
 ## 45 秒全卖点演示
 
-> **建议开启声音观看** — 本机原创轻电子配乐 + 中英双语字幕，45 秒看全：多模型零抽水并行与定时任务、免 Root 手机直出 APK 与 Chromium / Blender / Godot / Office 生态、平板三栏 Eruda 点选直改与金融硬拦截设备操控、**10 国语言实切（含阿拉伯语 RTL 整屏镜像）**、5 套莫奈皮肤、零遥测与 391 条 Lean 4 数学证明。
+> **建议开启声音观看** — 本机原创轻电子配乐 + 中英双语字幕，45 秒看全：多模型零抽水并行与定时任务、免 Root 手机直出 APK 与 Chromium / Blender / Godot / Office 生态、平板三栏 Eruda 点选直改与金融硬拦截设备操控、**10 国语言实切（含阿拉伯语 RTL 整屏镜像）**、4 套莫奈皮肤、零遥测与 391 条 Lean 4 数学证明。
 
 https://github.com/user-attachments/assets/81e55efa-8032-4b1e-8182-8b3631fcdb4e
 
@@ -40,7 +40,7 @@ https://github.com/user-attachments/assets/81e55efa-8032-4b1e-8182-8b3631fcdb4e
 | **🚀 离谱但真实的桌面级本地生态** | 应用内一键安装 `ed25519` 验签的可选大组件：**无头 Chromium**（AI 自动浏览网页、截屏、导出 PDF）、**Blender 3D**（GPU 渲染）、**Godot**（手机直接导出游戏 APK）、**LibreOffice / 中英 OCR / LaTeX / Typst**、**ffmpeg 9 硬件编码提速 3 倍以上**（`h264_mediacodec`）、本地 **`llama.cpp`** 以及重活防杀后台的 **`cc-mem` 内存管家**。 |
 | **🔀 多模型零抽水并行 + 多子代理协作** | **官方原版 Google `agy`**（个人 Free / Pro / Ultra 与企业号）、**Gemini API Key**、**任意 OpenAI 兼容端点**（DeepSeek / GPT / OpenRouter，走本机内存态 `127.0.0.1` 桥接，Key 绝不落盘）与**本地 `llama.cpp`** 自由混搭，最多 **16 路对话同时运行**；支持任务清单、多子代理协同、运行中随时「立即发送」插话、「停止只会真停止」。 |
 | **⏰ 定时闹钟自动干活 + 可选 AI“眼和手”** | **定时任务**由系统闹钟按 cron 唤醒，睡前定好计划半夜自动巡检（无人值守时涉及危险确认一律自动拒绝）；可选 **Shizuku 免电脑无线调试一键激活**（重启自动重连）与 **设备工具 MCP + 无障碍读屏点按**，让 AI 帮你操作应用、发通知、分享文件——并在代码层对**银行、支付宝、密码管理器、2FA 动态口令与系统权限弹窗实施硬拦截**。 |
-| **🎨 144Hz 纯原生主力机手感 + 全球 10 国语言** | 拒绝 WebView 卡顿套壳，纯 Java 零 Gradle 原生界面实测 **120Hz `p50 3.67 ms` / `0%` 掉帧**；平板与折叠屏解锁**三栏分屏工作台**（对话 + 终端 / Git Diff / 离线 PDF、Word、Excel 与实时 HTML 小游戏，配合 **离线 Eruda 点选元素直接发给 AI 改**）；**5 套皮肤 10 套深浅主题**（含莫奈动态壁纸取色与自定义字体导入）；**10 国语言双轨界面，含阿拉伯语 RTL 整屏镜像**。 |
+| **🎨 144Hz 纯原生主力机手感 + 全球 10 国语言** | 拒绝 WebView 卡顿套壳，纯 Java 零 Gradle 原生界面实测 **120Hz `p50 3.67 ms` / `0%` 掉帧**；平板与折叠屏解锁**三栏分屏工作台**（对话 + 终端 / Git Diff / 离线 PDF、Word、Excel 与实时 HTML 小游戏，配合 **离线 Eruda 点选元素直接发给 AI 改**）；**4 套皮肤 8 套深浅主题**（含莫奈动态壁纸取色与自定义字体导入）；**10 国语言双轨界面，含阿拉伯语 RTL 整屏镜像**。 |
 | **🛡️ 敢装主力机的信任底气：零遥测 + 391 条 Lean 4 证明** | Apache-2.0 免费开源，**无自建服务器、无 Google Play Services、零第一方遥测**；双回环防重放 HMAC 鉴权，查看器运行在随机 `.invalid` 零 Cookie 隔离源；核心鉴权、重放、路径隔离、队列、定时与容器策略经 **Lean 4.36.0 形式化验证 391 条机器定理（0 `sorry`），发版前实打实抓出并修复 68 个真 Bug**。 |
 
 ## 为什么选 hachimia？
@@ -49,16 +49,16 @@ https://github.com/user-attachments/assets/81e55efa-8032-4b1e-8182-8b3631fcdb4e
 |---|---|---|---|
 | **代码与命令在哪跑** | 远端临时云容器（会话结束即销毁） | 纯命令行手配，或依赖家里电脑 | **本机原生 Linux（约 250 包，免 Root / 免 proot，持久保留）** |
 | **手机编 APK / 跑 Chromium / Blender / 调设备** | 做不到 | 需要大量手动踩坑与编译 | **应用内一键装验签组件 · ffmpeg 硬件 3 倍速 · Shizuku & OTG adb** |
-| **手机与平板操作体验** | 网页聊天框 | 小屏黑框纯命令行 | **144Hz 纯原生界面 · 平板三栏分屏 · Eruda 点选直改 · 5 套莫奈皮肤** |
+| **手机与平板操作体验** | 网页聊天框 | 小屏黑框纯命令行 | **144Hz 纯原生界面 · 平板三栏分屏 · Eruda 点选直改 · 4 套莫奈皮肤** |
 | **模型自由度与隐私** | 绑定单家订阅，源码上传云端 | 自行拼装脚本 | **官方原版 `agy` + DeepSeek / OpenAI / Gemini / 本地模型并行 · 零遥测** |
 | **全球化与工程可靠度** | 多为单一英文 | 无图形界面 | **10 国语言（含阿拉伯语 RTL 镜像）· 391 条 Lean 4 形式化证明** |
 
-<p align="center"><img src="docs/assets/gallery.jpg" alt="hachimia 原生对话与基准、5 套莫奈皮肤、OpenAI 桥与 Lean 4、Git 与终端" width="100%" /></p>
+<p align="center"><img src="docs/assets/gallery.jpg" alt="hachimia 原生对话与基准、4 套莫奈皮肤、OpenAI 桥与 Lean 4、Git 与终端" width="100%" /></p>
 
 <details>
 <summary><b>硬核工程师技术速览</b> — 13 个无环 <code>ui/*</code> 子包、L3 零 GC 渲染、10 字符等长重定位、<code>seccomp-enosys</code> 与 8 个 Lean 4 模型</summary>
 
-- **纯 Java 零 Gradle 144Hz 原生界面**：13 个无环 `ui/*` 子包（`model` → `shell`）+ 最小核验 `RecyclerView 1.4.0` 运行闭包（[`third_party/androidx/`](third_party/androidx/README.md)）；5 套皮肤 × 深浅 10 套主题（`shise`、`native`、`qiusuo`、`zhuyue`、`goucheng`）与纯 JVM `OklchMonet` 动态壁纸取色；120/144Hz GPU `translationY` 软键盘动画（动画帧零 measure/layout）；120Hz 暖滚动实测 `p50 3.67 ms` / `p95 4.67 ms` / `0` 掉帧；L3 渲染缓存三刀（`ParagraphGeometryCache` + `CodeWidthCache` + `CodeEdgeMetricsCache`）、零 GC 行内代码胶囊（`onLayout` 预拍平 `float[]`，`onDraw` 零分配）、单块防爆舱（`BlockShellFrame` + `SafeBlockBinder`）与本地自定义字体导入（`u:<id>`）。
+- **纯 Java 零 Gradle 144Hz 原生界面**：13 个无环 `ui/*` 子包（`model` → `shell`）+ 最小核验 `RecyclerView 1.4.0` 运行闭包（[`third_party/androidx/`](third_party/androidx/README.md)）；4 套皮肤 × 深浅 8 套主题（`shise`、`native`、`qiusuo`、`zhuyue`）与纯 JVM `OklchMonet` 动态壁纸取色；120/144Hz GPU `translationY` 软键盘动画（动画帧零 measure/layout）；120Hz 暖滚动实测 `p50 3.67 ms` / `p95 4.67 ms` / `0` 掉帧；L3 渲染缓存三刀（`ParagraphGeometryCache` + `CodeWidthCache` + `CodeEdgeMetricsCache`）、零 GC 行内代码胶囊（`onLayout` 预拍平 `float[]`，`onDraw` 零分配）、单块防爆舱（`BlockShellFrame` + `SafeBlockBinder`）与本地自定义字体导入（`u:<id>`）。
 - **免 Root 原生 Linux 执行层**：依托 10 字符等长前缀重定位（`com.termux` → `ha.chi.mia`）、`seccomp-enosys.c` 垫片与 `targetSdk 36` `exec-shim.c` + 内置 glibc 加载器，零 Gradle 直出 `targetSdk 28` / `36` 双 APK。
 - **隔离停靠容器与本地翻译桥**：离线 Docked Web Surface 运行于实例级随机 `.invalid` 虚拟源（`https://<uuid>.surface.hachimia.invalid`），0 网关 Cookie、严格 CSP、禁用 SSE、白名单 `WebMessagePort` 代理（`SurfaceRoutePolicy`）与 3 分钟热待机；进程内 `127.0.0.1` OpenAI 兼容桥（[`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)）支持 `reasoning_effort`（`low` / `medium` / `high` / `xhigh`）、1–16 有界并发池及非 OAuth `teamwork-guard`（原生 Google OAuth `/teamwork` 与 `/boost` 100% 原样透传）。
 - **Lean 4.36.0 形式化验证套件（[`formal/`](formal/README.md)）**：8 个纯 `Init` 模型（0 Mathlib），391 条内核核验定理（358 公开 + 33 私有），0 `sorry`，68 项复现缺陷全部闭环修复并写入回归测试。
@@ -83,7 +83,7 @@ https://github.com/user-attachments/assets/81e55efa-8032-4b1e-8182-8b3631fcdb4e
   - Antigravity 干活时你发的消息会在对话末尾排队，标着*已排队*；**立即发送**会把其中一条塞进正在跑的这一轮，不打断它。**停止只会停止**——排队的消息会被暂停，绝不会自动发出。
   - `/compact` 等内置命令的结果会立刻显示。
   - 每条回复下面有实时生成计时，结束时定格成总耗时。
-  - **外观、皮肤与自定义字体**：5 套皮肤（深浅 10 套主题，含 OKLCH 莫奈动态取色皮肤 `shise`），浅色、深色或跟随系统（状态栏同步跟随）。字体随应用离线内置，手机系统字体不会破坏排版；设置里可以切换界面字体、回复字体（衬线 / 无衬线）、字号（小 / 中 / 大 / 特大），或直接导入本地 TTF/OTF/WOFF/WOFF2 自定义字体（`u:<id>`，仅存本机私有目录）。
+  - **外观、皮肤与自定义字体**：4 套皮肤（深浅 8 套主题，含 OKLCH 莫奈动态取色皮肤 `shise`），浅色、深色或跟随系统（状态栏同步跟随）。字体随应用离线内置，手机系统字体不会破坏排版；设置里可以切换界面字体、回复字体（衬线 / 无衬线）、字号（小 / 中 / 大 / 特大），或直接导入本地 TTF/OTF/WOFF/WOFF2 自定义字体（`u:<id>`，仅存本机私有目录）。
   - 你的消息在右边，回复占满宽度，和桌面版一样。两段回复之间的工具调用会折成一行“N 步”，点开看每一步。有待确认或失败的分组会自动展开。每条回复下面有**复制**（原始 Markdown）和**分享**（系统分享面板）。回复渲染 Markdown，支持表格、任务列表、LaTeX 数学公式和语法高亮代码块。
   - **内置帮助**（侧栏 → 更多 → 帮助）：完整用户指南与进阶技巧，带目录，中英双语。旁边的版本说明收录每个版本的更新，可搜索。
   - **横屏平板与展开的折叠屏**：按窗口宽度变成两栏（对话 + 右侧工作区）或三栏（再加一个常驻侧栏）。文件、停靠查看器、终端和内置浏览器在右侧打开，不盖住对话，分隔条可以拖。竖屏手机和窄分屏保持简洁单栏。
@@ -330,7 +330,7 @@ sh formal/verify.sh                                # 可选：Lean 4.36.0（8 �
 - **[文档总导航（docs/README.md）](docs/README.md)** — 用户文档、工程深度沉淀、贡献规范与历史归档的统一入口。
 - **工程实践与经验沉淀（`docs/engineering/`）**：
   - [纯原生架构全景（`native-architecture.md`）](docs/engineering/native-architecture.md) — 单 APK 纯 Java 工作台分层、13 子包无环依赖矩阵、状态流与渲染管线。
-  - [Web → 原生 UI 迁移手册（`ui-porting-playbook.md`）](docs/engineering/ui-porting-playbook.md) — 视觉保真迁移、5 套皮肤 Token 体系、`OklchMonet` 与按需停靠 Web Surface 契约。
+  - [Web → 原生 UI 迁移手册（`ui-porting-playbook.md`）](docs/engineering/ui-porting-playbook.md) — 视觉保真迁移、4 套皮肤 Token 体系、`OklchMonet` 与按需停靠 Web Surface 契约。
   - [性能工程与 144Hz 调优（`performance-engineering.md`）](docs/engineering/performance-engineering.md) — 120/144Hz 软键盘动画、L3 几何/测宽/边缘缓存、零 GC 行内胶囊与内存剖面实测。
   - [正确性工程与红队攻防（`correctness-and-redteam.md`）](docs/engineering/correctness-and-redteam.md) — 多轮对抗审计、协议与状态机边界修复及形式化验证闭环。
   - [本地网关、协议桥接、多语言与零 Gradle 构建（`gateway-bridges-and-i18n.md`）](docs/engineering/gateway-bridges-and-i18n.md) — 双回环网关、ACP 连接池、`openaicompat.mjs` 翻译桥、`teamwork-guard.mjs`、10 语言双轨 i18n 与四关 CI 门禁。

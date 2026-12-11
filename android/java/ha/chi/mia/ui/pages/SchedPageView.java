@@ -26,7 +26,6 @@ import ha.chi.mia.ui.model.SchedModels;
 import ha.chi.mia.ui.net.NativeSchedClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
@@ -45,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** 原生「定时任务」中栏整页（对齐 gateway/web/app/14-projects-sched.js 与 5 皮肤令牌）。 */
+/** 原生「定时任务」中栏整页（对齐 gateway/web/app/14-projects-sched.js 与 4 皮肤令牌）。 */
 public final class SchedPageView extends FrameLayout implements CenterPageView {
     static final int MP = ViewGroup.LayoutParams.MATCH_PARENT, WC = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final long POLL_MS = 5_000L;
@@ -191,7 +190,7 @@ public final class SchedPageView extends FrameLayout implements CenterPageView {
     private void addBanner(Context c, String k, String m) { PageShellKit.BannerView bv = new PageShellKit.BannerView(c, theme, k, m); bv.setAction(NativeTheme.t("重试"), () -> { listError = ""; render(); loadList(false); }); body.addView(bv, llp(MP, WC, 0, 0, 0, theme.dp(SkinPageMetrics.G3_DP))); }
     private View buildMissedCard(Context c, SchedModels.SchedTask t, SchedModels.MissedItem mi) {
         LinearLayout card = vBox(c), top = hBox(c), acts = hBox(c); card.setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10));
-        card.setBackground(roundBg(ThemeTokens.withAlpha(theme.warnColor, theme.dark ? 0x24 : 0x1A), 12f, theme.tokens.rules.isHardEdge() ? 1.5f : 1f, theme.tokens.rules.isHardEdge() ? theme.warnColor : ThemeTokens.withAlpha(theme.warnColor, 0x60)));
+        card.setBackground(roundBg(ThemeTokens.withAlpha(theme.warnColor, theme.dark ? 0x24 : 0x1A), 12f, 1f, ThemeTokens.withAlpha(theme.warnColor, 0x60)));
         ImageView ic = iv(c); ThemeIcons.applyTo(ic, "ic_tool_clock", theme.warnColor); top.addView(ic, llp(theme.dp(18), theme.dp(18), 0, 0, theme.dp(8), 0));
         top.addView(tv(c, theme, 13.5f, false, theme.fg, NativeTheme.t("错过 1 次：") + NativeTheme.f("「{0}」{1}", t.name(), NativeSchedClient.whenText(mi.at()))), new LinearLayout.LayoutParams(0, WC, 1f));
         acts.setGravity(Gravity.END); boolean busy = inFlight.contains("missed:" + mi.taskId() + ":" + mi.at());
@@ -400,7 +399,7 @@ public final class SchedPageView extends FrameLayout implements CenterPageView {
     private SchedModels.ProjectBrief findProject(String id) { if (id != null && !id.isEmpty()) for (SchedModels.ProjectBrief p : projects) if (id.equals(p.id())) return p; return null; }
     private View makeProjectDot(Context c, String hex) { View v = new View(c); int col = theme.accent; if (SchedModels.isHexColor(hex)) try { col = Color.parseColor(hex); } catch (IllegalArgumentException ignored) { /* 非法色值回退 */ } v.setBackground(roundBg(col, 2f, 0, 0)); return v; }
     private TextView emptyTv(Context c, String s) { TextView v = tv(c, theme, 13.5f, false, theme.fgMuted, s); v.setGravity(Gravity.CENTER); v.setPadding(0, theme.dp(16), 0, theme.dp(16)); return v; }
-    private GradientDrawable roundBg(int fill, float radDp, float sDp, int sCol) { GradientDrawable g = new GradientDrawable(); g.setColor(fill); g.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(radDp))); if (sDp > 0f) g.setStroke(theme.borderPx(sDp), sCol); return g; }
+    private GradientDrawable roundBg(int fill, float radDp, float sDp, int sCol) { GradientDrawable g = new GradientDrawable(); g.setColor(fill); g.setCornerRadius(theme.dpF(radDp)); if (sDp > 0f) g.setStroke(theme.borderPx(sDp), sCol); return g; }
     private void toast(String msg) { if (host != null && msg != null && !msg.isEmpty()) host.toast(msg); }
     private void runIo(Runnable task, Runnable onReject) { if (destroyed || io.isShutdown()) { if (onReject != null) onReject.run(); return; } try { io.execute(task); } catch (RejectedExecutionException ignored) { /* 页面销毁后已关闭 */ if (onReject != null) onReject.run(); } }
     private void postUi(Runnable r) { ui.post(() -> { if (!destroyed) r.run(); }); }
@@ -418,12 +417,12 @@ public final class SchedPageView extends FrameLayout implements CenterPageView {
     static LinearLayout.LayoutParams llp(int w, int h, int ms, int mt, int me, int mb) { LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h); lp.setMarginStart(ms); lp.topMargin = mt; lp.setMarginEnd(me); lp.bottomMargin = mb; return lp; }
     static EditText makeEdit(Context c, NativeTheme t, String hint, boolean mono) { EditText et = new EditText(c); et.setIncludeFontPadding(false); et.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(mono ? 13.5f : 14f)); et.setTypeface(mono ? t.monoTypeface : t.uiTypeface); et.setTextColor(t.fg); et.setHintTextColor(t.tokens.fg3Decor); if (hint != null) et.setHint(hint); et.setPadding(t.dp(11), t.dp(8), t.dp(11), t.dp(8)); styleInput(et, t); FormControlsKit.applyAccentCursor(et, t); return et; }
     static TextView makePickerBtn(Context c, NativeTheme t, String label, View.OnClickListener onClick) { TextView v = tv(c, t, 13.5f, false, t.fg, label); v.setSingleLine(true); v.setEllipsize(TextUtils.TruncateAt.END); v.setPadding(t.dp(10), t.dp(7), t.dp(10), t.dp(7)); v.setClickable(true); v.setFocusable(true); v.setStateListAnimator(null); styleInput(v, t); v.setCompoundDrawablesWithIntrinsicBounds(null, null, ThemeIcons.get(c, "ic_chev_down", t.fgMuted), null); v.setCompoundDrawablePadding(t.dp(6)); v.setOnClickListener(onClick); return v; }
-    private static void styleInput(View v, NativeTheme t) { GradientDrawable bg = new GradientDrawable(); bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(t.tokens.rules.cornerOrZeroDp(10f))); bg.setStroke(t.borderPx(t.tokens.rules.isHardEdge() ? 1.5f : 1f), t.tokens.rules.isHardEdge() ? t.fg : t.border); v.setBackground(bg); }
+    private static void styleInput(View v, NativeTheme t) { GradientDrawable bg = new GradientDrawable(); bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(10f)); bg.setStroke(t.borderPx(1f), t.border); v.setBackground(bg); }
     static PopupWindow showMenuPopup(View anchor, NativeTheme t, List<MenuOpt> items) {
         if (anchor == null || !anchor.isAttachedToWindow()) return null;
-        Context c = anchor.getContext(); SkinRules r = t.tokens.rules; ScrollView sv = new ScrollView(c); sv.setOverScrollMode(OVER_SCROLL_NEVER);
+        Context c = anchor.getContext(); ScrollView sv = new ScrollView(c); sv.setOverScrollMode(OVER_SCROLL_NEVER);
         LinearLayout card = vBox(c); card.setPadding(t.dp(6), t.dp(6), t.dp(6), t.dp(6)); sv.addView(card, new FrameLayout.LayoutParams(MP, WC));
-        GradientDrawable bg = new GradientDrawable(); bg.setColor(SkinPageMetrics.panelBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(12f))); bg.setStroke(t.borderPx(r.dialogStrokeDp(1f)), r.strokeColor(t.border, t.tokens)); sv.setBackground(bg);
+        GradientDrawable bg = new GradientDrawable(); bg.setColor(SkinPageMetrics.panelBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(12f)); bg.setStroke(t.borderPx(1f), t.border); sv.setBackground(bg);
         DisplayMetrics dm = c.getResources().getDisplayMetrics(); int popW = Math.min(t.dp(260), dm.widthPixels - t.dp(24)); PopupWindow pop = new PopupWindow(sv, popW, WC, true);
         for (MenuOpt mo : items) {
             LinearLayout row = hBox(c); row.setPadding(t.dp(10), t.dp(9), t.dp(10), t.dp(9)); row.setClickable(true); row.setFocusable(true);

@@ -14,7 +14,6 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
 
 import java.text.SimpleDateFormat;
@@ -34,11 +33,9 @@ final class DrawerRowStyleHelper {
     }
 
     static void applyPill(GradientDrawable bg, NativeTheme theme, int fill, int strokeCol, float cornerDp) {
-        SkinRules rules = theme.tokens.rules;
         bg.setColor(fill);
-        bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(cornerDp)));
-        float strokeDp = rules.cardStrokeDp(0f);
-        bg.setStroke(strokeDp > 0f ? theme.borderPx(strokeDp) : 0, strokeCol);
+        bg.setCornerRadius(theme.dpF(cornerDp));
+        bg.setStroke(0, strokeCol);
     }
 
     static void applyPinTint(ImageView pinIcon, boolean active, NativeTheme theme) {

@@ -15,7 +15,6 @@ import ha.chi.mia.ui.chat.contract.BlockBinder;
 import ha.chi.mia.ui.model.MsgHeaderBlock;
 import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 
 import java.util.List;
 import java.util.Objects;
@@ -190,15 +189,13 @@ public final class MsgHeaderBinder implements BlockBinder<MsgHeaderBlock, Linear
                     }
                     badge.setTextColor(theme.tokens.fg3Decor);
                 } else {
-                    SkinRules rules = theme.tokens.rules;
-                    boolean gc = rules.isHardEdge();
                     badge.setBackground(state.badgeBg);
                     badge.setPadding(theme.dp(7), theme.dp(1), theme.dp(7), theme.dp(1));
                     badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
                     badge.setTextColor(theme.fgMuted);
                     state.badgeBg.setColor(theme.tokens.bg3);
-                    state.badgeBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(Math.min(6f, Math.max(0f, theme.tokens.cornerChipDp)))));
-                    state.badgeBg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1f))) : 0, theme.fg);
+                    state.badgeBg.setCornerRadius(theme.dpF(Math.min(6f, Math.max(0f, theme.tokens.cornerChipDp))));
+                    state.badgeBg.setStroke(0, 0);
                 }
                 state.badgePlain = plainDuration;
                 state.badgeStyled = true;

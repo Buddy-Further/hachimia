@@ -164,12 +164,12 @@ final class WorkspaceFileListView extends RecyclerView {
             boolean active = item.selected() || item.picked();
             if (theme != next) {
                 theme = next;
-                float r = theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f));
+                float r = theme.dpF(10f);
                 cardFill.setCornerRadius(r);
                 cardMask.setColor(0xffffffff);
                 cardMask.setCornerRadius(r);
                 setBackground(new RippleDrawable(ColorStateList.valueOf(ThemeTokens.withAlpha(theme.fg, 18)), cardFill, cardMask));
-                chkBg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(5f)));
+                chkBg.setCornerRadius(theme.dpF(5f));
                 checkMark.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
                 checkMark.setTypeface(theme.uiBoldTypeface);
                 name.setTextColor(theme.fg);

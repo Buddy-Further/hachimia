@@ -12,13 +12,12 @@ import java.util.Set;
 
 /**
  * Pure-JVM preference & UI customization codec (zero android.* / org.json.* dependencies).
- * Ports gcTone / buildGcPalLight (theme.js:221-250), draft alias/LRU rules, cc.ui helpers, and pref allowlist.
+ * Ports draft alias/LRU rules, cc.ui helpers, and pref allowlist.
  */
 public final class UiPrefsCodec {
     public static final int MAX_PREF_VALUE_CHARS = 64 * 1024;
     public static final int MAX_DRAFT_VALUE_CHARS = 1536 * 1024;
     public static final int MAX_STORED_DRAFTS = 16;
-    public static final int DEFAULT_GC_PAPER = 50;
 
     public static final String DRAFT_KEY_PREFIX = "cc.draft:";
     public static final String VW_DRAFT_KEY_PREFIX = "cc.vw.draft.";
@@ -35,41 +34,6 @@ public final class UiPrefsCodec {
     );
 
     private UiPrefsCodec() {}
-
-    /** Ports gateway/web/theme.js:229-235 gcTone(hex, v). */
-    public static String gcTone(String hex, int v) {
-        if (hex == null || hex.length() != 7 || hex.charAt(0) != '#') return hex == null ? "" : hex;
-        int clamped = Math.max(0, Math.min(100, v));
-        double r, g, b;
-        try {
-            r = Integer.parseInt(hex.substring(1, 3), 16) / 255.0;
-            g = Integer.parseInt(hex.substring(3, 5), 16) / 255.0;
-            b = Integer.parseInt(hex.substring(5, 7), 16) / 255.0;
-        } catch (NumberFormatException ignored) {
-            /* Invalid hex string returned unchanged */
-            return hex;
-        }
-        double y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        double w = y + (1.0 - y) * 0.6 * Math.max(0.0, Math.min(1.0, (y - 0.6) / 0.3));
-        double t = clamped / 50.0;
-        return String.format(Locale.ROOT, "#%02x%02x%02x",
-            gcChannel(r, w, t), gcChannel(g, w, t), gcChannel(b, w, t));
-    }
-
-    private static int gcChannel(double x, double w, double t) {
-        double k = Math.max(0.0, Math.min(1.0, 2.0 * x - w));
-        double out = t <= 1.0 ? w + (x - w) * t : x + (k - x) * (t - 1.0);
-        return (int) Math.max(0L, Math.min(255L, Math.round(out * 255.0)));
-    }
-
-    /** Builds 8-key comma-separated light paper palette string (theme.js:249), or "" when paperVal == 50. */
-    public static String buildGcPalLight(int paperVal) {
-        int v = Math.max(0, Math.min(100, paperVal));
-        if (v == DEFAULT_GC_PAPER) return "";
-        return String.join(",",
-            gcTone("#f3eee3", v), gcTone("#faf7ef", v), gcTone("#e9e2d2", v), gcTone("#cdc2aa", v),
-            "#1a1a1a", gcTone("#4f483d", v), gcTone("#6b6255", v), "#c8211b");
-    }
 
     public static boolean isDraftKey(String key) {
         if (key == null) return false;
@@ -191,16 +155,6 @@ public final class UiPrefsCodec {
             else map.put("accent", norm);
         }
         return JsonWriter.stringify(map);
-    }
-
-    public static int gcPaperFromUi(String uiJson) { return gcPaperFromUi(parseUiMap(uiJson)); }
-
-    public static int gcPaperFromUi(Map<String, Object> uiMap) {
-        if (uiMap == null || uiMap.isEmpty()) return DEFAULT_GC_PAPER;
-        if (uiMap.get("gcPaper") instanceof Number n && Double.isFinite(n.doubleValue())) {
-            return Math.max(0, Math.min(100, (int) Math.round(n.doubleValue())));
-        }
-        return DEFAULT_GC_PAPER;
     }
 
     public static String normalizeMotionMode(String raw) {

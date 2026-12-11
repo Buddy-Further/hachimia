@@ -245,7 +245,7 @@ hachimia 刻意不引入 Gradle / AGP，使整套 Android 构建既能在 GitHub
 
 | 关卡 | 执行命令 | 验证覆盖面 |
 |---|---|---|
-| **第 1 关：前端、视觉、i18n 与原生静态门禁** | `node scripts/appjs.mjs`<br>`node scripts/contrast.mjs`<br>`node i18n/scan.mjs --all`<br>`node scripts/native-lint.mjs`<br>`node scripts/test-native-surface.mjs` | 28 段 `app.js` 语法与重名函数；5 套皮肤×深浅 WCAG 对比度；10 语种零缺译；288 个原生 `ui/*` 单向依赖矩阵/行数天花板/144Hz 红线/9 份原生词典强一致/矢量图标登记一致；停靠 Surface 沙箱垫片契约 |
+| **第 1 关：前端、视觉、i18n 与原生静态门禁** | `node scripts/appjs.mjs`<br>`node scripts/contrast.mjs`<br>`node i18n/scan.mjs --all`<br>`node scripts/native-lint.mjs`<br>`node scripts/test-native-surface.mjs` | 28 段 `app.js` 语法与重名函数；4 套皮肤×深浅 WCAG 对比度；10 语种零缺译；288 个原生 `ui/*` 单向依赖矩阵/行数天花板/144Hz 红线/9 份原生词典强一致/矢量图标登记一致；停靠 Surface 沙箱垫片契约 |
 | **第 2 关：网关全量回归** | `node scripts/test.mjs` | 分池并行执行 **399** 个 `gateway/tests/*.test.mjs`（默认最多 4 池独立临时隔离环境，剥离宿主与代理变量；失败时自动保留并上传池日志 artifact） |
 | **第 3 关：Java 双档单测与参考页 DOM 契约** | `sh scripts/java-tests.sh`<br>`node --test scripts/test-native-reference-dom.mjs` | 第一档零 `android.jar` 纯 JVM 测密码学/`ui/model`/`ui/store`/9 份 `java-*.json`；第二档含 `android.jar` + 固定桩 `AppConfig`/`R` 跑全量原生 UI/主题/性能/安全回归；真 Java 解码器与 `reference.js` 离线 DOM 契约 |
 | **第 4 关：双 SDK 成品构建、验尸与指纹校验** | `TARGET_SDK=36 sh scripts/build.sh`<br>`sh scripts/build.sh`<br>`node scripts/verify-apk-no-devbridge.mjs` + `apksigner verify` | 产出 `hachimia.apk` + `hachimia-36.apk`，完成字节码/清单验尸与正式签名证书 SHA-256 指纹锁校验 |

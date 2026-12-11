@@ -172,7 +172,7 @@ final class WorkspaceFilesChromeHelper {
 
     void applyTheme(NativeTheme next) {
         theme = next;
-        float r9 = theme.dpF(theme.tokens.rules.cornerOrZeroDp(9f));
+        float r9 = theme.dpF(9f);
         crumbsScroll.setBackground(borderedBox(theme.tokens.bg2, theme.tokens.border, r9));
         crumbsScroll.setPadding(theme.dp(8), theme.dp(5), theme.dp(8), theme.dp(5));
         toolsWrap.setPadding(theme.dp(10), 0, theme.dp(10), theme.dp(6));
@@ -192,11 +192,11 @@ final class WorkspaceFilesChromeHelper {
         styleGhostPill(multiBtn, multiActive);
         styleGhostPill(prevRenameBtn, false);
         ThemeIcons.applyTo(prevShareBtn, "ic_share", theme.fg);
-        prevShareBtn.setBackground(pillRipple(theme.tokens.bg2, theme.tokens.border, theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f))));
+        prevShareBtn.setBackground(pillRipple(theme.tokens.bg2, theme.tokens.border, theme.dpF(8f)));
         styleGhostPill(prevMoreBtn, false);
         styleGhostPill(prevCloseBtn, false);
         styleAccentPill(prevOpenBtn, theme.accent, theme.tokens.onAccent, true);
-        previewCard.setBackground(borderedBox(theme.tokens.bg2, theme.tokens.border, theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f))));
+        previewCard.setBackground(borderedBox(theme.tokens.bg2, theme.tokens.border, theme.dpF(10f)));
         previewCard.setPadding(theme.dp(10), theme.dp(7), theme.dp(8), theme.dp(7));
         prevName.setTextColor(theme.fg);
         prevName.setTypeface(theme.monoTypeface);
@@ -248,7 +248,7 @@ final class WorkspaceFilesChromeHelper {
             rootsScroll.setVisibility(View.GONE);
             return;
         }
-        float r = theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f));
+        float r = theme.dpF(8f);
         rootsBox.setGap(theme.dp(5));
         rootsBox.setPadding(theme.dp(10), 0, theme.dp(10), 0);
         for (String dir : safe) {
@@ -283,7 +283,7 @@ final class WorkspaceFilesChromeHelper {
     }
 
     private void syncHiddenBox() {
-        float r = theme.dpF(theme.tokens.rules.cornerOrZeroDp(3.5f));
+        float r = theme.dpF(3.5f);
         hiddenBox.setText(hiddenChecked ? "✓" : "");
         hiddenBox.setTypeface(theme.uiBoldTypeface);
         hiddenBox.setTextColor(theme.tokens.onAccent);
@@ -349,7 +349,7 @@ final class WorkspaceFilesChromeHelper {
     }
 
     private void styleGhostPill(TextView tv, boolean active) {
-        float r = theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f));
+        float r = theme.dpF(8f);
         tv.setTypeface(theme.uiTypeface);
         tv.setTextColor(active ? theme.tokens.onAccent : theme.fg);
         tv.setBackground(pillRipple(active ? theme.accent : theme.tokens.bg2, active ? theme.accent : theme.tokens.border, r));
@@ -357,7 +357,7 @@ final class WorkspaceFilesChromeHelper {
     }
 
     private void styleAccentPill(TextView tv, int bgCol, int fgCol, boolean enabled) {
-        float r = theme.dpF(theme.tokens.rules.cornerOrZeroDp(9f));
+        float r = theme.dpF(9f);
         tv.setTypeface(theme.uiBoldTypeface);
         tv.setTextColor(fgCol);
         tv.setBackground(pillRipple(bgCol, bgCol, r));

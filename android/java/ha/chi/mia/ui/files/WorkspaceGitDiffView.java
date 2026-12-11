@@ -28,14 +28,13 @@ import ha.chi.mia.ui.theme.SkinPageMetrics;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeTokens;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** 虚拟化逐行 Git Diff 查看器（RecyclerView + DiffUtil，支持 2/3 列行号、自动换行切换与 5 皮肤共享弹窗）。 */
+/** 虚拟化逐行 Git Diff 查看器（RecyclerView + DiffUtil，支持 2/3 列行号、自动换行切换与 4 皮肤共享弹窗）。 */
 public final class WorkspaceGitDiffView extends LinearLayout {
     public interface Actions {
         void onBack();
@@ -219,7 +218,7 @@ public final class WorkspaceGitDiffView extends LinearLayout {
 
     private static final class CommitVH extends RecyclerView.ViewHolder {
         private final LinearLayout card; private final TextView subject, body, meta;
-        private final GradientDrawable gd = new GradientDrawable(); private final HardShadowDrawable hsd = new HardShadowDrawable();
+        private final GradientDrawable gd = new GradientDrawable();
         CommitVH(Context c) {
             super(new LinearLayout(c));
             LinearLayout root = (LinearLayout) itemView; root.setOrientation(VERTICAL); root.setLayoutParams(new RecyclerView.LayoutParams(MP, WC));
@@ -229,7 +228,7 @@ public final class WorkspaceGitDiffView extends LinearLayout {
             root.addView(card, new LayoutParams(MP, WC));
         }
         void bind(WorkspaceGitModels.CommitDetail d, NativeTheme t) {
-            int h = t.dp(10); itemView.setPadding(h, t.dp(4), h, t.dp(8)); PageShellKit.applyCardChrome(card, t, gd, hsd, 12, 10);
+            int h = t.dp(10); itemView.setPadding(h, t.dp(4), h, t.dp(8)); PageShellKit.applyCardChrome(card, t, gd, 12, 10);
             styleTv(subject, t, 14.5f, true, false, t.fg); styleTv(body, t, 12.5f, false, false, t.fgSub); styleTv(meta, t, 11.5f, false, true, t.fgMuted);
             subject.setText(d.subject()); body.setText(d.body()); body.setVisibility(d.body().isEmpty() ? GONE : VISIBLE);
             ((MarginLayoutParams) body.getLayoutParams()).topMargin = t.dp(4); ((MarginLayoutParams) meta.getLayoutParams()).topMargin = t.dp(6);
@@ -327,8 +326,8 @@ public final class WorkspaceGitDiffView extends LinearLayout {
 
     static void styleInputBox(EditText et, NativeTheme t, boolean singleLine) {
         SkinRules r = t.tokens.rules; GradientDrawable bg = new GradientDrawable();
-        bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(10f)));
-        int sw = t.borderPx(SkinPageMetrics.searchStrokeDp(r)); bg.setStroke(sw, sw > 0 ? (r.isHardEdge() ? t.fg : t.border) : 0);
+        bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(10f));
+        int sw = t.borderPx(SkinPageMetrics.searchStrokeDp(r)); bg.setStroke(sw, sw > 0 ? t.border : 0);
         et.setBackground(bg); et.setPadding(t.dp(10), t.dp(8), t.dp(10), t.dp(8));
         et.setTextColor(t.fg); et.setHintTextColor(t.tokens.fg3Decor); et.setTypeface(t.uiTypeface);
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(13.5f)); et.setIncludeFontPadding(false); et.setSingleLine(singleLine);

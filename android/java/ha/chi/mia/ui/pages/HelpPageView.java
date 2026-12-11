@@ -23,11 +23,9 @@ import ha.chi.mia.ui.model.HelpDocModel;
 import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.NativeMarkdownListHelper;
 import ha.chi.mia.ui.widgets.PageShellKit;
 import java.io.ByteArrayOutputStream;
@@ -223,7 +221,7 @@ public final class HelpPageView extends FrameLayout implements CenterPageView {
             TextView num = makeTv(12.5f, true, theme.accent, String.valueOf(st.number()));
             num.setTypeface(theme.monoTypeface); num.setFontFeatureSettings(NativeFontLoader.MONO_FONT_FEATURE_SETTINGS); num.setGravity(Gravity.CENTER);
             GradientDrawable ring = new GradientDrawable(); ring.setColor(SkinPageMetrics.pageBgColor(theme.tokens, theme.dark));
-            ring.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(999f))); ring.setStroke(theme.borderPx(1.5f), theme.accent);
+            ring.setCornerRadius(theme.dpF(999f)); ring.setStroke(theme.borderPx(1.5f), theme.accent);
             num.setBackground(ring); rail.addView(num, lp(theme.dp(26), theme.dp(26)));
             if (!last) { View ln = new View(ctx); ln.setBackgroundColor(theme.divider); rail.addView(ln, llp(theme.borderPx(1.5f), 0, 0, theme.dp(4), 0, 0, 1f)); }
             row.addView(rail, llp(theme.dp(28), MP, 0, theme.dp(2), theme.dp(12), 0));
@@ -241,7 +239,7 @@ public final class HelpPageView extends FrameLayout implements CenterPageView {
                 if (i + c >= items.size()) { row.addView(new View(ctx), llp(0, 1, c > 0 ? theme.dp(8) : 0, 0, 0, 0, 1f)); continue; }
                 HelpDocModel.LegendItem it = items.get(i + c);
                 LinearLayout card = box(ctx, LinearLayout.HORIZONTAL); card.setGravity(Gravity.CENTER_VERTICAL); card.setBaselineAligned(false);
-                PageShellKit.applyCardChrome(card, theme, new GradientDrawable(), new HardShadowDrawable(), 11, 9);
+                PageShellKit.applyCardChrome(card, theme, new GradientDrawable(), 11, 9);
                 FrameLayout icoBox = new FrameLayout(ctx); GradientDrawable icoBg = new GradientDrawable();
                 icoBg.setColor(SkinPageMetrics.sectionIconBgColor(theme.tokens, theme.accent)); icoBg.setCornerRadius(theme.dpF(SkinPageMetrics.sectionIconCornerDp(theme.tokens.rules))); icoBox.setBackground(icoBg);
                 ImageView iv = new ImageView(ctx); iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE); ThemeIcons.applyTo(iv, it.iconName(), theme.accent);
@@ -256,7 +254,7 @@ public final class HelpPageView extends FrameLayout implements CenterPageView {
     }
     private void addIssuesView(Context ctx, LinearLayout parent, List<HelpDocModel.IssueItem> issues) {
         for (HelpDocModel.IssueItem it : issues) {
-            LinearLayout card = box(ctx, LinearLayout.VERTICAL); PageShellKit.applyCardChrome(card, theme, new GradientDrawable(), new HardShadowDrawable(), 12, 8);
+            LinearLayout card = box(ctx, LinearLayout.VERTICAL); PageShellKit.applyCardChrome(card, theme, new GradientDrawable(), 12, 8);
             LinearLayout head = box(ctx, LinearLayout.HORIZONTAL); head.setGravity(Gravity.CENTER_VERTICAL); head.setBaselineAligned(false);
             head.setClickable(true); head.setFocusable(true); head.setPadding(0, theme.dp(2), 0, theme.dp(2));
             head.addView(new PageShellKit.StatusPill(ctx, theme, it.statusKind(), it.status(), false), llp(WC, WC, 0, 0, theme.dp(8), 0));
@@ -276,13 +274,13 @@ public final class HelpPageView extends FrameLayout implements CenterPageView {
     private void addCommunitySection(Context ctx) {
         String title = NativeTheme.t("交流群与参与"); View div = !sectionSlots.isEmpty() ? makeDivider(ctx) : null;
         LinearLayout sec = box(ctx, LinearLayout.VERTICAL); sec.addView(makeTv(17f, true, theme.fg, title), llp(MP, WC, 0, theme.dp(16), 0, theme.dp(10)));
-        LinearLayout card = box(ctx, LinearLayout.VERTICAL); PageShellKit.applyCardChrome(card, theme, new GradientDrawable(), new HardShadowDrawable(), 14, 12);
+        LinearLayout card = box(ctx, LinearLayout.VERTICAL); PageShellKit.applyCardChrome(card, theme, new GradientDrawable(), 14, 12);
         TextView qqLabel = makeTv(14f, false, theme.fgSub, NativeTheme.t("QQ 交流群")); qqLabel.setSingleLine(true);
         TextView qqNum = makeTv(16f, true, theme.fg, HelpDocModel.COMMUNITY_QQ); qqNum.setSingleLine(true);
         qqNum.setTypeface(theme.monoTypeface); qqNum.setFontFeatureSettings(NativeFontLoader.MONO_FONT_FEATURE_SETTINGS);
         qqNum.setContentDescription(NativeTheme.t("点一下复制群号")); qqNum.setPadding(theme.dp(10), theme.dp(4), theme.dp(10), theme.dp(4)); qqNum.setClickable(true); qqNum.setFocusable(true);
-        SkinRules r = theme.tokens.rules; GradientDrawable numBg = new GradientDrawable(); numBg.setColor(theme.tokens.bg3);
-        numBg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(9f))); numBg.setStroke(theme.borderPx(r.isHardEdge() ? 1.5f : 1f), r.isHardEdge() ? theme.fg : theme.border);
+        GradientDrawable numBg = new GradientDrawable(); numBg.setColor(theme.tokens.bg3);
+        numBg.setCornerRadius(theme.dpF(9f)); numBg.setStroke(theme.borderPx(1f), theme.border);
         qqNum.setBackground(numBg); qqNum.setOnClickListener(v -> { if (host != null) host.copyText(NativeTheme.t("QQ 交流群"), HelpDocModel.COMMUNITY_QQ); });
         qqQrBtn = PageShellKit.StyledButton.makeButton(ctx, theme, NativeTheme.t(qrVisible ? "收起二维码" : "二维码"), "ghost", true, this::toggleQr);
         LinearLayout qqRow = box(ctx, LinearLayout.HORIZONTAL); qqRow.setGravity(Gravity.CENTER_VERTICAL);

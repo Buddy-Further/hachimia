@@ -88,6 +88,7 @@ final class DrawerNavViews {
     private final DrawerAccountFooter accountFooter;
     private boolean moreExpanded, navEditMode;
     private String activePage = "";
+    private SessionDrawerView.Mode lastActiveMode = SessionDrawerView.Mode.SESSIONS;
 
     DrawerNavViews(
         Context ctx, NativeTheme theme, String brandTitle,
@@ -176,7 +177,7 @@ final class DrawerNavViews {
         String next = pageId == null ? "" : pageId;
         if (next.equals(activePage)) return;
         activePage = next;
-        syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+        syncActiveMode(lastActiveMode);
     }
 
     void setNavPins(List<String> pins) {
@@ -185,7 +186,7 @@ final class DrawerNavViews {
         pinnedIds.clear();
         pinnedIds.addAll(normalized);
         rebuildNavRows();
-        syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+        syncActiveMode(lastActiveMode);
     }
 
     void enterPinEditMode() {
@@ -195,14 +196,14 @@ final class DrawerNavViews {
         navSubRow.setAlpha(1f);
         navSubRow.setTranslationY(0f);
         rebuildNavRows();
-        syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+        syncActiveMode(lastActiveMode);
     }
 
     void exitPinEditMode() {
         if (!navEditMode) return;
         navEditMode = false;
         rebuildNavRows();
-        syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+        syncActiveMode(lastActiveMode);
     }
 
     private static List<String> normalizePins(List<String> raw) {
@@ -259,7 +260,7 @@ final class DrawerNavViews {
             NavItemHolder cust = makeNavItem("customize", "", NativeTheme.t("自定常驻项…"), false, false, () -> {
                 navEditMode = true;
                 rebuildNavRows();
-                syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+                syncActiveMode(lastActiveMode);
                 if (navListener != null) navListener.onCustomizePins();
             });
             styleSubRowSpacing(cust, true);
@@ -281,7 +282,7 @@ final class DrawerNavViews {
         pinnedIds.clear();
         pinnedIds.addAll(next);
         rebuildNavRows();
-        syncActiveMode(SessionDrawerView.Mode.SESSIONS);
+        syncActiveMode(lastActiveMode);
         if (navListener != null) navListener.onNavPinsChanged(List.copyOf(pinnedIds));
     }
 
@@ -314,25 +315,24 @@ final class DrawerNavViews {
     }
 
     void syncActiveMode(SessionDrawerView.Mode activeMode) {
+        this.lastActiveMode = activeMode != null ? activeMode : SessionDrawerView.Mode.SESSIONS;
         SkinRules rules = theme.tokens.rules;
         SkinRules.DrawerStyle ds = rules.drawerStyle();
         float radius = theme.dpF(ds.navActiveCornerDp());
 
-        styleNavHolder(moreItem, false, rules, ds, radius);
+        styleNavHolder(moreItem, false, rules, radius);
         for (NavItemHolder item : activeRows) {
             boolean active = !navEditMode && !activePage.isEmpty() && activePage.equals(item.id);
-            if (!active && activeMode == SessionDrawerView.Mode.BOOKMARKS && "bookmarks".equals(item.id)) active = true;
-            styleNavHolder(item, active, rules, ds, radius);
+            if (!active && this.lastActiveMode == SessionDrawerView.Mode.BOOKMARKS && "bookmarks".equals(item.id)) active = true;
+            styleNavHolder(item, active, rules, radius);
         }
     }
 
-    private void styleNavHolder(NavItemHolder item, boolean active, SkinRules rules,
-                                SkinRules.DrawerStyle ds, float radius) {
+    private void styleNavHolder(NavItemHolder item, boolean active, SkinRules rules, float radius) {
         int fill = rules.navActiveFill(theme.tokens, active);
         int fgCol = rules.navItemTextColor(theme.tokens, active);
-        int stripe = (active && ds.activeStripeDp() > 0) ? theme.dp(ds.activeStripeDp()) : 0;
         boolean plainLink = item.iconName == null || item.iconName.isEmpty();
-        item.bg.setStyle(fill, radius, 0, Color.TRANSPARENT, stripe, theme.accent);
+        item.bg.setStyle(fill, radius, 0, Color.TRANSPARENT, 0, theme.accent);
         item.label.setTextColor(plainLink ? theme.tokens.fg3Decor : fgCol);
         item.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(plainLink ? 12.5f : 15f));
         item.label.setTypeface(active ? theme.uiBoldTypeface : theme.uiTypeface);
@@ -399,6 +399,7 @@ final class DrawerNavViews {
         if (!moreExpanded && navEditMode) {
             navEditMode = false;
             rebuildNavRows();
+            syncActiveMode(lastActiveMode);
         }
         navSubRow.setVisibility(moreExpanded ? View.VISIBLE : View.GONE);
         navSubRow.setAlpha(1f);

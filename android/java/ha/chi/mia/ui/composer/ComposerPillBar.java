@@ -25,7 +25,6 @@ import android.widget.LinearLayout;
 import androidx.core.view.ContentInfoCompat;
 import androidx.core.view.ViewCompat;
 
-import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
@@ -209,17 +208,15 @@ public final class ComposerPillBar extends LinearLayout {
 
         SkinRules rules = theme.tokens.rules;
         SkinRules.ComposerPillStyle style = rules.composerPillStyle(theme.tokens, theme.dark);
-        int gcHard = style.useHardShadow() ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : 0;
-        float shadowPx = theme.dpF(style.hardShadowDp());
 
         int borderInset = theme.borderPx(style.strokeDp());
-        containerBg.configure(style.bgColor(), style.strokeColor(), style.focusStrokeColor(),
-            inputEdit.hasFocus(), borderInset, theme.dpF(style.cornerDp()),
-            gcHard, shadowPx, shadowPx);
+        containerBg.configure(style.bgColor(), style.strokeColor(), style.strokeColor(),
+            false, borderInset, theme.dpF(style.cornerDp()),
+            0, 0f, 0f);
         containerBg.setSoftHalo(0, 0f);
         int padV = theme.dp(style.containerPadVDp()) + borderInset;
         containerBg.applyPaddingTo(this, theme.dp(8) + borderInset, padV, theme.dp(6) + borderInset, padV);
-        setMinimumHeight(theme.dp(style.minHeightDp()) + containerBg.shadowInsetBottomPx());
+        setMinimumHeight(theme.dp(style.minHeightDp()));
         ThemeDialogHelper.applyLowElevation(this, theme.dpF(style.elevationDp()), style.shadowColor());
         inputEdit.setMinWidth(theme.dp(48));
 
@@ -259,9 +256,8 @@ public final class ComposerPillBar extends LinearLayout {
         ThemeIcons.applyTo(plusBtn, "ic_plus", theme.fgSub);
 
         interjectBg.setColor(theme.tokens.accentSoft);
-        interjectBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(17f)));
-        float accentStrokeDp = rules.accentPillStrokeDp();
-        interjectBg.setStroke(accentStrokeDp > 0f ? Math.max(1, theme.dp(accentStrokeDp)) : 0, theme.accent);
+        interjectBg.setCornerRadius(theme.dpF(17f));
+        interjectBg.setStroke(0, 0);
         ThemeIcons.applyTo(interjectBtn, "ic_bolt_solid", theme.accent);
 
         lastBtnTheme = null;
@@ -289,10 +285,8 @@ public final class ComposerPillBar extends LinearLayout {
 
         int btnFill = theme.tokens.accentBtn;
         int btnSizeDp = style.sendBtnSizeDp();
-        float btnRadiusPx = theme.dpF(rules.cornerOrZeroDp(btnSizeDp * 0.5f));
-        int shadowCol = style.useHardShadow() ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : 0;
-        float shadowPx = theme.dpF(style.sendHardShadowDp());
-        sendStopBg.configure(btnFill, 0, 0, false, 0f, btnRadiusPx, shadowCol, shadowPx, shadowPx);
+        float btnRadiusPx = theme.dpF(btnSizeDp * 0.5f);
+        sendStopBg.configure(btnFill, 0, 0, false, 0f, btnRadiusPx, 0, 0f, 0f);
         int btnPad = Math.round(theme.dpF(btnSizeDp == 34 ? 7.5f : style.sendIconPadDp()));
         sendStopBg.applyPaddingTo(sendStopBtn, btnPad, btnPad, btnPad, btnPad);
         if (sendStopBtn.getLayoutParams() instanceof LayoutParams slp) {
@@ -312,9 +306,6 @@ public final class ComposerPillBar extends LinearLayout {
     }
 
     private void wireInputListeners() {
-        inputEdit.setOnFocusChangeListener((v, hasFocus) ->
-            containerBg.setFocused(theme.tokens.rules.useFocusRingOnComposer() && hasFocus));
-
         inputEdit.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -375,10 +366,10 @@ public final class ComposerPillBar extends LinearLayout {
                 return true;
             case DragEvent.ACTION_DRAG_EXITED:
             case DragEvent.ACTION_DRAG_ENDED:
-                containerBg.setFocused(theme.tokens.rules.useFocusRingOnComposer() && inputEdit.hasFocus());
+                containerBg.setFocused(false);
                 return true;
             case DragEvent.ACTION_DROP:
-                containerBg.setFocused(theme.tokens.rules.useFocusRingOnComposer() && inputEdit.hasFocus());
+                containerBg.setFocused(false);
                 ClipData clip = event.getClipData();
                 if (clip == null) return false;
                 if (ctx instanceof Activity a) {

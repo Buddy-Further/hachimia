@@ -417,12 +417,12 @@ final class SchedTaskDialog {
     }
     private void styleRadio(LinearLayout c, View d, boolean on) {
         GradientDrawable bg = new GradientDrawable(); bg.setColor(on ? ThemeTokens.withAlpha(theme.accent, theme.dark ? 0x26 : 0x16) : SkinPageMetrics.panelBgColor(theme.tokens, theme.dark));
-        bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(12f))); bg.setStroke(theme.borderPx(on ? 1.5f : 1f), on ? theme.accent : theme.border); c.setBackground(bg);
+        bg.setCornerRadius(theme.dpF(12f)); bg.setStroke(theme.borderPx(on ? 1.5f : 1f), on ? theme.accent : theme.border); c.setBackground(bg);
         GradientDrawable dg = new GradientDrawable(); dg.setShape(GradientDrawable.OVAL); dg.setColor(0); dg.setStroke(theme.dp(on ? 5 : 2), on ? theme.accent : theme.fgMuted); d.setBackground(dg);
     }
     private void styleDayBtn(TextView b, boolean on) {
         GradientDrawable bg = new GradientDrawable(); bg.setColor(on ? theme.accent : SkinPageMetrics.panelBgColor(theme.tokens, theme.dark));
-        bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f))); bg.setStroke(theme.borderPx(1f), on ? theme.accent : theme.border);
+        bg.setCornerRadius(theme.dpF(8f)); bg.setStroke(theme.borderPx(1f), on ? theme.accent : theme.border);
         b.setBackground(bg); b.setTextColor(on ? theme.tokens.onAccent : theme.fgSub);
     }
     private EditText edit(String val, String hint, boolean mono, boolean single) { EditText e = SchedPageView.makeEdit(ctx, theme, hint, mono); if (single) e.setSingleLine(true); e.setText(val); return e; }

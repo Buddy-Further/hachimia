@@ -161,10 +161,6 @@ public final class ComposerPopups {
         ComposerModelSheet.show(ctx, theme, anchor, curInfo, quota, cb);
     }
 
-    static boolean isGoucheng(NativeTheme theme) {
-        return theme != null && theme.tokens.rules.isHardEdge();
-    }
-
     static int panelColor(NativeTheme theme) {
         if (theme == null) return Color.WHITE;
         return theme.tokens.rules.panelBgColor(theme.tokens, theme.dark);

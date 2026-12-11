@@ -24,7 +24,6 @@ import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.ProjectModels;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
@@ -143,7 +142,7 @@ public final class ProjectDialogs {
         for (String hex : palette) {
             LinearLayout row = clickable(hBox(ctx)); row.setPadding(0, t.dp(10), 0, t.dp(10));
             View dot = new View(ctx); GradientDrawable dbg = new GradientDrawable();
-            dbg.setShape(t.tokens.rules.isHardEdge() ? GradientDrawable.RECTANGLE : GradientDrawable.OVAL);
+            dbg.setShape(GradientDrawable.OVAL);
             dbg.setColor(ProjectModels.parseHexColor(hex, t.accent)); dot.setBackground(dbg);
             row.addView(dot, llp(t.dp(18), t.dp(18), 0, 0, t.dp(12), 0));
             TextView lbl = tv(ctx, t, 14f, hex.equalsIgnoreCase(p.color()), t.fg); lbl.setTypeface(t.monoTypeface); lbl.setText(hex);
@@ -298,9 +297,9 @@ public final class ProjectDialogs {
         LinearLayout row = hBox(ctx); row.setPadding(0, t.dp(10), 0, t.dp(10));
         TextView lbl = tv(ctx, t, 14f, true, t.fg); lbl.setText(label); row.addView(lbl, new LinearLayout.LayoutParams(0, WC, 1f));
         LinearLayout pill = clickable(hBox(ctx)); pill.setPadding(t.dp(10), t.dp(6), t.dp(8), t.dp(6));
-        GradientDrawable bg = new GradientDrawable(); SkinRules r = t.tokens.rules;
-        bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(8f)));
-        bg.setStroke(t.borderPx(r.isHardEdge() ? 1.5f : 1f), r.isHardEdge() ? t.fg : t.border); pill.setBackground(bg);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(8f));
+        bg.setStroke(t.borderPx(1f), t.border); pill.setBackground(bg);
         TextView val = tv(ctx, t, 13f, false, t.fg); val.setText(value); val.setSingleLine(true); val.setEllipsize(TextUtils.TruncateAt.END); val.setMaxWidth(t.dp(180));
         pill.addView(val, new LinearLayout.LayoutParams(WC, WC));
         ImageView ch = iv(ctx); ThemeIcons.applyTo(ch, "ic_chev_down", t.tokens.fg3Decor);
@@ -316,8 +315,8 @@ public final class ProjectDialogs {
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(mono ? 13f : 14.5f)); et.setTypeface(mono ? t.monoTypeface : t.uiTypeface);
         et.setPadding(t.dp(11), t.dp(9), t.dp(11), t.dp(9));
         GradientDrawable bg = new GradientDrawable(); bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark));
-        bg.setCornerRadius(t.dpF(t.tokens.rules.cornerOrZeroDp(10f)));
-        bg.setStroke(t.borderPx(t.tokens.rules.isHardEdge() ? 1.5f : 1f), t.tokens.rules.isHardEdge() ? t.fg : t.border);
+        bg.setCornerRadius(t.dpF(10f));
+        bg.setStroke(t.borderPx(1f), t.border);
         et.setBackground(bg); FormControlsKit.applyAccentCursor(et, t); return et;
     }
 
@@ -383,7 +382,7 @@ public final class ProjectDialogs {
         Runnable sync = () -> { for (int i = 0; i < palette.size(); i++) { boolean on = palette.get(i).equalsIgnoreCase(chosen[0]); checks.get(i).setVisibility(on ? View.VISIBLE : View.GONE); if (chips.get(i).getBackground() instanceof GradientDrawable gd) gd.setStroke(on ? t.borderPx(2f) : 0, t.fg); } };
         for (String hex : palette) {
             FrameLayout chip = clickable(new FrameLayout(ctx)); GradientDrawable bg = new GradientDrawable();
-            bg.setShape(t.tokens.rules.isHardEdge() ? GradientDrawable.RECTANGLE : GradientDrawable.OVAL);
+            bg.setShape(GradientDrawable.OVAL);
             bg.setColor(ProjectModels.parseHexColor(hex, t.accent)); chip.setBackground(bg);
             ImageView ck = iv(ctx); ThemeIcons.applyTo(ck, "ic_check", 0xFFFFFFFF); chip.addView(ck, new FrameLayout.LayoutParams(t.dp(14), t.dp(14), Gravity.CENTER));
             chip.setOnClickListener(v -> { chosen[0] = hex; sync.run(); }); row.addView(chip, llp(t.dp(28), t.dp(28), chips.isEmpty() ? 0 : t.dp(8), 0, 0, 0));
@@ -396,9 +395,8 @@ public final class ProjectDialogs {
         final String key; final LinearLayout box; final GradientDrawable bg = new GradientDrawable(), dotBg = new GradientDrawable();
         RadioCardRef(String key, LinearLayout box) { this.key = key; this.box = box; }
         void setChecked(boolean on, NativeTheme t) {
-            SkinRules r = t.tokens.rules;
             bg.setColor(on ? ThemeTokens.withAlpha(t.accent, t.dark ? 0x26 : 0x16) : SkinPageMetrics.panelBgColor(t.tokens, t.dark));
-            bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(12f))); bg.setStroke(t.borderPx(on || r.isHardEdge() ? 1.5f : 1f), on ? t.accent : (r.isHardEdge() ? t.fg : t.border));
+            bg.setCornerRadius(t.dpF(12f)); bg.setStroke(t.borderPx(on ? 1.5f : 1f), on ? t.accent : t.border);
             dotBg.setShape(GradientDrawable.OVAL); dotBg.setColor(0); dotBg.setStroke(t.borderPx(on ? 5f : 2f), on ? t.accent : t.tokens.fg3Decor);
         }
     }
@@ -413,9 +411,9 @@ public final class ProjectDialogs {
         parent.addView(box, llp(MP, WC, 0, parent.getChildCount() > 0 ? t.dp(6) : 0, 0, 0)); return ref;
     }
     private static LinearLayout makePopupCard(Context c, NativeTheme t) {
-        SkinRules r = t.tokens.rules; LinearLayout card = new LinearLayout(c); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(t.dp(6), t.dp(6), t.dp(6), t.dp(6));
+        LinearLayout card = new LinearLayout(c); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(t.dp(6), t.dp(6), t.dp(6), t.dp(6));
         GradientDrawable bg = new GradientDrawable(); bg.setColor(SkinPageMetrics.panelBgColor(t.tokens, t.dark));
-        bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(12f))); bg.setStroke(t.borderPx(r.dialogStrokeDp(1f)), r.strokeColor(t.border, t.tokens)); card.setBackground(bg); return card;
+        bg.setCornerRadius(t.dpF(12f)); bg.setStroke(t.borderPx(1f), t.border); card.setBackground(bg); return card;
     }
     private static PopupWindow createPopup(Context c, NativeTheme t, View content, int maxWDp) {
         DisplayMetrics dm = c.getResources().getDisplayMetrics();

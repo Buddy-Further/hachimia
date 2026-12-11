@@ -185,23 +185,21 @@ public final class PermCardBinder implements BlockBinder<PermCardBlock, LinearLa
         boolean themeChanged = !state.initialized || state.theme != theme;
         if (themeChanged || state.lastResolved != block.resolved() || state.lastGuard != hasGuard) {
             SkinRules rules = theme.tokens.rules;
-            boolean goucheng = rules.isHardEdge();
-            state.cardBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(10f)));
-            int strokePx = theme.borderPx(rules.cardStrokeDp(1f));
+            state.cardBg.setCornerRadius(theme.dpF(10f));
+            int strokePx = theme.borderPx(1f);
             if (block.resolved()) {
                 state.cardBg.setColor(0);
-                state.cardBg.setStroke(strokePx, goucheng ? theme.fg : theme.tokens.border);
+                state.cardBg.setStroke(strokePx, theme.tokens.border);
             } else {
                 state.cardBg.setColor(theme.tokens.bg2);
-                int pb = goucheng ? theme.fg
-                    : (hasGuard ? SkinVisuals.errLineColor(rules, theme.tokens, theme.dark) : theme.warnColor);
+                int pb = hasGuard ? SkinVisuals.errLineColor(rules, theme.tokens, theme.dark) : theme.warnColor;
                 state.cardBg.setStroke(strokePx, pb);
             }
             if (themeChanged) {
                 int errBg = SkinVisuals.errBgColor(rules, theme.tokens, theme.dark);
                 int errFg = SkinVisuals.errFgColor(rules, theme.tokens, theme.dark);
                 state.guardBg.setColor(errBg);
-                state.guardBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
+                state.guardBg.setCornerRadius(theme.dpF(8f));
                 state.guardBg.setStroke(0, 0);
                 guardTitle.setTextColor(errFg);
                 guardTitle.setTypeface(theme.uiBoldTypeface);

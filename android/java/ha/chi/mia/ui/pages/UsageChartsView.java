@@ -61,7 +61,7 @@ public final class UsageChartsView {
     /** 响应式 KPI 网格（窄屏 2×2、宽屏 4×1 或 3×1）。 */
     public static final class KpiGrid extends ViewGroup {
         private int gapPx, cols = 2; private final int[] rowH = new int[4];
-        public KpiGrid(Context ctx, int gapPx) { super(ctx); this.gapPx = gapPx; setClipChildren(false); setClipToPadding(false); }
+        public KpiGrid(Context ctx, int gapPx) { super(ctx); this.gapPx = gapPx; }
         public void setGapPx(int px) { gapPx = Math.max(0, px); requestLayout(); }
         @Override protected void onMeasure(int ws, int hs) {
             int avail = MeasureSpec.getMode(ws) == MeasureSpec.UNSPECIFIED ? getResources().getDisplayMetrics().widthPixels : MeasureSpec.getSize(ws), vis = 0;
@@ -96,7 +96,7 @@ public final class UsageChartsView {
         }
         public void applyTheme(NativeTheme t) {
             if (t == null) return; theme = t; accentCol = t.accent; dimCol = SkinPageMetrics.accentDimColor(t.tokens, t.dark);
-            barCornerPx = t.dpF(t.tokens.rules.cornerOrZeroDp(4f)); gridP.setColor(t.divider); gridP.setStrokeWidth(t.borderPx(1f));
+            barCornerPx = t.dpF(4f); gridP.setColor(t.divider); gridP.setStrokeWidth(t.borderPx(1f));
             gridP.setPathEffect(new DashPathEffect(new float[] { t.dpF(2f), t.dpF(3f) }, 0f));
             axisP.setColor(t.tokens.fg3Decor); axisP.setTypeface(t.monoTypeface); axisP.setTextSize(spPx(this, t, 10.5f));
             hitP.setColor(ThemeTokens.withAlpha(t.fg, 0x0D)); tipBgP.setColor(t.fg); tipTxtP.setColor(t.bg); tipTxtP.setTypeface(t.uiTypeface); tipTxtP.setTextSize(spPx(this, t, 11.5f)); invalidate();
@@ -185,7 +185,7 @@ public final class UsageChartsView {
             for (int i = 0; i < parts; i++) {
                 if ((i & 1) == 0) { curRow = new LinearLayout(ctx); curRow.setOrientation(HORIZONTAL); curRow.setGravity(Gravity.CENTER_VERTICAL); legendBox.addView(curRow, mlp(MP, WC, 0, theme.dp(i == 0 ? 8 : 4), 0, 0)); }
                 LinearLayout item = new LinearLayout(ctx); item.setOrientation(HORIZONTAL); item.setGravity(Gravity.CENTER_VERTICAL);
-                View sw = new View(ctx); GradientDrawable gd = new GradientDrawable(); gd.setColor(cols[i]); gd.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(2f))); sw.setBackground(gd);
+                View sw = new View(ctx); GradientDrawable gd = new GradientDrawable(); gd.setColor(cols[i]); gd.setCornerRadius(theme.dpF(2f)); sw.setBackground(gd);
                 item.addView(sw, mlp(theme.dp(8), theme.dp(8), 0, 0, theme.dp(6), 0));
                 TextView tv = makeTv(ctx, theme, 12.5f, false, theme.fgSub, false, Gravity.START, names[i] + " " + pcts[i] + "%"); tv.setSingleLine(true); tv.setEllipsize(TextUtils.TruncateAt.END);
                 item.addView(tv, new LayoutParams(0, WC, 1f));
@@ -215,7 +215,7 @@ public final class UsageChartsView {
             @Override public boolean performClick() { return super.performClick(); }
             @Override protected void onDraw(Canvas c) {
                 if (theme == null || segCount <= 0) return; float w = getWidth(), h = getHeight(), d = theme.density; if (w <= 0f || h <= 0f) return;
-                float gap = 2f * d, barH = 14f * d, barT = h - barH, cr = theme.dpF(theme.tokens.rules.cornerOrZeroDp(4f)), avail = Math.max(1f, w - gap * (segCount - 1)), x = 0f;
+                float gap = 2f * d, barH = 14f * d, barT = h - barH, cr = theme.dpF(4f), avail = Math.max(1f, w - gap * (segCount - 1)), x = 0f;
                 for (int i = 0; i < segCount; i++) {
                     float sw = (i == segCount - 1) ? Math.max(3f * d, w - x) : Math.max(3f * d, avail * fracs[i]);
                     segL[i] = Math.min(w, x); segR[i] = Math.max(segL[i], Math.min(w, segL[i] + sw));
@@ -250,7 +250,7 @@ public final class UsageChartsView {
         public void setOnBarTap(IntConsumer cb) { onBarTap = cb; }
         public void setSelectedIndex(int idx) { if (selIdx != idx) { selIdx = idx; invalidate(); } }
         public void applyTheme(NativeTheme t) {
-            if (t == null) return; theme = t; barCornerPx = t.dpF(t.tokens.rules.cornerOrZeroDp(2f));
+            if (t == null) return; theme = t; barCornerPx = t.dpF(2f);
             gridP.setColor(t.divider); gridP.setStrokeWidth(t.borderPx(0.8f));
             axisP.setColor(t.tokens.fg3Decor); axisP.setTypeface(t.monoTypeface); axisP.setTextSize(spPx(this, t, 9.5f));
             lineP.setColor(t.okColor); lineP.setStrokeWidth(t.dpF(1.6f)); areaP.setColor(ThemeTokens.withAlpha(t.okColor, 0x24)); bandP.setColor(ThemeTokens.withAlpha(t.okColor, 0x38)); invalidate();
@@ -436,7 +436,7 @@ public final class UsageChartsView {
     private static void setRadii(float[] r, float tl, float tr, float br, float bl) { r[0] = tl; r[1] = tl; r[2] = tr; r[3] = tr; r[4] = br; r[5] = br; r[6] = bl; r[7] = bl; }
     private static void drawTip(Canvas c, NativeTheme t, Paint bgP, Paint txtP, RectF rect, String tip, float cx, float top, float viewW, float boxH) {
         float d = t.density, tw = txtP.measureText(tip), boxW = Math.min(viewW - 8f * d, tw + 16f * d);
-        float lx = Math.max(4f * d, Math.min(viewW - 4f * d - boxW, cx - boxW * 0.5f)), cr = t.dpF(t.tokens.rules.cornerOrZeroDp(6f));
+        float lx = Math.max(4f * d, Math.min(viewW - 4f * d - boxW, cx - boxW * 0.5f)), cr = t.dpF(6f);
         rect.set(lx, top, lx + boxW, top + boxH); c.drawRoundRect(rect, cr, cr, bgP);
         c.save(); c.clipRect(rect); txtP.setTextAlign(Paint.Align.CENTER);
         c.drawText(tip, lx + boxW * 0.5f, top + boxH * 0.5f - (txtP.descent() + txtP.ascent()) * 0.5f, txtP); c.restore();

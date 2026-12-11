@@ -32,7 +32,7 @@ public interface SettingsHost {
     /** 关闭设置并进入左栏常驻导航项编辑模式。 */
     void editNavPins();
 
-    /** 皮肤、深浅模式、强调色、字号、字体或纸色变动后立即刷新全局主题。 */
+    /** 皮肤、深浅模式、强调色、字号或字体变动后立即刷新全局主题。 */
     void onThemePreferenceChanged();
 
     /** 通用 /api/ui 字段变更同步（如 topbar、skin、accent、font、fontSize、bodyFont）。 */

@@ -21,7 +21,6 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
 import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.util.ArrayList;
@@ -321,7 +320,7 @@ public final class CapsPageView extends FrameLayout implements CenterPageView {
             String clean = CapsModels.stripLeadingSlash(cmd.name()); if (clean.isEmpty()) continue;
             LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL); card.setClickable(true); card.setFocusable(true); card.setStateListAnimator(null);
-            PageShellKit.applyCardChrome(card, theme, new GradientDrawable(), new HardShadowDrawable(), 11, 8);
+            PageShellKit.applyCardChrome(card, theme, new GradientDrawable(), 11, 8);
             String slash = "/" + clean;
             TextView nameTv = makeTv(ctx, theme, 13f, true, theme.accent, 1);
             nameTv.setTypeface(theme.monoTypeface); nameTv.setText(slash);

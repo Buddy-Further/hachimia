@@ -1,10 +1,7 @@
 package ha.chi.mia.ui.drawer;
 
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -13,7 +10,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
@@ -49,9 +45,7 @@ final class DrawerChromeViews {
     private final TextView trashEmptyBtn;
     private final TextView statusLine;
 
-    private final GradientDrawable newChatShadowDr = new GradientDrawable();
     private final GradientDrawable newChatBoxDr = new GradientDrawable();
-    private final LayerDrawable newChatBg = new LayerDrawable(new Drawable[] { newChatShadowDr, newChatBoxDr });
     private final GradientDrawable trashEmptyBg = new GradientDrawable();
     private int insetL, insetT, insetR;
     private boolean searchFilterExpanded;
@@ -95,7 +89,7 @@ final class DrawerChromeViews {
         newChatBtn.setClickable(true);
         newChatBtn.setFocusable(true);
         newChatBtn.setStateListAnimator(null);
-        newChatBtn.setBackground(newChatBg);
+        newChatBtn.setBackground(newChatBoxDr);
         newChatBtn.setOnClickListener(v -> { if (this.listener != null) this.listener.onNewChat(); });
         LinearLayout.LayoutParams nclp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -175,28 +169,22 @@ final class DrawerChromeViews {
         this.theme = nextTheme;
         SkinRules rules = theme.tokens.rules;
         SkinRules.DrawerStyle ds = rules.drawerStyle();
-        float chipRadius = theme.dpF(rules.cornerOrZeroDp(theme.tokens.cornerChipDp));
+        float chipRadius = theme.dpF(theme.tokens.cornerChipDp);
 
         titleView.setTextColor(theme.fg);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
         titleView.setTypeface(theme.uiBoldTypeface);
         ThemeIcons.applyTo(closeBtn, "ic_sidebar_close", theme.fgSub);
 
-        int ncShadow = theme.dp(ds.newChatShadowDp());
         int ncPadH = theme.dp(ds.newChatPadHDp());
         int ncPadV = theme.dp(ds.newChatPadVDp());
-        newChatBtn.setMinimumHeight(theme.dp(rules.isSoftTonal() ? 50 : 44) + ncShadow);
-        newChatBtn.setPadding(ncPadH, ncPadV, ncPadH + ncShadow, ncPadV + ncShadow);
+        newChatBtn.setMinimumHeight(theme.dp(rules.isSoftTonal() ? 50 : 44));
+        newChatBtn.setPadding(ncPadH, ncPadV, ncPadH, ncPadV);
         float ncRadius = theme.dpF(ds.newChatCornerDp());
-        newChatShadowDr.setCornerRadius(ncRadius);
-        newChatShadowDr.setColor(rules.useHardShadow()
-            ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : Color.TRANSPARENT);
-        newChatBg.setLayerInset(0, ncShadow, ncShadow, 0, 0);
         newChatBoxDr.setCornerRadius(ncRadius);
         newChatBoxDr.setColor(rules.newChatBgColor(theme.tokens));
         int ncStrokeW = ds.newChatStrokeDp() > 0f ? theme.borderPx(ds.newChatStrokeDp()) : 0;
         newChatBoxDr.setStroke(ncStrokeW, rules.newChatStrokeColor(theme.tokens));
-        newChatBg.setLayerInset(1, 0, 0, ncShadow, ncShadow);
         newChatBtn.setElevation(0f);
 
         ThemeIcons.applyTo(newChatIcon, "ic_plus", rules.newChatIconColor(theme.tokens));
@@ -204,10 +192,8 @@ final class DrawerChromeViews {
         newChatLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(15f));
         newChatLabel.setTypeface(theme.uiBoldTypeface);
 
-        float trashStrokeDp = rules.cardStrokeDp(0f);
         stylePill(theme, trashEmptyBtn, trashEmptyBg, theme.errColor, theme.tokens.bg3,
-            rules.strokeColor(theme.tokens.border, theme.tokens),
-            trashStrokeDp > 0f ? theme.borderPx(trashStrokeDp) : 0, chipRadius, true);
+            theme.tokens.border, 0, chipRadius, true);
         trashHint.setTextColor(theme.fgMuted);
         trashHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
         trashHint.setTypeface(theme.uiTypeface);

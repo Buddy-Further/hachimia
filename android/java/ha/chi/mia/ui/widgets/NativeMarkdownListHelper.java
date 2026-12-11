@@ -275,7 +275,7 @@ public final class NativeMarkdownListHelper {
         LinearLayout row = new LinearLayout(ctx); row.setOrientation(LinearLayout.HORIZONTAL); row.setBaselineAligned(false);
         if (b.indent() > 0) row.setPaddingRelative(t.dp(b.indent() * 18), 0, 0, 0);
         ImageView box = PageShellKit.iconView(ctx); int sz = t.dp(16), pad = t.dp(2); box.setPadding(pad, pad, pad, pad);
-        GradientDrawable bg = new GradientDrawable(); bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(4f)));
+        GradientDrawable bg = new GradientDrawable(); bg.setCornerRadius(t.dpF(4f));
         if (checked) { bg.setColor(r.listMarkerColor(t.tokens, "task", false, true)); ThemeIcons.applyTo(box, "ic_check", t.tokens.onAccent); }
         else { bg.setColor(0); bg.setStroke(t.borderPx(1.5f), t.tokens.fg3Decor); }
         box.setBackground(bg); row.addView(box, PageShellKit.llp(sz, sz, 0, t.dp(3), t.dp(8), 0));
@@ -294,11 +294,11 @@ public final class NativeMarkdownListHelper {
     }
 
     private static void addCallout(Context ctx, NativeTheme t, LinearLayout parent, MdBlock b, int bodyLh, Consumer<String> onLink) {
-        SkinRules r = t.tokens.rules; String kind = b.meta();
+        String kind = b.meta();
         int tone = switch (kind) { case "TIP" -> t.okColor; case "WARNING" -> t.warnColor; case "CAUTION" -> t.errColor; default -> t.accent; };
         LinearLayout box = new LinearLayout(ctx); box.setOrientation(LinearLayout.HORIZONTAL); box.setPadding(t.dp(12), t.dp(10), t.dp(12), t.dp(10));
         GradientDrawable bg = new GradientDrawable(); bg.setColor(ThemeTokens.withAlpha(tone, t.dark ? 0x22 : 0x16));
-        bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(10f))); bg.setStroke(t.borderPx(r.isHardEdge() ? 1.5f : 1f), ThemeTokens.withAlpha(tone, r.isHardEdge() ? 0xFF : 0x55));
+        bg.setCornerRadius(t.dpF(10f)); bg.setStroke(t.borderPx(1f), ThemeTokens.withAlpha(tone, 0x55));
         box.setBackground(bg);
         View bar = new View(ctx); bar.setBackgroundColor(tone); box.addView(bar, PageShellKit.llp(t.dp(3), MP, 0, 0, t.dp(10), 0));
         LinearLayout col = new LinearLayout(ctx); col.setOrientation(LinearLayout.VERTICAL);
@@ -318,7 +318,7 @@ public final class NativeMarkdownListHelper {
         Context ctx, NativeTheme t, LinearLayout parent, MdBlock b, Consumer<String> onLink, BiConsumer<ImageView, String> loader, List<HeadingAnchor> anchors
     ) {
         LinearLayout card = new LinearLayout(ctx); card.setOrientation(LinearLayout.VERTICAL); card.setClipChildren(false); card.setClipToPadding(false);
-        PageShellKit.applyCardChrome(card, t, new GradientDrawable(), new HardShadowDrawable(), 13, 8);
+        PageShellKit.applyCardChrome(card, t, new GradientDrawable(), 13, 8);
         LinearLayout head = new LinearLayout(ctx); head.setOrientation(LinearLayout.HORIZONTAL); head.setGravity(Gravity.CENTER_VERTICAL);
         head.setClickable(true); head.setFocusable(true); head.setPadding(0, t.dp(4), 0, t.dp(4));
         ImageView chev = PageShellKit.iconView(ctx); head.addView(chev, PageShellKit.llp(t.dp(16), t.dp(16), 0, 0, t.dp(8), 0));
@@ -333,12 +333,12 @@ public final class NativeMarkdownListHelper {
     }
 
     private static void addImage(Context ctx, NativeTheme t, LinearLayout parent, MdBlock b, BiConsumer<ImageView, String> loader) {
-        SkinRules r = t.tokens.rules; LinearLayout wrap = new LinearLayout(ctx); wrap.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout wrap = new LinearLayout(ctx); wrap.setOrientation(LinearLayout.VERTICAL);
         ImageView iv = new ImageView(ctx); iv.setAdjustViewBounds(true); iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setMaxHeight(t.dp(420)); iv.setMinimumHeight(t.dp(72));
         GradientDrawable bg = new GradientDrawable(); bg.setColor(t.tokens.bg3);
-        bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(10f))); bg.setStroke(t.borderPx(r.isHardEdge() ? 1.5f : 1f), r.isHardEdge() ? t.fg : t.border);
-        iv.setBackground(bg); iv.setClipToOutline(!r.isHardEdge());
+        bg.setCornerRadius(t.dpF(10f)); bg.setStroke(t.borderPx(1f), t.border);
+        iv.setBackground(bg); iv.setClipToOutline(true);
         if (!b.text().isEmpty()) iv.setContentDescription(b.text());
         if (loader != null) loader.accept(iv, b.meta());
         else { int p = t.dp(20); iv.setPadding(p, p, p, p); ThemeIcons.applyTo(iv, "ic_tool_img", t.fgMuted); }

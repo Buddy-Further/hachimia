@@ -53,7 +53,7 @@ public final class DividerBinder implements BlockBinder<DividerBlock, FrameLayou
         st.theme = theme;
         wrap.setPadding(theme.dp(13), theme.dp(8), theme.dp(13), theme.dp(8));
         View line = wrap.getChildAt(0);
-        line.setBackgroundColor(theme.tokens.rules.strokeColor(theme.tokens.borderSubtle, theme.tokens));
+        line.setBackgroundColor(theme.tokens.borderSubtle);
         int h = theme.borderPx(1f);
         if (st.lastHeight != h) {
             st.lastHeight = h;

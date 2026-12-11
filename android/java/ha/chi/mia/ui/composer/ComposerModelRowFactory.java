@@ -54,7 +54,7 @@ final class ComposerModelRowFactory {
         box.setPadding(theme.dp(10), 0, theme.dp(10), 0);
         GradientDrawable sbBg = new GradientDrawable();
         sbBg.setColor(ComposerPopups.panelColor(theme));
-        sbBg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f)));
+        sbBg.setCornerRadius(theme.dpF(10f));
         sbBg.setStroke(theme.borderPx(1f), theme.tokens.border);
         box.setBackground(sbBg);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.dp(38));
@@ -206,7 +206,7 @@ final class ComposerModelRowFactory {
         if (active) {
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(ComposerPopups.panelColor(theme));
-            bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f)));
+            bg.setCornerRadius(theme.dpF(8f));
             bg.setStroke(theme.borderPx(1f), theme.tokens.borderSubtle);
             tv.setBackground(bg);
             tv.setElevation(0f);

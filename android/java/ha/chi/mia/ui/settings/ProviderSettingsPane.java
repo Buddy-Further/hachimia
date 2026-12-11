@@ -24,7 +24,6 @@ import ha.chi.mia.ui.net.SettingsProviderClient.ModelsCatalog;
 import ha.chi.mia.ui.net.SettingsProviderClient.ProviderSettingsSnapshot;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.widgets.FormControlsKit;
@@ -360,10 +359,10 @@ public final class ProviderSettingsPane extends FrameLayout implements SettingsC
 
     private void showPicker(View anchor, List<PickOpt> opts, String selected, Consumer<String> onPick) {
         if (anchor == null || !anchor.isAttachedToWindow() || opts.isEmpty()) return;
-        dismissPopup(); Context c = anchor.getContext(); SkinRules r = theme.tokens.rules;
+        dismissPopup(); Context c = anchor.getContext();
         LinearLayout card = new LinearLayout(c); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6));
         GradientDrawable bg = new GradientDrawable(); bg.setColor(SkinPageMetrics.panelBgColor(theme.tokens, theme.dark));
-        bg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(12f))); bg.setStroke(theme.borderPx(r.dialogStrokeDp(1f)), r.strokeColor(theme.border, theme.tokens));
+        bg.setCornerRadius(theme.dpF(12f)); bg.setStroke(theme.borderPx(1f), theme.border);
         card.setBackground(bg);
         ScrollView sv = new ScrollView(c); sv.setOverScrollMode(OVER_SCROLL_NEVER);
         LinearLayout list = new LinearLayout(c); list.setOrientation(LinearLayout.VERTICAL);
@@ -420,7 +419,7 @@ public final class ProviderSettingsPane extends FrameLayout implements SettingsC
         @Override public void trackDialog(FormControlsKit.GoldenDialog d) { ProviderSettingsPane.this.trackDialog(d); }
     }
 
-    /** 5 皮肤统一选择下拉胶囊按钮。 */
+    /** 统一选择下拉胶囊按钮。 */
     private static final class PickerButton extends LinearLayout {
         private final TextView labelTv; private final ImageView chevIv; private final GradientDrawable bg = new GradientDrawable();
         PickerButton(Context ctx, NativeTheme t, OnClickListener onClick) {
@@ -434,9 +433,9 @@ public final class ProviderSettingsPane extends FrameLayout implements SettingsC
         void setLabel(String s) { labelTv.setText(s == null || s.isEmpty() ? "—" : s); }
         @Override public void setEnabled(boolean en) { super.setEnabled(en); setAlpha(en ? 1f : 0.45f); }
         void applyTheme(NativeTheme t) {
-            SkinRules r = t.tokens.rules; setPadding(t.dp(10), t.dp(7), t.dp(8), t.dp(7));
-            bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(8f)));
-            bg.setStroke(t.borderPx(r.isHardEdge() ? 1.5f : 1f), r.isHardEdge() ? t.fg : t.border);
+            setPadding(t.dp(10), t.dp(7), t.dp(8), t.dp(7));
+            bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(8f));
+            bg.setStroke(t.borderPx(1f), t.border);
             ProviderLoginCard.styleTv(labelTv, t, 13f, false, t.fg, false); ThemeIcons.applyTo(chevIv, "ic_chev_down", t.tokens.fg3Decor);
         }
     }

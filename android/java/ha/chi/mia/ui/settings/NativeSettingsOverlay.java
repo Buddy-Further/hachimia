@@ -24,7 +24,6 @@ import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SkinVisuals;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.util.LinkedHashMap;
@@ -55,11 +54,11 @@ public final class NativeSettingsOverlay extends FrameLayout {
     );
 
     private static final class NavRow {
-        final CatSpec spec; final LinearLayout root; final View stripe, divider; final ImageView icon, chev; final TextView label, badge;
+        final CatSpec spec; final LinearLayout root; final View divider; final ImageView icon, chev; final TextView label, badge;
         final GradientDrawable rowBg = new GradientDrawable(), badgeBg = new GradientDrawable();
         String badgeText = ""; boolean badgeHighlight;
-        NavRow(CatSpec s, LinearLayout r, View st, View dv, ImageView ic, TextView lb, TextView bg, ImageView ch) {
-            spec = s; root = r; stripe = st; divider = dv; icon = ic; label = lb; badge = bg; chev = ch;
+        NavRow(CatSpec s, LinearLayout r, View dv, ImageView ic, TextView lb, TextView bg, ImageView ch) {
+            spec = s; root = r; divider = dv; icon = ic; label = lb; badge = bg; chev = ch;
         }
     }
 
@@ -78,7 +77,6 @@ public final class NativeSettingsOverlay extends FrameLayout {
     private final ImageView backBtn, closeBtn;
     private final TextView titleView;
     private final GradientDrawable sheetBg = new GradientDrawable(), navCardBg = new GradientDrawable();
-    private final HardShadowDrawable sheetHardBg = new HardShadowDrawable(), navCardHardBg = new HardShadowDrawable();
     private NativeTheme theme;
     private PageShellKit.EmptyState placeholderView;
     private SettingsCatPane activePane;
@@ -140,8 +138,6 @@ public final class NativeSettingsOverlay extends FrameLayout {
             CatSpec spec = CATS.get(i);
             LinearLayout row = new LinearLayout(ctx); row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL); row.setClickable(true); row.setFocusable(true); row.setStateListAnimator(null);
-            View stripe = new View(ctx); stripe.setVisibility(GONE);
-            row.addView(stripe, lp(theme.dp(3), theme.dp(18), 0, 0, theme.dp(8), 0));
             ImageView ic = new ImageView(ctx); ic.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             row.addView(ic, lp(theme.dp(18), theme.dp(18), 0, 0, theme.dp(10), 0));
             TextView lb = makeTv(ctx, theme, 14f, false, theme.fgSub); lb.setSingleLine(true); lb.setEllipsize(TextUtils.TruncateAt.END);
@@ -151,7 +147,7 @@ public final class NativeSettingsOverlay extends FrameLayout {
             ImageView ch = new ImageView(ctx); ch.setScaleType(ImageView.ScaleType.CENTER_INSIDE); ch.setVisibility(GONE);
             row.addView(ch, lp(theme.dp(16), theme.dp(16), theme.dp(6), 0, 0, 0));
             View div = i + 1 < CATS.size() ? new View(ctx) : null;
-            NavRow nr = new NavRow(spec, row, stripe, div, ic, lb, bg, ch);
+            NavRow nr = new NavRow(spec, row, div, ic, lb, bg, ch);
             row.setBackground(nr.rowBg); bg.setBackground(nr.badgeBg);
             row.setOnClickListener(v -> selectCategory(spec.id(), false, false));
             navList.addView(row, new LinearLayout.LayoutParams(MP, WC));
@@ -312,16 +308,10 @@ public final class NativeSettingsOverlay extends FrameLayout {
             int safeH = Math.max(1, totalH - insetT - insetB - theme.dp(24));
             int cardW = Math.min(safeW, theme.dp(SkinPageMetrics.SETTINGS_MODAL_W_DP));
             int cardH = Math.min(safeH, Math.round(cardW / SkinPageMetrics.GOLDEN_RATIO));
-            if (r.isHardEdge()) {
-                float sh = theme.dpF(SkinPageMetrics.dialogHardShadowDp(r));
-                sheetHardBg.configure(theme.bg, theme.fg, theme.borderPx(SkinPageMetrics.dialogStrokeDp(r)), 0f, SkinPageMetrics.gcHardShadowColor(theme.dark), sh, sh);
-                sheet.setBackground(sheetHardBg); sheet.setClipToOutline(false); sheet.setElevation(0f); sheetHardBg.applyPaddingTo(sheet, 0, 0, 0, 0);
-            } else {
-                sheetBg.setColor(theme.bg); sheetBg.setCornerRadius(theme.dpF(SkinPageMetrics.dialogCornerDp(r)));
-                int sw = theme.borderPx(SkinPageMetrics.dialogStrokeDp(r)); sheetBg.setStroke(sw, sw > 0 ? theme.border : 0);
-                sheet.setBackground(sheetBg); sheet.setClipToOutline(true); sheet.setPadding(0, 0, 0, 0);
-                ThemeDialogHelper.applyLowElevation(sheet, theme.dpF(10f), SkinVisuals.cardShadowColor(r, theme.dark));
-            }
+            sheetBg.setColor(theme.bg); sheetBg.setCornerRadius(theme.dpF(SkinPageMetrics.dialogCornerDp(r)));
+            int sw = theme.borderPx(SkinPageMetrics.dialogStrokeDp(r)); sheetBg.setStroke(sw, sw > 0 ? theme.border : 0);
+            sheet.setBackground(sheetBg); sheet.setClipToOutline(true); sheet.setPadding(0, 0, 0, 0);
+            ThemeDialogHelper.applyLowElevation(sheet, theme.dpF(10f), SkinVisuals.cardShadowColor(r, theme.dark));
             applySheetLp(cardW, cardH, Gravity.CENTER);
             headerBar.setPadding(theme.dp(18), theme.dp(10), theme.dp(10), theme.dp(10));
             applyNavScrollLp(theme.dp(SkinPageMetrics.SETTINGS_RAIL_W_DP)); navScroll.setPadding(0, 0, 0, 0);
@@ -334,7 +324,7 @@ public final class NativeSettingsOverlay extends FrameLayout {
             headerBar.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
             applyNavScrollLp(MP);
             navScroll.setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(24));
-            PageShellKit.applyCardChrome(navList, theme, navCardBg, navCardHardBg, 12, 4);
+            PageShellKit.applyCardChrome(navList, theme, navCardBg, 12, 4);
         }
         syncModeVisibility(); syncHeaderTitle();
     }
@@ -360,15 +350,13 @@ public final class NativeSettingsOverlay extends FrameLayout {
         nr.rowBg.setColor(active ? r.navActiveFill(theme.tokens, true) : 0);
         nr.rowBg.setCornerRadius(theme.dpF(wideMode ? r.drawerStyle().navActiveCornerDp() : 0f));
         int pv = theme.dp(wideMode ? 9 : 13), ph = theme.dp(wideMode ? 10 : 4); nr.root.setPadding(ph, pv, ph, pv);
-        boolean showStripe = active && r.drawerStyle().activeStripeDp() > 0;
-        nr.stripe.setVisibility(showStripe ? VISIBLE : GONE); if (showStripe) nr.stripe.setBackgroundColor(theme.accent);
         ThemeIcons.applyTo(nr.icon, nr.spec.icon(), active ? fg : (wideMode ? theme.fgSub : theme.accent));
         nr.label.setText(NativeTheme.t(nr.spec.labelKey())); styleTv(nr.label, theme, wideMode ? 14f : 15f, active, fg);
         if (nr.badgeText.isEmpty()) nr.badge.setVisibility(GONE);
         else {
             nr.badge.setVisibility(VISIBLE); nr.badge.setText(nr.badgeText);
             nr.badgeBg.setColor(nr.badgeHighlight ? theme.accent : theme.tokens.bg3);
-            nr.badgeBg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(999f)));
+            nr.badgeBg.setCornerRadius(theme.dpF(999f));
             nr.badge.setPadding(theme.dp(6), theme.dp(2), theme.dp(6), theme.dp(2));
             styleTv(nr.badge, theme, 11f, nr.badgeHighlight, nr.badgeHighlight ? theme.tokens.onAccent : theme.fgSub);
         }

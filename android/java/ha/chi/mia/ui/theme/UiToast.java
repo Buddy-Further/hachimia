@@ -28,7 +28,7 @@ import java.util.List;
 /**
  * 顶部轻量浮层提示胶囊（替代系统底部白色大 Toast）：
  * - 优先锚定于栈顶可见 Dialog / 覆层宿主，无弹窗时锚定于 Activity 内容层，不被全屏弹层遮盖；
- * - 跟随应用内 NativeTheme / SkinRules（深浅色、圆角/描边、硬边零投影一致）；
+ * - 跟随应用内 NativeTheme / SkinRules（深浅色、圆角/描边、轻投影一致）；
  * - 单实例复用：连发平滑续播无闪烁，仅非 Activity 上下文回退系统 Toast。
  */
 public final class UiToast {
@@ -221,12 +221,12 @@ public final class UiToast {
         private void applyTheme(NativeTheme theme) {
             SkinRules rules = theme.tokens.rules;
             bg.setColor(theme.tokens.bg2);
-            bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(18f)));
-            bg.setStroke(theme.borderPx(rules.cardStrokeDp(1f)), rules.strokeColor(theme.tokens.border, theme.tokens));
+            bg.setCornerRadius(theme.dpF(12f));
+            bg.setStroke(theme.borderPx(1f), theme.tokens.border);
             view.setTextColor(theme.fg); view.setTypeface(theme.uiTypeface);
             view.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
             view.setPadding(theme.dp(14), theme.dp(8), theme.dp(14), theme.dp(8));
-            ThemeDialogHelper.applyLowElevation(view, rules.isHardEdge() ? 0f : theme.dpF(4f),
+            ThemeDialogHelper.applyLowElevation(view, theme.dpF(4f),
                 SkinVisuals.cardShadowColor(rules, theme.dark));
         }
 

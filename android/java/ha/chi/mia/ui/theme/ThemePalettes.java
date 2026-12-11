@@ -1,10 +1,10 @@
 package ha.chi.mia.ui.theme;
 
 /**
- * 纯 JVM 调色板表（WCAG AA 静态基准 + Web 5 套皮肤骨架，零 android.* 依赖）。
+ * 纯 JVM 调色板表（WCAG AA 静态基准 + Web 4 套皮肤骨架，零 android.* 依赖）。
  */
 public final class ThemePalettes {
-    public static final String[] WEB_SKINS = { "shise", "native", "qiusuo", "zhuyue", "goucheng" };
+    public static final String[] WEB_SKINS = { "shise", "native", "qiusuo", "zhuyue" };
 
     private ThemePalettes() {}
 
@@ -143,7 +143,7 @@ public final class ThemePalettes {
             .build();
     }
 
-    /** Web 5 套皮肤色板与几何令牌分发（精确对齐 style.css & theme.js）。 */
+    /** Web 4 套皮肤色板与几何令牌分发（精确对齐 style.css & theme.js）。 */
     public static ThemeTokens forWebSkin(String skin, String wallHex, boolean dark,
                                          float fontScale, boolean useSerif) {
         String s = skin == null ? "shise" : skin;
@@ -194,21 +194,6 @@ public final class ThemePalettes {
                 dark ? 0xFF3ECF7A : 0xFF16A34A, dark ? 0xFFF0A020 : 0xFFB45309,
                 dark ? 0xFFF25A5A : 0xFFDC2626, dark ? 0xFFA8916B : 0xFFD9BD8C,
                 dark ? 0xFFB5675F : 0xFFD98A80, 12f, 22f, 12f, 0f, 0f, false);
-            case "goucheng" -> buildSkin("goucheng", dark, fontScale, useSerif,
-                dark ? 0xFF151412 : 0xFFF3EEE3, dark ? 0xFF1F1D1A : 0xFFFAF7EF,
-                dark ? 0xFF2A2723 : 0xFFE9E2D2, dark ? 0xFF35312B : 0xFFDDD4C0,
-                dark ? 0xFF4A453D : 0xFFCDC2AA, dark ? 0xFFF0E6D2 : 0xFF1A1A1A,
-                dark ? 0xFFC9BEA7 : 0xFF4F483D, dark ? 0xFF9A8F7C : 0xFF6B6255,
-                dark ? 0xFF9A8F7C : 0xFF6B6255, dark ? 0xFF2A2723 : 0xFFFAF7EF,
-                dark ? 0xFFF0E6D2 : 0xFF1A1A1A, dark ? 0xFFF0473B : 0xFFC8211B,
-                dark ? 0xFFF0473B : 0xFFC8211B, dark ? 0xFF151412 : 0xFFFAF7EF,
-                dark ? 0xFF1F1D1A : 0xFFE9E2D2, dark ? 0xFF3A1F1B : 0xFFF3D8C2,
-                dark ? 0xFFF0E6D2 : 0xFF1A1A1A, dark ? 0xFFF0473B : 0xFFC8211B,
-                0xFF2B80F7,
-                dark ? 0xFF8FB4E6 : 0xFF1F4E8C,
-                dark ? 0xFF8FBF6A : 0xFF3D6B35, dark ? 0xFFE0B04A : 0xFF7F5D06,
-                dark ? 0xFFFF7B6E : 0xFF9C1C16, dark ? 0xFFC98F4E : 0xFFDBA15C,
-                dark ? 0xFFC95F4A : 0xFFCF6A4C, 0f, 0f, 0f, 1.5f, 1.5f, true);
             default -> OklchMonet.shiseScheme(wallHex, dark, fontScale, useSerif);
         };
     }

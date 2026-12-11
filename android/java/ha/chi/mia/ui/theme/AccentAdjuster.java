@@ -3,7 +3,7 @@ package ha.chi.mia.ui.theme;
 import java.util.Locale;
 
 /**
- * 纯 JVM 强调色对比度调优与构成浅色纸色应用器（精确对齐 gateway/web/theme.js:90-253，零 android.* 依赖）。
+ * 纯 JVM 强调色对比度调优器（精确对齐 gateway/web/theme.js，零 android.* 依赖）。
  */
 public final class AccentAdjuster {
     private AccentAdjuster() {}
@@ -49,14 +49,6 @@ public final class AccentAdjuster {
         return 0xFF000000 | (clampByte(r) << 16) | (clampByte(g) << 8) | clampByte(b);
     }
 
-    public static int gcHardColor(ThemeTokens tokens, boolean dark) {
-        if (dark) {
-            int base = tokens != null ? tokens.fg : 0xFFF0E6D2;
-            return ThemeTokens.withAlpha(base, 0x4D);
-        }
-        return 0xFF1A1A1A;
-    }
-
     public static ThemeTokens applyCustomAccent(ThemeTokens base, String skin, boolean dark, String accentHex) {
         if (base == null) return null;
         String norm = normalizeHex6(accentHex);
@@ -69,7 +61,6 @@ public final class AccentAdjuster {
             ? 0xFFFFFFFF : 0xFF141414;
         int soft = mixColor(adj, base.bg, relLum(base.bg) > 0.4 ? 0.12 : 0.20);
         int sel = ThemeTokens.withAlpha(adj, 0x44);
-        int quoteBar = ThemePrefs.SKIN_GOUCHENG.equals(skin) ? adj : base.quoteBar;
 
         return ThemeTokens.builder()
             .surfaces(base.bg, base.bg2, base.bg3, base.bg4, base.surface, base.surfaceAlt,
@@ -79,7 +70,7 @@ public final class AccentAdjuster {
                 adj, on, soft, base.fg, soft, base.fg, sel)
             .blocks(base.inlineCodeBg, base.inlineCodeBorder, base.inlineCodeFg,
                 base.codeBg, base.codeHeaderBg, base.codeBorder, base.codeLineNo,
-                quoteBar, base.quoteBg, base.tableHeaderBg, base.tableStripeBg, base.tableBorder)
+                base.quoteBar, base.quoteBg, base.tableHeaderBg, base.tableStripeBg, base.tableBorder)
             .status(base.okColor, base.warnColor, base.errColor, base.ctxWarn, base.ctxErr,
                 base.dotLive, base.dotWarn, base.dotIdle)
             .zyBlue(adj)
@@ -90,42 +81,6 @@ public final class AccentAdjuster {
                 base.cornerChipDp, base.borderCardDp, base.borderBubbleDp, base.hasHairline)
             .rules(SkinRules.forSkin(skin))
             .build();
-    }
-
-    /** 应用构成浅色纸色 8 键调色板，并在 accentHex 非空时叠加自定义强调色。 */
-    public static ThemeTokens applyGcPalLight(ThemeTokens base, String gcPalLight8, String accentHex) {
-        if (base == null || !ThemePrefs.isPal8(gcPalLight8)) {
-            return applyCustomAccent(base, ThemePrefs.SKIN_GOUCHENG, false, accentHex);
-        }
-        String[] p = gcPalLight8.split(",");
-        int bg = ThemeTokens.parseHex(p[0]);
-        int bg2 = ThemeTokens.parseHex(p[1]);
-        int bg3 = ThemeTokens.parseHex(p[2]);
-        int border = ThemeTokens.parseHex(p[3]);
-        int bg4 = mixColor(bg3, border, 0.45);
-        int fg = ThemeTokens.parseHex(p[4]);
-        int fgSub = ThemeTokens.parseHex(p[5]);
-        int fg3Decor = ThemeTokens.parseHex(p[6]);
-        int accent = ThemeTokens.parseHex(p[7]);
-        int onAccent = bg2;
-        int soft = mixColor(accent, bg, 0.14);
-
-        ThemeTokens paper = ThemeTokens.builder()
-            .surfaces(bg, bg2, bg3, bg4, bg2, bg3, bg2, fg, border, border, border)
-            .textAccent(fg, fgSub, fg3Decor, fg3Decor, accent, accent, onAccent, soft,
-                accent, onAccent, soft, fg, soft, fg, ThemeTokens.withAlpha(accent, 0x44))
-            .blocks(bg3, border, fg, bg3, bg2, border, fg3Decor,
-                accent, bg2, bg2, bg, border)
-            .status(base.okColor, base.warnColor, base.errColor, base.ctxWarn, base.ctxErr,
-                base.dotLive, base.dotWarn, fg3Decor)
-            .zyBlue(base.zyBlue)
-            .syntax(base.hlKeyword, base.hlString, base.hlNumber, base.hlComment, base.hlTitle,
-                base.hlType, base.hlAttr, base.hlMeta, base.hlAdd, base.hlDel)
-            .geometry(base.fontScale, base.useSerif, base.cornerCardDp, base.cornerBubbleDp,
-                base.cornerChipDp, base.borderCardDp, base.borderBubbleDp, base.hasHairline)
-            .rules(SkinRules.forSkin(ThemePrefs.SKIN_GOUCHENG))
-            .build();
-        return applyCustomAccent(paper, ThemePrefs.SKIN_GOUCHENG, false, accentHex);
     }
 
     private static double relLum(int argb) {

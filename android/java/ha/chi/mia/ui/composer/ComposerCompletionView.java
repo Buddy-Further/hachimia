@@ -16,7 +16,6 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
-import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
@@ -94,17 +93,13 @@ final class ComposerCompletionView extends LinearLayout {
         this.lastAppliedTheme = next;
 
         SkinRules rules = theme.tokens.rules;
-        float cornerPx = theme.dpF(rules.cornerOrZeroDp(14f));
-        float strokePx = theme.borderPx(rules.cardStrokeDp(1f));
-        int strokeCol = rules.isHardEdge() ? theme.fg : theme.tokens.border;
-        boolean hardShadow = rules.useHardShadow();
-        int shadowCol = hardShadow ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : 0;
-        float shadowPx = hardShadow ? theme.dpF(4f) : 0f;
+        float cornerPx = theme.dpF(14f);
+        float strokePx = theme.borderPx(1f);
 
-        rootBg.configure(theme.tokens.bg2, strokeCol, 0, false, strokePx, cornerPx, shadowCol, shadowPx, shadowPx);
+        rootBg.configure(theme.tokens.bg2, theme.tokens.border, 0, false, strokePx, cornerPx, 0, 0f, 0f);
         rootBg.applyPaddingTo(this, 0, 0, 0, 0);
         ThemeDialogHelper.applyLightShadow(
-            this, hardShadow ? 0f : theme.dpF(4f), rules.cardShadowColor(theme.dark));
+            this, theme.dpF(4f), rules.cardShadowColor(theme.dark));
 
         headView.setTextColor(theme.tokens.fg3Decor);
         headView.setTypeface(theme.uiTypeface);
@@ -279,7 +274,7 @@ final class ComposerCompletionView extends LinearLayout {
         Runnable onClick
     ) {
         SkinRules rules = theme.tokens.rules;
-        float rowRadius = theme.dpF(rules.cornerOrZeroDp(9f));
+        float rowRadius = theme.dpF(9f);
 
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(HORIZONTAL);
@@ -342,7 +337,7 @@ final class ComposerCompletionView extends LinearLayout {
             t.setPadding(theme.dp(5), theme.dp(1), theme.dp(5), theme.dp(1));
             GradientDrawable tagBg = new GradientDrawable();
             tagBg.setColor(Color.TRANSPARENT);
-            tagBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(5f)));
+            tagBg.setCornerRadius(theme.dpF(5f));
             tagBg.setStroke(theme.borderPx(1f), theme.tokens.border);
             t.setBackground(tagBg);
             LayoutParams tlp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

@@ -15,7 +15,6 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.ImageBlock;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiToast;
 
@@ -134,21 +133,19 @@ public final class ImageBlockView extends FrameLayout {
             cardBg.setColor(hasLoadedBitmap ? INLINE_BG : t.tokens.bg3);
             return;
         }
-        SkinRules rules = t.tokens.rules;
-        boolean goucheng = rules.isHardEdge();
         if (missingMode && !userThumbMode) {
             int strokePx = t.borderPx(1f);
             cardBg.setColor(0);
-            cardBg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(6f)));
-            cardBg.setStroke(strokePx, goucheng ? t.fg : t.tokens.border, t.dpF(3f), t.dpF(3f));
+            cardBg.setCornerRadius(t.dpF(6f));
+            cardBg.setStroke(strokePx, t.tokens.border, t.dpF(3f), t.dpF(3f));
             setPaddingIfChanged(this, strokePx, strokePx, strokePx, strokePx);
             setPaddingIfChanged(statusBox, t.dp(7), t.dp(3), t.dp(7), t.dp(3));
             applyStatusTextStyle(t);
             return;
         }
-        float cornerDp = userThumbMode ? rules.cornerOrZeroDp(13f) : rules.cornerOrZeroDp(10f);
-        int strokePx = t.borderPx(goucheng ? 1.5f : 1f);
-        int strokeCol = goucheng ? t.fg : t.tokens.border;
+        float cornerDp = userThumbMode ? 13f : 10f;
+        int strokePx = t.borderPx(1f);
+        int strokeCol = t.tokens.border;
         int fill = (!userThumbMode && hasLoadedBitmap) ? INLINE_BG : t.tokens.bg3;
         cardBg.setColor(fill);
         cardBg.setCornerRadius(t.dpF(cornerDp));

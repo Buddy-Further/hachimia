@@ -25,10 +25,8 @@ import ha.chi.mia.ui.net.NativeExtClient;
 import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.util.ArrayList;
@@ -55,7 +53,7 @@ public final class ExtPageView extends FrameLayout implements CenterPageView {
     private final PageShellKit.SubnavStrip subnav; private final View topDivider;
     private final SpyScrollView scrollView; private final PageShellKit.PageWrap pageWrap;
     private final LinearLayout storageBox, pluginRoot, skillRoot;
-    private final GradientDrawable storageBg = new GradientDrawable(); private final HardShadowDrawable storageHard = new HardShadowDrawable();
+    private final GradientDrawable storageBg = new GradientDrawable();
     private final BarStrip storageBar; private final WrapRow storageLegend; private final TextView nextTurnTip;
     private final PageShellKit.SectionHeader pluginHeader, skillHeader;
     private final PageShellKit.FilterChipStrip pluginFilterStrip, skillFilterStrip;
@@ -147,7 +145,7 @@ public final class ExtPageView extends FrameLayout implements CenterPageView {
         theme = next; setBackgroundColor(SkinPageMetrics.pageBgColor(next.tokens, next.dark));
         subnav.applyTheme(next); topDivider.setBackgroundColor(next.divider);
         ViewGroup.LayoutParams dlp = topDivider.getLayoutParams(); if (dlp != null) dlp.height = next.borderPx(1f);
-        pageWrap.applyTheme(next); PageShellKit.applyCardChrome(storageBox, next, storageBg, storageHard, 14, 12);
+        pageWrap.applyTheme(next); PageShellKit.applyCardChrome(storageBox, next, storageBg, 14, 12);
         styleTv(nextTurnTip, next, 12.5f, false, next.tokens.fg3Decor);
         pluginHeader.setIcon("ic_puzzle", next.accent); pluginHeader.applyTheme(next); pluginFilterStrip.applyTheme(next); pluginList.applyTheme(next);
         skillHeader.setIcon("ic_spark", 0xFF3D7A2A); skillHeader.applyTheme(next); skillFilterStrip.applyTheme(next); skillList.applyTheme(next);
@@ -321,7 +319,7 @@ public final class ExtPageView extends FrameLayout implements CenterPageView {
         storageBox.setVisibility(s.hasData() ? VISIBLE : GONE);
         if (!s.hasData()) return;
         long tot = Math.max(1L, s.totalBytes());
-        storageBar.cfg((float) s.modBytes() / tot, (float) s.compBytes() / tot, theme.tokens.bg3, 0xFFC96442, 0xFF2F6AA8, theme.dpF(theme.tokens.rules.cornerOrZeroDp(4f)));
+        storageBar.cfg((float) s.modBytes() / tot, (float) s.compBytes() / tot, theme.tokens.bg3, 0xFFC96442, 0xFF2F6AA8, theme.dpF(4f));
         storageLegend.removeAllViews(); Context ctx = getContext();
         storageLegend.addView(makeSwatch(ctx, 0xFFC96442, NativeTheme.t("工具包") + " " + ExtCoreModels.formatGb(s.modBytes())));
         storageLegend.addView(makeSwatch(ctx, 0xFF2F6AA8, NativeTheme.t("组件") + " " + ExtCoreModels.formatGb(s.compBytes())));
@@ -330,7 +328,7 @@ public final class ExtPageView extends FrameLayout implements CenterPageView {
 
     private View makeSwatch(Context ctx, int color, String label) {
         LinearLayout r = hBox(ctx); r.setGravity(Gravity.CENTER_VERTICAL);
-        View sw = new View(ctx); GradientDrawable gd = new GradientDrawable(); gd.setColor(color); gd.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(3f))); sw.setBackground(gd);
+        View sw = new View(ctx); GradientDrawable gd = new GradientDrawable(); gd.setColor(color); gd.setCornerRadius(theme.dpF(3f)); sw.setBackground(gd);
         r.addView(sw, llp(theme.dp(9), theme.dp(9), 0, 0, theme.dp(6), 0));
         TextView v = tv(ctx, theme, 12f, false, theme.fgSub, label); v.setFontFeatureSettings(NativeFontLoader.MONO_FONT_FEATURE_SETTINGS); r.addView(v); return r;
     }
@@ -406,8 +404,8 @@ public final class ExtPageView extends FrameLayout implements CenterPageView {
         et.setTextColor(t.fg); et.setHintTextColor(t.tokens.fg3Decor); et.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(13.5f));
         et.setTypeface(mono ? t.monoTypeface : t.uiTypeface); FormControlsKit.applyAccentCursor(et, t);
         if (lines <= 1) et.setSingleLine(true); else { et.setSingleLine(false); et.setMinLines(lines); et.setGravity(Gravity.TOP | Gravity.START); }
-        SkinRules r = t.tokens.rules; GradientDrawable bg = new GradientDrawable(); bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark));
-        bg.setCornerRadius(t.dpF(r.isHardEdge() ? 0f : 10f)); bg.setStroke(t.borderPx(r.isHardEdge() ? 1.5f : 1f), r.isHardEdge() ? t.fg : t.border);
+        GradientDrawable bg = new GradientDrawable(); bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark));
+        bg.setCornerRadius(t.dpF(10f)); bg.setStroke(t.borderPx(1f), t.border);
         et.setBackground(bg); et.setPadding(t.dp(10), t.dp(8), t.dp(10), t.dp(8)); return et;
     }
 

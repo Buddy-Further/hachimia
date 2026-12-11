@@ -25,7 +25,6 @@ import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.NativeMarkdownListHelper;
 import ha.chi.mia.ui.widgets.PageShellKit;
 import java.io.ByteArrayOutputStream;
@@ -358,7 +357,6 @@ public final class ChangelogPageView extends FrameLayout implements CenterPageVi
     private final class ReleaseHolder extends RecyclerView.ViewHolder {
         private final LinearLayout card, pillRow, mdBody;
         private final GradientDrawable cardBg = new GradientDrawable();
-        private final HardShadowDrawable hardBg = new HardShadowDrawable();
         private final TextView versionTv, dateTv, titleTv;
         private final PageShellKit.StatusPill currentPill, prePill;
         private final View divider;
@@ -394,7 +392,7 @@ public final class ChangelogPageView extends FrameLayout implements CenterPageVi
             boolean themeDirty = boundThemeEpoch != themeEpoch;
             boolean contentDirty = boundContentEpoch != contentEpoch || !e.stableKey().equals(boundKey);
             if (themeDirty) {
-                PageShellKit.applyCardChrome(card, theme, cardBg, hardBg, 16, 14);
+                PageShellKit.applyCardChrome(card, theme, cardBg, 16, 14);
                 versionTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(17f)); versionTv.setTypeface(theme.uiBoldTypeface); versionTv.setTextColor(theme.fg);
                 dateTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f)); dateTv.setTypeface(theme.uiTypeface); dateTv.setTextColor(theme.tokens.fg3Decor);
                 titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(14.5f)); titleTv.setTypeface(theme.uiBoldTypeface); titleTv.setTextColor(theme.fg);

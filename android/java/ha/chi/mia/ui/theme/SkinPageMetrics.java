@@ -34,7 +34,6 @@ public final class SkinPageMetrics {
     public static int inputBgColor(ThemeTokens t, boolean dark) {
         SkinRules r = t.rules;
         if (r.isSoftTonal()) return t.bg4;
-        if (r.isHardEdge()) return t.bg2;
         if (r.isCrispMono()) return dark ? t.bg4 : 0xFFFFFFFF;
         return dark ? t.bg2 : 0xFFFFFFFF;
     }
@@ -51,7 +50,6 @@ public final class SkinPageMetrics {
         if ((t.accent & 0xFFFFFF) == (defAcc & 0xFFFFFF)) {
             if (r.isMinimal()) return dark ? 0xFF4868B2 : 0xFFB7C8FE;
             if (r.isCrispMono()) return dark ? 0xFF5A5A5A : 0xFFCFCFCF;
-            if (r.isHardEdge()) return dark ? 0xFF7A2A24 : 0xFFE6A49A;
             return dark ? 0xFFA85A3F : 0xFFE0A68C;
         }
         return SkinRules.mixColors(t.accent, t.bg, dark ? 0.55f : 0.35f);
@@ -71,10 +69,6 @@ public final class SkinPageMetrics {
         return OklchMonet.tone(lch[2], cNv, dark ? 56.0 : 50.0);
     }
 
-    public static int gcHardShadowColor(boolean dark) {
-        return dark ? 0x4DF0E6D2 : 0xFF1A1A1A;
-    }
-
     public static int errBtnBgColor(ThemeTokens t, boolean dark) {
         SkinRules r = t.rules;
         if (r.isSoftTonal()) return OklchMonet.tone(ERR_RAD, 0.17, dark ? 80.0 : 40.0);
@@ -88,60 +82,40 @@ public final class SkinPageMetrics {
     }
 
     public static float cardCornerDp(SkinRules r) {
-        if (r.isHardEdge()) return 0f;
         return r.isSoftTonal() ? 16f : 14f;
     }
 
     public static float cardStrokeDp(SkinRules r) {
-        if (r.isHardEdge()) return 1.5f;
         return r.isSoftTonal() ? 0f : 1f;
     }
 
     public static int cardStrokeColor(ThemeTokens t) {
-        SkinRules r = t.rules;
-        if (r.isHardEdge()) return t.fg;
-        return r.isSoftTonal() ? 0 : t.border;
-    }
-
-    public static float cardHardShadowDp(SkinRules r) {
-        return r.isHardEdge() ? 4f : 0f;
+        return t.rules.isSoftTonal() ? 0 : t.border;
     }
 
     public static float dialogCornerDp(SkinRules r) {
-        if (r.isHardEdge()) return 0f;
         return r.isSoftTonal() ? 28f : 16f;
     }
 
     public static float dialogStrokeDp(SkinRules r) {
-        if (r.isHardEdge()) return 2f;
         return r.isSoftTonal() ? 0f : 1f;
     }
 
-    public static float dialogHardShadowDp(SkinRules r) {
-        return r.isHardEdge() ? 5f : 0f;
-    }
-
-    public static float buttonHardShadowDp(SkinRules r) {
-        return r.isHardEdge() ? 2f : 0f;
-    }
-
     public static float searchCornerDp(SkinRules r) {
-        if (r.isHardEdge()) return 0f;
         return r.isSoftTonal() ? 20f : 13f;
     }
 
     public static float searchStrokeDp(SkinRules r) {
-        if (r.isHardEdge()) return 1.5f;
         return r.isSoftTonal() ? 0f : 1f;
     }
 
     public static float sectionIconCornerDp(SkinRules r) {
-        return r.isHardEdge() ? 0f : 9f;
+        return 9f;
     }
 
     public static int sectionIconBgColor(ThemeTokens t, int toneColor) {
         int base = toneColor != 0 ? toneColor : t.accent;
-        return ThemeTokens.withAlpha(base, t.rules.isHardEdge() ? 0x24 : 0x1F);
+        return ThemeTokens.withAlpha(base, 0x1F);
     }
 
     public static int switchWidthDp(SkinRules r) {
@@ -153,20 +127,18 @@ public final class SkinPageMetrics {
     }
 
     public static float switchTrackCornerDp(SkinRules r) {
-        return r.isHardEdge() ? 0f : (r.isSoftTonal() ? 14f : 12f);
+        return r.isSoftTonal() ? 14f : 12f;
     }
 
     public static float segCornerDp(SkinRules r) {
-        if (r.isHardEdge()) return 0f;
         return r.isSoftTonal() ? 18f : 10f;
     }
 
     public static float chipCornerDp(SkinRules r) {
-        return r.isHardEdge() ? 0f : 999f;
+        return 999f;
     }
 
     public static float chipStrokeDp(SkinRules r, boolean active) {
-        if (r.isHardEdge()) return 1.5f;
         if (r.isSoftTonal()) return active ? 0f : 1f;
         return active ? 1.5f : 1f;
     }
@@ -204,7 +176,6 @@ public final class SkinPageMetrics {
     }
 
     public static float buttonCornerDp(SkinRules r, boolean small) {
-        if (r.isHardEdge()) return 0f;
         if (r.isSoftTonal()) return 999f;
         return small ? 8f : 10f;
     }
@@ -212,7 +183,6 @@ public final class SkinPageMetrics {
     public static int defaultAccentFor(SkinRules r, boolean dark) {
         if (r.isMinimal()) return dark ? 0xFF5686FE : 0xFF4176E6;
         if (r.isCrispMono()) return dark ? 0xFFF2F2F2 : 0xFF141414;
-        if (r.isHardEdge()) return dark ? 0xFFF0473B : 0xFFC8211B;
         return dark ? 0xFFD97757 : 0xFFC96442;
     }
 

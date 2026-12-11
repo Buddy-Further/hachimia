@@ -7,7 +7,7 @@ import android.util.DisplayMetrics;
 import ha.chi.mia.NativeHostBridge;
 
 /**
- * 5 套 Web 同步外观（拾色/原生/求索/逐月/构成）+ 兼容 Preset 令牌与字体缓存门面。
+ * 4 套 Web 同步外观（拾色/原生/求索/逐月）+ 兼容 Preset 令牌与字体缓存门面。
  */
 public final class NativeTheme {
     public static final float UI_SIZE_ADJUST = 0.93f;
@@ -151,10 +151,9 @@ public final class NativeTheme {
         String userAccentLight = ThemePrefs.readAccentOverride(raw, false);
         String userAccentDark = ThemePrefs.readAccentOverride(raw, true);
         String userAccent = dark ? userAccentDark : userAccentLight;
-        String gcPalLight = ThemePrefs.readGcPalLight(raw);
         DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
         String cacheKey = p.skin + "|" + p.mode + "|" + dark + "|" + p.uifont + "|" + p.readfont + "|" + p.fs + "|"
-            + wallHex + "|" + userAccentLight + "|" + userAccentDark + "|" + gcPalLight + "|"
+            + wallHex + "|" + userAccentLight + "|" + userAccentDark + "|"
             + dm.density + "|" + dm.scaledDensity + "|" + UserFontStore.generation();
         NativeTheme cached = lastResolvedTheme;
         if (cached != null && cacheKey.equals(lastResolvedKey)) return cached;
@@ -171,13 +170,9 @@ public final class NativeTheme {
             t = dark ? darkT : lightT;
         } else {
             ThemeTokens base = ThemePalettes.forWebSkin(p.skin, wallHex, dark, scale, serif);
-            if (ThemePrefs.SKIN_GOUCHENG.equals(p.skin) && !dark && !gcPalLight.isEmpty()) {
-                t = AccentAdjuster.applyGcPalLight(base, gcPalLight, userAccent);
-            } else if (!userAccent.isEmpty()) {
-                t = AccentAdjuster.applyCustomAccent(base, p.skin, dark, userAccent);
-            } else {
-                t = base;
-            }
+            t = !userAccent.isEmpty()
+                ? AccentAdjuster.applyCustomAccent(base, p.skin, dark, userAccent)
+                : base;
         }
         Preset compat = switch (p.skin) {
             case ThemePrefs.SKIN_NATIVE -> Preset.PAPER;
@@ -255,7 +250,6 @@ public final class NativeTheme {
                 case ThemePrefs.SKIN_NATIVE -> "原生";
                 case ThemePrefs.SKIN_QIUSUO -> "求索";
                 case ThemePrefs.SKIN_ZHUYUE -> "逐月";
-                case ThemePrefs.SKIN_GOUCHENG -> "构成";
                 default -> "拾色";
             };
             return NativeHostBridge.t(key) + " · " + NativeHostBridge.t(dark ? "深色" : "浅色");

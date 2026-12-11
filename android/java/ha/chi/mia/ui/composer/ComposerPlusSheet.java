@@ -255,7 +255,7 @@ final class ComposerPlusSheet {
         iv.setPadding(pad, pad, pad, pad);
         GradientDrawable boxBg = new GradientDrawable();
         boxBg.setColor(theme.tokens.bg3);
-        boxBg.setCornerRadius(ComposerPopups.isGoucheng(theme) ? 0f : theme.dpF(14f));
+        boxBg.setCornerRadius(theme.dpF(14f));
         iv.setBackground(boxBg);
         ThemeIcons.applyTo(iv, iconName, theme.fg);
         col.addView(iv, new LinearLayout.LayoutParams(theme.dp(44), theme.dp(44)));

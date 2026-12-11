@@ -447,6 +447,15 @@ public final class QiusuoComposerDrawerTest {
         check(dnvSrc.contains("styleNavHolder(moreItem, false,")
                 && dnvSrc.contains("void setActivePage(String pageId)"),
             "F: DrawerNavViews tracks active center page and never highlights 更多 parent");
+        int toggleStart = dnvSrc.indexOf("private void toggleMoreAccordion()");
+        int toggleSubVis = toggleStart > 0 ? dnvSrc.indexOf("navSubRow.setVisibility(", toggleStart) : -1;
+        check(toggleStart > 0 && toggleSubVis > toggleStart,
+            "F: DrawerNavViews defines toggleMoreAccordion() before toggling navSubRow visibility");
+        String toggleEditBranch = dnvSrc.substring(toggleStart, toggleSubVis);
+        int rebuildIdx = toggleEditBranch.indexOf("rebuildNavRows();");
+        int syncIdx = toggleEditBranch.indexOf("syncActiveMode(lastActiveMode);");
+        check(rebuildIdx > 0 && syncIdx > rebuildIdx,
+            "F: DrawerNavViews.toggleMoreAccordion() calls syncActiveMode(lastActiveMode) after rebuildNavRows() so pinned nav icons & active pill survive collapse");
 
         String dmpSrc = readRepoFile("android/java/ha/chi/mia/ui/drawer/DrawerMorePopover.java");
         check(dmpSrc.contains("getPackageManager().getApplicationIcon("),

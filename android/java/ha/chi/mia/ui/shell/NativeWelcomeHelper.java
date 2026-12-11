@@ -20,7 +20,6 @@ import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.widgets.IsolatedTextView;
 
@@ -199,28 +198,27 @@ final class NativeWelcomeHelper {
     void applyTheme(NativeTheme nextTheme) {
         if (nextTheme == null) return;
         this.theme = nextTheme;
-        SkinRules rules = theme.tokens.rules;
         greetingView.setText(NativeTheme.t("有什么可以帮你？"));
         greetingView.setTextColor(theme.fg);
         greetingView.setTypeface(theme.uiBoldTypeface);
         greetingView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(22f));
 
         setupBg.setColor(theme.tokens.bg2);
-        setupBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(12f)));
-        setupBg.setStroke(theme.borderPx(1f), rules.strokeColor(theme.tokens.borderSubtle, theme.tokens));
+        setupBg.setCornerRadius(theme.dpF(12f));
+        setupBg.setStroke(theme.borderPx(1f), theme.tokens.borderSubtle);
         setupTitleTv.setText(NativeTheme.t("尚未配置模型或登录"));
         setupTitleTv.setTextColor(theme.fgSub);
         setupTitleTv.setTypeface(theme.uiTypeface);
         setupTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13f));
         setupBtnBg.setColor(theme.tokens.accentBtn);
-        setupBtnBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
+        setupBtnBg.setCornerRadius(theme.dpF(8f));
         setupBtnTv.setText(NativeTheme.t("配置模型与登录"));
         setupBtnTv.setTextColor(theme.tokens.onAccent);
         setupBtnTv.setTypeface(theme.uiBoldTypeface);
         setupBtnTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
 
         noticeBg.setColor(theme.tokens.bg2);
-        noticeBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(12f)));
+        noticeBg.setCornerRadius(theme.dpF(12f));
         noticeTitleTv.setTypeface(theme.uiBoldTypeface);
         noticeTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13f));
         noticeBodyTv.setTextColor(theme.fgSub);
@@ -230,7 +228,7 @@ final class NativeWelcomeHelper {
         noticeLinkBtn.setTypeface(theme.uiBoldTypeface);
         noticeLinkBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12f));
         noticeOkBg.setColor(theme.tokens.accentBtn);
-        noticeOkBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
+        noticeOkBg.setCornerRadius(theme.dpF(8f));
         noticeOkBtn.setText(NativeTheme.t("知道了"));
         noticeOkBtn.setTextColor(theme.tokens.onAccent);
         noticeOkBtn.setTypeface(theme.uiBoldTypeface);

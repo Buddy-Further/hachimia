@@ -13,7 +13,6 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -86,19 +85,17 @@ final class ComposerRunStripCardHelper {
     }
 
     static TextView buildBgKindTag(Context ctx, NativeTheme theme, String label) {
-        SkinRules rules = theme.tokens.rules;
         TextView kindTag = ComposerPermStripView.makeLabel(ctx, theme, label, 11f, theme.fgSub, false);
         kindTag.setSingleLine(true);
         kindTag.setPadding(theme.dp(6), theme.dp(1), theme.dp(6), theme.dp(1));
         GradientDrawable tagBg = new GradientDrawable();
         tagBg.setColor(theme.tokens.bg3);
-        tagBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(6f)));
+        tagBg.setCornerRadius(theme.dpF(6f));
         kindTag.setBackground(tagBg);
         return kindTag;
     }
 
     static TextView styleBgStopButton(NativeTheme theme, TextView stop, Runnable onClick) {
-        SkinRules rules = theme.tokens.rules;
         stop.setIncludeFontPadding(false);
         stop.setSingleLine(true);
         stop.setGravity(Gravity.CENTER);
@@ -108,7 +105,7 @@ final class ComposerRunStripCardHelper {
         stop.setPadding(theme.dp(10), theme.dp(3), theme.dp(10), theme.dp(3));
         GradientDrawable stopBg = new GradientDrawable();
         stopBg.setColor(theme.tokens.bg3);
-        stopBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
+        stopBg.setCornerRadius(theme.dpF(8f));
         stopBg.setStroke(theme.borderPx(1f), theme.tokens.border);
         stop.setBackground(stopBg);
         stop.setOnClickListener(v -> onClick.run());
@@ -174,7 +171,6 @@ final class ComposerRunStripCardHelper {
         item.setGravity(Gravity.END);
         item.setPadding(0, theme.dp(6), 0, theme.dp(2));
 
-        SkinRules rules = theme.tokens.rules;
         TextView bubble = ComposerPermStripView.makeLabel(ctx, theme, q.text().trim(), 14f, theme.fg, false);
         bubble.setSingleLine(false);
         bubble.setMaxLines(6);
@@ -186,7 +182,7 @@ final class ComposerRunStripCardHelper {
         bubble.setMaxWidth(maxW);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(theme.tokens.userBubble);
-        bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(theme.tokens.cornerBubbleDp)));
+        bg.setCornerRadius(theme.dpF(theme.tokens.cornerBubbleDp));
         bg.setStroke(theme.borderPx(1f), theme.tokens.userBorder, theme.dpF(4f), theme.dpF(3f));
         bubble.setBackground(bg);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(

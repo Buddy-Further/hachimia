@@ -29,7 +29,6 @@ import ha.chi.mia.ui.theme.SkinPageMetrics;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiPrefsStore;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.util.ArrayList;
@@ -66,7 +65,6 @@ public final class SessionsPageView extends FrameLayout implements CenterPageVie
     private final RecyclerView recycler;
     private final SessionsListAdapter adapter;
     private final GradientDrawable modeBarBg = new GradientDrawable();
-    private final HardShadowDrawable modeBarHard = new HardShadowDrawable();
     private final Set<String> selectedIds = new LinkedHashSet<>(), restoringIds = new HashSet<>(), purgingIds = new HashSet<>();
     private final Map<String, Boolean> foldMap = new LinkedHashMap<>();
     private final TextView[] mb = new TextView[5];
@@ -249,7 +247,7 @@ public final class SessionsPageView extends FrameLayout implements CenterPageVie
         String f = mode == Mode.EXPORTED ? exportedResult.file() : "";
         boolean hasFile = !f.isEmpty(), canOpen = hasFile && exportedResult.shared() && !SessionsPageLogic.parentDirOf(f).isEmpty();
         String key = mode == Mode.SELECT ? "S" : (mode == Mode.EXPORTED ? ("E:" + hasFile + ":" + canOpen) : ("T:" + !trashItems.isEmpty()));
-        modeBar.setVisibility(VISIBLE); PageShellKit.applyCardChrome(modeBar, theme, modeBarBg, modeBarHard, 12, 10);
+        modeBar.setVisibility(VISIBLE); PageShellKit.applyCardChrome(modeBar, theme, modeBarBg, 12, 10);
         if (!key.equals(modeBarKey)) rebuildModeBar(key, hasFile, canOpen);
         syncModeBar();
     }

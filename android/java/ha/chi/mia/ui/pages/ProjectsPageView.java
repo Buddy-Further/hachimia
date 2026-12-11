@@ -25,7 +25,6 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.util.ArrayList;
@@ -278,7 +277,7 @@ public final class ProjectsPageView extends FrameLayout implements CenterPageVie
     }
     private View buildProjectCard(Context ctx, ProjectModels.ProjectSummary p) {
         LinearLayout card = ProjectDialogs.clickable(new LinearLayout(ctx)); card.setOrientation(LinearLayout.VERTICAL); card.setClipChildren(false); card.setClipToPadding(false);
-        PageShellKit.applyCardChrome(card, theme, new GradientDrawable(), new HardShadowDrawable(), SkinPageMetrics.G3_DP, 12);
+        PageShellKit.applyCardChrome(card, theme, new GradientDrawable(), SkinPageMetrics.G3_DP, 12);
         LinearLayout head = ProjectDialogs.hBox(ctx); ImageView fold = ProjectDialogs.iv(ctx); ThemeIcons.applyTo(fold, "ic_folder", ProjectModels.parseHexColor(p.color(), theme.accent));
         head.addView(fold, ProjectDialogs.llp(theme.dp(18), theme.dp(18), 0, 0, theme.dp(8), 0));
         TextView nt = ProjectDialogs.tv(ctx, theme, 15.5f, true, theme.fg); nt.setText(p.name()); nt.setSingleLine(true); nt.setEllipsize(TextUtils.TruncateAt.END);

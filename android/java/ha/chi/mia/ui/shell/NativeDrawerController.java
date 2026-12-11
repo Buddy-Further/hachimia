@@ -401,10 +401,10 @@ final class NativeDrawerController implements DrawerCallbacks {
         if (w != null && theme != null) {
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(theme.tokens.bg2);
-            bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(16f)));
+            bg.setCornerRadius(theme.dpF(16f));
             int strokePx = theme.tokens.borderCardDp > 0f
-                ? Math.max(1, Math.round(theme.dpF(theme.tokens.rules.dialogStrokeDp(theme.tokens.borderCardDp)))) : 0;
-            if (strokePx > 0) bg.setStroke(strokePx, theme.tokens.rules.strokeColor(theme.tokens.borderSubtle, theme.tokens));
+                ? Math.max(1, Math.round(theme.dpF(theme.tokens.borderCardDp))) : 0;
+            if (strokePx > 0) bg.setStroke(strokePx, theme.tokens.borderSubtle);
             w.setBackgroundDrawable(bg);
         }
         ThemeDialogHelper.showZeroAnim(dlg, d -> {

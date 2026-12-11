@@ -329,10 +329,10 @@ final class WorkspaceFilesPane extends LinearLayout {
     static RippleDrawable ripple(NativeTheme theme, int radiusDp, int baseColor) {
         GradientDrawable mask = new GradientDrawable();
         mask.setColor(0xffffffff);
-        mask.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(radiusDp)));
+        mask.setCornerRadius(theme.dpF(radiusDp));
         GradientDrawable fill = new GradientDrawable();
         fill.setColor(baseColor);
-        fill.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(radiusDp)));
+        fill.setCornerRadius(theme.dpF(radiusDp));
         return new RippleDrawable(ColorStateList.valueOf(ThemeTokens.withAlpha(theme.fg, 22)), fill, mask);
     }
 }

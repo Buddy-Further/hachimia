@@ -40,15 +40,14 @@ public final class MathPreviewDialog {
         Dialog dialog = new Dialog(ctx, ThemeDialogHelper.resolveNoAnimDialogTheme(ctx, theme.dark));
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        boolean gc = theme.tokens.rules.isHardEdge();
         LinearLayout sheet = new LinearLayout(ctx);
         sheet.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(theme.tokens.bg2);
-        bg.setCornerRadius(gc ? 0f : theme.dpF(theme.tokens.cornerCardDp));
+        bg.setCornerRadius(theme.dpF(theme.tokens.cornerCardDp));
         int strokePx = theme.tokens.borderCardDp > 0f
             ? Math.max(1, Math.round(theme.dpF(theme.tokens.borderCardDp))) : 0;
-        bg.setStroke(strokePx, gc ? theme.fg : theme.tokens.borderSubtle);
+        bg.setStroke(strokePx, theme.tokens.borderSubtle);
         sheet.setBackground(bg);
 
         LinearLayout bar = new LinearLayout(ctx);
@@ -147,7 +146,6 @@ public final class MathPreviewDialog {
     }
 
     private static TextView makeBtn(Context ctx, String text, int fg, NativeTheme theme) {
-        boolean gc = theme.tokens.rules.isHardEdge();
         TextView b = new TextView(ctx);
         b.setText(text);
         b.setTextColor(fg);
@@ -157,8 +155,7 @@ public final class MathPreviewDialog {
         b.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(theme.tokens.bg3);
-        bg.setCornerRadius(gc ? 0f : theme.dpF(Math.min(8f, theme.tokens.cornerChipDp)));
-        bg.setStroke(gc ? Math.max(1, Math.round(theme.dpF(1.5f))) : 0, gc ? theme.fg : 0);
+        bg.setCornerRadius(theme.dpF(Math.min(8f, theme.tokens.cornerChipDp)));
         b.setBackground(bg);
         return b;
     }

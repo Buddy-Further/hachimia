@@ -62,10 +62,9 @@ public final class TopbarReorderWidget extends LinearLayout {
         theme = nextTheme;
         SkinRules r = theme.tokens.rules;
         containerBg.setColor(SkinPageMetrics.panelBgColor(theme.tokens, theme.dark));
-        containerBg.setCornerRadius(theme.dpF(r.isHardEdge() ? 0f : 10f));
-        containerBg.setStroke(theme.borderPx(r.isHardEdge() ? 1.5f : 1f),
-            r.isHardEdge() ? theme.fg : (r.isSoftTonal() ? theme.tokens.borderSubtle : theme.border));
-        setClipToOutline(!r.isHardEdge());
+        containerBg.setCornerRadius(theme.dpF(10f));
+        containerBg.setStroke(theme.borderPx(1f), r.isSoftTonal() ? theme.tokens.borderSubtle : theme.border);
+        setClipToOutline(true);
         styleRowsAndDividers();
     }
 

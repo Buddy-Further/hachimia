@@ -184,8 +184,8 @@ final class TerminalCanvas {
         payload.put("onAccent", hex(theme.tokens.onAccent));
         payload.put("muted", hex(theme.fgSub));
         payload.put("dark", theme.dark);
-        payload.put("radius", Math.round(theme.tokens.rules.cornerOrZeroDp(9f)));
-        payload.put("btnRadius", Math.round(theme.tokens.rules.cornerOrZeroDp(7f)));
+        payload.put("radius", 9);
+        payload.put("btnRadius", 7);
         payload.put("copy", NativeTheme.t("复制"));
         payload.put("paste", NativeTheme.t("粘贴"));
         payload.put("close", NativeTheme.t("关闭"));

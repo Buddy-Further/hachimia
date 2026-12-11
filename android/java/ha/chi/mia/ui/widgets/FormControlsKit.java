@@ -6,7 +6,6 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -58,7 +57,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** 5 皮肤共享表单与弹层组件库（SearchBox / ToggleSwitch / SegmentedBar / SettingRow / SettingBlock / GoldenDialog / RichInlineText）。 */
+/** 4 皮肤共享表单与弹层组件库（SearchBox / ToggleSwitch / SegmentedBar / SettingRow / SettingBlock / GoldenDialog / RichInlineText）。 */
 public final class FormControlsKit {
     private static final int MP = ViewGroup.LayoutParams.MATCH_PARENT, WC = ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -126,7 +125,7 @@ public final class FormControlsKit {
             input.setTextColor(t.fg); input.setHintTextColor(t.tokens.fg3Decor);
             input.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(heightDp <= 36 ? 13.5f : 14.5f));
             input.setTypeface(t.uiTypeface); applyAccentCursor(input, t);
-            clearBg.setColor(t.tokens.bg3); clearBg.setCornerRadius(t.dpF(t.tokens.rules.cornerOrZeroDp(999f)));
+            clearBg.setColor(t.tokens.bg3); clearBg.setCornerRadius(t.dpF(999f));
             ThemeIcons.applyTo(clearBtn, "ic_close", t.fgSub);
         }
         private void syncHeight() {
@@ -138,15 +137,15 @@ public final class FormControlsKit {
             SkinRules r = theme.tokens.rules; boxBg.setColor(SkinPageMetrics.inputBgColor(theme.tokens, theme.dark));
             boxBg.setCornerRadius(theme.dpF(SkinPageMetrics.searchCornerDp(r)));
             int sw = theme.borderPx(focused ? Math.max(1.5f, SkinPageMetrics.searchStrokeDp(r)) : SkinPageMetrics.searchStrokeDp(r));
-            boxBg.setStroke(sw, sw > 0 ? (focused ? theme.accent : (r.isHardEdge() ? theme.fg : theme.border)) : 0);
+            boxBg.setStroke(sw, sw > 0 ? (focused ? theme.accent : theme.border) : 0);
             ThemeIcons.applyTo(iconIv, "ic_search", focused ? theme.accent : theme.tokens.fg3Decor);
         }
     }
 
-    /** 5 皮肤拨动开关（默认 42×24 胶囊 / 拾色 46×28 M3 双径滑块 / 构成 0 圆角方框方滑块；零 onDraw 分配）。 */
+    /** 4 皮肤拨动开关（默认 42×24 胶囊 / 拾色 46×28 M3 双径滑块；零 onDraw 分配）。 */
     public static final class ToggleSwitch extends View {
         private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG), strokeP = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF trackR = new RectF(), thumbR = new RectF();
+        private final RectF trackR = new RectF();
         private NativeTheme theme; private boolean checked; private float progress; private ValueAnimator anim;
         private int cachedShiseC5, cachedShiseOutline;
         private Consumer<Boolean> onCheckedChange;
@@ -198,14 +197,6 @@ public final class FormControlsKit {
                     trackR.set(l + hf, t + hf, ri - hf, b - hf); c.drawRoundRect(trackR, Math.max(0f, cr - hf), Math.max(0f, cr - hf), strokeP);
                 }
                 fillP.setColor(SkinRules.mixColors(theme.tokens.onAccent, ol, p)); c.drawCircle(l + theme.dpF(14f + 18f * p), t + h * 0.5f, theme.dpF(6f + 4f * p), fillP);
-            } else if (r.isHardEdge()) {
-                float sw = theme.borderPx(1.5f), hf = sw * 0.5f; trackR.set(l, t, ri, b);
-                fillP.setColor(SkinRules.mixColors(theme.accent, theme.tokens.bg4, p)); c.drawRect(trackR, fillP);
-                strokeP.setStrokeWidth(sw); strokeP.setColor(theme.fg); c.drawRect(l + hf, t + hf, ri - hf, b - hf, strokeP);
-                float sz = Math.max(2f, h - theme.dpF(8f)), pad = (h - sz) * 0.5f, tx = l + pad + (w - 2f * pad - sz) * p;
-                thumbR.set(tx, t + pad, tx + sz, t + pad + sz);
-                fillP.setColor(SkinRules.mixColors(theme.tokens.onAccent, 0xFFFFFFFF, p)); c.drawRect(thumbR, fillP);
-                if (p < 0.5f) { strokeP.setStrokeWidth(theme.borderPx(1f)); c.drawRect(thumbR, strokeP); }
             } else {
                 trackR.set(l, t, ri, b); fillP.setColor(SkinRules.mixColors(theme.accent, theme.tokens.bg4, p)); c.drawRoundRect(trackR, cr, cr, fillP);
                 float rad = theme.dpF(9f), pad = theme.dpF(3f), cx = l + pad + rad + (w - 2f * (pad + rad)) * p;
@@ -214,16 +205,17 @@ public final class FormControlsKit {
         }
     }
 
-    /** 5 皮肤横滚分段条（默认浅底槽 + 浮起胶囊 / 拾色 18dp 描边胶囊 + 分隔线 / 构成 0 圆角斜切平行四边形）。 */
+    /** 4 皮肤横滚分段条（默认浅底槽 + 浮起胶囊 / 拾色 18dp 描边胶囊 + 分隔线）。 */
     public static final class SegmentedBar extends HorizontalScrollView {
         public record Option(String id, String label) {}
         private final TrackView track; private final List<String> ids = new ArrayList<>(); private final List<TextView> buttons = new ArrayList<>();
-        private NativeTheme theme; private String selectedId = ""; private Consumer<String> onSelect;
+        private NativeTheme theme; private String selectedId = ""; private boolean compact; private Consumer<String> onSelect;
 
         public SegmentedBar(Context ctx, NativeTheme t) {
             super(ctx); setHorizontalScrollBarEnabled(false); setOverScrollMode(OVER_SCROLL_NEVER);
-            setClipChildren(false); setClipToPadding(false); track = new TrackView(ctx); addView(track, new LayoutParams(WC, WC)); applyTheme(t);
+            track = new TrackView(ctx); addView(track, new LayoutParams(WC, WC)); applyTheme(t);
         }
+        public void setCompact(boolean compact) { if (this.compact == compact) return; this.compact = compact; syncStyles(); }
         public void setOnSelect(Consumer<String> cb) { onSelect = cb; }
         public String getSelectedId() { return selectedId; }
         public void setOptions(String[] optIds, String[] labels) {
@@ -251,45 +243,36 @@ public final class FormControlsKit {
         public void applyTheme(NativeTheme t) { if (t == null) return; theme = t; syncStyles(); }
         private void syncStyles() {
             if (theme == null) return;
-            SkinRules r = theme.tokens.rules; int activeIdx = ids.indexOf(selectedId), padV = theme.dp(5);
-            track.cfg(theme, activeIdx);
+            SkinRules r = theme.tokens.rules; int activeIdx = ids.indexOf(selectedId);
+            int padH = theme.dp(compact ? 7 : 11), padV = theme.dp(compact ? 4 : 5);
+            float textSp = compact ? 11.5f : 13f;
+            track.cfg(theme, compact);
             for (int i = 0; i < buttons.size(); i++) {
                 TextView tv = buttons.get(i); boolean on = i == activeIdx;
-                int padH = theme.dp(r.isHardEdge() && on ? 14 : 11); tv.setPadding(padH, padV, padH, padV);
-                if (r.isSoftTonal()) { tv.setBackgroundColor(on ? theme.tokens.sc : 0); PageShellKit.styleTv(tv, theme, 13f, on, on ? theme.tokens.onSc : theme.fgSub); }
-                else if (r.isHardEdge()) { tv.setBackground(null); PageShellKit.styleTv(tv, theme, 13f, on, on ? theme.tokens.onAccent : theme.fgSub); }
+                tv.setPadding(padH, padV, padH, padV);
+                if (r.isSoftTonal()) { tv.setBackgroundColor(on ? theme.tokens.sc : 0); PageShellKit.styleTv(tv, theme, textSp, on, on ? theme.tokens.onSc : theme.fgSub); }
                 else if (on) {
                     GradientDrawable pill = tv.getBackground() instanceof GradientDrawable g ? g : new GradientDrawable();
                     pill.setColor(SkinPageMetrics.panelBgColor(theme.tokens, theme.dark)); pill.setCornerRadius(theme.dpF(8f));
-                    tv.setBackground(pill); PageShellKit.styleTv(tv, theme, 13f, true, theme.fg);
-                } else { tv.setBackground(null); PageShellKit.styleTv(tv, theme, 13f, false, theme.fgSub); }
+                    tv.setBackground(pill); PageShellKit.styleTv(tv, theme, textSp, true, theme.fg);
+                } else { tv.setBackground(null); PageShellKit.styleTv(tv, theme, textSp, false, theme.fgSub); }
             }
             track.invalidate();
         }
         private static final class TrackView extends LinearLayout {
             private final GradientDrawable bg = new GradientDrawable();
-            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG); private final Path para = new Path();
-            private NativeTheme theme; private int activeIdx = -1, cachedShiseOutline;
-            TrackView(Context ctx) { super(ctx); setOrientation(HORIZONTAL); setGravity(Gravity.CENTER_VERTICAL); setWillNotDraw(false); setBackground(bg); }
-            void cfg(NativeTheme t, int idx) {
-                theme = t; activeIdx = idx; SkinRules r = t.tokens.rules; float cr = t.dpF(SkinPageMetrics.segCornerDp(r));
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private NativeTheme theme; private int cachedShiseOutline;
+            TrackView(Context ctx) { super(ctx); setOrientation(HORIZONTAL); setGravity(Gravity.CENTER_VERTICAL); setBackground(bg); }
+            void cfg(NativeTheme t, boolean compact) {
+                theme = t; SkinRules r = t.tokens.rules; float cr = t.dpF(SkinPageMetrics.segCornerDp(r));
                 cachedShiseOutline = r.isSoftTonal() ? SkinPageMetrics.shiseOutlineColor(t.tokens, t.dark) : t.border;
                 if (r.isSoftTonal()) {
                     bg.setColor(0); bg.setCornerRadius(cr); bg.setStroke(t.borderPx(1f), cachedShiseOutline);
                     setPadding(0, 0, 0, 0); setClipToOutline(true);
-                } else if (r.isHardEdge()) {
-                    bg.setColor(0); bg.setCornerRadius(0f); bg.setStroke(t.borderPx(1.5f), t.fg); int p = t.dp(2); setPadding(p, p, p, p); setClipToOutline(false);
                 } else {
-                    bg.setColor(t.tokens.bg3); bg.setCornerRadius(cr); bg.setStroke(0, 0); int p = t.dp(3); setPadding(p, p, p, p); setClipToOutline(false);
+                    bg.setColor(t.tokens.bg3); bg.setCornerRadius(cr); bg.setStroke(0, 0); int p = t.dp(compact ? 2 : 3); setPadding(p, p, p, p); setClipToOutline(false);
                 }
-            }
-            @Override protected void onDraw(Canvas canvas) {
-                super.onDraw(canvas);
-                if (theme == null || !theme.tokens.rules.isHardEdge() || activeIdx < 0 || activeIdx >= getChildCount()) return;
-                View c = getChildAt(activeIdx); if (c == null || c.getWidth() <= 0 || c.getHeight() <= 0) return;
-                float l = c.getLeft(), t = c.getTop(), ri = c.getRight(), b = c.getBottom(), skew = Math.min((b - t) * 0.22f, (ri - l) * 0.16f);
-                para.rewind(); para.moveTo(l + skew, t); para.lineTo(ri, t); para.lineTo(ri - skew, b); para.lineTo(l, b); para.close();
-                paint.setStyle(Paint.Style.FILL); paint.setColor(theme.accent); canvas.drawPath(para, paint);
             }
             @Override protected void dispatchDraw(Canvas canvas) {
                 super.dispatchDraw(canvas);
@@ -378,7 +361,7 @@ public final class FormControlsKit {
         public void applyTheme(NativeTheme t) { if (t == null) return; theme = t; header.applyTheme(t); for (View d : dividers) d.setBackgroundColor(t.divider); }
     }
 
-    /** 黄金比例弹层（宽屏 ≥680dp 居中卡片 maxW×1.618 + 构成 5dp 硬投影；窄屏全屏 0 圆角 + safeTT 顶安全区）。 */
+    /** 黄金比例弹层（宽屏 ≥680dp 居中卡片 maxW×1.618；窄屏全屏 0 圆角 + safeTT 顶安全区）。 */
     public static final class GoldenDialog {
         private final Dialog dialog; private final NativeTheme theme; private final TextView titleView;
         private final FrameLayout bodyHost; private final LinearLayout body, footer; private final View footerDivider;
@@ -396,15 +379,9 @@ public final class FormControlsKit {
             int maxH = wide ? computeWideMaxHeightPx(cardW, dm.heightPixels, t.dp(48)) : 0;
             BoundedCard card = new BoundedCard(ctx, maxH);
             if (wide) {
-                if (r.isHardEdge()) {
-                    HardShadowDrawable hsd = new HardShadowDrawable(); float sh = t.dpF(SkinPageMetrics.dialogHardShadowDp(r));
-                    hsd.configure(t.bg, t.fg, t.borderPx(SkinPageMetrics.dialogStrokeDp(r)), 0f, SkinPageMetrics.gcHardShadowColor(t.dark), sh, sh);
-                    card.setBackground(hsd); hsd.applyPaddingTo(card, 0, 0, 0, 0);
-                } else {
-                    GradientDrawable gd = new GradientDrawable(); gd.setColor(t.bg); gd.setCornerRadius(t.dpF(SkinPageMetrics.dialogCornerDp(r)));
-                    int sw = t.borderPx(SkinPageMetrics.dialogStrokeDp(r)); gd.setStroke(sw, sw > 0 ? t.border : 0);
-                    card.setBackground(gd); card.setClipToOutline(true); ThemeDialogHelper.applyLowElevation(card, t.dpF(10f), SkinVisuals.cardShadowColor(r, t.dark));
-                }
+                GradientDrawable gd = new GradientDrawable(); gd.setColor(t.bg); gd.setCornerRadius(t.dpF(SkinPageMetrics.dialogCornerDp(r)));
+                int sw = t.borderPx(SkinPageMetrics.dialogStrokeDp(r)); gd.setStroke(sw, sw > 0 ? t.border : 0);
+                card.setBackground(gd); card.setClipToOutline(true); ThemeDialogHelper.applyLowElevation(card, t.dpF(10f), SkinVisuals.cardShadowColor(r, t.dark));
                 outer.addView(card, new FrameLayout.LayoutParams(cardW, WC, Gravity.CENTER));
             } else { card.setBackgroundColor(t.bg); outer.addView(card, new FrameLayout.LayoutParams(MP, MP)); }
 

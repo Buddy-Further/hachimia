@@ -20,7 +20,6 @@ import ha.chi.mia.ui.model.UsageModels;
 import ha.chi.mia.ui.net.SettingsProviderClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.util.LinkedHashMap;
@@ -48,7 +47,6 @@ public final class ProviderKeyCard extends LinearLayout {
     private final SettingsHost host;
     private final Callbacks cb;
     private final GradientDrawable cardBg = new GradientDrawable(), tplBg = new GradientDrawable();
-    private final HardShadowDrawable hardBg = new HardShadowDrawable();
     private final TextView titleTv, resultTv, infoTv, keyUrlBtn, tplToggleTv, tplCodeTv, tplWarnTv;
     private final TextView maxConcLblTv, inlineLblTv, allowWfLblTv, billTitleTv, billRefreshBtn, billUsageBtn, billValueTv;
     private final PageShellKit.BannerView plainHttpBanner;
@@ -141,7 +139,7 @@ public final class ProviderKeyCard extends LinearLayout {
     public void applyTheme(NativeTheme t) {
         if (t == null) return;
         theme = t;
-        PageShellKit.applyCardChrome(this, t, cardBg, hardBg, 12, 12);
+        PageShellKit.applyCardChrome(this, t, cardBg, 12, 12);
         ProviderLoginCard.styleTv(titleTv, t, 13f, true, t.fgSub, false);
         ProviderLoginCard.styleTv(resultTv, t, 13f, false, t.fgSub, false);
         ProviderLoginCard.styleTv(infoTv, t, 12f, false, t.fgMuted, false); infoTv.setLineSpacing(t.dpF(2f), 1f);
@@ -153,7 +151,7 @@ public final class ProviderKeyCard extends LinearLayout {
         ProviderLoginCard.styleTv(tplWarnTv, t, 11.5f, false, t.fgMuted, false);
         ProviderLoginCard.styleTv(billTitleTv, t, 12.5f, true, t.fgSub, false);
         ProviderLoginCard.styleTv(billValueTv, t, 13.5f, true, t.fg, true);
-        tplBg.setColor(t.tokens.bg3); tplBg.setCornerRadius(t.dpF(t.tokens.rules.cornerOrZeroDp(8f)));
+        tplBg.setColor(t.tokens.bg3); tplBg.setCornerRadius(t.dpF(8f));
         for (EditText et : new EditText[] { baseUrlEt, defaultModelEt, fastModelEt, modelsUrlEt, ctxWinEt, extraModelsEt, maxConcEt, apiKeyEt }) {
             ProviderLoginCard.styleInput(et, t, true);
         }

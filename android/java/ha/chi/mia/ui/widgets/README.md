@@ -2,7 +2,7 @@
 
 ## 1. 职责
 - 纯展示自绘基础控件与 Binder 视图辅助（≤ 550 行）：
-  - 核心控件：`BlockShellFrame`、`ParagraphTextView`/`ParagraphCanvasHelper`/`ParagraphGeometry`、`CodeBlockView`/`CodeBlockSlicer`/`CodeGutterView`、`TableBlockView`、`ImageBlockView`、`AgentsMiniStripView`、`PermAskFormView`、`LivenessDotsView`、`IsolatedTextView`、`EdgeFadeOverlay`、`RichTextFormatter`、`HardShadowDrawable`、`UserBubbleDrawable`。
+  - 核心控件：`BlockShellFrame`、`ParagraphTextView`/`ParagraphCanvasHelper`/`ParagraphGeometry`、`CodeBlockView`/`CodeBlockSlicer`/`CodeGutterView`、`TableBlockView`、`ImageBlockView`、`AgentsMiniStripView`、`PermAskFormView`、`LivenessDotsView`、`IsolatedTextView`、`EdgeFadeOverlay`、`RichTextFormatter`、`UserBubbleDrawable`。
   - 辅助类：`UserBubbleHelper`、`UserImageGridHelper`、`ParagraphBindHelper`、`PermCardActionsHelper`、`ToolGroupHeadHelper`、`ToolStepViewHelper`、`ToolStepBatchHelper`、`ToolStepContentFormatter`、`AgentCardHelper`。
 
 ## 2. 禁碰项

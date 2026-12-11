@@ -58,12 +58,11 @@ public final class DrawerDialogs {
         card.setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6));
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(rules.panelBgColor(theme.tokens, theme.dark));
-        cardBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(12f)));
-        cardBg.setStroke(theme.borderPx(rules.dialogStrokeDp(1f)),
-            rules.strokeColor(theme.tokens.border, theme.tokens));
+        cardBg.setCornerRadius(theme.dpF(12f));
+        cardBg.setStroke(theme.borderPx(1f), theme.tokens.border);
         card.setBackground(cardBg);
 
-        float elevPx = rules.useHardShadow() ? 0f : theme.dpF(6f);
+        float elevPx = theme.dpF(6f);
         ThemeDialogHelper.applyLightShadow(card, elevPx, rules.cardShadowColor(theme.dark));
 
         ScrollView scroll = new ScrollView(ctx);
@@ -125,7 +124,6 @@ public final class DrawerDialogs {
     private static View makeMenuRow(
         Context ctx, NativeTheme theme, String iconName, String label, boolean danger, Runnable onClick
     ) {
-        SkinRules rules = theme.tokens.rules;
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -134,7 +132,7 @@ public final class DrawerDialogs {
         row.setStateListAnimator(null);
         row.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
 
-        float r = theme.dpF(rules.cornerOrZeroDp(9f));
+        float r = theme.dpF(9f);
         GradientDrawable pressed = new GradientDrawable();
         pressed.setColor(theme.tokens.bg2);
         pressed.setCornerRadius(r);
@@ -192,9 +190,8 @@ public final class DrawerDialogs {
             }
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(rules.panelBgColor(theme.tokens, theme.dark));
-            bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
-            bg.setStroke(theme.borderPx(rules.cardStrokeDp(1f)),
-                rules.strokeColor(theme.tokens.border, theme.tokens));
+            bg.setCornerRadius(theme.dpF(8f));
+            bg.setStroke(theme.borderPx(1f), theme.tokens.border);
             input.setBackground(bg);
             wrap.setPadding(theme.dp(20), theme.dp(10), theme.dp(20), theme.dp(4));
         }
@@ -240,13 +237,11 @@ public final class DrawerDialogs {
         AlertDialog dlg = b.create();
         Window w = dlg.getWindow();
         if (w != null && theme != null) {
-            SkinRules rules = theme.tokens.rules;
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(theme.tokens.bg2);
-            bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(theme.tokens.cornerCardDp)));
+            bg.setCornerRadius(theme.dpF(theme.tokens.cornerCardDp));
             if (theme.tokens.borderCardDp > 0f) {
-                float swDp = rules.dialogStrokeDp(theme.tokens.borderCardDp);
-                bg.setStroke(theme.borderPx(swDp), rules.strokeColor(theme.tokens.borderSubtle, theme.tokens));
+                bg.setStroke(theme.borderPx(theme.tokens.borderCardDp), theme.tokens.borderSubtle);
             }
             w.setBackgroundDrawable(bg);
         }

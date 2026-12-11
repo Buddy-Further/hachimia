@@ -424,7 +424,7 @@ public final class UpdateSettingsPane extends FrameLayout implements SettingsCat
     private static final class ProgressStripView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG); private int trackColor, fillColor; private float frac, radiusPx;
         ProgressStripView(Context ctx) { super(ctx); paint.setStyle(Paint.Style.FILL); }
-        void configure(NativeTheme t, int pct) { trackColor = t.tokens.bg3; fillColor = t.accent; radiusPx = t.dpF(t.tokens.rules.cornerOrZeroDp(3f)); frac = pct >= 0 ? Math.max(0.04f, Math.min(1f, pct / 100f)) : 0.35f; invalidate(); }
+        void configure(NativeTheme t, int pct) { trackColor = t.tokens.bg3; fillColor = t.accent; radiusPx = t.dpF(3f); frac = pct >= 0 ? Math.max(0.04f, Math.min(1f, pct / 100f)) : 0.35f; invalidate(); }
         @Override protected void onDraw(Canvas c) { float w = getWidth(), h = getHeight(); if (w <= 0f || h <= 0f) return; paint.setColor(trackColor); c.drawRoundRect(0f, 0f, w, h, radiusPx, radiusPx, paint); paint.setColor(fillColor); c.drawRoundRect(0f, 0f, w * frac, h, radiusPx, radiusPx, paint); }
     }
 }

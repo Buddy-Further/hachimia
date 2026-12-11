@@ -139,7 +139,7 @@ public final class ParagraphGeometry {
         return Math.max((float) baseline, Math.min(maxSafeY, desired));
     }
 
-    /** 纯 JVM 可测行内 code 胶囊圆角（构成 0dp、拾色 6dp、其余 5dp）。 */
+    /** 纯 JVM 可测行内 code 胶囊圆角（拾色 6dp、其余 5dp）。 */
     public static float inlineCodeCornerDp(String skin) {
         return SkinRules.forSkin(skin).inlineCodeCornerDp();
     }

@@ -20,9 +20,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import ha.chi.mia.ui.model.ComposerModels;
-import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 
@@ -43,16 +41,15 @@ final class ComposerAttachMenuHelper {
     }
 
     static Drawable popoverPanelBg(NativeTheme theme, int fill, float radiusDp) {
-        SkinRules rules = theme.tokens.rules;
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
-        d.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(radiusDp)));
-        d.setStroke(theme.borderPx(rules.cardStrokeDp(1f)), rules.strokeColor(theme.tokens.border, theme.tokens));
+        d.setCornerRadius(theme.dpF(radiusDp));
+        d.setStroke(theme.borderPx(1f), theme.tokens.border);
         return d;
     }
 
     static GradientDrawable sheetTopPanelBg(NativeTheme theme) {
-        float r = theme.dpF(theme.tokens.rules.cornerOrZeroDp(18f));
+        float r = theme.dpF(18f);
         GradientDrawable d = new GradientDrawable();
         d.setColor(ComposerPopups.panelColor(theme));
         d.setCornerRadii(new float[] { r, r, r, r, 0f, 0f, 0f, 0f });
@@ -60,7 +57,7 @@ final class ComposerAttachMenuHelper {
     }
 
     static Drawable pressableRowBg(NativeTheme theme, int activeBg, boolean active, float radiusDp) {
-        float r = theme.dpF(theme.tokens.rules.cornerOrZeroDp(radiusDp));
+        float r = theme.dpF(radiusDp);
         if (active) {
             GradientDrawable d = new GradientDrawable();
             d.setColor(activeBg); d.setCornerRadius(r);
@@ -78,18 +75,9 @@ final class ComposerAttachMenuHelper {
     }
 
     static Drawable surfaceWithShadow(NativeTheme theme, int fill, float radiusDp, boolean allowHairline, float shadowDp) {
-        SkinRules rules = theme.tokens.rules;
-        if (rules.useHardShadow()) {
-            ComposerShadowDrawable d = new ComposerShadowDrawable();
-            int strokePx = Math.max(1, theme.dp(rules.dialogStrokeDp(2f)));
-            float shadowPx = theme.dpF(Math.max(0f, shadowDp));
-            d.configure(fill, theme.fg, 0, false, strokePx, 0f,
-                AccentAdjuster.gcHardColor(theme.tokens, theme.dark), shadowPx, shadowPx);
-            return d;
-        }
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
-        d.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(Math.max(0f, radiusDp))));
+        d.setCornerRadius(theme.dpF(Math.max(0f, radiusDp)));
         if (allowHairline && (theme.tokens.hasHairline || theme.tokens.borderCardDp > 0f)) {
             float dpVal = theme.tokens.borderCardDp > 0f ? theme.tokens.borderCardDp : 1f;
             d.setStroke(theme.borderPx(dpVal), theme.tokens.borderSubtle);
@@ -100,7 +88,7 @@ final class ComposerAttachMenuHelper {
     static void showStyledAlert(AlertDialog dlg, NativeTheme theme) {
         Window w = dlg.getWindow();
         if (w != null && theme != null) {
-            float r = theme.tokens.rules.cornerOrZeroDp(Math.max(12f, theme.tokens.cornerCardDp));
+            float r = Math.max(12f, theme.tokens.cornerCardDp);
             w.setBackgroundDrawable(surfaceWithShadow(theme, theme.tokens.bg2, r, true, 5f));
         }
         ThemeDialogHelper.showZeroAnim(dlg, d -> {
@@ -159,15 +147,13 @@ final class ComposerAttachMenuHelper {
     }
 
     static HorizontalScrollView makeSegRow(Context ctx, NativeTheme theme, LinearLayout[] troughOut) {
-        SkinRules rules = theme.tokens.rules;
         LinearLayout trough = new LinearLayout(ctx);
         trough.setOrientation(LinearLayout.HORIZONTAL); trough.setGravity(Gravity.CENTER_VERTICAL);
         trough.setClipChildren(false); trough.setClipToPadding(false);
         int pad = theme.dp(2); trough.setPadding(pad, pad, pad, pad);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(theme.tokens.bg3);
-        bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(10f)));
-        if (rules.isHardEdge()) bg.setStroke(Math.max(1, theme.dp(rules.cardStrokeDp(1.5f))), theme.fg);
+        bg.setCornerRadius(theme.dpF(10f));
         trough.setBackground(bg);
         troughOut[0] = trough;
         HorizontalScrollView hs = new HorizontalScrollView(ctx);

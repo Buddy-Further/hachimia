@@ -417,15 +417,15 @@ public final class QiusuoChatBlocksTest {
         check(ImageBlockView.userThumbSizeDp(true) == 68, "userThumbSizeDp(true) == 68dp");
 
         String viewSrc = readRepoFile("android/java/ha/chi/mia/ui/widgets/ImageBlockView.java");
-        check(viewSrc.contains("userThumbMode ? rules.cornerOrZeroDp(13f) : rules.cornerOrZeroDp(10f)"),
+        check(viewSrc.contains("userThumbMode ? 13f : 10f"),
             "ImageBlockView uses 13dp corner radius in userThumbMode and 10dp inline");
         check(viewSrc.contains("ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER"),
             "ImageBlockView switches ScaleType to CENTER_CROP in userThumbMode");
         check(viewSrc.contains("flp.gravity = Gravity.END;"),
             "ImageBlockView right-aligns user thumbnails");
-        check(viewSrc.contains("int strokeCol = goucheng ? t.fg : t.tokens.border;")
+        check(viewSrc.contains("int strokeCol = t.tokens.border;")
                 && viewSrc.contains("cardBg.setStroke(strokePx, strokeCol);"),
-            "ImageBlockView applies 1dp border stroke (1.5dp goucheng)");
+            "ImageBlockView applies 1dp border stroke");
 
         String binderSrc = readRepoFile("android/java/ha/chi/mia/ui/chat/blocks/ImageBinder.java");
         check(binderSrc.contains("view.setUserThumbOptions(\"user\".equals(block.role()), ctx.compactUserImages());"),

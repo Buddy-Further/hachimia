@@ -88,8 +88,8 @@ public final class QuotaPopoverHelper {
         card.setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12));
         float elevPx = 0f;
         ThemeDialogHelper.applyLightShadow(card, elevPx, SkinVisuals.cardShadowColor(rules, theme.dark));
-        GradientDrawable bg = roundRect(rules.panelBgColor(theme.tokens, theme.dark), theme.dpF(rules.cornerOrZeroDp(14f)));
-        bg.setStroke(theme.borderPx(1f), rules.strokeColor(theme.tokens.border, theme.tokens));
+        GradientDrawable bg = roundRect(rules.panelBgColor(theme.tokens, theme.dark), theme.dpF(14f));
+        bg.setStroke(theme.borderPx(1f), theme.tokens.border);
         card.setBackground(bg);
 
         LinearLayout bodyBox = new LinearLayout(ctx);
@@ -162,9 +162,9 @@ public final class QuotaPopoverHelper {
         header.addView(st.titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         st.refreshTv = makeTv(ctx, theme, NativeTheme.t("刷新"), 12f, theme.fg, false);
         st.refreshTv.setPadding(theme.dp(10), theme.dp(4), theme.dp(10), theme.dp(4));
-        float ghostR = theme.dpF(rules.isSoftTonal() ? 999f : rules.cornerOrZeroDp(8f));
+        float ghostR = theme.dpF(rules.isSoftTonal() ? 999f : 8f);
         GradientDrawable refBg = roundRect(0x00000000, ghostR);
-        refBg.setStroke(theme.borderPx(1f), rules.strokeColor(theme.tokens.border, theme.tokens));
+        refBg.setStroke(theme.borderPx(1f), theme.tokens.border);
         st.refreshTv.setBackground(refBg);
         st.refreshTv.setClickable(true); st.refreshTv.setFocusable(true);
         st.refreshTv.setOnClickListener(v -> {
@@ -269,7 +269,7 @@ public final class QuotaPopoverHelper {
         track.setOrientation(LinearLayout.HORIZONTAL);
         track.setWeightSum(100f);
         track.setMinimumWidth(theme.dp(48));
-        float radius = theme.dpF(theme.tokens.rules.cornerOrZeroDp(3f));
+        float radius = theme.dpF(3f);
         track.setBackground(roundRect(theme.tokens.border, radius));
         float clamped = Math.max(0f, Math.min(100f, (float) b.usedPct()));
         if (clamped > 0f) {

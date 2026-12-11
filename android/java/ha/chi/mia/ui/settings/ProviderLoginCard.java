@@ -25,9 +25,7 @@ import ha.chi.mia.ui.net.SettingsProviderClient;
 import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.text.SimpleDateFormat;
@@ -52,7 +50,6 @@ public final class ProviderLoginCard extends LinearLayout {
     private final SettingsHost host;
     private final Callbacks cb;
     private final GradientDrawable cardBg = new GradientDrawable();
-    private final HardShadowDrawable hardBg = new HardShadowDrawable();
     private final TextView titleTv, stateTv, staleTv, hintTv;
     private final PageShellKit.BannerView verifyBanner;
     private final LinearLayout quotaBox, flowBox;
@@ -103,7 +100,7 @@ public final class ProviderLoginCard extends LinearLayout {
 
     public void applyTheme(NativeTheme t) {
         if (t == null) return;
-        theme = t; PageShellKit.applyCardChrome(this, t, cardBg, hardBg, 12, 12);
+        theme = t; PageShellKit.applyCardChrome(this, t, cardBg, 12, 12);
         styleTv(titleTv, t, 13f, true, t.fgSub, false);
         styleTv(stateTv, t, 13.5f, false, t.fg, false); stateTv.setLineSpacing(t.dpF(2f), 1f);
         styleTv(staleTv, t, 12f, false, t.fgMuted, false);
@@ -197,7 +194,7 @@ public final class ProviderLoginCard extends LinearLayout {
     private void renderQuota(UsageModels.QuotaLimits l) {
         Context ctx = getContext(); quotaBox.setVisibility(VISIBLE);
         if (l == null) { quotaBox.addView(makeTv(ctx, theme, 12f, false, theme.fgMuted, false, NativeTheme.t("按 Google Antigravity 账户订阅档位使用，本机 Token 统计见「用量」页"))); return; }
-        float cr = theme.dpF(theme.tokens.rules.cornerOrZeroDp(3f));
+        float cr = theme.dpF(3f);
         for (UsageModels.LabeledWindow lw : l.windows(System.currentTimeMillis() / 1000L)) {
             UsageModels.QuotaWindow w = lw.window();
             String lbl = (lw.groupPrefix().isEmpty() ? "" : lw.groupPrefix() + " · ")
@@ -378,9 +375,9 @@ public final class ProviderLoginCard extends LinearLayout {
         et.setHint(hint == null ? "" : hint); styleInput(et, t, mono); return et;
     }
     static void styleInput(EditText et, NativeTheme t, boolean mono) {
-        SkinRules r = t.tokens.rules; GradientDrawable bg = et.getBackground() instanceof GradientDrawable g ? g : new GradientDrawable();
-        bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(9f)));
-        bg.setStroke(t.borderPx(r.isHardEdge() ? 1.5f : 1f), r.isHardEdge() ? t.fg : t.border); et.setBackground(bg);
+        GradientDrawable bg = et.getBackground() instanceof GradientDrawable g ? g : new GradientDrawable();
+        bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(9f));
+        bg.setStroke(t.borderPx(1f), t.border); et.setBackground(bg);
         et.setPadding(t.dp(10), t.dp(8), t.dp(10), t.dp(8)); et.setTextColor(t.fg); et.setHintTextColor(t.fgMuted);
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(mono ? 13f : 14f)); et.setTypeface(mono ? t.monoTypeface : t.uiTypeface);
         FormControlsKit.applyAccentCursor(et, t);

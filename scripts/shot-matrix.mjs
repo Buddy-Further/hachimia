@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Optional: node scripts/shot-matrix.mjs [输出目录]   —— 截图矩阵（v0.2.6 统一步骤行结构的验收用）
-// 合成回环数据 + 无头 Chromium（关 GPU），截同一段对话在 5 套皮肤 × 深浅色 × 手机 360 / 平板 1024 × LTR / RTL（阿拉伯语）下的样子，
+// 合成回环数据 + 无头 Chromium（关 GPU），截同一段对话在 4 套皮肤 × 深浅色 × 手机 360 / 平板 1024 × LTR / RTL（阿拉伯语）下的样子，
 // 外加「统一结构」关掉时的手机基线，最后用 Chromium 自己把每组拼成一张对照图（不依赖 PIL）。只看排布，不是真机 WebView 验收。
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -34,7 +34,7 @@ class CDP {
   }
 }
 
-const SKINS = [["native", ""], ["qiusuo", "qs-"], ["zhuyue", "zy-"], ["goucheng", "gc-"], ["shise", "ss-"]];
+const SKINS = [["native", ""], ["qiusuo", "qs-"], ["zhuyue", "zy-"], ["shise", "ss-"]];
 const THEMES = ["dark", "light"];
 const PHONE = { width: 360, height: 1100, deviceScaleFactor: 1, mobile: true };
 const TABLET = { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false };
@@ -130,17 +130,17 @@ try {
   await boot("ar");
   for (const [skin, pre] of SKINS) for (const th of THEMES) await shoot("phone-rtl-lite", `${skin} · ${th}`, PHONE, pre + th, true);
 
-  // 拼图：每组 5 列 × 2 行（每套皮肤一列，上深下浅），平板缩到一半宽
+  // 拼图：每组 4 列 × 2 行（每套皮肤一列，上深下浅），平板缩到一半宽
   await cdp.call("Page.navigate", { url: "about:blank" }); await sleep(300);
   const { frameTree } = await cdp.call("Page.getFrameTree");
   for (const [group, list] of Object.entries(shots)) {
     const scale = list[0].w > 600 ? 0.5 : 1, cw = Math.round(list[0].w * scale), ch = Math.round(list[0].h * scale);
     const cells = SKINS.map((_, si) => THEMES.map((_, ti) => list[si * 2 + ti]));
-    const html = `<html><body style="margin:0;background:#888;font:14px sans-serif"><div style="display:grid;grid-template-columns:repeat(5,${cw}px);gap:8px;padding:8px">` +
+    const html = `<html><body style="margin:0;background:#888;font:14px sans-serif"><div style="display:grid;grid-template-columns:repeat(4,${cw}px);gap:8px;padding:8px">` +
       [0, 1].map((ti) => cells.map((c) => `<figure style="margin:0"><figcaption style="color:#fff;padding:2px 0">${c[ti].label}</figcaption><img style="width:${cw}px;height:${ch}px;display:block" src="data:image/png;base64,${c[ti].data}"></figure>`).join("")).join("") + `</div></body></html>`;
     await cdp.call("Page.setDocumentContent", { frameId: frameTree.frame.id, html });
     await sleep(500);
-    const W = 8 + 5 * (cw + 8), H = 8 + 2 * (ch + 30);
+    const W = 8 + 4 * (cw + 8), H = 8 + 2 * (ch + 30);
     await cdp.call("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
     await sleep(200);
     const { data } = await cdp.call("Page.captureScreenshot", { format: "jpeg", quality: 82 });

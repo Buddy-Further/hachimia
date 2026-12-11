@@ -126,16 +126,15 @@ final class NativeThemeSegHelper {
     static void styleSegmentGroups(Activity act, NativeTheme t, ThemePrefs p, List<SegmentGroup> groups) {
         SkinRules rules = t.tokens.rules;
         int hairlinePx = t.tokens.borderCardDp > 0f ? t.borderPx(t.tokens.borderCardDp) : 0;
-        int activeStrokePx = t.borderPx(1.5f);
-        float trackRadius = rules.isHardEdge() ? 0f : t.dpF(rules.isSoftTonal() ? 18f : 10f);
-        float pillRadius = rules.isHardEdge() ? 0f : t.dpF(rules.isSoftTonal() ? 16f : 8f);
-        int trackPad = rules.isHardEdge() ? t.dp(1) : (rules.isSoftTonal() ? 0 : t.dp(2));
-        int trackBgColor = (rules.isHardEdge() || rules.isSoftTonal()) ? Color.TRANSPARENT : t.tokens.bg3;
-        int trackStrokePx = rules.isHardEdge() ? activeStrokePx : (rules.isSoftTonal() ? Math.max(1, hairlinePx) : 0);
-        int trackStrokeCol = rules.isHardEdge() ? t.fg : t.tokens.borderSubtle;
+        float trackRadius = t.dpF(rules.isSoftTonal() ? 18f : 10f);
+        float pillRadius = t.dpF(rules.isSoftTonal() ? 16f : 8f);
+        int trackPad = rules.isSoftTonal() ? 0 : t.dp(2);
+        int trackBgColor = rules.isSoftTonal() ? Color.TRANSPARENT : t.tokens.bg3;
+        int trackStrokePx = rules.isSoftTonal() ? Math.max(1, hairlinePx) : 0;
+        int trackStrokeCol = t.tokens.borderSubtle;
         int panelBg = rules.panelBgColor(t.tokens, t.dark);
         int shadowCol = SkinVisuals.cardShadowColor(rules, t.dark);
-        float activeElev = (rules.isHardEdge() || rules.isSoftTonal()) ? 0f : t.dpF(1.5f);
+        float activeElev = rules.isSoftTonal() ? 0f : t.dpF(1.5f);
 
         for (SegmentGroup group : groups) {
             group.track().setPadding(trackPad, trackPad, trackPad, trackPad);
@@ -147,8 +146,8 @@ final class NativeThemeSegHelper {
                 boolean active = item.key().equals(selected);
                 item.btnBg().setCornerRadius(pillRadius);
                 if (active) {
-                    int fill = rules.isHardEdge() ? t.tokens.accentBtn : (rules.isSoftTonal() ? t.tokens.sc : panelBg);
-                    int ink = rules.isHardEdge() ? t.tokens.onAccent : (rules.isSoftTonal() ? t.tokens.onSc : t.fg);
+                    int fill = rules.isSoftTonal() ? t.tokens.sc : panelBg;
+                    int ink = rules.isSoftTonal() ? t.tokens.onSc : t.fg;
                     item.btnBg().setColor(fill);
                     item.btn().setTextColor(ink);
                     ThemeDialogHelper.applyLightShadow(item.btn(), activeElev, shadowCol);
@@ -160,7 +159,7 @@ final class NativeThemeSegHelper {
                 Typeface base = item.fontPreview()
                     ? ("serif".equals(item.key()) ? NativeFontLoader.serifTypeface(act) : t.uiTypeface)
                     : t.uiTypeface;
-                item.btn().setTypeface(active ? mediumOrBold(base, rules.isHardEdge()) : base);
+                item.btn().setTypeface(active ? mediumOrBold(base) : base);
             }
         }
     }
@@ -233,9 +232,8 @@ final class NativeThemeSegHelper {
         }
     }
 
-    private static Typeface mediumOrBold(Typeface base, boolean hardEdge) {
+    private static Typeface mediumOrBold(Typeface base) {
         if (base == null) return Typeface.DEFAULT;
-        if (hardEdge) return Typeface.create(base, Typeface.BOLD);
         if (Build.VERSION.SDK_INT >= 28) {
             return Typeface.create(base, 500, false);
         }

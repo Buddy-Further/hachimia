@@ -30,7 +30,6 @@ public final class Wave0FoundationTest {
     }
 
     public static void main(String[] args) throws Exception {
-        testGcToneAndPalette();
         testDraftKeysAliasesAndLru();
         testUiMapAndAllowlist();
         testMotionThreeModes();
@@ -41,29 +40,6 @@ public final class Wave0FoundationTest {
         testStreamEventCodecWave0();
 
         System.out.println("PASS Wave0FoundationTest (" + passed + " assertions)");
-    }
-
-    private static void testGcToneAndPalette() {
-        // Cross-checked against gateway/web/theme.js gcTone() & gcPaint() via node -e
-        check("#f8f8f8".equals(UiPrefsCodec.gcTone("#f3eee3", 0)), "gcTone(#f3eee3, 0) == #f8f8f8");
-        check("#f3eee3".equals(UiPrefsCodec.gcTone("#f3eee3", 50)), "gcTone(#f3eee3, 50) == #f3eee3");
-        check("#eee4ce".equals(UiPrefsCodec.gcTone("#f3eee3", 100)), "gcTone(#f3eee3, 100) == #eee4ce");
-        check("#494949".equals(UiPrefsCodec.gcTone("#4f483d", 0)), "gcTone(#4f483d, 0) == #494949");
-        check("#4f483d".equals(UiPrefsCodec.gcTone("#4f483d", 50)), "gcTone(#4f483d, 50) == #4f483d");
-        check("#554731".equals(UiPrefsCodec.gcTone("#4f483d", 100)), "gcTone(#4f483d, 100) == #554731");
-        check("#f6f3ee".equals(UiPrefsCodec.gcTone("#f3eee3", 25)), "gcTone(#f3eee3, 25) == #f6f3ee");
-        check("#f0e9d8".equals(UiPrefsCodec.gcTone("#f3eee3", 75)), "gcTone(#f3eee3, 75) == #f0e9d8");
-
-        check("".equals(UiPrefsCodec.buildGcPalLight(50)), "buildGcPalLight(50) returns empty string");
-        String pal0 = UiPrefsCodec.buildGcPalLight(0);
-        String pal100 = UiPrefsCodec.buildGcPalLight(100);
-        check("#f8f8f8,#fcfcfc,#f3f3f3,#d6d6d6,#1a1a1a,#494949,#636363,#c8211b".equals(pal0),
-            "buildGcPalLight(0) matches exact theme.js 8-color string");
-        check("#eee4ce,#f8f2e2,#dfd1b1,#c4ae7e,#1a1a1a,#554731,#736147,#c8211b".equals(pal100),
-            "buildGcPalLight(100) matches exact theme.js 8-color string");
-        check(ThemePrefs.isPal8(pal0) && ThemePrefs.isPal8(pal100), "buildGcPalLight(0/100) valid 8-color strings");
-        check(pal0.equals(UiPrefsCodec.buildGcPalLight(-10)), "buildGcPalLight clamps negative to 0");
-        check(pal100.equals(UiPrefsCodec.buildGcPalLight(200)), "buildGcPalLight clamps >100 to 100");
     }
 
     private static void testDraftKeysAliasesAndLru() {
@@ -122,12 +98,12 @@ public final class Wave0FoundationTest {
         check(!UiPrefsCodec.isAllowedPrefKey("cc.unknown.evil"), "isAllowedPrefKey rejects unknown key");
         check(!UiPrefsCodec.isAllowedPrefKey(null), "isAllowedPrefKey rejects null");
 
-        String ui = UiPrefsCodec.withUiField("{}", "gcPaper", 80);
-        check(UiPrefsCodec.gcPaperFromUi(ui) == 80, "gcPaperFromUi reads persisted value 80");
+        String ui = UiPrefsCodec.withUiField("{}", "extImg", true);
+        check(Boolean.TRUE.equals(UiPrefsCodec.parseUiMap(ui).get("extImg")), "withUiField persists extImg=true");
         ui = UiPrefsCodec.withUiField(ui, "motion", "on");
         check("on".equals(UiPrefsCodec.motionModeFromUi(ui)), "motionModeFromUi reads on");
-        ui = UiPrefsCodec.withUiField(ui, "gcPaper", null);
-        check(UiPrefsCodec.gcPaperFromUi(ui) == 50, "removing gcPaper resets gcPaperFromUi to default 50");
+        ui = UiPrefsCodec.withUiField(ui, "extImg", null);
+        check(!UiPrefsCodec.parseUiMap(ui).containsKey("extImg"), "withUiField(null) removes extImg field");
 
         check("auto".equals(UiPrefsCodec.normalizeMotionMode(null)), "normalizeMotionMode(null) == auto");
         check("auto".equals(UiPrefsCodec.normalizeMotionMode("invalid")), "normalizeMotionMode(invalid) == auto");
@@ -158,7 +134,7 @@ public final class Wave0FoundationTest {
 
     private static void testPaletteCompat() {
         String[] skins = { ThemePrefs.SKIN_SHISE, ThemePrefs.SKIN_NATIVE, ThemePrefs.SKIN_QIUSUO,
-            ThemePrefs.SKIN_ZHUYUE, ThemePrefs.SKIN_GOUCHENG };
+            ThemePrefs.SKIN_ZHUYUE };
         String[] keys = { "bg", "card", "field", "line", "fg", "dim", "hint", "accent" };
         for (String skin : skins) {
             for (boolean dark : new boolean[] { false, true }) {
@@ -169,9 +145,15 @@ public final class Wave0FoundationTest {
                 }
             }
         }
-        check(UiPaletteCompat.palFromPrefs(Map.of("skin", ThemePrefs.SKIN_GOUCHENG, "gc_pal_light",
-                UiPrefsCodec.buildGcPalLight(0)), false, "bg") == 0xFFF8F8F8,
-            "UiPaletteCompat honors gc_pal_light for goucheng light");
+        int shiseLightBg = UiPaletteCompat.palFromPrefs(Map.of("skin", ThemePrefs.SKIN_SHISE), false, "bg");
+        int shiseDarkBg = UiPaletteCompat.palFromPrefs(Map.of("skin", ThemePrefs.SKIN_SHISE), true, "bg");
+        check(UiPaletteCompat.palFromPrefs(Map.of("skin", "goucheng"), false, "bg") == shiseLightBg,
+            "UiPaletteCompat falls back legacy goucheng light bg to shise light bg");
+        check(UiPaletteCompat.palFromPrefs(Map.of("skin", "goucheng"), true, "bg") == shiseDarkBg,
+            "UiPaletteCompat falls back legacy goucheng dark bg to shise dark bg");
+        String customPalLight = "#f1f2f3,#e1e2e3,#d1d2d3,#c1c2c3,#111213,#414243,#616263,#2152a3";
+        check(UiPaletteCompat.palFromPrefs(Map.of("skin", "goucheng", "pal_light", customPalLight), false, "bg") == 0xFFF1F2F3,
+            "UiPaletteCompat honors pal_light override after falling back legacy goucheng to shise");
         check(UiPaletteCompat.palFromPrefs(Map.of("skin", ThemePrefs.SKIN_NATIVE, "accent_light", "#123456"),
                 false, "accent") == 0xFF123456,
             "UiPaletteCompat honors custom accent_light override");
@@ -255,7 +237,7 @@ public final class Wave0FoundationTest {
         check(zyDark.rules.pageBgColor(zyDark, true) == zyDark.bg, "zhuyue dark pageBgColor == t.bg");
 
         String[] skins = { ThemePrefs.SKIN_SHISE, ThemePrefs.SKIN_NATIVE, ThemePrefs.SKIN_QIUSUO,
-            ThemePrefs.SKIN_ZHUYUE, ThemePrefs.SKIN_GOUCHENG };
+            ThemePrefs.SKIN_ZHUYUE };
         for (String skin : skins) {
             for (boolean dark : new boolean[] { false, true }) {
                 ThemeTokens t = ThemePalettes.forWebSkin(skin, "#4285f4", dark, 1.0f, false);

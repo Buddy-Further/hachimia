@@ -125,7 +125,6 @@ final class DrawerSearchFilterBar {
 
     void applyTheme(NativeTheme nextTheme, String filter) {
         this.theme = nextTheme;
-        SkinRules rules = theme.tokens.rules;
         searchBox.setMinimumHeight(theme.dp(40));
         syncSearchFocusStyle();
         searchEdit.setTextColor(theme.fg);
@@ -142,32 +141,28 @@ final class DrawerSearchFilterBar {
         }
 
         searchClearBg.setColor(theme.tokens.bg3);
-        searchClearBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(999f)));
+        searchClearBg.setCornerRadius(theme.dpF(999f));
         ThemeIcons.applyTo(searchClearBtn, "ic_close", theme.fgSub);
 
         segTrackBg.setColor(theme.tokens.bg3);
-        segTrackBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(10f)));
-        if (rules.isHardEdge()) {
-            segTrackBg.setStroke(Math.max(1, theme.dp(rules.cardStrokeDp(1.5f))), theme.fg);
-        } else {
-            segTrackBg.setStroke(0, 0);
-        }
+        segTrackBg.setCornerRadius(theme.dpF(10f));
+        segTrackBg.setStroke(0, 0);
         syncFilterStyles(filter);
     }
 
     private void syncSearchFocusStyle() {
         SkinRules rules = theme.tokens.rules;
         searchBoxBg.setColor(rules.panelBgColor(theme.tokens, theme.dark));
-        searchBoxBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(13f)));
-        int strokeW = theme.borderPx(rules.cardStrokeDp(1f));
-        int strokeCol = searchFocused ? theme.accent : rules.strokeColor(theme.tokens.border, theme.tokens);
+        searchBoxBg.setCornerRadius(theme.dpF(13f));
+        int strokeW = theme.borderPx(1f);
+        int strokeCol = searchFocused ? theme.accent : theme.tokens.border;
         searchBoxBg.setStroke(strokeW, strokeCol);
         ThemeIcons.applyTo(searchIcon, "ic_search", searchFocused ? theme.accent : theme.tokens.fg3Decor);
     }
 
     void syncFilterStyles(String filter) {
         SkinRules rules = theme.tokens.rules;
-        float radius = theme.dpF(rules.cornerOrZeroDp(8f));
+        float radius = theme.dpF(8f);
         styleChip(fltAll, fltAllBg, "all".equals(filter), radius, rules);
         styleChip(fltLive, fltLiveBg, "live".equals(filter), radius, rules);
         styleChip(fltPin, fltPinBg, "pin".equals(filter), radius, rules);
@@ -176,15 +171,14 @@ final class DrawerSearchFilterBar {
     private void styleChip(TextView tv, GradientDrawable bg, boolean active, float radius, SkinRules rules) {
         int fill = active ? rules.panelBgColor(theme.tokens, theme.dark) : Color.TRANSPARENT;
         int fgCol = active ? theme.fg : theme.fgSub;
-        int strokeW = (active && rules.isHardEdge()) ? theme.borderPx(1f) : 0;
-        DrawerChromeViews.stylePill(theme, tv, bg, fgCol, fill, theme.fg, strokeW, radius, false);
+        DrawerChromeViews.stylePill(theme, tv, bg, fgCol, fill, theme.fg, 0, radius, false);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
         if (active && Build.VERSION.SDK_INT >= 28) {
             tv.setTypeface(Typeface.create(theme.uiTypeface, 500, false));
         } else {
             tv.setTypeface(theme.uiTypeface);
         }
-        float elev = (active && !rules.useHardShadow()) ? theme.dpF(1.5f) : 0f;
+        float elev = active ? theme.dpF(1.5f) : 0f;
         ThemeDialogHelper.applyLightShadow(tv, elev, rules.cardShadowColor(theme.dark));
     }
 

@@ -7,7 +7,6 @@ import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -19,9 +18,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 
 import java.util.Locale;
 
@@ -33,8 +30,7 @@ final class DrawerMorePopover {
         final FrameLayout box;
         private final ImageView icon;
         private final TextView text;
-        private final GradientDrawable shadowDr = new GradientDrawable(), fillDr = new GradientDrawable();
-        private final LayerDrawable layerDr = new LayerDrawable(new Drawable[] { shadowDr, fillDr });
+        private final GradientDrawable fillDr = new GradientDrawable();
         private final Drawable defaultAppIcon;
         private boolean showingImage;
         private NativeTheme theme;
@@ -46,14 +42,13 @@ final class DrawerMorePopover {
         AvatarBadge(Context ctx, NativeTheme initTheme, String cleanTitle) {
             this.theme = initTheme;
             box = new FrameLayout(ctx);
-            box.setBackground(layerDr);
+            box.setBackground(fillDr);
             icon = new ImageView(ctx);
             icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
             icon.setClipToOutline(true);
             icon.setOutlineProvider(new ViewOutlineProvider() {
                 @Override public void getOutline(View view, Outline outline) {
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(),
-                        AvatarBadge.this.theme.tokens.rules.isHardEdge() ? 0f : view.getWidth() * 0.5f);
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), view.getWidth() * 0.5f);
                 }
             });
             defaultAppIcon = loadAppIconSafely(ctx);
@@ -123,22 +118,14 @@ final class DrawerMorePopover {
 
         void applyTheme(NativeTheme nextTheme) {
             this.theme = nextTheme;
-            SkinRules rules = theme.tokens.rules;
-            SkinRules.DrawerStyle ds = rules.drawerStyle();
-            int shadowPx = theme.dp(ds.avatarShadowDp());
-            int avSize = theme.dp(32) + shadowPx;
+            int avSize = theme.dp(32);
             if (box.getLayoutParams() instanceof LinearLayout.LayoutParams alp && (alp.width != avSize || alp.height != avSize)) {
                 alp.width = avSize; alp.height = avSize; box.setLayoutParams(alp);
             }
-            box.setPadding(0, 0, shadowPx, shadowPx);
-            float avRadius = theme.dpF(ds.avatarCornerDp());
-            shadowDr.setCornerRadius(avRadius);
-            shadowDr.setColor(rules.useHardShadow() ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : Color.TRANSPARENT);
-            layerDr.setLayerInset(0, shadowPx, shadowPx, 0, 0);
-            fillDr.setCornerRadius(avRadius);
-            fillDr.setColor(showingImage ? Color.TRANSPARENT : (rules.isHardEdge() ? theme.accent : theme.tokens.accentBtn));
-            fillDr.setStroke(ds.avatarStrokeDp() > 0f ? Math.max(1, theme.dp(ds.avatarStrokeDp())) : 0, theme.fg);
-            layerDr.setLayerInset(1, 0, 0, shadowPx, shadowPx);
+            box.setPadding(0, 0, 0, 0);
+            fillDr.setCornerRadius(theme.dpF(16f));
+            fillDr.setColor(showingImage ? Color.TRANSPARENT : theme.tokens.accentBtn);
+            fillDr.setStroke(0, 0);
             icon.invalidateOutline();
             text.setTextColor(theme.tokens.onAccent);
             text.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(14f));

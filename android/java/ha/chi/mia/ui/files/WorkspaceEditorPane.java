@@ -276,7 +276,7 @@ public final class WorkspaceEditorPane extends LinearLayout {
             if (dels.size() > lim) sb.append("\n…");
             TextView pre = makeDialogTv(act, 12f, true, theme.fg, sb.toString()); pre.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
             GradientDrawable bg = new GradientDrawable(); bg.setColor(ThemeTokens.withAlpha(theme.errColor, theme.dark ? 0x26 : 0x1A));
-            bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f))); bg.setStroke(theme.borderPx(1f), ThemeTokens.withAlpha(theme.errColor, 0x55));
+            bg.setCornerRadius(theme.dpF(8f)); bg.setStroke(theme.borderPx(1f), ThemeTokens.withAlpha(theme.errColor, 0x55));
             pre.setBackground(bg); LayoutParams lp = new LayoutParams(MP, WC); lp.topMargin = theme.dp(8); gd.body().addView(pre, lp);
         }
         if (!currentPath.isEmpty() && callbacks != null) gd.addFooterButton(NativeTheme.t("看整个文件的对比"), "ghost", () -> { gd.dismiss(); callbacks.openFullDiff(currentPath); });

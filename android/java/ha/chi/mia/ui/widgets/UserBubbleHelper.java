@@ -5,7 +5,6 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 
 import ha.chi.mia.ui.model.ParagraphBlock;
-import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 
@@ -52,9 +51,6 @@ public final class UserBubbleHelper {
         float cornerDp = Math.max(0f, theme.tokens.cornerBubbleDp);
         float cornerRadiusPx = cornerDp > 0f ? theme.dpF(cornerDp) : 0f;
         float tailCornerPx = theme.dpF(rules.userBubbleTailCornerDp(cornerDp));
-        boolean goucheng = rules.isHardEdge();
-        int shadowColor = goucheng ? AccentAdjuster.gcHardColor(theme.tokens, theme.dark) : 0;
-        float shadowDp = goucheng ? theme.dpF(3f) : 0f;
         drawable.configure(
             theme.userBubble,
             theme.userBorder,
@@ -63,10 +59,7 @@ public final class UserBubbleHelper {
             tailCornerPx,
             joinPrev,
             joinNext,
-            rtl,
-            shadowColor,
-            shadowDp,
-            shadowDp
+            rtl
         );
     }
 
@@ -146,7 +139,7 @@ public final class UserBubbleHelper {
     }
 
     public static int innerPadRight(NativeTheme theme) {
-        return theme.dp(14) + (theme.tokens.rules.hasHardShadowInset() ? theme.dp(3) : 0);
+        return theme.dp(14);
     }
 
     public static int innerPadTop(NativeTheme theme, boolean joinPrev) {
@@ -154,8 +147,7 @@ public final class UserBubbleHelper {
     }
 
     public static int innerPadBottom(NativeTheme theme, boolean joinNext) {
-        int base = !joinNext ? theme.dp(9) : theme.dp(3);
-        return base + (!joinNext && theme.tokens.rules.hasHardShadowInset() ? theme.dp(3) : 0);
+        return !joinNext ? theme.dp(9) : theme.dp(3);
     }
 
     public static int marginTop(NativeTheme theme, boolean joinPrev) {

@@ -27,7 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** 5 皮肤共享整页外壳组件库（对齐 gateway/web/style.css 黄金比例与 SkinPageMetrics 令牌）。 */
+/** 4 皮肤共享整页外壳组件库（对齐 gateway/web/style.css 黄金比例与 SkinPageMetrics 令牌）。 */
 public final class PageShellKit {
     private static final int MP = ViewGroup.LayoutParams.MATCH_PARENT, WC = ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -56,20 +56,14 @@ public final class PageShellKit {
         host.addView(btn, llp(WC, WC, t.dp(msDp), t.dp(mtDp), 0, 0)); return btn;
     }
 
-    /** 统一应用 5 皮肤卡片底板（构成 4dp 硬阴影 + 粗框，拾色无边 tonal，其余 1dp 描边）。 */
-    public static void applyCardChrome(View view, NativeTheme t, GradientDrawable gd, HardShadowDrawable hsd, int padHDp, int padVDp) {
+    /** 统一应用 4 皮肤卡片底板（拾色无边 tonal，其余 1dp 描边）。 */
+    public static void applyCardChrome(View card, NativeTheme t, GradientDrawable gd, int padH, int padV) {
         SkinRules r = t.tokens.rules;
-        int fill = SkinPageMetrics.panelBgColor(t.tokens, t.dark), ph = t.dp(padHDp), pv = t.dp(padVDp);
-        if (r.isHardEdge()) {
-            float sh = t.dpF(SkinPageMetrics.cardHardShadowDp(r));
-            hsd.configure(fill, t.fg, t.borderPx(SkinPageMetrics.cardStrokeDp(r)), 0f, SkinPageMetrics.gcHardShadowColor(t.dark), sh, sh);
-            view.setBackground(hsd); view.setClipToOutline(false); hsd.applyPaddingTo(view, ph, pv, ph, pv);
-        } else {
-            gd.setColor(fill); gd.setCornerRadius(t.dpF(SkinPageMetrics.cardCornerDp(r)));
-            int sw = t.borderPx(SkinPageMetrics.cardStrokeDp(r));
-            gd.setStroke(sw, sw > 0 ? SkinPageMetrics.cardStrokeColor(t.tokens) : 0);
-            view.setBackground(gd); view.setPadding(ph, pv, ph, pv);
-        }
+        int fill = SkinPageMetrics.panelBgColor(t.tokens, t.dark), ph = t.dp(padH), pv = t.dp(padV);
+        gd.setColor(fill); gd.setCornerRadius(t.dpF(SkinPageMetrics.cardCornerDp(r)));
+        int sw = t.borderPx(SkinPageMetrics.cardStrokeDp(r));
+        gd.setStroke(sw, sw > 0 ? SkinPageMetrics.cardStrokeColor(t.tokens) : 0);
+        card.setBackground(gd); card.setPadding(ph, pv, ph, pv);
     }
 
     /** 整页居中容器（16dp 左右、13dp 顶、34dp + insetB 底，支持 760/900/920 宽上限）。 */
@@ -143,16 +137,15 @@ public final class PageShellKit {
         }
     }
 
-    /** 面板卡片列表（5 皮肤卡片底板 + 构成 4dp 硬阴影；行间自动插 1dp 发丝线，首尾不加线）。 */
+    /** 面板卡片列表（4 皮肤卡片底板；行间自动插 1dp 发丝线，首尾不加线）。 */
     public static final class CardList extends LinearLayout {
         private final GradientDrawable cardBg = new GradientDrawable();
-        private final HardShadowDrawable hardBg = new HardShadowDrawable();
         private final List<View> rows = new ArrayList<>(), dividers = new ArrayList<>();
         private NativeTheme theme;
         private int padHDp = SkinPageMetrics.G3_DP, padVDp = 2;
 
         public CardList(Context ctx, NativeTheme t) { super(ctx); setOrientation(VERTICAL); setClipChildren(false); setClipToPadding(false); applyTheme(t); }
-        public void setContentPaddingDp(int hDp, int vDp) { padHDp = Math.max(0, hDp); padVDp = Math.max(0, vDp); if (theme != null) applyCardChrome(this, theme, cardBg, hardBg, padHDp, padVDp); }
+        public void setContentPaddingDp(int hDp, int vDp) { padHDp = Math.max(0, hDp); padVDp = Math.max(0, vDp); if (theme != null) applyCardChrome(this, theme, cardBg, padHDp, padVDp); }
         public void addRow(View row) {
             if (row == null) return;
             if (!rows.isEmpty() && theme != null) {
@@ -165,7 +158,7 @@ public final class PageShellKit {
         public int rowCount() { return rows.size(); }
         public void applyTheme(NativeTheme t) {
             if (t == null) return;
-            theme = t; applyCardChrome(this, t, cardBg, hardBg, padHDp, padVDp);
+            theme = t; applyCardChrome(this, t, cardBg, padHDp, padVDp);
             for (View d : dividers) { d.setBackgroundColor(t.divider); ViewGroup.LayoutParams lp = d.getLayoutParams(); if (lp != null) lp.height = t.borderPx(1f); }
         }
     }
@@ -173,7 +166,6 @@ public final class PageShellKit {
     /** KPI 指标瓦片（12sp 标签 + 22sp 等宽粗数字 + 可选 11.5sp 副说明 + 可选零分配进度指示条）。 */
     public static final class KpiTile extends LinearLayout {
         private final GradientDrawable cardBg = new GradientDrawable();
-        private final HardShadowDrawable hardBg = new HardShadowDrawable();
         private final TextView labelView, valueView, subView;
         private final MiniBar barView;
         private NativeTheme theme;
@@ -181,7 +173,7 @@ public final class PageShellKit {
         private float progress = -1f;
 
         public KpiTile(Context ctx, NativeTheme t, String label, String value, String sub) {
-            super(ctx); setOrientation(VERTICAL); setClipChildren(false); setClipToPadding(false);
+            super(ctx); setOrientation(VERTICAL);
             labelView = uiTv(ctx, t, 12f, false, t.fgMuted); addView(labelView, new LayoutParams(MP, WC));
             valueView = uiTv(ctx, t, 22f, true, t.fg); valueView.setFontFeatureSettings(NativeFontLoader.MONO_FONT_FEATURE_SETTINGS);
             addView(valueView, llp(MP, WC, 0, t.dp(4), 0, 0));
@@ -196,11 +188,11 @@ public final class PageShellKit {
         public void setProgress(float fraction, int color) { progress = fraction; barColor = color; barView.setVisibility(fraction < 0f ? GONE : VISIBLE); if (theme != null) syncBar(); }
         public void applyTheme(NativeTheme t) {
             if (t == null) return;
-            theme = t; applyCardChrome(this, t, cardBg, hardBg, 14, 12);
+            theme = t; applyCardChrome(this, t, cardBg, 14, 12);
             styleTv(labelView, t, 12f, false, t.fgMuted); styleTv(valueView, t, 22f, true, valueColor != 0 ? valueColor : t.fg);
             styleTv(subView, t, 11.5f, false, t.tokens.fg3Decor); syncBar();
         }
-        private void syncBar() { barView.cfg(progress, theme.tokens.bg3, barColor != 0 ? barColor : theme.accent, theme.dpF(theme.tokens.rules.cornerOrZeroDp(3f))); }
+        private void syncBar() { barView.cfg(progress, theme.tokens.bg3, barColor != 0 ? barColor : theme.accent, theme.dpF(3f)); }
         private static final class MiniBar extends View {
             private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG); private float f, r; private int tr, fl;
             MiniBar(Context c) { super(c); p.setStyle(Paint.Style.FILL); }
@@ -272,12 +264,11 @@ public final class PageShellKit {
             if (theme == null) return;
             SkinRules r = theme.tokens.rules; boolean on = it.id.equals(activeId);
             int bg = on ? SkinPageMetrics.subnavActiveBg(theme.tokens) : 0, fg = on ? SkinPageMetrics.subnavActiveFg(theme.tokens) : theme.fgSub;
-            it.pillBg.setColor(bg); it.pillBg.setCornerRadius(theme.dpF(r.isHardEdge() ? 0f : (r.isSoftTonal() ? 999f : 8f)));
-            it.pillBg.setStroke(on && r.isHardEdge() ? theme.borderPx(1.5f) : 0, theme.fg);
+            it.pillBg.setColor(bg); it.pillBg.setCornerRadius(theme.dpF(r.isSoftTonal() ? 999f : 8f));
             styleTv(it.label, theme, 13.5f, on, fg);
             it.cnt.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f)); it.cnt.setTypeface(theme.monoTypeface);
             it.cnt.setTextColor(on ? fg : theme.tokens.fg3Decor);
-            it.cntBg.setColor(on ? ThemeTokens.withAlpha(fg, 0x36) : theme.tokens.bg3); it.cntBg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(5f)));
+            it.cntBg.setColor(on ? ThemeTokens.withAlpha(fg, 0x36) : theme.tokens.bg3); it.cntBg.setCornerRadius(theme.dpF(5f));
         }
     }
 
@@ -309,7 +300,7 @@ public final class PageShellKit {
             int bg = on ? SkinPageMetrics.chipActiveBg(theme.tokens) : SkinPageMetrics.panelBgColor(theme.tokens, theme.dark);
             int fg = on ? SkinPageMetrics.chipActiveFg(theme.tokens) : theme.fgSub;
             int sw = theme.borderPx(SkinPageMetrics.chipStrokeDp(r, on));
-            int sc = r.isHardEdge() ? theme.fg : (on ? bg : (r.isSoftTonal() ? theme.tokens.borderSubtle : theme.border));
+            int sc = on ? bg : (r.isSoftTonal() ? theme.tokens.borderSubtle : theme.border);
             ci.bg.setColor(bg); ci.bg.setCornerRadius(theme.dpF(SkinPageMetrics.chipCornerDp(r)));
             ci.bg.setStroke(sw, sw > 0 ? sc : 0); styleTv(ci.view, theme, 13f, on, fg);
         }
@@ -336,10 +327,9 @@ public final class PageShellKit {
         public void setShowDot(boolean show) { showDot = show; dot.setVisibility(show ? VISIBLE : GONE); }
         public void applyTheme(NativeTheme t) { if (t == null) return; theme = t; sync(); }
         private void sync() {
-            SkinRules r = theme.tokens.rules; boolean neu = "neutral".equals(kind);
+            boolean neu = "neutral".equals(kind);
             int fill = SkinPageMetrics.statusPillBg(theme.tokens, kind, theme.dark), fg = SkinPageMetrics.statusPillFg(theme.tokens, kind, theme.dark);
-            bg.setColor(fill); bg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(999f)));
-            bg.setStroke(r.isHardEdge() ? theme.borderPx(1f) : 0, neu ? theme.fg : fg);
+            bg.setColor(fill); bg.setCornerRadius(theme.dpF(999f));
             styleTv(label, theme, 11.5f, false, fg); dot.setVisibility(showDot ? VISIBLE : GONE);
             dot.cfg(neu ? theme.tokens.bg4 : fg, SkinPageMetrics.panelBgColor(theme.tokens, theme.dark), neu ? theme.border : ThemeTokens.withAlpha(fg, 0x4D), theme.density);
         }
@@ -408,22 +398,22 @@ public final class PageShellKit {
         private void sync() {
             SkinRules r = theme.tokens.rules; int fill, stroke, fg, icTint; String icName;
             if ("err".equals(kind)) {
-                fill = r.errBgColor(theme.tokens, theme.dark); stroke = r.isHardEdge() ? theme.errColor : r.errLineColor(theme.tokens, theme.dark);
+                fill = r.errBgColor(theme.tokens, theme.dark); stroke = r.errLineColor(theme.tokens, theme.dark);
                 fg = r.errFgColor(theme.tokens, theme.dark); icTint = theme.errColor; icName = "ic_warn";
             } else if ("warn".equals(kind)) {
                 fill = ThemeTokens.withAlpha(theme.warnColor, theme.dark ? 0x26 : 0x1A);
-                stroke = r.isHardEdge() ? theme.warnColor : ThemeTokens.withAlpha(theme.warnColor, 0x5A);
+                stroke = ThemeTokens.withAlpha(theme.warnColor, 0x5A);
                 fg = theme.fg; icTint = theme.warnColor; icName = "ic_warn";
             } else {
-                fill = theme.tokens.bg2; stroke = r.isHardEdge() ? theme.fg : theme.border; fg = theme.fgSub; icTint = theme.accent; icName = "ic_help";
+                fill = theme.tokens.bg2; stroke = theme.border; fg = theme.fgSub; icTint = theme.accent; icName = "ic_help";
             }
-            bg.setColor(fill); bg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(12f)));
-            bg.setStroke(theme.borderPx(r.isHardEdge() ? 1.5f : 1f), stroke);
+            bg.setColor(fill); bg.setCornerRadius(theme.dpF(12f));
+            bg.setStroke(theme.borderPx(1f), stroke);
             ThemeIcons.applyTo(iconIv, icName, icTint); styleTv(msgView, theme, 13f, false, fg);
         }
     }
 
-    /** 5 皮肤统一按钮工厂（primary / ghost / danger / subtle + small；构成 2dp 硬阴影与拾色胶囊圆角）。 */
+    /** 4 皮肤统一按钮工厂（primary / ghost / danger / subtle + small；拾色胶囊圆角）。 */
     public static final class StyledButton {
         private StyledButton() {}
         public static TextView makeButton(Context ctx, NativeTheme t, String label, String variant, boolean small, Runnable onClick) {
@@ -438,26 +428,18 @@ public final class PageShellKit {
             SkinRules r = t.tokens.rules; String v = variant == null ? "ghost" : variant;
             int bg, fg, stroke = 0; boolean bold = false;
             switch (v) {
-                case "primary" -> { bg = t.tokens.accentBtn; fg = t.tokens.onAccent; stroke = r.isHardEdge() ? t.fg : 0; bold = true; }
-                case "danger" -> { bg = SkinPageMetrics.errBtnBgColor(t.tokens, t.dark); fg = SkinPageMetrics.onErrBtnColor(t.tokens, t.dark); stroke = r.isHardEdge() ? t.errColor : 0; bold = true; }
-                case "subtle" -> { bg = t.tokens.bg3; fg = t.fgSub; stroke = r.isHardEdge() ? t.fg : 0; }
+                case "primary" -> { bg = t.tokens.accentBtn; fg = t.tokens.onAccent; bold = true; }
+                case "danger" -> { bg = SkinPageMetrics.errBtnBgColor(t.tokens, t.dark); fg = SkinPageMetrics.onErrBtnColor(t.tokens, t.dark); bold = true; }
+                case "subtle" -> { bg = t.tokens.bg3; fg = t.fgSub; }
                 default -> {
                     if (r.isSoftTonal()) { bg = t.tokens.sc; fg = t.tokens.onSc; }
-                    else if (r.isHardEdge()) { bg = SkinPageMetrics.panelBgColor(t.tokens, t.dark); fg = t.fg; stroke = t.fg; }
                     else { bg = t.bg; fg = t.fg; stroke = t.border; }
                 }
             }
             int ph = t.dp(small ? 10 : 14), pv = t.dp(small ? 5 : 8);
-            if (r.isHardEdge()) {
-                HardShadowDrawable hsd = btn.getBackground() instanceof HardShadowDrawable cur ? cur : new HardShadowDrawable();
-                float sh = t.dpF(SkinPageMetrics.buttonHardShadowDp(r));
-                hsd.configure(bg, stroke != 0 ? stroke : t.fg, t.borderPx(1.5f), 0f, SkinPageMetrics.gcHardShadowColor(t.dark), sh, sh);
-                btn.setBackground(hsd); hsd.applyPaddingTo(btn, ph, pv, ph, pv);
-            } else {
-                GradientDrawable gd = btn.getBackground() instanceof GradientDrawable cur ? cur : new GradientDrawable();
-                gd.setColor(bg); gd.setCornerRadius(t.dpF(SkinPageMetrics.buttonCornerDp(r, small)));
-                gd.setStroke(stroke != 0 ? t.borderPx(1f) : 0, stroke); btn.setBackground(gd); btn.setPadding(ph, pv, ph, pv);
-            }
+            GradientDrawable gd = btn.getBackground() instanceof GradientDrawable cur ? cur : new GradientDrawable();
+            gd.setColor(bg); gd.setCornerRadius(t.dpF(SkinPageMetrics.buttonCornerDp(r, small)));
+            gd.setStroke(stroke != 0 ? t.borderPx(1f) : 0, stroke); btn.setBackground(gd); btn.setPadding(ph, pv, ph, pv);
             styleTv(btn, t, small ? 12.5f : 14f, bold, fg);
         }
     }

@@ -40,7 +40,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-/** 原生 Git 面板（改动 / 历史 / 分支三标签 + 同步栏 + 提交区 + 虚拟化 Diff 视图，5 皮肤 × 2 模式）。 */
+/** 原生 Git 面板（改动 / 历史 / 分支三标签 + 同步栏 + 提交区 + 虚拟化 Diff 视图，4 皮肤 × 2 模式）。 */
 public final class WorkspaceGitPanel extends LinearLayout {
     private static final int MP = ViewGroup.LayoutParams.MATCH_PARENT, WC = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final int ROW_CHANGE = 0, ROW_LOG = 1, ROW_BRANCH = 2, ROW_SECTION = 3, ROW_MORE = 4;
@@ -160,7 +160,7 @@ public final class WorkspaceGitPanel extends LinearLayout {
         for (ImageView b : new ImageView[] { refreshBtn, closeBtn }) b.setBackground(WorkspaceFilesPane.ripple(next, 8, 0));
         ThemeIcons.applyTo(refreshBtn, "ic_refresh", next.fgSub); ThemeIcons.applyTo(closeBtn, "ic_close", next.fgSub);
         WorkspaceGitDiffView.styleTv(hdrTitle, next, 14.5f, true, false, next.fg); WorkspaceGitDiffView.styleTv(hdrSub, next, 11.5f, false, false, next.fgMuted);
-        syncBar.setBackgroundColor(panelBg); branchBg.setColor(pageBg); branchBg.setCornerRadius(next.dpF(r.cornerOrZeroDp(8f)));
+        syncBar.setBackgroundColor(panelBg); branchBg.setColor(pageBg); branchBg.setCornerRadius(next.dpF(8f));
         branchBg.setStroke(sw, sw > 0 ? SkinPageMetrics.cardStrokeColor(next.tokens) : 0); branchPill.setPadding(next.dp(8), next.dp(3), next.dp(8), next.dp(3));
         WorkspaceGitDiffView.styleTv(branchPill, next, 12.5f, true, true, next.fg); WorkspaceGitDiffView.styleTv(upstreamTv, next, 11.5f, false, true, next.fgMuted);
         statePill.applyTheme(next); tabs.applyTheme(next); emptyState.applyTheme(next);
@@ -396,7 +396,7 @@ public final class WorkspaceGitPanel extends LinearLayout {
                 }
                 row.setClickable(true); row.setGravity(Gravity.CENTER_VERTICAL); mlp.topMargin = 0; mlp.bottomMargin = t.dp(5);
                 SkinRules sr = t.tokens.rules; int sw = t.borderPx(SkinPageMetrics.cardStrokeDp(sr));
-                cardBg.setColor(SkinPageMetrics.panelBgColor(t.tokens, t.dark)); cardBg.setCornerRadius(t.dpF(sr.cornerOrZeroDp(9f))); cardBg.setStroke(sw, sw > 0 ? SkinPageMetrics.cardStrokeColor(t.tokens) : 0);
+                cardBg.setColor(SkinPageMetrics.panelBgColor(t.tokens, t.dark)); cardBg.setCornerRadius(t.dpF(9f)); cardBg.setStroke(sw, sw > 0 ? SkinPageMetrics.cardStrokeColor(t.tokens) : 0);
                 row.setBackground(cardBg); row.setPadding(t.dp(9), t.dp(8), t.dp(9), t.dp(8));
                 mainTv.setSingleLine(true); mainTv.setEllipsize(k == ROW_CHANGE ? android.text.TextUtils.TruncateAt.MIDDLE : android.text.TextUtils.TruncateAt.END);
                 if (k == ROW_CHANGE) {
@@ -427,7 +427,7 @@ public final class WorkspaceGitPanel extends LinearLayout {
     private static LayoutParams mw() { return new LayoutParams(MP, WC); }
     private static LayoutParams ww() { return new LayoutParams(WC, WC); }
     private static void styleCheck(TextView tv, GradientDrawable bg, boolean ck, NativeTheme t) {
-        bg.setCornerRadius(t.dpF(t.tokens.rules.cornerOrZeroDp(4f))); bg.setColor(ck ? t.accent : 0); bg.setStroke(t.borderPx(1.5f), ck ? t.accent : t.fgMuted);
+        bg.setCornerRadius(t.dpF(4f)); bg.setColor(ck ? t.accent : 0); bg.setStroke(t.borderPx(1.5f), ck ? t.accent : t.fgMuted);
         tv.setText(ck ? "✓" : ""); WorkspaceGitDiffView.styleTv(tv, t, 10.5f, true, false, t.tokens.onAccent);
     }
     private static TextView addBtn(LinearLayout row, NativeTheme t, String l, String v, int msDp, Runnable cb) { TextView b = PageShellKit.StyledButton.makeButton(row.getContext(), t, l, v, true, cb); row.addView(b, lp(WC, WC, t.dp(msDp), 0, 0, 0, 0f)); return b; }

@@ -122,7 +122,7 @@ final class WorkspaceFileDialogs {
         menu.setPadding(theme.dp(4), theme.dp(4), theme.dp(4), theme.dp(4));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(theme.tokens.bg2);
-        bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f)));
+        bg.setCornerRadius(theme.dpF(10f));
         bg.setStroke(theme.borderPx(1f), theme.tokens.border);
         menu.setBackground(bg);
 

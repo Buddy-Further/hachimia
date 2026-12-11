@@ -1,7 +1,6 @@
 package ha.chi.mia.ui.settings;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
@@ -20,7 +19,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
 import ha.chi.mia.NativeHostBridge;
@@ -74,17 +72,17 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
     private final List<AccentSwatch> accentSwatches = new ArrayList<>(10);
     private final GradientDrawable avatarBg = new GradientDrawable(), profileNameBg = new GradientDrawable();
 
-    private FormControlsKit.SettingRow langRow, skinRow, modeRow, gcPaperRow, accentRow, uiFontRow, readFontRow, fsRow, navPinsRow, motionRow, foldRow, enterRow;
+    private FormControlsKit.SettingRow langRow, skinRow, modeRow, accentRow, uiFontRow, readFontRow, fsRow, navPinsRow, motionRow, foldRow, enterRow;
     private FormControlsKit.SettingBlock profileBlock, fontsBlock, msgActsBlock, topbarBlock;
     private FormControlsKit.SegmentedBar skinSeg, modeSeg, uiFontSeg, readFontSeg, fsSeg, motionSeg, foldSeg;
-    private TextView langBtn, avatarInitialTv, pickAvatarBtn, resetProfileBtn, gcWhiteTv, gcYellowTv, gcResetBtn, importFontBtn, msgActsResetBtn, topbarResetBtn, navPinsBtn, enterBtn;
-    private FrameLayout avatarBox; private ImageView avatarIv; private EditText profileNameEdit; private View gcPaperDivider;
-    private SeekBar gcSeekBar; private GeneralDialogsHelper.WrapRow accentWrap; private LinearLayout fontsListBox, msgActsBox; private TopbarReorderWidget topbarWidget;
+    private TextView langBtn, avatarInitialTv, pickAvatarBtn, resetProfileBtn, importFontBtn, msgActsResetBtn, topbarResetBtn, navPinsBtn, enterBtn;
+    private FrameLayout avatarBox; private ImageView avatarIv; private EditText profileNameEdit;
+    private GeneralDialogsHelper.WrapRow accentWrap; private LinearLayout fontsListBox, msgActsBox; private TopbarReorderWidget topbarWidget;
     private NativeTheme theme; private Bitmap curAvatarBmp, pendingAvatarBmp; private String lastAvatarDataUrl; private FormControlsKit.GoldenDialog activeDialog;
     private SettingsGeneralModels.ProfileData curProfile = SettingsGeneralModels.ProfileData.EMPTY;
     private List<SettingsDeviceModels.UserFontItem> userFonts = List.of();
     private SettingsGeneralModels.MsgActsConfig curMsgActs = SettingsGeneralModels.MsgActsConfig.DEFAULT;
-    private int enterGen; private boolean syncingProfileInput, panePaused, gcDragging, pendingThemeRebuild; private volatile boolean destroyed;
+    private int enterGen; private boolean syncingProfileInput, panePaused; private volatile boolean destroyed;
 
     public GeneralSettingsPane(Context ctx, NativeTheme theme, SettingsHost host) {
         super(ctx);
@@ -105,7 +103,6 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
     @Override public void onResume(int visitToken) { if (destroyed) return; panePaused = false; syncFromPrefs(); Bitmap b = pendingAvatarBmp; pendingAvatarBmp = null; if (b != null && !b.isRecycled()) openAvatarCropper(b); }
     @Override public void onLeave() {
         enterGen++; panePaused = false; clearPendingAvatar();
-        if (!destroyed && gcDragging) { gcDragging = false; commitGcPaper(gcSeekBar.getProgress()); if (pendingThemeRebuild) { pendingThemeRebuild = false; renderMsgActsAndFonts(); } }
         if (!destroyed && !syncingProfileInput) commitNickname();
         dismissActiveDialog();
     }
@@ -127,11 +124,10 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
         for (PageShellKit.CardList c : cards) c.applyTheme(theme); for (FormControlsKit.SettingRow r : settingRows) r.applyTheme(theme);
         for (FormControlsKit.SettingBlock b : settingBlocks) b.applyTheme(theme); for (FormControlsKit.SegmentedBar s : segBars) s.applyTheme(theme);
         for (TextView b : ghostBtns) PageShellKit.StyledButton.styleButton(b, theme, "ghost", true);
-        styleProfileAndPaper(); topbarWidget.applyTheme(theme); syncGcPaperVisibility(); renderAccentSwatches();
-        if (gcDragging) pendingThemeRebuild = true; else { pendingThemeRebuild = false; renderMsgActsAndFonts(); }
+        styleProfile(); topbarWidget.applyTheme(theme); renderAccentSwatches(); renderMsgActsAndFonts();
     }
     @Override public void onLanguageChanged() { if (!destroyed) { syncLabels(); topbarWidget.refreshLanguage(); syncFromPrefs(); renderAccentSwatches(); renderMsgActsAndFonts(); } }
-    @Override public void destroy() { destroyed = true; enterGen++; panePaused = false; gcDragging = false; pendingThemeRebuild = false; clearPendingAvatar(); dismissActiveDialog(); mainHandler.removeCallbacksAndMessages(null); io.shutdownNow(); lastAvatarDataUrl = null; swapAvatarBitmap(null); }
+    @Override public void destroy() { destroyed = true; enterGen++; panePaused = false; clearPendingAvatar(); dismissActiveDialog(); mainHandler.removeCallbacksAndMessages(null); io.shutdownNow(); lastAvatarDataUrl = null; swapAvatarBitmap(null); }
     // ── Card Builders ────────────────────────────────────────────────────────
     private PageShellKit.CardList newCard(Context ctx, LinearLayout root) { PageShellKit.CardList c = new PageShellKit.CardList(ctx, theme); root.addView(c, GeneralDialogsHelper.llp(MP, WC, 0, cards.isEmpty() ? 0 : theme.dp(SkinPageMetrics.G3_DP), 0, 0)); cards.add(c); return c; }
     private void buildProfileCard(Context ctx, LinearLayout root) {
@@ -140,7 +136,7 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
         LinearLayout line = new LinearLayout(ctx); line.setOrientation(LinearLayout.HORIZONTAL); line.setGravity(Gravity.CENTER_VERTICAL);
         avatarBox = new FrameLayout(ctx); avatarBox.setBackground(avatarBg); avatarBox.setClickable(true); avatarBox.setFocusable(true); avatarBox.setOnClickListener(v -> startAvatarPick());
         avatarIv = new ImageView(ctx); avatarIv.setScaleType(ImageView.ScaleType.CENTER_CROP); avatarIv.setClipToOutline(true);
-        avatarIv.setOutlineProvider(new ViewOutlineProvider() { @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), theme.tokens.rules.isHardEdge() ? 0f : v.getWidth() * 0.5f); } });
+        avatarIv.setOutlineProvider(new ViewOutlineProvider() { @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), v.getWidth() * 0.5f); } });
         avatarInitialTv = GeneralDialogsHelper.tv(ctx, theme, 16f, true, theme.tokens.onAccent); avatarInitialTv.setGravity(Gravity.CENTER);
         avatarBox.addView(avatarIv, new LayoutParams(MP, MP)); avatarBox.addView(avatarInitialTv, new LayoutParams(MP, MP));
         line.addView(avatarBox, GeneralDialogsHelper.llp(theme.dp(40), theme.dp(40), 0, 0, theme.dp(10), 0));
@@ -159,18 +155,6 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
         PageShellKit.CardList card = newCard(ctx, root);
         skinSeg = segBar(ctx, k -> { ThemePrefs n = ThemePrefs.read(appCtx).withSkin(k); ThemePrefs.saveSkin(appCtx, k); saveWebTheme(n); }); skinRow = addRow(card, skinSeg, false);
         modeSeg = segBar(ctx, m -> { ThemePrefs n = ThemePrefs.read(appCtx).withMode(m); ThemePrefs.saveMode(appCtx, m); saveWebTheme(n); }); modeRow = addRow(card, modeSeg, false);
-        LinearLayout gcBox = new LinearLayout(ctx); gcBox.setOrientation(LinearLayout.HORIZONTAL); gcBox.setGravity(Gravity.CENTER_VERTICAL);
-        gcWhiteTv = GeneralDialogsHelper.tv(ctx, theme, 12f, false, theme.fgMuted); gcYellowTv = GeneralDialogsHelper.tv(ctx, theme, 12f, false, theme.fgMuted);
-        gcSeekBar = new SeekBar(ctx); gcSeekBar.setMax(100);
-        gcSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) { if (fromUser) { if (gcDragging) { UiPrefsStore.setGcPaper(appCtx, p, false); host.onThemePreferenceChanged(); } else commitGcPaper(p); } }
-            @Override public void onStartTrackingTouch(SeekBar sb) { gcDragging = true; localUiGen.incrementAndGet(); }
-            @Override public void onStopTrackingTouch(SeekBar sb) { gcDragging = false; commitGcPaper(sb.getProgress()); if (pendingThemeRebuild) { pendingThemeRebuild = false; renderMsgActsAndFonts(); } }
-        });
-        gcResetBtn = ghostBtn(ctx, () -> { gcSeekBar.setProgress(UiPrefsCodec.DEFAULT_GC_PAPER); commitGcPaper(UiPrefsCodec.DEFAULT_GC_PAPER); });
-        gcBox.addView(gcWhiteTv, new LinearLayout.LayoutParams(WC, WC)); LinearLayout.LayoutParams sLp = GeneralDialogsHelper.llp(0, WC, theme.dp(6), 0, theme.dp(6), 0); sLp.weight = 1f;
-        gcBox.addView(gcSeekBar, sLp); gcBox.addView(gcYellowTv, new LinearLayout.LayoutParams(WC, WC)); gcBox.addView(gcResetBtn, GeneralDialogsHelper.llp(WC, WC, theme.dp(8), 0, 0, 0));
-        gcPaperRow = addRow(card, gcBox, false); int gcIdx = card.indexOfChild(gcPaperRow); gcPaperDivider = gcIdx > 0 ? card.getChildAt(gcIdx - 1) : null;
         accentWrap = new GeneralDialogsHelper.WrapRow(ctx, theme.dp(7), theme.dp(7)); addAccentSwatch(ctx, "", "default");
         for (SettingsGeneralModels.AccentPreset p : SettingsGeneralModels.ACCENT_PRESETS) addAccentSwatch(ctx, p.hex(), p.label());
         addAccentSwatch(ctx, "custom", "自定颜色"); accentRow = addRow(card, accentWrap, false);
@@ -203,9 +187,8 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
         header.setTitle(NativeTheme.t("通用")); setRowCopy(langRow, "语言", null);
         setRowCopy(profileBlock.headerRow(), "头像与昵称", "显示在侧栏左下角；导出使用月报时也会印上");
         avatarBox.setContentDescription(NativeTheme.t("换头像")); pickAvatarBtn.setText(NativeTheme.t("换头像")); resetProfileBtn.setText(NativeTheme.t("还原")); profileNameEdit.setHint(NativeTheme.t("昵称"));
-        setRowCopy(skinRow, "外观", "默认拾色（AGY 莫奈取色），可切换原生、「求索」「逐月」「构成」"); skinSeg.setOptions(buildSkinOptions());
+        setRowCopy(skinRow, "外观", "默认拾色（AGY 莫奈取色），可切换原生、「求索」「逐月」"); skinSeg.setOptions(buildSkinOptions());
         setRowCopy(modeRow, "深浅", null); modeSeg.setOptions(toSegOptions(SettingsGeneralModels.MODE_OPTIONS));
-        setRowCopy(gcPaperRow, "纸色", "构成浅色的底色：往左偏白，往右偏黄"); gcWhiteTv.setText(NativeTheme.t("白")); gcYellowTv.setText(NativeTheme.t("黄")); gcResetBtn.setText(NativeTheme.t("还原"));
         setRowCopy(accentRow, "强调色", "按钮、链接与选中项颜色（随深浅色自动适配对比度）");
         setRowCopy(uiFontRow, "界面字体", "默认用应用自带的 Inter 与思源黑体，不受系统字体主题影响");
         setRowCopy(readFontRow, "回复字体", "Antigravity 回复正文的字体");
@@ -226,7 +209,7 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
         curProfile = SettingsGeneralModels.ProfileData.parse(UiPrefsStore.getString(appCtx, "cc.profile", ""));
         syncingProfileInput = true; if (!profileNameEdit.hasFocus()) profileNameEdit.setText(curProfile.name()); syncingProfileInput = false; renderProfileAvatar();
         ThemePrefs tp = ThemePrefs.read(appCtx);
-        skinSeg.setSelected(tp.skin); modeSeg.setSelected(tp.mode); gcSeekBar.setProgress(UiPrefsStore.getGcPaper(appCtx)); syncGcPaperVisibility(); syncFontBars(tp); fsSeg.setSelected(tp.fs);
+        skinSeg.setSelected(tp.skin); modeSeg.setSelected(tp.mode); syncFontBars(tp); fsSeg.setSelected(tp.fs);
         Map<String, Object> uiMap = UiPrefsCodec.parseUiMap(UiPrefsStore.getUiJson(appCtx));
         curMsgActs = SettingsGeneralModels.MsgActsConfig.parse(uiMap.get("msgActs")); topbarWidget.setConfig(SettingsGeneralModels.TopbarConfig.parse(uiMap.get("topbar")));
         motionSeg.setSelected(UiPrefsCodec.normalizeMotionMode(UiPrefsStore.getString(appCtx, "cc.motion", "auto")));
@@ -243,7 +226,7 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
                 if (destroyed || !host.isCatVisible(CAT_ID, visit)) return;
                 boolean themeChanged = false;
                 if (fr.ok() && fr.data() != null) { userFonts = fr.data().items(); themeChanged |= reconcileMissingFonts(); }
-                if (ur.ok() && ur.prefs() != null && localUiGen.get() == uiSnap && !gcDragging) { themeChanged |= reconcileRemoteUiPrefs(ur.prefs()); syncFromPrefs(); }
+                if (ur.ok() && ur.prefs() != null && localUiGen.get() == uiSnap) { themeChanged |= reconcileRemoteUiPrefs(ur.prefs()); syncFromPrefs(); }
                 else if (fr.ok() && fr.data() != null) { syncFontBars(ThemePrefs.read(appCtx)); renderMsgActsAndFonts(); }
                 if (themeChanged) host.onThemePreferenceChanged();
             });
@@ -261,12 +244,11 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
         for (Map.Entry<String, Object> e : remote.entrySet()) if (e.getKey() != null && e.getValue() != null) nextUi.put(e.getKey(), e.getValue());
         Map<String, String> prev = NativeHostBridge.readUiPrefs(appCtx);
         String prevAcc = AccentAdjuster.normalizeHex6(prev.get(ThemePrefs.KEY_ACCENT)), nextAcc = AccentAdjuster.normalizeHex6(MiniJson.str(nextUi, "accent", ""));
-        String prevGc = prev.getOrDefault(ThemePrefs.KEY_GC_PAL_LIGHT, ""), nextGc = UiPrefsCodec.buildGcPalLight(UiPrefsCodec.gcPaperFromUi(nextUi));
         boolean staleScoped = nextAcc.isEmpty() && (!prev.getOrDefault(ThemePrefs.KEY_ACCENT_LIGHT, "").isEmpty() || !prev.getOrDefault(ThemePrefs.KEY_ACCENT_DARK, "").isEmpty());
         if (staleScoped) ThemePrefs.saveAccent(appCtx, "");
         UiPrefsStore.putString(appCtx, "cc.ui", JsonWriter.stringify(nextUi));
         if (!Objects.equals(prevUi.get("topbar"), nextUi.get("topbar"))) host.onUiPrefChanged("topbar", nextUi.get("topbar"));
-        return !nextAcc.equals(prevAcc) || staleScoped || !nextGc.equals(prevGc);
+        return !nextAcc.equals(prevAcc) || staleScoped;
     }
     private void addAccentSwatch(Context ctx, String key, String label) {
         ImageView iv = new ImageView(ctx); iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -294,7 +276,6 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
                 on = sw.key.equals(cur); fill = previewAccent(sw.key, isShise, base.bg); sw.view.setContentDescription(NativeTheme.t(sw.labelKey));
                 if (on) ThemeIcons.applyTo(sw.view, "ic_check", contrastInk(fill)); else sw.view.setImageDrawable(null);
             }
-            sw.bg.setShape(theme.tokens.rules.isHardEdge() ? GradientDrawable.RECTANGLE : GradientDrawable.OVAL);
             sw.bg.setColor(fill); sw.bg.setStroke(on ? stOn : stOff, on ? theme.fg : ring);
         }
     }
@@ -316,7 +297,6 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
         showTrackedDialog(onDis -> GeneralDialogsHelper.showChoiceDialog(getContext(), theme, NativeTheme.t("回车键"), items, cur, val -> { String norm = "newline".equals(val) ? "newline" : "send"; UiPrefsStore.putString(appCtx, "cc.enterKey", norm); enterBtn.setText(NativeTheme.t("newline".equals(norm) ? "换行（Ctrl + 回车或点发送键发出）" : "发送（Shift + 回车换行）")); }, onDis));
     }
     private void saveWebTheme(ThemePrefs next) { UiPrefsStore.putString(appCtx, "ccapp.theme", next.encodeWebThemePref()); host.onThemePreferenceChanged(); }
-    private void commitGcPaper(int rawVal) { int v = Math.max(0, Math.min(100, rawVal)); localUiGen.incrementAndGet(); UiPrefsStore.setGcPaper(appCtx, v, true); saveUiPrefRemote("gcPaper", v == UiPrefsCodec.DEFAULT_GC_PAPER ? null : v); host.onThemePreferenceChanged(); }
     private void openAccentPicker() { showTrackedDialog(onDis -> GeneralDialogsHelper.showAccentPicker(getContext(), theme, readRawAccentSeed(), this::applyAccentHex, onDis)); }
     private void applyAccentHex(String rawHex) { String norm = SettingsGeneralModels.normalizeHex6(rawHex); ThemePrefs.saveAccent(appCtx, norm); persistUiPatch("accent", norm.isEmpty() ? null : norm); host.onThemePreferenceChanged(); renderAccentSwatches(); }
     private void openFontPicker(String slot) {
@@ -404,19 +384,15 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
         else { avatarIv.setImageDrawable(null); avatarIv.setVisibility(GONE); avatarInitialTv.setVisibility(VISIBLE); }
         if (old != next) recycleSafe(old);
     }
-    private void styleProfileAndPaper() {
-        SkinRules r = theme.tokens.rules;
-        avatarBg.setCornerRadius(theme.dpF(r.isHardEdge() ? 0f : 20f)); avatarBg.setColor(r.isHardEdge() ? theme.accent : theme.tokens.accentBtn);
-        avatarBg.setStroke(r.isHardEdge() ? theme.borderPx(1.5f) : 0, theme.fg); avatarIv.invalidateOutline();
+    private void styleProfile() {
+        avatarBg.setCornerRadius(theme.dpF(20f)); avatarBg.setColor(theme.tokens.accentBtn);
+        avatarBg.setStroke(0, 0); avatarIv.invalidateOutline();
         avatarInitialTv.setTextColor(theme.tokens.onAccent); avatarInitialTv.setTypeface(theme.uiBoldTypeface);
-        profileNameBg.setColor(SkinPageMetrics.inputBgColor(theme.tokens, theme.dark)); profileNameBg.setCornerRadius(theme.dpF(r.isHardEdge() ? 0f : 10f));
-        profileNameBg.setStroke(theme.borderPx(r.isHardEdge() ? 1.5f : 1f), r.isHardEdge() ? theme.fg : theme.border);
+        profileNameBg.setColor(SkinPageMetrics.inputBgColor(theme.tokens, theme.dark)); profileNameBg.setCornerRadius(theme.dpF(10f));
+        profileNameBg.setStroke(theme.borderPx(1f), theme.border);
         profileNameEdit.setPadding(theme.dp(10), theme.dp(7), theme.dp(10), theme.dp(7)); profileNameEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(14f));
         profileNameEdit.setTypeface(theme.uiTypeface); profileNameEdit.setTextColor(theme.fg); profileNameEdit.setHintTextColor(theme.tokens.fg3Decor); FormControlsKit.applyAccentCursor(profileNameEdit, theme);
-        gcWhiteTv.setTextColor(theme.fgMuted); gcWhiteTv.setTypeface(theme.uiTypeface); gcYellowTv.setTextColor(theme.fgMuted); gcYellowTv.setTypeface(theme.uiTypeface);
-        gcSeekBar.setProgressTintList(ColorStateList.valueOf(theme.accent)); gcSeekBar.setThumbTintList(ColorStateList.valueOf(theme.accent));
     }
-    private void syncGcPaperVisibility() { int vis = (theme != null && theme.tokens.rules.isHardEdge() && !theme.dark) ? VISIBLE : GONE; gcPaperRow.setVisibility(vis); if (gcPaperDivider != null) gcPaperDivider.setVisibility(vis); }
     private void syncFontBars(ThemePrefs tp) { syncFontSlotBar("uifont", uiFontSeg, tp.uifont); syncFontSlotBar("readfont", readFontSeg, tp.readfont); }
     private void syncFontSlotBar(String slot, FormControlsKit.SegmentedBar bar, String curPref) {
         List<SettingsGeneralModels.ChoiceOption> base = "uifont".equals(slot) ? SettingsGeneralModels.UI_FONT_OPTIONS : SettingsGeneralModels.READ_FONT_OPTIONS;
@@ -438,6 +414,6 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
     private static int contrastInk(int bg) { return ThemeTokens.contrastRatio(0xFFFFFFFF, bg) >= ThemeTokens.contrastRatio(0xFF141414, bg) ? 0xFFFFFFFF : 0xFF141414; }
     private static List<FormControlsKit.SegmentedBar.Option> toSegOptions(List<SettingsGeneralModels.ChoiceOption> src) { List<FormControlsKit.SegmentedBar.Option> out = new ArrayList<>(src.size()); for (SettingsGeneralModels.ChoiceOption o : src) out.add(new FormControlsKit.SegmentedBar.Option(o.value(), NativeTheme.t(o.label()))); return out; }
     private static void recycleSafe(Bitmap b) { if (b != null && !b.isRecycled()) b.recycle(); }
-    private static List<FormControlsKit.SegmentedBar.Option> buildSkinOptions() { List<FormControlsKit.SegmentedBar.Option> out = new ArrayList<>(ThemePalettes.WEB_SKINS.length); for (String key : ThemePalettes.WEB_SKINS) { SkinRules r = SkinRules.forSkin(key); out.add(new FormControlsKit.SegmentedBar.Option(key, NativeTheme.t(r.isSoftTonal() ? "拾色" : (r.isPaper() ? "原生" : (r.isMinimal() ? "求索" : (r.isCrispMono() ? "逐月" : "构成")))))); } return out; }
+    private static List<FormControlsKit.SegmentedBar.Option> buildSkinOptions() { List<FormControlsKit.SegmentedBar.Option> out = new ArrayList<>(ThemePalettes.WEB_SKINS.length); for (String key : ThemePalettes.WEB_SKINS) { SkinRules r = SkinRules.forSkin(key); out.add(new FormControlsKit.SegmentedBar.Option(key, NativeTheme.t(r.isSoftTonal() ? "拾色" : (r.isPaper() ? "原生" : (r.isMinimal() ? "求索" : "逐月"))))); } return out; }
     private record AccentSwatch(String key, String labelKey, ImageView view, GradientDrawable bg) {}
 }

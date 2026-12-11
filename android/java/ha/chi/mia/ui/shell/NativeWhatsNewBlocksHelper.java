@@ -19,7 +19,6 @@ import ha.chi.mia.ui.model.InlineSpan;
 import ha.chi.mia.ui.model.WhatsNewDoc;
 import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.widgets.ParagraphBindHelper;
 import ha.chi.mia.ui.widgets.ParagraphTextView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
@@ -35,7 +34,6 @@ final class NativeWhatsNewBlocksHelper {
     private NativeWhatsNewBlocksHelper() {}
 
     static TextView buildVersionPill(Context ctx, NativeTheme t, String version, int pillFg) {
-        SkinRules rules = t.tokens.rules;
         TextView tv = new TextView(ctx);
         tv.setText("v" + version);
         tv.setTextColor(pillFg);
@@ -47,8 +45,7 @@ final class NativeWhatsNewBlocksHelper {
         tv.setPadding(t.dp(8), t.dp(3), t.dp(8), t.dp(3));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(t.accentSoft);
-        bg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(999f)));
-        if (rules.isHardEdge()) bg.setStroke(t.borderPx(1f), t.fg);
+        bg.setCornerRadius(t.dpF(999f));
         tv.setBackground(bg);
         return tv;
     }
@@ -112,15 +109,13 @@ final class NativeWhatsNewBlocksHelper {
         ParagraphTextView tv = buildRichView(ctx, t, b.text(), b.spans(), t.bodySp, bodyLhPx,
             t.fg, t.readTypeface, onLink);
         if (lead) {
-            SkinRules rules = t.tokens.rules;
             LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setPadding(t.dp(14), t.dp(11), t.dp(14), t.dp(11));
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(NativeWhatsNewDialog.resolveLeadBgColor(t.tokens, t.dark));
-            bg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(12f)));
-            bg.setStroke(t.borderPx(rules.isHardEdge() ? 1.5f : 1f),
-                rules.strokeColor(t.tokens.borderSubtle, t.tokens));
+            bg.setCornerRadius(t.dpF(12f));
+            bg.setStroke(t.borderPx(1f), t.tokens.borderSubtle);
             card.setBackground(bg);
             card.addView(tv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -153,7 +148,7 @@ final class NativeWhatsNewBlocksHelper {
             View accentBar = new View(ctx);
             GradientDrawable barBg = new GradientDrawable();
             barBg.setColor(t.accent);
-            barBg.setCornerRadius(t.dpF(t.tokens.rules.cornerOrZeroDp(1.5f)));
+            barBg.setCornerRadius(t.dpF(1.5f));
             accentBar.setBackground(barBg);
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(t.dp(3), t.dp(14));
             blp.setMarginEnd(t.dp(8));

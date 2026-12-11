@@ -61,7 +61,6 @@ public final class SettingsModelsWave4Test {
         testOpsTroubleshootingLedgerRuntimeAndBytes();
 
         // 5. UiPrefsCodec
-        testUiPrefsCodecGcToneAndPaletteBoundaries();
         testUiPrefsCodecDraftLruAliasesAndUiHelpers();
 
         System.out.println("PASS SettingsModelsWave4Test (" + passed + " assertions)");
@@ -1407,39 +1406,6 @@ public final class SettingsModelsWave4Test {
 
     // ── 5. UiPrefsCodec ───────────────────────────────────────────────────
 
-    private static void testUiPrefsCodecGcToneAndPaletteBoundaries() {
-        // gcTone exact points matching theme.js:229-235 + clamping + invalid passthrough
-        check("#f8f8f8".equals(UiPrefsCodec.gcTone("#f3eee3", 0)), "gcTone(#f3eee3, 0) == #f8f8f8");
-        check("#f6f3ee".equals(UiPrefsCodec.gcTone("#f3eee3", 25)), "gcTone(#f3eee3, 25) == #f6f3ee");
-        check("#f3eee3".equals(UiPrefsCodec.gcTone("#f3eee3", 50)), "gcTone(#f3eee3, 50) identity");
-        check("#f0e9d8".equals(UiPrefsCodec.gcTone("#f3eee3", 75)), "gcTone(#f3eee3, 75) == #f0e9d8");
-        check("#eee4ce".equals(UiPrefsCodec.gcTone("#f3eee3", 100)), "gcTone(#f3eee3, 100) == #eee4ce");
-        check("#494949".equals(UiPrefsCodec.gcTone("#4f483d", 0)), "gcTone dark color at 0");
-        check("#4f483d".equals(UiPrefsCodec.gcTone("#4f483d", 50)), "gcTone dark color at 50");
-        check("#554731".equals(UiPrefsCodec.gcTone("#4f483d", 100)), "gcTone dark color at 100");
-        check(UiPrefsCodec.gcTone("#f3eee3", -50).equals(UiPrefsCodec.gcTone("#f3eee3", 0)), "gcTone clamps v < 0");
-        check(UiPrefsCodec.gcTone("#f3eee3", 150).equals(UiPrefsCodec.gcTone("#f3eee3", 100)), "gcTone clamps v > 100");
-        check("".equals(UiPrefsCodec.gcTone(null, 50))
-            && "#fff".equals(UiPrefsCodec.gcTone("#fff", 50))
-            && "#zzzzzz".equals(UiPrefsCodec.gcTone("#zzzzzz", 50)),
-            "gcTone invalid hex passthrough");
-
-        // buildGcPalLight boundaries: 50 -> "", 0 / 100 / 49 / 51 / <0 / >100
-        check("".equals(UiPrefsCodec.buildGcPalLight(50)), "buildGcPalLight(50) == empty string");
-        String pal0 = UiPrefsCodec.buildGcPalLight(0);
-        String pal100 = UiPrefsCodec.buildGcPalLight(100);
-        check("#f8f8f8,#fcfcfc,#f3f3f3,#d6d6d6,#1a1a1a,#494949,#636363,#c8211b".equals(pal0),
-            "buildGcPalLight(0) exact 8-color palette");
-        check("#eee4ce,#f8f2e2,#dfd1b1,#c4ae7e,#1a1a1a,#554731,#736147,#c8211b".equals(pal100),
-            "buildGcPalLight(100) exact 8-color palette");
-        check(pal0.equals(UiPrefsCodec.buildGcPalLight(-1)), "buildGcPalLight(-1) clamps to 0");
-        check(pal100.equals(UiPrefsCodec.buildGcPalLight(101)), "buildGcPalLight(101) clamps to 100");
-        String[] pal49 = UiPrefsCodec.buildGcPalLight(49).split(",");
-        String[] pal51 = UiPrefsCodec.buildGcPalLight(51).split(",");
-        check(pal49.length == 8 && pal51.length == 8 && "#1a1a1a".equals(pal49[4]) && "#c8211b".equals(pal51[7]),
-            "buildGcPalLight(49/51) produce 8-color strings with fixed ink/danger slots");
-    }
-
     private static void testUiPrefsCodecDraftLruAliasesAndUiHelpers() {
         // Draft key validation & path extraction
         check(UiPrefsCodec.isDraftKey("cc.draft:/sdcard/a.txt")
@@ -1528,16 +1494,14 @@ public final class SettingsModelsWave4Test {
         // cc.ui helpers
         check(UiPrefsCodec.parseUiMap("{bad").isEmpty() && UiPrefsCodec.parseUiMap("[1,2]").isEmpty(),
             "parseUiMap falls back to empty map");
-        String ui1 = UiPrefsCodec.withUiField("{\"gcPaper\":75}", "motion", "off");
-        check(UiPrefsCodec.gcPaperFromUi(ui1) == 75 && "off".equals(UiPrefsCodec.motionModeFromUi(ui1)),
-            "withUiField adds field, gcPaperFromUi & motionModeFromUi read back");
-        String ui2 = UiPrefsCodec.withUiField(ui1, "gcPaper", null);
-        check(UiPrefsCodec.gcPaperFromUi(ui2) == UiPrefsCodec.DEFAULT_GC_PAPER,
-            "withUiField(null) removes field so gcPaperFromUi returns 50");
-        check(UiPrefsCodec.gcPaperFromUi("{\"gcPaper\":-10}") == 0
-            && UiPrefsCodec.gcPaperFromUi("{\"gcPaper\":150}") == 100
-            && UiPrefsCodec.gcPaperFromUi("{\"gcPaper\":73.6}") == 74,
-            "gcPaperFromUi clamps and rounds");
+        String ui1 = UiPrefsCodec.withUiField("{\"extImg\":true}", "motion", "off");
+        check(Boolean.TRUE.equals(UiPrefsCodec.parseUiMap(ui1).get("extImg"))
+                && "off".equals(UiPrefsCodec.motionModeFromUi(ui1)),
+            "withUiField adds field while preserving siblings and motionModeFromUi reads back");
+        String ui2 = UiPrefsCodec.withUiField(ui1, "extImg", null);
+        check(!UiPrefsCodec.parseUiMap(ui2).containsKey("extImg")
+                && "off".equals(UiPrefsCodec.motionModeFromUi(ui2)),
+            "withUiField(null) removes target field while preserving siblings");
         check("auto".equals(UiPrefsCodec.normalizeMotionMode("invalid"))
             && "on".equals(UiPrefsCodec.normalizeMotionMode("on"))
             && "off".equals(UiPrefsCodec.normalizeMotionMode("off")),

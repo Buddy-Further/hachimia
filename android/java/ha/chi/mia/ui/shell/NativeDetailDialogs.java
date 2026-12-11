@@ -209,7 +209,7 @@ final class NativeDetailDialogs {
         if (w != null && theme != null) {
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(theme.tokens.bg2);
-            bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(16f)));
+            bg.setCornerRadius(theme.dpF(16f));
             int strokePx = borderStrokePx(theme);
             if (strokePx > 0) bg.setStroke(strokePx, borderStrokeColor(theme));
             w.setBackgroundDrawable(bg);
@@ -238,11 +238,11 @@ final class NativeDetailDialogs {
 
     private static int borderStrokePx(NativeTheme theme) {
         if (theme == null || theme.tokens.borderCardDp <= 0f) return 0;
-        return Math.max(1, Math.round(theme.dpF(theme.tokens.rules.dialogStrokeDp(theme.tokens.borderCardDp))));
+        return Math.max(1, Math.round(theme.dpF(theme.tokens.borderCardDp)));
     }
 
     private static int borderStrokeColor(NativeTheme theme) {
-        return theme.tokens.rules.strokeColor(theme.tokens.borderSubtle, theme.tokens);
+        return theme.tokens.borderSubtle;
     }
 
     private static ScrollView buildMonoScroll(Context ctx, NativeTheme theme, String content) {

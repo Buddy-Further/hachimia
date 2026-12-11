@@ -99,20 +99,6 @@ public final class UiPrefsStore {
         putString(ctx, "cc.ui", UiPrefsCodec.withUiField(getUiJson(ctx), field, val));
     }
 
-    public static int getGcPaper(Context ctx) { return UiPrefsCodec.gcPaperFromUi(getUiJson(ctx)); }
-
-    public static void setGcPaper(Context ctx, int val, boolean persist) {
-        if (ctx == null) return;
-        int clamped = Math.max(0, Math.min(100, val));
-        String pal = UiPrefsCodec.buildGcPalLight(clamped);
-        NativeHostBridge.writeUiPref(ctx, ThemePrefs.KEY_GC_PAL_LIGHT, pal);
-        if (persist) {
-            updateUiField(ctx, "gcPaper", clamped == UiPrefsCodec.DEFAULT_GC_PAPER ? null : clamped);
-        } else {
-            dispatchChanged(ThemePrefs.KEY_GC_PAL_LIGHT, pal);
-        }
-    }
-
     private static void saveDraftByKey(Context ctx, String key, String value) {
         SharedPreferences sp = draftPrefs(ctx);
         Map<String, String> orig = new LinkedHashMap<>();
@@ -168,7 +154,7 @@ public final class UiPrefsStore {
         String skin, mode;
         if (pref.startsWith("qs-")) { skin = ThemePrefs.SKIN_QIUSUO; mode = pref.substring(3); }
         else if (pref.startsWith("zy-")) { skin = ThemePrefs.SKIN_ZHUYUE; mode = pref.substring(3); }
-        else if (pref.startsWith("gc-")) { skin = ThemePrefs.SKIN_GOUCHENG; mode = pref.substring(3); }
+        else if (pref.startsWith("gc-")) { skin = ThemePrefs.SKIN_SHISE; mode = pref.substring(3); }
         else if (pref.startsWith("ss-")) { skin = ThemePrefs.SKIN_SHISE; mode = pref.substring(3); }
         else if ("auto".equals(pref) || "light".equals(pref) || "dark".equals(pref)) {
             skin = ThemePrefs.SKIN_NATIVE; mode = pref;
@@ -183,10 +169,6 @@ public final class UiPrefsStore {
         String nextAccent = AccentAdjuster.normalizeHex6(MiniJson.str(uiMap, "accent", ""));
         String curAccent = AccentAdjuster.normalizeHex6(curUi.get(ThemePrefs.KEY_ACCENT));
         if (!nextAccent.equals(curAccent)) ThemePrefs.saveAccent(ctx, nextAccent);
-        String nextGcPal = UiPrefsCodec.buildGcPalLight(UiPrefsCodec.gcPaperFromUi(uiMap));
-        if (!nextGcPal.equals(curUi.getOrDefault(ThemePrefs.KEY_GC_PAL_LIGHT, ""))) {
-            NativeHostBridge.writeUiPref(ctx, ThemePrefs.KEY_GC_PAL_LIGHT, nextGcPal);
-        }
         if (uiMap.containsKey("motion")) UiMotion.setMode(UiPrefsCodec.motionModeFromUi(uiMap));
     }
 

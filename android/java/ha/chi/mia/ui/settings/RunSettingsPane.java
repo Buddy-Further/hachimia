@@ -376,9 +376,9 @@ public final class RunSettingsPane extends FrameLayout implements SettingsCatPan
     private static ExecutorService daemonIo(String name) { return Executors.newSingleThreadExecutor(r -> { Thread th = new Thread(r, name); th.setDaemon(true); return th; }); }
     private void styleInputBg(GradientDrawable bg, boolean focused) {
         SkinRules r = theme.tokens.rules; bg.setColor(SkinPageMetrics.inputBgColor(theme.tokens, theme.dark));
-        bg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(r.isSoftTonal() ? 12f : 9f)));
-        int sw = theme.borderPx(focused ? 1.5f : (r.isHardEdge() ? 1.5f : (r.isSoftTonal() ? 0f : 1f)));
-        bg.setStroke(sw, sw > 0 ? (focused ? theme.accent : (r.isHardEdge() ? theme.fg : theme.border)) : 0);
+        bg.setCornerRadius(theme.dpF(r.isSoftTonal() ? 12f : 9f));
+        int sw = theme.borderPx(focused ? 1.5f : (r.isSoftTonal() ? 0f : 1f));
+        bg.setStroke(sw, sw > 0 ? (focused ? theme.accent : theme.border) : 0);
     }
     private void styleEditText(EditText et, NativeTheme t, GradientDrawable bg, boolean focused) {
         styleInputBg(bg, focused); et.setPadding(t.dp(10), t.dp(7), t.dp(10), t.dp(7)); et.setTextColor(t.fg); et.setHintTextColor(t.fgMuted);

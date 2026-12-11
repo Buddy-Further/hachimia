@@ -250,15 +250,14 @@ public final class TableBlockView extends HorizontalScrollView {
             cellPaint.setTypeface(t.readTypeface);
             cellPaint.setColor(SkinVisuals.tableCellFgColor(t.tokens));
 
-            boolean gc = t.tokens.rules.isHardEdge();
             fillPaint.setStyle(Paint.Style.FILL);
             borderPaint.setStyle(Paint.Style.STROKE);
             borderPaint.setColor(t.tableBorder);
             borderPaint.setStrokeWidth(t.borderPx(1f));
 
             outerBorderPaint.setStyle(Paint.Style.STROKE);
-            outerBorderPaint.setColor(gc ? t.fg : t.tableBorder);
-            outerBorderPaint.setStrokeWidth(t.borderPx(gc ? 1.5f : 1f));
+            outerBorderPaint.setColor(t.tableBorder);
+            outerBorderPaint.setStrokeWidth(t.borderPx(1f));
 
             invalidateOutline();
             if (typoChanged) {
@@ -500,7 +499,7 @@ public final class TableBlockView extends HorizontalScrollView {
                     }
                 }
 
-                // 全皮肤外框 1dp（构成皮肤 1.5dp）描边
+                // 全皮肤外框 1dp 描边
                 float half = outerBorderPaint.getStrokeWidth() * 0.5f;
                 if (r > 0f) {
                     canvas.drawRoundRect(half, half, totalWidth - half, totalHeight - half, r, r, outerBorderPaint);

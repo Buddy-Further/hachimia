@@ -61,7 +61,7 @@ final class CodeBlockChromeHelper {
     ) {
         SkinRules rules = theme.tokens.rules;
         float r = theme.dpF(rules.codeBlockCornerDp());
-        int strokeW = theme.borderPx(rules.isHardEdge() ? 1.5f : 1f);
+        int strokeW = theme.borderPx(1f);
         int strokeColor = rules.codeCardOutlineColor(theme.tokens);
 
         if (host.getPaddingLeft() != strokeW || host.getPaddingTop() != strokeW) {
@@ -76,7 +76,7 @@ final class CodeBlockChromeHelper {
         headRadii[0] = headRadii[1] = headRadii[2] = headRadii[3] = innerR;
         headRadii[4] = headRadii[5] = headRadii[6] = headRadii[7] = 0f;
         headBg.setCornerRadii(headRadii);
-        headerDivider.configure(rules.strokeColor(strokeColor, theme.tokens), theme.dpF(3f), theme.dpF(3f));
+        headerDivider.configure(strokeColor, theme.dpF(3f), theme.dpF(3f));
 
         langText.setTextColor(theme.tokens.fg3Decor);
         metaText.setTextColor(theme.fgMuted);
@@ -95,12 +95,11 @@ final class CodeBlockChromeHelper {
     }
 
     static void styleBtn(TextView b, GradientDrawable bg, NativeTheme t, float radiusDp, boolean accentText) {
-        boolean gc = t.tokens.rules.isHardEdge();
         b.setTextColor(accentText ? t.accent : t.fgSub);
         b.setTypeface(t.uiBoldTypeface);
         bg.setColor(t.tokens.bg3);
-        bg.setCornerRadius(t.dpF(t.tokens.rules.cornerOrZeroDp(radiusDp)));
-        bg.setStroke(gc ? t.borderPx(1.5f) : 0, t.fg);
+        bg.setCornerRadius(t.dpF(radiusDp));
+        bg.setStroke(0, 0);
     }
 
     static void updateLayoutChrome(

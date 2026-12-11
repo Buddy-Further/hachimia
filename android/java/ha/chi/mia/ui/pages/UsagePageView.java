@@ -26,7 +26,6 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
 import ha.chi.mia.ui.theme.UiPrefsStore;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.util.ArrayList;
@@ -55,7 +54,6 @@ public final class UsagePageView extends FrameLayout implements CenterPageView {
     private final LinearLayout acctCard, acctCurBox, acctOthersBox, dailyCard, dailyTableBox, modelsCard, topCard;
     private final UsageChartsView.EnergySectionView energyCard;
     private final GradientDrawable[] cardGds = new GradientDrawable[5];
-    private final HardShadowDrawable[] cardHsds = new HardShadowDrawable[5];
     private final TextView acctTitleTv, acctNameTv, acctRefBtn, warnLblTv, dailyTitleTv, dailySubTv, modelsTitleTv, modelsSubTv;
     private final TextView topTitleTv, topSubTv, posterBtn, csvBtn, manageBtn, importTv;
     private final FormControlsKit.ToggleSwitch warnSwitch;
@@ -93,7 +91,7 @@ public final class UsagePageView extends FrameLayout implements CenterPageView {
         scrollView.addView(pageWrap, new FrameLayout.LayoutParams(MP, WC));
         addView(scrollView, new LayoutParams(MP, MP));
         LinearLayout body = pageWrap.content();
-        for (int i = 0; i < cardGds.length; i++) { cardGds[i] = new GradientDrawable(); cardHsds[i] = new HardShadowDrawable(); }
+        for (int i = 0; i < cardGds.length; i++) cardGds[i] = new GradientDrawable();
 
         errBanner = new PageShellKit.BannerView(ctx, theme, "warn", ""); errBanner.setVisibility(GONE);
         body.addView(errBanner, mlp(MP, WC, 0, 0, 0, theme.dp(12)));
@@ -116,7 +114,7 @@ public final class UsagePageView extends FrameLayout implements CenterPageView {
         // 2. 4 KPI 指标格
         kpiGrid = new UsageChartsView.KpiGrid(ctx, theme.dp(10));
         quotaTile = new PageShellKit.KpiTile(ctx, theme, "", "—", ""); quotaTile.setVisibility(GONE);
-        quotaGroupSeg = new FormControlsKit.SegmentedBar(ctx, theme); quotaGroupSeg.setVisibility(GONE);
+        quotaGroupSeg = new FormControlsKit.SegmentedBar(ctx, theme); quotaGroupSeg.setCompact(true); quotaGroupSeg.setVisibility(GONE);
         quotaGroupSeg.setOnSelect(k -> { quotaGroupKey = k; renderKpis(); });
         quotaTile.addView(quotaGroupSeg, 1, mlp(WC, WC, 0, theme.dp(6), 0, 0));
         todayTile = new PageShellKit.KpiTile(ctx, theme, "", "0", ""); monthTile = new PageShellKit.KpiTile(ctx, theme, "", "0", ""); cacheTile = new PageShellKit.KpiTile(ctx, theme, "", "—", "");
@@ -187,7 +185,7 @@ public final class UsagePageView extends FrameLayout implements CenterPageView {
         if (next == null) return; theme = next;
         setBackgroundColor(SkinPageMetrics.pageBgColor(next.tokens, next.dark)); pageWrap.applyTheme(next);
         View[] cards = { acctCard, dailyCard, modelsCard, topCard, energyCard };
-        for (int i = 0; i < cards.length; i++) PageShellKit.applyCardChrome(cards[i], next, cardGds[i], cardHsds[i], 14, 12);
+        for (int i = 0; i < cards.length; i++) PageShellKit.applyCardChrome(cards[i], next, cardGds[i], 14, 12);
         errBanner.applyTheme(next); warnSwitch.applyTheme(next); quotaGroupSeg.applyTheme(next); dailyViewSeg.applyTheme(next);
         kpiGrid.setGapPx(next.dp(10)); quotaTile.applyTheme(next); todayTile.applyTheme(next); monthTile.applyTheme(next); cacheTile.applyTheme(next);
         dailyChart.applyTheme(next); modelBar.applyTheme(next); energyCard.applyTheme(next);

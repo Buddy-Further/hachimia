@@ -68,7 +68,7 @@ final class DrawerRowBinder {
             DrawerRowStyleHelper.styleTv(h.label, col, theme.uiBoldTypeface);
             DrawerRowStyleHelper.styleTv(h.countBadge, theme.fgMuted, theme.uiTypeface);
             h.countBadgeBg.setColor(theme.tokens.bg3);
-            h.countBadgeBg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f)));
+            h.countBadgeBg.setCornerRadius(theme.dpF(8f));
             if (g.showClearMisc()) {
                 h.clearBtn.setVisibility(View.VISIBLE);
                 DrawerRowStyleHelper.styleTv(h.clearBtn, theme.errColor, theme.uiTypeface);
@@ -194,8 +194,7 @@ final class DrawerRowBinder {
         DrawerChromeDrawable bgDr = (h.itemView.getBackground() instanceof DrawerChromeDrawable d)
             ? d : new DrawerChromeDrawable();
         if (h.itemView.getBackground() != bgDr) h.itemView.setBackground(bgDr);
-        bgDr.setStyle(fill, radius, 0, Color.TRANSPARENT,
-            (active && ds.activeStripeDp() > 0) ? theme.dp(ds.activeStripeDp()) : 0, theme.accent);
+        bgDr.setStyle(fill, radius, 0, Color.TRANSPARENT, 0, theme.accent);
 
         DrawerRowStyleHelper.styleTv(h.title, textCol, active ? theme.uiBoldTypeface : theme.uiTypeface);
         if (h.pinIcon.getVisibility() == View.VISIBLE) {

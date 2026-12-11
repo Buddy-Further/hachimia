@@ -10,7 +10,7 @@ import { writeAtomic } from "./statefile.mjs";
 
 const FILE = path.join(CFG.home, "ccapp-ui.json");
 export const FREEZE_FILE = path.join(CFG.home, "ccapp-freeze-log.json");
-export const UI_KEYS = ["topbar", "navPins", "accent", "msgActs", "extImg", "gcPaper"];
+export const UI_KEYS = ["topbar", "navPins", "accent", "msgActs", "extImg"];
 const MAX = 16 * 1024;
 const FREEZE_MAX = 10;
 const FREEZE_BYTES = 32 * 1024;

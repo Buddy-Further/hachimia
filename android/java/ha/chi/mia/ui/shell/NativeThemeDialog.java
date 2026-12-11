@@ -30,15 +30,14 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * 原生外观与排版实时选择器（5 套皮肤 + 明暗 + 字体 + 字号，R3 零动画即点即现，<= 450 行）。
+ * 原生外观与排版实时选择器（4 套皮肤 + 明暗 + 字体 + 字号，R3 零动画即点即现，<= 450 行）。
  */
 public final class NativeThemeDialog {
     private static final String[][] SKIN_OPTIONS = {
         { ThemePrefs.SKIN_SHISE, "拾色" },
         { ThemePrefs.SKIN_NATIVE, "原生" },
         { ThemePrefs.SKIN_QIUSUO, "求索" },
-        { ThemePrefs.SKIN_ZHUYUE, "逐月" },
-        { ThemePrefs.SKIN_GOUCHENG, "构成" }
+        { ThemePrefs.SKIN_ZHUYUE, "逐月" }
     };
 
     private static final String[][] MODE_OPTIONS = {
@@ -151,7 +150,7 @@ public final class NativeThemeDialog {
                 st.setTypeface(t.uiBoldTypeface);
             }
 
-            float cardRadius = t.dpF(rules.cornerOrZeroDp(10f));
+            float cardRadius = t.dpF(10f);
             int hairlinePx = t.tokens.borderCardDp > 0f
                 ? t.borderPx(t.tokens.borderCardDp) : 0;
             int activeStrokePx = t.borderPx(1.5f);
@@ -193,11 +192,11 @@ public final class NativeThemeDialog {
             previewTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.readSp(t.bodySp));
 
             dialogBg.setColor(rules.panelBgColor(t.tokens, t.dark));
-            dialogBg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(t.tokens.cornerCardDp)));
+            dialogBg.setCornerRadius(t.dpF(t.tokens.cornerCardDp));
             int dlgStrokePx = t.tokens.borderCardDp > 0f
-                ? t.borderPx(rules.dialogStrokeDp(t.tokens.borderCardDp)) : 0;
-            dialogBg.setStroke(dlgStrokePx, rules.strokeColor(t.tokens.borderSubtle, t.tokens));
-            ThemeDialogHelper.applyLightShadow(root, rules.useHardShadow() ? 0f : t.dpF(8f),
+                ? t.borderPx(t.tokens.borderCardDp) : 0;
+            dialogBg.setStroke(dlgStrokePx, t.tokens.borderSubtle);
+            ThemeDialogHelper.applyLightShadow(root, t.dpF(8f),
                 SkinVisuals.cardShadowColor(rules, t.dark));
         };
 
@@ -265,7 +264,7 @@ public final class NativeThemeDialog {
         perfBtn.setPadding(init.dp(12), init.dp(9), init.dp(12), init.dp(9));
         GradientDrawable pfBg = new GradientDrawable();
         pfBg.setColor(init.tokens.bg2);
-        pfBg.setCornerRadius(init.dpF(init.tokens.rules.cornerOrZeroDp(10f)));
+        pfBg.setCornerRadius(init.dpF(10f));
         pfBg.setStroke(init.borderPx(1f), init.tokens.border);
         perfBtn.setBackground(pfBg);
         perfBtn.setClickable(true);

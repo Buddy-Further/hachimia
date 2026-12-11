@@ -429,11 +429,11 @@ public final class TroubleSettingsPane extends FrameLayout implements SettingsCa
     }
     private static void styleBtns(NativeTheme t, String var, TextView... btns) { for (TextView b : btns) PageShellKit.StyledButton.styleButton(b, t, var, true); }
     private LinearLayout makeItemBox(Context ctx, boolean bad) {
-        LinearLayout box = vBox(ctx); GradientDrawable bg = new GradientDrawable(); SkinRules r = theme.tokens.rules; bg.setColor(bad ? r.errBgColor(theme.tokens, theme.dark) : theme.tokens.bg2); bg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(10f)));
-        bg.setStroke(theme.borderPx(r.isHardEdge() ? 1.5f : 1f), bad ? (r.isHardEdge() ? theme.errColor : r.errLineColor(theme.tokens, theme.dark)) : r.strokeColor(theme.border, theme.tokens)); box.setBackground(bg); box.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8)); return box;
+        LinearLayout box = vBox(ctx); GradientDrawable bg = new GradientDrawable(); SkinRules r = theme.tokens.rules; bg.setColor(bad ? r.errBgColor(theme.tokens, theme.dark) : theme.tokens.bg2); bg.setCornerRadius(theme.dpF(10f));
+        bg.setStroke(theme.borderPx(1f), bad ? r.errLineColor(theme.tokens, theme.dark) : theme.border); box.setBackground(bg); box.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8)); return box;
     }
     private static void styleCodeBox(LinearLayout box, GradientDrawable bg, NativeTheme t, boolean codeTone) {
-        SkinRules r = t.tokens.rules; bg.setColor(codeTone ? t.codeBg : t.tokens.bg2); bg.setCornerRadius(t.dpF(r.codeBlockCornerDp())); bg.setStroke(t.borderPx(r.isHardEdge() ? 1.5f : 1f), r.strokeColor(codeTone ? t.codeBorder : t.border, t.tokens)); box.setPadding(t.dp(10), t.dp(8), t.dp(10), t.dp(8));
+        SkinRules r = t.tokens.rules; bg.setColor(codeTone ? t.codeBg : t.tokens.bg2); bg.setCornerRadius(t.dpF(r.codeBlockCornerDp())); bg.setStroke(t.borderPx(1f), codeTone ? t.codeBorder : t.border); box.setPadding(t.dp(10), t.dp(8), t.dp(10), t.dp(8));
     }
     private static LinearLayout vBox(Context ctx) { LinearLayout l = new LinearLayout(ctx); l.setOrientation(LinearLayout.VERTICAL); return l; }
     private static LinearLayout hRow(Context ctx) { LinearLayout l = new LinearLayout(ctx); l.setOrientation(LinearLayout.HORIZONTAL); l.setGravity(Gravity.CENTER_VERTICAL); return l; }

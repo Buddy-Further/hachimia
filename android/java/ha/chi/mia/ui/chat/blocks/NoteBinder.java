@@ -137,7 +137,6 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
             || state.isUserFile != isUserFile || state.isInlineRunNote != isInlineRunNote
             || state.isCompactStrip != isCompactStrip) {
             SkinRules rules = theme.tokens.rules;
-            boolean goucheng = rules.isHardEdge();
             FrameLayout.LayoutParams plp = (FrameLayout.LayoutParams) pill.getLayoutParams();
             plp.width = (isErr || isCompactStrip)
                 ? FrameLayout.LayoutParams.MATCH_PARENT
@@ -152,9 +151,8 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
                 icon.setVisibility(View.VISIBLE);
                 ThemeIcons.applyTo(icon, "ic_file", theme.fgSub);
                 state.bg.setColor(theme.tokens.bg2);
-                state.bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(12f)));
-                state.bg.setStroke(theme.borderPx(rules.cardStrokeDp(1f)),
-                    rules.strokeColor(theme.tokens.border, theme.tokens));
+                state.bg.setCornerRadius(theme.dpF(12f));
+                state.bg.setStroke(theme.borderPx(1f), theme.tokens.border);
 
                 int availW = Math.min(wrap.getResources().getDisplayMetrics().widthPixels, theme.dp(860)) - theme.dp(28);
                 int maxPillW = Math.max(theme.dp(120), Math.round(availW * 0.82f));
@@ -172,9 +170,9 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
                 pill.setPadding(theme.dp(11), theme.dp(9), theme.dp(11), theme.dp(9));
                 icon.setVisibility(View.GONE);
                 state.bg.setColor(SkinVisuals.errBgColor(rules, theme.tokens, theme.dark));
-                state.bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(10f)));
-                state.bg.setStroke(theme.borderPx(goucheng ? 1.5f : 1f),
-                    goucheng ? theme.fg : SkinVisuals.errLineColor(rules, theme.tokens, theme.dark));
+                state.bg.setCornerRadius(theme.dpF(10f));
+                state.bg.setStroke(theme.borderPx(1f),
+                    SkinVisuals.errLineColor(rules, theme.tokens, theme.dark));
 
                 tv.setSingleLine(false);
                 tv.setMaxLines(Integer.MAX_VALUE);

@@ -32,22 +32,21 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * 原生更新说明弹窗（对齐 5 套皮肤 × 深浅 10 套主题、自定义字体与零 GC 富文本行内代码胶囊）。
+ * 原生更新说明弹窗（对齐 4 套皮肤 × 深浅 8 套主题、自定义字体与零 GC 富文本行内代码胶囊）。
  */
 public final class NativeWhatsNewDialog {
     private NativeWhatsNewDialog() {}
 
-    /** 纯 JVM 可测卡片底色：浅色贴合画布（构成用 bg2），深色采用抬升一层 bg2。 */
+    /** 纯 JVM 可测卡片底色：浅色贴合画布，深色采用抬升一层 bg2。 */
     public static int resolveCardBgColor(ThemeTokens tokens, boolean dark) {
         if (tokens == null) return dark ? 0xFF1F1E1D : 0xFFFAF9F5;
-        if (dark || tokens.rules.isHardEdge()) return tokens.bg2;
-        return tokens.bg;
+        return dark ? tokens.bg2 : tokens.bg;
     }
 
     /** 纯 JVM 可测首段摘要卡底色：始终与主卡片拉开一层表面层次。 */
     public static int resolveLeadBgColor(ThemeTokens tokens, boolean dark) {
         if (tokens == null) return dark ? 0xFF2F2E2B : 0xFFF3F1EA;
-        return (dark || tokens.rules.isHardEdge()) ? tokens.bg3 : tokens.bg2;
+        return dark ? tokens.bg3 : tokens.bg2;
     }
 
     /** 纯 JVM 可测版本胶囊与顶栏徽章前景：确保在 accentSoft 底上达到 WCAG AA（>= 4.5:1）。 */
@@ -87,12 +86,11 @@ public final class NativeWhatsNewDialog {
         CardLayout root = new CardLayout(act, scroll, maxDialogH, t.dp(140));
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(resolveCardBgColor(t.tokens, t.dark));
-        cardBg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(rules.isSoftTonal() ? 22f : 16f)));
-        cardBg.setStroke(t.borderPx(rules.isHardEdge() ? 2f : 1f),
-            rules.strokeColor(t.tokens.borderSubtle, t.tokens));
+        cardBg.setCornerRadius(t.dpF(rules.isSoftTonal() ? 22f : 16f));
+        cardBg.setStroke(t.borderPx(1f), t.tokens.borderSubtle);
         root.setBackground(cardBg);
         root.setClipToOutline(true);
-        ThemeDialogHelper.applyLowElevation(root, rules.useHardShadow() ? 0f : t.dpF(10f),
+        ThemeDialogHelper.applyLowElevation(root, t.dpF(10f),
             SkinVisuals.cardShadowColor(rules, t.dark));
 
         String singleVer = releases.size() == 1 ? releases.get(0).version() : "";
@@ -130,7 +128,6 @@ public final class NativeWhatsNewDialog {
     private static View buildHeader(
         Activity act, NativeTheme t, String singleVer, int pillFg, int dialogWidth, Runnable onDismiss
     ) {
-        SkinRules rules = t.tokens.rules;
         LinearLayout header = new LinearLayout(act);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -139,8 +136,7 @@ public final class NativeWhatsNewDialog {
         FrameLayout badge = new FrameLayout(act);
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setColor(t.accentSoft);
-        badgeBg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(10f)));
-        if (rules.isHardEdge()) badgeBg.setStroke(t.borderPx(1.5f), t.fg);
+        badgeBg.setCornerRadius(t.dpF(10f));
         badge.setBackground(badgeBg);
         ImageView icon = new ImageView(act);
         icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -193,7 +189,7 @@ public final class NativeWhatsNewDialog {
 
     private static View buildFooter(Activity act, NativeTheme t, Dialog dialog, Runnable onOpenChangelog) {
         SkinRules rules = t.tokens.rules;
-        float btnRadius = t.dpF(rules.cornerOrZeroDp(rules.isSoftTonal() ? 999f : 10f));
+        float btnRadius = t.dpF(rules.isSoftTonal() ? 999f : 10f);
         LinearLayout footer = new LinearLayout(act);
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -211,8 +207,7 @@ public final class NativeWhatsNewDialog {
             GradientDrawable logBg = new GradientDrawable();
             logBg.setColor(Color.TRANSPARENT);
             logBg.setCornerRadius(btnRadius);
-            logBg.setStroke(t.borderPx(rules.isHardEdge() ? 1.5f : 1f),
-                rules.strokeColor(t.tokens.borderSubtle, t.tokens));
+            logBg.setStroke(t.borderPx(1f), t.tokens.borderSubtle);
             logBtn.setBackground(logBg);
             logBtn.setClickable(true);
             logBtn.setFocusable(true);
@@ -236,7 +231,6 @@ public final class NativeWhatsNewDialog {
         GradientDrawable okBg = new GradientDrawable();
         okBg.setColor(t.tokens.accentBtn);
         okBg.setCornerRadius(btnRadius);
-        if (rules.isHardEdge()) okBg.setStroke(t.borderPx(1.5f), t.fg);
         okBtn.setBackground(okBg);
         okBtn.setClickable(true);
         okBtn.setFocusable(true);

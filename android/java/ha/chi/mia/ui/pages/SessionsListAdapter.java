@@ -39,7 +39,6 @@ import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.ThemeTokens;
 import ha.chi.mia.ui.widgets.FormControlsKit;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.text.DateFormat;
@@ -142,10 +141,10 @@ final class SessionsListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
 
     static PopupWindow showPopupMenu(View anchor, NativeTheme t, List<MenuSpec> items) {
         if (anchor == null || !anchor.isAttachedToWindow()) return null;
-        Context c = anchor.getContext(); SkinRules r = t.tokens.rules;
+        Context c = anchor.getContext();
         LinearLayout card = new LinearLayout(c); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(t.dp(6), t.dp(6), t.dp(6), t.dp(6));
         GradientDrawable bg = new GradientDrawable(); bg.setColor(SkinPageMetrics.panelBgColor(t.tokens, t.dark));
-        bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(12f))); bg.setStroke(t.borderPx(r.dialogStrokeDp(1f)), r.strokeColor(t.border, t.tokens));
+        bg.setCornerRadius(t.dpF(12f)); bg.setStroke(t.borderPx(1f), t.border);
         card.setBackground(bg);
         DisplayMetrics dm = c.getResources().getDisplayMetrics(); int popW = Math.min(t.dp(236), dm.widthPixels - t.dp(16));
         PopupWindow pop = new PopupWindow(card, popW, WC, true);
@@ -191,8 +190,8 @@ final class SessionsListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(14.5f)); et.setTypeface(t.uiTypeface); et.setTextColor(t.fg);
         et.setPadding(t.dp(12), t.dp(10), t.dp(12), t.dp(10));
         GradientDrawable bg = new GradientDrawable(); bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark));
-        bg.setCornerRadius(t.dpF(t.tokens.rules.cornerOrZeroDp(10f)));
-        bg.setStroke(t.borderPx(t.tokens.rules.isHardEdge() ? 1.5f : 1f), t.tokens.rules.isHardEdge() ? t.fg : t.border);
+        bg.setCornerRadius(t.dpF(10f));
+        bg.setStroke(t.borderPx(1f), t.border);
         et.setBackground(bg); FormControlsKit.applyAccentCursor(et, t);
         dlg.body().addView(et, new LinearLayout.LayoutParams(MP, WC));
         dlg.addFooterButton(NativeTheme.t("取消"), "ghost", dlg::dismiss);
@@ -344,12 +343,12 @@ final class SessionsListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
         void bind(SessionsPageLogic.SessionRow r, NativeTheme t, Listener l) {
             SessionSummary s = r.summary(); SkinRules rules = t.tokens.rules; boolean picked = r.selecting() && r.selected();
             rowBg.setColor(picked ? ThemeTokens.withAlpha(t.accent, t.dark ? 0x33 : 0x1E) : (r.active() ? rules.sessionActiveFill(t.tokens, true) : Color.TRANSPARENT));
-            rowBg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(8f)));
+            rowBg.setCornerRadius(t.dpF(8f));
             activeStripe.setBackgroundColor(r.active() ? t.accent : Color.TRANSPARENT); activeStripe.setVisibility(r.active() ? View.VISIBLE : View.INVISIBLE);
             divider.setBackgroundColor(t.divider);
             if (r.selecting()) {
-                checkBox.setVisibility(View.VISIBLE); checkBg.setColor(picked ? t.accent : Color.TRANSPARENT); checkBg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(5f)));
-                checkBg.setStroke(t.borderPx(rules.isHardEdge() ? 1.5f : 1.25f), picked ? t.accent : (rules.isHardEdge() ? t.fg : t.border));
+                checkBox.setVisibility(View.VISIBLE); checkBg.setColor(picked ? t.accent : Color.TRANSPARENT); checkBg.setCornerRadius(t.dpF(5f));
+                checkBg.setStroke(t.borderPx(1.25f), picked ? t.accent : t.border);
                 checkIv.setVisibility(picked ? View.VISIBLE : View.GONE); if (picked) ThemeIcons.applyTo(checkIv, "ic_check", t.tokens.onAccent);
             } else checkBox.setVisibility(View.GONE);
             boolean pinned = s.pinned() > 0L; pinIv.setVisibility(pinned ? View.VISIBLE : View.GONE);
@@ -367,7 +366,7 @@ final class SessionsListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
             String sz = SessionsPageLogic.formatSize(s.sizeKb() * 1024L);
             if (!sz.isEmpty()) {
                 sizeTv.setVisibility(View.VISIBLE); sizeTv.setText(sz); styleTv(sizeTv, t, 11.5f, false, t.tokens.fg3Decor);
-                sizeBg.setColor(t.tokens.bg3); sizeBg.setCornerRadius(t.dpF(rules.cornerOrZeroDp(5f)));
+                sizeBg.setColor(t.tokens.bg3); sizeBg.setCornerRadius(t.dpF(5f));
                 sizeTv.setClickable(!r.selecting()); sizeTv.setOnClickListener(r.selecting() ? null : v -> { if (l != null) l.onSizeClicked(s); });
             } else { sizeTv.setVisibility(View.GONE); sizeTv.setOnClickListener(null); }
             if (r.badge() != SessionsPageLogic.LiveBadge.NONE) {
@@ -393,7 +392,7 @@ final class SessionsListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
 
     private static final class TrashVH extends RecyclerView.ViewHolder {
         final LinearLayout card; final TextView titleTv, metaTv, restoreBtn, purgeBtn; final PageShellKit.StatusPill pendingPill;
-        final GradientDrawable cardBg = new GradientDrawable(); final HardShadowDrawable hardBg = new HardShadowDrawable();
+        final GradientDrawable cardBg = new GradientDrawable();
         TrashVH(Context c, NativeTheme t) {
             super(new FrameLayout(c)); FrameLayout wrap = (FrameLayout) itemView;
             wrap.setLayoutParams(new RecyclerView.LayoutParams(MP, WC)); wrap.setPadding(0, t.dp(4), 0, t.dp(4)); wrap.setClipChildren(false); wrap.setClipToPadding(false);
@@ -408,7 +407,7 @@ final class SessionsListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHo
             card.addView(acts, new LinearLayout.LayoutParams(MP, WC));
         }
         void bind(SessionsPageLogic.TrashRow r, NativeTheme t, Listener l) {
-            DrawerModels.TrashItem m = r.item(); PageShellKit.applyCardChrome(card, t, cardBg, hardBg, 14, 12);
+            DrawerModels.TrashItem m = r.item(); PageShellKit.applyCardChrome(card, t, cardBg, 14, 12);
             styleTv(titleTv, t, 14.5f, true, t.fg); titleTv.setText(m.title()); styleTv(metaTv, t, 12f, false, t.tokens.fg3Decor);
             metaTv.setText(NativeTheme.f("删除于 {0}", formatRelTime(m.deletedAt(), System.currentTimeMillis())) + " · " + Math.max(0L, Math.round(m.sizeBytes() / 1024.0)) + " KB");
             if (m.purgePending()) {

@@ -11,7 +11,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
 
 /**
@@ -56,7 +55,6 @@ public final class BlockShellFrame extends FrameLayout {
     private TextView fallbackView;
     private final CircuitState circuit = new CircuitState();
     private GradientDrawable fbBg;
-    private HardShadowDrawable fbHardBg;
     private NativeTheme boundTheme;
     private NativeTheme fallbackStyledTheme;
 
@@ -95,7 +93,6 @@ public final class BlockShellFrame extends FrameLayout {
         Context ctx = getContext();
         NativeTheme theme = boundTheme != null ? boundTheme : NativeTheme.defaultTheme(ctx);
         fbBg = new GradientDrawable();
-        fbHardBg = new HardShadowDrawable();
         fallbackBox = new LinearLayout(ctx);
         fallbackBox.setOrientation(LinearLayout.VERTICAL);
         fallbackBox.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
@@ -178,33 +175,16 @@ public final class BlockShellFrame extends FrameLayout {
     private void applyFallbackTheme(NativeTheme theme) {
         if (theme == null || fallbackBox == null || fallbackStyledTheme == theme) return;
         fallbackStyledTheme = theme;
-        boolean goucheng = theme.tokens.rules.isHardEdge();
         float borderDp = theme.tokens.borderCardDp;
-        if (goucheng) {
-            float bw = borderDp > 0f ? Math.max(1f, theme.dpF(borderDp)) : theme.dpF(1.5f);
-            float sh = theme.dpF(3f);
-            fbHardBg.configure(
-                theme.tokens.bg2,
-                theme.fg,
-                bw,
-                0f,
-                AccentAdjuster.gcHardColor(theme.tokens, theme.dark),
-                sh,
-                sh
-            );
-            fallbackBox.setBackground(fbHardBg);
-            fbHardBg.applyPaddingTo(fallbackBox, theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
+        fbBg.setColor(theme.tokens.bg2);
+        fbBg.setCornerRadius(theme.dpF(theme.tokens.cornerCardDp));
+        if (borderDp <= 0f) {
+            fbBg.setStroke(0, 0);
         } else {
-            fbBg.setColor(theme.tokens.bg2);
-            fbBg.setCornerRadius(theme.dpF(theme.tokens.cornerCardDp));
-            if (borderDp <= 0f) {
-                fbBg.setStroke(0, 0);
-            } else {
-                fbBg.setStroke(theme.borderPx(borderDp), theme.tokens.borderSubtle);
-            }
-            fallbackBox.setBackground(fbBg);
-            fallbackBox.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
+            fbBg.setStroke(theme.borderPx(borderDp), theme.tokens.borderSubtle);
         }
+        fallbackBox.setBackground(fbBg);
+        fallbackBox.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
         fallbackView.setTextColor(theme.fgSub);
         fallbackView.setTypeface(theme.uiTypeface);
         fallbackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.readSp(14f * theme.fontScale));

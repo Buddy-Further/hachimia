@@ -29,7 +29,7 @@ import java.util.Set;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
-/** 原生压缩包浏览、预览、6 格式打包与异步解压面板（对标 gateway/web/app/06-files.js，适配 5 皮肤 × 2 模式）。 */
+/** 原生压缩包浏览、预览、6 格式打包与异步解压面板（对标 gateway/web/app/06-files.js，适配 4 皮肤 × 2 模式）。 */
 public final class WorkspaceArchivePanel extends LinearLayout {
     private static final int MP = ViewGroup.LayoutParams.MATCH_PARENT, WC = ViewGroup.LayoutParams.WRAP_CONTENT, MAX_POLL_FAILS = 6;
     private static final long POLL_MS = 400L;
@@ -115,14 +115,14 @@ public final class WorkspaceArchivePanel extends LinearLayout {
     public void applyTheme(NativeTheme next) {
         if (next == null) return;
         theme = next; SkinRules r = theme.tokens.rules; setBackgroundColor(SkinPageMetrics.pageBgColor(theme.tokens, theme.dark));
-        int div = r.isHardEdge() ? theme.fg : theme.divider, csw = theme.borderPx(r.isHardEdge() ? 1.5f : (r.isSoftTonal() ? 0f : 1f));
+        int div = theme.divider, csw = theme.borderPx(r.isSoftTonal() ? 0f : 1f);
         headerDivider.setBackgroundColor(div); footDivider.setBackgroundColor(div); ThemeIcons.applyTo(headerIcon, "ic_archive", theme.accent);
         styleTv(titleView, theme, 14.5f, true, theme.fg); metaPill.applyTheme(theme);
         for (ImageView iv : new ImageView[] { refreshBtn, closeBtn, previewCloseBtn }) { ThemeIcons.applyTo(iv, (String) iv.getTag(), theme.fgSub); iv.setBackground(WorkspaceFilesPane.ripple(theme, 8, 0)); }
-        crumbBg.setColor(theme.tokens.bg2); crumbBg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(9f))); crumbBg.setStroke(csw, csw > 0 ? (r.isHardEdge() ? theme.fg : theme.border) : 0);
+        crumbBg.setColor(theme.tokens.bg2); crumbBg.setCornerRadius(theme.dpF(9f)); crumbBg.setStroke(csw, csw > 0 ? theme.border : 0);
         crumbsScroll.setBackground(crumbBg); crumbsScroll.setPadding(theme.dp(8), theme.dp(4), theme.dp(8), theme.dp(4));
         banner.applyTheme(theme); jobStrip.applyTheme(theme); previewBar.applyTheme(theme); emptyState.applyTheme(theme);
-        float br = theme.dpF(r.cornerOrZeroDp(3f)); trackBg.setColor(theme.tokens.bg3); trackBg.setCornerRadius(br); fillBg.setColor(theme.accent); fillBg.setCornerRadius(br);
+        float br = theme.dpF(3f); trackBg.setColor(theme.tokens.bg3); trackBg.setCornerRadius(br); fillBg.setColor(theme.accent); fillBg.setCornerRadius(br);
         styleTv(jobText, theme, 12.5f, true, theme.fg); styleTv(previewName, theme, 13f, true, theme.fg); previewName.setTypeface(theme.monoTypeface);
         styleTv(previewMeta, theme, 11.5f, false, theme.fgSub); styleTv(countLabel, theme, 11.5f, false, theme.fgMuted);
         for (TextView b : new TextView[] { createBtn, jobCancelBtn, previewExtractBtn, extractSelBtn }) PageShellKit.StyledButton.styleButton(b, theme, "ghost", true);
@@ -399,7 +399,7 @@ public final class WorkspaceArchivePanel extends LinearLayout {
         et.setInputType(secret ? (android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD) : (android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
         et.setTextColor(t.fg); et.setHintTextColor(t.tokens.fg3Decor); et.setTypeface(t.uiTypeface); et.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, t.uiSp(14f)); et.setPadding(t.dp(12), t.dp(10), t.dp(12), t.dp(10));
         GradientDrawable bg = new GradientDrawable(); SkinRules r = t.tokens.rules; bg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); bg.setCornerRadius(t.dpF(SkinPageMetrics.searchCornerDp(r)));
-        int sw = t.borderPx(SkinPageMetrics.searchStrokeDp(r)); bg.setStroke(sw, sw > 0 ? (r.isHardEdge() ? t.fg : t.border) : 0); et.setBackground(bg); FormControlsKit.applyAccentCursor(et, t); et.clearFocus(); return et;
+        int sw = t.borderPx(SkinPageMetrics.searchStrokeDp(r)); bg.setStroke(sw, sw > 0 ? t.border : 0); et.setBackground(bg); FormControlsKit.applyAccentCursor(et, t); et.clearFocus(); return et;
     }
     private static ImageView iconBtn(Context ctx, NativeTheme t, String ic, String descKey, Runnable cb) { ImageView iv = new ImageView(ctx); iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE); int p = t.dp(7); iv.setPadding(p, p, p, p); String d = NativeTheme.t(descKey); iv.setContentDescription(d); iv.setTooltipText(d); iv.setClickable(true); iv.setFocusable(true); iv.setTag(ic); iv.setOnClickListener(v -> cb.run()); return iv; }
 
@@ -435,9 +435,9 @@ public final class WorkspaceArchivePanel extends LinearLayout {
         }
         void bind(RowItem item, NativeTheme next) {
             boolean active = item.selected() || item.checked(); SkinRules r = next.tokens.rules;
-            if (theme != next) { theme = next; cardFill.setCornerRadius(theme.dpF(r.cornerOrZeroDp(10f))); setBackground(cardFill); setForeground(WorkspaceFilesPane.ripple(theme, 10, 0)); chkBg.setCornerRadius(theme.dpF(r.cornerOrZeroDp(5f))); styleTv(checkBox, theme, 11.5f, true, theme.tokens.onAccent); styleTv(nameView, theme, 13.5f, false, theme.fg); styleTv(metaView, theme, 10.5f, false, theme.fgMuted); }
+            if (theme != next) { theme = next; cardFill.setCornerRadius(theme.dpF(10f)); setBackground(cardFill); setForeground(WorkspaceFilesPane.ripple(theme, 10, 0)); chkBg.setCornerRadius(theme.dpF(5f)); styleTv(checkBox, theme, 11.5f, true, theme.tokens.onAccent); styleTv(nameView, theme, 13.5f, false, theme.fg); styleTv(metaView, theme, 10.5f, false, theme.fgMuted); }
             cardFill.setColor(active ? theme.tokens.accentSoft : SkinPageMetrics.panelBgColor(theme.tokens, theme.dark));
-            int sw = theme.borderPx(active || r.isHardEdge() ? 1.5f : (r.isSoftTonal() ? 0f : 1f)); cardFill.setStroke(sw, active ? theme.accent : (r.isHardEdge() ? theme.fg : (r.isSoftTonal() ? 0 : theme.border)));
+            int sw = theme.borderPx(active ? 1.5f : (r.isSoftTonal() ? 0f : 1f)); cardFill.setStroke(sw, active ? theme.accent : (r.isSoftTonal() ? 0 : theme.border));
             checkHit.setVisibility(item.checkable() ? VISIBLE : GONE); if (item.checkable()) { checkBox.setText(item.checked() ? "✓" : ""); chkBg.setColor(item.checked() ? theme.accent : 0); chkBg.setStroke(theme.borderPx(1.5f), item.checked() ? theme.accent : theme.fgMuted); }
             ThemeIcons.applyTo(iconView, item.dir() ? "ic_folder" : (item.nestedArchive() ? "ic_archive" : "ic_file"), item.dir() ? theme.accent : (item.nestedArchive() ? theme.warnColor : theme.fgSub));
             nameView.setText(item.dir() ? (item.name() + "/") : item.name()); lockView.setVisibility(item.encrypted() ? VISIBLE : GONE); if (item.encrypted()) ThemeIcons.applyTo(lockView, "ic_lock", theme.warnColor);

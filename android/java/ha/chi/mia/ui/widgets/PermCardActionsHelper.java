@@ -20,7 +20,6 @@ import android.widget.TextView;
 
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiToast;
 
@@ -229,15 +228,13 @@ public final class PermCardActionsHelper {
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setStateListAnimator(null);
         pill.setPadding(theme.dp(11), theme.dp(5), theme.dp(11), theme.dp(5));
-        SkinRules rules = theme.tokens.rules;
-        boolean goucheng = rules.isHardEdge();
         int fill = primary ? theme.tokens.accentBtn : theme.tokens.bg3;
         int fg = primary ? theme.tokens.onAccent : theme.fg;
-        int strokeCol = goucheng ? theme.fg : (primary ? theme.tokens.accentBtn : theme.tokens.border);
-        int strokePx = theme.borderPx(goucheng ? 1.5f : 1f);
+        int strokeCol = primary ? theme.tokens.accentBtn : theme.tokens.border;
+        int strokePx = theme.borderPx(1f);
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
-        d.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
+        d.setCornerRadius(theme.dpF(8f));
         d.setStroke(strokePx, strokeCol);
         pill.setBackground(d);
         pill.setAlpha(enabled ? 1f : 0.5f);
@@ -266,12 +263,10 @@ public final class PermCardActionsHelper {
     }
 
     private static GradientDrawable inputBg(NativeTheme theme) {
-        SkinRules rules = theme.tokens.rules;
-        boolean goucheng = rules.isHardEdge();
         GradientDrawable d = new GradientDrawable();
         d.setColor(theme.bg);
-        d.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
-        d.setStroke(theme.borderPx(goucheng ? 1.5f : 1f), goucheng ? theme.fg : theme.tokens.border);
+        d.setCornerRadius(theme.dpF(8f));
+        d.setStroke(theme.borderPx(1f), theme.tokens.border);
         return d;
     }
 

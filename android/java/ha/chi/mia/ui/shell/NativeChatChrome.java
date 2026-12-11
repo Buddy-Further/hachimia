@@ -18,7 +18,6 @@ import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.LiveStatusQueries;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SpinRingDrawable;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiMotion;
@@ -429,15 +428,14 @@ public final class NativeChatChrome {
         topbarMenu.applyTheme(nextTheme);
         jumpBottom.applyTheme(nextTheme);
 
-        SkinRules rules = theme.tokens.rules;
-        int cardStroke = theme.tokens.borderCardDp > 0f ? theme.borderPx(rules.cardStrokeDp(theme.tokens.borderCardDp)) : 0;
-        int strokeColor = rules.strokeColor(theme.tokens.borderSubtle, theme.tokens);
+        int cardStroke = theme.tokens.borderCardDp > 0f ? theme.borderPx(theme.tokens.borderCardDp) : 0;
+        int strokeColor = theme.tokens.borderSubtle;
         banner.applyTheme(nextTheme, cardStroke, strokeColor);
         if (welcomeHelper != null) welcomeHelper.applyTheme(nextTheme);
         applyBannerMode(lastChromeState);
         selectionBar.setElevation(0f);
-        selBg.setColor(rules.isHardEdge() ? theme.tokens.bg2 : theme.tokens.bg3);
-        selBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(22f)));
+        selBg.setColor(theme.tokens.bg3);
+        selBg.setCornerRadius(theme.dpF(22f));
         selBg.setStroke(cardStroke, strokeColor);
         ThemeIcons.applyTo(selCopyBtn, "ic_copy", theme.accent);
         ThemeIcons.applyTo(selClearBtn, "ic_close", theme.fgSub);

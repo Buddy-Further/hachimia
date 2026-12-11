@@ -262,7 +262,7 @@ final class BrowserPaneChrome {
         address.setTypeface(theme.uiTypeface);
         address.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13.5f));
 
-        float r10 = theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f));
+        float r10 = theme.dpF(10f);
         GradientDrawable goFill = new GradientDrawable();
         goFill.setColor(theme.tokens.accentBtn);
         goFill.setCornerRadius(r10);
@@ -289,7 +289,7 @@ final class BrowserPaneChrome {
         emptyHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11.5f));
         GradientDrawable chip = new GradientDrawable();
         chip.setColor(theme.tokens.bg2);
-        chip.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f)));
+        chip.setCornerRadius(theme.dpF(8f));
         chip.setStroke(theme.borderPx(1f), theme.tokens.border);
         emptyHint.setBackground(chip);
     }
@@ -298,7 +298,7 @@ final class BrowserPaneChrome {
         if (theme == null) return;
         GradientDrawable box = new GradientDrawable();
         box.setColor(theme.tokens.bg2);
-        box.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(10f)));
+        box.setCornerRadius(theme.dpF(10f));
         box.setStroke(theme.borderPx(1f), focused ? theme.accent : theme.tokens.border);
         addressBox.setBackground(box);
     }

@@ -4,12 +4,9 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Outline;
-import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
@@ -21,13 +18,11 @@ import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.widget.Button;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
@@ -69,14 +64,11 @@ public final class DrawerAccountPopover {
 
         Context context = anchor.getContext();
         SkinRules rules = theme.tokens.rules;
-        SkinRules.DrawerStyle style = rules.drawerStyle();
         int direction = anchor.getLayoutDirection();
-        boolean rtl = direction == View.LAYOUT_DIRECTION_RTL;
-        int hardShadow = rules.useHardShadow() ? theme.dp(5) : 0;
-        float radius = theme.dpF(rules.isSoftTonal() ? style.morePopoverCornerDp() : rules.cornerOrZeroDp(14f));
-        int stroke = theme.borderPx(rules.dialogStrokeDp(style.morePopoverStrokeDp()));
+        float radius = theme.dpF(rules.isSoftTonal() ? 12f : 14f);
+        int stroke = theme.borderPx(1f);
         GradientDrawable face = shape(rules.isSoftTonal() ? theme.tokens.bg3 : theme.tokens.bg, radius);
-        face.setStroke(stroke, rules.isSoftTonal() ? theme.tokens.borderSubtle : rules.strokeColor(theme.tokens.border, theme.tokens));
+        face.setStroke(stroke, rules.isSoftTonal() ? theme.tokens.borderSubtle : theme.tokens.border);
 
         LinearLayout rows = new LinearLayout(context);
         rows.setOrientation(LinearLayout.VERTICAL);
@@ -118,24 +110,14 @@ public final class DrawerAccountPopover {
             View.MeasureSpec.makeMeasureSpec(space.height(), View.MeasureSpec.AT_MOST));
         int cardHeight = scroll.getMeasuredHeight();
 
-        Drawable background = face;
-        View content = scroll;
-        if (hardShadow > 0) {
-            // Like the footer avatar, the hard-edged skin uses an offset layer rather than elevation.
-            background = hardShadowBackground(theme, face, rtl, hardShadow);
-            FrameLayout frame = new FrameLayout(context);
-            frame.setLayoutDirection(direction);
-            frame.addView(scroll, new FrameLayout.LayoutParams(space.width(), cardHeight, Gravity.TOP | Gravity.START));
-            content = frame;
-        }
-        PopupWindow pop = new PopupWindow(content, space.width() + hardShadow, cardHeight + hardShadow, true);
-        ThemeDialogHelper.preparePopupWindow(pop, context, background);
+        PopupWindow pop = new PopupWindow(scroll, space.width(), cardHeight, true);
+        ThemeDialogHelper.preparePopupWindow(pop, context, face);
         pop.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
-        showAnchored(pop, anchor, drawer, rows.getChildAt(0), space, cardHeight, hardShadow, sideInset, footerGap);
+        showAnchored(pop, anchor, drawer, rows.getChildAt(0), space, cardHeight, sideInset, footerGap);
     }
 
     private void showAnchored(PopupWindow pop, View anchor, View drawer, View firstRow, CardSpace space,
-                              int cardHeight, int hardShadow, int sideInset, int footerGap) {
+                              int cardHeight, int sideInset, int footerGap) {
         int direction = anchor.getLayoutDirection();
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View v) {}
@@ -158,7 +140,7 @@ public final class DrawerAccountPopover {
         observer.addOnGlobalLayoutListener(layout);
         try {
             // The clamp is in physical pixels. Set horizontal gravity once, regardless of row direction.
-            pop.showAsDropDown(anchor, space.xOffset(direction == View.LAYOUT_DIRECTION_RTL, hardShadow),
+            pop.showAsDropDown(anchor, space.xOffset(direction == View.LAYOUT_DIRECTION_RTL, 0),
                 space.yOffset(cardHeight), Gravity.LEFT);
             if (!anchor.isInTouchMode()) firstRow.requestFocus();
         } catch (WindowManager.BadTokenException | WindowManager.InvalidDisplayException ended) {
@@ -169,18 +151,6 @@ public final class DrawerAccountPopover {
                 cleanup.run();
             }
         }
-    }
-
-    @SuppressWarnings("deprecation") // PopupWindow uses drawable opacity for its window format.
-    private static Drawable hardShadowBackground(NativeTheme theme, GradientDrawable face, boolean rtl, int offset) {
-        LayerDrawable layers = new LayerDrawable(new Drawable[] {
-            new ColorDrawable(AccentAdjuster.gcHardColor(theme.tokens, theme.dark)), face
-        });
-        int left = rtl ? 0 : offset, right = rtl ? offset : 0;
-        layers.setLayerInset(0, left, offset, right, 0);
-        layers.setLayerInset(1, right, 0, left, offset);
-        layers.setOpacity(PixelFormat.TRANSLUCENT);
-        return layers;
     }
 
     private static CardSpace cardSpace(View anchor, View drawer, int sideInset, int footerGap) {
@@ -217,7 +187,7 @@ public final class DrawerAccountPopover {
 
     private static View row(Context ctx, NativeTheme theme, Action action, Runnable click) {
         SkinRules rules = theme.tokens.rules;
-        float radius = theme.dpF(rules.cornerOrZeroDp(rules.isSoftTonal() ? 8f : 9f));
+        float radius = theme.dpF(rules.isSoftTonal() ? 8f : 9f);
         int hover = rules.isSoftTonal() ? theme.tokens.bg4 : theme.tokens.bg2;
         GradientDrawable focused = shape(hover, radius);
         focused.setStroke(theme.borderPx(2f), theme.accent);

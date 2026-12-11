@@ -36,8 +36,7 @@ public final class SkinRulesRegressionTest {
         ThemePrefs.SKIN_SHISE,
         ThemePrefs.SKIN_NATIVE,
         ThemePrefs.SKIN_QIUSUO,
-        ThemePrefs.SKIN_ZHUYUE,
-        ThemePrefs.SKIN_GOUCHENG
+        ThemePrefs.SKIN_ZHUYUE
     };
 
     private static void check(boolean cond, String msg) {
@@ -97,16 +96,10 @@ public final class SkinRulesRegressionTest {
                 "OklchMonet.shiseScheme propagates SKIN_SHISE rules (dark=" + dark + ")");
         }
 
-        ThemeTokens gcBase = ThemePalettes.forWebSkin(ThemePrefs.SKIN_GOUCHENG, "#4285f4", false, 1.0f, false);
-        String pal8 = OklchMonet.pal8CommaString("#d97757", false);
-        ThemeTokens gcPal = AccentAdjuster.applyGcPalLight(gcBase, pal8, "#c8211b");
-        check(gcPal != null && gcPal.rules != null && gcPal.rules.isHardEdge(),
-            "applyGcPalLight propagates SKIN_GOUCHENG rules");
-        ThemeTokens gcFallback = AccentAdjuster.applyGcPalLight(gcBase, "", "#c8211b");
-        check(gcFallback != null && gcFallback.rules != null && gcFallback.rules.isHardEdge(),
-            "applyGcPalLight fallback preserves SKIN_GOUCHENG rules");
-
         check(SkinRules.forSkin(null).isSoftTonal(), "SkinRules.forSkin(null) defaults to shise");
+        check(SkinRules.forSkin("goucheng").isSoftTonal()
+                && ThemePrefs.SKIN_SHISE.equals(SkinRules.forSkin("goucheng").skin()),
+            "SkinRules.forSkin(goucheng) silently falls back to shise");
         check(SkinRules.forSkin("PAPER").isPaper(), "SkinRules.forSkin(PAPER) maps to native");
         check(SkinRules.forSkin("MINIMAL").isMinimal(), "SkinRules.forSkin(MINIMAL) maps to qiusuo");
     }
@@ -134,7 +127,6 @@ public final class SkinRulesRegressionTest {
         check(lightPill.shadowColor() == qLight.rules.cardShadowColor(false), "qiusuo light pill uses the tinted card shadow");
         check(lightPill.sendBtnSizeDp() == 34, "qiusuo light pill sendBtnSizeDp == 34");
         check(lightPill.minHeightDp() == 48, "qiusuo light pill minHeightDp == 48");
-        check(!lightPill.useHardShadow(), "qiusuo light pill does not use hard shadow");
 
         ThemeTokens qDark = ThemePalettes.forWebSkin(ThemePrefs.SKIN_QIUSUO, "#4285f4", true, 1.0f, false);
         SkinRules.ComposerPillStyle darkPill = qDark.rules.composerPillStyle(qDark, true);
@@ -191,7 +183,8 @@ public final class SkinRulesRegressionTest {
             "android/java/ha/chi/mia/ui/widgets/CodeBlockView.java",
             "android/java/ha/chi/mia/ui/chat/blocks/PermCardBinder.java",
             "android/java/ha/chi/mia/ui/shell/QuotaPopoverHelper.java",
-            "android/java/ha/chi/mia/ui/shell/NativeThemeDialog.java"
+            "android/java/ha/chi/mia/ui/shell/NativeThemeDialog.java",
+            "android/java/ha/chi/mia/ui/theme/UiToast.java"
         };
         for (String rel : criticalFontPaddingChrome) {
             String src = readRepoFile(rel);
@@ -231,35 +224,6 @@ public final class SkinRulesRegressionTest {
             }
         }
 
-        // goucheng
-        ThemeTokens gcT = ThemePalettes.forWebSkin(ThemePrefs.SKIN_GOUCHENG, "#4285f4", false, 1.0f, false);
-        SkinRules gc = gcT.rules;
-        check(gc.isHardEdge(), "goucheng isHardEdge()");
-        checkClose(gc.cornerOrZeroDp(16f), 0f, "goucheng cornerOrZeroDp(16f) == 0f");
-        checkClose(gc.cornerOrZeroDp(999f), 0f, "goucheng cornerOrZeroDp(999f) == 0f");
-        checkClose(gc.cardStrokeDp(1f), 1.5f, "goucheng cardStrokeDp(1f) == 1.5f");
-        checkClose(gc.dialogStrokeDp(1f), 2f, "goucheng dialogStrokeDp(1f) == 2f");
-        checkClose(gc.accentPillStrokeDp(), 1.5f, "goucheng accentPillStrokeDp() == 1.5f");
-        checkClose(gc.filterChipStrokeDp(true), 1.5f, "goucheng filterChipStrokeDp(true) == 1.5f");
-        checkClose(gc.filterChipStrokeDp(false), 1f, "goucheng filterChipStrokeDp(false) == 1f");
-        check(gc.useHardShadow(), "goucheng useHardShadow()");
-        check(gc.hasHardShadowInset(), "goucheng hasHardShadowInset()");
-        check(gc.topbarBorderDp() == 2, "goucheng topbarBorderDp() == 2");
-        check(gc.showTopbarAccentWedge(), "goucheng showTopbarAccentWedge()");
-        checkClose(gc.inlineCodeCornerDp(), 0f, "goucheng inlineCodeCornerDp() == 0f");
-        checkClose(gc.codeBlockCornerDp(), 0f, "goucheng codeBlockCornerDp() == 0f");
-        checkClose(gc.toolCardCornerDp(), 0f, "goucheng toolCardCornerDp() == 0f");
-        checkClose(gc.tableCornerDp(), 0f, "goucheng tableCornerDp() == 0f");
-        checkClose(gc.overlayDrawerRightRoundingDp(), 0f, "goucheng overlayDrawerRightRoundingDp() == 0f");
-        check(gc.navDividerColor(gcT) == gcT.border, "goucheng navDividerColor == t.border");
-        SkinRules.ComposerPillStyle gcPill = gc.composerPillStyle(gcT, false);
-        check(gcPill.minHeightDp() == 50, "goucheng composerPill minHeightDp == 50");
-        check(gcPill.sendBtnSizeDp() == 34, "goucheng composerPill sendBtnSizeDp == 34");
-        checkClose(gcPill.strokeDp(), 2f, "goucheng composerPill strokeDp == 2f");
-        checkClose(gcPill.cornerDp(), 0f, "goucheng composerPill cornerDp == 0f");
-        checkClose(gcPill.elevationDp(), 0f, "goucheng composerPill elevationDp == 0f");
-        check(gcPill.useHardShadow(), "goucheng composerPill useHardShadow()");
-
         // shise
         ThemeTokens shT = ThemePalettes.forWebSkin(ThemePrefs.SKIN_SHISE, "#4285f4", false, 1.0f, false);
         SkinRules sh = shT.rules;
@@ -291,7 +255,6 @@ public final class SkinRulesRegressionTest {
             "qiusuo overlay drawer rounds outer corners to 21f");
         checkClose(SkinRules.forSkin(ThemePrefs.SKIN_ZHUYUE).overlayDrawerRightRoundingDp(), 21f,
             "zhuyue overlay drawer rounds outer corners to 21f");
-        check(!na.useHardShadow(), "native useHardShadow() == false");
         check(!na.useSingleLayerPermStrip(), "native useSingleLayerPermStrip() == false");
         checkClose(na.inlineCodeCornerDp(), 5f, "native inlineCodeCornerDp() == 5f");
         SkinRules.ComposerPillStyle naPill = na.composerPillStyle(naT, false);
@@ -306,7 +269,6 @@ public final class SkinRulesRegressionTest {
         check(zy.topbarBorderDp() == 0, "zhuyue topbarBorderDp() == 0");
         checkClose(zy.toolCardCornerDp(), 10f, "zhuyue toolCardCornerDp() == 10f");
         checkClose(zy.tableCornerDp(), 0f, "zhuyue tableCornerDp() == 0f");
-        check(!zy.useHardShadow(), "zhuyue useHardShadow() == false");
         check(!zy.useSingleLayerPermStrip(), "zhuyue useSingleLayerPermStrip() == false");
         checkClose(zy.inlineCodeCornerDp(), 5f, "zhuyue inlineCodeCornerDp() == 5f");
         SkinRules.ComposerPillStyle zyPill = zy.composerPillStyle(zyT, false);
@@ -335,7 +297,7 @@ public final class SkinRulesRegressionTest {
         check(qs.listMarkerColor(qsLight, "task", false, true) == qsLight.okColor,
             "qiusuo checked task listMarkerColor uses t.okColor");
         check(!qs.blockquoteHasCard() && sh.blockquoteHasCard() && na.blockquoteHasCard()
-                && zy.blockquoteHasCard() && gc.blockquoteHasCard(),
+                && zy.blockquoteHasCard(),
             "blockquoteHasCard() false ONLY for qiusuo");
         check(qs.toolCardBorderColor(qsLight, false) == 0xFFEBEEF2,
             "qiusuo light toolCardBorderColor == 0xFFEBEEF2");
@@ -376,7 +338,7 @@ public final class SkinRulesRegressionTest {
             "showChatMoreMenu dead method must not exist in NativeDetailDialogs.java");
 
         Pattern rawSkinPat = Pattern.compile("\"(?:goucheng|shise|zhuyue|qiusuo|native)\"");
-        Pattern skinConstPat = Pattern.compile("\\bThemePrefs\\.SKIN_(?:SHISE|NATIVE|QIUSUO|ZHUYUE|GOUCHENG)\\b");
+        Pattern skinConstPat = Pattern.compile("\\bThemePrefs\\.SKIN_(?:SHISE|NATIVE|QIUSUO|ZHUYUE)\\b");
 
         String[] criticalFontPaddingChrome = {
             "android/java/ha/chi/mia/ui/composer/ComposerAttachmentBar.java",
@@ -389,7 +351,8 @@ public final class SkinRulesRegressionTest {
             "android/java/ha/chi/mia/ui/widgets/CodeBlockView.java",
             "android/java/ha/chi/mia/ui/chat/blocks/PermCardBinder.java",
             "android/java/ha/chi/mia/ui/shell/QuotaPopoverHelper.java",
-            "android/java/ha/chi/mia/ui/shell/NativeThemeDialog.java"
+            "android/java/ha/chi/mia/ui/shell/NativeThemeDialog.java",
+            "android/java/ha/chi/mia/ui/theme/UiToast.java"
         };
         for (String rel : criticalFontPaddingChrome) {
             String src = readRepoFile(rel);
@@ -401,7 +364,8 @@ public final class SkinRulesRegressionTest {
             List<Path> files = walk.filter(p -> p.toString().endsWith(".java")).toList();
             for (Path p : files) {
                 String rel = uiDir.relativize(p).toString().replace('\\', '/');
-                boolean inThemeOrPicker = rel.startsWith("theme/") || "shell/NativeThemeDialog.java".equals(rel);
+                boolean inThemeOrPicker = (rel.startsWith("theme/") && !"theme/UiToast.java".equals(rel))
+                    || "shell/NativeThemeDialog.java".equals(rel);
                 if (inThemeOrPicker) continue;
                 String src = Files.readString(p, StandardCharsets.UTF_8);
                 check(!rawSkinPat.matcher(src).find(),

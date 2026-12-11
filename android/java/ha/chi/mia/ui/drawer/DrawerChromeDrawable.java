@@ -11,7 +11,7 @@ import android.graphics.drawable.Drawable;
 import android.view.View;
 
 /**
- * 抽屉行与导航项自绘背景（取代 MATCH_PARENT activeBar 子视图，在构成皮肤下内绘 RTL 自适应 3dp 起始色条）。
+ * 抽屉行与导航项自绘背景（取代 MATCH_PARENT activeBar 子视图，支持内绘 RTL 自适应起始色条）。
  */
 final class DrawerChromeDrawable extends Drawable {
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);

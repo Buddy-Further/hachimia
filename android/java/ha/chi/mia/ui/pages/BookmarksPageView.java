@@ -32,7 +32,6 @@ import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.text.DateFormat;
@@ -52,7 +51,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 原生「书签」管理整页（对齐 gateway/web/app/18d-bookmarks.js 与 5 皮肤令牌）。
+ * 原生「书签」管理整页（对齐 gateway/web/app/18d-bookmarks.js 与 4 皮肤令牌）。
  * RecyclerView + AsyncListDiffer 零 notifyDataSetChanged / 零 setTextIsSelectable。
  */
 public final class BookmarksPageView extends FrameLayout implements CenterPageView {
@@ -330,7 +329,6 @@ public final class BookmarksPageView extends FrameLayout implements CenterPageVi
             final FrameLayout card;
             final PageShellKit.EmptyState empty;
             final GradientDrawable gd = new GradientDrawable();
-            final HardShadowDrawable hsd = new HardShadowDrawable();
             EmptyVH(Context c, NativeTheme t) {
                 super(new FrameLayout(c));
                 card = (FrameLayout) itemView; card.setLayoutParams(new RecyclerView.LayoutParams(MP, WC));
@@ -338,7 +336,7 @@ public final class BookmarksPageView extends FrameLayout implements CenterPageVi
                 card.addView(empty, new FrameLayout.LayoutParams(MP, WC));
             }
             void bind(EmptyRow row, NativeTheme t, Runnable onRetry) {
-                PageShellKit.applyCardChrome(card, t, gd, hsd, 12, 8); empty.applyTheme(t);
+                PageShellKit.applyCardChrome(card, t, gd, 12, 8); empty.applyTheme(t);
                 empty.setContent(row.error() ? "ic_warn" : "ic_bookmark", row.msg(), "");
                 empty.setAction(row.error() ? NativeTheme.t("重试") : null, row.error() ? onRetry : null);
             }
@@ -370,13 +368,13 @@ public final class BookmarksPageView extends FrameLayout implements CenterPageVi
                 countTv.setText(String.valueOf(g.count())); countTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(11.5f));
                 countTv.setTypeface(t.monoTypeface); countTv.setTextColor(t.tokens.fg3Decor);
                 countTv.setPadding(t.dp(7), t.dp(2), t.dp(7), t.dp(2));
-                countBg.setColor(t.tokens.bg3); countBg.setCornerRadius(t.dpF(t.tokens.rules.cornerOrZeroDp(999f)));
+                countBg.setColor(t.tokens.bg3); countBg.setCornerRadius(t.dpF(999f));
             }
         }
 
         private static final class ItemVH extends RecyclerView.ViewHolder {
             final LinearLayout card; final TextView excerptTv, timeTv; final PageShellKit.StatusPill rolePill; final ImageView delBtn;
-            final GradientDrawable gd = new GradientDrawable(); final HardShadowDrawable hsd = new HardShadowDrawable();
+            final GradientDrawable gd = new GradientDrawable();
             ItemVH(Context c, NativeTheme t) {
                 super(new LinearLayout(c));
                 card = (LinearLayout) itemView;
@@ -398,7 +396,7 @@ public final class BookmarksPageView extends FrameLayout implements CenterPageVi
             }
             void bind(ItemRow r, NativeTheme t, ItemAction onOpen, ItemAction onDelete) {
                 DrawerModels.BookmarkItem b = r.item();
-                PageShellKit.applyCardChrome(card, t, gd, hsd, SkinPageMetrics.G3_DP, 10);
+                PageShellKit.applyCardChrome(card, t, gd, SkinPageMetrics.G3_DP, 10);
                 RecyclerView.LayoutParams lp = (RecyclerView.LayoutParams) card.getLayoutParams();
                 lp.bottomMargin = t.dp(r.lastInGroup() ? SkinPageMetrics.G2_DP : 6); card.setLayoutParams(lp);
                 card.setAlpha(r.deleting() ? 0.45f : 1f);

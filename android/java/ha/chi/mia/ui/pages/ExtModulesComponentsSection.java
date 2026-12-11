@@ -16,7 +16,6 @@ import ha.chi.mia.ui.theme.NativeFontLoader;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinPageMetrics;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.PageShellKit;
 
 import java.util.ArrayList;
@@ -148,7 +147,7 @@ final class ExtModulesComponentsSection {
         row.addView(acts, ExtPageView.llp(MP, WC, 0, t.dp(6), 0, 0));
         if (m.progress() != null && m.progress().total() > 0L) {
             ExtCoreModels.ModProgress pr = m.progress();
-            ExtPageView.BarStrip bar = new ExtPageView.BarStrip(ctx); bar.cfg((float) pr.done() / Math.max(1L, pr.total()), 0f, t.divider, t.accent, 0, t.dpF(t.tokens.rules.cornerOrZeroDp(2f)));
+            ExtPageView.BarStrip bar = new ExtPageView.BarStrip(ctx); bar.cfg((float) pr.done() / Math.max(1L, pr.total()), 0f, t.divider, t.accent, 0, t.dpF(2f));
             row.addView(bar, ExtPageView.llp(MP, t.dp(4), 0, t.dp(6), 0, 0));
             String cur = (!pr.current().isEmpty() && !pr.current().equals(m.id())) ? ((byId.containsKey(pr.current()) ? byId.get(pr.current()).displayLabel(zh) : pr.current()) + " · ") : "";
             String via = pr.via().isEmpty() ? "" : (" · " + NativeTheme.f("来自 {0}", pr.via()));
@@ -257,7 +256,7 @@ final class ExtModulesComponentsSection {
 
     private View buildCompCard(Context ctx, NativeTheme t, ExtCoreModels.ComponentItem c, String st, boolean zh) {
         boolean unsup = !c.unsupported().isEmpty(); String name = c.name().pick(zh); if (name.isEmpty()) name = c.id();
-        LinearLayout card = ExtPageView.vBox(ctx); PageShellKit.applyCardChrome(card, t, new GradientDrawable(), new HardShadowDrawable(), 12, 12);
+        LinearLayout card = ExtPageView.vBox(ctx); PageShellKit.applyCardChrome(card, t, new GradientDrawable(), 12, 12);
         card.setAlpha(unsup && !"ok".equals(st) && !"removing".equals(st) ? 0.55f : 1f);
 
         LinearLayout top = ExtPageView.hBox(ctx); top.setGravity(Gravity.TOP);
@@ -281,7 +280,7 @@ final class ExtModulesComponentsSection {
         }
         if (c.progress() != null && c.progress().total() > 0L && !"removing".equals(st)) {
             ExtCoreModels.CompProgress pr = c.progress();
-            ExtPageView.BarStrip bar = new ExtPageView.BarStrip(ctx); bar.cfg((float) pr.done() / Math.max(1L, pr.total()), 0f, t.divider, t.accent, 0, t.dpF(t.tokens.rules.cornerOrZeroDp(2f)));
+            ExtPageView.BarStrip bar = new ExtPageView.BarStrip(ctx); bar.cfg((float) pr.done() / Math.max(1L, pr.total()), 0f, t.divider, t.accent, 0, t.dpF(2f));
             card.addView(bar, ExtPageView.llp(MP, t.dp(4), 0, t.dp(6), 0, 0));
             String amt = (pr.files() ? (pr.done() + " / " + pr.total() + " " + NativeTheme.t("个文件")) : (ExtCoreModels.formatMb(pr.done()) + " / " + ExtCoreModels.formatMb(pr.total()))) + (pr.via().isEmpty() ? "" : (" · " + NativeTheme.f("来自 {0}", pr.via())));
             ExtPageView.addLine(card, t, 11.5f, t.tokens.fg3Decor, amt, 3);

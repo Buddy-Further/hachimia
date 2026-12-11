@@ -16,7 +16,6 @@ import android.widget.TextView;
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.SkinVisuals;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.theme.ThemeIcons;
@@ -330,12 +329,10 @@ final class ChatTopbarMenu {
         }
 
         void applyTheme(NativeTheme theme) {
-            SkinRules rules = theme.tokens.rules;
             ThemeDialogHelper.applyLightShadow(button, 0f, SkinVisuals.jumpBottomShadowColor(theme.dark));
             bg.setColor(theme.tokens.bg2);
-            bg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(20f)));
-            int strokePx = theme.borderPx(rules.cardStrokeDp(1f));
-            bg.setStroke(strokePx, rules.strokeColor(theme.tokens.border, theme.tokens));
+            bg.setCornerRadius(theme.dpF(20f));
+            bg.setStroke(theme.borderPx(1f), theme.tokens.border);
             ThemeIcons.applyTo(icon, "ic_arrow_down", theme.fg);
             dotBg.setColor(theme.accent);
             dotBg.setStroke(Math.max(1, theme.dp(2)), theme.tokens.bg2);
@@ -418,7 +415,7 @@ final class ChatTopbarMenu {
             view.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
             view.setTypeface(theme.uiTypeface);
             bg.setColor(theme.tokens.bg2);
-            bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(16f)));
+            bg.setCornerRadius(theme.dpF(16f));
             bg.setStroke(strokePx, strokeColor);
         }
     }

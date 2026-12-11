@@ -163,7 +163,7 @@ public abstract class ToolPanel extends LinearLayout {
     private Drawable selectedActionBackground() {
         GradientDrawable fill = new GradientDrawable();
         fill.setColor(theme.tokens.accentSoft);
-        fill.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f)));
+        fill.setCornerRadius(theme.dpF(8f));
         InsetDrawable inset = new InsetDrawable(fill, theme.dp(2), theme.dp(5), theme.dp(2), theme.dp(5));
         var feedback = new ColorStateList(
             new int[][] { { android.R.attr.state_pressed }, { android.R.attr.state_focused }, { android.R.attr.state_hovered }, {} },
@@ -189,7 +189,7 @@ public abstract class ToolPanel extends LinearLayout {
         var mask = new GradientDrawable();
         var tokens = theme.tokens;
         mask.setColor(Color.WHITE);
-        mask.setCornerRadius(theme.dpF(tokens.rules.isSoftTonal() ? HEADER_DP / 2f : tokens.rules.cornerOrZeroDp(10)));
+        mask.setCornerRadius(theme.dpF(tokens.rules.isSoftTonal() ? HEADER_DP / 2f : 10f));
         var feedback = new ColorStateList(
             new int[][] { { android.R.attr.state_pressed }, { android.R.attr.state_focused }, { android.R.attr.state_hovered }, {} },
             new int[] { ThemeTokens.withAlpha(theme.fg, 26), ThemeTokens.withAlpha(theme.accent, 58),

@@ -396,7 +396,7 @@ final class ExtMcpCmdsSection {
             chip.setTypeface(t.monoTypeface); chip.setClickable(true); chip.setFocusable(true);
             GradientDrawable gd = new GradientDrawable(); gd.setColor(t.tokens.bg3);
             gd.setCornerRadius(t.dpF(SkinPageMetrics.chipCornerDp(t.tokens.rules)));
-            gd.setStroke(t.borderPx(1f), t.tokens.rules.isHardEdge() ? t.fg : t.border);
+            gd.setStroke(t.borderPx(1f), t.border);
             chip.setBackground(gd); chip.setPadding(t.dp(9), t.dp(4), t.dp(9), t.dp(4));
             chip.setContentDescription(NativeTheme.t("从配置里删掉") + " " + k);
             chip.setOnClickListener(v -> onDrop.accept(k)); row.addView(chip);

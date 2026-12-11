@@ -241,9 +241,9 @@ public final class CliVersionsDialog {
         void bind(SettingsOpsModels.CliVersionItem it, NativeTheme t) {
             bound = it; SkinRules r = t.tokens.rules; boolean sel = it.current() || it.pinned();
             bg.setColor(sel ? ThemeTokens.withAlpha(t.accent, t.dark ? 0x24 : 0x14) : SkinPageMetrics.panelBgColor(t.tokens, t.dark));
-            bg.setCornerRadius(t.dpF(r.cornerOrZeroDp(10f)));
-            int sw = t.borderPx(sel ? 1.5f : (r.isHardEdge() ? 1.5f : (r.isSoftTonal() ? 0f : 1f)));
-            bg.setStroke(sw, sw > 0 ? (sel ? t.accent : (r.isHardEdge() ? t.fg : t.border)) : 0);
+            bg.setCornerRadius(t.dpF(10f));
+            int sw = t.borderPx(sel ? 1.5f : (r.isSoftTonal() ? 0f : 1f));
+            bg.setStroke(sw, sw > 0 ? (sel ? t.accent : t.border) : 0);
 
             verTv.setText(it.version()); setOpt(dateTv, it.date());
             curPill.setVisibility(it.current() ? View.VISIBLE : View.GONE); pinPill.setVisibility(it.pinned() ? View.VISIBLE : View.GONE);

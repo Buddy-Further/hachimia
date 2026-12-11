@@ -285,10 +285,6 @@ public final class ComposerPermStripView {
         return box;
     }
 
-    static boolean isGoucheng(NativeTheme theme) {
-        return theme != null && theme.tokens.rules.isHardEdge();
-    }
-
     static void styleCard(LinearLayout box, NativeTheme theme, int borderColor) { styleCard(box, theme, borderColor, 6); }
 
     static void styleCard(LinearLayout box, NativeTheme theme, int borderColor, int padVDp) {
@@ -302,13 +298,11 @@ public final class ComposerPermStripView {
             box.setPadding(theme.dp(10), theme.dp(padVDp), theme.dp(10), theme.dp(padVDp));
             return;
         }
-        float radius = theme.dpF(rules.cornerOrZeroDp(rules.toolCardCornerDp()));
+        float radius = theme.dpF(rules.toolCardCornerDp());
         GradientDrawable card = new GradientDrawable();
         card.setColor(theme.tokens.bg2);
         card.setCornerRadius(radius);
-        int strokeCol = rules.isHardEdge() ? theme.fg : borderColor;
-        int strokePx = theme.borderPx(rules.cardStrokeDp(1f));
-        card.setStroke(strokePx, strokeCol);
+        card.setStroke(theme.borderPx(1f), borderColor);
         box.setBackground(card);
         box.setPadding(theme.dp(10), theme.dp(padVDp), theme.dp(10), theme.dp(padVDp));
     }
@@ -335,7 +329,6 @@ public final class ComposerPermStripView {
     static View makeSecondaryBtn(Context ctx, NativeTheme theme, String text, int fg, String iconName) { return makePillBtn(ctx, theme, text, fg, theme.tokens.bg3, iconName); }
 
     private static View makePermActionBtn(Context ctx, NativeTheme theme, String text, boolean primary) {
-        SkinRules rules = theme.tokens.rules;
         TextView tv = new TextView(ctx);
         tv.setText(text);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(12.5f));
@@ -351,15 +344,13 @@ public final class ComposerPermStripView {
 
         GradientDrawable d = new GradientDrawable();
         d.setColor(primary ? theme.tokens.accentBtn : theme.tokens.bg3);
-        d.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
-        int strokeCol = rules.isHardEdge() ? theme.fg : (primary ? theme.tokens.accentBtn : theme.tokens.border);
-        d.setStroke(theme.borderPx(rules.cardStrokeDp(1f)), strokeCol);
+        d.setCornerRadius(theme.dpF(8f));
+        d.setStroke(theme.borderPx(1f), primary ? theme.tokens.accentBtn : theme.tokens.border);
         tv.setBackground(d);
         return tv;
     }
 
     private static View makePillBtn(Context ctx, NativeTheme theme, String text, int fg, int bg, String iconName) {
-        SkinRules rules = theme.tokens.rules;
         LinearLayout btn = new LinearLayout(ctx);
         btn.setOrientation(LinearLayout.HORIZONTAL);
         btn.setGravity(Gravity.CENTER_VERTICAL);
@@ -370,9 +361,8 @@ public final class ComposerPermStripView {
 
         GradientDrawable d = new GradientDrawable();
         d.setColor(bg);
-        d.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(8f)));
-        d.setStroke(theme.borderPx(rules.cardStrokeDp(1f)),
-            rules.isHardEdge() ? theme.fg : theme.tokens.border);
+        d.setCornerRadius(theme.dpF(8f));
+        d.setStroke(theme.borderPx(1f), theme.tokens.border);
         btn.setBackground(d);
 
         if (iconName != null && !iconName.isEmpty()) {
@@ -408,7 +398,6 @@ public final class ComposerPermStripView {
     }
 
     static ImageView makeIconBtn(Context ctx, NativeTheme theme, String iconName, int tint, String desc) {
-        SkinRules rules = theme.tokens.rules;
         ImageView iv = new ImageView(ctx);
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         iv.setContentDescription(desc);
@@ -420,8 +409,7 @@ public final class ComposerPermStripView {
         ThemeIcons.applyTo(iv, iconName, tint);
         GradientDrawable d = new GradientDrawable();
         d.setColor(theme.tokens.bg3);
-        d.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(999f)));
-        if (rules.useHardShadow()) d.setStroke(Math.max(1, theme.dp(rules.cardStrokeDp(1.5f))), theme.fg);
+        d.setCornerRadius(theme.dpF(999f));
         iv.setBackground(d);
         iv.setLayoutParams(new LinearLayout.LayoutParams(theme.dp(26), theme.dp(26)));
         return iv;

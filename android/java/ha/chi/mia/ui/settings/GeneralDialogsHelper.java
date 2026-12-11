@@ -92,10 +92,10 @@ public final class GeneralDialogsHelper {
         FormControlsKit.GoldenDialog dlg = new FormControlsKit.GoldenDialog(ctx, t, NativeTheme.t("自定颜色"), 420);
         LinearLayout body = dlg.body(); SvCanvasView svView = new SvCanvasView(ctx, t); HueBarView hueView = new HueBarView(ctx, t);
         View swatch = new View(ctx); GradientDrawable swBg = new GradientDrawable(), hexBg = new GradientDrawable();
-        float cr = t.dpF(t.tokens.rules.cornerOrZeroDp(8f));
+        float cr = t.dpF(8f);
         swBg.setCornerRadius(cr); swBg.setStroke(t.borderPx(1f), t.border); swatch.setBackground(swBg);
         hexBg.setColor(SkinPageMetrics.inputBgColor(t.tokens, t.dark)); hexBg.setCornerRadius(cr);
-        hexBg.setStroke(t.borderPx(t.tokens.rules.isHardEdge() ? 1.5f : 1f), t.tokens.rules.isHardEdge() ? t.fg : t.border);
+        hexBg.setStroke(t.borderPx(1f), t.border);
         EditText hexEdit = new EditText(ctx); hexEdit.setIncludeFontPadding(false); hexEdit.setSingleLine(true);
         hexEdit.setTypeface(t.monoTypeface); hexEdit.setTextSize(TypedValue.COMPLEX_UNIT_SP, t.uiSp(14.5f));
         hexEdit.setTextColor(t.fg); hexEdit.setHint("#4285f4"); hexEdit.setHintTextColor(t.tokens.fg3Decor);
@@ -247,7 +247,7 @@ public final class GeneralDialogsHelper {
             chip.setPadding(t.dp(8), t.dp(5), t.dp(10), t.dp(5)); chip.setClickable(true); chip.setFocusable(true); chip.setStateListAnimator(null);
             GradientDrawable bg = new GradientDrawable(); bg.setCornerRadius(cr);
             bg.setColor(shown ? SkinPageMetrics.panelBgColor(t.tokens, t.dark) : Color.TRANSPARENT);
-            bg.setStroke(t.borderPx(r.isHardEdge() ? 1.5f : 1f), r.isHardEdge() ? t.fg : (shown ? t.border : t.tokens.borderSubtle));
+            bg.setStroke(t.borderPx(1f), shown ? t.border : t.tokens.borderSubtle);
             chip.setBackground(bg);
             ImageView iv = new ImageView(ctx); iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             String ic = switch (act) { case "copy" -> "ic_copy"; case "resend" -> "ic_resend"; case "mark" -> "ic_bookmark"; case "del" -> "ic_trash"; case "share" -> "ic_share"; default -> "ic_check"; };

@@ -7,7 +7,6 @@ import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemePalettes;
 import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.ThemeTokens;
-import ha.chi.mia.ui.widgets.HardShadowDrawable;
 import ha.chi.mia.ui.widgets.ParagraphGeometry;
 
 import java.io.IOException;
@@ -20,7 +19,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * 纯 JVM 5 套 Web 皮肤 WCAG AA 对比度与几何令牌回归单测。
+ * 纯 JVM 4 套 Web 皮肤 WCAG AA 对比度与几何令牌回归单测。
  * 零 android.graphics.Color.parseColor，零 Context（Tier-2 -cp "$OUT:$AJAR" 执行）。
  */
 public final class ThemeContrastTest {
@@ -53,18 +52,19 @@ public final class ThemeContrastTest {
         testAllSkinsWcagAaAndGeometry();
         testTypographyForwardingAndFallback();
         testSizeAdjustAndFontMetrics();
-        testAccentAdjusterAndGcPalLight();
+        testAccentAdjuster();
         testDrawerWidthClampAndPrefs();
-        testPureJvmGeometryAndHardShadowConfig();
+        testPureJvmGeometry();
 
         System.out.println("PASS ThemeContrastTest (" + passed + " assertions)");
     }
 
     private static void testWebSkinsRegistry() {
         List<String> skins = Arrays.asList(ThemePalettes.WEB_SKINS);
-        check(skins.size() == 5, "WEB_SKINS has exact 5 skins");
-        check(skins.containsAll(List.of("shise", "native", "qiusuo", "zhuyue", "goucheng")),
-            "WEB_SKINS contains shise, native, qiusuo, zhuyue, goucheng");
+        check(skins.size() == 4, "WEB_SKINS has exact 4 skins");
+        check(skins.containsAll(List.of("shise", "native", "qiusuo", "zhuyue")),
+            "WEB_SKINS contains shise, native, qiusuo, zhuyue");
+        check(!skins.contains("goucheng"), "WEB_SKINS does not contain removed goucheng skin");
     }
 
     private static void testContrastRatioHexCompatibility() {
@@ -137,14 +137,6 @@ public final class ThemeContrastTest {
 
     private static void assertGeometryInvariants(String skin, boolean dark, ThemeTokens t, String tag) {
         switch (skin) {
-            case "goucheng":
-                checkClose(t.cornerCardDp, 0f, 1e-5, tag + " cornerCardDp == 0");
-                checkClose(t.cornerBubbleDp, 0f, 1e-5, tag + " cornerBubbleDp == 0");
-                checkClose(t.cornerChipDp, 0f, 1e-5, tag + " cornerChipDp == 0");
-                checkClose(t.borderCardDp, 1.5f, 1e-5, tag + " borderCardDp == 1.5");
-                checkClose(t.borderBubbleDp, 1.5f, 1e-5, tag + " borderBubbleDp == 1.5");
-                check(t.hasHairline, tag + " hasHairline == true");
-                break;
             case "shise":
                 checkClose(t.borderCardDp, 0f, 1e-5, tag + " borderCardDp == 0");
                 checkClose(t.borderBubbleDp, 0f, 1e-5, tag + " borderBubbleDp == 0");
@@ -184,14 +176,24 @@ public final class ThemeContrastTest {
     }
 
     private static void testTypographyForwardingAndFallback() {
-        ThemeTokens scaled = ThemePalettes.forWebSkin("goucheng", "#4285f4", true, 16.0f / 14.5f, true);
+        ThemeTokens scaled = ThemePalettes.forWebSkin("zhuyue", "#4285f4", true, 16.0f / 14.5f, true);
         checkClose(scaled.fontScale, 16.0f / 14.5f, 1e-5, "forWebSkin forwards fontScale");
         check(scaled.useSerif, "forWebSkin forwards useSerif=true");
 
         ThemeTokens fallback = ThemePalettes.forWebSkin("nonexistent", "#4285f4", false, 1.0f, false);
-        ThemeTokens shise = ThemePalettes.forWebSkin("shise", "#4285f4", false, 1.0f, false);
-        check(fallback.bg == shise.bg && fallback.accent == shise.accent && !fallback.hasHairline,
+        ThemeTokens shiseLight = ThemePalettes.forWebSkin("shise", "#4285f4", false, 1.0f, false);
+        ThemeTokens shiseDark = ThemePalettes.forWebSkin("shise", "#4285f4", true, 1.0f, false);
+        check(fallback.bg == shiseLight.bg && fallback.accent == shiseLight.accent && !fallback.hasHairline,
             "unknown skin falls back to shise");
+
+        ThemeTokens gcFallbackLight = ThemePalettes.forWebSkin("goucheng", "#4285f4", false, 1.0f, false);
+        check(gcFallbackLight.bg == shiseLight.bg && gcFallbackLight.accent == shiseLight.accent
+                && gcFallbackLight.rules.isSoftTonal() && !gcFallbackLight.hasHairline,
+            "removed goucheng light silently falls back to shise");
+        ThemeTokens gcFallbackDark = ThemePalettes.forWebSkin("goucheng", "#4285f4", true, 1.0f, false);
+        check(gcFallbackDark.bg == shiseDark.bg && gcFallbackDark.accent == shiseDark.accent
+                && gcFallbackDark.rules.isSoftTonal() && !gcFallbackDark.hasHairline,
+            "removed goucheng dark silently falls back to shise");
     }
 
     private static String readRepoFile(String relPath) throws IOException {
@@ -234,7 +236,7 @@ public final class ThemeContrastTest {
             "NativeTheme.readSp switches SERIF_SIZE_ADJUST (0.96f) vs UI_SIZE_ADJUST (0.93f)");
     }
 
-    private static void testAccentAdjusterAndGcPalLight() throws Exception {
+    private static void testAccentAdjuster() throws Exception {
         check("#2b6fd6".equals(AccentAdjuster.normalizeHex6("  #2B6FD6  ")), "normalizeHex6 trims & lowercases");
         check("#2b6fd6".equals(AccentAdjuster.normalizeHex6("#FF2B6FD6")), "normalizeHex6 strips ARGB alpha");
         check("".equals(AccentAdjuster.normalizeHex6("bad")), "normalizeHex6 rejects invalid");
@@ -247,9 +249,9 @@ public final class ThemeContrastTest {
         check(ThemeTokens.contrastRatio(ThemeTokens.parseHex(darkOnDark), ThemeTokens.parseHex("#151412")) >= 4.5,
             "readableHex adjusts dark accent on dark bg to >= 4.5");
 
-        // Custom accent across goucheng, native, qiusuo, zhuyue
+        // Custom accent across native, qiusuo, zhuyue
         String customAccent = "#2b6fd6";
-        for (String skin : new String[] { "goucheng", "native", "qiusuo", "zhuyue" }) {
+        for (String skin : new String[] { "native", "qiusuo", "zhuyue" }) {
             for (boolean dark : new boolean[] { false, true }) {
                 String tag = "accent-" + skin + "-" + (dark ? "dark" : "light");
                 ThemeTokens base = ThemePalettes.forWebSkin(skin, "#4285f4", dark, 1.0f, false);
@@ -265,11 +267,7 @@ public final class ThemeContrastTest {
                         && ThemeTokens.contrastRatio(adj.onAccent, adj.accent) >= 3.0,
                     tag + " onAccent picks higher-contrast fg (>= 3.0)");
                 check(adj.accent != base.accent, tag + " accent differs from default skin accent");
-                if ("goucheng".equals(skin)) {
-                    check(adj.quoteBar == adj.accent, tag + " goucheng quoteBar tracks accent");
-                } else {
-                    check(adj.quoteBar == base.quoteBar, tag + " non-goucheng keeps base quoteBar");
-                }
+                check(adj.quoteBar == base.quoteBar, tag + " keeps base quoteBar");
                 checkClose(adj.cornerCardDp, base.cornerCardDp, 1e-5, tag + " preserves cornerCardDp");
                 checkClose(adj.cornerBubbleDp, base.cornerBubbleDp, 1e-5, tag + " preserves cornerBubbleDp");
                 checkClose(adj.borderCardDp, base.borderCardDp, 1e-5, tag + " preserves borderCardDp");
@@ -285,37 +283,6 @@ public final class ThemeContrastTest {
         int rCh = (shiseBlue.accent >> 16) & 0xFF;
         check(bCh > rCh, "shise custom blue accent shifts OKLCH scheme to blue-dominant");
 
-        // gcHardColor light & dark
-        ThemeTokens gcLight = ThemePalettes.forWebSkin("goucheng", "#4285f4", false, 1.0f, false);
-        ThemeTokens gcDark = ThemePalettes.forWebSkin("goucheng", "#4285f4", true, 1.0f, false);
-        check(AccentAdjuster.gcHardColor(gcLight, false) == 0xFF1A1A1A,
-            "gcHardColor(light) == 0xFF1A1A1A");
-        check(AccentAdjuster.gcHardColor(gcDark, true) == ThemeTokens.withAlpha(gcDark.fg, 0x4D),
-            "gcHardColor(dark) == 0x4D alpha over fg");
-        check(AccentAdjuster.gcHardColor(null, true) == ThemeTokens.withAlpha(0xFFF0E6D2, 0x4D),
-            "gcHardColor(null, dark) falls back to 0x4DF0E6D2");
-
-        // applyGcPalLight 8-color override + custom accent priority
-        String gcPal8 = "#f4efe2,#fbf8f0,#e8e0cf,#c8bca2,#181714,#4c453a,#696053,#c8211b";
-        ThemeTokens gcPaperOnly = AccentAdjuster.applyGcPalLight(gcLight, gcPal8, "");
-        check(gcPaperOnly.bg == 0xFFF4EFE2 && gcPaperOnly.bg2 == 0xFFFBF8F0
-                && gcPaperOnly.bg3 == 0xFFE8E0CF && gcPaperOnly.border == 0xFFC8BCA2
-                && gcPaperOnly.fg == 0xFF181714 && gcPaperOnly.fgSub == 0xFF4C453A
-                && gcPaperOnly.fg3Decor == 0xFF696053 && gcPaperOnly.accent == 0xFFC8211B,
-            "applyGcPalLight without accent applies all 8 paper palette tokens");
-        check(gcPaperOnly.userBubble == 0xFFFBF8F0 && gcPaperOnly.userBorder == 0xFF181714,
-            "applyGcPalLight sets goucheng userBubble=bg2 and userBorder=fg");
-
-        ThemeTokens gcPaperWithAccent = AccentAdjuster.applyGcPalLight(gcLight, gcPal8, customAccent);
-        check(gcPaperWithAccent.bg == 0xFFF4EFE2 && gcPaperWithAccent.bg2 == 0xFFFBF8F0
-                && gcPaperWithAccent.fg == 0xFF181714 && gcPaperWithAccent.border == 0xFFC8BCA2,
-            "applyGcPalLight with custom accent retains 7 paper surface/text/border tokens");
-        int expectedAdj = AccentAdjuster.readableColor(ThemeTokens.parseHex(customAccent), 0xFFF4EFE2, 4.5);
-        check(gcPaperWithAccent.accent == expectedAdj && gcPaperWithAccent.accentBtn == expectedAdj
-                && gcPaperWithAccent.pc == expectedAdj && gcPaperWithAccent.quoteBar == expectedAdj
-                && gcPaperWithAccent.zyBlue == expectedAdj,
-            "applyGcPalLight gives custom accent priority over gc_pal_light index 7");
-
         // NativeTheme.resolve() must NOT wipe user accent_light / accent_dark
         String ntSrc = readRepoFile("android/java/ha/chi/mia/ui/theme/NativeTheme.java");
         check(!ntSrc.contains("syncAccentPrefs(ctx, \"\", \"\")"),
@@ -323,7 +290,6 @@ public final class ThemeContrastTest {
         check((ntSrc.contains("ThemePrefs.readAccentOverride(raw, false)") || ntSrc.contains("ThemePrefs.readAccentOverride(ctx, false)"))
                 && (ntSrc.contains("ThemePrefs.readAccentOverride(raw, true)") || ntSrc.contains("ThemePrefs.readAccentOverride(ctx, true)"))
                 && ntSrc.contains("ThemePrefs.syncShiseAccentPrefs(")
-                && ntSrc.contains("AccentAdjuster.applyGcPalLight(")
                 && ntSrc.contains("AccentAdjuster.applyCustomAccent("),
             "NativeTheme.resolve() reads user accent overrides, stores shise accent separately, and applies AccentAdjuster");
     }
@@ -342,9 +308,9 @@ public final class ThemeContrastTest {
         check(ThemePrefs.readDrawerWidthDp(null) == 286, "readDrawerWidthDp(null) falls back to 286");
     }
 
-    private static void testPureJvmGeometryAndHardShadowConfig() {
-        checkClose(ParagraphGeometry.inlineCodeCornerDp("goucheng"), 0f, 1e-5,
-            "ParagraphGeometry.inlineCodeCornerDp(goucheng) == 0f");
+    private static void testPureJvmGeometry() {
+        checkClose(ParagraphGeometry.inlineCodeCornerDp("goucheng"), 6f, 1e-5,
+            "ParagraphGeometry.inlineCodeCornerDp(goucheng) falls back to shise == 6f");
         checkClose(ParagraphGeometry.inlineCodeCornerDp("shise"), 6f, 1e-5,
             "ParagraphGeometry.inlineCodeCornerDp(shise) == 6f");
         checkClose(ParagraphGeometry.inlineCodeCornerDp("native"), 5f, 1e-5,
@@ -362,21 +328,5 @@ public final class ThemeContrastTest {
         }
         checkClose(ParagraphGeometry.inlineCodeBorderDp(null), 0f, 1e-5,
             "ParagraphGeometry.inlineCodeBorderDp(null) == 0f");
-
-        HardShadowDrawable.Config cfg = new HardShadowDrawable.Config();
-        check(cfg.update(0xFFFAF7EF, 0xFF1A1A1A, 0xFFC8211B, false, 4f, 0f, 0xFF1A1A1A, 6f, 6f),
-            "HardShadowDrawable.Config initial update returns true");
-        check(!cfg.update(0xFFFAF7EF, 0xFF1A1A1A, 0xFFC8211B, false, 4f, 0f, 0xFF1A1A1A, 6f, 6f),
-            "HardShadowDrawable.Config repeat update returns false");
-        check(cfg.update(0xFFFAF7EF, 0xFF1A1A1A, 0xFFC8211B, true, 4f, 0f, 0xFF1A1A1A, 6f, 6f),
-            "HardShadowDrawable.Config focus change returns true");
-        check(!cfg.update(0xFFFAF7EF, 0xFF1A1A1A, 0xFFC8211B, true, 4f, 0f, 0xFF1A1A1A, 6f, 6f),
-            "HardShadowDrawable.Config focused repeat returns false");
-        check(cfg.update(0xFFFAF7EF, 0xFF1A1A1A, 0xFF2B6FD6, true, -2f, -1f, 0x4DF0E6D2, 8f, 8f),
-            "HardShadowDrawable.Config shadow/focusBorder/clamping update returns true");
-        checkClose(cfg.borderWidthPx, 0f, 1e-5, "HardShadowDrawable.Config clamps negative borderWidthPx to 0");
-        checkClose(cfg.cornerRadiusPx, 0f, 1e-5, "HardShadowDrawable.Config clamps negative cornerRadiusPx to 0");
-        checkClose(cfg.shadowDxPx, 8f, 1e-5, "HardShadowDrawable.Config stores shadowDxPx");
-        checkClose(cfg.shadowDyPx, 8f, 1e-5, "HardShadowDrawable.Config stores shadowDyPx");
     }
 }

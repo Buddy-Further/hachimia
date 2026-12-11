@@ -227,7 +227,7 @@ final class NativeWorkspaceSessionOps {
         banner.setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(theme.surface);
-        bg.setCornerRadius(theme.dpF(theme.tokens.rules.cornerOrZeroDp(12f)));
+        bg.setCornerRadius(theme.dpF(12f));
         bg.setStroke(theme.borderPx(1f), theme.border);
         banner.setBackground(bg);
         banner.setElevation(theme.dpF(4f));

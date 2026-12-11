@@ -15,7 +15,6 @@ import android.widget.FrameLayout;
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.SkinRules;
 import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.theme.UiMotion;
 
@@ -281,13 +280,9 @@ final class NativeWorkspaceDrawerHost {
         if (nextTheme == null) return;
         theme = nextTheme;
         scrimView.setBackgroundColor(theme.dark ? Color.argb(128, 0, 0, 0) : Color.argb(61, 0, 0, 0));
-        SkinRules rules = theme.tokens.rules;
-        float cornerPx = theme.dpF(rules.overlayDrawerRightRoundingDp());
-        // 浮层外侧已有暗遮罩分隔，圆角皮肤不再额外叠画浅色内描边，避免边缘出现灰亮光带与弧端截断台阶；仅构成硬边保留直边描线。
-        int strokeDp = rules.isHardEdge() ? rules.dockedDrawerDividerDp() : 0;
-        int borderPx = strokeDp > 0 ? theme.borderPx(strokeDp) : 0;
-        int borderColor = strokeDp > 0 ? rules.strokeColor(theme.divider, theme.tokens) : 0;
-        overlayDrawerSlot.setChrome(cornerPx, borderPx, borderColor);
+        float cornerPx = theme.dpF(theme.tokens.rules.overlayDrawerRightRoundingDp());
+        // 浮层外侧已有暗遮罩分隔，不再额外叠画浅色内描边，避免边缘出现灰亮光带与弧端截断台阶。
+        overlayDrawerSlot.setChrome(cornerPx, 0, 0);
         overlaySplitter.applyTheme(theme);
         overlaySplitter.setVerticalInsetPx(Math.round(cornerPx));
         int hit = theme.dp(OVERLAY_SPLIT_HIT_DP);
@@ -306,7 +301,7 @@ final class NativeWorkspaceDrawerHost {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
-    /** 手机/窄屏浮层抽屉外框：硬件圆角裁切外侧上下两角；硬边皮肤（构成）叠画外侧直线描边。 */
+    /** 手机/窄屏浮层抽屉外框：硬件圆角裁切外侧上下两角。 */
     private static final class OverlayDrawerFrame extends FrameLayout {
         private final Paint borderPaint = new Paint();
         private float cornerRadiusPx;
