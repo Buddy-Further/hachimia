@@ -48,7 +48,10 @@ const prevAgy = PATHS.agy;
 const prevMode = SETTINGS.permissionMode;
 const prevCardTimeout = CARD.timeout;
 
+// askCard 的超时定时器是 unref 的；Node 22 的 node:test 看到事件环变空会把待决异步测试判成 cancelledByParent。
+const keepAlive = setInterval(() => {}, 1000);
 after(() => {
+  clearInterval(keepAlive);
   globalThis.fetch = origFetch;
   CARD.timeout = prevCardTimeout;
   closeAllAcpClients();

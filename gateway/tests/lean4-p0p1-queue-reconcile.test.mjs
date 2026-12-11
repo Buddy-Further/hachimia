@@ -224,6 +224,8 @@ test("Queue-CE7a/7b：同 idem 不同 sessionId/projectId/mode 返回 409 idem_c
 test("Reconcile-CE3/CE6a/CE6b：修复后核对必读修复后磁盘；并发 reconcileNow 隔离 owned；畸形缓存 samples 不崩 selftest", () => {
   const tarBin = spawnSync("sh", ["-c", "command -v tar"], { encoding: "utf8" }).stdout.trim();
   assert.ok(tarBin, "测试环境需要 tar");
+  const gzipBin = spawnSync("sh", ["-c", "command -v gzip"], { encoding: "utf8" }).stdout.trim();
+  assert.ok(gzipBin, "测试环境需要 gzip");
 
   const runIsolated = (code, preSetup) => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(TMP_BASE, "lean-rc-")));
@@ -245,6 +247,7 @@ test("Reconcile-CE3/CE6a/CE6b：修复后核对必读修复后磁盘；并发 re
       const HOME = ${JSON.stringify(home)};
       const PREFIX = ${JSON.stringify(prefix)};
       const TAR = ${JSON.stringify(tarBin)};
+      const GZIP = ${JSON.stringify(gzipBin)};
       ${code}
     `;
     try {
@@ -278,6 +281,7 @@ test("Reconcile-CE3/CE6a/CE6b：修复后核对必读修复后磁盘；并发 re
     const binRel = "bin/" + id + "-tool";
     fs.mkdirSync(path.join(PREFIX, "bin"), { recursive: true });
     fs.symlinkSync(TAR, path.join(PREFIX, "bin/tar"));
+    fs.symlinkSync(GZIP, path.join(PREFIX, "bin/gzip"));
 
     const src = path.join(HOME, "src-tar");
     const toolContent = "#!/bin/sh\\necho ok\\n";

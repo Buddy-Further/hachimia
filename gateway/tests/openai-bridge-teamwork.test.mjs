@@ -44,7 +44,10 @@ const {
   syncAgyTeamworkCompat,
 } = await import("../gw/teamwork-guard.mjs");
 
+// openaicompat.mjs 的排队超时与冷却定时器是 unref 的；Node 22 的 node:test 看到事件环变空会把待决异步测试判成 cancelledByParent。
+const keepAlive = setInterval(() => {}, 1000);
 after(() => {
+  clearInterval(keepAlive);
   closeOpenAiIngress();
   try { fs.rmSync(tmpHome, { recursive: true, force: true }); } catch {}
 });
