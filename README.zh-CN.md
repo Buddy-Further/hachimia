@@ -1,45 +1,52 @@
-# hachimia
+# hachimia <img src="android/res/mipmap-xxxhdpi/ic_launcher.png" width="40" align="absmiddle" alt="hachimia icon" />
 
 **简体中文** · [English](README.md) · [文档导航](docs/README.md) · [Issues](https://github.com/Buddy-Further/hachimia/issues) · [参与开发](CONTRIBUTING.zh-CN.md)
 
-**在安卓手机和平板上运行官方 Antigravity CLI（`agy`）的纯原生开发启动台。** 免 Root、免定制 ROM、免 chroot / proot / 虚拟机。
+**在安卓手机和平板上直接运行官方原版 Antigravity CLI（`agy`）与任意 OpenAI 兼容接口（DeepSeek / OpenRouter / GPT / 自定义端点）的纯原生 AI 开发工作台，底层自带本机真实 Linux 工具链——免 Root、免定制 ROM、免 chroot / proot / 虚拟机。**
 
 [![Release](https://img.shields.io/github/v/release/Buddy-Further/hachimia?color=4285f4&label=release)](https://github.com/Buddy-Further/hachimia/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Buddy-Further/hachimia/total?color=4285f4)](https://github.com/Buddy-Further/hachimia/releases)
 [![Stars](https://img.shields.io/github/stars/Buddy-Further/hachimia?color=4285f4)](https://github.com/Buddy-Further/hachimia/stargazers)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3ddc84)
+[![Lean 4](https://img.shields.io/badge/Lean_4-358_theorems_%C2%B7_0_sorry-16a34a)](formal/README.md)
+[![Obtainium](https://img.shields.io/badge/Obtainium-Track_Updates-7A6AF5)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22ha.chi.mia%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FBuddy-Further%2Fhachimia%22%2C%22author%22%3A%22Buddy-Further%22%2C%22name%22%3A%22hachimia%22%7D)
 [![License](https://img.shields.io/github/license/Buddy-Further/hachimia)](LICENSE)
 
 <p align="center">
   <a href="https://github.com/Buddy-Further/hachimia/releases/latest/download/hachimia.apk"><b>下载 APK</b></a>
   &nbsp;·&nbsp; <a href="#安装">安装指南</a>
-  &nbsp;·&nbsp; <a href="#工程文档与经验沉淀">工程文档</a>
+  &nbsp;·&nbsp; <a href="#工作原理">架构原理</a>
+  &nbsp;·&nbsp; <a href="docs/README.md">工程文档</a>
 </p>
 
-安卓本来就跑在 Linux 内核上。工具一旦能在这个内核上原生运行，手机就能做真正的 AI 辅助开发：
-写代码、编译 C/C++、跑 Python / Node、打 APK、用 git 推送——全在手机上完成。
+<p align="center"><img src="docs/assets/hero.jpg" alt="hachimia 纯原生安卓开发工作台" width="100%" /></p>
+
+## 核心亮点
+
+v0.2.16 完成了单 APK **纯原生 Android 前端**切换，结合隔离式停靠混合容器、进程内 OpenAI 兼容翻译桥与 Lean 4 形式化验证核心：
+
+| 核心支柱 | APK 内置能力 |
+|---|---|
+| **纯 Java 零 Gradle 144Hz 原生界面** | **13 个无环 `ui/*` 子包**（`model` → `shell`）+ 最小核验 `RecyclerView 1.4.0` 运行闭包（[`third_party/androidx/`](third_party/androidx/README.md)）；**5 套皮肤 × 深浅 10 套主题**（`shise`、`native`、`qiusuo`、`zhuyue`、`goucheng`）与纯 JVM **`OklchMonet`** 动态壁纸取色；**120/144Hz GPU `translationY` 软键盘动画**（动画帧零 measure/layout）；120Hz 暖滚动实测 **`p50 3.67 ms` / `p95 4.67 ms` / `0` 掉帧**；L3 渲染缓存三刀（`ParagraphGeometryCache` + `CodeWidthCache` + `CodeEdgeMetricsCache`）、**零 GC 行内代码胶囊**（`onLayout` 预拍平 `float[]`，`onDraw` 零分配）、单块防爆舱（`BlockShellFrame` + `SafeBlockBinder`）与本地自定义字体导入（`u:<id>`）。 |
+| **零 Root / 免 proot 本机真实 Linux 工具链** | 约 250 个模块化官方 Termux 包（`clang 21`、Python 3.14、Node 26、OpenJDK 21、`aapt2` / `d8`、`git`、`ffmpeg 9` 硬件编码 `h264_mediacodec` / `hevc_mediacodec`），以及可选无头 Chromium、Blender、Godot、LibreOffice、OCR 与 GPU 驱动。依托 **10 字符等长前缀重定位**（`com.termux` → `ha.chi.mia`）、**`seccomp ENOSYS`** 垫片与 **`targetSdk 36` exec-shim** 原生运行，配多标签终端、Git 面板与可选 Shizuku `priv`。 |
+| **多后端并行与本地协议桥** | 多对话并发运行于**官方原版 `agy`（Google OAuth）**、**Gemini API Key / `gemini-custom`** 与**进程内仅监听 `127.0.0.1` 的 OpenAI Chat Completions 翻译桥**（[`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)）——上游地址与真实 Key 仅驻留网关内存（绝不落盘给 `agy`），支持 `reasoning_effort`（`low` / `medium` / `high` / `xhigh`）、有界并发调度池（默认 6，可配 1–16）及非 OAuth **`teamwork-guard`**（原生 Google OAuth `/teamwork` 与 `/boost` 100% 原样透传）。 |
+| **机器核验正确性与零遥测隔离** | **Lean 4.36.0** 纯 `Init` 形式化验证套件（[`formal/`](formal/README.md)）：**8 个模型、391 条机器核验定理（358 条公开 + 33 条私有）、0 `sorry`**，覆盖网关认证、SSE 重放、路径隔离、队列对账、定时调度、分页滑窗、权限作用域与停靠 Surface 策略。离线 **Docked Web Surface** 运行于实例级随机 `.invalid` 虚拟源（`https://<uuid>.surface.hachimia.invalid`），保持 **0 网关 Cookie**、严格 CSP、禁用 SSE、白名单 `WebMessagePort` 代理（`SurfaceRoutePolicy`）与 3 分钟热待机；单次启动期 HMAC 网关鉴权、**无服务器、无 Play Services、零第一方遥测**，支持 **10 语言双轨界面**。 |
+
+<p align="center"><img src="docs/assets/gallery.jpg" alt="hachimia 原生对话与基准、5 套莫奈皮肤、OpenAI 桥与 Lean 4、Git 与终端" width="100%" /></p>
+
+## 为什么做这个
+
+安卓本来就跑在 Linux 内核上。在手机上用 AI 时，模型一旦要真正动手（写代码、编译 C/C++、跑 Python / Node、打 APK、用 git 推送），活儿通常会被送到云端沙箱，手机只剩一块屏幕。hachimia 把执行拿回你自己的设备：云端只做模型推理，代码、文件和工具链都留在本地，环境跨会话保持，智能体还能直接触达设备本身。设计思路见 **[设计哲学](docs/design-philosophy.zh-CN.md)**。
 
 > hachimia 是独立的第三方项目，与 Google 没有隶属关系。它运行的是**官方原版 Antigravity CLI（`agy`）**：
 > 安装时从 Google 官方渠道下载，按官方 sha256 清单校验，从不改动。
 
-## 为什么做这个
-
-在手机上用 AI 时，模型一旦要真正动手（跑代码、改文件、打包），活儿通常会被送到云端沙箱，手机只剩一块屏幕。
-hachimia 把执行拿回你自己的设备：云端只做模型推理，代码、文件和工具链都留在本地，环境跨会话保持，智能体还能直接触达设备本身。
-
-设计思路见 **[设计哲学](docs/design-philosophy.zh-CN.md)**。
-
-## 架构亮点（v0.2.16）
-
-v0.2.16 完成了单 APK **纯原生 Android 前端**切换，结合隔离式停靠混合容器、进程内 OpenAI 兼容翻译桥与 Lean 4 形式化验证核心：
-
-- **纯 Java 零 Gradle 原生 UI**：按 **13 个无环 `ui/*` 子包**（`model`、`store`、`theme`、`net`、`widgets`、`chat/contract`、`chat/blocks`、`chat/core`、`composer`、`drawer`、`files`、`web`、`shell`）组织，仅随仓固化经核验的最小 `RecyclerView 1.4.0` 运行闭包（[`third_party/androidx/`](third_party/androidx/README.md)）；支持 **5 套皮肤 × 深浅 10 套主题**（`shise`、`native`、`qiusuo`、`zhuyue`、`goucheng`）与纯 JVM **`OklchMonet`** 动态壁纸取色、**120/144Hz GPU `translationY` 软键盘动画**（动画帧零 measure/layout）、**L3 渲染缓存三刀**（`ParagraphGeometryCache` + `CodeWidthCache` + `CodeEdgeMetricsCache`）、**零 GC 行内代码底框**（`onLayout` 预拍平 `float[]`，`onDraw` 零对象分配）、单块防爆舱（`BlockShellFrame` + `SafeBlockBinder`）与**本地导入用户自定义字体（`u:<id>`）**。
-- **Docked Web Surface 混合隔离容器**：复用离线原版 Web 资源（`gateway/web/`）承载 **9 个整页**、**9 类设置页**与**停靠代码 / Markdown / HTML / Office / PDF 查看器**。每个容器运行在实例级随机不可解析 `.invalid` 虚拟源（`https://<uuid>.surface.hachimia.invalid`）上，保持 **0 网关 Cookie**、严格 CSP、禁用 SSE、不挂 `MainActivity` 的 `CCApp` 桥，经由 `SurfaceRoutePolicy` 校验的零竞态 **`WebMessagePort`** 白名单代理通信，并支持 **3 分钟热待机**与内存压力自动回收。
-- **OpenAI 兼容协议本地翻译桥**：网关进程内内置仅监听回环 `127.0.0.1` 的 Gemini → OpenAI Chat Completions 翻译层（[`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)），每个进程生成随机一次性本地密钥（上游地址与真实 API Key 只留网关内存，绝不落盘给 `agy`）；支持 `reasoning_effort`（`low` / `medium` / `high` / `xhigh`）、有界并发调度池（默认 6，可配 1–16）以及非 OAuth **`teamwork-guard`** 兼容（全局递归深度守卫 + 3 个工具白名单硬沙箱叶角色，Google OAuth 原生 `/teamwork` 与 `/boost` 100% 原样透传）。
-- **Lean 4.36.0 形式化验证核心**：**8 个纯 `Init` 模型、358 条机器核验定理、零 `sorry`**（[`formal/`](formal/README.md)），覆盖网关认证（`AccessAuth.lean`）、SSE 事件重放（`BusReplay.lean`）、路径与 `brain/` 守卫（`PathGuard.lean`）、队列与崩溃对账（`QueueReconcile.lean`）、无人值守定时调度（`Sched.lean`）、对话分页窗口（`PageWindowReducer.lean`）、权限模式作用域隔离（`PermModeScopeTracker.lean`）与停靠 Surface 路由缓存策略（`SurfacePolicies.lean`）。
-- **零 Root 本地执行环境**：模块化原生 Linux 工具链（约 250 个官方 Termux 包）、多标签真实终端、可选 Shizuku / ADB 提权确认（`priv`）、Git 面板、离线 Office / PDF 查看器与 PDF 工具箱、定时任务、可选无头 Chromium 与社区组件，以及 **10 语言双轨界面**。
-
 ## 功能
+
+点击展开下方任一分组，查看全部功能细节：
+
+<details>
+<summary><b>原生工作台、对话、停靠查看器、Git 与终端</b> — 144Hz 对话、平板多栏布局、离线代码 / Office / PDF / HTML 查看器、Eruda 开发者工具、Git 面板、多标签终端、10 语言界面</summary>
 
 - **官方 Antigravity CLI + 原生图形界面**：对话、流式输出、思考、工具调用、文件浏览、会话历史。
   - Antigravity 干活时你发的消息会在对话末尾排队，标着*已排队*；**立即发送**会把其中一条塞进正在跑的这一轮，不打断它。**停止只会停止**——排队的消息会被暂停，绝不会自动发出。
@@ -66,16 +73,22 @@ v0.2.16 完成了单 APK **纯原生 Android 前端**切换，结合隔离式停
   - 项目就是一个工作目录，加上它的 `AGENTS.md` / `CLAUDE.md` 和默认接口、模型、思考强度与权限；会话按目录归到项目下面。
   - 定时任务让 Antigravity 按计划干活——每天、每周、每月、每几小时、一次或 cron 表达式——到点由系统闹钟唤醒。可以限制任务只读、只限本项目或指定工具，并封顶单次运行时长和每天总耗时。没人看着的时候跑，需要你确认的一律拒绝。
 - **用量与限额**：顶栏副标题后半段显示当前接口还剩多少额度，快用完会提醒，顶部极细进度线同步展示上下文占比。用量页记录对话、活跃天数和用过的模型，附一张月度报告卡可以保存或分享；只计用量，不记内容。
-- **工具链按模块安装**（扩展 → 工具包模块）：拆成基础、命令行工具、C/C++ 编译器、Java 与安卓打包、图形库、音视频、文档与数据、Go 和 Node.js 生态。首次安装时自选模块，以后可以随时加装或卸载。每个模块都列出用途、主要命令、大小、依赖和哪些组件用它；敲了没装的模块里的命令，会告诉你去哪里找。
-- **可选组件**（扩展 → 可选组件）：不随应用安装的大工具，需要再下载。每个构建都对应某个工具链版本，安装前按 SHA-256 和逐文件清单核对，卸载干净。
-  - **浏览器组件（无头 Chromium）**：让 Antigravity 无头打开页面——截屏、导出 PDF、读渲染后的 DOM、用 `puppeteer-core` 写脚本浏览。附带一个技能，告诉 Antigravity 怎么用它。
-  - **社区组件**：开发：GitHub CLI（gh）、Godot（无头运行、导出 APK）、Graphviz / PlantUML 画图、Hugo、逆向（rizin、binwalk）。媒体：Blender（无头合成与渲染、GPU 上跑 3D）、LilyPond（乐谱雕版）、音乐制作工具链。办公：LibreOffice、Pandoc、PDF 工具箱、OCR（中英）、LaTeX（Tectonic，支持中文）。AI：llama.cpp。3D 与科学：OpenSCAD、GNU Octave、科学 Python（numpy / scipy / matplotlib）。EDA：ngspice / gnucap、Icarus Verilog / Yosys。GPU：骁龙驱动（Vulkan / OpenGL / OpenCL）、Mali 驱动、GPU 跑分。网络：Cloudflare（wrangler）、rclone、QQ 机器人（原生 NapCat / SnowLuma，OneBot v11）。索引经过 ed25519 签名，验不过就拒收；社区组件会标出来，没人真机验过的构建会先问你。
+
+</details>
+
+<details>
+<summary><b>多模型接入、模块化 Linux 工具链、可选组件与设备能力</b> — Google OAuth / Gemini / OpenAI 兼容桥、约 250 个 Termux 包、Chromium / Blender / Godot / LibreOffice、Shizuku、设备工具、内存管家</summary>
+
 - **几种接法**：
   - 在应用里用 Google 账户登录（个人 Free / Pro / Ultra，或 Gemini Enterprise / Google Cloud 企业账号）；在浏览器里授权后会自动回来，或粘贴授权码。账户卡显示用量限额和重置时间。
   - Gemini API Key（Google AI Studio）。
   - 自己加任意 Gemini 兼容端点（`gemini-custom`），填地址和 Key 就能用。
   - **任意 OpenAI 兼容 Chat Completions 端点（`openai`）**：经进程内仅监听 `127.0.0.1` 的翻译桥（`openaicompat.mjs`）直连你填写的接口，带一次性本地密钥、`reasoning_effort`、并发调度池与 `teamwork-guard` 兼容。
   - **按对话切换**：设置里的接口、模型和思考强度只是默认值，在对话里换只影响这一个对话。多个对话可以同时跑——一个走 Google 账户，另一个走 API Key 或 OpenAI 兼容端点——互不干扰。
+- **工具链按模块安装**（扩展 → 工具包模块）：拆成基础、命令行工具、C/C++ 编译器、Java 与安卓打包、图形库、音视频、文档与数据、Go 和 Node.js 生态。首次安装时自选模块，以后可以随时加装或卸载。每个模块都列出用途、主要命令、大小、依赖和哪些组件用它；敲了没装的模块里的命令，会告诉你去哪里找。
+- **可选组件**（扩展 → 可选组件）：不随应用安装的大工具，需要再下载。每个构建都对应某个工具链版本，安装前按 SHA-256 和逐文件清单核对，卸载干净。
+  - **浏览器组件（无头 Chromium）**：让 Antigravity 无头打开页面——截屏、导出 PDF、读渲染后的 DOM、用 `puppeteer-core` 写脚本浏览。附带一个技能，告诉 Antigravity 怎么用它。
+  - **社区组件**：开发：GitHub CLI（gh）、Godot（无头运行、导出 APK）、Graphviz / PlantUML 画图、Hugo、逆向（rizin、binwalk）。媒体：Blender（无头合成与渲染、GPU 上跑 3D）、LilyPond（乐谱雕版）、音乐制作工具链。办公：LibreOffice、Pandoc、PDF 工具箱、OCR（中英）、LaTeX（Tectonic，支持中文）。AI：llama.cpp。3D 与科学：OpenSCAD、GNU Octave、科学 Python（numpy / scipy / matplotlib）。EDA：ngspice / gnucap、Icarus Verilog / Yosys。GPU：骁龙驱动（Vulkan / OpenGL / OpenCL）、Mali 驱动、GPU 跑分。网络：Cloudflare（wrangler）、rclone、QQ 机器人（原生 NapCat / SnowLuma，OneBot v11）。索引经过 ed25519 签名，验不过就拒收；社区组件会标出来，没人真机验过的构建会先问你。
 - **一套完整的开发工具链**（约 250 个包，取自官方 [Termux](https://termux.dev) 仓库）：
   - C/C++：clang 21 / lld、make / cmake / ninja、gdb / strace。
   - 语言：Python 3.14（pip、venv）、Node 26（npm、npx）。
@@ -89,6 +102,14 @@ v0.2.16 完成了单 APK **纯原生 Android 前端**切换，结合隔离式停
   - 重启手机后，hachimia 会自己重新打开无线调试并激活 Shizuku（需要连着 Wi‑Fi）。
 - **设备工具（默认关）**：在设置 → 设备工具里打开，Antigravity 就能发通知、读写剪贴板、分享文件到别的应用、打开链接或应用、查看电池和网络；读屏和点按走无障碍，是另一个单独开关。底层是走 Priv 调系统的 MCP 服务器。日历、邮件这类只做预填，保存和发送由你自己来。
 - **内存管家（默认关）**：跑构建、渲染这类重活之前，通过 Shizuku 停掉白名单之外的后台应用，活干一半它们跑回来还会再停。你正在看的应用、分屏应用和带前台通知的一律不动。终端里用 `cc-mem run -- <命令>`。内存数字怎么读、怎么找吃内存的元凶：[docs/memory-management.zh-CN.md](docs/memory-management.zh-CN.md)。
+- **USB 调试另一台设备**：用 OTG 线连上，跑 `usb-adb`，然后 `adb devices / install / shell` 照常用。
+- **自检**：随包带的自检会把 70 多项工具和用法逐项跑一遍（包括 ffmpeg 和硬件编码探测）；工具说明会注入 Antigravity 的系统提示，让它知道这台设备上什么能用。
+
+</details>
+
+<details>
+<summary><b>自动更新、运行前校验、扩展生态与排障工具</b> — 原子热更新、校验/修复、插件/技能/MCP、基线与项目信任核验、安全模式、诊断打包</summary>
+
 - **自动更新**（默认开，可以关掉或在设置里手动触发）：
   - Antigravity CLI：从官方渠道静默更新（stable / latest，或固定到某个版本）；正在跑的对话不受影响。
   - hachimia 本身：下载好、验过签名再提示安装；有 Shizuku 时空闲自动装。有 targetSdk 28 和 36 两个 APK，更新跟着你装的那个走，设置里可以切换（只接受 36 的系统换过去就换不回 28）。
@@ -107,8 +128,8 @@ v0.2.16 完成了单 APK **纯原生 Android 前端**切换，结合隔离式停
   - **修复账本**：每次工具链安装、校验、修复和启动恢复都记下来（发现了什么、做了什么、成没成），在设置里能看。
   - **已知问题**：还没完全解释或排除的问题和目前掌握的情况，列在 [docs/known-issues.zh-CN.md](docs/known-issues.zh-CN.md)。
   - **权限**：每个权限是干什么的、什么时候问、拒绝会怎样，见 [docs/permissions.zh-CN.md](docs/permissions.zh-CN.md)。发现安全问题？按 [SECURITY.md](SECURITY.md#中文) 里说的私下报告。
-- **USB 调试另一台设备**：用 OTG 线连上，跑 `usb-adb`，然后 `adb devices / install / shell` 照常用。
-- **自检**：随包带的自检会把 70 多项工具和用法逐项跑一遍（包括 ffmpeg 和硬件编码探测）；工具说明会注入 Antigravity 的系统提示，让它知道这台设备上什么能用。
+
+</details>
 
 ## 安装
 
@@ -131,7 +152,7 @@ v0.2.16 完成了单 APK **纯原生 Android 前端**切换，结合隔离式停
 
 ## 交流与参与
 
-- **提问、想法、机型报告**：欢迎在 [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues) 留言（中英文皆可），或查阅 [文档导航](docs/README.md)。中文用户也可以加入 **QQ 交流群 1062538743**（[社区入口](https://hachimia.net/zh/#community)）。
+- **提问、想法、机型报告**：欢迎在 [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues) 留言（中英文皆可），或查阅 [文档导航](docs/README.md)。中文用户也可以加入 **QQ 交流群 1062538743**（[群二维码](docs/assets/qq-group.jpg)）。
 - **报 bug**：在应用里点设置 → 到 GitHub 反馈，机型和自检结果会自动带上。
 
 **日常维护基本还是一个人，另有几位社区成员帮忙测试、审代码和红队测试，非常需要帮手。** 机型报告、译文校对、组件配方、文档和代码都欢迎，不会写代码也能帮忙。参与方式见 [贡献指南](CONTRIBUTING.zh-CN.md)。

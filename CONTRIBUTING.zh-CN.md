@@ -4,7 +4,7 @@
 
 hachimia 日常维护基本还是一个人，另有几位社区成员帮忙。安卓机型千差万别，一个人测不过来，也写不过来，所以非常需要帮手。下面按门槛从低到高排，挑你顺手的就行。
 
-先来打个招呼也好：欢迎在 [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues)（中英文皆可）留言，或加入 **QQ 交流群 1062538743**（[社区入口](https://hachimia.net/zh/#community)）。
+先来打个招呼也好：欢迎在 [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues)（中英文皆可）留言，或加入 **QQ 交流群 1062538743**（[群二维码](docs/assets/qq-group.jpg)）。
 
 ---
 

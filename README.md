@@ -1,45 +1,52 @@
-# hachimia
+# hachimia <img src="android/res/mipmap-xxxhdpi/ic_launcher.png" width="40" align="absmiddle" alt="hachimia icon" />
 
 **English** · [简体中文](README.zh-CN.md) · [Docs](docs/README.md) · [Issues](https://github.com/Buddy-Further/hachimia/issues) · [Contributing](CONTRIBUTING.md)
 
-**A pure-native Android development launcher that runs the official Antigravity CLI (`agy`) on phones and tablets.** No root, no custom ROM, no chroot / proot / VM.
+**A pure-native Android AI development workbench running both the official unmodified Antigravity CLI (`agy`) and any OpenAI-compatible API (DeepSeek / OpenRouter / GPT / custom endpoints) directly on top of a real on-device Linux toolchain — on phones and tablets, with no root, no custom ROM, and no chroot / proot / VM.**
 
 [![Release](https://img.shields.io/github/v/release/Buddy-Further/hachimia?color=4285f4&label=release)](https://github.com/Buddy-Further/hachimia/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Buddy-Further/hachimia/total?color=4285f4)](https://github.com/Buddy-Further/hachimia/releases)
 [![Stars](https://img.shields.io/github/stars/Buddy-Further/hachimia?color=4285f4)](https://github.com/Buddy-Further/hachimia/stargazers)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3ddc84)
+[![Lean 4](https://img.shields.io/badge/Lean_4-358_theorems_%C2%B7_0_sorry-16a34a)](formal/README.md)
+[![Obtainium](https://img.shields.io/badge/Obtainium-Track_Updates-7A6AF5)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22ha.chi.mia%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FBuddy-Further%2Fhachimia%22%2C%22author%22%3A%22Buddy-Further%22%2C%22name%22%3A%22hachimia%22%7D)
 [![License](https://img.shields.io/github/license/Buddy-Further/hachimia)](LICENSE)
 
 <p align="center">
-  <a href="https://github.com/Buddy-Further/hachimia/releases/latest/download/hachimia.apk"><b>Download the APK</b></a>
+  <a href="https://github.com/Buddy-Further/hachimia/releases/latest/download/hachimia.apk"><b>Download APK</b></a>
   &nbsp;·&nbsp; <a href="#install">Install guide</a>
-  &nbsp;·&nbsp; <a href="#engineering-documentation">Engineering docs</a>
+  &nbsp;·&nbsp; <a href="#how-it-works">Architecture</a>
+  &nbsp;·&nbsp; <a href="docs/README.md">Engineering docs</a>
 </p>
 
-Android already runs on a Linux kernel. Once the tools run natively on that kernel, a phone can do real AI-assisted development:
-write code, compile C/C++, run Python / Node, build APKs and push with git — all on the phone.
+<p align="center"><img src="docs/assets/hero.jpg" alt="hachimia native Android IDE workspace" width="100%" /></p>
+
+## Why developers use hachimia
+
+v0.2.16 completes the cutover to a single-APK **pure-native Android frontend** backed by an isolated hybrid surface, an in-process OpenAI-compatible bridge, and a machine-checked Lean 4 verification suite:
+
+| Pillar | What ships in the APK |
+|---|---|
+| **144Hz Pure-Java Native UI (Zero Gradle)** | **13 acyclic `ui/*` subpackages** (`model` → `shell`) + minimal audited `RecyclerView 1.4.0` closure ([`third_party/androidx/`](third_party/androidx/README.md)); **5 skins × light/dark = 10 themes** (`shise`, `native`, `qiusuo`, `zhuyue`, `goucheng`) with pure-JVM **`OklchMonet`** wallpaper color extraction; **120/144Hz GPU `translationY` IME animation** (0 measure/layout per frame); warm scroll **`p50 3.67 ms` / `p95 4.67 ms` / `0` jank frames at 120Hz**; L3 rendering cache trio (`ParagraphGeometryCache` + `CodeWidthCache` + `CodeEdgeMetricsCache`), **zero-GC inline code pills** (`onLayout` flattened `float[]`, 0 `onDraw` allocations), single-block blast isolation (`BlockShellFrame` + `SafeBlockBinder`), and on-device custom font import (`u:<id>`). |
+| **Real On-Device Linux Toolchain (No Root / No proot)** | ~250 modular official Termux packages (`clang 21`, Python 3.14, Node 26, OpenJDK 21, `aapt2` / `d8`, `git`, `ffmpeg 9` hardware encoding `h264_mediacodec` / `hevc_mediacodec`) plus optional headless Chromium, Blender, Godot, LibreOffice, OCR & GPU drivers. Powered by **10-char same-length prefix relocation** (`com.termux` → `ha.chi.mia`), **`seccomp ENOSYS`** shim, and **`targetSdk 36` exec-shim**, paired with a tabbed terminal, Git panel, and optional Shizuku `priv`. |
+| **Multi-Backend Parallel Runs** | Run multiple chats concurrently across **official unmodified `agy` (Google OAuth)**, **Gemini API key / `gemini-custom`**, and an **in-process `127.0.0.1` OpenAI Chat Completions bridge** ([`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)) — upstream URL and real API key stay strictly in gateway RAM (never written to disk for `agy`), with `reasoning_effort` (`low` / `medium` / `high` / `xhigh`), bounded concurrency pool (default 6, configurable 1–16), and non-OAuth **`teamwork-guard`** (native Google OAuth `/teamwork` and `/boost` pass through untouched). |
+| **Machine-Checked Correctness & Zero Telemetry** | **Lean 4.36.0** pure-`Init` formal suite ([`formal/`](formal/README.md)): **8 models, 391 theorems (358 public + 33 private), 0 `sorry`** across gateway auth, SSE replay, path confinement, queue/reconcile, scheduling, pagination, permission scope, and surface policies. Offline **Docked Web Surface** runs under per-instance random `.invalid` origins (`https://<uuid>.surface.hachimia.invalid`) with **0 gateway cookies**, strict CSP, disabled SSE, allowlisted `WebMessagePort` proxy (`SurfaceRoutePolicy`), and 3-minute warm standby. Single-use boot-scoped HMAC gateway auth; **no server, no Play Services, zero first-party telemetry**, and a **10-language dual-track UI**. |
+
+<p align="center"><img src="docs/assets/gallery.jpg" alt="hachimia native chat, 5 skins, OpenAI bridge & Lean 4, Git & terminal" width="100%" /></p>
+
+## Why
+
+Android already runs on a Linux kernel. When you use AI on a phone and the model needs to actually do something (write code, compile C/C++, run Python / Node, build APKs and push with git), the work usually goes to a cloud sandbox and the phone is just a screen. hachimia brings execution back to your own device: the cloud does model inference, while your code, files and toolchain stay local, the environment persists across sessions, and the agent can reach the device itself. See **[Design philosophy](docs/design-philosophy.md)**.
 
 > hachimia is an independent, third-party project and is not affiliated with Google. It runs the **official, unmodified Antigravity CLI (`agy`)**:
 > downloaded from Google's official channel at install time, verified against the official sha256 manifest, never modified.
 
-## Why
-
-When you use AI on a phone and the model needs to actually do something (run code, edit files, build a package), the work usually goes to a cloud sandbox, and the phone is just a screen.
-hachimia brings execution back to your own device: the cloud does model inference, while your code, files and toolchain stay local, the environment persists across sessions, and the agent can reach the device itself.
-
-See **[Design philosophy](docs/design-philosophy.md)**.
-
-## Architecture highlights (v0.2.16)
-
-v0.2.16 completes the cutover to a single-APK **pure-native Android frontend** backed by an isolated hybrid surface, an in-process OpenAI-compatible bridge, and a machine-checked Lean 4 verification suite:
-
-- **Pure-Java, zero-Gradle native Android UI**: built across **13 acyclic `ui/*` subpackages** (`model`, `store`, `theme`, `net`, `widgets`, `chat/contract`, `chat/blocks`, `chat/core`, `composer`, `drawer`, `files`, `web`, `shell`) with a minimal audited `RecyclerView 1.4.0` closure ([`third_party/androidx/`](third_party/androidx/README.md)), **5 skins × light/dark = 10 themes** (`shise`, `native`, `qiusuo`, `zhuyue`, `goucheng`), pure-JVM **`OklchMonet`** dynamic wallpaper color extraction, **120/144Hz GPU `translationY` IME animation** (zero measure/layout per animation frame), an **L3 rendering cache trio** (`ParagraphGeometryCache` + `CodeWidthCache` + `CodeEdgeMetricsCache`), **zero-GC inline code pills** (`onLayout` flattened `float[]`, zero `onDraw` allocations), single-block blast isolation (`BlockShellFrame` + `SafeBlockBinder`), and **custom user-imported fonts (`u:<id>`)**.
-- **Docked Web Surface isolated hybrid container**: reuses offline original web assets (`gateway/web/`) for the **9 center pages**, **9 settings categories**, and **docked code / Markdown / HTML / Office / PDF viewers**. Each surface runs under a per-instance random unresolvable `.invalid` virtual origin (`https://<uuid>.surface.hachimia.invalid`), holds **0 gateway cookies**, enforces strict CSP and disables SSE, proxies allowlisted calls over a zero-race **`WebMessagePort`** bridge gated by `SurfaceRoutePolicy`, and supports **3-minute warm standby** with memory-pressure eviction.
-- **OpenAI-compatible local translation bridge**: an in-process, loopback-only (`127.0.0.1`) Gemini → OpenAI Chat Completions bridge ([`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)) that mints a one-time random local key per gateway process (upstream URL and real API key stay in gateway memory and are never written to disk for `agy`), supports `reasoning_effort` (`low` / `medium` / `high` / `xhigh`), bounded concurrent scheduling (default 6, configurable 1–16), and non-OAuth **`teamwork-guard`** compatibility (global recursion guard + 3 tool-allowlisted leaf roles without affecting native Google OAuth `/teamwork` or `/boost`).
-- **Lean 4.36.0 formal verification core**: **8 pure-`Init` models, 358 machine-checked theorems, zero `sorry`** ([`formal/`](formal/README.md)), covering gateway authentication (`AccessAuth.lean`), SSE replay (`BusReplay.lean`), path & `brain/` confinement (`PathGuard.lean`), turn queue & crash reconciliation (`QueueReconcile.lean`), unattended scheduling (`Sched.lean`), chat pagination (`PageWindowReducer.lean`), permission-mode scope isolation (`PermModeScopeTracker.lean`), and Docked Web Surface policies (`SurfacePolicies.lean`).
-- **Zero-root local execution environment**: modular native Linux toolchain (~250 Termux packages), real tabbed terminal, optional Shizuku/ADB privilege escalation with confirmation (`priv`), Git panel, offline Office/PDF viewers and PDF toolbox, scheduled tasks, optional headless Chromium & community components, and a **10-language dual-track UI**.
-
 ## Features
+
+Expand any category below for the full feature breakdown:
+
+<details>
+<summary><b>Native Workspace, Chat, Viewers, Git &amp; Terminal</b> — 144Hz chat, multi-column tablet layout, docked offline viewers, Eruda DevTools, Git panel, tabbed terminal, 10 languages</summary>
 
 - **Official Antigravity CLI with a native GUI**: chat, streaming output, thinking, tool calls, file browser, session history.
   - Messages sent while Antigravity is working wait at the end of the chat marked *Queued*; **Send now** delivers one into the running turn without interrupting it. **Stop only stops** — queued messages are paused, never sent automatically.
@@ -66,16 +73,22 @@ v0.2.16 completes the cutover to a single-APK **pure-native Android frontend** b
   - A project is a working directory plus its `AGENTS.md` / `CLAUDE.md` and default provider, model, effort and permissions; sessions are grouped under projects by directory.
   - Scheduled tasks have Antigravity do something on a schedule — daily, weekly, monthly, every few hours, once, or a cron expression — woken on time by a system alarm. You can limit a task to read-only, to this project, or to chosen tools, and cap the cost and duration of a run and the total per day. Nobody is watching while it runs, so anything that needs your approval is refused.
 - **Usage and limits**: the second half of the top bar subtitle shows what is left on the current provider and warns you when it runs low, paired with a slim context progress bar along the top bar's bottom edge. The Usage page records conversations, active days and models used, with a monthly report card to save or share; it counts usage only, never content.
-- **The toolchain installs by module** (Extensions → Toolkit modules): it is split into base, command-line tools, C/C++ compilers, Java and Android packaging, graphics libraries, audio/video, docs and data, Go and the Node.js ecosystem. You pick modules on first install and can add or remove them later. Each one lists its purpose, main commands, size, dependencies and which components use it; typing a command from a module you have not installed tells you where to find it.
-- **Optional components** (Extensions → Optional components): large tools that don't ship with the app; download them only if you need them. Each build matches a specific toolchain release, is checked against its SHA-256 and a per-file manifest before anything is installed, and uninstalls cleanly.
-  - **Browser component (headless Chromium)**: lets Antigravity open pages headlessly — screenshots, PDF export, the rendered DOM, and scripted browsing with `puppeteer-core`. It comes with a skill that tells Antigravity how to use it.
-  - **Community components** from the components repository. Dev: GitHub CLI (gh), Godot (headless runs, APK export), Graphviz / PlantUML diagrams, Hugo, reverse engineering (rizin, binwalk). Media: Blender (headless compositing and rendering, 3D on the GPU), LilyPond (music engraving), a music production toolchain. Office: LibreOffice, Pandoc, a PDF toolbox, OCR (Chinese and English), LaTeX (Tectonic, with Chinese support). AI: llama.cpp. 3D and science: OpenSCAD, GNU Octave, scientific Python (numpy / scipy / matplotlib). EDA: ngspice / gnucap, Icarus Verilog / Yosys. GPU: Snapdragon driver (Vulkan / OpenGL / OpenCL), Mali driver, GPU benchmarks. Net: Cloudflare (wrangler), rclone, QQ bots (native NapCat / SnowLuma, OneBot v11). Indexes are ed25519-signed and rejected if they do not check out; community components are labelled as such, and builds nobody has verified on a real device ask first.
+
+</details>
+
+<details>
+<summary><b>Providers, Modular Linux Toolchain, Optional Components &amp; Device Integration</b> — Google OAuth / Gemini / OpenAI bridge, ~250 Termux packages, Chromium / Blender / Godot / LibreOffice, Shizuku, Device tools, Memory manager</summary>
+
 - **Several ways to connect**:
   - Sign in with a Google account inside the app (personal Free / Pro / Ultra, or a Gemini Enterprise / Google Cloud business account); after authorizing in the browser you are brought back, or you paste the authorization code. The account card shows your usage limits with their reset times.
   - Gemini API key (Google AI Studio).
   - Any custom Gemini-compatible endpoint (`gemini-custom`), with its own address and key.
   - **Any OpenAI-compatible Chat Completions endpoint (`openai`)**: translated in-process via the loopback-only `127.0.0.1` bridge (`openaicompat.mjs`) with an ephemeral local key, `reasoning_effort`, bounded concurrency pool, and `teamwork-guard` compatibility.
   - **Per conversation**: the provider, model and effort in Settings are defaults; picking something inside a conversation changes only that one. Several conversations can run at once — one on a Google account, another on an API key or OpenAI-compatible endpoint — without getting in each other's way.
+- **The toolchain installs by module** (Extensions → Toolkit modules): it is split into base, command-line tools, C/C++ compilers, Java and Android packaging, graphics libraries, audio/video, docs and data, Go and the Node.js ecosystem. You pick modules on first install and can add or remove them later. Each one lists its purpose, main commands, size, dependencies and which components use it; typing a command from a module you have not installed tells you where to find it.
+- **Optional components** (Extensions → Optional components): large tools that don't ship with the app; download them only if you need them. Each build matches a specific toolchain release, is checked against its SHA-256 and a per-file manifest before anything is installed, and uninstalls cleanly.
+  - **Browser component (headless Chromium)**: lets Antigravity open pages headlessly — screenshots, PDF export, the rendered DOM, and scripted browsing with `puppeteer-core`. It comes with a skill that tells Antigravity how to use it.
+  - **Community components** from the components repository. Dev: GitHub CLI (gh), Godot (headless runs, APK export), Graphviz / PlantUML diagrams, Hugo, reverse engineering (rizin, binwalk). Media: Blender (headless compositing and rendering, 3D on the GPU), LilyPond (music engraving), a music production toolchain. Office: LibreOffice, Pandoc, a PDF toolbox, OCR (Chinese and English), LaTeX (Tectonic, with Chinese support). AI: llama.cpp. 3D and science: OpenSCAD, GNU Octave, scientific Python (numpy / scipy / matplotlib). EDA: ngspice / gnucap, Icarus Verilog / Yosys. GPU: Snapdragon driver (Vulkan / OpenGL / OpenCL), Mali driver, GPU benchmarks. Net: Cloudflare (wrangler), rclone, QQ bots (native NapCat / SnowLuma, OneBot v11). Indexes are ed25519-signed and rejected if they do not check out; community components are labelled as such, and builds nobody has verified on a real device ask first.
 - **A complete development toolchain** (about 250 packages, taken from the official [Termux](https://termux.dev) repositories):
   - C/C++: clang 21 / lld, make / cmake / ninja, gdb / strace.
   - Languages: Python 3.14 (pip, venv), Node 26 (npm, npx).
@@ -89,6 +102,14 @@ v0.2.16 completes the cutover to a single-APK **pure-native Android frontend** b
   - After a reboot, hachimia turns Wireless debugging back on and re-activates Shizuku by itself (Wi‑Fi required).
 - **Device tools (off by default)**: turn them on in Settings → Device tools and Antigravity can post notifications, read and write the clipboard, share files to other apps, open links or apps, and check battery and network; reading and tapping the screen uses accessibility and is a separate switch. Under the hood this is an MCP server for Antigravity that calls the system through Priv. Calendar, mail and the like are only pre-filled; you save or send them yourself.
 - **Memory manager (off by default)**: before heavy jobs such as builds or renders, it stops background apps outside an allowlist through Shizuku, and stops them again if they come back while the job runs. The app you're looking at, split-screen apps and anything with a foreground notification are left alone. In the terminal, use `cc-mem run -- <command>`. How to read memory numbers and find the culprit: [docs/memory-management.md](docs/memory-management.md).
+- **USB debugging of another device**: connect it with an OTG cable and run `usb-adb`, then `adb devices / install / shell` as usual.
+- **Self-test**: the bundled self-test exercises more than 70 tools and usages (including ffmpeg and a hardware-encoding probe); the tool notes are injected into Antigravity's system prompt so it knows what it has.
+
+</details>
+
+<details>
+<summary><b>Updates, Integrity Checks, Extensions &amp; Troubleshooting</b> — silent/atomic updates, Verify/Repair, plugins/skills/MCP, pre-run integrity &amp; project trust, Safe mode, diagnostics</summary>
+
 - **Automatic updates** (on by default; can be turned off or triggered manually in Settings):
   - Antigravity CLI: silent updates from the official channel (stable / latest, or pinned to a specific version); running conversations are not affected.
   - hachimia itself: downloaded, signature-checked, then offered for install; installed silently when idle if Shizuku is available. There are two APKs, targetSdk 28 and 36; updates follow the one you have installed, and you can switch in Settings (a system that only accepts 36 won't let you switch back to 28).
@@ -107,8 +128,8 @@ v0.2.16 completes the cutover to a single-APK **pure-native Android frontend** b
   - **Repair ledger**: every toolchain install, verification, repair and startup recovery is recorded (what was found, what was done, the result) and can be read in Settings.
   - **Known issues**: problems not yet fully explained or ruled out, and what we know about each, are listed in [docs/known-issues.md](docs/known-issues.md).
   - **Permissions**: what each permission is for, when you're asked and what happens if you say no, in [docs/permissions.md](docs/permissions.md). Found a security problem? Report it privately as described in [SECURITY.md](SECURITY.md).
-- **USB debugging of another device**: connect it with an OTG cable and run `usb-adb`, then `adb devices / install / shell` as usual.
-- **Self-test**: the bundled self-test exercises more than 70 tools and usages (including ffmpeg and a hardware-encoding probe); the tool notes are injected into Antigravity's system prompt so it knows what it has.
+
+</details>
 
 ## Install
 
@@ -131,7 +152,7 @@ Versions with a suffix (such as `v0.2.0-rc1`) are pre-releases. In-app updates o
 
 ## Community and contributing
 
-- **Questions, ideas, device reports**: open an issue on [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues) (English or Chinese), or browse [the documentation hub](docs/README.md). There is also a Chinese-speaking QQ group, **1062538743** ([community page](https://hachimia.net/zh/#community)).
+- **Questions, ideas, device reports**: open an issue on [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues) (English or Chinese), or browse [the documentation hub](docs/README.md). There is also a Chinese-speaking QQ group, **1062538743** ([QR code](docs/assets/qq-group.jpg)).
 - **Bugs**: in the app, tap Settings → Report on GitHub; your device and self-test results are filled in for you.
 
 **Day-to-day maintenance is still mostly one person, with a few community members testing, reviewing and red-teaming, so help is very welcome.** Device reports, translation fixes, component recipes, docs and code are all welcome, and you can help without writing code. See the [contributing guide](CONTRIBUTING.md).

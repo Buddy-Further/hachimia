@@ -4,7 +4,7 @@ English | [中文](CONTRIBUTING.zh-CN.md)
 
 hachimia is maintained mostly by one person with help from a few community members. Android devices vary wildly, and one person can't test them all or write everything, so help is very welcome. The ways to help are listed roughly from easiest to most involved; pick whatever suits you.
 
-Feel free to say hello first via [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues) (English or Chinese), or in the Chinese-speaking QQ group **1062538743** ([community page](https://hachimia.net/zh/#community)).
+Feel free to say hello first via [GitHub Issues](https://github.com/Buddy-Further/hachimia/issues) (English or Chinese), or in the Chinese-speaking QQ group **1062538743** ([QR code](docs/assets/qq-group.jpg)).
 
 ---
 
