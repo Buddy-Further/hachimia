@@ -119,8 +119,11 @@ const S = {
     run("node", [path.join(ROOT, "scripts/appjs.mjs")], { cwd: ROOT });
     run("node", [path.join(ROOT, "scripts/contrast.mjs")], { cwd: ROOT });
     run("node", [path.join(ROOT, "i18n/scan.mjs"), "--all"], { cwd: ROOT });
+    run("node", [path.join(ROOT, "scripts/native-lint.mjs")], { cwd: ROOT });
+    run("node", [path.join(ROOT, "scripts/test-native-surface.mjs")], { cwd: ROOT });
     run("node", [path.join(ROOT, "scripts/test.mjs")], { cwd: ROOT });      // 网关测试不过就不发
     run("sh", [path.join(ROOT, "scripts/java-tests.sh")], { cwd: ROOT });
+    run("node", ["--test", path.join(ROOT, "scripts/test-native-reference-dom.mjs")], { cwd: ROOT });
     console.log(`  当前 ${cur.name}（${cur.code}）→ ${VER}`);
   },
   bump() {

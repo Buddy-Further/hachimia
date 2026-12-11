@@ -134,7 +134,7 @@ flowchart LR
 1. **忠实 1-to-1 建模（零简化原代码缺陷）**：直接对照生产源码行号，用纯 Lean 4 `Init` 忠实刻画 Java `null`/`""` 区分、Node.js `TIMEOUT_MAX = 2^31 - 1` 32-bit 溢出、POSIX `lstat`/`stat`/`realpath`/`(st_dev, st_ino)` 绑定挂载与悬空软链，以及精确的 Hinnant 格里高利历与 `America/New_York` DST 时区模型。
 2. **机器证明正向安全与活性不变量**：先证明现有生产代码中**确实成立**的防线（例如 `invalid_host_always_421`、`server_no_route_before_auth`、`ringInv_init`、`quota_bounds_preserved`、`api_denied_allowed_pairwise_disjoint`），界定防线的准确边界。
 3. **机器构造反例定位真实隐藏 Bug**：在证明更强不变量失败的地方，顺着失败分支构造具体见证并让 Lean 内核证出 **68 条反例定理**，随后全部在真实 Node.js 网关或 Java 17 字节码上独立复现确认。
-4. **修复版通用证明 + 自动化回归闭环**：对修复后的状态转移/策略模型证明 **72 条通用安全与活性定理**（对任意可达状态/文件系统/输入序列成立），并将真实复现场景沉淀进 `gateway/tests/lean4-*.test.mjs`（24 个测试用例）及 Android JVM 回归测试（[NativeBlockCodecTest.java](../../android/tests/ha/chi/mia/NativeBlockCodecTest.java)、[P2NativeChatAndDrawerTest.java](../../android/tests/ha/chi/mia/P2NativeChatAndDrawerTest.java)、[SurfaceRoutePolicyTest.java](../../android/tests/ha/chi/mia/ui/model/SurfaceRoutePolicyTest.java)）。
+4. **修复版通用证明 + 自动化回归闭环**：对修复后的状态转移/策略模型证明 **72 条通用安全与活性定理**（对任意可达状态/文件系统/输入序列成立），并将真实复现场景沉淀进 `gateway/tests/lean4-*.test.mjs`（23 个测试用例，通过 `node scripts/test.mjs lean4` 运行）及 Android JVM 回归测试（[NativeBlockCodecTest.java](../../android/tests/ha/chi/mia/NativeBlockCodecTest.java)、[P2NativeChatAndDrawerTest.java](../../android/tests/ha/chi/mia/P2NativeChatAndDrawerTest.java)、[SurfaceRoutePolicyTest.java](../../android/tests/ha/chi/mia/ui/model/SurfaceRoutePolicyTest.java)）。
 
 ### 4.2 8 大模型捕获的典型反例模式分类
 

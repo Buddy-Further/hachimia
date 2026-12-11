@@ -83,7 +83,7 @@ flowchart TD
 | 路径 | 实测规模 | 说明 |
 |---|---|---|
 | `android/java/ha/chi/mia/` | 根包 37 文件（16,744 行） | `MainActivity.java` **1,841 行**（上限 ≤ 2,200）、`NativeHostBridge.java` **751 行**、底层服务（`GatewayService`、`Env`、`GwRuntime`、`Installer`、`Updater`、`Priv`、`Share`、`Fold`、`Tr`、`Consent` 等） |
-| `android/java/ha/chi/mia/ui/` | 13 子包 / **288 Java 文件**（**68,190 行**） | 全部原生 UI 源码与 13 份受检 `README.md`（每份 ≤ 30 行） |
+| `android/java/ha/chi/mia/ui/` | 13 子包 / **288 Java 文件**（**68,186 行**） | 全部原生 UI 源码与 13 份受检 `README.md`（每份 ≤ 30 行） |
 | `android/native/` | 8 文件（7 C 源码 + `execpath.cjs`） | 编译进 `lib/arm64-v8a/libcc*.so`：`seccomp-enosys`、`seccomp-enosys-run`、`ptyhost`、`exec-shim`（glibc/bionic 双变体）、`loader-run`、`nodump` |
 | `android/res/drawable/` | **76** 枚 `ic_*.xml` 矢量图标 | 与 `NativeHostBridge.drawableId()` 及 `ui/` 引用做三向强一致静态校验 |
 | `android/assets/` | `i18n/`（9 份 × **1,363 键**）、`native-fonts/`（**13** 枚）、`native-surface/`、`native-terminal/`、`native-documents/`、`native-browser/`、`native-admin/`、`native-reference/`、`app/` | `i18n/java-*.json` 覆盖 9 语（`ar`/`en`/`es`/`fr`/`id`/`ja`/`ko`/`ru`/`zh-Hant`）+ 源码默认简体中文 = 10 语言；`native-fonts/` 由 `extract-native-fonts.mjs` 构建期无损解码生成 |
@@ -91,7 +91,7 @@ flowchart TD
 | `gateway/gw/` | **91** 文件（90 `.mjs` + `ui-blocks.js`） | `native.mjs` **1,363 行**、`ui-blocks.js` **2,936 行**、`acp.mjs` 1,873 行等；**严禁在 `gateway/gw/` 下新建任何 `.md` 文件** |
 | `gateway/web/` | `index.html`、`style.css`、`theme.js`、**28** 份 `app/*.js` 分段、`fonts/`、`vendor/` 等 | 打包进 APK `assets/app/web/`，供 Docked Web Surface 零改盘复用 |
 | `android/tests/` | **51** 份 `.java` 测试文件 | `scripts/java-tests.sh` 驱动两档回归（零 `aapt2`） |
-| `gateway/tests/` | **408** 份 `.mjs` 测试文件 + **13** 份 `fixtures/native-blocks/*.json` | `node scripts/test.mjs` 分池并行执行 |
+| `gateway/tests/` | **399** 份 `*.test.mjs` 测试套件 + **13** 份 `fixtures/native-blocks/*.json` | `node scripts/test.mjs` 分池并行执行 |
 | `formal/` | **8** 份 `.lean` 模型 + `verify.sh` | Lean 4 内核验证，共 **358 条定理、0 `sorry`** |
 | `scripts/` | 27 份构建、校验与契约脚本 | `build.sh`、`native-lint.mjs`、`java-tests.sh`、`test.mjs`、`test-native-surface.mjs`、`test-native-reference-dom.mjs`、`verify-apk-no-devbridge.mjs`、`contrast.mjs`、`extract-native-fonts.mjs` 等 |
 
@@ -192,7 +192,7 @@ Hachimia 坚持**零 Gradle、零在线 Maven 拉取、设备上与 Ubuntu CI �
 | **静态红线与 9 词典门禁** | `node scripts/native-lint.mjs` | 依赖矩阵、行数上限、空 `catch {}`、`import *`、144Hz 禁令（`notifyDataSetChanged` / `setTextIsSelectable` / API 34+ `PathIterator` / ViewHolder `onViewDetachedFromWindow` 退订）、安全禁令（`sharedUserId` / 动态 `import(` / `ui-blocks.js` 禁 `export` / 禁止 `android/java-dev/` 与 `DevBridgeProvider` 残留）、13 份子包 `README.md` ≤ 30 行、9 份 `java-*.json` × 1,363 键强一致、76 枚矢量图标三向核对 |
 | **Java 两档纯逻辑回归** | `sh scripts/java-tests.sh` | 零 `aapt2`；Tier-1 纯 JVM（零 `android.jar`，跑 `Ed25519`/`PrivRules`/`KeyAttest`/`ui/model`/`ui/store` 及黄金快照解码）+ Tier-2 `android.jar` 桩编译全量根包与 `ui/` 40+ 项单测（含 `ThemeContrastTest`、`OklchMonetTest`、`NativeKeyboardImeAnimTest`、`P1SafeBinderTest`、`SkinRulesRegressionTest` 等） |
 | **Surface / 参考页 / 前端门禁** | `node scripts/appjs.mjs` · `node scripts/contrast.mjs` · `node i18n/scan.mjs --all` · `node scripts/test-native-surface.mjs` · `node --test scripts/test-native-reference-dom.mjs` | 校验 28 段 `app/*.js` 语法与作用域、5 皮肤 × 深浅 WCAG 对比度、全量多语言键、隔离 Surface shim/tail 契约、离线参考页无 `innerHTML` DOM 渲染契约 |
-| **网关全量回归** | `node scripts/test.mjs` | 分池并行运行 408 份网关测试（含 `native-blocks-contract`），守卫原有 `/api/*` 与 `/api/native/*` 协议零退化 |
+| **网关全量回归** | `node scripts/test.mjs` | 分池并行运行 399 份网关测试套件（含 `native-blocks-contract`），守卫原有 `/api/*` 与 `/api/native/*` 协议零退化 |
 | **形式化验证** | `sh formal/verify.sh` | 8 个 Lean 4 模型共 358 条定理零 `sorry` 通过内核验证 |
 | **成品 APK 二次验尸** | `node scripts/verify-apk-no-devbridge.mjs <apk> <aapt2>` | 解包 ZIP 中央目录，对二进制 `AndroidManifest.xml`（UTF-8 + UTF-16LE）、`aapt2 dump xmlstrings/xmltree` 与全部 `classes*.dex` 的 `string_ids` 表（MUTF-8 精确解码）做全量扫描，硬断言不含 `DevBridgeProvider`、`ha.chi.mia.devbridge`、`DEV_BRIDGE`（仅放行历史常量名 `WITH_DEV_BRIDGE` / `CCAPP_WITH_DEV_BRIDGE`）与 `sharedUserId` |
 

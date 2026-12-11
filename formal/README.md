@@ -32,11 +32,8 @@ lean formal/PathGuard.lean
 ### 3. 运行对应的 Node.js / Java 自动化回归测试
 
 ```sh
-# 后端 4 份 Lean 4 专项回归套件（24 个测试用例）
-node --test gateway/tests/lean4-p0p1-security-bus.test.mjs \
-            gateway/tests/lean4-p0p1-queue-reconcile.test.mjs \
-            gateway/tests/lean4-p0p1-sched.test.mjs \
-            gateway/tests/lean4-p2-fixes.test.mjs
+# 后端 4 份 Lean 4 专项回归套件（23 个测试用例，须通过 test.mjs 隔离临时目录运行）
+node scripts/test.mjs lean4
 
 # Android 纯 JVM 回归测试（含 PageWindowReducer / PermModeScopeTracker / SurfacePolicies 契约）
 sh scripts/java-tests.sh
