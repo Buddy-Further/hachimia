@@ -738,8 +738,8 @@ export function agyEnv(o = {}) {
   delete env.AGY_CLI_AUTO_COMPACT_OVERRIDE;
   if (p?.protocol === "openai") {
     // OpenAI 兼容接口：agy 只拿到本机转发层的一次性密钥和回环地址，上游 Key 不进 agy 环境。
-    // 按 effort 取对应的本机密钥；入口没起好时什么都不注入（调用方负责先 ensure），agy 会按未配置处理。
-    const ing = openAiIngressFor(p, o.effort || "");
+    // 按 (model, effort) 取对应的本机密钥；入口没起好时什么都不注入（调用方负责先 ensure），agy 会按未配置处理。
+    const ing = openAiIngressFor(p, o.effort || "", o.model || "");
     if (ing) {
       env.GEMINI_API_KEY = ing.key;
       env.GOOGLE_GEMINI_BASE_URL = ing.url;

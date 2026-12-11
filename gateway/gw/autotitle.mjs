@@ -11,7 +11,7 @@ import { ucPending } from "./userconf.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { agyCmd, agyEnv, claudeBlocked, isGeminiApiKey, killTree, stripAgyGlog } from "./claude.mjs";
 import { ACP_PROTOCOL_VERSION, createAcpClient, withAgySettingsLock } from "./acp.mjs";
-import { PROVIDER, flushBill, hasAcpKeyChannel, keyOf, noteTokenDelta } from "./providers.mjs";
+import { PROVIDER, flushBill, hasAcpKeyChannel, isOpenAiConfiguredModel, keyOf, noteTokenDelta, resolveOpenAiModel } from "./providers.mjs";
 import { ensureOpenAiIngress, openAiIngressFor } from "./openaicompat.mjs";
 import { cachedModels } from "./models.mjs";
 import { MISC, NAMES, findSessionFile, saveNames } from "./sessions.mjs";
@@ -171,9 +171,10 @@ const isEligibilityErr = (msg) => /Eligibility check failed|not currently availa
 async function askViaAcpOneShot(agyPrompt, { provider: P, model, systemAppend = "" }) {
   const bin = PATHS.agy;
   if (!bin || !fs.existsSync(bin)) return { error: tz("Antigravity CLI (agy) 未安装。到 设置 → 更新 里点「安装」即可。") };
+  const openAiModel = P?.protocol === "openai" ? resolveOpenAiModel(P, model) : "";
   if (P?.protocol === "openai") {
     try {
-      const ing = await ensureOpenAiIngress(P);
+      const ing = await ensureOpenAiIngress(P, "", { model: openAiModel });
       if (!ing) throw new Error("bridge closed");
     }
     catch (e) { return { error: tz("OpenAI 兼容接口还没准备好：{msg}", { msg: String(e?.message || e) }) }; }
@@ -198,7 +199,7 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model, systemAppend = 
       // 在 settings 串行锁内完成 agyEnv + 冷启 + initialize，避免与常驻 ACP 池并发改写 ~/.gemini/settings.json（P1-12）
       const initRes = await withAgySettingsLock(async () => {
         if (timedOut) throw new Error("timeout");
-        const env = agyEnv({ model: askModel, provider: P });
+        const env = agyEnv({ model: P?.protocol === "openai" ? openAiModel : askModel, provider: P });
         client = createAcpClient({
           bin,
           args: ["acp"],
@@ -241,7 +242,7 @@ async function askViaAcpOneShot(agyPrompt, { provider: P, model, systemAppend = 
       });
       if (timedOut) throw new Error("timeout");
       // OpenAI 兼容接口只把本机转发层的一次性密钥交给 agy
-      const key = P?.protocol === "openai" ? (openAiIngressFor(P)?.key || "") : keyOf(P);
+      const key = P?.protocol === "openai" ? (openAiIngressFor(P, "", openAiModel)?.key || "") : keyOf(P);
       const authType = P?.authType || (isGeminiApiKey(P, key) ? "gemini-api-key" : (P?.login ? "oauth-personal" : ""));
       const authMethods = Array.isArray(initRes?.authMethods) ? initRes.authMethods : [];
       if (authType && authMethods.some((m) => m.id === authType)) {
@@ -304,14 +305,15 @@ export async function ask(prompt, o = {}) {
   if (!hasAcpKeyChannel(P)) {
     return { error: tz("该接口在 Antigravity 下暂不支持：Antigravity CLI 没有通用第三方 API Key 通道。请声明 protocol:\"gemini\"（端点须讲 Gemini 协议），或换用 Gemini / 订阅登录厂商。") };
   }
+  const openAiModel = P.protocol === "openai" ? resolveOpenAiModel(P, o.model) : "";
   if (P.protocol === "openai") {
     try {
-      const ing = await ensureOpenAiIngress(P);
+      const ing = await ensureOpenAiIngress(P, "", { model: openAiModel });
       if (!ing) throw new Error("bridge closed");
     }
     catch (e) { return { error: tz("OpenAI 兼容接口还没准备好：{msg}", { msg: String(e?.message || e) }) }; }
   }
-  // OpenAI 兼容接口不把上游模型名交给 agy（它只认自带模型 ID），由本机转发层统一替换
+  // OpenAI 兼容接口不把上游模型名交给 agy（它只认自带模型 ID），由本机转发层按密钥路由替换
   const askModel = P.protocol === "openai" ? "" : (o.model || "");
   fs.mkdirSync(WORK, { recursive: true });
   const sys = systemPrompt();
@@ -337,7 +339,8 @@ export async function ask(prompt, o = {}) {
       resolve(r);
     };
     withAgySettingsLock(async () => {
-      const env = o.provider ? agyEnv({ model: askModel, provider: P }) : agyEnv();
+      const envModel = P.protocol === "openai" ? openAiModel : askModel;
+      const env = (o.provider || envModel) ? agyEnv({ model: envModel, provider: P }) : agyEnv();
       const child = spawn(cmd, args, { cwd: WORK, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
       let out = "", err = "";
       let lockRel;
@@ -410,7 +413,7 @@ export async function ask(prompt, o = {}) {
   if (printRes?.error && isEligibilityErr(printRes.error)) {
     if (P?.login) AGY_PRINT_INELIGIBLE = true;
     log("[autotitle] agy -p 触发地区资格限制，自动改走一次性 agy acp 通道");
-    return askViaAcpOneShot(agyPrompt, { provider: P, model: askModel, systemAppend: sys });
+    return askViaAcpOneShot(agyPrompt, { provider: P, model: P.protocol === "openai" ? openAiModel : askModel, systemAppend: sys });
   }
   return printRes;
 }
@@ -493,7 +496,7 @@ export function autoTitle(sid, P, model) {
 async function settleAutoTitleUsage(r, targetSid, P, modelUsed) {
   if (!r) return;
   const provId = P?.id || "antigravity";
-  const openAiModel = P?.protocol === "openai" ? String(P.defaultModel || modelUsed || "").trim() : "";
+  const openAiModel = P?.protocol === "openai" ? String(modelUsed || P.defaultModel || "").trim() : "";
   let touched = false;
   if (r.brainConvId && hasBrainTranscript(r.brainConvId)) {
     if (targetSid) registerBrainParent(r.brainConvId, targetSid);
@@ -538,7 +541,7 @@ async function run(sid, P, model) {
   // 指定的型号得在这家现在的清单里：换了全局接口后，旧值别带给新那家（撞名就会用一个没给它选过的型号计费 —— v0515 复核低-3）
   const tm = SETTINGS.titleModel;
   const m = P.protocol === "openai"
-    ? String(P.defaultModel || "").trim()
+    ? (tm && tm !== "off" && P.id === PROVIDER.id && isOpenAiConfiguredModel(P, tm) ? tm : resolveOpenAiModel(P, model))
     : (tm && P.id === PROVIDER.id && cachedModels(P).some((x) => x.id === tm) ? tm : model || "");
   const item = { n: 1, open: true, src: q, reply, prev: null };
   let fix = null;

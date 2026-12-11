@@ -28,16 +28,22 @@ const {
   normalizeBase,
   openAiIngressFor,
   redactKey,
+  updateOpenAiModels,
 } = await import("../gw/openaicompat.mjs");
 const { RUNS, hasProviderAcpIdleBurst } = await import("../gw/runs.mjs");
 const {
   applyProvider,
+  fetchProviderModels,
+  isOpenAiConfiguredModel,
   isProviderUsable,
+  openAiConfiguredModels,
   providerById,
+  resolveOpenAiModel,
   routeProviders,
   testProvider,
   upsertProvider,
 } = await import("../gw/providers.mjs");
+const { ask: askAutoTitle } = await import("../gw/autotitle.mjs");
 const { agyEnv, isGeminiApiKey } = await import("../gw/claude.mjs");
 const {
   cachedModels,
@@ -1703,5 +1709,490 @@ test("OpenAI 兼容接口用量归类：brain 占位模型 gemini-3.1-pro-low（
     upsertProvider("openai", { clearKey: true });
     fs.rmSync(brainDir, { recursive: true, force: true });
     await up.close();
+  }
+});
+
+test("OpenAI 多模型 (model, effort) 路由：单端口并发互不串台、/v1beta/models 列全量且默认居中第一、未知模型回落默认", async () => {
+  const seen = new Map();
+  const up = await startUpstream(async (req, res) => {
+    const body = JSON.parse(await readReqBody(req));
+    const tag = body.messages.at(-1)?.content || "";
+    seen.set(tag, body);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      choices: [{ index: 0, message: { role: "assistant", content: `ok:${body.model}:${body.reasoning_effort || ""}` }, finish_reason: "stop" }],
+    }));
+  });
+  try {
+    const p = {
+      id: "openai",
+      protocol: "openai",
+      baseUrl: up.baseUrl,
+      apiKey: "sk-multimodel-secret-123456",
+      defaultModel: "gpt-4o",
+      fastModel: "gpt-4o-mini",
+      extraModels: [{ id: "o3-mini", contextWindow: 200000 }, { id: "openai/gpt-4.1", contextWindow: 1048576 }],
+    };
+
+    const [ingDef, ingDefLow, ingFastMed, ingO3High, ingSlashXhigh, ingForeign] = await Promise.all([
+      ensureOpenAiIngress(p),
+      ensureOpenAiIngress(p, "low"),
+      ensureOpenAiIngress(p, "medium", { model: "gpt-4o-mini" }),
+      ensureOpenAiIngress(p, "high", { model: "o3-mini" }),
+      ensureOpenAiIngress(p, "xhigh", { model: "openai/gpt-4.1" }),
+      ensureOpenAiIngress(p, "high", { model: "claude-opus-5-5" }),
+    ]);
+
+    // 全部共享同一回环端口
+    for (const ing of [ingDefLow, ingFastMed, ingO3High, ingSlashXhigh, ingForeign]) {
+      assert.equal(ing.port, ingDef.port);
+      assert.equal(ing.url, ingDef.url);
+    }
+    // 预签发 5 个默认模型 effort 密钥仍向后兼容暴露在 ing.keys 上
+    assert.equal(ingDef.key, ingDef.keys[""]);
+    assert.equal(ingDefLow.key, ingDef.keys.low);
+    assert.equal(ingDef.model, "gpt-4o");
+    assert.equal(ingFastMed.model, "gpt-4o-mini");
+    assert.equal(ingO3High.model, "o3-mini");
+    assert.equal(ingSlashXhigh.model, "openai/gpt-4.1");
+    // 未配置/异家模型回落到 defaultModel 的同档位密钥
+    assert.equal(ingForeign.model, "gpt-4o");
+    assert.equal(ingForeign.key, ingDef.keys.high);
+
+    const keySet = new Set([ingDef.key, ingDefLow.key, ingFastMed.key, ingO3High.key, ingSlashXhigh.key]);
+    assert.equal(keySet.size, 5, "不同 (model, effort) 必须签发互不相同的 48-hex 本地密钥");
+    for (const k of keySet) assert.match(k, /^[0-9a-f]{48}$/);
+
+    // 重复查询复用缓存密钥，不重复签发
+    assert.equal(openAiIngressFor(p, "high", "o3-mini")?.key, ingO3High.key);
+    assert.equal((await ensureOpenAiIngress(p, "high", { model: "o3-mini" })).key, ingO3High.key);
+
+    // agyEnv 注入对应 (model, effort) 密钥，不泄露上游 Key
+    const envO3 = agyEnv({ provider: p, model: "o3-mini", effort: "high", sync: false });
+    assert.equal(envO3.GEMINI_API_KEY, ingO3High.key);
+    assert.equal(envO3.GOOGLE_GEMINI_BASE_URL, ingO3High.url);
+    assert.notEqual(envO3.GEMINI_API_KEY, p.apiKey);
+
+    // poolKey 按不同模型密钥自动区分
+    const pkDef = poolKey({ bin: "/bin/agy", args: ["acp"], cwd: CFG.workspace, authType: "gemini-api-key", apiKey: ingDef.key, extraModels: null });
+    const pkO3 = poolKey({ bin: "/bin/agy", args: ["acp"], cwd: CFG.workspace, authType: "gemini-api-key", apiKey: ingO3High.key, extraModels: null });
+    assert.notEqual(pkDef, pkO3);
+
+    // GET /v1beta/models 列全部配置模型且 defaultModel 排第一；单条查询支持扩展模型并 404 未配置模型
+    const rList = await fetch(`${ingDef.url}/v1beta/models`, { headers: { "x-goog-api-key": ingDef.key } });
+    assert.equal(rList.status, 200);
+    const listJson = await rList.json();
+    assert.deepEqual(listJson.models.map((m) => m.name), [
+      "models/gpt-4o",
+      "models/gpt-4o-mini",
+      "models/o3-mini",
+      "models/openai/gpt-4.1",
+    ]);
+    const rO3 = await fetch(`${ingDef.url}/v1beta/models/o3-mini`, { headers: { "x-goog-api-key": ingO3High.key } });
+    assert.equal(rO3.status, 200);
+    assert.equal((await rO3.json()).displayName, "o3-mini");
+    const rSlash = await fetch(`${ingDef.url}/v1beta/models/${encodeURIComponent("openai/gpt-4.1")}`, { headers: { "x-goog-api-key": ingDef.key } });
+    assert.equal(rSlash.status, 200);
+    const rMiss = await fetch(`${ingDef.url}/v1beta/models/not-configured`, { headers: { "x-goog-api-key": ingDef.key } });
+    assert.equal(rMiss.status, 404);
+
+    // 并发请求到不同 (model, effort) 槽位，验证上游收到精确 model 与 reasoning_effort
+    const fire = (ing, tag) => fetch(`${ing.url}/v1beta/models/gemini-2.5-flash:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ing.key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: tag }] }] }),
+    });
+    const resps = await Promise.all([
+      fire(ingDef, "m-def"),
+      fire(ingDefLow, "m-def-low"),
+      fire(ingFastMed, "m-fast-med"),
+      fire(ingO3High, "m-o3-high"),
+      fire(ingSlashXhigh, "m-slash-xhigh"),
+    ]);
+    for (const r of resps) assert.equal(r.status, 200);
+
+    assert.equal(seen.get("m-def").model, "gpt-4o");
+    assert.equal("reasoning_effort" in seen.get("m-def"), false);
+    assert.equal(seen.get("m-def-low").model, "gpt-4o");
+    assert.equal(seen.get("m-def-low").reasoning_effort, "low");
+    assert.equal(seen.get("m-fast-med").model, "gpt-4o-mini");
+    assert.equal(seen.get("m-fast-med").reasoning_effort, "medium");
+    assert.equal(seen.get("m-o3-high").model, "o3-mini");
+    assert.equal(seen.get("m-o3-high").reasoning_effort, "high");
+    assert.equal(seen.get("m-slash-xhigh").model, "openai/gpt-4.1");
+    assert.equal(seen.get("m-slash-xhigh").reasoning_effort, "xhigh");
+  } finally {
+    closeOpenAiIngress();
+    await up.close();
+  }
+});
+
+test("OpenAI 热更新 extraModels：忙时零 409、零端口重启、在途请求平滑完成、自动清理失效全局设置（保留 titleModel=off）", async () => {
+  let releaseSlow;
+  const slowStarted = new Promise((ok) => { releaseSlow = ok; });
+  let finishSlow;
+  const holdSlow = new Promise((ok) => { finishSlow = ok; });
+  const seenModels = [];
+  const up = await startUpstream(async (req, res) => {
+    const body = JSON.parse(await readReqBody(req));
+    seenModels.push(body.model);
+    if (body.model === "o3-mini") {
+      releaseSlow();
+      await holdSlow;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      choices: [{ index: 0, message: { role: "assistant", content: `done:${body.model}` }, finish_reason: "stop" }],
+    }));
+  });
+  const prevProv = SETTINGS.provider;
+  const prevModel = SETTINGS.model;
+  const prevTitle = SETTINGS.titleModel;
+  try {
+    const s1 = upsertProvider("openai", {
+      baseUrl: up.baseUrl,
+      apiKey: "sk-hotupdate-12345678",
+      defaultModel: "gpt-4o",
+      extraModels: [{ id: "o3-mini", contextWindow: 200000 }],
+    });
+    assert.equal(s1.ok, true);
+    SETTINGS.provider = "openai";
+    SETTINGS.model = "o3-mini";
+    SETTINGS.titleModel = "o3-mini";
+    applyProvider();
+
+    const p1 = providerById("openai");
+    const ingO3 = await ensureOpenAiIngress(p1, "high", { model: "o3-mini" });
+    assert.equal(ingO3.model, "o3-mini");
+    const portBefore = ingO3.port;
+
+    // 发起一笔在途的 o3-mini 请求 + 挂上忙状态 RUNS
+    RUNS.set("busy-oai-extra", { id: "busy-oai-extra", provider: "openai", ended: false });
+    const inflightProm = fetch(`${ingO3.url}/v1beta/models/gemini:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": ingO3.key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "slow-o3" }] }] }),
+    });
+    await slowStarted;
+
+    // 忙时修改 extraModels（移走 o3-mini，新增 gpt-4.1）：不得 409、不得重启端口
+    const s2 = upsertProvider("openai", {
+      extraModels: [{ id: "gpt-4.1", contextWindow: 1048576 }],
+    });
+    assert.equal(s2.ok, true, JSON.stringify(s2));
+    assert.equal(SETTINGS.model, null, "已移除的全局 SETTINGS.model 应自动清空");
+    assert.equal(SETTINGS.titleModel, null, "已移除的全局 SETTINGS.titleModel 应自动清空");
+
+    // 保留 titleModel="off" 不得被误清
+    SETTINGS.titleModel = "off";
+    const s3 = upsertProvider("openai", { extraModels: [{ id: "gpt-4.1", contextWindow: 1048576 }, { id: "gpt-4.1-mini" }] });
+    assert.equal(s3.ok, true);
+    assert.equal(SETTINGS.titleModel, "off", "titleModel='off' 哨兵值不得被误清");
+
+    // 放行在途 o3-mini 请求：仍使用原端口与原密钥正常完成 200
+    finishSlow();
+    const inflightResp = await inflightProm;
+    assert.equal(inflightResp.status, 200);
+    assert.equal((await inflightResp.json()).candidates[0].content.parts[0].text, "done:o3-mini");
+
+    // 端口未变，且 GET /v1beta/models 与新密钥已原地热更新为新模型清单
+    const p2 = providerById("openai");
+    const ingNew = openAiIngressFor(p2, "", "gpt-4.1");
+    assert.ok(ingNew);
+    assert.equal(ingNew.port, portBefore, "热更新 extraModels 不得重启监听端口");
+    assert.equal(ingNew.model, "gpt-4.1");
+    assert.equal(openAiIngressFor(p2, "", "o3-mini")?.model, "gpt-4o", "已移除模型的新请求应回落 defaultModel");
+
+    const rModels = await fetch(`${ingNew.url}/v1beta/models`, { headers: { "x-goog-api-key": ingNew.key } });
+    assert.equal(rModels.status, 200);
+    assert.deepEqual((await rModels.json()).models.map((m) => m.displayName), ["gpt-4o", "gpt-4.1", "gpt-4.1-mini"]);
+
+    // 确认 updateOpenAiModels 直接调用同样支持无损热更新
+    const upd = updateOpenAiModels({ ...p2, extraModels: [{ id: "gpt-4.1" }] });
+    assert.equal(upd.updated, true);
+    assert.deepEqual(upd.models, ["gpt-4o", "gpt-4.1"]);
+  } finally {
+    RUNS.delete("busy-oai-extra");
+    SETTINGS.provider = prevProv;
+    SETTINGS.model = prevModel;
+    SETTINGS.titleModel = prevTitle;
+    applyProvider();
+    closeOpenAiIngress();
+    upsertProvider("openai", { clearKey: true });
+    await up.close();
+  }
+});
+
+test("OpenAI 多模型会话钉选（sessmodel / effectiveModel / execIntent / /api/models）与 autotitle 模型路由", async () => {
+  const sidValid = "12121212-1212-4121-8121-121212121212";
+  const sidForeign = "13131313-1313-4131-8131-131313131313";
+  const envSnapFile = path.join(tmpHome, "autotitle-oai-env.json");
+  const mockAgy = path.join(tmpHome, "mock-agy-autotitle-oai.mjs");
+  fs.writeFileSync(mockAgy, `#!${process.execPath}
+import fs from "node:fs";
+fs.writeFileSync(${JSON.stringify(envSnapFile)}, JSON.stringify({
+  key: process.env.GEMINI_API_KEY || "",
+  base: process.env.GOOGLE_GEMINI_BASE_URL || "",
+  args: process.argv.slice(2),
+}));
+process.stdout.write(JSON.stringify({ response: '{"1":"测试多模型自动起名"}' }) + "\\n");
+`, { mode: 0o755 });
+
+  const prevAgy = PATHS.agy;
+  const prevProv = SETTINGS.provider;
+  const up = await startUpstream((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  try {
+    const saved = upsertProvider("openai", {
+      baseUrl: up.baseUrl,
+      apiKey: "sk-sess-multi-12345678",
+      defaultModel: "gpt-4o",
+      fastModel: "gpt-4o-mini",
+      contextWindow: 128000,
+      extraModels: [{ id: "o3-mini", contextWindow: 200000 }],
+    });
+    assert.equal(saved.ok, true);
+    dropModelCache();
+
+    const p = providerById("openai");
+    assert.deepEqual(openAiConfiguredModels(p), ["gpt-4o", "gpt-4o-mini", "o3-mini"]);
+    assert.equal(isOpenAiConfiguredModel(p, "o3-mini"), true);
+    assert.equal(isOpenAiConfiguredModel(p, "claude-opus-5-5"), false);
+    assert.equal(resolveOpenAiModel(p, "o3-mini"), "o3-mini");
+    assert.equal(resolveOpenAiModel(p, "claude-opus-5-5"), "gpt-4o");
+
+    // 1) 已配置的扩展模型可以持久钉选并生效
+    setSessModel(sidValid, { provider: "openai", model: "o3-mini", effort: "high" });
+    assert.equal(sessModel(sidValid)?.model, "o3-mini");
+    assert.equal(effectiveModel(sidValid).model, "o3-mini");
+    assert.equal(execIntent({ sessionId: sidValid }).model, "o3-mini");
+
+    const rm = await callGw(routeModels, "GET", `/api/models?sid=${sidValid}`);
+    assert.equal(rm.status, 200);
+    assert.equal(rm.json.current, "o3-mini");
+    assert.equal(rm.json.contextWindow, 200000);
+
+    // 2) 异家模型仍被归一为 "" -> defaultModel
+    setSessModel(sidForeign, { provider: "openai", model: "claude-opus-5-5" });
+    assert.equal(sessModel(sidForeign)?.model, "");
+    assert.equal(effectiveModel(sidForeign).model, "gpt-4o");
+    assert.equal(execIntent({ sessionId: sidForeign }).model, "gpt-4o");
+
+    // 3) autotitle ask() 对 OpenAI 传入已配置模型时，向 agy 注入对应 (model, "") 路由密钥且不传 --model
+    PATHS.agy = mockAgy;
+    const askRes = await askAutoTitle("请起名", { provider: p, model: "gpt-4o-mini" });
+    assert.equal(askRes.error, undefined, JSON.stringify(askRes));
+    const snap = JSON.parse(fs.readFileSync(envSnapFile, "utf8"));
+    const expectedIng = openAiIngressFor(p, "", "gpt-4o-mini");
+    assert.ok(expectedIng);
+    assert.equal(snap.key, expectedIng.key, "autotitle 应把目标模型的本地密钥传给 agy");
+    assert.notEqual(snap.key, expectedIng.keys[""], "gpt-4o-mini 的密钥应区别于 defaultModel");
+    assert.equal(snap.args.includes("--model"), false, "OpenAI 接口不得向 agy 传递 --model");
+
+    // 4) 从 extraModels 移除 o3-mini 后，旧钉选自动回落默认
+    upsertProvider("openai", { extraModels: [] });
+    assert.equal(sessModel(sidValid)?.model, "");
+    assert.equal(effectiveModel(sidValid).model, "gpt-4o");
+    assert.equal(execIntent({ sessionId: sidValid }).model, "gpt-4o");
+  } finally {
+    PATHS.agy = prevAgy;
+    SETTINGS.provider = prevProv;
+    applyProvider();
+    clearSessModel(sidValid);
+    clearSessModel(sidForeign);
+    closeOpenAiIngress();
+    upsertProvider("openai", { clearKey: true });
+    await up.close();
+  }
+});
+
+test("POST /api/providers/fetch-models：OpenAI/Gemini 拉取解析、零已存 Key 外泄边界、500 上限与报错脱敏", async () => {
+  const savedKey = "sk-saved-vault-secret-99887766";
+  const unsavedKey = "sk-unsaved-form-key-55443322";
+  const gemKey = "AIza-gemini-vault-key-11223344";
+  const up1Hits = [];
+  const up2Hits = [];
+  let up1Mode = "openai_normal";
+
+  const up2 = await startUpstream((req, res) => {
+    up2Hits.push({ url: req.url, auth: req.headers.authorization || "", xgoog: req.headers["x-goog-api-key"] || "" });
+    res.writeHead(200, { "content-type": "application/json" });
+    if (req.url.startsWith("/v1beta/models")) {
+      res.end(JSON.stringify({ models: [{ name: "models/gemini-2.5-pro", inputTokenLimit: 1048576 }] }));
+      return;
+    }
+    res.end(JSON.stringify({ data: [{ id: "up2-model", context_window: 65536 }] }));
+  });
+
+  const up1 = await startUpstream((req, res) => {
+    up1Hits.push({ url: req.url, auth: req.headers.authorization || "", xgoog: req.headers["x-goog-api-key"] || "" });
+    if (up1Mode === "err401") {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: `Denied key ${savedKey} and Bearer sk-leak-99999999` } }));
+      return;
+    }
+    if (up1Mode === "html200") {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(`<html>Login failed for ${savedKey}</html>`);
+      return;
+    }
+    if (up1Mode === "redirect") {
+      res.writeHead(302, { location: `${up2.baseUrl}/models` });
+      res.end();
+      return;
+    }
+    if (up1Mode === "cap600") {
+      res.writeHead(200, { "content-type": "application/json" });
+      const data = Array.from({ length: 600 }, (_, i) => ({ id: `m-${i}`, context_length: 8192 }));
+      res.end(JSON.stringify({ data }));
+      return;
+    }
+    if (up1Mode === "gemini") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        models: [
+          { name: "models/gemini-3.8-flash", inputTokenLimit: 1048576 },
+          { name: "models/gemini-4-neon", input_token_limit: 2097152 },
+          { name: "models/gemini-3.8-flash", inputTokenLimit: 4096 },
+        ],
+      }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({
+      data: [
+        { id: "gpt-4o", context_length: 128000 },
+        { id: "o3-mini", context_window: 200000 },
+        { id: "vllm/llama3", max_model_len: 32768 },
+        { id: "g-a", input_token_limit: 1048576 },
+        { id: "g-b", inputTokenLimit: 65536 },
+        { id: "no-ctx" },
+        { id: "bad-low-ctx", context_length: 512 },
+        { id: "bad-high-ctx", context_length: 20000000 },
+        { id: "gpt-4o", context_length: 999999 }, // 重复项应去重且保留首次
+        { id: "invalid space" },
+        { id: "https://evil.example/m" },
+        { id: "x".repeat(129) },
+      ],
+    }));
+  });
+
+  try {
+    // 1) 未保存配置前，凭表单输入的 baseUrl + apiKey 可直接拉取
+    upsertProvider("openai", { clearKey: true });
+    const pre = await callGw(routeProviders, "POST", "/api/providers/fetch-models", {
+      id: "openai",
+      baseUrl: up2.baseUrl,
+      apiKey: unsavedKey,
+    });
+    assert.equal(pre.status, 200);
+    assert.equal(pre.json.ok, true);
+    assert.deepEqual(pre.json.models, [{ id: "up2-model", contextWindow: 65536 }]);
+    assert.equal(up2Hits.at(-1)?.auth, `Bearer ${unsavedKey}`);
+
+    // 2) 保存 openai 到 up1 后：正常解析所有窗口字段、过滤非法 ID、去重保序
+    const saved = upsertProvider("openai", { baseUrl: up1.baseUrl, defaultModel: "gpt-4o", apiKey: savedKey });
+    assert.equal(saved.ok, true);
+    up1Hits.length = 0;
+    up2Hits.length = 0;
+
+    const r1 = await callGw(routeProviders, "POST", "/api/providers/fetch-models", { id: "openai" });
+    assert.equal(r1.status, 200);
+    assert.equal(r1.json.ok, true);
+    assert.deepEqual(r1.json.models, [
+      { id: "gpt-4o", contextWindow: 128000 },
+      { id: "o3-mini", contextWindow: 200000 },
+      { id: "vllm/llama3", contextWindow: 32768 },
+      { id: "g-a", contextWindow: 1048576 },
+      { id: "g-b", contextWindow: 65536 },
+      { id: "no-ctx", contextWindow: 0 },
+      { id: "bad-low-ctx", contextWindow: 0 },
+      { id: "bad-high-ctx", contextWindow: 0 },
+    ]);
+    assert.equal(up1Hits.length, 1);
+    assert.equal(up1Hits[0].auth, `Bearer ${savedKey}`);
+
+    // 3) 相同规范化 URL（末尾斜杠或省 /v1）允许复用已保存 Key
+    const rSameSlash = await fetchProviderModels({ id: "openai", baseUrl: up1.baseUrl + "/" });
+    assert.equal(rSameSlash.ok, true);
+    const rSameNoV1 = await fetchProviderModels({ id: "openai", baseUrl: up1.baseUrl.replace(/\/v1$/, "") });
+    assert.equal(rSameNoV1.ok, true);
+
+    // 4) 安全不变量：未传 apiKey 时，改了主机/端口或改了路径都必须直接拒收，绝不把已保存 Key 发往任何不同地址
+    up2Hits.length = 0;
+    const rExfilHost = await callGw(routeProviders, "POST", "/api/providers/fetch-models", {
+      id: "openai",
+      baseUrl: up2.baseUrl,
+    });
+    assert.equal(rExfilHost.status, 200);
+    assert.equal(rExfilHost.json.ok, false);
+    assert.equal(up2Hits.length, 0, "绝不能把已保存 Key 发往不同主机的 URL");
+
+    const up1BeforePath = up1Hits.length;
+    const rExfilPath = await fetchProviderModels({
+      id: "openai",
+      baseUrl: up1.baseUrl.replace(/\/v1$/, "/v2"),
+    });
+    assert.equal(rExfilPath.ok, false);
+    assert.equal(up1Hits.length, up1BeforePath, "未提供新 Key 时，即使同主机改路径也必须拦截");
+
+    // 带账号口令 / 非 http(s) / 非自定义厂商 / 原型键名全部拒收
+    assert.equal((await fetchProviderModels({ id: "openai", baseUrl: "https://user:pass@evil.example/v1", apiKey: unsavedKey })).ok, false);
+    assert.equal((await fetchProviderModels({ id: "openai", baseUrl: "ftp://evil.example/v1", apiKey: unsavedKey })).ok, false);
+    assert.equal((await fetchProviderModels({ id: "antigravity" })).ok, false);
+    assert.equal((await fetchProviderModels({ id: "__proto__" })).ok, false);
+
+    // 5) 上限 500 条
+    up1Mode = "cap600";
+    const rCap = await fetchProviderModels({ id: "openai" });
+    assert.equal(rCap.ok, true);
+    assert.equal(rCap.models.length, 500);
+    assert.equal(rCap.models[0].id, "m-0");
+    assert.equal(rCap.models[499].id, "m-499");
+
+    // 6) 报错脱敏（401、非 JSON 200）与跨源 302 重定向拒绝
+    up1Mode = "err401";
+    const r401 = await fetchProviderModels({ id: "openai" });
+    assert.equal(r401.ok, false);
+    assert.equal(r401.status, 401);
+    assert.equal(r401.message.includes(savedKey), false);
+    assert.equal(r401.message.includes("sk-leak-99999999"), false);
+
+    up1Mode = "html200";
+    const rHtml = await fetchProviderModels({ id: "openai" });
+    assert.equal(rHtml.ok, false);
+    assert.equal(rHtml.message.includes(savedKey), false);
+
+    up1Mode = "redirect";
+    up2Hits.length = 0;
+    const rRedir = await fetchProviderModels({ id: "openai" });
+    assert.equal(rRedir.ok, false);
+    assert.equal(up2Hits.length, 0, "跨源 302 重定向必须拒绝，绝不外泄 Authorization");
+
+    // 7) gemini-custom 同样支持 /api/providers/fetch-models 与零已存 Key 外泄边界
+    up1Mode = "gemini";
+    const gemBase = up1.baseUrl.replace(/\/v1$/, "");
+    assert.equal(upsertProvider("gemini-custom", { baseUrl: gemBase, apiKey: gemKey, defaultModel: "gemini-3.8-flash" }).ok, true);
+    up1Hits.length = 0;
+    up2Hits.length = 0;
+    const rGem = await callGw(routeProviders, "POST", "/api/providers/fetch-models", { id: "gemini-custom" });
+    assert.equal(rGem.status, 200);
+    assert.equal(rGem.json.ok, true);
+    assert.deepEqual(rGem.json.models, [
+      { id: "gemini-3.8-flash", contextWindow: 1048576 },
+      { id: "gemini-4-neon", contextWindow: 2097152 },
+    ]);
+    assert.equal(up1Hits.at(-1)?.xgoog, gemKey);
+
+    const rGemExfil = await fetchProviderModels({ id: "gemini-custom", baseUrl: up2.baseUrl.replace(/\/v1$/, "") });
+    assert.equal(rGemExfil.ok, false);
+    assert.equal(up2Hits.length, 0, "gemini-custom 同样绝不能把已保存 Key 发往不同地址");
+  } finally {
+    upsertProvider("openai", { clearKey: true });
+    upsertProvider("gemini-custom", { clearKey: true });
+    await up1.close();
+    await up2.close();
   }
 });

@@ -22,7 +22,7 @@ import java.util.TimeZone;
 
 /**
  * 原生「设置 → 接口与型号」网关客户端（零 View / WebView / RecyclerView 依赖）。
- * 覆盖 /api/providers{,/save,/test}、/api/login/{status,start,code,cancel,logout}、/api/billing、/api/models、/api/settings。
+ * 覆盖 /api/providers{,/save,/test,/fetch-models}、/api/login/{status,start,code,cancel,logout}、/api/billing、/api/models、/api/settings。
  * 写操作经 DevBridgeClient.postJsonWithAutoRefresh 发出，绝不自动重试。
  */
 public final class SettingsProviderClient {
@@ -44,6 +44,9 @@ public final class SettingsProviderClient {
         public boolean isBusy() { return statusCode == 409 || "busy".equals(errorCode); }
     }
     public record TestProviderResult(boolean ok, int upstreamStatus, String message, String error) {}
+    public record FetchModelsResult(boolean ok, List<SettingsProviderModels.ExtraModel> models, String message, String error) {
+        public FetchModelsResult { models = models == null ? List.of() : List.copyOf(models); message = UiBlock.safe(message); error = UiBlock.safe(error); }
+    }
     public record LoginStatusResult(boolean ok, LoginStatus status, String error) {}
     public record LoginStartResult(boolean ok, LoginStartInfo info, String error) {}
     public record OpResult(boolean ok, int statusCode, String message, String errorCode, String error) {
@@ -186,6 +189,21 @@ public final class SettingsProviderClient {
         return new TestProviderResult(false, res.statusCode(), "", errOf(res.error()));
     }
 
+    public static FetchModelsResult fetchUpstreamModels(Context ctx, String id, String baseUrl, String apiKey) {
+        String cleanId = id == null ? "" : id.trim(), url = baseUrl == null ? "" : baseUrl.trim(), key = apiKey == null ? "" : apiKey.trim();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("id", cleanId);
+        if (!url.isEmpty()) body.put("baseUrl", url);
+        if (!key.isEmpty()) body.put("apiKey", key);
+        DevBridgeClient.FetchResult res = DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/providers/fetch-models", body, TIMEOUT_TEST_MS);
+        if (res.ok()) return parseFetchModelsBody(res.body());
+        if (res.statusCode() > 0 && !res.body().isEmpty()) {
+            FetchModelsResult p = parseFetchModelsBody(res.body());
+            return new FetchModelsResult(false, List.of(), p.message(), !p.error().isEmpty() ? p.error() : errOf(res.error()));
+        }
+        return new FetchModelsResult(false, List.of(), "", errOf(res.error()));
+    }
+
     public static LoginStatusResult fetchLoginStatus(Context ctx, boolean refresh) {
         DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(
             ctx, buildLoginStatusPath(refresh), refresh ? TIMEOUT_LOGIN_REFRESH_MS : TIMEOUT_STD_MS);
@@ -275,6 +293,24 @@ public final class SettingsProviderClient {
             return new TestProviderResult(ok, Math.max(0, MiniJson.numInt(m, "status", 0)), msg, ok ? "" : errOf(msg));
         } catch (Exception e) {
             return new TestProviderResult(false, 0, "", errOf(e.getMessage()));
+        }
+    }
+
+    public static FetchModelsResult parseFetchModelsBody(String body) {
+        try {
+            Map<String, Object> m = MiniJson.asObj(MiniJson.parse(body));
+            boolean ok = MiniJson.bool(m, "ok", false);
+            String msg = MiniJson.str(m, "message", ""), err = MiniJson.str(m, "error", "");
+            if (!ok) return new FetchModelsResult(false, List.of(), !msg.isEmpty() ? msg : err, !err.isEmpty() ? err : errOf(msg));
+            List<SettingsProviderModels.ExtraModel> list = new ArrayList<>();
+            for (Object o : MiniJson.asArr(m.get("models"))) {
+                Map<String, Object> it = MiniJson.asObj(o);
+                String mid = MiniJson.str(it, "id", "").trim();
+                if (!mid.isEmpty()) list.add(new SettingsProviderModels.ExtraModel(mid, Math.max(0, MiniJson.numInt(it, "contextWindow", 0))));
+            }
+            return new FetchModelsResult(true, list, msg, "");
+        } catch (Exception e) {
+            return new FetchModelsResult(false, List.of(), "", errOf(e.getMessage()));
         }
     }
 

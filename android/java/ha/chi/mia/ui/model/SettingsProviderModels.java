@@ -18,7 +18,6 @@ import java.util.regex.Pattern;
 public final class SettingsProviderModels {
     public static final int CTX_WINDOW_MIN = 1024, CTX_WINDOW_MAX = 16_777_216;
     private static final Pattern WIN_SPEC_RE = Pattern.compile("^(\\d+(?:\\.\\d+)?)\\s*([km]?)$", Pattern.CASE_INSENSITIVE);
-    private static final Pattern EXTRA_LINE_RE = Pattern.compile("^(\\S+)(?:\\s+(\\d+(?:\\.\\d+)?)\\s*([km]?))?$", Pattern.CASE_INSENSITIVE);
     private static final Pattern NUM_SEP_RE = Pattern.compile("[,_](?=\\d)"), ZERO_ONLY_RE = Pattern.compile("^0+(?:\\.0+)?$");
 
     private SettingsProviderModels() {}
@@ -152,15 +151,21 @@ public final class SettingsProviderModels {
             for (int i = 0; i < lines.length; i++) {
                 String ln = lines[i].trim();
                 if (ln.isEmpty()) continue;
-                Matcher lm = EXTRA_LINE_RE.matcher(NUM_SEP_RE.matcher(ln).replaceAll(""));
-                if (!lm.matches()) return new SavePayloadResult(false, Map.of(), "extra_line_invalid", i + 1);
-                int w = lm.group(2) != null ? scaleWindow(lm.group(2), lm.group(3)) : 0;
-                if (lm.group(2) != null && (w < CTX_WINDOW_MIN || w > CTX_WINDOW_MAX)) {
-                    return new SavePayloadResult(false, Map.of(), "上下文窗口填 1024 到 16777216 之间的整数，也可以写 256k、1m", i + 1);
+                String[] parts = ln.split("\\s+", 2);
+                String mid = parts[0];
+                if (mid.isEmpty() || mid.indexOf(',') >= 0) return new SavePayloadResult(false, Map.of(), "extra_line_invalid", i + 1);
+                int w = 0;
+                if (parts.length == 2) {
+                    Matcher wm = WIN_SPEC_RE.matcher(NUM_SEP_RE.matcher(parts[1]).replaceAll(""));
+                    if (!wm.matches()) return new SavePayloadResult(false, Map.of(), "extra_line_invalid", i + 1);
+                    w = scaleWindow(wm.group(1), wm.group(2));
+                    if (w < CTX_WINDOW_MIN || w > CTX_WINDOW_MAX) {
+                        return new SavePayloadResult(false, Map.of(), "上下文窗口填 1024 到 16777216 之间的整数，也可以写 256k、1m", i + 1);
+                    }
                 }
-                if (!seen.contains(lm.group(1))) {
-                    seen.add(lm.group(1));
-                    Map<String, Object> item = new LinkedHashMap<>(); item.put("id", lm.group(1)); item.put("contextWindow", w); extra.add(item);
+                if (!seen.contains(mid)) {
+                    seen.add(mid);
+                    Map<String, Object> item = new LinkedHashMap<>(); item.put("id", mid); item.put("contextWindow", w); extra.add(item);
                 }
             }
             body.put("baseUrl", d.baseUrl().trim()); body.put("defaultModel", defModel); body.put("fastModel", d.fastModel().trim());

@@ -190,7 +190,7 @@ public final class ProviderKeyCard extends LinearLayout {
         fastModelEt.setVisibility(custom && !openAi ? VISIBLE : GONE);
         modelsUrlEt.setVisibility(custom && !openAi ? VISIBLE : GONE);
         ctxWinEt.setVisibility(custom ? VISIBLE : GONE);
-        extraModelsEt.setVisibility(custom && !openAi ? VISIBLE : GONE);
+        extraModelsEt.setVisibility(custom ? VISIBLE : GONE);
         maxConcRow.setVisibility(openAi ? VISIBLE : GONE);
         inlineRow.setVisibility(custom ? VISIBLE : GONE);
         allowWfRow.setVisibility(openAi ? VISIBLE : GONE);
@@ -199,12 +199,14 @@ public final class ProviderKeyCard extends LinearLayout {
             ? NativeTheme.t("OpenAI 兼容接口地址，如 https://api.openai.com/v1，或本机中转桥 http://127.0.0.1:8787/v1")
             : (NativeTheme.t("端点地址，如") + " https://generativelanguage.googleapis.com"));
         defaultModelEt.setHint(openAi
-            ? NativeTheme.t("模型名（必填，如 gpt-4o；写中转桥里配置的上游模型）")
+            ? NativeTheme.t("默认模型名（必填，如 gpt-4o）")
             : NativeTheme.t("默认模型名（必填，如 gemini-3.8-flash）"));
         fastModelEt.setHint(NativeTheme.t("快模型名（选填，子代理用；留空同上）"));
         modelsUrlEt.setHint(NativeTheme.t("模型清单地址（选填；Gemini 端点会自动探测 /v1beta/models）"));
         ctxWinEt.setHint(NativeTheme.t("上下文窗口（选填，token 数，如 1m；不知道就留空）"));
-        extraModelsEt.setHint(NativeTheme.t("更多模型（选填，每行一个；名字后面可空一格写窗口，如 gemini-4-neon 1m）"));
+        extraModelsEt.setHint(openAi
+            ? NativeTheme.t("更多模型（选填，每行一个；可空一格写窗口，如 o3-mini 200k）")
+            : NativeTheme.t("更多模型（选填，每行一个；名字后面可空一格写窗口，如 gemini-4-neon 1m）"));
         maxConcLblTv.setText(NativeTheme.t("并行会话上限") + " (" + MIN_OPENAI_CONC + "–" + MAX_OPENAI_CONC + ")");
         maxConcEt.setHint(MIN_OPENAI_CONC + "–" + MAX_OPENAI_CONC);
         apiKeyEt.setHint(p.hasKey() ? NativeTheme.f("已保存（…{0}），留空则不改", p.keyTail()) : NativeTheme.t("粘贴 API Key"));
@@ -223,6 +225,11 @@ public final class ProviderKeyCard extends LinearLayout {
         Context ctx = getContext(); useBtn = null; actionsRow.removeAllViews();
         actionsRow.addView(PageShellKit.StyledButton.makeButton(ctx, theme, NativeTheme.t("保存"), "primary", true, () -> handleSaveOrTest(true)));
         actionsRow.addView(PageShellKit.StyledButton.makeButton(ctx, theme, NativeTheme.t("测试"), "ghost", true, () -> handleSaveOrTest(false)));
+        if (p.isOpenAi()) {
+            actionsRow.addView(PageShellKit.StyledButton.makeButton(ctx, theme, NativeTheme.t("拉取模型"), "ghost", true,
+                () -> ProviderFetchModelsHelper.fetchAndPick(getContext(), theme, host, cb, p, baseUrlEt, apiKeyEt, defaultModelEt, extraModelsEt,
+                    () -> destroyed || provider == null || !p.id().equals(provider.id()), this::isCurrentBusy, b -> setCardBusy(p.id(), b), mainHandler)));
+        }
         if (p.hasKey()) actionsRow.addView(PageShellKit.StyledButton.makeButton(ctx, theme, NativeTheme.t("清除 Key"), "danger", true, this::confirmClearKey));
         if (p.active()) actionsRow.addView(new PageShellKit.StatusPill(ctx, theme, "ok", NativeTheme.t("● 正在使用"), false));
         else {
@@ -233,6 +240,7 @@ public final class ProviderKeyCard extends LinearLayout {
     }
 
     private boolean isCurrentBusy() { return provider != null && busyProviderId.equals(provider.id()); }
+    private void setCardBusy(String pid, boolean busy) { if (busy) busyProviderId = pid; else if (pid.equals(busyProviderId)) busyProviderId = ""; syncActionEnabled(); }
 
     private void syncActionEnabled() {
         boolean cardBusy = isCurrentBusy();
@@ -273,7 +281,7 @@ public final class ProviderKeyCard extends LinearLayout {
         tplToggleTv.setText((tplOpen ? "▾ " : "▸ ") + NativeTheme.t("示例模板（请替换为实际服务地址）"));
         tplContent.setVisibility(tplOpen ? VISIBLE : GONE);
         tplCodeTv.setText(provider.isOpenAi()
-            ? "Base URL: https://api.openai.com/v1\nModel: gpt-4o\nContext window: 128k (optional)"
+            ? "Base URL: https://api.openai.com/v1\nModel: gpt-4o\nContext window: 128k (optional)\nExtra models: o3-mini 200k\n              deepseek-reasoner 128k"
             : "Base URL: https://proxy.example.com\nDefault model: gemini-3.8-flash\nModels URL: https://proxy.example.com/v1beta/models (optional)\nContext window: 1m");
         tplWarnTv.setText(NativeTheme.t("第三方调用由你自行配置，对方可见 Key、代码与对话，请仅使用可信服务。"));
     }

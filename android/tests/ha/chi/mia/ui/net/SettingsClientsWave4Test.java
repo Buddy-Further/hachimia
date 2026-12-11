@@ -4,6 +4,8 @@ import android.content.Context;
 
 import ha.chi.mia.ui.model.SettingsDeviceModels;
 import ha.chi.mia.ui.model.SettingsOpsModels;
+import ha.chi.mia.ui.model.SettingsProviderModels;
+import ha.chi.mia.ui.settings.ProviderFetchModelsHelper;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -276,6 +278,60 @@ public final class SettingsClientsWave4Test {
         SettingsProviderClient.SettingsResult ssBad = SettingsProviderClient.parseSaveSettingsBody("{bad", 500, "srv err");
         check(!ssBad.ok() && ssBad.statusCode() == 500 && "srv err".equals(ssBad.error()),
             "parseSaveSettingsBody malformed JSON preserves fallbackErr");
+
+        // 13. parseFetchModelsBody
+        SettingsProviderClient.FetchModelsResult fmOk = SettingsProviderClient.parseFetchModelsBody(
+            "{\"ok\":true,\"models\":[{\"id\":\"gpt-4o\",\"contextWindow\":128000},"
+            + "{\"id\":\"o3_2025_04_16\",\"contextWindow\":200000},"
+            + "{\"id\":\"deepseek-chat\",\"contextWindow\":-10},"
+            + "{\"id\":\"   \",\"contextWindow\":4096}]}");
+        check(fmOk.ok() && fmOk.error().isEmpty() && fmOk.models().size() == 3
+            && "gpt-4o".equals(fmOk.models().get(0).id()) && fmOk.models().get(0).contextWindow() == 128000
+            && "o3_2025_04_16".equals(fmOk.models().get(1).id()) && fmOk.models().get(1).contextWindow() == 200000
+            && "deepseek-chat".equals(fmOk.models().get(2).id()) && fmOk.models().get(2).contextWindow() == 0,
+            "parseFetchModelsBody happy path skips blank id and clamps negative window");
+
+        SettingsProviderClient.FetchModelsResult fmEmpty = SettingsProviderClient.parseFetchModelsBody(
+            "{\"ok\":true,\"models\":[]}");
+        check(fmEmpty.ok() && fmEmpty.models().isEmpty() && fmEmpty.error().isEmpty(),
+            "parseFetchModelsBody empty models list");
+
+        SettingsProviderClient.FetchModelsResult fmFail = SettingsProviderClient.parseFetchModelsBody(
+            "{\"ok\":false,\"status\":401,\"message\":\"Invalid API key\",\"error\":\"unauthorized\"}");
+        check(!fmFail.ok() && fmFail.models().isEmpty()
+            && "Invalid API key".equals(fmFail.message()) && "unauthorized".equals(fmFail.error()),
+            "parseFetchModelsBody failure preserves message and error");
+
+        SettingsProviderClient.FetchModelsResult fmErrOnly = SettingsProviderClient.parseFetchModelsBody(
+            "{\"ok\":false,\"status\":502,\"error\":\"upstream_unreachable\"}");
+        check(!fmErrOnly.ok() && "upstream_unreachable".equals(fmErrOnly.message())
+            && "upstream_unreachable".equals(fmErrOnly.error()),
+            "parseFetchModelsBody error-only fallback");
+
+        SettingsProviderClient.FetchModelsResult fmBad = SettingsProviderClient.parseFetchModelsBody("{bad");
+        check(!fmBad.ok() && fmBad.models().isEmpty() && !fmBad.error().isEmpty(),
+            "parseFetchModelsBody malformed JSON");
+
+        // 14. ProviderFetchModelsHelper.mergePickedModels
+        String[] mBlank = ProviderFetchModelsHelper.mergePickedModels("", "", List.of(
+            new SettingsProviderModels.ExtraModel("gpt-4o", 128000),
+            new SettingsProviderModels.ExtraModel("gemini-2.5-pro", 1_048_576),
+            new SettingsProviderModels.ExtraModel("qwen_2.5_72b", 131_072),
+            new SettingsProviderModels.ExtraModel("deepseek-chat", 0)
+        ));
+        check("gpt-4o".equals(mBlank[0])
+            && "gemini-2.5-pro 1m\nqwen_2.5_72b 128k\ndeepseek-chat".equals(mBlank[1]),
+            "mergePickedModels fills blank default with first model and formats remaining extras");
+
+        String[] mDedup = ProviderFetchModelsHelper.mergePickedModels("gpt-4o", "o3-mini 200k\n", List.of(
+            new SettingsProviderModels.ExtraModel("gpt-4o", 128000),
+            new SettingsProviderModels.ExtraModel("o3-mini", 200000),
+            new SettingsProviderModels.ExtraModel("o3_2025_04_16", 200000),
+            new SettingsProviderModels.ExtraModel("tiny-win", 512)
+        ));
+        check("gpt-4o".equals(mDedup[0])
+            && "o3-mini 200k\no3_2025_04_16 200000\ntiny-win".equals(mDedup[1]),
+            "mergePickedModels deduplicates default/existing extras and omits out-of-range window");
     }
 
     // ── 2. SettingsCoreClient ─────────────────────────────────────────────

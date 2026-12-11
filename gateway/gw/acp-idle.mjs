@@ -405,7 +405,7 @@ export function parkAcpEntryInPool({
       const provId = entry.providerId || PROVIDER?.id || "antigravity";
       const provObj = providerById(provId);
       const openAiModel = provObj?.protocol === "openai"
-        ? String(provObj.defaultModel || entry.model || "").trim()
+        ? String(entry.model || provObj.defaultModel || "").trim()
         : "";
       const activeProviderMap = {};
       const activeModelMap = openAiModel ? {} : null;

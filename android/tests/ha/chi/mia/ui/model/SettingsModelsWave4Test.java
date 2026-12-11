@@ -655,6 +655,30 @@ public final class SettingsModelsWave4Test {
         check(!rBadRange.ok() && rBadRange.badExtraLine() == 3,
             "extra line out-of-range window reports 1-based line number 3");
 
+        // OpenAI extraModels save payload & underscore-in-model-ID regression (NUM_SEP_RE must not corrupt model IDs)
+        SettingsProviderModels.KeyFormDraft underscoreOpenAi = new SettingsProviderModels.KeyFormDraft(
+            "mygw", "sk-openai", "https://api.example.com/v1", "gpt-4o", "", "", "128k",
+            "gpt_4o\nqwen_2.5_72b 128k\no3_2025_04_16 200_000\nclaude_3_7 131,072\no3_2025_04_16 64k", false
+        );
+        SettingsProviderModels.SavePayloadResult rUnderscore = underscoreOpenAi.buildSavePayload(custom, true);
+        check(rUnderscore.ok() && "https://api.example.com/v1".equals(rUnderscore.body().get("baseUrl"))
+            && "gpt-4o".equals(rUnderscore.body().get("defaultModel")),
+            "OpenAI extraModels save payload succeeds with underscore model IDs");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> uExtras = (List<Map<String, Object>>) rUnderscore.body().get("extraModels");
+        check(uExtras != null && uExtras.size() == 4
+            && "gpt_4o".equals(uExtras.get(0).get("id")) && Integer.valueOf(0).equals(uExtras.get(0).get("contextWindow"))
+            && "qwen_2.5_72b".equals(uExtras.get(1).get("id")) && Integer.valueOf(131_072).equals(uExtras.get(1).get("contextWindow"))
+            && "o3_2025_04_16".equals(uExtras.get(2).get("id")) && Integer.valueOf(200_000).equals(uExtras.get(2).get("contextWindow"))
+            && "claude_3_7".equals(uExtras.get(3).get("id")) && Integer.valueOf(131_072).equals(uExtras.get(3).get("contextWindow")),
+            "underscore model IDs preserved verbatim while numeric separators in window spec still parse");
+
+        SettingsProviderModels.KeyFormDraft commaInModelId = new SettingsProviderModels.KeyFormDraft(
+            "mygw", "sk-1", "https://a", "gpt-4o", "", "", "", "gpt_4o\nfoo,bar 128k", false);
+        SettingsProviderModels.SavePayloadResult rCommaId = commaInModelId.buildSavePayload(custom, true);
+        check(!rCommaId.ok() && "extra_line_invalid".equals(rCommaId.errorMessage()) && rCommaId.badExtraLine() == 2,
+            "comma inside model ID rejected as extra_line_invalid on line 2");
+
         // 1-arg overload & null guard
         check(!SettingsProviderModels.buildSavePayload(null).ok(), "buildSavePayload(null) fails safely");
         SettingsProviderModels.SavePayloadResult singleArg = SettingsProviderModels.buildSavePayload(

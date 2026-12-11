@@ -6,7 +6,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { CFG } from "../gw/config.mjs";
 import { withConfigured, extraModelsOf, cachedModels, fetchModels, dropModelCache } from "../gw/models.mjs";
-import { upsertProvider, providerById, applyProvider } from "../gw/providers.mjs";
+import { upsertProvider, providerById, applyProvider, openAiConfiguredModels, isOpenAiConfiguredModel, resolveOpenAiModel } from "../gw/providers.mjs";
 import { currentModelInfo } from "../gw/claude.mjs";
 
 const provFile = path.join(CFG.home, "ccapp-providers.json");
@@ -62,4 +62,38 @@ test("接口卡保存：存进配置、清单里出现、选它时下发它的�
   const after = (await fetchModels(true, providerById(r.id))).map((m) => m.id);
   assert.ok(after.includes("m-a"));
   assert.ok(!after.includes("m-b") && !after.includes("m-c"), "清空后 m-b/m-c 不再出现在清单: " + after);
+});
+
+test("OpenAI 兼容接口多模型：保存/清单/窗口/辅助函数校验与清空", async () => {
+  const r = upsertProvider("openai", {
+    baseUrl: "http://127.0.0.1:1/v1",
+    apiKey: "sk-oai-extra-123456",
+    defaultModel: "gpt-4o",
+    fastModel: "gpt-4o-mini",
+    contextWindow: 128000,
+    extraModels: [{ id: "o3-mini", contextWindow: 200000 }, { id: "openai/gpt-4.1", contextWindow: 0 }],
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  const p = providerById("openai");
+  assert.deepEqual(openAiConfiguredModels(p), ["gpt-4o", "gpt-4o-mini", "o3-mini", "openai/gpt-4.1"]);
+  assert.equal(isOpenAiConfiguredModel(p, "o3-mini"), true);
+  assert.equal(isOpenAiConfiguredModel(p, "claude-opus-5-5"), false);
+  assert.equal(resolveOpenAiModel(p, "o3-mini"), "o3-mini");
+  assert.equal(resolveOpenAiModel(p, "claude-opus-5-5"), "gpt-4o");
+  assert.equal(resolveOpenAiModel(p, ""), "gpt-4o");
+
+  const fetched = await fetchModels(true, p);
+  assert.deepEqual(fetched.map((m) => [m.id, m.context_window]), [
+    ["gpt-4o", 128000],
+    ["gpt-4o-mini", 128000],
+    ["o3-mini", 200000],
+    ["openai/gpt-4.1", 128000],
+  ]);
+  assert.equal(currentModelInfo("o3-mini", p).context_window, 200000);
+  assert.equal(currentModelInfo("openai/gpt-4.1", p).context_window, 128000);
+
+  assert.equal(upsertProvider("openai", { extraModels: [{ id: "bad://model" }] }).error, "bad_extra_models");
+  assert.ok(upsertProvider("openai", { extraModels: [] }).ok);
+  assert.deepEqual(openAiConfiguredModels(providerById("openai")), ["gpt-4o", "gpt-4o-mini"]);
+  upsertProvider("openai", { clearKey: true });
 });

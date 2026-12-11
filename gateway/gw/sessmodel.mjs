@@ -9,7 +9,7 @@ import path from "node:path";
 import { CFG, log, tz } from "./config.mjs";
 import { isObj, loadState, saveState, stateUnread } from "./statefile.mjs";
 import { NEXT, readJsonObj, sendJson } from "./http.mjs";
-import { PROVIDER, PROVIDER_MIGRATED_FROM, isLegacyRetiredProvider, isSelectableProvider, providerById } from "./providers.mjs";
+import { PROVIDER, PROVIDER_MIGRATED_FROM, isLegacyRetiredProvider, isOpenAiConfiguredModel, isSelectableProvider, providerById, resolveOpenAiModel } from "./providers.mjs";
 import { SETTINGS } from "./settings-store.mjs";
 import { cachedModels, effortLevelsOf, normEffort } from "./models.mjs";
 import { projectById, projectDefaults, projectOfDir } from "./projects.mjs";
@@ -82,7 +82,7 @@ export function migrateHiddenSessionPins() {
       moved.push(sid);
     } else if (typeof r.provider === "string" && r.provider && typeof r.model === "string" && r.model) {
       const op = providerById(r.provider);
-      if (isOpenAiProv(op) && r.model !== String(op.defaultModel || "").trim()) {
+      if (isOpenAiProv(op) && !isOpenAiConfiguredModel(op, r.model)) {
         log(`[厂商] OpenAI 兼容接口会话 ${sid} 的异家或过期模型名 "${r.model}" 已归一为接口默认`);
         DB[sid] = { ...r, model: "" };
         moved.push(sid);
@@ -123,7 +123,7 @@ export function sessModel(sid) {
   if (r.model != null && !providerById(r.provider)) return null;
   if (typeof r.provider === "string" && r.provider && typeof r.model === "string" && r.model) {
     const op = providerById(r.provider);
-    if (isOpenAiProv(op) && r.model !== String(op.defaultModel || "").trim()) {
+    if (isOpenAiProv(op) && !isOpenAiConfiguredModel(op, r.model)) {
       DB[sid] = { ...r, model: "" };
       save();
       return DB[sid];
@@ -157,9 +157,9 @@ export function setSessModel(sid, patch, projectId) {
   }
   if (patch.model !== undefined) r.model = patch.model == null ? null : String(patch.model);
   if (patch.effort !== undefined) r.effort = patch.effort == null ? null : String(patch.effort);
-  // OpenAI 兼容接口的上游模型固定由接口配置 defaultModel 决定：不得把异家模型名（如 claude-opus-5-5）钉到 openai 上
+  // OpenAI 兼容接口仅允许钉选已配置的模型（defaultModel / fastModel / extraModels）：不得把异家模型名（如 claude-opus-5-5）钉到 openai 上
   const pp = providerById(r.provider);
-  if (isOpenAiProv(pp) && typeof r.model === "string" && r.model && r.model !== String(pp.defaultModel || "").trim()) {
+  if (isOpenAiProv(pp) && typeof r.model === "string" && r.model && !isOpenAiConfiguredModel(pp, r.model)) {
     r.model = "";
   }
   DB[sid] = r;
@@ -189,8 +189,8 @@ export function effectiveModel(sid, projectId, over) {
   const pp = (pin && (r.provider || !pending) && providerById(r.provider)) || (pdef.provider && providerById(pdef.provider)) || PROVIDER;
   let model = pin ? r.model
     : (pp.id === (pdef.provider || PROVIDER.id) ? pdef.model : "") || (pp.id === PROVIDER.id ? SETTINGS.model || "" : "");
-  // OpenAI 兼容接口始终由本机转发层替换为 pp.defaultModel，对外始终如实返回配置模型
-  if (isOpenAiProv(pp)) model = String(pp.defaultModel || "").trim();
+  // OpenAI 兼容接口：已配置模型按选定值生效，空值或未配置/异家模型回落到 pp.defaultModel
+  if (isOpenAiProv(pp)) model = resolveOpenAiModel(pp, model);
   const effort = (r && r.effort != null ? r.effort : pdef.effort || SETTINGS.effort) || "";
   let effortRun = effort;
   if (effort) {
@@ -200,7 +200,7 @@ export function effectiveModel(sid, projectId, over) {
   }
   const inhPp = (pdef.provider && providerById(pdef.provider)) || PROVIDER;
   let inhModel = (inhPp.id === (pdef.provider || PROVIDER.id) ? pdef.model : "") || (inhPp.id === PROVIDER.id ? SETTINGS.model || "" : "");
-  if (isOpenAiProv(inhPp)) inhModel = String(inhPp.defaultModel || "").trim();
+  if (isOpenAiProv(inhPp)) inhModel = resolveOpenAiModel(inhPp, inhModel);
   const inhEffort = (pdef.effort || SETTINGS.effort) || "";
   let inhEffortRun = inhEffort;
   if (inhEffort) {

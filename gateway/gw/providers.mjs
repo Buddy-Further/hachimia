@@ -25,6 +25,7 @@ import {
   redactKey,
   updateOpenAiAllowWorkflow,
   updateOpenAiConcurrency,
+  updateOpenAiModels,
 } from "./openaicompat.mjs";
 
 // ── 厂商配置（收敛至 Google Antigravity / Gemini）───────────────────────
@@ -152,6 +153,35 @@ export function extraModelsOf(p) {
     if (out.length >= 64) break;
   }
   return out;
+}
+
+/** OpenAI 兼容接口已配置的全部有效模型 ID（去重、defaultModel 排第一，依次为 fastModel 和 extraModels） */
+export function openAiConfiguredModels(p) {
+  if (!p || p.protocol !== "openai") return [];
+  const out = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const id = typeof raw === "string" ? raw.trim() : "";
+    if (!id || seen.has(id) || !OPENAI_MODEL_RE.test(id)) return;
+    seen.add(id);
+    out.push(id);
+  };
+  add(p.defaultModel);
+  add(p.fastModel);
+  for (const e of extraModelsOf(p)) add(e.id);
+  return out;
+}
+
+export function isOpenAiConfiguredModel(p, id) {
+  const s = typeof id === "string" ? id.trim() : "";
+  return !!s && openAiConfiguredModels(p).includes(s);
+}
+
+export function resolveOpenAiModel(p, want) {
+  if (!p || p.protocol !== "openai") return typeof want === "string" ? want.trim() : "";
+  const w = typeof want === "string" ? want.trim() : "";
+  if (w && isOpenAiConfiguredModel(p, w)) return w;
+  return String(p.defaultModel || "").trim();
 }
 
 /** 配置文件里的模型清单也要过一遍形状：它和自定义厂商一样是用户可以手改/分享进来的。
@@ -481,13 +511,29 @@ export function upsertProvider(id, b) {
     throw error;
   }
   if (pre.protocol === "openai") {
+    const effNext = composeProvider(id, cur);
     if (b.clearKey || keyCleared || connChanged) {
       closeOpenAiIngress();
     } else {
-      // maxConcurrency / allowWorkflow 不进入连接指纹：原地热更新运行中调度器，零 409、零重建桥、零冷重启 ACP_POOL。
-      const effNext = composeProvider(id, cur);
+      // maxConcurrency / allowWorkflow / extraModels / fastModel 不进入连接指纹：原地热更新运行中桥，零 409、零重建桥、零冷重启 ACP_POOL。
       updateOpenAiConcurrency(effNext.maxConcurrency, effNext);
       updateOpenAiAllowWorkflow(providerAllowsWorkflow(effNext), effNext);
+      updateOpenAiModels(effNext);
+    }
+    if (id === PROVIDER.id) {
+      const allowed = openAiConfiguredModels(effNext);
+      let settingsDirty = false;
+      if (SETTINGS.model && !allowed.includes(String(SETTINGS.model).trim())) {
+        SETTINGS.model = null;
+        settingsDirty = true;
+      }
+      if (SETTINGS.titleModel && SETTINGS.titleModel !== "off" && !allowed.includes(String(SETTINGS.titleModel).trim())) {
+        SETTINGS.titleModel = null;
+        settingsDirty = true;
+      }
+      if (settingsDirty) {
+        try { saveSettings(); } catch (e) { log(`[厂商] 清理失效模型设置失败：${e.message}`); }
+      }
     }
   }
   if (id === PROVIDER.id) applyProvider();
@@ -679,6 +725,144 @@ export async function testProvider(id) {
     };
   } catch (e) {
     return { ok: false, message: tz("连不上：{err}", { err: redactKey(e.message, key) }) };
+  }
+}
+
+function normalizeFetchBase(raw, protocol) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (protocol === "openai") return normalizeBase(s);
+  let u;
+  try { u = new URL(s); } catch { throw new Error(tz("接口地址要以 http:// 或 https:// 开头")); }
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error(tz("接口地址要以 http:// 或 https:// 开头"));
+  if (u.username || u.password) throw new Error(tz("接口地址里不能带账号口令"));
+  u.search = "";
+  u.hash = "";
+  return (u.origin + u.pathname).replace(/\/+$/, "");
+}
+
+function geminiModelsUrlOf(base) {
+  const b = String(base || "").replace(/\/+$/, "");
+  if (/\/v1beta\/models$/i.test(b)) return b;
+  if (/\/v1beta$/i.test(b)) return b + "/models";
+  return b + "/v1beta/models";
+}
+
+function parseFetchedContextWindow(m) {
+  for (const cand of [m?.context_length, m?.context_window, m?.max_model_len, m?.input_token_limit, m?.inputTokenLimit, m?.contextWindow]) {
+    if (cand == null || cand === "" || typeof cand === "boolean") continue;
+    const n = Number(cand);
+    if (okWindow(n)) return n;
+  }
+  return 0;
+}
+
+/** 主动向上游拉取模型清单（支持表单未保存的 baseUrl/apiKey；严禁把已保存 Key 发往不同地址） */
+export async function fetchProviderModels(b = {}) {
+  const id = typeof b?.id === "string" ? b.id.trim() : "";
+  const v = id && PRESETS[id] ? PROVIDERS_CFG.providers[id] : null;
+  if (!v) return { ok: false, message: tz("没有这家厂商") };
+  if (!v.custom || (v.protocol !== "openai" && v.protocol !== "gemini")) {
+    return { ok: false, message: tz("（该厂商不提供模型清单）") };
+  }
+  if (b.baseUrl != null && typeof b.baseUrl !== "string") {
+    return { ok: false, message: tz("端点地址要以 http:// 或 https:// 开头") };
+  }
+  if (b.apiKey != null && typeof b.apiKey !== "string") {
+    return { ok: false, message: tz("还没填密钥") };
+  }
+  const rawKey = typeof b.apiKey === "string" ? b.apiKey.trim() : "";
+  const rawBase = typeof b.baseUrl === "string" ? b.baseUrl.trim() : "";
+  let targetBase = "";
+  let key = "";
+  if (rawKey) {
+    key = rawKey;
+    const baseSrc = rawBase || String(v.baseUrl || "").trim();
+    if (!baseSrc) return { ok: false, message: tz("还没填接口地址") };
+    try {
+      targetBase = normalizeFetchBase(baseSrc, v.protocol);
+    } catch (e) {
+      return { ok: false, message: tz("端点地址不对：{msg}", { msg: e.message }) };
+    }
+  } else {
+    key = String(v.apiKey || "").trim();
+    if (!key) return { ok: false, message: tz("还没填密钥") };
+    const savedSrc = String(v.baseUrl || "").trim();
+    if (!savedSrc) return { ok: false, message: tz("还没填接口地址") };
+    let savedBase;
+    try {
+      savedBase = normalizeFetchBase(savedSrc, v.protocol);
+    } catch (e) {
+      return { ok: false, message: tz("端点地址不对：{msg}", { msg: e.message }) };
+    }
+    if (rawBase) {
+      let reqBase;
+      try {
+        reqBase = normalizeFetchBase(rawBase, v.protocol);
+      } catch (e) {
+        return { ok: false, message: tz("端点地址不对：{msg}", { msg: e.message }) };
+      }
+      // 安全不变量：未提供新 Key 时，绝不能把已保存的 Key 发往与已保存地址不同的 URL
+      if (reqBase !== savedBase) {
+        return { ok: false, error: "need_key", message: tz("需要配置密钥") };
+      }
+    }
+    targetBase = savedBase;
+  }
+  if (!targetBase) return { ok: false, message: tz("还没填接口地址") };
+  if (!key) return { ok: false, message: tz("还没填密钥") };
+
+  const url = v.protocol === "openai" ? modelsUrlOf(targetBase) : geminiModelsUrlOf(targetBase);
+  const headers = v.protocol === "openai"
+    ? { authorization: `Bearer ${key}` }
+    : { "x-goog-api-key": key };
+  try {
+    const r = await fetchKeyed(url, { headers, signal: AbortSignal.timeout(15000) });
+    let text = "";
+    try {
+      text = await fetchText(r);
+    } catch (e) {
+      return { ok: false, status: r.status, message: tz("拉取模型清单失败：{msg}", { msg: redactKey(e?.message || String(e), key).slice(0, 200) }) };
+    }
+    let j = null;
+    try { j = JSON.parse(text); } catch { /* 非 JSON 响应按原文本处理 */ }
+    if (!r.ok) {
+      const rawErr = j?.error?.message || j?.message || j?.msg || (typeof j?.error === "string" ? j.error : "") || text.trim() || tz("（空）");
+      const clean = redactKey(String(rawErr), key).replace(/\s+/g, " ").trim().slice(0, 200) || tz("（空）");
+      return { ok: false, status: r.status, message: tz("地址回了 {s}：{msg}", { s: r.status, msg: clean }) };
+    }
+    const embeddedErr = j && typeof j === "object" && !Array.isArray(j) && (j.error || j.type === "error" || j.success === false)
+      ? (j.error?.message || j.message || j.msg || (typeof j.error === "string" ? j.error : ""))
+      : null;
+    const rawList = j && typeof j === "object" && !Array.isArray(j) && embeddedErr === null
+      ? (Array.isArray(j.data) ? j.data : (Array.isArray(j.models) ? j.models : null))
+      : null;
+    if (!rawList) {
+      const what = embeddedErr
+        ? redactKey(String(embeddedErr), key).replace(/\s+/g, " ").trim().slice(0, 200)
+        : (text.trim() ? redactKey(text.trim(), key).replace(/\s+/g, " ").trim().slice(0, 120) : tz("（空）"));
+      return { ok: false, status: r.status, message: tz("拉取模型清单失败：{msg}", { msg: what || tz("（空）") }) };
+    }
+    const models = [];
+    const seen = new Set();
+    for (const m of rawList) {
+      if (!m || typeof m !== "object") continue;
+      let mid = "";
+      if (typeof m.id === "string" && m.id.trim()) {
+        mid = m.id.trim();
+      } else if (typeof m.name === "string" && m.name.trim()) {
+        mid = m.name.trim();
+        if (v.protocol === "gemini" || /^models\//.test(mid)) mid = mid.replace(/^models\//, "");
+      }
+      if (!mid || seen.has(mid) || !MODEL_ID_RE.test(mid)) continue;
+      if (v.protocol === "openai" && !OPENAI_MODEL_RE.test(mid)) continue;
+      seen.add(mid);
+      models.push({ id: mid, contextWindow: parseFetchedContextWindow(m) });
+      if (models.length >= 500) break;
+    }
+    return { ok: true, models };
+  } catch (e) {
+    return { ok: false, message: tz("连不上：{err}", { err: redactKey(e?.message || String(e), key).slice(0, 200) }) };
   }
 }
 // ── 本机 token 账本（ccapp-billing.json）─────────────────────────────
@@ -1041,6 +1225,11 @@ export async function routeProviders(req, res, u, p) {
     const b = await readJsonObj(req, res);
     if (!b) return;
     return sendJson(res, 200, await testProvider(String(b.id || PROVIDER.id)));
+  }
+  if (req.method === "POST" && p === "/api/providers/fetch-models") {
+    const b = await readJsonObj(req, res);
+    if (!b) return;
+    return sendJson(res, 200, await fetchProviderModels(b));
   }
   if (req.method === "GET" && p === "/api/billing") {
     return sendJson(res, 200, await billingInfo(String(u.searchParams.get("id") || PROVIDER.id)));

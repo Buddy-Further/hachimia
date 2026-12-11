@@ -2,7 +2,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { CFG, LAST_LANG, PATHS, log, tr, tz, permModeAction } from "./config.mjs";
 import { SETTINGS, capList, settingsDiskCheck } from "./settings-store.mjs";
-import { PERM_MODES, PROVIDER, acpAuthType, flushBill, hasAcpKeyChannel, isLegacyRetiredProvider, keyOf, noteTokenDelta, providerById, providersDiskCheck } from "./providers.mjs";
+import { PERM_MODES, PROVIDER, acpAuthType, flushBill, hasAcpKeyChannel, isLegacyRetiredProvider, keyOf, noteTokenDelta, providerById, providersDiskCheck, resolveOpenAiModel } from "./providers.mjs";
 import { compactLineOf, defaultAcpCompactLine, effectiveAutoCompact, effortLevelsOf, fetchModels, learnWindow, modelsCached, normEffort } from "./models.mjs";
 import { agyEnv, currentModelInfo, safeMode, safeModePerm, syncAgySettings, syncAgyToolSummary } from "./claude.mjs";
 import { ensureOpenAiIngress } from "./openaicompat.mjs";
@@ -161,8 +161,8 @@ export function execIntent(item, ctx) {
   // 项目默认的模型名是给项目那家的（没指定家就是全局那家），全局默认的是给全局那家的；对不上的不作数，走这家自己的默认
   const fallM = (P.id === (pdef0.provider || PROVIDER.id) ? pdef0.model : "") || (P.id === PROVIDER.id ? SETTINGS.model : "");
   let model = (itemM || (ownM != null ? ownM : fallM) || P.defaultModel || (P.explicit ? "" : CFG.model) || "").trim();
-  // OpenAI 兼容接口：本机转发层始终固定替换为 P.defaultModel，避免日志、窗口与用量统计沿用异家或过期模型名
-  if (P.protocol === "openai") model = String(P.defaultModel || "").trim();
+  // OpenAI 兼容接口：仅放行已配置模型（defaultModel / fastModel / extraModels），避免日志、窗口与用量统计沿用异家或过期模型名
+  if (P.protocol === "openai") model = resolveOpenAiModel(P, model);
   // 原生厂商只认自家模型名；别家的名字（切厂商前留下的）宁可不传，交给 CLI 自己选
   if (P.nativeModels && model && !/^(gemini-|claude-|gpt-|opus|sonnet|haiku|fable|auto|default|best)/i.test(model)) model = "";
   model = model.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200);
@@ -718,7 +718,7 @@ export async function startRun(item) {
   let openAiIngress = null;
   if (P.protocol === "openai") {
     try {
-      openAiIngress = await ensureOpenAiIngress(P, effort);
+      openAiIngress = await ensureOpenAiIngress(P, effort, { model });
       if (!openAiIngress) throw new Error("bridge closed");
     }
     catch (e) {
@@ -818,7 +818,7 @@ export async function startRun(item) {
     if (run._usageSettled) return;
     run._usageSettled = true;
     const sid = run.sessionId || resObj?.sessionId || null;
-    const openAiModel = P.protocol === "openai" ? String(P.defaultModel || model || "").trim() : "";
+    const openAiModel = P.protocol === "openai" ? String(model || P.defaultModel || "").trim() : "";
     const normModel = resolveUsageModel(resObj?.model || model || "antigravity", P.id, openAiModel);
 
     const linkedSubagents = [];
@@ -948,7 +948,7 @@ export async function startRun(item) {
     mcpServers: acpMcpServers,
     addDirs: addDirsList,
     extraEnv: P.extraEnv || null,
-    extraModels: P.extraModels || null,
+    extraModels: P.protocol === "openai" ? null : (P.extraModels || null),
     syncSettings: () => {
       const r = syncAgySettings(P, KEY);
       syncAgyToolSummary(LAST_LANG);

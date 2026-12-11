@@ -593,13 +593,14 @@ function json(res, status, body) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
   res.end(JSON.stringify(body));
 }
-function authenticate(req, url, keys) {
+function authenticate(req, url, routesByKey) {
   const token = req.headers["x-goog-api-key"];
   if (url.searchParams.has("key") || typeof token !== "string" || !LOCAL_KEY.test(token)) return null;
   const buf = Buffer.from(token, "ascii");
   let matched = null;
-  for (const slot of EFFORT_SLOTS) {
-    if (crypto.timingSafeEqual(buf, Buffer.from(keys[slot], "ascii"))) matched = slot;
+  for (const [key, route] of routesByKey.entries()) {
+    const keyBuf = Buffer.from(key, "ascii");
+    if (keyBuf.length === buf.length && crypto.timingSafeEqual(buf, keyBuf)) matched = route;
   }
   return matched;
 }
@@ -1170,7 +1171,7 @@ export function createBridgeLimiter(opts = {}) {
   return { enterRead, acquire, noteUpstreamThrottle, noteUpstreamSuccess, setMaxActive, close, stats };
 }
 
-async function handle(req, res, conn, keys, limiter) {
+async function handle(req, res, conn, routesByKey, limiter) {
   const stop = new AbortController();
   const signal = stop.signal;
   res.once("close", () => { if (!res.writableFinished) stop.abort(); });
@@ -1181,17 +1182,18 @@ async function handle(req, res, conn, keys, limiter) {
       throw new HttpError(403, "Only local CLI requests are accepted.");
     }
     const url = new URL(req.url, `http://${expectedHost}`);
-    const effort = authenticate(req, url, keys);
-    if (effort == null) throw new HttpError(401, "Invalid local bridge key.");
+    const route = authenticate(req, url, routesByKey);
+    if (!route) throw new HttpError(401, "Invalid local bridge key.");
     const match = /^\/(?:v1beta|v1)\/models(?:\/(.+))?$/.exec(url.pathname);
     if (!match) throw new HttpError(404, "Unknown Gemini route.");
     let id;
     try { id = match[1] == null ? null : decodeURIComponent(match[1]); } catch { throw new BadRequest("Invalid Gemini model path."); }
-    const info = { name: `models/${conn.model}`, displayName: conn.model, supportedGenerationMethods: ["generateContent", "streamGenerateContent"] };
+    const modelInfo = (m) => ({ name: `models/${m}`, displayName: m, supportedGenerationMethods: ["generateContent", "streamGenerateContent"] });
     if (req.method === "GET") {
-      if (id == null) return json(res, 200, { models: [info] });
-      if (id !== conn.model) throw new HttpError(404, "This model is not configured in the local bridge.");
-      return json(res, 200, info);
+      const list = Array.isArray(conn.models) && conn.models.length ? conn.models : [conn.model];
+      if (id == null) return json(res, 200, { models: list.map(modelInfo) });
+      if (!list.includes(id)) throw new HttpError(404, "This model is not configured in the local bridge.");
+      return json(res, 200, modelInfo(id));
     }
     const operation = /^(.*):(generateContent|streamGenerateContent)$/.exec(id ?? "");
     if (req.method !== "POST" || !operation) throw new HttpError(404, "Unknown Gemini route.");
@@ -1209,7 +1211,7 @@ async function handle(req, res, conn, keys, limiter) {
     try {
       const input = await readJson(req, signal);
       priority = classifyPriority(input);
-      const reqBody = toOpenAI(input, conn.model, stream, effort, { allowWorkflow: isOpenAiWorkflowAllowed(conn) });
+      const reqBody = toOpenAI(input, route.model, stream, route.effort, { allowWorkflow: isOpenAiWorkflowAllowed(conn) });
       bodyBuf = Buffer.from(JSON.stringify(reqBody), "utf8");
     } finally {
       leaveRead();
@@ -1275,6 +1277,23 @@ async function handle(req, res, conn, keys, limiter) {
 }
 
 // ── 生命周期：同一时刻只保留一份，配置一变就换新的 ────────────────────
+function collectOpenAiModels(p, defaultModel) {
+  const models = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const id = typeof raw === "string" ? raw.trim() : "";
+    if (!id || seen.has(id) || !OPENAI_MODEL_RE.test(id)) return;
+    seen.add(id);
+    models.push(id);
+  };
+  add(defaultModel ?? p?.defaultModel);
+  add(p?.fastModel);
+  if (Array.isArray(p?.extraModels)) {
+    for (const e of p.extraModels) add(typeof e === "string" ? e : e?.id);
+  }
+  return models;
+}
+
 function connectionOf(p) {
   if (!p || p.protocol !== "openai") return null;
   const baseUrl = normalizeBase(p.baseUrl);
@@ -1282,19 +1301,38 @@ function connectionOf(p) {
   const model = String(p.defaultModel || "").trim();
   if (!apiKey) throw new Error(tz("OpenAI 兼容接口还没填 API Key"));
   if (!OPENAI_MODEL_RE.test(model)) throw new Error(tz("OpenAI 兼容接口还没填有效的模型名"));
-  // maxConcurrency 与 allowWorkflow 刻意不进入 sig：改并发或策略只做原地热更新，零 409、零重建桥、零冷重启 ACP_POOL。
+  // maxConcurrency / allowWorkflow / models（fastModel、extraModels）刻意不进入 sig：
+  // 改动这些字段只做原地热更新，零 409、零重建桥、零冷重启 ACP_POOL。
   const maxConcurrency = resolveMaxConcurrency(p.maxConcurrency);
   const allowWorkflow = providerAllowsWorkflow(p);
-  return { baseUrl, apiKey, model, maxConcurrency, allowWorkflow, sig: JSON.stringify([baseUrl, apiKey, model]) };
+  const models = collectOpenAiModels(p, model);
+  return { baseUrl, apiKey, model, models, maxConcurrency, allowWorkflow, sig: JSON.stringify([baseUrl, apiKey, model]) };
 }
-let CURRENT = null;      // { sig, key, keys, port, url, server, conn, limiter }
+let CURRENT = null;      // { sig, key, keys, routesBySlot, routesByKey, port, url, server, conn, limiter }
 let STARTING = null;
 let INGRESS_GEN = 0;
 
-function viewIngress(cur, effort) {
+function getOrMintRouteKey(routesBySlot, routesByKey, model, effort) {
+  const slot = `${model}\0${effort}`;
+  let k = routesBySlot.get(slot);
+  if (!k) {
+    do {
+      k = crypto.randomBytes(24).toString("hex");
+    } while (routesByKey.has(k));
+    routesBySlot.set(slot, k);
+    routesByKey.set(k, { model, effort });
+  }
+  return k;
+}
+
+function viewIngress(cur, effort, wantModel = "") {
   if (!cur) return null;
   const eff = normalizeEffort(effort);
-  return { ...cur, key: cur.keys[eff], effort: eff };
+  const want = typeof wantModel === "string" ? wantModel.trim() : "";
+  const list = Array.isArray(cur.conn.models) && cur.conn.models.length ? cur.conn.models : [cur.conn.model];
+  const targetModel = want && list.includes(want) ? want : cur.conn.model;
+  const key = getOrMintRouteKey(cur.routesBySlot, cur.routesByKey, targetModel, eff);
+  return { ...cur, key, model: targetModel, effort: eff };
 }
 
 function closeCurrent() {
@@ -1334,23 +1372,36 @@ export function updateOpenAiAllowWorkflow(allow, p) {
   return { updated: true, allowWorkflow: next };
 }
 
+/** 原地热更新当前运行中 OpenAI 桥的已配置模型清单（保留已签发路由密钥供在途请求平滑完成，零端口重启、零 409） */
+export function updateOpenAiModels(p) {
+  let conn;
+  try { conn = connectionOf(p); } catch { return { updated: false, models: [] }; }
+  if (!conn || !CURRENT || CURRENT.sig !== conn.sig) {
+    return { updated: false, models: conn ? [...conn.models] : [] };
+  }
+  CURRENT.conn.models = conn.models;
+  return { updated: true, models: [...CURRENT.conn.models] };
+}
+
 /** 读取当前运行中 OpenAI 桥的排队调度器快照（供测试与诊断观测） */
 export function getOpenAiBridgeStats() {
   return CURRENT?.limiter ? CURRENT.limiter.stats() : null;
 }
 
 /** 同步取已经起好的入口（agyEnv 用）；配置不匹配或还没起好时返回 null。
- *  按 effort 取对应的本机一次性密钥，不同会话并行使用不同思考强度互不串台。 */
-export function openAiIngressFor(p, effort = "") {
+ *  按 (model, effort) 取对应的本机一次性密钥，不同会话并行使用不同模型/思考强度互不串台。 */
+export function openAiIngressFor(p, effort = "", model = "") {
   let conn;
   try { conn = connectionOf(p); } catch { return null; }
-  return conn && CURRENT && CURRENT.sig === conn.sig ? viewIngress(CURRENT, effort) : null;
+  const wantModel = typeof model === "string" ? model : (model?.model || "");
+  return conn && CURRENT && CURRENT.sig === conn.sig ? viewIngress(CURRENT, effort, wantModel) : null;
 }
 
-/** 确保本机入口已按这家配置运行；返回 {key, keys, effort, url, port} */
+/** 确保本机入口已按这家配置运行；返回 {key, keys, model, effort, url, port} */
 export async function ensureOpenAiIngress(p, effort = "", opts = null) {
   const conn = connectionOf(p);
   if (!conn) return null;
+  const wantModel = typeof opts === "string" ? opts : (opts?.model || "");
   const syncLive = () => {
     if (!CURRENT || CURRENT.sig !== conn.sig) return;
     if (CURRENT.conn.maxConcurrency !== conn.maxConcurrency) {
@@ -1358,6 +1409,7 @@ export async function ensureOpenAiIngress(p, effort = "", opts = null) {
       CURRENT.limiter.setMaxActive(conn.maxConcurrency);
     }
     CURRENT.conn.allowWorkflow = conn.allowWorkflow;
+    CURRENT.conn.models = conn.models;
   };
   while (STARTING) {
     const waitGen = INGRESS_GEN;
@@ -1365,21 +1417,23 @@ export async function ensureOpenAiIngress(p, effort = "", opts = null) {
     if (waitGen !== INGRESS_GEN) return null;
     if (CURRENT && CURRENT.sig === conn.sig) {
       syncLive();
-      return viewIngress(CURRENT, effort);
+      return viewIngress(CURRENT, effort, wantModel);
     }
   }
   if (CURRENT && CURRENT.sig === conn.sig) {
     syncLive();
-    return viewIngress(CURRENT, effort);
+    return viewIngress(CURRENT, effort, wantModel);
   }
   STARTING = (async () => {
     closeCurrent();
     const gen = INGRESS_GEN;
+    const routesBySlot = new Map();
+    const routesByKey = new Map();
     const keys = Object.create(null);
-    for (const slot of EFFORT_SLOTS) keys[slot] = crypto.randomBytes(24).toString("hex");
+    for (const slot of EFFORT_SLOTS) keys[slot] = getOrMintRouteKey(routesBySlot, routesByKey, conn.model, slot);
     const limiter = createBridgeLimiter({ maxActive: conn.maxConcurrency, ...(opts?.limiterOpts || {}) });
     const server = http.createServer((req, res) => {
-      handle(req, res, conn, keys, limiter).catch(() => { try { res.destroy(); } catch { /* 销毁异常连接失败可忽略 */ } });
+      handle(req, res, conn, routesByKey, limiter).catch(() => { try { res.destroy(); } catch { /* 销毁异常连接失败可忽略 */ } });
     });
     server.headersTimeout = 15_000;
     server.requestTimeout = 60_000;
@@ -1398,9 +1452,9 @@ export async function ensureOpenAiIngress(p, effort = "", opts = null) {
       return null;
     }
     const port = server.address().port;
-    CURRENT = { sig: conn.sig, key: keys[""], keys, port, url: `http://${HOST}:${port}`, server, conn, limiter };
+    CURRENT = { sig: conn.sig, key: keys[""], keys, routesBySlot, routesByKey, port, url: `http://${HOST}:${port}`, server, conn, limiter };
     log(`[openai] 本机 Gemini→OpenAI 转发已就绪：127.0.0.1:${port} → ${new URL(conn.baseUrl).host}（并发上限 ${conn.maxConcurrency}）`);
     return CURRENT;
   })().finally(() => { STARTING = null; });
-  return viewIngress(await STARTING, effort);
+  return viewIngress(await STARTING, effort, wantModel);
 }
