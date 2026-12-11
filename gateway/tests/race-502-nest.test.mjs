@@ -110,8 +110,8 @@ test("A-P0-1..5 Android 宿主: ProofFlight 纪元/单飞、fetchStatic 限时�
   assert.ok(/showNative\([\s\S]{0,1600}?Env\.onBoot\s*=\s*myOnBoot\s*=\s*\([^)]*\)\s*->\s*\{[\s\S]{0,200}?NativeHostBridge\.notifyGatewayReady\(\);\s*ui\.post\(/.test(mainSrc),
     "MainActivity.showNative 应将 Env.onBoot 接到 NativeHostBridge.notifyGatewayReady() 与 ui.post");
   const toolPaneSrc = fs.readFileSync(path.join(root, "android", "java", "ha", "chi", "mia", "ui", "web", "ToolWebPane.java"), "utf8");
-  assert.ok(toolPaneSrc.includes("setAcceptCookie(false)"),
-    "ToolWebPane 应无条件禁用 Cookie");
+  assert.ok(toolPaneSrc.includes("setAcceptThirdPartyCookies(view, false)"),
+    "ToolWebPane 应禁用第三方 Cookie 并保持随机 .invalid 虚拟源隔离（主进程 0 网关 Cookie）");
 });
 
 test("Shizuku & 静默自更新 502 防护：Priv 不用标准带参 waitFor/isAlive，Updater 前台静默装不提前杀网关", () => {

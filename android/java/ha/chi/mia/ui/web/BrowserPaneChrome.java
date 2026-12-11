@@ -10,6 +10,7 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -18,6 +19,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -35,6 +37,7 @@ final class BrowserPaneChrome {
     private final LinearLayout addressBox;
     private final ImageView urlIcon, clearBtn, emptyIcon;
     private final TextView goBtn, emptyTitle, emptyDesc, emptyHint;
+    private final ProgressBar progress;
     private final View barDivider;
     private NativeTheme theme;
 
@@ -70,7 +73,11 @@ final class BrowserPaneChrome {
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         address.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8192)});
-        address.setOnEditorActionListener((v, id, event) -> { onSubmit.run(); return true; });
+        address.setOnEditorActionListener((v, id, event) -> {
+            if (event != null && event.getAction() != KeyEvent.ACTION_DOWN) return true;
+            onSubmit.run();
+            return true;
+        });
         address.setOnFocusChangeListener((v, hasFocus) -> styleAddressBox(hasFocus));
         addressBox.addView(address, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -106,6 +113,8 @@ final class BrowserPaneChrome {
         barWrap.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         barDivider = new View(ctx);
         barWrap.addView(barDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.borderPx(1)));
+        progress = makeProgressBar(ctx, theme);
+        barWrap.addView(progress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, theme.dp(2.5f)));
 
         emptyState = new LinearLayout(ctx);
         emptyState.setOrientation(LinearLayout.VERTICAL);
@@ -124,7 +133,7 @@ final class BrowserPaneChrome {
         etlp.bottomMargin = theme.dp(6);
         emptyState.addView(emptyTitle, etlp);
 
-        emptyDesc = makeText(ctx, NativeTheme.t("网页以只读方式打开，不运行站点脚本。"));
+        emptyDesc = makeText(ctx, NativeTheme.t("输入网址、关键词，或 127.0.0.1:端口"));
         LinearLayout.LayoutParams edlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         edlp.bottomMargin = theme.dp(12);
         emptyState.addView(emptyDesc, edlp);
@@ -142,6 +151,45 @@ final class BrowserPaneChrome {
 
     void setEmptyVisible(boolean visible) {
         emptyState.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
+    void setProgress(int value) {
+        updateProgressBar(progress, value);
+    }
+
+    void setAddressText(String url) {
+        if (!address.hasFocus()) address.setText(url == null ? "" : url);
+    }
+
+    static ProgressBar makeProgressBar(Context ctx, NativeTheme t) {
+        ProgressBar pb = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100);
+        pb.setVisibility(View.INVISIBLE);
+        styleProgressBar(pb, t);
+        return pb;
+    }
+
+    static void attachOverlayProgress(FrameLayout body, ProgressBar pb, NativeTheme t) {
+        if (body == null || pb == null || t == null) return;
+        body.addView(pb, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, t.dp(2.5f), Gravity.TOP));
+    }
+
+    static void styleProgressBar(ProgressBar pb, NativeTheme t) {
+        if (pb == null || t == null) return;
+        pb.setProgressTintList(ColorStateList.valueOf(t.accent));
+        pb.setProgressBackgroundTintList(ColorStateList.valueOf(t.bg));
+    }
+
+    static void updateProgressBar(ProgressBar pb, int value) {
+        if (pb == null) return;
+        if (value <= 0 || value >= 100) {
+            pb.setProgress(0);
+            pb.setVisibility(View.INVISIBLE);
+        } else {
+            pb.setVisibility(View.VISIBLE);
+            pb.setProgress(value);
+        }
     }
 
     String trimmedAddress() {
@@ -184,6 +232,7 @@ final class BrowserPaneChrome {
         goBtn.setTypeface(theme.uiBoldTypeface);
         goBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(13f));
         barDivider.setBackgroundColor(theme.divider);
+        styleProgressBar(progress, theme);
 
         ThemeIcons.applyTo(emptyIcon, "ic_tool_web", theme.fgMuted);
         emptyTitle.setTextColor(theme.fgSub);

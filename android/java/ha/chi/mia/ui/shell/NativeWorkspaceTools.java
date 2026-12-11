@@ -1,6 +1,7 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.view.View;
 import android.widget.Toast;
 
@@ -148,9 +149,9 @@ public final class NativeWorkspaceTools {
         if (file == null || disposed) return false;
         if (file.kind() == ToolDocument.Kind.HTML) {
             var append = draft();
-            show(() -> new BrowserToolPanel(act, theme, file, this::close, () -> {
-                openFileViewer(file.path(), 0);
-            }, append, "", () -> NativePathRouteHelper.shareFile(act, file.path(), "text/html")));
+            show(() -> new BrowserToolPanel(act, theme, file, this::close, () -> openFileViewer(file.path(), 0),
+                append, "", () -> NativePathRouteHelper.shareFile(act, file.path(), "text/html"),
+                (it, cb) -> NativeRightToolAdapters.launchBrowserFileChooser(act, disposed, it, cb)));
         } else {
             Runnable toolbox = file.kind() == ToolDocument.Kind.PDF ? () -> openPdfTools(file.path()) : null;
             show(() -> new DocumentToolPanel(act, theme, file, this::close, toolbox,
@@ -350,7 +351,11 @@ public final class NativeWorkspaceTools {
     void browser() { browser(""); }
     void browser(String url) {
         var append = draft();
-        show(() -> new BrowserToolPanel(act, theme, null, this::close, null, append, url));
+        show(() -> new BrowserToolPanel(act, theme, null, this::close, null, append, url, null,
+            (it, cb) -> NativeRightToolAdapters.launchBrowserFileChooser(act, disposed, it, cb)));
+    }
+    boolean onActivityResult(int req, int res, Intent data) {
+        return NativeRightToolAdapters.onBrowserActivityResult(current, req, res, data);
     }
 
     private String currentWorkspace() {

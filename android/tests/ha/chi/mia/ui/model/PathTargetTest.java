@@ -33,6 +33,7 @@ public final class PathTargetTest {
         testBatch05FileUrlSingleDecodeAndSpacePreview();
         testRedTeamB04ExactBareLocalAndEncodedColon();
         testRedTeamB07BrowserVirtualPageSpecialChars();
+        testInteractiveBrowserPolicy();
 
         System.out.println("PASS PathTargetTest (" + passed + " assertions)");
     }
@@ -341,5 +342,65 @@ public final class PathTargetTest {
         check(vp.resource("..\\secret.png").isEmpty(), "RT-B07 backslash traversal blocked");
         check(vp.resource("http://127.0.0.1:9793/api/status").isEmpty(),
             "RT-B07 loopback gateway SSRF blocked");
+    }
+
+    private static void testInteractiveBrowserPolicy() {
+        check(ToolBrowserPolicy.address("some search terms") == null,
+            "strict address() still rejects plain search terms");
+        java.net.URI direct = ToolBrowserPolicy.resolveAddressOrSearch("127.0.0.1:5173/app");
+        check(direct != null && "http://127.0.0.1:5173/app".equals(direct.toASCIIString()),
+            "resolveAddressOrSearch resolves loopback dev server");
+        java.net.URI domain = ToolBrowserPolicy.resolveAddressOrSearch("example.com/docs");
+        check(domain != null && "https://example.com/docs".equals(domain.toASCIIString()),
+            "resolveAddressOrSearch upgrades bare domain to https");
+        java.net.URI spaced = ToolBrowserPolicy.resolveAddressOrSearch("https://example.com/a b");
+        check(spaced != null && "https://example.com/a%20b".equals(spaced.toASCIIString()),
+            "resolveAddressOrSearch encodes spaces in pasted http(s) URL");
+        java.net.URI bracketed = ToolBrowserPolicy.resolveAddressOrSearch("https://example.com/a[1]?q=a|b");
+        check(bracketed != null && "https://example.com/a%5B1%5D?q=a%7Cb".equals(bracketed.toASCIIString()),
+            "resolveAddressOrSearch encodes RFC-unsafe non-authority chars in pasted URL");
+        java.net.URI search = ToolBrowserPolicy.resolveAddressOrSearch("hello world");
+        check(search != null && "https://www.bing.com/search?q=hello%20world".equals(search.toASCIIString()),
+            "resolveAddressOrSearch converts keywords to Bing search");
+        java.net.URI numSearch = ToolBrowserPolicy.resolveAddressOrSearch("2026");
+        check(numSearch != null && numSearch.toASCIIString().startsWith("https://www.bing.com/search?q="),
+            "resolveAddressOrSearch treats plain numbers as search, not numeric IPv4");
+        java.net.URI verSearch = ToolBrowserPolicy.resolveAddressOrSearch("v0.2.17");
+        check(verSearch != null && verSearch.toASCIIString().startsWith("https://www.bing.com/search?q="),
+            "resolveAddressOrSearch treats version strings as search, not bare domain");
+        java.net.URI colonSearch = ToolBrowserPolicy.resolveAddressOrSearch("site:github.com hachimia");
+        check(colonSearch != null && colonSearch.toASCIIString().startsWith("https://www.bing.com/search?q="),
+            "resolveAddressOrSearch allows colon search queries like site:github.com");
+        check(ToolBrowserPolicy.resolveAddressOrSearch("file:///etc/passwd") == null,
+            "resolveAddressOrSearch rejects file:// scheme");
+        check(ToolBrowserPolicy.resolveAddressOrSearch("javascript:alert(1)") == null,
+            "resolveAddressOrSearch rejects javascript: scheme");
+        check(ToolBrowserPolicy.resolveAddressOrSearch("http://user:pass@example.com") == null,
+            "resolveAddressOrSearch rejects userinfo credentials without leaking to Bing");
+
+        check(!ToolBrowserPolicy.allowed(java.net.URI.create("https://abc.surface.hachimia.invalid/x"), 9793),
+            "allowed() blocks *.surface.hachimia.invalid");
+        check(!ToolBrowserPolicy.allowed(java.net.URI.create("https://hachimia.invalid/"), 9793),
+            "allowed() blocks hachimia.invalid");
+        check(ToolBrowserPolicy.isBlockedInternalUrl("https://abc.surface.hachimia.invalid/surface.html", 9793),
+            "isBlockedInternalUrl blocks virtual surface origin");
+        check(ToolBrowserPolicy.isBlockedInternalUrl("http://127.0.0.1:9793/api/status", 9793),
+            "isBlockedInternalUrl blocks gateway port");
+        check(ToolBrowserPolicy.isBlockedInternalUrl("http://0x7f000002\\@evil.com/", 9793),
+            "isBlockedInternalUrl blocks backslash authority confusion");
+        check(ToolBrowserPolicy.isBlockedInternalUrl("file:///sdcard/a.html", 9793),
+            "isBlockedInternalUrl blocks file://");
+        check(ToolBrowserPolicy.isBlockedInternalUrl("content://ha.chi.mia.docs/x", 9793),
+            "isBlockedInternalUrl blocks content://");
+        check(!ToolBrowserPolicy.isBlockedInternalUrl("https://zh.wikipedia.org/wiki/哈基米?a=1", 9793),
+            "isBlockedInternalUrl allows normal UTF-8 URLs");
+        check(!ToolBrowserPolicy.isBlockedInternalUrl("http://127.0.0.1:5173/index.html", 9793),
+            "isBlockedInternalUrl allows non-gateway local dev server");
+
+        java.net.URI pv = java.net.URI.create("http://localhost:41234/0123456789abcdef01234567/index.html");
+        check("0123456789abcdef01234567".equals(ToolBrowserPolicy.extractPreviewCap(pv)),
+            "extractPreviewCap extracts 24-hex capability token");
+        check("example.com/a".equals(ToolBrowserPolicy.safeDisplayOrigin("https://example.com/a?token=secret#frag")),
+            "safeDisplayOrigin strips query and fragment");
     }
 }

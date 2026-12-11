@@ -1,74 +1,89 @@
 package ha.chi.mia.ui.web;
 
 import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 
 import ha.chi.mia.NativeHostBridge;
-import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.ToolBrowserPolicy;
 import ha.chi.mia.ui.model.ToolDocument;
-import ha.chi.mia.ui.net.BrowserResourceClient;
-import ha.chi.mia.ui.net.ToolGatewayClient;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemeDialogHelper;
-import ha.chi.mia.ui.theme.ThemeTokens;
 
-import java.io.IOException;
 import java.net.URI;
-import java.util.ArrayList;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 
-/** Dev browser and live local HTML snapshots. Only the signed thin shell and picker run script. */
+/**
+ * 原生停靠完整 Chromium 浏览器与本地 HTML 实时预览面板（手机全屏，平板停靠右栏）：
+ * - 支持完整 JS、Cookie、关键词搜索、历史记录记忆、Eruda 调试与元素拾取回填草稿；
+ * - 严守边界：无原生 JS 桥，拦截 127.0.0.2、网关端口、*.hachimia.invalid、file/content 与危险 intent；
+ * - 本地 HTML 预览委托 BrowserPreviewController 走 preview.mjs 默认离线 CSP 沙箱，外链一律经确认转外部浏览器。
+ */
 public final class BrowserToolPanel extends ToolPanel {
-    private static final String ENTRY = "/browser.html";
-    private static final Map<String, ToolWebPane.BundledAsset> ASSETS = Map.of(
-        ENTRY, asset("browser.html", "text/html"), "/browser.css", asset("browser.css", "text/css"),
-        "/browser.js", asset("browser.js", "text/javascript"));
+    private static final String PREFS = "browser";
+    private static final String KEY_LAST = "last";
+    private static final String KEY_DEVTOOLS = "devtools";
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ExecutorService io = Executors.newSingleThreadExecutor(r -> new Thread(r, "native-browser"));
-    private final Runnable poll = this::pollFile;
-    private final Runnable timeout = this::failed;
+    private final Runnable pickPollTask = this::pollPicked;
     private final ToolDocument file;
     private final Consumer<String> picked;
+    private final BiPredicate<Intent, ValueCallback<Uri[]>> onFileChooser;
+    private final BrowserWebViewHelper.DialogHost dialogs;
     private final BrowserPaneChrome chrome;
-    private final ImageButton picker, previous, next, externalBtn;
-    private final ArrayList<URI> history = new ArrayList<>();
-    private ToolGatewayClient gateway;
-    private BrowserResourceClient client;
-    private BrowserToolContent content;
-    private ToolWebPane view;
-    private URI current;
-    private int index = -1;
-    private long generation;
-    private double mtime;
-    private boolean disposed, loading, ready, selecting, visible = true;
+    private final ProgressBar previewProgress;
+    private final BrowserPreviewController preview;
+    private final ImageButton previous, next, picker, externalBtn;
+    private final TextView devtoolsBtn;
+    private WebView web;
+    private ValueCallback<Uri[]> pendingFileCb;
+    private String currentUrl = "";
+    private int pickPolls;
+    private boolean devtools, selecting, disposed;
 
-    public BrowserToolPanel(Context context, NativeTheme theme, ToolDocument file, Runnable close,
-                            Runnable code, Consumer<String> picked) {
-        this(context, theme, file, close, code, picked, "", null);
+    public BrowserToolPanel(Context c, NativeTheme t, ToolDocument f, Runnable close, Runnable code, Consumer<String> picked) {
+        this(c, t, f, close, code, picked, "", null, null);
+    }
+    public BrowserToolPanel(Context c, NativeTheme t, ToolDocument f, Runnable close, Runnable code, Consumer<String> picked, String url) {
+        this(c, t, f, close, code, picked, url, null, null);
+    }
+    public BrowserToolPanel(Context c, NativeTheme t, ToolDocument f, Runnable close, Runnable code, Consumer<String> picked, String url, Runnable share) {
+        this(c, t, f, close, code, picked, url, share, null);
     }
 
     public BrowserToolPanel(Context context, NativeTheme theme, ToolDocument file, Runnable close,
-                            Runnable code, Consumer<String> picked, String initialUrl) {
-        this(context, theme, file, close, code, picked, initialUrl, null);
-    }
-
-    public BrowserToolPanel(Context context, NativeTheme theme, ToolDocument file, Runnable close,
-                            Runnable code, Consumer<String> picked, String initialUrl, Runnable onShare) {
+                            Runnable code, Consumer<String> picked, String initialUrl, Runnable onShare,
+                            BiPredicate<Intent, ValueCallback<Uri[]>> onFileChooser) {
         super(context, theme, file == null ? NativeTheme.t("浏览器") : file.name(), close);
         this.file = file;
         this.picked = picked;
-        previous = file != null ? null : iconAction("ic_chev_left", NativeTheme.t("后退"), this::back);
-        next = file != null ? null : iconAction("ic_chev_right", NativeTheme.t("前进"), () -> history(index + 1));
+        this.onFileChooser = onFileChooser;
+        this.dialogs = new BrowserWebViewHelper.DialogHost(context);
+        this.devtools = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_DEVTOOLS, false);
+        previous = file != null ? null : iconAction("ic_chev_left", NativeTheme.t("后退"), this::goBack);
+        next = file != null ? null : iconAction("ic_chev_right", NativeTheme.t("前进"), this::goForward);
+        TextView netBtn = file == null ? null : action(NativeTheme.t("联网"), NativeTheme.t("联网"), this::togglePreviewNet);
         iconAction("ic_refresh", NativeTheme.t("刷新"), this::reload);
+        devtoolsBtn = action(file == null ? "</>" : NativeTheme.t("调试"), NativeTheme.t("开发者工具"), this::toggleDevtools);
+        devtoolsBtn.setSelected(devtools);
+        refreshAction(devtoolsBtn);
         picker = iconAction("ic_crosshair", NativeTheme.t("选取元素"), this::pick);
         picker.setEnabled(false);
         refreshIconAction(picker);
@@ -77,265 +92,321 @@ public final class BrowserToolPanel extends ToolPanel {
         if (file != null && onShare != null) iconAction("ic_share", NativeTheme.t("分享"), onShare);
         if (file == null) {
             chrome = new BrowserPaneChrome(context, theme, this::openAddress, this::updateExternalState);
+            previewProgress = null;
+            preview = null;
             addBelowHeader(chrome.barWrap);
             chrome.attachEmptyTo(body);
-            body.setId(View.generateViewId());
         } else {
             chrome = null;
+            previewProgress = BrowserPaneChrome.makeProgressBar(context, theme);
+            BrowserPaneChrome.attachOverlayProgress(body, previewProgress, theme);
+            preview = new BrowserPreviewController(
+                context, ui, file, netBtn, dialogs, this::loadWebUrl, this::reloadWebOnly,
+                () -> refreshAction(netBtn), this::status, () -> selecting);
         }
         applyTheme(theme);
-        updateHistory();
+        updateNavButtons();
         updateExternalState(false);
         status("");
-        if (file != null) load(null, -1);
-        else if (!initialUrl.isEmpty()) {
-            chrome.address.setText(initialUrl);
-            openAddress();
+        if (preview != null) {
+            preview.load(null);
+        } else {
+            String start = initialUrl == null ? "" : initialUrl.trim();
+            if (start.isEmpty()) {
+                String saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LAST, "");
+                if (BrowserWebViewHelper.isPersistableUrl(saved)) start = saved;
+            }
+            if (!start.isEmpty()) {
+                chrome.address.setText(start);
+                openAddress();
+            } else {
+                ui.post(() -> { if (!disposed && chrome != null) chrome.focusAddress(); });
+            }
         }
+    }
+
+    private boolean ensureWebView() {
+        if (web != null) return true;
+        dialogs.reopen();
+        WebView created;
+        try {
+            created = BrowserWebViewHelper.createWebView(getContext(), file != null, theme);
+        } catch (RuntimeException unavailable) {
+            status(NativeTheme.t("网页未能打开"), true);
+            return false;
+        }
+        created.setWebViewClient(createClient());
+        created.setWebChromeClient(BrowserWebViewHelper.createChromeClient(
+            dialogs, () -> theme, file == null ? "" : file.name(), this::onProgress, this::handleFileChooser));
+        created.setDownloadListener((url, ua, cd, mime, len) -> {
+            if (disposed) return;
+            if (preview != null && BrowserWebViewHelper.isPreviewOriginUrl(url, preview.previewUrl())) return;
+            dialogs.confirmOpenExternal(
+                theme, url, preview != null && !preview.isApprovedPage(currentUrl),
+                () -> status(NativeTheme.t("网页未能打开"), true));
+        });
+        body.addView(created, 0, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        web = created;
+        if (chrome != null) chrome.setEmptyVisible(false);
+        return true;
+    }
+
+    private WebViewClient createClient() {
+        return new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                return handleNavigation(req != null && req.getUrl() != null ? req.getUrl().toString() : "");
+            }
+            @SuppressWarnings("deprecation")
+            @Override public boolean shouldOverrideUrlLoading(WebView v, String url) { return handleNavigation(url); }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+                String url = req != null && req.getUrl() != null ? req.getUrl().toString() : "";
+                if (BrowserWebViewHelper.isForbiddenUrl(url)) return BrowserWebViewHelper.blockedResponse();
+                if (preview != null && preview.isOffline() && !BrowserWebViewHelper.isPreviewOriginUrl(url, preview.previewUrl())) {
+                    return BrowserWebViewHelper.blockedResponse();
+                }
+                return null;
+            }
+            @Override public void onPageStarted(WebView v, String url, Bitmap icon) {
+                if (disposed) return;
+                dialogs.resetFloodCounter(); stopPick(); onUrlChanged(url); status("");
+            }
+            @Override public void onPageFinished(WebView v, String url) {
+                if (disposed) return;
+                onUrlChanged(url); onProgress(100);
+                picker.setEnabled(true); refreshIconAction(picker);
+                if (devtools) BrowserWebViewHelper.injectEruda(v, getContext(), theme.dark, () -> !disposed && web == v);
+                if (file == null && BrowserWebViewHelper.isPersistableUrl(url)) {
+                    getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_LAST, url).apply();
+                }
+            }
+            @Override public void doUpdateVisitedHistory(WebView v, String url, boolean isReload) {
+                if (!disposed) onUrlChanged(url);
+            }
+            @Override public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
+                if (!disposed && req != null && req.isForMainFrame()) status(NativeTheme.t("网页未能打开"), true);
+            }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                if (disposed) return true;
+                dialogs.dismissAll(); cancelPendingFileChooser(); onProgress(0); stopPick(); tearDownWebView();
+                if (chrome != null) chrome.setEmptyVisible(true);
+                status(NativeTheme.t("网页未能打开"), true);
+                updateNavButtons();
+                return true;
+            }
+        };
+    }
+
+    private boolean handleNavigation(String url) {
+        if (disposed || url == null || url.trim().isEmpty()) return true;
+        String u = url.trim();
+        String low = u.toLowerCase(Locale.ROOT);
+        if (low.startsWith("javascript:") || low.startsWith("vbscript:")) return true;
+        if (BrowserWebViewHelper.isForbiddenUrl(u)) {
+            status(NativeTheme.t("这个地址是 hachimia 自己用的，不能在内置浏览器里打开"), true);
+            return true;
+        }
+        if (preview != null && !BrowserWebViewHelper.isPreviewOriginUrl(u, preview.previewUrl())) {
+            dialogs.confirmOpenExternal(
+                theme, u, !preview.isApprovedPage(currentUrl), () -> status(NativeTheme.t("网页未能打开"), true));
+            return true;
+        }
+        if (low.startsWith("http://") || low.startsWith("https://") || low.equals("about:blank")) return false;
+        dialogs.confirmOpenExternal(
+            theme, u, false, () -> status(NativeTheme.t("没有能打开它的应用：") + BrowserWebViewHelper.cap(u, 120), true));
+        return true;
+    }
+
+    private boolean handleFileChooser(Intent intent, ValueCallback<Uri[]> cb) {
+        if (disposed) return false;
+        cancelPendingFileChooser();
+        if (onFileChooser == null) return false;
+        pendingFileCb = cb;
+        if (onFileChooser.test(intent, cb)) return true;
+        pendingFileCb = null;
+        return false;
+    }
+    public void onFileChooserResult(int resultCode, Intent data) {
+        ValueCallback<Uri[]> cb = pendingFileCb; pendingFileCb = null;
+        BrowserWebViewHelper.safeDeliverFiles(cb, NativeHostBridge.extractPickedUris(getContext(), resultCode, data));
+    }
+    private void cancelPendingFileChooser() {
+        ValueCallback<Uri[]> cb = pendingFileCb; pendingFileCb = null;
+        BrowserWebViewHelper.safeDeliverFiles(cb, null);
     }
 
     private void openAddress() {
-        if (chrome == null) return;
+        if (chrome == null || disposed) return;
         String raw = chrome.trimmedAddress();
         if (raw.isEmpty()) { chrome.focusAddress(); return; }
-        URI u = ToolBrowserPolicy.address(raw);
-        if (!allowed(u)) { status(NativeTheme.t("这个地址不能在内置浏览器里打开"), true); return; }
+        URI direct = ToolBrowserPolicy.address(raw);
+        if (direct != null && BrowserWebViewHelper.isForbiddenUrl(direct.toASCIIString())) {
+            status(NativeTheme.t("这个地址是 hachimia 自己用的，不能在内置浏览器里打开"), true);
+            return;
+        }
+        URI target = direct != null ? direct : ToolBrowserPolicy.resolveAddressOrSearch(raw);
+        if (target == null) {
+            status(NativeTheme.t("这个地址不能在内置浏览器里打开"), true);
+            return;
+        }
+        String url = target.toASCIIString();
+        if (BrowserWebViewHelper.isForbiddenUrl(url)) {
+            status(NativeTheme.t("这个地址是 hachimia 自己用的，不能在内置浏览器里打开"), true);
+            return;
+        }
         chrome.hideKeyboard();
-        load(u, -1);
+        loadWebUrl(url);
     }
 
-    private void systemBrowser() {
-        String typed = chrome == null ? "" : chrome.trimmedAddress();
-        URI url = !typed.isEmpty() ? ToolBrowserPolicy.address(typed) : current;
-        if (!allowed(url) || file != null) return;
-        ThemeDialogHelper.showZeroAnim(ThemeDialogHelper.alertBuilder(getContext(), theme)
-            .setTitle(NativeTheme.t("用系统浏览器打开"))
-            .setMessage(NativeTheme.t("确认后会用系统浏览器打开这个地址。不认识就拒绝。") + "\n\n" + url.getHost())
-            .setNegativeButton(NativeTheme.t("取消"), null)
-            .setPositiveButton(NativeTheme.t("打开"), (d, w) -> {
-                if (disposed || !allowed(url)) return;
-                var intent = new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url.toASCIIString()));
-                try { getContext().startActivity(intent.addCategory(android.content.Intent.CATEGORY_BROWSABLE)); }
-                catch (android.content.ActivityNotFoundException e) { status(NativeTheme.t("网页未能打开"), true); }
-            }).create());
+    private void loadWebUrl(String url) {
+        if (disposed || !ensureWebView()) return;
+        status(""); web.loadUrl(url); web.requestFocus();
     }
-
-    private void reload() {
-        if (file != null || current != null) load(current, index);
-        else if (chrome != null) openAddress();
+    private void reloadWebOnly() {
+        if (disposed) return;
+        if (web != null) web.reload(); else if (preview != null) preview.load(null);
     }
+    private void togglePreviewNet() { if (preview != null) preview.toggleNet(theme); }
+    private void goBack() { if (chrome != null) chrome.hideKeyboard(); if (web != null && web.canGoBack()) web.goBack(); }
+    private void goForward() { if (chrome != null) chrome.hideKeyboard(); if (web != null && web.canGoForward()) web.goForward(); }
 
-    private void load(URI target, int historyIndex) {
-        if (disposed || file == null && !allowed(target)) return;
-        retire();
-        loading = true;
-        status(NativeTheme.t("加载中…"));
-        updateHistory();
-        var network = new BrowserResourceClient(BrowserToolPanel::allowed);
-        client = network;
-        var binding = file == null ? null : new ToolGatewayClient(getContext());
-        gateway = binding;
-        long ticket = generation;
-        io.execute(() -> {
-            try {
-                URI url = target;
-                double updated = 0.0;
-                BrowserResourceClient.Preview scope = null;
-                if (binding != null) {
-                    // The dev renderer is always offline. Do not reset an existing main-pane network preference.
-                    var reply = binding.json("POST", "/api/preview", file.pathBody(), 15000);
-                    url = reply.ok() ? ToolBrowserPolicy.previewGrant(MiniJson.str(reply.object(), "url", ""), NativeHostBridge.gatewayPort()) : null;
-                    if (url == null) throw new IOException("Preview unavailable");
-                    scope = new BrowserResourceClient.Preview(url);
-                    updated = parseMtime(reply.object());
-                }
-                var loaded = new BrowserToolContent(network, network.page(url, scope), scope);
-                double stamp = updated;
-                ui.post(() -> { if (ticket == generation && !disposed) show(loaded, historyIndex, stamp, ticket); });
-            } catch (IOException | IllegalArgumentException error) {
-                ui.post(() -> { if (ticket == generation && !disposed) failed(); });
-            }
-        });
-    }
-
-    private void show(BrowserToolContent loaded, int historyIndex, double stamp, long ticket) {
-        content = loaded;
-        mtime = stamp;
-        if (file == null) {
-            current = loaded.url();
-            if (chrome != null) chrome.address.setText(current.toASCIIString());
-            if (historyIndex < 0) {
-                while (history.size() > index + 1) history.remove(history.size() - 1);
-                history.add(current);
-                if (history.size() > 60) history.remove(0);
-                index = history.size() - 1;
-            } else { index = historyIndex; history.set(index, current); }
-        }
-        if (chrome != null) chrome.setEmptyVisible(false);
-        view = new ToolWebPane(getContext(), ENTRY, ASSETS, Set.of("/vendor/cc-pick.js"), loaded::read,
-            raw -> received(raw, ticket), () -> { if (ticket == generation) failed(); }, ToolWebPane.Policy.READER);
-        body.addView(view);
-        view.setActive(true);
-        view.start(theme.bg);
-        updateExternalState(true);
-        ui.postDelayed(timeout, 20000);
-    }
-
-    private void received(String raw, long ticket) {
-        if (disposed || ticket != generation || raw.length() > 10000) return;
-        Map<String, Object> message;
-        try { message = MiniJson.asObj(MiniJson.parse(raw)); }
-        catch (IllegalArgumentException e) { return; }
-        switch (MiniJson.str(message, "type", "")) {
-            case "ready" -> {
-                if (ready) return;
-                ready = true;
-                sendTheme();
-                view.postMessage("{\"type\":\"open\"}");
-            }
-            case "shown" -> {
-                if (!ready) return;
-                loading = false;
-                picker.setEnabled(true);
-                refreshIconAction(picker);
-                ui.removeCallbacks(timeout);
-                updateHistory();
-                status(selecting ? NativeTheme.t("点一下网页里的某一块，它就会放进输入框") : "");
-                schedulePoll();
-            }
-            case "failed" -> failed();
-            case "navigate" -> {
-                if (loading || selecting || content == null) return;
-                var url = content.navigation(MiniJson.str(message, "target", ""));
-                if (allowed(url)) load(url, -1);
-                else status(NativeTheme.t("这个地址不能在内置浏览器里打开"), true);
-            }
-            case "pickoff" -> { if (selecting) stopPick(); }
-            case "picked" -> {
-                if (!selecting || content == null) return;
-                stopPick();
-                // Never return the virtual source, preview capability or the external query/fragment.
-                String origin = file != null ? file.name() : current.getHost() + ToolBrowserPolicy.resourcePath(current);
-                String snippet = ToolBrowserPolicy.selection(origin, MiniJson.str(message, "selector", ""),
-                    MiniJson.str(message, "text", ""), MiniJson.str(message, "html", ""));
-                if (!snippet.isEmpty()) {
-                    try { picked.accept(snippet); }
-                    catch (IllegalStateException rejected) { /* The workspace already reports stale or oversized drafts. */ }
-                }
-            }
-            default -> { /* Browser pages cannot call a gateway action. */ }
-        }
+    private void toggleDevtools() {
+        devtools = !devtools;
+        getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_DEVTOOLS, devtools).apply();
+        devtoolsBtn.setSelected(devtools);
+        refreshAction(devtoolsBtn);
+        if (web == null) return;
+        WebView target = web;
+        if (devtools) BrowserWebViewHelper.injectEruda(target, getContext(), theme.dark, () -> !disposed && web == target);
+        else BrowserWebViewHelper.destroyEruda(target);
     }
 
     private void pick() {
-        if (!ready || loading) return;
+        if (web == null || disposed) return;
         if (selecting) { stopPick(); return; }
+        if (!BrowserWebViewHelper.startElementPick(web, getContext())) return;
         selecting = true;
+        pickPolls = 200;
         picker.setSelected(true);
         refreshIconAction(picker);
         status(NativeTheme.t("点一下网页里的某一块，它就会放进输入框"));
-        view.postMessage("{\"type\":\"pick\",\"on\":true}");
+        ui.removeCallbacks(pickPollTask);
+        ui.postDelayed(pickPollTask, 300);
     }
 
-    private void stopPick() {
-        selecting = false;
-        picker.setSelected(false);
-        refreshIconAction(picker);
-        if (ready && view != null) view.postMessage("{\"type\":\"pick\",\"on\":false}");
-        status("");
-    }
-
-    private void pollFile() {
-        if (disposed || !visible || loading || gateway == null) return;
-        if (selecting) { schedulePoll(); return; }
-        var binding = gateway;
-        long ticket = generation;
-        io.execute(() -> {
-            double stamp = 0.0;
-            try {
-                var reply = binding.json("GET", file.statRequest(), null, 5000);
-                if (reply.ok()) stamp = parseMtime(reply.object());
-            } catch (IOException ignored) { /* Keep the current snapshot when the gateway is asleep. */ }
-            double changed = stamp;
-            ui.post(() -> {
-                if (ticket != generation || disposed) return;
-                if (visible && !selecting && changed > 0.0 && changed != mtime) reload();
-                else schedulePoll();
-            });
+    private void pollPicked() {
+        if (!selecting || disposed || web == null) return;
+        if (--pickPolls < 0) { stopPick(); return; }
+        web.evaluateJavascript(BrowserWebViewHelper.pickPollScript(), raw -> {
+            if (!selecting || disposed) return;
+            Map<String, Object> m = BrowserWebViewHelper.parsePickedEvalResult(raw);
+            if (m != null) {
+                stopPick();
+                String origin = file != null ? file.name() : ToolBrowserPolicy.safeDisplayOrigin(currentUrl);
+                String snippet = ToolBrowserPolicy.selection(origin, MiniJson.str(m, "sel", ""),
+                    MiniJson.str(m, "text", ""), MiniJson.str(m, "html", ""));
+                if (!snippet.isEmpty() && picked != null) {
+                    try { picked.accept(snippet); }
+                    catch (IllegalStateException ignored) { /* 会话已切换或草稿超限 */ }
+                }
+                return;
+            }
+            ui.postDelayed(pickPollTask, 300);
         });
     }
 
-    private void schedulePoll() {
-        ui.removeCallbacks(poll);
-        if (file != null && visible && !disposed) ui.postDelayed(poll, 1500);
+    private void stopPick() {
+        ui.removeCallbacks(pickPollTask);
+        if (!selecting) return;
+        selecting = false;
+        picker.setSelected(false);
+        refreshIconAction(picker);
+        BrowserWebViewHelper.stopElementPick(web);
+        status("");
     }
 
-    private void history(int target) {
-        if (!loading && target >= 0 && target < history.size()) load(history.get(target), target);
+    private void reload() {
+        if (preview != null) {
+            if (web != null && preview.previewUrl() != null) web.reload();
+            else preview.load(null);
+        } else if (web != null && !currentUrl.isEmpty()) web.reload();
+        else if (chrome != null) openAddress();
     }
 
-    private void updateHistory() {
-        if (previous == null) return;
-        previous.setEnabled(!loading && index > 0);
-        next.setEnabled(!loading && index + 1 < history.size());
-        refreshIconAction(previous);
-        refreshIconAction(next);
+    private void systemBrowser() {
+        if (file != null || disposed) return;
+        String typed = chrome == null ? "" : chrome.trimmedAddress();
+        String candidate;
+        if (!typed.isEmpty() && !typed.equals(currentUrl)) {
+            URI direct = ToolBrowserPolicy.address(typed);
+            URI resolved = direct != null ? direct : ToolBrowserPolicy.resolveAddressOrSearch(typed);
+            if (resolved == null) { status(NativeTheme.t("这个地址不能在内置浏览器里打开"), true); return; }
+            candidate = resolved.toASCIIString();
+        } else {
+            candidate = currentUrl;
+        }
+        if (candidate == null || candidate.isEmpty()) return;
+        if (BrowserWebViewHelper.isForbiddenUrl(candidate)) {
+            status(NativeTheme.t("这个地址是 hachimia 自己用的，不能在内置浏览器里打开"), true);
+            return;
+        }
+        dialogs.confirmOpenExternal(theme, candidate, false, () -> status(NativeTheme.t("网页未能打开"), true));
     }
 
+    private void onUrlChanged(String url) {
+        currentUrl = url == null ? "" : url;
+        if (chrome != null) chrome.setAddressText(currentUrl);
+        updateNavButtons(); updateExternalState(!currentUrl.isEmpty());
+    }
+    private void onProgress(int p) {
+        if (chrome != null) chrome.setProgress(p);
+        if (previewProgress != null) BrowserPaneChrome.updateProgressBar(previewProgress, p);
+    }
+    private void updateNavButtons() {
+        if (previous == null || next == null) return;
+        previous.setEnabled(web != null && web.canGoBack()); next.setEnabled(web != null && web.canGoForward());
+        refreshIconAction(previous); refreshIconAction(next);
+    }
     private void updateExternalState(boolean hasAddress) {
         if (externalBtn == null) return;
-        externalBtn.setEnabled(hasAddress || current != null);
-        refreshIconAction(externalBtn);
+        externalBtn.setEnabled(hasAddress || !currentUrl.isEmpty()); refreshIconAction(externalBtn);
     }
 
     @Override public boolean back() {
         if (selecting) { stopPick(); return true; }
-        if (loading || index < 1) return false;
-        history(index - 1); return true;
+        if (web != null && web.canGoBack()) { if (chrome != null) chrome.hideKeyboard(); web.goBack(); return true; }
+        return false;
     }
 
-    @Override public void applyTheme(NativeTheme next) {
-        super.applyTheme(next);
+    @Override public void applyTheme(NativeTheme nextTheme) {
+        super.applyTheme(nextTheme);
         if (chrome != null) chrome.applyTheme(theme);
-        sendTheme();
-    }
-    private void sendTheme() {
-        if (!ready || view == null) return;
-        view.setToolBackground(theme.bg);
-        view.postMessage(JsonWriter.stringify(Map.of("type", "theme", "bg", ThemeTokens.toLowerHex(theme.bg), "fg", ThemeTokens.toLowerHex(theme.fg))));
+        if (previewProgress != null) BrowserPaneChrome.styleProgressBar(previewProgress, theme);
+        BrowserWebViewHelper.applyWebViewBackground(web, theme);
+        if (devtools) BrowserWebViewHelper.updateErudaTheme(web, theme.dark);
     }
 
     @Override protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        visible = visibility == VISIBLE;
-        if (ui != null) schedulePoll();
+        boolean vis = visibility == VISIBLE;
+        if (!vis) stopPick();
+        if (web != null) { if (vis) web.onResume(); else { web.onPause(); BrowserWebViewHelper.flushCookies(); } }
+        if (preview != null) preview.setVisible(vis);
     }
 
-    private void failed() {
-        retire();
-        status(NativeTheme.t("网页未能打开"), true);
-        updateHistory();
-    }
-
-    private void retire() {
-        generation++;
-        ui.removeCallbacks(poll); ui.removeCallbacks(timeout);
-        ready = loading = selecting = false;
-        picker.setSelected(false); picker.setEnabled(false);
-        refreshIconAction(picker);
-        if (client != null) { client.close(); client = null; }
-        if (gateway != null) { gateway.close(); gateway = null; }
-        if (view != null) { view.destroy(); body.removeView(view); view = null; }
-        if (chrome != null) chrome.setEmptyVisible(true);
-        content = null;
+    private void tearDownWebView() {
+        WebView v = web; web = null;
+        picker.setSelected(false); picker.setEnabled(false); refreshIconAction(picker);
+        BrowserWebViewHelper.destroyWebView(v, body);
     }
 
     @Override public void destroy() {
         if (disposed) return;
         disposed = true;
-        retire();
+        ui.removeCallbacks(pickPollTask); dialogs.dismissAll(); cancelPendingFileChooser(); stopPick();
+        if (preview != null) preview.destroy();
+        tearDownWebView();
         ui.removeCallbacksAndMessages(null);
-        io.shutdownNow();
     }
 
     public static double parseMtime(Map<String, Object> m) {
@@ -345,13 +416,5 @@ public final class BrowserToolPanel extends ToolPanel {
             if (Double.isFinite(d) && d > 0.0) return d;
         }
         return 0.0;
-    }
-
-    private static boolean allowed(URI u) {
-        return ToolBrowserPolicy.allowed(u, NativeHostBridge.gatewayPort()) && !NativeHostBridge.isGatewayUrl(u.toString());
-    }
-
-    private static ToolWebPane.BundledAsset asset(String name, String mime) {
-        return new ToolWebPane.BundledAsset("native-browser/" + name, mime);
     }
 }

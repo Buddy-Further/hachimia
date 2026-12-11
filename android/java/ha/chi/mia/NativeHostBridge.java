@@ -509,6 +509,34 @@ public final class NativeHostBridge {
         return MainActivity.isGatewayUrl(url);
     }
 
+    /** 内置浏览器硬拦截：拒绝 file/content、含反斜杠主机混淆、127.0.0.2（含变形/尾点）及本机网关地址。 */
+    public static boolean isForbiddenBrowserUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return true;
+        String s = url.trim();
+        String low = s.toLowerCase(Locale.ROOT);
+        if (low.startsWith("file:") || low.startsWith("content:")) return true;
+        if (low.startsWith("http://") || low.startsWith("https://")) {
+            int start = low.startsWith("https://") ? 8 : 7;
+            for (int i = start; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (c == '/' || c == '?' || c == '#') break;
+                if (c == '\\') return true;
+            }
+        }
+        try {
+            Uri u = Uri.parse(s);
+            if (MainActivity.isUiHostDot2(u.getHost())) return true;
+        } catch (Exception e) {
+            return true;
+        }
+        return MainActivity.isGatewayUrl(s);
+    }
+
+    public static Intent fileChooserIntent(android.webkit.WebChromeClient.FileChooserParams params) {
+        if (params == null) return pickFilesIntent(false);
+        return MainActivity.chooserIntent(params);
+    }
+
     public static void guardServiceWorkers() {
         MainActivity.guardServiceWorkers();
     }

@@ -1,7 +1,10 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.view.View;
+import android.webkit.ValueCallback;
 
 import ha.chi.mia.ui.files.WorkspaceArchiveBackend;
 import ha.chi.mia.ui.files.WorkspaceArchivePanel;
@@ -17,6 +20,7 @@ import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.net.WorkspaceGitClient;
 import ha.chi.mia.ui.net.WorkspaceViewerClient;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.web.BrowserToolPanel;
 import ha.chi.mia.ui.web.ToolPanel;
 
 import java.io.IOException;
@@ -235,6 +239,24 @@ final class NativeRightToolAdapters {
             @Override public void destroy() { panel.destroy(); }
             @Override public void focusHeader() { panel.requestFocus(); }
         };
+    }
+
+    static final int REQ_BROWSER_FILE = 1803;
+
+    static boolean launchBrowserFileChooser(Activity act, boolean disposed, Intent intent, ValueCallback<Uri[]> unused) {
+        if (disposed || intent == null) return false;
+        try {
+            act.startActivityForResult(intent, REQ_BROWSER_FILE);
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    static boolean onBrowserActivityResult(RightPane current, int req, int res, Intent data) {
+        if (req != REQ_BROWSER_FILE) return false;
+        if (current != null && current.view() instanceof BrowserToolPanel bp) bp.onFileChooserResult(res, data);
+        return true;
     }
 
     private static WorkspaceArchiveBackend.JobStatus toStatus(WorkspaceFileClient.ArchiveJob job) {

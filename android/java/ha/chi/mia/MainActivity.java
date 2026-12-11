@@ -1589,6 +1589,7 @@ public class MainActivity extends Activity {
     private static boolean isMappedOrIpv4(String h, long targetIp) {
         if (h == null) return false;
         String s = h.trim().toLowerCase(java.util.Locale.ROOT);
+        if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
         if (s.isEmpty()) return false;
         int[] v6 = parseIpv6(s);
         if (v6 != null) {
@@ -1760,7 +1761,7 @@ public class MainActivity extends Activity {
                 (v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0 && v6[6] == 0 && (v6[7] == 0 || v6[7] == 1))
                 || (v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0xffff && ((v6[6] >>> 8) == 127 || (v6[6] == 0 && v6[7] == 0)))
             );
-            boolean local = isLoopbackHost(h) || hNoDot.endsWith(".localhost") || v6Local || loopbackV4(h);
+            boolean local = isLoopbackHost(h) || hNoDot.endsWith(".localhost") || v6Local || loopbackV4(hNoDot);
             return local && (u.getPort() == Env.port() || u.getPort() == 9793);
         } catch (Exception e) { return true; }
     }

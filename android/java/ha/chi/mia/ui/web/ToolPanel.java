@@ -107,6 +107,10 @@ public abstract class ToolPanel extends LinearLayout {
         if (btn != null) styleIconAction(btn);
     }
 
+    protected void refreshAction(TextView btn) {
+        if (btn != null) styleAction(btn);
+    }
+
     protected TextView label(String text) {
         TextView view = new TextView(getContext());
         view.setText(text);
@@ -119,13 +123,13 @@ public abstract class ToolPanel extends LinearLayout {
 
     private TextView button(String text, String desc, Runnable click) {
         TextView view = label(text);
+        view.setSingleLine(true);
         view.setGravity(Gravity.CENTER);
         view.setMinimumWidth(theme.dp(ACTION_DP));
         view.setMinimumHeight(theme.dp(HEADER_DP));
         view.setPadding(theme.dp(6), 0, theme.dp(6), 0);
         clickTarget(view, desc, click);
         styleAction(view);
-        view.setBackground(actionBackground());
         return view;
     }
 
@@ -137,11 +141,13 @@ public abstract class ToolPanel extends LinearLayout {
     }
 
     private void styleAction(TextView view) {
+        boolean sel = view.isSelected();
         view.setTextSize(theme.uiSp(13.5f));
-        view.setTypeface(theme.uiTypeface);
+        view.setTypeface(sel ? theme.uiBoldTypeface : theme.uiTypeface);
         view.setTextColor(new ColorStateList(
             new int[][] { { -android.R.attr.state_enabled }, { android.R.attr.state_selected }, {} },
             new int[] { theme.tokens.fg3Decor, theme.accent, theme.fgSub }));
+        view.setBackground(sel ? selectedActionBackground() : actionBackground());
     }
 
     private void styleIconAction(ImageButton btn) {
@@ -203,7 +209,6 @@ public abstract class ToolPanel extends LinearLayout {
             View child = header.getChildAt(i);
             if (child instanceof TextView text) {
                 styleAction(text);
-                text.setBackground(actionBackground());
             } else if (child instanceof ImageButton ib) {
                 styleIconAction(ib);
             }

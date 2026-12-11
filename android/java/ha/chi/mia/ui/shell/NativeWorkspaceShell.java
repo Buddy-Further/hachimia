@@ -306,8 +306,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
     public void onTrimMemory(int level) { if (!destroyed) surfaces.onTrimMemory(level); }
     public void showWhatsNew(String rawJson, Runnable onShown) { NativeWhatsNewDialog.show(act, theme, rawJson, () -> surfaces.openCenterPage("changelog", ""), onShown); }
     public boolean onActivityResult(int req, int res, Intent data) {
-        if (surfaces.onActivityResult(req, res, data)) return true;
-        return controller.onActivityResult(req, res, data);
+        return surfaces.onActivityResult(req, res, data) || tools.onActivityResult(req, res, data) || controller.onActivityResult(req, res, data);
     }
 
     public boolean onBackPressed() {

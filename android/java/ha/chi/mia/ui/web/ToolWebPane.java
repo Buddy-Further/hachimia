@@ -88,11 +88,9 @@ final class ToolWebPane extends FrameLayout {
     }
 
     static void initializeDevProcess() {
-        // Native surface WebViews are cookie-free. If a WebView provider is unavailable, leave the native chat usable.
+        // Install global ServiceWorker guard (blocks external SW network loads while keeping verified document workers).
+        // MainActivity writes 0 gateway cookies; do not globally disable CookieManager so BrowserToolPanel can use site cookies.
         try {
-            CookieManager cookies = CookieManager.getInstance();
-            cookies.setAcceptCookie(false);
-            if (cookies.hasCookies()) cookies.removeAllCookies(null); // No cookie-using surfaces in the separate dev UID.
             installDevWorkerGuard();
         } catch (RuntimeException unavailable) { /* Optional tool creation can fail separately from startup. */ }
     }
@@ -100,18 +98,28 @@ final class ToolWebPane extends FrameLayout {
     private static void installDevWorkerGuard() {
         ServiceWorkerController controller = ServiceWorkerController.getInstance();
         var settings = controller.getServiceWorkerWebSettings();
-        settings.setBlockNetworkLoads(true);
+        settings.setBlockNetworkLoads(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         controller.setServiceWorkerClient(new ServiceWorkerClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
-                // Android also routes dedicated worker imports through this client. Only a live,
-                // unresolvable document origin may use the exact signed static allowlist; never serve an API.
-                String authority = request.getUrl().getEncodedAuthority();
+                // Android also routes dedicated worker imports through this client:
+                // 1. Verified document workers use their exact signed static allowlist;
+                // 2. All Service-Worker registrations/fetches and all internal/gateway origins are blocked;
+                // 3. Dedicated Web Workers for ordinary pages/dev servers in BrowserToolPanel pass through.
+                Uri u = request.getUrl();
+                String raw = u == null ? "" : u.toString();
+                String authority = u == null ? null : u.getEncodedAuthority();
                 ToolWebPane pane = authority == null ? null : DOCUMENT_WORKERS.get(authority);
-                if (pane == null || pane.web == null || header(request, "Service-Worker") != null) return blocked();
-                String path = pane.readPath(request);
-                return path != null && pane.verified.test(path) ? pane.readVerified(path) : blocked();
+                if (pane != null) {
+                    if (pane.web == null || header(request, "Service-Worker") != null) return blocked();
+                    String path = pane.readPath(request);
+                    return path != null && pane.verified.test(path) ? pane.readVerified(path) : blocked();
+                }
+                if (header(request, "Service-Worker") != null || BrowserWebViewHelper.isForbiddenUrl(raw)) {
+                    return blocked();
+                }
+                return null;
             }
         });
     }
@@ -138,7 +146,6 @@ final class ToolWebPane extends FrameLayout {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         if (policy != Policy.TERMINAL) settings.setBlockNetworkLoads(true);
         CookieManager cookies = CookieManager.getInstance();
-        cookies.setAcceptCookie(false);
         cookies.setAcceptThirdPartyCookies(view, false);
         view.setWebViewClient(new Client());
         addView(view, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
