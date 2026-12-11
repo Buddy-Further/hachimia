@@ -8,7 +8,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Toast;
+import ha.chi.mia.ui.theme.UiToast;
 
 import ha.chi.mia.ui.chat.core.ChatAdapter;
 import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
@@ -111,7 +111,7 @@ final class ChatLivenessSync {
         ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText(label == null ? "hachimia" : label, text));
-            Toast.makeText(ctx, "已复制" + (label == null ? "" : label), Toast.LENGTH_SHORT).show();
+            UiToast.show(ctx, "已复制" + (label == null ? "" : label));
         }
     }
 
@@ -123,7 +123,7 @@ final class ChatLivenessSync {
                 try {
                     act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(action.target())));
                 } catch (Exception e) {
-                    Toast.makeText(act, "无法打开链接：" + action.target(), Toast.LENGTH_SHORT).show();
+                    UiToast.show(act, theme, "无法打开链接：" + action.target());
                 }
             }
             case LOCAL_IMAGE -> ChatLightboxDialog.show(
@@ -133,7 +133,7 @@ final class ChatLivenessSync {
                 imageLoader, theme, NativePathRouteHelper.LIGHTBOX_SHARE
             );
             case LOCAL_FILE -> NativePathRouteHelper.openLocalFallback(act, action, imageLoader, theme);
-            case UNSUPPORTED -> Toast.makeText(act, "暂不支持打开链接：" + url, Toast.LENGTH_SHORT).show();
+            case UNSUPPORTED -> UiToast.show(act, theme, "暂不支持打开链接：" + url);
         }
     }
 }

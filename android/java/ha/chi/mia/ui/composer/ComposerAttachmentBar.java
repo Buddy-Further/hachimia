@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Outline;
 import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,9 +23,12 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.ComposerModels;
+import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.SkinRules;
+import ha.chi.mia.ui.theme.ThemeIcons;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -261,8 +265,12 @@ final class ComposerAttachmentBar extends LinearLayout {
             extBadge = new TextView(ctx);
             extBadge.setGravity(Gravity.CENTER);
             extBadge.setText(extractExt(a.name()));
-            extBadge.setSingleLine(true);
+            extBadge.setMaxLines(1);
+            extBadge.setEllipsize(TextUtils.TruncateAt.END);
+            extBadge.setHorizontallyScrolling(false);
             extBadge.setIncludeFontPadding(false);
+            extBadge.setPadding(theme.dp(3), theme.dp(7), theme.dp(3), theme.dp(5));
+            extBadge.setCompoundDrawablePadding(theme.dp(2));
             extBg = new GradientDrawable();
             extBadge.setBackground(extBg);
             card.addView(extBadge, new LayoutParams(boxPx, boxPx));
@@ -270,12 +278,12 @@ final class ComposerAttachmentBar extends LinearLayout {
 
         TextView nameView = new TextView(ctx);
         String prefix = a.isBig() ? (NativeTheme.t("[大文件]") + " ") : "";
-        nameView.setText(prefix + a.name());
+        nameView.setText(prefix + ComposerTextUtil.displayAttachmentName(a.path(), a.name()));
         nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(9.5f));
         nameView.setSingleLine(true);
         nameView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         nameView.setIncludeFontPadding(false);
-        nameView.setMaxWidth(theme.dp(58));
+        nameView.setMaxWidth(theme.dp(56));
         LayoutParams nlp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nlp.topMargin = theme.dp(3);
         card.addView(nameView, nlp);
@@ -355,18 +363,17 @@ final class ComposerAttachmentBar extends LinearLayout {
         try {
             File f = new File(path);
             if (!f.isFile()) return null;
+            Bitmap dec28 = NativeHostBridge.decodeBitmapFile(f, targetPx);
+            if (dec28 != null) return dec28;
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(path, opts);
-            int maxDim = Math.max(opts.outWidth, opts.outHeight);
-            int sample = 1;
+            int maxDim = Math.max(opts.outWidth, opts.outHeight), sample = 1;
             while (maxDim / (sample * 2) >= targetPx) sample *= 2;
             BitmapFactory.Options dec = new BitmapFactory.Options();
             dec.inSampleSize = sample;
             return BitmapFactory.decodeFile(path, dec);
-        } catch (Exception ignored) { /* 本地解码失败时保持纯黑占位 */
-            return null;
-        }
+        } catch (Exception ignored) { /* 本地解码失败时保持占位 */ return null; }
     }
 
     private static String extractExt(String name) {
@@ -399,9 +406,12 @@ final class ComposerAttachmentBar extends LinearLayout {
         if (tag.extBg != null && tag.extBadge != null) {
             tag.extBg.setColor(theme.tokens.bg4);
             tag.extBg.setCornerRadius(theme.dpF(rules.cornerOrZeroDp(7f)));
-            tag.extBadge.setTextColor(theme.tokens.fg3Decor);
-            tag.extBadge.setTypeface(theme.monoTypeface);
-            tag.extBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(11f));
+            tag.extBadge.setTextColor(theme.fgSub);
+            tag.extBadge.setTypeface(theme.monoTypeface, android.graphics.Typeface.BOLD);
+            tag.extBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, theme.uiSp(10f));
+            Drawable ic = ThemeIcons.get(ctx, "ic_file", theme.fgSub);
+            if (ic != null) { int sz = theme.dp(17); ic.setBounds(0, 0, sz, sz); }
+            tag.extBadge.setCompoundDrawables(null, ic, null, null);
         }
 
         tag.nameView.setTextColor(theme.tokens.fg3Decor);
@@ -422,24 +432,8 @@ final class ComposerAttachmentBar extends LinearLayout {
         return lp;
     }
 
-    private static final class CardTag {
-        final GradientDrawable cardBg;
-        final ImageView thumb;
-        final GradientDrawable extBg;
-        final TextView extBadge;
-        final TextView nameView;
-        final GradientDrawable closeBg;
-        final TextView closeBtn;
-
-        CardTag(GradientDrawable cardBg, ImageView thumb, GradientDrawable extBg, TextView extBadge,
-                TextView nameView, GradientDrawable closeBg, TextView closeBtn) {
-            this.cardBg = cardBg;
-            this.thumb = thumb;
-            this.extBg = extBg;
-            this.extBadge = extBadge;
-            this.nameView = nameView;
-            this.closeBg = closeBg;
-            this.closeBtn = closeBtn;
-        }
-    }
+    private record CardTag(
+        GradientDrawable cardBg, ImageView thumb, GradientDrawable extBg, TextView extBadge,
+        TextView nameView, GradientDrawable closeBg, TextView closeBtn
+    ) {}
 }

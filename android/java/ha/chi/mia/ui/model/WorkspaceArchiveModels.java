@@ -230,7 +230,12 @@ public final class WorkspaceArchiveModels {
         if (low.endsWith(".svg")) return "image/svg+xml";
         if (low.endsWith(".png")) return "image/png";
         if (low.endsWith(".jpg") || low.endsWith(".jpeg")) return "image/jpeg";
+        if (low.endsWith(".gif")) return "image/gif";
         if (low.endsWith(".webp")) return "image/webp";
+        if (low.endsWith(".bmp")) return "image/bmp";
+        if (low.endsWith(".avif")) return "image/avif";
+        if (low.endsWith(".heic")) return "image/heic";
+        if (low.endsWith(".heif")) return "image/heif";
         if (low.endsWith(".pdf")) return "application/pdf";
         return switch (kind) {
             case "text" -> "text/plain";

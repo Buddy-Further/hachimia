@@ -3,7 +3,7 @@ package ha.chi.mia.ui.shell;
 import android.app.Activity;
 import android.content.Intent;
 import android.view.View;
-import android.widget.Toast;
+import ha.chi.mia.ui.theme.UiToast;
 
 import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
 import ha.chi.mia.ui.composer.ComposerView;
@@ -242,7 +242,7 @@ public final class NativeWorkspaceTools {
                     String notice = "not found".equalsIgnoreCase(trimmed)
                         ? (NativeTheme.t("文件不存在：") + WorkspaceFiles.name(target.path()))
                         : NativeTheme.f("加载失败：{0}", trimmed.isEmpty() ? NativeTheme.t("读取失败") : trimmed);
-                    Toast.makeText(act, notice, Toast.LENGTH_SHORT).show();
+                    UiToast.show(act, theme, notice);
                 });
             }
         });
@@ -334,7 +334,7 @@ public final class NativeWorkspaceTools {
                 if (p == null || p.isEmpty()) return;
                 try { draft().accept("@" + p); } catch (IllegalStateException ignored) { /* draft() already toasted */ }
             }
-            @Override public void toast(String msg) { if (msg != null && !msg.isEmpty()) Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
+            @Override public void toast(String msg) { if (msg != null && !msg.isEmpty()) UiToast.show(act, theme, msg); }
             @Override public void onFileSaved(String p) { files.reloadVisible(); }
             @Override public void openFullDiff(String p) {
                 openGit(p != null && p.startsWith("/") ? WorkspaceFiles.parent(p) : currentWorkspace());
@@ -401,7 +401,7 @@ public final class NativeWorkspaceTools {
         };
     }
 
-    private void toast(String message) { Toast.makeText(act, NativeTheme.t(message), Toast.LENGTH_SHORT).show(); }
+    private void toast(String message) { UiToast.show(act, theme, NativeTheme.t(message)); }
 
     boolean back() {
         if (current == null) return false;

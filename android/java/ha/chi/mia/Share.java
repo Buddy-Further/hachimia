@@ -293,6 +293,9 @@ public final class Share extends ContentProvider {
             case "gif" -> "image/gif";
             case "webp" -> "image/webp";
             case "bmp" -> "image/bmp";
+            case "avif" -> "image/avif";
+            case "heic" -> "image/heic";
+            case "heif" -> "image/heif";
             case "svg" -> "image/svg+xml";
             case "mp3" -> "audio/mpeg";
             case "wav" -> "audio/wav";

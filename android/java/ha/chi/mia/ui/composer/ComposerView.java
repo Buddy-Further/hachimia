@@ -8,11 +8,11 @@ import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
-import android.widget.Toast;
 
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.UiToast;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -275,15 +275,16 @@ public final class ComposerView extends LinearLayout {
         scheduleDraftSave();
     }
 
-    public void addAttachment(String ownerOrToken, ComposerModels.AttachmentItem item) {
-        if (item == null || item.path().isEmpty()) return;
+    public boolean addAttachment(String ownerOrToken, ComposerModels.AttachmentItem item) {
+        if (item == null || item.path().isEmpty()) return false;
         ComposerUploadTracker.OwnerResolution r = uploadTracker.resolve(ownerOrToken);
         if (!r.matchesCurrent()) {
             draftStore.putAway(r.storageSessionId(), "", List.of(item));
-            Toast.makeText(ctx, NativeTheme.t("附件已放入原会话草稿"), Toast.LENGTH_SHORT).show();
-            return;
+            UiToast.show(ctx, theme, NativeTheme.t("附件已放入原会话草稿"));
+            return false;
         }
-        if (attachmentBar.addItem(item)) { syncSendButtons(); scheduleDraftSave(); }
+        if (attachmentBar.addItem(item)) { syncSendButtons(); scheduleDraftSave(); return true; }
+        return false;
     }
 
     public void setUploadingCount(int count) { setUploadingCount(uploadTracker.captureOwnerToken(), count); }

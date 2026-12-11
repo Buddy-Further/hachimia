@@ -41,8 +41,8 @@ export function agentFilesOf(sessionFile) {
 const blocksOf = (c) => (Array.isArray(c) ? c.filter((x) => x && typeof x === "object") : []);
 
 /** 线性时间检测文本中是否已含 @图片路径（含带空格引号形态 @"..."），避免 @\/\S+ 在大量 @/ 重复时 O(N²) ReDoS（FZ-P1-2） */
-const IMG_EXT_END_RE = /\.(?:png|jpe?g|gif|webp)$/i;
-const IMG_AT_ANCHORED_RE = /^@\/\S+\.(?:png|jpe?g|gif|webp)\b/i;
+const IMG_EXT_END_RE = /\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif)$/i;
+const IMG_AT_ANCHORED_RE = /^@\/\S+\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif)\b/i;
 function hasImageAtRef(x) {
   if (typeof x !== "string" || !x.includes("@")) return false;
   // 1) 引号形态 @"..."：线性扫描每对引号

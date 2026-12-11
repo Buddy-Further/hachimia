@@ -398,19 +398,22 @@ public final class NativeImageLoader implements ImageFetcher {
     }
 
     private static Bitmap decodeSampled(byte[] data, int reqW, int reqH, String[] errOut) {
+        try {
+            Bitmap dec28 = NativeHostBridge.decodeBitmapBytes(data, reqW, reqH, preferredBitmapConfig() == Bitmap.Config.RGB_565);
+            if (dec28 != null) return dec28;
+        } catch (OutOfMemoryError oom) {
+            if (errOut != null && errOut.length > 0) errOut[0] = "图片内存不足";
+            return null;
+        }
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(data, 0, data.length, opts);
         if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
-
         int[] target = computeScaledDimensions(opts.outWidth, opts.outHeight, reqW, reqH);
-        int targetW = target[0];
-        int targetH = target[1];
-
+        int targetW = target[0], targetH = target[1];
         BitmapFactory.Options dec = new BitmapFactory.Options();
         dec.inSampleSize = computeFitSampleSize(opts.outWidth, opts.outHeight, targetW, targetH);
         dec.inPreferredConfig = preferredBitmapConfig();
-
         Bitmap bmp;
         try {
             bmp = BitmapFactory.decodeByteArray(data, 0, data.length, dec);
@@ -419,22 +422,14 @@ public final class NativeImageLoader implements ImageFetcher {
             return null;
         }
         if (bmp == null) return null;
-
-        int bw = bmp.getWidth();
-        int bh = bmp.getHeight();
-        boolean tooBig = (long) bw * bh > (long) targetW * targetH * 2L
-            || bw > targetW * 1.35f
-            || bh > targetH * 1.35f;
+        int bw = bmp.getWidth(), bh = bmp.getHeight();
+        boolean tooBig = (long) bw * bh > (long) targetW * targetH * 2L || bw > targetW * 1.35f || bh > targetH * 1.35f;
         if (tooBig) {
-            int scaledW = Math.max(1, Math.min(targetW, bw));
-            int scaledH = Math.max(1, Math.min(targetH, bh));
+            int scaledW = Math.max(1, Math.min(targetW, bw)), scaledH = Math.max(1, Math.min(targetH, bh));
             if (scaledW < bw || scaledH < bh) {
                 try {
                     Bitmap scaled = Bitmap.createScaledBitmap(bmp, scaledW, scaledH, true);
-                    if (scaled != null && scaled != bmp) {
-                        bmp.recycle();
-                        bmp = scaled;
-                    }
+                    if (scaled != null && scaled != bmp) { bmp.recycle(); bmp = scaled; }
                 } catch (OutOfMemoryError oom) {
                     bmp.recycle();
                     if (errOut != null && errOut.length > 0) errOut[0] = "图片内存不足";

@@ -74,11 +74,11 @@ public final class NoteBinder implements BlockBinder<NoteBlock, FrameLayout> {
         return "";
     }
 
-    /** 纯 JVM 可测用户文件胶囊标题：剥离 "📎 " 与绝对路径，仅保留文件名。 */
+    /** 纯 JVM 可测用户文件胶囊标题：剥离 "📎 " 与绝对路径，并隐藏上传落盘时间戳前缀。 */
     public static String formatUserFilePillLabel(String rawText) {
         if (rawText == null || rawText.isEmpty()) return "file";
         String stripped = rawText.startsWith("📎 ") ? rawText.substring(2).trim() : rawText.trim();
-        return ComposerTextUtil.basename(stripped);
+        return ComposerTextUtil.displayAttachmentName(stripped, ComposerTextUtil.basename(stripped));
     }
 
     @Override

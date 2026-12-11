@@ -28,7 +28,7 @@ public final class ViewerModels {
     private static final Pattern HUNK_HEADER = Pattern.compile("^@@ -\\d+(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@.*");
     private static final Set<String> MD_EXT = Set.of(".md", ".markdown", ".mdx");
     private static final Set<String> HTML_EXT = Set.of(".html", ".htm");
-    private static final Set<String> IMAGE_EXT = Set.of(".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".ico", ".heic");
+    private static final Set<String> IMAGE_EXT = Set.of(".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".ico", ".heic", ".heif");
     private static final Set<String> VIDEO_EXT = Set.of(".mp4", ".webm", ".mkv", ".mov", ".3gp", ".avi");
     private static final Set<String> AUDIO_EXT = Set.of(".mp3", ".wav", ".ogg", ".m4a", ".flac", ".opus", ".aac");
     private static final Set<String> OFFICE_EXT = Set.of(
@@ -53,7 +53,7 @@ public final class ViewerModels {
         ".exe", ".dll", ".bin", ".img", ".iso", ".gz", ".tgz", ".xz", ".zst", ".bz2", ".7z", ".rar", ".tar",
         ".deb", ".rpm", ".db", ".sqlite", ".sqlite3", ".wasm", ".ttf", ".otf", ".woff", ".woff2", ".mp3", ".mp4",
         ".m4a", ".aac", ".flac", ".opus", ".ogg", ".wav", ".webm", ".mkv", ".mov", ".avi", ".png", ".jpg",
-        ".jpeg", ".gif", ".webp"
+        ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".ico", ".heic", ".heif"
     );
 
     public enum FileKind { MARKDOWN, TEXT, IMAGE, AUDIO, VIDEO, HTML, APK, PDF, OFFICE, ARCHIVE, BINARY, TOO_LARGE }

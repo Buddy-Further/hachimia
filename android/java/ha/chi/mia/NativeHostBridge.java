@@ -3,6 +3,7 @@ package ha.chi.mia;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
@@ -611,10 +612,37 @@ public final class NativeHostBridge {
                 }
             }
             String shaHex = hexBytes(md.digest());
-            return uploadPreparedFileWithRetry(part, safeName, shaHex, total, refreshAuthOn401);
+            File uploadFile = part;
+            String uploadName = safeName;
+            long uploadLen = total;
+            ImageTranscode.PreparedUpload converted = ImageTranscode.maybeTranscodeToJpeg(ctx, uri, part, safeName, total);
+            if (converted != null) {
+                uploadFile = converted.file();
+                uploadName = converted.displayName();
+                shaHex = converted.shaHex();
+                uploadLen = converted.totalBytes();
+            }
+            try {
+                return uploadPreparedFileWithRetry(uploadFile, uploadName, shaHex, uploadLen, refreshAuthOn401);
+            } finally {
+                if (uploadFile != part && uploadFile.exists() && !uploadFile.delete()) { /* 清理转码临时 JPG 文件 */ }
+            }
         } finally {
             if (part.exists() && !part.delete()) { /* 清理流式上传临时分片文件 */ }
         }
+    }
+
+    /** API 28+ ImageDecoder 统一位图解码桥接（支持 HEIC/HEIF/AVIF 并自动应用 EXIF/irot 旋转）。 */
+    public static Bitmap decodeBitmapBytes(byte[] data, int reqW, int reqH, boolean lowRam) {
+        return ImageTranscode.decodeBytes(data, reqW, reqH, lowRam);
+    }
+
+    public static Bitmap decodeBitmapFile(File file, int targetPx) {
+        return ImageTranscode.decodeFile(file, targetPx);
+    }
+
+    public static Bitmap decodeBitmapUri(Context ctx, Uri uri, int maxDim) {
+        return ImageTranscode.decodeUri(ctx, uri, maxDim);
     }
 
     private static UploadedGatewayFile uploadPreparedFileWithRetry(

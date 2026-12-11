@@ -118,7 +118,27 @@ public final class ComposerTextUtil {
         String lo = path.toLowerCase(Locale.ROOT);
         return lo.endsWith(".png") || lo.endsWith(".jpg") || lo.endsWith(".jpeg")
             || lo.endsWith(".gif") || lo.endsWith(".webp") || lo.endsWith(".bmp")
-            || lo.endsWith(".avif") || lo.endsWith(".heic");
+            || lo.endsWith(".avif") || lo.endsWith(".heic") || lo.endsWith(".heif");
+    }
+
+    /** 剥离网关上传落盘附加的 14 位 UTC 时间戳前缀（YYYYMMDDHHmmss-），仅用于界面展示。 */
+    public static String stripUploadStamp(String name) {
+        if (name == null || name.length() <= 15 || name.charAt(14) != '-') return name == null ? "" : name;
+        if (name.charAt(0) != '2' || name.charAt(1) != '0') return name;
+        for (int i = 2; i < 14; i++) {
+            char c = name.charAt(i);
+            if (c < '0' || c > '9') return name;
+        }
+        return name.substring(15);
+    }
+
+    /** 附件展示名：位于 /uploads/ 下时隐藏落盘时间戳前缀，其它路径保持原文件名。 */
+    public static String displayAttachmentName(String path, String name) {
+        String base = (name == null || name.isEmpty()) ? basename(path) : name;
+        if (path != null && (path.contains("/uploads/") || path.startsWith("uploads/"))) {
+            return stripUploadStamp(base);
+        }
+        return base;
     }
 
     public static String basename(String path) {

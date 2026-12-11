@@ -117,7 +117,7 @@ final class NativeWorkspaceDrawerHost {
         scrimView.setAlpha(OverlayDrawerSwipeHelper.swipeScrimAlpha(opening, progressPx, overlayWidthPx));
     }
 
-    void finishSwipe(boolean open, Runnable onSettled) {
+    void finishSwipe(boolean open) {
         if (!swipeActive) return;
         swipeActive = false;
         overlayShown = open;
@@ -125,7 +125,6 @@ final class NativeWorkspaceDrawerHost {
         boolean rtl = overlayLayer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         UiMotion.drawerSettle(overlayPanel, scrimView, open, rtl, overlayWidthPx, () -> {
             if (!open && !overlayShown && !swipeActive) overlayLayer.setVisibility(View.GONE);
-            if (onSettled != null) onSettled.run();
         });
     }
 

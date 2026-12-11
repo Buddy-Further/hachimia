@@ -4,7 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Toast;
+import ha.chi.mia.ui.theme.UiToast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
@@ -440,5 +440,5 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
         if (curSid.isEmpty()) chatView.controller().adoptSessionFromSnapshot(run.sessionId());
         else if (!curSid.equals(run.sessionId()) && run.id().equals(tracked)) chatView.controller().adoptSwitchedSessionFromSnapshot(curSid, run.sessionId());
     }
-    private void toast(String msg) { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
+    private void toast(String msg) { UiToast.show(act, chatView.currentTheme(), msg); }
 }

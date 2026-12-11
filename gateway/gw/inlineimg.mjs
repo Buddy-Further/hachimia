@@ -12,11 +12,12 @@ import { log } from "./config.mjs";
 import { pathBlocked, safeFilePath } from "./files.mjs";
 import { readHeadFile, readSmallFile } from "./saferead.mjs";
 import { extractAtPaths } from "./inlinemedia.mjs";
+import { sniffImage } from "./imgfix.mjs";
 
 const MAX_IMAGES = 5;
 const MAX_RAW = 3.75 * 1024 * 1024;        // base64 后 5 MB 是官方单图上限，第三方只会更紧
 const MAX_SHRINK = 64 * 1024 * 1024;       // 再大的原图不交给 magick 缩（缩在别的进程里，但也要读、要时间），只走 Read
-const IMG_EXT = /\.(?:png|jpe?g|gif|webp)$/i;
+const IMG_EXT = /\.(?:png|jpe?g|gif|webp|heic|heif|avif)$/i;
 
 /** 路径核验：brain/ 产物只读放行，但只限真实路径仍是图片扩展名的普通文件（nlink===1 由 safeFilePath 核过），
  *  和前端缩略图读得到的一致（P2-12） */
@@ -77,7 +78,7 @@ function safeReadImage(f, max) {
 }
 const sizeOf = (f) => { try { const s = fs.lstatSync(f); return s.isFile() ? s.size : -1; } catch { return -1; } };
 function head(f) {
-  return readHeadFile(f, 12, "") || Buffer.alloc(0);
+  return readHeadFile(f, 64, "") || Buffer.alloc(0);
 }
 
 function block(buf) {
@@ -115,8 +116,12 @@ export async function inlineImages(msg, P, { tmpDir, env } = {}) {
     let b = null;
     try {
       if (size <= MAX_RAW) b = block(safeReadImage(f, MAX_RAW));
-      // brain/ 里的大图不交给 magick（外部进程按路径读、不带 O_NOFOLLOW），只走 Read
-      else if (size <= MAX_SHRINK && tmpDir && !pathBlocked(f) && sniff(head(f))) { const s = await shrink(f, { tmpDir, env }); if (s) b = block(s); }
+      // brain/ 里的图不交给 magick（外部进程按路径读、不带 O_NOFOLLOW），只走 Read；
+      // 超大常规图或 HEIF/HEIC/AVIF 均通过 magick 转成 JPEG 后随消息送给模型
+      if (!b && size <= MAX_SHRINK && tmpDir && !pathBlocked(f) && sniffImage(head(f))) {
+        const s = await shrink(f, { tmpDir, env });
+        if (s) b = block(s);
+      }
     } catch { continue; }
     if (b) blocks.push(b); else log(`[图片随消息] ${path.basename(f)} 没带上（格式不认或太大且缩不了），只走 Read`);
   }

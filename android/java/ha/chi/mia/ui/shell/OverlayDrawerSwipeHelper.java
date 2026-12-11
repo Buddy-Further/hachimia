@@ -56,11 +56,10 @@ public final class OverlayDrawerSwipeHelper {
     }
 
     static OverlayDrawerSwipeHelper attach(
-        ViewGroup shellRoot, ViewGroup centerTarget, WorkspaceColumns columns, NativeWorkspaceDrawerHost drawerHost,
+        ViewGroup shellRoot, ViewGroup centerTarget, NativeWorkspaceDrawerHost drawerHost,
         SessionDrawerView drawerView, NativeChatView chatView, ComposerView composerView,
         NativeSurfaceCoordinator surfaces, BooleanSupplier isDestroyed, BooleanSupplier isOverlayOpen,
-        Consumer<Boolean> setOverlayOpen, Supplier<WorkspaceGeometry.Plan> planRef,
-        Supplier<NativeTheme> themeRef, Runnable cancelBlur, Runnable applyBlur
+        Consumer<Boolean> setOverlayOpen, Supplier<WorkspaceGeometry.Plan> planRef, Supplier<NativeTheme> themeRef
     ) {
         return new OverlayDrawerSwipeHelper(shellRoot, centerTarget, drawerHost.overlayLayer, composerView, new Host() {
             @Override public boolean canSwipeOpen() {
@@ -81,13 +80,11 @@ public final class OverlayDrawerSwipeHelper {
             @Override public int overlayWidthPx() { return drawerHost.overlayWidthPx(); }
             @Override public float density() { return themeRef.get().density; }
             @Override public float onSwipeStart(boolean opening) {
-                cancelBlur.run();
                 if (opening) {
                     WorkspaceGeometry.Plan plan = planRef.get();
                     if (plan != null) drawerHost.syncOverlayWidth(plan.chat().width());
                     return drawerHost.beginSwipeOpen(drawerView);
                 }
-                ShellLayoutHelper.applyDrawerBlur(columns.chatBackdrop(), false, 0f);
                 return drawerHost.beginSwipeClose(drawerView);
             }
             @Override public void onSwipeProgress(boolean opening, float progressPx) {
@@ -98,13 +95,10 @@ public final class OverlayDrawerSwipeHelper {
                 if (!settleOpen) {
                     drawerView.dismissAccountActions();
                     drawerView.exitNavPinEditMode();
-                    ShellLayoutHelper.applyDrawerBlur(columns.chatBackdrop(), false, 0f);
                 }
                 WorkspaceGeometry.Plan plan = planRef.get();
                 chatView.setOverlayCovered(settleOpen || (plan != null && plan.filesOverlay()));
-                drawerHost.finishSwipe(settleOpen, () -> {
-                    if (!isDestroyed.getAsBoolean() && settleOpen && isOverlayOpen.getAsBoolean()) applyBlur.run();
-                });
+                drawerHost.finishSwipe(settleOpen);
             }
         });
     }

@@ -202,7 +202,6 @@ public final class WorkspaceColumns extends FrameLayout {
         requestLayout();
     }
 
-    View chatBackdrop() { return chat; }
     boolean hasFileOverlay() { return plan != null && plan.filesOverlay(); }
 
     boolean willOverlayFiles() {

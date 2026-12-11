@@ -314,14 +314,16 @@ public final class ChatLightboxDialog {
             java.io.File sub = null;
             try {
                 String src = (!block.path().isEmpty() ? block.path() : block.url()).toLowerCase(Locale.ROOT);
-                boolean isJpeg = src.endsWith(".jpg") || src.endsWith(".jpeg");
+                boolean isJpeg = src.endsWith(".jpg") || src.endsWith(".jpeg") || src.endsWith(".heic") || src.endsWith(".heif") || src.endsWith(".avif");
                 Bitmap.CompressFormat fmt = isJpeg ? Bitmap.CompressFormat.JPEG : Bitmap.CompressFormat.PNG;
                 String mime = isJpeg ? "image/jpeg" : "image/png";
                 String rawName = (fileName != null && !fileName.isEmpty())
                     ? fileName : ("hachimia_" + System.currentTimeMillis() + (isJpeg ? ".jpg" : ".png"));
                 String safeName = share.sanitizeShareFileName(rawName);
                 String lowerSafe = safeName.toLowerCase(Locale.ROOT);
-                if (!lowerSafe.endsWith(".png") && !lowerSafe.endsWith(".jpg") && !lowerSafe.endsWith(".jpeg")) {
+                if (lowerSafe.endsWith(".heic") || lowerSafe.endsWith(".heif") || lowerSafe.endsWith(".avif")) {
+                    safeName = safeName.substring(0, safeName.lastIndexOf('.')) + ".jpg";
+                } else if (!lowerSafe.endsWith(".png") && !lowerSafe.endsWith(".jpg") && !lowerSafe.endsWith(".jpeg")) {
                     safeName = safeName + (isJpeg ? ".jpg" : ".png");
                 }
                 java.io.File dir = new java.io.File(appCtx.getFilesDir(), "cache/share/img");

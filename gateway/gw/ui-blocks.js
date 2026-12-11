@@ -38,8 +38,8 @@ var SUB_MAP = {
   "t": "ₜ", "u": "ᵤ", "v": "ᵥ", "x": "ₓ"
 };
 
-var IMG_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
-var LOCAL_IMG_LINE_RE = /^(\/(?:[\w.\-\u4e00-\u9fa5]+\/)*[\w.\-\u4e00-\u9fa5]+\.(?:png|jpe?g|gif|webp|bmp|avif))$/i;
+var IMG_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|avif|heic|heif)$/i;
+var LOCAL_IMG_LINE_RE = /^(\/(?:[\w.\-\u4e00-\u9fa5]+\/)*[\w.\-\u4e00-\u9fa5]+\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif))$/i;
 var MD_IMG_LINE_RE = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/;
 var SAFE_URL_RE = /^(?:https?:\/\/|mailto:|file:\/\/|\/)/i;
 var BIG_HEAD = "[附件：/";

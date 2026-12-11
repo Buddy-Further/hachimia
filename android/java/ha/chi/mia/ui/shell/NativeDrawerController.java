@@ -7,7 +7,7 @@ import android.os.Handler;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.TextView;
-import android.widget.Toast;
+import ha.chi.mia.ui.theme.UiToast;
 
 import ha.chi.mia.ui.drawer.DrawerCallbacks;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
@@ -423,5 +423,5 @@ final class NativeDrawerController implements DrawerCallbacks {
         });
     }
 
-    private void toast(String msg) { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
+    private void toast(String msg) { UiToast.show(act, msg); }
 }

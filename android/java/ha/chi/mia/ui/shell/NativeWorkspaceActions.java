@@ -5,13 +5,14 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
-import android.widget.Toast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.composer.ComposerView;
+import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.theme.NativeTheme;
+import ha.chi.mia.ui.theme.UiToast;
 import ha.chi.mia.ui.widgets.PermCardStateHelper;
 
 import java.io.File;
@@ -111,8 +112,7 @@ final class NativeWorkspaceActions {
                     bumpUpload(ownerToken, -1);
                     if (destroyed) return;
                     if (r.ok() && r.item() != null) {
-                        composer.addAttachment(ownerToken, r.item());
-                        toast(NativeTheme.t("截屏已附加"));
+                        if (composer.addAttachment(ownerToken, r.item())) toast(NativeTheme.t("截屏已附加"));
                     } else {
                         captureWindowFallback(ownerToken);
                     }
@@ -143,10 +143,9 @@ final class NativeWorkspaceActions {
                 bumpUpload(ownerToken, -1);
                 if (destroyed) return;
                 if (r.ok() && r.item() != null) {
-                    composer.addAttachment(ownerToken, r.item());
-                    toast("当前画面截屏已附加");
+                    if (composer.addAttachment(ownerToken, r.item())) toast(NativeTheme.t("截屏已附加"));
                 } else {
-                    toast("截屏上传失败：" + r.error());
+                    toast(NativeTheme.f("「{0}」附加失败：{1}", name, r.error()));
                 }
             });
         });
@@ -190,10 +189,11 @@ final class NativeWorkspaceActions {
                     if (destroyed) return;
                     if (!ok) toast("没拿到有效照片");
                     else if (finalUp != null && finalUp.ok() && finalUp.item() != null) {
-                        composer.addAttachment(owner, finalUp.item());
-                        toast("照片已附加");
+                        if (composer.addAttachment(owner, finalUp.item())) {
+                            toast(NativeTheme.f("已附加 {0}", ComposerTextUtil.displayAttachmentName(finalUp.item().path(), finalUp.item().name())));
+                        }
                     } else {
-                        toast("照片上传失败：" + (finalUp == null ? "" : finalUp.error()));
+                        toast(NativeTheme.f("「{0}」附加失败：{1}", f.getName(), finalUp == null ? "" : finalUp.error()));
                     }
                 });
             });
@@ -308,10 +308,11 @@ final class NativeWorkspaceActions {
                 bumpUpload(ownerToken, -1);
                 if (destroyed) return;
                 if (res.ok() && res.item() != null) {
-                    composer.addAttachment(ownerToken, res.item());
-                    toast("已附加 " + res.item().name());
+                    if (composer.addAttachment(ownerToken, res.item())) {
+                        toast(NativeTheme.f("已附加 {0}", ComposerTextUtil.displayAttachmentName(res.item().path(), res.item().name())));
+                    }
                 } else {
-                    toast("上传「" + name + "」失败：" + res.error());
+                    toast(NativeTheme.f("「{0}」附加失败：{1}", name, res.error()));
                 }
             });
         });
@@ -322,6 +323,6 @@ final class NativeWorkspaceActions {
     }
 
     private void toast(String msg) {
-        Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();
+        UiToast.show(act, chatView.currentTheme(), msg);
     }
 }

@@ -34,6 +34,7 @@ public final class PathTargetTest {
         testRedTeamB04ExactBareLocalAndEncodedColon();
         testRedTeamB07BrowserVirtualPageSpecialChars();
         testInteractiveBrowserPolicy();
+        testHeicAndAttachmentDisplayHelpers();
 
         System.out.println("PASS PathTargetTest (" + passed + " assertions)");
     }
@@ -402,5 +403,31 @@ public final class PathTargetTest {
             "extractPreviewCap extracts 24-hex capability token");
         check("example.com/a".equals(ToolBrowserPolicy.safeDisplayOrigin("https://example.com/a?token=secret#frag")),
             "safeDisplayOrigin strips query and fragment");
+    }
+
+    private static void testHeicAndAttachmentDisplayHelpers() {
+        for (String img : List.of("/ws/uploads/20261211083626-comment.heic", "/ws/photo.HEIF", "/ws/anim.avif")) {
+            PathTarget t = PathTarget.parse(img, 0);
+            check(t != null && t.kind() == PathTarget.Kind.IMAGE && t.isImage(), img + " -> IMAGE");
+            check(ComposerTextUtil.isImagePath(img), "ComposerTextUtil.isImagePath: " + img);
+        }
+        check("image/heic".equals(PathTarget.guessMime("/ws/a.heic")), "guessMime .heic -> image/heic");
+        check("image/heif".equals(PathTarget.guessMime("/ws/a.heif")), "guessMime .heif -> image/heif");
+        check(ViewerModels.classify("/ws/a.heif", "", 1024) == ViewerModels.FileKind.IMAGE, "ViewerModels.classify .heif");
+        check(new WorkspaceFiles.Entry("a.heif", false, "other", 100).isImage(), "WorkspaceFiles.Entry.isImage .heif");
+        check(new WorkspaceFiles.Entry("a.heic", false, "other", 100).isImage(), "WorkspaceFiles.Entry.isImage .heic");
+
+        check("巨婴模型完整解释.docx".equals(ComposerTextUtil.stripUploadStamp("20261211092356-巨婴模型完整解释.docx")),
+            "stripUploadStamp removes 14-digit YYYYMMDDHHmmss- prefix");
+        check("20261211-notes.docx".equals(ComposerTextUtil.stripUploadStamp("20261211-notes.docx")),
+            "stripUploadStamp leaves 8-digit date prefix untouched");
+        check("巨婴模型完整解释.docx".equals(ComposerTextUtil.displayAttachmentName(
+                "/data/home/workspace/uploads/20261211092356-巨婴模型完整解释.docx",
+                "20261211092356-巨婴模型完整解释.docx")),
+            "displayAttachmentName strips stamp inside /uploads/");
+        check("20261211092356-raw.log".equals(ComposerTextUtil.displayAttachmentName(
+                "/data/home/workspace/logs/20261211092356-raw.log",
+                "20261211092356-raw.log")),
+            "displayAttachmentName preserves non-uploads filename");
     }
 }

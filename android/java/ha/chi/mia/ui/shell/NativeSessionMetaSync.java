@@ -2,7 +2,7 @@ package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
 import android.os.Handler;
-import android.widget.Toast;
+import ha.chi.mia.ui.theme.UiToast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.composer.ComposerView;
@@ -393,11 +393,11 @@ public final class NativeSessionMetaSync {
             chatView.controller().store().getState().contextUsage(), quotaBrief, this::refreshQuotaOnly, this::onOpenUsageDetail);
     }
     void onOpenUsageDetail() { NativeDetailDialogs.showContextUsageDialog(act, chatView.currentTheme(), chatView.controller().store().getState().contextUsage(), quotaBrief); }
-    private void toast(String msg) { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
+    private void toast(String msg) { UiToast.show(act, msg); }
     private void evaluateQuotaWarnings() {
         QuotaPopoverHelper.QuotaWarnResult res = QuotaPopoverHelper.evaluateQuotaWarnings(qbWarnPref, qbWarnedPref, quotaBrief);
         if (!res.updatedWarnedJson().equals(qbWarnedPref)) { qbWarnedPref = res.updatedWarnedJson(); UiPrefsStore.putString(act, "cc.qbWarned", qbWarnedPref); }
-        if (!res.message().isEmpty()) Toast.makeText(act, res.message(), Toast.LENGTH_LONG).show();
+        if (!res.message().isEmpty()) UiToast.showLong(act, res.message());
     }
     List<NativeDrawerClient.ProjectItem> cachedProjects() { return cachedProjects; }
     String defaultWorkspace() { return defaultWorkspace; }

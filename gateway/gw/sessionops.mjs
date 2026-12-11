@@ -45,7 +45,7 @@ function turnUserText(ev) {
   if (!Array.isArray(c)) return null;
   const texts = c.filter((x) => x.type === "text" && x.text && !isInjected(x.text)).map((x) => x.text);
   // 「图片随消息发」时原话里已有 @图片路径，不再补一行 [图片]
-  if (c.some((x) => x.type === "image") && !texts.some((x) => /@\/\S+\.(png|jpe?g|gif|webp)\b/i.test(x))) texts.push("[图片]");
+  if (c.some((x) => x.type === "image") && !texts.some((x) => /@\/\S+\.(png|jpe?g|gif|webp|bmp|avif|heic|heif)\b/i.test(x))) texts.push("[图片]");
   return texts.length ? texts.join("\n") : null;
 }
 

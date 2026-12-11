@@ -1,9 +1,6 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
-import android.graphics.RenderEffect;
-import android.graphics.Shader;
-import android.os.Build;
 import android.util.DisplayMetrics;
 import android.view.View;
 
@@ -19,7 +16,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 纯 JVM 响应式布局计算、API 31+ 抽屉毛玻璃与折叠状态缓存辅助（零动画，≤ 450 行）。
+ * 纯 JVM 响应式布局计算与折叠状态缓存辅助（零动画，≤ 450 行）。
  */
 public final class ShellLayoutHelper {
     private ShellLayoutHelper() {}
@@ -105,21 +102,6 @@ public final class ShellLayoutHelper {
         int safeMin = Math.max(1, minEditPx);
         if (pillWidthPx <= 0) return safeMin;
         return Math.max(1, Math.min(pillWidthPx, safeMin));
-    }
-
-    private static final int TAG_BLUR_KEY = 0x7F0A1911;
-
-    public static void applyDrawerBlur(View target, boolean blur, float radiusPx) {
-        if (target == null || Build.VERSION.SDK_INT < 31) return;
-        float key = (blur && radiusPx > 0f) ? radiusPx : 0f;
-        Object prev = target.getTag(TAG_BLUR_KEY);
-        if (prev instanceof Float f && Float.compare(f, key) == 0) return;
-        target.setTag(TAG_BLUR_KEY, key);
-        if (key > 0f) {
-            target.setRenderEffect(RenderEffect.createBlurEffect(key, key, Shader.TileMode.CLAMP));
-        } else {
-            target.setRenderEffect(null);
-        }
     }
 
     public static final class FoldState {

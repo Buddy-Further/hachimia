@@ -349,7 +349,7 @@ public final class SmoothnessPerfRegressionTest {
         check(shell.contains("new NativeChatView(act, theme,") && chatView.contains("NativeTheme initialTheme"),
             "NativeWorkspaceShell shares initial NativeTheme with NativeChatView");
 
-        // 7. Pagination drag unstick + Composer lifecycle + DraftStore write guard + LIFO image queue + blur dedup
+        // 7. Pagination drag unstick + Composer lifecycle + DraftStore write guard + LIFO image queue + no RenderEffect blur
         String pagination = readSrc("android/java/ha/chi/mia/ui/chat/core/ChatPaginationController.java");
         check(pagination.contains("userDragging"), "ChatPaginationController tracks userDragging to avoid fighting upward scroll");
 
@@ -363,7 +363,9 @@ public final class SmoothnessPerfRegressionTest {
             "NativeImageLoader uses LIFO deque so visible images decode first");
 
         String shellHelper = readSrc("android/java/ha/chi/mia/ui/shell/ShellLayoutHelper.java");
-        check(shellHelper.contains("TAG_BLUR_KEY"), "ShellLayoutHelper deduplicates RenderEffect blur updates");
+        check(!shellHelper.contains("RenderEffect") && !shellHelper.contains("TAG_BLUR_KEY")
+                && !shellHelper.contains("applyDrawerBlur"),
+            "ShellLayoutHelper avoids RenderEffect drawer blur");
 
         String chrome = readSrc("android/java/ha/chi/mia/ui/shell/NativeChatChrome.java");
         check(chrome.contains("getFontMetricsInt()"), "NativeChatChrome locks header line height with FontMetricsInt");
@@ -399,8 +401,9 @@ public final class SmoothnessPerfRegressionTest {
         String layoutHelper = readSrc("android/java/ha/chi/mia/ui/shell/NativeChatLayoutHelper.java");
         check(layoutHelper.contains("stickUpdatePending"),
             "NativeChatLayoutHelper coalesces postUpdateStickState runnables");
-        check(shell.contains("deferredOverlayBlur") && chrome.contains("setOverlayCovered("),
-            "NativeWorkspaceShell defers overlay blur past slide-in and pauses covered pulse redraws");
+        check(!shell.contains("deferredOverlayBlur") && !shell.contains("RenderEffect")
+                && shell.contains("setOverlayCovered(") && chrome.contains("setOverlayCovered("),
+            "NativeWorkspaceShell omits RenderEffect overlay blur and pauses covered pulse redraws");
         String permBinder = readSrc("android/java/ha/chi/mia/ui/chat/blocks/PermCardBinder.java");
         check(permBinder.contains("MiniJson.parse(rawDetail)") && permBinder.contains("catch (RuntimeException"),
             "PermCardBinder guards MiniJson.parse on truncated rawDetail previews");
@@ -431,7 +434,7 @@ public final class SmoothnessPerfRegressionTest {
         String liveDotsSrc = readSrc("android/java/ha/chi/mia/ui/widgets/LivenessDotsView.java");
         check(spinSrc.contains("setOverlayPaused(") && liveDotsSrc.contains("setOverlayPaused(")
                 && chrome.contains("SpinRingDrawable.setOverlayPaused("),
-            "SpinRingDrawable and LivenessDotsView pause under blurred overlay drawer");
+            "SpinRingDrawable and LivenessDotsView pause under overlay drawer");
         String blackboxSrc = readSrc("android/java/ha/chi/mia/ui/shell/ChaosBlackbox.java");
         String metricsSrc = readSrc("android/java/ha/chi/mia/ui/shell/ChaosMetrics.java");
         String stagesSrc = readSrc("android/java/ha/chi/mia/ui/shell/ChaosStressStages.java");
@@ -637,5 +640,29 @@ public final class SmoothnessPerfRegressionTest {
             "LivenessDotsView remains intact");
         check(spinSrc.contains("drawArc(") && spinSrc.contains("start()") && spinSrc.contains("isShown()"),
             "SpinRingDrawable remains intact");
+
+        // 10. HEIF/AVIF pre-upload transcoding, ImageDecoder & top-anchored UiToast contracts
+        byte[] heicHdr = new byte[] { 0, 0, 0, 24, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c', 0, 0, 0, 0, 'm', 'i', 'f', '1', 'h', 'e', 'i', 'c' };
+        byte[] miafHeic = new byte[] { 0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'i', 'a', 'f', 0, 0, 0, 0, 'm', 'i', 'f', '1', 'h', 'e', 'i', 'c' };
+        byte[] avifHdr = new byte[] { 0, 0, 0, 20, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f', 0, 0, 0, 0, 'm', 'i', 'f', '1' };
+        byte[] mp4Hdr = new byte[] { 0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0, 0, 0, 0, 'i', 's', 'o', 'm', 'h', 'e', 'v', 'c' };
+        check("heif".equals(ha.chi.mia.ImageTranscode.sniffFtypFormat(heicHdr, heicHdr.length)), "ImageTranscode detects heic major brand");
+        check("heif".equals(ha.chi.mia.ImageTranscode.sniffFtypFormat(miafHeic, miafHeic.length)), "ImageTranscode detects miaf+heic compatible brand");
+        check("avif".equals(ha.chi.mia.ImageTranscode.sniffFtypFormat(avifHdr, avifHdr.length)), "ImageTranscode detects avif major brand");
+        check(ha.chi.mia.ImageTranscode.sniffFtypFormat(mp4Hdr, mp4Hdr.length) == null, "ImageTranscode ignores mp42 video container");
+        check("comment_1.jpg".equals(ha.chi.mia.ImageTranscode.replaceExtensionWithJpg("comment_1.heic")), "replaceExtensionWithJpg rewrites .heic -> .jpg");
+        check("photo.jpg".equals(ha.chi.mia.ImageTranscode.replaceExtensionWithJpg("photo")), "replaceExtensionWithJpg appends .jpg when extensionless");
+        check(ha.chi.mia.ImageTranscode.isImageCandidate("a.heic", null) && !ha.chi.mia.ImageTranscode.isImageCandidate("a.mp4", "video/mp4"),
+            "isImageCandidate accepts images and rejects videos");
+        int[] fit = ha.chi.mia.ImageTranscode.fitWithin(8000, 4000, 4096, 4096);
+        check(fit[0] == 4096 && fit[1] == 2048, "fitWithin preserves aspect ratio within bounds");
+        check("巨婴模型完整解释.docx".equals(ha.chi.mia.ui.chat.blocks.NoteBinder.formatUserFilePillLabel(
+                "📎 /data/user/0/ha.chi.mia/files/home/workspace/uploads/20261211092356-巨婴模型完整解释.docx")),
+            "NoteBinder hides upload timestamp stamp on user file pill");
+        String actionsSrc = readSrc("android/java/ha/chi/mia/ui/shell/NativeWorkspaceActions.java");
+        check(actionsSrc.contains("UiToast.show(") && !actionsSrc.contains("Toast.makeText("),
+            "NativeWorkspaceActions uses top-anchored UiToast instead of bottom system Toast");
+        check(composer.contains("UiToast.show(") && !composer.contains("Toast.makeText("),
+            "ComposerView uses top-anchored UiToast instead of bottom system Toast");
     }
 }

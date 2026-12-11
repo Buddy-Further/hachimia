@@ -10,7 +10,9 @@ import { execFile } from "node:child_process";
 import { log } from "./config.mjs";
 
 const IMG_EXT = new Set(["", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".avif", ".bmp"]);
-const HEIF_BRANDS = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"]);
+const VIDEO_MAJORS = new Set(["mp41", "mp42", "qt  ", "m4v ", "m4a ", "3gp4", "3gp5", "3gp6", "3g2a", "f4v "]);
+const HEIF_BRANDS = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1"]);
+const HEIF_COMPAT = new Set(["heic", "heix", "heim", "heis", "hevm", "hevs", "mif1"]);
 const AVIF_BRANDS = new Set(["avif", "avis"]);
 
 /** 按文件头认：{ ext, kind: "web"（WebView 和接口都认）| "heif" | "avif" } 或 null */
@@ -21,9 +23,20 @@ export function sniffImage(buf) {
   if (buf.toString("latin1", 0, 4) === "GIF8") return { ext: ".gif", kind: "web" };
   if (buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return { ext: ".webp", kind: "web" };
   if (buf.toString("latin1", 4, 8) === "ftyp") {
+    const boxSize = buf.readUInt32BE(0);
+    const end = boxSize >= 12 && boxSize < buf.length ? boxSize : buf.length;
     const brand = buf.toString("latin1", 8, 12).toLowerCase();
+    if (VIDEO_MAJORS.has(brand)) return null;
     if (AVIF_BRANDS.has(brand)) return { ext: ".avif", kind: "avif" };
     if (HEIF_BRANDS.has(brand)) return { ext: ".heic", kind: "heif" };
+    const miaf = brand === "miaf";
+    let found = null;
+    for (let off = 16; off + 4 <= end; off += 4) {
+      const cb = buf.toString("latin1", off, off + 4).toLowerCase();
+      if (cb === "avif" || (miaf && cb === "avis")) return { ext: ".avif", kind: "avif" };
+      if (HEIF_COMPAT.has(cb) || (miaf && HEIF_BRANDS.has(cb))) found = { ext: ".heic", kind: "heif" };
+    }
+    if (found) return found;
   }
   return null;
 }
@@ -31,7 +44,7 @@ const sameExt = (a, b) => a === b || (a === ".jpeg" && b === ".jpg") || (a === "
 
 function head(file) {
   const fd = fs.openSync(file, "r");
-  try { const b = Buffer.alloc(16); return b.subarray(0, fs.readSync(fd, b, 0, 16, 0)); } finally { fs.closeSync(fd); }
+  try { const b = Buffer.alloc(64); return b.subarray(0, fs.readSync(fd, b, 0, 64, 0)); } finally { fs.closeSync(fd); }
 }
 
 /** HEIF / AVIF → JPEG（magick 在工具包里；解析外来文件，HOME / TMPDIR 指到一次性目录，令牌类变量不给） */

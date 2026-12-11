@@ -14,7 +14,7 @@ import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.Toast;
+import ha.chi.mia.ui.theme.UiToast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.composer.ComposerView;
@@ -409,8 +409,8 @@ public final class NativeSurfaceCoordinator {
 
             @Override public void toast(String message) {
                 if (destroyed || message == null || message.isEmpty()) return;
-                if (Looper.myLooper() == Looper.getMainLooper()) Toast.makeText(act, message, Toast.LENGTH_SHORT).show();
-                else ui.post(() -> { if (!destroyed) Toast.makeText(act, message, Toast.LENGTH_SHORT).show(); });
+                if (Looper.myLooper() == Looper.getMainLooper()) UiToast.show(act, theme, message);
+                else ui.post(() -> { if (!destroyed) UiToast.show(act, theme, message); });
             }
 
             @Override public void copyText(String label, String text) {

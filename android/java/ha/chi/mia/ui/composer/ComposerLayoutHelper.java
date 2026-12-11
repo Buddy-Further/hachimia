@@ -7,7 +7,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.Toast;
+import ha.chi.mia.ui.theme.UiToast;
 
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ComposerTextUtil;
@@ -128,8 +128,7 @@ final class ComposerLayoutHelper {
         ComposerCompletionController completionCtrl, String currentSessionId
     ) {
         if (attachmentBar.uploadingCount() > 0) {
-            Toast.makeText(ctx, NativeTheme.f("还有 {0} 个附件正在上传，请稍候…", attachmentBar.uploadingCount()),
-                Toast.LENGTH_SHORT).show();
+            UiToast.show(ctx, NativeTheme.f("还有 {0} 个附件正在上传，请稍候…", attachmentBar.uploadingCount()));
             return null;
         }
         String typed = pillBar.getInputText().trim();

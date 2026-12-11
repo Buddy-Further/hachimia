@@ -180,6 +180,8 @@ public final class GeneralDialogsHelper {
         if (ctx == null || uri == null) return null;
         try {
             NativeHostBridge.checkNotOwnPrivateUri(ctx, uri);
+            Bitmap dec28 = NativeHostBridge.decodeBitmapUri(ctx, uri, AVATAR_SAMPLE_TARGET);
+            if (dec28 != null) return dec28;
             BitmapFactory.Options b = new BitmapFactory.Options(); b.inJustDecodeBounds = true;
             try (InputStream in = ctx.getContentResolver().openInputStream(uri)) { if (in == null) return null; BitmapFactory.decodeStream(in, null, b); }
             int sample = computeSafeSample(b.outWidth, b.outHeight, AVATAR_SAMPLE_TARGET); if (sample < 1) return null;

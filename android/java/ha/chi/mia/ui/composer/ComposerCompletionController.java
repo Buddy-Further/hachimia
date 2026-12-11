@@ -2,7 +2,7 @@ package ha.chi.mia.ui.composer;
 
 import android.text.Editable;
 import android.widget.EditText;
-import android.widget.Toast;
+import ha.chi.mia.ui.theme.UiToast;
 
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ComposerTextUtil;
@@ -98,7 +98,7 @@ final class ComposerCompletionController {
             callbacks.onQueryFiles(browseDir, m.query(), page -> {
                 if (seq != fileQuerySeq || activeMatch == null || !"file".equals(activeMatch.mode())) return;
                 if (page == null) {
-                    Toast.makeText(edit.getContext(), NativeTheme.t("文件列表加载失败"), Toast.LENGTH_SHORT).show();
+                    UiToast.show(edit.getContext(), NativeTheme.t("文件列表加载失败"));
                     view.hide();
                     return;
                 }

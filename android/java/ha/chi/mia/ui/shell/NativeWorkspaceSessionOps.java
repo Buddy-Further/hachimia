@@ -11,7 +11,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
+import ha.chi.mia.ui.theme.UiToast;
 
 import ha.chi.mia.ui.composer.ComposerView;
 import ha.chi.mia.ui.model.DrawerLogic;
@@ -275,5 +275,5 @@ final class NativeWorkspaceSessionOps {
         ui.postDelayed(dismissUndoTask, 5000L);
     }
 
-    private void toast(String msg) { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
+    private void toast(String msg) { UiToast.show(act, chatView.currentTheme(), msg); }
 }

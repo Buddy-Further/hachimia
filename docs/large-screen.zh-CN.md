@@ -10,7 +10,7 @@ hachimia 的 P4 纯原生工作台（`NativeWorkspaceShell`）完全基于 Andro
 
 | 窗口宽度（dp） | 布局形态 | 交互行为 |
 |---|---|---|
-| `< 840` | **单栏聚焦** | 中栏对话（或停靠整页）占满窗口。左栏会话抽屉以模态浮层滑入（`NativeWorkspaceDrawerHost`，外侧两角按皮肤收圆 `21 dp` / 拾色 `16 dp` / 构成 `0 dp`，支持 `OverlayDrawerSwipeHelper` 对话区横滑拉出与侧栏/遮罩横滑推回，API 31+ 由 `ShellLayoutHelper.applyDrawerBlur` 对背景叠加 `RenderEffect` 轻度模糊）。打开文件树、终端或右栏工具时以全窗格覆盖层呈现，并自动收起软键盘。 |
+| `< 840` | **单栏聚焦** | 中栏对话（或停靠整页）占满窗口。左栏会话抽屉以模态浮层滑入（`NativeWorkspaceDrawerHost`，外侧两角按皮肤收圆 `21 dp` / 拾色 `16 dp` / 构成 `0 dp`，支持 `OverlayDrawerSwipeHelper` 对话区横滑拉出与侧栏/遮罩横滑推回，配合跟手半透明遮罩）。打开文件树、终端或右栏工具时以全窗格覆盖层呈现，并自动收起软键盘。 |
 | `≥ 840`（`dockAt`） | **双栏停靠** | 中栏对话与**左栏会话抽屉**或**右栏面板**（文件树 / 终端 / 工具面板）二者之一并排停靠。在双栏宽度下打开右栏面板时，左栏抽屉自动让位以确保对话阅读宽度充足（仍可通过顶栏按钮浮层拉出）。 |
 | `≥ 1000`（`tripleAt`） | **三栏停靠** | 当窗口同时满足 `minDrawer + minChat + minFiles + 2 × divider` 时，左栏会话抽屉 + 中栏对话（或顶栏下方的停靠整页）+ 右栏文件树（或终端 / 工具面板）三栏同时常驻停靠。 |
 | 矮横屏（`高 < 500`、`宽 ≥ 720` 且 `宽 > 高`） | **紧凑抽屉初值** | 若用户尚未手动拖拽保存过抽屉宽度，`ShellLayoutHelper.resolveInitialDrawerWidthDp` 会将左栏初始宽度设为紧凑下限 `240 dp`（而非平板默认 `286 dp`），把更多水平空间留给对话。 |
@@ -81,5 +81,5 @@ adb shell settings put global display_features "fold-[l,t,r,b]-flat"
 | [`WorkspaceColumns.java`](../android/java/ha/chi/mia/ui/shell/WorkspaceColumns.java) | 自定义三栏容器，管理各栏测量排布、双分栏条、覆盖态焦点隔离与折痕坐标转换 |
 | [`WorkspaceGeometry.java`](../android/java/ha/chi/mia/ui/shell/WorkspaceGeometry.java) | 纯 JVM 像素级布局求解器（单/双/三栏断点、折叠屏分扇、宽度夹紧） |
 | [`WorkspaceSplitter.java`](../android/java/ha/chi/mia/ui/shell/WorkspaceSplitter.java) | 帧对齐拖拽分栏触区（触摸、鼠标光标、RTL 镜像、双击复位） |
-| [`ShellLayoutHelper.java`](../android/java/ha/chi/mia/ui/shell/ShellLayoutHelper.java) | 矮横屏初始抽屉宽度、宽屏阅读留白、按栏安全边距分发、API 31+ 抽屉毛玻璃 |
+| [`ShellLayoutHelper.java`](../android/java/ha/chi/mia/ui/shell/ShellLayoutHelper.java) | 矮横屏初始抽屉宽度、宽屏阅读留白、按栏安全边距分发 |
 | [`Fold.java`](../android/java/ha/chi/mia/Fold.java) | 零依赖反射桥接 `androidx.window.extensions` 折叠特性监听 |

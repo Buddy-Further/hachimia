@@ -127,8 +127,8 @@ public record PathTarget(String path, int line, Kind kind) {
 
     public static boolean isImagePath(String path) {
         String ext = extOf(path);
-        return "png".equals(ext) || "jpg".equals(ext) || "jpeg".equals(ext)
-            || "gif".equals(ext) || "webp".equals(ext) || "bmp".equals(ext) || "avif".equals(ext);
+        return "png".equals(ext) || "jpg".equals(ext) || "jpeg".equals(ext) || "gif".equals(ext)
+            || "webp".equals(ext) || "bmp".equals(ext) || "avif".equals(ext) || "heic".equals(ext) || "heif".equals(ext);
     }
 
     public static boolean isArchivePath(String path) {
@@ -171,6 +171,8 @@ public record PathTarget(String path, int line, Kind kind) {
             case "webp" -> "image/webp";
             case "bmp" -> "image/bmp";
             case "avif" -> "image/avif";
+            case "heic" -> "image/heic";
+            case "heif" -> "image/heif";
             case "pdf" -> "application/pdf";
             case "zip" -> "application/zip";
             case "7z" -> "application/x-7z-compressed";

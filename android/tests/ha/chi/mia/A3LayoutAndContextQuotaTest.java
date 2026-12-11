@@ -358,9 +358,10 @@ public final class A3LayoutAndContextQuotaTest {
                 && shellSrc.contains("onHostResume()")
                 && shellSrc.contains("onHostConfigChanged()"),
             "NativeWorkspaceShell handles config changes and resume");
-        check(shellSrc.contains("ShellLayoutHelper.applyDrawerBlur("),
-            "NativeWorkspaceShell applies API 31+ drawer blur via ShellLayoutHelper");
         String helperSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/ShellLayoutHelper.java");
+        check(!shellSrc.contains("applyDrawerBlur") && !shellSrc.contains("RenderEffect")
+                && !helperSrc.contains("applyDrawerBlur") && !helperSrc.contains("RenderEffect"),
+            "Overlay drawer relies on smooth scrim without RenderEffect backdrop blur pop-in");
         check(helperSrc.contains("onNewSession()") && helperSrc.contains("onOpenCapabilities()")
                 && helperSrc.contains("onOpenUsagePage()") && helperSrc.contains("onBrowseFiles()"),
             "ShellLayoutHelper.ComposerDelegateProxy forwards onNewSession, onOpenCapabilities, onOpenUsagePage and onBrowseFiles");
@@ -372,7 +373,7 @@ public final class A3LayoutAndContextQuotaTest {
         check(!sizeBody.contains("syncDrawerPlacement") && !sizeBody.contains("removeView") && !sizeBody.contains("addView"),
             "NativeWorkspaceShell.onSizeChanged never reparents synchronously");
 
-        // Verify onMeasure does NOT synchronously call syncDrawerPlacement(), uses 2.5dp blur & drawerWidthDp cap
+        // Verify onMeasure does NOT synchronously call syncDrawerPlacement()
         int omIdx = shellSrc.indexOf("protected void onMeasure(");
         int psIdx = shellSrc.indexOf("protected void onSizeChanged(");
         check(omIdx > 0 && psIdx > omIdx, "NativeWorkspaceShell defines onMeasure before onSizeChanged");
@@ -380,8 +381,6 @@ public final class A3LayoutAndContextQuotaTest {
         check(!omSection.contains("syncDrawerPlacement") && !omSection.contains("dispatchSplitInsets(")
                 && !omSection.contains(".setVisible(") && !omSection.contains(".addView(") && !omSection.contains(".removeView("),
             "pane measurement does not reparent the drawer or start file loads synchronously");
-        check(shellSrc.contains("theme.dpF(2.5f)") && !shellSrc.contains("theme.dpF(8f)"),
-            "NativeWorkspaceShell drawer blur uses subtle 2.5dp radius");
         check(shellSrc.contains("drawerHost.syncOverlayWidth(plan.chat().width())")
                 && shellSrc.contains("drawerHost.destroy()")
                 && shellSrc.contains("OverlayDrawerSwipeHelper.attach(")

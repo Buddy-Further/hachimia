@@ -22,7 +22,8 @@ public final class WorkspaceFiles {
             if ("image".equals(kind)) return true;
             String ext = extension(name);
             return "png".equals(ext) || "jpg".equals(ext) || "jpeg".equals(ext)
-                || "webp".equals(ext) || "gif".equals(ext) || "bmp".equals(ext);
+                || "webp".equals(ext) || "gif".equals(ext) || "bmp".equals(ext)
+                || "avif".equals(ext) || "heic".equals(ext) || "heif".equals(ext);
         }
         public boolean isArchive() {
             if ("archive".equals(kind)) return true;

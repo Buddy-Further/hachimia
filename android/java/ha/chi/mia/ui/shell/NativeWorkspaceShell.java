@@ -20,7 +20,6 @@ import ha.chi.mia.ui.model.WorkspaceFiles;
 import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeIcons;
-import ha.chi.mia.ui.theme.UiMotion;
 import ha.chi.mia.ui.web.TerminalPane;
 import ha.chi.mia.ui.widgets.CodeBlockView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
@@ -63,11 +62,6 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private boolean overlayDrawerOpen, inMeasure, destroyed;
     private int sysL, sysT, sysR, sysB;
     private WorkspaceGeometry.Plan observedPlan;
-    private final Runnable deferredOverlayBlur = this::applyDeferredOverlayBlur;
-
-    private void applyDeferredOverlayBlur() {
-        if (!destroyed && overlayDrawerOpen) ShellLayoutHelper.applyDrawerBlur(columns.chatBackdrop(), true, theme.dpF(2.5f));
-    }
 
     public NativeWorkspaceShell(Activity act) {
         super(act);
@@ -163,9 +157,9 @@ public final class NativeWorkspaceShell extends FrameLayout {
         });
 
         drawerHost.syncDrawerPlacement(drawerView, true, false);
-        drawerSwipe = OverlayDrawerSwipeHelper.attach(this, centerStack, columns, drawerHost, drawerView, chatView,
+        drawerSwipe = OverlayDrawerSwipeHelper.attach(this, centerStack, drawerHost, drawerView, chatView,
             composerView, surfaces, () -> destroyed, () -> overlayDrawerOpen, open -> overlayDrawerOpen = open,
-            () -> observedPlan, () -> theme, () -> removeCallbacks(deferredOverlayBlur), this::applyDeferredOverlayBlur);
+            () -> observedPlan, () -> theme);
         NativeKeyboardHelper.attach(act, this, this::onSystemInsets, new NativeKeyboardHelper.ImeAnimationDelegate() {
             private int protectedBelowChat;
             @Override public int computeListLiftPx(int startLift, int endLift) {
@@ -327,13 +321,11 @@ public final class NativeWorkspaceShell extends FrameLayout {
         settings.destroy();
         surfaces.destroy();
         uiSync.destroy();
-        removeCallbacks(deferredOverlayBlur);
         unsubscribeFolder.run();
         if (terminal != null) terminal.destroy();
         tools.destroy();
         drawerSwipe.cancel(); columns.destroy(); drawerHost.destroy(); files.destroy();
         chatView.setOverlayCovered(false);
-        ShellLayoutHelper.applyDrawerBlur(columns.chatBackdrop(), false, 0f);
         controller.destroy(); composerView.destroy(); drawerView.destroy(); chatView.destroy();
     }
 
@@ -398,14 +390,12 @@ public final class NativeWorkspaceShell extends FrameLayout {
     private void openOverlayDrawer() {
         drawerSwipe.cancel(); drawerHost.cancelInteractiveSwipe();
         overlayDrawerOpen = true; chatView.setOverlayCovered(true); syncDrawerPlacement();
-        removeCallbacks(deferredOverlayBlur);
-        if (UiMotion.enabled()) postDelayed(deferredOverlayBlur, 225L); else applyDeferredOverlayBlur();
     }
 
     private void closeOverlayDrawer() {
         drawerSwipe.cancel();
         if (!overlayDrawerOpen && !drawerHost.isSwipeActive()) return;
-        if (drawerHost.isSwipeActive()) drawerHost.finishSwipe(false, null);
+        if (drawerHost.isSwipeActive()) drawerHost.finishSwipe(false);
         drawerView.dismissAccountActions(); drawerView.exitNavPinEditMode();
         overlayDrawerOpen = false; syncDrawerPlacement();
     }
@@ -420,10 +410,6 @@ public final class NativeWorkspaceShell extends FrameLayout {
         if (docked || terminalModal) { drawerSwipe.cancel(); drawerHost.cancelInteractiveSwipe(); overlayDrawerOpen = false; }
         drawerHost.syncOverlayWidth(plan.chat().width());
         drawerHost.syncDrawerPlacement(drawerView, docked, overlayDrawerOpen);
-        if (!overlayDrawerOpen && !drawerHost.isSwipeActive()) {
-            removeCallbacks(deferredOverlayBlur);
-            ShellLayoutHelper.applyDrawerBlur(columns.chatBackdrop(), false, 0f);
-        }
         chatView.setOverlayCovered(terminalModal || overlayDrawerOpen || plan.filesOverlay());
         columns.setTerminalModal(terminalModal);
         columns.setChatOccluded(terminalModal || plan.filesOverlay());

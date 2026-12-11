@@ -18,7 +18,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
+import ha.chi.mia.ui.theme.UiToast;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
@@ -420,5 +420,5 @@ public final class NativePathRouteHelper {
     }
 
     private static String safeErr(Exception e) { String m = e.getMessage(); return m == null || m.trim().isEmpty() ? NativeTheme.t("读取失败") : m.trim(); }
-    private static void toast(Activity act, String msg) { if (act != null && msg != null && !msg.isEmpty()) Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
+    private static void toast(Activity act, String msg) { if (act != null && msg != null && !msg.isEmpty()) UiToast.show(act, msg); }
 }
