@@ -118,7 +118,6 @@ const CLAUDE_EFFORT = ["low", "medium", "high", "xhigh", "max"];
 const AGY_EFFORT = ["low", "medium", "high", "xhigh"];
 const OPENAI_EFFORT = ["low", "medium", "high", "xhigh"];
 export function effortLevelsOf(model, p = PROVIDER) {
-  if (p && p.protocol === "openai") return [];
   // 清单可能来自用户可改的 ccapp-providers.json：supported_levels 不是数组时不能原样返回，
   // 否则调用方的 .includes/.join 会抛 TypeError（审查 11-05）
   const lv = model && model.effort && model.effort.supported_levels;
