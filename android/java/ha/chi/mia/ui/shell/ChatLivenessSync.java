@@ -130,7 +130,7 @@ final class ChatLivenessSync {
                 act,
                 new ImageBlock("link:" + action.target().hashCode(), "", "assistant",
                     action.target(), "", action.target(), 0, 0, false),
-                imageLoader, theme
+                imageLoader, theme, NativePathRouteHelper.LIGHTBOX_SHARE
             );
             case LOCAL_FILE -> NativePathRouteHelper.openLocalFallback(act, action, imageLoader, theme);
             case UNSUPPORTED -> Toast.makeText(act, "暂不支持打开链接：" + url, Toast.LENGTH_SHORT).show();

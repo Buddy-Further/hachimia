@@ -120,12 +120,6 @@ final class ChaosConsoleUi {
 
         addSectionTitle(act, t, body, "档位连跑（全自动 + 熔断保护 + 战报导出）");
         addPresetBtn(act, t, body, seedEdit, dlg, "▶ 标准全套流畅度压测（8 关 · 约 10s）", t.accent, NativePerfBench.PRESET_STANDARD);
-        addPresetBtn(act, t, body, seedEdit, dlg, L4WidthComparison.LABEL, t.accent, L4WidthComparison.PRESET);
-        addPresetBtn(act, t, body, seedEdit, dlg, L3SwitchDiag.LABEL, t.accent, L3SwitchDiag.PRESET);
-        addPresetBtn(act, t, body, seedEdit, dlg, GeoCacheComparison.LABEL, t.accent, GeoCacheComparison.PRESET);
-        addPresetBtn(act, t, body, seedEdit, dlg, EdgeWidthComparison.LABEL, t.accent, EdgeWidthComparison.PRESET);
-        addPresetBtn(act, t, body, seedEdit, dlg, CodeDiagComparison.LABEL, t.accent, CodeDiagComparison.PRESET);
-        addPresetBtn(act, t, body, seedEdit, dlg, CodeWidthComparison.LABEL, t.accent, CodeWidthComparison.PRESET);
         addPresetBtn(act, t, body, seedEdit, dlg, "🔥 削峰档 L1~L4（极速流 / 5万行ANSI / 1.2万Diff / 布局粉碎）", t.accent, NativePerfBench.PRESET_PEAK);
         addPresetBtn(act, t, body, seedEdit, dlg, "💣 毁灭档 L7~L10（劈裂毒丸 / 30万字 / 多指2MB / 低内存 / 雪崩）", t.warnColor, NativePerfBench.PRESET_CHAOS);
         addPresetBtn(act, t, body, seedEdit, dlg, "☠️ 全开炼狱模式（全部 14 关连跑 · 约 35s）", t.errColor, NativePerfBench.PRESET_HELL);

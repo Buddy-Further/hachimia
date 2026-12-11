@@ -34,6 +34,7 @@ final class NativeChatController {
 
     interface GlobalListener {
         void onGlobalStreamEvent(NativeStreamEvent ev);
+        default void onSseReconnectFullSync() {}
         void onSessionAdopted(String newSessionId);
         default void onSessionSwitched(String fromSid, String toSid) { onSessionAdopted(toSid); }
         default void onSessionPageTasks(String sid, List<LiveStatusModels.TaskItem> tasks, long fetchStartMs) {}

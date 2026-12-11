@@ -81,7 +81,6 @@ public final class CodeWidthCache {
             statCalls++;
             statBypassed++;
         }
-        if (L3DiagCounters.enabled) L3DiagCounters.onCodeWidthBypass();
     }
 
     /**
@@ -104,10 +103,6 @@ public final class CodeWidthCache {
             } else {
                 statMisses++;
             }
-        }
-        if (L3DiagCounters.enabled) {
-            if (found > 0) L3DiagCounters.onCodeWidthHit();
-            else L3DiagCounters.onCodeWidthMiss();
         }
         return found;
     }

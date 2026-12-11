@@ -1,11 +1,9 @@
 package ha.chi.mia.ui.widgets;
 
-import java.util.Map;
-
 /**
  * 纯 JVM 回归单测：验证 CodeWidthCache 的精确键判等（防同长同 hash 误命中）、
- * 全维度排版/padding/约束隔离、条数与字节预算双重淘汰、三态与 VERIFY 错配记录、
- * clear() 彻底释放以及 L3DiagCounters 计数联动。
+ * 全维度排版/padding/约束隔离、条数与字节预算双重淘汰、三态与 VERIFY 错配记录
+ * 以及 clear() 彻底释放。
  */
 public final class CodeWidthCacheTest {
     private static int checks;
@@ -145,21 +143,16 @@ public final class CodeWidthCacheTest {
         check(vSnap.firstMismatchDetail().contains("predictedW=1015") && vSnap.firstMismatchDetail().contains("actualW=1020"),
             "firstMismatchDetail captures both widths");
 
-        // 6. 与 L3DiagCounters 轻探针计数联动
         CodeWidthCache.clear();
         CodeWidthCache.resetStats();
-        L3DiagCounters.start(Thread.currentThread());
-        L3DiagCounters.setActiveContext(L3DiagCounters.DIR_DIFF, 0);
         CodeWidthCache.Key lk = baseKey("diff_line_1");
         CodeWidthCache.lookup(lk); // miss
         CodeWidthCache.put(lk, 1015);
         CodeWidthCache.lookup(lk); // hit
         CodeWidthCache.recordBypass(); // bypass
-        L3DiagCounters.stop();
-        Map<String, Object> dc = L3DiagCounters.snapshotDir(L3DiagCounters.DIR_DIFF);
-        check((Integer) dc.get("codeWidthHits") == 1, "L3DiagCounters codeWidthHits=1");
-        check((Integer) dc.get("codeWidthMisses") == 1, "L3DiagCounters codeWidthMisses=1");
-        check((Integer) dc.get("codeWidthBypassed") == 1, "L3DiagCounters codeWidthBypassed=1");
+        CodeWidthCache.StatsSnapshot statSnap = CodeWidthCache.statsSnapshot();
+        check(statSnap.hits() == 1 && statSnap.misses() == 1 && statSnap.bypassed() == 1,
+            "statsSnapshot tracks hits/misses/bypassed");
 
         CodeWidthCache.clear();
         CodeWidthCache.StatsSnapshot cleared = CodeWidthCache.statsSnapshot();

@@ -8,6 +8,7 @@ import ha.chi.mia.ui.model.ComposerTextUtil;
 import ha.chi.mia.ui.model.DrawerCodec;
 import ha.chi.mia.ui.model.DrawerLogic;
 import ha.chi.mia.ui.model.DrawerModels;
+import ha.chi.mia.ui.model.DrawerRefreshTracker;
 import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.LiveStatusCodec;
 import ha.chi.mia.ui.model.LiveStatusModels;
@@ -47,6 +48,7 @@ public final class P2NativeChatAndDrawerTest {
         testDrawerCodecAndAgentsLedger();
         testBatch03BookmarkAndBootSessionContracts();
         testBatch05ProjectMoveAndWorkspaceDirContracts();
+        testFloatTimestampsAndDrawerRefreshContracts();
         System.out.println("PASS P2NativeChatAndDrawerTest (" + assertions + " assertions)");
     }
 
@@ -386,6 +388,45 @@ public final class P2NativeChatAndDrawerTest {
         eq(rt3d.effectiveModeForRun("S1", idleRun, ""), "plan",
             "RT-A03 3d: sid-only perm_mode updates idleRun in runModes");
 
+        // Formal-Audit PermMode-CX1: stale in-flight StateSnapshot("default") during pending global switch MUST NOT corrupt restricted sched run
+        PermModeScopeTracker cx1 = new PermModeScopeTracker();
+        LiveStatusModels.ActiveRunInfo cx1Sched = new LiveStatusModels.ActiveRunInfo(
+            "r-sched", "c1", "S1", "cron", "", "", 1000L, false, false, "default", List.of(), List.of());
+        cx1.onSnapshotState("default");
+        cx1.syncFromRuns(List.of(cx1Sched));
+        cx1.onLocalGlobalModeChanged("bypassPermissions");
+        // In-flight stale snapshot from BEFORE switch arrives first
+        cx1.onSnapshotState("default");
+        cx1.syncFromRuns(List.of(cx1Sched));
+        eq(cx1.globalMode(), "bypassPermissions",
+            "Formal PermMode-CX1: stale pre-switch StateSnapshot(default) must not revert globalMode");
+        // Authoritative post-switch snapshot arrives next
+        cx1.onSnapshotState("bypassPermissions");
+        cx1.syncFromRuns(List.of(cx1Sched));
+        eq(cx1.effectiveModeForRun("S1", cx1Sched, "r-sched"), "default",
+            "Formal PermMode-CX1: authoritative StateSnapshot clears suppression so restricted r-sched shows default");
+
+        // Formal-Audit PermMode-CX2: global SSE perm_mode matching already-confirmed globalMode still clears scoped session overrides
+        PermModeScopeTracker cx2 = new PermModeScopeTracker();
+        cx2.onSnapshotState("default");
+        cx2.onPermModeEvent(new NativeStreamEvent.PermModeChanged("plan", "sA", ""), "sA", "", "");
+        eq(cx2.effectiveModeForRun("sA", null, ""), "plan", "Formal PermMode-CX2: sA starts with plan override");
+        assertTrue(cx2.onPermModeEvent(new NativeStreamEvent.PermModeChanged("default", "", ""), "sA", "", ""),
+            "Formal PermMode-CX2: global SSE broadcast matching confirmed globalMode is applied");
+        eq(cx2.effectiveModeForRun("sA", null, ""), "default",
+            "Formal PermMode-CX2: global SSE perm_mode(default) clears sA plan override");
+
+        // Formal-Audit PermMode-CX3 & CX4: blank onLocalGlobalModeChanged is no-op; fullReset hello clears runIdToSid
+        PermModeScopeTracker cx34 = new PermModeScopeTracker();
+        cx34.onPermModeEvent(new NativeStreamEvent.PermModeChanged("plan", "sA", "r-old"), "sA", "r-old", "r-old");
+        cx34.onLocalGlobalModeChanged("   ");
+        eq(cx34.effectiveModeForRun("sA", null, "r-old"), "plan",
+            "Formal PermMode-CX3: whitespace onLocalGlobalModeChanged must not wipe scoped caches");
+        cx34.onSnapshotHello(true, "default");
+        cx34.onPermModeEvent(new NativeStreamEvent.PermModeChanged("plan", "sA", ""), "sA", "", "");
+        eq(cx34.effectiveMode("sB", "r-old"), "default",
+            "Formal PermMode-CX4: fullReset hello clears stale runIdToSid so dead r-old is not resurrected");
+
         // RT-A09: LiveStatusCodec.decodeStrMap 保留 req.pin 空串值（显式钉选默认模型）
         LiveStatusModels.LiveSnapshot pinSnap = LiveStatusCodec.decodeSnapshotObj(MiniJson.asObj(MiniJson.parse(
             "{\"interrupted\":[{\"id\":\"i-empty-pin\",\"sessionId\":\"\",\"text\":\"msg\",\"why\":\"unstarted\","
@@ -593,6 +634,105 @@ public final class P2NativeChatAndDrawerTest {
         );
         ChatState refreshedMoved = moved.withRefreshedInitialPage(movedPage);
         eq(refreshedMoved.cwd(), "/ws/proj-moved", "R2-A12: withRefreshedInitialPage carries updated moved cwd");
+    }
+
+    private static void testFloatTimestampsAndDrawerRefreshContracts() {
+        // 1. Floating-point mtime / lastActiveAt / at across DrawerCodec and LiveStatusCodec
+        DrawerModels.SearchResultPage sr = DrawerCodec.parseSearchResults(
+            "{\"q\":\"float\",\"total\":1,\"results\":[{\"id\":\"s-f\",\"title\":\"T\",\"snippet\":\"...\",\"count\":1,\"inTitle\":true,\"mtime\":1796936815257.4175,\"pinned\":0}]}");
+        eq(sr.results().get(0).mtime(), 1796936815257L, "DrawerCodec search hit parses fractional mtimeMs");
+
+        List<DrawerModels.AgentRecord> ags = DrawerCodec.parseAgentsLedger(
+            "{\"records\":[{\"k\":\"spawn\",\"id\":\"a1\",\"tool\":\"t1\",\"name\":\"worker\",\"at\":1796936815257.875}]}");
+        eq(ags.get(0).at(), 1796936815257L, "DrawerCodec agents ledger parses fractional at");
+
+        LiveStatusModels.LiveSnapshot bgSnap = LiveStatusCodec.decodeSnapshotObj(MiniJson.asObj(MiniJson.parse(
+            "{\"acpBg\":{\"s1\":[{\"id\":\"bg-f\",\"type\":\"shell\",\"desc\":\"cmd\",\"observable\":true,"
+            + "\"startedAt\":1796936810000,\"lastActiveAt\":1796936815257.4175,\"expiresAt\":1796936915257.5}]}}")));
+        List<LiveStatusModels.BgTaskInfo> bgList = bgSnap.bgTasksForSession("s1", "");
+        eq(bgList.size(), 1, "acpBg decoded");
+        eq(bgList.get(0).lastActiveAt(), 1796936815257L, "LiveStatusCodec acpBg parses fractional lastActiveAt");
+        eq(bgList.get(0).expiresAt(), 1796936915257L, "LiveStatusCodec acpBg parses fractional expiresAt");
+
+        // 2. session_created decoding via StreamEventCodec / BlockCodec
+        NativeStreamEvent createdEv = BlockCodec.decodeStreamEvent(
+            "{\"type\":\"session_created\",\"sessionId\":\"s-new-1\",\"runId\":\"r-new-1\",\"cwd\":\"/ws/p\"}");
+        assertTrue(createdEv instanceof NativeStreamEvent.SessionCreated sc
+            && "s-new-1".equals(sc.sessionId()) && "r-new-1".equals(sc.runId()) && "/ws/p".equals(sc.cwd()),
+            "StreamEventCodec decodes session_created");
+
+        // 3. DrawerRefreshTracker: non-resume replay suppressed, resume catchup coalesced on Sync, live events refresh properly
+        DrawerRefreshTracker tracker = new DrawerRefreshTracker();
+        eq(tracker.onEvent(new NativeStreamEvent.Hello("boot1", "c1", 10L, 1, false)), DrawerRefreshTracker.Action.NONE,
+            "initial non-resume hello does not immediately refresh");
+        eq(tracker.onEvent(new NativeStreamEvent.RunLifecycle("run_start", "s-old", "r1", false)), DrawerRefreshTracker.Action.NONE,
+            "replayed run_start during non-resume replay suppressed");
+        eq(tracker.onEvent(new NativeStreamEvent.SessionCreated("s-new", "r1", "/ws")), DrawerRefreshTracker.Action.NONE,
+            "replayed session_created during non-resume replay suppressed");
+        eq(tracker.onEvent(new NativeStreamEvent.RunLifecycle("run_end", "s-old", "r1", false)), DrawerRefreshTracker.Action.NONE,
+            "replayed run_end during non-resume replay suppressed");
+        eq(tracker.onEvent(new NativeStreamEvent.Sync(1)), DrawerRefreshTracker.Action.NONE,
+            "non-resume sync without boot change or meta change does not fire redundant refresh");
+
+        // Live events after Sync
+        eq(tracker.onEvent(new NativeStreamEvent.SessionCreated("s-live-new", "r2", "/ws")), DrawerRefreshTracker.Action.IMMEDIATE,
+            "live session_created triggers immediate refresh");
+        eq(tracker.onEvent(new NativeStreamEvent.SessionGone("s-gone")), DrawerRefreshTracker.Action.IMMEDIATE,
+            "live session_gone triggers immediate refresh");
+        eq(tracker.onEvent(new NativeStreamEvent.RunLifecycle("run_start", "", "r-blank", false)), DrawerRefreshTracker.Action.NONE,
+            "live run_start with blank sessionId does not trigger refresh");
+        eq(tracker.onEvent(new NativeStreamEvent.RunLifecycle("run_start", "s-older", "r-resume", false)), DrawerRefreshTracker.Action.DELAYED,
+            "live run_start resuming existing session schedules delayed refresh");
+        eq(tracker.onEvent(new NativeStreamEvent.RunLifecycle("run_start", "s-older", "r-resume", false)), DrawerRefreshTracker.Action.NONE,
+            "duplicate live run_start for same runId deduplicated");
+        eq(tracker.onEvent(new NativeStreamEvent.RunLifecycle("run_end", "s-older", "r-resume", false)), DrawerRefreshTracker.Action.IMMEDIATE,
+            "live run_end triggers immediate refresh");
+
+        // Resume catchup coalesces multiple missed events into single refresh on Sync
+        eq(tracker.onEvent(new NativeStreamEvent.Hello("boot1", "c2", 20L, 1, true)), DrawerRefreshTracker.Action.NONE,
+            "resume hello starts replay window");
+        eq(tracker.onEvent(new NativeStreamEvent.SessionCreated("s-missed", "r3", "/ws")), DrawerRefreshTracker.Action.NONE,
+            "resume catchup session_created coalesced until sync");
+        eq(tracker.onEvent(new NativeStreamEvent.RunLifecycle("run_end", "s-missed", "r3", false)), DrawerRefreshTracker.Action.NONE,
+            "resume catchup run_end coalesced until sync");
+        eq(tracker.onEvent(new NativeStreamEvent.Sync(1)), DrawerRefreshTracker.Action.IMMEDIATE,
+            "resume sync flushes coalesced refresh once");
+
+        // Gateway restart (boot1 -> boot2) refreshes once on Sync even with resume=false
+        eq(tracker.onEvent(new NativeStreamEvent.Hello("boot2", "c3", 1L, 1, false)), DrawerRefreshTracker.Action.NONE,
+            "gateway restart hello defers refresh to sync");
+        eq(tracker.onEvent(new NativeStreamEvent.Sync(1)), DrawerRefreshTracker.Action.IMMEDIATE,
+            "gateway restart sync triggers single refresh");
+
+        // Interrupted replay #1: resume=true catchup interrupted before Sync -> subsequent Hello must keep pendingOnSync sticky
+        eq(tracker.onEvent(new NativeStreamEvent.Hello("boot2", "c4", 10L, 1, true)), DrawerRefreshTracker.Action.NONE,
+            "interrupted resume catchup hello starts replay");
+        eq(tracker.onEvent(new NativeStreamEvent.SessionCreated("s-dropped-before-sync", "r4", "/ws")), DrawerRefreshTracker.Action.NONE,
+            "interrupted resume catchup records session_created pending");
+        eq(tracker.onEvent(new NativeStreamEvent.Hello("boot2", "c5", 11L, 1, true)), DrawerRefreshTracker.Action.NONE,
+            "reconnect hello before sync keeps prior pendingOnSync");
+        eq(tracker.onEvent(new NativeStreamEvent.Sync(1)), DrawerRefreshTracker.Action.IMMEDIATE,
+            "sync after interrupted resume catchup flushes sticky pending refresh");
+        eq(tracker.onEvent(new NativeStreamEvent.Sync(1)), DrawerRefreshTracker.Action.NONE,
+            "subsequent sync after flush does not repeat refresh");
+
+        // Interrupted replay #2: boot2 -> boot3 restart interrupted before Sync -> next Hello(boot3) keeps pendingOnSync sticky
+        eq(tracker.onEvent(new NativeStreamEvent.Hello("boot3", "c6", 1L, 1, false)), DrawerRefreshTracker.Action.NONE,
+            "interrupted restart hello sets pendingOnSync");
+        eq(tracker.onEvent(new NativeStreamEvent.Hello("boot3", "c7", 1L, 1, false)), DrawerRefreshTracker.Action.NONE,
+            "second hello with same new boot before sync keeps pendingOnSync");
+        eq(tracker.onEvent(new NativeStreamEvent.Sync(1)), DrawerRefreshTracker.Action.IMMEDIATE,
+            "sync after interrupted restart flushes sticky pending refresh");
+
+        // Interrupted replay #3: mid-replay session switch drops stale Sync(gen=1) and starts new Hello(resume=false)
+        eq(tracker.onEvent(new NativeStreamEvent.Hello("boot3", "c8", 5L, 1, true)), DrawerRefreshTracker.Action.NONE,
+            "mid-replay session switch starts resume replay");
+        eq(tracker.onEvent(new NativeStreamEvent.SessionMeta("s-renamed", "rename", "新名字", 0L, false)), DrawerRefreshTracker.Action.NONE,
+            "session_meta during interrupted replay sets pendingOnSync");
+        eq(tracker.onEvent(new NativeStreamEvent.Hello("boot3", "c9", 6L, 1, false)), DrawerRefreshTracker.Action.NONE,
+            "new session hello(resume=false) before prior sync preserves pendingOnSync");
+        eq(tracker.onEvent(new NativeStreamEvent.Sync(1)), DrawerRefreshTracker.Action.IMMEDIATE,
+            "new session sync flushes sticky pending refresh from interrupted replay");
     }
 
     private static void eq(Object actual, Object expected, String msg) {

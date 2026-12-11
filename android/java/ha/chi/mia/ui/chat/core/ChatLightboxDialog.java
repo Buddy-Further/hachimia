@@ -1,11 +1,7 @@
 package ha.chi.mia.ui.chat.core;
 
-import android.app.Activity;
 import android.app.Dialog;
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -16,12 +12,9 @@ import android.graphics.RectF;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Build;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.DisplayCutout;
@@ -52,6 +45,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** 原生全屏图片灯箱（8dp 圆角、0xF0000000 遮罩、底部 .lb-bar 文本按钮、点击遮罩关闭）。 */
 public final class ChatLightboxDialog {
+    /** 宿主注入的统一分享桥接（隔离 ui/chat/core 与根包桥接层）。 */
+    public interface ShareDelegate {
+        boolean isBridgeOnly();
+        java.io.File prepareLocalShareFile(Context appCtx, java.io.File localFile) throws Exception;
+        String sanitizeShareFileName(String rawName);
+        void sendSharedFile(Context uiCtx, java.io.File staged, String mime) throws Exception;
+    }
+
     private ChatLightboxDialog() {}
 
     /** 纯 JVM 可测灯箱栏安全内边距计算：[left, top, right, bottom]。 */
@@ -66,15 +67,36 @@ public final class ChatLightboxDialog {
 
     /** 纯 JVM 可测路径归一化与 brain 只读目录检测（对齐 Web openLightbox normPath）。 */
     public static boolean isBrainReadonlyPath(String rawPath) {
-        if (rawPath == null || rawPath.isEmpty()) return false;
+        String norm = normalizePath(rawPath);
+        return norm.contains("/.gemini/antigravity-cli/brain/");
+    }
+
+    /** 仅拦截不可分享的内部/隐藏 brain 路径（对齐 Web 01-core.js isBlockedBrainPath 与 Share.isBrainArtifact）。 */
+    public static boolean isBlockedBrainSharePath(String rawPath) {
+        String norm = normalizePath(rawPath);
+        String marker = "/.gemini/antigravity-cli/brain/";
+        int idx = norm.indexOf(marker);
+        if (idx < 0) return false;
+        String rest = norm.substring(idx + marker.length());
+        List<String> segs = new ArrayList<>();
+        for (String seg : rest.split("/")) if (!seg.isEmpty()) segs.add(seg);
+        if (segs.size() < 2 || segs.get(0).startsWith(".")) return true;
+        for (int i = 1; i < segs.size(); i++) {
+            String seg = segs.get(i);
+            if (seg.startsWith(".") && !(".user_uploaded".equals(seg) && i < segs.size() - 1)) return true;
+        }
+        return false;
+    }
+
+    private static String normalizePath(String rawPath) {
+        if (rawPath == null || rawPath.isEmpty()) return "";
         List<String> out = new ArrayList<>();
         for (String seg : rawPath.split("/")) {
             if (seg.isEmpty() || ".".equals(seg)) continue;
             if ("..".equals(seg)) { if (!out.isEmpty()) out.remove(out.size() - 1); }
             else out.add(seg);
         }
-        String norm = (rawPath.startsWith("/") ? "/" : "") + String.join("/", out);
-        return norm.contains("/.gemini/antigravity-cli/brain/");
+        return (rawPath.startsWith("/") ? "/" : "") + String.join("/", out);
     }
 
     /** 纯 JVM 可测灯箱标题文件名提取（对齐 Web split("/").pop()）。 */
@@ -87,7 +109,7 @@ public final class ChatLightboxDialog {
         return slash >= 0 && slash + 1 < s.length() ? s.substring(slash + 1) : s;
     }
 
-    public static void show(Context ctx, ImageBlock block, ImageFetcher fetcher, NativeTheme theme) {
+    public static void show(Context ctx, ImageBlock block, ImageFetcher fetcher, NativeTheme theme, ShareDelegate share) {
         if (ctx == null || block == null || fetcher == null) return;
         Dialog dialog = new Dialog(ctx, ThemeDialogHelper.resolveNoAnimDialogTheme(ctx, theme.dark));
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -130,7 +152,7 @@ public final class ChatLightboxDialog {
         capLp.setMarginEnd(theme.dp(10));
         lbBar.addView(caption, capLp);
 
-        boolean hideShare = isBrainReadonlyPath(block.path());
+        boolean hideShare = share == null || isBlockedBrainSharePath(block.path());
         TextView shareBtn = makeBarBtn(ctx, theme, NativeTheme.t("分享"));
         shareBtn.setVisibility(hideShare ? View.GONE : View.VISIBLE);
         lbBar.addView(shareBtn);
@@ -181,15 +203,22 @@ public final class ChatLightboxDialog {
         final Context appCtx = ctx.getApplicationContext();
 
         shareBtn.setOnClickListener(v -> {
-            if (sharing.get()) return;
+            if (sharing.get() || hideShare) return;
+            if (!share.isBridgeOnly() && !block.path().isEmpty()) {
+                java.io.File local = new java.io.File(block.path());
+                if (local.isFile() && local.canRead()) {
+                    shareLocalFileAsync(ctx, appCtx, local, share, sharing);
+                    return;
+                }
+            }
             Bitmap cur = loadedBmp[0];
-            if (cur != null && !cur.isRecycled()) { shareBitmapAsync(ctx, appCtx, cur, block, fileName, sharing); return; }
+            if (cur != null && !cur.isRecycled()) { shareBitmapAsync(ctx, appCtx, cur, block, fileName, share, sharing); return; }
             sharing.set(true);
             fetcher.loadImage(block.path(), block.url(), maxW, maxH, new ImageFetcher.Callback() {
                 @Override public void onLoaded(Bitmap bitmap) {
                     if (bitmap != null && !bitmap.isRecycled()) {
                         loadedBmp[0] = bitmap;
-                        shareBitmapAsync(ctx, appCtx, bitmap, block, fileName, sharing);
+                        shareBitmapAsync(ctx, appCtx, bitmap, block, fileName, share, sharing);
                     } else { sharing.set(false); toastMain(appCtx, NativeTheme.t("分享失败")); }
                 }
                 @Override public void onError(String reason) { sharing.set(false); toastMain(appCtx, NativeTheme.t("分享失败")); }
@@ -228,18 +257,14 @@ public final class ChatLightboxDialog {
         win.getDecorView().setPadding(0, 0, 0, 0);
         win.setStatusBarColor(Color.TRANSPARENT);
         win.setNavigationBarColor(Color.TRANSPARENT);
-        if (Build.VERSION.SDK_INT >= 30) {
-            win.setDecorFitsSystemWindows(false);
-        } else {
-            win.getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-        }
+        if (Build.VERSION.SDK_INT >= 30) win.setDecorFitsSystemWindows(false);
+        else win.getDecorView().setSystemUiVisibility(
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         WindowManager.LayoutParams wlp = win.getAttributes();
-        if (Build.VERSION.SDK_INT >= 30) {
-            wlp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-            win.setAttributes(wlp);
-        } else if (Build.VERSION.SDK_INT >= 28) {
-            wlp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        if (Build.VERSION.SDK_INT >= 28) {
+            wlp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             win.setAttributes(wlp);
         }
     }
@@ -266,56 +291,69 @@ public final class ChatLightboxDialog {
         return btn;
     }
 
-    private static void shareBitmapAsync(
-        Context uiCtx, Context appCtx, Bitmap bmp, ImageBlock block, String fileName, AtomicBoolean sharing
-    ) {
+    private static void shareLocalFileAsync(Context uiCtx, Context appCtx, java.io.File localFile, ShareDelegate share, AtomicBoolean sharing) {
         sharing.set(true);
         new Thread(() -> {
-            Uri inserted = null;
-            ContentResolver cr = appCtx.getContentResolver();
+            try {
+                java.io.File staged = share.prepareLocalShareFile(appCtx, localFile);
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    if (uiCtx instanceof android.app.Activity a && (a.isFinishing() || a.isDestroyed())) return;
+                    try { share.sendSharedFile(uiCtx, staged, ""); }
+                    catch (Exception e) { toastMain(appCtx, NativeTheme.t("分享失败")); }
+                });
+            } catch (Exception e) {
+                String msg = e.getMessage();
+                toastMain(appCtx, (msg != null && !msg.trim().isEmpty()) ? msg.trim() : NativeTheme.t("分享失败"));
+            } finally { sharing.set(false); }
+        }, "hachimia-share-img-file").start();
+    }
+
+    private static void shareBitmapAsync(Context uiCtx, Context appCtx, Bitmap bmp, ImageBlock block, String fileName, ShareDelegate share, AtomicBoolean sharing) {
+        sharing.set(true);
+        new Thread(() -> {
+            java.io.File sub = null;
             try {
                 String src = (!block.path().isEmpty() ? block.path() : block.url()).toLowerCase(Locale.ROOT);
                 boolean isJpeg = src.endsWith(".jpg") || src.endsWith(".jpeg");
                 Bitmap.CompressFormat fmt = isJpeg ? Bitmap.CompressFormat.JPEG : Bitmap.CompressFormat.PNG;
                 String mime = isJpeg ? "image/jpeg" : "image/png";
-                String displayName = (fileName != null && !fileName.isEmpty())
+                String rawName = (fileName != null && !fileName.isEmpty())
                     ? fileName : ("hachimia_" + System.currentTimeMillis() + (isJpeg ? ".jpg" : ".png"));
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Images.Media.DISPLAY_NAME, displayName);
-                values.put(MediaStore.Images.Media.MIME_TYPE, mime);
-                if (Build.VERSION.SDK_INT >= 29) {
-                    values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/hachimia");
-                    values.put(MediaStore.Images.Media.IS_PENDING, 1);
+                String safeName = share.sanitizeShareFileName(rawName);
+                String lowerSafe = safeName.toLowerCase(Locale.ROOT);
+                if (!lowerSafe.endsWith(".png") && !lowerSafe.endsWith(".jpg") && !lowerSafe.endsWith(".jpeg")) {
+                    safeName = safeName + (isJpeg ? ".jpg" : ".png");
                 }
-                inserted = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-                if (inserted == null) throw new IllegalStateException("MediaStore insert returned null");
-                try (OutputStream out = cr.openOutputStream(inserted)) {
-                    if (out == null || !bmp.compress(fmt, isJpeg ? 95 : 100, out)) throw new IllegalStateException("Bitmap compress failed");
+                java.io.File dir = new java.io.File(appCtx.getFilesDir(), "cache/share/img");
+                if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("Cannot create share img dir");
+                long cutoff = System.currentTimeMillis() - 24L * 3600L * 1000L;
+                java.io.File[] old = dir.listFiles();
+                if (old != null) for (java.io.File o : old) if (o.lastModified() < cutoff) deleteQuiet(o);
+                java.security.SecureRandom rng = new java.security.SecureRandom();
+                do { sub = new java.io.File(dir, Long.toString(System.currentTimeMillis(), 36) + "-" + Integer.toHexString(rng.nextInt())); } while (sub.exists());
+                if (!sub.mkdirs()) throw new IllegalStateException("Cannot create share img subdir");
+                java.io.File outFile = new java.io.File(sub, safeName);
+                try (OutputStream out = new java.io.FileOutputStream(outFile)) {
+                    if (!bmp.compress(fmt, isJpeg ? 95 : 100, out)) throw new IllegalStateException("Bitmap compress failed");
                 }
-                if (Build.VERSION.SDK_INT >= 29) {
-                    ContentValues ready = new ContentValues();
-                    ready.put(MediaStore.Images.Media.IS_PENDING, 0);
-                    cr.update(inserted, ready, null, null);
-                }
-                final Uri shareUri = inserted;
+                final java.io.File staged = outFile;
                 new Handler(Looper.getMainLooper()).post(() -> {
-                    try {
-                        Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, shareUri)
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        Intent chooser = Intent.createChooser(send, displayName).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        if (!(uiCtx instanceof Activity)) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        uiCtx.startActivity(chooser);
-                    } catch (Exception e) { toastMain(appCtx, NativeTheme.t("分享失败")); }
+                    if (uiCtx instanceof android.app.Activity a && (a.isFinishing() || a.isDestroyed())) return;
+                    try { share.sendSharedFile(uiCtx, staged, mime); }
+                    catch (Exception e) { toastMain(appCtx, NativeTheme.t("分享失败")); }
                 });
             } catch (Exception e) {
-                if (inserted != null) {
-                    try { cr.delete(inserted, null, null); } catch (Exception ignored) { /* 忽略清理未完成的 MediaStore 记录异常 */ }
-                }
+                deleteQuiet(sub);
                 toastMain(appCtx, NativeTheme.t("分享失败"));
-            } finally {
-                sharing.set(false);
-            }
+            } finally { sharing.set(false); }
         }, "hachimia-share-img").start();
+    }
+
+    private static void deleteQuiet(java.io.File target) {
+        if (target == null || !target.exists()) return;
+        java.io.File[] kids = target.isDirectory() ? target.listFiles() : null;
+        if (kids != null) for (java.io.File k : kids) deleteQuiet(k);
+        if (!target.delete()) { /* 忽略清理临时分享图片失败 */ }
     }
 
     private static void toastMain(Context appCtx, String msg) {

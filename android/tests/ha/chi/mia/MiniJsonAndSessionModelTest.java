@@ -1,9 +1,11 @@
 package ha.chi.mia;
 
+import ha.chi.mia.ui.model.DrawerLogic;
+import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.MiniJson;
-import ha.chi.mia.ui.model.NativeSettingsStatus;
 import ha.chi.mia.ui.model.SessionSummary;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -78,35 +80,56 @@ public final class MiniJsonAndSessionModelTest {
         String repoRoot = System.getProperty("repo.root", "");
         check("repo.root property passed", !repoRoot.isEmpty());
 
-        settingsSummaries();
+        timestampMsAndFloatMtimeRegressions();
         if (fail > 0) System.exit(1);
         System.out.println("PASS MiniJsonAndSessionModelTest");
     }
 
-    private static void settingsSummaries() {
-        eq("unavailable privilege is not permission denied", NativeSettingsStatus.privilege(Map.of()).get(0).subtitle(), "状态未知");
-        eq("known privilege state", NativeSettingsStatus.privilege(Map.of("state", "no_permission")).get(0).subtitle(), "未授权");
-        eq("system suppresses preferred notification", NativeSettingsStatus.notifications(Map.of(
-            "ok", true, "system", false, "done", true)).get(1).subtitle(), "系统已关闭");
-        eq("unsupported device does not imply off", NativeSettingsStatus.device(Map.of("ok", false)).get(0).subtitle(), "状态未知");
-        eq("no fresh facts is not 0 passed / 0 failed", NativeSettingsStatus.diagnostics(Map.of("supported", true)).size(), 1);
-        eq("diagnostics use only aggregate counts", NativeSettingsStatus.diagnostics(Map.of(
-            "supported", true, "at", 42L, "pass", 7L, "fail", List.of("sensitive from diagnostic log"))).get(1).value(), "7 / 1");
-        var energy = NativeSettingsStatus.energy(Map.of("ok", true, "view", "day", "native", true,
-            "bars", List.of(Map.of("c", 1000), Map.of("c", 0, "s", 42)), "battery", Map.of("level", 80)));
-        // Today only, using true zero for a measured zero; a missing sample does not become zero.
-        eq("latest day, not total", energy.get(0).value(), java.text.NumberFormat.getNumberInstance().format(0) + " s");
-        eq("missing energy field not fabricated", energy.stream().noneMatch(row -> "整机掉电".equals(row.title())), true);
-        eq("current battery sample", energy.get(2).value(), java.text.NumberFormat.getNumberInstance().format(80) + "%");
-        var updates = NativeSettingsStatus.updates(Map.of("ok", true, "items", List.of(
-            Map.of("id", "fake", "state", "ready"),
-            Map.of("id", "app", "state", "available", "current", "v0.2.14", "latest", "0.2.15", "message", "ignore upstream message"),
-            Map.of("id", "claude", "state", "unknown", "current", "https://example.invalid/untrusted"))));
-        eq("only known update ids", updates.size(), 2);
-        eq("current and latest versions", updates.get(0).value(), "v0.2.14 → 0.2.15");
-        eq("non-version text cannot leak", updates.get(1).value(), "");
-        var upToDate = NativeSettingsStatus.updates(Map.of("ok", true, "items", List.of(
-            Map.of("id", "app", "state", "uptodate", "current", "0.2.15", "latest", "0.2.14"))));
-        eq("up-to-date package does not suggest a downgrade", upToDate.get(0).value(), "0.2.15");
+    private static void timestampMsAndFloatMtimeRegressions() {
+        Map<String, Object> parsed = MiniJson.asObj(MiniJson.parse(
+            "{\"intMs\":1796936815257,\"floatMs\":1796936815257.4175,\"highFrac\":1796936815257.999,"
+            + "\"zero\":0,\"zeroF\":0.0,\"negZero\":-0.0,\"negInt\":-5,\"negFloat\":-0.25,"
+            + "\"maxSafe\":9007199254740991.0,\"overSafe\":9007199254740992.0,\"sciOver\":1e30,"
+            + "\"str\":\"1796936815257\",\"nil\":null}"
+        ));
+        // B6-13 invariant: exactLong / numLong MUST still reject fractional doubles and overflows
+        eq("B6-13 exactLong still rejects floatMs", MiniJson.exactLong(parsed, "floatMs"), null);
+        eq("B6-13 numLong still rejects floatMs", MiniJson.numLong(parsed, "floatMs", 0L), 0L);
+
+        // numTimestampMs accepts non-negative integer & floating-point ms (floored), rejects invalid bounds
+        eq("numTimestampMs intMs", MiniJson.numTimestampMs(parsed, "intMs", -1L), 1796936815257L);
+        eq("numTimestampMs floatMs floors fraction", MiniJson.numTimestampMs(parsed, "floatMs", 0L), 1796936815257L);
+        eq("numTimestampMs highFrac floors without rounding up", MiniJson.numTimestampMs(parsed, "highFrac", 0L), 1796936815257L);
+        eq("numTimestampMs zero", MiniJson.numTimestampMs(parsed, "zero", 99L), 0L);
+        eq("numTimestampMs zeroF", MiniJson.numTimestampMs(parsed, "zeroF", 99L), 0L);
+        eq("numTimestampMs negZero", MiniJson.numTimestampMs(parsed, "negZero", 99L), 0L);
+        eq("numTimestampMs rejects negInt", MiniJson.numTimestampMs(parsed, "negInt", 77L), 77L);
+        eq("numTimestampMs rejects negFloat", MiniJson.numTimestampMs(parsed, "negFloat", 77L), 77L);
+        eq("numTimestampMs accepts MAX_EXACT_DOUBLE_INT", MiniJson.numTimestampMs(parsed, "maxSafe", 0L), 9007199254740991L);
+        eq("numTimestampMs rejects overSafe 2^53", MiniJson.numTimestampMs(parsed, "overSafe", 77L), 77L);
+        eq("numTimestampMs rejects sciOver 1e30", MiniJson.numTimestampMs(parsed, "sciOver", 77L), 77L);
+        eq("numTimestampMs rejects string", MiniJson.numTimestampMs(parsed, "str", 77L), 77L);
+        eq("numTimestampMs rejects null", MiniJson.numTimestampMs(parsed, "nil", 77L), 77L);
+        eq("numTimestampMs rejects missing", MiniJson.numTimestampMs(parsed, "missing", 77L), 77L);
+
+        Map<String, Object> nonFinite = new LinkedHashMap<>();
+        nonFinite.put("nan", Double.NaN);
+        nonFinite.put("posInf", Double.POSITIVE_INFINITY);
+        nonFinite.put("negInf", Double.NEGATIVE_INFINITY);
+        eq("numTimestampMs rejects NaN", MiniJson.numTimestampMs(nonFinite, "nan", 55L), 55L);
+        eq("numTimestampMs rejects +Inf", MiniJson.numTimestampMs(nonFinite, "posInf", 55L), 55L);
+        eq("numTimestampMs rejects -Inf", MiniJson.numTimestampMs(nonFinite, "negInf", 55L), 55L);
+
+        // Regression: floating-point mtimeMs from Node fs.statSync must NOT degrade to 0L ("更早")
+        long nowMs = 1796936815257L;
+        String floatSessionsJson = "{\"workspace\":\"/ws\",\"total\":1,\"sessions\":["
+            + "{\"id\":\"s-today-float\",\"title\":\"今日浮点 mtime\",\"mtime\":1796936815257.4175,\"pinned\":0,\"misc\":false,\"sizeKb\":4,\"cwd\":\"/ws\"}"
+            + "]}";
+        SessionSummary.Page floatPage = SessionSummary.parsePage(floatSessionsJson);
+        eq("float mtime parsed as today ms", floatPage.sessions().get(0).mtime(), 1796936815257L);
+        List<DrawerModels.SessionGroup> sidebarGroups = DrawerLogic.groupSidebarSessions(floatPage.sessions(), nowMs);
+        eq("float mtime lands in today group", sidebarGroups.size(), 1);
+        eq("float mtime group key is today", sidebarGroups.get(0).key(), "today");
+        eq("float mtime group label is 今天", sidebarGroups.get(0).label(), "今天");
     }
 }

@@ -8,7 +8,7 @@ public final class IdleFrameProbeTest {
     public static void main(String[] args) {
         var raw = new StackTraceElement[] {
             frame(IdleFrameProbe.class.getName() + "$Phase", "record"),
-            frame("ha.chi.mia.ui.widgets.IdleScrollTrace$TracedHorizontalScrollView", "invalidate"),
+            frame(NativePerfBench.class.getName() + "$BenchSession$1", "onDescendantInvalidated"),
             frame("android.view.View", "onDrawScrollBars"), frame("android.view.View", "draw") };
         var caller = IdleFrameProbe.callerFrames(raw);
         if (!caller.equals(List.of("android.view.View.onDrawScrollBars:11", "android.view.View.draw:11")))

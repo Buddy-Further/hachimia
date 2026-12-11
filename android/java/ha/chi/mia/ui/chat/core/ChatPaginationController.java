@@ -53,6 +53,7 @@ public final class ChatPaginationController {
     private boolean hasMoreOlder;
     private boolean hasMoreNewer;
     private boolean lastJumpVisible;
+    private final ChatExpandAnchorHelper.ToggleAnchorState toggleAnchor = new ChatExpandAnchorHelper.ToggleAnchorState();
 
     public ChatPaginationController(
         RecyclerView recyclerView,
@@ -84,17 +85,17 @@ public final class ChatPaginationController {
             public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
                 if (shouldIgnoreLayoutZeroScroll(dx, dy, rv.isInLayout())) return;
                 if (dy < 0 && userDragging) {
-                    int range = rv.computeVerticalScrollRange();
-                    int extent = rv.computeVerticalScrollExtent();
-                    int offset = rv.computeVerticalScrollOffset();
-                    boolean canDown = range > extent && (offset + extent) < range;
-                    if (!isNearBottomPx(range, extent, offset, dragUnstickPx, canDown)) {
+                    if (!isCurrentNearBottom(dragUnstickPx)) {
                         if (stickToBottom) {
                             stickToBottom = false;
                             notifyJumpBtn();
                         }
                     }
                 } else if (!userDragging || dy > 0) {
+                    if (ChatExpandAnchorHelper.shouldReleaseExpandHoldOnScroll(
+                        toggleAnchor.isUserExpandHold(), dy, isCurrentNearBottom(dragUnstickPx))) {
+                        toggleAnchor.releaseUserExpandHold();
+                    }
                     updateStickState();
                 }
                 if (dy > 0) anchoredInitialMode = false;
@@ -127,40 +128,22 @@ public final class ChatPaginationController {
         });
     }
 
-    public void setOnNeedLoadNewer(Runnable onNeedLoadNewer) {
-        this.onNeedLoadNewer = onNeedLoadNewer;
-    }
+    public void setOnNeedLoadNewer(Runnable onNeedLoadNewer) { this.onNeedLoadNewer = onNeedLoadNewer; }
 
     public static boolean shouldTriggerLoadNewer(
-        boolean hasMoreNewer,
-        boolean anchoredInitialMode,
-        boolean loadingNewer,
-        int lastVisible,
-        int itemCount
+        boolean hasMoreNewer, boolean anchoredInitialMode, boolean loadingNewer, int lastVisible, int itemCount
     ) {
-        return hasMoreNewer
-            && !anchoredInitialMode
-            && !loadingNewer
-            && itemCount > 0
-            && lastVisible >= 0
-            && lastVisible >= itemCount - LOAD_OLDER_THRESHOLD;
+        return hasMoreNewer && !anchoredInitialMode && !loadingNewer
+            && itemCount > 0 && lastVisible >= 0 && lastVisible >= itemCount - LOAD_OLDER_THRESHOLD;
     }
 
     public void resetForNewSession() {
-        stickToBottom = true;
-        pendingInitialScrollToEnd = true;
-        anchoredInitialMode = false;
-        pendingPrependCommit = false;
-        pendingAnchorBlockId = "";
-        pendingAnchorTopOffset = 0;
-        anchorPreCommitPos = -1;
-        olderLoadRequested = false;
-        olderCooldownUntilMs = 0L;
-        newerLoadRequested = false;
-        newerCooldownUntilMs = 0L;
-        hasDroppedFromBottom = false;
-        hasMoreOlder = false;
-        hasMoreNewer = false;
+        stickToBottom = true; pendingInitialScrollToEnd = true; anchoredInitialMode = false;
+        pendingPrependCommit = false; pendingAnchorBlockId = ""; pendingAnchorTopOffset = 0; anchorPreCommitPos = -1;
+        olderLoadRequested = false; olderCooldownUntilMs = 0L;
+        newerLoadRequested = false; newerCooldownUntilMs = 0L;
+        hasDroppedFromBottom = false; hasMoreOlder = false; hasMoreNewer = false;
+        toggleAnchor.resetAll();
         notifyJumpBtn();
     }
 
@@ -173,9 +156,7 @@ public final class ChatPaginationController {
         notifyJumpBtn();
     }
 
-    public void setHasMoreOlder(boolean hasMoreOlder) {
-        this.hasMoreOlder = hasMoreOlder;
-    }
+    public void setHasMoreOlder(boolean hasMoreOlder) { this.hasMoreOlder = hasMoreOlder; }
 
     public void setHasMoreNewer(boolean hasMoreNewer) {
         if (hasMoreNewer) {
@@ -189,25 +170,35 @@ public final class ChatPaginationController {
         }
     }
 
-    public void markOlderLoadFinished() {
-        olderLoadRequested = false;
-        olderCooldownUntilMs = 0L;
-    }
+    public void markOlderLoadFinished() { olderLoadRequested = false; olderCooldownUntilMs = 0L; }
 
     /** 翻旧页失败时施加 1000ms 冷却，防停在顶部阈值处 144Hz 连续重发请求。 */
-    public void markOlderLoadFailed() {
-        olderCooldownUntilMs = SystemClock.uptimeMillis() + OLDER_RETRY_COOLDOWN_MS;
-        olderLoadRequested = false;
+    public void markOlderLoadFailed() { olderCooldownUntilMs = SystemClock.uptimeMillis() + OLDER_RETRY_COOLDOWN_MS; olderLoadRequested = false; }
+
+    public void markNewerLoadFinished() { newerLoadRequested = false; newerCooldownUntilMs = 0L; }
+
+    public void markNewerLoadFailed() { newerCooldownUntilMs = SystemClock.uptimeMillis() + OLDER_RETRY_COOLDOWN_MS; newerLoadRequested = false; }
+
+    /** 标记用户主动展开/收起虚拟化工具组的锚点；展开时立即暂停流式自动贴底。 */
+    public void prepareToggleAnchor(String blockId, boolean hasOffset, int topOffset, boolean expanding, boolean liveStreaming) {
+        prepareToggleAnchor(blockId, hasOffset, topOffset, expanding, liveStreaming, false);
     }
 
-    public void markNewerLoadFinished() {
-        newerLoadRequested = false;
-        newerCooldownUntilMs = 0L;
+    public void prepareToggleAnchor(
+        String blockId, boolean hasOffset, int topOffset, boolean expanding, boolean liveStreaming, boolean clampCollapse
+    ) {
+        toggleAnchor.prepare(blockId, hasOffset, topOffset, expanding, liveStreaming, clampCollapse);
+        if (expanding) { stickToBottom = false; notifyJumpBtn(); }
     }
 
-    public void markNewerLoadFailed() {
-        newerCooldownUntilMs = SystemClock.uptimeMillis() + OLDER_RETRY_COOLDOWN_MS;
-        newerLoadRequested = false;
+    public void clearPendingToggleAnchor() { toggleAnchor.clearPending(); }
+
+    public void syncLiveHint(boolean live) { toggleAnchor.setLiveHint(live); }
+
+    /** 就地折叠块（步骤/思考/子代理/代码块）展开时同步暂停流式自动贴底，收起时释放暂停态。 */
+    public void markInPlaceExpand(boolean expanding, boolean liveStreaming) {
+        toggleAnchor.onInPlaceToggle(expanding, liveStreaming);
+        if (expanding) { stickToBottom = false; notifyJumpBtn(); }
     }
 
     /** 标记即将发生翻旧页提交（不在 diff 前冻结旧像素偏移）。 */
@@ -230,6 +221,7 @@ public final class ChatPaginationController {
      * 严禁调用 adapter.getBlock(first)，因 AsyncListDiffer.latchList() 已替换底层列表。
      */
     public int samplePrependAnchorAtCommit() {
+        toggleAnchor.resampleIfPending(recyclerView, layoutManager);
         if (!pendingPrependCommit) return -1;
         int first = layoutManager.findFirstVisibleItemPosition();
         if (first == RecyclerView.NO_POSITION) return -1;
@@ -253,28 +245,16 @@ public final class ChatPaginationController {
 
     /** 纯 JVM 可测的提交后锚点决策器。 */
     public static PrependDecision decidePrependCommit(
-        int itemCount,
-        boolean pendingInitialScrollToEnd,
-        boolean pendingPrependCommit,
-        boolean pureTopPrepend,
-        boolean hasAttachedChildren,
-        boolean hasAnchorBlockId,
-        boolean stickToBottom,
-        boolean liveStreaming
+        int itemCount, boolean pendingInitialScrollToEnd, boolean pendingPrependCommit, boolean pureTopPrepend,
+        boolean hasAttachedChildren, boolean hasAnchorBlockId, boolean stickToBottom, boolean liveStreaming
     ) {
         return decidePrependCommit(itemCount, pendingInitialScrollToEnd, pendingPrependCommit, pureTopPrepend,
             hasAttachedChildren, hasAnchorBlockId, stickToBottom, liveStreaming, false);
     }
 
     public static PrependDecision decidePrependCommit(
-        int itemCount,
-        boolean pendingInitialScrollToEnd,
-        boolean pendingPrependCommit,
-        boolean pureTopPrepend,
-        boolean hasAttachedChildren,
-        boolean hasAnchorBlockId,
-        boolean stickToBottom,
-        boolean liveStreaming,
+        int itemCount, boolean pendingInitialScrollToEnd, boolean pendingPrependCommit, boolean pureTopPrepend,
+        boolean hasAttachedChildren, boolean hasAnchorBlockId, boolean stickToBottom, boolean liveStreaming,
         boolean hasMoreNewerOrAnchored
     ) {
         if (itemCount <= 0) return PrependDecision.NONE;
@@ -292,30 +272,23 @@ public final class ChatPaginationController {
     }
 
     /** AsyncListDiffer 提交完成后按策略保位、降级对齐或贴底跟随。 */
-    public void onListCommitted(boolean liveStreaming) {
-        onListCommitted(liveStreaming, false);
-    }
+    public void onListCommitted(boolean liveStreaming) { onListCommitted(liveStreaming, false); }
 
     public void onListCommitted(boolean liveStreaming, boolean pureTopPrepend) {
+        toggleAnchor.setLastLiveStreaming(liveStreaming);
         int count = adapter.getItemCount();
         String captured = pendingAnchorBlockId;
         int offset = pendingAnchorTopOffset;
         boolean anchoredOrMoreNewer = hasMoreNewer || anchoredInitialMode;
         if (anchoredOrMoreNewer) pendingInitialScrollToEnd = false;
         PrependDecision decision = decidePrependCommit(
-            count,
-            pendingInitialScrollToEnd,
-            pendingPrependCommit,
-            pureTopPrepend,
-            layoutManager.getChildCount() > 0,
-            !captured.isEmpty(),
-            stickToBottom,
-            liveStreaming,
-            anchoredOrMoreNewer
+            count, pendingInitialScrollToEnd, pendingPrependCommit, pureTopPrepend,
+            layoutManager.getChildCount() > 0, !captured.isEmpty(), stickToBottom, liveStreaming, anchoredOrMoreNewer
         );
 
         if (count <= 0) {
             clearPrependState();
+            toggleAnchor.clearPending();
             return;
         }
 
@@ -331,13 +304,27 @@ public final class ChatPaginationController {
         if (pendingPrependCommit) {
             clearPrependState();
             olderCooldownUntilMs = 0L;
-            if (decision == PrependDecision.SCROLL_FALLBACK) {
+            boolean appliedToggle = decision == PrependDecision.SCROLL_FALLBACK
+                && toggleAnchor.applyAndClear(recyclerView, layoutManager, adapter);
+            toggleAnchor.clearPending();
+            if (!appliedToggle && decision == PrependDecision.SCROLL_FALLBACK) {
                 int newPos = adapter.findBlockPosition(captured);
-                if (newPos >= 0) {
-                    layoutManager.scrollToPositionWithOffset(newPos, offset);
-                }
+                if (newPos >= 0) layoutManager.scrollToPositionWithOffset(newPos, offset);
             }
-            updateStickState();
+            if (decision == PrependDecision.SCROLL_FALLBACK) {
+                ChatExpandAnchorHelper.postAfterLayout(recyclerView, layoutManager, this::updateStickState);
+            } else {
+                updateStickState();
+            }
+            return;
+        }
+
+        if (ChatExpandAnchorHelper.decideToggleCommit(
+                count, pendingInitialScrollToEnd, anchoredOrMoreNewer, false, toggleAnchor.hasPending())
+                == ChatExpandAnchorHelper.ExpandCommitAction.ANCHOR_TOGGLE) {
+            toggleAnchor.applyAndClear(recyclerView, layoutManager, adapter);
+            notifyJumpBtn();
+            ChatExpandAnchorHelper.postAfterLayout(recyclerView, layoutManager, this::updateStickState);
             return;
         }
 
@@ -391,6 +378,7 @@ public final class ChatPaginationController {
 
     public void scrollToBottomImmediate() {
         anchoredInitialMode = false;
+        toggleAnchor.resetAll();
         recyclerView.stopScroll();
         int count = adapter.getItemCount();
         if (count <= 0) return;
@@ -401,8 +389,14 @@ public final class ChatPaginationController {
         notifyJumpBtn();
     }
 
-    public boolean isStickingToBottom() {
-        return stickToBottom;
+    public boolean isStickingToBottom() { return stickToBottom; }
+
+    private boolean isCurrentNearBottom(int thresholdPx) {
+        int range = recyclerView.computeVerticalScrollRange();
+        int extent = recyclerView.computeVerticalScrollExtent();
+        int offset = recyclerView.computeVerticalScrollOffset();
+        boolean canDown = range > extent && (offset + extent) < range;
+        return isNearBottomPx(range, extent, offset, thresholdPx, canDown);
     }
 
     public void updateStickState() {
@@ -412,14 +406,19 @@ public final class ChatPaginationController {
             notifyJumpBtn();
             return;
         }
-        int last = layoutManager.findLastVisibleItemPosition();
-        if (last == RecyclerView.NO_POSITION) {
-            return;
-        }
+        if (layoutManager.findLastVisibleItemPosition() == RecyclerView.NO_POSITION) return;
         int range = recyclerView.computeVerticalScrollRange();
         int extent = recyclerView.computeVerticalScrollExtent();
         int offset = recyclerView.computeVerticalScrollOffset();
         boolean canDown = range > extent && (offset + extent) < range;
+        boolean layoutPending = toggleAnchor.hasPending() || recyclerView.isLayoutRequested();
+        if (ChatExpandAnchorHelper.shouldKeepUserExpandHold(
+                toggleAnchor.isUserExpandHold(), canDown, toggleAnchor.lastLiveStreaming(), layoutPending)) {
+            stickToBottom = false;
+            notifyJumpBtn();
+            return;
+        }
+        toggleAnchor.releaseUserExpandHold();
         stickToBottom = !hasMoreNewer && isNearBottomPx(range, extent, offset, stickThresholdPx, canDown);
         notifyJumpBtn();
     }

@@ -62,6 +62,7 @@ public final class QiusuoComposerDrawerTest {
         testDrawerAndWorkspaceControllerM5Contracts();
         testQiusuoParityDrawerAgentsAndComposer();
         testBatch01CrossProviderPickFix11();
+        testComposerMetaPillOpenAiPrefix();
         testBatch01NewChatRapidSendFix12();
         testBatch01UploadAdoptOwnerFix13();
         testBatch01SystemShareSwitchFix6();
@@ -648,6 +649,28 @@ public final class QiusuoComposerDrawerTest {
             "sid-1", "gemini-key", Map.of("provider", "ignored", "model", "ignored"), "proj-ignored");
         check("/api/models?sid=sid-1&browse=gemini-key".equals(existingPath),
             "#11: existing session models path omits draft pin/project: " + existingPath);
+    }
+
+    private static void testComposerMetaPillOpenAiPrefix() throws Exception {
+        Class<?> helperCls = Class.forName("ha.chi.mia.ui.composer.ComposerMetaPillHelper");
+        Method fmt = helperCls.getDeclaredMethod("formatModelLabelText",
+            ComposerModels.SessionModelInfo.class, String.class);
+        fmt.setAccessible(true);
+
+        ComposerModels.SessionModelInfo oai = new ComposerModels.SessionModelInfo(
+            "openai", "gpt-6.2-astra", "gpt-6.2-astra", "xhigh", "xhigh", true, "antigravity", "gemini-4-neon", "xhigh");
+        check("OpenAI · gpt-6.2-astra · xhigh".equals(fmt.invoke(null, oai, "")),
+            "openai session shows OpenAI prefix with model and effort");
+
+        ComposerModels.SessionModelInfo oaiClaude = new ComposerModels.SessionModelInfo(
+            "openai", "claude-opus-5-5", "claude-opus-5-5", "", "", true, "antigravity", "", "");
+        check("OpenAI · Opus 5.5".equals(fmt.invoke(null, oaiClaude, "")),
+            "openai session with claude model name still distinguishes OpenAI prefix");
+
+        ComposerModels.SessionModelInfo ag = new ComposerModels.SessionModelInfo(
+            "antigravity", "claude-opus-5-5", "", "xhigh", "xhigh", true, "antigravity", "gemini-4-neon", "xhigh");
+        check("Opus 5.5 · xhigh".equals(fmt.invoke(null, ag, "")),
+            "antigravity session stays compact without OpenAI prefix");
     }
 
     private static void testBatch01NewChatRapidSendFix12() throws Exception {

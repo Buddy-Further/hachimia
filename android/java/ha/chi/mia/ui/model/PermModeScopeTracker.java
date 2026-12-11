@@ -16,6 +16,7 @@ public final class PermModeScopeTracker {
     private String globalMode = "default";
     private String lastMatchedBlankRunId = "";
     private boolean pendingGlobalSnapshotSync;
+    private String pendingFromGlobalMode = "";
     private boolean globalSnapshotConfirmed;
     private final Map<String, String> sessionModes = new BoundedScopeMap();
     private final Map<String, String> sessionModeRunIds = new BoundedScopeMap();
@@ -33,13 +34,21 @@ public final class PermModeScopeTracker {
         if (!next.isEmpty()) globalMode = next;
     }
 
-    /** 本地全局权限切换成功或收到全局 perm_mode 广播时，同步 globalMode 并清理过期会话/轮次缓存。 */
+    /** 本地全局权限切换成功时，同步 globalMode 并清理过期会话/轮次缓存（忽略 SSE 已确认后的迟到 HTTP 回环）。 */
     public void onLocalGlobalModeChanged(String mode) {
         String next = norm(mode);
+        if (next.isEmpty()) return;
         if (globalSnapshotConfirmed && next.equals(globalMode)) return;
-        if (!next.isEmpty()) globalMode = next;
+        applyGlobalReset(next);
+    }
+
+    private void applyGlobalReset(String next) {
+        if (next.isEmpty()) return;
+        String baseline = pendingGlobalSnapshotSync ? pendingFromGlobalMode : globalMode;
+        globalMode = next;
         globalSnapshotConfirmed = false;
         pendingGlobalSnapshotSync = true;
+        pendingFromGlobalMode = next.equals(baseline) ? "" : baseline;
         suppressedRunSnapshot.putAll(lastSnapshotRunModes);
         sessionModes.clear();
         sessionModeRunIds.clear();
@@ -51,11 +60,13 @@ public final class PermModeScopeTracker {
         if (fullReset) {
             suppressedRunSnapshot.clear();
             lastSnapshotRunModes.clear();
+            runIdToSid.clear();
             sessionModes.clear();
             sessionModeRunIds.clear();
             runModes.clear();
             lastMatchedBlankRunId = "";
             pendingGlobalSnapshotSync = false;
+            pendingFromGlobalMode = "";
             globalSnapshotConfirmed = true;
         }
         String snap = norm(snapshotPermMode);
@@ -69,12 +80,19 @@ public final class PermModeScopeTracker {
             globalSnapshotConfirmed = true;
             if (pendingGlobalSnapshotSync) {
                 pendingGlobalSnapshotSync = false;
+                pendingFromGlobalMode = "";
                 suppressedRunSnapshot.clear();
                 lastSnapshotRunModes.clear();
             }
+        } else if (pendingGlobalSnapshotSync && !pendingFromGlobalMode.isEmpty() && snap.equals(pendingFromGlobalMode)) {
+            return;
         } else {
             globalMode = snap;
-            globalSnapshotConfirmed = false;
+            globalSnapshotConfirmed = true;
+            pendingGlobalSnapshotSync = false;
+            pendingFromGlobalMode = "";
+            suppressedRunSnapshot.clear();
+            lastSnapshotRunModes.clear();
         }
     }
 
@@ -120,7 +138,9 @@ public final class PermModeScopeTracker {
         String evRunId = pm.runId();
 
         if (evSid.isEmpty() && evRunId.isEmpty()) {
-            onLocalGlobalModeChanged(mode);
+            String next = norm(mode);
+            if (next.isEmpty()) return false;
+            applyGlobalReset(next);
             return true;
         }
 

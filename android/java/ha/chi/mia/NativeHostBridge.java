@@ -239,6 +239,26 @@ public final class NativeHostBridge {
         return Share.uriFor(ctx, file);
     }
 
+    public static String sanitizeShareFileName(String rawName) {
+        return Share.sanitizeShareName(rawName);
+    }
+
+    public static String shareMimeFor(String fileName, String mimeHint) {
+        String raw = (mimeHint == null || mimeHint.isEmpty()) ? Share.mimeOfName(fileName) : mimeHint;
+        return Share.sendMime(raw);
+    }
+
+    public static File prepareLocalShareFile(Context ctx, File file) throws Exception {
+        return Share.shareable(ctx, file);
+    }
+
+    public static void sendSharedFile(Context ctx, File stagedFile, String mimeHint) throws Exception {
+        org.json.JSONObject res = Share.send(ctx, stagedFile, mimeHint);
+        if (res != null && !res.optBoolean("ok", false)) {
+            throw new IOException(res.optString("message", Tr.t("分享失败")));
+        }
+    }
+
     public static File newCameraFile(Context ctx) throws Exception {
         return Camera.newFile(ctx);
     }

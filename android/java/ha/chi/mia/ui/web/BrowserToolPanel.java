@@ -47,16 +47,22 @@ public final class BrowserToolPanel extends ToolPanel {
     private ToolWebPane view;
     private URI current;
     private int index = -1;
-    private long generation, mtime;
+    private long generation;
+    private double mtime;
     private boolean disposed, loading, ready, selecting, visible = true;
 
     public BrowserToolPanel(Context context, NativeTheme theme, ToolDocument file, Runnable close,
                             Runnable code, Consumer<String> picked) {
-        this(context, theme, file, close, code, picked, "");
+        this(context, theme, file, close, code, picked, "", null);
     }
 
     public BrowserToolPanel(Context context, NativeTheme theme, ToolDocument file, Runnable close,
                             Runnable code, Consumer<String> picked, String initialUrl) {
+        this(context, theme, file, close, code, picked, initialUrl, null);
+    }
+
+    public BrowserToolPanel(Context context, NativeTheme theme, ToolDocument file, Runnable close,
+                            Runnable code, Consumer<String> picked, String initialUrl, Runnable onShare) {
         super(context, theme, file == null ? NativeTheme.t("浏览器") : file.name(), close);
         this.file = file;
         this.picked = picked;
@@ -68,6 +74,7 @@ public final class BrowserToolPanel extends ToolPanel {
         refreshIconAction(picker);
         externalBtn = file != null ? null : iconAction("ic_open_in_new", NativeTheme.t("用系统浏览器打开"), this::systemBrowser);
         if (code != null) action("</>", NativeTheme.t("代码"), code);
+        if (file != null && onShare != null) iconAction("ic_share", NativeTheme.t("分享"), onShare);
         if (file == null) {
             chrome = new BrowserPaneChrome(context, theme, this::openAddress, this::updateExternalState);
             addBelowHeader(chrome.barWrap);
@@ -132,7 +139,7 @@ public final class BrowserToolPanel extends ToolPanel {
         io.execute(() -> {
             try {
                 URI url = target;
-                long updated = 0L;
+                double updated = 0.0;
                 BrowserResourceClient.Preview scope = null;
                 if (binding != null) {
                     // The dev renderer is always offline. Do not reset an existing main-pane network preference.
@@ -140,10 +147,10 @@ public final class BrowserToolPanel extends ToolPanel {
                     url = reply.ok() ? ToolBrowserPolicy.previewGrant(MiniJson.str(reply.object(), "url", ""), NativeHostBridge.gatewayPort()) : null;
                     if (url == null) throw new IOException("Preview unavailable");
                     scope = new BrowserResourceClient.Preview(url);
-                    updated = MiniJson.numLong(reply.object(), "mtime", 0);
+                    updated = parseMtime(reply.object());
                 }
                 var loaded = new BrowserToolContent(network, network.page(url, scope), scope);
-                long stamp = updated;
+                double stamp = updated;
                 ui.post(() -> { if (ticket == generation && !disposed) show(loaded, historyIndex, stamp, ticket); });
             } catch (IOException | IllegalArgumentException error) {
                 ui.post(() -> { if (ticket == generation && !disposed) failed(); });
@@ -151,7 +158,7 @@ public final class BrowserToolPanel extends ToolPanel {
         });
     }
 
-    private void show(BrowserToolContent loaded, int historyIndex, long stamp, long ticket) {
+    private void show(BrowserToolContent loaded, int historyIndex, double stamp, long ticket) {
         content = loaded;
         mtime = stamp;
         if (file == null) {
@@ -244,15 +251,15 @@ public final class BrowserToolPanel extends ToolPanel {
         var binding = gateway;
         long ticket = generation;
         io.execute(() -> {
-            long stamp = 0L;
+            double stamp = 0.0;
             try {
                 var reply = binding.json("GET", file.statRequest(), null, 5000);
-                if (reply.ok()) stamp = MiniJson.numLong(reply.object(), "mtime", 0);
+                if (reply.ok()) stamp = parseMtime(reply.object());
             } catch (IOException ignored) { /* Keep the current snapshot when the gateway is asleep. */ }
-            long changed = stamp;
+            double changed = stamp;
             ui.post(() -> {
                 if (ticket != generation || disposed) return;
-                if (visible && !selecting && changed > 0 && changed != mtime) reload();
+                if (visible && !selecting && changed > 0.0 && changed != mtime) reload();
                 else schedulePoll();
             });
         });
@@ -329,6 +336,15 @@ public final class BrowserToolPanel extends ToolPanel {
         retire();
         ui.removeCallbacksAndMessages(null);
         io.shutdownNow();
+    }
+
+    public static double parseMtime(Map<String, Object> m) {
+        Object v = m == null ? null : m.get("mtime");
+        if (v instanceof Number n) {
+            double d = n.doubleValue();
+            if (Double.isFinite(d) && d > 0.0) return d;
+        }
+        return 0.0;
     }
 
     private static boolean allowed(URI u) {

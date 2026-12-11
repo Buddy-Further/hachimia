@@ -110,12 +110,11 @@ final class UserFontSync {
                                 ok = writeStreamMaybeUnpackWoff(body, tmp);
                             }
                             if (ok && tmp.length() >= 12 && tmp.length() <= SurfaceGatewayClient.MAX_STREAM_FILE) {
-                                if (target.exists()) target.delete();
-                                ok = tmp.renameTo(target);
+                                UserFontStore.replaceFileAtomically(tmp, target);
                             } else {
                                 ok = false;
                             }
-                            if (!ok) tmp.delete();
+                            if (!ok && tmp.exists()) tmp.delete();
                         }
                     }
                 }

@@ -1028,7 +1028,7 @@ public final class P2UiIntegrationR2Test {
                     rel + " has " + scrollableCount + " scrollable(s) but only " + neverCount + " OVER_SCROLL_NEVER");
             }
         }
-        check(matchedFiles >= 29 && totalScrollables >= 34,
+        check(matchedFiles >= 28 && totalScrollables >= 32,
             "verified overscroll coverage across all UI scrollables (files=" + matchedFiles + ", instances=" + totalScrollables + ")");
 
         // ThemeDialogHelper.showZeroAnim disables overscroll on dialog getListView() and tree ScrollView/HorizontalScrollView/AbsListView
@@ -1049,13 +1049,11 @@ public final class P2UiIntegrationR2Test {
                 && dialogHelperStripped.contains("OVER_SCROLL_NEVER"),
             "ThemeDialogHelper covers dialog getListView() and tree ScrollView/HorizontalScrollView/AbsListView with OVER_SCROLL_NEVER");
 
-        // Remaining AlertDialog callers route through ThemeDialogHelper.showZeroAnim
+        // NativeWorkspaceTools no longer creates direct AlertDialogs; ToolAdminDialog routes through ThemeDialogHelper.showZeroAnim
         String toolsStripped = stripJavaCommentsAndStrings(
             readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceTools.java"));
-        check(toolsStripped.contains("ThemeDialogHelper.showZeroAnim("),
-            "NativeWorkspaceTools routes AlertDialog through ThemeDialogHelper.showZeroAnim");
-        check(!Pattern.compile("AlertDialog\\.Builder[^;]*?\\.show\\s*\\(").matcher(toolsStripped).find(),
-            "NativeWorkspaceTools does not call AlertDialog.Builder.show() directly");
+        check(!toolsStripped.contains("AlertDialog"),
+            "NativeWorkspaceTools does not spawn unstyled AlertDialogs");
 
         String toolAdminStripped = stripJavaCommentsAndStrings(
             readRepoFile("android/java/ha/chi/mia/ui/web/ToolAdminDialog.java"));

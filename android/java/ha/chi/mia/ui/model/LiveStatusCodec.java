@@ -28,7 +28,7 @@ public final class LiveStatusCodec {
                 MiniJson.str(rm, "text", ""),
                 MiniJson.str(rm, "cwd", ""),
                 MiniJson.str(rm, "follow", ""),
-                MiniJson.numLong(rm, "startedAt", 0L),
+                MiniJson.numTimestampMs(rm, "startedAt", 0L),
                 MiniJson.bool(rm, "idle", false),
                 MiniJson.bool(rm, "sealed", false),
                 MiniJson.str(rm, "permMode", ""),
@@ -49,7 +49,7 @@ public final class LiveStatusCodec {
                 MiniJson.str(qm, "text", ""),
                 MiniJson.str(qm, "sessionId", ""),
                 MiniJson.str(qm, "follow", ""),
-                MiniJson.numLong(qm, "at", 0L),
+                MiniJson.numTimestampMs(qm, "at", 0L),
                 MiniJson.bool(qm, "held", false),
                 MiniJson.bool(qm, "intr", false),
                 MiniJson.bool(qm, "sched", false),
@@ -69,7 +69,7 @@ public final class LiveStatusCodec {
             Map<String, Object> req = MiniJson.asObj(im.get("req"));
             intr.add(new LiveStatusModels.InterruptedRun(
                 id, MiniJson.str(im, "sessionId", ""), MiniJson.str(im, "text", ""),
-                MiniJson.str(im, "cause", ""), MiniJson.numLong(im, "at", 0L),
+                MiniJson.str(im, "cause", ""), MiniJson.numTimestampMs(im, "at", 0L),
                 unstarted, card, MiniJson.bool(im, "textCut", false),
                 decodeStrList(MiniJson.asArr(im.get("sideTools"))),
                 MiniJson.str(req, "projectId", ""), decodeStrMap(MiniJson.asObj(req.get("pin")))
@@ -243,9 +243,9 @@ public final class LiveStatusCodec {
                 MiniJson.str(m, "desc", ""),
                 MiniJson.str(m, "progress", ""),
                 bytes,
-                MiniJson.numLong(m, "startedAt", 0L),
-                MiniJson.numLong(m, "lastActiveAt", 0L),
-                MiniJson.numLong(m, "expiresAt", 0L),
+                MiniJson.numTimestampMs(m, "startedAt", 0L),
+                MiniJson.numTimestampMs(m, "lastActiveAt", 0L),
+                MiniJson.numTimestampMs(m, "expiresAt", 0L),
                 MiniJson.bool(m, "oneShot", false),
                 observable
             ));

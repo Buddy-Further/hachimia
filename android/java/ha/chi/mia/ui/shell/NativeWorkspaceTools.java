@@ -14,7 +14,6 @@ import ha.chi.mia.ui.model.ToolDocument;
 import ha.chi.mia.ui.model.WorkspaceFiles;
 import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.theme.NativeTheme;
-import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.web.BrowserToolPanel;
 import ha.chi.mia.ui.web.DocumentToolPanel;
 import ha.chi.mia.ui.web.NativeReferencePane;
@@ -24,7 +23,6 @@ import ha.chi.mia.ui.web.ToolAdminPanel;
 import ha.chi.mia.ui.web.ToolPanel;
 
 import java.io.File;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -73,7 +71,7 @@ public final class NativeWorkspaceTools {
             @Override public boolean openImage(String path) {
                 if (disposed || path == null || path.isEmpty()) return false;
                 ImageBlock blk = new ImageBlock("fs:" + path, "", "assistant", path, "", WorkspaceFiles.name(path), 0, 0, false);
-                ChatLightboxDialog.show(act, blk, chatView.imageLoader(), NativeWorkspaceTools.this.theme);
+                ChatLightboxDialog.show(act, blk, chatView.imageLoader(), NativeWorkspaceTools.this.theme, NativePathRouteHelper.LIGHTBOX_SHARE);
                 return true;
             }
             @Override public boolean openArchive(String path) { return !disposed && NativeWorkspaceTools.this.openArchive(path); }
@@ -148,10 +146,11 @@ public final class NativeWorkspaceTools {
             var append = draft();
             show(() -> new BrowserToolPanel(act, theme, file, this::close, () -> {
                 openFileViewer(file.path(), 0);
-            }, append));
+            }, append, "", () -> NativePathRouteHelper.shareFile(act, file.path(), "text/html")));
         } else {
             Runnable toolbox = file.kind() == ToolDocument.Kind.PDF ? () -> openPdfTools(file.path()) : null;
-            show(() -> new DocumentToolPanel(act, theme, file, this::close, toolbox));
+            show(() -> new DocumentToolPanel(act, theme, file, this::close, toolbox,
+                () -> NativePathRouteHelper.shareFile(act, file.path(), "")));
         }
         return true;
     }
@@ -250,7 +249,7 @@ public final class NativeWorkspaceTools {
             case IMAGE -> {
                 ChatLightboxDialog.show(act, new ImageBlock("path:" + target.path().hashCode(), "",
                     "assistant", target.path(), "", WorkspaceFiles.name(target.path()), 0, 0, false),
-                    chatView.imageLoader(), theme);
+                    chatView.imageLoader(), theme, NativePathRouteHelper.LIGHTBOX_SHARE);
                 return true;
             }
             case APK -> { NativePathRouteHelper.installApk(act, target.path()); return true; }
@@ -338,24 +337,8 @@ public final class NativeWorkspaceTools {
             if (target.endsWith("/")) {
                 close(); showFiles.run(); files.browseFolder(target.substring(0, target.length() - 1));
             } else openFile(target);
-        }));
+        }, target -> NativePathRouteHelper.shareFile(act, target, "")));
     }
-
-    void menu() {
-        if (disposed) return;
-        var options = new ArrayList<String>();
-        var actions = new ArrayList<Runnable>();
-        option(options, actions, "浏览器", this::browser); option(options, actions, "PDF 工具箱", () -> openPdfTools(""));
-        option(options, actions, "Git", () -> admin(ToolAdminPanel.Section.GIT)); option(options, actions, "项目", () -> admin(ToolAdminPanel.Section.PROJECTS));
-        option(options, actions, "定时任务", () -> admin(ToolAdminPanel.Section.SCHEDULE)); option(options, actions, "扩展", () -> admin(ToolAdminPanel.Section.EXTENSIONS));
-        option(options, actions, "用量统计", () -> admin(ToolAdminPanel.Section.USAGE)); option(options, actions, "登录与密钥", () -> admin(ToolAdminPanel.Section.ACCOUNTS));
-        option(options, actions, "压缩包", () -> admin(ToolAdminPanel.Section.ARCHIVES)); option(options, actions, "帮助", () -> reference(false));
-        option(options, actions, "更新日志", () -> reference(true)); option(options, actions, "帮助与诊断", () -> admin(ToolAdminPanel.Section.HELP));
-        ThemeDialogHelper.showZeroAnim(new android.app.AlertDialog.Builder(act).setTitle(NativeTheme.t("工具"))
-            .setItems(options.toArray(new String[0]), (dialog, which) -> actions.get(which).run()).create());
-    }
-
-    private static void option(ArrayList<String> labels, ArrayList<Runnable> actions, String key, Runnable action) { labels.add(NativeTheme.t(key)); actions.add(action); }
 
     private Consumer<String> draft() {
         var owner = state.get();

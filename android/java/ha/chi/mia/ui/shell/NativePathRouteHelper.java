@@ -3,6 +3,7 @@ package ha.chi.mia.ui.shell;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -61,6 +62,13 @@ public final class NativePathRouteHelper {
 
     private NativePathRouteHelper() {}
 
+    static final ChatLightboxDialog.ShareDelegate LIGHTBOX_SHARE = new ChatLightboxDialog.ShareDelegate() {
+        @Override public boolean isBridgeOnly() { return NativeHostBridge.bridgeOnly(); }
+        @Override public File prepareLocalShareFile(Context appCtx, File localFile) throws Exception { return NativeHostBridge.prepareLocalShareFile(appCtx, localFile); }
+        @Override public String sanitizeShareFileName(String rawName) { return NativeHostBridge.sanitizeShareFileName(rawName); }
+        @Override public void sendSharedFile(Context uiCtx, File staged, String mime) throws Exception { NativeHostBridge.sendSharedFile(uiCtx, staged, mime); }
+    };
+
     public static PathTarget resolveLocalFallback(NativeChatView.LinkAction link) {
         if (link == null) return null;
         if (!link.exactPath().isEmpty()) return PathTarget.ofExactPath(link.exactPath(), link.line());
@@ -88,7 +96,7 @@ public final class NativePathRouteHelper {
         }
         switch (target.kind()) {
             case IMAGE -> ChatLightboxDialog.show(act, new ImageBlock("link:" + target.path().hashCode(), "",
-                "assistant", target.path(), "", target.path(), 0, 0, false), imageLoader, theme);
+                "assistant", target.path(), "", target.path(), 0, 0, false), imageLoader, theme, LIGHTBOX_SHARE);
             case APK -> installApk(act, target.path());
             case MEDIA -> openMedia(act, target.path(), target.mimeHint());
             case DIRECTORY -> openDirFallback(act, theme, target.path(), imageLoader);
@@ -134,43 +142,24 @@ public final class NativePathRouteHelper {
     }
 
     static void installApk(Activity act, String path) {
-        if (act == null || path == null || path.isEmpty()) return;
-        IO.execute(() -> {
-            try {
-                File staged = stageShareFile(act, "apk", path);
-                Uri uri = NativeHostBridge.shareUriFor(act, staged);
-                main().post(() -> {
-                    if (act.isFinishing() || act.isDestroyed()) return;
-                    try {
-                        Intent i = new Intent(Intent.ACTION_VIEW)
-                            .setDataAndType(uri, "application/vnd.android.package-archive")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                        act.startActivity(i);
-                    } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException e) {
-                        toast(act, NativeTheme.t("这台设备上没有能处理它的应用"));
-                    }
-                });
-            } catch (Exception e) {
-                main().post(() -> toast(act, NativeTheme.f("加载失败：{0}", safeErr(e))));
-            }
-        });
+        openStagedView(act, "apk", path, "application/vnd.android.package-archive");
     }
 
     static void openMedia(Activity act, String path, String mime) {
-        if (act == null || path == null || path.isEmpty()) return;
         String useMime = (mime == null || mime.isEmpty()) ? PathTarget.guessMime(path) : mime;
-        String finalMime = useMime.isEmpty() ? "*/*" : useMime;
+        openStagedView(act, "media", path, useMime.isEmpty() ? "*/*" : useMime);
+    }
+
+    private static void openStagedView(Activity act, String subDir, String path, String finalMime) {
+        if (act == null || path == null || path.isEmpty()) return;
         IO.execute(() -> {
             try {
-                File staged = stageShareFile(act, "media", path);
-                Uri uri = NativeHostBridge.shareUriFor(act, staged);
+                Uri uri = NativeHostBridge.shareUriFor(act, stageShareFile(act, subDir, path));
                 main().post(() -> {
                     if (act.isFinishing() || act.isDestroyed()) return;
                     try {
-                        Intent i = new Intent(Intent.ACTION_VIEW)
-                            .setDataAndType(uri, finalMime)
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                        act.startActivity(i);
+                        act.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, finalMime)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
                     } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException e) {
                         toast(act, NativeTheme.t("这台设备上没有能处理它的应用"));
                     }
@@ -183,22 +172,23 @@ public final class NativePathRouteHelper {
 
     static void shareFile(Activity act, String path, String mime) {
         if (act == null || path == null || path.isEmpty()) return;
-        String useMime = (mime == null || mime.isEmpty()) ? PathTarget.guessMime(path) : mime;
-        String finalMime = useMime.isEmpty() ? "*/*" : useMime;
+        final String mimeHint = (mime == null || mime.isEmpty()) ? "" : mime;
         IO.execute(() -> {
             try {
-                File staged = stageShareFile(act, "files", path);
-                Uri uri = NativeHostBridge.shareUriFor(act, staged);
+                File staged = null;
+                if (!NativeHostBridge.bridgeOnly()) {
+                    File local = new File(path);
+                    if (local.isFile() && local.canRead()) staged = NativeHostBridge.prepareLocalShareFile(act, local);
+                }
+                final File finalStaged = staged != null ? staged : stageShareFile(act, "files", path);
                 main().post(() -> {
                     if (act.isFinishing() || act.isDestroyed()) return;
                     try {
-                        Intent send = new Intent(Intent.ACTION_SEND)
-                            .setType(finalMime)
-                            .putExtra(Intent.EXTRA_STREAM, uri)
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        act.startActivity(Intent.createChooser(send, NativeTheme.t("分享")));
+                        NativeHostBridge.sendSharedFile(act, finalStaged, mimeHint);
                     } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException e) {
                         toast(act, NativeTheme.t("这台设备上没有能处理它的应用"));
+                    } catch (Exception e) {
+                        toast(act, NativeTheme.f("加载失败：{0}", safeErr(e)));
                     }
                 });
             } catch (Exception e) {
@@ -292,7 +282,11 @@ public final class NativePathRouteHelper {
             .setTitle(WorkspaceFiles.name(path) + (doc.partial() ? " (truncated)" : "")).setView(sv)
             .setNegativeButton(NativeTheme.t("关闭"), null)
             .setNeutralButton(NativeTheme.t("复制"), (d, w) -> ChatLivenessSync.copyText(act, text, WorkspaceFiles.name(path)));
-        if (onOpenEditor != null) b.setPositiveButton(NativeTheme.t("编辑代码"), (d, w) -> onOpenEditor.run());
+        if (onOpenEditor != null) {
+            b.setPositiveButton(NativeTheme.t("编辑代码"), (d, w) -> onOpenEditor.run());
+        } else {
+            b.setPositiveButton(NativeTheme.t("分享"), (d, w) -> shareFile(act, path, ""));
+        }
         ThemeDialogHelper.showZeroAnim(b.create());
         if (range != null) {
             final int start = range[0];
@@ -306,40 +300,33 @@ public final class NativePathRouteHelper {
         }
     }
 
+    @FunctionalInterface private interface ArchiveOp { void run() throws Exception; }
+
     static void compressItems(Activity act, List<String> items, String destPath, Runnable onDone) {
         if (act == null || items == null || items.isEmpty() || destPath == null || destPath.isEmpty()) return;
-        IO.execute(() -> {
-            try {
-                new WorkspaceFileClient(act).createZipArchive(items, destPath);
-                main().post(() -> {
-                    if (act.isFinishing() || act.isDestroyed()) return;
-                    toast(act, NativeTheme.t("压缩成功"));
-                    if (onDone != null) onDone.run();
-                });
-            } catch (Exception e) {
-                main().post(() -> {
-                    if (!act.isFinishing() && !act.isDestroyed()) {
-                        toast(act, NativeTheme.f("{0} 失败", NativeTheme.t("压缩")) + "：" + safeErr(e));
-                    }
-                });
-            }
-        });
+        runArchiveOp(act, () -> new WorkspaceFileClient(act).createZipArchive(items, destPath),
+            NativeTheme.t("压缩成功"), "压缩", onDone);
     }
 
     static void extractArchive(Activity act, String path, String destDir, Runnable onDone) {
         if (act == null || path == null || path.isEmpty() || destDir == null || destDir.isEmpty()) return;
+        runArchiveOp(act, () -> new WorkspaceFileClient(act).extractArchive(path, destDir),
+            NativeTheme.f("{0} 完成", NativeTheme.t("解压")), "解压", onDone);
+    }
+
+    private static void runArchiveOp(Activity act, ArchiveOp op, String okMsg, String verbKey, Runnable onDone) {
         IO.execute(() -> {
             try {
-                new WorkspaceFileClient(act).extractArchive(path, destDir);
+                op.run();
                 main().post(() -> {
                     if (act.isFinishing() || act.isDestroyed()) return;
-                    toast(act, NativeTheme.f("{0} 完成", NativeTheme.t("解压")));
+                    toast(act, okMsg);
                     if (onDone != null) onDone.run();
                 });
             } catch (Exception e) {
                 main().post(() -> {
                     if (!act.isFinishing() && !act.isDestroyed()) {
-                        toast(act, NativeTheme.f("{0} 失败", NativeTheme.t("解压")) + "：" + safeErr(e));
+                        toast(act, NativeTheme.f("{0} 失败", NativeTheme.t(verbKey)) + "：" + safeErr(e));
                     }
                 });
             }
@@ -351,26 +338,26 @@ public final class NativePathRouteHelper {
         if (!dir.exists() && !dir.mkdirs()) throw new IOException("Cannot create cache dir");
         long cutoff = System.currentTimeMillis() - CACHE_TTL_MS;
         File[] old = dir.listFiles();
-        if (old != null) {
-            for (File f : old) {
-                if (f.isFile() && f.lastModified() < cutoff && !f.delete()) {
-                    /* Best-effort prune of expired staged share file. */
-                }
-            }
-        }
-        String base = WorkspaceFiles.name(path).replaceAll("[^A-Za-z0-9._-]", "_");
-        if (base.isEmpty()) base = "file";
-        File dest = new File(dir, "s" + Integer.toUnsignedString(path.hashCode(), 36) + "-" + base);
+        if (old != null) for (File f : old) if (f.lastModified() < cutoff) deleteRecursivelyQuiet(f);
+        String base = NativeHostBridge.sanitizeShareFileName(WorkspaceFiles.name(path));
+        java.security.SecureRandom rng = new java.security.SecureRandom();
+        File sub;
+        do { sub = new File(dir, Long.toString(System.currentTimeMillis(), 36) + "-" + Integer.toHexString(rng.nextInt())); } while (sub.exists());
+        if (!sub.mkdirs()) throw new IOException("Cannot create share subdir");
+        File dest = new File(sub, base);
         boolean ok = false;
         try {
             copyPathToStream(act, path, () -> new FileOutputStream(dest));
             ok = true;
             return dest;
-        } finally {
-            if (!ok && dest.exists() && !dest.delete()) {
-                /* Best-effort cleanup of incomplete staged share file. */
-            }
-        }
+        } finally { if (!ok) deleteRecursivelyQuiet(sub); }
+    }
+
+    private static void deleteRecursivelyQuiet(File target) {
+        if (target == null || !target.exists()) return;
+        File[] children = target.isDirectory() ? target.listFiles() : null;
+        if (children != null) for (File c : children) deleteRecursivelyQuiet(c);
+        if (!target.delete()) { /* Best-effort cleanup of expired/incomplete share file. */ }
     }
 
     private static void copyPathToStream(Activity act, String path, StreamOpener sink) throws IOException {

@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
@@ -139,6 +140,13 @@ public final class SurfaceGatewayClient implements AutoCloseable {
         }
     }
 
+    /** Read-only requests may re-prove on disconnect, never on read timeout, cancellation, or writes. */
+    public static boolean shouldRetryOnIoFailure(boolean readOnly, IOException failure) {
+        return readOnly
+            && !(failure instanceof SocketTimeoutException)
+            && !(failure instanceof InterruptedIOException);
+    }
+
     private HttpURLConnection connect(
         String method,
         String path,
@@ -158,7 +166,7 @@ public final class SurfaceGatewayClient implements AutoCloseable {
         try {
             first = connectOnce(method, path, body, contentType, langOverride, timeoutMs, range);
         } catch (IOException ioe) {
-            if (!readOnly) throw ioe;
+            if (!shouldRetryOnIoFailure(readOnly, ioe)) throw ioe;
             refresh();
             return connectOnce(method, path, body, contentType, langOverride, timeoutMs, range);
         }
@@ -167,7 +175,7 @@ public final class SurfaceGatewayClient implements AutoCloseable {
             if (!readOnly || (code != 401 && code != 403)) return first;
         } catch (IOException ioe) {
             release(first);
-            if (!readOnly) throw ioe;
+            if (!shouldRetryOnIoFailure(readOnly, ioe)) throw ioe;
             refresh();
             return connectOnce(method, path, body, contentType, langOverride, timeoutMs, range);
         }

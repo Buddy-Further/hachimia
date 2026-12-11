@@ -73,23 +73,49 @@ final class ComposerMetaPillHelper {
         updateModelLabel(modelLabel, info, theme, "");
     }
 
+    static boolean isOpenAiProvider(ComposerModels.SessionModelInfo info) {
+        return info != null && "openai".equals(info.provider());
+    }
+
+    static String formatModelLabelText(ComposerModels.SessionModelInfo info, String fallbackModel) {
+        String raw = info.effectiveModelName(fallbackModel);
+        String name = "默认".equals(raw) ? NativeTheme.t("默认") : ComposerModels.prettyModelName(raw);
+        if (name.length() > 26) name = name.substring(0, 26) + "…";
+        StringBuilder sb = new StringBuilder();
+        if (isOpenAiProvider(info)) sb.append("OpenAI · ");
+        sb.append(name);
+        if (!info.effortRun().isEmpty()) sb.append(" · ").append(info.effortRun());
+        return sb.toString();
+    }
+
     static void updateModelLabel(
         TextView modelLabel, ComposerModels.SessionModelInfo info, NativeTheme theme, String fallbackModel
     ) {
         String raw = info.effectiveModelName(fallbackModel);
         String name = "默认".equals(raw) ? NativeTheme.t("默认") : ComposerModels.prettyModelName(raw);
         if (name.length() > 26) name = name.substring(0, 26) + "…";
-        if (info.effortRun().isEmpty()) {
+        boolean isOpenAi = isOpenAiProvider(info);
+        if (!isOpenAi && info.effortRun().isEmpty()) {
             modelLabel.setText(name);
             return;
         }
-        SpannableStringBuilder sb = new SpannableStringBuilder(name);
-        int sepStart = sb.length();
-        sb.append(" · ");
-        int sepEnd = sb.length();
-        sb.append(info.effortRun());
-        if (theme != null) {
-            sb.setSpan(new ForegroundColorSpan(theme.tokens.fg3Decor), sepStart, sepEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        if (isOpenAi) {
+            int pStart = sb.length();
+            sb.append("OpenAI · ");
+            if (theme != null) {
+                sb.setSpan(new ForegroundColorSpan(theme.tokens.fg3Decor), pStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        sb.append(name);
+        if (!info.effortRun().isEmpty()) {
+            int sepStart = sb.length();
+            sb.append(" · ");
+            int sepEnd = sb.length();
+            sb.append(info.effortRun());
+            if (theme != null) {
+                sb.setSpan(new ForegroundColorSpan(theme.tokens.fg3Decor), sepStart, sepEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
         }
         modelLabel.setText(sb);
     }

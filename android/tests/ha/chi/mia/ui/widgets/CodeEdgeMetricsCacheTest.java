@@ -2,7 +2,7 @@ package ha.chi.mia.ui.widgets;
 
 /**
  * 纯逻辑 JVM 回归：覆盖 CodeEdgeMetricsCache 非零 letterSpacing 三态准入、ExactMetricTable 精确度量态保护、
- * 负零归一化、状态切换失效与 L3DiagCounters 底层测宽计数归因。
+ * 负零归一化与状态切换失效。
  */
 public final class CodeEdgeMetricsCacheTest {
     private static int passed;
@@ -98,34 +98,6 @@ public final class CodeEdgeMetricsCacheTest {
             check(st.calls() == 0 && st.nativeMeasures() == 0 && st.verifyMismatches() == 0, "resetStats zeros snapshot");
         } finally {
             CodeEdgeMetricsCache.setLetterSpacingMode(origMode);
-        }
-
-        // 6. L3DiagCounters 底层测宽与 draw/rebuild 差值归因
-        L3DiagCounters.start(Thread.currentThread());
-        try {
-            L3DiagCounters.setActiveContext(L3DiagCounters.DIR_ALT, 1);
-            int e0 = L3DiagCounters.edgeCallsSeq();
-            int n0 = L3DiagCounters.edgeNativeSeq();
-            // 模拟 1 次 miss (native=true) + 3 次 hit (native=false) 发生在 onDraw 内
-            L3DiagCounters.onEdgeMeasure(true, false, false, false, false, true);
-            L3DiagCounters.onEdgeMeasure(true, true, false, false, false, false);
-            L3DiagCounters.onEdgeMeasure(true, true, false, false, false, false);
-            L3DiagCounters.onEdgeMeasure(true, true, false, false, false, false);
-            L3DiagCounters.onParaDrawEdgeDelta(L3DiagCounters.edgeCallsSeq() - e0, L3DiagCounters.edgeNativeSeq() - n0);
-            L3DiagCounters.StageSnap snap = L3DiagCounters.snapshotStage(2);
-            java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
-            snap.appendSwapFields(row, 1);
-            check((Integer) row.get("edgeTotal") == 4, "swap edgeTotal=4");
-            check((Integer) row.get("edgeEligible") == 4, "swap edgeEligible=4");
-            check((Integer) row.get("edgeHits") == 3, "swap edgeHits=3");
-            check((Integer) row.get("edgeNative") == 1, "swap edgeNative=1");
-            check((Integer) row.get("edgeInDraw") == 4, "swap edgeInDraw=4");
-            check((Integer) row.get("edgeNativeInDraw") == 1, "swap edgeNativeInDraw=1");
-            java.util.Map<String, Object> altDir = snap.dirCounters(L3DiagCounters.DIR_ALT);
-            check((Integer) altDir.get("edgeNativeMeasures") == 1, "dir edgeNativeMeasures=1");
-            check((Integer) altDir.get("edgeNativeInParaDraw") == 1, "dir edgeNativeInParaDraw=1");
-        } finally {
-            L3DiagCounters.stop();
         }
 
         System.out.println("PASS CodeEdgeMetricsCacheTest (" + passed + " assertions)");

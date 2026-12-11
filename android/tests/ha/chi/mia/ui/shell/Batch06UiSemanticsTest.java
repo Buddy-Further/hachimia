@@ -1,9 +1,12 @@
 package ha.chi.mia.ui.shell;
 
+import ha.chi.mia.ui.model.JsonWriter;
+import ha.chi.mia.ui.model.NativeStreamEvent;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeDrawerClient;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Batch 06 展示语义、批操作聚合反馈与多公告逐条确认回归（依赖 android.jar + AppConfig 桩）。
@@ -22,6 +25,8 @@ public final class Batch06UiSemanticsTest {
         testBatchMiscTrashSemantics();
         testNoticeSequentialDismissSemantics();
         testBatchAllowPermOutcomeSemantics();
+        testGlobalStreamDispatchForSidebarEvents();
+        testNativeAccentUiPatchPayload();
         System.out.println("PASS Batch06UiSemanticsTest (" + checks + " assertions)");
     }
 
@@ -109,5 +114,33 @@ public final class Batch06UiSemanticsTest {
         String allFailToast = NativeWorkspaceComposerRouter.formatBatchAllowFailureToast(allFail);
         check(allFail.failedCount() == 2 && allFailToast.contains("批量允许失败（2 项）") && allFailToast.contains("gateway timeout"),
             "N02 all-failed batch reports failed count and first error: " + allFailToast);
+    }
+
+    private static void testGlobalStreamDispatchForSidebarEvents() {
+        check(NativeChatStreamHelper.needsGlobalDispatch(new NativeStreamEvent.SessionCreated("s1", "r1", "/ws")),
+            "SessionCreated must dispatch globally so sidebar refreshes");
+        check(NativeChatStreamHelper.needsGlobalDispatch(new NativeStreamEvent.SessionGone("s1")),
+            "SessionGone must dispatch globally so permModeTracker and sidebar refresh");
+        check(NativeChatStreamHelper.needsGlobalDispatch(new NativeStreamEvent.RunLifecycle("run_start", "s1", "r1", false)),
+            "RunLifecycle(run_start) dispatches globally");
+        check(NativeChatStreamHelper.needsGlobalDispatch(new NativeStreamEvent.RunLifecycle("run_end", "s1", "r1", false)),
+            "RunLifecycle(run_end) dispatches globally");
+        check(NativeChatStreamHelper.needsGlobalDispatch(new NativeStreamEvent.Sync(1)),
+            "Sync dispatches globally to end SSE replay window");
+        check(!NativeChatStreamHelper.needsGlobalDispatch(new NativeStreamEvent.PatchBlocks("s1", "r1", "m1", 1, 0, 0, List.of())),
+            "PatchBlocks remains view-local without global dispatch");
+    }
+
+    private static void testNativeAccentUiPatchPayload() {
+        Map<String, Object> resetPatch = NativeUiSyncHelper.buildAccentUiPatch("");
+        check(resetPatch.containsKey("accent") && resetPatch.get("accent") == null
+                && "{\"accent\":null}".equals(JsonWriter.stringify(resetPatch)),
+            "accent reset builds explicit {\"accent\":null} patch to delete accent in /api/ui");
+        Map<String, Object> colorPatch = NativeUiSyncHelper.buildAccentUiPatch("#D23A2F");
+        check("{\"accent\":\"#d23a2f\"}".equals(JsonWriter.stringify(colorPatch)),
+            "valid uppercase accent builds normalized lowercase /api/ui patch");
+        Map<String, Object> invalidPatch = NativeUiSyncHelper.buildAccentUiPatch("not-a-color");
+        check("{\"accent\":null}".equals(JsonWriter.stringify(invalidPatch)),
+            "malformed accent falls back to null delete patch");
     }
 }

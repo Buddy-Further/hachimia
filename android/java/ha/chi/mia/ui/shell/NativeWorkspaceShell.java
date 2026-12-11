@@ -20,6 +20,7 @@ import ha.chi.mia.ui.net.WorkspaceFileClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeIcons;
 import ha.chi.mia.ui.theme.UiMotion;
+import ha.chi.mia.ui.web.SurfaceAssetLoader;
 import ha.chi.mia.ui.web.TerminalPane;
 import ha.chi.mia.ui.widgets.CodeBlockView;
 import ha.chi.mia.ui.widgets.RichTextFormatter;
@@ -35,6 +36,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         TableBlockView.clearCache();
         ToolStepContentFormatter.clearCache();
         ThemeIcons.clearCache();
+        SurfaceAssetLoader.clearCache();
     }
 
     private final Activity act;
@@ -189,7 +191,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
         controller.boot();
         uiSync.refreshAll();
         chatView.refreshWelcomeAndNotices();
-        if (NativeTheme.isDevBuild()) postDelayed(() -> { if (!destroyed) ChaosConsoleUi.checkCrashWalOnStart(act, theme); }, 600L);
+        postDelayed(() -> { if (!destroyed) { if (NativeTheme.isDevBuild()) ChaosConsoleUi.checkCrashWalOnStart(act, theme); SurfaceAssetLoader.prewarmAsync(act); } }, 600L);
     }
 
     private NativeSurfaceCoordinator.ShellHooks createSurfaceHooks() {
@@ -302,6 +304,7 @@ public final class NativeWorkspaceShell extends FrameLayout {
 
     public void onSaveInstanceState(Bundle out) { surfaces.onSaveInstanceState(out); }
     public void onRestoreInstanceState(Bundle in) { surfaces.onRestoreInstanceState(in); }
+    public void onTrimMemory(int level) { if (!destroyed) surfaces.onTrimMemory(level); }
     public boolean onActivityResult(int req, int res, Intent data) {
         if (surfaces.onActivityResult(req, res, data)) return true;
         return controller.onActivityResult(req, res, data);

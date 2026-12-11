@@ -40,6 +40,7 @@ import ha.chi.mia.ui.web.DocumentToolPanel;
 import ha.chi.mia.ui.web.NativeWebSurfacePane;
 import ha.chi.mia.ui.web.SurfaceAssetLoader;
 import ha.chi.mia.ui.web.SurfaceBridgeRouter;
+import ha.chi.mia.ui.web.SurfaceLocalAssets;
 import ha.chi.mia.ui.web.SurfaceSaveAsHelper;
 import ha.chi.mia.ui.web.SurfaceViewerToolPanel;
 import ha.chi.mia.ui.web.TerminalPane;
@@ -96,6 +97,7 @@ public final class NativeGlueContractsTest {
         testRedTeamBetaContracts();
         testRealDeviceRt3Regressions();
         testBatch06Contracts();
+        testSurfaceWarmStandbyAndLocalFontContracts();
 
         System.out.println("PASS NativeGlueContractsTest (" + passed + " assertions)");
     }
@@ -627,6 +629,11 @@ public final class NativeGlueContractsTest {
         entry.updateAccountState(true, false, 0);
         check(entry.actions().stream().anyMatch(a -> "登录账户".equals(a.label())),
             "#32 switching back to logged-out official provider shows login drawer action");
+        check(entry.actions().stream().noneMatch(a -> "流畅度压测台".equals(a.label())),
+            "NativeSettingsEntry omits chaos bench when callback is null");
+        NativeSettingsEntry benchEntry = new NativeSettingsEntry(null, null, null, () -> {});
+        check(benchEntry.actions().stream().noneMatch(a -> "流畅度压测台".equals(a.label())),
+            "NativeSettingsEntry keeps chaos bench hidden in production single-APK build (isDevBuild=false)");
 
         // #33: "auto" language preference preserved & follows OS locale en -> ja
         check("auto".equals(Tr.normalizeStoredPref("auto")), "#33 Tr preserves 'auto' preference");
@@ -1438,6 +1445,220 @@ public final class NativeGlueContractsTest {
         String selCharCut = TerminalPane.copyToastMessage(true, false, true);
         check(!selCharCut.equals("已复制选中内容") && selCharCut.contains("截断"),
             "#36 char-cut selection copy explicitly warns truncation: " + selCharCut);
+    }
+
+    private static void testSurfaceWarmStandbyAndLocalFontContracts() throws IOException {
+        // 1. Real temp files: SurfaceLocalAssets.openLocalFontFile verifies magic header + lossless stream bytes
+        Path tmpDir = Files.createTempDirectory("surface-local-font-");
+        try {
+            byte[][] headers = {
+                { 0x00, 0x01, 0x00, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 },
+                { 'O', 'T', 'T', 'O', 11, 12, 13, 14, 15, 16, 17, 18 },
+                { 'w', 'O', 'F', 'F', 21, 22, 23, 24, 25, 26, 27, 28 },
+                { 'w', 'O', 'F', '2', 31, 32, 33, 34, 35, 36, 37, 38 },
+            };
+            String[] expectedMimes = { "font/ttf", "font/otf", "font/woff", "font/woff2" };
+            for (int i = 0; i < headers.length; i++) {
+                Path f = tmpDir.resolve("f" + i + ".font");
+                Files.write(f, headers[i]);
+                SurfaceLocalAssets.LocalFontStream lf = SurfaceLocalAssets.openLocalFontFile(f.toFile());
+                check(lf != null && expectedMimes[i].equals(lf.mime()) && lf.length() == headers[i].length,
+                    "openLocalFontFile detects " + expectedMimes[i] + " with exact length");
+                byte[] readBack;
+                try (var in = lf.stream()) {
+                    readBack = in.readAllBytes();
+                }
+                check(java.util.Arrays.equals(headers[i], readBack),
+                    "openLocalFontFile PushbackInputStream preserves all bytes losslessly for " + expectedMimes[i]);
+            }
+            Path badMagic = tmpDir.resolve("bad.font");
+            Files.write(badMagic, "<!DOCTYPE html>not a font".getBytes(StandardCharsets.UTF_8));
+            check(SurfaceLocalAssets.openLocalFontFile(badMagic.toFile()) == null,
+                "openLocalFontFile rejects non-font HTML file");
+            Path tiny = tmpDir.resolve("tiny.font");
+            Files.write(tiny, new byte[] { 'O', 'T', 'T', 'O', 1, 2 });
+            check(SurfaceLocalAssets.openLocalFontFile(tiny.toFile()) == null,
+                "openLocalFontFile rejects truncated <12 byte font file");
+            check(SurfaceLocalAssets.openLocalFontFile(tmpDir.resolve("missing.font").toFile()) == null,
+                "openLocalFontFile returns null for missing file");
+
+            // Uploaded font atomic cache write + round-trip read + invalid rejection
+            Path cachedOut = tmpDir.resolve("0123456789ab.font");
+            byte[] ttfPayload = { 0x00, 0x01, 0x00, 0x00, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 };
+            check(SurfaceLocalAssets.writeCachedUserFontBytes(cachedOut.toFile(), ttfPayload),
+                "writeCachedUserFontBytes atomically writes valid TTF font");
+            SurfaceLocalAssets.LocalFontStream cachedStream = SurfaceLocalAssets.openLocalFontFile(cachedOut.toFile());
+            check(cachedStream != null && "font/ttf".equals(cachedStream.mime()) && cachedStream.length() == ttfPayload.length,
+                "cached uploaded TTF opens cleanly with FD-atomic length");
+            if (cachedStream != null) {
+                try (var in = cachedStream.stream()) {
+                    check(java.util.Arrays.equals(ttfPayload, in.readAllBytes()),
+                        "cached uploaded TTF bytes match losslessly");
+                }
+            }
+            check(!SurfaceLocalAssets.writeCachedUserFontBytes(tmpDir.resolve("badout.font").toFile(),
+                    "<!DOCTYPE html>evil".getBytes(StandardCharsets.UTF_8)),
+                "writeCachedUserFontBytes rejects non-font bytes");
+            check(!SurfaceLocalAssets.writeCachedUserFontBytes(tmpDir.resolve("tinyout.font").toFile(),
+                    new byte[] { 'O', 'T', 'T', 'O', 1 }),
+                "writeCachedUserFontBytes rejects <12 byte payload");
+        } finally {
+            try (var s = Files.list(tmpDir)) { for (Path p : s.toList()) Files.deleteIfExists(p); }
+            Files.deleteIfExists(tmpDir);
+        }
+
+        // 2. Deleted & uploaded font ID parsing + hot web asset allowlist (never caches multi-MB fonts in Java heap)
+        check("0123456789ab".equals(SurfaceLocalAssets.parseDeletedFontId("{\"id\":\"0123456789ab\"}".getBytes(StandardCharsets.UTF_8))),
+            "parseDeletedFontId extracts valid 12-hex id");
+        check(SurfaceLocalAssets.parseDeletedFontId("{\"id\":\"../evil\"}".getBytes(StandardCharsets.UTF_8)).isEmpty(),
+            "parseDeletedFontId rejects path traversal id");
+        check(SurfaceLocalAssets.parseDeletedFontId("not-json".getBytes(StandardCharsets.UTF_8)).isEmpty(),
+            "parseDeletedFontId rejects malformed JSON");
+        check(SurfaceLocalAssets.parseDeletedFontId(null).isEmpty(), "parseDeletedFontId rejects null");
+
+        check("abcdef012345".equals(SurfaceLocalAssets.parseUploadedFontId("{\"ok\":true,\"font\":{\"id\":\"abcdef012345\",\"name\":\"Test\"}}".getBytes(StandardCharsets.UTF_8))),
+            "parseUploadedFontId extracts valid 12-hex font.id");
+        check(SurfaceLocalAssets.parseUploadedFontId("{\"ok\":true,\"font\":{\"id\":\"../evil\"}}".getBytes(StandardCharsets.UTF_8)).isEmpty(),
+            "parseUploadedFontId rejects traversal id");
+        check(SurfaceLocalAssets.parseUploadedFontId("{\"ok\":true}".getBytes(StandardCharsets.UTF_8)).isEmpty(),
+            "parseUploadedFontId rejects missing font object");
+        check(SurfaceLocalAssets.parseUploadedFontId(null).isEmpty(), "parseUploadedFontId rejects null");
+
+        check(SurfaceLocalAssets.isHotCacheableWebAsset("style.css")
+                && SurfaceLocalAssets.isHotCacheableWebAsset("theme.js")
+                && SurfaceLocalAssets.isHotCacheableWebAsset("lang-en.js"),
+            "hot text assets are eligible for soft-reference cache");
+        check(!SurfaceLocalAssets.isHotCacheableWebAsset("fonts/hei-400.woff2")
+                && !SurfaceLocalAssets.isHotCacheableWebAsset("pdfjs/pdf.min.mjs")
+                && !SurfaceLocalAssets.isHotCacheableWebAsset("help/zh.md")
+                && !SurfaceLocalAssets.isHotCacheableWebAsset("sub/lang-en.js"),
+            "fonts, pdfjs, docs and nested paths stay streamed rather than cached in Java heap");
+
+        // 3. Theme signature detects any font/theme/accent change while collapsing identical theme messages,
+        // and empty ufonts emits "[]" so deleting the last custom font clears Theme.fonts on warm panes.
+        Map<String, Object> tm1 = SurfaceAssetLoader.buildThemeMessageFromPrefs(
+            true, "ss-dark", "m", "u:0123456789ab", "serif", "{\"accent\":\"#4285f4\"}", "[{\"id\":\"0123456789ab\"}]");
+        Map<String, Object> tmSame = SurfaceAssetLoader.buildThemeMessageFromPrefs(
+            true, "ss-dark", "m", "u:0123456789ab", "serif", "{\"accent\":\"#4285f4\"}", "[{\"id\":\"0123456789ab\"}]");
+        Map<String, Object> tmDiffFont = SurfaceAssetLoader.buildThemeMessageFromPrefs(
+            true, "ss-dark", "m", "cc", "serif", "{\"accent\":\"#4285f4\"}", "[{\"id\":\"0123456789ab\"}]");
+        Map<String, Object> tmEmptyFonts = SurfaceAssetLoader.buildThemeMessageFromPrefs(
+            true, "ss-dark", "m", "cc", "serif", "{\"accent\":\"#4285f4\"}", "");
+        check(SurfaceLocalAssets.themeSignature(tm1).equals(SurfaceLocalAssets.themeSignature(tmSame)),
+            "themeSignature is stable for identical theme/font prefs");
+        check(!SurfaceLocalAssets.themeSignature(tm1).equals(SurfaceLocalAssets.themeSignature(tmDiffFont)),
+            "themeSignature changes when uifont changes");
+        check("[]".equals(tmEmptyFonts.get("ufonts")),
+            "buildThemeMessageFromPrefs emits explicit ufonts=[] when all custom fonts are removed");
+
+        // 3b. Accent reset contract: explicit "" removes stale accent from cc.ui while null leaves saved cc.ui intact
+        String savedWithAccent = "{\"accent\":\"#4285f4\",\"gcPaper\":30,\"navPins\":[\"sessions\"]}";
+        Map<String, Object> clearedUi = MiniJson.asObj(MiniJson.parse(
+            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, "")));
+        check(!clearedUi.containsKey("accent") && MiniJson.numInt(clearedUi, "gcPaper", 0) == 30,
+            "mergeUiJsonWithAccent removes stale accent on explicit empty string while preserving sibling keys");
+        Map<String, Object> preservedUi = MiniJson.asObj(MiniJson.parse(
+            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, null)));
+        check("#4285f4".equals(MiniJson.str(preservedUi, "accent", ""))
+                && MiniJson.numInt(preservedUi, "gcPaper", 0) == 30,
+            "mergeUiJsonWithAccent keeps saved accent unchanged when KEY_ACCENT is null (never set)");
+        Map<String, Object> updatedUi = MiniJson.asObj(MiniJson.parse(
+            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, "#D23A2F")));
+        check("#d23a2f".equals(MiniJson.str(updatedUi, "accent", ""))
+                && MiniJson.numInt(updatedUi, "gcPaper", 0) == 30,
+            "mergeUiJsonWithAccent normalizes valid hex accent to lowercase");
+        Map<String, Object> invalidAccentUi = MiniJson.asObj(MiniJson.parse(
+            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, "not-a-color")));
+        check("#4285f4".equals(MiniJson.str(invalidAccentUi, "accent", "")),
+            "mergeUiJsonWithAccent ignores non-empty malformed accent without wiping saved accent");
+        Map<String, Object> malformedSavedUi = MiniJson.asObj(MiniJson.parse(
+            SurfaceAssetLoader.mergeUiJsonWithAccent("not-json", "")));
+        check(malformedSavedUi.isEmpty(),
+            "mergeUiJsonWithAccent falls back to empty object on malformed saved cc.ui");
+        Map<String, Object> tmBeforeReset = SurfaceAssetLoader.buildThemeMessageFromPrefs(
+            false, "ss-light", "m", "cc", "serif",
+            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, "#4285f4"), "[]");
+        Map<String, Object> tmAfterReset = SurfaceAssetLoader.buildThemeMessageFromPrefs(
+            false, "ss-light", "m", "cc", "serif",
+            SurfaceAssetLoader.mergeUiJsonWithAccent(savedWithAccent, ""), "[]");
+        check(!SurfaceLocalAssets.themeSignature(tmBeforeReset).equals(SurfaceLocalAssets.themeSignature(tmAfterReset)),
+            "themeSignature changes when accent is reset to default so parked/open surfaces re-sync");
+        String loaderSrc = readRepoFile("android/java/ha/chi/mia/ui/web/SurfaceAssetLoader.java");
+        check(loaderSrc.contains("return mergeUiJsonWithAccent(saved, accent);")
+                && loaderSrc.contains("boot.put(\"nativeAccent\", nativeAccent);"),
+            "SurfaceAssetLoader.readUiJsonWithAccent delegates to mergeUiJsonWithAccent and buildBootScript exports nativeAccent");
+
+        // 3c. normalizeNativeAccentPref + isThemeSignaturePref + SurfaceBridgeRouter onThemePrefStored invalidation
+        check("".equals(SurfaceAssetLoader.normalizeNativeAccentPref("")),
+            "normalizeNativeAccentPref preserves explicit empty string for default reset");
+        check("#d23a2f".equals(SurfaceAssetLoader.normalizeNativeAccentPref("#D23A2F")),
+            "normalizeNativeAccentPref normalizes uppercase hex to lowercase");
+        check(SurfaceAssetLoader.normalizeNativeAccentPref(null) == null
+                && SurfaceAssetLoader.normalizeNativeAccentPref("bad-hex") == null,
+            "normalizeNativeAccentPref returns null for unset or malformed accent");
+
+        check(SurfaceLocalAssets.isThemeSignaturePref("cc.ui")
+                && SurfaceLocalAssets.isThemeSignaturePref("ccapp.ufonts")
+                && SurfaceLocalAssets.isThemeSignaturePref("ccapp.theme")
+                && SurfaceLocalAssets.isThemeSignaturePref("ccapp.uifont")
+                && SurfaceLocalAssets.isThemeSignaturePref("ccapp.readfont")
+                && SurfaceLocalAssets.isThemeSignaturePref("ccapp.fs"),
+            "isThemeSignaturePref matches all theme-signature localStorage keys");
+        check(!SurfaceLocalAssets.isThemeSignaturePref("cc.profile")
+                && !SurfaceLocalAssets.isThemeSignaturePref("cc.qbWarn")
+                && !SurfaceLocalAssets.isThemeSignaturePref("")
+                && !SurfaceLocalAssets.isThemeSignaturePref(null),
+            "isThemeSignaturePref excludes non-theme prefs");
+
+        Map<String, Object> routerBacking = new LinkedHashMap<>();
+        int[] sigInvalidations = { 0 };
+        NativeWebSurfacePane.Host noopHost = (NativeWebSurfacePane.Host) Proxy.newProxyInstance(
+            NativeWebSurfacePane.Host.class.getClassLoader(),
+            new Class<?>[] { NativeWebSurfacePane.Host.class },
+            (p, m, a) -> m.getReturnType() == boolean.class ? Boolean.FALSE : null
+        );
+        SurfaceBridgeRouter sigRouter = SurfaceBridgeRouter.createForTest(noopHost, fakeSharedPrefs(routerBacking), m -> {});
+        sigRouter.setOnThemePrefStored(() -> sigInvalidations[0]++);
+        sigRouter.dispatchForTest("{\"t\":\"pref_set\",\"k\":\"cc.qbWarn\",\"v\":\"1\"}");
+        check(sigInvalidations[0] == 0, "non-theme pref_set does not invalidate lastThemeSig");
+        sigRouter.dispatchForTest("{\"t\":\"pref_set\",\"k\":\"cc.ui\",\"v\":\"{\\\"gcPaper\\\":80}\"}");
+        check(sigInvalidations[0] == 1, "cc.ui pref_set (e.g. gcPaper change) invalidates lastThemeSig");
+        sigRouter.dispatchForTest("{\"t\":\"pref_set\",\"k\":\"ccapp.ufonts\",\"v\":\"[]\"}");
+        check(sigInvalidations[0] == 2, "ccapp.ufonts pref_set invalidates lastThemeSig");
+
+        // 4. Wiring contracts for warm standby, early handshake, prewarm, and trimMemory eviction
+        String paneSrc = readRepoFile("android/java/ha/chi/mia/ui/web/NativeWebSurfacePane.java");
+        String slotSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeSurfaceSlot.java");
+        String coordSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeSurfaceCoordinator.java");
+        String shellSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeWorkspaceShell.java");
+        String mainSrc = readRepoFile("android/java/ha/chi/mia/MainActivity.java");
+        String routerSrc = readRepoFile("android/java/ha/chi/mia/ui/web/SurfaceBridgeRouter.java");
+        String themeDlgSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeThemeDialog.java");
+        String uiSyncSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeUiSyncHelper.java");
+        check(paneSrc.contains("enterStandby()") && paneSrc.contains("resumeFromStandby(")
+                && paneSrc.contains("READY_PING_PATH") && paneSrc.contains("shouldAttachPortNow(")
+                && paneSrc.contains("parseReadyPingSeq(") && paneSrc.contains("needsLanguageReload()")
+                && paneSrc.contains("setOnThemePrefStored(() -> lastThemeSig = \"\")"),
+            "NativeWebSurfacePane wires warm standby, seq-tagged early port handshake, lang reload, and lastThemeSig invalidation");
+        check(themeDlgSrc.contains("NativeUiSyncHelper.syncAccentAsync(act, hex)")
+                && uiSyncSrc.contains("SurfaceAssetLoader.mergeUiJsonWithAccent(body, accentPref)"),
+            "NativeThemeDialog and NativeUiSyncHelper keep accent synced with surfacePrefs and /api/ui");
+        int visIdx = slotSrc.indexOf("container.setVisibility(View.VISIBLE);");
+        int resumeIdx = slotSrc.indexOf("pane.resumeFromStandby(");
+        check(slotSrc.contains("SurfaceCachePolicy.STANDBY_IDLE_MS") && slotSrc.contains("enterStandby()")
+                && visIdx > 0 && resumeIdx > visIdx,
+            "NativeSurfaceSlot sets container VISIBLE before resumeFromStandby and manages idle TTL eviction");
+        check(coordSrc.contains("shouldEvictStandbyOnTrim(level)") && coordSrc.contains("evictStandbyPanes()")
+                && coordSrc.contains("needsLanguageReload()"),
+            "NativeSurfaceCoordinator evicts standby panes on memory pressure and handles language change on resume");
+        check(shellSrc.contains("SurfaceAssetLoader.prewarmAsync(act)")
+                && shellSrc.contains("SurfaceAssetLoader.clearCache()")
+                && shellSrc.contains("surfaces.onTrimMemory(level)")
+                && mainSrc.contains("p0Shell.onTrimMemory(level)"),
+            "NativeWorkspaceShell and MainActivity wire asset prewarm, cache clear, and trimMemory standby eviction");
+        check(routerSrc.contains("case \"ctrl_ready\" -> markReady.run();")
+                && routerSrc.contains("syncUserFontMutation(act, path, reqBody, r.body())"),
+            "SurfaceBridgeRouter marks ready on ctrl_ready and syncs local font cache on /api/fonts upload/delete");
     }
 
     private static android.content.SharedPreferences fakeSharedPrefs(Map<String, Object> backing) {

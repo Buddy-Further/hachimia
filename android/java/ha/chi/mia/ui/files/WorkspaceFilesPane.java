@@ -36,6 +36,7 @@ final class WorkspaceFilesPane extends LinearLayout {
         default void filter(String query) {}
         default void insertCurrentPath() {}
         default void editCurrentFile() {}
+        default void shareCurrentFile() {}
         default void toggleHidden() {}
         default void toggleMulti() {}
         default void pickSystemFile() {}
@@ -44,6 +45,7 @@ final class WorkspaceFilesPane extends LinearLayout {
         default void openGit() {}
         default void openPdfToolbox() {}
         default void openSelected() {}
+        default void shareSelected() {}
         default void openSelectedMenu() {}
         default void renameSelected() {}
         default void clearSelection() {}
@@ -53,7 +55,7 @@ final class WorkspaceFilesPane extends LinearLayout {
 
     private final LinearLayout toolbar, docBox, tabs;
     private final WorkspaceFilesChromeHelper chrome;
-    private final TextView title, previewPath, treeStatus, docStatus, codeTab, diffTab, refBtn, editBtn;
+    private final TextView title, previewPath, treeStatus, docStatus, codeTab, diffTab, refBtn, editBtn, shareBtn;
     private final ImageView close, back, up, newFile, mkdir, git, refresh;
     private final WorkspaceFileListView list;
     private final View footDivider;
@@ -137,6 +139,9 @@ final class WorkspaceFilesPane extends LinearLayout {
         tabs.addView(new View(context), new LayoutParams(0, 1, 1f));
         refBtn = tab("@引用", actions::insertCurrentPath);
         editBtn = tab("编辑", actions::editCurrentFile);
+        shareBtn = tab("分享", actions::shareCurrentFile);
+        int compactPad = theme.dp(9);
+        for (TextView b : new TextView[] { refBtn, editBtn, shareBtn }) b.setPadding(compactPad, 0, compactPad, 0);
         addView(tabs, matchWrap());
 
         preview = new ScrollView(context);
@@ -214,7 +219,7 @@ final class WorkspaceFilesPane extends LinearLayout {
             view.setTextColor(theme.fgSub);
             view.setTypeface(theme.uiTypeface);
         }
-        for (TextView b : new TextView[] { refBtn, editBtn }) {
+        for (TextView b : new TextView[] { refBtn, editBtn, shareBtn }) {
             b.setTextColor(theme.fgSub);
             b.setTypeface(theme.uiTypeface);
             b.setBackground(ripple(theme, 8, 0));

@@ -38,6 +38,7 @@ final class WorkspaceFilesChromeHelper {
     final TextView hiddenBox, hiddenLabel, multiBtn, pickBtn, pdfBtn;
     final TextView countLabel, deleteBtn, insertBtn;
     final TextView prevName, prevMeta, prevOpenBtn, prevRenameBtn, prevMoreBtn, prevCloseBtn;
+    final ImageView prevShareBtn;
 
     private final Context ctx;
     private NativeTheme theme;
@@ -52,22 +53,16 @@ final class WorkspaceFilesChromeHelper {
         crumbsScroll = new HorizontalScrollView(ctx);
         crumbsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         crumbsScroll.setHorizontalScrollBarEnabled(false);
-        crumbsRow = new LinearLayout(ctx);
-        crumbsRow.setOrientation(LinearLayout.HORIZONTAL);
-        crumbsRow.setGravity(Gravity.CENTER_VERTICAL);
+        crumbsRow = hRow();
         crumbsScroll.addView(crumbsRow, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         toolsWrap = new LinearLayout(ctx);
         toolsWrap.setOrientation(LinearLayout.VERTICAL);
 
-        LinearLayout row1 = new LinearLayout(ctx);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        row1.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout row1 = hRow();
         toolsWrap.addView(row1, matchWrap());
 
-        searchBox = new LinearLayout(ctx);
-        searchBox.setOrientation(LinearLayout.HORIZONTAL);
-        searchBox.setGravity(Gravity.CENTER_VERTICAL);
+        searchBox = hRow();
         searchIcon = new ImageView(ctx);
         searchIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         LinearLayout.LayoutParams silp = new LinearLayout.LayoutParams(theme.dp(15), theme.dp(15));
@@ -98,12 +93,9 @@ final class WorkspaceFilesChromeHelper {
         searchClear.setOnClickListener(v -> filterInput.setText(""));
         searchBox.addView(searchClear, new LinearLayout.LayoutParams(theme.dp(24), theme.dp(24)));
 
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(0, theme.dp(36), 1f);
-        row1.addView(searchBox, sblp);
+        row1.addView(searchBox, new LinearLayout.LayoutParams(0, theme.dp(36), 1f));
 
-        LinearLayout hiddenWrap = new LinearLayout(ctx);
-        hiddenWrap.setOrientation(LinearLayout.HORIZONTAL);
-        hiddenWrap.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout hiddenWrap = hRow();
         hiddenWrap.setFocusable(true);
         hiddenBox = label(10.5f);
         hiddenBox.setGravity(Gravity.CENTER);
@@ -114,23 +106,15 @@ final class WorkspaceFilesChromeHelper {
         hiddenLabel.setText(NativeTheme.t("隐藏项"));
         hiddenWrap.addView(hiddenLabel);
         hiddenWrap.setOnClickListener(v -> actions.toggleHidden());
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(32));
-        hlp.setMarginStart(theme.dp(6));
-        row1.addView(hiddenWrap, hlp);
+        row1.addView(hiddenWrap, lpStart(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(32), 6));
 
         multiBtn = ghostPill("多选", actions::toggleMulti);
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(32));
-        mlp.setMarginStart(theme.dp(6));
-        row1.addView(multiBtn, mlp);
+        row1.addView(multiBtn, lpStart(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(32), 6));
 
         pickBtn = ghostPill("选文件…", actions::pickSystemFile);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(32));
-        plp.setMarginStart(theme.dp(6));
-        row1.addView(pickBtn, plp);
+        row1.addView(pickBtn, lpStart(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(32), 6));
 
-        LinearLayout row2 = new LinearLayout(ctx);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout row2 = hRow();
         LinearLayout.LayoutParams r2lp = matchWrap();
         r2lp.topMargin = theme.dp(6);
         toolsWrap.addView(row2, r2lp);
@@ -146,38 +130,33 @@ final class WorkspaceFilesChromeHelper {
         rootsScroll.addView(rootsBox, matchWrap());
         rootsScroll.setVisibility(View.GONE);
 
-        previewCard = new LinearLayout(ctx);
-        previewCard.setOrientation(LinearLayout.HORIZONTAL);
-        previewCard.setGravity(Gravity.CENTER_VERTICAL);
+        previewCard = hRow();
         previewCard.setVisibility(View.GONE);
         prevName = label(12f);
         prevName.setSingleLine();
         prevName.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         previewCard.addView(prevName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         prevMeta = label(10.5f);
-        LinearLayout.LayoutParams pmlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pmlp.setMarginStart(theme.dp(6));
-        previewCard.addView(prevMeta, pmlp);
+        previewCard.addView(prevMeta, lpStart(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 6));
         prevOpenBtn = ghostPill("打开 / 编辑", actions::openSelected);
-        LinearLayout.LayoutParams polp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(28));
-        polp.setMarginStart(theme.dp(6));
-        previewCard.addView(prevOpenBtn, polp);
+        previewCard.addView(prevOpenBtn, lpStart(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(28), 6));
         prevRenameBtn = ghostPill("重命名", actions::renameSelected);
-        LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(28));
-        prlp.setMarginStart(theme.dp(4));
-        previewCard.addView(prevRenameBtn, prlp);
+        previewCard.addView(prevRenameBtn, lpStart(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(28), 4));
+        prevShareBtn = new ImageView(ctx);
+        prevShareBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        int sp = theme.dp(6);
+        prevShareBtn.setPadding(sp, sp, sp, sp);
+        prevShareBtn.setContentDescription(NativeTheme.t("分享"));
+        prevShareBtn.setTooltipText(NativeTheme.t("分享"));
+        prevShareBtn.setFocusable(true);
+        prevShareBtn.setOnClickListener(v -> actions.shareSelected());
+        previewCard.addView(prevShareBtn, lpStart(theme.dp(28), theme.dp(28), 4));
         prevMoreBtn = ghostPill("⋮", actions::openSelectedMenu);
-        LinearLayout.LayoutParams pm2 = new LinearLayout.LayoutParams(theme.dp(28), theme.dp(28));
-        pm2.setMarginStart(theme.dp(4));
-        previewCard.addView(prevMoreBtn, pm2);
+        previewCard.addView(prevMoreBtn, lpStart(theme.dp(28), theme.dp(28), 4));
         prevCloseBtn = ghostPill("×", actions::clearSelection);
-        LinearLayout.LayoutParams pclp = new LinearLayout.LayoutParams(theme.dp(28), theme.dp(28));
-        pclp.setMarginStart(theme.dp(4));
-        previewCard.addView(prevCloseBtn, pclp);
+        previewCard.addView(prevCloseBtn, lpStart(theme.dp(28), theme.dp(28), 4));
 
-        footer = new LinearLayout(ctx);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setGravity(Gravity.CENTER_VERTICAL);
+        footer = hRow();
         countLabel = label(11.5f);
         countLabel.setSingleLine();
         countLabel.setEllipsize(TextUtils.TruncateAt.END);
@@ -185,14 +164,10 @@ final class WorkspaceFilesChromeHelper {
 
         deleteBtn = ghostPill("删除", actions::deletePicked);
         deleteBtn.setVisibility(View.GONE);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(34));
-        dlp.setMarginStart(theme.dp(8));
-        footer.addView(deleteBtn, dlp);
+        footer.addView(deleteBtn, lpStart(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(34), 8));
 
         insertBtn = ghostPill("插入到输入框", actions::insertSelected);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(34));
-        ilp.setMarginStart(theme.dp(8));
-        footer.addView(insertBtn, ilp);
+        footer.addView(insertBtn, lpStart(ViewGroup.LayoutParams.WRAP_CONTENT, theme.dp(34), 8));
     }
 
     void applyTheme(NativeTheme next) {
@@ -216,6 +191,8 @@ final class WorkspaceFilesChromeHelper {
         styleGhostPill(pdfBtn, false);
         styleGhostPill(multiBtn, multiActive);
         styleGhostPill(prevRenameBtn, false);
+        ThemeIcons.applyTo(prevShareBtn, "ic_share", theme.fg);
+        prevShareBtn.setBackground(pillRipple(theme.tokens.bg2, theme.tokens.border, theme.dpF(theme.tokens.rules.cornerOrZeroDp(8f))));
         styleGhostPill(prevMoreBtn, false);
         styleGhostPill(prevCloseBtn, false);
         styleAccentPill(prevOpenBtn, theme.accent, theme.tokens.onAccent, true);
@@ -400,6 +377,19 @@ final class WorkspaceFilesChromeHelper {
         mask.setColor(0xffffffff);
         mask.setCornerRadius(r);
         return new RippleDrawable(ColorStateList.valueOf(ThemeTokens.withAlpha(theme.fg, 22)), borderedBox(fill, stroke, r), mask);
+    }
+
+    private LinearLayout hRow() {
+        LinearLayout ll = new LinearLayout(ctx);
+        ll.setOrientation(LinearLayout.HORIZONTAL);
+        ll.setGravity(Gravity.CENTER_VERTICAL);
+        return ll;
+    }
+
+    private LinearLayout.LayoutParams lpStart(int w, int h, int marginStartDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, h);
+        lp.setMarginStart(theme.dp(marginStartDp));
+        return lp;
     }
 
     private static LinearLayout.LayoutParams matchWrap() {

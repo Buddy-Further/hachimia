@@ -238,14 +238,6 @@ public final class CodeEdgeMetricsCache {
         Locale dLocale;
     }
 
-    /** 仅用于同进程 dev 包真机 VERIFY 边界测试直调生产测宽入口。 */
-    public static int measureEdgeWidthForVerify(
-        Paint p, CharSequence text, int start, int end,
-        Typeface tf, float relSize, boolean bold, float leadPx, float trailPx
-    ) {
-        return measureEdgeWidth(p, text, start, end, tf, relSize, bold, leadPx, trailPx);
-    }
-
     static int measureEdgeWidth(
         Paint p, CharSequence text, int start, int end,
         Typeface tf, float relSize, boolean bold, float leadPx, float trailPx
@@ -339,9 +331,6 @@ public final class CodeEdgeMetricsCache {
         boolean eligible, boolean hit, boolean blockedByLetterSp,
         boolean otherIneligible, boolean sigSwitched, boolean nativeMeasured
     ) {
-        if (L3DiagCounters.enabled) {
-            L3DiagCounters.onEdgeMeasure(eligible, hit, blockedByLetterSp, otherIneligible, sigSwitched, nativeMeasured);
-        }
         if (statsEnabled) {
             S_CALLS.incrementAndGet();
             if (eligible) {

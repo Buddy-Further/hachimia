@@ -97,6 +97,11 @@ public final class DocumentToolPanel extends ToolPanel {
 
     public DocumentToolPanel(Context context, NativeTheme theme, ToolDocument file, Runnable onClose,
                              Runnable onPdfTools) {
+        this(context, theme, file, onClose, onPdfTools, null);
+    }
+
+    public DocumentToolPanel(Context context, NativeTheme theme, ToolDocument file, Runnable onClose,
+                             Runnable onPdfTools, Runnable onShare) {
         super(context, theme, file.name(), onClose);
         this.file = file;
         this.layout = new LayoutState(file.kind() == ToolDocument.Kind.PDF,
@@ -106,6 +111,7 @@ public final class DocumentToolPanel extends ToolPanel {
         convert.setVisibility(file.kind() == ToolDocument.Kind.DOCX || file.kind() == ToolDocument.Kind.SHEET ? VISIBLE : GONE);
         retry = action(NativeTheme.t("重试"), NativeTheme.t("重试"), this::open);
         retry.setVisibility(GONE);
+        if (onShare != null) iconAction("ic_share", NativeTheme.t("分享"), onShare);
         open();
     }
 

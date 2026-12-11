@@ -317,5 +317,5 @@ console.log("  " + r.entries + " 个条目 · " + (r.size / 1048576).toFixed(2) 
 fi
 
 # 产物二次验尸：P4 单 APK 绝不允许含 DevBridgeProvider / DEV_BRIDGE / sharedUserId
-node "$ROOT/scripts/verify-apk-no-devbridge.mjs" "$OUT_APK" "aapt2"
+node "$ROOT/scripts/verify-apk-no-devbridge.mjs" "$OUT_APK" "${AAPT2:-aapt2}"
 echo "✓ $OUT_APK"

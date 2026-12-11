@@ -54,8 +54,6 @@ final class ChaosStressStages {
         ChaosBlackbox blackbox();
         void setBannerVisible(boolean visible);
         IdleFrameProbe idleProbe();
-        L3SwitchDiag l3Diag();
-        GeoCacheComparison geoComp();
         ChaosMetrics.Bucket begin(String id, String label);
         void end(ChaosMetrics.Bucket bucket, Runnable next);
         void endWithGc(ChaosMetrics.Bucket bucket, Runnable next);
@@ -68,14 +66,6 @@ final class ChaosStressStages {
 
     static void runStage(Host h, String stageId, Runnable onDone) {
         if (h.isStopped()) { onDone.run(); return; }
-        if (L4WidthComparison.STAGES.contains(stageId)) { runL4LayoutThemeShred(h, stageId, onDone); return; }
-        if (L3SwitchDiag.isDiagStage(stageId) || GeoCacheComparison.isGeoL3Stage(stageId)
-                || EdgeWidthComparison.isEdgeStage(stageId) || CodeDiagComparison.isCodeDiagStage(stageId)
-                || CodeWidthComparison.isCodeWidthStage(stageId)) {
-            runL3HugeDiffSwitch(h, stageId, onDone);
-            return;
-        }
-        if (GeoCacheComparison.isGeoColdStage(stageId)) { runScroll(h, stageId, "高密度长对话冷滚对照 (" + stageId + ")", h.baseBlocks(), 120, onDone); return; }
         switch (stageId) {
             case "cold_scroll_dense" -> runScroll(h, stageId, "高密度长对话 144Hz 连续滚动", h.baseBlocks(), 120, onDone);
             case "dense_pills_scroll" -> runScroll(h, stageId, "行内代码胶囊 + 衬线中文滚动", ChaosFixtures.buildDensePillsConversation(), 100, onDone);
@@ -84,8 +74,8 @@ final class ChaosStressStages {
             case "tool_group_collapse" -> runToolGroupCollapse(h, onDone);
             case "l1_stream_chaos" -> runL1StreamChaos(h, onDone);
             case "l2_ansi_code_waterfall" -> runL2AnsiWaterfall(h, onDone);
-            case L3SwitchDiag.ORIGINAL -> runL3HugeDiffSwitch(h, stageId, onDone);
-            case L4WidthComparison.ORIGINAL -> runL4LayoutThemeShred(h, stageId, onDone);
+            case "l3_huge_diff_switch" -> runL3HugeDiffSwitch(h, onDone);
+            case "l4_layout_theme_shred" -> runL4LayoutThemeShred(h, onDone);
             case "l7_byte_split_poison" -> ChaosDestructionStages.runL7Poison(h, onDone);
             case "l8_multitouch_2mb_binder" -> ChaosDestructionStages.runL8MultiTouchAndBinder(h, onDone);
             case "l9_trim_memory_recovery" -> ChaosDestructionStages.runL9TrimMemory(h, onDone);
@@ -108,26 +98,21 @@ final class ChaosStressStages {
     }
 
     private static void runScroll(Host h, String id, String label, List<UiBlock> blocks, int totalFrames, Runnable next) {
-        boolean geoArm = GeoCacheComparison.isGeoColdStage(id);
-        if (geoArm) h.geoComp().prepareArm(id);
         setBlocks(h, blocks, false);
         h.ui().postDelayed(() -> {
-            if (h.isStopped()) { if (geoArm) h.geoComp().restoreDefaultMode(); next.run(); return; }
+            if (h.isStopped()) { next.run(); return; }
             h.rv().scrollToPosition(Math.max(0, h.adapter().getItemCount() - 1));
-            if (geoArm) h.geoComp().prepareArm(id);
             ChaosMetrics.Bucket b = h.begin(id, label);
             final int stepPx = h.theme().dp(62);
             final int[] f = { 0 };
             Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
                 @Override public void doFrame(long frameTimeNanos) {
                     if (h.isStopped()) {
-                        if (geoArm) h.geoComp().restoreDefaultMode();
                         h.end(b, next);
                         return;
                     }
                     int cur = f[0]++;
                     if (cur >= totalFrames) {
-                        if (geoArm) { h.geoComp().recordStageSnapshot(id); h.geoComp().restoreDefaultMode(); }
                         h.end(b, next);
                         return;
                     }
@@ -283,83 +268,45 @@ final class ChaosStressStages {
     }
 
     /** L3-P2：12,000 行 Git Diff + 巨型表格 + 60 次秒切会话 + 双 GC 内存泄漏检测。 */
-    private static void runL3HugeDiffSwitch(Host h, String stageId, Runnable next) {
-        boolean geoArm = GeoCacheComparison.isGeoL3Stage(stageId);
-        boolean edgeArm = EdgeWidthComparison.isEdgeStage(stageId);
-        boolean edgeColdAlt = EdgeWidthComparison.isEdgeColdAltStage(stageId);
-        boolean codeArm = CodeDiagComparison.isCodeDiagStage(stageId);
-        boolean codeWidthArm = CodeWidthComparison.isCodeWidthStage(stageId);
-        boolean codeWidthCold = CodeWidthComparison.isColdMissStage(stageId);
-        boolean probeOn = GeoCacheComparison.probeEnabledForStage(stageId);
-        if (GeoCacheComparison.STAGE_VERIFY.equals(stageId)) {
-            h.geoComp().runSyntheticVerifySuite(h.act(), h.theme(), h.baseBlocks());
-        } else if (EdgeWidthComparison.STAGE_VERIFY.equals(stageId)) {
-            h.geoComp().edgeComp().runSyntheticVerifySuite(h.act(), h.theme());
-        } else if (CodeWidthComparison.STAGE_VERIFY.equals(stageId)) {
-            h.geoComp().codeWidthComp().runSyntheticVerifySuite(h.act(), h.theme(), h.baseBlocks(), h.seed());
-        }
-        if (geoArm) h.geoComp().prepareArm(stageId);
-        if (edgeArm) h.geoComp().edgeComp().prepareArm(stageId);
-        if (codeArm) h.geoComp().codeDiag().prepareStage(stageId);
-        if (codeWidthArm) h.geoComp().codeWidthComp().prepareArm(stageId);
+    private static void runL3HugeDiffSwitch(Host h, Runnable next) {
         List<UiBlock> diffBlocks = List.of(
             new ParagraphBlock("l3-h", "m-l3", "assistant", "heading", 2, 0, "", false, "L3 12,000 行 Git Diff + 16x6 表格", List.of()),
             ChaosFixtures.buildTokenizedCode("l3-diff", "m-l3", "diff", 12_000, (int) (h.seed() & 0xFFFF)),
             ChaosFixtures.buildDenseTable("l3-tbl", "m-l3", 16, 6)
         );
         List<UiBlock> altBlocks = ChaosFixtures.buildDensePillsConversation();
-        ChaosMetrics.Bucket b = h.begin(stageId, "L3-P2 1.2万行 Diff + 60次秒切 + GC 泄漏检");
+        ChaosMetrics.Bucket b = h.begin("l3_huge_diff_switch", "L3-P2 1.2万行 Diff + 60次秒切 + GC 泄漏检");
         b.checkLeak = true;
-        if (probeOn) h.l3Diag().beginStage(stageId, h.rv(), h.adapter());
         final int[] swaps = { 0 };
-        final int totalSwaps = edgeArm ? EdgeWidthComparison.totalSwapsForStage(stageId) : 60;
-        final long cadenceMs = edgeArm ? EdgeWidthComparison.swapCadenceMsForStage(stageId) : 36L;
+        final int totalSwaps = 60;
         h.ui().post(new Runnable() {
             @Override public void run() {
-                if (h.isStopped()) {
-                    if (geoArm || edgeArm || codeArm || codeWidthArm) h.geoComp().restoreDefaultMode();
-                    if (probeOn) h.l3Diag().finalizeStage();
-                    h.end(b, next);
-                    return;
-                }
+                if (h.isStopped()) { h.end(b, next); return; }
                 int s = swaps[0]++;
                 if (s >= totalSwaps) {
-                    if (probeOn) h.l3Diag().finishSwaps();
-                    if (geoArm) { h.geoComp().recordStageSnapshot(stageId); h.geoComp().restoreDefaultMode(); }
-                    if (edgeArm) { h.geoComp().edgeComp().recordStageSnapshot(stageId); h.geoComp().restoreDefaultMode(); }
-                    if (codeArm) { h.geoComp().codeDiag().finishStage(stageId); h.geoComp().restoreDefaultMode(); }
-                    if (codeWidthArm) { h.geoComp().codeWidthComp().finishArm(stageId); h.geoComp().restoreDefaultMode(); }
                     setBlocks(h, h.baseBlocks(), false);
-                    h.ui().postDelayed(() -> h.endWithGc(b, () -> {
-                        if (probeOn) h.l3Diag().finalizeStage();
-                        next.run();
-                    }), 120L);
+                    h.ui().postDelayed(() -> h.endWithGc(b, next), 120L);
                     return;
                 }
-                int dir = L3SwitchDiag.dirForSwap(s);
-                if (edgeColdAlt && dir == 1) h.geoComp().edgeComp().prepareColdAltSwap();
-                if (codeWidthCold && (dir == 0 || dir == 2)) h.geoComp().codeWidthComp().prepareColdMissSwap();
                 long t0 = System.nanoTime();
                 long g = h.nextViewGen();
-                List<UiBlock> pick = (dir == 0) ? diffBlocks : ((dir == 1) ? altBlocks : h.baseBlocks());
-                if (probeOn) h.l3Diag().onSubmit(s, g, dir, t0);
+                List<UiBlock> pick = (s % 3 == 0) ? diffBlocks : ((s % 3 == 1) ? altBlocks : h.baseBlocks());
                 h.store().setState(stateWithGen(g, h.nextSeq(), pick, false, h.expandedGroups()));
                 b.recordWorkMs((System.nanoTime() - t0) / 1_000_000.0);
-                h.ui().postDelayed(this, cadenceMs);
+                h.ui().postDelayed(this, 36L);
             }
         });
     }
 
     /** L4：单栏↔宽屏抽屉尺寸粉碎 + 5 皮肤/明暗/字体连翻 20 轮 + 40 轮断连幂等补齐。 */
-    private static void runL4LayoutThemeShred(Host h, String stageId, Runnable next) {
-        boolean fixedWidth = L4WidthComparison.fixed(stageId);
+    private static void runL4LayoutThemeShred(Host h, Runnable next) {
         SessionDrawerView drawer = new SessionDrawerView(h.act(), h.theme(), "hachimia chaos", null);
         drawer.setSessions(ChaosFixtures.buildDrawerSessions(80), 80, "");
         drawer.setActiveSessionId("cs-0");
-        h.root().addView(drawer, new FrameLayout.LayoutParams(h.theme().dp(L4WidthComparison.INITIAL_WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT));
+        h.root().addView(drawer, new FrameLayout.LayoutParams(h.theme().dp(290), ViewGroup.LayoutParams.MATCH_PARENT));
 
         ThemePrefs initPrefs = ThemePrefs.read(h.act());
-        ChaosMetrics.Bucket b = h.begin(stageId, "L4 布局粉碎 + 5皮肤明暗连翻 + 40次重连幂等");
+        ChaosMetrics.Bucket b = h.begin("l4_layout_theme_shred", "L4 布局粉碎 + 5皮肤明暗连翻 + 40次重连幂等");
         b.checkLeak = true;
         final int[] round = { 0 };
         final int totalRounds = 20;
@@ -384,8 +331,7 @@ final class ChaosStressStages {
                 drawer.applyTheme(nextT);
                 ViewGroup.LayoutParams lp = drawer.getLayoutParams();
                 if (lp != null) {
-                    // Submit exactly one layout request in either arm; vary only the numeric width.
-                    lp.width = h.theme().dp(L4WidthComparison.widthDp(fixedWidth, r));
+                    lp.width = h.theme().dp(r % 2 == 0 ? 260 : 320);
                     drawer.setLayoutParams(lp);
                 }
                 drawer.setVisibility(r % 4 == 3 ? View.GONE : View.VISIBLE);

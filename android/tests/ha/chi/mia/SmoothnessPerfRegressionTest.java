@@ -316,8 +316,7 @@ public final class SmoothnessPerfRegressionTest {
         // 3. Hardware-accelerated CodeBlockView & culled TableBlockView
         String codeView = readSrc("android/java/ha/chi/mia/ui/widgets/CodeBlockView.java");
         check(!codeView.contains("setLayerType("), "CodeBlockView never calls setLayerType(LAYER_TYPE_SOFTWARE)");
-        String viewport = readSrc("android/java/ha/chi/mia/ui/widgets/IdleScrollTrace.java");
-        check(codeView.contains("hScroll.configureCodeViewport()") && viewport.contains("setHorizontalFadingEdgeEnabled(false)")
+        check(codeView.contains("hScroll.configureCodeViewport()") && codeView.contains("setHorizontalFadingEdgeEnabled(false)")
                 && codeView.contains("HL_CACHE"),
             "CodeBlockView disables saveLayer FadingEdge and caches syntax highlight spans");
 
@@ -584,9 +583,10 @@ public final class SmoothnessPerfRegressionTest {
         check(!paraTv.contains("getDesiredWidth(") && !paraTv.contains("getBaseline()")
                 && !paraTv.contains("public CharSequence getText()"),
             "ParagraphTextView keeps TextView measure/baseline/getText semantics intact (no self-draw state desync)");
-        check(codeViewSrc.contains("suppressInitialAwaken") && codeViewSrc.contains("awakenScrollBars(")
-                && tableViewSrc.contains("suppressInitialAwaken") && tableViewSrc.contains("awakenScrollBars("),
-            "CodeBlockView.TrackScrollView and TableBlockView suppress unsolicited attach-time scrollbar fade wakeups");
+        check(codeViewSrc.contains("suppressInitialAwaken") && codeViewSrc.contains("awakenScrollBars()")
+                && codeViewSrc.contains("awakenScrollBars(int d, boolean inv)")
+                && tableViewSrc.contains("suppressInitialAwaken") && tableViewSrc.contains("awakenScrollBars(int startDelay, boolean invalidate)"),
+            "CodeBlockView.TrackScrollView and TableBlockView suppress unsolicited attach-time scrollbar fade wakeups via 2-arg awakenScrollBars");
 
         // 14. Tier 1 caller cleanup + Tier 2/3 motion preservation
         String drawerNavCode = stripJavaCommentsAndStrings(readSrc("android/java/ha/chi/mia/ui/drawer/DrawerNavViews.java"));

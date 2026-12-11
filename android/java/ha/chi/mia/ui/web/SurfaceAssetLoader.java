@@ -42,6 +42,16 @@ public final class SurfaceAssetLoader {
 
     private SurfaceAssetLoader() {}
 
+    public static void prewarmAsync(Context ctx) {
+        SurfaceLocalAssets.prewarmAsync(ctx);
+    }
+
+    public static void clearCache() {
+        cachedHtml = new SoftReference<>(null);
+        cachedAppJs = new SoftReference<>(null);
+        SurfaceLocalAssets.clearCache();
+    }
+
     public static SharedPreferences surfacePrefs(Context ctx) {
         Context app = ctx.getApplicationContext();
         return (app != null ? app : ctx).getSharedPreferences(PREF_SURFACE, Context.MODE_PRIVATE);
@@ -163,6 +173,10 @@ public final class SurfaceAssetLoader {
         return ctx.getAssets().open(WEB_ROOT + "/" + relativePath);
     }
 
+    static byte[] readWebAssetBytes(Context ctx, String relativePath) throws IOException {
+        return readAssetBytes(ctx.getAssets(), WEB_ROOT + "/" + relativePath);
+    }
+
     /** Generates synchronous /surface-boot.js so theme.js, i18n.js & app.js get exact native state before first paint. */
     static byte[] buildBootScript(
         Context ctx,
@@ -179,7 +193,8 @@ public final class SurfaceAssetLoader {
         int insetL,
         int insetT,
         int insetR,
-        int insetB
+        int insetB,
+        int bootSeq
     ) {
         Map<String, String> prefs = collectInitialLocalStorage(ctx, theme, mode, page);
         Map<String, Object> boot = new LinkedHashMap<>();
@@ -192,9 +207,14 @@ public final class SurfaceAssetLoader {
         boot.put("sessionId", sessionId == null ? "" : sessionId);
         boot.put("cwd", cwd == null ? "" : cwd);
         boot.put("liveState", LiveStatusQueries.toSurfaceLiveState(liveSnapshot));
+        Map<String, String> uiPrefs = NativeHostBridge.readUiPrefs(ctx);
         boot.put("sysDark", NativeHostBridge.isUiDark(ctx));
         boot.put("wallColor", NativeHostBridge.wallColor(ctx));
-        boot.put("foldSeen", "1".equals(NativeHostBridge.readUiPrefs(ctx).get("cc_lay_fold_seen")));
+        boot.put("foldSeen", "1".equals(uiPrefs.get("cc_lay_fold_seen")));
+        String nativeAccent = normalizeNativeAccentPref(uiPrefs.get(ThemePrefs.KEY_ACCENT));
+        if (nativeAccent != null) boot.put("nativeAccent", nativeAccent);
+        boot.put("earlyHandshake", true);
+        if (bootSeq > 0) boot.put("bootSeq", bootSeq);
         boot.put("prefs", prefs);
         Map<String, Object> insets = new LinkedHashMap<>();
         float d = theme != null && theme.density > 0f ? theme.density : 1f;
@@ -214,18 +234,32 @@ public final class SurfaceAssetLoader {
 
     static String readUiJsonWithAccent(Context ctx) {
         String saved = surfacePrefs(ctx).getString("cc.ui", "{}");
-        Map<String, Object> map = new LinkedHashMap<>();
-        try {
-            Object parsed = MiniJson.parse(saved);
-            if (parsed instanceof Map<?, ?> m) {
-                for (Map.Entry<?, ?> e : m.entrySet()) {
-                    if (e.getKey() != null) map.put(String.valueOf(e.getKey()), e.getValue());
-                }
-            }
-        } catch (RuntimeException ignored) { /* fallback to empty ui object */ }
         String accent = NativeHostBridge.readUiPrefs(ctx).get(ThemePrefs.KEY_ACCENT);
-        if (accent != null && accent.matches("#[0-9a-fA-F]{6}")) {
-            map.put("accent", accent.toLowerCase(java.util.Locale.ROOT));
+        return mergeUiJsonWithAccent(saved, accent);
+    }
+
+    public static String normalizeNativeAccentPref(String accentPref) {
+        if (accentPref == null) return null;
+        if (accentPref.isEmpty()) return "";
+        return accentPref.matches("#[0-9a-fA-F]{6}") ? accentPref.toLowerCase(java.util.Locale.ROOT) : null;
+    }
+
+    public static String mergeUiJsonWithAccent(String savedUiJson, String accentPref) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        if (savedUiJson != null && !savedUiJson.isEmpty()) {
+            try {
+                Object parsed = MiniJson.parse(savedUiJson);
+                if (parsed instanceof Map<?, ?> m) {
+                    for (Map.Entry<?, ?> e : m.entrySet()) {
+                        if (e.getKey() != null) map.put(String.valueOf(e.getKey()), e.getValue());
+                    }
+                }
+            } catch (RuntimeException ignored) { /* fallback to empty ui object */ }
+        }
+        String norm = normalizeNativeAccentPref(accentPref);
+        if (norm != null) {
+            if (norm.isEmpty()) map.remove("accent");
+            else map.put("accent", norm);
         }
         return JsonWriter.stringify(map);
     }
@@ -262,9 +296,7 @@ public final class SurfaceAssetLoader {
         m.put("uifont", uifont == null || uifont.isEmpty() ? "cc" : uifont);
         m.put("readfont", readfont == null || readfont.isEmpty() ? "serif" : readfont);
         m.put("uiJson", uiJson == null ? "{}" : uiJson);
-        if (ufontsJson != null && !ufontsJson.isEmpty()) {
-            m.put("ufonts", ufontsJson);
-        }
+        m.put("ufonts", (ufontsJson == null || ufontsJson.isEmpty()) ? "[]" : ufontsJson);
         return m;
     }
 
@@ -327,7 +359,7 @@ public final class SurfaceAssetLoader {
         msg.put("draftKey", hit.getKey());
     }
 
-    private static Map<String, String> collectInitialLocalStorage(
+    static Map<String, String> collectInitialLocalStorage(
         Context ctx, NativeTheme theme, String mode, String targetPage
     ) {
         Map<String, String> out = new LinkedHashMap<>();

@@ -95,6 +95,20 @@ public final class MiniJson {
         return l != null ? l : def;
     }
 
+    /** 毫秒时间戳读取：允许非负浮点毫秒（如 Node fs.statSync.mtimeMs）向下取整，仍拒绝负数、非有限与超 2^53-1 溢出。 */
+    public static long numTimestampMs(Map<String, Object> m, String key, long def) {
+        Object v = m == null ? null : m.get(key);
+        if (v instanceof Long l) return l >= 0L ? l : def;
+        if (v instanceof Integer i) return i >= 0 ? i.longValue() : def;
+        if (v instanceof Short s) return s >= 0 ? s.longValue() : def;
+        if (v instanceof Byte b) return b >= 0 ? b.longValue() : def;
+        if (v instanceof Double d) {
+            if (!Double.isFinite(d) || d < 0.0 || d > MAX_EXACT_DOUBLE_INT) return def;
+            return (long) Math.floor(d);
+        }
+        return def;
+    }
+
     public static int numInt(Map<String, Object> m, String key, int def) {
         Integer i = exactInt(m, key);
         return i != null ? i : def;

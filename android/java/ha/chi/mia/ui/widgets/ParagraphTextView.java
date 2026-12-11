@@ -45,8 +45,6 @@ public final class ParagraphTextView extends TextView {
     private int lastLayoutWidth = -1;
     private int lastLayoutHeight = -1;
     private long bindGen;
-    private boolean diagUndrawnRebuild;
-    private byte diagLastRebuildSrc;
     private NativeTheme boundTheme;
     private CharSequence lastBoundSource;
     private CharSequence cacheSourceText;
@@ -183,18 +181,18 @@ public final class ParagraphTextView extends TextView {
             boolean inv = pendingBatchInvalidate;
             pendingBatchInvalidate = false;
             if (geometryDirty && getLayout() != null && !isLayoutRequested()) {
-                safeRebuildGeometry(inv, L3DiagCounters.SRC_BIND, false);
+                safeRebuildGeometry(inv);
             }
         }
     }
 
-    private void maybeRebuildGeometry(boolean doInvalidate, int src) {
+    private void maybeRebuildGeometry(boolean doInvalidate) {
         if (bindBatchDepth > 0) {
             if (doInvalidate) pendingBatchInvalidate = true;
             return;
         }
         if (geometryDirty && getLayout() != null && !isLayoutRequested()) {
-            safeRebuildGeometry(doInvalidate, src, false);
+            safeRebuildGeometry(doInvalidate);
         }
     }
 
@@ -204,7 +202,7 @@ public final class ParagraphTextView extends TextView {
         if (!this.linkSpans.equals(nextLinks)) {
             this.linkSpans = nextLinks;
             geometryDirty = true;
-            maybeRebuildGeometry(true, L3DiagCounters.SRC_OTHER);
+            maybeRebuildGeometry(true);
         }
     }
 
@@ -213,7 +211,7 @@ public final class ParagraphTextView extends TextView {
         if (!Arrays.equals(this.codeRanges, next)) {
             this.codeRanges = next;
             geometryDirty = true;
-            maybeRebuildGeometry(true, L3DiagCounters.SRC_OTHER);
+            maybeRebuildGeometry(true);
         }
     }
 
@@ -224,7 +222,7 @@ public final class ParagraphTextView extends TextView {
         selStart = ns;
         selEnd = ne;
         geometryDirty = true;
-        maybeRebuildGeometry(true, L3DiagCounters.SRC_SELECTION);
+        maybeRebuildGeometry(true);
     }
 
     /** 严守 SDK>=28 与 TextMetricsParams 一致性后再落 PrecomputedText，避免主线程抛 IllegalArgumentException。 */
@@ -271,8 +269,7 @@ public final class ParagraphTextView extends TextView {
                 this.cacheSourceText = text;
                 this.cacheSourceTrusted = true;
             }
-            if (L3DiagCounters.enabled) L3DiagCounters.onSetRichSkip(samePrecomputed);
-            if (geometryDirty) maybeRebuildGeometry(true, L3DiagCounters.SRC_BIND);
+            if (geometryDirty) maybeRebuildGeometry(true);
             return;
         }
 
@@ -285,30 +282,16 @@ public final class ParagraphTextView extends TextView {
         try {
             if (Build.VERSION.SDK_INT >= 28 && precomputed instanceof PrecomputedText pt
                     && pt.getParams().equals(getTextMetricsParams())) {
-                if (L3DiagCounters.enabled) {
-                    L3DiagCounters.onSetRichSetText(true, false);
-                    int e0 = L3DiagCounters.edgeCallsSeq();
-                    long t0 = System.nanoTime();
-                    try { setText(pt); } finally { L3DiagCounters.onSetTextDone(true, System.nanoTime() - t0, L3DiagCounters.edgeCallsSeq() - e0); }
-                } else {
-                    setText(pt);
-                }
+                setText(pt);
                 this.lastBoundSource = pt;
             } else {
-                if (L3DiagCounters.enabled) {
-                    L3DiagCounters.onSetRichSetText(false, precomputed != null);
-                    int e0 = L3DiagCounters.edgeCallsSeq();
-                    long t0 = System.nanoTime();
-                    try { setText(text); } finally { L3DiagCounters.onSetTextDone(false, System.nanoTime() - t0, L3DiagCounters.edgeCallsSeq() - e0); }
-                } else {
-                    setText(text);
-                }
+                setText(text);
                 this.lastBoundSource = text;
             }
         } finally {
             this.inRichSetText = false;
         }
-        maybeRebuildGeometry(false, L3DiagCounters.SRC_BIND);
+        maybeRebuildGeometry(false);
     }
 
     private static boolean isSameLineHeightOnlySpanned(CharSequence prev, CharSequence next) {
@@ -336,16 +319,15 @@ public final class ParagraphTextView extends TextView {
         int w = right - left;
         int h = bottom - top;
         if (changed || geometryDirty || w != lastLayoutWidth || h != lastLayoutHeight) {
-            boolean posOnly = changed && !geometryDirty && w == lastLayoutWidth && h == lastLayoutHeight;
             lastLayoutWidth = w;
             lastLayoutHeight = h;
-            safeRebuildGeometry(false, L3DiagCounters.SRC_LAYOUT, posOnly);
+            safeRebuildGeometry(false);
         }
     }
 
-    private void safeRebuildGeometry(boolean doInvalidate, int src, boolean posOnly) {
+    private void safeRebuildGeometry(boolean doInvalidate) {
         try {
-            rebuildGeometry(src, posOnly);
+            rebuildGeometry();
             if (doInvalidate) invalidate();
         } catch (Throwable t) {
             canvasHelper.clearCounts();
@@ -366,51 +348,14 @@ public final class ParagraphTextView extends TextView {
         return false;
     }
 
-    private void rebuildGeometry(int src, boolean posOnly) {
+    private void rebuildGeometry() {
         geometryDirty = false;
-        boolean diag = L3DiagCounters.enabled;
-        boolean realGeo = false;
-        int e0 = 0, n0 = 0;
-        long t0 = 0L;
-        if (diag) {
-            Layout lo = getLayout();
-            CharSequence tx = getText();
-            realGeo = needsGeometryPass(codeRanges, selStart, selEnd, linkSpans)
-                && lo != null && tx != null && tx.length() > 0 && lo.getWidth() > 0 && lo.getHeight() > 0;
-            L3DiagCounters.onParaRebuild(src, posOnly, realGeo, diagUndrawnRebuild, diagLastRebuildSrc);
-            if (realGeo) {
-                diagUndrawnRebuild = true;
-                diagLastRebuildSrc = (byte) src;
-            }
-            e0 = L3DiagCounters.edgeCallsSeq();
-            n0 = L3DiagCounters.edgeNativeSeq();
-            t0 = System.nanoTime();
-        }
-        try {
-            float padL = getTotalPaddingLeft() - getScrollX();
-            float padT = getTotalPaddingTop() - getScrollY();
-            canvasHelper.rebuild(
-                this, getLayout(), getText(), cacheSourceText, cacheSourceTrusted,
-                getPaint(), padL, padT, getHeight(), codeRanges, selStart, selEnd, linkSpans
-            );
-        } finally {
-            if (diag) {
-                L3DiagCounters.onRebuildGeoDone(
-                    System.nanoTime() - t0, L3DiagCounters.edgeCallsSeq() - e0, L3DiagCounters.edgeNativeSeq() - n0, realGeo
-                );
-            }
-        }
-    }
-
-    /** 仅用于同进程真机 VERIFY 校验几何条目计数（不暴露内部数组）。 */
-    public int[] debugGeometryCounts() {
-        return new int[] { canvasHelper.diagPillCount(), canvasHelper.diagLinkCount(), canvasHelper.diagSelCount() };
-    }
-
-    /** 仅用于同进程真机 VERIFY 强制触发一次几何重建（含滚动偏移变化场景）。 */
-    public void debugForceRebuildGeometry() {
-        geometryDirty = true;
-        safeRebuildGeometry(false, L3DiagCounters.SRC_OTHER, false);
+        float padL = getTotalPaddingLeft() - getScrollX();
+        float padT = getTotalPaddingTop() - getScrollY();
+        canvasHelper.rebuild(
+            this, getLayout(), getText(), cacheSourceText, cacheSourceTrusted,
+            getPaint(), padL, padT, getHeight(), codeRanges, selStart, selEnd, linkSpans
+        );
     }
 
     /**
@@ -451,23 +396,11 @@ public final class ParagraphTextView extends TextView {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        boolean diag = L3DiagCounters.enabled;
-        int e0 = 0, n0 = 0;
-        if (diag) {
-            L3DiagCounters.onParaDraw();
-            diagUndrawnRebuild = false;
-            e0 = L3DiagCounters.edgeCallsSeq();
-            n0 = L3DiagCounters.edgeNativeSeq();
-        } else if (diagUndrawnRebuild) {
-            diagUndrawnRebuild = false;
-        }
         try {
             canvasHelper.draw(canvas, linkUnderlinePaint);
             super.onDraw(canvas);
         } catch (Throwable t) {
             if (onRenderCrash != null) onRenderCrash.run();
-        } finally {
-            if (diag) L3DiagCounters.onParaDrawEdgeDelta(L3DiagCounters.edgeCallsSeq() - e0, L3DiagCounters.edgeNativeSeq() - n0);
         }
     }
 

@@ -13,6 +13,7 @@ public sealed interface NativeStreamEvent permits
     NativeStreamEvent.UpdateBlock,
     NativeStreamEvent.ResetMsg,
     NativeStreamEvent.ResetLive,
+    NativeStreamEvent.SessionCreated,
     NativeStreamEvent.SessionMeta,
     NativeStreamEvent.SessionsChanged,
     NativeStreamEvent.SessionGone,
@@ -98,6 +99,14 @@ public sealed interface NativeStreamEvent permits
     }
 
     record ResetLive(int schemaEpoch) implements NativeStreamEvent {}
+
+    record SessionCreated(String sessionId, String runId, String cwd) implements NativeStreamEvent {
+        public SessionCreated {
+            sessionId = UiBlock.safe(sessionId);
+            runId = UiBlock.safe(runId);
+            cwd = UiBlock.safe(cwd);
+        }
+    }
 
     record SessionMeta(String sessionId, String op, String title, long pinned, boolean misc) implements NativeStreamEvent {}
 

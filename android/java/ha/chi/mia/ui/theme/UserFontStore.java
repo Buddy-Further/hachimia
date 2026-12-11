@@ -40,14 +40,22 @@ public final class UserFontStore {
 
     public static int generation() { return GENERATION.get(); }
     public static boolean isCached(Context ctx, String id) { return resolveExistingFile(ctx, id) != null; }
+    public static File cachedFile(Context ctx, String id) { return resolveExistingFile(ctx, id); }
     public static String userFontId(String pref) { return isUserFontPref(pref) ? pref.substring(2) : ""; }
+
+    public static void deleteCached(Context ctx, String id) {
+        if (!isValidId(id)) return;
+        File p = cacheFile(ctx, id), l = legacyCacheFile(ctx, id);
+        if (p != null && p.exists()) p.delete();
+        if (l != null && l.exists()) l.delete();
+        invalidate(id);
+    }
 
     public static boolean isValidId(String id) {
         if (id == null || id.length() != 12) return false;
         for (int i = 0; i < 12; i++) {
             char c = id.charAt(i);
-            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-            if (!hex) return false;
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
         }
         return true;
     }
@@ -62,9 +70,7 @@ public final class UserFontStore {
             File base = ctx.getFilesDir();
             if (base == null) base = ctx.getCacheDir();
             return base == null ? null : new File(base, "user-fonts");
-        } catch (Throwable ignored) {
-            return null;
-        }
+        } catch (Throwable ignored) { return null; }
     }
 
     public static File cacheFile(Context ctx, String id) {
@@ -73,18 +79,19 @@ public final class UserFontStore {
         return dir == null ? null : new File(dir, id + ".font");
     }
 
-    private static File resolveExistingFile(Context ctx, String id) {
-        File primary = cacheFile(ctx, id);
-        if (primary != null && primary.isFile() && primary.length() >= 12) return primary;
+    private static File legacyCacheFile(Context ctx, String id) {
         if (ctx == null || !isValidId(id)) return null;
         try {
             File cBase = ctx.getCacheDir();
-            if (cBase != null) {
-                File legacy = new File(new File(cBase, "user-fonts"), id + ".font");
-                if (legacy.isFile() && legacy.length() >= 12) return legacy;
-            }
-        } catch (Throwable ignored) { /* 忽略无缓存目录环境 */ }
-        return null;
+            return cBase == null ? null : new File(new File(cBase, "user-fonts"), id + ".font");
+        } catch (Throwable ignored) { /* 忽略无缓存目录环境 */ return null; }
+    }
+
+    private static File resolveExistingFile(Context ctx, String id) {
+        File primary = cacheFile(ctx, id);
+        if (primary != null && primary.isFile() && primary.length() >= 12) return primary;
+        File legacy = legacyCacheFile(ctx, id);
+        return (legacy != null && legacy.isFile() && legacy.length() >= 12) ? legacy : null;
     }
 
     public static void invalidate(String id) {

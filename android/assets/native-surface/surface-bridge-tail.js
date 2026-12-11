@@ -263,14 +263,70 @@
   // Track synchronous closeSettings() -> openPage() transitions cleanly without spurious close.
   let __sfClosePending = false;
   let __sfRedirecting = false;
+  function __sfMarkRedirect() {
+    if (__sfClosePending) __sfRedirecting = true;
+  }
+
+  let __sfResumePending = null;
+  let __sfResumeTimer = 0;
+  let __sfSetSeq = 0;
+  let __sfPageSeq = 0;
+  let __sfUiSyncSeq = 0;
+  const __sfResumeDelays = [150, 300, 600];
+  function __sfClearResumePending() {
+    __sfResumePending = null;
+    if (__sfResumeTimer) { clearTimeout(__sfResumeTimer); __sfResumeTimer = 0; }
+  }
+  function __sfArmResumeFallback(attempt = 0) {
+    if (__sfResumeTimer) clearTimeout(__sfResumeTimer);
+    __sfResumeTimer = setTimeout(() => {
+      __sfResumeTimer = 0;
+      if (!__sfResumePending) return;
+      if (!document.hidden) {
+        __sfFlushResumePending(false);
+      } else if (attempt + 1 < __sfResumeDelays.length) {
+        __sfArmResumeFallback(attempt + 1);
+      }
+    }, __sfResumeDelays[attempt]);
+  }
+
+  function __sfSyncUiStore() {
+    __sfUiSyncSeq++;
+    if (typeof UIS === "undefined" || !UIS || !UIS.d) return;
+    let next = {};
+    try {
+      const parsed = JSON.parse(localStorage.getItem("cc.ui") || "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) next = parsed;
+    } catch { /* 本地状态解析失败时按空对象降级 */ }
+    for (const bad of ["__proto__", "constructor", "prototype"]) {
+      if (Object.prototype.hasOwnProperty.call(next, bad)) delete next[bad];
+    }
+    for (const k of Object.keys(UIS.d)) {
+      if (!Object.prototype.hasOwnProperty.call(next, k)) delete UIS.d[k];
+    }
+    Object.assign(UIS.d, next);
+  }
 
   const __sfOrigCloseSettings = () => {
+    __sfClearResumePending();
     if (!setOpen) return;
     setOpen = false;
+    __sfSetSeq++;
     pauseSetReads();
     setCatShown = "-";
     $("set-ov").classList.add("hidden");
   };
+
+  function __sfHidePageLocal() {
+    __sfClearResumePending();
+    __sfPageSeq++;
+    if (curPage) pausePageReads(curPage, true);
+    curPage = null;
+    pageTitleOv = "";
+    document.documentElement.classList.remove("pg-on");
+    const pg = $("pages");
+    if (pg) { MO.cancel(pg); pg.classList.add("hidden"); }
+  }
 
   function closeSettings() {
     __sfOrigCloseSettings();
@@ -286,11 +342,7 @@
   }
 
   function closePage() {
-    if (curPage) pausePageReads(curPage, true);
-    curPage = null;
-    pageTitleOv = "";
-    document.documentElement.classList.remove("pg-on");
-    $("pages").classList.add("hidden");
+    __sfHidePageLocal();
     if (__sfMode === "page" && !__sfClosePending) {
       __sfClosePending = true;
       Promise.resolve().then(() => {
@@ -302,14 +354,99 @@
     }
   }
 
+  function __sfRunPageLoads(name, sub, seq) {
+    if (name === "sessions") { renderSessions(); loadSessions(); if (sess.mode === "trash") loadTrash(); }
+    if (name === "caps") loadCaps();
+    if (name === "ext") loadExt();
+    if (SUBNAVS[name]) paintSubnav(name);
+    if (name === "help") {
+      loadHelp().then(() => {
+        if (sub === "community" && curPage === "help" && !document.hidden && __sfPageSeq === seq) {
+          setTimeout(() => {
+            if (curPage === "help" && !document.hidden && __sfPageSeq === seq) {
+              $("help-body")?.querySelector(".cm-box")?.scrollIntoView({ block: "center", behavior: "smooth" });
+            }
+          }, 180);
+        }
+      });
+    }
+    if (name === "changelog") loadChangelog();
+    if (name === "bookmarks") loadBookmarks();
+    if (name === "usage") { loadQuota(); loadUsage(); loadEnergy(); loadAcctCard(false); }
+    if (name === "projects") { renderProjects(); loadProjects(); loadSched(); }
+    if (name === "sched") { renderSched(); loadSched(); loadProjects(); }
+    schedPollSet(name === "sched");
+  }
+
+  function __sfRunSettingsExtras(triggerIssue, focusProfile, seq) {
+    if (triggerIssue) {
+      Promise.resolve(setBaseRead).finally(() => {
+        if (setOpen && !document.hidden && __sfSetSeq === seq) { const btn = $("btn-issue"); if (btn) btn.click(); }
+      });
+    }
+    if (focusProfile) {
+      setTimeout(() => {
+        if (setOpen && !document.hidden && __sfSetSeq === seq) $("prof-name")?.scrollIntoView({ block: "center" });
+      }, 120);
+    }
+  }
+
+  function __sfFlushResumePending(fromVis) {
+    const p = __sfResumePending;
+    if (!p || document.hidden) return;
+    __sfClearResumePending();
+    if (p.mode === "settings") {
+      if (!setOpen || __sfSetSeq !== p.seq) return;
+      if (!fromVis || setBaseRead === p.prevBaseRead) {
+        setBaseRead = refreshSettings(false);
+        enterSetCat(setCatOpen, false);
+      }
+      __sfRunSettingsExtras(p.triggerIssue, p.focusProfile, p.seq);
+    } else if (p.mode === "page") {
+      if (curPage !== p.page || __sfPageSeq !== p.seq) return;
+      if (!fromVis) {
+        __sfRunPageLoads(p.page, p.sub, p.seq);
+      } else {
+        // 14-projects-sched.js's earlier visibilitychange listener already ran resumePageReads(curPage);
+        // top up only loaders omitted by resumePageReads (projects/caps/help/subnav).
+        if (p.page === "projects") { loadProjects(); loadSched(); }
+        else if (p.page === "sched") { loadProjects(); }
+        else if (p.page === "caps") { loadCaps(); }
+        else if (p.page === "help") {
+          loadHelp().then(() => {
+            if (p.sub === "community" && curPage === "help" && !document.hidden && __sfPageSeq === p.seq) {
+              setTimeout(() => {
+                if (curPage === "help" && !document.hidden && __sfPageSeq === p.seq) {
+                  $("help-body")?.querySelector(".cm-box")?.scrollIntoView({ block: "center", behavior: "smooth" });
+                }
+              }, 180);
+            }
+          });
+        }
+        if (SUBNAVS[p.page]) paintSubnav(p.page);
+      }
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && __sfResumePending) __sfFlushResumePending(true);
+  });
+  window.addEventListener("focus", () => {
+    if (!document.hidden && __sfResumePending) __sfFlushResumePending(false);
+  });
+  window.addEventListener("pageshow", () => {
+    if (!document.hidden && __sfResumePending) __sfFlushResumePending(false);
+  });
+
   // Keep original openPage / openSettings logic accessible under dedicated helpers.
   function __sfEnterPage(name, sub) {
     if (!PAGES[name]) return;
     if (name === "settings") {
-      __sfRedirecting = true;
+      __sfMarkRedirect();
       __sfSend({ t: "action", act: "open_settings", cat: typeof sub === "string" ? sub : "" });
       return;
     }
+    __sfClearResumePending();
+    const seq = ++__sfPageSeq;
     if (typeof ensurePageMount === "function") ensurePageMount(name);
     OV.closeAll();
     const prev = curPage;
@@ -326,31 +463,20 @@
       p.classList.toggle("hidden", p.id !== "tab-" + name);
     });
     if (prev !== name) $("page-body").scrollTop = 0;
-    __sfEmitTitle();
-    if (name === "sessions") { renderSessions(); loadSessions(); if (sess.mode === "trash") loadTrash(); }
-    if (name === "caps") loadCaps();
-    if (name === "ext") loadExt();
-    if (SUBNAVS[name]) paintSubnav(name);
-    if (name === "help") {
-      loadHelp().then(() => {
-        if (sub === "community") {
-          setTimeout(() => $("help-body")?.querySelector(".cm-box")?.scrollIntoView({ block: "center", behavior: "smooth" }), 180);
-        }
-      });
-    }
-    if (name === "changelog") loadChangelog();
-    if (name === "bookmarks") loadBookmarks();
-    if (name === "usage") { loadQuota(); loadUsage(); loadEnergy(); loadAcctCard(false); }
     if (name === "projects") {
       if (typeof sub === "string" && sub) { PJ.cur = sub; PJ.detail = null; }
       else if (prev !== name && !PJ.cur) PJ.detail = null;
-      renderProjects(); loadProjects(); loadSched();
     }
     if (name === "sched") {
       if (typeof sub === "string" && sub) { SC.cur = sub; SC.detail = null; }
-      renderSched(); loadSched(); loadProjects();
     }
-    schedPollSet(name === "sched");
+    __sfEmitTitle();
+    if (document.hidden) {
+      __sfResumePending = { mode: "page", page: name, sub: typeof sub === "string" ? sub : "", seq };
+      __sfArmResumeFallback(0);
+      return;
+    }
+    __sfRunPageLoads(name, sub, seq);
   }
 
   function __sfSyncFoldSetting() {
@@ -372,22 +498,38 @@
     __sfSyncFoldSetting();
   });
 
-  function __sfEnterSettings(cat) {
+  function __sfEnterSettings(cat, triggerIssue = false, focusProfile = false) {
+    __sfClearResumePending();
     OV.closeAll();
+    const seq = ++__sfSetSeq;
     setOpen = true;
     const ov = $("set-ov");
     MO.cancel(ov);
     ov.classList.remove("hidden");
     setCatOpen = cat || (pagesNarrow() ? null : setCatOpen || "general");
-    setBaseRead = refreshSettings(false);
+    const hiddenNow = !!document.hidden;
+    if (!hiddenNow) setBaseRead = refreshSettings(false);
     paintSetCats();
+    if (typeof paintProf === "function") paintProf();
     __sfSyncFoldSetting();
+    if (hiddenNow) {
+      __sfResumePending = {
+        mode: "settings",
+        triggerIssue: !!triggerIssue,
+        focusProfile: !!focusProfile,
+        prevBaseRead: setBaseRead,
+        seq,
+      };
+      __sfArmResumeFallback();
+    } else {
+      __sfRunSettingsExtras(triggerIssue, focusProfile, seq);
+    }
   }
 
   function openPage(name, cat) {
     if (!PAGES[name] || name === "settings") return openSettings(cat);
     if (__sfMode === "settings") {
-      __sfRedirecting = true;
+      __sfMarkRedirect();
       __sfOrigCloseSettings();
       __sfSend({ t: "action", act: "open_page", page: name, sub: typeof cat === "string" ? cat : "" });
       return;
@@ -398,7 +540,7 @@
 
   function openSettings(cat) {
     if (__sfMode === "page") {
-      __sfRedirecting = true;
+      __sfMarkRedirect();
       __sfSend({ t: "action", act: "open_settings", cat: typeof cat === "string" ? cat : "" });
       return;
     }
@@ -411,7 +553,7 @@
     __sfNavPinsBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopImmediatePropagation();
-      __sfRedirecting = true;
+      __sfMarkRedirect();
       __sfOrigCloseSettings();
       __sfSend({ t: "action", act: "nav_pins_edit" });
     }, true);
@@ -463,7 +605,7 @@
         $("tab-settings").scrollTop = 0;
         return true;
       }
-      closeSettings();
+      __sfOrigCloseSettings();
       return false;
     }
     if (curPage === "projects" && PJ.cur) {
@@ -479,7 +621,7 @@
       sess.mode = "list"; sess.sel.clear(); renderSessions();
       return true;
     }
-    closePage();
+    __sfHidePageLocal();
     return false;
   }
 
@@ -496,8 +638,54 @@
 
   // Controller invoked by surface-shim.js for native -> web messages.
   window.__ccSurfaceCtrl = {
+    onPrefsSync() {
+      __sfSyncUiStore();
+    },
+    onThemeSync() {
+      __sfSyncUiStore();
+      if (__sfMode === "settings" && setOpen) {
+        if (typeof renderAccent === "function") renderAccent();
+        if (typeof renderPaper === "function") renderPaper();
+        if (typeof paintFonts === "function") paintFonts(null);
+      }
+    },
     onMessage(msg) {
-      if (msg.t === "navigate") {
+      if (msg.t === "standby") {
+        __sfClearResumePending();
+        __sfClosePending = false;
+        __sfRedirecting = false;
+        OV.closeAll();
+        const lb = $("lightbox");
+        if (lb && !lb.classList.contains("hidden")) closeLightbox();
+        if (__sfMode === "settings") {
+          __sfOrigCloseSettings();
+          setCatOpen = null;
+          const ts = $("tab-settings");
+          if (ts) {
+            ts.scrollTop = 0;
+            const sm = ts.querySelector(".set-main");
+            if (sm) sm.scrollTop = 0;
+            ts.querySelectorAll(".mo-ghost").forEach((g) => g.remove());
+          }
+          const sc = $("set-cats");
+          if (sc) sc.scrollTop = 0;
+        } else if (__sfMode === "page") {
+          __sfPageSeq++;
+          if (curPage) pausePageReads(curPage, true);
+          curPage = null;
+          pageTitleOv = "";
+          pageSub = "";
+          __sfLastTitle = ""; __sfLastSub = ""; __sfLastPage = "";
+          document.documentElement.classList.remove("pg-on");
+          const pg = $("pages");
+          if (pg) { MO.cancel(pg); pg.classList.add("hidden"); }
+          document.querySelectorAll("#page-body > .tab-pane:not(.mo-ghost)").forEach((p) => p.classList.add("hidden"));
+        }
+      } else if (msg.t === "navigate") {
+        __sfClearResumePending();
+        if (typeof msg.sessionId === "string") view.sessionId = msg.sessionId;
+        if (typeof msg.cwd === "string") view.cwd = msg.cwd;
+        if (msg.liveState) __sfApplyLiveState(msg.liveState);
         if (__sfMode === "viewer") {
           const dk = msg.page ? ("cc.draft:" + msg.page) : "";
           if (typeof msg.draft === "string") {
@@ -513,10 +701,11 @@
           }
           __sfEnterViewer(msg.page || "", Number(msg.sub) || 0);
         } else if (__sfMode === "settings") {
-          __sfEnterSettings(msg.cat || "");
+          __sfEnterSettings(msg.cat || "", !!msg.triggerIssue, !!msg.focusProfile);
         } else if (msg.page) {
-          if (msg.page === "projects") PJ.cur = msg.sub || null;
-          if (msg.page === "sched") SC.cur = msg.sub || null;
+          if (msg.resumed && msg.page === "sessions" && !msg.sub) { sess.mode = "list"; sess.sel.clear(); }
+          if (msg.page === "projects") { PJ.cur = msg.sub || null; if (!PJ.cur) PJ.detail = null; }
+          if (msg.page === "sched") { SC.cur = msg.sub || null; if (!SC.cur) SC.detail = null; }
           __sfEnterPage(msg.page, msg.sub || "");
         }
       } else if (msg.t === "live_state") {
@@ -525,8 +714,7 @@
         const handled = __sfHandleBack();
         __sfSend({ t: "back_res", id: msg.id || 0, handled: !!handled });
       } else if (msg.t === "trigger_issue") {
-        const btn = $("btn-issue");
-        if (btn) btn.click();
+        if (setOpen && !document.hidden) { const btn = $("btn-issue"); if (btn) btn.click(); }
       } else if (msg.t === "quota_updated") {
         if (typeof refreshQuota === "function") refreshQuota();
       } else if (msg.t === "refresh") {
@@ -541,6 +729,55 @@
     },
   };
 
+  // Reconcile /api/ui on cold boot without letting a stale gateway accent clobber an explicit
+  // native accent set/reset from NativeThemeDialog.
+  async function __sfBootUiSync() {
+    if (typeof __sfBoot.nativeAccent !== "string" || typeof UIS === "undefined" || !UIS || !UIS.d) {
+      return uiSync();
+    }
+    const normHex = (v) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : "");
+    const snap = typeof uiKeyVer !== "undefined" && uiKeyVer ? new Map(uiKeyVer) : null;
+    const syncSeqBefore = __sfUiSyncSeq;
+    const d = await api("/api/ui").catch(() => null);
+    if (!d || typeof d !== "object") return;
+    for (const bad of ["__proto__", "constructor", "prototype"]) {
+      if (Object.prototype.hasOwnProperty.call(d, bad)) delete d[bad];
+    }
+    const accentEdited = !!(snap && uiKeyVer.get("accent") !== snap.get("accent"));
+    const wantAccent = __sfUiSyncSeq !== syncSeqBefore ? normHex(UIS.d.accent) : normHex(__sfBoot.nativeAccent);
+    const gwMatches = wantAccent ? d.accent === wantAccent : !Object.prototype.hasOwnProperty.call(d, "accent");
+    const up = {};
+    for (const k of Object.keys(UIS.d)) if (d[k] === undefined && k !== "accent") up[k] = UIS.d[k];
+    if (!accentEdited && !gwMatches) {
+      up.accent = wantAccent || null;
+      if (wantAccent) d.accent = wantAccent;
+      else delete d.accent;
+    }
+    if (Object.keys(up).length) {
+      api("/api/ui", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(up) }).catch(() => {});
+    }
+    const next = Object.assign({}, d);
+    for (const k of Object.keys(up)) {
+      if (up[k] === null) delete next[k];
+      else next[k] = up[k];
+    }
+    if (snap) {
+      for (const [k, v] of uiKeyVer) {
+        if (snap.get(k) !== v) {
+          if (Object.prototype.hasOwnProperty.call(UIS.d, k)) next[k] = UIS.d[k];
+          else delete next[k];
+        }
+      }
+    }
+    const changed = Object.keys(Object.assign({}, next, UIS.d)).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(UIS.d[k]));
+    if (!changed.length) return;
+    UIS.d = next;
+    try { localStorage.setItem("cc.ui", JSON.stringify(UIS.d)); } catch { /* localStorage 写入失败可忽略 */ }
+    if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      for (const k of changed) document.dispatchEvent(new CustomEvent("cc:ui", { detail: { key: k } }));
+    }
+  }
+
   // Initial lightweight boot (NO chat SSE, NO chat history, NO 45s status timer, NO whatsNew/notices).
   (async function __sfBootRun() {
     if (__sfBoot.sessionId) view.sessionId = __sfBoot.sessionId;
@@ -550,13 +787,15 @@
       __sfEnterViewer(__sfBoot.page || "", Number(__sfBoot.sub) || 0);
       Promise.allSettled([
         refreshStatus({ bootRetry: 0 }),
-        uiSync(),
+        __sfBootUiSync(),
         loadFonts(),
       ]);
       return;
     }
+    let __sfBootSetSeq = 0;
     if (__sfMode === "settings") {
       __sfEnterSettings(__sfBoot.cat || "");
+      __sfBootSetSeq = __sfSetSeq;
     } else {
       const target = __sfBoot.page && PAGES[__sfBoot.page] ? __sfBoot.page : "sessions";
       __sfEnterPage(target, __sfBoot.sub || "");
@@ -565,17 +804,29 @@
     Promise.allSettled([
       refreshStatus({ bootRetry: 0 }),
       loadSettings(),
-      uiSync(),
+      __sfBootUiSync(),
       loadFonts(),
       loadProjects(),
       __sfMode === "page" && __sfBoot.page === "sessions" ? loadSched() : Promise.resolve(),
     ]).then(() => {
-      if (__sfMode === "settings" && __sfBoot.triggerIssue) {
-        const btn = $("btn-issue");
-        if (btn) btn.click();
-      }
-      if (__sfMode === "settings" && __sfBoot.focusProfile) {
-        setTimeout(() => { $("prof-name")?.scrollIntoView({ block: "center" }); }, 120);
+      if (__sfMode === "settings" && setOpen && __sfSetSeq === __sfBootSetSeq) {
+        if (document.hidden) {
+          if (__sfResumePending && __sfResumePending.mode === "settings" && __sfResumePending.seq === __sfBootSetSeq) {
+            if (__sfBoot.triggerIssue) __sfResumePending.triggerIssue = true;
+            if (__sfBoot.focusProfile) __sfResumePending.focusProfile = true;
+          }
+          return;
+        }
+        if (__sfBoot.triggerIssue) {
+          const btn = $("btn-issue");
+          if (btn) btn.click();
+        }
+        if (__sfBoot.focusProfile) {
+          setTimeout(() => {
+            if (setOpen && !document.hidden && __sfSetSeq === __sfBootSetSeq) $("prof-name")?.scrollIntoView({ block: "center" });
+          }, 120);
+        }
       }
     });
   })();
+  if (typeof window.__ccSurfaceCtrlReady === "function") window.__ccSurfaceCtrlReady();

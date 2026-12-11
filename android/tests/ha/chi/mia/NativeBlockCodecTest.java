@@ -919,6 +919,64 @@ public final class NativeBlockCodecTest {
             rtPage("900:0", true, List.of(rtPara("b99", "a:99", "99")), Map.of(), "r_live", false));
         check(afterGap.droppedFromBottom() >= 1 && !afterGap.liveStreaming(),
             "R2-A09: refreshTailPage gap branch sets liveStreaming=false when droppedFromBottom>=1");
+
+        // Formal-Audit PageWindow-CE1: non-contiguous appendNewerPage MUST reject splice & preserve nextCursor/droppedFromBottom across 2 steps
+        ChatState ce1Base = anchored; // droppedFromBottom == 1, nextCursor == "3500:0", hasMoreNewer == true
+        ChatState ce1Step1 = ce1Base.withNewerPage(
+            rtPage("3600:0", true, List.of(rtPara("p36", "m36", "newer")), Map.of(), "3700:0", true));
+        check(ce1Step1.blocks().equals(ce1Base.blocks())
+            && "3500:0".equals(ce1Step1.nextCursor())
+            && ce1Step1.hasMoreNewer()
+            && ce1Step1.droppedFromBottom() == 1
+            && ce1Step1.blocks().stream().noneMatch(b -> "p36".equals(b.blockId())),
+            "Formal PageWindow-CE1: non-contiguous appendNewerPage is a no-op and does not clobber nextCursor");
+        ChatState ce1Step2 = ce1Step1.withNewerPage(
+            rtPage("3700:0", true, List.of(rtPara("p37", "m37", "newest")), Map.of(), "", false));
+        check(ce1Step2.droppedFromBottom() == 1 && "3500:0".equals(ce1Step2.nextCursor()) && ce1Step2.hasMoreNewer(),
+            "Formal PageWindow-CE1: second non-contiguous append cannot silently erase droppedFromBottom");
+
+        // Formal-Audit PageWindow-CE2: compound cursor 4096:120 restored via ?after= returning 4096:0 labels appended slice as 4096:120
+        ChatState ce2State = ChatState.initial(1L, "S1", "t").withInitialPage(
+            new NativeSessionPage("S1", "t", "/ws", 1,
+                List.of(rtPara("b120", "m1", "120"), rtPara("b121", "m1", "121")),
+                "4096:120", true, 0L, "", Map.of()));
+        ce2State = ce2State.withOlderPage(rtPage("4096:0", true,
+            List.of(rtPara("b0", "m1", "0"), rtPara("b1", "m1", "1")), Map.of(), "", false));
+        for (int p = 30; p >= 0; p--) {
+            ce2State = ce2State.withOlderPage(rtPage((p * 100) + ":0", p > 0,
+                List.of(rtPara("bp_" + p, "mp_" + p, "p" + p)), Map.of(), "", false));
+        }
+        check(ce2State.droppedFromBottom() == 2 && "4096:120".equals(ce2State.nextCursor()),
+            "Formal PageWindow-CE2: setup drops 4096:120 tail slice");
+        ChatState ce2Restored = ce2State.withNewerPage(
+            new NativeSessionPage("S1", "t", "/ws", 1,
+                List.of(rtPara("b0", "m1", "0"), rtPara("b1", "m1", "1"), rtPara("b120", "m1", "120"), rtPara("b121", "m1", "121")),
+                "4096:0", true, 0L, "", Map.of(), "", 0L, -1, 0L, 0, "5000:0", true, false, List.of()));
+        BlockReducer.PageSlice lastRestoredSlice = ce2Restored.pages().get(ce2Restored.pages().size() - 1);
+        check("4096:120".equals(lastRestoredSlice.pageCursor()) && lastRestoredSlice.blockCount() == 2
+            && sumSlices(ce2Restored) == ce2Restored.blocks().size(),
+            "Formal PageWindow-CE2: restored compound tail slice preserves 4096:120 cursor instead of mislabeling 4096:0");
+
+        // Formal-Audit PageWindow-CE3: refreshTailPage gap branch strips zombie live:* blocks and preserves slice conservation
+        ChatState ce3Live = ChatState.initial(1L, "S1", "t")
+            .withInitialPage(rtPage("100:0", true, List.of(rtPara("b2", "a:2", "2")), Map.of(), "r_live", false))
+            .withOlderPage(rtPage("0:0", false, List.of(rtPara("b1", "a:1", "1")), Map.of(), "", false));
+        List<UiBlock> withZombie = new ArrayList<>(ce3Live.blocks());
+        withZombie.add(rtPara("live:r_live:0", "live:r_live", "streaming..."));
+        ChatState ce3BeforeGap = new ChatState(
+            ce3Live.viewGen(), ce3Live.sessionId(), ce3Live.title(), ce3Live.cwd(), ce3Live.schemaEpoch(),
+            java.util.Collections.unmodifiableList(withZombie), ce3Live.pages(), ce3Live.toolResults(),
+            ce3Live.oldestCursor(), ce3Live.hasMoreOlder(), false, false, true, true, "",
+            ce3Live.expandedToolIds(), ce3Live.blocksSeq(), ce3Live.prependSeq(), 0,
+            ce3Live.contextUsage(), 0L, 0, "", false);
+        ChatState ce3AfterGap = ce3BeforeGap.withRefreshedInitialPage(
+            rtPage("900:0", true, List.of(rtPara("b99", "a:99", "99")), Map.of(), "r_live2", false));
+        boolean anyLiveLeft = ce3AfterGap.blocks().stream()
+            .anyMatch(b -> b.msgId().startsWith("live:") || b.blockId().startsWith("live:"));
+        check(!anyLiveLeft && !ce3AfterGap.liveStreaming() && ce3AfterGap.droppedFromBottom() >= 1
+            && sumSlices(ce3AfterGap) == ce3AfterGap.blocks().size()
+            && ce3AfterGap.blocksSeq() == ce3BeforeGap.blocksSeq() + 1L,
+            "Formal PageWindow-CE3: refreshTailPage gap branch strips zombie live:* blocks, conserves counts, and bumps blocksSeq");
     }
 
     private static void verifyRtB09SessionsChangedCwdCodec() {

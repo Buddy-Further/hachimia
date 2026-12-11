@@ -75,6 +75,8 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     private long activeViewGen;
     private long committedViewGen = -1L;
     private long projectedGen = -1L;
+    private long pendingSubmitSeq;
+    private long completedSubmitSeq;
     private int activeSchemaEpoch = 1;
     private long lastBlocksSeq = -1L;
     private long lastPrependSeq = -1L;
@@ -201,6 +203,7 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             lastClusteredBlocks = List.of();
             groupRowsCache = Collections.emptyMap();
             projectedGen = -1L;
+            completedSubmitSeq = pendingSubmitSeq;
             differ.submitList(differ.getCurrentList());
             final long targetGen = state.viewGen();
             final List<UiBlock> emptyBlocks = state.blocks();
@@ -243,8 +246,10 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
     private void submitProjectedList(long viewGen, List<UiBlock> list, OnListCommittedListener afterCommit) {
         final long commitGen = viewGen;
+        final long mySeq = ++pendingSubmitSeq;
         updateCallback.reset();
         differ.submitList(list, () -> {
+            completedSubmitSeq = Math.max(completedSubmitSeq, mySeq);
             PrependAwareUpdateCallback.BatchSnapshot snap = updateCallback.consumeBatchSnapshot();
             if (commitGen != activeViewGen) return;
             committedViewGen = commitGen;
@@ -255,6 +260,8 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         });
     }
 
+    public boolean hasPendingCommit() { return pendingSubmitSeq > completedSubmitSeq; }
+
     public void updateTheme(NativeTheme nextTheme) {
         if (nextTheme == null || nextTheme == this.theme) return;
         this.theme = nextTheme;
@@ -264,16 +271,22 @@ public final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     }
 
     public void notifyBlockUpdated(String blockId) {
-        if (blockId == null || blockId.isEmpty() || pendingClearTask != null || projectedGen != activeViewGen) return;
+        notifyBlockUpdatedAsync(blockId);
+    }
+
+    /** 局部更新块或重投影虚拟化工具组；返回 true 表示已派发异步列表提交（将触发 onListCommitted）。 */
+    public boolean notifyBlockUpdatedAsync(String blockId) {
+        if (blockId == null || blockId.isEmpty() || pendingClearTask != null || projectedGen != activeViewGen) return false;
         if (ChatAdapterDiffHelper.containsToolGroup(lastClusteredBlocks, blockId)) {
             Map<String, ChatAdapterDiffHelper.CachedGroupRows> nextCache = new HashMap<>();
             List<UiBlock> projected = ChatAdapterDiffHelper.expandVirtualizedToolGroups(lastClusteredBlocks, callbacks, groupRowsCache, nextCache);
             groupRowsCache = nextCache.isEmpty() ? Collections.emptyMap() : nextCache;
             submitProjectedList(activeViewGen, projected, onListCommitted);
-            return;
+            return true;
         }
         int pos = ChatAdapterDiffHelper.findBlockPosition(differ.getCurrentList(), blockId);
         if (pos >= 0) notifyItemChanged(pos, ChatAdapterDiffHelper.PAYLOAD_UPDATE);
+        return false;
     }
 
     public void notifyBlockPositionUpdated(int pos) {

@@ -29,8 +29,8 @@ public record SessionSummary(
             if (id.isEmpty()) continue;
             String title = MiniJson.str(m, "title", "").trim();
             if (title.isEmpty()) title = "(无标题)";
-            long mtime = MiniJson.numLong(m, "mtime", 0L);
-            long pinned = MiniJson.numLong(m, "pinned", 0L);
+            long mtime = MiniJson.numTimestampMs(m, "mtime", 0L);
+            long pinned = MiniJson.numTimestampMs(m, "pinned", 0L);
             boolean misc = MiniJson.bool(m, "misc", false);
             int sizeKb = MiniJson.numInt(m, "sizeKb", 0);
             String cwd = MiniJson.str(m, "cwd", "");

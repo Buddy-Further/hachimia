@@ -254,7 +254,7 @@ public final class NativeDrawerClient {
                 MiniJson.numInt(it, "para", para),
                 MiniJson.str(it, "role", role),
                 MiniJson.str(it, "excerpt", excerpt),
-                MiniJson.numLong(it, "at", System.currentTimeMillis())
+                MiniJson.numTimestampMs(it, "at", System.currentTimeMillis())
             );
             return new AddBookmarkResult(true, bm, res.statusCode(), "");
         } catch (Exception e) {

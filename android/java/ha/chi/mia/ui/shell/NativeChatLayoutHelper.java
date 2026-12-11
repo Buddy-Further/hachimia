@@ -6,6 +6,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import ha.chi.mia.ui.chat.core.ChatAdapter;
+import ha.chi.mia.ui.chat.core.ChatExpandAnchorHelper;
 import ha.chi.mia.ui.chat.core.ChatPaginationController;
 import ha.chi.mia.ui.chat.core.ChatSelectionOverlay;
 import ha.chi.mia.ui.model.ChatState;
@@ -60,6 +61,7 @@ final class NativeChatLayoutHelper {
         adapter.setOnListCommitted(pureTopPrepend -> {
             ChatState st = controller.store().getState();
             if (st.hasMoreNewer()) pagination.setHasMoreNewer(true);
+            pagination.syncLiveHint(isLiveNow());
             pagination.onListCommitted(st.liveStreaming(), pureTopPrepend);
         });
         adapter.attachStore(controller.store());
@@ -82,6 +84,7 @@ final class NativeChatLayoutHelper {
         int pos = adapter.adapterPositionForBlock(index);
         if (pos < 0 || pos >= adapter.getItemCount()) return;
         recyclerView.stopScroll();
+        pagination.clearPendingToggleAnchor();
         if (controller.store().getState().hasMoreNewer()) {
             pagination.setAnchoredInitialMode(true);
         }
@@ -113,6 +116,7 @@ final class NativeChatLayoutHelper {
         lastChromeViewGen = s.viewGen();
         chrome.renderChrome(s);
         liveSync.onStateOrLivenessChanged(s);
+        pagination.syncLiveHint(isLiveNow());
         pagination.setHasMoreOlder(s.hasMoreOlder());
         pagination.setHasMoreNewer(s.hasMoreNewer());
         pagination.setHasDroppedFromBottom(s.droppedFromBottom() > 0);
@@ -139,6 +143,72 @@ final class NativeChatLayoutHelper {
         if (destroyed || stickUpdatePending) return;
         stickUpdatePending = true;
         recyclerView.post(stickUpdateTask);
+    }
+
+    /** 展开/收起虚拟化工具组时锁定组头顶边并暂停流式贴底，防止组头被向上推走。 */
+    void onToggleToolGroup(String blockId) {
+        if (destroyed || blockId == null || blockId.isEmpty()) return;
+        boolean willExpand = !controller.isToolExpanded(blockId);
+        boolean live = isLiveNow();
+        recyclerView.stopScroll();
+        ChatExpandAnchorHelper.AnchorSample sample =
+            ChatExpandAnchorHelper.captureAttachedBlockAnchor(recyclerView, layoutManager, blockId);
+        pagination.prepareToggleAnchor(blockId, sample.valid(), sample.topOffset(), willExpand, live);
+        controller.toggleToolExpanded(blockId);
+        if (!adapter.notifyBlockUpdatedAsync(blockId)) {
+            pagination.clearPendingToggleAnchor();
+            if (sample.valid() && sample.position() >= 0) {
+                layoutManager.scrollToPositionWithOffset(sample.position(), sample.topOffset());
+                if (recyclerView.isInLayout()) recyclerView.post(recyclerView::requestLayout);
+            }
+        }
+        postUpdateStickState();
+    }
+
+    void onInPlaceToolStepToggled(String entryId, boolean expanded) {
+        if (destroyed || entryId == null || entryId.isEmpty()) return;
+        ChatExpandAnchorHelper.AnchorSample sample =
+            ChatExpandAnchorHelper.captureToolStepAnchor(recyclerView, layoutManager, adapter, entryId);
+        anchorInPlaceToggle(sample, expanded, false);
+    }
+
+    void onInPlaceAgentsStripToggled(String groupBlockId, boolean expanded) {
+        if (destroyed || groupBlockId == null || groupBlockId.isEmpty()) return;
+        ChatExpandAnchorHelper.AnchorSample sample =
+            ChatExpandAnchorHelper.captureAgentsStripAnchor(recyclerView, layoutManager, adapter, groupBlockId);
+        anchorInPlaceToggle(sample, expanded, false);
+    }
+
+    void onInPlaceCodeToggled(String blockId, boolean expanded) {
+        if (destroyed || blockId == null || blockId.isEmpty()) return;
+        ChatExpandAnchorHelper.AnchorSample sample =
+            ChatExpandAnchorHelper.captureAttachedBlockAnchor(recyclerView, layoutManager, blockId);
+        anchorInPlaceToggle(sample, expanded, true);
+    }
+
+    private void anchorInPlaceToggle(ChatExpandAnchorHelper.AnchorSample sample, boolean expanded, boolean clampCollapse) {
+        recyclerView.stopScroll();
+        boolean live = isLiveNow();
+        if (sample.valid() && sample.position() >= 0) {
+            int offset = ChatExpandAnchorHelper.adjustAnchorOffsetPx(sample.topOffset(), clampCollapse, expanded);
+            if (adapter.hasPendingCommit()) {
+                pagination.prepareToggleAnchor(sample.blockId(), true, offset, expanded, live, clampCollapse);
+            } else {
+                pagination.markInPlaceExpand(expanded, live);
+            }
+            layoutManager.scrollToPositionWithOffset(sample.position(), offset);
+            if (recyclerView.isInLayout()) recyclerView.post(recyclerView::requestLayout);
+        } else {
+            pagination.markInPlaceExpand(expanded, live);
+        }
+        if (!destroyed) {
+            ChatExpandAnchorHelper.postAfterLayout(recyclerView, layoutManager, stickUpdateTask);
+        }
+    }
+
+    private boolean isLiveNow() {
+        ChatState st = controller.store().getState();
+        return (st != null && st.liveStreaming()) || controller.liveness().isLive();
     }
 
     void applyTheme(NativeTheme theme, Consumer<NativeTheme> onAdapterUpdated) {

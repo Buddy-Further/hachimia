@@ -16,6 +16,7 @@ import ha.chi.mia.ui.chat.contract.BlockActionSink;
 import ha.chi.mia.ui.chat.contract.BlockHostCallbacks;
 import ha.chi.mia.ui.chat.contract.ImageFetcher;
 import ha.chi.mia.ui.chat.core.ChatAdapter;
+import ha.chi.mia.ui.chat.core.ChatExpandAnchorHelper;
 import ha.chi.mia.ui.chat.core.ChatLightboxDialog;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.ComposerModels;
@@ -107,7 +108,7 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
 
         RecyclerView rv = new RecyclerView(act);
         this.recyclerView = rv;
-        LinearLayoutManager lm = new LinearLayoutManager(act);
+        LinearLayoutManager lm = new ChatExpandAnchorHelper.ChatLinearLayoutManager(act);
         lm.setStackFromEnd(false);
         lm.setInitialPrefetchItemCount(8);
         rv.setLayoutManager(lm);
@@ -408,11 +409,10 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     public static LinkAction classifyLinkTarget(String url) { return LinkClassifier.classify(url); }
     @Override public void onCopyText(String text, String label) { ChatLivenessSync.copyText(act, text, label); }
     @Override public void onLinkClick(String url) { if (hostDelegate == null || !hostDelegate.onOpenToolLink(classifyLinkTarget(url))) ChatLivenessSync.openLink(act, url, imageLoader, theme); }
-    @Override public void onImageClick(ImageBlock block) { ChatLightboxDialog.show(act, block, imageLoader, theme); }
+    @Override public void onImageClick(ImageBlock block) { ChatLightboxDialog.show(act, block, imageLoader, theme, NativePathRouteHelper.LIGHTBOX_SHARE); }
     @Override public void onMathCardClick(MathBlock block) { MathPreviewDialog.show(act, block, theme, () -> onCopyText(block.tex(), "公式 TeX")); }
     @Override public void onToggleToolGroup(String blockId) {
-        if (controller.store().getState().loadingInitial()) return;
-        controller.toggleToolExpanded(blockId); adapter.notifyBlockUpdated(blockId); layoutHelper.postUpdateStickState();
+        if (!controller.store().getState().loadingInitial()) layoutHelper.onToggleToolGroup(blockId);
     }
 
     @Override public void onLongPressMessage(String msgId) { /* 长按自由选字浮层已移除，后续重新设计交互 */ }
@@ -424,14 +424,14 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     }
     @Override public boolean isToolGroupExpanded(String blockId) { return controller.isToolExpanded(blockId); }
     @Override public boolean isCodeExpanded(String blockId) { return foldState.isCodeExpanded(blockId); }
-    @Override public void setCodeExpanded(String blockId, boolean expanded) { foldState.setCodeExpanded(blockId, expanded); }
+    @Override public void setCodeExpanded(String blockId, boolean expanded) { foldState.setCodeExpanded(blockId, expanded); layoutHelper.onInPlaceCodeToggled(blockId, expanded); }
     @Override public int getCodeScrollX(String blockId) { return foldState.getCodeScrollX(blockId); }
     @Override public void saveCodeScrollX(String blockId, int scrollX) { foldState.saveCodeScrollX(blockId, scrollX); }
 
     @Override public boolean isToolStepExpanded(String entryId) { return foldState.isToolStepExpanded(entryId); }
-    @Override public void setToolStepExpanded(String entryId, boolean expanded) { foldState.setToolStepExpanded(entryId, expanded); }
+    @Override public void setToolStepExpanded(String entryId, boolean expanded) { foldState.setToolStepExpanded(entryId, expanded); layoutHelper.onInPlaceToolStepToggled(entryId, expanded); }
     @Override public boolean isAgentsStripExpanded(String blockId) { return foldState.isAgentsStripExpanded(blockId, !(theme.tokens.rules.isMinimal() && !theme.dark)); }
-    @Override public void setAgentsStripExpanded(String blockId, boolean expanded) { foldState.setAgentsStripExpanded(blockId, expanded); }
+    @Override public void setAgentsStripExpanded(String blockId, boolean expanded) { foldState.setAgentsStripExpanded(blockId, expanded); layoutHelper.onInPlaceAgentsStripToggled(blockId, expanded); }
 
     @Override public LiveStatusModels.PendingPermInfo getPendingPerm(String permId) { return hostDelegate != null ? hostDelegate.getPendingPerm(permId) : null; }
     @Override public List<DrawerModels.AgentRecord> getAgentsForToolIds(List<String> toolIds) { return controller.agentsForToolIds(toolIds); }

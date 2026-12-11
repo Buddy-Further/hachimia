@@ -1,18 +1,15 @@
 package ha.chi.mia.ui.shell;
 
-import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
-import android.view.ViewParent;
 import android.view.ViewTreeObserver;
-import ha.chi.mia.ui.widgets.IdleScrollTrace;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /** Passive UI-thread probe. A request can coalesce with another or never result in a draw. */
-final class IdleFrameProbe implements IdleScrollTrace.Sink, ViewTreeObserver.OnDrawListener {
+final class IdleFrameProbe implements ViewTreeObserver.OnDrawListener {
     private static final int MAX_EVENTS = 384, MAX_STACKS = 100;
     private View root;
     private Phase phase;
@@ -24,14 +21,12 @@ final class IdleFrameProbe implements IdleScrollTrace.Sink, ViewTreeObserver.OnD
         phase = settle;
         settle.start = SystemClock.uptimeMillis();
         root.getViewTreeObserver().addOnDrawListener(this);
-        IdleScrollTrace.setSink(this);
     }
 
     void beginIdle() { if (root != null) { phase = idle; idle.start = SystemClock.uptimeMillis(); } }
 
     void stop(boolean complete) {
         if (root == null) return;
-        IdleScrollTrace.setSink(null);
         ViewTreeObserver vto = root.getViewTreeObserver();
         if (vto.isAlive()) vto.removeOnDrawListener(this);
         root = null;
@@ -53,14 +48,6 @@ final class IdleFrameProbe implements IdleScrollTrace.Sink, ViewTreeObserver.OnD
     void rootLayoutRequest(View target) { if (phase != null) phase.record("rootRequestLayout", target); }
 
     void descendant(View target) { if (phase != null) phase.record("descendantInvalidated", target); }
-
-    @Override public void onScrollEvent(View view, String event) {
-        if (Looper.myLooper() != Looper.getMainLooper() || root == null) return;
-        // A dialog shares the process with the underlying Activity; ignore the latter's views.
-        for (ViewParent p = view.getParent(); p != null; p = p.getParent()) {
-            if (p == root) { phase.record(event, view); return; }
-        }
-    }
 
     static final class Phase {
         long start;
@@ -104,7 +91,7 @@ final class IdleFrameProbe implements IdleScrollTrace.Sink, ViewTreeObserver.OnD
         List<String> out = new ArrayList<>();
         for (StackTraceElement f : stack) {
             String c = f.getClassName();
-            if (c.startsWith(IdleFrameProbe.class.getName()) || c.startsWith(IdleScrollTrace.class.getName())
+            if (c.startsWith(IdleFrameProbe.class.getName())
                 || (c.startsWith(NativePerfBench.class.getName()) && (f.getMethodName().equals("onDescendantInvalidated") || f.getMethodName().equals("requestLayout")))) continue;
             out.add(c + "." + f.getMethodName() + ":" + f.getLineNumber());
             if (out.size() == 22) break;

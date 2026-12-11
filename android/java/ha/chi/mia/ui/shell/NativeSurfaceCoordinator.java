@@ -4,8 +4,8 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
-import android.view.View;
-import android.view.ViewGroup;
+import android.os.Handler;
+import android.os.Looper;
 import android.webkit.ValueCallback;
 import android.widget.FrameLayout;
 
@@ -16,6 +16,7 @@ import ha.chi.mia.ui.files.WorkspaceFilesController;
 import ha.chi.mia.ui.model.DrawerModels;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.SessionSummary;
+import ha.chi.mia.ui.model.SurfaceCachePolicy;
 import ha.chi.mia.ui.model.SurfaceRoutePolicy;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.web.NativeWebSurfacePane;
@@ -31,8 +32,8 @@ import java.util.function.BooleanSupplier;
 /**
  * Coordinates the isolated native-surface WebViews:
  * - Center pane slot (9 full-bleed center pages below native topbar, leaving left drawer & right files/tools intact)
- * - Full-window settings overlay (9-category settings dialog, destroyed immediately on close)
- * - Bi-directional sync with native chat, drawer, topbar, composer, files, terminal & Activity file chooser.
+ * - Full-window settings overlay (9-category settings dialog)
+ * - Warm standby keep-alive with idle TTL / memory-pressure / language-change eviction for instant reopen.
  */
 public final class NativeSurfaceCoordinator {
     static final int REQ_SURFACE_FILE = 23;
@@ -59,8 +60,6 @@ public final class NativeSurfaceCoordinator {
     }
 
     private final Activity act;
-    private final FrameLayout centerSlot;
-    private final FrameLayout settingsSlot;
     private final SessionDrawerView drawerView;
     private final NativeChatView chatView;
     private final ComposerView composerView;
@@ -69,11 +68,12 @@ public final class NativeSurfaceCoordinator {
     private final NativeWorkspaceController controller;
     private final NativeUiSyncHelper uiSync;
     private final ShellHooks shellHooks;
+    private final Handler idleHandler = new Handler(Looper.getMainLooper());
+    private final NativeSurfaceSlot centerSlotMgr;
+    private final NativeSurfaceSlot settingsSlotMgr;
 
     private NativeTheme theme;
-    private NativeWebSurfacePane centerPane;
-    private NativeWebSurfacePane settingsPane;
-    private long centerPaneGen, settingsPaneGen;
+    private long paneInstanceSeq;
     private int fileReqSeq;
     private LiveStatusModels.LiveSnapshot latestSnapshot = LiveStatusModels.LiveSnapshot.EMPTY;
     private final Map<Integer, PendingFileReq> pendingFiles = new LinkedHashMap<>();
@@ -87,7 +87,9 @@ public final class NativeSurfaceCoordinator {
         WorkspaceFilesController files, NativeWorkspaceTools tools,
         NativeWorkspaceController controller, NativeUiSyncHelper uiSync, ShellHooks shellHooks
     ) {
-        this.act = act; this.theme = theme; this.centerSlot = centerSlot; this.settingsSlot = settingsSlot;
+        this.act = act; this.theme = theme;
+        this.centerSlotMgr = new NativeSurfaceSlot(centerSlot, idleHandler);
+        this.settingsSlotMgr = new NativeSurfaceSlot(settingsSlot, idleHandler);
         this.drawerView = drawerView; this.chatView = chatView; this.composerView = composerView;
         this.files = files; this.tools = tools; this.controller = controller;
         this.uiSync = uiSync; this.shellHooks = shellHooks;
@@ -101,26 +103,38 @@ public final class NativeSurfaceCoordinator {
             || apiPath.startsWith("/api/app/upd_"));
     }
 
-    boolean isSettingsOpen() { return settingsPane != null; }
-    boolean isCenterPageOpen() { return centerPane != null; }
-    String activeCenterPage() { return centerPane == null ? "" : centerPane.currentPage(); }
+    boolean isSettingsOpen() { return settingsSlotMgr.isOpen(); }
+    boolean isCenterPageOpen() { return centerSlotMgr.isOpen(); }
+    String activeCenterPage() { return centerSlotMgr.currentPage(); }
 
     void updateLiveSnapshot(LiveStatusModels.LiveSnapshot snap) {
         latestSnapshot = snap == null ? LiveStatusModels.LiveSnapshot.EMPTY : snap;
-        if (!destroyed && centerPane != null) centerPane.updateLiveState(latestSnapshot);
+        if (!destroyed && centerSlotMgr.isOpen()) centerSlotMgr.pane().updateLiveState(latestSnapshot);
     }
 
     void notifyQuotaUpdated() {
         if (destroyed) return;
-        if (centerPane != null && "usage".equals(centerPane.currentPage())) centerPane.notifyQuotaUpdated();
-        if (settingsPane != null) settingsPane.notifyQuotaUpdated();
+        if (centerSlotMgr.isOpen() && "usage".equals(centerSlotMgr.currentPage())) centerSlotMgr.pane().notifyQuotaUpdated();
+        if (settingsSlotMgr.isOpen()) settingsSlotMgr.pane().notifyQuotaUpdated();
     }
 
     void notifyResume() {
         if (destroyed) return;
-        if (centerPane != null) centerPane.notifyRefresh();
-        if (settingsPane != null) settingsPane.notifyRefresh();
+        if (centerSlotMgr.isOpen()) {
+            NativeWebSurfacePane p = centerSlotMgr.pane();
+            if (p.needsLanguageReload()) p.reloadForLanguageChange(); else p.notifyRefresh();
+        }
+        if (settingsSlotMgr.isOpen()) {
+            NativeWebSurfacePane p = settingsSlotMgr.pane();
+            if (p.needsLanguageReload()) p.reloadForLanguageChange(); else p.notifyRefresh();
+        }
     }
+
+    void onTrimMemory(int level) {
+        if (!destroyed && SurfaceCachePolicy.shouldEvictStandbyOnTrim(level)) evictStandbyPanes();
+    }
+
+    void evictStandbyPanes() { centerSlotMgr.evictIfStandby(); settingsSlotMgr.evictIfStandby(); }
 
     void openCenterPage(String page, String sub) {
         if (destroyed || !SurfaceRoutePolicy.isCenterPage(page)) return;
@@ -130,35 +144,25 @@ public final class NativeSurfaceCoordinator {
         NativeDetailDialogs.dismissQuotaPopover();
         shellHooks.onHideKeyboard();
 
-        if (centerPane != null) {
-            centerPane.navigate(page, sub == null ? "" : sub, "");
-            drawerView.setActivePage(page);
-            chatView.setPageHeader(page, NativeTheme.t(PAGE_TITLES.getOrDefault(page, page)), "", this::closeCenterPage);
-            return;
-        }
+        boolean wasOpen = centerSlotMgr.isOpen();
+        String safeSub = sub == null ? "" : sub;
         String sid = controller.currentSessionId();
         String cwd = chatView.controller().store().getState().cwd();
-        long paneGen = ++centerPaneGen;
-        centerPane = new NativeWebSurfacePane(act, theme, NativeWebSurfacePane.Mode.PAGE, page, sub == null ? "" : sub, "",
-            false, false, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.PAGE, paneGen));
-        centerPane.setSystemInsets(pageL, 0, pageR, pageB);
-        centerSlot.removeAllViews();
-        centerSlot.addView(centerPane, new FrameLayout.LayoutParams(-1, -1));
-        centerSlot.setVisibility(View.VISIBLE);
+        long instId = ++paneInstanceSeq;
+        centerSlotMgr.openOrResume(theme, page, safeSub, "", false, false, sid, cwd, latestSnapshot,
+            pageL, 0, pageR, pageB,
+            id -> new NativeWebSurfacePane(act, theme, NativeWebSurfacePane.Mode.PAGE, page, safeSub, "",
+                false, false, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.PAGE, id)),
+            instId);
         drawerView.setActivePage(page);
         chatView.setPageHeader(page, NativeTheme.t(PAGE_TITLES.getOrDefault(page, page)), "", this::closeCenterPage);
-        shellHooks.onCenterPageVisibilityChanged(true);
+        if (!wasOpen) shellHooks.onCenterPageVisibilityChanged(true);
     }
 
     void closeCenterPage() {
-        if (centerPane == null) return;
-        NativeWebSurfacePane old = centerPane;
-        long oldGen = centerPaneGen;
-        centerPane = null;
-        cancelPendingFilesFor(NativeWebSurfacePane.Mode.PAGE, oldGen);
-        centerSlot.removeAllViews();
-        centerSlot.setVisibility(View.GONE);
-        old.destroy();
+        long closedGen = centerSlotMgr.closeOrPark(destroyed);
+        if (closedGen < 0L) return;
+        cancelPendingFilesFor(NativeWebSurfacePane.Mode.PAGE, closedGen);
         drawerView.setActivePage("");
         chatView.setPageHeader("", "", "", null);
         shellHooks.onCenterPageVisibilityChanged(false);
@@ -172,50 +176,39 @@ public final class NativeSurfaceCoordinator {
         NativeDetailDialogs.dismissQuotaPopover();
         shellHooks.onHideKeyboard();
 
-        if (settingsPane != null && !triggerIssue && !focusProfile) {
-            settingsPane.navigate("", "", safeCat);
-            return;
-        }
-        closeSettings();
         String sid = controller.currentSessionId();
         String cwd = chatView.controller().store().getState().cwd();
-        long paneGen = ++settingsPaneGen;
-        settingsPane = new NativeWebSurfacePane(act, theme, NativeWebSurfacePane.Mode.SETTINGS, "", "", safeCat,
-            triggerIssue, focusProfile, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.SETTINGS, paneGen));
-        settingsPane.setSystemInsets(winL, winT, winR, winB);
-        settingsSlot.removeAllViews();
-        settingsSlot.addView(settingsPane, new FrameLayout.LayoutParams(-1, -1));
-        settingsSlot.setVisibility(View.VISIBLE);
+        long instId = ++paneInstanceSeq;
+        settingsSlotMgr.openOrResume(theme, "", "", safeCat, triggerIssue, focusProfile, sid, cwd, latestSnapshot,
+            winL, winT, winR, winB,
+            id -> new NativeWebSurfacePane(act, theme, NativeWebSurfacePane.Mode.SETTINGS, "", "", safeCat,
+                triggerIssue, focusProfile, sid, cwd, latestSnapshot, createHost(NativeWebSurfacePane.Mode.SETTINGS, id)),
+            instId);
         drawerView.setSettingsOpen(true);
     }
 
     void closeSettings() {
-        if (settingsPane == null) return;
-        NativeWebSurfacePane old = settingsPane;
-        long oldGen = settingsPaneGen;
-        settingsPane = null;
-        cancelPendingFilesFor(NativeWebSurfacePane.Mode.SETTINGS, oldGen);
-        settingsSlot.removeAllViews();
-        settingsSlot.setVisibility(View.GONE);
-        old.destroy();
+        long closedGen = settingsSlotMgr.closeOrPark(destroyed);
+        if (closedGen < 0L) return;
+        cancelPendingFilesFor(NativeWebSurfacePane.Mode.SETTINGS, closedGen);
         drawerView.setSettingsOpen(false);
     }
 
     boolean onBackPressed() {
-        if (settingsPane != null) { settingsPane.requestBack(); return true; }
-        if (centerPane != null) { centerPane.requestBack(); return true; }
+        if (settingsSlotMgr.isOpen()) { settingsSlotMgr.pane().requestBack(); return true; }
+        if (centerSlotMgr.isOpen()) { centerSlotMgr.pane().requestBack(); return true; }
         return false;
     }
 
     void applyTheme(NativeTheme next) {
         if (next == null) return;
         theme = next;
-        if (centerPane != null) centerPane.applyTheme(next);
-        if (settingsPane != null) settingsPane.applyTheme(next);
+        centerSlotMgr.applyTheme(next);
+        settingsSlotMgr.applyTheme(next);
     }
 
-    void setCenterInsets(int l, int t, int r, int b) { pageL = l; pageT = t; pageR = r; pageB = b; if (centerPane != null) centerPane.setSystemInsets(l, 0, r, b); }
-    void setWindowInsets(int l, int t, int r, int b) { winL = l; winT = t; winR = r; winB = b; if (settingsPane != null) settingsPane.setSystemInsets(l, t, r, b); }
+    void setCenterInsets(int l, int t, int r, int b) { pageL = l; pageT = t; pageR = r; pageB = b; centerSlotMgr.setInsets(l, 0, r, b); }
+    void setWindowInsets(int l, int t, int r, int b) { winL = l; winT = t; winR = r; winB = b; settingsSlotMgr.setInsets(l, t, r, b); }
 
     void onSaveInstanceState(Bundle out) { PathSaveAsStore.writeToBundle(out, act, restoredSaveAsPath); }
     void onRestoreInstanceState(Bundle in) { restoredSaveAsPath = PathSaveAsStore.readFromBundle(in); }
@@ -268,6 +261,7 @@ public final class NativeSurfaceCoordinator {
 
     void destroy() {
         destroyed = true;
+        idleHandler.removeCallbacksAndMessages(null);
         List<PendingFileReq> all = new ArrayList<>(pendingFiles.values());
         pendingFiles.clear();
         for (PendingFileReq req : all) {
@@ -277,12 +271,16 @@ public final class NativeSurfaceCoordinator {
         }
         closeSettings();
         closeCenterPage();
+        settingsSlotMgr.destroyNow();
+        centerSlotMgr.destroyNow();
+    }
+
+    private NativeSurfaceSlot slotFor(NativeWebSurfacePane.Mode mode) {
+        return mode == NativeWebSurfacePane.Mode.SETTINGS ? settingsSlotMgr : centerSlotMgr;
     }
 
     private boolean isPaneAlive(NativeWebSurfacePane.Mode mode, long gen) {
-        return mode == NativeWebSurfacePane.Mode.SETTINGS
-            ? (settingsPane != null && settingsPaneGen == gen)
-            : (centerPane != null && centerPaneGen == gen);
+        return slotFor(mode).isAliveOpen(gen);
     }
 
     private void cancelPendingFilesFor(NativeWebSurfacePane.Mode mode, long gen) {
@@ -313,17 +311,22 @@ public final class NativeSurfaceCoordinator {
         return code;
     }
 
-    private NativeWebSurfacePane.Host createHost(NativeWebSurfacePane.Mode paneMode, long paneGen) {
+    private NativeWebSurfacePane.Host createHost(NativeWebSurfacePane.Mode paneMode, long instId) {
+        NativeSurfaceSlot slot = slotFor(paneMode);
         return new NativeWebSurfacePane.Host() {
             @Override public void onTitleChanged(String page, String title, String sub) {
-                if (destroyed || paneMode != NativeWebSurfacePane.Mode.PAGE || centerPane == null) return;
-                String pg = page.isEmpty() ? centerPane.currentPage() : page;
+                if (destroyed || paneMode != NativeWebSurfacePane.Mode.PAGE || !slot.isActiveInstance(instId)) return;
+                String pg = page.isEmpty() ? centerSlotMgr.currentPage() : page;
                 String fallback = NativeTheme.t(PAGE_TITLES.getOrDefault(pg, pg));
                 chatView.setPageHeader(pg, title.isEmpty() ? fallback : title, sub, NativeSurfaceCoordinator.this::closeCenterPage);
             }
 
-            @Override public void onPageChanged(String page) { if (!destroyed && paneMode == NativeWebSurfacePane.Mode.PAGE) drawerView.setActivePage(page); }
-            @Override public void onCloseRequested() { if (!destroyed) { if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings(); else closeCenterPage(); } }
+            @Override public void onPageChanged(String page) { if (!destroyed && paneMode == NativeWebSurfacePane.Mode.PAGE && slot.isActiveInstance(instId)) drawerView.setActivePage(page); }
+            @Override public void onCloseRequested() {
+                if (destroyed || !slot.isCurrentInstance(instId)) return;
+                if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings();
+                else closeCenterPage();
+            }
             @Override public void onOpenPage(String page, String sub) { if (!destroyed) { if (paneMode == NativeWebSurfacePane.Mode.SETTINGS) closeSettings(); openCenterPage(page, sub); } }
             @Override public void onOpenSettings(String cat, boolean issue, boolean profile) { if (!destroyed) openSettings(cat, issue, profile); }
 
@@ -388,6 +391,8 @@ public final class NativeSurfaceCoordinator {
             @Override public void onLanguageChanged(String lang) {
                 if (destroyed) return;
                 if (lang != null && !lang.isEmpty()) NativeHostBridge.setLang(lang);
+                evictStandbyPanes();
+                if (paneMode == NativeWebSurfacePane.Mode.SETTINGS && centerSlotMgr.isOpen()) centerSlotMgr.pane().reloadForLanguageChange();
                 chatView.applySelectedTheme(NativeTheme.defaultTheme(act));
             }
             @Override public void onDataMutated(String apiPath) {
@@ -397,10 +402,11 @@ public final class NativeSurfaceCoordinator {
             }
 
             @Override public boolean onLaunchFileChooser(Intent intent, ValueCallback<Uri[]> callback) {
-                if (destroyed || !isPaneAlive(paneMode, paneGen)) return false;
-                cancelPendingFilesFor(paneMode, paneGen);
+                if (destroyed || !slot.isActiveInstance(instId)) return false;
+                long openGen = slot.currentOpenGen();
+                cancelPendingFilesFor(paneMode, openGen);
                 int reqCode = allocateFileReqCode();
-                pendingFiles.put(reqCode, new PendingFileReq(paneMode, paneGen, callback));
+                pendingFiles.put(reqCode, new PendingFileReq(paneMode, openGen, callback));
                 try {
                     act.startActivityForResult(intent, reqCode);
                     return true;

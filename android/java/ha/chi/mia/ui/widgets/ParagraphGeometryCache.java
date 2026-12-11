@@ -267,19 +267,15 @@ public final class ParagraphGeometryCache {
     public static StatsSnapshot statsSnapshot() { return SHARED.snapshot(mode); }
 
     static Entry getShared(Key lookupKey) {
-        Entry e = SHARED.get(lookupKey);
-        if (L3DiagCounters.enabled) L3DiagCounters.onGeoCacheLookup(e != null, false);
-        return e;
+        return SHARED.get(lookupKey);
     }
 
     static void putShared(Key immutableKey, Entry entry) {
-        int evicted = SHARED.put(immutableKey, entry);
-        if (L3DiagCounters.enabled && evicted > 0) L3DiagCounters.onGeoCacheEvict(evicted);
+        SHARED.put(immutableKey, entry);
     }
 
     static void recordBypassShared() {
         SHARED.recordBypass();
-        if (L3DiagCounters.enabled) L3DiagCounters.onGeoCacheLookup(false, true);
     }
 
     static void recordVerifyShared(boolean matched, String detail) {

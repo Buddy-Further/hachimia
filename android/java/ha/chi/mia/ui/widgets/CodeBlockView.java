@@ -68,9 +68,8 @@ public final class CodeBlockView extends FrameLayout {
     private final GradientDrawable copyBtnBg = new GradientDrawable();
     private final GradientDrawable expandBtnBg = new GradientDrawable();
     private final float[] headRadii = new float[8];
-    private final boolean[] diagHlHit = new boolean[1];
 
-    private String boundBlockId = "", prevBoundBlockId = "", boundKey = "", lastLang = "\u0000";
+    private String boundBlockId = "", boundKey = "", lastLang = "\u0000";
     private NativeTheme boundTheme;
     private CodeBlock boundBlock;
     private Runnable onCopyAction, onLongPressAction;
@@ -215,11 +214,6 @@ public final class CodeBlockView extends FrameLayout {
         if (copyShowingCheck || copyFailed) { copyShowingCheck = false; copyFailed = false; applyCopyIcon(); }
     }
 
-    @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        if (CodeMeasureDiag.enabled) CodeMeasureDiag.onHostMeasure();
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-    }
-
     @Override protected void onDetachedFromWindow() { clearCopiedIcon(); super.onDetachedFromWindow(); }
 
     public void releaseForRecycle() {
@@ -244,7 +238,6 @@ public final class CodeBlockView extends FrameLayout {
         this.onCopyAction = onCopy; this.onLongPressAction = onLongPress;
 
         String nextBlockId = block.blockId();
-        prevBoundBlockId = boundBlockId;
         if (!nextBlockId.equals(boundBlockId)) {
             boundBlockId = nextBlockId;
             hScroll.resetScrollbarInteraction();
@@ -306,17 +299,11 @@ public final class CodeBlockView extends FrameLayout {
 
     private boolean renderCodeContent(CodeBlock block, NativeTheme theme) {
         String rawCode = block.code();
-        boolean diag = CodeMeasureDiag.enabled;
         String nextKey = block.blockId() + ":" + rawCode.length() + ":" + rawCode.hashCode()
             + ":" + block.tokens().size() + ":" + block.closed() + ":" + codeExpanded;
-        if (nextKey.equals(boundKey)) {
-            if (L3DiagCounters.enabled) L3DiagCounters.onCodeBind(true);
-            if (diag) CodeBlockChromeHelper.recordCodeBindHit(this, block, prevBoundBlockId, codeView, gutterView, codeExpanded);
-            return true;
-        }
+        if (nextKey.equals(boundKey)) return true;
         boundKey = nextKey;
 
-        long tSlice0 = diag ? System.nanoTime() : 0L;
         CodeBlockSlicer.DisplaySlice slice = CodeBlockSlicer.sliceForDisplay(
             rawCode, block.tokens(), block.lineCount(), codeExpanded);
         CodeBlockChromeHelper.updateExpandButton(expandBtn, slice, codeExpanded);
@@ -329,29 +316,12 @@ public final class CodeBlockView extends FrameLayout {
         } else if (gutterView.getVisibility() != View.GONE) {
             gutterView.setVisibility(View.GONE);
         }
-        long sliceNs = diag ? (System.nanoTime() - tSlice0) : 0L;
-        if (L3DiagCounters.enabled) L3DiagCounters.onCodeBind(false);
 
-        long tHl0 = diag ? System.nanoTime() : 0L;
         CharSequence hlText = buildHighlighted(
             block.blockId() + (codeExpanded ? ":e" : ":c"), displayCode, slice.displayTokens(),
-            theme, block.closed(), diag ? diagHlHit : null);
-        long hlNs = diag ? (System.nanoTime() - tHl0) : 0L;
-
+            theme, block.closed());
         codeView.setTrustedDisplaySource(hlText, displayCode);
-        if (!diag) {
-            codeView.setText(hlText);
-            return false;
-        }
-        boolean refSame = codeView.getText() == hlText;
-        boolean layoutBefore = codeView.getLayout() != null;
-        long tSet0 = System.nanoTime();
         codeView.setText(hlText);
-        long setNs = System.nanoTime() - tSet0;
-        boolean layoutAfter = codeView.getLayout() != null;
-        CodeBlockChromeHelper.recordCodeBindMiss(
-            this, block, prevBoundBlockId, slice, starts.length, codeExpanded,
-            diagHlHit[0], refSame, layoutBefore, layoutAfter, sliceNs, hlNs, setNs);
         return false;
     }
 
@@ -365,35 +335,25 @@ public final class CodeBlockView extends FrameLayout {
         if (block == null || theme == null || !block.closed()) return;
         CodeBlockSlicer.DisplaySlice slice = CodeBlockSlicer.sliceForDisplay(
             block.code(), block.tokens(), block.lineCount(), false);
-        buildHighlighted(block.blockId() + ":c", slice.displayCode(), slice.displayTokens(), theme, block.closed(), null);
+        buildHighlighted(block.blockId() + ":c", slice.displayCode(), slice.displayTokens(), theme, block.closed());
     }
 
     private static CharSequence buildHighlighted(
-        String blockId, String code, List<CodeToken> tokens, NativeTheme theme, boolean cacheable, boolean[] hitOut
+        String blockId, String code, List<CodeToken> tokens, NativeTheme theme, boolean cacheable
     ) {
-        if (hitOut != null) hitOut[0] = false;
         if (tokens == null || tokens.isEmpty() || code.isEmpty()) return code;
         String key = (cacheable && code.length() <= 32768)
             ? CodeBlockChromeHelper.highlightCacheKey(blockId, code, tokens, theme) : null;
         if (key != null) {
             synchronized (HL_CACHE) {
                 CharSequence hit = HL_CACHE.get(key);
-                if (hit != null && hit.length() == code.length()) {
-                    if (hitOut != null) hitOut[0] = true;
-                    if (L3DiagCounters.enabled) L3DiagCounters.onCodeHl(true);
-                    return hit;
-                }
+                if (hit != null && hit.length() == code.length()) return hit;
             }
         }
-        if (L3DiagCounters.enabled) L3DiagCounters.onCodeHl(false);
         CharSequence res = CodeBlockChromeHelper.buildHighlightSpans(code, tokens, theme);
         if (key != null) synchronized (HL_CACHE) { HL_CACHE.put(key, res); }
         return res;
     }
-
-    /** 仅用于同包 VERIFY 套件校验实际 TextView/Layout/横滚等价性。 */
-    public TextView debugCodeTextView() { return codeView; }
-    public HorizontalScrollView debugHScroll() { return hScroll; }
 
     private final class CodeTextView extends TextView {
         private boolean horizScrolling;
@@ -426,21 +386,7 @@ public final class CodeBlockView extends FrameLayout {
         }
 
         @Override protected void onMeasure(int w, int h) {
-            boolean l3On = L3DiagCounters.enabled;
-            boolean cmOn = CodeMeasureDiag.enabled;
-            if (!l3On && !cmOn) { measureWithWidthCache(w, h); return; }
-            Layout lb = cmOn ? getLayout() : null;
-            int lbId = lb != null ? System.identityHashCode(lb) : 0;
-            if (cmOn) CodeMeasureDiag.enterCodeMeasure();
-            long t0 = System.nanoTime();
-            try {
-                measureWithWidthCache(w, h);
-            } finally {
-                long dt = System.nanoTime() - t0;
-                if (cmOn) CodeMeasureDiag.exitCodeMeasure();
-                if (l3On) L3DiagCounters.onCodeMeasure(dt);
-                if (cmOn) CodeBlockChromeHelper.recordCodeTextMeasure(CodeBlockView.this, boundBlockId, this, w, h, lbId, dt);
-            }
+            measureWithWidthCache(w, h);
         }
 
         private void measureWithWidthCache(int w, int h) {
@@ -478,24 +424,28 @@ public final class CodeBlockView extends FrameLayout {
         }
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            if (L3DiagCounters.enabled) L3DiagCounters.onCodeLayout();
             super.onLayout(changed, l, t, r, b);
             if (gutterView.getVisibility() == View.VISIBLE) gutterView.invalidate();
         }
     }
 
-    private final class TrackScrollView extends IdleScrollTrace.TracedHorizontalScrollView {
+    private final class TrackScrollView extends HorizontalScrollView {
         private final int touchSlop;
         private final GradientDrawable leftFade = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] { 0, 0 });
         private final GradientDrawable rightFade = new GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT, new int[] { 0, 0 });
         private int fadeW, fadeBgColor; private float downX, downY; private boolean suppressInitialAwaken, userTouchScroll, fadeInit;
         TrackScrollView(Context ctx) { super(ctx); this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop(); }
-        void resetScrollbarInteraction() { userTouchScroll = false; }
-        @Override protected void onMeasure(int w, int h) {
-            if (CodeMeasureDiag.enabled) CodeMeasureDiag.onScrollMeasure();
-            super.onMeasure(w, h);
+        void configureCodeViewport() {
+            setHorizontalScrollBarEnabled(true);
+            setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
+            setScrollbarFadingEnabled(true);
+            setHorizontalFadingEdgeEnabled(false);
+            setOverScrollMode(View.OVER_SCROLL_NEVER);
+            setClipToPadding(false);
         }
+        void resetScrollbarInteraction() { userTouchScroll = false; }
         @Override protected void onAttachedToWindow() { userTouchScroll = false; suppressInitialAwaken = true; try { super.onAttachedToWindow(); } finally { suppressInitialAwaken = false; } }
+        @Override protected boolean awakenScrollBars() { return userTouchScroll && !(suppressInitialAwaken || restoringScroll) && super.awakenScrollBars(); }
         @Override protected boolean awakenScrollBars(int d, boolean inv) { return userTouchScroll && !(suppressInitialAwaken || restoringScroll) && super.awakenScrollBars(d, inv); }
         void applyEdgeFade(int bgColor, int widthPx) {
             int nw = Math.max(0, widthPx);

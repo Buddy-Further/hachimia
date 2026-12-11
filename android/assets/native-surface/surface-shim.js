@@ -13,6 +13,7 @@
   let lastLangAck = null;
   let suppressThemeEcho = false;
   const outbox = [];
+  const inbox = [];
   const pending = new Map();
   const ackWaiters = new Map();
 
@@ -76,12 +77,12 @@
       removeItem(k) {
         const key = String(k);
         delete store[key];
-        if (syncToNative && isSyncKey(key)) sendRaw({ t: "pref_del", k: key });
+        if (syncToNative && !suppressThemeEcho && isSyncKey(key)) sendRaw({ t: "pref_del", k: key });
       },
       clear() {
         for (const k of Object.keys(store)) {
           delete store[k];
-          if (syncToNative && isSyncKey(k)) sendRaw({ t: "pref_del", k });
+          if (syncToNative && !suppressThemeEcho && isSyncKey(k)) sendRaw({ t: "pref_del", k });
         }
       },
     };
@@ -196,8 +197,8 @@
         pathAndQuery = u.pathname + u.search;
       }
     } catch {}
-    // Stream GET /api/file directly via WebView shouldInterceptRequest -> openStream (no 12 MiB Base64 cap)
-    if (!pathAndQuery || (method === "GET" && pathname === "/api/file")) {
+    // Stream GET /api/file and /api/fonts/file/* directly via WebView shouldInterceptRequest (no 12 MiB Base64 cap)
+    if (!pathAndQuery || (method === "GET" && (pathname === "/api/file" || pathname.startsWith("/api/fonts/file/")))) {
       return nativeFetch(input, init);
     }
 
@@ -322,6 +323,12 @@
   window.__ccSurfaceSend = sendRaw;
   window.__ccSurfaceBoot = B;
   window.__ccSurfaceAwaitPref = (key) => (key === "ccapp.lang" && lastLangAck) ? lastLangAck.promise : Promise.resolve();
+  window.__ccSurfaceCtrlReady = () => {
+    while (inbox.length && window.__ccSurfaceCtrl && typeof window.__ccSurfaceCtrl.onMessage === "function") {
+      window.__ccSurfaceCtrl.onMessage(inbox.shift());
+    }
+    sendRaw({ t: "ctrl_ready" });
+  };
 
   function applyInsets(ins) {
     if (!ins) return;
@@ -374,6 +381,24 @@
       applyInsets(msg);
       return;
     }
+    if (msg.t === "prefs_sync" && msg.prefs && typeof msg.prefs === "object") {
+      suppressThemeEcho = true;
+      try {
+        for (const k of SYNC_KEYS) {
+          if (Object.prototype.hasOwnProperty.call(msg.prefs, k) && msg.prefs[k] != null) {
+            ls.setItem(k, String(msg.prefs[k]));
+          } else {
+            ls.removeItem(k);
+          }
+        }
+      } finally {
+        suppressThemeEcho = false;
+      }
+      if (window.__ccSurfaceCtrl && typeof window.__ccSurfaceCtrl.onPrefsSync === "function") {
+        try { window.__ccSurfaceCtrl.onPrefsSync(msg.prefs); } catch { /* 偏好同步回调失败可忽略 */ }
+      }
+      return;
+    }
     if (msg.t === "theme") {
       suppressThemeEcho = true;
       try {
@@ -405,10 +430,15 @@
       } finally {
         suppressThemeEcho = false;
       }
+      if (window.__ccSurfaceCtrl && typeof window.__ccSurfaceCtrl.onThemeSync === "function") {
+        try { window.__ccSurfaceCtrl.onThemeSync(msg); } catch { /* 主题同步回调失败可忽略 */ }
+      }
       return;
     }
     if (window.__ccSurfaceCtrl && typeof window.__ccSurfaceCtrl.onMessage === "function") {
       window.__ccSurfaceCtrl.onMessage(msg);
+    } else {
+      inbox.push(msg);
     }
   }
 
@@ -421,4 +451,9 @@
       sendRaw({ t: "ready" });
     }
   });
+
+  if (B.earlyHandshake && !port) {
+    const seqQ = typeof B.bootSeq === "number" && B.bootSeq > 0 ? ("?seq=" + B.bootSeq) : "";
+    try { Promise.resolve(nativeFetch("/__surface_ready" + seqQ)).catch(() => {}); } catch { /* 早期握手探测失败可忽略 */ }
+  }
 })();

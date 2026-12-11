@@ -150,6 +150,12 @@ public final class NativeChatStreamHelper {
                             lastReconnectRefreshMs = now;
                             String curSid = store.getState().sessionId();
                             if (!curSid.isEmpty()) host.refreshCurrentSilent(gen, curSid);
+                            ui.post(() -> {
+                                NativeChatController.GlobalListener gl = host.globalListener();
+                                if (!host.isDestroyed() && gen == host.viewGenCounter() && gl != null) {
+                                    gl.onSseReconnectFullSync();
+                                }
+                            });
                         }
                     }
                 }
@@ -188,10 +194,13 @@ public final class NativeChatStreamHelper {
         else if (ev instanceof NativeStreamEvent.Compacting cp && liveness.matchesCurrentView(sid, cp.sessionId(), cp.runId())) { acceptAndEnqueue(gen, ev); host.notifyLivenessChanged(); }
         else if (ev instanceof NativeStreamEvent.SessionMeta sm && !sid.isEmpty() && sid.equals(sm.sessionId()) && !sm.title().isEmpty()) batcher.enqueue(gen, sm);
         else if (ev instanceof NativeStreamEvent.BookmarksChanged bc && !sid.isEmpty() && (bc.sessionId().isEmpty() || sid.equals(bc.sessionId()))) fetchSessionBookmarksAsync(gen, sid);
-        else if (ev instanceof NativeStreamEvent.SessionGone sg && !sid.isEmpty() && sid.equals(sg.sessionId())) { pageCache.invalidate(sg.sessionId()); batcher.enqueue(gen, sg); }
+        else if (ev instanceof NativeStreamEvent.SessionGone sg) {
+            if (!sg.sessionId().isEmpty()) pageCache.invalidate(sg.sessionId());
+            if (!sid.isEmpty() && sid.equals(sg.sessionId())) batcher.enqueue(gen, sg);
+        }
     }
 
-    private static boolean needsGlobalDispatch(NativeStreamEvent ev) {
+    static boolean needsGlobalDispatch(NativeStreamEvent ev) {
         return !(ev instanceof NativeStreamEvent.PatchBlocks
             || ev instanceof NativeStreamEvent.UpdateBlock
             || ev instanceof NativeStreamEvent.ResetMsg
@@ -200,8 +209,7 @@ public final class NativeChatStreamHelper {
             || ev instanceof NativeStreamEvent.Compacted
             || ev instanceof NativeStreamEvent.Compacting
             || ev instanceof NativeStreamEvent.BookmarksChanged
-            || ev instanceof NativeStreamEvent.SessionSwitched
-            || ev instanceof NativeStreamEvent.SessionGone);
+            || ev instanceof NativeStreamEvent.SessionSwitched);
     }
 
     private void acceptAndEnqueue(long gen, NativeStreamEvent ev) { liveness.onAcceptedEvent(ev); batcher.enqueue(gen, ev); }

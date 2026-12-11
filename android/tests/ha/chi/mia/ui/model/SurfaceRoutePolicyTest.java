@@ -223,6 +223,90 @@ public final class SurfaceRoutePolicyTest {
         check("/api/file?path=%2Fw%2Freport.txt%20".equals(WorkspaceFiles.fileRequest(pWithSpace)),
             "WorkspaceFiles.fileRequest encodes trailing space as %20");
 
+        // 11. SurfaceCachePolicy: user font IDs, immutable asset classification, font magic MIME, trim & handshake
+        check("0123456789ab".equals(SurfaceCachePolicy.extractUserFontId("/api/fonts/file/0123456789ab")),
+            "extractUserFontId parses valid 12-hex id");
+        check("abcdef012345".equals(SurfaceCachePolicy.extractUserFontId("/api/fonts/file/abcdef012345?v=1")),
+            "extractUserFontId strips query string");
+        for (String badFont : List.of(
+            "/api/fonts/file/ABCDEF012345", "/api/fonts/file/0123456789a", "/api/fonts/file/0123456789abc",
+            "/api/fonts/file/../0123456789ab", "/api/fonts/file/0123456789ab/x", "/api/fonts/file/0123456789ab#frag",
+            "/api/file?path=/sdcard/a.ttf", "/fonts/hei-400.woff2", ""
+        )) {
+            check(SurfaceCachePolicy.extractUserFontId(badFont).isEmpty(), "extractUserFontId rejects: " + badFont);
+        }
+
+        for (String imm : List.of(
+            "/fonts/hei-400.woff2", "/fonts/ccmono.woff", "/api/fonts/file/0123456789ab",
+            "/style.css", "/surface-host.css", "/surface-shim.js", "/theme.js",
+            "/langs.js", "/i18n.js", "/i18n-apply.js", "/app.js", "/lang-en.js", "/lang-zh-Hant.js",
+            "/vendor/katex/katex.min.css", "/mdedit/mdedit.js", "/office/sheet-model.js", "/pdfjs/pdf.min.mjs"
+        )) {
+            check(SurfaceCachePolicy.isImmutableSurfaceAsset(imm), "immutable surface asset: " + imm);
+        }
+        for (String dyn : List.of(
+            "/surface.html", "/surface-boot.js", "/__surface_ready",
+            "/api/file?path=%2Fsdcard%2Fa.txt", "/api/usage/csv", "/api/usage/card",
+            "/help/zh.md", "/changelog/zh.json", "/api/fonts/file/not-hex",
+            "/fonts/", "/lang-.js", "/lang-../evil.js", "/fonts/../surface.html", ""
+        )) {
+            check(!SurfaceCachePolicy.isImmutableSurfaceAsset(dyn), "non-immutable surface asset stays no-store: " + dyn);
+        }
+        check(!SurfaceCachePolicy.isImmutableSurfaceAsset(null), "null path is non-immutable");
+
+        check("font/ttf".equals(SurfaceCachePolicy.detectFontMimeFromHeader(new byte[] { 0x00, 0x01, 0x00, 0x00 }, 4)),
+            "detectFontMimeFromHeader detects TrueType 0x00010000");
+        check("font/ttf".equals(SurfaceCachePolicy.detectFontMimeFromHeader(new byte[] { 't', 'r', 'u', 'e' }, 4)),
+            "detectFontMimeFromHeader detects Apple TrueType 'true'");
+        check("font/otf".equals(SurfaceCachePolicy.detectFontMimeFromHeader(new byte[] { 'O', 'T', 'T', 'O' }, 4)),
+            "detectFontMimeFromHeader detects OpenType CFF 'OTTO'");
+        check("font/woff".equals(SurfaceCachePolicy.detectFontMimeFromHeader(new byte[] { 'w', 'O', 'F', 'F' }, 4)),
+            "detectFontMimeFromHeader detects WOFF1 'wOFF'");
+        check("font/woff2".equals(SurfaceCachePolicy.detectFontMimeFromHeader(new byte[] { 'w', 'O', 'F', '2' }, 4)),
+            "detectFontMimeFromHeader detects WOFF2 'wOF2'");
+        check(SurfaceCachePolicy.detectFontMimeFromHeader(new byte[] { 't', 't', 'c', 'f' }, 4).isEmpty(),
+            "detectFontMimeFromHeader rejects TTC collection");
+        check(SurfaceCachePolicy.detectFontMimeFromHeader(new byte[] { '<', '!', 'D', 'O' }, 4).isEmpty(),
+            "detectFontMimeFromHeader rejects HTML");
+        check(SurfaceCachePolicy.detectFontMimeFromHeader(new byte[] { 'O', 'T', 'T' }, 3).isEmpty(),
+            "detectFontMimeFromHeader rejects <4 bytes");
+        check(SurfaceCachePolicy.detectFontMimeFromHeader(null, 0).isEmpty(),
+            "detectFontMimeFromHeader rejects null");
+
+        check(!SurfaceCachePolicy.shouldEvictStandbyOnTrim(5), "RUNNING_MODERATE keeps standby warm");
+        check(SurfaceCachePolicy.shouldEvictStandbyOnTrim(10), "RUNNING_LOW evicts standby");
+        check(SurfaceCachePolicy.shouldEvictStandbyOnTrim(15), "RUNNING_CRITICAL evicts standby");
+        check(!SurfaceCachePolicy.shouldEvictStandbyOnTrim(20), "UI_HIDDEN keeps standby warm for brief app switch");
+        check(SurfaceCachePolicy.shouldEvictStandbyOnTrim(40), "BACKGROUND evicts standby");
+        check(SurfaceCachePolicy.shouldEvictStandbyOnTrim(60), "MODERATE evicts standby");
+        check(SurfaceCachePolicy.shouldEvictStandbyOnTrim(80), "COMPLETE evicts standby");
+
+        check(SurfaceCachePolicy.canReuseStandbyPane(false, true, true, true), "reusable when alive+ready+port+langMatch");
+        check(!SurfaceCachePolicy.canReuseStandbyPane(true, true, true, true), "destroyed pane not reusable");
+        check(!SurfaceCachePolicy.canReuseStandbyPane(false, false, true, true), "unready pane not reusable");
+        check(!SurfaceCachePolicy.canReuseStandbyPane(false, true, false, true), "detached port pane not reusable");
+        check(!SurfaceCachePolicy.canReuseStandbyPane(false, true, true, false), "mismatched language pane not reusable");
+
+        check(!SurfaceCachePolicy.shouldAttachPortNow(0, 0, 0, false, false), "no attach before html load");
+        check(!SurfaceCachePolicy.shouldAttachPortNow(1, 1, 0, false, false), "no attach before shim ready");
+        check(!SurfaceCachePolicy.shouldAttachPortNow(1, 0, 1, false, false), "no attach if shim raced ahead of onPageStarted");
+        check(SurfaceCachePolicy.shouldAttachPortNow(1, 1, 1, false, false), "attach when both started & shim ready for seq=1");
+        check(!SurfaceCachePolicy.shouldAttachPortNow(1, 1, 1, true, false), "no duplicate attach if port exists");
+        check(!SurfaceCachePolicy.shouldAttachPortNow(2, 2, 1, false, false), "reload seq=2 ignores stale shim seq=1");
+        check(SurfaceCachePolicy.shouldAttachPortNow(2, 2, 2, false, false), "reload seq=2 attaches once new shim ready");
+        check(!SurfaceCachePolicy.shouldAttachPortNow(2, 2, 2, false, true), "destroyed pane never attaches port");
+
+        check(SurfaceCachePolicy.parseReadyPingSeq("/__surface_ready?seq=1") == 1, "parseReadyPingSeq parses seq=1");
+        check(SurfaceCachePolicy.parseReadyPingSeq("/__surface_ready?a=0&seq=42&b=1") == 42, "parseReadyPingSeq parses mid-query seq=42");
+        for (String badPing : List.of(
+            "/__surface_ready", "/__surface_ready?", "/__surface_ready?seq=", "/__surface_ready?seq=0",
+            "/__surface_ready?seq=-1", "/__surface_ready?seq=abc", "/__surface_ready?seq=1234567890",
+            "/__surface_ready?seq=1#frag", "/__surface_ready?seq=1\n", "/__surface_ready?other=1", ""
+        )) {
+            check(SurfaceCachePolicy.parseReadyPingSeq(badPing) == -1, "parseReadyPingSeq rejects: " + badPing);
+        }
+        check(SurfaceCachePolicy.parseReadyPingSeq(null) == -1, "parseReadyPingSeq rejects null");
+
         System.out.println("PASS SurfaceRoutePolicyTest (" + passed + " assertions)");
     }
 }

@@ -27,8 +27,8 @@ public final class DrawerCodec {
                 MiniJson.str(m, "snippet", ""),
                 MiniJson.numInt(m, "count", 0),
                 MiniJson.bool(m, "inTitle", false),
-                MiniJson.numLong(m, "mtime", 0L),
-                MiniJson.numLong(m, "pinned", 0L),
+                MiniJson.numTimestampMs(m, "mtime", 0L),
+                MiniJson.numTimestampMs(m, "pinned", 0L),
                 MiniJson.numInt(m, "sizeKb", 0),
                 MiniJson.str(m, "cwd", "")
             ));
@@ -47,7 +47,7 @@ public final class DrawerCodec {
             out.add(new DrawerModels.TrashItem(
                 id,
                 MiniJson.str(m, "title", id),
-                MiniJson.numLong(m, "deletedAt", 0L),
+                MiniJson.numTimestampMs(m, "deletedAt", 0L),
                 MiniJson.numLong(m, "size", 0L),
                 MiniJson.bool(m, "purgePending", false)
             ));
@@ -72,7 +72,7 @@ public final class DrawerCodec {
                 MiniJson.numInt(m, "para", 0),
                 MiniJson.str(m, "role", "assistant"),
                 MiniJson.str(m, "excerpt", ""),
-                MiniJson.numLong(m, "at", 0L)
+                MiniJson.numTimestampMs(m, "at", 0L)
             ));
         }
         return Collections.unmodifiableList(out);
@@ -90,7 +90,7 @@ public final class DrawerCodec {
         for (Object o : recs) {
             Map<String, Object> r = MiniJson.asObj(o);
             String k = MiniJson.str(r, "k", "");
-            long at = MiniJson.numLong(r, "at", 0L);
+            long at = MiniJson.numTimestampMs(r, "at", 0L);
             if ("msg".equals(k)) {
                 String mid = MiniJson.str(r, "mid", "");
                 MutableTrace existing = !mid.isEmpty() ? msgsByMid.get(mid) : null;

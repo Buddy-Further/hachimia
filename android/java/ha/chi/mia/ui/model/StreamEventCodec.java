@@ -64,11 +64,16 @@ public final class StreamEventCodec {
                 );
             }
             case "reset_live" -> new NativeStreamEvent.ResetLive(reqOptInt(m, "schemaEpoch", 1, 1));
+            case "session_created" -> new NativeStreamEvent.SessionCreated(
+                MiniJson.str(m, "sessionId", ""),
+                MiniJson.str(m, "runId", ""),
+                MiniJson.str(m, "cwd", "")
+            );
             case "session_meta" -> new NativeStreamEvent.SessionMeta(
                 MiniJson.str(m, "sessionId", ""),
                 MiniJson.str(m, "op", ""),
                 MiniJson.str(m, "title", ""),
-                MiniJson.numLong(m, "pinned", 0L),
+                MiniJson.numTimestampMs(m, "pinned", 0L),
                 MiniJson.bool(m, "misc", false)
             );
             case "sessions_changed" -> new NativeStreamEvent.SessionsChanged(
@@ -151,7 +156,7 @@ public final class StreamEventCodec {
                 MiniJson.str(m, "status", ""),
                 MiniJson.str(m, "why", ""),
                 MiniJson.str(m, "file", ""),
-                MiniJson.numLong(m, "at", 0L)
+                MiniJson.numTimestampMs(m, "at", 0L)
             );
             case "sub_done", "bg_done" -> {
                 String rawSt = MiniJson.str(m, "status", "");

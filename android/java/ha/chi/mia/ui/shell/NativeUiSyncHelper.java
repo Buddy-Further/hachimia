@@ -1,6 +1,7 @@
 package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.Toast;
@@ -10,9 +11,12 @@ import ha.chi.mia.ui.drawer.SessionDrawerView;
 import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.net.DevBridgeClient;
+import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
+import ha.chi.mia.ui.theme.ThemePrefs;
 import ha.chi.mia.ui.web.NativeWebSurfacePane;
+import ha.chi.mia.ui.web.SurfaceAssetLoader;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -56,6 +60,31 @@ final class NativeUiSyncHelper {
         applyUiJson(NativeWebSurfacePane.readStoredUiJson(act));
     }
 
+    private static final ExecutorService ACCENT_SYNC_IO = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "native-accent-sync");
+        t.setDaemon(true);
+        return t;
+    });
+
+    static Map<String, Object> buildAccentUiPatch(String hex) {
+        String norm = AccentAdjuster.normalizeHex6(hex);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("accent", norm.isEmpty() ? null : norm);
+        return payload;
+    }
+
+    /** 同步原生外观选择器改过的强调色到 surfacePrefs("cc.ui") 与网关 /api/ui，防止冷启动 uiSync() 回滚。 */
+    static void syncAccentAsync(Context ctx, String hex) {
+        if (ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        Context reqCtx = app != null ? app : ctx;
+        String norm = AccentAdjuster.normalizeHex6(hex);
+        String merged = SurfaceAssetLoader.mergeUiJsonWithAccent(NativeWebSurfacePane.readStoredUiJson(reqCtx), norm);
+        NativeWebSurfacePane.writeStoredUiJson(reqCtx, merged);
+        Map<String, Object> payload = buildAccentUiPatch(norm);
+        ACCENT_SYNC_IO.execute(() -> DevBridgeClient.postJsonWithAutoRefresh(reqCtx, "/api/ui", payload, 8000));
+    }
+
     void refreshAll() {
         if (destroyed) return;
         io.execute(() -> {
@@ -65,8 +94,10 @@ final class NativeUiSyncHelper {
                 String body = uiRes.body();
                 ui.post(() -> {
                     if (destroyed) return;
-                    NativeWebSurfacePane.writeStoredUiJson(act, body);
-                    applyUiJson(body);
+                    String accentPref = NativeHostBridge.readUiPrefs(act).get(ThemePrefs.KEY_ACCENT);
+                    String merged = SurfaceAssetLoader.mergeUiJsonWithAccent(body, accentPref);
+                    NativeWebSurfacePane.writeStoredUiJson(act, merged);
+                    applyUiJson(merged);
                 });
             }
             refreshAccountStateSync();

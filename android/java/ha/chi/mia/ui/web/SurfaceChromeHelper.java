@@ -49,8 +49,7 @@ final class SurfaceChromeHelper extends WebChromeClient {
         if (next != null) this.theme = next;
     }
 
-    void destroy() {
-        destroyed = true;
+    void dismissActiveForStandby() {
         for (AlertDialog d : new HashSet<>(openDialogs)) {
             try { if (d.isShowing()) d.dismiss(); } catch (RuntimeException ignored) { /* dialog already gone */ }
         }
@@ -60,6 +59,11 @@ final class SurfaceChromeHelper extends WebChromeClient {
         }
         pendingJs.clear();
         cancelPendingFiles();
+    }
+
+    void destroy() {
+        destroyed = true;
+        dismissActiveForStandby();
     }
 
     private void cancelPendingFiles() {

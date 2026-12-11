@@ -9,7 +9,6 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.LocaleList;
-import android.text.Layout;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -174,51 +173,6 @@ final class CodeBlockChromeHelper {
             if (color != theme.fg) sb.setSpan(new ForegroundColorSpan(color), s, e, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return new SpannedString(sb);
-    }
-
-    static int encodeMeasureMode(int mode) {
-        if (mode == View.MeasureSpec.EXACTLY) return CodeMeasureDiag.MODE_EXACTLY;
-        if (mode == View.MeasureSpec.AT_MOST) return CodeMeasureDiag.MODE_AT_MOST;
-        return CodeMeasureDiag.MODE_UNSPECIFIED;
-    }
-
-    static void recordCodeTextMeasure(
-        CodeBlockView host, String blockId, TextView codeView, int wSpec, int hSpec, int layoutBeforeId, long dtNs
-    ) {
-        Layout la = codeView.getLayout();
-        int laId = la != null ? System.identityHashCode(la) : 0;
-        String laCls = la != null ? la.getClass().getSimpleName() : "null";
-        CharSequence txt = codeView.getText();
-        CodeMeasureDiag.recordMeasure(
-            System.identityHashCode(host), blockId,
-            encodeMeasureMode(View.MeasureSpec.getMode(wSpec)), View.MeasureSpec.getSize(wSpec),
-            encodeMeasureMode(View.MeasureSpec.getMode(hSpec)), View.MeasureSpec.getSize(hSpec),
-            layoutBeforeId, laId, laCls, la != null ? la.getWidth() : -1, la != null ? la.getLineCount() : -1,
-            codeView.getMeasuredWidth(), codeView.getMeasuredHeight(), txt != null ? txt.length() : 0, dtNs);
-    }
-
-    static void recordCodeBindHit(
-        CodeBlockView host, CodeBlock block, String prevBlockId, TextView codeView, View gutterView, boolean expanded
-    ) {
-        CharSequence cur = codeView.getText();
-        boolean hasL = codeView.getLayout() != null;
-        CodeMeasureDiag.recordBind(
-            System.identityHashCode(host), block.blockId(), prevBlockId,
-            block.code().length(), block.lineCount(), block.tokens().size(), expanded, true,
-            cur != null ? cur.length() : 0, gutterView.getVisibility() == View.VISIBLE ? codeView.getLineCount() : 1,
-            0, false, false, false, true, hasL, hasL, 0L, 0L, 0L);
-    }
-
-    static void recordCodeBindMiss(
-        CodeBlockView host, CodeBlock block, String prevBlockId, CodeBlockSlicer.DisplaySlice slice, int lineStartsCount,
-        boolean expanded, boolean hlHit, boolean refSame, boolean layoutBefore, boolean layoutAfter,
-        long sliceNs, long hlNs, long setNs
-    ) {
-        CodeMeasureDiag.recordBind(
-            System.identityHashCode(host), block.blockId(), prevBlockId,
-            block.code().length(), block.lineCount(), block.tokens().size(), expanded, false,
-            slice.displayCode().length(), lineStartsCount, slice.displayTokens().size(), slice.truncated(),
-            hlHit, true, refSame, layoutBefore, layoutAfter, sliceNs, hlNs, setNs);
     }
 
     static void styleInitialTextViews(NativeTheme theme, TextView metaText, TextView codeView, TextView expandBtn, GradientDrawable expandBtnBg) {

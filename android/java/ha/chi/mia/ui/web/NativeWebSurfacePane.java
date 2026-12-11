@@ -14,7 +14,6 @@ import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -23,22 +22,21 @@ import android.widget.Toast;
 import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.LiveStatusModels;
 import ha.chi.mia.ui.model.LiveStatusQueries;
-import ha.chi.mia.ui.model.SurfaceRoutePolicy;
+import ha.chi.mia.ui.model.SurfaceCachePolicy;
 import ha.chi.mia.ui.net.SurfaceGatewayClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 
 /**
- * Isolated, cookie-free WebView surface hosting original web pages (9 center pages or 9-category settings).
- * Random unresolvable origin, 0 gateway cookies, strict CSP, no MainActivity CCApp bridge, destroyed on close.
+ * Isolated, cookie-free WebView surface hosting original web pages (9 center pages, settings, or file viewer).
+ * Random unresolvable origin, 0 gateway cookies, strict CSP, no MainActivity CCApp bridge; supports warm standby.
  */
 public final class NativeWebSurfacePane extends FrameLayout {
     public enum Mode { PAGE, SETTINGS, VIEWER }
@@ -74,10 +72,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
     }
 
     private static final String ENTRY_PATH = "/surface.html";
-    private static final String CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval';"
-        + " style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:;"
-        + " media-src 'self' blob:; worker-src 'self'; connect-src 'self' data: blob:;"
-        + " frame-src 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none';";
+    private static final String READY_PING_PATH = "/__surface_ready";
     private static final int MAX_PORT_MESSAGE = 16 * 1024 * 1024;
 
     private final Activity act;
@@ -85,12 +80,6 @@ public final class NativeWebSurfacePane extends FrameLayout {
     private final Host host;
     private final String surfaceHost = UUID.randomUUID() + ".surface.hachimia.invalid";
     private final String origin = "https://" + surfaceHost;
-    private final Map<String, String> headers = Map.of(
-        "Content-Security-Policy", CSP,
-        "X-Content-Type-Options", "nosniff",
-        "Cache-Control", "no-store",
-        "Referrer-Policy", "no-referrer"
-    );
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newFixedThreadPool(4, r -> {
         Thread t = new Thread(r, "native-surface-io");
@@ -102,16 +91,21 @@ public final class NativeWebSurfacePane extends FrameLayout {
     private final SurfaceBridgeRouter router;
 
     private NativeTheme theme;
-    private String currentPage, currentSub, currentCat;
-    private final boolean triggerIssue, focusProfile;
-    private final String initialSessionId, initialCwd;
-    private LiveStatusModels.LiveSnapshot liveSnapshot = LiveStatusModels.LiveSnapshot.EMPTY;
-    private int insetL, insetT, insetR, insetB, backSeq;
-    private boolean ready, pendingNavigate, pendingTheme;
+    private volatile String currentPage, currentSub, currentCat, currentSessionId, currentCwd;
+    private volatile boolean pendingTriggerIssue, pendingFocusProfile;
+    private volatile LiveStatusModels.LiveSnapshot liveSnapshot = LiveStatusModels.LiveSnapshot.EMPTY;
+    private int insetL, insetT, insetR, insetB, backSeq, startedSeq, shimReadySeq;
+    private boolean ready, pendingNavigate, pendingTheme, pendingInsets, standby;
+    private final AtomicInteger htmlSeq = new AtomicInteger(0);
+    private volatile String bootLangKey = "", lastThemeSig = "";
     private volatile WebView web;
     private WebMessagePort port;
     private volatile boolean destroyed;
     private static volatile BiConsumer<String, String> prefChangeListener;
+    private final Runnable pauseOnStandby = () -> {
+        WebView v = web;
+        if (!destroyed && standby && v != null) { v.clearFocus(); v.onPause(); }
+    };
 
     public NativeWebSurfacePane(
         Activity act, NativeTheme theme, Mode mode, String page, String sub, String settingsCat,
@@ -125,16 +119,18 @@ public final class NativeWebSurfacePane extends FrameLayout {
         this.currentPage = page == null ? "" : page;
         this.currentSub = sub == null ? "" : sub;
         this.currentCat = settingsCat == null ? "" : settingsCat;
-        this.triggerIssue = triggerIssue;
-        this.focusProfile = focusProfile;
-        this.initialSessionId = sessionId == null ? "" : sessionId;
-        this.initialCwd = cwd == null ? "" : cwd;
+        this.pendingTriggerIssue = triggerIssue;
+        this.pendingFocusProfile = focusProfile;
+        this.currentSessionId = sessionId == null ? "" : sessionId;
+        this.currentCwd = cwd == null ? "" : cwd;
         this.liveSnapshot = initialSnapshot == null ? LiveStatusModels.LiveSnapshot.EMPTY : initialSnapshot;
         this.host = host;
         this.gateway = new SurfaceGatewayClient(act);
         this.chrome = new SurfaceChromeHelper(act, theme, host::onLaunchFileChooser);
         this.router = new SurfaceBridgeRouter(act, theme, ui, io, gateway, host, () -> destroyed,
-            this::postJson, () -> ready = true, pg -> currentPage = pg, mode == Mode.SETTINGS);
+            this::postJson, this::onControllerReady, pg -> currentPage = pg, mode == Mode.SETTINGS);
+        this.router.setOnThemePrefStored(() -> lastThemeSig = "");
+        this.bootLangKey = SurfaceLocalAssets.currentLangKey(act);
         ToolPanel.initializeDevProcess();
         setBackgroundColor(mode == Mode.SETTINGS ? Color.TRANSPARENT : theme.bg);
         setClickable(true);
@@ -143,15 +139,72 @@ public final class NativeWebSurfacePane extends FrameLayout {
 
     public Mode mode() { return mode; }
     public String currentPage() { return currentPage; }
+    public boolean isDestroyed() { return destroyed; }
+    public boolean isStandby() { return standby; }
+    public boolean isReusableForCurrentLang() {
+        return SurfaceCachePolicy.canReuseStandbyPane(
+            destroyed, ready, port != null, SurfaceLocalAssets.currentLangKey(act).equals(bootLangKey));
+    }
+    public boolean needsLanguageReload() {
+        return !destroyed && ready && !SurfaceLocalAssets.currentLangKey(act).equals(bootLangKey);
+    }
+
+    public void enterStandby() {
+        if (destroyed || standby) return;
+        standby = true; pendingNavigate = false;
+        chrome.dismissActiveForStandby();
+        if (port != null) postJson(Map.of("t", "standby"));
+        ui.removeCallbacks(pauseOnStandby);
+        ui.postDelayed(pauseOnStandby, SurfaceCachePolicy.STANDBY_PAUSE_DELAY_MS);
+    }
+
+    public void resumeFromStandby(
+        NativeTheme nextTheme, String page, String sub, String cat,
+        boolean nextTriggerIssue, boolean nextFocusProfile,
+        String sessionId, String cwd, LiveStatusModels.LiveSnapshot snap
+    ) {
+        if (destroyed) return;
+        ui.removeCallbacks(pauseOnStandby);
+        standby = false;
+        WebView v = web;
+        if (v != null) v.onResume();
+        if (nextTheme != null) updateNativeChromeTheme(nextTheme);
+        else router.updateTheme(this.theme);
+        updateTarget(page, sub, cat, sessionId, cwd);
+        this.pendingTriggerIssue = false; this.pendingFocusProfile = false;
+        this.liveSnapshot = snap == null ? LiveStatusModels.LiveSnapshot.EMPTY : snap;
+        postJson(Map.of("t", "prefs_sync", "prefs",
+            SurfaceAssetLoader.collectInitialLocalStorage(act, this.theme, bootMode(), this.currentPage)));
+        sendThemeIfChanged(false);
+        pendingTheme = false;
+        if (pendingInsets) { pendingInsets = false; postInsets(); }
+        postJson(SurfaceLocalAssets.buildNavigateMessage(act, mode == Mode.VIEWER,
+            this.currentPage, this.currentSub, this.currentCat,
+            nextTriggerIssue, nextFocusProfile, this.currentSessionId, this.currentCwd, this.liveSnapshot, true));
+    }
+
+    private void updateTarget(String page, String sub, String cat, String sessionId, String cwd) {
+        if (page != null) this.currentPage = page;
+        if (sub != null) this.currentSub = sub;
+        if (cat != null) this.currentCat = cat;
+        if (sessionId != null) this.currentSessionId = sessionId;
+        if (cwd != null) this.currentCwd = cwd;
+    }
+
+    public void reloadForLanguageChange() {
+        if (destroyed || web == null) return;
+        bootLangKey = SurfaceLocalAssets.currentLangKey(act);
+        web.reload();
+    }
 
     public void updateLiveState(LiveStatusModels.LiveSnapshot snap) {
         if (destroyed) return;
         this.liveSnapshot = snap == null ? LiveStatusModels.LiveSnapshot.EMPTY : snap;
-        if (port != null) postJson(Map.of("t", "live_state", "state", LiveStatusQueries.toSurfaceLiveState(this.liveSnapshot)));
+        if (!standby && port != null) postJson(Map.of("t", "live_state", "state", LiveStatusQueries.toSurfaceLiveState(this.liveSnapshot)));
     }
 
-    public void notifyQuotaUpdated() { if (!destroyed && port != null) postJson(Map.of("t", "quota_updated")); }
-    public void notifyRefresh() { if (!destroyed && port != null) postJson(Map.of("t", "refresh")); }
+    public void notifyQuotaUpdated() { if (!destroyed && !standby && port != null) postJson(Map.of("t", "quota_updated")); }
+    public void notifyRefresh() { if (!destroyed && !standby && port != null) postJson(Map.of("t", "refresh")); }
 
     public static boolean dispatchThemeOrDefer(boolean hasPort, Runnable markPending, Runnable sendTheme) {
         if (hasPort) { sendTheme.run(); return true; }
@@ -159,78 +212,66 @@ public final class NativeWebSurfacePane extends FrameLayout {
         return false;
     }
 
-    public void navigate(String page, String sub, String cat) {
+    public void navigate(String page, String sub, String cat) { navigate(page, sub, cat, false, false, null, null); }
+
+    public void navigate(
+        String page, String sub, String cat, boolean nextTriggerIssue, boolean nextFocusProfile,
+        String sessionId, String cwd
+    ) {
         if (destroyed) return;
-        if (page != null) this.currentPage = page;
-        if (sub != null) this.currentSub = sub;
-        if (cat != null) this.currentCat = cat;
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("t", "navigate");
-        m.put("page", this.currentPage);
-        m.put("sub", this.currentSub);
-        m.put("cat", this.currentCat);
-        SurfaceAssetLoader.attachViewerDraft(act, m, mode == Mode.VIEWER, this.currentPage);
-        if (port == null) pendingNavigate = true;
-        else postJson(m);
+        updateTarget(page, sub, cat, sessionId, cwd);
+        if (port == null) { pendingNavigate = true; pendingTriggerIssue |= nextTriggerIssue; pendingFocusProfile |= nextFocusProfile; return; }
+        pendingTriggerIssue = false; pendingFocusProfile = false;
+        postJson(SurfaceLocalAssets.buildNavigateMessage(act, mode == Mode.VIEWER,
+            this.currentPage, this.currentSub, this.currentCat,
+            nextTriggerIssue, nextFocusProfile, this.currentSessionId, this.currentCwd, null, false));
     }
 
     public void setSystemInsets(int l, int t, int r, int b) {
         if (l == insetL && t == insetT && r == insetR && b == insetB) return;
         insetL = l; insetT = t; insetR = r; insetB = b;
-        postInsets();
+        if (standby || port == null) pendingInsets = true;
+        else { pendingInsets = false; postInsets(); }
     }
 
-    private void postInsets() {
-        float d = theme != null && theme.density > 0f ? theme.density : 1f;
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("t", "insets");
-        m.put("left", Math.round(insetL / d));
-        m.put("top", Math.round(insetT / d));
-        m.put("right", Math.round(insetR / d));
-        m.put("bottom", Math.round(insetB / d));
-        postJson(m);
-    }
+    private void postInsets() { postJson(SurfaceLocalAssets.buildInsetsMessage(theme, insetL, insetT, insetR, insetB)); }
 
     public void applyTheme(NativeTheme next) {
         if (destroyed || next == null) return;
-        this.theme = next;
-        chrome.updateTheme(next);
-        router.updateTheme(next);
+        updateNativeChromeTheme(next);
+        dispatchThemeOrDefer(!standby && port != null, () -> pendingTheme = true, () -> sendThemeIfChanged(false));
+    }
+
+    private void updateNativeChromeTheme(NativeTheme next) {
+        this.theme = next; chrome.updateTheme(next); router.updateTheme(next);
         int bg = mode == Mode.SETTINGS ? Color.TRANSPARENT : next.bg;
         setBackgroundColor(bg);
-        WebView v = web;
-        if (v != null) v.setBackgroundColor(bg);
-        dispatchThemeOrDefer(port != null, () -> pendingTheme = true, () -> postJson(SurfaceAssetLoader.buildThemeMessage(act)));
+        WebView v = web; if (v != null) v.setBackgroundColor(bg);
     }
+
+    private void sendThemeIfChanged(boolean force) {
+        Map<String, Object> tm = SurfaceAssetLoader.buildThemeMessage(act);
+        String sig = SurfaceLocalAssets.themeSignature(tm);
+        if (!force && sig.equals(lastThemeSig)) return;
+        lastThemeSig = sig;
+        postJson(tm);
+    }
+
+    private String bootMode() { return mode == Mode.SETTINGS ? "settings" : mode == Mode.VIEWER ? "viewer" : "page"; }
 
     public void requestBack() {
         if (destroyed) return;
-        if (!ready || port == null) {
-            host.onCloseRequested();
-            return;
-        }
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("t", "back");
-        m.put("id", ++backSeq);
-        postJson(m);
+        if (!ready || port == null) { host.onCloseRequested(); return; }
+        postJson(Map.of("t", "back", "id", ++backSeq));
     }
 
     public void destroy() {
         if (destroyed) return;
-        destroyed = true;
-        ready = false;
+        destroyed = true; standby = false; ready = false;
         ui.removeCallbacksAndMessages(null);
-        router.clear();
-        chrome.destroy();
-        gateway.close();
-        io.shutdownNow();
-        closePort();
-        WebView v = web;
-        web = null;
-        if (v != null) {
-            if (v.getParent() instanceof ViewGroup p) p.removeView(v);
-            v.destroy();
-        }
+        router.clear(); chrome.destroy(); gateway.close(); io.shutdownNow(); closePort();
+        WebView v = web; web = null;
+        if (v != null) { if (v.getParent() instanceof ViewGroup p) p.removeView(v); v.destroy(); }
     }
 
     public static String readStoredProfileJson(android.content.Context ctx) { return SurfaceAssetLoader.surfacePrefs(ctx).getString("cc.profile", "{}"); }
@@ -274,18 +315,7 @@ public final class NativeWebSurfacePane extends FrameLayout {
         view.setBackgroundColor(mode == Mode.SETTINGS ? Color.TRANSPARENT : theme.bg);
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
-        WebSettings s = view.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(false);
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(false);
-        s.setAllowFileAccessFromFileURLs(false);
-        s.setAllowUniversalAccessFromFileURLs(false);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setJavaScriptCanOpenWindowsAutomatically(false);
-        s.setSupportMultipleWindows(false);
-        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        s.setBlockNetworkLoads(true);
+        SurfaceLocalAssets.configureIsolatedSettings(view.getSettings());
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(false);
         cm.setAcceptThirdPartyCookies(view, false);
@@ -310,114 +340,103 @@ public final class NativeWebSurfacePane extends FrameLayout {
         }
     }
 
+    private void onControllerReady() {
+        ready = true;
+        if (!destroyed && standby) {
+            postJson(Map.of("t", "standby"));
+            ui.removeCallbacks(pauseOnStandby);
+            ui.postDelayed(pauseOnStandby, SurfaceCachePolicy.STANDBY_PAUSE_DELAY_MS);
+        }
+    }
+
+    private void onShimReady(WebView view, int seq) {
+        if (view == web && !destroyed && seq == htmlSeq.get()) { shimReadySeq = seq; maybeAttachPort(view); }
+    }
+
+    private void maybeAttachPort(WebView view) {
+        if (view == web && SurfaceCachePolicy.shouldAttachPortNow(htmlSeq.get(), startedSeq, shimReadySeq, port != null, destroyed)) attachPort(view);
+    }
+
+    private void attachPort(WebView view) {
+        if (view != web || destroyed || port != null) return;
+        router.clear();
+        closePort();
+        WebMessagePort[] ch = view.createWebMessageChannel();
+        port = ch[0];
+        port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override public void onMessage(WebMessagePort source, WebMessage message) {
+                String txt = message != null ? message.getData() : null;
+                if (source == port && txt != null && txt.length() <= MAX_PORT_MESSAGE) ui.post(() -> router.dispatch(txt));
+            }
+        });
+        view.postWebMessage(new WebMessage("hachimia-surface", new WebMessagePort[] { ch[1] }), Uri.parse(origin));
+        pendingInsets = false;
+        postInsets();
+        updateLiveState(liveSnapshot);
+        if (standby) { postJson(Map.of("t", "standby")); return; }
+        if (pendingTheme) { pendingTheme = false; sendThemeIfChanged(false); }
+        if (pendingNavigate) {
+            pendingNavigate = false;
+            boolean ti = pendingTriggerIssue, fp = pendingFocusProfile;
+            pendingTriggerIssue = false; pendingFocusProfile = false;
+            navigate(currentPage, currentSub, currentCat, ti, fp, currentSessionId, currentCwd);
+        }
+    }
+
     private final class SurfaceClient extends WebViewClient {
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-            if (view == web && !destroyed) { ready = false; closePort(); }
+            if (view == web && !destroyed) { ready = false; closePort(); startedSeq = htmlSeq.get(); maybeAttachPort(view); }
         }
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri u = request != null ? request.getUrl() : null;
             if (u != null && ("https".equalsIgnoreCase(u.getScheme()) || "http".equalsIgnoreCase(u.getScheme()))
-                && !surfaceHost.equals(u.getEncodedAuthority())) {
-                ui.post(() -> router.openExternalUrl(u.toString()));
-            }
+                && !surfaceHost.equals(u.getEncodedAuthority())) ui.post(() -> router.openExternalUrl(u.toString()));
             return true;
         }
-
         @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
             if (url != null && !url.startsWith(origin)) ui.post(() -> router.openExternalUrl(url));
             return true;
         }
-
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
-            if (view != web || destroyed || req == null) return blocked();
+            if (view != web || destroyed || req == null) return SurfaceLocalAssets.blocked();
             Uri url = req.getUrl();
             if (!"GET".equals(req.getMethod()) || !"https".equals(url.getScheme())
-                || !surfaceHost.equals(url.getEncodedAuthority()) || url.getFragment() != null) return blocked();
+                || !surfaceHost.equals(url.getEncodedAuthority()) || url.getFragment() != null) return SurfaceLocalAssets.blocked();
             String path = url.getEncodedPath();
-            if (path == null) return blocked();
+            if (path == null) return SurfaceLocalAssets.blocked();
             String fullPath = url.getEncodedQuery() == null ? path : path + "?" + url.getEncodedQuery();
-            if (req.isForMainFrame() != ENTRY_PATH.equals(path)) return blocked();
+            if (req.isForMainFrame() != ENTRY_PATH.equals(path)) return SurfaceLocalAssets.blocked();
             try {
-                if (ENTRY_PATH.equals(path)) return ok("text/html; charset=utf-8", SurfaceAssetLoader.loadSurfaceHtml(act));
+                if (READY_PING_PATH.equals(path)) {
+                    int seq = SurfaceCachePolicy.parseReadyPingSeq(fullPath);
+                    if (seq > 0) ui.post(() -> onShimReady(view, seq));
+                    return SurfaceLocalAssets.statusResp(204, "No Content");
+                }
+                if (ENTRY_PATH.equals(path)) {
+                    htmlSeq.incrementAndGet();
+                    return SurfaceLocalAssets.ok("text/html; charset=utf-8", SurfaceAssetLoader.loadSurfaceHtml(act), SurfaceLocalAssets.HEADERS);
+                }
                 if ("/surface-boot.js".equals(path)) {
-                    String bootMode = mode == Mode.SETTINGS ? "settings" : mode == Mode.VIEWER ? "viewer" : "page";
-                    return ok("text/javascript; charset=utf-8", SurfaceAssetLoader.buildBootScript(
-                        act, theme, bootMode, currentPage, currentSub,
-                        currentCat, triggerIssue, focusProfile, initialSessionId, initialCwd,
-                        liveSnapshot, insetL, insetT, insetR, insetB));
+                    bootLangKey = SurfaceLocalAssets.currentLangKey(act);
+                    lastThemeSig = SurfaceLocalAssets.themeSignature(SurfaceAssetLoader.buildThemeMessage(act));
+                    boolean ti = pendingTriggerIssue, fp = pendingFocusProfile;
+                    pendingTriggerIssue = false; pendingFocusProfile = false;
+                    return SurfaceLocalAssets.ok("text/javascript; charset=utf-8", SurfaceAssetLoader.buildBootScript(
+                        act, theme, bootMode(), currentPage, currentSub,
+                        currentCat, ti, fp, currentSessionId, currentCwd,
+                        liveSnapshot, insetL, insetT, insetR, insetB, htmlSeq.get()), SurfaceLocalAssets.HEADERS);
                 }
-                if ("/surface-shim.js".equals(path)) return ok("text/javascript; charset=utf-8", SurfaceAssetLoader.loadSurfaceAsset(act, "surface-shim.js"));
-                if ("/surface-host.css".equals(path)) return ok("text/css; charset=utf-8", SurfaceAssetLoader.loadSurfaceAsset(act, "surface-host.css"));
-                if ("/app.js".equals(path)) return ok("text/javascript; charset=utf-8", SurfaceAssetLoader.loadAssembledAppJs(act));
-                if (fullPath.startsWith("/api/") && SurfaceRoutePolicy.isAllowedStreamGet(fullPath)) {
-                    String range = null;
-                    for (Map.Entry<String, String> h : req.getRequestHeaders().entrySet()) {
-                        if ("Range".equalsIgnoreCase(h.getKey())) { range = h.getValue(); break; }
-                    }
-                    SurfaceGatewayClient.StreamReply s = gateway.openStream(fullPath, range);
-                    if (s.body() == null) return statusResp(s.status(), "Stream unavailable");
-                    Map<String, String> sh = SurfaceGatewayClient.buildStreamResponseHeaders(headers, s);
-                    return new WebResourceResponse(stripParams(s.contentType()), "UTF-8",
-                        s.status(), s.status() == 206 ? "Partial Content" : "OK", sh, s.body());
-                }
-                String rel = SurfaceRoutePolicy.resolveWebAsset(fullPath);
-                if (rel != null) {
-                    return new WebResourceResponse(stripParams(SurfaceRoutePolicy.mimeForPath(rel)), "UTF-8",
-                        200, "OK", headers, SurfaceAssetLoader.openWebAsset(act, rel));
-                }
-            } catch (IOException missing) {
-                return statusResp(404, "Asset missing");
-            }
-            return blocked();
+                return SurfaceLocalAssets.serveSubresource(act, gateway, req, path, fullPath,
+                    SurfaceLocalAssets.HEADERS, SurfaceLocalAssets.IMMUTABLE_HEADERS);
+            } catch (IOException missing) { return SurfaceLocalAssets.statusResp(404, "Asset missing"); }
         }
-
         @Override public void onPageFinished(WebView view, String url) {
             if (view != web || destroyed || !(origin + ENTRY_PATH).equals(url)) return;
-            router.clear();
-            closePort();
-            WebMessagePort[] ch = view.createWebMessageChannel();
-            port = ch[0];
-            port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
-                @Override public void onMessage(WebMessagePort source, WebMessage message) {
-                    String txt = message != null ? message.getData() : null;
-                    if (source == port && txt != null && txt.length() <= MAX_PORT_MESSAGE) {
-                        ui.post(() -> router.dispatch(txt));
-                    }
-                }
-            });
-            view.postWebMessage(new WebMessage("hachimia-surface", new WebMessagePort[] { ch[1] }), Uri.parse(origin));
-            postInsets();
-            updateLiveState(liveSnapshot);
-            if (pendingTheme) { pendingTheme = false; postJson(SurfaceAssetLoader.buildThemeMessage(act)); }
-            if (pendingNavigate) {
-                pendingNavigate = false;
-                navigate(currentPage, currentSub, currentCat);
-            }
+            if (port == null) attachPort(view);
         }
-
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-            if (view == web) {
-                destroy();
-                ui.post(host::onCloseRequested);
-            }
+            if (view == web) { destroy(); ui.post(host::onCloseRequested); }
             return true;
         }
-    }
-
-    private WebResourceResponse ok(String mime, byte[] bytes) {
-        return new WebResourceResponse(stripParams(mime), "UTF-8", 200, "OK", headers, new ByteArrayInputStream(bytes));
-    }
-
-    private static String stripParams(String ct) {
-        if (ct == null) return "application/octet-stream";
-        int semi = ct.indexOf(';');
-        return semi > 0 ? ct.substring(0, semi).trim() : ct.trim();
-    }
-
-    private static WebResourceResponse blocked() { return statusResp(403, "Forbidden"); }
-
-    private static WebResourceResponse statusResp(int status, String reason) {
-        return new WebResourceResponse("text/plain", "UTF-8", status, reason,
-            Map.of("Cache-Control", "no-store"), new ByteArrayInputStream(new byte[0]));
     }
 }

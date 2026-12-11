@@ -93,7 +93,7 @@ final class NativePerfBenchFixtures {
             int kind = i % 5;
             if (kind == 0) {
                 // 故意混入截断 JSON inputPreview，回归测试 ToolStepBatchHelper 不得触发 [降级: tool_group]
-                String truncJson = "{\"Path\":\"/data/user/0/ha.chi.mia/files/home/workspace/hachimia/android/java/ha/chi/mia/ui/widgets/ToolStepViewHelper.java\",\"Replacement\":\"long truncated content without closing quote...";
+                String truncJson = "{\"Path\":\"/workspace/hachimia/android/java/ha/chi/mia/ui/widgets/ToolStepViewHelper.java\",\"Replacement\":\"long truncated content without closing quote...";
                 entries.add(new ToolEntry(blockId + "-e" + i, "tool", "edit_file",
                     "修改 ToolStepViewHelper.java", truncJson, "ok", "done"));
             } else if (kind == 1 || kind == 2) {

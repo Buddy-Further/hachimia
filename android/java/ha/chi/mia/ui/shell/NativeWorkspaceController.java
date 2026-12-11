@@ -53,10 +53,10 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     private final NativeSessionMetaSync metaSync;
     private final NativeWorkspaceComposerRouter composerRouter;
     private final NativeProviderSettingsClient accountClient;
-    private final NativeSettingsWrites settingsWrites;
 
     private volatile boolean destroyed;
     private final ha.chi.mia.ui.model.PermModeScopeTracker permModeTracker = new ha.chi.mia.ui.model.PermModeScopeTracker();
+    private final ha.chi.mia.ui.model.DrawerRefreshTracker drawerRefreshTracker = new ha.chi.mia.ui.model.DrawerRefreshTracker();
     private LiveStatusModels.LiveSnapshot snapshot = LiveStatusModels.LiveSnapshot.EMPTY;
     private List<LiveStatusModels.TaskItem> currentTasks = List.of();
     private String lastSseTasksSid = "";
@@ -79,7 +79,6 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
         this.drawerCtrl = new NativeDrawerController(act, ui, io, drawer, chatView, this);
         this.metaSync = new NativeSessionMetaSync(act, ui, io, chatView, composer, this);
         this.accountClient = tools == null ? null : new NativeProviderSettingsClient(act);
-        this.settingsWrites = new NativeSettingsWrites(io, ui::post, this::onSharedSettingsChanged);
         Runnable openUsage = () -> openPageOrFallback("usage", tools == null ? metaSync::onOpenUsageDetail : () -> tools.admin(Section.USAGE));
         this.drawerProxy = DrawerCallbacks.withNavHandlers(drawerCtrl,
             () -> openPageOrFallback("projects", tools == null ? null : () -> tools.admin(Section.PROJECTS)),
@@ -120,7 +119,6 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
 
     DrawerCallbacks drawerCallbacks() { return drawerProxy; }
     ComposerModels.QuotaBrief quotaBrief() { return metaSync.quotaBrief(); }
-    NativeSettingsWrites settingsWrites() { return settingsWrites; }
     NativeSessionMetaSync metaSync() { return metaSync; }
     void setOnOpenPath(Consumer<String> openPath) { this.openPathHandler = openPath; }
     void setOnOpenLoginTerminal(Consumer<String> openLoginTerm) { this.openLoginTermHandler = openLoginTerm; }
@@ -154,12 +152,6 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     void onLoggedOutFromMenu() { if (!destroyed) { refreshAccountProviders(); metaSync.refreshSessionModel(true); metaSync.refreshQuota(true); } }
     void boot() { drawerCtrl.onRefreshSessions(); metaSync.refreshPermModeAndQuota(); metaSync.refreshSessionModel(); metaSync.refreshProjectsAsync(); refreshAccountProviders(); }
     void onHostResume() { if (!destroyed) { drawerCtrl.onRefreshSessions(); chatView.controller().onHostResume(); metaSync.refreshQuotaOnResume(); metaSync.refreshProjectsAsync(); refreshAccountProviders(); } }
-    private void onSharedSettingsChanged(NativeSettingsWrites.Scope scope) {
-        if (destroyed) return;
-        // Settings do not change permissions. Refresh models and any relevant quota, not the global mode chip.
-        if (scope == NativeSettingsWrites.Scope.PROVIDER) refreshAccountProviders();
-        metaSync.refreshSessionModel(true);
-    }
     boolean onActivityResult(int req, int res, Intent data) { return actions.onActivityResult(req, res, data); }
 
     void onBlockActionFromShell(String action, String blockId, String payload) {
@@ -174,7 +166,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
 
     void destroy() {
         destroyed = true; actions.destroy(); NativeWorkspaceSessionOps.dismissUndoBannerFor(chatView);
-        drawerCtrl.dismissDialogs(); settingsWrites.close(); if (accountClient != null) accountClient.close();
+        drawerCtrl.dismissDialogs(); if (accountClient != null) accountClient.close();
         metaSync.destroy(); NativeDetailDialogs.dismissQuotaPopover(); ui.removeCallbacksAndMessages(null); io.shutdownNow();
     }
 
@@ -271,6 +263,9 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
 
     @Override public void onGlobalStreamEvent(NativeStreamEvent ev) {
         if (destroyed || ev == null) return;
+        var refreshAction = drawerRefreshTracker.onEvent(ev);
+        if (refreshAction == ha.chi.mia.ui.model.DrawerRefreshTracker.Action.IMMEDIATE) drawerCtrl.onRefreshSessions();
+        else if (refreshAction == ha.chi.mia.ui.model.DrawerRefreshTracker.Action.DELAYED) drawerCtrl.scheduleRefreshSessions(500L);
         if (ev instanceof NativeStreamEvent.Hello h) {
             snapshot = h.snapshot(); permModeTracker.onSnapshotHello(!h.resume(), snapshot.permMode()); permModeTracker.syncFromRuns(snapshot.runs());
             metaSync.setServerModel(snapshot.model(), snapshot.provider());
@@ -304,9 +299,8 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
             if (sm.sessionId().equals(currentSessionId())) metaSync.refreshSessionModel(true);
         } else if (ev instanceof NativeStreamEvent.SessionGone sg) {
             permModeTracker.onSessionGone(sg.sessionId());
-        } else if (ev instanceof NativeStreamEvent.SessionMeta || ev instanceof NativeStreamEvent.SessionsChanged) {
-            drawerCtrl.onRefreshSessions();
-            if (ev instanceof NativeStreamEvent.SessionsChanged sc && "move".equals(sc.op())) NativeBridgeEventsHelper.handleSessionsMoved(this, chatView.controller(), metaSync, sc);
+        } else if (ev instanceof NativeStreamEvent.SessionsChanged sc && "move".equals(sc.op())) {
+            NativeBridgeEventsHelper.handleSessionsMoved(this, chatView.controller(), metaSync, sc);
         } else if (ev instanceof NativeStreamEvent.QuotaSignal || ev instanceof NativeStreamEvent.BillingSignal) {
             metaSync.scheduleQuotaRefresh(); if (quotaSignalSink != null) quotaSignalSink.run();
         } else if (ev instanceof NativeStreamEvent.RunLifecycle rl && !"run_start".equals(rl.kind())) {
@@ -322,6 +316,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
         }
     }
 
+    @Override public void onSseReconnectFullSync() { if (!destroyed) drawerCtrl.onRefreshSessions(); }
     @Override public void onSessionAdopted(String newSessionId) { onSessionSwitched("", newSessionId); }
     @Override public void onSessionSwitched(String fromSid, String toSid) {
         boolean realSwitch = fromSid != null && !fromSid.isEmpty() && !fromSid.equals(toSid);
@@ -385,7 +380,7 @@ public final class NativeWorkspaceController implements ComposerCallbacks, Nativ
     @Override public void onPreviewAttachment(ComposerModels.AttachmentItem att) {
         if (att == null || att.path().isEmpty()) { toast(att != null && !att.name().isEmpty() ? att.name() : NativeTheme.t("（无详细内容）")); return; }
         if (!att.isImage()) { if (openPathHandler != null) openPathHandler.accept(att.path()); else toast(att.name().isEmpty() ? att.path() : att.name()); return; }
-        ChatLightboxDialog.show(act, new ImageBlock("att:" + att.path(), "", "user", att.path(), "", att.name(), 0, 0, false), chatView.imageLoader(), chatView.currentTheme());
+        ChatLightboxDialog.show(act, new ImageBlock("att:" + att.path(), "", "user", att.path(), "", att.name(), 0, 0, false), chatView.imageLoader(), chatView.currentTheme(), NativePathRouteHelper.LIGHTBOX_SHARE);
     }
     @Override public boolean onLoadAttachmentThumb(String path, int reqPx, Consumer<android.graphics.Bitmap> onLoaded) { return chatView.loadThumb(path, reqPx, onLoaded); }
     @Override public void onTakeScreenshotDelayed(int delaySec) { actions.takeScreenshot(currentSessionId(), delaySec); }

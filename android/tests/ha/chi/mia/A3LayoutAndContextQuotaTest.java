@@ -3,6 +3,7 @@ package ha.chi.mia;
 import ha.chi.mia.ui.model.ComposerCodec;
 import ha.chi.mia.ui.model.ComposerModels;
 import ha.chi.mia.ui.model.ContextUsageState;
+import ha.chi.mia.ui.net.SurfaceGatewayClient;
 import ha.chi.mia.ui.net.TerminalSseReader;
 import ha.chi.mia.ui.shell.NativeContextBarView;
 import ha.chi.mia.ui.shell.ShellLayoutHelper;
@@ -12,6 +13,8 @@ import ha.chi.mia.ui.shell.WorkspaceGeometry.Span;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -332,12 +335,6 @@ public final class A3LayoutAndContextQuotaTest {
                 && quotaPopSrc.contains("26_000L")
                 && quotaPopSrc.contains("刷新中…"),
             "QuotaPopoverHelper displays stale warning, 已用 {0}%, 刷新中…, and 26s refresh guard");
-        String overviewSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeSettingsOverview.java");
-        check(overviewSrc.contains("上次加载的额度（已用）")
-                && overviewSrc.contains("NativeTheme.f(\"已用 {0}%\", Math.round(item.usedPct()))")
-                && overviewSrc.contains("quota.stale()")
-                && overviewSrc.contains("订阅额度同步失败，当前显示旧缓存"),
-            "NativeSettingsOverview displays 上次加载的额度（已用）, 已用 {0}%, and stale warning");
 
         String syncSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeSessionMetaSync.java");
         check(syncSrc.contains("chatView.refreshContextBar()"),
@@ -354,6 +351,18 @@ public final class A3LayoutAndContextQuotaTest {
                 && devClientSrc.contains("SocketTimeoutException")
                 && devClientSrc.contains("!firstAttempt.readTimeout()"),
             "DevBridgeClient exposes timeout overload and skips blind retry on SocketTimeoutException");
+
+        check(SurfaceGatewayClient.shouldRetryOnIoFailure(true, new IOException("reset")),
+            "SurfaceGatewayClient allows read-only retry on normal IOException disconnect");
+        check(!SurfaceGatewayClient.shouldRetryOnIoFailure(true, new SocketTimeoutException("read timed out")),
+            "SurfaceGatewayClient skips blind retry on SocketTimeoutException");
+        check(!SurfaceGatewayClient.shouldRetryOnIoFailure(true, new InterruptedIOException("Surface closed")),
+            "SurfaceGatewayClient skips retry on InterruptedIOException");
+        check(!SurfaceGatewayClient.shouldRetryOnIoFailure(false, new IOException("reset")),
+            "SurfaceGatewayClient never retries non-read-only writes");
+        String surfClientSrc = readRepoFile("android/java/ha/chi/mia/ui/net/SurfaceGatewayClient.java");
+        check(surfClientSrc.contains("shouldRetryOnIoFailure(readOnly, ioe)"),
+            "SurfaceGatewayClient.connect guards retry paths via shouldRetryOnIoFailure");
 
         String coordSrc = readRepoFile("android/java/ha/chi/mia/ui/shell/NativeSurfaceCoordinator.java");
         String tailSrc = readRepoFile("android/assets/native-surface/surface-bridge-tail.js");

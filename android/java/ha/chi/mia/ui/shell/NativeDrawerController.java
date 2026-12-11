@@ -2,16 +2,13 @@ package ha.chi.mia.ui.shell;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Handler;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.drawer.DrawerCallbacks;
 import ha.chi.mia.ui.drawer.SessionDrawerView;
 import ha.chi.mia.ui.model.DrawerLogic;
@@ -22,10 +19,10 @@ import ha.chi.mia.ui.net.NativeDrawerClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 
-import java.io.File;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 左栏抽屉业务控制器（会话列表/分页/搜索/置顶/改名/杂项/回收站/书签），从 NativeWorkspaceController 拆分保持 ≤ 450 行。
@@ -59,6 +56,8 @@ final class NativeDrawerController implements DrawerCallbacks {
     private boolean openedInitialSession;
     private boolean userActedBeforeBoot;
     private AlertDialog activeDialog;
+    private final AtomicLong refreshTicket = new AtomicLong();
+    private final Runnable delayedRefreshTask = this::onRefreshSessions;
 
     NativeDrawerController(
         Activity act,
@@ -114,12 +113,22 @@ final class NativeDrawerController implements DrawerCallbacks {
         } catch (RuntimeException ignored) { /* 测试或无上下文环境忽略持久化 */ }
     }
 
+    void scheduleRefreshSessions(long delayMs) {
+        if (host.isDestroyed()) return;
+        ui.removeCallbacks(delayedRefreshTask);
+        if (delayMs <= 0L) onRefreshSessions();
+        else ui.postDelayed(delayedRefreshTask, delayMs);
+    }
+
     @Override
     public void onRefreshSessions() {
+        ui.removeCallbacks(delayedRefreshTask);
+        final long ticket = refreshTicket.incrementAndGet();
         final int lim = sessionLimit;
         runIo(() -> {
             DevBridgeClient.SessionsResult res = DevBridgeClient.fetchSessions(act, lim);
             postUi(() -> {
+                if (ticket != refreshTicket.get()) return;
                 if (!res.ok() || res.page() == null) {
                     drawer.setSessions(List.of(), 0, "未连上主力网关：" + res.error());
                     return;
@@ -374,17 +383,7 @@ final class NativeDrawerController implements DrawerCallbacks {
                 }
                 toast(NativeTheme.f("已导出 {0} 个会话：{1}", r.count(), r.file()));
                 if (r.file() != null && !r.file().isEmpty()) {
-                    File f = new File(r.file());
-                    if (f.isFile()) {
-                        try {
-                            Uri uri = NativeHostBridge.shareUriFor(act, f);
-                            Intent send = new Intent(Intent.ACTION_SEND)
-                                .setType("application/zip")
-                                .putExtra(Intent.EXTRA_STREAM, uri)
-                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                            act.startActivity(Intent.createChooser(send, f.getName()));
-                        } catch (Exception ignored) { /* 无法调起分享选择器时保留路径提示 */ }
-                    }
+                    NativePathRouteHelper.shareFile(act, r.file(), "application/zip");
                 }
             });
         });

@@ -66,6 +66,7 @@ public final class SurfaceBridgeRouter {
     private String lastSyncedSkin = "", lastSyncedMode = "", lastSyncedAccent = "";
     private String lastSyncedAccentPair = "", lastSyncedSkinPal = "", lastSyncedGcPal = "";
     private String lastSyncedUiFont = "", lastSyncedReadFont = "", lastSyncedFs = "", lastSyncedLang = "";
+    private Runnable onThemePrefStored;
 
     SurfaceBridgeRouter(
         Activity act, NativeTheme theme, Handler ui, ExecutorService io, SurfaceGatewayClient gateway,
@@ -106,6 +107,7 @@ public final class SurfaceBridgeRouter {
     public static SurfaceBridgeRouter createForTest(NativeWebSurfacePane.Host host, SharedPreferences uiPrefs, Consumer<Map<String, Object>> postJson) {
         return new SurfaceBridgeRouter(host, uiPrefs, postJson);
     }
+    public void setOnThemePrefStored(Runnable listener) { this.onThemePrefStored = listener; }
     public void dispatchForTest(String raw) { dispatch(raw); }
 
     private void syncLastSyncedPrefs() {
@@ -133,7 +135,8 @@ public final class SurfaceBridgeRouter {
         catch (RuntimeException invalid) { return; }
         Map<String, Object> msg = MiniJson.asObj(parsed);
         switch (MiniJson.str(msg, "t", "")) {
-            case "ready" -> markReady.run();
+            case "ready" -> { /* shim connected; ctrl_ready marks app.js controller ready */ }
+            case "ctrl_ready" -> markReady.run();
             case "api" -> handleApiCall(msg);
             case "api_start" -> handleApiStart(msg);
             case "api_chunk" -> handleApiChunk(msg);
@@ -244,6 +247,7 @@ public final class SurfaceBridgeRouter {
                         reply.put("bodyB64", Base64.encodeToString(r.body(), Base64.NO_WRAP));
                         boolean mutated = !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)
                             && r.status() >= 200 && r.status() < 300;
+                        if (mutated) SurfaceLocalAssets.syncUserFontMutation(act, path, reqBody, r.body());
                         ui.post(() -> {
                             if (isDestroyed.getAsBoolean()) return;
                             postJson.accept(reply);
@@ -326,6 +330,7 @@ public final class SurfaceBridgeRouter {
                 }
             } catch (RuntimeException ignored) { /* ignore malformed json */ }
         }
+        if (SurfaceLocalAssets.isThemeSignaturePref(key) && onThemePrefStored != null) onThemePrefStored.run();
         NativeWebSurfacePane.notifyPrefChanged(host, key, remove ? null : value);
         if (ackId > 0) postJson.accept(Map.of("t", "pref_ack", "id", ackId, "k", key));
     }

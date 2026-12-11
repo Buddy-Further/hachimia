@@ -69,8 +69,6 @@ final class NativePerfBench {
     }
 
     static List<String> stagesForPreset(String preset) {
-        List<String> special = GeoCacheComparison.presetStagesOrNull(preset);
-        if (special != null) return special;
         return switch (preset) {
             case PRESET_PEAK -> List.of("l1_stream_chaos", "l2_ansi_code_waterfall", "l3_huge_diff_switch", "l4_layout_theme_shred");
             case PRESET_CHAOS -> List.of("l7_byte_split_poison", "l8_multitouch_2mb_binder", "l9_trim_memory_recovery", "l10_freeze_avalanche");
@@ -87,8 +85,6 @@ final class NativePerfBench {
     }
 
     private static String presetLabel(String preset) {
-        String special = GeoCacheComparison.presetLabelOrNull(preset);
-        if (special != null) return special;
         return switch (preset) {
             case PRESET_PEAK -> "削峰档 (L1-L4)";
             case PRESET_CHAOS -> "毁灭档 (L7-L10)";
@@ -130,8 +126,6 @@ final class NativePerfBench {
         private Window.OnFrameMetricsAvailableListener metricsListener;
         private volatile ChaosMetrics.Bucket activeBucket;
         private final IdleFrameProbe idleProbe = new IdleFrameProbe();
-        private final L3SwitchDiag l3Diag = new L3SwitchDiag();
-        private final GeoCacheComparison geoComp = new GeoCacheComparison();
 
         private long seq = 1L;
         private long viewGen = 1L;
@@ -166,7 +160,7 @@ final class NativePerfBench {
                 dialog = new Dialog(act, android.R.style.Theme_DeviceDefault_NoActionBar);
                 dialog.setCancelable(false);
                 root = new FrameLayout(act) {
-                    @Override protected void onDetachedFromWindow() { idleProbe.stop(false); l3Diag.abort(); geoComp.restoreDefaultMode(); super.onDetachedFromWindow(); }
+                    @Override protected void onDetachedFromWindow() { idleProbe.stop(false); super.onDetachedFromWindow(); }
                     @Override public void requestLayout() { idleProbe.rootLayoutRequest(this); super.requestLayout(); }
                     @Override public void onDescendantInvalidated(View child, View target) {
                         super.onDescendantInvalidated(child, target);
@@ -230,7 +224,6 @@ final class NativePerfBench {
             metricsListener = (window, fm, dropCount) -> {
                 ChaosMetrics.Bucket b = activeBucket;
                 if (b != null) b.recordFrame(fm);
-                if (l3Diag.isAcceptingFrameMetrics()) l3Diag.recordFrameMetrics(fm);
             };
             w.addOnFrameMetricsAvailableListener(metricsListener, ui);
         }
@@ -276,8 +269,6 @@ final class NativePerfBench {
         }
 
         @Override public IdleFrameProbe idleProbe() { return idleProbe; }
-        @Override public L3SwitchDiag l3Diag() { return l3Diag; }
-        @Override public GeoCacheComparison geoComp() { return geoComp; }
 
         @Override
         public ChaosMetrics.Bucket begin(String id, String label) {
@@ -344,7 +335,7 @@ final class NativePerfBench {
         private void exportAndFinish() {
             if (finished) return;
             finished = true;
-            idleProbe.stop(false); l3Diag.abort(); geoComp.restoreDefaultMode();
+            idleProbe.stop(false);
             activeBucket = null;
             double endPssMb = blackbox.latestPssMb();
             if (basePssMb <= 0.0) basePssMb = endPssMb;
@@ -399,13 +390,10 @@ final class NativePerfBench {
                 report.put("summary", summary);
                 report.put("scenarios", scMap);
                 if (idleProbe.armedEver()) report.put("idleFrameTrace", idleProbe.report());
-                if (l3Diag.hasReports()) report.put("l3SwitchDiag", l3Diag.exportAll());
-                geoComp.exportInto(report);
 
                 byte[] data = (JsonWriter.stringify(report) + "\n").getBytes(StandardCharsets.UTF_8);
                 io.writeBytes("perf-report.json", "application/json", data);
                 if (idleProbe.armedEver()) io.writeBytes("idle-requests-" + meta.get("timestampMs") + ".json", "application/json", data);
-                GeoCacheComparison.writePresetReports(presetName, meta.get("timestampMs"), io, data);
                 io.writeBytes("chaos-ticket.md", "text/markdown", ticket.getBytes(StandardCharsets.UTF_8));
             } catch (Throwable ignored) {
                 /* 导出失败不阻碍界面弹窗展示战报 */
@@ -419,7 +407,7 @@ final class NativePerfBench {
 
         private void cleanupOnly(String toastMsg) {
             finished = true;
-            idleProbe.stop(false); l3Diag.abort(); geoComp.restoreDefaultMode();
+            idleProbe.stop(false);
             activeBucket = null;
             if (blackbox != null) blackbox.stopClean();
             dismissBenchWindow();

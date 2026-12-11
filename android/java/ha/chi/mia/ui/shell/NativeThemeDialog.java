@@ -234,6 +234,7 @@ public final class NativeThemeDialog {
         sectionTitles.add(NativeThemeSegHelper.addSectionTitle(act, init, body, NativeHostBridge.t("强调色"), true));
         accentDots.addAll(NativeThemeSegHelper.buildAccentRow(act, init, body, hex -> {
             ThemePrefs.saveAccent(act, hex);
+            NativeUiSyncHelper.syncAccentAsync(act, hex);
             applyPrefs.accept(prefsRef[0]);
         }));
 
@@ -255,28 +256,6 @@ public final class NativeThemeDialog {
         body.addView(previewTv, pLp);
 
         if (NativeTheme.isDevBuild()) {
-            TextView parityBtn = new TextView(act);
-            parityBtn.setText("Dev · 导出 UI 自检快照");
-            parityBtn.setGravity(Gravity.CENTER);
-            parityBtn.setIncludeFontPadding(false);
-            parityBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, init.uiSp(13f));
-            parityBtn.setTypeface(init.uiTypeface);
-            parityBtn.setTextColor(init.accent);
-            parityBtn.setPadding(init.dp(12), init.dp(9), init.dp(12), init.dp(9));
-            GradientDrawable pBg = new GradientDrawable();
-            pBg.setColor(init.tokens.bg2);
-            pBg.setCornerRadius(init.dpF(init.tokens.rules.cornerOrZeroDp(10f)));
-            pBg.setStroke(init.borderPx(1f), init.tokens.border);
-            parityBtn.setBackground(pBg);
-            parityBtn.setClickable(true);
-            parityBtn.setFocusable(true);
-            parityBtn.setStateListAnimator(null);
-            parityBtn.setOnClickListener(v -> NativeParityDumper.exportSnapshot(act, themeRef[0]));
-            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dLp.topMargin = init.dp(10);
-            body.addView(parityBtn, dLp);
-
             TextView perfBtn = new TextView(act);
             perfBtn.setText("Dev · 地狱级流畅度与混沌压测台");
             perfBtn.setGravity(Gravity.CENTER);
@@ -299,7 +278,7 @@ public final class NativeThemeDialog {
             });
             LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            pfLp.topMargin = init.dp(8);
+            pfLp.topMargin = init.dp(10);
             body.addView(perfBtn, pfLp);
         }
 

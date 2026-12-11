@@ -23,10 +23,6 @@ final class ParagraphCanvasHelper {
         CharSequence text;
         TextPaint paint;
         boolean textAllLtr;
-        final int[] diagSeenOffsets = new int[64];
-        int diagSeenCount;
-
-        void resetDiagOffsets() { diagSeenCount = 0; }
 
         void bind(Layout layout, CharSequence text, TextPaint paint, boolean textAllLtr) {
             this.layout = layout; this.text = text; this.paint = paint; this.textAllLtr = textAllLtr;
@@ -45,21 +41,8 @@ final class ParagraphCanvasHelper {
         @Override public float getLineRight(int line) { return layout.getLineRight(line); }
         @Override public int getParagraphDirection(int line) { return layout.getParagraphDirection(line); }
         @Override public boolean isRtlCharAt(int offset) { return layout.isRtlCharAt(offset); }
-        @Override public float getPrimaryHorizontal(int offset) {
-            if (L3DiagCounters.enabled) {
-                boolean dup = false;
-                for (int i = 0; i < diagSeenCount; i++) {
-                    if (diagSeenOffsets[i] == offset) { dup = true; break; }
-                }
-                if (!dup && diagSeenCount < diagSeenOffsets.length) diagSeenOffsets[diagSeenCount++] = offset;
-                L3DiagCounters.onPrimaryHorizontal(dup);
-            }
-            return layout.getPrimaryHorizontal(offset);
-        }
-        @Override public float getSecondaryHorizontal(int offset) {
-            if (L3DiagCounters.enabled) L3DiagCounters.onSecondaryHorizontal();
-            return layout.getSecondaryHorizontal(offset);
-        }
+        @Override public float getPrimaryHorizontal(int offset) { return layout.getPrimaryHorizontal(offset); }
+        @Override public float getSecondaryHorizontal(int offset) { return layout.getSecondaryHorizontal(offset); }
         @Override public boolean isLowSurrogateAt(int offset) { return Character.isLowSurrogate(text.charAt(offset)); }
         @Override public float measureText(int start, int end) { return Layout.getDesiredWidth(text, start, end, paint); }
         @Override public boolean isLineUniformLtr(int line) {
@@ -398,7 +381,6 @@ final class ParagraphCanvasHelper {
     ) {
         prepareMeasurePaints(paint, serifCtx);
         boolean allLtr = scanAllLtr(txt);
-        if (L3DiagCounters.enabled) layoutAdapter.resetDiagOffsets();
         try {
             if (codeRanges != null && codeRanges.length >= 2) {
                 layoutAdapter.bind(layout, txt, monoCodePaint, allLtr);
@@ -438,7 +420,6 @@ final class ParagraphCanvasHelper {
         scratchRawPillFloats = 0;
         scratchPillFlagCount = 0;
         scratchRawLinkFloats = 0;
-        if (L3DiagCounters.enabled) layoutAdapter.resetDiagOffsets();
         try {
             if (codeRanges != null && codeRanges.length >= 2) {
                 layoutAdapter.bind(layout, txt, monoCodePaint, allLtr);
@@ -472,10 +453,6 @@ final class ParagraphCanvasHelper {
         float lastLineBot = layout.getLineBottom(layout.getLineCount() - 1);
         return new ParagraphGeometryCache.Entry(pills, flags, lastLineBot, links);
     }
-
-    int diagPillCount() { return pillFloatCount / 4; }
-    int diagLinkCount() { return linkUnderlineCount / 4; }
-    int diagSelCount() { return selFloatCount / 4; }
 
     private static boolean isExactCodeRange(int[] codeRanges, int s, int e) {
         if (codeRanges == null) return false;

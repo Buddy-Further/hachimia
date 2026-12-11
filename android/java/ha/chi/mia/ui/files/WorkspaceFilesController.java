@@ -113,12 +113,10 @@ public final class WorkspaceFilesController {
                 @Override public void code() { selectMode(false, false); }
                 @Override public void diff() { selectMode(true, false); }
                 @Override public void root(String path) { navigate(path, path.equals(workingDir)); }
-                @Override public void filter(String query) {
-                    filterQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-                    renderTree();
-                }
+                @Override public void filter(String query) { filterQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT); renderTree(); }
                 @Override public void insertCurrentPath() { if (!file.isEmpty()) hostActions.insertPath(file); }
                 @Override public void editCurrentFile() { if (!file.isEmpty()) hostActions.openCodeEditor(file); }
+                @Override public void shareCurrentFile() { if (!file.isEmpty()) hostActions.shareFile(file, ""); }
                 @Override public void toggleHidden() { showHidden = !showHidden; pane.setShowHidden(showHidden); reloadVisible(); }
                 @Override public void toggleMulti() { multiMode = !multiMode; pickedPaths.clear(); if (multiMode) selectedPath = ""; renderTree(); }
                 @Override public void pickSystemFile() { hostActions.pickSystemFile(); }
@@ -127,11 +125,9 @@ public final class WorkspaceFilesController {
                 @Override public void openGit() { hostActions.openGit(); }
                 @Override public void openPdfToolbox() { hostActions.openPdfToolbox(); }
                 @Override public void openSelected() { WorkspaceFileTree.Row r = findRow(selectedPath); if (r != null) openFileRow(r); }
+                @Override public void shareSelected() { WorkspaceFileTree.Row r = findRow(selectedPath); if (r != null && !r.entry().directory()) hostActions.shareFile(r.path(), ""); }
                 @Override public void openSelectedMenu() { WorkspaceFileTree.Row r = findRow(selectedPath); if (r != null) showRowMenu(r); }
-                @Override public void renameSelected() {
-                    WorkspaceFileTree.Row r = findRow(selectedPath);
-                    if (r != null) promptRename(r.path(), r.entry().name());
-                }
+                @Override public void renameSelected() { WorkspaceFileTree.Row r = findRow(selectedPath); if (r != null) promptRename(r.path(), r.entry().name()); }
                 @Override public void clearSelection() { selectedPath = ""; renderTree(); }
                 @Override public void insertSelected() { onInsertFooter(); }
                 @Override public void deletePicked() { confirmDeletePicked(); }
@@ -184,8 +180,6 @@ public final class WorkspaceFilesController {
         filterQuery = ""; selectedPath = ""; pickedPaths.clear();
         pane.clearFilter(); pane.scrollTreeToTop();
     }
-
-    private void navigate(String path) { navigate(path, followWorkingDir); }
 
     private void navigate(String path, boolean nextFollow) {
         if (!visible || destroyed) return;
@@ -331,9 +325,7 @@ public final class WorkspaceFilesController {
         });
     }
 
-    private WorkspaceFileTree.Row findRow(String path) {
-        return tree.findRow(path);
-    }
+    private WorkspaceFileTree.Row findRow(String path) { return tree.findRow(path); }
 
     private void renderTree() {
         var root = tree.root();
@@ -343,11 +335,8 @@ public final class WorkspaceFilesController {
         if (selRow == null) selectedPath = "";
         List<WorkspaceFileListView.RowItem> items = new ArrayList<>(filtered.size());
         for (WorkspaceFileTree.Row r : filtered) {
-            items.add(new WorkspaceFileListView.RowItem(r,
-                !multiMode && r.path().equals(selectedPath),
-                multiMode,
-                multiMode && pickedPaths.contains(r.path()),
-                treeGen));
+            items.add(new WorkspaceFileListView.RowItem(r, !multiMode && r.path().equals(selectedPath),
+                multiMode, multiMode && pickedPaths.contains(r.path()), treeGen));
         }
         String status = rootLoading ? NativeTheme.t("加载中…")
             : !directoryError.isEmpty() ? NativeTheme.f("加载失败：{0}", directoryError)

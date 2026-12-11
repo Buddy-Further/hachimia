@@ -19,6 +19,7 @@ import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeSseFrameReader;
 import ha.chi.mia.ui.store.Store;
+import ha.chi.mia.ui.web.BrowserToolPanel;
 import ha.chi.mia.ui.web.MathPreviewDialog;
 import ha.chi.mia.ui.web.SurfaceUploadBudget;
 
@@ -61,6 +62,7 @@ public final class ReviewWave4HardeningTest {
         testSurfacePrefAllowlist();
         testSurfaceUploadBudget();
         testMathPreviewKatexAssetAllowlist();
+        testBrowserToolPanelFloatMtimeParsing();
         System.out.println("PASS ReviewWave4HardeningTest (" + checks + " checks)");
     }
 
@@ -400,5 +402,22 @@ public final class ReviewWave4HardeningTest {
         check(!MathPreviewDialog.isAllowedKatexAssetPath("/vendor/katex/%2e%2e/index.html"), "B5-18: 拒绝编码路径穿越");
         check(!MathPreviewDialog.isAllowedKatexAssetPath("/vendor/katex/fonts/evil.js"), "B5-18: 拒绝非 woff2 字体路径");
         check(!MathPreviewDialog.isAllowedKatexAssetPath("/vendor/katex/other.js"), "B5-18: 拒绝清单外资产");
+    }
+
+    private static void testBrowserToolPanelFloatMtimeParsing() {
+        Map<String, Object> m1 = MiniJson.asObj(MiniJson.parse("{\"mtime\":1796936815257.4175}"));
+        Map<String, Object> m2 = MiniJson.asObj(MiniJson.parse("{\"mtime\":1796936815257.8175}"));
+        Map<String, Object> mInt = MiniJson.asObj(MiniJson.parse("{\"mtime\":1796936815257}"));
+        double t1 = BrowserToolPanel.parseMtime(m1);
+        double t2 = BrowserToolPanel.parseMtime(m2);
+        check(t1 > 0.0 && t2 > 0.0 && t1 != t2,
+            "BrowserToolPanel.parseMtime 保留浮点毫秒并能区分同毫秒内亚毫秒更新");
+        check(BrowserToolPanel.parseMtime(mInt) == 1796936815257.0,
+            "BrowserToolPanel.parseMtime 兼容整数 mtime");
+        check(BrowserToolPanel.parseMtime(Map.of("mtime", Double.NaN)) == 0.0
+            && BrowserToolPanel.parseMtime(Map.of("mtime", Double.POSITIVE_INFINITY)) == 0.0
+            && BrowserToolPanel.parseMtime(Map.of("mtime", -1.5)) == 0.0
+            && BrowserToolPanel.parseMtime(Map.of("mtime", "123")) == 0.0,
+            "BrowserToolPanel.parseMtime 拒绝非有限/负数/字符串 mtime");
     }
 }

@@ -42,6 +42,7 @@ public final class PdfToolboxPanel extends ToolPanel {
     private final Runnable poll = this::poll;
     private final Selection choose;
     private final Consumer<String> openOutput;
+    private final Consumer<String> shareOutput;
     private final Jobs jobs;
     private final String folder;
     private final LinearLayout form, selected, output, controls;
@@ -58,8 +59,13 @@ public final class PdfToolboxPanel extends ToolPanel {
 
     public PdfToolboxPanel(Context context, NativeTheme theme, String file, String directory, Jobs jobs, Runnable close,
                            Selection choose, Consumer<String> openOutput) {
+        this(context, theme, file, directory, jobs, close, choose, openOutput, null);
+    }
+
+    public PdfToolboxPanel(Context context, NativeTheme theme, String file, String directory, Jobs jobs, Runnable close,
+                           Selection choose, Consumer<String> openOutput, Consumer<String> shareOutput) {
         super(context, theme, NativeTheme.t("PDF 工具箱"), close);
-        this.choose = choose; this.openOutput = openOutput; this.jobs = jobs;
+        this.choose = choose; this.openOutput = openOutput; this.shareOutput = shareOutput; this.jobs = jobs;
         folder = PdfToolRequest.file(file) ? WorkspaceFiles.parent(file) : PdfToolRequest.absolute(directory) ? directory : "";
         if (PdfToolRequest.file(file)) files.add(file);
         api = new ToolGatewayClient(context);
@@ -244,8 +250,26 @@ public final class PdfToolboxPanel extends ToolPanel {
             String path = MiniJson.str(MiniJson.asObj(item), "path", "");
             if (!PdfToolRequest.absolute(path) || !WorkspaceFiles.parent(path).equals(parent)) continue;
             if (++count > 100) break;
-            if (PdfToolRequest.file(path)) output.addView(button(WorkspaceFiles.name(path), () -> openOutput.accept(path)));
-            else output.addView(label(WorkspaceFiles.name(path)));
+            if (shareOutput != null) {
+                var row = new LinearLayout(getContext());
+                row.setOrientation(HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                TextView primary = PdfToolRequest.file(path)
+                    ? button(WorkspaceFiles.name(path), () -> openOutput.accept(path))
+                    : label(WorkspaceFiles.name(path));
+                primary.setSingleLine();
+                primary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                row.addView(primary, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+                Button shareBtn = button(NativeTheme.t("分享"), () -> shareOutput.accept(path));
+                var slp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+                slp.setMarginStart(theme.dp(6));
+                row.addView(shareBtn, slp);
+                output.addView(row);
+            } else if (PdfToolRequest.file(path)) {
+                output.addView(button(WorkspaceFiles.name(path), () -> openOutput.accept(path)));
+            } else {
+                output.addView(label(WorkspaceFiles.name(path)));
+            }
         }
     }
 

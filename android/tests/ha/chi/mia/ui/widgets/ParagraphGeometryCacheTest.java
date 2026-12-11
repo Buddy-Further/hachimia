@@ -4,14 +4,13 @@ import ha.chi.mia.ui.model.InlineSpan;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /**
  * ParagraphGeometryCache 纯 JVM 契约单测：
  * - 验证键隔离（宽/高/行数/字号/字距/衬线/padding/区间/链接变动均不误命中）与外部数组修改防护；
  * - 验证双预算（条目上限 + 显式字节预算，计入数组与键保留文本/Span）LRU 淘汰与 clear() 彻底归零；
  * - 验证使用端首末行钳位、左边界防负钳位、重叠裁剪与链接偏移与原公式逐像素一致；
- * - 验证 VERIFY 比对器对数量/样式/坐标/NaN 错配精确告警及 L3DiagCounters 几何缓存计数。
+ * - 验证 VERIFY 比对器对数量/样式/坐标/NaN 错配精确告警及三态模式校验。
  */
 public final class ParagraphGeometryCacheTest {
     private static int passed = 0;
@@ -40,7 +39,7 @@ public final class ParagraphGeometryCacheTest {
         testDualBudgetByteAndCountEvictionAndClear();
         testApplyEntryFirstLastLineAndScrollClamping();
         testCompareOutputsAndVerifyRecord();
-        testModeValidationAndL3DiagCounters();
+        testModeValidation();
         System.out.println("PASS ParagraphGeometryCacheTest (" + passed + " assertions)");
     }
 
@@ -218,7 +217,7 @@ public final class ParagraphGeometryCacheTest {
         assertEq("firstMismatch", "pill[0] 10.000!=10.250", snap.firstMismatchDetail());
     }
 
-    private static void testModeValidationAndL3DiagCounters() {
+    private static void testModeValidation() {
         int orig = ParagraphGeometryCache.mode();
         try {
             ParagraphGeometryCache.setMode(ParagraphGeometryCache.MODE_OFF);
@@ -231,30 +230,6 @@ public final class ParagraphGeometryCacheTest {
             assertEq("mode ON", ParagraphGeometryCache.MODE_ON, ParagraphGeometryCache.mode());
         } finally {
             ParagraphGeometryCache.setMode(orig);
-        }
-
-        L3DiagCounters.start(Thread.currentThread());
-        try {
-            L3DiagCounters.setActiveContext(L3DiagCounters.DIR_ALT, 4);
-            L3DiagCounters.onGeoCacheLookup(true, false);
-            L3DiagCounters.onGeoCacheLookup(false, false);
-            L3DiagCounters.onGeoCacheLookup(false, true);
-            L3DiagCounters.onGeoCacheEvict(2);
-            L3DiagCounters.onPrimaryHorizontal(false);
-            L3DiagCounters.StageSnap snap = L3DiagCounters.snapshotStage(6);
-            Map<String, Object> alt = snap.dirCounters(L3DiagCounters.DIR_ALT);
-            assertEq("dir geoCacheHits", 1, alt.get("geoCacheHits"));
-            assertEq("dir geoCacheMisses", 1, alt.get("geoCacheMisses"));
-            assertEq("dir geoCacheBypassed", 1, alt.get("geoCacheBypassed"));
-            assertEq("dir geoCacheEvictions", 2, alt.get("geoCacheEvictions"));
-            java.util.LinkedHashMap<String, Object> row = new java.util.LinkedHashMap<>();
-            snap.appendSwapFields(row, 4);
-            assertEq("swap primHoriz", 1, row.get("primHoriz"));
-            assertEq("swap geoCacheHits", 1, row.get("geoCacheHits"));
-            assertEq("swap geoCacheMisses", 1, row.get("geoCacheMisses"));
-            assertEq("swap geoCacheBypassed", 1, row.get("geoCacheBypassed"));
-        } finally {
-            L3DiagCounters.stop();
         }
     }
 
