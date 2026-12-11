@@ -2,44 +2,68 @@
 
 **English** · [简体中文](README.zh-CN.md) · [Docs](docs/README.md) · [Issues](https://github.com/Buddy-Further/hachimia/issues) · [Contributing](CONTRIBUTING.md)
 
-**A pure-native Android AI development workbench running both the official unmodified Antigravity CLI (`agy`) and any OpenAI-compatible API (DeepSeek / OpenRouter / GPT / custom endpoints) directly on top of a real on-device Linux toolchain — on phones and tablets, with no root, no custom ROM, and no chroot / proot / VM.**
+**Turn your Android phone or tablet into a real local AI coding workstation: run the official unmodified Antigravity CLI (`agy`) alongside DeepSeek, OpenAI, OpenRouter, Gemini, or local `llama.cpp` directly on top of ~250 native Linux tools — build signed APKs on-device, run Chromium / Blender / Godot / Office, and schedule autonomous AI tasks with no root, no proot, no cloud sandbox, and zero telemetry.**
 
 [![Release](https://img.shields.io/github/v/release/Buddy-Further/hachimia?color=4285f4&label=release)](https://github.com/Buddy-Further/hachimia/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Buddy-Further/hachimia/total?color=4285f4)](https://github.com/Buddy-Further/hachimia/releases)
 [![Stars](https://img.shields.io/github/stars/Buddy-Further/hachimia?color=4285f4)](https://github.com/Buddy-Further/hachimia/stargazers)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3ddc84)
-[![Lean 4](https://img.shields.io/badge/Lean_4-358_theorems_%C2%B7_0_sorry-16a34a)](formal/README.md)
+![10 Languages](https://img.shields.io/badge/Languages-10_(incl._RTL)-0ea5e9)
+[![Lean 4](https://img.shields.io/badge/Lean_4-391_theorems_%C2%B7_0_sorry-16a34a)](formal/README.md)
 [![Obtainium](https://img.shields.io/badge/Obtainium-Track_Updates-7A6AF5)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22ha.chi.mia%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FBuddy-Further%2Fhachimia%22%2C%22author%22%3A%22Buddy-Further%22%2C%22name%22%3A%22hachimia%22%7D)
 [![License](https://img.shields.io/github/license/Buddy-Further/hachimia)](LICENSE)
 
 <p align="center">
   <a href="https://github.com/Buddy-Further/hachimia/releases/latest/download/hachimia.apk"><b>Download APK</b></a>
-  &nbsp;·&nbsp; <a href="#36-second-product-walkthrough">Watch demo</a>
+  &nbsp;·&nbsp; <a href="#45-second-product-showcase">Watch 45s demo</a>
+  &nbsp;·&nbsp; <a href="#what-you-can-actually-do-on-your-phone">What you can do</a>
+  &nbsp;·&nbsp; <a href="#how-hachimia-compares">Compare</a>
   &nbsp;·&nbsp; <a href="#install">Install guide</a>
-  &nbsp;·&nbsp; <a href="#how-it-works">Architecture</a>
   &nbsp;·&nbsp; <a href="docs/README.md">Engineering docs</a>
 </p>
 
-<p align="center"><img src="docs/assets/hero.jpg" alt="hachimia native Android IDE workspace" width="100%" /></p>
+<p align="center"><img src="docs/assets/hero.jpg" alt="hachimia native Android AI coding workstation" width="100%" /></p>
 
-## 36-Second Product Walkthrough
+## 45-Second Product Showcase
 
-> Animated product walkthrough built from verified 120Hz benchmarks, Lean 4 counts, and real on-device toolchain versions (silent, bilingual EN/ZH captions).
+> **Sound on recommended** — original synth soundtrack + bilingual EN/ZH captions covering multi-model parallel runs & cron, on-device APK builds & desktop-class Linux ecosystem, 3-pane Eruda studio & Bank/2FA-shielded device tools, live 10-language switching (with full Arabic RTL mirroring), 5 Monet skins, zero telemetry, and 391 Lean 4 proofs.
 
-https://github.com/user-attachments/assets/27fcb450-79dd-43bb-b8dd-7a8386fff249
+https://github.com/user-attachments/assets/81e55efa-8032-4b1e-8182-8b3631fcdb4e
 
-## Why developers use hachimia
+## What You Can Actually Do On Your Phone
 
-v0.2.16 completes the cutover to a single-APK **pure-native Android frontend** backed by an isolated hybrid surface, an in-process OpenAI-compatible bridge, and a machine-checked Lean 4 verification suite:
+Most mobile AI tools turn your phone into a dumb screen for someone else's cloud container. **hachimia keeps execution on your own silicon** — no laptop, no root, no monthly proxy tax:
 
-| Pillar | What ships in the APK |
+| Capability | What happens right on your Android phone / tablet |
 |---|---|
-| **144Hz Pure-Java Native UI (Zero Gradle)** | **13 acyclic `ui/*` subpackages** (`model` → `shell`) + minimal audited `RecyclerView 1.4.0` closure ([`third_party/androidx/`](third_party/androidx/README.md)); **5 skins × light/dark = 10 themes** (`shise`, `native`, `qiusuo`, `zhuyue`, `goucheng`) with pure-JVM **`OklchMonet`** wallpaper color extraction; **120/144Hz GPU `translationY` IME animation** (0 measure/layout per frame); warm scroll **`p50 3.67 ms` / `p95 4.67 ms` / `0` jank frames at 120Hz**; L3 rendering cache trio (`ParagraphGeometryCache` + `CodeWidthCache` + `CodeEdgeMetricsCache`), **zero-GC inline code pills** (`onLayout` flattened `float[]`, 0 `onDraw` allocations), single-block blast isolation (`BlockShellFrame` + `SafeBlockBinder`), and on-device custom font import (`u:<id>`). |
-| **Real On-Device Linux Toolchain (No Root / No proot)** | ~250 modular official Termux packages (`clang 21`, Python 3.14, Node 26, OpenJDK 21, `aapt2` / `d8`, `git`, `ffmpeg 9` hardware encoding `h264_mediacodec` / `hevc_mediacodec`) plus optional headless Chromium, Blender, Godot, LibreOffice, OCR & GPU drivers. Powered by **10-char same-length prefix relocation** (`com.termux` → `ha.chi.mia`), **`seccomp ENOSYS`** shim, and **`targetSdk 36` exec-shim**, paired with a tabbed terminal, Git panel, and optional Shizuku `priv`. |
-| **Multi-Backend Parallel Runs** | Run multiple chats concurrently across **official unmodified `agy` (Google OAuth)**, **Gemini API key / `gemini-custom`**, and an **in-process `127.0.0.1` OpenAI Chat Completions bridge** ([`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)) — upstream URL and real API key stay strictly in gateway RAM (never written to disk for `agy`), with `reasoning_effort` (`low` / `medium` / `high` / `xhigh`), bounded concurrency pool (default 6, configurable 1–16), and non-OAuth **`teamwork-guard`** (native Google OAuth `/teamwork` and `/boost` pass through untouched). |
-| **Machine-Checked Correctness & Zero Telemetry** | **Lean 4.36.0** pure-`Init` formal suite ([`formal/`](formal/README.md)): **8 models, 391 theorems (358 public + 33 private), 0 `sorry`** across gateway auth, SSE replay, path confinement, queue/reconcile, scheduling, pagination, permission scope, and surface policies. Offline **Docked Web Surface** runs under per-instance random `.invalid` origins (`https://<uuid>.surface.hachimia.invalid`) with **0 gateway cookies**, strict CSP, disabled SSE, allowlisted `WebMessagePort` proxy (`SurfaceRoutePolicy`), and 3-minute warm standby. Single-use boot-scoped HMAC gateway auth; **no server, no Play Services, zero first-party telemetry**, and a **10-language dual-track UI**. |
+| **Build real software & signed APKs on-device** | Ship with **~250 native Termux packages** (`clang 21`, Python 3.14, Node 26, OpenJDK 21, `aapt2`/`d8`/`apksigner`, `git`) with **no root and no proot**. Install Rust, Go, Zig, or PostgreSQL via `pkg install`, compile & sign APKs directly on your phone, or plug in an OTG cable to debug another phone with `usb-adb`. |
+| **Desktop-class creative, web & AI modules** | One-tap `ed25519`-verified optional modules: **Headless Chromium** (AI browses web, screenshots & exports PDFs), **Blender 3D** (GPU rendering), **Godot** (export Android game APKs), **LibreOffice / OCR / LaTeX / Typst**, **ffmpeg 9 hardware encoding (>3× faster via `h264_mediacodec`)**, local **`llama.cpp`**, and **`cc-mem`** RAM guard for heavy builds. |
+| **Every model in parallel — zero middleman** | Mix & match **official unmodified Google `agy`** (Free / Pro / Ultra / Enterprise), **Gemini API keys**, **any OpenAI-compatible API** (DeepSeek / GPT / OpenRouter via our RAM-only `127.0.0.1` bridge — keys never touch disk), or **local `llama.cpp`** across up to **16 concurrent chats**, with subagent teamwork, mid-turn **Send now**, and **Stop that truly stops**. |
+| **Autonomous cron + optional AI eyes & hands** | Wake your phone on a **system-alarm Cron schedule** for overnight audits (risky approvals are auto-denied when unattended). Optionally enable **1-tap wireless Shizuku** (no PC, auto-reconnects on reboot) & **Device Tools MCP** so AI can read screens, tap apps, notify, and pre-fill drafts — **hard-blocked in code** on banking apps, Alipay, password managers, 2FA authenticators, and system permission dialogs. |
+| **144Hz pure-native studio & 10 global languages** | Not a sluggish WebView wrapper: **pure-Java zero-Gradle Android UI** hitting **120Hz `p50 3.67 ms` / `0%` jank**. Landscape tablets & foldables unlock a **3-pane studio** (chat + terminal / Git diff / offline PDF, Word, Excel, and live HTML games with **offline Eruda click-to-edit**). Includes **5 skins × 10 themes** (`OklchMonet` wallpaper colors + custom fonts) and **10 native languages with full Arabic RTL mirroring**. |
+| **Daily-driver trust: 0 telemetry + 391 Lean 4 proofs** | Free & open source (Apache-2.0): **no backend server, no Play Services, zero first-party telemetry**, dual-loopback single-use HMAC auth, and `.invalid` 0-cookie viewer isolation. Core auth, replay, path isolation, queue, scheduling, and UI policies are **machine-checked in Lean 4.36.0 (391 theorems, 0 `sorry`) — catching and fixing 68 real bugs before release**. |
+
+## How hachimia Compares
+
+| | Cloud AI Sandboxes | Termux + SSH / CLI Wrappers | **hachimia** |
+|---|---|---|---|
+| **Where code executes** | Remote ephemeral container | Manual CLI setup or remote PC | **Native on-device Linux (~250 pkgs, no root / no proot)** |
+| **On-device APK, Chromium, Blender, Godot** | Impossible | Heavy manual patching | **One-tap signed modules, hardware ffmpeg >3×, OTG `usb-adb`** |
+| **Mobile & tablet UX** | Basic web chat | Tiny black terminal | **144Hz pure-native UI, 3-pane studio, Eruda pick, 5 Monet skins** |
+| **Models & privacy** | Single vendor, code leaves device | DIY scripts | **Official `agy` + DeepSeek/OpenAI/Gemini/local parallel · 0 telemetry** |
+| **Global reach & verification** | Usually English-only | No GUI | **10 languages (full Arabic RTL) · 391 Lean 4 formal proofs** |
 
 <p align="center"><img src="docs/assets/gallery.jpg" alt="hachimia native chat, 5 skins, OpenAI bridge & Lean 4, Git & terminal" width="100%" /></p>
+
+<details>
+<summary><b>Under the hood for systems engineers</b> — 13 acyclic <code>ui/*</code> packages, L3 zero-GC rendering, 10-char binary relocation, <code>seccomp-enosys</code> &amp; 8 Lean 4 models</summary>
+
+- **Zero-Gradle Pure-Java Native UI**: 13 acyclic `ui/*` subpackages (`model` → `shell`) + minimal audited `RecyclerView 1.4.0` closure ([`third_party/androidx/`](third_party/androidx/README.md)); 5 skins × light/dark (`shise`, `native`, `qiusuo`, `zhuyue`, `goucheng`) with pure-JVM `OklchMonet`; GPU `translationY` 120/144Hz IME animation (0 measure/layout per frame); warm scroll `p50 3.67 ms` / `p95 4.67 ms` / `0` jank frames at 120Hz; L3 rendering caches (`ParagraphGeometryCache` + `CodeWidthCache` + `CodeEdgeMetricsCache`), zero-GC inline code pills (`onLayout` flattened `float[]`), blast isolation (`BlockShellFrame` + `SafeBlockBinder`), and on-device custom font import (`u:<id>`).
+- **No-Root Native Linux Execution**: 10-char same-length prefix relocation (`com.termux` → `ha.chi.mia`), `seccomp-enosys.c` shim, and `targetSdk 36` `exec-shim.c` + bundled glibc loader — dual APKs (`targetSdk 28` & `36`) built without Gradle.
+- **Isolated Hybrid Surface & Local Bridge**: Offline Docked Web Surface runs on per-instance random `.invalid` origins (`https://<uuid>.surface.hachimia.invalid`) with 0 gateway cookies, strict CSP, disabled SSE, allowlisted `WebMessagePort` proxy (`SurfaceRoutePolicy`), and 3-minute warm standby. Loopback `127.0.0.1` OpenAI bridge ([`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)) adds `reasoning_effort` (`low` / `medium` / `high` / `xhigh`), bounded concurrency pool (1–16), and non-OAuth `teamwork-guard` (native Google OAuth `/teamwork` and `/boost` pass through untouched).
+- **Lean 4.36.0 Formal Suite ([`formal/`](formal/README.md))**: 8 pure-`Init` models (0 Mathlib), 391 theorems (358 public + 33 private), 0 `sorry`, 68 reproduced bugs fixed & regression-tested.
+
+</details>
 
 ## Why
 

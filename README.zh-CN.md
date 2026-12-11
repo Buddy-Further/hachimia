@@ -2,44 +2,68 @@
 
 **简体中文** · [English](README.md) · [文档导航](docs/README.md) · [Issues](https://github.com/Buddy-Further/hachimia/issues) · [参与开发](CONTRIBUTING.zh-CN.md)
 
-**在安卓手机和平板上直接运行官方原版 Antigravity CLI（`agy`）与任意 OpenAI 兼容接口（DeepSeek / OpenRouter / GPT / 自定义端点）的纯原生 AI 开发工作台，底层自带本机真实 Linux 工具链——免 Root、免定制 ROM、免 chroot / proot / 虚拟机。**
+**把你的安卓手机和平板直接变成免 Root 的本地 AI 编程工作站：运行官方原版 Antigravity CLI（`agy`）与任意 DeepSeek / GPT / OpenRouter / Gemini / 本地 `llama.cpp`，底层自带约 250 个真实 Linux 工具链——手机原地写代码、编译签名出 APK、跑无头 Chromium / Blender / Godot / Office、定时后台干活，免云端沙箱、免 proot、免费开源、零遥测。**
 
 [![Release](https://img.shields.io/github/v/release/Buddy-Further/hachimia?color=4285f4&label=release)](https://github.com/Buddy-Further/hachimia/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Buddy-Further/hachimia/total?color=4285f4)](https://github.com/Buddy-Further/hachimia/releases)
 [![Stars](https://img.shields.io/github/stars/Buddy-Further/hachimia?color=4285f4)](https://github.com/Buddy-Further/hachimia/stargazers)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3ddc84)
-[![Lean 4](https://img.shields.io/badge/Lean_4-358_theorems_%C2%B7_0_sorry-16a34a)](formal/README.md)
+![10 种语言](https://img.shields.io/badge/%E5%A4%9A%E8%AF%AD%E8%A8%80-10_%E5%9B%BD%E8%AF%AD%E8%A8%80_(%E5%90%AB_RTL)-0ea5e9)
+[![Lean 4](https://img.shields.io/badge/Lean_4-391_theorems_%C2%B7_0_sorry-16a34a)](formal/README.md)
 [![Obtainium](https://img.shields.io/badge/Obtainium-Track_Updates-7A6AF5)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22ha.chi.mia%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FBuddy-Further%2Fhachimia%22%2C%22author%22%3A%22Buddy-Further%22%2C%22name%22%3A%22hachimia%22%7D)
 [![License](https://img.shields.io/github/license/Buddy-Further/hachimia)](LICENSE)
 
 <p align="center">
   <a href="https://github.com/Buddy-Further/hachimia/releases/latest/download/hachimia.apk"><b>下载 APK</b></a>
-  &nbsp;·&nbsp; <a href="#36-秒产品演示">观看演示</a>
+  &nbsp;·&nbsp; <a href="#45-秒全卖点演示">观看 45 秒演示</a>
+  &nbsp;·&nbsp; <a href="#拿一部手机现在就能直接干什么">能干什么</a>
+  &nbsp;·&nbsp; <a href="#为什么选-hachimia">横向对比</a>
   &nbsp;·&nbsp; <a href="#安装">安装指南</a>
-  &nbsp;·&nbsp; <a href="#工作原理">架构原理</a>
   &nbsp;·&nbsp; <a href="docs/README.md">工程文档</a>
 </p>
 
-<p align="center"><img src="docs/assets/hero.jpg" alt="hachimia 纯原生安卓开发工作台" width="100%" /></p>
+<p align="center"><img src="docs/assets/hero.jpg" alt="hachimia 纯原生安卓本地 AI 编程工作站" width="100%" /></p>
 
-## 36 秒产品演示
+## 45 秒全卖点演示
 
-> 基于本机实测 120Hz 帧率、Lean 4 定理统计与真实工具链版本制作的动态产品演示（无声中英双语字幕，零隐私信息）。
+> **建议开启声音观看** — 本机原创轻电子配乐 + 中英双语字幕，45 秒看全：多模型零抽水并行与定时任务、免 Root 手机直出 APK 与 Chromium / Blender / Godot / Office 生态、平板三栏 Eruda 点选直改与金融硬拦截设备操控、**10 国语言实切（含阿拉伯语 RTL 整屏镜像）**、5 套莫奈皮肤、零遥测与 391 条 Lean 4 数学证明。
 
-https://github.com/user-attachments/assets/27fcb450-79dd-43bb-b8dd-7a8386fff249
+https://github.com/user-attachments/assets/81e55efa-8032-4b1e-8182-8b3631fcdb4e
 
-## 核心亮点
+## 拿一部手机，现在就能直接干什么？
 
-v0.2.16 完成了单 APK **纯原生 Android 前端**切换，结合隔离式停靠混合容器、进程内 OpenAI 兼容翻译桥与 Lean 4 形式化验证核心：
+市面上多数手机 AI 工具只是把你的手机当成远程云端容器的显示屏。**hachimia 把执行权直接拿回你的手机芯片**——出门不带电脑、不 Root、不买中间商订阅，也能把整套开发流跑通：
 
-| 核心支柱 | APK 内置能力 |
+| 核心卖点 | 你在手机 / 平板上直接获得的真实能力 |
 |---|---|
-| **纯 Java 零 Gradle 144Hz 原生界面** | **13 个无环 `ui/*` 子包**（`model` → `shell`）+ 最小核验 `RecyclerView 1.4.0` 运行闭包（[`third_party/androidx/`](third_party/androidx/README.md)）；**5 套皮肤 × 深浅 10 套主题**（`shise`、`native`、`qiusuo`、`zhuyue`、`goucheng`）与纯 JVM **`OklchMonet`** 动态壁纸取色；**120/144Hz GPU `translationY` 软键盘动画**（动画帧零 measure/layout）；120Hz 暖滚动实测 **`p50 3.67 ms` / `p95 4.67 ms` / `0` 掉帧**；L3 渲染缓存三刀（`ParagraphGeometryCache` + `CodeWidthCache` + `CodeEdgeMetricsCache`）、**零 GC 行内代码胶囊**（`onLayout` 预拍平 `float[]`，`onDraw` 零分配）、单块防爆舱（`BlockShellFrame` + `SafeBlockBinder`）与本地自定义字体导入（`u:<id>`）。 |
-| **零 Root / 免 proot 本机真实 Linux 工具链** | 约 250 个模块化官方 Termux 包（`clang 21`、Python 3.14、Node 26、OpenJDK 21、`aapt2` / `d8`、`git`、`ffmpeg 9` 硬件编码 `h264_mediacodec` / `hevc_mediacodec`），以及可选无头 Chromium、Blender、Godot、LibreOffice、OCR 与 GPU 驱动。依托 **10 字符等长前缀重定位**（`com.termux` → `ha.chi.mia`）、**`seccomp ENOSYS`** 垫片与 **`targetSdk 36` exec-shim** 原生运行，配多标签终端、Git 面板与可选 Shizuku `priv`。 |
-| **多后端并行与本地协议桥** | 多对话并发运行于**官方原版 `agy`（Google OAuth）**、**Gemini API Key / `gemini-custom`** 与**进程内仅监听 `127.0.0.1` 的 OpenAI Chat Completions 翻译桥**（[`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)）——上游地址与真实 Key 仅驻留网关内存（绝不落盘给 `agy`），支持 `reasoning_effort`（`low` / `medium` / `high` / `xhigh`）、有界并发调度池（默认 6，可配 1–16）及非 OAuth **`teamwork-guard`**（原生 Google OAuth `/teamwork` 与 `/boost` 100% 原样透传）。 |
-| **机器核验正确性与零遥测隔离** | **Lean 4.36.0** 纯 `Init` 形式化验证套件（[`formal/`](formal/README.md)）：**8 个模型、391 条机器核验定理（358 条公开 + 33 条私有）、0 `sorry`**，覆盖网关认证、SSE 重放、路径隔离、队列对账、定时调度、分页滑窗、权限作用域与停靠 Surface 策略。离线 **Docked Web Surface** 运行于实例级随机 `.invalid` 虚拟源（`https://<uuid>.surface.hachimia.invalid`），保持 **0 网关 Cookie**、严格 CSP、禁用 SSE、白名单 `WebMessagePort` 代理（`SurfaceRoutePolicy`）与 3 分钟热待机；单次启动期 HMAC 网关鉴权、**无服务器、无 Play Services、零第一方遥测**，支持 **10 语言双轨界面**。 |
+| **📱 手机原地写代码，直接编译签名出 APK** | **免 Root、免 proot**，原生直跑约 **250 个官方 Termux 工具包**（`clang 21`、Python 3.14、Node 26、OpenJDK 21、`aapt2`/`d8`/`apksigner`、`git`）。终端里用 `pkg install` 随手装 Rust / Go / Zig / PostgreSQL，直接在手机上编出签名 APK 装回本机，甚至插根 OTG 线用 `usb-adb` 调试另一台手机。 |
+| **🚀 离谱但真实的桌面级本地生态** | 应用内一键安装 `ed25519` 验签的可选大组件：**无头 Chromium**（AI 自动浏览网页、截屏、导出 PDF）、**Blender 3D**（GPU 渲染）、**Godot**（手机直接导出游戏 APK）、**LibreOffice / 中英 OCR / LaTeX / Typst**、**ffmpeg 9 硬件编码提速 3 倍以上**（`h264_mediacodec`）、本地 **`llama.cpp`** 以及重活防杀后台的 **`cc-mem` 内存管家**。 |
+| **🔀 多模型零抽水并行 + 多子代理协作** | **官方原版 Google `agy`**（个人 Free / Pro / Ultra 与企业号）、**Gemini API Key**、**任意 OpenAI 兼容端点**（DeepSeek / GPT / OpenRouter，走本机内存态 `127.0.0.1` 桥接，Key 绝不落盘）与**本地 `llama.cpp`** 自由混搭，最多 **16 路对话同时运行**；支持任务清单、多子代理协同、运行中随时「立即发送」插话、「停止只会真停止」。 |
+| **⏰ 定时闹钟自动干活 + 可选 AI“眼和手”** | **定时任务**由系统闹钟按 cron 唤醒，睡前定好计划半夜自动巡检（无人值守时涉及危险确认一律自动拒绝）；可选 **Shizuku 免电脑无线调试一键激活**（重启自动重连）与 **设备工具 MCP + 无障碍读屏点按**，让 AI 帮你操作应用、发通知、分享文件——并在代码层对**银行、支付宝、密码管理器、2FA 动态口令与系统权限弹窗实施硬拦截**。 |
+| **🎨 144Hz 纯原生主力机手感 + 全球 10 国语言** | 拒绝 WebView 卡顿套壳，纯 Java 零 Gradle 原生界面实测 **120Hz `p50 3.67 ms` / `0%` 掉帧**；平板与折叠屏解锁**三栏分屏工作台**（对话 + 终端 / Git Diff / 离线 PDF、Word、Excel 与实时 HTML 小游戏，配合 **离线 Eruda 点选元素直接发给 AI 改**）；**5 套皮肤 10 套深浅主题**（含莫奈动态壁纸取色与自定义字体导入）；**10 国语言双轨界面，含阿拉伯语 RTL 整屏镜像**。 |
+| **🛡️ 敢装主力机的信任底气：零遥测 + 391 条 Lean 4 证明** | Apache-2.0 免费开源，**无自建服务器、无 Google Play Services、零第一方遥测**；双回环防重放 HMAC 鉴权，查看器运行在随机 `.invalid` 零 Cookie 隔离源；核心鉴权、重放、路径隔离、队列、定时与容器策略经 **Lean 4.36.0 形式化验证 391 条机器定理（0 `sorry`），发版前实打实抓出并修复 68 个真 Bug**。 |
+
+## 为什么选 hachimia？
+
+| 对比维度 | 云端 AI 沙箱 | 普通 Termux / SSH 套壳 | **hachimia** |
+|---|---|---|---|
+| **代码与命令在哪跑** | 远端临时云容器（会话结束即销毁） | 纯命令行手配，或依赖家里电脑 | **本机原生 Linux（约 250 包，免 Root / 免 proot，持久保留）** |
+| **手机编 APK / 跑 Chromium / Blender / 调设备** | 做不到 | 需要大量手动踩坑与编译 | **应用内一键装验签组件 · ffmpeg 硬件 3 倍速 · Shizuku & OTG adb** |
+| **手机与平板操作体验** | 网页聊天框 | 小屏黑框纯命令行 | **144Hz 纯原生界面 · 平板三栏分屏 · Eruda 点选直改 · 5 套莫奈皮肤** |
+| **模型自由度与隐私** | 绑定单家订阅，源码上传云端 | 自行拼装脚本 | **官方原版 `agy` + DeepSeek / OpenAI / Gemini / 本地模型并行 · 零遥测** |
+| **全球化与工程可靠度** | 多为单一英文 | 无图形界面 | **10 国语言（含阿拉伯语 RTL 镜像）· 391 条 Lean 4 形式化证明** |
 
 <p align="center"><img src="docs/assets/gallery.jpg" alt="hachimia 原生对话与基准、5 套莫奈皮肤、OpenAI 桥与 Lean 4、Git 与终端" width="100%" /></p>
+
+<details>
+<summary><b>硬核工程师技术速览</b> — 13 个无环 <code>ui/*</code> 子包、L3 零 GC 渲染、10 字符等长重定位、<code>seccomp-enosys</code> 与 8 个 Lean 4 模型</summary>
+
+- **纯 Java 零 Gradle 144Hz 原生界面**：13 个无环 `ui/*` 子包（`model` → `shell`）+ 最小核验 `RecyclerView 1.4.0` 运行闭包（[`third_party/androidx/`](third_party/androidx/README.md)）；5 套皮肤 × 深浅 10 套主题（`shise`、`native`、`qiusuo`、`zhuyue`、`goucheng`）与纯 JVM `OklchMonet` 动态壁纸取色；120/144Hz GPU `translationY` 软键盘动画（动画帧零 measure/layout）；120Hz 暖滚动实测 `p50 3.67 ms` / `p95 4.67 ms` / `0` 掉帧；L3 渲染缓存三刀（`ParagraphGeometryCache` + `CodeWidthCache` + `CodeEdgeMetricsCache`）、零 GC 行内代码胶囊（`onLayout` 预拍平 `float[]`，`onDraw` 零分配）、单块防爆舱（`BlockShellFrame` + `SafeBlockBinder`）与本地自定义字体导入（`u:<id>`）。
+- **免 Root 原生 Linux 执行层**：依托 10 字符等长前缀重定位（`com.termux` → `ha.chi.mia`）、`seccomp-enosys.c` 垫片与 `targetSdk 36` `exec-shim.c` + 内置 glibc 加载器，零 Gradle 直出 `targetSdk 28` / `36` 双 APK。
+- **隔离停靠容器与本地翻译桥**：离线 Docked Web Surface 运行于实例级随机 `.invalid` 虚拟源（`https://<uuid>.surface.hachimia.invalid`），0 网关 Cookie、严格 CSP、禁用 SSE、白名单 `WebMessagePort` 代理（`SurfaceRoutePolicy`）与 3 分钟热待机；进程内 `127.0.0.1` OpenAI 兼容桥（[`gateway/gw/openaicompat.mjs`](gateway/gw/openaicompat.mjs)）支持 `reasoning_effort`（`low` / `medium` / `high` / `xhigh`）、1–16 有界并发池及非 OAuth `teamwork-guard`（原生 Google OAuth `/teamwork` 与 `/boost` 100% 原样透传）。
+- **Lean 4.36.0 形式化验证套件（[`formal/`](formal/README.md)）**：8 个纯 `Init` 模型（0 Mathlib），391 条内核核验定理（358 公开 + 33 私有），0 `sorry`，68 项复现缺陷全部闭环修复并写入回归测试。
+
+</details>
 
 ## 为什么做这个
 
