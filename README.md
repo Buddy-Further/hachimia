@@ -14,12 +14,19 @@
 
 <p align="center">
   <a href="https://github.com/Buddy-Further/hachimia/releases/latest/download/hachimia.apk"><b>Download APK</b></a>
+  &nbsp;·&nbsp; <a href="#36-second-product-walkthrough">Watch demo</a>
   &nbsp;·&nbsp; <a href="#install">Install guide</a>
   &nbsp;·&nbsp; <a href="#how-it-works">Architecture</a>
   &nbsp;·&nbsp; <a href="docs/README.md">Engineering docs</a>
 </p>
 
 <p align="center"><img src="docs/assets/hero.jpg" alt="hachimia native Android IDE workspace" width="100%" /></p>
+
+## 36-Second Product Walkthrough
+
+> Animated product walkthrough built from verified 120Hz benchmarks, Lean 4 counts, and real on-device toolchain versions (silent, bilingual EN/ZH captions).
+
+https://github.com/user-attachments/assets/27fcb450-79dd-43bb-b8dd-7a8386fff249
 
 ## Why developers use hachimia
 

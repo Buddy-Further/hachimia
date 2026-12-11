@@ -14,12 +14,19 @@
 
 <p align="center">
   <a href="https://github.com/Buddy-Further/hachimia/releases/latest/download/hachimia.apk"><b>下载 APK</b></a>
+  &nbsp;·&nbsp; <a href="#36-秒产品演示">观看演示</a>
   &nbsp;·&nbsp; <a href="#安装">安装指南</a>
   &nbsp;·&nbsp; <a href="#工作原理">架构原理</a>
   &nbsp;·&nbsp; <a href="docs/README.md">工程文档</a>
 </p>
 
 <p align="center"><img src="docs/assets/hero.jpg" alt="hachimia 纯原生安卓开发工作台" width="100%" /></p>
+
+## 36 秒产品演示
+
+> 基于本机实测 120Hz 帧率、Lean 4 定理统计与真实工具链版本制作的动态产品演示（无声中英双语字幕，零隐私信息）。
+
+https://github.com/user-attachments/assets/27fcb450-79dd-43bb-b8dd-7a8386fff249
 
 ## 核心亮点
 
