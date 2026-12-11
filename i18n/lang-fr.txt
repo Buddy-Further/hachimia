@@ -2484,3 +2484,9 @@
 2484	La limite de concurrence doit être un entier entre {min} et {max}
 2485	Mode actuel : {mode} (hors Google OAuth) ; basculement automatique en mode équipe compatible contrôlé (orchestration de rôles feuilles sur 2 niveaux : hachimia-team-*).
 2486	Mode actuel : {mode} (hors Google OAuth) ; activation automatique de /boost compatible (recherche approfondie par hachimia-team-researcher → revue critique indépendante par hachimia-team-reviewer → synthèse finale).
+2487	Une vérification de sécurité supplémentaire du compte Google est requise (Verification Required). Impossible d'appeler les modèles tant qu'elle n'est pas terminée.
+2488	Effectuer la vérification dans le navigateur
+2489	Revérifier l'état de connexion
+2490	Veuillez terminer la vérification supplémentaire du compte Google avant d'appeler les modèles
+2491	Connexion officielle · vérification de sécurité requise
+2492	Vérification du compte Google requise

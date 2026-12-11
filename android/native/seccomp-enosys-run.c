@@ -57,8 +57,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/audit.h>
-#include <linux/ptrace.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -101,12 +101,28 @@
 #ifndef PTRACE_SETREGSET
 #define PTRACE_SETREGSET 0x4205
 #endif
+#ifndef PTRACE_GET_SYSCALL_INFO
+#define PTRACE_GET_SYSCALL_INFO 0x420e
+#endif
 #ifndef NT_PRSTATUS
 #define NT_PRSTATUS 1
+#endif
+#ifndef PSR_MODE32_BIT
+#define PSR_MODE32_BIT 0x00000010UL
 #endif
 
 #define SYS_SECCOMP_CODE 1      /* SIGSYS 的 si_code：由 seccomp 过滤器触发 */
 #define ENOSYS_ 38
+
+/* Linux UAPI ptrace_syscall_info (88 bytes)：直接声明稳定 ABI 布局，避免 glibc <sys/ptrace.h> 与 <linux/ptrace.h> 宏/结构体名冲突。 */
+struct cc_syscall_info {
+    uint8_t op;
+    uint8_t pad[3];
+    uint32_t arch;
+    uint64_t instruction_pointer;
+    uint64_t stack_pointer;
+    uint64_t payload[8];
+};
 
 /* arm64 的 NT_PRSTATUS 内容（struct user_pt_regs）。x0 = regs[0]。
    不包含 <sys/user.h>：bionic 上不一定有，而且这点结构自己写更稳。 */
@@ -248,13 +264,11 @@ static pid_t wait_eintr(pid_t who, int *status, int options) {
 
 /* 把 x0 写成 -ENOSYS。成功返回 0。 */
 static int set_return_enosys(pid_t pid) {
-#ifdef PTRACE_GET_SYSCALL_INFO
-    struct ptrace_syscall_info sci;
+    struct cc_syscall_info sci;
     memset(&sci, 0, sizeof sci);
     if (ptrace(PTRACE_GET_SYSCALL_INFO, pid, (void *)(long)sizeof sci, &sci) > 0) {
         if (sci.arch != AUDIT_ARCH_AARCH64) return -1;
     }
-#endif
     struct arm64_regs regs;
     struct iovec iov;
     memset(&regs, 0, sizeof regs);
@@ -308,11 +322,19 @@ static int supervise(pid_t leader) {
             /* ptrace 事件停（clone / fork / vfork / exec）：不是信号，别投进目标程序。
                开了 TRACEEXEC 之后 exec 也走这里，所以剩下的裸 SIGTRAP 就是真信号，照常投递 */
             deliver = 0;
-            if (follow && (status >> 16) == PTRACE_EVENT_EXEC && wants_ptrace(pid)) {
-                if (verbose) fprintf(stderr, "[enosys] pid %d: exec 了要用 ptrace 的工具，放手\n", (int)pid);
-                del_known(pid);
-                ptrace(PTRACE_DETACH, pid, 0, 0);
-                continue;
+            if ((status >> 16) == PTRACE_EVENT_EXEC) {
+                /* Go 等多线程运行时常由非组长工作线程发起 execve，旧线程 TID 被内核直接销毁且不发退出事件；
+                   若不从 known 表剔除，长会话 TID 回绕复用时会把新子线程的首个自动挂接 SIGSTOP 当真信号投递导致进程组挂死 */
+                unsigned long old_tid = 0;
+                if (ptrace(PTRACE_GETEVENTMSG, pid, 0, &old_tid) == 0 && old_tid > 0 && (pid_t)old_tid != pid) {
+                    del_known((pid_t)old_tid);
+                }
+                if (follow && wants_ptrace(pid)) {
+                    if (verbose) fprintf(stderr, "[enosys] pid %d: exec 了要用 ptrace 的工具，放手\n", (int)pid);
+                    del_known(pid);
+                    ptrace(PTRACE_DETACH, pid, 0, 0);
+                    continue;
+                }
             }
         } else if (deliver != 0 && sig == SIGSYS) {
             siginfo_t si;

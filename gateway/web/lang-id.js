@@ -2487,4 +2487,10 @@ window.I18N_DICT["id"] = {
   "并发上限需为 {min} 到 {max} 之间的整数": "Batas konkurensi harus berupa bilangan bulat antara {min} dan {max}",
   "当前为 {mode} 模式（非 Google OAuth），已自动切换为受控兼容团队模式（2 层叶角色编排：hachimia-team-*）。": "Saat ini dalam mode {mode} (bukan Google OAuth); otomatis beralih ke mode tim kompatibel terkendali (orkestrasi peran daun 2 lapis: hachimia-team-*).",
   "当前为 {mode} 模式（非 Google OAuth），已自动启用兼容版 /boost（hachimia-team-researcher 深度调研 → hachimia-team-reviewer 独立反驳复核 → 汇总输出）。": "Saat ini dalam mode {mode} (bukan Google OAuth); otomatis mengaktifkan /boost kompatibel (riset mendalam hachimia-team-researcher → tinjauan kritis independen hachimia-team-reviewer → keluaran terpadu).",
+  "需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型": "Verifikasi keamanan tambahan akun Google diperlukan (Verification Required). Model tidak dapat dipanggil hingga verifikasi selesai.",
+  "去浏览器完成验证": "Selesaikan verifikasi di browser",
+  "重新检查登录态": "Periksa ulang status masuk",
+  "需要完成 Google 账号额外验证后才能调用模型": "Selesaikan verifikasi tambahan akun Google sebelum memanggil model",
+  "官方登录态 · 待完成安全验证": "Masuk resmi · menunggu verifikasi keamanan",
+  "需要完成 Google 账号验证": "Perlu verifikasi akun Google",
 };

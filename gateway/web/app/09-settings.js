@@ -145,21 +145,52 @@
             el.innerHTML = (st.email ? t("✓ 已登录：<b>{email}</b>", { email: esc(st.email) }) : t("✓ 已登录")) +
         (st.plan ? ` · ${esc(st.plan)}` : "") + (st.org ? `<br><span class="tiny">${esc(st.org)}</span>` : "") +
         quotaHtml(st.limits) + staleNote;
+    } else if (st.verificationRequired && !st.pending) {
+      el.className = "prov-state warn";
+      const fl = $("login-flow"); if (fl) fl.innerHTML = "";
+      const safeUrl = /^https?:\/\//i.test(String(st.verifyUrl || "")) ? st.verifyUrl : "";
+      const errNote = st.error ? `<br><span class="tiny">${esc(st.error)}</span>` : "";
+      const linkHtml = safeUrl ? `<br><a href="${esc(safeUrl)}" target="_blank" rel="noopener">${t("去浏览器完成验证")}</a>` : "";
+      el.innerHTML = esc(t("需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型")) + errNote + linkHtml;
     } else {
       el.className = "prov-state warn";
       el.textContent = st.pending ? t("等待浏览器里完成授权…") : st.unknown ? t("查询失败：{msg}", { msg: st.error || "" }) : t("未登录");
       if (staleNote && !st.pending) el.innerHTML += staleNote;
     }
+    const verifyUrl = !st.loggedIn && !st.pending && st.verificationRequired && /^https?:\/\//i.test(String(st.verifyUrl || "")) ? st.verifyUrl : "";
     $("login-actions").innerHTML = (st.pending
       ? `<button class="btn sm ghost" data-act="cancel">${t("取消登录")}</button>`
-      : `<button class="btn sm" data-act="login">${st.loggedIn ? t("换个账户登录") : t("登录 Google Antigravity 账户")}</button>` +
-        `<button class="btn sm ghost" data-act="login-console">${t("Google Cloud / 企业账号")}</button>` +
-        (st.loggedIn ? `<button class="btn sm ghost danger" data-act="logout">${t("退出登录")}</button>` : "")) +
+      : st.verificationRequired && !st.loggedIn
+        ? (verifyUrl ? `<button class="btn sm" data-act="verify">${t("去浏览器完成验证")}</button>` : "") +
+          `<button class="btn sm${verifyUrl ? " ghost" : ""}" data-act="recheck">${t("重新检查登录态")}</button>` +
+          `<button class="btn sm ghost" data-act="login">${t("换个账户登录")}</button>` +
+          `<button class="btn sm ghost" data-act="login-console">${t("Google Cloud / 企业账号")}</button>` +
+          `<button class="btn sm ghost danger" data-act="logout">${t("退出登录")}</button>`
+        : `<button class="btn sm" data-act="login">${st.loggedIn ? t("换个账户登录") : t("登录 Google Antigravity 账户")}</button>` +
+          `<button class="btn sm ghost" data-act="login-console">${t("Google Cloud / 企业账号")}</button>` +
+          (st.loggedIn ? `<button class="btn sm ghost danger" data-act="logout">${t("退出登录")}</button>` : "")) +
       (st.loggedIn ? useBtn(p) : "");
     $("login-actions").onclick = (e) => {
       const act = e.target.dataset && e.target.dataset.act;
       if (act === "login") startLogin(p, "personal");
       else if (act === "login-console") startLogin(p, "enterprise");
+      else if (act === "verify") { if (verifyUrl) openExternal(verifyUrl); }
+      else if (act === "recheck") {
+        const mine = $("login-state");
+        if (mine) { mine.className = "prov-state"; mine.textContent = t("查询登录状态…"); }
+        api("/api/login/status?refresh=1")
+          .then((next) => {
+            if (state.provView !== p.id || (mine && mine !== $("login-state"))) return;
+            paintLoginState(next, p);
+            if (typeof refreshStatus === "function") refreshStatus();
+            if (next && next.loggedIn) {
+              if (typeof loadModels === "function") loadModels(true);
+              if (typeof qbLoad === "function") qbLoad(true).catch(() => {});
+              if (typeof loadQuota === "function") loadQuota().catch(() => {});
+            }
+          })
+          .catch((err) => { if (state.provView === p.id && (!mine || mine === $("login-state"))) toast((err && err.message) || "?", true); });
+      }
       else if (act === "cancel") {
         const mine = $("login-state");
         stopLoginWatch();
@@ -278,6 +309,11 @@
     }
     if (!stillActive()) return;   // 离开接口设置页或取消后不再误弹外部浏览器并启动轮询（B8-09）
     if (!r.ok) {
+      if (r.verificationRequired) {
+        if (r.verifyUrl) { loginUrlOpened = r.verifyUrl; openExternal(r.verifyUrl); }
+        if (live()) paintLoginState({ loggedIn: false, verificationRequired: true, verifyUrl: r.verifyUrl || null, error: r.message || "" }, p);
+        return;
+      }
       // 起不来 / 拿不到地址：给原因，也给终端登录入口，别让用户只剩重试（0.6.9 审计 195-G.4）
       mine.className = "prov-state err"; mine.textContent = "✗ " + (r.message || t("启动失败")); paintLoginFlow("", method);
       return;
@@ -322,6 +358,12 @@
         loadModels(true);
         qbLoad(true).catch(() => {});
         loadQuota().catch(() => {});
+      } else if (st.verificationRequired) {
+        toast(t("需要完成 Google 账号额外验证后才能调用模型"), true);
+        if (st.verifyUrl && st.verifyUrl !== loginUrlOpened) {
+          loginUrlOpened = st.verifyUrl;
+          openExternal(st.verifyUrl);
+        }
       } else if (st.last && !st.last.ok) toast(t("登录没有完成"), true);
       if (state.provView === p.id) renderProvCard();
       refreshStatus();

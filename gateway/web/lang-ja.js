@@ -2487,4 +2487,10 @@ window.I18N_DICT["ja"] = {
   "并发上限需为 {min} 到 {max} 之间的整数": "同時実行の上限は {min}〜{max} の整数にしてください",
   "当前为 {mode} 模式（非 Google OAuth），已自动切换为受控兼容团队模式（2 层叶角色编排：hachimia-team-*）。": "現在は {mode} モード（Google OAuth 以外）のため、制御された互換チームモード（2 層リーフロール編成：hachimia-team-*）へ自動切替しました。",
   "当前为 {mode} 模式（非 Google OAuth），已自动启用兼容版 /boost（hachimia-team-researcher 深度调研 → hachimia-team-reviewer 独立反驳复核 → 汇总输出）。": "現在は {mode} モード（Google OAuth 以外）のため、互換版 /boost（hachimia-team-researcher による深掘り調査 → hachimia-team-reviewer による独立した反証レビュー → 統合出力）を自動で有効化しました。",
+  "需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型": "Google アカウントの追加のセキュリティ確認（Verification Required）が必要です。確認が完了するまでモデルを呼び出せません",
+  "去浏览器完成验证": "ブラウザで確認を完了する",
+  "重新检查登录态": "ログイン状態を再確認",
+  "需要完成 Google 账号额外验证后才能调用模型": "モデルを呼び出す前に Google アカウントの追加確認を完了してください",
+  "官方登录态 · 待完成安全验证": "公式ログイン · セキュリティ確認待ち",
+  "需要完成 Google 账号验证": "Google アカウントの確認が必要です",
 };

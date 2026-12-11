@@ -2487,4 +2487,10 @@ window.I18N_DICT["zh-Hant"] = {
   "并发上限需为 {min} 到 {max} 之间的整数": "並行上限須為 {min} 到 {max} 之間的整數",
   "当前为 {mode} 模式（非 Google OAuth），已自动切换为受控兼容团队模式（2 层叶角色编排：hachimia-team-*）。": "目前為 {mode} 模式（非 Google OAuth），已自動切換為受控相容團隊模式（2 層葉角色編排：hachimia-team-*）。",
   "当前为 {mode} 模式（非 Google OAuth），已自动启用兼容版 /boost（hachimia-team-researcher 深度调研 → hachimia-team-reviewer 独立反驳复核 → 汇总输出）。": "目前為 {mode} 模式（非 Google OAuth），已自動啟用相容版 /boost（hachimia-team-researcher 深度調研 → hachimia-team-reviewer 獨立反駁複核 → 彙總輸出）。",
+  "需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型": "需要完成 Google 帳號額外安全驗證（Verification Required），驗證完成前無法呼叫模型",
+  "去浏览器完成验证": "前往瀏覽器完成驗證",
+  "重新检查登录态": "重新檢查登入狀態",
+  "需要完成 Google 账号额外验证后才能调用模型": "需要完成 Google 帳號額外驗證後才能呼叫模型",
+  "官方登录态 · 待完成安全验证": "官方登入態 · 待完成安全驗證",
+  "需要完成 Google 账号验证": "需要完成 Google 帳號驗證",
 };

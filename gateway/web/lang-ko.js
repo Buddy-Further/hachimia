@@ -2487,4 +2487,10 @@ window.I18N_DICT["ko"] = {
   "并发上限需为 {min} 到 {max} 之间的整数": "동시 실행 상한은 {min}~{max} 사이의 정수여야 합니다",
   "当前为 {mode} 模式（非 Google OAuth），已自动切换为受控兼容团队模式（2 层叶角色编排：hachimia-team-*）。": "현재 {mode} 모드(Google OAuth 아님)이므로 제어된 호환 팀 모드(2계층 리프 역할 오케스트레이션: hachimia-team-*)로 자동 전환되었습니다.",
   "当前为 {mode} 模式（非 Google OAuth），已自动启用兼容版 /boost（hachimia-team-researcher 深度调研 → hachimia-team-reviewer 独立反驳复核 → 汇总输出）。": "현재 {mode} 모드(Google OAuth 아님)이므로 호환 버전 /boost(hachimia-team-researcher 심층 조사 → hachimia-team-reviewer 독립 반박 검토 → 종합 출력)가 자동으로 활성화되었습니다.",
+  "需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型": "Google 계정의 추가 보안 확인(Verification Required)이 필요합니다. 확인을 완료하기 전에는 모델을 호출할 수 없습니다",
+  "去浏览器完成验证": "브라우저에서 확인 완료하기",
+  "重新检查登录态": "로그인 상태 다시 확인",
+  "需要完成 Google 账号额外验证后才能调用模型": "모델을 호출하기 전에 Google 계정의 추가 확인을 완료하세요",
+  "官方登录态 · 待完成安全验证": "공식 로그인 · 보안 확인 대기 중",
+  "需要完成 Google 账号验证": "Google 계정 확인 필요",
 };

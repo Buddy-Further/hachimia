@@ -2484,3 +2484,9 @@
 2484	El límite de concurrencia debe ser un entero entre {min} y {max}
 2485	Actualmente en modo {mode} (no es Google OAuth); se cambió automáticamente al modo de equipo compatible controlado (orquestación de roles hoja en 2 niveles: hachimia-team-*).
 2486	Actualmente en modo {mode} (no es Google OAuth); se activó automáticamente /boost compatible (investigación profunda con hachimia-team-researcher → revisión crítica independiente con hachimia-team-reviewer → salida sintetizada).
+2487	Se requiere una verificación de seguridad adicional de la cuenta de Google (Verification Required). No se pueden usar los modelos hasta completarla.
+2488	Completar verificación en el navegador
+2489	Volver a comprobar el estado de sesión
+2490	Completa la verificación adicional de tu cuenta de Google antes de usar los modelos
+2491	Sesión oficial · verificación de seguridad pendiente
+2492	Se requiere verificar la cuenta de Google

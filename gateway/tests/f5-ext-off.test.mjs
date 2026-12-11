@@ -24,7 +24,7 @@ const settings = () => JSON.parse(fs.readFileSync(H(".claude/settings.json"), "u
 const lastArgv = () => { const a = fs.readFileSync(argLog, "utf8").split("\n"); const i = a.indexOf("mcp"); return a.slice(i).filter(Boolean); };
 after(() => {
   Object.assign(PATHS, prev); _setSealed(true);
-  for (const r of [".claude/skills/f5a", ".claude/skills/f5b", ".claude.json", "sealproj-f5"]) fs.rmSync(H(r), { recursive: true, force: true });
+  for (const r of [".claude/skills/f5a", ".claude/skills/f5b", ".claude/settings.json", ".claude.json", "sealproj-f5"]) fs.rmSync(H(r), { recursive: true, force: true });
   fs.rmSync(EXT_OFF_FILE, { force: true }); fs.rmSync(root, { recursive: true, force: true });
 });
 

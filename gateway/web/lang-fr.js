@@ -2487,4 +2487,10 @@ window.I18N_DICT["fr"] = {
   "并发上限需为 {min} 到 {max} 之间的整数": "La limite de concurrence doit être un entier entre {min} et {max}",
   "当前为 {mode} 模式（非 Google OAuth），已自动切换为受控兼容团队模式（2 层叶角色编排：hachimia-team-*）。": "Mode actuel : {mode} (hors Google OAuth) ; basculement automatique en mode équipe compatible contrôlé (orchestration de rôles feuilles sur 2 niveaux : hachimia-team-*).",
   "当前为 {mode} 模式（非 Google OAuth），已自动启用兼容版 /boost（hachimia-team-researcher 深度调研 → hachimia-team-reviewer 独立反驳复核 → 汇总输出）。": "Mode actuel : {mode} (hors Google OAuth) ; activation automatique de /boost compatible (recherche approfondie par hachimia-team-researcher → revue critique indépendante par hachimia-team-reviewer → synthèse finale).",
+  "需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型": "Une vérification de sécurité supplémentaire du compte Google est requise (Verification Required). Impossible d'appeler les modèles tant qu'elle n'est pas terminée.",
+  "去浏览器完成验证": "Effectuer la vérification dans le navigateur",
+  "重新检查登录态": "Revérifier l'état de connexion",
+  "需要完成 Google 账号额外验证后才能调用模型": "Veuillez terminer la vérification supplémentaire du compte Google avant d'appeler les modèles",
+  "官方登录态 · 待完成安全验证": "Connexion officielle · vérification de sécurité requise",
+  "需要完成 Google 账号验证": "Vérification du compte Google requise",
 };

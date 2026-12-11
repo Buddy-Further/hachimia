@@ -2538,4 +2538,11 @@ window.I18N_DICT.en = {
   "并发上限需为 {min} 到 {max} 之间的整数": "Max concurrency must be an integer between {min} and {max}",
   "当前为 {mode} 模式（非 Google OAuth），已自动切换为受控兼容团队模式（2 层叶角色编排：hachimia-team-*）。": "Currently in {mode} mode (non-Google OAuth); automatically switched to controlled compatible team mode (2-layer leaf-role orchestration: hachimia-team-*).",
   "当前为 {mode} 模式（非 Google OAuth），已自动启用兼容版 /boost（hachimia-team-researcher 深度调研 → hachimia-team-reviewer 独立反驳复核 → 汇总输出）。": "Currently in {mode} mode (non-Google OAuth); automatically enabled compatible /boost (hachimia-team-researcher deep research → hachimia-team-reviewer independent adversarial review → synthesized output).",
+  // ── Google 额外安全验证（Issue #3：Verification Required）──
+  "需要完成 Google 账号额外安全验证（Verification Required），验证完成前无法调用模型": "Additional Google account verification is required (Verification Required). Models cannot be called until verification is completed.",
+  "去浏览器完成验证": "Complete verification in browser",
+  "重新检查登录态": "Recheck sign-in status",
+  "需要完成 Google 账号额外验证后才能调用模型": "Complete additional Google account verification before calling models",
+  "官方登录态 · 待完成安全验证": "Official sign-in · verification required",
+  "需要完成 Google 账号验证": "Google account verification required",
 };

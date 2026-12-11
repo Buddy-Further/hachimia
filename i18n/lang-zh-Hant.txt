@@ -2484,3 +2484,9 @@
 2484	並行上限須為 {min} 到 {max} 之間的整數
 2485	目前為 {mode} 模式（非 Google OAuth），已自動切換為受控相容團隊模式（2 層葉角色編排：hachimia-team-*）。
 2486	目前為 {mode} 模式（非 Google OAuth），已自動啟用相容版 /boost（hachimia-team-researcher 深度調研 → hachimia-team-reviewer 獨立反駁複核 → 彙總輸出）。
+2487	需要完成 Google 帳號額外安全驗證（Verification Required），驗證完成前無法呼叫模型
+2488	前往瀏覽器完成驗證
+2489	重新檢查登入狀態
+2490	需要完成 Google 帳號額外驗證後才能呼叫模型
+2491	官方登入態 · 待完成安全驗證
+2492	需要完成 Google 帳號驗證

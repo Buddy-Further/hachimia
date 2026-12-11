@@ -2484,3 +2484,9 @@
 2484	Batas konkurensi harus berupa bilangan bulat antara {min} dan {max}
 2485	Saat ini dalam mode {mode} (bukan Google OAuth); otomatis beralih ke mode tim kompatibel terkendali (orkestrasi peran daun 2 lapis: hachimia-team-*).
 2486	Saat ini dalam mode {mode} (bukan Google OAuth); otomatis mengaktifkan /boost kompatibel (riset mendalam hachimia-team-researcher → tinjauan kritis independen hachimia-team-reviewer → keluaran terpadu).
+2487	Verifikasi keamanan tambahan akun Google diperlukan (Verification Required). Model tidak dapat dipanggil hingga verifikasi selesai.
+2488	Selesaikan verifikasi di browser
+2489	Periksa ulang status masuk
+2490	Selesaikan verifikasi tambahan akun Google sebelum memanggil model
+2491	Masuk resmi · menunggu verifikasi keamanan
+2492	Perlu verifikasi akun Google
