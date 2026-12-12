@@ -231,6 +231,11 @@ public final class ParagraphTextView extends TextView {
         setRichContent(built.text(), built.codeRanges(), precomputed, built.linkSpans(), onClick, updateLinks, true);
     }
 
+    /** 仅同包 RichTextFormatter.bindToViewStreaming 调用：流式瞬态前缀直绑，不写入 ParagraphGeometryCache。 */
+    void setStreamingRichContent(RichTextFormatter.Built built, Consumer<String> onClick) {
+        setRichContent(built.text(), built.codeRanges(), null, built.linkSpans(), onClick, true, false);
+    }
+
     private void setRichContent(
         CharSequence text, int[] ranges, Object precomputed, List<InlineSpan> links,
         Consumer<String> onClick, boolean updateLinks, boolean trustedSource

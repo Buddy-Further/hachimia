@@ -44,6 +44,9 @@ if [ -n "$UI_PURE_SRCS" ]; then
     ha.chi.mia.ui.model.SettingsModelsWave4Test \
     ha.chi.mia.ui.model.ViewerModelsWave6Test \
     ha.chi.mia.ui.model.WhatsNewDocTest \
+    ha.chi.mia.ui.model.StreamRevealPlanTest \
+    ha.chi.mia.ui.model.StreamRevealAdversarialTest \
+    ha.chi.mia.ui.model.WorkIslandModelsTest \
     ha.chi.mia.Verify5TrackFixesTest; do
     _pf="$ROOT/android/tests/$(echo "$_pt" | tr '.' '/').java"
     if [ -f "$_pf" ]; then
@@ -129,6 +132,7 @@ EOF
 
   for _t in \
     ha.chi.mia.Stab2LHostTest \
+    ha.chi.mia.WorkIslandHostTest \
     ha.chi.mia.InstallerCarryTest \
     ha.chi.mia.A11yProtectedPackageTest \
     ha.chi.mia.UpdaterDevkitStagedTest \
@@ -145,6 +149,11 @@ EOF
     ha.chi.mia.ui.net.WorkspaceFileClientTest \
     ha.chi.mia.ui.net.SettingsClientsWave4Test \
     ha.chi.mia.ui.net.WorkspaceViewerClientWave6Test \
+    ha.chi.mia.ui.net.ParallelNetClientsTest \
+    ha.chi.mia.ui.net.ParallelNetAdversarialTest \
+    ha.chi.mia.ui.web.LazyWebViewHardeningTest \
+    ha.chi.mia.ui.web.LazyWebViewAdversarialTest \
+    ha.chi.mia.ui.composer.ComposerMetaBarAdversarialTest \
     ha.chi.mia.ui.shell.NativeSettingsTest \
     ha.chi.mia.ui.shell.ChatLivenessTrackerTest \
     ha.chi.mia.ui.shell.NativeKeyboardImeAnimTest \
@@ -164,6 +173,8 @@ EOF
     ha.chi.mia.ReviewWave3RegressionTest \
     ha.chi.mia.ReviewWave4HardeningTest \
     ha.chi.mia.ChatExpandAnchorTest \
+    ha.chi.mia.ui.chat.core.ChatStreamRevealerTest \
+    ha.chi.mia.ui.chat.core.ChatStreamRevealerAdversarialTest \
     ha.chi.mia.ui.chat.core.ToolPageAdversarialTest \
     ha.chi.mia.NativeGlueContractsTest \
     ha.chi.mia.ui.shell.NativeWhatsNewDialogTest \

@@ -3,6 +3,7 @@ package ha.chi.mia.ui.composer;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Layout;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.View;
@@ -19,45 +20,25 @@ import ha.chi.mia.ui.theme.ThemeIcons;
 
 import java.util.Locale;
 
-/** 输入区底部无框元信息条（#hint-row 风格：工作区胶囊 · 模型与思考强度 · 额度 · 权限模式 · 运行耗时）。 */
+/** 输入区底部锁定单行无框元信息条：全屏幕尺寸统一单行不折行、固定行高零跳动，挤不下时按优先级平滑省略，绝不留悬空分隔符。 */
 final class ComposerMetaBar extends ViewGroup {
-    private static final int MAX_ITEMS = 9;
-
     private NativeTheme theme;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final LinearLayout projectPill;
-    private final ImageView projectIcon;
-    private final TextView projectLabel;
-    private final TextView sep1;
-    private final TextView modelLabel;
-    private final TextView sep3;
-    private final LinearLayout permBtn;
-    private final ImageView permWarnIcon;
-    private final TextView permLabel;
-    private final TextView sep4;
-    private final TextView runTimerLabel;
-    private final TextView sep5;
-    private final TextView draftRecoveryLabel;
+    private final LinearLayout projectPill, permBtn;
+    private final ImageView projectIcon, permWarnIcon;
+    private final TextView projectLabel, sep1, modelLabel, sep3, permLabel, sep4, runTimerLabel, sep5, draftRecoveryLabel;
+    private final View[] allViews;
     private Runnable onDraftRecoveryClick;
 
-    private final int[] rowStart = new int[MAX_ITEMS];
-    private final int[] rowEnd = new int[MAX_ITEMS];
-    private final int[] rowWidth = new int[MAX_ITEMS];
-    private final int[] rowHeight = new int[MAX_ITEMS];
+    private int measuredRowW, measuredRowH;
 
     private ComposerModels.SessionModelInfo modelInfo = ComposerModels.SessionModelInfo.EMPTY;
     private String fallbackModel = "";
     private ComposerModels.QuotaBrief quotaBrief = ComposerModels.QuotaBrief.EMPTY;
-    private String permMode = "default";
-    private String projectName = "";
-    private String boundProjectName = "";
-    private boolean hasProjectsAvailable;
-    private boolean chatSessionActive;
-    private boolean runActive;
-    private long runStartedAtMs;
-    private long turnDurationMs;
+    private String permMode = "default", projectName = "", boundProjectName = "", heldStatsText = "";
+    private boolean hasProjectsAvailable, chatSessionActive, runActive, timerRunning;
+    private long runStartedAtMs, turnDurationMs;
     private int turnOutputTokens;
-    private boolean timerRunning;
 
     private NativeTheme lastTheme;
     private String lastAppliedPerm = "";
@@ -65,9 +46,9 @@ final class ComposerMetaBar extends ViewGroup {
 
     private final Runnable timerTick = new Runnable() {
         @Override public void run() {
-            if (!timerRunning || !runActive || runStartedAtMs <= 0L) return;
-            refreshRunTimerText();
-            ui.postDelayed(this, 1000L);
+            if (!timerRunning || !hasLiveTokensToTick()) { timerRunning = false; return; }
+            syncRunStatsDisplay();
+            if (timerRunning) ui.postDelayed(this, 1000L);
         }
     };
 
@@ -75,10 +56,10 @@ final class ComposerMetaBar extends ViewGroup {
         super(ctx);
         this.theme = theme;
         setPadding(theme.dp(4), 0, theme.dp(4), 0);
-        setMinimumHeight(theme.dp(18));
+        setMinimumHeight(theme.dp(16));
 
         projectPill = new LinearLayout(ctx);
-        projectLabel = ComposerMetaPillHelper.makeText(ctx, theme, "", 12f);
+        projectLabel = ComposerMetaPillHelper.makeText(ctx, theme, "", 10.5f);
         projectIcon = ComposerMetaPillHelper.initProjectPillViews(ctx, theme, projectPill, projectLabel);
         projectPill.setClickable(true);
         projectPill.setFocusable(true);
@@ -93,9 +74,8 @@ final class ComposerMetaBar extends ViewGroup {
         sep1.setVisibility(GONE);
         addView(sep1);
 
-        modelLabel = ComposerMetaPillHelper.makeClickableText(ctx, theme, NativeTheme.t("默认模型"), 12f);
+        modelLabel = ComposerMetaPillHelper.makeClickableText(ctx, theme, NativeTheme.t("默认模型"), 10.5f);
         modelLabel.setEllipsize(TextUtils.TruncateAt.END);
-        modelLabel.setMaxWidth(theme.dp(220));
         modelLabel.setOnClickListener(v -> ComposerPopups.showModelPicker(ctx, this.theme, modelLabel, modelInfo, quotaBrief, callbacks));
         addView(modelLabel);
 
@@ -104,29 +84,35 @@ final class ComposerMetaBar extends ViewGroup {
 
         permBtn = new LinearLayout(ctx);
         permBtn.setOnClickListener(v -> ComposerPopups.showPermModeDialog(ctx, this.theme, permBtn, permMode, callbacks));
-        permLabel = ComposerMetaPillHelper.makeText(ctx, theme, NativeTheme.t(LiveStatusModels.permissionModeLabel(permMode)), 12f);
+        permLabel = ComposerMetaPillHelper.makeText(ctx, theme, NativeTheme.t(LiveStatusModels.permissionModeLabel(permMode)), 10.5f);
         permWarnIcon = ComposerMetaPillHelper.initPermBtnViews(ctx, theme, permBtn, permLabel);
         addView(permBtn);
 
         sep4 = ComposerMetaPillHelper.makeSep(ctx, theme);
+        sep4.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         sep4.setVisibility(GONE);
         addView(sep4);
 
-        runTimerLabel = ComposerMetaPillHelper.makeText(ctx, theme, "", 11f);
+        runTimerLabel = ComposerMetaPillHelper.makeText(ctx, theme, "", 9.5f);
         runTimerLabel.setFontFeatureSettings("tnum");
+        runTimerLabel.setEllipsize(TextUtils.TruncateAt.END);
         runTimerLabel.setVisibility(GONE);
         addView(runTimerLabel);
 
         sep5 = ComposerMetaPillHelper.makeSep(ctx, theme);
+        sep5.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         sep5.setVisibility(GONE);
         addView(sep5);
 
-        draftRecoveryLabel = ComposerMetaPillHelper.makeClickableText(ctx, theme, "", 12f);
+        draftRecoveryLabel = ComposerMetaPillHelper.makeClickableText(ctx, theme, "", 10.5f);
+        draftRecoveryLabel.setEllipsize(TextUtils.TruncateAt.END);
         draftRecoveryLabel.setVisibility(GONE);
         draftRecoveryLabel.setOnClickListener(v -> {
             if (onDraftRecoveryClick != null) onDraftRecoveryClick.run();
         });
         addView(draftRecoveryLabel);
+
+        allViews = new View[] { projectPill, sep1, modelLabel, sep3, permBtn, sep4, runTimerLabel, sep5, draftRecoveryLabel };
 
         applyTheme(theme);
     }
@@ -135,12 +121,11 @@ final class ComposerMetaBar extends ViewGroup {
         this.onDraftRecoveryClick = onClick;
         if (visible && label != null && !label.isEmpty()) {
             draftRecoveryLabel.setText(label);
-            ComposerMetaPillHelper.setVis(sep5, VISIBLE);
             ComposerMetaPillHelper.setVis(draftRecoveryLabel, VISIBLE);
         } else {
-            ComposerMetaPillHelper.setVis(sep5, GONE);
             ComposerMetaPillHelper.setVis(draftRecoveryLabel, GONE);
         }
+        syncTailSeps();
     }
 
     public void updateWorkspaceDir(String dir) {
@@ -180,48 +165,64 @@ final class ComposerMetaBar extends ViewGroup {
         ComposerMetaPillHelper.setVis(sep1, vis);
     }
 
+    void resetTurnStats() {
+        this.runActive = false;
+        this.runStartedAtMs = 0L;
+        this.turnDurationMs = 0L;
+        this.turnOutputTokens = 0;
+        this.heldStatsText = "";
+        stopTimer();
+        ComposerMetaPillHelper.setVis(runTimerLabel, GONE);
+        syncTailSeps();
+    }
+
     void setTurnStats(long durationMs, int outputTokens) {
         this.turnDurationMs = Math.max(0L, durationMs);
         this.turnOutputTokens = Math.max(0, outputTokens);
-        if (runActive && runStartedAtMs > 0L) {
-            refreshRunTimerText();
-        } else {
-            syncIdleTurnStats();
-        }
+        syncRunStatsDisplay();
     }
 
     void updateRunTimer(boolean active, long startedAtMs) {
         if (active && startedAtMs > 0L) {
             this.runActive = true;
             this.runStartedAtMs = startedAtMs;
-            ComposerMetaPillHelper.setVis(sep4, VISIBLE);
-            ComposerMetaPillHelper.setVis(runTimerLabel, VISIBLE);
-            refreshRunTimerText();
-            if (!timerRunning) { timerRunning = true; ui.postDelayed(timerTick, 1000L); }
         } else {
             this.runActive = false;
             this.runStartedAtMs = 0L;
             stopTimer();
-            syncIdleTurnStats();
         }
+        syncRunStatsDisplay();
     }
 
-    private void syncIdleTurnStats() {
-        String next = ComposerMetaPillHelper.formatTurnStats(turnDurationMs, turnOutputTokens);
+    private boolean hasLiveTokensToTick() {
+        return runActive && runStartedAtMs > 0L && turnOutputTokens > 0;
+    }
+
+    private void syncRunStatsDisplay() {
+        boolean liveTick = hasLiveTokensToTick();
+        long elapsed = liveTick ? Math.max(0L, System.currentTimeMillis() - runStartedAtMs) : 0L;
+        String next = ComposerMetaPillHelper.resolveStatsDisplayText(
+            runActive, elapsed, turnDurationMs, turnOutputTokens, heldStatsText);
         if (next.isEmpty()) {
-            ComposerMetaPillHelper.setVis(sep4, GONE);
             ComposerMetaPillHelper.setVis(runTimerLabel, GONE);
         } else {
+            heldStatsText = next;
             if (!next.contentEquals(runTimerLabel.getText())) runTimerLabel.setText(next);
-            ComposerMetaPillHelper.setVis(sep4, VISIBLE);
             ComposerMetaPillHelper.setVis(runTimerLabel, VISIBLE);
+        }
+        syncTailSeps();
+        if (liveTick) {
+            if (!timerRunning) { timerRunning = true; ui.postDelayed(timerTick, 1000L); }
+        } else {
+            stopTimer();
         }
     }
 
-    private void refreshRunTimerText() {
-        String next = ComposerMetaPillHelper.formatLiveRunStats(
-            Math.max(0L, System.currentTimeMillis() - runStartedAtMs), turnOutputTokens);
-        if (!next.contentEquals(runTimerLabel.getText())) runTimerLabel.setText(next);
+    private void syncTailSeps() {
+        boolean hasTimer = runTimerLabel.getVisibility() == VISIBLE;
+        boolean hasDraft = draftRecoveryLabel.getVisibility() == VISIBLE;
+        ComposerMetaPillHelper.setVis(sep4, ComposerMetaLayout.sep4Visible(hasTimer, hasDraft) ? VISIBLE : GONE);
+        ComposerMetaPillHelper.setVis(sep5, ComposerMetaLayout.sep5Visible(hasTimer, hasDraft) ? VISIBLE : GONE);
     }
 
     private void stopTimer() {
@@ -237,10 +238,8 @@ final class ComposerMetaBar extends ViewGroup {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (runActive && runStartedAtMs > 0L && !timerRunning) {
-            refreshRunTimerText();
-            timerRunning = true;
-            ui.postDelayed(timerTick, 1000L);
+        if (hasLiveTokensToTick() && !timerRunning) {
+            syncRunStatsDisplay();
         }
     }
 
@@ -282,82 +281,105 @@ final class ComposerMetaBar extends ViewGroup {
         ComposerMetaPillHelper.updateModelLabel(modelLabel, modelInfo, theme, fallbackModel);
         draftRecoveryLabel.setTextColor(theme.tokens.accent);
         draftRecoveryLabel.setTypeface(theme.uiTypeface);
-        draftRecoveryLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f * NativeFontLoader.uiFontSizeAdjust());
+        draftRecoveryLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f * NativeFontLoader.uiFontSizeAdjust());
+        permLabel.setTypeface(theme.uiBoldTypeface);
+        cachedPermBoldLineH = permLabel.getLineHeight();
+        layoutBuf.updateFloors(theme.dp(40), theme.dp(60), theme.dp(40), theme.dp(50), theme.dp(50));
         permStyleInit = false;
         syncPermStyle();
         syncProjectVisibility();
     }
+
+    private int cachedPermBoldLineH;
+    private final ComposerMetaLayout.Scratch layoutBuf = new ComposerMetaLayout.Scratch();
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int widthMode = MeasureSpec.getMode(widthMeasureSpec);
         int widthSize = MeasureSpec.getSize(widthMeasureSpec);
         int padL = getPaddingLeft(), padR = getPaddingRight();
-        int availW = widthMode == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : Math.max(1, widthSize - padL - padR);
-        int childWSpec = widthMode == MeasureSpec.UNSPECIFIED
-            ? MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-            : MeasureSpec.makeMeasureSpec(availW, MeasureSpec.AT_MOST);
-        int childHSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
-        int count = Math.min(getChildCount(), MAX_ITEMS);
-        for (int i = 0; i < count; i++) {
-            View child = getChildAt(i);
-            if (child.getVisibility() != GONE) child.measure(childWSpec, childHSpec);
+        int availW = widthMode == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : Math.max(0, widthSize - padL - padR);
+        int padV = projectPill.getPaddingTop() + projectPill.getPaddingBottom();
+        int slotH = ComposerMetaLayout.computeSingleRowHeight(
+            theme.dp(16), slotHeight(modelLabel), cachedPermBoldLineH + padV, theme.dp(11) + padV,
+            slotHeight(draftRecoveryLabel), slotHeight(runTimerLabel), theme.dp(2));
+
+        measureRow(allViews, ComposerMetaLayout.SHRINK_ORDER, layoutBuf.floors, availW, slotH, layoutBuf.measureTmp);
+        measuredRowW = layoutBuf.measureTmp[0];
+        measuredRowH = layoutBuf.measureTmp[1];
+        setMeasuredDimension(resolveSize(measuredRowW + padL + padR, widthMeasureSpec),
+            resolveSize(Math.max(getSuggestedMinimumHeight(), measuredRowH + getPaddingTop() + getPaddingBottom()), heightMeasureSpec));
+    }
+
+    private void measureRow(View[] views, int[] shrinkOrder, int[] shrinkFloors, int availW, int slotH, int[] outWH) {
+        int n = views.length;
+        int childHSpec = MeasureSpec.makeMeasureSpec(slotH, MeasureSpec.AT_MOST);
+        for (int i = 0; i < n; i++) {
+            View child = views[i];
+            boolean vis = child.getVisibility() != GONE;
+            layoutBuf.vis[i] = vis;
+            if (!vis) { layoutBuf.natW[i] = 0; continue; }
+            measureChildMax(child, availW, childHSpec);
+            layoutBuf.natW[i] = child.getMeasuredWidth();
         }
-        int rowCount = computeRows(availW);
-        int rowGap = theme.dp(2), maxRowW = 0, totalH = 0;
-        for (int ri = 0; ri < rowCount; ri++) {
-            maxRowW = Math.max(maxRowW, rowWidth[ri]);
-            totalH += rowHeight[ri] + (ri + 1 < rowCount ? rowGap : 0);
+        ComposerMetaLayout.budgetRowWidths(n, layoutBuf.natW, layoutBuf.vis, shrinkOrder, shrinkFloors, availW, layoutBuf.w);
+        int totalW = 0;
+        for (int i = 0; i < n; i++) {
+            if (!layoutBuf.vis[i]) continue;
+            View child = views[i];
+            if (layoutBuf.w[i] < layoutBuf.natW[i]) {
+                int w = layoutBuf.w[i];
+                child.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), childHSpec);
+                if (w > 0 && child instanceof TextView tv) {
+                    Layout ly = tv.getLayout();
+                    if (ly != null && ly.getLineCount() > 0 && ly.getEllipsisCount(0) > 0) {
+                        int tightW = (int) Math.ceil(ly.getLineWidth(0)) + tv.getCompoundPaddingLeft() + tv.getCompoundPaddingRight() + 1;
+                        if (tightW > 0 && tightW < w) {
+                            tv.measure(MeasureSpec.makeMeasureSpec(tightW, MeasureSpec.EXACTLY), childHSpec);
+                        }
+                    }
+                }
+            }
+            totalW += child.getMeasuredWidth();
         }
-        setMeasuredDimension(resolveSize(maxRowW + padL + padR, widthMeasureSpec),
-            resolveSize(Math.max(getSuggestedMinimumHeight(), totalH + getPaddingTop() + getPaddingBottom()), heightMeasureSpec));
+        outWH[0] = availW == Integer.MAX_VALUE ? totalW : Math.min(availW, totalW);
+        outWH[1] = slotH;
     }
 
     @Override
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
         int padL = getPaddingLeft();
         int availW = Math.max(0, (r - l) - padL - getPaddingRight());
-        int rowCount = computeRows(availW);
-        int rowGap = theme.dp(2);
         boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-
-        int y = getPaddingTop();
-        for (int ri = 0; ri < rowCount; ri++) {
-            int rw = rowWidth[ri], rh = rowHeight[ri];
-            int x = padL + Math.max(0, (availW - rw) / 2) + (rtl ? rw : 0);
-            for (int i = rowStart[ri]; i < rowEnd[ri]; i++) {
-                View child = getChildAt(i);
-                if (child.getVisibility() == GONE) continue;
-                int cw = child.getMeasuredWidth(), ch = child.getMeasuredHeight();
-                int cy = y + (rh - ch) / 2;
-                if (rtl) { x -= cw; child.layout(x, cy, x + cw, cy + ch); }
-                else { child.layout(x, cy, x + cw, cy + ch); x += cw; }
-            }
-            y += rh + rowGap;
-        }
+        layoutRow(allViews, getPaddingTop(), measuredRowH, measuredRowW, availW, padL, rtl);
     }
 
-    private int computeRows(int availW) {
-        int count = Math.min(getChildCount(), MAX_ITEMS);
-        int rowCount = 0, curW = 0, curH = 0, curStart = 0;
-        for (int i = 0; i < count; i++) {
-            View child = getChildAt(i);
-            if (child.getVisibility() == GONE) continue;
-            int cw = child.getMeasuredWidth(), ch = child.getMeasuredHeight();
-            if (curW > 0 && curW + cw > availW) {
-                rowStart[rowCount] = curStart; rowEnd[rowCount] = i;
-                rowWidth[rowCount] = curW; rowHeight[rowCount] = curH;
-                rowCount++; curStart = i; curW = cw; curH = ch;
-            } else {
-                curW += cw; curH = Math.max(curH, ch);
-            }
+    private static void measureChildMax(View child, int maxW, int childHSpec) {
+        int wSpec = maxW == Integer.MAX_VALUE
+            ? MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            : MeasureSpec.makeMeasureSpec(Math.max(0, maxW), MeasureSpec.AT_MOST);
+        child.measure(wSpec, childHSpec);
+    }
+
+    private static int slotHeight(TextView tv) {
+        int lh = tv.getLineHeight();
+        return lh > 0 ? lh + tv.getPaddingTop() + tv.getPaddingBottom() : 0;
+    }
+
+    private void layoutRow(View[] views, int y, int rh, int rw, int availW, int padL, boolean rtl) {
+        int n = views.length;
+        for (int i = 0; i < n; i++) {
+            View child = views[i];
+            boolean vis = child.getVisibility() != GONE;
+            layoutBuf.vis[i] = vis;
+            layoutBuf.w[i] = vis ? child.getMeasuredWidth() : 0;
+            layoutBuf.h[i] = vis ? child.getMeasuredHeight() : 0;
         }
-        if (curW > 0 || curH > 0) {
-            rowStart[rowCount] = curStart; rowEnd[rowCount] = count;
-            rowWidth[rowCount] = curW; rowHeight[rowCount] = curH;
-            rowCount++;
+        ComposerMetaLayout.placeRow(n, layoutBuf.w, layoutBuf.h, layoutBuf.vis, y, rh, rw, availW, padL, rtl,
+            layoutBuf.l, layoutBuf.t, layoutBuf.r, layoutBuf.b);
+        for (int i = 0; i < n; i++) {
+            if (layoutBuf.vis[i]) views[i].layout(layoutBuf.l[i], layoutBuf.t[i], layoutBuf.r[i], layoutBuf.b[i]);
         }
-        return rowCount;
     }
 
     private void syncPermStyle() {

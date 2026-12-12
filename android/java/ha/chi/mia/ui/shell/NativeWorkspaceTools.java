@@ -55,7 +55,6 @@ public final class NativeWorkspaceTools {
     NativeWorkspaceTools(Activity act, NativeTheme theme, WorkspaceColumns columns, WorkspaceFilesController files,
                          ComposerView composer, NativeChatView chatView, Supplier<ChatState> state,
                          Runnable beforeOpen, Runnable showFiles, Consumer<String> openTerminal) {
-        ToolPanel.initializeDevProcess();
         this.act = act;
         this.theme = theme;
         this.columns = columns;

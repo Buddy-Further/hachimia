@@ -2490,3 +2490,4 @@
 2490	Veuillez terminer la vérification supplémentaire du compte Google avant d'appeler les modèles
 2491	Connexion officielle · vérification de sécurité requise
 2492	Vérification du compte Google requise
+2493	L’Îlot d’activité intégré n’est pris en charge que dans l’application Android

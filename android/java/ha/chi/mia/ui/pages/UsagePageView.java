@@ -271,8 +271,8 @@ public final class UsagePageView extends FrameLayout implements CenterPageView {
         energyCard.bind(todayEnergy, todayEnErr, detailEnergy, detailEnErr, sysStats, sysBusy, sysErr);
         final int gen = enGen.incrementAndGet(); final Context appCtx = getContext().getApplicationContext();
         execIo(() -> {
-            NativeUsageClient.EnergyResult tdR = fetchToday ? NativeUsageClient.fetchEnergy(appCtx, EnergyModels.VIEW_DAY) : null;
-            NativeUsageClient.EnergyResult detR = needDetail ? (fetchToday && EnergyModels.VIEW_DAY.equals(view) ? tdR : NativeUsageClient.fetchEnergy(appCtx, view)) : null;
+            NativeUsageClient.EnergyPairResult ep = NativeUsageClient.fetchEnergyPair(appCtx, fetchToday, needDetail, view);
+            NativeUsageClient.EnergyResult tdR = ep.today(), detR = ep.detail();
             mainHandler.post(() -> {
                 if (destroyed || gen != enGen.get()) return;
                 if (tdR != null) { if (tdR.ok() && tdR.report() != null) { todayEnergy = tdR.report(); todayEnErr = ""; if (todayEnergy.sys() != null && sysStats == null) sysStats = todayEnergy.sys(); } else todayEnErr = tdR.error().isEmpty() ? "?" : tdR.error(); }

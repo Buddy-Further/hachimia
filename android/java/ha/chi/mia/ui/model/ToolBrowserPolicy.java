@@ -96,15 +96,31 @@ public final class ToolBrowserPolicy {
             || h.equals("hachimia.invalid") || h.endsWith(".hachimia.invalid");
     }
 
-    /** 纯 JVM 检查原始 URL（容忍路径/查询中的非 ASCII 字符）：拦死 file/content、内部虚拟域与网关端口。 */
+    /** 纯 JVM 检查原始 URL（容忍路径/查询中的非 ASCII 字符）：拦死危险协议、控制字符/缺斜杠混淆、内部虚拟域与网关端口。 */
     public static boolean isBlockedInternalUrl(String rawUrl, int gatewayPort) {
         if (rawUrl == null) return true;
         String s = rawUrl.trim();
-        if (s.isEmpty()) return true;
+        if (s.isEmpty() || s.startsWith("//") || s.startsWith(":")) return true;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c == 0x7f) return true;
+        }
         String low = s.toLowerCase(Locale.ROOT);
-        if (low.startsWith("file:") || low.startsWith("content:")) return true;
-        if (!low.startsWith("http://") && !low.startsWith("https://")) return false;
-        int schemeEnd = low.startsWith("https://") ? 8 : 7;
+        if (low.startsWith("file:") || low.startsWith("content:") || low.startsWith("javascript:")
+                || low.startsWith("vbscript:") || low.startsWith("view-source:") || low.startsWith("filesystem:")) {
+            return true;
+        }
+        int schemeEnd;
+        int defaultPort;
+        if (low.startsWith("https://")) { schemeEnd = 8; defaultPort = 443; }
+        else if (low.startsWith("http://")) { schemeEnd = 7; defaultPort = 80; }
+        else if (low.startsWith("wss://")) { schemeEnd = 6; defaultPort = 443; }
+        else if (low.startsWith("ws://")) { schemeEnd = 5; defaultPort = 80; }
+        else if (low.startsWith("http:") || low.startsWith("https:") || low.startsWith("ws:") || low.startsWith("wss:")) {
+            return true;
+        } else {
+            return false;
+        }
         int authEnd = s.length();
         for (int i = schemeEnd; i < s.length(); i++) {
             char c = s.charAt(i);
@@ -114,24 +130,30 @@ public final class ToolBrowserPolicy {
         String authority = s.substring(schemeEnd, authEnd);
         int at = authority.lastIndexOf('@');
         if (at >= 0) authority = authority.substring(at + 1);
-        if (authority.isEmpty()) return true;
+        if (authority.isEmpty() || authority.indexOf(' ') >= 0) return true;
         String host;
-        int port = low.startsWith("https://") ? 443 : 80;
+        int port = defaultPort;
         if (authority.startsWith("[")) {
             int close = authority.indexOf(']');
             if (close < 0) return true;
             host = authority.substring(0, close + 1);
             if (close + 1 < authority.length()) {
                 if (authority.charAt(close + 1) != ':') return true;
-                port = parsePort(authority.substring(close + 2));
-                if (port <= 0) return true;
+                String ps = authority.substring(close + 2);
+                if (!ps.isEmpty()) {
+                    port = parsePort(ps);
+                    if (port <= 0) return true;
+                }
             }
         } else {
             int colon = authority.lastIndexOf(':');
             if (colon >= 0) {
                 host = authority.substring(0, colon);
-                port = parsePort(authority.substring(colon + 1));
-                if (port <= 0) return true;
+                String ps = authority.substring(colon + 1);
+                if (!ps.isEmpty()) {
+                    port = parsePort(ps);
+                    if (port <= 0) return true;
+                }
             } else {
                 host = authority;
             }
@@ -140,12 +162,16 @@ public final class ToolBrowserPolicy {
     }
 
     private static int parsePort(String raw) {
-        if (raw == null || raw.isEmpty() || raw.length() > 5) return -1;
+        if (raw == null || raw.isEmpty()) return -1;
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
             if (c < '0' || c > '9') return -1;
         }
-        int p = Integer.parseInt(raw);
+        int i = 0;
+        while (i + 1 < raw.length() && raw.charAt(i) == '0') i++;
+        String trimmed = raw.substring(i);
+        if (trimmed.length() > 5) return -1;
+        int p = Integer.parseInt(trimmed);
         return p >= 1 && p <= 65535 ? p : -1;
     }
 

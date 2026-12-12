@@ -172,7 +172,10 @@ public final class NativeChatView extends FrameLayout implements BlockHostCallba
     }
     void setHasPendingPerm(boolean hasPending) { chrome.setHasPendingPerm(hasPending); }
     void setLiveStatus(boolean hasPending, LiveStatusModels.LiveSnapshot snap, String trackedRunId) { chrome.setLiveStatus(hasPending, snap, trackedRunId); }
-    void setOverlayCovered(boolean covered) { chrome.setOverlayCovered(covered); }
+    void setOverlayCovered(boolean covered) {
+        chrome.setOverlayCovered(covered);
+        adapter.setOverlayCovered(covered);
+    }
 
     int computeImeListLiftPx(int startLift, int endLift) {
         int cc = recyclerView.getChildCount();

@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -43,6 +44,23 @@ final class ToolWebPane extends FrameLayout {
     private static final Map<String, ToolWebPane> DOCUMENT_WORKERS = new ConcurrentHashMap<>();
     private record PreviewWorker(Function<WebResourceRequest, WebResourceResponse> handler, BooleanSupplier isOffline) {}
     private static final Map<String, PreviewWorker> PREVIEW_WORKERS = new ConcurrentHashMap<>();
+
+    interface WebViewRuntimeHooks {
+        void installServiceWorkerGuard();
+        void applyWebContentsDebugging(boolean enabled);
+    }
+
+    private static final WebViewRuntimeHooks DEFAULT_RUNTIME_HOOKS = new WebViewRuntimeHooks() {
+        @Override public void installServiceWorkerGuard() { installDevWorkerGuard(); }
+        @Override public void applyWebContentsDebugging(boolean enabled) { WebView.setWebContentsDebuggingEnabled(enabled); }
+    };
+    private static final Object WEBVIEW_HARDEN_LOCK = new Object();
+    private static final AtomicBoolean WEBVIEW_INITIALIZED = new AtomicBoolean(false);
+    private static final AtomicBoolean WORKER_GUARD_INSTALLED = new AtomicBoolean(false);
+    private static final AtomicBoolean HARDENED = new AtomicBoolean(false);
+    private static volatile boolean webContentsDebuggingDesired;
+    private static Boolean appliedWebContentsDebugging;
+    private static volatile WebViewRuntimeHooks runtimeHooks = DEFAULT_RUNTIME_HOOKS;
 
     record BundledAsset(String name, String mime) {}
     interface ReadApi { WebResourceResponse read(String pathAndQuery, String range); }
@@ -92,12 +110,77 @@ final class ToolWebPane extends FrameLayout {
         this.failed = failed;
     }
 
-    static void initializeDevProcess() {
+    static void initializeDevProcess() { ensureWebViewHardened(); }
+
+    static boolean isWebViewInitialized() { return WEBVIEW_INITIALIZED.get(); }
+
+    static boolean isWebContentsDebuggingDesired() { return webContentsDebuggingDesired; }
+
+    /** Record desired WebView debugging state without loading Chromium when false on a cold native process. */
+    static void setWebContentsDebuggingDesired(boolean desired) {
+        synchronized (WEBVIEW_HARDEN_LOCK) {
+            webContentsDebuggingDesired = desired;
+            if (desired) {
+                if (!Boolean.TRUE.equals(appliedWebContentsDebugging)) HARDENED.set(false);
+                ensureWebViewHardenedLocked();
+            } else if (WEBVIEW_INITIALIZED.get()) {
+                if (!Boolean.FALSE.equals(appliedWebContentsDebugging)) HARDENED.set(false);
+                boolean applied = applyWebDebugSafe(false);
+                HARDENED.set(WORKER_GUARD_INSTALLED.get() && applied);
+            }
+        }
+    }
+
+    /** Idempotent, thread-safe lazy Chromium hardening invoked immediately before any WebView creation. */
+    static void ensureWebViewHardened() {
+        if (HARDENED.get()) return;
+        synchronized (WEBVIEW_HARDEN_LOCK) {
+            ensureWebViewHardenedLocked();
+        }
+    }
+
+    private static void ensureWebViewHardenedLocked() {
         // Install global ServiceWorker guard (blocks external SW network loads while keeping verified document workers).
         // MainActivity writes 0 gateway cookies; do not globally disable CookieManager so BrowserToolPanel can use site cookies.
+        if (!WORKER_GUARD_INSTALLED.get()) {
+            try {
+                runtimeHooks.installServiceWorkerGuard();
+                WORKER_GUARD_INSTALLED.set(true);
+            } catch (RuntimeException unavailable) { /* Optional tool creation can fail separately from startup. */ }
+        }
+        boolean applied = applyWebDebugSafe(webContentsDebuggingDesired);
+        if (WORKER_GUARD_INSTALLED.get() || applied) {
+            WEBVIEW_INITIALIZED.set(true);
+        }
+        HARDENED.set(WORKER_GUARD_INSTALLED.get() && applied);
+    }
+
+    private static boolean applyWebDebugSafe(boolean enabled) {
+        if (Boolean.valueOf(enabled).equals(appliedWebContentsDebugging)) return true;
         try {
-            installDevWorkerGuard();
-        } catch (RuntimeException unavailable) { /* Optional tool creation can fail separately from startup. */ }
+            runtimeHooks.applyWebContentsDebugging(enabled);
+            appliedWebContentsDebugging = enabled;
+            return true;
+        } catch (RuntimeException unavailable) {
+            /* WebView provider unavailable in this process/JVM; retry on next WebView entry. */
+            return false;
+        }
+    }
+
+    static void resetHardeningForTest(WebViewRuntimeHooks hooks) {
+        synchronized (WEBVIEW_HARDEN_LOCK) {
+            WEBVIEW_INITIALIZED.set(false);
+            WORKER_GUARD_INSTALLED.set(false);
+            HARDENED.set(false);
+            webContentsDebuggingDesired = false;
+            appliedWebContentsDebugging = null;
+            runtimeHooks = hooks == null ? DEFAULT_RUNTIME_HOOKS : hooks;
+        }
+    }
+
+    static boolean isBlockedWorkerTarget(String host, String rawUrl) {
+        if (NativeHostBridge.isUiHost(host) || NativeHostBridge.isUiHostUrl(rawUrl)) return true;
+        return BrowserWebViewHelper.isForbiddenUrl(rawUrl);
     }
 
     static void registerPreviewWorker(String host, Function<WebResourceRequest, WebResourceResponse> handler) {
@@ -162,7 +245,8 @@ final class ToolWebPane extends FrameLayout {
                     WebResourceResponse resp = preview.handler().apply(request);
                     return resp != null ? resp : blocked();
                 }
-                if (BrowserWebViewHelper.isForbiddenUrl(raw)) return blocked();
+                String host = u == null ? null : u.getHost();
+                if (isBlockedWorkerTarget(host, raw)) return blocked();
                 if (hasActiveOfflinePreview() && !BrowserWebViewHelper.isLocalDataScheme(raw)) return blocked();
                 return null;
             }
@@ -171,6 +255,7 @@ final class ToolWebPane extends FrameLayout {
 
     void start(int background) {
         if (web != null) return;
+        ensureWebViewHardened();
         WebView view;
         try { view = new WebView(getContext()); }
         catch (RuntimeException unavailable) { post(failed); return; }

@@ -30,7 +30,7 @@ import { prepareMediaRefs } from "./inlinemedia.mjs";
 import { pathWatch, putPathNote, settlePathNote, takePathNote } from "./pathnote.mjs";
 import { claudeSeal, sealStillValid } from "./claudeseal.mjs";
 import { tamperNote, tamperRecord, tamperRetell } from "./tamper.mjs";
-import { SPOOF_NOTE, checkSessionAsync, integrityNote, neutralizeMarkers, sealSessionAsync, sessionAnchorAsync } from "./integrity.mjs";
+import { SPOOF_NOTE, checkSessionAsync, integrityNote, neutralizeMarkers, sealSessionAsync } from "./integrity.mjs";
 import { projectRisks, projectTrusted, trustProject } from "./projtrust.mjs";
 import { checkAppFiles } from "./appfiles.mjs";
 import { pathBlocked } from "./files.mjs";
@@ -479,7 +479,7 @@ export async function startRun(item) {
     lastEvAt: startedAt,
     child: null, aborted: false, ended: false, preSpawn: true,
     provider: P.id,                    // 这一轮用的那家：记 token、删接口前查占用都看它
-    log: [], pend: null, pendTimer: null,
+    log: [], pend: null, pendTimer: null, lastDeltaFlushAt: 0,
     sched: item.sched || null,         // 定时任务跑的：{ taskId, runKey }（结束时 sched.mjs 记运行记录）
     unattended: !!item.unattended,     // 没人看着：要确认的一律拒绝
     // 被系统结束后「重发」要按原样发：项目、钉的模型、权限模式、附加目录都记进运行标记（0.6.9 审计 195-AA.5）
@@ -637,11 +637,6 @@ export async function startRun(item) {
     run.exec = { provider: P.id, model: model || "", effort: effort || "" };
   }
   const sfile = () => run.sessionId ? findSessionFile(String(run.sessionId), run.cwd)?.file : null;
-  let integ = await checkSessionAsync(run.sessionId, sfile());
-  run.sealBase = run.sessionId ? { sid: run.sessionId, ...(await sessionAnchorAsync(sfile())) } : null;
-  if (run.sealBase) saveRunMark();
-  if (run.aborted) { log("⏹ 起进程前已停止"); return endRun(run, { durationMs: 0 }); }
-
   const allowed = capList([...(SETTINGS.allowedTools || []), ...(Array.isArray(item.allowedTools) ? item.allowedTools : [])], 400, 512, 8192);
   const disallowed = capList([...(SETTINGS.disallowedTools || []), ...(Array.isArray(item.disallowedTools) ? item.disallowedTools : [])], 400, 512, 8192);
   const addDirsList = collectAddDirs(cwd, item, P);
@@ -655,8 +650,10 @@ export async function startRun(item) {
   if (run.aborted) { log("⏹ 查设备工具时停止"); return endRun(run, { durationMs: 0 }); }
 
   if (prepareUc(run, emit)) return;
-  if (!integ) integ = await checkSessionAsync(run.sessionId, sfile());
-  run.sealBase = run.sessionId ? { sid: run.sessionId, ...(await sessionAnchorAsync(sfile())) } : null;
+  // 起进程紧前单次全文件扫描同时核验封签并拍底，避免重复 4× SHA-256 哈希与重复 saveRunMark
+  const sf = sfile();
+  const { flag: integ, anchor } = await checkSessionAsync(run.sessionId, sf, { withAnchor: true });
+  run.sealBase = run.sessionId ? { sid: run.sessionId, ...(anchor || {}) } : null;
   if (run.sealBase) saveRunMark();
   if (run.aborted || run.ended) { log("⏹ 起进程前已停止"); return endRun(run, { durationMs: 0 }); }
 

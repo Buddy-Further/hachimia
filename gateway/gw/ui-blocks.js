@@ -713,6 +713,115 @@ function safeSplit(src, from) {
   return candidates.length >= 2 ? candidates[candidates.length - 2] : -1;
 }
 
+/**
+ * 流式尾段排版稳定（仅作用于实时未冻结尾段的中间帧；run_end / finalizeTextSegment 仍按原文全量解析，最终结果不变）：
+ *  - 行首只有半截块标记（#、-、1.、>、```lang 未换行等）时先压住这一行，等能判断类型再出，避免"先是普通字再变标题/列表"；
+ *  - 表格在分隔行到达前先压住表头行，已成形表格压住未写完的最后一行，避免"先是一串竖线再变表格"；
+ *  - 末行未闭合的 **、~~、` 、[链接]( 提前闭合或隐藏，避免"先露星号再消失变粗"导致整行左移重排。
+ */
+var STREAM_MARKER_ONLY_RE = /^[ \t]*(?:#{1,6}|[-*+]|\d{1,9}[.)]?|>+(?:[ \t]*>)*|[-=_*]{1,2}|\$\$?|\\\[?)[ \t]*$/;
+var STREAM_FENCE_RE = /^[ \t]*(`{3,}|~{3,})/;
+var STREAM_TBL_ROW_RE = /^[ \t]*\|/;
+var STREAM_TBL_SEP_RE = /^[ \t]*\|?[ \t]*:?-{1,}:?[ \t]*(\|[ \t]*:?-*:?[ \t]*)*\|?[ \t]*$/;
+var STREAM_URL_PREFIXES = ["https://", "http://", "mailto:", "file://"];
+
+function countPipes(line) {
+  var c = 0;
+  for (var i = 0; i < line.length; i++) if (line[i] === "|" && line[i - 1] !== "\\") c++;
+  return c;
+}
+
+function closeStreamInline(line) {
+  var stack = [], i = 0, n = line.length;
+  while (i < n) {
+    var c = line[i];
+    if (c === "\\" && i + 1 < n) { i += 2; continue; }
+    var top = stack.length ? stack[stack.length - 1] : null;
+    if (c === "`") {
+      if (top && top.m === "`") stack.pop(); else stack.push({ m: "`", at: i });
+      i++; continue;
+    }
+    if (top && top.m === "`") { i++; continue; }
+    if (c === "*" && line[i + 1] === "*") {
+      var bi = -1;
+      for (var k = stack.length - 1; k >= 0; k--) if (stack[k].m === "**") { bi = k; break; }
+      if (bi >= 0) stack.splice(bi); else if (line[i + 2] !== " ") stack.push({ m: "**", at: i });
+      i += 2; continue;
+    }
+    if (c === "~" && line[i + 1] === "~") {
+      var si = -1;
+      for (var k2 = stack.length - 1; k2 >= 0; k2--) if (stack[k2].m === "~~") { si = k2; break; }
+      if (si >= 0) stack.splice(si); else stack.push({ m: "~~", at: i });
+      i += 2; continue;
+    }
+    i++;
+  }
+  var out = line;
+  var topOpen = stack.length ? stack[stack.length - 1] : null;
+  if (topOpen && (topOpen.m === "**" || topOpen.m === "~~") && out.length > topOpen.at + 2
+      && out[out.length - 1] === topOpen.m[0] && out[out.length - 2] !== topOpen.m[0]) {
+    out = out.slice(0, -1);
+  }
+  for (var j = stack.length - 1; j >= 0; j--) {
+    var op = stack[j];
+    if (out.slice(op.at + op.m.length).trim() === "") out = out.slice(0, op.at);
+    else out += op.m;
+  }
+  if (!stack.length) out = out.replace(/(^|[ \t\u3000(\uff08])[*~_]{1,3}$/, "$1");
+  var lm = /(!?)\[([^\[\]\n]*)\]\(([^)\s]*)$/.exec(out);
+  if (lm && !lm[1] && (!lm[3] || SAFE_URL_RE.test(lm[3]) || STREAM_URL_PREFIXES.some(function (p) {
+    return p.indexOf(lm[3].toLowerCase()) === 0;
+  }))) {
+    out = out.slice(0, lm.index) + lm[2];
+  }
+  return out;
+}
+
+function stabilizeStreamTail(src) {
+  var s = String(src || "");
+  if (!s) return s;
+  var lines = s.split("\n");
+  var inFence = null;
+  for (var i = 0; i < lines.length - 1; i++) {
+    var fm = STREAM_FENCE_RE.exec(lines[i]);
+    if (fm) {
+      if (!inFence) inFence = fm[1][0];
+      else if (fm[1][0] === inFence && /^[ \t]*(`{3,}|~{3,})[ \t]*$/.test(lines[i])) inFence = null;
+    }
+  }
+  var last = lines[lines.length - 1];
+  if (inFence) {
+    if (/^[ \t]*[`~]{1,}[ \t]*$/.test(last) && last.trim()) lines.pop();
+    return lines.join("\n");
+  }
+  if (STREAM_FENCE_RE.test(last) || /^[ \t]*`{1,2}$/.test(last)) {
+    lines.pop();
+    return lines.join("\n");
+  }
+  var lastIdx = lines.length - 1;
+  var trailingEmpty = last === "";
+  var tEnd = trailingEmpty ? lastIdx - 1 : lastIdx;
+  var tStart = tEnd;
+  while (tStart >= 0 && STREAM_TBL_ROW_RE.test(lines[tStart])) tStart--;
+  tStart++;
+  if (tStart <= tEnd) {
+    var sepIdx = tStart + 1;
+    var sepDone = sepIdx <= tEnd && sepIdx < lastIdx
+      && STREAM_TBL_SEP_RE.test(lines[sepIdx]) && lines[sepIdx].indexOf("-") >= 0;
+    if (!sepDone) {
+      lines.length = tStart;
+    } else if (!trailingEmpty && lastIdx > sepIdx
+        && (!/\|[ \t]*$/.test(last) || countPipes(last) < countPipes(lines[tStart]))) {
+      lines.pop();
+    }
+    return lines.join("\n");
+  }
+  last = closeStreamInline(last);
+  if (STREAM_MARKER_ONLY_RE.test(last) && last.trim()) last = "";
+  lines[lines.length - 1] = last;
+  return lines.join("\n");
+}
+
 function indentOf(line) {
   var m = /^[ \t]*/.exec(line);
   return m ? m[0].replace(/\t/g, "    ").length : 0;
@@ -1943,7 +2052,7 @@ function reduceLiveEvent(st, ev) {
       st.segFrozenBlocks = 0;
       st.segOpenProse = null;
       st.segTailCount = 0;
-      var fullBlocks = parseMarkdownBlocks(st.segText, {
+      var fullBlocks = parseMarkdownBlocks(stabilizeStreamTail(st.segText), {
         msgId: st.msgId, role: "assistant", streaming: true,
         blockIndexOffset: 0, idPrefix: st.msgId + ":s" + st.segSeq + "b", mergeProse: st.mergeProse, wroteMap: st.wroteMap
       });
@@ -1981,7 +2090,7 @@ function reduceLiveEvent(st, ev) {
         st.segFrozenBlocks += newlyFrozen.length;
       }
     }
-    var tailSlice = st.segText.slice(st.segFrozenChar);
+    var tailSlice = stabilizeStreamTail(st.segText.slice(st.segFrozenChar));
     var tailBlocks = tailSlice ? parseMarkdownBlocks(tailSlice, {
       msgId: st.msgId, role: "assistant", streaming: true,
       blockIndexOffset: st.mergeProse ? st.segFrozenRawCount : st.segFrozenBlocks,
@@ -2355,7 +2464,7 @@ function reduceLiveEvent(st, ev) {
           st.segFrozenBlocks = 0;
           st.segOpenProse = null;
           st.segTailCount = 0;
-          var reBlocks = st.segText ? parseMarkdownBlocks(st.segText, {
+          var reBlocks = st.segText ? parseMarkdownBlocks(stabilizeStreamTail(st.segText), {
             msgId: st.msgId, role: "assistant", streaming: true,
             blockIndexOffset: 0, idPrefix: st.msgId + ":s" + st.segSeq + "b", mergeProse: st.mergeProse, wroteMap: st.wroteMap
           }) : [];
@@ -2926,6 +3035,7 @@ exports.isBgShellResult = isBgShellResult;
 exports.summarizeToolInput = summarizeToolInput;
 exports.summarizeGroupTitle = summarizeGroupTitle;
 exports.safeSplit = safeSplit;
+exports.stabilizeStreamTail = stabilizeStreamTail;
 exports.parseInline = parseInline;
 exports.texToUnicodeSpans = texToUnicodeSpans;
 exports.isComplexMath = isComplexMath;

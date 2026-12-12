@@ -16,6 +16,7 @@ import ha.chi.mia.ui.model.WorkspaceDirPolicy;
 import ha.chi.mia.ui.net.DevBridgeClient;
 import ha.chi.mia.ui.net.NativeActionClient;
 import ha.chi.mia.ui.net.NativeDrawerClient;
+import ha.chi.mia.ui.net.ParallelNet;
 import ha.chi.mia.ui.store.Store;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.UiPrefsStore;
@@ -203,8 +204,11 @@ public final class NativeSessionMetaSync {
         final String pMod = pin != null && pin.get("model") instanceof String s ? s : null;
         final String pEff = pin != null && pin.get("effort") instanceof String s ? s : null;
         io.execute(() -> {
-            ComposerModels.SessionModelInfo info = NativeActionClient.fetchSessionModel(act, sid, pProv, pMod, pEff);
-            ComposerModels.ModelsCatalog cat = NativeActionClient.fetchModelsCatalog(act, sid, null, pin, pProj);
+            var pair = ParallelNet.pair(
+                () -> NativeActionClient.fetchSessionModel(act, sid, pProv, pMod, pEff), () -> ComposerModels.SessionModelInfo.EMPTY,
+                () -> NativeActionClient.fetchModelsCatalog(act, sid, null, pin, pProj), () -> null);
+            ComposerModels.SessionModelInfo info = pair.first();
+            ComposerModels.ModelsCatalog cat = pair.second();
             ui.post(() -> {
                 ChatState current = store.getState();
                 if (host.isDestroyed() || ticket != modelRead || current.viewGen() != capturedGen

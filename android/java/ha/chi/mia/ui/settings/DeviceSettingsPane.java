@@ -21,6 +21,7 @@ import ha.chi.mia.ui.model.SettingsDeviceModels.A11yStatus;
 import ha.chi.mia.ui.model.SettingsDeviceModels.DeviceToolToggle;
 import ha.chi.mia.ui.model.SettingsDeviceModels.DeviceToolsStatus;
 import ha.chi.mia.ui.model.SettingsDeviceModels.NotifyStatus;
+import ha.chi.mia.ui.net.ParallelNet;
 import ha.chi.mia.ui.net.SettingsCoreClient;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.widgets.FormControlsKit;
@@ -37,7 +38,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
-/** 原生设置「设备与权限」分类页（catId = "device"）：Shizuku 提权卡片、通知开关与系统引导、13 项设备工具与无障碍。 */
+/** 原生设置「设备与权限」分类页（catId = "device"）：Shizuku 提权、通知、工作岛与 13 项设备工具。 */
 public final class DeviceSettingsPane extends FrameLayout implements SettingsCatPane {
     private static final String CAT_ID = "device";
     private static final int MP = ViewGroup.LayoutParams.MATCH_PARENT, WC = ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -48,10 +49,11 @@ public final class DeviceSettingsPane extends FrameLayout implements SettingsCat
     private final Context appCtx;
     private final SettingsHost host;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService statusIo = daemonIo("hachimia-set-dev-io"), actionIo = daemonIo("hachimia-set-dev-act");
+    private final ExecutorService statusIo = ParallelNet.newBoundedDaemonPool("hachimia-set-dev-io", 3), actionIo = daemonIo("hachimia-set-dev-act");
     private final ScrollView scrollView;
     private final TextView headingView, notifyRetryBtn, notifySysBtn, devRetryBtn, a11yIdleSaveBtn, a11yStateTv, a11yHowTv, a11ySysBtn;
     private final DeviceShizukuCard shizukuCard;
+    private final DeviceWorkIslandCard islandCard;
     private final PageShellKit.CardList notifyCard, devCard;
     private final FormControlsKit.SettingBlock notifyBlock, devMasterBlock;
     private final PageShellKit.BannerView notifyErrBanner, notifyWarnBanner, devErrBanner;
@@ -120,6 +122,16 @@ public final class DeviceSettingsPane extends FrameLayout implements SettingsCat
         notifyBodyBox.addView(wrapBtnBar(ctx, theme.dp(8), notifySysBtn));
         notifyBlock.addBodyView(notifyBodyBox); notifyCard.addRow(notifyBlock);
         wrap.addView(notifyCard, DeviceShizukuCard.lp(MP, WC, 0, 0, 0, theme.dp(12)));
+
+        // Section 2.5: Built-in Work Island Card
+        islandCard = new DeviceWorkIslandCard(ctx, theme, new DeviceWorkIslandCard.Callbacks() {
+            @Override public int activeVisit() { return activeVisit; }
+            @Override public boolean isVisible(int visit) { return isPaneVisible(visit); }
+            @Override public boolean execStatusIo(Runnable task) { return submit(statusIo, task); }
+            @Override public boolean execActionIo(Runnable task) { return submit(actionIo, task); }
+            @Override public void toast(int visit, String msg) { toastIfVisible(visit, msg); }
+        });
+        wrap.addView(islandCard, DeviceShizukuCard.lp(MP, WC, 0, 0, 0, theme.dp(12)));
 
         // Section 3: 13 Device Tools & Accessibility Card
         devCard = new PageShellKit.CardList(ctx, theme); devCard.setContentPaddingDp(14, 2); devCard.setVisibility(GONE);
@@ -196,15 +208,15 @@ public final class DeviceSettingsPane extends FrameLayout implements SettingsCat
         if (grantDeadlineMs > SystemClock.uptimeMillis() && grantLeaveGen == leaveGen) startA11yGrantPoll(grantLeaveGen, grantWasOn, grantWasMode, grantDeadlineMs);
     }
     @Override public boolean onBackPressed() { if (confirmDialog != null && confirmDialog.isShowing()) { dismissDialog(); return true; } return false; }
-    @Override public void onLanguageChanged() { refreshTexts(); shizukuCard.onLanguageChanged(); if (notifyStatus != null) renderNotify(notifyStatus); if (lastDev != null) renderDev(lastDev, devErrBox.getVisibility() == VISIBLE); }
+    @Override public void onLanguageChanged() { refreshTexts(); shizukuCard.onLanguageChanged(); islandCard.onLanguageChanged(); if (notifyStatus != null) renderNotify(notifyStatus); if (lastDev != null) renderDev(lastDev, devErrBox.getVisibility() == VISIBLE); }
     @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); windowVisible = getWindowVisibility() == VISIBLE; }
     @Override protected void onWindowVisibilityChanged(int visibility) { super.onWindowVisibilityChanged(visibility); windowVisible = (visibility == VISIBLE); if (!windowVisible) stopAllPolling(); }
     @Override protected void onDetachedFromWindow() { windowVisible = false; stopAllPolling(); super.onDetachedFromWindow(); }
-    @Override public void destroy() { destroyed = true; leaveGen++; paneAttached = false; windowVisible = false; grantDeadlineMs = 0L; stopAllPolling(); dismissDialog(); shizukuCard.destroy(); mainHandler.removeCallbacksAndMessages(null); statusIo.shutdownNow(); actionIo.shutdownNow(); }
+    @Override public void destroy() { destroyed = true; leaveGen++; paneAttached = false; windowVisible = false; grantDeadlineMs = 0L; stopAllPolling(); dismissDialog(); shizukuCard.destroy(); islandCard.destroy(); mainHandler.removeCallbacksAndMessages(null); statusIo.shutdownNow(); actionIo.shutdownNow(); }
 
     @Override public void applyTheme(NativeTheme next) {
         if (next == null) return;
-        theme = next; DeviceShizukuCard.styleTv(headingView, next, 17f, true, next.fg); shizukuCard.applyTheme(next);
+        theme = next; DeviceShizukuCard.styleTv(headingView, next, 17f, true, next.fg); shizukuCard.applyTheme(next); islandCard.applyTheme(next);
         notifyCard.applyTheme(next); notifyBlock.applyTheme(next); notifyErrBanner.applyTheme(next); notifyWarnBanner.applyTheme(next);
         notifyDoneRow.applyTheme(next); notifyDoneSw.applyTheme(next); notifyAskRow.applyTheme(next); notifyAskSw.applyTheme(next);
         PageShellKit.StyledButton.styleButton(notifyRetryBtn, next, "ghost", true); PageShellKit.StyledButton.styleButton(notifySysBtn, next, "ghost", true);
@@ -238,9 +250,9 @@ public final class DeviceSettingsPane extends FrameLayout implements SettingsCat
         a11yIdleRow.setTitle(NativeTheme.t("空闲多久自动关（分钟）")); a11yIdleSaveBtn.setText(NativeTheme.t("保存")); a11ySysBtn.setText(NativeTheme.t("去系统无障碍设置"));
     }
 
-    private void loadAll(int visit) { shizukuCard.loadStatus(visit); loadNotify(visit); loadDev(visit); }
+    private void loadAll(int visit) { shizukuCard.loadStatus(visit); loadNotify(visit); islandCard.loadStatus(visit); loadDev(visit); }
     private void stopAllPolling() {
-        shizukuCard.stopPolling(); notifyPollGen.incrementAndGet(); devPollGen.incrementAndGet();
+        shizukuCard.stopPolling(); islandCard.stopPolling(); notifyPollGen.incrementAndGet(); devPollGen.incrementAndGet();
         if (pendingNotifyPoll != null) { mainHandler.removeCallbacks(pendingNotifyPoll); pendingNotifyPoll = null; }
         if (pendingDevPoll != null) { mainHandler.removeCallbacks(pendingDevPoll); pendingDevPoll = null; }
     }

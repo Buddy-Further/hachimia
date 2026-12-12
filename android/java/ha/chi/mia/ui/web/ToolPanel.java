@@ -23,8 +23,13 @@ import ha.chi.mia.ui.theme.ThemeTokens;
 
 /** Native window chrome. A closed non-terminal panel always discards its content view. */
 public abstract class ToolPanel extends LinearLayout {
-    /** Run after the host's legacy guard, and only in the isolated dev package. */
-    public static void initializeDevProcess() { ToolWebPane.initializeDevProcess(); }
+    /** Idempotent lazy Chromium hardening entry point (safe to call before any WebView creation). */
+    public static void ensureWebViewHardened() { ToolWebPane.ensureWebViewHardened(); }
+    public static void setWebContentsDebuggingDesired(boolean desired) { ToolWebPane.setWebContentsDebuggingDesired(desired); }
+    public static boolean isWebViewInitialized() { return ToolWebPane.isWebViewInitialized(); }
+    public static boolean isWebContentsDebuggingDesired() { return ToolWebPane.isWebContentsDebuggingDesired(); }
+    /** Backwards-compatible alias for explicit WebView hardening; not called on pure-native cold start. */
+    public static void initializeDevProcess() { ToolWebPane.ensureWebViewHardened(); }
 
     // Match the web toolbar's compact actions and 20dp icon without shrinking the 44dp close hit area.
     private static final int HEADER_DP = 44;

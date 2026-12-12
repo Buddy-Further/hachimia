@@ -635,6 +635,10 @@ final class Priv {
                     resp = new JSONObject().put("ok", true);
                     break;
                 }
+                case "island_status": resp = Notify.get(ctx).islandStatus(); break;
+                case "island_set": Notify.get(ctx).islandSet(req); resp = Notify.get(ctx).islandStatus(); break;
+                case "island_preview": resp = Notify.get(ctx).islandPreview(); break;
+                case "island_promo_settings": Notify.get(ctx).openIslandPromoSettings(); resp = new JSONObject().put("ok", true); break;
                 case "share_logs": resp = Share.send(ctx, Share.bundleLogs(ctx), "application/zip"); break;
                 case "factory_reset": {
                     // 设置页「恢复初始设置」：这里只请界面弹原生确认框（MainActivity.askFactoryReset），执行要用户在框里点；
@@ -908,6 +912,9 @@ final class Priv {
             case "a11y_settings":
             case "open_manager":
             case "notify_set":
+            case "island_set":
+            case "island_preview":
+            case "island_promo_settings":
             case "share_logs":
             case "share_file":
                 return true;

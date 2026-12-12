@@ -25,13 +25,28 @@ const RING_MAX = 4000;
 // 条数之外再按字节封顶：一条 Write / Edit 的入参可能几 MB，4000 条全是这种就是几个 GB（审查 10-29 L1）。
 // 挤掉的那段续不上时 hello 会改从各轮的 log 重放，不丢东西
 const RING_BYTES = 32 * 1024 * 1024;
-// 进程内订阅者：可选集成（如工作岛）不用再开一条 HTTP SSE，也不占令牌。
+// 进程内订阅者：可选集成（如内置工作岛）不用再开一条 HTTP SSE，也不占令牌。
 const SUBSCRIBERS = new Set();
+// 仅给宿主通知流（/api/events?notify=1）附加的 hello 扩展字段（如当前内置工作岛快照）
+const HELLO_NOTIFY_PROVIDERS = new Set();
 
 /** 订阅每个事件；返回取消订阅的函数。订阅者出错不影响主流程。 */
 export function onPublish(fn) {
   SUBSCRIBERS.add(fn);
   return () => SUBSCRIBERS.delete(fn);
+}
+
+/** 为 /api/events?notify=1 的 hello 快照注册附加字段提供者，不污染聊天流。 */
+export function registerNotifyHello(fn) {
+  HELLO_NOTIFY_PROVIDERS.add(fn);
+  return () => HELLO_NOTIFY_PROVIDERS.delete(fn);
+}
+
+/** 仅向宿主通知流（?notify=1）推送事件，不入环形缓冲也不占用主聊天流带宽。 */
+export function publishNotify(ev) {
+  if (!BUS.clients.size) return;
+  const line = Buffer.from(`data: ${JSON.stringify(ev)}\n\n`);
+  for (const c of BUS.clients) if (c.__notify) busWrite(c, line);
 }
 
 let publishing = false;
@@ -50,8 +65,8 @@ function emitOne(ev, json) {
   let drop = 0;
   while (drop < BUS.ring.length - 1 && (BUS.ring.length - drop > RING_MAX || BUS.bytes > RING_BYTES)) BUS.bytes -= BUS.ring[drop++].line.length;
   if (drop) BUS.ring.splice(0, drop);
-  for (const fn of SUBSCRIBERS) { try { fn(ev, seq); } catch {} }
   if (BUS.clients.size) for (const c of BUS.clients) busWrite(c, line);
+  for (const fn of SUBSCRIBERS) { try { fn(ev, seq); } catch {} }
 }
 
 export function publish(ev) {
@@ -271,15 +286,25 @@ export async function routeBus(req, res, u, p) {
       logSseRecover(k, `[sse] 恢复重连 why=${k} resume=${resume} catchup=${catchup} seq=${since}->${BUS.seq}${idle ? ` idle=${Math.round(idle / 1000)}s` : ""}`);
     }
     const cid = `${BOOT}-${(++cidSeq).toString(36)}`;
+    const notifyClient = u.searchParams.get("notify") === "1";
+    const helloExtra = {};
+    if (notifyClient) {
+      for (const fn of HELLO_NOTIFY_PROVIDERS) {
+        try { Object.assign(helloExtra, fn() || {}); } catch {}
+      }
+    }
     // 要补发的先按条取成快照（这一刻的样子；之后的增量走下面的队列），再按对端的接收速度逐条写：
     // 以前拼成一整个字符串一次写出，整轮重放几十 MB 时就是双份内存，对端不收还全堆在缓冲里（审查 v0513b 低-4）
-    const head = "retry: 1500\n\n" + `data: ${JSON.stringify({ type: "hello", boot: BOOT, cid, busSeq: BUS.seq, resume, ...(resume ? { catchup } : {}), ...snapshot() })}\n\n`;
+    const head = "retry: 1500\n\n" + `data: ${JSON.stringify({ type: "hello", boot: BOOT, cid, busSeq: BUS.seq, resume, ...(resume ? { catchup } : {}), ...snapshot(), ...helloExtra })}\n\n`;
     const tail = `id: ${BOOT}.${BUS.seq}\ndata: {"type":"sync"}\n\n`;
     let lines;
     if (resume) {
       lines = [head];
       for (const l of catchupLines) lines.push(l);
       lines.push(tail);
+    } else if (notifyClient) {
+      // 宿主通知流（?notify=1）已在 hello 中携带权威 snapshot() 与 workIsland 快照，跳过整轮 run.log 重放避免海量 delta 阻塞实时帧
+      lines = [head, tail];
     } else {
       // 续不上（网关重启过 / 断得太久）：把正在跑的每一轮从头重放（前端按会话自己认领）。
       // 边写边序列化，不先整轮 JSON.stringify 成一个数组（那等于把 run.log 再复制一份，0.6.9 审计 195-T.3）。
@@ -302,8 +327,14 @@ export async function routeBus(req, res, u, p) {
         yield tail;
       })();
     }
-    // 同时连着的事件流有上限：一直开新连接不关的，最早那条让位
-    if (BUS.clients.size >= CLIENTS_MAX) { const old = BUS.clients.values().next().value; dropClient(old); try { old.destroy(); } catch {} }
+    // 同时连着的事件流有上限：优先挤掉非通知流的普通旧连接，避免 Notify 长连接被频繁误踢
+    if (BUS.clients.size >= CLIENTS_MAX) {
+      let victim = null;
+      for (const c of BUS.clients) { if (!c.__notify) { victim = c; break; } }
+      if (!victim) victim = BUS.clients.values().next().value;
+      dropClient(victim); try { victim.destroy(); } catch {}
+    }
+    res.__notify = notifyClient;
     res.__replaying = true;
     res.__q = [];                     // 补发期间新来的事件先排在这里，补完接着发，顺序不乱
     res.__qb = 0;

@@ -21,6 +21,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.function.Supplier;
 
 /**
  * 原生设置核心网关客户端：/api/settings、/api/ui、/api/safe-mode、/api/fonts、/api/exec-mode、
@@ -63,6 +65,8 @@ public final class SettingsCoreClient {
     public record PrivActionResult(boolean ok, String message, String phantom, boolean hasStatus, SettingsDeviceModels.PrivStatus status) {}
     public record NotifyResult(boolean ok, SettingsDeviceModels.NotifyStatus status, String error) {}
     public record DeviceToolsResult(boolean ok, SettingsDeviceModels.DeviceToolsStatus status, String error) {}
+    public record RunPaneBundle(SettingsResult settings, ExecModeResult execMode, PrivStatusResult privStatus) {}
+    public record GeneralPaneBundle(FontsResult fonts, UiPrefsResult uiPrefs) {}
 
     private SettingsCoreClient() {}
 
@@ -243,6 +247,23 @@ public final class SettingsCoreClient {
     public static OpResult openA11ySettings(Context ctx) {
         DevBridgeClient.FetchResult r = DevBridgeClient.postJsonWithAutoRefresh(ctx, "/api/app/a11y_settings", Map.of(), TIMEOUT_FAST_MS);
         return r.ok() ? parseOpBody(r.body()) : new OpResult(false, errOf(r.error()));
+    }
+
+    /** 并行拉取「后台与并行」三项独立状态：/api/settings + /api/exec-mode + /api/priv/status。 */
+    public static RunPaneBundle fetchRunPaneBundle(Context ctx) {
+        return fetchRunPaneBundleWith(() -> fetchSettings(ctx), () -> fetchExecMode(ctx), () -> fetchPrivStatus(ctx), null);
+    }
+    static RunPaneBundle fetchRunPaneBundleWith(Supplier<SettingsResult> sCall, Supplier<ExecModeResult> eCall, Supplier<PrivStatusResult> pCall, ExecutorService exec) {
+        var t = ParallelNet.triple(exec, sCall, () -> new SettingsResult(false, null, "?"), eCall, () -> new ExecModeResult(false, null, "?"), pCall, () -> new PrivStatusResult(false, null, "?"));
+        return new RunPaneBundle(t.first(), t.second(), t.third());
+    }
+    /** 并行拉取「通用设置」两项独立远端状态：/api/fonts + /api/ui。 */
+    public static GeneralPaneBundle fetchGeneralPaneBundle(Context ctx) {
+        return fetchGeneralPaneBundleWith(() -> fetchFonts(ctx), () -> fetchUiPrefs(ctx), null);
+    }
+    static GeneralPaneBundle fetchGeneralPaneBundleWith(Supplier<FontsResult> fCall, Supplier<UiPrefsResult> uCall, ExecutorService exec) {
+        var p = ParallelNet.pair(exec, fCall, () -> new FontsResult(false, SettingsDeviceModels.UserFontList.EMPTY, "?"), uCall, () -> new UiPrefsResult(false, Map.of(), "?"));
+        return new GeneralPaneBundle(p.first(), p.second());
     }
 
     // ── Pure-JVM Testable Parsers & Allowlist Helpers ────────────────────────

@@ -13,12 +13,13 @@ import { SETTINGS, saveSettings } from "./settings-store.mjs";
 import { writeAtomic } from "./statefile.mjs";
 import { clampAutoCompact } from "./models.mjs";
 import { ghProxyEnabled } from "./pget.mjs";
+import { applyWorkIslandSetting } from "./work-island.mjs";
 
 // 设置回执只带认识的字段：设置文件能手改、能从旧版 / 分享的预置带过来，里面可能有类凭据字段。
 // 以前直接展开 SETTINGS，GET 和保存回执会把它们原样送回界面（FIND-052）。
 const VIEW_KEYS = ["model", "permissionMode", "guard", "addDirs", "effort", "allowedTools", "disallowedTools",
   "autoCompactWindow", "provider", "memGuard", "autoClean", "maxParallel", "idleCompaction",
-  "titleModel", "hiddenProviders", "remoteNotices", "ghProxy", "permNotice", "permMigrated"];
+  "titleModel", "hiddenProviders", "remoteNotices", "ghProxy", "builtinWorkIsland", "permNotice", "permMigrated"];
 const settingsView = () => ({ ...Object.fromEntries(VIEW_KEYS.filter((k) => k in SETTINGS).map((k) => [k, SETTINGS[k]])), ghProxy: ghProxyEnabled() });
 
 // ── 路由：/api/settings ──
@@ -138,6 +139,7 @@ export async function routeSettings(req, res, u, p) {
       if ("idleCompaction" in b) SETTINGS.idleCompaction = !!b.idleCompaction;
       if ("remoteNotices" in b) SETTINGS.remoteNotices = !!b.remoteNotices;
       if ("ghProxy" in b) SETTINGS.ghProxy = !!b.ghProxy;
+      if ("builtinWorkIsland" in b) SETTINGS.builtinWorkIsland = !!b.builtinWorkIsland;
       // 存储的自动清理（D10）：开关 + 频次（每天 / 每周 / 每月）
       if (b.autoClean && typeof b.autoClean === "object") {
         const a = SETTINGS.autoClean || {};
@@ -181,6 +183,7 @@ export async function routeSettings(req, res, u, p) {
         log(`已切换厂商 → ${PROVIDER.id}  上游 ${CFG.upstream}  ${API_KEY ? "有密钥" : (PROVIDER.login ? "走登录态" : "无密钥")}`);
       }
       if ("idleCompaction" in b && !SETTINGS.idleCompaction) idleDisarmAll();
+      if ("builtinWorkIsland" in b) applyWorkIslandSetting();
       if (permChanged) { SETTINGS.permissionMode = prevSettings.permissionMode; setPermMode(nextPerm, { persist: false }); }
       if (pumpMore) setImmediate(() => { publishState(); pump(); });
       log(`设置已更新 provider=${PROVIDER.id} model=${SETTINGS.model || "(默认)"} effort=${SETTINGS.effort} autoCompact=${SETTINGS.autoCompactWindow || "(默认)"}`);

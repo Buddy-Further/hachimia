@@ -220,8 +220,8 @@ public final class GeneralSettingsPane extends FrameLayout implements SettingsCa
     private void refreshRemoteAsync(int visit) {
         final int uiSnap = localUiGen.get();
         runIo(() -> {
-            SettingsCoreClient.FontsResult fr = SettingsCoreClient.fetchFonts(appCtx);
-            SettingsCoreClient.UiPrefsResult ur = SettingsCoreClient.fetchUiPrefs(appCtx);
+            SettingsCoreClient.GeneralPaneBundle b = SettingsCoreClient.fetchGeneralPaneBundle(appCtx);
+            SettingsCoreClient.FontsResult fr = b.fonts(); SettingsCoreClient.UiPrefsResult ur = b.uiPrefs();
             mainHandler.post(() -> {
                 if (destroyed || !host.isCatVisible(CAT_ID, visit)) return;
                 boolean themeChanged = false;

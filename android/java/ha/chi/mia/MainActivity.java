@@ -18,7 +18,6 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.WebChromeClient;
-import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -140,7 +139,6 @@ public class MainActivity extends Activity {
         // 启动画面结束就直接拿掉，不做淡出：淡出那半秒它压在安装页上，深浅不一致时就是一块颜色不对的区域
         if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setOnExitAnimationListener(v -> v.remove());
         syncSplash();
-        guardServiceWorkers();
         env = new Env(this);
         buildSetupUi(env.devkitReady() && !secondaryUser(this));
         pending = getIntent();
@@ -412,7 +410,7 @@ public class MainActivity extends Activity {
         android.app.AlertDialog d = new android.app.AlertDialog.Builder(this)
             .setTitle(Tr.t("打开网页调试？"))
             .setMessage(Tr.t("发现 ~/.webdebug：有人要打开 hachimia 界面的网页调试。打开后，连上这台设备的调试工具能看到界面里的一切，包括网关令牌。\n\n不是你自己建的这个文件，就点「取消」，并删掉它。"))
-            .setPositiveButton(Tr.t("允许"), (x, w) -> { Consent.grant(this, Consent.WEBDEBUG, "1"); WebView.setWebContentsDebuggingEnabled(true); })
+            .setPositiveButton(Tr.t("允许"), (x, w) -> { Consent.grant(this, Consent.WEBDEBUG, "1"); ha.chi.mia.ui.web.ToolPanel.setWebContentsDebuggingDesired(true); })
             .setNegativeButton(Tr.t("取消"), null)
             .create();
         guard(d, android.content.DialogInterface.BUTTON_POSITIVE);
@@ -1384,12 +1382,11 @@ public class MainActivity extends Activity {
         // 后台线程（首装、替换工具包）收尾时界面可能已经被划掉：别在死掉的界面上重建壳层或抢占回调
         if (isDestroyed()) return;
         askPerms();
-        // 网页调试默认关（供工具/面板 WebView 使用）；~/.webdebug 需经原生同意对话框且仅当前有效
+        // 网页调试默认关（延迟至首次按需打开工具 WebView 时生效，冷启动零 Chromium 初始化）；~/.webdebug 需经原生同意对话框且仅当前有效
         boolean wantDbg = new File(env.home, ".webdebug").exists();
         if (!wantDbg) Consent.revoke(this, Consent.WEBDEBUG);
-        WebView.setWebContentsDebuggingEnabled(wantDbg && Consent.on(this, Consent.WEBDEBUG));
+        ha.chi.mia.ui.web.ToolPanel.setWebContentsDebuggingDesired(wantDbg && Consent.on(this, Consent.WEBDEBUG));
         if (wantDbg && !Consent.on(this, Consent.WEBDEBUG)) ui.post(this::confirmWebDebug);
-        ha.chi.mia.ui.web.ToolPanel.initializeDevProcess();
         teardownNativeShell();
         p0Shell = new ha.chi.mia.ui.shell.NativeWorkspaceShell(this);
         if (savedShellState != null) {
@@ -1522,36 +1519,47 @@ public class MainActivity extends Activity {
         long ip = ipv4(h);
         return ip >= 0 && ((ip >>> 24) == 127 || ip == 0);
     }
-    /** Service Worker 发的请求不经各个 WebView 的 WebViewClient，走全进程的这一个，分不出是哪个页面的 worker：
-     *  这里只拦界面专用地址。不联网预览不靠这里 —— 预览服务不给注册 worker（gw/preview.mjs）。 */
+    /** 兼容入口：统一委托给 ToolPanel.ensureWebViewHardened()，避免覆盖工具面板的完整 ServiceWorker 守卫。 */
     static void guardServiceWorkers() {
-        try {
-            android.webkit.ServiceWorkerController.getInstance().setServiceWorkerClient(new android.webkit.ServiceWorkerClient() {
-                @Override public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebResourceRequest req) {
-                    Uri u = req.getUrl();
-                    if (u != null && isUiHost(u.getHost())) return blocked();
-                    return null;
-                }
-            });
-        } catch (Throwable ignored) {}
+        ha.chi.mia.ui.web.ToolPanel.ensureWebViewHardened();
     }
-    /** 匹配指定 IPv4（支持 inet_aton 多种写法）或任意全写/缩写 IPv4-mapped IPv6（走 parseIpv6，不触发 DNS） */
+    /** 匹配指定 IPv4（支持 inet_aton 多种写法）或任意全写/缩写/带区号 IPv4-mapped/compatible IPv6（不触发 DNS） */
     private static boolean isMappedOrIpv4(String h, long targetIp) {
         if (h == null) return false;
         String s = h.trim().toLowerCase(java.util.Locale.ROOT);
         if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
         if (s.isEmpty()) return false;
-        int[] v6 = parseIpv6(s);
+        boolean bracketed = s.startsWith("[") || s.endsWith("]");
+        String inner = s;
+        if (bracketed) {
+            if (!(s.startsWith("[") && s.endsWith("]"))) return false;
+            inner = s.substring(1, s.length() - 1);
+            if (inner.isEmpty()) return false;
+        }
+        int pct = inner.indexOf('%');
+        if (pct >= 0) inner = inner.substring(0, pct);
+        if (inner.endsWith(".")) inner = inner.substring(0, inner.length() - 1);
+        if (inner.isEmpty()) return false;
+        int[] v6 = parseIpv6(inner);
         if (v6 != null) {
             int hi = (int) ((targetIp >>> 16) & 0xffffL);
             int lo = (int) (targetIp & 0xffffL);
-            return v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0xffff
+            return v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0
+                && (v6[5] == 0xffff || v6[5] == 0)
                 && v6[6] == hi && v6[7] == lo;
         }
-        if (s.startsWith("[::ffff:") && s.endsWith("]")) {
-            if (ipv4(s.substring(8, s.length() - 1)) == targetIp) return true;
+        int lastColon = inner.lastIndexOf(':');
+        if (lastColon >= 0) {
+            long tailIp = ipv4(inner.substring(lastColon + 1));
+            if (tailIp == targetIp) {
+                int[] pv6 = parseIpv6(inner.substring(0, lastColon + 1) + "0.0.0.0");
+                if (pv6 != null && pv6[0] == 0 && pv6[1] == 0 && pv6[2] == 0 && pv6[3] == 0 && pv6[4] == 0
+                    && (pv6[5] == 0xffff || pv6[5] == 0)) {
+                    return true;
+                }
+            }
         }
-        return ipv4(s) == targetIp;
+        return !bracketed && ipv4(inner) == targetIp;
     }
     /** 是不是界面专用地址（Env.HOST：默认 127.0.0.2，个别设备回退 127.0.0.1，见 Env.checkHost）：
      *  各种写法（2130706434、0x7f000002、127.2、[0:0:0:0:0:ffff:127.0.0.2] …）浏览器都会规范成它，一并认 */
@@ -1568,19 +1576,39 @@ public class MainActivity extends Activity {
     static android.webkit.WebResourceResponse blocked() {
         return new android.webkit.WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", null, new java.io.ByteArrayInputStream(new byte[0]));
     }
+    private static String stripLeadingZeros(String digits) {
+        int i = 0;
+        while (i + 1 < digits.length() && digits.charAt(i) == '0') i++;
+        return digits.substring(i);
+    }
     /** 按 inet_aton 的规矩解析 IPv4 写法，不是 IPv4 返回 -1 */
     static long ipv4(String h) {
-        if (h == null || !h.matches("[0-9a-fx.]+")) return -1;
-        String[] p = h.split("\\.", -1);
+        if (h == null) return -1;
+        String lower = h.toLowerCase(java.util.Locale.ROOT);
+        if (!lower.matches("[0-9a-fx.]+")) return -1;
+        String[] p = lower.split("\\.", -1);
         if (p.length < 1 || p.length > 4) return -1;
         long[] v = new long[p.length];
         try {
             for (int i = 0; i < p.length; i++) {
                 String x = p[i];
                 if (x.isEmpty()) return -1;
-                if (x.startsWith("0x")) v[i] = x.length() == 2 ? 0 : Long.parseLong(x.substring(2), 16);
-                else if (x.length() > 1 && x.startsWith("0")) v[i] = Long.parseLong(x.substring(1), 8);
-                else v[i] = Long.parseLong(x);
+                if (x.startsWith("0x")) {
+                    if (x.length() == 2) v[i] = 0;
+                    else {
+                        String d = stripLeadingZeros(x.substring(2));
+                        if (d.length() > 9) return -1;
+                        v[i] = Long.parseLong(d, 16);
+                    }
+                } else if (x.length() > 1 && x.startsWith("0")) {
+                    String d = stripLeadingZeros(x.substring(1));
+                    if (d.length() > 12) return -1;
+                    v[i] = Long.parseLong(d, 8);
+                } else {
+                    String d = stripLeadingZeros(x);
+                    if (d.length() > 11) return -1;
+                    v[i] = Long.parseLong(d);
+                }
             }
         } catch (NumberFormatException e) { return -1; }
         long ip = 0;
@@ -1662,6 +1690,7 @@ public class MainActivity extends Activity {
         int[] out = new int[4];
         for (int i = 0; i < 4; i++) {
             if (p[i].isEmpty() || p[i].length() > 3) return null;
+            if (p[i].length() > 1 && p[i].charAt(0) == '0') return null;
             for (int j = 0; j < p[i].length(); j++) if (p[i].charAt(j) < '0' || p[i].charAt(j) > '9') return null;
             int v = Integer.parseInt(p[i]);
             if (v < 0 || v > 255) return null;
@@ -1685,22 +1714,130 @@ public class MainActivity extends Activity {
             && v6[6] == 0x7f00 && v6[7] == 0x0001;
     }
 
+    record SecurityUrl(String scheme, String host, int port, boolean malformed) {}
+
+    /** 纯 Java 安全 URL 解析（零 android.net.Uri 依赖，消除 WHATWG 控制字符/缺斜杠/反斜杠/前导零端口解析差异）。 */
+    static SecurityUrl parseSecurityUrl(String rawUrl) {
+        if (rawUrl == null) return new SecurityUrl("", null, -1, true);
+        String s = rawUrl.trim();
+        if (s.isEmpty()) return new SecurityUrl("", null, -1, true);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c == 0x7f) return new SecurityUrl("", null, -1, true);
+        }
+        if (s.startsWith("//")) return new SecurityUrl("", null, -1, true);
+        int colon = -1;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == ':') { colon = i; break; }
+            if (c == '/' || c == '?' || c == '#') break;
+        }
+        if (colon == 0) return new SecurityUrl("", null, -1, true);
+        if (colon < 0) return new SecurityUrl("", null, -1, false);
+        String scheme = s.substring(0, colon).toLowerCase(java.util.Locale.ROOT);
+        char s0 = scheme.charAt(0);
+        if (s0 < 'a' || s0 > 'z') return new SecurityUrl("", null, -1, true);
+        for (int i = 1; i < scheme.length(); i++) {
+            char c = scheme.charAt(i);
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')) {
+                return new SecurityUrl("", null, -1, true);
+            }
+        }
+        boolean special = "http".equals(scheme) || "https".equals(scheme)
+            || "ws".equals(scheme) || "wss".equals(scheme) || "ftp".equals(scheme);
+        if (!s.regionMatches(colon, "://", 0, 3)) {
+            return new SecurityUrl(scheme, null, -1, special);
+        }
+        int authStart = colon + 3;
+        int authEnd = s.length();
+        for (int i = authStart; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\') return new SecurityUrl(scheme, null, -1, true);
+            if (c == '/' || c == '?' || c == '#') { authEnd = i; break; }
+        }
+        String auth = s.substring(authStart, authEnd);
+        int at = auth.lastIndexOf('@');
+        if (at >= 0) auth = auth.substring(at + 1);
+        if (auth.isEmpty() || auth.indexOf(' ') >= 0) return new SecurityUrl(scheme, null, -1, true);
+        String host;
+        int port = -1;
+        if (auth.startsWith("[")) {
+            int close = auth.indexOf(']');
+            if (close < 0) return new SecurityUrl(scheme, null, -1, true);
+            host = auth.substring(0, close + 1);
+            if (close + 1 < auth.length()) {
+                if (auth.charAt(close + 1) != ':') return new SecurityUrl(scheme, null, -1, true);
+                String ps = auth.substring(close + 2);
+                if (!ps.isEmpty()) {
+                    port = parseSecurityPort(ps);
+                    if (port <= 0) return new SecurityUrl(scheme, null, -1, true);
+                }
+            }
+        } else {
+            if (auth.indexOf('[') >= 0 || auth.indexOf(']') >= 0) return new SecurityUrl(scheme, null, -1, true);
+            int pColon = auth.lastIndexOf(':');
+            if (pColon >= 0) {
+                host = auth.substring(0, pColon);
+                if (host.isEmpty() || host.indexOf(':') >= 0) return new SecurityUrl(scheme, null, -1, true);
+                String ps = auth.substring(pColon + 1);
+                if (!ps.isEmpty()) {
+                    port = parseSecurityPort(ps);
+                    if (port <= 0) return new SecurityUrl(scheme, null, -1, true);
+                }
+            } else {
+                host = auth;
+            }
+        }
+        return new SecurityUrl(scheme, host, port, false);
+    }
+
+    private static int parseSecurityPort(String raw) {
+        if (raw == null || raw.isEmpty()) return -1;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c < '0' || c > '9') return -1;
+        }
+        String d = stripLeadingZeros(raw);
+        if (d.length() > 5) return -1;
+        int p = Integer.parseInt(d);
+        return p >= 1 && p <= 65535 ? p : -1;
+    }
+
+    private static boolean isLocalIpv6OrMapped(String h) {
+        if (h == null || h.isEmpty()) return false;
+        String s = h;
+        if (s.startsWith("[") || s.endsWith("]")) {
+            if (!(s.startsWith("[") && s.endsWith("]"))) return false;
+            s = s.substring(1, s.length() - 1);
+        }
+        int pct = s.indexOf('%');
+        if (pct >= 0) s = s.substring(0, pct);
+        if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        int[] v6 = parseIpv6(s);
+        if (v6 != null) {
+            boolean z5 = v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0;
+            if (z5 && v6[5] == 0 && v6[6] == 0 && (v6[7] == 0 || v6[7] == 1)) return true;
+            return z5 && (v6[5] == 0xffff || v6[5] == 0) && ((v6[6] >>> 8) == 127 || (v6[6] == 0 && v6[7] == 0));
+        }
+        int lastColon = s.lastIndexOf(':');
+        if (lastColon >= 0 && loopbackV4(s.substring(lastColon + 1))) {
+            int[] pv6 = parseIpv6(s.substring(0, lastColon + 1) + "0.0.0.0");
+            return pv6 != null && pv6[0] == 0 && pv6[1] == 0 && pv6[2] == 0 && pv6[3] == 0 && pv6[4] == 0
+                && (pv6[5] == 0xffff || pv6[5] == 0);
+        }
+        return false;
+    }
+
     static boolean isGatewayUrl(String url) {
-        if (url == null || url.isEmpty()) return false;
-        try {
-            Uri u = Uri.parse(url.trim());
-            String h = u.getHost();
-            if (h == null) return false;
-            h = h.toLowerCase(java.util.Locale.ROOT);
-            String hNoDot = h.endsWith(".") ? h.substring(0, h.length() - 1) : h;
-            int[] v6 = parseIpv6(h);
-            boolean v6Local = v6 != null && (
-                (v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0 && v6[6] == 0 && (v6[7] == 0 || v6[7] == 1))
-                || (v6[0] == 0 && v6[1] == 0 && v6[2] == 0 && v6[3] == 0 && v6[4] == 0 && v6[5] == 0xffff && ((v6[6] >>> 8) == 127 || (v6[6] == 0 && v6[7] == 0)))
-            );
-            boolean local = isLoopbackHost(h) || hNoDot.endsWith(".localhost") || v6Local || loopbackV4(hNoDot);
-            return local && (u.getPort() == Env.port() || u.getPort() == 9793);
-        } catch (Exception e) { return true; }
+        if (url == null || url.trim().isEmpty()) return false;
+        SecurityUrl u = parseSecurityUrl(url);
+        if (u.malformed()) return true;
+        if (u.host() == null || u.host().isEmpty()) return false;
+        String h = u.host().toLowerCase(java.util.Locale.ROOT);
+        String hNoDot = h.endsWith(".") ? h.substring(0, h.length() - 1) : h;
+        boolean local = isLoopbackHost(h) || hNoDot.endsWith(".localhost") || isLocalIpv6OrMapped(h) || loopbackV4(hNoDot);
+        int port = u.port();
+        return local && (port == Env.port() || port == 9793 || port == 9795);
     }
 
     /** P2-1：将 WebView FileChooser accept 中的扩展名（如 .png/.jpg）转为合法 MIME 列表，避免无效 type 导致系统选择器无响应或全灰。 */

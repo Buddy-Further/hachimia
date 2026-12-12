@@ -195,6 +195,7 @@ public final class BrowserWebViewHelper {
 
     @SuppressLint("SetJavaScriptEnabled")
     static WebView createWebView(Context ctx, boolean localPreview, NativeTheme theme) {
+        ToolWebPane.ensureWebViewHardened();
         WebView web = new WebView(ctx);
         web.setFocusable(true);
         web.setFocusableInTouchMode(true);
@@ -240,7 +241,17 @@ public final class BrowserWebViewHelper {
 
     public static boolean isForbiddenUrl(String url) {
         if (url == null || url.trim().isEmpty()) return true;
-        if (isLocalDataScheme(url)) return false;
+        if (isLocalDataScheme(url)) {
+            String s = url.trim();
+            if (s.regionMatches(true, 0, "blob:", 0, 5)) {
+                String inner = s.substring(5);
+                if (inner.isEmpty() || "null".equalsIgnoreCase(inner) || inner.regionMatches(true, 0, "null/", 0, 5)) {
+                    return false;
+                }
+                return NativeHostBridge.isForbiddenBrowserUrl(inner);
+            }
+            return false;
+        }
         return NativeHostBridge.isForbiddenBrowserUrl(url)
             || ToolBrowserPolicy.isBlockedInternalUrl(url, NativeHostBridge.gatewayPort());
     }
@@ -397,6 +408,7 @@ public final class BrowserWebViewHelper {
     }
 
     static void flushCookies() {
+        if (!ToolWebPane.isWebViewInitialized()) return;
         try { CookieManager.getInstance().flush(); }
         catch (RuntimeException ignored) { /* 无 WebView Provider 环境下忽略 */ }
     }

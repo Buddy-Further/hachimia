@@ -11,6 +11,8 @@ import ha.chi.mia.ui.model.ProjectModels;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.function.Supplier;
 
 /**
  * 原生中栏整页网络客户端（Wave 2A：能力清单 / 权限设置 / MCP 状态 / 书签整页；Wave 3A：项目管理接口）。
@@ -28,6 +30,10 @@ public final class NativePagesClient {
     public record CapsResult(boolean ok, CapsModels.CapsData data, String error) {}
 
     public record PermStateResult(boolean ok, CapsModels.PermState permState, String error) {}
+
+    public record CapsPermBundle(CapsResult caps, PermStateResult perm) {}
+
+    public record ProjectDetailBundle(ProjectDetailResult detail, ProjectInstrResult instr) {}
 
     public record McpStatusResult(boolean ok, List<CapsModels.McpServer> servers, String rawOut, String error) {}
 
@@ -67,6 +73,20 @@ public final class NativePagesClient {
         DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(
             ctx, "/api/settings", TIMEOUT_SETTINGS_MS);
         return res.ok() ? parseSettingsPermBody(res.body()) : new PermStateResult(false, null, res.error());
+    }
+
+    /** 并行拉取能力清单与权限设置，避免能力页首开串行等待两个独立 GET。 */
+    public static CapsPermBundle fetchCapabilitiesAndPerm(Context ctx) {
+        return fetchCapabilitiesAndPermWith(() -> fetchCapabilities(ctx), () -> fetchSettingsPermState(ctx), null);
+    }
+
+    static CapsPermBundle fetchCapabilitiesAndPermWith(
+        Supplier<CapsResult> capsCall, Supplier<PermStateResult> permCall, ExecutorService exec
+    ) {
+        var pair = ParallelNet.pair(exec,
+            capsCall, () -> new CapsResult(false, null, "?"),
+            permCall, () -> new PermStateResult(false, null, "?"));
+        return new CapsPermBundle(pair.first(), pair.second());
     }
 
     public static McpStatusResult fetchMcpListStatus(Context ctx) {
@@ -150,6 +170,22 @@ public final class NativePagesClient {
             return new ProjectInstrResult(false, new ProjectModels.ProjectInstr("", "", false, err), err);
         }
         return parseProjectInstrBody(res.body(), "");
+    }
+
+    /** 并行拉取项目详情与 CLAUDE.md 指令（详情失败时丢弃指令响应，保持原语义）。 */
+    public static ProjectDetailBundle fetchProjectDetailBundle(Context ctx, String id) {
+        return fetchProjectDetailBundleWith(() -> fetchProjectDetail(ctx, id), () -> fetchProjectInstr(ctx, id), null);
+    }
+
+    static ProjectDetailBundle fetchProjectDetailBundleWith(
+        Supplier<ProjectDetailResult> detailCall, Supplier<ProjectInstrResult> instrCall, ExecutorService exec
+    ) {
+        var pair = ParallelNet.pair(exec,
+            detailCall, () -> new ProjectDetailResult(false, null, "?"),
+            instrCall, () -> new ProjectInstrResult(false, new ProjectModels.ProjectInstr("", "", false, "?"), "?"));
+        ProjectDetailResult dr = pair.first();
+        ProjectInstrResult ir = (dr != null && dr.ok() && dr.detail() != null) ? pair.second() : null;
+        return new ProjectDetailBundle(dr, ir);
     }
 
     public static ProjectOpResult saveProjectInstr(Context ctx, String id, String text) {

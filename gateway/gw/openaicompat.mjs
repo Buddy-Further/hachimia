@@ -702,23 +702,66 @@ function wrapUpstreamBody(result, signal) {
     body = decs[decs.length - 1];
   }
   if (signal.aborted) onAbort();
+  else if (decs && (result.errored || (result.destroyed && !result.complete))) {
+    const err = result.errored || new Error("Upstream connection closed prematurely.");
+    for (const d of decs) if (!d.destroyed) d.destroy(err);
+  }
   const cleanup = () => {
     signal.removeEventListener("abort", onAbort);
     if (decs) for (const d of decs) if (!d.destroyed) d.destroy();
-    if (!result.destroyed) result.destroy();
+    if (!result.readableEnded && !result.destroyed) result.destroy();
   };
   return { body, cleanup };
+}
+
+/** 正常收尾后短排空残留尾字节（如 chunked `0\r\n\r\n`），确保 keep-alive 套接字完整归还连接池而不被过早销毁 */
+function drainUpstreamForReuse(result, body, signal, timeoutMs = UPSTREAM_DRAIN_REUSE_MS) {
+  if (!result || result.readableEnded || result.destroyed || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    let bytes = 0;
+    let finished = false;
+    const finish = (destroy) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      result.off("data", onData);
+      result.off("end", onEnd);
+      result.off("close", onEnd);
+      result.off("error", onEnd);
+      if (destroy && !result.destroyed) result.destroy();
+      resolve();
+    };
+    const onAbort = () => finish(true);
+    const onData = (chunk) => {
+      bytes += chunk.length;
+      if (bytes > UPSTREAM_DRAIN_REUSE_MAX_BYTES) finish(true);
+    };
+    const onEnd = () => finish(false);
+    const timer = setTimeout(() => finish(true), timeoutMs);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    result.on("data", onData);
+    result.once("end", onEnd);
+    result.once("close", onEnd);
+    result.once("error", onEnd);
+    if (body && body !== result && !body.destroyed) body.resume();
+    result.resume();
+  });
 }
 
 /** 读取一小段上游非 200 错误体并脱敏（用于日志、提示与 400 参数降级识别） */
 async function readErrorSnippet(result, apiKey, signal) {
   const chunks = [];
   let size = 0;
-  let cleanup = () => { if (!result.destroyed) result.destroy(); };
+  let cleanup = () => { if (!result.readableEnded && !result.destroyed) result.destroy(); };
   try {
     const wrapped = wrapUpstreamBody(result, signal);
     cleanup = wrapped.cleanup;
-    for await (const chunk of wrapped.body) {
+    const iter = typeof wrapped.body.iterator === "function"
+      ? wrapped.body.iterator({ destroyOnReturn: false })
+      : wrapped.body;
+    for await (const chunk of iter) {
       const needBytes = MAX_ERR_BODY - size;
       if (needBytes <= 0) break;
       chunks.push(chunk.length > needBytes ? chunk.subarray(0, needBytes) : chunk);
@@ -794,11 +837,68 @@ function fallbackOpenAiBody(body, errSnippet) {
   return changed ? next : null;
 }
 
+const UPSTREAM_KEEPALIVE_MS = 15_000;
+const UPSTREAM_MAX_SOCKETS = Math.max(16, MAX_OPENAI_MAX_CONCURRENCY);
+const UPSTREAM_MAX_FREE_SOCKETS = 6;
+const UPSTREAM_DRAIN_REUSE_MS = 50;
+const UPSTREAM_DRAIN_REUSE_MAX_BYTES = 4096;
+const STALE_SOCKET_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "EPIPE",
+  "ETIMEDOUT",
+  "ERR_HTTP_SOCKET_EOF",
+]);
+
+function makeUpstreamAgent(AgentCtor) {
+  const agent = new AgentCtor({
+    keepAlive: true,
+    keepAliveMsecs: UPSTREAM_KEEPALIVE_MS,
+    maxSockets: UPSTREAM_MAX_SOCKETS,
+    maxFreeSockets: UPSTREAM_MAX_FREE_SOCKETS,
+    scheduling: "lifo",
+  });
+  agent.on("free", (socket) => {
+    try { socket.unref?.(); } catch { /* 忽略已关闭套接字的 unref 异常 */ }
+  });
+  return agent;
+}
+
+let UPSTREAM_AGENTS = null; // 独立隔离的 http/https keep-alive 连接池（绝不复用 globalAgent、忽略代理环境变量）
+let upstreamAgentGen = 0;
+function getUpstreamAgent(protocol) {
+  if (!UPSTREAM_AGENTS) {
+    UPSTREAM_AGENTS = {
+      http: makeUpstreamAgent(http.Agent),
+      https: makeUpstreamAgent(https.Agent),
+    };
+  }
+  return protocol === "https:" ? UPSTREAM_AGENTS.https : UPSTREAM_AGENTS.http;
+}
+export function destroyUpstreamAgents() {
+  upstreamAgentGen++;
+  const cur = UPSTREAM_AGENTS;
+  UPSTREAM_AGENTS = null;
+  if (!cur) return;
+  try { cur.http.destroy(); } catch { /* 忽略清理异常 */ }
+  try { cur.https.destroy(); } catch { /* 忽略清理异常 */ }
+}
+
+function isStaleSocketError(err) {
+  if (!err) return false;
+  if (typeof err.code === "string" && STALE_SOCKET_ERROR_CODES.has(err.code)) return true;
+  const msg = typeof err.message === "string" ? err.message.toLowerCase() : "";
+  return msg === "socket hang up" || msg.includes("socket hang up");
+}
+
 // 只连用户填的那个地址：忽略代理环境变量、不跟随重定向、不把本地密钥带去别处。
-function callUpstream(conn, bodyOrBuf, signal) {
-  const url = new URL(chatUrl(conn.baseUrl));
-  const data = Buffer.isBuffer(bodyOrBuf) ? bodyOrBuf : Buffer.from(JSON.stringify(bodyOrBuf), "utf8");
+function callUpstreamOnce(url, conn, data, signal, usePool) {
+  if (signal?.aborted) {
+    const err = new Error("aborted");
+    err.code = "ABORT_ERR";
+    return Promise.reject({ err, reusedSocket: false });
+  }
   const client = url.protocol === "https:" ? https : http;
+  const agent = usePool ? getUpstreamAgent(url.protocol) : false;
   return new Promise((resolve, reject) => {
     let settled = false;
     const req = client.request({
@@ -806,7 +906,7 @@ function callUpstream(conn, bodyOrBuf, signal) {
       port: url.port || (url.protocol === "https:" ? 443 : 80),
       path: url.pathname + url.search,
       method: "POST",
-      agent: false,
+      agent,
       signal,
       headers: {
         authorization: `Bearer ${conn.apiKey}`,
@@ -817,19 +917,49 @@ function callUpstream(conn, bodyOrBuf, signal) {
       },
     }, (res) => {
       settled = true;
+      res.on("error", () => { /* 防止响应头到达至 wrapUpstreamBody 挂载间隙产生未捕获 error */ });
       resolve(res);
     });
     req.on("error", (err) => {
-      if (!settled) { settled = true; reject(err); }
+      if (!settled) {
+        settled = true;
+        reject({ err, reusedSocket: req.reusedSocket === true });
+      }
       // 响应头到达后的网络错误由响应流接管，避免未捕获 error 事件
     });
     req.end(data);
   });
 }
 
+async function callUpstream(conn, bodyOrBuf, signal) {
+  const url = new URL(chatUrl(conn.baseUrl));
+  const data = Buffer.isBuffer(bodyOrBuf) ? bodyOrBuf : Buffer.from(JSON.stringify(bodyOrBuf), "utf8");
+  const poolGen = upstreamAgentGen;
+  try {
+    return await callUpstreamOnce(url, conn, data, signal, true);
+  } catch (failure) {
+    const err = failure && Object.hasOwn(failure, "err") ? failure.err : failure;
+    const reusedSocket = Boolean(failure && failure.reusedSocket === true);
+    // 仅当复用了池中空闲连接、响应头尚未到达、未中止、连接池未被主动销毁且属于半关闭/陈旧连接传输错误时，用全新连接重试一次
+    if (reusedSocket && poolGen === upstreamAgentGen && !signal?.aborted && isStaleSocketError(err)) {
+      const reason = redactKey(err?.code || err?.message || "socket closed", conn.apiKey);
+      log(`[openai] 复用的上游 keep-alive 连接已失效（${reason}），使用新连接重试一次`);
+      try {
+        return await callUpstreamOnce(url, conn, data, signal, false);
+      } catch (retryFailure) {
+        throw (retryFailure && Object.hasOwn(retryFailure, "err") ? retryFailure.err : retryFailure);
+      }
+    }
+    throw err;
+  }
+}
+
 async function writeFrame(res, signal, parts, reason, usage) {
   if (signal.aborted || res.destroyed || res.writableEnded) throw new Error("aborted");
-  if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+  if (!res.headersSent) {
+    res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+    res.socket?.setNoDelay?.(true);
+  }
   const buf = Buffer.from(`data: ${JSON.stringify(candidate(parts, reason, usage))}\n\n`);
   if (!res.write(buf)) {
     if (signal.aborted || res.destroyed || res.writableEnded) throw new Error("aborted");
@@ -886,14 +1016,17 @@ async function translate(response, res, stream, signal, apiKey) {
       buffer = buffer.slice(end.index + end[0].length);
       const data = frame.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).replace(/^ /, "")).join("\n");
       if (!data) continue;
-      if (data === "[DONE]") { done = true; break; }
+      if (data.trim() === "[DONE]") { done = true; break; }
       seen = true;
       await write(state.push(parseResult(data), true));
     }
     if (buffer.length > MAX_FRAME) throw new BadCompletion("Oversized completion event.");
   }
   let total = 0;
-  for await (const chunk of response) {
+  const iter = typeof response.iterator === "function"
+    ? response.iterator({ destroyOnReturn: false })
+    : response;
+  for await (const chunk of iter) {
     total += chunk.length;
     if ((!stream || kind === "json") && total > MAX_RESULT) throw new BadCompletion("Oversized completion.");
     buffer += decoder.decode(chunk, { stream: true });
@@ -905,6 +1038,9 @@ async function translate(response, res, stream, signal, apiKey) {
     }
     if (kind === "sse") await consumeSse();
     if (done) break;
+  }
+  if (done && response.complete && !response.readableEnded && !response.destroyed) {
+    response.resume();
   }
   if (kind === "json") {
     seen = true;
@@ -1171,11 +1307,13 @@ export function createBridgeLimiter(opts = {}) {
   return { enterRead, acquire, noteUpstreamThrottle, noteUpstreamSuccess, setMaxActive, close, stats };
 }
 
-async function handle(req, res, conn, routesByKey, limiter) {
+async function handle(req, res, conn, routesByKey, limiter, activeStops = null) {
   const stop = new AbortController();
   const signal = stop.signal;
+  if (activeStops) activeStops.add(stop);
   res.once("close", () => { if (!res.writableFinished) stop.abort(); });
   let upstreamTimer = null;
+  let keepStopForDrain = false;
   try {
     const expectedHost = `${HOST}:${req.socket.localPort}`;
     if (req.socket.remoteAddress !== HOST || req.headers.host !== expectedHost || req.headers.origin || !req.url?.startsWith("/") || req.url.startsWith("//")) {
@@ -1221,14 +1359,16 @@ async function handle(req, res, conn, routesByKey, limiter) {
     // 排队阶段不提前写响应头、走 queueTimeoutMs；拿到执行槽位后再启动 UPSTREAM_TIMEOUT_MS。
     const release = await limiter.acquire({ bytes: bodyBuf.length, priority, signal });
     try {
+      if (signal.aborted) return;
       upstreamTimer = setTimeout(() => stop.abort(), UPSTREAM_TIMEOUT_MS);
       upstreamTimer.unref?.();
       let result = await callUpstream(conn, bodyBuf, signal);
       let parsedBody = null;
       for (let attempt = 0; attempt < 5 && result.statusCode === 400; attempt++) {
         const { detail, snippet } = await readErrorSnippet(result, conn.apiKey, signal);
+        if (signal.aborted) return;
         if (parsedBody == null) parsedBody = JSON.parse(bodyBuf.toString("utf8"));
-        const retryBody = !signal.aborted ? fallbackOpenAiBody(parsedBody, detail) : null;
+        const retryBody = fallbackOpenAiBody(parsedBody, detail);
         if (!retryBody) {
           log(`[openai] 上游返回 HTTP 400${snippet ? `：${snippet}` : ""}`);
           throw new HttpError(400, snippet
@@ -1252,10 +1392,24 @@ async function handle(req, res, conn, routesByKey, limiter) {
       limiter.noteUpstreamSuccess();
       // 少数网关/CDN 不认 accept-encoding: identity，照样压缩；用可控包装解开并保证中断/退出不挂死
       const { body, cleanup } = wrapUpstreamBody(result, signal);
+      let deferredDrain = false;
       try {
         await translate(body, res, stream, signal, conn.apiKey);
+        if (!result.readableEnded && !result.destroyed && !signal.aborted) {
+          // 响应已通过 res.end() 交付给客户端：立刻释放并发槽位，残留尾字节（如 gzip 尾帧或 chunked 0\r\n\r\n）
+          // 在后台短排空（≤50ms / ≤4KB）后归还连接池或销毁，避免客户端收尾后仍占用 active 槽位
+          deferredDrain = true;
+          keepStopForDrain = true;
+          clearTimeout(upstreamTimer);
+          upstreamTimer = null;
+          release();
+          drainUpstreamForReuse(result, body, signal).finally(() => {
+            cleanup();
+            if (activeStops) activeStops.delete(stop);
+          });
+        }
       } finally {
-        cleanup();
+        if (!deferredDrain) cleanup();
       }
     } finally {
       clearTimeout(upstreamTimer);
@@ -1273,6 +1427,7 @@ async function handle(req, res, conn, routesByKey, limiter) {
     json(res, status, { error: { code: status, status: ERRORS[status], message } });
   } finally {
     if (upstreamTimer) clearTimeout(upstreamTimer);
+    if (activeStops && !keepStopForDrain) activeStops.delete(stop);
   }
 }
 
@@ -1339,10 +1494,18 @@ function closeCurrent() {
   INGRESS_GEN++;
   const cur = CURRENT;
   CURRENT = null;
-  if (!cur) return;
-  try { cur.limiter?.close(); } catch { /* 清理排队调度器失败可忽略 */ }
-  try { cur.server.close(); } catch { /* 关闭旧监听失败可忽略 */ }
-  try { cur.server.closeAllConnections?.(); } catch { /* 清理旧连接失败可忽略 */ }
+  if (cur) {
+    if (cur.activeStops) {
+      for (const s of cur.activeStops) {
+        try { s.abort(); } catch { /* 同步中止在途请求失败可忽略 */ }
+      }
+      cur.activeStops.clear();
+    }
+    try { cur.limiter?.close(); } catch { /* 清理排队调度器失败可忽略 */ }
+    try { cur.server.close(); } catch { /* 关闭旧监听失败可忽略 */ }
+    try { cur.server.closeAllConnections?.(); } catch { /* 清理旧连接失败可忽略 */ }
+  }
+  destroyUpstreamAgents();
 }
 export function closeOpenAiIngress() { closeCurrent(); }
 onShutdown("openai-ingress", closeOpenAiIngress);
@@ -1432,8 +1595,9 @@ export async function ensureOpenAiIngress(p, effort = "", opts = null) {
     const keys = Object.create(null);
     for (const slot of EFFORT_SLOTS) keys[slot] = getOrMintRouteKey(routesBySlot, routesByKey, conn.model, slot);
     const limiter = createBridgeLimiter({ maxActive: conn.maxConcurrency, ...(opts?.limiterOpts || {}) });
+    const activeStops = new Set();
     const server = http.createServer((req, res) => {
-      handle(req, res, conn, routesByKey, limiter).catch(() => { try { res.destroy(); } catch { /* 销毁异常连接失败可忽略 */ } });
+      handle(req, res, conn, routesByKey, limiter, activeStops).catch(() => { try { res.destroy(); } catch { /* 销毁异常连接失败可忽略 */ } });
     });
     server.headersTimeout = 15_000;
     server.requestTimeout = 60_000;
@@ -1446,13 +1610,15 @@ export async function ensureOpenAiIngress(p, effort = "", opts = null) {
       server.listen(0, HOST);
     });
     if (gen !== INGRESS_GEN) {
+      for (const s of activeStops) { try { s.abort(); } catch { /* 忽略清理异常 */ } }
+      activeStops.clear();
       try { limiter.close(); } catch { /* 启动期间已关闭或被取代，清理调度器失败可忽略 */ }
       try { server.close(); } catch { /* 启动期间已关闭或被取代，关闭监听可忽略 */ }
       try { server.closeAllConnections?.(); } catch { /* 启动期间已关闭或被取代，清理连接可忽略 */ }
       return null;
     }
     const port = server.address().port;
-    CURRENT = { sig: conn.sig, key: keys[""], keys, routesBySlot, routesByKey, port, url: `http://${HOST}:${port}`, server, conn, limiter };
+    CURRENT = { sig: conn.sig, key: keys[""], keys, routesBySlot, routesByKey, port, url: `http://${HOST}:${port}`, server, conn, limiter, activeStops };
     log(`[openai] 本机 Gemini→OpenAI 转发已就绪：127.0.0.1:${port} → ${new URL(conn.baseUrl).host}（并发上限 ${conn.maxConcurrency}）`);
     return CURRENT;
   })().finally(() => { STARTING = null; });

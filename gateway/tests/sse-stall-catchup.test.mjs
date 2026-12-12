@@ -77,17 +77,26 @@ test("后端 /api/state 返回 busBoot/busSeq 且不污染 snapshot()，runEmit 
     const runView = s1.runs.find((x) => x.id === run.id);
     assert.ok(runView && runView.lastEvAt >= beforeAt, "/api/state 的 runInfo 应带出 lastEvAt");
 
-    // 40ms 攒批中的 delta 尚未 publish，/api/state 不主动冲刷；显式 flushPend 后 busSeq 递增且 lastEvAt 同步推进
+    // 首帧 delta 前沿立即 publish；16ms 尾沿攒批中的后续 delta 尚未 publish，/api/state 不主动冲刷；显式 flushPend 后 busSeq 递增且 lastEvAt 同步推进
     const seqBeforePend = s1.busSeq;
     runEmit(run, { type: "text_delta", text: "第一句" });
-    const sMid = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
-    assert.equal(sMid.busSeq, seqBeforePend, "/api/state 只报已 publish 的真实 busSeq");
-    await new Promise((r) => setTimeout(r, 15));
+    runEmit(run, { type: "text_delta", text: "第二句" });
+    assert.ok(run.pend && run.pend.text === "第二句", "16ms 尾沿窗内的后续 delta 应留在 run.pend 合批");
+    const stateRes = {
+      status: 0,
+      body: "",
+      writeHead(code) { this.status = code; },
+      end(chunk) { this.body = String(chunk || ""); },
+    };
+    await routeBus({ method: "GET", headers: {} }, stateRes, new URL("http://127.0.0.1/api/state"), "/api/state");
+    const sMid = JSON.parse(stateRes.body);
+    assert.equal(sMid.busSeq, seqBeforePend + 1, "/api/state 只报已 publish 的真实 busSeq，不主动冲刷 run.pend");
+    run.lastEvAt = Date.now() - 50;
     const beforeFlush = Date.now();
     flushPend(run);
     assert.ok(run.lastEvAt >= beforeFlush, "flushPend 应刷新 lastEvAt");
     const sAfter = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
-    assert.equal(sAfter.busSeq, seqBeforePend + 1);
+    assert.equal(sAfter.busSeq, seqBeforePend + 2);
   } finally {
     flushPend(run);
     RUNS.delete(run.id);

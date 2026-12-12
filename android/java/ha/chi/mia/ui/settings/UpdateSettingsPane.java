@@ -16,6 +16,7 @@ import android.widget.TextView;
 
 import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.SettingsOpsModels;
+import ha.chi.mia.ui.net.ParallelNet;
 import ha.chi.mia.ui.net.SettingsCoreClient;
 import ha.chi.mia.ui.net.SettingsOpsClient;
 import ha.chi.mia.ui.theme.NativeFontLoader;
@@ -165,8 +166,11 @@ public final class UpdateSettingsPane extends FrameLayout implements SettingsCat
         if (destroyed || !windowVisible || !host.isCatVisible("update", visit)) return;
         int mySeq = loadSeq.incrementAndGet(), myPrefGen = prefGen.get();
         submit(statusIo, () -> {
-            SettingsOpsClient.UpdateStatusResult ur = SettingsOpsClient.fetchUpdateStatus(appCtx);
-            SettingsCoreClient.SettingsResult sr = SettingsCoreClient.fetchSettings(appCtx);
+            var pair = ParallelNet.pair(
+                () -> SettingsOpsClient.fetchUpdateStatus(appCtx), () -> new SettingsOpsClient.UpdateStatusResult(false, false, null, "?"),
+                () -> SettingsCoreClient.fetchSettings(appCtx), () -> new SettingsCoreClient.SettingsResult(false, null, "?"));
+            SettingsOpsClient.UpdateStatusResult ur = pair.first();
+            SettingsCoreClient.SettingsResult sr = pair.second();
             if (destroyed) return;
             mainHandler.post(() -> {
                 if (destroyed || !windowVisible || mySeq != loadSeq.get() || !host.isCatVisible("update", visit)) return;

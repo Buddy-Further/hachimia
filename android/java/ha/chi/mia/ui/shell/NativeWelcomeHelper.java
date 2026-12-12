@@ -19,6 +19,7 @@ import ha.chi.mia.NativeHostBridge;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.net.DevBridgeClient;
+import ha.chi.mia.ui.net.ParallelNet;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
 import ha.chi.mia.ui.widgets.IsolatedTextView;
@@ -252,8 +253,9 @@ final class NativeWelcomeHelper {
         if (destroyed || io.isShutdown()) return;
         final long seq = ++refreshSeq;
         io.execute(() -> {
-            Boolean ready = fetchModelReadySync();
-            List<NoticeItem> notices = fetchNoticesSync();
+            var pair = ParallelNet.pair(this::fetchModelReadySync, () -> null, this::fetchNoticesSync, () -> null);
+            Boolean ready = pair.first();
+            List<NoticeItem> notices = pair.second();
             ui.post(() -> {
                 if (destroyed || seq != refreshSeq) return;
                 if (ready != null) {

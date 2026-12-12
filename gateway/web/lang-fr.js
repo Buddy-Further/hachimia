@@ -2493,4 +2493,5 @@ window.I18N_DICT["fr"] = {
   "需要完成 Google 账号额外验证后才能调用模型": "Veuillez terminer la vérification supplémentaire du compte Google avant d'appeler les modèles",
   "官方登录态 · 待完成安全验证": "Connexion officielle · vérification de sécurité requise",
   "需要完成 Google 账号验证": "Vérification du compte Google requise",
+  "仅 Android 应用支持内置工作岛": "L’Îlot d’activité intégré n’est pris en charge que dans l’application Android",
 };

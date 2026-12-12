@@ -277,6 +277,17 @@ public final class NativeHostBridge {
             case "ic_pin" -> R.drawable.ic_pin;
             case "ic_bolt" -> R.drawable.ic_bolt;
             case "ic_bolt_solid" -> R.drawable.ic_bolt_solid;
+            case "ic_work_island" -> R.drawable.ic_work_island;
+            case "ic_work_done" -> R.drawable.ic_work_done;
+            case "ic_work_thinking" -> R.drawable.ic_work_thinking;
+            case "ic_work_searching" -> R.drawable.ic_work_searching;
+            case "ic_work_reading" -> R.drawable.ic_work_reading;
+            case "ic_work_writing" -> R.drawable.ic_work_writing;
+            case "ic_work_running" -> R.drawable.ic_work_running;
+            case "ic_work_planning" -> R.drawable.ic_work_planning;
+            case "ic_work_subtask" -> R.drawable.ic_work_subtask;
+            case "ic_work_waiting" -> R.drawable.ic_work_waiting;
+            case "ic_work_error" -> R.drawable.ic_work_error;
             case "ic_puzzle" -> R.drawable.ic_puzzle;
             case "ic_term" -> R.drawable.ic_term;
             case "ic_palette" -> R.drawable.ic_palette;
@@ -454,27 +465,28 @@ public final class NativeHostBridge {
         return MainActivity.isGatewayUrl(url);
     }
 
-    /** 内置浏览器硬拦截：拒绝 file/content、含反斜杠主机混淆、127.0.0.2（含变形/尾点）及本机网关地址。 */
+    public static boolean isUiHost(String host) {
+        return MainActivity.isUiHost(host);
+    }
+
+    public static boolean isUiHostUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return false;
+        MainActivity.SecurityUrl u = MainActivity.parseSecurityUrl(url);
+        return !u.malformed() && u.host() != null && MainActivity.isUiHost(u.host());
+    }
+
+    /** 内置浏览器硬拦截：拒绝 file/content/javascript/vbscript/view-source/filesystem、控制字符、缺斜杠/反斜杠主机混淆、127.0.0.2（含变形/尾点）及本机网关地址。 */
     public static boolean isForbiddenBrowserUrl(String url) {
         if (url == null || url.trim().isEmpty()) return true;
-        String s = url.trim();
-        String low = s.toLowerCase(Locale.ROOT);
-        if (low.startsWith("file:") || low.startsWith("content:")) return true;
-        if (low.startsWith("http://") || low.startsWith("https://")) {
-            int start = low.startsWith("https://") ? 8 : 7;
-            for (int i = start; i < s.length(); i++) {
-                char c = s.charAt(i);
-                if (c == '/' || c == '?' || c == '#') break;
-                if (c == '\\') return true;
-            }
-        }
-        try {
-            Uri u = Uri.parse(s);
-            if (MainActivity.isUiHostDot2(u.getHost())) return true;
-        } catch (Exception e) {
+        MainActivity.SecurityUrl u = MainActivity.parseSecurityUrl(url);
+        if (u.malformed()) return true;
+        String sc = u.scheme();
+        if ("file".equals(sc) || "content".equals(sc) || "javascript".equals(sc)
+                || "vbscript".equals(sc) || "view-source".equals(sc) || "filesystem".equals(sc)) {
             return true;
         }
-        return MainActivity.isGatewayUrl(s);
+        if (u.host() != null && MainActivity.isUiHostDot2(u.host())) return true;
+        return MainActivity.isGatewayUrl(url);
     }
 
     public static Intent fileChooserIntent(android.webkit.WebChromeClient.FileChooserParams params) {

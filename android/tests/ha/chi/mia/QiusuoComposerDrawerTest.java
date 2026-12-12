@@ -1648,6 +1648,14 @@ public final class QiusuoComposerDrawerTest {
         String metaSrc = readRepoFile("android/java/ha/chi/mia/ui/composer/ComposerMetaBar.java");
         check(metaSrc.contains("ComposerAttachMenuHelper.clearFocusAndHideIme(getContext(), projectPill);"),
             "ComposerMetaBar projectPill clears composer focus and hides IME before callback");
+        check(metaSrc.contains("ComposerMetaLayout.computeSingleRowHeight(")
+                && metaSrc.contains("ComposerMetaLayout.SHRINK_ORDER")
+                && metaSrc.contains("measureRow(")
+                && metaSrc.contains("slotHeight(")
+                && metaSrc.contains("syncTailSeps()")
+                && !metaSrc.contains("WIDE_SINGLE_ROW_DP")
+                && !metaSrc.contains("computeRows("),
+            "ComposerMetaBar locks single-row height across phone and tablet widths without flow-wrap jitter");
     }
 
     private static final class MemorySharedPreferences implements SharedPreferences {

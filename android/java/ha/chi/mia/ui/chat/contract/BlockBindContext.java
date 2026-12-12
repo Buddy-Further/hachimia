@@ -81,11 +81,22 @@ public record BlockBindContext(
         return false;
     }
 
+    public static final String PAYLOAD_STREAM_REVEAL = "stream_reveal";
+
     /** 仅当载荷全部为 "sel" 时返回 true，避免合并了 update/theme 载荷时跳过整块重绑。 */
     public static boolean isSelectionOnlyPayload(List<Object> payloads) {
         if (payloads == null || payloads.isEmpty()) return false;
         for (Object p : payloads) {
             if (!"sel".equals(p)) return false;
+        }
+        return true;
+    }
+
+    /** 仅当载荷全部为流式逐帧揭示载荷时返回 true，避免与 theme/update 合并时跳过外观重绑。 */
+    public static boolean isStreamRevealOnlyPayload(List<Object> payloads) {
+        if (payloads == null || payloads.isEmpty()) return false;
+        for (Object p : payloads) {
+            if (!PAYLOAD_STREAM_REVEAL.equals(p)) return false;
         }
         return true;
     }

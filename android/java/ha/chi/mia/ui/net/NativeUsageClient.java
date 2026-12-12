@@ -15,6 +15,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.concurrent.ExecutorService;
+import java.util.function.Function;
 
 /**
  * 原生「用量」整页网关客户端（零 View / WebView 依赖）。
@@ -61,8 +63,19 @@ public final class NativeUsageClient {
     public record StatusResult(boolean ok, ServerStatusBrief status, String error) {}
     public record AccountOverviewResult(boolean ok, AccountOverview overview, String error) {}
     public record EnergyResult(boolean ok, EnergyModels.EnergyReport report, String error) {}
+    public record EnergyPairResult(EnergyResult today, EnergyResult detail) {}
     public record EnergySystemResult(boolean ok, EnergyModels.EnergySystemStats sys, String message, String error) {}
     public record SessionTitlesResult(boolean ok, Map<String, String> titles, String error) {}
+
+    interface OverviewFetcher {
+        StatusResult fetchServerStatus();
+        ProvidersResult fetchProviders();
+        LoginStatusResult fetchQuota(boolean forceRefresh);
+        BillingResult fetchBilling(String providerId, boolean forceRefresh);
+    }
+
+    private record ActiveAccountPart(UsageModels.LoginStatus loginStatus, UsageModels.BillingInfo activeBill, String activeErr) {}
+    private record OverviewTask(int kind, String providerId) {}
 
     public static UsageResult fetchUsage(Context ctx) {
         DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, "/api/usage?detail=quarter", TIMEOUT_USAGE_MS);
@@ -142,10 +155,27 @@ public final class NativeUsageClient {
     }
 
     private static AccountOverviewResult fetchAccountOverviewInternal(Context ctx, boolean forceRefresh, boolean includeOthers) {
-        StatusResult stRes = fetchServerStatus(ctx);
-        ProvidersResult pvRes = fetchProviders(ctx);
+        OverviewFetcher fetcher = new OverviewFetcher() {
+            @Override public StatusResult fetchServerStatus() { return NativeUsageClient.fetchServerStatus(ctx); }
+            @Override public ProvidersResult fetchProviders() { return NativeUsageClient.fetchProviders(ctx); }
+            @Override public LoginStatusResult fetchQuota(boolean force) { return NativeUsageClient.fetchQuota(ctx, force); }
+            @Override public BillingResult fetchBilling(String providerId, boolean force) { return NativeUsageClient.fetchBilling(ctx, providerId, force); }
+        };
+        return fetchAccountOverviewWith(fetcher, forceRefresh, includeOthers, null);
+    }
+
+    static AccountOverviewResult fetchAccountOverviewWith(
+        OverviewFetcher fetcher, boolean forceRefresh, boolean includeOthers, ExecutorService executor
+    ) {
+        ParallelNet.Pair<StatusResult, ProvidersResult> meta = ParallelNet.pair(
+            executor,
+            fetcher::fetchServerStatus, () -> new StatusResult(false, null, "?"),
+            fetcher::fetchProviders, () -> new ProvidersResult(false, "", List.of(), "?"));
+        StatusResult stRes = meta.first() != null ? meta.first() : new StatusResult(false, null, "?");
+        ProvidersResult pvRes = meta.second() != null ? meta.second() : new ProvidersResult(false, "", List.of(), "?");
         if (!stRes.ok() && !pvRes.ok()) {
-            return new AccountOverviewResult(false, null, !stRes.error().isEmpty() ? stRes.error() : pvRes.error());
+            String err = (stRes.error() != null && !stRes.error().isEmpty()) ? stRes.error() : errOf(pvRes.error());
+            return new AccountOverviewResult(false, null, err);
         }
         ServerStatusBrief st = stRes.status();
         List<ProviderEntry> all = pvRes.ok() ? pvRes.providers() : List.of();
@@ -161,43 +191,67 @@ public final class NativeUsageClient {
             return new AccountOverviewResult(true, new AccountOverview(null, st == null ? "" : st.model(), null, null, List.of()), "");
         }
 
-        UsageModels.LoginStatus loginStatus = null;
-        UsageModels.BillingInfo activeBill = null;
-        String activeErr = "";
-        if (active.login()) {
-            LoginStatusResult lRes = fetchQuota(ctx, forceRefresh);
-            if (lRes.ok()) loginStatus = lRes.status();
-            else activeErr = lRes.error();
-            if (loginStatus == null || loginStatus.limits() == null) {
-                BillingResult bRes = fetchBilling(ctx, active.id(), false);
-                if (bRes.ok() && bRes.info() != null && bRes.info().error().isEmpty()) activeBill = bRes.info();
-            }
-        } else {
-            BillingResult bRes = fetchBilling(ctx, active.id(), forceRefresh);
-            if (bRes.ok() && bRes.info() != null && bRes.info().error().isEmpty()) activeBill = bRes.info();
-            else activeErr = bRes.ok() && bRes.info() != null ? bRes.info().error() : bRes.error();
-        }
         if (!includeOthers) {
-            return new AccountOverviewResult(true, new AccountOverview(active, st == null ? "" : st.model(), loginStatus, activeBill, List.of()), activeErr);
+            ActiveAccountPart ap = fetchActivePart(fetcher, active, forceRefresh);
+            return new AccountOverviewResult(true,
+                new AccountOverview(active, st == null ? "" : st.model(), ap.loginStatus(), ap.activeBill(), List.of()), ap.activeErr());
         }
 
         boolean needOtherLogin = false;
+        List<OverviewTask> tasks = new ArrayList<>();
+        tasks.add(new OverviewTask(0, active.id()));
         for (ProviderEntry p : all) {
             if (!p.id().equals(active.id()) && p.login()) { needOtherLogin = true; break; }
         }
-        UsageModels.LoginStatus otherLogin = loginStatus;
-        if (needOtherLogin && otherLogin == null) {
-            LoginStatusResult lRes = fetchQuota(ctx, false);
-            if (lRes.ok()) otherLogin = lRes.status();
+        int otherLoginTaskIdx = -1;
+        if (needOtherLogin && !active.login()) {
+            otherLoginTaskIdx = tasks.size();
+            tasks.add(new OverviewTask(1, ""));
         }
+        int otherBillingStartIdx = tasks.size();
+        for (ProviderEntry p : all) {
+            if (!p.id().equals(active.id()) && !p.login() && p.hasKey()) {
+                tasks.add(new OverviewTask(2, p.id()));
+            }
+        }
+
+        final ProviderEntry activeEntry = active;
+        List<Object> results = ParallelNet.mapOrdered(executor, tasks, t -> switch (t.kind()) {
+            case 0 -> fetchActivePart(fetcher, activeEntry, forceRefresh);
+            case 1 -> fetcher.fetchQuota(false);
+            default -> fetcher.fetchBilling(t.providerId(), forceRefresh);
+        }, t -> switch (t.kind()) {
+            case 0 -> new ActiveAccountPart(null, null, "?");
+            case 1 -> new LoginStatusResult(false, null, "?");
+            default -> new BillingResult(false, null, "?");
+        });
+
+        ActiveAccountPart ap = (ActiveAccountPart) results.get(0);
+        UsageModels.LoginStatus loginStatus = ap.loginStatus();
+        UsageModels.BillingInfo activeBill = ap.activeBill();
+        String activeErr = ap.activeErr();
+
+        UsageModels.LoginStatus otherLogin = loginStatus;
+        if (otherLoginTaskIdx >= 0) {
+            LoginStatusResult lRes = (LoginStatusResult) results.get(otherLoginTaskIdx);
+            if (lRes != null && lRes.ok()) otherLogin = lRes.status();
+        } else if (needOtherLogin && otherLogin == null && !Thread.currentThread().isInterrupted()) {
+            try {
+                LoginStatusResult lRes = fetcher.fetchQuota(false);
+                if (lRes != null && lRes.ok()) otherLogin = lRes.status();
+            } catch (RuntimeException ignored) { /* 隔离其他登录态回退拉取异常 */ }
+        }
+
         List<OtherProviderState> others = new ArrayList<>();
+        int billingCursor = otherBillingStartIdx;
         for (ProviderEntry p : all) {
             if (p.id().equals(active.id())) continue;
             if (p.login()) {
                 if (otherLogin != null && otherLogin.loggedIn()) others.add(new OtherProviderState(p, otherLogin, null));
             } else if (p.hasKey()) {
-                BillingResult bRes = fetchBilling(ctx, p.id(), forceRefresh);
-                UsageModels.BillingInfo bi = (bRes.ok() && bRes.info() != null && bRes.info().error().isEmpty()) ? bRes.info() : null;
+                BillingResult bRes = (BillingResult) results.get(billingCursor++);
+                UsageModels.BillingInfo bi = (bRes != null && bRes.ok() && bRes.info() != null && bRes.info().error().isEmpty())
+                    ? bRes.info() : null;
                 others.add(new OtherProviderState(p, null, bi));
             }
         }
@@ -205,10 +259,51 @@ public final class NativeUsageClient {
         return new AccountOverviewResult(true, ov, activeErr);
     }
 
+    private static ActiveAccountPart fetchActivePart(OverviewFetcher fetcher, ProviderEntry active, boolean forceRefresh) {
+        UsageModels.LoginStatus loginStatus = null;
+        UsageModels.BillingInfo activeBill = null;
+        String activeErr = "";
+        if (active.login()) {
+            LoginStatusResult lRes = fetcher.fetchQuota(forceRefresh);
+            if (lRes != null && lRes.ok()) loginStatus = lRes.status();
+            else activeErr = lRes == null ? "?" : lRes.error();
+            if ((loginStatus == null || loginStatus.limits() == null) && !Thread.currentThread().isInterrupted()) {
+                BillingResult bRes = fetcher.fetchBilling(active.id(), false);
+                if (bRes != null && bRes.ok() && bRes.info() != null && bRes.info().error().isEmpty()) activeBill = bRes.info();
+            }
+        } else {
+            BillingResult bRes = fetcher.fetchBilling(active.id(), forceRefresh);
+            if (bRes != null && bRes.ok() && bRes.info() != null && bRes.info().error().isEmpty()) activeBill = bRes.info();
+            else activeErr = bRes == null ? "?" : (bRes.ok() && bRes.info() != null ? bRes.info().error() : bRes.error());
+        }
+        return new ActiveAccountPart(loginStatus, activeBill, activeErr);
+    }
+
     public static EnergyResult fetchEnergy(Context ctx, String view) {
         String v = EnergyModels.normalizeView(view);
         DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, "/api/energy?view=" + v, TIMEOUT_USAGE_MS);
         return res.ok() ? parseEnergyBody(res.body()) : new EnergyResult(false, null, errOf(res.error()));
+    }
+
+    /** 并行拉取「今日能耗」与详情视图能耗（当二者视图不同时并发执行，相同时复用单次请求）。 */
+    public static EnergyPairResult fetchEnergyPair(Context ctx, boolean fetchToday, boolean needDetail, String view) {
+        return fetchEnergyPairWith(v -> fetchEnergy(ctx, v), fetchToday, needDetail, view, null);
+    }
+
+    static EnergyPairResult fetchEnergyPairWith(
+        Function<String, EnergyResult> fetcher, boolean fetchToday, boolean needDetail, String view, ExecutorService executor
+    ) {
+        String normView = EnergyModels.normalizeView(view);
+        if (fetchToday && needDetail && !EnergyModels.VIEW_DAY.equals(normView)) {
+            ParallelNet.Pair<EnergyResult, EnergyResult> pair = ParallelNet.pair(
+                executor,
+                () -> fetcher.apply(EnergyModels.VIEW_DAY), () -> new EnergyResult(false, null, "?"),
+                () -> fetcher.apply(normView), () -> new EnergyResult(false, null, "?"));
+            return new EnergyPairResult(pair.first(), pair.second());
+        }
+        EnergyResult tdR = fetchToday ? fetcher.apply(EnergyModels.VIEW_DAY) : null;
+        EnergyResult detR = needDetail ? (fetchToday && EnergyModels.VIEW_DAY.equals(normView) ? tdR : fetcher.apply(normView)) : null;
+        return new EnergyPairResult(tdR, detR);
     }
 
     public static EnergySystemResult queryEnergySystem(Context ctx) {

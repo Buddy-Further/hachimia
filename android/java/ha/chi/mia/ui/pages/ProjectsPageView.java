@@ -148,9 +148,9 @@ public final class ProjectsPageView extends FrameLayout implements CenterPageVie
     }
     private void loadProjectDetail(String id) {
         final int gen = detailGen.incrementAndGet();
-        runAsync(() -> { NativePagesClient.ProjectDetailResult dr = NativePagesClient.fetchProjectDetail(appCtx, id); return new Object[] { dr, (dr.ok() && dr.detail() != null) ? NativePagesClient.fetchProjectInstr(appCtx, id) : null }; }, pair -> {
+        runAsync(() -> NativePagesClient.fetchProjectDetailBundle(appCtx, id), bundle -> {
             if (gen != detailGen.get() || !id.equals(currentProjectId)) return;
-            NativePagesClient.ProjectDetailResult dr = (NativePagesClient.ProjectDetailResult) pair[0]; NativePagesClient.ProjectInstrResult ir = (NativePagesClient.ProjectInstrResult) pair[1];
+            NativePagesClient.ProjectDetailResult dr = bundle.detail(); NativePagesClient.ProjectInstrResult ir = bundle.instr();
             if (!dr.ok() || dr.detail() == null) { detailErr = dr.error(); render(); return; }
             boolean keepDraft = detail != null && detail.project() != null && id.equals(detail.project().id()) && isInstrDirty();
             detail = dr.detail().withSchedTasks(schedData.tasksForProject(id)); detailErr = "";

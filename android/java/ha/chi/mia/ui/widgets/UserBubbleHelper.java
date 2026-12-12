@@ -1,5 +1,6 @@
 package ha.chi.mia.ui.widgets;
 
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -92,6 +93,23 @@ public final class UserBubbleHelper {
 
     public static float quoteCornerPx(NativeTheme theme) {
         return theme.tokens.cornerCardDp <= 0f ? 0f : theme.dpF(8);
+    }
+
+    /** 纯 JVM 可测引用/提示竖条两端半圆半径（直角皮肤归零，圆角皮肤取条宽一半形成精准半圆胶囊头）。 */
+    public static float computeQuoteBarCornerPx(float cornerCardDp, int barWidthPx) {
+        if (cornerCardDp <= 0f || barWidthPx <= 0) return 0f;
+        return barWidthPx * 0.5f;
+    }
+
+    public static float quoteBarCornerPx(NativeTheme theme) {
+        return computeQuoteBarCornerPx(theme.tokens.cornerCardDp, theme.dp(3));
+    }
+
+    public static GradientDrawable applyQuoteBarBackground(GradientDrawable bg, NativeTheme theme, int color) {
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setColor(color);
+        bg.setCornerRadius(quoteBarCornerPx(theme));
+        return bg;
     }
 
     public static int resolveContainerWidthPx(View box, NativeTheme theme) {

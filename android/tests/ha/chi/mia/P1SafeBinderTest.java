@@ -116,6 +116,12 @@ public final class P1SafeBinderTest {
         check(bcfg.update(0xFF111111, 0, 0f, 60f, 0f, false, false, true), "rtl change dirty");
         check(!bcfg.update(0xFF111111, 0, 0f, 60f, 0f, false, false, true), "rtl stabilized");
 
+        // 14. 引用/提示竖条两端半圆胶囊圆角契约
+        check(Float.compare(UserBubbleHelper.computeQuoteBarCornerPx(10f, 9), 4.5f) == 0, "3x 9px bar -> 4.5px pill cap");
+        check(Float.compare(UserBubbleHelper.computeQuoteBarCornerPx(10f, 8), 4.0f) == 0, "2.75x 8px bar -> 4.0px pill cap");
+        check(Float.compare(UserBubbleHelper.computeQuoteBarCornerPx(0f, 9), 0f) == 0, "sharp skin cornerCardDp=0 -> 0px");
+        check(Float.compare(UserBubbleHelper.computeQuoteBarCornerPx(10f, 0), 0f) == 0, "zero width -> 0px");
+
         System.out.println("PASS P1SafeBinderTest (" + passed + " assertions)");
     }
 }

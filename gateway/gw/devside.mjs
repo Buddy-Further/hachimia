@@ -275,6 +275,7 @@ async function devApp(op, b) {
     devUpdInstall(b.version);
     return { ok: true, message: tz("开始更新 Antigravity CLI (agy)") };
   }
+  if (op === "island_status") return { ok: true, builtin: false, state: "unsupported", message: tz("仅 Android 应用支持内置工作岛") };
   return { ok: false, message: tz("开发端不支持：{op}", { op }) };
 }
 
@@ -388,6 +389,7 @@ const APP_FIELDS = {
   apk_install: { path: "string" },
   shz_pair: { code: "string" }, shz_autostart: { enable: "boolean" },
   notify_set: { done: "boolean", ask: "boolean" },
+  island_set: { systemIsland: "boolean", iconMode: "string" },
   dev_set: { on: "boolean", tool: "string", enabled: "boolean", a11y: "string", idle: "number" },
 };
 
@@ -431,12 +433,13 @@ export async function routeDevside(req, res, u, p) {
   // 更新（APK / 工具包 / Antigravity CLI）与 Shizuku 一键安装激活：都在应用进程里做，这里只转话
   if (p.startsWith("/api/app/")) {
     const op = p.slice(9);
-    const APP_GET_OPS = new Set(["upd_status", "notify_status", "dev_status"]);
+    const APP_GET_OPS = new Set(["upd_status", "notify_status", "island_status", "dev_status"]);
     const APP_POST_OPS = new Set([
       "upd_check", "upd_apply", "upd_set", "upd_verify", "upd_repair",
       "share_logs", "factory_reset", "share_file", "apk_install",
       "shz_install", "shz_activate", "shz_pair", "shz_autostart", "shz_repair",
       "open_app_settings", "freeze_ack", "notify_set", "notify_settings",
+      "island_set", "island_preview", "island_promo_settings",
       "dev_set", "a11y_settings",
     ]);
     const isGetOp = APP_GET_OPS.has(op);

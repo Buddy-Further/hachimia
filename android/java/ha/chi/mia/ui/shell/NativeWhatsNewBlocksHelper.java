@@ -210,7 +210,7 @@ final class NativeWhatsNewBlocksHelper {
         box.setBackground(bg);
 
         View bar = new View(ctx);
-        bar.setBackgroundColor(t.quoteBar);
+        bar.setBackground(UserBubbleHelper.applyQuoteBarBackground(new GradientDrawable(), t, t.quoteBar));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(t.dp(3), ViewGroup.LayoutParams.MATCH_PARENT);
         blp.setMarginEnd(t.dp(10));
         box.addView(bar, blp);

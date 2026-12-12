@@ -24,6 +24,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.function.Supplier;
 
 /**
  * 扩展页全量网关客户端（模块、组件、GitHub 设备码登录、插件、技能与 64 MB 流式导入、MCP、常用指令）。
@@ -71,9 +73,14 @@ public final class NativeExtClient {
     }
 
     public static ModulesResult fetchModules(Context ctx) {
-        DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, "/api/devkit/modules", TIMEOUT_STD_MS);
+        return fetchModulesWith(() -> DevBridgeClient.getJsonWithAutoRefresh(ctx, "/api/devkit/modules", TIMEOUT_STD_MS), () -> fetchExtOff(ctx), null);
+    }
+
+    static ModulesResult fetchModulesWith(Supplier<DevBridgeClient.FetchResult> modsCall, Supplier<ExtCoreModels.ExtOffState> offCall, ExecutorService exec) {
+        var pair = ParallelNet.pair(exec, modsCall, () -> new DevBridgeClient.FetchResult(false, 0, "", "", "?"), offCall, () -> ExtCoreModels.ExtOffState.EMPTY);
+        DevBridgeClient.FetchResult res = pair.first();
         if (!res.ok()) return new ModulesResult(false, null, ExtCoreModels.ExtOffState.EMPTY, safeErr(res.error()));
-        ExtCoreModels.ExtOffState off = fetchExtOff(ctx);
+        ExtCoreModels.ExtOffState off = pair.second() == null ? ExtCoreModels.ExtOffState.EMPTY : pair.second();
         try { return new ModulesResult(true, ExtCoreModels.parseModules(res.body()), off, ""); }
         catch (Exception e) { return new ModulesResult(false, null, off, safeErr(e.getMessage())); }
     }
@@ -94,9 +101,14 @@ public final class NativeExtClient {
     public static ComponentsResult fetchComponents(Context ctx, int refreshParam) {
         String path = refreshParam > 0 ? ("/api/components?refresh=" + refreshParam) : "/api/components";
         int timeout = refreshParam == 1 ? 35_000 : TIMEOUT_STD_MS;
-        DevBridgeClient.FetchResult res = DevBridgeClient.getJsonWithAutoRefresh(ctx, path, timeout);
+        return fetchComponentsWith(() -> DevBridgeClient.getJsonWithAutoRefresh(ctx, path, timeout), () -> fetchExtOff(ctx), null);
+    }
+
+    static ComponentsResult fetchComponentsWith(Supplier<DevBridgeClient.FetchResult> compCall, Supplier<ExtCoreModels.ExtOffState> offCall, ExecutorService exec) {
+        var pair = ParallelNet.pair(exec, compCall, () -> new DevBridgeClient.FetchResult(false, 0, "", "", "?"), offCall, () -> ExtCoreModels.ExtOffState.EMPTY);
+        DevBridgeClient.FetchResult res = pair.first();
         if (!res.ok()) return new ComponentsResult(false, null, ExtCoreModels.ExtOffState.EMPTY, safeErr(res.error()));
-        ExtCoreModels.ExtOffState off = fetchExtOff(ctx);
+        ExtCoreModels.ExtOffState off = pair.second() == null ? ExtCoreModels.ExtOffState.EMPTY : pair.second();
         try { return new ComponentsResult(true, ExtCoreModels.parseComponents(res.body()), off, ""); }
         catch (Exception e) { return new ComponentsResult(false, null, off, safeErr(e.getMessage())); }
     }

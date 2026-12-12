@@ -23,6 +23,7 @@ import ha.chi.mia.ui.model.SettingsDeviceModels;
 import ha.chi.mia.ui.model.SettingsProviderModels;
 import ha.chi.mia.ui.model.UiPrefsCodec;
 import ha.chi.mia.ui.net.NativeActionClient;
+import ha.chi.mia.ui.net.ParallelNet;
 import ha.chi.mia.ui.net.SettingsCoreClient;
 import ha.chi.mia.ui.net.SettingsOpsClient;
 import ha.chi.mia.ui.theme.NativeTheme;
@@ -195,8 +196,11 @@ public final class BehaviorSettingsPane extends FrameLayout implements SettingsC
     private void loadRemoteState(int visit) {
         submitIo(() -> {
             int gen = saveGen.get(), sSeq = safeSeq.get();
-            SettingsCoreClient.SettingsResult sr = SettingsCoreClient.fetchSettings(appCtx);
-            SettingsOpsClient.RuntimeStatusResult st = SettingsOpsClient.fetchRuntimeStatus(appCtx);
+            var pair = ParallelNet.pair(
+                () -> SettingsCoreClient.fetchSettings(appCtx), () -> new SettingsCoreClient.SettingsResult(false, null, "?"),
+                () -> SettingsOpsClient.fetchRuntimeStatus(appCtx), () -> new SettingsOpsClient.RuntimeStatusResult(false, null, "?"));
+            SettingsCoreClient.SettingsResult sr = pair.first();
+            SettingsOpsClient.RuntimeStatusResult st = pair.second();
             if (destroyed) return;
             mainHandler.post(() -> {
                 if (destroyed || !host.isCatVisible("claude", visit)) return;

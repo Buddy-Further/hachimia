@@ -173,8 +173,15 @@
           "indent": 0,
           "marker": "",
           "checked": false,
-          "text": "第一段含 `Region",
-          "spans": []
+          "text": "第一段含 Region",
+          "spans": [
+            {
+              "s": 5,
+              "e": 11,
+              "k": "code",
+              "a": ""
+            }
+          ]
         }
       ]
     },
@@ -225,18 +232,6 @@
               "a": ""
             }
           ]
-        },
-        {
-          "blockId": "live:r9:a1:s0b2",
-          "msgId": "live:r9:a1",
-          "role": "assistant",
-          "type": "code",
-          "lang": "ja",
-          "code": "",
-          "tokens": [],
-          "closed": false,
-          "lineCount": 1,
-          "truncated": false
         }
       ]
     },
@@ -247,7 +242,7 @@
       "msgId": "live:r9:a1",
       "schemaEpoch": 1,
       "fromIndex": 2,
-      "deleteCount": 2,
+      "deleteCount": 1,
       "blocks": [
         {
           "blockId": "live:r9:a1:s0b1",

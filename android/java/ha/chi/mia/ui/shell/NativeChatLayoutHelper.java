@@ -1,5 +1,7 @@
 package ha.chi.mia.ui.shell;
 
+import android.view.View;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -9,6 +11,7 @@ import ha.chi.mia.ui.chat.core.ChatAdapter;
 import ha.chi.mia.ui.chat.core.ChatExpandAnchorHelper;
 import ha.chi.mia.ui.chat.core.ChatPaginationController;
 import ha.chi.mia.ui.chat.core.ChatSelectionOverlay;
+import ha.chi.mia.ui.chat.core.ChatStreamRevealer;
 import ha.chi.mia.ui.model.ChatState;
 import ha.chi.mia.ui.model.PermCardBlock;
 import ha.chi.mia.ui.model.UiBlock;
@@ -36,9 +39,38 @@ final class NativeChatLayoutHelper {
     private long lastChromeViewGen = -1L;
     private volatile boolean destroyed;
     private boolean stickUpdatePending;
+    private boolean tailFollowPending;
+    private boolean tailFollowPreDrawRetried;
+    private ViewTreeObserver tailFollowVto;
     private final Runnable stickUpdateTask = () -> {
         stickUpdatePending = false;
         if (!destroyed) pagination.updateStickState();
+    };
+    private final Runnable fallbackScrollBottomTask = () -> {
+        if (!destroyed) pagination.scrollToBottomImmediate();
+    };
+    private final ViewTreeObserver.OnPreDrawListener tailFollowPreDraw = new ViewTreeObserver.OnPreDrawListener() {
+        @Override public boolean onPreDraw() {
+            removeTailFollowPreDraw();
+            if (destroyed || !pagination.isStickingToBottom()) return true;
+            boolean scrolled = ChatStreamRevealer.followStreamingTail(
+                recyclerView, layoutManager, adapter.getItemCount(),
+                true, () -> recyclerView.post(fallbackScrollBottomTask)
+            );
+            if (scrolled && recyclerView.isLayoutRequested() && !tailFollowPreDrawRetried) {
+                tailFollowPreDrawRetried = true;
+                return false;
+            }
+            tailFollowPreDrawRetried = false;
+            return true;
+        }
+    };
+    private final View.OnAttachStateChangeListener detachSnapListener = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View v) {}
+        @Override public void onViewDetachedFromWindow(View v) {
+            removeTailFollowPreDraw();
+            if (!destroyed) adapter.snapStreamingReveal();
+        }
     };
 
     NativeChatLayoutHelper(NativeChatController controller, NativeChatChrome chrome, ChatAdapter adapter,
@@ -58,12 +90,15 @@ final class NativeChatLayoutHelper {
         controller.setOnLivenessChanged(() -> liveSync.onStateOrLivenessChanged(controller.store().getState()));
         adapter.setOnBeforePrependCommit(pagination::preparePrependAnchor);
         adapter.setOnBeforeCommitDispatch(pagination::samplePrependAnchorAtCommit);
+        adapter.setOnTailRevealed(this::postFollowStreamingTail);
         adapter.setOnListCommitted(pureTopPrepend -> {
             ChatState st = controller.store().getState();
             if (st.hasMoreNewer()) pagination.setHasMoreNewer(true);
-            pagination.syncLiveHint(isLiveNow());
-            pagination.onListCommitted(st.liveStreaming(), pureTopPrepend);
+            boolean liveNow = isLiveNow();
+            pagination.syncLiveHint(liveNow);
+            pagination.onListCommitted(st.liveStreaming() || adapter.isStreamRevealActive(), pureTopPrepend);
         });
+        recyclerView.addOnAttachStateChangeListener(detachSnapListener);
         adapter.attachStore(controller.store());
 
         this.selectionOverlay = new ChatSelectionOverlay(recyclerView, adapter, theme, onCopyText);
@@ -146,6 +181,31 @@ final class NativeChatLayoutHelper {
         recyclerView.post(stickUpdateTask);
     }
 
+    private void postFollowStreamingTail() {
+        if (tailFollowPending && (tailFollowVto == null || !tailFollowVto.isAlive())) {
+            removeTailFollowPreDraw();
+        }
+        if (destroyed || tailFollowPending || !pagination.isStickingToBottom() || !recyclerView.isAttachedToWindow()) return;
+        ViewTreeObserver vto = recyclerView.getViewTreeObserver();
+        if (vto == null || !vto.isAlive()) return;
+        tailFollowPending = true;
+        tailFollowPreDrawRetried = false;
+        tailFollowVto = vto;
+        vto.addOnPreDrawListener(tailFollowPreDraw);
+    }
+
+    private void removeTailFollowPreDraw() {
+        tailFollowPending = false;
+        ViewTreeObserver vto = tailFollowVto;
+        tailFollowVto = null;
+        if (vto != null && vto.isAlive()) {
+            vto.removeOnPreDrawListener(tailFollowPreDraw);
+        } else {
+            ViewTreeObserver cur = recyclerView.getViewTreeObserver();
+            if (cur != null && cur.isAlive()) cur.removeOnPreDrawListener(tailFollowPreDraw);
+        }
+    }
+
     /** 展开/收起虚拟化工具组时锁定组头顶边并暂停流式贴底，防止组头被向上推走。 */
     void onToggleToolGroup(String blockId) {
         if (destroyed || blockId == null || blockId.isEmpty()) return;
@@ -217,7 +277,7 @@ final class NativeChatLayoutHelper {
 
     private boolean isLiveNow() {
         ChatState st = controller.store().getState();
-        return (st != null && st.liveStreaming()) || controller.liveness().isLive();
+        return (st != null && st.liveStreaming()) || adapter.isStreamRevealActive() || controller.liveness().isLive();
     }
 
     void applyTheme(NativeTheme theme, Consumer<NativeTheme> onAdapterUpdated) {
@@ -231,7 +291,10 @@ final class NativeChatLayoutHelper {
     void destroy() {
         destroyed = true;
         stickUpdatePending = false;
+        removeTailFollowPreDraw();
         recyclerView.removeCallbacks(stickUpdateTask);
+        recyclerView.removeCallbacks(fallbackScrollBottomTask);
+        recyclerView.removeOnAttachStateChangeListener(detachSnapListener);
         liveSync.destroy();
         chrome.destroy();
         adapter.detachStore();

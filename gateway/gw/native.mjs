@@ -18,7 +18,7 @@ import { NEXT, sendJson, writePaced } from "./http.mjs";
 import { BOOT, beginNativeReplay, currentSeq, finishNativeReplay, flushAllPending, getBusReplay, onPublish, registerNativeClient, unregisterNativeClient, writeNativeClient } from "./bus.mjs";
 import { NAMES, findSessionFile, peekSession } from "./sessions.mjs";
 import { inTrash } from "./sessionops.mjs";
-import { findLineOffset, latestContextTokens, latestTurnStats, lineHas, readSessionForward, readSessionPage } from "./transcript.mjs";
+import { findLineOffset, latestTailMeta, lineHas, readSessionForward, readSessionPage } from "./transcript.mjs";
 import { incompleteItem } from "./incomplete.mjs";
 import { runOfSession } from "./runs.mjs";
 import { safeFilePath } from "./files.mjs";
@@ -208,6 +208,34 @@ let schemaEpoch = 1;
 let uiBlocksMod = null;
 let loadedHotMtime = -1;
 let lastHotCheckAt = 0;
+let activeHighlightCode = highlightCode;
+let deferHighlightDepth = 0;
+
+function gatedHighlightCode(lang, code, streaming = false) {
+  if (deferHighlightDepth > 0) return [];
+  return activeHighlightCode(lang, code, streaming);
+}
+
+function withDeferredHighlight(fn) {
+  deferHighlightDepth++;
+  try {
+    return fn();
+  } finally {
+    deferHighlightDepth--;
+  }
+}
+
+function highlightCodeBlocksInPlace(blocks) {
+  if (!Array.isArray(blocks) || typeof activeHighlightCode !== "function") return;
+  for (const b of blocks) {
+    if (!b || b.type !== "code" || !b.lang || !b.code) continue;
+    if (Array.isArray(b.tokens) && b.tokens.length > 0) continue;
+    try {
+      const res = activeHighlightCode(b.lang, b.code, false);
+      if (Array.isArray(res)) b.tokens = res;
+    } catch { /* 沙箱高亮失败退回素颜 */ }
+  }
+}
 
 /** 仅允许在非封包版或编译期开启 AppConfig.WITH_DEV_BRIDGE 时热读工作区单个 ui-blocks.js */
 export function canHotReloadWorkspace(opts = {}) {
@@ -246,7 +274,7 @@ function readBundledUiBlocksSource() {
 
 function ensureUiBlocksLoaded() {
   if (!uiBlocksMod) {
-    uiBlocksMod = loadUiBlocksSandbox(readBundledUiBlocksSource());
+    uiBlocksMod = loadUiBlocksSandbox(readBundledUiBlocksSource(), { hl: gatedHighlightCode });
   }
   return uiBlocksMod;
 }
@@ -281,8 +309,21 @@ const nativeStreams = new Set(); // 已连接的 /api/native/events 订阅上下
 function broadcastResetLive(epoch) {
   const line = `data: ${JSON.stringify({ type: "reset_live", schemaEpoch: epoch })}\n\n`;
   for (const ctx of nativeStreams) {
+    if (ctx.pendTimer) { clearTimeout(ctx.pendTimer); ctx.pendTimer = null; }
+    ctx.pendDelta = null;
     ctx.liveRuns.clear();
     ctx.liveBytes = 0;
+    if (ctx.replaying) {
+      ctx.resetDuringReplayEpoch = epoch;
+      // 丢弃热重载前的活块事件，仅保留全局透传与 ACP 换号 init，避免旧代残片越过 reset_live
+      ctx.replayLiveBuffer = ctx.replayLiveBuffer.filter(
+        (it) => it && it.ev && (PASSTHROUGH_TYPES.has(it.ev.type) || (it.ev.type === "init" && it.ev.switchedFrom))
+      );
+      let bytes = 0;
+      for (const it of ctx.replayLiveBuffer) bytes += approxEventBytes(it.ev);
+      ctx.replayLiveBytes = bytes;
+      continue;
+    }
     writeNativeClient(ctx.res, line);
   }
 }
@@ -303,7 +344,7 @@ export function maybeHotReload(opts = {}) {
     if (st0.mtimeMs === loadedHotMtime && uiBlocksMod) return { reloaded: false, allowed: true, schemaEpoch };
     const opened = readRegularFileBounded(wsFile, MAX_UIBLOCKS_BYTES);
     if (!opened) return { reloaded: false, allowed: true, schemaEpoch };
-    const nextMod = loadUiBlocksSandbox(opened.src);
+    const nextMod = loadUiBlocksSandbox(opened.src, { hl: gatedHighlightCode });
     uiBlocksMod = nextMod;
     loadedHotMtime = opened.st.mtimeMs;
     schemaEpoch++;
@@ -814,6 +855,10 @@ export async function buildNativeSessionPage(file, {
   let fileSize = 0;
   let toolResults = {};
   let contextTokens;
+  let pageTailMeta = null;
+
+  const snapLog = Array.isArray(liveLogSnapshot) ? liveLogSnapshot : (liveRun && Array.isArray(liveRun.log) ? liveRun.log : null);
+  const liveCtx = (isLatest && liveRun && snapLog && snapLog.length) ? extractLiveContextTokens(snapLog) : undefined;
 
   if (cur && cur.blockIndex > 0) {
     // 复合游标继续向前切同一页（byteOffset 处正向补足至 >= cur.blockIndex 块，切 [sliceStart, cur.blockIndex)）
@@ -821,7 +866,7 @@ export async function buildNativeSessionPage(file, {
     fileSize = fwd.size;
     const items = fwd.items.slice();
     let nextOff = fwd.next;
-    let conv = mod.itemsToBlocks(items, { pageKey: "o" + cur.byteOffset, mergeProse, cwd, live: !!liveRun, agents: ledgers.agents, bgList: ledgers.bgList });
+    let conv = withDeferredHighlight(() => mod.itemsToBlocks(items, { pageKey: "o" + cur.byteOffset, mergeProse, cwd, live: !!liveRun, agents: ledgers.agents, bgList: ledgers.bgList }));
     let guard = 0;
     while (conv.blocks.length < cur.blockIndex && nextOff < fileSize && guard++ < 16) {
       const moreFwd = await readSessionForward(file, { after: nextOff, limit: itemLimit, excludeFrom });
@@ -829,7 +874,7 @@ export async function buildNativeSessionPage(file, {
       nextOff = moreFwd.next;
       if (moreFwd.items.length) {
         items.push(...moreFwd.items);
-        conv = mod.itemsToBlocks(items, { pageKey: "o" + cur.byteOffset, mergeProse, cwd, live: !!liveRun, agents: ledgers.agents, bgList: ledgers.bgList });
+        conv = withDeferredHighlight(() => mod.itemsToBlocks(items, { pageKey: "o" + cur.byteOffset, mergeProse, cwd, live: !!liveRun, agents: ledgers.agents, bgList: ledgers.bgList }));
       }
     }
     if (nextOff < fileSize && hasPendingTools(conv.blocks)) {
@@ -846,16 +891,16 @@ export async function buildNativeSessionPage(file, {
     toolResults = conv.orphanToolResults || {};
   } else {
     const beforeOff = cur ? cur.byteOffset : null;
-    const page = await readSessionPage(file, { before: beforeOff, limit: itemLimit, excludeFrom });
+    const page = await readSessionPage(file, { before: beforeOff, limit: itemLimit, excludeFrom, includeTailMeta: isLatest });
     fileSize = page.size;
     if (isLatest) {
-      let pageCtx = page.contextTokens;
-      if (!pageCtx) {
-        pageCtx = await latestContextTokens(file);
-      }
-      if (typeof pageCtx === "number" && Number.isFinite(pageCtx) && pageCtx >= 0) {
-        contextTokens = pageCtx;
-      }
+      pageTailMeta = {
+        contextTokens: page.contextTokens,
+        contextDone: !!page.contextDone,
+        turnStats: page.turnStats || { durationMs: 0, outputTokens: 0 },
+        turnStatsDone: !!page.turnStatsDone,
+        tailExhausted: !!page.tailExhausted,
+      };
     }
 
     const items = page.items.slice();
@@ -864,7 +909,7 @@ export async function buildNativeSessionPage(file, {
       if (inc) items.push(inc);
     }
 
-    const conv = mod.itemsToBlocks(items, { pageKey: "o" + page.cursor, mergeProse, cwd, live: !!liveRun, agents: ledgers.agents, bgList: ledgers.bgList });
+    const conv = withDeferredHighlight(() => mod.itemsToBlocks(items, { pageKey: "o" + page.cursor, mergeProse, cwd, live: !!liveRun, agents: ledgers.agents, bgList: ledgers.bgList }));
     // 跨页 tool_result 关联：本页存在尚未闭环的 tool_use 且后面还有内容时，向后窥探 1 小页就地回填（避免二次全量 itemsToBlocks）
     if (beforeOff != null && beforeOff < page.size && hasPendingTools(conv.blocks)) {
       const lookahead = await readSessionForward(file, { after: beforeOff, limit: 16, excludeFrom });
@@ -888,11 +933,11 @@ export async function buildNativeSessionPage(file, {
     }
   }
 
+  // 先切片再高亮：仅对最终返回页内的历史代码块执行 hljs，避免在被裁掉的 200KB 块上浪费 CPU 与污染 HL_CACHE
+  highlightCodeBlocksInPlace(blocks);
+
   // 若最新页对应会话正在运行，直接经同一套 ui-blocks 管道重放当前活轮次，彻底消除 excludeFrom 漏活轮次
-  const snapLog = Array.isArray(liveLogSnapshot) ? liveLogSnapshot : (liveRun && Array.isArray(liveRun.log) ? liveRun.log : null);
   if (isLatest && liveRun && snapLog && snapLog.length) {
-    const liveCtx = extractLiveContextTokens(snapLog);
-    if (liveCtx !== undefined) contextTokens = liveCtx === null ? undefined : liveCtx;
     const st = mod.createLiveTurnState(liveRun.id, id, epoch, { mergeProse, compactToolPatches: true, cwd });
     let doc = { schemaEpoch: epoch, blocks: [] };
     for (let i = 0; i < snapLog.length; i++) {
@@ -906,8 +951,21 @@ export async function buildNativeSessionPage(file, {
 
   let latestMeta = {};
   if (isLatest) {
+    const needCtxFromTail = liveCtx === undefined && !(pageTailMeta?.contextDone || pageTailMeta?.tailExhausted);
+    const needStatsFromTail = !(pageTailMeta?.turnStatsDone || pageTailMeta?.tailExhausted);
+    const fallbackTail = (needCtxFromTail || needStatsFromTail)
+      ? await latestTailMeta(file, { needContext: needCtxFromTail, needTurnStats: needStatsFromTail })
+      : null;
+    const resolvedCtx = liveCtx !== undefined
+      ? (liveCtx === null ? undefined : liveCtx)
+      : (needCtxFromTail ? fallbackTail.contextTokens : pageTailMeta?.contextTokens);
+    if (typeof resolvedCtx === "number" && Number.isFinite(resolvedCtx) && resolvedCtx >= 0) {
+      contextTokens = resolvedCtx;
+    }
+    const turnStats = needStatsFromTail
+      ? fallbackTail.turnStats
+      : (pageTailMeta?.turnStats || { durationMs: 0, outputTokens: 0 });
     const ctxMeta = sessionContextMeta(id, snapLog);
-    const turnStats = await latestTurnStats(file);
     latestMeta = {
       contextWindow: ctxMeta.contextWindow,
       compactLine: ctxMeta.compactLine,
@@ -933,11 +991,13 @@ export async function buildNativeSessionPage(file, {
   };
 }
 
-// ── 5. 旁路 /api/native/events（bus 完整重放链 + LRU 活轮次翻译器 + 60ms 节流） ──
+// ── 5. 旁路 /api/native/events（bus 完整重放链 + LRU 活轮次翻译器 + 16ms 前沿/尾沿节流） ──
 const MAX_LIVE_RUNS = 32;
 const MAX_LIVE_BYTES = 16 << 20;
 const MAX_SINGLE_RUN_BYTES = 8 << 20;
-const STREAM_FLUSH_MS = 60;
+const MAX_REPLAY_LIVE_EVENTS = 8192;
+const STREAM_FLUSH_MS = 16;
+const STREAM_LEADING_GRACE_MS = 2;
 const SESSION_SNAP_MAX = 128;
 const SESSION_SNAP_MAX_BYTES = 16 << 20;
 const sessionSnapLru = new Map();
@@ -1036,6 +1096,37 @@ function getOrCreateRunState(ctx, mod, epoch, runId, sessionId, cwd = "") {
   return entry;
 }
 
+function approxPayloadBytes(v, depth = 0, state = { nodes: 0 }) {
+  if (v == null) return 8;
+  if (typeof v === "string") return v.length * 2;
+  if (typeof v !== "object") return 16;
+  if (depth > 3 || state.nodes >= 64) return 64;
+  state.nodes++;
+  let n = 32;
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length && state.nodes < 64; i++) n += approxPayloadBytes(v[i], depth + 1, state);
+    return n;
+  }
+  for (const k of Object.keys(v)) {
+    if (state.nodes >= 64) break;
+    n += k.length * 2 + approxPayloadBytes(v[k], depth + 1, state);
+  }
+  return n;
+}
+
+function approxEventBytes(ev) {
+  if (!ev || typeof ev !== "object") return 128;
+  let bytes = 128;
+  if (typeof ev.text === "string") bytes += ev.text.length * 2;
+  if (typeof ev.output === "string") bytes += ev.output.length * 2;
+  if (typeof ev.delta === "string") bytes += ev.delta.length * 2;
+  if (typeof ev.summary === "string") bytes += ev.summary.length * 2;
+  if (typeof ev.error === "string") bytes += ev.error.length * 2;
+  if (typeof ev.detail === "string") bytes += ev.detail.length * 2;
+  if (ev.input && typeof ev.input === "object") bytes += approxPayloadBytes(ev.input);
+  return bytes;
+}
+
 function translateBusEvent(ctx, mod, ev, epoch = schemaEpoch) {
   if (!ev || typeof ev !== "object") return [];
   const out = [];
@@ -1057,6 +1148,7 @@ function translateBusEvent(ctx, mod, ev, epoch = schemaEpoch) {
     if (entry) entry.state.sessionId = ev.sessionId;
     if (!ctx.focus || ctx.focus === ev.switchedFrom || ctx.focus === ev.sessionId) {
       if (ctx.focus === ev.switchedFrom) ctx.focus = ev.sessionId;
+      if (ctx.pendingFocus === ev.switchedFrom) ctx.pendingFocus = ev.sessionId;
       out.push({
         type: "session_switched",
         runId: ev.runId,
@@ -1080,8 +1172,13 @@ function translateBusEvent(ctx, mod, ev, epoch = schemaEpoch) {
     const patches = mod.reduceLiveEvent(entry.state, ev);
     const afterLen = entry.state.segText ? entry.state.segText.length : 0;
     let deltaBytes = Math.max(0, afterLen - beforeLen) * 2;
-    if (ev.type === "tool_use" || ev.type === "tool_update" || ev.type === "tool_result") {
-      deltaBytes += 512;
+    if (ev.type === "thinking_delta" || ev.type === "thinking") {
+      deltaBytes += (typeof ev.text === "string" ? ev.text.length * 2 : 0) + 128;
+    } else if (ev.type === "tool_use" || ev.type === "tool_update" || ev.type === "tool_result") {
+      deltaBytes += 512 + (ev.input && typeof ev.input === "object" ? approxPayloadBytes(ev.input) : 0)
+        + (typeof ev.output === "string" ? Math.min(ev.output.length * 2, 4096) : 0);
+    } else if (ev.type === "note" || ev.type === "error" || ev.type === "perm_request" || ev.type === "ag") {
+      deltaBytes += Math.min(approxEventBytes(ev), MAX_SINGLE_RUN_BYTES + 1);
     }
     entry.bytes += deltaBytes;
     ctx.liveBytes += deltaBytes;
@@ -1215,13 +1312,14 @@ export async function routeNative(req, res, u, p) {
         if (doc.blocks.length) blocks = blocks.concat(doc.blocks);
       }
       await enrichImageBlocks(blocks);
-      let anchorCtx = await latestContextTokens(found.file);
-      if (live && snapLog && snapLog.length) {
-        const liveCtx = extractLiveContextTokens(snapLog);
-        if (liveCtx !== undefined) anchorCtx = liveCtx;
-      }
+      const liveCtx = (live && snapLog && snapLog.length) ? extractLiveContextTokens(snapLog) : undefined;
+      const tailMeta = await latestTailMeta(found.file, {
+        needContext: liveCtx === undefined,
+        needTurnStats: true,
+      });
+      const anchorCtx = liveCtx !== undefined ? liveCtx : tailMeta.contextTokens;
       const ctxMeta = sessionContextMeta(sid, snapLog);
-      const turnStats = await latestTurnStats(found.file);
+      const turnStats = tailMeta.turnStats;
       return {
         id: sid,
         title,
@@ -1306,14 +1404,38 @@ export async function routeNative(req, res, u, p) {
       res,
       cid,
       focus,
+      pendingFocus: focus,
       liveRuns: new Map(),
       liveBytes: 0,
       pendDelta: null,
       pendTimer: null,
+      lastDeltaFlushAt: 0,
       budgetExceeded: false,
       closed: false,
       replaying: true,
+      resetDuringReplayEpoch: 0,
       replayLiveBuffer: [],
+      replayLiveBytes: 0,
+    };
+
+    let offPub = () => {};
+    const cleanup = () => {
+      if (ctx.closed) return;
+      ctx.closed = true;
+      ctx.replaying = false;
+      ctx.replayLiveBuffer = [];
+      ctx.replayLiveBytes = 0;
+      if (ctx.pendTimer) { clearTimeout(ctx.pendTimer); ctx.pendTimer = null; }
+      ctx.pendDelta = null;
+      offPub();
+      nativeStreams.delete(ctx);
+      ctx.liveRuns.clear();
+      ctx.liveBytes = 0;
+      unregisterNativeClient(res);
+    };
+    const abortForBudget = () => {
+      cleanup();
+      try { res.end(); } catch { /* 忽略关闭异常 */ }
     };
 
     const flushPending = () => {
@@ -1323,53 +1445,80 @@ export async function routeNative(req, res, u, p) {
       if (!pEv || ctx.closed) return;
       const snap = captureUiBlocks();
       const translated = translateBusEvent(ctx, snap.mod, pEv.ev, snap.epoch);
-      if (ctx.budgetExceeded) { try { res.end(); } catch { /* 忽略关闭异常 */ } return; }
-      writeSseBatch(res, translated, pEv.seq);
+      if (ctx.budgetExceeded) { abortForBudget(); return; }
+      if (translated.length > 0) {
+        ctx.lastDeltaFlushAt = Date.now();
+        writeSseBatch(res, translated, pEv.seq);
+      }
     };
 
     const enqueueLive = (ev, seq) => {
       if (ctx.closed || res.destroyed || res.writableEnded) return;
       if (ctx.replaying) {
+        if (ev?.type === "init" && ev.runId && ev.sessionId && ev.switchedFrom) {
+          if (ctx.pendingFocus && ctx.pendingFocus === ev.switchedFrom) {
+            ctx.pendingFocus = ev.sessionId;
+          }
+        } else if (ctx.pendingFocus && ev?.sessionId && ev.sessionId !== ctx.pendingFocus && !PASSTHROUGH_TYPES.has(ev.type)) {
+          return;
+        }
+        const est = approxEventBytes(ev);
+        ctx.replayLiveBytes += est;
+        if (ctx.replayLiveBuffer.length >= MAX_REPLAY_LIVE_EVENTS || ctx.replayLiveBytes > MAX_LIVE_BYTES) {
+          ctx.budgetExceeded = true;
+          abortForBudget();
+          return;
+        }
         ctx.replayLiveBuffer.push({ ev, seq });
         return;
       }
       if (ev && (ev.type === "delta" || ev.type === "text_delta" || ev.type === "thinking_delta") && ev.runId) {
+        if (ctx.focus && ev.sessionId && ev.sessionId !== ctx.focus) return;
+        const now = Date.now();
+        const sinceFlush = now - ctx.lastDeltaFlushAt;
+        if (!ctx.pendDelta && (sinceFlush >= STREAM_FLUSH_MS - STREAM_LEADING_GRACE_MS || sinceFlush < 0)) {
+          const snap = captureUiBlocks();
+          const translated = translateBusEvent(ctx, snap.mod, ev, snap.epoch);
+          if (ctx.budgetExceeded) { abortForBudget(); return; }
+          if (translated.length > 0) {
+            ctx.lastDeltaFlushAt = now;
+            writeSseBatch(res, translated, seq);
+          }
+          return;
+        }
         if (ctx.pendDelta && ctx.pendDelta.ev.type === ev.type && ctx.pendDelta.ev.runId === ev.runId) {
-          ctx.pendDelta.ev = { ...ctx.pendDelta.ev, text: (ctx.pendDelta.ev.text || "") + (ev.text || "") };
+          const nextText = (ctx.pendDelta.ev.text || "") + (ev.text || "");
+          ctx.pendDelta.ev = {
+            ...ctx.pendDelta.ev,
+            ...(ev.sessionId && !ctx.pendDelta.ev.sessionId ? { sessionId: ev.sessionId } : {}),
+            text: nextText,
+          };
           ctx.pendDelta.seq = seq;
+          if (nextText.length * 2 > MAX_SINGLE_RUN_BYTES) { flushPending(); return; }
         } else {
           flushPending();
+          if (ctx.closed) return;
           ctx.pendDelta = { ev: { ...ev }, seq };
+          if ((ev.text || "").length * 2 > MAX_SINGLE_RUN_BYTES) { flushPending(); return; }
         }
         if (!ctx.pendTimer) {
-          ctx.pendTimer = setTimeout(flushPending, STREAM_FLUSH_MS);
+          const elapsed = Date.now() - ctx.lastDeltaFlushAt;
+          const delay = elapsed < 0 ? 1 : Math.max(1, Math.min(STREAM_FLUSH_MS, STREAM_FLUSH_MS - elapsed));
+          ctx.pendTimer = setTimeout(flushPending, delay);
           ctx.pendTimer.unref?.();
         }
         return;
       }
       flushPending();
+      if (ctx.closed) return;
       const snap = captureUiBlocks();
       const translated = translateBusEvent(ctx, snap.mod, ev, snap.epoch);
-      if (ctx.budgetExceeded) { try { res.end(); } catch { /* 忽略关闭异常 */ } return; }
+      if (ctx.budgetExceeded) { abortForBudget(); return; }
       writeSseBatch(res, translated, seq);
     };
 
-    const offPub = onPublish(enqueueLive);
+    offPub = onPublish(enqueueLive);
     nativeStreams.add(ctx);
-
-    const cleanup = () => {
-      if (ctx.closed) return;
-      ctx.closed = true;
-      ctx.replaying = false;
-      ctx.replayLiveBuffer = [];
-      if (ctx.pendTimer) { clearTimeout(ctx.pendTimer); ctx.pendTimer = null; }
-      ctx.pendDelta = null;
-      offPub();
-      nativeStreams.delete(ctx);
-      ctx.liveRuns.clear();
-      ctx.liveBytes = 0;
-      unregisterNativeClient(res);
-    };
     const onOnce = (t, evName, fn) => (typeof t?.once === "function" ? t.once(evName, fn) : typeof t?.on === "function" ? t.on(evName, fn) : null);
     onOnce(req, "close", cleanup);
     onOnce(res, "close", cleanup);
@@ -1389,10 +1538,15 @@ export async function routeNative(req, res, u, p) {
             ? { ...rawEv, runId: rawEv.runId || snapRunId, sessionId: rawEv.sessionId || warmSid }
             : rawEv;
           translateBusEvent(ctx, mod, ev, epoch);
+          if (ctx.budgetExceeded) break;
         }
+      }
+      if (ctx.budgetExceeded) {
+        effectiveResume = false;
       }
       const hasBaseline = new Set(ctx.liveRuns.keys());
       for (const item of replay.catchupEvents || []) {
+        if (!effectiveResume) break;
         const ev = item && item.ev;
         if (!ev || typeof ev !== "object") continue;
         if (focus && ev.sessionId && ev.sessionId !== focus) continue;
@@ -1403,14 +1557,50 @@ export async function routeNative(req, res, u, p) {
           break;
         }
       }
-      const focusLiveHasLog = !!(focusLive && !focusLive.ended && Array.isArray(focusLive.log) && focusLive.log.length > 0);
-      if (effectiveResume && focusLiveHasLog && !hasBaseline.has(focusLive.id)) {
-        effectiveResume = false;
+      if (effectiveResume) {
+        for (const r of replay.runs || []) {
+          if (!r || r.ended || !Array.isArray(r.log) || r.log.length === 0) continue;
+          if (focus && r.sessionId !== focus) continue;
+          if (!hasBaseline.has(r.id)) {
+            effectiveResume = false;
+            break;
+          }
+        }
       }
       if (!effectiveResume) {
         ctx.liveRuns.clear();
         ctx.liveBytes = 0;
+        ctx.budgetExceeded = false;
         replay = getBusReplay("");
+      }
+    }
+
+    // 非续传时必须在首个 await writePaced 前同步定格各轮 run.log 快照，
+    // 否则背压挂起期间 record() 就地拼接 tail.text 且同时入队 replayLiveBuffer，会导致重放与实时接力双写重字！
+    const replayRunLogs = !effectiveResume
+      ? replay.runs.slice().sort((a, b) => {
+          const am = focus && a.sessionId === focus ? 0 : 1;
+          const bm = focus && b.sessionId === focus ? 0 : 1;
+          return am - bm || (a.startedAt || 0) - (b.startedAt || 0);
+        }).map((run) => {
+          if (!Array.isArray(run.log) || !run.log.length) return [];
+          const n = run.log.length;
+          const last = run.log[n - 1];
+          return [...run.log.slice(0, n - 1), last && typeof last === "object" ? { ...last } : last];
+        })
+      : null;
+
+    // 预扫重放集合中的 ACP 换号 init，避免慢重放背压期间紧随其后的新会话实时 delta 被 pendingFocus 误过滤
+    if (ctx.pendingFocus) {
+      const scanSwitch = (ev) => {
+        if (ev?.type === "init" && ev.runId && ev.sessionId && ev.switchedFrom && ctx.pendingFocus === ev.switchedFrom) {
+          ctx.pendingFocus = ev.sessionId;
+        }
+      };
+      if (effectiveResume) {
+        for (const item of replay.catchupEvents || []) scanSwitch(item?.ev);
+      } else {
+        for (const items of replayRunLogs || []) for (const ev of items) scanSwitch(ev);
       }
     }
 
@@ -1449,42 +1639,42 @@ export async function routeNative(req, res, u, p) {
       // 2b) 重放（续传走 BUS.ring，断久或缺少译码基线走 replayableRuns()，全部经同一套 ui-blocks.js 产出确定性 blockId）
       if (effectiveResume) {
         for (const item of replay.catchupEvents) {
+          if (ctx.resetDuringReplayEpoch) break;
           const translated = translateBusEvent(ctx, mod, item.ev, epoch);
-          if (ctx.budgetExceeded) { try { res.end(); } catch { /* 忽略关闭异常 */ } return; }
+          if (ctx.budgetExceeded) { abortForBudget(); return; }
           if (!(await writeReplayBatch(translated, item.seq))) return;
         }
       } else {
-        const sorted = replay.runs.slice().sort((a, b) => {
-          const am = focus && a.sessionId === focus ? 0 : 1;
-          const bm = focus && b.sessionId === focus ? 0 : 1;
-          return am - bm || (a.startedAt || 0) - (b.startedAt || 0);
-        }).map((run) => {
-          if (!Array.isArray(run.log) || !run.log.length) return [];
-          const n = run.log.length;
-          const last = run.log[n - 1];
-          // 浅拷贝日志快照并定格尾项，防止异步 writePaced 期间 trimRunLogIfNeeded splice 或就地合并污染重放
-          return [...run.log.slice(0, n - 1), last && typeof last === "object" ? { ...last } : last];
-        });
-        for (const items of sorted) {
+        outerReplay:
+        for (const items of replayRunLogs) {
           for (const ev of items) {
+            if (ctx.resetDuringReplayEpoch) break outerReplay;
             const translated = translateBusEvent(ctx, mod, ev, epoch);
-            if (ctx.budgetExceeded) { try { res.end(); } catch { /* 忽略关闭异常 */ } return; }
+            if (ctx.budgetExceeded) { abortForBudget(); return; }
             if (!(await writeReplayBatch(translated, null))) return;
           }
         }
       }
 
-      // 3) sync 尾帧
+      // 3) sync 尾帧；若重放期间发生热重载，在切入实时态前补发最新 reset_live，确保后续全部用新 schemaEpoch 建态
       if (!(await writeReplayEv({ type: "sync", schemaEpoch: epoch }, replay.seq))) return;
+      while (ctx.resetDuringReplayEpoch) {
+        const resetEp = ctx.resetDuringReplayEpoch;
+        ctx.resetDuringReplayEpoch = 0;
+        if (!(await writeReplayEv({ type: "reset_live", schemaEpoch: resetEp }, null))) return;
+      }
 
       // 4) 按序译码重放期间缓存的实时事件并排空队列，切回实时直写
       ctx.replaying = false;
       const buffered = ctx.replayLiveBuffer;
       ctx.replayLiveBuffer = [];
+      ctx.replayLiveBytes = 0;
       for (const item of buffered) {
         if (ctx.closed || res.destroyed || res.writableEnded) return;
+        if (item.seq != null && item.seq <= replay.seq) continue;
         enqueueLive(item.ev, item.seq);
       }
+      if (ctx.closed || res.destroyed || res.writableEnded) return;
       await finishNativeReplay(res);
     } catch {
       cleanup();
@@ -1496,10 +1686,18 @@ export async function routeNative(req, res, u, p) {
   return NEXT;
 }
 
-/** 测试辅助：复位缓存与热重载节流 */
+/** 测试辅助：替换高亮函数 / 观测 HL_CACHE / 复位缓存与热重载节流 */
+export function _setHighlightCodeForTest(fn) {
+  activeHighlightCode = typeof fn === "function" ? fn : highlightCode;
+}
+export function _getHlCacheKeysForTest() {
+  return [...HL_CACHE.keys()];
+}
 export function _resetNativeForTest() {
   HL_CACHE.clear();
   hlCacheBytes = 0;
+  activeHighlightCode = highlightCode;
+  deferHighlightDepth = 0;
   sessionSnapLru.clear();
   sessionSnapBytes = 0;
   uiBlocksMod = null;

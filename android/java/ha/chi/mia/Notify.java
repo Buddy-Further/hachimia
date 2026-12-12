@@ -7,6 +7,8 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -47,12 +49,15 @@ final class Notify {
     private final Context ctx;
     private final NotificationManager nm;
     private final SharedPreferences sp;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final WorkIsland island;
     private Thread loop;
     private volatile boolean stopping;
 
     // 只在事件线程里改；onBackground() 从主线程来，同步一下
     private final Map<String, JSONObject> pending = new HashMap<>();   // 网关当前的待确认项
     private final Set<String> shown = new HashSet<>();                 // 已经发过通知的请求号
+    private final Map<String, Runnable> pendingDone = new HashMap<>(); // 工作岛展示期间延后补发的完成通知（回前台或新轮开始即取消）
     /** runId → 这一轮用户发的消息。通知里只用前 80 字，存 200 字够了；条数封顶，
      *  漏收 run_end 的旧轮次（网关换过、服务停过）不会无限累积（BUG-A05） */
     private static final int RUN_TEXT_KEEP = 64, RUN_TEXT_CHARS = 200;
@@ -74,7 +79,13 @@ final class Notify {
         ask.setDescription(Tr.t("应用在后台时，Antigravity 等你批准命令、计划或回答问题"));
         nm.createNotificationChannel(done);
         nm.createNotificationChannel(ask);
+        island = new WorkIsland(c, nm, sp);
     }
+
+    JSONObject islandStatus() throws Exception { return island.status(); }
+    void islandSet(JSONObject req) { island.set(req); }
+    JSONObject islandPreview() throws Exception { return island.preview(openIntent("", 81)); }
+    void openIslandPromoSettings() { island.openPromoSettings(); }
 
     boolean doneOn() { return sp.getBoolean("done", true); }
     boolean askOn() { return sp.getBoolean("ask", true); }
@@ -112,17 +123,35 @@ final class Notify {
 
     synchronized void stop() {
         stopping = true;
+        cancelPendingDoneLocked();
+        island.cancel();
         HttpURLConnection c = activeConn;
-        if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
+        if (c != null) try { c.disconnect(); } catch (Exception ignored) { /* 忽略断连异常 */ }
         Thread t = loop;
         if (t != null) t.interrupt();
     }
 
-    /** 界面回到前台：确认通知都撤掉（卡片就在眼前） */
-    void onForeground() { clearAsks(); }
+    /** 界面回到前台：确认通知与延迟完成通知都撤掉（卡片就在眼前） */
+    void onForeground() {
+        clearAsks();
+        synchronized (this) { cancelPendingDoneLocked(); }
+    }
 
     /** 界面刚退到后台：还有没答的确认，现在补发 */
-    void onBackground() { synchronized (this) { syncAsks(); } }
+    void onBackground() {
+        synchronized (this) { syncAsks(); }
+    }
+
+    private void cancelPendingDoneLocked() {
+        for (Runnable r : pendingDone.values()) main.removeCallbacks(r);
+        pendingDone.clear();
+    }
+
+    private void cancelPendingDoneForLocked(String sid) {
+        String key = (sid == null || sid.isEmpty()) ? "_default" : sid;
+        Runnable old = pendingDone.remove(key);
+        if (old != null) main.removeCallbacks(old);
+    }
 
     private void clearAsks() {
         synchronized (this) {
@@ -140,7 +169,7 @@ final class Notify {
         while (!stopping) {
             HttpURLConnection c = null;
             try {
-                c = Env.gateway("/api/events");
+                c = Env.gateway("/api/events?notify=1");
                 activeConn = c;
                 c.setConnectTimeout(3000);
                 c.setReadTimeout(45_000);            // 网关每 15 秒一个心跳，45 秒没动静就当断了
@@ -163,6 +192,7 @@ final class Notify {
             } finally {
                 if (activeConn == c) activeConn = null;
                 if (c != null) c.disconnect();
+                island.cancel();
             }
             if (!stopping) sleep(2000);
         }
@@ -175,6 +205,8 @@ final class Notify {
             String type = ev.optString("type");
             boolean doSchedFromFile = false;
             Long schedNextAt = null;
+            boolean islandAction = false;
+            JSONObject islandFrame = null;
             synchronized (this) {
                 if ("hello".equals(type) || "state".equals(type)) {
                     if ("hello".equals(type)) {
@@ -182,16 +214,29 @@ final class Notify {
                         String boot = ev.optString("boot");
                         if (gatewayChanged(boot, lastBoot)) runText.clear();
                         lastBoot = boot;
+                        islandAction = true;
+                        islandFrame = ev.optJSONObject("workIsland");
                         doSchedFromFile = true;
                     }
                     onState(ev);
                 }
-                else if ("run_start".equals(type)) runText.put(ev.optString("runId"), clip(ev.optString("text"), RUN_TEXT_CHARS));
+                else if ("work_island".equals(type)) {
+                    islandAction = true;
+                    islandFrame = ev.optJSONObject("frame");
+                }
+                else if ("run_start".equals(type)) {
+                    runText.put(ev.optString("runId"), clip(ev.optString("text"), RUN_TEXT_CHARS));
+                    cancelPendingDoneForLocked(sidOf(ev));
+                }
                 else if ("run_end".equals(type)) onRunEnd(ev);
                 else if ("sched_note".equals(type)) onSchedNote(ev);
                 else if ("sched_next".equals(type)) schedNextAt = ev.optLong("at");
             }
-            // 磁盘读取与 AlarmManager Binder IPC 放到 Notify 锁外，避免阻塞主线程 onResume/onPause
+            // 磁盘读取、AlarmManager 与 NotificationManager Binder IPC 均放到 Notify 锁外，避免阻塞主线程 onResume/onPause
+            if (islandAction) {
+                if (islandFrame != null) island.render(islandFrame, openIntent(sidOf(islandFrame), 81));
+                else island.cancel();
+            }
             if (schedNextAt != null) SchedAlarm.set(ctx, schedNextAt);
             if (doSchedFromFile) SchedAlarm.fromFile(ctx);
         } catch (Exception e) {
@@ -245,6 +290,28 @@ final class Notify {
         // 网关的 run_end 用 failed / isError 表示没成（审查 #105 06-004：以前只看 error 字段，网关从来不带，一律报「已完成」）
         boolean failed = ev.optBoolean("failed") || ev.optBoolean("isError") || ev.has("error") && !ev.isNull("error");
         String sid = sidOf(ev);
+        if (!failed && island.isShowingRealForSession(sid)) {
+            // 工作岛正在播同一会话的本轮（3s 宽限 + 8s 完成后收起）：延后 11.5s 再补普通完成通知留底；若用户期间回前台或新轮开始则取消，避免双通知叠加
+            final String doneKey = sid.isEmpty() ? "_default" : sid;
+            cancelPendingDoneForLocked(sid);
+            final Runnable[] holder = new Runnable[1];
+            holder[0] = () -> {
+                synchronized (Notify.this) {
+                    if (pendingDone.get(doneKey) != holder[0]) return;
+                    pendingDone.remove(doneKey);
+                    if (stopping || MainActivity.visible || !doneOn()) return;
+                    postDoneNote(sid, false, text);
+                }
+            };
+            pendingDone.put(doneKey, holder[0]);
+            main.postDelayed(holder[0], 11_500L);
+            return;
+        }
+        cancelPendingDoneForLocked(sid);
+        postDoneNote(sid, failed, text);
+    }
+
+    private void postDoneNote(String sid, boolean failed, String text) {
         // 每个会话各留最新一条：并行时几个会话先后跑完，不互相顶掉
         nm.notify(TAG_DONE, sid.isEmpty() ? ID_DONE : sid.hashCode(), new Notification.Builder(ctx, CH_DONE)
             .setSmallIcon(android.R.drawable.stat_notify_chat)

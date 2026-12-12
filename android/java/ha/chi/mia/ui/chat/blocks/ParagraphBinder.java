@@ -31,6 +31,7 @@ import java.util.function.Consumer;
 public final class ParagraphBinder implements BlockBinder<ParagraphBlock, LinearLayout> {
     private static final class StyleState {
         final GradientDrawable quoteBg = new GradientDrawable();
+        final GradientDrawable quoteBarBg = new GradientDrawable();
         final UserBubbleDrawable userBg = new UserBubbleDrawable();
         final ParagraphBindHelper.MarkerState markerState = new ParagraphBindHelper.MarkerState();
         final int[] lastMargins = new int[4];
@@ -48,10 +49,13 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         int indent;
         int level;
         boolean dotMarker;
+        String lastMarker = "";
+        boolean lastChecked;
         int lineHeightPx;
         int bgMode; // 0=none, 1=quote, 2=user
         boolean quoteBarVisible;
         int quoteBarColor;
+        float quoteBarRadius = -1f;
         int lastBoxGravity = Gravity.START;
         boolean userBubbleMode;
         int lastMaxWidthPx = Integer.MAX_VALUE;
@@ -132,6 +136,7 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         StyleState s = getOrInitState(box, bubble, tv);
+        quoteBar.setBackground(s.quoteBarBg);
         s.theme = theme;
         s.fontScale = theme.fontScale;
         s.useSerif = theme.useSerif;
@@ -209,13 +214,20 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             if ("quote".equals(variant)) {
                 boolean quoteCard = theme.tokens.rules.blockquoteHasCard();
                 setVisibilityIfChanged(quoteBar, true, state);
-                if (state.quoteBarColor != theme.quoteBar) {
+                float barRadius = UserBubbleHelper.quoteBarCornerPx(theme);
+                if (state.quoteBarColor != theme.quoteBar || Float.compare(state.quoteBarRadius, barRadius) != 0) {
                     state.quoteBarColor = theme.quoteBar;
-                    quoteBar.setBackgroundColor(theme.quoteBar);
+                    state.quoteBarRadius = barRadius;
+                    UserBubbleHelper.applyQuoteBarBackground(state.quoteBarBg, theme, theme.quoteBar);
+                    if (quoteBar.getBackground() != state.quoteBarBg) {
+                        quoteBar.setBackground(state.quoteBarBg);
+                    }
                 }
                 LinearLayout.LayoutParams qlp = (LinearLayout.LayoutParams) quoteBar.getLayoutParams();
+                int barWidth = theme.dp(3);
                 int barGap = theme.dp(quoteCard ? 10 : 12);
-                if (qlp.getMarginEnd() != barGap) {
+                if (qlp.width != barWidth || qlp.getMarginEnd() != barGap) {
+                    qlp.width = barWidth;
                     qlp.setMarginEnd(barGap);
                     quoteBar.setLayoutParams(qlp);
                 }
@@ -329,6 +341,8 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
         }
 
         ParagraphBindHelper.bindMarker(markerView, state.markerState, theme, variant, isUser, block.marker(), block.checked(), indent);
+        state.lastMarker = block.marker();
+        state.lastChecked = block.checked();
         boolean serifMode = (!isUser || "quote".equals(variant)) && theme.useSerif;
         ParagraphBindHelper.bindRichTextAndSelection(tv, block.text(), block.spans(), theme, state.cachedMetricsParams,
             ctx.onRenderCrash(), ctx.selectionStart(), ctx.selectionEnd(), state.linkHandler,
@@ -342,6 +356,36 @@ public final class ParagraphBinder implements BlockBinder<ParagraphBlock, Linear
             ParagraphTextView tv = (ParagraphTextView) bubble.getChildAt(0);
             tv.setSelectionRange(ctx.selectionStart(), ctx.selectionEnd());
             return;
+        }
+        if (BlockBindContext.isStreamRevealOnlyPayload(payloads)) {
+            LinearLayout bubble = (LinearLayout) box.getChildAt(2);
+            ParagraphTextView tv = (ParagraphTextView) bubble.getChildAt(0);
+            StyleState state = getOrInitState(box, bubble, tv);
+            boolean isUser = "user".equals(block.role());
+            String variant = block.variant();
+            if (state.theme == theme
+                    && Float.compare(state.fontScale, theme.fontScale) == 0
+                    && state.useSerif == theme.useSerif
+                    && Objects.equals(state.skin, theme.skin)
+                    && state.isUser == isUser && Objects.equals(state.variant, variant)
+                    && state.level == block.level() && state.indent == block.indent()
+                    && state.dotMarker == "•".equals(block.marker())
+                    && Objects.equals(state.lastMarker, block.marker())
+                    && state.lastChecked == block.checked()) {
+                state.callbacks = ctx.callbacks();
+                state.msgId = block.msgId();
+                if (state.onRenderCrash != ctx.onRenderCrash()) {
+                    state.onRenderCrash = ctx.onRenderCrash();
+                    tv.setOnRenderCrash(state.onRenderCrash);
+                }
+                boolean serifMode = (!isUser || "quote".equals(variant)) && theme.useSerif;
+                ParagraphBindHelper.bindRichTextAndSelectionStreaming(
+                    tv, block.text(), block.spans(), theme,
+                    ctx.selectionStart(), ctx.selectionEnd(), state.linkHandler,
+                    state.lineHeightPx, serifMode
+                );
+                return;
+            }
         }
         bind(box, block, ctx);
     }

@@ -283,7 +283,8 @@ public final class DeviceShizukuCard extends LinearLayout {
         if (destroyed || attempt >= REQ_POLL_MAX || reqPollGen.get() != myGen || !cb.isVisible(visit)) return;
         pendingReqPoll = () -> {
             pendingReqPoll = null; if (destroyed || reqPollGen.get() != myGen || !cb.isVisible(visit)) return;
-            cb.execStatusIo(() -> { SettingsCoreClient.PrivStatusResult res = SettingsCoreClient.fetchPrivStatus(appCtx); mainHandler.post(() -> { if (destroyed || reqPollGen.get() != myGen || !cb.isVisible(visit)) return; if (res.ok() && res.status() != null) { applyStatus(res.status(), visit); if (res.status().isOk()) return; } scheduleReqPollStep(myGen, visit, attempt + 1); }); });
+            int mySeq = statusSeq.incrementAndGet();
+            cb.execStatusIo(() -> { SettingsCoreClient.PrivStatusResult res = SettingsCoreClient.fetchPrivStatus(appCtx); mainHandler.post(() -> { if (destroyed || reqPollGen.get() != myGen || !cb.isVisible(visit)) return; if (res.ok() && res.status() != null) { if (mySeq == statusSeq.get()) applyStatus(res.status(), visit); if (res.status().isOk()) return; } scheduleReqPollStep(myGen, visit, attempt + 1); }); });
         };
         mainHandler.postDelayed(pendingReqPoll, REQ_POLL_MS);
     }

@@ -2545,4 +2545,5 @@ window.I18N_DICT.en = {
   "需要完成 Google 账号额外验证后才能调用模型": "Complete additional Google account verification before calling models",
   "官方登录态 · 待完成安全验证": "Official sign-in · verification required",
   "需要完成 Google 账号验证": "Google account verification required",
+  "仅 Android 应用支持内置工作岛": "Built-in Work Island is only supported in the Android app",
 };

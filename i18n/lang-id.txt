@@ -2490,3 +2490,4 @@
 2490	Selesaikan verifikasi tambahan akun Google sebelum memanggil model
 2491	Masuk resmi · menunggu verifikasi keamanan
 2492	Perlu verifikasi akun Google
+2493	Work Island bawaan hanya didukung di aplikasi Android

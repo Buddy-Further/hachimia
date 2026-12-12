@@ -2493,4 +2493,5 @@ window.I18N_DICT["id"] = {
   "需要完成 Google 账号额外验证后才能调用模型": "Selesaikan verifikasi tambahan akun Google sebelum memanggil model",
   "官方登录态 · 待完成安全验证": "Masuk resmi · menunggu verifikasi keamanan",
   "需要完成 Google 账号验证": "Perlu verifikasi akun Google",
+  "仅 Android 应用支持内置工作岛": "Work Island bawaan hanya didukung di aplikasi Android",
 };

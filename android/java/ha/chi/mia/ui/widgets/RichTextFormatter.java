@@ -206,14 +206,31 @@ public final class RichTextFormatter {
         ParagraphGeometryCache.clear();
     }
 
+    public static int cacheSizeForTest() {
+        synchronized (CACHE_LOCK) {
+            return CACHE.size();
+        }
+    }
+
+    public static int plainCacheSizeForTest() {
+        synchronized (CACHE_LOCK) {
+            return PLAIN_LH_CACHE.size();
+        }
+    }
     public static Built format(String raw, List<InlineSpan> spans, NativeTheme theme) {
         int lhPx = theme != null
             ? computeLineHeightPx(theme, theme.bodySp, cssLineHeightRatio(theme.useSerif))
             : 0;
-        return format(raw, spans, theme, lhPx, theme != null && theme.useSerif);
+        return format(raw, spans, theme, lhPx, theme != null && theme.useSerif, true);
     }
 
     public static Built format(String raw, List<InlineSpan> spans, NativeTheme theme, int lineHeightPx, boolean useSerif) {
+        return format(raw, spans, theme, lineHeightPx, useSerif, true);
+    }
+
+    public static Built format(
+        String raw, List<InlineSpan> spans, NativeTheme theme, int lineHeightPx, boolean useSerif, boolean cacheable
+    ) {
         String s = raw == null ? "" : ParagraphGeometry.sanitizeCombiningFlood(raw);
         boolean hasSpans = spans != null && !spans.isEmpty();
         boolean hasParaBreak = !s.isEmpty() && s.indexOf("\n\n") >= 0;
@@ -221,7 +238,7 @@ public final class RichTextFormatter {
             return new Built(s, EMPTY_RANGES, List.of());
         }
         int paraGapPx = (lineHeightPx > 0 && hasParaBreak && theme != null) ? theme.dp(10) : 0;
-        PlainLhKey plainKey = (!hasSpans && lineHeightPx > 0 && s.length() <= MAX_CACHEABLE_TEXT_LEN)
+        PlainLhKey plainKey = (cacheable && !hasSpans && lineHeightPx > 0 && s.length() <= MAX_CACHEABLE_TEXT_LEN)
             ? new PlainLhKey(s, lineHeightPx, paraGapPx)
             : null;
         if (plainKey != null) {
@@ -230,7 +247,7 @@ public final class RichTextFormatter {
                 if (hit != null) return hit;
             }
         }
-        boolean baseCacheable = shouldCache(s, spans) && theme != null;
+        boolean baseCacheable = cacheable && shouldCache(s, spans) && theme != null;
         float codePadHPx = (theme != null && theme.density > 0f) ? theme.dpF(ParagraphGeometry.inlineCodePadHDp()) : 0f;
         AltFormatKey cacheKey = baseCacheable
             ? new AltFormatKey(new FormatKey(s, spans, theme.inlineCodeFg, theme.tokens.toolColor, theme.fg),
@@ -486,5 +503,13 @@ public final class RichTextFormatter {
             }
         }
         tv.setFormattedRichContent(built, precomputed, onLinkClick, withLinks);
+    }
+
+    /** 流式揭示瞬态前缀直绑：跳过 PrecomputedText 缓存锁与几何缓存写入，避免冲刷已落定历史块。 */
+    public static void bindToViewStreaming(
+        ParagraphTextView tv, Built built, java.util.function.Consumer<String> onLinkClick
+    ) {
+        tv.nextBindGen();
+        tv.setStreamingRichContent(built, onLinkClick);
     }
 }

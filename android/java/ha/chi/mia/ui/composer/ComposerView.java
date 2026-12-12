@@ -46,7 +46,7 @@ public final class ComposerView extends LinearLayout {
     private boolean busy;
     private long lastSendAt;
     private long lastRunStartedAtMs;
-    private long lastTurnDurationMs;
+    private long lastTurnDurationMs, fallbackElapsedMs;
     private int lastTurnOutputTokens;
     private boolean initialFocusCleared;
     private String lastNonEmptyTyped = "";
@@ -55,6 +55,7 @@ public final class ComposerView extends LinearLayout {
     private ComposerModels.QuotaBrief lastQuotaBrief = ComposerModels.QuotaBrief.EMPTY;
 
     private final Runnable debouncedSave = this::persistDraftNow;
+    private final Runnable idleStatsFallback = this::applyIdleStatsFallback;
 
     public ComposerView(Context ctx, NativeTheme theme, ComposerCallbacks callbacks) {
         super(ctx);
@@ -206,10 +207,11 @@ public final class ComposerView extends LinearLayout {
         completionCtrl.hide();
         completionCtrl.resetBrowseDir();
         stripsView.resetForSession();
+        ui.removeCallbacks(idleStatsFallback);
+        fallbackElapsedMs = 0L;
         metaBar.updateWorkspaceDir("");
         metaBar.setChatSessionActive(!next.isEmpty());
-        metaBar.setTurnStats(0L, 0);
-        metaBar.updateRunTimer(false, 0L);
+        metaBar.resetTurnStats();
         metaBar.updateModelAndQuota(ComposerModels.SessionModelInfo.EMPTY, null, null);
         loadDraftForSession(next);
         clearIdleFocus();
@@ -314,17 +316,15 @@ public final class ComposerView extends LinearLayout {
         boolean wasBusy = this.busy;
         this.busy = isBusy;
         if (isBusy) {
-            if (!wasBusy) {
-                lastTurnDurationMs = 0L;
-                lastTurnOutputTokens = 0;
-                metaBar.setTurnStats(0L, 0);
-            }
+            ui.removeCallbacks(idleStatsFallback); fallbackElapsedMs = 0L;
+            if (!wasBusy) { lastTurnDurationMs = 0L; lastTurnOutputTokens = 0; metaBar.setTurnStats(0L, 0); }
             if (runStartedAtMs > 0L) lastRunStartedAtMs = runStartedAtMs;
             else if (lastRunStartedAtMs <= 0L) lastRunStartedAtMs = System.currentTimeMillis();
         } else {
             if (wasBusy && lastTurnDurationMs <= 0L && lastRunStartedAtMs > 0L) {
-                lastTurnDurationMs = Math.max(0L, System.currentTimeMillis() - lastRunStartedAtMs);
-                metaBar.setTurnStats(lastTurnDurationMs, lastTurnOutputTokens);
+                long elapsed = Math.max(0L, System.currentTimeMillis() - lastRunStartedAtMs);
+                if (lastTurnOutputTokens > 0) { lastTurnDurationMs = elapsed; metaBar.setTurnStats(elapsed, lastTurnOutputTokens); }
+                else { fallbackElapsedMs = elapsed; ui.removeCallbacks(idleStatsFallback); ui.postDelayed(idleStatsFallback, 350L); }
             }
             lastRunStartedAtMs = 0L;
         }
@@ -337,9 +337,16 @@ public final class ComposerView extends LinearLayout {
     public void setTurnStats(long durationMs, int outputTokens) {
         long dur = Math.max(0L, durationMs);
         int out = Math.max(0, outputTokens);
+        if (dur > 0L || out > 0) { ui.removeCallbacks(idleStatsFallback); fallbackElapsedMs = 0L; }
         if (dur > 0L || !busy) this.lastTurnDurationMs = dur;
         this.lastTurnOutputTokens = out;
         metaBar.setTurnStats(this.lastTurnDurationMs, this.lastTurnOutputTokens);
+    }
+
+    private void applyIdleStatsFallback() {
+        if (!busy && lastTurnDurationMs <= 0L && fallbackElapsedMs > 0L) {
+            lastTurnDurationMs = fallbackElapsedMs; metaBar.setTurnStats(lastTurnDurationMs, lastTurnOutputTokens);
+        }
     }
 
     public void updateModelAndQuota(ComposerModels.SessionModelInfo info, ComposerModels.QuotaBrief quota) { updateModelAndQuota(info, quota, null); }

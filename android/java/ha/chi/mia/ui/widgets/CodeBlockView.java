@@ -218,7 +218,7 @@ public final class CodeBlockView extends FrameLayout {
 
     public void releaseForRecycle() {
         clearCopiedIcon();
-        boundBlock = null; onScrollXChanged = null; onExpandedChanged = null;
+        boundBlockId = ""; boundBlock = null; onScrollXChanged = null; onExpandedChanged = null;
         onCopyAction = null; onLongPressAction = null; pendingRestoreX = -1;
         hScroll.resetScrollbarInteraction();
     }
@@ -274,6 +274,25 @@ public final class CodeBlockView extends FrameLayout {
         }
     }
 
+    public CodeBlock currentBlock() { return boundBlock; }
+
+    /** 流式逐帧揭示快路径：块标识、主题与语言未变时跳过顶栏/主题/横滚重置，仅增量更新代码内容并保护宽度/高亮缓存。 */
+    public boolean bindStreaming(CodeBlock block, NativeTheme theme) {
+        if (block == null || theme == null || boundBlock == null || boundTheme != theme || !block.blockId().equals(boundBlockId)) {
+            return false;
+        }
+        String rawLang = block.lang() == null ? "" : block.lang().trim();
+        String nextLang = !rawLang.isEmpty() ? rawLang.toLowerCase(Locale.ROOT) : "";
+        if (!nextLang.equals(lastLang)) return false;
+        this.boundBlock = block;
+        boolean hadGutter = gutterView.getVisibility() == View.VISIBLE;
+        renderCodeContent(block, theme);
+        if ((gutterView.getVisibility() == View.VISIBLE) != hadGutter) {
+            updateLayoutChrome();
+        }
+        return true;
+    }
+
     private void handleCopyClick(CodeBlock block, Runnable onCopy) {
         if (CodeBlockChromeHelper.copyCodeToClipboard(getContext(), block, onCopy)) showCopiedIcon();
         else showCopyFailed();
@@ -320,7 +339,7 @@ public final class CodeBlockView extends FrameLayout {
         CharSequence hlText = buildHighlighted(
             block.blockId() + (codeExpanded ? ":e" : ":c"), displayCode, slice.displayTokens(),
             theme, block.closed());
-        codeView.setTrustedDisplaySource(hlText, displayCode);
+        codeView.setTrustedDisplaySource(hlText, displayCode, block.closed());
         codeView.setText(hlText);
         return false;
     }
@@ -360,14 +379,16 @@ public final class CodeBlockView extends FrameLayout {
         private boolean hasCompoundDrawables;
         private CharSequence trustedHlRef;
         private String trustedDisplayText;
+        private boolean widthCacheEnabled = true;
         private final LocaleList[] localeRefCache = new LocaleList[1];
         private final String[] localeTagCache = new String[1];
 
         CodeTextView(Context ctx) { super(ctx); }
 
-        void setTrustedDisplaySource(CharSequence hlRef, String displayText) {
+        void setTrustedDisplaySource(CharSequence hlRef, String displayText, boolean cacheable) {
             this.trustedHlRef = hlRef;
             this.trustedDisplayText = displayText;
+            this.widthCacheEnabled = cacheable;
         }
 
         @Override public void setHorizontallyScrolling(boolean whether) {
@@ -391,7 +412,7 @@ public final class CodeBlockView extends FrameLayout {
 
         private void measureWithWidthCache(int w, int h) {
             int mode = CodeWidthCache.mode();
-            if (mode == CodeWidthCache.MODE_OFF) { super.onMeasure(w, h); return; }
+            if (!widthCacheEnabled || mode == CodeWidthCache.MODE_OFF) { super.onMeasure(w, h); return; }
             CodeWidthCache.Key key = CodeBlockChromeHelper.buildWidthCacheKey(
                 this, trustedHlRef, trustedDisplayText, w, getSuggestedMinimumWidth(),
                 horizScrolling, hasCompoundDrawables, localeRefCache, localeTagCache);

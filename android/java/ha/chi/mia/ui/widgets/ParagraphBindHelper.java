@@ -283,6 +283,31 @@ public final class ParagraphBindHelper {
         }
     }
 
+    /** 流式逐帧揭示快路径：跳过富文本/预计算/几何三层 LRU 写入，防止瞬态前缀冲刷历史块缓存。 */
+    public static void bindRichTextAndSelectionStreaming(
+        ParagraphTextView tv,
+        String text,
+        List<InlineSpan> spans,
+        NativeTheme theme,
+        int selStart,
+        int selEnd,
+        Consumer<String> linkHandler,
+        int lineHeightPx,
+        boolean useSerif
+    ) {
+        int lhPx = lineHeightPx >= 0 ? lineHeightPx : (theme != null
+            ? RichTextFormatter.computeLineHeightPx(theme, theme.bodySp, RichTextFormatter.cssLineHeightRatio(useSerif))
+            : 0);
+        RichTextFormatter.Built built = RichTextFormatter.format(text, spans, theme, lhPx, useSerif, false);
+        tv.beginBindBatch();
+        try {
+            RichTextFormatter.bindToViewStreaming(tv, built, linkHandler);
+            tv.setSelectionRange(selStart, selEnd);
+        } finally {
+            tv.endBindBatch();
+        }
+    }
+
     public static void applyPadding(View v, int[] lastPad, int l, int t, int r, int b) {
         if (lastPad[0] != l || lastPad[1] != t || lastPad[2] != r || lastPad[3] != b) {
             lastPad[0] = l; lastPad[1] = t; lastPad[2] = r; lastPad[3] = b;

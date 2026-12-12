@@ -141,19 +141,35 @@ export async function sealSessionAsync(sid, file, { flag, clear = false, base = 
   saveSeals(tbl);
 }
 
-export async function checkSessionAsync(sid, file) {
-  if (!sid) return null;
+export async function checkSessionAsync(sid, file, { withAnchor = false } = {}) {
+  if (!sid) return withAnchor ? { flag: null, anchor: null } : null;
   const tbl = seals();
   const rec = tbl[sid];
-  if (!rec) return null;
-  if (rec.flag) return rec.flag;
-  if (!file) return null;
+  if (!file) {
+    const flag = rec?.flag || null;
+    return withAnchor ? { flag, anchor: null } : flag;
+  }
+  if (!rec) {
+    if (!withAnchor) return null;
+    const r = await hashOfAsync(file);
+    return { flag: null, anchor: r ? { size: r.size, hash: r.hash } : null };
+  }
+  if (rec.flag) {
+    if (!withAnchor) return rec.flag;
+    const r = await hashOfAsync(file);
+    return { flag: rec.flag, anchor: r ? { size: r.size, hash: r.hash } : null };
+  }
   const r = await hashOfAsync(file);
-  if (!r) return null;
-  if (r.size === rec.size && r.hash === rec.hash) return null;
-  rec.flag = "edited"; saveSeals(tbl);
-  log(`[封签] 会话 ${String(sid).slice(0, 8)} 的记录在应用外被改过，下一轮提醒模型`);
-  return "edited";
+  if (!r) return withAnchor ? { flag: null, anchor: null } : null;
+  const anchor = { size: r.size, hash: r.hash };
+  if (r.size === rec.size && r.hash === rec.hash) {
+    return withAnchor ? { flag: null, anchor } : null;
+  }
+  if (tbl[sid] === rec && rec.flag !== "edited") {
+    rec.flag = "edited"; saveSeals(tbl);
+    log(`[封签] 会话 ${String(sid).slice(0, 8)} 的记录在应用外被改过，下一轮提醒模型`);
+  }
+  return withAnchor ? { flag: "edited", anchor } : "edited";
 }
 
 /** 起进程紧前给会话文件拍的底（大小 + 哈希）：收尾时核这一轮只是往后追加（见 sealSession 的 base） */

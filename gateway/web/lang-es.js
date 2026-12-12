@@ -2493,4 +2493,5 @@ window.I18N_DICT["es"] = {
   "需要完成 Google 账号额外验证后才能调用模型": "Completa la verificación adicional de tu cuenta de Google antes de usar los modelos",
   "官方登录态 · 待完成安全验证": "Sesión oficial · verificación de seguridad pendiente",
   "需要完成 Google 账号验证": "Se requiere verificar la cuenta de Google",
+  "仅 Android 应用支持内置工作岛": "La Isla de trabajo integrada solo es compatible con la app de Android",
 };

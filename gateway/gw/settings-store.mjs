@@ -39,6 +39,8 @@ export const SETTINGS = {
   remoteNotices: true,
   // GitHub 下载是否允许最后兜底走第三方公共代理 gh-proxy.com（默认关；开启后对方可见公网 IP 与下载链接，内容仍按 sha256/签名校验）
   ghProxy: false,
+  // 内置工作岛：经 /api/events?notify=1 向宿主推实时状态帧，适配 Android 16+ 实况通知与可选触摸穿透悬浮胶囊（默认关）
+  builtinWorkIsland: false,
 };
 
 /** 字符串数组：只留字符串，条数、每条长度、总长（字）都有上限 */
@@ -96,6 +98,7 @@ function loadSettings() {
   if (SETTINGS.guard !== true) { SETTINGS.guard = true; setImmediate(saveSettings); }
   SETTINGS.remoteNotices = SETTINGS.remoteNotices !== false;
   SETTINGS.ghProxy = SETTINGS.ghProxy === true;
+  SETTINGS.builtinWorkIsland = SETTINGS.builtinWorkIsland === true;
 }
 
 /** 写盘成功返回 true；失败记日志并返回 false（调用方要如实告诉用户，别报「已保存」——#122-3） */

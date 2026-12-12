@@ -11,6 +11,7 @@ import ha.chi.mia.ui.model.JsonWriter;
 import ha.chi.mia.ui.model.MiniJson;
 import ha.chi.mia.ui.model.UiPrefsCodec;
 import ha.chi.mia.ui.net.DevBridgeClient;
+import ha.chi.mia.ui.net.ParallelNet;
 import ha.chi.mia.ui.theme.AccentAdjuster;
 import ha.chi.mia.ui.theme.NativeTheme;
 import ha.chi.mia.ui.theme.ThemeDialogHelper;
@@ -46,10 +47,10 @@ final class NativeUiSyncHelper {
     });
 
     private volatile boolean destroyed;
-    private boolean loginMode;
-    private Boolean loggedIn;
-    private String loginEmail = "";
-    private int updateCount;
+    private volatile boolean loginMode;
+    private volatile Boolean loggedIn;
+    private volatile String loginEmail = "";
+    private volatile int updateCount;
 
     NativeUiSyncHelper(Activity act, SessionDrawerView drawer, NativeChatView chatView, Listener listener) {
         this.act = act;
@@ -85,12 +86,20 @@ final class NativeUiSyncHelper {
         ACCENT_SYNC_IO.execute(() -> DevBridgeClient.postJsonWithAutoRefresh(reqCtx, "/api/ui", payload, 8000));
     }
 
+    private record AccountLoginSnap(boolean loginMode, Boolean loggedIn, String email) {}
+
     void refreshAll() {
         if (destroyed) return;
         io.execute(() -> {
             if (destroyed) return;
-            DevBridgeClient.FetchResult uiRes = DevBridgeClient.getJsonWithAutoRefresh(act, "/api/ui");
-            if (uiRes.ok() && !uiRes.body().isEmpty()) {
+            AccountLoginSnap curSnap = new AccountLoginSnap(loginMode, loggedIn, loginEmail);
+            int curUpd = updateCount;
+            var tri = ParallelNet.triple(
+                () -> DevBridgeClient.getJsonWithAutoRefresh(act, "/api/ui"), () -> new DevBridgeClient.FetchResult(false, 0, "", "", "?"),
+                () -> fetchAccountLoginSnap(curSnap), () -> curSnap,
+                () -> fetchUpdateCount(curUpd), () -> curUpd);
+            DevBridgeClient.FetchResult uiRes = tri.first();
+            if (uiRes != null && uiRes.ok() && !uiRes.body().isEmpty()) {
                 String body = uiRes.body();
                 ui.post(() -> {
                     if (destroyed) return;
@@ -99,7 +108,7 @@ final class NativeUiSyncHelper {
                     UiPrefsStore.putString(act, "cc.ui", merged);
                 });
             }
-            refreshAccountStateSync();
+            postAccountState(tri.second(), tri.third());
         });
     }
 
@@ -110,10 +119,20 @@ final class NativeUiSyncHelper {
 
     private void refreshAccountStateSync() {
         if (destroyed) return;
+        AccountLoginSnap curSnap = new AccountLoginSnap(loginMode, loggedIn, loginEmail);
+        int curUpd = updateCount;
+        var pair = ParallelNet.pair(
+            () -> fetchAccountLoginSnap(curSnap), () -> curSnap,
+            () -> fetchUpdateCount(curUpd), () -> curUpd);
+        postAccountState(pair.first(), pair.second());
+    }
+
+    private AccountLoginSnap fetchAccountLoginSnap(AccountLoginSnap fallback) {
+        if (destroyed) return fallback;
         DevBridgeClient.FetchResult stRes = DevBridgeClient.getJsonWithAutoRefresh(act, "/api/status");
-        boolean nextLoginMode = loginMode;
-        Boolean nextLogged = loggedIn;
-        String nextEmail = loginEmail;
+        boolean nextLoginMode = fallback.loginMode();
+        Boolean nextLogged = fallback.loggedIn();
+        String nextEmail = fallback.email();
         if (stRes.ok() && !stRes.body().isEmpty()) {
             try {
                 Map<String, Object> st = MiniJson.asObj(MiniJson.parse(stRes.body()));
@@ -137,8 +156,12 @@ final class NativeUiSyncHelper {
                 }
             } catch (RuntimeException ignored) { /* malformed status json */ }
         }
+        return new AccountLoginSnap(nextLoginMode, nextLogged, nextEmail);
+    }
 
-        int nextUpd = updateCount;
+    private int fetchUpdateCount(int fallback) {
+        if (destroyed) return fallback;
+        int nextUpd = fallback;
         DevBridgeClient.FetchResult updRes = DevBridgeClient.getJsonWithAutoRefresh(act, "/api/app/upd_status");
         if (updRes.ok() && !updRes.body().isEmpty()) {
             try {
@@ -151,17 +174,17 @@ final class NativeUiSyncHelper {
                 nextUpd = count;
             } catch (RuntimeException ignored) { /* ignore update status parse error */ }
         }
+        return nextUpd;
+    }
 
-        final boolean fLoginMode = nextLoginMode;
-        final Boolean fLogged = nextLogged;
-        final String fEmail = nextEmail;
-        final int fUpd = nextUpd;
+    private void postAccountState(AccountLoginSnap snap, int nextUpd) {
+        if (destroyed || snap == null) return;
         ui.post(() -> {
             if (destroyed) return;
-            loginMode = fLoginMode;
-            loggedIn = fLogged;
-            loginEmail = fEmail;
-            updateCount = fUpd;
+            loginMode = snap.loginMode();
+            loggedIn = snap.loggedIn();
+            loginEmail = snap.email();
+            updateCount = nextUpd;
             applyStoredProfile(UiPrefsStore.getString(act, "cc.profile", ""));
             if (listener != null) listener.onAccountMenuStateChanged(loginMode, loggedIn, updateCount);
         });

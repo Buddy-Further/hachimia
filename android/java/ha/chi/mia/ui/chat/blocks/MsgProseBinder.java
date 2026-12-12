@@ -29,6 +29,7 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
         boolean useSerif;
         String skin = "";
         float bodySp;
+        int lineHeightPx;
         int textColor;
         Object cachedMetricsParams;
         Runnable onRenderCrash;
@@ -71,6 +72,8 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
         state.useSerif = theme.useSerif;
         state.skin = theme.skin;
         state.bodySp = theme.bodySp;
+        state.lineHeightPx = RichTextFormatter.computeLineHeightPx(
+            theme, theme.bodySp, RichTextFormatter.cssLineHeightRatio(theme.useSerif));
         state.textColor = theme.fg;
         if (Build.VERSION.SDK_INT >= 28) {
             state.cachedMetricsParams = tv.getTextMetricsParams();
@@ -101,6 +104,8 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
             state.useSerif = theme.useSerif;
             state.skin = theme.skin;
             state.bodySp = theme.bodySp;
+            state.lineHeightPx = RichTextFormatter.computeLineHeightPx(
+                theme, theme.bodySp, RichTextFormatter.cssLineHeightRatio(theme.useSerif));
         }
         if (state.textColor != theme.fg) {
             state.textColor = theme.fg;
@@ -126,6 +131,27 @@ public final class MsgProseBinder implements BlockBinder<MsgProseBlock, Paragrap
         if (BlockBindContext.isSelectionOnlyPayload(payloads)) {
             tv.setSelectionRange(ctx.selectionStart(), ctx.selectionEnd());
             return;
+        }
+        if (BlockBindContext.isStreamRevealOnlyPayload(payloads)) {
+            StyleState state = getOrInitState(tv);
+            if (state.theme == theme
+                    && Float.compare(state.fontScale, theme.fontScale) == 0
+                    && state.useSerif == theme.useSerif
+                    && Objects.equals(state.skin, theme.skin)
+                    && Float.compare(state.bodySp, theme.bodySp) == 0) {
+                state.callbacks = ctx.callbacks();
+                state.msgId = block.msgId();
+                if (state.onRenderCrash != ctx.onRenderCrash()) {
+                    state.onRenderCrash = ctx.onRenderCrash();
+                    tv.setOnRenderCrash(state.onRenderCrash);
+                }
+                ParagraphBindHelper.bindRichTextAndSelectionStreaming(
+                    tv, block.text(), block.spans(), theme,
+                    ctx.selectionStart(), ctx.selectionEnd(), state.linkHandler,
+                    state.lineHeightPx, theme.useSerif
+                );
+                return;
+            }
         }
         bind(tv, block, ctx);
     }

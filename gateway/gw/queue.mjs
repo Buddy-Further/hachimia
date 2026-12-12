@@ -412,26 +412,93 @@ function restoreQueue(queued) {
   if (QUEUE.length) log(`  排队的 ${QUEUE.length} 条消息已放回队列（挂起，等用户点 ⚡）`);
 }
 
-// 逐字增量太碎：攒 40ms 合成一条再发，其它事件到来前先冲掉，保证顺序不乱
+// 逐字增量前沿直冲 + 16ms 尾沿合批（消除首字 40ms 阻塞并与 native.mjs 60Hz 节拍对齐，同时守住 BUS.ring 上限）；
+// 其它事件到来前先冲掉 run.pend，保证顺序不乱
+const DELTA_FLUSH_MS = 16;
+function markDeltaFlushed(run, wallNow) {
+  const doneAt = Date.now();
+  const ts = doneAt > wallNow ? doneAt : wallNow;
+  if (!(run.lastDeltaFlushAt > ts)) run.lastDeltaFlushAt = ts;
+  run._lastDeltaMono = performance.now();
+}
 export function runEmit(run, ev) {
-  if (run.ended) return;
-  run.lastEvAt = Date.now();
+  if (run.ended || run._ending) return;
+  const now = Date.now();
+  run.lastEvAt = now;
   ev.runId = run.id;
   if (run.sessionId && !ev.sessionId) ev.sessionId = run.sessionId;
   if (ev.type === "delta" || ev.type === "text_delta" || ev.type === "thinking_delta") {
-    if (run.pend && run.pend.type === ev.type) run.pend.text += ev.text;
-    else { flushPend(run); run.pend = ev; }
-    if (!run.pendTimer) run.pendTimer = setTimeout(() => flushPend(run), 40);
+    const sinceFlush = now - (run.lastDeltaFlushAt || 0);
+    if (!run.pend && (sinceFlush >= DELTA_FLUSH_MS || sinceFlush < 0)) {
+      run.lastDeltaFlushAt = now;
+      run._lastDeltaMono = performance.now();
+      record(run, ev);
+      publish(ev);
+      markDeltaFlushed(run, now);
+      return;
+    }
+    if (run.pend && run.pend.type === ev.type) {
+      run.pend.text = (run.pend.text || "") + (ev.text || "");
+      if (!run.pend.sessionId && (ev.sessionId || run.sessionId)) run.pend.sessionId = ev.sessionId || run.sessionId;
+    } else {
+      flushPend(run);
+      if (run.ended || run._ending) return;
+      // 防重入：若 flushPend 期间订阅者同步再调 runEmit，不得静默覆写或丢弃事件
+      let merged = false;
+      for (let guard = 0; run.pend && guard < 8; guard++) {
+        if (run.pend.type === ev.type) {
+          run.pend.text = (run.pend.text || "") + (ev.text || "");
+          if (!run.pend.sessionId && (ev.sessionId || run.sessionId)) run.pend.sessionId = ev.sessionId || run.sessionId;
+          merged = true;
+          break;
+        }
+        flushPend(run);
+        if (run.ended || run._ending) return;
+      }
+      if (!merged) {
+        if (!run.pend) {
+          run.pend = { ...ev, text: ev.text || "" };
+        } else {
+          // 极端深层重入兜底：直接发出当前事件，绝不静默丢弃
+          const fallbackEv = { ...ev, text: ev.text || "" };
+          record(run, fallbackEv);
+          publish(fallbackEv);
+          markDeltaFlushed(run, now);
+        }
+      }
+    }
+    if (run.pend && !run.pendTimer && !run.ended && !run._ending) {
+      const wallElapsed = Date.now() - (run.lastDeltaFlushAt || 0);
+      const monoNow = performance.now();
+      const monoElapsed = run._lastDeltaMono > 0 && run._lastDeltaMono <= monoNow ? (monoNow - run._lastDeltaMono) : wallElapsed;
+      const elapsed = wallElapsed < 0 ? -1 : Math.min(wallElapsed, monoElapsed);
+      const delay = elapsed < 0 ? 1 : Math.max(1, Math.min(DELTA_FLUSH_MS, Math.ceil(DELTA_FLUSH_MS - elapsed)));
+      run.pendTimer = setTimeout(() => flushPend(run), delay);
+      run.pendTimer.unref?.();
+    }
     return;
   }
-  flushPend(run);
+  for (let guard = 0; run.pend && guard < 8; guard++) {
+    flushPend(run);
+    if (run.ended || run._ending) return;
+  }
+  if (run.ended || run._ending) return;
   record(run, ev);
   publish(ev);
 }
 export function flushPend(run) {
   if (run.pendTimer) { clearTimeout(run.pendTimer); run.pendTimer = null; }
   const p = run.pend; run.pend = null;
-  if (p) { if (!run.ended) run.lastEvAt = Date.now(); record(run, p); publish(p); }
+  if (p && !run.ended) {
+    const now = Date.now();
+    run.lastEvAt = now;
+    run.lastDeltaFlushAt = now;
+    run._lastDeltaMono = performance.now();
+    if (run.sessionId && !p.sessionId) p.sessionId = run.sessionId;
+    record(run, p);
+    publish(p);
+    markDeltaFlushed(run, now);
+  }
 }
 /** 记进 run.log 的工具入参：长字符串截到 LOG_STR_MAX。实时推送的事件照旧带全文，只有断线重放看到截短的（标 inputCut）。
  *  以前 Write / Edit 的全文原样留着，一轮写几十个大文件就是几十上百 MB 常驻，重连时再复制一份（0.6.9 审计 195-T.3） */
@@ -548,7 +615,7 @@ function record(run, ev) {
   run.logBytes = run.logBytes || 0;
   if (last && last.type === ev.type && (ev.type === "delta" || ev.type === "text_delta" || ev.type === "thinking_delta")) {
     const t = String(ev.text || "");
-    last.text += t;
+    last.text = String(last.text || "") + t;
     run.logBytes += t.length * 2;
   } else if (last && last.type === "usage" && ev.type === "usage") {
     const next = { ...ev };
@@ -608,10 +675,14 @@ function checkStartable(q, mutate = true) {
 /** 一轮结束时要知道的模块（定时任务记运行记录）在这里挂；钩子出错不影响收尾 */
 export const END_HOOKS = [];
 export function endRun(run, fields = {}) {
-  if (run.ended) return;
+  if (run.ended || run._ending) return;
+  run._ending = true;
   if (run.limitTimer) clearTimeout(run.limitTimer);
   flushPend(run);
+  if (run.pendTimer) { clearTimeout(run.pendTimer); run.pendTimer = null; }
+  run.pend = null;
   run.ended = true;
+  run._ending = false;
   RUNS.delete(run.id);
   for (const h of END_HOOKS) { try { h(run, fields); } catch (e) { log("结束钩子出错: " + e.message); } }
   if (!RUNS.size && !QUEUE.some((q) => !q.held) && !hasActiveAcpWork()) runFlag(false);

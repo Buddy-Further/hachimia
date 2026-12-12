@@ -171,14 +171,54 @@ function contextOf(ev) {
   return null;
 }
 
-/** 会话最新的上下文用量：从尾部倒着找第一行定得下的（正向读一页时页里没有，书签 / 上次读到打开要用，#89）。
- *  最多扫 MAX_SCAN，找不到返回 null；与 readSessionPage 同口径用 carry[] 攒块、超 maxLine 直接丢弃该半行，避免 O(N^2) 拷贝 */
-export async function latestContextTokens(file, { maxLine = 16 << 20 } = {}) {
+function turnStatsOf(ev) {
+  if (!ev || ev.isSidechain || ev.isMeta) return null;
+  if (ev.type === "assistant" && !ev.isApiErrorMessage && ev.message?.model !== "<synthetic>") {
+    const d = Number(ev.durationMs ?? ev.message?.durationMs);
+    const outTok = Number(ev.message?.usage?.output_tokens ?? ev.usage?.output_tokens);
+    return {
+      durationMs: Number.isFinite(d) && d > 0 ? Math.round(d) : 0,
+      outputTokens: Number.isFinite(outTok) && outTok > 0 ? Math.round(outTok) : 0,
+    };
+  }
+  return null;
+}
+
+/** 单遍倒扫尾部，同时提取最新上下文用量与最新一轮统计（durationMs / outputTokens）。
+ *  支持按需跳过已由 readSessionPage 命中的字段，消除同一次请求内的重复尾部 I/O 与 JSON.parse。 */
+export async function latestTailMeta(file, {
+  maxLine = 16 << 20,
+  needContext = true,
+  needTurnStats = true,
+  throwOnOpenError = false,
+} = {}) {
+  let contextTokens = null, contextDone = !needContext;
+  let turnStats = { durationMs: 0, outputTokens: 0 }, turnStatsDone = !needTurnStats;
+  if (contextDone && turnStatsDone) return { contextTokens, turnStats };
   const CH = 256 * 1024, MAX_SCAN = 12 * 1024 * 1024, MAX_LINE = maxLine;
-  const fh = await fs.promises.open(file, "r");
+  let fh;
+  if (throwOnOpenError) {
+    fh = await fs.promises.open(file, "r");
+  } else {
+    try { fh = await fs.promises.open(file, "r"); } catch { return { contextTokens, turnStats }; }
+  }
   try {
     let pos = (await fh.stat()).size, scanned = 0;
     let carry = [], carryLen = 0, carryOver = false;
+    const inspect = (line) => {
+      if (!line) return false;
+      let ev = null; try { ev = JSON.parse(line); } catch {}
+      if (!ev) return false;
+      if (!contextDone) {
+        const c = contextOf(ev);
+        if (c) { contextDone = true; contextTokens = c.n; }
+      }
+      if (!turnStatsDone) {
+        const st = turnStatsOf(ev);
+        if (st) { turnStatsDone = true; turnStats = st; }
+      }
+      return contextDone && turnStatsDone;
+    };
     while (pos > 0 && scanned < MAX_SCAN) {
       const start = Math.max(0, pos - CH);
       const chunk = Buffer.alloc(pos - start);
@@ -203,11 +243,7 @@ export async function latestContextTokens(file, { maxLine = 16 << 20 } = {}) {
             line = Buffer.concat(parts).toString("utf8").trim();
           }
           carry = []; carryLen = 0; carryOver = false;
-          if (line) {
-            let ev = null; try { ev = JSON.parse(line); } catch {}
-            const c = ev && contextOf(ev);
-            if (c) return c.n;
-          }
+          if (inspect(line)) return { contextTokens, turnStats };
           break;
         }
         const seg = chunk.subarray(nl + 1, end);
@@ -216,91 +252,28 @@ export async function latestContextTokens(file, { maxLine = 16 << 20 } = {}) {
           line = carry.length ? Buffer.concat([seg, ...carry.slice().reverse()]).toString("utf8").trim() : seg.toString("utf8").trim();
         }
         carry = []; carryLen = 0; carryOver = false;
-        if (line) {
-          let ev = null; try { ev = JSON.parse(line); } catch {}
-          const c = ev && contextOf(ev);
-          if (c) return c.n;
-        }
+        if (inspect(line)) return { contextTokens, turnStats };
         end = nl;
         if (end === 0) break;
       }
     }
-    return null;
+    return { contextTokens, turnStats };
   } finally {
     await fh.close();
   }
 }
 
+/** 会话最新的上下文用量：从尾部倒着找第一行定得下的（正向读一页时页里没有，书签 / 上次读到打开要用，#89）。
+ *  最多扫 MAX_SCAN，找不到返回 null；与 readSessionPage 同口径用 carry[] 攒块、超 maxLine 直接丢弃该半行，避免 O(N^2) 拷贝 */
+export async function latestContextTokens(file, { maxLine = 16 << 20 } = {}) {
+  const r = await latestTailMeta(file, { maxLine, needContext: true, needTurnStats: false, throwOnOpenError: true });
+  return r.contextTokens;
+}
+
 /** 读取末尾最终一条有效 assistant 记录的 durationMs 与 usage.output_tokens（用于会话切换后恢复底栏统计） */
 export async function latestTurnStats(file, { maxLine = 16 << 20 } = {}) {
-  const CH = 256 * 1024, MAX_SCAN = 12 * 1024 * 1024, MAX_LINE = maxLine;
-  const pickStats = (ev) => {
-    if (!ev || ev.isSidechain || ev.isMeta) return null;
-    if (ev.type === "assistant" && !ev.isApiErrorMessage && ev.message?.model !== "<synthetic>") {
-      const d = Number(ev.durationMs ?? ev.message?.durationMs);
-      const outTok = Number(ev.message?.usage?.output_tokens ?? ev.usage?.output_tokens);
-      return {
-        durationMs: Number.isFinite(d) && d > 0 ? Math.round(d) : 0,
-        outputTokens: Number.isFinite(outTok) && outTok > 0 ? Math.round(outTok) : 0,
-      };
-    }
-    return null;
-  };
-  let fh;
-  try { fh = await fs.promises.open(file, "r"); } catch { return { durationMs: 0, outputTokens: 0 }; }
-  try {
-    let pos = (await fh.stat()).size, scanned = 0;
-    let carry = [], carryLen = 0, carryOver = false;
-    while (pos > 0 && scanned < MAX_SCAN) {
-      const start = Math.max(0, pos - CH);
-      const chunk = Buffer.alloc(pos - start);
-      await fh.read(chunk, 0, chunk.length, start);
-      pos = start; scanned += chunk.length;
-      let end = chunk.length;
-      for (;;) {
-        const searchFrom = (carry.length || carryOver) ? end - 1 : end - 2;
-        const nl = searchFrom >= 0 ? chunk.lastIndexOf(10, searchFrom) : -1;
-        if (nl < 0) {
-          if (start > 0) {
-            if (!carryOver) {
-              carry.push(Buffer.from(chunk.subarray(0, end)));
-              carryLen += end;
-              if (carryLen > MAX_LINE) { carry = []; carryLen = 0; carryOver = true; }
-            }
-            break;
-          }
-          let line = "";
-          if (!carryOver && end + carryLen <= MAX_LINE) {
-            const parts = carry.length ? [chunk.subarray(0, end), ...carry.slice().reverse()] : [chunk.subarray(0, end)];
-            line = Buffer.concat(parts).toString("utf8").trim();
-          }
-          carry = []; carryLen = 0; carryOver = false;
-          if (line) {
-            let ev = null; try { ev = JSON.parse(line); } catch {}
-            const st = pickStats(ev);
-            if (st) return st;
-          }
-          break;
-        }
-        const seg = chunk.subarray(nl + 1, end);
-        let line = "";
-        if (!carryOver && seg.length + carryLen <= MAX_LINE) {
-          line = carry.length ? Buffer.concat([seg, ...carry.slice().reverse()]).toString("utf8").trim() : seg.toString("utf8").trim();
-        }
-        carry = []; carryLen = 0; carryOver = false;
-        if (line) {
-          let ev = null; try { ev = JSON.parse(line); } catch {}
-          const st = pickStats(ev);
-          if (st) return st;
-        }
-        end = nl;
-        if (end === 0) break;
-      }
-    }
-    return { durationMs: 0, outputTokens: 0 };
-  } finally {
-    await fh.close();
-  }
+  const r = await latestTailMeta(file, { maxLine, needContext: false, needTurnStats: true, throwOnOpenError: false });
+  return r.turnStats;
 }
 
 /** 从 transcript **尾部倒着**读一页消息。
@@ -312,8 +285,9 @@ export async function latestTurnStats(file, { maxLine = 16 << 20 } = {}) {
  *
  *  excludeFrom：正在生成的那一轮由事件总线实时推，这里按时间戳把它剔掉，免得画两遍。
  *  pick(ev)：一行转成哪些条目，默认 transcriptItems（子代理记录全是侧链，要自己转，#71） */
-export async function readSessionPage(file, { before = null, limit = 40, excludeFrom = 0, pick = transcriptItems, maxLine = 64 << 20 } = {}) {
+export async function readSessionPage(file, { before = null, limit = 40, excludeFrom = 0, pick = transcriptItems, maxLine = 64 << 20, includeTailMeta = false } = {}) {
   const CH = 256 * 1024, MAX_SCAN = 12 * 1024 * 1024, MAX_LINE = maxLine;
+  const wantTailMeta = !!includeTailMeta && before == null;
   const fh = await fs.promises.open(file, "r");
   try {
     const size = (await fh.stat()).size;
@@ -321,20 +295,28 @@ export async function readSessionPage(file, { before = null, limit = 40, exclude
     let pos = cursor, scanned = 0;
     const items = [];
     let contextTokens = null, contextDone = false;
+    let turnStats = { durationMs: 0, outputTokens: 0 }, turnStatsDone = !wantTailMeta;
     // 跨块的行按片段攒着，凑齐一行再 Buffer.concat：以前每个 256 KB 块都把整条未完成的行拼一遍，
     // 20–64 MB 的单行会退化成平方级拷贝（195-Q.2）。carry 里是新→旧的片段。
     // carryOver：这条行超过单行上限，整条不要（OBS-004：70 MB 单行反向读会吃几百 MB）
     let carry = [], carryLen = 0, carryOver = false;
+    const makeResult = (finalCursor, exhausted) => (wantTailMeta
+      ? { items, cursor: finalCursor, size, contextTokens, contextDone, turnStats, turnStatsDone, tailExhausted: Boolean(exhausted) }
+      : { items, cursor: finalCursor, size, contextTokens });
 
     const handle = (line, at) => {
       cursor = at;
       let turnStart = false;
       if (line) {
         let ev = null; try { ev = JSON.parse(line); } catch {}
-        // exclude 只防止正文重复渲染，用量仍要从最新的主会话消息取。
+        // exclude 只防止正文重复渲染，用量与末轮统计仍要从最新的主会话消息取。
         if (ev && !contextDone) {
           const c = contextOf(ev);
           if (c) { contextDone = true; contextTokens = c.n; }
+        }
+        if (ev && !turnStatsDone) {
+          const st = turnStatsOf(ev);
+          if (st) { turnStatsDone = true; turnStats = st; }
         }
         if (ev && !(excludeFrom && ev.timestamp && Date.parse(ev.timestamp) >= excludeFrom)) {
           // 一行转不出来（记录坏了、pick 自己出错）只丢这一条，不能让整页历史 500（FIND-023）
@@ -347,7 +329,7 @@ export async function readSessionPage(file, { before = null, limit = 40, exclude
         }
       }
       if ((items.length >= limit && turnStart) || items.length >= limit * 4) {
-        return { items, cursor, size, contextTokens };
+        return makeResult(cursor, cursor === 0 || (size - cursor) >= MAX_SCAN);
       }
       return null;
     };
@@ -358,6 +340,10 @@ export async function readSessionPage(file, { before = null, limit = 40, exclude
       await fh.read(chunk, 0, chunk.length, start);
       pos = start;
       scanned += chunk.length;
+      if (before == null && scanned > MAX_SCAN) {
+        contextDone = true;
+        turnStatsDone = true;
+      }
       let end = chunk.length;   // 这一行在本块里的结尾（不含）
 
       for (;;) {
@@ -374,10 +360,12 @@ export async function readSessionPage(file, { before = null, limit = 40, exclude
             break;
           }
           // 文件头、且这一行没有换行：把攒下的片段拼成完整的一行；超上限的整条跳过
-          const over = carryOver;
-          const parts = carry.length ? [chunk.subarray(0, end), ...carry.slice().reverse()] : [chunk.subarray(0, end)];
+          const over = carryOver || end + carryLen > MAX_LINE;
+          const line = over
+            ? ""
+            : Buffer.concat(carry.length ? [chunk.subarray(0, end), ...carry.slice().reverse()] : [chunk.subarray(0, end)]).toString("utf8").trim();
           carry = []; carryLen = 0; carryOver = false;
-          const ret = handle(over ? "" : Buffer.concat(parts).toString("utf8").trim(), 0);
+          const ret = handle(line, 0);
           if (ret) return ret;
           break outer;
         }
@@ -394,7 +382,8 @@ export async function readSessionPage(file, { before = null, limit = 40, exclude
       }
       if (scanned >= MAX_SCAN && items.length) break;   // 极端大行：先交这一页，别无限往前扫
     }
-    return { items, cursor: pos === 0 && !carry.length ? 0 : cursor, size, contextTokens };
+    const finalCursor = pos === 0 && !carry.length ? 0 : cursor;
+    return makeResult(finalCursor, finalCursor === 0 || scanned >= MAX_SCAN);
   } finally {
     await fh.close();
   }

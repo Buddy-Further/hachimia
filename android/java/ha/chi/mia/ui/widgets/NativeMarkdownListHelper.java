@@ -288,7 +288,7 @@ public final class NativeMarkdownListHelper {
         LinearLayout box = new LinearLayout(ctx); box.setOrientation(LinearLayout.HORIZONTAL);
         box.setPadding(card ? t.dp(12) : 0, card ? t.dp(9) : t.dp(3), card ? t.dp(12) : 0, card ? t.dp(9) : t.dp(3));
         if (card) { GradientDrawable bg = new GradientDrawable(); bg.setColor(t.quoteBg); bg.setCornerRadius(UserBubbleHelper.quoteCornerPx(t)); box.setBackground(bg); }
-        View bar = new View(ctx); bar.setBackgroundColor(t.quoteBar); box.addView(bar, PageShellKit.llp(t.dp(3), MP, 0, 0, t.dp(10), 0));
+        View bar = new View(ctx); bar.setBackground(UserBubbleHelper.applyQuoteBarBackground(new GradientDrawable(), t, t.quoteBar)); box.addView(bar, PageShellKit.llp(t.dp(3), MP, 0, 0, t.dp(10), 0));
         box.addView(buildRich(ctx, t, b.text(), b.spans(), t.bodySp, bodyLh, t.fgSub, t.readTypeface, onLink), new LinearLayout.LayoutParams(0, WC, 1f));
         parent.addView(box, PageShellKit.llp(MP, WC, 0, t.dp(6), 0, t.dp(8)));
     }
@@ -300,7 +300,7 @@ public final class NativeMarkdownListHelper {
         GradientDrawable bg = new GradientDrawable(); bg.setColor(ThemeTokens.withAlpha(tone, t.dark ? 0x22 : 0x16));
         bg.setCornerRadius(t.dpF(10f)); bg.setStroke(t.borderPx(1f), ThemeTokens.withAlpha(tone, 0x55));
         box.setBackground(bg);
-        View bar = new View(ctx); bar.setBackgroundColor(tone); box.addView(bar, PageShellKit.llp(t.dp(3), MP, 0, 0, t.dp(10), 0));
+        View bar = new View(ctx); bar.setBackground(UserBubbleHelper.applyQuoteBarBackground(new GradientDrawable(), t, tone)); box.addView(bar, PageShellKit.llp(t.dp(3), MP, 0, 0, t.dp(10), 0));
         LinearLayout col = new LinearLayout(ctx); col.setOrientation(LinearLayout.VERTICAL);
         TextView head = PageShellKit.uiTv(ctx, t, 12f, true, tone); head.setText(kind); col.addView(head, new LinearLayout.LayoutParams(MP, WC));
         if (!b.text().isEmpty()) col.addView(buildRich(ctx, t, b.text(), b.spans(), t.bodySp, bodyLh, t.fg, t.readTypeface, onLink), PageShellKit.llp(MP, WC, 0, t.dp(4), 0, 0));

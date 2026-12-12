@@ -193,8 +193,9 @@ public final class CapsPageView extends FrameLayout implements CenterPageView {
         final Context appCtx = getContext().getApplicationContext();
         try {
             io.execute(() -> {
-                NativePagesClient.CapsResult cr = NativePagesClient.fetchCapabilities(appCtx);
-                NativePagesClient.PermStateResult pr = NativePagesClient.fetchSettingsPermState(appCtx);
+                NativePagesClient.CapsPermBundle bundle = NativePagesClient.fetchCapabilitiesAndPerm(appCtx);
+                NativePagesClient.CapsResult cr = bundle.caps();
+                NativePagesClient.PermStateResult pr = bundle.perm();
                 mainHandler.post(() -> {
                     if (destroyed || gen != loadGen.get()) return;
                     if (cr.ok() && cr.data() != null) { capsData = cr.data(); capsErr = ""; if (resetMcp) { mcpChecked = null; mcpErr = ""; } }

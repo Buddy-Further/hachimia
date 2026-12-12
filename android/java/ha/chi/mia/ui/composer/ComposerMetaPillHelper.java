@@ -30,18 +30,19 @@ final class ComposerMetaPillHelper {
     ) {
         projectPill.setOrientation(LinearLayout.HORIZONTAL);
         projectPill.setGravity(Gravity.CENTER_VERTICAL);
-        projectPill.setPadding(theme.dp(2), theme.dp(1), theme.dp(2), theme.dp(1));
+        projectPill.setPadding(theme.dp(1), theme.dp(1), theme.dp(1), theme.dp(1));
         projectPill.setVisibility(View.GONE);
 
         ImageView projectIcon = new ImageView(ctx);
         projectIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        LinearLayout.LayoutParams pilp = new LinearLayout.LayoutParams(theme.dp(12), theme.dp(12));
-        pilp.rightMargin = theme.dp(4);
+        LinearLayout.LayoutParams pilp = new LinearLayout.LayoutParams(theme.dp(11), theme.dp(11));
+        pilp.rightMargin = theme.dp(3);
         projectPill.addView(projectIcon, pilp);
 
         projectLabel.setMaxWidth(theme.dp(140));
         projectLabel.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        projectPill.addView(projectLabel);
+        projectPill.addView(projectLabel, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         return projectIcon;
     }
 
@@ -50,7 +51,7 @@ final class ComposerMetaPillHelper {
     ) {
         permBtn.setOrientation(LinearLayout.HORIZONTAL);
         permBtn.setGravity(Gravity.CENTER_VERTICAL);
-        permBtn.setPadding(theme.dp(2), theme.dp(1), theme.dp(2), theme.dp(1));
+        permBtn.setPadding(theme.dp(1), theme.dp(1), theme.dp(1), theme.dp(1));
         permBtn.setClickable(true);
         permBtn.setFocusable(true);
         permBtn.setStateListAnimator(null);
@@ -58,10 +59,12 @@ final class ComposerMetaPillHelper {
         ImageView permWarnIcon = new ImageView(ctx);
         permWarnIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         permWarnIcon.setVisibility(View.GONE);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(theme.dp(12), theme.dp(12));
-        wlp.rightMargin = theme.dp(3);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(theme.dp(11), theme.dp(11));
+        wlp.rightMargin = theme.dp(2);
         permBtn.addView(permWarnIcon, wlp);
-        permBtn.addView(permLabel);
+        permLabel.setEllipsize(TextUtils.TruncateAt.END);
+        permBtn.addView(permLabel, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         return permWarnIcon;
     }
 
@@ -143,6 +146,22 @@ final class ComposerMetaPillHelper {
         return dur;
     }
 
+    /**
+     * 底部统计防拉扯文案解析：新轮次刚发消息尚未产出新 token/结果时保留上一轮旧文案不动，
+     * 等新轮次吐出 token 或整轮结束后再原地替换；切换会话时由 resetTurnStats 清空 heldText。
+     */
+    static String resolveStatsDisplayText(
+        boolean runActive, long elapsedMs, long turnDurationMs, int turnOutputTokens, String heldText
+    ) {
+        String safeHeld = heldText == null ? "" : heldText;
+        if (runActive) {
+            if (turnOutputTokens > 0) return formatLiveRunStats(Math.max(0L, elapsedMs), turnOutputTokens);
+            return safeHeld;
+        }
+        String idle = formatTurnStats(turnDurationMs, turnOutputTokens);
+        return idle.isEmpty() ? safeHeld : idle;
+    }
+
     static void applyBasePillTheme(
         NativeTheme theme,
         ImageView projectIcon,
@@ -152,7 +171,7 @@ final class ComposerMetaPillHelper {
         TextView permLabel,
         TextView... seps
     ) {
-        float hintSp = 12f * NativeFontLoader.uiFontSizeAdjust();
+        float hintSp = 10.5f * NativeFontLoader.uiFontSizeAdjust();
         int muted = theme.tokens.fg3Decor;
         ThemeIcons.applyTo(projectIcon, "ic_folder", theme.tokens.accent);
         projectLabel.setTextColor(theme.tokens.accent);
@@ -163,7 +182,7 @@ final class ComposerMetaPillHelper {
             sep.setTextColor(muted);
             sep.setTypeface(theme.uiTypeface);
             sep.setTextSize(TypedValue.COMPLEX_UNIT_SP, hintSp);
-            sep.setPadding(theme.dp(3), 0, theme.dp(3), 0);
+            sep.setPadding(theme.dp(4), 0, theme.dp(4), 0);
         }
 
         modelLabel.setTextColor(theme.tokens.accent);
@@ -172,7 +191,8 @@ final class ComposerMetaPillHelper {
 
         runTimerLabel.setTextColor(muted);
         runTimerLabel.setTypeface(theme.monoTypeface);
-        runTimerLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        runTimerLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f * NativeFontLoader.uiFontSizeAdjust());
+        runTimerLabel.setPadding(theme.dp(1), theme.dp(1), theme.dp(1), theme.dp(1));
 
         permLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, hintSp);
     }
@@ -182,15 +202,15 @@ final class ComposerMetaPillHelper {
     }
 
     static TextView makeSep(Context ctx, NativeTheme theme) {
-        TextView tv = makeText(ctx, theme, " · ", 12f);
-        tv.setPadding(theme.dp(3), 0, theme.dp(3), 0);
+        TextView tv = makeText(ctx, theme, "·", 10.5f);
+        tv.setPadding(theme.dp(4), 0, theme.dp(4), 0);
         tv.setTextColor(theme.tokens.fg3Decor);
         return tv;
     }
 
     static TextView makeClickableText(Context ctx, NativeTheme theme, String text, float cssSp) {
         TextView tv = makeText(ctx, theme, text, cssSp);
-        tv.setPadding(theme.dp(2), theme.dp(1), theme.dp(2), theme.dp(1));
+        tv.setPadding(theme.dp(1), theme.dp(1), theme.dp(1), theme.dp(1));
         tv.setClickable(true);
         tv.setFocusable(true);
         tv.setStateListAnimator(null);

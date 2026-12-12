@@ -168,9 +168,8 @@ public final class RunSettingsPane extends FrameLayout implements SettingsCatPan
     private void loadAll(int visit) {
         submitIo(() -> {
             int gen = saveGen.get(), eSeq = execSeq.get();
-            SettingsCoreClient.SettingsResult sr = SettingsCoreClient.fetchSettings(appCtx);
-            SettingsCoreClient.ExecModeResult er = SettingsCoreClient.fetchExecMode(appCtx);
-            SettingsCoreClient.PrivStatusResult pr = SettingsCoreClient.fetchPrivStatus(appCtx);
+            SettingsCoreClient.RunPaneBundle b = SettingsCoreClient.fetchRunPaneBundle(appCtx);
+            SettingsCoreClient.SettingsResult sr = b.settings(); SettingsCoreClient.ExecModeResult er = b.execMode(); SettingsCoreClient.PrivStatusResult pr = b.privStatus();
             if (destroyed) return;
             mainHandler.post(() -> {
                 if (destroyed || !host.isCatVisible("run", visit)) return;

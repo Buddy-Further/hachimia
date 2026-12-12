@@ -175,7 +175,7 @@ public final class SessionsPageView extends FrameLayout implements CenterPageVie
     }
     private void loadAuxData() {
         final int seq = ++auxSeq;
-        runIo(() -> { NativeDrawerClient.ProjectsResult pr = NativeDrawerClient.fetchProjects(appCtx); Set<String> sids = NativeDrawerClient.fetchSchedSids(appCtx); postUi(() -> {
+        runIo(() -> { NativeDrawerClient.SessionsAuxResult aux = NativeDrawerClient.fetchSessionsAux(appCtx); NativeDrawerClient.ProjectsResult pr = aux.projects(); Set<String> sids = aux.schedSids(); postUi(() -> {
             if (seq != auxSeq) return;
             if (pr.ok()) { List<SessionsPageLogic.ProjectRef> refs = new ArrayList<>(pr.projects().size()); for (NativeDrawerClient.ProjectItem p : pr.projects()) refs.add(new SessionsPageLogic.ProjectRef(p.id(), p.name(), p.path(), p.color())); projects = List.copyOf(refs); }
             schedSids = sids; if (visible && mode != Mode.TRASH) renderAll();

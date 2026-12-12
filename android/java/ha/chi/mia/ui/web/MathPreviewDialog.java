@@ -77,6 +77,7 @@ public final class MathPreviewDialog {
         closeBtn.setOnClickListener(v -> dialog.dismiss());
         bar.addView(closeBtn, clp);
 
+        ToolWebPane.ensureWebViewHardened();
         WebView web = new WebView(ctx);
         web.setBackgroundColor(theme.surface);
         WebSettings ws = web.getSettings();
